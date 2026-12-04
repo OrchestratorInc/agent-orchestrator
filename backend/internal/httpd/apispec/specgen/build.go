@@ -856,6 +856,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	// httpd/controllers: push-device wire envelopes
 	"ControllersRegisterPushDeviceRequest":    "RegisterPushDeviceRequest",
 	"ControllersReportAttentionRequest":       "ReportAttentionRequest",
+	"ControllersAttentionNotifications":       "AttentionNotifications",
 	"ControllersPushDeviceEnvelope":           "PushDeviceEnvelope",
 	"ControllersPushDeviceResponse":           "PushDeviceResponse",
 	"ControllersUnregisterPushDeviceResponse": "UnregisterPushDeviceResponse",

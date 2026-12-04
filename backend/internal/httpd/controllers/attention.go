@@ -16,12 +16,18 @@ import (
 // AttentionReporter records whether the person is at a desktop, satisfied by
 // *attention.Tracker.
 type AttentionReporter interface {
-	Report(clientID string, attended bool, ttl time.Duration)
+	Report(clientID string, attended bool, ttl time.Duration, shows attention.Shows)
 	Forget(clientID string)
 }
 
-// maxAttentionClientID bounds the client id, which arrives in the path.
-const maxAttentionClientID = 128
+const (
+	// maxAttentionClientID bounds the client id, which arrives in the path.
+	maxAttentionClientID = 128
+	// maxAttentionMutedKinds and maxAttentionKindLength bound mutedKinds. The
+	// desktop has a dozen kinds; the slack is for kinds added later.
+	maxAttentionMutedKinds = 32
+	maxAttentionKindLength = 64
+)
 
 // AttentionController owns /attention: a desktop app says whether the person is
 // using it, so this daemon holds back phone pushes the desktop already shows.
@@ -97,11 +103,34 @@ func (c *AttentionController) report(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_TTL", "ttlSeconds must not be negative", nil)
 		return
 	}
+	shows, ok := attentionShows(req.Notifications)
+	if !ok {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_NOTIFICATIONS",
+			"notifications needs enabled true or false, and at most 32 mutedKinds of 1 to 64 characters", nil)
+		return
+	}
 	// Clamp before converting: a huge value would overflow time.Duration into a
 	// short positive lease that slips past the tracker's own cap.
 	ttlSeconds := min(req.TTLSeconds, int(attention.MaxTTL/time.Second))
-	c.Tracker.Report(id, req.Attended, time.Duration(ttlSeconds)*time.Second)
+	c.Tracker.Report(id, req.Attended, time.Duration(ttlSeconds)*time.Second, shows)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// attentionShows checks what the desktop says it shows. Omitted, it shows every
+// notification, as desktops without notification settings do.
+func attentionShows(n *AttentionNotifications) (attention.Shows, bool) {
+	if n == nil {
+		return attention.Shows{}, true
+	}
+	if !n.enabledPresent || len(n.MutedKinds) > maxAttentionMutedKinds {
+		return attention.Shows{}, false
+	}
+	for _, kind := range n.MutedKinds {
+		if kind == "" || len(kind) > maxAttentionKindLength {
+			return attention.Shows{}, false
+		}
+	}
+	return attention.Shows{None: !n.Enabled, MutedKinds: n.MutedKinds}, true
 }
 
 func (c *AttentionController) forget(w http.ResponseWriter, r *http.Request) {

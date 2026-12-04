@@ -36,9 +36,10 @@ type Sender interface {
 }
 
 // Attention reports whether the person is at a desktop app connected to this
-// daemon. Satisfied by *attention.Tracker.
+// daemon that shows a notification of the given kind
+// (domain.NotificationType.Kind). Satisfied by *attention.Tracker.
 type Attention interface {
-	Attended() bool
+	Showing(kind string) bool
 }
 
 // androidChannelID is the single high-importance channel the client registers so
@@ -81,8 +82,8 @@ type Dispatcher struct {
 	hostID  string
 	log     *slog.Logger
 	clock   func() time.Time
-	// attention, when set, holds back pushes while the person is at a desktop,
-	// which already shows them the notification.
+	// attention, when set, holds back a push while the person is at a desktop
+	// that already shows them the notification.
 	attention Attention
 
 	mu      sync.Mutex
@@ -97,8 +98,8 @@ func NewDispatcher(sub Subscriber, devices DeviceStore, sender Sender, hostID st
 	return &Dispatcher{sub: sub, devices: devices, sender: sender, hostID: hostID, log: log, clock: time.Now}
 }
 
-// WithAttention makes the dispatcher skip pushes while a is attended. It
-// returns d so it can be chained onto NewDispatcher.
+// WithAttention makes the dispatcher skip a push while a desktop the person is
+// using shows it. It returns d so it can be chained onto NewDispatcher.
 func (d *Dispatcher) WithAttention(a Attention) *Dispatcher {
 	d.attention = a
 	return d
@@ -140,8 +141,10 @@ func (d *Dispatcher) dispatch(ctx context.Context, rec domain.NotificationRecord
 		return
 	}
 	// The person is at a desktop that shows this notification already; a phone
-	// buzzing beside them would only repeat it.
-	if d.attention != nil && d.attention.Attended() {
+	// buzzing beside them would only repeat it. One the desktop does not show
+	// (its notifications are off, or this kind or machine is muted there) still
+	// reaches the phone, which keeps its own settings.
+	if d.attention != nil && d.attention.Showing(rec.Type.Kind()) {
 		d.log.Debug("push held back: a desktop is in use", "notification", rec.ID, "type", rec.Type)
 		return
 	}

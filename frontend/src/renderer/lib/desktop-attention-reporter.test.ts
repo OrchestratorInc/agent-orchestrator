@@ -1,18 +1,21 @@
 import { describe, expect, it } from "vitest";
-import { ATTENTION_HEARTBEAT_MS, ATTENTION_TTL_SECONDS, startAttentionReporter, type AttentionTarget } from "./desktop-attention-reporter";
+import { ATTENTION_HEARTBEAT_MS, ATTENTION_TTL_SECONDS, startAttentionReporter, type AttentionNotifications, type AttentionReport, type AttentionTarget } from "./desktop-attention-reporter";
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 type Respond = (key: string, body: { attended: boolean }) => number | undefined | Promise<number | undefined>;
 
 function harness(initial = false, respond: Respond = () => 204) {
-	const sent: { key: string; attended: boolean; ttlSeconds: number }[] = [];
+	const sent: ({ key: string } & AttentionReport)[] = [];
+	// What this desktop shows of each daemon's notifications; absent shows every one.
+	const shows = new Map<string, AttentionNotifications>();
 	const forgot: string[] = [];
 	// What each daemon has applied, in arrival order.
 	const applied: string[] = [];
 	let targets: AttentionTarget[] = [];
 	const target = (key: string): AttentionTarget => ({
 		key,
+		notifications: () => shows.get(key),
 		report: async (body) => {
 			sent.push({ key, ...body });
 			const status = await respond(key, body);
@@ -26,6 +29,7 @@ function harness(initial = false, respond: Respond = () => 204) {
 	});
 	let changeListener: ((attended: boolean) => void) | undefined;
 	let targetsListener: (() => void) | undefined;
+	let notificationsListener: (() => void) | undefined;
 	let heartbeat: (() => void) | undefined;
 	let heartbeatMs = 0;
 	let resolveInitial: (value: boolean) => void = () => undefined;
@@ -46,6 +50,12 @@ function harness(initial = false, respond: Respond = () => 204) {
 			targetsListener = listener;
 			return () => {
 				targetsListener = undefined;
+			};
+		},
+		onNotificationsChange: (listener) => {
+			notificationsListener = listener;
+			return () => {
+				notificationsListener = undefined;
 			};
 		},
 		setInterval: (callback, ms) => {
@@ -79,8 +89,14 @@ function harness(initial = false, respond: Respond = () => 204) {
 			heartbeat?.();
 			await flush();
 		},
+		setShows: async (key: string, value: AttentionNotifications | undefined) => {
+			if (value) shows.set(key, value);
+			else shows.delete(key);
+			notificationsListener?.();
+			await flush();
+		},
 		heartbeatMs: () => heartbeatMs,
-		listening: () => Boolean(changeListener || targetsListener || heartbeat),
+		listening: () => Boolean(changeListener || targetsListener || notificationsListener || heartbeat),
 	};
 }
 
@@ -218,5 +234,29 @@ describe("desktop attention reporter", () => {
 		await flush();
 		await h.beat();
 		expect(h.sent.filter((item) => item.key === "remote")).toHaveLength(3);
+	});
+
+	it("says what this desktop shows of each daemon's notifications", async () => {
+		const h = harness();
+		await h.answerInitial(false);
+		await h.setTargets(["local", "remote-a"]);
+		await h.setShows("remote-a", { enabled: false, mutedKinds: [] });
+		// Not attended: nothing held, so nothing to update.
+		expect(h.sent).toEqual([]);
+		await h.change(true);
+		expect(h.sent).toEqual([
+			{ key: "local", attended: true, ttlSeconds: ATTENTION_TTL_SECONDS },
+			{ key: "remote-a", attended: true, ttlSeconds: ATTENTION_TTL_SECONDS, notifications: { enabled: false, mutedKinds: [] } },
+		]);
+	});
+
+	it("tells every daemon at once when what the desktop shows changes while attended", async () => {
+		const h = harness();
+		await h.answerInitial(true);
+		await h.setShows("local", { enabled: true, mutedKinds: ["pr_merged"] });
+		expect(h.sent).toEqual([
+			{ key: "local", attended: true, ttlSeconds: ATTENTION_TTL_SECONDS },
+			{ key: "local", attended: true, ttlSeconds: ATTENTION_TTL_SECONDS, notifications: { enabled: true, mutedKinds: ["pr_merged"] } },
+		]);
 	});
 });

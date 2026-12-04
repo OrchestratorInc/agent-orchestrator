@@ -10,6 +10,7 @@
 package attention
 
 import (
+	"slices"
 	"sync"
 	"time"
 )
@@ -26,11 +27,32 @@ const (
 	maxClients = 64
 )
 
-// Tracker records which desktop clients currently hold an attended lease. It
-// runs no goroutines: expiry is computed when read.
+// Shows is which of this daemon's notifications a desktop shows the person,
+// following its notification settings. The zero value shows every one, as a
+// desktop that does not say does.
+type Shows struct {
+	// None is set when the desktop shows none of them: its notifications are
+	// off, or it has muted this daemon's machine.
+	None bool
+	// MutedKinds are the kinds (domain.NotificationType.Kind) it does not show.
+	MutedKinds []string
+}
+
+// Kind reports whether a notification of this kind shows.
+func (s Shows) Kind(kind string) bool {
+	return !s.None && !slices.Contains(s.MutedKinds, kind)
+}
+
+type lease struct {
+	expires time.Time
+	shows   Shows
+}
+
+// Tracker records which desktop clients currently hold an attended lease, and
+// what each shows. It runs no goroutines: expiry is computed when read.
 type Tracker struct {
 	mu      sync.Mutex
-	clients map[string]time.Time // client id -> lease expiry
+	clients map[string]lease // client id -> lease
 
 	// Now is the clock, injectable so tests control expiry without sleeping.
 	Now func() time.Time
@@ -38,7 +60,7 @@ type Tracker struct {
 
 // NewTracker returns an empty tracker using the wall clock.
 func NewTracker() *Tracker {
-	return &Tracker{clients: map[string]time.Time{}, Now: time.Now}
+	return &Tracker{clients: map[string]lease{}, Now: time.Now}
 }
 
 func (t *Tracker) now() time.Time {
@@ -49,9 +71,10 @@ func (t *Tracker) now() time.Time {
 }
 
 // Report records what clientID says about the person. attended starts or renews
-// its lease for ttl (DefaultTTL when zero or negative, capped at MaxTTL); not
-// attended ends it at once, so walking away is never held back by an old lease.
-func (t *Tracker) Report(clientID string, attended bool, ttl time.Duration) {
+// its lease for ttl (DefaultTTL when zero or negative, capped at MaxTTL),
+// replacing what it shows; not attended ends it at once, so walking away is
+// never held back by an old lease.
+func (t *Tracker) Report(clientID string, attended bool, ttl time.Duration, shows Shows) {
 	if clientID == "" {
 		return
 	}
@@ -70,25 +93,32 @@ func (t *Tracker) Report(clientID string, attended bool, ttl time.Duration) {
 	if _, renewing := t.clients[clientID]; !renewing && len(t.clients) >= maxClients {
 		t.evictSoonestLocked()
 	}
-	t.clients[clientID] = now.Add(ttl)
+	shows.MutedKinds = slices.Clone(shows.MutedKinds)
+	t.clients[clientID] = lease{expires: now.Add(ttl), shows: shows}
 }
 
 // Forget ends clientID's lease, as when the desktop quits.
 func (t *Tracker) Forget(clientID string) {
-	t.Report(clientID, false, 0)
+	t.Report(clientID, false, 0, Shows{})
 }
 
-// Attended reports whether any desktop holds a live lease.
-func (t *Tracker) Attended() bool {
+// Showing reports whether a desktop the person is using shows a notification of
+// this kind, so the phone need not.
+func (t *Tracker) Showing(kind string) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.pruneLocked(t.now())
-	return len(t.clients) > 0
+	for _, l := range t.clients {
+		if l.shows.Kind(kind) {
+			return true
+		}
+	}
+	return false
 }
 
 func (t *Tracker) pruneLocked(now time.Time) {
-	for id, expires := range t.clients {
-		if !now.Before(expires) {
+	for id, l := range t.clients {
+		if !now.Before(l.expires) {
 			delete(t.clients, id)
 		}
 	}
@@ -98,9 +128,9 @@ func (t *Tracker) pruneLocked(now time.Time) {
 func (t *Tracker) evictSoonestLocked() {
 	var soonestID string
 	var soonest time.Time
-	for id, expires := range t.clients {
-		if soonestID == "" || expires.Before(soonest) {
-			soonestID, soonest = id, expires
+	for id, l := range t.clients {
+		if soonestID == "" || l.expires.Before(soonest) {
+			soonestID, soonest = id, l.expires
 		}
 	}
 	delete(t.clients, soonestID)

@@ -3,6 +3,7 @@ package controllers_test
 import (
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -23,11 +24,13 @@ type attentionReport struct {
 
 type fakeAttention struct {
 	reports []attentionReport
+	shows   []attention.Shows
 	forgot  []string
 }
 
-func (f *fakeAttention) Report(id string, attended bool, ttl time.Duration) {
+func (f *fakeAttention) Report(id string, attended bool, ttl time.Duration, shows attention.Shows) {
 	f.reports = append(f.reports, attentionReport{id, attended, ttl})
+	f.shows = append(f.shows, shows)
 }
 
 func (f *fakeAttention) Forget(id string) { f.forgot = append(f.forgot, id) }
@@ -120,6 +123,11 @@ func TestReportAttentionRejectsBadInput(t *testing.T) {
 		"long id":       {"/attention/" + strings.Repeat("x", 129), `{"attended":true}`},
 		"no attended":   {"/attention/desk-1", `{}`},
 		"null attended": {"/attention/desk-1", `{"attended":null}`},
+		"no enabled":    {"/attention/desk-1", `{"attended":true,"notifications":{"mutedKinds":["pr_merged"]}}`},
+		"null enabled":  {"/attention/desk-1", `{"attended":true,"notifications":{"enabled":null}}`},
+		"empty kind":    {"/attention/desk-1", `{"attended":true,"notifications":{"enabled":true,"mutedKinds":[""]}}`},
+		"long kind":     {"/attention/desk-1", `{"attended":true,"notifications":{"enabled":true,"mutedKinds":["` + strings.Repeat("k", 65) + `"]}}`},
+		"many kinds":    {"/attention/desk-1", `{"attended":true,"notifications":{"enabled":true,"mutedKinds":[` + strings.TrimSuffix(strings.Repeat(`"k",`, 33), ",") + `]}}`},
 	}
 	for name, tc := range cases {
 		tracker := &fakeAttention{}
@@ -143,5 +151,27 @@ func TestReportAttentionClampsTTLBeforeConverting(t *testing.T) {
 	rec := serveAttention(t, tracker, requestscope.Credential{}, http.MethodPut, "/attention/desk-1", `{"attended":true,"ttlSeconds":18446744074}`, nil)
 	if rec.Code != http.StatusNoContent || len(tracker.reports) != 1 || tracker.reports[0].ttl != attention.MaxTTL {
 		t.Fatalf("status = %d, reports = %+v, want ttl %v", rec.Code, tracker.reports, attention.MaxTTL)
+	}
+}
+
+func TestReportAttentionPassesWhatTheDesktopShows(t *testing.T) {
+	cases := map[string]struct {
+		body string
+		want attention.Shows
+	}{
+		"omitted":      {`{"attended":true}`, attention.Shows{}},
+		"muted kinds":  {`{"attended":true,"notifications":{"enabled":true,"mutedKinds":["pr_merged","other"]}}`, attention.Shows{MutedKinds: []string{"pr_merged", "other"}}},
+		"showing none": {`{"attended":true,"notifications":{"enabled":false}}`, attention.Shows{None: true}},
+	}
+	for name, tc := range cases {
+		tracker := &fakeAttention{}
+		rec := serveAttention(t, tracker, requestscope.Credential{}, http.MethodPut, "/attention/desk-1", tc.body, nil)
+		if rec.Code != http.StatusNoContent || len(tracker.shows) != 1 {
+			t.Fatalf("%s: status = %d, body %s", name, rec.Code, rec.Body)
+		}
+		got := tracker.shows[0]
+		if got.None != tc.want.None || !slices.Equal(got.MutedKinds, tc.want.MutedKinds) {
+			t.Fatalf("%s: shows = %+v, want %+v", name, got, tc.want)
+		}
 	}
 }

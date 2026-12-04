@@ -7277,6 +7277,12 @@ export interface components {
             bytes: number;
             uploadId: string;
         };
+        AttentionNotifications: {
+            /** @description False when the desktop shows none of this daemon's notifications: its notifications are off, or this machine is muted there. */
+            enabled: boolean;
+            /** @description Notification kinds the desktop does not show, such as pr_merged or other. Unknown kinds are ignored. At most 32, each at most 64 characters. */
+            mutedKinds?: string[];
+        };
         AttributionConfig: {
             disableCommitTrailer?: boolean;
             disablePRFooter?: boolean;
@@ -10601,6 +10607,8 @@ export interface components {
         ReportAttentionRequest: {
             /** @description True while the person is using the desktop app: its window is focused and the computer has had recent input. False ends the lease at once. */
             attended: boolean;
+            /** @description Which of this daemon's notifications the desktop shows, following its notification settings. Phone pushes are held back only for those. Omitted: it shows every one. */
+            notifications?: components["schemas"]["AttentionNotifications"];
             /** @description How long an attended lease lasts without renewal. Defaults to 75 and is capped at 120. */
             ttlSeconds?: number;
         };

@@ -7,6 +7,10 @@
  * it is renewed every ATTENTION_HEARTBEAT_MS; when the person leaves, every
  * daemon is told at once. If the app quits or loses the connection without
  * saying so, the lease runs out on its own.
+ *
+ * Each report also says which of that daemon's notifications this desktop
+ * shows, following its notification settings, so a daemon holds back only
+ * those: one muted here still reaches the phone.
  */
 
 /** How often an attended lease is renewed. */
@@ -17,11 +21,28 @@ export const ATTENTION_TTL_SECONDS = 75;
 /** Statuses from a daemon too old to have the attention route. */
 const UNSUPPORTED_STATUSES = new Set([404, 405, 501]);
 
+/** Which of a daemon's notifications this desktop shows. */
+export type AttentionNotifications = {
+	/** False when it shows none: notifications are off, or this daemon's machine is muted. */
+	enabled: boolean;
+	/** Kinds it does not show. */
+	mutedKinds: string[];
+};
+
+export type AttentionReport = {
+	attended: boolean;
+	ttlSeconds: number;
+	/** Omitted when the desktop shows every notification. */
+	notifications?: AttentionNotifications;
+};
+
 export type AttentionTarget = {
 	/** Changes when the target is a different daemon or address, so it is told afresh. */
 	key: string;
+	/** What this desktop shows of the daemon's notifications now; undefined when it shows every one. */
+	notifications?: () => AttentionNotifications | undefined;
 	/** Sends the report; resolves with the HTTP status, or undefined when no response came. */
-	report: (body: { attended: boolean; ttlSeconds: number }) => Promise<number | undefined>;
+	report: (body: AttentionReport) => Promise<number | undefined>;
 	/** Ends this desktop's lease, best effort. */
 	forget: () => Promise<unknown>;
 };
@@ -31,6 +52,8 @@ export type AttentionReporterDeps = {
 	onAttendedChange: (listener: (attended: boolean) => void) => () => void;
 	targets: () => AttentionTarget[];
 	onTargetsChange: (listener: () => void) => () => void;
+	/** Called when what the desktop shows changes, such as a kind muted in Settings. */
+	onNotificationsChange?: (listener: () => void) => () => void;
 	setInterval?: (callback: () => void, ms: number) => unknown;
 	clearInterval?: (handle: unknown) => void;
 };
@@ -61,7 +84,8 @@ export function startAttentionReporter(deps: AttentionReporterDeps): () => void 
 	const reportTo = (target: AttentionTarget) => {
 		if (stopped || unsupported.has(target.key)) return;
 		// The body is fixed now, in the order the changes happened.
-		const body = { attended, ttlSeconds: ATTENTION_TTL_SECONDS };
+		const notifications = target.notifications?.();
+		const body: AttentionReport = { attended, ttlSeconds: ATTENTION_TTL_SECONDS, ...(notifications ? { notifications } : {}) };
 		enqueue(target.key, async (generation) => {
 			const status = await target.report(body);
 			const current = (generations.get(target.key) ?? 0) === generation;
@@ -105,6 +129,12 @@ export function startAttentionReporter(deps: AttentionReporterDeps): () => void 
 		known = next;
 	});
 
+	// A daemon holding this desktop's lease learns at once, so a kind just muted
+	// here reaches the phone from the next notification.
+	const offNotifications = deps.onNotificationsChange?.(() => {
+		if (attended) reportToAll();
+	});
+
 	const startTimer = deps.setInterval ?? ((callback, ms) => setInterval(callback, ms));
 	const stopTimer = deps.clearInterval ?? ((handle) => clearInterval(handle as ReturnType<typeof setInterval>));
 	const timer = startTimer(() => {
@@ -116,6 +146,7 @@ export function startAttentionReporter(deps: AttentionReporterDeps): () => void 
 		stopTimer(timer);
 		offChange();
 		offTargets();
+		offNotifications?.();
 		if (attended) {
 			// Queued behind any report still in flight, so the lease ends last.
 			for (const target of deps.targets()) {

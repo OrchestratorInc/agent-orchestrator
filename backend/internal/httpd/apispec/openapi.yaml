@@ -21719,6 +21719,21 @@ components:
       - uploadId
       - bytes
       type: object
+    AttentionNotifications:
+      properties:
+        enabled:
+          description: 'False when the desktop shows none of this daemon''s notifications:
+            its notifications are off, or this machine is muted there.'
+          type: boolean
+        mutedKinds:
+          description: Notification kinds the desktop does not show, such as pr_merged
+            or other. Unknown kinds are ignored. At most 32, each at most 64 characters.
+          items:
+            type: string
+          type: array
+      required:
+      - enabled
+      type: object
     AttributionConfig:
       properties:
         disableCommitTrailer:
@@ -30286,6 +30301,11 @@ components:
             is focused and the computer has had recent input. False ends the lease
             at once.'
           type: boolean
+        notifications:
+          $ref: '#/components/schemas/AttentionNotifications'
+          description: 'Which of this daemon''s notifications the desktop shows, following
+            its notification settings. Phone pushes are held back only for those.
+            Omitted: it shows every one.'
         ttlSeconds:
           description: How long an attended lease lasts without renewal. Defaults
             to 75 and is capped at 120.

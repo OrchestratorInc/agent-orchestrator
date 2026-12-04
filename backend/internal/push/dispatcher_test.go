@@ -730,12 +730,13 @@ func TestMessageForBrowserApproval(t *testing.T) {
 type fakeAttention struct {
 	mu       sync.Mutex
 	attended bool
+	muted    string // a kind the desktop does not show
 }
 
-func (f *fakeAttention) Attended() bool {
+func (f *fakeAttention) Showing(kind string) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.attended
+	return f.attended && kind != f.muted
 }
 
 func (f *fakeAttention) set(attended bool) {
@@ -775,5 +776,28 @@ func TestDispatcherHoldsBackPushWhileDesktopAttended(t *testing.T) {
 	defer sender.mu.Unlock()
 	if len(sender.gotMsgs) != 1 || sender.gotMsgs[0].Data["notificationId"] != "ntf_2" {
 		t.Fatalf("messages = %+v, want only ntf_2", sender.gotMsgs)
+	}
+}
+
+// A kind muted on the desktop is not shown there, so the phone still gets it
+// while the person is at the desktop.
+func TestDispatcherPushesWhatTheAttendedDesktopDoesNotShow(t *testing.T) {
+	sub := &fakeSubscriber{ch: make(chan domain.NotificationEvent)}
+	store := &fakeDeviceStore{devices: []mobilebridge.PushDevice{{Token: "ExponentPushToken[a]"}}}
+	sender := newFakeSender([]Ticket{{Status: "ok"}})
+	desk := &fakeAttention{attended: true, muted: domain.NotificationKindPRMerged}
+	d := NewDispatcher(sub, store, sender, "h_machine_a", nil).WithAttention(desk)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go d.Run(ctx)
+
+	sub.ch <- created(domain.NotificationRecord{ID: "ntf_shown", Type: domain.NotificationNeedsInput, Title: "t", Body: "b"})
+	sub.ch <- created(domain.NotificationRecord{ID: "ntf_muted", Type: domain.NotificationPRMerged, Title: "t", Body: "b"})
+	sender.waitSent(t)
+	sender.mu.Lock()
+	defer sender.mu.Unlock()
+	if len(sender.gotMsgs) != 1 || sender.gotMsgs[0].Data["notificationId"] != "ntf_muted" {
+		t.Fatalf("messages = %+v, want only ntf_muted", sender.gotMsgs)
 	}
 }
