@@ -205,7 +205,8 @@ func (c *commandContext) accessVerdict(ctx context.Context, method, path string,
 	err := c.doJSONPathWithHeaders(ctx, http.MethodPost, accessCheckPath, accessCheckRequest{Method: method, Path: path, Body: body}, &verdict, headers)
 	var responseErr apiResponseError
 	if errors.As(err, &responseErr) && responseErr.StatusCode == http.StatusNotFound && responseErr.ErrorBody.Code != "CHECK_ROUTE_NOT_FOUND" {
-		err = errors.New("--dry-run needs a newer Orchestrator on the machine it checks; update it and run this again. Nothing was changed")
+		responseErr.ErrorBody.Message = "--dry-run needs a newer Orchestrator on the machine it checks; update it and run this again. Nothing was changed"
+		err = responseErr
 	}
 	return verdict, err
 }

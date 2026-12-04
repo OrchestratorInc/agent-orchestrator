@@ -126,6 +126,15 @@ func TestDryRunAsksOnlyForAVerdict(t *testing.T) {
 		t.Errorf("a machine without the check: exit %d, %v\n%s", ExitCode(err), err, out)
 	}
 	onlyTheCheck("a machine without the check")
+	out, err = run("task", "start", "tidy the readme", "--project", "notes-app", "--worker", "--dry-run")
+	if !strings.Contains(out, "--dry-run needs a newer Orchestrator") || strings.Contains(out, "could not confirm") {
+		t.Errorf("task start --worker on a machine without the check: %v\n%s", err, out)
+	}
+	sessions = `{"sessions":[{"id":"web-3","projectId":"notes-app","harness":"codex"}]}`
+	_, err = run("session", "switch", "--from", "codex", "claude", "--dry-run")
+	if err == nil || !strings.Contains(err.Error(), "--dry-run needs a newer Orchestrator") || strings.Contains(err.Error(), "may still have completed") {
+		t.Errorf("session switch on a machine without the check: %v", err)
+	}
 
 	out, err = run("session", "cleanup", "--dry-run")
 	if err != nil || !strings.Contains(out, "(dry-run: no sessions were removed)") || len(requests) != 1 || !strings.HasPrefix(requests[0], "GET ") {
