@@ -43,13 +43,23 @@ If a person wants the desktop app's UI instead, see [Installation](/installation
 
 `ao setup --start "<brief>"` does steps 2 and 3 in one call. Every command accepts `--help` for its full flags. If you need to do one part by hand, use the steps under [With the desktop app](#with-the-desktop-app) from step 4. The same steps are at [orchestrator.inc/install.md](https://orchestrator.inc/install.md).
 
+## Where the work lands
+
+Each worker commits on its own branch, named `orchestrator/<name>`, in a worktree under `~/.ao/data/worktrees/<project>/`, and opens a pull request when the repository has a GitHub remote. A finished task doesn't change the branch you have checked out. With no remote there is no pull request: merge the branch yourself, for example `git merge orchestrator/<name>`. `ao session ls` lists each worker's branch. A worker starts on a temporary branch that gets its final name shortly after, so an agent's reply can name the temporary one; trust `ao session ls`.
+
+While the worker's worktree holds that branch, `git worktree add` of the same branch fails: run the tests in the worker's worktree, or merge the branch first.
+
+Before each turn, Orchestrator saves the session's files under `refs/ao/snapshots/<session>/` so they can be restored. These refs and their commits (titled `ao file snapshot of …`) show up in `git log --all`. They're deleted with the session's worktree, when the session is killed (`ao session kill <session-id>`) or cleaned up; its `orchestrator/<name>` branch stays.
+
 ## Keep it running
 
-The daemon keeps running after the command that started it exits. Stop it with `ao stop`. To start it at login and keep it running across reboots, install a user service (launchd on macOS, systemd on Linux; no `sudo`):
+The daemon keeps running after the command that started it exits. To start it at login and keep it running across reboots, install a user service (launchd on macOS, systemd on Linux; no `sudo`):
 
 ```bash
 ao service install
 ```
+
+Stop the daemon with `ao stop`. That stops only the daemon: sessions keep their agent processes so they survive a daemon restart. To end them too, run `ao session kill <session-id>` for each session `ao session ls` lists, then `ao stop`.
 
 If a person installs the desktop app later, it uses the same `~/.ao` data, so projects and sessions carry over.
 
