@@ -451,6 +451,7 @@ export function GeneralSettingsSection({
 					</div>
 				</SettingsRow>
 				{isMacPlatform() && <WindowTranslucencyRow />}
+				<NewDesktopUiRow />
 				<SettingsRow label={t("settings.projectAvatars")} description={t("settings.projectAvatars.description")}>
 					<Switch aria-label={t("settings.projectAvatars")} checked={projectAvatars} onCheckedChange={setProjectAvatars} />
 				</SettingsRow>
@@ -554,7 +555,6 @@ export function GeneralSettingsSection({
 				<CliLinkSettings />
 				<CliShadowSettingsRow />
 				{developerMode && <SplitPanesRow />}
-				{developerMode && <NewDesktopUiRow />}
 				{developerMode && <PRViewRow />}
 				{developerMode && <ModularSidebarRow />}
 				{developerMode && <ChromeAgentsRow />}
@@ -677,7 +677,7 @@ function CommitAttributionRow() {
 	);
 }
 
-/** Developer Mode preview, on by default: Interface v2. Off is the current UI. */
+/** Appearance toggle, on by default: Interface v2. Off is the classic UI. */
 function NewDesktopUiRow() {
 	const { t } = useTranslation();
 	const newDesktopUi = useUiStore((state) => state.newDesktopUi);
