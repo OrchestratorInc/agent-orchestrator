@@ -850,6 +850,7 @@
 	"command.navigate": "Navegar",
 	"command.back": "Atrás",
 	"command.copyBranch": "Copiar nombre de la rama",
+	"command.copySessionLink": "Copiar enlace de la sesión",
 	"command.copyPrUrl": "Copiar URL de la PR #{{number}}",
 	"command.failed": "El comando falló",
 	"command.group.attention": "Requiere atención",

@@ -1786,6 +1786,17 @@ describe("shell session deep links", () => {
 		});
 	});
 
+	it("closes global settings so the linked session is not left hidden behind it", async () => {
+		await renderShellWithReadyDaemon();
+		act(() => useUiStore.setState({ settingsModal: { scope: "global" } }));
+		emitSessionDeepLink("ao-app://sessions/proj-1/sess-1");
+		expect(useUiStore.getState().settingsModal).toBeNull();
+		expect(shellMocks.navigate).toHaveBeenCalledWith({
+			to: "/projects/$projectId/sessions/$sessionId",
+			params: { projectId: "proj-1", sessionId: "sess-1" },
+		});
+	});
+
 	it("holds a link that arrives before the first workspace page succeeds, then flushes it", async () => {
 		// Daemon-not-ready startup: the query sits in error with no data, so the
 		// workspace lists are empty and a naive handler would toast not-found
