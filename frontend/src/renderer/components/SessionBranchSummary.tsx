@@ -154,7 +154,7 @@ export function SessionBranchSummary({
 		</InspectorSection> : null;
 	}
 
-	const commitsRow = commitsRowView(facts, t);
+	const commitsRow = commitsRowView(facts, t, openPRConflicting);
 	// The base the daemon counted against names the update and conflict actions.
 	const behindBase = facts.branch?.base;
 	const hasWork = facts.uncommitted.length > 0 || commitsRow !== null;
@@ -391,7 +391,7 @@ function menuIcon(kind: SessionGitActionKind) {
 	return <ArrowUpFromLine aria-hidden="true" className={className} />;
 }
 
-function commitsRowView(facts: GitFacts, t: TFunction): { label: string; note?: string; noteTone?: "warn" | "muted" } | null {
+function commitsRowView(facts: GitFacts, t: TFunction, prConflicting = false): { label: string; note?: string; noteTone?: "warn" | "muted" } | null {
 	const branch = facts.branch;
 	if (!branch) {
 		// Not observed yet: still say the branch carries committed work.
@@ -405,8 +405,10 @@ function commitsRowView(facts: GitFacts, t: TFunction): { label: string; note?: 
 			? { note: t("inspector.git.someNotPushed", { count: branch.unpushed }), noteTone: "warn" }
 			: { note: t("inspector.git.pushed"), noteTone: "muted" };
 	// Conflicts with the base are a note on this row, not a row of their own.
-	// They outrank "pushed"; an unpushed warning stays beside them.
-	if (branch.conflicts && branch.base) {
+	// They outrank "pushed"; an unpushed warning stays beside them. A
+	// conflicting PR's card already shows them on its Conflicts row, which
+	// this row sits under.
+	if (branch.conflicts && branch.base && !prConflicting) {
 		const conflicts = t("inspector.git.conflictsWith", { base: branch.base });
 		return { label, note: push.noteTone === "warn" ? `${conflicts} · ${push.note}` : conflicts, noteTone: "warn" };
 	}

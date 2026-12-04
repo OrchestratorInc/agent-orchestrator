@@ -6879,7 +6879,7 @@ describe("SessionInspector branch summary", () => {
     expect(await screen.findByRole("button", { name: "Create PR" })).toBeInTheDocument();
   });
 
-  // Conflicts are a note on the commits row; being behind gets no row of its own.
+  // Without a conflicting PR to name them, conflicts are a note on the commits row; being behind gets no row of its own.
   it("notes conflicts with the base on the commits row, with no behind row", async () => {
     mockGitState({ committed: [changedFile("src/a.ts", 5, 0)] });
     renderWithQuery(<SessionInspector session={session([], { branchState: { ...pushed(2), base: "main", behind: 3, conflicts: true } })} />);
@@ -6936,6 +6936,12 @@ describe("SessionInspector branch summary", () => {
       undefined,
       (client) => seedPRSummaries(client, [conflicting]),
     );
+
+    // The PR's Conflicts row already shows the conflict, so the commits row under it says only where the push stands.
+    expect(await screen.findByTestId("pr-status-fact")).toHaveTextContent("Found");
+    expect(await branch().findByText("2 commits")).toBeInTheDocument();
+    expect(branch().getByText("pushed")).toBeInTheDocument();
+    expect(screen.queryByText("conflicts with main")).not.toBeInTheDocument();
 
     await userEvent.click(await screen.findByRole("button", { name: "Resolve conflicts" }));
 
