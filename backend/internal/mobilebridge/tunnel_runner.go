@@ -250,7 +250,7 @@ func (t *TunnelRunner) runOnce(ctx context.Context) error {
 	for scanner.Scan() {
 		line := scanner.Text()
 		t.Runtime.Line(line)
-		t.logger().Debug("cloudflared", "line", line)
+		logCloudflaredLine(t.logger(), line)
 		if health != nil && health.feed(line, time.Now()) {
 			markUnserved("cloudflare kept refusing the fixed tunnel's connector")
 		}
@@ -374,6 +374,17 @@ func edgeRefusedToken(line string) bool {
 		}
 	}
 	return false
+}
+
+// logCloudflaredLine logs one line of cloudflared's output at DEBUG, except the
+// edge refusing the token: that is the only record of Cloudflare's reason for a
+// refused fixed tunnel, so it stays at WARN, above the daemon's INFO default.
+func logCloudflaredLine(log *slog.Logger, line string) {
+	level := slog.LevelDebug
+	if edgeRefusedToken(line) {
+		level = slog.LevelWarn
+	}
+	log.Log(context.Background(), level, "cloudflared", "line", line)
 }
 
 // feed records one output line and reports whether the edge has refused the

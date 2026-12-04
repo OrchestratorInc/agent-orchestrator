@@ -1,8 +1,10 @@
 package mobilebridge
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -126,6 +128,24 @@ func TestEdgeRefusedToken(t *testing.T) {
 		if got := edgeRefusedToken(line); got != want {
 			t.Errorf("edgeRefusedToken(%q) = %v, want %v", line, got, want)
 		}
+	}
+}
+
+// The daemon logs at INFO, so a refusal's reason must not be a DEBUG record
+// (#9621, #9622), while the rest of cloudflared's chatter stays out.
+func TestLogCloudflaredLineKeepsRefusalReasonAtInfo(t *testing.T) {
+	var buf bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	logCloudflaredLine(log, refusedLine)
+	for _, line := range strings.Split(droppedLines, "\n") {
+		logCloudflaredLine(log, line)
+	}
+	got := buf.String()
+	if !strings.Contains(got, "level=WARN") || !strings.Contains(got, "Invalid tunnel secret") {
+		t.Fatalf("log = %q, want the refusal and its reason at WARN", got)
+	}
+	if strings.Contains(got, "Serve tunnel error") || strings.Contains(got, "Retrying connection") {
+		t.Fatalf("log = %q, want other cloudflared lines kept at DEBUG", got)
 	}
 }
 
