@@ -96,3 +96,28 @@ func TestUsageBrowserToolsBeforeAOBrowserIsNotAfter(t *testing.T) {
 		t.Fatalf("batches = %+v, %v; want one playwright_script, not after ao browser", batches, err)
 	}
 }
+
+func TestUsageBrowserToolsCountEveryToolInOneCommand(t *testing.T) {
+	s := sqlitetest.MustOpenAt(t, t.TempDir())
+	ctx := context.Background()
+	seedProject(t, s, "project")
+	s.SetUsageTelemetryAllowed(func() bool { return true })
+	session, err := s.CreateSession(ctx, sampleRecord("project"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	conversation, err := s.CreateConversation(ctx, "conv", domain.ConversationScopeSession, "project", session.ID, testNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpsertActivity(ctx, conversation.ID, "turn", domain.ConversationActivity{
+		ID: "a1", Kind: domain.ActivityKindCommand, Status: domain.ActivityStatusCompleted,
+		Detail: []byte(`{"command":"npx playwright test && ao browser snapshot"}`), ProviderItemID: "i1",
+	}, testNow); err != nil {
+		t.Fatal(err)
+	}
+	batches, err := s.DrainUsageBrowserTools(ctx, 1000, false, "install-one")
+	if err != nil || len(batches) != 1 || batches[0].Family != "playwright_script" || batches[0].Count != 1 || !batches[0].AfterAOBrowser {
+		t.Fatalf("batches = %+v, %v; want one playwright_script alongside ao browser", batches, err)
+	}
+}

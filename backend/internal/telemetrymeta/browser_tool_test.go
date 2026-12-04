@@ -1,6 +1,7 @@
 package telemetrymeta
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -47,6 +48,8 @@ func TestBrowserToolFamily(t *testing.T) {
 		{"ao browser after a separator", cmd, "", `{"command":"echo ok; ao browser snapshot"}`, BrowserToolAO},
 		{"ao browser on the line after a comment", cmd, "", "{\"command\":\"echo ok # note\\nao browser snapshot\"}", BrowserToolAO},
 		{"hash inside a word", cmd, "", `{"command":"echo a#b; ao browser snapshot"}`, BrowserToolAO},
+		{"playwright then ao browser", cmd, "", `{"command":"npx playwright test && ao browser snapshot"}`, "playwright_script,ao_browser"},
+		{"ao browser then headless twice", cmd, "", `{"command":"ao browser open x; chromium --headless a; chromium --headless b"}`, "ao_browser,headless_chrome"},
 		{"ao browser after cd", cmd, "", `{"command":"cd app && ao browser snapshot"}`, BrowserToolAO},
 		{"npx -y playwright with env", cmd, "", `{"command":"CI=1 npx -y playwright test"}`, BrowserToolPlaywrightScript},
 		{"npx --yes playwright", cmd, "", `{"command":"npx --yes playwright test"}`, BrowserToolPlaywrightScript},
@@ -57,7 +60,7 @@ func TestBrowserToolFamily(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			if got := BrowserToolFamily(test.kind, test.summary, []byte(test.detail)); got != test.want {
+			if got := strings.Join(BrowserToolUses(test.kind, test.summary, []byte(test.detail)), ","); got != test.want {
 				t.Fatalf("got %q, want %q", got, test.want)
 			}
 		})

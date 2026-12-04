@@ -26,23 +26,22 @@ type UsageBrowserToolBatch struct {
 }
 
 // recordUsageBrowserTool counts a newly stored chat activity that is browser
-// use, by family only. It runs inside the activity insert, so a replayed or
-// updated activity is not counted again. Standalone sessions are excluded.
+// use, once per family it used, by family only. It runs inside the activity
+// insert, so a replayed or updated activity is not counted again. Standalone
+// sessions are excluded.
 func (s *Store) recordUsageBrowserTool(ctx context.Context, db gen.DBTX, conversationID string, activity domain.ConversationActivity, now time.Time) error {
 	if !s.usageAllowed() {
 		return nil
 	}
-	family := telemetrymeta.BrowserToolFamily(activity.Kind, activity.Summary, activity.Detail)
-	if family == "" {
-		return nil
-	}
-	_, err := db.ExecContext(ctx, `INSERT INTO usage_browser_tool_counts (session_id, family, count, first_at)
-		SELECT c.session_id, ?, 1, ? FROM conversations c JOIN sessions s ON s.id = c.session_id
-		WHERE c.id = ? AND s.project_id IS NOT NULL
-		ON CONFLICT(session_id, family) DO UPDATE SET
-			count = MIN(usage_browser_tool_counts.count + 1, 1000000000)`, family, now, conversationID)
-	if err != nil {
-		return fmt.Errorf("count browser tool use: %w", err)
+	for _, family := range telemetrymeta.BrowserToolUses(activity.Kind, activity.Summary, activity.Detail) {
+		_, err := db.ExecContext(ctx, `INSERT INTO usage_browser_tool_counts (session_id, family, count, first_at)
+			SELECT c.session_id, ?, 1, ? FROM conversations c JOIN sessions s ON s.id = c.session_id
+			WHERE c.id = ? AND s.project_id IS NOT NULL
+			ON CONFLICT(session_id, family) DO UPDATE SET
+				count = MIN(usage_browser_tool_counts.count + 1, 1000000000)`, family, now, conversationID)
+		if err != nil {
+			return fmt.Errorf("count browser tool use: %w", err)
+		}
 	}
 	return nil
 }

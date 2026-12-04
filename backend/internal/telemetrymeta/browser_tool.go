@@ -3,6 +3,7 @@ package telemetrymeta
 import (
 	"encoding/json"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -124,10 +125,12 @@ func executableName(word string) string {
 	return strings.ToLower(word)
 }
 
-// shellBrowserFamily classifies a shell command by what it runs, never by
-// text inside its arguments.
-func shellBrowserFamily(command string) string {
-	family := ""
+// shellBrowserFamilies lists the families a shell command runs, in order and
+// without repeats, by what each simple command runs, never by text inside its
+// arguments. `ao browser` is listed like any other, so a command that also
+// runs Playwright counts both.
+func shellBrowserFamilies(command string) []string {
+	var families []string
 	for _, segment := range shellSegments(command) {
 		words := commandWords(segment)
 		if len(words) == 0 {
@@ -143,9 +146,7 @@ func shellBrowserFamily(command string) string {
 		found := ""
 		switch {
 		case exe == "ao" && arg(1) == "browser":
-			// Orchestrator's own browser is checked first: it decides
-			// after_ao_browser for anything else in the same command.
-			return BrowserToolAO
+			found = BrowserToolAO
 		case exe == "npx" && (arg(1) == "playwright" || ((arg(1) == "-y" || arg(1) == "--yes") && arg(2) == "playwright")):
 			found = BrowserToolPlaywrightScript
 		case (exe == "python" || exe == "python3") && arg(1) == "-m" && arg(2) == "playwright":
@@ -160,18 +161,19 @@ func shellBrowserFamily(command string) string {
 				}
 			}
 		}
-		if family == "" {
-			family = found
+		if found != "" && !slices.Contains(families, found) {
+			families = append(families, found)
 		}
 	}
-	return family
+	return families
 }
 
-// BrowserToolFamily classifies one chat activity into a browser tool family,
-// or "" when it is not browser use. It reads the tool's server and name (from
+// BrowserToolUses lists the browser tool families one chat activity used,
+// or nothing when it is not browser use. A shell command can run more than
+// one; an MCP call is one tool. It reads the tool's server and name (from
 // the detail, or Claude Code's mcp__server__tool name or title) and, for shell
 // commands, the command text. Nothing it reads is kept; only the family is.
-func BrowserToolFamily(kind domain.ActivityKind, summary string, detail []byte) string {
+func BrowserToolUses(kind domain.ActivityKind, summary string, detail []byte) []string {
 	var d struct {
 		Server   string `json:"server"`
 		ToolName string `json:"toolName"`
@@ -189,7 +191,7 @@ func BrowserToolFamily(kind domain.ActivityKind, summary string, detail []byte) 
 		if command == "" {
 			command = summary
 		}
-		return shellBrowserFamily(command)
+		return shellBrowserFamilies(command)
 	case domain.ActivityKindMCPTool:
 		server, tool := strings.TrimSpace(d.Server), strings.TrimSpace(d.ToolName)
 		if server == "" && tool == "" {
@@ -202,9 +204,11 @@ func BrowserToolFamily(kind domain.ActivityKind, summary string, detail []byte) 
 				server, tool = m[1], m[2]
 			}
 		}
-		return mcpBrowserFamily(server, tool)
+		if family := mcpBrowserFamily(server, tool); family != "" {
+			return []string{family}
+		}
 	}
-	return ""
+	return nil
 }
 
 func mcpBrowserFamily(server, tool string) string {

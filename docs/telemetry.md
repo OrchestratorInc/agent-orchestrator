@@ -539,10 +539,11 @@ product telemetry opt-out discards pending associations before export.
 `ao.usage.browser_tool_switch` is one summary per project session and browser
 tool family, with `project_telemetry_id`, `session_telemetry_id`, `kind`,
 `harness`, `family`, `count` (new uses since the last summary) and
-`after_ao_browser` (`true` when the session used `ao browser` before its first
-use of this family). The daemon classifies each new chat activity once, from
+`after_ao_browser` (`true` when the session used `ao browser` before, or in
+the same command as, its first use of this family). The daemon classifies each new chat activity once, from
 the MCP server and tool name (or Claude Code's `mcp__server__tool` title) or
-the shell command, into these families:
+the shell command, into these families (a shell command that runs several
+tools counts each):
 
 | `family` | What counts |
 | --- | --- |
