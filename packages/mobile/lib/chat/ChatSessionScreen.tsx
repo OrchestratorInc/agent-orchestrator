@@ -9,6 +9,7 @@ import { mobileReachablePreviewURL, restoreSession, resumeSessionAgent, type Das
 import { canRestore } from "../sessionStatus";
 import { haptics } from "../haptics";
 import { openGitHub } from "../openGitHub";
+import { LocalSessionApprovals } from "../approvals/LocalSessionApprovals";
 import { InlineBanner, type InlineBannerProps } from "../InlineBanner";
 import { pendingSwitchFor, requestedSwitchModel, type PendingAgentSwitch } from "../agentSwitch";
 import { useAgentSwitchMenu } from "./useAgentSwitchMenu";
@@ -63,7 +64,7 @@ import { useLastVerifiedConfig } from "../useLastVerifiedConfig";
 import { SessionStartupStatus } from "./SessionStartup";
 import type { TimelineStartup } from "./ChatTimeline";
 import { newestSequence, type SendAnchor } from "./timelineScroll";
-import { errorIdLabel, sessionStartupView, startupVisible } from "../session/sessionStartup";
+import { sessionStartupView, startupVisible } from "../session/sessionStartup";
 import { startSerialPoll } from "../session/serialPoll";
 import { STARTUP_POLL_MS } from "../session/startupPoll";
 import { useStartupSession } from "../session/useStartupSession";
@@ -232,8 +233,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	const recoverable = !terminated || restorable;
 	const failedStart = "projectName" in session || session.provisionState !== "failed"
 		? undefined
-		// The error ID, when the daemon sent one, goes on its own line under the reason.
-		: [session.provisionError || "The session did not finish starting.", errorIdLabel(session.provisionErrorId)].filter(Boolean).join("\n");
+		: session.provisionError || "The session did not finish starting.";
 	const interfaceTransitionActive = mobileInterfaceTransitionIsActive(interfaceSwitch.transition);
 	// The switch has finished but the route still shows Chat until the board's
 	// next poll; the card stays up through that gap instead of showing the
@@ -1002,7 +1002,9 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 
 	// Held back while the switch card is up: what they report (a stopped
 	// controller above all) is the handoff itself, not something to act on.
-	const banners = switchCardShown ? null : (
+	// A browser approval is not: it waits on the user either way, and times
+	// out unseen without a push, so it stays.
+	const statusBanners = switchCardShown ? null : (
 		<>
 			{interfaceTransitionActive ? (
 				<InlineBanner
@@ -1052,6 +1054,12 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 			{conversation.actionError && conversation.actionError !== conversation.error ? <DismissibleBanner copy={errorBanner("action", conversation.actionError)} dismissed={dismissedBanners} onDismiss={dismissBanner} tone="danger" icon="error" /> : null}
 			{rolledBack ? <DismissibleBanner copy={rolledBackBanner(rolledBack)} dismissed={dismissedBanners} onDismiss={dismissBanner} tone="muted" icon={{ ios: "arrow.uturn.backward", android: "undo" }} /> : null}
 			{conversation.pendingSends.map((pendingSend) => pendingSend.state === "failed" ? <InlineBanner key={pendingSend.id} tone="danger" icon="error" title="Message delivery uncertain" body={pendingSend.error || "Delivery failed"} action="Retry" secondary="Discard" onPress={() => void conversation.retrySend(pendingSend.id).catch(() => {})} onSecondary={() => void conversation.discardSend(pendingSend.id).catch(() => {})} /> : null)}
+		</>
+	);
+	const banners = (
+		<>
+			<LocalSessionApprovals sessionId={session.id} />
+			{statusBanners}
 		</>
 	);
 

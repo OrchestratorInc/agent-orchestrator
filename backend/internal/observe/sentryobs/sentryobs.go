@@ -34,7 +34,6 @@ import (
 	sqlite3 "modernc.org/sqlite"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/errid"
 )
 
 var enabled atomic.Bool
@@ -44,6 +43,11 @@ var installID atomic.Pointer[string]
 // send. The same hash picks the same installs in Electron main
 // (frontend/src/shared/sentry-config.ts installInErrorSample).
 var sampled atomic.Bool
+
+// fullRate is set for nightly builds: every install sends non-fatal errors,
+// tagged at rate 1, through the nightly key's daily rate limit
+// (frontend/src/shared/sentry-config.ts NIGHTLY_DAEMON_SENTRY_DSN).
+var fullRate atomic.Bool
 
 // plan is the install's AO Cloud plan, as the desktop last reported it
 // (frontend/src/shared/cloud-plan.ts). Every event is tagged with it, and a
@@ -204,6 +208,7 @@ var safeErrorCodes = map[string]struct{}{
 	"CODEX_ACCOUNT_MANAGEMENT_UNSUPPORTED":      {},
 	"CODEX_GLOBAL_CREDENTIAL_STORE_UNSUPPORTED": {},
 	"CODEX_RESET_CREDIT_UNSUPPORTED":            {},
+	"COMPUTER_USE_TIMELINE_UNREADABLE":          {},
 	"GITHUB_AUTH_TERMINAL_UNAVAILABLE":          {},
 	"HOOKS_UNAVAILABLE":                         {},
 	"HOOK_CALL_FAILED":                          {},
@@ -250,6 +255,9 @@ var safeErrorCodes = map[string]struct{}{
 	"AGENT_ENDPOINT_STORE_FAILED":         {},
 	"AGENT_ENDPOINT_UNAVAILABLE":          {},
 	"AGENT_SHUTDOWN_UNAVAILABLE":          {},
+	"AGENT_TOKENS_UNREADABLE":             {},
+	"AGENT_TOKEN_NOT_REVOKED":             {},
+	"AGENT_TOKEN_NOT_SAVED":               {},
 	"APPROVAL_AUDIT_UNREADABLE":           {},
 	"APPROVAL_DECISION_FAILED":            {},
 	"APPROVAL_POLICY_UNWRITABLE":          {},
@@ -260,6 +268,7 @@ var safeErrorCodes = map[string]struct{}{
 	"BROWSER_COMMAND_TIMEOUT":             {},
 	"CHAT_FIND_UNAVAILABLE":               {},
 	"CHAT_SIDE_STREAM_UNAVAILABLE":        {},
+	"CONNECTOR_SIGNIN_FAILED":             {},
 	"DEVICE_DELETE_FAILED":                {},
 	"DEVICE_PAIRING":                      {},
 	"DEVICE_UNPAIR_FAILED":                {},
@@ -314,7 +323,6 @@ func Init(cfg Config) error {
 	errorBudget.groups = make(map[string]errorBudgetGroup)
 	errorBudget.Unlock()
 	installID.Store(&cfg.InstallID)
-	sampled.Store(InstallInErrorSample(cfg.InstallID))
 	version := cfg.Release
 	if !safeRelease.MatchString(version) {
 		version = "unknown"
@@ -327,6 +335,8 @@ func Init(cfg Config) error {
 	}
 	release.Store(&version)
 	environment.Store(&channel)
+	fullRate.Store(channel == "nightly")
+	sampled.Store(fullRate.Load() || InstallInErrorSample(cfg.InstallID))
 	if cfg.DSN == "" {
 		return nil
 	}
@@ -546,10 +556,6 @@ func safeSentryTag(key, value string) bool {
 		return telemetrymeta.IsPanicKind(value)
 	case "error_code":
 		return safeErrorCode(value)
-	case "error_id":
-		// Ten digits can hold no text, so the pattern is the whole check.
-		id, ok := errid.Parse(value)
-		return ok && id.String() == value
 	case "sample_rate":
 		return value == sampledErrorRate || value == fatalErrorRate
 	case "plan":
@@ -599,32 +605,21 @@ func CaptureError(ctx context.Context, err error, tags map[string]string, finger
 }
 
 // withErrorTags adds the tags an error in err's chain declares through
-// SentryTags (a classified spawn failure's failed_step and cause), and its
-// error ID as error_id when it has one. They pass the same safeSentryTag
-// filter as every other tag; tags is never modified.
-//
-// The ID is read with errid.Of, not through SentryTags: errors.As finds only
-// the outermost error with that method, and the ID that counts is the deepest.
+// SentryTags (a classified spawn failure's failed_step and cause). They pass
+// the same safeSentryTag filter as every other tag; tags is never modified.
 func withErrorTags(tags map[string]string, err error) map[string]string {
 	var tagged interface{ SentryTags() map[string]string }
-	hasTags := err != nil && errors.As(err, &tagged)
-	id, hasID := errid.Of(err)
-	if !hasTags && !hasID {
+	if err == nil || !errors.As(err, &tagged) {
 		return tags
 	}
-	out := make(map[string]string, len(tags)+3)
+	out := make(map[string]string, len(tags)+2)
 	for k, v := range tags {
 		out[k] = v
 	}
-	if hasTags {
-		for k, v := range tagged.SentryTags() {
-			if _, taken := out[k]; !taken {
-				out[k] = v
-			}
+	for k, v := range tagged.SentryTags() {
+		if _, taken := out[k]; !taken {
+			out[k] = v
 		}
-	}
-	if _, taken := out["error_id"]; hasID && !taken {
-		out["error_id"] = id.String()
 	}
 	return out
 }
@@ -792,7 +787,7 @@ func applyTags(scope *sentry.Scope, level sentry.Level, tags map[string]string, 
 		plan = currentPlan()
 	}
 	scope.SetTag("plan", plan)
-	if level == sentry.LevelFatal || isPaidPlan(plan) {
+	if level == sentry.LevelFatal || isPaidPlan(plan) || fullRate.Load() {
 		scope.SetTag("sample_rate", fatalErrorRate)
 	} else {
 		scope.SetTag("sample_rate", sampledErrorRate)

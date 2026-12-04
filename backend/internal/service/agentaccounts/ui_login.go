@@ -16,9 +16,10 @@ import (
 // UILogin runs a provider CLI's own sign-in in the background for an account
 // folder, the way the harness's in-app sign-in does for the computer's own
 // login: the app shows its link, device code and code field instead of a
-// terminal. env points the CLI at the account's folder.
+// terminal. folder points the CLI at the account's folder and tells when
+// its sign-in lands there.
 type UILogin interface {
-	StartAccountLogin(ctx context.Context, harness domain.AgentHarness, method, secret string, env map[string]string) (string, error)
+	StartAccountLogin(ctx context.Context, harness domain.AgentHarness, method, secret string, folder ports.AgentAccountFolder) (string, error)
 	CancelAccountLogin(ctx context.Context, harness domain.AgentHarness, id string) error
 }
 
@@ -55,6 +56,12 @@ func methodKind(p domain.AgentAccountProvider, method string) (domain.AgentAccou
 		case "api_key":
 			return domain.AgentAccountKindMetered, true
 		}
+	case domain.AgentAccountProviderAgy:
+		// agy's own login menu: a Google account, or a Google Cloud project.
+		switch method {
+		case "browser", "cloud_project":
+			return domain.AgentAccountKindSubscription, true
+		}
 	}
 	return "", false
 }
@@ -83,8 +90,8 @@ func loginKind(op *login) domain.AgentAccountKind {
 
 // harnessOf is the harness whose CLI signs in an account of p.
 func harnessOf(p domain.AgentAccountProvider) domain.AgentHarness {
-	if p == domain.AgentAccountProviderCodex {
-		return domain.HarnessCodex
+	if harness, ok := domain.AgentHarnessFor(p); ok {
+		return harness
 	}
 	return domain.HarnessClaudeCode
 }
@@ -135,7 +142,15 @@ func (s *Service) startUILogin(ctx context.Context, p domain.AgentAccountProvide
 		discard()
 		return LoginStart{}, err
 	}
-	authOp, err := ui.StartAccountLogin(ctx, harnessOf(p), req.Method, req.Secret, provider.LaunchEnv(home))
+	folder := ports.AgentAccountFolder{
+		Env:  provider.LaunchEnv(home),
+		Args: homeArgs(provider, home),
+		SignedIn: func(ctx context.Context) bool {
+			identity, err := provider.Identity(ctx, home)
+			return err == nil && identity.SignedIn
+		},
+	}
+	authOp, err := ui.StartAccountLogin(ctx, harnessOf(p), req.Method, req.Secret, folder)
 	if err != nil {
 		discard()
 		return LoginStart{}, err

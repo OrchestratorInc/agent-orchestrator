@@ -35,6 +35,7 @@ export type ChatSendKeyMode = "enter" | "mod-enter";
 export type GlobalSettingsSection =
 	| "general"
 	| "harness"
+	| "connectors"
 	| "teams"
 	| "notifications"
 	| "billing"
@@ -85,7 +86,8 @@ export type SettingsModal =
 
 /** Worker detail view toggles — Changes (Git rail) is the default. */
 export type WorkbenchTab = "changes" | "files" | "terminal";
-export type InspectorView = "summary" | "reviews" | "browser" | "device" | "sideChat" | "subagents" | "files" | "artifacts" | "task";
+/** A tab's id: a panel, or one pull request's own tab (`pr:<url>`), so several can be open at once. */
+export type InspectorView = "summary" | "reviews" | "browser" | "device" | "sideChat" | "subagents" | "files" | "artifacts" | "task" | "pr" | "computerUse" | `pr:${string}`;
 
 /**
  * A background task listed in the side panel's Background tasks tab. `task` is
@@ -146,7 +148,7 @@ export type CloudReviewUiState = {
 export type InspectorSessionState = {
 	isOpen: boolean;
 	view: InspectorView;
-	/** Open modular inspector tabs for this session; `"summary"` is always pinned first. */
+	/** Open modular inspector tabs for this session, in order; Summary can be closed like the rest. */
 	openTabs?: InspectorView[];
 	/** The current non-empty browser content lifecycle has already been revealed. */
 	browserContentRevealed?: boolean;
@@ -156,6 +158,8 @@ export type InspectorSessionState = {
 	subagentsAvailable?: boolean;
 	/** An artifact was registered while the user was busy in Browser or Files. */
 	artifactsUnseen?: boolean;
+	/** A computer-use step arrived while the Computer Use tab was not visible. */
+	computerUseUnseen?: boolean;
 	/** Files tab: review changed files directly. Defaults to true; false shows the full tree. */
 	filesChangedOnly?: boolean;
 	/** Files tab: the branch and changes under review, shared by the docked and maximized explorers. Unset follows the default. */
@@ -328,7 +332,7 @@ export type UiState = {
 	diagnostics: boolean;
 	/** Drag center tabs side by side into split panes. Only takes effect in Developer mode. Default off. */
 	splitPanes: boolean;
-	/** Interface v2 (shell, surfaces, motion). Only takes effect in Developer mode. Default off. */
+	/** Interface v2 (shell, surfaces, motion). Only takes effect in Developer mode. Default on. */
 	newDesktopUi: boolean;
 	/** The PR view: a PR's own tab, its comments, stacks and actions. Only takes effect in Developer mode. Default off. */
 	prView: boolean;
@@ -498,6 +502,7 @@ export type UiState = {
 	setBrowserUnseen: (sessionId: string, unseen: boolean) => void;
 	setSubagentsAvailable: (sessionId: string, available: boolean) => void;
 	setArtifactsUnseen: (sessionId: string, unseen: boolean) => void;
+	setComputerUseUnseen: (sessionId: string, unseen: boolean) => void;
 	setFilesChangedOnly: (sessionId: string, changedOnly: boolean) => void;
 	setFilesSelection: (sessionId: string, selection: FilesSelection) => void;
 	/** Back to the checked-out branch and the default changes. */
@@ -632,18 +637,21 @@ function inspectorState(sessions: Record<string, InspectorSessionState>, session
 	return sessions[sessionId] ?? { isOpen: false, view: "summary" };
 }
 
-/** Ensures `"summary"` is always present in the modular inspector tab list while preserving reordered positions. */
+/**
+ * The modular inspector's open tabs, deduplicated in their order, with the shown
+ * view added. Summary can be closed like any tab; a list left empty falls back
+ * to it, so the sidebar always opens on something.
+ */
 export function normalizeInspectorOpenTabs(openTabs?: InspectorView[], includeView?: InspectorView): InspectorView[] {
 	const result: InspectorView[] = [];
-	for (const tab of openTabs ?? []) {
+	// A session with no saved tabs yet starts on Summary.
+	for (const tab of openTabs ?? ["summary"]) {
 		if (!result.includes(tab)) result.push(tab);
-	}
-	if (!result.includes("summary")) {
-		result.unshift("summary");
 	}
 	if (includeView && !result.includes(includeView)) {
 		result.push(includeView);
 	}
+	if (result.length === 0) result.push("summary");
 	return result;
 }
 
@@ -741,7 +749,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 	autoUpdateRemoteHosts: getLocalStorage()?.getItem(autoUpdateRemoteHostsStorageKey) === "true",
 	diagnostics: initialDiagnostics(),
 	splitPanes: getLocalStorage()?.getItem(splitPanesStorageKey) === "true",
-	newDesktopUi: getLocalStorage()?.getItem(newDesktopUiStorageKey) === "true",
+	newDesktopUi: getLocalStorage()?.getItem(newDesktopUiStorageKey) !== "false",
 	prView: getLocalStorage()?.getItem(prViewStorageKey) === "true",
 	modularSidebar: getLocalStorage()?.getItem(modularSidebarStorageKey) === "true",
 	windowTranslucency: readStoredWindowTranslucency(),
@@ -1076,11 +1084,12 @@ export const useUiStore = create<UiState>((set, get) => ({
 			const current = inspectorState(state.inspectorSessions, sessionId);
 			const browserUnseen = view === "browser" ? false : current.browserUnseen;
 			const artifactsUnseen = view === "artifacts" ? false : current.artifactsUnseen;
+			const computerUseUnseen = view === "computerUse" ? false : current.computerUseUnseen;
 			const openTabs = normalizeInspectorOpenTabs(current.openTabs, view);
 			return {
 				inspectorSessions: {
 					...state.inspectorSessions,
-					[sessionId]: { ...current, view, openTabs, browserUnseen, artifactsUnseen },
+					[sessionId]: { ...current, view, openTabs, browserUnseen, artifactsUnseen, computerUseUnseen },
 				},
 			};
 		}),
@@ -1090,16 +1099,16 @@ export const useUiStore = create<UiState>((set, get) => ({
 			const openTabs = normalizeInspectorOpenTabs(current.openTabs, view);
 			const browserUnseen = view === "browser" ? false : current.browserUnseen;
 			const artifactsUnseen = view === "artifacts" ? false : current.artifactsUnseen;
+			const computerUseUnseen = view === "computerUse" ? false : current.computerUseUnseen;
 			return {
 				inspectorSessions: {
 					...state.inspectorSessions,
-					[sessionId]: { ...current, view, openTabs, browserUnseen, artifactsUnseen },
+					[sessionId]: { ...current, view, openTabs, browserUnseen, artifactsUnseen, computerUseUnseen },
 				},
 			};
 		}),
 	closeInspectorTab: (sessionId, view) =>
 		set((state) => {
-			if (view === "summary") return state;
 			const current = inspectorState(state.inspectorSessions, sessionId);
 			const prevTabs = normalizeInspectorOpenTabs(current.openTabs);
 			const index = prevTabs.indexOf(view);
@@ -1260,6 +1269,17 @@ export const useUiStore = create<UiState>((set, get) => ({
 				inspectorSessions: {
 					...state.inspectorSessions,
 					[sessionId]: { ...current, artifactsUnseen },
+				},
+			};
+		}),
+	setComputerUseUnseen: (sessionId, computerUseUnseen) =>
+		set((state) => {
+			const current = inspectorState(state.inspectorSessions, sessionId);
+			if (Boolean(current.computerUseUnseen) === computerUseUnseen) return state;
+			return {
+				inspectorSessions: {
+					...state.inspectorSessions,
+					[sessionId]: { ...current, computerUseUnseen },
 				},
 			};
 		}),

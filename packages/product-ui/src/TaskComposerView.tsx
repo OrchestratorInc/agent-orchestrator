@@ -113,9 +113,6 @@ export type TaskComposerAttachments = {
 export type TaskComposerSubmission = {
 	showFallbackAction: boolean;
 	error?: string;
-	// Shown under the error text: the host's own detail for that error, such
-	// as its error ID.
-	errorNote?: ReactNode;
 	status?: string;
 	errorAction?: { label: string; onClick: () => void; input?: { label: string; value: string; onChange: (value: string) => void } };
 	isSubmitting: boolean;
@@ -393,10 +390,7 @@ export function TaskComposerView({
 							className="flex items-center justify-between gap-3 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
 							role="alert"
 						>
-							<div className="min-w-0">
-								<span>{submission.error}</span>
-								{submission.errorNote}
-							</div>
+							<span>{submission.error}</span>
 							{submission.errorAction ? (
 								<div className="flex shrink-0 items-center gap-2">
 									{submission.errorAction.input ? <input
