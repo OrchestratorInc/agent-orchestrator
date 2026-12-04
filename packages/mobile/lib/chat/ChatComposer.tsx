@@ -30,7 +30,7 @@ import {
 	type ComposerSuggestion,
 } from "./composerSuggestions";
 import { ComposerSuggestionPanel } from "./ComposerSuggestionPanel";
-import { ChatAttachmentMenu } from "./ChatAttachmentMenu";
+import { ChatAttachmentMenu, ComposerMenuAnchor } from "./ChatAttachmentMenu";
 import { ComposerAttachmentTray } from "./ComposerAttachmentTray";
 import { ComposerGlass, composerGlassSupported } from "./composer-glass";
 import { COMPOSER_DISC, COMPOSER_FIELD_HEIGHT, COMPOSER_FONT_SCALE_CAP, COMPOSER_HEIGHT, COMPOSER_RADIUS, composerStyleRules, useComposerFieldSize } from "./composerStyles";
@@ -1018,6 +1018,7 @@ function Composer({
 				if (effort.open || prList.open) setPillHeight(latestPillHeight.current);
 			}}>
 				<ComposerGlass radius={COMPOSER_RADIUS} />
+				<ComposerMenuAnchor>
 				{quotes.length ? <ScrollView style={styles.quotes} keyboardShouldPersistTaps="handled">
 					{quotes.map((quote) => <View key={quote.id} style={styles.quote}>
 						<Text numberOfLines={2} style={styles.quoteText} accessibilityLabel={`Quoted response: ${quote.text}`}>{quote.text}</Text>
@@ -1085,6 +1086,7 @@ function Composer({
 				{effort.open && pillHeight ? <EffortSliderOverlay choices={effort.choices} onChoose={effort.choose} onRelease={effort.release} bottom={pillHeight} /> : null}
 				{/* The session's PR list floats in the same place, over the chips. */}
 				{prList.open && pillHeight && pullRequests && onOpenPullRequest ? <PullRequestPickerOverlay bottom={pillHeight} rows={pullRequests.rows} onChoose={(pr) => { closePRList(); onOpenPullRequest(pr); }} /> : null}
+				</ComposerMenuAnchor>
 			</View>}
 		</Animated.View>
 	);

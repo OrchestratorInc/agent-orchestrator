@@ -1,28 +1,80 @@
-import { DropdownMenu, Host, Icon, RNHostView } from "@expo/ui/jetpack-compose";
-import { useState } from "react";
+import { Box, DropdownMenu, Host, Icon } from "@expo/ui/jetpack-compose";
+import { fillMaxSize } from "@expo/ui/jetpack-compose/modifiers";
+import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import { AppSymbol } from "../AppSymbol";
 import { KEEP_KEYBOARD, MenuRow, useCloseMenuOnBack } from "../composeMenu.android";
 import { useTheme, useThemeState } from "../ThemeProvider";
 import { materialDrawable } from "../toolbarIcon.android";
-import { iconSize, radius, stateOpacity, touchTarget } from "../tokens";
+import { iconSize, radius, space, stateOpacity, touchTarget } from "../tokens";
 import { chatMenuSymbols } from "./chatMenuIcons.types";
 import type { ChatAttachmentMenuProps } from "./ChatAttachmentMenu.types";
 import { COMPOSER_DISC } from "./composerStyles";
 
+/** The space between the composer and a menu opened from it, in dp. */
+export const COMPOSER_MENU_GAP = space.sm;
+
+type MenuAnchor = { open(items: ReactNode): void; close(): void };
+const AnchorContext = createContext<MenuAnchor | null>(null);
+
 /**
- * The composer's way to attach a photo or a file on Android: Compose's
- * dropdown, anchored to the plus. Like the model's and the approval mode's
- * menus beside it, the popup does not take focus, so the prompt keeps it and
- * the keyboard stays up while the menu is open; the menu opens just above the
- * composer, wherever the keyboard has put it.
+ * Where a menu opened from inside the composer is anchored on Android: the
+ * composer's whole panel, reaching COMPOSER_MENU_GAP above its top edge.
+ *
+ * Compose places a menu below its anchor when there is room and otherwise just
+ * above it. Anchored to the plus, which sits inside the panel, the menu opened
+ * over the composer's top edge with the keyboard down, and over its field with
+ * the keyboard up. The panel always ends at the keyboard or the screen's foot,
+ * so there is no room below it and the menu opens above, clear of the composer
+ * by the gap and aligned with its leading edge. Being inside the panel, the
+ * anchor follows it as the keyboard opens and closes and as the field grows.
+ *
+ * Wrap the panel's contents in it; the anchor draws nothing and takes no touches.
  */
-export function ChatAttachmentMenu({ disabled, canAttachFile, onChoosePhoto, onChooseFile }: ChatAttachmentMenuProps) {
+export function ComposerMenuAnchor({ children }: { children: ReactNode }) {
 	const t = useTheme();
 	const { scheme } = useThemeState();
-	const [open, setOpen] = useState(false);
-	const close = () => setOpen(false);
-	useCloseMenuOnBack(open, close);
+	const [items, setItems] = useState<ReactNode | null>(null);
+	// Compose keeps the popup until its exit has run, so the rows stay with it
+	// rather than emptying while it fades.
+	const shown = useRef<ReactNode>(null);
+	if (items) shown.current = items;
+	const close = useCallback(() => setItems(null), []);
+	const anchor = useMemo<MenuAnchor>(() => ({ open: (next) => setItems(next), close }), [close]);
+	useCloseMenuOnBack(items !== null, close);
+	return (
+		<AnchorContext.Provider value={anchor}>
+			<View pointerEvents="none" style={styles.anchor} testID="composer-menu-anchor">
+				<Host colorScheme={scheme} style={styles.anchorHost}>
+					<DropdownMenu expanded={items !== null} properties={KEEP_KEYBOARD} onDismissRequest={close} color={t.bgElevated} modifiers={[fillMaxSize()]}>
+						<DropdownMenu.Trigger>
+							<Box modifiers={[fillMaxSize()]} />
+						</DropdownMenu.Trigger>
+						<DropdownMenu.Items>{shown.current}</DropdownMenu.Items>
+					</DropdownMenu>
+				</Host>
+			</View>
+			{children}
+		</AnchorContext.Provider>
+	);
+}
+
+/**
+ * The composer's way to attach a photo or a file on Android: Compose's
+ * dropdown, opened over the composer (see ComposerMenuAnchor). Like the
+ * model's and the approval mode's menus, the popup does not take focus, so the
+ * prompt keeps it and the keyboard stays up while the menu is open.
+ */
+export function ChatAttachmentMenu(props: ChatAttachmentMenuProps) {
+	const anchor = useContext(AnchorContext);
+	// Outside a composer the plus anchors its own menu, still clear of it.
+	if (!anchor) return <View><ComposerMenuAnchor><AttachButton {...props} /></ComposerMenuAnchor></View>;
+	return <AttachButton {...props} />;
+}
+
+function AttachButton({ disabled, canAttachFile, onChoosePhoto, onChooseFile }: ChatAttachmentMenuProps) {
+	const t = useTheme();
+	const anchor = useContext(AnchorContext);
 	const button = { accessibilityRole: "button", accessibilityLabel: "Attach", accessibilityState: { disabled } } as const;
 	// A plus, not a paperclip: the composer is one row of three controls, and the
 	// clip read as an attachment badge on the field rather than a way in.
@@ -30,41 +82,33 @@ export function ChatAttachmentMenu({ disabled, canAttachFile, onChoosePhoto, onC
 	// inside a full touch target.
 	const glyph = <View style={[styles.disc, { backgroundColor: t.bgElevated }]}><AppSymbol name="add" size={iconSize.lg} color={t.textSecondary} /></View>;
 
-	if (disabled) return <View accessible {...button} style={[styles.trigger, styles.disabled]}>{glyph}</View>;
+	if (disabled || !anchor) return <View accessible {...button} style={[styles.trigger, styles.disabled]}>{glyph}</View>;
 
 	// No haptic: choosing opens the system picker, a move to another screen.
 	const choose = (pick: () => void) => {
-		close();
+		anchor.close();
 		pick();
 	};
 	const mark = (name: "photo" | "file") => <Icon source={materialDrawable(chatMenuSymbols[name].android)} size={iconSize.xl} tint={t.textSecondary} />;
+	const rows = (
+		<>
+			<MenuRow label="Choose Photo" leading={mark("photo")} onClick={() => choose(onChoosePhoto)} />
+			{canAttachFile ? <MenuRow label="Choose File" leading={mark("file")} onClick={() => choose(onChooseFile)} /> : null}
+		</>
+	);
 
+	// No ripple: the menu opening is the answer to the tap, and a ripple
+	// spreading out of the disc under it read as a stray click effect.
 	return (
-		<View testID="chat-attachment-menu">
-			<Host matchContents colorScheme={scheme}>
-				<DropdownMenu expanded={open} properties={KEEP_KEYBOARD} onDismissRequest={close} color={t.bgElevated}>
-					<DropdownMenu.Trigger>
-						<RNHostView matchContents>
-							{/* Compose's trigger is no accessibility node, so the plus is a
-							    button of its own that opens the menu. No ripple: the menu
-							    opening is the answer to the tap, and a ripple spreading out
-							    of the disc under it read as a stray click effect. */}
-							<Pressable {...button} onPress={() => setOpen(true)} style={styles.trigger}>
-								{glyph}
-							</Pressable>
-						</RNHostView>
-					</DropdownMenu.Trigger>
-					<DropdownMenu.Items>
-						<MenuRow label="Choose Photo" leading={mark("photo")} onClick={() => choose(onChoosePhoto)} />
-						{canAttachFile ? <MenuRow label="Choose File" leading={mark("file")} onClick={() => choose(onChooseFile)} /> : null}
-					</DropdownMenu.Items>
-				</DropdownMenu>
-			</Host>
-		</View>
+		<Pressable {...button} onPress={() => anchor.open(rows)} style={styles.trigger} testID="chat-attachment-menu">
+			{glyph}
+		</Pressable>
 	);
 }
 
 const styles = StyleSheet.create({
+	anchor: { position: "absolute", top: -COMPOSER_MENU_GAP, left: 0, right: 0, bottom: 0 },
+	anchorHost: { flex: 1 },
 	trigger: { width: touchTarget, height: touchTarget, alignItems: "center", justifyContent: "center" },
 	disc: { width: COMPOSER_DISC, height: COMPOSER_DISC, borderRadius: radius.pill, alignItems: "center", justifyContent: "center" },
 	disabled: { opacity: stateOpacity.disabled },

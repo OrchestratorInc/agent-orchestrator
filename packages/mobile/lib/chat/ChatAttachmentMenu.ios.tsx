@@ -1,4 +1,5 @@
 import { MenuView, type MenuAction, type NativeActionEvent } from "@expo/ui/community/menu";
+import type { ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
 import { AppSymbol } from "../AppSymbol";
 import { useTheme, useThemeState } from "../ThemeProvider";
@@ -6,6 +7,14 @@ import { iconSize, radius, stateOpacity, touchTarget } from "../tokens";
 import { chatMenuIcon } from "./chatMenuIcons";
 import { COMPOSER_DISC } from "./composerStyles";
 import type { ChatAttachmentMenuProps } from "./ChatAttachmentMenu.types";
+
+/**
+ * Android's anchor for menus opened from the composer (see ./ChatAttachmentMenu).
+ * SwiftUI places its menu itself, so on iOS the panel's contents pass through.
+ */
+export function ComposerMenuAnchor({ children }: { children: ReactNode }) {
+	return <>{children}</>;
+}
 
 /** The composer's way to attach a photo or a file: SwiftUI's pull-down menu. */
 export function ChatAttachmentMenu({ disabled, canAttachFile, onChoosePhoto, onChooseFile }: ChatAttachmentMenuProps) {
