@@ -94,9 +94,12 @@ With `--json` the object has three more fields, always present in this mode:
   person's message the reports were appended to, or reports from another
   task's workers in the same batch) counts for the reply, but workers it
   starts are not followed. Once a report turn has answered a worker's `done`
-  report and a turn for other work follows, that worker is done for this
-  task: if the orchestrator reuses it for the other work, its later reports
-  and turns are not this task's.
+  report, a turn for other work has started running, and the worker took up
+  new work after that, the worker is done for this task: its later reports
+  and turns are not this task's. A turn for other work alone does not
+  release it. A worker this task gave another assignment before that turn
+  started running stays this task's (an approval on that assignment still
+  reads `needs_input`), and a turn only queued on the worker does not count.
   The task reads `running` while a report from one of its workers has not
   reached the orchestrator yet (the daemon can hold a report for minutes,
   for example while another task's worker is still active) and while the

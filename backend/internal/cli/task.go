@@ -104,6 +104,9 @@ type taskResult struct {
 	waitInterrupted bool
 	// unread marks a status synthesized without a successful read (not printed).
 	unread bool
+	// refused: the daemon refused the read (GRANT_REFUSED or
+	// AGENT_TOKEN_INVALID), so the command exits with the refusal code.
+	refused bool
 	// reply is the agent's final reply to a done task, as recorded (printed
 	// only by `--until done`).
 	reply string
@@ -243,7 +246,9 @@ func newTaskCommand(ctx *commandContext) *cobra.Command {
 			"With --until done: 0 done (the agent's reply is printed), 1 failed, 3 waiting on the user,\n" +
 			"4 still in progress when the wait ended (default 30m); run `ao task wait <id> --until done` again.\n" +
 			"With --json, stdout is {status, taskId, sessionIds, reason, fix}; status is one of\n" +
-			"starting, queued, running, done, failed, needs_input.",
+			"starting, queued, running, done, failed, needs_input. With --until done it also has\n" +
+			"reply (the agent's final reply, \"\" unless done), replyTruncated, and workers\n" +
+			"([{sessionId, status, reason, reply, replyTruncated}] for an orchestrator task, else []).",
 		// Runnable so a mistyped subcommand (`ao task statuz`) is a usage
 		// error, exit 2, instead of help with exit 0. Bare `ao task` shows help.
 		Args: cobra.ArbitraryArgs,
@@ -299,9 +304,13 @@ func newTaskStartCommand(ctx *commandContext) *cobra.Command {
 			inProgress := res.Status == taskStatusStarting || res.Status == taskStatusQueued || res.Status == taskStatusRunning
 			switch {
 			case !opts.wait || res.waitTimedOut:
-			case untilDone && (inProgress || res.Status == taskStatusDone):
+			case untilDone && (inProgress || res.Status == taskStatusDone ||
+				((res.Status == taskStatusNeedsInput || res.Status == taskStatusFailed) && len(res.workers) > 0)):
 				// A done start reading still goes through the completion
-				// rules (an orchestrator may be answering its workers).
+				// rules (an orchestrator may be answering its workers), and a
+				// worker-derived outcome is read again with completion-mode
+				// worker attribution (a reused worker's other work is not
+				// this task's).
 				res = ctx.waitTaskDone(runCtx, res, opts.timeout)
 			case inProgress:
 				res = ctx.waitTask(runCtx, res, opts.timeout)
@@ -579,6 +588,9 @@ func taskResultExit(res taskResult) error {
 	}
 	switch res.Status {
 	case taskStatusFailed:
+		if res.refused {
+			return taskExitError{code: exitRefused, msg: "task read refused: " + msg}
+		}
 		return taskExitError{code: taskExitFailed, msg: "task failed: " + msg}
 	case taskStatusNeedsInput:
 		return taskExitError{code: taskExitNeedsInput, msg: "task is waiting on you: " + msg}
@@ -961,12 +973,13 @@ type taskSession struct {
 }
 
 type taskTurn struct {
-	ID            string    `json:"id"`
-	State         string    `json:"state"`
-	RequestedAt   time.Time `json:"requestedAt"`
-	RetryOfTurnID string    `json:"retryOfTurnId"`
-	ErrorMessage  string    `json:"errorMessage"`
-	FailureCode   string    `json:"failureCode"`
+	ID            string     `json:"id"`
+	State         string     `json:"state"`
+	RequestedAt   time.Time  `json:"requestedAt"`
+	StartedAt     *time.Time `json:"startedAt"`
+	RetryOfTurnID string     `json:"retryOfTurnId"`
+	ErrorMessage  string     `json:"errorMessage"`
+	FailureCode   string     `json:"failureCode"`
 }
 
 type taskActivity struct {
@@ -1162,8 +1175,12 @@ func (l reportList) workerReports(workers []string, readings []taskWorkerReport)
 const workerReportsHeader = "Reports since your previous turn:"
 
 // workerReportsEnvelope opens the reports the daemon appends to a person's
-// message when one arrives while reports wait for delivery.
-const workerReportsEnvelope = "<ao-worker-reports>"
+// message when one arrives while reports wait for delivery, as
+// "\n\n<ao-worker-reports>\n...\n</ao-worker-reports>" at the message's end.
+const (
+	workerReportsEnvelope      = "<ao-worker-reports>"
+	workerReportsEnvelopeClose = "</ao-worker-reports>"
+)
 
 // workerReportLine is one report in a worker-report message: its state and
 // the worker it came from.
@@ -1175,8 +1192,13 @@ type workerReportLine struct{ state, worker string }
 func parseWorkerReports(text string) []workerReportLine {
 	// Reports arrive as their own message, or appended to a person's next
 	// message inside a <ao-worker-reports> envelope; only that part counts.
-	if _, envelope, ok := strings.Cut(text, workerReportsEnvelope); ok {
-		text = envelope
+	// The daemon appends the envelope last, so the last opening tag before
+	// the closing one at the end is it; an earlier mention of the tag in the
+	// person's own text is not.
+	if strings.HasSuffix(text, workerReportsEnvelopeClose) {
+		if i := strings.LastIndex(text, "\n\n"+workerReportsEnvelope+"\n"); i >= 0 {
+			text = text[i+len("\n\n"+workerReportsEnvelope+"\n") : len(text)-len(workerReportsEnvelopeClose)]
+		}
 	}
 	if !strings.HasPrefix(strings.TrimSpace(text), workerReportsHeader) {
 		return nil
@@ -1293,16 +1315,19 @@ func (conv *taskConversation) workerFollowUps(turnID string, workers []string, c
 				reporting = append(reporting, line.worker)
 			}
 		}
-		if foreign {
+		if foreign && turn.StartedAt != nil {
 			// A turn with other work in it (on its own, or shared with this
-			// task's reports) may reassign a finished worker to that work.
+			// task's reports) may reassign a finished worker to that work,
+			// but only once it runs: a worker given work before then (by a
+			// turn of this task still running ahead of it) is still this
+			// task's. A queued turn has reassigned nothing yet.
 			for w := range finished {
 				if out.released[w] || slices.Contains(reporting, w) {
 					continue
 				}
 				if startedAfter == nil {
 					out.released[w] = true
-				} else if after, ok := startedAfter(w, turn.RequestedAt); ok && after {
+				} else if after, ok := startedAfter(w, *turn.StartedAt); ok && after {
 					out.released[w] = true
 				}
 			}
@@ -1381,16 +1406,23 @@ func (c *commandContext) fetchTaskSession(ctx context.Context, id string) (taskS
 }
 
 // workerStartedAfter reads each worker's latest turn once per evaluation. A
-// worker counts as started after a time only when its latest turn was
-// requested later; a zero time or an unreadable worker proves nothing.
+// worker counts as started after a time only when its effective turn (the
+// latest one not still queued) was requested later: a queued turn is not
+// evidence the worker took up other work, and must not hide an approval on
+// the turn it is running. A zero time or an unreadable worker proves nothing.
 func (c *commandContext) workerStartedAfter(ctx context.Context) workerStartedAfter {
 	latest := map[string]time.Time{}
 	read := map[string]bool{}
 	return func(worker string, at time.Time) (bool, bool) {
 		if !read[worker] {
 			read[worker] = true
-			if conv, err := c.fetchTaskConversation(ctx, taskID{session: worker, latest: true}); err == nil && len(conv.Turns) > 0 {
-				latest[worker] = conv.Turns[len(conv.Turns)-1].RequestedAt
+			if conv, err := c.fetchTaskConversation(ctx, taskID{session: worker, latest: true}); err == nil {
+				for i := len(conv.Turns) - 1; i >= 0; i-- {
+					if conv.Turns[i].State != "queued" {
+						latest[worker] = conv.Turns[i].RequestedAt
+						break
+					}
+				}
 			}
 		}
 		t, ok := latest[worker]
@@ -1559,7 +1591,9 @@ func (c *commandContext) observeTask(ctx context.Context, id taskID) (obs taskOb
 	if err != nil {
 		var apiErr apiResponseError
 		missing := errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound
-		return taskObservation{result: failedTask(id.String(), sessions, err.Error(), ""), readFailed: true, transient: isTransientReadErr(err), missing: missing}
+		failed := failedTask(id.String(), sessions, err.Error(), "")
+		failed.refused = errors.As(err, &apiErr) && isRefusalCode(apiErr.ErrorBody.Code)
+		return taskObservation{result: failed, readFailed: true, transient: isTransientReadErr(err), missing: missing}
 	}
 	defer func() { obs.result.sess = &sess }()
 	var conv *taskConversation
@@ -1630,7 +1664,9 @@ func (c *commandContext) observeTask(ctx context.Context, id taskID) (obs taskOb
 			fullCap := 0
 			res.replyCommand = transcriptCommand(id.session, 1, eval.replySequence+1, &fullCap, "")
 		} else if conv == nil {
-			res.replyCommand = "ao session history " + id.session
+			// Select the reply's own turn: the default page holds only the
+			// newest turns.
+			res.replyCommand = fmt.Sprintf("ao session history %s --offset %d --limit 1", id.session, max(eval.historyOffset, 0))
 		}
 	}
 	switch eval.failureCode {
@@ -1894,6 +1930,9 @@ type taskEvaluation struct {
 	// conversation entry's sequence (-1 for a terminal session's history).
 	reply         string
 	replySequence int64
+	// historyOffset is how many newer turns follow the reply's turn in a
+	// terminal session's history (`ao session history --offset`).
+	historyOffset int
 }
 
 // Why a task has not started yet.
@@ -2086,6 +2125,9 @@ func evaluateTerminalTask(sess taskSession) taskEvaluation {
 // covering at least the task's turn.
 type taskTerminalHistory struct {
 	turns []domain.HandoffTurn
+	// offsets[i] is how many newer turns the session has after turns[i]
+	// (`ao session history --offset`); nil when not known.
+	offsets []int
 	// unresolved: the task's turn could not be located in the history read.
 	unresolved bool
 }
@@ -2106,6 +2148,8 @@ func (c *commandContext) fetchTaskHistory(ctx context.Context, id taskID) (*task
 	}
 	// newest is newest-first, as the route pages it.
 	newest := page.Turns
+	// oldestOffset is the offset of a separately read oldest turn, or -1.
+	oldestOffset := -1
 	since, terminalTask := id.terminalSince()
 	switch {
 	case terminalTask:
@@ -2138,10 +2182,16 @@ func (c *commandContext) fetchTaskHistory(ctx context.Context, id taskID) (*task
 			return &taskTerminalHistory{unresolved: true}, nil
 		}
 		newest = append(newest, first.Turns[0])
+		oldestOffset = page.Total - 1
 	}
 	hist := &taskTerminalHistory{}
 	for k := len(newest) - 1; k >= 0; k-- {
 		hist.turns = append(hist.turns, newest[k])
+		offset := k // contiguous pages from the newest turn
+		if oldestOffset >= 0 && k == len(newest)-1 {
+			offset = oldestOffset
+		}
+		hist.offsets = append(hist.offsets, offset)
 	}
 	return hist, nil
 }
@@ -2289,7 +2339,8 @@ func evaluateTerminalHistory(sess taskSession, hist *taskTerminalHistory, id tas
 		return terminalTurnEndedWithoutReply(sess, "the agent's turn on this task ended without a reply (terminal session) and the session has since moved on to later work; it likely ended on an error such as a usage limit or a failed request, or was interrupted. It was submitted, so do not start it again")
 	}
 	if replied {
-		done := taskEvaluation{status: taskStatusDone, reason: "the agent finished its turn (terminal session history)", reply: turn.AgentResponse, replySequence: -1}
+		done := taskEvaluation{status: taskStatusDone, reason: "the agent finished its turn (terminal session history)", reply: turn.AgentResponse, replySequence: -1,
+			historyOffset: hist.newerTurns(idx)}
 		if terminalTask {
 			// Terminal history has no records of the workers the turn started,
 			// so this confirms the orchestrator's own turn only.
@@ -2568,4 +2619,17 @@ func (c *commandContext) waitTask(ctx context.Context, res taskResult, timeout t
 		out.Reason += " (last reading: " + last.Reason + ")"
 	}
 	return out
+}
+
+// isRefusalCode reports whether a daemon error code is a refusal (exit 5).
+func isRefusalCode(code string) bool {
+	return code == "GRANT_REFUSED" || code == "AGENT_TOKEN_INVALID"
+}
+
+// newerTurns is how many turns the session has after turns[i].
+func (h *taskTerminalHistory) newerTurns(i int) int {
+	if i < len(h.offsets) {
+		return h.offsets[i]
+	}
+	return len(h.turns) - 1 - i
 }

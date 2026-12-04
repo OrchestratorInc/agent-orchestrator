@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -32,6 +33,11 @@ func (c *commandContext) waitTaskDone(ctx context.Context, res taskResult, timeo
 	switch {
 	case res.Status == taskStatusDone && len(res.workers) > 0:
 		// An orchestrator's done reading is confirmed below like any other.
+	case (res.Status == taskStatusFailed || res.Status == taskStatusNeedsInput) && len(res.workers) > 0:
+		// `task start` read this without completion-mode worker attribution:
+		// a reused worker's approval or failure for other work may not belong
+		// to this task, so read again below before reporting it.
+		res.Status, res.Reason, res.Fix = taskStatusRunning, "re-reading the workers for this task", ""
 	case res.Status == taskStatusDone, res.Status == taskStatusFailed, res.Status == taskStatusNeedsInput:
 		return res
 	}
@@ -74,13 +80,17 @@ func (c *commandContext) waitTaskDone(ctx context.Context, res taskResult, timeo
 		obs.result = untilDoneView(obs.result)
 		readErr := readCtx.Err()
 		cancel()
+		if obs.readFailed && obs.missing {
+			// The task's session was deleted: no later read can show it finish.
+			return obs.result
+		}
 		if finishedReading(obs) {
 			if obs.result.Status == taskStatusDone && len(obs.result.workers) > 0 {
 				if heldDone == nil || !sameWorkers(*heldDone, obs.result) {
 					// A new worker's report gets its own full window.
 					heldSince = c.deps.Now()
 				}
-				if c.deps.Now().Sub(heldSince) < settleAfter(heldDone, obs.result) {
+				if !doneSettled(heldDone, obs.result, c.deps.Now().Sub(heldSince)) {
 					held := obs.result
 					heldDone = &held
 					c.deps.Sleep(min(taskDonePollInterval, deadline.Sub(c.deps.Now())))
@@ -179,8 +189,13 @@ func (c *commandContext) waitTaskDone(ctx context.Context, res taskResult, timeo
 	carryPendingReports(&final.result, reports)
 	final.result = untilDoneView(final.result)
 	cancel()
+	if final.readFailed && final.missing {
+		return final.result
+	}
+	// Time after the deadline does not count toward the report window: the
+	// wait ended inside it.
 	unsettled := final.result.Status == taskStatusDone && len(final.result.workers) > 0 &&
-		(heldDone == nil || !sameWorkers(*heldDone, final.result) || c.deps.Now().Sub(heldSince) < settleAfter(heldDone, final.result))
+		(heldDone == nil || !sameWorkers(*heldDone, final.result) || !doneSettled(heldDone, final.result, min(c.deps.Now().Sub(heldSince), deadline.Sub(heldSince))))
 	if finishedReading(final) && !unsettled {
 		return final.result
 	}
@@ -218,17 +233,31 @@ func (c *commandContext) waitTaskDone(ctx context.Context, res taskResult, timeo
 	return out
 }
 
-// sameWorkers reports whether two readings name the same workers.
+// sameWorkers reports whether two readings name the same workers, each on
+// the same turn: a worker that started another turn may write a new report,
+// so its window starts again.
 func sameWorkers(a, b taskResult) bool {
 	if len(a.workers) != len(b.workers) {
 		return false
 	}
 	for i := range a.workers {
-		if a.workers[i].SessionID != b.workers[i].SessionID {
+		if a.workers[i].SessionID != b.workers[i].SessionID || !a.workers[i].turnSince.Equal(b.workers[i].turnSince) {
 			return false
 		}
 	}
 	return true
+}
+
+// doneSettled reports whether an orchestrator task's done reading has stood
+// long enough, given the reading held before it and how long done has been
+// held. The first reading to show every report delivered is not enough on its
+// own: its conversation was read before its report list, so the answer turn
+// a just-delivered report starts may not be in it. A later reading confirms.
+func doneSettled(held *taskResult, res taskResult, elapsed time.Duration) bool {
+	if res.reportsKnown && res.allReported && (held == nil || !held.allReported) {
+		return false
+	}
+	return elapsed >= settleAfter(held, res)
 }
 
 // provisionalDone is an orchestrator task's done reading that has not yet
@@ -401,6 +430,12 @@ func capTaskReply(reply string, maxChars int, fullCmd string) (string, bool) {
 // status lines, the workers of an orchestrator task, and the final reply.
 func (c *commandContext) writeTaskDoneResult(cmd *cobra.Command, res taskResult, asJSON bool) error {
 	res.Fix = c.onHost(untilDoneFollowUp(res.Fix, res.TaskID))
+	// The full-reply commands run on the machine that ran the task.
+	res.replyCommand = c.onHostCommand(res.replyCommand)
+	res.workers = slices.Clone(res.workers)
+	for i := range res.workers {
+		res.workers[i].replyCommand = c.onHostCommand(res.workers[i].replyCommand)
+	}
 	// Reasons can carry agent or provider text: clean it for every output,
 	// including the exit message on stderr.
 	res.Reason = strings.TrimSpace(stripC1(sanitizeText(res.Reason)))
@@ -457,4 +492,15 @@ func (c *commandContext) writeTaskDoneResult(cmd *cobra.Command, res taskResult,
 		return err
 	}
 	return taskResultExit(res)
+}
+
+// onHostCommand qualifies a bare `ao ...` command (no backticks) for the
+// host this command ran against, as onHost does for a hint.
+func (c *commandContext) onHostCommand(cmd string) string {
+	if cmd == "" {
+		return ""
+	}
+	out := c.onHost("`" + cmd + "`")
+	out = strings.TrimPrefix(out, "`")
+	return strings.Replace(out, "`", "", 1)
 }
