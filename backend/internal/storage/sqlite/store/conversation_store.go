@@ -34,11 +34,11 @@ import (
 // storage layer.
 var ErrConversationNotFound = domain.ErrNoConversation
 
-// reviewBodyDetailLimit is the maximum rune count for a failure detail stored
+// ReviewBodyDetailLimit is the maximum rune count for a failure detail stored
 // on a review_run row. Long or multi-line provider errors (raw JSON, stack
 // traces) are capped and folded to a single line before storage so they read
 // cleanly in "ao review ls" and worker notice messages.
-const reviewBodyDetailLimit = 200
+const ReviewBodyDetailLimit = 200
 
 // ErrNoQueuedTurn reports an empty send queue. It is an ordinary outcome of
 // draining, not a failure.
@@ -1790,14 +1790,27 @@ func (s *Store) SettleTurnWithFailureCode(
 		return fmt.Errorf("settle running activities for turn %s: %w", turn.ID, err)
 	}
 	if turn.HandledByReviewID.Valid {
-		detail := domain.CapSingleLine(domain.SanitizeControlChars(errMessage), reviewBodyDetailLimit)
+		detail := domain.CapSingleLine(domain.SanitizeControlChars(errMessage), ReviewBodyDetailLimit)
 		if detail == "" {
 			// The turn settled as completed with no error (e.g. the reviewer
 			// ran out of allowed commands but AO did not classify it as
 			// failed). Use the reviewer's last assistant message as a human-
 			// readable hint so "ao review ls" shows something useful.
 			if lastMsg, msgErr := q.SelectLastAssistantMessageTextForTurn(ctx, sql.NullString{String: turn.ID, Valid: true}); msgErr == nil {
-				detail = domain.CapSingleLine(domain.SanitizeControlChars(lastMsg), reviewBodyDetailLimit)
+				lastMsg = domain.CapSingleLine(domain.SanitizeControlChars(lastMsg), ReviewBodyDetailLimit)
+				if lastMsg != "" {
+					// The assistant message is the reviewer talking to its user
+					// ("I could not complete the review…"), not an AO failure
+					// reason. Mark it as quoted so the CLI and the worker can
+					// tell it apart from an error string; a bare error-shaped
+					// detail reads as AO's own reason and blames the worker
+					// for permission declines it never made.
+					const reviewerLastMessagePrefix = `reviewer's last message: "`
+					budget := ReviewBodyDetailLimit - len(reviewerLastMessagePrefix) - 1
+					if capped := domain.CapSingleLine(lastMsg, budget); capped != "" {
+						detail = reviewerLastMessagePrefix + capped + `"`
+					}
+				}
 			}
 		}
 		if err := q.FailUnsubmittedReviewBatchForChatTurn(ctx, gen.FailUnsubmittedReviewBatchForChatTurnParams{
