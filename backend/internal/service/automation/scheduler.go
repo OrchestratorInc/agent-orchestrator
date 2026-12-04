@@ -216,7 +216,10 @@ func (s *Service) lastRunSession(ctx context.Context, store schedulerStore, defi
 		return "", false
 	}
 	session, found, err := store.GetSession(ctx, id)
-	if err != nil || !found || !s.continuable(ctx, definition, session) {
+	if err != nil || !found {
+		return "", false
+	}
+	if keep, err := s.continuable(ctx, definition, session); err != nil || !keep {
 		return "", false
 	}
 	if session.Activity.State == domain.ActivityExited {
@@ -246,20 +249,22 @@ func (s *Service) closeLastRunOrchestrator(ctx context.Context, store schedulerS
 	return nil
 }
 
-func (s *Service) continuable(ctx context.Context, definition domain.Automation, session domain.SessionRecord) bool {
+func (s *Service) continuable(ctx context.Context, definition domain.Automation, session domain.SessionRecord) (bool, error) {
 	if !definition.ContinueSession || session.IsTerminated || session.Kind != definition.Kind || domain.NormalizeSessionMode(session.Mode) != domain.SessionModeChat {
-		return false
+		return false, nil
 	}
 	harness := definition.Harness
-	if harness == "" && definition.ProjectID != "" {
-		if project, ok, err := s.store.GetProject(ctx, string(definition.ProjectID)); err == nil && ok {
-			harness = project.Config.Worker.Harness
-			if definition.Kind == domain.KindOrchestrator {
-				harness = project.Config.Orchestrator.Harness
-			}
+	if harness == "" {
+		project, ok, err := s.store.GetProject(ctx, string(definition.ProjectID))
+		if err != nil || !ok {
+			return false, err
+		}
+		harness = project.Config.Worker.Harness
+		if definition.Kind == domain.KindOrchestrator {
+			harness = project.Config.Orchestrator.Harness
 		}
 	}
-	return harness == "" || session.Harness == harness
+	return harness == "" || session.Harness == harness, nil
 }
 
 // Reconcile repairs crash-interrupted claims, projects durable completion, and
@@ -351,7 +356,11 @@ func (s *Service) completeAndAdoptActive(ctx context.Context, store schedulerSto
 				problems = append(problems, err)
 				continue
 			}
-			keep := s.continuable(ctx, definition, session)
+			keep, err := s.continuable(ctx, definition, session)
+			if err != nil {
+				problems = append(problems, err)
+				continue
+			}
 			ready, readyErr := store.AutomationSessionReadyToComplete(ctx, session.ID, run.ID, keep, now)
 			if readyErr != nil {
 				problems = append(problems, readyErr)
@@ -401,7 +410,11 @@ func (s *Service) completeAndAdoptActive(ctx context.Context, store schedulerSto
 			continue
 		}
 		if session.Kind == domain.KindOrchestrator && s.spawner != nil {
-			keep := s.continuable(ctx, definition, session)
+			keep, err := s.continuable(ctx, definition, session)
+			if err != nil {
+				problems = append(problems, err)
+				continue
+			}
 			finished, err := store.AutomationSessionReadyToComplete(ctx, session.ID, run.ID, keep, now)
 			if err != nil {
 				problems = append(problems, err)

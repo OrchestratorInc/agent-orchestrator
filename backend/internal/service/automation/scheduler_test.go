@@ -746,6 +746,12 @@ func TestContinueSessionStartsNewSessionWhenPreviousCannotTakeIt(t *testing.T) {
 			a.ContinueSession = false
 			s.automations["automation-1"] = a
 		}},
+		{name: "project default agent unreadable", edit: func(s *schedulerMemoryStore) {
+			a := s.automations["automation-1"]
+			a.Harness = ""
+			s.automations["automation-1"] = a
+			delete(s.projects, "scheduled")
+		}},
 		{name: "automation kind changed", edit: func(s *schedulerMemoryStore) {
 			a := s.automations["automation-1"]
 			a.Kind = domain.KindOrchestrator

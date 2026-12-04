@@ -86,14 +86,21 @@ SELECT EXISTS (
               JOIN conversation_turns t ON t.id = m.turn_id
               WHERE (c.session_id = s.id OR c.current_session_id = s.id) AND t.handled_by_session_id = s.id AND m.client_message_id <> ''
               LIMIT 1
-          ), (
+          ), CASE WHEN CAST(?2 AS BOOLEAN) THEN (
+              SELECT t.state FROM conversation_turns t
+              JOIN conversations c ON c.id = t.conversation_id
+              WHERE t.handled_by_session_id = s.id AND c.scope IN ('session', 'project')
+                AND t.rolled_back_at IS NULL AND t.promoted_to_turn_id IS NULL
+                AND t.branch_id = c.active_branch_id
+              ORDER BY t.requested_at, t.rowid LIMIT 1
+          ) ELSE (
               SELECT t.state FROM conversation_turns t
               JOIN conversations c ON c.id = t.conversation_id
               WHERE t.handled_by_session_id = s.id AND c.scope IN ('session', 'project')
                 AND t.rolled_back_at IS NULL AND t.promoted_to_turn_id IS NULL
                 AND t.branch_id = c.active_branch_id
               ORDER BY t.requested_at DESC, t.rowid DESC LIMIT 1
-          )) = 'completed')
+          ) END) = 'completed')
           OR (s.session_mode = 'tui' AND EXISTS (
               SELECT 1 FROM reports r
               WHERE r.id = (SELECT id FROM reports WHERE session_id = s.id ORDER BY created_at DESC, rowid DESC LIMIT 1)
@@ -115,7 +122,8 @@ type AutomationSessionReadyToCompleteParams struct {
 
 // Idle alone is not completion: a successful durable turn (Chat) or a settled
 // done report (TUI) is required, with no outstanding work or open PR. With
-// turn_only, a kept session's run completes when its own turn does.
+// turn_only, a kept session's run completes when its own turn does; the run
+// that started the session owns its first turn.
 func (q *Queries) AutomationSessionReadyToComplete(ctx context.Context, arg AutomationSessionReadyToCompleteParams) (bool, error) {
 	row := q.db.QueryRowContext(ctx, automationSessionReadyToComplete,
 		arg.SessionID,

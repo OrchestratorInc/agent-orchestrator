@@ -54,7 +54,7 @@ func TestAutomationChatCompletionRequiresSuccessfulSettledWork(t *testing.T) {
 			if err := s.UpdateSession(ctx, session); err != nil {
 				t.Fatal(err)
 			}
-			ready, err := s.AutomationSessionReadyToComplete(ctx, session.ID, "run-1", tc.turnOnly, testNow)
+			ready, err := s.AutomationSessionReadyToComplete(ctx, session.ID, "client-a", tc.turnOnly, testNow)
 			if err != nil || ready {
 				t.Fatalf("empty conversation ready=%v err=%v", ready, err)
 			}
@@ -85,7 +85,7 @@ func TestAutomationChatCompletionRequiresSuccessfulSettledWork(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			ready, err = s.AutomationSessionReadyToComplete(ctx, session.ID, "run-1", tc.turnOnly, testNow.Add(time.Minute))
+			ready, err = s.AutomationSessionReadyToComplete(ctx, session.ID, "client-a", tc.turnOnly, testNow.Add(time.Minute))
 			if err != nil || ready != tc.want {
 				t.Fatalf("ready=%v want=%v err=%v", ready, tc.want, err)
 			}
@@ -108,10 +108,19 @@ func TestAutomationKeptSessionRunIsJudgedByItsOwnTurn(t *testing.T) {
 	if err := s.SettleTurnByID(ctx, "turn-b", domain.TurnStateCompleted, "", testNow); err != nil {
 		t.Fatal(err)
 	}
-	for run, want := range map[domain.AutomationRunID]bool{"client-a": false, "client-b": true, "run-that-started-the-session": true} {
-		ready, err := s.AutomationSessionReadyToComplete(ctx, session.ID, run, true, testNow.Add(time.Minute))
-		if err != nil || ready != want {
-			t.Fatalf("%s: ready=%v want=%v err=%v", run, ready, want, err)
+	for _, tc := range []struct {
+		run      domain.AutomationRunID
+		turnOnly bool
+		want     bool
+	}{
+		{run: "client-a", turnOnly: true},
+		{run: "client-b", turnOnly: true, want: true},
+		{run: "run-that-started-the-session", turnOnly: true},
+		{run: "fresh-run", want: true},
+	} {
+		ready, err := s.AutomationSessionReadyToComplete(ctx, session.ID, tc.run, tc.turnOnly, testNow.Add(time.Minute))
+		if err != nil || ready != tc.want {
+			t.Fatalf("%s: ready=%v want=%v err=%v", tc.run, ready, tc.want, err)
 		}
 	}
 }
