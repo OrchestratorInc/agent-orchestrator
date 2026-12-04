@@ -551,3 +551,50 @@ export type CloudInterfaceTransitionStatus = {
 	reason?: string;
 	transition?: CloudInterfaceTransition;
 };
+
+// ---- Shared with the caller (share_handlers.go, session_participants_handlers.go)
+
+/** What a share grant lets its holder do: watch, or also write to the agent. */
+export type CloudShareRole = "viewer" | "editor";
+
+/** A project or one session of it that someone in another organization shared with the caller. */
+export type CloudSharedProject = {
+	grant: {
+		id: string;
+		role: CloudShareRole;
+		status: string;
+		modeCap?: string;
+		deniedCommands: string[];
+		redeemedAt: string;
+	};
+	project: CloudProject;
+	/** The caller already belongs to the project's organization: no grant was made. */
+	member?: boolean;
+	/** Set when one session was shared rather than the whole project. */
+	sessionId?: string;
+	sessionName?: string;
+	sharedByName?: string;
+	/** The team this reaches the caller through, when not shared with them directly. */
+	viaTeamId?: string;
+	viaTeamName?: string;
+	/** How the caller got it: from a link, shared directly, or through a team. */
+	source?: "link" | "direct" | "team";
+};
+
+/** One person in a shared session, with the role the control plane gives them there. */
+export type CloudSessionParticipant = {
+	userId: string;
+	name: string;
+	avatarUrl?: string;
+	/** "owner" is the session's creator; editor and viewer are share grants. */
+	role: "owner" | "member" | "editor" | "viewer";
+	/** Whether they have the session open now. */
+	present: boolean;
+	/** working while they hold the composer, waiting while in line for it. */
+	state: "working" | "waiting" | "idle";
+};
+
+export type CloudSharedSessionParticipants = {
+	sessionId: string;
+	participants: CloudSessionParticipant[];
+};

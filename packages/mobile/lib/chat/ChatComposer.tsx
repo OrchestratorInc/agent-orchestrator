@@ -148,7 +148,8 @@ function Composer({
 	steerUnavailable,
 	pending,
 	interrupting,
-	disabled,
+	disabled: disabledProp,
+	lockedPlaceholder,
 	onSend,
 	onAcknowledgeSend,
 	completedRetry,
@@ -214,6 +215,11 @@ function Composer({
 	pending?: boolean;
 	interrupting?: boolean;
 	disabled?: boolean;
+	/**
+	 * Locks the composer and says why in its place (a session shared with this
+	 * person only to watch), as the desktop's composerLockedPlaceholder does.
+	 */
+	lockedPlaceholder?: string;
 	onSend(text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[]): Promise<string>;
 	onAcknowledgeSend(id: string): Promise<void>;
 	completedRetry?: { id: string; draftText: string };
@@ -301,6 +307,8 @@ function Composer({
 	/** Nothing can be attached here (an organization whose plan takes no files): attach stays in place, dimmed. */
 	attachmentsUnavailable?: boolean;
 }) {
+	const locked = Boolean(lockedPlaceholder);
+	const disabled = disabledProp || locked;
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const fieldSize = useComposerFieldSize();
@@ -792,7 +800,7 @@ function Composer({
 		closeEffort();
 		showPRList();
 	}, [pullRequestListRequest, closeEffort, showPRList]);
-	const placeholder = stopped ? "Agent is stopped" : queuePlaceholder ?? (startingAgentName ? `${startingAgentName} is starting…` : deliveryPresentation.placeholder);
+	const placeholder = lockedPlaceholder ? lockedPlaceholder : stopped ? "Agent is stopped" : queuePlaceholder ?? (startingAgentName ? `${startingAgentName} is starting…` : deliveryPresentation.placeholder);
 	const prChip = pullRequests && onOpenPullRequest ? pullRequests : undefined;
 	const sendBlocked = Boolean(disabled || stopped || pending || submitting || (draftKey && !draftLoaded));
 	const nothingToSend = !hasDraft && attachments.length === 0;
@@ -809,7 +817,7 @@ function Composer({
 	>
 		<View style={styles.steerDisc}><AppSymbol name={steer} size={iconSize.sm} color={t.accent} /></View>
 	</Pressable> : null;
-	const attachMenu = <ChatAttachmentMenu disabled={stopped || submitting || Boolean(attachmentsUnavailable)} canAttachFile={Boolean(canEmbedFiles || fileUploads)} onChoosePhoto={() => void addImage()} onChooseFile={() => void addFile()} />;
+	const attachMenu = <ChatAttachmentMenu disabled={locked || stopped || submitting || Boolean(attachmentsUnavailable)} canAttachFile={Boolean(canEmbedFiles || fileUploads)} onChoosePhoto={() => void addImage()} onChooseFile={() => void addFile()} />;
 	// A denied mic still dictates from here: its tap opens Settings, where the
 	// microphone can be turned back on.
 	const canDictate = voice.state !== "unavailable";
@@ -827,8 +835,8 @@ function Composer({
 			: <Pressable
 				accessibilityRole="button"
 				accessibilityLabel={primary === "stopDictation" ? "Stop dictating" : primary === "transcribing" ? "Transcribing" : micDenied ? "Turn on microphone access in Settings" : "Dictate a message"}
-				accessibilityState={{ disabled: stopped || submitting || transcribing, busy: transcribing }}
-				disabled={stopped || submitting || transcribing}
+				accessibilityState={{ disabled: locked || stopped || submitting || transcribing, busy: transcribing }}
+				disabled={locked || stopped || submitting || transcribing}
 				android_ripple={sendFeedback.android_ripple}
 				onPress={() => { if (primary === "dictate") Keyboard.dismiss(); voice.toggleLatched(); }}
 				style={({ pressed }) => [styles.roundTarget, pressed && sendFeedback.pressed, (stopped || submitting) && styles.inactive]}
@@ -1089,7 +1097,7 @@ function Composer({
 							ref={inputRef}
 							onLayout={pasteLayout}
 							accessibilityLabel="Message the agent"
-							editable={!stopped && !submitting}
+							editable={!stopped && !submitting && !locked}
 							value={text}
 							onChangeText={(value) => { watchFieldBriefly(); latestText.current = value; setText(value); }}
 							onSelectionChange={(event) => setCursor(event.nativeEvent.selection.start)}

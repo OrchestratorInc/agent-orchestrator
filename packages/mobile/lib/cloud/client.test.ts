@@ -45,6 +45,18 @@ describe("cloud client", () => {
 		expect(calls[0].init.body).toBeUndefined();
 	});
 
+	it("reads what was shared with the person on the desktop's routes", async () => {
+		const { client, calls } = harness(() => ok({ shared: [], sessions: [] }));
+		await client.listSharedProjects();
+		await client.listSharedProjectSessions("org b", "p/1");
+		await client.listSessionParticipants("org-b", ["s1", "s 2"]);
+		expect(calls.map((call) => call.url)).toEqual([
+			"https://api.example.test/api/cloud/v1/shared/projects",
+			"https://api.example.test/api/cloud/v1/orgs/org%20b/shared/projects/p%2F1/sessions",
+			"https://api.example.test/api/cloud/v1/orgs/org-b/session-participants?sessionId=s1&sessionId=s%202",
+		]);
+	});
+
 	it("puts an Idempotency-Key on creates and sends only the given fields", async () => {
 		const { client, calls } = harness(() => ok({ session: { id: "s1" } }, 201));
 		await client.createSession("o", { projectId: "p", kind: "worker", harness: "codex", displayName: "Fix it", prompt: "Fix it" });
