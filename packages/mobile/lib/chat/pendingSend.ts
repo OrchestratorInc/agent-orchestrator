@@ -103,3 +103,14 @@ function switchTarget(providerSwitch: ProviderSwitchInput | undefined): string {
 export async function clearPendingSend(key: string, id: string): Promise<void> {
 	if ((await readPendingSend(key))?.id === id) await AsyncStorage.removeItem(key);
 }
+
+/**
+ * Whether a failed send is shown as a banner. One with files that failed in
+ * this composer is still in it, text and files, and the composer says so: its
+ * Send settles it with the machine and goes again. A banner on top showed the
+ * same failure twice, and after a long upload it was not always drawn. A
+ * restored one is no longer in the composer, so its banner carries Retry.
+ */
+export function failedSendBanner(pending: { state: string; hasAttachments: boolean; restored?: boolean }): boolean {
+	return pending.state === "failed" && !(pending.hasAttachments && !pending.restored);
+}
