@@ -17,6 +17,7 @@ import { getInstallId } from "./installId";
 import { launchNotificationResponse, markNotificationResponseHandled } from "./launchNotification";
 import { findHost } from "./hosts";
 import { notificationTarget } from "./notificationView";
+import { subscribeNotificationPreferences } from "./notificationPreferences";
 import { announcePairedDevice, configurePushHandler, ensureAndroidChannel, ensureApprovalCategory, onManualPushRegistration, registerForPush, retryPendingUnpairs } from "./push";
 import { useApp } from "./store";
 import { useCloud } from "./cloud/CloudProvider";
@@ -28,6 +29,8 @@ import { reportOpenedBy, sessionTargetInPath } from "./telemetry/uiUsageRegistry
 
 /** How long a Deny from the notification waits for its machine or organization. */
 const DENY_WAIT_MS = 2 * 60_000;
+/** How long notification settings rest before machines are told. */
+const PREFERENCES_SETTLE_MS = 500;
 
 // Set the foreground presentation policy before any notification can arrive.
 configurePushHandler();
@@ -130,6 +133,25 @@ export function PushManager(): null {
 
 	// Route notification taps: warm via the response listener, cold start via
 	// getLastNotificationResponseAsync (the listener alone misses the launch tap).
+	// A change in the phone's notification settings reaches every connected
+	// machine at once (one that is not connected learns on its next connect).
+	// Switches flipped in quick succession go out as one registration.
+	useEffect(() => {
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const off = subscribeNotificationPreferences(() => {
+			clearTimeout(timer);
+			timer = setTimeout(() => {
+				for (const config of connectedRef.current) {
+					void registerForPush(config, { ask: false }).catch((e) => console.warn("[push] registration failed", e));
+				}
+			}, PREFERENCES_SETTLE_MS);
+		});
+		return () => {
+			clearTimeout(timer);
+			off();
+		};
+	}, []);
+
 	useEffect(() => {
 		if (!navState?.key) return; // wait until navigation is ready to accept routes
 

@@ -15,6 +15,7 @@ import { getInstallId } from "./installId";
 import type { ServerConfig } from "./config";
 import { findHost, type HostMetadata } from "./hosts";
 import { classifyServerFailure, hasServer, type PushRegisterResult, type PushStatus } from "./pushStatus";
+import { loadNotificationPreferences, notificationPreferences, pushNotificationsFor } from "./notificationPreferences";
 import { withDeadline } from "./request";
 import { flushMachineUnpairs, queueMachineUnpair } from "./pendingUnpair";
 
@@ -306,11 +307,14 @@ async function registerForPushNow(
 		const paired = cfg.hostId ? await findHost(cfg.hostId) : null;
 		if (cfg.hostId && (!paired || paired.token !== cfg.password)) return { ok: false, reason: "not-configured" };
 		const hostName = paired?.name;
+		// The phone's own settings decide which of this machine's notifications it gets.
+		await loadNotificationPreferences();
 		await registerPushDevice(cfg, {
 			token,
 			platform: Platform.OS,
 			deviceName: Device.deviceName ?? undefined,
 			hostName,
+			notifications: pushNotificationsFor(notificationPreferences(), cfg.hostId),
 		});
 	} catch (e) {
 		const httpStatus = e instanceof ApiError ? e.status : undefined;
