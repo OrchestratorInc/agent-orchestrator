@@ -28,7 +28,7 @@ curl -fsSL https://orchestrator.inc/cli/install.sh | sh
 ao setup
 ```
 
-`ao setup` 会启动守护进程，检查编程代理和 GitHub 的登录状态，并注册该仓库。再次运行安装脚本即可升级；在 `sh` 后加上 `-s -- --nightly` 可安装最新的 nightly 版本。要让守护进程在重启后继续运行，请运行 `ao service install`。后续步骤请参阅[从你的编程代理使用 Orchestrator](/agent-setup)。CLI 和应用共用 `~/.ao`，因此之后可以再添加应用。
+`ao setup` 会启动守护进程，检查编程代理和 GitHub 的登录状态，并注册该仓库。再次运行安装脚本即可升级；在 `sh` 后加上 `-s -- --nightly` 可安装最新的 nightly 版本。要让守护进程在重启后继续运行，请运行 `ao service install`。后续步骤请参阅[从你的编程代理使用 Orchestrator](/agent-setup)。CLI 和应用共用 `~/.ao`，因此之后添加应用时，项目和会话都会保留。安装应用后，终端仍会运行这个 CLI 的 `ao`，所以请让两者保持相同版本：在应用安装或更新后再次运行安装脚本，或在应用设置的“通用”提示终端运行的是另一个 `ao` 时，在那里选择 **使用此应用的 ao**。
 
 <span id="optional-macos-install-with-homebrew" />
 <span id="install-with-a-package-manager" />

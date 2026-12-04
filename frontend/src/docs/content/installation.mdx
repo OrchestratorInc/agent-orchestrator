@@ -26,7 +26,7 @@ It downloads the CLI package for this machine from the latest release (about 90 
 ao setup
 ```
 
-`ao setup` starts the daemon, checks your coding agent and GitHub sign-ins, and registers the repository. Run the installer again to upgrade, or add `-s -- --nightly` after `sh` for the newest nightly. To keep the daemon running across reboots, run `ao service install`. [Use Orchestrator from your coding agent](/agent-setup) walks through the rest. The CLI and the app share `~/.ao`, so you can add the app later.
+`ao setup` starts the daemon, checks your coding agent and GitHub sign-ins, and registers the repository. Run the installer again to upgrade, or add `-s -- --nightly` after `sh` for the newest nightly. To keep the daemon running across reboots, run `ao service install`. [Use Orchestrator from your coding agent](/agent-setup) walks through the rest. The CLI and the app share `~/.ao`, so projects and sessions carry over if you add the app later. Your terminal keeps running this CLI's `ao` after you install the app, so keep the two on the same version: run the installer again after the app installs or updates, or, when the app's Settings (General) say your terminal runs a different `ao`, choose **Use this app's ao** there.
 
 <span id="optional-macos-install-with-homebrew" />
 ## Install with a package manager

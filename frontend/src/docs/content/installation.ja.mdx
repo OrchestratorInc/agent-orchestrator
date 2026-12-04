@@ -28,7 +28,7 @@ curl -fsSL https://orchestrator.inc/cli/install.sh | sh
 ao setup
 ```
 
-`ao setup` はデーモンを起動し、コーディングエージェントと GitHub のサインインを確認して、リポジトリを登録します。アップグレードするにはインストーラーをもう一度実行します。最新のナイトリーにするには `sh` の後に `-s -- --nightly` を付けます。再起動後もデーモンを動かし続けるには `ao service install` を実行します。続きは[コーディングエージェントから Orchestrator を使う](/agent-setup)を参照してください。CLI とアプリは `~/.ao` を共有するので、後からアプリを追加できます。
+`ao setup` はデーモンを起動し、コーディングエージェントと GitHub のサインインを確認して、リポジトリを登録します。アップグレードするにはインストーラーをもう一度実行します。最新のナイトリーにするには `sh` の後に `-s -- --nightly` を付けます。再起動後もデーモンを動かし続けるには `ao service install` を実行します。続きは[コーディングエージェントから Orchestrator を使う](/agent-setup)を参照してください。CLI とアプリは `~/.ao` を共有するので、後からアプリを追加してもプロジェクトとセッションは引き継がれます。アプリを入れた後もターミナルではこの CLI の `ao` が動くため、両者のバージョンを揃えてください。アプリのインストールや更新の後にインストーラーをもう一度実行するか、アプリの設定の「一般」に別の `ao` が動いていると表示されたら、そこで **このアプリの ao を使う** を選びます。
 
 <span id="optional-macos-install-with-homebrew" />
 <span id="install-with-a-package-manager" />

@@ -61,7 +61,7 @@ ao service install
 
 Stop the daemon with `ao stop`. That stops only the daemon: sessions keep their agent processes so they survive a daemon restart. To end them too, run `ao session kill <session-id>` for each session `ao session ls` lists, then `ao stop`.
 
-If a person installs the desktop app later, it uses the same `~/.ao` data, so projects and sessions carry over.
+If a person installs the desktop app later, it uses the same `~/.ao` data, so projects and sessions carry over. The app leaves `~/.local/bin/ao` alone, so the terminal keeps running this CLI, which does not update with the app. An older daemon refuses data a newer app has upgraded, so after the app installs or updates, run the installer again, or, when the app's Settings (General) say the terminal runs a different `ao`, choose **Use this app's ao** there.
 
 To remove the CLI install, run `ao stop`, then `ao service uninstall` if you installed the service, then delete `~/.ao/host` and `~/.local/bin/ao`. Your projects and sessions stay in `~/.ao`.
 
