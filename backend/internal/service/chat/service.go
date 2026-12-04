@@ -147,12 +147,85 @@ type Service struct {
 	providerSwitches   sync.Map // domain.SessionID -> chan struct{}, one switch at a time
 	terminalSwitcher   TerminalProviderSwitcher
 	agentChoices       AgentChoiceRecorder
+	turnContext        TurnContext
+	botHomeSync        BotHomeSync
 }
 
 // SetReportCoordinator installs the report piggyback hook after daemon wiring
 // has constructed both services.
 func (s *Service) SetReportCoordinator(coordinator *reportsvc.Coordinator) {
 	s.reports = coordinator
+}
+
+// TurnContext adds context the session should know about to the user's next
+// message, without a turn of its own: a bot's changed settings, say. Text is
+// empty when there is nothing to add. accept is called once the message is
+// recorded; until then the context stays pending, so a refused message does
+// not lose it.
+type TurnContext interface {
+	PrepareTurnContext(ctx context.Context, id domain.SessionID) (text string, accept func(context.Context) error, err error)
+}
+
+// SetTurnContext installs the hidden turn-context hook after daemon wiring has
+// constructed both services.
+func (s *Service) SetTurnContext(provider TurnContext) {
+	s.turnContext = provider
+}
+
+// BotHomeSync brings a bot home session's repo copies up to date before the
+// user's message reaches it, so the bot never plans from an old checkout. It
+// is the same refresh a bot invocation runs.
+type BotHomeSync interface {
+	SyncBotHome(ctx context.Context, id domain.SessionID) error
+}
+
+// SetBotHomeSync installs the bot home refresh after daemon wiring has
+// constructed both services.
+func (s *Service) SetBotHomeSync(hook BotHomeSync) {
+	s.botHomeSync = hook
+}
+
+// needsBotHomeSync reports a message the user wrote to a running bot home
+// session. A home session still starting places its copies itself.
+func (s *Service) needsBotHomeSync(record domain.SessionRecord, msg ports.ChatUserMessage) bool {
+	return s.botHomeSync != nil && record.Kind == domain.KindBot && !record.ProvisionState.IsProvisioning() &&
+		domain.UserSentMessage(msg.Origin, msg.SenderSessionID, msg.AuthoredByUser)
+}
+
+// syncBotHome refreshes a running bot home session's repo copies before a
+// message the user wrote. A refresh that fails refuses the message before
+// anything is recorded, so the user can retry it once the repo is fixed.
+func (s *Service) syncBotHome(ctx context.Context, record domain.SessionRecord) error {
+	if err := s.botHomeSync.SyncBotHome(ctx, record.ID); err != nil {
+		s.log.Warn("chat: refresh bot repo copies", "session", record.ID, "error", err)
+		return apierr.Conflict("BOT_HOME_SYNC_FAILED", "The bot's repo copies could not be updated, so the message was not sent: "+err.Error(), nil)
+	}
+	return nil
+}
+
+// The turn-context envelope trails the user's message, after any worker
+// reports, and is hidden from the timeline like them.
+const (
+	turnContextOpen  = "<ao-bot-context>"
+	turnContextClose = "</ao-bot-context>"
+)
+
+// withTurnContext appends pending turn context to a message the user sent.
+// The context only rides along: failing to read it never blocks the message.
+func (s *Service) withTurnContext(ctx context.Context, id domain.SessionID, msg *ports.ChatUserMessage) func(context.Context) error {
+	if s.turnContext == nil || !domain.UserSentMessage(msg.Origin, msg.SenderSessionID, msg.AuthoredByUser) {
+		return nil
+	}
+	text, accept, err := s.turnContext.PrepareTurnContext(ctx, id)
+	if err != nil {
+		s.log.Warn("chat: read pending turn context", "session", id, "error", err)
+		return nil
+	}
+	if strings.TrimSpace(text) == "" {
+		return nil
+	}
+	msg.Text += "\n\n" + turnContextOpen + "\n" + text + "\n" + turnContextClose
+	return accept
 }
 
 // controllerGate serializes start/stop for one session without making provider
@@ -1677,6 +1750,18 @@ func (s *Service) Send(
 	if err != nil {
 		return domain.ConversationTurn{}, err
 	}
+	if s.needsBotHomeSync(record, msg) {
+		// A retry of a message already recorded (its response was lost) is
+		// acknowledged as it is, with its payload checked, before a refresh
+		// that could fail and report a delivered message as not sent.
+		// A session with no conversation yet has recorded nothing to retry.
+		if found, err := s.sentMessageRetry(ctx, id, msg); found || (err != nil && !errors.Is(err, domain.ErrNoConversation)) {
+			return domain.ConversationTurn{}, err
+		}
+		if err := s.syncBotHome(ctx, record); err != nil {
+			return domain.ConversationTurn{}, err
+		}
+	}
 	var reports reportsvc.PreparedBatch
 	if s.reports != nil && msg.Origin != domain.MessageOriginAutomation {
 		var err error
@@ -1686,6 +1771,7 @@ func (s *Service) Send(
 		}
 		msg.Text = reports.AppendToUserMessage(msg.Text)
 	}
+	acceptTurnContext := s.withTurnContext(ctx, id, &msg)
 	var turn domain.ConversationTurn
 	if record.ProvisionState.IsProvisioning() || record.HibernatedAt != nil || behindAccountMove {
 		// Keep messages on the durable queue until provisioning finishes so a
@@ -1739,6 +1825,12 @@ func (s *Service) Send(
 		}
 		if err := s.reports.AcceptPiggyback(ctx, reports); err != nil {
 			return domain.ConversationTurn{}, fmt.Errorf("acknowledge worker reports: %w", err)
+		}
+	}
+	if acceptTurnContext != nil && turn.ID != "" {
+		// A retried client message (no new turn) leaves the context pending.
+		if err := acceptTurnContext(ctx); err != nil {
+			s.log.Warn("chat: settle delivered turn context", "session", id, "error", err)
 		}
 	}
 	return turn, nil
@@ -3339,7 +3431,8 @@ func (s *Service) relayChatTurn(
 	msg := s.resolveSteerSender(ctx, ports.ChatUserMessage{
 		Text: text, ClientMessageID: clientMessageID,
 		SenderSessionID: options.SenderSessionID, InteractionAt: options.InteractionAt,
-		Origin: domain.MessageOriginAutomation, AuthoredByUser: options.AuthoredByUser,
+		SenderDisplayName: options.SenderName,
+		Origin:            domain.MessageOriginAutomation, AuthoredByUser: options.AuthoredByUser,
 	})
 	// A relay never wakes a sleeping session inline: it queues and wakes in the
 	// background, as a user's send does. Waking here would hold the caller

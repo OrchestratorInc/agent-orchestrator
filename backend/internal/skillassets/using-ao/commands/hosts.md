@@ -10,7 +10,7 @@ this machine.
 ao login [--no-qr]
 ao logout
 ao hosts
-ao <task|session|project|send|orchestrator|pr|review|automation|cue|search> ... --host NAME
+ao <task|session|project|send|orchestrator|pr|review|automation|search> ... --host NAME
 ao remote [--show-password]
 ao remote on [--lan | --lan-only] [--label NAME] [--no-qr]
 ao remote off

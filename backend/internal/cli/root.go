@@ -54,6 +54,13 @@ func executeWithDeps(deps Deps, args []string) error {
 			(&commandContext{deps: deps}).emitCloudCommand(context.Background(), strings.TrimPrefix(path, "ao "), deps.Now(), err)
 		}
 	}
+	var dry dryRunResult
+	if errors.As(err, &dry) {
+		if dry.allowed {
+			return nil
+		}
+		return exitError{code: exitRefused, err: errors.New(dry.Error())}
+	}
 	return err
 }
 
@@ -275,7 +282,7 @@ func (d Deps) withDefaults() Deps {
 
 var hostCommands = map[string]bool{
 	"task": true, "session": true, "project": true, "send": true, "orchestrator": true,
-	"pr": true, "review": true, "automation": true, "cue": true, "search": true,
+	"pr": true, "review": true, "automation": true, "search": true,
 }
 
 // NewRootCommand builds a testable root command.
@@ -284,9 +291,13 @@ func NewRootCommand(deps Deps) *cobra.Command {
 	ctx := &commandContext{deps: deps}
 
 	root := &cobra.Command{
-		Use:           "ao",
-		Short:         "Agent Orchestrator",
-		Long:          "Agent Orchestrator manages the local daemon that supervises parallel coding-agent sessions.",
+		Use:   "ao",
+		Short: "Agent Orchestrator",
+		Long: "Agent Orchestrator manages the local daemon that supervises parallel coding-agent sessions.\n\n" +
+			"Start here:\n" +
+			"  ao setup --json                  Get this repository ready: daemon, agent, GitHub, project\n" +
+			"  ao task start \"<brief>\" --wait   Hand the project a task and confirm it started\n" +
+			"  ao task status <task-id>         Follow it (or ao task wait <task-id>)",
 		Version:       VersionString(),
 		SilenceUsage:  true,
 		SilenceErrors: true,
@@ -342,6 +353,7 @@ func NewRootCommand(deps Deps) *cobra.Command {
 	root.AddCommand(newPaneCommand(ctx))
 	root.AddCommand(newRenderCommand(ctx))
 	root.AddCommand(newMCPCommand(ctx))
+	root.AddCommand(newSkillsCommand())
 	root.AddCommand(newBrowserCommand(ctx))
 	root.AddCommand(newBrowserHostCommand())
 	root.AddCommand(newDeviceCommand(ctx))
@@ -361,7 +373,7 @@ func NewRootCommand(deps Deps) *cobra.Command {
 	root.AddCommand(newPRCommand(ctx))
 	root.AddCommand(newReviewCommand(ctx))
 	root.AddCommand(newAutomationCommand(ctx))
-	root.AddCommand(newCueCommand(ctx))
+	root.AddCommand(newBotCommand(ctx))
 	root.AddCommand(newConnectorCommand(ctx))
 	root.AddCommand(newSearchCommand(ctx))
 	root.AddCommand(newTokenCommand(ctx))
@@ -374,6 +386,7 @@ func NewRootCommand(deps Deps) *cobra.Command {
 	for _, cmd := range root.Commands() {
 		if hostCommands[cmd.Name()] {
 			cmd.PersistentFlags().StringVar(&ctx.host, "host", "", "Run on one of your account's machines, by name or ID from `ao hosts`")
+			cmd.PersistentFlags().BoolVar(&ctx.dryRun, "dry-run", false, "Say whether this caller may run the command, without running it")
 		}
 	}
 
@@ -386,6 +399,8 @@ type commandContext struct {
 	host        string
 	hostMu      sync.Mutex
 	hostID      string
+	dryRun      bool
+	dry         *dryRunResult
 	fromSession string
 	// cloud is this command's Orchestrator Cloud connection, made once.
 	cloud *cloudConn

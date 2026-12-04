@@ -1036,11 +1036,12 @@ describe("SessionInspector PR section", () => {
   };
 
   // The observer reads details only for the open PRs it follows, so a PR merged
-  // before then asks the daemon for them once, and says so if that fails.
-  it("reads a merged PR's missing details once, and stops showing them as loading when that fails", async () => {
+  // before then asks the daemon for them, and says so once that can't work.
+  // (A transient failure is retried with backoff: see usePRDetailsLoad.test.)
+  it("reads a merged PR's missing details, and stops showing them as loading when the read can't succeed", async () => {
     const merged = prSummary(9, "merged", { url: "https://example.com/pr/9" });
     postMock.mockImplementation(async (path: string) => path === "/api/v1/prs/{id}/details"
-      ? { data: undefined, error: { error: "internal", code: "INTERNAL", message: "GitHub is down" } }
+      ? { data: undefined, error: { error: "not_found", code: "PR_NOT_FOUND", message: "Unknown PR" } }
       : { data: { ok: true }, error: undefined });
     servePRTab(merged);
 
@@ -1050,6 +1051,110 @@ describe("SessionInspector PR section", () => {
       ["/api/v1/prs/{id}/details", { params: { path: { id: "9" } }, body: { prUrl: "https://example.com/pr/9" } }],
     ]);
     expect(pane.queryByText("Details load on the next sync.")).not.toBeInTheDocument();
+  });
+
+  // A Cloud session's PRs come from the control plane, which sends no details:
+  // its tab shows that PR, and says the details aren't there instead of a
+  // loading shape that never resolves.
+  it("shows a Cloud session's PR from the control plane, with no details shown as loading for good", async () => {
+    const cloudPR = prSummary(7, "open", { title: "Cloud-side title" });
+    const cloudSession = session([pr(7, "open", { url: cloudPR.url })], { cloud: { orgId: "cloud-org-1" } });
+    renderWithQuery(
+      <PRTabPane session={cloudSession} url={cloudPR.url} />,
+      undefined,
+      (client) => {
+        client.setQueryData(settingsQueryKey, {
+          defaultSessionMode: "tui", chatHarnesses: [], client: "", localEnabled: true,
+          cloudEnabled: true, cloudControlPlaneUrl: "https://cloud.example.test",
+        });
+        client.setQueryData(["cloud-session-scm-summary", "https://cloud.example.test", "cloud-org-1", "sess-1"], { prs: [cloudPR], linkedPrs: [] });
+      },
+    );
+
+    const pane = within(await screen.findByTestId("pr-tab-pane"));
+    // The control plane's summary, not the session's bare PR facts.
+    expect(pane.getByRole("heading", { name: "Cloud-side title" })).toBeInTheDocument();
+    const side = within(pane.getByTestId("pr-tab-side"));
+    expect(side.queryByTestId("pr-tab-side-loading")).not.toBeInTheDocument();
+    expect(side.getAllByText("Not available for this pull request yet.")).toHaveLength(2);
+    expect(pane.queryByText("Details load on the next sync.")).not.toBeInTheDocument();
+    // The local daemon has no details to read for a Cloud PR.
+    expect(postCallsFor("/api/v1/prs/{id}/details")).toHaveLength(0);
+  });
+
+  it("finds a Cloud PR whose tab was opened under another spelling of its URL", async () => {
+    const cloudPR = prSummary(7, "open", { url: "https://github.com/acme/repo/pull/7", title: "Cloud-side title" });
+    const tabUrl = "https://github.com/acme/repo/issues/7?tab=files";
+    renderWithQuery(
+      <PRTabPane session={session([pr(7, "open", { url: tabUrl })], { cloud: { orgId: "cloud-org-1" } })} url={tabUrl} />,
+      undefined,
+      (client) => {
+        client.setQueryData(settingsQueryKey, {
+          defaultSessionMode: "tui", chatHarnesses: [], client: "", localEnabled: true,
+          cloudEnabled: true, cloudControlPlaneUrl: "https://cloud.example.test",
+        });
+        client.setQueryData(["cloud-session-scm-summary", "https://cloud.example.test", "cloud-org-1", "sess-1"], { prs: [cloudPR], linkedPrs: [] });
+      },
+    );
+
+    const pane = within(await screen.findByTestId("pr-tab-pane"));
+    expect(pane.getByRole("heading", { name: "Cloud-side title" })).toBeInTheDocument();
+    expect(pane.queryByText("Loading pull request…")).not.toBeInTheDocument();
+  });
+
+  // The PR's own commit count is the provider's (issue #9595), not the local
+  // branch's, and it only exists once the PR's details are read.
+  describe.each([
+    ["classic card", { developerMode: false, prView: false }],
+    ["PR view card", { developerMode: true, prView: true }],
+  ])("the %s's commit count", (_name, flags) => {
+    beforeEach(() => useUiStore.setState(flags));
+
+    it("shows the provider's count once the details are read", async () => {
+      servePR(prSummary(7, "open", { url: "https://example.com/pr/7", commitCount: 3, detailsObservedAt: "2026-06-15T12:00:00Z" }));
+      expect(await screen.findByTestId("pr-commit-count")).toHaveTextContent("3 commits");
+    });
+
+    it("says nothing while the details load, even with a count already set", async () => {
+      postMock.mockImplementation(async () => new Promise(() => {}));
+      servePR(prSummary(7, "open", { url: "https://example.com/pr/7", commitCount: 4, detailsObservedAt: null }));
+      await screen.findAllByText(/PR 7/);
+      expect(screen.queryByTestId("pr-commit-count")).not.toBeInTheDocument();
+      expect(screen.queryByText(/\b0 commits\b/)).not.toBeInTheDocument();
+    });
+
+    it("never shows zero commits once the details are read", async () => {
+      servePR(prSummary(7, "open", { url: "https://example.com/pr/7", commitCount: 0, detailsObservedAt: "2026-06-15T12:00:00Z" }));
+      await screen.findAllByText(/PR 7/);
+      expect(screen.queryByTestId("pr-commit-count")).not.toBeInTheDocument();
+    });
+  });
+
+  it("has the classic card read a merged PR's missing details once, so its commit count can show", async () => {
+    useUiStore.setState({ developerMode: false, prView: false });
+    postMock.mockImplementation(async () => new Promise(() => {}));
+    servePR(prSummary(9, "merged", { url: "https://example.com/pr/9" }));
+    await screen.findAllByText(/PR 9/);
+    await waitFor(() => expect(postCallsFor("/api/v1/prs/{id}/details")).toEqual([
+      ["/api/v1/prs/{id}/details", { params: { path: { id: "9" } }, body: { prUrl: "https://example.com/pr/9" } }],
+    ]));
+  });
+
+  it("states the PR's own commit count in its tab's header, once read", async () => {
+    servePRTab(prSummary(7, "open", { url: "https://example.com/pr/7", commitCount: 1, detailsObservedAt: "2026-06-15T12:00:00Z" }));
+    const pane = within(await screen.findByTestId("pr-tab-pane"));
+    expect(pane.getByTestId("pr-tab-commit-count")).toHaveTextContent("1 commit");
+    expect(pane.getByTestId("pr-tab-commit-count")).not.toHaveTextContent("commits");
+  });
+
+  it.each([
+    ["while its details load", { commitCount: 2, detailsObservedAt: null }],
+    ["when the provider reported none", { commitCount: 0, detailsObservedAt: "2026-06-15T12:00:00Z" }],
+  ])("leaves the commit count out of the PR tab's header %s", async (_name, overrides) => {
+    postMock.mockImplementation(async () => new Promise(() => {}));
+    servePRTab(prSummary(7, "open", { url: "https://example.com/pr/7", ...overrides }));
+    const pane = within(await screen.findByTestId("pr-tab-pane"));
+    expect(pane.queryByTestId("pr-tab-commit-count")).not.toBeInTheDocument();
   });
 
   it("merges with the method picked in the PR's action menu", async () => {
@@ -2897,10 +3002,10 @@ describe("SessionInspector completion controls", () => {
   });
 
   it("keeps the confirmation dismissed after a termination failure", async () => {
-    postMock.mockResolvedValueOnce({
-      error: new Error("runtime teardown failed"),
-      response: { status: 500 },
-    });
+    // Only the kill fails; the PR card's one-time details read is not the termination.
+    postMock.mockImplementation(async (path: string) => path === "/api/v1/sessions/{sessionId}/kill"
+      ? { error: new Error("runtime teardown failed"), response: { status: 500 } }
+      : { data: { ok: true }, error: undefined });
     renderWithQuery(
       <SessionInspector
         session={session([pr(7, "merged")], { status: "merged" })}
@@ -2916,7 +3021,7 @@ describe("SessionInspector completion controls", () => {
       }),
     );
 
-    await waitFor(() => expect(postMock).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(postCallsFor("/api/v1/sessions/{sessionId}/kill")).toHaveLength(1));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(navigateMock).toHaveBeenCalledWith({
       to: "/projects/$projectId",
@@ -4601,8 +4706,9 @@ describe("SessionInspector summary reviews", () => {
 
   it("says when a PR's comments could not be read and reads them again on Retry", async () => {
     serveProviderPR(prSummary(3, "open"));
+    // An answer another read can't change, so no backoff (usePRDetailsLoad.test covers that).
     postMock.mockImplementation(async (path: string) => path === "/api/v1/prs/{id}/details"
-      ? { error: { code: "PR_DETAILS_FAILED", message: "provider unavailable" }, response: { status: 502 } }
+      ? { error: { code: "PR_NOT_FOUND", message: "Unknown PR" }, response: { status: 404 } }
       : { data: { ok: true } });
 
     renderWithQuery(<SessionInspector session={session([pr(3, "open")])} />);
@@ -4625,8 +4731,9 @@ describe("SessionInspector summary reviews", () => {
         unresolvedBy: [{ reviewerId: "maya", count: 1, links: [{ body: "Guard this optional value.", file: "src/panel.tsx", line: 42, url: "https://github.com/acme/repo/pull/3#discussion_r9", autoInjectReview: false }] }],
       },
     }));
+    // An answer another read can't change, so no backoff (usePRDetailsLoad.test covers that).
     postMock.mockImplementation(async (path: string) => path === "/api/v1/prs/{id}/details"
-      ? { error: { code: "PR_DETAILS_FAILED", message: "provider unavailable" }, response: { status: 502 } }
+      ? { error: { code: "PR_NOT_FOUND", message: "Unknown PR" }, response: { status: 404 } }
       : { data: { ok: true } });
 
     renderWithQuery(<SessionInspector session={session([pr(3, "open")])} />);

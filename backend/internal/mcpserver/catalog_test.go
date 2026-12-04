@@ -39,18 +39,12 @@ func (d *fakeDaemon) last(t *testing.T, method, path string) daemonCall {
 	return daemonCall{}
 }
 
-const availabilityRoute = "GET /api/v1/connectors/availability"
-
 const bypassConversation = `{"settings":{"approvalMode":"bypass-permissions"}}`
 
 func startFakeDaemon(t *testing.T, routes map[string]func() (int, string)) *fakeDaemon {
 	t.Helper()
 	daemon := &fakeDaemon{routes: routes}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if _, custom := daemon.routes[availabilityRoute]; !custom && r.Method+" "+r.URL.Path == availabilityRoute {
-			_, _ = io.WriteString(w, `{"enabled":true}`)
-			return
-		}
 		body, _ := io.ReadAll(r.Body)
 		daemon.mu.Lock()
 		daemon.calls = append(daemon.calls, daemonCall{r.Method, r.URL.Path, r.URL.RawQuery, string(body), r.Header.Get("Authorization"), r.Header.Get("X-AO-Caller-Session")})
@@ -339,24 +333,6 @@ func TestSessionPathDefaultsToThisSession(t *testing.T) {
 		t.Fatalf("pr_status = %s", text)
 	}
 	daemon.last(t, "GET", "/api/v1/sessions/ao-1/pr")
-}
-
-func TestCatalogToolsAreHiddenWhileDeveloperModeIsOff(t *testing.T) {
-	daemon := startFakeDaemon(t, map[string]func() (int, string){availabilityRoute: fixed(200, `{"enabled":false}`)})
-	replies := runMCP(t, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, mcpCall("session_read", map[string]any{"session": "ao-2"}))
-	for _, tool := range replies[0].Result.Tools {
-		if _, ok := findCatalogTool(tool.Name); ok {
-			t.Errorf("tool %q is listed while Developer mode is off", tool.Name)
-		}
-	}
-	if replies[1].Error == nil || !strings.Contains(replies[1].Error.Message, "unknown tool") {
-		t.Fatalf("session_read while off = %+v", replies[1])
-	}
-	for _, call := range daemon.seen() {
-		if call.path != "/api/v1/connectors/availability" {
-			t.Errorf("a hidden tool reached the daemon: %+v", call)
-		}
-	}
 }
 
 func TestDaemonErrorsReachTheAgentAsToolErrors(t *testing.T) {
