@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientContext, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useContext, useEffect } from "react";
+import { useCallback, useContext, useEffect, useSyncExternalStore } from "react";
 import type { components } from "../../api/schema";
 import { apiClient, eventStreamBaseUrl, getApiBaseUrl, hasTrustedApiBaseUrl, subscribeApiBaseUrl } from "../lib/api-client";
 import { apiErrorException } from "../lib/api-error-exception";
@@ -148,19 +148,17 @@ export function useComposerCanvas(sessionId: string | undefined, wanted: boolean
 	const appClient = useContext(QueryClientContext);
 	const client = appClient ?? detachedQueryClient;
 	const developerMode = useUiStore((state) => state.developerMode);
-	// The shell polls settings into the cache ("settings", useSettingsPolling);
-	// the composer only reads that entry and never fetches it itself.
-	const setting = useQuery<{ canvas?: boolean } | null, Error, boolean>({
-		queryKey: ["settings"],
-		queryFn: () => null,
-		select: (settings) => settings?.canvas === true,
-		staleTime: Number.POSITIVE_INFINITY,
-		enabled: false,
-	}, client);
+	// The shell polls settings into the cache ("settings", useSettingsPolling).
+	// The composer reads that entry straight from the cache: an observer, even a
+	// disabled one, would hand the shared query its own fetch function.
+	const canvasOn = useSyncExternalStore(
+		useCallback((onChange) => client.getQueryCache().subscribe(onChange), [client]),
+		() => client.getQueryData<{ canvas?: boolean }>(["settings"])?.canvas === true,
+	);
 	const query = useQuery({
 		queryKey: sessionCanvasQueryKey(sessionId ?? ""),
 		queryFn: ({ signal }) => fetchCanvas(sessionId ?? "", signal),
-		enabled: Boolean(appClient) && developerMode && setting.data === true && wanted && Boolean(sessionId),
+		enabled: Boolean(appClient) && developerMode && canvasOn && wanted && Boolean(sessionId),
 		staleTime: 30_000,
 		retry: false,
 	}, client);

@@ -15,3 +15,18 @@ describe("storeCanvas", () => {
 		expect(client.getQueryData<SessionCanvas>(key)?.revision).toBe(10);
 	});
 });
+
+describe("useComposerCanvas", () => {
+	it("reads the canvas setting without taking over the shared settings query", async () => {
+		const { renderHook, waitFor } = await import("@testing-library/react");
+		const { createElement } = await import("react");
+		const { QueryClientProvider } = await import("@tanstack/react-query");
+		const { useComposerCanvas } = await import("./useSessionCanvas");
+		const client = new QueryClient();
+		client.setQueryData(["settings"], { canvas: true });
+		const wrapper = ({ children }: { children: React.ReactNode }) => createElement(QueryClientProvider, { client }, children);
+		renderHook(() => useComposerCanvas("s1", false), { wrapper });
+		await waitFor(() => expect(client.getQueryCache().find({ queryKey: ["settings"] })?.getObserversCount()).toBe(0));
+		expect(client.getQueryData(["settings"])).toEqual({ canvas: true });
+	});
+});
