@@ -149,6 +149,7 @@ import { createTrayLifecycle, isTrayEnabled } from "./main/tray-lifecycle";
 import { createDesktopQuitController, hideWindowsForQuit } from "./main/desktop-quit";
 import { requestDesktopShutdown } from "./main/desktop-shutdown";
 import { createQuitConfirmController } from "./main/quit-confirm";
+import { notificationHeldOut, type NotificationShowResult } from "./shared/notification-holdout";
 import { buildQuitEvent, createQuitTelemetry, DAEMON_FLUSH_WAIT_MS, QUIT_EVENT_HOLD_MS, type QuitMethod, type QuitProperties } from "./main/quit-telemetry";
 import {
 	TRAY_RENDERER_READY_CHANNEL,
@@ -4054,6 +4055,32 @@ ipcMain.handle("telemetry:setPlan", (event, plan: unknown) => {
 	return true;
 });
 ipcMain.handle("telemetry:getGithubLogin", () => telemetryIdentity.githubLogin());
+// The version of the daemon this desktop is connected to (it may reuse a
+// running daemon of another release), stamped as daemon_version.
+ipcMain.handle("telemetry:getDaemonVersion", async (): Promise<string | null> => {
+	if (daemonStatus.state !== "ready" || !daemonStatus.port) return null;
+	try {
+		const response = await fetch(`http://127.0.0.1:${daemonStatus.port}/api/v1/telemetry/identity`, { signal: AbortSignal.timeout(1500) });
+		const identity = response.ok ? await response.json() as { daemonVersion?: unknown } : {};
+		return typeof identity.daemonVersion === "string" ? identity.daemonVersion : null;
+	} catch {
+		return null;
+	}
+});
+// Live sessions per display status, for the ao.app.active heartbeat. Counts only.
+ipcMain.handle("telemetry:getSessionStates", async (): Promise<Record<string, unknown> | null> => {
+	// The heartbeat fires at launch, often before the daemon answers: wait a
+	// little for it rather than send no counts.
+	// ponytail: fixed 5 s poll; an event on daemon ready if the wait matters.
+	for (let waited = 0; daemonStatus.state !== "ready" && waited < 5_000; waited += 250) await new Promise((resolve) => setTimeout(resolve, 250));
+	if (daemonStatus.state !== "ready" || !daemonStatus.port) return null;
+	try {
+		const response = await fetch(`http://127.0.0.1:${daemonStatus.port}/internal/telemetry/session-states`, { signal: AbortSignal.timeout(1500) });
+		return response.ok ? await response.json() as Record<string, unknown> : null;
+	} catch {
+		return null;
+	}
+});
 ipcMain.handle("telemetry:getLifetimeSessions", () => {
 	// Asked right after a session was created: work may have started.
 	void exitFeedbackFacts.refresh(true);
@@ -4571,13 +4598,18 @@ const taggedToasts = createTaggedToasts<ElectronNotification>();
 
 ipcMain.handle(
 	"notifications:show",
-	(_event, notification: { id: string; title: string; body?: string; type?: string; watched?: boolean; tag?: string; alertWhenFocused?: boolean }) => {
-		if (!notification.id || !mainWindow) return;
+	(_event, notification: { id: string; title: string; body?: string; type?: string; watched?: boolean; tag?: string; alertWhenFocused?: boolean }): NotificationShowResult => {
+		const none: NotificationShowResult = { toasted: false, heldOut: false };
+		if (!notification.id || !mainWindow) return none;
 		// "Already looking" = the window has focus, or the renderer reports the
 		// prompt itself is on screen (`watched`). Visual signals are skipped then.
 		// A cloud mention or aside reply about a session not on screen alerts
 		// even while the window has focus (`alertWhenFocused`).
 		const looking = alreadyLooking(mainWindow.isFocused(), notification);
+		// Holdout (off for every type): a held-out install gets no toast, sound
+		// or bounce, only the in-app row. Decided where a toast would show.
+		const wouldToast = (!looking || showsWhileLooking(notification.type)) && shouldToast(notification, ElectronNotification.isSupported());
+		if (wouldToast && notificationHeldOut(notification.type, lastTelemetryBootstrap?.experimentCohort)) return { toasted: false, heldOut: true };
 		// On Linux the sound ignores that guess: Wayland gives apps no reliable
 		// visibility, so a window parked on another workspace still reports
 		// focused/visible and would otherwise stay silent. macOS and Windows
@@ -4587,7 +4619,7 @@ ipcMain.handle(
 			soundNotificationsEnabled &&
 			(process.platform === "linux" || !looking);
 		if (playsSound) playNotificationSound();
-		if (looking && !showsWhileLooking(notification.type)) return;
+		if (looking && !showsWhileLooking(notification.type)) return none;
 		// OS toast: a native banner the user can click to jump straight back to the
 		// session. Fires for every backend notification type (see shouldToast), so a
 		// new type in notification.go never silently loses its toast.
@@ -4617,6 +4649,7 @@ ipcMain.handle(
 			taggedToasts.show(notification.tag, toast);
 			toast.show();
 		}
+		const result: NotificationShowResult = { toasted: wouldToast, heldOut: false };
 
 		// Dock (macOS) / taskbar (Windows/Linux) attention signal. On macOS every
 		// notification bounces the dock — urgency is carried by the bounce type,
@@ -4649,6 +4682,7 @@ ipcMain.handle(
 				});
 			}
 		}
+		return result;
 	},
 );
 

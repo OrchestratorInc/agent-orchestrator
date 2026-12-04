@@ -47,6 +47,8 @@ describe("initTelemetry recovery", () => {
 		}));
 		const { captureRendererEvent, initTelemetry } = await import("./telemetry");
 		expect(await initTelemetry()).toBe(true);
+		// Let the launch heartbeat (which reads session counts first) land.
+		await new Promise((resolve) => setTimeout(resolve, 0));
 		posthogStub.capture.mockClear();
 		return captureRendererEvent;
 	}
@@ -477,6 +479,32 @@ describe("PostHog identity and opt-out", () => {
 			expect(withTelemetryContext({})).toHaveProperty("lifetime_sessions", 7);
 			await vi.advanceTimersByTimeAsync(600_000);
 			expect(getLifetimeSessions).toHaveBeenCalledTimes(2);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("stamps the connected daemon's version and rereads it when the daemon reconnects", async () => {
+		localStorage.clear();
+		vi.useFakeTimers();
+		try {
+			mockPosthog();
+			let onStatus: ((status: { state: string }) => void) | undefined;
+			const getDaemonVersion = vi.fn().mockResolvedValueOnce("0.11.0").mockResolvedValue("0.12.0-nightly.4");
+			vi.doMock("./bridge", () => ({
+				aoBridge: {
+					telemetry: { getBootstrap: vi.fn(async () => bootstrap), getGithubLogin: vi.fn(async () => null), getLifetimeSessions: vi.fn(async () => 1), getDaemonVersion },
+					daemon: { onStatus: (listener: (status: { state: string }) => void) => { onStatus = listener; return () => undefined; } },
+					updateSettings: { get: vi.fn(async () => ({})) },
+				},
+			}));
+			const { initTelemetry, withTelemetryContext } = await import("./telemetry");
+			await initTelemetry();
+			await vi.advanceTimersByTimeAsync(40_000);
+			expect(withTelemetryContext({})).toHaveProperty("daemon_version", "0.11.0");
+			onStatus?.({ state: "ready" });
+			await vi.advanceTimersByTimeAsync(0);
+			expect(withTelemetryContext({})).toHaveProperty("daemon_version", "0.12.0-nightly.4");
 		} finally {
 			vi.useRealTimers();
 		}

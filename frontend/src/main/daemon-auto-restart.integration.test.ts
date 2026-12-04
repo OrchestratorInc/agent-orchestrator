@@ -116,6 +116,8 @@ function setup(platform: "linux" | "win32" = "linux") {
 		agentQuitCleanupComplete: false, agentQuitCleanupPromise: null, shutdownDaemonForDesktopQuit: async () => undefined,
 		mainWindow: null, writeWindowState: vi.fn(), captureWindowState: vi.fn(),
 		BaseWindow: { getAllWindows: () => [] }, hideWindowsForQuit: vi.fn(),
+		isUpdateRestartRequested: () => false, systemSessionEnding: false,
+		quitTelemetry: { begin: vi.fn(), finish: async () => undefined },
 	});
 	vm.runInContext(`${controller}\nfunction setDaemonStatus(status) { daemonStatus = status; }`, context);
 	return {

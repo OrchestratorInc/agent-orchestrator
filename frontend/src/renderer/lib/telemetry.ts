@@ -592,6 +592,51 @@ async function refreshLifetimeSessions(): Promise<boolean> {
 	return true;
 }
 
+// daemon_version: the release of the daemon this desktop is connected to. It
+// differs from app_version when the desktop reuses a running daemon of
+// another release, so it is read from the daemon itself and read again each
+// time the desktop (re)connects.
+const DAEMON_VERSION_PATTERN = /^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$/;
+
+async function refreshDaemonVersion(): Promise<boolean> {
+	const version = await Promise.resolve()
+		.then(() => aoBridge.telemetry.getDaemonVersion())
+		.catch(() => null);
+	if (typeof version !== "string" || !DAEMON_VERSION_PATTERN.test(version) || analyticsOptedOut) return false;
+	if (telemetryContext.daemon_version !== version) {
+		telemetryContext = { ...telemetryContext, daemon_version: version };
+		if (posthogReady) registerBaseProperties();
+	}
+	return true;
+}
+
+let daemonVersionWatched = false;
+async function syncDaemonVersion(): Promise<void> {
+	if (!daemonVersionWatched) {
+		daemonVersionWatched = true;
+		try {
+			aoBridge.daemon.onStatus((status) => {
+				if (status.state === "ready") void refreshDaemonVersion();
+			});
+		} catch {
+			// No status feed (tests, web): the launch-time read stands.
+		}
+	}
+	for (const delay of GITHUB_LOGIN_RETRY_MS.slice(0, 3)) {
+		await new Promise((resolve) => setTimeout(resolve, delay));
+		if (analyticsOptedOut) return;
+		if (await refreshDaemonVersion()) return;
+	}
+}
+
+/** Live sessions per display status for the ao.app.active heartbeat. */
+async function heartbeatSessionStates(): Promise<Record<string, unknown>> {
+	const states = await Promise.resolve()
+		.then(() => aoBridge.telemetry.getSessionStates())
+		.catch(() => null);
+	return states && typeof states === "object" ? states : {};
+}
+
 // The desktop just created a session: the count it reports has moved.
 const LIFETIME_SESSION_REFRESH_EVENTS = new Set(["ao.tasks.created", "ao.orchestrators.spawned"]);
 
@@ -1057,6 +1102,16 @@ const ORCHESTRATOR_SPAWN_SOURCE_SET = new Set<string>(ORCHESTRATOR_SPAWN_SOURCES
 const EDITOR_ID_SET = new Set<string>(EDITOR_IDS);
 const OPEN_TARGET_KIND_SET = new Set(["editor", "file_manager", "terminal"]);
 const TOPBAR_ACTION_SET = new Set<string>(TOPBAR_ACTIONS);
+// The live-session counts the daemon serves (backend/internal/sessionstates
+// CountKeys): one per display status but terminated, plus the totals.
+const SESSION_STATE_COUNT_KEYS = [
+	...["working", "needs_input", "idle", "no_signal", "exited", "pr_open", "draft", "ci_failed", "review_pending", "changes_requested", "commented", "approved", "mergeable", "merged"].map((status) => `sessions_${status}`),
+	"workers_live",
+	"orchestrators_live",
+	"oldest_needs_input_age_ms",
+] as const;
+// backend/internal/domain/notification.go.
+const NOTIFICATION_TYPE_SET = new Set<string>(["needs_input", "ready_to_merge", "pr_merged", "pr_closed_unmerged", "review_completed", "review_changes_requested", "browser_approval"]);
 const TOPBAR_VIEW_SET = new Set<string>(TOPBAR_VIEWS);
 const SESSION_IMPORT_SURFACE_SET = new Set(["onboarding", "project_board"]);
 const SESSION_IMPORT_SOURCE_SET = new Set(["home_folders", "onboarding", "project_offer", "project_dialog", "settings"]);
@@ -1152,6 +1207,11 @@ export async function sanitizeRendererProperties(
 	switch (event) {
 		case "ao.app.active":
 			if (properties?.channel === "renderer") safe.channel = "renderer";
+			// Live sessions per display status (ao.sessions.state_snapshot keys).
+			for (const key of SESSION_STATE_COUNT_KEYS) {
+				const value = nonNegativeNumber(properties?.[key]);
+				if (value !== undefined) safe[key] = Math.round(value);
+			}
 			break;
 		case "ao.routes.viewed":
 			if (typeof properties?.surface === "string" && properties.surface.trim() !== "") {
@@ -1289,9 +1349,27 @@ export async function sanitizeRendererProperties(
 			if (duration !== undefined) safe.duration_ms = duration;
 			break;
 		}
-		case "ao.notifications.opened":
+		case "ao.notifications.opened": {
 			if (properties?.target === "pr" || properties?.target === "session" || properties?.target === "threads") safe.target = properties.target;
+			// Joins ao.notifications.sent: same type vocabulary and the same
+			// SHA-256 of the notification ID, never the ID itself.
+			if (typeof properties?.type === "string" && NOTIFICATION_TYPE_SET.has(properties.type)) safe.type = properties.type;
+			if (properties?.channel === "in_app" || properties?.channel === "desktop_os") safe.channel = properties.channel;
+			const idHash = await hashedTelemetryID(properties?.notification_id);
+			if (idHash) safe.notification_id_hash = idHash;
+			const sinceSent = nonNegativeNumber(properties?.ms_since_sent);
+			if (sinceSent !== undefined) safe.ms_since_sent = Math.round(sinceSent);
 			break;
+		}
+		case "ao.notifications.sent": {
+			// The desktop OS toast; the daemon sends in_app and mobile_push.
+			if (typeof properties?.type === "string" && NOTIFICATION_TYPE_SET.has(properties.type)) safe.type = properties.type;
+			if (properties?.channel === "desktop_os") safe.channel = properties.channel;
+			const idHash = await hashedTelemetryID(properties?.notification_id);
+			if (idHash) safe.notification_id_hash = idHash;
+			if (typeof properties?.held_out === "boolean") safe.held_out = properties.held_out;
+			break;
+		}
 		case "ao.renderer.topbar_action_clicked":
 			if (typeof properties?.action === "string" && TOPBAR_ACTION_SET.has(properties.action)) safe.action = properties.action;
 			if (typeof properties?.view === "string" && TOPBAR_VIEW_SET.has(properties.view)) safe.view = properties.view;
@@ -1631,6 +1709,7 @@ export async function initTelemetry(): Promise<boolean> {
 		registerBaseProperties();
 		void syncGithubLogin();
 		if (bootstrap.lifetimeSessions === undefined) void syncLifetimeSessions();
+		void syncDaemonVersion();
 		// Typed renderer fault intake has its own main-owned policy gate. PostHog
 		// product analytics are intentionally independent of that preference.
 		void initSentry({
@@ -1657,7 +1736,7 @@ export async function initTelemetry(): Promise<boolean> {
 					: Boolean(
 					posthog.capture(
 						postHogEventName("ao.app.active"),
-						withTelemetryContext(await sanitizeRendererProperties("ao.app.active", { channel: "renderer" })),
+						withTelemetryContext(await sanitizeRendererProperties("ao.app.active", { channel: "renderer", ...(await heartbeatSessionStates()) })),
 					),
 				),
 		});
