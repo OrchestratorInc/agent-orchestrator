@@ -43,6 +43,7 @@ type sendResult struct {
 type sendAPIRequest struct {
 	UserAuthored    bool   `json:"userAuthored,omitempty"`
 	SenderSessionID string `json:"senderSessionId,omitempty"`
+	SenderName      string `json:"senderName,omitempty"`
 	Message         string `json:"message"`
 }
 
@@ -52,6 +53,7 @@ type conversationMessageAPIRequest struct {
 	Text            string `json:"text"`
 	ClientMessageID string `json:"clientMessageId"`
 	SenderSessionID string `json:"senderSessionId,omitempty"`
+	SenderName      string `json:"senderName,omitempty"`
 	RecoverOnly     bool   `json:"recoverOnly,omitempty"`
 }
 
@@ -193,9 +195,13 @@ func (c *commandContext) sendMessage(ctx context.Context, opts sendOptions) erro
 		opts.result.SessionID = session
 	}
 	message := opts.message
-	prefix, sender := c.sender(ctx)
-	if sender == "" && strings.HasPrefix(strings.TrimSpace(opts.message), "/") {
-		prefix = ""
+	name, sender := c.sender(ctx)
+	prefix := "[from " + sender + "] "
+	if sender == "" {
+		prefix = "[via " + name + "] "
+		if strings.HasPrefix(strings.TrimSpace(opts.message), "/") {
+			prefix = ""
+		}
 	}
 	if !opts.recoverOnly {
 		message = prefix + message
@@ -206,16 +212,16 @@ func (c *commandContext) sendMessage(ctx context.Context, opts sendOptions) erro
 	path := "sessions/" + url.PathEscape(session)
 	if !opts.steer {
 		return c.retryWhileCode(ctx, []string{"CHAT_INTERFACE_TRANSITION"}, func() error {
-			return c.postJSON(ctx, path+"/send", sendAPIRequest{Message: message, SenderSessionID: sender, UserAuthored: sender == ""}, nil)
+			return c.postJSON(ctx, path+"/send", sendAPIRequest{Message: message, SenderSessionID: sender, SenderName: name, UserAuthored: sender == ""}, nil)
 		})
 	}
-	return c.steerMessage(ctx, path, message, sender, strings.TrimSpace(opts.clientMessageID), opts.recoverOnly, opts.result)
+	return c.steerMessage(ctx, path, message, sender, name, strings.TrimSpace(opts.clientMessageID), opts.recoverOnly, opts.result)
 }
 
-func (c *commandContext) sender(ctx context.Context) (prefix, session string) {
-	name := c.fromSession
+func (c *commandContext) sender(ctx context.Context) (name, session string) {
+	name = c.fromSession
 	if name != "" && c.host == "" {
-		return "[from " + name + "] ", name
+		return "", name
 	}
 	if name == "" {
 		name = "ao send"
@@ -235,7 +241,7 @@ func (c *commandContext) sender(ctx context.Context) (prefix, session string) {
 	if runes := []rune(name); len(runes) > 60 {
 		name = string(runes[:60])
 	}
-	return "[via " + name + "] ", ""
+	return name, ""
 }
 
 func (c *commandContext) machineName(ctx context.Context) string {
@@ -254,7 +260,7 @@ func (c *commandContext) machineName(ctx context.Context) string {
 
 func (c *commandContext) steerMessage(
 	ctx context.Context,
-	sessionPath, message, sender, clientMessageID string,
+	sessionPath, message, sender, senderName, clientMessageID string,
 	recoverOnly bool,
 	into *sendResult,
 ) error {
@@ -263,7 +269,7 @@ func (c *commandContext) steerMessage(
 	}
 	var result steerOrSendAPIResponse
 	err := c.postJSON(ctx, sessionPath+"/conversation/steer-or-send", conversationMessageAPIRequest{
-		Text: message, ClientMessageID: clientMessageID, SenderSessionID: sender, RecoverOnly: recoverOnly,
+		Text: message, ClientMessageID: clientMessageID, SenderSessionID: sender, SenderName: senderName, RecoverOnly: recoverOnly,
 	}, &result)
 	if err != nil {
 		var responseErr apiResponseError

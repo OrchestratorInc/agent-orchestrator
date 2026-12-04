@@ -33,19 +33,48 @@ func TestCreatePersistsWeeklyNextRunOnChosenWeekday(t *testing.T) {
 	}
 }
 
-func TestCreateRejectsPromptOverSessionSpawnByteLimit(t *testing.T) {
+func TestCreateTakesPromptsUpToTheSessionLimit(t *testing.T) {
 	svc := New(Deps{Store: newFakeStore(), Clock: func() time.Time {
 		return time.Date(2026, time.March, 6, 15, 0, 0, 0, time.UTC)
 	}})
+	create := func(prompt string) (domain.Automation, error) {
+		return svc.Create(context.Background(), CreateInput{
+			ProjectID: "scheduled", DisplayName: "Long prompt",
+			Prompt: prompt, Kind: domain.KindWorker,
+			RRule: "FREQ=DAILY;BYHOUR=9;BYMINUTE=0;BYSECOND=0", Timezone: "UTC",
+		})
+	}
 
-	_, err := svc.Create(context.Background(), CreateInput{
-		ProjectID: "scheduled", DisplayName: "Unicode overflow",
-		Prompt: strings.Repeat("界", 1366), Kind: domain.KindWorker,
-		RRule: "FREQ=DAILY;BYHOUR=9;BYMINUTE=0;BYSECOND=0", Timezone: "UTC",
-	})
+	prompt := strings.Repeat("界", 20000)
+	created, err := create(prompt)
+	if err != nil || created.Prompt != prompt {
+		t.Fatalf("Create = %d-byte prompt, %v; want the %d-byte prompt kept", len(created.Prompt), err, len(prompt))
+	}
+	_, err = create(strings.Repeat("x", 100<<10+1))
 	var apiErr *apierr.Error
 	if !errors.As(err, &apiErr) || apiErr.Code != "INVALID_AUTOMATION_PROMPT" {
-		t.Fatalf("Create error = %v, want INVALID_AUTOMATION_PROMPT", err)
+		t.Fatalf("Create over 100 KiB error = %v, want INVALID_AUTOMATION_PROMPT", err)
+	}
+}
+
+func TestCalledAutomationPromptStaysWithinTheCallLimit(t *testing.T) {
+	ctx := context.Background()
+	svc := New(Deps{Store: newFakeStore(), Clock: func() time.Time {
+		return time.Date(2026, time.March, 6, 15, 0, 0, 0, time.UTC)
+	}})
+	long := strings.Repeat("x", maxHookPromptBytes+1)
+	input := CreateInput{ProjectID: "scheduled", DisplayName: "On call", Prompt: long, Kind: domain.KindWorker, Trigger: domain.AutomationTriggerCall}
+	var apiErr *apierr.Error
+	if _, err := svc.Create(ctx, input); !errors.As(err, &apiErr) || apiErr.Code != "INVALID_AUTOMATION_PROMPT" {
+		t.Fatalf("Create over 64 KiB error = %v, want INVALID_AUTOMATION_PROMPT", err)
+	}
+	input.Prompt = "Triage"
+	created, err := svc.Create(ctx, input)
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if _, err := svc.Update(ctx, created.ID, UpdateInput{Prompt: &long}); !errors.As(err, &apiErr) || apiErr.Code != "INVALID_AUTOMATION_PROMPT" {
+		t.Fatalf("Update over 64 KiB error = %v, want INVALID_AUTOMATION_PROMPT", err)
 	}
 }
 

@@ -817,6 +817,18 @@ html[data-ao-platform="darwin"] .settings-dialog-body :is(button, a, input, sele
 	padding-inline-start: var(--space-1);
 }
 
+/* Dark: top bar controls hover in the selected tab's hue, a lighter step of
+ * --secondary, so a hovered button previews the selected tab instead of a
+ * neutral tint that drifts from it on coloured themes. Light keeps the
+ * neutral tint: its near-white --secondary would barely show on the bar. */
+html:not([data-theme="light"]) :is(.workspace-topbar-container, .session-inspector__topbar--modular, .browser-popout-overlay--tab-pills) {
+	--color-interactive-hover: color-mix(in oklab, var(--secondary) 60%, transparent);
+	--color-interactive-active: color-mix(in oklab, var(--secondary) 85%, transparent);
+	/* Utilities read the bridge (inlined theme), so it follows too. */
+	--bridge-interactive-hover: var(--color-interactive-hover);
+	--bridge-interactive-active: var(--color-interactive-active);
+}
+
 /* The pill. */
 :is(.center-panel-shell--tab-pills, .browser-popout-overlay--tab-pills) [data-terminal-tab-frame]::before {
 	content: "";
@@ -892,7 +904,6 @@ html[data-ao-platform="darwin"] .settings-dialog-body :is(button, a, input, sele
 .session-inspector__tab-button[aria-selected="true"],
 :is(.center-panel-shell--tab-pills, .browser-popout-overlay--tab-pills) [data-terminal-tab-frame][data-active]::before {
 	inset: 0;
-	border-color: color-mix(in oklab, var(--secondary), #000 13%);
 	background-color: var(--secondary);
 	box-shadow: var(--shadow-control-inset);
 }
@@ -902,8 +913,8 @@ html[data-ao-platform="darwin"] .settings-dialog-body :is(button, a, input, sele
 	background-color: color-mix(in oklab, var(--secondary), #000 7%);
 }
 
-/* Light: the selected tab's fill leans toward the panel's surface, keeps the
- * control edge, and does not darken on hover. */
+/* Light: the selected tab's fill leans toward the panel's surface and does
+ * not darken on hover. */
 html[data-theme="light"] :is(.center-panel-shell--tab-pills, .browser-popout-overlay--tab-pills) [data-terminal-tab-frame][data-active]::before {
 	background-color: color-mix(in oklab, var(--color-bg-primary), var(--secondary));
 }
@@ -7941,8 +7952,7 @@ html[data-new-desktop-ui] :is(.center-panel-shell--tab-pills, .browser-popout-ov
 }
 
 /* Top-bar tabs: no separators, so tabs sit one gap apart; inactive tabs keep
- * full-strength text, and the selected one keeps its fill and adds a faint
- * edge. */
+ * full-strength text, and the selected one keeps its fill with no edge. */
 html[data-new-desktop-ui] :is(.center-panel-shell--tab-pills, .browser-popout-overlay--tab-pills) [data-terminal-tab-frame] {
 	--floating-tab-separator: transparent;
 	margin-inline-end: var(--floating-tab-gap);
@@ -7950,10 +7960,6 @@ html[data-new-desktop-ui] :is(.center-panel-shell--tab-pills, .browser-popout-ov
 
 html[data-new-desktop-ui] :is(.center-panel-shell--tab-pills, .browser-popout-overlay--tab-pills) [data-terminal-tab-frame]:not([data-active]) {
 	color: var(--color-foreground);
-}
-
-html[data-new-desktop-ui] :is(.center-panel-shell--tab-pills, .browser-popout-overlay--tab-pills) [data-terminal-tab-frame][data-active]::before {
-	border-color: color-mix(in oklch, var(--color-foreground) 3%, transparent);
 }
 
 /* The selected tab is where you already are, so hovering it changes nothing. */
@@ -8364,6 +8370,10 @@ html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light
 html[data-new-desktop-ui]:not([data-window-translucent="true"]):not([data-theme="light"]) {
 	--ao-opaque-frame: var(--background);
 	--ao-opaque-center: var(--sidebar);
+	/* Terminals mount outside the centre panel and read their plate from the
+	 * root, so they take the panel's colour here, not the frame's. */
+	--color-bg-terminal-opaque: var(--ao-opaque-center);
+	--color-bg-terminal: var(--ao-opaque-center);
 }
 
 html[data-new-desktop-ui]:not([data-window-translucent="true"]):not([data-theme="light"]) body {
