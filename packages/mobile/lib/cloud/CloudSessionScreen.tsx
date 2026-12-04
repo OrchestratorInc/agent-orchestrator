@@ -8,7 +8,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { Alert, Keyboard, Platform, StyleSheet, View, type LayoutChangeEvent } from "react-native";
 import { useSharedValue } from "react-native-reanimated";
 import { backOr } from "../backNavigation";
-import { ChatComposer } from "../chat/ChatComposer";
+import { ChatComposer, CHIP_PERSON_SIZE } from "../chat/ChatComposer";
 import { sessionLink } from "../chat/automationMessages";
 import { ChatLinkProvider } from "../chat/ChatMarkdown";
 import { ChatTimeline, type TimelineStartup } from "../chat/ChatTimeline";
@@ -75,8 +75,8 @@ import { cloudTurnLifecycle } from "./turnLifecycle";
 import { useCloudConversation } from "./useCloudConversation";
 import { useComposerLease } from "./useComposerLease";
 import { SharedComposerNotice } from "./SharedComposerNotice";
-import { SessionPeopleStack, sessionPeopleStackWidth } from "./SessionPeopleStack";
-import { sessionPeopleFromLive } from "./sessionPeople";
+import { SessionPeopleStack, showSessionPeople } from "./SessionPeopleStack";
+import { sessionPeopleFromLive, sessionPeopleLabel } from "./sessionPeople";
 import { useCloudPRSummaries } from "./useCloudPRSummaries";
 import { useSessionContentShown } from "../telemetry/useSessionSurface";
 
@@ -151,8 +151,14 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 	leaseRef.current = lease;
 	const others = useMemo(() => live ? sessionPeopleFromLive(live).filter((person) => person.userId !== me) : [], [live, me]);
 	const present = useMemo(() => live ? sessionPeopleFromLive(live) : [], [live]);
-	// The circles take their room in the bar out of the title's.
-	const peopleWidth = others.length ? sessionPeopleStackWidth(others.length) + space.sm : 0;
+	// Who else is here, as a chip of their circles over the composer, beside
+	// the session's other chips: the header keeps to the title.
+	const presence = useMemo(() => others.length ? {
+		accessibilityLabel: sessionPeopleLabel(present, me),
+		onPress: () => showSessionPeople(present, me),
+		// Ringed in the page's colour, as on a Workers row, so overlapping circles part.
+		content: <SessionPeopleStack people={others} list={present} me={me} size={CHIP_PERSON_SIZE} interactive={false} />,
+	} : undefined, [me, others, present]);
 	const session = conversation.session ?? listed ?? null;
 	const snapshot = conversation.snapshot;
 	const startup = useCloudStartup(session, snapshot);
@@ -405,11 +411,10 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 					subtitle={[standaloneAgent ? "Standalone" : project?.displayName ?? "Cloud", accessLabel].filter(Boolean).join(" · ")}
 					harness={harness || undefined}
 					state={headerState}
-					trailingWidth={peopleWidth}
 				/>
 			),
 		});
-	}, [accessLabel, harness, headerState, navigation, peopleWidth, project?.displayName, standaloneAgent, title]);
+	}, [accessLabel, harness, headerState, navigation, project?.displayName, standaloneAgent, title]);
 	// The conversation scrolls up under a clear bar, as a local chat's does.
 	useLayoutEffect(() => {
 		if (!CLEAR_HEADER) return;
@@ -504,17 +509,11 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 		Keyboard.dismiss();
 		router.push(chatSheetRoute({ kind: "conversation-actions", title, groups, subscribeGroups: subscribeMenuGroups, onSelect: (action) => menuActionsRef.current[action]?.() }));
 	}, [router, subscribeMenuGroups, title]);
-	// Who else has the session open, as the desktop's header shows them.
 	const headerItems = useMemo(() => hasSession ? (
 		<Stack.Toolbar placement="right">
-			{others.length ? (
-				<Stack.Toolbar.View hidesSharedBackground>
-					<SessionPeopleStack people={others} list={present} me={me} />
-				</Stack.Toolbar.View>
-			) : null}
 			<Stack.Toolbar.Button icon={toolbarIcon("more")} accessibilityLabel="Session actions" onPress={openActions} />
 		</Stack.Toolbar>
-	) : null, [hasSession, me, openActions, others, present]);
+	) : null, [hasSession, openActions]);
 
 	// An `ao://sessions/…` link (an orchestrator naming the worker it spawned)
 	// opens that session's chat here, as the local chat does; any other link
@@ -848,6 +847,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 							: lease.locked ? ""
 							: undefined}
 					notice={live && me ? <SharedComposerNotice live={live} lease={lease} me={me} /> : undefined}
+					presence={presence}
 					onDraftChange={lease.noteDraft}
 					onSendStart={lease.beginSend}
 					// Held while the switch stops this interface: the next one takes the message.

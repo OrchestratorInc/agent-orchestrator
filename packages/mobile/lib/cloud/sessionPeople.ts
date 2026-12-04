@@ -79,18 +79,18 @@ export type SharedNoticeModel = {
 };
 
 /**
- * The strip above a shared session's composer: who else is here, who is
- * writing to the agent, the reader's place in line, and the actions that
- * change it. Undefined while nobody else has the session open.
+ * The strip above a shared session's composer: who is writing to the agent,
+ * the reader's place in line, and the actions that change it. Undefined while
+ * nobody holds the turn to write: who else is here is the people chip's to show.
  */
 export function sharedNoticeModel(live: CloudSessionLive, lease: Pick<ComposerLeaseView, "holding" | "holder" | "position" | "canTakeOver">, me: string): SharedNoticeModel | undefined {
 	const others = live.viewers.filter((viewer) => viewer.userId !== me);
 	const waiting = live.composer.waitlist.filter((waiter) => waiter.userId !== me);
 	const readOnly = live.viewers.find((viewer) => viewer.userId === me)?.role === "viewer";
-	if (others.length === 0 && !lease.holder && waiting.length === 0) return undefined;
-	const status = lease.holding ? "Your turn to write to the agent"
-		: lease.holder ? `${lease.holder.name || SOMEONE} is writing to the agent`
-			: `Also here: ${nameList(others.map((viewer) => viewer.name || SOMEONE))}`;
+	if (!lease.holding && !lease.holder) return undefined;
+	// Writing alone needs no strip: the turn matters once someone else is here.
+	if (lease.holding && others.length === 0 && waiting.length === 0) return undefined;
+	const status = lease.holding ? "Your turn to write to the agent" : `${lease.holder!.name || SOMEONE} is writing to the agent`;
 	const detail = lease.position ? `You're number ${lease.position} in line`
 		: waiting.length > 0 ? `Waiting: ${nameList(waiting.map((waiter) => waiter.name || SOMEONE))}`
 			: undefined;

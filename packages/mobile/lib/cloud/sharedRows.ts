@@ -1,5 +1,5 @@
 import type { DashboardSession } from "../api";
-import { hostedProjectSections, type HostedProjectRow } from "../hostedRows";
+import { createHostedRowsCache, hostedProjectSections, type HostedProjectRow } from "../hostedRows";
 import { CLOUD_APPEARANCE, CLOUD_HOST_ID, CLOUD_HOST_NAME, createCloudEnvironment } from "./mapping";
 import { sharedProjectLines, type SharedCloudProject, type SharedSessionAccess } from "./shared";
 
@@ -63,3 +63,26 @@ export function createSharedProjectRows() {
 		return entries;
 	};
 }
+
+type SharedBoardRows = { sessions: DashboardSession[]; projects: { id: string; hostId: string; name: string }[] };
+
+/**
+ * What the Workers board adds for sessions shared with this person: their
+ * rows on Orchestrator Cloud, as the person's own Cloud workers are (so the
+ * Cloud filter and the machine label take them), leaving out any the
+ * person's own list already holds, and their projects, for the rows' project
+ * names. Create one per board: unchanged rows stay identical between polls.
+ */
+export function createSharedBoardRows() {
+	const hosted = createHostedRowsCache<DashboardSession>();
+	return (entries: readonly SharedProjectEntry[], own: readonly DashboardSession[]): SharedBoardRows => {
+		if (!entries.length) return NO_SHARED_BOARD_ROWS;
+		const ownIds = new Set(own.map((session) => session.id));
+		const rows = entries.flatMap((entry) => entry.sessions.filter((session) => !ownIds.has(session.id)));
+		const sessions = hosted([{ hostId: CLOUD_HOST_ID, name: CLOUD_HOST_NAME, appearance: CLOUD_APPEARANCE, rows }]);
+		const projects = entries.map((entry) => ({ id: entry.row.project.id, hostId: CLOUD_HOST_ID, name: entry.row.project.name }));
+		return { sessions, projects };
+	};
+}
+
+const NO_SHARED_BOARD_ROWS: SharedBoardRows = { sessions: [], projects: [] };
