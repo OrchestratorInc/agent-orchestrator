@@ -3490,6 +3490,18 @@ func (s *Service) relayChatTurn(
 		if err != nil {
 			return "", err
 		}
+		if turn.ID == "" && msg.ClientMessageID != "" {
+			// Already delivered under this client id (a retry whose first
+			// acknowledgement failed): name the turn that delivery started,
+			// so a report batch records it.
+			recovered, found, err := s.sentMessageRetry(ctx, id, msg)
+			if err != nil {
+				return "", err
+			}
+			if found {
+				return recovered.ID, nil
+			}
+		}
 		return turn.ID, nil
 	}
 }

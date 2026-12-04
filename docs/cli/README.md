@@ -236,8 +236,11 @@ and outputs through it without claiming, acknowledging, waking, or interrupting
 delivery. Optional `sessionId` (repeatable) and `since` (RFC 3339) narrow it to
 some sessions' reports or to recent ones. Each delivered report carries
 `deliveredTurnId`, the orchestrator chat turn it went into (recorded when the
-batch is sent as its own turn, or when it rides on a person's message);
-The response's `recordsDeliveredTurn` is `true` on a daemon that records it.
+batch is sent as its own turn, or when it rides on a person's message). It is
+empty when no chat turn received the report (a terminal orchestrator) and for
+reports delivered before the daemon recorded turns, so an empty value does not
+mean the report is still pending: `deliveryState` says that. The response's
+`recordsDeliveredTurn` says only that this daemon records the turn.
 `ao task wait --until done` uses it to tell which turns answer a task's workers.
 
 If `--agent` / `--harness` is omitted, `ao spawn` uses the resolved project's

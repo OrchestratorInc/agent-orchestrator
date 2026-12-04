@@ -38,6 +38,17 @@ func (c *commandContext) waitTaskDone(ctx context.Context, res taskResult, timeo
 		// a reused worker's approval or failure for other work may not belong
 		// to this task, so read again below before reporting it.
 		res.Status, res.Reason, res.Fix = taskStatusRunning, "re-reading the workers for this task", ""
+	case res.Status == taskStatusDone && res.sess != nil && res.sess.Mode != "tui":
+		// `task start` read this turn without checking background work; a
+		// task the agent left running is not done yet.
+		switch task, ok, err := c.liveBackgroundTask(ctx, id.session); {
+		case err != nil:
+			res.Status, res.Reason = taskStatusRunning, fmt.Sprintf("the agent finished its turn, but its background tasks could not be read (%s), so it may still have work running", err)
+		case ok:
+			res.Status, res.Reason = taskStatusRunning, fmt.Sprintf("the agent finished its turn, but its background task %s is still running", task)
+		default:
+			return res
+		}
 	case res.Status == taskStatusDone, res.Status == taskStatusFailed, res.Status == taskStatusNeedsInput:
 		return res
 	}

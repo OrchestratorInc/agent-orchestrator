@@ -657,3 +657,25 @@ func TestSteerToASleepingChatIsRefusedWhileAnotherProcessHasItOpen(t *testing.T)
 	expectRefusedUnchanged(t, h, err, ports.ChatControllerHibernated, 1)
 	expectNoWake(t, woke)
 }
+
+// A relay retried under the same client id (its first acknowledgement was
+// lost) delivers nothing again and names the turn the first delivery
+// started, so a report batch records that turn.
+func TestRelayRetryReturnsTheFirstDeliveryTurn(t *testing.T) {
+	h, conv := hibernationHarnessWith(t, domain.TurnStateCompleted, func(opts *chatsvc.Options) {
+		opts.HibernationEnabled = func() bool { return false }
+	})
+	ctx := context.Background()
+	first, err := h.svc.RelayChatTurnWithID(ctx, testSession, "reports", "report-batch-1")
+	if err != nil || first == "" {
+		t.Fatalf("first relay = %q, %v", first, err)
+	}
+	sent := len(conv.sentTexts())
+	again, err := h.svc.RelayChatTurnWithID(ctx, testSession, "reports", "report-batch-1")
+	if err != nil || again != first {
+		t.Fatalf("retried relay = %q, %v; want the first turn %q", again, err, first)
+	}
+	if got := len(conv.sentTexts()); got != sent {
+		t.Fatalf("provider received %d messages after the retry, want %d", got, sent)
+	}
+}

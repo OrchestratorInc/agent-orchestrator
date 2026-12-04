@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -2317,5 +2318,94 @@ func TestTaskWaitUntilDoneFollowsWorkersARetriedReportTurnStarts(t *testing.T) {
 	res := decodeTaskDoneResult(t, out)
 	if ExitCode(err) != 4 || res["status"] != "running" || !strings.Contains(res["reason"].(string), "w2") {
 		t.Fatalf("exit %d, result = %v", ExitCode(err), res)
+	}
+}
+
+// sharedReportTurnDaemon is an orchestrator task t2 that started w1, whose
+// done report was delivered into t3 alongside other work (m3); t3 started
+// w2, which is still working.
+func sharedReportTurnDaemon(t *testing.T, m3 string) *taskDaemon {
+	d := newTaskDaemon(t)
+	d.set("GET /api/v1/sessions/repo-orchestrator", 200, orchestratorSession("waiting_input"))
+	d.set("GET /api/v1/sessions/w1", 200, chatSession("w1", "waiting_input"))
+	d.set("GET /api/v1/sessions/w1/conversation", 200, `{"turns":[{"id":"x1","state":"completed","requestedAt":"2026-11-29T23:59:00Z"}]}`)
+	d.set("GET /api/v1/sessions/w2", 200, chatSession("w2", "active"))
+	d.set("GET /api/v1/sessions/w2/conversation", 200, `{"turns":[{"id":"y1","state":"running","requestedAt":"2026-11-30T00:02:00Z","startedAt":"2026-11-30T00:02:00Z"}]}`)
+	d.set("GET /api/v1/reports", 200, `{"recordsDeliveredTurn":true,"reports":[{"id":"r1","sessionId":"w1","projectId":"repo","state":"done","deliveryState":"acknowledged","deliveredTurnId":"t3","createdAt":"2026-11-30T00:00:00Z","repeatCount":1}]}`)
+	d.set("GET /api/v1/sessions/repo-orchestrator/conversation", 200, `{"turns":[
+		{"id":"t2","state":"completed","requestedAt":"2026-11-29T23:58:00Z"},
+		{"id":"t3","state":"completed","requestedAt":"2026-11-30T00:01:00Z","startedAt":"2026-11-30T00:01:00Z"}],"messages":[
+		{"id":"m2","turnId":"t2","sequence":2,"role":"assistant","origin":"provider","text":"Started w1."},
+		`+m3+`,
+		{"id":"m4","turnId":"t3","sequence":4,"role":"assistant","origin":"provider","text":"Started w2 for the other task."}],"activities":[`+spawnAct("a0", "t2", "w1")+`,`+spawnAct("a1", "t3", "w2")+`]}`)
+	return d
+}
+
+// A turn that also carries other work does not hand this task the workers it
+// starts: neither a report from another session written before the report
+// read's since bound (only its header shows it), nor another session's
+// message the worker's report was delivered with.
+func TestTaskWaitUntilDoneLeavesASharedReportTurnsWorkersOut(t *testing.T) {
+	for name, m3 := range map[string]string{
+		"older report from another session": `{"id":"m3","turnId":"t3","sequence":3,"role":"user","origin":"automation","text":"Reports since your previous turn:\n\n[done] [w](ao://sessions/repo/w1)\ncalc fixed\n\n[done] [o](ao://sessions/repo/w9)\ndocs fixed"}`,
+		"another session's message":         `{"id":"m3","turnId":"t3","sequence":3,"role":"user","origin":"automation","senderSessionId":"repo-9","text":"Please update the docs too."}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			sharedReportTurnDaemon(t, m3)
+			out, _, err := executeCLI(t, fakeClockDeps(), "task", "wait", "repo-orchestrator:t2", "--until", "done", "--timeout", "1m", "--json")
+			res := decodeTaskDoneResult(t, out)
+			if err != nil || res["status"] != "done" || slices.Contains(res["sessionIds"].([]any), any("w2")) {
+				t.Fatalf("exit %d, result = %v", ExitCode(err), res)
+			}
+		})
+	}
+	// Control: a turn carrying only this task's report keeps the worker it
+	// starts in the task.
+	sharedReportTurnDaemon(t, `{"id":"m3","turnId":"t3","sequence":3,"role":"user","origin":"automation","text":"Reports since your previous turn:\n\n[done] [w](ao://sessions/repo/w1)\ncalc fixed"}`)
+	out, _, err := executeCLI(t, fakeClockDeps(), "task", "wait", "repo-orchestrator:t2", "--until", "done", "--timeout", "1m", "--json")
+	if res := decodeTaskDoneResult(t, out); ExitCode(err) != 4 || res["status"] != "running" || !strings.Contains(res["reason"].(string), "w2") {
+		t.Fatalf("control: exit %d, result = %v", ExitCode(err), res)
+	}
+}
+
+// `task start --wait --until done` checks background work on a turn that
+// had already finished at the start read, as `task wait --until done` does.
+func TestTaskStartUntilDoneWaitsForBackgroundWorkOnAFinishedStart(t *testing.T) {
+	d := newTaskDaemon(t)
+	deps := fakeClockDeps()
+	start := deps.Now()
+	d.set("POST /api/v1/orchestrators/delegate", 202, `{"ok":true,"workerId":"repo-1"}`)
+	d.set("GET /api/v1/sessions/repo-1", 200, chatSession("repo-1", "idle"))
+	d.set("GET /api/v1/sessions/repo-1/conversation", 200, `{"turns":[{"id":"t1","state":"completed"}],"messages":[{"id":"m1","turnId":"t1","sequence":2,"role":"assistant","text":"Suite started in the background."}]}`)
+	d.setFunc("GET /api/v1/sessions/repo-1/background-tasks", func() (int, string) {
+		if deps.Now().Sub(start) < 60*time.Second {
+			return 200, `{"sessionId":"repo-1","availability":"ready","tasks":[{"id":"b1","kind":"shell","description":"Run the test suite","state":"running"}]}`
+		}
+		return 200, `{"sessionId":"repo-1","availability":"ready","tasks":[{"id":"b1","kind":"shell","description":"Run the test suite","state":"completed"}]}`
+	})
+	out, _, err := executeCLI(t, deps, "task", "start", "run the suite", "--project", "repo", "--worker", "--wait", "--until", "done", "--timeout", "3m", "--json")
+	if err != nil || decodeTaskDoneResult(t, out)["status"] != "done" {
+		t.Fatalf("exit = %d (%v)\n%s", ExitCode(err), err, out)
+	}
+	if waited := deps.Now().Sub(start); waited < 60*time.Second {
+		t.Fatalf("returned after %s, while the background task still ran", waited)
+	}
+}
+
+// A definite refusal of the task's start, and of an archived session's
+// history read, exits 5 like every other refusal.
+func TestTaskRefusalsOnStartAndArchivedHistoryExit5(t *testing.T) {
+	d := newTaskDaemon(t)
+	d.set("POST /api/v1/orchestrators/delegate", 403, `{"error":"forbidden","code":"GRANT_REFUSED","message":"grant limit reached"}`)
+	out, _, err := executeCLI(t, fakeClockDeps(), "task", "start", "fix calc", "--project", "repo", "--worker", "--json")
+	if got := ExitCode(err); got != 5 {
+		t.Fatalf("start: exit = %d (%v), want 5\n%s", got, err, out)
+	}
+
+	d.set("GET /api/v1/sessions/repo-1", 200, `{"session":{"id":"repo-1","harness":"codex","mode":"chat","provisionState":"ready","isTerminated":true,"activity":{"state":"exited"}}}`)
+	d.set("GET /api/v1/sessions/repo-1/conversation", 403, `{"error":"forbidden","code":"GRANT_REFUSED","message":"grant limit reached"}`)
+	out, _, err = executeCLI(t, fakeClockDeps(), "task", "status", "repo-1", "--json")
+	if got := ExitCode(err); got != 5 {
+		t.Fatalf("archived: exit = %d (%v), want 5\n%s", got, err, out)
 	}
 }

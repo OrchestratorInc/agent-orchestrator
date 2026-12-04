@@ -940,7 +940,11 @@ func (c *commandContext) taskAPIFailure(ctx context.Context, sessions []string, 
 	if errors.As(err, &apiErr) && signInErrorCodes[apiErr.ErrorBody.Code] {
 		return failedTask("", sessions, fmt.Sprintf("%s: %s", action, err.Error()), c.signInFix(ctx, agent))
 	}
-	return failedTask("", sessions, fmt.Sprintf("%s: %s", action, err.Error()), "")
+	res := failedTask("", sessions, fmt.Sprintf("%s: %s", action, err.Error()), "")
+	// A definite refusal exits 5; a lost reply is not an API error, so it
+	// never reads as one.
+	res.refused = isRefusalErr(err)
+	return res
 }
 
 // preflightTaskAgent re-checks an agent's sign-in now. Only a definite answer
@@ -956,6 +960,7 @@ func (c *commandContext) preflightTaskAgent(ctx context.Context, agent, unsuppor
 	}
 	if err := c.postJSON(ctx, "agents/"+url.PathEscape(agent)+"/probe", struct{}{}, &probe); err != nil {
 		res := failedTask("", nil, fmt.Sprintf("check agent %s: %s", agent, err.Error()), "")
+		res.refused = isRefusalErr(err)
 		return &res
 	}
 	switch {
@@ -1390,11 +1395,23 @@ func deliveredReportTurn(turnID string, sources []string, msgs []taskMessage, wo
 		}
 	}
 	for _, msg := range msgs {
+		// The report list is read from shortly before the task's turn, so a
+		// report written earlier and delivered into this turn has no row
+		// here; its header in the turn's text still shows the other work.
+		for _, line := range parseWorkerReports(msg.Text) {
+			if !slices.Contains(workers, line.worker) {
+				foreign = true
+			}
+		}
 		switch {
 		case msg.Origin == "human":
 			foreign = true
 		case slices.Contains(workers, msg.SenderSessionID):
 			fromUs = true
+		case msg.SenderSessionID != "":
+			// Another session's message, even one a worker's report was
+			// delivered with: what it starts may be that session's work.
+			foreign = true
 		case len(lines) == 0:
 			// Neither a report nor one of the workers: other work.
 			foreign = true
@@ -1881,7 +1898,7 @@ func (c *commandContext) observeTask(ctx context.Context, id taskID) (obs taskOb
 		case err == nil:
 		case errors.As(err, &apiErr) && apiErr.ErrorBody.Code == "SESSION_MODE_MISMATCH":
 			conv = nil
-		case sess.IsTerminated && !isTransientReadErr(err):
+		case sess.IsTerminated && !isTransientReadErr(err) && !isRefusalErr(err):
 			conv = nil // no readable history: report the archive
 		default:
 			failed := failedTask(id.String(), sessions, fmt.Sprintf("read conversation of %s: %s", id.session, err.Error()), "")
