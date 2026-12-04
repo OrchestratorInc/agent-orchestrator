@@ -8783,6 +8783,22 @@ paths:
         schema:
           description: Stable project identifier.
           type: string
+      - description: Only reports filed by these sessions. Repeat the parameter for
+          several sessions.
+        in: query
+        name: sessionId
+        schema:
+          description: Only reports filed by these sessions. Repeat the parameter
+            for several sessions.
+          items:
+            type: string
+          type: array
+      - description: Only reports created at or after this RFC 3339 time.
+        in: query
+        name: since
+        schema:
+          description: Only reports created at or after this RFC 3339 time.
+          type: string
       responses:
         "200":
           content:
@@ -29121,6 +29137,8 @@ components:
       properties:
         createdAt:
           format: date-time
+          type: string
+        deliveredTurnId:
           type: string
         deliveryState:
           enum:

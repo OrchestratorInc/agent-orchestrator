@@ -1737,7 +1737,7 @@ func (s *Service) Send(
 			_ = s.reports.ReleasePiggyback(ctx, reports, errors.New("duplicate chat message"))
 			return turn, nil
 		}
-		if err := s.reports.AcceptPiggyback(ctx, reports); err != nil {
+		if err := s.reports.AcceptPiggyback(ctx, reports, turn.ID); err != nil {
 			return domain.ConversationTurn{}, fmt.Errorf("acknowledge worker reports: %w", err)
 		}
 	}

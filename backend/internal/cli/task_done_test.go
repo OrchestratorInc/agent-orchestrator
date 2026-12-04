@@ -2020,3 +2020,91 @@ func TestParseWorkerReportsReadsTheDaemonsRenderedBatch(t *testing.T) {
 		}
 	}
 }
+
+// With the daemon naming the turn each report went into, the report turn is
+// found without reading its text, and a done whose report turns have all
+// finished stands at once: no settle window, no confirming poll.
+func TestTaskWaitUntilDoneDeliveredTurnSettlesAtOnce(t *testing.T) {
+	deps := fakeClockDeps()
+	start := deps.Now()
+	d := newTaskDaemon(t)
+	d.set("GET /api/v1/sessions/repo-orchestrator", 200, orchestratorSession("waiting_input"))
+	d.set("GET /api/v1/sessions/w1", 200, chatSession("w1", "waiting_input"))
+	d.set("GET /api/v1/sessions/w1/conversation", 200, `{"turns":[{"id":"x1","state":"completed","requestedAt":"2026-11-29T23:59:00Z"}]}`)
+	d.set("GET /api/v1/reports", 200, `{"reports":[{"id":"r1","sessionId":"w1","projectId":"repo","state":"done","deliveryState":"acknowledged","deliveredTurnId":"t3","createdAt":"2026-11-30T00:00:00Z","repeatCount":1}]}`)
+	// t3's text has no report header at all: only the delivered turn ties it
+	// to w1.
+	d.set("GET /api/v1/sessions/repo-orchestrator/conversation", 200, `{"turns":[{"id":"t2","state":"completed","requestedAt":"2026-11-29T23:58:00Z"},{"id":"t3","state":"completed"}],"messages":[
+		{"id":"m2","turnId":"t2","sequence":2,"role":"assistant","origin":"provider","text":"Started w1."},
+		{"id":"m3","turnId":"t3","sequence":3,"role":"user","origin":"automation","text":"(reports)"},
+		{"id":"m4","turnId":"t3","sequence":4,"role":"assistant","origin":"provider","text":"FINAL: done."}],"activities":[`+spawnAct("a0", "t2", "w1")+`]}`)
+	out, _, err := executeCLI(t, deps, "task", "wait", "repo-orchestrator:t2", "--until", "done", "--json")
+	if res := decodeTaskDoneResult(t, out); err != nil || res["status"] != "done" || res["reply"] != "FINAL: done." {
+		t.Fatalf("exit %d, result = %v", ExitCode(err), res)
+	}
+	if waited := deps.Now().Sub(start); waited != 0 {
+		t.Fatalf("waited %s; every report turn had finished, so done stands at once", waited)
+	}
+	// The report read asks only for reports since the task's turn.
+	var sawSince bool
+	for _, q := range d.allQueries {
+		if strings.Contains(q, "projectId=repo") && strings.Contains(q, "since=2026-11-29T23%3A57%3A00Z") {
+			sawSince = true
+		}
+	}
+	if !sawSince {
+		t.Fatalf("report reads = %v, want since a minute before the task's turn", d.allQueries)
+	}
+}
+
+// A delivered report whose turn is still running is not answered yet: the
+// wait goes on until that turn finishes, and its answer is the reply.
+func TestTaskWaitUntilDoneWaitsForTheDeliveredTurn(t *testing.T) {
+	deps := fakeClockDeps()
+	start := deps.Now()
+	d := newTaskDaemon(t)
+	d.set("GET /api/v1/sessions/repo-orchestrator", 200, orchestratorSession("active"))
+	d.set("GET /api/v1/sessions/w1", 200, chatSession("w1", "waiting_input"))
+	d.set("GET /api/v1/sessions/w1/conversation", 200, `{"turns":[{"id":"x1","state":"completed","requestedAt":"2026-11-29T23:59:00Z"}]}`)
+	d.set("GET /api/v1/reports", 200, `{"reports":[{"id":"r1","sessionId":"w1","projectId":"repo","state":"done","deliveryState":"acknowledged","deliveredTurnId":"t3","createdAt":"2026-11-30T00:00:00Z","repeatCount":1}]}`)
+	conv := func(state, reply string) string {
+		return `{"turns":[{"id":"t2","state":"completed"},{"id":"t3","state":"` + state + `"}],"messages":[
+		{"id":"m2","turnId":"t2","sequence":2,"role":"assistant","origin":"provider","text":"Started w1."},
+		{"id":"m3","turnId":"t3","sequence":3,"role":"user","origin":"automation","text":"(reports)"}` + reply + `],"activities":[` + spawnAct("a0", "t2", "w1") + `]}`
+	}
+	d.setFunc("GET /api/v1/sessions/repo-orchestrator/conversation", func() (int, string) {
+		if deps.Now().Sub(start) < 30*time.Second {
+			return 200, conv("running", "")
+		}
+		return 200, conv("completed", `,{"id":"m4","turnId":"t3","sequence":4,"role":"assistant","origin":"provider","text":"FINAL: merged."}`)
+	})
+	out, _, err := executeCLI(t, deps, "task", "wait", "repo-orchestrator:t2", "--until", "done", "--json")
+	if res := decodeTaskDoneResult(t, out); err != nil || res["status"] != "done" || res["reply"] != "FINAL: merged." {
+		t.Fatalf("exit %d, result = %v", ExitCode(err), res)
+	}
+	if waited := deps.Now().Sub(start); waited < 30*time.Second || waited > 30*time.Second+2*taskDonePollInterval {
+		t.Fatalf("waited %s; want it to return on the first read after the report turn finished", waited)
+	}
+}
+
+// A report delivered by an older daemon (no turn recorded) falls back to
+// reading the turns' text and the settle window.
+func TestTaskWaitUntilDoneUndatedDeliveryFallsBackToText(t *testing.T) {
+	deps := fakeClockDeps()
+	start := deps.Now()
+	d := newTaskDaemon(t)
+	d.set("GET /api/v1/sessions/repo-orchestrator", 200, orchestratorSession("waiting_input"))
+	d.set("GET /api/v1/sessions/w1", 200, chatSession("w1", "waiting_input"))
+	d.set("GET /api/v1/sessions/w1/conversation", 200, `{"turns":[{"id":"x1","state":"completed","requestedAt":"2026-11-29T23:59:00Z"}]}`)
+	d.set("GET /api/v1/reports", 200, `{"reports":[{"id":"r1","sessionId":"w1","projectId":"repo","state":"done","deliveryState":"acknowledged","createdAt":"2026-11-30T00:00:00Z","repeatCount":1}]}`)
+	d.set("GET /api/v1/sessions/repo-orchestrator/conversation", 200, `{"turns":[{"id":"t2","state":"completed"},{"id":"t3","state":"completed"}],"messages":[
+		{"id":"m2","turnId":"t2","sequence":2,"role":"assistant","origin":"provider","text":"Started w1."},`+reportMsg("m3", "t3", 3, "w1")+`,
+		{"id":"m4","turnId":"t3","sequence":4,"role":"assistant","origin":"provider","text":"FINAL: done."}],"activities":[`+spawnAct("a0", "t2", "w1")+`]}`)
+	out, _, err := executeCLI(t, deps, "task", "wait", "repo-orchestrator:t2", "--until", "done", "--json")
+	if res := decodeTaskDoneResult(t, out); err != nil || res["reply"] != "FINAL: done." {
+		t.Fatalf("exit %d, result = %v", ExitCode(err), res)
+	}
+	if waited := deps.Now().Sub(start); waited == 0 {
+		t.Fatal("returned on the first read; without delivered turns a confirming read is needed")
+	}
+}

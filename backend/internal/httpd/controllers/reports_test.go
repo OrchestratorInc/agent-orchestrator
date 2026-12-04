@@ -21,6 +21,12 @@ type fakeReportService struct {
 	input   reportsvc.CreateInput
 	err     error
 	reports []domain.ReportRecord
+	filter  reportsvc.ListFilter
+}
+
+func (f *fakeReportService) ListProjectFiltered(ctx context.Context, projectID domain.ProjectID, filter reportsvc.ListFilter) ([]domain.ReportRecord, error) {
+	f.filter = filter
+	return f.ListProject(ctx, projectID)
 }
 
 func (f *fakeReportService) ListProject(_ context.Context, projectID domain.ProjectID) ([]domain.ReportRecord, error) {
@@ -84,6 +90,29 @@ func TestReportsAPI_ListIsReadOnlyProjection(t *testing.T) {
 	_, status, _ = doRequest(t, srv, "GET", "/api/v1/reports", "")
 	if status != http.StatusBadRequest {
 		t.Fatalf("missing project status=%d", status)
+	}
+}
+
+func TestReportsAPI_ListFiltersBySessionAndSince(t *testing.T) {
+	created := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	svc := &fakeReportService{reports: []domain.ReportRecord{{
+		ID: "rpt_1", SessionID: "worker", ProjectID: "ao", State: domain.ReportDone, CreatedAt: created,
+		DeliveryState: domain.ReportAcknowledged, DeliveredTurnID: "turn-9",
+	}}}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{Reports: svc}, httpd.ControlDeps{}))
+	defer srv.Close()
+	body, status, _ := doRequest(t, srv, "GET", "/api/v1/reports?projectId=ao&sessionId=worker&sessionId=w2&since=2026-12-04T10:00:00.5%2B05:30", "")
+	if status != http.StatusOK || !reportContainsAll(string(body), `"deliveredTurnId":"turn-9"`) {
+		t.Fatalf("status=%d body=%s", status, body)
+	}
+	wantSince := time.Date(2026, 12, 4, 4, 30, 0, 500_000_000, time.UTC)
+	if len(svc.filter.Sessions) != 2 || svc.filter.Sessions[0] != "worker" || svc.filter.Sessions[1] != "w2" || !svc.filter.Since.Equal(wantSince) || svc.filter.Since.Location() != time.UTC {
+		t.Fatalf("filter = %+v", svc.filter)
+	}
+	body, status, _ = doRequest(t, srv, "GET", "/api/v1/reports?projectId=ao&since=yesterday", "")
+	if status != http.StatusBadRequest || !reportContainsAll(string(body), "REPORT_SINCE_INVALID") {
+		t.Fatalf("bad since status=%d body=%s", status, body)
 	}
 }
 

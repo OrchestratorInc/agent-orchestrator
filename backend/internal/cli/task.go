@@ -133,6 +133,10 @@ type taskResult struct {
 	reportsKnown       bool
 	// allReported: every worker has a final report the orchestrator received.
 	allReported bool
+	// reportsAnswered: every worker's final report was delivered into an
+	// orchestrator turn this reading's conversation shows finished, so nothing
+	// about those reports is still on its way (read by `--until done`).
+	reportsAnswered bool
 	// reportsReadFailed: the report list could not be read this time.
 	reportsReadFailed bool
 	// reportsUnknown: no report-list read has succeeded during this wait.
@@ -1073,6 +1077,9 @@ type workerReportState struct {
 	// allReported: every worker has a final report (done, needs input or
 	// stuck) that reached the orchestrator.
 	allReported bool
+	// answered: allReported, and the daemon named the orchestrator turn each
+	// of those reports went into, and every such turn has finished.
+	answered bool
 	// readFailed: the list could not be read.
 	readFailed bool
 }
@@ -1083,6 +1090,9 @@ type reportRow struct {
 	State         string    `json:"state"`
 	DeliveryState string    `json:"deliveryState"`
 	CreatedAt     time.Time `json:"createdAt"`
+	// DeliveredTurnID is the orchestrator turn the report went into, once
+	// delivered. An older daemon does not send it.
+	DeliveredTurnID string `json:"deliveredTurnId"`
 }
 
 // reportList is one read of a project's reports.
@@ -1093,20 +1103,56 @@ type reportList struct {
 	read, readFailed bool
 }
 
-// readReports reads the project's reports once per status reading.
-func (c *commandContext) readReports(ctx context.Context, projectID string) reportList {
+// readReports reads the project's reports once per status reading, only those
+// written since the task's turn was requested: earlier ones cannot belong to
+// it. Other sessions' reports in that window are kept, since a turn that also
+// carries them was shared with other work. An older daemon ignores since and
+// returns them all, which reads the same.
+func (c *commandContext) readReports(ctx context.Context, projectID string, since time.Time) reportList {
 	if projectID == "" {
 		return reportList{}
 	}
 	var out struct {
 		Reports []reportRow `json:"reports"`
 	}
-	if err := c.getJSON(ctx, "reports?projectId="+url.QueryEscape(projectID), &out); err != nil {
+	query := url.Values{"projectId": {projectID}}
+	if !since.IsZero() {
+		// A margin for timestamps stored at a coarser precision.
+		query.Set("since", since.Add(-reportSinceMargin).UTC().Format(time.RFC3339Nano))
+	}
+	if err := c.getJSON(ctx, "reports?"+query.Encode(), &out); err != nil {
 		// A route an older daemon lacks says nothing is tracked; a passing
 		// failure says nothing at all.
 		return reportList{readFailed: isTransientReadErr(err)}
 	}
 	return reportList{rows: out.Reports, read: true}
+}
+
+// reportSinceMargin widens the report read's since bound.
+const reportSinceMargin = time.Minute
+
+// deliveredTurns maps each orchestrator turn to the reports the daemon
+// delivered into it. ok is false when the list does not say this for every
+// delivered report of workers (an older daemon, or reports delivered before
+// it recorded turns): then the turns' text is read instead.
+func (l reportList) deliveredTurns(workers []string) (map[string][]workerReportLine, bool) {
+	if !l.read {
+		return nil, false
+	}
+	turns := map[string][]workerReportLine{}
+	for _, r := range l.rows {
+		if r.DeliveryState != "acknowledged" {
+			continue
+		}
+		if r.DeliveredTurnID == "" {
+			if slices.Contains(workers, r.SessionID) {
+				return nil, false
+			}
+			continue
+		}
+		turns[r.DeliveredTurnID] = append(turns[r.DeliveredTurnID], workerReportLine{state: r.State, worker: r.SessionID})
+	}
+	return turns, true
 }
 
 // doneReporters names the sessions with a done report in the list, or nil
@@ -1127,7 +1173,7 @@ func (l reportList) doneReporters() map[string]bool {
 // workerReports sums up the task's workers' reports in the list. An empty
 // list, or one without delivery state (an older daemon), is not known, so
 // the wait keeps its fixed settle time.
-func (l reportList) workerReports(workers []string, readings []taskWorkerReport) workerReportState {
+func (l reportList) workerReports(workers []string, readings []taskWorkerReport, turnFinished func(turnID string) bool) workerReportState {
 	st := workerReportState{readFailed: l.readFailed}
 	if !l.read {
 		return st
@@ -1137,6 +1183,8 @@ func (l reportList) workerReports(workers []string, readings []taskWorkerReport)
 		since[r.SessionID] = r.turnSince
 	}
 	reported := map[string]bool{}
+	// answered: workers whose final report went into a turn that has finished.
+	answered := map[string]bool{}
 	for _, r := range l.rows {
 		if r.DeliveryState != "" {
 			st.known = true
@@ -1163,15 +1211,23 @@ func (l reportList) workerReports(workers []string, readings []taskWorkerReport)
 			switch r.State {
 			case "done", "needs_input", "stuck":
 				reported[r.SessionID] = true
+				if r.DeliveredTurnID != "" && turnFinished != nil && turnFinished(r.DeliveredTurnID) {
+					answered[r.SessionID] = true
+				}
 			}
 		}
 	}
 	st.allReported = st.known && len(st.pending) == 0
+	st.answered = st.allReported
 	for _, w := range workers {
 		if !reported[w] {
 			st.allReported = false
 		}
+		if !answered[w] {
+			st.answered = false
+		}
 	}
+	st.answered = st.answered && st.allReported
 	return st
 }
 
@@ -1251,13 +1307,53 @@ func classifyReportMessage(msg taskMessage, workers []string, confirmedDone map[
 	return fromUs, foreign, done
 }
 
+// deliveredReportTurn reads one orchestrator turn by the reports the daemon
+// delivered into it (or into turns batched into it): fromUs when it carries a
+// report from one of workers, or a message one of them sent; foreign when it
+// also carries something else (another session's report, or a person's
+// message); done names workers whose done report it carries; reporting names
+// every session it carries a report from.
+func deliveredReportTurn(turnID string, batchedIn []string, msgs []taskMessage, workers []string, delivered map[string][]workerReportLine) (fromUs, foreign bool, done, reporting []string) {
+	lines := slices.Clone(delivered[turnID])
+	for _, id := range batchedIn {
+		lines = append(lines, delivered[id]...)
+	}
+	for _, line := range lines {
+		reporting = append(reporting, line.worker)
+		if !slices.Contains(workers, line.worker) {
+			foreign = true
+			continue
+		}
+		fromUs = true
+		if line.state == "done" && !slices.Contains(done, line.worker) {
+			done = append(done, line.worker)
+		}
+	}
+	for _, msg := range msgs {
+		switch {
+		case msg.Origin == "human":
+			foreign = true
+		case slices.Contains(workers, msg.SenderSessionID):
+			fromUs = true
+		case len(lines) == 0:
+			// Neither a report nor one of the workers: other work.
+			foreign = true
+		}
+	}
+	return fromUs, foreign, done, reporting
+}
+
 // workerFollowUps reads the turns after turnID that carry reports from the
 // task's workers. Turns that carry none, such as another task's brief, are
 // skipped, not a stop: a report turn can come after them. The orchestrator
 // often gives its final answer in a report turn. startedAfter tells whether a
 // finished worker took up new work after a turn for other work arrived; nil
 // releases it as soon as such a turn arrives.
-func (conv *taskConversation) workerFollowUps(turnID string, workers []string, confirmedDone map[string]bool, startedAfter workerStartedAfter) taskFollowUp {
+//
+// delivered, when not nil, names the reports the daemon delivered into each
+// turn, and is what decides which turns carry this task's reports. Without
+// it (an older daemon) the turns' text is read for report headers.
+func (conv *taskConversation) workerFollowUps(turnID string, workers []string, confirmedDone map[string]bool, delivered map[string][]workerReportLine, startedAfter workerStartedAfter) taskFollowUp {
 	out := taskFollowUp{replySequence: -1, released: map[string]bool{}}
 	start := -1
 	for i, turn := range conv.Turns {
@@ -1272,11 +1368,13 @@ func (conv *taskConversation) workerFollowUps(turnID string, workers []string, c
 	// is answered by that host turn: read it with the host's own messages.
 	batched := map[string]bool{}
 	hosted := map[string][]taskMessage{}
+	hostedTurns := map[string][]string{}
 	for _, b := range conv.BatchedDeliveries {
 		if b.DeliveredWithTurnID == "" {
 			continue
 		}
 		batched[b.TurnID] = true
+		hostedTurns[b.DeliveredWithTurnID] = append(hostedTurns[b.DeliveredWithTurnID], b.TurnID)
 		for _, msg := range conv.Messages {
 			if msg.TurnID == b.TurnID && msg.Role == "user" {
 				hosted[b.DeliveredWithTurnID] = append(hosted[b.DeliveredWithTurnID], msg)
@@ -1312,13 +1410,20 @@ func (conv *taskConversation) workerFollowUps(turnID string, workers []string, c
 			}
 		}
 		var reporting []string
-		for _, msg := range msgs {
-			fromUs, other, d := classifyReportMessage(msg, eligible, confirmedDone)
-			ours = ours || fromUs
-			foreign = foreign || other
+		if delivered != nil {
+			fromUs, other, d, r := deliveredReportTurn(turn.ID, hostedTurns[turn.ID], msgs, eligible, delivered)
+			ours, foreign = ours || fromUs, foreign || other
 			done = append(done, d...)
-			for _, line := range parseWorkerReports(msg.Text) {
-				reporting = append(reporting, line.worker)
+			reporting = r
+		} else {
+			for _, msg := range msgs {
+				fromUs, other, d := classifyReportMessage(msg, eligible, confirmedDone)
+				ours = ours || fromUs
+				foreign = foreign || other
+				done = append(done, d...)
+				for _, line := range parseWorkerReports(msg.Text) {
+					reporting = append(reporting, line.worker)
+				}
 			}
 		}
 		if foreign && turn.StartedAt != nil {
@@ -1489,6 +1594,23 @@ func (c *commandContext) fetchTaskConversation(ctx context.Context, id taskID) (
 
 // findTurn returns the index of the turn that carries turnID, following a
 // queued message that was batched into another turn.
+// turnFinished reports whether the conversation shows turnID (or the turn it
+// was batched into) and that turn is no longer queued or running.
+func (conv *taskConversation) turnFinished(turnID string) bool {
+	if conv == nil {
+		return false
+	}
+	i := conv.findTurn(turnID)
+	if i < 0 {
+		return false
+	}
+	switch conv.Turns[i].State {
+	case "queued", "running":
+		return false
+	}
+	return true
+}
+
 func (conv *taskConversation) findTurn(turnID string) int {
 	target := turnID
 	for _, batched := range conv.BatchedDeliveries {
@@ -1719,7 +1841,11 @@ func (c *commandContext) observeTask(ctx context.Context, id taskID) (obs taskOb
 		var follow taskFollowUp
 		var reports reportList
 		if id.untilDone && conv != nil && eval.status == taskStatusDone {
-			reports = c.readReports(ctx, sess.ProjectID)
+			var since time.Time
+			if i := conv.findTurn(eval.turnID); i >= 0 {
+				since = conv.Turns[i].RequestedAt
+			}
+			reports = c.readReports(ctx, sess.ProjectID, since)
 			// Workers the orchestrator started while answering its workers'
 			// reports are part of the task too, and may report in turn. Each
 			// pass adds at least one new worker from a finite set, so this
@@ -1727,7 +1853,11 @@ func (c *commandContext) observeTask(ctx context.Context, id taskID) (obs taskOb
 			workers = slices.Clone(workers)
 			startedAfter := c.workerStartedAfter(ctx)
 			for {
-				follow = conv.workerFollowUps(eval.turnID, workers, reports.doneReporters(), startedAfter)
+				delivered, ok := reports.deliveredTurns(workers)
+				if !ok {
+					delivered = nil
+				}
+				follow = conv.workerFollowUps(eval.turnID, workers, reports.doneReporters(), delivered, startedAfter)
 				added := false
 				for _, w := range follow.spawned {
 					if !slices.Contains(workers, w) {
@@ -1772,9 +1902,10 @@ func (c *commandContext) observeTask(ctx context.Context, id taskID) (obs taskOb
 		res.workers = append(res.workers, released...)
 		res.followUp = follow
 		if id.untilDone && res.Status == taskStatusDone {
-			rs := reports.workerReports(workers, res.workers)
+			rs := reports.workerReports(workers, res.workers, conv.turnFinished)
 			res.pendingReports, res.undeliveredReports = rs.pending, rs.undelivered
 			res.reportsKnown, res.allReported, res.reportsReadFailed = rs.known, rs.allReported, rs.readFailed
+			res.reportsAnswered = rs.answered && follow.pending == ""
 		}
 	}
 	res.phase = eval.phase

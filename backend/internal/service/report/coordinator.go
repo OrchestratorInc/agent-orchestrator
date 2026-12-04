@@ -58,7 +58,7 @@ type DeliveryStore interface {
 	ListPendingReportSchedule(context.Context, int64) ([]domain.ReportRecord, error)
 	ListPendingReportsOfDoneProjects(context.Context) ([]domain.ReportRecord, error)
 	ClaimPendingReportBatch(context.Context, domain.ProjectID, string, time.Time) ([]domain.ReportRecord, error)
-	AcknowledgeReportBatch(context.Context, domain.ProjectID, string, time.Time) (int, error)
+	AcknowledgeReportBatch(context.Context, domain.ProjectID, string, time.Time, string) (int, error)
 	ReleaseReportBatch(context.Context, domain.ProjectID, string, time.Time, string) (int, error)
 	DeferReportBatch(context.Context, domain.ProjectID, string, time.Time, string) (int, error)
 	FailReportBatch(context.Context, domain.ProjectID, string, time.Time, string) (int, error)
@@ -67,8 +67,10 @@ type DeliveryStore interface {
 }
 
 // Delivery submits accepted semantic context and interrupts active work.
+// Submit returns the Chat turn the context became, or "" when the target has
+// none (a terminal orchestrator).
 type Delivery interface {
-	Submit(context.Context, domain.SessionID, string, string) error
+	Submit(context.Context, domain.SessionID, string, string) (string, error)
 	Interrupt(context.Context, domain.SessionID) error
 }
 
@@ -394,7 +396,8 @@ func (c *Coordinator) deliverProject(ctx context.Context, projectID domain.Proje
 			return deferErr
 		}
 	}
-	if err := c.delivery.Submit(ctx, target.ID, batch.Render(), batch.IdempotencyKey()); err != nil {
+	turnID, err := c.delivery.Submit(ctx, target.ID, batch.Render(), batch.IdempotencyKey())
+	if err != nil {
 		if errors.Is(err, ErrOrchestratorBusy) {
 			if c.isExpired(batch) {
 				return c.fail(ctx, batch, err)
@@ -406,7 +409,7 @@ func (c *Coordinator) deliverProject(ctx context.Context, projectID domain.Proje
 		}
 		return c.retryLater(ctx, batch, err)
 	}
-	nAcked, err := c.store.AcknowledgeReportBatch(ctx, batch.ProjectID, batch.Token, c.now().UTC())
+	nAcked, err := c.store.AcknowledgeReportBatch(ctx, batch.ProjectID, batch.Token, c.now().UTC(), turnID)
 	if err != nil {
 		return err
 	}
@@ -511,12 +514,13 @@ func (c *Coordinator) PreparePiggyback(ctx context.Context, target domain.Sessio
 	return c.claim(ctx, rec.ProjectID)
 }
 
-// AcceptPiggyback acknowledges reports after the combined user turn is accepted.
-func (c *Coordinator) AcceptPiggyback(ctx context.Context, batch PreparedBatch) error {
+// AcceptPiggyback acknowledges reports after the combined user turn (turnID)
+// is accepted.
+func (c *Coordinator) AcceptPiggyback(ctx context.Context, batch PreparedBatch, turnID string) error {
 	if len(batch.Reports) == 0 {
 		return nil
 	}
-	nAcked, err := c.store.AcknowledgeReportBatch(ctx, batch.ProjectID, batch.Token, c.now().UTC())
+	nAcked, err := c.store.AcknowledgeReportBatch(ctx, batch.ProjectID, batch.Token, c.now().UTC(), turnID)
 	if err == nil {
 		c.mu.Lock()
 		if nAcked > 0 && batch.UndeliveredReports > 0 && batch.FailureCheckpoint > c.failureAckedSeq[batch.ProjectID] {

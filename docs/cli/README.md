@@ -229,7 +229,11 @@ pending for TUI adapters that cannot expose this semantic boundary.
 `GET /api/v1/reports?projectId=<id>` is the read-only persisted report
 projection. Consumers such as Project Summary can read ordered report facts
 and outputs through it without claiming, acknowledging, waking, or interrupting
-delivery.
+delivery. Optional `sessionId` (repeatable) and `since` (RFC 3339) narrow it to
+some sessions' reports or to recent ones. Each delivered report carries
+`deliveredTurnId`, the orchestrator chat turn it went into (recorded when the
+batch is sent as its own turn, or when it rides on a person's message);
+`ao task wait --until done` uses it to tell which turns answer a task's workers.
 
 If `--agent` / `--harness` is omitted, `ao spawn` uses the resolved project's
 `worker.agent` config. Before spawning, the CLI performs one targeted launch

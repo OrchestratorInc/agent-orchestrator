@@ -98,6 +98,10 @@ type ReportResponse struct {
 	// orchestrator: pending or claimed until it reaches it, then acknowledged
 	// (or failed / abandoned).
 	DeliveryState string `json:"deliveryState,omitempty" enum:"pending,claimed,acknowledged,failed,abandoned"`
+	// DeliveredTurnID is the orchestrator chat turn the report was delivered
+	// into, once acknowledged. Empty while undelivered, and for reports
+	// delivered before the daemon recorded it.
+	DeliveredTurnID string `json:"deliveredTurnId,omitempty"`
 }
 
 // ListReportsResponse contains a project's ordered persisted reports.
@@ -107,7 +111,9 @@ type ListReportsResponse struct {
 
 // ListReportsQuery selects reports by stable project identity.
 type ListReportsQuery struct {
-	ProjectID string `query:"projectId" required:"true" description:"Stable project identifier."`
+	ProjectID string   `query:"projectId" required:"true" description:"Stable project identifier."`
+	SessionID []string `query:"sessionId,omitempty" description:"Only reports filed by these sessions. Repeat the parameter for several sessions."`
+	Since     string   `query:"since,omitempty" description:"Only reports created at or after this RFC 3339 time."`
 }
 
 // HTTP response envelopes for the projects surface — the SINGLE definition of
