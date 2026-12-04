@@ -447,6 +447,7 @@ hand exit `3` to the person.
    token then fails with exit `5`:
 
    ```console
+   $ unset AO_TOKEN
    $ ao token revoke notes-bot
    Revoked notes-bot.
    $ AO_TOKEN=aoa_... ao whoami
