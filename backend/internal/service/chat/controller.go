@@ -89,6 +89,7 @@ type Store interface {
 	SettleOrphanedTurns(ctx context.Context, session domain.SessionID, now time.Time) error
 	SettleUnboundRunningTurn(ctx context.Context, conversationID string, session domain.SessionID, turnID string, now time.Time) error
 	CleanupOwnedControllerWork(ctx context.Context, session domain.SessionID, conversationID, generation string, now time.Time) (bool, error)
+	CleanupOwnedControllerWorkForQuit(ctx context.Context, session domain.SessionID, conversationID, generation string, now time.Time) (bool, error)
 	CleanupOwnedReviewControllerWork(ctx context.Context, reviewID, conversationID, generation string, now time.Time) (bool, error)
 	ListVisibleRunningTurnProviderIDs(ctx context.Context, conversationID string) ([]string, error)
 
@@ -306,6 +307,10 @@ type Controller struct {
 	// artifactDir is the session's artifact directory, empty for a review or a
 	// session without one. Set once, before the controller is published.
 	artifactDir string
+	// workspaceDir is the session worktree, empty for a review. A turn-diff
+	// path outside it and artifactDir is marked so clients do not offer it as
+	// a workspace file. Set once, before the controller is published.
+	workspaceDir string
 	// artifactBaseline is the artifact directory as the turn in flight started,
 	// compared when it ends to record which artifacts it created or edited. Nil
 	// when no turn is being watched.
@@ -328,12 +333,18 @@ type Controller struct {
 	// stopped, so the move can say on that exact turn why it ended.
 	handoffInterrupted string
 	branchHandoffDone  chan struct{}
+	// keepQueuedThroughHandoff is set when an idle provider switch found queued
+	// messages waiting on a failed turn's queue hold. They go on with the chat, so
+	// this controller's end must not settle them as work it left behind. Edits and
+	// branch activation never set it: they refuse a chat with queued messages.
+	keepQueuedThroughHandoff bool
 	// preserveProviderOnStop is set before deliberate daemon detach. It prevents
 	// the closing controller from projecting a false provider exit or failing work
 	// that the detached host continues to run.
 	preserveProviderOnStop bool
 	transportInterrupted   bool
 	explicitClose          bool
+	quitStop               bool
 
 	// account, threadState and mcpServers are merged here before being written,
 	// because the provider reports each of them in pieces: account/updated carries
@@ -349,12 +360,18 @@ type Controller struct {
 	// turnlessPlanItemID keys the plan row of the agent's current run of work
 	// outside any turn; see planItemID. Cleared when an event names a turn.
 	turnlessPlanItemID string
+	// planWorked holds, per plan row, the steps of a list that spans turns that the
+	// row's turn or run has seen unfinished; see ConversationPlanStep.Worked. Only
+	// the latest few rows are kept: a turn's plan stops changing once it ends.
+	planWorked     map[string]map[string]bool
+	planWorkedKeys []string
 	// mcpServers is keyed by name; mcpServerOrder preserves first-seen order so the
 	// list a client renders does not reshuffle on every turn.
 	mcpServers            map[string]domain.ConversationMCPServer
 	mcpServerOrder        []string
 	mcpServerRevision     uint64
 	mcpServerSeenRevision map[string]uint64
+	mcpSignIns            map[string]string
 	// mcpPersistMu orders durable MCP replacements with individual notification
 	// writes. Reload runs outside the event pump, so c.mu alone cannot prevent an
 	// older notification write from landing after an authoritative replacement.
@@ -2655,9 +2672,25 @@ func (c *Controller) BeginHandoff(
 
 // BeginIdleBranchHandoff installs a persistent intake fence only when the
 // controller is already quiescent. Unlike an interface handoff it never drains
-// or interrupts accepted work: branch changes are refused until the user stops
-// the active turn and the durable queue is empty.
+// or interrupts accepted work: branch changes (an edit, a branch activation) are
+// refused until the user stops the active turn and the durable queue is empty.
 func (c *Controller) BeginIdleBranchHandoff(ctx context.Context) error {
+	return c.beginIdleBranchHandoff(ctx, false)
+}
+
+// BeginIdleProviderSwitchHandoff is BeginIdleBranchHandoff for a switch to another
+// agent, the one move that lets queued messages through. With nothing running, a
+// queued message may only be waiting on the hold a failed turn puts on the queue
+// (a usage limit). That is not work in flight, so it must not keep the user on the
+// agent that failed: the rows belong to the conversation, stay queued through the
+// switch, and the next message sent to the new agent releases them. Queued
+// messages the queue hold does not explain are work the source would still do, and
+// refuse the switch as they do any other branch change.
+func (c *Controller) BeginIdleProviderSwitchHandoff(ctx context.Context) error {
+	return c.beginIdleBranchHandoff(ctx, true)
+}
+
+func (c *Controller) beginIdleBranchHandoff(ctx context.Context, queueHoldMayStay bool) error {
 	c.sendMu.Lock()
 	defer c.sendMu.Unlock()
 
@@ -2669,14 +2702,35 @@ func (c *Controller) BeginIdleBranchHandoff(ctx context.Context) error {
 	if c.pendingTurnID != "" {
 		return ErrTurnRunning
 	}
+	keepQueued := false
 	if _, err := c.store.NextQueuedTurn(ctx, c.conversation.ID); err == nil {
-		return ErrTurnRunning
+		// Read the hold itself, not just that messages wait: queued rows with
+		// nothing holding them are about to dispatch.
+		held := false
+		if queueHoldMayStay {
+			if held, err = c.queueHeld(ctx); err != nil {
+				return fmt.Errorf("check queue hold before provider switch: %w", err)
+			}
+		}
+		if !held {
+			return ErrTurnRunning
+		}
+		keepQueued = true
 	} else if !errors.Is(err, domain.ErrNoQueuedTurn) {
 		return fmt.Errorf("check queue before branch handoff: %w", err)
 	}
+	c.keepQueuedThroughHandoff = keepQueued
 	c.handoff = controllerHandoffIdleBranch
 	c.branchHandoffDone = make(chan struct{})
 	return nil
+}
+
+// queueKeptThroughHandoff reports whether the switch begun on this controller
+// found a held queue it carries over to the next agent.
+func (c *Controller) queueKeptThroughHandoff() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.keepQueuedThroughHandoff
 }
 
 // BeginForcedBranchHandoff fences intake even mid-turn, cancelling the queue and interrupting the turn.
@@ -2767,6 +2821,7 @@ func (c *Controller) AbortHandoff() {
 	branchHandoffDone := c.branchHandoffDone
 	c.branchHandoffDone = nil
 	c.handoff = controllerHandoffNone
+	c.keepQueuedThroughHandoff = false
 	c.mu.Unlock()
 	if branchHandoffDone != nil {
 		close(branchHandoffDone)
@@ -3561,9 +3616,28 @@ func (c *Controller) projectUnit(
 	return true
 }
 
+func (c *Controller) markQuitStop() {
+	c.mu.Lock()
+	c.quitStop = true
+	c.mu.Unlock()
+}
+
 func (c *Controller) cleanupOwnedControllerWork(ctx context.Context, now time.Time) error {
 	if c.reviewID != "" {
 		_, err := c.store.CleanupOwnedReviewControllerWork(ctx, c.reviewID, c.conversation.ID, c.generation, now)
+		return err
+	}
+	c.mu.Lock()
+	keepQueued := c.keepQueuedThroughHandoff
+	quitStop := c.quitStop
+	c.mu.Unlock()
+	if keepQueued {
+		// An idle provider switch admitted nothing running; what is queued behind a failed
+		// turn's hold moves on with the chat, even if the desktop quits meanwhile.
+		return nil
+	}
+	if quitStop {
+		_, err := c.store.CleanupOwnedControllerWorkForQuit(ctx, c.sessionID, c.conversation.ID, c.generation, now)
 		return err
 	}
 	_, err := c.store.CleanupOwnedControllerWork(ctx, c.sessionID, c.conversation.ID, c.generation, now)
@@ -3851,6 +3925,8 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 				Deletions: file.Deletions,
 				Status:    file.Status,
 				OldPath:   file.OldPath,
+
+				OutsideWorkspace: pathOutsideSession(c.workspaceDir, c.artifactDir, file.Path),
 			})
 		}
 		found, err := c.store.SetTurnDiff(ctx, c.conversation.ID, event.ProviderTurnID, diff, now)
@@ -3920,6 +3996,10 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 		if event.Plan == nil {
 			return nil
 		}
+		itemID := c.planItemID(event.ProviderTurnID)
+		if event.Plan.SpansTurns {
+			c.markWorkedSteps(itemID, event.Plan)
+		}
 		found, err := c.store.SetTurnPlan(ctx, c.conversation.ID, event.ProviderTurnID, *event.Plan)
 		if err != nil {
 			return err
@@ -3935,14 +4015,13 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 		// which the column cannot. The compaction projection already sets this
 		// precedent, and the two cannot disagree because both are written from one
 		// event.
-		itemID := c.planItemID(event.ProviderTurnID)
 		if err := c.store.UpsertActivity(ctx, c.conversation.ID, event.ProviderTurnID,
 			domain.ConversationActivity{
 				ID:             c.newID(),
 				Kind:           domain.ActivityKindPlan,
 				Status:         planActivityStatus(*event.Plan),
 				Summary:        event.Summary,
-				Detail:         planDetail(*event.Plan, now),
+				Detail:         withSubagentLink(planDetail(*event.Plan, now), event.Detail),
 				ProviderItemID: itemID,
 			}, now); err != nil {
 			return err
@@ -4151,7 +4230,7 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 				Kind:    domain.ActivityKindError,
 				Status:  domain.ActivityStatusFailed,
 				Summary: message,
-				Detail:  detail,
+				Detail:  withSubagentLink(detail, event.Detail),
 			}, now)
 
 	default:
@@ -4649,6 +4728,40 @@ func (c *Controller) planItemID(providerTurnID string) string {
 	return c.turnlessPlanItemID
 }
 
+// planWorkedRows is how many plan rows markWorkedSteps remembers.
+const planWorkedRows = 8
+
+// markWorkedSteps sets Worked on each step of a cross-turn list that the plan row
+// itemID has seen unfinished at this or any earlier revision. Steps are keyed by
+// text and occurrence, since a list can hold two steps of the same name.
+func (c *Controller) markWorkedSteps(itemID string, plan *domain.ConversationPlan) {
+	if c.planWorked == nil {
+		c.planWorked = map[string]map[string]bool{}
+	}
+	worked, ok := c.planWorked[itemID]
+	if !ok {
+		worked = map[string]bool{}
+		c.planWorked[itemID] = worked
+		c.planWorkedKeys = append(c.planWorkedKeys, itemID)
+		if len(c.planWorkedKeys) > planWorkedRows {
+			delete(c.planWorked, c.planWorkedKeys[0])
+			c.planWorkedKeys = c.planWorkedKeys[1:]
+		}
+	}
+	seen := map[string]int{}
+	steps := make([]domain.ConversationPlanStep, len(plan.Steps))
+	for index, step := range plan.Steps {
+		key := fmt.Sprintf("%d\x00%s", seen[step.Text], step.Text)
+		seen[step.Text]++
+		if step.Status != domain.PlanStepCompleted {
+			worked[key] = true
+		}
+		step.Worked = worked[key]
+		steps[index] = step
+	}
+	plan.Steps = steps
+}
+
 // rerouteItemID keys a reroute notice the same way, for the same reason.
 func rerouteItemID(providerTurnID string) string {
 	if providerTurnID == "" {
@@ -4672,6 +4785,32 @@ func planActivityStatus(plan domain.ConversationPlan) domain.ActivityStatus {
 	return domain.ActivityStatusCompleted
 }
 
+// withSubagentLink keeps the launch a subagent's plan or fatal error belongs to. A
+// driver that files a child's work under its launch names it on the event, and the
+// row then reads as one of that child's steps rather than as the parent's.
+func withSubagentLink(detail, from []byte) []byte {
+	var link struct {
+		Parent    string `json:"parentProviderItemId"`
+		ChildTurn bool   `json:"childTurn"`
+	}
+	if len(from) == 0 || json.Unmarshal(from, &link) != nil || link.Parent == "" {
+		return detail
+	}
+	fields := map[string]any{}
+	if json.Unmarshal(detail, &fields) != nil {
+		return detail
+	}
+	fields["parentProviderItemId"] = link.Parent
+	if link.ChildTurn {
+		fields["childTurn"] = true
+	}
+	encoded, err := json.Marshal(fields)
+	if err != nil {
+		return detail
+	}
+	return encoded
+}
+
 // planDetail is the plan's typed payload. The steps go in as structure rather than
 // as rendered text: a client that wants checkboxes needs the per-step status, and a
 // client that wants prose can join them, but the reverse is not recoverable.
@@ -4682,7 +4821,11 @@ func planActivityStatus(plan domain.ConversationPlan) domain.ActivityStatus {
 func planDetail(plan domain.ConversationPlan, writtenAt time.Time) []byte {
 	steps := make([]map[string]any, 0, len(plan.Steps))
 	for _, step := range plan.Steps {
-		steps = append(steps, map[string]any{"text": step.Text, "status": string(step.Status)})
+		entry := map[string]any{"text": step.Text, "status": string(step.Status)}
+		if step.Worked {
+			entry["worked"] = true
+		}
+		steps = append(steps, entry)
 	}
 	detail := map[string]any{"event": "plan", "steps": steps}
 	if plan.Explanation != "" {

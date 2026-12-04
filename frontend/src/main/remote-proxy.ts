@@ -24,6 +24,7 @@ import path from "node:path";
 import type { Duplex } from "node:stream";
 import { WebSocket, createWebSocketStream } from "ws";
 import { agentBrowserRunning, agentViewerUrl, HOP_BY_HOP_HEADERS, listenOnStablePort } from "./agent-viewer";
+import { isUnreachableFetchError } from "./network-unreachable";
 import { previewCertificate } from "./preview-certificate";
 import { IncompatibleRemoteVersionError, readRemoteIdentity } from "./remote-request";
 import type { RemoteEntry } from "./remotes-store";
@@ -80,13 +81,9 @@ class UpstreamHttp2Unavailable extends Error {
 	readonly code: string = "UPSTREAM_HTTP2_UNAVAILABLE_ERROR";
 }
 
-// fetch found no host to ask who it is (no connection, or no answer in time),
-// which does not make it another host. Anything that did answer (a redirect, a
-// TLS certificate) stays an identity failure.
-const UNREACHABLE_CODES = new Set(["ECONNREFUSED", "ECONNRESET", "EHOSTDOWN", "EHOSTUNREACH", "ENETDOWN", "ENETUNREACH", "ETIMEDOUT", "ENOTFOUND", "EAI_AGAIN", "UND_ERR_SOCKET", "UND_ERR_CONNECT_TIMEOUT"]);
-const unreachable = (error: unknown): boolean =>
-	(error as Error | undefined)?.name === "TimeoutError" ||
-	(error instanceof TypeError && UNREACHABLE_CODES.has(String((error.cause as { code?: unknown } | undefined)?.code)));
+// fetch found no host to ask who it is, which does not make it another host.
+// Anything that did answer (a redirect, a TLS certificate) stays an identity failure.
+const unreachable = isUnreachableFetchError;
 
 // fetch says only "fetch failed"; its cause says what failed.
 const failureText = (error: Error): string => {
@@ -430,6 +427,10 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 		const opened = Promise.race([
 			new Promise<ClientHttp2Session>((resolve, reject) => {
 				session.once("connect", () => {
+					// Node emits "connect" even for a session that the frames read
+					// with the tunnel's upgrade already ended, and setting that one's
+					// window throws, uncaught. Its "error" or "close" rejects below.
+					if (session.destroyed) return;
 					session.setLocalWindowSize(UPSTREAM_SESSION_WINDOW);
 					keepAlive(session);
 					resolve(session);

@@ -8,7 +8,7 @@ import { usePRNoChecksClock } from "../hooks/usePRNoChecksClock";
 import { usePRStack } from "../hooks/usePRStack";
 import { useSessionScmSummary, type SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { formatTimeCompact } from "../lib/format-time";
-import { prBrowserUrl, prCanMerge, prChecksUrl, prHasNoChecks, prMergeQueueEntry, prMergeRoute, prReviewers, prSummaryBlockReason, sessionPRDisplaySummaries, type PRReviewer } from "../lib/pr-display";
+import { prBrowserUrl, prCanMerge, prChecksUrl, prDetailsStatus, prDetailsStatusMessage, prHasNoChecks, prMergeQueueEntry, prMergeRoute, prReviewers, prSummaryBlockReason, samePRUrl, sessionPRDisplaySummaries, type PRDetailsStatus, type PRReviewer } from "../lib/pr-display";
 import { stackBlocker, stackLayersToLand } from "../lib/pr-stack";
 import type { PRTabSection } from "../lib/pr-tabs";
 import { cn } from "../lib/utils";
@@ -26,11 +26,17 @@ import { TabCloseButton, TerminalTabFrame } from "./TerminalTabFrame";
 import { Skeleton } from "./ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
 
-/** The session's PR with this URL, as the inspector's card shows it. */
+/**
+ * The session's PR with this URL, as the inspector's card shows it. An AO Cloud
+ * session reads its PRs from the control plane, as the inspector does; without
+ * that its tab would only have the session's bare PR facts.
+ */
 export function useSessionPR(session: WorkspaceSession | undefined, url: string, hostId?: string): SessionPRSummary | undefined {
-	const query = useSessionScmSummary(session?.id, Boolean(session) && !session?.cloud, undefined, false, hostId);
+	const query = useSessionScmSummary(session?.id, Boolean(session), session?.cloud?.orgId, session?.cloud ? session.autoInjectCI === true : false, hostId);
 	if (!session) return undefined;
-	return sessionPRDisplaySummaries(session, query.data?.prs).find((pr) => pr.url === url);
+	// The summary keeps its provider's spelling of the URL, which a tab opened
+	// from elsewhere may not share (issues/N, a query or fragment).
+	return sessionPRDisplaySummaries(session, query.data?.prs).find((pr) => samePRUrl(pr.url, url));
 }
 
 /** A PR's tab in the session's tab strip, beside its chat and files. */
@@ -133,11 +139,15 @@ const SideLoading = () => <Skeleton aria-hidden="true" className="my-1 h-4 w-32 
  * column of a wide tab, and a stacked block under the title of a narrow one
  * (with the inspector open beside it).
  */
-function PRTabSide({ detailsFailed, hostId, pr, session }: { detailsFailed: boolean; hostId?: string; pr: SessionPRSummary; session: WorkspaceSession }) {
+function PRTabSide({ detailsFailed, hostId, pr, session, sidebar = false }: { detailsFailed: boolean; hostId?: string; pr: SessionPRSummary; session: WorkspaceSession; sidebar?: boolean }) {
 	const { t } = useTranslation();
 	const stack = usePRStack(pr, hostId, !session.cloud).data;
 	const stackSection = usePRStackSection(pr, session, stack);
 	const loaded = Boolean(pr.detailsObservedAt);
+	// Details that are not coming say so; only a read still on its way is a shape.
+	const detailsStatus = prDetailsStatus(pr, { cloud: Boolean(session.cloud), failed: detailsFailed });
+	const notLoaded = (status: PRDetailsStatus | undefined) =>
+		status === "pending" || status === undefined ? <SideLoading /> : <SideEmpty>{t(prDetailsStatusMessage[status])}</SideEmpty>;
 	const reviewers = prReviewers(pr);
 	const checks = sortedChecks(pr.ci.checks ?? []);
 	const hiddenChecks = checks.length - PR_TAB_CHECKS_SHOWN;
@@ -167,7 +177,7 @@ function PRTabSide({ detailsFailed, hostId, pr, session }: { detailsFailed: bool
 		</SideGroup>
 	) : null;
 	return (
-		<aside aria-label={t("pr.tab.status")} className="mb-3 flex min-w-0 flex-col rounded-xl border border-border/60 @3xl:absolute @3xl:top-6 @3xl:right-6 @3xl:mb-0 @3xl:w-[220px] @3xl:rounded-none @3xl:border-0" data-testid="pr-tab-side">
+		<aside aria-label={t("pr.tab.status")} className={cn("mb-3 flex min-w-0 flex-col rounded-xl border border-border/60 @3xl:absolute @3xl:mb-0 @3xl:w-[220px] @3xl:rounded-none @3xl:border-0", sidebar ? "@3xl:top-4 @3xl:right-4" : "@3xl:top-6 @3xl:right-6")} data-testid="pr-tab-side">
 			{stack?.stack ? stackGroup : null}
 			<SideGroup label={t("pr.tab.reviewers")}>
 				{reviewers.length > 0 ? (
@@ -184,7 +194,7 @@ function PRTabSide({ detailsFailed, hostId, pr, session }: { detailsFailed: bool
 							);
 						})}
 					</ul>
-				) : loaded ? <SideEmpty>{t("pr.tab.noReviewers")}</SideEmpty> : detailsFailed ? <SideEmpty>{t("pr.description.unavailable")}</SideEmpty> : <SideLoading />}
+				) : loaded ? <SideEmpty>{t("pr.tab.noReviewers")}</SideEmpty> : notLoaded(detailsStatus)}
 			</SideGroup>
 			<SideGroup label={t("pr.tab.checks")} note={checksNote}>
 				{checks.length > 0 ? (
@@ -205,7 +215,7 @@ function PRTabSide({ detailsFailed, hostId, pr, session }: { detailsFailed: bool
 							</li>
 						) : null}
 					</ul>
-				) : loaded ? <SideEmpty>{t("pr.tab.noChecks")}</SideEmpty> : detailsFailed ? <SideEmpty>{t("pr.description.unavailable")}</SideEmpty> : <SideLoading />}
+				) : loaded ? <SideEmpty>{t("pr.tab.noChecks")}</SideEmpty> : notLoaded(detailsStatus)}
 			</SideGroup>
 			{merge ? (
 				<SideGroup>
@@ -245,18 +255,25 @@ function PRAuthor({ pr }: { pr: SessionPRSummary }) {
  * half-written comment survives a look at the description. Merge is here so the
  * tab works with the sidebar closed; labels and the branch's work stay on the card.
  */
-export function PRTabPane({ active = true, hostId, onViewInDiff, request, session, url }: {
+export function PRTabPane({ active = true, hostId, onViewInDiff, request, session, url, variant = "tab" }: {
 	/** Whether this PR is the tab on screen; others stay mounted behind it. */
 	active?: boolean;
 	hostId?: string;
 	/** Opens a file's diff at a line, for a review thread's "View in diff". */
-	onViewInDiff?: (target: { line?: number; path: string }) => void;
+	onViewInDiff?: (target: { line?: number; path: string; threadId?: string }) => void;
 	/** The part the card asked to show; a new key asks again. */
 	request?: { section: PRTabSection; key: number };
 	session: WorkspaceSession;
 	url: string;
+	/**
+	 * Where the PR shows: its own tab beside the chat, or the right sidebar's PR
+	 * tab. The sidebar is narrower, so it sits closer to the edges with a smaller
+	 * title; it still takes the side column once the sidebar is wide.
+	 */
+	variant?: "tab" | "sidebar";
 }) {
 	const { t } = useTranslation();
+	const sidebar = variant === "sidebar";
 	useTelemetrySurface("pr_tab", active);
 	const pr = useSessionPR(session, url, hostId);
 	const detailsFailed = usePRDetailsLoad(pr, session.id, hostId, !session.cloud);
@@ -317,8 +334,8 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 	return (
 		<section aria-label={t("pr.tab.label", { number: pr.number })} className="@container h-full min-h-0 bg-background" data-telemetry-surface="pr_tab" data-testid="pr-tab-pane">
 			<div className="h-full overflow-y-auto" ref={scrollerRef}>
-				<Tabs className="relative mx-auto w-full max-w-[1080px] min-w-0 px-6 @3xl:pr-[calc(1.5rem+252px)]" onValueChange={show} value={section}>
-					<header className="flex min-w-0 flex-col gap-2.5 pt-6 pb-3">
+				<Tabs className={cn("relative mx-auto w-full max-w-[1080px] min-w-0", sidebar ? "px-4 @3xl:pr-[calc(1rem+252px)]" : "px-6 @3xl:pr-[calc(1.5rem+252px)]")} onValueChange={show} value={section}>
+					<header className={cn("flex min-w-0 flex-col gap-2.5 pb-3", sidebar ? "pt-4" : "pt-6")}>
 						<div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
 							<PRStateMenu hostId={hostId} pr={pr} sessionId={session.id} />
 							<span className="min-w-0 truncate text-control text-muted-foreground">{pr.repo.split("/").pop()} #{pr.number}</span>
@@ -328,7 +345,7 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 							</ProductExternalLink>
 						</div>
 						<div className="flex min-w-0 flex-col items-start gap-2.5 @xl:flex-row @xl:gap-4">
-							<h2 className="m-0 min-w-0 flex-1 text-heading font-medium leading-tight text-foreground [overflow-wrap:anywhere]">{pr.title}</h2>
+							<h2 className={cn("m-0 min-w-0 flex-1 font-medium leading-tight text-foreground [overflow-wrap:anywhere]", sidebar ? "text-heading-sm" : "text-heading")}>{pr.title}</h2>
 							{(pr.state === "open" || pr.state === "draft") && !session.cloud ? (
 								<div className="max-w-full shrink-0">
 									<PRActionButton canMerge={prCanMerge(pr, { noChecks: prHasNoChecks(pr) }) && Boolean(pr.url && pr.headSha)} hostId={hostId} pr={pr} sessionId={session.id} />
@@ -347,7 +364,7 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 							) : null}
 						</div>
 					</header>
-					<PRTabSide detailsFailed={detailsFailed} hostId={hostId} pr={pr} session={session} />
+					<PRTabSide detailsFailed={detailsFailed} hostId={hostId} pr={pr} session={session} sidebar={sidebar} />
 					<div className="sticky top-0 z-10 border-b border-border bg-background" ref={stripRef}>
 						<TabsList aria-label={t("pr.tab.label", { number: pr.number })} className="flex h-auto w-full justify-start gap-5 rounded-none bg-transparent p-0">
 							<TabsTrigger className={tabClass} value="summary">
@@ -361,9 +378,9 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 							</TabsTrigger>
 						</TabsList>
 					</div>
-					<div className="min-w-0 py-5" ref={bodyRef}>
+					<div className={cn("min-w-0", sidebar ? "py-4" : "py-5")} ref={bodyRef}>
 						<TabsContent className="min-w-0 data-[state=inactive]:hidden" forceMount value="summary">
-							<PRDescriptionBody cloud={false} detailsFailed={detailsFailed} pr={pr} />
+							<PRDescriptionBody cloud={Boolean(session.cloud)} detailsFailed={detailsFailed} pr={pr} />
 						</TabsContent>
 						<TabsContent className="min-w-0 data-[state=inactive]:hidden" forceMount value="comments">
 							<PRComments detailsFailed={detailsFailed} hostId={hostId} onViewInDiff={onViewInDiff} pr={pr} session={session} />

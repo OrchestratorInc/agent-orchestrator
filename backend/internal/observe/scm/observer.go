@@ -1619,15 +1619,20 @@ func (o *Observer) selectRefreshCandidates(ctx context.Context, subjects map[str
 			// number of tracked PRs. It also fires for every stale PR in the same
 			// tick, so watch secondary-rate-limit burstiness as fleets grow.
 			//
-			// When incremental discovery is active (hasCursor), PRs not in the
-			// updated set are left to the terminal-reconciliation pass — do not
-			// promote them here or reconciliation will skip them (it checks
-			// candidateKeys to avoid double-fetching).
-			// A queued PR is the exception: its place moves as other entries
+			// A GitHub PR missing from a listing that ran this poll is left to
+			// the terminal-reconciliation pass — do not promote it here or
+			// reconciliation will skip it (it checks candidateKeys to avoid
+			// double-fetching). Every other PR gets the backstop, including
+			// one whose repo listing was skipped on a 304: nothing that only
+			// changes a PR's commit statuses or review threads moves either
+			// guard, so without this read such a PR would never refresh.
+			// A queued PR always gets it: its place moves as other entries
 			// land or leave, which changes neither the PR listing nor its head
-			// checks, so it gets the same bounded refresh here.
-			queued := s.known.MergeQueue != nil && !s.known.Merged && !s.known.Closed
-			if !hasCursor || listedPRs == nil || listedPRs[key] || queued {
+			// checks. A merged or closed PR (still a subject while its
+			// session waits to terminate on merge) has nothing left to move.
+			terminal := s.known.Merged || s.known.Closed
+			queued := s.known.MergeQueue != nil && !terminal
+			if !terminal && (queued || !leftToTerminalReconciliation(s, guards, listedPRs)) {
 				last := o.Cache.LastPRFetchAt[key]
 				if last.IsZero() || now.Sub(last) > DefaultPRMaxAge {
 					candidate = true
@@ -1641,6 +1646,24 @@ func (o *Observer) selectRefreshCandidates(ctx context.Context, subjects map[str
 		}
 	}
 	return selection
+}
+
+// leftToTerminalReconciliation reports whether the terminal-reconciliation
+// pass reads s this poll: a GitHub PR whose repository listing ran (its guard
+// was not a 304) and did not include it. GitHub lists every open PR, so such a
+// PR may have merged or closed. GitLab lists state=all, so its terminal MRs
+// never leave the listing and are never reconciled.
+func leftToTerminalReconciliation(s *subject, guards map[string]repoGuardState, listedPRs map[string]bool) bool {
+	if listedPRs == nil || s.repo.Provider != "github" {
+		return false
+	}
+	g := guards[prKey(s.repo, 0)]
+	if g.err != nil || g.result.NotModified {
+		return false
+	}
+	// listedPRs carries the subject key for identity-matched listings and the
+	// name key otherwise; check both so a rename cannot double-fetch.
+	return !listedPRs[keyForTrackedPR(s.known, s.repo)] && !listedPRs[prKey(s.repo, s.known.Number)]
 }
 
 // reconcileTerminalGitHubPRs (Item 2) runs a terminal-state reconciliation
@@ -1693,31 +1716,16 @@ func (o *Observer) reconcileTerminalGitHubPRs(ctx context.Context, subjects map[
 		if !s.hasPR || s.known.Number <= 0 {
 			continue
 		}
-		// Asymmetry: only GitHub needs terminal reconciliation. GitLab uses
-		// state=all so terminal MRs never disappear from the listing.
-		if s.repo.Provider != "github" {
-			continue
-		}
 		// Only tracked open PRs (non-terminal state in durable storage) are
 		// candidates — terminal PRs are not re-fetched since lifecycle already
 		// saw the transition.
 		if s.known.Merged || s.known.Closed {
 			continue
 		}
-		repoKey := prKey(s.repo, 0)
-		g := guards[repoKey]
-		// Reconciliation runs only when the repo-list guard is not a 304.
-		if g.err != nil || g.result.NotModified {
+		if !leftToTerminalReconciliation(s, guards, listedPRs) {
 			continue
 		}
 		key := keyForTrackedPR(s.known, s.repo)
-		// Only reconcile PRs not in the current listing — listed PRs are
-		// already covered by the normal refresh path. listedPRs carries the
-		// subject key for identity-matched listings and the name key
-		// otherwise; check both so a rename cannot double-fetch.
-		if listedPRs[key] || listedPRs[prKey(s.repo, s.known.Number)] {
-			continue
-		}
 		// Skip refs already selected as refresh candidates by the normal
 		// path (e.g. commit-check ETag changed) — they will be fetched
 		// anyway and we must not double-count.
@@ -2159,7 +2167,7 @@ func domainFromObservation(sessionID domain.SessionID, sessionRecord domain.Sess
 	}
 	comments := make([]domain.PullRequestComment, 0, commentCount)
 	for _, th := range obs.Review.Threads {
-		threads = append(threads, domain.PullRequestReviewThread{ThreadID: th.ID, Path: th.Path, Line: th.Line, Resolved: th.Resolved, IsBot: th.IsBot, SemanticHash: threadSemanticHash(th), UpdatedAt: now})
+		threads = append(threads, domain.PullRequestReviewThread{ThreadID: th.ID, Path: th.Path, Line: th.Line, Side: th.Side, Resolved: th.Resolved, IsBot: th.IsBot, SemanticHash: threadSemanticHash(th), UpdatedAt: now})
 		for _, c := range th.Comments {
 			comments = append(comments, domain.PullRequestComment{ThreadID: th.ID, ReviewID: c.ReviewID, ID: c.ID, Author: c.Author, File: th.Path, Line: th.Line, Body: c.Body, URL: c.URL, Resolved: th.Resolved, IsBot: c.IsBot, CreatedAt: firstTime(c.CreatedAt, now), AutoInjectReview: sessionRecord.AutoInjectReview})
 		}

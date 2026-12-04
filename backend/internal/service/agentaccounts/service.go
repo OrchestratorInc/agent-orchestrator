@@ -1,5 +1,5 @@
-// Package agentaccounts manages the Claude Code and Codex accounts AO launches
-// agents with: subscription sign-ins, and Claude Code API keys. An account is a
+// Package agentaccounts manages the Claude Code, Codex and Antigravity accounts
+// AO launches agents with: subscription sign-ins, and Claude Code API keys. An account is a
 // config folder of the provider's own CLI; the computer's own folder is the
 // "This computer" account. A session is pinned to one account per provider and
 // moves by restarting its agent there.
@@ -49,6 +49,43 @@ type Terminals interface {
 // resetCrediter is the Codex-only ability to spend a usage-limit reset.
 type resetCrediter interface {
 	ConsumeResetCredit(ctx context.Context, home, idempotencyKey string) (domain.CodexResetCreditOutcome, error)
+}
+
+// homeArger is a provider whose CLI reads its folder from its command line,
+// not its environment, so a sign-in in the folder names it there.
+type homeArger interface {
+	HomeArgs(home string) []string
+}
+
+func homeArgs(provider ports.AgentAccountProviderCLI, home string) []string {
+	if withHome, ok := provider.(homeArger); ok {
+		return withHome.HomeArgs(home)
+	}
+	return nil
+}
+
+// harnessScoped is a provider whose accounts serve only its own harness's
+// launches: another session's agent gets none of its environment, and no
+// account of it is bound or set up for that session.
+type harnessScoped interface{ HarnessScoped() bool }
+
+// optionalCLI is a provider whose CLI many computers lack (agy): its "This
+// computer" account is listed only once the CLI is installed.
+type optionalCLI interface{ OptionalCLI() bool }
+
+func listedOnlyWhenInstalled(provider ports.AgentAccountProviderCLI) bool {
+	optional, ok := provider.(optionalCLI)
+	return ok && optional.OptionalCLI()
+}
+
+// servesHarness reports whether p's account environment belongs in a launch
+// of harness.
+func servesHarness(provider ports.AgentAccountProviderCLI, p domain.AgentAccountProvider, harness domain.AgentHarness) bool {
+	if scoped, ok := provider.(harnessScoped); !ok || !scoped.HarnessScoped() {
+		return true
+	}
+	own, ok := domain.AgentHarnessFor(p)
+	return ok && own == harness
 }
 
 // Service is the account catalog, its cached readings, and the per-session
@@ -297,6 +334,12 @@ func (s *Service) List(ctx context.Context, refresh bool) ([]AccountView, error)
 		r := s.readings[account.ID]
 		lastOrg := s.lastOrg[account.ID]
 		s.mu.Unlock()
+		provider := s.providers[account.Provider]
+		// The computer's own login of a provider many computers lack (agy) is
+		// listed only once its CLI is installed, so they see no warning.
+		if account.Device() && listedOnlyWhenInstalled(provider) && r != nil && r.identityProblem == domain.AgentAccountProblemCLIMissing {
+			continue
+		}
 		view := AccountView{Account: account, Default: def == account.ID, OrgID: lastOrg.id, OrgName: lastOrg.name}
 		if r != nil {
 			view.SignedIn, view.IdentityErr, view.Limits, view.LimitsErr = r.identity.SignedIn, r.identityErr, r.limits, r.limitsErr
@@ -378,7 +421,20 @@ func (s *Service) read(ctx context.Context, account domain.AgentAccount) *readin
 	s.readSeq++
 	r := &reading{at: s.now(), seq: s.readSeq}
 	s.mu.Unlock()
-	identity, err := provider.Identity(ctx, account.Home)
+	var (
+		identity   domain.AgentAccountIdentityCheck
+		err        error
+		combined   bool
+		probeLimit *domain.AgentAccountLimits
+		probeErr   error
+	)
+	if reader, ok := provider.(ports.AgentAccountCombinedReader); ok {
+		probe := reader.ReadAccount(ctx, account.Home)
+		identity, err = probe.Identity, probe.IdentityErr
+		probeLimit, probeErr, combined = probe.Limits, probe.LimitsErr, true
+	} else {
+		identity, err = provider.Identity(ctx, account.Home)
+	}
 	r.identity = identity
 	if err != nil {
 		r.identityErr = err.Error()
@@ -446,7 +502,21 @@ func (s *Service) read(ctx context.Context, account domain.AgentAccount) *readin
 		r.identityProblem = domain.AgentAccountProblemOtherOrg
 		r.identityErr = fmt.Sprintf("the folder is now signed in to %s, not %s", orgLabel(identity.OrgName, identity.OrgID), orgLabel(known.name, known.id))
 	default:
-		if limits, limitsErr := provider.Limits(ctx, account.Home); limitsErr != nil {
+		var (
+			limits    domain.AgentAccountLimits
+			limitsErr error
+		)
+		if combined {
+			limitsErr = probeErr
+			if limitsErr == nil && probeLimit != nil {
+				limits = *probeLimit
+			} else if limitsErr == nil {
+				limitsErr = errors.New("account limits are unavailable")
+			}
+		} else {
+			limits, limitsErr = provider.Limits(ctx, account.Home)
+		}
+		if limitsErr != nil {
 			r.limitsErr = limitsErr.Error()
 			r.limitsProblem = problemKind(limitsErr)
 			s.mu.Lock()
@@ -888,10 +958,18 @@ func (s *Service) startLogin(ctx context.Context, p domain.AgentAccountProvider,
 	}
 	id := uuid.NewString()
 	home := filepath.Join(s.root, string(p), id)
-	title := map[domain.AgentAccountProvider]string{domain.AgentAccountProviderClaude: "Add Claude account", domain.AgentAccountProviderCodex: "Add Codex account"}[p]
+	title := map[domain.AgentAccountProvider]string{
+		domain.AgentAccountProviderClaude: "Add Claude account",
+		domain.AgentAccountProviderCodex:  "Add Codex account",
+		domain.AgentAccountProviderAgy:    "Add AGY account",
+	}[p]
 	if account != nil {
 		home = account.Home
-		title = map[domain.AgentAccountProvider]string{domain.AgentAccountProviderClaude: "Sign in to Claude account", domain.AgentAccountProviderCodex: "Sign in to Codex account"}[p]
+		title = map[domain.AgentAccountProvider]string{
+			domain.AgentAccountProviderClaude: "Sign in to Claude account",
+			domain.AgentAccountProviderCodex:  "Sign in to Codex account",
+			domain.AgentAccountProviderAgy:    "Sign in to AGY account",
+		}[p]
 	}
 	// A saved account's folder is never removed here; only a new one is.
 	discard := func() {
@@ -913,7 +991,7 @@ func (s *Service) startLogin(ctx context.Context, p domain.AgentAccountProvider,
 		return LoginStart{}, err
 	}
 	terminal, err := terminals.OpenCommandTerminal(ctx, shellterm.OpenCommandTerminalInput{
-		Owner: "agentaccounts:" + string(p), Argv: argv, Env: provider.LaunchEnv(home), WorkingDir: home, Title: title,
+		Owner: "agentaccounts:" + string(p), Argv: append(argv, homeArgs(provider, home)...), Env: provider.LaunchEnv(home), WorkingDir: home, Title: title,
 	})
 	if err != nil {
 		discard()
@@ -1491,14 +1569,14 @@ func (s *Service) SessionAccounts(ctx context.Context, id domain.SessionID) (map
 // SessionLaunchEnv is the environment that runs each provider's CLI under the
 // session's account. A session with no account for a provider yet is bound to
 // that provider's default here, so a later default change does not move it.
-func (s *Service) SessionLaunchEnv(ctx context.Context, id domain.SessionID) (map[string]string, error) {
-	return s.launchEnv(ctx, id, domain.AgentAccount{})
+func (s *Service) SessionLaunchEnv(ctx context.Context, id domain.SessionID, harness domain.AgentHarness) (map[string]string, error) {
+	return s.launchEnv(ctx, id, harness, domain.AgentAccount{})
 }
 
 // SessionLaunchEnvWith is SessionLaunchEnv with accountID in place of the
 // session's account for its provider, for starting an agent on an account the
 // session moves to. The session's binding is not changed.
-func (s *Service) SessionLaunchEnvWith(ctx context.Context, id domain.SessionID, accountID string) (map[string]string, error) {
+func (s *Service) SessionLaunchEnvWith(ctx context.Context, id domain.SessionID, harness domain.AgentHarness, accountID string) (map[string]string, error) {
 	account, err := s.find(ctx, accountID)
 	if err != nil {
 		return nil, err
@@ -1506,15 +1584,15 @@ func (s *Service) SessionLaunchEnvWith(ctx context.Context, id domain.SessionID,
 	if s.beingRemoved(account.ID) {
 		return nil, ports.ErrAgentAccountUnknown
 	}
-	return s.launchEnv(ctx, id, account)
+	return s.launchEnv(ctx, id, harness, account)
 }
 
-func (s *Service) launchEnv(ctx context.Context, id domain.SessionID, override domain.AgentAccount) (map[string]string, error) {
+func (s *Service) launchEnv(ctx context.Context, id domain.SessionID, harness domain.AgentHarness, override domain.AgentAccount) (map[string]string, error) {
 	env := map[string]string{}
 	var errs []error
 	for _, p := range domain.AgentAccountProviders {
 		provider := s.providers[p]
-		if provider == nil {
+		if provider == nil || !servesHarness(provider, p, harness) {
 			continue
 		}
 		account := override
