@@ -431,10 +431,10 @@ func (s *server) callCanvasExport(ctx context.Context, raw json.RawMessage) map[
 const canvasGuide = `The design canvas is an infinite board in the Canvas tab beside this chat, where the user watches you design live. ` +
 	`Use it when the user asks you to design, mock up, sketch, explore or compare UI: screens, components, flows, variants, posters, slides. ` +
 	`Each frame is one self-contained HTML page shown at exactly its width and height, like an artboard in Figma: ` +
-	`Frames are static HTML and CSS: the canvas does not run JavaScript, so scripts, event handlers and iframes are dropped. ` +
-	`CSS animations, transitions, :hover styles, inline SVG, images and web fonts (Google Fonts links or @font-face) all work. ` +
 	`give it a real size (390x844 for a phone, 1440x900 for a desktop screen, 1280x720 for a slide) and design the page to fill it. ` +
 	`The frame clips what does not fit, so set html and body to the frame's size and give the page its own background. ` +
+	`Frames are static HTML and CSS: the canvas does not run JavaScript, so scripts, event handlers and iframes are dropped. ` +
+	`CSS animations, transitions, :hover styles, inline SVG, images and web fonts (Google Fonts links or @font-face) all work. ` +
 	`Lay frames out deliberately: variants of one screen side by side in a row, steps of a flow left to right, separate ideas on separate rows, with gaps of about 80 px. ` +
 	`Coordinates are CSS pixels; x grows right and y grows down. A new frame without x and y goes to the right of the others. ` +
 	`The user can pin comments on frames, each at a point on the page (x, y), on an area of it (x, y, width, height) or on one element ` +
