@@ -176,6 +176,12 @@ npm run dev            # Electron dev mode
 npm run dev:web        # Web-only (no Electron, for quick UI iteration)
 ```
 
+`dev:web` answers `/api` and `/mux` with a 502 instead of reaching a daemon.
+To point it at one, set `AO_DEV_API_TARGET`, for example
+`AO_DEV_API_TARGET=http://127.0.0.1:3002 npm run dev:web`. Prefer a dev or
+isolated daemon: anything the renderer or tooling beside it sends reaches that
+daemon's data.
+
 ### Build
 
 ```bash
