@@ -148,3 +148,34 @@ func TestUnexpectedTimestampTriggerWriteRollsBackAndBlocksStartup(t *testing.T) 
 		t.Fatalf("fallback reader unavailable: %v %v", ok, err)
 	}
 }
+
+// Normalizing a PR's legacy times must not fail on the PR summary's CDC
+// triggers or leave an event behind.
+func TestTimestampRepairOfPRRowsEmitsNoEvents(t *testing.T) {
+	db := openMigratedTestDB(t)
+	const legacy = "2026-10-21 09:00:00 +0530 IST"
+	if _, err := db.Exec(`
+INSERT INTO projects (id, path, display_name, registered_at) VALUES ('p1', '/tmp/p1', 'proj', CURRENT_TIMESTAMP);
+INSERT INTO sessions(id,project_id,num,harness,activity_state,activity_last_at,is_terminated,created_at,updated_at) VALUES('s1','p1',1,'aider','idle',CURRENT_TIMESTAMP,0,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP);
+INSERT INTO pr(url,session_id,updated_at,review_observed_at,observed_at) VALUES('https://github.com/acme/repo/pull/1','s1',?1,?1,?1);
+INSERT INTO pr_details(pr_url,observed_at,provider_updated_at) VALUES('https://github.com/acme/repo/pull/1',?1,?1);
+INSERT INTO pr_reviews(pr_url,review_id,submitted_at) VALUES('https://github.com/acme/repo/pull/1','rv-1',?1);
+INSERT INTO pr_comment(pr_url,comment_id,created_at) VALUES('https://github.com/acme/repo/pull/1','c-1',?1);
+DELETE FROM change_log;`, legacy); err != nil {
+		t.Fatal(err)
+	}
+	if err := repairTimestamps(context.Background(), db); err != nil {
+		t.Fatalf("repair: %v", err)
+	}
+	var events int
+	var created string
+	if err := db.QueryRow(`SELECT (SELECT count(*) FROM change_log), CAST(created_at AS TEXT) FROM pr_comment`).Scan(&events, &created); err != nil {
+		t.Fatal(err)
+	}
+	if created != "2026-10-21 03:30:00 +0000 UTC" {
+		t.Fatalf("pr_comment.created_at = %q, want it normalized", created)
+	}
+	if events != 0 {
+		t.Fatalf("repair left %d change_log rows, want 0", events)
+	}
+}
