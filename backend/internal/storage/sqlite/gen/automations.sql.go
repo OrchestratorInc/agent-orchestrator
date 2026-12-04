@@ -985,7 +985,11 @@ func (q *Queries) ListLatestAutomationRuns(ctx context.Context, automationIds []
 const markAutomationRunManual = `-- name: MarkAutomationRunManual :execrows
 UPDATE automation_runs
 SET manual = 1, updated_at = ?
-WHERE id = ? AND status = 'pending' AND manual = 0
+WHERE automation_runs.id = ? AND automation_runs.status = 'pending' AND automation_runs.manual = 0
+  AND NOT EXISTS (
+      SELECT 1 FROM automation_runs o
+      WHERE o.automation_id = automation_runs.automation_id AND o.id <> automation_runs.id
+        AND o.status IN ('pending', 'spawning', 'running'))
 `
 
 type MarkAutomationRunManualParams struct {

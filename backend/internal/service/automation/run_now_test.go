@@ -386,3 +386,100 @@ func TestAnEndedManualRunIsClosed(t *testing.T) {
 		}
 	}
 }
+
+func TestRunNowDoesNotStartAWaitingOccurrenceBehindAnotherRun(t *testing.T) {
+	f := newRunNowFixture(t)
+	auto := f.createHourly(t, true)
+	*f.now = auto.NextRunAt.Add(5 * time.Second)
+	if _, err := f.svc.RunNow(f.ctx, auto.ID); err != nil {
+		t.Fatalf("RunNow: %v", err)
+	}
+	_ = f.svc.Tick(f.ctx, *f.now)
+	disabled := false
+	if _, err := f.svc.Update(f.ctx, auto.ID, UpdateInput{Enabled: &disabled}); err != nil {
+		t.Fatalf("pause: %v", err)
+	}
+	if _, err := f.svc.RunNow(f.ctx, auto.ID); apiErrorCode(err) != "AUTOMATION_RUN_IN_PROGRESS" {
+		t.Fatalf("RunNow = %v, want AUTOMATION_RUN_IN_PROGRESS while the first Run now waits", err)
+	}
+	page, err := f.svc.Runs(f.ctx, domain.AutomationRunFilter{AutomationID: auto.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	manual := 0
+	for _, run := range page.Items {
+		if run.Manual {
+			manual++
+		}
+	}
+	if len(page.Items) != 2 || manual != 1 {
+		t.Fatalf("runs = %+v, want the occurrence and one Run now", page.Items)
+	}
+}
+
+func TestKeptManualOrchestratorRunCompletesWhenItsTurnDoes(t *testing.T) {
+	now := time.Date(2026, time.December, 4, 9, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name      string
+		continued bool
+		want      domain.AutomationRunStatus
+		checks    int
+	}{
+		{"kept chat completes and stays open", true, domain.AutomationRunCompleted, 1},
+		{"fresh orchestrator may still wait on its workers", false, domain.AutomationRunRunning, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			session := domain.SessionRecord{ID: "session-1", Mode: domain.SessionModeChat, Harness: domain.HarnessClaudeCode, Kind: domain.KindOrchestrator, Activity: domain.Activity{State: domain.ActivityIdle}}
+			store := continuedRunStore(now, session)
+			delete(store.runs, "run-2")
+			a := store.automations["automation-1"]
+			a.Kind, a.Enabled, a.ContinueSession = domain.KindOrchestrator, false, tc.continued
+			store.automations["automation-1"] = a
+			run := store.runs["run-1"]
+			run.Status, run.Manual = domain.AutomationRunRunning, true
+			store.runs["run-1"] = run
+			store.ready = true
+			spawner := &recordingSpawner{store: store}
+			svc := New(Deps{Store: store, Spawner: spawner, Clock: func() time.Time { return now }})
+
+			if err := svc.Tick(context.Background(), now); err != nil {
+				t.Fatal(err)
+			}
+			if got := store.runs["run-1"].Status; got != tc.want || len(spawner.kills) != 0 || len(store.turnOnly) != tc.checks {
+				t.Fatalf("run=%s kills=%v turnOnly=%v, want %s", got, spawner.kills, store.turnOnly, tc.want)
+			}
+		})
+	}
+}
+
+func TestRunNowFailsWhenClosingTheLastOrchestratorFails(t *testing.T) {
+	now := time.Date(2026, time.December, 4, 9, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name   string
+		manual bool
+		want   domain.AutomationRunStatus
+	}{
+		{"run now fails", true, domain.AutomationRunFailed},
+		{"scheduled run waits for the next pass", false, domain.AutomationRunPending},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			session := domain.SessionRecord{ID: "session-1", Mode: domain.SessionModeChat, Harness: domain.HarnessClaudeCode, Kind: domain.KindOrchestrator, Activity: domain.Activity{State: domain.ActivityIdle}}
+			store := continuedRunStore(now, session)
+			a := store.automations["automation-1"]
+			a.Kind, a.ContinueSession = domain.KindOrchestrator, false
+			store.automations["automation-1"] = a
+			run := store.runs["run-2"]
+			run.Manual = tc.manual
+			store.runs["run-2"] = run
+			spawner := &recordingSpawner{store: store, killErr: errors.New("destroy runtime failed")}
+			svc := New(Deps{Store: store, Spawner: spawner, Clock: func() time.Time { return now }})
+
+			if err := svc.Tick(context.Background(), now); err == nil {
+				t.Fatal("Tick succeeded, want the close error")
+			}
+			if got := store.runs["run-2"]; got.Status != tc.want || !strings.Contains(got.ErrorMessage, "destroy runtime failed") || len(spawner.calls) != 0 {
+				t.Fatalf("run=%+v spawns=%d, want %s with the close error", got, len(spawner.calls), tc.want)
+			}
+		})
+	}
+}

@@ -164,6 +164,10 @@ func (s *Service) dispatch(ctx context.Context, store schedulerStore, run domain
 	}
 	if definition.Kind == domain.KindOrchestrator {
 		if err := s.closeLastRunOrchestrator(ctx, store, definition.ID); err != nil {
+			if run.Manual && ctx.Err() == nil {
+				_, markErr := store.FailAutomationRun(context.WithoutCancel(ctx), run.ID, runError(err), now)
+				return errors.Join(err, markErr)
+			}
 			_, releaseErr := store.ReleaseAutomationRun(context.WithoutCancel(ctx), run.ID, runError(err), now)
 			return errors.Join(err, releaseErr)
 		}
@@ -357,7 +361,7 @@ func (s *Service) completeAndAdoptActive(ctx context.Context, store schedulerSto
 				problems = append(problems, err)
 			}
 		}
-		if !session.IsTerminated && session.Kind == domain.KindWorker && session.Activity.State == domain.ActivityIdle {
+		if !session.IsTerminated && (session.Kind == domain.KindWorker || run.Manual) && session.Activity.State == domain.ActivityIdle {
 			definition, _, err := s.store.GetAutomation(ctx, run.AutomationID)
 			if err != nil {
 				problems = append(problems, err)
@@ -368,25 +372,27 @@ func (s *Service) completeAndAdoptActive(ctx context.Context, store schedulerSto
 				problems = append(problems, err)
 				continue
 			}
-			ready, readyErr := store.AutomationSessionReadyToComplete(ctx, session.ID, run.ID, keep, now)
-			if readyErr != nil {
-				problems = append(problems, readyErr)
-				continue
-			}
-			if ready && keep {
-				if _, err := store.CompleteAutomationRun(ctx, run.ID, now); err != nil {
-					problems = append(problems, err)
-				}
-				continue
-			}
-			if ready && s.spawner != nil {
-				// Keep the active run's non-overlap fence until its controller
-				// is closed. A failed kill must never release the next run.
-				if _, err := s.spawner.RequestKill(ctx, session.ID); err != nil {
-					problems = append(problems, fmt.Errorf("close finished automation session %s: %w", session.ID, err))
+			if session.Kind == domain.KindWorker || keep {
+				ready, readyErr := store.AutomationSessionReadyToComplete(ctx, session.ID, run.ID, keep, now)
+				if readyErr != nil {
+					problems = append(problems, readyErr)
 					continue
 				}
-				session.IsTerminated = true
+				if ready && keep {
+					if _, err := store.CompleteAutomationRun(ctx, run.ID, now); err != nil {
+						problems = append(problems, err)
+					}
+					continue
+				}
+				if ready && s.spawner != nil {
+					// Keep the active run's non-overlap fence until its controller
+					// is closed. A failed kill must never release the next run.
+					if _, err := s.spawner.RequestKill(ctx, session.ID); err != nil {
+						problems = append(problems, fmt.Errorf("close finished automation session %s: %w", session.ID, err))
+						continue
+					}
+					session.IsTerminated = true
+				}
 			}
 		}
 		if session.IsTerminated {
