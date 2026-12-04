@@ -483,3 +483,39 @@ func TestRunNowFailsWhenClosingTheLastOrchestratorFails(t *testing.T) {
 		})
 	}
 }
+
+func TestARecordedFailureOutlastsAStaleCompletion(t *testing.T) {
+	f := newRunNowFixture(t)
+	auto := f.createHourly(t, false)
+	first, err := f.svc.RunNow(f.ctx, auto.ID)
+	if err != nil {
+		t.Fatalf("RunNow: %v", err)
+	}
+	if _, ok, err := f.store.ClaimNextAutomationRun(f.ctx, *f.now, f.now.Add(time.Minute)); err != nil || !ok {
+		t.Fatalf("claim ok=%v err=%v", ok, err)
+	}
+	session, err := f.store.CreateSession(f.ctx, domain.SessionRecord{ProjectID: "p1", Kind: domain.KindOrchestrator, IsTerminated: true, CreatedAt: *f.now, UpdatedAt: *f.now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := f.store.MarkAutomationRunRunning(f.ctx, first.ID, session.ID, *f.now); err != nil || !ok {
+		t.Fatalf("mark running ok=%v err=%v", ok, err)
+	}
+	stale, _, err := f.store.GetAutomationRun(f.ctx, first.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := f.store.RecordAutomationRunOutcome(f.ctx, first.ID, exitedBeforeDoneMessage, *f.now); err != nil || !ok {
+		t.Fatalf("record ok=%v err=%v", ok, err)
+	}
+	if _, err := f.svc.closeEndedManualRun(f.ctx, stale, *f.now); err != nil {
+		t.Fatalf("close with a stale run: %v", err)
+	}
+	if err := f.svc.Tick(f.ctx, *f.now); err != nil {
+		t.Fatalf("Tick: %v", err)
+	}
+	got, _, err := f.store.GetAutomationRun(f.ctx, first.ID)
+	if err != nil || got.Status != domain.AutomationRunFailed || got.ErrorMessage != exitedBeforeDoneMessage {
+		t.Fatalf("run = %s %q, %v; want failed with the recorded outcome", got.Status, got.ErrorMessage, err)
+	}
+}

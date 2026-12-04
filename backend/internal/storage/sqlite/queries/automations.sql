@@ -201,8 +201,8 @@ WHERE id = ? AND status = 'running';
 -- name: CompleteAutomationRun :execrows
 UPDATE automation_runs
 SET status = 'completed', finished_at = ?, claimed_at = NULL,
-    lease_expires_at = NULL, error_message = NULL, updated_at = ?
-WHERE id = ? AND status = 'running';
+    lease_expires_at = NULL, updated_at = ?
+WHERE id = ? AND status = 'running' AND error_message IS NULL;
 
 -- name: FailAutomationRun :execrows
 UPDATE automation_runs
