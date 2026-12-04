@@ -151,8 +151,9 @@ describe("UsageView", () => {
 		expect(within(scope).getByRole("button", { name: "Cloud" })).toHaveAttribute("aria-pressed", "true");
 		expect(screen.getByText("Cloud usage content")).toBeInTheDocument();
 		expect(mocks.cloudUsage).toHaveBeenLastCalledWith(7, 0, true);
-		// The local views and project filter do not apply to Cloud; the period does.
-		expect(screen.queryByRole("group", { name: "Usage view" })).not.toBeInTheDocument();
+		// Cloud has Local's views; the project filter is Local's alone.
+		const cloudViews = screen.getByRole("group", { name: "Usage view" });
+		expect(within(cloudViews).getAllByRole("button").map((button) => button.textContent)).toEqual(["Spend", "Limits"]);
 		expect(screen.queryByRole("button", { name: "Filter" })).not.toBeInTheDocument();
 		await user.click(screen.getByRole("button", { name: "Previous period" }));
 		expect(mocks.cloudUsage).toHaveBeenLastCalledWith(7, 1, true);
@@ -177,55 +178,72 @@ describe("UsageView", () => {
 		expect(mocks.cloudRefreshLimits).not.toHaveBeenCalled();
 	});
 
-	it("shows AO Cloud's plan limits above Cloud token usage and refreshes both", async () => {
+	it("puts the Local / Cloud toggle last in the toolbar", () => {
+		mocks.cloudAvailable = true;
+		renderView();
+		const toolbar = screen.getByRole("group", { name: "Where sessions ran" }).parentElement!;
+		const groups = within(toolbar).getAllByRole("group");
+		expect(groups[groups.length - 1]).toHaveAccessibleName("Where sessions ran");
+		expect(within(toolbar).getByRole("button", { name: "Refresh" }).compareDocumentPosition(screen.getByRole("group", { name: "Where sessions ran" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	});
+
+	it("shows AO Cloud's plan limits in Cloud's Limits view and refreshes only them", async () => {
 		mocks.cloudAvailable = true;
 		const user = userEvent.setup();
 		renderView();
 		await user.click(screen.getByRole("button", { name: "Cloud" }));
-		const limits = screen.getByText("Cloud limits content");
-		const usage = screen.getByText("Cloud usage content");
-		expect(limits.compareDocumentPosition(usage) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(screen.getByText("Cloud usage content")).toBeInTheDocument();
+		expect(screen.queryByText("Cloud limits content")).not.toBeInTheDocument();
+		await user.click(within(screen.getByRole("group", { name: "Usage view" })).getByRole("button", { name: "Limits" }));
+		expect(screen.getByText("Cloud limits content")).toBeInTheDocument();
+		expect(screen.queryByText("Cloud usage content")).not.toBeInTheDocument();
+		expect(screen.queryByText("Limits content")).not.toBeInTheDocument();
+		// Limits have no period.
+		expect(screen.queryByRole("button", { name: "Previous period" })).not.toBeInTheDocument();
 		await user.click(screen.getByRole("button", { name: "Refresh" }));
-		expect(mocks.cloudRefetch).toHaveBeenCalledTimes(1);
 		expect(mocks.cloudRefreshLimits).toHaveBeenCalledTimes(1);
+		expect(mocks.cloudRefetch).not.toHaveBeenCalled();
 		expect(mocks.localRefresh).not.toHaveBeenCalled();
 	});
 
-	it("leaves plan limits out of Cloud when the control plane does not report them", async () => {
+	it("says when the control plane does not report plan limits", async () => {
 		mocks.cloudAvailable = true;
 		mocks.cloudLimits = null;
 		const user = userEvent.setup();
 		renderView();
 		await user.click(screen.getByRole("button", { name: "Cloud" }));
-		expect(screen.getByText("Cloud usage content")).toBeInTheDocument();
+		await user.click(within(screen.getByRole("group", { name: "Usage view" })).getByRole("button", { name: "Limits" }));
+		expect(screen.getByText("Limits aren't available")).toBeInTheDocument();
 		expect(screen.queryByText("Cloud limits content")).not.toBeInTheDocument();
-		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 	});
 
-	it("shows only the org's plan usage in Cloud when the control plane keeps no agent accounts", async () => {
+	it("offers only the AO Cloud view in Cloud when the control plane keeps no agent accounts", async () => {
 		mocks.planAvailable = true;
 		const user = userEvent.setup();
 		renderView();
 		await user.click(screen.getByRole("button", { name: "Cloud" }));
+		expect(within(screen.getByRole("group", { name: "Usage view" })).getAllByRole("button").map((button) => button.textContent)).toEqual(["AO Cloud"]);
 		expect(screen.getByText("Plan usage content")).toBeInTheDocument();
 		expect(screen.queryByText("Cloud usage content")).not.toBeInTheDocument();
-		expect(screen.queryByText("Cloud limits content")).not.toBeInTheDocument();
 		expect(mocks.cloudUsage).toHaveBeenLastCalledWith(7, 0, false);
-		// The period picks token usage, which this control plane doesn't report.
 		expect(screen.queryByRole("button", { name: "Previous period" })).not.toBeInTheDocument();
 		await user.click(screen.getByRole("button", { name: "Refresh" }));
 		expect(mocks.cloudRefetch).not.toHaveBeenCalled();
 	});
 
-	it("puts the org's plan usage above the account limits and token usage", async () => {
+	it("gives AO Cloud plan usage its own view next to Spend and Limits, and falls back to Spend in Local", async () => {
 		mocks.planAvailable = true;
 		mocks.cloudAvailable = true;
 		const user = userEvent.setup();
 		renderView();
 		await user.click(screen.getByRole("button", { name: "Cloud" }));
-		const plan = screen.getByText("Plan usage content");
-		const limits = screen.getByText("Cloud limits content");
-		expect(plan.compareDocumentPosition(limits) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-		expect(screen.getByText("Cloud usage content")).toBeInTheDocument();
+		const views = screen.getByRole("group", { name: "Usage view" });
+		expect(within(views).getAllByRole("button").map((button) => button.textContent)).toEqual(["Spend", "Limits", "AO Cloud"]);
+		await user.click(within(views).getByRole("button", { name: "AO Cloud" }));
+		expect(screen.getByText("Plan usage content")).toBeInTheDocument();
+		expect(screen.queryByText("Cloud usage content")).not.toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Local" }));
+		expect(within(screen.getByRole("group", { name: "Usage view" })).getByRole("button", { name: "Spend" })).toHaveAttribute("aria-pressed", "true");
+		expect(screen.queryByText("Plan usage content")).not.toBeInTheDocument();
 	});
 });

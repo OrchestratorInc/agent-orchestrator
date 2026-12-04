@@ -120,12 +120,13 @@ describe("CloudUsageLimits", () => {
 		expect(screen.getByRole("progressbar", { name: "Weekly: 30% used" })).toBeInTheDocument();
 	});
 
-	it("renders nothing without a Claude or Codex subscription account", () => {
-		const { container } = render(<CloudUsageLimits
+	it("says how to see limits without a Claude or Codex subscription account", () => {
+		render(<CloudUsageLimits
 			now={now}
 			accounts={[account({ credentialType: "anthropic_api_key" }), account({ id: "44444444-4444-4444-8444-444444444444", agent: "opencode", credentialType: "opencode_api_key" })]}
 			limits={[]}
 		/>);
-		expect(container).toBeEmptyDOMElement();
+		expect(screen.getByText("No Cloud subscription logins")).toBeInTheDocument();
+		expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
 	});
 });

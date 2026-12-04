@@ -25,7 +25,7 @@ export const CLOUD_LIMITS_STALE_AFTER_MS = 60 * 60_000;
 /**
  * The signed-in user's AO Cloud subscription accounts and their plan usage, as
  * the Limits view shows this computer's logins: one row per limit window with
- * how much is used and when it resets. Renders nothing without such accounts.
+ * how much is used and when it resets. Without such accounts it says how to add one.
  */
 export function CloudUsageLimits({ accounts, limits, now, className }: {
 	accounts: readonly CloudCpAgentAccount[];
@@ -41,7 +41,15 @@ export function CloudUsageLimits({ accounts, limits, now, className }: {
 			.filter((group) => group.accounts.length > 0),
 		[accounts],
 	);
-	if (groups.length === 0) return null;
+	// Only subscription logins have plan limits: API keys don't.
+	if (groups.length === 0) {
+		return (
+			<div className={cn("flex flex-col items-center gap-1 py-16 text-center", className)} data-usage-cloud-limits="">
+				<p className="text-control font-medium text-foreground">{t("usage.cloudLimits.empty.title")}</p>
+				<p className="max-w-sm text-xs text-muted-foreground">{t("usage.cloudLimits.empty.body")}</p>
+			</div>
+		);
+	}
 
 	return (
 		<section aria-labelledby="usage-cloud-limits" className={cn("flex flex-col gap-6", className)} data-usage-cloud-limits="">

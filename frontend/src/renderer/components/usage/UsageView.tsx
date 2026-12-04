@@ -36,8 +36,9 @@ import { UsageLimits } from "./UsageLimits";
 import { UsageSkeleton } from "./UsageSkeleton";
 import { UsageSpend } from "./UsageSpend";
 
-type UsageTab = "spend" | "limits";
-const VIEWS: UsageTab[] = ["spend", "limits"];
+/** Spend and Limits in both scopes; AO Cloud (the org's plan usage) in Cloud only. */
+type UsageTab = "spend" | "limits" | "aoCloud";
+const LOCAL_VIEWS: UsageTab[] = ["spend", "limits"];
 /** Where the sessions ran: this computer (the daemon's report) or AO Cloud. */
 type UsageScope = "local" | "cloud";
 const SCOPES: UsageScope[] = ["local", "cloud"];
@@ -70,15 +71,23 @@ export function UsageView() {
 	const [refreshingLimits, setRefreshingLimits] = useState(false);
 	const now = useNow(30_000);
 	const queryClient = useQueryClient();
-	// The Cloud view shows the org's plan usage (self-serve billing) and the
-	// person's token usage (agent accounts), each where the control plane has it.
+	// Cloud has the views Local has, Spend (token usage) and Limits (the plan
+	// limits of its subscription logins), where the control plane keeps agent
+	// accounts, and AO Cloud (the org's plan usage) where it bills self-serve.
 	const tokenUsageAvailable = useCloudTokenUsageAvailable();
 	const planUsageAvailable = useCloudPlanUsageAvailable();
 	const cloudAvailable = tokenUsageAvailable || planUsageAvailable;
 	const scope: UsageScope = cloudAvailable ? selectedScope : "local";
 	const isCloud = scope === "cloud";
-	const cloudTokens = isCloud && tokenUsageAvailable;
-	const cloudUsage = useCloudTokenUsage(days, offset, cloudTokens, now);
+	const views: UsageTab[] = isCloud
+		? [...(tokenUsageAvailable ? (["spend", "limits"] as const) : []), ...(planUsageAvailable ? (["aoCloud"] as const) : [])]
+		: LOCAL_VIEWS;
+	// A view the other scope lacks (AO Cloud, in Local) falls back to its first.
+	const view: UsageTab = views.includes(tab) ? tab : views[0] ?? "spend";
+	const cloudSpend = isCloud && view === "spend";
+	const cloudLimitsView = isCloud && view === "limits";
+	const cloudPlan = isCloud && view === "aoCloud";
+	const cloudUsage = useCloudTokenUsage(days, offset, cloudSpend, now);
 
 	const workspaces = useWorkspaceQuery({ includeCloud: false }).data;
 	const projects = useMemo(
@@ -91,23 +100,26 @@ export function UsageView() {
 	);
 	const filterProjects = useMemo(() => projects.filter((project) => project.id !== STANDALONE_WORKSPACE_ID), [projects]);
 	const report = useUsageReport(days, offset, projectFilter === ALL_PROJECTS ? undefined : projectFilter);
-	const accounts = useAgentAccounts(!isCloud && tab === "limits");
+	const accounts = useAgentAccounts(!isCloud && view === "limits");
 	const accountActions = useAgentAccountActions();
-	const isLimits = !isCloud && tab === "limits";
-	const showPeriod = isCloud ? cloudTokens : tab === "spend";
-	// AO Cloud's subscription accounts and their plan limits show in the Cloud view, beside its token usage.
-	const cloudAccounts = useCloudAgentAccounts(cloudTokens);
-	const cloudLimits = useCloudAgentAccountLimits(cloudTokens);
+	const isLimits = !isCloud && view === "limits";
+	const showPeriod = view === "spend";
+	// AO Cloud's subscription logins and their plan limits: Cloud's Limits view.
+	const cloudAccounts = useCloudAgentAccounts(cloudLimitsView);
+	const cloudLimits = useCloudAgentAccountLimits(cloudLimitsView);
 	const cloudActions = useCloudAgentAccountActions();
 
 	const refresh = async () => {
 		if (isCloud) {
 			try {
-				await Promise.all([
-					planUsageAvailable ? queryClient.invalidateQueries({ queryKey: cloudBillingQueryKey }) : null,
-					planUsageAvailable ? queryClient.invalidateQueries({ queryKey: cloudDailyUsageQueryKey }) : null,
-					...(cloudTokens ? [cloudUsage.refetch(), cloudActions.refreshLimits()] : []),
-				]);
+				if (cloudSpend) await cloudUsage.refetch();
+				else if (cloudLimitsView) await cloudActions.refreshLimits();
+				else if (cloudPlan) {
+					await Promise.all([
+						queryClient.invalidateQueries({ queryKey: cloudBillingQueryKey }),
+						queryClient.invalidateQueries({ queryKey: cloudDailyUsageQueryKey }),
+					]);
+				}
 			} catch (error) {
 				showGlobalToast(t("usage.limits.refreshFailed"), error instanceof Error ? error.message : undefined, "error");
 			}
@@ -126,20 +138,29 @@ export function UsageView() {
 			setRefreshingLimits(false);
 		}
 	};
-	const refreshing = isCloud ? cloudTokens && (cloudUsage.isFetching || cloudLimits.isFetching) : isLimits ? refreshingLimits || accounts.isFetching : report.isFetching;
-	const loading = <UsageSkeleton view={isLimits ? "limits" : "spend"} />;
+	const refreshing = isCloud ? (cloudSpend && cloudUsage.isFetching) || (cloudLimitsView && (cloudLimits.isFetching || cloudAccounts.isFetching)) : isLimits ? refreshingLimits || accounts.isFetching : report.isFetching;
+	const loading = <UsageSkeleton view={view === "limits" ? "limits" : "spend"} />;
 	const failed = (error: Error) => <p role="alert" className="py-16 text-center text-sm text-destructive">{error.message}</p>;
 	const staleError = (error: Error | null) => (error ? <p role="alert" className="mb-4 text-xs text-destructive">{error.message}</p> : null);
 	const rangeSource = isCloud ? cloudUsage.data?.report : report.data;
 	const range = rangeSource ? formatRange(rangeSource.since, rangeSource.until, i18n.language) : null;
-	const cloudLimitsError = cloudTokens ? cloudAccounts.error ?? cloudLimits.error : null;
-	// null: the control plane keeps accounts but does not report their limits.
-	const cloudLimitsSection = cloudTokens && cloudLimits.data !== null ? (
+	const cloudLimitsError = cloudLimitsView ? cloudAccounts.error ?? cloudLimits.error : null;
+	const cloudLimitsBody = cloudLimits.data === null ? (
+		// The control plane keeps accounts but doesn't report their limits.
+		<div className="flex flex-col items-center gap-1 py-16 text-center">
+			<p className="text-control font-medium text-foreground">{t("usage.cloudLimits.unavailable.title")}</p>
+			<p className="max-w-sm text-xs text-muted-foreground">{t("usage.cloudLimits.unavailable.body")}</p>
+		</div>
+	) : cloudAccounts.data ? (
 		<>
 			{cloudLimitsError ? <p role="alert" className="mb-4 text-xs text-destructive">{cloudLimitsError.message}</p> : null}
-			<CloudUsageLimits className="mb-10" accounts={cloudAccounts.data ?? []} limits={cloudLimits.data ?? []} now={now} />
+			<CloudUsageLimits accounts={cloudAccounts.data} limits={cloudLimits.data ?? []} now={now} />
 		</>
-	) : null;
+	) : cloudAccounts.error ? (
+		failed(cloudAccounts.error)
+	) : (
+		loading
+	);
 	const selectedProjectName = projectFilter === ALL_PROJECTS ? null : projectNames.get(projectFilter) ?? projectFilter;
 
 	return (
@@ -148,26 +169,15 @@ export function UsageView() {
 			<div className="shrink-0">
 				<div className="mx-auto w-full max-w-6xl px-6 pt-3">
 					<div className="flex min-h-control-md items-center gap-2">
-						{cloudAvailable ? (
-							<div role="group" aria-label={t("usage.scope")} className="flex shrink-0 items-center gap-0.5 rounded-md bg-muted p-0.5">
-								{SCOPES.map((value) => (
-									<Button key={value} type="button" size="sm" variant={scope === value ? "secondary" : "ghost"} aria-pressed={scope === value} onClick={() => setScope(value)}>
-										{t(`usage.scope.${value}`)}
-									</Button>
-								))}
-							</div>
-						) : null}
-						{isCloud ? null : (
-							<div role="group" aria-label={t("usage.views")} className="flex min-w-0 items-center gap-1">
-								{VIEWS.map((view) => (
-									<Button key={view} type="button" size="sm" variant="ghost" aria-pressed={tab === view} onClick={() => setTab(view)}>
-										{t(`usage.view.${view}`)}
-									</Button>
-								))}
-							</div>
-						)}
+						<div role="group" aria-label={t("usage.views")} className="flex min-w-0 items-center gap-1">
+							{views.map((value) => (
+								<Button key={value} type="button" size="sm" variant="ghost" aria-pressed={view === value} onClick={() => setTab(value)}>
+									{t(`usage.view.${value}`)}
+								</Button>
+							))}
+						</div>
 						<div className="ms-auto flex shrink-0 items-center gap-0.5">
-							{!isCloud && tab === "spend" && filterProjects.length > 0 ? (
+							{!isCloud && view === "spend" && filterProjects.length > 0 ? (
 								<DropdownMenu>
 									<Tooltip>
 										<TooltipTrigger asChild>
@@ -223,9 +233,18 @@ export function UsageView() {
 								</TooltipTrigger>
 								<TooltipContent side="bottom">{t("usage.refresh")}</TooltipContent>
 							</Tooltip>
+							{cloudAvailable ? (
+								<div role="group" aria-label={t("usage.scope")} className="ms-1.5 flex shrink-0 items-center gap-0.5 rounded-md bg-muted p-0.5">
+									{SCOPES.map((value) => (
+										<Button key={value} type="button" size="sm" variant={scope === value ? "secondary" : "ghost"} aria-pressed={scope === value} onClick={() => setScope(value)}>
+											{t(`usage.scope.${value}`)}
+										</Button>
+									))}
+								</div>
+							) : null}
 						</div>
 					</div>
-					{!isCloud && tab === "spend" && selectedProjectName ? (
+					{!isCloud && view === "spend" && selectedProjectName ? (
 						<div className="mt-2 flex flex-wrap items-center gap-1.5">
 							<FilterChip
 								label={t("usage.projectFilter")}
@@ -243,9 +262,7 @@ export function UsageView() {
 						<div className="mx-auto w-full max-w-6xl px-6 pt-5 pb-6">
 							{isCloud ? (
 								<>
-									{planUsageAvailable ? <CloudPlanUsage className="mb-10" now={now} /> : null}
-									{cloudLimitsSection}
-									{!cloudTokens ? null : cloudUsage.data ? (
+									{cloudPlan ? <CloudPlanUsage now={now} /> : cloudLimitsView ? cloudLimitsBody : cloudUsage.data ? (
 										<>
 											{staleError(cloudUsage.error)}
 											<div className={cn("transition-opacity", cloudUsage.isPlaceholderData && "opacity-60")}>
