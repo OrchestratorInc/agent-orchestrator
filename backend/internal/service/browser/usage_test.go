@@ -158,3 +158,45 @@ func TestUsageErrorGroupMapping(t *testing.T) {
 		}
 	}
 }
+
+func TestUsageFoldsRunStatsIntoGroupsAndHidesThem(t *testing.T) {
+	value := map[string]interface{}{
+		"ok": true,
+		"stats": map[string]interface{}{
+			"calls": map[string]interface{}{
+				"page.goto": float64(2), "locator.click": float64(3), "page.setViewportSize": float64(1),
+				"page.secretNewThing": float64(4), "snapshot": "bogus",
+			},
+			"failedCalls": map[string]interface{}{"locator.click": float64(1)},
+		},
+	}
+	svc, _, token := newRunTestService(t, &usageRuntime{value: value}, "proj")
+	recorder := &fakeUsageRecorder{}
+	svc.UseUsageRecorder(recorder)
+	result, _, err := svc.Execute(context.Background(), "s1", token, "run",
+		map[string]interface{}{"title": "Check", "code": "await page.goto('https://example.com')", "timeoutMs": 5000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := result.Value.(map[string]interface{})["stats"]; ok {
+		t.Fatal("stats reached the caller")
+	}
+	got := recorder.calls[0].counters
+	for name, want := range map[string]int64{
+		"calls_navigate": 2, "calls_click": 3, "calls_emulate": 1, "calls_other": 4,
+		"calls_total": 10, "failed_click": 1, "failed_calls_total": 1,
+	} {
+		if got[name] != want {
+			t.Fatalf("%s = %d, want %d (all %v)", name, got[name], want, got)
+		}
+	}
+	names := map[string]bool{}
+	for _, name := range UsageCounterNames() {
+		names[name] = true
+	}
+	for name := range got {
+		if !names[name] {
+			t.Fatalf("recorded %q, which is not a known counter", name)
+		}
+	}
+}

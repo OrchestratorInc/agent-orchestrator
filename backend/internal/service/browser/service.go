@@ -136,6 +136,9 @@ func (s *Service) Execute(
 	if action != "target" {
 		s.recordUsage(ctx, sessionID, action, started, result, err)
 	}
+	if action == "run" {
+		stripRunStats(result)
+	}
 	return result, action, err
 }
 

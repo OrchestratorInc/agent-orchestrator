@@ -577,6 +577,29 @@ Each summary has `project_telemetry_id`, `session_telemetry_id`, `kind`,
   `approvals_site_allowed` (a saved site rule answered), `approvals_denied`,
   `approvals_timeout`, `approvals_cancelled`.
 
+- Runs only, the steps inside scripts when the browser engine reports them:
+  `calls_total` and `failed_calls_total`, plus `calls_<group>` and
+  `failed_<group>` for these groups of engine API methods:
+
+  | Group | Methods |
+  | --- | --- |
+  | `navigate` | `page.goto`, `page.goBack`, `page.goForward`, `page.reload` |
+  | `click` | `locator.click`, `locator.dblclick`, `locator.tap`, `mouse.click`, `mouse.dblclick`, `click`, `dblclick`, `tap` |
+  | `type` | `locator.fill`, `locator.type`, `keyboard.type`, `keyboard.insertText`, `fill`, `type` |
+  | `press` | `locator.press`, `keyboard.press`, `press` |
+  | `evaluate` | `page.evaluate`, `page.evaluateInFrame`, `frame.evaluate`, `locator.evaluate`, `locator.evaluateAll`, `evaluate` |
+  | `emulate` | `page.setViewportSize`, `page.emulate`, `page.emulateMedia` |
+  | `screenshot` | `page.screenshot`, `page.annotatedScreenshot`, `locator.screenshot` |
+  | `snapshot` | `snapshot` |
+  | `wait` | `page.waitForSelector`, `page.waitForURL`, `page.waitForLoadState`, `page.waitForFunction`, `locator.waitFor` |
+  | `pdf` | `page.pdf` |
+  | `tab` | `tab.open`, `tab.close`, `tab.select`, `tab.list`, `tab.listBrowserTabs`, `tab.attachBrowserTab`, `tab.attachActiveBrowserTab` |
+  | `vault` | `vault.login`, `vault.fillSecret` |
+
+  Any other method counts as `other`. Only method names are counted, never
+  their arguments or results, and the counts are removed from the run result
+  before the agent sees it.
+
 No URL, page content, script, selector, typed text or error message is sent.
 Counts are kept locally until sent and are discarded on opt-out.
 
