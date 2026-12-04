@@ -1,0 +1,141 @@
+package sessionmanager
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+)
+
+// A desktop quit stops every agent but keeps its session and worktree
+// (StopAgentsForQuit), and the next launch leaves each agent stopped until a
+// person opens the session. One whose agent was mid-turn at the quit would
+// then wait for someone to ask it to carry on. The quit records those
+// sessions here, outside the database like an owed Setup, and the daemon's
+// periodic sweep (ResumeAfterQuit) starts each agent again and, on a later
+// pass once it is back and idle, asks it to continue.
+
+// resumeAfterQuitMessage is what an agent the quit cut off is told once it is
+// running again.
+const resumeAfterQuitMessage = "Orchestrator restarted while you were working, which stopped your last turn before it finished. Pick up where you left off."
+
+// resumeAfterQuitFor bounds how long after the quit a session is still
+// resumed: an agent that has not come back by then, or a marker a crash left
+// behind, is left for a person rather than retried forever.
+const resumeAfterQuitFor = time.Hour
+
+func (m *Manager) resumeAfterQuitDir() string {
+	if m.dataDir == "" {
+		return ""
+	}
+	return filepath.Join(m.dataDir, "resume-after-quit")
+}
+
+// resumeAfterQuitPath is the marker for a session a quit stopped mid-turn, or
+// "" when the manager has no data directory or the id is not a plain name.
+func (m *Manager) resumeAfterQuitPath(id domain.SessionID) string {
+	name := string(id)
+	dir := m.resumeAfterQuitDir()
+	if dir == "" || name == "" || name != filepath.Base(name) || strings.HasPrefix(name, ".") {
+		return ""
+	}
+	return filepath.Join(dir, name)
+}
+
+// noteResumeAfterQuit records that the quit stopped the session's agent
+// mid-turn.
+func (m *Manager) noteResumeAfterQuit(id domain.SessionID) error {
+	path := m.resumeAfterQuitPath(id)
+	if path == "" {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		return fmt.Errorf("record resume after quit: %w", err)
+	}
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		return fmt.Errorf("record resume after quit: %w", err)
+	}
+	return nil
+}
+
+func (m *Manager) clearResumeAfterQuit(id domain.SessionID) {
+	path := m.resumeAfterQuitPath(id)
+	if path == "" {
+		return
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) && m.logger != nil {
+		m.logger.Warn("clear resume after quit", "sessionID", id, "error", err)
+	}
+}
+
+// ResumeAfterQuit brings back each session the last desktop quit stopped
+// mid-turn: an exited agent is started again, and an agent that is back and
+// idle is asked to continue, once. A session someone already got going, or
+// that is waiting on a person, is left to them. A session that cannot be
+// resumed yet keeps its marker for the next sweep, up to resumeAfterQuitFor.
+func (m *Manager) ResumeAfterQuit(ctx context.Context) error {
+	dir := m.resumeAfterQuitDir()
+	if dir == "" {
+		return nil
+	}
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("list sessions to resume after quit: %w", err)
+	}
+	var errs []error
+	for _, entry := range entries {
+		id := domain.SessionID(entry.Name())
+		if entry.IsDir() || m.resumeAfterQuitPath(id) == "" {
+			continue
+		}
+		if info, err := entry.Info(); err == nil && m.clock().Sub(info.ModTime()) > resumeAfterQuitFor {
+			if m.logger != nil {
+				m.logger.Warn("not resuming a session stopped by a desktop quit over an hour ago", "sessionID", id)
+			}
+			m.clearResumeAfterQuit(id)
+			continue
+		}
+		if err := m.resumeAfterQuitSession(ctx, id); err != nil {
+			errs = append(errs, fmt.Errorf("resume %s after quit: %w", id, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (m *Manager) resumeAfterQuitSession(ctx context.Context, id domain.SessionID) error {
+	rec, ok, err := m.store.GetSession(ctx, id)
+	if err != nil {
+		return err
+	}
+	if !ok || rec.IsTerminated {
+		m.clearResumeAfterQuit(id)
+		return nil
+	}
+	switch rec.Activity.State {
+	case domain.ActivityExited:
+		// Start it now; the nudge waits for a later sweep, so a terminal
+		// agent is up before anything is typed into it.
+		_, err := m.ResumeAgentWithMode(ctx, id)
+		return err
+	case domain.ActivityIdle:
+		if err := m.Send(ctx, id, resumeAfterQuitMessage, nil); err != nil {
+			return err
+		}
+		m.clearResumeAfterQuit(id)
+		return nil
+	case domain.ActivityActive, domain.ActivityWaitingInput, domain.ActivityBlocked:
+		m.clearResumeAfterQuit(id)
+		return nil
+	default:
+		// Not reported since the launch: look again on the next sweep.
+		return nil
+	}
+}

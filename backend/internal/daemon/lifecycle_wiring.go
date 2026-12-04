@@ -296,6 +296,9 @@ type sessionLifecycle interface {
 	SetSkillSharingEnabled(enabled func(context.Context) bool)
 	SetCanvasEnabled(enabled func(context.Context) bool)
 	RetryVersionMoves(ctx context.Context) error
+	// ResumeAfterQuit starts the agents the last desktop quit stopped mid-turn
+	// again and asks each to continue; the version refresh sweep drives it.
+	ResumeAfterQuit(ctx context.Context) error
 	ObserveChatVersionSwitch(id domain.SessionID, version, result string)
 	MarkHarnessUpdated(ctx context.Context, harness domain.AgentHarness, version string, at time.Time) error
 	CountStaleBinarySessions(ctx context.Context) (map[domain.AgentHarness]int64, error)

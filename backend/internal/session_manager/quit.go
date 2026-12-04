@@ -8,7 +8,9 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
-// StopAgentsForQuit releases processes without terminating sessions or removing worktrees.
+// StopAgentsForQuit releases processes without terminating sessions or removing
+// worktrees. An agent stopped mid-turn is recorded so the next launch resumes
+// it (see ResumeAfterQuit).
 func (m *Manager) StopAgentsForQuit(ctx context.Context) error {
 	records, err := m.store.ListAllSessions(ctx)
 	if err != nil {
@@ -36,6 +38,12 @@ func (m *Manager) StopAgentsForQuit(ctx context.Context) error {
 					}
 				}
 			} else {
+				// A failed record only costs the automatic resume, never the quit.
+				if rec.Activity.State == domain.ActivityActive {
+					if err := m.noteResumeAfterQuit(rec.ID); err != nil && m.logger != nil {
+						m.logger.Warn("record a session to resume after quit", "sessionID", rec.ID, "error", err)
+					}
+				}
 				_, stopErr = m.ExitAgent(ctx, rec.ID)
 				if errors.Is(stopErr, ErrAgentExited) {
 					stopErr = nil
