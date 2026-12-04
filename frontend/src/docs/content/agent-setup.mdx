@@ -33,14 +33,13 @@ If a person wants the desktop app's UI instead, see [Installation](/installation
 
    `--wait` returns once the task is running, has failed, or needs the user. The JSON has `status`, `taskId`, `sessionIds`, `reason` and `fix`. Exit code `4` means the task was submitted but not yet confirmed: don't start it again; wait for it instead.
 
-4. Follow it with the `taskId` from step 3:
+4. Wait until it's done, with the `taskId` from step 3:
 
    ```bash
-   ao task status <task-id> --json
-   ao task wait <task-id> --json
+   ao task wait <task-id> --until done --json
    ```
 
-   `ao task status` reports once (`starting`, `queued`, `running`, `done`, `failed` or `needs_input`). `ao task wait` blocks until the task has started, failed, or needs the user. Poll `ao task status` for completion.
+   This waits until the orchestrator and its workers have finished (up to 30 minutes; set `--timeout` to change it), then prints the orchestrator's final reply in `reply` and each worker's status in `workers`. Exit code `0` means done and `1` means it failed. `3` means it needs the user: answer in the session `fix` names, then run the same command again. `4` means it was still running when the wait ended: don't start it again; run the same command again. `ao task status <task-id> --json` reports the status once without waiting.
 
 `ao setup --start "<brief>"` does steps 2 and 3 in one call. Every command accepts `--help` for its full flags. If you need to do one part by hand, use the steps under [With the desktop app](#with-the-desktop-app) from step 4. The same steps are at [orchestrator.inc/install.md](https://orchestrator.inc/install.md).
 
