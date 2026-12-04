@@ -127,11 +127,12 @@ func (c *ConversationsController) steer(w http.ResponseWriter, r *http.Request) 
 
 	result, err := c.Svc.Steer(r.Context(), domain.SessionID(chi.URLParam(r, "sessionId")),
 		ports.ChatUserMessage{
-			Text:            req.Text,
-			Content:         content,
-			ClientMessageID: req.ClientMessageID,
-			SenderSessionID: req.SenderSessionID,
-			Origin:          domain.MessageOriginHuman,
+			Text:              req.Text,
+			Content:           content,
+			ClientMessageID:   req.ClientMessageID,
+			SenderSessionID:   req.SenderSessionID,
+			Origin:            domain.MessageOriginHuman,
+			SenderDisplayName: senderName(r, req.SenderName, req.SenderSessionID),
 		})
 	if err != nil {
 		writeSteerError(w, r, err)

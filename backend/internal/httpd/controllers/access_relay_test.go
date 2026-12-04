@@ -85,4 +85,8 @@ func TestATokenMessageIsMarkedAsRelayedThroughThatToken(t *testing.T) {
 	if len(steers.atomicSeen) != 2 || steers.atomicSeen[1].SenderDisplayName != "claude-code" {
 		t.Errorf("an outside caller's steer: %+v", steers.atomicSeen)
 	}
+	post("/api/v1/sessions/p1-1/conversation/steer", `{"text":"stop","clientMessageId":"c-3","senderName":"claude-code"}`, "")
+	if len(steers.seen) != 1 || steers.seen[0].SenderDisplayName != "claude-code" {
+		t.Errorf("an outside caller's steer into a running turn: %+v", steers.seen)
+	}
 }
