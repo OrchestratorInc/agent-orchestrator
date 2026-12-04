@@ -2385,6 +2385,8 @@ describe("ProjectSettingsForm", () => {
 		);
 		await userEvent.click(await screen.findByRole("button", { name: "Add assignee" }));
 		await userEvent.type(screen.getByLabelText("Assignee"), "octocat");
+		await userEvent.click(screen.getByRole("button", { name: "Add label" }));
+		await userEvent.type(screen.getByLabelText("Label"), "self-merge-candidate");
 
 		submitSettings();
 
@@ -2393,6 +2395,7 @@ describe("ProjectSettingsForm", () => {
 		expect(body.config.trackerIntake).toEqual({
 			enabled: true,
 			assignee: "octocat",
+			label: "self-merge-candidate",
 		});
 	});
 
