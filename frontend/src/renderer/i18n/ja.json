@@ -3456,6 +3456,8 @@
 	"settings.harness.expandOptions": "{{agent}} のオプションを展開",
 	"settings.harness.collapseOptions": "{{agent}} のオプションを折りたたむ",
 	"settings.harness.updating": "更新中…",
+	"settings.harness.updateElapsed": "経過時間 {{time}}",
+	"settings.harness.updateProgressLabel": "{{agent}} の更新の進行状況",
 	"settings.harness.updateUnsupported": "対応する更新方法がありません。",
 	"settings.harness.retryUpdate": "更新を再試行",
 	"settings.harness.waiting": "待機中…",

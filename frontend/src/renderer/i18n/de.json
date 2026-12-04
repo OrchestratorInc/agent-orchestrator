@@ -3456,6 +3456,8 @@
 	"settings.harness.expandOptions": "Optionen für {{agent}} aufklappen",
 	"settings.harness.collapseOptions": "Optionen für {{agent}} zuklappen",
 	"settings.harness.updating": "Wird aktualisiert…",
+	"settings.harness.updateElapsed": "Bisher {{time}}",
+	"settings.harness.updateProgressLabel": "Fortschritt der {{agent}}-Aktualisierung",
 	"settings.harness.updateUnsupported": "Keine unterstützte Aktualisierungsmethode verfügbar.",
 	"settings.harness.retryUpdate": "Aktualisierung wiederholen",
 	"settings.harness.waiting": "Wartet …",

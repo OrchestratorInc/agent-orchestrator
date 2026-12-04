@@ -2351,6 +2351,8 @@
 	"settings.harness.expandOptions": "Expand {{agent}} options",
 	"settings.harness.collapseOptions": "Collapse {{agent}} options",
 	"settings.harness.updating": "Updating…",
+	"settings.harness.updateElapsed": "{{time}} so far",
+	"settings.harness.updateProgressLabel": "{{agent}} update progress",
 	"settings.harness.updateUnsupported": "No supported update method is available.",
 	"settings.harness.retryUpdate": "Retry update",
 	"settings.harness.waiting": "Waiting…",

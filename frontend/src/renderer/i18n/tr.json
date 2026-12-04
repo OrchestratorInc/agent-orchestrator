@@ -2351,6 +2351,8 @@
 	"settings.harness.expandOptions": "{{agent}} seçeneklerini genişlet",
 	"settings.harness.collapseOptions": "{{agent}} seçeneklerini daralt",
 	"settings.harness.updating": "Güncelleniyor…",
+	"settings.harness.updateElapsed": "Şimdiye kadar {{time}}",
+	"settings.harness.updateProgressLabel": "{{agent}} güncelleme ilerlemesi",
 	"settings.harness.updateUnsupported": "Desteklenen bir güncelleme yöntemi yok.",
 	"settings.harness.retryUpdate": "Güncellemeyi yeniden dene",
 	"settings.harness.waiting": "Bekleniyor…",

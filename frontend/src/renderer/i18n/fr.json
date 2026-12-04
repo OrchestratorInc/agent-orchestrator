@@ -3525,6 +3525,8 @@
 	"settings.harness.expandOptions": "Développer les options de {{agent}}",
 	"settings.harness.collapseOptions": "Réduire les options de {{agent}}",
 	"settings.harness.updating": "Mise à jour…",
+	"settings.harness.updateElapsed": "{{time}} jusqu’ici",
+	"settings.harness.updateProgressLabel": "Progression de la mise à jour de {{agent}}",
 	"settings.harness.updateUnsupported": "Aucune méthode de mise à jour prise en charge n’est disponible.",
 	"settings.harness.retryUpdate": "Réessayer la mise à jour",
 	"settings.harness.waiting": "En attente…",

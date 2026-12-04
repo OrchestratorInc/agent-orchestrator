@@ -2380,6 +2380,8 @@
 	"settings.harness.expandOptions": "Развернуть параметры {{agent}}",
 	"settings.harness.collapseOptions": "Свернуть параметры {{agent}}",
 	"settings.harness.updating": "Обновление…",
+	"settings.harness.updateElapsed": "Прошло {{time}}",
+	"settings.harness.updateProgressLabel": "Ход обновления {{agent}}",
 	"settings.harness.updateUnsupported": "Нет доступного поддерживаемого способа обновления.",
 	"settings.harness.retryUpdate": "Повторить обновление",
 	"settings.harness.waiting": "Ожидание…",
