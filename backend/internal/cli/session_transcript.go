@@ -29,6 +29,8 @@ const (
 
 	workerReportOpen  = "<ao-worker-reports>"
 	workerReportClose = "</ao-worker-reports>"
+	botContextOpen    = "<ao-bot-context>"
+	botContextClose   = "</ao-bot-context>"
 
 	elisionStrategy = "head_tail"
 )
@@ -282,12 +284,30 @@ func splitWorkerReportField(entry map[string]any) {
 	if !ok {
 		return
 	}
+	// A bot's settings ride hidden at the very end; the transcript drops them
+	// as the desktop does.
+	if stripped := withoutBotContext(text); stripped != text {
+		text = stripped
+		entry["text"] = text
+	}
 	visible, reports, split := splitWorkerReports(text)
 	if !split {
 		return
 	}
 	entry["text"] = visible
 	entry["workerReports"] = reports
+}
+
+// withoutBotContext matches the desktop rule for the hidden bot-settings
+// block: opened by a blank line and closed at the end of the text.
+func withoutBotContext(text string) string {
+	if !strings.HasSuffix(text, botContextClose) {
+		return text
+	}
+	if start := strings.LastIndex(text, "\n\n"+botContextOpen+"\n"); start >= 0 {
+		return text[:start]
+	}
+	return text
 }
 
 // splitWorkerReports matches the desktop humanVisibleText rule: a trailing

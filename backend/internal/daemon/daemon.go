@@ -81,7 +81,6 @@ import (
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/computeruse"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/connectors"
-	cuesvc "github.com/aoagents/agent-orchestrator/backend/internal/service/cue"
 	devimportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/devimport"
 	fsbrowsersvc "github.com/aoagents/agent-orchestrator/backend/internal/service/fsbrowser"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/githubpat"
@@ -920,6 +919,14 @@ func Run(buildVersion string) (retErr error) {
 	if !ok {
 		return errors.New("wire report delivery: session manager lacks semantic send support")
 	}
+	botSvc, err := wireBots(store, sessionSvc, sessMgr, log)
+	if err != nil {
+		return err
+	}
+	botDeletes, err := wireBotDeletes(ctx, botSvc, cfg.DataDir, log)
+	if err != nil {
+		return err
+	}
 	var reportCoordinator *reportsvc.Coordinator
 	reportSvc := reportsvc.New(reportsvc.Deps{Store: store, Artifacts: chatSvc, OnCreated: func(domain.ReportRecord) {
 		if reportCoordinator != nil {
@@ -931,6 +938,16 @@ func Run(buildVersion string) (retErr error) {
 		Delivery: reportSemanticDelivery{chat: chatSvc, sessions: reportSessions, store: store},
 	})
 	chatSvc.SetReportCoordinator(reportCoordinator)
+	// A bot's settings changes ride on the user's next message to its home
+	// session; without this they stay pending.
+	chatSvc.SetTurnContext(botSvc)
+	// The user's messages to a bot reach it on current repo copies, as an
+	// invocation does.
+	homeSync, ok := sessMgr.(chatsvc.BotHomeSync)
+	if !ok {
+		return errors.New("wire bots: session manager lacks bot home sync")
+	}
+	chatSvc.SetBotHomeSync(homeSync)
 	reportDeliveryDone, unsubscribeReportActivity := startReportCoordinator(ctx, cdcPipe.Broadcaster, reportCoordinator)
 	defer func() {
 		unsubscribeReportActivity()
@@ -1290,6 +1307,9 @@ func Run(buildVersion string) (retErr error) {
 		return fmt.Errorf("reconcile sessions on boot: %w", reconcileErr)
 	}
 	steps.done(stepStartupReconcile)
+	// Bot deletes left from the last run kill sessions; they wait for the
+	// reconcile above so they never race it.
+	botDeletes.Resume()
 	agentSvc.WarmCodexAccounts()
 	automationSvc, automationDone := startAutomations(ctx, store, sessionSvc, telemetrySink, log)
 	lcStack.automationDone = automationDone
@@ -1466,7 +1486,8 @@ func Run(buildVersion string) (retErr error) {
 		Directories:        fsbrowsersvc.New(),
 		ShellTerminals:     shellTermSvc,
 		PaneTerminals:      shellTermSvc,
-		Cues:               cuesvc.New(cuesvc.Deps{Store: store, Sessions: sessionSvc, Terminals: shellTermSvc}),
+		Bots:               botDeletes,
+		BotFolders:         botSvc,
 		Connectors:         connectorSvc,
 		AgentAuth:          agentAuthSvc,
 		GitHub:             newGitHubStatusService(githubpat.New(cfg.DataDir), prReader),

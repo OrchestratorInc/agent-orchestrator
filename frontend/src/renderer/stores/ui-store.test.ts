@@ -658,24 +658,23 @@ describe("Interface v2 default", () => {
 		vi.resetModules();
 	});
 
-	it("is on in Developer mode for someone who never touched the switch", async () => {
-		window.localStorage.setItem("ao.developerMode", "true");
+	it("is on by default for someone who never touched the switch, even outside Developer mode", async () => {
+		window.localStorage.setItem("ao.developerMode", "false");
 		const { newDesktopUiEnabled, readStoredNewDesktopUi } = await import("../lib/new-desktop-ui");
 
 		expect(newDesktopUiEnabled((await bootStore()).getState())).toBe(true);
 		expect(readStoredNewDesktopUi()).toBe(true);
 	});
 
-	it("stays off for someone who switched it off, and outside Developer mode", async () => {
-		window.localStorage.setItem("ao.developerMode", "true");
+	it("stays off for someone who explicitly switched it off", async () => {
+		window.localStorage.setItem("ao.developerMode", "false");
 		window.localStorage.setItem("ao.newDesktopUi", "false");
 		const { newDesktopUiEnabled, readStoredNewDesktopUi } = await import("../lib/new-desktop-ui");
 
 		expect(newDesktopUiEnabled((await bootStore()).getState())).toBe(false);
 		expect(readStoredNewDesktopUi()).toBe(false);
 
-		window.localStorage.removeItem("ao.newDesktopUi");
-		window.localStorage.setItem("ao.developerMode", "false");
+		window.localStorage.setItem("ao.developerMode", "true");
 		expect(readStoredNewDesktopUi()).toBe(false);
 	});
 });

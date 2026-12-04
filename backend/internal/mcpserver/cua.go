@@ -16,7 +16,6 @@ const maxMCPImageBytes = 10 << 20
 
 // mcpState is one `ao mcp` server's memory between messages.
 type mcpState struct {
-	catalog   bool
 	cuaLoaded bool
 	cuaTools  []map[string]any
 	cuaNames  map[string]bool

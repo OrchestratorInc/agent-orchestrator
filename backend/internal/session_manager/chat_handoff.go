@@ -2,10 +2,9 @@ package sessionmanager
 
 import (
 	"context"
-	"errors"
-	"fmt"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // A mismatch alone is never proof: only the coordinator's exact native identity
@@ -62,7 +61,7 @@ func (m *Manager) prepareLiveChatProviderHandoff(ctx context.Context, rec domain
 		}
 		if !found || !previous.IsTerminated || rec.IsTerminated ||
 			previous.ProjectID != rec.ProjectID || !rec.CreatedAt.After(previous.CreatedAt) {
-			return nil, fmt.Errorf("project conversation %s is owned by another session", conversation.ID)
+			return nil, errors.Errorf("project conversation %s is owned by another session", conversation.ID)
 		}
 		current, found, err := m.activeOrchestratorSessionID(ctx, rec.ProjectID)
 		if err != nil {
@@ -96,7 +95,7 @@ func (m *Manager) prepareRecoveredChatProviderHandoff(ctx context.Context, rec d
 		return nil, err
 	}
 	if conversation.SessionID != rec.ID {
-		return nil, fmt.Errorf("project conversation %s is owned by another session", conversation.ID)
+		return nil, errors.Errorf("project conversation %s is owned by another session", conversation.ID)
 	}
 	return reserveChatProviderHandoff(ctx, store, rec, *transition, conversation)
 }

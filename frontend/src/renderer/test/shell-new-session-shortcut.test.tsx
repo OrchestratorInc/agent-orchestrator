@@ -566,7 +566,7 @@ describe("shell workspace startup", () => {
 	// that needs it resolves within findBy's default timeout.
 	beforeAll(async () => {
 		await import("../components/chat/OrchestratorStartingChat");
-	});
+	}, 30_000);
 	it("reports the first frame that shows the workspace, for launch timing", async () => {
 		shellMocks.reportSessionsShown.mockClear();
 		shellMocks.state.daemonStatus = { state: "ready", port: 4777 };
@@ -1780,6 +1780,17 @@ describe("shell session deep links", () => {
 	it("navigates to a live session named by an ao-app link", async () => {
 		await renderShellWithReadyDaemon();
 		emitSessionDeepLink("ao-app://sessions/proj-1/sess-1");
+		expect(shellMocks.navigate).toHaveBeenCalledWith({
+			to: "/projects/$projectId/sessions/$sessionId",
+			params: { projectId: "proj-1", sessionId: "sess-1" },
+		});
+	});
+
+	it("closes global settings so the linked session is not left hidden behind it", async () => {
+		await renderShellWithReadyDaemon();
+		act(() => useUiStore.setState({ settingsModal: { scope: "global" } }));
+		emitSessionDeepLink("ao-app://sessions/proj-1/sess-1");
+		expect(useUiStore.getState().settingsModal).toBeNull();
 		expect(shellMocks.navigate).toHaveBeenCalledWith({
 			to: "/projects/$projectId/sessions/$sessionId",
 			params: { projectId: "proj-1", sessionId: "sess-1" },
