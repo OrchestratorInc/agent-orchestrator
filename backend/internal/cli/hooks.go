@@ -927,12 +927,13 @@ func (c *commandContext) runHook(ctx context.Context, agent, event string) error
 			// agent. The deriver tolerates an empty payload.
 			c.reportHookFailure(agent, event, sessionID, fmt.Errorf("read stdin: %w", err))
 		}
-	}
-	select {
-	case <-ctx.Done():
-		// The hook deadline passed while reading stdin: nothing can be delivered in time.
-		return nil
-	default:
+		select {
+		case <-ctx.Done():
+			// The hook deadline passed while reading stdin, already logged
+			// above: nothing can be delivered in time.
+			return nil
+		default:
+		}
 	}
 	if agent == string(domain.HarnessOpenInterpreter) && !openinterpreter.IsRootHook(payload) {
 		return nil
@@ -1183,12 +1184,13 @@ func (c *commandContext) runReviewHook(ctx context.Context, agent, event, review
 		if err != nil {
 			c.reportHookFailure(agent, event, reviewSessionID, fmt.Errorf("read stdin: %w", err))
 		}
-	}
-	select {
-	case <-ctx.Done():
-		// The hook deadline passed while reading stdin: nothing can be delivered in time.
-		return nil
-	default:
+		select {
+		case <-ctx.Done():
+			// The hook deadline passed while reading stdin, already logged
+			// above: nothing can be delivered in time.
+			return nil
+		default:
+		}
 	}
 	if domain.AgentHarness(agent) == domain.HarnessClaudeCode && event == "permission-request" {
 		// Answered here, so the reviewer never parks in blocked (#4810).
@@ -1224,10 +1226,16 @@ func (c *commandContext) runReviewHook(ctx context.Context, agent, event, review
 
 // readHookPayload reads the hook's stdin to EOF. Under a hook deadline it stops
 // waiting when the deadline expires, so a stdin the agent never closes cannot
-// outlast it. The abandoned read ends when the hook process exits.
+// outlast it. The abandoned read ends when the hook process exits. It returns
+// ctx's error once ctx is done, even after a complete read, so a caller that
+// logs the error and then stops on ctx.Done never drops a hook silently.
 func (c *commandContext) readHookPayload(ctx context.Context) ([]byte, error) {
 	if _, ok := ctx.Deadline(); !ok {
-		return io.ReadAll(c.deps.In)
+		payload, err := io.ReadAll(c.deps.In)
+		if err == nil {
+			err = ctx.Err()
+		}
+		return payload, err
 	}
 	type result struct {
 		payload []byte
@@ -1240,6 +1248,9 @@ func (c *commandContext) readHookPayload(ctx context.Context) ([]byte, error) {
 	}()
 	select {
 	case r := <-done:
+		if r.err == nil {
+			r.err = ctx.Err()
+		}
 		return r.payload, r.err
 	case <-ctx.Done():
 		return nil, ctx.Err()

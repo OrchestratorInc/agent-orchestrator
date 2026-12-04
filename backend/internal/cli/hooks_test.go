@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -2637,6 +2638,18 @@ func TestHooks_ClaudeStdinThatNeverClosesFailsOpen(t *testing.T) {
 				t.Fatalf("timed-out stdin read was not logged: %s %v", failure, logErr)
 			}
 		})
+	}
+}
+
+// TestReadHookPayloadReportsDeadlineAfterCompleteRead: a payload read in full
+// just as the deadline passes still returns the deadline error, so the hook
+// logs why it stopped instead of dropping the report silently.
+func TestReadHookPayloadReportsDeadlineAfterCompleteRead(t *testing.T) {
+	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	c := &commandContext{deps: Deps{In: strings.NewReader(`{"session_id":"native-1"}`)}}
+	if _, err := c.readHookPayload(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("readHookPayload error = %v, want %v", err, context.DeadlineExceeded)
 	}
 }
 
