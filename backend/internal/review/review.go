@@ -448,11 +448,18 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 	}
 	// Kiro only warns about an unknown level and runs at the model default, so
 	// a per-pass level for a Kiro reviewer is checked here, where it can still
-	// fail the trigger. Saved and inherited levels are checked by the adapter.
+	// fail the trigger: an unknown level, or any level on a CLI without --effort,
+	// which the adapter would otherwise drop. That matches a Kiro worker, whose
+	// requested level fails the spawn. Saved and inherited levels are checked by
+	// the adapter, which drops them.
 	if harness == domain.ReviewerKiro && strings.TrimSpace(overrideConfig.Effort) != "" {
 		if _, ok := kiroagent.NormalizeEffort(overrideConfig.Effort); !ok {
 			return TriggerResult{}, fmt.Errorf("%w: reviewer config: effort %q is not a Kiro level (%s)",
 				ErrInvalid, overrideConfig.Effort, strings.Join(kiroagent.EffortLevels, ", "))
+		}
+		if supported, known, version := kiroEffortProbe(ctx); known && !supported {
+			return TriggerResult{}, fmt.Errorf("%w: reviewer config: Kiro CLI %s has no --effort; it needs %s or newer",
+				ErrInvalid, version, kiroagent.MinimumEffortVersion)
 		}
 	}
 	reviewRows, err := e.store.ListReviewsBySession(ctx, workerID)
@@ -2102,6 +2109,10 @@ func (e *Engine) reviewerSelection(
 	}
 	return e.projectReviewerSelection(ctx, worker)
 }
+
+// kiroEffortProbe reports whether the installed Kiro CLI accepts
+// `chat --effort` (see kiroagent.ProbeEffortFlag). Tests replace it.
+var kiroEffortProbe = kiroagent.ProbeEffortFlag
 
 func mergeReviewerAgentConfig(base, override domain.AgentConfig) domain.AgentConfig {
 	if override.Model != "" {

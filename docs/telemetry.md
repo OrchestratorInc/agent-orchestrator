@@ -118,6 +118,10 @@ reported its version and they are all the same. A failed daemon request is named
 `ao.operation`, such as `POST /api/v1/sessions/:id/send`: only the app's fixed
 route words are kept, every other path segment becomes `:id`, and a workspace
 file path becomes `*`, so no session, project, branch or file name is sent.
+It also carries the HTTP status as `ao.http_status` and the kind of route the
+request went over as `ao.transport` (`lan`, `tailscale`, `tunnel` or `relay`,
+never the address). The same route, status, code and desktop is reported at
+most once every 30 seconds, so a poll that keeps failing sends one event.
 The request ID is not sent. The sender excludes request bodies and account identity. Its `user.id` is the authenticated paired
 desktop installation ID only. It is absent before pairing, during repair, and
 after unpairing or a failed identity refresh. The phone retains its separate
@@ -174,6 +178,14 @@ sampled by install rather than by event:
   `/internal/telemetry/identity` route. An install on `starter`, `pro` or
   `enterprise` sends non-fatal errors outside the sample; the daily caps below
   still apply.
+- A published nightly build sends non-fatal errors from every install, outside
+  the sample, tagged `sample_rate` `1`. It uses separate `ao-electron` and
+  `ao-daemon` client keys (`NIGHTLY_*_SENTRY_DSN` in
+  `frontend/src/shared/sentry-config.ts`), each with a low daily rate limit in
+  Sentry. The limits bound how much of the shared error quota nightly can use;
+  accepted nightly events still count against that quota, so the limits do not
+  reserve capacity for stable. Stable and release candidates keep the sample. The daily
+  caps below still apply.
 - Every event carries a `sample_rate` tag: `0.1` for sampled non-fatal events
   and `1` for always-sent events. Multiply counts of `sample_rate:0.1`
   events by 10 to estimate the real volume.
@@ -310,14 +322,20 @@ Orchestrator.inc sends structured events in a few broad categories:
   opening a notification, or using a core action. Phone events also carry the
   running OTA update as `update_id` (a UUID, or `embedded` for the bundle in the
   binary) and `update_channel` (`production`, `preview`, `development`, or
-  `other`), and while a desktop is paired its daemon's version as
+  `other`), the phone's RAM as the size it was sold with in
+  `device_memory_gb` (`2`, `3`, `4`, `6`, `8`, `12`, `16`, or `24` for 24 GB
+  or more; the reported amount rounded up, since phones report a little less),
+  and while a desktop is paired its daemon's version as
   `paired_daemon_version` (the desktop named by `paired_install_id`; with
   several connected, the one whose identity the phone adopted).
   `notification_opened` reports its `target` as `session`, `review`, `prs`, or
   `cloud`. `paired` is sent for every pairing finished from Pair a machine, by
   scan or manual entry: a new machine, a re-pair, or an edited connection. A
   manual pairing is reported even if the person left the page while it
-  connected.
+  connected. `account_signed_out` reports its `reason` as `user` (they signed
+  out) or `expired` (Orchestrator's sign-in service ended the session), and
+  `sign_in_result` reports how each sign-in ended as `succeeded`, `cancelled`,
+  `failed`, or `timed_out`. Neither carries the account's ID or email.
   The phone also reports which of its screens are used and how long its
   launches take (see "Mobile app screens and launches" below)
 - Coarse geographic location (country, and where available region and city),
@@ -694,6 +712,10 @@ project name, raw error message, or the people a link is shared with.
 | `ao.artifacts.publish_blocked` | The Publish popover opens on a refusal, before any attempt: the link limit, or a file type that cannot be published yet (once per popover) | `is_republish`, `reason` |
 | `ao.artifacts.link_copied` | You copy a published link | `surface` |
 | `ao.artifacts.unpublished` | Unpublishing succeeds | none |
+| `ao.artifacts.recent_recorded` | Someone else's artifact you opened in the app is added to Recently opened on the Artifacts page, once its link opens for you. Opening one already listed again sends nothing | `source`, `access`, `evicted` |
+| `ao.artifacts.recent_opened` | You open a card under Recently opened | `owner` |
+| `ao.artifacts.recent_open_failed` | A link opened from Recently opened does not open, once per open | `reason` |
+| `ao.artifacts.recent_removed` | You remove a link from Recently opened, or clear the list | `action`, `count` |
 
 - `scope` is `standalone` for the Scratchpad, `project` for a project, and
   `cloud` for an AO Cloud project.
@@ -729,6 +751,19 @@ project name, raw error message, or the people a link is shared with.
 - `reason` on `publish_blocked` is `limit` or `unsupported`.
 - `surface` on `link_copied` is `panel` (the Publish popover) or `menu` (the
   artifact's ⋯ menu).
+- `source` on `recent_recorded` is `link` (opened from the artifact's web
+  page with "Open on orchestrator") or `shared_with_me` (opened from a link
+  listed as shared with you). `access` is `restricted` (only the people it is
+  shared with) or `anyone`. `evicted` is true when the list was full and its
+  oldest link was dropped. Recently opened is kept in the app on this
+  computer, per account; only these values leave it, never the link or its
+  name.
+- `owner` on `recent_opened` is `mine` (your own artifact, listed because it
+  changed lately) or `shared` (someone else's link you opened before).
+- `reason` on `recent_open_failed` is `not_found` (the link is gone or no
+  longer shared with you) or `error`.
+- `action` on `recent_removed` is `remove` (one link) or `clear` (the whole
+  list); `count` is how many links left it.
 
 `ao.renderer.cloud_signed_in` also carries `source`: `artifact_publish` when
 the sign-in finished within 30 minutes of clicking Sign in in the Publish
@@ -786,7 +821,7 @@ heatmap and no session replay.
 - `surface` is one of `sidebar`, `topbar` (the top bar and its tabs), `chat`
   (the transcript), `composer`, `new_chat`, `board`, `pr_tab`,
   `inspector_summary`, `inspector_reviews`, `inspector_browser`,
-  `inspector_device`, `inspector_files`, `inspector_artifacts`, `inspector_side_chat`,
+  `inspector_device`, `inspector_computer_use`, `inspector_files`, `inspector_artifacts`, `inspector_side_chat`,
   `inspector_subagents`, `inspector_background_tasks`, `cmdk`,
   `notifications_panel`, `archive_modal`,
   `model_picker`, `slash_menu`, `mention_menu`, `split_view`, `terminal`,
@@ -805,7 +840,7 @@ heatmap and no session replay.
   `attachment`, `steer`, `queue`, `keyboard_send`, `split_pane`,
   `terminal_tab`, `side_chat`, `board`, `pin_session`, `archive_modal`,
   `dictation`, `swipe_navigation`, `notifications_panel`, `inspector_summary`,
-  `inspector_reviews`, `inspector_browser`, `inspector_device`,
+  `inspector_reviews`, `inspector_browser`, `inspector_device`, `inspector_computer_use`,
   `inspector_files`, `inspector_artifacts`, `inspector_subagents`, or
   `inspector_background_tasks`. Opening a surface counts as
   using its feature only when you opened it (`opened_by` is not `restore` or
@@ -931,9 +966,9 @@ label:
   `composer.model_picker`, `composer.dictation`
 - Chat: `chat.retry`
 - Inspector tabs: `inspector.tab_summary`, `inspector.tab_reviews`,
-  `inspector.tab_browser`, `inspector.tab_device`, `inspector.tab_files`, `inspector.tab_artifacts`,
+  `inspector.tab_browser`, `inspector.tab_device`, `inspector.tab_computer_use`, `inspector.tab_files`, `inspector.tab_artifacts`,
   `inspector.tab_side_chat`, `inspector.tab_subagents`,
-  `inspector.tab_background_tasks`
+  `inspector.tab_background_tasks`, `inspector.tab_pr`
 - Board: `board.card`
 - Toasts and banners: `toast.action`, `toast.dismiss`, `daemon_banner.retry`
 
@@ -1125,8 +1160,8 @@ after it is turned back on.
 ## Mobile app screens and launches
 
 When mobile telemetry is active, the phone records which of its screens and
-sheets people use, the errors it shows them, how long it takes to start, and
-how quickly it responds,
+sheets people use, the errors it shows them, how long it takes to start and to
+reconnect, and how quickly it responds,
 the mobile counterpart of "UI usage" and "UI responsiveness" above. The
 properties specific to these events are fixed screen names, fixed error kinds,
 counts and durations. Like every phone event they also carry the shared
@@ -1141,6 +1176,8 @@ screenshot. There is no session replay.
 | `mobile.ui.error_shown` | A user-visible error shows: a warning toast, a board failure view, or a screen or sheet that failed to draw. The same error on the same screen within 5 minutes is counted in the summary but not sent again | `presentation`, `error_kind`, `surface` |
 | `mobile.usage.ui_performance` | With `mobile.ui.usage_summary`, at the end of the same window. Not sent when nothing was measured | `measurement_schema_version`, `window_seconds`, `active_seconds`, `flush_reason`, and the measurements below |
 | `mobile.launches.timed` | Once per app start: when a paired machine's live data or Orchestrator Cloud's first list shows, when 60 seconds pass without it, or when the app goes to the background first | `launch_kind`, `outcome`, `landing_surface`, `clock_origin`, `to_js_start_ms`, `to_visible_ms`, `to_usable_ms` |
+| `mobile.resumes.timed` | Once per return to the app with a paired machine selected: when its connection is checked and usable again, when that check ends without a usable route, or when the app goes to the background first | `outcome`, `route`, `endpoint_kind`, `duration_ms`, `away_seconds`, `had_previous_route` |
+| `mobile.connection_waits.finished` | A chat action (a message, a steer, or another conversation action) had to wait for the machine's connection to be checked again, when that wait ends. Not sent for an action that went out at once | `action`, `outcome`, `waited_ms` |
 
 - `surface` is one of the app's screens or sheets: `board`, `projects`,
   `project`, `compose`, `spawn`, `prs`, `notifications`, `session` (the session
@@ -1151,12 +1188,13 @@ screenshot. There is no session replay.
   `shell`, `cloud_terminal`, `cloud_new_project`, `cloud_plan`,
   `conversation_usage`, `model_picker`, `agent_picker`, `account`,
   `machine_name`, `onboarding`, `pair`, `connect`, `settings`,
-  `settings_theme`, `settings_machine`, `settings_cloud`, or `other` for a
-  screen added later.
+  `settings_theme`, `settings_machine`, `settings_cloud`, `not_found` (a link
+  to a route the app does not have), or `other` for a screen added later.
 - `presentation` is `toast`, `screen`, or `sheet`. `error_kind` is
   `render_crash`, `unreachable`, `auth`, `incompatible_host`, `rate_limited`,
-  `server_error`, `phone_offline`, `cloud_unavailable`, or `action_failed` (a
-  warning toast after an action).
+  `server_error`, `phone_offline`, `cloud_unavailable`, `action_failed` (a
+  warning toast after an action), or `route_not_found` (a link to a route the
+  app does not have; the path itself is not sent).
 
 `mobile.ui.usage_summary` properties (a counter that stayed at 0 is left out):
 
@@ -1174,8 +1212,9 @@ screenshot. There is no session replay.
 | `surface_<surface>_opens` | Times it came on screen, including returning to it |
 
 Properties on `mobile.usage.ui_performance` (`measurement_schema_version` is
-`1`; a count that stayed at 0, or a percentile with nothing measured, is left
-out):
+`2`, or `1` from a build before the `js_long_task_*` counts and for a window
+such a build started, so their absence from a version 1 event says nothing; a count that stayed at 0, or a percentile with nothing
+measured, is left out):
 
 - Session opens: `session_open_count`, counted in
   `session_open_lt500_count`, `session_open_lt1000_count`,
@@ -1193,7 +1232,17 @@ out):
   front and telemetry is on reports how late it ran. `stall_count` counts runs 100 ms or more late,
   `stall_long_count` those 500 ms or more, `stall_total_ms` their lateness and
   `stall_max_ms` the worst. A run 10 seconds or more late is the app having been
-  suspended and is not counted.
+  suspended and is not counted. The two platforms count different things here:
+  on iOS the timer runs on the JavaScript thread, so only a busy JavaScript
+  thread delays it; on Android React Native drives timers from the UI thread's
+  frame callback, so a long UI frame delays it too. Compare platforms with the
+  long-task counts below, not these.
+- JavaScript long tasks, the JavaScript thread alone on both platforms: each
+  task of 50 ms or more that React Native's `PerformanceObserver` reports while
+  the app is in front and telemetry is on. `js_long_task_count` counts them,
+  `js_long_task_ge100_count` those of 100 ms or more (the stall threshold) and
+  `js_long_task_ge500_count` those of 500 ms or more, `js_long_task_total_ms`
+  is their total duration and `js_long_task_max_ms` the longest.
 - Requests to paired machines, timed to the answer's headers:
   `request_count` (requests that got an answer), `request_lt300_count`,
   `request_lt1000_count`, `request_lt3000_count`, `request_ge3000_count`,
@@ -1238,6 +1287,32 @@ Properties on `mobile.launches.timed`:
   measured from the runtime's start it is always 0), `to_visible_ms` its first
   frame, and `to_usable_ms` the first frame after a paired machine's data or
   Cloud's first list arrives. A time outside 0 to 10 minutes is left out.
+
+Properties on `mobile.resumes.timed`:
+
+- `outcome` is `connected`, `unreachable` (the check ended without a usable
+  route: no address answered as the paired machine, or the machine answered
+  but needs an update), or `backgrounded`.
+- `route` (only when connected) is `previous` when the address in use before
+  leaving the app answered again first, or `raced` when the check of every
+  known address found it. `endpoint_kind` is that address's kind: `lan`,
+  `tailscale`, `tunnel`, or `relay`. Neither the address nor the machine is sent.
+- `duration_ms` is the time from returning to the app to the outcome.
+  `away_seconds` is how long the app was in the background, in whole seconds.
+  `had_previous_route` is whether a checked connection was in use when the app
+  left.
+
+Properties on `mobile.connection_waits.finished`:
+
+- `action` is `send`, `steer`, or `other`.
+- `outcome` is how the wait itself ended: `connected` (a route was found),
+  `unreachable` (no route, or the machine was unpaired meanwhile),
+  `backgrounded` (the app went to the background while it waited, whatever
+  the error; switching telemetry on or off does not count), or `failed` (any other error from the wait, such as a machine
+  that needs an update). `connected` is not a delivery: the action can still be
+  dropped afterwards, for example when another machine was selected while it
+  waited, or fail on its way out; those are not part of this event.
+  `waited_ms` is how long it waited.
 
 Counting happens in memory and is saved in the app's storage when it goes to
 the background, and at most once a minute while screens change. The phone's
@@ -1382,7 +1457,7 @@ and `project_source` on its `step_completed` says which it was.
 | Event | When it is sent | Onboarding-specific properties |
 | --- | --- | --- |
 | `ao.onboarding.action_started` | An install or sign-in starts, by a click or (`auto`) by the page, as the GitHub CLI login does once | `action`, `target`, `step`, `step_index`, `attempt`, `auto` |
-| `ao.onboarding.action_finished` | That attempt ends, once, or onboarding ends while it still runs (`left`) | `action`, `target`, `step`, `step_index`, `attempt`, `outcome`, `reason`, `failure_cause`, `error_code`, `duration_ms` |
+| `ao.onboarding.action_finished` | That attempt ends, once, or onboarding ends while it still runs (`left`) | `action`, `target`, `step`, `step_index`, `attempt`, `outcome`, `reason`, `failure_cause`, `install_method`, `error_code`, `duration_ms` |
 
 `attempt` counts from 1 for each action and target in a launch, so a value
 above 1 is a retry. The existing `ao.projects.clone_failed`,
@@ -1414,8 +1489,9 @@ sampling.
   `shared/onboarding-failures.ts` (`gh`, `tmux`, `claude-code`, `codex` and
   the other registry agents), or `other` for any id not on it. An
   `install_failed` issue also carries `cause`, the same closed-list value as
-  PostHog's `failure_cause` (below). Both are tags to filter by, not part of
-  the grouping. Only these
+  PostHog's `failure_cause` (below), and an install issue that knows its
+  method carries `install_method`, the same value as PostHog's. All three
+  are tags to filter by, not part of the grouping. Only these
   reasons are sent: `start_failed`, `install_failed`, `interrupted`,
   `lost_contact`, `cleanup_failed`, `request_failed` and `other`. A login the
   person did not finish (`not_signed_in`), a platform with no installer
@@ -1489,7 +1565,23 @@ sampling.
 - `reason` on `action_finished` is `start_failed`, `install_failed`,
   `interrupted`, `unsupported`, `lost_contact`, `not_signed_in`,
   `cleanup_failed`, `request_failed`, `documentation` or `other`.
-  `error_code` is the API's error code, never its message.
+  `error_code` is the API's error code, never its message. It comes with
+  `start_failed` for an install (`dependency_install`, `gh_install`,
+  `agent_install`) and for `agent_sign_in`: why the daemon refused to start
+  it.
+- `install_method` on `action_finished` comes when an install's job ends
+  (`dependency_install`, `gh_install`, `agent_install`): `outcome`
+  `succeeded`, or `failed` with `reason` `install_failed`, `interrupted` or
+  `unsupported`. Successes carry it too, so each method's failure rate can be
+  read. It is how the daemon ran the
+  install (`InstallJob.method`): `homebrew`, `npm`, `pnpm`, `yarn`, `bun`,
+  `winget`, `uv`, `pipx`, `official-installer` (the vendor's install script),
+  `download`, `manual`, or `other` for a method this build does not know.
+  System targets (`gh`, `git`, `tmux`) report `homebrew` on macOS and none
+  on Windows, where theirs is always winget. An attempt that ends before its
+  job does carries none: one that never started (`start_failed`,
+  `request_failed`), one the daemon stopped answering for (`lost_contact`),
+  and one still running when onboarding ended (`left`).
 - `failure_cause` on `action_finished` comes only with `reason`
   `install_failed` (`dependency_install`, `gh_install` and `agent_install`).
   The daemon reads it from the failed install job's error and installer
@@ -1676,6 +1768,18 @@ that waitlist as described in the [privacy policy](https://orchestrator.inc/priv
   that are not a known `ao` command are reported as `other`. No raw arguments
   are included. Each event is stamped at the last millisecond of that UTC day.
   The on-disk summary is removed on opt-out and when the install ID is retired.
+- Renderer errors in Sentry carry diagnostic tags beyond their scrubbed title.
+  An API error has `route` (the normalized route above, as `GET
+  /api/v1/sessions/:id`) and `http_status`, and untyped 5xx issues are grouped
+  by route, so a failing endpoint is its own issue instead of one anonymous
+  "Renderer API error (http_5xx)". An uncaught window error or unhandled
+  rejection has `error_class`, a closed-list label chosen from the browser's
+  fixed wording (`null_property`, `chunk_load`, `network`, `no_error_object`
+  and the rest of `shared/renderer-error-class.ts`); the message itself is
+  still never sent. A handled update failure with no recognized kind says
+  `kind:other`, and an HTTP failure from the update server keeps its status.
+  A failed async chat start carries the `agent` harness id. A repository with
+  no resolvable default branch is setup state and is not sent.
 - Renderer API errors (`ao.requests.failed`) are not sampled. They carry the
   normalized route (identifiers replaced by `:id`), HTTP status, a category,
   and the daemon's stable `error_code` when it sent one. The desktop no longer

@@ -53,10 +53,41 @@ describe("cloud conversation projection", () => {
 		expect(other.turns[0].usageLimit).toBeUndefined();
 	});
 
-	it("shows a just-sent turn as running before a worker claims it", () => {
+	it("keeps a message queued until a worker takes it, as the control plane records", () => {
 		sequence = 0;
-		const snapshot = cloudConversationSnapshot(session(), [event("chat.user_message", { turnId: "t1", text: "Go" })]);
-		expect(runningCloudTurnId(snapshot)).toBe("t1");
+		const sent = [event("chat.user_message", { turnId: "t1", text: "Go" })];
+		const waiting = cloudConversationSnapshot(session(), sent);
+		expect(waiting.turns.map((turn) => turn.state)).toEqual(["queued"]);
+		expect(runningCloudTurnId(waiting)).toBeUndefined();
+		// ClaimWorkerTurn appends chat.turn_started in the claim's transaction.
+		const taken = cloudConversationSnapshot(session(), [...sent, event("chat.turn_started", { turnId: "t1" })]);
+		expect(runningCloudTurnId(taken)).toBe("t1");
+	});
+
+	it("never runs a saved message on a session that is not connected", () => {
+		// The phone's report (30 Nov): a sandbox parked after its wake failed. Its
+		// saved message read as running, so Stop cancelled, and deleted, it.
+		const parked = session({
+			runtimeConnected: false, desiredState: "running", observedState: "terminated", runtimeState: "terminated",
+			startupError: { code: "workspace_create_failed", message: "AO couldn't create this session's workspace. Try again shortly.", at: "2026-11-29T20:20:00Z" },
+		});
+		// A session the phone cannot place: no sandbox state, no worker.
+		const unknown = session({ runtimeConnected: false, observedState: undefined, desiredState: undefined });
+		// A worker that checked in, then failed to start the agent.
+		const agentFailed = session({
+			runtimeConnected: true, desiredState: "running", observedState: "running",
+			startupError: { code: "agent_start_failed", message: "Claude Code didn't start.", at: "2026-11-29T20:20:00Z" },
+		});
+		for (const held of [parked, unknown, agentFailed]) {
+			sequence = 0;
+			const snapshot = cloudConversationSnapshot(held, [event("chat.user_message", { turnId: "t1", text: "There?" })]);
+			expect(snapshot.turns.map((turn) => turn.state)).toEqual(["queued"]);
+			expect(runningCloudTurnId(snapshot)).toBeUndefined();
+			// Not ready for work either: nothing is taking its messages.
+			expect(snapshot.controller.state).toBe("connecting");
+		}
+		sequence = 0;
+		expect(cloudConversationSnapshot(session(), [event("chat.user_message", { turnId: "t1", text: "Go" })]).controller.state).toBe("ready");
 	});
 
 	it("tracks approvals until they are decided, and cancels them with their turn", () => {

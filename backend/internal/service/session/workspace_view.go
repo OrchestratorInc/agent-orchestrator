@@ -2,14 +2,13 @@ package session
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"strconv"
 	"strings"
 
 	"golang.org/x/sync/errgroup"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/gitdefault"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -293,7 +292,7 @@ func recentRangeBefore(ctx context.Context, root, tip string) (string, error) {
 	if tree, ok := workspaceEmptyTree(ctx, root); ok {
 		return tree, nil
 	}
-	return "", fmt.Errorf("resolve the empty tree in %s", root)
+	return "", errors.Errorf("resolve the empty tree in %s", root)
 }
 
 // resolvePRView ranges a pull request associated with the session from the

@@ -148,7 +148,14 @@ type loginURLRule struct {
 func agyLoginPlan() Plan {
 	p := plan("agy", ActionLogin, "Log in to Agy", []string{"agy"}, "Choose Google account or Google Cloud project", "https://github.com/google-antigravity/antigravity-cli")
 	p.guidedMethods = map[string][]guidedStep{
-		agyGoogleMethod: {{readyText: "Select login method", keys: []string{"select"}}},
+		// Agy 1.5+ heads its menu with "Continue with Google Cloud" (which
+		// leads to a billing model choice) and moves Google OAuth under
+		// "Other sign-in options". Open that submenu when it is offered; an
+		// older Agy lists Google OAuth first, so the optional step is skipped.
+		agyGoogleMethod: {
+			{readyText: agyOtherSignIn, keys: []string{"next", "select"}, optional: true},
+			{readyText: agyGoogleOAuth, keys: []string{"select"}},
+		},
 		agyCloudMethod: {
 			{readyText: "Select login method", keys: []string{"next", "select"}},
 			{readyText: "Continue with Google Cloud", keys: []string{"select"}},
@@ -169,18 +176,28 @@ func agyLoginPlan() Plan {
 	// Agy, which waits for it under the sign-in link.
 	p.codePrompt = "paste the authorization code below"
 	p.codeRejected = "Got an error:"
+	// Agy 1.4.11+ asks for a billing model (Gemini subscription or Pay As
+	// You Go) after a Google Cloud sign-in. AO does not choose who pays, so
+	// the login ends there rather than waiting on a menu nobody can see.
+	p.unsupportedScreens = []string{agyBillingPrompt}
 	p.signOutSteps = []guidedStep{
 		{readyText: agyTrustPrompt, keys: []string{"select"}, optional: true},
 		{readyText: agyChatPrompt, command: "/logout", restart: true},
 	}
+	// An Antigravity account is an agy folder: its guided sign-in runs there,
+	// with the folder the account catalog names (see AccountLoginMethod).
+	p.accountFolders = true
 	return p
 }
 
 const (
-	agyTrustPrompt  = "Do you trust the contents of this project?"
-	agyChatPrompt   = "? for shortcuts"
-	agyGoogleMethod = "browser"
-	agyCloudMethod  = "cloud_project"
+	agyTrustPrompt   = "Do you trust the contents of this project?"
+	agyChatPrompt    = "? for shortcuts"
+	agyBillingPrompt = "Select billing model:"
+	agyOtherSignIn   = "Other sign-in options"
+	agyGoogleOAuth   = "Google OAuth"
+	agyGoogleMethod  = "browser"
+	agyCloudMethod   = "cloud_project"
 )
 
 // piLoginPlan opens Pi's TUI and injects /login automatically; Pi has no
