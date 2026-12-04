@@ -1468,7 +1468,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get a bot with its settings and repos */
+        /** Get a bot with its settings and repos. A bot being deleted answers 409 BOT_DELETING until the delete ends */
         get: operations["getBot"];
         put?: never;
         post?: never;
@@ -17467,6 +17467,15 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

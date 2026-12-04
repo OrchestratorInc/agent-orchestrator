@@ -65,7 +65,7 @@ func TestDeletesReturnBeforeTheSessionsEnd(t *testing.T) {
 	if err != nil || len(bots) != 0 {
 		t.Fatalf("list while deleting = %v, %v", bots, err)
 	}
-	if _, err := deletes.Get(ctx, bot.ID); !errors.Is(err, domain.ErrBotNotFound) {
+	if _, err := deletes.Get(ctx, bot.ID); !errors.Is(err, domain.ErrBotDeleting) {
 		t.Fatalf("get while deleting err = %v", err)
 	}
 	name := "Renamed"
@@ -142,7 +142,7 @@ func TestDeletesResumeAfterARestart(t *testing.T) {
 	}
 	// Hidden at once, but not deleted until the daemon's startup reconcile
 	// is done and it calls Resume.
-	if _, err := deletes.Get(ctx, bot.ID); !errors.Is(err, domain.ErrBotNotFound) {
+	if _, err := deletes.Get(ctx, bot.ID); !errors.Is(err, domain.ErrBotDeleting) {
 		t.Fatalf("get before resume err = %v, want hidden", err)
 	}
 	deletes.wait()

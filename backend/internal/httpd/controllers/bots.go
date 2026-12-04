@@ -253,6 +253,8 @@ func botAPIError(err error) error {
 		return e
 	case errors.Is(err, domain.ErrBotNotFound):
 		return apierr.NotFound("BOT_NOT_FOUND", "Bot not found")
+	case errors.Is(err, domain.ErrBotDeleting):
+		return apierr.Conflict("BOT_DELETING", "The bot is being deleted", nil)
 	case errors.Is(err, domain.ErrBotNameExists):
 		return apierr.Conflict("BOT_NAME_EXISTS", "A bot with this name already exists", nil)
 	case errors.Is(err, domain.ErrBotRepoNameExists):

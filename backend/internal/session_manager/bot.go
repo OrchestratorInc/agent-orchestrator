@@ -25,6 +25,9 @@ import (
 var (
 	// ErrBotsUnavailable reports a store without bot persistence.
 	ErrBotsUnavailable = errors.New("bots are not available")
+	// ErrBotRepoUnavailable reports a bot repo git could not read, so the
+	// repos a worker worked in cannot be told. Retry once the repo is back.
+	ErrBotRepoUnavailable = errors.New("a bot repo could not be read; try again once it is available")
 	// ErrBotRepoNotAllowed reports a repo the bot does not own.
 	ErrBotRepoNotAllowed = errors.New("repo is not one of this bot's repos")
 	// ErrBotSpawnInvalid reports a bot spawn shape the daemon refuses.
@@ -420,7 +423,14 @@ func (m *Manager) sessionSource(ctx context.Context, rec domain.SessionRecord) (
 		repos = nil
 		branch := m.botWorkerBranch(rec.ID)
 		for _, repo := range all {
-			if m.botWorkspace().HasBranch(ctx, repo.Path, branch) {
+			has, err := m.botWorkspace().HasBranch(ctx, repo.Path, branch)
+			if err != nil {
+				// Unreadable is not "never worked there": refuse, so a
+				// restore can be retried once the repo is back, instead of
+				// resuming the worker without it.
+				return SessionSource{}, fmt.Errorf("%w: repo %s: %w", ErrBotRepoUnavailable, repo.Name, err)
+			}
+			if has {
 				repos = append(repos, repo)
 			}
 		}

@@ -39,8 +39,8 @@ func TestBotScratchWorkerRunsInAPlainFolder(t *testing.T) {
 	}
 	branch := f.m.botWorkerBranch(worker.ID)
 	for _, repo := range []string{f.web, f.api} {
-		if f.m.botWorkspace().HasBranch(context.Background(), repo, branch) {
-			t.Fatalf("scratch worker made a branch in %s", repo)
+		if has, err := f.m.botWorkspace().HasBranch(context.Background(), repo, branch); err != nil || has {
+			t.Fatalf("scratch worker made a branch in %s (err %v)", repo, err)
 		}
 	}
 	if f.ws.createCount != 0 {

@@ -298,6 +298,42 @@ func TestBotWorkerKillRemovesItsFolderAndRestoreBringsItBack(t *testing.T) {
 	}
 }
 
+// A repo git cannot read while a worker is restored is not a repo the worker
+// never worked in: restore fails and can be retried, instead of resuming the
+// worker without it.
+func TestBotWorkerRestoreRefusesAnUnreadableRepo(t *testing.T) {
+	f := newBotFixture(t)
+	home := f.spawnHome(t)
+	worker := f.spawnWorker(t, home, "web")
+	folder := f.folder(worker.ID)
+	branch := f.m.botWorkerBranch(worker.ID)
+	if _, err := f.m.Kill(context.Background(), worker.ID); err != nil {
+		t.Fatalf("kill worker: %v", err)
+	}
+	away := f.web + ".away"
+	if err := os.Rename(f.web, away); err != nil {
+		t.Fatal(err)
+	}
+
+	starts := len(f.chat.started)
+	if _, err := f.m.RestoreWithMode(context.Background(), worker.ID); !errors.Is(err, ErrBotRepoUnavailable) {
+		t.Fatalf("restore with an unreadable repo err = %v, want ErrBotRepoUnavailable", err)
+	}
+	if len(f.chat.started) != starts || !f.st.sessions[worker.ID].IsTerminated {
+		t.Fatal("restore resumed the worker without its repo")
+	}
+
+	if err := os.Rename(away, f.web); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.m.RestoreWithMode(context.Background(), worker.ID); err != nil {
+		t.Fatalf("restore once the repo is back: %v", err)
+	}
+	if got := headOf(t, filepath.Join(folder, "web")); got != branch {
+		t.Fatalf("restored web is on %q, want %q", got, branch)
+	}
+}
+
 func TestBotWorkerKillKeepsUncommittedWork(t *testing.T) {
 	f := newBotFixture(t)
 	home := f.spawnHome(t)

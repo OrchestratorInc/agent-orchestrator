@@ -3872,6 +3872,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
         "500":
           content:
             application/json:
@@ -3884,7 +3890,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
-      summary: Get a bot with its settings and repos
+      summary: Get a bot with its settings and repos. A bot being deleted answers
+        409 BOT_DELETING until the delete ends
       tags:
       - bots
     patch:

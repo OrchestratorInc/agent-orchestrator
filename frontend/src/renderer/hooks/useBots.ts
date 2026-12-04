@@ -170,11 +170,37 @@ export function useReplaceBotRepos() {
 	});
 }
 
+/** How often a bot whose delete was accepted is checked until the delete ends. Tests shorten it. */
+export const botDeleteWatch = { intervalMs: 3_000 };
+
+/**
+ * Waits for a delete the daemon accepted to end. The daemon ends the bot's
+ * sessions and removes its folder in the background, answering
+ * BOT_DELETING meanwhile; then the bot is gone (BOT_NOT_FOUND), or it is
+ * back because the delete gave up. Any other answer (the daemon restarting,
+ * say) is waited out.
+ */
+async function waitForBotDelete(botId: string): Promise<"gone" | "back"> {
+	for (;;) {
+		await new Promise((resolve) => setTimeout(resolve, botDeleteWatch.intervalMs));
+		try {
+			const { error } = await apiClient.GET("/api/v1/bots/{botId}", { params: { path: { botId } } });
+			if (!error) return "back";
+			if (apiErrorCode(error) === "BOT_NOT_FOUND") return "gone";
+		} catch {
+			// Unreachable for now: try again.
+		}
+	}
+}
+
 /**
  * Deletes a bot without making the user wait: its row shows Deleting… at once
- * and goes when the API is done (every session stops, its folder and row go;
- * sessions stay in history). A failure brings the row back and calls
- * `onFailed` with the error. Safe to call from a component that unmounts.
+ * and goes when the API accepts the delete (every session stops, its folder
+ * and row go in the background; sessions stay in history). A refused delete
+ * brings the row back and calls `onFailed` with the error. The bot's setup
+ * history is kept until the daemon confirms the bot is gone: a delete that
+ * gives up brings the bot back with it, and calls `onFailed` too. Safe to call
+ * from a component that unmounts.
  */
 export function useDeleteBotInBackground() {
 	const queryClient = useQueryClient();
@@ -190,11 +216,16 @@ export function useDeleteBotInBackground() {
 				onFailed(error);
 				return;
 			}
-			forgetBotSetup(botId);
 			queryClient.setQueryData<Bot[]>(botsQueryKey, (bots) => bots?.filter((bot) => bot.id !== botId));
 			queryClient.removeQueries({ queryKey: botQueryKey(botId) });
 			clearBotDeleting(botId);
 			void queryClient.invalidateQueries({ queryKey: botsQueryKey });
+			if ((await waitForBotDelete(botId)) === "gone") {
+				forgetBotSetup(botId);
+				return;
+			}
+			void queryClient.invalidateQueries({ queryKey: botsQueryKey });
+			onFailed({ code: "BOT_DELETE_FAILED" });
 		})();
 	};
 }

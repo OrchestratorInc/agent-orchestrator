@@ -291,10 +291,12 @@ func (d *Deletes) List(ctx context.Context) ([]domain.Bot, error) {
 	return out, nil
 }
 
-// Get returns a bot that is not being deleted.
+// Get returns a bot that is not being deleted. One that is gives
+// ErrBotDeleting, so a client can wait for the delete to end: not found once
+// it is gone, the bot again if the delete gave up.
 func (d *Deletes) Get(ctx context.Context, id domain.BotID) (domain.Bot, error) {
 	if d.isDeleting(id) {
-		return domain.Bot{}, domain.ErrBotNotFound
+		return domain.Bot{}, domain.ErrBotDeleting
 	}
 	return d.svc.Get(ctx, id)
 }

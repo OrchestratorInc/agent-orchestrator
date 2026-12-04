@@ -65,6 +65,9 @@ var (
 	ErrBotRepoNotOwned = errors.New("bot repo belongs to another bot")
 	// ErrBotSessionNotOwned reports a home session another bot started.
 	ErrBotSessionNotOwned = errors.New("session belongs to another bot")
+	// ErrBotDeleting is a bot whose delete is still running: hidden from
+	// lists, and either gone or shown again once the delete ends.
+	ErrBotDeleting = errors.New("bot is being deleted")
 )
 
 // Bot is a standalone, durable identity with settings. It is unrelated to

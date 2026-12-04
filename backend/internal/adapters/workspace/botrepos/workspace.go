@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -185,13 +186,20 @@ func (w *Workspace) ensureRepo(ctx context.Context, folder string, repo Repo) (s
 	// which would refuse a new worktree at the same path.
 	_, _ = w.run(ctx, repo.Path, "worktree", "prune")
 	args := []string{"worktree", "add"}
+	exists := false
+	if repo.Branch != "" {
+		var err error
+		if exists, err = w.branchExists(ctx, repo.Path, repo.Branch); err != nil {
+			return "", false, err
+		}
+	}
 	switch {
 	case repo.Branch == "":
 		args = append(args, "--detach", dir)
 		if repo.Ref != "" {
 			args = append(args, repo.Ref)
 		}
-	case w.branchExists(ctx, repo.Path, repo.Branch):
+	case exists:
 		// Restoring a worker: its branch outlived its worktree.
 		args = append(args, dir, repo.Branch)
 	default:
@@ -471,14 +479,28 @@ func (w *Workspace) sameRepo(ctx context.Context, dir, repo string) (bool, error
 }
 
 // HasBranch reports whether repo has a local branch named branch. A worker's
-// repos are the bot repos that have its branch.
-func (w *Workspace) HasBranch(ctx context.Context, repo, branch string) bool {
-	return branch != "" && w.branchExists(ctx, repo, branch)
+// repos are the bot repos that have its branch. A repo git cannot read (moved,
+// unmounted, locked) is an error, never "no branch": that would drop the repo
+// from the worker as if it never worked there.
+func (w *Workspace) HasBranch(ctx context.Context, repo, branch string) (bool, error) {
+	if branch == "" {
+		return false, nil
+	}
+	return w.branchExists(ctx, repo, branch)
 }
 
-func (w *Workspace) branchExists(ctx context.Context, repo, branch string) bool {
+// branchExists tells a missing branch (rev-parse --verify --quiet exits 1
+// and says nothing) from a repo it could not read.
+func (w *Workspace) branchExists(ctx context.Context, repo, branch string) (bool, error) {
 	_, err := w.run(ctx, repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch)
-	return err == nil
+	if err == nil {
+		return true, nil
+	}
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 {
+		return false, nil
+	}
+	return false, fmt.Errorf("check branch %s in %s: %w", branch, repo, err)
 }
 
 // CheckFolder refuses a session folder outside the root or reached through a
