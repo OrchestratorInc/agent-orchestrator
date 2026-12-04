@@ -1,6 +1,7 @@
 package telemetrymeta
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -42,7 +43,7 @@ func TestBrowserToolFamily(t *testing.T) {
 		{"ao browser", cmd, "", `{"command":"ao browser open https://example.com"}`, BrowserToolAO},
 		{"grep mentioning playwright", cmd, "", `{"command":"grep -rn playwright src"}`, ""},
 		{"quoted ao browser", cmd, "", `{"command":"echo 'ao browser open https://example.com'"}`, ""},
-		{"quoted npx playwright", cmd, "", `{"command":"echo \\"npx playwright test\\""}`, ""},
+		{"quoted npx playwright", cmd, "", `{"command":"echo \"npx playwright test\""}`, ""},
 		{"quoted headless in commit message", cmd, "", `{"command":"git commit -m 'run chrome --headless'"}`, ""},
 		{"ao browser in a comment", cmd, "", `{"command":"echo ok # note; ao browser snapshot"}`, ""},
 		{"ao browser after a separator", cmd, "", `{"command":"echo ok; ao browser snapshot"}`, BrowserToolAO},
@@ -62,6 +63,9 @@ func TestBrowserToolFamily(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
+			if !json.Valid([]byte(test.detail)) {
+				t.Fatalf("fixture detail is not valid JSON: %s", test.detail)
+			}
 			if got := strings.Join(BrowserToolUses(test.kind, test.summary, []byte(test.detail)), ","); got != test.want {
 				t.Fatalf("got %q, want %q", got, test.want)
 			}
