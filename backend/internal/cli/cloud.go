@@ -98,19 +98,17 @@ func (c *commandContext) connectCloud(ctx context.Context, flags *cloudFlags, ne
 	conn := &cloudConn{auth: &auth, orgID: auth.ActiveOrgID}
 	conn.client = c.cloudClientFor(conn.auth)
 	if org := strings.TrimSpace(flags.org); org != "" {
-		if _, err := uuid.Parse(org); err == nil {
-			conn.orgID = org
-		} else {
-			account, err := conn.client.CurrentAccount(ctx)
-			if err != nil {
-				return nil, cloudCallError(err)
-			}
-			found, err := findCloudOrg(account.Organizations, org)
-			if err != nil {
-				return nil, err
-			}
-			conn.orgID = found.ID
+		// Ids and slugs both resolve through the membership list: a slug may
+		// look like an id.
+		account, err := conn.client.CurrentAccount(ctx)
+		if err != nil {
+			return nil, cloudCallError(err)
 		}
+		found, err := findCloudOrg(account.Organizations, org)
+		if err != nil {
+			return nil, err
+		}
+		conn.orgID = found.ID
 	}
 	if needOrg && conn.orgID == "" {
 		return nil, errors.New("no active organization; run `ao cloud org ls` and `ao cloud org use <org>`")
@@ -193,7 +191,11 @@ func (c *commandContext) runCloudLogin(ctx context.Context, out io.Writer, flags
 		UserID:       session.User.ID,
 		UserEmail:    session.User.Email,
 	}
-	account, err := c.cloudClientFor(&auth).CurrentAccount(ctx)
+	// The new token as-is: it is not saved yet, so it must not be swapped for
+	// a saved sign-in, however near its expiry.
+	client := c.cloudClientFor(&auth)
+	client.Token = func(context.Context) (string, error) { return session.AccessToken, nil }
+	account, err := client.CurrentAccount(ctx)
 	if err != nil {
 		return fmt.Errorf("read your Orchestrator Cloud account at %s: %w", cloudURL, err)
 	}
@@ -240,8 +242,15 @@ func newCloudLogoutCommand(flags *cloudFlags) *cobra.Command {
 		Short: "Forget this CLI's Orchestrator Cloud sign-in",
 		Args:  noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			explicit, err := explicitCloudURL(flags.cloudURL)
+			if err != nil {
+				return err
+			}
 			removed := false
-			err := withCloudAuthLock(cmd.Context(), func() error {
+			err = withCloudAuthLock(cmd.Context(), func() error {
+				if saved, err := loadCloudAuth(); err == nil && explicit != "" && saved.CloudURL != explicit {
+					return fmt.Errorf("signed in to %s, not %s; nothing was signed out", saved.CloudURL, explicit)
+				}
 				var err error
 				removed, err = deleteCloudAuth()
 				return err
@@ -373,6 +382,9 @@ func newCloudOrgCommand(ctx *commandContext, flags *cloudFlags) *cobra.Command {
 				if err != nil {
 					return err
 				}
+				if current.UserID != conn.auth.UserID || current.CloudURL != conn.auth.CloudURL {
+					return errors.New("you signed in again while this ran; run `ao cloud org use` again")
+				}
 				current.ActiveOrgID = org.ID
 				return saveCloudAuth(current)
 			})
@@ -390,7 +402,7 @@ func newCloudOrgCommand(ctx *commandContext, flags *cloudFlags) *cobra.Command {
 }
 
 // idempotencyKeyHelp documents --idempotency-key on commands that create.
-const idempotencyKeyHelp = "Idempotency key for this request (default: a new UUID). Reuse the same key to retry safely: AO Cloud returns the first result instead of acting twice"
+const idempotencyKeyHelp = "Idempotency key for this request (default: a new UUID). Choose one on the first attempt and reuse it to retry the same request safely: AO Cloud returns the first result instead of acting twice"
 
 // idempotencyKeyOrNew returns the caller's key, or a new one for this call.
 func idempotencyKeyOrNew(key string) string {
@@ -508,7 +520,11 @@ func (c *commandContext) runCloudAgentSpawn(ctx context.Context, out io.Writer, 
 	if flags.json {
 		return writeJSON(out, created)
 	}
-	_, err = fmt.Fprintf(out, "Follow it with `ao cloud session get %s`.\n", created.Session.ID)
+	follow := "ao cloud session get " + created.Session.ID
+	if conn.orgID != conn.auth.ActiveOrgID {
+		follow = "ao cloud session get --org " + conn.orgID + " " + created.Session.ID
+	}
+	_, err = fmt.Fprintf(out, "Follow it with `%s`.\n", follow)
 	return err
 }
 
@@ -526,13 +542,15 @@ func (c *commandContext) waitForCloudSession(ctx context.Context, conn *cloudCon
 		if session.RuntimeConnected {
 			return session, nil
 		}
-		if !c.deps.Now().Before(deadline) {
+		remaining := deadline.Sub(c.deps.Now())
+		if remaining <= 0 {
 			return session, fmt.Errorf("session %s is not running after %s; check it with `ao cloud session get %s`", sessionID, cloudSpawnWaitTimeout, sessionID)
 		}
 		if err := ctx.Err(); err != nil {
 			return session, err
 		}
-		c.deps.Sleep(cloudSpawnPollInterval)
+		// Never sleep past the deadline; the last poll lands on it.
+		c.deps.Sleep(min(cloudSpawnPollInterval, remaining))
 	}
 }
 
@@ -554,6 +572,9 @@ func newCloudSessionCommand(ctx *commandContext, flags *cloudFlags) *cobra.Comma
 		Short:   "List the organization's cloud sessions, newest first",
 		Args:    noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if limit < 0 {
+				return usageError{errors.New("--limit must be 0 (all) or more")}
+			}
 			conn, err := ctx.connectCloud(cmd.Context(), flags, true)
 			if err != nil {
 				return err

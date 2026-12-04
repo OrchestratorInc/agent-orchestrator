@@ -484,6 +484,69 @@ func TestCloudRefusesRedirectsOffTheSignedInOrigin(t *testing.T) {
 	}
 }
 
+// Login reads the account with the token it was just given, even one inside
+// the refresh margin, rather than a saved sign-in.
+func TestCloudLoginUsesTheNewTokenNearItsExpiry(t *testing.T) {
+	f := newCloudFixture(t)
+	f.deviceToken = fakeJWT("access-short", f.clock.now.Add(5*time.Minute))
+	f.validTokens[f.deviceToken] = true
+	// The device poll advances the fake clock to inside the 60s margin.
+	f.clock.now = f.clock.now.Add(5*time.Minute - 40*time.Second)
+	f.login()
+	if f.savedAuth().AccessToken != f.deviceToken {
+		t.Fatal("login did not save the new sign-in")
+	}
+}
+
+func TestCloudLogoutRefusesAnotherCloudURL(t *testing.T) {
+	f := newCloudFixture(t)
+	f.login()
+	_, _, err := f.run("logout", "--cloud-url", "https://other.example")
+	if err == nil || !strings.Contains(err.Error(), "nothing was signed out") {
+		t.Fatalf("err = %v, want a refusal", err)
+	}
+	if _, err := loadCloudAuth(); err != nil {
+		t.Fatalf("the sign-in was deleted: %v", err)
+	}
+}
+
+func TestCloudSessionListRejectsANegativeLimit(t *testing.T) {
+	f := newCloudFixture(t)
+	f.login()
+	var usage usageError
+	if _, _, err := f.run("session", "ls", "--limit", "-1"); !errors.As(err, &usage) {
+		t.Fatalf("err = %v, want a usage error", err)
+	}
+}
+
+// A spawn into another organization prints a follow-up that names it.
+func TestCloudAgentSpawnFollowUpNamesTheOrg(t *testing.T) {
+	f := newCloudFixture(t)
+	f.login("--org", "team-b")
+	out, _, err := f.run("agent", "spawn", "--harness", "codex", "--org", "personal", "do it")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantOutput(t, out, "ao cloud session get --org "+cloudTestOrgA+" sess-1")
+}
+
+// A sign-in replaced by another account mid-command is not adopted.
+func TestCloudRefreshRefusesAnotherAccountsSignIn(t *testing.T) {
+	f := newCloudFixture(t)
+	f.login()
+	stale := f.savedAuth()
+	other := stale
+	other.UserID = "user_2"
+	if err := saveCloudAuth(other); err != nil {
+		t.Fatal(err)
+	}
+	f.clock.now = f.clock.now.Add(time.Hour) // inside the margin
+	c := &commandContext{deps: f.deps}
+	if _, err := c.cloudAccessToken(t.Context(), &stale); err == nil || !strings.Contains(err.Error(), "signed in again") {
+		t.Fatalf("err = %v, want a refusal", err)
+	}
+}
+
 func TestCloudErrorsCarryTheRequestIDAndLoginHint(t *testing.T) {
 	f := newCloudFixture(t)
 	f.login()

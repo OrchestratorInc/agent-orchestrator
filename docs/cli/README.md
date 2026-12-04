@@ -92,7 +92,8 @@ daemon, so it also runs on a VM or over SSH.
 | `ao cloud org ls` / `org use <org>` | List organizations; set the active one by id or slug. |
 | `ao cloud agent spawn --harness <h> <prompt>` | Start a standalone agent (no project or repository). `--model`, `--effort`, `--name`, `--approval-mode`, `--provider`, `--wait`. |
 | `ao cloud session ls [--project <id>] [--limit N]` | List cloud sessions, newest first. |
-| `ao cloud session get/send/kill <sessionId>` | Show, message or stop a cloud session. |
+| `ao cloud session get/kill <sessionId>` | Show or stop a cloud session. |
+| `ao cloud session send <sessionId> <message>` | Send a message to a cloud session. |
 
 Every command takes `--json`, `--org <org>` (for one call) and `--cloud-url`.
 `ao cloud login` signs in to `--cloud-url`, else `AO_CLOUD_URL`, else the
@@ -103,10 +104,12 @@ other command uses the URL saved at sign-in, even if the daemon's setting
 changes later; a `--cloud-url` or `AO_CLOUD_URL` naming another AO Cloud is
 refused until you sign in there.
 
-`agent spawn` and `session send` send a new `Idempotency-Key` each run. To
-retry one safely after an unclear failure, such as a timeout, pass the same
-`--idempotency-key` both times: AO Cloud returns the first result instead of
-starting a second agent or sending the message twice.
+`agent spawn` and `session send` send a new `Idempotency-Key` each run unless
+you pass `--idempotency-key`. To be able to retry safely, choose a key yourself
+on the first attempt and keep it. If that attempt fails unclearly, for example
+with a timeout, rerun the same command (same target and content) with the same
+key: AO Cloud returns the first result instead of starting a second agent or
+sending the message twice.
 
 ### Report a problem
 

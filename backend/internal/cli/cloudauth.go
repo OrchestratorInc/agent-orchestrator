@@ -188,14 +188,21 @@ func (c *commandContext) cloudAccessToken(ctx context.Context, auth *cloudCLIAut
 		if err != nil {
 			return err
 		}
-		if current.CloudURL != auth.CloudURL {
-			return errCloudSignedOut
+		// Another sign-in, to another account or AO Cloud, replaced this one
+		// while the command ran; its organization may not be this account's.
+		if current.CloudURL != auth.CloudURL || current.UserID != auth.UserID {
+			return errors.New("you signed in again while this ran; run the command again")
 		}
 		if !c.tokenExpiring(current.AccessToken) {
 			*auth = current
 			return nil
 		}
 		if current.RefreshToken == "" {
+			// A sign-in that cannot be renewed is used until it really expires.
+			if exp, ok := jwtExpiry(current.AccessToken); ok && c.deps.Now().Before(exp) {
+				*auth = current
+				return nil
+			}
 			return errCloudSignedOut
 		}
 		refreshed, err := refreshCloudCLISession(ctx, current)
