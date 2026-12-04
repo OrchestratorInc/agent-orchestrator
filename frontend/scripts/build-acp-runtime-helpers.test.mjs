@@ -568,6 +568,8 @@ describe("patchClaudeMcpSignIn", () => {
 		expect(notifications).toEqual([{ method: "_ao/session/mcp_servers", params: { sessionId: "native", mcp_servers: [{ name: "tracker", status: "connected" }] } }]);
 		query.mcpAuthenticate.mockResolvedValueOnce({ requiresUserAction: false });
 		await expect(signIn({ params: { sessionId: "native", server: "tracker" } })).resolves.toEqual({ authorizationUrl: "" });
+		await vi.advanceTimersByTimeAsync(1000);
+		expect(notifications).toHaveLength(2);
 		for (const sessionId of [undefined, "missing", "__proto__"]) {
 			await expect(signIn({ params: { sessionId, server: "tracker" } })).rejects.toThrow("Live Claude session unavailable.");
 		}

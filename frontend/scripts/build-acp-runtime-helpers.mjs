@@ -647,8 +647,8 @@ export function patchClaudeMcpSignIn(adapterPath) {
             if (typeof server !== "string" || !server) throw RequestError.invalidParams(undefined, "Name the server to sign in to.");
             const query = session.query;
             const login = await query.mcpAuthenticate(server);
-            if (!login.requiresUserAction || !login.authUrl) return { authorizationUrl: "" };
             void aoWatchMcpSignIn(agent.client, id, session, query, server);
+            if (!login.requiresUserAction || !login.authUrl) return { authorizationUrl: "" };
             return { authorizationUrl: login.authUrl };
         })
         `;
