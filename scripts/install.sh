@@ -380,12 +380,14 @@ ao_processes() {
 			case "${exe##*/}" in ao|ao-*|'ao (deleted)') printf '%s %s\n' "${p#/proc/}" "${exe% (deleted)}" ;; esac
 		done
 	else
-		command -v lsof >/dev/null 2>&1 || return 1
+		# macOS keeps lsof in /usr/sbin, which a minimal PATH leaves out.
+		lsof_bin="$(command -v lsof 2>/dev/null)" || lsof_bin=/usr/sbin/lsof
+		[ -x "$lsof_bin" ] || return 1
 		# Every program of this user, in one scan. It always lists this shell, so a
 		# scan that comes back without it is no inventory. Its exit status alone
 		# proves nothing: lsof exits 1 when one process cannot be read, or nothing
 		# matches, though the rest of the scan is complete.
-		scan="$(lsof -a -u "$(id -u)" -d txt -Fpcn 2>/dev/null)" || true
+		scan="$("$lsof_bin" -a -u "$(id -u)" -d txt -Fpcn 2>/dev/null)" || true
 		printf '%s\n' "$scan" | awk -v self="$$" '
 			/^p/ { pid = substr($0, 2); if (pid == self) seen = 1 }
 			/^c/ { cmd = substr($0, 2) }
@@ -516,7 +518,15 @@ for f in "$HOME"/Library/LaunchAgents/dev.agent-orchestrator.serve*.plist \
 	[ -f "$f" ] && service_files="$service_files
 $f"
 done
-"$prune" || say "Kept older releases: could not tell which one the running daemon uses"
+if ! "$prune"; then
+	# Say so only when a release besides the new one and the one it replaced stays.
+	for old in "$HOST_ROOT"/releases/*; do
+		[ -d "$old" ] && [ ! -L "$old" ] || continue
+		[ "$old" = "$release" ] || [ "$old" = "$previous" ] && continue
+		say "Kept older releases: could not tell which one the running daemon uses"
+		break
+	done
+fi
 for old in "$HOST_ROOT"/releases/*; do
 	"$prune" || break
 	[ -d "$old" ] && [ ! -L "$old" ] || continue
