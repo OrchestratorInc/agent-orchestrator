@@ -9,10 +9,12 @@ import "time"
 type KanbanColumn string
 
 // KanbanColumn values shown as board lanes by AO clients, in pipeline order:
-// building, validating, needs attention, ready to merge, finished, archive.
+// working (wire value building), validating, needs attention, ready to merge,
+// finished, archive.
 const (
-	// KanbanBuilding is a session with no PR yet, or one a person prompted
-	// again after all of its PRs merged or closed.
+	// KanbanBuilding, shown as Working, is a session whose agent is working
+	// right now, or has just started and not reported yet, whatever its PRs
+	// say.
 	KanbanBuilding KanbanColumn = "building"
 	// KanbanValidating is an open PR still on its way to ready that no person
 	// has to unblock: a draft; AO's own loops (its review pass scheduled,
@@ -23,7 +25,8 @@ const (
 	KanbanValidating KanbanColumn = "validating"
 	// KanbanNeedsAttention is an open PR with failing CI or merge conflicts
 	// that no AO loop is fixing ("Automatically fix CI failures", which covers
-	// both, is off). A person has to fix it or hand it back to the worker.
+	// both, is off), or a session with no live PR whose agent stopped: idle,
+	// waiting on a person, blocked, exited, or silent. A person has to look.
 	KanbanNeedsAttention KanbanColumn = "needs_attention"
 	// KanbanNeedsReview is no longer emitted: KanbanReady absorbed it. Older
 	// daemons placed PRs whose next turn was a person's here, so clients keep
@@ -369,9 +372,11 @@ type KanbanPresentation struct {
 }
 
 // DeriveKanbanPresentation derives a session's board placement and the phrase
-// shown on its card, in that order. The column is chosen first from lifecycle
-// facts; the display status is then derived from the facts that column cares
-// about, so a session never shows a phrase belonging to a stage it is not in.
+// shown on its card, in that order. A session whose agent is working right
+// now is in the working lane whatever its PRs say; otherwise the column comes
+// from lifecycle facts. The display status is then derived from the facts that
+// column cares about, so a session never shows a phrase belonging to a stage
+// it is not in.
 //
 // With several PRs the column is picked per PR, and a live PR that needs
 // attention wins, otherwise the least ready one; its facts are the ones the
@@ -389,32 +394,38 @@ func DeriveKanbanPresentation(
 	if session.IsTerminated {
 		return KanbanPresentation{Column: KanbanArchive, DisplayStatus: DisplayTerminated}
 	}
+	if workingNow(session.SessionFacts, now, noSignalGrace) {
+		return KanbanPresentation{Column: KanbanBuilding, DisplayStatus: workingDisplayStatus(session, prs)}
+	}
 	if len(prs) == 0 && session.HasArtifactOutput {
 		return KanbanPresentation{
 			Column:        KanbanValidating,
 			DisplayStatus: artifactDisplayStatus(session, now, noSignalGrace),
 		}
 	}
+	// With no PR to report on, an agent that stopped leaves the next step to a
+	// person: answer it, unblock it, or look at what it did.
 	if len(prs) == 0 {
 		return KanbanPresentation{
-			Column:        KanbanBuilding,
-			DisplayStatus: buildingDisplayStatus(session, now, noSignalGrace),
+			Column:        KanbanNeedsAttention,
+			DisplayStatus: stoppedDisplayStatus(session, now, noSignalGrace),
 		}
 	}
 	// A terminal PR must not hide a live one still moving through either loop;
 	// merged/closed placements count only once nothing is live.
 	pool := liveKanbanPRs(prs)
 	if len(pool) == 0 {
-		// Prompted again after every PR landed: the session is building its
-		// next change, so it reads as building rather than done. Its merged
-		// and closed PRs stay on the card as history. HasArtifactOutput is
-		// deliberately not consulted here: it says the session has ever
-		// written an artifact, not that the resumed work did, so honouring it
-		// would park every resumed session with older files in Validating.
+		// Prompted again after every PR landed: the session is on its next
+		// change, not done, and its agent has stopped, so it is a person's
+		// turn as for a session with no PR. Its merged and closed PRs stay on
+		// the card as history. HasArtifactOutput is deliberately not consulted
+		// here: it says the session has ever written an artifact, not that the
+		// resumed work did, so honouring it would park every resumed session
+		// with older files in Validating.
 		if resumedAfterPRsSettled(session, prs) {
 			return KanbanPresentation{
-				Column:        KanbanBuilding,
-				DisplayStatus: buildingDisplayStatus(session, now, noSignalGrace),
+				Column:        KanbanNeedsAttention,
+				DisplayStatus: stoppedDisplayStatus(session, now, noSignalGrace),
 			}
 		}
 		pool = prs
@@ -466,8 +477,35 @@ func displayStatusInColumn(
 	case KanbanFinished:
 		return finishedDisplayStatus(pr)
 	default:
-		return buildingDisplayStatus(session, now, noSignalGrace)
+		return stoppedDisplayStatus(session, now, noSignalGrace)
 	}
+}
+
+// workingNow reports an agent working right now, or one that has just started
+// and not reported yet.
+func workingNow(session SessionFacts, now time.Time, noSignalGrace time.Duration) bool {
+	if session.Activity == ActivityActive {
+		return true
+	}
+	return session.SignalExpected && !session.HasSignal && !silentPastGrace(session, now, noSignalGrace)
+}
+
+// workingDisplayStatus names what a working agent was handed, when AO handed
+// it failing CI or review feedback on one of its live PRs; otherwise it is
+// just working.
+func workingDisplayStatus(session KanbanSessionFacts, prs []KanbanPRFacts) DisplayStatus {
+	live := liveKanbanPRs(prs)
+	for _, pr := range live {
+		if pr.CI == CIFailing && session.AutoInjectCI {
+			return DisplayFixingCI
+		}
+	}
+	for _, pr := range live {
+		if changesRequestedOn(pr) || (pr.ExternalReview.Comments && session.AutoInjectReview) {
+			return DisplayAddressingComments
+		}
+	}
+	return DisplayWorking
 }
 
 // workerNeedsAttention reports a worker that cannot carry on by itself: it is
@@ -488,9 +526,9 @@ func workerNeedsAttention(session KanbanSessionFacts, now time.Time, noSignalGra
 	}
 }
 
-// buildingDisplayStatus explains worker progress, because a session with no PR
-// has produced no delivery facts to report yet.
-func buildingDisplayStatus(session KanbanSessionFacts, now time.Time, noSignalGrace time.Duration) DisplayStatus {
+// stoppedDisplayStatus says why an agent with no live PR to report on is not
+// working: it needs a person, was stopped mid-turn, or finished its turn.
+func stoppedDisplayStatus(session KanbanSessionFacts, now time.Time, noSignalGrace time.Duration) DisplayStatus {
 	return noPRDisplayStatus(session, now, noSignalGrace, DisplayIdle)
 }
 
@@ -500,10 +538,9 @@ func artifactDisplayStatus(session KanbanSessionFacts, now time.Time, noSignalGr
 	return noPRDisplayStatus(session, now, noSignalGrace, DisplayAwaitingReview)
 }
 
+// noPRDisplayStatus reads a stopped agent: a working one is in the working
+// lane before any of this runs.
 func noPRDisplayStatus(session KanbanSessionFacts, now time.Time, noSignalGrace time.Duration, settled DisplayStatus) DisplayStatus {
-	if session.Activity == ActivityActive {
-		return DisplayWorking
-	}
 	if status, ok := workerNeedsAttention(session, now, noSignalGrace); ok {
 		return status
 	}
@@ -513,29 +550,19 @@ func noPRDisplayStatus(session KanbanSessionFacts, now time.Time, noSignalGrace 
 	return settled
 }
 
-// validatingDisplayStatus reports what the PR is still waiting on. A worker
-// that needs a person outranks it, and the work AO is doing outranks the
-// review pass that asked for it. "Addressing comments" and "Fixing CI" mean
-// the worker is busy on them right now, so an idle worker reads as the outcome
-// it is sitting on even after AO delivered the feedback. Something wrong with
-// the PR speaks before AO's own review, which speaks before unresolved threads
-// and CI that has not finished.
+// validatingDisplayStatus reports what the PR is still waiting on. Its agent is
+// not working (a working one is in the working lane), so an idle agent reads
+// as the outcome it is sitting on even after AO delivered the feedback. A
+// worker that needs a person outranks it, AO's running review comes next, and
+// something wrong with the PR speaks before AO's own review, which speaks
+// before unresolved threads and CI that has not finished.
 func validatingDisplayStatus(session KanbanSessionFacts, pr KanbanPRFacts, now time.Time, noSignalGrace time.Duration) DisplayStatus {
 	if status, ok := workerNeedsAttention(session, now, noSignalGrace); ok {
 		return status
 	}
-	active := session.Activity == ActivityActive
 	switch {
-	case pr.CI == CIFailing && session.AutoInjectCI && active:
-		return DisplayFixingCI
-	case changesRequestedOn(pr) && active:
-		return DisplayAddressingComments
-	case pr.ExternalReview.Comments && session.AutoInjectReview && active:
-		return DisplayAddressingComments
 	case pr.ReviewRun.Running:
 		return DisplayReviewing
-	case active:
-		return DisplayWorking
 	case pr.CI == CIFailing:
 		return DisplayCIFailing
 	case pr.Mergeability == MergeConflicting:
@@ -569,20 +596,16 @@ func interruptedWhileIdle(session KanbanSessionFacts) bool {
 	return session.Interrupted && session.Activity == ActivityIdle
 }
 
-// needsAttentionDisplayStatus names what broke. A worker that needs a person,
-// or one already working on it, outranks the PR's facts.
+// needsAttentionDisplayStatus names what broke. A worker that needs a person
+// outranks the PR's facts.
 func needsAttentionDisplayStatus(session KanbanSessionFacts, pr KanbanPRFacts, now time.Time, noSignalGrace time.Duration) DisplayStatus {
 	if status, ok := workerNeedsAttention(session, now, noSignalGrace); ok {
 		return status
 	}
-	switch {
-	case session.Activity == ActivityActive:
-		return DisplayWorking
-	case pr.CI == CIFailing:
+	if pr.CI == CIFailing {
 		return DisplayCIFailing
-	default:
-		return DisplayMergeConflicts
 	}
+	return DisplayMergeConflicts
 }
 
 // changesRequestedOn reports whether anyone asked the worker for changes on the
@@ -601,8 +624,6 @@ func readyDisplayStatus(session KanbanSessionFacts, pr KanbanPRFacts, now time.T
 		return status
 	}
 	switch {
-	case session.Activity == ActivityActive:
-		return DisplayWorking
 	// Clean, but its base is another open PR's branch.
 	case waitsOnStackParent(pr):
 		return DisplayWaitingOnBasePR

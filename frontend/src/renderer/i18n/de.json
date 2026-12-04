@@ -3494,7 +3494,7 @@
 	"zone.merge": "Bereit zum Mergen",
 	"zone.pending": "In Review",
 	"zone.working": "In Arbeit",
-	"column.building": "In Entwicklung",
+	"column.building": "In Arbeit",
 	"column.validating": "Validierung",
 	"column.needs_attention": "Braucht Aufmerksamkeit",
 	"column.needs_review": "In Review",

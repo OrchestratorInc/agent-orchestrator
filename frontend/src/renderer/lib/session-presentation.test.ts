@@ -128,13 +128,22 @@ describe("session presentation", () => {
 		["finished", "Merged", "merged"],
 		// An older daemon's needs_review: a person-action status needs attention.
 		["needs_review", "Exited", "attention"],
-	] as const)("maps a %s session showing %s to marker %s", (kanbanColumn, displayStatus, marker) => {
+	] as const)("maps a %s session with a PR showing %s to marker %s", (kanbanColumn, displayStatus, marker) => {
 		expect(getSessionRowMarker(sessionWith({
 			status: "ci_failed",
 			scmStatus: "ci_failed",
 			kanbanColumn,
 			displayStatus,
+			prs: [openPr],
 		}))).toBe(marker);
+	});
+
+	it("keeps a stopped agent with no PR quiet in Needs attention unless it asked something", () => {
+		const stopped = (overrides: Partial<WorkspaceSession>) =>
+			getSessionRowMarker(sessionWith({ status: "idle", kanbanColumn: "needs_attention", displayStatus: "Idle", ...overrides }));
+		expect(stopped({})).toBeNull();
+		expect(stopped({ displayStatus: "Exited" })).toBeNull();
+		expect(stopped({ displayStatus: "Needs input", activity: { state: "waiting_input", lastActivityAt: "" } })).toBe("input");
 	});
 
 	it.each([
@@ -250,8 +259,15 @@ describe("session presentation", () => {
 		["finished", "bg-status-merged"],
 		["archive", "bg-status-terminated"],
 	] as const)("paints a session in the %s lane with the card's lane tone", (kanbanColumn, dotClassName) => {
-		expect(getSessionStatusDotView(sessionWith({ status: "working", kanbanColumn }))).toMatchObject({
+		expect(getSessionStatusDotView(sessionWith({ status: "working", kanbanColumn, prs: [openPr] }))).toMatchObject({
 			className: dotClassName,
+		});
+	});
+
+	it("keeps the dot quiet for a stopped agent with no PR in Needs attention", () => {
+		expect(getSessionStatusDotView(sessionWith({ status: "idle", kanbanColumn: "needs_attention", displayStatus: "Idle" }))).toEqual({
+			className: "bg-passive",
+			breathe: false,
 		});
 	});
 

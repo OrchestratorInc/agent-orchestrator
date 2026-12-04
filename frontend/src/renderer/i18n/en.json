@@ -4059,7 +4059,7 @@
 	"zone.merge": "Ready to merge",
 	"zone.pending": "In review",
 	"zone.working": "Working",
-	"column.building": "Building",
+	"column.building": "Working",
 	"column.validating": "Validating",
 	"column.needs_attention": "Needs attention",
 	"column.needs_review": "In review",

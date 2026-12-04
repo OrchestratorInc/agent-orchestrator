@@ -53,7 +53,8 @@ const englishLabels: Record<SessionPresentationMessageKey, string> = {
 	"zone.pending": "In review",
 	"zone.working": "Working",
 	"zone.done": "Terminated",
-	"column.building": "Building",
+	// The wire value stays "building"; the lane is the agents working now.
+	"column.building": "Working",
 	"column.validating": "Validating",
 	"column.needs_attention": "Needs attention",
 	// Not a board lane any more: older daemons send needs_review, and
@@ -359,8 +360,8 @@ export const boardKanbanColumnOrder: KanbanColumn[] = [
  * gap when the field is absent or unrecognized.
  *
  * The fallback places the session by its `status`, which every daemon
- * reports: a person-action status needs attention, a mergeable or approved one
- * is ready to merge, a merged one is finished. A mixed-version upgrade so keeps
+ * reports: a person-action status needs attention, a mergeable or approved
+ * one is ready to merge, a merged one is finished. A mixed-version upgrade so keeps
  * every card on a lane near where the daemon would put it instead of
  * collapsing every live session into the leftmost lane, and an older daemon's
  * needs_review, no longer a lane, splits the same way.
