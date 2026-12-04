@@ -4517,6 +4517,17 @@ describe("agent browser runtime", () => {
 		const before = usage().length;
 		fire("will-navigate");
 		expect(usage().slice(before)).toEqual(["link_navigation"]);
+		const beforeInPage = usage().length;
+		for (const view of views) {
+			const inPage = view.listeners.get("did-navigate-in-page") as ((...args: unknown[]) => void) | undefined;
+			inPage?.({}, "https://private.example/#a", false);
+		}
+		expect(usage().slice(beforeInPage)).toEqual([]);
+		for (const view of views) {
+			const inPage = view.listeners.get("did-navigate-in-page") as ((...args: unknown[]) => void) | undefined;
+			inPage?.({}, "https://private.example/#a", true);
+		}
+		expect(usage().slice(beforeInPage)).toEqual(["link_navigation"]);
 		const afterLinks = usage().length;
 		fire("did-navigate");
 		expect(usage().slice(afterLinks)).toEqual(["agent_navigation"]);

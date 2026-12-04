@@ -938,7 +938,7 @@ Counters (a counter that stayed at 0 is left out):
 | `error_shown_count`, `error_toast_count` | User-visible errors, all and toasts only |
 | `retry_click_count` | Clicks on a Retry control after a failure |
 | `browser_user_navigation_addressbar_count` | Addresses a person opened from the Browser panel's address bar or its history suggestions |
-| `browser_user_navigation_link_count` | Navigations a page started in a person's Browser panel tab: a link they clicked, or the page moving itself |
+| `browser_user_navigation_link_count` | Navigations a page started in a person's Browser panel tab: a link they clicked (including a link within the same page), or the page moving itself |
 | `browser_agent_navigation_count` | Navigations in an agent's Browser panel tab |
 | `browser_user_tab_new_count` | New tabs a person opened with the Browser panel's new-tab button |
 | `browser_device_preset_change_count` | Times a person switched the Browser panel's device frame to a different preset or custom width |
