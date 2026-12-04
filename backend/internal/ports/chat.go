@@ -540,6 +540,7 @@ type MessageDeliveryOptions struct {
 	InteractionAt time.Time
 	// SenderSessionID is cooperative local identity, resolved from stored metadata.
 	SenderSessionID string
+	SenderName      string
 	AuthoredByUser  bool
 }
 
