@@ -117,7 +117,8 @@ const openCodeV2DeniedPrintfChars = "'$`|;&<>"
 func shellSafeJSONEscapes() string {
 	parts := make([]string, 0, len(openCodeV2DeniedPrintfChars))
 	for _, r := range openCodeV2DeniedPrintfChars {
-		parts = append(parts, fmt.Sprintf("%c as \\"+"u%04x", r, r))
+		// One backslash: the reviewer copies this escape into its JSON verbatim.
+		parts = append(parts, fmt.Sprintf("%c as "+`\`+"u%04x", r, r))
 	}
 	return strings.Join(parts, ", ")
 }
