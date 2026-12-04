@@ -242,6 +242,8 @@ var legacyActorlessUserCLICommands = map[string]struct{}{
 	"ao session switch":       {},
 	"ao session wait":         {},
 	"ao setup":                {},
+	"ao skills":               {},
+	"ao skills install":       {},
 	"ao serve":                {},
 	"ao service":              {},
 	"ao service install":      {},

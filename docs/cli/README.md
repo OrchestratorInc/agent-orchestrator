@@ -42,6 +42,8 @@ Product commands use daemon HTTP routes. The offline `ao triage` and `ao import`
 | `ao login` / `ao logout` | Sign in to your Orchestrator account from this machine, or forget that sign-in. |
 | `ao hosts` | List your account's machines and whether each is online; `--host NAME` runs `task`, `session`, `project`, `send`, `orchestrator`, `pr`, `review`, `automation`, `cue` or `search` on one of them. |
 | `ao remote`, `ao remote on\|off` | Show, turn on, or turn off this machine's authenticated remote access through the local daemon. |
+| `ao mcp` | Serve Orchestrator's tools over stdio MCP to an agent you start outside the app. The agent's MCP client starts it. |
+| `ao skills install` | Install the `using-ao` skill, the guide to these commands, for an agent you start outside the app. |
 
 For a self-hosted machine, use the [host setup command](../self-hosted-remote.md)
 to install the daemon with its Claude Chat runtime and start the OS user
@@ -358,11 +360,22 @@ AO_TOKEN=aoa_... ao call chat.input.resolve --input '{"sessionId":"api-12","requ
 - A token limited to projects cannot run an action that reaches every project, such as machine-wide settings, the default account or automations.
 - Exit codes mean the same in every command: `0` done, `1` failed, `2` wrong usage (also an unknown catalog action), `3` a person must act (a session waits for an answer), `4` still going when the wait ended (do not start it again), `5` refused by the grant or the token. `ao session wait` and `ao send --wait` exit `1` for a session that was terminated. A new command uses this table, and a new number needs a new meaning.
 
-An agent outside the app can use the same token over MCP. Its MCP client starts `ao mcp` with the token in the environment:
+An agent that you start outside the app can use the same token over MCP. Its MCP client starts `ao mcp` with the token in the environment. Add it with the agent's own command:
+
+```sh
+claude mcp add orchestrator -e AO_TOKEN=aoa_... -- ao mcp
+codex mcp add orchestrator --env AO_TOKEN=aoa_... -- ao mcp
+```
+
+For an agent that reads a JSON config, the entry is:
 
 ```json
 { "mcpServers": { "orchestrator": { "command": "ao", "args": ["mcp"], "env": { "AO_TOKEN": "aoa_..." } } } }
 ```
+
+Without `AO_TOKEN` the agent acts as you, with no limit, the same as the `ao` command in your terminal. The tools reach the Orchestrator on this machine, which must be running.
+
+`ao skills install` gives the same agent the `using-ao` skill, the guide to the `ao` commands that sessions started by the app already have. It writes `~/.agents/skills/using-ao`, which Codex and other agents read, and `~/.claude/skills/using-ao` when `~/.claude` exists. `--dir <skills folder>` installs into that folder only. Run it again after an update to refresh the copy; it never replaces a `using-ao` folder that it did not write.
 
 The named tools (`session_spawn`, `session_wait`, `session_read` and the others) and the two generic tools, `actions` and `call`, go through the same catalog and the same grant check as `ao call`. A tool whose route is not in the catalog answers `GRANT_REFUSED` to a token.
 
