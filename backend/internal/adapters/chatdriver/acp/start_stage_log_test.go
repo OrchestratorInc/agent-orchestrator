@@ -125,12 +125,12 @@ func TestLogStartStageClassifiesAndRedactsErrors(t *testing.T) {
 }
 
 func TestStartStageErrorStaysWithinBoundAtRuneBoundary(t *testing.T) {
-	if got := startStageError(errors.New("short failure"), nil); got != "short failure" {
+	if got := startStageError(errors.New("short failure"), nil, nil); got != "short failure" {
 		t.Fatalf("short error changed: %q", got)
 	}
 	// Each prefix shifts the cut to a different byte of a three-byte rune.
 	for _, prefix := range []string{"", "a", "ab"} {
-		got := startStageError(errors.New(prefix+strings.Repeat("€", 400)), nil)
+		got := startStageError(errors.New(prefix+strings.Repeat("€", 400)), nil, nil)
 		if len(got) > maxStartStageErrorBytes {
 			t.Errorf("prefix %q: %d bytes, want at most %d", prefix, len(got), maxStartStageErrorBytes)
 		}
@@ -182,5 +182,50 @@ func TestStartFailureLogsRedactedCause(t *testing.T) {
 		line := startStageLine(t, logs.String(), stage)
 		assertLineHas(t, line, "level=WARN", "outcome=error", "host exited before ready")
 		assertLineLacks(t, line, startStageEnvSecret)
+	}
+}
+
+// Credentials prepared at launch are not in the session env, but a failure can
+// still echo them. Short prepared flags such as AO_FORK=1 are not redacted.
+func TestStartFailureRedactsPreparedCredentials(t *testing.T) {
+	const preparedKey, launchToken = "fresh-key-123", "ghs-launch-tok"
+	tests := []struct {
+		name      string
+		launchErr error
+		hostErr   error
+	}{
+		{name: "launch error echoes a prepared key", launchErr: errors.New("provider rejected " + preparedKey + " with HTTP 401")},
+		{name: "host error echoes a launch token", hostErr: errors.New("host exited: " + launchToken + " rejected with HTTP 401")},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			driver := New(Config{Harness: domain.HarnessClaudeCode, Launch: func(context.Context, LaunchConfig) (Launch, error) {
+				if tt.launchErr != nil {
+					return Launch{}, tt.launchErr
+				}
+				return Launch{Command: "fake", Env: map[string]string{"GH_TOKEN": launchToken}}, nil
+			}}, slog.New(slog.NewTextHandler(&logs, nil)))
+			driver.connectHost = func(ctx context.Context, cfg persistenthost.Config) (*persistenthost.Transport, error) {
+				if _, err := cfg.Prepare(ctx); err != nil {
+					return nil, err
+				}
+				return nil, tt.hostErr
+			}
+			_, err := driver.Start(context.Background(), ports.ChatStartConfig{
+				SessionID: "failing", DataDir: t.TempDir(), WorkspacePath: t.TempDir(),
+				PrepareEnv: func(context.Context) (map[string]string, error) {
+					return map[string]string{"OPENAI_API_KEY": preparedKey, "AO_FORK": "1"}, nil
+				},
+			})
+			if err == nil {
+				t.Fatal("Start succeeded")
+			}
+			for _, stage := range []string{"process_open", "connect"} {
+				line := startStageLine(t, logs.String(), stage)
+				assertLineHas(t, line, "level=WARN", "[REDACTED]", "HTTP 401")
+				assertLineLacks(t, line, preparedKey, launchToken)
+			}
+		})
 	}
 }
