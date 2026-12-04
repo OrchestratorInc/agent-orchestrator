@@ -97,7 +97,7 @@ If a heredoc command fails because the shell cannot create a temp file for the h
 		record := strings.TrimSuffix(ao, " --body -") + " --body-json -"
 		return "printf '%s' '<review JSON>' | ao review post-github",
 			"printf '%s' '<review Markdown as one JSON string>' | " + record,
-			"Write each body as JSON on one line inside the single quotes. Step 1 is a JSON object shaped like " + body + ". Step 2 is the whole review Markdown as one JSON string in double quotes. In both, write each newline inside a string as \\n, escape double quotes and backslashes as usual, and wherever these characters appear write their JSON escapes instead: " + shellSafeJSONEscapes() + ". Do not use base64."
+			"Write each body as JSON on one line inside the single quotes. Step 1 is a JSON object shaped like " + body + ". Step 2 is the whole review Markdown as one JSON string in double quotes. In both, write each newline inside a string as \\n and each tab as \\t (JSON allows no raw control characters in a string), escape double quotes and backslashes as usual, and wherever these characters appear write their JSON escapes instead: " + shellSafeJSONEscapes() + ". Do not use base64."
 	case domain.ReviewerKiro:
 		const pipe = "' | base64 --decode | "
 		return "printf '%s' '<base64 of review JSON>" + pipe + gh, "printf '%s' '<base64 of review Markdown>" + pipe + ao, "Encode each UTF-8 body as one unwrapped base64 string. Use base64 -D if your platform requires it. Step 1's JSON shape is " + payload
