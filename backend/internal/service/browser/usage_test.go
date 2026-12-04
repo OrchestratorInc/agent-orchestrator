@@ -135,3 +135,26 @@ func TestUsageCountsRunApprovalChecks(t *testing.T) {
 		t.Fatalf("recorded %v, want one dom and one script check", recorder.calls)
 	}
 }
+
+func TestUsageErrorGroupMapping(t *testing.T) {
+	for code, want := range map[string]string{
+		"BROWSER_ENGINE_UNAVAILABLE":  "error_engine_unavailable",
+		"ReplTimeoutError":            "error_timeout",
+		"REPL_MEMORY_LIMIT":           "error_script",
+		"REPL_WORKER_CRASHED":         "error_sandbox",
+		"APPROVAL_DENIED":             "error_approval_denied",
+		"APPROVAL_TIMEOUT":            "error_approval_timeout",
+		"STALE_REFERENCE":             "error_element",
+		"BROWSER_URL_FORBIDDEN":       "error_navigation",
+		"BROWSER_RUNTIME_UNAVAILABLE": "error_target",
+		"BROWSER_SECRET_ON_SCREEN":    "error_secret",
+		"BROWSER_COMMAND_CANCELED":    "error_cancelled",
+		"INVALID_ARGUMENT":            "error_invalid_argument",
+		"":                            "error_other",
+		"https://private.example/x":   "error_other",
+	} {
+		if got := usageErrorGroup(code); got != want {
+			t.Errorf("usageErrorGroup(%q) = %q, want %q", code, got, want)
+		}
+	}
+}

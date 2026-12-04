@@ -552,7 +552,22 @@ Each summary has `project_telemetry_id`, `session_telemetry_id`, `kind`,
   `error_timeout`, `error_script`, `error_sandbox`, `error_approval_denied`,
   `error_approval_timeout`, `error_element`, `error_navigation`,
   `error_target`, `error_secret`, `error_cancelled`, `error_invalid_argument`.
-  Any other code counts as `error_other`.
+  Any other code counts as `error_other`. The codes in each group:
+
+  | Group | Codes |
+  | --- | --- |
+  | `error_engine_unavailable` | `BROWSER_ENGINE_UNAVAILABLE` |
+  | `error_timeout` | `REPL_TIMEOUT`, `ReplTimeoutError`, `AGENT_BROWSER_WAIT_TIMEOUT`, `AGENT_BROWSER_TIMEOUT`, `SCREENSHOT_TIMEOUT`, `BROWSER_COMMAND_TIMEOUT` |
+  | `error_script` | `REPL_EXECUTION_ERROR`, `ReplSandboxError`, `REPL_MODULE_FORBIDDEN`, `REPL_STACK_OVERFLOW`, `REPL_MEMORY_LIMIT` |
+  | `error_sandbox` | `REPL_WORKER_CRASHED`, `REPL_WORKER_TERMINATED`, `REPL_DISPOSED`, `REPL_RESET` |
+  | `error_approval_denied` | `APPROVAL_DENIED`, `BROWSER_ACTION_DENIED` |
+  | `error_approval_timeout` | `APPROVAL_TIMEOUT` |
+  | `error_element` | `ELEMENT_NOT_FOUND`, `ELEMENT_NOT_VISIBLE`, `ELEMENT_DISABLED`, `ELEMENT_NOT_EDITABLE`, `ELEMENT_OBSCURED`, `STALE_REFERENCE`, `REFERENCE_REQUIRED` |
+  | `error_navigation` | `BROWSER_NAVIGATION_FAILED`, `BROWSER_URL_FORBIDDEN`, `INVALID_URL` |
+  | `error_target` | `BROWSER_TARGET_UNAVAILABLE`, `BROWSER_TARGET_MISMATCH`, `BROWSER_RUNTIME_UNAVAILABLE`, `BROWSER_RUNTIME_RECONNECTING`, `BROWSER_RUNTIME_UPGRADE_REQUIRED`, `BROWSER_REPL_CHROME_UNSUPPORTED`, `BROWSER_REPL_UNAVAILABLE` |
+  | `error_secret` | `BROWSER_SECRET_FIELD_LOCKED`, `BROWSER_SECRET_ON_SCREEN` |
+  | `error_cancelled` | `BROWSER_COMMAND_CANCELED` |
+  | `error_invalid_argument` | `INVALID_ARGUMENT` |
 - Runs only: `truncated` (output was cut), `images` (images returned), and
   `engine_available` (`false` when a run found the browser engine missing,
   as in builds without it).
