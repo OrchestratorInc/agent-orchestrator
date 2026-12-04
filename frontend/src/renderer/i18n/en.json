@@ -5350,7 +5350,7 @@
 	"automations.template.daily_pr_review_v1": "PR review inbox",
 	"automations.template.daily_issue_triage_v1": "Daily issue triage",
 	"automations.template.weekly_release_notes_v1": "Weekly release notes",
-	"automations.validation.promptBytes": "Keep the prompt within 4,096 UTF-8 bytes.",
+	"automations.validation.promptBytes": "Keep the prompt within {{limit}} UTF-8 bytes.",
 	"automations.customFrequency.weekdays": "Weekdays (Mon–Fri)",
 	"automations.search": "Search automations",
 	"automations.template.daily_pr_review_v1.description": "Find the pull requests that need your attention, with review priorities and suggested next steps.",

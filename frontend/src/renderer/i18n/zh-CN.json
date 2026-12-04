@@ -5271,7 +5271,7 @@
 	"automations.template.daily_pr_review_v1": "PR 审查收件箱",
 	"automations.template.daily_issue_triage_v1": "每日问题分流",
 	"automations.template.weekly_release_notes_v1": "每周发布说明",
-	"automations.validation.promptBytes": "提示词不得超过 4,096 个 UTF-8 字节。",
+	"automations.validation.promptBytes": "提示词不得超过 {{limit}} 个 UTF-8 字节。",
 	"automations.customFrequency.weekdays": "工作日（周一至周五）",
 	"automations.search": "搜索自动化",
 	"automations.template.daily_pr_review_v1.description": "找出需要关注的拉取请求，整理审查优先级和建议的后续步骤。",
