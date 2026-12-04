@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/url"
 	"slices"
 	"strings"
@@ -28,6 +29,20 @@ type agentModelCatalog struct {
 	// RefreshState is "refreshing" or "queued" while the daemon is still
 	// loading the list, for example on its first read after a start.
 	RefreshState string `json:"refreshState"`
+	// RefreshError is why the daemon's last load failed, with RefreshState
+	// "error". Models then holds the last list it loaded, if any.
+	RefreshError string `json:"refreshError"`
+}
+
+// refreshFailed is the daemon's reason its last load of the list failed.
+func (cat agentModelCatalog) refreshFailed() string {
+	if cat.RefreshState != "error" {
+		return ""
+	}
+	if reason := strings.TrimSpace(cat.RefreshError); reason != "" {
+		return reason
+	}
+	return "the daemon could not load the list"
 }
 
 // loading reports a catalog the daemon has not filled in yet.
@@ -37,7 +52,7 @@ func (cat agentModelCatalog) loading() bool {
 
 // agentModelsLoadWait bounds how long `ao agent models` waits for a list the
 // daemon is still loading.
-const agentModelsLoadWait = 20 * time.Second
+var agentModelsLoadWait = 20 * time.Second
 
 // agentModel is one model as `ao agent models` reports it.
 type agentModel struct {
@@ -56,6 +71,9 @@ type agentModelsResult struct {
 	// Loading is true when the daemon was still loading the list when the
 	// wait ended; run the command again.
 	Loading bool `json:"loading,omitempty"`
+	// RefreshError is set when the daemon's last load of the list failed;
+	// Models is then the last list it loaded, possibly empty.
+	RefreshError string `json:"refreshError,omitempty"`
 }
 
 // fetchAgentModels reads an agent's model catalog for this account.
@@ -117,18 +135,24 @@ waited for up to 20 seconds.`,
 		Args: usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			agent := strings.TrimSpace(args[0])
-			catalog, err := ctx.fetchAgentModels(cmd.Context(), agent, "")
-			for deadline := ctx.deps.Now().Add(agentModelsLoadWait); err == nil && catalog.loading() && ctx.deps.Now().Before(deadline); {
-				if cmd.Context().Err() != nil {
+			// One budget covers the whole wait, request time included, so a
+			// slow read cannot carry it past agentModelsLoadWait.
+			loadCtx, cancel := context.WithTimeout(cmd.Context(), agentModelsLoadWait)
+			defer cancel()
+			catalog, err := ctx.fetchAgentModels(loadCtx, agent, "")
+			for deadline := ctx.deps.Now().Add(agentModelsLoadWait); err == nil && catalog.loading() && ctx.deps.Now().Before(deadline) && loadCtx.Err() == nil; {
+				ctx.deps.Sleep(time.Second)
+				next, nextErr := ctx.fetchAgentModels(loadCtx, agent, "")
+				if nextErr != nil && loadCtx.Err() != nil && cmd.Context().Err() == nil {
+					// The budget ran out mid-read: report the list as still loading.
 					break
 				}
-				ctx.deps.Sleep(time.Second)
-				catalog, err = ctx.fetchAgentModels(cmd.Context(), agent, "")
+				catalog, err = next, nextErr
 			}
 			if err != nil {
 				return err
 			}
-			res := agentModelsResult{Agent: agent, Models: catalog.models(), Warning: strings.TrimSpace(catalog.Warning), Loading: catalog.loading()}
+			res := agentModelsResult{Agent: agent, Models: catalog.models(), Warning: strings.TrimSpace(catalog.Warning), Loading: catalog.loading(), RefreshError: catalog.refreshFailed()}
 			if res.Models == nil {
 				res.Models = []agentModel{}
 			}
@@ -146,6 +170,15 @@ func writeAgentModels(cmd *cobra.Command, res agentModelsResult) error {
 	out := cmd.OutOrStdout()
 	if res.Warning != "" {
 		if _, err := fmt.Fprintf(out, "warning: %s\n", res.Warning); err != nil {
+			return err
+		}
+	}
+	if res.RefreshError != "" {
+		line := fmt.Sprintf("could not load %s's model list: %s\n", res.Agent, res.RefreshError)
+		if len(res.Models) > 0 {
+			line = fmt.Sprintf("could not refresh %s's model list (%s); showing the last list it loaded.\n", res.Agent, res.RefreshError)
+		}
+		if _, err := io.WriteString(out, line); err != nil || len(res.Models) == 0 {
 			return err
 		}
 	}

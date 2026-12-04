@@ -3469,8 +3469,19 @@ func (s *Service) relayChatTurn(
 			if err == nil {
 				if turn.ID != "" {
 					s.startBackgroundWake(id)
+					return turn.ID, nil
 				}
-				return turn.ID, nil
+				// Already queued under this client id (a retry whose first
+				// acknowledgement failed): name that turn, as the controller
+				// path below does, so a report batch records it.
+				recovered, found, err := s.sentMessageRetry(ctx, id, msg)
+				if err != nil {
+					return "", err
+				}
+				if found {
+					return recovered.ID, nil
+				}
+				return "", nil
 			}
 			if !errors.Is(err, ErrNotProvisioning) {
 				return "", err

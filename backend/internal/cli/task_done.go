@@ -41,7 +41,7 @@ func (c *commandContext) waitTaskDone(ctx context.Context, res taskResult, timeo
 	case res.Status == taskStatusDone && res.sess != nil && res.sess.Mode != "tui":
 		// `task start` read this turn without checking background work; a
 		// task the agent left running is not done yet.
-		switch task, ok, err := c.liveBackgroundTask(ctx, id.session); {
+		switch task, ok, err := c.liveBackgroundTask(ctx, id.session, time.Time{}); {
 		case err != nil:
 			res.Status, res.Reason = taskStatusRunning, fmt.Sprintf("the agent finished its turn, but its background tasks could not be read (%s), so it may still have work running", err)
 		case ok:
@@ -476,7 +476,11 @@ func (c *commandContext) writeTaskDoneResult(cmd *cobra.Command, res taskResult,
 		Workers: []taskWorkerReport{},
 	}
 	if res.Status == taskStatusDone {
-		doc.Reply, doc.ReplyTruncated = capTaskReply(res.reply, taskReplyCap, res.replyCommand)
+		cmd := res.replyCommand
+		if res.replyByOffset && cmd != "" {
+			cmd += " (counted from the newest turn as of this wait; a later turn shifts it)"
+		}
+		doc.Reply, doc.ReplyTruncated = capTaskReply(res.reply, taskReplyCap, cmd)
 	}
 	for _, w := range res.workers {
 		w.Reason = strings.TrimSpace(stripC1(sanitizeText(w.Reason)))

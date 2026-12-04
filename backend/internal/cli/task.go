@@ -117,6 +117,10 @@ type taskResult struct {
 	reply string
 	// replyCommand prints the full reply when it had to be shortened.
 	replyCommand string
+	// replyByOffset: replyCommand selects the reply by its offset from the
+	// newest turn, the only selector session history has, so a turn recorded
+	// after the wait shifts it.
+	replyByOffset bool
 	// workers are the workers an orchestrator task started, each at its
 	// latest reading (printed only by `--until done`).
 	workers []taskWorkerReport
@@ -791,7 +795,7 @@ func (c *commandContext) createTask(ctx context.Context, project projectDetails,
 			return failedTask("", nil, fmt.Sprintf("could not confirm that the worker started (client request id %s): %s", req.ClientRequestID, err.Error()),
 				"check `ao session ls` before starting the task again, so it does not run twice")
 		case errors.As(err, &apiErr):
-			return c.unsupportedModelFix(ctx, project.ID, workerAgent, err, c.taskAPIFailure(ctx, nil, workerAgent, "start worker", err))
+			return c.unsupportedModelFix(ctx, project, "worker", workerAgent, err, c.taskAPIFailure(ctx, nil, workerAgent, "start worker", err))
 		case err != nil:
 			return failedTask("", nil, fmt.Sprintf("could not confirm that the worker started (client request id %s): %s", req.ClientRequestID, err.Error()),
 				"check `ao session ls` before starting the task again, so it does not run twice")
@@ -818,7 +822,7 @@ func (c *commandContext) createTask(ctx context.Context, project projectDetails,
 		if project.Config != nil {
 			agent = strings.TrimSpace(project.Config.Orchestrator.Agent)
 		}
-		return c.unsupportedModelFix(ctx, project.ID, agent, err, c.taskAPIFailure(ctx, nil, agent, "start orchestrator", err))
+		return c.unsupportedModelFix(ctx, project, "orchestrator", agent, err, c.taskAPIFailure(ctx, nil, agent, "start orchestrator", err))
 	}
 	orchestratorID := strings.TrimSpace(ensured.Orchestrator.ID)
 	if orchestratorID == "" {
@@ -965,8 +969,11 @@ func (c *commandContext) taskAPIFailure(ctx context.Context, sessions []string, 
 
 // unsupportedModelFix gives a spawn the daemon refused for its model
 // (UNSUPPORTED_MODEL) a fix. No session exists to switch, so it names the
-// project setting, with the first model the agent lists for this account.
-func (c *commandContext) unsupportedModelFix(ctx context.Context, projectID, agent string, err error, res taskResult) taskResult {
+// setting the model came from, with the first model the agent lists for this
+// account. A role's own model overrides the project's, so when the role has
+// one, changing the project's model would not help.
+func (c *commandContext) unsupportedModelFix(ctx context.Context, project projectDetails, role, agent string, err error, res taskResult) taskResult {
+	projectID := project.ID
 	var apiErr apiResponseError
 	if res.Fix != "" || !errors.As(err, &apiErr) || apiErr.ErrorBody.Code != "UNSUPPORTED_MODEL" {
 		return res
@@ -980,7 +987,18 @@ func (c *commandContext) unsupportedModelFix(ctx context.Context, projectID, age
 			}
 		}
 	}
-	res.Fix = fmt.Sprintf("set a model this account can use with `ao project set-config %s --model %s`, then start the task again", projectID, model)
+	roleModel := ""
+	if project.Config != nil {
+		roleModel = project.Config.Worker.AgentConfig.Model
+		if role == "orchestrator" {
+			roleModel = project.Config.Orchestrator.AgentConfig.Model
+		}
+	}
+	if roleModel = strings.TrimSpace(roleModel); roleModel != "" {
+		res.Fix = fmt.Sprintf("the project's %s model, %s, overrides the project model: change it to one this account can use, such as %s, in the project's settings in the Orchestrator app, then start the task again", role, roleModel, model)
+	} else {
+		res.Fix = fmt.Sprintf("set a model this account can use with `ao project set-config %s --model %s`, then start the task again", projectID, model)
+	}
 	if agent != "" {
 		res.Fix += fmt.Sprintf("; `ao agent models %s` lists them", agent)
 	}
@@ -1194,8 +1212,8 @@ type reportRow struct {
 // reportList is one read of a project's reports.
 type reportList struct {
 	rows []reportRow
-	// read: the list was read. readFailed: the read failed for a passing
-	// reason (an older daemon without the route is neither).
+	// read: the list was read. readFailed: the read failed for any reason but
+	// a missing route (an older daemon without the route is neither).
 	read, readFailed bool
 	// tracked: the daemon records each delivered report's turn.
 	tracked bool
@@ -1220,9 +1238,12 @@ func (c *commandContext) readReports(ctx context.Context, projectID string, sinc
 		query.Set("since", since.Add(-reportSinceMargin).UTC().Format(time.RFC3339Nano))
 	}
 	if err := c.getJSON(ctx, "reports?"+query.Encode(), &out); err != nil {
-		// A route an older daemon lacks says nothing is tracked; a passing
-		// failure says nothing at all.
-		return reportList{readFailed: isTransientReadErr(err)}
+		// A route an older daemon lacks says nothing is tracked. Any other
+		// failure (a 503, a refusal, a body that does not decode) says nothing
+		// at all, so completion stays provisional until a read succeeds.
+		var apiErr apiResponseError
+		missingRoute := errors.As(err, &apiErr) && (apiErr.StatusCode == http.StatusNotFound || apiErr.StatusCode == http.StatusMethodNotAllowed)
+		return reportList{readFailed: !missingRoute}
 	}
 	return reportList{rows: out.Reports, read: true, tracked: out.RecordsDeliveredTurn}
 }
@@ -1724,6 +1745,27 @@ func (c *commandContext) fetchTaskConversation(ctx context.Context, id taskID) (
 	return &conv, nil
 }
 
+// laterWorkAt is when the session's first turn after turnID was requested: a
+// background task started from then on belongs to that later work. An
+// orchestrator task's own report-answer turns come after its turn too, so for
+// one (withWorkers) every background task counts and this is zero.
+func (conv *taskConversation) laterWorkAt(turnID string, withWorkers bool) time.Time {
+	if conv == nil || withWorkers {
+		return time.Time{}
+	}
+	i := conv.findTurn(turnID)
+	if i < 0 {
+		return time.Time{}
+	}
+	for _, turn := range conv.Turns[i+1:] {
+		if turn.RetryOfTurnID == conv.Turns[i].ID || turn.RequestedAt.IsZero() {
+			continue
+		}
+		return turn.RequestedAt
+	}
+	return time.Time{}
+}
+
 // turnFinished reports whether the conversation shows turnID (or the turn it
 // was batched into) and that turn is no longer queued or running.
 func (conv *taskConversation) turnFinished(turnID string) bool {
@@ -2006,6 +2048,7 @@ func (c *commandContext) observeTask(ctx context.Context, id taskID) (obs taskOb
 			// Select the reply's own turn: the default page holds only the
 			// newest turns.
 			res.replyCommand = fmt.Sprintf("ao session history %s --offset %d --limit 1", id.session, max(eval.historyOffset, 0))
+			res.replyByOffset = true
 		}
 	}
 	switch eval.failureCode {
@@ -2025,7 +2068,7 @@ func (c *commandContext) observeTask(ctx context.Context, id taskID) (obs taskOb
 	// A turn that ended while work it put in the background still runs is not
 	// done yet: that work's result is still to come.
 	if id.untilDone && conv != nil && res.Status == taskStatusDone {
-		switch task, ok, err := c.liveBackgroundTask(ctx, id.session); {
+		switch task, ok, err := c.liveBackgroundTask(ctx, id.session, conv.laterWorkAt(eval.turnID, len(eval.spawned) > 0)); {
 		case err != nil:
 			res.Status = taskStatusRunning
 			res.Reason = fmt.Sprintf("the agent finished its turn, but its background tasks could not be read (%s), so it may still have work running", err)
@@ -3057,17 +3100,20 @@ func (c *commandContext) usableModels(ctx context.Context, sess taskSession, ref
 // task wait reads.
 type taskBackgroundTasks struct {
 	Tasks []struct {
-		ID          string `json:"id"`
-		Description string `json:"description"`
-		Command     string `json:"command"`
-		State       string `json:"state"`
+		ID          string     `json:"id"`
+		Description string     `json:"description"`
+		Command     string     `json:"command"`
+		State       string     `json:"state"`
+		StartedAt   *time.Time `json:"startedAt"`
 	} `json:"tasks"`
 }
 
 // liveBackgroundTask names a background task the session's agent started that
 // is still running or paused. A daemon that cannot say (an older one, or a
-// provider that reports none) reads as having none.
-func (c *commandContext) liveBackgroundTask(ctx context.Context, session string) (string, bool, error) {
+// provider that reports none) reads as having none. A task that started at or
+// after laterWork (when set: the moment a later turn for other work was
+// requested) belongs to that work, not this task.
+func (c *commandContext) liveBackgroundTask(ctx context.Context, session string, laterWork time.Time) (string, bool, error) {
 	var got taskBackgroundTasks
 	if err := c.getJSON(ctx, "sessions/"+url.PathEscape(session)+"/background-tasks", &got); err != nil {
 		// A route an older daemon lacks means no background tasks; a
@@ -3076,6 +3122,9 @@ func (c *commandContext) liveBackgroundTask(ctx context.Context, session string)
 	}
 	for _, t := range got.Tasks {
 		if t.State != "running" && t.State != "paused" {
+			continue
+		}
+		if !laterWork.IsZero() && t.StartedAt != nil && !t.StartedAt.Before(laterWork) {
 			continue
 		}
 		name := strings.TrimSpace(t.Description)

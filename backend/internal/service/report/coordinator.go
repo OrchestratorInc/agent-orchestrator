@@ -686,7 +686,7 @@ func (b PreparedBatch) Render() string {
 		}
 		if text != "" {
 			out.WriteString("\n")
-			out.WriteString(text)
+			out.WriteString(escapeReportHeaders(text))
 		}
 		for _, output := range report.Outputs {
 			fmt.Fprintf(&out, "\n%s: %s", output.Kind, output.Reference)
@@ -711,6 +711,16 @@ func reportDisplayNameOrID(r domain.ReportRecord) string {
 
 // reportSessionLink is the markdown attribution a standalone report shows.
 // Piggybacked copies stay inside the hidden user-message envelope.
+// escapeReportHeaders escapes a "[" that starts a line of a worker's own text,
+// so a note cannot begin a line that reads as another report's header (only
+// the daemon writes those). Markdown still shows it as "[".
+func escapeReportHeaders(text string) string {
+	if strings.HasPrefix(text, "[") {
+		text = "\\" + text
+	}
+	return strings.ReplaceAll(text, "\n[", "\n\\[")
+}
+
 func reportSessionLink(r domain.ReportRecord) string {
 	label := strings.NewReplacer("\\", "\\\\", "[", "\\[", "]", "\\]", "\n", " ").Replace(reportDisplayNameOrID(r))
 	href := "ao://sessions/" + url.PathEscape(string(r.ProjectID)) + "/" + url.PathEscape(string(r.SessionID))

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 )
 
 const agentModelsCatalog = `{"agentId":"codex","selectionMode":"catalog","source":"cache","customModelEntry":"none","allowCustom":false,"models":[
@@ -110,5 +111,66 @@ func TestTaskStartUnsupportedModelNamesTheProjectSetting(t *testing.T) {
 	want := "set a model this account can use with `ao project set-config repo --model opus`, then start the task again; `ao agent models claude-code` lists them"
 	if res["status"] != "failed" || res["fix"] != want {
 		t.Fatalf("result = %v", res)
+	}
+}
+
+// A refused model that comes from the worker's own setting overrides the
+// project model, so the fix names that setting instead of `--model`.
+func TestTaskStartUnsupportedRoleModelNamesTheRoleSetting(t *testing.T) {
+	d := newTaskDaemon(t)
+	d.set("GET /api/v1/projects/repo", 200, `{"project":{"id":"repo","path":"/tmp/repo","config":{"worker":{"agent":"claude-code","agentConfig":{"model":"gone-1"}},"orchestrator":{"agent":"claude-code"}}}}`)
+	d.set("POST /api/v1/orchestrators/delegate", 409, `{"error":"conflict","code":"UNSUPPORTED_MODEL","message":"model is not supported by the selected harness"}`)
+	d.set("GET /api/v1/agents/claude-code/models", 200, `{"agentId":"claude-code","models":[{"id":"opus","isDefault":true}]}`)
+
+	out, _, _ := executeCLI(t, fakeClockDeps(), "task", "start", "fix calc", "--project", "repo", "--worker", "--wait", "--json")
+	fix, _ := decodeTaskResult(t, out)["fix"].(string)
+	if !strings.Contains(fix, "the project's worker model, gone-1, overrides the project model") || !strings.Contains(fix, "such as opus") || strings.Contains(fix, "--model") {
+		t.Fatalf("fix = %q", fix)
+	}
+}
+
+// A failed load says so, instead of reading as an account with no models; a
+// failed refresh keeps the last list it loaded visible.
+func TestAgentModelsReportsAFailedLoad(t *testing.T) {
+	d := newTaskDaemon(t)
+	d.set("GET /api/v1/agents/codex/models", 200, `{"agentId":"codex","models":[],"refreshState":"error","refreshError":"codex app-server exited"}`)
+	out, _, err := executeCLI(t, fakeClockDeps(), "agent", "models", "codex")
+	if err != nil || strings.TrimSpace(out) != "could not load codex's model list: codex app-server exited" {
+		t.Fatalf("err = %v, output:\n%s", err, out)
+	}
+	out, _, _ = executeCLI(t, fakeClockDeps(), "agent", "models", "codex", "--json")
+	var res agentModelsResult
+	if err := json.Unmarshal([]byte(out), &res); err != nil || res.RefreshError != "codex app-server exited" || len(res.Models) != 0 {
+		t.Fatalf("--json: %v %+v", err, res)
+	}
+
+	d.set("GET /api/v1/agents/codex/models", 200, `{"agentId":"codex","models":[{"id":"gpt-main","isDefault":true}],"refreshState":"error","refreshError":"timeout"}`)
+	out, _, _ = executeCLI(t, fakeClockDeps(), "agent", "models", "codex")
+	if !strings.HasPrefix(out, "could not refresh codex's model list (timeout); showing the last list it loaded.") || !strings.Contains(out, "gpt-main") {
+		t.Fatalf("output:\n%s", out)
+	}
+}
+
+// A slow read cannot carry the loading wait past its bound.
+func TestAgentModelsLoadingWaitIncludesRequestTime(t *testing.T) {
+	old := agentModelsLoadWait
+	agentModelsLoadWait = 300 * time.Millisecond
+	t.Cleanup(func() { agentModelsLoadWait = old })
+	d := newTaskDaemon(t)
+	reads := 0
+	d.setFunc("GET /api/v1/agents/codex/models", func() (int, string) {
+		reads++
+		if reads > 1 {
+			time.Sleep(2 * time.Second)
+		}
+		return 200, `{"agentId":"codex","models":[],"refreshState":"refreshing"}`
+	})
+	start := time.Now()
+	out, _, err := executeCLI(t, fakeClockDeps(), "agent", "models", "codex")
+	if took := time.Since(start); took > 1500*time.Millisecond {
+		t.Fatalf("took %v, want the wait cut at its bound", took)
+	}
+	if err != nil || !strings.Contains(out, "still loading") {
+		t.Fatalf("err = %v, output:\n%s", err, out)
 	}
 }

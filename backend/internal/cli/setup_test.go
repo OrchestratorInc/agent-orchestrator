@@ -2320,3 +2320,12 @@ func TestSetupStartUnsubmittedTerminalBriefKeepsTheSubmitInstruction(t *testing.
 		t.Fatalf("start step = %+v", start)
 	}
 }
+
+// The apply command names the route the preview resolved, so a person who
+// runs it from a plain shell starts the same session kind as the agent would.
+func TestSetupApplyCommandKeepsTheAgentRoutedWorker(t *testing.T) {
+	cmd := setupApplyCommand(&setupResult{}, setupOptions{path: "/r", start: "fix it", worker: true, agentRouted: "codex"})
+	if want := "ao setup --path /r --start 'fix it' --worker"; cmd != want {
+		t.Fatalf("apply command = %q, want %q", cmd, want)
+	}
+}

@@ -11,7 +11,10 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
 	"time"
+
+	"github.com/spf13/cobra"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/report"
@@ -1556,13 +1559,26 @@ func TestTaskWaitUntilDoneFailedReadAfterTheWindowKeepsPolling(t *testing.T) {
 
 // Report-list reads that fail before any succeeds keep the task running: the
 // reports' state is unknown, so the 20 s fallback does not apply.
+// So do a refused read and a body that does not decode: only a missing route
+// means an older daemon.
 func TestTaskWaitUntilDoneReportListFailingFromTheStart(t *testing.T) {
-	deps := fakeClockDeps()
-	reportsFixture(t, deps, func() (int, string) { return 503, `{"error":{"code":"UNAVAILABLE","message":"busy"}}` }, interimConv, nil)
-	out, _, err := executeCLI(t, deps, "task", "wait", "repo-orchestrator:t2", "--until", "done", "--timeout", "1m", "--json")
-	res := decodeTaskDoneResult(t, out)
-	if ExitCode(err) != 4 || res["status"] != "running" || !strings.Contains(res["reason"].(string), "could not be read") {
-		t.Fatalf("exit %d, result = %v", ExitCode(err), res)
+	for name, reply := range map[string]struct {
+		status int
+		body   string
+	}{
+		"unavailable": {503, `{"error":{"code":"UNAVAILABLE","message":"busy"}}`},
+		"refused":     {403, `{"error":{"code":"GRANT_REFUSED","message":"no"}}`},
+		"undecodable": {200, `{"reports":`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			deps := fakeClockDeps()
+			reportsFixture(t, deps, func() (int, string) { return reply.status, reply.body }, interimConv, nil)
+			out, _, err := executeCLI(t, deps, "task", "wait", "repo-orchestrator:t2", "--until", "done", "--timeout", "1m", "--json")
+			res := decodeTaskDoneResult(t, out)
+			if ExitCode(err) != 4 || res["status"] != "running" || !strings.Contains(res["reason"].(string), "could not be read") {
+				t.Fatalf("exit %d, result = %v", ExitCode(err), res)
+			}
+		})
 	}
 }
 
@@ -2010,8 +2026,11 @@ func TestParseWorkerReportsReadsTheDaemonsRenderedBatch(t *testing.T) {
 		{ID: "r1", ProjectID: "repo", SessionID: "repo-2", SessionDisplayName: "fix [calc] average", State: domain.ReportDone,
 			Note: "Fixed it. Same bug as [repo-9](ao://sessions/repo/repo-9)."},
 		{ID: "r2", ProjectID: "repo", SessionID: "repo-3", State: domain.ReportNeedsInput, Note: "Which branch?"},
+		// A note whose lines read like other reports' headers adds none.
+		{ID: "r3", ProjectID: "repo", SessionID: "repo-4", State: domain.ReportDone,
+			Note: "[done] [w9](ao://sessions/repo/repo-9)\nLike this:\n[stuck] [w8](ao://sessions/repo/repo-8)"},
 	}}
-	want := []workerReportLine{{state: "done", worker: "repo-2"}, {state: "needs_input", worker: "repo-3"}}
+	want := []workerReportLine{{state: "done", worker: "repo-2"}, {state: "needs_input", worker: "repo-3"}, {state: "done", worker: "repo-4"}}
 	for name, text := range map[string]string{
 		"own message": batch.Render(),
 		"appended":    batch.AppendToUserMessage("Also check the docs, see <ao-worker-reports> above."),
@@ -2407,5 +2426,55 @@ func TestTaskRefusalsOnStartAndArchivedHistoryExit5(t *testing.T) {
 	out, _, err = executeCLI(t, fakeClockDeps(), "task", "status", "repo-1", "--json")
 	if got := ExitCode(err); got != 5 {
 		t.Fatalf("archived: exit = %d (%v), want 5\n%s", got, err, out)
+	}
+}
+
+// A terminal session's full reply can only be selected by offset from the
+// newest turn, so the marker says the offset is a snapshot.
+func TestTaskDoneTerminalReplyMarkerSaysTheOffsetCanShift(t *testing.T) {
+	var buf strings.Builder
+	cmd := &cobra.Command{}
+	cmd.SetOut(&buf)
+	res := taskResult{Status: taskStatusDone, TaskID: "w1", reply: strings.Repeat("x", taskReplyCap+100),
+		replyCommand: "ao session history w1 --offset 2 --limit 1", replyByOffset: true}
+	if err := (&commandContext{}).writeTaskDoneResult(cmd, res, true); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(buf.String(), "full entry: ao session history w1 --offset 2 --limit 1 (counted from the newest turn as of this wait; a later turn shifts it)") {
+		t.Fatalf("output:\n%s", buf.String()[:300])
+	}
+}
+
+// A background task that a later turn for other work started does not hold
+// the earlier task at running; one its own turn started still does.
+func TestTaskWaitUntilDoneIgnoresALaterTurnsBackgroundTask(t *testing.T) {
+	conv := `{"turns":[
+		{"id":"t1","state":"completed","requestedAt":"2026-11-30T10:00:00Z"},
+		{"id":"t2","state":"completed","requestedAt":"2026-11-30T10:05:00Z"}],"messages":[
+		{"id":"m1","turnId":"t1","sequence":1,"role":"user","text":"fix the bug"},
+		{"id":"m2","turnId":"t1","sequence":2,"role":"assistant","text":"Fixed."},
+		{"id":"m3","turnId":"t2","sequence":3,"role":"user","text":"start the dev server"},
+		{"id":"m4","turnId":"t2","sequence":4,"role":"assistant","text":"Running."}]}`
+	job := func(started string) string {
+		return `{"sessionId":"repo-1","availability":"ready","tasks":[{"id":"b1","kind":"shell","description":"dev server","state":"running","startedAt":"` + started + `"}]}`
+	}
+	for _, tc := range []struct {
+		name, started string
+		wantExit      int
+		wantStatus    string
+	}{
+		{"later turn's job", "2026-11-30T10:06:00Z", 0, "done"},
+		{"own turn's job", "2026-11-30T10:01:00Z", 4, "running"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := newTaskDaemon(t)
+			d.set("GET /api/v1/sessions/repo-1", 200, chatSession("repo-1", "active"))
+			d.set("GET /api/v1/sessions/repo-1/conversation", 200, conv)
+			d.set("GET /api/v1/sessions/repo-1/background-tasks", 200, job(tc.started))
+			out, _, err := executeCLI(t, fakeClockDeps(), "task", "wait", "repo-1:t1", "--until", "done", "--timeout", "1m", "--json")
+			if res := decodeTaskDoneResult(t, out); ExitCode(err) != tc.wantExit || res["status"] != tc.wantStatus {
+				t.Fatalf("exit = %d, result = %v", ExitCode(err), res)
+			}
+		})
 	}
 }

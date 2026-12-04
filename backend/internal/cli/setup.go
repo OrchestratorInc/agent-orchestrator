@@ -413,9 +413,9 @@ func setupApplyCommand(res *setupResult, opts setupOptions) string {
 	// Not yet submitted: the rerun should start the task too.
 	if opts.start != "" && res.Task == nil {
 		cmd += " --start " + setupShellQuote(opts.start)
+		// Name the route the preview resolved, so the command starts the same
+		// session kind when a person runs it from a plain shell.
 		switch {
-		case opts.agentRouted != "":
-			// The rerun is run by the same agent, so it routes the same way.
 		case opts.worker:
 			cmd += " --worker"
 		case opts.orchestrator:
