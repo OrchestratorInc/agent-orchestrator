@@ -371,8 +371,11 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 							const number = t("pr.others.short", { number: pr.number });
 							const fullTitle = summary?.title?.trim();
 							const title = fullTitle ? prDisplayTitle(fullTitle) : undefined;
-							// Everyone who has reviewed or commented; a request still unanswered isn't shown.
-							const reviewers = summary?.review?.reviews?.length ? prReviewers(summary).filter((reviewer) => reviewer.status !== "pending") : [];
+							// Everyone who has reviewed or commented, from their submitted reviews: a
+							// request still unanswered isn't shown, and a re-request doesn't hide
+							// someone who already answered.
+							const submitted = new Set((summary?.review?.reviews ?? []).map((review) => review.reviewerId));
+							const reviewers = submitted.size > 0 ? prReviewers(summary!).filter((reviewer) => submitted.has(reviewer.login)) : [];
 							const checksMeta = status.checks ? <QuickChecksMeta checks={status.checks} label={status.label} /> : status.label;
 							return (
 								<QuickRow

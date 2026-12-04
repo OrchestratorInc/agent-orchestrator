@@ -382,7 +382,8 @@ describe("SessionQuickDetailsPanel", () => {
 					author: "me",
 					ci: { state: "passing", autoInjectCI: false, failingChecks: [], checks: [] },
 					review: { reviews: [review("alice", "approved", "2026-11-23T08:00:00Z"), review("bob", "commented", "2026-11-23T09:00:00Z"), review("me", "commented", "2026-11-23T09:30:00Z")] },
-					requestedReviewers: [{ login: "carol" }],
+					// carol hasn't answered; bob, asked again, already has.
+					requestedReviewers: [{ login: "carol" }, { login: "bob" }],
 				},
 				{ url: "https://github.com/org/repo/pull/142", number: 142, author: "me", ci: { state: "passing", autoInjectCI: false, failingChecks: [], checks: [] }, review: {} },
 			] as unknown as SessionPRSummary[],
