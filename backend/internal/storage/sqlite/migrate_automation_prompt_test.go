@@ -8,8 +8,8 @@ import (
 )
 
 func TestAutomationPromptAnyLengthMigrationRoundTrip(t *testing.T) {
-	const baseline int64 = 20261204100000000
-	const anyLength int64 = 20261204144914920
+	const baseline int64 = 20261204164523378
+	const anyLength int64 = 20261204194446022
 	db := openMigratedDatabaseCopy(t, baseline)
 	var before string
 	if err := db.QueryRow(`SELECT sql FROM sqlite_master WHERE type='table' AND name='automations'`).Scan(&before); err != nil {
