@@ -31,7 +31,9 @@ AO resolves `zcode` from:
 AO probes ZCode's documented personal provider config
 (`~/.zcode/v2/provider_config.json`, overridable with
 `ZCODE_PERSONAL_PROVIDER_CONFIG_FILE` or `ZCODE_DATA_BASE_DIR`): when a
-provider rule carries an access entry, AO reports ZCode as authenticated.
+provider rule carries an access entry, AO reports ZCode's file-backed
+credentials as configured (local evidence only; authorized requires the
+provider to accept them).
 Account logins created with `zcode login` live in ZCode's own credential
 store, which has no documented status file, so those sessions report an
 unknown auth state rather than a guess.
