@@ -671,7 +671,7 @@ function cloudPlan(detail: Record<string, unknown>): ConversationPlan | undefine
 		const step = value as Record<string, unknown>;
 		if (typeof step.text !== "string") return [];
 		const status = step.status === "in_progress" || step.status === "completed" ? step.status : "pending";
-		return [{ text: step.text, status }];
+		return [{ text: step.text, status, ...(step.worked === true ? { worked: true } : {}) }];
 	});
 	return {
 		steps,

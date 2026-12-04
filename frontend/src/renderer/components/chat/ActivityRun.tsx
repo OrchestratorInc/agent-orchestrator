@@ -16,8 +16,9 @@
 
 import { memo, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { ChevronRight, Loader2 } from "@/components/app-icons";
+import { ChevronRight, Loader2, RunKindEdit, RunKindExecute, RunKindFetch, RunKindOther, RunKindRead, RunKindSearch } from "@/components/app-icons";
 import { cn } from "../../lib/utils";
+import { ToolImageThumbsRow } from "./ToolImageThumbs";
 import { Pressable } from "../ui/pressable";
 import { ActivityRow, ActivityTransition, RevealedChatActivity } from "./ChatTimelineItems";
 import { useChatEntrance } from "./chat-entrance";
@@ -85,10 +86,16 @@ export const ActivityRun = memo(function ActivityRun({
 
 	// A single call is its own best summary — collapsing one row into a count of
 	// one would be worse than just showing it.
-	const hierarchy = buildHierarchy(activities);
-	const nodesByActivityID = new Map(hierarchy.map((node) => [node.activity.id, node]));
-	const rootActivities = hierarchy.map((node) => node.activity);
-	const subgroups = groupSimilarActivities(rootActivities);
+	// Built once per list of activities, so each subgroup keeps the same array across
+	// renders and the memos below it (its run mark, its image thumbnails) hold.
+	const { hierarchy, nodesByActivityID, subgroups } = useMemo(() => {
+		const hierarchy = buildHierarchy(activities);
+		return {
+			hierarchy,
+			nodesByActivityID: new Map(hierarchy.map((node) => [node.activity.id, node])),
+			subgroups: groupSimilarActivities(hierarchy.map((node) => node.activity)),
+		};
+	}, [activities]);
 	const summary = summarize(activities);
 	if (activities.length === 1 && hierarchy[0]?.children.length === 0) {
 		return <ActivityRow activity={activities[0]!} />;
@@ -101,11 +108,14 @@ export const ActivityRun = memo(function ActivityRun({
 			transition={{ duration: reducedMotion ? 0 : MOTION_S.moderate, ease: EASE_OUT }}
 			className="flex flex-col"
 		>
+			<ToolImageThumbsRow activities={activities} onToggle={() => updateOverride(disclosureKey ?? "", !open)}>
+			{(withThumbs) => (
 			<Pressable
 				onClick={() => updateOverride(disclosureKey ?? "", !open)}
 				aria-expanded={open}
-				className={cn(ACTIVITY_SUMMARY_BUTTON_CLASS, "activity-run-toggle")}
+				className={cn(ACTIVITY_SUMMARY_BUTTON_CLASS, "activity-run-toggle", withThumbs && "w-auto min-w-0")}
 			>
+				<RunMark activities={activities} />
 				{/* The summary and its notes ("2 failed", "+3 −1") share a baseline: they are
 				    different sizes, and centring each on its own sets the smaller one high. */}
 				<span className="flex min-w-0 items-baseline gap-2">
@@ -152,6 +162,8 @@ export const ActivityRun = memo(function ActivityRun({
 					)}
 				/>
 			</Pressable>
+			)}
+			</ToolImageThumbsRow>
 
 			<AnimatePresence initial={false}>
 				{open ? (
@@ -268,7 +280,8 @@ function renderActivityRows(
 function repeatableLabel(activity: ConversationActivity): string | undefined {
 	if (activity.activityKind !== "command" || activity.status !== "completed") return undefined;
 	const step = activityCommandStep(activity);
-	return [step.done, step.target].filter(Boolean).join(" ");
+	// A row that shows its command folds only with the same command.
+	return step.command ?? [step.done, step.target].filter(Boolean).join(" ");
 }
 
 type ActivitySubgroupData = { key: string; activities: ConversationActivity[] };
@@ -343,11 +356,14 @@ function ActivitySubgroup({
 
 	return (
 		<div className="activity-subgroup">
+			<ToolImageThumbsRow activities={activities} onToggle={() => updateOverride(!open)}>
+			{(withThumbs) => (
 			<Pressable
 				onClick={() => updateOverride(!open)}
 				aria-expanded={open}
-				className={cn(ACTIVITY_SUMMARY_BUTTON_CLASS, "activity-subgroup-toggle")}
+				className={cn(ACTIVITY_SUMMARY_BUTTON_CLASS, "activity-subgroup-toggle", withThumbs && "w-auto min-w-0")}
 			>
+				<RunMark activities={activities} />
 				<span className="activity-summary-label min-w-0 truncate text-control text-muted-foreground">
 					<ActivityTransition value={summary} inline enter={entering}>
 						{summary}
@@ -355,6 +371,8 @@ function ActivitySubgroup({
 				</span>
 				<ChevronRight aria-hidden="true" className={cn("size-3 shrink-0 transition-transform", open && "rotate-90")} />
 			</Pressable>
+			)}
+			</ToolImageThumbsRow>
 			<AnimatePresence initial={false}>
 				{open ? (
 					<motion.div
@@ -554,6 +572,61 @@ function nodeActivities(node: ActivityNode): ConversationActivity[] {
 
 function nodeRunning(node: ActivityNode): boolean {
 	return node.activity.status === "running" || node.children.some(nodeRunning);
+}
+
+type RunKind = "edit" | "execute" | "read" | "search" | "fetch" | "other";
+
+/** Ties go to the kind that changed or ran something before the kinds that looked. */
+const RUN_KIND_ORDER: RunKind[] = ["edit", "execute", "read", "search", "fetch", "other"];
+const RUN_KIND_ICON = {
+	edit: RunKindEdit,
+	execute: RunKindExecute,
+	read: RunKindRead,
+	search: RunKindSearch,
+	fetch: RunKindFetch,
+	other: RunKindOther,
+} as const;
+
+/** What a step did, for its run's mark: a command that shows itself counts as one run. */
+function runKind(activity: ConversationActivity): RunKind | undefined {
+	if (activity.activityKind === "file_change") return "edit";
+	if (activity.activityKind === "plan" || activity.activityKind === "reasoning") return undefined;
+	const step = activity.activityKind === "command"
+		? activityCommandStep(activity)
+		: activity.activityKind === "mcp_tool" ? activityToolStep(activity) : undefined;
+	if (!step) return "other";
+	if (activity.activityKind === "command" && step.command) return "execute";
+	switch (step.icon) {
+		case "read": return "read";
+		case "search": case "find": case "list": return "search";
+		case "write": case "file-new": return "edit";
+		case "web": return "fetch";
+		default: return activity.activityKind === "command" ? "execute" : "other";
+	}
+}
+
+/** The mark for a run: the kind of step it holds most of. */
+function RunMark({ activities }: { activities: readonly ConversationActivity[] }) {
+	// Counted again only when the run's steps change, not on every live tick.
+	const best = useMemo(() => {
+		const counts = new Map<RunKind, number>();
+		for (const activity of activities) {
+			const kind = runKind(activity);
+			if (kind) counts.set(kind, (counts.get(kind) ?? 0) + 1);
+		}
+		let most: RunKind = "other";
+		let top = 0;
+		for (const kind of RUN_KIND_ORDER) {
+			const count = counts.get(kind) ?? 0;
+			if (count > top) {
+				most = kind;
+				top = count;
+			}
+		}
+		return most;
+	}, [activities]);
+	const Icon = RUN_KIND_ICON[best];
+	return <Icon aria-hidden="true" data-run-kind={best} className="size-3.5 shrink-0 text-muted-foreground/70" />;
 }
 
 function summarize(activities: ConversationActivity[]): string {

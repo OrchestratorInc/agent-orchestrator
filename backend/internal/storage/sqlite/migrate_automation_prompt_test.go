@@ -8,7 +8,7 @@ import (
 )
 
 func TestAutomationPromptAnyLengthMigrationRoundTrip(t *testing.T) {
-	const baseline int64 = 20261203143023430
+	const baseline int64 = 20261204100000000
 	const anyLength int64 = 20261204144914920
 	db := openMigratedDatabaseCopy(t, baseline)
 	var before string
