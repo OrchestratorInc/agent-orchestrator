@@ -143,6 +143,25 @@ type Recorder struct {
 
 	mu sync.Mutex
 	w  window
+	// optedOut is the opt-out state the recorder last saw. On the change back
+	// to opted in, every accrual baseline restarts, so time spent opted out
+	// never reaches a rollup.
+	optedOut bool
+}
+
+// syncOptOutLocked reports whether export is opted out now, rebasing every
+// accrual baseline to at when it notices an opt-in. The rebase happens no
+// earlier than the opt-in itself.
+func (r *Recorder) syncOptOutLocked(at time.Time) bool {
+	out := r.suppressed()
+	if r.optedOut && !out {
+		for id, t := range r.w.Sessions {
+			t.Since = at
+			r.w.Sessions[id] = t
+		}
+	}
+	r.optedOut = out
+	return out
 }
 
 // New builds a recorder. suppressed reports a remote-telemetry opt-out; a
@@ -202,7 +221,7 @@ func (r *Recorder) Observe(rec domain.SessionRecord, status domain.SessionStatus
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	at = at.UTC()
-	if r.suppressed() {
+	if r.syncOptOutLocked(at) {
 		// Opted out: track the status as a baseline but count nothing, so no
 		// transition seen now can be exported after an opt-in.
 		if status == domain.StatusTerminated {
@@ -283,6 +302,7 @@ func (r *Recorder) Sample(ctx context.Context) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	now := r.now().UTC()
+	optedOut := r.syncOptOutLocked(now)
 	present := make(map[string]struct{}, len(live))
 	for _, sess := range live {
 		if sess.IsTaskPreparation || !knownStatus(sess.Status) {
@@ -299,7 +319,7 @@ func (r *Recorder) Sample(ctx context.Context) {
 			}
 		}
 	}
-	if r.suppressed() {
+	if optedOut {
 		// Opted out: keep the live baseline, discard every count (including
 		// transitions this sample just recorded) before it is saved.
 		sessions := r.w.Sessions

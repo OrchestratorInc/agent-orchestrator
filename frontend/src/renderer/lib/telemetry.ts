@@ -616,7 +616,8 @@ async function refreshDaemonVersion(): Promise<boolean> {
 		telemetryContext = { ...telemetryContext, daemon_version: version };
 		if (posthogReady) registerBaseProperties();
 	}
-	return true;
+	// A read a newer one superseded did not register: keep retrying.
+	return telemetryContext.daemon_version === version;
 }
 
 let daemonVersionWatched = false;

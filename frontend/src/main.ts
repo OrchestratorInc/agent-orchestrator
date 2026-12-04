@@ -3994,13 +3994,22 @@ ipcMain.handle("telemetry:getBootstrap", async () => {
 // The bootstrap last handed to the renderer: main's quit event carries the
 // same identity and context. Null until the renderer started telemetry.
 let lastTelemetryBootstrap: TelemetryBootstrap | null = null;
-// The connected daemon's release, as last read for the renderer.
-let connectedDaemonVersion: string | null = null;
+// The connected daemon's release, as last read for the renderer, keyed to
+// the daemon (port and pid) that reported it.
+let connectedDaemonVersion: { key: string; version: string | null } | null = null;
+function connectedDaemonKey(): string | null {
+	return daemonStatus.state === "ready" && daemonStatus.port ? `${daemonStatus.port}:${daemonStatus.pid ?? ""}` : null;
+}
+/** The version of the daemon connected now, or null after a restart, stop or change. */
+function currentDaemonVersion(): string | null {
+	const key = connectedDaemonKey();
+	return key && connectedDaemonVersion?.key === key ? connectedDaemonVersion.version : null;
+}
 async function sendQuitEvent(properties: QuitProperties): Promise<void> {
 	if (!lastTelemetryBootstrap || !exitFeedbackAnalyticsOn()) return;
 	const projectKey = import.meta.env.VITE_AO_POSTHOG_KEY?.trim() || DEFAULT_POSTHOG_PROJECT_KEY;
 	const host = import.meta.env.VITE_AO_POSTHOG_HOST?.trim() || DEFAULT_POSTHOG_HOST;
-	const event = buildQuitEvent(lastTelemetryBootstrap, projectKey, properties, Date.now(), connectedDaemonVersion);
+	const event = buildQuitEvent(lastTelemetryBootstrap, projectKey, properties, Date.now(), currentDaemonVersion());
 	if (!event) return;
 	try {
 		const response = await fetch(`${host.replace(/\/+$/, "")}/e/`, {
@@ -4063,13 +4072,16 @@ ipcMain.handle("telemetry:getGithubLogin", () => telemetryIdentity.githubLogin()
 // The version of the daemon this desktop is connected to (it may reuse a
 // running daemon of another release), stamped as daemon_version.
 ipcMain.handle("telemetry:getDaemonVersion", async (): Promise<string | null> => {
-	if (daemonStatus.state !== "ready" || !daemonStatus.port) return null;
+	const key = connectedDaemonKey();
+	if (!key || !daemonStatus.port) return null;
 	try {
 		const response = await fetch(`http://127.0.0.1:${daemonStatus.port}/api/v1/telemetry/identity`, { signal: AbortSignal.timeout(1500) });
 		const identity = response.ok ? await response.json() as { daemonVersion?: unknown } : {};
 		const version = typeof identity.daemonVersion === "string" ? identity.daemonVersion : null;
-		// The quit event (built here in main) carries the same daemon_version.
-		if (version) connectedDaemonVersion = version;
+		// The quit event (built here in main) carries the same daemon_version,
+		// only from the daemon that answered (a late reply from one the
+		// desktop has since left is ignored).
+		if (connectedDaemonKey() === key) connectedDaemonVersion = { key, version };
 		return version;
 	} catch {
 		return null;

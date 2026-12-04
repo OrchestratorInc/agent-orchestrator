@@ -278,3 +278,23 @@ func TestOptedOutSampleKeepsStatusAge(t *testing.T) {
 		t.Fatalf("oldest_needs_input_age_ms = %v, want 360000", got)
 	}
 }
+
+func TestOptedOutTimeNeverReachesARollup(t *testing.T) {
+	f := newFixture(&memStore{})
+	ctx := context.Background()
+	f.live = []domain.Session{sess("a", domain.KindWorker, domain.StatusWorking)}
+	f.rec.Sample(ctx)
+	f.optOut = true
+	f.advance(time.Minute)
+	f.rec.Sample(ctx) // opted-out sample at 10:01
+	f.optOut = false
+	f.advance(20 * time.Second) // opt-in at 10:01:20, noticed by this read
+	f.rec.Observe(domain.SessionRecord{ID: "a", Kind: domain.KindWorker}, domain.StatusWorking, f.clock)
+	f.advance(10 * time.Second)
+	f.rec.Observe(domain.SessionRecord{ID: "a", Kind: domain.KindWorker}, domain.StatusIdle, f.clock)
+	f.rec.Flush(ctx, TriggerShutdown, "")
+	got := f.sink.named(RollupEvent)
+	if len(got) != 1 || got[0].Payload["working_ms"] != int64(10_000) {
+		t.Fatalf("working_ms = %+v, want only the 10 s opted in", got)
+	}
+}
