@@ -4527,7 +4527,8 @@ describe("agent browser runtime", () => {
 			const inPage = view.listeners.get("did-navigate-in-page") as ((...args: unknown[]) => void) | undefined;
 			inPage?.({}, "https://private.example/#a", true);
 		}
-		expect(usage().slice(beforeInPage)).toEqual(["link_navigation"]);
+		// The person's tab counts a link; the agent's native tab counts its own move.
+		expect(usage().slice(beforeInPage).sort()).toEqual(["agent_navigation", "link_navigation"]);
 		const afterLinks = usage().length;
 		fire("did-navigate");
 		expect(usage().slice(afterLinks)).toEqual(["agent_navigation"]);

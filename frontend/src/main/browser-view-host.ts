@@ -690,11 +690,17 @@ export function createBrowserViewHost(
       if (!isCurrentEntry() || isAgentsTab()) return;
       shellWebContents.send("browser:usage", "link_navigation");
     });
-    // A same-document link (a #fragment, or a page changing its own route)
-    // fires only did-navigate-in-page. Frames are not counted, and neither is
-    // one the panel itself is loading from the address bar.
-    view.webContents.on("did-navigate-in-page", (_event, _url, isMainFrame) => {
-      if (!isMainFrame || !isCurrentEntry() || isAgentsTab() || entry.pendingNavigation) return;
+    // A same-document navigation (a #fragment, or a page changing its own
+    // route) fires only did-navigate-in-page. Frames are not counted; neither
+    // is a remote viewer tab (its page moves arrive as remote reports), nor
+    // the very address the panel itself is loading from the address bar.
+    view.webContents.on("did-navigate-in-page", (_event, url, isMainFrame) => {
+      if (!isMainFrame || !isCurrentEntry() || entry.agentTab !== undefined) return;
+      if (isAgentsTab()) {
+        shellWebContents.send("browser:usage", "agent_navigation");
+        return;
+      }
+      if (entry.pendingNavigation?.url === url) return;
       shellWebContents.send("browser:usage", "link_navigation");
     });
     // A tab showing the agent's own remote browser loads a viewer here; its
