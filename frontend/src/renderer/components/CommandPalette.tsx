@@ -452,6 +452,7 @@ export const CommandPalette = memo(function CommandPalette() {
 	const terminalClickMode = useUiStore((s) => s.terminalClickMode);
 	const chatSendKeyMode = useUiStore((s) => s.chatSendKeyMode);
 	const windowTranslucency = useUiStore((s) => s.windowTranslucency);
+	const newDesktopUi = useUiStore((s) => s.newDesktopUi);
 	const projectAvatars = useUiStore((s) => s.projectAvatars);
 	const renderMath = useUiStore((s) => s.renderMath);
 	const navigationGestures = useUiStore((s) => s.navigationGestures);
@@ -487,6 +488,7 @@ export const CommandPalette = memo(function CommandPalette() {
 		chatSendKeyMode,
 		toggles: {
 			transparency: windowTranslucency,
+			"interface-v2": newDesktopUi,
 			"project-avatars": projectAvatars,
 			"render-math": renderMath,
 			"navigation-gestures": navigationGestures,
@@ -495,7 +497,7 @@ export const CommandPalette = memo(function CommandPalette() {
 			"developer-mode": developerMode,
 			"split-panes": splitPanes,
 		},
-	}), [themePreference, themeStyle, locale, terminalClickMode, chatSendKeyMode, windowTranslucency, projectAvatars, renderMath, navigationGestures, terminalCopyOnSelect, soundNotifications, developerMode, splitPanes]);
+	}), [themePreference, themeStyle, locale, terminalClickMode, chatSendKeyMode, windowTranslucency, newDesktopUi, projectAvatars, renderMath, navigationGestures, terminalCopyOnSelect, soundNotifications, developerMode, splitPanes]);
 
 	const rootItems = useMemo(
 		() => [
