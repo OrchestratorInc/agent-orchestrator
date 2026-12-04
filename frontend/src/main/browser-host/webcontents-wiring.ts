@@ -192,6 +192,7 @@ export function wireNavEvents(
       enabled: entry.annotationEnabled,
       ...(annotationSession ? { session: annotationSession } : {}),
       ...(entry.annotationTheme ? { theme: entry.annotationTheme } : {}),
+      ...(entry.annotationDictation ? { dictation: true } : {}),
     });
     if (entry.annotationEnabled) contents.focus();
     pushAnnotationState(options, entry, annotationSession);

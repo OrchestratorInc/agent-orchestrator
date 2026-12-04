@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { conversationModelsQueryKey, conversationQueryKey } from "../hooks/useConversation";
 import { sessionWorkspaceFilesQueryKey, type WorkspaceFilesResponse } from "../hooks/useSessionWorkspaceFiles";
 import { resetPRTabs, usePRTabs } from "../lib/pr-tabs";
+import { sessionScmSummaryQueryKey, type SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { useUiStore } from "../stores/ui-store";
 import type { WorkspaceSession } from "../types/workspace";
 import {
@@ -322,6 +323,68 @@ describe("SessionQuickDetailsPanel", () => {
 		expect(inspector).toMatchObject({ isOpen: true, view: "pr:https://github.com/org/repo/pull/138" });
 		expect(inspector?.openTabs).toEqual(expect.arrayContaining([141, 142, 138].map((number) => `pr:https://github.com/org/repo/pull/${number}`)));
 		expect(openExternalMock).not.toHaveBeenCalled();
+	});
+
+	it("says how far a PR's checks have got once the session's PR summary lists them", () => {
+		const queryClient = makeQueryClient();
+		const pr = (number: number, statuses: string[], title?: string) => ({
+			url: `https://github.com/org/repo/pull/${number}`,
+			number,
+			title,
+			ci: { state: "pending", autoInjectCI: false, failingChecks: [], checks: statuses.map((status, index) => ({ name: `check-${index}`, status })) },
+		});
+		queryClient.setQueryData(sessionScmSummaryQueryKey("sess-1", undefined), {
+			prs: [pr(141, ["failed", "passed", "in_progress"], "fix(sidebar): fix sidebar shortcuts"), pr(142, ["passed", "passed", "queued", "skipped"])] as unknown as SessionPRSummary[],
+			linkedPrs: [],
+		});
+		const fact = (number: number, ci: "failing" | "pending") => ({
+			url: `https://github.com/org/repo/pull/${number}`,
+			number,
+			state: "open" as const,
+			ci,
+			review: "none",
+			mergeability: "unknown",
+			reviewComments: false,
+			updatedAt: "2026-11-23T08:15:00Z",
+		});
+		renderWithProviders(
+			<SessionQuickDetailsPanel
+				onOpenInspectorView={vi.fn()}
+				orchestrator={false}
+				session={makeSession({ prs: [fact(141, "failing"), fact(142, "pending")] })}
+				subagentsAvailable={false}
+			/>,
+			queryClient,
+		);
+		const rows = screen.getAllByTestId("quick-details-pr-row");
+		const titled = rows.find((row) => row.textContent?.includes("#141"))!;
+		// The title leads and the number follows it; the count is short, its wording read out.
+		expect(titled).toHaveTextContent("Fix sidebar shortcuts");
+		// A conventional-commit prefix comes off the row; the hover keeps the whole title.
+		expect(titled).toHaveAttribute("title", "fix(sidebar): fix sidebar shortcuts #141");
+		// A long title wraps once at most.
+		expect(titled.querySelector("[data-quick-row-label]")).toHaveClass("line-clamp-2");
+		expect(within(titled).getByText("1/3 checks failing")).toHaveClass("sr-only");
+		expect(titled.querySelector('[data-checks-state="failed"]')).toHaveTextContent("1/3");
+		const untitled = rows.find((row) => row.textContent?.includes("#142"))!;
+		expect(untitled).toHaveTextContent("2/3 checks passed");
+		expect(untitled.querySelector('[data-checks-state="running"]')).not.toBeNull();
+	});
+
+	it("opens a PR in the browser on Cmd/Ctrl-click instead of the sidebar", () => {
+		useUiStore.setState({ developerMode: true, modularSidebar: true });
+		renderWithProviders(
+			<SessionQuickDetailsPanel
+				onOpenInspectorView={vi.fn()}
+				orchestrator={false}
+				session={makeSession()}
+				subagentsAvailable={false}
+			/>,
+		);
+		const row = screen.getByTestId("quick-details-pr-row");
+		fireEvent.click(row, { metaKey: true, ctrlKey: true });
+		expect(openExternalMock).toHaveBeenLastCalledWith("https://github.com/org/repo/pull/42");
+		expect(useUiStore.getState().inspectorSessions["sess-1"]?.isOpen).not.toBe(true);
 	});
 
 	it("opens a Cloud session's PR on its provider, which has no sidebar PR view", () => {

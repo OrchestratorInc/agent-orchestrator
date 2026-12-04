@@ -35,6 +35,7 @@ export type ChatSendKeyMode = "enter" | "mod-enter";
 export type GlobalSettingsSection =
 	| "general"
 	| "harness"
+	| "connectors"
 	| "teams"
 	| "notifications"
 	| "billing"
@@ -147,7 +148,7 @@ export type CloudReviewUiState = {
 export type InspectorSessionState = {
 	isOpen: boolean;
 	view: InspectorView;
-	/** Open modular inspector tabs for this session; `"summary"` is always pinned first. */
+	/** Open modular inspector tabs for this session, in order; Summary can be closed like the rest. */
 	openTabs?: InspectorView[];
 	/** The current non-empty browser content lifecycle has already been revealed. */
 	browserContentRevealed?: boolean;
@@ -331,7 +332,7 @@ export type UiState = {
 	diagnostics: boolean;
 	/** Drag center tabs side by side into split panes. Only takes effect in Developer mode. Default off. */
 	splitPanes: boolean;
-	/** Interface v2 (shell, surfaces, motion). Only takes effect in Developer mode. Default off. */
+	/** Interface v2 (shell, surfaces, motion). Only takes effect in Developer mode. Default on. */
 	newDesktopUi: boolean;
 	/** The PR view: a PR's own tab, its comments, stacks and actions. Only takes effect in Developer mode. Default off. */
 	prView: boolean;
@@ -631,18 +632,21 @@ function inspectorState(sessions: Record<string, InspectorSessionState>, session
 	return sessions[sessionId] ?? { isOpen: false, view: "summary" };
 }
 
-/** Ensures `"summary"` is always present in the modular inspector tab list while preserving reordered positions. */
+/**
+ * The modular inspector's open tabs, deduplicated in their order, with the shown
+ * view added. Summary can be closed like any tab; a list left empty falls back
+ * to it, so the sidebar always opens on something.
+ */
 export function normalizeInspectorOpenTabs(openTabs?: InspectorView[], includeView?: InspectorView): InspectorView[] {
 	const result: InspectorView[] = [];
-	for (const tab of openTabs ?? []) {
+	// A session with no saved tabs yet starts on Summary.
+	for (const tab of openTabs ?? ["summary"]) {
 		if (!result.includes(tab)) result.push(tab);
-	}
-	if (!result.includes("summary")) {
-		result.unshift("summary");
 	}
 	if (includeView && !result.includes(includeView)) {
 		result.push(includeView);
 	}
+	if (result.length === 0) result.push("summary");
 	return result;
 }
 
@@ -740,7 +744,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 	autoUpdateRemoteHosts: getLocalStorage()?.getItem(autoUpdateRemoteHostsStorageKey) === "true",
 	diagnostics: initialDiagnostics(),
 	splitPanes: getLocalStorage()?.getItem(splitPanesStorageKey) === "true",
-	newDesktopUi: getLocalStorage()?.getItem(newDesktopUiStorageKey) === "true",
+	newDesktopUi: getLocalStorage()?.getItem(newDesktopUiStorageKey) !== "false",
 	prView: getLocalStorage()?.getItem(prViewStorageKey) === "true",
 	modularSidebar: getLocalStorage()?.getItem(modularSidebarStorageKey) === "true",
 	windowTranslucency: readStoredWindowTranslucency(),
@@ -1099,7 +1103,6 @@ export const useUiStore = create<UiState>((set, get) => ({
 		}),
 	closeInspectorTab: (sessionId, view) =>
 		set((state) => {
-			if (view === "summary") return state;
 			const current = inspectorState(state.inspectorSessions, sessionId);
 			const prevTabs = normalizeInspectorOpenTabs(current.openTabs);
 			const index = prevTabs.indexOf(view);
