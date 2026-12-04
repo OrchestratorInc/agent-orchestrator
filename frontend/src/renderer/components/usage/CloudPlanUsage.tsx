@@ -188,7 +188,7 @@ function PlanUsage({ summary, orgId, canManage, now, className }: {
 				</>
 			) : null}
 			<Dialog open={confirmReset} onOpenChange={(open) => { if (pending !== "reset") setConfirmReset(open); }}>
-				<DialogContent>
+				<DialogContent showCloseButton={false}>
 					<DialogHeader>
 						<DialogTitle>{t("settings.billing.resetConfirmTitle")}</DialogTitle>
 						<DialogDescription>{t("settings.billing.resetConfirmBody")}</DialogDescription>

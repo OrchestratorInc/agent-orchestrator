@@ -30,6 +30,8 @@ var claudeUsageLimitPrefixes = []string{
 	"Fable 5 requires usage credits",
 	"You're out of extra usage",
 	"Your seat type doesn't include extra usage",
+	"You have exhausted your quota",
+	"Your organization's prepaid balance is insufficient",
 }
 
 var usageLimitMessage = regexp.MustCompile(`(?i)^(?:usage limit (?:reached|exceeded)\b|(?:session|weekly|daily) usage limit (?:reached|exceeded)\b|the Claude account has no available quota\b)`)

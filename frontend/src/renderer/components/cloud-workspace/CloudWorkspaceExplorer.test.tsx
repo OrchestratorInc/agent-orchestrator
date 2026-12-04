@@ -6,7 +6,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { cloudWorkspaceReviewQueryKey } from "../../hooks/useCloudWorkspaceReview";
+import { cloudWorkspaceReviewQueryKey, REVIEW_SUMMARY_MAX_FAILED_POLLS } from "../../hooks/useCloudWorkspaceReview";
 import type { CloudCpWorkspaceReviewFileSummary, CloudCpWorkspaceReviewResponse } from "../../lib/cloud-cp";
 import { CloudCpError } from "../../lib/cloud-cp/errors";
 import { noteCloudWorkerStarting, resetCloudWorkerStartingForTests, WORKER_STARTING_CODE } from "../../lib/cloud-worker-starting";
@@ -100,6 +100,28 @@ describe("CloudWorkspaceExplorer", () => {
 		searchWorkspaceReview.mockReset().mockResolvedValue({ results: [] });
 		window.localStorage.clear();
 		useUiStore.setState({ inspectorSessions: {} });
+	});
+
+	// A summary that kept failing is no longer polled: the panel says so next
+	// to its Retry, and Retry asks once and resumes the poll when it answers.
+	it("says when it stopped checking a summary that kept failing, and its Retry asks again", async () => {
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const failure = new CloudCpError("The worker could not read the workspace.", { status: 409 });
+		getWorkspaceReview.mockReset().mockRejectedValue(failure);
+		const key = [...cloudWorkspaceReviewQueryKey("https://cloud.test", "org-1", "session-1"), "summary"];
+		queryClient.getQueryCache().build(queryClient, { queryKey: key }).setState({
+			status: "error", error: failure, errorUpdateCount: REVIEW_SUMMARY_MAX_FAILED_POLLS, errorUpdatedAt: Date.now(),
+			fetchFailureCount: 1, fetchFailureReason: failure,
+		});
+		renderExplorer(session, queryClient);
+		expect(await screen.findByTestId("cloud-review-polling-stopped")).toHaveTextContent("Stopped checking after repeated failures.");
+		expect(screen.getByText("The worker could not read the workspace.", { exact: false })).toBeInTheDocument();
+		const calls = getWorkspaceReview.mock.calls.length;
+
+		getWorkspaceReview.mockResolvedValue(mixedReview());
+		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+		await waitFor(() => expect(screen.queryByTestId("cloud-review-polling-stopped")).not.toBeInTheDocument());
+		expect(getWorkspaceReview).toHaveBeenCalledTimes(calls + 1);
 	});
 
 	it("does not ask a waking session's absent worker for its files, and keeps what it read before", async () => {

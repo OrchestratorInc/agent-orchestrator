@@ -2,7 +2,9 @@ package cli
 
 import (
 	"bufio"
+	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -90,10 +92,14 @@ type sessionDTO struct {
 	// session's workspace, empty when none has been recorded.
 	WorkspaceCleanup string `json:"workspaceCleanup,omitempty"`
 	// ProvisionState is "failed" when the session never started;
-	// ProvisionError is the reason, and ProvisionErrorID its error ID.
-	ProvisionState   string `json:"provisionState,omitempty"`
-	ProvisionError   string `json:"provisionError,omitempty"`
-	ProvisionErrorID string `json:"provisionErrorId,omitempty"`
+	// ProvisionError is the reason.
+	ProvisionState  string `json:"provisionState,omitempty"`
+	ProvisionError  string `json:"provisionError,omitempty"`
+	StatusReadiness string `json:"statusReadiness,omitempty"`
+	// LastTurnError is the error of the latest Chat turn when it failed, for
+	// example a model the agent's account cannot use. The session then reads
+	// idle although its request was never answered.
+	LastTurnError string `json:"lastTurnError,omitempty"`
 }
 
 type sessionArtifactDTO struct {
@@ -238,6 +244,7 @@ type sessionListEntry struct {
 	// ProvisionState is "failed" when the session never started.
 	ProvisionState string `json:"provisionState,omitempty"`
 	ProvisionError string `json:"provisionError,omitempty"`
+	LastTurnError  string `json:"lastTurnError,omitempty"`
 }
 
 type sessionListPR struct {
@@ -252,6 +259,10 @@ type sessionListOutput struct {
 	Meta struct {
 		HiddenTerminatedCount   int `json:"hiddenTerminatedCount"`
 		HiddenOrchestratorCount int `json:"hiddenOrchestratorCount"`
+		// Hint repeats the text output's "hidden" footer so a script or agent
+		// reading only --json learns that orchestrators were left out and how
+		// to show them. Omitted when nothing is hidden.
+		Hint string `json:"hint,omitempty"`
 	} `json:"meta"`
 }
 
@@ -275,6 +286,7 @@ func newSessionCommand(ctx *commandContext) *cobra.Command {
 	cmd.AddCommand(newSessionHistoryCommand(ctx))
 	cmd.AddCommand(newSessionForkCommand(ctx))
 	cmd.AddCommand(newSessionSwitchCommand(ctx))
+	cmd.AddCommand(newSessionWaitCommand(ctx))
 	return cmd
 }
 
@@ -377,19 +389,30 @@ func newSessionInterruptCommand(ctx *commandContext) *cobra.Command {
 
 func newSessionRestoreCommand(ctx *commandContext) *cobra.Command {
 	var opts sessionOptions
+	var picks restorePicks
 	cmd := &cobra.Command{
 		Use:   "restore <id>",
 		Short: "Restore a terminated session, resume an exited agent, or retry a failed start",
-		Args:  oneSessionIDArg,
+		Long: `Restore a terminated session, resume an exited agent, or retry a failed start.
+
+--model and --effort restore a terminated session on another model or effort,
+keeping its conversation: for example when its model hit a usage limit that
+other models do not share. Without them it relaunches on the saved ones.`,
+		Example: `  ao session restore ao-12
+  ao session restore ao-12 --model opus`,
+		Args: oneSessionIDArg,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id, err := normalizeSessionID(args[0])
 			if err != nil {
 				return err
 			}
-			return ctx.restoreSession(cmd.Context(), cmd, id, opts)
+			picks.Model, picks.Effort = strings.TrimSpace(picks.Model), strings.TrimSpace(picks.Effort)
+			return ctx.restoreSession(cmd.Context(), cmd, id, opts, picks)
 		},
 	}
 	addSessionProjectFlag(cmd.Flags(), &opts.project, "Project id to scope the lookup")
+	cmd.Flags().StringVar(&picks.Model, "model", "", "Model to restore on; empty keeps the saved one")
+	cmd.Flags().StringVar(&picks.Effort, "effort", "", "Reasoning effort to restore on; empty keeps the saved one when the model offers it")
 	return cmd
 }
 
@@ -752,11 +775,16 @@ func (c *commandContext) listSessions(ctx context.Context, cmd *cobra.Command, o
 	if err := c.getJSON(ctx, apiPath("sessions", params), &res); err != nil {
 		return err
 	}
-	hiddenOrchestratorCount := 0
+	// With --include-terminated the list already holds terminated sessions, so
+	// count the terminated orchestrators it hides here: they are not live.
+	hiddenOrchestratorCount, hiddenTerminatedOrchestratorCount := 0, 0
 	if !opts.all {
 		for _, sess := range res.Sessions {
 			if sess.Kind == "orchestrator" {
 				hiddenOrchestratorCount++
+				if sess.IsTerminated {
+					hiddenTerminatedOrchestratorCount++
+				}
 			}
 		}
 	}
@@ -779,6 +807,7 @@ func (c *commandContext) listSessions(ctx context.Context, cmd *cobra.Command, o
 			return err
 		}
 		hiddenTerminatedCount = terminatedCount
+		hiddenTerminatedOrchestratorCount += terminatedOrchestratorCount
 		hiddenOrchestratorCount += terminatedOrchestratorCount
 	}
 	prSummaries, err := c.listSessionPRSummaries(ctx, sessions)
@@ -789,9 +818,10 @@ func (c *commandContext) listSessions(ctx context.Context, cmd *cobra.Command, o
 		out := sessionListOutput{Data: sessionListEntries(sessions, prSummaries)}
 		out.Meta.HiddenTerminatedCount = hiddenTerminatedCount
 		out.Meta.HiddenOrchestratorCount = hiddenOrchestratorCount
+		out.Meta.Hint = hiddenSessionsHint(hiddenTerminatedCount, hiddenOrchestratorCount, hiddenTerminatedOrchestratorCount)
 		return writeJSON(cmd.OutOrStdout(), out)
 	}
-	return writeSessionList(cmd, sessions, prSummaries, hiddenTerminatedCount, hiddenOrchestratorCount, c.deps.Now())
+	return writeSessionList(cmd, sessions, prSummaries, hiddenTerminatedCount, hiddenOrchestratorCount, hiddenTerminatedOrchestratorCount, c.deps.Now())
 }
 
 // listSessionPRSummaries fetches rich PR facts concurrently from the daemon.
@@ -975,21 +1005,35 @@ func (c *commandContext) deleteSession(ctx context.Context, cmd *cobra.Command, 
 	return err
 }
 
-func (c *commandContext) restoreSession(ctx context.Context, cmd *cobra.Command, id string, opts sessionOptions) error {
+// restorePicks are the model and effort a restore relaunches on in place of
+// the saved ones; empty keeps them.
+type restorePicks struct {
+	Model  string `json:"model,omitempty"`
+	Effort string `json:"effort,omitempty"`
+}
+
+func (c *commandContext) restoreSession(ctx context.Context, cmd *cobra.Command, id string, opts sessionOptions, picks restorePicks) error {
 	sess, err := c.fetchScopedSession(ctx, id, opts.project)
 	if err != nil {
 		return err
+	}
+	if picks != (restorePicks{}) && !sess.IsTerminated {
+		return usageError{fmt.Errorf("usage: --model and --effort restore a terminated session; %s is not terminated, so run ao session switch %s --model <model>", id, id)}
 	}
 	// A failed start is retried through the same route as an exited agent.
 	if !sess.IsTerminated && (sess.Activity.State == "exited" || sess.ProvisionState == "failed") {
 		return c.resumeSessionAgent(ctx, cmd, id, sessionOptions{})
 	}
-	var res restoreSessionResponse
-	if err := c.postSetupJSON(ctx, "sessions/"+url.PathEscape(id)+"/restore", struct{}{}, &res); err != nil {
+	res, err := c.postRestore(ctx, id, picks)
+	if err != nil {
 		return err
 	}
 	out := cmd.OutOrStdout()
-	if _, err := fmt.Fprintf(out, "session %s restored\n", res.SessionID); err != nil {
+	line := fmt.Sprintf("session %s restored", res.SessionID)
+	if res.Session.Model != "" && picks != (restorePicks{}) {
+		line += " on " + res.Session.Model
+	}
+	if _, err := fmt.Fprintln(out, line); err != nil {
 		return err
 	}
 	if res.Session.ProjectID != "" {
@@ -998,6 +1042,12 @@ func (c *commandContext) restoreSession(ctx context.Context, cmd *cobra.Command,
 		}
 	}
 	return nil
+}
+
+func (c *commandContext) postRestore(ctx context.Context, id string, picks restorePicks) (restoreSessionResponse, error) {
+	var res restoreSessionResponse
+	err := c.postSetupJSON(ctx, "sessions/"+url.PathEscape(id)+"/restore", picks, &res)
+	return res, err
 }
 
 func (c *commandContext) exitSessionAgent(ctx context.Context, cmd *cobra.Command, id string, opts sessionOptions) error {
@@ -1240,6 +1290,7 @@ func sessionListEntries(sessions []sessionDTO, summaries map[string][]sessionPRS
 			UpdatedAt:      sess.UpdatedAt,
 			ProvisionState: sess.ProvisionState,
 			ProvisionError: sess.ProvisionError,
+			LastTurnError:  sess.LastTurnError,
 		})
 	}
 	return entries
@@ -1289,10 +1340,17 @@ func cleanupLabel(sess sessionDTO, scopedProject string) string {
 	return sess.ID
 }
 
-func writeSessionList(cmd *cobra.Command, sessions []sessionDTO, summaries map[string][]sessionPRSummaryDTO, hiddenTerminatedCount, hiddenOrchestratorCount int, now time.Time) error {
+func writeSessionList(cmd *cobra.Command, sessions []sessionDTO, summaries map[string][]sessionPRSummaryDTO, hiddenTerminatedCount, hiddenOrchestratorCount, hiddenTerminatedOrchestratorCount int, now time.Time) error {
 	out := cmd.OutOrStdout()
 	if len(sessions) == 0 {
-		if _, err := fmt.Fprintln(out, "(no active sessions)"); err != nil {
+		// An orchestrator that was just spawned is active but hidden by default;
+		// "(no active sessions)" would read as if the spawn had failed. A hidden
+		// orchestrator that is terminated is not active, so it does not count.
+		empty := "(no active sessions)"
+		if hiddenOrchestratorCount > hiddenTerminatedOrchestratorCount {
+			empty = "(no active worker sessions)"
+		}
+		if _, err := fmt.Fprintln(out, empty); err != nil {
 			return err
 		}
 	} else {
@@ -1322,16 +1380,31 @@ func writeSessionList(cmd *cobra.Command, sessions []sessionDTO, summaries map[s
 			return err
 		}
 	}
-	if hiddenTerminatedCount > 0 {
-		if _, err := fmt.Fprintf(out, "%d terminated session%s hidden. Use --include-terminated to show.\n", hiddenTerminatedCount, pluralS(hiddenTerminatedCount)); err != nil {
-			return err
-		}
-	}
-	if hiddenOrchestratorCount > 0 {
-		_, err := fmt.Fprintf(out, "%d orchestrator session%s hidden. Use --all or `ao orchestrator ls` to show.\n", hiddenOrchestratorCount, pluralS(hiddenOrchestratorCount))
+	if hint := hiddenSessionsHint(hiddenTerminatedCount, hiddenOrchestratorCount, hiddenTerminatedOrchestratorCount); hint != "" {
+		_, err := fmt.Fprintln(out, hint)
 		return err
 	}
 	return nil
+}
+
+// hiddenSessionsHint is the footer naming sessions `ao session ls` left out by
+// default and the flag that shows them, or "" when none were hidden. A
+// terminated orchestrator needs --include-terminated as well as --all.
+func hiddenSessionsHint(hiddenTerminatedCount, hiddenOrchestratorCount, hiddenTerminatedOrchestratorCount int) string {
+	var lines []string
+	if hiddenTerminatedCount > 0 {
+		lines = append(lines, fmt.Sprintf("%d terminated session%s hidden. Use --include-terminated to show.", hiddenTerminatedCount, pluralS(hiddenTerminatedCount)))
+	}
+	switch {
+	case hiddenOrchestratorCount == 0:
+	case hiddenTerminatedOrchestratorCount == hiddenOrchestratorCount:
+		lines = append(lines, fmt.Sprintf("%d terminated orchestrator session%s hidden. Use --all --include-terminated to show.", hiddenOrchestratorCount, pluralS(hiddenOrchestratorCount)))
+	case hiddenTerminatedOrchestratorCount > 0:
+		lines = append(lines, fmt.Sprintf("%d orchestrator session%s hidden (%d terminated). Use --all or `ao orchestrator ls` to show, and add --include-terminated for the terminated ones.", hiddenOrchestratorCount, pluralS(hiddenOrchestratorCount), hiddenTerminatedOrchestratorCount))
+	default:
+		lines = append(lines, fmt.Sprintf("%d orchestrator session%s hidden. Use --all or `ao orchestrator ls` to show.", hiddenOrchestratorCount, pluralS(hiddenOrchestratorCount)))
+	}
+	return strings.Join(lines, "\n")
 }
 
 func sessionPRColumns(sess sessionDTO, summaries []sessionPRSummaryDTO) (prNumbers, ci, review, threads string) {
@@ -1375,7 +1448,46 @@ func sessionActivityLabel(sess sessionDTO) string {
 	if sess.ProvisionState == "failed" {
 		return "start failed"
 	}
+	// Only where it would otherwise read idle: an exited, working or unknown
+	// ("-") agent keeps its label, and `session get` still shows the error.
+	if sess.LastTurnError != "" && sess.Activity.State == "idle" {
+		return "turn failed"
+	}
 	return emptyDash(sess.Activity.State)
+}
+
+// readableTurnError shortens a provider error that arrived as a JSON body,
+// such as {"type":"error","error":{"message":"..."}}, to its message for the
+// text view. --json keeps the raw value; anything else is shown as is.
+func readableTurnError(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if !strings.HasPrefix(raw, "{") {
+		return raw
+	}
+	var body struct {
+		Message string `json:"message"`
+		Error   struct {
+			Message string `json:"message"`
+			Code    string `json:"code"`
+		} `json:"error"`
+	}
+	// The daemon may append its own advice after the body, so decode only the
+	// leading JSON value and keep what follows.
+	dec := json.NewDecoder(strings.NewReader(raw))
+	if err := dec.Decode(&body); err != nil {
+		return raw
+	}
+	message := strings.TrimSpace(cmp.Or(body.Error.Message, body.Message))
+	if message == "" {
+		return raw
+	}
+	if code := strings.TrimSpace(body.Error.Code); code != "" && !strings.Contains(message, code) {
+		message += " (" + code + ")"
+	}
+	if rest := strings.Join(strings.Fields(raw[dec.InputOffset():]), " "); rest != "" {
+		message += " " + rest
+	}
+	return message
 }
 
 func sessionAge(now, at time.Time) string {
@@ -1397,7 +1509,6 @@ func writeSessionDetails(cmd *cobra.Command, sess sessionDTO) error {
 		if startFailure == "" {
 			startFailure = "unknown error"
 		}
-		startFailure = withProvisionErrorID(startFailure, sess.ProvisionErrorID)
 	}
 	fields := [][2]string{
 		{"id", sess.ID},
@@ -1407,6 +1518,7 @@ func writeSessionDetails(cmd *cobra.Command, sess sessionDTO) error {
 		{"status", sess.Status},
 		{"activity", sess.Activity.State},
 		{"start failed", startFailure},
+		{"last turn failed", readableTurnError(sess.LastTurnError)},
 		{"harness", sess.Harness},
 		{"model", model},
 		{"effort", sess.Effort},

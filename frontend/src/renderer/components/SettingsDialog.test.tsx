@@ -609,6 +609,12 @@ describe("SettingsDialog", () => {
 		expect(visibleGlobalSettings({ cloudEnabled: true, diagnostics: false, customCoder: false, selfServeBilling: false }).map((item) => item.id)).not.toContain("diagnostics");
 	});
 
+	it("lists Connectors only in Developer mode", () => {
+		const ids = (developerMode: boolean) => visibleGlobalSettings({ cloudEnabled: true, developerMode, diagnostics: false, customCoder: false, selfServeBilling: false }).map((item) => item.id);
+		expect(ids(false)).not.toContain("connectors");
+		expect(ids(true)).toContain("connectors");
+	});
+
 	it("hides Diagnostics outside Developer mode even with its toggle left on", async () => {
 		useUiStore.setState({ developerMode: false, diagnostics: true });
 		useUiStore.getState().openGlobalSettings("diagnostics");
