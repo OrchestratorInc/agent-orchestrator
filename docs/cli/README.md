@@ -118,6 +118,25 @@ with a timeout, rerun the same command (same target and content) with the same
 key: AO Cloud returns the first result instead of starting a second agent or
 sending the message twice.
 
+### Orchestrator file
+
+An `orchestrator.yaml` in the repository describes its AO Cloud projects,
+automations and recipes as code. Reference:
+[../orchestrator-file.md](../orchestrator-file.md).
+
+| Command | What it does |
+| --- | --- |
+| `ao init [--template basic] [--force]` | Write a commented starter file at the repository root. |
+| `ao validate [--offline]` | Check the file; problems carry line and column; exit 2 when invalid. |
+| `ao export [--out <file>]` | Write the organization's projects and automations as a file. |
+| `ao plan [--prune]` | Show what `ao up` would create, update, adopt or delete. |
+| `ao up [--yes] [--prune]` | Apply it; only what the file names, deletion only with `--prune`. |
+| `ao run <recipe> [--yes] [--dry-run] [--item <item>]` | Run a recipe once per item, in AO Cloud or on this machine. |
+| `ao run ls` / `status <id> [--watch]` / `resume <id> [--budget]` / `cancel <id> [--yes]` | Follow and steer cloud runs. |
+
+Each takes `-f <file>` and `--json`; those that read AO Cloud take `--org` and
+`--cloud-url` like `ao cloud`.
+
 ### Report a problem
 
 `ao triage` collects bounded, redacted diagnostics and opens Claude Code

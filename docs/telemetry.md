@@ -1996,6 +1996,31 @@ by the per-minute cap of 5; instead each event name is capped at 2000 a day, by
 the daemon and, without one, by the CLI (`cli-cloud-telemetry.json` in the data
 dir).
 
+## Orchestrator file commands
+
+Each run of `ao init`, `ao validate`, `ao export`, `ao plan`, `ao up`,
+`ao run`, `ao run status`, `ao run resume` and `ao run cancel`
+([orchestrator-file.md](orchestrator-file.md)) sends one
+`ao.cli.oac_command` event. It goes the way the CLI's AO Cloud events go:
+through the local daemon when one runs, else straight to PostHog with the same
+public key, under the same opt-out rules (Share usage analytics,
+`DO_NOT_TRACK`, `AO_TELEMETRY_REMOTE=off`) and the same daily cap.
+
+| Property | Values |
+| --- | --- |
+| `command` | `init`, `validate`, `export`, `plan`, `up`, `run`, `run_status`, `run_resume`, `run_cancel` |
+| `outcome` | `ok`, `failed`, `needs_user`, `usage_error` |
+| `error_code` | An AO Cloud error code, or `INVALID_FILE`, `PLAN_CONFLICT`, `UNKNOWN_RECIPE`, `ITEMS_NEEDED`, `ITEMS_FAILED`, `RUNS_DISABLED`, or a finished run's status for `run_status --watch` |
+| `projects`, `automations`, `recipes` | How many the file has |
+| `items` | How many items the run has |
+| `on` | `cloud` or `local`, for `run` |
+| `duration_ms` | How long the command took |
+| `auth_kind`, `client_context`, `client_version`, `os`, `arch` | As on `ao.cli.cloud_command` |
+
+It never carries the file's contents, resource names, prompts, repositories,
+branches, paths or command arguments. AO Cloud counts the same runs on its own
+side (`run.created` and the other `run.*` activity) by client.
+
 ## Turn desktop and daemon telemetry off
 
 The simplest way is **Settings > General > Privacy > Share usage analytics**.
