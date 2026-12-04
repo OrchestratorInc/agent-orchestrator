@@ -6455,6 +6455,7 @@
 	"quickDetails.close": "Sitzungsdetails schließen",
 	"quickDetails.aria": "Sitzungs-Kurzdetails",
 	"quickDetails.changes": "Änderungen",
+	"quickDetails.reviewedBy": "Geprüft von {{names}}",
 	"quickDetails.noChanges": "Keine Änderungen",
 	"quickDetails.filesChanged_one": "{{count}} Datei",
 	"quickDetails.filesChanged_other": "{{count}} Dateien",
