@@ -23,6 +23,29 @@ func git(t *testing.T, dir string, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
+// registeredWorktrees reads exact paths rather than matching the display output.
+func registeredWorktrees(t *testing.T, repo string) map[string]bool {
+	t.Helper()
+	paths := make(map[string]bool)
+	for _, field := range strings.Split(git(t, repo, "worktree", "list", "--porcelain", "-z"), "\x00") {
+		if path, ok := strings.CutPrefix(field, "worktree "); ok {
+			// Git for Windows emits slash-separated paths.
+			paths[filepath.Clean(path)] = true
+		}
+	}
+	return paths
+}
+
+func TestRegisteredWorktreesMatchesExactPaths(t *testing.T) {
+	repo := newRepo(t, "repo")
+	missing := filepath.Join(t.TempDir(), "worker with spaces")
+	registered := missing + "-other"
+	git(t, repo, "worktree", "add", "--detach", registered, "HEAD")
+	if paths := registeredWorktrees(t, repo); !paths[registered] || paths[missing] {
+		t.Fatalf("want only the exact linked path %q, got %v", registered, paths)
+	}
+}
+
 // newRepo makes a clone with one commit on main.
 func newRepo(t *testing.T, name string) string {
 	t.Helper()
@@ -92,8 +115,8 @@ func TestWorkerGetsABranchPerRepoInsideItsSessionFolder(t *testing.T) {
 	if _, err := os.Stat(folder); !os.IsNotExist(err) {
 		t.Fatalf("session folder still there: %v", err)
 	}
-	if list := git(t, web, "worktree", "list"); strings.Contains(list, folder) {
-		t.Fatalf("worktree still registered:\n%s", list)
+	if paths := registeredWorktrees(t, web); paths[filepath.Join(folder, "web")] {
+		t.Fatalf("worktree still registered: %v", paths)
 	}
 	// The branch outlives the worktree; the work on it is kept.
 	git(t, web, "rev-parse", "--verify", "refs/heads/"+branch)
@@ -192,9 +215,12 @@ func TestDestroyBotRemovesEverySessionAndUnregistersWorktrees(t *testing.T) {
 	if _, err := os.Stat(wip); err != nil {
 		t.Fatalf("uncommitted work lost: %v", err)
 	}
-	list := git(t, web, "worktree", "list")
-	if strings.Contains(list, home) || !strings.Contains(list, worker) || !strings.Contains(list, other) {
-		t.Fatalf("worktrees after a delete that kept the dirty worker:\n%s", list)
+	if _, err := os.Stat(home); !os.IsNotExist(err) {
+		t.Fatalf("clean home folder still there: %v", err)
+	}
+	workerRepo, otherRepo := filepath.Join(worker, "web"), filepath.Join(other, "web")
+	if paths := registeredWorktrees(t, web); !paths[workerRepo] || !paths[otherRepo] {
+		t.Fatalf("worktrees after a delete that kept the dirty worker: %v", paths)
 	}
 
 	if err := os.Remove(wip); err != nil {
@@ -206,8 +232,8 @@ func TestDestroyBotRemovesEverySessionAndUnregistersWorktrees(t *testing.T) {
 	if _, err := os.Stat(filepath.Dir(home)); !os.IsNotExist(err) {
 		t.Fatalf("bot folder still there: %v", err)
 	}
-	if list := git(t, web, "worktree", "list"); strings.Contains(list, worker) || !strings.Contains(list, other) {
-		t.Fatalf("worktrees after the clean delete:\n%s", list)
+	if paths := registeredWorktrees(t, web); paths[workerRepo] || !paths[otherRepo] {
+		t.Fatalf("worktrees after the clean delete: %v", paths)
 	}
 	if kept, err := w.DestroyBot(ctx, "bot-1"); err != nil || len(kept) != 0 {
 		t.Fatalf("DestroyBot of a missing bot: kept=%+v err=%v", kept, err)
@@ -297,7 +323,7 @@ func TestReconcileDropsStaleCopiesAndEnsureReportsNewOnes(t *testing.T) {
 	if !w.isWorktreeOf(ctx, filepath.Join(folder, "web"), other) {
 		t.Fatal("web copy does not come from the new clone")
 	}
-	if strings.Contains(git(t, api, "worktree", "list"), folder) {
+	if registeredWorktrees(t, api)[filepath.Join(folder, "api")] {
 		t.Fatal("removed copy still registered with api")
 	}
 }
@@ -465,7 +491,7 @@ func TestDestroyKeepsAFolderHoldingTheAgentsOwnWork(t *testing.T) {
 		t.Fatalf("Destroy with a repo the agent made: %v", err)
 	}
 	// Nothing was torn down while the folder was kept.
-	if !strings.Contains(git(t, web, "worktree", "list"), folder) {
+	if !registeredWorktrees(t, web)[filepath.Join(folder, "web")] {
 		t.Fatal("the placed worktree was removed from a kept folder")
 	}
 	if _, err := os.Stat(filepath.Join(folder, ".claude")); err != nil {
@@ -481,7 +507,7 @@ func TestDestroyKeepsAFolderHoldingTheAgentsOwnWork(t *testing.T) {
 	if _, err := os.Stat(folder); !os.IsNotExist(err) {
 		t.Fatalf("folder still there: %v", err)
 	}
-	if strings.Contains(git(t, web, "worktree", "list"), folder) {
+	if registeredWorktrees(t, web)[filepath.Join(folder, "web")] {
 		t.Fatal("worktree still registered")
 	}
 }
@@ -647,7 +673,7 @@ func TestDestroyRemovesStagedAttachments(t *testing.T) {
 	if _, err := os.Stat(folder); !os.IsNotExist(err) {
 		t.Fatalf("folder still there: %v", err)
 	}
-	if strings.Contains(git(t, web, "worktree", "list"), folder) {
+	if registeredWorktrees(t, web)[filepath.Join(folder, "web")] {
 		t.Fatal("worktree still registered")
 	}
 }
