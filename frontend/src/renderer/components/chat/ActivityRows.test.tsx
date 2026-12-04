@@ -46,6 +46,26 @@ describe("step rows", () => {
 		expect(container.textContent).toContain(command);
 	});
 
+	// #9636: a loop's `$s` is not a session the row can name.
+	it("titles a looped session lookup by its description or verb, never by the unexpanded variable", () => {
+		const loop = "for s in 13 14 15; do ao session get agent-orchestrator-$s --json; done";
+		const toggle = (detail: ConversationActivity["detail"]) => {
+			const { container, unmount } = render(<ActivityRow activity={activity({ summary: `\`${String(detail?.command)}\``, detail })} />);
+			const element = container.querySelector(".activity-row-toggle");
+			const shown = { text: element?.textContent ?? "", html: element?.innerHTML ?? "" };
+			unmount();
+			return shown;
+		};
+		const described = toggle({ command: loop, input: { command: loop, description: "Check sessions 13 to 15" } });
+		expect(described.text).toContain("Check sessions 13 to 15");
+		expect(described.html).not.toContain("$s");
+		const bare = toggle({ command: loop });
+		expect(bare.text).toContain("Checked session");
+		expect(bare.html).not.toContain("$s");
+		// A session named literally is still shown.
+		expect(toggle({ command: "ao session get agent-orchestrator-13" }).text).toMatch(/Checked session\s*agent-orchestrator-13/);
+	});
+
 	it("marks another agent's tool by its kind, and keeps the question mark for questions", () => {
 		const edit = render(<ActivityRow activity={activity({ activityKind: "mcp_tool", summary: "Edit a.ts", detail: { protocol: "acp", toolKind: "edit", input: {} } } as Partial<ConversationActivity>)} />);
 		expect(edit.container.querySelector(".icon-file-pen")).not.toBeNull();
