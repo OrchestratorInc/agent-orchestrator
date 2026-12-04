@@ -144,7 +144,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// timeline a frame after the push starts, one that arrives mid-slide is held
 	// until the slide settles (see `awaitingConversation`), and a page opened
 	// under the launch draws at once. See useChatPushTiming.
-	const { holdArrivingSnapshot, timelineMounted } = useChatPushTiming(conversation.snapshot);
+	const { holdArrivingSnapshot, timelineMounted } = useChatPushTiming(session.id, conversation.snapshot);
 	// Opening a hibernated chat wakes it, and only the lease request says when.
 	// The catalog is asked for again too if it has none of its own yet: a page
 	// cached as ready loads it before the wake, and that load can fail unseen.

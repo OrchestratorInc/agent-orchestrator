@@ -39,6 +39,7 @@ vi.mock("./launchNotification", () => ({
 	launchNotificationResponse: () => new Promise((resolve) => { mocks.launch.resolve = resolve; }),
 }));
 
+import { markLaunchFrameShown, resetLaunchFrameForTest, sessionPageOpenedUnderLaunch } from "./launchFrame";
 import { LAST_ROUTE_KEY } from "./lastRoute";
 import { RouteRestorer } from "./RouteRestorer";
 
@@ -75,6 +76,24 @@ describe("RouteRestorer", () => {
 		expect(mocks.push).toHaveBeenCalledWith("/session/web-1?hostId=a");
 		// The reopened session counts as restored, not opened from the board.
 		expect(mocks.openedBy).toHaveBeenCalledWith("restore", { sessionId: "web-1", hostId: "a" });
+	});
+
+	// The chat mounts a little after its page is pushed, and the first frame can
+	// be drawn in between: the page still opened under the launch.
+	it("opens the restored session under the launch when it is pushed before the first frame", async () => {
+		resetLaunchFrameForTest();
+		await launch(null);
+		markLaunchFrameShown();
+		expect(sessionPageOpenedUnderLaunch("web-1")).toBe(true);
+		expect(sessionPageOpenedUnderLaunch("web-2")).toBe(false);
+	});
+
+	it("opens the restored session as a push when the first frame was drawn first", async () => {
+		resetLaunchFrameForTest();
+		markLaunchFrameShown();
+		await launch(null);
+		expect(mocks.push).toHaveBeenCalledWith("/session/web-1?hostId=a");
+		expect(sessionPageOpenedUnderLaunch("web-1")).toBe(false);
 	});
 
 	it("marks no restore for a screen that is not a session", async () => {

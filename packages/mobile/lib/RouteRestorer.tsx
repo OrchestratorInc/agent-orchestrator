@@ -3,6 +3,7 @@ import * as Linking from "expo-linking";
 import { useGlobalSearchParams, usePathname, useRootNavigationState, useRouter, useSegments, type Href } from "expo-router";
 import { useEffect, useRef } from "react";
 import { AppState } from "react-native";
+import { noteSessionPageOpening } from "./launchFrame";
 import { launchNotificationResponse } from "./launchNotification";
 import { reportOpenedBy, sessionTargetInPath } from "./telemetry/uiUsageRegistry";
 import { LAST_ROUTE_KEY, parseLastRoute, restorableHref, routeHref, routeToRestore, type LastRoute } from "./lastRoute";
@@ -78,6 +79,8 @@ export function RouteRestorer() {
 					// A session reopened here counts as restored, not opened from the board.
 					const target = sessionTargetInPath(reopen);
 					if (target) reportOpenedBy("restore", target);
+					// Opened under the launch if the first frame is not drawn yet (see launchFrame).
+					if (target) noteSessionPageOpening(target.sessionId);
 					router.push(reopen as Href);
 				}
 			} catch {

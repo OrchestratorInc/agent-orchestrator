@@ -12,7 +12,7 @@ vi.mock("expo-router", () => ({
 	}),
 }));
 
-import { markLaunchFrameShown, resetLaunchFrameForTest } from "../launchFrame";
+import { forgetSessionPageOpening, markLaunchFrameShown, noteSessionPageOpening, resetLaunchFrameForTest } from "../launchFrame";
 import { PUSH_SETTLE_FALLBACK_MS } from "../usePushSettled";
 import { useChatPushTiming } from "./chatPushTiming";
 import type { ConversationSnapshot } from "./types";
@@ -23,7 +23,7 @@ let frames: FrameRequestCallback[] = [];
 let renderer: ReactTestRenderer | undefined;
 
 function Probe({ snapshot }: { snapshot?: ConversationSnapshot }) {
-	seen.push(useChatPushTiming(snapshot));
+	seen.push(useChatPushTiming("s1", snapshot));
 	return null;
 }
 
@@ -99,8 +99,8 @@ it("releases the hold after the fallback when no transition reports", () => {
 	expect(seen.at(-1)?.holdArrivingSnapshot).toBe(false);
 });
 
-// A launch that reopens the chat it was closed in: the page is under the splash
-// screen, nothing slides, and no `transitionEnd` ever arrives.
+// A launch that reopens the chat it was closed in: the page is pushed before
+// anything is on screen, so there is no slide worth holding the transcript for.
 it("mounts at once on a page opened before the app's first frame", () => {
 	resetLaunchFrameForTest();
 	open();
@@ -120,4 +120,35 @@ it("keeps the launch's rule once the first frame is drawn", () => {
 	markLaunchFrameShown();
 	arrives(snapshotWith(40));
 	expect(seen.at(-1)).toEqual({ holdArrivingSnapshot: false, timelineMounted: true });
+});
+
+// The chat's body mounts once the board's sessions are read, and on a fast
+// phone the first frame can be drawn between the launch opening the page and
+// that mount. The page was still opened under the launch.
+it("draws at once on a page the launch opened, though its body mounts after the first frame", () => {
+	resetLaunchFrameForTest();
+	noteSessionPageOpening("s1");
+	markLaunchFrameShown();
+	open();
+	expect(seen).toEqual([{ holdArrivingSnapshot: false, timelineMounted: true }]);
+	arrives(snapshotWith(40));
+	expect(seen.at(-1)).toEqual({ holdArrivingSnapshot: false, timelineMounted: true });
+});
+
+it("treats a page opened after the first frame as a push, whatever the launch opened", () => {
+	resetLaunchFrameForTest();
+	noteSessionPageOpening("another");
+	markLaunchFrameShown();
+	noteSessionPageOpening("s1");
+	open();
+	expect(seen[0]).toEqual({ holdArrivingSnapshot: false, timelineMounted: false });
+});
+
+it("treats the same session opened again later as a push", () => {
+	resetLaunchFrameForTest();
+	noteSessionPageOpening("s1");
+	markLaunchFrameShown();
+	forgetSessionPageOpening("s1");
+	open();
+	expect(seen[0]).toEqual({ holdArrivingSnapshot: false, timelineMounted: false });
 });

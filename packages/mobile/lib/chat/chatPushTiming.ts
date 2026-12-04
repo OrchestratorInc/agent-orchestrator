@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { launchFrameShown } from "../launchFrame";
+import { sessionPageOpenedUnderLaunch } from "../launchFrame";
 import { useAfterPush } from "../useAfterPush";
 import { usePushSettled } from "../usePushSettled";
 import type { ConversationSnapshot } from "./types";
@@ -8,10 +8,12 @@ import type { ConversationSnapshot } from "./types";
  * When the chat page may draw its conversation, judged by how the page opened,
  * so a snapshot arriving or growing later never moves the rule.
  *
- * - Under the launch (the app's first frame is not drawn yet: a launch that
- *   reopens the chat it was closed in, a notification, a link): at once,
- *   whenever the conversation arrives. Nothing slides, and no `transitionEnd`
- *   ever comes to wait for.
+ * - Under the launch (the page was opened before the app's first frame: a
+ *   launch that reopens the chat it was closed in, a notification, a link): at
+ *   once, whenever the conversation arrives. The push began before anything
+ *   was on screen, so its slide is over or nearly over when the app first
+ *   shows, and holding the transcript for it only delays it. Judged by when
+ *   the page was opened, not when this body mounts (see launchFrame).
  * - Pushed with the conversation in memory: the timeline mounts one frame
  *   after the push starts (`useAfterPush`), so the page's frame (header,
  *   composer) commits first and the slide starts at once.
@@ -39,13 +41,13 @@ import type { ConversationSnapshot } from "./types";
  * Android the push dropped more frames for the long transcript (janky frames
  * 14 → 30, 90th-percentile frame 28 → 34 ms).
  */
-export function useChatPushTiming(snapshot: ConversationSnapshot | undefined): {
+export function useChatPushTiming(sessionId: string, snapshot: ConversationSnapshot | undefined): {
 	holdArrivingSnapshot: boolean;
 	timelineMounted: boolean;
 } {
 	const pushSettled = usePushSettled();
 	const pushed = useAfterPush();
-	const [underLaunch] = useState(() => !launchFrameShown());
+	const [underLaunch] = useState(() => sessionPageOpenedUnderLaunch(sessionId));
 	const [inMemory] = useState(() => Boolean(snapshot));
 	return {
 		holdArrivingSnapshot: !underLaunch && !inMemory && !pushSettled && Boolean(snapshot),
