@@ -28,6 +28,7 @@ type browserRequestCapture struct {
 	profileResult          string
 	actions                []string
 	loginCandidates        bool
+	recordPath             string
 }
 
 func browserCLIServer(t *testing.T, capture *browserRequestCapture) *httptest.Server {
@@ -91,6 +92,10 @@ func browserCLIServer(t *testing.T, capture *browserRequestCapture) *httptest.Se
 			result = `{"active":false,"metadataOnly":true,"tabId":"t1","requestCount":1,"maxEntries":200,"requests":[{"method":"GET","url":"https://api.example.test/items?token=%5Bredacted%5D","resourceType":"xhr","status":200,"durationMs":42}]}`
 		case "network-clear":
 			result = `{"active":true,"metadataOnly":true,"tabId":"t1","requestCount":0,"maxEntries":200}`
+		case "record-start", "record-status":
+			result = `{"recording":true,"elapsedSeconds":3,"maxSeconds":30,"frames":12}`
+		case "record-stop":
+			result = `{"path":"` + capture.recordPath + `","bytes":4,"frames":12,"width":960,"height":540,"redactedFrames":2,"stoppedBy":"duration","artifact":true}`
 		}
 		_, _ = io.WriteString(w, `{"requestId":"r1","sessionId":"ao-1","action":"`+capture.body.Action+`","result":`+result+`}`)
 	}))
@@ -1070,5 +1075,55 @@ func TestBrowserLoginOutput(t *testing.T) {
 	}
 	if capture.body.Args["origin"] != "https://app.example.test" {
 		t.Fatalf("login origin = %#v", capture.body.Args)
+	}
+}
+
+func TestBrowserRecordCommands(t *testing.T) {
+	setBrowserIdentity(t)
+	cfg := setConfigEnv(t)
+	dir := t.TempDir()
+	capture := &browserRequestCapture{recordPath: filepath.Join(dir, "browser-recording.gif")}
+	if err := os.WriteFile(capture.recordPath, []byte("GIF8"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	srv := browserCLIServer(t, capture)
+	writeRunFileFor(t, cfg, srv)
+	deps := Deps{ProcessAlive: func(int) bool { return true }}
+
+	out, errOut, err := executeCLI(t, deps, "browser", "record", "start", "--fps", "5", "--max-seconds", "20")
+	if err != nil {
+		t.Fatalf("record start err=%v stderr=%s", err, errOut)
+	}
+	if capture.body.Action != "record-start" || capture.body.Args["fps"] != float64(5) ||
+		capture.body.Args["maxSeconds"] != float64(20) || capture.body.Args["width"] != float64(960) {
+		t.Fatalf("record start = %#v", capture.body)
+	}
+	if !strings.Contains(out, "Browser recording: active") {
+		t.Fatalf("record start output = %q", out)
+	}
+
+	copied := filepath.Join(dir, "copy.gif")
+	out, errOut, err = executeCLI(t, deps, "browser", "record", "stop", "--out", copied)
+	if err != nil {
+		t.Fatalf("record stop err=%v stderr=%s", err, errOut)
+	}
+	if capture.body.Action != "record-stop" ||
+		!strings.Contains(out, "Saved "+capture.recordPath) ||
+		!strings.Contains(out, "2 frames hidden for sensitive fields") ||
+		!strings.Contains(out, "stopped by duration") ||
+		!strings.Contains(out, "Copied to "+copied) {
+		t.Fatalf("record stop output = %q", out)
+	}
+	if data, err := os.ReadFile(copied); err != nil || string(data) != "GIF8" {
+		t.Fatalf("copy = %q, %v", data, err)
+	}
+	if _, _, err := executeCLI(t, deps, "browser", "record", "stop", "--out", copied); err == nil {
+		t.Fatal("record stop overwrote an existing --out file")
+	}
+
+	for _, args := range [][]string{{"--fps", "11"}, {"--max-seconds", "61"}, {"--width", "100"}} {
+		if _, _, err := executeCLI(t, deps, append([]string{"browser", "record", "start"}, args...)...); ExitCode(err) != 2 {
+			t.Fatalf("record start %v error = %v code=%d", args, err, ExitCode(err))
+		}
 	}
 }

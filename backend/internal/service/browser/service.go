@@ -22,7 +22,7 @@ var actions = map[string]struct{}{
 	"network-status": {}, "network-list": {}, "network-stop": {}, "network-clear": {},
 	"console": {}, "errors": {}, "frame": {}, "dialog": {},
 	"devtools-open": {}, "devtools-close": {}, "target": {}, "profile": {},
-	"fill-secret": {}, "login": {},
+	"fill-secret": {}, "login": {}, "record-start": {}, "record-stop": {}, "record-status": {},
 }
 
 type sessionReader interface {
@@ -52,6 +52,7 @@ type Service struct {
 	// so a stuck read (a hidden tab's capture) never delays the prompt.
 	describeTimeout time.Duration
 	remote          RemoteBrowser
+	artifacts       ArtifactStore
 	// approvalsErr is why the gate could not load. While set, actions that
 	// may need approval are refused rather than run unasked.
 	approvalsErr error
@@ -140,6 +141,10 @@ func (s *Service) Execute(
 		// Chrome mode acts with the user's real identity; keep an audit line
 		// per command (never arguments, which can hold typed text).
 		s.log.Info("browser chrome command", "session", sessionID, "action", action)
+	}
+	if _, ok := recordingActions[action]; ok {
+		result, err := s.record(ctx, sessionID, target, action, args)
+		return result, action, err
 	}
 	rt := s.runtimeFor(target)
 	// Consequential actions (pay, send, post, delete...) wait for the user.
