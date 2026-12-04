@@ -986,7 +986,7 @@
 	"createProject.cloneDestinationRequired": "请选择目标文件夹。",
 	"createProject.cloneFailedTitle": "无法克隆仓库",
 	"createProject.cloneProjectExists": "此位置已存在仓库",
-	"createProject.cloneFromGit": "从 Git 克隆",
+	"createProject.cloneFromGit": "导入仓库",
 	"createProject.cloneFromGitDesc": "从任意 GitHub 或 Git 仓库开始",
 	"createProject.cloneInvalidUrl": "请输入有效的 HTTPS、SSH、Git 或文件 URL。",
 	"createProject.cloneRepositoryUrl": "仓库 URL",

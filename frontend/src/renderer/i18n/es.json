@@ -997,7 +997,7 @@
 	"createProject.cloneDestinationRequired": "Elige una carpeta de destino.",
 	"createProject.cloneFailedTitle": "No se pudo clonar el repositorio",
 	"createProject.cloneProjectExists": "Ya existe un repositorio en esta ubicación",
-	"createProject.cloneFromGit": "Clonar desde Git",
+	"createProject.cloneFromGit": "Importar un repo",
 	"createProject.cloneFromGitDesc": "Empieza desde un repo de GitHub o Git",
 	"createProject.cloneInvalidUrl": "Introduce una URL HTTPS, SSH, Git o de archivo válida.",
 	"createProject.cloneRepositoryUrl": "URL del repositorio",

@@ -997,7 +997,7 @@
 	"createProject.cloneDestinationRequired": "Choisissez un dossier de destination.",
 	"createProject.cloneFailedTitle": "Impossible de cloner le dépôt",
 	"createProject.cloneProjectExists": "Un dépôt existe déjà à cet emplacement",
-	"createProject.cloneFromGit": "Cloner depuis Git",
+	"createProject.cloneFromGit": "Importer un dépôt",
 	"createProject.cloneFromGitDesc": "Partez d'un dépôt GitHub ou Git",
 	"createProject.cloneInvalidUrl": "Saisissez une URL HTTPS, SSH, Git ou de fichier valide.",
 	"createProject.cloneRepositoryUrl": "URL du dépôt",

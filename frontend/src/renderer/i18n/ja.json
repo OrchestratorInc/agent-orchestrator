@@ -986,7 +986,7 @@
 	"createProject.cloneDestinationRequired": "保存先フォルダーを選択してください。",
 	"createProject.cloneFailedTitle": "リポジトリをクローンできませんでした",
 	"createProject.cloneProjectExists": "この場所にはすでにリポジトリがあります",
-	"createProject.cloneFromGit": "Git からクローン",
+	"createProject.cloneFromGit": "リポジトリをインポート",
 	"createProject.cloneFromGitDesc": "GitHub や Git のリポジトリから",
 	"createProject.cloneInvalidUrl": "有効な HTTPS、SSH、Git、またはファイル URL を入力してください。",
 	"createProject.cloneRepositoryUrl": "リポジトリ URL",
