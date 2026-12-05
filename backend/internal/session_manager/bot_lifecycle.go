@@ -392,12 +392,14 @@ func (m *Manager) resumeBotRecord(ctx context.Context, operation string, rec dom
 	if rec.Metadata.WorkspacePath == "" {
 		return RestoreResult{}, errors.Errorf("%s %s: %w", operation, rec.ID, ErrIncompleteHandle)
 	}
-	if botInTerminal(rec) {
-		// The terminal launch handles a fresh start and a missing native id.
-	} else if forceFresh {
-		rec.Metadata.ProviderConversationID = ""
-	} else if strings.TrimSpace(rec.Metadata.ProviderConversationID) == "" {
-		return RestoreResult{}, errors.Errorf("%s %s: %w", operation, rec.ID, ErrIncompleteHandle)
+	// A worker in Terminal UI needs no Chat conversation: the terminal launch
+	// handles a fresh start and a missing native id itself.
+	if !botInTerminal(rec) {
+		if forceFresh {
+			rec.Metadata.ProviderConversationID = ""
+		} else if strings.TrimSpace(rec.Metadata.ProviderConversationID) == "" {
+			return RestoreResult{}, errors.Errorf("%s %s: %w", operation, rec.ID, ErrIncompleteHandle)
+		}
 	}
 	src, err := m.placeBotSessionLocked(ctx, rec)
 	if err != nil {
