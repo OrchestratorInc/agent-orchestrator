@@ -432,6 +432,19 @@ describe("a shared session's owner-set settings", () => {
 		expect(chat.settingsLocked).toBe(false);
 	});
 
+	// A session's effort may be "default", which a message can't carry: the server refused the turn.
+	it("sends no \"default\" effort from the owner's settings", async () => {
+		const sendMessage = vi.fn(async (_org: string, _session: string, _input: object) => ({}));
+		const client = Object.assign(withSettings(), { sendMessage });
+		await open(client);
+		await settle();
+		act(() => streams.onLive?.(live({ chatSettings: { model: "opus", reasoningEffort: "default" } })));
+		expect(chat.settings).toEqual({ model: "opus" });
+		await act(async () => { await chat.send("hi"); });
+		expect(sendMessage).toHaveBeenCalledTimes(1);
+		expect(sendMessage.mock.calls[0]?.[2]).not.toHaveProperty("reasoningEffort", "default");
+	});
+
 	it("makes the owner's choice the session's", async () => {
 		const client = withSettings();
 		await open(client);

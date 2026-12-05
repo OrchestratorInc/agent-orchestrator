@@ -45,11 +45,17 @@ function knownCatalog(orgId: string | undefined, sessionId: string, session: Clo
 
 export type CloudTurnSettings = { model?: string; reasoningEffort?: string; approvalMode?: CloudApprovalMode; plan?: boolean };
 
-/** A shared session's owner-set settings, as the composer's turn settings (the desktop's fromSessionChatSettings). */
+/**
+ * A shared session's owner-set settings, as the composer's turn settings (the
+ * desktop's fromSessionChatSettings). A session's effort may be "default",
+ * which a message can't carry: it reads as no pick, so the composer shows the
+ * model's default level and the turn sends that.
+ */
 export function fromSessionChatSettings(shared: CloudSessionChatSettings | undefined): CloudTurnSettings {
+	const effort = shared?.reasoningEffort?.trim();
 	return {
 		...(shared?.model ? { model: shared.model } : {}),
-		...(shared?.reasoningEffort ? { reasoningEffort: shared.reasoningEffort } : {}),
+		...(effort && effort.toLowerCase() !== "default" ? { reasoningEffort: effort } : {}),
 		...(shared?.approvalMode ? { approvalMode: shared.approvalMode } : {}),
 		...(shared?.mode === "read-only" ? { plan: true } : {}),
 	};

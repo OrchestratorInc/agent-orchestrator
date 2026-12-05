@@ -110,6 +110,27 @@ it("follows the live state when someone else takes the lease over", async () => 
 	expect(lease.epoch).toBeUndefined();
 });
 
+// Kept, a send would present the removed grant while someone else is still here.
+it("drops a grant the live state showed and then shows no one holding", async () => {
+	const client = composerClient();
+	act(() => { renderer = create(<Probe client={client} state={live({ holder: { userId: ME, name: "Me" }, epoch: 9 })} />); });
+	expect(lease).toMatchObject({ holding: true, epoch: 9 });
+	act(() => renderer!.update(<Probe client={client} state={live({ holder: null, epoch: 10 })} />));
+	expect(lease.holding).toBe(false);
+	expect(lease.epoch).toBeUndefined();
+});
+
+// A frame from before the lease was taken doesn't undo taking it.
+it("keeps a grant just taken through a live frame older than it", async () => {
+	const client = composerClient();
+	act(() => { renderer = create(<Probe client={client} state={live()} />); });
+	act(() => lease.noteDraft("h", 1));
+	await flush();
+	expect(lease).toMatchObject({ holding: true, epoch: 5 });
+	act(() => renderer!.update(<Probe client={client} state={live({ holder: null, epoch: 4 })} />));
+	expect(lease).toMatchObject({ holding: true, epoch: 5 });
+});
+
 it("keeps the lease through a send, whose field clears before the message is out", async () => {
 	const client = composerClient();
 	act(() => { renderer = create(<Probe client={client} state={live({ holder: { userId: ME, name: "Me" }, epoch: 9 })} />); });

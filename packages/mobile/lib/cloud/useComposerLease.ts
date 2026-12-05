@@ -109,15 +109,27 @@ export function useComposerLease({ client, orgId, sessionId, userId, live, canWr
 	const liveHolder = composer?.holder ?? undefined;
 	epochRef.current = shared && holding ? epoch : undefined;
 
+	// The grant the live state last showed this person holding. A frame without
+	// it then means the grant is gone (released, lapsed); one without it before
+	// that is only older than the grant just taken, which stays.
+	const confirmedRef = useRef<number | undefined>(undefined);
+
 	// A new session starts with no grant.
-	useEffect(() => { setGrant(undefined); setError(undefined); }, [orgId, sessionId]);
+	useEffect(() => { setGrant(undefined); setError(undefined); confirmedRef.current = undefined; }, [orgId, sessionId]);
 
 	// The live state is the authority: a grant it no longer shows (taken over,
 	// lapsed) is gone, and one it shows passed to this person is theirs.
 	useEffect(() => {
 		if (!composer) return;
-		if (holdingLive) setGrant(composer.epoch);
-		else if (liveHolder) setGrant(undefined);
+		if (holdingLive) {
+			confirmedRef.current = composer.epoch;
+			setGrant(composer.epoch);
+			return;
+		}
+		const confirmed = confirmedRef.current;
+		confirmedRef.current = undefined;
+		if (liveHolder) setGrant(undefined);
+		else if (confirmed !== undefined) setGrant((current) => (current === confirmed ? undefined : current));
 	}, [composer, holdingLive, liveHolder]);
 
 	// Automatic calls (taking the lease on a keystroke, renewing) skip while
