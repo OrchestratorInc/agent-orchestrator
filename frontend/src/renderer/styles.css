@@ -6372,16 +6372,17 @@ html[data-shell-linux] body > .files-popout-overlay {
 	position: absolute;
 	inset: 1px;
 	z-index: 1;
+	box-sizing: border-box;
 	padding: 1.5px;
 	border-radius: var(--radius-md);
 	pointer-events: none;
 	background: conic-gradient(
 		from var(--ao-browser-tab-angle),
-		color-mix(in oklab, var(--ao-browser-tab-ring-accent) 22%, transparent) 0deg,
-		color-mix(in oklab, var(--ao-browser-tab-ring-accent) 22%, transparent) 225deg,
-		color-mix(in oklab, var(--ao-browser-tab-ring-accent) 70%, transparent) 285deg,
-		color-mix(in oklab, var(--ao-browser-tab-ring-accent) 95%, var(--color-foreground)) 328deg,
-		color-mix(in oklab, var(--ao-browser-tab-ring-accent) 22%, transparent) 360deg
+		color-mix(in oklab, var(--ao-browser-tab-ring-accent) 24%, transparent) 0deg,
+		color-mix(in oklab, var(--ao-browser-tab-ring-accent) 24%, transparent) 220deg,
+		color-mix(in oklab, var(--ao-browser-tab-ring-accent) 72%, transparent) 285deg,
+		color-mix(in oklab, var(--ao-browser-tab-ring-accent) 95%, var(--color-foreground)) 332deg,
+		color-mix(in oklab, var(--ao-browser-tab-ring-accent) 24%, transparent) 360deg
 	);
 	-webkit-mask:
 		linear-gradient(#000 0 0) content-box,
@@ -6395,6 +6396,10 @@ html[data-shell-linux] body > .files-popout-overlay {
 }
 
 :is(.center-panel-shell--tab-pills, .browser-popout-overlay--tab-pills) .browser-panel__tab--agent-working::before {
+	/* --floating-tab-gap is scoped to [data-terminal-tab-frame], so mirror its
+	 * value here; without it inset-inline-end becomes invalid/auto and collapses
+	 * the ring to a 3px vertical sliver at the tab's leading edge. */
+	--floating-tab-gap: var(--space-1);
 	top: 50%;
 	bottom: auto;
 	inset-inline-start: 0;
