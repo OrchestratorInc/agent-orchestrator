@@ -2,9 +2,9 @@ package chat
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -29,7 +29,7 @@ func verifyNativeCheckpoint(ctx context.Context, verifier ports.NativeCheckpoint
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return ports.NativeCheckpointBoundary{}, fmt.Errorf("wait for native checkpoint: %w: %w", err, ctx.Err())
+			return ports.NativeCheckpointBoundary{}, errors.Errorf("wait for native checkpoint: %w: %w", err, ctx.Err())
 		case <-timer.C:
 		}
 		if !time.Now().Before(deadline) {
@@ -37,7 +37,7 @@ func verifyNativeCheckpoint(ctx context.Context, verifier ports.NativeCheckpoint
 			if errors.As(err, &unanswered) {
 				return unanswered.Boundary, nil
 			}
-			return ports.NativeCheckpointBoundary{}, fmt.Errorf("wait for native checkpoint: %w: %w", err, context.DeadlineExceeded)
+			return ports.NativeCheckpointBoundary{}, errors.Errorf("wait for native checkpoint: %w: %w", err, context.DeadlineExceeded)
 		}
 	}
 }
