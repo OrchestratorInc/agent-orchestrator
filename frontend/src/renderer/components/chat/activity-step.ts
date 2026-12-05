@@ -459,7 +459,7 @@ function isAOSpawn(segment: Segment, depth: number): boolean {
 
 /** The sessions the command ends with `ao session kill <id>`, here or in a `bash -lc` script. */
 export function aoKilledSessions(command: string): string[] {
-	return commandSegments(command, true).flatMap((segment) => killedBy(segment, 0));
+	return everyStage(command).flatMap((segment) => killedBy(segment, 0));
 }
 
 function killedBy(segment: Segment, depth: number): string[] {
@@ -469,7 +469,28 @@ function killedBy(segment: Segment, depth: number): string[] {
 	}
 	if (depth > 1 || !SHELLS.has(segment.binary)) return [];
 	const inline = flagValue(segment.args, ["-c", "-lc", "-ic"]);
-	return inline === undefined ? [] : commandSegments(inline, true).flatMap((inner) => killedBy(inner, depth + 1));
+	return inline === undefined ? [] : everyStage(inline).flatMap((inner) => killedBy(inner, depth + 1));
+}
+
+/**
+ * Every program a command runs, each pipeline stage included: `printf '' | ao session
+ * kill x` runs the kill, though a summary of the command names only its first stage.
+ */
+function everyStage(command: string): Segment[] {
+	const segments: Segment[] = [];
+	for (const line of logicalLines(command, true)) {
+		let words: Word[] = [];
+		for (const word of [...tokenize(line), undefined]) {
+			if (word && !word.operator) {
+				words.push(word);
+				continue;
+			}
+			const segment = words.length > 0 ? toSegment(words) : undefined;
+			if (segment) segments.push(segment);
+			words = [];
+		}
+	}
+	return segments;
 }
 
 /**

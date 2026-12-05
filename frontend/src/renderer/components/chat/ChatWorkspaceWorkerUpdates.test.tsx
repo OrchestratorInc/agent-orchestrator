@@ -278,7 +278,7 @@ describe("orchestrator worker updates", () => {
 		expect(screen.queryByText("Terminated an agent")).not.toBeInTheDocument();
 	});
 
-	it("shows a termination no call in the turn made as a bare row, with nothing to open", async () => {
+	it("shows a termination no call in the turn made as a bare row, with only its session link", async () => {
 		const terminated: ConversationActivity = {
 			kind: "activity", id: "ao-action:session.terminated:proj-300", turnId: "t1", sequence: 12, revision: 0, activityKind: "ao_action",
 			status: "completed", summary: "Terminated an agent", createdAt: at(1),
@@ -290,6 +290,7 @@ describe("orchestrator worker updates", () => {
 		const row = await screen.findByRole("button", { name: /^Terminated an agent,/ });
 		expect(row).not.toHaveAttribute("aria-expanded");
 		expect(screen.queryByText("claude-code")).not.toBeInTheDocument();
+		expect(screen.getByRole("link", { name: "Open session" })).toBeInTheDocument();
 	});
 
 	it("keeps a termination of a worker this chat did not spawn, and a failed one", () => {

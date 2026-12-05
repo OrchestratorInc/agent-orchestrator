@@ -264,6 +264,7 @@ describe("dropRepeatedTerminations", () => {
 		const items = [kill("ao session kill market-place-7 2>&1 | tail -2; sleep 5; ao session get standalone-2"), record("market-place-7")];
 		expect(dropRepeatedTerminations(items).map((each) => each.id)).toEqual(["c1"]);
 		expect(dropRepeatedTerminations([kill("bash -lc 'ao session kill s-1'"), record("s-1")]).map((each) => each.id)).toEqual(["c1"]);
+		expect(dropRepeatedTerminations([kill("printf '' | ao session kill s-1"), record("s-1")]).map((each) => each.id)).toEqual(["c1"]);
 	});
 
 	it("keeps a failed record, one for another session, and one beside a mere mention", () => {
