@@ -532,6 +532,19 @@ func TestGateFollowsContinuedInAfterObserverAlreadyLinkedTarget(t *testing.T) {
 		t.Fatal("stale parent hook should be dropped after observer linked continued-in target")
 	}
 
+	// A transcript read error on the still-pinned parent fails closed as well.
+	baseFollow := h.gate.followContinuation
+	h.gate.followContinuation = func(string) (claudecode.ContinuationHandoff, bool, error) {
+		return claudecode.ContinuationHandoff{}, false, errors.New("read failed")
+	}
+	if h.hook(t, 20, func(s *ports.ActivitySignal) {
+		s.AgentSessionID = "511e68be"
+		s.TranscriptPath = parentTranscript
+	}) {
+		t.Fatal("parent hook should fail closed when parent transcript read fails after observer link")
+	}
+	h.gate.followContinuation = baseFollow
+
 	if !h.hook(t, 40, func(s *ports.ActivitySignal) {
 		s.AgentSessionID = "19fd9e72"
 		s.TranscriptPath = childTranscript
