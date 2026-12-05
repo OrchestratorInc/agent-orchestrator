@@ -5708,7 +5708,6 @@
 	"bots.palette.new": "New bot",
 	"bots.palette.newGuided": "New bot (guided)",
 	"bots.sidebar.title": "Bots",
-	"bots.sidebar.creating": "Creating…",
 	"bots.sidebar.open": "Open {{name}}",
 	"bots.sidebar.actions": "Bot actions for {{name}}",
 	"settings.project.attribution": "Orchestrator attribution",

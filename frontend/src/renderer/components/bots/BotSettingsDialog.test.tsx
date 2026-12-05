@@ -84,6 +84,18 @@ describe("BotSettingsDialog", () => {
 		expect(update).toHaveBeenCalledWith({ botId: "b1", settings: { version: 1, orchestrator: { agent: "codex" }, askBeforeSessions: 3 } });
 	});
 
+	it("saves a sessions count typed just before Escape closes the dialog", async () => {
+		const onOpenChange = vi.fn();
+		render(<BotSettingsDialog bot={bot} open onOpenChange={onOpenChange} />);
+		await section("Approvals");
+		const field = screen.getByRole("textbox", { name: "Ask before starting sessions" });
+		await userEvent.clear(field);
+		await userEvent.type(field, "3");
+		await userEvent.keyboard("{Escape}");
+		expect(update).toHaveBeenCalledWith({ botId: "b1", settings: { version: 1, orchestrator: { agent: "codex" }, askBeforeSessions: 3 } });
+		expect(onOpenChange).toHaveBeenCalledWith(false);
+	});
+
 	it("steps the sessions count with the arrow keys and keeps it to digits", async () => {
 		render(<BotSettingsDialog bot={bot} open onOpenChange={vi.fn()} />);
 		await section("Approvals");

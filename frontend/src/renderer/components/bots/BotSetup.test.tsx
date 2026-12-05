@@ -189,6 +189,27 @@ describe("BotSetup", () => {
 		later.focus();
 		await userEvent.keyboard("{ArrowDown}");
 		expect(later).toHaveFocus();
+		// Nor does a letter pick a repo from there.
+		await userEvent.keyboard("a");
+		expect(web).toHaveAttribute("aria-pressed", "false");
+	});
+
+	it("marks a folder the daemon refuses, and leaves any other failed check to Continue, which checks again", async () => {
+		checkRepo
+			.mockRejectedValueOnce({ code: "BOT_FOLDER_NESTED_REPOS", message: "It holds other repos" })
+			.mockRejectedValueOnce({ code: "INTERNAL", message: "The daemon is restarting" });
+		render(<Harness />);
+		const card = () => reposCard();
+		await userEvent.click(within(card()).getByRole("button", { name: /^web/ }));
+		expect(await within(card()).findByRole("button", { name: /It holds other repos/ })).toBeInTheDocument();
+		expect(within(card()).getByRole("button", { name: "Continue" })).toBeDisabled();
+		await userEvent.click(within(card()).getByRole("button", { name: /^web/ }));
+		await userEvent.click(within(card()).getByRole("button", { name: /^api/ }));
+		await act(async () => undefined);
+		expect(within(card()).queryByRole("button", { name: /restarting/ })).not.toBeInTheDocument();
+		await userEvent.click(within(card()).getByRole("button", { name: "Continue" }));
+		expect(checkRepo).toHaveBeenLastCalledWith("/src/api");
+		expect(replaceRepos).toHaveBeenCalledWith({ botId: "b1", repos: [{ path: "/src/api" }] });
 	});
 
 	it("ignores an older check of a folder that settles after a newer one", async () => {

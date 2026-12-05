@@ -6184,7 +6184,6 @@
 	"bots.palette.new": "Yeni bot",
 	"bots.palette.newGuided": "Yeni bot (rehberli)",
 	"bots.sidebar.title": "Botlar",
-	"bots.sidebar.creating": "Oluşturuluyor…",
 	"bots.sidebar.open": "{{name}} aç",
 	"bots.sidebar.actions": "{{name}} bot işlemleri",
 	"settings.project.attribution": "Orchestrator atfı",

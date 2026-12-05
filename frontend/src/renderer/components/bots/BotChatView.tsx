@@ -92,9 +92,9 @@ export function BotChatView({ botId, panelOpen, onPanelOpenChange }: {
 	// A bot nobody has written to yet shows its greeting at once: the chat's
 	// "Setting up session" row stays out of the way unless the start fails. The
 	// session's own last-sent time ends that at once when the first message goes,
-	// so the row is back for it without waiting for the last-message poll. While
-	// that poll's first read is still out, nothing says a conversation started yet.
-	const hideStartup = setupActive || (!lastMessage.data && !home?.lastUserMessageAt);
+	// so the row is back for it without waiting for the last-message poll. A read
+	// still out or failed says nothing, so a restarting bot still shows its start.
+	const hideStartup = setupActive || (lastMessage.isSuccess && !lastMessage.data && !home?.lastUserMessageAt);
 	const splitRef = useRef<HTMLDivElement | null>(null);
 	const [settledClosed, setSettledClosed] = useState(!panelOpen);
 	useLayoutEffect(() => {

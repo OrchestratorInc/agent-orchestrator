@@ -79,7 +79,6 @@ function BotsSection({ renderHeader }: { renderHeader: (props: BotsSectionHeader
 	const [open, setOpen] = useState(readOpen);
 	const bots = useBots();
 	const { start } = useStartBotCreation();
-	const creating = useBotPendingStore((state) => state.creating);
 	const activeBotId = useRouterState({
 		select: (state) => /^\/bots\/([^/]+)$/.exec(state.location.pathname)?.[1],
 	});
@@ -122,13 +121,10 @@ function BotsSection({ renderHeader }: { renderHeader: (props: BotsSectionHeader
 					),
 				})}
 			</div>
-			{open && (list.length > 0 || creating.length > 0) ? (
+			{open && list.length > 0 ? (
 				<ul className="flex flex-col gap-0.5 py-0.5" data-testid="sidebar-bots-list">
 					{list.map((bot) => (
 						<BotRow key={bot.id} bot={bot} active={bot.id === activeBotId} />
-					))}
-					{creating.map((bot) => (
-						<PendingBotRow key={bot.key} name={bot.name} color={bot.color} status={t("bots.sidebar.creating")} />
 					))}
 				</ul>
 			) : null}
@@ -136,7 +132,7 @@ function BotsSection({ renderHeader }: { renderHeader: (props: BotsSectionHeader
 	);
 }
 
-/** A bot on its way in or out: its look and name with what is happening, not clickable. */
+/** A bot on its way out: its look and name with what is happening, not clickable. */
 function PendingBotRow({ name, color, status }: { name: string; color: string; status: string }) {
 	return (
 		<li aria-busy="true" aria-label={`${name}: ${status}`} className="flex h-8 items-center gap-2 rounded-lg px-2.5 text-muted-foreground opacity-60" data-bot-row-pending="">

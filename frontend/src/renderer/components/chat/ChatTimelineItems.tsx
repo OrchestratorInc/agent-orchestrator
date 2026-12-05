@@ -1117,7 +1117,8 @@ export function TurnActions({
 	className,
 }: TurnActionsProps & { className?: string }) {
 	const copyOnly = useContext(TurnActionsCopyOnly);
-	if (!retry && copyText === undefined && !onRollback) return null;
+	// Copy-only hides Roll back, so a turn with only that has no row at all.
+	if (!retry && copyText === undefined && (!onRollback || copyOnly)) return null;
 	const time = timestamp ? formatMessageTimestamp(timestamp) : "";
 	return (
 		<div className={cn("flex min-w-0 flex-col gap-1", className)}>

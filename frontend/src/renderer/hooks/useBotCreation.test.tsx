@@ -6,14 +6,12 @@ const { navigate } = vi.hoisted(() => ({ navigate: vi.fn() }));
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate }));
 
 import { useBotOnboardingStore } from "../stores/bot-onboarding-store";
-import { useBotPendingStore } from "../stores/bot-pending-store";
 import { useOpenBot, useStartBotCreation } from "./useBotCreation";
 
 describe("bot creation entry", () => {
 	beforeEach(() => {
 		navigate.mockReset();
 		useBotOnboardingStore.setState({ open: false });
-		useBotPendingStore.setState({ creating: [], deleting: {} });
 	});
 
 	it("opens the guided onboarding for the first bot", async () => {
@@ -22,9 +20,10 @@ describe("bot creation entry", () => {
 		expect(useBotOnboardingStore.getState().open).toBe(true);
 	});
 
-	it("opens the pop-up every time, with bots already there or still being created", async () => {
-		useBotPendingStore.setState({ creating: [{ key: "k1", name: "Bot 2", color: "blue" }] });
+	it("opens the pop-up again for another bot", async () => {
 		const { result } = renderHook(() => useStartBotCreation());
+		await act(() => result.current.start());
+		useBotOnboardingStore.setState({ open: false });
 		await act(() => result.current.start());
 		expect(useBotOnboardingStore.getState().open).toBe(true);
 	});

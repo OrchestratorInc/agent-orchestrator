@@ -55,7 +55,7 @@ describe("BotsSidebarSection", () => {
 		state.enabled = true;
 		state.pathname = "/";
 		state.bots = [];
-		useBotPendingStore.setState({ creating: [], deleting: {} });
+		useBotPendingStore.setState({ deleting: {} });
 		for (const key of Object.keys(lastMessages)) delete lastMessages[key];
 	});
 
@@ -89,25 +89,6 @@ describe("BotsSidebarSection", () => {
 		renderSection();
 		await userEvent.click(screen.getByRole("button", { name: "New bot" }));
 		expect(start).toHaveBeenCalledTimes(1);
-	});
-
-	it("shows a Creating… row for each bot on its way in, and + stays available for another", async () => {
-		state.bots = [bot({})];
-		useBotPendingStore.setState({ creating: [{ key: "k2", name: "Bot 2", color: "orange" }, { key: "k3", name: "Bot 3", color: "yellow" }] });
-		renderSection();
-		expect(screen.getByLabelText("Bot 2: Creating…")).toHaveAttribute("aria-busy", "true");
-		expect(screen.getByLabelText("Bot 3: Creating…")).toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: "Open Bot 2" })).not.toBeInTheDocument();
-		const plus = screen.getByRole("button", { name: "New bot" });
-		expect(plus).toBeEnabled();
-		await userEvent.click(plus);
-		expect(start).toHaveBeenCalledTimes(1);
-	});
-
-	it("shows the first bot's Creating… row before the list has any bot", () => {
-		useBotPendingStore.setState({ creating: [{ key: "k1", name: "Bot 1", color: "blue" }] });
-		renderSection();
-		expect(screen.getByLabelText("Bot 1: Creating…")).toBeInTheDocument();
 	});
 
 	it("shows a bot being deleted as Deleting…, with no way to open it or its menu", () => {

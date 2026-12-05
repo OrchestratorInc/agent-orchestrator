@@ -175,8 +175,14 @@ export function BotSettingsDialog({ bot, open, onOpenChange }: {
 						aria-modal="true"
 						data-bot-settings=""
 						// Escape in a name being edited undoes the edit (the field's own handler); the dialog stays open.
+						// Any other field saves on blur, and a closing dialog unmounts it without one: blur it first,
+						// so a value typed just before Escape (such as Ask before starting) is saved.
 						onEscapeKeyDown={(event) => {
-							if (event.target instanceof Element && event.target.closest("[data-name-edit]")) event.preventDefault();
+							if (event.target instanceof Element && event.target.closest("[data-name-edit]")) {
+								event.preventDefault();
+								return;
+							}
+							if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
 						}}
 						className={cn(
 							settingsDialogSurfaceClass,

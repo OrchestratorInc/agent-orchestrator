@@ -6011,7 +6011,6 @@
 	"bots.palette.new": "Новый бот",
 	"bots.palette.newGuided": "Новый бот (с подсказками)",
 	"bots.sidebar.title": "Боты",
-	"bots.sidebar.creating": "Создание…",
 	"bots.sidebar.open": "Открыть {{name}}",
 	"bots.sidebar.actions": "Действия бота {{name}}",
 	"settings.project.attribution": "Упоминание Orchestrator",

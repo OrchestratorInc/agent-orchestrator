@@ -5707,7 +5707,6 @@
 	"bots.palette.new": "新建机器人",
 	"bots.palette.newGuided": "新建机器人（引导）",
 	"bots.sidebar.title": "机器人",
-	"bots.sidebar.creating": "正在创建…",
 	"bots.sidebar.open": "打开 {{name}}",
 	"bots.sidebar.actions": "{{name}} 的机器人操作",
 	"settings.project.attribution": "Orchestrator 署名",

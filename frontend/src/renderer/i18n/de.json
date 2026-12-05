@@ -5725,7 +5725,6 @@
 	"bots.palette.new": "Neuer Bot",
 	"bots.palette.newGuided": "Neuer Bot (geführt)",
 	"bots.sidebar.title": "Bots",
-	"bots.sidebar.creating": "Wird erstellt…",
 	"bots.sidebar.open": "{{name}} öffnen",
 	"bots.sidebar.actions": "Bot-Aktionen für {{name}}",
 	"settings.project.attribution": "Orchestrator-Nennung",

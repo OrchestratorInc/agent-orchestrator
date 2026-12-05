@@ -5899,7 +5899,6 @@
 	"bots.palette.new": "Nouveau bot",
 	"bots.palette.newGuided": "Nouveau bot (guidé)",
 	"bots.sidebar.title": "Bots",
-	"bots.sidebar.creating": "Création…",
 	"bots.sidebar.open": "Ouvrir {{name}}",
 	"bots.sidebar.actions": "Actions du bot {{name}}",
 	"settings.project.attribution": "Attribution Orchestrator",

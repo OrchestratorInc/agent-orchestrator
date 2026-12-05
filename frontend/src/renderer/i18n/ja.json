@@ -5725,7 +5725,6 @@
 	"bots.palette.new": "新しいボット",
 	"bots.palette.newGuided": "新しいボット（ガイド付き）",
 	"bots.sidebar.title": "ボット",
-	"bots.sidebar.creating": "作成中…",
 	"bots.sidebar.open": "{{name}} を開く",
 	"bots.sidebar.actions": "{{name}} のボット操作",
 	"settings.project.attribution": "Orchestrator のクレジット表示",
