@@ -275,4 +275,25 @@ describe("dropRepeatedTerminations", () => {
 		const mention = [kill("grep -rn 'ao session kill s-1' docs/"), record("s-1")];
 		expect(dropRepeatedTerminations(mention)).toBe(mention);
 	});
+
+	it("keeps the record beside a kill call that failed or was cancelled", () => {
+		for (const status of ["failed", "cancelled"] as const) {
+			const items = [{ ...kill("ao session kill s-1 | grep never-matches"), status }, record("s-1")];
+			expect(dropRepeatedTerminations(items)).toBe(items);
+		}
+	});
+
+	it("keeps the record beside a help request or a function that never runs", () => {
+		const help = [kill("ao session kill s-1 --help"), record("s-1")];
+		expect(dropRepeatedTerminations(help)).toBe(help);
+		const unused = [kill("function cleanup() { ao session kill s-1; }; printf ready"), record("s-1")];
+		expect(dropRepeatedTerminations(unused)).toBe(unused);
+		const called = [kill("cleanup() { echo bye; }; cleanup; printf '' | ao session kill s-1"), record("s-1")];
+		expect(dropRepeatedTerminations(called).map((each) => each.id)).toEqual(["c1"]);
+	});
+
+	it("matches a record against the call in another part of the same turn", () => {
+		const record1 = record("s-1");
+		expect(dropRepeatedTerminations([record1], [kill("ao session kill s-1"), record1])).toEqual([]);
+	});
 });

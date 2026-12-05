@@ -464,6 +464,8 @@ export function aoKilledSessions(command: string): string[] {
 
 function killedBy(segment: Segment, depth: number): string[] {
 	if (segment.binary === "ao") {
+		// `ao session kill s-1 --help` only asks how the command works.
+		if (segment.args.includes("--help") || segment.args.includes("-h")) return [];
 		const [area, action, id] = positionals(segment.args, AO_VALUE_FLAGS);
 		return area === "session" && action === "kill" && id ? [id] : [];
 	}
@@ -475,22 +477,56 @@ function killedBy(segment: Segment, depth: number): string[] {
 /**
  * Every program a command runs, each pipeline stage included: `printf '' | ao session
  * kill x` runs the kill, though a summary of the command names only its first stage.
+ * A function's body only runs when it is called, so it is left out.
  */
 function everyStage(command: string): Segment[] {
+	const words = logicalLines(command, true).flatMap((line): Word[] => [...tokenize(line), { text: ";", operator: true }]);
 	const segments: Segment[] = [];
-	for (const line of logicalLines(command, true)) {
-		let words: Word[] = [];
-		for (const word of [...tokenize(line), undefined]) {
-			if (word && !word.operator) {
-				words.push(word);
-				continue;
-			}
-			const segment = words.length > 0 ? toSegment(words) : undefined;
-			if (segment) segments.push(segment);
-			words = [];
-		}
+	let stage: Word[] = [];
+	const endStage = () => {
+		const segment = stage.length > 0 ? toSegment(stage) : undefined;
+		if (segment) segments.push(segment);
+		stage = [];
+	};
+	for (let index = 0; index < words.length; index += 1) {
+		const word = words[index]!;
+		const body = stage.length === 0 && !word.operator ? functionBody(words, index) : undefined;
+		if (body !== undefined) index = blockEnd(words, body);
+		else if (word.operator) endStage();
+		else stage.push(word);
 	}
+	endStage();
 	return segments;
+}
+
+/** `name() {` or `function name {` at `index`: where the function's body opens. */
+function functionBody(words: Word[], index: number): number | undefined {
+	const isOperator = (at: number, text: string) => words[at]?.operator === true && words[at]!.text === text;
+	let at: number;
+	if (words[index]!.text === "function" && !words[index]!.quoted) {
+		at = index + 2;
+		if (isOperator(at, "(") && isOperator(at + 1, ")")) at += 2;
+	} else if (isOperator(index + 1, "(") && isOperator(index + 2, ")")) {
+		at = index + 3;
+	} else {
+		return undefined;
+	}
+	while (isOperator(at, ";")) at += 1;
+	const open = words[at];
+	return open && !open.quoted && (open.text === "{" || open.text === "(") ? at : undefined;
+}
+
+/** Where the `{ … }` or `( … )` block opening at `start` closes, or the end if it never does. */
+function blockEnd(words: Word[], start: number): number {
+	const [open, close] = words[start]!.text === "{" ? ["{", "}"] : ["(", ")"];
+	let depth = 0;
+	for (let index = start; index < words.length; index += 1) {
+		const word = words[index]!;
+		if (word.quoted) continue;
+		if (word.text === open) depth += 1;
+		else if (word.text === close && --depth === 0) return index;
+	}
+	return words.length;
 }
 
 /**

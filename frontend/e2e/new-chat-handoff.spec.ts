@@ -83,12 +83,8 @@ test("renderer: Cmd/Ctrl+Shift+M opens the model menu on the new chat page and i
 		await expect(prompt).toBeVisible();
 		await expect(page.locator("[data-shortcut-target='model-picker']")).toBeEnabled();
 		await prompt.click();
-		// The session page registers its shortcut once the session record loads, which
-		// can land just after its composer shows: press again until the menu opens.
-		await expect(async () => {
-			if (!(await page.getByRole("menu").isVisible())) await page.keyboard.press("ControlOrMeta+Shift+KeyM");
-			await expect(page.getByRole("menu")).toBeVisible({ timeout: 1000 });
-		}).toPass();
+		await page.keyboard.press("ControlOrMeta+Shift+KeyM");
+		await expect(page.getByRole("menu")).toBeVisible();
 		// Closing hands the caret back to the composer.
 		await page.keyboard.press("Escape");
 		await expect(page.getByRole("menu")).toBeHidden();

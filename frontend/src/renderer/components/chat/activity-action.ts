@@ -269,11 +269,15 @@ const bySequence = (a: ConversationActivity, b: ConversationActivity) => a.seque
 /**
  * An `ao session kill` call already reads "Terminated <id>", so the daemon's record of
  * the same termination would only repeat it. A failed record stays: it carries the reason.
+ * So does the record of a call that failed or was cancelled, which reads as unfinished.
+ * `turn` holds every item of the turn when `items` is only part of it.
  */
-export function dropRepeatedTerminations<T extends ConversationItem>(items: T[]): T[] {
+export function dropRepeatedTerminations<T extends ConversationItem>(items: T[], turn: readonly ConversationItem[] = items): T[] {
 	if (!items.some((item) => terminatedTarget(item))) return items;
-	const killed = new Set(items.flatMap((item) =>
-		item.kind === "activity" && item.activityKind === "command" ? aoKilledSessions(item.detail?.command ?? item.summary) : []));
+	const killed = new Set(turn.flatMap((item) =>
+		item.kind === "activity" && item.activityKind === "command" && item.status !== "failed" && item.status !== "cancelled"
+			? aoKilledSessions(item.detail?.command ?? item.summary)
+			: []));
 	if (killed.size === 0) return items;
 	const kept = items.filter((item) => {
 		const target = terminatedTarget(item);

@@ -278,6 +278,22 @@ describe("orchestrator worker updates", () => {
 		expect(screen.queryByText("Terminated an agent")).not.toBeInTheDocument();
 	});
 
+	it("drops the record of a kill when a steer splits the turn between them", async () => {
+		const steer: ConversationActivity = {
+			kind: "activity", id: "steer-1", turnId: "t1", sequence: 11, revision: 0, activityKind: "system", status: "completed",
+			summary: "Steer", createdAt: at(1), detail: { event: "steer", text: "Also tidy up." },
+		};
+		const terminated: ConversationActivity = {
+			kind: "activity", id: "ao-action:session.terminated:proj-300", turnId: "t1", sequence: 12, revision: 0, activityKind: "ao_action",
+			status: "completed", summary: "Terminated an agent", createdAt: at(1),
+			detail: { action: "session.terminated", operationId: "proj-300:generation:0", targetSessionId: "proj-300" },
+		};
+		renderOrchestrator([automation("t1", 1, "Stop the audit."), command("t1", 1, "ao session kill proj-300"), steer, terminated, { ...reply("t1", 1, "Stopped it."), sequence: 13 }]);
+		for (const row of screen.getAllByRole("button", { name: /^Worked for/ })) await userEvent.click(row);
+		expect(await screen.findByText("Terminated")).toBeInTheDocument();
+		expect(screen.queryByText("Terminated an agent")).not.toBeInTheDocument();
+	});
+
 	it("shows a termination no call in the turn made as a bare row, with only its session link", async () => {
 		const terminated: ConversationActivity = {
 			kind: "activity", id: "ao-action:session.terminated:proj-300", turnId: "t1", sequence: 12, revision: 0, activityKind: "ao_action",
