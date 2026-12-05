@@ -262,6 +262,86 @@ describe("cloud browser transport", () => {
 		expect(appState.removed).toBe(true);
 	});
 
+	describe("coming back to the app", () => {
+		// Found on a Pixel in review: after Home, or a system picker, the pane
+		// stayed on "Couldn't connect" until Check again was tapped.
+		function resumable() {
+			const sockets: FakeSocket[] = [];
+			const appState = { listener: null as ((state: string) => void) | null };
+			let failNext = 0;
+			const transport = new CloudBrowserTransport({
+				baseUrl: "https://api.example.dev", orgId: "o", sessionId: "s", getToken: async () => "tok",
+				createSocket: (url, headers) => {
+					const socket = new FakeSocket(url, headers);
+					sockets.push(socket);
+					if (failNext > 0) {
+						failNext--;
+						queueMicrotask(() => { socket.onerror?.(); socket.close(); });
+					}
+					return socket;
+				},
+				subscribeAppState: (listener) => { appState.listener = listener; return () => undefined; },
+			});
+			const onStatus = vi.fn();
+			transport.connect({ onStatus, onState: vi.fn(), onFrame: vi.fn() });
+			return { transport, sockets, appState, onStatus, failNext: (count: number) => { failNext = count; } };
+		}
+
+		it("reconnects by itself when the app comes back after a pause", async () => {
+			const { sockets, appState, onStatus } = resumable();
+			await vi.waitFor(() => expect(sockets).toHaveLength(1));
+			sockets[0]!.open();
+			appState.listener!("background");
+			expect(sockets[0]!.closed).toBe(true);
+			appState.listener!("active");
+			expect(onStatus).toHaveBeenLastCalledWith("connecting");
+			await vi.waitFor(() => expect(sockets).toHaveLength(2));
+			sockets[1]!.open();
+			expect(sockets[1]!.sent[0]).toMatchObject({ t: "hello" });
+			expect(onStatus).toHaveBeenLastCalledWith("open");
+		});
+
+		it("reconnects when the phone dropped the stream while it was away", async () => {
+			const { sockets, appState } = resumable();
+			await vi.waitFor(() => expect(sockets).toHaveLength(1));
+			sockets[0]!.open();
+			// A file chooser holds the stream, but Android drops it anyway.
+			sockets[0]!.message({ t: "filechooser", mode: "selectSingle", accept: "", folder: false });
+			appState.listener!("background");
+			sockets[0]!.close();
+			appState.listener!("active");
+			await vi.waitFor(() => expect(sockets).toHaveLength(2));
+		});
+
+		it("tries again for a while when the first dial after coming back fails, and never blames the agent", async () => {
+			vi.useFakeTimers();
+			try {
+				const { sockets, appState, onStatus, failNext } = resumable();
+				await vi.waitFor(() => expect(sockets).toHaveLength(1));
+				sockets[0]!.open();
+				appState.listener!("background");
+				failNext(2);
+				appState.listener!("active");
+				await vi.advanceTimersByTimeAsync(10_000);
+				expect(sockets.length).toBe(4);
+				sockets[3]!.open();
+				expect(onStatus).toHaveBeenLastCalledWith("open");
+				const blamed = onStatus.mock.calls.some(([, message]) => String(message ?? "").includes("first uses it"));
+				expect(blamed).toBe(false);
+			} finally { vi.useRealTimers(); }
+		});
+
+		it("stays closed when the pane closed it", async () => {
+			const { transport, sockets, appState } = resumable();
+			await vi.waitFor(() => expect(sockets).toHaveLength(1));
+			sockets[0]!.open();
+			transport.close();
+			appState.listener?.("active");
+			await new Promise((resolve) => setTimeout(resolve, 0));
+			expect(sockets).toHaveLength(1);
+		});
+	});
+
 	it("doesn't dial after backgrounding while the token loads", async () => {
 		let listener!: (state: string) => void;
 		let resolveToken!: (token: string) => void;

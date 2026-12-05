@@ -163,10 +163,22 @@ function tabActions(controls: BrowserControls): ReactElement[] {
 	const downloads = controls.downloads ?? [];
 	if (downloads.length && controls.onSaveDownload) {
 		const save = controls.onSaveDownload;
+		// Android opens a submenu over its menu, the open tabs' checkmark showing
+		// beside it: the downloads are listed in the menu itself there.
+		if (!ios) {
+			for (const download of downloads) {
+				actions.push(
+					<Stack.Toolbar.MenuAction key={`download-${download.id}`} onPress={() => save(download.id)}>
+						{`Save ${downloadLabel(download)}`}
+					</Stack.Toolbar.MenuAction>,
+				);
+			}
+			return actions;
+		}
 		actions.push(
-			<Stack.Toolbar.Menu key="downloads" title="Downloads" icon={ios ? "arrow.down.circle" : undefined}>
+			<Stack.Toolbar.Menu key="downloads" title="Downloads" icon="arrow.down.circle">
 				{downloads.map((download) => (
-					<Stack.Toolbar.MenuAction key={download.id} icon={ios ? "square.and.arrow.down" : undefined} onPress={() => save(download.id)}>
+					<Stack.Toolbar.MenuAction key={download.id} icon="square.and.arrow.down" onPress={() => save(download.id)}>
 						{downloadLabel(download)}
 					</Stack.Toolbar.MenuAction>
 				))}
