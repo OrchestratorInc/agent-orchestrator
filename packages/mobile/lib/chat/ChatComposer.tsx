@@ -959,14 +959,16 @@ function Composer({
 	// how full the context is once that matters.
 	const chips = presence || prChip || changes || device || contextMeter || quotaChip ? <Animated.View entering={FadeIn.duration(COMPOSER_FADE_MS)} exiting={FadeOut.duration(COMPOSER_FADE_MS)}>
 		<ScrollView key={fieldSize.fontScale} horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.chips}>
-			{/* First: the row scrolls with no indicator, and this is the only quota
-			    warning, so it must not start off screen behind the PR and changes chips. */}
+			{/* First: who else is in a shared session, a pair of circles. */}
+			{presence ? <ComposerChip accessibilityLabel={presence.accessibilityLabel} accessibilityHint="Lists who has this session open" onPress={presence.onPress} compact>
+				{presence.content}
+			</ComposerChip> : null}
+			{/* Next, right after the small people chip: the row scrolls with no
+			    indicator, and this is the only quota warning, so it must not start
+			    off screen behind the PR and changes chips. */}
 			{quotaChip ? <ComposerChip accessibilityLabel={quotaChip.accessibilityLabel} accessibilityHint="Opens context and usage" onPress={onOpenUsage}>
 				<AppSymbol name="warning" size={iconSize.xs} color={quotaChip.severity === "critical" ? t.red : t.amber} />
 				<Text numberOfLines={1} maxFontSizeMultiplier={fontScaleCap.chrome} style={[styles.contextText, styles.tabular, { color: quotaChip.severity === "critical" ? t.red : t.amber }]}>{quotaChip.label}</Text>
-			</ComposerChip> : null}
-			{presence ? <ComposerChip accessibilityLabel={presence.accessibilityLabel} accessibilityHint="Lists who has this session open" onPress={presence.onPress} compact>
-				{presence.content}
 			</ComposerChip> : null}
 			{prChip ? <ComposerChip accessibilityLabel={prChipAccessibilityLabel(prChip.lead, prChip.leadSummary, prChip.badge, prChip.leadMerging)} accessibilityHint={prChip.rows.length > 1 ? "Lists this worker's pull requests" : "Opens the pull request review"} onPress={openPullRequests}>
 				<PRChipContent pr={prChip.lead} summary={prChip.leadSummary} merging={prChip.leadMerging} more={prChip.badge.more > 0 ? { count: prChip.badge.more, tone: prChip.badge.moreTone } : undefined} />

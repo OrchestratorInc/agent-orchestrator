@@ -183,7 +183,7 @@ it("shows no chip without pull requests", async () => {
 describe("the people chip", () => {
 	const peopleChip = () => renderer.root.findAll((n) => n.props.accessibilityHint === "Lists who has this session open" && typeof n.props.onPress === "function");
 
-	it("draws who else is here before the PR chip, and a tap lists them", async () => {
+	it("draws who else is here first, before the PR chip, and a tap lists them", async () => {
 		const onPress = vi.fn();
 		await render({ pullRequests: model(pr(9129, "open")), presence: { accessibilityLabel: "People in this session: Ana Patel, Me (you)", onPress, content: "Circles" } });
 		const chips = renderer.root.findAll((n) => typeof n.props.accessibilityHint === "string" && typeof n.props.onPress === "function" && n.props.accessibilityRole === "button");
