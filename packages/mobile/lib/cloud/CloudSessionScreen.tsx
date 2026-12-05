@@ -14,6 +14,7 @@ import { ChatLinkProvider } from "../chat/ChatMarkdown";
 import { ChatTimeline, type TimelineStartup } from "../chat/ChatTimeline";
 import { composerOpening } from "../chat/composerOpening";
 import { useFlag } from "../chat/flag";
+import { useComposerPadding } from "../chat/useComposerPadding";
 import { chatSheetRoute } from "../chat/chatSheetRegistry";
 import type { ConversationMenuAction, ConversationMenuGroup } from "../chat/conversationMenuModel";
 import { ConversationTitle } from "../chat/ConversationTitle";
@@ -193,8 +194,6 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 	const [composerHeight, setComposerHeight] = useState(0);
 	// The composer's open state, for the jump to the newest message alone (see Flag).
 	const composerOpen = useFlag();
-	const composerSettle = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-	useEffect(() => () => clearTimeout(composerSettle.current), []);
 	// Padded for the composer fully open, as a local chat's is.
 	const composerDeficit = useSharedValue(0);
 	// Lines typed (and quotes or attachments over the field) move the
@@ -203,20 +202,22 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 	// React state of the conversation's: padding that followed the field put a
 	// new line over the last message for a quarter second, then jumped.
 	const composerFieldGrowth = useSharedValue(0);
+	// Whether the composer has worked out `composerDeficit` (ChatComposer's `openDeficitMeasured`).
+	const composerMeasured = useSharedValue(false);
 	const [composerOpens] = useState(() => composerOpening("cloud"));
 	// Whether the composer is a request card, read where it lays out (above the card's own state).
 	const composerIsCard = useRef(false);
+	const settleComposer = useComposerPadding(composerDeficit, composerFieldGrowth, composerMeasured, COMPOSER_SETTLE_MS, (padding, _drawn, measured) => {
+		setComposerHeight(padding);
+		// Settled before the composer worked out its pill, the padding is short: not one to open with later.
+		if (measured) composerOpens.settledAt(padding);
+	});
 	const measureComposer = useCallback((event: LayoutChangeEvent) => {
 		const height = event.nativeEvent.layout.height;
 		const known = composerOpens.laidOut(height, composerIsCard.current);
 		if (known !== undefined) setComposerHeight(known);
-		clearTimeout(composerSettle.current);
-		composerSettle.current = setTimeout(() => {
-			const padding = Math.round(height + composerDeficit.value - composerFieldGrowth.value);
-			setComposerHeight(padding);
-			composerOpens.settledAt(padding);
-		}, COMPOSER_SETTLE_MS);
-	}, [composerDeficit, composerFieldGrowth, composerOpens]);
+		settleComposer(event);
+	}, [composerOpens, settleComposer]);
 
 	const tui = session?.interfaceMode === "tui";
 	const current: SessionView = view ?? (tui ? "agent" : "chat");
@@ -827,6 +828,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 								insetsPending={composerHeight === 0}
 								keyboardOffset={chatKeyboard.listKeyboardOffset}
 								composerGrowth={composerFieldGrowth}
+								composerDeficit={composerDeficit}
 								jumpHidden={composerOpen}
 							/>
 						</MessageFileSourceContext.Provider>
@@ -900,6 +902,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 					onConfigOption={chooseOption}
 					restingInset={chatKeyboard.restingInset}
 					openDeficit={composerDeficit}
+					openDeficitMeasured={composerMeasured}
 					fieldGrowth={composerFieldGrowth}
 					dockRiseOverride={chatKeyboard.dockRiseOverride}
 					startingAgentName={startingAgentName}
