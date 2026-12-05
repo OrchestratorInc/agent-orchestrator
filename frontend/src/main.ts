@@ -960,8 +960,11 @@ function applyRuntimeAppIcon(): void {
 // sooner (focusMainWindow, deep links, the dock) can still show it directly.
 const WINDOW_SHOW_FALLBACK_MS = 2_500;
 
-/** Windows created hidden whose showWhenRendererLoaded has not shown them yet. */
-const windowsAwaitingFirstShow = new WeakSet<BaseWindow>();
+/**
+ * Windows created hidden whose showWhenRendererLoaded has not shown them yet,
+ * mapped to their first show, so an early show still restores maximize/fullscreen.
+ */
+const windowsAwaitingFirstShow = new WeakMap<BaseWindow, () => void>();
 
 function showWhenRendererLoaded(
 	window: BaseWindow,
@@ -969,7 +972,6 @@ function showWhenRendererLoaded(
 	restore?: { maximized?: boolean; fullscreen?: boolean },
 ): void {
 	let shown = false;
-	windowsAwaitingFirstShow.add(window);
 	const show = () => {
 		if (shown) return;
 		shown = true;
@@ -982,6 +984,7 @@ function showWhenRendererLoaded(
 		if (restore?.maximized) window.maximize();
 		if (restore?.fullscreen) window.setFullScreen(true);
 	};
+	windowsAwaitingFirstShow.set(window, show);
 	const fallback = setTimeout(show, WINDOW_SHOW_FALLBACK_MS);
 	contents.once("did-finish-load", show);
 	contents.once("did-fail-load", show);
@@ -992,13 +995,20 @@ function showWhenRendererLoaded(
 	contents.on("unresponsive", () => captureMainError({ category: "window", reason: "unresponsive" }));
 }
 
+/** Shows a window, through its pending first show when it has one, so the saved maximize/fullscreen still applies. */
+function showWindow(window: BaseWindow): void {
+	const firstShow = windowsAwaitingFirstShow.get(window);
+	if (firstShow) firstShow();
+	else window.show();
+}
+
 function focusMainWindow(): void {
 	if (!mainWindow) {
 		createWindow();
 		return;
 	}
 	if (mainWindow.isMinimized()) mainWindow.restore();
-	mainWindow.show();
+	showWindow(mainWindow);
 	mainWindow.focus();
 }
 
@@ -4946,7 +4956,7 @@ function focusCloudWindow(): void {
 	const window = BaseWindow.getAllWindows()[0];
 	if (!window) return;
 	if (window.isMinimized()) window.restore();
-	window.show();
+	showWindow(window);
 	window.focus();
 }
 
@@ -5152,7 +5162,7 @@ app.on("second-instance", (_event, argv) => {
 		const window = BaseWindow.getAllWindows()[0];
 		if (window) {
 			if (window.isMinimized()) window.restore();
-			window.show();
+			showWindow(window);
 			window.focus();
 		}
 		const contents = getShellWebContents();
@@ -5166,7 +5176,7 @@ app.on("second-instance", (_event, argv) => {
 	const window = BaseWindow.getAllWindows()[0];
 	if (!window) return;
 	if (window.isMinimized()) window.restore();
-	window.show();
+	showWindow(window);
 	window.focus();
 });
 // (see forge.config.ts publishers). In dev there is no feed, so it is skipped.
