@@ -1,10 +1,14 @@
 ---
 title: 快速开始
 description: 添加项目，启动一个 worker，并从任务一路跟进到拉取请求。
-translatedFrom: d26c004e3c54
+translatedFrom: 3c3d3a6282e6
 ---
 
 本指南将带你在桌面应用中完成第一个任务：添加仓库、启动 worker、跟进它的工作，并审查结果。
+
+<Callout type="info" title="从终端或编程代理">
+	在仓库中运行 `ao setup --json`，一条命令即可启动守护进程、检查代理和 GitHub，并注册项目。然后运行 `ao task start "<brief>" --wait` 交付任务并确认它已开始，再用 `ao task status <task-id>` 跟进。请参阅[从你的编程代理使用 Orchestrator](/agent-setup)。
+</Callout>
 
 <Callout type="info" title="开始之前">
 	安装 Orchestrator；如果你使用 GitHub 项目，请用 `gh` 登录。如果你选择外部编程代理，请安装它，并在 **Settings → Agents**（**Install** 和 **Login**）中或用代理自己的登录命令完成登录。Orchestrator 把这些工具称为 harness。Unreal Agent 内置于 Orchestrator，可在 macOS 和 Linux 上用于 Chat。请参阅[安装](/installation)。

@@ -73,8 +73,6 @@ import { UnsentMessageStrip } from "./UnsentMessageStrip";
 import { cn } from "../../lib/utils";
 import { useUiStore } from "../../stores/ui-store";
 import { apiErrorCode, apiErrorMessage, getApiBaseUrl } from "../../lib/api-client";
-import { errorIdOf } from "../../../../../packages/shared/telemetry/error-id";
-import { ErrorIdNote } from "../ErrorIdNote";
 import { AGENT_SWITCH_FAILED, SEND_REJECTION_CODES, sendRejectionCode, type ComposerErrorCode } from "../../lib/composer-send-failure";
 import { ComposerSuggestMenu } from "./ComposerSuggestMenu";
 import {
@@ -198,9 +196,9 @@ function ComposerBand({ band }: { band?: ReactNode }) {
 	return (
 		<AnimatePresence initial={false}>
 			{band ? (
-				<div key="band" className="overflow-hidden">
+				<div key="band" className="pointer-events-none overflow-hidden">
 					<motion.div
-						className="chat-composer-band-tray"
+						className="chat-composer-band-tray pointer-events-auto"
 						initial={{ y: "100%" }}
 						// --duration-normal (150ms), DESIGN.md's small panel movement.
 						animate={{ y: 0, transition: { duration: reducedMotion ? 0 : MOTION_S.normal, ease: EASE_OUT } }}
@@ -232,6 +230,9 @@ type HeldSubmit = {
  * message it just queued.
  */
 const STEER_NEXT_AFTER_SEND_MS = 1000;
+
+/** The idle composer teaches its two shortcuts: `/` opens skills, `@` adds context. */
+const DEFAULT_CHAT_PLACEHOLDER = "Ask anything, / for skills, @ for context";
 
 /** How long a discarded unsent message can be brought back. */
 const UNSENT_UNDO_MS = 5000;
@@ -621,8 +622,7 @@ export const ChatComposer = memo(function ChatComposer({
 	const enterSends = chatSendKeyMode === "enter";
 	const [dragging, setDragging] = useState(false);
 	// The code says why, for telemetry; the message is what the composer shows.
-	// errorId is the daemon's error ID for a refused start, shown under the message.
-	const [sendError, setSendError] = useState<{ message: string; code: ComposerErrorCode; errorId?: string } | null>(null);
+	const [sendError, setSendError] = useState<{ message: string; code: ComposerErrorCode } | null>(null);
 	const [steerOutcomeNotice, setSteerOutcomeNotice] = useState<string | null>(null);
 	const [deliveryRecoveryNotice, setDeliveryRecoveryNotice] = useState<string | null>(null);
 	const [deliveryUncertain, setDeliveryUncertain] = useState(
@@ -2444,8 +2444,6 @@ export const ChatComposer = memo(function ChatComposer({
 				setSendError(code === AGENT_SWITCH_FAILED ? null : {
 					message: code === "CHAT_OPEN_ELSEWHERE" ? "chat.draft.openElsewhere" : apiErrorMessage(error),
 					code: sendRejectionCode(code),
-					// A refused start from the new chat page carries the daemon's error ID.
-					errorId: code === "TASK_CREATE_FAILED" ? errorIdOf(error) : undefined,
 				});
 				return;
 			}
@@ -2770,34 +2768,59 @@ export const ChatComposer = memo(function ChatComposer({
 	) : null;
 	const elicitationEnters = useDockEntrance(elicitation ? String((isValidElement(elicitation) && elicitation.key) || "elicitation") : null);
 	const unsentEnters = useDockEntrance(unsentStrip ? (stripDelivery?.draft ? "unsent" : "discarded") : null);
+	const floatingStackRef = useRef<HTMLDivElement>(null);
+	useLayoutEffect(() => {
+		const stack = floatingStackRef.current;
+		if (!stack) return;
+		const placement = stack.closest<HTMLElement>("[data-composer-placement]");
+		if (!placement) return;
+		const sync = () => {
+			const h = Math.ceil(stack.getBoundingClientRect().height);
+			if (h > 0) placement.style.setProperty("--composer-float-height", `${h}px`);
+			else placement.style.removeProperty("--composer-float-height");
+		};
+		sync();
+		if (typeof ResizeObserver === "undefined") {
+			return () => { placement.style.removeProperty("--composer-float-height"); };
+		}
+		const observer = new ResizeObserver(sync);
+		observer.observe(stack);
+		return () => {
+			observer.disconnect();
+			placement.style.removeProperty("--composer-float-height");
+		};
+	}, []);
 	const withQueueStack = (form: ReactElement) =>
 		(
-			<div className="relative mx-auto flex w-full max-w-3xl flex-col">
-				{queuedDock ? (
-				<div
-					// Its full height belongs to the composer stack so the timeline ends above it.
-					className="relative z-10 mx-auto mb-2 w-[calc(100%-2rem)] shrink-0"
-					data-testid="queued-composer-dock"
-				>
-					{queuedDockWithSteer}
+			<div className="relative mx-auto flex w-full max-w-3xl flex-col" data-chat-composer-stack="">
+				<div ref={floatingStackRef} className="chat-composer-floating-stack">
+					{queuedDock ? (
+						<div
+							// Its full height belongs to the floating stack, so the transcript's end
+							// padding grows with the open queue and its last row scrolls clear of it.
+							className="relative z-10 mx-auto mb-2 w-[calc(100%-2rem)] shrink-0"
+							data-testid="queued-composer-dock"
+						>
+							{queuedDockWithSteer}
+						</div>
+					) : null}
+					{elicitation ? (
+						<div
+							className={cn("relative z-10 mx-auto mb-2 w-[calc(100%-2rem)]", elicitationEnters && "queue-dock-enter")}
+							data-testid="elicitation-composer-dock"
+							data-dock-quiet={elicitationEnters ? undefined : ""}
+						>
+							{elicitation}
+						</div>
+					) : null}
+					{unsentStrip ? (
+						<div className={cn("relative z-10 mx-auto mb-2 w-[calc(100%-2rem)]", unsentEnters && "queue-dock-enter")}>
+							{unsentStrip}
+						</div>
+					) : null}
+					<ComposerBand band={trayBand} />
+					{notice}
 				</div>
-				) : null}
-				{elicitation ? (
-					<div
-						className={cn("relative z-10 mx-auto mb-2 w-[calc(100%-2rem)]", elicitationEnters && "queue-dock-enter")}
-						data-testid="elicitation-composer-dock"
-						data-dock-quiet={elicitationEnters ? undefined : ""}
-					>
-						{elicitation}
-					</div>
-				) : null}
-				{unsentStrip ? (
-					<div className={cn("relative z-10 mx-auto mb-2 w-[calc(100%-2rem)]", unsentEnters && "queue-dock-enter")}>
-						{unsentStrip}
-					</div>
-				) : null}
-				<ComposerBand band={trayBand} />
-				{notice}
 				{form}
 			</div>
 		);
@@ -2988,7 +3011,7 @@ export const ChatComposer = memo(function ChatComposer({
 							? "The controller is not connected"
 							: nextMessageQueues
 								? (queuePlaceholder ?? "Next message you send will be queued")
-								: emptyPlaceholder ?? "Message the agent")
+								: emptyPlaceholder ?? DEFAULT_CHAT_PLACEHOLDER)
 					}
 					menuOpen={menuOpen}
 					menuId={menuId}
@@ -3006,8 +3029,6 @@ export const ChatComposer = memo(function ChatComposer({
 						{translateDraft(attachmentError)}
 					</p>
 				) : null}
-				{/* Only under the refusal it belongs to, not under another notice shown in its place. */}
-				{sendError && attachmentError === sendError.message ? <ErrorIdNote errorId={sendError.errorId} className="px-1.5" /> : null}
 				{canAbandonUncertainSteer ? (
 					<div className="px-1.5">
 						<Button
