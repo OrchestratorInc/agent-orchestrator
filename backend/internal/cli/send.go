@@ -70,9 +70,15 @@ func newSendCommand(ctx *commandContext) *cobra.Command {
 	var opts sendOptions
 	var asJSON bool
 	cmd := &cobra.Command{
-		Use:   "send",
+		Use:   "send [session] [message...]",
 		Short: "Send a message to a running agent session",
 		Long: "Send a message to a running agent session.\n\n" +
+			"Name the session and message as arguments (`ao send <session> <message>`)\n" +
+			"or with --session and --message. Words after the session are joined with\n" +
+			"spaces; quote the message to keep its exact spacing.\n\n" +
+			"A plain send prints that Orchestrator accepted the message. That does not\n" +
+			"confirm the agent received it: a busy Chat session queues it, and a\n" +
+			"terminal agent may not have submitted it yet.\n\n" +
 			"This messages agents, not shell terminals. To type a command into one of\n" +
 			"this session's terminal tabs, use `ao pane run <tab> <command>` or\n" +
 			"`ao pane send <tab> <text>`; `ao pane` lists the terminal tab keys.\n\n" +
@@ -80,8 +86,10 @@ func newSendCommand(ctx *commandContext) *cobra.Command {
 			"answer, with the exit codes of `ao session wait`. A state the session was\n" +
 			"already in before the message does not count. With --json as well, the\n" +
 			"result includes the agent's reply.",
-		Args: noArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := opts.applyArgs(cmd, args); err != nil {
+				return err
+			}
 			if asJSON {
 				opts.result = &sendResult{}
 			}
@@ -91,10 +99,14 @@ func newSendCommand(ctx *commandContext) *cobra.Command {
 			if cmd.Flags().Changed("timeout") {
 				return usageError{errors.New("usage: --timeout needs --wait")}
 			}
-			if err := ctx.sendMessage(cmd.Context(), opts); err != nil || opts.result == nil {
+			if err := ctx.sendMessage(cmd.Context(), opts); err != nil {
 				return err
 			}
-			return writeJSON(cmd.OutOrStdout(), opts.result)
+			if opts.result != nil {
+				return writeJSON(cmd.OutOrStdout(), opts.result)
+			}
+			ctx.printSendAccepted(opts)
+			return nil
 		},
 	}
 	cmd.Flags().StringVar(&opts.session, "session", "", "Session id (required)")
@@ -133,6 +145,7 @@ func (c *commandContext) sendAndWait(cmd *cobra.Command, opts sendOptions) error
 	if err := c.sendMessage(cmd.Context(), opts); err != nil {
 		return err
 	}
+	c.printSendAccepted(opts)
 	var wait sessionWaitResult
 	waitOpts := sessionWaitOptions{
 		timeout: opts.timeout, interval: 2 * time.Second,
@@ -165,6 +178,39 @@ func (c *commandContext) sendAndWait(cmd *cobra.Command, opts sendOptions) error
 		return writeErr
 	}
 	return err
+}
+
+// applyArgs fills the session and message from `ao send <session> [message...]`,
+// the same shape as `ao pane send <tab> <text>`. A positional value and its
+// flag together are refused rather than one silently winning.
+func (opts *sendOptions) applyArgs(cmd *cobra.Command, args []string) error {
+	if len(args) == 0 {
+		return nil
+	}
+	if cmd.Flags().Changed("session") {
+		return usageError{errors.New("usage: give the session either as an argument or with --session, not both")}
+	}
+	opts.session = args[0]
+	if len(args) == 1 {
+		return nil
+	}
+	if cmd.Flags().Changed("message") {
+		return usageError{errors.New("usage: give the message either as arguments or with --message, not both")}
+	}
+	opts.message = strings.Join(args[1:], " ")
+	return nil
+}
+
+// printSendAccepted reports a plain send's success. The daemon's response
+// carries no delivery state, so this states acceptance only. Steering prints
+// its own receipt, and --json prints only the JSON result.
+func (c *commandContext) printSendAccepted(opts sendOptions) {
+	if opts.steer || opts.result != nil {
+		return
+	}
+	_, _ = fmt.Fprintf(c.deps.Out,
+		"Orchestrator accepted the message for %s; delivery to the agent is not confirmed.\n",
+		strings.TrimSpace(opts.session))
 }
 
 func (opts sendOptions) usage() error {
