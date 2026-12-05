@@ -46,6 +46,13 @@ describe("usePullRequestLinkOpen", () => {
 		expect(navigateToSession).toHaveBeenCalledWith("proj", "s2", undefined);
 	});
 
+	it("opens the session's spelling of a PR linked with a fragment", () => {
+		const current = session("s1", [own]);
+		const open = renderOpen(current, [current]);
+		expect(open?.(`${own}#issuecomment-123`)).toBe(true);
+		expect(useUiStore.getState().inspectorSessions.s1).toMatchObject({ view: `pr:${own}` });
+	});
+
 	it("answers false for a PR no session owns", () => {
 		const current = session("s1", [own]);
 		const open = renderOpen(current, [current]);

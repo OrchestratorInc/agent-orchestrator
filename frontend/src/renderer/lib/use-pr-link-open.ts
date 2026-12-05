@@ -17,13 +17,16 @@ export function usePullRequestLinkOpen(session: WorkspaceSession, hostId?: strin
 	const queryClient = useQueryClient();
 	const navigateToSession = useNavigateToSession();
 	const open = useCallback((url: string) => {
-		const owns = (candidate: WorkspaceSession) => candidate.prs.some((pr) => samePRUrl(pr.url, url));
+		const owned = (candidate: WorkspaceSession) => candidate.prs.find((pr) => samePRUrl(pr.url, url));
 		const workspaces = queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKeyForHost(hostId)) ?? [];
-		const owner = owns(session)
+		const owner = owned(session)
 			? session
-			: workspaces.flatMap((workspace) => workspace.sessions).find((candidate) => !candidate.cloud && owns(candidate));
-		if (!owner) return false;
-		openPR(sessionUiKey(owner.id, hostId), url);
+			: workspaces.flatMap((workspace) => workspace.sessions).find((candidate) => !candidate.cloud && owned(candidate));
+		const pr = owner && owned(owner);
+		if (!owner || !pr) return false;
+		// The session's own spelling of the PR, not the link's (which may carry a
+		// #comment or ?tab), so every PR view keyed by URL keeps it.
+		openPR(sessionUiKey(owner.id, hostId), pr.url);
 		if (owner.id !== session.id) navigateToSession(owner.workspaceId, owner.id, hostId);
 		return true;
 	}, [hostId, navigateToSession, queryClient, session]);
