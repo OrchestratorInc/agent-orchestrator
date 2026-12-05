@@ -424,6 +424,7 @@ func TestTaskRefusedByTheTokenExitsFive(t *testing.T) {
 		{"orchestrator start refused", "POST /api/v1/orchestrators", start},
 		{"dry run outside the token's projects", "GET /api/v1/projects/repo", []string{"task", "start", "fix calc", "--project", "repo", "--dry-run"}},
 		{"status outside the token's projects", "GET /api/v1/sessions/repo-1", []string{"task", "status", "repo-1", "--json"}},
+		{"wait outside the token's projects", "GET /api/v1/sessions/repo-1", []string{"task", "wait", "repo-1", "--json"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := newTaskDaemon(t)
