@@ -219,16 +219,19 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// (ChatTimeline's `composerGrowth`), so neither waits on React.
 	const composerDeficit = useSharedValue(0);
 	const composerFieldGrowth = useSharedValue(0);
+	// Whether the composer has worked out `composerDeficit` (ChatComposer's `openDeficitMeasured`).
+	const composerMeasured = useSharedValue(false);
 	// The composer's height as drawn, lines typed and all: where a drag down the
 	// conversation takes hold of the keyboard (`dragOffset`).
 	const [composerDrawnHeight, setComposerDrawnHeight] = useState(0);
 	const [composerOpens] = useState(() => composerOpening("chat"));
 	// Whether the composer is a request card, read where it lays out (above the card's own state).
 	const composerIsCard = useRef(false);
-	const settleComposer = useComposerPadding(composerDeficit, composerFieldGrowth, COMPOSER_SETTLE_MS, (padding, drawn) => {
+	const settleComposer = useComposerPadding(composerDeficit, composerFieldGrowth, composerMeasured, COMPOSER_SETTLE_MS, (padding, drawn, measured) => {
 		setComposerHeight(padding);
 		setComposerDrawnHeight(drawn);
-		composerOpens.settledAt(padding);
+		// Settled before the composer worked out its pill, the padding is short: not one to open with later.
+		if (measured) composerOpens.settledAt(padding);
 	});
 	const measureComposer = useCallback((event: LayoutChangeEvent) => {
 		const height = event.nativeEvent.layout.height;
@@ -1346,6 +1349,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 					otherAgents={otherAgents}
 					restingInset={chatKeyboard.restingInset}
 					openDeficit={composerDeficit}
+					openDeficitMeasured={composerMeasured}
 					fieldGrowth={composerFieldGrowth}
 					dockRiseOverride={chatKeyboard.dockRiseOverride}
 					openingTurnId={startupView?.openingTurnId}

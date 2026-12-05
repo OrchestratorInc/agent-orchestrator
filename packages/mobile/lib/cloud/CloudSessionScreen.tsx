@@ -202,12 +202,15 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 	// React state of the conversation's: padding that followed the field put a
 	// new line over the last message for a quarter second, then jumped.
 	const composerFieldGrowth = useSharedValue(0);
+	// Whether the composer has worked out `composerDeficit` (ChatComposer's `openDeficitMeasured`).
+	const composerMeasured = useSharedValue(false);
 	const [composerOpens] = useState(() => composerOpening("cloud"));
 	// Whether the composer is a request card, read where it lays out (above the card's own state).
 	const composerIsCard = useRef(false);
-	const settleComposer = useComposerPadding(composerDeficit, composerFieldGrowth, COMPOSER_SETTLE_MS, (padding) => {
+	const settleComposer = useComposerPadding(composerDeficit, composerFieldGrowth, composerMeasured, COMPOSER_SETTLE_MS, (padding, _drawn, measured) => {
 		setComposerHeight(padding);
-		composerOpens.settledAt(padding);
+		// Settled before the composer worked out its pill, the padding is short: not one to open with later.
+		if (measured) composerOpens.settledAt(padding);
 	});
 	const measureComposer = useCallback((event: LayoutChangeEvent) => {
 		const height = event.nativeEvent.layout.height;
@@ -899,6 +902,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 					onConfigOption={chooseOption}
 					restingInset={chatKeyboard.restingInset}
 					openDeficit={composerDeficit}
+					openDeficitMeasured={composerMeasured}
 					fieldGrowth={composerFieldGrowth}
 					dockRiseOverride={chatKeyboard.dockRiseOverride}
 					startingAgentName={startingAgentName}
