@@ -1164,6 +1164,25 @@ describe("background turns in the orchestrator chat", () => {
 		expect(screen.queryByTestId("background-updates")).not.toBeInTheDocument();
 		expect(screen.getByText("Noted.")).toBeInTheDocument();
 	});
+
+	// Folded, all that is left of such a reply is its first sentence, greyed under the worker's row.
+	it("keeps a reply that asks the user something before its closing line in view", () => {
+		renderOrchestrator([
+			report("t1", 1, "[done] [Find the cause](ao://sessions/proj/proj-286)\nCause found, fix ready."),
+			reply("t1", 2, "Found the cause.\n\nShould I open a PR with the fix? Nothing is pushed yet."),
+		]);
+		expect(screen.queryByTestId("background-updates")).not.toBeInTheDocument();
+		expect(screen.getByText(/Should I open a PR with the fix\?/)).toBeInTheDocument();
+	});
+
+	it("keeps a reply that asks the user to act over several paragraphs in view", () => {
+		renderOrchestrator([
+			report("t1", 1, "[done] [Find the config](ao://sessions/proj/proj-286)\nNo exporter config in the repo."),
+			reply("t1", 2, "**Found:** the repo has no config for the exporter.\n\n**Next:** tell me where that config lives, so I can wire it in."),
+		]);
+		expect(screen.queryByTestId("background-updates")).not.toBeInTheDocument();
+		expect(screen.getByText(/tell me where that config lives/)).toBeInTheDocument();
+	});
 });
 
 describe("agent messages around the user's turns", () => {
