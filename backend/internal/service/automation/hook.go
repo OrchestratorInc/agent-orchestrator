@@ -19,6 +19,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 )
@@ -139,14 +141,14 @@ func (s *Service) Call(ctx context.Context, key string, in CallInput) (CallResul
 
 func validateHook(secret, header string, filters []string, dedupe string) error {
 	if (secret == "") != (header == "") {
-		return fmt.Errorf("a signing secret and its header go together")
+		return errors.Errorf("a signing secret and its header go together")
 	}
 	if header != "" && !hookHeaderName.MatchString(header) {
-		return fmt.Errorf("signature header %q is not a header name", header)
+		return errors.Errorf("signature header %q is not a header name", header)
 	}
 	for _, line := range filters {
 		if strings.ContainsAny(line, "\r\n") {
-			return fmt.Errorf("filter %q must be one line", line)
+			return errors.Errorf("filter %q must be one line", line)
 		}
 		if _, err := parseHookFilter(line); err != nil {
 			return err
@@ -154,11 +156,11 @@ func validateHook(secret, header string, filters []string, dedupe string) error 
 	}
 	placeholders := hookPlaceholder.FindAllStringSubmatch(dedupe, -1)
 	if strings.TrimSpace(dedupe) != "" && len(placeholders) == 0 {
-		return fmt.Errorf("dedupe key %q must use a value from the request, such as {{headers.X-GitHub-Delivery}}", dedupe)
+		return errors.Errorf("dedupe key %q must use a value from the request, such as {{headers.X-GitHub-Delivery}}", dedupe)
 	}
 	for _, m := range placeholders {
 		if !hookPath.MatchString(m[1]) {
-			return fmt.Errorf("dedupe key %q must start with body, headers or query", m[1])
+			return errors.Errorf("dedupe key %q must start with body, headers or query", m[1])
 		}
 	}
 	return nil
@@ -314,7 +316,7 @@ func parseHookFilter(line string) (hookFilter, error) {
 	}
 	f.path = strings.TrimSpace(f.path)
 	if !hookPath.MatchString(f.path) {
-		return hookFilter{}, fmt.Errorf("filter %q must start with body, headers or query", line)
+		return hookFilter{}, errors.Errorf("filter %q must start with body, headers or query", line)
 	}
 	return f, nil
 }

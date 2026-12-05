@@ -1390,7 +1390,10 @@ export function steerAnnotations(content: SteerContent = []): ChatAnnotationSumm
 const BOT_CONTEXT_OPEN = "<ao-bot-context>";
 const BOT_CONTEXT_CLOSE = "</ao-bot-context>";
 
-/** Drops the bot settings the daemon added to the end of a user's message; the bot reads them, the user never sees them. */
+/**
+ * Drops the bot-settings envelope an earlier build (the 2026-12-04 nightly) added to the end of a user's message.
+ * Nothing writes it any more; this only hides it in messages stored then. Remove once no supported build can have stored one.
+ */
 export function withoutBotContext(text: string): string {
 	if (!text.trimEnd().endsWith(BOT_CONTEXT_CLOSE)) return text;
 	const start = text.lastIndexOf(`\n\n${BOT_CONTEXT_OPEN}\n`);
@@ -3299,7 +3302,7 @@ function GenericMcpToolRow({ activity }: { activity: ConversationActivity }) {
 	const step = activityToolStep(activity);
 	// Every tool row has a mark, so none reads as plain text: a built-in step its own,
 	// a question the question mark, and any other call what its kind says it does.
-	const StepMark = step ? stepIcon[step.icon] : isQuestionTool(activity) ? ToolQuestion : toolKindMark(detail?.toolKind);
+	const StepMark = isQuestionTool(activity) ? ToolQuestion : step ? stepIcon[step.icon] : toolKindMark(detail?.toolKind);
 	const name = mcpToolName(activity);
 	const tool = step ? step[stepTense(activity, step)] : name.tool;
 	const sourceLabel = step

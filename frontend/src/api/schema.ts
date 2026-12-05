@@ -1493,7 +1493,7 @@ export interface paths {
         delete: operations["deleteBot"];
         options?: never;
         head?: never;
-        /** Change a bot's name, color, objective or settings */
+        /** Change a bot's name, color or settings */
         patch: operations["updateBot"];
         trace?: never;
     };
@@ -1505,7 +1505,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Replace a bot's repos */
+        /** Replace a bot's repos. Rewrites the home session's REPOS.md */
         put: operations["replaceBotRepos"];
         post?: never;
         delete?: never;
@@ -2741,6 +2741,23 @@ export interface paths {
         get: operations["getMobileStatus"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/mobile/tailscale": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reach this computer from phones only through Tailscale HTTPS, or through Orchestrator's tunnel again */
+        post: operations["setMobileUseTailscale"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7588,7 +7605,7 @@ export interface components {
             plan: components["schemas"]["BotRepoPlan"];
         };
         BotRepoRequest: {
-            /** @description Name workers use with ao spawn --repo. Empty derives it from the folder name. */
+            /** @description The repo's folder name in each of the bot's sessions, and how REPOS.md names it. Empty derives it from the folder name. */
             name?: string;
             /** @description Absolute path of a local git repository. */
             path: string;
@@ -7653,7 +7670,6 @@ export interface components {
             homeSessionId?: string;
             id: string;
             name: string;
-            objective?: string;
             repos: components["schemas"]["BotRepoResponse"][];
             runtime: string;
             settings: components["schemas"]["BotSettings"];
@@ -7667,7 +7683,6 @@ export interface components {
             reviewers?: components["schemas"]["DomainReviewerConfig"][];
             /** @enum {string} */
             role?: "orchestrator";
-            rules?: string;
             version: number;
             worker?: components["schemas"]["RoleOverride"];
         };
@@ -7796,6 +7811,8 @@ export interface components {
         };
         ChatPermissionModesResponse: {
             agents: components["schemas"]["ChatAgentPermissionModes"][];
+            /** @description Asked agents whose Chat readiness check failed, with the reason. An agent with no Chat driver is left out of both lists. */
+            unavailable?: components["schemas"]["UnavailableChatAgent"][];
         };
         CheckProviderKeyRequest: {
             secret?: string;
@@ -9220,7 +9237,6 @@ export interface components {
             /** @description Palette token, such as violet. Defaults to blue. */
             color?: string;
             name: string;
-            objective?: string;
             repos?: components["schemas"]["BotRepoRequest"][];
             settings?: components["schemas"]["BotSettings"];
         };
@@ -9970,6 +9986,7 @@ export interface components {
             securePairing: components["schemas"]["ControllersSecurePairingStatus"];
             tailscaleHost: string;
             tunnel: components["schemas"]["MobileTunnelStatus"];
+            useTailscale: boolean;
             warning: string;
         };
         MobileTunnelStatus: {
@@ -10788,6 +10805,7 @@ export interface components {
             commits: number;
             conflicts: boolean;
             head?: string;
+            remoteAhead?: number;
             remoteBranch?: string;
             remoteHead?: string;
             unpushed: number;
@@ -11383,6 +11401,9 @@ export interface components {
         SetTurnAutoResumeRequest: {
             enabled: null | boolean;
         };
+        SetUseTailscaleRequest: {
+            enabled: null | boolean;
+        };
         SettingsResponse: {
             /** @description A Chat turn refused for a usage limit moves its session to another signed-in account of the same agent with room, and the prompt is retried there once (Settings, Agent accounts). */
             accountHandoff: boolean;
@@ -11646,8 +11667,6 @@ export interface components {
             parentSessionId?: string;
             projectId?: string;
             prompt?: string;
-            /** @description Bot repo names the worker works in. Requires parentSessionId, the bot session that starts the worker. */
-            repos?: string[];
             /** @enum {string} */
             requestedOutput?: "artifact";
             terminateOnPrMerge?: null | boolean;
@@ -11962,7 +11981,6 @@ export interface components {
         UpdateBotRequest: {
             color?: null | string;
             name?: null | string;
-            objective?: null | string;
             settings?: components["schemas"]["BotSettings"];
         };
         UpdateBotsExperienceRequest: {
@@ -21974,6 +21992,66 @@ export interface operations {
             };
             /** @description Forbidden */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    setMobileUseTailscale: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetUseTailscaleRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MobileStatusResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };

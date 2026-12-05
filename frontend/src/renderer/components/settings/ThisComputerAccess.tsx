@@ -2,6 +2,7 @@ import { apiErrorException } from "../../lib/api-error-exception";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
 import { useSettings } from "../../hooks/useSettings";
 import { deleteAccountRemoteHost, listAccountRemoteHosts } from "../../lib/account-remote-hosts";
 import { apiClient } from "../../lib/api-client";
@@ -12,6 +13,7 @@ import { fetchMobileStatus, mobileStatusQueryKey, mobileStatusRefetchInterval, t
 import { InstallCloudflared } from "./InstallCloudflared";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
+import { UseTailscaleRow } from "./UseTailscaleSection";
 
 type MobileStatus = Awaited<ReturnType<typeof fetchMobileStatus>>;
 
@@ -23,11 +25,13 @@ async function disableRemoteAccess() {
 
 /** Puts remote access back the way it was before a turn-on that did not link this computer. */
 async function restoreRemoteAccess(before: MobileStatus) {
-	if (!before.enabled) return disableRemoteAccess();
+	if (!before.enabled) await disableRemoteAccess();
 	// Remote access that was already on stays on. A LAN-only bridge loses the
 	// tunnel again but keeps its password, so a paired phone stays paired.
-	if (!before.noPublicTunnel) return;
-	const restored = await apiClient.POST("/api/v1/mobile/enable-lan-only");
+	if (before.enabled ? !before.noPublicTunnel : !before.useTailscale) return;
+	const restored = before.useTailscale
+		? await apiClient.POST("/api/v1/mobile/tailscale", { body: { enabled: true } })
+		: await apiClient.POST("/api/v1/mobile/enable-lan-only");
 	if (restored.error) throw apiErrorException(restored.error);
 }
 
@@ -67,7 +71,7 @@ export function ThisComputerAccess() {
 
 	const current = status.data;
 	const record = current ? accountHosts.data?.find((host) => host.hostId === current.hostId) : undefined;
-	const on = Boolean(current?.enabled && !current.noPublicTunnel && record);
+	const on = Boolean(current?.enabled && (current.useTailscale || !current.noPublicTunnel) && record);
 	const loaded = current !== undefined && accountHosts.data !== undefined;
 	const loadError = [status.error, accountHosts.error].find((cause) => cause instanceof Error)?.message ?? "";
 
@@ -86,6 +90,13 @@ export function ThisComputerAccess() {
 				const started = await apiClient.POST("/api/v1/mobile/enable");
 				if (started.error || !started.data) throw apiErrorException(started.error);
 				password = started.data.password ?? "";
+			}
+			if (before.useTailscale) {
+				const tailnet = (await apiClient.POST("/api/v1/mobile/tailscale", { body: { enabled: true } })).data?.securePairing;
+				if (!tailnet?.active) throw new AoError("TAILSCALE_NOT_RUNNING", t("mobile.useTailscale.stopped"));
+				({ hostId, added } = await linkThisComputer(cloudBaseUrl, accountId, before.hostId ?? "", password, { url: `https://${tailnet.host}` }));
+				shared = true;
+				return;
 			}
 			// remote-access then moves the tunnel to the fixed address the link gave this computer. When
 			// AO Cloud cannot give it one, it is listed at the quick tunnel's address below, as before.
@@ -135,11 +146,12 @@ export function ThisComputerAccess() {
 	};
 
 	// Linked but not reachable: still starting, or the connector has failed.
-	const unreachable = on && current !== undefined && !tunnelUrl(current);
+	const unreachable = on && current !== undefined && !current.useTailscale && !tunnelUrl(current);
 	const tunnelError = unreachable ? current?.tunnel?.lastError ?? "" : "";
 	let description = t("remote.shareThisComputerDescription");
 	if (pending === true || (unreachable && !tunnelError)) description = t("remote.shareThisComputerStarting");
-	else if (on && record) description = t("remote.shareThisComputerOn", { name: record.label });
+	else if (on && record) description = t(current?.useTailscale ? "remote.shareThisComputerOnTailscale" : "remote.shareThisComputerOn", { name: record.label });
+	else if (current?.useTailscale) description = t("remote.shareThisComputerDescriptionTailscale", "Devices signed in to your account can open this computer through Tailscale.");
 	const shownError = error || tunnelError || loadError;
 
 	return (
@@ -166,6 +178,7 @@ export function ThisComputerAccess() {
 					onCheckedChange={change}
 				/>
 			</SettingsRow>
+			<UseTailscaleRow />
 		</SettingsSection>
 	);
 }
