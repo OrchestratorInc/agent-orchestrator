@@ -553,6 +553,39 @@ and neither does an opted-out desktop. On macOS
 without the menu bar icon, closing the window keeps the app running and is not
 a quit attempt.
 
+### Next-day nudge (desktop)
+
+On a quit (or a hide to the menu bar) during an install's first 24 hours, the
+desktop schedules one notification for about 20 hours later, moved into 09:00
+to 20:00 local time. Every launch, and every new window, cancels it, so only
+someone who has not come back sees it. Windows hands the OS a scheduled toast
+(PowerShell, the app's AppUserModelID); Linux starts a transient systemd user
+timer that runs `notify-send`; macOS sends its APNs device token and the
+rendered text to the nudge sender (`backend/cmd/ao-nudge-sender`), which keeps
+them until they are due or cancelled. The text is in
+`frontend/src/shared/next-day-nudge-copy.ts`. On Windows and Linux it may
+include the latest worker's title, which stays on the machine; the macOS text
+sent to the sender never does (it says "Your last task" instead) and carries
+no session link. The sender stores the token and text only until the nudge is
+sent or cancelled. 20% of installs, chosen by a hash of `install_id`, are a
+holdout: nothing is scheduled, and the same events are sent.
+
+`ao.app.next_day_nudge_scheduled`, at the quit:
+
+| Property | Values |
+| --- | --- |
+| `nudge_arm` | `treatment`, `holdout` |
+| `nudge_template` | `worker_finished`, `worker_started`, `never_started`, `generic` |
+| `nudge_outcome` | `scheduled`, `holdout`, `unsupported` (no systemd-run, no APNs token or no sender configured), `failed` |
+| `nudge_trigger` | `quit`, `hidden_to_tray` |
+| `nudge_due_at` | When it is due (ISO 8601) |
+| `hours_until_due` | Hours from the quit |
+
+`ao.app.next_day_nudge_returned`, at the next launch or window after one was
+recorded: `nudge_arm`, `nudge_template`, `nudge_outcome`, `nudge_due_at`,
+`nudge_was_due` (whether the return came after it was due) and
+`hours_since_quit`. Day-2 return by arm is the measure of the nudge.
+
 ### `ao.notifications.sent`
 
 One per notification per channel. The daemon sends `in_app` when a
