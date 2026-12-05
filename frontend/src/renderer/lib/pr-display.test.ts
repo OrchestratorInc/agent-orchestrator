@@ -1481,7 +1481,8 @@ describe("prQuickStatus", () => {
 	});
 
 	it("splits every listed check the way GitHub colours them", () => {
-		const status = prQuickStatus({ state: "open", ci: "pending" }, checks("passed", "queued", "in_progress", "unknown", "failed", "skipped", "cancelled"));
+		// Failing, since a pending run with a failure shows no count (and so no breakdown).
+		const status = prQuickStatus({ state: "open", ci: "failing" }, checks("passed", "queued", "in_progress", "unknown", "failed", "skipped", "cancelled"));
 		expect(status.checks?.breakdown).toEqual({ passed: 1, failed: 1, running: 3, skipped: 2 });
 		expect(prChecksBreakdownLabel(status.checks!.breakdown)).toBe("1 failing · 3 running · 1 passed · 2 skipped");
 		expect(prChecksBreakdownLabel({ passed: 4, failed: 0, running: 0, skipped: 0 })).toBe("4 passed");
