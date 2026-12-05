@@ -10,11 +10,11 @@ import { useCloudOffering } from "../hooks/useCloudOffering";
 import { cloudSessionsQueryKey, useCloudProjectsQuery, workspaceQueryKeyForHost, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
 import { apiErrorException } from "../lib/api-error-exception";
 import { unsettledMoveHereKey, useMovedHereStore, useUnfinishedMoveStore, useUnsettledMoveHereStore } from "../lib/move-finish";
-import { agentLabel } from "../lib/agent-options";
+import { MoveWarnings } from "./MoveWarnings";
 import { clientForSessionHost } from "../lib/host-clients";
 import { LOCAL_HOST } from "../lib/hosts";
 import { CloudCpError } from "../lib/cloud-cp";
-import { CLOUD_BRANCH_FEATURE, localHarness, MoveError, moveLeftSessionAsItWas, moveSessionHere, TRANSCRIPT_NOT_CAPTURED, type MoveHereResult, type MoveStep, type MoveWarning } from "../lib/move-session";
+import { CLOUD_BRANCH_FEATURE, localHarness, MoveError, moveLeftSessionAsItWas, moveSessionHere, TRANSCRIPT_NOT_CAPTURED, type MoveHereResult, type MoveStep } from "../lib/move-session";
 import { useNavigateToSession } from "../lib/navigate-to-session";
 import { repoKey } from "../lib/repo-key";
 import { moveErrorText, withMoveStateText } from "../lib/cloud-move-state";
@@ -247,22 +247,6 @@ function UncommittedList({ changes }: { changes: { path: string; status: keyof t
 	);
 }
 
-/** What a move left behind that the dialog had said would move, with Cloud's reason. */
-function MoveWarnings({ warnings }: { warnings?: MoveWarning[] }) {
-	const { t } = useTranslation();
-	if (!warnings?.length) return null;
-	return (
-		<ul role="alert" className="space-y-1 text-sm text-warning">
-			{warnings.map((warning) => (
-				<li key={warning.kind}>
-					{warning.kind === "interface"
-						? t("move.warnInterface", { agent: agentLabel(warning.reason) })
-						: t(warning.kind === "transcript" ? "move.warnTranscript" : "move.warnSidecar", { reason: warning.reason })}
-				</li>
-			))}
-		</ul>
-	);
-}
 
 /** The secret environment files a move leaves on this computer; they are never pushed. */
 function WithheldList({ files }: { files: string[] }) {

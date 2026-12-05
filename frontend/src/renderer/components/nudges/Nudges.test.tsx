@@ -156,20 +156,25 @@ describe("in-app nudges", () => {
 		it("at the limit offers Continue on credits when credits are on, and it turns running on credits on", async () => {
 			const credits = { enabled: true, balance: 12, balanceMinutes: 720, pendingMinutes: 0, overflowEnabled: false, low: false };
 			mocks.client.getBilling.mockResolvedValue(billing({ credits }, { window: 360 }));
-			mocks.client.setCreditOverflow.mockResolvedValue({ enabled: true });
+			mocks.client.setCreditOverflow.mockImplementation(async () => {
+				mocks.client.getBilling.mockResolvedValue(billing({ credits: { ...credits, overflowEnabled: true } }, { window: 360 }));
+				return { enabled: true };
+			});
 			renderWith(<CloudChatNudge shared={false} />);
 			fireEvent.click(await screen.findByRole("button", { name: "Continue on credits" }));
 			await waitFor(() => expect(mocks.client.setCreditOverflow).toHaveBeenCalledWith("org-1", true));
 			expect(events("ao.renderer.nudge_clicked")).toEqual([expect.objectContaining({ action: "continue_on_credits", level: "full" })]);
-			expect(screen.getByRole("button", { name: "Upgrade plan" })).toBeInTheDocument();
+			// Running on credits, nothing is paused: the strip goes.
+			await waitFor(() => expect(screen.queryByTestId("nudge-composer-band")).toBeNull());
 		});
 
-		it("does not offer Continue on credits once it is on, or with no credits left", async () => {
+		it("says nothing is paused once it runs on credits, and offers no credits with none left", async () => {
 			const credits = { enabled: true, balance: 12, balanceMinutes: 720, pendingMinutes: 0, overflowEnabled: true, low: false };
 			mocks.client.getBilling.mockResolvedValue(billing({ credits }, { window: 360 }));
 			const on = renderWith(<CloudChatNudge shared={false} />);
-			await screen.findByTestId("nudge-composer-band");
-			expect(screen.queryByRole("button", { name: "Continue on credits" })).toBeNull();
+			await waitFor(() => expect(mocks.client.getBilling).toHaveBeenCalled());
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			expect(screen.queryByTestId("nudge-composer-band")).toBeNull();
 			on.unmount();
 
 			mocks.client.getBilling.mockResolvedValue(billing({ credits: { ...credits, overflowEnabled: false, balance: 0, balanceMinutes: 0 } }, { window: 360 }));
@@ -196,6 +201,33 @@ describe("in-app nudges", () => {
 			renderWith(<CloudChatNudge shared={false} />);
 			await new Promise((resolve) => setTimeout(resolve, 20));
 			expect(screen.queryByTestId("nudge-composer-band")).toBeNull();
+		});
+
+		it("shows nothing in a chat of another org than the selected one, and does not poll for it", async () => {
+			vi.useFakeTimers({ shouldAdvanceTime: true });
+			try {
+				mocks.client.getBilling.mockResolvedValue(billing({}, { window: 360 }));
+				renderWith(<CloudChatNudge shared={false} orgId="org-2" />);
+				await waitFor(() => expect(mocks.client.getBilling).toHaveBeenCalledTimes(1));
+				await vi.advanceTimersByTimeAsync(61_000);
+				expect(mocks.client.getBilling).toHaveBeenCalledTimes(1);
+				expect(screen.queryByTestId("nudge-composer-band")).toBeNull();
+			} finally {
+				vi.useRealTimers();
+			}
+		});
+
+		it("does not keep reading usage for a Free org, which never gets a warning", async () => {
+			vi.useFakeTimers({ shouldAdvanceTime: true });
+			try {
+				mocks.client.getBilling.mockResolvedValue(billing({ entitled: false, plan: "free" }, { window: 360 }));
+				renderWith(<CloudChatNudge shared={false} orgId="org-1" />);
+				await waitFor(() => expect(mocks.client.getBilling).toHaveBeenCalledTimes(1));
+				await vi.advanceTimersByTimeAsync(61_000);
+				expect(mocks.client.getBilling).toHaveBeenCalledTimes(1);
+			} finally {
+				vi.useRealTimers();
+			}
 		});
 
 		it("reads the plan's usage again while the chat stays open", async () => {

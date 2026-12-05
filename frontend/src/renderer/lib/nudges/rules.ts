@@ -132,6 +132,8 @@ export function nearLimitNudge(summary: CloudCpBillingSummary | undefined, confi
 		return candidate.scope === "week" ? candidate : best;
 	}, undefined);
 	if (!pick) return null;
+	// Past the limit on credits, sessions keep running: nothing is paused to warn about.
+	if (pick.level === "full" && runsOnCredits(summary)) return null;
 	const percent = pick.level === "full" ? 100 : Math.min(99, Math.floor(pick.percent));
 	return {
 		kind: "near_limit",
@@ -142,8 +144,19 @@ export function nearLimitNudge(summary: CloudCpBillingSummary | undefined, confi
 		windowHours,
 		...(pick.resetsAt ? { resetsAt: pick.resetsAt } : {}),
 		plan: currentPlan(summary),
-		key: `${pick.scope}:${pick.level}:${pick.resetsAt ?? "unknown"}`,
+		key: `${pick.scope}:${pick.level}:${resetKey(pick.resetsAt)}`,
 	};
+}
+
+/**
+ * A window's reset time as its warning's id names it: to the minute, so the
+ * same window read again (another rendering of the time) keeps its id and a
+ * dismissal holds.
+ */
+function resetKey(iso: string | undefined): string {
+	if (!iso) return "unknown";
+	const at = Date.parse(iso);
+	return Number.isFinite(at) ? new Date(Math.floor(at / 60_000) * 60_000).toISOString() : iso;
 }
 
 /** The plan after the org's, cheapest first as the control plane lists them; undefined on the top plan. */
@@ -200,6 +213,12 @@ export function upgradeNudge(summary: CloudCpBillingSummary | undefined, config:
  * plan's limits on yet, and it has credits to run on. Admission still checks
  * the balance and the concurrent-VM limit; this only decides the button.
  */
+/** Running past the plan's limits on credits: turned on, with credits left to run on. */
+export function runsOnCredits(summary: CloudCpBillingSummary | undefined): boolean {
+	const credits = summary?.credits;
+	return Boolean(credits?.enabled && credits.overflowEnabled && credits.balanceMinutes > 0);
+}
+
 export function canContinueOnCredits(summary: CloudCpBillingSummary | undefined): boolean {
 	const credits = summary?.credits;
 	return Boolean(credits?.enabled && !credits.overflowEnabled && credits.balanceMinutes > 0);

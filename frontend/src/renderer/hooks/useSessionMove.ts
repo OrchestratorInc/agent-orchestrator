@@ -140,7 +140,7 @@ export function useSessionMove(session: WorkspaceSession) {
 	// Checked before anything is pushed, so the dialog can offer to connect
 	// GitHub instead of failing after the push. A failed read does not block:
 	// Cloud still refuses an ungranted repository when the project is made.
-	const githubRepos = useCloudGitHubAppRepositories(org?.id, signedIn && Boolean(newProject) && !finishing);
+	const githubRepos = useCloudGitHubAppRepositories(org?.id, signedIn && Boolean(newProject) && !finishing, { retry: false });
 	const githubGranted = githubRepos.isSuccess
 		? githubRepos.data.some((candidate) => repoKey(candidate.htmlUrl || `https://github.com/${candidate.fullName}`) === repo)
 		: undefined;

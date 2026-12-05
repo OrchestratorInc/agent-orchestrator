@@ -89,6 +89,21 @@ describe("nearLimitNudge", () => {
 		expect(first?.key).not.toBe(next?.key);
 	});
 
+	it("keeps one id for a window whose reset time is rendered again within the minute", () => {
+		const resetsAt = NOW + 2 * HOUR;
+		const first = nearLimitNudge(summary({}, { windowUsedMinutes: 330, windowResetsAt: new Date(resetsAt).toISOString() }), CONFIG, NOW);
+		const again = nearLimitNudge(summary({}, { windowUsedMinutes: 330, windowResetsAt: new Date(resetsAt + 1_234).toISOString() }), CONFIG, NOW);
+		expect(again?.key).toBe(first?.key);
+	});
+
+	it("says nothing at the limit while running on credits, and warns before it as usual", () => {
+		const credits = { enabled: true, balance: 10, balanceMinutes: 600, pendingMinutes: 0, overflowEnabled: true, low: false };
+		expect(nearLimitNudge(summary({ credits }, { windowUsedMinutes: 360 }), CONFIG, NOW)).toBeNull();
+		expect(nearLimitNudge(summary({ credits }, { windowUsedMinutes: 330 }), CONFIG, NOW)?.level).toBe("urgent");
+		// Out of credits, the sessions are paused again.
+		expect(nearLimitNudge(summary({ credits: { ...credits, balance: 0, balanceMinutes: 0 } }, { windowUsedMinutes: 360 }), CONFIG, NOW)?.level).toBe("full");
+	});
+
 	it("reads a window whose reset has passed as reset", () => {
 		expect(nearLimitNudge(summary({}, { windowUsedMinutes: 360, windowResetsAt: new Date(NOW - 1000).toISOString() }), CONFIG, NOW)).toBeNull();
 	});

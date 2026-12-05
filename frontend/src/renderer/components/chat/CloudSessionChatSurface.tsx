@@ -3078,7 +3078,7 @@ export function CloudSessionChatSurface({
 						</>
 					// Nothing else is in the composer's notice slot (an owner alone in a live
 					// session included): the plan's usage warning may take it.
-					) : <CloudChatNudge shared={cloud?.shared === true} />}
+					) : <CloudChatNudge shared={cloud?.shared === true} orgId={cloud?.orgId} />}
 				</>
 			}
 			// Only the sharer's organization can restore it, and a message to an archived

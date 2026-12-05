@@ -17,9 +17,10 @@ export { cloudBillingQueryKey };
  * (contract, billing off): those orgs have no plans to show. The fallback for
  * an older control plane reads the same cache entry to learn the billing mode,
  * but only a self-serve org polls it. refreshMs reads it again on that
- * interval while the caller is mounted.
+ * interval while the caller is mounted (and refreshWhile, if given, holds for
+ * the last summary read).
  */
-export function useCloudBilling(options: { pollUntil?: number; refreshMs?: number } = {}) {
+export function useCloudBilling(options: { pollUntil?: number; refreshMs?: number; refreshWhile?: (summary: CloudCpBillingSummary | undefined) => boolean } = {}) {
 	const { status } = useCloudSession();
 	const { client, ready } = useCloudCp();
 	const offering = useCloudOffering();
@@ -32,10 +33,12 @@ export function useCloudBilling(options: { pollUntil?: number; refreshMs?: numbe
 		refetchOnWindowFocus: offering.selfServeBilling,
 		// Quickly while a Checkout or Portal visit may be changing the plan; otherwise
 		// as often as a caller showing live usage (the free hour's minutes) asks.
-		refetchInterval: () =>
+		// refreshWhile limits that to the summaries the caller can use (not a Free plan's).
+		refetchInterval: (current) =>
 			!offering.selfServeBilling ? false
 				: options.pollUntil && Date.now() < options.pollUntil ? 5_000
-					: options.refreshMs ?? false,
+					: options.refreshMs && (!options.refreshWhile || options.refreshWhile(current.state.data)) ? options.refreshMs
+						: false,
 	});
 	// A trial or plan that just started resumes the sessions the control plane
 	// paused for the free hour: read the sessions again so the resume shows at once.

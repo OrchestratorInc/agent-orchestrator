@@ -17,7 +17,7 @@ import { useCloudSession } from "../cloud-session";
 import { useCloudSuggestionsStore } from "../cloud-suggestions/store";
 import { nudgesConfig, type NudgesConfig } from "./config";
 import { mayShow, useNudgeLedger } from "./ledger";
-import { nearLimitNudge, reengageNudge, tryCloudNudge, upgradeNudge, type Nudge } from "./rules";
+import { nearLimitNudge, paysSelfServe, reengageNudge, tryCloudNudge, upgradeNudge, type Nudge } from "./rules";
 import { reportNudgeClicked, reportNudgeDismissed, reportNudgeShown, type NudgeAction, type NudgeSurface } from "./telemetry";
 
 /** An upgrade suggestion dismissed this many times stays quiet until the plan changes. */
@@ -45,8 +45,10 @@ export const NEAR_LIMIT_REFRESH_MS = 60_000;
  */
 export function useNudgesConfig(options: { refreshMs?: number } = {}): { config: NudgesConfig | null; billing: ReturnType<typeof useCloudBilling> } {
 	const { org } = useCloudOrg();
-	const on = org?.offering?.nudges?.enabled === true;
-	const billing = useCloudBilling(on && options.refreshMs ? { refreshMs: options.refreshMs } : {});
+	// Only a warning that can show polls: near-limit warnings on, and a paid plan
+	// (a Free org never gets one).
+	const poll = Boolean(options.refreshMs) && nudgesConfig(org?.offering?.nudges)?.nearLimit === true;
+	const billing = useCloudBilling(poll ? { refreshMs: options.refreshMs, refreshWhile: paysSelfServe } : {});
 	const { status } = useCloudSession();
 	const raw = billing.offering.org?.offering?.nudges;
 	const config = useMemo(() => (status === "authenticated" ? nudgesConfig(raw) : null), [raw, status]);
@@ -91,11 +93,19 @@ function shownNudge<N extends Nudge>(nudge: N, id: string, surface: NudgeSurface
  * that window resets (a new window is a new instance); a full window cannot
  * be dismissed while its sessions are paused.
  */
-export function useNearLimitNudge(surface: NudgeSurface, options: { shared?: boolean; minLevel?: "warn" | "urgent" } = {}): ShownNudge<NonNullable<ReturnType<typeof nearLimitNudge>>> | null {
+export function useNearLimitNudge(
+	surface: NudgeSurface,
+	options: { shared?: boolean; minLevel?: "warn" | "urgent"; orgId?: string } = {},
+): ShownNudge<NonNullable<ReturnType<typeof nearLimitNudge>>> | null {
+	// A chat from another of the person's orgs than the one selected: the
+	// billing read here is the selected org's, so it says nothing about this one.
+	const { org } = useCloudOrg();
+	const otherOrg = options.orgId !== undefined && options.orgId !== org?.id;
+	const silent = options.shared || otherOrg;
 	// An open chat keeps reading usage, so a warning shows as the window fills
 	// rather than at the next focus; a guest's chat (the owner's plan) does not.
-	const { config, billing } = useNudgesConfig({ refreshMs: surface === "chat" && !options.shared ? NEAR_LIMIT_REFRESH_MS : undefined });
-	const nudge = options.shared ? null : nearLimitNudge(billing.data, config);
+	const { config, billing } = useNudgesConfig({ refreshMs: surface === "chat" && !silent ? NEAR_LIMIT_REFRESH_MS : undefined });
+	const nudge = silent ? null : nearLimitNudge(billing.data, config);
 	const id = nudge ? `near_limit:${billing.orgId}:${nudge.key}` : "";
 	const entry = useNudgeLedger((state) => (id ? state.entries[id] : undefined));
 	if (!nudge) return null;

@@ -144,10 +144,14 @@ export function CloudSuggestionsHost() {
 	});
 
 	const anyLocalRunning = activeProjects.length > 0;
+	// Cloud off, or suggestions switched off: nothing can show, so this Mac is
+	// not read (on macOS each read runs vm_stat and sysctl); the gates still
+	// answer agents and advise from the rest.
+	const idle = !cloudEnabled || !userEnabled;
 	const requests = useQuery({
 		queryKey: agentRequestsQueryKey,
 		queryFn: fetchAgentRequests,
-		refetchInterval: anyLocalRunning ? REQUEST_POLL_MS : REQUEST_IDLE_POLL_MS,
+		refetchInterval: anyLocalRunning && !idle ? REQUEST_POLL_MS : REQUEST_IDLE_POLL_MS,
 		retry: false,
 		staleTime: 0,
 	});
@@ -160,8 +164,7 @@ export function CloudSuggestionsHost() {
 	}, [moveTarget, batchMove]);
 
 	const env: SignalEnvironment = {
-		readSystemLoad,
-		readBattery,
+		...(idle ? {} : { readSystemLoad, readBattery }),
 		workspaces: local.data,
 		projectRepos,
 		movingSessionIds,
@@ -188,10 +191,17 @@ export function CloudSuggestionsHost() {
 	const running = useRef(false);
 	const again = useRef(false);
 
-	const evaluate = useCallback(async () => {
+	const evaluate = useCallback(async (): Promise<boolean> => {
 		const now = Date.now();
+		const started = useCloudSuggestionsStore.getState();
+		// The history as the store holds it now, not as this component last rendered it.
+		const signals = await readSignals({ ...envRef.current, history: started.history }, { now, cache: cache.current });
+		// The signals read the history as it was. An answer (Dismiss, Accept), a
+		// card marked shown or another account signing in while they were read
+		// changed it: publishing now would bring back a card just answered, or
+		// carry one account's cards into another's. Evaluate again instead.
 		const store = useCloudSuggestionsStore.getState();
-		const signals = await readSignals(envRef.current, { now, cache: cache.current });
+		if (store.history !== started.history || store.scope !== started.scope) return false;
 		const evaluation = evaluateSuggestions({ now, signals, appShown: store.appShown });
 		store.publish({ visible: evaluation.visible, signals, now });
 
@@ -200,12 +210,18 @@ export function CloudSuggestionsHost() {
 		const refused = evaluation.decisions.filter(
 			(decision) => decision.ruleId === AGENT_REQUESTED && decision.requestId && decision.blockedBy && FINAL_GATES.has(decision.blockedBy) && !handled.has(decision.requestId) &&
 				// A card already on screen is the person's to answer (accepting it opens
-				// a move, which takes its sessions out of the suggestion); a session
-				// moving now may still stay here if the move is cancelled.
-				!decision.open && !decision.moving,
+				// a move, which takes its sessions out of the suggestion), unless every
+				// session it named is in Cloud already: nothing is left to answer. A
+				// session moving now may still stay here if the move is cancelled.
+				(!decision.open || decision.blockedBy === "in_cloud") && !decision.moving,
 		);
 		if (refused.length > 0) {
-			store.markRequestsHandled(refused.map((decision) => decision.requestId as string));
+			const requestIds = new Set(refused.map((decision) => decision.requestId as string));
+			// Its card is closed with it, so it does not wait out its time in the record.
+			for (const open of Object.values(store.history.open)) {
+				if (open.suggestion.requestId && requestIds.has(open.suggestion.requestId)) store.answer(open.suggestion, "dismissed", now, 0);
+			}
+			useCloudSuggestionsStore.getState().markRequestsHandled([...requestIds]);
 			for (const decision of refused) void reportRequestOutcome(decision.requestId as string, "blocked", decision.blockedBy);
 		}
 
@@ -215,6 +231,7 @@ export function CloudSuggestionsHost() {
 			lastReport.current = { json, at: now };
 			void reportState(report);
 		}
+		return true;
 	}, []);
 
 	// One evaluation at a time; a change that lands during one runs another
@@ -229,7 +246,8 @@ export function CloudSuggestionsHost() {
 			do {
 				again.current = false;
 				// A failed evaluation leaves the last suggestions up; the next tick retries.
-				await evaluate().catch(() => undefined);
+				// One whose history changed under it runs again on the new history.
+				if (!(await evaluate().catch(() => true))) again.current = true;
 			} while (again.current);
 		} finally {
 			running.current = false;
@@ -285,11 +303,16 @@ export function CloudSuggestionsHost() {
 			window.clearTimeout(afterFocus);
 			afterFocus = window.setTimeout(clear, SIGN_IN_ABANDONED_AFTER_FOCUS_MS);
 		};
+		// Back to the browser (a second factor, an email to confirm): the sign-in
+		// goes on, so only staying in the app counts as leaving it.
+		const onBlur = () => window.clearTimeout(afterFocus);
 		window.addEventListener("focus", onFocus);
+		window.addEventListener("blur", onBlur);
 		return () => {
 			window.clearTimeout(expiry);
 			window.clearTimeout(afterFocus);
 			window.removeEventListener("focus", onFocus);
+			window.removeEventListener("blur", onBlur);
 		};
 	}, [signedIn, signingIn]);
 	useEffect(() => {

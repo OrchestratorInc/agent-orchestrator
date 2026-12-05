@@ -57,7 +57,7 @@ func CLIActorType(actorType, commandPath string) string {
 		return "user"
 	}
 	switch normalized {
-	case "ao hooks", "ao report", "ao artifact", "ao artifact add":
+	case "ao hooks", "ao report", "ao artifact", "ao artifact add", "ao cloud advise", "ao cloud suggest":
 		return "agent"
 	}
 	return "system"
@@ -166,8 +166,6 @@ var legacyActorlessUserCLICommands = map[string]struct{}{
 	"ao bot ls":                                 {},
 	"ao bot show":                               {},
 	"ao cloud":                                  {},
-	"ao cloud advise":                           {},
-	"ao cloud suggest":                          {},
 	"ao dev":                                    {},
 	"ao dev import-projects":                    {},
 	"ao doctor":                                 {},

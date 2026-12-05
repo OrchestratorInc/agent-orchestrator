@@ -13,6 +13,7 @@ import { cn } from "../../lib/utils";
 import { useUiStore } from "../../stores/ui-store";
 import type { WorkspaceSession, WorkspaceSummary } from "../../types/workspace";
 import { MoveCloudAccess } from "../MoveCloudAccess";
+import { MoveWarnings } from "../MoveWarnings";
 import { Button } from "../ui/button";
 import {
 	Dialog,
@@ -37,6 +38,8 @@ interface RowState {
 	repo?: string;
 	/** Moved, but finishing the session here failed (MoveResult.completeError). */
 	completeFailed?: boolean;
+	/** Moved, but leaving something behind it said would move (MoveResult.warnings). */
+	warned?: boolean;
 }
 
 function rowStatus(move: SessionMove): RowStatus {
@@ -79,7 +82,8 @@ function MoveSessionsDialogBody({ request }: { request: BatchMoveRequest }) {
 		setRows((current) => {
 			const previous = current[id];
 			if (previous && previous.status === state.status && previous.changes === state.changes && previous.untracked === state.untracked && previous.withheld === state.withheld &&
-				previous.access === state.access && previous.repo === state.repo && previous.completeFailed === state.completeFailed) return current;
+				previous.access === state.access && previous.repo === state.repo && previous.completeFailed === state.completeFailed &&
+				previous.warned === state.warned) return current;
 			return { ...current, [id]: state };
 		});
 	}, []);
@@ -106,7 +110,7 @@ function MoveSessionsDialogBody({ request }: { request: BatchMoveRequest }) {
 		// A session that runs in Cloud but whose copy here could not be finished:
 		// the dialog stays open to say so (as the single move does), and the
 		// recovery the move queued finishes it later.
-		let incomplete = states.some((state) => state?.completeFailed);
+		let incomplete = states.some((state) => state?.completeFailed || state?.warned);
 		// Sessions of one repository share its Cloud project: the first move
 		// creates it when Cloud has none, and the rest move into it.
 		const createdProjects = new Map<string, string>();
@@ -117,7 +121,9 @@ function MoveSessionsDialogBody({ request }: { request: BatchMoveRequest }) {
 			const created = result?.projectId ?? move.createdProjectId();
 			if (move.repo && created && !move.project) createdProjects.set(move.repo, created);
 			if (result) moved += 1;
-			if (result?.completeError) incomplete = true;
+			// Something left behind (a transcript, a sidecar) is said on its row, as
+			// the single move says it, so the dialog stays open to show it.
+			if (result?.completeError || (result?.warnings?.length ?? 0) > 0) incomplete = true;
 		}
 		setRunning(false);
 		setFinished(true);
@@ -169,7 +175,7 @@ function MoveSessionsDialogBody({ request }: { request: BatchMoveRequest }) {
 						</>
 					) : failedCount > 0 ? (
 						<p role="alert" className="text-sm text-settings-label">
-							{t("cloudSuggest.batch.partial", { moved: movedCount, total: sessions.length })}
+							{t("cloudSuggest.batch.partial", { moved: movedCount, total: movableCount })}
 						</p>
 					) : null}
 				</div>
@@ -212,8 +218,9 @@ function BatchMoveRow({ session, onState }: { session: WorkspaceSession; onState
 	const access = status === "unavailable" ? move.access : undefined;
 	const repo = move.repo ? move.repo.split("/").slice(1).join("/") : undefined;
 	const completeFailed = Boolean(move.result?.completeError);
+	const warned = (move.result?.warnings?.length ?? 0) > 0;
 	useEffect(() => {
-		onState(session.id, move, { status, changes, untracked, withheld, access, repo, completeFailed });
+		onState(session.id, move, { status, changes, untracked, withheld, access, repo, completeFailed, warned });
 	});
 	const working = session.activity?.state === "active" || session.activity?.state === "blocked";
 	const detail =
@@ -261,6 +268,7 @@ function BatchMoveRow({ session, onState }: { session: WorkspaceSession; onState
 				>
 					{detail}
 				</span>
+				{status === "moved" ? <MoveWarnings warnings={move.result?.warnings} /> : null}
 			</span>
 			{move.branch ? <span className="min-w-0 max-w-[40%] shrink truncate font-mono text-xs text-settings-muted">{move.branch}</span> : null}
 		</li>

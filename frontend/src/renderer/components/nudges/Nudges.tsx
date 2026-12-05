@@ -237,10 +237,11 @@ function NearLimitBand({ shown }: { shown: ShownNudge<NearLimitNudge> }) {
 /**
  * The plan's usage warning on a Cloud chat's composer: 75% and 90% of the
  * usage window or week, and the limit reached with when it resets. A guest
- * in a shared session (the owner's plan) sees none.
+ * in a shared session (the owner's plan) sees none, and neither does a chat
+ * of another org than the selected one (orgId), whose usage is not read here.
  */
-export function CloudChatNudge({ shared }: { shared: boolean }) {
-	const shown = useNearLimitNudge("chat", { shared });
+export function CloudChatNudge({ shared, orgId }: { shared: boolean; orgId?: string }) {
+	const shown = useNearLimitNudge("chat", { shared, orgId });
 	return shown ? <NearLimitBand shown={shown} /> : null;
 }
 
