@@ -1288,7 +1288,7 @@ func (w *Workspace) ObserveWorkspace(ctx context.Context, info ports.WorkspaceIn
 	// Unit and record separators avoid ambiguity from spaces in subjects. Git
 	// subjects cannot contain a newline, and the bounded output is local-only.
 	logFormat := "%H%x1f%s%x1f%aI%x1e"
-	logOut, err := w.run(ctx, w.binary, "-C", path, "log", "-n", fmt.Sprintf("%d", maxObservedWorkspaceCommits), "--pretty=format:"+logFormat)
+	logOut, err := w.run(ctx, w.binary, "-C", path, "log", "--encoding=UTF-8", "-n", fmt.Sprintf("%d", maxObservedWorkspaceCommits), "--pretty=format:"+logFormat)
 	if err != nil {
 		return ports.WorkspaceObservation{}, fmt.Errorf("gitworktree: observe log: %w", err)
 	}
@@ -2149,7 +2149,7 @@ func (w *Workspace) defaultBranchRemedy(ctx context.Context, repo string) string
 	if out, err := w.run(ctx, w.binary, "-C", repo, "remote"); err == nil && strings.TrimSpace(string(out)) == "" {
 		return "add a remote, or for a single-repository project set the project's default branch,"
 	}
-	return fmt.Sprintf("configure this repository's primary remote and cached HEAD (for example, `git -C %q remote set-head <remote> <branch>`)", repo)
+	return fmt.Sprintf("set the project's default branch in Project Settings, or configure this repository's primary remote and cached HEAD (for example, `git -C %q remote set-head <remote> <branch>`)", repo)
 }
 
 func (w *Workspace) resolveWorktreeRefsWithBudget(ctx context.Context, repo, branch, baseBranch string) (worktreeRefs, error) {
@@ -2229,7 +2229,9 @@ func (w *Workspace) isDirty(ctx context.Context, path string) (bool, error) {
 func (w *Workspace) listRecords(ctx context.Context, repo string) ([]worktreeRecord, error) {
 	out, err := w.run(ctx, w.binary, worktreeListPorcelainArgs(repo)...)
 	if err != nil {
-		return nil, fmt.Errorf("gitworktree: worktree list: %w", err)
+		// repo is always a registered project repository, so a missing .git
+		// here is the project's, not a session worktree's (#8905).
+		return nil, fmt.Errorf("gitworktree: worktree list: %w", notARepoAt(repo, err))
 	}
 	records, err := parseWorktreePorcelain(string(out))
 	if err != nil {

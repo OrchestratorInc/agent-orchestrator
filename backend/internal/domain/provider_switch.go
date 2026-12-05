@@ -29,6 +29,15 @@ type ProviderSwitchResult struct {
 	Warnings        []string
 }
 
+// ProviderSwitchState describes the active chat when a switch-and-send succeeds.
+// A duplicate delivery can report a different agent from the one in the request.
+type ProviderSwitchState struct {
+	Harness        AgentHarness `json:"harness"`
+	ConversationID string       `json:"conversationId"`
+	ActiveBranchID string       `json:"activeBranchId,omitempty"`
+	LatestSequence int64        `json:"latestSequence"`
+}
+
 // ProviderSwitchRequest is what a switch to another provider asks for.
 type ProviderSwitchRequest struct {
 	TargetHarness  AgentHarness
@@ -46,6 +55,11 @@ type ProviderSwitchRequest struct {
 	Ultracode         bool
 	AutoCompactWindow string
 	Force             bool
+	// ResumeTurnID names the usage-limited turn the user is resuming on the target.
+	// That turn failed, so the handoff note would leave its request out; naming it
+	// hands the request over, for the message sent with the switch to carry on with.
+	// It must still be the chat's latest turn. Empty hands over nothing extra.
+	ResumeTurnID string
 	// HandoffNote is the note the target provider starts with. The switch
 	// front door builds it; it is never accepted from a client.
 	HandoffNote string
@@ -59,8 +73,12 @@ type ChatProviderSwitch struct {
 	SourceBranchID string
 	SourceSequence int64
 	Bootstrap      string
-	// AutoCompactWindow is the Claude Code compaction window the target starts with.
+	// AutoCompactWindow is the auto-compaction the target starts with: Claude Code's window, or OpenCode's "off".
 	AutoCompactWindow string
+	// KeepQueue says the chat's queued messages are waiting on a failed turn's queue
+	// hold, not on the source agent's work, so the start carries them over to the
+	// target instead of settling them as work a stopped controller left behind.
+	KeepQueue bool
 }
 
 // ErrProviderAlreadyActive is the cause of a switch to the agent already running.

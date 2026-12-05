@@ -31,6 +31,7 @@ function repeatsPageTitle(title: string, pageTitle: string | null) {
  * is for; it shows only with the heading.
  * `testId` replaces the section's data-testid for suites that are not the
  * settings smoke suite.
+ * `groupClassName` adds classes to the grouped card, e.g. `settings-even-rows`.
  */
 export function SettingsSection({
 	title,
@@ -42,6 +43,7 @@ export function SettingsSection({
 	action,
 	titleAction,
 	testId,
+	groupClassName,
 	children,
 }: {
 	title: string;
@@ -53,6 +55,7 @@ export function SettingsSection({
 	action?: ReactNode;
 	titleAction?: ReactNode;
 	testId?: string;
+	groupClassName?: string;
 	children: ReactNode;
 }) {
 	const pageTitle = useContext(SettingsPageTitleContext);
@@ -65,6 +68,7 @@ export function SettingsSection({
 				grouped
 					? "settings-grouped-rows flex w-full flex-col"
 					: "flex w-full flex-col gap-1.5",
+				grouped && groupClassName,
 			)}
 		>
 			{children}

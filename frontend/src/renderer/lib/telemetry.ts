@@ -2,13 +2,18 @@ import type posthogModule from "posthog-js/dist/module.full.no-external";
 import { setAnalyticsOptedOut } from "./analytics-opt-out";
 import { aoBridge } from "./bridge";
 import {
+	ARTIFACT_LINK_ACCESSES,
 	ARTIFACT_LINK_COPY_SURFACES,
 	ARTIFACT_PUBLISH_BLOCKS,
 	ARTIFACT_PUBLISH_FAILURES,
+	ARTIFACT_RECENT_OPEN_FAILURES,
+	ARTIFACT_RECENT_OWNERS,
+	ARTIFACT_RECENT_REMOVE_ACTIONS,
+	ARTIFACT_RECENT_SOURCES,
 	ARTIFACT_SESSION_SCOPES,
 	ARTIFACT_SIGN_IN_PROMPT_REASONS,
 } from "./artifact-telemetry";
-import { isLoopbackHostname } from "./loopback";
+import { sanitizeSensitiveString } from "../../shared/telemetry-text";
 import { ONBOARDING_EVENTS, onboardingRateLimitKey, sanitizeOnboardingProperties } from "./onboarding-telemetry-schema";
 import { ORCHESTRATOR_SPAWN_SOURCES } from "./orchestrator-spawn-sources";
 import { IMPORTABLE_AGENTS } from "./session-import-agents";
@@ -17,25 +22,26 @@ import { isUiUsageEvent, sanitizeUiUsageProperties } from "./ui-usage-registry";
 import { isWebDistinctId } from "../../shared/cloud-account";
 import { DEFAULT_POSTHOG_HOST, DEFAULT_POSTHOG_PROJECT_KEY } from "../../shared/posthog-config";
 import { EDITOR_IDS } from "../../shared/editor-handoff";
+import { cloudPlan as cloudPlanValue, isPaidCloudPlan, type CloudPlan } from "../../shared/cloud-plan";
 import type { TelemetryInstallContext } from "../../shared/telemetry";
 import { captureExceptionToSentry, initSentry } from "./sentry";
 import { reserveException } from "./reported-errors";
 import { installRendererErrorHandlers } from "../../shared/renderer-error-handlers";
 import { launchProperties, takeLaunchStart } from "./launch-telemetry";
 import { PERFORMANCE_EVENTS, sanitizePerformanceProperties } from "./performance-telemetry-properties";
+import { DAEMON_EXIT_REASONS } from "../../shared/daemon-exit-reason";
+import { EXIT_FEEDBACK_EVENTS, sanitizeExitFeedbackProperties } from "../../shared/exit-feedback";
+
+export { sanitizeExitFeedbackProperties };
 
 const POSTHOG_KEY = import.meta.env.VITE_AO_POSTHOG_KEY?.trim() || DEFAULT_POSTHOG_PROJECT_KEY;
 const POSTHOG_HOST = import.meta.env.VITE_AO_POSTHOG_HOST?.trim() || DEFAULT_POSTHOG_HOST;
 const RELEASE_TAG = "2026-01-30";
 // 3 marks the renamed events; 2 used the ao.v2.* names. Matches the daemon.
 const TELEMETRY_SCHEMA_VERSION = 3;
-const REDACTED_LOCAL_URL = "[redacted-local-url]";
-const REDACTED_LOCAL_PATH = "[redacted-local-path]";
 const ACTIVE_STORAGE_KEY = "ao.telemetry.activeSlotsByDate";
 const ROUTE_VIEW_STORAGE_KEY = "ao.telemetry.routeViewsByDate";
 const UPDATE_FAILURE_STORAGE_KEY = "ao.telemetry.updateFailures.v1";
-const EMBEDDED_LOCAL_URL_PATTERN =
-	/(?:\bfile:\/\/\/\S+|\bapp:\/\/renderer\/\S+|\bhttps?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?\S*)/gi;
 // session_management_summary keeps its shipped exported name; every other
 // event is exported under the name it is captured with.
 const POSTHOG_EVENT_NAME_ALIASES: Record<string, string> = {
@@ -126,6 +132,12 @@ export function reserveCapture(name: string, now = Date.now()): boolean {
 // feature), so several can land in the same minute at launch. Only the daily
 // ceiling applies to them.
 const DAILY_SLOT_EVENTS = new Set(["ao.surfaces.viewed", "ao.features.first_used", "ao.ui.rage_clicked"]);
+
+// One per OS notification, joined to its opens by a hashed ID: a dropped send
+// overstates the open rate, so no minute cap, and a daily backstop matching
+// the daemon's for the same event (its usage ceiling).
+const NOTIFICATION_SEND_EVENT = "ao.notifications.sent";
+const NOTIFICATION_SENDS_PER_DAY = 100_000;
 
 type PendingUpdateDay = { day: string; failure_count: number };
 
@@ -417,11 +429,17 @@ export async function identifyCloudUser(user: { id: string; email: string }): Pr
 	// Switching accounts without a sign-out: never layer B onto A's person.
 	if (identifiedId !== null && identifiedId !== user.id) posthog.reset();
 	registerBaseProperties();
-	posthog.identify(user.id, {
+	const personProperties = {
 		email: user.email,
 		ao_cloud_user_id: user.id,
 		...(githubLogin ? { github_login: githubLogin } : {}),
-	});
+		...cloudPlanPersonProperties(),
+	};
+	const firstAppVersion = telemetryContext.first_app_version;
+	// Set once and never overwritten, so the person keeps the release the
+	// install started on even after it updates.
+	if (typeof firstAppVersion === "string") posthog.identify(user.id, personProperties, { first_app_version: firstAppVersion });
+	else posthog.identify(user.id, personProperties);
 	identifiedId = user.id;
 	identifyCalledFor = user.id;
 	linkPendingWebVisitor(user.id);
@@ -476,6 +494,8 @@ export function clearCloudUser(): void {
 	signInKnown = true;
 	pendingWebVisitor = null;
 	identifyCalledFor = null;
+	// The departing person keeps its last plan; only events and Sentry move to none.
+	setCloudPlan("none", false, false);
 	if (!posthogReady || identifiedId === null) return;
 	identifiedId = null;
 	posthog.reset();
@@ -583,6 +603,74 @@ async function refreshLifetimeSessions(): Promise<boolean> {
 	return true;
 }
 
+// daemon_version: the release of the daemon this desktop is connected to. It
+// differs from app_version when the desktop reuses a running daemon of
+// another release, so it is read from the daemon itself and read again each
+// time the desktop (re)connects.
+const DAEMON_VERSION_PATTERN = /^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$/;
+
+// Only the latest read may write: a slow answer from a daemon the desktop has
+// since left must not replace the current one.
+let daemonVersionGeneration = 0;
+async function refreshDaemonVersion(): Promise<boolean> {
+	const generation = ++daemonVersionGeneration;
+	const version = await Promise.resolve()
+		.then(() => aoBridge.telemetry.getDaemonVersion())
+		.catch(() => null);
+	if (typeof version !== "string" || !DAEMON_VERSION_PATTERN.test(version) || analyticsOptedOut) return false;
+	// A read a newer one superseded did not register: keep retrying.
+	if (generation !== daemonVersionGeneration) return false;
+	if (telemetryContext.daemon_version !== version) {
+		telemetryContext = { ...telemetryContext, daemon_version: version };
+		if (posthogReady) registerBaseProperties();
+	}
+	return true;
+}
+
+let daemonVersionWatched = false;
+/** Watches reconnects, and retries when the launch read (readOk) found no daemon. */
+async function syncDaemonVersion(readOk: boolean): Promise<void> {
+	if (!daemonVersionWatched) {
+		daemonVersionWatched = true;
+		try {
+			aoBridge.daemon.onStatus((status) => {
+				if (status.state === "ready") void refreshDaemonVersion();
+			});
+		} catch {
+			// No status feed (tests, web): the launch-time read stands.
+		}
+	}
+	if (readOk) return;
+	for (const delay of GITHUB_LOGIN_RETRY_MS.slice(0, 3)) {
+		await new Promise((resolve) => setTimeout(resolve, delay));
+		if (analyticsOptedOut) return;
+		if (await refreshDaemonVersion()) return;
+	}
+}
+
+/** The launch read, bounded so a slow daemon never delays the launch events. */
+async function initialDaemonVersion(): Promise<boolean> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	try {
+		return await Promise.race([
+			refreshDaemonVersion(),
+			new Promise<boolean>((resolve) => {
+				timer = setTimeout(() => resolve(false), 1_000);
+			}),
+		]);
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
+/** Live sessions per display status for the ao.app.active heartbeat. */
+async function heartbeatSessionStates(): Promise<Record<string, unknown>> {
+	const states = await Promise.resolve()
+		.then(() => aoBridge.telemetry.getSessionStates())
+		.catch(() => null);
+	return states && typeof states === "object" ? states : {};
+}
+
 // The desktop just created a session: the count it reports has moved.
 const LIFETIME_SESSION_REFRESH_EVENTS = new Set(["ao.tasks.created", "ao.orchestrators.spawned"]);
 
@@ -615,15 +703,39 @@ function enumValue(value: unknown, allowed: ReadonlySet<string>, fallback = "unk
 	return typeof value === "string" && allowed.has(value) ? value : fallback;
 }
 
-export function setCloudTelemetryContext(context: { orgId?: string; orgKind?: string; billingMode?: string }): void {
+export function setCloudTelemetryContext(context: { orgId?: string; orgKind?: string; billingMode?: string; plan?: string; paid?: boolean; trial?: boolean }): void {
 	const next: TelemetryProperties = {
 		cloud_org_kind: enumValue(context.orgKind, CLOUD_ORG_KINDS),
 		cloud_billing_mode: enumValue(context.billingMode, CLOUD_BILLING_MODES),
 	};
 	cloudContext = { ...cloudContext, ...next };
+	const plan = cloudPlanValue(context.plan);
+	const paid = context.paid === true && isPaidCloudPlan(plan);
+	setCloudPlan(plan, paid, true, paid && context.trial === true);
 	void hashedTelemetryID(context.orgId).then((hash) => {
 		cloudContext = hash ? { ...cloudContext, cloud_org_id_hash: hash } : omitKey(cloudContext, "cloud_org_id_hash");
 	});
+}
+
+/**
+ * The plan on every event (cloud_plan, cloud_paid), on the identified person,
+ * and in Electron main, which tags Sentry events with it. Only a change is
+ * passed on; main keeps it in memory and sends nothing itself.
+ */
+function setCloudPlan(plan: CloudPlan, paid: boolean, updatePerson = true, trial = false): void {
+	const planChanged = cloudContext.cloud_plan !== plan;
+	const changed = planChanged || cloudContext.cloud_paid !== paid || cloudContext.cloud_trial !== trial;
+	cloudContext = { ...cloudContext, cloud_plan: plan, cloud_paid: paid, cloud_trial: trial };
+	if (!changed) return;
+	// Sentry keys only on the plan; a trial is a paid plan there.
+	if (planChanged) void Promise.resolve().then(() => aoBridge.telemetry.setPlan(plan)).catch(() => false);
+	if (updatePerson && posthogReady && identifiedId && !analyticsOptedOut) posthog.setPersonProperties(cloudPlanPersonProperties());
+}
+
+function cloudPlanPersonProperties(): TelemetryProperties {
+	return typeof cloudContext.cloud_plan === "string"
+		? { cloud_plan: cloudContext.cloud_plan, cloud_paid: cloudContext.cloud_paid === true, cloud_trial: cloudContext.cloud_trial === true }
+		: {};
 }
 
 function omitKey(properties: TelemetryProperties, key: string): TelemetryProperties {
@@ -823,8 +935,8 @@ const AUTOMATION_PROMPT_LENGTH_BUCKET_SET = new Set(["xs", "s", "m", "l", "xl"])
 
 /**
  * Coarse size of an automation prompt, never the prompt itself. Measured in
- * bytes because that is what the daemon's 4096 cap counts; counting UTF-16
- * units instead would compress the bands for non-Latin prompts.
+ * bytes: counting UTF-16 units instead would compress the bands for
+ * non-Latin prompts.
  */
 export function automationPromptLengthBucket(prompt: string): string {
 	const length = new TextEncoder().encode(prompt).length;
@@ -843,46 +955,22 @@ async function sha256Hex(raw: string): Promise<string> {
 	return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-async function hashedTelemetryID(value: unknown): Promise<string | undefined> {
+export async function hashedTelemetryID(value: unknown): Promise<string | undefined> {
 	if (typeof value !== "string") return undefined;
 	const trimmed = value.trim();
 	if (!trimmed) return undefined;
 	return sha256Hex(trimmed);
 }
 
-function isLocalURL(value: string): boolean {
-	try {
-		const url = new URL(value);
-		return (
-			url.protocol === "file:" ||
-			(url.protocol === "app:" && url.host === "renderer") ||
-			isLoopbackHostname(url.hostname)
-		);
-	} catch {
-		return false;
-	}
-}
-
-function redactEmbeddedLocalURLs(value: string): string {
-	return value.replace(EMBEDDED_LOCAL_URL_PATTERN, REDACTED_LOCAL_URL);
-}
-
-function redactEmbeddedAbsolutePaths(value: string): string {
-	return value
-		.replace(/(?:\/Users\/|\/home\/|\/tmp\/|\/private\/var\/|\/var\/folders\/)\S+/g, REDACTED_LOCAL_PATH)
-		.replace(/\b[A-Za-z]:\\[^\s)]+/g, REDACTED_LOCAL_PATH);
-}
-
-function sanitizeSensitiveString(value: string): string {
-	const trimmed = value.trim();
-	if (!trimmed) return trimmed;
-	if (isLocalURL(trimmed)) return REDACTED_LOCAL_URL;
-	return redactEmbeddedAbsolutePaths(redactEmbeddedLocalURLs(trimmed));
-}
-
 function sanitizePostHogValue(value: unknown): unknown {
 	if (typeof value === "string") return sanitizeSensitiveString(value);
 	if (Array.isArray(value)) return value.map((item) => sanitizePostHogValue(item));
+	// The SDK stamps every event with a Date. Rebuilding it gives {}, and an
+	// immediately sent event such as $identify then goes out with "timestamp": {},
+	// which PostHog does not store. A Date serializes to an ISO string, no path
+	// or URL. Any other object keeps the rebuild, which reads only its own
+	// enumerable values (a URL instance would otherwise serialize its href).
+	if (value instanceof Date) return value;
 	if (value && typeof value === "object") {
 		return Object.fromEntries(Object.entries(value).map(([key, nested]) => [key, sanitizePostHogValue(nested)]));
 	}
@@ -939,6 +1027,7 @@ const CLOUD_FAILURE_STAGES = new Set(["create", "startup"]);
 const CLOUD_UPGRADE_SOURCES = new Set(["settings", "plan_refusal", "banner", "other"]);
 const CLOUD_CODE_PATTERN = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
 const CLOUD_PLAN_PATTERN = /^[a-z][a-z0-9_-]{0,31}$/;
+const PLAN_CHANGE_DIRECTIONS = new Set(["upgrade", "downgrade", "cancel", "same_tier"]);
 
 function cloudCode(value: unknown): string {
 	return typeof value === "string" && CLOUD_CODE_PATTERN.test(value) ? value : "other";
@@ -1003,15 +1092,51 @@ async function sanitizeCloudFunnelProperties(event: string, properties?: Telemet
 		case "ao.renderer.cloud_checkout_completed": {
 			safe.plan = cloudPlan(properties?.plan);
 			if (typeof properties?.trial === "boolean") safe.trial = properties.trial;
+			if (properties?.interval === "month" || properties?.interval === "year") safe.interval = properties.interval;
 			const duration = nonNegativeNumber(properties?.duration_ms);
 			if (duration !== undefined && event === "ao.renderer.cloud_checkout_completed") safe.duration_ms = duration;
 			break;
 		}
+		case "ao.billing.plan_changed":
+			safe.from_plan = cloudPlanValue(properties?.from_plan);
+			safe.to_plan = cloudPlanValue(properties?.to_plan);
+			safe.direction = enumValue(properties?.direction, PLAN_CHANGE_DIRECTIONS);
+			for (const key of ["from_trial", "to_trial"]) {
+				if (typeof properties?.[key] === "boolean") safe[key] = properties[key];
+			}
+			break;
 		case "ao.renderer.cloud_plan_refusal_shown":
 		case "ao.renderer.cloud_limit_reached":
 			safe.code = cloudCode(properties?.code);
 			if (typeof properties?.shown === "boolean") safe.shown = properties.shown;
 			if (properties?.source === "chat") safe.source = "chat";
+			break;
+	}
+	return safe;
+}
+
+// Bring-your-own compute (cloud-telemetry.ts reportCompute*): provider types,
+// closed results and stages, and error codes only.
+const COMPUTE_EVENTS = new Set([
+	"ao.compute_connections.added",
+	"ao.compute_connections.validated",
+	"ao.compute_connections.prepared",
+	"ao.compute_connections.failed",
+]);
+const COMPUTE_PROVIDER_TYPES = new Set(["freestyle", "daytona", "e2b", "boat", "coder"]);
+const COMPUTE_VALIDATION_RESULTS = new Set(["valid", "invalid"]);
+const COMPUTE_FAILURE_STAGES = new Set(["add", "validate", "prepare", "rotate", "delete"]);
+
+function sanitizeComputeProperties(event: string, properties?: TelemetryProperties): TelemetryProperties {
+	const safe: TelemetryProperties = { provider: enumValue(properties?.provider, COMPUTE_PROVIDER_TYPES, "other") };
+	switch (event) {
+		case "ao.compute_connections.validated":
+			safe.result = enumValue(properties?.result, COMPUTE_VALIDATION_RESULTS, "other");
+			if (safe.result === "invalid") safe.code = cloudCode(properties?.code);
+			break;
+		case "ao.compute_connections.failed":
+			safe.stage = enumValue(properties?.stage, COMPUTE_FAILURE_STAGES, "other");
+			safe.code = cloudCode(properties?.code);
 			break;
 	}
 	return safe;
@@ -1028,6 +1153,7 @@ const CLOUD_FUNNEL_EVENTS = new Set([
 	"ao.renderer.cloud_upgrade_viewed",
 	"ao.renderer.cloud_checkout_started",
 	"ao.renderer.cloud_checkout_completed",
+	"ao.billing.plan_changed",
 	"ao.renderer.cloud_plan_refusal_shown",
 	"ao.renderer.cloud_limit_reached",
 ]);
@@ -1037,6 +1163,16 @@ const ORCHESTRATOR_SPAWN_SOURCE_SET = new Set<string>(ORCHESTRATOR_SPAWN_SOURCES
 const EDITOR_ID_SET = new Set<string>(EDITOR_IDS);
 const OPEN_TARGET_KIND_SET = new Set(["editor", "file_manager", "terminal"]);
 const TOPBAR_ACTION_SET = new Set<string>(TOPBAR_ACTIONS);
+// The live-session counts the daemon serves (backend/internal/sessionstates
+// CountKeys): one per display status but terminated, plus the totals.
+const SESSION_STATE_COUNT_KEYS = [
+	...["working", "needs_input", "idle", "no_signal", "exited", "pr_open", "draft", "ci_failed", "review_pending", "changes_requested", "commented", "approved", "mergeable", "merged"].map((status) => `sessions_${status}`),
+	"workers_live",
+	"orchestrators_live",
+	"oldest_needs_input_age_ms",
+] as const;
+// backend/internal/domain/notification.go.
+const NOTIFICATION_TYPE_SET = new Set<string>(["needs_input", "ready_to_merge", "pr_merged", "pr_closed_unmerged", "review_completed", "review_changes_requested", "browser_approval"]);
 const TOPBAR_VIEW_SET = new Set<string>(TOPBAR_VIEWS);
 const SESSION_IMPORT_SURFACE_SET = new Set(["onboarding", "project_board"]);
 const SESSION_IMPORT_SOURCE_SET = new Set(["home_folders", "onboarding", "project_offer", "project_dialog", "settings"]);
@@ -1084,12 +1220,35 @@ function sanitizeArtifactProperties(event: string, properties?: TelemetryPropert
 		case "ao.artifacts.link_copied":
 			candidates = { surface: oneOf(properties?.surface, ARTIFACT_LINK_COPY_SURFACES) };
 			break;
+		case "ao.artifacts.recent_recorded":
+			candidates = {
+				source: oneOf(properties?.source, ARTIFACT_RECENT_SOURCES),
+				access: oneOf(properties?.access, ARTIFACT_LINK_ACCESSES),
+				evicted: flag(properties?.evicted),
+			};
+			break;
+		case "ao.artifacts.recent_opened":
+			candidates = { owner: oneOf(properties?.owner, ARTIFACT_RECENT_OWNERS) };
+			break;
+		case "ao.artifacts.recent_open_failed":
+			candidates = { reason: oneOf(properties?.reason, ARTIFACT_RECENT_OPEN_FAILURES) };
+			break;
+		case "ao.artifacts.recent_removed": {
+			const count = properties?.count;
+			candidates = {
+				action: oneOf(properties?.action, ARTIFACT_RECENT_REMOVE_ACTIONS),
+				count: typeof count === "number" && Number.isInteger(count) && count >= 0 && count <= 100 ? count : undefined,
+			};
+			break;
+		}
 		// sign_in_clicked and unpublished carry no properties.
 	}
 	const safe: TelemetryProperties = {};
 	for (const [key, value] of Object.entries(candidates)) if (value !== undefined) safe[key] = value;
 	return safe;
 }
+
+const EXIT_FEEDBACK_EVENT_SET = new Set<string>(EXIT_FEEDBACK_EVENTS);
 
 function agentList(value: unknown): string | undefined {
 	if (typeof value !== "string") return undefined;
@@ -1102,6 +1261,7 @@ export async function sanitizeRendererProperties(
 	properties?: TelemetryProperties,
 ): Promise<TelemetryProperties> {
 	if (CLOUD_FUNNEL_EVENTS.has(event)) return sanitizeCloudFunnelProperties(event, properties);
+	if (COMPUTE_EVENTS.has(event)) return sanitizeComputeProperties(event, properties);
 	if (ONBOARDING_EVENTS.has(event)) return sanitizeOnboardingProperties(event, properties);
 	if (PERFORMANCE_EVENTS.has(event)) return sanitizePerformanceProperties(event, properties);
 	if (isUiUsageEvent(event)) return sanitizeUiUsageProperties(event, properties);
@@ -1109,6 +1269,11 @@ export async function sanitizeRendererProperties(
 	switch (event) {
 		case "ao.app.active":
 			if (properties?.channel === "renderer") safe.channel = "renderer";
+			// Live sessions per display status (ao.sessions.state_snapshot keys).
+			for (const key of SESSION_STATE_COUNT_KEYS) {
+				const value = nonNegativeNumber(properties?.[key]);
+				if (value !== undefined) safe[key] = Math.round(value);
+			}
 			break;
 		case "ao.routes.viewed":
 			if (typeof properties?.surface === "string" && properties.surface.trim() !== "") {
@@ -1116,6 +1281,11 @@ export async function sanitizeRendererProperties(
 			}
 			break;
 		case "ao.app.loaded":
+			break;
+		case "ao.exit_feedback.shown":
+		case "ao.exit_feedback.answered":
+		case "ao.exit_feedback.dismissed":
+			Object.assign(safe, sanitizeExitFeedbackProperties(event, properties));
 			break;
 		case "ao.agents.missing":
 			if (properties?.reason === "none_installed") safe.reason = properties.reason;
@@ -1207,6 +1377,10 @@ export async function sanitizeRendererProperties(
 		case "ao.artifacts.publish_blocked":
 		case "ao.artifacts.link_copied":
 		case "ao.artifacts.unpublished":
+		case "ao.artifacts.recent_recorded":
+		case "ao.artifacts.recent_opened":
+		case "ao.artifacts.recent_open_failed":
+		case "ao.artifacts.recent_removed":
 			Object.assign(safe, sanitizeArtifactProperties(event, properties));
 			break;
 		case "ao.session_imports.offer_shown":
@@ -1237,9 +1411,27 @@ export async function sanitizeRendererProperties(
 			if (duration !== undefined) safe.duration_ms = duration;
 			break;
 		}
-		case "ao.notifications.opened":
-			if (properties?.target === "pr" || properties?.target === "session") safe.target = properties.target;
+		case "ao.notifications.opened": {
+			if (properties?.target === "pr" || properties?.target === "session" || properties?.target === "threads") safe.target = properties.target;
+			// Joins ao.notifications.sent: same type vocabulary and the same
+			// SHA-256 of the notification ID, never the ID itself.
+			if (typeof properties?.type === "string" && NOTIFICATION_TYPE_SET.has(properties.type)) safe.type = properties.type;
+			if (properties?.channel === "in_app" || properties?.channel === "desktop_os") safe.channel = properties.channel;
+			const idHash = await hashedTelemetryID(properties?.notification_id);
+			if (idHash) safe.notification_id_hash = idHash;
+			const sinceSent = nonNegativeNumber(properties?.ms_since_sent);
+			if (sinceSent !== undefined) safe.ms_since_sent = Math.round(sinceSent);
 			break;
+		}
+		case "ao.notifications.sent": {
+			// The desktop OS toast; the daemon sends in_app and mobile_push.
+			if (typeof properties?.type === "string" && NOTIFICATION_TYPE_SET.has(properties.type)) safe.type = properties.type;
+			if (properties?.channel === "desktop_os") safe.channel = properties.channel;
+			const idHash = await hashedTelemetryID(properties?.notification_id);
+			if (idHash) safe.notification_id_hash = idHash;
+			if (typeof properties?.held_out === "boolean") safe.held_out = properties.held_out;
+			break;
+		}
 		case "ao.renderer.topbar_action_clicked":
 			if (typeof properties?.action === "string" && TOPBAR_ACTION_SET.has(properties.action)) safe.action = properties.action;
 			if (typeof properties?.view === "string" && TOPBAR_VIEW_SET.has(properties.view)) safe.view = properties.view;
@@ -1253,6 +1445,8 @@ export async function sanitizeRendererProperties(
 			if (typeof properties?.code === "string") safe.code = properties.code;
 			if (typeof properties?.exit_code === "number") safe.exit_code = properties.exit_code;
 			if (typeof properties?.signal === "string") safe.signal = properties.signal;
+			// Read from the daemon's last output line in main; only the fixed reason is sent.
+			if (typeof properties?.exit_reason === "string" && (DAEMON_EXIT_REASONS as readonly string[]).includes(properties.exit_reason)) safe.exit_reason = properties.exit_reason;
 			break;
 		case "ao.requests.failed":
 			if (typeof properties?.operation === "string") safe.operation = properties.operation;
@@ -1484,7 +1678,11 @@ export function buildPostHogConfig(distinctId: string, identified = false): Post
 			distinctID: distinctId,
 			isIdentifiedID: identified,
 		},
-		before_send: (event) => (event ? sanitizePostHogCaptureResult(event) : event),
+		before_send: (event) => {
+			if (!event) return event;
+			const safe = sanitizePostHogCaptureResult(event);
+			return handOffExitFeedbackEvent(safe as unknown as Record<string, unknown>) ? null : safe;
+		},
 		session_recording: {
 			maskCapturedNetworkRequestFn: (request) => {
 				if (request.name) {
@@ -1494,6 +1692,44 @@ export function buildPostHogConfig(distinctId: string, identified = false): Post
 			},
 		},
 	};
+}
+
+// Set by before_send when it hands an exit feedback event to main.
+let exitFeedbackHandedOff = false;
+
+/**
+ * The exit feedback events are captured right before the app quits, where the
+ * SDK's batch would die with the window. The SDK still builds each event
+ * (identity, context, cleanup); main posts it and holds the quit until it is
+ * delivered or 2 s pass. Serialized here, so the timestamp leaves as ISO text.
+ */
+export function handOffExitFeedbackEvent(event: Record<string, unknown>): boolean {
+	if (typeof event.event !== "string" || !EXIT_FEEDBACK_EVENT_SET.has(event.event)) return false;
+	try {
+		aoBridge.telemetry.sendExitFeedbackEvent(JSON.parse(JSON.stringify(event)) as Record<string, unknown>);
+		exitFeedbackHandedOff = true;
+		return true;
+	} catch {
+		// Let the SDK try instead.
+		return false;
+	}
+}
+
+/**
+ * Whether the exit feedback prompt may show: usage analytics on and none of its
+ * events silenced by the kill switch. Waits at most 1 s for telemetry to start.
+ */
+export async function exitFeedbackAllowed(): Promise<boolean> {
+	if (analyticsOptedOut) return false;
+	let timeout: ReturnType<typeof setTimeout> | undefined;
+	const ready = await Promise.race([
+		initTelemetry().catch(() => false),
+		new Promise<boolean>((resolve) => {
+			timeout = setTimeout(() => resolve(false), 1_000);
+		}),
+	]);
+	clearTimeout(timeout);
+	return ready && !analyticsOptedOut && !EXIT_FEEDBACK_EVENTS.some((event) => isDeniedEvent(event));
 }
 
 export async function initTelemetry(): Promise<boolean> {
@@ -1514,6 +1750,9 @@ export async function initTelemetry(): Promise<boolean> {
 		installTimestampMs = bootstrap.installTimestampMs;
 		if (bootstrap.daysSinceInstall !== undefined) telemetryContext.days_since_install = bootstrap.daysSinceInstall;
 		if (bootstrap.lifetimeSessions !== undefined) telemetryContext.lifetime_sessions = bootstrap.lifetimeSessions;
+		// The release this install started on; unlike app_version it does not
+		// move on update. Same property and value the daemon stamps.
+		if (bootstrap.firstAppVersion) telemetryContext.first_app_version = bootstrap.firstAppVersion;
 		posthog = await loadPostHog();
 		// Loading the SDK is asynchronous; an opt-out in that gap must prevent
 		// both SDK initialization and the unconditional opt-in below.
@@ -1535,6 +1774,8 @@ export async function initTelemetry(): Promise<boolean> {
 		registerBaseProperties();
 		void syncGithubLogin();
 		if (bootstrap.lifetimeSessions === undefined) void syncLifetimeSessions();
+		// Before the launch events (loaded, active), so they carry it too.
+		void syncDaemonVersion(await initialDaemonVersion());
 		// Typed renderer fault intake has its own main-owned policy gate. PostHog
 		// product analytics are intentionally independent of that preference.
 		void initSentry({
@@ -1561,7 +1802,7 @@ export async function initTelemetry(): Promise<boolean> {
 					: Boolean(
 					posthog.capture(
 						postHogEventName("ao.app.active"),
-						withTelemetryContext(await sanitizeRendererProperties("ao.app.active", { channel: "renderer" })),
+						withTelemetryContext(await sanitizeRendererProperties("ao.app.active", { channel: "renderer", ...(await heartbeatSessionStates()) })),
 					),
 				),
 		});
@@ -1644,6 +1885,8 @@ export async function captureRendererEvent(event: string, properties?: Record<st
 		if (!reserveRouteViewCapture(telemetryStorage(), surface)) return false;
 	} else if (DAILY_SLOT_EVENTS.has(event)) {
 		if (!reserveWindow(dayWindows, event, Date.now(), DAY_MS, EVENTS_PER_NAME_PER_DAY)) return false;
+	} else if (event === NOTIFICATION_SEND_EVENT) {
+		if (!reserveWindow(dayWindows, event, Date.now(), DAY_MS, NOTIFICATION_SENDS_PER_DAY)) return false;
 	} else if (event !== "ao.updates.failed" && !reserveCapture(onboardingRateLimitKey(event, sanitizedProperties) ?? event)) {
 		return false;
 	}
@@ -1685,7 +1928,8 @@ export async function captureRendererEvent(event: string, properties?: Record<st
 	const safeProperties = withTelemetryContext(sanitizedProperties);
 	let captured = false;
 	try {
-		captured = Boolean(posthog.capture(postHogEventName(event), safeProperties));
+		exitFeedbackHandedOff = false;
+		captured = Boolean(posthog.capture(postHogEventName(event), safeProperties)) || exitFeedbackHandedOff;
 		if (captured && LIFETIME_SESSION_REFRESH_EVENTS.has(event)) void refreshLifetimeSessions();
 		return captured;
 	} finally {

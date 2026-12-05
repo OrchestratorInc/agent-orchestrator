@@ -1,12 +1,13 @@
 import * as Crypto from "expo-crypto";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AppState } from "react-native";
-import { getAccountAccessToken, loadAccount, onAccountChange, signInToAccount, signOutOfAccount, type Account } from "../account";
+import { getAccountAccessToken, getAccountState, loadAccountState, onAccountChange, signInToAccount, signOutOfAccount, type Account } from "../account";
 import { clearAccountHosts, syncAccountHosts } from "../accountHosts";
 import { shouldPoll } from "../appStatePoll";
 import { fetch as expoFetch } from "expo/fetch";
 import { router } from "expo-router";
 import { forgetCloudAccountCaches } from "./accountCaches";
+import { cloudBoardSaver, loadCloudBoard } from "./cloudBoard";
 import { forgetCloudDrafts } from "./drafts";
 import { forgetAccountState } from "../forgetLocalState";
 import { collectPages, createCloudClient, type CloudClient } from "./client";
@@ -16,6 +17,7 @@ import { resolveOrganization } from "./org";
 import { mergeCloudProjectLists, upsertCloudProject } from "./standaloneAgents";
 import { presentPlanRefusal } from "./planRefusal";
 import { registerCloudPush, unregisterCloudPush } from "./push";
+import { withDeadline } from "../request";
 import type { CloudMe, CloudOrganization, CloudProject, CloudProviderConnection, CloudSession } from "./types";
 
 export type CloudStatus = "loading" | "signed-out" | "connecting" | "ready" | "error";
@@ -47,7 +49,8 @@ export type CloudState = {
 	notificationsUnread: number;
 	/** Harnesses that can start in Chat; the rest start in the terminal. */
 	chatHarnesses: readonly string[];
-	signIn(): Promise<Account | null>;
+	/** `resume` reopens a sign-in still open in the browser (Android). */
+	signIn(options?: { resume?: boolean }): Promise<Account | null>;
 	/**
 	 * Stops Orchestrator Cloud pushing to this phone, then signs out. Throws
 	 * CloudPushRemovalError, still signed in, when the push registration
@@ -85,6 +88,9 @@ export function useCloud(): CloudState {
 // the unread badge and the sidebar honest without spending battery.
 const LIVE_POLL_MS = 5_000;
 const IDLE_POLL_MS = 30_000;
+// How long sign-out lets a push registration still out land before removing it.
+// Bounded: the token comes from FCM/APNs, and Sign out is the person's action.
+const PUSH_REGISTRATION_WAIT_MS = 5_000;
 // A control plane that doesn't say which harnesses run in Chat starts every
 // session in the terminal, as the desktop reads it.
 const NO_CHAT_HARNESSES: readonly string[] = [];
@@ -92,9 +98,12 @@ const NO_CHAT_HARNESSES: readonly string[] = [];
 /** Sign-out stopped because Orchestrator Cloud would have kept pushing to this phone. */
 export class CloudPushRemovalError extends Error {
 	readonly code: string = "CLOUD_PUSH_REMOVAL_ERROR";
-	constructor() {
+	/** The session expired: there is no token to remove the registration with until the person signs in again. */
+	readonly expired: boolean;
+	constructor({ expired = false }: { expired?: boolean } = {}) {
 		super("Orchestrator Cloud couldn't be told to stop sending this account's notifications to this phone.");
 		this.name = "CloudPushRemovalError";
+		this.expired = expired;
 	}
 }
 
@@ -119,10 +128,12 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 	const orgRef = useRef<CloudOrganization | null>(null);
 	orgRef.current = org;
 	const resolveRef = useRef<() => Promise<void>>(async () => {});
-	// The push registration a connect started, unawaited: sign-out lets it land
-	// before removing it, and starts no other while it runs, so a late PUT can't
+	// The push registration a connect started, unawaited. Sign-out starts no
+	// other, stops one still waiting for its token (`cancelled`), and lets one
+	// already sent (`pushSent`) land before removing it, so a late PUT can't
 	// register the phone again after its removal.
 	const pushRegistration = useRef<Promise<unknown>>(Promise.resolve());
+	const pushSent = useRef({ sent: false });
 	const signingOut = useRef(false);
 	// Projects the phone put in the list itself, by the order they went in: a
 	// read that started before one can't know it, so it keeps those; a read that
@@ -138,6 +149,9 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 	// projects for, so one that never lists (a shared session's) costs one read.
 	const projectsRef = useRef<CloudProject[] | null>(null);
 	const projectsReadFor = useRef(new Set<string>());
+	// Whether this launch's reads have answered: the board is saved only from
+	// them, never from the saved board shown while they are out.
+	const live = useRef({ projects: false, sessions: false });
 
 	const client = useMemo(() => createCloudClient({
 		baseUrl: CLOUD_API_BASE_URL,
@@ -160,6 +174,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 		upsertedProjects.current.clear();
 		projectsRef.current = null;
 		projectsReadFor.current.clear();
+		live.current = { projects: false, sessions: false };
 		setMe(null);
 		setOrg(null);
 		setProjects([]);
@@ -208,6 +223,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 				else upsertedProjects.current.delete(id);
 			}
 			projectsRef.current = next;
+			live.current.projects = true;
 			setProjects(next);
 			setProjectsLoaded(true);
 			setProjectsError(null);
@@ -229,6 +245,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 		try {
 			const items = await collectPages((cursor) => client.listSessions(current.id, { cursor }), 5);
 			if (own !== generation.current) return;
+			live.current.sessions = true;
 			setSessions(items);
 			// A session in a project the list doesn't hold (a standalone agent
 			// started elsewhere) reads as its project only once the projects are read.
@@ -295,6 +312,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 				upsertedProjects.current.clear();
 				projectsRef.current = null;
 				projectsReadFor.current.clear();
+				live.current = { projects: false, sessions: false };
 				setProjects([]);
 				setProjectsLoaded(false);
 				setSessions([]);
@@ -307,7 +325,11 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 			setError(null);
 			setStatus("ready");
 			await Promise.all([refreshProjects(), refreshSessions(), refreshConnections(), refreshNotifications()]);
-			if (!signingOut.current) pushRegistration.current = registerCloudPush(client, { ask: false }).catch(() => {});
+			if (!signingOut.current) {
+			const sending = { sent: false };
+			pushSent.current = sending;
+			pushRegistration.current = registerCloudPush(client, { ask: false, cancelled: () => signingOut.current, sending: () => { sending.sent = true; } }).catch(() => {});
+		}
 		} catch (cause) {
 			if (own !== generation.current) return;
 			setError(cloudErrorMessage(cause));
@@ -316,18 +338,39 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 	}, [client, refreshConnections, refreshNotifications, refreshProjects, refreshSessions]);
 	resolveRef.current = resolve;
 
+	// The account's last board, shown while sign-in and the first reads are
+	// out, so Cloud's rows are there from the first frame rather than arriving
+	// under the person. Only into a workspace still empty: reads that answered
+	// first win, and an organization that resolves to another drops it.
+	const restore = useCallback(async (person: Account) => {
+		const own = generation.current;
+		const board = await loadCloudBoard(person.id);
+		if (!board || own !== generation.current || orgRef.current) return;
+		orgRef.current = board.org;
+		projectsRef.current = board.projects;
+		setMe(board.me);
+		setOrg(board.org);
+		setProjects(board.projects);
+		setProjectsLoaded(true);
+		setSessions(board.sessions);
+		setSessionsLoaded(true);
+	}, []);
+
 	// The account last adopted. Drafts outlive a restart, so they go only when
 	// one account gives way to none or another, never when the app opens.
 	const adopted = useRef<Account | null>(null);
 	// The last account's drafts going: the next one's workspace waits for it,
 	// so no composer (drawn only once Cloud is ready) reads one first.
 	const draftsCleared = useRef<Promise<void>>(Promise.resolve());
-	const adopt = useCallback((next: Account | null) => {
+	// An expired session is no account to use, but it is still the person: what
+	// they left goes only when someone else signs in, not when WorkOS ends it.
+	const adopt = useCallback((next: Account | null, expired?: Account) => {
 		const previous = adopted.current;
-		adopted.current = next;
+		const person = next ?? expired ?? null;
+		adopted.current = person;
 		// So does what the app kept across being closed while it was signed in
 		// (the New task draft, Cloud review comments, the last screen).
-		if (previous && previous.id !== next?.id) draftsCleared.current = Promise.all([forgetCloudDrafts(), forgetAccountState(previous.id)]).then(() => {}, () => {});
+		if (previous && previous.id !== person?.id) draftsCleared.current = Promise.all([forgetCloudDrafts(), forgetAccountState(previous.id)]).then(() => {}, () => {});
 		signingOut.current = false;
 		reset();
 		setAccount(next);
@@ -335,13 +378,35 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 			setStatus("signed-out");
 			return;
 		}
+		void restore(next);
 		void resolve();
-	}, [reset, resolve]);
+	}, [reset, resolve, restore]);
+
+	// What the reads answered is saved for the next launch, and at once when the app leaves the front.
+	useEffect(() => {
+		if (!account || !me || !org || !live.current.projects || !live.current.sessions) return;
+		cloudBoardSaver.schedule({ account: account.id, savedAt: Date.now(), me, org, projects, sessions });
+	}, [account, me, org, projects, sessions]);
+	useEffect(() => {
+		const sub = AppState.addEventListener("change", (next) => { if (next !== "active") void cloudBoardSaver.flush(); });
+		return () => sub.remove();
+	}, []);
 
 	useEffect(() => {
 		let mounted = true;
-		void loadAccount().then((value) => { if (mounted) adopt(value); }).catch(() => { if (mounted) adopt(null); });
-		const off = onAccountChange((value) => { if (mounted) adopt(value); });
+		void loadAccountState().then((value) => {
+			if (!mounted) return;
+			if (value.kind === "expired") adopt(null, value.account);
+			else adopt(value.kind === "signed-in" || value.kind === "refreshing" ? value.account : null);
+		}).catch(() => { if (mounted) adopt(null); });
+		const off = onAccountChange((value, change) => {
+			if (!mounted) return;
+			adopt(value, change?.expired ? adopted.current ?? undefined : undefined);
+			// However the sign-in finished (a callback may even have started the
+			// app), the account's machines come in: Settings, onboarding and the
+			// store's periodic sync share this one sync.
+			if (value) void syncAccountHosts(value).catch(() => {});
+		});
 		return () => { mounted = false; off(); };
 	}, [adopt]);
 
@@ -389,23 +454,27 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 		};
 	}, []);
 
-	const signIn = useCallback(async () => {
-		const value = await signInToAccount();
-		// Same account sync Settings runs: machines linked to this account appear too.
-		if (value) void syncAccountHosts(value).catch(() => {});
-		return value;
-	}, []);
+	const signIn = useCallback((options?: { resume?: boolean }) => signInToAccount(options), []);
 
 	// Push devices belong to the account, not an organization, so this runs
 	// whether or not one was resolved.
 	const signOut = useCallback(async ({ keepPush = false }: { keepPush?: boolean } = {}) => {
 		signingOut.current = true;
-		await pushRegistration.current;
-		const removed = await unregisterCloudPush(client);
+		// A registration still waiting for its token is stopped by `cancelled`,
+		// so that wait is bounded. One already sent is waited for (its PUT is
+		// bounded by the client's timeout): the DELETE must not overtake it.
+		await withDeadline(pushRegistration.current, PUSH_REGISTRATION_WAIT_MS).catch(() => {});
+		if (pushSent.current.sent) await pushRegistration.current;
+		// An expired session has no token to remove the registration with, so
+		// signing out would leave the account's notifications coming: the
+		// person signs in again first, or signs out anyway knowing that.
+		const expired = getAccountState().kind === "expired";
+		const removed = !expired && await unregisterCloudPush(client);
 		if (!removed && !keepPush) {
 			// Still signed in: a later connect may register again.
 			signingOut.current = false;
-			throw new CloudPushRemovalError();
+			// The removal's token refresh may have found the session ended.
+			throw new CloudPushRemovalError({ expired: expired || getAccountState().kind === "expired" });
 		}
 		await signOutOfAccount();
 		await clearAccountHosts().catch(() => {});
