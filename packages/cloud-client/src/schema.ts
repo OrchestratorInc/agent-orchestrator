@@ -6197,7 +6197,7 @@ export interface components {
             activityState: components["schemas"]["SessionActivityState"];
             status: components["schemas"]["SessionStatus"];
             /**
-             * @description Board lane the control plane derived for the session with the shared Kanban reducer the local daemon runs, so a cloud session sits in the lane a local one with the same facts would. Clients place the session here instead of mapping `status`. Absent from older control planes and from responses that do not read the session's pull requests; a client then keeps the lane it already shows.
+             * @description Board lane the control plane derived for the session with the shared Kanban reducer the local daemon runs, so a cloud session sits in the lane a local one with the same facts would. Clients place the session here instead of mapping `status`. Absent from older control planes and from responses that do not read the session's pull requests; a client then places the session by `status`.
              * @enum {string}
              */
             kanbanColumn?: "building" | "validating" | "needs_review" | "ready" | "archive";

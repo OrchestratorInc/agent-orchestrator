@@ -12556,7 +12556,7 @@ components:
             lane a local one with the same facts would. Clients place the
             session here instead of mapping `status`. Absent from older control
             planes and from responses that do not read the session's pull
-            requests; a client then keeps the lane it already shows.
+            requests; a client then places the session by `status`.
         displayStatus:
           type: string
           description: >-
