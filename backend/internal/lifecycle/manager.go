@@ -1019,7 +1019,7 @@ retryProjection:
 		// step ring must still see the event, or a step opened by a pre would
 		// never be closed by its post. No store write follows, so there is no
 		// projection to restore against.
-		if !lateSignal && isToolUseEvent(s.Event) {
+		if isToolUseEvent(s.Event) && (!lateSignal || isPostToolUseEvent(s.Event)) {
 			m.recordStepLocked(id, s, now)
 		}
 		m.mu.Unlock()
@@ -1029,7 +1029,8 @@ retryProjection:
 	// projection that loses its revision race puts the steps back below, and
 	// the retry records the step again against the fresh row.
 	stepsBeforeProjection := m.stepsSnapshotLocked(id)
-	if !lateSignal {
+	// A late post still closes its step: the tool finished. A late pre opens none.
+	if !lateSignal || isPostToolUseEvent(s.Event) {
 		m.recordStepLocked(id, s, now)
 	}
 	project := func(next domain.SessionRecord) (applied, retry bool, err error) {

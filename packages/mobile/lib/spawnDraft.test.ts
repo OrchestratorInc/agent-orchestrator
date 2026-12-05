@@ -194,6 +194,17 @@ describe("the New task draft", () => {
 		expect(requestMatches(restored.request, request.payload, restored.attachments)).toBe(true);
 	});
 
+	// On Cloud an untouched gauge still sends the level it shows, outside the
+	// payload. Picking that same level before the retry changes nothing sent, so
+	// the retry keeps the id and the daemon answers with the task it may have
+	// started instead of starting a second one.
+	it("keeps the request id when the retry picks the level the Start sent unpicked", () => {
+		const request = { id: "req-1", payload: "{\"prompt\":\"Ship it\",\"harness\":\"claude-code\"}", attachments: attachmentsKey([]), effort: "high" };
+		expect(requestMatches(request, "{\"prompt\":\"Ship it\",\"harness\":\"claude-code\",\"effort\":\"high\"}", [])).toBe(true);
+		expect(requestMatches(request, "{\"prompt\":\"Ship it\",\"harness\":\"claude-code\",\"effort\":\"low\"}", [])).toBe(false);
+		expect(requestMatches(request, "{\"prompt\":\"Ship it now\",\"harness\":\"claude-code\",\"effort\":\"high\"}", [])).toBe(false);
+	});
+
 	// After a Start that did not land, the attachments changed: the next Start
 	// sends something else and must not reuse the id the daemon may know.
 	it("does not reuse the request id once the attachments or the request changed", async () => {
