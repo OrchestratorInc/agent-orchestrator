@@ -80,8 +80,8 @@ describe("CreditsSection", () => {
 	it("shows nothing from a control plane without credits", async () => {
 		mocks.client.getBilling.mockResolvedValue(subscribed());
 		renderSection();
-		await screen.findByText("Usage");
-		expect(screen.queryByText("Usage credits")).not.toBeInTheDocument();
+		await screen.findByText("Starter");
+		expect(screen.queryByRole("heading", { name: "Credits" })).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Top up" })).not.toBeInTheDocument();
 	});
 
@@ -90,6 +90,11 @@ describe("CreditsSection", () => {
 		mocks.client.createCreditCheckout.mockResolvedValue({ url: "https://checkout.stripe.test/cs_credits" });
 		renderSection();
 		expect(await screen.findByText("12.5 credits")).toBeInTheDocument();
+		expect(screen.getByRole("heading", { name: "Credits" })).toBeInTheDocument();
+		// Billing keeps plan purchases and credits; session usage and resets live on Usage.
+		expect(screen.queryByRole("heading", { name: "Usage" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("meter")).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: /Reset now/ })).not.toBeInTheDocument();
 		fireEvent.click(screen.getByRole("button", { name: "Top up" }));
 		const input = await screen.findByLabelText("Credits");
 		fireEvent.change(input, { target: { value: "25" } });

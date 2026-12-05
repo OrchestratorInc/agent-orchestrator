@@ -81,13 +81,21 @@ describe("CloudPlanUsage", () => {
 	});
 
 	it("shows the plan, both limits, the days and the slots, with Upgrade in the header when all is well", async () => {
+		mocks.summary = summary({ credits: {
+			enabled: true, balance: 10, balanceMinutes: 600, pendingMinutes: 0, overflowEnabled: false, low: false,
+			topUp: { minCredits: 5, maxCredits: 1000, unitAmount: 100, currency: "usd" },
+		} });
 		const user = userEvent.setup();
 		renderUsage();
 		expect(screen.getByText(/^Pro · Yearly · renews /)).toBeInTheDocument();
 		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 		expect(screen.queryByRole("status")).not.toBeInTheDocument();
+		// Usage owns the session meters; credit purchases remain in Billing.
+		expect(screen.queryByRole("heading", { name: "Credits" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Top up" })).not.toBeInTheDocument();
 		const window = screen.getByRole("meter", { name: "Last 6 hours" });
 		expect(window).toHaveAttribute("aria-valuenow", String(31 * 60));
+		expect(screen.getByRole("meter", { name: "This week" })).toHaveAttribute("aria-valuenow", String(100 * 60));
 		expect(screen.getByText("62%")).toBeInTheDocument();
 		expect(screen.getByText("31 / 50 h")).toBeInTheDocument();
 		expect(screen.getByText(/^Resets in .+ · 19 h left$/)).toBeInTheDocument();
