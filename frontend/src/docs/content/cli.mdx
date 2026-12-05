@@ -347,7 +347,9 @@ Sends a message through the daemon to a running session.
 ao send --session ao-123 --message "Please address the failing test"
 ```
 
-`--session` and `--message` are required for ordinary sends. When called from a session with `AO_SESSION_ID`, Orchestrator prefixes the sender identity.
+`--session` and `--message` are required for ordinary sends. `ao send ao-123 "Please address the failing test"` is the same send; give each value as an argument or with its flag, not both. When called from a session with `AO_SESSION_ID`, Orchestrator prefixes the sender identity.
+
+A plain send prints `Orchestrator accepted the message for <id>; delivery to the agent is not confirmed.` Accepted is not delivered: a busy Chat session queues the message, and a terminal agent may not have submitted it yet. On an idle session, add `--wait` to block until its next turn finishes or asks for an answer; that turn can come from another sender, so check the transcript with `ao session get <id> --transcript 5` to confirm this message was taken up. If the session is in the middle of a turn, a plain send with `--wait` exits 1 without sending; run `ao session wait <id>` first, or add `--steer`.
 
 Use `--steer` to steer an active supported Chat turn or submit a normal turn when idle. `--client-message-id` supplies a stable delivery handle. If delivery is uncertain, recover the recorded result without resending:
 

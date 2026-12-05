@@ -77,6 +77,9 @@ func TestJSONOutputOnSendAndTheSmallCommands(t *testing.T) {
 	if got := run(0, "send", "--session", "api-1", "--message", "run the tests", "--json"); got["sessionId"] != "api-1" || got["wait"] != nil {
 		t.Errorf("send --json = %v", got)
 	}
+	if got := run(0, "send", "api-1", "run the tests", "--json"); got["sessionId"] != "api-1" {
+		t.Errorf("positional send --json = %v", got)
+	}
 	sent = false
 	got := run(0, "send", "--session", "api-1", "--message", "run the tests", "--wait", "--json")
 	if wait, _ := got["wait"].(map[string]any); got["reply"] != "All 12 tests pass." || wait["state"] != "idle" || wait["sessionId"] != "api-1" {
