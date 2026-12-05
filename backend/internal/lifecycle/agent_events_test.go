@@ -134,6 +134,14 @@ func TestAParentTurnEndWaitsForItsChildren(t *testing.T) {
 			{event: "stop-failure", state: domain.ActivityIdle},
 			{event: "terminal-idle", state: domain.ActivityIdle, after: subagentFactTTL},
 		}},
+		{name: "an expired resumed child is not a parent turn", harness: domain.HarnessCodex, want: "s-1:false", steps: []step{
+			{event: "user-prompt-submit", state: domain.ActivityActive},
+			{event: "subagent-start", child: "child-1"},
+			{event: "subagent-stop", child: "child-1"},
+			{event: "stop", state: domain.ActivityIdle},
+			{event: "user-prompt-submit", child: "child-1", state: domain.ActivityActive},
+			{event: "terminal-idle", state: domain.ActivityIdle, after: subagentFactTTL},
+		}},
 		{name: "a child-only turn is not a parent turn", harness: domain.HarnessCodex, want: "s-1:false", steps: []step{
 			{event: "user-prompt-submit", state: domain.ActivityActive},
 			{event: "subagent-start", child: "child-1"},

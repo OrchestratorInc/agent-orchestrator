@@ -960,7 +960,7 @@ retryProjection:
 		m.mu.Unlock()
 		return nil
 	}
-	s, subagentFacts, heldTurnEnd, err := reduceSubagentActivity(rec, s, now)
+	s, subagentFacts, parentEnd, err := reduceSubagentActivity(rec, s, now)
 	if err != nil {
 		m.mu.Unlock()
 		return err
@@ -1048,8 +1048,8 @@ retryProjection:
 			applied, err = m.store.UpdateSessionFromActivitySignal(ctx, next, observedRevision)
 		}
 		if applied {
-			if heldTurnEnd != "" {
-				m.reportTurnEnd(next, heldTurnEnd, false)
+			if parentEnd.held {
+				m.reportTurnEnd(next, parentEnd.event, false)
 			}
 			return applied, false, err
 		}
@@ -1200,8 +1200,13 @@ retryProjection:
 			ender.SessionTurnEnded(next)
 		}
 	}
-	if heldTurnEnd == "" && next.Activity.State == domain.ActivityIdle && (prevState != domain.ActivityIdle || completedIdleTurn) {
-		m.reportTurnEnd(next, s.Event, kimiChild.endsFailedTurn)
+	if next.Activity.State == domain.ActivityIdle && (prevState != domain.ActivityIdle || completedIdleTurn) {
+		switch {
+		case !parentEnd.reduced:
+			m.reportTurnEnd(next, s.Event, kimiChild.endsFailedTurn)
+		case !parentEnd.held && parentEnd.event != "":
+			m.reportTurnEnd(next, parentEnd.event, false)
+		}
 	}
 	for _, ev := range waitingEvents {
 		m.emitTelemetry(ctx, ev)
