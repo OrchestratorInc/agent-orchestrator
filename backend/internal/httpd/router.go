@@ -10,7 +10,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"regexp"
 	"sync"
 	"time"
 
@@ -23,8 +22,10 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
+	"github.com/aoagents/agent-orchestrator/backend/internal/mcpserver"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/computeruse"
 	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
 	"github.com/aoagents/agent-orchestrator/backend/internal/terminal"
 )
@@ -302,8 +303,6 @@ type mcpToolCalledRequest struct {
 	Outcome string `json:"outcome"`
 }
 
-var mcpToolName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
-
 func mountTelemetry(r chi.Router, cfg config.Config, sink ports.EventSink, sessionCounts func(context.Context) map[string]any) {
 	if sink == nil {
 		return
@@ -448,7 +447,7 @@ func mountTelemetry(r chi.Router, cfg config.Config, sink ports.EventSink, sessi
 			return
 		}
 		tool := body.Tool
-		if !mcpToolName.MatchString(tool) {
+		if !mcpserver.IsFixedTool(tool) && !computeruse.OfferedTool(tool) {
 			tool = "other"
 		}
 		callerKind, actorType := telemetryCaller(req.Context(), "user")

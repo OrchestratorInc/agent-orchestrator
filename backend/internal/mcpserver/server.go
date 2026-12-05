@@ -94,7 +94,7 @@ func newServer(daemon Daemon, version string) *server {
 }
 
 func (s *server) reportedToolName(name string) string {
-	if isFixedTool(name) {
+	if IsFixedTool(name) {
 		return name
 	}
 	s.cuaMu.Lock()
@@ -105,7 +105,7 @@ func (s *server) reportedToolName(name string) string {
 	return "other"
 }
 
-func isFixedTool(name string) bool {
+func IsFixedTool(name string) bool {
 	return name == htmlPreviewTool.Name || name == htmlRenderTool.Name || isCatalogTool(name) || isCanvasTool(name)
 }
 
@@ -121,7 +121,7 @@ func needsCuaTools(method string, req mcp.Request) bool {
 		if !ok || call.Params == nil {
 			return true
 		}
-		return !isFixedTool(call.Params.Name)
+		return !IsFixedTool(call.Params.Name)
 	}
 	return false
 }

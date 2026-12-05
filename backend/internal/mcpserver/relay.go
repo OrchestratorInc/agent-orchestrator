@@ -81,7 +81,9 @@ func Run(ctx context.Context, in io.Reader, out io.Writer, version string) error
 	}
 	daemon := NewDaemonClient()
 	s := newServer(daemon, version)
-	s.toolCalled = func(name string, failed bool) { go reportToolCall(daemon, name, failed) }
+	var reports sync.WaitGroup
+	s.toolCalled = func(name string, failed bool) { reports.Go(func() { reportToolCall(daemon, name, failed) }) }
+	defer reports.Wait()
 	return s.serve(ctx, in, out)
 }
 

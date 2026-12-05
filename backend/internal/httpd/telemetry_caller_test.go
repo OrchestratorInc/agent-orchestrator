@@ -116,11 +116,13 @@ func TestMCPToolCalledRouteCapsAndClosesItsValues(t *testing.T) {
 		t.Fatalf("events = %d, want 2: one per tool, outcome and caller each UTC day", got)
 	}
 
-	if code := post(`{"tool":"Drop Table; --","outcome":"ok"}`); code != http.StatusAccepted {
-		t.Fatalf("status = %d, want 202", code)
-	}
-	if last := sink.events[len(sink.events)-1]; last.Payload["tool"] != "other" {
-		t.Fatalf("tool = %#v, want other for a name that is not a tool name", last.Payload["tool"])
+	for _, c := range []struct{ sent, want string }{{"Drop Table; --", "other"}, {"customer_acme", "other"}, {"click", "click"}} {
+		if code := post(`{"tool":"` + c.sent + `","outcome":"error"}`); code != http.StatusAccepted {
+			t.Fatalf("status = %d, want 202", code)
+		}
+		if last := sink.events[len(sink.events)-1]; last.Payload["tool"] != c.want {
+			t.Fatalf("tool %q = %#v, want %q", c.sent, last.Payload["tool"], c.want)
+		}
 	}
 
 	for _, body := range []string{`{"tool":"session_read","outcome":"maybe"}`, `{"tool":"session_read"}`, `{"tool":"session_read","outcome":"ok","args":{}}`} {
