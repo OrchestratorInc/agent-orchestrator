@@ -80,7 +80,7 @@ func (cc *cloudCLI) doKey(ctx context.Context, method, path, idempotencyKey stri
 		if !ok {
 			return needsUser(err)
 		}
-		return cc.reauthAndRetry(ctx, conn, action, method, path, idempotencyKey, body, out)
+		return cc.reauthAndRetry(ctx, conn, err, action, method, path, idempotencyKey, body, out)
 	}
 	return cloudCallError(err)
 }
@@ -120,14 +120,15 @@ func reauthAction(method, path string) (string, bool) {
 // device flow, and the refused request is sent once more with that fresh
 // WorkOS access token as the bearer. The token is used for this one request
 // only and never saved; no WorkOS refresh token is kept either. A service
-// key, or a run with no person at a terminal, cannot confirm and exits 3.
-func (cc *cloudCLI) reauthAndRetry(ctx context.Context, conn *cloudConn, action, method, path, idempotencyKey string, body, out any) error {
+// key, or a run with no person at a terminal, cannot confirm and exits 3,
+// keeping AO Cloud's refusal (code REAUTH_REQUIRED in --json errors).
+func (cc *cloudCLI) reauthAndRetry(ctx context.Context, conn *cloudConn, refusal error, action, method, path, idempotencyKey string, body, out any) error {
 	lower := strings.ToLower(action[:1]) + action[1:]
 	switch {
 	case conn.serviceKey:
-		return needsUser(fmt.Errorf("%s needs a person to confirm their sign-in, which a service key cannot do; run it as yourself after `ao cloud login`, at a terminal (AO Cloud answered %s)", lower, reauthRequiredCode))
+		return needsUser(fmt.Errorf("%s needs a person to confirm their sign-in, which a service key cannot do; run it as yourself after `ao cloud login`, at a terminal (%w)", lower, refusal))
 	case currentClientContext() != "interactive":
-		return needsUser(fmt.Errorf("%s needs you to confirm your sign-in in a browser; run the command again at a terminal (AO Cloud answered %s)", lower, reauthRequiredCode))
+		return needsUser(fmt.Errorf("%s needs you to confirm your sign-in in a browser; run the command again at a terminal (%w)", lower, refusal))
 	}
 	status := cc.ctx.deps.Err
 	if _, err := fmt.Fprintf(status, "%s needs you to confirm your sign-in.\n", action); err != nil {

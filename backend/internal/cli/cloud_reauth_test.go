@@ -122,3 +122,18 @@ func TestCloudLoginStoresNothingWhenTheExchangeFails(t *testing.T) {
 		t.Fatalf("a sign-in was saved: %v", err)
 	}
 }
+
+// With --json, a refusal no person could confirm keeps AO Cloud's code.
+func TestCloudSudoModeJSONErrorKeepsTheCode(t *testing.T) {
+	f := signedIn(t)
+	f.refuseUnlessFresh("POST "+orgBase+"/service-keys", func(w http.ResponseWriter, _ *http.Request) {
+		writeFakeJSON(w, http.StatusCreated, map[string]any{})
+	})
+	previous := currentClientContext
+	currentClientContext = func() string { return "script" }
+	t.Cleanup(func() { currentClientContext = previous })
+	out, _, err := executeCLIRoot(t, Deps{ProcessAlive: func(int) bool { return false }}, "cloud", "key", "create", "--name", "ci", "--json")
+	if ExitCode(err) != exitNeedsInput || out != "" || !strings.Contains(err.Error(), `"code":"REAUTH_REQUIRED"`) || !strings.Contains(err.Error(), "confirm your sign-in") {
+		t.Fatalf("exit %d, stdout %q, err %v", ExitCode(err), out, err)
+	}
+}
