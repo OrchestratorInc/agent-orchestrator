@@ -32,6 +32,19 @@ describe("BrowserScreencast", () => {
 		await cast.stop();
 		expect(sendCommand).toHaveBeenCalledWith("Page.stopScreencast");
 	});
+	it("takes no screencast lease when stopped while Page.enable is pending", async () => {
+		let enabled: (() => void) | undefined;
+		const sendCommand = vi.fn((method: string) =>
+			method === "Page.enable" ? new Promise<undefined>((resolve) => { enabled = () => resolve(undefined); }) : Promise.resolve(undefined),
+		);
+		const cast = new BrowserScreencast({ on: vi.fn(), off: vi.fn(), sendCommand }, vi.fn(), vi.fn());
+		const starting = cast.start();
+		await cast.stop();
+		enabled?.();
+		await starting;
+		expect(sendCommand).not.toHaveBeenCalledWith("Page.startScreencast", expect.anything());
+	});
+
 	it("captures bounded frames when the native surface stops painting and stops on teardown", async () => {
 		vi.useFakeTimers();
 		try {
