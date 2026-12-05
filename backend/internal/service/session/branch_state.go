@@ -17,15 +17,17 @@ type branchStateWriter interface {
 	SetSessionBranchState(ctx context.Context, id domain.SessionID, state domain.SessionBranchState) (bool, error)
 }
 
-// branchStateRemote is the remote AO pushes session branches to.
-const branchStateRemote = "origin"
+// defaultBranchRemote is the remote preferred for a branch's pushed state when
+// git names no push remote for it and the branch is on several remotes.
+const defaultBranchRemote = "origin"
 
 type branchTarget struct {
-	rec      domain.SessionRecord
-	branch   string // empty on a detached HEAD
-	head     string // detached HEAD commit
-	baseRefs []string
-	baseSHA  string
+	rec       domain.SessionRecord
+	commonDir string // the repository's common git dir, keying its remote cache
+	branch    string // empty on a detached HEAD
+	head      string // detached HEAD commit
+	baseRefs  []string
+	baseSHA   string
 	// pr is the session PR the Files tab compares against, when there is one.
 	// Its target branch is the base the provider counts the PR against, so it
 	// outranks the session's recorded base, which can be a stale fork's.
@@ -40,8 +42,10 @@ type branchTarget struct {
 	remotesUnread bool
 }
 
-// branchRemoteURLs is one worktree's effective remote configuration.
-// The branch can activate conditional includes without a config file changing.
+// branchRemoteURLs is one worktree's effective remote URLs by remote name,
+// kept with the branch it was read on (a conditional include can depend on
+// it), every config file git read to answer, included files among them, and
+// those files' stats when they were read.
 type branchRemoteURLs struct {
 	branch string
 	files  []string
@@ -121,11 +125,12 @@ func (s *Service) reconcileBranchStates(ctx context.Context, writer branchStateW
 		}
 		defaultBranch := defaultBranchForProject(project.rec, project.ok)
 		target := branchTarget{
-			rec:      rec,
-			branch:   branch,
-			head:     head,
-			baseRefs: branchBaseRefs(rec.Metadata.DiffBaseRef, defaultBranch),
-			baseSHA:  strings.TrimSpace(rec.Metadata.DiffBaseSHA),
+			rec:       rec,
+			commonDir: commonDir,
+			branch:    branch,
+			head:      head,
+			baseRefs:  branchBaseRefs(rec.Metadata.DiffBaseRef, defaultBranch),
+			baseSHA:   strings.TrimSpace(rec.Metadata.DiffBaseSHA),
 		}
 		// A failed PR read leaves this session on its recorded base rather
 		// than stopping every other session's refresh.
@@ -168,12 +173,21 @@ func (s *Service) reconcileBranchStates(ctx context.Context, writer branchStateW
 	return nil
 }
 
-func (s *Service) reconcileBranchTarget(ctx context.Context, writer branchStateWriter, target branchTarget, tips map[string]string) error {
+func (s *Service) reconcileBranchTarget(ctx context.Context, writer branchStateWriter, target branchTarget, tips refTips) error {
 	local := target.head
-	remote := ""
+	remote, remoteName, remoteRef := "", "", ""
 	if target.branch != "" {
-		local = tips["refs/heads/"+target.branch]
-		remote = tips["refs/remotes/"+branchStateRemote+"/"+target.branch]
+		local = tips.shas["refs/heads/"+target.branch]
+		remotes := func() (map[string]string, bool) {
+			return s.repoRemoteURLs(ctx, target.commonDir, target.rec.Metadata.WorkspacePath)
+		}
+		var ok bool
+		if remoteName, remoteRef, ok = branchRemoteRef(target.branch, local, tips, remotes); !ok {
+			// The remotes could not be read, so which one has the branch is
+			// unknown: keep the last facts and leave the fingerprint to retry.
+			return nil
+		}
+		remote = tips.shas[remoteRef]
 	}
 	if local == "" {
 		return nil // unborn branch
@@ -181,19 +195,19 @@ func (s *Service) reconcileBranchTarget(ctx context.Context, writer branchStateW
 	base := target.baseSHA
 	baseRef := ""
 	for _, ref := range target.baseRefs {
-		if sha := tips[ref]; sha != "" {
+		if sha := tips.shas[ref]; sha != "" {
 			base, baseRef = sha, ref
 			break
 		}
 	}
 	prTip := ""
 	if target.prRef != "" {
-		prTip = tips[target.prRef]
+		prTip = tips.shas[target.prRef]
 	}
 	rec := target.rec
 	// The PR's facts are part of the fingerprint: a provider base update or a
 	// fetch of the PR's target moves the count without any session ref moving.
-	fingerprint := target.branch + " " + local + " " + remote + " " + base + " " + baseRef +
+	fingerprint := target.branch + " " + local + " " + remoteRef + " " + remote + " " + base + " " + baseRef +
 		" " + target.pr.TargetBranch + " " + target.pr.BaseSHA + " " + target.prRef + " " + prTip
 	root := rec.Metadata.WorkspacePath
 	if rec.BranchState != nil && s.branchTips[rec.ID] == fingerprint {
@@ -214,7 +228,8 @@ func (s *Service) reconcileBranchTarget(ctx context.Context, writer branchStateW
 	if target.hasPR {
 		sha, ref, ok, snapshotMissing, known := prBranchBase(ctx, root, target.pr, target.prRef, prTip)
 		if !known {
-			// Git could not determine the base. Keep the last facts and retry.
+			// Git could not determine the base: write nothing and keep the
+			// fingerprint, so the next pass decides again.
 			return nil
 		}
 		if ok {
@@ -256,16 +271,21 @@ func (s *Service) reconcileBranchTarget(ctx context.Context, writer branchStateW
 	case "":
 		state.Unpushed = state.Commits
 	case local:
-		state.RemoteBranch = branchStateRemote + "/" + target.branch
+		state.RemoteBranch = remoteName + "/" + target.branch
 		state.RemoteHead = remote
 	default:
-		unpushed, ok := gitRevListCount(ctx, root, remote+".."+local)
+		// One call counts both sides: the commits still to push, and the
+		// commits the remote branch has that the local one lacks (someone else
+		// pushed, or the remote was force-moved), which a plain push would be
+		// refused for or would overwrite.
+		unpushed, remoteAhead, ok := gitLeftRightCount(ctx, root, local, remote)
 		if !ok {
 			return nil
 		}
-		state.RemoteBranch = branchStateRemote + "/" + target.branch
+		state.RemoteBranch = remoteName + "/" + target.branch
 		state.RemoteHead = remote
 		state.Unpushed = unpushed
+		state.RemoteAhead = remoteAhead
 	}
 	if rec.BranchState == nil || *rec.BranchState != state {
 		if _, err := writer.SetSessionBranchState(ctx, rec.ID, state); err != nil {
@@ -281,10 +301,22 @@ func (s *Service) reconcileBranchTarget(ctx context.Context, writer branchStateW
 	return nil
 }
 
+// refTips is one repository's ref tips, read by readRefTips.
+type refTips struct {
+	// shas maps each listed ref to its commit.
+	shas map[string]string
+	// pushRemotes maps a local branch ref to the remote git pushes it to, when
+	// git config names one (branch.<name>.pushRemote, remote.pushDefault, or
+	// branch.<name>.remote).
+	pushRemotes map[string]string
+}
+
 // readRefTips lists the branch, remote, and base tips of every target in one
-// repository with a single git process.
-func readRefTips(ctx context.Context, targets []branchTarget) (map[string]string, bool) {
-	args := []string{"for-each-ref", "--format=%(objectname) %(refname)"}
+// repository with a single git process. A branch's remote-tracking refs are
+// read on every remote, not only origin: a session branch can live on any
+// remote it was pushed to.
+func readRefTips(ctx context.Context, targets []branchTarget) (refTips, bool) {
+	args := []string{"for-each-ref", "--format=%(objectname) %(refname) %(push:remotename)"}
 	seen := map[string]bool{}
 	add := func(ref string) {
 		if !seen[ref] {
@@ -295,7 +327,10 @@ func readRefTips(ctx context.Context, targets []branchTarget) (map[string]string
 	for _, target := range targets {
 		if target.branch != "" {
 			add("refs/heads/" + target.branch)
-			add("refs/remotes/" + branchStateRemote + "/" + target.branch)
+			// The branch on every remote, at any depth: a remote's name can
+			// itself contain a slash (team/fork). Which part of a matched ref
+			// names the remote is settled against git config in branchRemoteRef.
+			add("refs/remotes/**/" + target.branch)
 		}
 		for _, ref := range target.baseRefs {
 			add(ref)
@@ -306,15 +341,88 @@ func readRefTips(ctx context.Context, targets []branchTarget) (map[string]string
 	}
 	out, err := gitWorkspaceOutput(ctx, targets[0].rec.Metadata.WorkspacePath, args...)
 	if err != nil {
-		return nil, false
+		return refTips{}, false
 	}
-	tips := map[string]string{}
+	tips := refTips{shas: map[string]string{}, pushRemotes: map[string]string{}}
 	for _, line := range strings.Split(out, "\n") {
-		if sha, ref, ok := strings.Cut(strings.TrimSpace(line), " "); ok {
-			tips[ref] = sha
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		tips.shas[fields[1]] = fields[0]
+		if len(fields) > 2 && strings.HasPrefix(fields[1], "refs/heads/") {
+			tips.pushRemotes[fields[1]] = fields[2]
 		}
 	}
 	return tips, true
+}
+
+// branchRemoteRef picks the remote-tracking ref that says how much of branch is
+// pushed, and the remote it belongs to. The remote git config names for the
+// branch wins when it has the branch. Otherwise, of the configured remotes
+// that have the branch, one at the local tip is preferred (it is the one the
+// work was pushed to), then origin, then the first by name, so the choice is
+// stable. An empty ref means no remote has the branch.
+//
+// A ref's path alone does not say which remote owns it: for a branch
+// fork/topic, refs/remotes/team/fork/topic may be remote team/fork's topic.
+// So a fallback candidate counts only when it names a configured remote,
+// which also lets a remote whose own name has a slash be found.
+// remotes reads them, and is called only when there is a candidate to check;
+// ok is false when that read failed.
+func branchRemoteRef(branch, local string, tips refTips, remotes func() (map[string]string, bool)) (remote, ref string, ok bool) {
+	if configured := tips.pushRemotes["refs/heads/"+branch]; configured != "" {
+		if ref := "refs/remotes/" + configured + "/" + branch; tips.shas[ref] != "" {
+			return configured, ref, true
+		}
+	}
+	suffix := "/" + branch
+	var candidates []string
+	for name := range tips.shas {
+		rest, isRemote := strings.CutPrefix(name, "refs/remotes/")
+		if !isRemote {
+			continue
+		}
+		remote, matches := strings.CutSuffix(rest, suffix)
+		if !matches || remote == "" {
+			continue
+		}
+		candidates = append(candidates, remote)
+	}
+	if len(candidates) == 0 {
+		return "", "", true
+	}
+	configured, read := remotes()
+	if !read {
+		return "", "", false
+	}
+	known := candidates[:0]
+	for _, remote := range candidates {
+		if _, isConfigured := configured[remote]; isConfigured {
+			known = append(known, remote)
+		}
+	}
+	candidates = known
+	if len(candidates) == 0 {
+		return "", "", true
+	}
+	rank := func(remote string) int {
+		switch {
+		case local != "" && tips.shas["refs/remotes/"+remote+suffix] == local:
+			return 0
+		case remote == defaultBranchRemote:
+			return 1
+		default:
+			return 2
+		}
+	}
+	sort.Slice(candidates, func(i, j int) bool {
+		if ri, rj := rank(candidates[i]), rank(candidates[j]); ri != rj {
+			return ri < rj
+		}
+		return candidates[i] < candidates[j]
+	})
+	return candidates[0], "refs/remotes/" + candidates[0] + suffix, true
 }
 
 // branchBaseRefs returns the full ref names the session's diff base resolves
@@ -361,6 +469,8 @@ func (s *Service) attachPRRefs(ctx context.Context, commonDir string, targets []
 		if !targets[i].hasPR {
 			continue
 		}
+		// Each worktree reads its own effective config: linked worktrees can
+		// set remotes in config.worktree or through on-branch includes.
 		remotes, readOK := s.repoRemoteURLs(ctx, commonDir, targets[i].rec.Metadata.WorkspacePath)
 		if !readOK {
 			targets[i].remotesUnread = true
@@ -375,8 +485,8 @@ func (s *Service) attachPRRefs(ctx context.Context, commonDir string, targets []
 // prRemote names the remote whose URL is the PR's repository, preferring
 // origin when several are.
 func prRemote(remotes map[string]string, pr domain.PullRequest) string {
-	if remoteURLMatchesPR(remotes[branchStateRemote], pr) {
-		return branchStateRemote
+	if remoteURLMatchesPR(remotes[defaultBranchRemote], pr) {
+		return defaultBranchRemote
 	}
 	names := make([]string, 0, len(remotes))
 	for name := range remotes {
@@ -409,9 +519,10 @@ func (s *Service) repoRemoteURLs(ctx context.Context, commonDir, root string) (u
 		// pass asks again.
 		return nil, false
 	}
-	// Watch both files even when they do not exist or supply no entries yet.
+	// Watch both files even when they do not exist or supply no entries yet,
+	// so a remote or include added to either later is noticed.
 	for _, path := range []string{filepath.Join(commonDir, "config"), filepath.Join(gitDir, "config.worktree")} {
-		if !slices.Contains(files, path) {
+		if path = filepath.Clean(path); !slices.Contains(files, path) {
 			files = append(files, path)
 		}
 	}

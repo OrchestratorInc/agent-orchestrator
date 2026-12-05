@@ -2,7 +2,8 @@ import { useEffect, useRef, type ReactNode, type Ref } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useCloudCp } from "../hooks/useCloudCp";
-import { CloudCpError } from "../lib/cloud-cp";
+import { isSharedLinkUnavailable } from "../lib/artifacts";
+import type { CloudCpArtifactShareView } from "../lib/cloud-cp";
 import { fileMediaKind } from "../lib/file-media";
 import { PanelMessage, RetryButton } from "./WorkspaceDiffView";
 
@@ -32,9 +33,19 @@ export type SharedMediaSource = {
 	refresh: () => void;
 };
 
-export function SharedArtifactFrame({ frameRef, linkId, onShown, renderMedia, title }: {
+/** The account a shared link was viewed with: the control plane and the person signed in to it. */
+export type SharedViewAccount = { baseUrl: string; userId: string };
+
+export function SharedArtifactFrame({ frameRef, linkId, onFailed, onShown, onViewed, renderMedia, title, unavailableAction }: {
 	/** The page's frame, for the comments bridge; a video has none. */
 	frameRef?: Ref<HTMLIFrameElement>;
+	/** Called once when the link does not open: gone or not shared with them (404, 403), or another error, after its retry. */
+	onFailed?: (reason: "not_found" | "error") => void;
+	/**
+	 * Called once when the control plane says the link opens for this account,
+	 * with what it said and the account it was asked for. Never on a failed check.
+	 */
+	onViewed?: (view: CloudCpArtifactShareView, account: SharedViewAccount) => void;
 	/** Called once there is something to see: the page loaded, or a message in its place. */
 	onShown?: () => void;
 	linkId: string;
@@ -45,6 +56,8 @@ export function SharedArtifactFrame({ frameRef, linkId, onShown, renderMedia, ti
 	 */
 	renderMedia?: (contentUrl: string, shown: () => void, source: SharedMediaSource) => ReactNode;
 	title: string;
+	/** Shown under "no longer shared" (404, 403), such as a way to forget the link. */
+	unavailableAction?: ReactNode;
 }) {
 	const { t } = useTranslation();
 	const { client, ready, baseUrl, userId } = useCloudCp();
@@ -54,18 +67,39 @@ export function SharedArtifactFrame({ frameRef, linkId, onShown, renderMedia, ti
 		enabled: ready,
 		staleTime: 5 * 60_000,
 		gcTime: 0,
-		retry: (count, error) => !(error instanceof CloudCpError && error.status === 404) && count < 1,
+		retry: (count, error) => !isSharedLinkUnavailable(error) && count < 1,
 		queryFn: ({ signal }) => client.viewArtifactShare(linkId, { signal }),
 	});
 	const onShownRef = useRef(onShown);
 	onShownRef.current = onShown;
+	const onViewedRef = useRef(onViewed);
+	onViewedRef.current = onViewed;
+	const onFailedRef = useRef(onFailed);
+	onFailedRef.current = onFailed;
+	// Each is said once per link shown: a refetch for a fresh token is not another open.
+	const viewed = view.data;
+	const viewedSaid = useRef(false);
+	useEffect(() => {
+		if (!viewed || viewedSaid.current) return;
+		viewedSaid.current = true;
+		onViewedRef.current?.(viewed, { baseUrl, userId });
+	}, [viewed, baseUrl, userId]);
+	const failure = view.isError && !view.isFetching
+		? isSharedLinkUnavailable(view.error) ? "not_found" : "error"
+		: null;
+	const failureSaid = useRef(false);
+	useEffect(() => {
+		if (!failure || failureSaid.current) return;
+		failureSaid.current = true;
+		onFailedRef.current?.(failure);
+	}, [failure]);
 	// A message (sign in, gone, error) is something to see; a page is once it loads.
 	const showsMessage = !ready || view.isError;
 	useEffect(() => {
 		if (showsMessage) onShownRef.current?.();
 	}, [showsMessage]);
 	if (!ready) return <PanelMessage>{t("artifacts.sharedSignIn")}</PanelMessage>;
-	if (view.error instanceof CloudCpError && view.error.status === 404) return <PanelMessage>{t("artifacts.sharedUnavailable")}</PanelMessage>;
+	if (isSharedLinkUnavailable(view.error)) return <PanelMessage action={unavailableAction}>{t("artifacts.sharedUnavailable")}</PanelMessage>;
 	if (view.isError) return <PanelMessage action={<RetryButton onClick={() => { void view.refetch(); }} />}>{t("artifacts.accessError")}</PanelMessage>;
 	if (!view.data) return <PanelMessage>{t("files.loading")}</PanelMessage>;
 	if (renderMedia) {
