@@ -1,5 +1,3 @@
-import { Cpu } from "@/components/app-icons";
-import type { CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 import { useCloudOffering } from "../hooks/useCloudOffering";
 import { useComputeConnections, useComputeProviders } from "../hooks/useCompute";
@@ -7,7 +5,6 @@ import { computeFailureText, computeProviderLabel } from "../lib/compute";
 import { useUiStore } from "../stores/ui-store";
 import type { WorkspaceSession } from "../types/workspace";
 import { Button } from "./ui/button";
-import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
 type SessionComputeFact = NonNullable<NonNullable<WorkspaceSession["cloud"]>["compute"]>;
 type StartupErrorFact = NonNullable<WorkspaceSession["cloud"]>["startupError"];
@@ -32,44 +29,6 @@ export function useSessionComputeConnection(orgId: string | undefined, compute: 
 		connectionLabel: connection?.label,
 		canOpen: offering.org?.role === undefined || offering.canManageBilling,
 	};
-}
-
-/**
- * The session topbar's compute badge: where a session on the org's own
- * compute runs. For an admin it opens the connection in Settings > Compute;
- * for anyone else it is a label. Nothing for AO Cloud sessions.
- */
-export function SessionComputeBadge({ orgId, compute, style }: { orgId?: string; compute?: SessionComputeFact; style?: CSSProperties }) {
-	const { t } = useTranslation();
-	const openGlobalSettings = useUiStore((state) => state.openGlobalSettings);
-	const connection = useSessionComputeConnection(orgId, compute);
-	if (!connection) return null;
-	const tooltip = t("compute.badge.runsOn", { label: connection.label, provider: connection.provider });
-	const content = (
-		<>
-			<Cpu className="size-icon-md" aria-hidden="true" />
-			<span data-compact-label className="max-w-40 truncate text-xs">{connection.label}</span>
-		</>
-	);
-	return (
-		<Tooltip>
-			<TooltipTrigger asChild>
-				<span className="inline-flex" style={style} data-session-compute="">
-					{connection.canOpen ? (
-						<Button type="button" size="sm" variant="quiet" data-priority="secondary" aria-label={tooltip}
-							onClick={() => openGlobalSettings("compute", connection.connectionLabel ? { focusSetting: connection.connectionLabel } : undefined)}>
-							{content}
-						</Button>
-					) : (
-						<span className="inline-flex h-7 items-center gap-1.5 px-2 text-muted-foreground" role="note" aria-label={tooltip} tabIndex={0}>
-							{content}
-						</span>
-					)}
-				</span>
-			</TooltipTrigger>
-			<TooltipContent side="bottom">{tooltip}</TooltipContent>
-		</Tooltip>
-	);
 }
 
 type FailureProps = {

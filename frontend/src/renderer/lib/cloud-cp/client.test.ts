@@ -1084,3 +1084,23 @@ describe("Cloud usage credits routes", () => {
 		expect(calls[0]![1].body).toBe(JSON.stringify({ enabled: true }));
 	});
 });
+
+describe("the org's default cloud sandbox", () => {
+	// Bring-your-own compute follows the Coder flow: a connection is made the
+	// org's default through the same route, and a member's 403 is the role's.
+	it("makes a compute connection the default with defaultProvider byo, without re-resolving the org on a 403", async () => {
+		const onForbidden = vi.fn();
+		const answers = [
+			new Response(JSON.stringify({ providers: ["freestyle"], defaultProvider: "freestyle", defaultComputeConnectionId: "c-1" }), { status: 200, headers: { "Content-Type": "application/json" } }),
+			new Response(JSON.stringify({ error: "Forbidden", code: "ORG_ADMIN_REQUIRED", message: "admins", requestId: "r" }), { status: 403, headers: { "Content-Type": "application/json" } }),
+		];
+		const fetchImpl = vi.fn(async () => answers.shift()!);
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl, onForbidden });
+		await expect(client.putOrgDefaultComputeConnection("o", "c-1")).resolves.toMatchObject({ defaultComputeConnectionId: "c-1" });
+		await expect(client.putOrgDefaultComputeConnection("o", "c-1")).rejects.toMatchObject({ status: 403, code: "ORG_ADMIN_REQUIRED" });
+		expect(onForbidden).not.toHaveBeenCalled();
+		const calls = fetchImpl.mock.calls as unknown as Array<[string, RequestInit]>;
+		expect(`${calls[0]![1].method} ${calls[0]![0]}`).toBe("PUT https://cloud.example.test/api/cloud/v1/orgs/o/sandbox-provider");
+		expect(calls[0]![1].body).toBe(JSON.stringify({ defaultProvider: "byo", computeConnectionId: "c-1" }));
+	});
+});

@@ -2,8 +2,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { createRendererCloudCpClient } from "../hooks/useCloudCp";
 import type { CloudCpAgentProvider, CloudCpProviderConnection } from "./cloud-cp";
 import { CLOUD_AGENT_PROVIDERS } from "./cloud-agents";
-import { BYO_COMPUTE_FEATURE, resolveCloudOffering, selectActiveOrganization } from "./cloud-offering";
-import { projectDefaultComputeConnectionId } from "./compute";
+import { selectActiveOrganization } from "./cloud-offering";
 import { settingsQueryKey, type Settings } from "../hooks/useSettings";
 import { seedCreatedFreestyleSession } from "../hooks/useWorkspaceQuery";
 import { captureRendererEvent } from "./telemetry";
@@ -65,19 +64,6 @@ export function resolveConfiguredOrchestratorHarness(
 		: undefined;
 }
 
-/**
- * The compute connection a project's orchestrator is created on: the project's
- * default (config.defaultComputeConnectionId) while the org has bring-your-own
- * compute, else none (AO Cloud). The workers it spawns inherit it on the
- * control plane, so this is where a project's sessions follow its default.
- */
-export function cloudOrchestratorComputeConnectionId(
-	project: { config?: Record<string, unknown> } | undefined,
-	features: readonly string[],
-): string | undefined {
-	return features.includes(BYO_COMPUTE_FEATURE) ? projectDefaultComputeConnectionId(project?.config) : undefined;
-}
-
 /** Spawns a cloud orchestrator session for the project and returns its id. */
 export async function spawnCloudOrchestrator(queryClient: QueryClient, projectId: string): Promise<string> {
 	const settings = queryClient.getQueryData<Settings>(settingsQueryKey);
@@ -105,7 +91,6 @@ export async function spawnCloudOrchestrator(queryClient: QueryClient, projectId
 	const project = projects?.items.find((candidate) => candidate.id === projectId);
 	const harness = resolveConfiguredOrchestratorHarness(project, connections) ?? selectCloudOrchestratorHarness(connections);
 	if (!harness) throw new Error("Connect a Cloud coding agent before spawning an orchestrator.");
-	const computeConnectionId = cloudOrchestratorComputeConnectionId(project, resolveCloudOffering(me, undefined, false, orgId)?.features ?? []);
 	try {
 		// No provider: the control plane runs the session on the project's stored
 		// provider (config.sandboxProvider), else the org's default.
@@ -121,8 +106,6 @@ export async function spawnCloudOrchestrator(queryClient: QueryClient, projectId
 			// worker; do not duplicate them as a visible user message.
 			prompt: "",
 			defaultInterfaceMode: cloudDefaultInterfaceMode(settings),
-			// The project's default compute; the workers it spawns run there too.
-			...(computeConnectionId ? { computeConnectionId } : {}),
 		});
 		seedCreatedFreestyleSession(queryClient, baseUrl, orgId, session);
 		void captureRendererEvent("ao.renderer.cloud_orchestrator_spawn_succeeded", { project_id: projectId });

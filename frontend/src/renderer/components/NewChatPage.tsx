@@ -41,7 +41,6 @@ import { fetchDevices, isPhone, mobileDevicesQueryKey } from "./settings/MobileD
 import { useUiStore } from "../stores/ui-store";
 import { BareTopbarDragStrip } from "./BareTopbarDragStrip";
 import { CloudMark } from "./CloudMark";
-import { ComputePicker } from "./ComputePicker";
 import { ProjectIcon } from "./ProjectIcon";
 import { SessionTabsTopbar } from "./PageTopbar";
 import { useTaskLaunch, type LaunchReplay } from "./TaskComposer";
@@ -591,8 +590,6 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 				composerTray={
 					<>
 						<NewChatProjectPicker projectId={projectId} hostId={hostId} disabled={frozen || report} onChange={(project) => void navigate({ to: "/new", search: { project, host: hostId }, replace: true })} />
-						{/* Where a Cloud task runs, beside the project: shown only with your own compute to pick. */}
-						{task.compute.offered ? <ComputePicker value={task.compute.value} options={task.compute.options} disabled={frozen || report} onChange={task.compute.choose} /> : null}
 						{hostId ? null : <MobileConnected />}
 					</>
 				}

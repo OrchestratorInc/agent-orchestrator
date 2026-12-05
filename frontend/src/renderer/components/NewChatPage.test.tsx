@@ -78,8 +78,6 @@ vi.mock("./TaskComposer", () => ({
 		remoteLoadErrorAction: h.remoteLoadErrorAction,
 		submitMode: undefined,
 		isCloudProject: h.isCloudProject,
-		// No compute to pick unless the org has bring-your-own compute.
-		compute: { offered: false, value: "", options: [], choose: () => undefined },
 		canSubmit: h.canSubmit,
 		catalogProjectId: "proj-1",
 		launchSnapshot: () => ({ ...h.replay }),

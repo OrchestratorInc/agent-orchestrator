@@ -95,6 +95,12 @@ export interface CloudCpOffering {
 	 * with "byo_compute" in features (bring-your-own compute). Absent otherwise.
 	 */
 	computeProviders?: string[];
+	/**
+	 * The org's own compute connection that is its default cloud sandbox, or
+	 * null when the default is a built-in provider. Absent from a control plane
+	 * that cannot make a connection the default.
+	 */
+	defaultComputeConnectionId?: string | null;
 }
 
 /** GET /me */

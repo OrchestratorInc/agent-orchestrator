@@ -1048,13 +1048,10 @@ const COMPUTE_EVENTS = new Set([
 	"ao.compute_connections.validated",
 	"ao.compute_connections.prepared",
 	"ao.compute_connections.failed",
-	"ao.sessions.compute_picked",
 ]);
-const COMPUTE_PROVIDER_TYPES = new Set(["freestyle", "daytona", "e2b", "boat", "coder", "ao_cloud"]);
+const COMPUTE_PROVIDER_TYPES = new Set(["freestyle", "daytona", "e2b", "boat", "coder"]);
 const COMPUTE_VALIDATION_RESULTS = new Set(["valid", "invalid"]);
 const COMPUTE_FAILURE_STAGES = new Set(["add", "validate", "prepare", "rotate", "delete"]);
-const COMPUTE_KINDS = new Set(["ao_cloud", "byo"]);
-const COMPUTE_PICK_SOURCES = new Set(["default", "chosen"]);
 
 function sanitizeComputeProperties(event: string, properties?: TelemetryProperties): TelemetryProperties {
 	const safe: TelemetryProperties = { provider: enumValue(properties?.provider, COMPUTE_PROVIDER_TYPES, "other") };
@@ -1066,10 +1063,6 @@ function sanitizeComputeProperties(event: string, properties?: TelemetryProperti
 		case "ao.compute_connections.failed":
 			safe.stage = enumValue(properties?.stage, COMPUTE_FAILURE_STAGES, "other");
 			safe.code = cloudCode(properties?.code);
-			break;
-		case "ao.sessions.compute_picked":
-			safe.kind = enumValue(properties?.kind, COMPUTE_KINDS, "other");
-			safe.source = enumValue(properties?.source, COMPUTE_PICK_SOURCES, "other");
 			break;
 	}
 	return safe;

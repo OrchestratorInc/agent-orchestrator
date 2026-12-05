@@ -6,7 +6,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { appI18n } from "../i18n";
 import { useUiStore } from "../stores/ui-store";
 import { CloudSessionStartupError } from "./CloudSessionStartupError";
-import { SessionComputeBadge } from "./SessionCompute";
 import { TooltipProvider } from "./ui/tooltip";
 
 const mocks = vi.hoisted(() => ({
@@ -45,30 +44,6 @@ describe("a session on the org's own compute", () => {
 		}] });
 		mocks.client.listChatEvents.mockReset().mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
 		useUiStore.setState({ settingsModal: null });
-	});
-
-	it("names its connection in the top bar, and opens it for an admin", async () => {
-		wrap(<SessionComputeBadge orgId="org-1" compute={byo} />);
-		const badge = await screen.findByRole("button", { name: "Runs on Team Daytona (Daytona)" });
-		expect(badge).toHaveTextContent("Team Daytona");
-		await userEvent.click(badge);
-		expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global", section: "compute", focusSetting: "Team Daytona" });
-	});
-
-	it("is a plain label for a member, and absent for Orchestrator Cloud or without byo_compute", async () => {
-		mocks.offering = { byoCompute: true, canManageBilling: false, org: { id: "org-1", role: "member" } };
-		const { unmount } = wrap(<SessionComputeBadge orgId="org-1" compute={byo} />);
-		expect(await screen.findByRole("note", { name: "Runs on Team Daytona (Daytona)" })).toBeInTheDocument();
-		expect(screen.queryByRole("button")).toBeNull();
-		unmount();
-		const cloud = wrap(<SessionComputeBadge orgId="org-1" compute={{ kind: "ao_cloud", provider: "freestyle" }} />);
-		expect(cloud.container).toBeEmptyDOMElement();
-		cloud.unmount();
-		mocks.client.listComputeConnections.mockClear();
-		mocks.offering = { byoCompute: false, canManageBilling: true, org: { id: "org-1", role: "admin" } };
-		const off = wrap(<SessionComputeBadge orgId="org-1" compute={byo} />);
-		expect(off.container).toBeEmptyDOMElement();
-		expect(mocks.client.listComputeConnections).not.toHaveBeenCalled();
 	});
 
 	it("says the customer's account refused the start, and links the connection", async () => {

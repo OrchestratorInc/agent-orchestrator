@@ -9,6 +9,7 @@ import { useCloudOrg } from "../../hooks/useCloudOrg";
 import { computeConnectionsQueryKey, useComputeConnections, useComputeProviders } from "../../hooks/useCompute";
 import { useOrgCoderConfig } from "../../hooks/useOrgCoderConfig";
 import { CloudCpError, type CloudCpComputeConnection, type CloudCpComputeProvider, type CloudCpComputeProviderField } from "../../lib/cloud-cp";
+import { cloudMeQueryKey } from "../../lib/cloud-offering";
 import {
 	reportComputeConnectionAdded,
 	reportComputeConnectionFailed,
@@ -212,6 +213,8 @@ function ComputeSettingsSectionInner({ titleHidden }: { titleHidden?: boolean })
 						setDeleting(null);
 						queryClient.setQueriesData<CloudCpComputeConnection[]>({ queryKey: computeConnectionsQueryKey }, (current) => current?.filter((connection) => connection.id !== removed.id));
 						void refresh();
+						// A connection that was the org's default cloud sandbox falls back to a built-in one.
+						void queryClient.invalidateQueries({ queryKey: cloudMeQueryKey });
 					}}
 				/>
 			) : null}

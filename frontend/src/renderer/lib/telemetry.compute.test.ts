@@ -16,8 +16,6 @@ describe("bring-your-own compute telemetry", () => {
 			.toEqual({ provider: "boat" });
 		expect(await sanitizeRendererProperties("ao.compute_connections.failed", { provider: "e2b", stage: "rotate", code: "Invalid token for team acme" }))
 			.toEqual({ provider: "e2b", stage: "rotate", code: "other" });
-		expect(await sanitizeRendererProperties("ao.sessions.compute_picked", { kind: "byo", provider: "daytona", source: "chosen", connection_id: "c-1" }))
-			.toEqual({ kind: "byo", provider: "daytona", source: "chosen" });
 		// A provider type added later, or free text, is never passed through.
 		expect(await sanitizeRendererProperties("ao.compute_connections.added", { provider: "modal" }))
 			.toEqual({ provider: "other" });
@@ -40,14 +38,12 @@ describe("bring-your-own compute telemetry", () => {
 		telemetry.reportComputeConnectionValidated("daytona", true, "unauthorized");
 		telemetry.reportComputeConnectionPrepared("daytona");
 		telemetry.reportComputeConnectionFailed("daytona", "prepare", undefined);
-		telemetry.reportComputePicked({ kind: "ao_cloud", provider: "ao_cloud", source: "default" });
 		expect(captured).toEqual([
 			{ event: "ao.compute_connections.added", properties: { provider: "daytona" } },
 			{ event: "ao.compute_connections.validated", properties: { provider: "daytona", result: "invalid", code: "unauthorized" } },
 			{ event: "ao.compute_connections.validated", properties: { provider: "daytona", result: "valid" } },
 			{ event: "ao.compute_connections.prepared", properties: { provider: "daytona" } },
 			{ event: "ao.compute_connections.failed", properties: { provider: "daytona", stage: "prepare", code: "unknown" } },
-			{ event: "ao.sessions.compute_picked", properties: { kind: "ao_cloud", provider: "ao_cloud", source: "default" } },
 		]);
 		vi.doUnmock("./telemetry");
 	});

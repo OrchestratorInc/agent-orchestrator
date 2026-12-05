@@ -99,10 +99,6 @@ vi.mock("../lib/github-daemon", () => ({
 
 // Cloud stand-ins: the flow only consumes the gate flag, the session status,
 // and the typed client's createProject; everything else stays out of scope.
-const computeMocks = vi.hoisted(() => ({
-	choices: { offered: false, byoCompute: false, ready: [] as Array<{ id: string; label: string; provider: string }>, connections: [], providers: [], loading: false },
-}));
-
 const cloudMocks = vi.hoisted(() => ({
 	cloudEnabled: false,
 	// The settings query behind the cloud gate has not settled yet.
@@ -129,11 +125,6 @@ const cloudMocks = vi.hoisted(() => ({
 	getCoderTemplateParameters: vi.fn(),
 	listProjects: vi.fn(),
 	signIn: vi.fn(),
-}));
-
-vi.mock("../hooks/useCompute", async (importOriginal) => ({
-	...(await importOriginal<typeof import("../hooks/useCompute")>()),
-	useComputeChoices: () => computeMocks.choices,
 }));
 
 vi.mock("../hooks/useCloudOffering", () => ({
@@ -3381,36 +3372,6 @@ describe("CreateProjectFlow project import validation", () => {
 		expect(cloudMocks.createGitHubProject).not.toHaveBeenCalled();
 		await waitFor(() => expect(openProject).toHaveBeenCalledWith("cp-standalone"));
 		expect(useSidebarOrderStore.getState().projectOrder).toEqual(["cp-standalone", "existing-b", "existing-a"]);
-	});
-
-	it("lets a new project run on the Orchestrator VM (the default) or one of the account's own compute connections", async () => {
-		cloudMocks.cloudEnabled = true;
-		cloudMocks.sessionStatus = "authenticated";
-		cloudMocks.providers = ["freestyle"];
-		computeMocks.choices = {
-			offered: true, byoCompute: true, loading: false, connections: [], providers: [],
-			ready: [{ id: "c-1", label: "Team Daytona", provider: "daytona" }],
-		};
-		cloudMocks.createStandaloneProject.mockResolvedValue({ project: { id: "cp-standalone" } });
-		const user = userEvent.setup();
-		render(
-			<ShellProvider value={{ openProject: vi.fn() } as unknown as ShellContextValue}>
-				<CreateProjectFlow embedded mode="choose" {...noop} />
-			</ShellProvider>,
-			{ wrapper: CloudTestProviders },
-		);
-		await user.click(screen.getByRole("button", { name: "Cloud" }));
-		await user.click(await screen.findByRole("button", { name: "Start without a repo" }));
-		await user.type(screen.getByLabelText("Project name"), "On my compute");
-		const picker = await screen.findByRole("button", { name: "Runs on" });
-		expect(picker).toHaveTextContent("Orchestrator VM");
-		await user.click(picker);
-		await user.click(await screen.findByText(/Team Daytona/));
-		await waitFor(() => expect(screen.getByRole("button", { name: "Create" })).toBeEnabled());
-		await user.click(screen.getByRole("button", { name: "Create" }));
-		await waitFor(() => expect(cloudMocks.createStandaloneProject).toHaveBeenCalled());
-		expect(cloudMocks.createStandaloneProject.mock.calls[0][1].config).toMatchObject({ defaultComputeConnectionId: "c-1" });
-		computeMocks.choices = { ...computeMocks.choices, offered: false, ready: [] };
 	});
 
 	it("does not offer additional coder session repositories in the Coder dev-kit rows", async () => {

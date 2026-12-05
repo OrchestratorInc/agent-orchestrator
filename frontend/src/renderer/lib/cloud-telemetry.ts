@@ -393,14 +393,6 @@ export function reportComputeConnectionFailed(provider: string, stage: ComputeCo
 }
 
 /**
- * A new cloud task was started on the compute the picker showed: AO Cloud or
- * the org's own (byo), and whether that was the project's default or a change.
- */
-export function reportComputePicked(choice: { kind: "ao_cloud" | "byo"; provider: string; source: "default" | "chosen" }): void {
-	void captureRendererEvent("ao.sessions.compute_picked", choice);
-}
-
-/**
  * Wraps the funnel calls of a control-plane client with telemetry. Results and
  * errors pass through unchanged; telemetry never throws into the caller.
  */

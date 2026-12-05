@@ -117,30 +117,19 @@ export function computeStatusText(t: TFunction, connection: CloudCpComputeConnec
 	}
 }
 
-/** The refusals a session create answers when the picked compute cannot run it. */
+/** The refusals a session create answers when the org's own compute cannot run it, or credits cannot pay for it. */
 export const COMPUTE_REFUSAL_CODES = new Set(["BYO_COMPUTE_DISABLED", "COMPUTE_CONNECTION_INVALID", "COMPUTE_NOT_PREPARED", "CREDITS_REQUIRED"]);
 
 /**
- * What a refused create says, or undefined for a code that is not a compute
- * refusal. CREDITS_REQUIRED is answered with Top up (Settings > Billing); its
- * `usage` (the refusal's details.usage) says what the credits were for: the
- * org's own compute (byoc), or the Orchestrator VM past the plan's usage limit
- * (overflow), where there is no other compute to offer.
+ * What a CREDITS_REQUIRED refusal says, or undefined for any other code (the
+ * control plane's own message words those). It is answered with Top up
+ * (Settings > Billing); its `usage` (the refusal's details.usage) says what
+ * the credits were for: the org's own compute (byoc), or the Orchestrator VM
+ * past the plan's usage limit (overflow).
  */
-export function computeRefusalText(t: TFunction, code: string | undefined, connectionLabel?: string, usage?: string): string | undefined {
-	const label = connectionLabel || t("compute.thisConnection");
-	switch (code) {
-		case "BYO_COMPUTE_DISABLED":
-			return t("compute.refusal.disabled");
-		case "COMPUTE_CONNECTION_INVALID":
-			return t("compute.refusal.invalid", { label });
-		case "COMPUTE_NOT_PREPARED":
-			return t("compute.refusal.notPrepared", { label });
-		case "CREDITS_REQUIRED":
-			return usage === "overflow" ? t("compute.refusal.creditsOverflow") : t("compute.refusal.credits");
-		default:
-			return undefined;
-	}
+export function computeRefusalText(t: TFunction, code: string | undefined, usage?: string): string | undefined {
+	if (code !== "CREDITS_REQUIRED") return undefined;
+	return usage === "overflow" ? t("compute.refusal.creditsOverflow") : t("compute.refusal.credits");
 }
 
 /** Whether a refusal is fixed in Settings > Compute (validate or prepare the connection). */
@@ -169,26 +158,4 @@ export function computeFailureText(
 	// AO's own failure on the customer's compute says so, so nobody goes looking in their account.
 	if (compute?.kind === "byo") return { owner: "ao", text: t("compute.failure.ao", { provider: providerLabel }) };
 	return undefined;
-}
-
-/**
- * The connection a project's new sessions run on by default: its stored
- * default while that connection exists and can run sessions, else AO Cloud
- * (""). A default that cannot run now is not offered, so a task is never
- * started where the control plane would refuse it.
- */
-export function defaultComputeChoice(
-	projectDefault: string | null | undefined,
-	connections: readonly CloudCpComputeConnection[] | undefined,
-	providers?: readonly CloudCpComputeProvider[],
-): string {
-	if (!projectDefault) return "";
-	const connection = connections?.find((candidate) => candidate.id === projectDefault);
-	return connection && computeConnectionReady(connection, providers) ? connection.id : "";
-}
-
-/** The project's stored default compute connection, when its config names one. */
-export function projectDefaultComputeConnectionId(config: unknown): string | undefined {
-	const value = (config as { defaultComputeConnectionId?: unknown } | null | undefined)?.defaultComputeConnectionId;
-	return typeof value === "string" && value !== "" ? value : undefined;
 }

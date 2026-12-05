@@ -95,6 +95,12 @@ export interface ResolvedCloudOffering {
 	 * with the byo_compute feature, empty or absent without it.
 	 */
 	computeProviders?: string[];
+	/**
+	 * The compute connection that is the org's default cloud sandbox, null for
+	 * a built-in provider, undefined when the control plane cannot make a
+	 * connection the default.
+	 */
+	defaultComputeConnectionId?: string | null;
 	/** "server" when `/me` carried an offering, "fallback" when it was derived. */
 	source: "server" | "fallback";
 }
@@ -172,6 +178,7 @@ export function resolveCloudOffering(
 			artifacts: offering.artifacts ?? false,
 			coderWorkerWorkingFolder: offering.coderWorkerWorkingFolder === true,
 			computeProviders: offering.features?.includes(BYO_COMPUTE_FEATURE) ? offering.computeProviders ?? [] : [],
+			...(offering.defaultComputeConnectionId !== undefined ? { defaultComputeConnectionId: offering.defaultComputeConnectionId } : {}),
 			source: "server",
 		};
 	}

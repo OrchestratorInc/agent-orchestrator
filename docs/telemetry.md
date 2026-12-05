@@ -1866,8 +1866,7 @@ disk space for the rewrite.
 
 When your Orchestrator Cloud organization can run sessions on its own compute accounts
 (bring-your-own compute, offered only when the control plane lists
-`byo_compute`), the desktop records how connections are set up and which
-compute new tasks start on. These events carry only the provider's type, a
+`byo_compute`), the desktop records how connections are set up. These events carry only the provider's type, a
 closed result or stage, and the control plane's error code. They never include
 a connection's name, its settings, its key or token, the provider's message,
 or anything about the account itself.
@@ -1878,10 +1877,9 @@ or anything about the account itself.
 | `ao.compute_connections.validated` | A check of a connection's key finished | `provider`, `result` (`valid` or `invalid`), and `code` when invalid |
 | `ao.compute_connections.prepared` | An account this app started preparing became ready | `provider` |
 | `ao.compute_connections.failed` | Adding, checking, preparing, rotating the key of, or deleting a connection failed | `provider`, `stage` (`add`, `validate`, `prepare`, `rotate` or `delete`), `code` |
-| `ao.sessions.compute_picked` | A new Cloud task started while the compute picker was shown | `kind` (`ao_cloud` or `byo`), `provider`, `source` (`default` when it kept the project's default, `chosen` when it was changed) |
 
-`provider` is one of `freestyle`, `daytona`, `e2b`, `boat`, `coder` or
-`ao_cloud`, and `other` for a type added later. `code` is the control plane's error code (for example
+`provider` is one of `freestyle`, `daytona`, `e2b`, `boat` or `coder`, and
+`other` for a type added later. `code` is the control plane's error code (for example
 `unauthorized`, `quota_exceeded` or `COMPUTE_NOT_PREPARED`), or `other` when it
 is not a plain code, and `unknown` when there was none. Visits to the page are
 recorded with `ao.surfaces.viewed` and `surface: settings_compute`.

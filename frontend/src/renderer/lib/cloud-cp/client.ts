@@ -475,6 +475,16 @@ export interface CloudCpClient {
 	 */
 	putOrgSandboxProvider(orgId: string, defaultProvider: string, options?: CloudCpRequestOptions): Promise<CloudCpOffering>;
 	/**
+	 * Make one of the org's own compute connections its default cloud sandbox
+	 * (org owners and admins; 403 ORG_ADMIN_REQUIRED otherwise): new projects
+	 * run there, and sessions go there when a project picks nothing, as with
+	 * Coder. 409 COMPUTE_CONNECTION_INVALID or COMPUTE_NOT_PREPARED until the
+	 * connection can run sessions, 404 BYO_COMPUTE_DISABLED when its provider is
+	 * not offered, 404 not_found for another org's. Returns the org's updated
+	 * offering. A built-in putOrgSandboxProvider clears it.
+	 */
+	putOrgDefaultComputeConnection(orgId: string, computeConnectionId: string, options?: CloudCpRequestOptions): Promise<CloudCpOffering>;
+	/**
 	 * How long the signed-in user's Cloud sessions and their conversation
 	 * content are kept. An older control plane without the route answers 404 or
 	 * 405; one whose store can't keep the setting answers 501.
@@ -1359,8 +1369,12 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("POST", `/orgs/${seg(orgId)}/billing/usage/reset`, { body: {}, signal: o?.signal }),
 		touchSessionPresence: (orgId, sessionId, o) =>
 			requestVoid("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/presence`, { signal: o?.signal }),
+		// A 403 here is the role's refusal (ORG_ADMIN_REQUIRED) or the provider's
+		// (provider_forbidden), not a stale org, so it does not re-resolve the org.
 		putOrgSandboxProvider: (orgId, defaultProvider, o) =>
-			requestJson("PUT", `/orgs/${seg(orgId)}/sandbox-provider`, { body: { defaultProvider }, signal: o?.signal }),
+			requestJson("PUT", `/orgs/${seg(orgId)}/sandbox-provider`, { body: { defaultProvider }, signal: o?.signal, resourceForbidden: true }),
+		putOrgDefaultComputeConnection: (orgId, computeConnectionId, o) =>
+			requestJson("PUT", `/orgs/${seg(orgId)}/sandbox-provider`, { body: { defaultProvider: "byo", computeConnectionId }, signal: o?.signal, resourceForbidden: true }),
 		getDataRetention: (o) => requestJson("GET", "/me/data-retention", { signal: o?.signal }),
 		putDataRetention: (body, o) => requestJson("PUT", "/me/data-retention", { body, signal: o?.signal }),
 		putOrgCoderConfig: (orgId, body, o) =>

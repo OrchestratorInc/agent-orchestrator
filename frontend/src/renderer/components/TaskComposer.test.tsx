@@ -40,15 +40,8 @@ const h = vi.hoisted(() => ({
 	listedProjects: [] as string[],
 	// The person's role in the Cloud org; unknown (undefined) unless a test says so.
 	cloudOrgRole: undefined as string | undefined,
-	// Bring-your-own compute: not offered unless a test says so.
-	computeChoices: { offered: false, byoCompute: false, ready: [], connections: [], providers: [], loading: false } as {
-		offered: boolean; byoCompute: boolean; ready: Array<Record<string, unknown>>; connections: Array<Record<string, unknown>>; providers: Array<Record<string, unknown>>; loading: boolean;
-	},
 }));
 
-vi.mock("../hooks/useCompute", () => ({
-	useComputeChoices: (enabled = true) => enabled ? h.computeChoices : { offered: false, byoCompute: false, ready: [], connections: [], providers: [], loading: false },
-}));
 
 vi.mock("../hooks/useChatPermissionModes", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("../hooks/useChatPermissionModes")>();
@@ -305,7 +298,6 @@ afterEach(() => {
 	h.cloudMaxAttachmentBytes = undefined;
 	h.cloudUpload.mockReset();
 	h.listedProjects.length = 0;
-	h.computeChoices = { offered: false, byoCompute: false, ready: [], connections: [], providers: [], loading: false };
 	h.cloudOrgRole = undefined;
 	resetKeptTaskPreparationsForTests();
 	vi.unstubAllGlobals();
@@ -5152,137 +5144,71 @@ describe("Chat launch permission discovery recovery", () => {
 	});
 });
 
-describe("useTaskLaunch compute", () => {
-	const daytona = {
-		id: "c-1", provider: "daytona", label: "Team Daytona", config: {}, createdAt: "2026-12-04T00:00:00Z",
-		validation: { state: "valid", checkedAt: null }, prepare: { state: "ready", updatedAt: null }, sessionsActive: 0,
-	};
-	const e2b = { ...daytona, id: "c-2", provider: "e2b", label: "E2B prod" };
+// Bring-your-own compute follows the Coder flow: no per-task compute choice;
+// a refused create is worded and points where it is fixed.
+describe("useTaskLaunch compute refusals", () => {
 	let task!: ReturnType<typeof useTaskLaunch>;
 	function Launcher() {
 		task = useTaskLaunch({ projectId: "cloud-1" });
 		return <p>{task.canSubmit ? "ready" : "loading"}</p>;
 	}
-	function computeFixture(projectDefault?: string) {
+	function fixture() {
 		const queryClient = cloudFixture("codex");
-		if (projectDefault) Object.assign(h.cloudProjects[0]!.config, { defaultComputeConnectionId: projectDefault });
 		h.cloudOfferingLoaded = true;
 		h.cloudDefaultProvider = "freestyle";
 		h.cloudListUserAgentModels.mockResolvedValue(releaseCatalog([{ id: "gpt-5.6-sol", displayName: "Sol", default: true }]));
 		h.cloudCreateSession.mockResolvedValue({ session: { id: "s-1", harness: "codex" } });
-		h.computeChoices = { offered: true, byoCompute: true, ready: [daytona, e2b], connections: [daytona, e2b], providers: [], loading: false };
 		return queryClient;
 	}
-	const picked = () => h.capture.mock.calls.filter(([event]) => event === "ao.sessions.compute_picked").map(([, properties]) => properties);
 
-	it("offers no compute and sends none without byo_compute", async () => {
-		const queryClient = cloudFixture("codex");
-		h.cloudOfferingLoaded = true;
-		h.cloudListUserAgentModels.mockResolvedValue(releaseCatalog([{ id: "gpt-5.6-sol", displayName: "Sol", default: true }]));
-		h.cloudCreateSession.mockResolvedValue({ session: { id: "s-1", harness: "codex" } });
+	it("sends no compute of its own: the control plane places the task", async () => {
+		const queryClient = fixture();
 		render(<Wrap queryClient={queryClient}><Launcher /></Wrap>);
 		await screen.findByText("ready");
-		expect(task.compute.offered).toBe(false);
 		await act(async () => { await task.launch("Fix the bug", { clientRequestId: "req-1" }); });
 		expect(h.cloudCreateSession.mock.calls[0][1]).not.toHaveProperty("computeConnectionId");
-		expect(picked()).toEqual([]);
 	});
 
-	it("starts on the project's default connection, and reports it as the default", async () => {
-		const queryClient = computeFixture("c-1");
-		render(<Wrap queryClient={queryClient}><Launcher /></Wrap>);
-		await screen.findByText("ready");
-		expect(task.compute.offered).toBe(true);
-		expect(task.compute.value).toBe("c-1");
-		expect(task.compute.options.map((option) => option.label)).toEqual(["Team Daytona", "E2B prod"]);
-		await act(async () => { await task.launch("Fix the bug", { clientRequestId: "req-1" }); });
-		expect(h.cloudCreateSession.mock.calls[0][1]).toMatchObject({ computeConnectionId: "c-1" });
-		expect(picked()).toEqual([{ kind: "byo", provider: "daytona", source: "default" }]);
-	});
-
-	it("starts on Orchestrator Cloud when the project has no default, or its default cannot run now", async () => {
-		const queryClient = computeFixture("c-gone");
-		render(<Wrap queryClient={queryClient}><Launcher /></Wrap>);
-		await screen.findByText("ready");
-		expect(task.compute.value).toBe("");
-		await act(async () => { await task.launch("Fix the bug", { clientRequestId: "req-1" }); });
-		// An empty id is Orchestrator Cloud; leaving it out would let the control plane pick the project's default.
-		expect(h.cloudCreateSession.mock.calls[0][1]).toMatchObject({ computeConnectionId: "" });
-		expect(picked()).toEqual([{ kind: "ao_cloud", provider: "ao_cloud", source: "default" }]);
-	});
-
-	it("sends the connection picked, and Orchestrator Cloud when picked over the default", async () => {
-		const queryClient = computeFixture("c-1");
-		render(<Wrap queryClient={queryClient}><Launcher /></Wrap>);
-		await screen.findByText("ready");
-		act(() => task.compute.choose("c-2"));
-		await waitFor(() => expect(task.compute.value).toBe("c-2"));
-		await act(async () => { await task.launch("Fix the bug", { clientRequestId: "req-1" }); });
-		expect(h.cloudCreateSession.mock.calls[0][1]).toMatchObject({ computeConnectionId: "c-2" });
-		act(() => task.compute.choose(""));
-		await waitFor(() => expect(task.compute.value).toBe(""));
-		await act(async () => { await task.launch("Fix it again", { clientRequestId: "req-2" }); });
-		expect(h.cloudCreateSession.mock.calls[1][1]).toMatchObject({ computeConnectionId: "" });
-		expect(picked()).toEqual([
-			{ kind: "byo", provider: "e2b", source: "chosen" },
-			{ kind: "ao_cloud", provider: "ao_cloud", source: "chosen" },
-		]);
-	});
-
-	it("points a connection the control plane refuses to Settings > Compute", async () => {
-		const queryClient = computeFixture("c-1");
-		h.cloudCreateSession.mockRejectedValue(new CloudCpError("not prepared", { status: 409, code: "COMPUTE_NOT_PREPARED" }));
+	it("points an admin to Settings > Compute when the org's own compute refuses, with the control plane's reason", async () => {
+		const queryClient = fixture();
+		h.cloudCreateSession.mockRejectedValue(new CloudCpError("Prepare the compute account before starting sessions on it.", { status: 409, code: "COMPUTE_NOT_PREPARED" }));
 		render(<Wrap queryClient={queryClient}><Launcher /></Wrap>);
 		await screen.findByText("ready");
 		let outcome: unknown;
 		await act(async () => { outcome = await task.launch("Fix the bug", { clientRequestId: "req-1" }).catch((error: unknown) => error); });
 		expect(outcome).toMatchObject({ name: "TaskCreateError", code: "COMPUTE_NOT_PREPARED", status: 409 });
-		await waitFor(() => expect(task.error).toBe("Team Daytona isn't prepared yet. Prepare the account in Settings > Compute, or run on the Orchestrator VM."));
+		await waitFor(() => expect(task.error).toBe("Prepare the compute account before starting sessions on it."));
 		expect(task.errorAction?.label).toBe("Open Compute settings");
 		act(() => task.errorAction?.onClick());
-		expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global", section: "compute", focusSetting: "Team Daytona" });
+		expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global", section: "compute" });
 	});
 
-	it("says a task is out of usage credits, and offers Top up", async () => {
-		const queryClient = computeFixture("c-1");
-		h.cloudCreateSession.mockRejectedValueOnce(new CloudCpError("credits", { status: 402, code: "CREDITS_REQUIRED" }));
+	it("offers a member no way to Settings > Compute, which is for owners and admins", async () => {
+		const queryClient = fixture();
+		h.cloudOrgRole = "member";
+		h.cloudCreateSession.mockRejectedValue(new CloudCpError("Validate the compute connection before starting sessions on it.", { status: 409, code: "COMPUTE_CONNECTION_INVALID" }));
 		render(<Wrap queryClient={queryClient}><Launcher /></Wrap>);
 		await screen.findByText("ready");
 		await act(async () => { await task.launch("Fix the bug", { clientRequestId: "req-1" }).catch(() => undefined); });
-		await waitFor(() => expect(task.error).toBe("Not enough usage credits. Top up to run this, or run it on the Orchestrator VM."));
+		await waitFor(() => expect(task.error).toBe("Validate the compute connection before starting sessions on it."));
+		expect(task.errorAction).toBeUndefined();
+	});
+
+	it("says a task is out of usage credits, and offers Top up", async () => {
+		const queryClient = fixture();
+		h.cloudCreateSession.mockRejectedValueOnce(new CloudCpError("credits", { status: 402, code: "CREDITS_REQUIRED", details: { usage: "byoc" } }));
+		render(<Wrap queryClient={queryClient}><Launcher /></Wrap>);
+		await screen.findByText("ready");
+		await act(async () => { await task.launch("Fix the bug", { clientRequestId: "req-1" }).catch(() => undefined); });
+		await waitFor(() => expect(task.error).toBe("Not enough usage credits. Top up to run this."));
 		expect(task.errorAction?.label).toBe("Top up");
 		act(() => task.errorAction?.onClick());
 		expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global", section: "billing" });
 	});
 
-	// Review 2026-12-05: with no connection ready the picker is hidden and nothing
-	// was sent, so the control plane applied the project's default again after
-	// Run on Orchestrator VM, and refused the same way every time.
-	it("runs on the Orchestrator VM after a refusal even when no connection can run sessions", async () => {
-		const queryClient = computeFixture("c-1");
-		h.cloudOrgRole = "member";
-		h.computeChoices = { offered: false, byoCompute: true, ready: [], connections: [{ ...daytona, validation: { state: "invalid", checkedAt: null } }], providers: [], loading: false };
-		h.cloudCreateSession
-			.mockRejectedValueOnce(new CloudCpError("invalid", { status: 409, code: "COMPUTE_CONNECTION_INVALID" }))
-			.mockResolvedValueOnce({ session: { id: "s-1", harness: "codex" } });
-		render(<Wrap queryClient={queryClient}><Launcher /></Wrap>);
-		await screen.findByText("ready");
-		expect(task.compute.offered).toBe(false);
-		await act(async () => { await task.launch("Fix the bug", { clientRequestId: "req-1" }).catch(() => undefined); });
-		// Left out, so the control plane applies the project's default.
-		expect(h.cloudCreateSession.mock.calls[0][1]).not.toHaveProperty("computeConnectionId");
-		await waitFor(() => expect(task.errorAction?.label).toBe("Run on Orchestrator VM"));
-		act(() => task.errorAction?.onClick());
-		await act(async () => { await task.launch("Fix the bug", { clientRequestId: "req-2" }); });
-		expect(h.cloudCreateSession.mock.calls[1][1]).toMatchObject({ computeConnectionId: "" });
-	});
-
-	// Review 2026-12-05: past the plan's usage limit on the Orchestrator VM there
-	// is no other compute to run on, so the refusal does not offer one.
+	// Past the plan's usage limit on the Orchestrator VM, the refusal says so.
 	it("says the plan's limit is reached when credits can't cover running past it", async () => {
-		const queryClient = cloudFixture("codex");
-		h.cloudOfferingLoaded = true;
-		h.cloudListUserAgentModels.mockResolvedValue(releaseCatalog([{ id: "gpt-5.6-sol", displayName: "Sol", default: true }]));
+		const queryClient = fixture();
 		h.cloudCreateSession.mockRejectedValueOnce(new CloudCpError("past the limit", {
 			status: 402, code: "CREDITS_REQUIRED", details: { balanceMinutes: 0, neededMinutes: 10, usage: "overflow", limit: "WINDOW_LIMIT_REACHED" },
 		}));
@@ -5291,17 +5217,5 @@ describe("useTaskLaunch compute", () => {
 		await act(async () => { await task.launch("Fix the bug", { clientRequestId: "req-1" }).catch(() => undefined); });
 		await waitFor(() => expect(task.error).toBe("Your plan's usage limit is reached, and your credits don't cover running past it. Top up to continue."));
 		expect(task.errorAction?.label).toBe("Top up");
-	});
-
-	it("words a CREDITS_REQUIRED without details by the compute the task asked for", async () => {
-		const queryClient = cloudFixture("codex");
-		h.cloudOfferingLoaded = true;
-		h.cloudListUserAgentModels.mockResolvedValue(releaseCatalog([{ id: "gpt-5.6-sol", displayName: "Sol", default: true }]));
-		h.cloudCreateSession.mockRejectedValueOnce(new CloudCpError("credits", { status: 402, code: "CREDITS_REQUIRED" }));
-		render(<Wrap queryClient={queryClient}><Launcher /></Wrap>);
-		await screen.findByText("ready");
-		await act(async () => { await task.launch("Fix the bug", { clientRequestId: "req-1" }).catch(() => undefined); });
-		// No own compute asked for, and none to default to: it was the plan's limit.
-		await waitFor(() => expect(task.error).toBe("Your plan's usage limit is reached, and your credits don't cover running past it. Top up to continue."));
 	});
 });

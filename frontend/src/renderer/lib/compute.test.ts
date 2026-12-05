@@ -9,8 +9,6 @@ import {
 	computeReasonText,
 	computeRefusalFixedInSettings,
 	computeRefusalText,
-	defaultComputeChoice,
-	projectDefaultComputeConnectionId,
 } from "./compute";
 
 const t = appI18n.t.bind(appI18n);
@@ -94,36 +92,15 @@ describe("compute copy", () => {
 		expect(computeFailureText(t, { message: "x" }, byo, "Daytona")).toBeUndefined();
 	});
 
-	it("words each compute refusal, with the way out", () => {
-		expect(computeRefusalText(t, "COMPUTE_CONNECTION_INVALID", "Team Daytona")).toBe("Team Daytona isn't validated yet. Validate it in Settings > Compute, or run on the Orchestrator VM.");
-		expect(computeRefusalText(t, "COMPUTE_NOT_PREPARED", "Team Daytona")).toBe("Team Daytona isn't prepared yet. Prepare the account in Settings > Compute, or run on the Orchestrator VM.");
-		expect(computeRefusalText(t, "CREDITS_REQUIRED")).toBe("Not enough usage credits. Top up to run this, or run it on the Orchestrator VM.");
-		expect(computeRefusalText(t, "CREDITS_REQUIRED", undefined, "byoc")).toBe("Not enough usage credits. Top up to run this, or run it on the Orchestrator VM.");
-		// Past the plan's limit it already is on the Orchestrator VM: no other compute to offer.
-		expect(computeRefusalText(t, "CREDITS_REQUIRED", undefined, "overflow")).toBe("Your plan's usage limit is reached, and your credits don't cover running past it. Top up to continue.");
-		expect(computeRefusalText(t, "BYO_COMPUTE_DISABLED")).toBe("Your own compute isn't available to this organization. Run it on the Orchestrator VM.");
-		expect(computeRefusalText(t, "COMPUTE_NOT_PREPARED")).toContain("This connection isn't prepared yet.");
+	it("words a credits refusal by what the credits were for, and leaves the others to the control plane", () => {
+		expect(computeRefusalText(t, "CREDITS_REQUIRED")).toBe("Not enough usage credits. Top up to run this.");
+		expect(computeRefusalText(t, "CREDITS_REQUIRED", "byoc")).toBe("Not enough usage credits. Top up to run this.");
+		// Past the plan's limit on the Orchestrator VM.
+		expect(computeRefusalText(t, "CREDITS_REQUIRED", "overflow")).toBe("Your plan's usage limit is reached, and your credits don't cover running past it. Top up to continue.");
+		expect(computeRefusalText(t, "COMPUTE_NOT_PREPARED")).toBeUndefined();
 		expect(computeRefusalText(t, "PLAN_REQUIRED")).toBeUndefined();
 		expect(computeRefusalFixedInSettings("COMPUTE_CONNECTION_INVALID")).toBe(true);
 		expect(computeRefusalFixedInSettings("COMPUTE_NOT_PREPARED")).toBe(true);
 		expect(computeRefusalFixedInSettings("CREDITS_REQUIRED")).toBe(false);
-	});
-});
-
-describe("default compute", () => {
-	it("offers the project's default only while it can run sessions", () => {
-		const ready = connection();
-		const unprepared = connection({ id: "c-2", prepare: { state: "none", updatedAt: null } });
-		expect(defaultComputeChoice("c-1", [ready, unprepared], [daytona])).toBe("c-1");
-		expect(defaultComputeChoice("c-2", [ready, unprepared], [daytona])).toBe("");
-		expect(defaultComputeChoice("gone", [ready], [daytona])).toBe("");
-		expect(defaultComputeChoice(null, [ready], [daytona])).toBe("");
-		expect(computeConnectionReady(ready, [daytona])).toBe(true);
-	});
-
-	it("reads the project's stored default", () => {
-		expect(projectDefaultComputeConnectionId({ defaultComputeConnectionId: "c-1" })).toBe("c-1");
-		expect(projectDefaultComputeConnectionId({ defaultComputeConnectionId: null })).toBeUndefined();
-		expect(projectDefaultComputeConnectionId(undefined)).toBeUndefined();
 	});
 });
