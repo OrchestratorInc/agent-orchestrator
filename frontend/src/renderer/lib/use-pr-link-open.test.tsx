@@ -6,7 +6,7 @@ import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { sessionScmSummaryQueryKey } from "../hooks/useSessionScmSummary";
 import { useUiStore } from "../stores/ui-store";
 import type { WorkspaceSession, WorkspaceSummary } from "../types/workspace";
-import { resetPRTabs } from "./pr-tabs";
+import { resetPRTabs, usePRTabs } from "./pr-tabs";
 import { usePullRequestLinkOpen } from "./use-pr-link-open";
 
 const navigateToSession = vi.fn();
@@ -26,6 +26,9 @@ function renderOpen(current: WorkspaceSession, sessions: WorkspaceSession[], sum
 	return renderHook(() => usePullRequestLinkOpen(current), { wrapper }).result.current;
 }
 
+// The PR tabs beside a session's chat, where the classic layout opens PRs.
+const centerTabs = (key: string) => renderHook(() => usePRTabs(key)).result.current;
+
 describe("usePullRequestLinkOpen", () => {
 	beforeEach(() => {
 		resetPRTabs();
@@ -33,19 +36,19 @@ describe("usePullRequestLinkOpen", () => {
 		useUiStore.setState({ developerMode: false, modularSidebar: false, prView: false, inspectorSessions: {} });
 	});
 
-	it("opens the chat's own PR in its right-sidebar PR tab", () => {
+	it("opens the chat's own PR in its tab beside the chat", () => {
 		const current = session("s1", [own]);
 		const open = renderOpen(current, [current]);
 		expect(open?.(own)).toBe(true);
-		expect(useUiStore.getState().inspectorSessions.s1).toMatchObject({ isOpen: true, view: `pr:${own}` });
+		expect(centerTabs("s1")).toMatchObject({ active: own, open: [own] });
 		expect(navigateToSession).not.toHaveBeenCalled();
 	});
 
-	it("opens another session's PR in that session's PR tab and switches to it", () => {
+	it("opens another session's PR in that session's tab and switches to it", () => {
 		const current = session("s1", [own]);
 		const open = renderOpen(current, [current, session("s2", [other])]);
 		expect(open?.(other)).toBe(true);
-		expect(useUiStore.getState().inspectorSessions.s2).toMatchObject({ isOpen: true, view: `pr:${other}` });
+		expect(centerTabs("s2")).toMatchObject({ active: other });
 		expect(navigateToSession).toHaveBeenCalledWith("proj", "s2", undefined);
 	});
 
@@ -53,14 +56,14 @@ describe("usePullRequestLinkOpen", () => {
 		const current = session("s1", [own]);
 		const open = renderOpen(current, [current]);
 		expect(open?.(`${own}#issuecomment-123`)).toBe(true);
-		expect(useUiStore.getState().inspectorSessions.s1).toMatchObject({ view: `pr:${own}` });
+		expect(centerTabs("s1")).toMatchObject({ active: own });
 	});
 
 	it("opens a PR the chat's session knows only from its SCM summary", () => {
 		const current = session("s1", []);
 		const open = renderOpen(current, [current], [other]);
 		expect(open?.(other)).toBe(true);
-		expect(useUiStore.getState().inspectorSessions.s1).toMatchObject({ view: `pr:${other}` });
+		expect(centerTabs("s1")).toMatchObject({ active: other });
 	});
 
 	it("matches a summary PR stored under its API URL by its web URL", () => {
@@ -68,13 +71,14 @@ describe("usePullRequestLinkOpen", () => {
 		const api = "https://api.github.com/repos/org/repo/pulls/8";
 		const open = renderOpen(current, [current], [], [{ url: api, htmlUrl: other, number: 8, state: "open" }]);
 		expect(open?.(other)).toBe(true);
-		expect(useUiStore.getState().inspectorSessions.s1).toMatchObject({ view: `pr:${api}` });
+		expect(centerTabs("s1")).toMatchObject({ active: api });
 	});
 
 	it("answers false for a PR no session owns", () => {
 		const current = session("s1", [own]);
 		const open = renderOpen(current, [current]);
 		expect(open?.("https://github.com/org/repo/pull/99")).toBe(false);
+		expect(centerTabs("s1").open).toEqual([]);
 		expect(useUiStore.getState().inspectorSessions).toEqual({});
 	});
 

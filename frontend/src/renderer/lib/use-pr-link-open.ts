@@ -9,11 +9,12 @@ import { samePRUrl, sessionPRDisplaySummaries } from "./pr-display";
 import { openPR } from "./pr-tabs";
 
 /**
- * Opens a pull request link from a chat in the right sidebar's PR tab of the
- * local session that owns the PR: the chat's own session first (its PRs as its
- * Summary card lists them, the SCM summary's included), then any other
- * on the same host, switching to it. Answers false for a PR no local session
- * owns, which the link then opens like any other. A Cloud chat has none.
+ * Opens a pull request link from a chat in the PR view of the local session
+ * that owns the PR, beside its chat or in the modular sidebar's PR tab: the
+ * chat's own session first (its PRs as its Summary card lists them, the SCM
+ * summary's included), then any other on the same host, switching to it.
+ * Answers false for a PR no local session owns, which the link then opens like
+ * any other. A Cloud chat has none.
  */
 export function usePullRequestLinkOpen(session: WorkspaceSession, hostId?: string): ((url: string) => boolean) | undefined {
 	const queryClient = useQueryClient();

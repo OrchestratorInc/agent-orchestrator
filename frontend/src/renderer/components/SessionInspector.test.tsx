@@ -7847,32 +7847,29 @@ describe("SessionInspector without the PR view", () => {
     expect(screen.queryByText(/^Comments \(/)).not.toBeInTheDocument();
   });
 
-  it("opens a PR from the classic card in the right sidebar's PR tab with Developer mode off", async () => {
+  it("opens a PR from the classic card in its tab beside the chat with Developer mode off", async () => {
     useUiStore.setState({ developerMode: false, prView: false, modularSidebar: false });
+    function OpenTabs() {
+      const tabs = usePRTabs(sessionUiKey("sess-1"));
+      return <output data-testid="pr-tabs">{tabs.open.join(" ")}</output>;
+    }
     const prs = [readyPR()];
     const respond = commonGetsResponder();
     getMock.mockImplementation(async (path: string) => path === "/api/v1/sessions/{sessionId}/pr"
       ? { data: { prs, linkedPrs: [] } }
       : respond(path));
     renderWithQuery(
-      <SessionInspector session={session([pr(7, "open")])} />,
+      <><SessionInspector session={session([pr(7, "open")])} /><OpenTabs /></>,
       undefined,
       (client) => seedPRSummaries(client, prs),
     );
 
     await userEvent.click(screen.getByRole("link", { name: "Open PR #7" }));
 
-    expect(useUiStore.getState().inspectorSessions[sessionUiKey("sess-1")]).toMatchObject({ isOpen: true, view: "pr:https://example.com/pr/7" });
-    const prTab = await screen.findByRole("tab", { name: /^Pull request #7,/ });
-    expect(prTab).toHaveAttribute("aria-selected", "true");
-    expect(prTab).toHaveTextContent("#7");
-    expect(await screen.findByTestId("pr-tab-pane")).toBeInTheDocument();
-
-    // Closing it goes back to Summary; the fixed tabs have no close button.
-    await userEvent.click(screen.getByTestId("inspector-close-tab-pr:https://example.com/pr/7"));
+    expect(screen.getByTestId("pr-tabs")).toHaveTextContent("https://example.com/pr/7");
+    // The right sidebar keeps its fixed tabs; the PR opens in the centre.
     expect(screen.queryByRole("tab", { name: /^Pull request #7,/ })).not.toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "Summary" })).toHaveAttribute("aria-selected", "true");
-    expect(screen.queryByTestId("inspector-close-tab-summary")).not.toBeInTheDocument();
+    expect(useUiStore.getState().inspectorSessions[sessionUiKey("sess-1")]?.view).not.toBe("pr:https://example.com/pr/7");
   });
 
   it("merges from the card through the daemon, as before the PR view", async () => {
@@ -8264,7 +8261,7 @@ describe("SessionInspector modular sidebar", () => {
   });
 
   it.each([
-    ["the modular sidebar is off and no PR is named", { developerMode: true, modularSidebar: false }, session([pr(12, "open")])],
+    ["the modular sidebar is off", { developerMode: true, modularSidebar: false }, session([pr(12, "open")])],
     ["the session has no PR", { developerMode: true, modularSidebar: true }, session([])],
     ["the session is a Cloud one", { developerMode: true, modularSidebar: true }, session([pr(12, "open")], { cloud: { orgId: "org-1" } as WorkspaceSession["cloud"] })],
   ])("has no PR tab when %s", async (_label, flags, target) => {

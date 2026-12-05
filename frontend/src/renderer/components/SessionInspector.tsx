@@ -439,12 +439,12 @@ export const SessionInspector = memo(function SessionInspector({
 	// A persisted/controlled Reviews selection can outlive the last reviewable PR.
 	// Keep the shell on a real, visible tab instead of rendering an empty, unlabelled body.
 	const reviewsAvailable = reviewsTabVisible(session);
-	// The right sidebar is where a local session's PRs open: its PR tab shows
+	// The modular sidebar is where a local session's PRs open: its PR tab shows
 	// the one last opened, or the session's first PR (open ones first) when the
 	// tab comes from the launcher or that PR is gone.
 	// Candidates come from the same list the Summary card shows, so a PR
 	// known only from the SCM summary stays selectable once clicked.
-	const sidebarPRsEnabled = session !== undefined && !session.cloud;
+	const sidebarPRsEnabled = modularSidebar && session !== undefined && !session.cloud;
 	const sidebarScmSummary = useSessionScmSummary(sidebarPRsEnabled ? session.id : undefined, sidebarPRsEnabled, undefined, false, hostId);
 	const sidebarPRs = sidebarPRsEnabled ? sessionPRDisplaySummaries(session, sidebarScmSummary.data?.prs).filter((pr) => Boolean(pr.url)) : [];
 	// Each PR opens in a tab of its own (`pr:<url>`). Quick Details asks with the
@@ -463,8 +463,7 @@ export const SessionInspector = memo(function SessionInspector({
 	const launcherPRView = launcherPR
 		? (storedTabIds.find((id) => samePRUrl(prSidebarUrl(id), launcherPR.url)) ?? prSidebarView(launcherPR.url))
 		: undefined;
-	// Only the modular layout has the launcher; the classic one opens PRs by URL.
-	const resolvedRequestedView: InspectorView = modularSidebar && requestedView === "pr" && launcherPRView ? launcherPRView : requestedView;
+	const resolvedRequestedView: InspectorView = requestedView === "pr" && launcherPRView ? launcherPRView : requestedView;
 	// A PR asked for from another session can land before its PR list loads:
 	// show Summary through that gap but keep the PR view, so it opens once listed.
 	const awaitingPR = sidebarPRsEnabled && prSidebarUrl(resolvedRequestedView) !== undefined && sidebarPRFor(resolvedRequestedView) === undefined && sidebarScmSummary.isPending;
@@ -565,16 +564,6 @@ export const SessionInspector = memo(function SessionInspector({
 			onViewChange?.(nextView);
 		}
 	}, [closeInspectorTab, modularSidebar, onViewChange, openTabIds, setTabsCleared, uiSessionId, updateLauncherOpen, view, viewProp]);
-	// The classic layout's only closable tabs are PRs': closing one goes back to
-	// Summary and keeps the sidebar open.
-	const handleClassicCloseTab = useCallback((target: InspectorView) => {
-		setInternalOpenTabs((prev) => prev.filter((id) => id !== target));
-		if (uiSessionId) closeInspectorTab(uiSessionId, target);
-		if (target === view) {
-			setInternalView("summary");
-			onViewChange?.("summary");
-		}
-	}, [closeInspectorTab, onViewChange, uiSessionId, view]);
 	// The New tab page standing alone is the last tab: closing it closes the sidebar.
 	const handleNewTabOpenChange = useCallback((open: boolean) => {
 		setNewTabOpen(open);
@@ -628,14 +617,7 @@ export const SessionInspector = memo(function SessionInspector({
 			const entry = availableById.get(id as InspectorPanel);
 			return entry ? [buildTab(entry)] : [];
 		})
-		: [
-			...availableViewDefs.filter((entry) => entry.id !== "pr").map(buildTab),
-			// The classic layout's fixed tabs, then each PR opened in the sidebar.
-			...openTabIds.flatMap((id) => {
-				const pr = sidebarPRFor(id);
-				return pr ? [buildPRTab(id, pr)] : [];
-			}),
-		];
+		: availableViewDefs.filter((entry) => entry.id !== "pr").map(buildTab);
 	// The tab shortcuts act on these tabs while the person works in the sidebar
 	// (lib/inspector-shortcut-scope); the centre pane's own handlers stand aside.
 	const tabShortcutsLive = modularSidebar && Boolean(isInspectorVisible) && session !== undefined;
@@ -792,7 +774,7 @@ export const SessionInspector = memo(function SessionInspector({
 						/>
 					) : undefined
 				}
-				closeTabLabel={(tabLabel) => t("inspector.closeTab", { tab: tabLabel })}
+				closeTabLabel={modularSidebar ? (tabLabel) => t("inspector.closeTab", { tab: tabLabel }) : undefined}
 				filesView={
 					session ? (
 						<FilesTopbarHostContext.Provider value={filesTopbarHost}>
@@ -810,7 +792,7 @@ export const SessionInspector = memo(function SessionInspector({
 				loadingText={session ? undefined : t("inspector.loadingSession")}
 				newTabLabel={modularSidebar ? t("inspector.newTab") : undefined}
 				newTabOpen={activeNewTabOpen}
-				onCloseTab={modularSidebar ? handleCloseTab : handleClassicCloseTab}
+				onCloseTab={modularSidebar ? handleCloseTab : undefined}
 				onLauncherOpenChange={modularSidebar ? updateLauncherOpen : undefined}
 				onNewTabOpenChange={modularSidebar ? handleNewTabOpenChange : undefined}
 				onOpenLauncherTab={modularSidebar ? (next) => {
@@ -1876,7 +1858,7 @@ function ClassicPRSummaryCard({
 			</Button>
 		) : undefined,
 	};
-	// A local PR's card links open it in the right sidebar's PR tab; a modified
+	// A local PR's card links open it in its own tab beside the chat; a modified
 	// click, AO Cloud and a guest still leave for the provider.
 	const opensInApp = !cloudOrgId && !guest && Boolean(pr.url);
 	const openPRFor = (href: string) => opensInApp && href === viewModel.href

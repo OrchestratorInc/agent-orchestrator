@@ -931,16 +931,19 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const [fileTabsBySession, setFileTabsBySession] = useState<Record<string, SessionFileTabState>>({});
 	const fileTabs = fileTabsBySession[uiSessionId] ?? EMPTY_SESSION_FILE_TABS;
 	// PRs opened from the inspector's card, as tabs beside the chat and file tabs.
-	// They belong to the PR view, a Developer mode preview: off, none show.
+	// The classic layout opens them here; the modular sidebar keeps them in its
+	// own PR tab, so there only the PR view preview shows them.
 	const prView = usePRViewEnabled();
+	const modularSidebarOn = useModularSidebarEnabled();
+	const centerPRTabs = prView || !modularSidebarOn;
 	const prTabState = usePRTabs(uiSessionId);
-	const prTabs = prView ? prTabState : NO_PR_TABS;
+	const prTabs = centerPRTabs ? prTabState : NO_PR_TABS;
 	const activePRUrl = prTabs.active ?? undefined;
 	// A PR that left the session (moved to another session) takes its tab with it.
 	// The PRs are the ones the inspector shows, its summary as well as the
 	// session's facts, so a PR the summary found first keeps the tab it opened.
 	// Nothing closes until the summary has loaded.
-	const prSummaryQuery = useSessionScmSummary(session?.id, prView && Boolean(session) && !session?.cloud, undefined, false, hostId);
+	const prSummaryQuery = useSessionScmSummary(session?.id, centerPRTabs && Boolean(session) && !session?.cloud, undefined, false, hostId);
 	const prSummaries = prSummaryQuery.data?.prs;
 	const sessionPRUrls = session && prSummaries ? sessionPRDisplaySummaries(session, prSummaries).map((pr) => pr.url).join("\n") : undefined;
 	useEffect(() => {

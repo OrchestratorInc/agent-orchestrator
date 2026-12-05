@@ -611,16 +611,12 @@ export function SessionInspectorShellView({
 				) : isVisible ? (
 					<div
 						className={cn(
-							"session-inspector__tablist scrollbar-none flex min-w-0 items-center justify-start gap-1 overflow-x-auto",
+							"session-inspector__tablist flex min-w-0 items-center justify-start gap-1",
 							activeView === "browser" ? "shrink-0" : "flex-1",
 						)}
 						role="tablist"
 					>
-						{tabs.map((tab, index) => {
-							// A closable tab (a PR's) names itself and has its own close button;
-							// the fixed tabs stay icon-only.
-							const closable = Boolean(tab.closable && onCloseTab);
-							const button = (
+						{tabs.map((tab, index) => (
 							<button
 								aria-label={tab.label}
 								key={tab.id}
@@ -630,8 +626,7 @@ export function SessionInspectorShellView({
 								aria-selected={activeView === tab.id}
 								tabIndex={activeView === tab.id ? 0 : -1}
 								className={cn(
-									"session-inspector__tab-button relative inline-flex shrink-0 items-center justify-center rounded-md border border-transparent font-medium text-passive outline-none hover:bg-interactive-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2",
-									closable ? "h-control-md gap-1.5 pl-1.5 pr-6 text-xs" : "size-control-md p-0",
+									"session-inspector__tab-button relative inline-flex size-control-md shrink-0 items-center justify-center rounded-md border border-transparent p-0 font-medium text-passive outline-none hover:bg-interactive-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2",
 									activeView === tab.id && "text-foreground",
 								)}
 								onClick={() => onViewChange(tab.id)}
@@ -660,30 +655,11 @@ export function SessionInspectorShellView({
 										{tab.count > 99 ? "99+" : tab.count}
 									</span>
 								) : null}
-								<span className={closable ? "truncate" : "sr-only"}>
+								<span className="sr-only">
 									{tab.displayLabel ?? tab.label}
 								</span>
 							</button>
-							);
-							if (!closable) return button;
-							return (
-								<span className="relative inline-flex shrink-0 items-center" key={tab.id}>
-									{button}
-									<button
-										aria-label={closeTabLabel ? closeTabLabel(tab.label) : tab.label}
-										className="absolute right-1 grid size-icon-base cursor-pointer place-items-center rounded-sm text-passive hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
-										data-testid={`inspector-close-tab-${tab.id}`}
-										onClick={(event) => {
-											event.stopPropagation();
-											onCloseTab?.(tab.id);
-										}}
-										type="button"
-									>
-										<XIcon className="size-icon-sm" />
-									</button>
-								</span>
-							);
-						})}
+						))}
 					</div>
 				) : null}
 				{isVisible && !modular ? headerActions : null}
