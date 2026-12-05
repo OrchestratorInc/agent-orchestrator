@@ -83,11 +83,25 @@ describe("cloud browser transport", () => {
 		}
 	});
 
-	it("keeps the connection error when the failed socket then closes", async () => {
+	it("keeps the connection error when the socket fails before it opens, then closes", async () => {
+		let socket!: FakeSocket;
+		const transport = new CloudBrowserTransport({
+			baseUrl: "https://api.example.dev", orgId: "o", sessionId: "s", getToken: async () => "tok",
+			createSocket: (url, headers) => (socket = new FakeSocket(url, headers)),
+		});
+		const onStatus = vi.fn();
+		transport.connect({ onStatus, onState: vi.fn(), onFrame: vi.fn() });
+		await vi.waitFor(() => expect(socket).toBeDefined());
+		socket.onerror?.();
+		socket.onclose?.();
+		expect(onStatus).toHaveBeenLastCalledWith("error", "Couldn't reach this session's browser. It starts when the agent first uses it.");
+	});
+
+	it("says the stream dropped when an open socket fails", async () => {
 		const { socket, handlers } = await connected();
 		socket.onerror?.();
 		socket.onclose?.();
-		expect(handlers.onStatus).toHaveBeenLastCalledWith("error", "Couldn't reach this session's browser. It starts when the agent first uses it.");
+		expect(handlers.onStatus).toHaveBeenLastCalledWith("error", "The connection to this session's browser dropped. Try reconnecting.");
 	});
 
 	it("parses viewer frame header", () => {
@@ -139,6 +153,15 @@ describe("cloud browser transport", () => {
 			tabs: [{ id: "a", url: "https://example.com/", title: "Example", active: true }, { id: "b", url: "about:blank", title: "", active: false }],
 			width: 1024, height: 768, control: "agent", focusedEditable: { kind: "password" },
 		});
+		// The host names the field, so two password fields are told apart.
+		socket.message({ t: "focus", kind: "password", field: 4 });
+		expect(lastState().focusedEditable).toEqual({ kind: "password", field: "4" });
+		socket.message({ t: "focus", kind: "text", value: "hi", field: 3 });
+		expect(lastState().focusedEditable).toEqual({ kind: "text", value: "hi", field: "3" });
+		for (const field of ["x", 1.5, 0, -2]) {
+			socket.message({ t: "focus", kind: "text", field });
+			expect(lastState().focusedEditable).toEqual({ kind: "text" });
+		}
 		socket.message({ t: "focus", kind: "" });
 		expect(lastState().focusedEditable).toBeNull();
 		socket.message({ t: "dialog", type: "confirm", message: "Leave?" });
@@ -172,7 +195,8 @@ describe("cloud browser transport", () => {
 			{ t: "mouse", type: "mouseReleased", x: 500, y: 100, button: "left", buttons: 0, clickCount: 1, mods: 0 },
 			// Electron's wheel sign is a drag's; CDP's is a scroll's.
 			{ t: "mouse", type: "mouseWheel", x: 500, y: 250, dx: 0, dy: -30, button: "none", buttons: 0, mods: 0 },
-			{ t: "key", type: "rawKeyDown", key: "Enter", code: "Enter", keyCode: 13, mods: 0 },
+			// Enter types "\r", so it submits a form or breaks a line.
+			{ t: "key", type: "keyDown", key: "Enter", code: "Enter", keyCode: 13, mods: 0, text: "\r" },
 			{ t: "key", type: "keyUp", key: "Enter", code: "Enter", keyCode: 13, mods: 0 },
 			{ t: "text", text: "hé🙂" },
 			{ t: "nav", url: "example.com" },
@@ -191,6 +215,32 @@ describe("cloud browser transport", () => {
 		const seqs = socket.sent.slice(0, 6).map((m) => (m as { seq: number }).seq);
 		expect(seqs).toEqual([...seqs].sort((a, b) => a - b));
 		expect(new Set(seqs).size).toBe(6);
+	});
+
+	it.each([
+		["Shift+A types A", { key: "A", code: "KeyA", modifiers: ["shift"] }, { type: "keyDown", key: "A", code: "KeyA", keyCode: 65, mods: 8, text: "A" }],
+		["a printable key types itself", { key: "7", code: "Digit7" }, { type: "keyDown", key: "7", code: "Digit7", keyCode: 55, mods: 0, text: "7" }],
+		["Cmd+A is a shortcut, not text", { key: "a", code: "KeyA", modifiers: ["meta"] }, { type: "rawKeyDown", key: "a", code: "KeyA", keyCode: 65, mods: 4 }],
+		["Ctrl+Shift+Z keeps both modifiers", { key: "Z", code: "KeyZ", modifiers: ["control", "shift"] }, { type: "rawKeyDown", key: "Z", code: "KeyZ", keyCode: 90, mods: 10 }],
+		["Alt+Enter is a shortcut", { key: "Enter", code: "Enter", modifiers: ["alt"] }, { type: "rawKeyDown", key: "Enter", code: "Enter", keyCode: 13, mods: 1 }],
+		["Space types a space", { key: " ", code: "Space" }, { type: "keyDown", key: " ", code: "Space", keyCode: 32, mods: 0, text: " " }],
+		["a named Space key types a space", { key: "Space", code: "Space" }, { type: "keyDown", key: "Space", code: "Space", keyCode: 32, mods: 0, text: " " }],
+		["Ctrl+Space is a shortcut", { key: " ", code: "Space", modifiers: ["control"] }, { type: "rawKeyDown", key: " ", code: "Space", keyCode: 32, mods: 2 }],
+		["Backspace types nothing", { key: "Backspace", code: "Backspace" }, { type: "rawKeyDown", key: "Backspace", code: "Backspace", keyCode: 8, mods: 0 }],
+	])("maps a key down: %s", async (_name, input, expected) => {
+		const { transport, socket } = await connected();
+		socket.sent.length = 0;
+		transport.send({ type: "input", payload: { kind: "key", phase: "down", ...input } });
+		const { seq: _seq, ...sent } = socket.sent[0] as { seq?: number };
+		expect(sent).toEqual({ t: "key", ...expected });
+	});
+
+	it("sends key up with its modifiers and no text", async () => {
+		const { transport, socket } = await connected();
+		socket.sent.length = 0;
+		transport.send({ type: "input", payload: { kind: "key", phase: "up", key: "A", code: "KeyA", modifiers: ["shift"] } });
+		const { seq: _seq, ...sent } = socket.sent[0] as { seq?: number };
+		expect(sent).toEqual({ t: "key", type: "keyUp", key: "A", code: "KeyA", keyCode: 65, mods: 8 });
 	});
 
 	it("closes on background", async () => {

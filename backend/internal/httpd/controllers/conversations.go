@@ -61,8 +61,10 @@ type ConversationService interface {
 	RetryTurn(ctx context.Context, session domain.SessionID, turnID string) (domain.ConversationTurn, error)
 	SetTitle(ctx context.Context, session domain.SessionID, title string) (string, error)
 	ReloadMCPServers(ctx context.Context, session domain.SessionID) ([]domain.ConversationMCPServer, error)
+	SignInMCPServer(ctx context.Context, session domain.SessionID, name string) (chatsvc.MCPSignIn, error)
+	FinishMCPSignIn(ctx context.Context, session domain.SessionID, name, address string) error
 	SwitchProviderReport(ctx context.Context, session domain.SessionID, request domain.ProviderSwitchRequest) (domain.ProviderSwitchResult, error)
-	SwitchProviderAndSend(ctx context.Context, session domain.SessionID, request domain.ProviderSwitchRequest, msg ports.ChatUserMessage) (domain.ConversationTurn, bool, error)
+	SwitchProviderAndSend(ctx context.Context, session domain.SessionID, request domain.ProviderSwitchRequest, msg ports.ChatUserMessage) (chatsvc.ProviderSwitchSendResult, error)
 	SessionHistory(ctx context.Context, session domain.SessionID, offset, limit int) ([]domain.HandoffTurn, int, error)
 }
 
@@ -168,6 +170,8 @@ func (c *ConversationsController) Register(r chi.Router) {
 	r.Post("/sessions/{sessionId}/conversation/branches/{branchId}/activate", c.activateBranch)
 	r.Put("/sessions/{sessionId}/conversation/title", c.setTitle)
 	r.Post("/sessions/{sessionId}/conversation/mcp/reload", c.reloadMCPServers)
+	r.Post("/sessions/{sessionId}/conversation/mcp/sign-in", c.signInMCPServer)
+	r.Post("/sessions/{sessionId}/conversation/mcp/sign-in/finish", c.finishMCPSignIn)
 	r.Post("/sessions/{sessionId}/provider-switch", c.switchProvider)
 	r.Get("/sessions/{sessionId}/history", c.sessionHistory)
 	r.Post("/sessions/{sessionId}/renders", c.publishRender)
@@ -458,7 +462,7 @@ func writeConversationRetryError(w http.ResponseWriter, r *http.Request, err err
 	case errors.Is(err, chatsvc.ErrTurnNotRetryable):
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
 			"CHAT_RETRY_NOT_RETRYABLE",
-			"this turn cannot be retried: it is not a failed human turn in this conversation", nil)
+			"this turn cannot be retried: it is not a failed message you can resend in this conversation", nil)
 	case errors.Is(err, chatsvc.ErrRetryDeliveryUncertain):
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
 			"CHAT_RETRY_DELIVERY_UNCERTAIN",
@@ -603,6 +607,41 @@ func (c *ConversationsController) setConfigOption(w http.ResponseWriter, r *http
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, configOptionsPayload(options))
+}
+
+func (c *ConversationsController) signInMCPServer(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "POST", "/api/v1/sessions/{sessionId}/conversation/mcp/sign-in")
+		return
+	}
+	var in ConversationMCPSignInRequest
+	if err := decodeJSON(r, &in); err != nil || strings.TrimSpace(in.Server) == "" {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_MCP_SERVER_REQUIRED", "server is required", nil)
+		return
+	}
+	out, err := c.Svc.SignInMCPServer(r.Context(), domain.SessionID(chi.URLParam(r, "sessionId")), in.Server)
+	if err != nil {
+		writeConversationError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, ConversationMCPSignInResponse{AuthorizationURL: out.AuthorizationURL, CallbackURL: out.CallbackURL})
+}
+
+func (c *ConversationsController) finishMCPSignIn(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "POST", "/api/v1/sessions/{sessionId}/conversation/mcp/sign-in/finish")
+		return
+	}
+	var in FinishConversationMCPSignInRequest
+	if err := decodeJSON(r, &in); err != nil || strings.TrimSpace(in.Server) == "" {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_MCP_SERVER_REQUIRED", "server is required", nil)
+		return
+	}
+	if err := c.Svc.FinishMCPSignIn(r.Context(), domain.SessionID(chi.URLParam(r, "sessionId")), in.Server, in.CallbackURL); err != nil {
+		writeConversationError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // reloadMCPServers restarts the provider's tool servers for a session.
@@ -1047,10 +1086,18 @@ func (c *ConversationsController) send(w http.ResponseWriter, r *http.Request) {
 	if !decodeConversationBody(w, r, &req) {
 		return
 	}
+	_, token := relayed(r, "")
+	if token && strings.TrimSpace(req.Text) == "" {
+		req.Text = ""
+	}
 	message, invalid := chatUserMessage(req, chi.URLParam(r, "sessionId"))
 	if invalid != nil {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", invalid.code, invalid.message, nil)
 		return
+	}
+	if token {
+		message.Text, _ = relayed(r, message.Text)
+		message.Origin = domain.MessageOriginAutomation
 	}
 	turn, err := c.Svc.Send(r.Context(), domain.SessionID(chi.URLParam(r, "sessionId")), message)
 	if err != nil {
@@ -1430,6 +1477,18 @@ func writeConversationErrorWithCode(w http.ResponseWriter, r *http.Request, err 
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
 			"CHAT_MCP_RELOAD_UNSUPPORTED", "this agent cannot reload its tool servers", nil)
 
+	case errors.Is(err, chatsvc.ErrMCPSignInUnsupported):
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
+			"CHAT_MCP_SIGN_IN_UNSUPPORTED", "this agent cannot sign in to its own tool servers from here", nil)
+
+	case errors.Is(err, chatsvc.ErrMCPSignInAddress):
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation",
+			"CHAT_MCP_SIGN_IN_ADDRESS", "Paste the address of the page that opened after you approved the sign-in.", nil)
+
+	case errors.Is(err, chatsvc.ErrMCPSignInClosed):
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
+			"CHAT_MCP_SIGN_IN_CLOSED", "This sign-in is no longer open. Start it again.", nil)
+
 	case errors.Is(err, chatsvc.ErrTitleRequired):
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation",
 			"CHAT_TITLE_REQUIRED", "title is required", nil)
@@ -1487,6 +1546,10 @@ func writeConversationErrorWithCode(w http.ResponseWriter, r *http.Request, err 
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
 			"CHAT_AUTH_REQUIRED", "the agent is installed but not authenticated", nil)
 
+	case errors.Is(err, ports.ErrChatUsageLimited):
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
+			"CHAT_USAGE_LIMITED", "the agent's account reached its usage limit", nil)
+
 	case errors.Is(err, ports.ErrChatResumeFailed):
 		// Deliberately not a silent recovery: the client must offer the user a
 		// choice rather than have AO invent a fresh conversation.
@@ -1533,7 +1596,7 @@ func conversationSnapshotResponse(s chatsvc.Snapshot) ConversationSnapshotRespon
 		Title:                            s.Conversation.ProviderTitle,
 		ModelReroute:                     modelReroutePayload(s.Conversation.ModelReroute),
 		Account:                          accountPayload(s.Conversation.Account),
-		ThreadState:                      threadStatePayload(s.Conversation.ThreadState),
+		ThreadState:                      threadStatePayload(s.Conversation.ThreadStateFor(s.Harness, s.ActiveBranch.ProviderConversationID)),
 		MCPServers:                       mcpServersPayload(s.Conversation.MCPServers),
 		Capabilities:                     capabilityNames(s.Capabilities),
 	}
@@ -1546,6 +1609,7 @@ func conversationSnapshotResponse(s chatsvc.Snapshot) ConversationSnapshotRespon
 			RetryOfTurnID:   turn.RetryOfTurnID,
 			HasRetryAttempt: turn.HasRetryAttempt,
 			HasHumanPrompt:  turn.HasHumanPrompt,
+			HasEventPrompt:  turn.HasEventPrompt,
 			ErrorMessage:    turn.ErrorMessage,
 			FailureCode:     string(turn.FailureCode),
 			UsageLimit:      usageLimitPayload(turn.UsageLimit),
@@ -1735,6 +1799,8 @@ func turnDiffPayload(diff *domain.ConversationTurnDiff) *ConversationTurnDiffRes
 			Deletions: file.Deletions,
 			Status:    file.Status,
 			OldPath:   file.OldPath,
+
+			OutsideWorkspace: file.OutsideWorkspace,
 		})
 	}
 	return out
@@ -1768,6 +1834,7 @@ func turnPlanPayload(plan *domain.ConversationPlan) *ConversationPlanResponse {
 		out.Steps = append(out.Steps, ConversationPlanStepResponse{
 			Text:   step.Text,
 			Status: string(step.Status),
+			Worked: step.Worked,
 		})
 	}
 	return out
@@ -1818,6 +1885,8 @@ func accountPayload(account *domain.ConversationAccount) *ConversationAccountPay
 }
 
 // threadStatePayload maps the provider's thread lifecycle onto the wire shape.
+// Callers pass only state that describes the current agent's thread; a report
+// about a thread the conversation has since left is not this thread's state.
 func threadStatePayload(state *domain.ConversationThreadState) *ConversationThreadStatePayload {
 	if state == nil {
 		return nil

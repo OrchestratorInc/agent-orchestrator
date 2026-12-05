@@ -323,3 +323,42 @@ func TestRequestLoggerCapturesRegisteredFaultCodes(t *testing.T) {
 		}
 	}
 }
+
+func TestLoggersHideHookKey(t *testing.T) {
+	for name, wrap := range map[string]func(*slog.Logger) func(http.Handler) http.Handler{
+		"request": func(l *slog.Logger) func(http.Handler) http.Handler { return requestLoggerWithCapture(l, nil, nil) },
+		"panic":   func(l *slog.Logger) func(http.Handler) http.Handler { return recoverTelemetry(l, nil) },
+	} {
+		var buf bytes.Buffer
+		handler := wrap(slog.New(slog.NewTextHandler(&buf, nil)))(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+			if name == "panic" {
+				panic("boom")
+			}
+		}))
+		handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/hooks/secretKey123", nil))
+		if strings.Contains(buf.String(), "secretKey123") || !strings.Contains(buf.String(), "path=/hooks/{hookKey}") {
+			t.Fatalf("%s log = %q, want the hook key hidden", name, buf.String())
+		}
+	}
+}
+
+func firstFailureController(w http.ResponseWriter, r *http.Request) {
+	envelope.WriteError(w, r, apierr.Internal("RUNTIME_CREATE_FAILED", "private"))
+}
+func secondFailureController(w http.ResponseWriter, r *http.Request) {
+	envelope.WriteError(w, r, apierr.Internal("RUNTIME_CREATE_FAILED", "private"))
+}
+func TestHTTPFingerprintIncludesFailureSite(t *testing.T) {
+	var fingerprints []string
+	for _, controller := range []http.HandlerFunc{firstFailureController, secondFailureController} {
+		router := chi.NewRouter()
+		router.Use(requestLoggerWithCapture(slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)), nil, func(_ context.Context, _ error, _ map[string]string, fingerprint string, _ telemetrymeta.SafeRoute, _ telemetrymeta.FailureSite) {
+			fingerprints = append(fingerprints, fingerprint)
+		}))
+		router.Get("/failure", controller)
+		router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/failure", nil))
+	}
+	if len(fingerprints) != 2 || fingerprints[0] == fingerprints[1] {
+		t.Fatalf("failure sites share a fingerprint: %v", fingerprints)
+	}
+}

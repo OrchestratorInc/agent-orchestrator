@@ -526,6 +526,27 @@ func TestList_QueryEncoding(t *testing.T) {
 	}
 }
 
+func TestList_LabelNamedLikeASelectorIsMatchedLiterally(t *testing.T) {
+	f := newFakeGL(t)
+	f.on("GET", "/projects/o/r/issues", func(w http.ResponseWriter, r *http.Request) {
+		if got := r.URL.Query().Get("labels"); got != "Any" {
+			t.Errorf("labels query = %q, want Any: GitLab reads None as \"no labels\"", got)
+		}
+		_, _ = w.Write([]byte(`[
+			{"iid":1,"title":"tagged","state":"opened","labels":["bug","None"]},
+			{"iid":2,"title":"other label","state":"opened","labels":["bug"]}
+		]`))
+	})
+	tr := newTrackerForTest(t, f)
+	issues, err := tr.List(ctx(), domain.TrackerRepo{Provider: domain.TrackerProviderGitLab, Native: "o/r"}, domain.ListFilter{State: domain.ListOpen, Labels: []string{"none"}})
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	if len(issues) != 1 || issues[0].ID.Native != "o/r#1" {
+		t.Fatalf("issues = %#v, want only o/r#1", issues)
+	}
+}
+
 func TestList_PaginatesAcrossLinkNext(t *testing.T) {
 	f := newFakeGL(t)
 	f.on("GET", "/projects/o/r/issues", func(w http.ResponseWriter, r *http.Request) {

@@ -58,6 +58,12 @@ const KEY_CODES: Record<string, number> = {
 	Backspace: 8, Tab: 9, Enter: 13, Escape: 27, Space: 32, " ": 32,
 	PageUp: 33, PageDown: 34, End: 35, Home: 36, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Delete: 46,
 };
+// The host passes these straight to CDP's Input.dispatchKeyEvent, as the
+// desktop's remoteKeyEvent does: modifiers as its bitmask.
+const CDP_MODIFIERS: Record<string, number> = { alt: 1, control: 2, meta: 4, shift: 8 };
+// Named keys that type a character: Enter's "\r" submits a form or breaks a line,
+// and space types a space.
+const KEY_TEXT: Record<string, string> = { Enter: "\r", " ": " ", Space: " " };
 const EDITABLE_KINDS = new Set(["text", "password", "email", "number", "url", "search", "tel", "textarea", "contenteditable"]);
 const DIALOG_KINDS = new Set(["alert", "confirm", "prompt", "beforeunload"]);
 // The page writes these: shown as plain text, never longer than this.
@@ -221,6 +227,7 @@ export class CloudBrowserTransport implements BrowserTransport {
 		this.socket = socket;
 		socket.onopen = () => {
 			if (this.socket !== socket) return;
+			opened = true;
 			socket.send(JSON.stringify(HELLO));
 			this.stopPinging();
 			this.pinger = setInterval(() => {
@@ -230,10 +237,13 @@ export class CloudBrowserTransport implements BrowserTransport {
 		};
 		// A refused handshake errors and then closes: the close keeps the error's words.
 		let failed = false;
+		let opened = false;
 		socket.onerror = () => {
 			if (this.socket !== socket) return;
 			failed = true;
-			this.handlers.onStatus("error", "Couldn't reach this session's browser. It starts when the agent first uses it.");
+			this.handlers.onStatus("error", opened
+				? "The connection to this session's browser dropped. Try reconnecting."
+				: "Couldn't reach this session's browser. It starts when the agent first uses it.");
 		};
 		socket.onclose = () => {
 			if (this.socket !== socket) return;
@@ -362,7 +372,14 @@ export class CloudBrowserTransport implements BrowserTransport {
 			case "key": {
 				const key = String(payload.key ?? "");
 				const code = String(payload.code ?? key);
-				return { t: "key", type: payload.phase === "up" ? "keyUp" : "rawKeyDown", key, code, keyCode: KEY_CODES[key] ?? 0, mods: 0, seq };
+				const modifiers = Array.isArray(payload.modifiers) ? payload.modifiers.filter((value): value is string => typeof value === "string") : [];
+				const mods = modifiers.reduce((mask, value) => mask | (CDP_MODIFIERS[value] ?? 0), 0);
+				const printable = !(key in KEY_CODES) && [...key].length === 1 ? key : undefined;
+				const keyCode = KEY_CODES[key] ?? (printable && /^[a-z0-9]$/i.test(printable) ? printable.toUpperCase().charCodeAt(0) : 0);
+				if (payload.phase === "up") return { t: "key", type: "keyUp", key, code, keyCode, mods, seq };
+				// Text makes the key down type its character; a shortcut types nothing.
+				const text = modifiers.some((value) => value !== "shift") ? undefined : KEY_TEXT[key] ?? printable;
+				return { t: "key", type: text ? "keyDown" : "rawKeyDown", key, code, keyCode, mods, ...(text ? { text } : {}), seq };
 			}
 			case "text": {
 				const text = typeof payload.value === "string" ? payload.value : "";
@@ -415,8 +432,15 @@ export class CloudBrowserTransport implements BrowserTransport {
 			case "control": s.control = message.owner === "agent" || message.owner === "human" ? message.owner : "none"; break;
 			case "focus": {
 				const kind = String(message.kind ?? "");
+				const field = message.field;
 				s.focusedEditable = EDITABLE_KINDS.has(kind)
-					? { kind: kind as NonNullable<FocusedEditable>["kind"], ...(kind !== "password" && typeof message.value === "string" ? { value: message.value } : {}) }
+					? {
+						kind: kind as NonNullable<FocusedEditable>["kind"],
+						...(kind !== "password" && typeof message.value === "string" ? { value: message.value } : {}),
+						// The host's name for the field, as the desktop reports it: two
+						// password fields are otherwise the same.
+						...(Number.isSafeInteger(field) && (field as number) > 0 ? { field: String(field) } : {}),
+					}
 					: null;
 				break;
 			}

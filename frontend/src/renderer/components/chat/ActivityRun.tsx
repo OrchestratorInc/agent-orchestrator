@@ -14,10 +14,11 @@
  * Only a call that failed shows without being asked for, under the line that folds it.
  */
 
-import { useContext, useEffect, useState, type ReactNode } from "react";
+import { memo, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { ChevronRight, Loader2 } from "@/components/app-icons";
+import { ChevronRight, Loader2, RunKindEdit, RunKindExecute, RunKindFetch, RunKindOther, RunKindRead, RunKindSearch } from "@/components/app-icons";
 import { cn } from "../../lib/utils";
+import { ToolImageThumbsRow } from "./ToolImageThumbs";
 import { Pressable } from "../ui/pressable";
 import { ActivityRow, ActivityTransition, RevealedChatActivity } from "./ChatTimelineItems";
 import { useChatEntrance } from "./chat-entrance";
@@ -27,12 +28,13 @@ import {
 	isFailedCall,
 	isNonzeroCommandExit,
 } from "./activity-command";
-import { aoActionName, summarizeAOActions } from "./activity-action";
+import { aoActionName, isFailedSpawn, mergeFailedSpawns, summarizeAOActions } from "./activity-action";
 import { activityCommandStep, activityToolStep, isExploratoryTool, type CommandStep } from "./activity-step";
 import { fileChangeFiles, type ConversationActivity } from "../../types/conversation";
+import { EASE_OUT, MOTION_S } from "@/lib/motion";
 
-export function ActivityRun({
-	activities,
+export const ActivityRun = memo(function ActivityRun({
+	activities: recorded,
 	disclosureKey,
 	disclosureOverrides,
 	onDisclosureChange,
@@ -42,6 +44,8 @@ export function ActivityRun({
 	disclosureOverrides?: Readonly<Record<string, boolean>>;
 	onDisclosureChange?: (key: string, open: boolean) => void;
 }) {
+	// A failed spawn is one step: its call, with the daemon's record folded in.
+	const activities = useMemo(() => mergeFailedSpawns(recorded), [recorded]);
 	const [localOpen, setLocalOpen] = useState(false);
 	const open = disclosureKey && disclosureOverrides
 		? disclosureOverrides[disclosureKey] ?? false
@@ -82,10 +86,16 @@ export function ActivityRun({
 
 	// A single call is its own best summary — collapsing one row into a count of
 	// one would be worse than just showing it.
-	const hierarchy = buildHierarchy(activities);
-	const nodesByActivityID = new Map(hierarchy.map((node) => [node.activity.id, node]));
-	const rootActivities = hierarchy.map((node) => node.activity);
-	const subgroups = groupSimilarActivities(rootActivities);
+	// Built once per list of activities, so each subgroup keeps the same array across
+	// renders and the memos below it (its run mark, its image thumbnails) hold.
+	const { hierarchy, nodesByActivityID, subgroups } = useMemo(() => {
+		const hierarchy = buildHierarchy(activities);
+		return {
+			hierarchy,
+			nodesByActivityID: new Map(hierarchy.map((node) => [node.activity.id, node])),
+			subgroups: groupSimilarActivities(hierarchy.map((node) => node.activity)),
+		};
+	}, [activities]);
 	const summary = summarize(activities);
 	if (activities.length === 1 && hierarchy[0]?.children.length === 0) {
 		return <ActivityRow activity={activities[0]!} />;
@@ -95,34 +105,40 @@ export function ActivityRun({
 		<motion.div
 			initial={reducedMotion || !entering ? false : { opacity: 0 }}
 			animate={{ opacity: 1 }}
-			transition={{ duration: reducedMotion ? 0 : 0.2, ease: [0.22, 1, 0.36, 1] }}
+			transition={{ duration: reducedMotion ? 0 : MOTION_S.moderate, ease: EASE_OUT }}
 			className="flex flex-col"
 		>
+			<ToolImageThumbsRow activities={activities} onToggle={() => updateOverride(disclosureKey ?? "", !open)}>
+			{(withThumbs) => (
 			<Pressable
 				onClick={() => updateOverride(disclosureKey ?? "", !open)}
 				aria-expanded={open}
-				className={cn(ACTIVITY_SUMMARY_BUTTON_CLASS, "activity-run-toggle")}
+				className={cn(ACTIVITY_SUMMARY_BUTTON_CLASS, "activity-run-toggle", withThumbs && "w-auto min-w-0")}
 			>
-				<span className="activity-summary-label text-xs text-muted-foreground">
+				<RunMark activities={activities} />
+				{/* The summary and its notes ("2 failed", "+3 −1") share a baseline: they are
+				    different sizes, and centring each on its own sets the smaller one high. */}
+				<span className="flex min-w-0 items-baseline gap-2">
+				<span className="activity-summary-label min-w-0 truncate text-control text-muted-foreground">
 					<ActivityTransition value={summary} inline enter={entering}>{summary}</ActivityTransition>
 				</span>
 				{nonzeroExits > 0 ? (
-					<span className="text-caption text-muted-foreground/70">
+					<span className="activity-row-target text-xs text-muted-foreground/70">
 						{nonzeroExits} exited
 					</span>
 				) : null}
 				{failed > 0 ? (
-					<span className="text-xs text-destructive">
+					<span className="activity-row-target text-xs text-muted-foreground">
 						{failed} failed
 					</span>
 				) : null}
 				{cancelled > 0 ? (
-					<span className="text-caption text-muted-foreground/70">
+					<span className="activity-row-target text-xs text-muted-foreground/70">
 						{cancelled} stopped
 					</span>
 				) : null}
 				{diffTotals.additions > 0 || diffTotals.deletions > 0 ? (
-					<span className="shrink-0 font-mono text-micro tabular-nums text-muted-foreground/70">
+					<span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground/70">
 						{diffTotals.additions > 0 ? (
 							<span className="text-success">+{diffTotals.additions}</span>
 						) : null}
@@ -132,6 +148,7 @@ export function ActivityRun({
 						) : null}
 					</span>
 				) : null}
+				</span>
 				{running ? (
 					<Loader2 aria-hidden="true" className="size-3 animate-spin text-muted-foreground/60" />
 				) : null}
@@ -140,11 +157,13 @@ export function ActivityRun({
 				<ChevronRight
 					aria-hidden="true"
 					className={cn(
-						"size-3 shrink-0 text-muted-foreground/40 transition-transform group-hover/run:text-muted-foreground",
+						"size-3 shrink-0 text-muted-foreground/40 transition-transform group-hover/run:text-muted-foreground group-hover/cmdrow:text-muted-foreground",
 						open && "rotate-90",
 					)}
 				/>
 			</Pressable>
+			)}
+			</ToolImageThumbsRow>
 
 			<AnimatePresence initial={false}>
 				{open ? (
@@ -152,10 +171,10 @@ export function ActivityRun({
 						initial={{ height: 0, opacity: 0 }}
 						animate={{ height: "auto", opacity: 1 }}
 						exit={{ height: 0, opacity: 0 }}
-						transition={{ duration: reducedMotion ? 0 : 0.2, ease: [0.22, 1, 0.36, 1] }}
+						transition={{ duration: reducedMotion ? 0 : MOTION_S.moderate, ease: EASE_OUT }}
 						className="overflow-hidden"
 					>
-						<div className="flex flex-col gap-1 pt-1">
+						<div className="chat-tree flex flex-col gap-1 pt-1">
 							{subgroups.length === 1
 								? renderActivityRows(subgroups[0]!.activities, nodesByActivityID)
 								: subgroups.map((group) => (
@@ -175,12 +194,29 @@ export function ActivityRun({
 			<FailedCalls activities={activities} folded={!open} />
 		</motion.div>
 	);
-}
+}, (prev, next) => {
+	if (
+		prev.disclosureKey !== next.disclosureKey ||
+		prev.disclosureOverrides !== next.disclosureOverrides ||
+		prev.onDisclosureChange !== next.onDisclosureChange ||
+		prev.activities.length !== next.activities.length
+	) {
+		return false;
+	}
+	for (let i = 0; i < prev.activities.length; i++) {
+		if (prev.activities[i] !== next.activities[i]) return false;
+	}
+	return true;
+});
 
-/** The calls that failed, kept on screen while the disclosure holding them is folded. */
+/**
+ * The calls that failed, kept on screen while the disclosure holding them is folded.
+ * A failed spawn that says why stays inside: its run sits in Worked for, the run's
+ * count says one failed, and the reply above says so.
+ */
 function FailedCalls({ activities, folded }: { activities: ConversationActivity[]; folded: boolean }) {
 	const reducedMotion = useReducedMotion();
-	const failed = activities.filter(isFailedCall);
+	const failed = activities.filter((activity) => isFailedCall(activity) && !isFailedSpawn(activity));
 	return (
 		<AnimatePresence initial={false}>
 			{folded && failed.length > 0 ? (
@@ -188,7 +224,7 @@ function FailedCalls({ activities, folded }: { activities: ConversationActivity[
 					initial={{ height: 0, opacity: 0 }}
 					animate={{ height: "auto", opacity: 1 }}
 					exit={{ height: 0, opacity: 0 }}
-					transition={{ duration: reducedMotion ? 0 : 0.16, ease: [0.22, 1, 0.36, 1] }}
+					transition={{ duration: reducedMotion ? 0 : MOTION_S.normal, ease: EASE_OUT }}
 					className="overflow-hidden"
 				>
 					<div className="flex flex-col gap-1 pt-1">
@@ -244,7 +280,8 @@ function renderActivityRows(
 function repeatableLabel(activity: ConversationActivity): string | undefined {
 	if (activity.activityKind !== "command" || activity.status !== "completed") return undefined;
 	const step = activityCommandStep(activity);
-	return [step.done, step.target].filter(Boolean).join(" ");
+	// A row that shows its command folds only with the same command.
+	return step.command ?? [step.done, step.target].filter(Boolean).join(" ");
 }
 
 type ActivitySubgroupData = { key: string; activities: ConversationActivity[] };
@@ -319,28 +356,39 @@ function ActivitySubgroup({
 
 	return (
 		<div className="activity-subgroup">
+			<ToolImageThumbsRow activities={activities} onToggle={() => updateOverride(!open)}>
+			{(withThumbs) => (
 			<Pressable
 				onClick={() => updateOverride(!open)}
 				aria-expanded={open}
-				className={cn(ACTIVITY_SUMMARY_BUTTON_CLASS, "activity-subgroup-toggle")}
+				className={cn(ACTIVITY_SUMMARY_BUTTON_CLASS, "activity-subgroup-toggle", withThumbs && "w-auto min-w-0")}
 			>
-				<span className="activity-summary-label text-xs text-muted-foreground">
+				<RunMark activities={activities} />
+				<span className="activity-summary-label min-w-0 truncate text-control text-muted-foreground">
 					<ActivityTransition value={summary} inline enter={entering}>
 						{summary}
 					</ActivityTransition>
 				</span>
-				<ChevronRight aria-hidden="true" className={cn("size-3 shrink-0 transition-transform", open && "rotate-90")} />
+				<ChevronRight
+					aria-hidden="true"
+					className={cn(
+						"size-3 shrink-0 text-muted-foreground/40 transition-transform group-hover/run:text-muted-foreground group-hover/cmdrow:text-muted-foreground",
+						open && "rotate-90",
+					)}
+				/>
 			</Pressable>
+			)}
+			</ToolImageThumbsRow>
 			<AnimatePresence initial={false}>
 				{open ? (
 					<motion.div
 						initial={{ height: 0, opacity: 0 }}
 						animate={{ height: "auto", opacity: 1 }}
 						exit={{ height: 0, opacity: 0 }}
-						transition={{ duration: reducedMotion ? 0 : 0.16, ease: [0.22, 1, 0.36, 1] }}
+						transition={{ duration: reducedMotion ? 0 : MOTION_S.normal, ease: EASE_OUT }}
 						className="overflow-hidden"
 					>
-						<div className="flex flex-col gap-1">
+						<div className="chat-tree flex flex-col gap-1">
 							{renderActivityRows(activities, nodesByActivityID)}
 						</div>
 					</motion.div>
@@ -462,9 +510,9 @@ function NestedAgentRun({ nodes }: { nodes: ActivityNode[] }) {
 				onClick={() => setOpen(!open)}
 				aria-label={`Subagent ${count} ${count === 1 ? "step" : "steps"}`}
 				aria-expanded={open}
-				className="activity-row-toggle flex min-h-8 w-full select-none items-center gap-2 text-xs text-muted-foreground hover:text-foreground"
+				className="activity-row-toggle flex min-h-7 w-full select-none items-center gap-2 text-control text-muted-foreground hover:text-foreground"
 			>
-				<span className="font-medium text-foreground/80">Subagent</span>
+				<span className="activity-row-label font-medium text-foreground/80">Subagent</span>
 				<span>{count} {count === 1 ? "step" : "steps"}</span>
 				{running ? <Loader2 aria-hidden="true" className="size-3 animate-spin" /> : null}
 				<ChevronRight aria-hidden="true" className={cn("size-3 transition-transform", open && "rotate-90")} />
@@ -475,8 +523,8 @@ function NestedAgentRun({ nodes }: { nodes: ActivityNode[] }) {
 						initial={{ height: 0, opacity: 0 }}
 						animate={{ height: "auto", opacity: 1 }}
 						exit={{ height: 0, opacity: 0 }}
-						transition={{ duration: reducedMotion ? 0 : 0.16, ease: [0.22, 1, 0.36, 1] }}
-						className="border-t border-border/70"
+						transition={{ duration: reducedMotion ? 0 : MOTION_S.normal, ease: EASE_OUT }}
+						className="chat-tree border-t border-border/70"
 					>
 					{nodes.map((node) => <ActivityTree key={node.activity.id} node={node} />)}
 					</motion.div>
@@ -530,6 +578,61 @@ function nodeActivities(node: ActivityNode): ConversationActivity[] {
 
 function nodeRunning(node: ActivityNode): boolean {
 	return node.activity.status === "running" || node.children.some(nodeRunning);
+}
+
+type RunKind = "edit" | "execute" | "read" | "search" | "fetch" | "other";
+
+/** Ties go to the kind that changed or ran something before the kinds that looked. */
+const RUN_KIND_ORDER: RunKind[] = ["edit", "execute", "read", "search", "fetch", "other"];
+const RUN_KIND_ICON = {
+	edit: RunKindEdit,
+	execute: RunKindExecute,
+	read: RunKindRead,
+	search: RunKindSearch,
+	fetch: RunKindFetch,
+	other: RunKindOther,
+} as const;
+
+/** What a step did, for its run's mark: a command that shows itself counts as one run. */
+function runKind(activity: ConversationActivity): RunKind | undefined {
+	if (activity.activityKind === "file_change") return "edit";
+	if (activity.activityKind === "plan" || activity.activityKind === "reasoning") return undefined;
+	const step = activity.activityKind === "command"
+		? activityCommandStep(activity)
+		: activity.activityKind === "mcp_tool" ? activityToolStep(activity) : undefined;
+	if (!step) return "other";
+	if (activity.activityKind === "command" && step.command) return "execute";
+	switch (step.icon) {
+		case "read": return "read";
+		case "search": case "find": case "list": return "search";
+		case "write": case "file-new": return "edit";
+		case "web": return "fetch";
+		default: return activity.activityKind === "command" ? "execute" : "other";
+	}
+}
+
+/** The mark for a run: the kind of step it holds most of. */
+function RunMark({ activities }: { activities: readonly ConversationActivity[] }) {
+	// Counted again only when the run's steps change, not on every live tick.
+	const best = useMemo(() => {
+		const counts = new Map<RunKind, number>();
+		for (const activity of activities) {
+			const kind = runKind(activity);
+			if (kind) counts.set(kind, (counts.get(kind) ?? 0) + 1);
+		}
+		let most: RunKind = "other";
+		let top = 0;
+		for (const kind of RUN_KIND_ORDER) {
+			const count = counts.get(kind) ?? 0;
+			if (count > top) {
+				most = kind;
+				top = count;
+			}
+		}
+		return most;
+	}, [activities]);
+	const Icon = RUN_KIND_ICON[best];
+	return <Icon aria-hidden="true" data-run-kind={best} className="activity-row-icon size-3.5 shrink-0 text-muted-foreground/70" />;
 }
 
 function summarize(activities: ConversationActivity[]): string {
