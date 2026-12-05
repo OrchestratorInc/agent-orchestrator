@@ -482,6 +482,35 @@ describe("Resume after a usage limit", () => {
 		expect(conversationMock().acknowledgeSend.mock.calls).toEqual([["resume-1"], ["resume-1"]]);
 	});
 
+	// Resume is gone once the handoff starts, but its record would still refuse the next message.
+	it("finishes a failed acknowledgement after the limited turn has moved on", async () => {
+		const send = vi.fn(async (..._args: unknown[]) => "resume-1");
+		await limited(send);
+		conversationMock().acknowledgeSend.mockRejectedValueOnce(new Error("database or disk is full"));
+		await pickCodex();
+		await act(async () => { await recovery().resume("turn-1").catch(() => {}); });
+		const { turns } = fixtures.conversation.snapshot as unknown as { turns: Array<Record<string, unknown>> };
+		await switchLanded(turns.map((turn) => turn.id === "turn-2" ? { ...turn, state: "completed" } : turn));
+		expect(recovery().limitedTurnId).toBeUndefined();
+		expect(conversationMock().acknowledgeSend.mock.calls).toEqual([["resume-1"], ["resume-1"]]);
+		expect(send).toHaveBeenCalledTimes(1);
+	});
+
+	// The send failed and the banner's Retry delivered it: that is the handoff, not a request to replay.
+	it("does not replay a Resume the failed-send banner delivered", async () => {
+		const send = vi.fn(async (..._args: unknown[]): Promise<string> => { throw new Error("offline"); });
+		await limited(send);
+		await pickCodex();
+		await act(async () => { await recovery().resume("turn-1").catch(() => {}); });
+		const id = send.mock.calls[0]?.[5] as string;
+		fixtures.conversation = { ...fixtures.conversation, completedRetry: { id, draftText: "" } } as typeof fixtures.conversation;
+		await rerender();
+		await switchLanded();
+		await act(async () => recovery().resume("turn-1"));
+		expect(send).toHaveBeenCalledTimes(1);
+		expect(conversationMock().retryTurn).not.toHaveBeenCalled();
+	});
+
 	it("treats Resume as new once the limited turn has changed", async () => {
 		const send = vi.fn(async (..._args: unknown[]) => "resume-1");
 		await limited(send);
