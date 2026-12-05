@@ -51,6 +51,7 @@ import {
 	MoreVertical,
 } from "@/components/app-icons";
 import { InfoRow, InfoRowLabelButton, InfoRowLink } from "./InspectorInfoRow";
+import { InspectorPolicyRow } from "./InspectorPolicyRow";
 import type { components } from "../../api/schema";
 import { usePRDetailsLoad } from "../hooks/usePRDetailsLoad";
 import { usePRNoChecksClock } from "../hooks/usePRNoChecksClock";
@@ -131,7 +132,6 @@ import { SessionArchiveDialog, type SessionArchiveChoice } from "./SessionArchiv
 import { CloudReviewerPicker, ReviewerPicker, type ReviewerModelConfig } from "./ReviewerPicker";
 import { agentLabel } from "../lib/agent-options";
 import { useAgentReadinessQuery, useEnsureAgentReadiness } from "../hooks/useAgentReadinessQuery";
-import { Switch } from "./ui/switch";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { appI18n } from "../i18n";
@@ -1159,56 +1159,6 @@ const ReviewsView = memo(function ReviewsView({
 		</div>
 	);
 });
-
-function InspectorPolicyRow({
-	id,
-	label,
-	ariaLabel = label,
-	description,
-	tooltipClassName,
-	checked,
-	disabled,
-	onCheckedChange,
-}: {
-	id: string;
-	label: string;
-	ariaLabel?: string;
-	description?: string;
-	tooltipClassName?: string;
-	checked: boolean;
-	disabled: boolean;
-	onCheckedChange: (checked: boolean) => void;
-}) {
-	return (
-		<div className="flex min-h-8 items-center justify-between gap-3 py-1" data-slot="inspector-policy-row">
-			<div className="flex min-w-0 items-center gap-1.5">
-				<label className="min-w-0 text-sm text-settings-label" htmlFor={id}>
-					{label}
-				</label>
-				{description ? (
-					<Tooltip>
-						<TooltipTrigger asChild>
-							<Pressable
-								aria-label={description}
-								className="inline-flex size-5 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground"
-							>
-								<Info aria-hidden="true" className="size-icon-2xs" />
-							</Pressable>
-						</TooltipTrigger>
-						<TooltipContent className={cn("leading-normal", tooltipClassName)}>{description}</TooltipContent>
-					</Tooltip>
-				) : null}
-			</div>
-			<Switch
-				aria-label={ariaLabel}
-				checked={checked}
-				disabled={disabled}
-				id={id}
-				onCheckedChange={onCheckedChange}
-			/>
-		</div>
-	);
-}
 
 function projectRepositoryUrls(project: components["schemas"]["Project"] | undefined): Array<string | undefined> | undefined {
 	if (!project) return undefined;
