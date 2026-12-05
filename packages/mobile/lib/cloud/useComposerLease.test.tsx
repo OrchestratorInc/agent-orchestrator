@@ -69,6 +69,19 @@ it("takes the lease on the first keystroke, shares the draft, renews, and lets g
 	expect(lease.holding).toBe(false);
 });
 
+// Kept, the lease would show the cleared draft to whoever opens the session next.
+it("lets go of a draft cleared after everyone else left", async () => {
+	const client = composerClient();
+	const mine = { holder: { userId: ME, name: "Me" }, epoch: 9, draft: { text: "hello", cursor: 5 } };
+	act(() => { renderer = create(<Probe client={client} state={live(mine)} />); });
+	act(() => lease.noteDraft("hello", 5));
+	act(() => renderer!.update(<Probe client={client} state={{ ...live(mine), viewers: [{ userId: ME, name: "Me", role: "editor" }] }} />));
+	expect(lease.shared).toBe(false);
+	act(() => lease.noteDraft("", 0));
+	await flush();
+	expect(client.releaseComposer).toHaveBeenCalledWith("o", "s", 9);
+});
+
 it("asks for nothing while the reader is alone, or can't write", async () => {
 	const client = composerClient();
 	const alone: CloudSessionLive = { ...live(), viewers: [{ userId: ME, name: "Me", role: "editor" }] };
