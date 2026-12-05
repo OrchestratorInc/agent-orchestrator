@@ -88,6 +88,8 @@ const ORIGIN_MAX = 4096;
  * chooser only for this connection.
  */
 export const CHOOSER_HOLD_MS = 5 * 60_000;
+/** After the app comes back, a dial that fails is tried again after these waits. */
+const RESUME_RETRY_MS = [500, 1_000, 2_000];
 const OPTIONS_MAX = 1000;
 const pageText = (value: unknown, max = PAGE_TEXT_MAX) => String(value ?? "").slice(0, max);
 /** The picker's filter: whole, or none at all. A cut list would hide a file the page takes. */
@@ -191,6 +193,12 @@ export class CloudBrowserTransport implements BrowserTransport {
 	// Closes the stream for the trip to the background a chooser's hold delayed.
 	private pauseHeld: (() => void) | null = null;
 	private pinger: ReturnType<typeof setInterval> | null = null;
+	// A stream opened here before: a failed dial is then a dropped connection,
+	// never a browser that hasn't started.
+	private everOpened = false;
+	// Dials still to try after the app came back, and the wait before the next.
+	private resumeRetries = 0;
+	private retryTimer: ReturnType<typeof setTimeout> | null = null;
 	private handlers: BrowserTransportHandlers = { onStatus() {}, onState() {}, onFrame() {} };
 	private tabs: HostTab[] = [];
 	private state = {
@@ -209,6 +217,9 @@ export class CloudBrowserTransport implements BrowserTransport {
 		this.unsubscribe = this.options.subscribeAppState?.((next) => {
 			if (next !== "background") {
 				this.stopHolding();
+				// Back from Home or a system picker: the stream it paused, or that
+				// the phone dropped meanwhile, comes back by itself.
+				if (next === "active" && !this.closed && !this.socket) this.redial(RESUME_RETRY_MS.length);
 				return;
 			}
 			if (this.closed) return;
@@ -226,6 +237,25 @@ export class CloudBrowserTransport implements BrowserTransport {
 		void this.dial(generation);
 	}
 
+	// Dials again, keeping the pane on "connecting" (and its last frame up).
+	private redial(retries: number): void {
+		if (this.retryTimer) clearTimeout(this.retryTimer);
+		this.retryTimer = null;
+		this.resumeRetries = retries;
+		const generation = ++this.generation;
+		this.handlers.onStatus("connecting");
+		void this.dial(generation);
+	}
+
+	// A dial after coming back failed: tries again shortly, if any tries are left.
+	private retryAfterResume(): boolean {
+		if (this.closed || this.resumeRetries <= 0) return false;
+		const wait = RESUME_RETRY_MS[RESUME_RETRY_MS.length - this.resumeRetries] ?? RESUME_RETRY_MS[RESUME_RETRY_MS.length - 1]!;
+		const left = this.resumeRetries - 1;
+		this.retryTimer = setTimeout(() => this.redial(left), wait);
+		return true;
+	}
+
 	private async dial(generation: number): Promise<void> {
 		let token: string | null;
 		try {
@@ -235,6 +265,7 @@ export class CloudBrowserTransport implements BrowserTransport {
 		}
 		if (this.closed || generation !== this.generation) return;
 		if (!token) {
+			if (this.retryAfterResume()) return;
 			this.handlers.onStatus("error", "Sign in to Orchestrator Cloud first.");
 			return;
 		}
@@ -246,6 +277,7 @@ export class CloudBrowserTransport implements BrowserTransport {
 				? this.options.createSocket(url, headers)
 				: new (WebSocket as unknown as new (url: string, protocols: undefined, options: { headers: Record<string, string> }) => SocketLike)(url, undefined, { headers });
 		} catch (error) {
+			if (this.retryAfterResume()) return;
 			this.handlers.onStatus("error", error instanceof Error ? error.message : "The browser stream could not connect.");
 			return;
 		}
@@ -254,6 +286,8 @@ export class CloudBrowserTransport implements BrowserTransport {
 		socket.onopen = () => {
 			if (this.socket !== socket) return;
 			opened = true;
+			this.everOpened = true;
+			this.resumeRetries = 0;
 			socket.send(JSON.stringify(HELLO));
 			this.stopPinging();
 			this.pinger = setInterval(() => {
@@ -267,7 +301,11 @@ export class CloudBrowserTransport implements BrowserTransport {
 		socket.onerror = () => {
 			if (this.socket !== socket) return;
 			failed = true;
-			this.handlers.onStatus("error", opened
+			if (!opened && this.retryAfterResume()) {
+				this.socket = null;
+				return;
+			}
+			this.handlers.onStatus("error", opened || this.everOpened
 				? "The connection to this session's browser dropped. Try reconnecting."
 				: "Couldn't reach this session's browser. It starts when the agent first uses it.");
 		};
@@ -295,6 +333,8 @@ export class CloudBrowserTransport implements BrowserTransport {
 
 	close(): void {
 		this.closed = true;
+		if (this.retryTimer) clearTimeout(this.retryTimer);
+		this.retryTimer = null;
 		this.generation++;
 		this.unsubscribe?.();
 		this.unsubscribe = null;

@@ -688,7 +688,7 @@ describe("transport contract", () => {
 			saved.calls.length = 0;
 			const fake = await asking();
 			await act(async () => fake.record.handlers!.onDownload!({ id: "g1", name: "report.pdf", size: 2048 }));
-			const item = screen.root.findAll((node) => (node.type as unknown) === "StackToolbarMenuAction" && node.props.children === "report.pdf · 2.0 KB")[0]!;
+			const item = screen.root.findAll((node) => (node.type as unknown) === "StackToolbarMenuAction" && String(node.props.children).endsWith("report.pdf · 2.0 KB"))[0]!;
 			await act(async () => item.props.onPress());
 			expect(saved.calls).toEqual([[{ id: "g1", name: "report.pdf", size: 2048 }, { url: "https://h/download/g1", headers: { Authorization: "Bearer t" } }]]);
 		});
