@@ -12,6 +12,7 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useWorkspaceQuery: () => mocks.workspace(),
 	useCloudProjectsQuery: () => mocks.cloudProjects(),
 	useCloudSessionsQuery: () => mocks.cloudSessions(),
+	useSharedCloudWorkspacesQuery: () => ({ isSuccess: true, data: [] }),
 	toCloudWorkspace: (project: { id: string; displayName?: string }, sessions: Array<{ id: string; projectId: string }>) => ({
 		id: project.id,
 		name: project.displayName ?? project.id,
@@ -20,7 +21,12 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 	}),
 	remoteWorkspaceQueryKey: (hostId: string) => ["remote-workspaces", hostId],
 }));
-vi.mock("../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ ready: true, org: { id: "org-1" } }) }));
+// Place links (app-links) route through these; session links never do.
+vi.mock("@tanstack/react-router", () => ({
+	useNavigate: () => vi.fn(async () => undefined),
+	useRouter: () => ({ state: { location: { pathname: "/" } }, buildLocation: () => ({ pathname: "/" }) }),
+}));
+vi.mock("../hooks/useCloudOrg",() => ({ useCloudOrg: () => ({ ready: true, org: { id: "org-1" } }) }));
 
 describe("useSessionLinkNavigation", () => {
 	let queryClient: QueryClient;

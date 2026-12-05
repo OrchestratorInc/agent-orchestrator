@@ -180,7 +180,9 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 	const [startLogin, setStartLogin] = useState(false);
 	const [showDiagnostics, setShowDiagnostics] = useState<HarnessDiagnosticsRequest | undefined>();
 	const projectHistory = useSectionHistory<ProjectSettingsSection>("general");
-	const activeProjectSection = projectHistory.current;
+	// A page this project does not offer (an in-app link to Sharing on a project
+	// that cannot share) shows General, not another page's form under its name.
+	const activeProjectSection = projectSections.some((section) => section.id === projectHistory.current) ? projectHistory.current : "general";
 	const [pendingProjectSection, setPendingProjectSection] = useState<{ navigate: () => void } | null>(null);
 	const [projectSaveState, setProjectSaveState] = useState<ProjectSettingsSaveState>(initialProjectSaveState);
 	useEffect(() => {
