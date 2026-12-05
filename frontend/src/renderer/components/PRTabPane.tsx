@@ -354,7 +354,8 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 				<Tabs className={cn("relative mx-auto w-full max-w-[1080px] min-w-0", sidebar ? "px-4 @3xl:pr-[calc(1rem+252px)]" : "px-6 @3xl:pr-[calc(1.5rem+252px)]")} onValueChange={show} value={section}>
 					<header className={cn("flex min-w-0 flex-col gap-2.5 pb-3", sidebar ? "pt-4" : "pt-6")}>
 						<div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
-							<PRStateMenu hostId={hostId} pr={pr} sessionId={session.id} />
+							{/* Draft, ready, close and reopen go through the local daemon, which has no say over an AO Cloud PR. */}
+							<PRStateMenu hostId={hostId} pr={pr} readOnly={Boolean(session.cloud)} sessionId={session.id} />
 							<span className="min-w-0 truncate text-control text-muted-foreground">{pr.repo.split("/").pop()} #{pr.number}</span>
 							<ProductExternalLink ariaLabel={t("pr.comments.openOnProvider")} className="ml-auto inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full bg-muted px-2.5 text-control font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60" href={prBrowserUrl(pr)}>
 								{pr.provider === "github" ? <GitHubIcon className="size-icon-sm" /> : <ArrowUpRight aria-hidden="true" className="size-icon-sm" />}

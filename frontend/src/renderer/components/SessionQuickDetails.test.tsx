@@ -431,7 +431,7 @@ describe("SessionQuickDetailsPanel", () => {
 		expect(useUiStore.getState().inspectorSessions["sess-1"]?.isOpen).not.toBe(true);
 	});
 
-	it("opens a Cloud session's PR on its provider, which has no sidebar PR view", () => {
+	it("opens a Cloud session's PR in the sidebar's PR tab, as a local one's", () => {
 		useUiStore.setState({ developerMode: true, modularSidebar: true });
 		const session = makeSession({
 			cloud: { orgId: "org-1" } as WorkspaceSession["cloud"],
@@ -455,8 +455,8 @@ describe("SessionQuickDetailsPanel", () => {
 			/>,
 		);
 		fireEvent.click(screen.getByTestId("quick-details-pr-row"));
-		expect(openExternalMock).toHaveBeenLastCalledWith("https://github.com/org/repo/pull/141");
-		expect(useUiStore.getState().inspectorSessions["sess-1"]?.isOpen).not.toBe(true);
+		expect(openExternalMock).not.toHaveBeenCalledWith("https://github.com/org/repo/pull/141");
+		expect(useUiStore.getState().inspectorSessions["sess-1"]?.isOpen).toBe(true);
 	});
 
 	it("triggers archive from the actions menu without turning off global quick details", () => {

@@ -193,13 +193,12 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 		onOpenInspectorView(view);
 	};
 
-	// A local session's PR opens in the right sidebar's PR tab; a Cloud one, which
-	// has no PR view there, on its provider.
+	// A session's PR, local or AO Cloud, opens in the right sidebar's PR tab.
 	// ⌘-click (Ctrl-click off macOS) opens it on its provider instead, as a link would.
 	const openPR = (url: string, event?: { metaKey: boolean; ctrlKey: boolean }, browserUrl = url) => {
 		if (!url) return;
 		const inBrowser = Boolean(event && (isMacPlatform() ? event.metaKey : event.ctrlKey));
-		if (!session.cloud && !inBrowser) {
+		if (!inBrowser) {
 			openPRInSession(uiSessionId, url);
 			return;
 		}
