@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -86,6 +87,9 @@ func TestQueuedNudgeStaleRevalidatesAgainstStoredPRFacts(t *testing.T) {
 	ciKey := "ci:" + donePR
 	conflictKey := mergeConflictKey(donePR)
 	reviewKey := "review:" + donePR + ":r1"
+	t0 := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	ann := domain.PullRequestReview{ID: "r1", Author: "ann", State: domain.ReviewChangesRequest, SubmittedAt: t0}
+	bob := domain.PullRequestReview{ID: "r2", Author: "bob", State: domain.ReviewChangesRequest, SubmittedAt: t0.Add(time.Hour)}
 	commentKey := commentNudgeKey(donePR, ports.PRCommentObservation{ID: "c1", ThreadID: "T1"})
 
 	for _, tc := range []struct {
@@ -93,6 +97,7 @@ func TestQueuedNudgeStaleRevalidatesAgainstStoredPRFacts(t *testing.T) {
 		key        string
 		pr         domain.PullRequest
 		comments   []domain.PullRequestComment
+		reviews    []domain.PullRequestReview
 		threadSeen bool // a send-time re-read already saw the thread resolved
 		wantStale  bool
 		wantReason string
@@ -103,11 +108,18 @@ func TestQueuedNudgeStaleRevalidatesAgainstStoredPRFacts(t *testing.T) {
 		{name: "conflict still there", key: conflictKey, pr: open(nil)},
 		{name: "conflict mergeability unknown", key: conflictKey, pr: open(func(pr *domain.PullRequest) { pr.Mergeability = domain.MergeUnknown })},
 		{name: "conflict resolved", key: conflictKey, pr: open(func(pr *domain.PullRequest) { pr.Mergeability = domain.MergeMergeable }), wantStale: true, wantReason: "no longer has merge conflicts"},
-		{name: "changes still requested", key: reviewKey, pr: open(nil)},
+		{name: "changes still requested", key: reviewKey, pr: open(nil), reviews: []domain.PullRequestReview{ann}},
+		{name: "another reviewer's newer review does not replace it", key: reviewKey, pr: open(nil), reviews: []domain.PullRequestReview{ann, bob}},
+		{name: "named review dismissed while another still requests changes", key: reviewKey, pr: open(nil), reviews: []domain.PullRequestReview{bob}, wantStale: true, wantReason: "review is no longer on the PR"},
+		{name: "named review no longer requests changes", key: reviewKey, pr: open(nil), reviews: []domain.PullRequestReview{{ID: "r1", Author: "ann", State: domain.ReviewNone, SubmittedAt: t0}, bob}, wantStale: true, wantReason: "no longer requests changes"},
+		{name: "reviewer later approved while another still requests changes", key: reviewKey, pr: open(nil), reviews: []domain.PullRequestReview{ann, bob, {ID: "r3", Author: "@Ann", State: domain.ReviewApproved, SubmittedAt: t0.Add(2 * time.Hour)}}, wantStale: true, wantReason: "newer review"},
+		{name: "reviewer's later comment does not replace the change request", key: reviewKey, pr: open(nil), reviews: []domain.PullRequestReview{ann, {ID: "r4", Author: "ann", State: domain.ReviewNone, SubmittedAt: t0.Add(2 * time.Hour)}}},
 		{name: "changes no longer requested", key: reviewKey, pr: open(func(pr *domain.PullRequest) { pr.Review = domain.ReviewApproved }), wantStale: true, wantReason: "no longer requested"},
 		{name: "comment unresolved", key: commentKey, pr: open(nil), comments: unresolved},
 		{name: "comment thread resolved", key: commentKey, pr: open(nil), comments: resolved, wantStale: true, wantReason: "thread was resolved"},
-		{name: "comment thread seen resolved at send time", key: commentKey, pr: open(nil), comments: unresolved, threadSeen: true, wantStale: true, wantReason: "thread was resolved"},
+		// The send-time cache has no observation time, so it must not override a
+		// stored row that says the thread is (again) unresolved.
+		{name: "cached resolution does not override a stored unresolved thread", key: commentKey, pr: open(nil), comments: unresolved, threadSeen: true},
 		{name: "comment gone", key: commentKey, pr: open(nil), wantStale: true, wantReason: "no longer on the PR"},
 		{name: "merged PR", key: ciKey, pr: open(func(pr *domain.PullRequest) { pr.Merged = true }), wantStale: true, wantReason: "merged"},
 		{name: "closed PR", key: commentKey, pr: open(func(pr *domain.PullRequest) { pr.Closed = true }), comments: unresolved, wantStale: true, wantReason: "closed"},
@@ -117,6 +129,7 @@ func TestQueuedNudgeStaleRevalidatesAgainstStoredPRFacts(t *testing.T) {
 			m, st, _ := newManager()
 			st.prs["w-1"] = []domain.PullRequest{tc.pr}
 			st.comments[donePR] = tc.comments
+			st.reviews[donePR] = tc.reviews
 			if tc.threadSeen {
 				m.react.resolvedThreads[donePR] = map[string]bool{"T1": true}
 			}
@@ -194,5 +207,142 @@ func TestChatReviewFeedbackStateReadsALegacyQueuedAttempt(t *testing.T) {
 	delivered, queued, err = chatReviewFeedbackState(context.Background(), st, "w-1", key, "sig", 0)
 	if err != nil || !delivered || queued {
 		t.Fatalf("current attempt: delivered=%v queued=%v err=%v; want delivered", delivered, queued, err)
+	}
+}
+
+func ciFailingObservation() ports.PRObservation {
+	return ports.PRObservation{
+		Fetched: true, URL: donePR, CI: domain.CIFailing,
+		Checks: []ports.PRCheckObservation{{Name: "build", Status: domain.PRCheckFailed, URL: "https://ci/1"}},
+	}
+}
+
+func newCINudgeManager(relay ports.AgentMessenger) (*Manager, *fakeStore) {
+	st := newFakeStore()
+	st.sessions["w-1"] = working("w-1")
+	st.prs["w-1"] = []domain.PullRequest{{URL: donePR, SessionID: "w-1", CI: domain.CIFailing}}
+	return New(st, relay), st
+}
+
+func TestDroppedCINudgeLetsTheSameFailureNudgeAgain(t *testing.T) {
+	relay := &idCapturingMessenger{}
+	m, _ := newCINudgeManager(relay)
+	ctx := context.Background()
+	if err := m.ApplyPRObservation(ctx, "w-1", ciFailingObservation()); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.ApplyPRObservation(ctx, "w-1", ciFailingObservation()); err != nil {
+		t.Fatal(err)
+	}
+	if len(relay.ids) != 1 {
+		t.Fatalf("sends = %d, want the same failure deduplicated while its nudge stands", len(relay.ids))
+	}
+	// Chat cancelled the queued nudge (CI went pending), so it never reached
+	// the agent. The same failure coming back must be told again.
+	if err := m.QueuedNudgeDropped(ctx, "w-1", relay.ids[0]); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.ApplyPRObservation(ctx, "w-1", ciFailingObservation()); err != nil {
+		t.Fatal(err)
+	}
+	if len(relay.ids) != 2 {
+		t.Fatalf("sends after the nudge was dropped = %d, want the failure nudged again", len(relay.ids))
+	}
+	if relay.ids[0] == relay.ids[1] {
+		t.Fatal("the re-sent nudge reused the dropped message's client id; Chat would ignore it as a duplicate")
+	}
+	// After restart, the dedup state reloads from the store and still holds.
+	m2 := New(m.store, relay)
+	if err := m2.ApplyPRObservation(ctx, "w-1", ciFailingObservation()); err != nil {
+		t.Fatal(err)
+	}
+	if len(relay.ids) != 2 {
+		t.Fatalf("sends after restart = %d, want the delivered nudge still deduplicated", len(relay.ids))
+	}
+}
+
+func TestDroppingAnOlderNudgeKeepsTheNewerSignature(t *testing.T) {
+	relay := &idCapturingMessenger{}
+	m, _ := newCINudgeManager(relay)
+	ctx := context.Background()
+	if err := m.ApplyPRObservation(ctx, "w-1", ciFailingObservation()); err != nil {
+		t.Fatal(err)
+	}
+	newer := ciFailingObservation()
+	newer.Checks = append(newer.Checks, ports.PRCheckObservation{Name: "lint", Status: domain.PRCheckFailed, URL: "https://ci/2"})
+	if err := m.ApplyPRObservation(ctx, "w-1", newer); err != nil {
+		t.Fatal(err)
+	}
+	if len(relay.ids) != 2 {
+		t.Fatalf("sends = %d, want both signatures nudged", len(relay.ids))
+	}
+	// The older message is dropped after the newer one was sent.
+	if err := m.QueuedNudgeDropped(ctx, "w-1", relay.ids[0]); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.ApplyPRObservation(ctx, "w-1", newer); err != nil {
+		t.Fatal(err)
+	}
+	if len(relay.ids) != 2 {
+		t.Fatalf("sends = %d, want the newer, delivered signature kept", len(relay.ids))
+	}
+}
+
+func TestQueuedNudgeDroppedIgnoresCommentAndForeignIDs(t *testing.T) {
+	m, _, _ := newManager()
+	key := commentNudgeKey(donePR, ports.PRCommentObservation{ID: "c1"})
+	m.react.seen[key] = "sig"
+	m.react.attempts[key] = 1
+	m.react.loaded[donePR] = true
+	for _, id := range []string{reviewFeedbackClientID(key, "sig", 0), "review-done:run:0", "", "pr-nudge:bad"} {
+		if err := m.QueuedNudgeDropped(context.Background(), "w-1", id); err != nil {
+			t.Fatalf("QueuedNudgeDropped(%q): %v", id, err)
+		}
+	}
+	if m.react.seen[key] != "sig" || m.react.attempts[key] != 1 {
+		t.Fatalf("comment dedup changed: seen=%q attempts=%d", m.react.seen[key], m.react.attempts[key])
+	}
+}
+
+// reentrantMessenger reports the drop from inside the send, the way a Chat
+// send can drain the queue and cancel a stale nudge for the same key.
+type reentrantMessenger struct {
+	m     *Manager
+	ids   []string
+	drops int
+}
+
+func (r *reentrantMessenger) Send(ctx context.Context, id domain.SessionID, _ string) error {
+	cid := ports.ClientMessageIDFromContext(ctx)
+	r.ids = append(r.ids, cid)
+	if len(r.ids) == 1 {
+		return nil
+	}
+	r.drops++
+	return r.m.QueuedNudgeDropped(ctx, id, r.ids[0])
+}
+
+func TestQueuedNudgeDroppedDuringASendDoesNotDeadlock(t *testing.T) {
+	relay := &reentrantMessenger{}
+	m, _ := newCINudgeManager(relay)
+	relay.m = m
+	ctx := context.Background()
+	if err := m.ApplyPRObservation(ctx, "w-1", ciFailingObservation()); err != nil {
+		t.Fatal(err)
+	}
+	newer := ciFailingObservation()
+	newer.Checks = append(newer.Checks, ports.PRCheckObservation{Name: "lint", Status: domain.PRCheckFailed, URL: "https://ci/2"})
+	done := make(chan error, 1)
+	go func() { done <- m.ApplyPRObservation(ctx, "w-1", newer) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("reporting a dropped nudge from inside the send deadlocked on the per-key lock")
+	}
+	if relay.drops != 1 {
+		t.Fatalf("drops = %d, want the re-entrant report exercised", relay.drops)
 	}
 }

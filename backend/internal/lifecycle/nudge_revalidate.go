@@ -65,6 +65,85 @@ func uniqueNudgeDiscriminator() string {
 	return hex.EncodeToString(b[:])
 }
 
+// nudgeSigTag is a short, stable tag of a nudge's dedup signature. It leads the
+// discriminator of a send-once nudge, so QueuedNudgeDropped can tell whether
+// the message Chat dropped is the one the recorded signature stands for.
+func nudgeSigTag(sig string) string {
+	sum := sha256.Sum256([]byte(sig))
+	return hex.EncodeToString(sum[:6])
+}
+
+// sendOnceNudgeClientID is the id of a CI, merge-conflict or changes-requested
+// nudge: its signature tag, then a random part that keeps re-armed sends apart.
+func sendOnceNudgeClientID(key, sig string) string {
+	return prNudgeClientID(key, nudgeSigTag(sig)+"."+uniqueNudgeDiscriminator())
+}
+
+// sigTagFromClientID returns the signature tag a sendOnceNudgeClientID carries.
+func sigTagFromClientID(clientMessageID string) (string, bool) {
+	rest, ok := strings.CutPrefix(clientMessageID, prNudgeClientIDPrefix)
+	if !ok {
+		return "", false
+	}
+	_, discriminator, ok := strings.Cut(rest, ":")
+	if !ok {
+		return "", false
+	}
+	tag, _, ok := strings.Cut(discriminator, ".")
+	if !ok || tag == "" {
+		return "", false
+	}
+	return tag, true
+}
+
+// QueuedNudgeDropped is told when Chat cancelled a queued PR nudge because it
+// no longer applied. The nudge never reached the agent, but sending it already
+// recorded its signature as seen, so the same condition returning later (CI
+// failing again with the same checks after a rerun went pending) would be
+// suppressed forever. Forget that dedup state, the same way a cleared merge
+// conflict re-arms its nudge, so the condition nudges again if it recurs.
+//
+// It only forgets the signature the dropped message carried: if a newer nudge
+// with another signature was sent for the same key since, that one stands.
+// Review-comment nudges are left alone: their Chat delivery is read back by a
+// deterministic id, which already treats a cancelled message as settled.
+func (m *Manager) QueuedNudgeDropped(ctx context.Context, _ domain.SessionID, clientMessageID string) error {
+	key, ok := prNudgeKeyFromClientID(clientMessageID)
+	if !ok {
+		return nil
+	}
+	target, ok := parseNudgeKey(key)
+	if !ok || target.kind == "comment" || m.guard == nil {
+		return nil
+	}
+	tag, ok := sigTagFromClientID(clientMessageID)
+	if !ok {
+		return nil
+	}
+	// Deliberately not the per-key send lock: sendOnce holds it across the
+	// Chat send, and that send can drain the queue and call back here for the
+	// same key on the same goroutine. react.mu, which no send holds across the
+	// relay, is enough to update the maps and the persisted payload.
+	m.react.mu.Lock()
+	defer m.react.mu.Unlock()
+	if !m.react.loaded[target.prURL] {
+		if err := m.loadPRSignaturesLocked(ctx, target.prURL); err != nil {
+			return err
+		}
+		m.react.loaded[target.prURL] = true
+	}
+	seen, ok := m.react.seen[key]
+	if !ok || nudgeSigTag(seen) != tag {
+		return nil
+	}
+	delete(m.react.seen, key)
+	delete(m.react.attempts, key)
+	if err := m.persistPRSignaturesLocked(ctx, target.prURL); err != nil {
+		return errors.Errorf("re-arm dropped nudge %s: %w", key, err)
+	}
+	return nil
+}
+
 // reviewFeedbackClientID is the deterministic id a review-comment nudge is sent
 // under; the comment relay reads that exact message's Chat delivery back.
 func reviewFeedbackClientID(key, sig string, attempt int) string {
@@ -149,8 +228,47 @@ func (m *Manager) QueuedNudgeStale(ctx context.Context, id domain.SessionID, cli
 		if pr.Review != domain.ReviewChangesRequest {
 			return true, "changes are no longer requested on the PR", nil
 		}
+		// The aggregate decision stays "changes requested" while any reviewer
+		// requests changes, so check the review this nudge names.
+		return m.queuedReviewStale(ctx, target)
 	case "comment":
 		return m.queuedCommentStale(ctx, target)
+	}
+	return false, "", nil
+}
+
+// queuedReviewStale reports a changes-requested nudge stale once the review it
+// names no longer asks for changes: it is gone from the stored reviews (a
+// dismissed review is not returned, and a complete re-read prunes it), its
+// state changed, or its author has since submitted a newer approval or change
+// request that replaces it.
+func (m *Manager) queuedReviewStale(ctx context.Context, target nudgeTarget) (bool, string, error) {
+	reviews, err := m.store.ListPRReviews(ctx, target.prURL)
+	if err != nil {
+		return false, "", errors.Errorf("load reviews of %s to revalidate a queued nudge: %w", target.prURL, err)
+	}
+	var named *domain.PullRequestReview
+	for i := range reviews {
+		if reviews[i].ID == target.detail {
+			named = &reviews[i]
+			break
+		}
+	}
+	if named == nil {
+		return true, "the review is no longer on the PR", nil
+	}
+	if named.State != domain.ReviewChangesRequest {
+		return true, "the review no longer requests changes", nil
+	}
+	author := normalizeCommentAuthor(named.Author)
+	for _, r := range reviews {
+		if r.ID == named.ID || normalizeCommentAuthor(r.Author) != author {
+			continue
+		}
+		decisive := r.State == domain.ReviewApproved || r.State == domain.ReviewChangesRequest
+		if decisive && r.SubmittedAt.After(named.SubmittedAt) {
+			return true, "the reviewer submitted a newer review", nil
+		}
 	}
 	return false, "", nil
 }
@@ -184,13 +302,12 @@ func (m *Manager) queuedCommentStale(ctx context.Context, target nudgeTarget) (b
 	if match == nil {
 		return true, "the review comment is no longer on the PR", nil
 	}
+	// Only the stored row decides. The send-time re-read's in-memory record of
+	// resolved threads carries no observation time, so it could be older than a
+	// stored reopening, and dropping a reopened thread's feedback would count as
+	// delivered. The observer re-reads unresolved threads on a bounded interval,
+	// so a resolution reaches the stored row soon enough.
 	if match.Resolved {
-		return true, "the review thread was resolved", nil
-	}
-	m.react.mu.Lock()
-	resolved := match.ThreadID != "" && m.react.resolvedThreads[target.prURL][match.ThreadID]
-	m.react.mu.Unlock()
-	if resolved {
 		return true, "the review thread was resolved", nil
 	}
 	return false, "", nil

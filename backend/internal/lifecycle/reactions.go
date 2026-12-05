@@ -1197,7 +1197,7 @@ func (m *Manager) sendOnce(ctx context.Context, id domain.SessionID, prURL, key,
 		// Name the reaction on the message, so a Chat session that queues it
 		// behind a running turn can ask QueuedNudgeStale before delivering it.
 		// Terminal sessions deliver at once and ignore the id.
-		sendCtx = ports.WithClientMessageID(ctx, prNudgeClientID(key, uniqueNudgeDiscriminator()))
+		sendCtx = ports.WithClientMessageID(ctx, sendOnceNudgeClientID(key, sig))
 	}
 	outcome, err := nudge(sendCtx, id, msg)
 	if err != nil {
