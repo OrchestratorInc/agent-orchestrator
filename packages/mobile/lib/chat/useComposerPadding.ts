@@ -38,7 +38,16 @@ export function useComposerPadding(
 	const correction = useRef(0);
 	const correctionMeasured = useRef(false);
 	const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-	useEffect(() => () => clearTimeout(timer.current), []);
+	// A correction queued from the UI thread can land after unmount; it must not
+	// arm a settle nothing clears, nor report a padding for a composer gone.
+	const mounted = useRef(true);
+	useEffect(() => {
+		mounted.current = true;
+		return () => {
+			mounted.current = false;
+			clearTimeout(timer.current);
+		};
+	}, []);
 	const settle = useCallback(() => {
 		clearTimeout(timer.current);
 		timer.current = setTimeout(() => settled.current(Math.round(laidOut.current + correction.current), Math.round(laidOut.current), correctionMeasured.current), settleMs);
@@ -46,7 +55,7 @@ export function useComposerPadding(
 	const takeCorrection = useCallback((next: number, nextMeasured: boolean) => {
 		correction.current = next;
 		correctionMeasured.current = nextMeasured;
-		if (laidOut.current) settle();
+		if (mounted.current && laidOut.current) settle();
 	}, [settle]);
 	// Read together, so a settle never pairs the measured flag with a correction from before it.
 	useAnimatedReaction(() => ({ value: deficit.value - growth.value, measured: measured.value }), (next, previous) => {

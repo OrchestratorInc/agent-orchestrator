@@ -128,6 +128,18 @@ describe("useComposerPadding", () => {
 		expect(settles).toEqual([[188, 188, true]]);
 	});
 
+	it("takes no correction that lands after the composer's screen has gone", () => {
+		layout(144);
+		vi.advanceTimersByTime(SETTLE_MS);
+		act(() => tree?.unmount());
+		tree = undefined;
+		deficit.value = 44;
+		measured.value = true;
+		runReaction();
+		vi.advanceTimersByTime(SETTLE_MS);
+		expect(settles).toEqual([[144, 144, false]]);
+	});
+
 	it("waits for a layout before settling", () => {
 		deficit.value = 44;
 		runReaction();
