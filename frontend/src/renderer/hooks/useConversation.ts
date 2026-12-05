@@ -555,9 +555,13 @@ export interface SettledConversationRows {
 	digest: string;
 }
 
-const FNV64_OFFSET = 0xcbf29ce484222325n;
-const FNV64_PRIME = 0x100000001b3n;
-const FNV64_MASK = 0xffffffffffffffffn;
+// FNV-1a 64 in two unsigned 32-bit halves: BigInt arithmetic costs about 2 ms per
+// 300 rows on the renderer thread, and this runs twice per streaming refresh.
+const FNV64_OFFSET_HI = 0xcbf29ce4;
+const FNV64_OFFSET_LO = 0x84222325;
+// The prime is 2^40 + 0x1b3.
+const FNV64_PRIME_LO = 0x1b3;
+const TWO_32 = 0x1_0000_0000;
 const utf8 = new TextEncoder();
 
 /**
@@ -566,13 +570,21 @@ const utf8 = new TextEncoder();
  */
 export function settledRowsDigest(page: ConversationSnapshot, after: number, through: number): string {
 	let count = 0;
-	let hash = FNV64_OFFSET;
+	let hi = FNV64_OFFSET_HI;
+	let lo = FNV64_OFFSET_LO;
 	for (const item of page.items) {
 		if (item.sequence <= after || item.sequence > through) continue;
 		count++;
-		for (const byte of utf8.encode(`${item.id}:${item.sequence}:${item.revision};`)) hash = ((hash ^ BigInt(byte)) * FNV64_PRIME) & FNV64_MASK;
+		for (const byte of utf8.encode(`${item.id}:${item.sequence}:${item.revision};`)) {
+			lo = (lo ^ byte) >>> 0;
+			// (hi·2^32 + lo) · (2^40 + 0x1b3) mod 2^64. Every partial stays below 2^53.
+			const low = lo * FNV64_PRIME_LO;
+			const high = hi * FNV64_PRIME_LO + Math.floor(low / TWO_32) + ((lo << 8) >>> 0);
+			hi = high >>> 0;
+			lo = low >>> 0;
+		}
 	}
-	return `${count}-${hash.toString(16).padStart(16, "0")}`;
+	return `${count}-${hi.toString(16).padStart(8, "0")}${lo.toString(16).padStart(8, "0")}`;
 }
 
 /**

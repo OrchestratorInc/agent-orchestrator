@@ -18,9 +18,9 @@ import (
 // so every change to a stored message or activity must raise its revision.
 
 var (
-	rowUpdate     = regexp.MustCompile(`(?is)\bUPDATE\s+(conversation_messages|conversation_activities)\b(.*?)(;|\z)`)
+	rowUpdate     = regexp.MustCompile("(?is)\\bUPDATE\\s+(?:OR\\s+\\w+\\s+)?(?:[\"`\\[]?main[\"`\\]]?\\.)?[\"`\\[]?(conversation_messages|conversation_activities)\\b(.*?)(;|\\z)")
 	revisionBump  = regexp.MustCompile(`(?i)\brevision\s*=\s*revision\s*\+\s*1\b`)
-	rowReplace    = regexp.MustCompile(`(?is)\bINSERT\s+OR\s+REPLACE\s+INTO\s+(conversation_messages|conversation_activities)\b`)
+	rowReplace    = regexp.MustCompile("(?is)\\b(?:INSERT\\s+OR\\s+)?REPLACE\\s+INTO\\s+(?:[\"`\\[]?main[\"`\\]]?\\.)?[\"`\\[]?(conversation_messages|conversation_activities)\\b")
 	rowUpsert     = regexp.MustCompile(`(?is)\bINSERT\s+INTO\s+(conversation_messages|conversation_activities)\b[^;]*\bON\s+CONFLICT\b[^;]*\bDO\s+UPDATE\b[^;]*`)
 	goRawSQL      = regexp.MustCompile("`[^`]*`")
 	queryNameLine = regexp.MustCompile(`(?m)^-- name: (\w+)`)
@@ -32,6 +32,12 @@ var rowUpdatesWithoutRevision = map[string]string{
 	"MoveConversationActivities":             "moves rows to another conversation at new sequences, so a client holding them holds another conversation",
 	"MoveUndispatchedTurnMessagesToBranch":   "changes only branch_id, together with the conversation's active branch, which every tail merge compares",
 	"MoveUndispatchedTurnActivitiesToBranch": "changes only branch_id, together with the conversation's active branch, which every tail merge compares",
+}
+
+// Files that build a row UPDATE at run time, which no pattern can read. Each
+// says why a client cannot keep a stale copy.
+var dynamicRowUpdates = map[string]string{
+	"timestamp_repair.go": "rewrites stored timestamps to their canonical form at startup, before any reader opens; clients re-read in full on reconnect",
 }
 
 // Migrations run only while the daemon upgrades, and clients re-read in full on reconnect.
@@ -76,13 +82,25 @@ func TestConversationRowUpdatesRaiseRevision(t *testing.T) {
 		}
 	}
 
+	// The store's own files and the sqlite package around it, which opens and
+	// repairs the database.
 	sources, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)
 	}
+	parent, err := filepath.Glob(filepath.Join("..", "*.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sources = append(sources, parent...)
 	for _, path := range sources {
 		if strings.HasSuffix(path, "_test.go") {
 			continue
+		}
+		if reason, ok := dynamicRowUpdates[filepath.Base(path)]; ok {
+			if !strings.Contains(readAuditFile(t, path), "conversation_messages") {
+				t.Errorf("%s no longer names conversation rows; remove it from dynamicRowUpdates (%s)", path, reason)
+			}
 		}
 		for _, literal := range goRawSQL.FindAllString(readAuditFile(t, path), -1) {
 			checkNoRowUpserts(t, path, literal)
@@ -215,5 +233,37 @@ func TestRowRevisionGuardRefusesAChangeWithoutABump(t *testing.T) {
 	}
 	if _, err := db.ExecContext(ctx, `UPDATE conversation_messages SET text = 'after', revision = revision + 1 WHERE id = 'guarded'`); err != nil {
 		t.Fatalf("a change with a revision bump was refused: %v", err)
+	}
+}
+
+// The audit reads SQL with patterns, so each spelling SQLite accepts for a row
+// write must match them.
+func TestRevisionAuditPatternsMatchEverySpelling(t *testing.T) {
+	updates := []string{
+		"UPDATE conversation_messages SET text = ? WHERE id = ?",
+		"UPDATE OR IGNORE conversation_messages SET text = ? WHERE id = ?",
+		"update or replace conversation_activities set status = ?",
+		`UPDATE "conversation_messages" SET text = ?`,
+		"UPDATE [conversation_activities] SET status = ?",
+		"UPDATE main.conversation_messages SET text = ?",
+		`UPDATE "main"."conversation_messages" SET text = ?`,
+	}
+	for _, statement := range updates {
+		if !rowUpdate.MatchString(statement) {
+			t.Errorf("row update not recognised: %s", statement)
+		}
+	}
+	replaces := []string{
+		"INSERT OR REPLACE INTO conversation_messages (id) VALUES (?)",
+		"REPLACE INTO conversation_activities (id) VALUES (?)",
+		`replace into "conversation_messages" (id) values (?)`,
+	}
+	for _, statement := range replaces {
+		if !rowReplace.MatchString(statement) {
+			t.Errorf("row replace not recognised: %s", statement)
+		}
+	}
+	if rowUpdate.MatchString("UPDATE conversation_turns SET state = ?") {
+		t.Error("a turn update matched the row pattern")
 	}
 }
