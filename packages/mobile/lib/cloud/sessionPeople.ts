@@ -42,6 +42,17 @@ export function sessionPeopleFromParticipants(participants: readonly CloudSessio
 	}));
 }
 
+/**
+ * What a writer's locked field says while the session's live state is on its
+ * way: whoever else the lists last read as writing to the agent holds the turn,
+ * so nobody types into a turn that isn't theirs. The live state then names
+ * them in the strip above, and takes over the lock.
+ */
+export function listedWriterPlaceholder(people: readonly SessionPerson[], me: string | undefined): string | undefined {
+	const writer = people.find((person) => person.state === "working" && person.userId !== me);
+	return writer ? `${writer.name || SOMEONE} is writing…` : undefined;
+}
+
 /** Everyone with the session open, from its live state, with what they are doing. */
 export function sessionPeopleFromLive(live: CloudSessionLive): SessionPerson[] {
 	const waiting = new Set(live.composer.waitlist.map((waiter) => waiter.userId));
