@@ -118,6 +118,12 @@ type conversation struct {
 	storedSubagents *StoredSubagents
 	storedLaunch    LaunchConfig
 	stored          *storedFollower
+	// subagentJournal reads the subagents the agent records only in its own
+	// store, for journalLaunch; journal is the reading, once a turn launches
+	// one. See subagent_journal.go.
+	subagentJournal *SubagentJournal
+	journalLaunch   LaunchConfig
+	journal         *journalFollower
 	// rewriteUpdate is the binding's rewrite of each session update, or nil.
 	// See Config.RewriteUpdates.
 	rewriteUpdate UpdateRewriter
@@ -1313,6 +1319,7 @@ func (c *conversation) finishPrompt(
 	interruptRequested := interrupt != nil && interrupt.turnID == turnID
 	// The children's last steps and reports belong to this turn: file them
 	// before it settles.
+	c.drainSubagentJournal()
 	c.drainSubagentRecords()
 	c.settleOpenItems(turnID, c.keepToolsOutlivingTurn(interruptRequested, resp, err))
 	interruptedLocally := false

@@ -79,6 +79,7 @@ type Config struct {
 	// successfully resumed before this adapter-owned history reader is called.
 	NativeHistoryReplay    func(context.Context, acpdriver.LaunchConfig, string) ([]acpsdk.SessionNotification, bool, error)
 	StoredSubagents        *acpdriver.StoredSubagents      // see acpdriver.Config
+	SubagentJournal        *acpdriver.SubagentJournal      // see acpdriver.Config
 	SubagentRecords        *acpdriver.SubagentRecords      // see acpdriver.Config
 	SpawnedSubagents       *acpdriver.SpawnedSubagents     // see acpdriver.Config
 	AnnouncedSubagents     *acpdriver.AnnouncedSubagents   // see acpdriver.Config
@@ -211,6 +212,7 @@ func buildConfig(plugin Plugin, cfg Config, log *slog.Logger) acpdriver.Config {
 		SpawnedSubagents:             cfg.SpawnedSubagents,
 		PromptErrorFailure:           cfg.PromptErrorFailure,
 		StoredSubagents:              cfg.StoredSubagents,
+		SubagentJournal:              cfg.SubagentJournal,
 		RewriteUpdates:               cfg.RewriteUpdates,
 		AnnouncedSubagents:           cfg.AnnouncedSubagents,
 		PermissionPolicy:             cfg.PermissionPolicy,
