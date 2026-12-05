@@ -27,8 +27,8 @@ export type QuitProperties = {
 };
 
 /** Same matching as the renderer's isDeniedEvent: exact names and `prefix*`. */
-export function quitEventDenied(disabled: readonly string[]): boolean {
-	const name = QUIT_EVENT.toLowerCase();
+export function quitEventDenied(disabled: readonly string[], eventName: string = QUIT_EVENT): boolean {
+	const name = eventName.toLowerCase();
 	return disabled.some((raw) => {
 		const rule = raw.trim().toLowerCase();
 		if (rule === "" || rule === "*") return false;
@@ -47,8 +47,9 @@ export function buildQuitEvent(
 	properties: QuitProperties,
 	nowMs: number,
 	daemonVersion?: string | null,
+	eventName: string = QUIT_EVENT,
 ): Record<string, unknown> | null {
-	if (!projectKey || quitEventDenied(bootstrap.disabledEvents)) return null;
+	if (!projectKey || quitEventDenied(bootstrap.disabledEvents, eventName)) return null;
 	const version = bootstrap.appVersion.trim() || "unknown";
 	const install = bootstrap.install;
 	const context: Record<string, unknown> = {
@@ -77,7 +78,7 @@ export function buildQuitEvent(
 				}
 			: {}),
 	};
-	return { event: QUIT_EVENT, properties: { ...context, ...properties }, timestamp: new Date(nowMs).toISOString() };
+	return { event: eventName, properties: { ...context, ...properties }, timestamp: new Date(nowMs).toISOString() };
 }
 
 /** Resolves when work settles or capMs pass, whichever is first. Never rejects. */

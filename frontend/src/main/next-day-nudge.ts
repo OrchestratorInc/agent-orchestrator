@@ -93,7 +93,8 @@ const AGENT_NAMES: Record<string, string> = {
 	devin: "Devin",
 };
 
-const STILL_WORKING = new Set(["working", "needs_input"]);
+/** Statuses where the worker's work is done and waiting on the person; anything else (still working, failing CI, changes requested, no signal) is not "finished". */
+const FINISHED = new Set(["idle", "exited", "pr_open", "draft", "review_pending", "approved", "mergeable", "merged", "commented"]);
 
 /** The most recently active worker in the daemon's GET /api/v1/sessions list. */
 export function latestWorkerFrom(sessions: unknown): LatestWorker | undefined {
@@ -118,7 +119,7 @@ export function latestWorkerFrom(sessions: unknown): LatestWorker | undefined {
 		title,
 		agent: AGENT_NAMES[harness] ?? (harness ? harness : "Your agent"),
 		minutes: Number.isFinite(created) && at > created ? Math.max(1, Math.round((at - created) / 60_000)) : 0,
-		finished: !STILL_WORKING.has(String(row.status ?? "")),
+		finished: FINISHED.has(String(row.status ?? "")),
 		...(project && id ? { link: `ao://sessions/${encodeURIComponent(project)}/${encodeURIComponent(id)}` } : {}),
 	};
 }

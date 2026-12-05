@@ -1708,12 +1708,16 @@ async function createWindowInternal(): Promise<void> {
 		desktopQuit.windowClosed();
 		// macOS with the tray: the red close button left the app in the menu bar.
 		if (process.platform === "darwin" && quitTelemetry.method() === "window_close") void quitTelemetry.finish("hidden_to_tray");
+		// macOS keeps running in the menu bar after the red close button, which
+		// never reaches before-quit: this is the person leaving for the day too.
+		if (process.platform === "darwin" && !browserQuitRequested && !agentQuitCleanupPromise && !agentQuitCleanupComplete) void scheduleNextDayNudge("hidden_to_tray");
 	});
 }
 
 function createWindow(): Promise<void> {
 	if (createWindowPromise) return createWindowPromise;
 	// Back in AO: whatever next-day nudge is pending must not fire.
+	lastNudgeLeave = null;
 	void nextDayNudge().then((nudge) => nudge?.onReturn());
 	// A background quit hid the Dock icon; bring it back with the window.
 	void app.dock?.show();
@@ -4117,8 +4121,13 @@ function nextDayNudge(): Promise<ReturnType<typeof createNextDayNudge> | null> {
 		.catch(() => null);
 	return nextDayNudgePromise;
 }
+let lastNudgeLeave: { at: number; done: Promise<void> } | null = null;
 function scheduleNextDayNudge(trigger: "quit" | "hidden_to_tray"): Promise<void> {
-	return nextDayNudge().then((nudge) => nudge?.onLeave(trigger));
+	// One leave can reach here twice (the window's close and the tray hide); schedule once.
+	if (lastNudgeLeave && Date.now() - lastNudgeLeave.at < 5_000) return lastNudgeLeave.done;
+	const done = nextDayNudge().then((nudge) => nudge?.onLeave(trigger));
+	lastNudgeLeave = { at: Date.now(), done };
+	return done;
 }
 async function readDayOneFacts(): Promise<DayOneFacts> {
 	if (daemonStatus.state !== "ready" || !daemonStatus.port) return {};
@@ -4139,12 +4148,12 @@ async function trackNudgeEvent(event: string, properties: Record<string, unknown
 	// At launch the bootstrap arrives a few seconds after the window loads.
 	for (let waited = 0; !lastTelemetryBootstrap && waited < 120_000; waited += 2_000) await new Promise((resolve) => setTimeout(resolve, 2_000));
 	if (!lastTelemetryBootstrap || !exitFeedbackAnalyticsOn()) return;
-	if (lastTelemetryBootstrap.disabledEvents.some((rule) => rule.trim().toLowerCase() === event)) return;
 	const projectKey = import.meta.env.VITE_AO_POSTHOG_KEY?.trim() || DEFAULT_POSTHOG_PROJECT_KEY;
 	const host = import.meta.env.VITE_AO_POSTHOG_HOST?.trim() || DEFAULT_POSTHOG_HOST;
-	const built = buildQuitEvent(lastTelemetryBootstrap, projectKey, {} as QuitProperties, Date.now(), currentDaemonVersion());
+	// Same context and kill-switch matching as the quit event, under the nudge event's own name.
+	const built = buildQuitEvent(lastTelemetryBootstrap, projectKey, properties as unknown as QuitProperties, Date.now(), currentDaemonVersion(), event);
 	if (!built) return;
-	const payload = { ...built, event, properties: { ...(built.properties as Record<string, unknown>), ...properties } };
+	const payload = built;
 	try {
 		const response = await fetch(`${host.replace(/\/+$/, "")}/e/`, {
 			method: "POST",

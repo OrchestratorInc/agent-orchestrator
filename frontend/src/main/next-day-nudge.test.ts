@@ -70,8 +70,10 @@ describe("latestWorkerFrom", () => {
 		]);
 		expect(worker).toEqual({ title: "Fix login", agent: "Claude Code", minutes: 12, finished: true, link: "ao://sessions/p/w2" });
 	});
-	it("marks a working session as not finished", () => {
-		expect(latestWorkerFrom([{ kind: "worker", id: "w", lastEventAt: "2026-12-05T10:00:00Z", status: "working" }])?.finished).toBe(false);
+	it("marks only done-and-waiting statuses as finished", () => {
+		const finished = (status: string) => latestWorkerFrom([{ kind: "worker", id: "w", lastEventAt: "2026-12-05T10:00:00Z", status }])?.finished;
+		for (const status of ["working", "needs_input", "ci_failed", "changes_requested", "no_signal", "terminated"]) expect(finished(status)).toBe(false);
+		for (const status of ["idle", "pr_open", "mergeable", "merged"]) expect(finished(status)).toBe(true);
 	});
 	it("returns undefined for junk", () => {
 		expect(latestWorkerFrom(null)).toBeUndefined();
