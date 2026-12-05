@@ -321,3 +321,31 @@ func TestKillReportsEndWhenCleanupFailsAfterTermination(t *testing.T) {
 		}
 	}
 }
+
+type stopRecorder struct{ stops []domain.SessionID }
+
+func (s *stopRecorder) TurnEnded(domain.SessionRecord, bool)    {}
+func (s *stopRecorder) SessionStopped(rec domain.SessionRecord) { s.stops = append(s.stops, rec.ID) }
+
+func TestOnlyTheKillThatEndsASessionReportsItsStop(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		failure error
+		want    int
+	}{
+		{name: "this kill ended it", want: 1},
+		{name: "another kill was already running", failure: sessionmanager.ErrOperationInProgress},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := newFakeStore()
+			st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Activity: domain.Activity{State: domain.ActivityActive}}
+			stops := &stopRecorder{}
+			cmd := &postTerminationFailure{fakeCommander: &fakeCommander{}, st: st, terminate: true, failure: tc.failure}
+			svc := NewWithDeps(Deps{Manager: cmd, Store: st, Delivery: deliverytelemetry.New(&fakeTelemetrySink{}, deliveryFakeStore{}), AgentEvents: stops})
+			_, _ = svc.RequestKill(context.Background(), "mer-1")
+			if len(stops.stops) != tc.want {
+				t.Fatalf("stops = %v, want %d", stops.stops, tc.want)
+			}
+		})
+	}
+}

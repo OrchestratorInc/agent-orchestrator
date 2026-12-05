@@ -1190,7 +1190,9 @@ retryProjection:
 		if ender, ok := gate.(interface{ SessionTurnEnded(domain.SessionRecord) }); ok {
 			ender.SessionTurnEnded(next)
 		}
-		m.reportTurnEnd(next, s.Event)
+	}
+	if next.Activity.State == domain.ActivityIdle && (prevState != domain.ActivityIdle || completedIdleTurn) {
+		m.reportTurnEnd(next, s.Event, kimiChild.endsFailedTurn)
 	}
 	for _, ev := range waitingEvents {
 		m.emitTelemetry(ctx, ev)

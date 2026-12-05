@@ -20,7 +20,7 @@ func (f *fakeAgentEvents) SessionStopped(domain.SessionRecord) {}
 
 func TestTurnEndsReachTheWebhookOncePerIdleTransition(t *testing.T) {
 	for _, tc := range []struct {
-		event, generation, want string
+		event, generation, child, want string
 	}{
 		{event: "stop", want: "s-1:false"},
 		{event: "post-agent", want: "s-1:false"},
@@ -31,6 +31,7 @@ func TestTurnEndsReachTheWebhookOncePerIdleTransition(t *testing.T) {
 		{event: "chat.turn.interrupted", generation: "g1", want: ""},
 		{event: "interrupt", want: ""},
 		{event: "session-start", want: ""},
+		{event: "subagent-stop", child: "child-1", want: "s-1:false"},
 	} {
 		t.Run(tc.event, func(t *testing.T) {
 			st := newFakeStore()
@@ -45,7 +46,7 @@ func TestTurnEndsReachTheWebhookOncePerIdleTransition(t *testing.T) {
 			}
 			st.sessions["s-1"] = rec
 			for range 2 {
-				if err := m.ApplyActivitySignal(ctx, "s-1", ports.ActivitySignal{Valid: true, State: domain.ActivityIdle, Event: tc.event, ControllerGeneration: tc.generation}); err != nil {
+				if err := m.ApplyActivitySignal(ctx, "s-1", ports.ActivitySignal{Valid: true, State: domain.ActivityIdle, Event: tc.event, ControllerGeneration: tc.generation, SubagentID: tc.child}); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -53,5 +54,25 @@ func TestTurnEndsReachTheWebhookOncePerIdleTransition(t *testing.T) {
 				t.Fatalf("turn ends = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestACompletionOnAnIdleRowIsReportedOnce(t *testing.T) {
+	st := newFakeStore()
+	events := &fakeAgentEvents{}
+	m := New(st, nil, WithAgentEvents(events))
+	now := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+	m.clock = func() time.Time { return now }
+	st.sessions["s-1"] = domain.SessionRecord{ID: "s-1", ProjectID: "p", Mode: domain.SessionModeTUI,
+		Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: now.Add(-time.Minute)}, FirstSignalAt: now.Add(-time.Hour),
+		Metadata: domain.SessionMetadata{RuntimeLaunchID: "launch", AgentSessionID: "native-1", AgentSessionIDLaunchID: "launch"}}
+	signal := ports.ActivitySignal{Valid: true, State: domain.ActivityIdle, Event: "post-agent", LaunchID: "launch", AgentSessionID: "native-1", Timestamp: now}
+	for range 2 {
+		if err := m.ApplyActivitySignal(ctx, "s-1", signal); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := strings.Join(events.ends, ","); got != "s-1:false" {
+		t.Fatalf("turn ends = %q, want one finished turn", got)
 	}
 }

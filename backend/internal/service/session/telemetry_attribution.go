@@ -5,7 +5,9 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/deliverytelemetry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 )
 
 // createdByStore persists created_by for ao.sessions.ended. It is optional so
@@ -96,9 +98,10 @@ func (s *Service) recordKilled(ctx context.Context, before domain.SessionRecord,
 // the pre-termination record keeps the activity the session ended in. The
 // end report is claimed once per termination, so a later retry cannot double
 // it, and a session that was already terminated before the call (live=false)
-// is never reported here.
+// is never reported here. Nor is a request that found another kill running:
+// that kill ends the session and reports it.
 func (s *Service) recordKillOutcome(ctx context.Context, before domain.SessionRecord, live bool, killErr error) {
-	if !live {
+	if !live || errors.Is(killErr, sessionmanager.ErrOperationInProgress) {
 		return
 	}
 	if killErr != nil {

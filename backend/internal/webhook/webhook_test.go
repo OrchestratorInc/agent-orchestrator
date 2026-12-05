@@ -199,3 +199,32 @@ func TestSendsAgentEventsWithTheHost(t *testing.T) {
 		t.Fatalf("stopped = %+v", p)
 	}
 }
+
+func TestARetryStopsWhenTheWebhookIsRemovedOrReplaced(t *testing.T) {
+	for _, change := range []string{"remove", "replace"} {
+		t.Run(change, func(t *testing.T) {
+			var d *Dispatcher
+			hits := make(chan string, 4)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				hits <- r.Header.Get("Authorization")
+				if change == "remove" {
+					_ = d.Remove()
+				} else {
+					_ = d.Save(Config{URL: "https://new.example/hook", Key: "new"})
+				}
+				w.WriteHeader(http.StatusServiceUnavailable)
+			}))
+			t.Cleanup(srv.Close)
+			d, _ = start(t, &Config{URL: srv.URL, Key: "old"})
+			d.SessionStopped(domain.SessionRecord{ID: "s-1"})
+			if got := <-hits; got != "Bearer old" {
+				t.Fatalf("first attempt auth = %q", got)
+			}
+			select {
+			case got := <-hits:
+				t.Fatalf("retried to the old receiver after %s (auth %q)", change, got)
+			case <-time.After(200 * time.Millisecond):
+			}
+		})
+	}
+}

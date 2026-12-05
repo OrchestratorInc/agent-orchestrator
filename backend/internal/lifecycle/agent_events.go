@@ -13,14 +13,14 @@ func WithAgentEvents(sink ports.AgentEvents) Option {
 // AgentEvents returns the sink services report session stops to, or nil.
 func (m *Manager) AgentEvents() ports.AgentEvents { return m.agentEvents }
 
-func (m *Manager) reportTurnEnd(rec domain.SessionRecord, event string) {
+func (m *Manager) reportTurnEnd(rec domain.SessionRecord, event string, failedTurn bool) {
 	if m.agentEvents == nil || rec.IsTerminated {
 		return
 	}
-	switch event {
-	case "stop", "post-agent", "terminal-idle", "chat.turn.completed":
-		m.agentEvents.TurnEnded(rec, false)
-	case "stop-failure", "chat.turn.failed":
+	switch {
+	case failedTurn || event == "stop-failure" || event == "chat.turn.failed":
 		m.agentEvents.TurnEnded(rec, true)
+	case event == "stop" || event == "post-agent" || event == "terminal-idle" || event == "subagent-stop" || event == "chat.turn.completed":
+		m.agentEvents.TurnEnded(rec, false)
 	}
 }

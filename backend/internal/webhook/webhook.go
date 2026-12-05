@@ -256,6 +256,9 @@ func (d *Dispatcher) deliver(ctx context.Context, cfg Config, p Payload) {
 			return
 		case <-time.After(d.retries[attempt]):
 		}
+		if cur, set, _ := load(d.dataDir); !set || cur != cfg {
+			return
+		}
 	}
 }
 
