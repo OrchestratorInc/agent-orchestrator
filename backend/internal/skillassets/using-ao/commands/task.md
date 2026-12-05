@@ -124,10 +124,11 @@ With `--json` the object has three more fields, always present in this mode:
   task's workers in the same batch) counts for the reply, but workers it
   starts are not followed. Once a report turn has answered a worker's `done`
   report, a turn for other work has started running, and the worker took up
-  new work after that, the worker is done for this task: its later reports
-  and turns are not this task's. A turn for other work alone does not
-  release it. A worker this task gave another assignment before that turn
-  started running stays this task's (an approval on that assignment still
+  new work while that turn ran (before the orchestrator's next turn
+  started), the worker is done for this task: its later reports and turns
+  are not this task's. A turn for other work alone does not release it. A
+  worker this task gave another assignment before that turn started running,
+  or in a later turn of its own, stays this task's (an approval on that assignment still
   reads `needs_input`), and a turn only queued on the worker does not count.
   The task reads `running` while a report from one of its workers has not
   reached the orchestrator yet (the daemon can hold a report for minutes,
@@ -137,7 +138,9 @@ With `--json` the object has three more fields, always present in this mode:
   each report went into, so once every worker's final report for its
   latest turn is in a turn that has finished, the task is `done` at once.
   When a worker filed no report for its latest turn, one more poll
-  confirms it. An older daemon that does not record that turn gets about
+  confirms it; a report the daemon delivered into a turn the conversation
+  does not show yet keeps the wait polling until that turn appears. An
+  older daemon that does not record that turn gets about
   20 seconds instead. A timeout or interrupt before that confirmation
   exits `4`, not `0`. A report the daemon could not
   deliver (`failed` or `abandoned`) is not waited for: the task can read

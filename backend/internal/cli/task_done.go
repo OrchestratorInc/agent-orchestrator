@@ -267,7 +267,10 @@ func sameWorkers(a, b taskResult) bool {
 //     shows finished: done at once;
 //   - otherwise (a worker that filed no report for its latest turn) done
 //     stands once a second reading of the same worker turns agrees, with no
-//     report pending at either. Reports are filed only during a turn, and the
+//     report pending at either, and no delivered report naming a turn the
+//     second reading's conversation does not show yet (the report list is
+//     read after the conversation, so a report can be acknowledged into a
+//     turn that reading missed). Reports are filed only during a turn, and the
 //     second reading's report list was read after the first saw those turns
 //     finished, so a report from them would show there.
 //
@@ -280,7 +283,8 @@ func doneSettled(held *taskResult, res taskResult, elapsed time.Duration) bool {
 		return true
 	case res.reportsTracked:
 		return held != nil && held.reportsTracked && sameWorkers(*held, res) &&
-			len(held.pendingReports) == 0 && len(res.pendingReports) == 0
+			len(held.pendingReports) == 0 && len(res.pendingReports) == 0 &&
+			len(res.unseenReportTurns) == 0
 	}
 	if res.reportsKnown && res.allReported && (held == nil || !held.allReported) {
 		return false

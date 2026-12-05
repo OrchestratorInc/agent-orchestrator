@@ -129,6 +129,21 @@ func TestTaskStartUnsupportedRoleModelNamesTheRoleSetting(t *testing.T) {
 	}
 }
 
+// A role's model applies only to the role's own agent. Started on another
+// agent, the refused model is the project's, so the fix names that setting.
+func TestTaskStartUnsupportedModelOnAnotherAgentNamesTheProjectSetting(t *testing.T) {
+	d := newTaskDaemon(t)
+	d.set("GET /api/v1/projects/repo", 200, `{"project":{"id":"repo","path":"/tmp/repo","config":{"agentConfig":{"model":"gone-2"},"worker":{"agent":"codex","agentConfig":{"model":"gone-1"}},"orchestrator":{"agent":"codex"}}}}`)
+	d.set("POST /api/v1/orchestrators/delegate", 409, `{"error":"conflict","code":"UNSUPPORTED_MODEL","message":"model is not supported by the selected harness"}`)
+	d.set("GET /api/v1/agents/claude-code/models", 200, `{"agentId":"claude-code","models":[{"id":"opus","isDefault":true}]}`)
+
+	out, _, _ := executeCLI(t, fakeClockDeps(), "task", "start", "fix calc", "--project", "repo", "--worker", "--agent", "claude-code", "--wait", "--json")
+	fix, _ := decodeTaskResult(t, out)["fix"].(string)
+	if !strings.Contains(fix, "`ao project set-config repo --model opus`") || strings.Contains(fix, "gone-1") {
+		t.Fatalf("fix = %q", fix)
+	}
+}
+
 // A failed load says so, instead of reading as an account with no models; a
 // failed refresh keeps the last list it loaded visible.
 func TestAgentModelsReportsAFailedLoad(t *testing.T) {

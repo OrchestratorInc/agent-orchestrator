@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -101,7 +102,8 @@ type taskResult struct {
 	phase string
 	// activity is the session's activity state at that reading (not printed).
 	activity string
-	// turnSince is when the task's turn was requested (Chat only; not printed).
+	// turnSince is when the task's turn started, or was requested when the
+	// start is unknown (Chat only; not printed).
 	turnSince time.Time
 	// waitTimedOut marks a result a wait gave up on (not printed).
 	waitTimedOut bool
@@ -131,6 +133,9 @@ type taskResult struct {
 	// the orchestrator yet; reportsKnown says the daemon reports delivery
 	// state at all (read by `--until done`; not printed).
 	pendingReports []string
+	// unseenReportTurns names workers whose delivered report went into an
+	// orchestrator turn the conversation read did not show yet.
+	unseenReportTurns []string
 	// undeliveredReports names workers whose report the daemon gave up on.
 	undeliveredReports []string
 	reportsKnown       bool
@@ -169,9 +174,9 @@ type taskWorkerReport struct {
 	// replyByOffset: replyCommand selects the reply by its offset from the
 	// newest turn, as taskResult.replyByOffset (not printed).
 	replyByOffset bool
-	// turnSince is when the worker's latest turn was requested (not
-	// printed); zero when unknown. A report counts for that turn only if it
-	// was written at or after it.
+	// turnSince is when the worker's latest turn started, or was requested
+	// when the start is unknown (not printed); zero when unknown. A report
+	// counts for that turn only if it was written at or after it.
 	turnSince time.Time
 }
 
@@ -998,11 +1003,17 @@ func (c *commandContext) unsupportedModelFix(ctx context.Context, project projec
 			}
 		}
 	}
+	// The daemon applies a role's own model only when the role names no agent
+	// or names this one (effectiveAgentConfig); otherwise the refused model is
+	// the project's.
 	roleModel := ""
 	if project.Config != nil {
-		roleModel = project.Config.Worker.AgentConfig.Model
+		ro := project.Config.Worker
 		if role == "orchestrator" {
-			roleModel = project.Config.Orchestrator.AgentConfig.Model
+			ro = project.Config.Orchestrator
+		}
+		if roleAgent := strings.TrimSpace(ro.Agent); roleAgent == "" || agent == "" || roleAgent == agent {
+			roleModel = ro.AgentConfig.Model
 		}
 	}
 	if roleModel = strings.TrimSpace(roleModel); roleModel != "" {
@@ -1183,9 +1194,11 @@ type taskFollowUp struct {
 	released map[string]bool
 }
 
-// workerStartedAfter says whether a worker's latest turn began after a given
-// time; ok is false when that cannot be read.
-type workerStartedAfter func(worker string, at time.Time) (after, ok bool)
+// workerStartedAfter says whether a worker's latest turn was requested while
+// a given orchestrator turn ran: after from and, when until is not zero,
+// before until (when the orchestrator's next turn started). ok is false when
+// that cannot be read.
+type workerStartedAfter func(worker string, from, until time.Time) (during, ok bool)
 
 // workerReportState is what the daemon's report list says about a task's
 // workers' reports.
@@ -1206,6 +1219,10 @@ type workerReportState struct {
 	answered bool
 	// readFailed: the list could not be read.
 	readFailed bool
+	// unseen: workers whose acknowledged report names an orchestrator turn
+	// the conversation read does not show yet (the report list was read
+	// after it): that turn may still be answering.
+	unseen []string
 }
 
 // reportRow is one report in the daemon's report list.
@@ -1309,7 +1326,7 @@ func (l reportList) doneReporters() map[string]bool {
 // workerReports sums up the task's workers' reports in the list. An empty
 // list, or one without delivery state (an older daemon), is not known, so
 // the wait keeps its fixed settle time.
-func (l reportList) workerReports(workers []string, readings []taskWorkerReport, turnFinished func(turnID string) bool) workerReportState {
+func (l reportList) workerReports(workers []string, readings []taskWorkerReport, conv *taskConversation) workerReportState {
 	st := workerReportState{readFailed: l.readFailed, known: l.tracked, tracked: l.tracked}
 	if !l.read {
 		return st
@@ -1347,8 +1364,11 @@ func (l reportList) workerReports(workers []string, readings []taskWorkerReport,
 			switch r.State {
 			case "done", "needs_input", "stuck":
 				reported[r.SessionID] = true
-				if r.DeliveredTurnID != "" && turnFinished != nil && turnFinished(r.DeliveredTurnID) {
+				if r.DeliveredTurnID != "" && conv.turnFinished(r.DeliveredTurnID) {
 					answered[r.SessionID] = true
+				}
+				if r.DeliveredTurnID != "" && (conv == nil || conv.findTurn(r.DeliveredTurnID) < 0) && !slices.Contains(st.unseen, r.SessionID) {
+					st.unseen = append(st.unseen, r.SessionID)
 				}
 			}
 		}
@@ -1503,14 +1523,28 @@ func deliveredReportTurn(turnID string, sources []string, msgs []taskMessage, wo
 // it (an older daemon) the turns' text is read for report headers.
 func (conv *taskConversation) workerFollowUps(turnID string, workers []string, confirmedDone map[string]bool, delivered map[string][]workerReportLine, startedAfter workerStartedAfter) taskFollowUp {
 	out := taskFollowUp{replySequence: -1, released: map[string]bool{}}
-	start := -1
+	selected := -1
 	for i, turn := range conv.Turns {
 		if turn.ID == turnID {
-			start = i
+			selected = i
 		}
 	}
-	if start < 0 {
+	if selected < 0 {
 		return out
+	}
+	// Scan from the first attempt of the task's retry chain: an earlier
+	// attempt's report turns (which ran before the selected retry) can start
+	// workers that are still this task's. The attempts themselves are the
+	// task, not follow-ups.
+	attempts := map[string]bool{}
+	start := selected
+	for i := selected; i >= 0 && !attempts[conv.Turns[i].ID]; {
+		attempts[conv.Turns[i].ID] = true
+		start = min(start, i)
+		if conv.Turns[i].RetryOfTurnID == "" {
+			break
+		}
+		i = conv.findTurn(conv.Turns[i].RetryOfTurnID)
 	}
 	// A report batched into another turn's input (a steer, or a queue drain)
 	// is answered by that host turn: read it with the host's own messages.
@@ -1529,7 +1563,7 @@ func (conv *taskConversation) workerFollowUps(turnID string, workers []string, c
 			}
 		}
 	}
-	accepted := map[string]bool{turnID: true}
+	accepted := maps.Clone(attempts)
 	spawnedBy := map[string][]string{}
 	superseded := map[string]bool{}
 	doneIn := map[string][]string{}
@@ -1546,10 +1580,14 @@ func (conv *taskConversation) workerFollowUps(turnID string, workers []string, c
 	// same reports with none recorded against its own id.
 	sources := map[string][]string{}
 	var order []string
-	for _, turn := range conv.Turns[start+1:] {
-		if batched[turn.ID] {
+	for i, turn := range conv.Turns[start+1:] {
+		if batched[turn.ID] || attempts[turn.ID] {
 			continue
 		}
+		// A report turn that ran before the selected attempt counts for the
+		// workers it started, but its reply and outcome are older than the
+		// selected attempt's own.
+		earlier := start+1+i < selected
 		eligible := slices.DeleteFunc(slices.Clone(workers), func(w string) bool { return out.released[w] })
 		// ours: the turn carries a report from this task's workers (or retries
 		// one that did). foreign: it also carries something else, so what it
@@ -1595,7 +1633,7 @@ func (conv *taskConversation) workerFollowUps(turnID string, workers []string, c
 				}
 				if startedAfter == nil {
 					out.released[w] = true
-				} else if after, ok := startedAfter(w, *turn.StartedAt); ok && after {
+				} else if during, ok := startedAfter(w, *turn.StartedAt, conv.nextStart(turn.ID)); ok && during {
 					out.released[w] = true
 				}
 			}
@@ -1630,7 +1668,7 @@ func (conv *taskConversation) workerFollowUps(turnID string, workers []string, c
 				}
 			}
 		case "completed", "recovered":
-			if reply, seq := conv.finalReply(turn.ID); reply != "" && seq > out.replySequence {
+			if reply, seq := conv.finalReply(turn.ID); reply != "" && !earlier && seq > out.replySequence {
 				out.reply, out.replySequence = reply, seq
 				out.failed = "" // a later answer supersedes an earlier failure
 			}
@@ -1638,7 +1676,9 @@ func (conv *taskConversation) workerFollowUps(turnID string, workers []string, c
 				finished[w] = true
 			}
 		case "failed", "interrupted", "cancelled":
-			out.failed = turn.ID
+			if !earlier {
+				out.failed = turn.ID
+			}
 		}
 	}
 	for _, id := range order {
@@ -1681,7 +1721,7 @@ func (c *commandContext) fetchTaskSession(ctx context.Context, id string) (taskS
 func (c *commandContext) workerStartedAfter(ctx context.Context) workerStartedAfter {
 	latest := map[string]time.Time{}
 	read := map[string]bool{}
-	return func(worker string, at time.Time) (bool, bool) {
+	return func(worker string, from, until time.Time) (bool, bool) {
 		if !read[worker] {
 			read[worker] = true
 			if conv, err := c.fetchTaskConversation(ctx, taskID{session: worker, latest: true}); err == nil {
@@ -1692,10 +1732,10 @@ func (c *commandContext) workerStartedAfter(ctx context.Context) workerStartedAf
 			}
 		}
 		t, ok := latest[worker]
-		if !ok || t.IsZero() || at.IsZero() {
+		if !ok || t.IsZero() || from.IsZero() {
 			return false, false
 		}
-		return t.After(at), true
+		return t.After(from) && (until.IsZero() || t.Before(until)), true
 	}
 }
 
@@ -1854,6 +1894,24 @@ func (conv *taskConversation) chainStart(turnID string) time.Time {
 		i = conv.findTurn(turn.RetryOfTurnID)
 	}
 	return since
+}
+
+// nextStart is when the orchestrator's next turn after turnID started, or
+// zero if none has. Turns run one at a time, so work requested between a
+// turn's start and the next one's came from that turn.
+func (conv *taskConversation) nextStart(turnID string) time.Time {
+	batched := map[string]bool{}
+	for _, b := range conv.BatchedDeliveries {
+		if b.DeliveredWithTurnID != "" {
+			batched[b.TurnID] = true
+		}
+	}
+	for i := conv.findTurn(turnID) + 1; i > 0 && i < len(conv.Turns); i++ {
+		if turn := conv.Turns[i]; !batched[turn.ID] && turn.StartedAt != nil {
+			return *turn.StartedAt
+		}
+	}
+	return time.Time{}
 }
 
 // findTurn returns the index of the turn that carries turnID, following a
@@ -2088,6 +2146,11 @@ func (c *commandContext) observeTask(ctx context.Context, id taskID) (obs taskOb
 	// done yet: that work's result is still to come.
 	if id.untilDone && conv != nil && res.Status == taskStatusDone {
 		switch task, ok, err := c.liveBackgroundTask(ctx, id.session, conv.laterWorkAt(eval.turnID, len(eval.spawned) > 0)); {
+		case refusedByGrant(err):
+			// A refusal won't clear on the next poll: exit 5 like every other
+			// refused read, rather than wait out the timeout.
+			res.Status, res.Reason, res.Fix = taskStatusFailed, fmt.Sprintf("read background tasks of %s: %s", id.session, err), ""
+			res.cause = err
 		case err != nil:
 			res.Status = taskStatusRunning
 			res.Reason = fmt.Sprintf("the agent finished its turn, but its background tasks could not be read (%s), so it may still have work running", err)
@@ -2165,18 +2228,24 @@ func (c *commandContext) observeTask(ctx context.Context, id taskID) (obs taskOb
 		res.workers = append(res.workers, released...)
 		res.followUp = follow
 		if id.untilDone && res.Status == taskStatusDone {
-			rs := reports.workerReports(workers, res.workers, conv.turnFinished)
+			rs := reports.workerReports(workers, res.workers, conv)
 			res.pendingReports, res.undeliveredReports = rs.pending, rs.undelivered
 			res.reportsKnown, res.allReported, res.reportsReadFailed = rs.known, rs.allReported, rs.readFailed
 			res.reportsAnswered = rs.answered && follow.pending == ""
 			res.reportsTracked = rs.tracked
+			res.unseenReportTurns = rs.unseen
 		}
 	}
 	res.phase = eval.phase
 	res.activity = sess.Activity.State
 	if conv != nil {
 		if i := conv.findTurn(eval.turnID); i >= 0 {
+			// From when the turn started: a report the previous turn wrote
+			// while this one was still queued is not this turn's.
 			res.turnSince = conv.Turns[i].RequestedAt
+			if t := conv.Turns[i].StartedAt; t != nil {
+				res.turnSince = *t
+			}
 		}
 	}
 	return taskObservation{result: res, harness: sess.Harness, turnID: eval.turnID, phase: eval.phase, ownFix: eval.fix != "", activity: sess.Activity.State}
