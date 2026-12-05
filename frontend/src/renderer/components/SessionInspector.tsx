@@ -70,7 +70,8 @@ import { SessionArtifactsView, type ArtifactOpenRequest } from "./SessionArtifac
 import { OrchestratorChildrenSection } from "./OrchestratorChildrenSection";
 import { SessionForksSection } from "./SessionForksSection";
 import { ProductExternalLink } from "./ProductExternalLink";
-import { openPR, prSidebarUrl, prSidebarView, usePRTabs } from "../lib/pr-tabs";
+import { CardPRLinkContext, SessionCardLink } from "./PRCardLink";
+import { openPR, prSidebarUrl, prSidebarView, usePRTabs, type PRTabSection } from "../lib/pr-tabs";
 import { PRTabPane } from "./PRTabPane";
 import { usePRViewEnabled } from "../lib/pr-view";
 import { ClassicSessionBranchSummary } from "./ClassicSessionBranchSummary";
@@ -426,12 +427,12 @@ export const SessionInspector = memo(function SessionInspector({
 	// A persisted/controlled Reviews selection can outlive the last reviewable PR.
 	// Keep the shell on a real, visible tab instead of rendering an empty, unlabelled body.
 	const reviewsAvailable = reviewsTabVisible(session);
-	// The modular sidebar is where a local session's PRs open: its PR tab shows
+	// The right sidebar is where a local session's PRs open: its PR tab shows
 	// the one last opened, or the session's first PR (open ones first) when the
 	// tab comes from the launcher or that PR is gone.
 	// Candidates come from the same list the Summary card shows, so a PR
 	// known only from the SCM summary stays selectable once clicked.
-	const sidebarPRsEnabled = modularSidebar && session !== undefined && !session.cloud;
+	const sidebarPRsEnabled = session !== undefined && !session.cloud;
 	const sidebarScmSummary = useSessionScmSummary(sidebarPRsEnabled ? session.id : undefined, sidebarPRsEnabled, undefined, false, hostId);
 	const sidebarPRs = sidebarPRsEnabled ? sessionPRDisplaySummaries(session, sidebarScmSummary.data?.prs).filter((pr) => Boolean(pr.url)) : [];
 	// Each PR opens in a tab of its own (`pr:<url>`). Quick Details asks with the
@@ -551,6 +552,16 @@ export const SessionInspector = memo(function SessionInspector({
 			onViewChange?.(nextView);
 		}
 	}, [closeInspectorTab, modularSidebar, onViewChange, openTabIds, setTabsCleared, uiSessionId, updateLauncherOpen, view, viewProp]);
+	// The classic layout's only closable tabs are PRs': closing one goes back to
+	// Summary and keeps the sidebar open.
+	const handleClassicCloseTab = useCallback((target: InspectorView) => {
+		setInternalOpenTabs((prev) => prev.filter((id) => id !== target));
+		if (uiSessionId) closeInspectorTab(uiSessionId, target);
+		if (target === view) {
+			setInternalView("summary");
+			onViewChange?.("summary");
+		}
+	}, [closeInspectorTab, onViewChange, uiSessionId, view]);
 	// The New tab page standing alone is the last tab: closing it closes the sidebar.
 	const handleNewTabOpenChange = useCallback((open: boolean) => {
 		setNewTabOpen(open);
@@ -604,7 +615,14 @@ export const SessionInspector = memo(function SessionInspector({
 			const entry = availableById.get(id as InspectorPanel);
 			return entry ? [buildTab(entry)] : [];
 		})
-		: availableViewDefs.filter((entry) => entry.id !== "pr").map(buildTab);
+		: [
+			...availableViewDefs.filter((entry) => entry.id !== "pr").map(buildTab),
+			// The classic layout's fixed tabs, then each PR opened in the sidebar.
+			...openTabIds.flatMap((id) => {
+				const pr = sidebarPRFor(id);
+				return pr ? [buildPRTab(id, pr)] : [];
+			}),
+		];
 	// The tab shortcuts act on these tabs while the person works in the sidebar
 	// (lib/inspector-shortcut-scope); the centre pane's own handlers stand aside.
 	const tabShortcutsLive = modularSidebar && Boolean(isInspectorVisible) && session !== undefined;
@@ -761,7 +779,7 @@ export const SessionInspector = memo(function SessionInspector({
 						/>
 					) : undefined
 				}
-				closeTabLabel={modularSidebar ? (tabLabel) => t("inspector.closeTab", { tab: tabLabel }) : undefined}
+				closeTabLabel={(tabLabel) => t("inspector.closeTab", { tab: tabLabel })}
 				filesView={
 					session ? (
 						<FilesTopbarHostContext.Provider value={filesTopbarHost}>
@@ -779,7 +797,7 @@ export const SessionInspector = memo(function SessionInspector({
 				loadingText={session ? undefined : t("inspector.loadingSession")}
 				newTabLabel={modularSidebar ? t("inspector.newTab") : undefined}
 				newTabOpen={activeNewTabOpen}
-				onCloseTab={modularSidebar ? handleCloseTab : undefined}
+				onCloseTab={modularSidebar ? handleCloseTab : handleClassicCloseTab}
 				onLauncherOpenChange={modularSidebar ? updateLauncherOpen : undefined}
 				onNewTabOpenChange={modularSidebar ? handleNewTabOpenChange : undefined}
 				onOpenLauncherTab={modularSidebar ? (next) => {
@@ -1845,11 +1863,18 @@ function ClassicPRSummaryCard({
 			</Button>
 		) : undefined,
 	};
+	// A local PR's card links open it in the right sidebar's PR tab; a modified
+	// click, AO Cloud and a guest still leave for the provider.
+	const opensInApp = !cloudOrgId && !guest && Boolean(pr.url);
+	const openPRFor = (href: string) => opensInApp && href === viewModel.href
+		? (section?: PRTabSection) => openPR(sessionUiKey(sessionId, hostId), pr.url, section)
+		: undefined;
 	return (
+		<CardPRLinkContext.Provider value={openPRFor}>
 		<InspectorPullRequestCardView
 			countNounLabel={(count, noun) => `${count} ${t(prNounKeys[noun], { count })}`}
 			externalIcon={<ArrowUpRight aria-hidden="true" className="size-icon-2xs shrink-0" strokeWidth={2} />}
-			externalLink={ProductExternalLink}
+			externalLink={opensInApp ? SessionCardLink : ProductExternalLink}
 			mergeAction={
 				mergeOutsideAO ? mergeOutsideAO : canMerge && asksToMerge ? (
 					<Button
@@ -1894,6 +1919,7 @@ function ClassicPRSummaryCard({
 			pr={viewModel}
 			pullRequestIcon={<GitPullRequest className="size-icon-sm shrink-0" aria-hidden="true" />}
 		/>
+		</CardPRLinkContext.Provider>
 	);
 }
 

@@ -1,0 +1,60 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { renderHook } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
+import { useUiStore } from "../stores/ui-store";
+import type { WorkspaceSession, WorkspaceSummary } from "../types/workspace";
+import { resetPRTabs } from "./pr-tabs";
+import { usePullRequestLinkOpen } from "./use-pr-link-open";
+
+const navigateToSession = vi.fn();
+vi.mock("./navigate-to-session", () => ({ useNavigateToSession: () => navigateToSession }));
+
+const own = "https://github.com/org/repo/pull/7";
+const other = "https://github.com/org/repo/pull/8";
+const session = (id: string, prUrls: string[], extra: Partial<WorkspaceSession> = {}) =>
+	({ id, workspaceId: "proj", prs: prUrls.map((url) => ({ url })), ...extra }) as unknown as WorkspaceSession;
+
+function renderOpen(current: WorkspaceSession, sessions: WorkspaceSession[]) {
+	const client = new QueryClient();
+	client.setQueryData<WorkspaceSummary[]>(workspaceQueryKeyForHost(undefined), [{ id: "proj", sessions } as unknown as WorkspaceSummary]);
+	const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+	return renderHook(() => usePullRequestLinkOpen(current), { wrapper }).result.current;
+}
+
+describe("usePullRequestLinkOpen", () => {
+	beforeEach(() => {
+		resetPRTabs();
+		navigateToSession.mockClear();
+		useUiStore.setState({ developerMode: false, modularSidebar: false, prView: false, inspectorSessions: {} });
+	});
+
+	it("opens the chat's own PR in its right-sidebar PR tab", () => {
+		const current = session("s1", [own]);
+		const open = renderOpen(current, [current]);
+		expect(open?.(own)).toBe(true);
+		expect(useUiStore.getState().inspectorSessions.s1).toMatchObject({ isOpen: true, view: `pr:${own}` });
+		expect(navigateToSession).not.toHaveBeenCalled();
+	});
+
+	it("opens another session's PR in that session's PR tab and switches to it", () => {
+		const current = session("s1", [own]);
+		const open = renderOpen(current, [current, session("s2", [other])]);
+		expect(open?.(other)).toBe(true);
+		expect(useUiStore.getState().inspectorSessions.s2).toMatchObject({ isOpen: true, view: `pr:${other}` });
+		expect(navigateToSession).toHaveBeenCalledWith("proj", "s2", undefined);
+	});
+
+	it("answers false for a PR no session owns", () => {
+		const current = session("s1", [own]);
+		const open = renderOpen(current, [current]);
+		expect(open?.("https://github.com/org/repo/pull/99")).toBe(false);
+		expect(useUiStore.getState().inspectorSessions).toEqual({});
+	});
+
+	it("offers nothing for a Cloud chat", () => {
+		const current = session("s1", [own], { cloud: { orgId: "org" } as WorkspaceSession["cloud"] });
+		expect(renderOpen(current, [current])).toBeUndefined();
+	});
+});

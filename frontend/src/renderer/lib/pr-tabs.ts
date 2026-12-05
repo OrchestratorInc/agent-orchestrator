@@ -2,6 +2,7 @@ import { useCallback, useSyncExternalStore } from "react";
 import { useUiStore, type InspectorView } from "../stores/ui-store";
 import { modularSidebarEnabled } from "./modular-sidebar";
 import { samePRUrl } from "./pr-display";
+import { prViewEnabled } from "./pr-view";
 
 /** The part of a PR's tab to show: its top (the description), or its comments. */
 export type PRTabSection = "summary" | "comments";
@@ -54,12 +55,13 @@ export function showPRInSidebar(sessionKey: string, url: string, section: PRTabS
 }
 
 /**
- * Opens a PR where it lives: with the modular sidebar on, the right sidebar's PR
- * tab, opening the sidebar; otherwise the PR's own tab beside the chat.
+ * Opens a PR in the right sidebar's PR tab, opening the sidebar. The PR view
+ * preview (Developer mode, without the modular sidebar) keeps its own tab
+ * beside the chat.
  */
 export function openPR(sessionKey: string, url: string, section: PRTabSection = "summary"): void {
 	const ui = useUiStore.getState();
-	if (!modularSidebarEnabled(ui)) {
+	if (prViewEnabled(ui) && !modularSidebarEnabled(ui)) {
 		openPRTab(sessionKey, url, section);
 		return;
 	}

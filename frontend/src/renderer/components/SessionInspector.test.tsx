@@ -7847,6 +7847,24 @@ describe("SessionInspector without the PR view", () => {
     expect(screen.queryByText(/^Comments \(/)).not.toBeInTheDocument();
   });
 
+  it("opens a PR from the classic card in the right sidebar's PR tab with Developer mode off", async () => {
+    useUiStore.setState({ developerMode: false, prView: false, modularSidebar: false });
+    const prs = [readyPR()];
+    const respond = commonGetsResponder();
+    getMock.mockImplementation(async (path: string) => path === "/api/v1/sessions/{sessionId}/pr"
+      ? { data: { prs, linkedPrs: [] } }
+      : respond(path));
+    renderWithQuery(
+      <SessionInspector session={session([pr(7, "open")])} />,
+      undefined,
+      (client) => seedPRSummaries(client, prs),
+    );
+
+    await userEvent.click(screen.getByRole("link", { name: "Open PR #7" }));
+
+    expect(useUiStore.getState().inspectorSessions[sessionUiKey("sess-1")]).toMatchObject({ isOpen: true, view: "pr:https://example.com/pr/7" });
+  });
+
   it("merges from the card through the daemon, as before the PR view", async () => {
     postMock.mockImplementation(async (path: string) => path === "/api/v1/prs/{id}/merge"
       ? { data: { ok: true, prNumber: 7, method: "squash", state: "merged", stateChangedAt: "2026-10-19T11:06:22Z" }, error: undefined }

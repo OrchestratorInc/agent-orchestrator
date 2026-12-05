@@ -3799,7 +3799,7 @@ describe("Sidebar", () => {
 		await waitFor(() => expect(screen.queryByTestId("board-session-card")).not.toBeInTheDocument());
 	});
 
-	it("opens a PR from the preview card in the session's PR view, not the browser, with no Developer Mode flags", async () => {
+	it("opens a PR from the preview card in the session's right-sidebar PR tab with Developer Mode off", async () => {
 		const user = userEvent.setup();
 		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
 		renderSidebar({
@@ -3814,7 +3814,8 @@ describe("Sidebar", () => {
 		const tabs = renderHook(() => usePRTabs("proj-1-pr"));
 		await user.click(within(card).getByRole("link", { name: /PR #7/ }));
 
-		expect(tabs.result.current).toMatchObject({ active: sidebarPR().url, open: [sidebarPR().url] });
+		expect(tabs.result.current.sidebar).toMatchObject({ url: sidebarPR().url });
+		expect(useUiStore.getState().inspectorSessions["proj-1-pr"]).toMatchObject({ isOpen: true, view: `pr:${sidebarPR().url}` });
 		expect(navigateMock).toHaveBeenCalledWith(expect.objectContaining({ params: expect.objectContaining({ sessionId: "proj-1-pr" }) }));
 		expect(openExternal).not.toHaveBeenCalled();
 		await waitFor(() => expect(screen.queryByTestId("board-session-card")).not.toBeInTheDocument());
@@ -3836,7 +3837,7 @@ describe("Sidebar", () => {
 		fireEvent.click(within(card).getByRole("link", { name: /PR #7/ }), { metaKey: true });
 
 		await waitFor(() => expect(openExternal).toHaveBeenCalledWith(sidebarPR().url));
-		expect(tabs.result.current.open).toEqual([]);
+		expect(tabs.result.current.sidebar).toBeUndefined();
 	});
 
 	it("shows only the last row's preview after a quick sweep across cold rows", async () => {
