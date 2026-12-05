@@ -31,6 +31,8 @@ import { providerConnectionsQueryKey, useProviderConnections } from "../../hooks
 import type { CloudCpAgentProvider, CloudCpClientEvent, CloudCpSessionChatSettings } from "../../lib/cloud-cp";
 import { cloudChatStartingInPlace, cloudSessionFacts, cloudStartupProblem, isWorkspaceFailure, resumeCloudSession, type CloudStartupProblem } from "../../lib/cloud-lifecycle";
 import { PLAN_REFUSAL_CODES } from "../../lib/cloud-cp/client";
+import { FREE_CLOUD_USED_CODE } from "../../lib/cloud-free";
+import { openCloudUpgrade } from "../../lib/cloud-upgrade";
 import { forgetCloudOpening, useCloudOpening } from "../../lib/cloud-opening";
 import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
 import { CloudCpError } from "../../lib/cloud-cp/errors";
@@ -62,7 +64,7 @@ import { MAX_CLOUD_CP_BINARY_BYTES } from "../../../shared/cloud-binary";
 import { CloudAttachmentSourceProvider } from "./CloudMessageAttachments";
 import { cloudAttachmentReference, cloudMessageAttachments, splitCloudAttachmentReferences, uploadCloudAttachment, type CloudAttachment } from "../../lib/cloud-attachments";
 import type { ApprovalModeLimits } from "./TurnSettingsBar";
-import { SharedComposerNotice } from "./SharedComposerNotice";
+import { SharedComposerNotice, sharedComposerNoticeShows } from "./SharedComposerNotice";
 import { MentionTintContext, type MentionTint } from "./MentionChip";
 import type { ComposerMentionSource } from "./ChatComposer";
 import { mentionRateLimit, mentionRefusal, mentionRefusalKey, mentionToken, mentionWorkspaceName, parseEventMentions, type ComposerMention } from "../../lib/cloud-mentions";
@@ -94,6 +96,7 @@ import { artifactAtPath } from "../../../../../packages/shared/artifacts/deliver
 import { sameSentence, usageLimitSentence } from "../../../../../packages/shared/chat/usage-limit";
 import { cloudPullRequestAutomation, type PullRequestAutomation } from "../../../../../packages/shared/chat/pull-request-automation";
 import { cloudTurnFailureMessage } from "../../../../../packages/shared/chat/cloud-turn-failure";
+import { CloudChatNudge } from "../nudges/Nudges";
 
 type EventPayload = {
 	attempt?: unknown;
@@ -438,7 +441,7 @@ export function nextQueuedSteerDeadline(events: readonly CloudCpClientEvent[], a
 function queuedSteerRefusal(error: unknown): Error {
 	if (!(error instanceof CloudCpError)) {
 		return new Error(couldNotSteer(error instanceof TypeError || !(error instanceof Error)
-			? "AO Cloud could not be reached" : error.message));
+			? "Orchestrator Cloud could not be reached" : error.message));
 	}
 	switch (error.code) {
 		case "TURN_NOT_STEERABLE":
@@ -636,12 +639,17 @@ function PlanLimitNotice({ code, shared, onDismiss }: { code: string; shared: bo
 	const planName = plan ? plan.charAt(0).toUpperCase() + plan.slice(1) : undefined;
 	const limit = data?.limits?.maxRunningSandboxes;
 	const canUpgrade = offering.selfServeBilling && offering.canManageBilling;
-	const reason = !code.endsWith("_SLOTS_FULL") ? appI18n.t("cloud.planLimit.refused")
+	// The free hour being used is not a full plan: a trial is what lets them start.
+	const freeCloudUsed = code === FREE_CLOUD_USED_CODE;
+	const reason = freeCloudUsed ? appI18n.t("cloud.planLimit.freeCloudUsed")
+		: !code.endsWith("_SLOTS_FULL") ? appI18n.t("cloud.planLimit.refused")
 		: !planName ? appI18n.t("cloud.planLimit.slotsFull")
 			: typeof limit === "number" && Number.isFinite(limit) && limit > 0
 				? appI18n.t("cloud.planLimit.slotsFullWithLimit", { plan: planName, limit })
 				: appI18n.t("cloud.planLimit.slotsFullOnPlan", { plan: planName });
-	const nextStep = appI18n.t(canUpgrade ? "cloud.planLimit.stopOrUpgrade" : "cloud.planLimit.stopOrContactAdmin");
+	const nextStep = freeCloudUsed
+		? appI18n.t(canUpgrade ? "cloud.planLimit.freeCloudUsedNext" : "cloud.planLimit.freeCloudUsedAskAdmin")
+		: appI18n.t(canUpgrade ? "cloud.planLimit.stopOrUpgrade" : "cloud.planLimit.stopOrContactAdmin");
 	return (
 		<ComposerErrorNotice
 			title={appI18n.t("cloud.planLimit.title")}
@@ -653,7 +661,7 @@ function PlanLimitNotice({ code, shared, onDismiss }: { code: string; shared: bo
 					variant="link"
 					className="mt-1"
 					onClick={() => {
-						useUiStore.getState().openGlobalSettings("billing");
+						openCloudUpgrade(freeCloudUsed ? "free_cloud_used" : "limit_notice");
 					}}
 				>
 					{appI18n.t("cloud.planLimit.upgrade")}
@@ -3099,12 +3107,14 @@ export function CloudSessionChatSurface({
 							message={apiErrorMessage(switchError)}
 							onDismiss={() => setSwitchError(undefined)}
 						/>
-					) : planRefusal?.key === refusalKey || live ? (
+					) : planRefusal?.key === refusalKey || (live && sharedComposerNoticeShows(live, lease, me)) ? (
 						<>
 							{planRefusal?.key === refusalKey && <PlanLimitNotice code={planRefusal.code} shared={cloud?.shared === true} onDismiss={() => setPlanRefusal(undefined)} />}
 							{live && <SharedComposerNotice live={live} lease={lease} userId={me} />}
 						</>
-					) : null}
+					// Nothing else is in the composer's notice slot (an owner alone in a live
+					// session included): the plan's usage warning may take it.
+					) : <CloudChatNudge shared={cloud?.shared === true} orgId={cloud?.orgId} />}
 				</>
 			}
 			// Only the sharer's organization can restore it, and a message to an archived
