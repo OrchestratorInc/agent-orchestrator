@@ -451,6 +451,11 @@ export interface CommandDetail {
 	subagentType?: string;
 	/** A subagent launch that settles as soon as the child starts; its hand-back says when it finished. */
 	background?: boolean;
+	/**
+	 * A row a grandchild filed under its parent child's launch (Grok): a step of that
+	 * child's, never its report or a sign it is working again.
+	 */
+	nestedChild?: boolean;
 	subagentRetry?: unknown;
 	terminalId?: string;
 	signal?: string;

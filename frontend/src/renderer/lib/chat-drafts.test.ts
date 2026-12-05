@@ -25,6 +25,7 @@ import {
 	markChatInlineEditDeliveryAccepted,
 	parkChatComposerDelivery,
 	prepareChatComposerDelivery,
+	chatDraftCanvasCommentIds,
 	prepareChatInlineEditDelivery,
 	readChatSessionDraft,
 	restoreUnsentChatComposerDelivery,
@@ -1492,4 +1493,20 @@ describe("unsent composer sends", () => {
 		storage.values.set(key, JSON.stringify({ ...stored, unsent: { ...stored.unsent, draft: undefined } }));
 		expect(readChatSessionDraft("keep", storage).unsent).toBeUndefined();
 	});
+});
+
+it("keeps a delivery's canvas comment ids, so a recovered send still marks them sent", () => {
+	const storage = new MemoryStorage();
+	const scope = "canvas-comments-delivery";
+	writeChatComposerText(scope, "fix these", storage);
+	const prepared = prepareChatComposerDelivery(scope, { kind: "send", composerText: "fix these", requestText: "[comments] fix these", attachments: [], canvasCommentIds: ["c1", "c2"], clientMessageId: "canvas" }, storage);
+	expect(prepared.ok && prepared.mutation.canvasCommentIds).toEqual(["c1", "c2"]);
+	// A remounted composer recovers the saved delivery without the ids it formatted.
+	expect(readChatSessionDraft(scope, storage).composer.delivery?.canvasCommentIds).toEqual(["c1", "c2"]);
+	const recovered = prepareChatComposerDelivery(scope, { kind: "send", composerText: "fix these", requestText: "[comments] fix these", attachments: [], canvasCommentIds: [], clientMessageId: "canvas" }, storage);
+	expect(recovered.ok && recovered.recovered && recovered.mutation.canvasCommentIds).toEqual(["c1", "c2"]);
+	expect(chatDraftCanvasCommentIds(scope, storage)).toEqual(["c1", "c2"]);
+	// Parked in the unsent strip, the message still keeps them from another one.
+	expect(parkChatComposerDelivery(scope, "canvas", storage).ok).toBe(true);
+	expect(chatDraftCanvasCommentIds(scope, storage)).toEqual(["c1", "c2"]);
 });

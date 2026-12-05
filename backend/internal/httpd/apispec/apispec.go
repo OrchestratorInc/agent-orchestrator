@@ -18,6 +18,8 @@ import (
 
 	"github.com/go-chi/chi/v5/middleware"
 	yaml "gopkg.in/yaml.v3"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 //go:embed openapi.yaml
@@ -57,10 +59,10 @@ func Default() *Spec {
 func New(yamlBytes []byte) (*Spec, error) {
 	var doc map[string]any
 	if err := yaml.Unmarshal(yamlBytes, &doc); err != nil {
-		return nil, fmt.Errorf("parse openapi: %w", err)
+		return nil, errors.Errorf("parse openapi: %w", err)
 	}
 	if doc == nil {
-		return nil, fmt.Errorf("parse openapi: empty document")
+		return nil, errors.Errorf("parse openapi: empty document")
 	}
 	return &Spec{doc: doc, rawYAML: yamlBytes}, nil
 }

@@ -21,6 +21,7 @@ const shellMocks = vi.hoisted(() => {
 		openFolderPathListener: undefined as ((path: string) => void) | undefined,
 		sessionDeepLinkListener: undefined as ((rawUrl: string) => void) | undefined,
 		remoteLoadedProjectHostIds: [] as string[],
+		harnessNoticeEnabled: [] as boolean[],
 		remoteLoadedSessionHostIds: [] as string[],
 		cloudSessionStatus: "authenticated" as "loading" | "authenticated" | "unauthenticated",
 		remoteHostsState: null as null | { hosts: Array<{ hostId: string; status: string }>; listed: boolean; settled: boolean; refresh: () => Promise<void> },
@@ -322,7 +323,10 @@ vi.mock("../hooks/useAgentInventoryTelemetry", async (importOriginal) => ({
 
 vi.mock("../components/NotificationCenter", () => ({ NotificationRuntime: () => null, NotificationCenter: () => <button type="button" aria-label="Notifications" /> }));
 vi.mock("../components/HarnessUpdateNotice", () => ({
-	HarnessUpdateNotice: ({ enabled }: { enabled: boolean }) => <div data-enabled={String(enabled)} data-testid="harness-update-notice" />,
+	HarnessUpdateNotice: ({ enabled }: { enabled: boolean }) => {
+		shellMocks.state.harnessNoticeEnabled.push(enabled);
+		return <div data-enabled={String(enabled)} data-testid="harness-update-notice" />;
+	},
 }));
 vi.mock("../components/SessionTopbarActions", () => ({ SessionTopbarActions: () => null }));
 vi.mock("../components/DaemonStartupLoader", () => ({
@@ -667,7 +671,9 @@ describe("shell workspace startup", () => {
 			});
 			expect(screen.getByTestId("harness-update-notice")).toHaveAttribute("data-enabled", "true");
 
-			// A new daemon that replaces it while still ready waits out its own launch.
+			// A new daemon that replaces it while still ready waits out its own launch,
+			// from its very first render: one enabled render already starts a check.
+			shellMocks.state.harnessNoticeEnabled = [];
 			shellMocks.state.daemonStatus = { state: "ready", port: 4777, pid: 202 };
 			view.rerender(
 				<Suspense fallback={null}>
@@ -675,6 +681,7 @@ describe("shell workspace startup", () => {
 				</Suspense>,
 			);
 			expect(screen.getByTestId("harness-update-notice")).toHaveAttribute("data-enabled", "false");
+			expect(shellMocks.state.harnessNoticeEnabled).not.toContain(true);
 			await act(async () => {
 				vi.advanceTimersByTime(15_000);
 			});
