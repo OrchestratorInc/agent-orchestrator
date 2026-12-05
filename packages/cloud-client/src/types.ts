@@ -49,6 +49,24 @@ export type AutomationSubscription = Schemas["AutomationSubscription"];
 export type CreateAutomationInput = Schemas["CreateAutomationInput"];
 export type UpdateAutomationInput = Schemas["UpdateAutomationInput"];
 
+export type ManagedBy = Schemas["ManagedBy"];
+export type Run = Schemas["Run"];
+export type RunStatus = Schemas["RunStatus"];
+export type RunItem = Schemas["RunItem"];
+export type RunItemStatus = Schemas["RunItemStatus"];
+export type RunCounts = Schemas["RunCounts"];
+export type RunSource = Schemas["RunSource"];
+export type RunResponse = Schemas["RunResponse"];
+export type RunList = Schemas["RunList"];
+export type CreateRunInput = Schemas["CreateRunInput"];
+export type CreateRunItem = Schemas["CreateRunItem"];
+export type ResumeRunInput = Schemas["ResumeRunInput"];
+export type RunEstimateInput = Schemas["RunEstimateInput"];
+export type RunEstimate = Schemas["RunEstimate"];
+export type RunUsageRow = Schemas["RunUsageRow"];
+export type RunUsageList = Schemas["RunUsageList"];
+export type SessionRun = Schemas["SessionRun"];
+
 export type ArtifactShareCommentAnchor = Schemas["ArtifactShareCommentAnchor"];
 export type ArtifactShareCommentLineRange = Schemas["ArtifactShareCommentLineRange"];
 export type ArtifactShareCommentRegion = Schemas["ArtifactShareCommentRegion"];

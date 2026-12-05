@@ -343,6 +343,7 @@ func NewRootCommand(deps Deps) *cobra.Command {
 	cloud := newCloudCommand(ctx)
 	ctx.instrumentCloudCommands(cloud)
 	root.AddCommand(cloud)
+	root.AddCommand(newOACCommands(ctx)...)
 	root.AddCommand(newDoctorCommand(ctx))
 	root.AddCommand(newTriageCommand(ctx))
 	root.AddCommand(newAgentCommand(ctx))

@@ -63,6 +63,8 @@ var remoteCommandTokens = map[string]struct{}{
 	"open": {}, "org": {}, "portal": {}, "repos": {}, "reset": {}, "resume": {}, "revoke": {}, "run": {},
 	"runs": {}, "set": {}, "settings": {}, "setup": {}, "cli-sessions": {}, "transcript": {}, "unset": {},
 	"update": {}, "upgrade": {}, "usage": {}, "use": {}, "wait": {}, "whoami": {},
+	// Orchestrator file commands (ao.cli.oac_command counts them too).
+	"init": {}, "validate": {}, "export": {}, "plan": {}, "up": {},
 	"add":              {},
 	"agent":            {},
 	"agent-process":    {},

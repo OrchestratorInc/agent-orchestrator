@@ -173,6 +173,10 @@ import { ResizeHandle } from "./ResizeHandle";
 import { NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "./NavRowHighlight";
 import { BotsSidebarSection } from "./bots/BotsSidebarSection";
 import { isBotSession } from "../lib/bots";
+import { ROW_ACTION_BUTTON_CLASS, ROW_ACTIONS_CLASS, TREE_ROW_HIT_CLASS } from "./sidebar-row-classes";
+import { CloudRunGroupRow } from "./CloudRunGroupRow";
+import { groupRunSessions, type CloudRunSessionGroup } from "../lib/cloud-runs";
+import { RUNS_FEATURE } from "../lib/cloud-offering";
 import { isLinuxPlatform, isMacPlatform } from "../lib/platform";
 import { useCloudSession } from "../lib/cloud-session";
 import type { RemoteHost } from "../hooks/useRemoteHosts";
@@ -190,17 +194,10 @@ const isMac = isMacPlatform();
 const brandInTitlebar = isMac || isLinuxPlatform();
 const noDragStyle = isMac ? ({ WebkitAppRegion: "no-drag" } as React.CSSProperties) : undefined;
 
-// One row-action layout shared by project rows, session rows, and the section
-// header "+": 24px quiet icon buttons (Button size="icon-xs"), 14px icons, a 6px
-// gap, and a 4px right inset, vertically centered in the row, so every action's
-// right edge lines up. `.sidebar-icon-action` opts out of the sidebar focus fill
-// in styles.css; the Button's hover pill owns the fill.
-const ROW_ACTIONS_CLASS = "absolute inset-y-0 right-1 flex items-center gap-0.5";
 /** Long enough that sweeping the pointer across the list starts no agents. */
 const AGENT_WARM_UP_HOVER_MS = 300;
 /** How long the pointer rests on a chat row before its history is read. */
 const CHAT_PREFETCH_REST_MS = 100;
-const ROW_ACTION_BUTTON_CLASS = "sidebar-icon-action [&_svg]:size-icon-md";
 const HOVER_ACTION_CLASS = ROW_ACTION_BUTTON_CLASS;
 const SESSION_ACTION_CLASS = ROW_ACTION_BUTTON_CLASS;
 
@@ -231,10 +228,6 @@ const FOOTER_ICON_BUTTON_SIZE = "size-7.5 text-sidebar-foreground/85";
 // Top-of-sidebar rows (Search, Automations, Artifacts) and project rows:
 // 34px row with 10px inset, 10px icon gap, and 16px icons for crisp legibility.
 const SIDEBAR_ROW_CLASS = "h-8.5 gap-2.5 [&_svg]:size-icon-base";
-
-/** A project tree row's pill starts after the rail's arm; this keeps the
- *  indent left of the pill pressable, so the row's hit target never shrinks. */
-const TREE_ROW_HIT_CLASS = "before:absolute before:inset-y-0 before:right-full before:w-(--tree-indent) before:content-['']";
 
 // Sessions/Projects section chrome: quieter 12px muted header so primary nav
 // and session rows carry the visual contrast.
@@ -766,6 +759,12 @@ type SessionRowMutations = {
 };
 
 const SessionRowMutationsContext = createContext<SessionRowMutations | null>(null);
+/**
+ * Whether the active organization's offering lists runs: then its Cloud
+ * projects show each run's sessions under one group row. A context, so the
+ * memoized project rows take no new prop.
+ */
+const CloudRunsOfferedContext = createContext(false);
 
 export const Sidebar = memo(function Sidebar({
 	underTopbar = true,
@@ -811,7 +810,9 @@ export const Sidebar = memo(function Sidebar({
 	const settingsPage = useSettingsPage();
 	const setCommandPaletteOpen = useUiStore((s) => s.setCommandPaletteOpen);
 	// Cloud projects count only while the control plane keeps artifacts, as on the Artifacts page.
-	const cloudArtifacts = useCloudOffering().artifacts;
+	const cloudOffering = useCloudOffering();
+	const cloudArtifacts = cloudOffering.artifacts;
+	const cloudRunsOffered = cloudOffering.features.includes(RUNS_FEATURE);
 	// Kept artifacts are listed there too.
 	const kept = useKeptArtifacts().data;
 	// The Threads item and its unread count, once the control plane has the threads view.
@@ -1156,6 +1157,7 @@ export const Sidebar = memo(function Sidebar({
 	return (
 		// Pinned sidebars start below shell chrome.
 		<SessionRowMutationsContext.Provider value={sessionRowMutations}>
+		<CloudRunsOfferedContext.Provider value={cloudRunsOffered}>
 		<SidebarRoot
 			collapsible={collapsible}
 			resizeScopeRef={resizeScopeRef}
@@ -1595,6 +1597,7 @@ export const Sidebar = memo(function Sidebar({
 				onPointerDown={onCollapsedResizePointerDown}
 			/>
 		</SidebarRoot>
+		</CloudRunsOfferedContext.Provider>
 		</SessionRowMutationsContext.Provider>
 	);
 });
@@ -1750,20 +1753,35 @@ const ProjectItem = memo(function ProjectItem({
 		() => orderGroupSessions(visibleSessions, sessionOrder, (rest) => floatAttention(rest, sessionOrder.pinned.length + sessionOrder.rest.length > 0)),
 		[sessionOrder, visibleSessions],
 	);
-	const pinnedCount = leadingPinnedCount(sessions);
-	// Publish the order shown here so keyboard navigation follows it.
+	// With runs offered, a Cloud project's run sessions sit under one row per
+	// run, ahead of its own list; off, the list is exactly what it was.
+	const runsOffered = useContext(CloudRunsOfferedContext);
+	const groupRuns = runsOffered && !workspace.hostId && workspace.kind === CLOUD_PROJECT_KIND && !workspace.shared;
+	const { groups: runGroups, rest: ownSessions } = useMemo(() => groupRunSessions(sessions, groupRuns), [groupRuns, sessions]);
+	const [collapsedRunIds, setCollapsedRunIds] = useState<ReadonlySet<string>>(() => new Set());
+	const toggleRunGroup = useCallback((runId: string) => setCollapsedRunIds((current) => {
+		const next = new Set(current);
+		if (!next.delete(runId)) next.add(runId);
+		return next;
+	}), []);
+	const pinnedCount = leadingPinnedCount(ownSessions);
+	// Publish the order shown here so keyboard navigation follows it: the
+	// sessions of each open run group, then the project's own.
 	useEffect(() => {
-		const sessionIds = sessions.map((session) => session.id);
+		const sessionIds = [
+			...runGroups.flatMap((group) => collapsedRunIds.has(group.runId) ? [] : group.sessions.map((session) => session.id)),
+			...ownSessions.map((session) => session.id),
+		];
 		useSidebarOrderStore.getState().setSessionOrder(projectKey, sessionIds);
 		return () => useSidebarOrderStore.getState().clearSessionOrder(projectKey);
-	}, [projectKey, sessions]);
+	}, [collapsedRunIds, ownSessions, projectKey, runGroups]);
 	// Pins are never behind Show more: the cap lists at least all of them.
 	const {
 		listed: listedSessions,
 		hiddenCount: hiddenSessionCount,
 		showAll: showAllSessions,
 		toggleShowAll: toggleShowAllSessions,
-	} = useShowMoreCap(sessions, Math.max(SIDEBAR_PROJECT_SESSION_LIMIT, pinnedCount), selection.activeSessionId);
+	} = useShowMoreCap(ownSessions, Math.max(SIDEBAR_PROJECT_SESSION_LIMIT, pinnedCount), selection.activeSessionId);
 	useLayoutEffect(() => {
 		const header = projectHeaderRef.current;
 		const content = projectSessionsRef.current;
@@ -2374,23 +2392,50 @@ const ProjectItem = memo(function ProjectItem({
 							className={cn(tree && "sidebar-tree", "sidebar-expanded-chrome overflow-hidden")}
 							data-tree-more={tree && hiddenSessionCount > 0 ? "" : undefined}
 						>
-							<SessionReorderList
-								dndId={sessionDndId(projectKey)}
-								testId={`session-list-${projectKey}`}
-								className={cn(
-									"mx-0 translate-x-0 gap-px border-l-0 px-0 pt-1",
-									tree ? "ml-0" : "ml-3.5",
-									hiddenSessionCount > 0 ? "pb-px" : "pb-1",
-								)}
-								sessions={listedSessions}
-								sessionIds={listedSessionIds}
-								activeSessionId={selection.activeSessionId}
-								plain={projectDragInProgress}
-								tree={tree}
-								onReorder={commitSessionOrder}
-								onKilled={handleSessionKilled}
-								onOpen={openSession}
-							/>
+							{runGroups.length > 0 ? (
+								<SidebarMenuSub
+									className={cn(
+										"mx-0 translate-x-0 gap-px border-l-0 px-0 pt-1",
+										tree ? "ml-0" : "ml-3.5",
+										listedSessions.length > 0 ? "pb-px" : "pb-1",
+									)}
+									data-testid={`run-groups-${projectKey}`}
+								>
+									{runGroups.map((group) => (
+										<ProjectRunGroup
+											key={group.runId}
+											activeSessionId={selection.activeSessionId}
+											expanded={!collapsedRunIds.has(group.runId)}
+											group={group}
+											onKilled={handleSessionKilled}
+											onOpen={openSession}
+											onToggle={toggleRunGroup}
+											orgId={workspace.cloudOrgId ?? group.sessions[0]?.cloud?.orgId ?? ""}
+											tree={tree}
+										/>
+									))}
+								</SidebarMenuSub>
+							) : null}
+							{listedSessions.length > 0 ? (
+								<SessionReorderList
+									dndId={sessionDndId(projectKey)}
+									testId={`session-list-${projectKey}`}
+									className={cn(
+										"mx-0 translate-x-0 gap-px border-l-0 px-0",
+										runGroups.length > 0 ? "pt-0" : "pt-1",
+										tree ? "ml-0" : "ml-3.5",
+										hiddenSessionCount > 0 ? "pb-px" : "pb-1",
+									)}
+									sessions={listedSessions}
+									sessionIds={listedSessionIds}
+									activeSessionId={selection.activeSessionId}
+									plain={projectDragInProgress}
+									tree={tree}
+									onReorder={commitSessionOrder}
+									onKilled={handleSessionKilled}
+									onOpen={openSession}
+								/>
+							) : null}
 							{hiddenSessionCount > 0 ? (
 								// Its label starts on the status-dot column; in the tree it is the
 								// last leaf, so the rail's elbow ends on it.
@@ -2708,6 +2753,53 @@ const SortableSessionRow = memo(function SortableSessionRow({
 		/>
 	);
 });
+
+/**
+ * One AO Cloud run in its project's session list: the run's row, then, while
+ * it is open, the run's sessions one step further in, as a project's sessions
+ * sit under the project. The order is the run's (when each item started), so
+ * these rows are not dragged.
+ */
+function ProjectRunGroup({
+	orgId,
+	group,
+	expanded,
+	activeSessionId,
+	tree,
+	onToggle,
+	onKilled,
+	onOpen,
+}: {
+	orgId: string;
+	group: CloudRunSessionGroup;
+	expanded: boolean;
+	activeSessionId?: string;
+	tree: boolean;
+	onToggle: (runId: string) => void;
+	onKilled: (session: WorkspaceSession) => void;
+	onOpen: (sessionId: string) => void;
+}) {
+	return (
+		<>
+			<CloudRunGroupRow expanded={expanded} onToggle={() => onToggle(group.runId)} orgId={orgId} runId={group.runId} tree={tree} />
+			{expanded ? (
+				<li className={tree ? "pl-(--tree-indent)" : undefined} data-run-group-sessions={group.runId}>
+					<SidebarMenuSub className="mx-0 ml-3.5 translate-x-0 gap-px border-l-0 px-0 py-0">
+						{group.sessions.map((session) => (
+							<SessionRow
+								key={session.id}
+								active={activeSessionId === session.id}
+								onKilled={onKilled}
+								onOpen={() => onOpen(session.id)}
+								session={session}
+							/>
+						))}
+					</SidebarMenuSub>
+				</li>
+			) : null}
+		</>
+	);
+}
 
 /** The reorderable session list shared by a project's tree and the Scratchpad
  *  section. It owns the drag context; the committed order stays with the caller

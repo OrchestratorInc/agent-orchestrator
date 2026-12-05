@@ -77,6 +77,9 @@ import type {
 	CloudCpAutomationRunList,
 	CloudCpCreateAutomationRequest,
 	CloudCpUpdateAutomationRequest,
+	CloudCpRun,
+	CloudCpRunList,
+	CloudCpResumeRunRequest,
 	CloudCpProviderConnectionResponse,
 	CloudCpProviderConnectionsResponse,
 	CloudCpGitHubReposResponse,
@@ -287,6 +290,14 @@ export interface CloudCpClient {
 	/** Runs an automation now, as the caller. */
 	runAutomationNow(orgId: string, automationId: string, options?: CloudCpMutationOptions): Promise<{ run: CloudCpAutomationRun }>;
 	setAutomationSubscription(orgId: string, automationId: string, subscribed: boolean, options?: CloudCpRequestOptions): Promise<{ subscribed: boolean }>;
+	/** The organization's orchestrator-file runs, newest first (offered when offering.features lists runs). */
+	listRuns(orgId: string, query?: { projectId?: string; limit?: number; cursor?: string }, options?: CloudCpRequestOptions): Promise<CloudCpRunList>;
+	/** One run with its items. */
+	getRun(orgId: string, runId: string, options?: CloudCpRequestOptions): Promise<{ run: CloudCpRun }>;
+	/** Queues the run's failed and not-started items again. */
+	resumeRun(orgId: string, runId: string, body?: CloudCpResumeRunRequest, options?: CloudCpMutationOptions): Promise<{ run: CloudCpRun }>;
+	/** Cancels the run: its running sessions end and its pending items are canceled. */
+	cancelRun(orgId: string, runId: string, options?: CloudCpMutationOptions): Promise<{ run: CloudCpRun }>;
 	updateProject(
 		orgId: string,
 		projectId: string,
@@ -1178,6 +1189,24 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			}),
 		setAutomationSubscription: (orgId, automationId, subscribed, o) =>
 			requestJson(subscribed ? "PUT" : "DELETE", `/orgs/${seg(orgId)}/automations/${seg(automationId)}/subscription`, { signal: o?.signal }),
+		listRuns: (orgId, query, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/runs`, {
+				query: { projectId: query?.projectId, limit: query?.limit, cursor: query?.cursor },
+				signal: o?.signal,
+			}),
+		getRun: (orgId, runId, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/runs/${seg(runId)}`, { signal: o?.signal }),
+		resumeRun: (orgId, runId, body, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/runs/${seg(runId)}/resume`, {
+				body: body ?? {},
+				signal: o?.signal,
+				idempotencyKey: o?.idempotencyKey ?? newIdempotencyKey(),
+			}),
+		cancelRun: (orgId, runId, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/runs/${seg(runId)}/cancel`, {
+				signal: o?.signal,
+				idempotencyKey: o?.idempotencyKey ?? newIdempotencyKey(),
+			}),
 		deleteProject: (orgId, projectId, o) =>
 			requestJson("DELETE", `/orgs/${seg(orgId)}/projects/${seg(projectId)}`, {
 				signal: o?.signal,

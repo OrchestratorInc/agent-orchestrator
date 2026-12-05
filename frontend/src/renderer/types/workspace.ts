@@ -317,6 +317,8 @@ export type WorkspaceSession = {
 		createdByUserId?: string;
 		/** Set on an AO Cloud automation run's session: it is shared only to watch, with teams and by link. */
 		automationRunId?: string;
+		/** The orchestrator-file run and item the session was started for (offering feature runs). */
+		run?: { id: string; itemKey: string };
 		/** Maximum permission mode for Cloud turns in this session. */
 		permissionMode?: "read-only" | "standard" | "trusted";
 		sandboxProvider?: string;

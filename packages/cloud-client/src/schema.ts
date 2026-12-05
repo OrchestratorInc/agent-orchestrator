@@ -1152,6 +1152,124 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/runs/estimate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description How long a run of this many items would take, in session minutes, before it is created (`ao run` shows it and asks to confirm). The estimate is the median metered minutes of the organization's comparable finished sessions (same project, else the organization's other projects, kind and harness, and model when given) in the last 30 days when there are at least 3 (basis history), else 20 minutes per item (basis default). credits is present only when the organization is billed in credits. Offered when offering.features lists runs; every /runs route and /usage/runs answer 404 RUNS_DISABLED otherwise. No writes. */
+        post: operations["estimateRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        /** @description The organization's runs, newest first. */
+        get: operations["listRuns"];
+        put?: never;
+        /** @description Start a run: one recipe's items, each a worker (or orchestrator) session of the project with its own prompt, queued in the control plane. At most maxParallel items run at once; when one finishes the next starts. An item succeeds when its session reports its work done (its opening turn finished, with a pull request when openPr is on), and fails when its session cannot start or its turn fails. A session start refused by an organization, key or plan limit (429 or 409) makes the item wait, not fail. Once the minutes of the run's sessions reach budgetMinutes nothing new starts and the run ends budget_exhausted; running sessions finish their turn and pause as usual. Sessions it starts carry run (id and itemKey). The Idempotency-Key is required: the same body again from the same person answers 201 with the run it created, another body or person 409 IDEMPOTENCY_CONFLICT. The body is at most 4 MiB. harness must be one with Chat (claude-code, codex, cursor), since an item's done signal is its session's opening Chat turn. Refused with 422 validation_error for an invalid field (items 1 to 500 with unique keys, maxParallel 1 to 100), 422 RUN_PROJECT_UNSUPPORTED for a standalone agent's project, 422 agent_provider_required without a valid credential for the harness, and 404 not_found for a project the caller cannot see. */
+        post: operations["createRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/runs/{runId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                runId: components["parameters"]["RunId"];
+            };
+            cookie?: never;
+        };
+        /** @description One run with its items. */
+        get: operations["getRun"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/runs/{runId}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                runId: components["parameters"]["RunId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Queue the run's failed and not-started (pending, canceled, skipped) items again; succeeded items and running ones are left alone. A budget_exhausted run resumes only when budgetMinutes is raised with it (else 409 RUN_BUDGET_EXHAUSTED). Only the run's creator or an organization owner or admin may resume or cancel it (403 RUN_EDIT_FORBIDDEN). Answers with the run, queued or running again, or unchanged when nothing is to requeue. */
+        post: operations["resumeRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/runs/{runId}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                runId: components["parameters"]["RunId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Cancel the run: its running sessions end (as deleteSession ends one, so their transcripts and pull requests stay) and its pending items are marked canceled. Canceling a finished run changes nothing. */
+        post: operations["cancelRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/usage/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        /** @description Metered session minutes per run in a time range, for the usage report: one row per run created in [from, to), newest first. Minutes are the usage meter's (billed sandbox time) of the run's sessions. */
+        get: operations["listRunUsage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/chat-search": {
         parameters: {
             query?: never;
@@ -4605,7 +4723,7 @@ export interface components {
              * @enum {string}
              */
             kind: "b2b" | "b2c" | "both" | "none";
-            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), automations when cloud automations can be scheduled (createAutomation), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and freestyle, and the organization may run Coder as its own (customCoder), session.branch and session.transcriptImport for sessions moving here from another machine, and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. Empty when none apply. */
+            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), automations when cloud automations can be scheduled (createAutomation), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and freestyle, and the organization may run Coder as its own (customCoder), session.branch and session.transcriptImport for sessions moving here from another machine, and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. runs when orchestrator-file runs are on (createRun and the other /runs routes, /usage/runs, session.run and managedBy on projects and automations); without it those routes answer 404 RUNS_DISABLED and a client shows no run groups. Empty when none apply. */
             features: string[];
             /**
              * Format: int64
@@ -5078,6 +5196,7 @@ export interface components {
             /** @description Whether the caller may change or delete it. */
             canEdit: boolean;
             latestRun?: components["schemas"]["AutomationRun"];
+            managedBy?: components["schemas"]["ManagedBy"];
             /** Format: date-time */
             createdAt: string;
             /** Format: date-time */
@@ -5109,6 +5228,7 @@ export interface components {
             deleteSessionOnComplete: boolean;
             /** @default true */
             enabled: boolean;
+            managedBy?: components["schemas"]["ManagedBy"];
         };
         /** @description Fields to change. rrule or cron replaces the schedule; timezone alone moves the saved rule into the new zone. */
         UpdateAutomationInput: {
@@ -5128,6 +5248,7 @@ export interface components {
             maxRuntimeMinutes?: number;
             deleteSessionOnComplete?: boolean;
             enabled?: boolean;
+            managedBy?: components["schemas"]["ManagedBy"];
         };
         AutomationList: {
             items: components["schemas"]["Automation"][];
@@ -5139,6 +5260,166 @@ export interface components {
         };
         AutomationSubscription: {
             subscribed: boolean;
+        };
+        /** @description The orchestrator file that manages this resource (`ao up` sets it to an id derived from the file's repository and path, such as github.com/acme/api/orchestrator.yaml), or null for one made by hand. Accepted on create and update and returned on read; null or an empty string clears it; no whitespace or control characters. Recorded only where offering.features lists runs; elsewhere it is refused like any unknown field and never returned. `ao up` changes or deletes only resources that carry its own file's id, or that its file names (adopted on first apply). */
+        ManagedBy: string | null;
+        /**
+         * @description queued until its first item starts, running while any item runs or waits for a slot. completed when every item succeeded, completed_with_failures when some failed and some succeeded, failed when none succeeded. canceled after cancelRun. budget_exhausted when its sessions' minutes reached budgetMinutes before every item started.
+         * @enum {string}
+         */
+        RunStatus: "queued" | "running" | "completed" | "completed_with_failures" | "failed" | "canceled" | "budget_exhausted";
+        /**
+         * @description pending until its session starts (also while a limit makes it wait), running while its session works. succeeded when the session reported its work done, failed when the session could not start or its turn failed, canceled by cancelRun, skipped when the budget ran out first.
+         * @enum {string}
+         */
+        RunItemStatus: "pending" | "running" | "succeeded" | "failed" | "canceled" | "skipped";
+        RunCounts: {
+            pending: number;
+            running: number;
+            succeeded: number;
+            failed: number;
+            canceled: number;
+            skipped: number;
+        };
+        RunItem: {
+            /** @description The item as the recipe expanded it, such as services/api. */
+            key: string;
+            status: components["schemas"]["RunItemStatus"];
+            /**
+             * Format: uuid
+             * @description The session of its latest attempt, once started.
+             */
+            sessionId?: string;
+            /** @description Metered minutes of its sessions. */
+            minutesUsed: number;
+            /** Format: uri */
+            prUrl?: string;
+            /** @description Why a failed, canceled or skipped item did not finish: START_FAILED, AGENT_FAILED, PR_NOT_OPENED (openPr and no pull request 3 minutes after the turn), STOPPED, SESSION_ENDED, SESSION_MOVED, SERVICE_KEY_REVOKED, CANCELED, BUDGET_EXHAUSTED, the sandbox's startup error code, or the session-create refusal's own code. On a pending item it is why the item waits (an organization, key or plan limit such as ACTIVE_SESSION_LIMIT_REACHED), or START_FAILED while a passing error is retried. */
+            errorCode?: string;
+            /** Format: date-time */
+            startedAt?: string;
+            /** Format: date-time */
+            finishedAt?: string;
+        };
+        /** @description The orchestrator file the run came from. */
+        RunSource: {
+            managedBy: string;
+            /** @description sha256 of the file's bytes, hex. */
+            fileHash: string;
+        };
+        /** @description One run of an orchestrator file's recipe in AO Cloud: its items, each a session of the project, queued and started at most maxParallel at a time. */
+        Run: {
+            /** Format: uuid */
+            id: string;
+            /** @description The recipe's name in the file. */
+            recipe: string;
+            /** Format: uuid */
+            projectId: string;
+            status: components["schemas"]["RunStatus"];
+            /** @enum {string} */
+            kind: "worker" | "orchestrator";
+            harness: components["schemas"]["CloudAgentHarness"];
+            model?: string;
+            effort?: string;
+            maxParallel: number;
+            /** @description Total session minutes the run may use; null for no budget. */
+            budgetMinutes: number | null;
+            /** @description Metered minutes of the run's sessions so far. */
+            minutesUsed: number;
+            /** @description The estimate at creation. */
+            estimateMinutes: number | null;
+            openPr: boolean;
+            checks?: string[];
+            counts: components["schemas"]["RunCounts"];
+            items: components["schemas"]["RunItem"][];
+            source?: components["schemas"]["RunSource"];
+            createdVia?: components["schemas"]["SessionCreatedVia"];
+            /** Format: uuid */
+            createdByUserId?: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        RunResponse: {
+            run: components["schemas"]["Run"];
+        };
+        RunList: {
+            items: components["schemas"]["Run"][];
+            page: components["schemas"]["PageInfo"];
+        };
+        CreateRunItem: {
+            key: string;
+            prompt: string;
+        };
+        CreateRunInput: {
+            recipe: string;
+            /** Format: uuid */
+            projectId: string;
+            /** @enum {string} */
+            kind: "worker" | "orchestrator";
+            harness: components["schemas"]["CloudAgentHarness"];
+            model?: string;
+            /** @enum {string} */
+            effort?: "low" | "medium" | "high" | "xhigh" | "max";
+            maxParallel: number;
+            budgetMinutes?: number;
+            /**
+             * @description Ask each item's session for a pull request; off, the turn finishing is the done signal.
+             * @default false
+             */
+            openPr: boolean;
+            /** @description Commands that must pass before a pull request is opened, added to each item's instructions. */
+            checks?: string[];
+            /** @description Keys are unique within the run. */
+            items: components["schemas"]["CreateRunItem"][];
+            source?: components["schemas"]["RunSource"];
+        };
+        ResumeRunInput: {
+            /** @description A new budget; needed to resume a budget_exhausted run. */
+            budgetMinutes?: number;
+        };
+        RunEstimateInput: {
+            /** Format: uuid */
+            projectId: string;
+            /** @enum {string} */
+            kind: "worker" | "orchestrator";
+            harness: components["schemas"]["CloudAgentHarness"];
+            model?: string;
+            /** @description How many items the run would have. */
+            items: number;
+        };
+        RunEstimate: {
+            /** @description perItemMinutes times items. */
+            estimateMinutes: number;
+            perItemMinutes: number;
+            /**
+             * @description history when comparable finished sessions exist, else default.
+             * @enum {string}
+             */
+            basis: "history" | "default";
+            /** @description The estimate in credits; present only when the organization is billed in credits. */
+            credits?: number;
+        };
+        RunUsageRow: {
+            /** Format: uuid */
+            runId: string;
+            recipe: string;
+            /** Format: uuid */
+            projectId: string;
+            minutes: number;
+            sessions: number;
+            /** @description The AO user id that created the run, or the service key's creator. */
+            createdBy: string;
+        };
+        RunUsageList: {
+            items: components["schemas"]["RunUsageRow"][];
+        };
+        /** @description The run and item a session was started for. */
+        SessionRun: {
+            /** Format: uuid */
+            id: string;
+            itemKey: string;
         };
         /** @description One of a project's reusable quick actions, run into a session from the desktop's top bar. */
         Cue: {
@@ -5191,10 +5472,12 @@ export interface components {
             displayName?: string;
             defaultBranch?: string;
             config?: components["schemas"]["ProjectSettingsConfigPatch"];
+            managedBy?: components["schemas"]["ManagedBy"];
         };
         CreateStandaloneProjectInput: {
             displayName: string;
             config?: components["schemas"]["ProjectConfig"];
+            managedBy?: components["schemas"]["ManagedBy"];
         };
         WorkspaceRepositoryList: {
             repositories: components["schemas"]["WorkspaceRepository"][];
@@ -5233,6 +5516,7 @@ export interface components {
             /** @description Whether the caller may change what this project's agents may do in the sandbox (config.sandboxDocker, config.agentsCanUseSudo): the project's creator or an organization owner or admin. Set on the project GET and the settings PATCH responses; absent from older servers and other responses. A settings PATCH that changes either from anyone else is refused whole with 403 and error code sandbox_settings_forbidden. */
             canEditSandbox?: boolean;
             config: components["schemas"]["ProjectConfig"];
+            managedBy?: components["schemas"]["ManagedBy"];
             /** Format: date-time */
             createdAt: string;
             /** Format: date-time */
@@ -5504,6 +5788,7 @@ export interface components {
             config?: {
                 [key: string]: unknown;
             };
+            managedBy?: components["schemas"]["ManagedBy"];
         };
         CreateGitHubRepositoryInput: {
             name: string;
@@ -6608,6 +6893,7 @@ export interface components {
              */
             automationRunId?: string;
             createdVia?: components["schemas"]["SessionCreatedVia"];
+            run?: components["schemas"]["SessionRun"];
             /**
              * Format: uuid
              * @description The person who started the session (for a spawned worker, its orchestrator's). Only they share its files as public links (shareSessionArtifact) and change them (saveSessionArtifact, restoreSessionArtifactVersion, deleteSessionArtifact); every other member of the organization sees them read-only. Omitted when none is on record.
@@ -8716,6 +9002,7 @@ export interface components {
         ArtifactShareThreadId: string;
         AgentAccountId: string;
         AutomationId: string;
+        RunId: string;
         CueId: string;
         ReviewRunId: string;
         /** @description The machine's stable identity, `h_` followed by a UUID. */
@@ -11022,6 +11309,204 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AutomationSubscription"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    estimateRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RunEstimateInput"];
+            };
+        };
+        responses: {
+            /** @description The estimate. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunEstimate"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listRuns: {
+        parameters: {
+            query?: {
+                projectId?: string;
+                limit?: components["parameters"]["Limit"];
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of runs. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createRun: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Reusing a key with the same command returns the original result.
+                 *     Reusing it with a different command returns an IDEMPOTENCY_CONFLICT.
+                 *      */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateRunInput"];
+            };
+        };
+        responses: {
+            /** @description Run created and queued. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                runId: components["parameters"]["RunId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The run. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    resumeRun: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Reusing a key with the same command returns the original result.
+                 *     Reusing it with a different command returns an IDEMPOTENCY_CONFLICT.
+                 *      */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                runId: components["parameters"]["RunId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ResumeRunInput"];
+            };
+        };
+        responses: {
+            /** @description The run, requeued. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    cancelRun: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Reusing a key with the same command returns the original result.
+                 *     Reusing it with a different command returns an IDEMPOTENCY_CONFLICT.
+                 *      */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                runId: components["parameters"]["RunId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The run, canceled. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listRunUsage: {
+        parameters: {
+            query: {
+                from: string;
+                to: string;
+            };
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Rows, one per run. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunUsageList"];
                 };
             };
             default: components["responses"]["Error"];
