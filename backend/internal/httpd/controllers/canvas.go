@@ -2,7 +2,6 @@ package controllers
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 	"hash/fnv"
 	"io"
@@ -18,6 +17,7 @@ import (
 
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/canvas"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/httpd/envelope"
@@ -284,7 +284,7 @@ func (c *SessionsController) exportCanvasFrames(w http.ResponseWriter, r *http.R
 	for _, frameID := range in.IDs {
 		title, found := titles[frameID]
 		if !found {
-			writeCanvasError(w, r, fmt.Errorf("%w: %q", canvas.ErrFrameNotFound, frameID))
+			writeCanvasError(w, r, errors.Errorf("%w: %q", canvas.ErrFrameNotFound, frameID))
 			return
 		}
 		html, err := c.Canvas.FrameHTML(id, frameID)
@@ -329,11 +329,11 @@ func (c *SessionsController) exportCanvasFrames(w http.ResponseWriter, r *http.R
 // adds nothing.
 func writeCanvasExport(dir, title string, html []byte) (string, bool, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", false, fmt.Errorf("create artifact directory: %w", err)
+		return "", false, errors.Errorf("create artifact directory: %w", err)
 	}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return "", false, fmt.Errorf("open artifact directory: %w", err)
+		return "", false, errors.Errorf("open artifact directory: %w", err)
 	}
 	defer func() { _ = root.Close() }()
 	stem := strings.TrimSuffix(renderpage.FileName(title), ".html")
@@ -350,7 +350,7 @@ func writeCanvasExport(dir, title string, html []byte) (string, bool, error) {
 			continue
 		}
 		if err != nil {
-			return "", false, fmt.Errorf("export frame: %w", err)
+			return "", false, errors.Errorf("export frame: %w", err)
 		}
 		_, err = f.Write(html)
 		if closeErr := f.Close(); err == nil {
@@ -358,11 +358,11 @@ func writeCanvasExport(dir, title string, html []byte) (string, bool, error) {
 		}
 		if err != nil {
 			_ = root.Remove(name)
-			return "", false, fmt.Errorf("export frame: %w", err)
+			return "", false, errors.Errorf("export frame: %w", err)
 		}
 		return name, true, nil
 	}
-	return "", false, fmt.Errorf("export frame: %s and the next %d names are taken", stem+".html", maxCanvasExportNames-1)
+	return "", false, errors.Errorf("export frame: %s and the next %d names are taken", stem+".html", maxCanvasExportNames-1)
 }
 
 // sameFileContent reports whether name in root is a regular file holding data.

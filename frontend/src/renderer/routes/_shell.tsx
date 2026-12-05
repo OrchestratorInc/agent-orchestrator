@@ -25,6 +25,7 @@ import { TrayRuntime } from "../components/TrayRuntime";
 import { SharedWithYouNotifier } from "../components/teams/SharedWithYouNotifier";
 import { NewTaskNavigator } from "../components/NewTaskNavigator";
 import { FirstRunOnboarding } from "../components/onboarding/FirstRunOnboarding";
+import { ProjectClickOrchestratorNotice } from "../components/ProjectClickOrchestratorNotice";
 import { BotOnboarding } from "../components/bots/BotOnboarding";
 import { projectDefaultsConfig, readProjectDefaults, remoteProjectDefaults, type ProjectDefaults } from "../lib/project-defaults";
 import { FirstTaskFunnel } from "../components/onboarding/FirstTaskFunnel";
@@ -1748,6 +1749,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				) : null}
 				<NewTaskNavigator />
 				<FirstRunOnboarding />
+				<ProjectClickOrchestratorNotice />
 				<BotOnboarding />
 				<FirstTaskFunnel />
 				<ArchiveModalHost />

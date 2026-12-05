@@ -282,7 +282,6 @@ type Config struct {
 	// children it announces. Nil for agents without it. See
 	// spawned_subagents.go.
 	SpawnedSubagents *SpawnedSubagents
-	// BackgroundTasks reads native background work without issuing a prompt.
 	// AnnouncedSubagents files the subagents the agent announces over ACP.
 	// Nil for agents without them. See announced_subagents.go.
 	AnnouncedSubagents *AnnouncedSubagents
