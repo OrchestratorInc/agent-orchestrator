@@ -16,7 +16,7 @@ import { BridgeError, isRecord, stringArg } from "./protocol";
 import { annotatePng, base64ToBytes, bytesToBase64, cropPng, MAX_SCREENSHOT_BYTES, pngSize } from "./screenshot";
 import { groupTitle, type ActiveTab, type SessionTabRegistry, type SessionTabs } from "./sessions";
 import type { RefInfo } from "./snapshot";
-import type { TrustedInput } from "./trusted-input";
+import type { InputBinding, TrustedInput } from "./trusted-input";
 import { normalizeAgentURL, originOf } from "./urls";
 
 const ACT_VERBS = new Set(["click", "dblclick", "focus", "hover", "fill", "type", "check", "uncheck"]);
@@ -28,6 +28,16 @@ const CONTENT_TIMEOUT_MS = 15_000;
 // The element crop in an approval prompt is optional: a tab Chrome is not
 // painting (hidden behind another tab) must not hold the prompt back.
 const APPROVAL_CAPTURE_TIMEOUT_MS = 2_000;
+// How long an approved gesture may keep sending once its page-side guards
+// are armed; they last longer (RELEASE_GUARD_TTL_MS in content.ts).
+const RELEASE_GUARD_WINDOW_MS = 8_000;
+// Disarm failures that mean the frame's document is gone, most likely
+// navigated by the release itself. Any other failure leaves the outcome
+// unknown, and the gesture fails closed.
+const DOCUMENT_GONE_CODES = new Set(["BROWSER_PAGE_RESTRICTED", "BROWSER_TARGET_UNAVAILABLE", "FRAME_NOT_FOUND", "BROWSER_SITE_BLOCKED"]);
+// How long arming (or disarming) a guard in another frame may take before the
+// gesture goes ahead without it (a release there is still noticed).
+const OUTSIDE_GUARD_TIMEOUT_MS = 1_500;
 export const POLICY_KEY = "aoSitePolicy";
 
 type FrameLink = { frameId: number; parentFrameId: number; ref: string };
@@ -62,16 +72,49 @@ export class Executor {
 	/** One activate-and-capture at a time per Chrome window, across sessions. */
 	private readonly captureLocks = new Map<number, Promise<unknown>>();
 	private readonly navigationCounts = new Map<number, number>();
+	/** Committed documents per frame, keyed `${tabId}:${frameId}`. */
+	private readonly frameCommits = new Map<string, number>();
 	/** Tabs whose approved trusted Enter opened a dialog before its key guard could report. */
 	private readonly pendingPressChecks = new Set<number>();
+	/**
+	 * Release guards an approved gesture could not disarm because it opened a
+	 * dialog (the page cannot answer until it closes), by tab.
+	 */
+	private readonly pendingReleaseDisarms = new Map<number, { page: ActiveTab; ctx: Context; guards: { frameId: number; token: unknown }[] }>();
 
 	constructor(private readonly deps: ExecutorDeps) {}
 
 	start(): void {
 		const count = (tabId: number, frameId: number) => {
 			if (frameId === 0) this.navigationCounts.set(tabId, (this.navigationCounts.get(tabId) ?? 0) + 1);
+			const key = `${tabId}:${frameId}`;
+			this.frameCommits.set(key, (this.frameCommits.get(key) ?? 0) + 1);
 		};
 		this.deps.chrome.webNavigation.onCommitted.addListener((details) => count(details.tabId, details.frameId));
+		// A closed tab's counters are of no further use (in-flight gestures on
+		// it fail anyway).
+		this.deps.chrome.tabs.onRemoved.addListener((tabId) => {
+			this.navigationCounts.delete(tabId);
+			this.pendingReleaseDisarms.delete(tabId);
+			for (const key of this.frameCommits.keys()) if (key.startsWith(`${tabId}:`)) this.frameCommits.delete(key);
+		});
+		// Disarm the release guards a dialog kept armed as soon as it closes,
+		// once trusted input has noted the dialog gone.
+		this.deps.chrome.debugger.onEvent.addListener((source, method) => {
+			const tabId = source.tabId;
+			if (method === "Page.javascriptDialogClosed" && tabId !== undefined && this.pendingReleaseDisarms.has(tabId)) {
+				setTimeout(() => void this.flushReleaseDisarms(tabId), 0);
+			}
+		});
+	}
+
+	private async flushReleaseDisarms(tabId: number): Promise<void> {
+		const pending = this.pendingReleaseDisarms.get(tabId);
+		if (!pending || this.deps.trusted.pendingDialog(tabId)) return;
+		this.pendingReleaseDisarms.delete(tabId);
+		for (const { frameId, token } of pending.guards) {
+			await this.content(pending.page, pending.ctx, { op: "disarm-release", token }, frameId).catch(() => undefined);
+		}
 	}
 
 	private extrasFor(sessionId: string): SessionExtras {
@@ -138,6 +181,7 @@ export class Executor {
 					stringArg(args, "ref", "REFERENCE_REQUIRED", "ref is required"),
 					stringArg(args, "targetRef", "REFERENCE_REQUIRED", "target ref is required"),
 					args.human === true,
+					args.approvalBinding,
 				);
 			case "select":
 				return this.elementAction(ctx, "select", stringArg(args, "ref", "REFERENCE_REQUIRED", "ref is required"), {
@@ -186,10 +230,9 @@ export class Executor {
 							"The active tab changed while the action waited for approval, so this dialog is not the one the user approved. Check the dialog and try again.",
 						);
 					}
-					return {
-						...(await this.deps.trusted.dialog(page.tabId, operation, typeof args.text === "string" ? args.text : undefined, ctx.signal)),
-						target: this.target(page),
-					};
+					const answered = await this.deps.trusted.dialog(page.tabId, operation, typeof args.text === "string" ? args.text : undefined, ctx.signal);
+					await this.flushReleaseDisarms(page.tabId);
+					return { ...answered, target: this.target(page) };
 				}, { allowBlocked: true });
 			case "screenshot":
 				return this.screenshot(ctx, args.annotate === true);
@@ -283,6 +326,9 @@ export class Executor {
 				);
 			}
 		}
+		// Guards an approved gesture's dialog kept armed must not hold back this
+		// command's input.
+		if (request.op !== "disarm-release") await this.flushReleaseDisarms(page.tabId);
 		// The tab's own address is checked by withPage; a selected frame (or an
 		// ancestor of it) may host a site the policy denies.
 		await this.assertFrameAllowed(ctx, page, frameId);
@@ -687,30 +733,175 @@ export class Executor {
 			bound.document !== current.documentId ||
 			(typeof bound.focus === "string" && bound.focus !== "" && bound.focus !== current.focusId) ||
 			(typeof bound.ref === "string" && bound.ref !== "" && ref !== undefined && bound.ref.replace(/^@/, "") !== ref.replace(/^@/, ""));
-		if (changed) {
+		if (changed) throw bindingChanged();
+	}
+
+	/**
+	 * Holds approved trusted input to the approved document past the first
+	 * binding check, which policy, geometry, and the wait for the tab's
+	 * debugger all follow. The binding is checked again once the debugger is
+	 * the gesture's, and the gesture stops at the first commit Chrome reports
+	 * in the page or a frame on the way to the selected one.
+	 */
+	private inputBinding(ctx: Context, page: ActiveTab, binding: unknown, ref: string): InputBinding {
+		const frame = ctx.extras.frame;
+		const frames = [0, ...(frame && frame.logicalTabId === page.logicalId ? frame.chain.map((link) => link.frameId) : [])];
+		const commits = () => frames.map((frameId) => this.frameCommits.get(`${page.tabId}:${frameId}`) ?? 0).join();
+		const before = commits();
+		const intact = () => commits() === before;
+		return {
+			verify: async () => {
+				await this.assertApprovalBinding(ctx, page, binding, ref);
+				if (!intact()) throw bindingChanged();
+			},
+			intact,
+		};
+	}
+
+	/**
+	 * The page can replace an approved target in place, or move frames so the
+	 * point lands in another document, after any check. Once the debugger is
+	 * the gesture's, page-side guards are armed: on the approved element in
+	 * its frame, and in every other frame of the tab Orchestrator can reach.
+	 * Each holds back a release (and with presses, a press) that misses the
+	 * approved element, and the gesture then fails; so does a gesture whose
+	 * release never reached the approved frame (it went to a frame without a
+	 * guard). The gesture disarms its own guards before it gives up the
+	 * debugger, and sends nothing once they could have run out.
+	 */
+	private async guardedRelease<T>(
+		ctx: Context,
+		page: ActiveTab,
+		approvalBinding: unknown,
+		ref: string,
+		presses: boolean,
+		source: string | undefined,
+		binding: InputBinding | undefined,
+		gesture: (binding: InputBinding | undefined) => Promise<T>,
+	): Promise<T> {
+		if (!binding) return gesture(undefined);
+		const armed: { frameId: number; token: unknown; approved: boolean }[] = [];
+		let deadline = 0;
+		let mismatch = false;
+		// Whether the approved frame saw the release; unknown when its document
+		// is gone (most likely navigated by the release itself).
+		let reached: boolean | undefined;
+		// The approved frame could not say whether its guard held anything back.
+		let unanswered = false;
+		const arm = (frameId: number, request: Record<string, unknown>) =>
+			this.content(page, ctx, { op: "arm-release", presses, ...request }, frameId) as Promise<{ token?: unknown }>;
+		// Every other frame at once, each briefly: one slow frame (an ad that
+		// never answers) must not use up the gesture's window. A frame that
+		// misses its time stays unguarded, and a guard it arms later is taken
+		// down at once.
+		const armOutside = async (frameId: number) => {
+			const arming = arm(frameId, { outside: true });
+			const armedInTime = await Promise.race([arming, sleep(OUTSIDE_GUARD_TIMEOUT_MS).then(() => undefined)]).catch(() => undefined);
+			if (armedInTime) {
+				armed.push({ frameId, token: armedInTime.token, approved: false });
+				return;
+			}
+			arming.then(
+				({ token }) => this.content(page, ctx, { op: "disarm-release", token }, frameId).catch(() => undefined),
+				() => undefined,
+			);
+		};
+		const disarm = async () => {
+			await Promise.all(
+				armed.splice(0).map(async ({ frameId, token, approved }) => {
+					const disarming = this.content(page, ctx, { op: "disarm-release", token }, frameId).catch((error: unknown) => {
+						// The gesture opened a dialog: disarm once the page can answer.
+						if (error instanceof BridgeError && error.code === "BROWSER_DIALOG_OPEN") {
+							const pending = this.pendingReleaseDisarms.get(page.tabId) ?? { page, ctx, guards: [] };
+							pending.guards.push({ frameId, token });
+							this.pendingReleaseDisarms.set(page.tabId, pending);
+							return { gone: true };
+						}
+						return error instanceof BridgeError && DOCUMENT_GONE_CODES.has(error.code) ? { gone: true } : { unanswered: true };
+					});
+					// The approved frame's answer decides the outcome, so wait for it.
+					// Another frame only has to let go: a slow one is not waited on
+					// (its guard goes when it answers), and a release held back there
+					// never reached the approved frame, noticed below.
+					const result = (approved ? await disarming : await Promise.race([disarming, sleep(OUTSIDE_GUARD_TIMEOUT_MS).then(() => ({}))])) as {
+						mismatch?: boolean;
+						released?: boolean;
+						gone?: boolean;
+						unanswered?: boolean;
+					};
+					if (result.mismatch === true) mismatch = true;
+					if (!approved) return;
+					if (result.unanswered === true) unanswered = true;
+					reached = result.gone === true ? undefined : result.released === true;
+				}),
+			);
+		};
+		const result = await gesture({
+			verify: async () => {
+				// One read of the selected frame, before anything can change it.
+				const approvedFrame = this.frameFor(ctx, page);
+				await binding.verify();
+				// Before arming: the page-side guards last longer than this.
+				deadline = Date.now() + RELEASE_GUARD_WINDOW_MS;
+				try {
+					const { token } = await arm(approvedFrame, { expectDocument: (approvalBinding as Record<string, unknown>).document, ref, ...(source ? { source } : {}) });
+					armed.push({ frameId: approvedFrame, token, approved: true });
+					// A frame Orchestrator cannot reach stays unguarded too; a release
+					// that goes there never reaches the approved frame, noticed below.
+					const frames = (await this.deps.chrome.webNavigation.getAllFrames({ tabId: page.tabId })) ?? [];
+					await Promise.all(frames.filter(({ frameId }) => frameId !== approvedFrame).map(({ frameId }) => armOutside(frameId)));
+					if (Date.now() >= deadline) {
+						throw new BridgeError("BROWSER_PAGE_UNRESPONSIVE", "The page took too long to get ready for the approved action, so nothing was sent. Try again.");
+					}
+				} catch (error) {
+					await disarm();
+					throw error;
+				}
+			},
+			intact: () => binding.intact() && Date.now() < deadline,
+			settle: disarm,
+		});
+		// A release held back by an open dialog was never sent.
+		const dialogOpened = isRecord(result) && result.dialogOpened === true;
+		if (unanswered && !mismatch) {
 			throw new BridgeError(
-				"BROWSER_TARGET_CHANGED",
-				"The page changed while the action waited for approval, so it no longer acts on what the user approved. Take a new snapshot and try again.",
+				"BROWSER_PAGE_UNRESPONSIVE",
+				"The page stopped answering before Orchestrator could confirm the approved action landed on what the user approved. Check the page and take a new snapshot before trying again.",
 			);
 		}
+		if (mismatch || (reached === false && !dialogOpened)) {
+			throw new BridgeError(
+				"BROWSER_TARGET_CHANGED",
+				mismatch
+					? "The element the user approved changed while the action was being sent, so the page held it back. Take a new snapshot and try again."
+					: "The release went somewhere other than the element the user approved, which Orchestrator could not hold back. Check the page, take a new snapshot, and try again.",
+			);
+		}
+		return result;
 	}
 
 	private async elementAction(ctx: Context, action: string, ref: string, args: Record<string, unknown>): Promise<unknown> {
 		return this.withPage(ctx, async (page) => {
+			const clicking = action === "click" || action === "dblclick";
+			const binding = clicking && args.approvalBinding !== undefined ? this.inputBinding(ctx, page, args.approvalBinding, ref) : undefined;
 			// A typed line break is an Enter in the field, so an approved type is
 			// bound like a click.
-			if (action === "click" || action === "dblclick" || action === "type") await this.assertApprovalBinding(ctx, page, args.approvalBinding, ref);
+			if (clicking || action === "type") await this.assertApprovalBinding(ctx, page, args.approvalBinding, ref);
 			const trusted = await this.useTrustedInput(ctx, page);
 			let value: unknown;
 			switch (action) {
 				case "click":
 				case "dblclick":
 					if (trusted) {
-						const input = await this.deps.trusted.click(page.tabId, await this.point(ctx, page, ref), {
-							clicks: action === "dblclick" ? 2 : 1,
-							human: args.human === true,
-							signal: ctx.signal,
-						});
+						const point = await this.point(ctx, page, ref);
+						const input = await this.guardedRelease(ctx, page, args.approvalBinding, ref, true, undefined, binding, (guarded) =>
+							this.deps.trusted.click(page.tabId, point, {
+								clicks: action === "dblclick" ? 2 : 1,
+								human: args.human === true,
+								signal: ctx.signal,
+								binding: guarded,
+							}),
+						);
 						value = { clicked: true, ...input };
 					} else {
 						value = await this.content(page, ctx, { op: "click", ref, clicks: action === "dblclick" ? 2 : 1 });
@@ -786,14 +977,19 @@ export class Executor {
 		});
 	}
 
-	private async drag(ctx: Context, ref: string, targetRef: string, human: boolean): Promise<unknown> {
+	private async drag(ctx: Context, ref: string, targetRef: string, human: boolean, approvalBinding?: unknown): Promise<unknown> {
 		return this.withPage(ctx, async (page) => {
+			const binding = approvalBinding === undefined ? undefined : this.inputBinding(ctx, page, approvalBinding, targetRef);
+			// An approved drag must drop onto the target the user approved.
+			await this.assertApprovalBinding(ctx, page, approvalBinding, targetRef);
 			if (!(await this.useTrustedInput(ctx, page))) {
 				throw new BridgeError("BROWSER_TRUSTED_INPUT_REQUIRED", "Dragging needs trusted input, which is off for this site");
 			}
 			const from = await this.point(ctx, page, ref);
 			const to = await this.point(ctx, page, targetRef);
-			const input = await this.deps.trusted.drag(page.tabId, from, to, human, ctx.signal);
+			const input = await this.guardedRelease(ctx, page, approvalBinding, targetRef, false, ref, binding, (guarded) =>
+				this.deps.trusted.drag(page.tabId, from, to, human, ctx.signal, guarded),
+			);
 			return { dragged: true, ...input, ...this.result(await this.refreshed(page)) };
 		});
 	}
@@ -1082,6 +1278,13 @@ function parsePostcondition(raw: unknown): Postcondition | undefined {
 		throw new BridgeError("INVALID_ARGUMENT", "postcondition.timeoutMs must be an integer between 1 and 55000");
 	}
 	return { kind, ...(value !== undefined ? { value } : {}), timeoutMs };
+}
+
+function bindingChanged(): BridgeError {
+	return new BridgeError(
+		"BROWSER_TARGET_CHANGED",
+		"The page changed while the action waited for approval, so it no longer acts on what the user approved. Take a new snapshot and try again.",
+	);
 }
 
 function inheritsParentOrigin(url: string): boolean {

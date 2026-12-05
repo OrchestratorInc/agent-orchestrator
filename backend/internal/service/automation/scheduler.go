@@ -2,10 +2,10 @@ package automation
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
@@ -55,7 +55,7 @@ type schedulerStore interface {
 func (s *Service) schedulerStore() (schedulerStore, error) {
 	store, ok := s.store.(schedulerStore)
 	if !ok {
-		return nil, fmt.Errorf("automation scheduler storage is unavailable")
+		return nil, errors.Errorf("automation scheduler storage is unavailable")
 	}
 	return store, nil
 }
@@ -79,7 +79,7 @@ func (s *Service) Tick(ctx context.Context, at time.Time) error {
 	} else {
 		for _, definition := range due {
 			if err := s.materializeDefinition(ctx, store, definition, now); err != nil {
-				problems = append(problems, fmt.Errorf("automation %s: %w", definition.ID, err))
+				problems = append(problems, errors.Errorf("automation %s: %w", definition.ID, err))
 			}
 		}
 	}
@@ -100,7 +100,7 @@ func (s *Service) Tick(ctx context.Context, at time.Time) error {
 	}
 	for _, run := range claims {
 		if err := s.dispatch(ctx, store, run, now); err != nil {
-			problems = append(problems, fmt.Errorf("automation run %s: %w", run.ID, err))
+			problems = append(problems, errors.Errorf("automation run %s: %w", run.ID, err))
 		} else {
 			s.wake()
 		}
@@ -122,7 +122,7 @@ func (s *Service) materializeDefinition(ctx context.Context, store schedulerStor
 		return err
 	}
 	if last.Before(definition.NextRunAt) {
-		return fmt.Errorf("latest occurrence precedes schedule cursor")
+		return errors.Errorf("latest occurrence precedes schedule cursor")
 	}
 	occurrence, err := NextOccurrence(definition.RRuleText, definition.Timezone, last)
 	if err != nil {
@@ -146,7 +146,7 @@ func (s *Service) dispatch(ctx context.Context, store schedulerStore, run domain
 		return errors.Join(err, markErr)
 	}
 	if s.spawner == nil {
-		err := fmt.Errorf("session spawner is unavailable")
+		err := errors.Errorf("session spawner is unavailable")
 		_, releaseErr := store.ReleaseAutomationRun(context.WithoutCancel(ctx), run.ID, runError(err), now)
 		return errors.Join(err, releaseErr)
 	}
@@ -244,7 +244,7 @@ func (s *Service) closeLastRunOrchestrator(ctx context.Context, store schedulerS
 		return nil
 	}
 	if _, err := s.spawner.RequestKill(ctx, sessionID); err != nil {
-		return fmt.Errorf("close automation orchestrator %s: %w", sessionID, err)
+		return errors.Errorf("close automation orchestrator %s: %w", sessionID, err)
 	}
 	return nil
 }
@@ -376,7 +376,7 @@ func (s *Service) completeAndAdoptActive(ctx context.Context, store schedulerSto
 				// Keep the active run's non-overlap fence until its controller
 				// is closed. A failed kill must never release the next run.
 				if _, err := s.spawner.RequestKill(ctx, session.ID); err != nil {
-					problems = append(problems, fmt.Errorf("close finished automation session %s: %w", session.ID, err))
+					problems = append(problems, errors.Errorf("close finished automation session %s: %w", session.ID, err))
 					continue
 				}
 				session.IsTerminated = true
@@ -434,7 +434,7 @@ func (s *Service) completeAndAdoptActive(ctx context.Context, store schedulerSto
 			}
 			if !keep {
 				if _, err := s.spawner.RequestKill(ctx, session.ID); err != nil {
-					problems = append(problems, fmt.Errorf("close automation orchestrator %s: %w", session.ID, err))
+					problems = append(problems, errors.Errorf("close automation orchestrator %s: %w", session.ID, err))
 					continue
 				}
 			}
@@ -454,10 +454,10 @@ func (s *Service) completeAndAdoptActive(ctx context.Context, store schedulerSto
 
 func (s *Service) rollbackIncompleteLaunch(ctx context.Context, store schedulerStore, run domain.AutomationRun, session domain.SessionRecord, now time.Time) error {
 	if s.spawner == nil {
-		return fmt.Errorf("cannot roll back incomplete automation session %s: session spawner is unavailable", session.ID)
+		return errors.Errorf("cannot roll back incomplete automation session %s: session spawner is unavailable", session.ID)
 	}
 	if _, err := s.spawner.RequestKill(ctx, session.ID); err != nil {
-		return fmt.Errorf("roll back incomplete automation session %s: %w", session.ID, err)
+		return errors.Errorf("roll back incomplete automation session %s: %w", session.ID, err)
 	}
 	_, err := store.FailAutomationRun(ctx, run.ID, "Recovered incomplete session launch", now)
 	return err
