@@ -48,8 +48,9 @@ const KEY_CODES: Record<string, number> = {
 // The host passes these straight to CDP's Input.dispatchKeyEvent, as the
 // desktop's remoteKeyEvent does: modifiers as its bitmask.
 const CDP_MODIFIERS: Record<string, number> = { alt: 1, control: 2, meta: 4, shift: 8 };
-// Named keys that type a character: Enter's "\r" submits a form or breaks a line.
-const KEY_TEXT: Record<string, string> = { Enter: "\r" };
+// Named keys that type a character: Enter's "\r" submits a form or breaks a line,
+// and space types a space.
+const KEY_TEXT: Record<string, string> = { Enter: "\r", " ": " ", Space: " " };
 const EDITABLE_KINDS = new Set(["text", "password", "email", "number", "url", "search", "tel", "textarea", "contenteditable"]);
 const DIALOG_KINDS = new Set(["alert", "confirm", "prompt", "beforeunload", "auth"]);
 
