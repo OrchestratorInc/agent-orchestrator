@@ -81,7 +81,7 @@ describe("CreditsSection", () => {
 		mocks.client.getBilling.mockResolvedValue(subscribed());
 		renderSection();
 		await screen.findByText("Starter");
-		expect(screen.queryByRole("heading", { name: "Credits" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("heading", { name: "Usage credits", level: 2 })).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Top up" })).not.toBeInTheDocument();
 	});
 
@@ -89,13 +89,15 @@ describe("CreditsSection", () => {
 		mocks.client.getBilling.mockResolvedValue(withCredits({ enabled: true, balance: 12.5, balanceMinutes: 750, pendingMinutes: 0, overflowEnabled: false, low: false, topUp: offer }));
 		mocks.client.createCreditCheckout.mockResolvedValue({ url: "https://checkout.stripe.test/cs_credits" });
 		renderSection();
-		expect(await screen.findByText("12.5 credits")).toBeInTheDocument();
-		expect(screen.getByRole("heading", { name: "Credits" })).toBeInTheDocument();
+		const creditsHeading = await screen.findByRole("heading", { name: "Usage credits", level: 2 });
+		const creditsSection = creditsHeading.closest("section")!;
+		expect(creditsSection).toHaveAttribute("data-section", "credits");
+		expect(within(creditsSection).getByText("12.5 credits")).toBeInTheDocument();
 		// Billing keeps plan purchases and credits; session usage and resets live on Usage.
 		expect(screen.queryByRole("heading", { name: "Usage" })).not.toBeInTheDocument();
 		expect(screen.queryByRole("meter")).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: /Reset now/ })).not.toBeInTheDocument();
-		fireEvent.click(screen.getByRole("button", { name: "Top up" }));
+		fireEvent.click(within(creditsSection).getByRole("button", { name: "Top up" }));
 		const input = await screen.findByLabelText("Credits");
 		fireEvent.change(input, { target: { value: "25" } });
 		expect(screen.getByText("25 credits = $25")).toBeInTheDocument();
