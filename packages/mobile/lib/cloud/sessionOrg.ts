@@ -24,12 +24,14 @@ export function rememberSessionOrg(sessionId: string, orgId: string): void {
 
 /** Where a Cloud session lives: its organization and whether it was shared with this person. */
 export function useCloudSessionOrg(sessionId: string | undefined, routeOrgId?: string): CloudSessionOrg {
-	const { org, shared, sharedAccess } = useCloud();
+	const { org, shared, sharedAccess, me } = useCloud();
 	const activeOrgId = org?.id;
 	if (sessionId && routeOrgId) rememberSessionOrg(sessionId, routeOrgId);
+	const organizations = me?.organizations;
+	const memberOrgIds = useMemo(() => organizations ? new Set(organizations.map((item) => item.id)) : undefined, [organizations]);
 	return useMemo(
-		() => cloudSessionOrg({ sessionId, routeOrgId, activeOrgId, shared, access: sharedAccess, linked: linkedOrgs }),
-		[activeOrgId, routeOrgId, sessionId, shared, sharedAccess],
+		() => cloudSessionOrg({ sessionId, routeOrgId, activeOrgId, shared, access: sharedAccess, linked: linkedOrgs, memberOrgIds }),
+		[activeOrgId, memberOrgIds, routeOrgId, sessionId, shared, sharedAccess],
 	);
 }
 

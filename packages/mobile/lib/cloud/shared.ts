@@ -273,11 +273,19 @@ export function cloudSessionOrg(input: {
 	shared: readonly SharedCloudProject[];
 	access: Readonly<Record<string, SharedSessionAccess>>;
 	linked?: ReadonlyMap<string, string>;
+	/**
+	 * Every organization the person belongs to (GET /me). A session in one of
+	 * them is theirs to run as a member, whichever the phone works in, even
+	 * opened from a share link. Until it is read, another organization's
+	 * session reads as shared: guest limits until known, never more rights.
+	 */
+	memberOrgIds?: ReadonlySet<string>;
 }): CloudSessionOrg {
 	const { sessionId, activeOrgId } = input;
 	const found = sessionId ? findSharedSession(input.shared, sessionId) : undefined;
 	const orgId = input.routeOrgId || found?.project.orgId || (sessionId ? input.linked?.get(sessionId) : undefined) || activeOrgId;
-	const shared = Boolean(found) || Boolean(orgId && activeOrgId && orgId !== activeOrgId);
+	const member = Boolean(orgId && input.memberOrgIds?.has(orgId));
+	const shared = !member && (Boolean(found) || Boolean(orgId && activeOrgId && orgId !== activeOrgId));
 	return {
 		orgId,
 		shared,

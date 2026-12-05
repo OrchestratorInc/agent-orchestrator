@@ -135,6 +135,18 @@ describe("cloudSessionOrg", () => {
 		expect(cloudSessionOrg({ ...base, sessionId: "s9", routeOrgId: undefined, linked: new Map([["s9", "org-c"]]) })).toEqual({ orgId: "org-c", shared: true });
 	});
 
+	// A member of the session's organization keeps a member's controls, even
+	// when the phone works in another of their organizations or a share link
+	// opened it; a shared list entry for it doesn't make them a guest either.
+	it("treats a session in any organization the person belongs to as theirs", () => {
+		const memberOrgIds = new Set(["org-a", "org-b", "org-c"]);
+		expect(cloudSessionOrg({ ...base, sessionId: "s9", routeOrgId: "org-c", memberOrgIds })).toEqual({ orgId: "org-c", shared: false });
+		expect(cloudSessionOrg({ ...base, sessionId: "s1", routeOrgId: undefined, memberOrgIds })).toMatchObject({ orgId: "org-b", shared: false });
+		expect(cloudSessionOrg({ ...base, sessionId: "s1", routeOrgId: undefined, memberOrgIds })).not.toHaveProperty("access");
+		// Not a member there: still a guest.
+		expect(cloudSessionOrg({ ...base, sessionId: "s9", routeOrgId: "org-d", memberOrgIds })).toEqual({ orgId: "org-d", shared: true });
+	});
+
 	it("leaves the person's own sessions in the organization the phone works in", () => {
 		expect(cloudSessionOrg({ ...base, sessionId: "own", routeOrgId: undefined })).toEqual({ orgId: "org-a", shared: false });
 		expect(cloudSessionOrg({ ...base, sessionId: "own", routeOrgId: "org-a" })).toEqual({ orgId: "org-a", shared: false });
