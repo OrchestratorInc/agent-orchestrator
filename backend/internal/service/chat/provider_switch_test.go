@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"reflect"
 	"slices"
 	"strings"
@@ -528,6 +529,117 @@ func TestColdSwitchKeepsTheQueueAfterAnAutomatedTurnHitAUsageLimit(t *testing.T)
 	}
 	if keep, err := h.svc.HeldQueueMayStay(ctx, conversation.ID); err != nil || keep {
 		t.Fatalf("cold switch keeps the queue behind a completed turn = %v, %v; want it not kept", keep, err)
+	}
+}
+
+// coldSwitchAfterDaemonRestart is the daemon coming back after it died while the
+// chat sat behind a usage limit: the stopped controller never cleaned up, so the
+// queued message is still queued, and the chat's agent will not start again. It
+// returns the restarted service, set up to hand over cold, and the conversation
+// the target agent gets.
+func coldSwitchAfterDaemonRestart(t *testing.T, h *harness) (*chatsvc.Service, *fakeConversation) {
+	t.Helper()
+	target := newFakeConversation()
+	target.providerConversationID = "thread-target"
+	target.turnSeq = 100
+	var (
+		idMu sync.Mutex
+		id   int
+	)
+	restarted := chatsvc.New(chatsvc.Options{
+		Store: h.st, Sessions: h.st,
+		Reader: chatsvc.SnapshotReaderFunc(func(ctx context.Context, conversationID string) (chatsvc.ConversationRows, error) {
+			snapshot, err := h.st.LoadConversationSnapshot(ctx, conversationID)
+			if err != nil {
+				return chatsvc.ConversationRows{}, err
+			}
+			return chatsvc.ConversationRows{
+				Conversation: snapshot.Conversation, ActiveBranch: snapshot.ActiveBranch,
+				Turns: snapshot.Turns, Messages: snapshot.Messages, Activities: snapshot.Activities,
+			}, nil
+		}),
+		Drivers: fakeRegistry{driver: fakeDriver{conv: target}}, Log: slog.New(slog.DiscardHandler),
+		NewID: func() string {
+			idMu.Lock()
+			defer idMu.Unlock()
+			id++
+			return fmt.Sprintf("restarted-%d", id)
+		},
+		Now: h.now,
+	})
+	t.Cleanup(func() { _ = restarted.Stop(context.Background(), testSession) })
+	restarted.SetResumeAgentCallback(func(context.Context, domain.SessionID) error {
+		return errors.New("resume chat: codex will not start")
+	})
+	restarted.SetColdSwitchLauncher(func(ctx context.Context, id domain.SessionID, harness domain.AgentHarness, start func(context.Context, chatsvc.StartConfig) error) error {
+		return start(ctx, chatsvc.StartConfig{
+			SessionID: id, ProjectID: testProject, Harness: harness,
+			WorkspacePath: t.TempDir(), Permissions: ports.PermissionModeAuto,
+		})
+	})
+	return restarted, target
+}
+
+// A forced cold switch that keeps the queue still closes the approvals and
+// questions the dead agent left: nothing can answer them now, and the switch
+// reports them as failed. Only the queued message goes on with the chat.
+func TestForcedColdSwitchThatKeepsTheQueueClosesPendingRequests(t *testing.T) {
+	h, _, _ := newEditHarness(t, false)
+	ctx := context.Background()
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "unresolved review comments on your PR", Origin: domain.MessageOriginAutomation}); err != nil {
+		t.Fatalf("Send automated: %v", err)
+	}
+	h.conv.emit(
+		ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-1"},
+		ports.ChatEvent{
+			Kind: ports.ChatEventApprovalRequested, ProviderTurnID: "provider-turn-1",
+			ProviderItemID: "approval-item", RequestID: "approval-1",
+			ActivityKind: domain.ActivityKindCommand, ActivityStatus: domain.ActivityStatusPending, Summary: "Approve",
+		},
+		ports.ChatEvent{
+			Kind: ports.ChatEventInputRequested, ProviderTurnID: "provider-turn-1",
+			ProviderItemID: "input-item", RequestID: "input-1",
+			Input: &ports.ChatInputRequest{Mode: ports.ChatInputModeForm, Message: "Which branch?", Schema: map[string]any{"type": "object"}},
+		},
+	)
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "queued behind it", Origin: domain.MessageOriginHuman}); err != nil {
+		t.Fatalf("Send queued: %v", err)
+	}
+	h.conv.emit(ports.ChatEvent{
+		Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1",
+		TurnState: domain.TurnStateFailed, Err: errors.New(timedUsageLimit),
+	})
+	h.awaitSnapshot(t, func(snapshot store.ConversationSnapshot) bool {
+		states := map[domain.TurnState]int{}
+		for _, turn := range snapshot.Turns {
+			states[turn.State]++
+		}
+		return states[domain.TurnStateFailed] == 1 && states[domain.TurnStateQueued] == 1 && states[domain.TurnStateRunning] == 0
+	})
+	awaitControllerReady(t, h)
+	conversation, err := h.st.ConversationForSession(ctx, testSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pending, err := h.st.HasPendingConversationInteractions(ctx, conversation.ID); err != nil || !pending {
+		t.Fatalf("pending requests = %v, %v; the scenario needs the approval and question left open", pending, err)
+	}
+	restarted, _ := coldSwitchAfterDaemonRestart(t, h)
+	if keep, err := restarted.HeldQueueMayStay(ctx, conversation.ID); err != nil || !keep {
+		t.Fatalf("cold switch keeps the queue = %v, %v; the scenario needs it kept", keep, err)
+	}
+
+	result, err := restarted.SwitchProviderReport(ctx, testSession, domain.ProviderSwitchRequest{
+		TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "cold-forced", Force: true,
+	})
+	if err != nil || !result.FailedApprovals {
+		t.Fatalf("forced cold switch = %+v, %v; want it to report the closed requests", result, err)
+	}
+	if pending, err := h.st.HasPendingConversationInteractions(ctx, conversation.ID); err != nil || pending {
+		t.Fatalf("pending requests after the switch = %v, %v; want them closed", pending, err)
+	}
+	if queued := queuedTurns(t, h); queued != 1 {
+		t.Fatalf("queued turns after the switch = %d, want the user's message kept", queued)
 	}
 }
 
