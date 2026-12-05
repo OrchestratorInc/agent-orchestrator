@@ -336,6 +336,10 @@ func mountTelemetry(r chi.Router, cfg config.Config, sink ports.EventSink, sessi
 			envelope.WriteAPIError(w, req, http.StatusBadRequest, "bad_request", "COMMAND_PATH_REQUIRED", "commandPath is required", nil)
 			return
 		}
+		if !cfg.Telemetry.Events {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
 		commandPath := telemetrymeta.NormalizeCommandPath(body.CommandPath)
 		callerKind, actorType := telemetryCaller(req.Context(), body.ActorType)
 		actorType = telemetrymeta.CLIActorType(actorType, commandPath)

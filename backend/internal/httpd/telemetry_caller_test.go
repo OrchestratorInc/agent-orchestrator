@@ -137,12 +137,18 @@ func TestMCPToolCalledRouteCapsAndClosesItsValues(t *testing.T) {
 	}
 }
 
-func TestMCPToolCalledRouteRecordsNothingWithEventsOff(t *testing.T) {
+func TestTelemetryRoutesRecordNothingWithEventsOff(t *testing.T) {
 	sink := &captureSink{}
 	dataDir := t.TempDir()
 	r := NewRouterWithControl(config.Config{DataDir: dataDir}, discardLogger(), nil, APIDeps{Telemetry: sink}, ControlDeps{})
-	if code := postTelemetry(t, r, "127.0.0.1:3001", "/internal/telemetry/mcp-tool-called", `{"tool":"session_read","outcome":"ok"}`, nil); code != http.StatusAccepted {
-		t.Fatalf("status = %d, want 202", code)
+	session := map[string]string{caller.Header: "ao-1"}
+	for path, body := range map[string]string{
+		"/internal/telemetry/cli-invoked":     `{"command":"whoami","commandPath":"ao whoami","actorType":"user"}`,
+		"/internal/telemetry/mcp-tool-called": `{"tool":"session_read","outcome":"ok"}`,
+	} {
+		if code := postTelemetry(t, r, "127.0.0.1:3001", path, body, session); code != http.StatusAccepted {
+			t.Fatalf("%s status = %d, want 202", path, code)
+		}
 	}
 	if len(sink.events) != 0 {
 		t.Fatalf("events = %+v, want none", sink.events)
