@@ -451,7 +451,8 @@ export const SessionInspector = memo(function SessionInspector({
 	const launcherPRView = launcherPR
 		? (storedTabIds.find((id) => samePRUrl(prSidebarUrl(id), launcherPR.url)) ?? prSidebarView(launcherPR.url))
 		: undefined;
-	const resolvedRequestedView: InspectorView = requestedView === "pr" && launcherPRView ? launcherPRView : requestedView;
+	// Only the modular layout has the launcher; the classic one opens PRs by URL.
+	const resolvedRequestedView: InspectorView = modularSidebar && requestedView === "pr" && launcherPRView ? launcherPRView : requestedView;
 	// A PR asked for from another session can land before its PR list loads:
 	// show Summary through that gap but keep the PR view, so it opens once listed.
 	const awaitingPR = sidebarPRsEnabled && prSidebarUrl(resolvedRequestedView) !== undefined && sidebarPRFor(resolvedRequestedView) === undefined && sidebarScmSummary.isPending;

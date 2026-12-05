@@ -8254,7 +8254,7 @@ describe("SessionInspector modular sidebar", () => {
   });
 
   it.each([
-    ["the modular sidebar is off", { developerMode: true, modularSidebar: false }, session([pr(12, "open")])],
+    ["the modular sidebar is off and no PR is named", { developerMode: true, modularSidebar: false }, session([pr(12, "open")])],
     ["the session has no PR", { developerMode: true, modularSidebar: true }, session([])],
     ["the session is a Cloud one", { developerMode: true, modularSidebar: true }, session([pr(12, "open")], { cloud: { orgId: "org-1" } as WorkspaceSession["cloud"] })],
   ])("has no PR tab when %s", async (_label, flags, target) => {
