@@ -1,0 +1,346 @@
+diff --git a/internal/agentbrowser/host/job_windows.go b/internal/agentbrowser/host/job_windows.go
+new file mode 100644
+index 0000000..8342d51
+--- /dev/null
++++ b/internal/agentbrowser/host/job_windows.go
+@@ -0,0 +1,29 @@
++//go:build windows
++
++package host
++
++import (
++	"unsafe"
++
++	"golang.org/x/sys/windows"
++)
++
++// Windows closes this non-inheritable job handle when rbhost exits. Chromium's
++// renderers and the agent-browser daemon then exit even after a forced stop.
++func containChildren() error {
++	job, err := windows.CreateJobObject(nil, nil)
++	if err != nil {
++		return err
++	}
++	info := windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{}
++	info.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
++	_, err = windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation,
++		uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info)))
++	if err == nil {
++		err = windows.AssignProcessToJobObject(job, windows.CurrentProcess())
++	}
++	if err != nil {
++		windows.CloseHandle(job)
++	}
++	return err
++}
+diff --git a/internal/agentbrowser/host/main.go b/internal/agentbrowser/host/main.go
+index dc34b2e..67c54be 100644
+--- a/internal/agentbrowser/host/main.go
++++ b/internal/agentbrowser/host/main.go
+@@ -9,4 +9,5 @@ import (
+ 	"bytes"
+ 	"context"
++	"crypto/rand"
+ 	"crypto/subtle"
+ 	_ "embed"
+@@ -23,5 +24,5 @@ import (
+ 	"regexp"
+ 	"slices"
+-	"strconv"
++
+ 	"strings"
+ 	"sync"
+@@ -245,13 +246,16 @@ func Main(args []string) {
+ 	addr := fs.String("addr", ":8080", "listen address for viewers")
+ 	token := fs.String("token", os.Getenv("RB_TOKEN"), "shared secret for every route")
+-	chrome := fs.String("chrome", "/usr/bin/chromium", "Chromium binary")
+-	ab := fs.String("ab", "/usr/local/bin/agent-browser", "agent-browser binary")
++	chrome := fs.String("chrome", "chrome.exe", "Chromium binary")
++	ab := fs.String("ab", "agent-browser.exe", "agent-browser binary")
+ 	cdpPort := fs.Int("cdp-port", 9222, "loopback CDP port")
+ 	dsf := fs.Float64("dsf", 2, "Chromium device scale factor; headless screencast ignores emulated DPR, so 2 is needed for Retina-sharp frames (1x viewers get frames scaled down)")
+-	data := fs.String("data", "/tmp", "directory for the Chromium profile, downloads, uploads and agent-browser's files")
++	data := fs.String("data", os.TempDir(), "directory for the Chromium profile, downloads, uploads and agent-browser's files")
+ 	_ = fs.Parse(args)
+ 	if len(*token) < 16 {
+ 		log.Fatal("-token (or RB_TOKEN) must be at least 16 characters")
+ 	}
++	if err := containChildren(); err != nil {
++		log.Fatalf("create browser job: %v", err)
++	}
+ 	dataDir = *data
+ 	profileDir = filepath.Join(dataDir, "rb-profile")
+@@ -284,5 +288,7 @@ func Main(args []string) {
+ 	go func() {
+ 		<-cdp.done
+-		stopChrome()
++		if !stopping.Load() {
++			stopChrome()
++		}
+ 	}()
+ 	saved := loadTabs() // before tracking: the blank start tab rewrites the file
+@@ -312,5 +318,4 @@ func Main(args []string) {
+ 	h.restoreTabs(ctx, saved)
+ 	warmUp := []string{"get", "url"}
+-	stopStaleAgent()
+ 	go func() {
+ 		if out, err := h.runAgent(ctx, warmUp); err != nil {
+@@ -370,6 +375,6 @@ func launchChrome(ctx context.Context, bin string, port int, dsf float64) (strin
+ 	// the browser reports the Chrome it is.
+ 	args := []string{
+-		"--headless=new", "--user-data-dir=" + profileDir, "--no-sandbox", "--disable-dev-shm-usage", "--no-first-run",
+-		"--no-default-browser-check", "--mute-audio", "--window-size=1280,800", "--user-agent=" + chromeUserAgent(bin), "about:blank",
++		"--headless=new", "--user-data-dir=" + profileDir, "--no-first-run",
++		"--no-default-browser-check", "--mute-audio", "--window-size=1280,800", "about:blank",
+ 		// Fullscreen resizes the window to the screen, 800x600 by default in
+ 		// headless: the stream then showed a shrunken page. A screen the
+@@ -404,18 +409,5 @@ func chromeEnv() []string {
+ }
+ 
+-// chromeUserAgent is Chrome's own reduced Linux user agent for this build's major version.
+-func chromeUserAgent(bin string) string {
+-	major := "141"
+-	if out, err := exec.Command(bin, "--version").Output(); err == nil {
+-		if m := regexp.MustCompile(`(\d+)\.\d+\.\d+`).FindSubmatch(out); m != nil {
+-			major = string(m[1])
+-		}
+-	}
+-	return "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/" + major + ".0.0.0 Safari/537.36"
+-}
+-
+ // launchChromeArgs starts Chromium with loopback-only CDP and waits for it.
+-// When ctx ends, Chromium gets SIGTERM, which lets it save its last cookie
+-// writes, and is killed if it is still there 5 s later.
+ func launchChromeArgs(ctx context.Context, bin string, port int, args []string) (string, error) {
+ 	args = append([]string{"--remote-debugging-address=127.0.0.1", fmt.Sprintf("--remote-debugging-port=%d", port)}, args...)
+@@ -424,11 +416,4 @@ func launchChromeArgs(ctx context.Context, bin string, port int, args []string)
+ 	}
+ 	cmd := exec.CommandContext(ctx, bin, args...)
+-	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+-	cmd.WaitDelay = 5 * time.Second
+-	// Gone with the service, however it ends (Chromium that did not close in
+-	// time on SIGTERM, say): an orphan would hold the profile the next
+-	// service's Chromium opens.
+-	cmd.SysProcAttr = &syscall.SysProcAttr{}
+-	DieWithParent(cmd.SysProcAttr, syscall.SIGKILL)
+ 	cmd.Env = chromeEnv()
+ 	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
+@@ -439,26 +424,25 @@ func launchChromeArgs(ctx context.Context, bin string, port int, args []string)
+ 	}
+ 	if err := cmd.Start(); err != nil {
+-		return "", err
++		return "", fmt.Errorf("start Chromium: %w", err)
+ 	}
+ 	go func() {
+-		_ = cmd.Wait()
++		waitErr := cmd.Wait()
+ 		if stopping.Load() {
+ 			os.Exit(0)
+ 		}
+-		// Chromium crashed, was killed (OOM) or lost its CDP connection. Start
+-		// over with the same profile; the new process reopens the saved tabs
+-		// and viewers reconnect.
+-		// ponytail: restarts the whole host; inside AO's daemon, restart only the browser.
+-		log.Print("chromium exited; restarting")
+-		time.Sleep(2 * time.Second) // no tight loop if it dies at launch
+-		self, err := os.Executable()
+-		if err == nil {
+-			err = syscall.Exec(self, os.Args, os.Environ())
++		// The container restart policy relaunches rbhost with its persisted profile.
++		if cmd.ProcessState == nil {
++			log.Fatalf("wait for Chromium (PID %d): %v", cmd.Process.Pid, waitErr)
+ 		}
+-		log.Fatalf("restart: %v", err)
++		log.Fatalf("Chromium (PID %d) exited with status %#x", cmd.Process.Pid, cmd.ProcessState.ExitCode())
+ 	}()
+-	deadline := time.Now().Add(20 * time.Second)
+-	for time.Now().Before(deadline) {
+-		resp, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/json/version", port))
++	readyCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
++	defer cancel()
++	req, err := http.NewRequestWithContext(readyCtx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/json/version", port), nil)
++	if err != nil {
++		return "", err
++	}
++	for readyCtx.Err() == nil {
++		resp, err := http.DefaultClient.Do(req)
+ 		if err == nil {
+ 			var v struct {
+@@ -473,5 +457,5 @@ func launchChromeArgs(ctx context.Context, bin string, port int, args []string)
+ 		time.Sleep(200 * time.Millisecond)
+ 	}
+-	return "", fmt.Errorf("no CDP endpoint on port %d", port)
++	return "", fmt.Errorf("Chromium (PID %d) started but did not publish a CDP endpoint on port %d: %w", cmd.Process.Pid, port, readyCtx.Err())
+ }
+ 
+@@ -799,29 +783,17 @@ func (h *host) runAgent(ctx context.Context, args []string) ([]byte, error) {
+ 	// that daemon is none of this service's.
+ 	cmd.Env = append(os.Environ(), "AGENT_BROWSER_SOCKET_DIR="+agentSocketDir)
+-	return cmd.CombinedOutput()
++	// The first CLI command starts the detached agent-browser daemon. On
++	// Windows it inherits the output pipe and can outlive that command.
++	cmd.WaitDelay = time.Second
++	out, err := cmd.CombinedOutput()
++	if err == exec.ErrWaitDelay {
++		return out, nil // the CLI exited successfully; only its pipe stayed open
++	}
++	return out, err
+ }
+ 
+ // agentSession is the agent-browser session this service drives.
+-const agentSession = "poc"
+-
+-// stopStaleAgent stops the agent-browser daemon a previous run of this
+-// service left: it holds a dead connection and waits that out for 15 s on its
+-// next command. Only that daemon, by the PID it recorded.
+-func stopStaleAgent() {
+-	data, err := os.ReadFile(filepath.Join(agentSocketDir, agentSession+".pid"))
+-	if err != nil {
+-		return
+-	}
+-	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+-	if err != nil || pid <= 1 {
+-		return
+-	}
+-	// The PID may since have gone to another process.
+-	comm, err := os.ReadFile(fmt.Sprintf("/proc/%d/comm", pid))
+-	if err != nil || strings.TrimSpace(string(comm)) != "agent-browser" {
+-		return
+-	}
+-	_ = syscall.Kill(pid, syscall.SIGTERM)
+-}
++// Windows agent-browser uses a TCP port derived from the session name.
++var agentSession = "rb-" + rand.Text()
+ 
+ // agentDir is agent-browser's working directory, and agentSocketDir its
+@@ -974,5 +946,5 @@ func (h *host) handleAgent(w http.ResponseWriter, r *http.Request) {
+ // absPath finds the absolute paths in agent-browser's output (a file saved
+ // where it chose): a "/" that starts a word, not the one in "./shot.png".
+-var absPath = regexp.MustCompile(`(?:^|[\s'"])(/[^\s'"]+)`)
++var absPath = regexp.MustCompile(`(?:^|[\s'"])((?:[A-Za-z]:[\\/]|/)[^\s'"]+)`)
+ 
+ // fileClockSlack covers file times, which Linux takes from a coarse clock up
+diff --git a/internal/agentbrowser/host/main_test.go b/internal/agentbrowser/host/main_test.go
+index dc9689b..8d9e184 100644
+--- a/internal/agentbrowser/host/main_test.go
++++ b/internal/agentbrowser/host/main_test.go
+@@ -3,12 +3,10 @@ package host
+ import (
+ 	"encoding/json"
++	"fmt"
+ 	"maps"
+ 	"net/http/httptest"
+ 	"os"
+-	"os/exec"
+ 	"path/filepath"
+-	"runtime"
+ 	"slices"
+-	"strconv"
+ 	"strings"
+ 	"testing"
+@@ -36,17 +34,29 @@ func TestAgentCommand(t *testing.T) {
+ }
+ 
+-// agentHost is a host whose agent-browser is a script: it prints its arguments
+-// and saves a screenshot where it is told to, as agent-browser does.
++// TestMain also acts as the agent-browser child for TestHandleAgent.
++func TestMain(m *testing.M) {
++	if os.Getenv("RBHOST_TEST_AGENT") == "1" {
++		args := os.Args[6:] // skip --cdp PORT --session NAME --no-auto-dialog
++		fmt.Println("args:", strings.Join(args, " "))
++		if slices.Contains(args, "screenshot") {
++			last := args[len(args)-1]
++			if err := os.WriteFile(last, []byte("png\n"), 0600); err != nil {
++				fmt.Fprintln(os.Stderr, err)
++				os.Exit(1)
++			}
++			fmt.Println("saved to", last)
++		}
++		os.Exit(0)
++	}
++	os.Exit(m.Run())
++}
++
+ func agentHost(t *testing.T) *host {
+ 	dir := t.TempDir()
+-	ab := filepath.Join(dir, "agent-browser")
+-	script := `#!/bin/sh
+-shift 5 # --cdp 9222 --session poc --no-auto-dialog
+-echo "args: $*"
+-case " $* " in *" screenshot "*) for a; do :; done; echo png > "$a"; echo "saved to $a" ;; esac
+-`
+-	if err := os.WriteFile(ab, []byte(script), 0o755); err != nil {
++	ab, err := os.Executable()
++	if err != nil {
+ 		t.Fatal(err)
+ 	}
++	t.Setenv("RBHOST_TEST_AGENT", "1")
+ 	t.Setenv("HOME", dir)
+ 	old := agentDir
+@@ -120,5 +130,5 @@ func TestHandleAgent(t *testing.T) {
+ 		t.Fatal(err)
+ 	}
+-	old := time.Now().Add(-time.Hour)
++	old := time.Now().Add(-time.Hour).Truncate(time.Millisecond)
+ 	if err := os.Chtimes(shot, old, old); err != nil {
+ 		t.Fatal(err)
+@@ -161,59 +171,2 @@ func TestHandleAgent(t *testing.T) {
+ 	}
+ }
+-
+-// A daemon left by an earlier run is stopped by the PID it recorded, and only
+-// if that PID is still an agent-browser: the agent's own daemons, and a
+-// process that reused the PID, live on.
+-func TestStopStaleAgentStopsOnlyItsOwnDaemon(t *testing.T) {
+-	if runtime.GOOS != "linux" {
+-		t.Skip("reads /proc")
+-	}
+-	dir := t.TempDir()
+-	sleep, err := exec.LookPath("sleep")
+-	if err != nil {
+-		t.Skip("no sleep")
+-	}
+-	data, err := os.ReadFile(sleep)
+-	if err != nil {
+-		t.Fatal(err)
+-	}
+-	named := filepath.Join(dir, "agent-browser")
+-	if err := os.WriteFile(named, data, 0o755); err != nil {
+-		t.Fatal(err)
+-	}
+-	start := func(bin string) (*exec.Cmd, chan struct{}) {
+-		cmd := exec.Command(bin, "60")
+-		if err := cmd.Start(); err != nil {
+-			t.Fatal(err)
+-		}
+-		exited := make(chan struct{})
+-		go func() { _ = cmd.Wait(); close(exited) }()
+-		t.Cleanup(func() { _ = cmd.Process.Kill() })
+-		return cmd, exited
+-	}
+-	daemon, daemonExited := start(named)
+-	other, otherExited := start(sleep)
+-	old := agentSocketDir
+-	agentSocketDir = dir
+-	t.Cleanup(func() { agentSocketDir = old })
+-	record := func(pid int) {
+-		if err := os.WriteFile(filepath.Join(dir, agentSession+".pid"), []byte(strconv.Itoa(pid)+"\n"), 0o644); err != nil {
+-			t.Fatal(err)
+-		}
+-	}
+-
+-	record(other.Process.Pid)
+-	stopStaleAgent()
+-	record(daemon.Process.Pid)
+-	stopStaleAgent()
+-	select {
+-	case <-daemonExited:
+-	case <-time.After(5 * time.Second):
+-		t.Fatal("the recorded agent-browser daemon was not stopped")
+-	}
+-	select {
+-	case <-otherExited:
+-		t.Fatal("a process that is not agent-browser was stopped")
+-	case <-time.After(200 * time.Millisecond):
+-	}
+-}
