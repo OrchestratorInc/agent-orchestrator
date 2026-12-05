@@ -105,6 +105,7 @@ vi.mock("./TaskComposer", () => ({
 vi.mock("../hooks/useCloudOffering", () => ({ useCloudOffering: () => h.offering }));
 vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useWorkspaceQuery: () => ({ data: h.workspaces }),
+	useCloudProjectsQuery: () => ({ data: [], isPending: false }),
 	useRemoteWorkspaces: () => ({ data: [] }),
 	workspaceQueryKeyForHost: () => ["workspaces"],
 }));
@@ -178,15 +179,15 @@ describe("NewChatPage", () => {
 	});
 
 	it("offers Retry beside a model notice only when reading the list again can clear it", () => {
-		h.modelWarning = "Couldn't load Cloud's models for Codex.";
+		h.modelWarning = "Couldn't load Orchestrator Cloud's models for Codex.";
 		renderPage();
-		expect(screen.getByText("Couldn't load Cloud's models for Codex.")).toBeInTheDocument();
+		expect(screen.getByText("Couldn't load Orchestrator Cloud's models for Codex.")).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
 		cleanup();
-		h.modelWarning = "This project's model, gpt-x, isn't available to your Codex account on Cloud, so its tasks use the default. Change it in Project settings.";
+		h.modelWarning = "This project's model, gpt-x, isn't available to your Codex account on Orchestrator Cloud, so its tasks use the default. Change it in Project settings.";
 		h.modelWarningRetries = false;
 		renderPage();
-		expect(screen.getByText(/isn't available to your Codex account on Cloud/)).toBeInTheDocument();
+		expect(screen.getByText(/isn't available to your Codex account on Orchestrator Cloud/)).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
 	});
 	it("passes the prepared session id as assetSessionId instead of the synthetic draft id", () => {

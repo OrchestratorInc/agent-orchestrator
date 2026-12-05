@@ -186,7 +186,7 @@ describe("Cloud project settings", () => {
 		mocks.models.mockResolvedValue({ source: "worker", cliVersion: "2.1.287", models: [{ id: "opus", displayName: "Opus", default: true }] });
 		mount();
 		// The worker's role, and the reviewer's, which runs the worker's model.
-		const warnings = await screen.findAllByText("claude-opus-5-5 isn't available to your Claude Code account on Cloud, so tasks use the default. Pick another model.");
+		const warnings = await screen.findAllByText("claude-opus-5-5 isn't available to your Claude Code account on Orchestrator Cloud, so tasks use the default. Pick another model.");
 		expect(warnings.length).toBeGreaterThan(0);
 		// It takes its own line under the agent and model pickers, which stay side by side.
 		for (const warning of warnings) expect(warning).toHaveClass("basis-full");
@@ -423,7 +423,7 @@ describe("Cloud project settings", () => {
 		const toggle = await screen.findByRole("switch", { name: "Add Orchestrator as a commit co-author" });
 		await userEvent.click(toggle);
 		await waitFor(() => expect(useUiStore.getState().globalToast).toMatchObject({
-			title: "This Cloud control plane does not support the co-author setting yet, so it stays on.", tone: "error",
+			title: "This Orchestrator Cloud server does not support the co-author setting yet, so it stays on.", tone: "error",
 		}));
 		await waitFor(() => expect(toggle).toBeChecked());
 		// Nothing else changed, so nothing else is sent, and the next edit does not resend the setting.
@@ -728,7 +728,7 @@ describe("Cloud project sandbox settings", () => {
 		expect(await screen.findByText("Agents can use sudo")).toBeInTheDocument();
 		expect(await screen.findByText("Docker (Coder sandboxes)")).toBeInTheDocument();
 		expect(screen.queryByRole("switch")).not.toBeInTheDocument();
-		expect(screen.getAllByText("Not supported by this Cloud server yet.")).toHaveLength(2);
+		expect(screen.getAllByText("Not supported by this Orchestrator Cloud server yet.")).toHaveLength(2);
 		expect(screen.getByText(/Saved logins are turned off in sandboxes where agents can use sudo/)).toBeInTheDocument();
 		expect(mocks.patch).not.toHaveBeenCalled();
 	});
@@ -764,7 +764,7 @@ describe("Cloud project sandbox settings", () => {
 		mount("sandbox");
 		const sudo = await screen.findByRole("switch", { name: "Agents can use sudo" });
 		await userEvent.click(sudo);
-		expect(await screen.findByText("Not supported by this Cloud server yet.")).toBeInTheDocument();
+		expect(await screen.findByText("Not supported by this Orchestrator Cloud server yet.")).toBeInTheDocument();
 		expect(sudo).not.toBeChecked();
 		expect(sudo).toBeDisabled();
 		expect(screen.getByRole("switch", { name: "Docker (Coder sandboxes)" })).toBeEnabled();
