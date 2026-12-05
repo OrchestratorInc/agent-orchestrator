@@ -75,6 +75,7 @@ function escapeHtml(value: string): string {
 
 // The look of the AuthKit sign-in page the person just came from: the app's
 // Orchestrate page and button colours, its type sizes and its primary button.
+// The button fits its label: there is no field here for it to line up with.
 const STYLES = `
 :root {
 	color-scheme: light dark;
@@ -132,7 +133,6 @@ p strong { color: var(--fg); font-weight: 500; }
 	display: flex;
 	align-items: center;
 	justify-content: center;
-	width: 100%;
 	height: 32px;
 	margin-top: 28px;
 	padding: 0 16px;
