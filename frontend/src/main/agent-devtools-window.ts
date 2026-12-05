@@ -40,6 +40,8 @@ export type AgentDevTools = {
 	/** Opens it, or closes it if open. False when this tab has none. */
 	toggle: (viewerUrl: string, page: string | undefined, title?: string) => boolean;
 	isOpen: (viewerUrl: string, page: string | undefined) => boolean;
+	/** Whether a tab with this viewer gets the page's DevTools window (never the viewer's own). */
+	handles: (viewerUrl: string) => boolean;
 	closeAll: () => void;
 	/** Calls listener when one of its windows closes, however it closed. */
 	onClosed: (listener: () => void) => void;
@@ -130,6 +132,7 @@ export function createAgentDevTools(deps: AgentDevToolsDeps): AgentDevTools {
 			return !!urls && !!live(urls.key);
 		},
 		onClosed: (listener) => void closedListeners.push(listener),
+		handles: (viewerUrl) => deps.isCloudAgentViewer(viewerUrl),
 		closeAll: () => {
 			for (const window of windows.values()) if (!window.isDestroyed()) window.close();
 			windows.clear();

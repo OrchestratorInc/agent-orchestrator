@@ -355,6 +355,8 @@ export type BrowserViewHostOptions = {
     toggle: (viewerUrl: string, page: string | undefined, title?: string) => boolean;
     close: (viewerUrl: string, page: string | undefined) => boolean;
     isOpen: (viewerUrl: string, page: string | undefined) => boolean;
+    /** Whether a tab with this viewer gets the page's DevTools window (never the viewer's own). */
+    handles: (viewerUrl: string) => boolean;
     closeAll: () => void;
     /** Called when one of its windows closes, however it closed. */
     onClosed: (listener: () => void) => void;

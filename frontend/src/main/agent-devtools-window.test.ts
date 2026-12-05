@@ -60,6 +60,7 @@ describe("agent DevTools window", () => {
 
 	it("opens one window per tab, toggles it, and closes it with the tab", () => {
 		const { devtools, windows } = setup();
+		expect(devtools.handles(VIEWER)).toBe(true);
 		expect(devtools.toggle(VIEWER, PAGE, "Shop")).toBe(true);
 		expect(windows).toHaveLength(1);
 		expect(windows[0]?.loaded[0]).toMatch(/^devtools:\/\/devtools\/bundled\/inspector\.html\?wss=/);
@@ -99,6 +100,7 @@ describe("agent DevTools window", () => {
 
 	it("leaves tabs that are not cloud agent viewers to the panel's DevTools", () => {
 		const { devtools, windows } = setup(() => false);
+		expect(devtools.handles(VIEWER)).toBe(false);
 		expect(devtools.toggle(VIEWER, PAGE)).toBe(false);
 		expect(windows).toHaveLength(0);
 	});

@@ -454,12 +454,19 @@ export function createBrowserViewHost(
   };
   // Whether the active tab is an agent tab whose page has its DevTools
   // window open (agent-devtools-window.ts).
-  const agentDevToolsOpen = (session: BrowserSessionEntry): boolean => {
-    const entry = session.tabs.get(session.activeTabId);
-    return Boolean(entry?.agentTab && options.agentDevTools?.isOpen(entry.view.webContents.getURL(), entry.agentTab));
-  };
+  // The viewer URL each agent tab's DevTools window was opened with: a
+  // reconnect can move the tab's viewer to another origin, and the window
+  // stays the one for the old.
+  const agentDevToolsViewer = new WeakMap<BrowserEntry, string>();
+  const agentDevToolsUrl = (entry: BrowserEntry): string =>
+    agentDevToolsViewer.get(entry) ?? entry.view.webContents.getURL();
+  const agentDevToolsOpenFor = (entry: BrowserEntry | undefined): boolean =>
+    Boolean(entry?.agentTab && options.agentDevTools?.isOpen(agentDevToolsUrl(entry), entry.agentTab));
+  const agentDevToolsOpen = (session: BrowserSessionEntry): boolean =>
+    agentDevToolsOpenFor(session.tabs.get(session.activeTabId));
   const closeAgentDevTools = (entry: BrowserEntry): void => {
-    if (entry.agentTab) options.agentDevTools?.close(entry.view.webContents.getURL(), entry.agentTab);
+    if (entry.agentTab) options.agentDevTools?.close(agentDevToolsUrl(entry), entry.agentTab);
+    agentDevToolsViewer.delete(entry);
   };
   const pushDevToolsState = (
     session: BrowserSessionEntry,
@@ -1784,6 +1791,9 @@ export function createBrowserViewHost(
     pushNavState(options, next);
     pushFindState(next);
     if (notify) pushTabsState(options, session, { kind: "selected", tabId });
+    // The panel's DevTools would follow to the viewer of a tab whose page
+    // has its own DevTools window open: close it instead.
+    if (session.devtools && agentDevToolsOpenFor(next)) destroyDevTools(session);
     // Every selection: an agent tab's DevTools window is open or not per tab.
     pushDevToolsState(session);
     if (session.devtools && session.devtools.desiredTabId !== tabId) {
@@ -2314,18 +2324,24 @@ export function createBrowserViewHost(
     if (operation === "close" && session.tabs.size) closeAgentDevTools(activeEntry(session));
     if ((operation === "open" || operation === "toggle") && options.agentDevTools && session.tabs.size) {
       const entry = activeEntry(session);
-      if (entry.agentTab) {
-        const viewerUrl = entry.view.webContents.getURL();
+      const viewerUrl = entry.view.webContents.getURL();
+      // A cloud agent tab never gets the viewer's own DevTools, even while
+      // its page is not known yet or has no DevTools window to open.
+      if (entry.agentTab !== undefined && options.agentDevTools.handles(viewerUrl)) {
         const title = entry.state.title;
-        const handled = operation === "open"
-          ? options.agentDevTools.open(viewerUrl, entry.agentTab, title)
-          : options.agentDevTools.toggle(viewerUrl, entry.agentTab, title);
-        if (handled) {
+        if (agentDevToolsOpenFor(entry)) {
+          if (operation === "toggle") closeAgentDevTools(entry);
+          else options.agentDevTools.open(agentDevToolsUrl(entry), entry.agentTab, title);
+          return pushDevToolsState(session);
+        }
+        agentDevToolsViewer.delete(entry);
+        if (options.agentDevTools.open(viewerUrl, entry.agentTab || undefined, title)) {
+          agentDevToolsViewer.set(entry, viewerUrl);
           // The panel's DevTools, followed here from another tab, would
           // inspect the viewer: the page's own window takes over.
           if (session.devtools) destroyDevTools(session);
-          return pushDevToolsState(session);
         }
+        return pushDevToolsState(session);
       }
     }
     switch (operation) {
