@@ -1581,6 +1581,61 @@ describe("send keys", () => {
 		expect(onSend.mock.calls[1]?.[1]).toBeUndefined();
 	});
 
+	it("leaves Cloud disclosure mouse events and focus alone", () => {
+		const { field } = renderComposer({ commandError: "Cloud failed", commandErrorDetail: "raw request: req-1" });
+		const summary = screen.getByText("Details");
+		summary.focus();
+		expect(fireEvent.mouseDown(summary, { button: 0 })).toBe(true);
+		expect(summary).toHaveFocus();
+		expect(fireEvent.mouseDown(screen.getByText("raw request: req-1"), { button: 0 })).toBe(true);
+		expect(field).not.toHaveFocus();
+		fireEvent.mouseDown(field.closest("form")!, { button: 0 });
+		expect(field).toHaveFocus();
+	});
+
+	it("keeps focus on a Cloud error disclosure when the window regains focus", () => {
+		const { field } = renderComposer({ autoFocus: true, commandError: "Cloud failed", commandErrorDetail: "raw request: req-1" });
+		const summary = screen.getByText("Details");
+		summary.focus();
+		act(() => window.dispatchEvent(new Event("focus")));
+		expect(summary).toHaveFocus();
+		expect(field).not.toHaveFocus();
+	});
+
+	it("shows one alert: a newer local send failure takes the Cloud failure's place, details included", async () => {
+		const send = vi.fn().mockRejectedValue(new Error("local send failed"));
+		const { field } = renderComposer({ onSend: send, commandError: "Cloud failed", commandErrorDetail: "raw request: req-1" });
+		expect(screen.getByText("Cloud failed")).toBeInTheDocument();
+		expect(screen.getByText("raw request: req-1")).toBeInTheDocument();
+		await typeInComposer(field, "hello");
+		fireEvent.keyDown(field, { key: "Enter" });
+		await waitFor(() => expect(send).toHaveBeenCalled());
+		await waitFor(() => expect(screen.queryByText("Cloud failed")).not.toBeInTheDocument());
+		expect(screen.queryByText("raw request: req-1")).not.toBeInTheDocument();
+		expect(screen.getAllByRole("alert")).toHaveLength(1);
+	});
+
+	it("hides the drawn placeholder while describing the editor", () => {
+		const { field } = renderComposer({ emptyPlaceholder: "Write a message", promptSuggestion: { id: "a11y", text: "Explain the fix." } });
+		expect(field).toHaveAttribute("aria-description", "Write a message");
+		expect(field).toHaveAccessibleDescription(expect.stringContaining("Explain the fix."));
+		expect(field).toHaveAccessibleDescription(expect.stringContaining("Write a message"));
+		expect(screen.getByTestId("prompt-suggestion").closest('[aria-hidden="true"]')).not.toBeNull();
+	});
+
+	it("describes the field with its hint only while it is empty", async () => {
+		const { field } = renderComposer({ emptyPlaceholder: "Write a message" });
+		expect(field).toHaveAccessibleDescription("Write a message");
+		await typeInComposer(field, "hello");
+		await waitFor(() => expect(field).not.toHaveAttribute("aria-description"));
+	});
+
+	it("keeps the placeholder description when there is no suggestion", () => {
+		const { field } = renderComposer({ emptyPlaceholder: "Write a message" });
+		expect(field).toHaveAttribute("aria-description", "Write a message");
+		expect(field).not.toHaveAttribute("aria-describedby");
+	});
+
 	it("renders command failures from the live surface", () => {
 		render(<ChatComposer onSend={vi.fn()} commandError="The approval could not be submitted" />);
 		expect(screen.getByRole("alert")).toHaveTextContent("The approval could not be submitted");
@@ -3524,14 +3579,15 @@ describe("unavailable states", () => {
 		render(<ChatComposer onSend={vi.fn()} disabled notice={<div data-composer-notice>Another writer</div>} queuedDock={<div>Queued message</div>} approval={<button onClick={approve}>Approve command</button>} />);
 		const notice = screen.getByText("Another writer");
 		expect(notice.previousElementSibling).toHaveAttribute("data-testid", "queued-composer-dock");
-		expect(notice.nextElementSibling?.tagName).toBe("FORM");
+		expect(notice.parentElement).toHaveClass("chat-composer-floating-stack");
+		expect(notice.parentElement?.nextElementSibling?.tagName).toBe("FORM");
 		await userEvent.click(screen.getByRole("button", { name: "Approve command" }));
 		expect(approve).toHaveBeenCalledOnce();
 	});
 
 	it("explains a stopped controller and refuses to send", async () => {
 		const { onSend, field } = renderComposer({ disabled: true, skills: SKILLS });
-		expect(field).toHaveAttribute("aria-placeholder", expect.stringContaining("not connected"));
+		expect(field).toHaveAccessibleDescription(expect.stringContaining("not connected"));
 		expect(field).toHaveAttribute("contenteditable", "false");
 		expect(field).toHaveAttribute("aria-readonly", "true");
 		expect(field).toHaveAttribute("tabindex", "-1");
@@ -3555,10 +3611,7 @@ describe("unavailable states", () => {
 
 	it("says a mid-turn message will be held", () => {
 		const { field } = renderComposer({ willQueue: true });
-		expect(field).toHaveAttribute(
-			"aria-placeholder",
-			"Next message you send will be queued",
-		);
+		expect(field).toHaveAccessibleDescription("Next message you send will be queued");
 	});
 
 	it("turns the primary composer action into stop while the agent is working and the draft is empty", async () => {
@@ -4225,7 +4278,7 @@ describe("queue hint while a send waits for its turn", () => {
 		// and has no turn to queue behind.
 		await waitFor(() => expect(drawnPlaceholder(field)).toBe(QUEUED));
 		expect(field.textContent).toBe("");
-		expect(field).toHaveAttribute("aria-placeholder", QUEUED);
+		expect(field).toHaveAccessibleDescription(QUEUED);
 
 		// A task later the surface is busy with the send and has its echo.
 		view.rerender(<ChatComposer {...props} busy sendPending willQueue />);
@@ -4244,8 +4297,8 @@ describe("queue hint while a send waits for its turn", () => {
 		view.rerender(<ChatComposer {...props} promptSuggestion={{ id: "after", text: "Open a PR" }} />);
 		await waitFor(() => expect(drawnPlaceholder(field)).toBe("suggestion: Open a PR"));
 		view.rerender(<ChatComposer {...props} />);
-		await waitFor(() => expect(drawnPlaceholder(field)).toBe("Message the agent"));
-		expect(field).toHaveAttribute("aria-placeholder", "Message the agent");
+		await waitFor(() => expect(drawnPlaceholder(field)).toBe("Ask anything, / for skills, @ for context"));
+		expect(field).toHaveAccessibleDescription("Ask anything, / for skills, @ for context");
 	});
 
 	it("draws the queue hint from the frame a memory-only send clears the box", async () => {
@@ -4283,7 +4336,9 @@ describe("queue hint while a send waits for its turn", () => {
 
 		await waitFor(() => expect(field).toHaveTextContent("Ship it"));
 		expect(stop()).toEqual([null, QUEUED, null]);
-		expect(field).toHaveAttribute("aria-placeholder", "Message the agent");
+		// The draft is back, so no empty-field hint (queued or not) describes it.
+		expect(field).not.toHaveAccessibleDescription(QUEUED);
+		expect(field).not.toHaveAttribute("aria-description");
 		// Nothing was sent, so emptying the box offers the earlier suggestion again.
 		act(() => clearLexicalEditor(field));
 		await waitFor(() => expect(drawnPlaceholder(field)).toBe("suggestion: Run the tests"));
@@ -4301,7 +4356,7 @@ describe("queue hint while a send waits for its turn", () => {
 		// Accepted and finished before the composer saw a running turn: the
 		// surface reports nothing to queue behind, so the box is idle at once.
 		view.rerender(<ChatComposer {...props} />);
-		await waitFor(() => expect(drawnPlaceholder(field)).toBe("Message the agent"));
+		await waitFor(() => expect(drawnPlaceholder(field)).toBe("Ask anything, / for skills, @ for context"));
 	});
 
 	it("previews restored staged images from assetSessionId and skips bogus URLs when assetSessionId is empty", () => {
@@ -4337,5 +4392,60 @@ describe("queue hint while a send waits for its turn", () => {
 		expect(img?.getAttribute("src")).toBe(
 			"http://127.0.0.1:4000/api/v1/sessions/proj-1-42/preview/files/.ao/attachments/attachment-1.png",
 		);
+	});
+
+	it("syncs --composer-float-height on [data-composer-placement] via ResizeObserver and clears it on unmount", () => {
+		const originalResizeObserver = window.ResizeObserver;
+		const observers: Array<{ target?: Element; callback: ResizeObserverCallback; disconnected: boolean }> = [];
+		class StubResizeObserver {
+			record: { target?: Element; callback: ResizeObserverCallback; disconnected: boolean };
+			constructor(callback: ResizeObserverCallback) {
+				this.record = { callback, disconnected: false };
+				observers.push(this.record);
+			}
+			observe(target: Element) { this.record.target = target; }
+			unobserve() {}
+			disconnect() { this.record.disconnected = true; }
+		}
+		window.ResizeObserver = StubResizeObserver as unknown as typeof ResizeObserver;
+		let stackHeight = 31.2;
+		const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+			if (this.classList.contains("chat-composer-floating-stack")) {
+				return { width: 600, height: stackHeight, top: 0, left: 0, right: 600, bottom: stackHeight, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+			}
+			return { width: 0, height: 0, top: 0, left: 0, right: 0, bottom: 0, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+		});
+
+		try {
+			const view = render(
+				<div data-composer-placement="dock">
+					<ChatComposer onSend={vi.fn()} notice={<div className="chat-composer-tasks">Running</div>} />
+				</div>,
+			);
+			const placement = view.container.querySelector<HTMLElement>("[data-composer-placement='dock']")!;
+			const stack = view.container.querySelector<HTMLElement>(".chat-composer-floating-stack")!;
+			const observer = observers.find((entry) => entry.target === stack);
+			expect(observer).toBeDefined();
+			expect(placement.style.getPropertyValue("--composer-float-height")).toBe("32px");
+
+			stackHeight = 84;
+			act(() => { observer!.callback([], {} as ResizeObserver); });
+			expect(placement.style.getPropertyValue("--composer-float-height")).toBe("84px");
+
+			stackHeight = 0;
+			act(() => { observer!.callback([], {} as ResizeObserver); });
+			expect(placement.style.getPropertyValue("--composer-float-height")).toBe("");
+
+			stackHeight = 48;
+			act(() => { observer!.callback([], {} as ResizeObserver); });
+			expect(placement.style.getPropertyValue("--composer-float-height")).toBe("48px");
+
+			view.rerender(<div data-composer-placement="dock" />);
+			expect(observer!.disconnected).toBe(true);
+			expect(placement.style.getPropertyValue("--composer-float-height")).toBe("");
+		} finally {
+			rectSpy.mockRestore();
+			window.ResizeObserver = originalResizeObserver;
+		}
 	});
 });

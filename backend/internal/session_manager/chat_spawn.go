@@ -12,6 +12,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionenv"
 )
 
 // The chat-mode controller launch.
@@ -429,9 +430,11 @@ func (m *Manager) aoMCPServers(ctx context.Context, harness domain.AgentHarness,
 		return nil
 	}
 	// AO_DATA_DIR too: a harness may start the server with exactly this env, and
-	// without it config.Load needs $HOME to find the data dir.
-	serverEnv := make(map[string]string, 4)
-	for _, key := range []string{EnvSessionID, EnvRunFile, EnvDataDir} {
+	// without it config.Load needs $HOME to find the data dir. AO_BOT_ID tells a
+	// bot's session, which has no project, so session_spawn starts the bot's
+	// worker as `ao spawn` does.
+	serverEnv := make(map[string]string, 5)
+	for _, key := range []string{EnvSessionID, EnvRunFile, EnvDataDir, sessionenv.EnvBotID} {
 		if value := env[key]; value != "" {
 			serverEnv[key] = value
 		}
@@ -444,6 +447,9 @@ func (m *Manager) aoMCPServers(ctx context.Context, harness domain.AgentHarness,
 		}
 		serverEnv[envComputerUseTarget] = target
 		m.bindComputerUse(domain.SessionID(env[EnvSessionID]), target)
+	}
+	if m.canvasEnabled(ctx) {
+		serverEnv[envCanvas] = "1"
 	}
 	command, args := mcpServerCommand(executable)
 	return []ports.ChatMCPServerConfig{{

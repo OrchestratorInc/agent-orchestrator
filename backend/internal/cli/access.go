@@ -119,9 +119,13 @@ func newTokenCommand(ctx *commandContext) *cobra.Command {
 
 An agent that sets AO_TOKEN to a token is held to the token's grant: a level,
 limited to projects when you name them. read looks. operate also runs work:
-it starts, messages and stops sessions, answers their questions and merges
-PRs. manage also changes setup and deletes. With remote access on, the same
-token works from another machine as a bearer token.
+it starts, messages, forks, restores and stops sessions, answers their
+questions, adds projects, runs reviews, creates and edits automations, and
+claims and merges PRs. manage also changes setup and deletes. A token limited
+to projects is refused every action that reaches all projects at once, such
+as listing or adding projects, search, automations and PR merges.
+ao actions ls lists every action and the level it needs. With remote access
+on, the same token works from another machine as a bearer token.
 
 Only read is a hard limit. A token that can start or message a session can
 have that session run any command as you, so give operate or manage only to
@@ -358,7 +362,7 @@ func actionRequest(action accessActionDTO, input map[string]any) (path string, b
 
 func callTimeout(action string) time.Duration {
 	switch action {
-	case "session.spawn", "orchestrator.spawn", "session.restore":
+	case "session.spawn", "orchestrator.spawn", "orchestrator.delegate", "session.restore":
 		return 0
 	}
 	return commandTimeout

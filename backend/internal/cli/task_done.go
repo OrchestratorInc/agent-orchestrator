@@ -393,7 +393,7 @@ func untilDoneView(res taskResult) taskResult {
 	if res.followUp.reply != "" {
 		fullCap := 0
 		res.reply = res.followUp.reply
-		res.replyCommand = transcriptCommand(session, 1, res.followUp.replySequence+1, &fullCap, "")
+		res.replyCommand = transcriptCommand(session, 1, res.followUp.replySequence+1, &fullCap, "", "")
 	}
 	return res
 }

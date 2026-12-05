@@ -2019,6 +2019,9 @@ func TestTurnCarriesBriefMatchesTheCompleteBrief(t *testing.T) {
 		{"Do not Reply OK", false},
 		{"Reply OK please", false},
 		{"[from repo-9] Do not Reply OK", false},
+		{"[via api-bot] Reply OK", true},
+		{"[via api-bot #7] Reply OK", true},
+		{"[via api-bot] Do not Reply OK", false},
 	} {
 		if got := turnCarriesBrief(tc.request, n, h); got != tc.want {
 			t.Errorf("turnCarriesBrief(%q) = %v, want %v", tc.request, got, tc.want)
