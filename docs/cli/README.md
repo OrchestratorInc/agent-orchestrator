@@ -108,9 +108,11 @@ tok_...  notes-bot  operate  notes-app  2026-12-12 04:58  2026-12-05 04:58
 Set `AO_TOKEN` in the caller's environment. The CLI sends it to the daemon on
 this machine.
 
-- A value that does not start with `aoa_` is refused with exit `5`. It is never
-  treated as no token.
+- A value that does not start with `aoa_` is refused with exit `5` and
+  `AO_TOKEN is not an agent token`. It is never treated as no token.
 - A revoked or expired token is refused with exit `5` and `AGENT_TOKEN_INVALID`.
+- The `ao task` commands report both as a failed task instead; see
+  [Exit codes](#exit-codes-and---json).
 - Inside an Orchestrator session the CLI does not send `AO_TOKEN`, so a token
   in a shell profile cannot limit the app's own sessions. `ao whoami` warns
   when it is set there.
@@ -153,8 +155,8 @@ Most actions have a typed command (`ao session get`, `ao send`). For the rest,
 `ao actions show <action>` prints the input as JSON (path and query parameters
 and the body schema), and `ao call <action> --input '<json>'` runs it. Keys that
 name a path or query parameter go there; the rest form the body. `--input -`
-reads the JSON from stdin. `ao call` prints the daemon's JSON answer, or an
-empty line when the action answers with no body, such as `automation.delete`.
+reads the JSON from stdin. `ao call` prints the daemon's JSON answer. When the
+action answers with no body, such as `automation.delete`, it prints nothing.
 
 ```console
 $ ao call session.get --input '{"sessionId":"notes-app-1"}'
@@ -255,9 +257,10 @@ this grant is read, and session.send needs operate
 | `4` | Still going when the wait ended. Do not start it again. |
 | `5` | Refused by the grant or the token. Do not retry; tell the person what was refused. |
 
-`ao task start`, `status` and `wait` report a refused call or an invalid token
-as a failed task: exit `1`, with `GRANT_REFUSED` or `AGENT_TOKEN_INVALID` in
-`reason`. For `status` and `wait` the task itself may still be running.
+`ao task start`, `status` and `wait` report a refused call or a bad token as a
+failed task: exit `1`, with `GRANT_REFUSED`, `AGENT_TOKEN_INVALID` or
+`AO_TOKEN is not an agent token` in `reason`. For `status` and `wait` the task
+itself may still be running.
 
 These commands print JSON with `--json`: `ao task start|status|wait`,
 `ao spawn`, `ao send`, `ao session get|ls|wait|history|kill|interrupt|restore|rename|delete|cleanup|fork`,
