@@ -31,7 +31,7 @@ var actions = map[string]struct{}{
 // AppHighlightTargets are the parts of the desktop app `ao app highlight` can
 // outline. Named, not CSS selectors, so a redesign cannot break an agent's
 // prompt; each is a data-ao-target attribute in the renderer.
-var AppHighlightTargets = []string{"add-project", "new-chat", "board", "settings-agents", "mobile-pair", "cloud-sign-in"}
+var AppHighlightTargets = []string{"add-project", "new-session", "new-chat", "board", "settings-agents", "mobile-pair", "cloud-sign-in"}
 
 // AppHighlightNoteMax caps the note shown beside the outline, in characters.
 const AppHighlightNoteMax = 80

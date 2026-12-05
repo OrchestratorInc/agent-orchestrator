@@ -80,7 +80,7 @@ ends the chat, and the app starts that project's orchestrator and opens it.
 `ao app highlight <target> [--note "..."]` outlines a named part of the app
 for 10 seconds or until clicked, and prints `shown` or `not_visible`. Any
 session can use it. Targets are `data-ao-target` attributes in the renderer:
-`add-project`, `new-chat`, `board`, `settings-agents`, `mobile-pair`,
+`add-project`, `new-session`, `new-chat`, `board`, `settings-agents`, `mobile-pair`,
 `cloud-sign-in`. The path is CLI, `POST /api/v1/browser/commands` (action
 `app-highlight`, validated in `service/browser`), the desktop's browser
 runtime, then `main/browser-host/app-highlight.ts`, which calls the window

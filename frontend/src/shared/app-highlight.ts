@@ -4,7 +4,7 @@
  * selectors so a redesign cannot break an agent's prompt. The daemon
  * (service/browser) and the CLI keep the same list.
  */
-export const APP_HIGHLIGHT_TARGETS = ["add-project", "new-chat", "board", "settings-agents", "mobile-pair", "cloud-sign-in"] as const;
+export const APP_HIGHLIGHT_TARGETS = ["add-project", "new-session", "new-chat", "board", "settings-agents", "mobile-pair", "cloud-sign-in"] as const;
 export type AppHighlightTarget = (typeof APP_HIGHLIGHT_TARGETS)[number];
 
 /** What the agent hears back: drawn, or that part of the app is not on screen. */

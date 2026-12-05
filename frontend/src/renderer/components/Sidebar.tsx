@@ -2568,6 +2568,7 @@ function ScratchpadSection({
 													size="icon-xs"
 													variant="quiet"
 													data-telemetry-id="sidebar.project_new_session"
+													data-ao-target="new-session"
 													aria-label={t("shell.openNewAgent")}
 													className={ROW_ACTION_BUTTON_CLASS}
 													onClick={() => requestNewTask(STANDALONE_WORKSPACE_ID)}

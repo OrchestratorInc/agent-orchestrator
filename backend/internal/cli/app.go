@@ -13,7 +13,7 @@ import (
 
 // appHighlightTargets mirrors the daemon's list (service/browser), which
 // validates again; the CLI checks first for a clear usage error.
-var appHighlightTargets = []string{"add-project", "new-chat", "board", "settings-agents", "mobile-pair", "cloud-sign-in"}
+var appHighlightTargets = []string{"add-project", "new-session", "new-chat", "board", "settings-agents", "mobile-pair", "cloud-sign-in"}
 
 const appHighlightNoteMax = 80
 

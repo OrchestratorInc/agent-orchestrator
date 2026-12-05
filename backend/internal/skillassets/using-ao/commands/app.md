@@ -16,6 +16,7 @@ ao app highlight <target> [--note "<text>"] [--json]
 | Target | What it outlines |
 |---|---|
 | `add-project` | The sidebar's add project (+) button |
+| `new-session` | The + next to Sessions in the sidebar (a new chat outside any project) |
 | `new-chat` | The New task button at the top of a project's chat or board |
 | `board` | The Board button at the top of a project's orchestrator chat |
 | `settings-agents` | Agents in the Settings list (only while Settings is open) |

@@ -1524,7 +1524,7 @@ The chat's typed text is never sent: only closed values, counts and buckets.
 
 `ao app highlight` (any session, including the chat's agent) sends
 `ao.app.highlight_shown` once per highlight: `target` (`add-project`,
-`new-chat`, `board`, `settings-agents`, `mobile-pair`, `cloud-sign-in`),
+`new-session`, `new-chat`, `board`, `settings-agents`, `mobile-pair`, `cloud-sign-in`),
 `source` (`onboarding_chat` for the chat's agent, otherwise `session`) and
 `outcome` (`clicked`, `timed_out`, `not_visible`).
 
