@@ -25160,6 +25160,10 @@ components:
           type: string
         sessionId:
           type: string
+        url:
+          description: Web address that opens the new session in the Orchestrator
+            app on a computer or phone, or offers to install it.
+          type: string
       required:
       - sessionId
       - displayName
@@ -26023,6 +26027,10 @@ components:
           type: boolean
         updatedAt:
           format: date-time
+          type: string
+        url:
+          description: Web address that opens this session in the Orchestrator app
+            on a computer or phone, or offers to install it.
           type: string
         workspaceCleanup:
           enum:
@@ -31245,6 +31253,10 @@ components:
         ok:
           type: boolean
         sessionId:
+          type: string
+        url:
+          description: Web address that opens this session in the Orchestrator app
+            on a computer or phone, or offers to install it.
           type: string
       required:
       - ok

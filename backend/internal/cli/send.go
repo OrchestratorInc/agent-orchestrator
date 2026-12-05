@@ -31,6 +31,7 @@ type sendOptions struct {
 // sendResult is what `ao send --json` prints.
 type sendResult struct {
 	SessionID       string                  `json:"sessionId"`
+	URL             string                  `json:"url,omitempty"`
 	ClientMessageID string                  `json:"clientMessageId,omitempty"`
 	Delivery        *steerOrSendAPIResponse `json:"delivery,omitempty"`
 	Wait            *sessionWaitResult      `json:"wait,omitempty"`
@@ -94,6 +95,7 @@ func newSendCommand(ctx *commandContext) *cobra.Command {
 			if err := ctx.sendMessage(cmd.Context(), opts); err != nil || opts.result == nil {
 				return err
 			}
+			opts.result.URL = ctx.sessionURL(cmd.Context(), opts.result.SessionID)
 			return writeJSON(cmd.OutOrStdout(), opts.result)
 		},
 	}
@@ -149,6 +151,7 @@ func (c *commandContext) sendAndWait(cmd *cobra.Command, opts sendOptions) error
 	if opts.result == nil {
 		return err
 	}
+	opts.result.URL = before.Session.URL
 	if wait.SessionID != "" {
 		opts.result.Wait = &wait
 	}
