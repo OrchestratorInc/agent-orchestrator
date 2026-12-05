@@ -49,11 +49,23 @@ const mergeabilityStates = new Set<SessionPRSummary["mergeability"]["state"]>([
 export const prNounKeys: Record<PRNoun, PluralMessageKey> = {
 	check: "pr.noun.check",
 	comment: "pr.noun.comment",
+	commit: "pr.noun.commit",
 	file: "pr.noun.file",
 	line: "pr.noun.line",
 	reason: "pr.noun.reason",
 	reviewer: "pr.noun.reviewer",
 };
+
+/**
+ * The PR's own commit count as the provider reports it, once its details have
+ * been read. Before then `commitCount` is the summary's 0 default, so it is
+ * left out rather than shown as "0 commits". The count is the PR's, not the
+ * local branch's, which can count commits the PR doesn't contain.
+ */
+export function prCommitCount(pr: Pick<SessionPRSummary, "commitCount" | "detailsObservedAt">): number | undefined {
+	if (!pr.detailsObservedAt) return undefined;
+	return Number.isFinite(pr.commitCount) && pr.commitCount > 0 ? pr.commitCount : undefined;
+}
 
 export function comparePRDisplaySummaries(a: SessionPRSummary, b: SessionPRSummary): number {
 	return prStateRank[a.state] - prStateRank[b.state] || a.number - b.number;

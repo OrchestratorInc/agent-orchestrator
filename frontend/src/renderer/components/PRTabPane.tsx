@@ -8,7 +8,7 @@ import { usePRNoChecksClock } from "../hooks/usePRNoChecksClock";
 import { usePRStack } from "../hooks/usePRStack";
 import { useSessionScmSummary, type SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { formatTimeCompact } from "../lib/format-time";
-import { prBrowserUrl, prCanMerge, prDetailsStatus, prDetailsStatusMessage, prHasNoChecks, prMergeQueueEntry, prMergeRoute, prReviewers, prSummaryBlockReason, samePRUrl, sessionPRDisplaySummaries, type PRDetailsStatus, type PRReviewer } from "../lib/pr-display";
+import { prBrowserUrl, prCanMerge, prCommitCount, prDetailsStatus, prDetailsStatusMessage, prHasNoChecks, prMergeQueueEntry, prMergeRoute, prNounKeys, prReviewers, prSummaryBlockReason, samePRUrl, sessionPRDisplaySummaries, type PRDetailsStatus, type PRReviewer } from "../lib/pr-display";
 import { stackBlocker, stackLayersToLand } from "../lib/pr-stack";
 import type { PRTabSection } from "../lib/pr-tabs";
 import { cn } from "../lib/utils";
@@ -344,6 +344,8 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 		);
 	}
 	const comments = prCommentCount(pr);
+	// The PR's own commits as the provider counts them, once its details are read.
+	const commitCount = prCommitCount(pr);
 
 	return (
 		<section aria-label={t("pr.tab.label", { number: pr.number })} className="@container h-full min-h-0 bg-background" data-telemetry-surface="pr_tab" data-testid="pr-tab-pane">
@@ -374,6 +376,12 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 									<span aria-hidden="true" className="text-passive">·</span>
 									<span className="min-w-0 truncate">{pr.sourceBranch}</span>
 									{pr.targetBranch ? <><ArrowRight aria-hidden="true" className="size-icon-sm shrink-0" /><span className="min-w-0 truncate">{pr.targetBranch}</span></> : null}
+								</span>
+							) : null}
+							{commitCount ? (
+								<span className="inline-flex shrink-0 items-center gap-2" data-testid="pr-tab-commit-count">
+									<span aria-hidden="true" className="text-passive">·</span>
+									<span className="tabular-nums">{`${commitCount} ${t(prNounKeys.commit, { count: commitCount })}`}</span>
 								</span>
 							) : null}
 						</div>

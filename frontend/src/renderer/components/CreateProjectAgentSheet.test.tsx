@@ -267,11 +267,12 @@ describe("CreateProjectAgentSheet", () => {
 		expect(screen.getByRole("button", { name: "Create and start" })).toBeDisabled();
 
 		await userEvent.type(screen.getByLabelText("Assignee"), "octocat");
+		await userEvent.type(screen.getByLabelText("Label"), "self-merge-candidate");
 		await userEvent.click(screen.getByRole("button", { name: "Create and start" }));
 
 		await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
 		expect(onSubmit).toHaveBeenCalledWith({
-			trackerIntake: { enabled: true, assignee: "octocat" },
+			trackerIntake: { enabled: true, assignee: "octocat", label: "self-merge-candidate" },
 		});
 	});
 
