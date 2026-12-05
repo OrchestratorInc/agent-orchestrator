@@ -1470,6 +1470,13 @@ describe("prQuickStatus", () => {
 		expect(status).toEqual({ label: "1 failing · 2 running", className: "text-error", dotClassName: "bg-error", checks: { state: "failed", count: 1, total: 4, breakdown: { passed: 1, failed: 1, running: 2, skipped: 1 } } });
 	});
 
+	it("keeps a pending run neutral while the listed checks are still the last commit's", () => {
+		// Just after a push the facts say pending while the summary still lists the old run's failure.
+		const listed = checks("failed", "passed", "passed");
+		expect(prQuickStatus({ state: "open", ci: "pending" }, listed, "failing")).toEqual({ label: "Checks running", className: "text-muted-foreground" });
+		expect(prQuickStatus({ state: "open", ci: "pending" }, listed, "pending").label).toBe("1 failing");
+	});
+
 	it("shows green when every check that ran passed and the rest were cancelled", () => {
 		const status = prQuickStatus({ state: "open", ci: "failing", mergeability: "blocked" }, checks("passed", "passed", "cancelled", "skipped"));
 		expect(status).toEqual({ label: "2/2 checks passed", className: "text-success", checks: { state: "passed", count: 2, total: 2, breakdown: { passed: 2, failed: 0, running: 0, skipped: 2 } } });
