@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -1088,13 +1089,17 @@ func TestBrokerCancelSessionCancelsActiveCommandsSkipsDestroyAndCancelsApproval(
 
 type writeDetectConn struct {
 	net.Conn
-	wrote  bool
-	err    error
-	closed bool
+	wrote   bool
+	err     error
+	closed  bool
+	writeFn func([]byte) (int, error)
 }
 
 func (c *writeDetectConn) Write(p []byte) (int, error) {
 	c.wrote = true
+	if c.writeFn != nil {
+		return c.writeFn(p)
+	}
 	if c.err != nil {
 		return 0, c.err
 	}
@@ -1148,6 +1153,107 @@ func TestBrokerExecuteWriteFailureReturnsUnavailableAndDisconnects(t *testing.T)
 	if !broker2.Status().Connected {
 		t.Fatal("broker disconnected on canceled write")
 	}
+}
+
+func TestBrokerExecuteCanceledWritePartialVsZeroBytes(t *testing.T) {
+	t.Run("zero-byte canceled write keeps connection open", func(t *testing.T) {
+		broker := New(slog.Default())
+		serverConn, clientConn := net.Pipe()
+		defer func() {
+			_ = serverConn.Close()
+			_ = clientConn.Close()
+		}()
+
+		cmdCtx, cancel := context.WithCancel(context.Background())
+		conn := &writeDetectConn{
+			Conn: serverConn,
+			writeFn: func(_ []byte) (int, error) {
+				cancel()
+				return 0, os.ErrDeadlineExceeded
+			},
+		}
+		broker.mu.Lock()
+		broker.conn = conn
+		broker.protocolVersion = ProtocolVersion
+		broker.mu.Unlock()
+
+		_, err := broker.Execute(cmdCtx, "session-1", "tabs", nil)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("Execute error = %v, want context.Canceled", err)
+		}
+		if !broker.Status().Connected || conn.closed {
+			t.Fatalf("expected connection to stay open on zero-byte canceled write (connected=%v, closed=%v)", broker.Status().Connected, conn.closed)
+		}
+	})
+
+	t.Run("partial-frame canceled write closes connection", func(t *testing.T) {
+		broker := New(slog.Default())
+		serverConn, clientConn := net.Pipe()
+		defer func() { _ = clientConn.Close() }()
+
+		cmdCtx, cancel := context.WithCancel(context.Background())
+		calls := 0
+		conn := &writeDetectConn{
+			Conn: serverConn,
+			writeFn: func(_ []byte) (int, error) {
+				calls++
+				if calls == 1 {
+					cancel()
+					return 4, os.ErrDeadlineExceeded
+				}
+				return 0, errors.New("unexpected second write")
+			},
+		}
+		broker.mu.Lock()
+		broker.conn = conn
+		broker.protocolVersion = ProtocolVersion
+		broker.mu.Unlock()
+
+		_, err := broker.Execute(cmdCtx, "session-1", "tabs", nil)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("Execute error = %v, want context.Canceled", err)
+		}
+		if broker.Status().Connected || !conn.closed {
+			t.Fatalf("broker kept corrupted connection open after partial-frame canceled write (connected=%v, closed=%v)", broker.Status().Connected, conn.closed)
+		}
+	})
+
+	t.Run("complete-frame canceled write sends cancel frame and keeps connection open", func(t *testing.T) {
+		broker := New(slog.Default())
+		serverConn, clientConn := net.Pipe()
+		defer func() {
+			_ = serverConn.Close()
+			_ = clientConn.Close()
+		}()
+
+		var writes []string
+		cmdCtx, cancel := context.WithCancel(context.Background())
+		conn := &writeDetectConn{
+			Conn: serverConn,
+			writeFn: func(p []byte) (int, error) {
+				writes = append(writes, string(p))
+				if len(writes) == 1 {
+					cancel()
+				}
+				return len(p), nil
+			},
+		}
+		broker.mu.Lock()
+		broker.conn = conn
+		broker.protocolVersion = ProtocolVersion
+		broker.mu.Unlock()
+
+		_, err := broker.Execute(cmdCtx, "session-1", "tabs", nil)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("Execute error = %v, want context.Canceled", err)
+		}
+		if !broker.Status().Connected || conn.closed {
+			t.Fatalf("broker disconnected after complete-frame canceled write (connected=%v, closed=%v)", broker.Status().Connected, conn.closed)
+		}
+		if len(writes) != 2 || !strings.Contains(writes[0], `"type":"command"`) || !strings.Contains(writes[1], `"type":"cancel"`) {
+			t.Fatalf("writes = %q, want command frame followed by cancel frame", writes)
+		}
+	})
 }
 
 func TestBrokerExecuteRunRequiresProtocolV4UnderLock(t *testing.T) {

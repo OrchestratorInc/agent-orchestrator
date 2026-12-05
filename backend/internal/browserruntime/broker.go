@@ -397,7 +397,7 @@ func (b *Broker) Execute(ctx context.Context, sessionID domain.SessionID, action
 		Action:    action,
 		Args:      args,
 	}
-	if err := b.write(cmdCtx, conn, msg); err != nil {
+	if outcome, err := b.writeFrame(cmdCtx, conn, msg); err != nil {
 		// Classify cancellation before removePending cancels cmdCtx so a
 		// transport write failure is never misreported as context.Canceled.
 		canceled := cmdCtx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
@@ -406,10 +406,12 @@ func (b *Broker) Execute(ctx context.Context, sessionID domain.SessionID, action
 			cancelErr = err
 		}
 		b.removePending(requestID)
+		if outcome == writePartial || !canceled {
+			b.disconnect(conn, fmt.Errorf("write browser command: %w", err))
+		}
 		if canceled {
 			return Result{}, cancelErr
 		}
-		b.disconnect(conn, fmt.Errorf("write browser command: %w", err))
 		return Result{}, ErrUnavailable
 	}
 
@@ -432,7 +434,9 @@ func (b *Broker) Execute(ctx context.Context, sessionID domain.SessionID, action
 		default:
 		}
 		cancelCtx, cancel := context.WithTimeout(context.Background(), time.Second)
-		_ = b.write(cancelCtx, conn, wireMessage{Type: "cancel", RequestID: requestID})
+		if outcome, err := b.writeFrame(cancelCtx, conn, wireMessage{Type: "cancel", RequestID: requestID}); err != nil && outcome == writePartial {
+			b.disconnect(conn, fmt.Errorf("write browser cancel: %w", err))
+		}
 		cancel()
 		return Result{}, cmdCtx.Err()
 	}
@@ -692,18 +696,38 @@ func (b *Broker) runLiveness(ctx context.Context, conn net.Conn) {
 			return
 		}
 		pingCtx, cancel := context.WithTimeout(ctx, time.Second)
-		err := b.write(pingCtx, conn, wireMessage{Type: "ping"})
+		outcome, err := b.writeFrame(pingCtx, conn, wireMessage{Type: "ping"})
 		cancel()
 		if err != nil {
 			b.log.Debug("browser runtime ping failed", "err", err)
+			if outcome == writePartial {
+				b.disconnect(conn, fmt.Errorf("write browser ping: %w", err))
+				return
+			}
 		}
 	}
 }
 
+type writeOutcome int
+
+const (
+	writeNone writeOutcome = iota
+	writePartial
+	writeComplete
+)
+
 func (b *Broker) write(ctx context.Context, conn net.Conn, msg any) error {
+	_, err := b.writeFrame(ctx, conn, msg)
+	return err
+}
+
+func (b *Broker) writeFrame(ctx context.Context, conn net.Conn, msg any) (writeOutcome, error) {
+	if err := ctx.Err(); err != nil {
+		return writeNone, err
+	}
 	select {
 	case <-ctx.Done():
-		return ctx.Err()
+		return writeNone, ctx.Err()
 	case <-b.writeGate:
 	}
 	defer func() { b.writeGate <- struct{}{} }()
@@ -713,7 +737,7 @@ func (b *Broker) write(ctx context.Context, conn net.Conn, msg any) error {
 		deadline = requested
 	}
 	if err := conn.SetWriteDeadline(deadline); err != nil {
-		return err
+		return writeNone, err
 	}
 	interruptDone := make(chan struct{})
 	stop := context.AfterFunc(ctx, func() {
@@ -724,11 +748,13 @@ func (b *Broker) write(ctx context.Context, conn net.Conn, msg any) error {
 	if err == nil && len(frame)+1 > maxRuntimeFrameBytes {
 		err = fmt.Errorf("browser runtime frame exceeds %d bytes", maxRuntimeFrameBytes)
 	}
+	totalWritten := 0
 	if err == nil {
 		frame = append(frame, '\n')
 		for len(frame) > 0 && err == nil {
 			var written int
 			written, err = conn.Write(frame)
+			totalWritten += written
 			if written == 0 && err == nil {
 				err = io.ErrShortWrite
 				break
@@ -736,7 +762,7 @@ func (b *Broker) write(ctx context.Context, conn net.Conn, msg any) error {
 			frame = frame[written:]
 		}
 	}
-	writeComplete := err == nil && len(frame) == 0
+	writeDone := err == nil && len(frame) == 0
 	if !stop() {
 		<-interruptDone
 	}
@@ -746,8 +772,12 @@ func (b *Broker) write(ctx context.Context, conn net.Conn, msg any) error {
 	// ctx.Err here would make the delivered command impossible to cancel —
 	// Execute would bail out of the error path without writing the cancel
 	// frame, hanging any test/client waiting to read it.
-	if writeComplete {
-		return nil
+	if writeDone {
+		return writeComplete, nil
+	}
+	outcome := writeNone
+	if totalWritten > 0 {
+		outcome = writePartial
 	}
 	// The write failed. Surface a context error when applicable rather than
 	// a raw i/o timeout. The write deadline (derived from the context
@@ -755,12 +785,12 @@ func (b *Broker) write(ctx context.Context, conn net.Conn, msg any) error {
 	// deadline can fire microseconds before the context timer, so ctx.Err()
 	// may still be nil when we reach here.
 	if ctx.Err() != nil {
-		return ctx.Err()
+		return outcome, ctx.Err()
 	}
 	if requested, ok := ctx.Deadline(); ok && !time.Now().Before(requested) {
-		return context.DeadlineExceeded
+		return outcome, context.DeadlineExceeded
 	}
-	return err
+	return outcome, err
 }
 
 var errRuntimeBusy = &CommandError{Code: "BROWSER_RUNTIME_BUSY", Message: "Another browser runtime is already connected"}
