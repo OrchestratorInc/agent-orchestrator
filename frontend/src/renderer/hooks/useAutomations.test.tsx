@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { useAutomations, useCreateAutomation } from "./useAutomations";
+import { automationsQueryKey, useAutomations, useCreateAutomation, useRunAutomationNow, type Automation } from "./useAutomations";
 
 const { getMock, postMock } = vi.hoisted(() => ({ getMock: vi.fn(), postMock: vi.fn() }));
 
@@ -57,5 +57,18 @@ describe("useAutomations", () => {
 
 		expect(postMock).toHaveBeenCalledWith("/api/v1/automations", { body: expect.objectContaining({ projectId: "", harness: "codex" }) });
 		expect(created?.projectId).toBe("__standalone__");
+	});
+
+	it("queues a run now and shows it waiting on the automation at once", async () => {
+		postMock.mockResolvedValue({ data: { run: { id: "run-1", automationId: "a1", status: "pending", scheduledFor: "2026-12-05T09:00:00Z" } }, error: undefined });
+		getMock.mockResolvedValue({ data: { automations: [], runs: [] }, error: undefined });
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		queryClient.setQueryData<Automation[]>(automationsQueryKey, [{ id: "a1" } as Automation]);
+		const { result } = renderHook(() => useRunAutomationNow(), { wrapper: wrapper(queryClient) });
+
+		await act(async () => { await result.current.mutateAsync("a1"); });
+
+		expect(postMock).toHaveBeenCalledWith("/api/v1/automations/{automationId}/runs", { params: { path: { automationId: "a1" } } });
+		expect(queryClient.getQueryData<Automation[]>(automationsQueryKey)?.[0]?.latestRun).toEqual({ id: "run-1", status: "pending", scheduledFor: "2026-12-05T09:00:00Z" });
 	});
 });

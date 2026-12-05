@@ -105,3 +105,28 @@ export function useAutomationRuns(id: string | null) {
 		refetchInterval: 15_000,
 	});
 }
+
+/** Queues one run of a local automation now; the daemon starts it on its next pass. */
+export function useRunAutomationNow() {
+	const client = useQueryClient();
+	const refresh = (id: string) => {
+		void client.invalidateQueries({ queryKey: automationsQueryKey, exact: true });
+		void client.invalidateQueries({ queryKey: ["automations", id, "runs"] });
+	};
+	return useMutation({
+		mutationFn: async (id: string) => {
+			const { data, error } = await apiClient.POST("/api/v1/automations/{automationId}/runs", { params: { path: { automationId: id } } });
+			if (error) throw apiErrorException(error);
+			if (!data) throw new Error("Automation run response was empty");
+			return data.run;
+		},
+		onSuccess: (run) => {
+			// Show the queued run at once, so Run now stays off until it starts.
+			client.setQueryData<Automation[]>(automationsQueryKey, (current) => current?.map((item) => item.id === run.automationId
+				? { ...item, latestRun: { id: run.id, status: run.status, scheduledFor: run.scheduledFor } }
+				: item));
+			refresh(run.automationId);
+		},
+		onError: (_error, id) => refresh(id),
+	});
+}

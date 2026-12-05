@@ -117,6 +117,7 @@ var catalog = []Action{
 	everyProject("automation.runs", LevelRead, http.MethodGet, "/api/v1/automations/{automationId}/runs"),
 	everyProject("automation.create", LevelOperate, http.MethodPost, "/api/v1/automations"),
 	everyProject("automation.update", LevelOperate, http.MethodPatch, "/api/v1/automations/{automationId}"),
+	everyProject("automation.run", LevelOperate, http.MethodPost, "/api/v1/automations/{automationId}/runs"),
 	everyProject("automation.delete", LevelManage, http.MethodDelete, "/api/v1/automations/{automationId}"),
 
 	machine("agent.list", LevelRead, http.MethodGet, "/api/v1/agents"),
