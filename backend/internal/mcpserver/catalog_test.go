@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -205,19 +206,28 @@ func TestAResultOverTheCapIsAnErrorWithoutStructuredContent(t *testing.T) {
 
 func TestAWriteOverTheCapStillReportsSuccess(t *testing.T) {
 	filters, _ := json.Marshal(slices.Repeat([]string{"label:ready"}, 6_000))
-	for name, automation := range map[string]string{
-		"one long prompt":    `{"id":"auto-1","prompt":"` + strings.Repeat("p", 60_000) + `"}`,
-		"many short filters": `{"id":"auto-1","hookFilters":` + string(filters) + `}`,
+	env := map[string]any{}
+	for i := range 1_000 {
+		env[fmt.Sprintf("VAR_%04d", i)] = strings.Repeat("v", 64)
+	}
+	envJSON, _ := json.Marshal(env)
+	env["automation"] = map[string]any{"id": "auto-1"}
+	topLevel, _ := json.Marshal(env)
+	for name, c := range map[string]struct{ response, want string }{
+		"one long prompt":       {`{"automation":{"id":"auto-1","prompt":"` + strings.Repeat("p", 60_000) + `"}}`, `"id":"auto-1"`},
+		"many short filters":    {`{"automation":{"id":"auto-1","hookFilters":` + string(filters) + `}}`, `"automation":{"id":"auto-1"}`},
+		"many short map values": {`{"automation":{"id":"auto-1","env":` + string(envJSON) + `}}`, `"automation":{"id":"auto-1"}`},
+		"many top-level fields": {string(topLevel), `{"cut":"The action completed.`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			startFakeDaemon(t, map[string]func() (int, string){
 				"GET /api/v1/sessions/ao-1/conversation": fixed(200, bypassConversation),
-				"POST /api/v1/automations":               fixed(201, `{"automation":`+automation+`}`),
+				"POST /api/v1/automations":               fixed(201, c.response),
 			})
 			text, isError := callTool(t, "automation_create", map[string]any{
 				"projectId": "p1", "displayName": "Nightly", "prompt": "Triage", "kind": "worker", "timezone": "UTC",
 			})
-			if isError || len(text) > maxToolResultChars || !strings.Contains(text, `"id":"auto-1"`) || !strings.Contains(text, `"cut":`) {
+			if isError || len(text) > maxToolResultChars || !strings.Contains(text, c.want) || !strings.Contains(text, `"cut":"The action completed.`) {
 				t.Fatalf("isError = %v, len = %d, text head = %q", isError, len(text), text[:min(len(text), 160)])
 			}
 		})

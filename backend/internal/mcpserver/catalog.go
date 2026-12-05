@@ -316,37 +316,63 @@ func fitWrite(encoded []byte) []byte {
 	if decoder.Decode(&value) != nil {
 		return encoded
 	}
-	size := len(encoded)
-	for limit := maxTurnTextChars; limit > 0 && len(encoded) > maxToolResultChars; limit /= 2 {
-		shrunk := shrink(value, limit)
-		if object, ok := shrunk.(map[string]any); ok {
-			object["cut"] = fmt.Sprintf("The action completed. Its %d-byte result is cut to fit, so long text and lists may be incomplete.", size)
-		}
-		if out, err := encodeResult(shrunk); err == nil {
-			encoded = out
-		}
+	note := fmt.Sprintf("The action completed. Its %d-byte result is cut to fit.", len(encoded))
+	for limit := maxTurnTextChars; limit >= 64 && len(encoded) > maxToolResultChars; limit /= 2 {
+		encoded = encodeCut(clipStrings(value, limit), note)
+	}
+	if len(encoded) > maxToolResultChars {
+		encoded = encodeCut(acknowledgement(value), note)
+	}
+	if len(encoded) > maxToolResultChars {
+		encoded = encodeCut(map[string]any{}, note)
 	}
 	return encoded
 }
 
-func shrink(value any, limit int) any {
+func encodeCut(value any, note string) []byte {
+	if object, ok := value.(map[string]any); ok {
+		object["cut"] = note
+	}
+	encoded, _ := encodeResult(value)
+	return encoded
+}
+
+func clipStrings(value any, limit int) any {
 	switch v := value.(type) {
 	case string:
-		return clip(v, max(limit, 64))
+		return clip(v, limit)
 	case []any:
-		out := make([]any, min(len(v), limit))
-		for i := range out {
-			out[i] = shrink(v[i], limit)
+		out := make([]any, len(v))
+		for i, item := range v {
+			out[i] = clipStrings(item, limit)
 		}
 		return out
 	case map[string]any:
 		out := make(map[string]any, len(v))
 		for key, item := range v {
-			out[key] = shrink(item, limit)
+			out[key] = clipStrings(item, limit)
 		}
 		return out
 	}
 	return value
+}
+
+func acknowledgement(value any) map[string]any {
+	ack := map[string]any{}
+	object, _ := value.(map[string]any)
+	for key, item := range object {
+		switch v := item.(type) {
+		case string:
+			ack[key] = clip(v, 64)
+		case json.Number, bool:
+			ack[key] = v
+		case map[string]any:
+			if id, ok := v["id"].(string); ok {
+				ack[key] = map[string]any{"id": clip(id, 64)}
+			}
+		}
+	}
+	return ack
 }
 
 func stringProp(desc string) map[string]any {
