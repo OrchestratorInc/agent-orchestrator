@@ -417,10 +417,10 @@ func TestCloudTranscript(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &doc); err != nil {
 		t.Fatal(err)
 	}
-	if doc.Transcript.Returned != 2 || !doc.Transcript.HasMoreBefore || doc.Transcript.Next == nil || doc.Transcript.Next.Before != 10 {
+	if doc.Transcript.Returned != 2 || !doc.Transcript.HasMoreBefore || doc.Transcript.Next == nil || doc.Transcript.Next.Before != 9 {
 		t.Fatalf("page = %+v", doc.Transcript)
 	}
-	if doc.Transcript.Next.Command != "ao session get s1 --transcript 2 --before 10 --host cloud --org org_team" {
+	if doc.Transcript.Next.Command != "ao session get s1 --transcript 2 --before 9 --host cloud --org org_team" {
 		t.Fatalf("next = %+v", doc.Transcript.Next)
 	}
 
@@ -428,15 +428,25 @@ func TestCloudTranscript(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantOutput(t, out, "#8 ", "Done now.")
-	if out, err = f.run(t, "session", "get", "s1", "--transcript", "1", "--before", "8", "--json"); err != nil {
-		t.Fatal(err)
+	seen := map[string]bool{}
+	for before := "9"; before != ""; {
+		if out, err = f.run(t, "session", "get", "s1", "--transcript", "1", "--before", before, "--json"); err != nil {
+			t.Fatal(err)
+		}
+		doc = sessionTranscriptResponse{}
+		if err := json.Unmarshal([]byte(out), &doc); err != nil || len(seen) > 10 {
+			t.Fatalf("%v: %s", err, out)
+		}
+		for _, entry := range doc.Transcript.Entries {
+			seen[entry.(map[string]any)["id"].(string)] = true
+		}
+		before = ""
+		if doc.Transcript.Next != nil {
+			before = strconv.FormatInt(doc.Transcript.Next.Before, 10)
+		}
 	}
-	doc = sessionTranscriptResponse{}
-	if err := json.Unmarshal([]byte(out), &doc); err != nil {
-		t.Fatal(err)
-	}
-	if doc.Transcript.Next == nil || doc.Transcript.Next.Before != 4 {
-		t.Fatalf("an older page must start before the reply's first chunk: %+v", doc.Transcript.Next)
+	if !seen["cloud-approval-r1"] || !seen["cloud-event-1"] {
+		t.Fatalf("paging back skipped an entry: %v", seen)
 	}
 }
 
