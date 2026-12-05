@@ -61,6 +61,13 @@ curl -fsSL https://raw.githubusercontent.com/OrchestratorInc/agent-orchestrator/
   | PATH="$HOME/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" bash -s -- --lan
 ```
 
+**Note:** `--lan` uses plaintext HTTP, so use it only on a trusted LAN or VPN
+and never expose port `3011` publicly. Under default WSL2 NAT networking,
+reaching the listener from outside this PC requires extra configuration (such
+as a Windows port proxy, a firewall opening, or mirrored networking). See
+[Self-hosted remote hosts](self-hosted-remote.md#security-and-limits) for
+details.
+
 > **Why set `PATH` here?** By default, WSL2 appends your Windows `PATH`
 > (`/mnt/c/...` or `/c/...`) to Linux `PATH`, and the installer snapshots
 > `$PATH` into `~/.ao/host/run-daemon.sh`. Running the install with a Linux-only
@@ -128,8 +135,10 @@ gh auth status
 ## 5. Add your Linux project
 
 In the Windows desktop app, click **Projects +**, select your **WSL2 host**,
-and add or clone your repository using its **Linux path** (for example
-`~/ros2_ws/src/my_robot` or `~/projects/my-app`).
+and add or clone your repository using its **absolute Linux path** (for example
+`/home/you/ros2_ws/src/my_robot` or `/home/you/projects/my-app` — the remote
+directory picker does not expand `~`, or you can leave the path empty to start
+in your WSL2 home directory).
 
 Sessions started in that project now execute inside WSL2, while projects on
 **This computer** continue running natively on Windows.
