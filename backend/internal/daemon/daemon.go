@@ -107,6 +107,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/skillassets"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/terminal"
+	"github.com/aoagents/agent-orchestrator/backend/internal/webhook"
 )
 
 // usageReconcileTick is the safety-net interval for the usage pipeline
@@ -1425,6 +1426,11 @@ func Run(buildVersion string) (retErr error) {
 			dispatcher.Run(ctx)
 		}()
 	}
+	webhooks := webhook.NewDispatcher(cfg.DataDir, hostIdentity.HostID, log)
+	go func() {
+		defer sentryobs.RecoverBackground()
+		webhooks.Run(ctx, notificationHub)
+	}()
 	if mobilebridge.KeepAwakeSupported() {
 		ka := mobilebridge.NewKeepAwake(os.Getpid())
 		ka.SetLidController(mobilebridge.NewLidAwake(os.Getpid(), os.Getenv("AO_WAKE_HELPER"), cfg.DataDir))
@@ -1482,6 +1488,7 @@ func Run(buildVersion string) (retErr error) {
 		Reports:            reportSvc,
 		NotificationStream: notificationHub,
 		Push:               pushRegistry,
+		Webhook:            webhooks,
 		Presence:           presenceTracker,
 		ClientTimeZone:     clienttz.NewRecorder(ctx, cfg.DataDir),
 		DeviceRoster:       deviceRoster,
