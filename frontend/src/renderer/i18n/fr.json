@@ -1389,6 +1389,8 @@
 	"device.shutdown": "Éteindre l'appareil",
 	"device.start": "Démarrer",
 	"device.options": "Options de l'appareil",
+	"device.switcher": "Appareils de la session",
+	"device.addPlatform": "Ajouter un appareil {{platform}}",
 	"device.screenAlt": "Écran de {{name}}",
 	"device.connecting": "Connexion…",
 	"device.reconnecting": "Reconnexion…",

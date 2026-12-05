@@ -1370,6 +1370,8 @@
 	"device.shutdown": "デバイスをシャットダウン",
 	"device.start": "起動",
 	"device.options": "デバイスのオプション",
+	"device.switcher": "セッションのデバイス",
+	"device.addPlatform": "{{platform}} デバイスを追加",
 	"device.screenAlt": "{{name}} の画面",
 	"device.connecting": "接続しています…",
 	"device.reconnecting": "再接続しています…",
