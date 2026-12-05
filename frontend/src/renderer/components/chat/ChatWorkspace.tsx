@@ -5456,7 +5456,8 @@ export function Timeline({
 			const node = scroller.current;
 			const content = virtualized ? virtualContent.current
 				: virtualContent.current?.querySelector<HTMLElement>('[data-index="0"]');
-			if (node && content) {
+			// A hidden page (Settings over the chat) reads zero geometry: keep the last real margin.
+			if (node && content && !notRendered(node)) {
 				setVirtualScrollMargin(content.getBoundingClientRect().top - node.getBoundingClientRect().top + node.scrollTop);
 			}
 		};
