@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CloudCpCloudSuggestions } from "../../cloud-cp/types";
-import { CLOUD_SUGGESTIONS_RANGES, cloudSuggestionsFromOffering, DEFAULT_CLOUD_SUGGESTIONS_CONFIG, parseCloudSuggestionsConfig } from "../config";
+import { CLOUD_SUGGESTIONS_RANGES, cloudSuggestionsConfigFor, cloudSuggestionsFromOffering, DEFAULT_CLOUD_SUGGESTIONS_CONFIG, parseCloudSuggestionsConfig } from "../config";
 
 describe("parseCloudSuggestionsConfig", () => {
 	it("uses the SPEC defaults when the server sends nothing", () => {
@@ -84,5 +84,24 @@ describe("cloudSuggestionsFromOffering", () => {
 		expect(cloudSuggestionsFromOffering({})).toBeUndefined();
 		expect(cloudSuggestionsFromOffering(undefined)).toBeUndefined();
 		expect(cloudSuggestionsFromOffering(null)).toBeUndefined();
+	});
+});
+
+describe("cloudSuggestionsConfigFor", () => {
+	it("fails closed signed in when the control plane predates offering.cloudSuggestions, or while it loads", () => {
+		// An older control plane (production before it sends the object) must not
+		// get suggestions with the client's defaults: a move it may refuse.
+		expect(cloudSuggestionsConfigFor({}, true)).toEqual({ ...DEFAULT_CLOUD_SUGGESTIONS_CONFIG, enabled: false });
+		expect(cloudSuggestionsConfigFor(undefined, true).enabled).toBe(false);
+	});
+
+	it("takes the fields the server sends over the defaults, and its switch", () => {
+		expect(cloudSuggestionsConfigFor({ cloudSuggestions: { workersMin: 3 } }, true)).toEqual({ ...DEFAULT_CLOUD_SUGGESTIONS_CONFIG, workersMin: 3 });
+		expect(cloudSuggestionsConfigFor({ cloudSuggestions: {} }, true).enabled).toBe(true);
+		expect(cloudSuggestionsConfigFor({ cloudSuggestions: { enabled: false } }, true).enabled).toBe(false);
+	});
+
+	it("keeps the defaults signed out, as before", () => {
+		expect(cloudSuggestionsConfigFor(undefined, false)).toEqual(DEFAULT_CLOUD_SUGGESTIONS_CONFIG);
 	});
 });

@@ -100,3 +100,17 @@ export function parseCloudSuggestionsConfig(raw: CloudCpCloudSuggestions | null 
 export function cloudSuggestionsFromOffering(offering: Pick<CloudCpOffering, "cloudSuggestions"> | null | undefined): CloudCpCloudSuggestions | undefined {
 	return offering?.cloudSuggestions ?? undefined;
 }
+
+/**
+ * The config the engine runs with. Signed in, suggestions need the control
+ * plane to send `offering.cloudSuggestions`: a control plane that predates it
+ * (or an offering still loading) leaves them off, failing closed, so a
+ * deployment that has not set them up never suggests a move it may refuse.
+ * The fields it does send override the defaults, one by one. Signed out there
+ * is no offering to read: the defaults apply, and accepting signs in first.
+ */
+export function cloudSuggestionsConfigFor(offering: Pick<CloudCpOffering, "cloudSuggestions"> | null | undefined, signedIn: boolean): CloudSuggestionsConfig {
+	const raw = cloudSuggestionsFromOffering(offering);
+	if (signedIn && raw === undefined) return { ...DEFAULT_CLOUD_SUGGESTIONS_CONFIG, enabled: false };
+	return parseCloudSuggestionsConfig(raw);
+}

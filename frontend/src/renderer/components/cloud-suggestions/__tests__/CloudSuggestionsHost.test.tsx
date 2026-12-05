@@ -9,13 +9,19 @@ const env = vi.hoisted(() => ({
 	hostId: undefined as string | undefined,
 	memory: 90,
 	suggestionsEnabled: true,
+	/** A control plane that predates offering.cloudSuggestions. */
+	legacyOffering: false,
 	requests: [] as { id: string; sessionId: string; reason: string; workers: number; requestedAt: string }[],
 }));
 vi.mock("../../../hooks/useCloudGate", () => ({ useCloudGate: () => ({ cloudEnabled: env.cloudEnabled, localEnabled: true, client: "", loading: false }) }));
 vi.mock("../../../lib/cloud-session", () => ({ useCloudSession: () => ({ status: env.status }) }));
 // Signed out there is no account, so the suggestion history switches scope on sign-in, as in the app.
 vi.mock("../../../hooks/useCloudCp", () => ({ useCloudCp: () => ({ client: {}, ready: true, baseUrl: "https://cp.test", userId: env.status === "authenticated" ? "u1" : "" }) }));
-vi.mock("../../../hooks/useCloudOffering", () => ({ useCloudOffering: () => ({ org: { id: "org-1", offering: { providers: ["freestyle"], cloudSuggestions: { workersMin: 3, enabled: env.suggestionsEnabled } } } }) }));
+vi.mock("../../../hooks/useCloudOffering", () => ({
+	useCloudOffering: () => ({
+		org: { id: "org-1", offering: env.legacyOffering ? { providers: ["freestyle"] } : { providers: ["freestyle"], cloudSuggestions: { workersMin: 3, enabled: env.suggestionsEnabled } } },
+	}),
+}));
 vi.mock("../../../hooks/useCloudBilling", () => ({ useCloudBilling: () => ({ data: undefined, dataUpdatedAt: 0 }) }));
 vi.mock("../../../hooks/useStayAwake", () => ({ useStayAwake: () => ({ lidOn: env.lidOn }) }));
 vi.mock("../../../lib/platform", async (importOriginal) => ({ ...(await importOriginal<object>()), isMacPlatform: () => true }));
@@ -45,7 +51,7 @@ const workers = ["w1", "w2", "w3"].map((id) => workerSession(id, { createdAt: re
 beforeEach(() => {
 	window.localStorage.clear();
 	resetCloudSuggestionsStore();
-	Object.assign(env, { cloudEnabled: true, status: "authenticated", lidOn: false, hostId: undefined, memory: 90, suggestionsEnabled: true, requests: [] });
+	Object.assign(env, { cloudEnabled: true, status: "authenticated", lidOn: false, hostId: undefined, memory: 90, suggestionsEnabled: true, legacyOffering: false, requests: [] });
 	systemLoad.read.mockReset();
 	systemLoad.read.mockImplementation(async () => ({ memory: { usedPct: env.memory, source: "pressure" }, onBattery: false, readAt: 0 }));
 	api.GET.mockReset();
@@ -195,6 +201,25 @@ describe("CloudSuggestionsHost", () => {
 		renderWithApp(<CloudSuggestionsHost />, sessions());
 		await waitFor(() => expect(api.PUT).toHaveBeenCalled());
 		expect(systemLoad.read).not.toHaveBeenCalled();
+	});
+
+	it("fails closed signed in when the control plane predates offering.cloudSuggestions", async () => {
+		// Production before it sends the object: no suggestion with the client's
+		// defaults, and advise says Cloud is unavailable.
+		env.legacyOffering = true;
+		renderWithApp(<CloudSuggestionsHost />, [orchestrator, ...workers, workerSession("w4", { createdAt: recent })]);
+		await waitFor(() => expect(lastReport()?.sessions.find((s) => s.sessionId === "o1")).toMatchObject({ wouldShow: false, blockedBy: "cloud_unavailable" }));
+		expect(lastReport()?.config).toMatchObject({ enabled: false });
+		expect(useCloudSuggestionsStore.getState().visible).toEqual([]);
+		expect(systemLoad.read).not.toHaveBeenCalled();
+	});
+
+	it("signed out, suggests with the defaults as before", async () => {
+		env.status = "unauthenticated";
+		env.legacyOffering = true;
+		renderWithApp(<CloudSuggestionsHost />, [orchestrator, ...workers, workerSession("w4", { createdAt: recent })]);
+		await waitFor(() => expect(useCloudSuggestionsStore.getState().visible.map((s) => s.ruleId)).toEqual(["plan_workers_strain"]));
+		expect(useCloudSuggestionsStore.getState().signals.config).toMatchObject({ enabled: true, workersMin: 4 });
 	});
 
 	it("reads this computer's load while a suggestion could show", async () => {
