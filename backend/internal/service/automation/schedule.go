@@ -235,12 +235,12 @@ func cronTimeField(value string, maxValue int, label string) ([]int, error) {
 	if step, ok := strings.CutPrefix(value, "*/"); ok {
 		n, err := strconv.Atoi(step)
 		if err != nil || n < 1 || n > maxValue {
-			return nil, fmt.Errorf("cron %s step */N must use N from 1 to %d", label, maxValue)
+			return nil, errors.Errorf("cron %s step */N must use N from 1 to %d", label, maxValue)
 		}
 		return cronStepValues(n, maxValue), nil
 	}
 	if strings.ContainsAny(value, "/-*") {
-		return nil, fmt.Errorf("cron %s supports only a number, a comma list of numbers, * or */N", label)
+		return nil, errors.Errorf("cron %s supports only a number, a comma list of numbers, * or */N", label)
 	}
 	seen := map[int]bool{}
 	for _, token := range strings.Split(value, ",") {
@@ -285,7 +285,7 @@ func boundedInt(value string, maxValue int, label string) (int, error) {
 
 func cronWeekdays(value string) ([]string, error) {
 	if strings.Contains(value, "/") {
-		return nil, fmt.Errorf("cron weekday does not support steps")
+		return nil, errors.Errorf("cron weekday does not support steps")
 	}
 	seen := map[int]bool{}
 	for _, token := range strings.Split(value, ",") {
