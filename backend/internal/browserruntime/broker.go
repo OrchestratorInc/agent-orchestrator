@@ -398,9 +398,16 @@ func (b *Broker) Execute(ctx context.Context, sessionID domain.SessionID, action
 		Args:      args,
 	}
 	if err := b.write(cmdCtx, conn, msg); err != nil {
+		// Classify cancellation before removePending cancels cmdCtx so a
+		// transport write failure is never misreported as context.Canceled.
+		canceled := cmdCtx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+		cancelErr := cmdCtx.Err()
+		if cancelErr == nil {
+			cancelErr = err
+		}
 		b.removePending(requestID)
-		if cmdCtx.Err() != nil {
-			return Result{}, cmdCtx.Err()
+		if canceled {
+			return Result{}, cancelErr
 		}
 		b.disconnect(conn, fmt.Errorf("write browser command: %w", err))
 		return Result{}, ErrUnavailable

@@ -1088,12 +1088,66 @@ func TestBrokerCancelSessionCancelsActiveCommandsSkipsDestroyAndCancelsApproval(
 
 type writeDetectConn struct {
 	net.Conn
-	wrote bool
+	wrote  bool
+	err    error
+	closed bool
 }
 
 func (c *writeDetectConn) Write(p []byte) (int, error) {
 	c.wrote = true
+	if c.err != nil {
+		return 0, c.err
+	}
 	return len(p), nil
+}
+
+func (c *writeDetectConn) Close() error {
+	c.closed = true
+	return c.Conn.Close()
+}
+
+func TestBrokerExecuteWriteFailureReturnsUnavailableAndDisconnects(t *testing.T) {
+	broker := New(slog.Default())
+	serverConn, clientConn := net.Pipe()
+	defer func() { _ = clientConn.Close() }()
+
+	failing := &writeDetectConn{Conn: serverConn, err: errors.New("broken pipe")}
+	broker.mu.Lock()
+	broker.conn = failing
+	broker.protocolVersion = ProtocolVersion
+	broker.mu.Unlock()
+
+	_, err := broker.Execute(context.Background(), "session-1", "tabs", nil)
+	if !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("Execute error = %v, want ErrUnavailable (connected=%v, closed=%v)", err, broker.Status().Connected, failing.closed)
+	}
+	if broker.Status().Connected {
+		t.Fatal("broker still reports connected after transport write failure")
+	}
+	if !failing.closed {
+		t.Fatal("failed connection was not closed")
+	}
+
+	// Genuine caller cancellation during write still returns context.Canceled.
+	broker2 := New(slog.Default())
+	sConn, cConn := net.Pipe()
+	defer func() {
+		_ = sConn.Close()
+		_ = cConn.Close()
+	}()
+	cmdCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	healthy := &writeDetectConn{Conn: sConn}
+	broker2.mu.Lock()
+	broker2.conn = healthy
+	broker2.protocolVersion = ProtocolVersion
+	broker2.mu.Unlock()
+	if _, err := broker2.Execute(cmdCtx, "session-1", "tabs", nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled Execute error = %v, want context.Canceled", err)
+	}
+	if !broker2.Status().Connected {
+		t.Fatal("broker disconnected on canceled write")
+	}
 }
 
 func TestBrokerExecuteRunRequiresProtocolV4UnderLock(t *testing.T) {
