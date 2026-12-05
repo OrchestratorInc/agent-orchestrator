@@ -8,7 +8,6 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -32,6 +31,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
@@ -567,7 +567,7 @@ func (c *SessionsController) uploadAttachment(w http.ResponseWriter, r *http.Req
 			envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_ATTACHMENT_DATA", "attachment is empty", nil)
 			return
 		}
-		envelope.WriteError(w, r, fmt.Errorf("store attachment upload: %w", err))
+		envelope.WriteError(w, r, errors.Errorf("store attachment upload: %w", err))
 		return
 	}
 	envelope.WriteJSON(w, http.StatusCreated, AttachmentUploadResponse{UploadID: id, Bytes: size})
@@ -1210,7 +1210,7 @@ func serveOpenedPreviewFile(w http.ResponseWriter, r *http.Request, file *os.Fil
 		// it that type so the policy and the response cannot disagree.
 		contentType, err := previewServedContentType(w.Header(), info.Name(), file)
 		if err != nil {
-			envelope.WriteError(w, r, fmt.Errorf("read preview file: %w", err))
+			envelope.WriteError(w, r, errors.Errorf("read preview file: %w", err))
 			return
 		}
 		cacheControl := "private, no-cache"
@@ -3152,7 +3152,7 @@ func parseSessionListFilter(r *http.Request) (sessionsvc.ListFilter, error) {
 	if raw := q.Get("limit"); raw != "" {
 		limit, err := strconv.Atoi(raw)
 		if err != nil || limit < 1 || limit > sessionsvc.MaxListLimit {
-			return sessionsvc.ListFilter{}, fmt.Errorf("limit must be an integer from 1 to %d", sessionsvc.MaxListLimit)
+			return sessionsvc.ListFilter{}, errors.Errorf("limit must be an integer from 1 to %d", sessionsvc.MaxListLimit)
 		}
 		filter.Limit = limit
 	}
