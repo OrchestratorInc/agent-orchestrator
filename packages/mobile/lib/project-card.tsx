@@ -198,7 +198,7 @@ function TrailingActionRow({
 			style={({ pressed }) => [style, pressed && feedback.pressed]}
 		>
 			<View style={styles.trailingRow}>
-				<View style={[styles.trailingBody, bodyStyle, footer ? styles.bodyAboveFooter : null]}>{children}</View>
+				<View testID="trailing-row-body" style={[styles.trailingBody, bodyStyle, trailing ? null : styles.bodyAlone, footer ? styles.bodyAboveFooter : null]}>{children}</View>
 				{/* Moved down by what the body gave up, so the button stays level with
 				    the same two lines on every row. */}
 				{trailing ? <View style={[styles.trailingSlot, footer ? styles.slotAboveFooter : null]}>{trailing}</View> : null}
@@ -383,6 +383,8 @@ const makeStyles = (t: Theme) =>
 		footer: { paddingHorizontal: space.lg, paddingBottom: space.md },
 		trailingRow: { flexDirection: "row", alignItems: "stretch" },
 		trailingBody: { flex: 1, minWidth: 0, justifyContent: "center" },
+		// With no control at the end, the body keeps the inset the slot would give it.
+		bodyAlone: { paddingRight: space.lg },
 		// Centred on the row whatever its height, and never narrower than its pill.
 		trailingSlot: { flexShrink: 0, justifyContent: "center", paddingLeft: space.md, paddingRight: space.lg },
 		divider: { marginLeft: space.lg, height: rowDividerWidth, backgroundColor: t.borderSubtle },
