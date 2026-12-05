@@ -57,7 +57,7 @@ import { toolbarIcon } from "../toolbarIcon";
 import { Button, EmptyState } from "../ui";
 import { cloudAgentLabel } from "./agents";
 import { cloudAttachmentUri, cloudUploadDeps } from "./attachmentFiles";
-import { cloudAttachmentLimit, composerUploadSources, MAX_CLOUD_ATTACHMENTS, uploadCloudSource } from "./attachments";
+import { composerUploadSources, sessionAttachmentLimit, MAX_CLOUD_ATTACHMENTS, uploadCloudSource } from "./attachments";
 import { useCloud } from "./CloudProvider";
 import { useCloudSessionOrg } from "./sessionOrg";
 import { sharedAccessLabel } from "./shared";
@@ -357,9 +357,9 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 
 	// Files go up to the session when the message is sent, where the
 	// organization's plan takes them; a sent one shows from a copy kept on the phone.
-	// A shared session runs on its owner's plan, which this person can't read,
-	// so it takes no files from them, as the desktop offers none.
-	const attachmentLimit = isShared ? undefined : cloudAttachmentLimit(org);
+	// A shared session takes no files, as the desktop offers none
+	// (sessionAttachmentLimit says why).
+	const attachmentLimit = sessionAttachmentLimit({ shared: isShared, orgId, activeOrg: org, organizations: cloud.me?.organizations });
 	const fileSource = useMemo(() => orgId
 		? (file: MessageFile) => cloudAttachmentUri(client, orgId, sessionId, file)
 		: null, [client, orgId, sessionId]);
@@ -879,7 +879,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 							// an empty placeholder keeps the field locked without repeating it.
 							: lease.locked ? ""
 							: listedWriter}
-					notice={live && me ? <SharedComposerNotice live={live} lease={lease} me={me} /> : undefined}
+					notice={live && me ? <SharedComposerNotice live={live} lease={lease} me={me} settingsError={conversation.settingsShareError} /> : undefined}
 					presence={presence}
 					onDraftChange={lease.noteDraft}
 					onSendStart={lease.beginSend}
