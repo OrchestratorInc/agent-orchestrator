@@ -22,9 +22,11 @@ func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 		Capabilities: ports.ChatCapabilities{
 			ports.ChatCapabilityHistory: true,
 		},
-		Configure:            configure,
-		SessionOptions:       sessionOptions,
-		SessionMeta:          sessionMeta,
+		Configure:      configure,
+		SessionOptions: sessionOptions,
+		SessionMeta:    sessionMeta,
+		// Subagents are announced over ACP; see subagents.go.
+		AnnouncedSubagents:   announcedSubagents(),
 		ValidateTurnSettings: validateTurnSettings,
 	}, log)
 }

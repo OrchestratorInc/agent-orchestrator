@@ -5,7 +5,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { ScrollArea } from "radix-ui";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { ArrowDownUp, ArrowUpRight, Bell, BellRing, CalendarClock, CircleAlert, Cloud, Folder, ChevronDown, Clock, GitPullRequest, Laptop, ListChecks, FileText, Filter, Pause, Pencil, Play, Plus, Repeat, Trash2, TriangleAlert, type AppIcon, StickyNote } from "@/components/app-icons";
+import { ArrowDownUp, ArrowUpRight, Bell, BellRing, CalendarClock, CircleAlert, Cloud, Folder, ChevronDown, Clock, GitPullRequest, Laptop, ListChecks, FileText, Filter, History, Pause, Pencil, Play, Plus, Repeat, Trash2, TriangleAlert, type AppIcon, StickyNote } from "@/components/app-icons";
 import { Button, GHOST_PILL_CLASS } from "./ui/button";
 import { CloseButton } from "./ui/close-button";
 import { ResizeHandle } from "./ResizeHandle";
@@ -442,7 +442,7 @@ export function AutomationsView() {
 			<AutomationFormDialog initialTemplateId={starter} open={createOpen} workspaces={workspaces} harnesses={harnesses} cloudOrgId={cloud.available ? cloud.orgId : undefined} cloudHarnesses={chatHarnesses} connectedCloudHarnesses={connectedCloudHarnesses} busy={create.isPending || createCloud.isPending} error={create.error?.message ?? cloudAutomationErrorMessage(createCloud.error, t, { harness: createCloud.variables?.harness, saving: true })} onOpenChange={(open) => { setCreateOpen(open); if (!open) createCloud.reset(); }} onSubmit={async (input) => {
 				if (input.runsOn === "cloud") {
 					// A cloud run is unattended: trusted mode, the default time limit.
-					await createCloud.mutateAsync({ projectId: input.projectId!, displayName: input.displayName!, prompt: input.prompt!, harness: input.harness!, ...(input.model ? { model: input.model } : {}), ...(input.reasoningEffort ? { reasoningEffort: input.reasoningEffort } : {}), timezone: input.timezone!, rrule: input.rrule, mode: "trusted", maxRuntimeMinutes: 60, deleteSessionOnComplete: input.deleteSessionOnComplete ?? false, enabled: true });
+					await createCloud.mutateAsync({ projectId: input.projectId!, displayName: input.displayName!, prompt: input.prompt!, harness: input.harness!, ...(input.model ? { model: input.model } : {}), ...(input.reasoningEffort ? { reasoningEffort: input.reasoningEffort } : {}), timezone: input.timezone!, rrule: input.rrule, mode: "trusted", maxRuntimeMinutes: 60, deleteSessionOnComplete: input.deleteSessionOnComplete ?? true, enabled: true });
 				} else {
 					const { runsOn: _runsOn, ...body } = input;
 					await create.mutateAsync(body as CreateAutomationInput);
@@ -773,6 +773,10 @@ function AutomationDetails({ item, projectName, busy, onClose, onEdit, onDelete,
 					)}
 				</section>
 				<section className="flex flex-col gap-1">
+					<h3 className={FORM_CAPTION_CLASS}>{t("automations.field.eachRun")}</h3>
+					<p className="text-sm text-foreground">{t(item.continueSession ? "automations.eachRun.continue" : "automations.eachRun.fresh")}</p>
+				</section>
+				<section className="flex flex-col gap-1">
 					<h3 className={FORM_CAPTION_CLASS}>{t("automations.runs.title")}</h3>
 					{runs.isLoading ? (
 						<p role="status" className="py-2 text-xs text-muted-foreground">{t("automations.runs.loading")}</p>
@@ -949,6 +953,10 @@ function CloudAutomationDetails({ item, userId, sessionTerminated, projectName, 
 				<p className="text-xs text-muted-foreground">{t("automations.cloud.branch")}: <span className="font-mono text-foreground">{item.branch}</span></p>
 			</section>
 			<section className="flex flex-col gap-1">
+				<h3 className={FORM_CAPTION_CLASS}>{t("automations.field.eachRun")}</h3>
+				<p className="text-sm text-foreground">{t(item.deleteSessionOnComplete ? "automations.eachRun.fresh" : "automations.eachRun.continue")}</p>
+			</section>
+			<section className="flex flex-col gap-1">
 				<h3 className={FORM_CAPTION_CLASS}>{t("automations.runs.title")}</h3>
 				{runs.isLoading ? (
 					<p role="status" className="py-2 text-xs text-muted-foreground">{t("automations.runs.loading")}</p>
@@ -1058,6 +1066,7 @@ type AutomationFormSubmit = CloudAutomationFormSubmit | {
 	hookSignatureHeader?: string;
 	hookFilters?: string[];
 	hookDedupeKey?: string;
+	continueSession?: boolean;
 };
 type AutomationFormDialogProps = {
 	open: boolean;
@@ -1082,7 +1091,6 @@ type AutomationFormDialogProps = {
 	onOpenChange: (open: boolean) => void;
 	onSubmit: (input: AutomationFormSubmit) => Promise<void>;
 };
-const DELETE_SESSION_FIELD_ID = "automation-delete-session";
 
 type AutomationField = "projectId" | "name" | "prompt" | "time" | "hour" | "minute" | "monthDay";
 type AutomationValidationErrors = Partial<Record<AutomationField, string>>;
@@ -1136,8 +1144,7 @@ function AutomationFormDialog({
 	const [model, setModel] = useState("");
 	const [mode, setMode] = useState("");
 	const [effort, setEffort] = useState("");
-	// Off, a cloud run's session stays (paused while idle) and the next run continues in it.
-	const [deleteSessionOnComplete, setDeleteSessionOnComplete] = useState(false);
+	const [continueSession, setContinueSession] = useState(false);
 	const [modelValid, setModelValid] = useState(true);
 	// Whether the person picked a cloud automation's agent, model or effort: the
 	// picker clearing a saved effort on its own is no change, so an untouched
@@ -1194,7 +1201,7 @@ function AutomationFormDialog({
 		setMode(automation?.mode ?? "");
 		// A cloud automation's "default" effort is the picker's unset one: the model's own.
 		setEffort(automation?.effort ?? (cloudAutomation?.reasoningEffort === "default" ? "" : cloudAutomation?.reasoningEffort) ?? "");
-		setDeleteSessionOnComplete(cloudAutomation?.deleteSessionOnComplete ?? false);
+		setContinueSession(cloudAutomation ? !(cloudAutomation.deleteSessionOnComplete ?? false) : automation?.continueSession ?? false);
 		setModelValid(true);
 		setCloudTuningTouched(false);
 		setCalling(automation?.trigger === "call");
@@ -1393,7 +1400,7 @@ function AutomationFormDialog({
 					...((cloudAutomation ? cloudTuningTouched && cloudEffort !== (cloudAutomation.reasoningEffort ?? "default") : cloudEffort !== "default") ? { reasoningEffort: cloudEffort } : {}),
 					...(scheduleChanged ? { rrule: nextRRule } : {}),
 					// Compared with the default it opened with, so an unchanged save never rebinds.
-					...(!cloudAutomation || deleteSessionOnComplete !== (cloudAutomation.deleteSessionOnComplete ?? false) ? { deleteSessionOnComplete } : {}),
+					...(!cloudAutomation || continueSession === (cloudAutomation.deleteSessionOnComplete ?? false) ? { deleteSessionOnComplete: !continueSession } : {}),
 				});
 			} else await onSubmit({
 				runsOn: "local",
@@ -1405,6 +1412,7 @@ function AutomationFormDialog({
 				...tuning,
 				// A new pin resets omitted backend fields, so persist the complete tuple.
 				...(harnessChanged && selectedHarness ? { harness: selectedHarness, model, mode, effort } : {}),
+				...(continueSession !== (automation?.continueSession ?? false) ? { continueSession } : {}),
 				...(calling
 					? {
 							hookSignatureHeader: hookHeader.trim(),
@@ -1772,17 +1780,22 @@ function AutomationFormDialog({
 						) : null}
 						{calling ? null : <p className={onboardingFieldHintClass}>{t("automations.timezone", { timezone })}</p>}
 						</section>
-						{isCloud ? (
-							// What the switch does is visible help it is described by, as a Settings
-							// row's description: a tooltip only names a control (DESIGN.md).
-							<section className="flex flex-col gap-1">
-								<div className="flex items-center justify-between gap-3">
-									<label htmlFor={DELETE_SESSION_FIELD_ID} className={onboardingFormLabelClass}>{t("automations.cloud.deleteSession")}</label>
-									<Switch id={DELETE_SESSION_FIELD_ID} checked={deleteSessionOnComplete} disabled={busy} aria-describedby={`${DELETE_SESSION_FIELD_ID}-help`} onCheckedChange={setDeleteSessionOnComplete} />
-								</div>
-								<p id={`${DELETE_SESSION_FIELD_ID}-help`} className={onboardingFieldHintClass}>{t("automations.cloud.deleteSession.help")}</p>
-							</section>
-						) : null}
+						<section className="flex flex-col gap-2" aria-labelledby="automation-each-run">
+							<h3 id="automation-each-run" className={FORM_CAPTION_CLASS}>{t("automations.field.eachRun")}</h3>
+							<Field label={t("automations.field.eachRun")} hideLabel>
+								<AutomationSelect
+									icon={History}
+									label={t("automations.field.eachRun")}
+									value={continueSession ? "continue" : "fresh"}
+									onValueChange={(value) => setContinueSession(value === "continue")}
+									options={[
+										{ value: "fresh", label: t("automations.eachRun.fresh") },
+										{ value: "continue", label: t("automations.eachRun.continue") },
+									]}
+								/>
+							</Field>
+							<p className={onboardingFieldHintClass}>{t(continueSession ? "automations.eachRun.continueHint" : "automations.eachRun.freshHint")}</p>
+						</section>
 						{rebindsToEditor && cloudHarness ? <p className={onboardingFieldHintClass}>{t("automations.cloud.rebindNotice", { agent: agentLabel(cloudHarness) })}</p> : null}
 						{error ? <p role="alert" className={onboardingFieldErrorClass}>{error}</p> : null}
 						{nextRun ? (
