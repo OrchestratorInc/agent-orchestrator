@@ -938,11 +938,8 @@ func Run(buildVersion string) (retErr error) {
 		Delivery: reportSemanticDelivery{chat: chatSvc, sessions: reportSessions, store: store},
 	})
 	chatSvc.SetReportCoordinator(reportCoordinator)
-	// A bot's settings changes ride on the user's next message to its home
-	// session; without this they stay pending.
-	chatSvc.SetTurnContext(botSvc)
-	// The user's messages to a bot reach it on current repo copies, as an
-	// invocation does.
+	// The user's messages to a bot reach it on current repo copies and a
+	// current REPOS.md, as an invocation does.
 	homeSync, ok := sessMgr.(chatsvc.BotHomeSync)
 	if !ok {
 		return errors.New("wire bots: session manager lacks bot home sync")

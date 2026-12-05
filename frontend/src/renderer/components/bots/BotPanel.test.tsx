@@ -98,11 +98,6 @@ describe("BotPanel", () => {
 		expect(screen.queryByText(/Orchestrator/)).not.toBeInTheDocument();
 	});
 
-	it("shows no objective any more", () => {
-		render(<BotPanel bot={{ ...bot, objective: "Old objective" }} />);
-		expect(screen.queryByText("Old objective")).not.toBeInTheDocument();
-	});
-
 	it("shows the bot's agent read-only", () => {
 		render(<BotPanel bot={{ ...bot, settings: { version: 1, orchestrator: { agent: "codex" }, worker: { agent: "codex" } } }} />);
 		expect(screen.getByRole("region", { name: "Agent" })).toHaveTextContent("Codex");

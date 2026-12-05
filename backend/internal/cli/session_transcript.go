@@ -284,8 +284,8 @@ func splitWorkerReportField(entry map[string]any) {
 	if !ok {
 		return
 	}
-	// A bot's settings ride hidden at the very end; the transcript drops them
-	// as the desktop does.
+	// Messages an earlier build stored can end with a bot-settings envelope;
+	// the transcript drops it as the desktop does.
 	if stripped := withoutBotContext(text); stripped != text {
 		text = stripped
 		entry["text"] = text
@@ -298,8 +298,10 @@ func splitWorkerReportField(entry map[string]any) {
 	entry["workerReports"] = reports
 }
 
-// withoutBotContext matches the desktop rule for the hidden bot-settings
-// block: opened by a blank line and closed at the end of the text.
+// withoutBotContext matches the desktop rule for the bot-settings envelope an
+// earlier build (the 2026-12-04 nightly) appended to a user's message: opened
+// by a blank line and closed at the end of the text. Nothing writes it any
+// more; this only hides it in messages stored then.
 func withoutBotContext(text string) string {
 	if !strings.HasSuffix(text, botContextClose) {
 		return text

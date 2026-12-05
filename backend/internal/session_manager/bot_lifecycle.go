@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/botrepos"
@@ -351,7 +350,7 @@ func (m *Manager) restoreBot(ctx context.Context, rec domain.SessionRecord) (Res
 	if rec.Metadata.WorkspacePath == "" || strings.TrimSpace(rec.Metadata.ProviderConversationID) == "" {
 		return RestoreResult{}, errors.Errorf("restore %s: %w", id, ErrIncompleteHandle)
 	}
-	src, err := m.placeBotSession(ctx, rec, false)
+	src, err := m.placeBotSessionLocked(ctx, rec)
 	if err != nil {
 		return RestoreResult{}, errors.Errorf("restore %s: workspace: %w", id, err)
 	}
@@ -369,7 +368,7 @@ func (m *Manager) resumeBotRecord(ctx context.Context, operation string, rec dom
 	} else if strings.TrimSpace(rec.Metadata.ProviderConversationID) == "" {
 		return RestoreResult{}, errors.Errorf("%s %s: %w", operation, rec.ID, ErrIncompleteHandle)
 	}
-	src, err := m.placeBotSession(ctx, rec, false)
+	src, err := m.placeBotSessionLocked(ctx, rec)
 	if err != nil {
 		return RestoreResult{}, relaunchFailed("workspace", errors.Errorf("%s %s: workspace: %w", operation, rec.ID, err))
 	}
@@ -380,7 +379,8 @@ func (m *Manager) resumeBotRecord(ctx context.Context, operation string, rec dom
 }
 
 // placeBotSession rebuilds a bot session's source and makes sure its folder
-// and worktrees are there. A home session first drops copies of repos the bot
+// and worktrees are there. A home session's REPOS.md is written again from
+// the bot's repos. A home session first drops copies of repos the bot
 // no longer has under that name, then its copies move to their repo's default
 // branch. A worker worktree made again here gets its repo's setup, as at
 // spawn. A copy that cannot be moved (it holds changes, say) only warns when
@@ -400,15 +400,22 @@ func (m *Manager) placeBotSession(ctx context.Context, rec domain.SessionRecord,
 		return SessionSource{}, err
 	}
 	if src.Kind == domain.KindBot {
-		// A stale copy that cannot be removed cleanly is kept; Ensure then
-		// reports one that is in the way of a current repo.
-		if err := m.botWorkspace().Reconcile(ctx, src.Folder, src.WorkRepos()); err != nil {
+		// Stale copies go first, so a removed repo's copy no longer sits
+		// where REPOS.md is written. A stale copy that cannot be removed
+		// cleanly is kept; Ensure then reports one that is in the way of a
+		// current repo.
+		reconcileErr := m.botWorkspace().Reconcile(ctx, src.Folder, src.WorkRepos())
+		// REPOS.md next, so it is current even when a stale copy was kept.
+		if err := m.writeBotReposFile(src); err != nil {
+			return SessionSource{}, errors.Join(err, reconcileErr)
+		}
+		if reconcileErr != nil {
 			if strictRefresh {
 				// A copy of a removed repo still in the folder (it has local
 				// changes, say) would let the bot read it as one of its repos.
-				return SessionSource{}, errors.Errorf("remove stale repo copies: %w", err)
+				return SessionSource{}, errors.Errorf("remove stale repo copies: %w", reconcileErr)
 			}
-			m.logger.Warn("bot home: stale repo copies kept", "sessionID", rec.ID, "error", err)
+			m.logger.Warn("bot home: stale repo copies kept", "sessionID", rec.ID, "error", reconcileErr)
 		}
 	}
 	if src.Kind != domain.KindBot {
@@ -455,6 +462,17 @@ func (m *Manager) placeBotSession(ctx context.Context, rec domain.SessionRecord,
 	return src, nil
 }
 
+// placeBotSessionLocked is placeBotSession for a start (restore, resume): a
+// home session is placed under its per-home lock, like SyncBotHome, so its
+// copies, REPOS.md and the folder's record are written by one caller at a
+// time.
+func (m *Manager) placeBotSessionLocked(ctx context.Context, rec domain.SessionRecord) (SessionSource, error) {
+	if rec.Kind == domain.KindBot {
+		defer m.lockBotHome(rec.ID)()
+	}
+	return m.placeBotSession(ctx, rec, false)
+}
+
 // botSetupMarker is the file that says a worker worktree still needs its
 // repo's setup. It sits in the session folder, beside the worktree.
 func botSetupMarker(folder, repo string) string {
@@ -496,10 +514,7 @@ func (m *Manager) resumeBot(ctx context.Context, operation string, rec domain.Se
 	}
 	defer releaseCodexAdmission()
 
-	systemPrompt, err := m.botSystemPrompt(ctx, src, rec.ID, rec.RequestedOutput, true)
-	if err != nil {
-		return RestoreResult{}, relaunchFailed("system prompt", errors.Errorf("%s %s: system prompt: %w", operation, rec.ID, err))
-	}
+	systemPrompt := m.botSystemPrompt(ctx, src, rec.ID, rec.RequestedOutput, true)
 	env, err := m.botLaunchEnv(rec, src)
 	if err != nil {
 		return RestoreResult{}, relaunchFailed("launch environment", errors.Errorf("%s %s: %w", operation, rec.ID, err))
@@ -697,27 +712,59 @@ func (m *Manager) botSessionRuntimeEnv(ctx context.Context, rec domain.SessionRe
 	return m.botLaunchEnv(rec, src)
 }
 
-// SyncBotHome makes a running home session's folder match its bot's repos: a
-// read-only copy of each repo at its default branch, and none of a repo the
-// bot no longer has. A copy that cannot be moved to its default branch is an
-// error, so a caller does not go on with stale copies. A home session that is
-// not running is left alone; it is placed the same way when it next starts.
+// SyncBotHome makes a running home session's folder match its bot's repos:
+// REPOS.md listing them, a read-only copy of each repo at its default branch,
+// and none of a repo the bot no longer has. A copy that cannot be moved to its
+// default branch is an error, so a caller does not go on with stale copies. A
+// home session that is not running only gets its REPOS.md rewritten, if its
+// folder is still there; the rest is placed when it next starts.
 func (m *Manager) SyncBotHome(ctx context.Context, id domain.SessionID) error {
 	rec, ok, err := m.store.GetSession(ctx, id)
 	if err != nil {
 		return err
 	}
-	if !ok || rec.IsTerminated || rec.Kind != domain.KindBot || !m.isBotSession(rec) {
+	if !ok || rec.Kind != domain.KindBot || !m.isBotSession(rec) {
 		return nil
 	}
 	// Two quick messages, or a message and an invocation, must not refresh
-	// the same copies at once.
-	held, _ := m.botHomeSyncs.LoadOrStore(id, &sync.Mutex{})
-	lock, _ := held.(*sync.Mutex)
-	lock.Lock()
-	defer lock.Unlock()
+	// the same copies (or write the same REPOS.md) at once.
+	defer m.lockBotHome(id)()
+	if rec.IsTerminated {
+		return m.rewriteStoppedBotReposFile(ctx, rec)
+	}
 	if _, err := m.placeBotSession(ctx, rec, true); err != nil {
 		return errors.Errorf("sync bot home %s: %w", id, err)
+	}
+	return nil
+}
+
+// rewriteStoppedBotReposFile rewrites a stopped home session's REPOS.md when
+// its folder is still there, so the file is never stale on disk. A missing
+// folder is left missing: the next start makes it.
+func (m *Manager) rewriteStoppedBotReposFile(ctx context.Context, rec domain.SessionRecord) error {
+	if rec.Metadata.WorkspacePath == "" {
+		return nil
+	}
+	if _, err := os.Stat(rec.Metadata.WorkspacePath); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	src, err := m.sessionSource(ctx, rec)
+	if err != nil {
+		return errors.Errorf("sync bot home %s: %w", rec.ID, err)
+	}
+	if !samePathString(src.Folder, rec.Metadata.WorkspacePath) {
+		return errors.Errorf("sync bot home %s: session folder %s is not where its bot keeps it", rec.ID, rec.Metadata.WorkspacePath)
+	}
+	if err := m.botWorkspace().CheckFolder(src.Folder); err != nil {
+		return errors.Errorf("sync bot home %s: %w", rec.ID, err)
+	}
+	// A removed repo's copy is dropped first, as when the home is placed, so
+	// it never sits where REPOS.md is written. One that cannot go is kept.
+	if err := m.botWorkspace().Reconcile(ctx, src.Folder, src.WorkRepos()); err != nil {
+		m.logger.Warn("bot home: stale repo copies kept", "sessionID", rec.ID, "error", err)
+	}
+	if err := m.writeBotReposFile(src); err != nil {
+		return errors.Errorf("sync bot home %s: %w", rec.ID, err)
 	}
 	return nil
 }
