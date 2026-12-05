@@ -89,6 +89,16 @@ describe("reasoning", () => {
 });
 
 describe("MCP tool call", () => {
+	it("names a fetched page's site in a link chip", () => {
+		const { container } = render(
+			<ActivityRow activity={activity({ activityKind: "mcp_tool", summary: "Fetch", detail: { providerToolName: "WebFetch", toolKind: "fetch", input: { url: "https://docs.anthropic.com/en/api" } } })} />,
+		);
+		const chip = container.querySelector("[data-step-site-chip]");
+		expect(chip).toHaveTextContent("docs.anthropic.com");
+		// The row is the button: the chip is drawn inside it, not a second link.
+		expect(chip?.closest("a")).toBeNull();
+	});
+
 	const call = activity({
 		activityKind: "mcp_tool",
 		summary: "search_issues",
@@ -524,7 +534,7 @@ describe("provider error", () => {
 		expect(screen.queryByText(/codexErrorInfo/i)).not.toBeInTheDocument();
 	});
 
-	it("renders an arbitrary provider web URL literally and opens it externally", async () => {
+	it("renders an arbitrary provider web URL as its site's chip and opens it externally", async () => {
 		const user = userEvent.setup();
 		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
 		render(
@@ -542,13 +552,16 @@ describe("provider error", () => {
 		);
 
 		const link = screen.getByRole("link", { name: "http://billing.example.test/renew" });
+		// The chip shows the site; the whole address is its tooltip, so two pages on one site tell apart.
+		expect(link).toHaveTextContent("billing.example.test");
+		expect(link).toHaveAttribute("title", "http://billing.example.test/renew");
 		expect(link).toHaveAttribute("href", "http://billing.example.test/renew");
 		await user.click(link);
 		expect(openExternal).toHaveBeenCalledWith("http://billing.example.test/renew");
 		openExternal.mockRestore();
 	});
 
-	it("renders a separate provider action URL literally", () => {
+	it("renders a separate provider action URL as its site's chip", () => {
 		render(
 			<ActivityRow
 				activity={activity({

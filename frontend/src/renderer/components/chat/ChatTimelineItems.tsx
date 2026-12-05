@@ -147,6 +147,8 @@ import { HighlightedCode } from "./HighlightedCode";
 import { ProviderMark } from "./ProviderMark";
 import { CopyButton } from "./CopyButton";
 import { CHAT_BOX_CLASS, ChatBoxHeader } from "./ChatBox";
+import { LinkSiteChipContent } from "./LinkSiteChip";
+import { PULL_REQUEST_CHIP_CLASS } from "./PullRequestLink";
 import { CollapsibleHumanBody } from "./CollapsibleHumanBody";
 import { MentionedText, MentionTintContext } from "./MentionChip";
 import { asideBoxClass, markdownPreviewLines, NO_MENTION_TINT, useAsideMarker } from "./AsideMarker";
@@ -3997,9 +3999,13 @@ function ProviderErrorLink({ href }: { href: string }) {
 				event.preventDefault();
 				void openLinkInSystemBrowser(href);
 			}}
-			className="text-markdown-link underline decoration-markdown-link/45 underline-offset-2 transition-colors hover:text-markdown-link-hover hover:decoration-markdown-link-hover/75"
+			// A bare address reads as its site's chip, as it does in a reply; the whole
+			// address is its tooltip and name, so two pages on one site tell apart.
+			className={PULL_REQUEST_CHIP_CLASS}
+			title={href}
+			aria-label={href}
 		>
-			{href}
+			<LinkSiteChipContent url={href} />
 		</AppLink>
 	);
 }
@@ -5086,12 +5092,32 @@ function FileLocationLabel({
 	);
 }
 
+/** A link chip's look, without the hover and focus of a link, for a step's fetched site. */
+const STEP_SITE_CHIP_CLASS = "inline-flex h-5 min-w-0 items-baseline gap-1 rounded bg-interactive-active px-1.5 text-control font-medium leading-5 whitespace-nowrap text-foreground outline-none";
+
+function webHost(url: string): string | undefined {
+	try {
+		return new URL(url).host;
+	} catch {
+		return undefined;
+	}
+}
+
 /**
  * What a command step acted on, after its verb: a file, a pattern, a PR number.
  * Styled like a file edit's name. A shortened target keeps the whole one in a tooltip.
  */
 function StepTarget({ text, title }: { text: string; title?: string }) {
-	const label = <span className="activity-row-target min-w-0 truncate text-control text-foreground/65 outline-none" title="">{text}</span>;
+	// A fetched page names its site the way a link to it reads in a reply: the
+	// site's chip. The row is the button, so the chip is drawn, not a second link.
+	const site = title && isWebLink(title) && text === webHost(title);
+	const label = site ? (
+		<span data-chat-chip="" data-step-site-chip="" className={STEP_SITE_CHIP_CLASS} title="">
+			<LinkSiteChipContent url={title} />
+		</span>
+	) : (
+		<span className="activity-row-target min-w-0 truncate text-control text-foreground/65 outline-none" title="">{text}</span>
+	);
 	// Only a shortened or cut target gets a tooltip: the row's text is there to scan, and
 	// one that is shown whole needs nothing repeating it.
 	if ((!title || title === text) && text.length <= 48) return label;

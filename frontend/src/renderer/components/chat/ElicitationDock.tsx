@@ -1,11 +1,13 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { ArrowUp, ChevronDown, ChevronLeft, ExternalLink, Loader2 } from "@/components/app-icons";
 import { aoBridge } from "../../lib/bridge";
+import { isWebLink } from "../../lib/external-link-policy";
 import { cn } from "../../lib/utils";
 import type { ConversationActivity } from "../../types/conversation";
 import { Button } from "../ui/button";
 import { CloseButton } from "../ui/close-button";
 import { Pressable } from "../ui/pressable";
+import { SiteLinkChip } from "./LinkSiteChip";
 
 type InputAction = "accept" | "decline" | "cancel";
 type InputValue = string | number | boolean | string[];
@@ -105,7 +107,11 @@ export function ElicitationHistory({ activity, harness }: { activity: Conversati
 					<p className="whitespace-pre-wrap break-words font-medium text-foreground">{message}</p>
 					{schema?.description ? <p className="whitespace-pre-wrap break-words">{schema.description}</p> : null}
 					{activity.detail?.inputMode === "url" && activity.detail.url ? (
-						<p className="break-all text-muted-foreground">{activity.detail.url}</p>
+						isWebLink(activity.detail.url) ? (
+							<p className="m-0"><SiteLinkChip href={activity.detail.url} /></p>
+						) : (
+							<p className="break-all text-muted-foreground">{activity.detail.url}</p>
+						)
 					) : null}
 					{showsAnswers ? <HistoryAnswers properties={properties} content={content} labelled /> : ending}
 				</div>
