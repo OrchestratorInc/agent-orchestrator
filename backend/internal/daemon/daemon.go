@@ -81,6 +81,7 @@ import (
 	awakesvc "github.com/OrchestratorInc/agent-orchestrator/backend/internal/service/awake"
 	browsersvc "github.com/OrchestratorInc/agent-orchestrator/backend/internal/service/browser"
 	chatsvc "github.com/OrchestratorInc/agent-orchestrator/backend/internal/service/chat"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/service/cloudsuggest"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/service/computeruse"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/service/connectors"
 	devimportsvc "github.com/OrchestratorInc/agent-orchestrator/backend/internal/service/devimport"
@@ -1545,6 +1546,7 @@ func Run(buildVersion string) (retErr error) {
 		BrowserChrome:            browserChrome,
 		Approvals:                approvals,
 		Panes:                    paneBroker,
+		CloudSuggestions:         cloudsuggest.NewBroker(),
 		LinkPreview:              linkpreviewsvc.New(nil),
 		PRPreview:                prPreview,
 		SessionSearch:            sessionSearchSvc,

@@ -2150,6 +2150,91 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/desktop/cloud-suggestions/requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the cloud suggestion requests waiting for the desktop app */
+        get: operations["listCloudSuggestionRequests"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/desktop/cloud-suggestions/requests/{requestId}/outcome": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Record what became of a cloud suggestion request */
+        post: operations["resolveCloudSuggestionRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/desktop/cloud-suggestions/sessions/{sessionId}/advice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Whether moving this session's work to Orchestrator Cloud would help, from the desktop app's latest view of this computer */
+        get: operations["getCloudSuggestionAdvice"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/desktop/cloud-suggestions/sessions/{sessionId}/requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ask the desktop app to suggest Orchestrator Cloud; it still applies every gate and cap */
+        post: operations["requestCloudSuggestion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/desktop/cloud-suggestions/state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Report the desktop app's view of this computer and its suggestion verdicts */
+        put: operations["reportCloudSuggestionState"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/desktop/sessions/{sessionId}/artifacts": {
         parameters: {
             query?: never;
@@ -8164,6 +8249,132 @@ export interface components {
             platform?: "ios" | "android";
             /** @description Also power the simulator or emulator off. */
             shutdown?: boolean;
+        };
+        CloudAdviceResponse: {
+            /** @description The desktop app reported this computer's state recently. */
+            available: boolean;
+            /** @description Why a suggestion would not show: app_not_running, unknown_session, or a gate. */
+            blockedBy?: string;
+            config?: components["schemas"]["CloudSuggestionConfig"];
+            /** @description This session's latest request and what the user did with it. */
+            lastRequest?: components["schemas"]["CloudSuggestionRequestView"];
+            /** @description Why it would help: memory_high, on_battery, many_sessions, battery_low. */
+            reasons: string[];
+            /** @description Moving this work to Orchestrator Cloud would help and a suggestion would show: run ao cloud suggest. */
+            recommend: boolean;
+            /** Format: date-time */
+            reportedAt?: string;
+            sessionId: string;
+            /** @description Rule of a suggestion about this session on screen now. */
+            showing?: string;
+            signals?: components["schemas"]["CloudSuggestionSignals"];
+            /** @description A suggestion would show if asked now. */
+            wouldShow: boolean;
+        };
+        CloudSuggestionConfig: {
+            batteryLowPct: number;
+            /** @description Cloud suggestions are on for the organization. */
+            enabled: boolean;
+            longSessionMinutes: number;
+            maxPerSession: number;
+            memoryUsedPct: number;
+            onBattery: boolean;
+            parallelSessionsMin: number;
+            requireGithubRemote: boolean;
+            snoozeDays: number;
+            /** @description The user's switch: Suggest Orchestrator Cloud when this Mac is busy. */
+            userEnabled: boolean;
+            workersMin: number;
+        };
+        CloudSuggestionOutcomeRequest: {
+            /** @description The gate that refused it, for blocked. */
+            blockedBy?: string;
+            /** @enum {string} */
+            outcome: "shown" | "accepted" | "dismissed" | "snoozed" | "blocked" | "expired";
+        };
+        CloudSuggestionRequest: {
+            /** @description Why cloud would help, in a short sentence. Shown to the user after it is cut to 140 characters and stripped of links and markup. */
+            reason: string;
+            /** @description Workers the plan starts; 0 or absent for one long task. */
+            workers?: null | number;
+        };
+        CloudSuggestionRequestView: {
+            /** @description The gate that refused it, when blocked. */
+            blockedBy?: string;
+            id: string;
+            /**
+             * @description Empty while the app has not answered.
+             * @enum {string}
+             */
+            outcome?: "shown" | "accepted" | "dismissed" | "snoozed" | "blocked" | "expired";
+            /** @description The sanitised reason. */
+            reason: string;
+            /** Format: date-time */
+            requestedAt: string;
+            /** Format: date-time */
+            resolvedAt?: string;
+            sessionId: string;
+            workers: number;
+        };
+        CloudSuggestionRequestsResponse: {
+            requests: components["schemas"]["CloudSuggestionRequestView"][];
+        };
+        CloudSuggestionSessionState: {
+            /** @description The gate that refuses it: user_switch_off, cloud_unavailable, snoozed, session_cap, remote_host, in_cloud, no_github_remote, no_sessions. */
+            blockedBy?: string;
+            sessionId: string;
+            /** @description Rule of a suggestion about this session on screen now. */
+            showing?: string;
+            /** @description A suggestion about this session would show if an agent asked now. */
+            wouldShow: boolean;
+        };
+        CloudSuggestionSignals: {
+            /** @description Battery level, 0 to 100. */
+            batteryPct?: null | number;
+            /** @description The battery is charging. */
+            charging?: null | boolean;
+            /** @description The Cloud organization has a plan that runs cloud sessions. */
+            entitled?: null | boolean;
+            /** @description Free Orchestrator Cloud minutes left, when the organization has a free allowance. */
+            freeCloudMinutesLeft?: null | number;
+            /** @description The user keeps this Mac awake with the lid closed. */
+            lidClosedKeepAwake?: null | boolean;
+            /**
+             * @description macOS memory pressure level, when reported.
+             * @enum {string}
+             */
+            memoryPressure?: "normal" | "warn" | "critical";
+            /** @description Memory used, in percent, counted like Activity Monitor on macOS. */
+            memoryUsedPct?: null | number;
+            /** @description Running on battery power. */
+            onBattery?: null | boolean;
+            /** @description Local sessions running now. */
+            runningLocalSessions: number;
+            /** @description Signed in to Orchestrator Cloud. */
+            signedIn: boolean;
+            /** @description On battery, and running on battery counts as strain. */
+            strainBattery: boolean;
+            /** @description Memory is at or over the threshold. */
+            strainMemory: boolean;
+            /** @description This computer counts as strained: memory at or over the threshold, or on battery when that counts. */
+            strained: boolean;
+            /**
+             * @description macOS thermal state.
+             * @enum {string}
+             */
+            thermal?: "nominal" | "fair" | "serious" | "critical";
+        };
+        CloudSuggestionStateRequest: {
+            config: components["schemas"]["CloudSuggestionConfig"];
+            sessions: components["schemas"]["CloudSuggestionSessionState"][];
+            signals: components["schemas"]["CloudSuggestionSignals"];
+        };
+        CloudSuggestionSubmitResponse: {
+            /** @description Why it would not show, when it would not. */
+            blockedBy?: string;
+            request: components["schemas"]["CloudSuggestionRequestView"];
+            /** @description The app's last verdict for this session. It checks every gate again when it picks the request up. */
+            wouldShow: boolean;
         };
         CodewhaleLifecycleEvent: {
             /** Format: date-time */
@@ -20789,6 +21000,295 @@ export interface operations {
             };
             /** @description Internal Server Error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    listCloudSuggestionRequests: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudSuggestionRequestsResponse"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    resolveCloudSuggestionRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CloudSuggestionOutcomeRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudSuggestionRequestView"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getCloudSuggestionAdvice: {
+        parameters: {
+            query?: {
+                /** @description Workers the agent is about to start; 0 or absent for one long task. */
+                workers?: null | number;
+            };
+            header?: {
+                /** @description Opaque browser capability injected into the owning AO worker. */
+                "X-AO-Browser-Capability"?: string;
+            };
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudAdviceResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    requestCloudSuggestion: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Opaque browser capability injected into the owning AO worker. */
+                "X-AO-Browser-Capability"?: string;
+            };
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CloudSuggestionRequest"];
+            };
+        };
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudSuggestionSubmitResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    reportCloudSuggestionState: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CloudSuggestionStateRequest"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };
