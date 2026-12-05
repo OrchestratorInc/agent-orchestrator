@@ -387,6 +387,41 @@ export async function snapshotHostShareFile(
 export { MAX_SCANNED_PAGE } from "../shared/cloud-share";
 
 /**
+ * A remote host's file's text, read to find what a page's stylesheet, script
+ * or other page uses, or null when it is larger than limit bytes: the body is
+ * stopped there, never held whole.
+ */
+export async function readHostShareFileText(fetchHost: HostFetch, file: { url: string }, limit: number, signal?: AbortSignal): Promise<string | null> {
+	const response = await fetchHostWithin(fetchHost, file.url, { method: "GET" }, HOST_SHARE_TIMEOUTS.download, signal);
+	if (!response.ok) {
+		await response.body?.cancel().catch(() => undefined);
+		throw hostFileError(response);
+	}
+	if (!response.body) return "";
+	const reader = response.body.getReader();
+	const chunks: Uint8Array[] = [];
+	let total = 0;
+	try {
+		for (;;) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			total += value.byteLength;
+			if (total > limit) {
+				await reader.cancel().catch(() => undefined);
+				return null;
+			}
+			chunks.push(value);
+		}
+	} catch (error) {
+		await reader.cancel().catch(() => undefined);
+		// A connection that dropped mid-read reads as the host being away, not as a bug.
+		if (error instanceof CloudShareError || signal?.aborted) throw error;
+		throw new CloudShareError("host_unavailable", "The machine this file is on stopped answering. Check that it is online and try again.");
+	}
+	return Buffer.concat(chunks).toString("utf8");
+}
+
+/**
  * A resolved file's text, read the way a snapshot reads it (see
  * openResolved), or null when it is larger than limit bytes.
  */

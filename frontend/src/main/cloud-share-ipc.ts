@@ -37,6 +37,7 @@ import {
 	type CloudSessionShareFileRef,
 	listCloudSessionArtifacts,
 	readCloudSessionArtifactText,
+	readHostShareFileText,
 	type HostFetch,
 	hostShareFileUrl,
 	inspectHostShareFile,
@@ -440,7 +441,7 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 			const artifact = byPath.get(relative);
 			if (!artifact) throw new CloudShareError("file_missing", "The file is no longer available.");
 			return { ...artifact, relativePath: relative };
-		});
+		}, (artifact) => readCloudSessionArtifactText(deps, file.baseUrl, { ...file, path: artifact.path, sha256: artifact.sha256 }, MAX_SCANNED_PAGE, signal));
 		// Each file's committed version, and "" for one missing, so a later commit shows.
 		const fingerprints: Record<string, string> = {};
 		for (const skip of found.skipped) if (skip.relativePath) fingerprints[skip.relativePath] = "";
@@ -646,7 +647,12 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 			let pageFiles: (PageFilesTaken & { fingerprints: Record<string, string> }) | undefined;
 			if (page) {
 				const html = await fs.readFile(taken.path, "utf8");
-				const found = await findPageFiles(pageBase, html, (relative) => hostPageFile(file, relative, controller.signal));
+				const found = await findPageFiles(
+					pageBase,
+					html,
+					(relative) => hostPageFile(file, relative, controller.signal),
+					(used) => (used.size > MAX_SCANNED_PAGE ? Promise.resolve(null) : readHostShareFileText(deps.fetchHost, used, MAX_SCANNED_PAGE, controller.signal)),
+				);
 				total = (taken.size + found.files.reduce((sum, used) => sum + used.file.size, 0)) * 2;
 				// What each file was as it downloaded, and what was missing, so a later change shows.
 				pageFiles = { files: [], skipped: [...found.skipped], referenced: new Map(), fingerprints: {} };
