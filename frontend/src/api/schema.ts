@@ -9788,6 +9788,7 @@ export interface components {
             keys: components["schemas"]["ProviderKey"][];
         };
         ListReportsResponse: {
+            recordsDeliveredTurn: boolean;
             reports: components["schemas"]["ReportResponse"][];
         };
         ListReviewsResponse: {
@@ -10552,6 +10553,9 @@ export interface components {
         ReportResponse: {
             /** Format: date-time */
             createdAt: string;
+            deliveredTurnId?: string;
+            /** @enum {string} */
+            deliveryState?: "pending" | "claimed" | "acknowledged" | "failed" | "abandoned";
             id: string;
             message?: string;
             note?: string;
@@ -24448,6 +24452,10 @@ export interface operations {
             query: {
                 /** @description Stable project identifier. */
                 projectId: string;
+                /** @description Only reports filed by these sessions. Repeat the parameter for several sessions. */
+                sessionId?: string[];
+                /** @description Only reports created at or after this RFC 3339 time. */
+                since?: string;
             };
             header?: never;
             path?: never;

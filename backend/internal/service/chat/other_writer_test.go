@@ -198,8 +198,8 @@ func TestImportedClaudeReloadFailureDoesNotRecordTheNewPrompt(t *testing.T) {
 		t.Fatalf("hibernate = %v, %v", stopped, err)
 	}
 	woke := wakeOnNewRelease(t, h, old, errors.New("history could not be loaded"))
-	if turn, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "do work", ClientMessageID: "hibernate-1"}); err != nil || turn.ID != "" {
-		t.Fatalf("accepted retry = %+v, %v; want a successful no-op without waking", turn, err)
+	if turn, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "do work", ClientMessageID: "hibernate-1"}); err != nil || turn.ID == "" || turn.State != domain.TurnStateCompleted {
+		t.Fatalf("accepted retry = %+v, %v; want the recorded turn back without waking", turn, err)
 	}
 	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "changed retry", ClientMessageID: "hibernate-1"}); !errors.Is(err, domain.ErrClientMessageConflict) {
 		t.Fatalf("changed retry = %v; want a payload conflict", err)
@@ -251,14 +251,17 @@ func TestAcceptedSendRetryReplaysWhenAnotherProcessWrites(t *testing.T) {
 				return h.svc.Send(ctx, testSession, msg)
 			}
 			msg := ports.ChatUserMessage{Text: "already accepted", ClientMessageID: "accepted-send"}
-			if _, err := deliver(msg); err != nil {
-				t.Fatal(err)
+			first, err := deliver(msg)
+			if err != nil || first.ID == "" {
+				t.Fatalf("first delivery = %+v, %v", first, err)
 			}
 			h.svc.SetOtherWriterCheck(func(context.Context, domain.SessionRecord, time.Time) (bool, bool) {
 				return scenario.state == "open", scenario.state != "open"
 			})
-			if turn, err := deliver(msg); err != nil || turn.ID != "" {
-				t.Fatalf("accepted retry = %+v, %v; want a successful no-op", turn, err)
+			// The retry delivers nothing again and names the turn the first
+			// delivery started, so a report batch records the right turn.
+			if turn, err := deliver(msg); err != nil || turn.ID != first.ID {
+				t.Fatalf("accepted retry = %+v, %v; want the first delivery's turn %q", turn, err, first.ID)
 			}
 			changed := msg
 			changed.Text = "different payload"
@@ -653,4 +656,26 @@ func TestSteerToASleepingChatIsRefusedWhileAnotherProcessHasItOpen(t *testing.T)
 	_, err = h.svc.SteerOrSend(ctx, testSession, ports.ChatUserMessage{Text: "steered or sent", ClientMessageID: "elsewhere-21"}, false)
 	expectRefusedUnchanged(t, h, err, ports.ChatControllerHibernated, 1)
 	expectNoWake(t, woke)
+}
+
+// A relay retried under the same client id (its first acknowledgement was
+// lost) delivers nothing again and names the turn the first delivery
+// started, so a report batch records that turn.
+func TestRelayRetryReturnsTheFirstDeliveryTurn(t *testing.T) {
+	h, conv := hibernationHarnessWith(t, domain.TurnStateCompleted, func(opts *chatsvc.Options) {
+		opts.HibernationEnabled = func() bool { return false }
+	})
+	ctx := context.Background()
+	first, err := h.svc.RelayChatTurnWithID(ctx, testSession, "reports", "report-batch-1")
+	if err != nil || first == "" {
+		t.Fatalf("first relay = %q, %v", first, err)
+	}
+	sent := len(conv.sentTexts())
+	again, err := h.svc.RelayChatTurnWithID(ctx, testSession, "reports", "report-batch-1")
+	if err != nil || again != first {
+		t.Fatalf("retried relay = %q, %v; want the first turn %q", again, err, first)
+	}
+	if got := len(conv.sentTexts()); got != sent {
+		t.Fatalf("provider received %d messages after the retry, want %d", got, sent)
+	}
 }

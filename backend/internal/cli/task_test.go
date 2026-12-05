@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/registry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
@@ -2545,5 +2546,149 @@ func TestTaskStartPrintsWhatItPicked(t *testing.T) {
 		if got := taskPicks(tc.sess, tc.cfg, tc.opts); !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("%s: picks = %q, want %q", tc.name, got, tc.want)
 		}
+	}
+}
+
+func TestTaskStartUnavailableCodexModelNamesTheFix(t *testing.T) {
+	d := newTaskDaemon(t)
+	d.set("POST /api/v1/orchestrators/delegate", 202, `{"ok":true,"workerId":"repo-1"}`)
+	d.set("GET /api/v1/sessions/repo-1", 200, `{"session":{"id":"repo-1","projectId":"repo","harness":"codex","mode":"chat","provisionState":"ready","activity":{"state":"idle"}}}`)
+	// The refusal as Codex sends it, with the daemon's hint appended.
+	refusal := `{\"type\":\"error\",\"status\":400,\"error\":{\"type\":\"invalid_request_error\",\"message\":\"The 'gpt-x' model is not supported when using Codex with a ChatGPT account.\",\"code\":\"model_not_found\"}}\n\nChoose another model.`
+	d.set("GET /api/v1/sessions/repo-1/conversation", 200, `{"turns":[{"id":"t1","state":"failed","errorMessage":"`+refusal+`"}]}`)
+
+	out, _, err := executeCLI(t, fakeClockDeps(), "task", "start", "fix calc", "--project", "repo", "--worker", "--wait", "--json")
+	if got := ExitCode(err); got != 1 {
+		t.Fatalf("exit = %d (%v), want 1", got, err)
+	}
+	res := decodeTaskResult(t, out)
+	if res["status"] != "failed" || res["reason"] != `Codex said "gpt-x" is not available on this ChatGPT account; choose another model` {
+		t.Fatalf("result = %v", res)
+	}
+	fix, _ := res["fix"].(string)
+	for _, want := range []string{"ao session switch repo-1 --model <model>", "ao send --session repo-1 --message"} {
+		if !strings.Contains(fix, want) {
+			t.Fatalf("fix %q lacks %q", fix, want)
+		}
+	}
+}
+
+func TestTaskStartUnavailableCodexModelNamesUsableModels(t *testing.T) {
+	d := newTaskDaemon(t)
+	d.set("POST /api/v1/orchestrators/delegate", 202, `{"ok":true,"workerId":"repo-1"}`)
+	d.set("GET /api/v1/sessions/repo-1", 200, `{"session":{"id":"repo-1","projectId":"repo","harness":"codex","mode":"chat","provisionState":"ready","activity":{"state":"idle"}}}`)
+	refusal := `{\"type\":\"error\",\"status\":400,\"error\":{\"type\":\"invalid_request_error\",\"message\":\"The 'gpt-x' model is not supported when using Codex with a ChatGPT account.\",\"code\":\"model_not_found\"}}\n\nChoose another model.`
+	d.set("GET /api/v1/sessions/repo-1/conversation", 200, `{"turns":[{"id":"t1","state":"failed","errorMessage":"`+refusal+`"}]}`)
+	// The account's list still shows the refused model (Codex accepts some
+	// unlisted ids and lists some it refuses); the default goes first.
+	d.set("GET /api/v1/agents/codex/models", 200, `{"agentId":"codex","models":[{"id":"gpt-x"},{"id":"gpt-small"},{"id":"gpt-main","isDefault":true},{"id":"gpt-small"}]}`)
+
+	out, _, err := executeCLI(t, fakeClockDeps(), "task", "start", "fix calc", "--project", "repo", "--worker", "--wait", "--json")
+	if got := ExitCode(err); got != 1 {
+		t.Fatalf("exit = %d (%v), want 1", got, err)
+	}
+	res := decodeTaskResult(t, out)
+	if res["reason"] != `Codex said "gpt-x" is not available on this ChatGPT account; choose one of: gpt-main, gpt-small` {
+		t.Fatalf("reason = %v", res["reason"])
+	}
+	fix, _ := res["fix"].(string)
+	for _, want := range []string{"ao session switch repo-1 --model gpt-main`", "ao send --session repo-1 --message"} {
+		if !strings.Contains(fix, want) {
+			t.Fatalf("fix %q lacks %q", fix, want)
+		}
+	}
+	if strings.Contains(fix, "/model") {
+		t.Fatalf("fix %q still sends the agent to the interactive picker", fix)
+	}
+	if !slices.Contains(d.allQueries, "projectId=repo") {
+		t.Fatalf("models read without the project scope: %v", d.allQueries)
+	}
+}
+
+// routeDaemon answers both routes, so a test can see which one a start took.
+func routeDaemon(t *testing.T) *taskDaemon {
+	d := newTaskDaemon(t)
+	d.set("POST /api/v1/orchestrators/delegate", 202, `{"ok":true,"workerId":"repo-1"}`)
+	d.set("GET /api/v1/sessions/repo-1", 200, `{"session":{"id":"repo-1","projectId":"repo","harness":"codex","mode":"chat","provisionState":"ready","activity":{"state":"active"}}}`)
+	d.set("GET /api/v1/sessions/repo-1/conversation", 200, `{"turns":[{"id":"w1","state":"running"}]}`)
+	d.set("POST /api/v1/orchestrators", 201, `{"orchestrator":{"id":"repo-orchestrator","projectId":"repo"}}`)
+	d.set("GET /api/v1/sessions/repo-orchestrator", 200, `{"session":{"id":"repo-orchestrator","harness":"codex","mode":"chat","provisionState":"ready","activity":{"state":"active"}}}`)
+	d.set("POST /api/v1/sessions/repo-orchestrator/conversation/messages", 202, `{"turnId":"t1","state":"queued","duplicate":false}`)
+	d.set("GET /api/v1/sessions/repo-orchestrator/conversation", 200, `{"turns":[{"id":"t1","state":"queued"}]}`)
+	d.set("POST /api/v1/agents/codex/probe", 200, `{"supported":true,"installed":true,"agent":{"authStatus":"configured"}}`)
+	return d
+}
+
+func TestTaskStartRoutesACodingAgentToOneWorker(t *testing.T) {
+	t.Setenv(registry.CallerAIAgentEnv, "codex")
+	d := routeDaemon(t)
+	out, _, err := executeCLI(t, fakeClockDeps(), "task", "start", "fix calc", "--project", "repo")
+	if err != nil {
+		t.Fatalf("exit = %d: %v\n%s", ExitCode(err), err, out)
+	}
+	if !d.saw("POST /api/v1/orchestrators/delegate") || d.saw("POST /api/v1/orchestrators") {
+		t.Fatalf("an agent's task should go to one worker, not the orchestrator")
+	}
+	if !strings.Contains(out, "route: one worker (the default when a coding agent, here codex, runs this; pass --orchestrator") {
+		t.Fatalf("output does not say why the task went to one worker:\n%s", out)
+	}
+}
+
+func TestTaskStartOrchestratorFlagOverridesTheAgentRoute(t *testing.T) {
+	t.Setenv(registry.CallerAIAgentEnv, "codex")
+	d := routeDaemon(t)
+	out, _, err := executeCLI(t, fakeClockDeps(), "task", "start", "fix calc", "--project", "repo", "--orchestrator")
+	if err != nil {
+		t.Fatalf("exit = %d: %v\n%s", ExitCode(err), err, out)
+	}
+	if d.saw("POST /api/v1/orchestrators/delegate") || !d.saw("POST /api/v1/orchestrators") {
+		t.Fatalf("--orchestrator should send the task to the orchestrator")
+	}
+	if strings.Contains(out, "route:") {
+		t.Fatalf("a chosen route needs no explanation:\n%s", out)
+	}
+}
+
+func TestTaskStartAPersonStillGetsTheOrchestrator(t *testing.T) {
+	d := routeDaemon(t)
+	if _, _, err := executeCLI(t, fakeClockDeps(), "task", "start", "fix calc", "--project", "repo"); err != nil {
+		t.Fatalf("exit = %d: %v", ExitCode(err), err)
+	}
+	if d.saw("POST /api/v1/orchestrators/delegate") || !d.saw("POST /api/v1/orchestrators") {
+		t.Fatalf("without a coding agent the task should go to the orchestrator")
+	}
+}
+
+func TestTaskStartRejectsBothRoutes(t *testing.T) {
+	_, _, err := executeCLI(t, fakeClockDeps(), "task", "start", "fix calc", "--project", "repo", "--worker", "--orchestrator")
+	if got := ExitCode(err); got != 2 {
+		t.Fatalf("exit = %d (%v), want 2", got, err)
+	}
+}
+
+// A terminal agent that has reported no activity since it started (the
+// session's no_signal status) fails the task at once, as `ao session wait`
+// does, instead of reading as starting until the wait times out.
+func TestTaskNoSignalTerminalSessionFailsAtOnce(t *testing.T) {
+	d := newTaskDaemon(t)
+	d.set("GET /api/v1/sessions/repo-1", 200, `{"session":{"id":"repo-1","harness":"codex","mode":"tui","provisionState":"ready","status":"no_signal","activity":{"state":"idle"}}}`)
+
+	for _, args := range [][]string{{"task", "status", "repo-1", "--json"}, {"task", "wait", "repo-1", "--json"}} {
+		out, _, err := executeCLI(t, fakeClockDeps(), args...)
+		if got := ExitCode(err); got != 1 {
+			t.Fatalf("%v: exit = %d (%v), want 1", args, got, err)
+		}
+		res := decodeTaskResult(t, out)
+		if res["status"] != "failed" || !strings.Contains(res["reason"].(string), "has reported no activity since it started") ||
+			!strings.Contains(res["fix"].(string), "ao session get repo-1") || !strings.Contains(res["fix"].(string), "do not start it again") {
+			t.Fatalf("%v: result = %v", args, res)
+		}
+	}
+
+	// Without no_signal the same idle terminal still reads as not started.
+	d.set("GET /api/v1/sessions/repo-1", 200, `{"session":{"id":"repo-1","harness":"codex","mode":"tui","provisionState":"ready","status":"idle","activity":{"state":"idle"}}}`)
+	out, _, err := executeCLI(t, fakeClockDeps(), "task", "status", "repo-1", "--json")
+	if err != nil || decodeTaskResult(t, out)["status"] == "failed" {
+		t.Fatalf("idle: err = %v, out = %s", err, out)
 	}
 }

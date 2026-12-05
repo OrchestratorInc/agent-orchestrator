@@ -178,7 +178,9 @@ Block until the first of the given sessions stops working, then print which one
 and why. Use it once after `ao spawn` in place of repeated `ao session get`
 checks. A session that is idle when the command starts settles at once, so to
 message a session and wait for its reply use `ao send --wait`, not `ao send`
-followed by this command.
+followed by this command. For a task started with `ao task start`, use
+[`ao task wait <task-id> --until done`](task.md#waiting-until-the-agent-is-done---until-done),
+which also follows the workers the task starts.
 
 **Syntax:**
 ```

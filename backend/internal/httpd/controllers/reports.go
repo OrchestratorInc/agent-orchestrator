@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -20,6 +21,10 @@ type ReportService interface {
 
 type reportProjectReader interface {
 	ListProject(context.Context, domain.ProjectID) ([]domain.ReportRecord, error)
+}
+
+type reportFilteredReader interface {
+	ListProjectFiltered(context.Context, domain.ProjectID, reportsvc.ListFilter) ([]domain.ReportRecord, error)
 }
 
 // ReportsController owns the /reports routes.
@@ -46,12 +51,32 @@ func (c *ReportsController) list(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "REPORT_PROJECT_REQUIRED", "Project id is required", nil)
 		return
 	}
-	records, err := reader.ListProject(r.Context(), projectID)
+	var filter reportsvc.ListFilter
+	for _, id := range r.URL.Query()["sessionId"] {
+		if id != "" {
+			filter.Sessions = append(filter.Sessions, domain.SessionID(id))
+		}
+	}
+	if raw := r.URL.Query().Get("since"); raw != "" {
+		since, err := time.Parse(time.RFC3339Nano, raw)
+		if err != nil {
+			envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "REPORT_SINCE_INVALID", "since must be an RFC 3339 time", nil)
+			return
+		}
+		filter.Since = since.UTC()
+	}
+	var records []domain.ReportRecord
+	var err error
+	if filtered, ok := c.Svc.(reportFilteredReader); ok {
+		records, err = filtered.ListProjectFiltered(r.Context(), projectID, filter)
+	} else {
+		records, err = reader.ListProject(r.Context(), projectID)
+	}
 	if err != nil {
 		envelope.WriteErrorWithCode(w, r, err, "REPORT_LIST_FAILED", "Unable to list reports")
 		return
 	}
-	response := ListReportsResponse{Reports: make([]ReportResponse, len(records))}
+	response := ListReportsResponse{Reports: make([]ReportResponse, len(records)), RecordsDeliveredTurn: true}
 	for i, record := range records {
 		outputs := make([]ReportOutputResponse, len(record.Outputs))
 		for j, output := range record.Outputs {
@@ -61,6 +86,7 @@ func (c *ReportsController) list(w http.ResponseWriter, r *http.Request) {
 			ID: record.ID, SessionID: string(record.SessionID), ProjectID: string(record.ProjectID),
 			State: string(record.State), Note: record.Note, Message: record.Message,
 			Outputs: outputs, CreatedAt: record.CreatedAt, RepeatCount: record.RepeatCount,
+			DeliveryState: string(record.DeliveryState), DeliveredTurnID: record.DeliveredTurnID,
 		}
 	}
 	envelope.WriteJSON(w, http.StatusOK, response)

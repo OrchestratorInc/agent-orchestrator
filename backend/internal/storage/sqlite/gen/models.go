@@ -727,6 +727,7 @@ type Report struct {
 	LastError              string
 	DeliveryBatchID        string
 	UnacknowledgedAttempts int64
+	DeliveredTurnID        string
 }
 
 type ReportOutput struct {

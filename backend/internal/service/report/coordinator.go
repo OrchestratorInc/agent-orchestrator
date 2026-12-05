@@ -58,7 +58,7 @@ type DeliveryStore interface {
 	ListPendingReportSchedule(context.Context, int64) ([]domain.ReportRecord, error)
 	ListPendingReportsOfDoneProjects(context.Context) ([]domain.ReportRecord, error)
 	ClaimPendingReportBatch(context.Context, domain.ProjectID, string, time.Time) ([]domain.ReportRecord, error)
-	AcknowledgeReportBatch(context.Context, domain.ProjectID, string, time.Time) (int, error)
+	AcknowledgeReportBatch(context.Context, domain.ProjectID, string, time.Time, string) (int, error)
 	ReleaseReportBatch(context.Context, domain.ProjectID, string, time.Time, string) (int, error)
 	DeferReportBatch(context.Context, domain.ProjectID, string, time.Time, string) (int, error)
 	FailReportBatch(context.Context, domain.ProjectID, string, time.Time, string) (int, error)
@@ -67,8 +67,10 @@ type DeliveryStore interface {
 }
 
 // Delivery submits accepted semantic context and interrupts active work.
+// Submit returns the Chat turn the context became, or "" when the target has
+// none (a terminal orchestrator).
 type Delivery interface {
-	Submit(context.Context, domain.SessionID, string, string) error
+	Submit(context.Context, domain.SessionID, string, string) (string, error)
 	Interrupt(context.Context, domain.SessionID) error
 }
 
@@ -394,7 +396,8 @@ func (c *Coordinator) deliverProject(ctx context.Context, projectID domain.Proje
 			return deferErr
 		}
 	}
-	if err := c.delivery.Submit(ctx, target.ID, batch.Render(), batch.IdempotencyKey()); err != nil {
+	turnID, err := c.delivery.Submit(ctx, target.ID, batch.Render(), batch.IdempotencyKey())
+	if err != nil {
 		if errors.Is(err, ErrOrchestratorBusy) {
 			if c.isExpired(batch) {
 				return c.fail(ctx, batch, err)
@@ -406,7 +409,7 @@ func (c *Coordinator) deliverProject(ctx context.Context, projectID domain.Proje
 		}
 		return c.retryLater(ctx, batch, err)
 	}
-	nAcked, err := c.store.AcknowledgeReportBatch(ctx, batch.ProjectID, batch.Token, c.now().UTC())
+	nAcked, err := c.store.AcknowledgeReportBatch(ctx, batch.ProjectID, batch.Token, c.now().UTC(), turnID)
 	if err != nil {
 		return err
 	}
@@ -511,12 +514,13 @@ func (c *Coordinator) PreparePiggyback(ctx context.Context, target domain.Sessio
 	return c.claim(ctx, rec.ProjectID)
 }
 
-// AcceptPiggyback acknowledges reports after the combined user turn is accepted.
-func (c *Coordinator) AcceptPiggyback(ctx context.Context, batch PreparedBatch) error {
+// AcceptPiggyback acknowledges reports after the combined user turn (turnID)
+// is accepted.
+func (c *Coordinator) AcceptPiggyback(ctx context.Context, batch PreparedBatch, turnID string) error {
 	if len(batch.Reports) == 0 {
 		return nil
 	}
-	nAcked, err := c.store.AcknowledgeReportBatch(ctx, batch.ProjectID, batch.Token, c.now().UTC())
+	nAcked, err := c.store.AcknowledgeReportBatch(ctx, batch.ProjectID, batch.Token, c.now().UTC(), turnID)
 	if err == nil {
 		c.mu.Lock()
 		if nAcked > 0 && batch.UndeliveredReports > 0 && batch.FailureCheckpoint > c.failureAckedSeq[batch.ProjectID] {
@@ -630,9 +634,13 @@ func (b PreparedBatch) maxAttempts() int64 {
 	return maxAttempts
 }
 
+// The text a delivered batch starts with, and the envelope around a batch
+// appended to a person's message. `ao task wait --until done` reads delivered
+// reports back by these, so they are shared rather than copied.
 const (
-	chatReportOpen  = "<ao-worker-reports>"
-	chatReportClose = "</ao-worker-reports>"
+	ReportsHeader   = "Reports since your previous turn:"
+	ChatReportOpen  = "<ao-worker-reports>"
+	ChatReportClose = "</ao-worker-reports>"
 )
 
 // AppendToUserMessage places reports after the user's text in one semantic turn.
@@ -642,7 +650,7 @@ func (b PreparedBatch) AppendToUserMessage(message string) string {
 	if len(b.Reports) == 0 {
 		return message
 	}
-	return message + "\n\n" + chatReportOpen + "\n" + b.Render() + "\n" + chatReportClose
+	return message + "\n\n" + ChatReportOpen + "\n" + b.Render() + "\n" + ChatReportClose
 }
 
 // IdempotencyKey returns the stable durable delivery identity.
@@ -662,7 +670,7 @@ func (b PreparedBatch) IdempotencyKey() string {
 // Render formats compact attributed report context for an orchestrator.
 func (b PreparedBatch) Render() string {
 	var out strings.Builder
-	out.WriteString("Reports since your previous turn:")
+	out.WriteString(ReportsHeader)
 	for _, report := range coalesceReports(b.Reports) {
 		state := string(report.State)
 		if state == "" {
@@ -678,10 +686,12 @@ func (b PreparedBatch) Render() string {
 		}
 		if text != "" {
 			out.WriteString("\n")
-			out.WriteString(text)
+			out.WriteString(escapeReportHeaders(text))
 		}
 		for _, output := range report.Outputs {
-			fmt.Fprintf(&out, "\n%s: %s", output.Kind, output.Reference)
+			// A reference is the worker's text too. It follows "kind: ", so
+			// only a line break in it can start a header-shaped line.
+			fmt.Fprintf(&out, "\n%s: %s", output.Kind, strings.ReplaceAll(output.Reference, "\n[", "\n\\["))
 		}
 	}
 	if b.UndeliveredReports > 0 {
@@ -699,6 +709,16 @@ func reportDisplayNameOrID(r domain.ReportRecord) string {
 		return name
 	}
 	return string(r.SessionID)
+}
+
+// escapeReportHeaders escapes a "[" that starts a line of a worker's own text,
+// so a note cannot begin a line that reads as another report's header (only
+// the daemon writes those). Markdown still shows it as "[".
+func escapeReportHeaders(text string) string {
+	if strings.HasPrefix(text, "[") {
+		text = "\\" + text
+	}
+	return strings.ReplaceAll(text, "\n[", "\n\\[")
 }
 
 // reportSessionLink is the markdown attribution a standalone report shows.
