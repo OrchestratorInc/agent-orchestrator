@@ -759,6 +759,7 @@ retryProjection:
 		m.mu.Unlock()
 		return nil
 	}
+	kimiBeforeProjection, kimiTracked := m.kimiChildren[id]
 	kimiChild := m.kimiChildSignalLocked(rec, s, now)
 	if kimiChild.consumed {
 		m.mu.Unlock()
@@ -959,7 +960,7 @@ retryProjection:
 		m.mu.Unlock()
 		return nil
 	}
-	s, subagentFacts, err := reduceSubagentActivity(rec, s, now)
+	s, subagentFacts, parentTurnEnd, err := reduceSubagentActivity(rec, s, now)
 	if err != nil {
 		m.mu.Unlock()
 		return err
@@ -1051,6 +1052,11 @@ retryProjection:
 		}
 		m.restoreToolFlightLocked(id, toolFlightBeforeProjection)
 		m.restoreStepsLocked(id, stepsBeforeProjection)
+		if kimiTracked {
+			m.kimiChildren[id] = kimiBeforeProjection
+		} else {
+			delete(m.kimiChildren, id)
+		}
 		if err != nil {
 			return false, false, err
 		}
@@ -1192,7 +1198,11 @@ retryProjection:
 		}
 	}
 	if next.Activity.State == domain.ActivityIdle && (prevState != domain.ActivityIdle || completedIdleTurn) {
-		m.reportTurnEnd(next, s.Event, kimiChild.endsFailedTurn)
+		endEvent := s.Event
+		if parentTurnEnd != "" {
+			endEvent = parentTurnEnd
+		}
+		m.reportTurnEnd(next, endEvent, kimiChild.endsFailedTurn)
 	}
 	for _, ev := range waitingEvents {
 		m.emitTelemetry(ctx, ev)

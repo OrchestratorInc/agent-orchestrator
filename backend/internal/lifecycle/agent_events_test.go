@@ -36,7 +36,7 @@ func TestTurnEndsReachTheWebhookOncePerIdleTransition(t *testing.T) {
 		{event: "chat.turn.interrupted", generation: "g1", want: ""},
 		{event: "interrupt", want: ""},
 		{event: "session-start", want: ""},
-		{event: "subagent-stop", child: "child-1", want: "s-1:false"},
+		{event: "subagent-stop", child: "child-1", want: ""},
 	} {
 		t.Run(tc.event, func(t *testing.T) {
 			st := newFakeStore()
@@ -99,5 +99,85 @@ func TestOnlyTheTerminationAUserStopAppliesIsReported(t *testing.T) {
 	}
 	if fmt.Sprint(events.stops) != "[asked]" {
 		t.Fatalf("stops = %v, want one for the asked stop", events.stops)
+	}
+}
+
+func TestAParentTurnEndWaitsForItsChildren(t *testing.T) {
+	type step struct {
+		event, child string
+		state        domain.ActivityState
+	}
+	for _, tc := range []struct {
+		name    string
+		harness domain.AgentHarness
+		steps   []step
+		want    string
+	}{
+		{name: "a failed parent is failed once its child stops", harness: domain.HarnessClaudeCode, want: "s-1:true", steps: []step{
+			{event: "user-prompt-submit", state: domain.ActivityActive},
+			{event: "subagent-start", child: "child-1"},
+			{event: "stop-failure", state: domain.ActivityIdle},
+			{event: "subagent-stop", child: "child-1"},
+		}},
+		{name: "a child-only turn is not a parent turn", harness: domain.HarnessCodex, want: "s-1:false", steps: []step{
+			{event: "user-prompt-submit", state: domain.ActivityActive},
+			{event: "subagent-start", child: "child-1"},
+			{event: "subagent-start", child: "child-2"},
+			{event: "stop", state: domain.ActivityIdle},
+			{event: "terminal-idle", state: domain.ActivityIdle},
+			{event: "subagent-stop", child: "child-1"},
+			{event: "subagent-stop", child: "child-2"},
+			{event: "user-prompt-submit", child: "child-2", state: domain.ActivityActive},
+			{event: "subagent-stop", child: "child-2"},
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := newFakeStore()
+			start := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+			st.sessions["s-1"] = domain.SessionRecord{ID: "s-1", ProjectID: "p", Harness: tc.harness, Mode: domain.SessionModeTUI,
+				Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: start}, Metadata: domain.SessionMetadata{RuntimeLaunchID: "launch"}}
+			events := &fakeAgentEvents{}
+			m := New(st, nil, WithAgentEvents(events))
+			for i, step := range tc.steps {
+				if err := m.ApplyActivitySignal(ctx, "s-1", ports.ActivitySignal{Valid: step.state != "", State: step.state, Event: step.event, SubagentID: step.child,
+					LaunchID: "launch", AgentSessionID: "native-root", Timestamp: start.Add(time.Duration(i+1) * time.Second)}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := strings.Join(events.ends, ","); got != tc.want {
+				t.Fatalf("turn ends = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestAKimiFailureSurvivesARevisionMiss(t *testing.T) {
+	st := &activityRevisionConflictStore{fakeStore: newFakeStore()}
+	now := time.Unix(1_000, 0).UTC()
+	st.sessions["s-1"] = domain.SessionRecord{ID: "s-1", Harness: domain.HarnessKimi, Mode: domain.SessionModeTUI,
+		Metadata: domain.SessionMetadata{RuntimeLaunchID: "launch", AgentSessionID: "kimi-1", AgentSessionIDLaunchID: "launch"}}
+	events := &fakeAgentEvents{}
+	m := New(st, nil, WithAgentEvents(events))
+	m.clock = func() time.Time { return now }
+	apply := func(signal ports.ActivitySignal) {
+		t.Helper()
+		now = now.Add(time.Second)
+		signal.Valid, signal.LaunchID, signal.AgentSessionID, signal.Timestamp = signal.State != "", "launch", "kimi-1", now
+		if err := m.ApplyActivitySignal(ctx, "s-1", signal); err != nil {
+			t.Fatal(err)
+		}
+	}
+	apply(ports.ActivitySignal{Event: "user-prompt-submit", State: domain.ActivityActive})
+	apply(ports.ActivitySignal{Event: "subagent-start"})
+	apply(ports.ActivitySignal{Event: "stop-failure", State: domain.ActivityIdle})
+	st.conflictNext = true
+	observed := st.sessions["s-1"].Revision
+	apply(ports.ActivitySignal{Event: "terminal-idle", State: domain.ActivityIdle, ExpectedRevision: &observed})
+	if got := st.sessions["s-1"].Activity.State; got != domain.ActivityActive {
+		t.Fatalf("activity after the lost write = %q, want active", got)
+	}
+	apply(ports.ActivitySignal{Event: "terminal-idle", State: domain.ActivityIdle})
+	if got := strings.Join(events.ends, ","); got != "s-1:true" {
+		t.Fatalf("turn ends = %q, want the failed turn", got)
 	}
 }
