@@ -58,6 +58,10 @@ func TestSanitizeRemoteValuePreservesValidCommands(t *testing.T) {
 		{key: "command_path", value: "ao skills install"},
 		{key: "command_path", value: "ao remote off"},
 		{key: "command_path", value: "ao hosts"},
+		{key: "command_path", value: "ao session exit-agent <unknown>"},
+		{key: "command_path", value: "ao session resume-agent"},
+		{key: "command_path", value: "ao browser click"},
+		{key: "command_path", value: "ao pane split"},
 	}
 
 	for _, test := range tests {
