@@ -4,7 +4,6 @@ import (
 	"encoding/base32"
 	"errors"
 	"fmt"
-	"io/fs"
 	"net"
 	"net/url"
 	"path"
@@ -37,19 +36,6 @@ var ErrPreviewHostUnsupported = errors.New("session ID is too long for a preview
 
 var entryCandidates = []string{"index.html", "public/index.html", "dist/index.html", "build/index.html"}
 
-// previewableExts are the file extensions the browser panel can render: HTML
-// verbatim and Markdown converted to HTML by the preview/files route.
-var previewableExts = map[string]struct{}{
-	".html":     {},
-	".htm":      {},
-	".md":       {},
-	".markdown": {},
-}
-
-// maxPreviewWalkFiles bounds the most-recent fallback scan so a pathological
-// workspace cannot stall the preview poller.
-const maxPreviewWalkFiles = 5000
-
 // Entry is a workspace-local static frontend entrypoint.
 type Entry struct {
 	Path    string
@@ -58,22 +44,10 @@ type Entry struct {
 	Size    int64
 }
 
-// DiscoverEntry returns the entry the browser panel should preview for a
-// workspace. A conventional index.html (or its public/dist/build variants)
-// always wins; when none exists it falls back to the most-recently-modified
-// previewable file (.html/.htm/.md/.markdown) anywhere in the workspace, so a
-// freshly generated report or document shows up automatically.
-func DiscoverEntry(workspacePath string) (Entry, bool) {
-	if entry, ok := DiscoverWebEntrypoint(workspacePath); ok {
-		return entry, true
-	}
-	return mostRecentPreviewable(workspacePath)
-}
-
 // DiscoverWebEntrypoint returns a conventional static-frontend entrypoint
 // (index.html or its public/dist/build variants) if one exists in the
-// workspace. Unlike DiscoverEntry it does NOT fall back to the most-recent
-// previewable document, so it is the right choice when auto-previewing a
+// workspace. It does NOT fall back to the most recently changed previewable
+// document, so it is the right choice when auto-previewing a
 // brand-new session the user has never explicitly previewed: surfacing an
 // arbitrary repo README or generated report as the initial browser target is
 // noise, not the intended preview. See issue #2859.
@@ -87,70 +61,6 @@ func DiscoverWebEntrypoint(workspacePath string) (Entry, bool) {
 		}
 	}
 	return Entry{}, false
-}
-
-// mostRecentPreviewable walks the workspace and returns the newest previewable
-// file. Ties (equal mod times) break on the slash path so the result is
-// deterministic. Hidden directories and node_modules are skipped, and the scan
-// is bounded by maxPreviewWalkFiles.
-func mostRecentPreviewable(workspacePath string) (Entry, bool) {
-	root, err := filepath.Abs(workspacePath)
-	if err != nil {
-		return Entry{}, false
-	}
-	var best Entry
-	found := false
-	seen := 0
-	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			//nolint:nilerr // skip unreadable entries rather than aborting the whole scan
-			return nil
-		}
-		if d.IsDir() {
-			if p != root && skipPreviewDir(d.Name()) {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if _, ok := previewableExts[strings.ToLower(filepath.Ext(d.Name()))]; !ok {
-			return nil
-		}
-		seen++
-		if seen > maxPreviewWalkFiles {
-			return filepath.SkipAll
-		}
-		rel, err := filepath.Rel(root, p)
-		if err != nil {
-			//nolint:nilerr // skip this file, keep scanning the rest of the workspace
-			return nil
-		}
-		relSlash := filepath.ToSlash(rel)
-		entry, ok := EntryAtPath(root, relSlash)
-		if !ok {
-			return nil
-		}
-		if !found || newerPreviewable(entry, relSlash, best) {
-			best = entry
-			found = true
-		}
-		return nil
-	})
-	return best, found
-}
-
-func newerPreviewable(entry Entry, relSlash string, best Entry) bool {
-	mod := entry.ModTime
-	if mod.After(best.ModTime) {
-		return true
-	}
-	if mod.Equal(best.ModTime) {
-		return relSlash < best.Path
-	}
-	return false
-}
-
-func skipPreviewDir(name string) bool {
-	return strings.HasPrefix(name, ".") || name == "node_modules"
 }
 
 // IsMarkdownPath reports whether p names a Markdown file the preview/files
