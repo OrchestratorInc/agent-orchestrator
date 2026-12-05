@@ -520,7 +520,7 @@ func TestCloudTaskStartAndStatus(t *testing.T) {
 	}
 	body := created[0].body
 	if body["kind"] != "worker" || body["harness"] != "claude-code" || body["displayName"] != "Fix the login bug on Safari" ||
-		body["prompt"] != "Fix the login bug\non Safari" || body["interfaceMode"] != "chat" || body["defaultInterfaceMode"] != "chat" || !strings.HasPrefix(created[0].key, "ao-task-") {
+		body["prompt"] != "Fix the login bug\non Safari" || body["interfaceMode"] != "chat" || body["defaultInterfaceMode"] != nil || !strings.HasPrefix(created[0].key, "ao-task-") {
 		t.Fatalf("create = %+v", created[0])
 	}
 	wantOutput(t, out, `"status": "running"`, `"taskId": "new-1"`)
@@ -530,7 +530,8 @@ func TestCloudTaskStartAndStatus(t *testing.T) {
 		t.Fatalf("%v: %s", err, out)
 	}
 	created = f.find(http.MethodPost, "/orgs/org_team/sessions")
-	if len(created) != 2 || created[1].body["kind"] != "orchestrator" || created[1].body["harness"] != "claude-code" || created[1].body["prompt"] != "" {
+	if len(created) != 2 || created[1].body["kind"] != "orchestrator" || created[1].body["harness"] != "claude-code" || created[1].body["prompt"] != "" ||
+		created[1].body["defaultInterfaceMode"] != "chat" {
 		t.Fatalf("orchestrator create = %+v", created)
 	}
 	sent := f.find(http.MethodPost, "/orgs/org_team/sessions/new-2/messages")
