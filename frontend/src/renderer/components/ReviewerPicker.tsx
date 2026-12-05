@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { components } from "../../api/schema";
 import { agentModelsQueryOptions, type AgentModelCatalog } from "../hooks/useAgentModelsQuery";
+import { useCloudAgentCatalogOptions } from "../hooks/useCloudModelCatalog";
 import { useAgentManagementMenu } from "../hooks/useAgentManagementMenu";
 import { useOfferedModels } from "../hooks/useOfferedModels";
 import { agentModelDisplayLabel, isConcreteModelID, modelChoiceLabel } from "../lib/agent-model-choices";
@@ -89,58 +90,9 @@ export function ReviewerPicker({
 	const catalogQuery = useQuery(agentModelsQueryOptions(harness, projectId, hostId));
 	const catalog = catalogQuery.data;
 	const { models: offered } = useOfferedModels(harness, catalog?.models, { hostId, keep: [model, mode] });
-	const isMode = catalog?.selectionMode === "mode";
-	const rows = offered
-		.filter((item) => isConcreteModelID(item.id))
-		// The catalog's reason a model cannot run here (such as an old agent version) keeps it from being picked.
-		.map((item) => ({ id: item.id, label: agentModelDisplayLabel(harness, modelChoiceLabel(item)), unavailableReason: item.unavailableReason }));
-	const defaultID = defaultModelID(catalog);
-
-	// The daemon fills an empty session field from the project's reviewer for this
-	// agent, so show what the reviewer will actually run with.
-	const shownModel = model || (mode ? "" : inherited.model ?? "");
-	const shownMode = mode || (model ? "" : inherited.mode ?? "");
-	const inheritedEffort = inherited.effort ?? "";
-	const shownEffort = effort || inheritedEffort;
-	const runsWith = shownMode || shownModel || defaultID;
-	const runsWithLabel = rows.find((row) => row.id === runsWith)?.label || runsWith;
-
-	// Effort belongs to the model the reviewer runs with.
-	const effortModel = catalogModel(catalog, runsWith);
-	const choices = (effortModel?.efforts ?? []).filter((level) => level && level.toLowerCase() !== "default").map((level) => ({ value: level }));
-	const reportedDefault = effortModel?.defaultEffort?.trim().toLowerCase();
-	// Saving an empty effort means "inherit". With nothing inherited that is the
-	// model's default, so picking the reported default clears the override. When
-	// the project sets an effort, every level is saved as picked, or the model's
-	// default could never be chosen; Clear effort then goes back to the project's.
-	const needsClear = effort !== "" && (inheritedEffort !== ""
-		|| (choices.some((choice) => choice.value === effort) && !choices.some((choice) => choice.value.toLowerCase() === reportedDefault)));
-	const effortLabel = effortDisplayLabel({ value: shownEffort, choices, followLabel: t("agentSwitch.defaultModel"), t, defaultEffort: effortModel?.defaultEffort });
-
-	const save = (next: { model: string; mode: string; effort: string }) => onConfigChange({
-		...(next.model ? { model: next.model } : {}),
-		...(next.mode ? { mode: next.mode } : {}),
-		...(next.effort ? { effort: next.effort } : {}),
-	});
-	// A picked model or mode is saved by name, even the catalog default, so it holds
-	// over a project-level choice; "Use agent model" is the way back.
-	const pickModel = (id: string) => {
-		if (disabled) return;
-		// Check the effort against the model the run will use: an empty id inherits
-		// the project's reviewer model, and only then the catalog default.
-		const target = catalogModel(catalog, id || (isMode ? inherited.mode : inherited.model) || defaultID);
-		const offers = (level: string) => Boolean(target?.efforts?.includes(level));
-		let kept = effort && offers(effort) ? effort : "";
-		// An empty effort inherits the project's. If the new model does not offer
-		// that level, name the model's own default so the run gets a level it can use.
-		if (!kept && inheritedEffort && target?.efforts && !offers(inheritedEffort) && target.defaultEffort && offers(target.defaultEffort)) {
-			kept = target.defaultEffort;
-		}
-		save({ model: isMode ? "" : id, mode: isMode ? id : "", effort: kept });
-	};
-	const pickEffort = (level: string) => {
-		if (!disabled) save({ model, mode, effort: level });
-	};
+	const rows = reviewerModelRows(harness, offered);
+	const choices = useReviewerModelChoices({ catalog, rows, model, mode, effort, inherited, disabled, onConfigChange });
+	const { runsWith, runsWithLabel, shownEffort, effortLabel } = choices;
 	// Picking the reviewer already saved changes nothing: saving it again would
 	// drop its model, effort, and hidden settings.
 	const pickAgent = (next: string) => {
@@ -153,28 +105,6 @@ export function ReviewerPicker({
 	}, [disabled]);
 
 	const defaultHarnessLabel = ranked.find((agent) => agent.id === defaultHarness)?.label || agentLabel(defaultHarness);
-	const modelRow = (row: { id: string; label: string; unavailableReason?: string }, optionId?: string, searchActive?: boolean) => (
-		<OptionMenuItem
-			key={row.id}
-			id={optionId}
-			active={row.id === runsWith}
-			searchActive={searchActive}
-			radio
-			disabled={Boolean(row.unavailableReason)}
-			onSelect={() => pickModel(row.id)}
-			className="text-xs text-foreground"
-		>
-			{/* As in the chat model menu: the reason sits under the name. */}
-			{row.unavailableReason ? (
-				<span className="min-w-0">
-					<span className="block truncate">{row.label}</span>
-					<span className="block whitespace-normal text-micro text-muted-foreground">{row.unavailableReason}</span>
-				</span>
-			) : <span className="min-w-0 truncate">{row.label}</span>}
-			{row.id === defaultID ? <span className="ml-2 shrink-0 text-micro text-muted-foreground/70">{t("agentSwitch.defaultModel")}</span> : null}
-		</OptionMenuItem>
-	);
-
 	return (
 		<OptionMenu open={open} onOpenChange={(next) => setOpen(next && !disabled)} modal={false}>
 			<OptionMenuTrigger
@@ -195,7 +125,7 @@ export function ReviewerPicker({
 			</OptionMenuTrigger>
 			<OptionMenuContent align="end" steady className="chat-settings-menu w-64 text-label!" onCloseAutoFocus={management.onCloseAutoFocus}>
 				<ModelMenuChoices models={rows} selectedId={runsWith} searchable searchPlaceholder={t("settings.models.searchPlaceholder")}>
-					{(matches, searchActiveID, optionID, query) => query ? matches.map((row) => modelRow(row, optionID?.(row.id), row.id === searchActiveID)) : (
+					{(matches, searchActiveID, optionID, query) => query ? matches.map((row) => <ReviewerModelItem key={row.id} row={row} choices={choices} optionId={optionID?.(row.id)} searchActive={row.id === searchActiveID} />) : (
 						<>
 							<OptionMenuSub closeOnSelect>
 								<OptionMenuSubTrigger label={t("agentSwitch.agent")} value={agentLabel(harness)} />
@@ -234,44 +164,7 @@ export function ReviewerPicker({
 									</OptionMenuItem>
 								</OptionMenuSubContent>
 							</OptionMenuSub>
-							{rows.length > 0 ? (
-								<OptionMenuSub closeOnSelect>
-									<OptionMenuSubTrigger label={t(isMode ? "settings.cloudProject.mode" : "agentSwitch.model")} value={runsWithLabel} />
-									<OptionMenuSubContent scrollable className={CHAT_PICKER_SUB_CLASS}>
-										<div className="model-menu-scroll max-h-[calc(var(--size-select-menu-max)-var(--space-2)*2)] overflow-y-auto overscroll-contain">
-											{model || mode ? (
-												<OptionMenuItem onSelect={() => pickModel("")} className="text-xs text-foreground">
-													{t(isMode ? "settings.models.useAgentMode" : "settings.models.useAgentModel")}
-												</OptionMenuItem>
-											) : null}
-											{rows.map((row) => modelRow(row))}
-										</div>
-									</OptionMenuSubContent>
-								</OptionMenuSub>
-							) : catalogQuery.isFetching ? (
-								<OptionMenuItem disabled className="text-xs text-muted-foreground">{t("settings.models.loading")}</OptionMenuItem>
-							) : null}
-							{choices.length > 0 || shownEffort ? (
-								<OptionMenuSub closeOnSelect>
-									<OptionMenuSubTrigger label={t("agentSwitch.effort")} value={effortLabel} />
-									<OptionMenuSubContent className={CHAT_PICKER_SUB_CLASS}>
-										<EffortMenuItems
-											value={shownEffort}
-											defaultValue={inheritedEffort ? null : ""}
-											choices={choices}
-											defaultEffort={effortModel?.defaultEffort}
-											availability={effortModel?.efforts === undefined ? "unknown" : choices.length > 0 ? "supported" : "unsupported"}
-											compact
-											onChange={pickEffort}
-										/>
-										{needsClear ? (
-											<OptionMenuItem className={cn(CHAT_PICKER_DIVIDER, "text-xs text-foreground")} onSelect={() => pickEffort("")}>
-												{t("settings.models.clearEffort")}
-											</OptionMenuItem>
-										) : null}
-									</OptionMenuSubContent>
-								</OptionMenuSub>
-							) : null}
+							<ReviewerModelSubmenus rows={rows} model={model} mode={mode} loading={catalogQuery.isFetching} choices={choices} />
 						</>
 					)}
 				</ModelMenuChoices>
@@ -280,25 +173,197 @@ export function ReviewerPicker({
 	);
 }
 
+type ReviewerModelRow = { id: string; label: string; unavailableReason?: string };
+
+/** A catalog's concrete models as reviewer menu rows, labelled for the agent. */
+function reviewerModelRows(harness: string, models: Array<Parameters<typeof modelChoiceLabel>[0] & { id: string; unavailableReason?: string }>): ReviewerModelRow[] {
+	return models
+		.filter((item) => isConcreteModelID(item.id))
+		// The catalog's reason a model cannot run here (such as an old agent version) keeps it from being picked.
+		.map((item) => ({ id: item.id, label: agentModelDisplayLabel(harness, modelChoiceLabel(item)), unavailableReason: item.unavailableReason }));
+}
+
+type ReviewerModelChoices = ReturnType<typeof useReviewerModelChoices>;
+
+/**
+ * The reviewer's model and effort, as a local and a Cloud reviewer pick them:
+ * what the reviewer runs with now (its own pick, else what it inherits, else the
+ * catalog default), the effort levels that model offers, and the picks that save
+ * a new model or effort.
+ */
+function useReviewerModelChoices({
+	catalog,
+	rows,
+	model,
+	mode,
+	effort,
+	inherited,
+	disabled,
+	onConfigChange,
+}: {
+	catalog: AgentModelCatalog | undefined;
+	rows: ReviewerModelRow[];
+	model: string;
+	mode: string;
+	effort: string;
+	inherited: ReviewerModelConfig;
+	disabled: boolean;
+	onConfigChange: (config: ReviewerModelConfig) => void;
+}) {
+	const { t } = useTranslation();
+	const isMode = catalog?.selectionMode === "mode";
+	const defaultID = defaultModelID(catalog);
+
+	// An empty session field is filled from the project's reviewer for this agent,
+	// so show what the reviewer will actually run with.
+	const shownModel = model || (mode ? "" : inherited.model ?? "");
+	const shownMode = mode || (model ? "" : inherited.mode ?? "");
+	const inheritedEffort = inherited.effort ?? "";
+	const shownEffort = effort || inheritedEffort;
+	const runsWith = shownMode || shownModel || defaultID;
+	const runsWithLabel = rows.find((row) => row.id === runsWith)?.label || runsWith;
+
+	// Effort belongs to the model the reviewer runs with.
+	const effortModel = catalogModel(catalog, runsWith);
+	const effortChoices = (effortModel?.efforts ?? []).filter((level) => level && level.toLowerCase() !== "default").map((level) => ({ value: level }));
+	const reportedDefault = effortModel?.defaultEffort?.trim().toLowerCase();
+	// Saving an empty effort means "inherit". With nothing inherited that is the
+	// model's default, so picking the reported default clears the override. When
+	// the project sets an effort, every level is saved as picked, or the model's
+	// default could never be chosen; Clear effort then goes back to the project's.
+	const needsClear = effort !== "" && (inheritedEffort !== ""
+		|| (effortChoices.some((choice) => choice.value === effort) && !effortChoices.some((choice) => choice.value.toLowerCase() === reportedDefault)));
+	const effortLabel = effortDisplayLabel({ value: shownEffort, choices: effortChoices, followLabel: t("agentSwitch.defaultModel"), t, defaultEffort: effortModel?.defaultEffort });
+
+	const save = (next: { model: string; mode: string; effort: string }) => onConfigChange({
+		...(next.model ? { model: next.model } : {}),
+		...(next.mode ? { mode: next.mode } : {}),
+		...(next.effort ? { effort: next.effort } : {}),
+	});
+	// A picked model or mode is saved by name, even the catalog default, so it holds
+	// over a project-level choice; "Use agent model" is the way back.
+	const pickModel = (id: string) => {
+		if (disabled) return;
+		// Check the effort against the model the run will use: an empty id inherits
+		// the project's reviewer model, and only then the catalog default.
+		const target = catalogModel(catalog, id || (isMode ? inherited.mode : inherited.model) || defaultID);
+		const offers = (level: string) => Boolean(target?.efforts?.includes(level));
+		let kept = effort && offers(effort) ? effort : "";
+		// An empty effort inherits the project's. If the new model does not offer
+		// that level, name the model's own default so the run gets a level it can use.
+		if (!kept && inheritedEffort && target?.efforts && !offers(inheritedEffort) && target.defaultEffort && offers(target.defaultEffort)) {
+			kept = target.defaultEffort;
+		}
+		save({ model: isMode ? "" : id, mode: isMode ? id : "", effort: kept });
+	};
+	const pickEffort = (level: string) => {
+		if (!disabled) save({ model, mode, effort: level });
+	};
+	return { isMode, defaultID, runsWith, runsWithLabel, shownEffort, inheritedEffort, effortModel, effortChoices, needsClear, effortLabel, pickModel, pickEffort };
+}
+
+/** One model in the reviewer menu, with the reason it cannot run under its name. */
+function ReviewerModelItem({ row, choices, optionId, searchActive }: {
+	row: ReviewerModelRow;
+	choices: ReviewerModelChoices;
+	optionId?: string;
+	searchActive?: boolean;
+}) {
+	const { t } = useTranslation();
+	return (
+		<OptionMenuItem
+			id={optionId}
+			active={row.id === choices.runsWith}
+			searchActive={searchActive}
+			radio
+			disabled={Boolean(row.unavailableReason)}
+			onSelect={() => choices.pickModel(row.id)}
+			className="text-xs text-foreground"
+		>
+			{/* As in the chat model menu: the reason sits under the name. */}
+			{row.unavailableReason ? (
+				<span className="min-w-0">
+					<span className="block truncate">{row.label}</span>
+					<span className="block whitespace-normal text-micro text-muted-foreground">{row.unavailableReason}</span>
+				</span>
+			) : <span className="min-w-0 truncate">{row.label}</span>}
+			{row.id === choices.defaultID ? <span className="ml-2 shrink-0 text-micro text-muted-foreground/70">{t("agentSwitch.defaultModel")}</span> : null}
+		</OptionMenuItem>
+	);
+}
+
+/** The reviewer menu's Model and Effort rows, each opening to the side. */
+function ReviewerModelSubmenus({ rows, model, mode, loading, choices }: {
+	rows: ReviewerModelRow[];
+	model: string;
+	mode: string;
+	loading: boolean;
+	choices: ReviewerModelChoices;
+}) {
+	const { t } = useTranslation();
+	const { isMode, effortChoices, effortModel, shownEffort, inheritedEffort, needsClear } = choices;
+	return (
+		<>
+			{rows.length > 0 ? (
+				<OptionMenuSub closeOnSelect>
+					<OptionMenuSubTrigger label={t(isMode ? "settings.cloudProject.mode" : "agentSwitch.model")} value={choices.runsWithLabel} />
+					<OptionMenuSubContent scrollable className={CHAT_PICKER_SUB_CLASS}>
+						<div className="model-menu-scroll max-h-[calc(var(--size-select-menu-max)-var(--space-2)*2)] overflow-y-auto overscroll-contain">
+							{model || mode ? (
+								<OptionMenuItem onSelect={() => choices.pickModel("")} className="text-xs text-foreground">
+									{t(isMode ? "settings.models.useAgentMode" : "settings.models.useAgentModel")}
+								</OptionMenuItem>
+							) : null}
+							{rows.map((row) => <ReviewerModelItem key={row.id} row={row} choices={choices} />)}
+						</div>
+					</OptionMenuSubContent>
+				</OptionMenuSub>
+			) : loading ? (
+				<OptionMenuItem disabled className="text-xs text-muted-foreground">{t("settings.models.loading")}</OptionMenuItem>
+			) : null}
+			{effortChoices.length > 0 || shownEffort ? (
+				<OptionMenuSub closeOnSelect>
+					<OptionMenuSubTrigger label={t("agentSwitch.effort")} value={choices.effortLabel} />
+					<OptionMenuSubContent className={CHAT_PICKER_SUB_CLASS}>
+						<EffortMenuItems
+							value={shownEffort}
+							defaultValue={inheritedEffort ? null : ""}
+							choices={effortChoices}
+							defaultEffort={effortModel?.defaultEffort}
+							availability={effortModel?.efforts === undefined ? "unknown" : effortChoices.length > 0 ? "supported" : "unsupported"}
+							compact
+							onChange={choices.pickEffort}
+						/>
+						{needsClear ? (
+							<OptionMenuItem className={cn(CHAT_PICKER_DIVIDER, "text-xs text-foreground")} onSelect={() => choices.pickEffort("")}>
+								{t("settings.models.clearEffort")}
+							</OptionMenuItem>
+						) : null}
+					</OptionMenuSubContent>
+				</OptionMenuSub>
+			) : null}
+		</>
+	);
+}
+
 /** The reviewer agents AO Cloud can run. */
 const CLOUD_REVIEWER_HARNESSES = ["claude-code", "codex", "cursor"];
 
 /**
- * A Cloud session's reviewer in the same pill and menu as ReviewerPicker. The
- * control plane only takes the reviewer agent, so the menu lists the agents the
- * owner is signed in to (marking one not installed yet) and has no Model or
- * Effort rows.
+ * A Cloud session's reviewer in the same pill and menu as ReviewerPicker: model
+ * search and Agent, Model, and Effort rows. The agents are the ones the owner is
+ * signed in to (marking one not installed yet), and the models are the ones
+ * Cloud reports for the agent in this organization.
  */
-export function CloudReviewerPicker({
-	value,
-	credentialHarnesses,
-	workerHarness = "",
-	harnessStatuses,
-	disabled = false,
-	ariaLabel,
-	onAgentChange,
-}: {
+type CloudReviewerPickerProps = {
+	/** The session's organization, whose Cloud model lists the menu offers. */
+	orgId?: string;
 	value: string;
+	/** The session's own reviewer model and effort; empty inherits. */
+	model?: string;
+	effort?: string;
+	/** What an empty model or effort runs with, as the control plane reports it. */
+	inherited?: ReviewerModelConfig;
 	/** Agents with a credential connected for the session owner. */
 	credentialHarnesses: string[];
 	/**
@@ -310,7 +375,47 @@ export function CloudReviewerPicker({
 	harnessStatuses: Array<{ harness: string; status: string }>;
 	disabled?: boolean;
 	ariaLabel: string;
+	/** Saves a new reviewer agent, with its model and effort reset. */
 	onAgentChange: (harness: string) => void;
+	/** Saves the session's reviewer model and effort for the current agent. Without it the menu lists only agents. */
+	onConfigChange?: (config: ReviewerModelConfig) => void;
+};
+
+export function CloudReviewerPicker(props: CloudReviewerPickerProps) {
+	// Only a picker with Model and Effort rows reads Cloud's model list.
+	return props.onConfigChange && props.orgId && props.value
+		? <CloudReviewerPickerWithModels {...props} orgId={props.orgId} />
+		: <CloudReviewerMenu {...props} catalog={undefined} catalogLoading={false} />;
+}
+
+function CloudReviewerPickerWithModels(props: CloudReviewerPickerProps & { orgId: string }) {
+	const catalogOptions = useCloudAgentCatalogOptions(props.orgId)(props.value);
+	// For an agent Cloud lists no models for there is no list; the placeholder query never runs.
+	const catalogQuery = useQuery({
+		...((catalogOptions ?? agentModelsQueryOptions(props.value, "")) as ReturnType<typeof agentModelsQueryOptions>),
+		enabled: catalogOptions !== undefined,
+	});
+	return <CloudReviewerMenu {...props} catalog={catalogOptions ? catalogQuery.data : undefined} catalogLoading={catalogOptions !== undefined && catalogQuery.isFetching} />;
+}
+
+function CloudReviewerMenu({
+	orgId,
+	value,
+	model = "",
+	effort = "",
+	inherited = {},
+	credentialHarnesses,
+	workerHarness = "",
+	harnessStatuses,
+	disabled = false,
+	ariaLabel,
+	onAgentChange,
+	onConfigChange,
+	catalog,
+	catalogLoading,
+}: CloudReviewerPickerProps & {
+	catalog: AgentModelCatalog | undefined;
+	catalogLoading: boolean;
 }) {
 	const { t } = useTranslation();
 	const [open, setOpen] = useState(false);
@@ -328,8 +433,54 @@ export function CloudReviewerPicker({
 		return installed && installed.status !== "ready" ? t("agentSwitch.notInstalled") : "";
 	};
 	const status = value ? statusFor(value) : "";
-	// aria-label replaces the pill's text, so it carries the agent and status too.
-	const accessibleName = value ? [`${ariaLabel}: ${agentLabel(value)}`, status].filter(Boolean).join(", ") : ariaLabel;
+
+	// The session's own pick stays listed even if Cloud's list no longer has it.
+	const listed = catalog?.models ?? [];
+	const rows = reviewerModelRows(value, model && !listed.some((item) => item.id === model)
+		? [...listed, { id: model, label: model }]
+		: listed);
+	const choices = useReviewerModelChoices({
+		catalog,
+		rows,
+		model,
+		mode: "",
+		effort,
+		inherited,
+		disabled,
+		onConfigChange: (config) => onConfigChange?.(config),
+	});
+	const showsModel = Boolean(onConfigChange && orgId && value && (rows.length > 0 || catalogLoading));
+	const runsWithLabel = showsModel ? choices.runsWithLabel : "";
+	// aria-label replaces the pill's text, so it carries the agent, model and status too.
+	const accessibleName = value
+		? [`${ariaLabel}: ${agentLabel(value)}`, runsWithLabel, choices.shownEffort ? choices.effortLabel : "", status].filter(Boolean).join(", ")
+		: ariaLabel;
+	const pickAgent = (harness: string) => {
+		if (!disabled && harness !== value) onAgentChange(harness);
+	};
+	const agentItems = (
+		<>
+			{offered.length === 0 ? (
+				<OptionMenuItem disabled className="text-xs text-muted-foreground">{t("agentSelector.noneReady")}</OptionMenuItem>
+			) : null}
+			{offered.map((harness) => {
+				const itemStatus = statusFor(harness);
+				return (
+					<OptionMenuItem
+						key={harness}
+						active={harness === value}
+						radio
+						onSelect={() => pickAgent(harness)}
+						className="text-xs text-foreground"
+					>
+						<ProviderMark provider={harness} className="mr-2 size-3.5" />
+						<span className="min-w-0 truncate">{agentLabel(harness)}</span>
+						{itemStatus ? <span className="ml-auto shrink-0 pl-3 text-muted-foreground">{itemStatus}</span> : null}
+					</OptionMenuItem>
+				);
+			})}
+		</>
+	);
 
 	return (
 		<OptionMenu open={open} onOpenChange={(next) => setOpen(next && !disabled)} modal={false}>
@@ -342,31 +493,26 @@ export function CloudReviewerPicker({
 				showCaret={false}
 			>
 				{value ? <ProviderMark provider={value} className="size-3.5" /> : null}
-				<span className="min-w-0 max-w-[28ch] truncate">{value ? agentLabel(value) : ariaLabel}</span>
+				<span className="min-w-0 max-w-[28ch] truncate">{value ? runsWithLabel || agentLabel(value) : ariaLabel}</span>
+				{showsModel && choices.shownEffort ? <span className="shrink-0 text-muted-foreground">{choices.effortLabel}</span> : null}
 				{status ? <span className="shrink-0 text-muted-foreground">{status}</span> : null}
 			</OptionMenuTrigger>
-			<OptionMenuContent align="end" steady className="chat-settings-menu w-64 text-[12px]!">
-				{offered.length === 0 ? (
-					<OptionMenuItem disabled className="text-xs text-muted-foreground">{t("agentSelector.noneReady")}</OptionMenuItem>
-				) : null}
-				{offered.map((harness) => {
-					const itemStatus = statusFor(harness);
-					return (
-						<OptionMenuItem
-							key={harness}
-							active={harness === value}
-							radio
-							onSelect={() => {
-								if (!disabled && harness !== value) onAgentChange(harness);
-							}}
-							className="text-xs text-foreground"
-						>
-							<ProviderMark provider={harness} className="mr-2 size-3.5" />
-							<span className="min-w-0 truncate">{agentLabel(harness)}</span>
-							{itemStatus ? <span className="ml-auto shrink-0 pl-3 text-muted-foreground">{itemStatus}</span> : null}
-						</OptionMenuItem>
-					);
-				})}
+			<OptionMenuContent align="end" steady className="chat-settings-menu w-64 text-label!">
+				{onConfigChange && orgId && value ? (
+					<ModelMenuChoices models={rows} selectedId={choices.runsWith} searchable searchPlaceholder={t("settings.models.searchPlaceholder")}>
+						{(matches, searchActiveID, optionID, query) => query ? matches.map((row) => <ReviewerModelItem key={row.id} row={row} choices={choices} optionId={optionID?.(row.id)} searchActive={row.id === searchActiveID} />) : (
+							<>
+								<OptionMenuSub closeOnSelect>
+									<OptionMenuSubTrigger label={t("agentSwitch.agent")} value={agentLabel(value)} />
+									<OptionMenuSubContent scrollable className={CHAT_PICKER_SUB_CLASS}>
+										{agentItems}
+									</OptionMenuSubContent>
+								</OptionMenuSub>
+								<ReviewerModelSubmenus rows={rows} model={model} mode="" loading={catalogLoading} choices={choices} />
+							</>
+						)}
+					</ModelMenuChoices>
+				) : agentItems}
 			</OptionMenuContent>
 		</OptionMenu>
 	);

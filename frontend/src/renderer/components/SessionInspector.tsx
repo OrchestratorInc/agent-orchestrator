@@ -2697,6 +2697,32 @@ function CloudReviewsSection({
 						? {
 								...current,
 								reviewerHarness: data.session.reviewerHarness || data.session.harness,
+								reviewerModel: data.session.reviewerModel ?? "",
+								reviewerEffort: data.session.reviewerEffort ?? "",
+							}
+						: current,
+			);
+			void queryClient.invalidateQueries({ queryKey: cloudSessionsQueryKey });
+			// What the new agent inherits comes from the control plane.
+			void queryClient.invalidateQueries({ queryKey: ["cloud-session-reviews", baseUrl, orgId, session.id] });
+		},
+	});
+	const updateReviewerConfig = useMutation({
+		// Empty clears the session's own pick, so the reviewer inherits again.
+		mutationFn: (config: ReviewerModelConfig) =>
+			client.updateSessionPreferences(orgId, session.id, {
+				reviewerModel: config.model ?? "",
+				reviewerEffort: config.effort ?? "",
+			}),
+		onSuccess: (data) => {
+			queryClient.setQueryData(
+				["cloud-session-reviews", baseUrl, orgId, session.id],
+				(current: CloudCpSessionReviewState | undefined) =>
+					current
+						? {
+								...current,
+								reviewerModel: data.session.reviewerModel ?? "",
+								reviewerEffort: data.session.reviewerEffort ?? "",
 							}
 						: current,
 			);
@@ -2760,6 +2786,7 @@ function CloudReviewsSection({
 					triggerReview.error ??
 					cancelReview.error ??
 					updateReviewerHarness.error ??
+					updateReviewerConfig.error ??
 					installReviewerHarness.error ??
 					updateAutoReview.error
 				}
@@ -2767,7 +2794,7 @@ function CloudReviewsSection({
 				isCancelling={cancelReview.isPending}
 				isKilling={false}
 				isLoading={pullRequestsQuery.isLoading || reviewsQuery.isLoading}
-				isSwitchingReviewer={updateReviewerHarness.isPending}
+				isSwitchingReviewer={updateReviewerHarness.isPending || updateReviewerConfig.isPending}
 				activeReviewers={[]}
 				onOpenReviewer={() => undefined}
 				isTriggering={triggerReview.isPending}
@@ -2778,6 +2805,20 @@ function CloudReviewsSection({
 				onReviewerOverrideChange={() => undefined}
 				cloudReviewerHarnesses={reviewsQuery.data?.availableReviewerHarnesses ?? []}
 				cloudReviewerHarness={selectedReviewerHarness}
+				cloudReviewerModel={reviewsQuery.data?.reviewerModel ?? ""}
+				cloudReviewerEffort={reviewsQuery.data?.reviewerEffort ?? ""}
+				cloudReviewerInherited={{
+					model: reviewsQuery.data?.inheritedReviewerModel || undefined,
+					effort: reviewsQuery.data?.inheritedReviewerEffort || undefined,
+				}}
+				// A control plane that reports what the reviewer inherits also saves its
+				// model and effort; an older one picks only the agent. A model belongs to
+				// the saved agent, so the rows wait for an agent pick to save first.
+				onCloudReviewerConfigChange={
+					reviewsQuery.data?.inheritedReviewerModel !== undefined && selectedReviewerHarness === effectiveReviewerHarness
+						? (config) => updateReviewerConfig.mutate(config)
+						: undefined
+				}
 				cloudHarnessStatuses={harnessesQuery.data?.harnesses ?? []}
 				cloudReviewerReady={selectedHarnessReady && selectedCredentialReady}
 				isInstallingCloudHarness={installReviewerHarness.isPending}
@@ -3041,8 +3082,12 @@ function ReviewPanel({
 	cloudReviewerHarness = "",
 	cloudHarnessStatuses = [],
 	cloudReviewerReady = true,
+	cloudReviewerModel = "",
+	cloudReviewerEffort = "",
+	cloudReviewerInherited,
 	isInstallingCloudHarness = false,
 	onCloudReviewerHarnessChange,
+	onCloudReviewerConfigChange,
 	onCloudInstallHarness,
 	autoReviewEnabled,
 	session,
@@ -3112,8 +3157,15 @@ function ReviewPanel({
 	cloudReviewerHarness?: string;
 	cloudHarnessStatuses?: Array<{ harness: string; status: string; error?: string }>;
 	cloudReviewerReady?: boolean;
+	/** Cloud-only: the session's own reviewer model and effort; empty inherits. */
+	cloudReviewerModel?: string;
+	cloudReviewerEffort?: string;
+	/** Cloud-only: what an empty reviewer model and effort run with. */
+	cloudReviewerInherited?: ReviewerModelConfig;
 	isInstallingCloudHarness?: boolean;
 	onCloudReviewerHarnessChange?: (harness: string) => void;
+	/** Cloud-only: saves the reviewer's model and effort. Absent on a control plane that cannot. */
+	onCloudReviewerConfigChange?: (config: ReviewerModelConfig) => void;
 	onCloudInstallHarness?: () => void;
 }) {
 	const { t } = useTranslation();
@@ -3180,12 +3232,17 @@ function ReviewPanel({
 				{readOnly ? null : (
 					<>
 						{cloud ? (
-							// The same pill as a local session's; Cloud picks only the agent.
+							// The same pill and menu as a local session's: agent, model, and effort.
 							<div className="flex min-h-8 min-w-0 items-center justify-between gap-3 py-1">
 								<span className="shrink-0 text-sm text-settings-label">{t("inspector.agent")}</span>
 								<div className="flex min-w-0 items-center justify-end gap-1.5">
 									<CloudReviewerPicker
 										ariaLabel={t("inspector.selectReviewerAgent")}
+										orgId={session.cloud?.orgId}
+										model={cloudReviewerModel}
+										effort={cloudReviewerEffort}
+										inherited={cloudReviewerInherited}
+										onConfigChange={onCloudReviewerConfigChange}
 										credentialHarnesses={cloudReviewerHarnesses}
 										workerHarness={session.provider}
 										disabled={reviewerControlsLocked || isInstallingCloudHarness}

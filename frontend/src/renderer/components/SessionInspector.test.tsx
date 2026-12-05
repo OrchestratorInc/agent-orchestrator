@@ -57,6 +57,8 @@ const { cloudCpMock, getMock, sessionHostMock, navigateMock, patchMock, putMock,
       installSessionReviewerHarness: vi.fn(),
       listChatEvents: vi.fn(),
       listSessionPullRequests: vi.fn(),
+      listUserAgentModels: vi.fn(),
+      listUserProviderConnections: vi.fn(),
       mergePullRequest: vi.fn(),
       sendSessionMessage: vi.fn(),
       sendSessionReviewToWorker: vi.fn(),
@@ -365,6 +367,8 @@ beforeEach(() => {
   cloudCpMock.sendSessionReviewToWorker.mockReset();
   cloudCpMock.triggerSessionReviews.mockReset();
   cloudCpMock.updateSessionPreferences.mockReset();
+  cloudCpMock.listUserAgentModels.mockReset();
+  cloudCpMock.listUserProviderConnections.mockReset();
   cloudCpMock.listSessionPullRequests.mockResolvedValue({
     sessionId: "sess-1",
     pullRequests: [],
@@ -6673,6 +6677,82 @@ describe("SessionInspector Cloud reviews", () => {
         },
       ),
     );
+  });
+  it("picks a cloud reviewer's model and effort, as a local reviewer's", async () => {
+    cloudCpMock.listSessionPullRequests.mockResolvedValue({
+      sessionId: "sess-1",
+      pullRequests: [{ url: "https://github.com/acme/repo/pull/7", number: 7, state: "open", updatedAt: "2026-06-15T00:00:00Z" }],
+    });
+    cloudCpMock.getSessionReviewState.mockResolvedValue({
+      sessionId: "sess-1",
+      reviewerHarness: "claude-code",
+      reviewerModel: "",
+      reviewerEffort: "",
+      // The project's reviewer runs Sonnet; nothing names an effort.
+      inheritedReviewerModel: "claude-sonnet-4-5",
+      inheritedReviewerEffort: "",
+      availableReviewerHarnesses: ["claude-code"],
+      reviews: [{ pullRequestUrl: "https://github.com/acme/repo/pull/7", pullRequestNumber: 7, title: "PR 7", targetSha: "head-7", status: "needs_review" }],
+      runs: [],
+    });
+    cloudCpMock.listUserProviderConnections.mockResolvedValue({ providerConnections: [] });
+    cloudCpMock.listUserAgentModels.mockResolvedValue({
+      source: "worker",
+      models: [
+        { id: "claude-sonnet-4-5", displayName: "Sonnet 4.5", default: true, efforts: ["low", "medium", "high", "max"], defaultEffort: "high" },
+        { id: "claude-opus-4-1", displayName: "Opus 4.1", default: false, efforts: ["low", "medium", "high", "max"], defaultEffort: "high" },
+      ],
+    });
+    cloudCpMock.updateSessionPreferences.mockResolvedValue({
+      session: { harness: "codex", reviewerHarness: "claude-code", reviewerModel: "claude-opus-4-1" },
+    });
+
+    renderWithQuery(<SessionInspector session={session([], { cloud: { orgId: "org-1" } })} />);
+    await userEvent.click(screen.getByRole("tab", { name: "Reviews" }));
+
+    // The pill shows what the review runs with: the inherited model.
+    await waitFor(() => expect(screen.getByRole("button", { name: /Select reviewer agent/ })).toHaveTextContent("Sonnet 4.5"));
+    expect(cloudCpMock.listUserAgentModels).toHaveBeenCalledWith("org-1", "claude-code", expect.anything());
+    await openReviewerMenu("Model");
+    expect(screen.getByRole("menuitemradio", { name: /^Sonnet 4\.5/ })).toHaveAttribute("aria-checked", "true");
+    await userEvent.click(screen.getByRole("menuitemradio", { name: /^Opus 4\.1/ }));
+    await waitFor(() =>
+      expect(cloudCpMock.updateSessionPreferences).toHaveBeenLastCalledWith("org-1", "sess-1", {
+        reviewerModel: "claude-opus-4-1",
+        reviewerEffort: "",
+      }),
+    );
+    await waitFor(() => expect(screen.getByRole("button", { name: /Select reviewer agent/ })).toHaveTextContent("Opus 4.1"));
+
+    // Effort is the picked model's; Max saves with the model kept.
+    await closeReviewerMenu();
+    await openReviewerMenu("Effort");
+    await userEvent.click(screen.getByRole("menuitemradio", { name: "Max" }));
+    await waitFor(() =>
+      expect(cloudCpMock.updateSessionPreferences).toHaveBeenLastCalledWith("org-1", "sess-1", {
+        reviewerModel: "claude-opus-4-1",
+        reviewerEffort: "max",
+      }),
+    );
+  });
+  it("lists only agents on a control plane that cannot save a cloud reviewer's model", async () => {
+    cloudCpMock.listSessionPullRequests.mockResolvedValue({ sessionId: "sess-1", pullRequests: [] });
+    cloudCpMock.getSessionReviewState.mockResolvedValue({
+      sessionId: "sess-1",
+      reviewerHarness: "claude-code",
+      availableReviewerHarnesses: ["claude-code"],
+      reviews: [],
+      runs: [],
+    });
+
+    renderWithQuery(<SessionInspector session={session([], { cloud: { orgId: "org-1" } })} />);
+    await userEvent.click(screen.getByRole("tab", { name: "Reviews" }));
+    await openReviewerMenu();
+
+    expect(await screen.findByRole("menuitemradio", { name: /^Claude Code/ })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: /^Model/ })).not.toBeInTheDocument();
+    expect(cloudCpMock.listUserAgentModels).not.toHaveBeenCalled();
+    expect(cloudCpMock.listUserProviderConnections).not.toHaveBeenCalled();
   });
   it("sends a cloud review summary to the worker through the control plane", async () => {
     cloudCpMock.listSessionPullRequests.mockResolvedValue({
