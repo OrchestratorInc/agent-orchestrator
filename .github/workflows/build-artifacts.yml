@@ -140,6 +140,27 @@ jobs:
               const srcRoot = path.join(process.env.STAGED_DIR, "node_modules");
               const dstRoot = path.resolve("node_modules");
               fs.mkdirSync(dstRoot, { recursive: true });
+              // Never replace a package the app installed from its lockfile:
+              // add packages it lacks, skip ones already at the same version,
+              // and fail the build when the engine needs a different version.
+              const versionOf = (dir) => {
+                try {
+                  return JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8")).version;
+                } catch {
+                  return undefined;
+                }
+              };
+              const conflicts = [];
+              const stagePackage = (name, srcPkg, dstPkg) => {
+                if (!fs.existsSync(dstPkg)) {
+                  fs.cpSync(srcPkg, dstPkg, { recursive: true });
+                  return;
+                }
+                const have = versionOf(dstPkg);
+                const want = versionOf(srcPkg);
+                if (have !== undefined && have === want) return;
+                conflicts.push(`${name}: app has ${have ?? "unknown"}, engine needs ${want ?? "unknown"}`);
+              };
               for (const entry of fs.readdirSync(srcRoot, { withFileTypes: true })) {
                 if (entry.name.startsWith(".")) continue;
                 const srcEntry = path.join(srcRoot, entry.name);
@@ -148,15 +169,15 @@ jobs:
                   fs.mkdirSync(dstEntry, { recursive: true });
                   for (const scoped of fs.readdirSync(srcEntry, { withFileTypes: true })) {
                     if (scoped.name.startsWith(".")) continue;
-                    const srcPkg = path.join(srcEntry, scoped.name);
-                    const dstPkg = path.join(dstEntry, scoped.name);
-                    fs.rmSync(dstPkg, { recursive: true, force: true });
-                    fs.cpSync(srcPkg, dstPkg, { recursive: true });
+                    stagePackage(`${entry.name}/${scoped.name}`, path.join(srcEntry, scoped.name), path.join(dstEntry, scoped.name));
                   }
                 } else {
-                  fs.rmSync(dstEntry, { recursive: true, force: true });
-                  fs.cpSync(srcEntry, dstEntry, { recursive: true });
+                  stagePackage(entry.name, srcEntry, dstEntry);
                 }
+              }
+              if (conflicts.length > 0) {
+                console.error(`::error::The browser engine needs package versions that differ from the app lockfile: ${conflicts.join("; ")}`);
+                process.exit(1);
               }
             '
             if [ ! -d node_modules/@orchestratorinc/browser-engine ]; then
