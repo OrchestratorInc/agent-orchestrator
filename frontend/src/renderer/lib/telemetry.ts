@@ -133,6 +133,12 @@ export function reserveCapture(name: string, now = Date.now()): boolean {
 // ceiling applies to them.
 const DAILY_SLOT_EVENTS = new Set(["ao.surfaces.viewed", "ao.features.first_used", "ao.ui.rage_clicked"]);
 
+// One per OS notification, joined to its opens by a hashed ID: a dropped send
+// overstates the open rate, so no minute cap, and a daily backstop matching
+// the daemon's for the same event (its usage ceiling).
+const NOTIFICATION_SEND_EVENT = "ao.notifications.sent";
+const NOTIFICATION_SENDS_PER_DAY = 100_000;
+
 type PendingUpdateDay = { day: string; failure_count: number };
 
 type UpdateFailureState = {
@@ -1851,6 +1857,8 @@ export async function captureRendererEvent(event: string, properties?: Record<st
 		if (!reserveRouteViewCapture(telemetryStorage(), surface)) return false;
 	} else if (DAILY_SLOT_EVENTS.has(event)) {
 		if (!reserveWindow(dayWindows, event, Date.now(), DAY_MS, EVENTS_PER_NAME_PER_DAY)) return false;
+	} else if (event === NOTIFICATION_SEND_EVENT) {
+		if (!reserveWindow(dayWindows, event, Date.now(), DAY_MS, NOTIFICATION_SENDS_PER_DAY)) return false;
 	} else if (event !== "ao.updates.failed" && !reserveCapture(onboardingRateLimitKey(event, sanitizedProperties) ?? event)) {
 		return false;
 	}

@@ -65,6 +65,15 @@ describe("initTelemetry recovery", () => {
 		expect(posthogStub.capture.mock.calls.some(([event]) => legacy.has(String(event)))).toBe(false);
 	});
 
+	it("never drops a notification send to the minute cap, while other names stay capped", async () => {
+		const captureRendererEvent = await initializedUpdateCapture();
+		const sends = await Promise.all(Array.from({ length: 20 }, (_, i) =>
+			captureRendererEvent("ao.notifications.sent", { type: "needs_input", channel: "desktop_os", notification_id: `ntf_${i}`, held_out: false })));
+		expect(sends.every(Boolean)).toBe(true);
+		const reads = await Promise.all(Array.from({ length: 20 }, () => captureRendererEvent("ao.notifications.read", { scope: "single" })));
+		expect(reads.filter(Boolean).length).toBeLessThan(20);
+	});
+
 	it("sends an onboarding event from a closing window at once by sendBeacon, sanitized", async () => {
 		await initializedUpdateCapture();
 		const { captureRendererEventOnUnload } = await import("./telemetry");

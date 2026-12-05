@@ -568,6 +568,10 @@ notification (local machine notifications only).
 | `notification_id_hash` | Hex SHA-256 of the notification ID |
 | `held_out` | True when a holdout withheld the OS notification or push |
 
+Unlike other events, `ao.notifications.sent` has no per-minute cap and a
+100,000 per day ceiling (daemon and desktop alike), so a burst of
+notifications never leaves an open without its send.
+
 `experiment_cohort` rides every desktop and daemon event. Holdout: each type
 has a holdout switch, off for every type. When one is on, installs with
 `experiment_cohort` 0 to 9 get no OS notification (toast, sound or bounce) or
