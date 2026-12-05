@@ -22,11 +22,7 @@ import {
 	Archive,
 	CalendarClock,
 	ChevronRight,
-	CircleAlert,
 	Copy,
-	GitMerge,
-	GitPullRequest,
-	LoaderCircle,
 	LayoutGrid,
 	Package,
 	Gauge,
@@ -37,7 +33,6 @@ import {
 	Pin,
 	PinOff,
 	Plus,
-	QuestionMark,
 	Search,
 	Settings,
 	Smartphone,
@@ -84,7 +79,6 @@ import {
 import {
 	getSessionRowIndicator,
 	sessionNeedsInput,
-	type SessionRowMarker,
 } from "../lib/session-presentation";
 import { SessionContextMenuItems, useCopyToClipboard } from "./SessionContextMenuItems";
 import { prefetchEditorHandoffState } from "../hooks/useEditorHandoff";
@@ -172,6 +166,7 @@ import { SessionArchiveDialog, type SessionArchiveChoice } from "./SessionArchiv
 import { CreateProjectFlow, type CloneProjectInput, type CreateProjectInput } from "./CreateProjectFlow";
 import { ResizeHandle } from "./ResizeHandle";
 import { NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "./NavRowHighlight";
+import { SessionActivityGlyph, SessionMarkerIcon } from "./SessionMarkerGlyph";
 import { BotsSidebarSection } from "./bots/BotsSidebarSection";
 import { isBotSession } from "../lib/bots";
 import { isLinuxPlatform, isMacPlatform } from "../lib/platform";
@@ -638,67 +633,6 @@ function floatAttention(sessions: WorkspaceSession[], hasManualOrder: boolean): 
 	return [...flagged, ...sessions.filter((session) => !flagged.includes(session))];
 }
 
-// The icons a row or a collapsed project can show, plus the working
-// spinner. 12px with a -2px side margin, so the slot is the 8px the old dot used.
-// Each state has its own glyph, so colour is never the only difference: an
-// amber question mark is the agent asking you something, a red alert is
-// something to fix (CI, conflicts, changes requested), an amber alert (the
-// same amber, a different shape) is a person's review next, a green pull
-// request is ready to merge. A question is not an error, so it never takes the
-// red. A row's blue spinner (working) and its dot are drawn by
-// SessionActivityGlyph.
-const SESSION_MARKER_ICONS = {
-	input: { Icon: QuestionMark, tone: "text-status-in-review" },
-	attention: { Icon: CircleAlert, tone: "text-destructive" },
-	ready: { Icon: GitPullRequest, tone: "text-status-ready" },
-	review: { Icon: CircleAlert, tone: "text-status-in-review" },
-	// Done, so it sits a step below the colours that ask something of you.
-	merged: { Icon: GitMerge, tone: "text-status-merged opacity-70" },
-} as const satisfies Record<SessionRowMarker, { Icon: unknown; tone: string }>;
-
-function SessionMarkerIcon({ marker, popped, onPopEnd, ...rest }: {
-	marker: SessionRowMarker;
-	popped?: boolean;
-	onPopEnd?: () => void;
-} & Record<`data-${string}`, string | undefined>) {
-	const { Icon, tone } = SESSION_MARKER_ICONS[marker];
-	return (
-		<Icon
-			className={cn("-mx-0.5 size-3", tone, popped && "session-marker-pop")}
-			data-session-marker={marker}
-			onAnimationEnd={onPopEnd}
-			{...rest}
-		/>
-	);
-}
-
-// The spinner and the dot: a blue spinner while the agent works, a filled grey
-// dot for a session that changed since the user last opened it, a hollow grey
-// ring otherwise.
-function SessionActivityGlyph({ state, ...rest }: {
-	state: "working" | "unread" | "read";
-} & Record<`data-${string}`, string | undefined>) {
-	if (state === "working") {
-		return (
-			<LoaderCircle
-				className="-mx-0.5 size-3 animate-spin text-status-working motion-reduce:animate-none"
-				{...rest}
-			/>
-		);
-	}
-	return (
-		<span className="-mx-0.5 inline-flex size-3 items-center justify-center" {...rest}>
-			<span
-				className={cn(
-					"size-2 rounded-full",
-					state === "unread" ? "bg-muted-foreground/60" : "border border-muted-foreground/60",
-				)}
-				data-session-unread={state === "unread" ? "" : undefined}
-			/>
-		</span>
-	);
-}
-
 // A row flags only what the user has something to do about, a spinner while
 // its agent works (ahead of any marker), and otherwise a quiet dot. A marker that appears after the row is on screen pops in once; one already
 // there on mount does not.
@@ -1156,6 +1090,8 @@ export const Sidebar = memo(function Sidebar({
 		// Pinned sidebars start below shell chrome.
 		<SessionRowMutationsContext.Provider value={sessionRowMutations}>
 		<SidebarRoot
+			role="complementary"
+			aria-label={t("common.sidebar")}
 			collapsible={collapsible}
 			resizeScopeRef={resizeScopeRef}
 			data-telemetry-surface="sidebar"
@@ -4013,7 +3949,7 @@ function SidebarTopNavRow({
 	/** Says what the trailing number counts, for assistive tech. */
 	trailingLabel?: string;
 	/** "unread": a count of things the person hasn't read, in the working blue. */
-	trailingTone?: "unread";
+	trailingTone?: "unread" | "shortcut";
 }) {
 	return (
 		<SidebarMenuButton
@@ -4040,7 +3976,7 @@ function SidebarTopNavRow({
 				<span
 					className={cn(
 						"sidebar-expanded-chrome relative z-[1] ml-auto shrink-0 font-sans text-caption group-data-[collapsible=icon]:hidden",
-						trailingTone === "unread" ? "font-medium text-status-working" : "text-passive",
+						trailingTone === "unread" ? "font-medium text-status-working" : trailingTone === "shortcut" ? "text-muted-foreground" : "text-passive",
 					)}
 					data-trailing-tone={trailingTone}
 				>
@@ -4095,6 +4031,7 @@ function SidebarSearchButton({ onOpen }: { onOpen: () => void }) {
 				}}
 				tooltip={isCollapsed ? t("shell.search") : undefined}
 				trailing={commandPaletteShortcutLabel}
+				trailingTone="shortcut"
 			/>
 		</SidebarMenuItem>
 	);

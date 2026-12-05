@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useContentExpiredSessionsStore } from "../stores/content-expired-sessions-store";
 import type { WorkspaceSession } from "../types/workspace";
-import { SessionRestoreComposerRow } from "./SessionRestoreComposerRow";
+import { SessionRestoreComposerRow, useSessionRestoreInFlight } from "./SessionRestoreComposerRow";
 
 const { navigateMock, postMock } = vi.hoisted(() => ({
 	navigateMock: vi.fn(),
@@ -96,6 +96,30 @@ describe("SessionRestoreComposerRow", () => {
 		await waitFor(() => {
 			expect(screen.getByRole("button", { name: "Restore session" })).not.toBeDisabled();
 		});
+	});
+
+	it("tells the composer a restore is running until it settles", async () => {
+		const user = userEvent.setup();
+		let finishRestore!: (value: { data: { sessionId: string }; error: undefined }) => void;
+		postMock.mockReturnValue(new Promise((resolve) => {
+			finishRestore = resolve;
+		}));
+		const session: WorkspaceSession = { ...baseSession, isTerminated: true, status: "terminated" };
+		function Composer() {
+			return <p data-testid="composer">{useSessionRestoreInFlight(session) ? "Restoring session" : "Send a message to restore this session"}</p>;
+		}
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+		render(
+			<QueryClientProvider client={queryClient}>
+				<SessionRestoreComposerRow session={session} />
+				<Composer />
+			</QueryClientProvider>,
+		);
+		expect(screen.getByTestId("composer")).toHaveTextContent("Send a message to restore this session");
+		await user.click(screen.getByRole("button", { name: "Restore session" }));
+		await waitFor(() => expect(screen.getByTestId("composer")).toHaveTextContent("Restoring session"));
+		finishRestore({ data: { sessionId: "sess-1" }, error: undefined });
+		await waitFor(() => expect(screen.getByTestId("composer")).toHaveTextContent("Send a message to restore this session"));
 	});
 
 	it.each<[string, WorkspaceSession]>([

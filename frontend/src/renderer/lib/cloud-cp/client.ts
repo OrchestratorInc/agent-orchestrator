@@ -7,7 +7,7 @@
 // `CloudCpError` carrying the status and the control plane's envelope fields.
 // No retries in v0: callers own retry policy.
 
-import { CloudCpAuthError, CloudCpError } from "./errors";
+import { CloudCpAuthError, CloudCpError, statusOnlyCloudCpMessage } from "./errors";
 import { createSseFrameParser } from "./sse";
 import type { CloudCpCreditLedger,
 	CloudCpArtifactShareView,
@@ -972,7 +972,7 @@ export function retryAfterMs(value: string | null, now = Date.now()): number | u
 }
 
 async function errorFromResponse(response: Response): Promise<CloudCpError> {
-	let message = `Cloud control plane request failed with status ${response.status}.`;
+	let message = statusOnlyCloudCpMessage(response.status);
 	let code: string | undefined;
 	let requestId: string | undefined;
 	let details: Record<string, unknown> | undefined;

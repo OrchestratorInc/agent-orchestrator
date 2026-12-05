@@ -45,6 +45,7 @@ import { KeyboardFollower } from "./KeyboardFollower";
 import { KeyboardMotionScope } from "./keyboardMotion";
 import { ChatLinkProvider } from "./ChatMarkdown";
 import { ChatTimeline } from "./ChatTimeline";
+import { composerOpening } from "./composerOpening";
 import { useFlag } from "./flag";
 import { McpServerNotice } from "./McpServerNotice";
 import { ProviderSwitchLine } from "./ProviderSwitchMarker";
@@ -97,6 +98,7 @@ import { sessionLink } from "./automationMessages";
 import { readSession } from "./sessionLookup";
 import { rememberChatSkills } from "./rememberedSkills";
 import { orchestratorEmptyHeading, orchestratorIdlePlaceholder } from "./orchestratorChatCopy";
+import { failedSendBanner } from "./pendingSend";
 
 type MobileChatSession = DashboardSession | OrchestratorLink;
 
@@ -214,14 +216,21 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// The composer's height as drawn, lines typed and all: where a drag down the
 	// conversation takes hold of the keyboard (`dragOffset`).
 	const [composerDrawnHeight, setComposerDrawnHeight] = useState(0);
+	const [composerOpens] = useState(() => composerOpening("chat"));
+	// Whether the composer is a request card, read where it lays out (above the card's own state).
+	const composerIsCard = useRef(false);
 	const measureComposer = useCallback((event: LayoutChangeEvent) => {
 		const height = event.nativeEvent.layout.height;
+		const known = composerOpens.laidOut(height, composerIsCard.current);
+		if (known !== undefined) setComposerHeight(known);
 		clearTimeout(composerSettle.current);
 		composerSettle.current = setTimeout(() => {
-			setComposerHeight(Math.round(height + composerDeficit.value - composerFieldGrowth.value));
+			const padding = Math.round(height + composerDeficit.value - composerFieldGrowth.value);
+			setComposerHeight(padding);
 			setComposerDrawnHeight(Math.round(height));
+			composerOpens.settledAt(padding);
 		}, COMPOSER_SETTLE_MS);
-	}, [composerDeficit, composerFieldGrowth]);
+	}, [composerDeficit, composerFieldGrowth, composerOpens]);
 	const keyboardVisible = chatKeyboard.keyboardVisible;
 	// A drag down the conversation that reaches the composer pulls the keyboard
 	// down with the finger; a scroll above it leaves the keyboard open.
@@ -520,6 +529,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// composer, so nothing becomes unreachable.
 	const cardShowing = Boolean(request && !requestDismissed);
 	useLayoutEffect(() => {
+		composerIsCard.current = cardShowing;
 		navigation.setOptions({ gestureEnabled: !cardShowing });
 	}, [cardShowing, navigation]);
 	// Android's title pill leads with the way back (see `HeaderPill`).
@@ -1009,6 +1019,8 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// controller above all) is the handoff itself, not something to act on.
 	// A browser approval is not: it waits on the user either way, and times
 	// out unseen without a push, so it stays.
+	// A failed send the composer still holds has no banner; its Discard is in the composer.
+	const heldFailedSend = conversation.pendingSends.find((item) => item.state === "failed" && !failedSendBanner(item));
 	const statusBanners = switchCardShown ? null : (
 		<>
 			{interfaceTransitionActive ? (
@@ -1058,7 +1070,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 			{conversation.error ? <DismissibleBanner copy={errorBanner("load", conversation.error)} dismissed={dismissedBanners} onDismiss={dismissBanner} tone="danger" icon="offline" action="Retry" onPress={() => void conversation.refresh()} /> : null}
 			{conversation.actionError && conversation.actionError !== conversation.error ? <DismissibleBanner copy={errorBanner("action", conversation.actionError)} dismissed={dismissedBanners} onDismiss={dismissBanner} tone="danger" icon="error" /> : null}
 			{rolledBack ? <DismissibleBanner copy={rolledBackBanner(rolledBack)} dismissed={dismissedBanners} onDismiss={dismissBanner} tone="muted" icon={{ ios: "arrow.uturn.backward", android: "undo" }} /> : null}
-			{conversation.pendingSends.map((pendingSend) => pendingSend.state === "failed" ? <InlineBanner key={pendingSend.id} tone="danger" icon="error" title="Message delivery uncertain" body={pendingSend.error || "Delivery failed"} action="Retry" secondary="Discard" onPress={() => void conversation.retrySend(pendingSend.id).catch(() => {})} onSecondary={() => void conversation.discardSend(pendingSend.id).catch(() => {})} /> : null)}
+			{conversation.pendingSends.map((pendingSend) => failedSendBanner(pendingSend) ? <InlineBanner key={pendingSend.id} tone="danger" icon="error" title="Message delivery uncertain" body={pendingSend.error || "Delivery failed"} action="Retry" secondary="Discard" onPress={() => void conversation.retrySend(pendingSend.id).catch(() => {})} onSecondary={() => void conversation.discardSend(pendingSend.id).catch(() => {})} /> : null)}
 		</>
 	);
 	const banners = (
@@ -1130,6 +1142,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 					underHeader={headerOverlap}
 					topInset={bannersHeight}
 					bottomInset={composerHeight}
+					insetsPending={composerHeight === 0}
 					keyboardOffset={chatKeyboard.listKeyboardOffset}
 					dragDismissesKeyboard
 					composerGrowth={composerFieldGrowth}
@@ -1229,6 +1242,9 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 					onAcknowledgeSend={conversation.acknowledgeSend}
 					completedRetry={conversation.completedRetry}
 					discardedSend={conversation.discardedSend}
+					heldSendId={heldFailedSend?.id}
+					heldSendError={heldFailedSend?.error}
+					onDiscardHeldSend={(id) => void conversation.discardSend(id).catch(() => {})}
 					onSendStart={noteSendStart}
 					onSteer={steer}
 					onPromoteQueuedTurn={conversation.promoteQueuedTurn}
