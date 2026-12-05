@@ -440,8 +440,12 @@ func (a *API) Register(root chi.Router) {
 						serveWithSetupBudget(next, w, req, budget)
 						return
 					}
-					// An import scan reads every local history.
-					if attachmentUploadRoute(req) || sessionImportRoute(req) || moveCaptureRoute(req) {
+					// An import scan reads every local history. A provider switch loads
+					// the session's whole conversation to write its handoff, which
+					// outlasts the REST budget for a long-lived orchestrator on a busy
+					// store.
+					if attachmentUploadRoute(req) || sessionImportRoute(req) || moveCaptureRoute(req) ||
+						chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/sessions/{sessionId}/provider-switch" {
 						upload.ServeHTTP(w, req)
 						return
 					}
