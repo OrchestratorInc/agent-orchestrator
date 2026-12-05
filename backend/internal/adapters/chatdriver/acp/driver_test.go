@@ -882,7 +882,6 @@ type fakeAgent struct {
 	configNotFound      bool // SetSessionConfigOption returns -32601
 	configErr           error
 	newSessionUpdates   []acpsdk.SessionUpdate
-	newErr              error // NewSession answers with this error
 	options             map[string]string
 	newConfig           []acpsdk.SessionConfigOption
 	setConfig           []acpsdk.SessionConfigOption
@@ -1151,11 +1150,7 @@ func (a *fakeAgent) NewSession(ctx context.Context, params acpsdk.NewSessionRequ
 	a.mu.Lock()
 	a.newParams = params
 	updates := append([]acpsdk.SessionUpdate(nil), a.newSessionUpdates...)
-	newErr := a.newErr
 	a.mu.Unlock()
-	if newErr != nil {
-		return acpsdk.NewSessionResponse{}, newErr
-	}
 	for _, update := range updates {
 		if err := a.conn.SessionUpdate(ctx, acpsdk.SessionNotification{SessionId: "claude-session-1", Update: update}); err != nil {
 			return acpsdk.NewSessionResponse{}, err
@@ -5657,6 +5652,28 @@ func TestNormalizeMCPServersStillGatesOptionalTransports(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "does not support") {
 			t.Fatalf("normalizeMCPServers(type %q) error = %v, want capability error", serverType, err)
 		}
+	}
+}
+
+func TestNormalizeMCPServersUsesTheRelayWhenTheAgentHasNoHTTPSupport(t *testing.T) {
+	config := ports.ChatMCPServerConfig{
+		Name: "linear", Type: "http", URL: "http://127.0.0.1:3011/mcp/s/mer-1/connectors/linear",
+		Headers: map[string]string{"Authorization": "Bearer t"},
+		Relay: &ports.ChatMCPServerConfig{
+			Name: "linear", Type: "stdio", Command: "/opt/ao-mcp",
+			Env: map[string]string{"AO_MCP_RELAY_URL": "http://127.0.0.1:3011/mcp/s/mer-1/connectors/linear"},
+		},
+	}
+	servers, err := normalizeMCPServers([]ports.ChatMCPServerConfig{config}, acpsdk.McpCapabilities{})
+	if err != nil || len(servers) != 1 || servers[0].Stdio == nil || servers[0].Http != nil {
+		t.Fatalf("without HTTP support: %+v, %v", servers, err)
+	}
+	if stdio := servers[0].Stdio; stdio.Name != "linear" || stdio.Command != "/opt/ao-mcp" || stdio.Args == nil || len(stdio.Env) != 1 {
+		t.Fatalf("relay server = %+v", stdio)
+	}
+	servers, err = normalizeMCPServers([]ports.ChatMCPServerConfig{config}, acpsdk.McpCapabilities{Http: true})
+	if err != nil || len(servers) != 1 || servers[0].Http == nil || servers[0].Stdio != nil {
+		t.Fatalf("with HTTP support: %+v, %v", servers, err)
 	}
 }
 

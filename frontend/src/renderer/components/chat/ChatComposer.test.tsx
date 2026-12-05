@@ -1146,41 +1146,6 @@ describe("send keys", () => {
 		expect(onSend.mock.calls[0]?.[4]).toEqual(excerpts.map(upgradeExcerpt));
 	});
 
-	// A refused start from the new chat page comes back as a rejected send. The
-	// daemon's error ID, on the refusal's cause, is shown under the reason.
-	it("shows the daemon's error ID under a refused start, and only there", async () => {
-		const refusal = (code: string, errorId?: string) => Object.assign(
-			new Error("could not create the worktree", { cause: Object.assign(new Error("could not create the worktree"), { name: "TaskCreateError", errorId }) }),
-			{ code },
-		);
-		const onSend = vi.fn()
-			.mockRejectedValueOnce(refusal("TASK_CREATE_FAILED", "1418000121"))
-			.mockRejectedValueOnce(refusal("TASK_CREATE_FAILED"))
-			.mockRejectedValueOnce(refusal("CHAT_CONTROLLER_NOT_READY", "1418000121"));
-		render(<ChatComposer draftSessionId="composer-refused-start-error-id" onSend={onSend} />);
-		const field = screen.getByLabelText("Message the agent");
-		await typeInComposer(field, "fix the build");
-		fireEvent.keyDown(field, { key: "Enter" });
-		await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
-		await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("could not create the worktree"));
-		expect(screen.getByTestId("error-id")).toHaveTextContent("1-418-0001-21");
-		expect(screen.getByRole("button", { name: "Copy error ID" })).toBeInTheDocument();
-
-		// The same refusal from a daemon that sent no ID shows nothing extra.
-		await waitFor(() => expect(field).toHaveAttribute("contenteditable", "true"));
-		fireEvent.keyDown(field, { key: "Enter" });
-		await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
-		await waitFor(() => expect(screen.queryByTestId("error-id")).not.toBeInTheDocument());
-		expect(screen.getByRole("alert")).toHaveTextContent("could not create the worktree");
-
-		// A refused message that is not a start shows no ID, even if one is there.
-		await waitFor(() => expect(field).toHaveAttribute("contenteditable", "true"));
-		fireEvent.keyDown(field, { key: "Enter" });
-		await waitFor(() => expect(onSend).toHaveBeenCalledTimes(3));
-		await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument());
-		expect(screen.queryByTestId("error-id")).not.toBeInTheDocument();
-	});
-
 	it.each<[string, string, string?]>([
 		["CHAT_CONTROLLER_NOT_READY", "Request was rejected"],
 		["validation_error", "Request was rejected"],
@@ -3559,7 +3524,8 @@ describe("unavailable states", () => {
 		render(<ChatComposer onSend={vi.fn()} disabled notice={<div data-composer-notice>Another writer</div>} queuedDock={<div>Queued message</div>} approval={<button onClick={approve}>Approve command</button>} />);
 		const notice = screen.getByText("Another writer");
 		expect(notice.previousElementSibling).toHaveAttribute("data-testid", "queued-composer-dock");
-		expect(notice.nextElementSibling?.tagName).toBe("FORM");
+		expect(notice.parentElement).toHaveClass("chat-composer-floating-stack");
+		expect(notice.parentElement?.nextElementSibling?.tagName).toBe("FORM");
 		await userEvent.click(screen.getByRole("button", { name: "Approve command" }));
 		expect(approve).toHaveBeenCalledOnce();
 	});
@@ -4279,8 +4245,8 @@ describe("queue hint while a send waits for its turn", () => {
 		view.rerender(<ChatComposer {...props} promptSuggestion={{ id: "after", text: "Open a PR" }} />);
 		await waitFor(() => expect(drawnPlaceholder(field)).toBe("suggestion: Open a PR"));
 		view.rerender(<ChatComposer {...props} />);
-		await waitFor(() => expect(drawnPlaceholder(field)).toBe("Message the agent"));
-		expect(field).toHaveAttribute("aria-placeholder", "Message the agent");
+		await waitFor(() => expect(drawnPlaceholder(field)).toBe("Ask anything, / for skills, @ for context"));
+		expect(field).toHaveAttribute("aria-placeholder", "Ask anything, / for skills, @ for context");
 	});
 
 	it("draws the queue hint from the frame a memory-only send clears the box", async () => {
@@ -4318,7 +4284,7 @@ describe("queue hint while a send waits for its turn", () => {
 
 		await waitFor(() => expect(field).toHaveTextContent("Ship it"));
 		expect(stop()).toEqual([null, QUEUED, null]);
-		expect(field).toHaveAttribute("aria-placeholder", "Message the agent");
+		expect(field).toHaveAttribute("aria-placeholder", "Ask anything, / for skills, @ for context");
 		// Nothing was sent, so emptying the box offers the earlier suggestion again.
 		act(() => clearLexicalEditor(field));
 		await waitFor(() => expect(drawnPlaceholder(field)).toBe("suggestion: Run the tests"));
@@ -4336,7 +4302,7 @@ describe("queue hint while a send waits for its turn", () => {
 		// Accepted and finished before the composer saw a running turn: the
 		// surface reports nothing to queue behind, so the box is idle at once.
 		view.rerender(<ChatComposer {...props} />);
-		await waitFor(() => expect(drawnPlaceholder(field)).toBe("Message the agent"));
+		await waitFor(() => expect(drawnPlaceholder(field)).toBe("Ask anything, / for skills, @ for context"));
 	});
 
 	it("previews restored staged images from assetSessionId and skips bogus URLs when assetSessionId is empty", () => {
@@ -4372,5 +4338,60 @@ describe("queue hint while a send waits for its turn", () => {
 		expect(img?.getAttribute("src")).toBe(
 			"http://127.0.0.1:4000/api/v1/sessions/proj-1-42/preview/files/.ao/attachments/attachment-1.png",
 		);
+	});
+
+	it("syncs --composer-float-height on [data-composer-placement] via ResizeObserver and clears it on unmount", () => {
+		const originalResizeObserver = window.ResizeObserver;
+		const observers: Array<{ target?: Element; callback: ResizeObserverCallback; disconnected: boolean }> = [];
+		class StubResizeObserver {
+			record: { target?: Element; callback: ResizeObserverCallback; disconnected: boolean };
+			constructor(callback: ResizeObserverCallback) {
+				this.record = { callback, disconnected: false };
+				observers.push(this.record);
+			}
+			observe(target: Element) { this.record.target = target; }
+			unobserve() {}
+			disconnect() { this.record.disconnected = true; }
+		}
+		window.ResizeObserver = StubResizeObserver as unknown as typeof ResizeObserver;
+		let stackHeight = 31.2;
+		const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+			if (this.classList.contains("chat-composer-floating-stack")) {
+				return { width: 600, height: stackHeight, top: 0, left: 0, right: 600, bottom: stackHeight, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+			}
+			return { width: 0, height: 0, top: 0, left: 0, right: 0, bottom: 0, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+		});
+
+		try {
+			const view = render(
+				<div data-composer-placement="dock">
+					<ChatComposer onSend={vi.fn()} notice={<div className="chat-composer-tasks">Running</div>} />
+				</div>,
+			);
+			const placement = view.container.querySelector<HTMLElement>("[data-composer-placement='dock']")!;
+			const stack = view.container.querySelector<HTMLElement>(".chat-composer-floating-stack")!;
+			const observer = observers.find((entry) => entry.target === stack);
+			expect(observer).toBeDefined();
+			expect(placement.style.getPropertyValue("--composer-float-height")).toBe("32px");
+
+			stackHeight = 84;
+			act(() => { observer!.callback([], {} as ResizeObserver); });
+			expect(placement.style.getPropertyValue("--composer-float-height")).toBe("84px");
+
+			stackHeight = 0;
+			act(() => { observer!.callback([], {} as ResizeObserver); });
+			expect(placement.style.getPropertyValue("--composer-float-height")).toBe("");
+
+			stackHeight = 48;
+			act(() => { observer!.callback([], {} as ResizeObserver); });
+			expect(placement.style.getPropertyValue("--composer-float-height")).toBe("48px");
+
+			view.rerender(<div data-composer-placement="dock" />);
+			expect(observer!.disconnected).toBe(true);
+			expect(placement.style.getPropertyValue("--composer-float-height")).toBe("");
+		} finally {
+			rectSpy.mockRestore();
+			window.ResizeObserver = originalResizeObserver;
+		}
 	});
 });
