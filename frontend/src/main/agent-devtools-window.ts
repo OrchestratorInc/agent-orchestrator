@@ -81,13 +81,16 @@ export function createAgentDevTools(deps: AgentDevToolsDeps): AgentDevTools {
 		deps.isCloudAgentViewer(viewerUrl) ? agentDevToolsUrls(viewerUrl, page) : null;
 
 	const open = (viewerUrl: string, page: string | undefined, title?: string): boolean => {
-		const urls = urlsFor(viewerUrl, page);
-		if (!urls) return false;
-		const existing = live(urls.key);
+		// A window already open for this viewer URL comes forward even if the
+		// viewer has since moved (the proxy restarted on another port).
+		const owned = agentDevToolsUrls(viewerUrl, page);
+		const existing = owned && live(owned.key);
 		if (existing) {
 			existing.focus();
 			return true;
 		}
+		const urls = urlsFor(viewerUrl, page);
+		if (!urls) return false;
 		const session = deps.session();
 		if (session) trustPreviewCertificate(session);
 		const window = deps.createWindow({

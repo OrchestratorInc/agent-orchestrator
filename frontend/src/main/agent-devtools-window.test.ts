@@ -91,6 +91,19 @@ describe("agent DevTools window", () => {
 		expect(closed).toHaveBeenCalledTimes(2);
 	});
 
+	it("brings an open window forward after its viewer moved, but opens none for a viewer that is gone", () => {
+		let liveViewer = VIEWER;
+		const { devtools, windows } = setup((url) => url === liveViewer);
+		expect(devtools.open(VIEWER, PAGE)).toBe(true);
+		liveViewer = "https://ao-preview-abc.localhost:9999/v/cdp";
+		expect(devtools.open(VIEWER, PAGE)).toBe(true);
+		expect(windows).toHaveLength(1);
+		expect(windows[0]?.focus).toHaveBeenCalled();
+		windows[0]?.close();
+		expect(devtools.open(VIEWER, PAGE)).toBe(false);
+		expect(windows).toHaveLength(1);
+	});
+
 	it("falls back to the remote browser's front end when the built-in one does not load", () => {
 		const { devtools, windows } = setup();
 		devtools.open(VIEWER, PAGE);
