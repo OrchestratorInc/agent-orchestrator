@@ -641,7 +641,9 @@ export function patchClaudeHibernationCheck(adapterPath) {
             // task leaves the registry (measured on Claude Code 2.1.296).
             // ponytail: a fixed hold; a slower CLI needs a pending-cycle signal.
             const cyclePending = Date.now() - (session.aoTaskEndedAt ?? 0) < 10000;
-            return { canHibernate: sdkIdle && !cyclePending && !Array.from(session.liveBackgroundTasks.values()).some(task => !task.endedPerLevel) };
+            // An armed or running idle compaction keeps the provider up until it runs or lapses.
+            const idleCompaction = session.aoIdleCompaction?.holdsHibernation() ?? false;
+            return { canHibernate: sdkIdle && !cyclePending && !idleCompaction && !Array.from(session.liveBackgroundTasks.values()).some(task => !task.endedPerLevel) };
         })
         `;
 	writeFileSync(adapterPath, source.replace(marker, registration + marker));
@@ -932,6 +934,493 @@ export function patchClaudeSteerSettlement(adapterPath) {
 		const at = source.indexOf(original);
 		if (at < 0 || source.indexOf(original, at + 1) >= 0) {
 			throw new Error("claude-agent-acp no longer matches AO's steer settlement patch");
+		}
+		source = source.slice(0, at) + replacement + source.slice(at + original.length);
+	}
+	writeFileSync(adapterPath, source);
+	return true;
+}
+
+const CLAUDE_IDLE_COMPACTION_MARKER = "// AO: Claude Code's idle compaction, run in the adapter.";
+
+// Injected ahead of ClaudeAcpAgent. It uses the adapter's own fs (promises),
+// os and path imports. Every number comes from the installed Claude Code: its
+// executable holds the rule, and getSettings answers with the settings Claude
+// applies, managed policy included. AO's backend reads the rule the same way
+// (claudeacp/idle_rule.go).
+const CLAUDE_IDLE_COMPACTION_CLASS = String.raw`// AO: Claude Code's idle compaction, run in the adapter.
+const AO_IDLE_RULE_ANCHOR = Buffer.from('return"not_one_hour"', "latin1");
+const AO_WARNING_RULE_ANCHOR = Buffer.from('==="allowed_warning"&&', "latin1");
+const AO_IDLE_RULE_MIN_TOKENS = /Math\.max\(([\w$]+),[\w$]+\.CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS\?\?([\w$]+)\)/;
+const AO_IDLE_RULE_TTL = /if\([\w$]+\(\)!==([\w$]+)\)return"not_one_hour"/;
+const AO_IDLE_RULE_FIRE_AT = /\.expiresAt-[\w$]+\.lastActivityAt\)\*([\w$]+)/;
+const AO_IDLE_RULE_LAPSE = />([\w$]+)\)return"lapsed"/;
+const AO_WARNING_RULE = /==="allowed_warning"&&[\w$]+===void 0&&[\w$]+!==void 0&&[\w$]+<([\w$]+)\)/;
+const AO_NUMBER_LITERAL = /^(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?(?=[,;])/;
+const AO_NAME_BOUNDARY = ",; {(\n";
+const AO_SCAN_CHUNK = 8 << 20;
+const AO_SETTINGS_WAIT_MS = 10_000;
+const AO_TRUTHY_ENV = new Set(["1", "true", "yes", "on"]);
+const aoIdleRules = new Map();
+// The rule, read once per build of the executable; undefined when it has no
+// idle compaction this reader recognizes, and then nothing is compacted.
+async function aoReadIdleRule(executable) {
+    if (!executable)
+        return undefined;
+    const info = await fs.stat(executable);
+    const key = executable + "\0" + info.size + "\0" + info.mtimeMs;
+    let rule = aoIdleRules.get(key);
+    if (rule === undefined) {
+        rule = aoParseIdleRule(executable, info.size);
+        aoIdleRules.set(key, rule);
+        rule.catch(() => aoIdleRules.delete(key));
+    }
+    return rule;
+}
+async function aoScanOffsets(file, size, needles) {
+    const overlap = Math.max(...needles.map((needle) => needle.length)) - 1;
+    const found = needles.map(() => []);
+    const buffer = Buffer.alloc(AO_SCAN_CHUNK + overlap);
+    for (let base = 0; base < size; base += AO_SCAN_CHUNK) {
+        const { bytesRead } = await file.read(buffer, 0, Math.min(buffer.length, size - base), base);
+        const data = buffer.subarray(0, bytesRead);
+        needles.forEach((needle, i) => {
+            for (let from = 0;;) {
+                const at = data.indexOf(needle, from);
+                if (at < 0)
+                    break;
+                // A match starting in the overlap belongs to the next chunk.
+                if (at < AO_SCAN_CHUNK)
+                    found[i].push(base + at);
+                from = at + 1;
+            }
+        });
+    }
+    return found;
+}
+async function aoReadWindow(file, size, at, before, after) {
+    const start = Math.max(at - before, 0);
+    const buffer = Buffer.alloc(Math.min(at + after, size) - start);
+    await file.read(buffer, 0, buffer.length, start);
+    return { text: buffer.toString("latin1"), start };
+}
+// The nearest number assigned to name ahead of its use; a name imported from
+// another module is taken only when the executable assigns it one number.
+async function aoResolveConstant(file, size, ahead, name, imported) {
+    const needle = name + "=";
+    for (let end = ahead.length; end > 0;) {
+        const i = ahead.lastIndexOf(needle, end - 1);
+        if (i < 0)
+            break;
+        end = i;
+        if (i === 0 || !AO_NAME_BOUNDARY.includes(ahead[i - 1]))
+            continue;
+        const literal = AO_NUMBER_LITERAL.exec(ahead.slice(i + needle.length, i + needle.length + 40));
+        if (literal)
+            return Number(literal[0]);
+    }
+    if (!imported.has(name)) {
+        const [offsets] = await aoScanOffsets(file, size, [Buffer.from(needle, "latin1")]);
+        const values = [];
+        for (const at of offsets) {
+            if (at === 0)
+                continue;
+            const { text } = await aoReadWindow(file, size, at, 1, needle.length + 40);
+            const literal = AO_NUMBER_LITERAL.exec(text.slice(1 + needle.length));
+            if (AO_NAME_BOUNDARY.includes(text[0]) && literal)
+                values.push(Number(literal[0]));
+        }
+        imported.set(name, values.length === 1 ? values[0] : undefined);
+    }
+    return imported.get(name);
+}
+async function aoParseIdleRule(executable, size) {
+    const file = await fs.open(executable, "r");
+    try {
+        const [ruleOffsets, warningOffsets] = await aoScanOffsets(file, size, [AO_IDLE_RULE_ANCHOR, AO_WARNING_RULE_ANCHOR]);
+        const imported = new Map();
+        for (const at of ruleOffsets) {
+            const { text, start } = await aoReadWindow(file, size, at, 16 << 10, 4 << 10);
+            const names = AO_IDLE_RULE_MIN_TOKENS.exec(text);
+            const ttl = AO_IDLE_RULE_TTL.exec(text);
+            const fireAt = AO_IDLE_RULE_FIRE_AT.exec(text);
+            const lapse = AO_IDLE_RULE_LAPSE.exec(text);
+            if (!names || !ttl || !fireAt || !lapse)
+                continue;
+            const ahead = text.slice(0, at - start);
+            const resolve = (name) => aoResolveConstant(file, size, ahead, name, imported);
+            const rule = {
+                defaultMinTokens: await resolve(names[2]),
+                minTokensFloor: await resolve(names[1]),
+                cacheTtlMs: await resolve(ttl[1]),
+                fireAt: await resolve(fireAt[1]),
+                lapseMs: await resolve(lapse[1]),
+                warningUtilizationBelow: 0,
+            };
+            if (!(rule.defaultMinTokens >= 1 && rule.minTokensFloor >= 1 && rule.cacheTtlMs >= 1 &&
+                rule.fireAt > 0 && rule.fireAt < 1 && rule.lapseMs >= 0))
+                continue;
+            for (const warningAt of warningOffsets) {
+                const window = await aoReadWindow(file, size, warningAt, 128 << 10, 256);
+                const match = AO_WARNING_RULE.exec(window.text);
+                if (!match)
+                    continue;
+                const value = await aoResolveConstant(file, size, window.text.slice(0, warningAt - window.start), match[1], imported);
+                if (value > 0 && value <= 1) {
+                    rule.warningUtilizationBelow = value;
+                    break;
+                }
+            }
+            return rule;
+        }
+        return undefined;
+    }
+    finally {
+        await file.close();
+    }
+}
+function aoWithin(promise, ms) {
+    let timer;
+    const timeout = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error("timed out")), ms);
+    });
+    return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+// The settings Claude applies, as Claude reports them; the adapter's own read
+// of the settings files when this Claude Code cannot answer. autoCompactEnabled
+// left unset falls back to the global config, as in Claude Code.
+async function aoEffectiveSettings(session, env) {
+    let settings;
+    try {
+        const reply = await aoWithin(session.query.getSettings(), AO_SETTINGS_WAIT_MS);
+        if (reply?.effective && typeof reply.effective === "object")
+            settings = reply.effective;
+    }
+    catch {
+        // Older Claude Code has no get_settings.
+    }
+    settings ??= session.settingsManager.getSettings() ?? {};
+    if (typeof settings.autoCompactEnabled !== "boolean" &&
+        await aoGlobalConfigAutoCompactOff({ ...env, ...(settings.env ?? {}) }))
+        settings = { ...settings, autoCompactEnabled: false };
+    return settings;
+}
+// autoCompactEnabled turned off in the global config, where older Claude Code
+// saved /config's toggle: .claude.json in CLAUDE_CONFIG_DIR or home, else the
+// config folder's .config.json.
+async function aoGlobalConfigAutoCompactOff(env) {
+    const configured = String(env.CLAUDE_CONFIG_DIR ?? "").trim();
+    for (const file of [path.join(configured || os.homedir(), ".claude.json"), path.join(configured || path.join(os.homedir(), ".claude"), ".config.json")]) {
+        let config;
+        try {
+            config = JSON.parse(await fs.readFile(file, "utf8"));
+        }
+        catch {
+            continue;
+        }
+        return config?.autoCompactEnabled === false;
+    }
+    return false;
+}
+function aoEnvTruthy(value) {
+    return value !== undefined && AO_TRUTHY_ENV.has(String(value).trim().toLowerCase());
+}
+// A whole positive integer as Claude Code parses CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS.
+function aoEnvInt(raw) {
+    if (raw === undefined)
+        return undefined;
+    const text = String(raw).trim();
+    let value;
+    if (/^[+-]?\d+$/.test(text))
+        value = parseInt(text, 10);
+    else if (text.length > 32)
+        return undefined;
+    else if (/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)[eE][+-]?\d+$/.test(text)) {
+        value = Number(text);
+        if (!Number.isInteger(value))
+            return undefined;
+    }
+    else if (/^[+-]?\d{1,3}([_,   ])\d{3}(?:\1\d{3})*$/.test(text))
+        value = parseInt(text.replace(/[_,   ]/g, ""), 10);
+    else
+        return undefined;
+    return Number.isFinite(value) && value >= 1 ? value : undefined;
+}
+function aoCacheTtlMs(usage) {
+    const creation = usage?.cache_creation;
+    if (typeof creation !== "object" || creation === null)
+        return undefined;
+    if (creation.ephemeral_1h_input_tokens > 0)
+        return 3_600_000;
+    if (creation.ephemeral_5m_input_tokens > 0)
+        return 300_000;
+    return undefined;
+}
+function aoContextTokens(usage) {
+    if (typeof usage !== "object" || usage === null)
+        return undefined;
+    const count = (value) => (typeof value === "number" && Number.isFinite(value) ? value : 0);
+    const total = count(usage.input_tokens) + count(usage.cache_read_input_tokens) +
+        count(usage.cache_creation_input_tokens) + count(usage.output_tokens);
+    return total > 0 ? total : undefined;
+}
+class AoIdleCompaction {
+    constructor(host) {
+        this.host = host;
+        this.ttlMs = undefined;
+        this.lastRequestAt = undefined;
+        this.lastMessageId = undefined;
+        this.contextTokens = undefined;
+        this.compactedSinceLastRequest = false;
+        this.rateLimit = undefined;
+        this.timer = undefined;
+        this.deadline = undefined;
+        this.lapseMs = 0;
+        this.checking = false;
+        this.compacting = false;
+        this.disposed = false;
+        // firing is the latest deadline's run, for tests.
+        this.firing = undefined;
+        // generation moves on every disarm, so a check or timer from before it does nothing.
+        this.generation = 0;
+    }
+    noteRequest(usage, messageId) {
+        if (this.disposed)
+            return;
+        this.ttlMs = aoCacheTtlMs(usage) ?? this.ttlMs;
+        this.contextTokens = aoContextTokens(usage) ?? this.contextTokens;
+        if (messageId !== undefined && messageId === this.lastMessageId)
+            return;
+        this.lastMessageId = messageId;
+        this.lastRequestAt = Date.now();
+        this.compactedSinceLastRequest = false;
+        this.disarm("new request");
+    }
+    noteRateLimit(info) {
+        if (typeof info?.status === "string")
+            this.rateLimit = info;
+    }
+    reset() {
+        this.ttlMs = undefined;
+        this.lastRequestAt = undefined;
+        this.lastMessageId = undefined;
+        this.contextTokens = undefined;
+        this.compactedSinceLastRequest = false;
+        this.disarm("conversation reset");
+    }
+    disarm(reason) {
+        this.generation++;
+        this.checking = false;
+        if (this.timer === undefined)
+            return;
+        clearTimeout(this.timer);
+        this.timer = undefined;
+        this.deadline = undefined;
+        this.host.log("[idle-compaction] disarmed: " + reason);
+    }
+    dispose() {
+        this.disarm("disposed");
+        this.disposed = true;
+    }
+    /** AO: checking, armed and not lapsed, or compacting. AO hibernation waits for it. */
+    holdsHibernation() {
+        return this.checking || this.compacting ||
+            (this.timer !== undefined && Date.now() <= this.deadline + this.lapseMs);
+    }
+    onIdle() {
+        if (this.disposed)
+            return Promise.resolve();
+        this.disarm("rearm");
+        const generation = this.generation;
+        this.checking = true;
+        return this.check().then((checked) => {
+            if (generation !== this.generation)
+                return;
+            this.checking = false;
+            if (checked.skip) {
+                this.host.log("[idle-compaction] skip: " + checked.skip);
+                return;
+            }
+            this.deadline = checked.deadline;
+            this.lapseMs = checked.rule.lapseMs;
+            this.timer = setTimeout(() => {
+                this.firing = this.fire(generation);
+            }, Math.max(0, this.deadline - Date.now()));
+            this.timer.unref?.();
+            this.host.log("[idle-compaction] armed deadline=" + new Date(this.deadline).toISOString());
+        }, (error) => {
+            if (generation === this.generation)
+                this.checking = false;
+            this.host.log("[idle-compaction] check failed: " + error);
+        });
+    }
+    async fire(generation) {
+        this.timer = undefined;
+        if (this.disposed || generation !== this.generation)
+            return;
+        this.checking = true;
+        let checked;
+        try {
+            checked = await this.check();
+        }
+        catch (error) {
+            checked = { skip: "check failed: " + error };
+        }
+        if (generation !== this.generation)
+            return;
+        this.checking = false;
+        this.deadline = undefined;
+        if (checked.skip) {
+            this.host.log("[idle-compaction] skip at fire: " + checked.skip);
+            return;
+        }
+        this.host.log("[idle-compaction] firing /compact");
+        this.compacting = true;
+        this.compactedSinceLastRequest = true;
+        try {
+            await this.host.compact();
+        }
+        catch (error) {
+            this.host.log("[idle-compaction] compaction failed: " + error);
+        }
+        finally {
+            this.compacting = false;
+        }
+    }
+    // Claude Code's checks, in its order, against the rule and settings read now.
+    async check() {
+        const rule = await this.host.rule();
+        if (!rule)
+            return { skip: "the installed Claude Code has no idle compaction AO can read" };
+        const settings = (await this.host.settings()) ?? {};
+        const env = { ...this.host.env, ...(settings.env ?? {}) };
+        if (aoEnvTruthy(env.DISABLE_COMPACT))
+            return { skip: "disabled by DISABLE_COMPACT" };
+        if (aoEnvTruthy(env.DISABLE_AUTO_COMPACT))
+            return { skip: "disabled by DISABLE_AUTO_COMPACT" };
+        if (settings.autoCompactEnabled === false)
+            return { skip: "disabled by the autoCompactEnabled setting" };
+        if (settings.idleCompaction === false)
+            return { skip: "disabled by the idleCompaction setting" };
+        if (this.compacting)
+            return { skip: "compaction already running" };
+        if (this.lastRequestAt === undefined)
+            return { skip: "no request recorded in this process" };
+        if (this.compactedSinceLastRequest)
+            return { skip: "already compacted for this request" };
+        if (this.ttlMs !== rule.cacheTtlMs)
+            return { skip: "cache TTL is " + (this.ttlMs ?? "unknown") + " ms, not " + rule.cacheTtlMs };
+        const deadline = this.lastRequestAt + rule.fireAt * this.ttlMs;
+        if (Date.now() > deadline + rule.lapseMs)
+            return { skip: "cache lapsed" };
+        const minTokens = Math.max(rule.minTokensFloor, aoEnvInt(env.CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS) ?? rule.defaultMinTokens);
+        if (this.contextTokens === undefined || this.contextTokens < minTokens)
+            return { skip: "context " + (this.contextTokens ?? "unknown") + " tokens is below the " + minTokens + " minimum" };
+        const limit = this.rateLimit;
+        if (limit && limit.status !== "allowed" && !(limit.status === "allowed_warning" && limit.surpassedThreshold == null &&
+            limit.utilization != null && limit.utilization < rule.warningUtilizationBelow))
+            return { skip: "rate limit status is " + limit.status };
+        if (this.host.isBusy())
+            return { skip: "session is busy" };
+        return { rule, deadline };
+    }
+}
+`;
+
+/**
+ * Compact a quiet Claude session shortly before its prompt cache expires, so
+ * the next prompt writes a short summary instead of the whole context again.
+ *
+ * Claude Code arms its own idle compaction only for sessions it counts as
+ * attended, and an SDK session is not one, so the adapter runs Claude Code's
+ * rule for it. The rule's numbers are read from the installed executable
+ * (CLAUDE_CODE_EXECUTABLE), and its switches and threshold from the settings
+ * Claude reports and the env it runs with; when the rule cannot be read,
+ * nothing is compacted. A prompt, steer, cancel or model change drops the
+ * timer; /clear forgets the request. AO's hibernation check holds while it is
+ * checking, armed or compacting, and initialize advertises
+ * `_meta["ao/idleCompaction"]` so AO's own timer steps aside.
+ */
+export function patchClaudeIdleCompaction(adapterPath) {
+	let source = readFileSync(adapterPath, "utf8");
+	if (source.includes(CLAUDE_IDLE_COMPACTION_MARKER)) return false;
+	const patches = [
+		// The class, ahead of the agent.
+		["export class ClaudeAcpAgent {", `${CLAUDE_IDLE_COMPACTION_CLASS}export class ClaudeAcpAgent {`],
+		// Advertise it, so AO does not run its own.
+		[
+			"                _meta: {\n                    claudeCode: {\n                        promptQueueing: true,",
+			'                _meta: {\n                    "ao/idleCompaction": true,\n                    claudeCode: {\n                        promptQueueing: true,',
+		],
+		// One per session, once it is registered.
+		[
+			"            fileChangeAuditSupport,\n        };\n        return {\n            sessionId,\n            modes,\n            configOptions,\n        };",
+			[
+				"            fileChangeAuditSupport,",
+				"        };",
+				"        const aoRegistered = this.sessions[sessionId];",
+				"        aoRegistered.aoIdleCompaction = new AoIdleCompaction({",
+				"            rule: () => aoReadIdleRule(env.CLAUDE_CODE_EXECUTABLE),",
+				"            env,",
+				"            settings: () => aoEffectiveSettings(aoRegistered, env),",
+				"            isBusy: () => (aoRegistered.turnQueue ?? []).some((turn) => !turn.settled) || (aoRegistered.lastSessionState ?? \"idle\") !== \"idle\",",
+				"            compact: () => this.prompt({ sessionId, prompt: [{ type: \"text\", text: \"/compact\" }], _meta: { \"ao/idleCompaction\": true } }),",
+				"            log: (message) => this.logger.log(message),",
+				"        });",
+				"        return {",
+				"            sessionId,",
+				"            modes,",
+				"            configOptions,",
+				"        };",
+			].join("\n"),
+		],
+		// A client prompt drops the timer; /clear also forgets the request.
+		[
+			"const isLocalOnlyCommand = firstText.startsWith",
+			[
+				'if (params._meta?.["ao/idleCompaction"] !== true) {',
+				'            if (firstText.split(" ", 1)[0] === "/clear")',
+				"                session.aoIdleCompaction?.reset();",
+				"            else",
+				'                session.aoIdleCompaction?.disarm("prompt");',
+				"        }",
+				"        const isLocalOnlyCommand = firstText.startsWith",
+			].join("\n"),
+		],
+		[
+			'    async steer(params) {\n        const sessionId = params.sessionId;\n        const session = this.sessions[sessionId];\n        if (!session) {\n            throw new Error("Session not found");\n        }',
+			'    async steer(params) {\n        const sessionId = params.sessionId;\n        const session = this.sessions[sessionId];\n        if (!session) {\n            throw new Error("Session not found");\n        }\n        session.aoIdleCompaction?.disarm("steer");',
+		],
+		[
+			"    async cancel(params) {\n        const session = this.sessions[params.sessionId];\n        if (!session) {\n            return;\n        }",
+			'    async cancel(params) {\n        const session = this.sessions[params.sessionId];\n        if (!session) {\n            return;\n        }\n        session.aoIdleCompaction?.disarm("cancel");',
+		],
+		["session.queryClosed = true;", "session.queryClosed = true;\n        session.aoIdleCompaction?.dispose();"],
+		[
+			"await this.sessions[params.sessionId].query.setModel(resolvedValue);",
+			'await this.sessions[params.sessionId].query.setModel(resolvedValue);\n            this.sessions[params.sessionId].aoIdleCompaction?.disarm("model change");',
+		],
+		// The provider writes the cache when the request starts: a streamed
+		// response's message_start, or the first block of one that was not.
+		[
+			"lastAssistantModel = model;",
+			"lastAssistantModel = model;\n                                    session.aoIdleCompaction?.noteRequest(message.event.message.usage, message.event.message.id || undefined);",
+		],
+		[
+			"lastAssistantTotalUsage = totalTokens(lastAssistantUsage);",
+			'lastAssistantTotalUsage = totalTokens(lastAssistantUsage);\n                            if (message.message.model !== "<synthetic>") {\n                                session.aoIdleCompaction?.noteRequest(message.message.usage, message.message.id || undefined);\n                            }',
+		],
+		['case "rate_limit_event": {', 'case "rate_limit_event": {\n                        session.aoIdleCompaction?.noteRateLimit(message.rate_limit_info);'],
+		// After the idle settles the turn, so a settled session reads as not busy.
+		[
+			"await this.maybeUpdateSessionTitle(params.sessionId, session);",
+			"await this.maybeUpdateSessionTitle(params.sessionId, session);\n                                    session.aoIdleCompaction?.onIdle();",
+		],
+	];
+	for (const [original, replacement] of patches) {
+		const at = source.indexOf(original);
+		if (at < 0 || source.indexOf(original, at + 1) >= 0) {
+			throw new Error("claude-agent-acp no longer matches AO's idle compaction patch");
 		}
 		source = source.slice(0, at) + replacement + source.slice(at + original.length);
 	}

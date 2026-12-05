@@ -10,7 +10,10 @@ import {
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
+import * as fsPromises from "node:fs/promises";
+import * as os from "node:os";
 import { tmpdir } from "node:os";
+import * as pathModule from "node:path";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -21,6 +24,7 @@ import {
 	patchClaudeContextWindowProbe,
 	patchClaudeFoldedPromptSettlement,
 	patchClaudeHibernationCheck,
+	patchClaudeIdleCompaction,
 	patchClaudeBackgroundTasks,
 	patchClaudeCompactionStatus,
 	patchClaudeRetryDetails,
@@ -573,6 +577,9 @@ describe("patchClaudeHibernationCheck", () => {
 		expect(check(ctx)).toEqual({ canHibernate: false });
 		agent.sessions.native.lastSessionState = "idle";
 		expect(check(ctx)).toEqual({ canHibernate: true });
+		agent.sessions.native.aoIdleCompaction = { holdsHibernation: () => true };
+		expect(check(ctx)).toEqual({ canHibernate: false });
+		delete agent.sessions.native.aoIdleCompaction;
 		// The notification cycle is reported as running a moment after the task leaves.
 		tasks.set("shell", { isSubagent: false });
 		agent.endTask(agent.sessions.native, { task_id: "shell" });
@@ -591,6 +598,227 @@ describe("patchClaudeHibernationCheck", () => {
 		for (const missing of anchors.keys()) {
 			writeFileSync(adapterPath, anchors.filter((_, i) => i !== missing).join("\n"));
 			expect(() => patchClaudeHibernationCheck(adapterPath)).toThrow("native-task hibernation check");
+		}
+	});
+});
+
+describe("patchClaudeIdleCompaction", () => {
+	// The places claude-agent-acp 0.70 is hooked, as compiled.
+	const anchors = [
+		"export class ClaudeAcpAgent {",
+		"                _meta: {\n                    claudeCode: {\n                        promptQueueing: true,",
+		"            fileChangeAuditSupport,\n        };\n        return {\n            sessionId,\n            modes,\n            configOptions,\n        };",
+		"const isLocalOnlyCommand = firstText.startsWith",
+		'    async steer(params) {\n        const sessionId = params.sessionId;\n        const session = this.sessions[sessionId];\n        if (!session) {\n            throw new Error("Session not found");\n        }',
+		"    async cancel(params) {\n        const session = this.sessions[params.sessionId];\n        if (!session) {\n            return;\n        }",
+		"session.queryClosed = true;",
+		"await this.sessions[params.sessionId].query.setModel(resolvedValue);",
+		"lastAssistantModel = model;",
+		"lastAssistantTotalUsage = totalTokens(lastAssistantUsage);",
+		'case "rate_limit_event": {',
+		"await this.maybeUpdateSessionTitle(params.sessionId, session);",
+	];
+	// The shape of Claude Code 2.1's compiled rule; every build renames these.
+	const minifiedRule = [
+		'var Re=0.7;function izr({status:e,utilization:n,surpassedThreshold:r}){return e!=="allowed"&&!(e==="allowed_warning"&&r===void 0&&n!==void 0&&n<Re)}',
+		";var yP=F.str();",
+		"var Ays=200000,d4n=1e5,Pys=0.9,xys=60000,Evt=0;",
+		"function FVn(){return Math.max(d4n,s.CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS??Ays)}",
+		'function Lps(e,n){if(rne()!==yP)return"not_one_hour";if(!AY().warm||n>xys)return"lapsed";return null}',
+		"class X{#t(){let g=AY();return g.lastActivityAt+(g.expiresAt-g.lastActivityAt)*Pys}}",
+	].join("");
+	const rule = { defaultMinTokens: 200_000, minTokensFloor: 100_000, cacheTtlMs: 3_600_000, fireAt: 0.9, lapseMs: 60_000, warningUtilizationBelow: 0.7 };
+	const hour = 3_600_000;
+	const usage = (tokens, ttl = "1h") => ({
+		input_tokens: 10, output_tokens: 5, cache_read_input_tokens: tokens, cache_creation_input_tokens: 100,
+		cache_creation: { ephemeral_1h_input_tokens: ttl === "1h" ? 100 : 0, ephemeral_5m_input_tokens: ttl === "5m" ? 100 : 0 },
+	});
+
+	function injected() {
+		const adapterPath = join(temporaryDirectory(), "acp-agent.js");
+		writeFileSync(adapterPath, anchors.join("\n"));
+		expect(patchClaudeIdleCompaction(adapterPath)).toBe(true);
+		expect(patchClaudeIdleCompaction(adapterPath)).toBe(false);
+		const patched = readFileSync(adapterPath, "utf8");
+		return new Function("fs", "os", "path", `${patched.slice(0, patched.indexOf("export class ClaudeAcpAgent {"))}
+return { AoIdleCompaction, aoReadIdleRule, aoEffectiveSettings, aoEnvInt };`)(fsPromises, os, pathModule);
+	}
+
+	function compaction({ settings = {}, env = {}, busy = false, installed = rule } = {}) {
+		const { AoIdleCompaction } = injected();
+		const host = {
+			busy, compacts: 0, env, rule: async () => installed, settings: async () => settings,
+			isBusy: () => host.busy, log: () => {}, compact: async () => { host.compacts++; },
+		};
+		return { idle: new AoIdleCompaction(host), host };
+	}
+
+	async function fireAfter(idle, ms) {
+		await vi.advanceTimersByTimeAsync(ms);
+		await idle.firing;
+	}
+
+	afterEach(() => vi.useRealTimers());
+
+	it("compacts at the installed rule's share of the cache TTL and holds hibernation until then", async () => {
+		vi.useFakeTimers();
+		const { idle, host } = compaction();
+		idle.noteRequest(usage(250_000), "msg-1");
+		vi.advanceTimersByTime(10 * 60_000);
+		// The same response's next block does not move the request.
+		idle.noteRequest(usage(250_000), "msg-1");
+		await idle.onIdle();
+		expect(idle.holdsHibernation()).toBe(true);
+		await fireAfter(idle, 44 * 60_000 - 1);
+		expect(host.compacts).toBe(0);
+		await fireAfter(idle, 1);
+		expect(host.compacts).toBe(1);
+		expect(idle.holdsHibernation()).toBe(false);
+		// Once per request.
+		await idle.onIdle();
+		await fireAfter(idle, hour);
+		expect(host.compacts).toBe(1);
+	});
+
+	it("takes every number from the installed rule and the user's settings", async () => {
+		vi.useFakeTimers();
+		const { idle, host } = compaction({ installed: { ...rule, fireAt: 0.5, minTokensFloor: 50_000 }, settings: { env: { CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS: "6e4" } } });
+		idle.noteRequest(usage(70_000), "msg-1");
+		await idle.onIdle();
+		await fireAfter(idle, 30 * 60_000);
+		expect(host.compacts).toBe(1);
+	});
+
+	it("is not armed unless Claude Code would compact", async () => {
+		for (const [name, options, setup] of [
+			["no readable rule", { installed: null }],
+			["five minute cache", {}, (idle) => idle.noteRequest(usage(250_000, "5m"), "m")],
+			["small context", {}, (idle) => idle.noteRequest(usage(199_000), "m")],
+			["no request", {}, () => {}],
+			["near the usage limit", {}, (idle) => { idle.noteRequest(usage(250_000), "m"); idle.noteRateLimit({ status: "allowed_warning", utilization: 0.8 }); }],
+			["past a warning threshold", {}, (idle) => { idle.noteRequest(usage(250_000), "m"); idle.noteRateLimit({ status: "allowed_warning", utilization: 0.4, surpassedThreshold: 0.4 }); }],
+			["idleCompaction off", { settings: { idleCompaction: false } }],
+			["autoCompactEnabled off", { settings: { autoCompactEnabled: false } }],
+			["DISABLE_COMPACT", { env: { DISABLE_COMPACT: " Yes " } }],
+			["DISABLE_AUTO_COMPACT in settings", { settings: { env: { DISABLE_AUTO_COMPACT: "1" } } }],
+			["raised threshold", { env: { CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS: "300000" } }],
+			["busy", { busy: true }],
+		]) {
+			const { idle } = compaction(options);
+			(setup ?? ((idle) => idle.noteRequest(usage(250_000), "m")))(idle);
+			await idle.onIdle();
+			expect(idle.holdsHibernation(), name).toBe(false);
+		}
+		for (const [name, options, tokens] of [
+			["settings env wins", { settings: { env: { DISABLE_COMPACT: "0" } }, env: { DISABLE_COMPACT: "1" } }, 250_000],
+			["threshold floor", { env: { CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS: "5000" } }, 150_000],
+		]) {
+			const { idle } = compaction(options);
+			idle.noteRequest(usage(tokens), "m");
+			idle.noteRateLimit({ status: "allowed_warning", utilization: 0.5 });
+			await idle.onIdle();
+			expect(idle.holdsHibernation(), name).toBe(true);
+		}
+	});
+
+	it("re-checks at the deadline and drops the timer when work starts", async () => {
+		vi.useFakeTimers();
+		const fire = async (change) => {
+			const { idle, host } = compaction();
+			idle.noteRequest(usage(250_000), "msg-1");
+			await idle.onIdle();
+			change(idle, host);
+			await fireAfter(idle, hour);
+			return host.compacts;
+		};
+		expect(await fire(() => {})).toBe(1);
+		expect(await fire((idle) => idle.disarm("prompt"))).toBe(0);
+		expect(await fire((idle) => idle.reset())).toBe(0);
+		expect(await fire((idle) => idle.dispose())).toBe(0);
+		expect(await fire((_, host) => { host.busy = true; })).toBe(0);
+		expect(await fire((idle) => idle.noteRateLimit({ status: "rejected" }))).toBe(0);
+		expect(await fire((_, host) => { host.settings = async () => ({ idleCompaction: false }); })).toBe(0);
+		// The machine slept past the deadline: the cache has likely expired.
+		expect(await fire(() => vi.setSystemTime(Date.now() + 56 * 60_000))).toBe(0);
+		// A newer request disarms; the next idle arms for it.
+		const { idle, host } = compaction();
+		idle.noteRequest(usage(250_000), "msg-1");
+		await idle.onIdle();
+		await vi.advanceTimersByTimeAsync(30 * 60_000);
+		idle.noteRequest(usage(250_000), "msg-2");
+		expect(idle.holdsHibernation()).toBe(false);
+		await idle.onIdle();
+		await fireAfter(idle, 54 * 60_000 - 1);
+		expect(host.compacts).toBe(0);
+		await fireAfter(idle, 1);
+		expect(host.compacts).toBe(1);
+	});
+
+	it("holds hibernation while checking and compacting", async () => {
+		vi.useFakeTimers();
+		const { idle, host } = compaction();
+		let answer;
+		host.settings = () => new Promise((resolve) => { answer = resolve; });
+		idle.noteRequest(usage(250_000), "msg-1");
+		const checked = idle.onIdle();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(idle.holdsHibernation()).toBe(true);
+		answer({});
+		await checked;
+		host.settings = async () => ({});
+		let finish;
+		host.compact = () => new Promise((resolve) => { finish = resolve; });
+		await vi.advanceTimersByTimeAsync(hour);
+		expect(idle.holdsHibernation()).toBe(true);
+		finish();
+		await idle.firing;
+		expect(idle.holdsHibernation()).toBe(false);
+	});
+
+	it("reads the rule from the executable, once per build, and never guesses one", async () => {
+		const { aoReadIdleRule } = injected();
+		const directory = temporaryDirectory();
+		const executable = join(directory, "claude");
+		writeFileSync(executable, ["\0header\0", minifiedRule, "var yP=3600000,Q=1;"].join("\n"));
+		expect(await aoReadIdleRule(executable)).toEqual(rule);
+		expect(await aoReadIdleRule(undefined)).toBeUndefined();
+		for (const [name, parts] of [
+			["no rule", ["var a=1;"]],
+			["ambiguous imported constant", [minifiedRule, "var yP=3600000;", "var yP=300000;"]],
+			["unresolved constant", [minifiedRule.replace("Pys=0.9,", ""), "var yP=3600000;"]],
+		]) {
+			const path = join(directory, name.replaceAll(" ", "-"));
+			writeFileSync(path, parts.join("\n"));
+			expect(await aoReadIdleRule(path), name).toBeUndefined();
+		}
+	});
+
+	it("asks Claude for its settings and falls back to the adapter's read", async () => {
+		const { aoEffectiveSettings } = injected();
+		const config = temporaryDirectory();
+		const env = { CLAUDE_CONFIG_DIR: config };
+		const session = (getSettings, fallback = {}) => ({ query: { getSettings }, settingsManager: { getSettings: () => fallback } });
+		expect(await aoEffectiveSettings(session(async () => ({ effective: { idleCompaction: false } })), env)).toEqual({ idleCompaction: false });
+		expect(await aoEffectiveSettings(session(async () => { throw new Error("unsupported"); }, { idleCompaction: true }), env)).toEqual({ idleCompaction: true });
+		// autoCompactEnabled left unset reads the global config.
+		writeFileSync(join(config, ".claude.json"), JSON.stringify({ autoCompactEnabled: false }));
+		expect((await aoEffectiveSettings(session(async () => ({ effective: {} })), env)).autoCompactEnabled).toBe(false);
+		expect((await aoEffectiveSettings(session(async () => ({ effective: { autoCompactEnabled: true } })), env)).autoCompactEnabled).toBe(true);
+	});
+
+	it("parses CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS as Claude Code does", () => {
+		const { aoEnvInt } = injected();
+		expect(["200000", "2e5", "150_000", "1,000,000", "1,500_000", "0", "150k", "2.5e-1", ""].map(aoEnvInt))
+			.toEqual([200_000, 200_000, 150_000, 1_000_000, undefined, undefined, undefined, undefined, undefined]);
+	});
+
+	it("fails packaging without modifying a changed adapter", () => {
+		const adapterPath = join(temporaryDirectory(), "acp-agent.js");
+		for (const missing of anchors.keys()) {
+			const source = anchors.filter((_, i) => i !== missing).join("\n");
+			writeFileSync(adapterPath, source);
+			expect(() => patchClaudeIdleCompaction(adapterPath)).toThrow("idle compaction patch");
+			expect(readFileSync(adapterPath, "utf8")).toBe(source);
 		}
 	});
 });
