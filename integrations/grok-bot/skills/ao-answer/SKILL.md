@@ -31,7 +31,7 @@ for a in json.load(sys.stdin).get("activities") or []:
     if a.get("activityKind") in ("approval","user_input") and a.get("status")=="pending":
         found=True; print(json.dumps({"session":sys.argv[1],"kind":a["activityKind"],"requestId":a.get("requestId"),
             "summary":a.get("summary"),"decisions":a.get("decisions") or (a.get("detail") or {}).get("decisions"),"detail":a.get("detail")}))
-if not found: print(json.dumps({"session":sys.argv[1],"kind":"reply"}))' "$id" 2>/dev/null
+if not found: print(json.dumps({"session":sys.argv[1],"kind":"reply","at":sys.argv[2]}))' "$id" "$at" 2>/dev/null
     else
       ao session history "$id" --host "$H" --json --limit 1 | python3 -c '
 import json,sys,re
