@@ -16,3 +16,9 @@ export function resolveBrowserEngine(frontendRoot?: string): ResolvedBrowserEngi
 export function resolveBrowserEngineAliases(
 	frontendRoot?: string,
 ): Record<string, string>;
+
+export function resolveExternalBrowserEngineNodeModules(frontendRoot?: string): string | null;
+
+export function buildExternalEngineNodePathBanner(
+	nodeModulesDir: string | null | undefined,
+): string | undefined;

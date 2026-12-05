@@ -1,11 +1,18 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
-import { resolveBrowserEngineAliases } from "./scripts/resolve-browser-engine.mjs";
+import {
+	buildExternalEngineNodePathBanner,
+	resolveBrowserEngineAliases,
+	resolveExternalBrowserEngineNodeModules,
+} from "./scripts/resolve-browser-engine.mjs";
 import { sentrySourceMaps } from "./vite.sentry";
 
 const frontendRoot = path.dirname(fileURLToPath(import.meta.url));
 const sentry = sentrySourceMaps();
+const externalEngineBanner = buildExternalEngineNodePathBanner(
+	resolveExternalBrowserEngineNodeModules(frontendRoot),
+);
 
 // better-sqlite3 is a native module rebuilt for Electron by Forge, and
 // quickjs-emscripten-core / @jitl/quickjs-wasmfile-release-sync load Emscripten
@@ -32,6 +39,7 @@ export default defineConfig({
 				"quickjs-emscripten-core",
 				/^@jitl\/quickjs-/,
 			],
+			...(externalEngineBanner ? { output: { banner: externalEngineBanner } } : {}),
 		},
 	},
 });

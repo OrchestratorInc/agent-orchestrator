@@ -102,3 +102,34 @@ export function resolveBrowserEngineAliases(frontendRoot = DEFAULT_FRONTEND_ROOT
 		"@ao/browser-engine-optional": resolved.entries.root,
 	};
 }
+
+/**
+ * When developing against an external `AO_BROWSER_ENGINE_PATH` checkout, its
+ * externalized QuickJS dependencies (`quickjs-emscripten-core`, `@jitl/quickjs-*`)
+ * live in that checkout's `node_modules` rather than `frontend/node_modules`.
+ * Returns that external `node_modules` directory so the dev main/worker bundle
+ * can resolve them, or `null` for OSS builds and packages installed inside
+ * `frontend/node_modules`.
+ */
+export function resolveExternalBrowserEngineNodeModules(frontendRoot = DEFAULT_FRONTEND_ROOT) {
+	const resolved = resolveBrowserEngine(frontendRoot);
+	if (!resolved?.nodeModulesDir) return null;
+	const frontendNodeModules = path.resolve(frontendRoot, "node_modules");
+	const engineNodeModules = path.resolve(resolved.nodeModulesDir);
+	const rel = path.relative(frontendNodeModules, engineNodeModules);
+	const insideFrontendNodeModules = rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+	return insideFrontendNodeModules ? null : engineNodeModules;
+}
+
+/**
+ * Returns a single-line CJS banner that registers an external engine checkout's
+ * `node_modules` directory on `module.paths` and `Module.globalPaths` before
+ * any hoisted external `require(...)` calls run in `.vite/build/browser-repl-worker.js`
+ * during local `AO_BROWSER_ENGINE_PATH` dev.
+ * Returns `undefined` when no external directory is needed (OSS & release builds).
+ */
+export function buildExternalEngineNodePathBanner(nodeModulesDir) {
+	if (!nodeModulesDir) return undefined;
+	const dirLiteral = JSON.stringify(path.resolve(nodeModulesDir));
+	return `(()=>{try{const d=${dirLiteral};if(typeof module!=="undefined"&&Array.isArray(module.paths)&&!module.paths.includes(d))module.paths.unshift(d);const m=require("node:module");if(Array.isArray(m.globalPaths)&&!m.globalPaths.includes(d))m.globalPaths.unshift(d);}catch{}})();`;
+}

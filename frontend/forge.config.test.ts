@@ -768,3 +768,104 @@ describe("copyPackagedQuickJSRuntime", () => {
 		expect(existsSync(join(buildPath, "node_modules", "@jitl"))).toBe(false);
 	});
 });
+
+describe("external AO_BROWSER_ENGINE_PATH dev worker resolution", () => {
+	let tempRoot: string;
+	const savedEnginePath = process.env.AO_BROWSER_ENGINE_PATH;
+
+	beforeEach(() => {
+		tempRoot = mkdtempSync(join(tmpdir(), "ao-ext-engine-"));
+		delete process.env.AO_BROWSER_ENGINE_PATH;
+	});
+
+	afterEach(() => {
+		if (savedEnginePath === undefined) {
+			delete process.env.AO_BROWSER_ENGINE_PATH;
+		} else {
+			process.env.AO_BROWSER_ENGINE_PATH = savedEnginePath;
+		}
+		rmSync(tempRoot, { recursive: true, force: true });
+	});
+
+	function seedEngineCheckout(root: string): void {
+		mkdirSync(join(root, "src", "cdp"), { recursive: true });
+		mkdirSync(join(root, "src", "repl"), { recursive: true });
+		writeFileSync(join(root, "src", "index.ts"), "export {};\n");
+		writeFileSync(join(root, "src", "cdp", "index.ts"), "export {};\n");
+		writeFileSync(join(root, "src", "repl", "index.ts"), "export {};\n");
+		writeFileSync(join(root, "src", "repl", "worker.ts"), "export {};\n");
+		mkdirSync(join(root, "node_modules", "quickjs-emscripten-core"), { recursive: true });
+		writeFileSync(
+			join(root, "node_modules", "quickjs-emscripten-core", "package.json"),
+			JSON.stringify({ name: "quickjs-emscripten-core", main: "index.cjs" }),
+		);
+		writeFileSync(
+			join(root, "node_modules", "quickjs-emscripten-core", "index.cjs"),
+			'module.exports = { marker: "core-ok" };\n',
+		);
+		mkdirSync(join(root, "node_modules", "@jitl", "quickjs-wasmfile-release-sync"), {
+			recursive: true,
+		});
+		writeFileSync(
+			join(root, "node_modules", "@jitl", "quickjs-wasmfile-release-sync", "package.json"),
+			JSON.stringify({ name: "@jitl/quickjs-wasmfile-release-sync", main: "index.cjs" }),
+		);
+		writeFileSync(
+			join(root, "node_modules", "@jitl", "quickjs-wasmfile-release-sync", "index.cjs"),
+			'module.exports = { marker: "wasm-ok" };\n',
+		);
+	}
+
+	it("returns null for OSS builds and packages installed inside frontend/node_modules", async () => {
+		const {
+			buildExternalEngineNodePathBanner,
+			resolveExternalBrowserEngineNodeModules,
+		} = await import("./scripts/resolve-browser-engine.mjs");
+		const fakeFrontend = join(tempRoot, "frontend");
+		mkdirSync(fakeFrontend, { recursive: true });
+
+		expect(resolveExternalBrowserEngineNodeModules(fakeFrontend)).toBeNull();
+		expect(buildExternalEngineNodePathBanner(null)).toBeUndefined();
+
+		const insideDir = join(fakeFrontend, "node_modules", "@orchestratorinc", "browser-engine");
+		seedEngineCheckout(insideDir);
+		expect(resolveExternalBrowserEngineNodeModules(fakeFrontend)).toBeNull();
+	});
+
+	it("lets an emitted worker thread resolve external QuickJS packages via the injected banner", async () => {
+		const { Worker } = await import("node:worker_threads");
+		const {
+			buildExternalEngineNodePathBanner,
+			resolveExternalBrowserEngineNodeModules,
+		} = await import("./scripts/resolve-browser-engine.mjs");
+
+		const fakeFrontend = join(tempRoot, "frontend");
+		const externalEngine = join(tempRoot, "external-engine");
+		mkdirSync(join(fakeFrontend, ".vite", "build"), { recursive: true });
+		seedEngineCheckout(externalEngine);
+
+		process.env.AO_BROWSER_ENGINE_PATH = externalEngine;
+		const externalNodeModules = resolveExternalBrowserEngineNodeModules(fakeFrontend);
+		expect(externalNodeModules).toBe(join(externalEngine, "node_modules"));
+
+		const banner = buildExternalEngineNodePathBanner(externalNodeModules);
+		expect(banner).toBeTruthy();
+
+		const workerFile = join(fakeFrontend, ".vite", "build", "browser-repl-worker.cjs");
+		writeFileSync(
+			workerFile,
+			`${banner}\nconst { parentPort } = require("node:worker_threads");\nconst core = require("quickjs-emscripten-core");\nconst wasm = require("@jitl/quickjs-wasmfile-release-sync");\nparentPort.postMessage({ core: core.marker, wasm: wasm.marker });\n`,
+		);
+
+		const result = await new Promise<{ core: string; wasm: string }>((resolve, reject) => {
+			const worker = new Worker(workerFile);
+			worker.once("message", resolve);
+			worker.once("error", reject);
+			worker.once("exit", (code) => {
+				if (code !== 0) reject(new Error(`worker exited with code ${code}`));
+			});
+		});
+
+		expect(result).toEqual({ core: "core-ok", wasm: "wasm-ok" });
+	});
+});
