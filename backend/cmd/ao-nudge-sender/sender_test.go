@@ -191,3 +191,26 @@ func TestAPNsPush(t *testing.T) {
 		t.Fatalf("err = %v, want permanent", err)
 	}
 }
+
+func TestRateLimitIgnoresForwardedHeadersUnlessTrusted(t *testing.T) {
+	now := time.Now()
+	srv := NewServer(newTestStore(t), func() time.Time { return now }, quiet())
+	h := srv.Routes()
+	spoof := func(i int) int {
+		req := httptest.NewRequest(http.MethodDelete, "/v1/nudges/install-0001", strings.NewReader(`{"apnsToken":"`+token+`"}`))
+		req.Header.Set("X-Forwarded-For", "10.0.0."+strings.Repeat("1", 1+i%3))
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	var last int
+	for i := 0; i < 31; i++ {
+		last = spoof(i)
+	}
+	if last != http.StatusTooManyRequests {
+		t.Fatalf("spoofed header bypassed the limit: %d", last)
+	}
+	if got := clientIP(&http.Request{RemoteAddr: "1.2.3.4:5", Header: http.Header{"X-Forwarded-For": {"9.9.9.9"}}}, true); got != "9.9.9.9" {
+		t.Fatalf("trusted = %s", got)
+	}
+}

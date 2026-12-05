@@ -14,6 +14,9 @@
 //	APNS_TOPIC           bundle ID (default dev.agent-orchestrator.desktop)
 //	APNS_HOST            default https://api.push.apple.com
 //	AO_NUDGE_DRY_RUN=1   log instead of pushing
+//	AO_NUDGE_TRUST_PROXY_HEADERS=1  rate-limit by CF-Connecting-IP / X-Forwarded-For;
+//	                     set only when the listener is reachable solely through a
+//	                     proxy that overwrites both headers
 package main
 
 import (
@@ -64,9 +67,11 @@ func run(logger *slog.Logger) error {
 		pusher = apns
 	}
 
+	server := NewServer(store, time.Now, logger)
+	server.TrustProxyHeaders = os.Getenv("AO_NUDGE_TRUST_PROXY_HEADERS") == "1"
 	srv := &http.Server{
 		Addr:              envOr("AO_NUDGE_ADDR", ":8080"),
-		Handler:           NewServer(store, time.Now, logger).Routes(),
+		Handler:           server.Routes(),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      10 * time.Second,

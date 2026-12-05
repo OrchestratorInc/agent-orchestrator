@@ -26,10 +26,13 @@ const (
 )
 
 type Server struct {
-	store   *Store
-	now     func() time.Time
-	logger  *slog.Logger
-	limiter *ipLimiter
+	// TrustProxyHeaders reads the client IP from CF-Connecting-IP / X-Forwarded-For.
+	// Only set it when every request arrives through a proxy that overwrites them.
+	TrustProxyHeaders bool
+	store             *Store
+	now               func() time.Time
+	logger            *slog.Logger
+	limiter           *ipLimiter
 }
 
 func NewServer(store *Store, now func() time.Time, logger *slog.Logger) *Server {
@@ -53,7 +56,7 @@ type putRequest struct {
 }
 
 func (s *Server) put(w http.ResponseWriter, r *http.Request) {
-	if !s.limiter.allow(clientIP(r)) {
+	if !s.limiter.allow(clientIP(r, s.TrustProxyHeaders)) {
 		http.Error(w, "rate limited", http.StatusTooManyRequests)
 		return
 	}
@@ -89,7 +92,7 @@ func (s *Server) put(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) cancel(w http.ResponseWriter, r *http.Request) {
-	if !s.limiter.allow(clientIP(r)) {
+	if !s.limiter.allow(clientIP(r, s.TrustProxyHeaders)) {
 		http.Error(w, "rate limited", http.StatusTooManyRequests)
 		return
 	}
@@ -121,13 +124,16 @@ func validText(s string, limit int) bool {
 	return s != "" && utf8.ValidString(s) && utf8.RuneCountInString(s) <= limit
 }
 
-func clientIP(r *http.Request) string {
-	// Behind a proxy that sets it (Fly, Cloudflare, a load balancer).
-	if ip := r.Header.Get("CF-Connecting-IP"); ip != "" {
-		return ip
-	}
-	if fwd := r.Header.Get("X-Forwarded-For"); fwd != "" {
-		return strings.TrimSpace(strings.Split(fwd, ",")[0])
+func clientIP(r *http.Request, trustProxy bool) string {
+	// Only behind a proxy that overwrites these (Cloudflare, Fly, a load
+	// balancer); otherwise a client could pick a new IP per request.
+	if trustProxy {
+		if ip := r.Header.Get("CF-Connecting-IP"); ip != "" {
+			return ip
+		}
+		if fwd := r.Header.Get("X-Forwarded-For"); fwd != "" {
+			return strings.TrimSpace(strings.Split(fwd, ",")[0])
+		}
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
