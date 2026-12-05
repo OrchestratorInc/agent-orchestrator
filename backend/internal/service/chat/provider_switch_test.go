@@ -254,6 +254,78 @@ func TestPlainProviderSwitchMovesAChatWhoseQueueIsHeldByAFailedTurn(t *testing.T
 	}
 }
 
+// A message the held queue kept was recorded before the switch, but it runs on the new
+// agent: the turn names the switch row it was released after, so clients place it below
+// the "Switched" line instead of where its prompt was sent.
+func TestProviderSwitchPlacesTheHeldQueueAfterItsSwitchRow(t *testing.T) {
+	h, _, _ := newEditHarness(t, false)
+	ctx := context.Background()
+	holdQueueBehindUsageLimit(t, h)
+
+	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{
+		TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "held-queue-order",
+	}); err != nil {
+		t.Fatalf("plain switch with a held queue = %v", err)
+	}
+	snapshot := loadTestSnapshot(t, h)
+	marker := int64(0)
+	for _, activity := range snapshot.Activities {
+		if strings.HasSuffix(activity.ID, ":provider-switch") {
+			marker = activity.Sequence
+		}
+	}
+	if marker == 0 {
+		t.Fatalf("no switch row in %+v", snapshot.Activities)
+	}
+	for _, turn := range snapshot.Turns {
+		if turn.State != domain.TurnStateQueued {
+			if turn.ReleasedAfterSequence != 0 {
+				t.Fatalf("%s turn %s released after %d, want only the held message placed", turn.State, turn.ID, turn.ReleasedAfterSequence)
+			}
+			continue
+		}
+		if turn.ReleasedAfterSequence != marker {
+			t.Fatalf("held message released after %d, want the switch row %d", turn.ReleasedAfterSequence, marker)
+		}
+		for _, message := range snapshot.Messages {
+			if message.TurnID == turn.ID && message.Sequence >= marker {
+				t.Fatalf("held prompt at %d, want it recorded before the switch row %d", message.Sequence, marker)
+			}
+		}
+	}
+}
+
+// A forced switch cancels its queue first, so nothing goes on to the new agent to place.
+func TestForcedProviderSwitchPlacesNoCancelledMessage(t *testing.T) {
+	h, _, _ := newEditHarness(t, false)
+	ctx := context.Background()
+	holdQueueBehindUsageLimit(t, h)
+
+	if _, err := h.svc.SwitchProviderReport(ctx, testSession, domain.ProviderSwitchRequest{
+		TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "forced-order", Force: true,
+	}); err != nil {
+		t.Fatalf("forced switch: %v", err)
+	}
+	for _, turn := range loadTestSnapshot(t, h).Turns {
+		if turn.ReleasedAfterSequence != 0 {
+			t.Fatalf("%s turn %s released after %d by a forced switch, want none", turn.State, turn.ID, turn.ReleasedAfterSequence)
+		}
+	}
+}
+
+func loadTestSnapshot(t *testing.T, h *harness) store.ConversationSnapshot {
+	t.Helper()
+	conversation, err := h.st.ConversationForSession(context.Background(), testSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := h.st.LoadConversationSnapshot(context.Background(), conversation.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return snapshot
+}
+
 // Resume on a picked agent goes out as a message with the switch. It is a plain message,
 // not a stopped-task continuation: a usage-limit turn failed rather than stopped, so the
 // daemon has no stopped task to continue and refuses the continuation.
