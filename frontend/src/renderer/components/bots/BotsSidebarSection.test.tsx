@@ -66,13 +66,13 @@ describe("BotsSidebarSection", () => {
 		expect(container).toBeEmptyDOMElement();
 	});
 
-	it("lists each bot with its newest chat line and opens its chat", async () => {
+	it("lists each bot by face and name only, with no chat line or time, and opens its chat", async () => {
 		state.bots = [bot({}), bot({ id: "b2", name: "Docs bot", homeSessionId: "home-2" })];
 		lastMessages["home-1"] = { text: "Started a worker for the login bug.", at: new Date().toISOString(), fromUser: false };
 		lastMessages["home-2"] = { text: "Update the README", at: new Date().toISOString(), fromUser: true };
 		renderSection();
-		expect(screen.getByText("Started a worker for the login bug.")).toBeInTheDocument();
-		expect(screen.getByText("You: Update the README")).toBeInTheDocument();
+		expect(screen.queryByText("Started a worker for the login bug.")).not.toBeInTheDocument();
+		expect(screen.queryByText("You: Update the README")).not.toBeInTheDocument();
 		await userEvent.click(screen.getByRole("button", { name: "Open Docs bot" }));
 		expect(navigate).toHaveBeenCalledWith({ to: "/bots/$botId", params: { botId: "b2" } });
 	});

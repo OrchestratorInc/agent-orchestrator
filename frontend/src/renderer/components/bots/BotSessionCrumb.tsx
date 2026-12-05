@@ -1,0 +1,41 @@
+import { useNavigate } from "@tanstack/react-router";
+import { ChevronRight } from "@/components/app-icons";
+import { useTranslation } from "react-i18next";
+import { useBots } from "../../hooks/useBots";
+import { useBotsExperience } from "../../hooks/useBotsExperience";
+import { Button } from "../ui/button";
+import { BotMascot } from "./BotMascot";
+
+/**
+ * In a session a bot started, the way back to that bot: its face and name,
+ * then a chevron before the session's own tab ("Bot 1 › Worker 1"). Nothing
+ * for any other session, or while Bots Experience is off.
+ */
+export function BotSessionCrumb({ botId }: { botId?: string }) {
+	const enabled = useBotsExperience();
+	if (!enabled || !botId) return null;
+	return <Crumb botId={botId} />;
+}
+
+function Crumb({ botId }: { botId: string }) {
+	const { t } = useTranslation();
+	const navigate = useNavigate();
+	const bot = useBots().data?.find((item) => item.id === botId);
+	if (!bot) return null;
+	return (
+		<nav aria-label={t("common.breadcrumb")} className="flex shrink-0 items-center gap-1 pl-1 pr-1 [-webkit-app-region:no-drag]" data-bot-session-crumb="">
+			<Button
+				type="button"
+				variant="quiet"
+				size="sm"
+				className="min-w-0 gap-2 px-2 text-sm font-medium"
+				aria-label={t("bots.sidebar.open", { name: bot.name })}
+				onClick={() => void navigate({ to: "/bots/$botId", params: { botId: bot.id } })}
+			>
+				<BotMascot color={bot.color} baton={false} size="sm" />
+				<span className="min-w-0 truncate">{bot.name}</span>
+			</Button>
+			<ChevronRight aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
+		</nav>
+	);
+}

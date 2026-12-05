@@ -1,54 +1,76 @@
-import { Button } from "../ui/button";
+import { Plus } from "@/components/app-icons";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { type Bot, useBotSessions } from "../../hooks/useBots";
+import { type Bot, botRepoInputs, useBotSessions, useReplaceBotRepos } from "../../hooks/useBots";
+import { Button } from "../ui/button";
+import { WorkspaceEntryIcon } from "../WorkspaceEntryIcon";
+import { BotRepoAdder } from "./BotRepoAdder";
+import { BotSessionList } from "./BotSessionList";
 
 export type BotPanelSection = "sessions" | "repos";
 
-function Row({ label, count, onClick, children }: { label: string; count?: number; onClick: () => void; children: ReactNode }) {
+function Part({ title, count, action, children }: { title: string; count?: number; action?: ReactNode; children: ReactNode }) {
 	return (
-		<Button
-			type="button"
-			variant="ghost"
-			size="none"
-			onClick={onClick}
-			className="flex w-full min-w-0 flex-col items-stretch justify-start gap-0.5 whitespace-normal rounded-lg px-2.5 py-2 text-left focus-visible:ring-2 focus-visible:ring-ring/60"
-		>
-			<span className="flex items-center gap-1 text-xs text-muted-foreground">
-				{label}
-				{count ? <span className="tabular-nums">{count}</span> : null}
-			</span>
-			<span className="flex min-w-0 items-center gap-1.5 text-sm text-foreground">{children}</span>
-		</Button>
+		<section aria-label={title} className="flex flex-col gap-2 py-3">
+			<div className="flex min-h-6 items-center justify-between gap-2">
+				<h3 className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+					{title}
+					{count ? <span className="tabular-nums">{count}</span> : null}
+				</h3>
+				{action}
+			</div>
+			{children}
+		</section>
 	);
 }
 
 /**
- * A bot's short overview, floating at the right of its chat: its sessions at a
- * glance, its repos (or, with none, a prompt to add one, in the colour of
- * anything waiting on the user), one line each. Any line opens
- * the full details panel at that section. The header's overview button hides it.
+ * A bot's short overview, floating at the right of its chat: its repos as chips with + to add one
+ * (with none, a prompt to add one, in the colour of anything waiting on the
+ * user) and the sessions it started. The header's overview button hides it.
  */
-export function BotOverviewCard({ bot, onOpen }: { bot: Bot; onOpen: (section: BotPanelSection) => void }) {
+export function BotOverviewCard({ bot }: { bot: Bot; onOpen: (section: BotPanelSection) => void }) {
 	const { t } = useTranslation();
 	const { data: sessions = [] } = useBotSessions(bot.id, bot.homeSessionId);
+	const replace = useReplaceBotRepos();
 	return (
 		<section
 			aria-label={t("bots.overview.title")}
-			className="flex w-full flex-col divide-y divide-border rounded-xl border border-(--color-border-overlay) bg-overlay p-1 shadow-(--shadow-popover)"
+			className="flex w-full flex-col divide-y divide-border rounded-xl border border-(--color-border-overlay) bg-overlay px-3 shadow-(--shadow-popover)"
 		>
-			{sessions.length ? (
-				<Row label={t("bots.sessions.title")} count={sessions.length} onClick={() => onOpen("sessions")}>
-					<span className="truncate">{t("bots.overview.sessions", { count: sessions.length })}</span>
-				</Row>
-			) : null}
-			<Row label={t("bots.repos.title")} onClick={() => onOpen("repos")}>
+			<Part
+				title={t("bots.repos.title")}
+				action={
+					<BotRepoAdder
+						disabled={replace.isPending}
+						existingPaths={bot.repos.map((repo) => repo.path)}
+						onAdd={(path) => replace.mutateAsync({ botId: bot.id, repos: [...botRepoInputs(bot.repos), { path }] })}
+						trigger={
+							<Button variant="quiet" size="icon-xs" aria-label={t("bots.repos.add")} title={t("bots.repos.add")}>
+								<Plus aria-hidden="true" />
+							</Button>
+						}
+					/>
+				}
+			>
 				{bot.repos.length ? (
-					<span className="truncate text-xs" title={bot.repos.map((repo) => repo.path).join("\n")}>{bot.repos.map((repo) => repo.name).join(", ")}</span>
+					<ul className="flex flex-wrap gap-1.5">
+						{bot.repos.map((repo) => (
+							<li key={repo.id} className="flex min-w-0 max-w-full items-center gap-1.5 rounded-lg bg-muted px-2 py-1" title={repo.path}>
+								<WorkspaceEntryIcon kind="dir" name={repo.name} className="size-3.5" />
+								<span className="truncate text-xs text-foreground">{repo.name}</span>
+							</li>
+						))}
+					</ul>
 				) : (
-					<span className="truncate text-status-needs-you">{t("bots.repos.noneShort")}</span>
+					<p className="text-sm text-status-needs-you">{t("bots.repos.noneShort")}</p>
 				)}
-			</Row>
+			</Part>
+			{sessions.length ? (
+				<Part title={t("bots.sessions.title")} count={sessions.length}>
+					<BotSessionList botId={bot.id} homeSessionId={bot.homeSessionId} framed={false} />
+				</Part>
+			) : null}
 		</section>
 	);
 }

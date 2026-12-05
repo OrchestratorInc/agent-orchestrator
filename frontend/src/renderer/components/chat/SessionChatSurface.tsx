@@ -150,6 +150,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	welcomePrompts,
 	composerTray,
 	timelineStart,
+	openDocked,
+	composerLockedPlaceholder,
 }: {
 	/**
 	 * Keeps only the timeline items this returns true for, such as a bot's chat
@@ -166,6 +168,10 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	composerTray?: ReactNode;
 	/** Shown before the first message, such as a bot's setup answers. */
 	timelineStart?: ReactNode;
+	/** Opens with the composer docked at the bottom even while the chat is empty, so no welcome page shows (a bot's chat). */
+	openDocked?: boolean;
+	/** Locks the composer, saying this in it, such as while a bot's setup questions are open. */
+	composerLockedPlaceholder?: string;
 	/** The switch to the terminal view, for states without the tab strip and its menu, and its error. */
 	interfaceSwitch?: { control: ReactNode; errorNotice?: ReactNode };
 	sideChatContainer?: HTMLDivElement | null;
@@ -1035,7 +1041,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				promptSuggestion={promptSuggestion}
 				timelineEnd={showApprovals ? <SessionChatApprovalCard sessionId={session.id} hostId={hostId} /> : undefined}
 				newWorkDisabled={newWorkDisabled || savedCopy}
-				composerLockedPlaceholder={hostUnreachable && newWorkDisabled ? t("remote.offlineCopy") : showingSavedPage ? "Loading conversation…" : undefined}
+				composerLockedPlaceholder={hostUnreachable && newWorkDisabled ? t("remote.offlineCopy") : showingSavedPage ? "Loading conversation…" : composerLockedPlaceholder}
 				sendBlockedReason={hostUnreachable && !newWorkDisabled ? t("remote.sendWhenConnected") : undefined}
 				savedCopy={savedCopy}
 				importBlock={importBlock}
@@ -1080,7 +1086,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				// A stand-in is on screen until the conversation is read; an existing
 				// session may hold messages, so its composer opens docked. One still
 				// being created has none and opens centered, like the start before it.
-				historyUnread={!conversationShown && !renderShellFallback && session.provisionState !== "provisioning"}
+				historyUnread={openDocked || (!conversationShown && !renderShellFallback && session.provisionState !== "provisioning")}
 				agentResuming={agentResuming}
 				hasOlder={hasOlder}
 				loadingOlder={isLoadingOlder}

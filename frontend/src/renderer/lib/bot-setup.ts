@@ -10,7 +10,9 @@ import type { Bot } from "../hooks/useBots";
  */
 export type BotSetupStep = "repos";
 export type BotSetupLater = { later: true };
-export type BotSetupReposAnswer = BotSetupLater | { names: string[] };
+/** A repo the setup put on GitHub, kept so the answer can say where it went. */
+export type BotSetupRepoOnGitHub = { name: string; repository: string; url?: string; private: boolean };
+export type BotSetupReposAnswer = BotSetupLater | { names: string[]; onGitHub?: BotSetupRepoOnGitHub[] };
 export type BotSetupRecord = {
 	repos?: BotSetupReposAnswer;
 	done?: boolean;

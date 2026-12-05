@@ -1,10 +1,15 @@
 import { render, screen } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bot } from "../../hooks/useBots";
 
 const { state } = vi.hoisted(() => ({ state: { sessions: [] as object[] } }));
-vi.mock("../../hooks/useBots", () => ({ useBotSessions: () => ({ data: state.sessions }) }));
+vi.mock("../../hooks/useBots", () => ({
+	useBotSessions: () => ({ data: state.sessions }),
+	useReplaceBotRepos: () => ({ mutateAsync: vi.fn(), isPending: false }),
+	botRepoInputs: (repos: { path: string }[]) => repos.map((repo) => ({ path: repo.path })),
+}));
+vi.mock("./BotRepoAdder", () => ({ BotRepoAdder: ({ trigger }: { trigger: React.ReactNode }) => trigger }));
+vi.mock("./BotSessionList", () => ({ BotSessionList: () => <ul aria-label="session rows" /> }));
 
 import { BotOverviewCard } from "./BotOverviewCard";
 
@@ -25,24 +30,16 @@ describe("BotOverviewCard", () => {
 		state.sessions = [];
 	});
 
-	it("asks for a repo, in the waiting colour, when the bot has none", () => {
+	it("asks for a repo, in the waiting colour, when the bot has none, and hides what it lacks", () => {
 		render(<BotOverviewCard bot={bot} onOpen={vi.fn()} />);
-		expect(screen.getByRole("button", { name: /Repos/ })).toHaveTextContent("Add one to start");
 		expect(screen.getByText("Add one to start")).toHaveClass("text-status-needs-you");
-		expect(screen.queryByRole("button", { name: /Sessions/ })).not.toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: /Role/ })).not.toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Add repo" })).toBeInTheDocument();
+		expect(screen.queryByRole("region", { name: /Sessions/ })).not.toBeInTheDocument();
 	});
 
-	it("shows no role: every bot is an orchestrator", () => {
-		render(<BotOverviewCard bot={{ ...bot, settings: { version: 1, role: "orchestrator" } }} onOpen={vi.fn()} />);
-		expect(screen.queryByRole("button", { name: /Role/ })).not.toBeInTheDocument();
-		expect(screen.queryByText(/Orchestrator/)).not.toBeInTheDocument();
-	});
-
-	it("opens the details at the line that was clicked", async () => {
-		const onOpen = vi.fn();
-		render(<BotOverviewCard bot={{ ...bot, repos: [{ id: "r1", name: "web", path: "/src/web", addedAt: "2026-11-01T00:00:00Z", setup: {} }] }} onOpen={onOpen} />);
-		await userEvent.click(screen.getByRole("button", { name: /Repos/ }));
-		expect(onOpen).toHaveBeenCalledWith("repos");
+	it("shows each repo as a chip", () => {
+		render(<BotOverviewCard bot={{ ...bot, repos: [{ id: "r1", name: "web", path: "/src/web", addedAt: "2026-11-01T00:00:00Z", setup: {} }] }} onOpen={vi.fn()} />);
+		expect(screen.getByRole("region", { name: "Repos" })).toHaveTextContent("web");
+		expect(screen.queryByText("Add one to start")).not.toBeInTheDocument();
 	});
 });
