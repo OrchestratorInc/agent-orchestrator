@@ -35,6 +35,7 @@ const TAP_MAX_MS = 10_000;
 const TOUCH_MARK = 36;
 const ignoreActivation = () => {};
 const BROWSER_UNPAIRED_COPY = "Pair this phone with the desktop app first.";
+const RECONNECTING_COPY = "Reconnecting…";
 const BROWSER_OFFLINE_COPY = "This machine is offline. The browser connects once the app reconnects.";
 
 const subscribeAppState = (listener: (state: string) => void) => {
@@ -424,8 +425,8 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 			</View> : null}
 			{status === "open" && !blank && !frameURI ? <View pointerEvents="none" style={styles.overlay}><EmptyState busy title={`Waiting for the ${browserName}…`} /></View> : null}
 			{reconnecting ? <View pointerEvents="none" style={styles.reconnectingWrap}>
-				<View accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.reconnecting}>
-					<Text style={styles.reconnectingText}>Reconnecting…</Text>
+				<View accessibilityLiveRegion="polite" style={styles.reconnecting}>
+					<Text style={styles.reconnectingText}>{RECONNECTING_COPY}</Text>
 				</View>
 			</View> : status !== "open" && !holdingFrame ? <BrowserState status={status} error={error} retry={retry} /> : null}
 			<LoadingBar loading={(status === "open" && loading) || holdingFrame} accessibilityLabel={holdingFrame ? "Reconnecting to the browser" : "Loading page"} />
@@ -455,7 +456,7 @@ function BrowserState({ status, error, retry }: { status: BrowserStatus; error?:
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	if (status === "connecting" || status === "reconnecting") {
-		return <View style={[styles.overlay, styles.opaque]}><EmptyState busy title={status === "reconnecting" ? "Reconnecting…" : "Connecting to browser…"} message={status === "reconnecting" ? error : undefined} /></View>;
+		return <View style={[styles.overlay, styles.opaque]}><EmptyState busy title={status === "reconnecting" ? RECONNECTING_COPY : "Connecting to browser…"} message={status === "reconnecting" ? error : undefined} /></View>;
 	}
 	return <View accessibilityRole="alert" style={[styles.overlay, styles.opaque]}>
 		<EmptyState
