@@ -1,7 +1,7 @@
 import { useCallback, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { Archive, Cloud, Code2, Copy, ExternalLink, GitBranch, GitFork, Laptop, Link, Pencil, Pin, PinOff, Play } from "@/components/app-icons";
+import { Archive, Cloud, Code2, Copy, ExternalLink, GitBranch, GitFork, Laptop, Link, LogOut, Pencil, Pin, PinOff, Play } from "@/components/app-icons";
 import type { OpenTarget } from "../../shared/editor-handoff";
 import { resumeAgentOnOpen, useCanResumeAgent } from "../hooks/useCanResumeAgent";
 import { useCanMoveSessionHere } from "../hooks/useCanMoveSessionHere";
@@ -12,6 +12,7 @@ import { usePinSession, useUnpinSession } from "../hooks/usePinSession";
 import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { aoBridge } from "../lib/bridge";
 import { isBotSession } from "../lib/bots";
+import { useLeaveShareSupported } from "../lib/leave-share";
 import { sessionLink } from "../lib/session-links";
 import { sessionBranchPresentation } from "../lib/session-branch";
 import { useUiStore } from "../stores/ui-store";
@@ -74,6 +75,7 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 	// Only the person who started a Cloud session may move it, and only once
 	// its organization's Cloud can push a session's branch.
 	const canMoveHere = useCanMoveSessionHere(session);
+	const leaveSupported = useLeaveShareSupported();
 	if (!session) return [];
 
 	const branch = sessionBranchPresentation(session).branch;
@@ -182,6 +184,29 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 		entries.push(
 			{ kind: "separator", id: "session-archive-sep" },
 			{ kind: "item", id: "session-archive", icon: <Archive aria-hidden="true" />, label: t("shell.archiveSession"), onSelect: onArchive, accelerator: "a" },
+		);
+	}
+	// A session another organization shared with this person on its own can be
+	// left; one reached through its whole project's share is left with the
+	// project. Like removing a project, leaving takes no menu letter.
+	const leaveOrg = session.cloud?.shared && session.cloud.sharedOnItsOwn ? session.cloud.orgId : undefined;
+	if (leaveOrg && leaveSupported) {
+		entries.push(
+			{ kind: "separator", id: "session-leave-sep" },
+			{
+				kind: "item",
+				id: "session-leave",
+				icon: <LogOut aria-hidden="true" />,
+				label: t("share.leaveSession"),
+				destructive: true,
+				onSelect: () => useUiStore.getState().openLeaveShare({
+					kind: "session",
+					orgId: leaveOrg,
+					projectId: session.workspaceId,
+					sessionId: session.id,
+					name: session.title,
+				}),
+			},
 		);
 	}
 	return entries;

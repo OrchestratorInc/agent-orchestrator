@@ -717,6 +717,17 @@ export interface CloudCpClient {
 	listSharedProjects(options?: CloudCpRequestOptions): Promise<{ shared: CloudCpSharedProject[] }>;
 	/** The sessions of a project shared with the caller that their grant reaches. */
 	listSharedProjectSessions(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<{ sessions: CloudCpSession[] }>;
+	/**
+	 * Leaves a project shared with the caller as a whole: their own access
+	 * (shared directly, or from a link they opened) ends, and a team's share
+	 * stops reaching them while they stay in the team. Sessions also shared
+	 * with them on their own stay. Leaving again is a no-op. A workspace
+	 * member gets 409 share_leave_member; a control plane without the route
+	 * answers 404.
+	 */
+	leaveSharedProject(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<void>;
+	/** Leaves one session shared with the caller on its own, as {@link leaveSharedProject} does a project. */
+	leaveSharedSession(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<void>;
 	/** The workspace's teams. */
 	listTeams(orgId: string, options?: CloudCpRequestOptions): Promise<{ teams: CloudCpTeam[] }>;
 	createTeam(orgId: string, body: { name: string; members?: CloudCpTeamMemberInput[] }, options?: CloudCpRequestOptions): Promise<CloudCpTeamDetail>;
@@ -1621,6 +1632,10 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("GET", "/shared/projects", { signal: o?.signal }),
 		listSharedProjectSessions: (orgId, projectId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/shared/projects/${seg(projectId)}/sessions`, { signal: o?.signal }),
+		leaveSharedProject: (orgId, projectId, o) =>
+			requestVoid("POST", `/orgs/${seg(orgId)}/shared/projects/${seg(projectId)}/leave`, { signal: o?.signal }),
+		leaveSharedSession: (orgId, sessionId, o) =>
+			requestVoid("POST", `/orgs/${seg(orgId)}/shared/sessions/${seg(sessionId)}/leave`, { signal: o?.signal }),
 		listTeams: (orgId, o) => requestJson("GET", `/orgs/${seg(orgId)}/teams`, { signal: o?.signal }),
 		createTeam: (orgId, body, o) => requestJson("POST", `/orgs/${seg(orgId)}/teams`, { body, signal: o?.signal }),
 		getTeam: (orgId, teamId, o) => requestJson("GET", `/orgs/${seg(orgId)}/teams/${seg(teamId)}`, { signal: o?.signal }),
