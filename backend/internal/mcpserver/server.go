@@ -105,6 +105,7 @@ func (s *server) reportedToolName(name string) string {
 	return "other"
 }
 
+// IsFixedTool reports whether name is a tool every Orchestrator MCP server registers.
 func IsFixedTool(name string) bool {
 	return name == htmlPreviewTool.Name || name == htmlRenderTool.Name || isCatalogTool(name) || isCanvasTool(name)
 }

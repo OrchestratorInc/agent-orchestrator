@@ -220,7 +220,7 @@ func (g *accessGate) resolve(w http.ResponseWriter, r *http.Request) (access.Cal
 	return access.Caller{Kind: access.CallerUser}, true
 }
 
-func telemetryCaller(ctx context.Context, claimedActor string) (caller, actorType string) {
+func telemetryCaller(ctx context.Context, claimedActor string) (kind, actorType string) {
 	switch access.CallerFrom(ctx).Kind {
 	case access.CallerSession:
 		return "session", "agent"
