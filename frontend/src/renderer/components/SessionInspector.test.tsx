@@ -4282,7 +4282,7 @@ describe("SessionInspector summary reviews", () => {
       screen.getByRole("button", { name: "Review now" }),
     ).toBeEnabled();
     expect(
-      screen.getByRole("button", { name: "Select reviewer agent" }),
+      screen.getByRole("button", { name: /^Select reviewer agent/ }),
     ).toBeEnabled();
     const toggle = screen.getByRole("switch", { name: "Auto-review" });
     expect(toggle).toBeChecked();
@@ -6595,7 +6595,8 @@ describe("SessionInspector Cloud reviews", () => {
     const picker = await screen.findByRole("button", { name: /Select reviewer agent/ });
     await waitFor(() => expect(screen.getByRole("button", { name: "Review now" })).toBeEnabled());
     expect(picker).not.toHaveTextContent("Needs setup");
-    await userEvent.click(picker);
+    // The agents are under Agent, as in a local session's picker.
+    await openReviewerMenu("Agent");
     expect(await screen.findByRole("menuitemradio", { name: /^Claude Code/ })).not.toHaveTextContent("Needs setup");
     // Only the agents the owner is signed in to are offered.
     expect(screen.queryByRole("menuitemradio", { name: /^Codex/ })).not.toBeInTheDocument();
@@ -6641,11 +6642,9 @@ describe("SessionInspector Cloud reviews", () => {
     );
 
     await userEvent.click(screen.getByRole("tab", { name: "Reviews" }));
-    await userEvent.click(
-      await screen.findByRole("button", { name: /Select reviewer agent/ }),
-    );
+    await openReviewerMenu("Agent");
     // Only signed-in agents are offered; one not on the runtime yet says so.
-    expect(await screen.findByRole("menuitemradio", { name: /^Cursor/ })).toHaveTextContent("Not installed");
+    expect(await screen.findByRole("menuitemradio", { name: /^Cursor/ })).toHaveTextContent("Needs install");
     expect(screen.queryByRole("menuitemradio", { name: /^Codex/ })).not.toBeInTheDocument();
     await userEvent.click(
       await screen.findByRole("menuitemradio", {
@@ -6653,9 +6652,9 @@ describe("SessionInspector Cloud reviews", () => {
       }),
     );
 
-    // The pill's accessible name carries the agent and its status, not only the label.
+    // The pill's accessible name carries the agent, not only the label.
     expect(screen.getByRole("button", { name: /Select reviewer agent/ })).toHaveAccessibleName(
-      "Select reviewer agent: Cursor, Not installed",
+      "Select reviewer agent: Cursor",
     );
     const install = await screen.findByRole("button", { name: "Install" });
     expect(cloudCpMock.updateSessionPreferences).not.toHaveBeenCalled();
@@ -6749,10 +6748,10 @@ describe("SessionInspector Cloud reviews", () => {
     await userEvent.click(screen.getByRole("tab", { name: "Reviews" }));
     await openReviewerMenu();
 
-    expect(await screen.findByRole("menuitemradio", { name: /^Claude Code/ })).toBeInTheDocument();
+    expect(await screen.findByRole("menuitem", { name: /^Agent/ })).toBeInTheDocument();
     expect(screen.queryByRole("menuitem", { name: /^Model/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: /^Effort/ })).not.toBeInTheDocument();
     expect(cloudCpMock.listUserAgentModels).not.toHaveBeenCalled();
-    expect(cloudCpMock.listUserProviderConnections).not.toHaveBeenCalled();
   });
   it("sends a cloud review summary to the worker through the control plane", async () => {
     cloudCpMock.listSessionPullRequests.mockResolvedValue({
