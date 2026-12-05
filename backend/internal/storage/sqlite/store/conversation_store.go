@@ -1262,6 +1262,21 @@ func (s *Store) LatestConversationTurn(ctx context.Context, conversationID strin
 	return turnToDomain(row), nil
 }
 
+// ConversationQueueHeldByFailedTurn reports whether the latest turn on the
+// active branch lineage that is not rolled back, queued or cancelled failed. A
+// failed turn holds the queue whoever authored its prompt: only a completed turn
+// releases queued work, so queued messages behind it are not work in flight.
+func (s *Store) ConversationQueueHeldByFailedTurn(ctx context.Context, conversationID string) (bool, error) {
+	row, err := s.conversationReader(ctx).SelectLatestSettledConversationTurn(ctx, conversationID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("select latest settled turn of %s: %w", conversationID, err)
+	}
+	return row.State == domain.TurnStateFailed, nil
+}
+
 // TurnByProviderID is the conversation's turn the provider knows as
 // providerTurnID.
 func (s *Store) TurnByProviderID(ctx context.Context, conversationID, providerTurnID string) (domain.ConversationTurn, error) {
