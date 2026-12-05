@@ -4,12 +4,13 @@ package browser
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"math"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/browserruntime"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"

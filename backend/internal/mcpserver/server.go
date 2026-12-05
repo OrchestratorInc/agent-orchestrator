@@ -19,7 +19,8 @@ import (
 // This is the stdio MCP server AO passes to every chat session (ao-mcp, or
 // `ao mcp` without it), so the agent sees html_preview and html_render in its
 // tool list, the catalog tools for reading and running other sessions
-// (catalog.go), and the computer use tools when the session has computer use
+// (catalog.go), the design canvas tools when the canvas is on (canvas.go),
+// and the computer use tools when the session has computer use
 // (cua.go). The agent's harness spawns it outside the shell sandbox, so it
 // reaches the loopback daemon even when the agent's own shell commands cannot.
 // The protocol (framing, version negotiation, lifecycle, errors) is the
@@ -67,6 +68,7 @@ func newServer(daemon Daemon, version string) *server {
 	s.mcp.AddTool(htmlRenderTool, s.callHTMLRender)
 	s.addCatalogTools()
 	s.addBrowserTools()
+	s.addCanvasTools()
 	// Computer use tools come from the daemon, so they are listed lazily: each
 	// tools/list, or call of a tool that is not one of the HTML tools, tries
 	// again until the daemon can list them. HTML calls never wait on it.
@@ -82,8 +84,8 @@ func newServer(daemon Daemon, version string) *server {
 }
 
 // needsCuaTools reports whether a request may need the computer-use tools:
-// a tools/list, or a tools/call of a tool that is neither an HTML nor a
-// catalog tool.
+// a tools/list, or a tools/call of a tool that is not an HTML, catalog or
+// canvas tool.
 func needsCuaTools(method string, req mcp.Request) bool {
 	switch method {
 	case "tools/list":
@@ -94,7 +96,7 @@ func needsCuaTools(method string, req mcp.Request) bool {
 			return true
 		}
 		name := call.Params.Name
-		return name != htmlPreviewTool.Name && name != htmlRenderTool.Name && name != browserRunToolName && !isCatalogTool(name)
+		return name != htmlPreviewTool.Name && name != htmlRenderTool.Name && name != browserRunToolName && !isCatalogTool(name) && !isCanvasTool(name)
 	}
 	return false
 }

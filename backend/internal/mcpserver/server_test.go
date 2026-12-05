@@ -93,9 +93,9 @@ type mcpListedTool struct {
 	Annotations map[string]any
 }
 
-// withoutCatalog drops the catalog tools from a tools/list answer.
+// withoutCatalog drops the catalog and canvas tools from a tools/list answer.
 func withoutCatalog(tools []mcpListedTool) []mcpListedTool {
-	return slices.DeleteFunc(slices.Clone(tools), func(tool mcpListedTool) bool { return isCatalogTool(tool.Name) })
+	return slices.DeleteFunc(slices.Clone(tools), func(tool mcpListedTool) bool { return isCatalogTool(tool.Name) || isCanvasTool(tool.Name) })
 }
 
 func mcpCall(tool string, args map[string]any) string {
@@ -139,8 +139,17 @@ func TestMCPListsBothTools(t *testing.T) {
 	t.Setenv("AO_BROWSER_CAPABILITY", "")
 	all := runMCP(t, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)[0].Result.Tools
 	tools := withoutCatalog(all)
-	if len(all) != 2+len(catalog) || len(tools) != 2 || tools[0].Name != "html_preview" || tools[1].Name != "html_render" {
+	if len(all) != 2+len(catalog)+len(canvasTools) || len(tools) != 2 || tools[0].Name != "html_preview" || tools[1].Name != "html_render" {
 		t.Fatalf("tools = %+v", all)
+	}
+	canvasNames := []string{}
+	for _, tool := range all {
+		if isCanvasTool(tool.Name) {
+			canvasNames = append(canvasNames, tool.Name)
+		}
+	}
+	if len(canvasNames) != len(canvasTools) {
+		t.Fatalf("canvas tools = %v, want all %d", canvasNames, len(canvasTools))
 	}
 	for _, tool := range tools {
 		// html_render can write an artifact file, so only html_preview is read-only.

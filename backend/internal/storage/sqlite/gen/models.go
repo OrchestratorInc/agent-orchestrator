@@ -196,6 +196,7 @@ type AppSetting struct {
 	CommitAttribution    bool
 	SkillSharing         bool
 	BotsExperience       bool
+	Canvas               bool
 }
 
 type Automation struct {
@@ -254,7 +255,6 @@ type Bot struct {
 	OwnerID       string
 	Name          string
 	Color         string
-	Objective     string
 	Settings      string
 	Runtime       domain.BotRuntime
 	HomeSessionID *domain.SessionID
@@ -1104,6 +1104,11 @@ type TelemetryLifetimeSession struct {
 type TelemetryLifetimeWorkSession struct {
 	Singleton int64
 	Count     int64
+}
+
+type TelemetrySessionStateRollup struct {
+	Singleton int64
+	State     string
 }
 
 type TimestampRepairControl struct {

@@ -595,13 +595,20 @@ type SessionBranchState struct {
 	Branch string `json:"branch,omitempty"`
 	// Commits is how many commits the branch has on top of its base.
 	Commits int `json:"commits"`
-	// RemoteBranch is the remote-tracking branch, such as "origin/feat/x".
+	// RemoteBranch is the remote-tracking branch, such as "origin/feat/x". Its
+	// remote is the one git config pushes the branch to, or else a remote that
+	// has the branch, preferring one at the local tip, then origin.
 	// Empty means the branch has never been pushed.
 	RemoteBranch string `json:"remoteBranch,omitempty"`
 	RemoteHead   string `json:"remoteHead,omitempty"`
 	// Unpushed is how many branch commits are not on RemoteBranch. It equals
 	// Commits while RemoteBranch is empty.
 	Unpushed int `json:"unpushed"`
+	// RemoteAhead is how many commits RemoteBranch has that the branch does
+	// not, as of the last fetch: someone else pushed, or the remote branch was
+	// force-moved. While it is above zero a plain push would be refused (or,
+	// forced, would drop those commits). Zero while RemoteBranch is empty.
+	RemoteAhead int `json:"remoteAhead,omitempty"`
 	// Base is the short name of the branch Commits and Behind are counted
 	// against, such as "main". Empty when the base is known only as a commit,
 	// in which case Behind is not known.
