@@ -2,6 +2,7 @@ import { ApiError, apiRequest } from "./api";
 import { authHeaders, type ServerConfig } from "./config";
 import { browserLiveURL, decodeBrowserFrame } from "./browserLiveProtocol";
 import { commandSupported, toViewState, type BrowserCapabilities, type BrowserCommand, type BrowserDialog, type BrowserPickedFile, type BrowserTransport, type BrowserTransportHandlers } from "./browserTransport";
+import { request } from "./request";
 
 export { browserLiveURL, decodeBrowserFrame, type BrowserLiveFrame } from "./browserLiveProtocol";
 
@@ -150,7 +151,8 @@ export class LocalBrowserTransport implements BrowserTransport {
 		const socket = this.socket;
 		const cancel = () => { if (this.socket === socket) this.sendRaw({ type: "files", payload: { action: "cancel", chooser } }); };
 		if (!files.length) return cancel();
-		const read = this.options.readFile ?? (async (uri: string) => new Uint8Array(await (await fetch(uri)).arrayBuffer()));
+		// Through the request layer, like every fetch, with a deadline.
+		const read = this.options.readFile ?? ((uri: string) => request(uri, { lanes: false, timeoutMs: 5 * 60_000 }, async (response) => new Uint8Array(await response.arrayBuffer())));
 		for (const [index, file] of files.entries()) {
 			let bytes: Uint8Array;
 			try {
