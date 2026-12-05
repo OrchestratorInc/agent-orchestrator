@@ -98,15 +98,18 @@ type taskResult struct {
 	unread bool
 	picks  []string
 	sess   *taskSession
+	cause  error
 }
 
 // taskExitError carries a task outcome's exit code to the process entrypoint.
 type taskExitError struct {
-	code int
-	msg  string
+	code  int
+	msg   string
+	cause error
 }
 
 func (e taskExitError) Error() string { return e.msg }
+func (e taskExitError) Unwrap() error { return e.cause }
 
 type taskStartOptions struct {
 	project string
@@ -133,7 +136,9 @@ func newTaskCommand(ctx *commandContext) *cobra.Command {
 			"Exit codes: 0 started (running or done) when the command waits; a one-shot read (status, or start\n" +
 			"without --wait) also exits 0 while starting or queued, so check status. 1 failed,\n" +
 			"2 usage error, 3 waiting on the user,\n" +
-			"4 the task was submitted but the wait ended before confirming it (timed out or interrupted); do not start it again.\n" +
+			"4 the task was submitted but the wait ended before confirming it (timed out or interrupted); do not start it again,\n" +
+			"5 refused by the caller's grant or agent token (level too low, project outside its limit, action not in the catalog,\n" +
+			"or an invalid token); do not retry.\n" +
 			"--wait and `ao task wait` confirm the task started; poll `ao task status` for completion.\n" +
 			"With --json, stdout is {status, taskId, sessionIds, reason, fix}; status is one of\n" +
 			"starting, queued, running, done, failed, needs_input.",
@@ -436,7 +441,7 @@ func (c *commandContext) writeTaskResult(cmd *cobra.Command, res taskResult, asJ
 	}
 	switch res.Status {
 	case taskStatusFailed:
-		return taskExitError{code: taskExitFailed, msg: "task failed: " + msg}
+		return taskExitError{code: taskExitFailed, msg: "task failed: " + msg, cause: res.cause}
 	case taskStatusNeedsInput:
 		return taskExitError{code: taskExitNeedsInput, msg: "task is waiting on you: " + msg}
 	}
@@ -456,6 +461,11 @@ func failedTask(id string, sessions []string, reason, fix string) taskResult {
 	return taskResult{Status: taskStatusFailed, TaskID: id, SessionIDs: sessions, Reason: reason, Fix: fix}
 }
 
+func (r taskResult) withCause(err error) taskResult {
+	r.cause = err
+	return r
+}
+
 // startTask creates the task and returns its first status. Usage errors
 // (such as an ambiguous project) come back as the error; every other failure
 // is a failed result so --json callers always get the same shape.
@@ -466,7 +476,7 @@ func (c *commandContext) startTask(ctx context.Context, brief string, opts taskS
 		return taskResult{}, nil, err
 	}
 	if err != nil {
-		return failedTask("", nil, err.Error(), ""), nil, nil
+		return failedTask("", nil, err.Error(), "").withCause(err), nil, nil
 	}
 	return c.createTask(ctx, project, brief, opts), project.Config, nil
 }
@@ -736,9 +746,9 @@ var signInErrorCodes = map[string]bool{
 func (c *commandContext) taskAPIFailure(ctx context.Context, sessions []string, agent, action string, err error) taskResult {
 	var apiErr apiResponseError
 	if errors.As(err, &apiErr) && signInErrorCodes[apiErr.ErrorBody.Code] {
-		return failedTask("", sessions, fmt.Sprintf("%s: %s", action, err.Error()), c.signInFix(ctx, agent))
+		return failedTask("", sessions, fmt.Sprintf("%s: %s", action, err.Error()), c.signInFix(ctx, agent)).withCause(err)
 	}
-	return failedTask("", sessions, fmt.Sprintf("%s: %s", action, err.Error()), "")
+	return failedTask("", sessions, fmt.Sprintf("%s: %s", action, err.Error()), "").withCause(err)
 }
 
 // preflightTaskAgent re-checks an agent's sign-in now. Only a definite answer
@@ -753,7 +763,7 @@ func (c *commandContext) preflightTaskAgent(ctx context.Context, agent, unsuppor
 		Installed bool `json:"installed"`
 	}
 	if err := c.postJSON(ctx, "agents/"+url.PathEscape(agent)+"/probe", struct{}{}, &probe); err != nil {
-		res := failedTask("", nil, fmt.Sprintf("check agent %s: %s", agent, err.Error()), "")
+		res := failedTask("", nil, fmt.Sprintf("check agent %s: %s", agent, err.Error()), "").withCause(err)
 		return &res
 	}
 	switch {
@@ -1013,7 +1023,7 @@ func (c *commandContext) observeTask(ctx context.Context, id taskID) (obs taskOb
 	sessions := []string{id.session}
 	sess, err := c.fetchTaskSession(ctx, id.session)
 	if err != nil {
-		return taskObservation{result: failedTask(id.String(), sessions, err.Error(), ""), readFailed: true, transient: isTransientReadErr(err)}
+		return taskObservation{result: failedTask(id.String(), sessions, err.Error(), "").withCause(err), readFailed: true, transient: isTransientReadErr(err)}
 	}
 	defer func() { obs.result.sess = &sess }()
 	var conv *taskConversation
@@ -1026,11 +1036,11 @@ func (c *commandContext) observeTask(ctx context.Context, id taskID) (obs taskOb
 		case err == nil:
 		case errors.As(err, &apiErr) && apiErr.ErrorBody.Code == "SESSION_MODE_MISMATCH":
 			conv = nil
-		case sess.IsTerminated && !isTransientReadErr(err):
+		case sess.IsTerminated && !isTransientReadErr(err) && !refusedByGrant(err):
 			conv = nil // no readable history: report the archive
 		default:
 			return taskObservation{
-				result:     failedTask(id.String(), sessions, fmt.Sprintf("read conversation of %s: %s", id.session, err.Error()), ""),
+				result:     failedTask(id.String(), sessions, fmt.Sprintf("read conversation of %s: %s", id.session, err.Error()), "").withCause(err),
 				harness:    sess.Harness,
 				readFailed: true,
 				transient:  isTransientReadErr(err),
@@ -1054,7 +1064,7 @@ func (c *commandContext) observeTask(ctx context.Context, id taskID) (obs taskOb
 		switch {
 		case histErr != nil:
 			return taskObservation{
-				result:     failedTask(id.String(), sessions, fmt.Sprintf("read history of %s: %s", id.session, histErr.Error()), ""),
+				result:     failedTask(id.String(), sessions, fmt.Sprintf("read history of %s: %s", id.session, histErr.Error()), "").withCause(histErr),
 				harness:    sess.Harness,
 				readFailed: true,
 				transient:  isTransientReadErr(histErr),
@@ -1490,9 +1500,10 @@ func (c *commandContext) fetchTaskHistory(ctx context.Context, id taskID) (*task
 	return hist, nil
 }
 
-// transientOnly keeps err only when a later read could succeed.
+// transientOnly keeps err only when a later read could succeed, or when the
+// caller's grant refused the read.
 func transientOnly(err error) error {
-	if isTransientReadErr(err) {
+	if isTransientReadErr(err) || refusedByGrant(err) {
 		return err
 	}
 	return nil

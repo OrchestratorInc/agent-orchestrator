@@ -412,6 +412,43 @@ func TestTaskStartOrchestratorSignInConflictNamesLogin(t *testing.T) {
 	}
 }
 
+func TestTaskRefusedByTheTokenExitsFive(t *testing.T) {
+	refused := `{"error":"forbidden","code":"GRANT_REFUSED","message":"this token is read; this needs operate"}`
+	revoked := `{"error":"unauthorized","code":"AGENT_TOKEN_INVALID","message":"this agent token was revoked"}`
+	chat := `{"session":{"id":"repo-1","harness":"claude-code","mode":"chat","provisionState":"ready","activity":{"state":"idle"}}}`
+	archived := `{"session":{"id":"repo-1","harness":"claude-code","mode":"chat","provisionState":"ready","isTerminated":true,"activity":{"state":"exited"}}}`
+	terminal := `{"session":{"id":"repo-1","harness":"claude-code","mode":"tui","provisionState":"ready","activity":{"state":"idle"}}}`
+	start := []string{"task", "start", "fix calc", "--project", "repo", "--json"}
+	status := []string{"task", "status", "repo-1", "--json"}
+	for _, tc := range []struct {
+		name, session, route, body string
+		args                       []string
+	}{
+		{"start below the token level", "", "POST /api/v1/agents/claude-code/probe", refused, start},
+		{"start outside the token's projects", "", "GET /api/v1/projects/repo", refused, start},
+		{"orchestrator start refused", "", "POST /api/v1/orchestrators", refused, start},
+		{"dry run outside the token's projects", "", "GET /api/v1/projects/repo", refused, []string{"task", "start", "fix calc", "--project", "repo", "--dry-run"}},
+		{"status outside the token's projects", "", "GET /api/v1/sessions/repo-1", refused, status},
+		{"wait outside the token's projects", "", "GET /api/v1/sessions/repo-1", refused, []string{"task", "wait", "repo-1", "--json"}},
+		{"status revoked before the conversation read", chat, "GET /api/v1/sessions/repo-1/conversation", revoked, status},
+		{"wait revoked before the conversation read", chat, "GET /api/v1/sessions/repo-1/conversation", revoked, []string{"task", "wait", "repo-1", "--json"}},
+		{"status of an archived session revoked before the conversation read", archived, "GET /api/v1/sessions/repo-1/conversation", revoked, status},
+		{"status of a terminal session revoked before the history read", terminal, "GET /api/v1/sessions/repo-1/history", revoked, status},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := newTaskDaemon(t)
+			if tc.session != "" {
+				d.set("GET /api/v1/sessions/repo-1", http.StatusOK, tc.session)
+			}
+			d.set(tc.route, http.StatusForbidden, tc.body)
+			_, _, err := executeCLI(t, fakeClockDeps(), tc.args...)
+			if got := ExitCode(err); got != exitRefused {
+				t.Fatalf("exit = %d (%v), want %d", got, err, exitRefused)
+			}
+		})
+	}
+}
+
 func TestTaskStartOrchestratorWaitsForTheTurnToRun(t *testing.T) {
 	d := newTaskDaemon(t)
 	d.set("POST /api/v1/orchestrators", 201, `{"orchestrator":{"id":"repo-orchestrator","projectId":"repo"}}`)
