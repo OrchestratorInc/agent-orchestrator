@@ -942,8 +942,9 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// A PR that left the session (moved to another session) takes its tab with it.
 	// The PRs are the ones the inspector shows, its summary as well as the
 	// session's facts, so a PR the summary found first keeps the tab it opened.
-	// Nothing closes until the summary has loaded.
-	const prSummaryQuery = useSessionScmSummary(session?.id, centerPRTabs && Boolean(session) && !session?.cloud, undefined, false, hostId);
+	// Nothing closes until the summary has loaded, and nothing asks for it while
+	// no PR tab is open.
+	const prSummaryQuery = useSessionScmSummary(session?.id, prTabs.open.length > 0 && Boolean(session) && !session?.cloud, undefined, false, hostId);
 	const prSummaries = prSummaryQuery.data?.prs;
 	const sessionPRUrls = session && prSummaries ? sessionPRDisplaySummaries(session, prSummaries).map((pr) => pr.url).join("\n") : undefined;
 	useEffect(() => {
