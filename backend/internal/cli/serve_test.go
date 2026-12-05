@@ -1162,12 +1162,17 @@ func TestWaitForReplacementRemembersBootingAppReplacement(t *testing.T) {
 }
 
 func TestTelemetryOptedOutFailsClosed(t *testing.T) {
-	notADir := filepath.Join(t.TempDir(), "file")
-	if err := os.WriteFile(notADir, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if !telemetryOptedOut(notADir) {
-		t.Fatal("an opt-out marker that cannot be checked must count as opted out")
+	// A data dir that is a file makes the marker uncheckable on Unix (ENOTDIR).
+	// Windows reports the same lookup as "path not found", which is ErrNotExist:
+	// the marker is known to be absent there, so this case does not apply.
+	if runtime.GOOS != "windows" {
+		notADir := filepath.Join(t.TempDir(), "file")
+		if err := os.WriteFile(notADir, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if !telemetryOptedOut(notADir) {
+			t.Fatal("an opt-out marker that cannot be checked must count as opted out")
+		}
 	}
 	if telemetryOptedOut(t.TempDir()) {
 		t.Fatal("a marker known to be absent is not an opt-out")
