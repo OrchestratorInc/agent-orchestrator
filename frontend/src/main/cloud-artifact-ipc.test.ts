@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { fetchCloudArtifact, MAX_CLOUD_ARTIFACT_BYTES, registerCloudArtifactIpc } from "./cloud-artifact-ipc";
+import { fetchCloudArtifact, fetchSharedArtifact, MAX_CLOUD_ARTIFACT_BYTES, registerCloudArtifactIpc, sharedArtifactRawUrl } from "./cloud-artifact-ipc";
 
 const FILE_URL = "https://cp.test/api/cloud/v1/artifact-files/token/report.pdf?v=1";
 
@@ -33,6 +33,39 @@ describe("fetchCloudArtifact", () => {
 		registerCloudArtifactIpc({ ipcMain: { handle: vi.fn((channel: string, handler: (event: unknown, ...args: unknown[]) => unknown) => registered.set(channel, handler)) } });
 		const source = session(new Response(new Uint8Array([1])));
 		await expect(registered.get("cloudArtifact:fetch")?.({ sender: { session: source } }, FILE_URL)).resolves.toEqual(new Uint8Array([1]));
+	});
+});
+
+describe("sharedArtifactRawUrl", () => {
+	it("reads a link's root at /raw, keeping its view token", () => {
+		expect(sharedArtifactRawUrl("https://abc.share.example.com/?vt=tok")).toBe("https://abc.share.example.com/raw?vt=tok");
+		expect(sharedArtifactRawUrl("https://abc.share.example.com/")).toBe("https://abc.share.example.com/raw");
+		expect(sharedArtifactRawUrl("http://abc.localhost:8080/")).toBe("http://abc.localhost:8080/raw");
+	});
+
+	it("refuses anything but a link's root", () => {
+		for (const url of [
+			"not a url",
+			"file:///etc/passwd",
+			"https://abc.share.example.com/other",
+			"https://abc.share.example.com/raw",
+			"https://abc.share.example.com/?vt=a&x=1",
+			"https://abc.share.example.com/?x=1",
+			"https://user:pw@abc.share.example.com/",
+			"https://abc.share.example.com/#frag",
+		]) {
+			expect(() => sharedArtifactRawUrl(url), url).toThrow();
+		}
+	});
+});
+
+describe("fetchSharedArtifact", () => {
+	it("fetches the raw file through the session and refuses a failed read", async () => {
+		const fetch = vi.fn(async () => new Response(new Uint8Array([7])));
+		await expect(fetchSharedArtifact({ fetch } as never, "https://abc.share.example.com/?vt=t")).resolves.toEqual(new Uint8Array([7]));
+		expect(fetch).toHaveBeenCalledWith("https://abc.share.example.com/raw?vt=t");
+		await expect(fetchSharedArtifact({ fetch: async () => new Response("", { status: 403 }) } as never, "https://abc.share.example.com/")).rejects.toThrow("403");
+		await expect(fetchSharedArtifact({ fetch } as never, "https://evil.example.com/steal")).rejects.toThrow();
 	});
 });
 
