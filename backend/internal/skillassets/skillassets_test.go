@@ -98,6 +98,34 @@ func TestEmbeddedBrowserGuidanceKeepsNetworkCaptureOptional(t *testing.T) {
 	}
 }
 
+func TestEmbeddedLinksGuidanceDocumentsPlaceLinks(t *testing.T) {
+	catalog, err := files.ReadFile("using-ao/SKILL.md")
+	if err != nil {
+		t.Fatalf("read embedded catalog: %v", err)
+	}
+	if !strings.Contains(string(catalog), "[commands/links.md](commands/links.md)") {
+		t.Fatal("using-ao catalog must point at commands/links.md")
+	}
+	body, err := files.ReadFile("using-ao/commands/links.md")
+	if err != nil {
+		t.Fatalf("read embedded links guidance: %v", err)
+	}
+	for _, required := range []string{
+		"ao://settings/{section}",
+		"ao://artifacts",
+		"ao://automations",
+		"ao://projects/{project-id}",
+		"ao://projects/{project-id}/settings/{section}",
+		"#{section-name}",
+		"`agents`",
+		"`mobile`",
+	} {
+		if !strings.Contains(string(body), required) {
+			t.Fatalf("links guidance missing %q:\n%s", required, body)
+		}
+	}
+}
+
 func TestEmbeddedSessionGuidanceDocumentsCanonicalInAppLinks(t *testing.T) {
 	body, err := files.ReadFile("using-ao/commands/session.md")
 	if err != nil {

@@ -1,4 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
 import { useCallback, useMemo, useSyncExternalStore } from "react";
 import { useRestoreSession } from "../hooks/useRestoreSession";
 import { useCloudProjectsQuery, useCloudSessionsQuery, remoteWorkspaceQueryKey, toCloudWorkspace, useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
@@ -6,7 +7,8 @@ import { useCloudOrg } from "../hooks/useCloudOrg";
 import { useUiStore } from "../stores/ui-store";
 import type { WorkspaceSummary } from "../types/workspace";
 import { LOCAL_HOST } from "./hosts";
-import { useNavigateToSession } from "./navigate-to-session";
+import { missingAnchorNotice, parseAppLink, planAppLink, revealAnchor, type AppLinkTarget } from "./app-links";
+import { projectNavigateTarget, useNavigateToSession } from "./navigate-to-session";
 import { parseArtifactLink, parseSessionLink, resolveSessionLink } from "./session-links";
 
 export type SessionLinkSource = {
@@ -68,7 +70,10 @@ export function useSessionLinkNavigation(sourceHostId?: string, sourceKind?: "cl
 	const requestWorkspaceFileOpen = useUiStore((state) => state.requestWorkspaceFileOpen);
 	const restoreSession = useRestoreSession();
 	const queryClient = useQueryClient();
+	const openAppLink = useAppLinkNavigation(source, remoteHostId);
 	return useCallback((url: string) => {
+		const place = parseAppLink(url);
+		if (place) return openAppLink(place);
 		const artifact = parseArtifactLink(url);
 		const target = parseSessionLink(url) ?? artifact;
 		if (!target) {
@@ -120,5 +125,40 @@ export function useSessionLinkNavigation(sourceHostId?: string, sourceKind?: "cl
 		if (remoteHostId) navigateToSession(resolved.projectId, resolved.sessionId, remoteHostId);
 		else navigateToSession(resolved.projectId, resolved.sessionId);
 		return true;
-	}, [navigateToSession, queryClient, remoteHostId, requestWorkspaceFileOpen, restoreSession, showGlobalToast, source, sourceKind]);
+	}, [navigateToSession, openAppLink, queryClient, remoteHostId, requestWorkspaceFileOpen, restoreSession, showGlobalToast, source, sourceKind]);
+}
+
+/**
+ * Opens an in-app place link (app-links.ts) in this window: Settings and
+ * project settings as their dialog, the rest as routes, then its section
+ * anchor. A missing project or section lands on the nearest page and says so.
+ */
+function useAppLinkNavigation(source: SessionLinkSource, remoteHostId: string | undefined): (target: AppLinkTarget) => boolean {
+	const navigate = useNavigate();
+	const openGlobalSettings = useUiStore((state) => state.openGlobalSettings);
+	const openProjectSettings = useUiStore((state) => state.openProjectSettings);
+	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
+	return useCallback((target: AppLinkTarget) => {
+		const notify = (title: string) => showGlobalToast(title, undefined, { tone: "info", placement: "top-center", dismissible: true, dedupeKey: "app-link:notice" });
+		// Projects are checked only once they are known; until then the link is trusted.
+		const plan = planAppLink(target, source.ready ? (id) => source.workspaces.some((workspace) => workspace.id === id) : undefined);
+		if (plan.open === "settings") openGlobalSettings(plan.section);
+		else if (plan.open === "projectSettings") openProjectSettings(plan.projectId, { ...(plan.section ? { section: plan.section } : {}), ...(remoteHostId ? { hostId: remoteHostId } : {}) });
+		else if (plan.open === "project") void navigate(projectNavigateTarget(plan.projectId, remoteHostId));
+		else void navigate({ to: plan.open });
+		if ("notice" in plan && plan.notice) notify(plan.notice);
+		const anchor = "anchor" in plan ? plan.anchor : undefined;
+		if (anchor) {
+			const inDialog = plan.open === "settings" || plan.open === "projectSettings";
+			// Settings (a dialog, or a page in the new interface) draws its open page in
+			// .settings-dialog-body, beside hidden covered layers; a page's sections are in the shell's main column.
+			const root = () => inDialog
+				? [...document.querySelectorAll<HTMLElement>(".settings-dialog-body")].filter((body) => body.getClientRects().length > 0).at(-1) ?? null
+				: document.querySelector("main");
+			void revealAnchor(anchor, root).then((found) => {
+				if (!found) notify(missingAnchorNotice(anchor));
+			});
+		}
+		return true;
+	}, [navigate, openGlobalSettings, openProjectSettings, remoteHostId, showGlobalToast, source]);
 }
