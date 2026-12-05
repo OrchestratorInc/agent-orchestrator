@@ -8,6 +8,7 @@ import type { ProjectSettingsSection as ProjectFormSection } from "../components
 import type { TerminalTarget } from "../types/terminal";
 import type { TerminalClickMode } from "../lib/terminal-mouse";
 import type { WorkspaceSession } from "../types/workspace";
+import type { LeaveShareTarget } from "../lib/leave-share";
 import type { FilesSelection } from "../hooks/useSessionWorkspaceFiles";
 import type { CloudCpWorkspaceReviewScope } from "../lib/cloud-cp";
 import type { BackgroundTask } from "../hooks/useBackgroundTasks";
@@ -457,6 +458,10 @@ export type UiState = {
 	moveSessionTarget: WorkspaceSession | null;
 	openMoveSession: (session: WorkspaceSession) => void;
 	closeMoveSession: () => void;
+	/** What the Leave project / Leave session confirmation is open for; null when it is closed. */
+	leaveShareTarget: LeaveShareTarget | null;
+	openLeaveShare: (target: LeaveShareTarget) => void;
+	closeLeaveShare: () => void;
 	openUpdateInstallPrompt: () => void;
 	closeUpdateInstallPrompt: () => void;
 	openGlobalSettings: (section?: GlobalSettingsSection, options?: { focusAgentId?: string; hostId?: string; harnessView?: "local" | "cloud"; startLogin?: boolean; loginAccountId?: string; startPairing?: boolean; showDiagnostics?: HarnessDiagnosticsRequest; preserveProject?: boolean; focusSetting?: string }) => void;
@@ -979,6 +984,9 @@ export const useUiStore = create<UiState>((set, get) => ({
 	moveSessionTarget: null,
 	openMoveSession: (session) => set({ moveSessionTarget: session }),
 	closeMoveSession: () => set({ moveSessionTarget: null }),
+	leaveShareTarget: null,
+	openLeaveShare: (target) => set({ leaveShareTarget: target }),
+	closeLeaveShare: () => set({ leaveShareTarget: null }),
 	openUpdateInstallPrompt: () => set({ updateInstallPromptOpen: true }),
 	closeUpdateInstallPrompt: () => set({ updateInstallPromptOpen: false }),
 	openGlobalSettings: (section, options) => set((state) => ({

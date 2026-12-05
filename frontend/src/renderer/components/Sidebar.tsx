@@ -153,6 +153,7 @@ import { AwakeMenuItem, awakeNeedsAttention, useFooterStayAwake } from "./AwakeC
 import { FOOTER_RAIL_BUTTON_CLASS, SidebarUpdateRail, SidebarUpdateRow } from "./SidebarUpdate";
 import { SettingsSaveStatus, useSettingsPage } from "./SettingsDialog";
 import { useUiStore } from "../stores/ui-store";
+import { useLeaveShareSupported } from "../lib/leave-share";
 import { newDesktopUiEnabled } from "../lib/new-desktop-ui";
 import { useSidebarOrderStore } from "../stores/sidebar-order-store";
 import { useSessionImportStore } from "../stores/session-import-store";
@@ -1900,6 +1901,10 @@ const ProjectItem = memo(function ProjectItem({
 
 	const removeProject = () => setConfirmOpen(true);
 	const isCloudProject = !workspace.hostId && workspace.kind === CLOUD_PROJECT_KIND;
+	// A project another organization shared as a whole can be left; sessions
+	// shared on their own are left one at a time from their own menus.
+	const leaveSupported = useLeaveShareSupported();
+	const leaveOrgId = workspace.shared?.wholeProject && leaveSupported ? workspace.cloudOrgId : undefined;
 	const copyToClipboard = useCopyToClipboard();
 	// Pins are a local list preference; remote host rows and the Scratchpad
 	// have their own sections and are not pinnable.
@@ -2015,6 +2020,19 @@ const ProjectItem = memo(function ProjectItem({
 					}]),
 				]
 				: []),
+			// Like removing a project, leaving one takes no menu letter.
+			...(leaveOrgId
+				? [{
+					kind: "item" as const,
+					id: "leave",
+					icon: <LogOut aria-hidden="true" />,
+					label: t("share.leaveProject"),
+					destructive: true,
+					onSelect: () => useUiStore.getState().openLeaveShare({
+						kind: "project", orgId: leaveOrgId, projectId: workspace.id, name: workspace.name,
+					}),
+				}]
+				: []),
 		];
 	};
 
@@ -2030,7 +2048,9 @@ const ProjectItem = memo(function ProjectItem({
 	// A guest may open a shared orchestrator but never start one, and the
 	// project's own actions belong to its organization.
 	const showOrchestratorAction = !isStandalone && !isAgent && (!workspace.shared || Boolean(orchestrator));
-	const showMenuAction = !workspace.shared && !isStandalone;
+	// A shared project shows its ⋯ menu (the same rows as its right-click
+	// menu) only when it can be left.
+	const showMenuAction = (!workspace.shared || Boolean(leaveOrgId)) && !isStandalone;
 	const actionCount =
 		Number(showPinAction) +
 		Number(showNewAgentAction) +
