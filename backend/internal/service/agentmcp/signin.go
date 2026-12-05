@@ -79,9 +79,11 @@ func (s *Service) StartSignIn(ctx context.Context, h domain.AgentHarness, name s
 			in.mu.Unlock()
 			in.once.Do(func() { close(in.ready) })
 			close(in.done)
-			s.mu.Lock()
-			delete(s.signIns, id)
-			s.mu.Unlock()
+			time.AfterFunc(time.Minute, func() {
+				s.mu.Lock()
+				delete(s.signIns, id)
+				s.mu.Unlock()
+			})
 		}()
 		buf := make([]byte, 4096)
 		for {
@@ -145,6 +147,11 @@ func (s *Service) FinishSignIn(ctx context.Context, id, address string) (SignIn,
 	if err != nil || got.RawQuery == "" || (got.Scheme != "http" && got.Scheme != "https") || strings.ContainsAny(address, "\r\n\x00\x1b") {
 		return SignIn{}, ErrInvalid
 	}
+	select {
+	case <-in.done:
+		return in.state(id)
+	default:
+	}
 	if _, err := in.write([]byte(address + "\r")); err != nil {
 		return SignIn{}, ErrSignInUnknown
 	}
@@ -153,6 +160,17 @@ func (s *Service) FinishSignIn(ctx context.Context, id, address string) (SignIn,
 	case <-time.After(30 * time.Second):
 	case <-ctx.Done():
 		return SignIn{}, ctx.Err()
+	}
+	return in.state(id)
+}
+
+// SignInState reports whether an open sign-in still waits for the browser.
+func (s *Service) SignInState(id string) (SignIn, error) {
+	s.mu.Lock()
+	in := s.signIns[id]
+	s.mu.Unlock()
+	if in == nil {
+		return SignIn{}, ErrSignInUnknown
 	}
 	return in.state(id)
 }

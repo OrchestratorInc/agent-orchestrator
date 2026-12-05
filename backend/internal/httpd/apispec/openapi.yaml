@@ -1310,6 +1310,63 @@ paths:
       summary: Stop an open tool server sign-in
       tags:
       - agents
+    get:
+      operationId: getAgentMCPSignIn
+      parameters:
+      - description: Agent adapter identifier.
+        in: path
+        name: agent
+        required: true
+        schema:
+          description: Agent adapter identifier.
+          type: string
+      - description: Open sign-in identifier.
+        in: path
+        name: signInId
+        required: true
+        schema:
+          description: Open sign-in identifier.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentMCPSignIn'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Report whether an open tool server sign-in still waits for the browser
+      tags:
+      - agents
   /api/v1/agents/{agent}/mcp-servers/sign-ins/{signInId}/finish:
     post:
       operationId: finishAgentMCPSignIn

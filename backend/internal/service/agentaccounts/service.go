@@ -756,8 +756,8 @@ func (s *Service) DefaultLaunchEnv(ctx context.Context, harness domain.AgentHarn
 }
 
 // DefaultAccountEnv is the environment of the account marked default for p's
-// harness, signed in or not: its own settings stay readable while its login
-// does not work.
+// harness, signed in or not, with the computer's shared settings brought into
+// its folder first.
 func (s *Service) DefaultAccountEnv(ctx context.Context, harness domain.AgentHarness) (map[string]string, error) {
 	p, ok := domain.AgentAccountProviderFor(harness)
 	if !ok || s.providers[p] == nil {
@@ -769,6 +769,9 @@ func (s *Service) DefaultAccountEnv(ctx context.Context, harness domain.AgentHar
 	}
 	account, err := s.find(ctx, def)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.prepare(s.providers[p], account.Home); err != nil {
 		return nil, err
 	}
 	return s.accountLaunchEnv(s.providers[p], account)

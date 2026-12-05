@@ -30,6 +30,8 @@ export const agentMcpApi = {
 		ok(await clientForSessionHost(hostId).POST("/api/v1/agents/{agent}/mcp-servers/sign-in", { ...agent(agentId), body: { name } })),
 	finishSignIn: async (agentId: string, signInId: string, address: string, hostId?: string): Promise<AgentMcpSignIn> =>
 		ok(await clientForSessionHost(hostId).POST("/api/v1/agents/{agent}/mcp-servers/sign-ins/{signInId}/finish", { params: { path: { agent: agentId, signInId } }, body: { address } })),
+	signInState: async (agentId: string, signInId: string, hostId?: string): Promise<AgentMcpSignIn> =>
+		ok(await clientForSessionHost(hostId).GET("/api/v1/agents/{agent}/mcp-servers/sign-ins/{signInId}", { params: { path: { agent: agentId, signInId } } })),
 	cancelSignIn: async (agentId: string, signInId: string, hostId?: string) =>
 		ok(await clientForSessionHost(hostId).DELETE("/api/v1/agents/{agent}/mcp-servers/sign-ins/{signInId}", { params: { path: { agent: agentId, signInId } } })),
 };

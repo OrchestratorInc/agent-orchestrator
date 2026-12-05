@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
+import { aoBridge } from "../../../lib/bridge";
 import * as hostClients from "../../../lib/host-clients";
 import type { AgentMcpServer } from "../../../hooks/useAgentMcpServers";
 import { HarnessConnectorsPanel } from "./HarnessConnectorsPanel";
@@ -50,6 +51,24 @@ it("groups Claude Code's servers by where they come from and offers what each al
 	await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Remove" }));
 	expect(post).toHaveBeenCalledWith("/api/v1/agents/{agent}/mcp-servers/remove", { params: { path: { agent: "claude-code" } }, body: { name: "linear" } });
 	await vi.waitFor(() => expect(client.GET).toHaveBeenCalledTimes(2));
+});
+
+it("says Signed in once the agent finishes a sign-in the browser completed", async () => {
+	vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined as never);
+	const { client } = mount("claude-code", [
+		server({ name: "plugin:context7:context7", source: "plugin", plugin: "context7", status: "needs-auth", canSignIn: true }),
+	]);
+	client.POST.mockResolvedValue({ data: { id: "s1", authorizationUrl: "https://context7.example/authorize?redirect_uri=x", needsAddress: true } } as never);
+	let finished = false;
+	client.GET.mockImplementation((async (path: string) => (path.endsWith("{signInId}")
+		? { data: { id: "s1", authorizationUrl: "", needsAddress: !finished, output: finished ? "Authentication successful." : undefined } }
+		: { data: { servers: [] } })) as never);
+	const user = userEvent.setup();
+	await user.click(await screen.findByRole("button", { name: "Sign in" }));
+	await vi.waitFor(() => expect(client.GET).toHaveBeenCalledWith("/api/v1/agents/{agent}/mcp-servers/sign-ins/{signInId}", { params: { path: { agent: "claude-code", signInId: "s1" } } }));
+	expect(screen.queryByText("Signed in.")).not.toBeInTheDocument();
+	finished = true;
+	expect(await screen.findByText("Signed in.", undefined, { timeout: 4000 })).toBeInTheDocument();
 });
 
 it("turns a Codex server off with its switch and adds one from a URL", async () => {

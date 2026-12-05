@@ -194,7 +194,10 @@ func TestSignInTypesTheReturnAddressIntoTheCLI(t *testing.T) {
 	if done.NeedsAddress || !strings.Contains(done.Output, "Authentication successful.") {
 		t.Fatalf("done = %+v", done)
 	}
-	if _, err := s.FinishSignIn(ctx, open.ID, "http://localhost:5994/callback?code=c1"); err != ErrSignInUnknown {
-		t.Fatalf("finished sign-in = %v, want ErrSignInUnknown", err)
+	if state, err := s.SignInState(open.ID); err != nil || state.NeedsAddress {
+		t.Fatalf("finished sign-in state = %+v, %v", state, err)
+	}
+	if _, err := s.SignInState("gone"); err != ErrSignInUnknown {
+		t.Fatalf("unknown sign-in = %v, want ErrSignInUnknown", err)
 	}
 }

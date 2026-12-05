@@ -3114,6 +3114,12 @@ func agentOperations() []operation {
 			resps:      append([]respUnit{{http.StatusOK, agentmcp.SignIn{}}}, agentMCPErrors...),
 		},
 		{
+			method: http.MethodGet, path: "/api/v1/agents/{agent}/mcp-servers/sign-ins/{signInId}", id: "getAgentMCPSignIn", tag: "agents",
+			summary:    "Report whether an open tool server sign-in still waits for the browser",
+			pathParams: []any{controllers.AgentMCPSignInIDParam{}},
+			resps:      append([]respUnit{{http.StatusOK, agentmcp.SignIn{}}}, agentMCPErrors...),
+		},
+		{
 			method: http.MethodDelete, path: "/api/v1/agents/{agent}/mcp-servers/sign-ins/{signInId}", id: "cancelAgentMCPSignIn", tag: "agents",
 			summary:    "Stop an open tool server sign-in",
 			pathParams: []any{controllers.AgentMCPSignInIDParam{}},

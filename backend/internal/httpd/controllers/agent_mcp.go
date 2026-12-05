@@ -23,6 +23,7 @@ type AgentMCPService interface {
 	SetEnabled(ctx context.Context, h domain.AgentHarness, name string, enabled bool) error
 	StartSignIn(ctx context.Context, h domain.AgentHarness, name string) (agentmcp.SignIn, error)
 	FinishSignIn(ctx context.Context, id, address string) (agentmcp.SignIn, error)
+	SignInState(id string) (agentmcp.SignIn, error)
 	CancelSignIn(id string)
 }
 
@@ -74,6 +75,7 @@ func (c *AgentMCPController) Register(r chi.Router) {
 	r.Post("/agents/{agent}/mcp-servers/enabled", c.setEnabled)
 	r.Post("/agents/{agent}/mcp-servers/sign-in", c.startSignIn)
 	r.Post("/agents/{agent}/mcp-servers/sign-ins/{signInId}/finish", c.finishSignIn)
+	r.Get("/agents/{agent}/mcp-servers/sign-ins/{signInId}", c.signInState)
 	r.Delete("/agents/{agent}/mcp-servers/sign-ins/{signInId}", c.cancelSignIn)
 }
 
@@ -160,6 +162,15 @@ func (c *AgentMCPController) finishSignIn(w http.ResponseWriter, r *http.Request
 		return
 	}
 	signIn, err := c.Svc.FinishSignIn(r.Context(), chi.URLParam(r, "signInId"), req.Address)
+	if err != nil {
+		writeAgentMCPError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, signIn)
+}
+
+func (c *AgentMCPController) signInState(w http.ResponseWriter, r *http.Request) {
+	signIn, err := c.Svc.SignInState(chi.URLParam(r, "signInId"))
 	if err != nil {
 		writeAgentMCPError(w, r, err)
 		return

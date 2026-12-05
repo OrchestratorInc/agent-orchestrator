@@ -72,9 +72,17 @@ export function ConnectorSignInDialog({ connector, hostId, own, agentId, onClose
 		enabled: !own && !agentId && Boolean(page) && !finish.isSuccess,
 		refetchInterval: (query) => (query.state.data?.signedIn || refusal(query.state.data) ? false : 2000),
 	});
-	const agentOutput = finish.data?.output;
+	const agentSignIn = useQuery({
+		queryKey: ["agent-mcp-sign-in", agentId, start.data?.id],
+		queryFn: () => agentMcpApi.signInState(agentId ?? "", start.data?.id ?? "", hostId),
+		enabled: Boolean(agentId && start.data?.id) && !finish.isSuccess,
+		refetchInterval: (query) => (query.state.data?.needsAddress === false ? false : 2000),
+		retry: false,
+	});
+	const agentFinished = agentSignIn.data?.needsAddress === false;
+	const agentOutput = finish.data?.output ?? (agentFinished ? agentSignIn.data?.output : undefined);
 	const refused = agentId ? (agentOutput && /fail|error|invalid|denied/i.test(agentOutput) ? agentOutput : undefined) : own ? own.refused : refusal(live.data);
-	const done = !(agentId && refused) && (finish.isSuccess || Boolean(own?.ready) || (start.isSuccess && (!page || Boolean(live.data?.signedIn))));
+	const done = !(agentId && refused) && (finish.isSuccess || agentFinished || Boolean(own?.ready) || (start.isSuccess && (!page || Boolean(live.data?.signedIn))));
 	const close = () => {
 		if (agentId && start.data?.id && !done) void agentMcpApi.cancelSignIn(agentId, start.data.id, hostId).catch(() => undefined);
 		onClose(done);
