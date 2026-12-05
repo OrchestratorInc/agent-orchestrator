@@ -1082,7 +1082,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		!(chatHarnesses ?? []).includes(selectedAgent);
 	const usesChatPermissions = !isCloudProject && !requiresTuiFallback && settings?.defaultSessionMode === "chat";
 	const permissionDiscovery = useChatPermissionModesQuery(hostId, usesChatPermissions ? selectedAgent : undefined);
-	const chatPermissionModes = permissionDiscovery.data?.get(selectedAgent);
+	const chatPermissionModes = permissionDiscovery.data?.modes.get(selectedAgent);
 	const projectPermissions = projectConfig?.worker?.agentConfig?.permissions ?? projectConfig?.agentConfig?.permissions;
 	const wantedApproval = approvalMode ?? (isCloudProject ? "bypass-permissions" : APPROVAL_MODES.includes(projectPermissions as ApprovalMode) ? projectPermissions as ApprovalMode : "auto");
 	// An inherited or stale choice cannot invent an ACP mode. Use the agent's

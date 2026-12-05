@@ -3990,7 +3990,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
-      summary: Change a bot's name, color, objective or settings
+      summary: Change a bot's name, color or settings
       tags:
       - bots
   /api/v1/bots/{botId}/repos:
@@ -4053,7 +4053,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
-      summary: Replace a bot's repos
+      summary: Replace a bot's repos. Rewrites the home session's REPOS.md
       tags:
       - bots
   /api/v1/bots/folders/init:
@@ -22577,8 +22577,8 @@ components:
     BotRepoRequest:
       properties:
         name:
-          description: Name workers use with ao spawn --repo. Empty derives it from
-            the folder name.
+          description: The repo's folder name in each of the bot's sessions, and how
+            REPOS.md names it. Empty derives it from the folder name.
           maxLength: 64
           type: string
         path:
@@ -22736,8 +22736,6 @@ components:
           type: string
         name:
           type: string
-        objective:
-          type: string
         repos:
           items:
             $ref: '#/components/schemas/BotRepoResponse'
@@ -22774,8 +22772,6 @@ components:
         role:
           enum:
           - orchestrator
-          type: string
-        rules:
           type: string
         version:
           type: integer
@@ -23094,6 +23090,12 @@ components:
         agents:
           items:
             $ref: '#/components/schemas/ChatAgentPermissionModes'
+          type: array
+        unavailable:
+          description: Asked agents whose Chat readiness check failed, with the reason.
+            An agent with no Chat driver is left out of both lists.
+          items:
+            $ref: '#/components/schemas/UnavailableChatAgent'
           type: array
       required:
       - agents
@@ -26954,9 +26956,6 @@ components:
           type: string
         name:
           maxLength: 64
-          type: string
-        objective:
-          maxLength: 4096
           type: string
         repos:
           items:
@@ -33252,13 +33251,6 @@ components:
         prompt:
           maxLength: 102400
           type: string
-        repos:
-          description: Bot repo names the worker works in. Requires parentSessionId,
-            the bot session that starts the worker.
-          items:
-            type: string
-          maxItems: 64
-          type: array
         requestedOutput:
           enum:
           - artifact
@@ -34083,11 +34075,6 @@ components:
           - string
         name:
           maxLength: 64
-          type:
-          - "null"
-          - string
-        objective:
-          maxLength: 4096
           type:
           - "null"
           - string

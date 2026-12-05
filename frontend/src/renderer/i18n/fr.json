@@ -423,6 +423,7 @@
 	"contextMeter.compactFailed": "L'historique de la conversation n'a pas pu être compacté. Réessayez.",
 	"agentSwitch.notOffered": "Indisponible pour ce modèle",
 	"agentSwitch.checkingPermissionModes": "Vérification des modes d’autorisation de {{agent}}. Renvoyez dans un instant.",
+	"agentSwitch.chatCheckFailed": "{{agent}} ne peut pas démarrer dans le chat : {{reason}}",
 	"agentSwitch.autoCompactHint": "Quand Claude Code compacte la conversation de lui-même.",
 	"agentSwitch.favoriteAgent": ", {{agent}}",
 	"agentSwitch.busy": "L’agent travaille. Changez quand il est inactif.",

@@ -256,8 +256,8 @@ type orchestratorScope struct {
 	links bool
 	// reports: workers report back with `ao report`. Bot workers cannot yet.
 	reports bool
-	// cloud: its workers run on this computer, where the desktop app can
-	// offer Orchestrator Cloud (ao cloud advise). A bot's run where it runs.
+	// cloud: its workers can move to Orchestrator Cloud, which the desktop
+	// app may offer (ao cloud advise). A bot's sessions cannot move.
 	cloud      bool
 	mergeRules string
 	tail       string

@@ -6,6 +6,7 @@ import { useCallback, useEffect } from "react";
 import type { QueryClient } from "@tanstack/react-query";
 import { useQueryClient } from "@tanstack/react-query";
 import { aoBridge } from "../bridge";
+import { isBotSession } from "../bots";
 import { noteSignInSource } from "../cloud-telemetry";
 import { workspaceQueryKey } from "../../hooks/useWorkspaceQuery";
 import { useUiStore } from "../../stores/ui-store";
@@ -45,9 +46,9 @@ export function useMarkShown(suggestion: CloudSuggestion | null, surface: CloudS
 	}, [key, surface]);
 }
 
-/** A local worker the Move to Orchestrator Cloud flow accepts, as its menu item checks. */
+/** A local worker the Move to Orchestrator Cloud flow accepts, as its menu item checks (a bot's sessions never move). */
 export function canMoveToCloud(session: WorkspaceSession): boolean {
-	return !session.cloud && !session.hostId && !session.movedTo && !isOrchestratorSession(session) && sessionIsActive(session);
+	return !session.cloud && !session.hostId && !session.movedTo && !isOrchestratorSession(session) && !isBotSession(session) && sessionIsActive(session);
 }
 
 /** The local sessions behind ids, as the daemon last listed them, that can move. */

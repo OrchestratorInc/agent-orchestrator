@@ -5472,7 +5472,7 @@ func botOperations() []operation {
 		},
 		{
 			method: http.MethodPatch, path: "/api/v1/bots/{botId}", id: "updateBot", tag: "bots",
-			summary:    "Change a bot's name, color, objective or settings",
+			summary:    "Change a bot's name, color or settings",
 			pathParams: []any{controllers.BotIDParam{}},
 			reqBody:    controllers.UpdateBotRequest{},
 			resps: append([]respUnit{{http.StatusOK, controllers.BotEnvelope{}}},
@@ -5487,7 +5487,7 @@ func botOperations() []operation {
 		},
 		{
 			method: http.MethodPut, path: "/api/v1/bots/{botId}/repos", id: "replaceBotRepos", tag: "bots",
-			summary:    "Replace a bot's repos",
+			summary:    "Replace a bot's repos. Rewrites the home session's REPOS.md",
 			pathParams: []any{controllers.BotIDParam{}},
 			reqBody:    controllers.ReplaceBotReposRequest{},
 			resps: append([]respUnit{{http.StatusOK, controllers.BotEnvelope{}}},

@@ -417,6 +417,7 @@
 	"contextMeter.compactFailed": "Konuşma geçmişi sıkıştırılamadı. Tekrar deneyin.",
 	"agentSwitch.notOffered": "Bu model için kullanılamaz",
 	"agentSwitch.checkingPermissionModes": "{{agent}} için kullanılabilir izin modları kontrol ediliyor. Birazdan yeniden gönderin.",
+	"agentSwitch.chatCheckFailed": "{{agent}} sohbette başlatılamıyor: {{reason}}",
 	"agentSwitch.autoCompactHint": "Claude Code'un konuşmayı kendiliğinden ne zaman sıkıştıracağı.",
 	"agentSwitch.favoriteAgent": ", {{agent}}",
 	"agentSwitch.busy": "Aracı çalışıyor. Boştayken geçiş yapın.",

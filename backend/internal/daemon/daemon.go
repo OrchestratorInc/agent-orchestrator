@@ -6,7 +6,6 @@ package daemon
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -56,6 +55,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/daemon/supervisor"
 	"github.com/aoagents/agent-orchestrator/backend/internal/datadirlock"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/harnessendpoint"
 	"github.com/aoagents/agent-orchestrator/backend/internal/hostupdate"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd"
@@ -227,7 +227,7 @@ func Run(buildVersion string) (retErr error) {
 		fields := map[string]any{"uptimeMs": time.Since(startedAt).Milliseconds()}
 		if recovered := recover(); recovered != nil {
 			fields["panic"] = true
-			lifecycle.RecordError("daemon_exit", fmt.Errorf("panic: %v", recovered), fields)
+			lifecycle.RecordError("daemon_exit", errors.Errorf("panic: %v", recovered), fields)
 			panic(recovered)
 		}
 		if retErr != nil {
@@ -269,9 +269,9 @@ func Run(buildVersion string) (retErr error) {
 	// /healthz probe; a run-file left by a crashed/hard-killed/reused-PID
 	// predecessor is treated as stale and overwritten when the new server starts.
 	if live, err := runfile.CheckStale(cfg.RunFilePath); err != nil {
-		return fmt.Errorf("inspect run-file: %w", err)
+		return errors.Errorf("inspect run-file: %w", err)
 	} else if live != nil && runFileOwnerServing(&http.Client{Timeout: staleProbeTimeout}, config.LoopbackHost, live) {
-		return fmt.Errorf("daemon already running (pid %d, port %d); refusing to start", live.PID, live.Port)
+		return errors.Errorf("daemon already running (pid %d, port %d); refusing to start", live.PID, live.Port)
 	}
 
 	// Take the data-directory lock before touching SQLite. The run-file check
@@ -315,7 +315,7 @@ func Run(buildVersion string) (retErr error) {
 	}
 	defer func() { _ = store.Close() }()
 	if _, err := store.RequeueClaimedReports(context.Background()); err != nil {
-		return fmt.Errorf("recover report delivery claims: %w", err)
+		return errors.Errorf("recover report delivery claims: %w", err)
 	}
 	steps.done(stepStoreOpen)
 	// Refresh the embedded using-ao skill into the data dir so worker sessions
@@ -437,7 +437,7 @@ func Run(buildVersion string) (retErr error) {
 		if cdcErr := cdcPipe.Stop(); cdcErr != nil {
 			log.Error("cdc pipeline shutdown", "err", cdcErr)
 		}
-		return fmt.Errorf("wire agent resolver: %w", err)
+		return errors.Errorf("wire agent resolver: %w", err)
 	}
 	messenger := newSessionMessenger(store, runtimeAdapter, log, agents)
 
@@ -677,7 +677,7 @@ func Run(buildVersion string) (retErr error) {
 		if cdcErr := cdcPipe.Stop(); cdcErr != nil {
 			log.Error("cdc pipeline shutdown", "err", cdcErr)
 		}
-		return fmt.Errorf("resolve device-global Codex home: %w", err)
+		return errors.Errorf("resolve device-global Codex home: %w", err)
 	}
 	codexOperationGate := codexops.NewGate()
 	agentDeps := agentsvc.Deps{
@@ -712,7 +712,7 @@ func Run(buildVersion string) (retErr error) {
 		if cdcErr := cdcPipe.Stop(); cdcErr != nil {
 			log.Error("cdc pipeline shutdown", "err", cdcErr)
 		}
-		return fmt.Errorf("reviewer resolver: %w", err)
+		return errors.Errorf("reviewer resolver: %w", err)
 	}
 	steps.done(stepChatSetup)
 	sessionSvc, reviewSvc, wiredSessMgr, err := startSession(ctx, cfg, runtimeAdapter, store, lcStack.LCM, lcStack.ArtifactVersions, messenger, telemetrySink, notificationWriter, agents, agentSvc, managedPreview, browserLifecycle, browserAuthority, chatLauncher{svc: chatSvc, persistentHostReconcileDone: persistentHostsReconciled}, reviewerChatsRecovered, settingsSvc, tracker, codexOperationGate, reviewers, reviewRefresher, log)
@@ -722,7 +722,7 @@ func Run(buildVersion string) (retErr error) {
 		if cdcErr := cdcPipe.Stop(); cdcErr != nil {
 			log.Error("cdc pipeline shutdown", "err", cdcErr)
 		}
-		return fmt.Errorf("wire session service: %w", err)
+		return errors.Errorf("wire session service: %w", err)
 	}
 	lcStack.StartActivityObserver(wiredSessMgr.SessionRuntimeEnv)
 	// The runtime reaper also observes reviewers serving an in-progress review
@@ -939,11 +939,8 @@ func Run(buildVersion string) (retErr error) {
 		Delivery: reportSemanticDelivery{chat: chatSvc, sessions: reportSessions, store: store},
 	})
 	chatSvc.SetReportCoordinator(reportCoordinator)
-	// A bot's settings changes ride on the user's next message to its home
-	// session; without this they stay pending.
-	chatSvc.SetTurnContext(botSvc)
-	// The user's messages to a bot reach it on current repo copies, as an
-	// invocation does.
+	// The user's messages to a bot reach it on current repo copies and a
+	// current REPOS.md, as an invocation does.
 	homeSync, ok := sessMgr.(chatsvc.BotHomeSync)
 	if !ok {
 		return errors.New("wire bots: session manager lacks bot home sync")
@@ -987,7 +984,7 @@ func Run(buildVersion string) (retErr error) {
 		if cdcErr := cdcPipe.Stop(); cdcErr != nil {
 			log.Error("cdc pipeline shutdown", "err", cdcErr)
 		}
-		return fmt.Errorf("recover harness install jobs: %w", err)
+		return errors.Errorf("recover harness install jobs: %w", err)
 	}
 	steps.done(stepInstallRecovery)
 	sessMgr.SetHarnessUseGate(systemInstall)
@@ -1305,7 +1302,7 @@ func Run(buildVersion string) (retErr error) {
 		if cdcErr := cdcPipe.Stop(); cdcErr != nil {
 			log.Error("cdc pipeline shutdown", "err", cdcErr)
 		}
-		return fmt.Errorf("reconcile sessions on boot: %w", reconcileErr)
+		return errors.Errorf("reconcile sessions on boot: %w", reconcileErr)
 	}
 	steps.done(stepStartupReconcile)
 	// Bot deletes left from the last run kill sessions; they wait for the
@@ -1566,7 +1563,7 @@ func Run(buildVersion string) (retErr error) {
 	} else {
 		if err := os.Setenv(browserruntime.RuntimeAddressEnv, addr); err != nil {
 			_ = ln.Close()
-			return fmt.Errorf("publish browser runtime address: %w", err)
+			return errors.Errorf("publish browser runtime address: %w", err)
 		}
 		log.Info("browser runtime: listening", "addr", addr)
 		go func() {
@@ -1587,7 +1584,7 @@ func Run(buildVersion string) (retErr error) {
 	} else {
 		if err := os.Setenv(browserstream.RuntimeAddressEnv, addr); err != nil {
 			_ = ln.Close()
-			return fmt.Errorf("publish browser stream address: %w", err)
+			return errors.Errorf("publish browser stream address: %w", err)
 		}
 		log.Info("browser stream: listening", "addr", addr)
 		go func() {
@@ -1979,10 +1976,10 @@ func (d reportSemanticDelivery) Submit(ctx context.Context, id domain.SessionID,
 	}
 	err := d.sessions.SendSemantic(ctx, id, message, idempotencyKey)
 	if errors.Is(err, sessionmanager.ErrComposerBusy) {
-		return fmt.Errorf("%w: %w", reportsvc.ErrOrchestratorBusy, err)
+		return errors.Errorf("%w: %w", reportsvc.ErrOrchestratorBusy, err)
 	}
 	if errors.Is(err, sessionmanager.ErrPromptSubmissionUnobserved) || (err != nil && strings.Contains(err.Error(), "prompt submission was not observed")) {
-		return fmt.Errorf("%w: %w", reportsvc.ErrUnacknowledgedDelivery, err)
+		return errors.Errorf("%w: %w", reportsvc.ErrUnacknowledgedDelivery, err)
 	}
 	return err
 }
@@ -2204,7 +2201,7 @@ func lockDataDir(ctx context.Context, dataDir string, wait time.Duration, log *s
 	start := time.Now()
 	lock, err = datadirlock.Acquire(ctx, dataDir, wait)
 	if errors.Is(err, datadirlock.ErrLocked) {
-		return nil, fmt.Errorf("%w; waited %s for it to exit, refusing to start", err, wait)
+		return nil, errors.Errorf("%w; waited %s for it to exit, refusing to start", err, wait)
 	}
 	if err != nil {
 		return nil, err
@@ -2215,13 +2212,13 @@ func lockDataDir(ctx context.Context, dataDir string, wait time.Duration, log *s
 
 func stabilizeWorkingDirectory(dataDir string) error {
 	if dataDir == "" {
-		return fmt.Errorf("daemon working directory: data dir is required")
+		return errors.Errorf("daemon working directory: data dir is required")
 	}
 	if err := os.MkdirAll(dataDir, 0o750); err != nil {
-		return fmt.Errorf("daemon working directory: create %s: %w", dataDir, err)
+		return errors.Errorf("daemon working directory: create %s: %w", dataDir, err)
 	}
 	if err := os.Chdir(dataDir); err != nil {
-		return fmt.Errorf("daemon working directory: chdir %s: %w", dataDir, err)
+		return errors.Errorf("daemon working directory: chdir %s: %w", dataDir, err)
 	}
 	return nil
 }
@@ -2293,7 +2290,7 @@ func newAgentAccounts(cfg config.Config, store *sqlite.Store, codexHome string, 
 		case result.Status == providerkeys.CheckInvalid:
 			return ports.ErrAgentAccountKeyRejected
 		default:
-			return fmt.Errorf("%s check: %s", name, result.Status)
+			return errors.Errorf("%s check: %s", name, result.Status)
 		}
 	})
 	return accounts
