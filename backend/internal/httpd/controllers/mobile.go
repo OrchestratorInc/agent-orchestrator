@@ -492,23 +492,19 @@ func (b *BridgeService) Status() MobileStatusResponse {
 	if st.LoopbackOnly {
 		lan, ts = nil, nil
 	}
+	sp := b.securePairingStatus(st.SecurePairing, enabled)
 	res := MobileStatusResponse{
-		Enabled:             enabled,
-		AccountLinked:       st.AccountTokenHash != "",
-		AccountLinkRefused:  b.accountLinkRefused(st.AccountTokenHash),
-		LoopbackOnly:        st.LoopbackOnly,
-		NoPublicTunnel:      st.NoPublicTunnel,
-		Host:                first(lan),
-		TailscaleHost:       first(ts),
-		Port:                b.LAN.BoundPort(),
-		Warning:             mobileUnencryptedWarning,
-		BrowserRemoteAccess: st.BrowserRemoteAccess,
-		Endpoints: mobilebridge.Endpoints(mobilebridge.EndpointInputs{
-			LANHosts:       lan,
-			TailscaleHosts: ts,
-			Port:           b.LAN.BoundPort(),
-			Tunnel:         b.tunnelEndpoint(),
-		}),
+		Enabled:                  enabled,
+		AccountLinked:            st.AccountTokenHash != "",
+		AccountLinkRefused:       b.accountLinkRefused(st.AccountTokenHash),
+		LoopbackOnly:             st.LoopbackOnly,
+		NoPublicTunnel:           st.NoPublicTunnel,
+		Host:                     first(lan),
+		TailscaleHost:            first(ts),
+		Port:                     b.LAN.BoundPort(),
+		Warning:                  mobileUnencryptedWarning,
+		BrowserRemoteAccess:      st.BrowserRemoteAccess,
+		Endpoints:                b.endpoints(st, lan, ts, sp),
 		Tunnel:                   b.tunnelStatus(),
 		HostID:                   b.HostID,
 		RequireDeviceCredentials: st.RequireDeviceCredentials,
@@ -524,7 +520,7 @@ func (b *BridgeService) Status() MobileStatusResponse {
 	if enabled {
 		res.Password = st.Password
 	}
-	res.SecurePairing = b.securePairingStatus(st.SecurePairing, enabled)
+	res.SecurePairing = sp
 	if st.ServeCleanupPending && res.SecurePairing.Reason == "" {
 		res.SecurePairing.Reason = "clear_failed"
 	}
@@ -559,12 +555,22 @@ func (b *BridgeService) AdvertisedEndpoints() []mobilebridge.Endpoint {
 	if !st.LoopbackOnly {
 		lan, ts = b.lanHosts(), b.tailscaleHosts()
 	}
-	return mobilebridge.Endpoints(mobilebridge.EndpointInputs{
+	return b.endpoints(st, lan, ts, b.securePairingStatus(st.SecurePairing, st.Enabled && b.LAN.Running()))
+}
+
+// endpoints builds the list Status and AdvertisedEndpoints both carry. While
+// secure pairing is active, the tailscale entry is the HTTPS name it serves.
+func (b *BridgeService) endpoints(st mobilebridge.State, lan, ts []string, sp SecurePairingStatus) []mobilebridge.Endpoint {
+	in := mobilebridge.EndpointInputs{
 		LANHosts:       lan,
 		TailscaleHosts: ts,
 		Port:           b.LAN.BoundPort(),
 		Tunnel:         b.tunnelEndpoint(),
-	})
+	}
+	if sp.Active && !st.LoopbackOnly {
+		in.TailscaleHTTPSHost = sp.Host
+	}
+	return mobilebridge.Endpoints(in)
 }
 
 // tunnel reads the current connector without resolving one.

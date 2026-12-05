@@ -18,6 +18,9 @@ const (
 // tunnelPort is the port a Cloudflare tunnel hostname is always reached on.
 const tunnelPort = 443
 
+// tailscaleServePort is the port Serve.Apply proxies to the bridge.
+const tailscaleServePort = 443
+
 // TunnelEndpoint is the current state of the managed cloudflared sidecar.
 // Ready is false until the connector has registered with an edge; a hostname
 // alone is not enough, because cloudflared prints one seconds before the
@@ -39,7 +42,12 @@ type Endpoint struct {
 type EndpointInputs struct {
 	LANHosts       []string
 	TailscaleHosts []string
-	Port           int
+	// TailscaleHTTPSHost is the MagicDNS name `tailscale serve` fronts on :443
+	// while secure pairing is active. When set, it replaces TailscaleHosts: the
+	// phone stores a pairing by kind, so a plain-HTTP tailscale entry would
+	// overwrite the HTTPS one, which is the only one an iPhone can use.
+	TailscaleHTTPSHost string
+	Port               int
 	// Tunnel is nil when remote access is off.
 	Tunnel *TunnelEndpoint
 }
@@ -59,8 +67,12 @@ func Endpoints(in EndpointInputs) []Endpoint {
 	for _, h := range in.LANHosts {
 		out = append(out, Endpoint{Kind: KindLAN, Host: h, Port: in.Port})
 	}
-	for _, h := range in.TailscaleHosts {
-		out = append(out, Endpoint{Kind: KindTailscale, Host: h, Port: in.Port})
+	if in.TailscaleHTTPSHost != "" {
+		out = append(out, Endpoint{Kind: KindTailscale, Host: in.TailscaleHTTPSHost, Port: tailscaleServePort, Secure: true})
+	} else {
+		for _, h := range in.TailscaleHosts {
+			out = append(out, Endpoint{Kind: KindTailscale, Host: h, Port: in.Port})
+		}
 	}
 	if in.Tunnel != nil && in.Tunnel.Ready && in.Tunnel.Hostname != "" {
 		out = append(out, Endpoint{Kind: KindTunnel, Host: in.Tunnel.Hostname, Port: tunnelPort, Secure: true})
