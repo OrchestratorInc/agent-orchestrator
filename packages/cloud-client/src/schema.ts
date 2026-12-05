@@ -2893,6 +2893,110 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/compute/providers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        /** @description The compute providers the organization may connect its own account of (bring-your-own compute), with what each can do and the fields its connection takes. Offered only when /me offering.features lists byo_compute; the list is offering.computeProviders. Any member may read it. 404 BYO_COMPUTE_DISABLED when the deployment or the organization does not offer bring-your-own compute. */
+        get: operations["listComputeProviders"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/compute/connections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        /** @description The organization's own compute accounts (any member), newest first, each with its validation and prepare state and how many of its sessions are active. A connection's secrets are never returned. The organization's own Coder connection is listed with readOnly true; it keeps its own route (coder-config). 404 BYO_COMPUTE_DISABLED as for listComputeProviders. */
+        get: operations["listComputeConnections"];
+        put?: never;
+        /** @description Connect a compute account (organization owners and admins; 403 ORG_ADMIN_REQUIRED otherwise). config holds the provider's non-secret fields and secrets its secret fields, by field key, as listComputeProviders lists them. Secrets are encrypted at rest and never returned or logged; only the control plane calls the provider with them, and they never enter a sandbox. The connection starts unvalidated with nothing prepared: validate it, then prepare the account when its provider needs preparing (requiresPrepare). 422 validation_error for an unknown provider, a missing required field or a field the provider does not take; 404 BYO_COMPUTE_DISABLED as for listComputeProviders, or for a provider the organization is not offered. */
+        post: operations["createComputeConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/compute/connections/{connectionId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description The compute connection's ID. */
+                connectionId: components["parameters"]["ComputeConnectionId"];
+            };
+            cookie?: never;
+        };
+        /** @description One of the organization's compute connections, without its secrets (any member). */
+        get: operations["getComputeConnection"];
+        put?: never;
+        post?: never;
+        /** @description Remove a connection and its stored secrets (organization owners and admins). Refused with 409 COMPUTE_CONNECTION_IN_USE while a session that has not ended runs on it, and without force also while an ended session's sandbox is not deleted yet; force=true removes it then, leaving such sandboxes in the customer's account. Projects whose default was this connection go back to AO Cloud. */
+        delete: operations["deleteComputeConnection"];
+        options?: never;
+        head?: never;
+        /** @description Rename a connection, change its non-secret config, or rotate its secrets (organization owners and admins). config and secrets merge by field key: a key left out keeps its stored value. A change to config or secrets returns the connection to unvalidated (and a config change that moves it to another account or region to prepare state none), so it is validated again before new sessions run on it. Sessions already running keep running. */
+        patch: operations["updateComputeConnection"];
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/compute/connections/{connectionId}/validate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description The compute connection's ID. */
+                connectionId: components["parameters"]["ComputeConnectionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Check the connection with one cheap read-only call to the provider (organization owners and admins). The answer is the connection with its new validation state: valid, or invalid with the provider's errorCode (invalid_credentials, permission_denied, invalid_config, not_found, quota_exceeded, rate_limited, region_unavailable, unreachable, or a code added later). A provider that cannot be reached is a 200 with state invalid, not a 5xx. */
+        post: operations["validateComputeConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/compute/connections/{connectionId}/prepare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description The compute connection's ID. */
+                connectionId: components["parameters"]["ComputeConnectionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Start preparing the account (organization owners and admins): AO builds its base image, template or snapshot in the customer's account, so sessions start from it. It runs in the background; the answer is the connection with prepare state running, and the connection list shows its progress until it is ready or failed. Preparing again replaces the earlier build. 409 COMPUTE_CONNECTION_INVALID unless the connection validated; a provider that needs no preparation (requiresPrepare false) answers with state ready at once. */
+        post: operations["prepareComputeConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/worker/bootstrap": {
         parameters: {
             query?: never;
@@ -3436,7 +3540,16 @@ export interface paths {
          *     plans do not apply and nothing is enforced. A self-serve organization
          *     without an entitled subscription (active, trialing, or past due
          *     within the grace period) is on Free, which runs no billed sessions:
-         *     creating or waking one answers 402 PLAN_REQUIRED. Usage counts every
+         *     creating or waking one answers 402 PLAN_REQUIRED. While the free first
+         *     hour applies (freeCloud.eligible), a Free organization runs on the
+         *     Starter plan's limits instead; once it is used, running free sessions
+         *     pause (pausedReason free_cloud_used, work kept) and creating or waking
+         *     one answers 402 FREE_CLOUD_USED, with the same envelope as
+         *     PLAN_REQUIRED and the message "Your free hour in Orchestrator Cloud is
+         *     used. Start a 7-day trial to keep going.". PLAN_REQUIRED stays for a
+         *     Free organization whose person is not eligible, or when no allowance
+         *     is configured. When the organization becomes entitled, sessions paused
+         *     for free_cloud_used resume on their own. Usage counts every
          *     running billed session per minute. Plans lists what the organization
          *     can buy, cheapest first, for self-serve organizations only; a plan
          *     also sold yearly carries that price as yearly, and billingInterval
@@ -3468,6 +3581,75 @@ export interface paths {
          *      */
         get: operations["getOrgDailyBillingUsage"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/public/free-cloud": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Whether this deployment offers the free first hour of Orchestrator Cloud, and how many working minutes it gives, for a client that is not signed in yet or has not read its organization's billing summary. Needs no sign-in and says nothing about any person or organization: whether someone can still use the allowance is the billing summary's freeCloud once they sign in. enabled is false, and minutesTotal 0, when no allowance is configured. Clients may cache the answer for five minutes. */
+        get: operations["getPublicFreeCloud"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/billing/credits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The account's usage credits (balance, what a top-up can buy at the current price) and its ledger, newest first. 404 CREDITS_DISABLED when the control plane does not meter credits. */
+        get: operations["getOrgCredits"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/billing/credits/checkout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Starts a top-up: a Stripe Checkout (one payment) of credits whole credits at the current price, within the offer's bounds; the buyer enters their card there. The credits are added once Stripe reports it paid. 400 INVALID_CREDIT_AMOUNT outside the bounds, 503 TOPUP_UNAVAILABLE when credits cannot be bought now. */
+        post: operations["createCreditCheckout"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/billing/credits/overflow": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Whether the account runs on credits past its plan's usage limits. */
+        get: operations["getCreditOverflow"];
+        /** @description Turns running on credits past the plan's usage window or week on or off (off by default). On, sessions keep running, and new or resumed ones start, past the limit while credits hold them; the plan's running slots still apply. */
+        put: operations["setCreditOverflow"];
         post?: never;
         delete?: never;
         options?: never;
@@ -3890,6 +4072,100 @@ export interface components {
             features: string[];
             /** @description Plans the organization can choose, cheapest first; empty unless billingMode is self_serve. */
             plans: components["schemas"]["PlanOffer"][];
+            /** @description The free first hour: a one-time allowance of working minutes per person. A minute counts when at least one of the organization's cloud sessions had an agent turn running in it. Absent when the server has no allowance configured. */
+            freeCloud?: {
+                /** @description The allowance is configured and this organization's kind can use it. */
+                enabled: boolean;
+                /** @description This organization can use free minutes right now (not entitled, and the person has not used the allowance elsewhere). */
+                eligible: boolean;
+                minutesTotal: number;
+                minutesUsed: number;
+                minutesLeft: number;
+                exhausted: boolean;
+                /** @description Free sandboxes pause after this many idle minutes and stop counting. */
+                idlePauseMinutes: number;
+            };
+            /** @description What the desktop's upgrade suggestion and quiet-cloud reminder are decided from. Sent only while offering.nudges is on, for a self-serve organization; absent otherwise and from older control planes. */
+            nudgeSignals?: {
+                /** @description Days within windowDays on which the organization reached a usage window, its week or its running slots, counted once per UTC day. */
+                limitDays: number;
+                /** @description How far back limitDays looks, in days. */
+                windowDays: number;
+                /**
+                 * Format: date-time
+                 * @description When one of the organization's cloud sessions last started, was written to or had an agent working. Absent when it never ran one.
+                 */
+                lastSessionAt?: string;
+            };
+            credits?: components["schemas"]["CreditSummary"];
+        };
+        /** @description The account's usage credits, when the control plane meters them (offering.features lists credits). One credit is one session-hour; amounts are in credit-minutes (60 per credit). */
+        CreditSummary: {
+            enabled: boolean;
+            /** @description balanceMinutes in credits. */
+            balance: number;
+            /**
+             * Format: int64
+             * @description What is left to spend; negative after a refund or dispute took back credits already spent.
+             */
+            balanceMinutes: number;
+            /**
+             * Format: int64
+             * @description Metered usage not written to the ledger yet (already counted in balanceMinutes).
+             */
+            pendingMinutes: number;
+            /** @description Keep sessions running, and start or resume them, on credits past the plan's usage limits. */
+            overflowEnabled: boolean;
+            low: boolean;
+            /** Format: date-time */
+            nextExpiry?: string;
+            /** Format: int64 */
+            nextExpiryMinutes?: number;
+            topUp?: components["schemas"]["CreditTopUpOffer"];
+        };
+        /** @description What a top-up can buy: any whole number of credits from minCredits to maxCredits, each at unitAmount (the current price of one credit, in the currency's smallest unit). Absent when credits cannot be bought now. */
+        CreditTopUpOffer: {
+            minCredits: number;
+            maxCredits: number;
+            /** Format: int64 */
+            unitAmount: number;
+            currency: string;
+        };
+        CreditEntry: {
+            id: string;
+            /** @enum {string} */
+            kind: "grant" | "purchase" | "debit" | "adjustment" | "expiry";
+            /** Format: int64 */
+            amountMinutes: number;
+            amount: number;
+            /** Format: int64 */
+            balanceAfterMinutes: number;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            expiresAt?: string;
+            /** @enum {string} */
+            usageKind?: "byoc" | "overflow";
+            sessionId?: string;
+            provider?: string;
+            /** Format: date-time */
+            usageFrom?: string;
+            /** Format: date-time */
+            usageTo?: string;
+            plan?: string;
+            /** Format: int64 */
+            amountCents?: number;
+            currency?: string;
+            note?: string;
+        };
+        CreditLedger: {
+            credits: components["schemas"]["CreditSummary"];
+            entries: components["schemas"]["CreditEntry"][];
+            /** @description Pass as cursor for older entries; absent on the last page. */
+            nextCursor?: string;
+        };
+        CreditOverflowSetting: {
+            enabled: boolean;
         };
         /** @description A plan's limits, from its Stripe product metadata. */
         PlanLimits: {
@@ -3981,6 +4257,15 @@ export interface components {
             interval: string;
             /** @description Days of free trial that a Checkout at this price starts. Present only while the organization can still start a free trial of it. */
             trialDays?: number;
+        };
+        /** @description The deployment's free first hour, as a client that is not signed in sees it. */
+        PublicFreeCloud: {
+            /** @description The deployment offers the free first hour. */
+            enabled: boolean;
+            /** @description Working minutes the free first hour gives each person; 0 when it is not offered. */
+            minutesTotal: number;
+            /** @description A client that is not signed in may suggest Orchestrator Cloud (offering.nudges on, with tryCloud). Absent when it may not, and from older control planes. */
+            tryCloud?: boolean;
         };
         PutPushDeviceInput: {
             /** @description The Expo push token the app minted. */
@@ -4347,7 +4632,7 @@ export interface components {
              * @enum {string}
              */
             kind: "b2b" | "b2c" | "both" | "none";
-            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), automations when cloud automations can be scheduled (createAutomation), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and freestyle, and the organization may run Coder as its own (customCoder), session.branch and session.transcriptImport for sessions moving here from another machine, and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. Empty when none apply. */
+            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), automations when cloud automations can be scheduled (createAutomation), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and freestyle, and the organization may run Coder as its own (customCoder), session.branch and session.transcriptImport for sessions moving here from another machine, and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. byo_compute when the organization may run sessions on its own compute accounts (the Compute operations, a session's computeConnectionId and a project's defaultComputeConnectionId): the deployment has bring-your-own compute on, the organization holds the byo-compute capability (or byo-compute:<type> for one provider) and usage credits are on for it. Without byo_compute the Compute operations answer 404 BYO_COMPUTE_DISABLED and a client shows none of it. credits when the control plane meters usage credits (the credit operations under Billing, BillingSummary.credits, 402 CREDITS_REQUIRED); without it those operations answer 404 CREDITS_DISABLED and a client shows no credits. Empty when none apply. */
             features: string[];
             /**
              * Format: int64
@@ -4360,7 +4645,215 @@ export interface components {
             artifacts?: boolean;
             /** @description A Coder session whose worker runs as the dedicated ao-worker user checks the main repository out in the project's working folder (AO_CLOUD_CODER_WORKER_WORKING_FOLDER). When false, a project's working folder applies only with the workspace user. Absent from older control planes; clients treat absent as false. */
             coderWorkerWorkingFolder?: boolean;
+            /** @description When the desktop suggests Orchestrator Cloud while people work locally, and the Add Project Cloud tile's copy experiment. Every field is optional; a client uses the default named in each field when it is absent, and when the whole object is absent (older control planes). */
+            cloudSuggestions?: {
+                /** @description The orchestrator is about to start at least this many workers. Default 4. */
+                workersMin?: number;
+                /** @description While memory use is at least this percentage (or on battery, see onBattery). Default 85. */
+                memoryUsedPct?: number;
+                /** @description Running on battery counts as strain for the workers trigger. Default true. */
+                onBattery?: boolean;
+                /** @description Local sessions running at once that trigger a suggestion. Default 5. */
+                parallelSessionsMin?: number;
+                /** @description Run time after which a low battery suggests continuing in the cloud. Default 30. */
+                longSessionMinutes?: number;
+                /** @description Battery level, not charging, for the long-session trigger. Default 20. */
+                batteryLowPct?: number;
+                /** @description Offer Orchestrator Cloud next to the lid-closed setting. Default true. */
+                lidClosed?: boolean;
+                /** @description How long "Not now" or "Don't suggest" stays quiet, in days. Default 7. */
+                snoozeDays?: number;
+                /** @description Most suggestions in one session. Default 1. */
+                maxPerSession?: number;
+                /** @description Suggest only when the cloud can clone the repository (it has a GitHub remote). Default true. */
+                requireGithubRemote?: boolean;
+                /** @description Percentage of installs that see the new Orchestrator Cloud tile copy in Add Project. Default 50. */
+                tileCopySplitPct?: number;
+                /** @description Suggestions are on for this organization. Default true. */
+                enabled?: boolean;
+            };
+            /** @description The desktop's in-app nudges: warnings as a plan's usage window or week fills up, the next plan for an organization that keeps reaching its limits, Try Cloud for people who only work locally, and a reminder for a paid organization whose cloud went quiet. Sent only while the deployment has them on; a client shows no nudge when the object is absent (older control planes too). Every other field is optional; a client uses the default named in each field when it is absent. */
+            nudges?: {
+                /** @description The deployment shows nudges. Default false. */
+                enabled?: boolean;
+                /** @description Warn as a usage window or week fills up, and say when it resets once full. Default true. */
+                nearLimit?: boolean;
+                /** @description Suggest the next plan to an organization that keeps reaching its limits. Default true. */
+                upgrade?: boolean;
+                /** @description Suggest Orchestrator Cloud to people who only work locally. Default true. */
+                tryCloud?: boolean;
+                /** @description Remind a paid organization whose cloud sessions went quiet. Default true. */
+                reengage?: boolean;
+                /** @description The first warning, as a percentage of the window or week used. Default 75. */
+                warnPct?: number;
+                /** @description The second warning, which offers the upgrade. Default 90. */
+                urgentPct?: number;
+                /** @description Days with a limit reached (BillingSummary nudgeSignals.limitDays) that suggest the next plan. Default 2. */
+                upgradeLimitDays?: number;
+                /** @description How far back nudgeSignals look, in days. Default 7. */
+                signalDays?: number;
+                /** @description How long a dismissed upgrade suggestion stays quiet, in days. Default 14. */
+                upgradeSnoozeDays?: number;
+                /** @description Days without a cloud session before the reminder. Default 10. */
+                reengageDays?: number;
+                /** @description How long a dismissed reminder stays quiet, in days. Default 30. */
+                reengageSnoozeDays?: number;
+                /** @description Local tasks a person starts before Try Cloud shows. Default 5. */
+                tryCloudMinTasks?: number;
+                /** @description Most times Try Cloud shows on one install. Default 3. */
+                tryCloudMaxShows?: number;
+                /** @description Days between two showings of Try Cloud. Default 7. */
+                tryCloudGapDays?: number;
+            };
+            /** @description The compute provider types the organization may connect its own account of (listComputeProviders), sent with byo_compute in features and omitted without it. Clients must tolerate types added later. */
+            computeProviders?: string[];
         };
+        ComputeProviderList: {
+            providers: components["schemas"]["ComputeProvider"][];
+        };
+        /** @description A compute provider an organization may connect its own account of. type is a stable key: freestyle (Freestyle, the customer's own account), daytona, e2b or boat (boat.dev). Clients must tolerate types added later and show them by label. */
+        ComputeProvider: {
+            type: string;
+            /** @description The provider's display name, e.g. "Daytona". */
+            label: string;
+            capabilities: components["schemas"]["ComputeProviderCapabilities"];
+            /** @description What a connection of this provider takes, in the order a form shows them. A secret field goes in a create's or update's secrets, every other kind in its config. */
+            fields: components["schemas"]["ComputeProviderField"][];
+        };
+        ComputeProviderCapabilities: {
+            /** @description The provider pauses a sandbox natively, keeping memory and disk. */
+            pause: boolean;
+            /** @description The provider snapshots a sandbox and restores it. */
+            snapshot: boolean;
+            /** @description The longest a sandbox may run before the provider stops it; AO pauses or snapshots it before then. Null when there is no limit. */
+            maxLifetimeMinutes: number | null;
+            /** @description Region keys a connection may pick; empty when the provider has one region or none to pick. */
+            regions: string[];
+            sizes: components["schemas"]["ComputeProviderSize"][];
+            /** @description The provider offers GPU sandboxes. */
+            gpu: boolean;
+            /** @description Sessions need the account prepared first (prepareComputeConnection builds AO's base image, template or snapshot in it). Absent means true. */
+            requiresPrepare?: boolean;
+        };
+        ComputeProviderSize: {
+            key: string;
+            label: string;
+            vcpus: number;
+            memoryGiB: number;
+        };
+        ComputeProviderField: {
+            key: string;
+            label: string;
+            /**
+             * @description secret is write-only (an API key or token): sent in secrets, never returned, shown masked. text is multi-line (a CA certificate). select takes one of options.
+             * @enum {string}
+             */
+            kind: "secret" | "string" | "url" | "select" | "text";
+            required: boolean;
+            /** @description The choices of a select field. */
+            options?: components["schemas"]["ComputeProviderFieldOption"][];
+            /** @description One short line on where to find the value. */
+            help?: string;
+            /** @description An example value, never a default. */
+            placeholder?: string;
+        };
+        ComputeProviderFieldOption: {
+            value: string;
+            label: string;
+        };
+        ComputeConnectionList: {
+            connections: components["schemas"]["ComputeConnection"][];
+        };
+        /** @description One of the organization's own compute accounts. Sessions may run on it once validation is valid and, for a provider that needs it (requiresPrepare), prepare is ready; otherwise a create that picks it is refused with COMPUTE_CONNECTION_INVALID or COMPUTE_NOT_PREPARED. */
+        ComputeConnection: {
+            /** Format: uuid */
+            id: string;
+            /** @description The provider's type (ComputeProvider.type). */
+            provider: string;
+            label: string;
+            /** @description The connection's non-secret field values, by field key. */
+            config: {
+                [key: string]: string;
+            };
+            /** Format: date-time */
+            createdAt: string;
+            validation: components["schemas"]["ComputeConnectionValidation"];
+            prepare: components["schemas"]["ComputeConnectionPrepare"];
+            /** @description Sessions on the connection that have not ended (running or paused). */
+            sessionsActive: number;
+            /** @description Sessions may start on it now (valid, and prepared when its provider needs it). */
+            usable?: boolean;
+            /** @description The organization's own Coder connection, listed here and managed in its own settings (coder-config); it takes none of the Compute changes. Absent for every other connection. */
+            readOnly?: boolean;
+        };
+        ComputeConnectionValidation: {
+            /** @enum {string} */
+            state: "unvalidated" | "valid" | "invalid";
+            /**
+             * Format: date-time
+             * @description When the provider was last checked; null while unvalidated.
+             */
+            checkedAt: string | null;
+            /** @description Why the provider refused: invalid_credentials, permission_denied, invalid_config, not_found, quota_exceeded, rate_limited, region_unavailable, unreachable, or a code added later. Present only while invalid. */
+            errorCode?: string;
+            /** @description The provider's answer, redacted, for display as-is. */
+            message?: string;
+        };
+        ComputeConnectionPrepare: {
+            /** @enum {string} */
+            state: "none" | "running" | "ready" | "failed";
+            /**
+             * Format: date-time
+             * @description When the state last changed; null while none.
+             */
+            updatedAt: string | null;
+            /** @description Sessions on the connection need it ready (the provider's requiresPrepare). */
+            required?: boolean;
+            /** @description How far a running prepare is, when the provider reports it. */
+            percent?: number;
+            /** @description Why preparing failed (a provider error code as in validation, build_failed, or interrupted when its control plane stopped). Present only while failed. */
+            errorCode?: string;
+            /** @description The failure, redacted, for display as-is. */
+            message?: string;
+        };
+        CreateComputeConnectionInput: {
+            provider: string;
+            label: string;
+            config: {
+                [key: string]: string;
+            };
+            /** @description The provider's secret fields, by field key. Write-only. */
+            secrets: {
+                [key: string]: string;
+            };
+        };
+        UpdateComputeConnectionInput: {
+            label?: string;
+            /** @description Non-secret fields to change, by field key; others keep their value. */
+            config?: {
+                [key: string]: string;
+            };
+            /** @description Secret fields to rotate, by field key; others keep their stored value. Write-only. */
+            secrets?: {
+                [key: string]: string;
+            };
+        };
+        /** @description Where the session runs: ao_cloud is AO's own compute; byo is one of the organization's own compute accounts (connectionId). provider is the sandbox provider's type either way. */
+        SessionCompute: {
+            /** @enum {string} */
+            kind: "ao_cloud" | "byo";
+            provider: string;
+            /**
+             * Format: uuid
+             * @description The organization's compute connection; present only for byo.
+             */
+            connectionId?: string;
+        };
+        /**
+         * @description Whose failure it was: provider is the compute provider (on byo compute, the customer's own account, which providerErrorCode then names), worker is AO's worker in the sandbox, control_plane is AO Cloud itself. Clients must tolerate values added later.
+         * @enum {string}
+         */
+        SessionFailureOwner: "provider" | "worker" | "control_plane";
         /** @description Legacy provider selector data; the same values as offering.providers and offering.defaultProvider. */
         SandboxProviders: {
             available: string[];
@@ -4553,6 +5046,7 @@ export interface components {
             /** @description "standalone" for a project created without a repository; "scratch" for one whose repository AO created. */
             source?: string;
             layout?: components["schemas"]["ProjectLayout"];
+            defaultComputeConnectionId?: components["schemas"]["ProjectDefaultComputeConnectionId"];
         } & {
             [key: string]: unknown;
         };
@@ -4740,7 +5234,10 @@ export interface components {
             sandboxDocker?: components["schemas"]["ProjectSandboxDocker"];
             agentsCanUseSudo?: components["schemas"]["ProjectAgentsCanUseSudo"];
             trackerIntake?: components["schemas"]["ProjectTrackerIntake"];
+            defaultComputeConnectionId?: components["schemas"]["ProjectDefaultComputeConnectionId"];
         };
+        /** @description The compute connection the project's new sessions run on when the client picks none: the desktop offers it first in its compute picker and sends it as the create's computeConnectionId, and an orchestrator is created on it. Null or absent is AO Cloud. Written only when offering.features lists byo_compute (422 validation_error otherwise); a write that names a connection the organization does not have is 422 validation_error. Removing the connection sets it back to null. */
+        ProjectDefaultComputeConnectionId: string | null;
         /**
          * @description Where the orchestrator of a project whose sessions run on Coder runs. freestyle, the default and the same as absent, runs it on an instant VM; coder runs it on the organization's Coder exactly as the project's workers run (the project's template and the organization's own Coder deployment and workspace rules). The project's workers run on Coder either way. Setting coder needs a project whose sessions run on Coder and an organization whose offering lists orchestrator-on-coder; otherwise the write is refused with 422 provider_unavailable. It is read when an orchestrator session is created, so an orchestrator that is running, paused or restored stays where it was created. When the organization can no longer run orchestrators on Coder, a new orchestrator runs on an instant VM. It has no effect on a project on any other provider, or on a deployment without instant VMs, where the orchestrator of a Coder project already runs on Coder.
          * @enum {string}
@@ -6393,12 +6890,15 @@ export interface components {
             runtimeConnected: boolean;
             runtimeState?: string;
             runtimeError?: string;
+            /** @description Why the control plane paused the session's sandbox, other than for being idle: free_cloud_used while the organization's free first hour is used (its work is kept, and it resumes on its own once the organization is entitled). Absent for any other session. */
+            pausedReason?: string;
             startupError?: components["schemas"]["SessionStartupError"];
             /**
              * Format: uri
              * @description The session's workspace page on the organization's own (bring-your-own) Coder deployment, as <baseUrl>/@<owner>/<workspace name>. Present only for sessions on a bring-your-own Coder connection, from the session's creation (the workspace may not exist yet); never set for AO's managed Coder or other providers.
              */
             coderWorkspaceUrl?: string;
+            compute?: components["schemas"]["SessionCompute"];
             activeTurn?: components["schemas"]["Turn"];
             isTerminated: boolean;
             /** @description The session moved to another computer: it was deleted by the conditional delete (?moveId=) that finished its move, and continues there. It cannot be restored (restoreSession answers 409 SESSION_MOVED_AWAY). Absent or false for any other session. */
@@ -7045,6 +7545,9 @@ export interface components {
             at: string;
             /** @description Redacted detail behind the error, shown to the session's organization members (never through a project share): operator detail for an organization's own (bring-your-own) compute, and on any compute the session's own workspace output the worker reports for project_setup_failed (the failed command's output), repository_checkout_failed (git's error, including a stash's, then each of the session's repositories' state: branch, an operation left in progress, lock files, commits not on origin, uncommitted changes), agent_start_failed and conversation_restore_failed. */
             detail?: string;
+            failureOwner?: components["schemas"]["SessionFailureOwner"];
+            /** @description The compute provider's own reason, with failureOwner provider: unauthorized, forbidden, not_found, quota_exceeded, rate_limited, region_unavailable, unreachable, lifetime_exceeded, or a code added later. Recorded on every start, wake and resume failure on byo compute. */
+            providerErrorCode?: string;
         };
         CreateSessionInput: {
             /** Format: uuid */
@@ -7078,6 +7581,8 @@ export interface components {
             deniedCommands: string[];
             /** Format: uuid */
             sandboxProviderConnectionId?: string;
+            /** @description One of the organization's own compute connections to run the session on (bring-your-own compute), or an empty string for AO Cloud. Absent, a worker of a project with an active orchestrator runs on the orchestrator's compute, any other session on the project's config.defaultComputeConnectionId while bring-your-own compute is on, else AO Cloud. Send it only when /me offering.features lists byo_compute. A child an orchestrator spawns runs on its orchestrator's compute unless the spawn names another. Refused with 404 BYO_COMPUTE_DISABLED without the feature, 409 COMPUTE_CONNECTION_INVALID for a connection that has not validated, 409 COMPUTE_NOT_PREPARED for one whose provider needs preparing and is not prepared, and 402 CREDITS_REQUIRED when the organization's usage credits cannot cover it. A failure the provider reports later is the session's startupError with failureOwner provider. */
+            computeConnectionId?: string;
             requestedOutput?: components["schemas"]["RequestedOutput"];
             /** @description Interface the session starts in. Optional; omitted resolves it from defaultInterfaceMode, else starts in the terminal (tui). chat needs a harness listed in the current account's chatHarnesses, else the request is refused with SESSION_MODE_UNSUPPORTED. A session that starts in chat queues its prompt as its first turn and launches its terminal without it. */
             interfaceMode?: components["schemas"]["SessionInterfaceMode"];
@@ -7116,6 +7621,8 @@ export interface components {
             deniedCommands: string[];
             /** Format: uuid */
             sandboxProviderConnectionId?: string;
+            /** @description One of the organization's own compute connections to run the session on (bring-your-own compute), or an empty string for AO Cloud. Absent, a worker of a project with an active orchestrator runs on the orchestrator's compute, any other session on the project's config.defaultComputeConnectionId while bring-your-own compute is on, else AO Cloud. Send it only when /me offering.features lists byo_compute. A child an orchestrator spawns runs on its orchestrator's compute unless the spawn names another. Refused with 404 BYO_COMPUTE_DISABLED without the feature, 409 COMPUTE_CONNECTION_INVALID for a connection that has not validated, 409 COMPUTE_NOT_PREPARED for one whose provider needs preparing and is not prepared, and 402 CREDITS_REQUIRED when the organization's usage credits cannot cover it. A failure the provider reports later is the session's startupError with failureOwner provider. */
+            computeConnectionId?: string;
             requestedOutput?: components["schemas"]["RequestedOutput"];
             /** @description Interface the session starts in. Optional; omitted resolves it from defaultInterfaceMode, else starts in the terminal (tui). chat needs a harness listed in the current account's chatHarnesses, else the request is refused with SESSION_MODE_UNSUPPORTED. A session that starts in chat queues its prompt as its first turn and launches its terminal without it. */
             interfaceMode?: components["schemas"]["SessionInterfaceMode"];
@@ -8417,6 +8924,15 @@ export interface components {
                 "application/json": components["schemas"]["ErrorEnvelope"];
             };
         };
+        /** @description BYO_COMPUTE_DISABLED. Bring-your-own compute is off for the deployment or not offered to the organization (offering.features lacks byo_compute). */
+        ByoComputeDisabled: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ErrorEnvelope"];
+            };
+        };
         /** @description The request is syntactically valid but violates a resource constraint. */
         ValidationError: {
             headers: {
@@ -8457,6 +8973,8 @@ export interface components {
         };
     };
     parameters: {
+        /** @description The compute connection's ID. */
+        ComputeConnectionId: string;
         /** @description The link's public ID, the slug of an ArtifactShare. */
         ArtifactShareLinkId: string;
         /** @description The comment thread's ID. */
@@ -10800,6 +11318,15 @@ export interface operations {
                     "application/json": {
                         session: components["schemas"]["Session"];
                     };
+                };
+            };
+            /** @description CREDITS_REQUIRED. The session would run on the organization's own compute, or past the plan's usage limit on credits, and its usage credits cannot cover it. details carries balanceMinutes, neededMinutes, usage (byoc or overflow) and, for overflow, limit. */
+            402: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             default: components["responses"]["Error"];
@@ -13972,6 +14499,304 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    listComputeProviders: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The providers, in the order a client offers them. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComputeProviderList"];
+                };
+            };
+            404: components["responses"]["ByoComputeDisabled"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listComputeConnections: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The connections. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComputeConnectionList"];
+                };
+            };
+            404: components["responses"]["ByoComputeDisabled"];
+            default: components["responses"]["Error"];
+        };
+    };
+    createComputeConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateComputeConnectionInput"];
+            };
+        };
+        responses: {
+            /** @description The connection, without its secrets. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComputeConnection"];
+                };
+            };
+            /** @description ORG_ADMIN_REQUIRED. Only organization owners and admins connect compute. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: components["responses"]["ByoComputeDisabled"];
+            422: components["responses"]["ValidationError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getComputeConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description The compute connection's ID. */
+                connectionId: components["parameters"]["ComputeConnectionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The connection. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComputeConnection"];
+                };
+            };
+            /** @description BYO_COMPUTE_DISABLED, or not_found for a connection the organization does not have. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteComputeConnection: {
+        parameters: {
+            query?: {
+                /** @description Remove it even though ended sessions still reference it. */
+                force?: boolean;
+            };
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description The compute connection's ID. */
+                connectionId: components["parameters"]["ComputeConnectionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The connection was removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description ORG_ADMIN_REQUIRED. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description COMPUTE_CONNECTION_IN_USE. Sessions still run on the connection; end them first. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateComputeConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description The compute connection's ID. */
+                connectionId: components["parameters"]["ComputeConnectionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateComputeConnectionInput"];
+            };
+        };
+        responses: {
+            /** @description The connection, without its secrets. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComputeConnection"];
+                };
+            };
+            /** @description ORG_ADMIN_REQUIRED. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description BYO_COMPUTE_DISABLED, or not_found for a connection the organization does not have. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            422: components["responses"]["ValidationError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    validateComputeConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description The compute connection's ID. */
+                connectionId: components["parameters"]["ComputeConnectionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The connection with its validation result. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComputeConnection"];
+                };
+            };
+            /** @description ORG_ADMIN_REQUIRED. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    prepareComputeConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description The compute connection's ID. */
+                connectionId: components["parameters"]["ComputeConnectionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The provider needs no preparation; the connection with prepare state ready. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComputeConnection"];
+                };
+            };
+            /** @description Preparing started; the connection with prepare state running. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComputeConnection"];
+                };
+            };
+            /** @description ORG_ADMIN_REQUIRED. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description COMPUTE_CONNECTION_INVALID (validate the connection first) or COMPUTE_PREPARE_RUNNING (one prepare runs at a time). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     bootstrapWorker: {
         parameters: {
             query?: never;
@@ -14826,6 +15651,136 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getPublicFreeCloud: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The deployment's free first hour. */
+            200: {
+                headers: {
+                    /** @description public, max-age=300 */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicFreeCloud"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getOrgCredits: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The credits and a page of the ledger. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreditLedger"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createCreditCheckout: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    credits: number;
+                };
+            };
+        };
+        responses: {
+            /** @description The Checkout page to open. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        url: string;
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getCreditOverflow: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The setting. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreditOverflowSetting"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    setCreditOverflow: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreditOverflowSetting"];
+            };
+        };
+        responses: {
+            /** @description The setting now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreditOverflowSetting"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };
