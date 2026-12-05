@@ -58,12 +58,14 @@ var legacyEventNames = map[string][]string{
 
 var remoteCommandTokens = map[string]struct{}{
 	"add":              {},
+	"advise":           {},
 	"agent":            {},
 	"agent-process":    {},
 	"cancel":           {},
 	"claim-pr":         {},
 	"cleanup":          {},
 	"clear":            {},
+	"cloud":            {},
 	"completion":       {},
 	"daemon":           {},
 	"delete":           {},
@@ -99,6 +101,7 @@ var remoteCommandTokens = map[string]struct{}{
 	"status":           {},
 	"stop":             {},
 	"submit":           {},
+	"suggest":          {},
 	"supervise":        {},
 	"trigger":          {},
 	"version":          {},

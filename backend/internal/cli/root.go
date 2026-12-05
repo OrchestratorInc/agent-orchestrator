@@ -292,8 +292,8 @@ func NewRootCommand(deps Deps) *cobra.Command {
 
 	root := &cobra.Command{
 		Use:   "ao",
-		Short: "Agent Orchestrator",
-		Long: "Agent Orchestrator manages the local daemon that supervises parallel coding-agent sessions.\n\n" +
+		Short: "Orchestrator",
+		Long: "Orchestrator manages the local daemon that supervises parallel coding-agent sessions.\n\n" +
 			"Start here:\n" +
 			"  ao setup --json                  Get this repository ready: daemon, agent, GitHub, project\n" +
 			"  ao task start \"<brief>\" --wait   Hand the project a task and confirm it started\n" +
@@ -308,6 +308,9 @@ func NewRootCommand(deps Deps) *cobra.Command {
 			ctx.fromSession = callerSession()
 			if cmd.Flags().Changed("host") && strings.TrimSpace(ctx.host) == "" {
 				return usageError{errors.New("--host is empty; pass a machine name or ID from `ao hosts`")}
+			}
+			if ctx.host != "" && os.Getenv(agentTokenEnv) != "" {
+				return exitError{code: exitRefused, err: errors.New("--host is refused while " + agentTokenEnv + " is set: it would run as your signed-in account, not as the token")}
 			}
 			if ctx.host != "" {
 				return os.Unsetenv("AO_SESSION_ID")
@@ -348,6 +351,7 @@ func NewRootCommand(deps Deps) *cobra.Command {
 	root.AddCommand(newArtifactCommand(ctx))
 	root.AddCommand(newPreviewCommand(ctx))
 	root.AddCommand(newPaneCommand(ctx))
+	root.AddCommand(newCloudCommand(ctx))
 	root.AddCommand(newRenderCommand(ctx))
 	root.AddCommand(newMCPCommand(ctx))
 	root.AddCommand(newSkillsCommand())
@@ -382,7 +386,7 @@ func NewRootCommand(deps Deps) *cobra.Command {
 
 	for _, cmd := range root.Commands() {
 		if hostCommands[cmd.Name()] {
-			cmd.PersistentFlags().StringVar(&ctx.host, "host", "", "Run on one of your account's machines, by name or ID from `ao hosts`")
+			cmd.PersistentFlags().StringVar(&ctx.host, "host", "", "Run on one of your account's machines, by `NAME` or ID from ao hosts")
 			cmd.PersistentFlags().BoolVar(&ctx.dryRun, "dry-run", false, "Say whether this caller may run the command, without running it")
 		}
 	}

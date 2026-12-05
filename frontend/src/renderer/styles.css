@@ -6766,19 +6766,15 @@ html[data-shell-linux] body > .files-popout-overlay {
 	text-overflow: ellipsis;
 }
 
-.browser-panel__url-wrap:is(
-		:hover:not(:has(.browser-panel__url-input:focus)),
-		:has(:is(.browser-panel__url-external, .browser-panel__url-copy):focus-visible)
-	):has(.browser-panel__url-copy)
-	> .browser-panel__url-input {
+.browser-panel__url-wrap:hover:not(:has(.browser-panel__url-input:focus)):has(.browser-panel__url-copy) > .browser-panel__url-input,
+.browser-panel__url-wrap:has(.browser-panel__url-copy):has(.browser-panel__url-external:focus-visible) > .browser-panel__url-input,
+.browser-panel__url-wrap:has(.browser-panel__url-copy):has(.browser-panel__url-copy:focus-visible) > .browser-panel__url-input {
 	padding-inline-end: 29px;
 }
 
-.browser-panel__url-wrap:is(
-		:hover:not(:has(.browser-panel__url-input:focus)),
-		:has(:is(.browser-panel__url-external, .browser-panel__url-copy):focus-visible)
-	):has(.browser-panel__url-external)
-	> .browser-panel__url-input {
+.browser-panel__url-wrap:hover:not(:has(.browser-panel__url-input:focus)):has(.browser-panel__url-external) > .browser-panel__url-input,
+.browser-panel__url-wrap:has(.browser-panel__url-external):has(.browser-panel__url-external:focus-visible) > .browser-panel__url-input,
+.browser-panel__url-wrap:has(.browser-panel__url-external):has(.browser-panel__url-copy:focus-visible) > .browser-panel__url-input {
 	padding-inline-end: 56px;
 }
 

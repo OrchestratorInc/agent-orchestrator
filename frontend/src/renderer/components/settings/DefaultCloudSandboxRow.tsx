@@ -1,23 +1,34 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 import { useCloudCp } from "../../hooks/useCloudCp";
 import { useCloudGate } from "../../hooks/useCloudGate";
-import { useCloudOffering } from "../../hooks/useCloudOffering";
+import { useCloudOffering, type UseCloudOfferingResult } from "../../hooks/useCloudOffering";
+import { computeConnectionsQueryKey, useComputeConnections, useComputeProviders } from "../../hooks/useCompute";
+import { CloudCpError, type CloudCpComputeConnection } from "../../lib/cloud-cp";
 import { cloudMeQueryKey } from "../../lib/cloud-offering";
+import { computeConnectionReady, computeProviderLabel } from "../../lib/compute";
 import { cn } from "../../lib/utils";
 import { SettingsOptionMenu, type SettingsOption } from "./SettingsOptionMenu";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
+import { CloudSuggestionsSettingRow } from "../cloud-suggestions/CloudSuggestionsSettingRow";
+import { NudgeTipsSettingRow } from "../nudges/Nudges";
+
+/** A menu value naming one of the org's own compute connections (built-in providers are their own names). */
+const CONNECTION = "connection:";
 
 /**
  * Where the org's cloud sessions run when a project does not pick a provider,
  * and which provider new projects start on. Every org may run on every provider
  * the deployment offers and picks its default here: an org with the coder
  * capability (WorkOS metadata capabilities=coder) starts on Coder, every other
- * org on Freestyle. On a deployment with a single provider the org sees it,
- * fixed. The control plane stores the choice per org and applies it to every
- * session it places, from the desktop, mobile or `ao spawn`.
+ * org on Freestyle. An org with bring-your-own compute may also make one of
+ * its own compute connections the default, as it would Coder. On a deployment
+ * with a single provider and no connection the org sees it, fixed. The control
+ * plane stores the choice per org and applies it to every session it places,
+ * from the desktop, mobile or `ao spawn`.
  */
 export function DefaultCloudSandboxRow() {
 	const { cloudEnabled } = useCloudGate();
@@ -26,10 +37,12 @@ export function DefaultCloudSandboxRow() {
 }
 
 /**
- * The row in its own Cloud section of General settings, for every signed-in
- * cloud user (not only Developer Mode), so admins can reach the choice. It
- * appears only when the org has a provider to choose: an org on a single
- * provider (a Coder customer, say) sees no new section, heading included.
+ * The Cloud section of General settings, whenever Cloud is on: the switch for
+ * cloud suggestions, and for every signed-in cloud user (not only Developer
+ * Mode) the org's default sandbox, so admins can reach the choice. The
+ * sandbox row appears only when the org has a sandbox to choose: another
+ * provider, or one of its own compute connections. An org on a single
+ * provider with none (a Coder customer, say) sees the switch alone.
  */
 export function DefaultCloudSandboxSection() {
 	const { cloudEnabled } = useCloudGate();
@@ -37,41 +50,90 @@ export function DefaultCloudSandboxSection() {
 	return <DefaultCloudSandboxSectionInner />;
 }
 
+/**
+ * The org's own compute connections the menu may list: with byo_compute, from
+ * a control plane that can make one the default (its offering carries
+ * defaultComputeConnectionId, null or a connection), and never the read-only
+ * Coder entry, which is the built-in Coder provider.
+ */
+function useDefaultConnections(offering: UseCloudOfferingResult) {
+	const listed = offering.byoCompute && offering.defaultComputeConnectionId !== undefined;
+	const connections = useComputeConnections(listed);
+	const providers = useComputeProviders(listed);
+	const own = listed ? (connections.data ?? []).filter((connection) => !connection.readOnly) : [];
+	return { connections: own, providers: providers.data };
+}
+
 function DefaultCloudSandboxSectionInner() {
 	const { t } = useTranslation();
 	const offering = useCloudOffering();
-	if (!offering.offersProviderChoice || !offering.org?.id) return null;
+	const { connections } = useDefaultConnections(offering);
+	const sandboxChoice = (offering.offersProviderChoice || connections.length > 0) && Boolean(offering.org?.id);
 	return (
 		<SettingsSection title={t("settings.cloud")} sectionId="cloudSandbox" grouped>
-			<DefaultCloudSandboxRowInner />
+			{sandboxChoice ? <DefaultCloudSandboxRowInner /> : null}
+			<CloudSuggestionsSettingRow />
+			<NudgeTipsSettingRow />
 		</SettingsSection>
 	);
 }
+
+function connectionOption(t: TFunction, connection: CloudCpComputeConnection, ready: boolean, providers: Parameters<typeof computeProviderLabel>[1]): SettingsOption<string> {
+	const values = { label: connection.label, provider: computeProviderLabel(connection.provider, providers) };
+	return {
+		value: `${CONNECTION}${connection.id}`,
+		label: ready ? t("settings.defaultSandbox.connection", values) : t("settings.defaultSandbox.connectionNotReady", values),
+		// One that cannot run sessions yet is listed, so the org sees it, but not chosen.
+		disabled: !ready,
+	};
+}
+
+/**
+ * Refusals the control plane words for the person: a connection not ready,
+ * own compute no longer offered, or a member who is not an owner or admin.
+ */
+const WORDED_REFUSALS = new Set(["COMPUTE_CONNECTION_INVALID", "COMPUTE_NOT_PREPARED", "BYO_COMPUTE_DISABLED", "ORG_ADMIN_REQUIRED"]);
+/** Refusals that mean the menu is stale (a connection gone, or own compute turned off): it is read again. */
+const STALE_REFUSALS = new Set(["BYO_COMPUTE_DISABLED", "not_found"]);
 
 function DefaultCloudSandboxRowInner() {
 	const { t } = useTranslation();
 	const { client } = useCloudCp();
 	const queryClient = useQueryClient();
 	const offering = useCloudOffering();
+	const own = useDefaultConnections(offering);
 	const [saving, setSaving] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const orgId = offering.org?.id ?? "";
 	if (offering.providers.length === 0 || orgId === "") return null;
-	const choice = offering.offersProviderChoice;
+	const choice = offering.offersProviderChoice || own.connections.length > 0;
 
-	const options = offering.providers.map((provider) => ({
-		value: provider,
-		label: t(`createProject.sandboxProvider.${provider}`, { defaultValue: provider }),
-	})) satisfies SettingsOption<string>[];
-	const change = async (provider: string) => {
-		if (provider === offering.defaultProvider) return;
+	const options: SettingsOption<string>[] = [
+		...offering.providers.map((provider) => ({
+			value: provider,
+			label: t(`createProject.sandboxProvider.${provider}`, { defaultValue: provider }),
+		})),
+		...own.connections.map((connection) => connectionOption(t, connection, computeConnectionReady(connection, own.providers), own.providers)),
+	];
+	const current = offering.defaultComputeConnectionId
+		? `${CONNECTION}${offering.defaultComputeConnectionId}`
+		: offering.defaultProvider || offering.providers[0];
+	const change = async (value: string) => {
+		if (value === current) return;
 		setSaving(true);
 		setError(null);
 		try {
-			await client.putOrgSandboxProvider(orgId, provider);
+			if (value.startsWith(CONNECTION)) await client.putOrgDefaultComputeConnection(orgId, value.slice(CONNECTION.length));
+			else await client.putOrgSandboxProvider(orgId, value);
 			await queryClient.invalidateQueries({ queryKey: cloudMeQueryKey });
-		} catch {
-			setError(t("settings.defaultSandbox.saveFailed"));
+		} catch (cause) {
+			if (cause instanceof CloudCpError && cause.code && STALE_REFUSALS.has(cause.code)) {
+				void queryClient.invalidateQueries({ queryKey: cloudMeQueryKey });
+				void queryClient.invalidateQueries({ queryKey: computeConnectionsQueryKey });
+			}
+			setError(cause instanceof CloudCpError && cause.code && WORDED_REFUSALS.has(cause.code) && cause.message
+				? cause.message
+				: t("settings.defaultSandbox.saveFailed"));
 		} finally {
 			setSaving(false);
 		}
@@ -87,9 +149,9 @@ function DefaultCloudSandboxRowInner() {
 			>
 				<SettingsOptionMenu
 					aria-label={t("settings.defaultSandbox.label")}
-					value={offering.defaultProvider || offering.providers[0]}
+					value={current}
 					options={options}
-					onChange={(provider) => void change(provider)}
+					onChange={(value) => void change(value)}
 					disabled={saving || !choice || !offering.canManageBilling}
 				/>
 			</SettingsRow>

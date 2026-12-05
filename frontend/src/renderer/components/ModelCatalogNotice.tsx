@@ -79,3 +79,21 @@ export function ModelCatalogNotice({ agentLabel, issue, detail, onLogin, onRetry
 		</div>
 	);
 }
+
+/**
+ * A Cloud task's agent has no working connection on the account: the task
+ * cannot start, so say why before Create and offer the connection, rather than
+ * spawning a session that fails on its first turn.
+ */
+export function CloudAgentLoginNotice({ agentLabel, onConnect }: { agentLabel: string; onConnect: () => void }) {
+	const { t } = useTranslation();
+	return (
+		<div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-caption text-warning" data-testid="cloud-agent-login-notice" role="status">
+			<span className="min-w-0">{t("newTask.cloudAgentSignedOut", { agent: agentLabel })}</span>
+			<Button type="button" size="xs" variant="secondary" className="shrink-0" onClick={onConnect}>
+				<LogIn aria-hidden="true" className="size-3.5" />
+				{t("newTask.cloudAgentConnect", { agent: agentLabel })}
+			</Button>
+		</div>
+	);
+}

@@ -6095,6 +6095,241 @@ paths:
       summary: Search visible chat messages across conversations
       tags:
       - conversations
+  /api/v1/desktop/cloud-suggestions/requests:
+    get:
+      operationId: listCloudSuggestionRequests
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CloudSuggestionRequestsResponse'
+          description: OK
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: List the cloud suggestion requests waiting for the desktop app
+      tags:
+      - sessions
+  /api/v1/desktop/cloud-suggestions/requests/{requestId}/outcome:
+    post:
+      operationId: resolveCloudSuggestionRequest
+      parameters:
+      - in: path
+        name: requestId
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CloudSuggestionOutcomeRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CloudSuggestionRequestView'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Record what became of a cloud suggestion request
+      tags:
+      - sessions
+  /api/v1/desktop/cloud-suggestions/sessions/{sessionId}/advice:
+    get:
+      operationId: getCloudSuggestionAdvice
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      - description: Workers the agent is about to start; 0 or absent for one long
+          task.
+        in: query
+        name: workers
+        schema:
+          description: Workers the agent is about to start; 0 or absent for one long
+            task.
+          maximum: 100
+          minimum: 0
+          type:
+          - "null"
+          - integer
+      - description: Opaque browser capability injected into the owning AO worker.
+        in: header
+        name: X-AO-Browser-Capability
+        schema:
+          description: Opaque browser capability injected into the owning AO worker.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CloudAdviceResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Whether moving this session's work to Orchestrator Cloud would help,
+        from the desktop app's latest view of this computer
+      tags:
+      - sessions
+  /api/v1/desktop/cloud-suggestions/sessions/{sessionId}/requests:
+    post:
+      operationId: requestCloudSuggestion
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      - description: Opaque browser capability injected into the owning AO worker.
+        in: header
+        name: X-AO-Browser-Capability
+        schema:
+          description: Opaque browser capability injected into the owning AO worker.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CloudSuggestionRequest'
+        required: true
+      responses:
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CloudSuggestionSubmitResponse'
+          description: Accepted
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Ask the desktop app to suggest Orchestrator Cloud; it still applies
+        every gate and cap
+      tags:
+      - sessions
+  /api/v1/desktop/cloud-suggestions/state:
+    put:
+      operationId: reportCloudSuggestionState
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CloudSuggestionStateRequest'
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Report the desktop app's view of this computer and its suggestion verdicts
+      tags:
+      - sessions
   /api/v1/desktop/sessions/{sessionId}/artifacts:
     get:
       operationId: getDesktopSessionArtifacts
@@ -6213,6 +6448,17 @@ paths:
   /api/v1/devices:
     get:
       operationId: getDeviceStatus
+      parameters:
+      - description: 'When true, skip platform availability and the device list (both
+          empty), which take the device tools most of a second to answer: enough to
+          tell whether device support is on.'
+        in: query
+        name: summary
+        schema:
+          description: 'When true, skip platform availability and the device list
+            (both empty), which take the device tools most of a second to answer:
+            enough to tell whether device support is on.'
+          type: boolean
       responses:
         "200":
           content:
@@ -14145,6 +14391,15 @@ paths:
         schema:
           description: Session identifier, e.g. project-1.
           type: string
+      - description: 'Which of the session''s devices: ios or android.'
+        in: query
+        name: platform
+        schema:
+          description: 'Which of the session''s devices: ios or android.'
+          enum:
+          - ios
+          - android
+          type: string
       responses:
         "200":
           content:
@@ -14188,7 +14443,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Service Unavailable
-      summary: Get the device a session holds
+      summary: Get the devices a session holds (one per platform at most)
       tags:
       - devices
   /api/v1/sessions/{sessionId}/device/button:
@@ -14339,6 +14594,15 @@ paths:
         required: true
         schema:
           description: Session identifier, e.g. project-1.
+          type: string
+      - description: 'Which of the session''s devices: ios or android.'
+        in: query
+        name: platform
+        schema:
+          description: 'Which of the session''s devices: ios or android.'
+          enum:
+          - ios
+          - android
           type: string
       responses:
         "200":
@@ -14655,6 +14919,15 @@ paths:
         required: true
         schema:
           description: Session identifier, e.g. project-1.
+          type: string
+      - description: 'Which of the session''s devices: ios or android.'
+        in: query
+        name: platform
+        schema:
+          description: 'Which of the session''s devices: ios or android.'
+          enum:
+          - ios
+          - android
           type: string
       responses:
         "200":
@@ -23112,6 +23385,14 @@ components:
       properties:
         askBeforeSessions:
           type: integer
+        autoInjectCI:
+          type:
+          - "null"
+          - boolean
+        autoInjectReview:
+          type:
+          - "null"
+          - boolean
         autoReview:
           type: boolean
         orchestrator:
@@ -23124,10 +23405,16 @@ components:
           enum:
           - orchestrator
           type: string
+        terminateOnPrMerge:
+          type:
+          - "null"
+          - boolean
         version:
           type: integer
         worker:
           $ref: '#/components/schemas/RoleOverride'
+        workersRequestReview:
+          type: boolean
       required:
       - version
       type: object
@@ -23808,9 +24095,304 @@ components:
       type: object
     CloseSessionDeviceRequest:
       properties:
+        platform:
+          description: Which of the session's devices; required when it holds one
+            of each.
+          enum:
+          - ios
+          - android
+          type: string
         shutdown:
           description: Also power the simulator or emulator off.
           type: boolean
+      type: object
+    CloudAdviceResponse:
+      properties:
+        available:
+          description: The desktop app reported this computer's state recently.
+          type: boolean
+        blockedBy:
+          description: 'Why a suggestion would not show: app_not_running, unknown_session,
+            or a gate.'
+          type: string
+        config:
+          $ref: '#/components/schemas/CloudSuggestionConfig'
+        lastRequest:
+          $ref: '#/components/schemas/CloudSuggestionRequestView'
+          description: This session's latest request and what the user did with it.
+        reasons:
+          description: 'Why it would help: memory_high, on_battery, many_sessions,
+            battery_low.'
+          items:
+            type: string
+          type: array
+        recommend:
+          description: 'Moving this work to Orchestrator Cloud would help and a suggestion
+            would show: run ao cloud suggest.'
+          type: boolean
+        reportedAt:
+          format: date-time
+          type: string
+        sessionId:
+          type: string
+        showing:
+          description: Rule of a suggestion about this session on screen now.
+          type: string
+        signals:
+          $ref: '#/components/schemas/CloudSuggestionSignals'
+        wouldShow:
+          description: A suggestion would show if asked now.
+          type: boolean
+      required:
+      - sessionId
+      - available
+      - recommend
+      - reasons
+      - wouldShow
+      type: object
+    CloudSuggestionConfig:
+      properties:
+        batteryLowPct:
+          type: integer
+        enabled:
+          description: Cloud suggestions are on for the organization.
+          type: boolean
+        longSessionMinutes:
+          type: integer
+        maxPerSession:
+          type: integer
+        memoryUsedPct:
+          type: integer
+        onBattery:
+          type: boolean
+        parallelSessionsMin:
+          type: integer
+        requireGithubRemote:
+          type: boolean
+        snoozeDays:
+          type: integer
+        userEnabled:
+          description: 'The user''s switch: Suggest Orchestrator Cloud when this Mac
+            is busy.'
+          type: boolean
+        workersMin:
+          type: integer
+      required:
+      - enabled
+      - userEnabled
+      - workersMin
+      - memoryUsedPct
+      - onBattery
+      - parallelSessionsMin
+      - longSessionMinutes
+      - batteryLowPct
+      - snoozeDays
+      - maxPerSession
+      - requireGithubRemote
+      type: object
+    CloudSuggestionOutcomeRequest:
+      properties:
+        blockedBy:
+          description: The gate that refused it, for blocked.
+          type: string
+        outcome:
+          enum:
+          - shown
+          - accepted
+          - dismissed
+          - snoozed
+          - blocked
+          - expired
+          type: string
+      required:
+      - outcome
+      type: object
+    CloudSuggestionRequest:
+      properties:
+        reason:
+          description: Why cloud would help, in a short sentence. Shown to the user
+            after it is cut to 140 characters and stripped of links and markup.
+          type: string
+        workers:
+          description: Workers the plan starts; 0 or absent for one long task.
+          maximum: 100
+          minimum: 0
+          type:
+          - "null"
+          - integer
+      required:
+      - reason
+      type: object
+    CloudSuggestionRequestView:
+      properties:
+        blockedBy:
+          description: The gate that refused it, when blocked.
+          type: string
+        id:
+          type: string
+        outcome:
+          description: Empty while the app has not answered.
+          enum:
+          - shown
+          - accepted
+          - dismissed
+          - snoozed
+          - blocked
+          - expired
+          type: string
+        reason:
+          description: The sanitised reason.
+          type: string
+        requestedAt:
+          format: date-time
+          type: string
+        resolvedAt:
+          format: date-time
+          type: string
+        sessionId:
+          type: string
+        workers:
+          type: integer
+      required:
+      - id
+      - sessionId
+      - reason
+      - workers
+      - requestedAt
+      type: object
+    CloudSuggestionRequestsResponse:
+      properties:
+        requests:
+          items:
+            $ref: '#/components/schemas/CloudSuggestionRequestView'
+          type: array
+      required:
+      - requests
+      type: object
+    CloudSuggestionSessionState:
+      properties:
+        blockedBy:
+          description: 'The gate that refuses it: user_switch_off, cloud_unavailable,
+            snoozed, session_cap, remote_host, in_cloud, no_github_remote, no_sessions.'
+          type: string
+        sessionId:
+          type: string
+        showing:
+          description: Rule of a suggestion about this session on screen now.
+          type: string
+        wouldShow:
+          description: A suggestion about this session would show if an agent asked
+            now.
+          type: boolean
+      required:
+      - sessionId
+      - wouldShow
+      type: object
+    CloudSuggestionSignals:
+      properties:
+        batteryPct:
+          description: Battery level, 0 to 100.
+          type:
+          - "null"
+          - integer
+        charging:
+          description: The battery is charging.
+          type:
+          - "null"
+          - boolean
+        entitled:
+          description: The Cloud organization has a plan that runs cloud sessions.
+          type:
+          - "null"
+          - boolean
+        freeCloudMinutesLeft:
+          description: Free Orchestrator Cloud minutes left, when the organization
+            has a free allowance.
+          type:
+          - "null"
+          - integer
+        lidClosedKeepAwake:
+          description: The user keeps this Mac awake with the lid closed.
+          type:
+          - "null"
+          - boolean
+        memoryPressure:
+          description: macOS memory pressure level, when reported.
+          enum:
+          - normal
+          - warn
+          - critical
+          type: string
+        memoryUsedPct:
+          description: Memory used, in percent, counted like Activity Monitor on macOS.
+          type:
+          - "null"
+          - integer
+        onBattery:
+          description: Running on battery power.
+          type:
+          - "null"
+          - boolean
+        runningLocalSessions:
+          description: Local sessions running now.
+          type: integer
+        signedIn:
+          description: Signed in to Orchestrator Cloud.
+          type: boolean
+        strainBattery:
+          description: On battery, and running on battery counts as strain.
+          type: boolean
+        strainMemory:
+          description: Memory is at or over the threshold.
+          type: boolean
+        strained:
+          description: 'This computer counts as strained: memory at or over the threshold,
+            or on battery when that counts.'
+          type: boolean
+        thermal:
+          description: macOS thermal state.
+          enum:
+          - nominal
+          - fair
+          - serious
+          - critical
+          type: string
+      required:
+      - runningLocalSessions
+      - signedIn
+      - strained
+      - strainMemory
+      - strainBattery
+      type: object
+    CloudSuggestionStateRequest:
+      properties:
+        config:
+          $ref: '#/components/schemas/CloudSuggestionConfig'
+        sessions:
+          items:
+            $ref: '#/components/schemas/CloudSuggestionSessionState'
+          type: array
+        signals:
+          $ref: '#/components/schemas/CloudSuggestionSignals'
+      required:
+      - signals
+      - config
+      - sessions
+      type: object
+    CloudSuggestionSubmitResponse:
+      properties:
+        blockedBy:
+          description: Why it would not show, when it would not.
+          type: string
+        request:
+          $ref: '#/components/schemas/CloudSuggestionRequestView'
+        wouldShow:
+          description: The app's last verdict for this session. It checks every gate
+            again when it picks the request up.
+          type: boolean
+      required:
+      - request
+      - wouldShow
       type: object
     CodewhaleLifecycleEvent:
       properties:
@@ -26930,6 +27512,10 @@ components:
       type: object
     ConversationTurnResponse:
       properties:
+        anchorSequence:
+          type:
+          - "null"
+          - number
         artifacts:
           $ref: '#/components/schemas/ControllersConversationTurnArtifactsResponse'
         completedAt:
@@ -28449,6 +29035,13 @@ components:
           description: Absolute path to a .app bundle (iOS) or .apk (Android).
           minLength: 1
           type: string
+        platform:
+          description: Which of the session's devices; required when it holds one
+            of each.
+          enum:
+          - ios
+          - android
+          type: string
       required:
       - path
       type: object
@@ -28492,6 +29085,13 @@ components:
         appId:
           description: Bundle identifier (iOS) or package name (Android).
           minLength: 1
+          type: string
+        platform:
+          description: Which of the session's devices; required when it holds one
+            of each.
+          enum:
+          - ios
+          - android
           type: string
       required:
       - appId
@@ -29880,6 +30480,13 @@ components:
       properties:
         button:
           description: home, back or recents.
+          type: string
+        platform:
+          description: 'Which of the session''s devices (default: the only one, or
+            the most recently opened).'
+          enum:
+          - ios
+          - android
           type: string
       required:
       - button
@@ -31417,6 +32024,14 @@ components:
           - type: "null"
           - $ref: '#/components/schemas/DeviceLease'
             type: object
+          description: 'The lease asked for: of the platform named, the session''s
+            only one, or the most recently opened of two.'
+        leases:
+          description: Every device the session holds (at most one per platform),
+            oldest first. Set when reading the session's device.
+          items:
+            $ref: '#/components/schemas/DeviceLease'
+          type: array
       required:
       - lease
       type: object
@@ -32773,6 +33388,13 @@ components:
       type: object
     SetSessionDeviceQualityRequest:
       properties:
+        platform:
+          description: 'Which of the session''s devices (default: the only one, or
+            the most recently opened).'
+          enum:
+          - ios
+          - android
+          type: string
         quality:
           description: high, balanced or low.
           type: string
