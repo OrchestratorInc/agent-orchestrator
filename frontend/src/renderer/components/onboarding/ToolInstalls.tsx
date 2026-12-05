@@ -15,6 +15,7 @@ import { invalidateAgentModelCatalogs } from "../../hooks/useAgentModelsQuery";
 import type { AgentReadinessSnapshot } from "../../hooks/useAgentReadinessQuery";
 import { apiClient, apiErrorMessage } from "../../lib/api-client";
 import { aoBridge } from "../../lib/bridge";
+import { harnessSignedIn } from "../../lib/harness-sign-in";
 import { apiErrorCode, finishOnboardingAction, installJobOutcome, onboardingActionWatched, startOnboardingAction } from "../../lib/onboarding-telemetry";
 import { ManualCommand } from "../InstallDependencyDialog";
 import { installPercent } from "../settings/harness/describe-harness";
@@ -40,10 +41,15 @@ const ENDED = new Set<InstallJob["status"]>(["failed", "interrupted", "unsupport
 
 export type AgentRowState = "ready" | "signin" | "missing" | "checking";
 
-/** Where an agent stands on the page: ready, needs signing in, still being checked, or not installed. */
-export function agentRowState(agent: AgentReadinessSnapshot): AgentRowState {
+/**
+ * Where an agent stands on the page: ready, needs signing in, still being
+ * checked, or not installed. `planAction` is its sign-in plan's action: an
+ * installed agent counts as signed in by the same rule as Settings > Harness.
+ */
+export function agentRowState(agent: AgentReadinessSnapshot, planAction?: string): AgentRowState {
 	if (agent.effectiveReadiness === "ready") return "ready";
 	if (agent.installation.state === "not_installed") return "missing";
+	if (agent.installation.state === "installed" && harnessSignedIn(agent.id, planAction, agent.authentication.state)) return "ready";
 	// A check still running: wait for it.
 	if (agent.installation.state === "unknown" || agent.authentication.freshness === "checking") return "checking";
 	// Installed but not ready: signed out, or AO couldn't tell (an inconclusive
