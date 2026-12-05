@@ -278,7 +278,7 @@ func (d Deps) withDefaults() Deps {
 
 var hostCommands = map[string]bool{
 	"task": true, "session": true, "project": true, "send": true, "orchestrator": true,
-	"pr": true, "review": true, "automation": true, "search": true,
+	"pr": true, "review": true, "automation": true, "search": true, "artifact": true,
 }
 
 // NewRootCommand builds a testable root command.
@@ -303,7 +303,10 @@ func NewRootCommand(deps Deps) *cobra.Command {
 			}
 			ctx.fromSession = callerSession()
 			if cmd.Flags().Changed("host") && strings.TrimSpace(ctx.host) == "" {
-				return usageError{errors.New("--host is empty; pass a machine name or ID from `ao hosts`")}
+				return usageError{errors.New("--host is empty; pass a machine name or ID from `ao hosts`, or cloud")}
+			}
+			if ctx.dryRun && ctx.onCloud() {
+				return usageError{errors.New("--dry-run is not available on Orchestrator Cloud")}
 			}
 			if ctx.host != "" {
 				return os.Unsetenv("AO_SESSION_ID")
@@ -378,7 +381,7 @@ func NewRootCommand(deps Deps) *cobra.Command {
 
 	for _, cmd := range root.Commands() {
 		if hostCommands[cmd.Name()] {
-			cmd.PersistentFlags().StringVar(&ctx.host, "host", "", "Run on one of your account's machines, by name or ID from `ao hosts`")
+			cmd.PersistentFlags().StringVar(&ctx.host, "host", "", "Run on one of your account's machines, by name or ID from `ao hosts`, or on Orchestrator Cloud with cloud")
 			cmd.PersistentFlags().BoolVar(&ctx.dryRun, "dry-run", false, "Say whether this caller may run the command, without running it")
 		}
 	}
@@ -394,6 +397,7 @@ type commandContext struct {
 	hostID      string
 	dryRun      bool
 	dry         *dryRunResult
+	cloud       *cloudAccount
 	fromSession string
 	// browserResultObserver, when set, receives each successful browser
 	// command's structured result; `ao browser batch` uses it to judge steps.

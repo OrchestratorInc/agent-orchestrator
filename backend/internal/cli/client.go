@@ -263,7 +263,9 @@ func (c *commandContext) doJSONPathWithHeadersAndTimeout(
 		}
 	}
 	send := c.sendToDaemon
-	if c.host != "" {
+	if c.onCloud() {
+		send = c.sendToCloud
+	} else if c.host != "" {
 		send = c.sendToHost
 	}
 	resp, err := send(ctx, method, path, payload, headers, timeout)

@@ -520,7 +520,7 @@ func (c *commandContext) createTask(ctx context.Context, project projectDetails,
 		workerFix = "pick a supported agent from `ao agent ls` and pass it with `--worker --agent <agent>`"
 	}
 	probe := func(agent, unsupportedFix string) *taskResult {
-		if agent == "" || probed[agent] {
+		if agent == "" || probed[agent] || c.onCloud() {
 			return nil
 		}
 		probed[agent] = true
@@ -711,6 +711,9 @@ func newTaskClientMessageID() string {
 func (c *commandContext) resolveTaskProject(ctx context.Context, explicit string) (projectDetails, error) {
 	if id := strings.TrimSpace(explicit); id != "" {
 		return c.fetchProjectDetails(ctx, id)
+	}
+	if c.onCloud() {
+		return projectDetails{}, usageError{errors.New("--project is required with --host cloud; list Cloud projects with `ao project ls --host cloud`")}
 	}
 	if id := strings.TrimSpace(os.Getenv("AO_PROJECT_ID")); id != "" {
 		return c.fetchProjectDetails(ctx, id)

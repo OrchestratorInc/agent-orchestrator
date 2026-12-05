@@ -40,7 +40,7 @@ Product commands use daemon HTTP routes. The offline `ao triage` and `ao import`
 | `ao version` / `ao --version` | Print build metadata.                                                                                                             |
 | `ao daemon`                   | Run the daemon in the foreground (normally supervised by the desktop app or an OS service manager).                               |
 | `ao login` / `ao logout` | Sign in to your Orchestrator account from this machine, or forget that sign-in. |
-| `ao hosts` | List your account's machines and whether each is online; `--host NAME` runs `task`, `session`, `project`, `send`, `orchestrator`, `pr`, `review`, `automation` or `search` on one of them. |
+| `ao hosts` | List your account's machines and whether each is online; `--host NAME` runs `task`, `session`, `project`, `send`, `orchestrator`, `pr`, `review`, `automation`, `search` or `artifact` on one of them. `--host cloud` runs some of them on Orchestrator Cloud (see below). |
 | `ao remote`, `ao remote on\|off` | Show, turn on, or turn off this machine's authenticated remote access through the local daemon. |
 | `ao mcp` | Serve Orchestrator's tools over stdio MCP to an agent you start outside the app. The agent's MCP client starts it. |
 | `ao skills install` | Install the `using-ao` skill, the guide to these commands, for an agent you start outside the app. |
@@ -75,6 +75,17 @@ remote on` does. To move the machine to another account, sign in to that one
 with `ao login`, then run `ao remote on`. `--no-qr` prints only the link. An
 agent without a terminal runs these in the background and reads their output;
 see [Set up a VM as an agent](../self-hosted-remote.md#set-up-a-vm-as-an-agent).
+
+`--host cloud` runs a command on Orchestrator Cloud with the account `ao
+login` signed in to, in the organization the desktop app opens. It covers
+`ao session ls|get|history|wait` (and `get --transcript`), `ao send` (not
+`--steer`), `ao task start|status|wait`, `ao project ls|get`, and `ao artifact
+ls|get`; any other command says it is not available on Orchestrator Cloud yet.
+`ao task start --host cloud` needs `--project` (a Cloud project ID from `ao
+project ls --host cloud`), does not take `--base`, and skips the agent sign-in
+check. Sessions it starts open in Chat, and its messages are recorded as the
+signed-in user. `--dry-run` is not available with `--host cloud`. A machine
+named `cloud` is reached by its ID.
 
 Releases before these commands name them `ao remote-host status`, `enable`,
 `disable`, `link`, `pair`, `devices` and `require-device-credentials`, and have
@@ -151,6 +162,8 @@ the report. Re-running skips rows that already exist.
 | `ao preview clear`                  | `DELETE /api/v1/sessions/{id}/preview`         |
 | `ao preview start/status/stop`      | `POST/GET/DELETE /api/v1/sessions/{id}/preview/server` |
 | `ao artifact add <path>...`         | `POST /api/v1/sessions/{id}/artifact-registrations` |
+| `ao artifact ls <session>`          | `GET /api/v1/sessions/{id}`; lists its `artifactFiles` |
+| `ao artifact get <session> <path>`  | `GET /api/v1/sessions/{id}/artifact-files/{path}?source=1`; saves the file under its own name in the current folder (refused if that file exists), `-o FILE` elsewhere, `-o -` to standard output. Up to 64 MiB. |
 | `ao render <file.html>`             | `POST /api/v1/sessions/{id}/renders` (`/renders/check` validates first) |
 | `ao pane ls/split/run/read/send/close/interrupt/remove/ungroup/focus` | `/api/v1/sessions/{id}/panes`, `/panes/input`, `/panes/output` |
 | `ao device setup/status`            | `POST /api/v1/devices/setup`, `GET /api/v1/devices` |
