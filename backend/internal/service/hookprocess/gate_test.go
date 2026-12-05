@@ -653,9 +653,26 @@ func TestGateChainedHandoffsAndSuccessorExitRejectSpares(t *testing.T) {
 	if h.hook(t, 35, func(s *ports.ActivitySignal) { s.AgentSessionID = "spare-1" }) {
 		t.Fatal("warm --bg-spare must not take pin after handed-off successor exits while parent lives")
 	}
-	// Original terminal parent starting a fresh conversation (sess-d) can reclaim the pin.
+	// While pathA still ends with continued-in, a stale hook for sess-a stays rejected.
+	if h.hook(t, 20, func(s *ports.ActivitySignal) { s.AgentSessionID = "sess-a"; s.TranscriptPath = pathA }) {
+		t.Fatal("stale hook for sess-a should stay rejected while continued-in is still active")
+	}
+	// Once the original terminal parent genuinely resumes sess-a (appending a
+	// newer main-turn user record after continued-in), pid 20 reclaims the pin
+	// immediately even within the 30s rejection cache window.
+	h.now = h.now.Add(time.Second)
+	fA, err := os.OpenFile(pathA, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = fA.WriteString(`{"type":"user","timestamp":"2026-12-05T15:35:00.000Z","message":{"content":"resumed original"}}` + "\n")
+	_ = fA.Close()
+	if !h.hook(t, 20, func(s *ports.ActivitySignal) { s.AgentSessionID = "sess-a"; s.TranscriptPath = pathA }) {
+		t.Fatal("original terminal parent resuming sess-a after successor exit should reclaim pin")
+	}
+	// And a fresh conversation (sess-d) on the reclaimed original parent also passes.
 	if !h.hook(t, 20, func(s *ports.ActivitySignal) { s.AgentSessionID = "sess-d" }) {
-		t.Fatal("original terminal parent starting a new conversation should reclaim pin after successor exits")
+		t.Fatal("original terminal parent starting a new conversation should pass")
 	}
 }
 

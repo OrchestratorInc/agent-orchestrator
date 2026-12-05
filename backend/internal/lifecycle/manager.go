@@ -1329,7 +1329,7 @@ func cursorResolvedExecutionKey(s ports.ActivitySignal) (string, bool) {
 // session. Generic active/tool events remain insufficient to clear blocked.
 func isTurnBoundaryEvent(event string) bool {
 	return event == "user-prompt-submit" || event == "stop" || event == "stop-failure" || event == "interrupt" || event == "session-end" ||
-		event == "process-exited" || event == "chat.controller.stopped" || event == "permission-resolved" ||
+		event == "continuation-stop" || event == "process-exited" || event == "chat.controller.stopped" || event == "permission-resolved" ||
 		event == "liveness-probe"
 }
 
