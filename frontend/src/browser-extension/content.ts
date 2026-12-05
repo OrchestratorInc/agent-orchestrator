@@ -124,7 +124,14 @@ function armPressGuard(document: Document, expectFocus: string): void {
 // outlives its time stops listening, so a later event is not checked; it
 // records a miss, so the gesture still fails. What keeps late events out is
 // the executor, which sends nothing after its own shorter window.
+//
+// It judges only input the browser delivers: trusted events, including those
+// it derives (a label's click on its control). A page's own el.click() or
+// dispatchEvent is neither the approved input nor something the guard could
+// keep the page from sending at any other time, so it is let through.
 type ReleaseGuard = { token: string; stop: () => void; mismatch: boolean; released: boolean };
+// Tests stand in for the browser here: jsdom marks no event trusted.
+export const inputEvents = { trusted: (event: Event) => event.isTrusted };
 let releaseGuard: ReleaseGuard | undefined;
 // The topmost element at (x, y), followed into open shadow roots, where
 // snapshot refs can live: the document's own hit test stops at the host.
@@ -174,6 +181,7 @@ function armReleaseGuard(document: Document, target: Element | null, presses: bo
 		},
 	};
 	function check(event: Event) {
+		if (!inputEvents.trusted(event)) return;
 		if (checked.includes(event.type)) {
 			if (!guard.mismatch && target) {
 				const { clientX, clientY } = event as MouseEvent;

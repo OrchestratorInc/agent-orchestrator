@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChromeApi, Tab } from "./chrome-api";
 import { ConsentManager } from "./consent";
-import { handleContentRequest } from "./content";
+import { handleContentRequest, inputEvents } from "./content";
 import { Executor, POLICY_KEY } from "./executor";
 import { NetworkCapture } from "./network";
 import { DEFAULT_SITE_POLICY } from "./policy";
@@ -10,6 +10,16 @@ import { SessionTabRegistry } from "./sessions";
 import { RefRegistry } from "./snapshot";
 import { TrustedInput } from "./trusted-input";
 import { Bridge } from "./background";
+
+// jsdom marks no event trusted: the events these tests deliver stand for the
+// browser's input.
+const trustedInput = inputEvents.trusted;
+beforeEach(() => {
+	inputEvents.trusted = () => true;
+});
+afterEach(() => {
+	inputEvents.trusted = trustedInput;
+});
 
 type Callback = (...args: never[]) => unknown;
 
