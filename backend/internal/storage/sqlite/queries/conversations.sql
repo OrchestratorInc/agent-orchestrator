@@ -1313,6 +1313,12 @@ WHERE conversations.id = sqlc.arg(conversation_id)
 UPDATE conversations SET queue_held_turn_id = NULL
 WHERE id = ? AND queue_held_turn_id IS NOT NULL;
 
+-- name: MarkQueuedTurnsReleasedAfter :exec
+-- A provider switch that keeps the queue: the queued turns run on the new agent,
+-- after the switch row at sequence, though their prompts were recorded before it.
+UPDATE conversation_turns SET released_after_sequence = sqlc.arg(sequence)
+WHERE conversation_id = sqlc.arg(conversation_id) AND state = 'queued' AND rolled_back_at IS NULL;
+
 -- name: ReleaseConversationQueueHeldByTurn :exec
 UPDATE conversations SET queue_held_turn_id = NULL
 WHERE id = sqlc.arg(conversation_id) AND queue_held_turn_id = sqlc.arg(turn_id);

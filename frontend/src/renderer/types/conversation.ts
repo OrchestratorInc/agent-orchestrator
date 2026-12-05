@@ -177,7 +177,9 @@ export interface ConversationTurn {
 	 * Where the turn's group sorts when that is not its first loaded item: a
 	 * turn whose prompt is above the loaded part of a history began before
 	 * every prompt in it, so it sorts ahead of them (between the sequence
-	 * before the loaded events and their first).
+	 * before the loaded events and their first). The daemon sets it for a
+	 * message a provider switch released from a held queue: its prompt was
+	 * recorded before the "Switched" row, but it ran on the new agent after it.
 	 */
 	anchorSequence?: number;
 	/**
