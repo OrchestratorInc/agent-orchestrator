@@ -1963,6 +1963,9 @@ func (m *Manager) MarkTerminated(ctx context.Context, id domain.SessionID) error
 		}
 		switch outcome {
 		case terminationApplied, terminationAlreadyApplied:
+			if outcome == terminationApplied && m.agentEvents != nil && ports.StopReported(ctx) {
+				m.agentEvents.SessionStopped(rec)
+			}
 			m.reapSessionContainers(ctx, id)
 			return nil
 		case terminationLaunchChanged:

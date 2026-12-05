@@ -249,8 +249,6 @@ type Service struct {
 	asyncSpawns         asyncSpawnAttempts
 	autoSpawns          autoSpawnBreaker
 	delivery            *deliverytelemetry.Recorder
-	agentEvents         ports.AgentEvents
-	ending              sync.Map
 	logger              *slog.Logger
 	backgroundContext   context.Context
 	agentReadiness      ports.AgentReadinessProvider
@@ -526,9 +524,7 @@ type Deps struct {
 	// Delivery emits ao.sessions.ended on kill and ao.pr.opened on claim. Left
 	// nil, neither is reported from this service.
 	Delivery *deliverytelemetry.Recorder
-	// AgentEvents hears each live session a kill stops. Left nil, none is sent.
-	AgentEvents ports.AgentEvents
-	Logger      *slog.Logger
+	Logger   *slog.Logger
 	// AgentReadiness coordinates advisory native harness checks before launch.
 	AgentReadiness ports.AgentReadinessProvider
 	// BackgroundContext owns best-effort work that must survive an HTTP request
@@ -562,7 +558,7 @@ func NewWithDeps(d Deps) *Service {
 	if backgroundContext == nil {
 		backgroundContext = context.Background()
 	}
-	s := &Service{manager: d.Manager, store: d.Store, prClaimer: d.PRClaimer, scm: d.SCM, tracker: d.Tracker, clock: d.Clock, dataDir: d.DataDir, signalCapable: d.SignalCapable, telemetry: d.Telemetry, milestones: d.Milestones, delivery: d.Delivery, agentEvents: d.AgentEvents, logger: d.Logger, backgroundContext: backgroundContext, agentReadiness: d.AgentReadiness, githubIdentity: d.GithubIdentity, titleRefinementSlots: make(chan struct{}, delegatedTaskTitleConcurrency), titleRefinementCancels: map[domain.SessionID]context.CancelFunc{}, outputTypeReconciler: d.OutputTypeReconciler, artifactDeleter: d.ArtifactDeleter, artifactTracker: d.ArtifactTracker, shareLinks: d.ShareLinks}
+	s := &Service{manager: d.Manager, store: d.Store, prClaimer: d.PRClaimer, scm: d.SCM, tracker: d.Tracker, clock: d.Clock, dataDir: d.DataDir, signalCapable: d.SignalCapable, telemetry: d.Telemetry, milestones: d.Milestones, delivery: d.Delivery, logger: d.Logger, backgroundContext: backgroundContext, agentReadiness: d.AgentReadiness, githubIdentity: d.GithubIdentity, titleRefinementSlots: make(chan struct{}, delegatedTaskTitleConcurrency), titleRefinementCancels: map[domain.SessionID]context.CancelFunc{}, outputTypeReconciler: d.OutputTypeReconciler, artifactDeleter: d.ArtifactDeleter, artifactTracker: d.ArtifactTracker, shareLinks: d.ShareLinks}
 	s.terminalTitles, _ = d.Store.(terminalTitleSource)
 	if s.prClaimer == nil {
 		if w, ok := d.Store.(ports.PRClaimer); ok {
@@ -1123,7 +1119,7 @@ func (s *Service) SpawnOrchestrator(
 		for _, orch := range existing {
 			before, live := s.liveSessionBeforeEnd(retireCtx, orch.ID)
 			_ = s.sendRetireNotice(retireCtx, orch.ID)
-			retireErr := s.manager.RetireForReplacement(retireCtx, orch.ID)
+			retireErr := s.manager.RetireForReplacement(ports.WithStopReport(retireCtx), orch.ID)
 			// A failed cleanup can follow a successful terminal transition.
 			s.recordKillOutcome(retireCtx, before, live, retireErr)
 			if retireErr != nil {
@@ -1456,7 +1452,7 @@ func restoreModeView(mode sessionmanager.RestoreMode) RestoreModeView {
 func (s *Service) Kill(ctx context.Context, id domain.SessionID) (bool, error) {
 	s.cancelTitleRefinement(id)
 	before, live := s.liveSessionBeforeEnd(ctx, id)
-	freed, err := s.manager.Kill(ctx, id)
+	freed, err := s.manager.Kill(ports.WithStopReport(ctx), id)
 	s.recordKillOutcome(ctx, before, live, err)
 	if err != nil {
 		apiErr := toAPIError(err)
@@ -1474,7 +1470,7 @@ func (s *Service) Kill(ctx context.Context, id domain.SessionID) (bool, error) {
 func (s *Service) RequestKill(ctx context.Context, id domain.SessionID) (sessionmanager.KillResult, error) {
 	s.cancelTitleRefinement(id)
 	before, live := s.liveSessionBeforeEnd(ctx, id)
-	result, err := s.manager.RequestKill(ctx, id)
+	result, err := s.manager.RequestKill(ports.WithStopReport(ctx), id)
 	// Terminal intent is acknowledged even while cleanup still runs: the
 	// session has ended for the user, also when a later step then failed.
 	s.recordKillOutcome(ctx, before, live, err)

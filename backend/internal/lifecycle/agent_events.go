@@ -5,13 +5,11 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-// WithAgentEvents reports each turn that ends to the notification webhook.
+// WithAgentEvents reports each turn that ends, and each stop the user asked
+// for, to the notification webhook.
 func WithAgentEvents(sink ports.AgentEvents) Option {
 	return func(m *Manager) { m.agentEvents = sink }
 }
-
-// AgentEvents returns the sink services report session stops to, or nil.
-func (m *Manager) AgentEvents() ports.AgentEvents { return m.agentEvents }
 
 func (m *Manager) reportTurnEnd(rec domain.SessionRecord, event string, failedTurn bool) {
 	if m.agentEvents == nil || rec.IsTerminated {

@@ -1,6 +1,7 @@
 package ports
 
 import (
+	"context"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -57,4 +58,18 @@ type NotificationResolution struct {
 type AgentEvents interface {
 	TurnEnded(rec domain.SessionRecord, failed bool)
 	SessionStopped(rec domain.SessionRecord)
+}
+
+type stopReportKey struct{}
+
+// WithStopReport marks ctx as a stop the user asked for, so the termination it
+// applies is sent to AgentEvents.
+func WithStopReport(ctx context.Context) context.Context {
+	return context.WithValue(ctx, stopReportKey{}, true)
+}
+
+// StopReported reports whether WithStopReport marked ctx.
+func StopReported(ctx context.Context) bool {
+	marked, _ := ctx.Value(stopReportKey{}).(bool)
+	return marked
 }

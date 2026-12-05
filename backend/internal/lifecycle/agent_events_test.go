@@ -10,13 +10,18 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-type fakeAgentEvents struct{ ends []string }
+type fakeAgentEvents struct {
+	ends  []string
+	stops []domain.SessionID
+}
 
 func (f *fakeAgentEvents) TurnEnded(rec domain.SessionRecord, failed bool) {
 	f.ends = append(f.ends, fmt.Sprintf("%s:%v", rec.ID, failed))
 }
 
-func (f *fakeAgentEvents) SessionStopped(domain.SessionRecord) {}
+func (f *fakeAgentEvents) SessionStopped(rec domain.SessionRecord) {
+	f.stops = append(f.stops, rec.ID)
+}
 
 func TestTurnEndsReachTheWebhookOncePerIdleTransition(t *testing.T) {
 	for _, tc := range []struct {
@@ -74,5 +79,25 @@ func TestACompletionOnAnIdleRowIsReportedOnce(t *testing.T) {
 	}
 	if got := strings.Join(events.ends, ","); got != "s-1:false" {
 		t.Fatalf("turn ends = %q, want one finished turn", got)
+	}
+}
+
+func TestOnlyTheTerminationAUserStopAppliesIsReported(t *testing.T) {
+	st := newFakeStore()
+	events := &fakeAgentEvents{}
+	m := New(st, nil, WithAgentEvents(events))
+	for _, id := range []domain.SessionID{"asked", "died"} {
+		st.sessions[id] = domain.SessionRecord{ID: id, ProjectID: "p", Activity: domain.Activity{State: domain.ActivityActive}}
+	}
+	for range 2 {
+		if err := m.MarkTerminated(ports.WithStopReport(ctx), "asked"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := m.MarkTerminated(ctx, "died"); err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(events.stops) != "[asked]" {
+		t.Fatalf("stops = %v, want one for the asked stop", events.stops)
 	}
 }

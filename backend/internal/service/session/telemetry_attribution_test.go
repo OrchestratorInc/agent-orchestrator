@@ -253,14 +253,9 @@ type postTerminationFailure struct {
 	st        *fakeStore
 	terminate bool
 	failure   error
-	during    func()
 }
 
 func (c *postTerminationFailure) end(id domain.SessionID) error {
-	if during := c.during; during != nil {
-		c.during = nil
-		during()
-	}
 	if c.terminate {
 		rec := c.st.sessions[id]
 		rec.IsTerminated = true
@@ -324,46 +319,5 @@ func TestKillReportsEndWhenCleanupFailsAfterTermination(t *testing.T) {
 				}
 			})
 		}
-	}
-}
-
-type stopRecorder struct{ stops []domain.SessionID }
-
-func (s *stopRecorder) TurnEnded(domain.SessionRecord, bool)    {}
-func (s *stopRecorder) SessionStopped(rec domain.SessionRecord) { s.stops = append(s.stops, rec.ID) }
-
-func TestOnlyTheKillThatEndsASessionReportsItsStop(t *testing.T) {
-	for _, tc := range []struct {
-		name    string
-		failure error
-		overlap bool
-		want    int
-	}{
-		{name: "this kill ended it", want: 1},
-		{name: "another kill was already running", failure: sessionmanager.ErrOperationInProgress},
-		{name: "a second kill overlaps it", overlap: true, want: 1},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			st := newFakeStore()
-			st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Activity: domain.Activity{State: domain.ActivityActive}}
-			stops := &stopRecorder{}
-			cmd := &postTerminationFailure{fakeCommander: &fakeCommander{}, st: st, terminate: true, failure: tc.failure}
-			svc := NewWithDeps(Deps{Manager: cmd, Store: st, Delivery: deliverytelemetry.New(&fakeTelemetrySink{}, deliveryFakeStore{}), AgentEvents: stops})
-			if tc.overlap {
-				cmd.during = func() { _, _ = svc.Kill(context.Background(), "mer-1") }
-			}
-			_, _ = svc.RequestKill(context.Background(), "mer-1")
-			if len(stops.stops) != tc.want {
-				t.Fatalf("stops = %v, want %d", stops.stops, tc.want)
-			}
-			rec := st.sessions["mer-1"]
-			rec.IsTerminated = false
-			st.sessions["mer-1"] = rec
-			cmd.failure = nil
-			_, _ = svc.RequestKill(context.Background(), "mer-1")
-			if len(stops.stops) != tc.want+1 {
-				t.Fatalf("after a restore, stops = %v, want %d", stops.stops, tc.want+1)
-			}
-		})
 	}
 }

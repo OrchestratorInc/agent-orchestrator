@@ -438,7 +438,6 @@ func startSession(ctx context.Context, cfg config.Config, runtime runtimeselect.
 		Telemetry:         telemetry,
 		Milestones:        installMilestones(cfg),
 		Delivery:          lcm.DeliveryTelemetry(),
-		AgentEvents:       lcm.AgentEvents(),
 		Logger:            log,
 		BackgroundContext: ctx,
 		AgentReadiness:    agentReadiness,
