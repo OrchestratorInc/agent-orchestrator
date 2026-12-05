@@ -30,7 +30,7 @@ import {
 	type ComposerSuggestion,
 } from "./composerSuggestions";
 import { ComposerSuggestionPanel } from "./ComposerSuggestionPanel";
-import { ChatAttachmentMenu } from "./ChatAttachmentMenu";
+import { ChatAttachmentMenu, ComposerMenuAnchor } from "./ChatAttachmentMenu";
 import { ComposerAttachmentTray } from "./ComposerAttachmentTray";
 import { ComposerGlass, composerGlassSupported } from "./composer-glass";
 import { ComposerStartingShimmer } from "./ComposerStartingShimmer";
@@ -1061,6 +1061,7 @@ function Composer({
 			}}>
 				<ComposerGlass radius={COMPOSER_RADIUS} />
 				{starting && !stopped ? <ComposerStartingShimmer /> : null}
+				<ComposerMenuAnchor>
 				{quotes.length ? <ScrollView style={styles.quotes} keyboardShouldPersistTaps="handled">
 					{quotes.map((quote) => <View key={quote.id} style={styles.quote}>
 						<Text numberOfLines={2} style={styles.quoteText} accessibilityLabel={`Quoted response: ${quote.text}`}>{quote.text}</Text>
@@ -1128,6 +1129,7 @@ function Composer({
 				{effort.open && pillHeight ? <EffortSliderOverlay choices={effort.choices} onChoose={effort.choose} onRelease={effort.release} bottom={pillHeight} /> : null}
 				{/* The session's PR list floats in the same place, over the chips. */}
 				{prList.open && pillHeight && pullRequests && onOpenPullRequest ? <PullRequestPickerOverlay bottom={pillHeight} rows={pullRequests.rows} onChoose={(pr) => { closePRList(); onOpenPullRequest(pr); }} /> : null}
+				</ComposerMenuAnchor>
 			</View>}
 		</Animated.View>
 	);
