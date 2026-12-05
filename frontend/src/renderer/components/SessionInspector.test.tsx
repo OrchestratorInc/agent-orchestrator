@@ -1895,6 +1895,22 @@ describe("SessionInspector PR section", () => {
     expect(side.queryByRole("img", { name: /passed/ })).not.toBeInTheDocument();
   });
 
+  it("keeps a focused check link focused when a refresh reorders the checks", async () => {
+    const run = (name: string, status: "passed" | "failed" | "in_progress") => ({ name, status, url: `https://github.com/acme/repo/runs/${name}` });
+    const before = { ...conversationPR(), ci: { autoInjectCI: true, state: "pending" as const, failingChecks: [], checks: [run("build", "in_progress"), run("lint", "passed"), run("unit", "passed")] } };
+    const { queryClient } = servePRTab(before);
+    const side = within(await screen.findByTestId("pr-tab-side"));
+    const lint = side.getByRole("link", { name: "lint" });
+    lint.focus();
+    expect(lint).toHaveFocus();
+    // build finishes and fails: it stays first, and a new failure ahead of lint shifts it down a row.
+    act(() => seedPRSummaries(queryClient, [{ ...before, ci: { ...before.ci, state: "failing", checks: [run("build", "failed"), run("e2e", "failed"), run("lint", "passed"), run("unit", "passed")] } }]));
+    await waitFor(() => expect(within(side.getByRole("list", { name: "Checks" })).getAllByRole("listitem")[1]).toHaveTextContent("e2e"));
+    // The same link element is still there and still focused, not remounted.
+    expect(side.getByRole("link", { name: "lint" })).toBe(lint);
+    expect(lint).toHaveFocus();
+  });
+
   // A cancelled run with no replacement leaves CI "unknown", with the run among the failures.
   it("names a cancelled run when CI is unknown and only the failures are listed", async () => {
     servePRTab({ ...conversationPR(), ci: { autoInjectCI: true, state: "unknown", failingChecks: [{ name: "e2e", status: "cancelled", conclusion: "cancelled", url: "https://github.com/acme/repo/runs/9" }], checks: [] } });

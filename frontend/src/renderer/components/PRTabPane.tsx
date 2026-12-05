@@ -16,7 +16,7 @@ import type { WorkspaceSession } from "../types/workspace";
 import { GitHubIcon } from "./GitHubIcon";
 import { blockReasonLabel, PRActionButton, PRStateMenu, stackBlockReasonLabel } from "./PRActions";
 import { AppLink } from "./AppLink";
-import { checkKey, checkTone, listedChecks, sortedChecks } from "./PRCardDetails";
+import { checkKeys, checkTone, listedChecks, sortedChecks } from "./PRCardDetails";
 import { PRAvatar, PRComments, prCommentCount } from "./PRComments";
 import { PRDescriptionBody } from "./PRDescriptionBody";
 import { prStateIcon } from "./PRPills";
@@ -155,6 +155,7 @@ function PRTabSide({ detailsFailed, hostId, pr, session, sidebar = false }: { de
 	const [allChecksShown, setAllChecksShown] = useState(false);
 	const hiddenChecks = checks.length - PR_TAB_CHECKS_SHOWN;
 	const shownChecks = allChecksShown ? checks : checks.slice(0, PR_TAB_CHECKS_SHOWN);
+	const shownKeys = checkKeys(shownChecks);
 	const checksListId = useId();
 	// Checks that were skipped have no say, so they don't count against the total.
 	const decidingChecks = checks.filter((check) => checkTone[check.status].key !== "skipped");
@@ -208,7 +209,7 @@ function PRTabSide({ detailsFailed, hostId, pr, session, sidebar = false }: { de
 							{shownChecks.map((check, index) => {
 								const tone = checkTone[check.status];
 								return (
-									<li className={sideRowClass} key={checkKey(check, index)}>
+									<li className={sideRowClass} key={shownKeys[index]}>
 										<CheckStateGlyph size="sm" state={tone.key} />
 										{check.url ? <AppLink className={sideLinkClass} href={check.url} noHoverPreview rel="noopener noreferrer" target="_blank">{check.name}</AppLink> : <span className="min-w-0 truncate">{check.name}</span>}
 										<span className="sr-only">{t(`pr.checks.status.${tone.key}`)}</span>
