@@ -37,6 +37,52 @@ export interface CloudSignInContext {
 	 * so the desktop app can link that website visit to the account.
 	 */
 	webDistinctId?: string;
+	/**
+	 * That visit's first touch (where the visitor first came from), as the
+	 * website recorded it in the same cookie. Only with `webDistinctId`.
+	 */
+	webFirstTouch?: WebFirstTouch;
+}
+
+/**
+ * The website's first-touch properties the return page may pass on, under the
+ * names the website records them with (ao-landing launch/registration.ts).
+ */
+export const WEB_FIRST_TOUCH_KEYS = [
+	"first_touch_source",
+	"first_touch_source_detail",
+	"first_touch_medium",
+	"first_touch_campaign",
+	"first_touch_content",
+	"first_touch_referring_domain",
+	"first_touch_landing_path",
+	"first_touch_redirected_from",
+	"first_touch_in_app_browser",
+	"first_touch_date",
+] as const;
+
+export type WebFirstTouchKey = (typeof WEB_FIRST_TOUCH_KEYS)[number];
+export type WebFirstTouch = Partial<Record<WebFirstTouchKey, string>>;
+
+// The same rule the website's return page applies: at most 200 of the
+// characters its channel names, domains, paths, UTM slugs and dates use. An
+// email, markup or anything typed into a form cannot pass.
+const WEB_FIRST_TOUCH_VALUE_PATTERN = /^[A-Za-z0-9 ._:/~%+-]{1,200}$/;
+const WEB_FIRST_TOUCH_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * The website first touch among `read`'s values: only the known keys, only
+ * plain values, and a day-only date. Undefined when none is left.
+ */
+export function pickWebFirstTouch(read: (key: WebFirstTouchKey) => unknown): WebFirstTouch | undefined {
+	const picked: WebFirstTouch = {};
+	for (const key of WEB_FIRST_TOUCH_KEYS) {
+		const value = read(key);
+		if (typeof value !== "string" || !WEB_FIRST_TOUCH_VALUE_PATTERN.test(value)) continue;
+		if (key === "first_touch_date" && !WEB_FIRST_TOUCH_DATE_PATTERN.test(value)) continue;
+		picked[key] = value;
+	}
+	return Object.keys(picked).length > 0 ? picked : undefined;
 }
 
 /**

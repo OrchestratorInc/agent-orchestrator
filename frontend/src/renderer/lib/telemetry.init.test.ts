@@ -753,6 +753,78 @@ describe("linking a website visit at sign-in", () => {
 		expect(JSON.stringify(properties)).not.toContain(userA.email);
 	});
 
+	it("records the visit's first touch on the event and sets it once on the person", async () => {
+		const firstTouch = { first_touch_source: "x", first_touch_landing_path: "/compare/cursor/", first_touch_date: "2026-11-30" };
+		const { noteCloudSignInWebVisitor, identifyCloudUser } = await load();
+		noteCloudSignInWebVisitor(userA.id, VISITOR, firstTouch);
+		await identifyCloudUser(userA);
+		await vi.waitFor(() => expect(linkEvents()).toHaveLength(1));
+
+		const [, properties] = linkEvents()[0];
+		expect(properties).toMatchObject({ website_distinct_id: VISITOR, install_id: "ins_test", ...firstTouch });
+		// $set_once: the first website touch the person was linked with stays.
+		expect(properties.$set_once).toEqual(firstTouch);
+		expect(posthogStub.alias).toHaveBeenCalledTimes(1);
+	});
+
+	it("keeps only the known first-touch keys with plain values", async () => {
+		const { noteCloudSignInWebVisitor, identifyCloudUser } = await load();
+		noteCloudSignInWebVisitor(userA.id, VISITOR, {
+			first_touch_source: "github",
+			first_touch_campaign: "someone@example.com",
+			first_touch_content: "<script>",
+			first_touch_medium: "x".repeat(201),
+			first_touch_date: "last week",
+			first_touch_referring_domain: 42,
+			first_touch_email: "x",
+			email: "a@example.com",
+		});
+		await identifyCloudUser(userA);
+		await vi.waitFor(() => expect(linkEvents()).toHaveLength(1));
+
+		const [, properties] = linkEvents()[0];
+		expect(properties.$set_once).toEqual({ first_touch_source: "github" });
+		expect(Object.keys(properties).filter((key) => key.startsWith("first_touch_"))).toEqual(["first_touch_source"]);
+		expect(JSON.stringify(properties)).not.toMatch(/example\.com|script|last week/);
+	});
+
+	it.each([
+		["no first touch", undefined],
+		["a first touch with nothing plain", { first_touch_source: "a@b.c" }],
+		["a value that is not an object", "x"],
+		["an array", ["first_touch_source"]],
+	])("sets nothing on the person for %s", async (_name, firstTouch) => {
+		const { noteCloudSignInWebVisitor, identifyCloudUser } = await load();
+		noteCloudSignInWebVisitor(userA.id, VISITOR, firstTouch);
+		await identifyCloudUser(userA);
+		await vi.waitFor(() => expect(linkEvents()).toHaveLength(1));
+		const [, properties] = linkEvents()[0];
+		expect(properties.website_distinct_id).toBe(VISITOR);
+		expect(properties).not.toHaveProperty("$set_once");
+		expect(Object.keys(properties).some((key) => key.startsWith("first_touch_"))).toBe(false);
+	});
+
+	it("sends no first touch without a website id, or while analytics are opted out", async () => {
+		const firstTouch = { first_touch_source: "x" };
+		const { noteCloudSignInWebVisitor, identifyCloudUser, applyAnalyticsOptOut, captureRendererEvent, initTelemetry } = await load();
+		noteCloudSignInWebVisitor(userA.id, undefined, firstTouch);
+		noteCloudSignInWebVisitor(userA.id, "null", firstTouch);
+		await identifyCloudUser(userA);
+		// Straight to the event, a first touch without the id is dropped too.
+		await captureRendererEvent(EVENT, firstTouch);
+		expect(posthogStub.alias).not.toHaveBeenCalled();
+		const sent = posthogStub.capture.mock.calls as unknown as [string, Record<string, unknown>][];
+		expect(sent.some(([, properties]) => properties && ("$set_once" in properties || "first_touch_source" in properties))).toBe(false);
+
+		await initTelemetry();
+		await applyAnalyticsOptOut(true);
+		noteCloudSignInWebVisitor(userA.id, VISITOR, firstTouch);
+		await applyAnalyticsOptOut(false);
+		await identifyCloudUser(userA);
+		expect(posthogStub.alias).not.toHaveBeenCalled();
+		expect(linkEvents().filter(([, properties]) => "$set_once" in properties)).toHaveLength(0);
+	});
+
 	it("does not link again on a later identify of the same user, or after an opt-out and opt-in", async () => {
 		const { noteCloudSignInWebVisitor, identifyCloudUser, applyAnalyticsOptOut } = await load();
 		noteCloudSignInWebVisitor(userA.id, VISITOR);

@@ -307,6 +307,59 @@ describe("native WorkOS authentication", () => {
       expect(invalid.account).toEqual(without.account);
     });
 
+    it("hands over the visit's first touch with the id, under the website's names", async () => {
+      const firstTouch = {
+        first_touch_source: "x",
+        first_touch_source_detail: "creator-alice",
+        first_touch_medium: "social",
+        first_touch_campaign: "Launch Week 2026-11",
+        first_touch_content: "thread-1",
+        first_touch_referring_domain: "app:com.slack",
+        first_touch_landing_path: "/compare/cursor/",
+        first_touch_redirected_from: "useao.dev",
+        first_touch_in_app_browser: "threads",
+        first_touch_date: "2026-11-30",
+      };
+      const query = Object.entries(firstTouch).map(([key, value]) => `&${key}=${encodeURIComponent(value)}`).join("");
+      const without = await signInWith("");
+      await signOutCloud(dataDir);
+      mocks.authenticateWithCode.mockClear();
+      const withFirstTouch = await signInWith(`&web_distinct_id=${VISITOR}${query}`);
+
+      expect(withFirstTouch.result).toEqual({ account: withFirstTouch.result?.account, signIn: { webDistinctId: VISITOR, webFirstTouch: firstTouch } });
+      // Signing in goes exactly as without it.
+      expect(withFirstTouch.exchange).toEqual(without.exchange);
+      expect(withFirstTouch.store).toEqual(without.store);
+      expect(withFirstTouch.account).toEqual(without.account);
+    });
+
+    it("keeps only the known first-touch keys with plain values", async () => {
+      const { result } = await signInWith(
+        `&web_distinct_id=${VISITOR}` +
+          "&first_touch_source=github" +
+          "&first_touch_campaign=someone%40example.com" +
+          "&first_touch_content=%3Cscript%3E" +
+          "&first_touch_medium=caf%C3%A9" +
+          `&first_touch_landing_path=${"a".repeat(201)}` +
+          "&first_touch_date=yesterday" +
+          "&first_touch_email=x" +
+          "&utm_source=x",
+      );
+      expect(result?.signIn).toEqual({ webDistinctId: VISITOR, webFirstTouch: { first_touch_source: "github" } });
+    });
+
+    it("hands over no first touch without a well-formed id", async () => {
+      const first = await signInWith("&first_touch_source=x&first_touch_date=2026-11-30");
+      expect(first.result?.signIn).toEqual({});
+      await signOutCloud(dataDir);
+      const second = await signInWith("&web_distinct_id=undefined&first_touch_source=x");
+      expect(second.result?.signIn).toEqual({});
+      await signOutCloud(dataDir);
+      // An id with nothing plain left of its first touch carries none.
+      const third = await signInWith(`&web_distinct_id=${VISITOR}&first_touch_source=a%40b.c`);
+      expect(third.result?.signIn).toEqual({ webDistinctId: VISITOR });
+    });
+
     it("accepts the longest id the website sends", async () => {
       const { result } = await signInWith(`&web_distinct_id=${"a".repeat(200)}`);
       expect(result?.signIn?.webDistinctId).toBe("a".repeat(200));
