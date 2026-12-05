@@ -195,6 +195,7 @@ type AppSetting struct {
 	LimitHistory         bool
 	CommitAttribution    bool
 	SkillSharing         bool
+	BotsExperience       bool
 }
 
 type Automation struct {
@@ -222,6 +223,7 @@ type Automation struct {
 	HookSignatureHeader string
 	HookFilters         string
 	HookDedupeKey       string
+	ContinueSession     bool
 }
 
 type AutomationRun struct {
@@ -493,17 +495,6 @@ type ConversationTurn struct {
 	BatchDeliveryKind     string
 	BatchDeliverySteerID  string
 	ArtifactsJson         string
-}
-
-type Cue struct {
-	ID        domain.CueID
-	ProjectID domain.ProjectID
-	Name      string
-	Type      domain.CueType
-	Command   string
-	Prompt    string
-	CreatedAt time.Time
-	UpdatedAt time.Time
 }
 
 type DeletedSessionAccountUsage struct {
@@ -897,7 +888,6 @@ type Session struct {
 	MovedTo                          string
 	MoveConversationPlaced           int64
 	MoveStarted                      string
-	ProvisionErrorID                 string
 	BotID                            *domain.BotID
 	BotRepoID                        *domain.BotRepoID
 	ParentSessionID                  *domain.SessionID
@@ -936,6 +926,12 @@ type SessionArtifactVersion struct {
 	Source       string
 	Harness      string
 	RestoredFrom int64
+}
+
+type SessionBotRepo struct {
+	SessionID domain.SessionID
+	BotRepoID domain.BotRepoID
+	Position  int64
 }
 
 type SessionCleanupFact struct {

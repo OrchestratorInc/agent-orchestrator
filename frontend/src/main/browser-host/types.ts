@@ -432,6 +432,8 @@ export type BrowserViewHost = {
   clearProfileData: (profileId: BrowserProfileId) => Promise<void>;
   // Whether browser-owned UI was the most recently used application surface.
   isLastUsedBrowser: () => boolean;
+  // Whether `contents` is a page whose annotation composer may dictate right now.
+  isAnnotationDictationSender: (contents: Pick<WebContents, "id">) => boolean;
   // Whether any Browser panel is on screen with a page in it.
   hasVisiblePanel: () => boolean;
   // Refresh the live page after raising the transparent shell for an overlay.
@@ -519,6 +521,8 @@ export type BrowserEntry = {
     { session: BrowserAnnotationSession; token: string }
   >;
   annotationTheme?: BrowserAnnotationModeInput["theme"];
+  // Whether the annotation composer may offer dictation (macOS only).
+  annotationDictation?: boolean;
   documentGeneration: number;
   navigationGeneration: number;
   blockedNavigationGeneration: number;

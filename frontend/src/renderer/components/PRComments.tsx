@@ -9,7 +9,7 @@ import { useAddTextToChat } from "../lib/chat-context-bus";
 import { formatTimeCompact } from "../lib/format-time";
 import { getGitHubStatus } from "../lib/github-daemon";
 import { clientForSessionHost } from "../lib/host-clients";
-import { prCheckedOut, prThreadDiffUrl } from "../lib/pr-display";
+import { prCheckedOut, prDetailsStatus, prDetailsStatusMessage, prThreadDiffUrl } from "../lib/pr-display";
 import { usePRViewEnabled } from "../lib/pr-view";
 import { cn } from "../lib/utils";
 import { sanitizeWorkerMessagePart } from "../lib/worker-message";
@@ -43,7 +43,7 @@ const time = (value?: string | null) => {
 // The Reviews tab's fold header, so the PR's folded groups read as the same
 // family as its open and resolved review comments. A button takes its parent's
 // font (styles.css), so the containers carry the text size.
-const foldHeaderClass = "flex min-h-8 w-full min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-left text-xs font-medium leading-none text-muted-foreground transition-colors hover:bg-interactive-hover/20 hover:text-foreground";
+const foldHeaderClass = "flex min-h-8 w-full min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-left text-xs font-medium leading-4 text-muted-foreground transition-colors hover:bg-interactive-hover/20 hover:text-foreground";
 const iconActionClass = "inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-interactive-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60";
 // A card's action is a quiet word under its text.
 const footActionClass = "inline-flex h-6 items-center gap-1.5 rounded-md font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 disabled:opacity-60";
@@ -325,7 +325,7 @@ function useAttachmentConsent(location: string) {
 }
 
 export function PRComments({ detailsFailed, hostId, onViewInDiff, pr, session }: {
-	/** The one read of a PR's missing details failed (see usePRDetailsLoad). */
+	/** The reads of a PR's missing details failed (see usePRDetailsLoad). */
 	detailsFailed?: boolean;
 	hostId?: string;
 	/** Opens a review thread's file in the diff at its line. */
@@ -334,6 +334,7 @@ export function PRComments({ detailsFailed, hostId, onViewInDiff, pr, session }:
 	session: WorkspaceSession;
 }) {
 	const { t } = useTranslation();
+	const detailsStatus = prDetailsStatus(pr, { cloud: Boolean(session.cloud), failed: detailsFailed });
 	// Only the PR view's review draws threads on their lines; without it View in diff opens the file at the line.
 	const prView = usePRViewEnabled();
 	const [replying, setReplying] = useState<string | null>(null);
@@ -644,7 +645,7 @@ export function PRComments({ detailsFailed, hostId, onViewInDiff, pr, session }:
 		<div className="flex min-w-0 flex-col gap-3 text-sm" data-testid="pr-comments">
 			{consent.dialog}
 			{items.length === 0 ? (
-				<p className="m-0 px-0.5 text-xs text-passive">{pr.detailsObservedAt ? t("pr.comments.none") : detailsFailed ? t("pr.description.unavailable") : t("pr.description.pending")}</p>
+				<p className="m-0 px-0.5 text-xs text-passive">{detailsStatus ? t(prDetailsStatusMessage[detailsStatus]) : t("pr.comments.none")}</p>
 			) : null}
 			{main.length > 0 ? <div className="flex min-w-0 flex-col gap-3" data-testid="pr-comments-main">{[...main].reverse().map(card)}</div> : null}
 			<Fold count={resolved.length} defaultOpen={false} label={t("pr.comments.resolvedThreads")} testId="pr-comments-resolved">{resolved.map(card)}</Fold>

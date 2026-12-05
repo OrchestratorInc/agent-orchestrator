@@ -41,7 +41,7 @@ import { UserAvatar } from "./UserAvatar";
 
 // Usage telemetry names for each inspector view: the desktop's
 // `inspector_<name>` surfaces and `inspector.tab_<name>` controls.
-const INSPECTOR_TELEMETRY_NAMES: Record<InspectorView, string> = {
+const INSPECTOR_TELEMETRY_NAMES: Record<InspectorPanel, string> = {
 	summary: "summary",
 	reviews: "reviews",
 	browser: "browser",
@@ -51,9 +51,19 @@ const INSPECTOR_TELEMETRY_NAMES: Record<InspectorView, string> = {
 	files: "files",
 	artifacts: "artifacts",
 	task: "background_tasks",
+	computerUse: "computer_use",
+	pr: "pr",
 };
 
-export type InspectorView = "summary" | "reviews" | "browser" | "device" | "sideChat" | "subagents" | "files" | "artifacts" | "task";
+/** The kinds of panel the inspector can show. */
+export type InspectorPanel = "summary" | "reviews" | "browser" | "device" | "sideChat" | "subagents" | "files" | "artifacts" | "task" | "computerUse" | "pr";
+/** A tab's id: a panel, or one pull request's own tab (`pr:<url>`), so several can be open at once. */
+export type InspectorView = InspectorPanel | `pr:${string}`;
+
+/** The panel a tab shows: every `pr:<url>` tab is a "pr" panel. */
+export function inspectorViewKind(view: InspectorView): InspectorPanel {
+	return view.startsWith("pr:") ? "pr" : view as InspectorPanel;
+}
 
 export type InspectorTab = {
 	badge?: boolean;
@@ -65,6 +75,8 @@ export type InspectorTab = {
 	icon: ReactNode;
 	id: InspectorView;
 	label: string;
+	/** A steady status dot on the icon (its colour class), e.g. a PR's failing checks. */
+	statusDotClassName?: string;
 };
 
 export type InspectorLauncherItem = {
@@ -190,6 +202,7 @@ export function SessionInspectorShellView({
 	browserView,
 	closeTabLabel,
 	deviceView,
+	computerUseView,
 	sideChatView,
 	subagentsView,
 	filesView,
@@ -208,6 +221,7 @@ export function SessionInspectorShellView({
 	onOpenLauncherTab,
 	onReorderTabs,
 	onViewChange,
+	prView,
 	reviewsView,
 	summaryView,
 	tabStripRef,
@@ -222,6 +236,7 @@ export function SessionInspectorShellView({
 	browserView?: ReactNode;
 	closeTabLabel?: (label: string) => string;
 	deviceView?: ReactNode;
+	computerUseView?: ReactNode;
 	sideChatView?: ReactNode;
 	subagentsView?: ReactNode;
 	filesView?: ReactNode;
@@ -244,6 +259,8 @@ export function SessionInspectorShellView({
 	/** Reorders open modular tabs when dragged horizontally in the tab strip. */
 	onReorderTabs?: (orderedIds: InspectorView[]) => void;
 	onViewChange: (view: InspectorView) => void;
+	/** A pull request's own view (description, comments, checks), opened from its card. */
+	prView?: ReactNode;
 	reviewsView?: ReactNode;
 	summaryView?: ReactNode;
 	/** Optional ref to the horizontally scrolling modular tab strip (e.g. for edge fades & wheel scroll). */
@@ -259,6 +276,7 @@ export function SessionInspectorShellView({
 	const [draggingTab, setDraggingTab] = useState(false);
 	const prefersReducedMotion = Boolean(useReducedMotion());
 	const modular = launcherTabs !== undefined;
+	const activeKind = inspectorViewKind(activeView);
 	const launcherOpen = modular && (launcherOpenProp ?? internalLauncherOpen);
 	const newTabOpen = modular && ((newTabOpenProp ?? internalNewTabOpen) || launcherOpen);
 	const setLauncherOpen = (next: boolean) => {
@@ -408,9 +426,9 @@ export function SessionInspectorShellView({
 											<button
 												aria-label={tab.label}
 												aria-selected={selected}
-												data-telemetry-id={`inspector.tab_${INSPECTOR_TELEMETRY_NAMES[tab.id]}`}
+												data-telemetry-id={`inspector.tab_${INSPECTOR_TELEMETRY_NAMES[inspectorViewKind(tab.id)]}`}
 												className={cn(
-													"inline-flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 text-control leading-none outline-none in-data-dragging:cursor-grabbing!",
+													"inline-flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 text-control leading-4 outline-none in-data-dragging:cursor-grabbing!",
 													closable ? "pl-2 pr-1.5" : "px-2",
 												)}
 												onClick={() => {
@@ -437,6 +455,12 @@ export function SessionInspectorShellView({
 															<span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-primary opacity-75" />
 															<span className="relative inline-flex size-dot-sm rounded-full bg-primary ring-2 ring-background" />
 														</span>
+													) : tab.statusDotClassName ? (
+														<span
+															aria-hidden="true"
+															className={cn("absolute -right-0.5 -top-0.5 inline-flex size-dot-sm rounded-full ring-2 ring-background", tab.statusDotClassName)}
+															data-testid="inspector-tab-status-dot"
+														/>
 													) : null}
 												</span>
 												<span className="truncate">{tab.displayLabel ?? tab.label}</span>
@@ -525,7 +549,7 @@ export function SessionInspectorShellView({
 										<button
 											aria-label={resolvedNewTabLabel}
 											aria-selected={launcherOpen}
-											className="inline-flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 pl-2 pr-1.5 text-control leading-none outline-none"
+											className="inline-flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 pl-2 pr-1.5 text-control leading-4 outline-none"
 											onClick={() => setLauncherOpen(true)}
 											onKeyDown={(event) => selectAdjacentTab(event, tabs.length)}
 											role="tab"
@@ -598,7 +622,7 @@ export function SessionInspectorShellView({
 								key={tab.id}
 								type="button"
 								role="tab"
-								data-telemetry-id={`inspector.tab_${INSPECTOR_TELEMETRY_NAMES[tab.id]}`}
+								data-telemetry-id={`inspector.tab_${INSPECTOR_TELEMETRY_NAMES[inspectorViewKind(tab.id)]}`}
 								aria-selected={activeView === tab.id}
 								tabIndex={activeView === tab.id ? 0 : -1}
 								className={cn(
@@ -659,17 +683,18 @@ export function SessionInspectorShellView({
 					inspectorBodyBaseClass,
 					!isVisible && "invisible pointer-events-none",
 					launcherOpen && "flex flex-col overflow-y-auto p-0",
-					!launcherOpen && activeView !== "browser" && activeView !== "files" && activeView !== "sideChat" && activeView !== "subagents" && activeView !== "artifacts" && activeView !== "task" && activeView !== "device" && inspectorScrollableBodyClass,
+					!launcherOpen && activeKind !== "browser" && activeKind !== "files" && activeKind !== "sideChat" && activeKind !== "subagents" && activeKind !== "artifacts" && activeKind !== "task" && activeKind !== "device" && activeKind !== "computerUse" && activeKind !== "pr" && inspectorScrollableBodyClass,
 					// Read-only details opt out of the app-wide `user-select: none` so they can be copied.
-					!launcherOpen && (activeView === "summary" || activeView === "reviews") && "select-text",
-					!launcherOpen && (activeView === "sideChat" || activeView === "subagents" || activeView === "artifacts" || activeView === "task" || activeView === "device") && "p-0 overflow-hidden",
+					!launcherOpen && (activeKind === "summary" || activeKind === "reviews" || activeKind === "pr") && "select-text",
+					// The PR view scrolls itself, under its own sticky tabs.
+					!launcherOpen && (activeKind === "sideChat" || activeKind === "subagents" || activeKind === "artifacts" || activeKind === "task" || activeKind === "device" || activeKind === "computerUse" || activeKind === "pr") && "p-0 overflow-hidden",
 					!launcherOpen && activeView === "browser" &&
 						!browserPoppedOut &&
 						"session-inspector__body--browser p-0 overflow-hidden [&>[role=tabpanel]]:border-0 [&>[role=tabpanel]]:rounded-none",
 					!launcherOpen && activeView === "files" && "p-0 overflow-hidden [&>[role=tabpanel]]:h-full",
 				)}
 				inert={!isVisible}
-				data-telemetry-surface={`inspector_${INSPECTOR_TELEMETRY_NAMES[activeView]}`}
+				data-telemetry-surface={`inspector_${INSPECTOR_TELEMETRY_NAMES[activeKind]}`}
 			>
 				{launcherOpen ? (
 					<div
@@ -688,9 +713,10 @@ export function SessionInspectorShellView({
 									data-testid={`inspector-launcher-item-${item.id}`}
 									key={item.id}
 									onClick={() => {
-										closeNewTab();
+										// Open first: closing the New tab when it stands alone closes the sidebar.
 										if (onOpenLauncherTab) onOpenLauncherTab(item.id);
 										else onViewChange(item.id);
+										closeNewTab();
 									}}
 									type="button"
 								>
@@ -731,6 +757,8 @@ export function SessionInspectorShellView({
 						{activeView === "files" ? filesView : null}
 						{activeView === "artifacts" ? artifactsView : null}
 						{activeView === "task" ? taskView : null}
+						{activeView === "computerUse" ? computerUseView : null}
+						{activeKind === "pr" ? prView : null}
 					</>
 				)}
 			</div>
@@ -790,7 +818,7 @@ export function InspectorSection({
 						 * `:last-child` makes Chromium restyle the whole document whenever a node is
 						 * added to <body>, which every tooltip and hover card does.
 						 */}
-						<div className="min-w-0 px-3 pt-0.5 pb-3.5 [:last-child>*>&]:pb-0" id={contentId}>
+						<div className="min-w-0 px-3 pt-0.5 pb-3.5 [:last-child>*>&]:pb-0" data-inspector-section-body="" id={contentId}>
 							{surface ? <div className="overflow-hidden bg-settings-row py-1">{children}</div> : children}
 						</div>
 					</motion.div>
@@ -844,8 +872,11 @@ export function SessionInspectorSummaryView({
 }) {
 	return (
 		// An empty footer is still the last child, so the section above it drops
-		// its bottom padding here, as it would if it were last.
-		<div className="[&>section:has(+[data-inspector-footer]:empty:last-child)>*>div]:pb-0" role="tabpanel">
+		// its bottom padding here, as it would if it were last. The padded body is
+		// matched by its attribute, not as `div`: a bare tag after a `:has()` makes
+		// Chromium restyle every div under a changed node, the whole chat on each
+		// streamed row.
+		<div className="[&>section:has(+[data-inspector-footer]:empty:last-child)>*>[data-inspector-section-body]]:pb-0" role="tabpanel">
 			{workers}
 			{context}
 			{branch}
@@ -1379,7 +1410,7 @@ function ReviewDisclosure({
 				onClick={() => setOpen((current) => !current)}
 				type="button"
 			>
-				<ChevronIcon className="size-icon-sm shrink-0 text-passive" direction={open ? "down" : "right"} />
+				<ChevronIcon className="mt-[1.65px] size-icon-sm shrink-0 text-passive" direction={open ? "down" : "right"} />
 					<span className="flex min-w-0 flex-1 flex-col gap-0.5">
 					<span className="whitespace-normal break-words text-sm-md font-semibold leading-snug text-foreground" title={title}>
 						{title}
@@ -1533,7 +1564,7 @@ function ReviewHistoryPager({
 		<div className="flex min-w-0 gap-1.5">
 			{onCollapse ? (
 				<button
-					className="flex min-h-8 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-md border border-dashed border-border px-2 py-1.5 text-xs font-medium leading-none text-muted-foreground transition-colors hover:border-border-strong hover:bg-interactive-hover/30 hover:text-foreground"
+					className="flex min-h-8 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-md border border-dashed border-border px-2 py-1.5 text-xs font-medium leading-4 text-muted-foreground transition-colors hover:border-border-strong hover:bg-interactive-hover/30 hover:text-foreground"
 					onClick={onCollapse}
 					type="button"
 				>
@@ -1543,7 +1574,7 @@ function ReviewHistoryPager({
 			) : null}
 			{remaining > 0 && onLoadMore ? (
 				<button
-					className="flex min-h-8 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-md border border-dashed border-border px-2 py-1.5 text-xs font-medium leading-none text-muted-foreground transition-colors hover:border-border-strong hover:bg-interactive-hover/30 hover:text-foreground"
+					className="flex min-h-8 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-md border border-dashed border-border px-2 py-1.5 text-xs font-medium leading-4 text-muted-foreground transition-colors hover:border-border-strong hover:bg-interactive-hover/30 hover:text-foreground"
 					onClick={onLoadMore}
 					type="button"
 				>
@@ -1707,7 +1738,7 @@ function GithubInlineComments({
 	if (comments.length === 0) return null;
 	return (
 		<section className="min-w-0" data-testid="github-inline-comments">
-			<button aria-expanded={open} className="flex min-h-8 w-full min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-left text-xs font-medium leading-none text-muted-foreground transition-colors hover:bg-interactive-hover/20 hover:text-foreground" onClick={() => setOpen((current) => !current)} type="button">
+			<button aria-expanded={open} className="flex min-h-8 w-full min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-left text-xs font-medium leading-4 text-muted-foreground transition-colors hover:bg-interactive-hover/20 hover:text-foreground" onClick={() => setOpen((current) => !current)} type="button">
 				<ChevronIcon className="size-icon-2xs shrink-0" direction={open ? "down" : "right"} />
 				<span>{labels.openComments} · {comments.length}</span>
 			</button>
@@ -1736,7 +1767,7 @@ function ResolvedInlineComments({
 	const [open, setOpen] = useState(false);
 	return (
 		<section className="min-w-0 border-t border-border/60 pt-2" data-testid="github-resolved-comments">
-			<button aria-expanded={open} className="flex min-h-8 w-full min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-left text-xs font-medium leading-none text-muted-foreground transition-colors hover:bg-interactive-hover/20 hover:text-foreground" onClick={() => setOpen((current) => !current)} type="button">
+			<button aria-expanded={open} className="flex min-h-8 w-full min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-left text-xs font-medium leading-4 text-muted-foreground transition-colors hover:bg-interactive-hover/20 hover:text-foreground" onClick={() => setOpen((current) => !current)} type="button">
 				<ChevronIcon className="size-icon-2xs shrink-0" direction={open ? "down" : "right"} />
 				<span>{labels.resolvedComments(comments.length)}</span>
 			</button>

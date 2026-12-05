@@ -1,5 +1,6 @@
 import { useTelemetrySurface } from "../../lib/ui-usage-telemetry";
 import { useModularSidebarEnabled } from "../../lib/modular-sidebar";
+import { bottomAnchorOffset, bottomAnchorProbe, scrollTopForBottomAnchor } from "../../lib/chat-resize-anchor";
 import type { ChatExcerptSnapshot } from "../../../shared/chat-excerpt";
 import { excerptSizeError } from "../../../shared/chat-excerpt";
 import { captureExcerptSnapshot, captureExcerptTurn } from "../../lib/chat-excerpt-snapshot";
@@ -20,6 +21,7 @@ import { cloudAttachmentReference } from "../../lib/cloud-attachments";
 import { cloudChatStartingInPlace } from "../../lib/cloud-lifecycle";
 import { notifyComposerSent } from "../../lib/guided-tour-signals";
 import { isSettingsPageOpen, onDedicatedShortcut } from "../../hooks/useAppShortcut";
+import { tabShortcutsTargetInspector, useTabShortcutsTargetInspector } from "../../lib/inspector-shortcut-scope";
 import { agentAccountProviderFor, fetchSessionAgentAccounts } from "../../hooks/useAgentAccounts";
 import { useLatestCallback, useStableSet } from "../../hooks/useStable";
 import { useEdgeFadeRef } from "../../hooks/useEdgeFade";
@@ -225,17 +227,15 @@ import { ChatTokenSkills } from "./sentComposerTokens";
 import { ChatComposer, type ChatComposerHandle, type ComposerMentionSource, type StoredComposerAttachment } from "./ChatComposer";
 import type { ComposerMention } from "../../lib/cloud-mentions";
 import { ContextMeter } from "./ContextMeter";
-import { nearQuotaWindow, QuotaSign, QuotaStatus } from "./QuotaReadout";
 import { stagedAttachmentParts, attachmentName } from "./messageAttachments";
 import type { QueuedMessageEditOptions } from "../../types/conversation";
 import { QueuedMessageDock, type QueuedMessage } from "./QueuedMessageDock";
-import { ErrorIdNote } from "../ErrorIdNote";
 import { isDefaultBranchUnresolvedError, SessionStartup, StartupErrorDetail, startupStatusLabel } from "./SessionStartup";
 import { ActivityRun } from "./ActivityRun";
 import { SubagentPanel, type SubagentPanelHost } from "./SubagentPanel";
 import { OpenSubagentContext, SubagentTeam } from "./SubagentTeam";
 import { isSubagentLaunch, partitionSubagentSteps, readSubagent, type SubagentRef } from "./subagent-team";
-import { aoActionName, isFailedSpawn, isOrdinaryActivity, mergeFailedSpawns } from "./activity-action";
+import { aoActionName, isFailedSpawn, isOrdinaryActivity, isStandaloneSessionRename, mergeFailedSpawns } from "./activity-action";
 import { isFailedCall } from "./activity-command";
 import { TurnPlan } from "./TurnPlan";
 import { ComposerModeItems, TurnSettingsBar, type ApprovalModeLimits } from "./TurnSettingsBar";
@@ -285,9 +285,6 @@ import {
 
 const NO_SKILLS: ChatSkill[] = [];
 
-// The empty composer teaches its two shortcuts: "/" opens skills, "@" adds context.
-const EMPTY_CHAT_PLACEHOLDER = "Ask anything, / for skills, @ for context";
-
 /**
  * The newest pending approval or question the live turn is waiting on.
  *
@@ -335,6 +332,11 @@ export function continuableTurnId(snapshot: ConversationSnapshot): string {
 
 export interface ChatRetryControl {
 	retry: (turnId: string) => void | Promise<unknown>;
+	/**
+	 * Resume after a usage limit when the composer has another agent picked: the chat moves
+	 * to it and carries on there. Without it, Resume replays the prompt on the agent that hit the limit.
+	 */
+	resumeOnPick?: (turnId: string) => void | Promise<unknown>;
 	pending?: boolean;
 	error?: string;
 	turnId?: string;
@@ -465,6 +467,8 @@ export interface ChatWorkspaceProps {
 	promptSuggestion?: ComposerPromptSuggestion;
 	/** Drawn after the last turn, above the prompt spacer: the session's pending browser approval. */
 	timelineEnd?: ReactNode;
+	/** Drawn before the first turn, such as a bot's setup answers. */
+	timelineStart?: ReactNode;
 	/** Renderer-owned state identity; the snapshot's sessionId remains the daemon wire ID. */
 	uiSessionId?: string;
 	/** Durable draft owner for a conversation that is not a worker session. */
@@ -588,6 +592,8 @@ export interface ChatWorkspaceProps {
 	onContinueTurn?: () => Promise<unknown> | void;
 	commandError?: string;
 	onResumeAgent?: () => void | Promise<unknown>;
+	connectorsMenu?: ReactNode;
+	connectorDock?: ReactNode;
 	resumingAgent?: boolean;
 	resumeError?: string;
 	/** resumeError says another app still holds this chat. */
@@ -815,6 +821,10 @@ export interface ChatWorkspaceProps {
 	/** An empty header strip sits above: center the empty chat in the window, not below the strip. */
 	centerInWindow?: boolean;
 	welcomeHeading?: string;
+	/** Shown above the empty chat's heading, such as a bot's mascot. */
+	welcomeLead?: ReactNode;
+	/** Off where the empty chat should offer no sample prompts, such as a bot's first page. */
+	welcomePrompts?: boolean;
 	/** The project has a setup script, so the start-up checklist lists that step. */
 	showSetupStep?: boolean;
 	/** Keep files the workspace cannot take yet in the composer, sent with the message. */
@@ -915,6 +925,7 @@ function ChatWorkspaceContent({
 	snapshot,
 	promptSuggestion,
 	timelineEnd,
+	timelineStart,
 	sessionTitle,
 	sessionRole = "worker",
 	assetBaseUrl,
@@ -976,6 +987,8 @@ function ChatWorkspaceContent({
 	onContinueTurn,
 	commandError,
 	onResumeAgent,
+	connectorsMenu,
+	connectorDock,
 	resumingAgent,
 	resumeError,
 	resumeOpenElsewhere,
@@ -1070,6 +1083,8 @@ function ChatWorkspaceContent({
 	parkUnsentSends = true,
 	centerInWindow = false,
 	welcomeHeading,
+	welcomeLead,
+	welcomePrompts = true,
 	showSetupStep = true,
 	holdAttachments,
 	onHeldAttachmentsChange,
@@ -1172,7 +1187,6 @@ function ChatWorkspaceContent({
 		: undefined;
 	const provisionError = session?.provisionError;
 	const provisionErrorDetail = session?.provisionErrorDetail;
-	const provisionErrorId = session?.provisionErrorId;
 	const { branch: sessionBranch, naming: namingBranch } = sessionBranchPresentation(session);
 	const startup = useMemo(
 		() =>
@@ -1182,7 +1196,6 @@ function ChatWorkspaceContent({
 						steps: provisionSteps ?? [],
 						error: provisionError,
 						errorDetail: provisionErrorDetail,
-						errorId: provisionErrorId,
 						agentName: agentLabel(snapshot.harness),
 						branch: sessionBranch,
 						namingBranch,
@@ -1200,7 +1213,6 @@ function ChatWorkspaceContent({
 			openingTurnId,
 			provisionError,
 			provisionErrorDetail,
-			provisionErrorId,
 			provisionSteps,
 			resumeError,
 			resumingAgent,
@@ -1963,6 +1975,8 @@ function ChatWorkspaceContent({
 	useEffect(
 		() =>
 			!hideHeader ? onDedicatedShortcut("close-shell-terminal", (handler) => aoBridge.app.onCloseShellTerminalShortcut(handler), () => {
+				// Working in the right sidebar, the shortcut closes its tab instead.
+				if (tabShortcutsTargetInspector()) return;
 				if (closeFocusedSplitPane) closeFocusedSplitPane();
 				else if (activeWorkspaceTab?.onClose) activeWorkspaceTab.onClose();
 				else if (shellTarget) onCloseShellTerminal?.(shellTarget.handleId);
@@ -1973,10 +1987,10 @@ function ChatWorkspaceContent({
 	useEffect(() => {
 		if (hideHeader) return;
 		const disposePrevious = onDedicatedShortcut("previous-tab", (handler) => aoBridge.app.onPreviousTabShortcut(handler), () => {
-			if (!isSettingsPageOpen()) selectAdjacentTab(-1);
+			if (!isSettingsPageOpen() && !tabShortcutsTargetInspector()) selectAdjacentTab(-1);
 		});
 		const disposeNext = onDedicatedShortcut("next-tab", (handler) => aoBridge.app.onNextTabShortcut(handler), () => {
-			if (!isSettingsPageOpen()) selectAdjacentTab(1);
+			if (!isSettingsPageOpen() && !tabShortcutsTargetInspector()) selectAdjacentTab(1);
 		});
 		return () => {
 			disposePrevious();
@@ -1984,13 +1998,15 @@ function ChatWorkspaceContent({
 		};
 	}, [hideHeader, selectAdjacentTab]);
 
+	const inspectorScoped = useTabShortcutsTargetInspector();
 	useEffect(() => {
-		if (hideHeader) return;
+		// The right sidebar decides while the person works in it.
+		if (hideHeader || inspectorScoped) return;
 		aoBridge.app.setCloseShellTerminalShortcutEnabled(
 			Boolean(closeFocusedSplitPane) || Boolean(activeWorkspaceTab?.onClose) || Boolean(shellTarget && onCloseShellTerminal),
 		);
 		return () => aoBridge.app.setCloseShellTerminalShortcutEnabled(false);
-	}, [activeWorkspaceTab, closeFocusedSplitPane, hideHeader, onCloseShellTerminal, shellTarget]);
+	}, [activeWorkspaceTab, closeFocusedSplitPane, hideHeader, inspectorScoped, onCloseShellTerminal, shellTarget]);
 
 	// Keep the rollback affordance mounted while a new turn runs; disable it until
 	// the daemon can safely accept it so the action row never shifts.
@@ -2027,11 +2043,6 @@ function ChatWorkspaceContent({
 			: compactRefusal;
 	const stableUsage = useStableValue(snapshot.usage);
 	const { t } = useTranslation();
-	// Near the account's usage limit, a warning sign sits right of the model; its tooltip says why.
-	const nearQuota = useStableValue(nearQuotaWindow(snapshot.rateLimits));
-	// The running agent's limit; a pending switch names another agent, so the sign steps aside.
-	const runningQuota = agentSwitch?.pending ? undefined : nearQuota;
-	const quotaSign = useMemo(() => (runningQuota ? <QuotaSign quota={runningQuota} /> : null), [runningQuota]);
 	// A reroute describes the model it was recorded against; once the user picks a
 	// different model it no longer says anything about the next turn.
 	const currentModelReroute =
@@ -2044,14 +2055,14 @@ function ChatWorkspaceContent({
 	const stableModelReroute = useStableValue(currentModelReroute);
 	const stablePendingApproval = useStableValue(pendingApproval);
 	const stablePendingUserInput = useStableValue(pendingUserInput);
-	const hasVisibleItems = snapshot.items.some((item) => !isSilentProviderSwitch(item));
+	const hasVisibleItems = snapshot.items.some((item) => !isSilentProviderSwitch(item) && !isStandaloneSessionRename(item));
 	const composerSettings = useMemo(
 		() =>
 			settingsReady && (onChooseSettings || onChooseConfigOption) ? (
 				<TurnSettingsBar
 					agentSwitch={agentSwitch}
 					beforePicker={agentSwitch ? <ContextMeter usage={stableUsage} compactsAt={compactsAt} onCompact={meterCompact} compactBlockedReason={meterCompactBlocked} /> : undefined}
-					afterPicker={quotaSign}
+					afterPicker={connectorsMenu}
 					// While the agent wakes or starts; a chat reads "hibernated" until ready.
 					modelsLoading={settingsLoading}
 					lastModel={lastModel}
@@ -2087,6 +2098,7 @@ function ChatWorkspaceContent({
 				/>
 			) : null,
 		[
+			connectorsMenu,
 			settingsReady,
 			settingsLocked,
 			settingsLoading,
@@ -2100,7 +2112,6 @@ function ChatWorkspaceContent({
 			stableUsage,
 			meterCompact,
 			meterCompactBlocked,
-			nearQuota,
 			newWorkDisabled,
 			session?.provisionState,
 			onChooseConfigOption,
@@ -2127,14 +2138,11 @@ function ChatWorkspaceContent({
 			draftSettings ?? (
 				<>
 					{agentSwitch ? null : <ContextMeter usage={stableUsage} compactsAt={compactsAt} onCompact={meterCompact} compactBlockedReason={meterCompactBlocked} />}
-					{/* Normally right of the model control; with no settings bar, beside the ring. */}
-					{composerSettings ? null : quotaSign}
-					<QuotaStatus quota={runningQuota} />
 					{/* Shown so the chat reads as itself, but nothing runs its picks until it is restored. */}
 					{terminated && composerSettings ? <div inert className="contents">{composerSettings}</div> : composerSettings}
 				</>
 			),
-		[draftSettings, agentSwitch, stableUsage, compactsAt, meterCompact, meterCompactBlocked, composerSettings, quotaSign, runningQuota, terminated],
+		[draftSettings, agentSwitch, stableUsage, compactsAt, meterCompact, meterCompactBlocked, composerSettings, terminated],
 	);
 	const composerAddMenuItems = useMemo(
 		() =>
@@ -2601,6 +2609,7 @@ function ChatWorkspaceContent({
 								{conversationEmpty ? <ForkTextCopyNotice /> : null}
 								<Timeline
 									shownAt={panelShownAt}
+									timelineStart={timelineStart}
 									timelineEnd={timelineEnd}
 							onAddToSideChat={onAddToSideChat}
 									subagentPanel={subagentPanel}
@@ -2694,12 +2703,14 @@ function ChatWorkspaceContent({
 										key={limitedTurn.id}
 										className="justify-end"
 										usageLimit={limitedTurn.usageLimit}
-										onResume={() => { void Promise.resolve(retryControl.retry(limitedTurn.id)).catch(() => undefined); }}
+										onResume={() => { void Promise.resolve(retryControl.resumeOnPick ? retryControl.resumeOnPick(limitedTurn.id) : retryControl.retry(limitedTurn.id)).catch(() => undefined); }}
 										onAutoResumeChange={retryControl.setAutoResume
 											? (enabled) => { void Promise.resolve(retryControl.setAutoResume?.(limitedTurn.id, enabled)).catch(() => undefined); }
 											: undefined}
 										pending={retryControl.pending || retryControl.autoResumePending}
-										disabled={Boolean(durableTurn || busy || newWorkDisabled || agentInputDisabled || controllerTransitioning || agentResuming)}
+										// Resume on a picked agent is a send, which the daemon takes behind queued messages
+										// (a failed turn holds them). Only a plain retry needs every turn closed.
+										disabled={Boolean((retryControl.resumeOnPick ? snapshot.turns.some((entry) => entry.state === "running") : durableTurn) || busy || newWorkDisabled || agentInputDisabled || controllerTransitioning || agentResuming)}
 										error={(retryControl.turnId === limitedTurn.id ? retryControl.error : undefined) ??
 											(retryControl.autoResumeTurnId === limitedTurn.id ? retryControl.autoResumeError : undefined)}
 									/>
@@ -2713,6 +2724,8 @@ function ChatWorkspaceContent({
 									{conversationEmpty ? (
 										<WelcomeStack
 											heading={emptyChatHeading}
+											lead={welcomeLead}
+											showPrompts={welcomePrompts}
 											// While an orchestrator starts the prompts stay put, disabled, so they don't
 											// pop in at the handoff. Other fenced chats keep them hidden.
 											promptsOpen={composerEmpty && (!newWorkDisabled || pendingInPlaceStart || orchestratorStarting)}
@@ -2730,6 +2743,7 @@ function ChatWorkspaceContent({
 											{emptyChatHeading}
 										</h1>
 									) : null}
+									{connectorDock}
 									<McpServerBanner
 										key={draftScopeKey}
 										sessionId={uiSessionId}
@@ -2824,11 +2838,9 @@ function ChatWorkspaceContent({
 														? t("chat.reauth.composerPlaceholder")
 														: undefined
 										}
-										// Keep the composer useful outside the centered welcome state too. A
-										// task can have non-message activity before its first visible chat
-										// message, and the generic placeholder makes a still-empty composer
-										// look like a regression.
-										emptyPlaceholder={conversationEmpty ? (artifactSession ? t("chat.welcome.artifactPlaceholder") : sessionRole === "orchestrator" ? t("chat.welcome.orchestratorPlaceholder") : EMPTY_CHAT_PLACEHOLDER) : undefined}
+										// Artifact and orchestrator welcomes use role-specific prompts until the
+										// conversation starts; every other idle chat keeps the default shortcut hint.
+										emptyPlaceholder={conversationEmpty ? (artifactSession ? t("chat.welcome.artifactPlaceholder") : sessionRole === "orchestrator" ? t("chat.welcome.orchestratorPlaceholder") : undefined) : undefined}
 										skills={skills}
 										skillsLoading={skillsLoading}
 										filePaths={filePaths}
@@ -3023,7 +3035,7 @@ function RollbackConfirmation({
 	);
 }
 
-function OrchestratorStartupStatus({ error, errorDetail, errorId, onRetry, onOpenProjectSettings, retrying, retryError }: ComponentProps<typeof SessionStartup>) {
+function OrchestratorStartupStatus({ error, errorDetail, onRetry, onOpenProjectSettings, retrying, retryError }: ComponentProps<typeof SessionStartup>) {
 	const { t } = useTranslation();
 	const defaultBranchUnresolved = isDefaultBranchUnresolvedError(error);
 	return (
@@ -3054,7 +3066,6 @@ function OrchestratorStartupStatus({ error, errorDetail, errorId, onRetry, onOpe
 					{errorDetail ? <StartupErrorDetail detail={errorDetail} className="mt-1" /> : null}
 				</details>
 			) : null}
-			<ErrorIdNote errorId={errorId} className="mt-1" />
 			{retryError ? <p role="alert" className="mt-1 text-destructive">{retryError}</p> : null}
 		</div>
 	);
@@ -3181,7 +3192,8 @@ function runsOf(items: ConversationItem[]): TimelineRun[] {
  *     the end of the turn and a second rendering of the same plan in the middle of
  *     it would just be the same list twice.
  *   - a plan row the daemon marked superseded: an older copy of a list the agent
- *     keeps across turns, which a later turn or run carries.
+ *     keeps across turns, which a later run carries. A run's copy a later turn
+ *     superseded stays, as that run's part of the list.
  *   - a completed html_render call. AO records the page it showed as a render row
  *     right after it, and the call's own answer is a note to the agent.
  *
@@ -3192,6 +3204,17 @@ function readableItems(snapshot: ConversationSnapshot): ConversationItem[] {
 	const plannedTurns = new Set(
 		snapshot.turns.filter((turn) => turn.plan?.steps.length).map((turn) => turn.id),
 	);
+	// A run's copy of a cross-turn list that a later turn superseded is still that
+	// run's work, and each turn shows its own part of the list (groupByTurn), so it
+	// stays. Only a copy a later run superseded, after the last turn that carries
+	// the list, is an older revision of the row that shows it.
+	const spanningTurns = new Set(
+		snapshot.turns.filter((turn) => turn.plan?.spansTurns && turn.plan.steps.length).map((turn) => turn.id),
+	);
+	let lastSpanningTurnSequence = -1;
+	for (const item of snapshot.items) {
+		if (item.turnId && spanningTurns.has(item.turnId)) lastSpanningTurnSequence = Math.max(lastSpanningTurnSequence, item.sequence);
+	}
 	const pendingQuestionTurns = new Set(
 		snapshot.items
 			.filter((item) => item.kind === "activity" && item.activityKind === "user_input" && item.status === "pending")
@@ -3201,7 +3224,7 @@ function readableItems(snapshot: ConversationSnapshot): ConversationItem[] {
 		if (item.kind !== "activity") return true;
 		if (item.activityKind === "usage") return false;
 		if (item.activityKind === "plan" && item.turnId && plannedTurns.has(item.turnId)) return false;
-		if (item.activityKind === "plan" && item.detail?.superseded) return false;
+		if (item.activityKind === "plan" && item.detail?.superseded && !(item.detail.spansTurns && !item.turnId && item.sequence < lastSpanningTurnSequence)) return false;
 		if (item.activityKind === "reasoning" && !isSubagentLaunch(item)) return false;
 		// The page an html_render call shows is its own row right after it.
 		if (isShownAORender(item)) return false;
@@ -3529,10 +3552,10 @@ function ControllerBanner({
 			{loading ? (
 				<Loader2
 					aria-hidden="true"
-					className="mt-0.5 size-3.5 shrink-0 animate-spin text-muted-foreground"
+					className="mt-px size-3.5 shrink-0 animate-spin text-muted-foreground"
 				/>
 			) : (
-				<TriangleAlert aria-hidden="true" className={cn("mt-0.5 size-3.5 shrink-0", shown.tone)} />
+				<TriangleAlert aria-hidden="true" className={cn("mt-px size-3.5 shrink-0", shown.tone)} />
 			)}
 			<div className="flex min-w-0 flex-1 flex-col gap-0.5">
 				<strong className={cn("text-xs font-medium", shown.tone)}>{shown.title}</strong>
@@ -3608,6 +3631,8 @@ function ControllerBanner({
  * an unbounded history in every snapshot response.
  */
 const CHAT_VIRTUALIZE_THRESHOLD = 20;
+/** Resizes closer together than this are one run (a panel animating), sharing one anchor. */
+const RESIZE_RUN_MS = 250;
 /** How long the welcome heading takes to fade out on the first send. */
 const WELCOME_FADE_MS = 150;
 /** Opening a chat snaps to the end for this long while rows measure and history arrives. */
@@ -3675,6 +3700,7 @@ function minimapCrowdsText(track: HTMLElement, content: HTMLElement, side: "left
  * this behavior while keeping its own composer.
  */
 export function Timeline({
+	timelineStart,
 	timelineEnd,
 	onAddToSideChat,
 	subagentPanel,
@@ -3733,6 +3759,8 @@ export function Timeline({
 	findRequest,
 	onFindRequestHandled,
 }: {
+	/** Shown before the first message once the oldest messages are loaded, such as a bot's setup answers. */
+	timelineStart?: ReactNode;
 	timelineEnd?: ReactNode;
 	/** The agent controller is really gone; a turn still marked running settles with an unknown outcome. */
 	controllerStopped?: boolean;
@@ -3831,7 +3859,7 @@ export function Timeline({
 		onFindRequestHandled?.(findRequest.id);
 	}, [findRequest, onFindRequestHandled]);
 	const snapshot = find.snapshot;
-	const hasTranscript = snapshot.items.some((item) => !isSilentProviderSwitch(item));
+	const hasTranscript = snapshot.items.some((item) => !isSilentProviderSwitch(item) && !isStandaloneSessionRename(item));
 	const arrivedEmpty = useRef(false);
 	if (arriving && !hasTranscript) arrivedEmpty.current = true;
 	const revealTranscript = arrivedEmpty.current && hasTranscript;
@@ -3884,7 +3912,13 @@ export function Timeline({
 	// Width reflow must settle in place, even when virtual measurements reach the
 	// DOM in a later commit. Smooth follow is reserved for conversation growth.
 	const viewportSize = useRef<{ width: number; height: number } | undefined>(undefined);
+	// `offset`: how far the anchored row's bottom edge sat below the view's bottom.
 	const viewportResize = useRef<{ anchor?: { key: string | number | bigint; offset: number } } | undefined>(undefined);
+	// One anchor for a whole run of resizes (a side panel's open or close sends one
+	// per frame). Each frame's rows are already re-measured at the new width before
+	// the next capture, so re-capturing every frame would compound their reflow
+	// into drift; the anchor the reader left holds until the run ends or they scroll.
+	const resizeRunAnchor = useRef<{ anchor: { key: string | number | bigint; offset: number }; at: number } | undefined>(undefined);
 	const promptSpacer = useRef<HTMLDivElement>(null);
 	const scrollTrack = useRef<HTMLDivElement>(null);
 	const drag = useRef<{
@@ -3923,6 +3957,9 @@ export function Timeline({
 	// Set by the reader's own wheel, touch, key and scrollbar-drag input. A jump to a
 	// marker or a prompt moves the view without it, and must not be pulled back.
 	const readerIntentAt = useRef(0);
+	// Any scroll input of the reader's, either direction (readerIntentAt is upward
+	// only, for the follow): a scroll right after it cancels a pending resize restore.
+	const readerInputAt = useRef(0);
 	const skipRelatchFollow = useRef(false);
 	const reducedMotion = useReducedMotion();
 	const reducedMotionRef = useRef(reducedMotion);
@@ -4136,6 +4173,9 @@ export function Timeline({
 		const source = anchor?.closest<HTMLElement>("[data-chat-message-id]");
 		if (
 			!source ||
+			// A sent annotation's quote and comment are not the message's own text.
+			anchor?.closest("[data-sent-annotation]") ||
+			focus?.closest("[data-sent-annotation]") ||
 			source !== focus?.closest<HTMLElement>("[data-chat-message-id]") ||
 			!scrollContent.current?.contains(source)
 		) {
@@ -4852,7 +4892,7 @@ export function Timeline({
 	const timelineItems = useStableList(
 		[
 			...withSwitchMarkerKeys(items.filter(
-				(item) => !isSilentProviderSwitch(item) && !(item.kind === "message" && item.role === "user" && (
+				(item) => !isSilentProviderSwitch(item) && !isStandaloneSessionRename(item) && !(item.kind === "message" && item.role === "user" && (
 					(item.turnId && backgroundQueuedTurnIds.has(item.turnId)) ||
 					// A terminal switch hands the note over as the first prompt; it is not the user's.
 					item.text.trimStart().startsWith("<ao-handoff-request")
@@ -5048,10 +5088,22 @@ export function Timeline({
 		const previous = viewportSize.current;
 		const next = { width: node.clientWidth, height: node.clientHeight };
 		if (previous && (previous.width !== next.width || previous.height !== next.height) && !viewportResize.current) {
-			const row = instance.getVirtualItemForOffset(node.scrollTop);
-			viewportResize.current = {
-				anchor: !pinnedRef.current && row ? { key: row.key, offset: row.start - node.scrollTop } : undefined,
-			};
+			// Anchor the row at the bottom of the view, by its bottom edge: the side
+			// panels opening or closing reflow the text, and the line the reader was
+			// last reading (by the composer) should stay put, not the top one. The
+			// node already has its new height, so measure the bottom the reader saw
+			// (a view that had no height yet had no bottom to keep: use the new one).
+			const seenHeight = previous.height > 0 ? previous.height : next.height;
+			const now = performance.now();
+			const run = resizeRunAnchor.current;
+			let anchor = run && now - run.at < RESIZE_RUN_MS ? run.anchor : undefined;
+			if (!anchor) {
+				const row = instance.getVirtualItemForOffset(bottomAnchorProbe(node.scrollTop, seenHeight));
+				anchor = row ? { key: row.key, offset: bottomAnchorOffset(row.end, node.scrollTop, seenHeight) } : undefined;
+			}
+			if (pinnedRef.current) anchor = undefined;
+			resizeRunAnchor.current = anchor ? { anchor, at: now } : undefined;
+			viewportResize.current = { anchor };
 		}
 		viewportSize.current = next;
 	}, []);
@@ -5103,7 +5155,33 @@ export function Timeline({
 			}
 			// The resize this measure leads to is applied synchronously, right after it.
 			spacerTakes(pinnedRef.current && index >= groups.findLastIndex(groupHasHumanPrompt));
-			return measureElement(element, entry, instance) || CHAT_ESTIMATED_TURN_HEIGHT;
+			const size = measureElement(element, entry, instance) || CHAT_ESTIMATED_TURN_HEIGHT;
+			// Rows re-measure at the new width a frame after the viewport's last
+			// resize, with no further resize to restore after them: one above the
+			// anchored row would push it a line. Fresh from a resize run, a row that
+			// changes size re-arms the run's anchor, restored once its new size lands.
+			const run = resizeRunAnchor.current;
+			if (
+				run && !viewportResize.current && !pinnedRef.current &&
+				performance.now() - run.at < RESIZE_RUN_MS &&
+				size !== instance.measurementsCache[index]?.size
+			) viewportResize.current = { anchor: run.anchor };
+			// The restore lands with the next render, a frame later. Until then the
+			// browser paints this row at its new size but its old place, so a row that
+			// moves the anchor's bottom edge (the anchor itself, or with rows in flow,
+			// one above it) would show a one-frame jump: hold that edge now.
+			const anchor = viewportResize.current?.anchor;
+			const node = instance.scrollElement;
+			const before = instance.measurementsCache[index]?.size;
+			if (anchor && node && !pinnedRef.current && before !== undefined && size !== before) {
+				const anchorIndex = groups.findIndex((candidate) => candidate.key === anchor.key);
+				if (index === anchorIndex || (!virtualized && anchorIndex >= 0 && index < anchorIndex)) {
+					node.scrollTop += size - before;
+					markWritten(node.scrollTop);
+					lastScrollTop.current = node.scrollTop;
+				}
+			}
+			return size;
 		},
 		scrollToFn: (offset, { adjustments = 0 }, instance) => {
 			if (!instance.scrollElement) return;
@@ -5572,7 +5650,7 @@ export function Timeline({
 		else if (resize.anchor) {
 			const anchor = resize.anchor;
 			const row = virtualizer.measurementsCache.find((candidate) => candidate.key === anchor.key);
-			if (row) node.scrollTop = row.start - anchor.offset;
+			if (row) node.scrollTop = scrollTopForBottomAnchor(row.end, anchor.offset, node.clientHeight);
 		}
 		markWritten(node.scrollTop);
 		lastScrollTop.current = node.scrollTop;
@@ -5951,7 +6029,7 @@ export function Timeline({
 			loadOlderToFill();
 		});
 		if (scroller.current) observer.observe(scroller.current);
-		if (scrollContent.current) observer.observe(scrollContent.current);
+		if (scrollContent.current) observer.observe(scrollContent.current, { box: "border-box" });
 		return () => observer.disconnect();
 	}, [groups.length, captureViewportResize, virtualizer, loadOlderToFill]);
 
@@ -6026,6 +6104,10 @@ export function Timeline({
 		node.scrollTop = Math.max(0, node.scrollTop + sourceRect.top - viewport.top - inset);
 		markWritten(node.scrollTop);
 		lastScrollTop.current = node.scrollTop;
+		// A jump is the reader moving: the next resize anchors at the message, not
+		// before it, and a restore still pending must not pull them back.
+		resizeRunAnchor.current = undefined;
+		viewportResize.current = undefined;
 		flashChatMessage(source);
 		done();
 		return undefined;
@@ -6039,6 +6121,7 @@ export function Timeline({
 	const relatchTimer = useRef<number | undefined>(undefined);
 	const noteReaderIntent = useCallback(() => {
 		readerIntentAt.current = performance.now();
+		readerInputAt.current = readerIntentAt.current;
 	}, []);
 	const liveTurnRef = useRef(false);
 	liveTurnRef.current = turn?.state === "running";
@@ -6074,7 +6157,17 @@ export function Timeline({
 		// (so a small nudge up is not pulled straight back). A scroll that only clamps
 		// to the end after content shrank is not the reader leaving.
 		// Any scroll of the reader's own ends a settled turn's hold on their row.
-		if (!isOwnScroll(top)) releaseSettleHold();
+		if (!isOwnScroll(top)) {
+			releaseSettleHold();
+			// The reader moved: the next resize anchors where they are now.
+			resizeRunAnchor.current = undefined;
+			// A restore still pending would put them back. Only their own input cancels
+			// it: the browser clamping the view mid-resize is not theirs either, and
+			// that restore must still land.
+			if (viewportResize.current && performance.now() - readerInputAt.current < RELATCH_INTENT_MS) {
+				viewportResize.current = undefined;
+			}
+		}
 		if (isOwnScroll(top) || findPausedFollow.current) {
 			// Ours: no change.
 		} else if (distance >= 64 || (movedUp && distance > 2)) {
@@ -6118,6 +6211,7 @@ export function Timeline({
 	}
 
 	function onViewportWheel(event: ReactWheelEvent<HTMLDivElement>) {
+		readerInputAt.current = performance.now();
 		// Wheel intent arrives before the scroll it causes. Hold the follow so a
 		// concurrent stream commit cannot pull the reader back, and let the scroll
 		// itself decide: a wheel consumed by a nested scroller (a code block) never
@@ -6132,6 +6226,7 @@ export function Timeline({
 	function onViewportKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
 		const target = event.target as HTMLElement;
 		if (event.defaultPrevented || target.closest("input, textarea, select, [contenteditable='true'], [contenteditable=''], [role='menu'], [role='listbox'], [role='textbox']")) return;
+		if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(event.key)) readerInputAt.current = performance.now();
 		// A disclosure opened from the keyboard, as onViewportPointerDown does for a pointer.
 		if ((event.key === "Enter" || (event.key === " " && !event.shiftKey)) && target.closest("[aria-expanded]:not([aria-haspopup])")) {
 			clearRelatch();
@@ -6168,6 +6263,7 @@ export function Timeline({
 	}
 
 	function onScrollbarPointerDown(event: ReactPointerEvent<HTMLDivElement>) {
+		readerInputAt.current = performance.now();
 		cancelScrollFollow();
 		if (!minimapEnabled || minimapCrowdedRef.current) return;
 		const track = scrollTrack.current;
@@ -6231,6 +6327,7 @@ export function Timeline({
 	}
 
 	function onScrollbarWheel(event: ReactWheelEvent<HTMLDivElement>) {
+		readerInputAt.current = performance.now();
 		cancelScrollFollow();
 		if (!minimapEnabled || minimapCrowdedRef.current) return;
 		const node = scroller.current;
@@ -6241,6 +6338,7 @@ export function Timeline({
 	}
 
 	function onScrollbarKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
+		readerInputAt.current = performance.now();
 		cancelScrollFollow();
 		if (!minimapEnabled || minimapCrowdedRef.current) return;
 		const node = scroller.current;
@@ -6354,6 +6452,7 @@ export function Timeline({
 							</Button>
 						</div>
 					) : null}
+					{hasOlder ? null : timelineStart}
 					<div ref={virtualContent} className={virtualized ? "relative w-full" : "contents"}
 						style={virtualized ? { height: virtualHeight } : undefined}>
 					{renderedGroups.map(({ group, row, index }) => {
@@ -6638,7 +6737,7 @@ export function Timeline({
 					aria-label="Jump to latest"
 					title="Jump to latest"
 					onClick={requestGlideToEnd}
-					className="absolute bottom-3 left-1/2 size-12 -translate-x-1/2 rounded-full border-border-strong bg-raised p-0 text-foreground shadow-sm hover:bg-surface dark:bg-raised dark:hover:bg-surface"
+					className="chat-jump-to-latest absolute bottom-3 left-1/2 size-12 -translate-x-1/2 rounded-full border-border-strong bg-raised p-0 text-foreground shadow-sm hover:bg-surface dark:bg-raised dark:hover:bg-surface"
 				>
 					<ArrowDown aria-hidden="true" className="size-5" />
 				</Button>
@@ -7271,7 +7370,7 @@ const TurnGroup = memo(function TurnGroup({
 			    itself off and a file list that grows both change while the reader
 			    watches, and at the end of a turn neither pushes anything the reader is
 			    already looking at. */}
-			{group.plan ? <TurnPlan plan={group.plan} live={group.live} /> : null}
+			{group.plan ? <TurnPlan plan={group.plan} live={group.live} stateKey={group.turnId} /> : null}
 			{/* Changed-files review is a settled result, not live activity. Keep it
 			    below the completed assistant response and its bottom action row. */}
 			{(group.diff || group.artifacts?.length) && group.outcome?.state === "completed" && copyableMessageId ? (
@@ -7534,7 +7633,7 @@ const TimelineItem = memo(function TimelineItem({
 	// the row carries it. AO cannot tell when such work stops, so its step never spins.
 	if (item.activityKind === "plan") {
 		const plan = activityPlan(item);
-		return plan ? <TurnPlan plan={plan} /> : <ActivityRow activity={item} />;
+		return plan ? <TurnPlan plan={plan} stateKey={item.id} /> : <ActivityRow activity={item} />;
 	}
 	return <ActivityRow activity={item} />;
 });
@@ -7957,6 +8056,7 @@ function useStableCallback<Args extends unknown[], Result>(
 	// updated the ref — there is no render-phase caller to read a stale closure.
 	return useCallback((...args: Args) => latest.current?.(...args), []);
 }
+
 
 /** Retain an unchanged JSON-shaped value across snapshot refreshes. */
 function useStableValue<T>(value: T): T {
@@ -8606,8 +8706,30 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 
 	groups.sort((a, b) => a.anchor - b.anchor);
 
-	for (const group of groups) {
-		if (!group.turnId) continue;
+	// The last turn that carries a copy of a list that spans turns. A superseded copy
+	// in an earlier turn still shows: it is what that turn planned and did. One
+	// superseded by work after the last such turn (a run no turn holds) does not,
+	// since that run's row shows the same list at its newer state.
+	let lastSpanningTurn = -1;
+	groups.forEach((group, index) => {
+		const plan = group.turnId ? byTurn.get(group.turnId)?.plan : undefined;
+		if (plan?.spansTurns && plan.steps.length) lastSpanningTurn = index;
+	});
+	let previousSpanning: ConversationPlan | undefined;
+
+	for (const [index, group] of groups.entries()) {
+		if (!group.turnId) {
+			// Work after a turn ended carries the same list in a row of its own. Subtract
+			// what came before it here too, or it repeats every earlier turn's steps.
+			group.items = group.items.flatMap((item) => {
+				const plan = item.kind === "activity" && item.activityKind === "plan" && item.detail?.spansTurns ? activityPlan(item) : undefined;
+				if (!plan || item.kind !== "activity") return [item];
+				const own = turnOwnPlan(plan, previousSpanning);
+				previousSpanning = plan;
+				return own ? [ownPlanRow(item, own)] : [];
+			});
+			continue;
+		}
 		const turn = byTurn.get(group.turnId);
 		if (!turn) continue;
 		// The diff and the plan are attached whether or not the turn has finished: a
@@ -8615,8 +8737,22 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 		// off, are the useful parts.
 		group.diff = turn.diff;
 		group.artifacts = turn.artifacts;
-		// A later turn or run carries a newer copy of a list that spans turns.
-		group.plan = turn.plan?.steps.length && !turn.plan.superseded ? turn.plan : undefined;
+		group.plan = undefined;
+		if (turn.plan?.steps.length) {
+			if (!turn.plan.spansTurns) {
+				group.plan = turn.plan;
+			} else {
+				// With older history not loaded, the copy this one carried on from may not be
+				// here to subtract, and every Claude list spans turns, so there is no telling.
+				// The list shows in full until that page loads rather than hiding a plan
+				// that may well be the first one.
+				const current = !turn.plan.superseded || index < lastSpanningTurn;
+				if (current) group.plan = turnOwnPlan(turn.plan, previousSpanning);
+				// A copy a later run superseded is not shown, so that run's row shows the
+				// whole list rather than subtracting a copy the reader never saw.
+				if (current) previousSpanning = turn.plan;
+			}
+		}
 		const orphaned = controllerStopped && turn.state === "running";
 		group.live = turn.state === "running" && !orphaned;
 		group.liveStartedAt = turn.startedAt ?? turn.requestedAt;
@@ -8660,6 +8796,12 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 		};
 	}
 
+	// A run whose only row was a plan with nothing of its own left has nothing to
+	// draw, and every later step reads a group's last item.
+	for (let index = groups.length - 1; index >= 0; index -= 1) {
+		if (!groups[index]!.turnId && groups[index]!.items.length === 0) groups.splice(index, 1);
+	}
+
 	const conversation = subagentsOfConversation(snapshot.items, groups, controllerStopped);
 	const beside = turnsBeside(groups, byTurn);
 	const split = groups.flatMap((group) => splitTurn(group, beside.get(group) ?? []));
@@ -8693,6 +8835,50 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 		return own || merged.live || (merged.outcome !== undefined && merged.outcome.state !== "completed") ? [merged] : [];
 	});
 	return inDrawOrder(parts, groups, byTurn);
+}
+
+/**
+ * What a turn planned, out of a list the agent keeps across turns.
+ *
+ * Claude re-sends its whole task list into every turn that touches it, so a new
+ * prompt's list opens with the steps the last prompt already finished. Those are
+ * the earlier turn's work, and its own plan shows them. Each turn keeps the rest:
+ * the steps it added, and any it inherited unfinished. A turn that only re-sent
+ * finished steps planned nothing of its own.
+ *
+ * Matched by count, not by text alone: prompts reuse step names ("Print the
+ * file"), and each step the earlier turn finished accounts for one copy only, so
+ * a later turn's own step of the same name stays. A step the daemon marks worked
+ * stays too: this turn reopened and finished it again, which the final copies
+ * alone cannot show.
+ */
+function turnOwnPlan(plan: ConversationPlan, previous: ConversationPlan | undefined): ConversationPlan | undefined {
+	if (!previous) return plan;
+	const finishedBefore = new Map<string, number>();
+	for (const step of previous.steps) {
+		if (step.status === "completed") finishedBefore.set(step.text, (finishedBefore.get(step.text) ?? 0) + 1);
+	}
+	if (finishedBefore.size === 0) return plan;
+	const steps = plan.steps.filter((step) => {
+		const carried = step.status === "completed" ? finishedBefore.get(step.text) ?? 0 : 0;
+		if (carried === 0) return true;
+		// The carried copy either way; a reopened one still shows.
+		finishedBefore.set(step.text, carried - 1);
+		return Boolean(step.worked);
+	});
+	if (steps.length === plan.steps.length) return plan;
+	return steps.length ? { ...plan, steps } : undefined;
+}
+
+/** A plan row showing only its own steps; the same object while those do not change, so the row keeps its identity. */
+const ownPlanRows = new WeakMap<ConversationActivity, ConversationActivity>();
+function ownPlanRow(item: ConversationActivity, own: ConversationPlan): ConversationActivity {
+	if (own.steps === item.detail?.steps) return item;
+	const cached = ownPlanRows.get(item);
+	if (cached && sameContent(cached.detail?.steps, own.steps)) return cached;
+	const row = { ...item, detail: { ...item.detail, steps: own.steps } };
+	ownPlanRows.set(item, row);
+	return row;
 }
 
 function isChildTurnStep(item: ConversationItem): boolean {
@@ -9099,7 +9285,9 @@ const WELCOME_SETTLE = { duration: MOTION_S.panel, ease: EASE_DRAWER } as const;
  * an opacity, so the animation that starts on the first keystroke never relays out
  * the page while the user types.
  */
-function WelcomeStack({ heading, promptsOpen, kind, unavailable = false, onPick, onRoom }: { heading: string; promptsOpen: boolean; kind: WelcomeKind; unavailable?: boolean; onPick: (text: string) => void; onRoom: (height: number) => void }) {
+function WelcomeStack({ heading, lead, showPrompts = true, promptsOpen: promptsWanted, kind, unavailable = false, onPick, onRoom }: { heading: string; lead?: ReactNode; showPrompts?: boolean; promptsOpen: boolean; kind: WelcomeKind; unavailable?: boolean; onPick: (text: string) => void; onRoom: (height: number) => void }) {
+	const promptsOpen = showPrompts && promptsWanted;
+	const hasLead = Boolean(lead);
 	const { t } = useTranslation();
 	const reducedMotion = useReducedMotion();
 	const { label, prompts } = WELCOME_PROMPTS[kind];
@@ -9113,22 +9301,26 @@ function WelcomeStack({ heading, promptsOpen, kind, unavailable = false, onPick,
 	// keeps the prompts hidden, and it never changes as typing hides or shows them.
 	// The composer keeps that room above it, so it stays put.
 	const headingRef = useRef<HTMLHeadingElement>(null);
+	const leadRef = useRef<HTMLDivElement>(null);
 	const ghostRef = useRef<HTMLUListElement>(null);
 	const [promptsHeight, setPromptsHeight] = useState(0);
 	useLayoutEffect(() => {
 		const heading = headingRef.current;
 		const ghost = ghostRef.current;
-		if (!heading || !ghost) return;
+		const leadBox = leadRef.current;
+		if (!heading) return;
 		const measure = () => {
-			setPromptsHeight(ghost.offsetHeight);
-			onRoom(heading.offsetHeight + (Number.parseFloat(getComputedStyle(heading).marginBottom) || 0) + ghost.offsetHeight);
+			const ghostHeight = ghost?.offsetHeight ?? 0;
+			setPromptsHeight(ghostHeight);
+			onRoom((leadBox?.offsetHeight ?? 0) + heading.offsetHeight + (Number.parseFloat(getComputedStyle(heading).marginBottom) || 0) + ghostHeight);
 		};
 		measure();
 		const observer = new ResizeObserver(measure);
 		observer.observe(heading);
-		observer.observe(ghost);
+		if (ghost) observer.observe(ghost);
+		if (leadBox) observer.observe(leadBox);
 		return () => observer.disconnect();
-	}, [onRoom]);
+	}, [hasLead, onRoom, showPrompts]);
 	const chips = (onClick?: (text: string) => void) => prompts.map(({ prompt, chip, icon: Icon }) => (
 		<li key={prompt}>
 			<Button
@@ -9148,6 +9340,7 @@ function WelcomeStack({ heading, promptsOpen, kind, unavailable = false, onPick,
 	));
 	return (
 		<div className="pointer-events-none absolute inset-x-0 bottom-full flex flex-col items-center [clip-path:inset(-100vh_-100vw_0_-100vw)]">
+			{lead ? <div ref={leadRef} className="pointer-events-auto mb-3 flex justify-center transition-opacity duration-150 ease-out motion-reduce:transition-none [[data-chat-composer-box]:has([data-composer-suggest-menu])>*>&]:pointer-events-none [[data-chat-composer-box]:has([data-composer-suggest-menu])>*>&]:opacity-0">{lead}</div> : null}
 			<motion.h1
 				ref={headingRef}
 				layout={reducedMotion ? false : "position"}
@@ -9164,9 +9357,11 @@ function WelcomeStack({ heading, promptsOpen, kind, unavailable = false, onPick,
 				{heading}
 			</motion.h1>
 			<div aria-hidden="true" className="w-full shrink-0" style={{ height: promptsOpen ? promptsHeight : 0 }} />
-			<ul ref={ghostRef} aria-hidden="true" className="invisible absolute inset-x-0 bottom-0 flex flex-wrap justify-center gap-2 pb-4">
-				{chips()}
-			</ul>
+			{showPrompts ? (
+				<ul ref={ghostRef} aria-hidden="true" className="invisible absolute inset-x-0 bottom-0 flex flex-wrap justify-center gap-2 pb-4">
+					{chips()}
+				</ul>
+			) : null}
 			<AnimatePresence initial={false}>
 				{promptsOpen ? (
 					<motion.div

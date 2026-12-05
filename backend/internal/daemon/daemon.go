@@ -22,6 +22,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	agyagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agy"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
 	claudecodeagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
@@ -43,6 +44,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/telemetry/policyauthority"
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/approval"
+	"github.com/aoagents/agent-orchestrator/backend/internal/approvalnotify"
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/autoreview"
 	"github.com/aoagents/agent-orchestrator/backend/internal/browserruntime"
@@ -78,7 +80,7 @@ import (
 	browsersvc "github.com/aoagents/agent-orchestrator/backend/internal/service/browser"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/computeruse"
-	cuesvc "github.com/aoagents/agent-orchestrator/backend/internal/service/cue"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/connectors"
 	devimportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/devimport"
 	fsbrowsersvc "github.com/aoagents/agent-orchestrator/backend/internal/service/fsbrowser"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/githubpat"
@@ -807,12 +809,7 @@ func Run(buildVersion string) (retErr error) {
 		agentSvc.SetSavedDefaultSignIn(agentAccountSvc.DefaultSignIn)
 		agentSvc.SetSavedDefaultLaunchEnv(agentAccountSvc.DefaultLaunchEnv)
 		agentAccountSvc.SetDefaultChanged(func(p domain.AgentAccountProvider) {
-			harness := map[domain.AgentAccountProvider]domain.AgentHarness{
-				domain.AgentAccountProviderClaude: domain.HarnessClaudeCode,
-				domain.AgentAccountProviderCodex:  domain.HarnessCodex,
-				domain.AgentAccountProviderAgy:    domain.HarnessAgy,
-			}[p]
-			if harness != "" {
+			if harness, ok := domain.AgentHarnessFor(p); ok {
 				agentSvc.InvalidateAgentAuthentication(string(harness))
 			}
 		})
@@ -922,6 +919,14 @@ func Run(buildVersion string) (retErr error) {
 	if !ok {
 		return errors.New("wire report delivery: session manager lacks semantic send support")
 	}
+	botSvc, err := wireBots(store, sessionSvc, sessMgr, log)
+	if err != nil {
+		return err
+	}
+	botDeletes, err := wireBotDeletes(ctx, botSvc, cfg.DataDir, log)
+	if err != nil {
+		return err
+	}
 	var reportCoordinator *reportsvc.Coordinator
 	reportSvc := reportsvc.New(reportsvc.Deps{Store: store, Artifacts: chatSvc, OnCreated: func(domain.ReportRecord) {
 		if reportCoordinator != nil {
@@ -933,6 +938,16 @@ func Run(buildVersion string) (retErr error) {
 		Delivery: reportSemanticDelivery{chat: chatSvc, sessions: reportSessions, store: store},
 	})
 	chatSvc.SetReportCoordinator(reportCoordinator)
+	// A bot's settings changes ride on the user's next message to its home
+	// session; without this they stay pending.
+	chatSvc.SetTurnContext(botSvc)
+	// The user's messages to a bot reach it on current repo copies, as an
+	// invocation does.
+	homeSync, ok := sessMgr.(chatsvc.BotHomeSync)
+	if !ok {
+		return errors.New("wire bots: session manager lacks bot home sync")
+	}
+	chatSvc.SetBotHomeSync(homeSync)
 	reportDeliveryDone, unsubscribeReportActivity := startReportCoordinator(ctx, cdcPipe.Broadcaster, reportCoordinator)
 	defer func() {
 		unsubscribeReportActivity()
@@ -1001,8 +1016,18 @@ func Run(buildVersion string) (retErr error) {
 	settingsSvc.SetCuaDriverInstalled(computerUse.Installed)
 	systemInstall.SetTelemetry(telemetrySink)
 	sessMgr.SetVersionTelemetry(telemetrySink)
-	// "Let agents use this computer" gives new chat sessions the computer-use tools.
-	sessMgr.SetComputerUseEnabled(settingsSvc.ComputerUseEnabled)
+	// "Let agents use this computer" gives new chat sessions the computer-use
+	// tools, and so does choosing another computer to run computer use on.
+	sessMgr.SetComputerUseEnabled(func(ctx context.Context) bool {
+		hostID, _ := computerUse.CurrentTarget(ctx)
+		return settingsSvc.ComputerUseEnabled(ctx) || hostID != ""
+	})
+	sessMgr.SetComputerUseRemote(computerUse.CurrentTarget)
+	sessMgr.SetComputerUseBinding(computerUse.BindSession)
+	// A restored chat keeps the computer its history names.
+	sessMgr.SetComputerUseSessionTarget(computerUse.SessionBinding)
+	connectorSvc := connectors.New(cfg.DataDir, fmt.Sprintf("http://%s:%d", config.LoopbackHost, cfg.Port))
+	wireConnectors(connectorSvc, store, sessMgr)
 	sessMgr.SetVersionRefreshPolicy(func() sessionmanager.VersionRefreshPolicy {
 		return versionRefreshPolicy(ctx, cfg, settingsSvc)
 	})
@@ -1026,6 +1051,10 @@ func Run(buildVersion string) (retErr error) {
 	accessDevices, accessErr := mobilebridge.LoadAccessDevices(mobilebridge.AccessDevicesPath(cfg.DataDir))
 	if accessErr != nil {
 		log.Warn("load access device registry failed; paired devices must pair again", "err", accessErr)
+	}
+	agentTokens, agentTokensErr := access.LoadRegistry(access.TokensPath(cfg.DataDir))
+	if agentTokensErr != nil {
+		log.Warn("load agent token registry failed", "err", agentTokensErr)
 	}
 	pairingCodes := mobilebridge.NewPairingCodes(nil)
 	bs := &controllers.BridgeService{
@@ -1064,6 +1093,17 @@ func Run(buildVersion string) (retErr error) {
 		}); err != nil {
 			log.Warn("browser approvals: could not prune deleted sessions' modes", "err", err)
 		}
+		// Each waiting approval is a notification, so a paired phone is pushed
+		// and the row closes when the approval ends.
+		approvalNotifier := approvalnotify.New(notificationWriter, func(id string) (string, domain.ProjectID) {
+			rec, ok, err := store.GetSession(ctx, domain.SessionID(id))
+			if err != nil || !ok {
+				return "", ""
+			}
+			return rec.DisplayName, rec.ProjectID
+		}, log)
+		gate.Observe(approvalNotifier.Observe)
+		go approvalNotifier.Run(ctx)
 	}
 	var browserChrome controllers.BrowserChromeService
 	if chrome != nil {
@@ -1267,8 +1307,11 @@ func Run(buildVersion string) (retErr error) {
 		return fmt.Errorf("reconcile sessions on boot: %w", reconcileErr)
 	}
 	steps.done(stepStartupReconcile)
+	// Bot deletes left from the last run kill sessions; they wait for the
+	// reconcile above so they never race it.
+	botDeletes.Resume()
 	agentSvc.WarmCodexAccounts()
-	automationSvc, automationDone := startAutomations(ctx, store, sessionSvc, telemetrySink, log)
+	automationSvc, automationDone := startAutomations(ctx, store, sessionSvc, sessMgr, telemetrySink, log)
 	lcStack.automationDone = automationDone
 	autoReview := autoreview.New(store, reviewSvc, autoreview.Config{Logger: log})
 	lcStack.autoReviewDone = autoReview.Start(ctx)
@@ -1437,12 +1480,15 @@ func Run(buildVersion string) (retErr error) {
 		DeviceLive:         presenceTracker,
 		DeviceAccess:       bs,
 		AccessDevices:      accessDevices,
+		Access:             agentTokens,
 		Import:             importsvc.New(importsvc.Deps{Store: store}),
 		SessionImport:      sessionImportSvc,
 		Directories:        fsbrowsersvc.New(),
 		ShellTerminals:     shellTermSvc,
 		PaneTerminals:      shellTermSvc,
-		Cues:               cuesvc.New(cuesvc.Deps{Store: store, Sessions: sessionSvc, Terminals: shellTermSvc}),
+		Bots:               botDeletes,
+		BotFolders:         botSvc,
+		Connectors:         connectorSvc,
 		AgentAuth:          agentAuthSvc,
 		GitHub:             newGitHubStatusService(githubpat.New(cfg.DataDir), prReader),
 		GitHubRepos:        githubRepos,
@@ -1506,6 +1552,7 @@ func Run(buildVersion string) (retErr error) {
 		return err
 	}
 	browserLive.SetLoopbackBaseURL("http://" + srv.Addr().String())
+	connectorSvc.SetBaseURL("http://" + srv.Addr().String())
 	previewDone := preview.NewPoller(store, sessionSvc, "http://"+srv.Addr().String(), preview.PollerConfig{
 		Logger:       log,
 		Wake:         cdcPipe.sessionChanges(),
@@ -1554,6 +1601,7 @@ func Run(buildVersion string) (retErr error) {
 	// the LAN surface and loopback surface never drift apart.
 	lan := httpd.NewMobileLAN(srv.Handler(), hostIdentity.HostID, mobilebridge.DefaultPort, log, telemetrySink)
 	lan.UseDeviceCredentials(accessDevices, pairingCodes)
+	lan.UseAgentTokens(agentTokens)
 	if tcp, ok := srv.Addr().(*net.TCPAddr); ok {
 		lan.SetDaemonPort(tcp.Port)
 	}
@@ -2086,7 +2134,15 @@ func usagePipelineWatchRoots(roots usagesvc.SourceRoots) []string {
 // holds the data-dir lock (see deferredLogFile).
 func newDaemonLogger() (*slog.Logger, func(dataDir string)) {
 	file := &deferredLogFile{}
-	log := slog.New(slog.NewTextHandler(teeLogWriter{stderr: os.Stderr, file: file}, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	// The level is debug, as it always was, so support keeps the detail of every
+	// readiness check and observer poll; AO_LOG_LEVEL (trace, debug, info, warn,
+	// error) overrides it. Routine reads from the desktop app's polls log at
+	// trace, below debug: they were most of the lines at rest, and each one is
+	// written here twice and copied again by the desktop app.
+	log := slog.New(slog.NewTextHandler(teeLogWriter{stderr: os.Stderr, file: file}, &slog.HandlerOptions{
+		Level:       logLevelFromEnv(os.Getenv("AO_LOG_LEVEL")),
+		ReplaceAttr: nameTraceLevel,
+	}))
 	return log, func(dataDir string) {
 		rotating, err := openRotatingLogFile(filepath.Join(dataDir, daemonLogName), maxDaemonLogBytes)
 		if err != nil {
@@ -2095,6 +2151,30 @@ func newDaemonLogger() (*slog.Logger, func(dataDir string)) {
 		}
 		file.attach(rotating)
 	}
+}
+
+// nameTraceLevel writes trace lines as level=TRACE, the name AO_LOG_LEVEL
+// takes, where slog would write DEBUG-4.
+func nameTraceLevel(groups []string, attr slog.Attr) slog.Attr {
+	if len(groups) == 0 && attr.Key == slog.LevelKey {
+		if level, ok := attr.Value.Any().(slog.Level); ok && level == httpd.LevelTrace {
+			attr.Value = slog.StringValue("TRACE")
+		}
+	}
+	return attr
+}
+
+// logLevelFromEnv maps AO_LOG_LEVEL to a slog level; empty or unknown is debug.
+func logLevelFromEnv(value string) slog.Level {
+	value = strings.TrimSpace(value)
+	if strings.EqualFold(value, "trace") {
+		return httpd.LevelTrace
+	}
+	var level slog.Level
+	if err := level.UnmarshalText([]byte(value)); err != nil || value == "" {
+		return slog.LevelDebug
+	}
+	return level
 }
 
 // dataDirTakeoverWait covers the capped shutdown stages plus one ordinary
@@ -2149,8 +2229,8 @@ func stabilizeWorkingDirectory(dataDir string) error {
 // code field as signing the CLI in, instead of a terminal.
 type accountUILogin struct{ auth *agentauth.Service }
 
-func (l accountUILogin) StartAccountLogin(ctx context.Context, harness domain.AgentHarness, method, secret string, env map[string]string) (string, error) {
-	snapshot, err := l.auth.StartAccountLogin(ctx, string(harness), method, secret, env)
+func (l accountUILogin) StartAccountLogin(ctx context.Context, harness domain.AgentHarness, method, secret string, folder ports.AgentAccountFolder) (string, error) {
+	snapshot, err := l.auth.StartAccountLogin(ctx, string(harness), method, secret, folder)
 	return snapshot.ID, err
 }
 
@@ -2159,7 +2239,7 @@ func (l accountUILogin) CancelAccountLogin(ctx context.Context, harness domain.A
 	return err
 }
 
-// newAgentAccounts builds the Claude Code and Codex account catalog. Each
+// newAgentAccounts builds the Claude Code, Codex and Antigravity account catalog. Each
 // account is a config folder under the state dir; "This computer" is the CLI's
 // own folder, which AO never changes the login of.
 func newAgentAccounts(cfg config.Config, store *sqlite.Store, codexHome string, codexAccounts ports.CodexAccountClientFactory, log *slog.Logger) *agentaccounts.Service {
@@ -2170,6 +2250,9 @@ func newAgentAccounts(cfg config.Config, store *sqlite.Store, codexHome string, 
 		claudeHome, claudeConfig = filepath.Join(home, ".claude"), filepath.Join(home, ".claude.json")
 	}
 	claudePlugin := claudecodeagent.New()
+	// A saved agy account shares the computer's own agy folder; without it,
+	// Prepare refuses to set one up.
+	geminiHome, _ := agyagent.GeminiHome(nil)
 	providers := []ports.AgentAccountProviderCLI{
 		&agentaccount.Claude{
 			Binary: claudePlugin.ResolveBinary, DeviceHome: claudeHome, DeviceConfig: claudeConfig,
@@ -2180,7 +2263,7 @@ func newAgentAccounts(cfg config.Config, store *sqlite.Store, codexHome string, 
 			},
 		},
 		&agentaccount.Codex{Binary: codexagent.New().ResolveBinary, Accounts: codexAccounts, DeviceHome: codexHome},
-		&agentaccount.Agy{Binary: agyagent.New().ResolveBinary},
+		&agentaccount.Agy{Binary: agyagent.New().ResolveBinary, DeviceHome: geminiHome},
 	}
 	accounts := agentaccounts.New(store, providers, filepath.Join(cfg.StateDir, "agent-accounts"), nil, log)
 	// A harness on a custom endpoint sends its key, not an account's sign-in.

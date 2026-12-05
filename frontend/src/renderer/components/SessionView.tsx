@@ -1,4 +1,5 @@
 import { apiErrorException } from "../lib/api-error-exception";
+import { clearQuickDetailsEntry, quickDetailsEntryPending } from "../lib/quick-details-entry";
 import { SessionApprovalDock } from "./approvals/ApprovalHost";
 import { DeviceRevealWatcher } from "./DeviceRevealWatcher";
 import { useDevicesEnabled } from "../lib/devices-enabled";
@@ -152,7 +153,7 @@ import {
 import { withOptimisticSessionTitle } from "../hooks/optimistic-session-titles";
 import { subscribeChatReveal } from "../lib/chat-context-bus";
 import { cloudCheckoutOnOpen } from "../../../../packages/shared/cloud/session-lifecycle";
-import { cloudChatStartingInPlace, cloudLifecycleStage, cloudSessionFacts, cloudStartupProblem, isCloudPausedStage, isWorkspaceFailure, requestCloudWorkspaceCheckout, resumeCloudSession } from "../lib/cloud-lifecycle";
+import { cloudChatStartingInPlace, cloudLifecycleStage, cloudSessionFacts, cloudStartupProblem, cloudWaitingOnProvider, isCloudPausedStage, isWorkspaceFailure, requestCloudWorkspaceCheckout, resumeCloudSession } from "../lib/cloud-lifecycle";
 import { cloudWorkerStartingWait, recordCloudWorkspaceStartupEvent } from "../lib/cloud-worker-starting";
 import { FREESTYLE_PROVIDER, SHARE_FEATURE } from "../lib/cloud-offering";
 import { useCloudSessionEventStream } from "../hooks/useCloudSessionEvents";
@@ -194,10 +195,14 @@ import { SessionAccessTag } from "./teams/SessionAccessTag";
 import { SharedProjectPanel } from "./SharedProjectPanel";
 import { useSessionMenuAvailable } from "../hooks/useAppMenuCommand";
 import { focusAfterPaint, useSessionShortcut } from "../hooks/useAppShortcut";
+import { tabShortcutsTargetInspector } from "../lib/inspector-shortcut-scope";
 import { queryShown } from "../lib/dom-selectors";
 import { KeepRecentAlive } from "./KeepRecentAlive";
 import { openComposerModelPicker, toggleComposerDictation } from "../lib/composer-shortcuts";
 import { inspectorIsOpen, useResolvedTheme, useUiStore, type InspectorView } from "../stores/ui-store";
+import { localComputerUseSessionId, pollsComputerUseTimeline, useComputerUseTimeline } from "../hooks/useComputerUseTimeline";
+import { useComputerUseRunsElsewhere } from "../hooks/useComputerUseRunsElsewhere";
+import { useSettings } from "../hooks/useSettings";
 import { newDesktopUiEnabled } from "../lib/new-desktop-ui";
 import { useSideChatTab, useSideChatsAvailable } from "../lib/side-chats";
 import {
@@ -309,9 +314,6 @@ function SessionInspectorRailHost({
 	children,
 	onPanelVisibleChange,
 	onRestoreSessionLayout,
-	quickDetailsDocked,
-	quickDetailsOpen,
-	quickDetailsWidthPx,
 	renderQuickDetails,
 	restoreMinWidth,
 	sizing,
@@ -323,10 +325,7 @@ function SessionInspectorRailHost({
 	children: ReactNode;
 	onPanelVisibleChange: (visible: boolean) => void;
 	onRestoreSessionLayout: () => void;
-	quickDetailsDocked?: boolean;
-	quickDetailsOpen?: boolean;
-	quickDetailsWidthPx?: number;
-	/** The Quick Details card the rail hosts, given whether the full inspector is open. */
+	/** The floating Quick Details card, rendered under the rail, given whether the full inspector is open. */
 	renderQuickDetails?: (inspectorOpen: boolean) => ReactNode;
 	restoreMinWidth?: number;
 	sizing: InspectorSizing;
@@ -380,9 +379,6 @@ function SessionInspectorRailHost({
 			isOpen={isOpen}
 			onCloseAnimationComplete={handleCloseAnimationComplete}
 			quickDetails={renderQuickDetails?.(isOpen)}
-			quickDetailsDocked={quickDetailsDocked}
-			quickDetailsOpen={quickDetailsOpen}
-			quickDetailsWidthPx={quickDetailsWidthPx}
 			restoreMinWidth={restoreMinWidth}
 			sizing={sizing}
 			settledClosed={!isOpen && settledClosed}
@@ -637,7 +633,12 @@ function CloudInterfaceSwitchLoader({ target, agent }: { target: "chat" | "tui";
 }
 
 /** Paused-sandbox chip. Names Coder only for a Coder session; any other provider reads "Paused". */
-function CloudPausedStatus({ stage }: { stage: "paused" | "paused_by_coder" }) {
+/**
+ * The corner status of a cloud session that is not running and not behind
+ * the startup screen: paused (by AO or by Coder), or a Freestyle Chat session
+ * waiting on its sandbox provider while the control plane retries.
+ */
+function CloudPausedStatus({ stage }: { stage: "paused" | "paused_by_coder" | "waiting_on_provider" }) {
 	const { t } = useTranslation();
 	return (
 		<motion.div
@@ -656,10 +657,13 @@ function CloudPausedStatus({ stage }: { stage: "paused" | "paused_by_coder" }) {
 				aria-hidden="true"
 				className="size-1.5 rounded-full bg-warning"
 			/>
-			{stage === "paused_by_coder" ? t("cloud.lifecycle.pausedByCoder") : t("cloud.lifecycle.paused")}
+			{stage === "paused_by_coder" ? t("cloud.lifecycle.pausedByCoder") : stage === "waiting_on_provider" ? t("cloud.lifecycle.waitingOnProvider") : t("cloud.lifecycle.paused")}
 		</motion.div>
 	);
 }
+
+/** Quiet time after which the next computer-use step starts a new run, which opens the inspector. */
+const COMPUTER_USE_RUN_GAP_MS = 2 * 60_000;
 
 // Open requests are numbered across the app's life, not per mounted view: the
 // Artifacts view remembers the last one it acted on per session, and a remote
@@ -788,11 +792,17 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const browserInspectorOpen = useUiStore((state) =>
 		inspectorIsOpen(state.inspectorSessions, uiSessionId) && (state.inspectorSessions[uiSessionId]?.view ?? "summary") === "browser",
 	);
+	const computerUseInspectorOpen = useUiStore((state) =>
+		inspectorIsOpen(state.inspectorSessions, uiSessionId) && (state.inspectorSessions[uiSessionId]?.view ?? "summary") === "computerUse",
+	);
 	// Quick Details shows only while the inspector is closed. One derived flag,
 	// so an inspector toggle without Quick Details never re-renders this view.
 	const quickDetailsShown = useUiStore((state) =>
 		modularSidebarEnabled(state) && state.isQuickDetailsOpen && !inspectorIsOpen(state.inspectorSessions, uiSessionId),
 	);
+	// Wanted even while the inspector covers it, so its room can hand over to
+	// the rail's column.
+	const quickDetailsWanted = useUiStore((state) => modularSidebarEnabled(state) && state.isQuickDetailsOpen);
 	const [sideChatContainer, setSideChatContainer] = useState<HTMLDivElement | null>(null);
 	const sideChatsAvailable = useSideChatsAvailable(session, hostId);
 	const [subagentContainer, setSubagentContainer] = useState<HTMLDivElement | null>(null);
@@ -814,6 +824,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const initializeInspectorSession = useUiStore((state) => state.initializeInspectorSession);
 	const setBrowserContentRevealed = useUiStore((state) => state.setBrowserContentRevealed);
 	const setBrowserUnseen = useUiStore((state) => state.setBrowserUnseen);
+	const setComputerUseUnseen = useUiStore((state) => state.setComputerUseUnseen);
 	const setArtifactsUnseen = useUiStore((state) => state.setArtifactsUnseen);
 	const { daemonStatus } = useShell();
 	const resumeStatus = useSessionInterfaceTransitionStatus(canResumeAgent(session) ? session?.id : undefined, hostId);
@@ -1041,6 +1052,9 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// A startup failure AO gave up on (or a runtime that ended without one)
 	// replaces the pane; while AO still retries, the loader carries the reason.
 	const startupProblem = cloudStartupProblem(session);
+	// The control plane is waiting on the sandbox provider and retrying: the
+	// session says so, in the app's language, rather than looking failed.
+	const waitingOnProvider = cloudWaitingOnProvider(session);
 	const startupFailure = startupProblem && startupProblem.phase !== "retrying" ? startupProblem : undefined;
 	// Set by a restore and cleared only by the session's terminal pane once the
 	// fresh worker's terminal exists, so it means anything only while that pane
@@ -2804,12 +2818,18 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 				return;
 			}
 			if (resolved?.kind === "artifact" && await revealResolvedArtifact(resolved.path)) return;
-			// Outside the session, or the daemon could not say. Nothing shows the
-			// path belongs here, so open it as written and let the file pane say
-			// so, rather than a workspace file that happens to share its name.
+			if (resolved?.kind === "outside") {
+				// The Files panel serves only the worktree, so a tab could only say it
+				// cannot open this. Say that without leaving a dead tab behind.
+				showGlobalToast(t("files.error.outsideWorkspace"), reference);
+				return;
+			}
+			// The daemon could not say. Nothing shows the path belongs here, so open
+			// it as written and let the file pane say so, rather than a workspace
+			// file that happens to share its name.
 			openCenterFile(reference, options);
 		},
-		[fetchWorkspaceFiles, hostId, openCenterFile, revealResolvedArtifact, sessionId],
+		[fetchWorkspaceFiles, hostId, openCenterFile, revealResolvedArtifact, sessionId, showGlobalToast, t],
 	);
 
 	const handleOpenFiles = useCallback(() => {
@@ -3069,7 +3089,43 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		return () => observer.disconnect();
 	}, [hasInspector]);
 	const modularSidebar = useModularSidebarEnabled();
-	const isQuickDetailsVisible = quickDetailsShown;
+	// A new chat hands over to this view with Quick Details already on, and the
+	// card (in the rail, which waits for the session's record) would appear all at
+	// once. For a session the new chat page marked, or one whose record arrives
+	// while this view is open, the card is held closed for its first frames, so it
+	// slides in as a toggle does, with the chat making room in step. A switch to a
+	// loaded session still shows it in place.
+	const quickDetailsEntryWanted = !session || quickDetailsEntryPending(uiSessionId);
+	const [quickDetailsEntry, setQuickDetailsEntry] = useState<{ id: string; arrived: boolean } | null>(() =>
+		quickDetailsEntryWanted ? { id: uiSessionId, arrived: Boolean(session) } : null);
+	if (quickDetailsEntryWanted && quickDetailsEntry?.id !== uiSessionId) setQuickDetailsEntry({ id: uiSessionId, arrived: Boolean(session) });
+	if (session && quickDetailsEntry?.id === uiSessionId && !quickDetailsEntry.arrived) setQuickDetailsEntry({ id: uiSessionId, arrived: true });
+	if (!quickDetailsEntryWanted && quickDetailsEntry && quickDetailsEntry.id !== uiSessionId) setQuickDetailsEntry(null);
+	useEffect(() => {
+		if (!quickDetailsEntry?.arrived) return;
+		// The closed card paints first, so the slide has a start. The session's first
+		// render keeps the main thread busy for a few hundred ms, and a slide begun
+		// in it froze halfway with the chat's padding jumping after; so it opens once
+		// that work settles, or after half a second at most.
+		const { id } = quickDetailsEntry;
+		let idle = 0;
+		let frame = requestAnimationFrame(() => {
+			const open = () => {
+				frame = requestAnimationFrame(() => {
+					clearQuickDetailsEntry(id);
+					setQuickDetailsEntry(null);
+				});
+			};
+			if (typeof requestIdleCallback === "function") idle = requestIdleCallback(open, { timeout: 500 });
+			else open();
+		});
+		return () => {
+			cancelAnimationFrame(frame);
+			if (idle && typeof cancelIdleCallback === "function") cancelIdleCallback(idle);
+		};
+	}, [quickDetailsEntry]);
+	const quickDetailsEntering = quickDetailsEntry?.id === uiSessionId;
+	const isQuickDetailsVisible = quickDetailsShown && Boolean(session) && !quickDetailsEntering;
 
 	const handleToggleQuickDetails = useCallback(() => {
 		toggleQuickDetails(uiSessionId, { closeInspector: true });
@@ -3126,6 +3182,84 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		[hostId, navigate, queryClient, session, terminateSession, workspaces],
 	);
 
+	// Computer use: each run of calls that starts while this session is on
+	// screen (its first step, or one after COMPUTER_USE_RUN_GAP_MS of quiet)
+	// opens the inspector on its tab. Later steps of the same run only badge it
+	// while it is not visible, so a user who closed it mid-run stays closed.
+	const computerUseSessionId = localComputerUseSessionId(session, hostId);
+	const { settings: computerUseSettings } = useSettings(undefined, computerUseSessionId !== undefined);
+	// Calls also come while computer use runs on another computer, even with it
+	// off here or no Cua Driver on this one.
+	const computerUseRunsElsewhere = useComputerUseRunsElsewhere(computerUseSessionId !== undefined);
+	const computerUseTimeline = useComputerUseTimeline(computerUseSessionId, {
+		live: pollsComputerUseTimeline(session, computerUseSettings?.computerUse === true || computerUseRunsElsewhere),
+		open: computerUseInspectorOpen,
+	});
+	const latestComputerUseStep = computerUseTimeline.data?.at(-1)?.id ?? null;
+	// One visit to this session: steps made before it came on screen are
+	// history; steps made after are news, even when they land in the visit's
+	// first read. Reset on every session switch, before any read is checked.
+	// lastAt is the newest step's time this visit has read, so a run's next
+	// step is not taken for a run start once the window drops the step before it.
+	const computerUseVisitRef = useRef<{ sessionId: string; enteredAt: number; seen: string | null; lastAt: number | null } | null>(
+		null,
+	);
+	useEffect(() => {
+		computerUseVisitRef.current = { sessionId: uiSessionId, enteredAt: Date.now(), seen: null, lastAt: null };
+	}, [uiSessionId]);
+	useEffect(() => {
+		if (!hasInspector || !computerUseTimeline.isSuccess) return;
+		const visit = computerUseVisitRef.current;
+		if (!visit || visit.sessionId !== uiSessionId || latestComputerUseStep === visit.seen) return;
+		const previousSeen = visit.seen;
+		visit.seen = latestComputerUseStep;
+		const entries = computerUseTimeline.data ?? [];
+		const latest = entries.at(-1);
+		const previousAt = visit.lastAt;
+		visit.lastAt = latest ? Date.parse(latest.at) : previousAt;
+		if (!latest || Date.parse(latest.at) < visit.enteredAt || terminated) return;
+		// The steps that are news: after the last one seen, made on this visit.
+		const seenIndex = previousSeen === null ? -1 : entries.findIndex((entry) => entry.id === previousSeen);
+		const fresh = entries
+			.map((entry, index) => ({ entry, index }))
+			.filter(({ entry, index }) => index > seenIndex && Date.parse(entry.at) >= visit.enteredAt);
+		// A run starts with a step that has no step before it, or only one
+		// longer ago than the gap. The window's first step falls back to the
+		// newest step an earlier read showed.
+		const runStarted = fresh.some(({ entry, index }) => {
+			const beforeAt = index > 0 ? Date.parse(entries[index - 1].at) : previousAt;
+			return beforeAt === null || Date.parse(entry.at) - beforeAt >= COMPUTER_USE_RUN_GAP_MS;
+		});
+		if (runStarted) {
+			setComputerUseUnseen(uiSessionId, false);
+			// A maximized Browser or Files would hide the tab it opens.
+			setBrowserPopOutState({ sessionId, phase: "docked" });
+			setFilesPoppedOut(false);
+			transitionInspectorView("computerUse");
+			setInspectorOpenForSession(uiSessionId, true);
+			return;
+		}
+		const inspector = useUiStore.getState().inspectorSessions;
+		if (!(inspectorIsOpen(inspector, uiSessionId) && inspector[uiSessionId]?.view === "computerUse")) {
+			setComputerUseUnseen(uiSessionId, true);
+		}
+	}, [
+		computerUseTimeline.data,
+		computerUseTimeline.isSuccess,
+		hasInspector,
+		latestComputerUseStep,
+		sessionId,
+		setComputerUseUnseen,
+		setInspectorOpenForSession,
+		terminated,
+		transitionInspectorView,
+		uiSessionId,
+	]);
+	// Reopening the inspector while parked on Computer Use also clears its badge.
+	useEffect(() => {
+		if (hasInspector && computerUseInspectorOpen) setComputerUseUnseen(uiSessionId, false);
+	}, [computerUseInspectorOpen, hasInspector, setComputerUseUnseen, uiSessionId]);
+
 	const handleToggleInspector = useCallback(() => {
 		if (browserOnly && inspectorView === "browser") setBrowserContentRevealed(uiSessionId, true);
 		toggleInspector(uiSessionId);
@@ -3174,6 +3308,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	useSessionShortcut(
 		"reopen-closed-tab",
 		() => {
+			// Working in the right sidebar, it reopens the sidebar's last closed tab.
+			if (tabShortcutsTargetInspector()) return;
 			const path = closedFilePathsRef.current[uiSessionId]?.pop();
 			if (path) {const request=centerFileRequestsBySession[uiSessionId]?.[path];openCenterFile(request?.path ?? path, { ...request, editing:false, mode: "file" });}
 		},
@@ -3262,7 +3398,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 							sizing.maxPercent,
 							sizing.chatMinWidth,
 						),
-						"--session-inspector-motion-duration": newDesktopUi ? "var(--duration-panel)" : `${INSPECTOR_SPRING_MS}ms`,
+						"--session-inspector-motion-duration": newDesktopUi ? "var(--duration-shell)" : `${INSPECTOR_SPRING_MS}ms`,
 						"--session-inspector-motion-easing": newDesktopUi ? "var(--ease-drawer)" : INSPECTOR_SPRING_EASING,
 					} as CSSProperties
 				}
@@ -3281,8 +3417,15 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 						<div
 							className="relative flex min-h-0 flex-1 overflow-hidden"
 							data-slot="session-content"
-							// A docked Quick Details card makes room below the topbar only.
-							style={hasInspector && isQuickDetailsVisible && canDockQuickDetails ? { paddingRight: QUICK_DETAILS_RESERVE_PX } : undefined}
+							data-session-content=""
+							// A docked Quick Details card makes room below the topbar only
+							// (styles.css pads this while the rail is closed; the rail trades
+							// it for its own column frame by frame across a handover).
+							data-quick-details-docked={hasInspector && quickDetailsWanted && canDockQuickDetails ? "" : undefined}
+							// Shown with the inspector closed, in the same commit as the rail, so a
+							// session switch never paints the room beside an open sidebar.
+							data-quick-details-shown={isQuickDetailsVisible ? "" : undefined}
+							style={{ "--quick-details-reserve": `${QUICK_DETAILS_RESERVE_PX}px` } as CSSProperties}
 						>
 							<div
 								className="relative min-h-0 min-w-0 flex-1"
@@ -3291,7 +3434,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 								ref={splitScreenRef}
 								style={shownLayout?.vars as CSSProperties | undefined}
 							>
-							{isCloudPausedStage(cloudStage) ? <CloudPausedStatus stage={cloudStage} /> : chatWaking ? <CloudPausedStatus stage="paused" /> : null}
+							{isCloudPausedStage(cloudStage) ? <CloudPausedStatus stage={cloudStage} /> : chatStartingInPlace && waitingOnProvider ? <CloudPausedStatus stage="waiting_on_provider" /> : chatWaking ? <CloudPausedStatus stage="paused" /> : null}
 							{/* In Chat, a failed checkout or Setup shows in the conversation, as a failed local start does. */}
 							{startupFailure && session?.cloud && !(showChatSurface && isWorkspaceFailure(startupFailure)) ? (
 								<CloudSessionStartupError coderWorkspaceUrl={session.cloud.coderWorkspaceUrl} ended={terminated} orgId={session.cloud.orgId} problem={startupFailure} sessionId={session.id} />
@@ -3645,6 +3788,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 								<SessionQuickDetailsFloatingPanel
 									embedded
 									inspectorOpen={inspectorOpen}
+									// Back the moment the sidebar starts closing, one layer under
+									// it, so the sweep uncovers it in place.
 									isOpen={isQuickDetailsVisible}
 									maxHeight={`calc(100% - var(--size-toolbar) - ${QUICK_DETAILS_INSET_PX * 2}px)`}
 									onDismiss={handleCloseQuickDetails}
@@ -3667,9 +3812,6 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 								</SessionQuickDetailsFloatingPanel>
 							) : undefined
 						}
-						quickDetailsDocked={isQuickDetailsVisible && canDockQuickDetails}
-						quickDetailsOpen={isQuickDetailsVisible}
-						quickDetailsWidthPx={QUICK_DETAILS_RESERVE_PX}
 						restoreMinWidth={
 							sizing.mode === "browser" ? (browserEntryWidthFloorRef.current ?? undefined) : undefined
 						}
@@ -3715,6 +3857,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 							onOpenArtifact={handleOpenArtifact}
 							onOpenFiles={browserOnly ? undefined : handleOpenFiles}
 							onOpenReviewFile={handleOpenReviewFile}
+							onViewPRThreadInDiff={handleViewThreadInDiff}
 							onOpenReviewerTerminal={selectReviewerTerminal}
 							onOpenReviewerChat={selectReviewerChat}
 							onWorkerMessageSent={showChatSurface || reviewerChatId ? selectSessionTerminal : undefined}
@@ -3764,7 +3907,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 						workerConnected={Boolean(session?.runtimeConnected)}
 						terminalOnly={cloudReconnecting && !workspaceRestarting}
 						completed={showCompletedLoader}
-						startupNote={startupProblem?.phase === "retrying" ? startupProblem.message : undefined}
+						startupNote={waitingOnProvider ? t("cloud.startupError.providerWaiting") : startupProblem?.phase === "retrying" ? startupProblem.message : undefined}
 						coderWorkspaceUrl={session?.cloud?.coderWorkspaceUrl}
 						eventsFromChat={!session || Boolean(showChatSurface && session.cloud)}
 						queuedMessage={startupQueuedMessage}

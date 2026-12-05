@@ -163,6 +163,30 @@ describe("SessionInspectorRail session navigation", () => {
 		}
 	});
 
+	// Dropped on the toggle, a saved width wider than the cap would jump the
+	// panel out toward the chat for the first frames of the close.
+	it("keeps the width cap through a close sweep, dropping it once the close lands", () => {
+		const frames = manualFrames();
+		try {
+			const cap = "max-w-(--session-inspector-max-width)";
+			const { rerender, container } = render(toggling(true));
+			const gap = container.querySelector<HTMLElement>('[data-slot="inspector-gap"]')!;
+			const panel = screen.getByTestId("panel-inspector");
+			sized(gap, panel);
+			expect(gap).toHaveClass(cap);
+			expect(panel).toHaveClass(cap);
+			rerender(toggling(false));
+			frames.flush(3);
+			expect(gap).toHaveClass(cap);
+			expect(panel).toHaveClass(cap);
+			frames.flush(120);
+			expect(gap).not.toHaveClass(cap);
+			expect(panel).not.toHaveClass(cap);
+		} finally {
+			frames.restore();
+		}
+	});
+
 	it("settles an in-session close when no frames run (a hidden window)", () => {
 		vi.useFakeTimers();
 		const frames = manualFrames();
@@ -181,19 +205,16 @@ describe("SessionInspectorRail session navigation", () => {
 		}
 	});
 
-	it("shares a single gap and container between Quick Details and the full right sidebar", () => {
+	it("renders Quick Details under the rail so the right sidebar sweeps open over it", () => {
 		const frames = manualFrames();
 		try {
 			const onClose = vi.fn();
-			const renderShared = (isOpen: boolean, quickDetailsOpen: boolean, settledClosed: boolean) => (
+			const renderRail = (isOpen: boolean, settledClosed: boolean) => (
 				<SessionInspectorRail
 					sessionKey="first"
 					isOpen={isOpen}
 					onCloseAnimationComplete={onClose}
-					quickDetails={<div data-testid="qd-body">Quick details</div>}
-					quickDetailsDocked={quickDetailsOpen}
-					quickDetailsOpen={quickDetailsOpen}
-					quickDetailsWidthPx={316}
+					quickDetails={<aside data-testid="qd-card">Quick details</aside>}
 					settledClosed={settledClosed}
 					sizing={inspectorSizing("summary")}
 					splitRef={splitRef}
@@ -202,51 +223,126 @@ describe("SessionInspectorRail session navigation", () => {
 				</SessionInspectorRail>
 			);
 
-			const { rerender, container } = render(renderShared(false, true, true));
+			// Quick Details alone: the card floats on its own, the rail stays closed
+			// and takes no column, so nothing paints over the chat.
+			const { rerender, container } = render(renderRail(false, true));
 			const gap = container.querySelector('[data-slot="inspector-gap"]') as HTMLElement;
 			const panel = screen.getByTestId("panel-inspector");
+			const card = screen.getByTestId("qd-card");
 			sized(gap, panel);
-			// Quick Details floats: the gap (which also narrows the topbar) stays 0.
+			expect(panel.contains(card)).toBe(false);
+			// Earlier in the document than the rail, so the rail paints over it.
+			expect(card.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 			expect(gap.style.width).toBe("0px");
-			expect(panel.style.width).toBe("316px");
-			expect(panel).toHaveAttribute("data-rail-mode", "quick-details");
-			expect(panel).toHaveAttribute("data-rail-state", "expanded");
-			expect(panel).not.toHaveAttribute("hidden");
+			expect(panel).toHaveAttribute("hidden");
+			expect(panel).toHaveAttribute("data-rail-mode", "closed");
 
-			// Opening the right sidebar keeps the same container and springs its column open.
-			rerender(renderShared(true, false, false));
+			// Opening the right sidebar springs its column open and sweeps over the card.
+			rerender(renderRail(true, false));
+			expect(panel).not.toHaveAttribute("hidden");
 			expect(panel).toHaveAttribute("data-rail-mode", "inspector");
-			expect(panel).toHaveAttribute("data-rail-state", "expanded");
 			expect(panel).toHaveAttribute("data-motion", "animated");
 			frames.flush(4);
 			const opening = Number.parseFloat(gap.style.width);
 			expect(opening).toBeGreaterThan(0);
 			expect(opening).toBeLessThan(500);
+			expect(panel.style.clipPath).toMatch(/^inset\(0 0 0 \d/);
 			frames.flush(120);
 			expect(gap.style.width).toContain("var(--ao-inspector-w");
+			expect(panel.style.clipPath).toBe("");
 			expect(panel).toHaveAttribute("data-motion", "instant");
+			expect(screen.getByTestId("qd-card")).toBe(card);
 
-			// Back to Quick Details: the box stays the inspector's while its column
-			// closes and the reveal narrows onto the card, then settles at the card's width.
-			rerender(renderShared(false, true, false));
-			expect(panel).toHaveAttribute("data-rail-mode", "quick-details");
-			expect(panel.style.width).toContain("var(--ao-inspector-w");
+			// Closing sweeps it away to reveal the card, then the rail settles hidden.
+			rerender(renderRail(false, false));
 			frames.flush(4);
 			expect(panel.style.clipPath).toMatch(/^inset\(0 0 0 \d/);
 			expect(onClose).not.toHaveBeenCalled();
 			frames.flush(120);
 			expect(gap.style.width).toBe("0px");
-			expect(panel.style.width).toBe("316px");
-			expect(panel.style.clipPath).toBe("");
 			expect(onClose).toHaveBeenCalledTimes(1);
-
-			// Closing Quick Details keeps its transparent chrome until the sweep lands.
-			rerender(renderShared(false, false, true));
-			expect(panel).toHaveAttribute("data-rail-state", "collapsed");
-			expect(panel).toHaveAttribute("data-rail-mode", "quick-details");
-			frames.flush(120);
-			expect(panel).toHaveAttribute("data-rail-mode", "closed");
+			rerender(renderRail(false, true));
+			expect(panel).toHaveAttribute("hidden");
 		} finally {
+			frames.restore();
+		}
+	});
+	it("trades a docked Quick Details card's room for its column and clips the card at its edge", () => {
+		const frames = manualFrames();
+		// The card's room comes from a CSS variable on the content; jsdom does not
+		// compute custom properties, so serve it here.
+		const original = window.getComputedStyle.bind(window);
+		const computed = vi.spyOn(window, "getComputedStyle").mockImplementation((element, pseudo) => {
+			const style = original(element, pseudo);
+			const read = style.getPropertyValue.bind(style);
+			style.getPropertyValue = (name: string) => (name === "--quick-details-reserve" ? "300px" : read(name));
+			return style;
+		});
+		// What the rail shows of the card: hidden right of its visible edge.
+		const cardClip = (column: number) => {
+			const hidden = 490 - (500 - column);
+			return hidden > 0 ? `inset(0 ${hidden}px 0 0)` : "";
+		};
+		const split = createRef<HTMLDivElement>();
+		try {
+			const renderSplit = (isOpen: boolean) => (
+				<div ref={split}>
+					<div data-quick-details-docked="" data-slot="session-content" data-testid="session-content" />
+					<SessionInspectorRail
+						sessionKey="first"
+						isOpen={isOpen}
+						quickDetails={<aside data-slot="quick-details-card" data-testid="qd-card" />}
+						settledClosed={false}
+						sizing={inspectorSizing("summary")}
+						splitRef={split}
+					>
+						<div>Inspector body</div>
+					</SessionInspectorRail>
+				</div>
+			);
+			const { rerender, container } = render(renderSplit(false));
+			const gap = container.querySelector('[data-slot="inspector-gap"]') as HTMLElement;
+			const panel = screen.getByTestId("panel-inspector");
+			const card = screen.getByTestId("qd-card");
+			const content = screen.getByTestId("session-content");
+			sized(gap, panel);
+			// The card ends 10px in from the rail's right edge (the panel spans 0-500).
+			card.getBoundingClientRect = () => ({ width: 300, height: 0, x: 190, y: 0, top: 0, left: 190, right: 490, bottom: 0, toJSON: () => ({}) }) as DOMRect;
+
+			rerender(renderSplit(true));
+			// Before the sweep moves, the card's room is all still there.
+			expect(content.style.paddingRight).toBe("300px");
+			frames.flush(4);
+			const column = Number.parseFloat(gap.style.width);
+			expect(column).toBeGreaterThan(0);
+			expect(column).toBeLessThan(500);
+			// The chat's edge sits at whichever is wider: the column or the card's room.
+			expect(content.style.paddingRight).toBe(`${Math.max(0, 300 - column)}px`);
+			// The rail shows its rightmost `column` px; the card is hidden under them.
+			expect(card.style.clipPath).toBe(cardClip(column));
+			frames.flush(120);
+			expect(content.style.paddingRight).toBe("");
+			expect(card.style.clipPath).toBe("");
+
+			rerender(renderSplit(false));
+			frames.flush(4);
+			const closing = Number.parseFloat(gap.style.width);
+			expect(content.style.paddingRight).toBe(`${Math.max(0, 300 - closing)}px`);
+			expect(card.style.clipPath).toBe(cardClip(closing));
+			frames.flush(120);
+			expect(content.style.paddingRight).toBe("");
+			expect(card.style.clipPath).toBe("");
+
+			// Quick Details turned off mid-sweep gives its room back at once.
+			rerender(renderSplit(true));
+			frames.flush(4);
+			expect(content.style.paddingRight).not.toBe("");
+			content.removeAttribute("data-quick-details-docked");
+			frames.flush(1);
+			expect(content.style.paddingRight).toBe("");
+			frames.flush(120);
+		} finally {
+			computed.mockRestore();
 			frames.restore();
 		}
 	});

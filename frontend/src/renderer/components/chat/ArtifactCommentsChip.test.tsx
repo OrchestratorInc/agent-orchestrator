@@ -20,6 +20,7 @@ describe("ArtifactCommentsChip", () => {
 
 		const chip = screen.getByTestId("artifact-comments-chip");
 		expect(chip).toHaveTextContent("2 comments· rca-template.html");
+		expect(chip.querySelector("svg")).toHaveClass("size-icon-sm", "text-muted-foreground");
 		await userEvent.click(screen.getByRole("button", { name: "2 comments on rca-template.html, sent with your next message" }));
 		expect(useArtifactCommentsStore.getState().reviewOpenFor).toBe(key);
 

@@ -4,6 +4,7 @@ import type { ExternalLinkProps } from "@aoagents/product-ui";
 export function ProductExternalLink({
 	ariaLabel,
 	children,
+	section: _section,
 	stopPropagation,
 	...props
 }: ExternalLinkProps) {
