@@ -6541,6 +6541,29 @@ html[data-shell-linux] body > .files-popout-overlay {
 	pointer-events: auto;
 }
 
+/* The revealed actions float over the field. Reserve their width on that
+   side so a long URL ellipsizes before the buttons instead of running
+   underneath them. */
+.browser-panel__url-input {
+	text-overflow: ellipsis;
+}
+
+.browser-panel__url-wrap:is(
+		:hover:not(:has(.browser-panel__url-input:focus)),
+		:has(:is(.browser-panel__url-external, .browser-panel__url-copy):focus-visible)
+	):has(.browser-panel__url-copy)
+	> .browser-panel__url-input {
+	padding-inline-end: 29px;
+}
+
+.browser-panel__url-wrap:is(
+		:hover:not(:has(.browser-panel__url-input:focus)),
+		:has(:is(.browser-panel__url-external, .browser-panel__url-copy):focus-visible)
+	):has(.browser-panel__url-external)
+	> .browser-panel__url-input {
+	padding-inline-end: 56px;
+}
+
 .browser-panel__content {
 	position: relative;
 	flex: 1;
