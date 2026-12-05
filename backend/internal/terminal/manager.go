@@ -112,6 +112,14 @@ type inputFence struct {
 type sharedTerm struct {
 	members            map[*connState]*termMember
 	authCols, authRows uint16 // last authoritative grid broadcast/applied
+	// typist is the secondary client (a phone) that typed into the terminal
+	// more recently than any primary, or nil. While it has a grid, that grid
+	// is the PTY's, so a TUI being used from the phone lays itself out for the
+	// phone (as tmux's window-size "latest" does). A primary typing or putting
+	// the terminal on screen (opening it, or un-parking it from 0x0), the
+	// typist leaving, or the typist hiding its grid (0x0) hands the size back
+	// to the primaries.
+	typist *connState
 }
 
 // termMember is one client's contribution to a shared terminal: its own attach
@@ -450,6 +458,10 @@ func (m *Manager) joinTerminal(id string, c *connState, att *attachment, cols, r
 	}
 	previousCols, previousRows := s.authCols, s.authRows
 	s.members[c] = &termMember{att: att, cols: cols, rows: rows, primary: primary}
+	if primary && cols > 0 && rows > 0 {
+		// A desktop opening the terminal on screen is someone using it there.
+		s.typist = nil
+	}
 	m.reconcileLocked(id, s, false)
 	// A follower joining a PTY that is already at its authoritative size wouldn't
 	// be touched by reconciliation. Apply the grid only to its new attachment and
@@ -478,8 +490,56 @@ func (m *Manager) updateTerminalSize(id string, c *connState, cols, rows uint16,
 	if !force && mem.cols == cols && mem.rows == rows {
 		return
 	}
+	wasParked := mem.cols == 0 || mem.rows == 0
 	mem.cols, mem.rows = cols, rows
+	if s.typist == c && (cols == 0 || rows == 0) {
+		s.typist = nil
+	}
+	if mem.primary && wasParked && cols > 0 && rows > 0 {
+		// A desktop pane coming back on screen, as on open (see joinTerminal).
+		// A visible pane's ordinary resizes do not take the size back.
+		s.typist = nil
+	}
 	m.reconcileLocked(id, s, force)
+}
+
+// noteTyped records that client c typed into terminal id (see typedInput):
+// a secondary becomes the typist, which hands it the size, and a primary
+// takes the size back for the primaries. Repeat keystrokes change nothing.
+func (m *Manager) noteTyped(id string, c *connState) {
+	m.sharedMu.Lock()
+	defer m.sharedMu.Unlock()
+	s := m.shared[id]
+	if s == nil {
+		return
+	}
+	mem := s.members[c]
+	if mem == nil {
+		return
+	}
+	next := s.typist
+	if mem.primary {
+		next = nil
+	} else if mem.cols > 0 && mem.rows > 0 {
+		next = c
+	}
+	if next == s.typist {
+		return
+	}
+	s.typist = next
+	m.reconcileLocked(id, s, false)
+}
+
+// typedInput reports whether raw is something a person typed rather than a
+// terminal's own traffic. Every reply a terminal emulator sends by itself
+// (device attributes, cursor position, focus and mouse reports, OSC answers)
+// starts with ESC, 7-bit or as the 8-bit CSI, so input starting with anything
+// else came from a keyboard, a paste, or a composer. Keys that start with ESC
+// themselves (arrows, Esc, Alt+key) are not counted; the next ordinary key is.
+// Stricter than terminalReports on purpose: that one counts mouse reports as
+// input, and a phone sends those for every scroll gesture.
+func typedInput(raw []byte) bool {
+	return len(raw) > 0 && raw[0] != 0x1b && raw[0] != 0x9b
 }
 
 // leaveTerminal drops a client from a shared terminal and reconciles so the grid
@@ -495,6 +555,9 @@ func (m *Manager) leaveTerminal(id string, c *connState) {
 		return
 	}
 	delete(s.members, c)
+	if s.typist == c {
+		s.typist = nil
+	}
 	if len(s.members) == 0 {
 		delete(m.shared, id)
 		return
@@ -507,7 +570,7 @@ func (m *Manager) leaveTerminal(id string, c *connState) {
 // a non-authoritative viewer's local resize from repainting the shared TUI at an
 // unchanged grid. Caller holds m.sharedMu.
 func (m *Manager) reconcileLocked(id string, s *sharedTerm, force bool) {
-	cols, rows := largestGrid(s.members)
+	cols, rows := authoritativeGrid(s)
 	if cols == 0 || rows == 0 {
 		return // no client has reported a usable size yet
 	}
@@ -522,6 +585,17 @@ func (m *Manager) reconcileLocked(id string, s *sharedTerm, force bool) {
 			conn.enqueue(serverMsg{Ch: chTerminal, ID: id, Type: msgResize, Cols: cols, Rows: rows})
 		}
 	}
+}
+
+// authoritativeGrid is the grid a shared terminal's PTY should use: the
+// typist's while it has one, otherwise largestGrid's choice.
+func authoritativeGrid(s *sharedTerm) (cols, rows uint16) {
+	if s.typist != nil {
+		if mem := s.members[s.typist]; mem != nil && mem.cols > 0 && mem.rows > 0 {
+			return mem.cols, mem.rows
+		}
+	}
+	return largestGrid(s.members)
 }
 
 // largestGrid chooses the authoritative grid for a set of viewers: the largest
@@ -727,6 +801,11 @@ func (c *connState) handleTerminal(msg clientMsg) {
 		if a == nil || c.mgr.inputRefused(msg.ID) {
 			release()
 			return
+		}
+		// Before the keystroke is queued, so a TUI resized for a phone's typist
+		// has its SIGWINCH ahead of the key.
+		if typedInput(raw) {
+			c.mgr.noteTyped(msg.ID, c)
 		}
 		c.queueInput(msg.ID, queuedInput{a: a, raw: raw, release: release})
 	case msgResize:

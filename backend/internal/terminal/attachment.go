@@ -60,6 +60,9 @@ type attachment struct {
 	maxReattach int
 	resetGrace  time.Duration
 
+	// resizeMu orders size changes on the live PTY (resize, and setPTY's replay),
+	// so the last size recorded is the last applied. Taken before mu, never under it.
+	resizeMu     sync.Mutex
 	mu           sync.Mutex
 	pty          ports.Stream
 	cancel       context.CancelFunc
@@ -283,6 +286,8 @@ func (a *attachment) writeLeased(p []byte, release func()) error {
 // at the client's grid instead of the kernel default — the open frame's
 // cols/rows land here before the PTY exists.
 func (a *attachment) resize(rows, cols uint16) error {
+	a.resizeMu.Lock()
+	defer a.resizeMu.Unlock()
 	a.mu.Lock()
 	a.rows, a.cols = rows, cols
 	pty := a.pty
@@ -314,16 +319,23 @@ func (a *attachment) setPTY(p ports.Stream) bool {
 	}
 	a.pty = p
 	a.inputReady = false
-	rows, cols := a.rows, a.cols
 	shouldOpen := !a.opened
 	if shouldOpen {
 		a.opened = true
 	}
 	onOpen := a.onOpen
 	a.mu.Unlock()
+	// Under resizeMu, re-reading the size: a resize that saw the new PTY either
+	// finished first (and the size read here is its own) or waits and applies
+	// after. An older size can never land after a newer one.
+	a.resizeMu.Lock()
+	a.mu.Lock()
+	rows, cols := a.rows, a.cols
+	a.mu.Unlock()
 	if rows > 0 && cols > 0 {
 		_ = p.Resize(rows, cols)
 	}
+	a.resizeMu.Unlock()
 	if shouldOpen && onOpen != nil {
 		onOpen()
 	}
