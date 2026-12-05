@@ -67,6 +67,25 @@ describe("BotPanel", () => {
 		expect(update).toHaveBeenLastCalledWith({ botId: "b1", color: "teal.crash" });
 	});
 
+	it("shows the workers' PR settings with project defaults and saves each into the bot's settings", async () => {
+		render(<BotPanel bot={{ ...bot, settings: { version: 1, reviewers: [{ harness: "codex" }] } }} />);
+		expect(screen.getByRole("region", { name: "Pull requests" })).toBeInTheDocument();
+		expect(screen.getByRole("switch", { name: "Auto review PRs" })).not.toBeChecked();
+		expect(screen.getByRole("switch", { name: "Workers request a built-in review" })).not.toBeChecked();
+		expect(screen.getByRole("switch", { name: "Automatically fix CI failures" })).toBeChecked();
+		expect(screen.getByRole("switch", { name: "Automatically fix review comments" })).toBeChecked();
+
+		await userEvent.click(screen.getByRole("switch", { name: "Auto review PRs" }));
+		expect(update).toHaveBeenLastCalledWith({ botId: "b1", settings: { version: 1, reviewers: [{ harness: "codex" }], autoReview: true } });
+		await userEvent.click(screen.getByRole("switch", { name: "Automatically fix CI failures" }));
+		expect(update).toHaveBeenLastCalledWith({ botId: "b1", settings: { version: 1, reviewers: [{ harness: "codex" }], autoInjectCI: false } });
+	});
+
+	it("has no PR settings until the bot has a repo", () => {
+		render(<BotPanel bot={{ ...bot, repos: [] }} />);
+		expect(screen.queryByRole("region", { name: "Pull requests" })).not.toBeInTheDocument();
+	});
+
 	it("names the bot's character under its name", () => {
 		render(<BotPanel bot={{ ...bot, color: "teal.listener" }} />);
 		expect(screen.getByText("Listener")).toBeInTheDocument();

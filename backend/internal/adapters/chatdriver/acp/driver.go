@@ -58,6 +58,10 @@ type LaunchConfig struct {
 	SkillSessionID domain.SessionID
 }
 
+// UpdateRewriter rewrites one session update into the updates to process in
+// its place. It is called from one goroutine at a time, in wire order.
+type UpdateRewriter func(acpsdk.SessionUpdate) []acpsdk.SessionUpdate
+
 // Config binds one harness to an ACP agent implementation.
 type Config struct {
 	// AsyncTasks advertises the Air extension only for bindings verified to use it.
@@ -255,6 +259,17 @@ type Config struct {
 	QuickStop bool
 	// CanHibernate checks provider-owned work that outlives an ACP prompt.
 	CanHibernate func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId) (bool, error)
+	// RewriteUpdates returns one conversation's rewrite of the session updates
+	// its agent sends, run in wire order before anything else reads them. The
+	// rewrite returns the updates to process in place of the one it was given:
+	// none drops it, more adds to it. A binding uses it to put an agent's own
+	// annotations into the shape the chat reads, such as tagging a subagent's
+	// work with its launch (_meta.claudeCode.parentToolUseId). Nil for none.
+	RewriteUpdates func() UpdateRewriter
+	// ChildSessions follows subagents that the agent runs as ACP sessions of
+	// their own and never names on the parent's session. Nil for agents whose
+	// subagents need none of it. See child_sessions.go.
+	ChildSessions *ChildSessions
 	// SubagentRecords follows subagents the agent sends nothing of over ACP and
 	// keeps only in its own store. Nil for agents whose subagents need none of
 	// it. See subagent_records.go.
@@ -267,7 +282,8 @@ type Config struct {
 	// AnnouncedSubagents files the subagents the agent announces over ACP.
 	// Nil for agents without them. See announced_subagents.go.
 	AnnouncedSubagents *AnnouncedSubagents
-	BackgroundTasks    func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId) ([]ports.ChatBackgroundTask, error)
+	// BackgroundTasks reads native background work without issuing a prompt.
+	BackgroundTasks func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId) ([]ports.ChatBackgroundTask, error)
 	// StopBackgroundTask stops one native background task. Nil when the
 	// provider has no stop control; tasks are then never reported stoppable.
 	StopBackgroundTask func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId, string) error
@@ -1073,6 +1089,9 @@ func (d *Driver) initialize(
 	conv.sessionPromptResponseFailure = d.cfg.SessionPromptResponseFailure
 	conv.promptErrorFailure = d.cfg.PromptErrorFailure
 	conv.hibernationCheck = d.cfg.CanHibernate
+	if d.cfg.RewriteUpdates != nil {
+		conv.rewriteUpdate = d.cfg.RewriteUpdates()
+	}
 	if d.cfg.SubagentRecords != nil && cfg.WorkspacePath != "" {
 		conv.subagentRecords, conv.subagentRecordEnv, conv.subagentRecordCwd = d.cfg.SubagentRecords, cfg.Env, cfg.WorkspacePath
 	}
@@ -1084,6 +1103,9 @@ func (d *Driver) initialize(
 		})
 	}
 	conv.backgroundTasks = d.cfg.BackgroundTasks
+	if d.cfg.ChildSessions != nil && cfg.WorkspacePath != "" {
+		conv.childSessions, conv.childEnv, conv.childCwd = d.cfg.ChildSessions, cfg.Env, cfg.WorkspacePath
+	}
 	conv.stopBackgroundTask = d.cfg.StopBackgroundTask
 	conv.backgroundTaskOutput = d.cfg.BackgroundTaskOutput
 	conv.decodeConversationID = d.cfg.DecodeProviderConversationID
