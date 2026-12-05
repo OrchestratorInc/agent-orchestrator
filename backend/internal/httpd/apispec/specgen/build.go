@@ -23,6 +23,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/agentauth"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/agentmcp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/githubpat"
 	importsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/importer"
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
@@ -632,6 +633,13 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"AgentauthPlan":                               "AgentAuthPlan",
 	"ControllersListAgentAuthPlansResponse":       "ListAgentAuthPlansResponse",
 	"ControllersStartAgentAuthResponse":           "StartAgentAuthResponse",
+	"ControllersAgentMCPServersResponse":          "AgentMCPServersResponse",
+	"ControllersAddAgentMCPServerRequest":         "AddAgentMCPServerRequest",
+	"ControllersAgentMCPServerRequest":            "AgentMCPServerRequest",
+	"ControllersSetAgentMCPServerEnabledRequest":  "SetAgentMCPServerEnabledRequest",
+	"ControllersFinishAgentMCPSignInRequest":      "FinishAgentMCPSignInRequest",
+	"AgentmcpServer":                              "AgentMCPServer",
+	"AgentmcpSignIn":                              "AgentMCPSignIn",
 	"ControllersAgentEndpointResponse":            "AgentEndpointResponse",
 	"HarnessendpointStatus":                       "AgentEndpointStatus",
 	"HarnessendpointInput":                        "SetAgentEndpointRequest",
@@ -2899,6 +2907,13 @@ func connectorOperations() []operation {
 }
 
 func agentOperations() []operation {
+	agentMCPErrors := []respUnit{
+		{http.StatusBadRequest, envelope.APIError{}},
+		{http.StatusNotFound, envelope.APIError{}},
+		{http.StatusUnprocessableEntity, envelope.APIError{}},
+		{http.StatusInternalServerError, envelope.APIError{}},
+		{http.StatusNotImplemented, envelope.APIError{}},
+	}
 	return []operation{
 		{
 			method: http.MethodPost, path: "/api/v1/agents/{agent}/auth/operations/{operationId}/actions", id: "actOnAgentUILogin", tag: "agents",
@@ -3034,6 +3049,60 @@ func agentOperations() []operation {
 				{http.StatusInternalServerError, envelope.APIError{}},
 				{http.StatusNotImplemented, envelope.APIError{}},
 			},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/agents/{agent}/mcp-servers", id: "listAgentMCPServers", tag: "agents",
+			summary:    "List the tool servers an agent configures for itself",
+			pathParams: []any{controllers.AgentIDParam{}},
+			resps:      append([]respUnit{{http.StatusOK, controllers.AgentMCPServersResponse{}}}, agentMCPErrors...),
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/agents/{agent}/mcp-servers", id: "addAgentMCPServer", tag: "agents",
+			summary:    "Declare a tool server for an agent: a URL or the command that starts it",
+			pathParams: []any{controllers.AgentIDParam{}},
+			reqBody:    controllers.AddAgentMCPServerRequest{},
+			resps:      append([]respUnit{{http.StatusNoContent, nil}}, agentMCPErrors...),
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/agents/{agent}/mcp-servers/remove", id: "removeAgentMCPServer", tag: "agents",
+			summary:    "Remove a tool server the user declared for an agent",
+			pathParams: []any{controllers.AgentIDParam{}},
+			reqBody:    controllers.AgentMCPServerRequest{},
+			resps:      append([]respUnit{{http.StatusNoContent, nil}}, agentMCPErrors...),
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/agents/{agent}/mcp-servers/sign-out", id: "signOutAgentMCPServer", tag: "agents",
+			summary:    "Forget the default account's sign-in to an agent's tool server",
+			pathParams: []any{controllers.AgentIDParam{}},
+			reqBody:    controllers.AgentMCPServerRequest{},
+			resps:      append([]respUnit{{http.StatusNoContent, nil}}, agentMCPErrors...),
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/agents/{agent}/mcp-servers/enabled", id: "setAgentMCPServerEnabled", tag: "agents",
+			summary:    "Turn an agent's tool server on or off for every session",
+			pathParams: []any{controllers.AgentIDParam{}},
+			reqBody:    controllers.SetAgentMCPServerEnabledRequest{},
+			resps:      append([]respUnit{{http.StatusNoContent, nil}}, agentMCPErrors...),
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/agents/{agent}/mcp-servers/sign-in", id: "startAgentMCPSignIn", tag: "agents",
+			summary:    "Start the agent's own sign-in to a tool server as the default account",
+			pathParams: []any{controllers.AgentIDParam{}},
+			reqBody:    controllers.AgentMCPServerRequest{},
+			resps:      append([]respUnit{{http.StatusOK, agentmcp.SignIn{}}}, agentMCPErrors...),
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/agents/{agent}/mcp-servers/sign-ins/{signInId}/finish", id: "finishAgentMCPSignIn", tag: "agents",
+			summary:    "Give an open sign-in the page the browser opened after approval",
+			pathParams: []any{controllers.AgentMCPSignInIDParam{}},
+			reqBody:    controllers.FinishAgentMCPSignInRequest{},
+			resps:      append([]respUnit{{http.StatusOK, agentmcp.SignIn{}}}, agentMCPErrors...),
+		},
+		{
+			method: http.MethodDelete, path: "/api/v1/agents/{agent}/mcp-servers/sign-ins/{signInId}", id: "cancelAgentMCPSignIn", tag: "agents",
+			summary:    "Stop an open tool server sign-in",
+			pathParams: []any{controllers.AgentMCPSignInIDParam{}},
+			resps:      append([]respUnit{{http.StatusNoContent, nil}}, agentMCPErrors...),
 		},
 		{
 			method: http.MethodPost, path: "/api/v1/agents/{agent}/auth", id: "startAgentAuth", tag: "agents",

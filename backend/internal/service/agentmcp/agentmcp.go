@@ -1,0 +1,234 @@
+// Package agentmcp manages the tool servers Claude Code and Codex configure
+// for themselves, through each CLI's own `mcp` commands.
+package agentmcp
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/processenv"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	aoerrors "github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/process"
+)
+
+// Where a server comes from.
+const (
+	SourceUser     = "user"
+	SourcePlugin   = "plugin"
+	SourceClaudeAI = "claude.ai"
+)
+
+// What the harness reports about a server.
+const (
+	StatusConnected = "connected"
+	StatusNeedsAuth = "needs-auth"
+	StatusFailed    = "failed"
+	StatusPending   = "pending"
+	StatusUnchecked = "unchecked"
+	StatusOn        = "on"
+	StatusOff       = "off"
+)
+
+// ErrUnsupported reports a harness whose tool servers are not managed here.
+var ErrUnsupported = aoerrors.New("this agent's tool servers cannot be managed here")
+
+// ErrInvalid reports a server name or target the CLI cannot take.
+var ErrInvalid = aoerrors.New("invalid tool server")
+
+// ErrCommand reports the harness CLI refusing a request; the message is its own.
+var ErrCommand = aoerrors.New("the agent refused")
+
+// ErrSignInUnknown reports a sign-in that is not open.
+var ErrSignInUnknown = aoerrors.New("the sign-in is no longer open")
+
+// Server is one tool server as the harness lists it.
+type Server struct {
+	Name       string `json:"name"`
+	Source     string `json:"source"`
+	Plugin     string `json:"plugin,omitempty"`
+	Transport  string `json:"transport"`
+	Target     string `json:"target"`
+	Status     string `json:"status"`
+	Detail     string `json:"detail,omitempty"`
+	Enabled    *bool  `json:"enabled,omitempty"`
+	CanSignIn  bool   `json:"canSignIn"`
+	CanSignOut bool   `json:"canSignOut"`
+	CanRemove  bool   `json:"canRemove"`
+	CanToggle  bool   `json:"canToggle"`
+}
+
+// Deps are what the service needs from the daemon.
+type Deps struct {
+	Binary     func(context.Context, domain.AgentHarness) (string, error)
+	AccountEnv func(context.Context, domain.AgentHarness) (map[string]string, error)
+	CodexHome  string
+	Spawn      func(ctx context.Context, argv, env []string) (ports.Stream, error)
+}
+
+// Service runs the harness CLIs. Changes to configuration run as the
+// computer's own login, which account folders share; reads and sign-ins run
+// as the account new tasks use.
+type Service struct {
+	deps    Deps
+	run     func(ctx context.Context, env []string, argv ...string) ([]byte, error)
+	mu      sync.Mutex
+	signIns map[string]*signIn
+}
+
+// New builds the service.
+func New(deps Deps) *Service {
+	return &Service{deps: deps, run: runCLI, signIns: map[string]*signIn{}}
+}
+
+func runCLI(ctx context.Context, env []string, argv ...string) ([]byte, error) {
+	cmd := process.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd.Env = env
+	cmd.Dir, _ = os.UserHomeDir()
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	err := cmd.Run()
+	return out.Bytes(), err
+}
+
+func supported(h domain.AgentHarness) bool {
+	return h == domain.HarnessClaudeCode || h == domain.HarnessCodex
+}
+
+func (s *Service) command(ctx context.Context, h domain.AgentHarness, asAccount bool, args ...string) ([]string, []string, error) {
+	if !supported(h) {
+		return nil, nil, ErrUnsupported
+	}
+	bin, err := s.deps.Binary(ctx, h)
+	if err != nil {
+		return nil, nil, err
+	}
+	var overlay map[string]string
+	if asAccount && s.deps.AccountEnv != nil {
+		if overlay, err = s.deps.AccountEnv(ctx, h); err != nil {
+			return nil, nil, err
+		}
+	}
+	return append([]string{bin, "mcp"}, args...), processenv.Merge(overlay), nil
+}
+
+func (s *Service) exec(ctx context.Context, h domain.AgentHarness, asAccount bool, timeout time.Duration, args ...string) ([]byte, error) {
+	argv, env, err := s.command(ctx, h, asAccount, args...)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	out, err := s.run(ctx, env, argv...)
+	if err != nil {
+		msg := strings.TrimSpace(ansi.ReplaceAllString(string(out), ""))
+		if msg == "" {
+			msg = err.Error()
+		}
+		return out, aoerrors.Errorf("%w: %s mcp %s: %s", ErrCommand, filepath.Base(argv[0]), args[0], msg)
+	}
+	return out, nil
+}
+
+// List reports the harness's tool servers.
+func (s *Service) List(ctx context.Context, h domain.AgentHarness) ([]Server, error) {
+	if h == domain.HarnessCodex {
+		out, err := s.exec(ctx, h, true, 30*time.Second, "list", "--json")
+		if err != nil {
+			return nil, err
+		}
+		text, _ := os.ReadFile(filepath.Join(s.deps.CodexHome, "config.toml"))
+		return parseCodexList(out, codexDeclared(string(text)))
+	}
+	out, err := s.exec(ctx, h, true, 50*time.Second, "list")
+	if err != nil {
+		return nil, err
+	}
+	return parseClaudeList(string(out)), nil
+}
+
+// Add declares a server for every account: a URL is a remote server, anything
+// else is the command that starts one.
+func (s *Service) Add(ctx context.Context, h domain.AgentHarness, name, target string) error {
+	fields := strings.Fields(target)
+	if !validName(name) || len(fields) == 0 {
+		return ErrInvalid
+	}
+	remote := strings.HasPrefix(fields[0], "https://") || strings.HasPrefix(fields[0], "http://")
+	var args []string
+	switch {
+	case h == domain.HarnessCodex && remote:
+		args = []string{"add", name, "--url", fields[0]}
+	case h == domain.HarnessCodex:
+		args = append([]string{"add", name, "--"}, fields...)
+	case remote:
+		args = []string{"add", "-s", "user", "-t", "http", name, fields[0]}
+	default:
+		args = append([]string{"add", "-s", "user", name, "--"}, fields...)
+	}
+	_, err := s.exec(ctx, h, false, 30*time.Second, args...)
+	return err
+}
+
+// Remove deletes a server the user declared.
+func (s *Service) Remove(ctx context.Context, h domain.AgentHarness, name string) error {
+	if !validName(name) {
+		return ErrInvalid
+	}
+	args := []string{"remove", name}
+	if h == domain.HarnessClaudeCode {
+		args = []string{"remove", "-s", "user", name}
+	}
+	_, err := s.exec(ctx, h, false, 30*time.Second, args...)
+	return err
+}
+
+// SignOut forgets the account's sign-in to a server.
+func (s *Service) SignOut(ctx context.Context, h domain.AgentHarness, name string) error {
+	if !validName(name) {
+		return ErrInvalid
+	}
+	_, err := s.exec(ctx, h, true, 30*time.Second, "logout", name)
+	return err
+}
+
+// SetEnabled turns a Codex server on or off for every account and session.
+func (s *Service) SetEnabled(_ context.Context, h domain.AgentHarness, name string, enabled bool) error {
+	if h != domain.HarnessCodex {
+		return ErrUnsupported
+	}
+	path := filepath.Join(s.deps.CodexHome, "config.toml")
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		path = real
+	}
+	text, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	out, err := setCodexEnabled(string(text), name, enabled)
+	if err != nil {
+		return aoerrors.Join(ErrInvalid, err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	tmp := path + ".ao-tmp"
+	if err := os.WriteFile(tmp, []byte(out), info.Mode().Perm()); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+func validName(name string) bool {
+	return name != "" && !strings.HasPrefix(name, "-") && !strings.ContainsAny(name, "\r\n\x00")
+}
+
+var ansi = regexp.MustCompile(`\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b\[[0-9;?]*[ -/]*[@-~]`)

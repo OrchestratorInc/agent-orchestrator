@@ -1,0 +1,176 @@
+package agentmcp
+
+import (
+	"context"
+	"net/url"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	aoerrors "github.com/aoagents/agent-orchestrator/backend/internal/errors"
+)
+
+// SignIn is an open sign-in: the page to approve it on and whether the CLI
+// still waits for the address that page returns to.
+type SignIn struct {
+	ID               string `json:"id"`
+	AuthorizationURL string `json:"authorizationUrl"`
+	NeedsAddress     bool   `json:"needsAddress"`
+	Output           string `json:"output,omitempty"`
+}
+
+type signIn struct {
+	key    string
+	cancel context.CancelFunc
+	write  func([]byte) (int, error)
+	mu     sync.Mutex
+	out    []byte
+	link   string
+	ready  chan struct{}
+	done   chan struct{}
+	once   sync.Once
+}
+
+var signInLink = regexp.MustCompile(`https?://[^\s\x07\x1b"'<>]+`)
+
+const signInLife = 10 * time.Minute
+
+// StartSignIn runs the harness's own sign-in to a server as the account new
+// tasks use and returns its authorization page.
+func (s *Service) StartSignIn(ctx context.Context, h domain.AgentHarness, name string) (SignIn, error) {
+	if !validName(name) {
+		return SignIn{}, ErrInvalid
+	}
+	argv, env, err := s.command(ctx, h, true, "login", name, "--no-browser")
+	if err != nil {
+		return SignIn{}, err
+	}
+	key := string(h) + "\x00" + name
+	s.mu.Lock()
+	for _, open := range s.signIns {
+		if open.key == key {
+			open.cancel()
+		}
+	}
+	s.mu.Unlock()
+	life, cancel := context.WithTimeout(context.Background(), signInLife)
+	stream, err := s.deps.Spawn(life, argv, env)
+	if err != nil {
+		cancel()
+		return SignIn{}, err
+	}
+	in := &signIn{key: key, cancel: cancel, write: stream.Write, ready: make(chan struct{}), done: make(chan struct{})}
+	id := uuid.NewString()
+	s.mu.Lock()
+	s.signIns[id] = in
+	s.mu.Unlock()
+	go func() {
+		defer func() {
+			_ = stream.Close()
+			cancel()
+			in.mu.Lock()
+			if in.link == "" {
+				in.link = signInLink.FindString(ansi.ReplaceAllString(string(in.out), ""))
+			}
+			in.mu.Unlock()
+			in.once.Do(func() { close(in.ready) })
+			close(in.done)
+			s.mu.Lock()
+			delete(s.signIns, id)
+			s.mu.Unlock()
+		}()
+		buf := make([]byte, 4096)
+		for {
+			n, err := stream.Read(buf)
+			in.mu.Lock()
+			if len(in.out) < 64<<10 {
+				in.out = append(in.out, buf[:n]...)
+			}
+			if in.link == "" {
+				for _, link := range signInLink.FindAllString(string(in.out), -1) {
+					if strings.Contains(link, "redirect_uri=") {
+						in.link = link
+						in.once.Do(func() { close(in.ready) })
+						break
+					}
+				}
+			}
+			in.mu.Unlock()
+			if err != nil {
+				return
+			}
+		}
+	}()
+	select {
+	case <-in.ready:
+	case <-time.After(30 * time.Second):
+		cancel()
+		<-in.done
+	case <-ctx.Done():
+		cancel()
+		return SignIn{}, ctx.Err()
+	}
+	return in.state(id)
+}
+
+func (in *signIn) state(id string) (SignIn, error) {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	select {
+	case <-in.done:
+	default:
+		return SignIn{ID: id, AuthorizationURL: in.link, NeedsAddress: true}, nil
+	}
+	if in.link == "" {
+		return SignIn{}, aoerrors.Errorf("%w: %s", ErrCommand, tail(in.out))
+	}
+	return SignIn{ID: id, AuthorizationURL: in.link, Output: tail(in.out)}, nil
+}
+
+// FinishSignIn gives the CLI the address the browser opened after approval
+// and waits for it to finish.
+func (s *Service) FinishSignIn(ctx context.Context, id, address string) (SignIn, error) {
+	s.mu.Lock()
+	in := s.signIns[id]
+	s.mu.Unlock()
+	if in == nil {
+		return SignIn{}, ErrSignInUnknown
+	}
+	address = strings.TrimSpace(address)
+	got, err := url.Parse(address)
+	if err != nil || got.RawQuery == "" || (got.Scheme != "http" && got.Scheme != "https") || strings.ContainsAny(address, "\r\n\x00\x1b") {
+		return SignIn{}, ErrInvalid
+	}
+	if _, err := in.write([]byte(address + "\r")); err != nil {
+		return SignIn{}, ErrSignInUnknown
+	}
+	select {
+	case <-in.done:
+	case <-time.After(30 * time.Second):
+	case <-ctx.Done():
+		return SignIn{}, ctx.Err()
+	}
+	return in.state(id)
+}
+
+// CancelSignIn stops an open sign-in.
+func (s *Service) CancelSignIn(id string) {
+	s.mu.Lock()
+	in := s.signIns[id]
+	s.mu.Unlock()
+	if in != nil {
+		in.cancel()
+	}
+}
+
+func tail(out []byte) string {
+	text := strings.TrimSpace(ansi.ReplaceAllString(string(out), ""))
+	if len(text) > 600 {
+		text = text[len(text)-600:]
+	}
+	return text
+}
