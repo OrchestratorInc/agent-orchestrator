@@ -1499,7 +1499,7 @@ func Run(buildVersion string) (retErr error) {
 				}
 				return claudecodeagent.New().ResolveBinary(ctx)
 			},
-			AccountEnv: agentAccountSvc.DefaultLaunchEnv,
+			AccountEnv: agentAccountSvc.DefaultAccountEnv,
 			CodexHome:  codexHome,
 			Spawn: func(ctx context.Context, argv, env []string) (ports.Stream, error) {
 				return ptyexec.Spawn(ctx, argv, env, 24, 4000)
