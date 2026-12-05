@@ -8,7 +8,6 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -31,7 +30,9 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
+	"github.com/aoagents/agent-orchestrator/backend/internal/canvas"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
@@ -222,6 +223,8 @@ type SessionsController struct {
 	AgentBrowserToken string
 	// ArtifactVersions serves artifact version history; nil leaves those routes unimplemented.
 	ArtifactVersions ArtifactVersionService
+	// Canvas stores each session's design canvas; nil leaves the canvas routes unimplemented.
+	Canvas *canvas.Store
 }
 
 // Register mounts the session routes on the supplied router.
@@ -242,6 +245,7 @@ func (c *SessionsController) Register(r chi.Router) {
 	r.Get("/kept-artifacts", c.listKeptArtifacts)
 	r.Delete("/sessions/{sessionId}/artifact-files", c.deleteArtifactFile)
 	r.Put("/sessions/{sessionId}/artifact-files", c.updateArtifactFile)
+	c.registerCanvasRoutes(r)
 	r.Post("/sessions/{sessionId}/artifact-registrations", c.registerArtifacts)
 	r.Get("/sessions/{sessionId}/artifact-versions", c.listArtifactVersions)
 	r.Get("/sessions/{sessionId}/artifact-versions/{version}", c.getArtifactVersion)
@@ -314,6 +318,7 @@ func (c *SessionsController) Register(r chi.Router) {
 func (c *SessionsController) RegisterStreams(r chi.Router) {
 	r.Get("/sessions/{sessionId}/workspace/events", c.streamWorkspaceChanges)
 	r.Get("/sessions/{sessionId}/artifact-events", c.streamArtifactChanges)
+	r.Get("/sessions/{sessionId}/canvas/events", c.streamCanvasChanges)
 }
 
 func (c *SessionsController) list(w http.ResponseWriter, r *http.Request) {
@@ -404,13 +409,6 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 	if in.Kind == "" {
 		in.Kind = domain.KindWorker
 	}
-	// A bot's worker gets its bot from the session that starts it, never
-	// from the caller, so repos without a parent cannot name a bot.
-	if len(in.Repos) > 0 && strings.TrimSpace(string(in.ParentSessionID)) == "" {
-		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "BOT_PARENT_REQUIRED",
-			"repos starts a bot's worker: pass parentSessionId, the bot session that starts it", nil)
-		return
-	}
 	attachments, attachErr := decodeSpawnAttachments(in.Attachments)
 	if attachErr != nil {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", attachErr.code, attachErr.message, nil)
@@ -425,7 +423,7 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 	}
 	// A standalone worker has no project to start in the background.
 	async := in.Async && in.ProjectID != ""
-	sess, promptBytes, systemPromptBytes, err := c.Svc.Spawn(r.Context(), ports.SpawnConfig{ProjectID: in.ProjectID, IssueID: in.IssueID, ParentSessionID: in.ParentSessionID, BotRepoNames: in.Repos, TrackerProvider: in.TrackerProvider, Kind: in.Kind, Harness: in.Harness, Branch: in.Branch, BaseBranch: strings.TrimSpace(in.BaseBranch), RequestedMode: in.Mode, Prompt: in.Prompt, RequestedOutput: in.RequestedOutput, DisplayName: displayName, DisplayNameExplicit: in.DisplayNameExplicit && displayName != "", TerminateOnPRMerge: in.TerminateOnPRMerge, Attachments: attachments, AgentConfig: ports.AgentConfig{Model: in.Model, Effort: in.Effort, Permissions: in.ApprovalMode}, EffortOverride: strings.TrimSpace(in.Effort) != "", AgentAccountID: strings.TrimSpace(in.AccountID), ClientRequestID: in.ClientRequestID, ClientRequestHash: requestHash, Async: async, FastMode: in.FastMode, AutoCompactWindow: in.AutoCompactWindow})
+	sess, promptBytes, systemPromptBytes, err := c.Svc.Spawn(r.Context(), ports.SpawnConfig{ProjectID: in.ProjectID, IssueID: in.IssueID, ParentSessionID: in.ParentSessionID, TrackerProvider: in.TrackerProvider, Kind: in.Kind, Harness: in.Harness, Branch: in.Branch, BaseBranch: strings.TrimSpace(in.BaseBranch), RequestedMode: in.Mode, Prompt: in.Prompt, RequestedOutput: in.RequestedOutput, DisplayName: displayName, DisplayNameExplicit: in.DisplayNameExplicit && displayName != "", TerminateOnPRMerge: in.TerminateOnPRMerge, Attachments: attachments, AgentConfig: ports.AgentConfig{Model: in.Model, Effort: in.Effort, Permissions: in.ApprovalMode}, EffortOverride: strings.TrimSpace(in.Effort) != "", AgentAccountID: strings.TrimSpace(in.AccountID), ClientRequestID: in.ClientRequestID, ClientRequestHash: requestHash, Async: async, FastMode: in.FastMode, AutoCompactWindow: in.AutoCompactWindow})
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
@@ -574,7 +572,7 @@ func (c *SessionsController) uploadAttachment(w http.ResponseWriter, r *http.Req
 			envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_ATTACHMENT_DATA", "attachment is empty", nil)
 			return
 		}
-		envelope.WriteError(w, r, fmt.Errorf("store attachment upload: %w", err))
+		envelope.WriteError(w, r, errors.Errorf("store attachment upload: %w", err))
 		return
 	}
 	envelope.WriteJSON(w, http.StatusCreated, AttachmentUploadResponse{UploadID: id, Bytes: size})
@@ -1217,7 +1215,7 @@ func serveOpenedPreviewFile(w http.ResponseWriter, r *http.Request, file *os.Fil
 		// it that type so the policy and the response cannot disagree.
 		contentType, err := previewServedContentType(w.Header(), info.Name(), file)
 		if err != nil {
-			envelope.WriteError(w, r, fmt.Errorf("read preview file: %w", err))
+			envelope.WriteError(w, r, errors.Errorf("read preview file: %w", err))
 			return
 		}
 		cacheControl := "private, no-cache"
@@ -3159,7 +3157,7 @@ func parseSessionListFilter(r *http.Request) (sessionsvc.ListFilter, error) {
 	if raw := q.Get("limit"); raw != "" {
 		limit, err := strconv.Atoi(raw)
 		if err != nil || limit < 1 || limit > sessionsvc.MaxListLimit {
-			return sessionsvc.ListFilter{}, fmt.Errorf("limit must be an integer from 1 to %d", sessionsvc.MaxListLimit)
+			return sessionsvc.ListFilter{}, errors.Errorf("limit must be an integer from 1 to %d", sessionsvc.MaxListLimit)
 		}
 		filter.Limit = limit
 	}

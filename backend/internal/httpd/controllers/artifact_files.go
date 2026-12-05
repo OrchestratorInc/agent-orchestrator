@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -24,6 +23,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
@@ -115,7 +115,7 @@ func serveArtifactFile(w http.ResponseWriter, r *http.Request, csp, root, asset 
 	data, err := io.ReadAll(io.LimitReader(file, attachmentstore.MaxFileBytes+1))
 	_ = file.Close()
 	if err != nil {
-		envelope.WriteError(w, r, fmt.Errorf("read artifact file: %w", err))
+		envelope.WriteError(w, r, errors.Errorf("read artifact file: %w", err))
 		return
 	}
 	if len(data) > attachmentstore.MaxFileBytes {
@@ -159,7 +159,7 @@ func (c *SessionsController) streamArtifactChanges(w http.ResponseWriter, r *htt
 	}
 	changes, err := workspacewatch.WatchSkipping(r.Context(), dir, sessionartifacts.Skips)
 	if err != nil {
-		envelope.WriteError(w, r, fmt.Errorf("watch artifact directory: %w", err))
+		envelope.WriteError(w, r, errors.Errorf("watch artifact directory: %w", err))
 		return
 	}
 
@@ -225,7 +225,7 @@ func (c *SessionsController) deleteArtifactFile(w http.ResponseWriter, r *http.R
 			writeArtifactFileNotFound(w, r)
 			return
 		}
-		envelope.WriteError(w, r, fmt.Errorf("delete artifact file: %w", err))
+		envelope.WriteError(w, r, errors.Errorf("delete artifact file: %w", err))
 		return
 	}
 	if kept {
@@ -234,12 +234,12 @@ func (c *SessionsController) deleteArtifactFile(w http.ResponseWriter, r *http.R
 	}
 	if c.ArtifactVersions != nil {
 		if err := c.ArtifactVersions.DeleteVersions(r.Context(), sess.SessionRecord, clean); err != nil {
-			envelope.WriteError(w, r, fmt.Errorf("delete artifact versions: %w", err))
+			envelope.WriteError(w, r, errors.Errorf("delete artifact versions: %w", err))
 			return
 		}
 	}
 	if err := c.Svc.UnregisterArtifact(r.Context(), sess.ID, clean); err != nil {
-		envelope.WriteError(w, r, fmt.Errorf("unregister artifact: %w", err))
+		envelope.WriteError(w, r, errors.Errorf("unregister artifact: %w", err))
 		return
 	}
 	updated, err := c.Svc.Get(r.Context(), sessionID(r))
@@ -394,7 +394,7 @@ func writeArtifactFile(dir, relPath, expected string, content []byte) error {
 	}
 	current, err := readArtifactFile(root, name)
 	if err != nil {
-		return fmt.Errorf("read artifact file: %w", err)
+		return errors.Errorf("read artifact file: %w", err)
 	}
 	if artifactFingerprint(current) != expected {
 		return apierr.Conflict("ARTIFACT_FILE_STALE", "File changed while it was being edited", map[string]any{"fileFingerprint": artifactFingerprint(current)})
@@ -404,11 +404,11 @@ func writeArtifactFile(dir, relPath, expected string, content []byte) error {
 	}
 	temp, err := writeArtifactTemp(root, name, info.Mode().Perm(), content)
 	if err != nil {
-		return fmt.Errorf("write artifact file: %w", err)
+		return errors.Errorf("write artifact file: %w", err)
 	}
 	if err := root.Rename(temp, name); err != nil {
 		_ = root.Remove(temp)
-		return fmt.Errorf("write artifact file: %w", err)
+		return errors.Errorf("write artifact file: %w", err)
 	}
 	return nil
 }
@@ -455,7 +455,7 @@ func (c *SessionsController) forgetKeptArtifact(w http.ResponseWriter, r *http.R
 	svc, ok := c.Svc.(keptArtifactsService)
 	if ok {
 		if err := svc.ForgetKeptArtifact(r.Context(), sess.ID, clean); err != nil {
-			envelope.WriteError(w, r, fmt.Errorf("forget kept artifact: %w", err))
+			envelope.WriteError(w, r, errors.Errorf("forget kept artifact: %w", err))
 			return
 		}
 	}

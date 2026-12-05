@@ -130,7 +130,20 @@ export function startRefused(error: unknown): boolean {
 
 /** Whether a Start would send exactly what `request` sent: then it reuses its id. */
 export function requestMatches(request: SpawnDraftRequest | undefined, payload: string, attachments: readonly SpawnAttachment[]): request is SpawnDraftRequest {
-	return Boolean(request && request.payload === payload && request.attachments === attachmentsKey(attachments));
+	return Boolean(request && request.attachments === attachmentsKey(attachments) &&
+		(request.payload === payload || request.payload === withoutSentUnpickedEffort(request, payload)));
+}
+
+/**
+ * `payload` without its effort when the request already sent that level
+ * unpicked (Cloud sends the level its gauge shows): picking the level shown
+ * changes nothing the server receives, so it must not change the request id.
+ */
+function withoutSentUnpickedEffort(request: SpawnDraftRequest, payload: string): string | undefined {
+	const picked = payloadField(payload, "effort");
+	if (!picked || picked !== request.effort || payloadField(request.payload, "effort")) return undefined;
+	const { effort: _, ...rest } = JSON.parse(payload) as Record<string, unknown>;
+	return JSON.stringify(rest);
 }
 
 /**

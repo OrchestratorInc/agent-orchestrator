@@ -24,7 +24,6 @@ type botSettingsDTO struct {
 	Worker            botRoleDTO `json:"worker,omitempty"`
 	Orchestrator      botRoleDTO `json:"orchestrator,omitempty"`
 	AutoReview        bool       `json:"autoReview,omitempty"`
-	Rules             string     `json:"rules,omitempty"`
 	AskBeforeSessions int        `json:"askBeforeSessions,omitempty"`
 	Role              string     `json:"role,omitempty"`
 }
@@ -42,7 +41,6 @@ type botDTO struct {
 	ID            string         `json:"id"`
 	Name          string         `json:"name"`
 	Color         string         `json:"color"`
-	Objective     string         `json:"objective,omitempty"`
 	Settings      botSettingsDTO `json:"settings"`
 	Runtime       string         `json:"runtime"`
 	HomeSessionID string         `json:"homeSessionId,omitempty"`
@@ -64,11 +62,10 @@ type botRepoRequestDTO struct {
 }
 
 type botCreateDTO struct {
-	Name      string              `json:"name"`
-	Color     string              `json:"color,omitempty"`
-	Objective string              `json:"objective,omitempty"`
-	Settings  *botSettingsDTO     `json:"settings,omitempty"`
-	Repos     []botRepoRequestDTO `json:"repos,omitempty"`
+	Name     string              `json:"name"`
+	Color    string              `json:"color,omitempty"`
+	Settings *botSettingsDTO     `json:"settings,omitempty"`
+	Repos    []botRepoRequestDTO `json:"repos,omitempty"`
 }
 
 func newBotCommand(ctx *commandContext) *cobra.Command {
@@ -119,13 +116,13 @@ func newBotListCommand(ctx *commandContext) *cobra.Command {
 
 func newBotCreateCommand(ctx *commandContext) *cobra.Command {
 	var repos []string
-	var objective, color, agent, workerAgent string
+	var color, agent, workerAgent string
 	var jsonOutput bool
 	cmd := &cobra.Command{
 		Use:   "create <name>",
 		Short: "Create a bot and start its home session",
 		Long: "Create a bot with its repos and start its home chat session.\n\n" +
-			"--repo takes the path of a local git repository and can be repeated. Workers name a repo by its folder name with `ao spawn --repo`.\n" +
+			"--repo takes the path of a local git repository and can be repeated. Each worker the bot starts gets a worktree, on its own branch, in every one of its repos.\n" +
 			"--agent is the agent for the home session and for workers; --worker-agent overrides it for workers. One of them is required.\n" +
 			"Every bot works as an orchestrator: it plans the work, starts a worker session per task across its repos and follows them to done.",
 		Args: usageArgs(cobra.ExactArgs(1)),
@@ -145,7 +142,7 @@ func newBotCreateCommand(ctx *commandContext) *cobra.Command {
 			if home == "" && worker == "" {
 				return usageError{errors.New("--agent or --worker-agent is required: a bot needs an agent to start its home session")}
 			}
-			body := botCreateDTO{Name: name, Color: strings.TrimSpace(color), Objective: objective}
+			body := botCreateDTO{Name: name, Color: strings.TrimSpace(color)}
 			settings := botSettingsDTO{Orchestrator: botRoleDTO{Agent: home}, Worker: botRoleDTO{Agent: home}}
 			if worker != "" {
 				settings.Worker.Agent = worker
@@ -176,7 +173,6 @@ func newBotCreateCommand(ctx *commandContext) *cobra.Command {
 	}
 	f := cmd.Flags()
 	f.StringArrayVar(&repos, "repo", nil, "Path of a local git repository the bot works on (repeatable)")
-	f.StringVar(&objective, "objective", "", "What the bot is for")
 	f.StringVar(&color, "color", "", "Color token, for example violet (default: blue)")
 	f.StringVar(&agent, "agent", "", "Agent for the home session and workers, for example claude-code")
 	f.StringVar(&workerAgent, "worker-agent", "", "Agent for workers when it differs from --agent")
@@ -273,7 +269,6 @@ func writeBot(cmd *cobra.Command, bot botDTO) error {
 		{"ID", bot.ID},
 		{"Name", bot.Name},
 		{"Color", bot.Color},
-		{"Objective", orDash(bot.Objective)},
 		{"Home session", orDash(bot.HomeSessionID)},
 		{"Agent", orDash(bot.Settings.Orchestrator.Agent)},
 		{"Worker agent", orDash(bot.Settings.Worker.Agent)},
