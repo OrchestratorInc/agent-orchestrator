@@ -45,7 +45,7 @@ func executeWithDeps(deps Deps, args []string) error {
 	}
 	cmd := NewRootCommand(deps)
 	cmd.SetArgs(args)
-	err := cmd.Execute()
+	executed, err := cmd.ExecuteC()
 	var ue usageError
 	if err != nil && errors.As(err, &ue) {
 		(&commandContext{deps: deps}).emitCLIUsageError(context.Background(), args, err)
@@ -55,7 +55,10 @@ func executeWithDeps(deps Deps, args []string) error {
 		if dry.allowed {
 			return nil
 		}
-		return exitError{code: exitRefused, err: errors.New(dry.Error())}
+		err = exitError{code: exitRefused, err: errors.New(dry.Error())}
+	}
+	if err != nil && jsonRequested(executed, args) {
+		err = jsonModeError{err}
 	}
 	return err
 }
@@ -297,7 +300,18 @@ func NewRootCommand(deps Deps) *cobra.Command {
 		Version:       VersionString(),
 		SilenceUsage:  true,
 		SilenceErrors: true,
+		// The root runs only for a bare `ao`: show help, unless --json asked
+		// for output the root cannot give.
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := rejectUnsupportedJSON(cmd.Root(), cmd); err != nil {
+				return err
+			}
+			return cmd.Help()
+		},
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+			if err := rejectUnsupportedJSON(cmd.Root(), cmd); err != nil {
+				return err
+			}
 			if shouldEmitCLIInvocation(cmd) {
 				ctx.emitCLIInvoked(cmd.Context(), cmd)
 			}
@@ -315,6 +329,10 @@ func NewRootCommand(deps Deps) *cobra.Command {
 	root.SetOut(deps.Out)
 	root.SetErr(deps.Err)
 	root.CompletionOptions.DisableDefaultCmd = true
+	// Every command accepts --json. Commands with JSON output shadow this flag
+	// with their own; on the rest it is refused (rejectUnsupportedJSON). Either
+	// way, a failure under --json is written to stderr as a JSON envelope.
+	root.PersistentFlags().Bool(jsonFlag, false, "Print JSON output (commands without it refuse the flag); errors go to stderr as JSON")
 	// Tag flag-parse failures as usage errors so the entrypoint can exit 2 for
 	// misuse versus 1 for runtime failures. Subcommands inherit this func.
 	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
@@ -375,6 +393,7 @@ func NewRootCommand(deps Deps) *cobra.Command {
 	root.AddCommand(newCallCommand(ctx))
 	root.AddCommand(newCompletionCommand())
 	root.AddCommand(newVersionCommand())
+	makeGroupsRunnable(root)
 
 	for _, cmd := range root.Commands() {
 		if hostCommands[cmd.Name()] {
@@ -384,6 +403,24 @@ func NewRootCommand(deps Deps) *cobra.Command {
 	}
 
 	return root
+}
+
+// makeGroupsRunnable gives each command group (`ao project`) a RunE that shows
+// its help. Cobra prints help for a group without one before any hook runs and
+// exits 0, so `ao project --json` would print text; a runnable group goes
+// through rejectUnsupportedJSON first and refuses the flag instead.
+func makeGroupsRunnable(cmd *cobra.Command) {
+	for _, sub := range cmd.Commands() {
+		if !sub.Runnable() && sub.HasSubCommands() {
+			sub.RunE = func(c *cobra.Command, _ []string) error {
+				if err := rejectUnsupportedJSON(c.Root(), c); err != nil {
+					return err
+				}
+				return c.Help()
+			}
+		}
+		makeGroupsRunnable(sub)
+	}
 }
 
 type commandContext struct {

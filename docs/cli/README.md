@@ -256,6 +256,7 @@ this grant is read, and session.send needs operate
 | `3` | A person must act: the session waits for an answer or an approval. |
 | `4` | Still going when the wait ended. Do not start it again. |
 | `5` | Refused by the grant or the token. Do not retry; tell the person what was refused. |
+| `75` | Another AO process owns the data directory; retry once it exits. |
 
 `ao task start`, `status` and `wait` report a refused call or a bad token as a
 failed task: exit `1`, with `GRANT_REFUSED`, `AGENT_TOKEN_INVALID` or
@@ -268,6 +269,23 @@ These commands print JSON with `--json`: `ao task start|status|wait`,
 `ao review trigger`, `ao whoami`, `ao actions ls` and `ao token create|ls|revoke`.
 `ao actions show` always prints JSON, and `ao call` prints it whenever the
 action answers with a body.
+
+A command without JSON output refuses `--json` with a usage error (exit `2`)
+rather than printing text. When a command run with `--json` fails,
+the last line of stderr is the error as one JSON line (a command such as
+`ao start` may write progress to stderr before it):
+
+```json
+{"error":{"code":"PROJECT_NOT_FOUND","message":"project not found","requestId":"req-7","status":404,"exitCode":1}}
+```
+
+`code` is the daemon's error code when the daemon refused the call, otherwise
+one of `USAGE`, `DAEMON_UNAVAILABLE`, `DATA_DIR_LOCKED`, or `ERROR`.
+`requestId` and `status` are present only for daemon responses. Script against
+`code`, not `message`. Without `--json`, errors stay plain text. One exception:
+when `AO_AGENT_BROWSER_URL` is set, `ao browser` is forwarded to the remote
+agent-browser service before `ao` parses flags, so its errors, including a
+missing `AO_AGENT_BROWSER_TOKEN`, stay plain text.
 
 - `ao task ... --json` prints `{status, taskId, sessionIds, reason, fix}`.
 - `ao send --wait --json` prints `{sessionId, wait, reply}`, where `reply` is
