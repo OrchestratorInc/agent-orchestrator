@@ -78,9 +78,11 @@ type Config struct {
 	// NativeHistoryReplay: see acpdriver.Config. The native process must have
 	// successfully resumed before this adapter-owned history reader is called.
 	NativeHistoryReplay    func(context.Context, acpdriver.LaunchConfig, string) ([]acpsdk.SessionNotification, bool, error)
-	SubagentRecords        *acpdriver.SubagentRecords    // see acpdriver.Config
-	SpawnedSubagents       *acpdriver.SpawnedSubagents   // see acpdriver.Config
-	AnnouncedSubagents     *acpdriver.AnnouncedSubagents // see acpdriver.Config
+	SubagentJournal        *acpdriver.SubagentJournal      // see acpdriver.Config
+	SubagentRecords        *acpdriver.SubagentRecords      // see acpdriver.Config
+	SpawnedSubagents       *acpdriver.SpawnedSubagents     // see acpdriver.Config
+	AnnouncedSubagents     *acpdriver.AnnouncedSubagents   // see acpdriver.Config
+	RewriteUpdates         func() acpdriver.UpdateRewriter // see acpdriver.Config
 	PermissionPolicy       acpdriver.PermissionPolicy
 	ClientExtension        acpdriver.ClientExtensionHandler
 	ClientExtensionAliases map[string]string
@@ -208,6 +210,8 @@ func buildConfig(plugin Plugin, cfg Config, log *slog.Logger) acpdriver.Config {
 		SubagentRecords:              cfg.SubagentRecords,
 		SpawnedSubagents:             cfg.SpawnedSubagents,
 		PromptErrorFailure:           cfg.PromptErrorFailure,
+		SubagentJournal:              cfg.SubagentJournal,
+		RewriteUpdates:               cfg.RewriteUpdates,
 		AnnouncedSubagents:           cfg.AnnouncedSubagents,
 		PermissionPolicy:             cfg.PermissionPolicy,
 		ClientExtension:              cfg.ClientExtension,

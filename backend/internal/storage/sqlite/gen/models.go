@@ -196,6 +196,7 @@ type AppSetting struct {
 	CommitAttribution    bool
 	SkillSharing         bool
 	BotsExperience       bool
+	Canvas               bool
 }
 
 type Automation struct {
@@ -495,6 +496,8 @@ type ConversationTurn struct {
 	BatchDeliveryKind     string
 	BatchDeliverySteerID  string
 	ArtifactsJson         string
+	ReleasedAfterSequence sql.NullInt64
+	ReleasedRank          sql.NullInt64
 }
 
 type DeletedSessionAccountUsage struct {

@@ -584,6 +584,69 @@ describe("CloudClient", () => {
     expect(fetchMock.mock.calls[1]?.[1]).toMatchObject({ method: "DELETE" });
   });
 
+  it("manages bring-your-own compute connections without reading secrets back", async () => {
+    const connection = {
+      id: "11111111-1111-4111-8111-111111111111",
+      provider: "daytona",
+      label: "Team Daytona",
+      config: { region: "us" },
+      createdAt: "2026-12-04T00:00:00Z",
+      validation: { state: "unvalidated", checkedAt: null },
+      prepare: { state: "none", updatedAt: null },
+      sessionsActive: 0,
+    };
+    const provider = {
+      type: "daytona",
+      label: "Daytona",
+      capabilities: { pause: true, snapshot: true, maxLifetimeMinutes: null, regions: ["us", "eu"], sizes: [], gpu: false },
+      fields: [{ key: "apiKey", label: "API key", kind: "secret", required: true }],
+    };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ providers: [provider] }))
+      .mockResolvedValueOnce(jsonResponse({ connections: [connection] }))
+      .mockResolvedValueOnce(jsonResponse(connection, 201))
+      .mockResolvedValueOnce(jsonResponse(connection))
+      .mockResolvedValueOnce(jsonResponse(connection))
+      .mockResolvedValueOnce(jsonResponse({ ...connection, validation: { state: "valid", checkedAt: "2026-12-04T00:01:00Z" } }))
+      .mockResolvedValueOnce(jsonResponse({ ...connection, prepare: { state: "running", updatedAt: "2026-12-04T00:02:00Z" } }, 202))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    const client = createCloudClient({
+      baseUrl: "https://cloud.example.com",
+      getAccessToken: () => "access-token",
+      fetch: fetchMock as typeof fetch,
+    });
+    const id = connection.id;
+
+    await expect(client.listComputeProviders("tenant")).resolves.toEqual([provider]);
+    await expect(client.listComputeConnections("tenant")).resolves.toEqual([connection]);
+    await expect(client.createComputeConnection("tenant", {
+      provider: "daytona", label: "Team Daytona", config: { region: "us" }, secrets: { apiKey: "key-value" },
+    })).resolves.toEqual(connection);
+    await expect(client.getComputeConnection("tenant", id)).resolves.toEqual(connection);
+    await client.updateComputeConnection("tenant", id, { secrets: { apiKey: "rotated" } });
+    await expect(client.validateComputeConnection("tenant", id)).resolves.toMatchObject({ validation: { state: "valid" } });
+    await expect(client.prepareComputeConnection("tenant", id)).resolves.toMatchObject({ prepare: { state: "running" } });
+    await expect(client.deleteComputeConnection("tenant", id, { force: true })).resolves.toBeUndefined();
+
+    const base = "https://cloud.example.com/api/cloud/v1/orgs/tenant/compute";
+    const calls = fetchMock.mock.calls as Array<[string, RequestInit]>;
+    expect(calls.map(([url, init]) => `${init.method} ${url}`)).toEqual([
+      `GET ${base}/providers`,
+      `GET ${base}/connections`,
+      `POST ${base}/connections`,
+      `GET ${base}/connections/${id}`,
+      `PATCH ${base}/connections/${id}`,
+      `POST ${base}/connections/${id}/validate`,
+      `POST ${base}/connections/${id}/prepare`,
+      `DELETE ${base}/connections/${id}?force=true`,
+    ]);
+    // Requests that carry secrets are never cached.
+    expect(calls[2]?.[1]).toMatchObject({ cache: "no-store" });
+    expect(calls[4]?.[1]).toMatchObject({ cache: "no-store", body: JSON.stringify({ secrets: { apiKey: "rotated" } }) });
+    expect(calls[0]?.[1].cache).toBeUndefined();
+  });
+
   it("reads and changes the signed-in user's data retention, dry run first", async () => {
     const retention = {
       retentionDays: 180,

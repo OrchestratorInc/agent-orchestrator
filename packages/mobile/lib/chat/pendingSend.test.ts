@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+vi.mock("expo-crypto", async () => { const { createHash } = await import("node:crypto"); return { CryptoDigestAlgorithm: { SHA256: "SHA-256" }, digestStringAsync: async (_algorithm: string, data: string) => createHash("sha256").update(data).digest("hex") }; });
 const saved = new Map<string, string>();
 vi.mock("@react-native-async-storage/async-storage", () => ({
 	default: {
@@ -9,7 +10,7 @@ vi.mock("@react-native-async-storage/async-storage", () => ({
 	},
 }));
 
-import { afterDraftWrites, clearPendingSend, needsAttachmentRecovery, pendingSendKey, readPendingSend, reservePendingSend } from "./pendingSend";
+import { afterDraftWrites, attachmentFingerprint, clearPendingSend, failedSendBanner, needsAttachmentRecovery, pendingSendKey, readPendingSend, receivedAsSameMessage, reservePendingSend } from "./pendingSend";
 
 beforeEach(() => saved.clear());
 
@@ -133,5 +134,46 @@ describe("pending Chat send", () => {
 		completeOld();
 		await clearAfterAcceptance;
 		expect(draft).toBeNull();
+	});
+});
+
+describe("failedSendBanner", () => {
+	it("leaves a failed image send in the composer that still holds it", () => {
+		expect(failedSendBanner({ state: "failed", hasAttachments: true })).toBe(false);
+	});
+	it("banners a restored image send and any failed text send", () => {
+		expect(failedSendBanner({ state: "failed", hasAttachments: true, restored: true })).toBe(true);
+		expect(failedSendBanner({ state: "failed", hasAttachments: false })).toBe(true);
+		expect(failedSendBanner({ state: "sending", hasAttachments: false })).toBe(false);
+	});
+});
+
+describe("receivedAsSameMessage", () => {
+	const photo = [{ mimeType: "image/png", data: "aGVsbG8=" }];
+	const base = { kind: "send" as const, draftText: "Look at this", hasAttachments: false };
+	it("matches the same text with no files", () => {
+		expect(receivedAsSameMessage(base, base)).toBe(true);
+	});
+	it("matches the same files by fingerprint, and only those", async () => {
+		const withPhoto = { ...base, hasAttachments: true, attachmentsKey: await attachmentFingerprint(photo) };
+		expect(receivedAsSameMessage(withPhoto, { ...withPhoto, attachmentsKey: await attachmentFingerprint([{ mimeType: "image/png", data: "aGVsbG8=" }]) })).toBe(true);
+		expect(receivedAsSameMessage(withPhoto, { ...withPhoto, attachmentsKey: await attachmentFingerprint([{ mimeType: "image/png", data: "b3RoZXI=" }]) })).toBe(false);
+		// An older record with files has no fingerprint: never taken for a send with files.
+		expect(receivedAsSameMessage({ ...withPhoto, attachmentsKey: undefined }, withPhoto)).toBe(false);
+	});
+	it("tells apart large images that differ in a single character", async () => {
+		const big = "A".repeat(200_000);
+		const edited = `${big.slice(0, 100_001)}B${big.slice(100_002)}`;
+		expect(edited.length).toBe(big.length);
+		expect(await attachmentFingerprint([{ mimeType: "image/png", data: big }])).not.toBe(await attachmentFingerprint([{ mimeType: "image/png", data: edited }]));
+	});
+	it("tells apart embedded files of the same name by their contents", async () => {
+		const file = (text: string) => [{ uri: "mobile-attachment://config.json", name: "config.json", mimeType: "application/json", text }];
+		expect(await attachmentFingerprint(undefined, file("{\"a\":1}"))).toBe(await attachmentFingerprint(undefined, file("{\"a\":1}")));
+		expect(await attachmentFingerprint(undefined, file("{\"a\":1}"))).not.toBe(await attachmentFingerprint(undefined, file("{\"a\":2}")));
+	});
+	it("does not match the same text sent to another agent or model", () => {
+		expect(receivedAsSameMessage({ ...base, providerSwitch: { targetHarness: "codex" } }, { ...base, providerSwitch: { targetHarness: "claude-code" } })).toBe(false);
+		expect(receivedAsSameMessage({ ...base, providerSwitch: { targetHarness: "codex", model: "a" } }, { ...base, providerSwitch: { targetHarness: "codex", model: "b" } })).toBe(false);
 	});
 });
