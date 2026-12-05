@@ -1,0 +1,168 @@
+name: Host packages
+
+# The headless host package (daemon `ao`, ao-chat-host, ao-mcp, the Node ACP
+# runtime and tmux) for macOS arm64/x64 and Linux x64. scripts/install.sh
+# installs it, so a coding agent can set Orchestrator up with one command and
+# no desktop app. Linux arm64 has its own workflow (linux-arm64-host.yml).
+#
+# macOS output is UNSIGNED here, like the desktop build: the release conductor
+# signs every Mach-O in it, notarizes them, repacks the archive and publishes
+# it with a .sha256 file. Pull requests that touch its inputs build it too, so
+# a break shows before a release.
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        required: true
+      version:
+        type: string
+        required: true
+  pull_request:
+    paths:
+      - ".github/workflows/host-packages.yml"
+      - "backend/**"
+      - "!backend/**/*_test.go"
+      - "frontend/package.json"
+      - "frontend/acp-runtime/**"
+      - "frontend/scripts/build-acp-runtime*.mjs"
+      - "frontend/scripts/build-daemon.mjs"
+      - "frontend/scripts/build-host-bundle.mjs"
+      - "frontend/scripts/build-tmux.mjs"
+      - "frontend/scripts/go-version.mjs"
+      - "frontend/scripts/tmux-version.mjs"
+      - "scripts/install.sh"
+      - "scripts/install.test.sh"
+
+permissions:
+  contents: read
+
+# run_id keeps release builds out of the cancel group; only PR runs share one.
+concurrency:
+  group: host-packages-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build ${{ matrix.target }} host package
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: darwin-arm64
+            file: "Mach-O 64-bit executable arm64"
+          - os: macos-15-intel
+            target: darwin-x64
+            file: "Mach-O 64-bit executable x86_64"
+          # Native, not cross-built: tmux compiles from source and Node is
+          # per-arch. 22.04 is the desktop build's glibc baseline.
+          - os: ubuntu-22.04
+            target: linux-x64
+            file: "x86-64"
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    env:
+      # build-daemon.mjs bakes it in, so `ao remote-host link` signs in with the
+      # desktop's WorkOS client.
+      VITE_WORKOS_CLIENT_ID: ${{ vars.VITE_WORKOS_CLIENT_ID }}
+    defaults:
+      run:
+        working-directory: frontend
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - name: Verify WorkOS build configuration
+        if: inputs.version != ''
+        run: |
+          if [ -z "$VITE_WORKOS_CLIENT_ID" ]; then
+            echo "::error::Repository variable VITE_WORKOS_CLIENT_ID is required for release artifacts." >&2
+            exit 1
+          fi
+      - name: Stamp version
+        if: inputs.version != ''
+        env:
+          BUILD_VERSION: ${{ inputs.version }}
+        run: |
+          node -e "const v=process.env.BUILD_VERSION.split('+')[0]; const fs=require('fs'); const p=require('./package.json'); p.version=v; fs.writeFileSync('./package.json', JSON.stringify(p,null,'\t')+'\n');"
+      - name: Install build tools
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential file pkg-config
+      # No frontend `npm ci`: these scripts need only Node built-ins.
+      - name: Build host package
+        run: |
+          npm run build:daemon
+          npm run build:tmux
+          npm run build:acp-runtime
+          npm run build:host
+      - name: Smoke-test host package
+        env:
+          TARGET: ${{ matrix.target }}
+          FILE_TYPE: ${{ matrix.file }}
+        run: |
+          set -euo pipefail
+          archive="dist-host/ao-host-$TARGET.tar.gz"
+          test -s "$archive"
+          check="$RUNNER_TEMP/host-check"
+          mkdir -p "$check"
+          tar -xzf "$archive" -C "$check"
+          resources="$check/resources"
+          info="$(file "$resources/daemon/ao")"
+          echo "$info"
+          [[ "$info" == *"$FILE_TYPE"* ]] || { echo "::error::daemon is not a $TARGET binary" >&2; exit 1; }
+          expected="$(node -p "require('./package.json').version")"
+          actual="$("$resources/daemon/ao" version | awk '{print $1}')"
+          if [ "$actual" != "$expected" ]; then
+            echo "::error::ao version reports $actual, expected $expected" >&2
+            exit 1
+          fi
+          "$resources/acp-runtime/node/bin/node" --version
+          "$resources/tmux/bin/tmux" -V
+      # The one-line installer against the package just built: fresh install,
+      # re-run (upgrade path), daemon start and stop, all in a throwaway HOME.
+      - name: Test install.sh with this package
+        working-directory: ${{ github.workspace }}
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          bash scripts/install.test.sh "frontend/dist-host/ao-host-$TARGET.tar.gz"
+      - name: Collect artifact and compute digest
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          name="ao-host-$TARGET.tar.gz"
+          mkdir -p dist-artifact
+          cp "dist-host/$name" "dist-artifact/$name"
+          hash="$(openssl dgst -sha256 "dist-artifact/$name" | awk '{print $NF}')"
+          jq -n --arg f "$name" --arg h "$hash" '{($f): $h}' > "dist-artifact/$TARGET-host.digest.json"
+          echo "$TARGET-host: $name sha256=$hash" >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}-host
+          path: frontend/dist-artifact/ao-host-${{ matrix.target }}.tar.gz
+          # A week for PR builds, so someone can try one with install.sh --bundle.
+          retention-days: ${{ inputs.version != '' && 1 || 7 }}
+          if-no-files-found: error
+      - name: Upload digest
+        uses: actions/upload-artifact@v4
+        with:
+          # build-artifacts.yml's digests job merges every digest-* artifact.
+          name: digest-${{ matrix.target }}-host
+          path: frontend/dist-artifact/${{ matrix.target }}-host.digest.json
+          retention-days: 1
+          if-no-files-found: error
