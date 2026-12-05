@@ -109,6 +109,8 @@ export type ConversationMessage = {
 	streaming: boolean;
 	delivery?: DeliveryState;
 	senderLabel?: string;
+	/** Who in a shared Cloud session sent this prompt, when it wasn't the reader. */
+	authorName?: string;
 	/** The AO session that sent this message (`ao send`), when another agent did. */
 	senderSessionId?: string;
 	senderProjectId?: string;
