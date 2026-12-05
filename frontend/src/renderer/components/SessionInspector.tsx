@@ -147,7 +147,7 @@ import {
 	type PRReviewState,
 	type ReviewRunFacts,
 } from "../lib/session-reviews";
-import type { CloudCpAOReviewRun, CloudCpProjectRepo, CloudCpSessionReviewState, CloudCpPullRequestSummary } from "../lib/cloud-cp";
+import type { CloudCpAOReviewRun, CloudCpProjectRepo, CloudCpSession, CloudCpSessionReviewState, CloudCpPullRequestSummary } from "../lib/cloud-cp";
 
 const INSPECTOR_SURFACES: Record<InspectorPanel, UiSurface> = {
 	summary: "inspector_summary",
@@ -2692,25 +2692,30 @@ function CloudReviewsSection({
 			queryClient.setQueryData(["cloud-session-reviews", baseUrl, orgId, session.id], data);
 		},
 	});
+	// Puts a saved reviewer into the review state. A read started before the save
+	// would bring back the old pick, so it is cancelled first. A newly saved agent's
+	// inherited model and effort are unknown until the review state is read again,
+	// so they are dropped, which hides the Model and Effort rows meanwhile.
+	const applySavedReviewer = async (saved: CloudCpSession, agentChanged: boolean) => {
+		const reviewsKey = ["cloud-session-reviews", baseUrl, orgId, session.id];
+		await queryClient.cancelQueries({ queryKey: reviewsKey });
+		queryClient.setQueryData(reviewsKey, (current: CloudCpSessionReviewState | undefined) =>
+			current
+				? {
+						...current,
+						reviewerHarness: saved.reviewerHarness || defaultReviewer,
+						reviewerModel: saved.reviewerModel ?? "",
+						reviewerEffort: saved.reviewerEffort ?? "",
+						...(agentChanged ? { inheritedReviewerModel: undefined, inheritedReviewerEffort: undefined } : {}),
+					}
+				: current,
+		);
+		void queryClient.invalidateQueries({ queryKey: cloudSessionsQueryKey });
+		if (agentChanged) void queryClient.invalidateQueries({ queryKey: reviewsKey });
+	};
 	const updateReviewerHarness = useMutation({
 		mutationFn: (reviewerHarness: string) => client.updateSessionPreferences(orgId, session.id, { reviewerHarness }),
-		onSuccess: (data) => {
-			queryClient.setQueryData(
-				["cloud-session-reviews", baseUrl, orgId, session.id],
-				(current: CloudCpSessionReviewState | undefined) =>
-					current
-						? {
-								...current,
-								reviewerHarness: data.session.reviewerHarness || defaultReviewer,
-								reviewerModel: data.session.reviewerModel ?? "",
-								reviewerEffort: data.session.reviewerEffort ?? "",
-							}
-						: current,
-			);
-			void queryClient.invalidateQueries({ queryKey: cloudSessionsQueryKey });
-			// What the new agent inherits comes from the control plane.
-			void queryClient.invalidateQueries({ queryKey: ["cloud-session-reviews", baseUrl, orgId, session.id] });
-		},
+		onSuccess: (data) => applySavedReviewer(data.session, true),
 	});
 	const updateReviewerConfig = useMutation({
 		// Empty clears the session's own pick, so the reviewer inherits again. A
@@ -2723,25 +2728,7 @@ function CloudReviewsSection({
 				reviewerEffort: config.effort ?? "",
 			}),
 		onMutate: () => ({ savesAgent: reviewerPending }),
-		onSuccess: (data, _config, context) => {
-			queryClient.setQueryData(
-				["cloud-session-reviews", baseUrl, orgId, session.id],
-				(current: CloudCpSessionReviewState | undefined) =>
-					current
-						? {
-								...current,
-								reviewerHarness: data.session.reviewerHarness || defaultReviewer,
-								reviewerModel: data.session.reviewerModel ?? "",
-								reviewerEffort: data.session.reviewerEffort ?? "",
-							}
-						: current,
-			);
-			void queryClient.invalidateQueries({ queryKey: cloudSessionsQueryKey });
-			// A newly saved agent inherits its own project settings.
-			if (context?.savesAgent) {
-				void queryClient.invalidateQueries({ queryKey: ["cloud-session-reviews", baseUrl, orgId, session.id] });
-			}
-		},
+		onSuccess: (data, _config, context) => applySavedReviewer(data.session, context?.savesAgent === true),
 	});
 	const installReviewerHarness = useMutation({
 		mutationFn: (harness: string) => client.installSessionReviewerHarness(orgId, session.id, harness),
