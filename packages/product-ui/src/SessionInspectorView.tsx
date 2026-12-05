@@ -611,7 +611,7 @@ export function SessionInspectorShellView({
 				) : isVisible ? (
 					<div
 						className={cn(
-							"session-inspector__tablist flex min-w-0 items-center justify-start gap-1",
+							"session-inspector__tablist scrollbar-none flex min-w-0 items-center justify-start gap-1 overflow-x-auto",
 							activeView === "browser" ? "shrink-0" : "flex-1",
 						)}
 						role="tablist"
