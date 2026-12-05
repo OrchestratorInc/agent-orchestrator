@@ -115,7 +115,8 @@ type sharedTerm struct {
 	// typist is the secondary client (a phone) that typed into the terminal
 	// more recently than any primary, or nil. While it has a grid, that grid
 	// is the PTY's, so a TUI being used from the phone lays itself out for the
-	// phone (as tmux's window-size "latest" does). A primary typing, the
+	// phone (as tmux's window-size "latest" does). A primary typing or putting
+	// the terminal on screen (opening it, or un-parking it from 0x0), the
 	// typist leaving, or the typist hiding its grid (0x0) hands the size back
 	// to the primaries.
 	typist *connState
@@ -457,6 +458,10 @@ func (m *Manager) joinTerminal(id string, c *connState, att *attachment, cols, r
 	}
 	previousCols, previousRows := s.authCols, s.authRows
 	s.members[c] = &termMember{att: att, cols: cols, rows: rows, primary: primary}
+	if primary && cols > 0 && rows > 0 {
+		// A desktop opening the terminal on screen is someone using it there.
+		s.typist = nil
+	}
 	m.reconcileLocked(id, s, false)
 	// A follower joining a PTY that is already at its authoritative size wouldn't
 	// be touched by reconciliation. Apply the grid only to its new attachment and
@@ -485,8 +490,14 @@ func (m *Manager) updateTerminalSize(id string, c *connState, cols, rows uint16,
 	if !force && mem.cols == cols && mem.rows == rows {
 		return
 	}
+	wasParked := mem.cols == 0 || mem.rows == 0
 	mem.cols, mem.rows = cols, rows
 	if s.typist == c && (cols == 0 || rows == 0) {
+		s.typist = nil
+	}
+	if mem.primary && wasParked && cols > 0 && rows > 0 {
+		// A desktop pane coming back on screen, as on open (see joinTerminal).
+		// A visible pane's ordinary resizes do not take the size back.
 		s.typist = nil
 	}
 	m.reconcileLocked(id, s, force)

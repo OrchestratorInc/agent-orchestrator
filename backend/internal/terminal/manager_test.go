@@ -1633,6 +1633,52 @@ func TestServeSecondaryTypistDrivesSharedGrid(t *testing.T) {
 	expectGrid(t, desktop, 120, 40, "phone leaves")
 }
 
+// A desktop putting the terminal on screen (opening it, or un-parking a hidden
+// pane from 0x0) takes the size back from the phone; a visible desktop pane's
+// ordinary resize does not.
+func TestServePrimaryOnScreenTakesSizeBackFromTypist(t *testing.T) {
+	sp := &fakeSpawner{ptys: []*fakePTY{newFakePTY(), newFakePTY(), newFakePTY()}}
+	src := &fakeSource{alive: true, spawner: sp}
+	mgr := NewManager(src, nil, testLogger(), WithHeartbeat(0))
+	defer mgr.Close()
+
+	desktop, phone, second := newFakeConn(), newFakeConn(), newFakeConn()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go mgr.Serve(ctx, desktop)
+	go mgr.Serve(ctx, phone)
+	go mgr.Serve(ctx, second)
+	both := func(cols, rows uint16, why string) {
+		t.Helper()
+		expectGrid(t, desktop, cols, rows, why+" (desktop)")
+		expectGrid(t, phone, cols, rows, why+" (phone)")
+	}
+
+	desktop.in <- clientMsg{Ch: chTerminal, ID: "t1", Type: msgOpen, Cols: 120, Rows: 40}
+	expectGrid(t, desktop, 120, 40, "desktop opens")
+	phone.in <- clientMsg{Ch: chTerminal, ID: "t1", Type: msgOpen, Cols: 55, Rows: 48, Role: roleSecondary}
+	expectGrid(t, phone, 120, 40, "phone opens")
+	recv(t, phone, chTerminal, msgOpened, time.Second)
+
+	sendInput(phone, "t1", "l")
+	both(55, 48, "phone types")
+	desktop.in <- clientMsg{Ch: chTerminal, ID: "t1", Type: msgResize, Cols: 130, Rows: 42}
+	expectNoResize(t, desktop, "a visible desktop pane resizing")
+
+	// The pane is hidden (0x0), then shown again: the desktop has the size.
+	desktop.in <- clientMsg{Ch: chTerminal, ID: "t1", Type: msgResize, Cols: 0, Rows: 0}
+	expectNoResize(t, desktop, "the desktop pane hiding")
+	desktop.in <- clientMsg{Ch: chTerminal, ID: "t1", Type: msgResize, Cols: 130, Rows: 42}
+	both(130, 42, "the desktop pane shown again")
+
+	sendInput(phone, "t1", "s")
+	both(55, 48, "phone types again")
+	// Another desktop window opening the terminal on screen takes it back too.
+	second.in <- clientMsg{Ch: chTerminal, ID: "t1", Type: msgOpen, Cols: 100, Rows: 30}
+	both(130, 42, "a second desktop window opens it")
+	expectGrid(t, second, 130, 42, "the second window follows the largest desktop")
+}
+
 // Typing never moves the size between primaries: desktop-only viewers keep the
 // largest-primary rule exactly.
 func TestServePrimaryTypingKeepsLargestPrimaryGrid(t *testing.T) {
