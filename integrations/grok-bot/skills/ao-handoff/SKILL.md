@@ -11,16 +11,16 @@ Follow the ao-rules skill. Start the Cloud work only after the user confirms the
 ## 1. Gather
 1. Find the session (`<host>/<id>`). Read its last 20 turns (`ao session history <id> --host <host> --json --limit 20`) and its PRs (`ao call session.prs --host <host> --input '{"sessionId":"<id>"}'`).
 2. `ao session get <id> --host <host> --json` gives `session.projectId`, `session.branch` and `session.branchState` (`remoteBranch`, `unpushed`). `ao project get <project> --host <host> --json` gives `project.repo` and `project.defaultBranch`.
-3. Cloud sees only what is committed and pushed, and Orchestrator doesn't show uncommitted edits. After the user's yes, ask the session to commit and push all its work, and wait for its reply, as ao-orchestrator "Send" and "The reply" do for an orchestrator. Then check again that `unpushed` is 0 and `remoteBranch` is set. Still not: stop, tell the user what the session said, and go on only after they say yes to leaving that work behind. If the user says no to pushing, hand off from what is pushed, or the default branch, and say that uncommitted and unpushed work stays on the machine. Write the brief only after this step, so it names the branch as pushed.
+3. Cloud sees only what is committed and pushed, and Orchestrator doesn't show uncommitted edits. After the user's yes, ask the session to commit and push all its work and to reply with the commit it pushed, and wait for its reply, as ao-orchestrator "Send" and "The reply" do for an orchestrator. Then check again that `unpushed` is 0 and `remoteBranch` is set; `unpushed` can lag behind a push that just failed, so the session's reply must also say the push worked. Still not: stop, tell the user what the session said, and go on only after they say yes to leaving that work behind. If the user says no to pushing, hand off from what is pushed, or the default branch, and say that uncommitted and unpushed work stays on the machine. Write the brief only after this step, so it names the branch as pushed.
 4. Find the Cloud project for the same repo: `ao project ls --host cloud --json`, then `ao project get <id> --host cloud --json` and match `project.repo`. None: stop and tell the user to add the repo in Orchestrator Cloud first.
 
 ## 2. Brief
 ```
-Repo: <owner/name>   Base branch: <the session's pushed branch, or the default branch>
+Repo: <owner/name>   Base branch: <the session's pushed branch, or the default branch>   Commit: <the commit the session said it pushed, if any>
 Goal: <one or two sentences from the whole session>
 Context: <decisions, constraints, files and areas>
 Current state: <what is done, the open PR if any>
-Task: <the next concrete steps>
+Task: <with a Commit: "First check that the base branch has that commit; if it doesn't, stop and say so."> <the next concrete steps>
 Done when: <checks that must pass>
 Deliver: a branch and a PR against <base>. Do not merge.
 ```
@@ -36,6 +36,6 @@ f(){ export PATH="/workspace/ao-bot/bin:$PATH"; F=$(mktemp /workspace/ao-bot/out
 EOF
   ao task start "$(cat "$F")" --project '<cloud project>' --host cloud --wait --json; }; f
 ```
-3. Read `status` as ao-orchestrator "Start" does. `starting`, `queued`, `running` or `done`: report `cloud/<session id>` from `sessionIds`, and tell the machine session's orchestrator, in one line, that the work moved to Cloud, so it doesn't continue in parallel (ao-orchestrator). `failed`, or any result with `fix`: relay `reason` and `fix`, and never start the handoff again on your own, as ao-orchestrator "Start" says.
+3. Read the result as ao-orchestrator "Start" does. When that says to relay `reason` and `fix` and stop: do so, and never start the handoff again on your own. Otherwise Cloud has it: report `cloud/<session id>` from `sessionIds`, and tell the machine session's orchestrator, in one line, that the work moved to Cloud, so it doesn't continue in parallel (ao-orchestrator).
 
 Follow the Cloud session like any other: ao-status, ao-watch, ao-answer (its questions are answered in Orchestrator, ao-rules). Never merge.

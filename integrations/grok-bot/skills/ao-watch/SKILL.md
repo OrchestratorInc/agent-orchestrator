@@ -15,15 +15,19 @@ It prints only what changed since the last run:
 ```sh
 f(){ export PATH="/workspace/ao-bot/bin:$PATH"; H='<host>'; S='<session id>'; W=/workspace/ao-bot/watch-<name>.json
   rm -f "$W.new"
-  T=$(ao session history "$S" --host "$H" --json --limit 1 | python3 -c 'import json,sys; print(json.load(sys.stdin).get("total") or 0)') || { echo "check failed"; return 1; }
+  T=$(ao session history "$S" --host "$H" --json --limit 1 | python3 -c 'import json,sys; print(json.load(sys.stdin).get("total") or 0)' 2>/dev/null) || T=failed
   ao session ls -a --include-terminated --host "$H" --json | python3 -c '
 import json,sys,os,time,datetime
-s=next((x for x in json.load(sys.stdin)["data"] if x["id"]==sys.argv[1]), None)
-if s is None: print("gone"); sys.exit()
-t=s.get("lastActivityAt"); age=time.time()-datetime.datetime.fromisoformat(t.replace("Z","+00:00")).timestamp() if t else 0
-a=s.get("activity") or ""
-now={"state":"ended" if s.get("isTerminated") else "stalled" if a=="active" and age>1800 else a,
-     "turns":int(sys.argv[3]),"prs":sorted("#%s ci=%s review=%s" % (p.get("number"),p.get("ci"),p.get("review")) for p in s.get("prs") or [])}
+try: d=json.load(sys.stdin)["data"]
+except Exception: print("check failed"); sys.exit()
+s=next((x for x in d if x["id"]==sys.argv[1]), None)
+if s is None: now={"state":"gone"}
+elif sys.argv[3]=="failed": print("check failed"); sys.exit()
+else:
+    t=s.get("lastActivityAt"); age=time.time()-datetime.datetime.fromisoformat(t.replace("Z","+00:00")).timestamp() if t else 0
+    a=s.get("activity") or ""
+    now={"state":"ended" if s.get("isTerminated") else "stalled" if a=="active" and age>1800 else a,
+         "turns":int(sys.argv[3]),"prs":sorted("#%s ci=%s review=%s" % (p.get("number"),p.get("ci"),p.get("review")) for p in s.get("prs") or [])}
 w=sys.argv[2]; old=json.load(open(w)) if os.path.exists(w) else None; json.dump(now,open(w+".new","w"))
 if old is None: print("first", json.dumps(now))
 elif old!=now: print("changed", json.dumps(old), "->", json.dumps(now))' "$S" "$W" "$T"; }; f
