@@ -409,7 +409,7 @@ func TestCloudTranscript(t *testing.T) {
 		t.Fatalf("transcript shows hidden text: %s", out)
 	}
 
-	out, err = f.run(t, "session", "get", "s1", "--transcript", "2", "--json", "--org", "org_team")
+	out, err = f.run(t, "session", "get", "s1", "--transcript", "2", "--json")
 	if err != nil {
 		t.Fatal(err)
 	}

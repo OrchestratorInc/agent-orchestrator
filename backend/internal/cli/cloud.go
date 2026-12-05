@@ -50,7 +50,7 @@ func (c *commandContext) onCloud() bool {
 
 func (c *commandContext) hostFlags() string {
 	switch {
-	case c.onCloud() && c.org != "" && c.cloud != nil:
+	case c.onCloud() && c.cloud != nil:
 		return " --host cloud --org " + c.cloud.orgID
 	case c.onCloud() && strings.TrimSpace(c.org) != "":
 		return " --host cloud --org " + shellQuote(strings.TrimSpace(c.org))
