@@ -1267,6 +1267,8 @@
 	"device.shutdown": "Gerät herunterfahren",
 	"device.start": "Starten",
 	"device.options": "Geräteoptionen",
+	"device.switcher": "Geräte der Sitzung",
+	"device.addPlatform": "{{platform}}-Gerät hinzufügen",
 	"device.screenAlt": "Bildschirm von {{name}}",
 	"device.connecting": "Verbindung wird hergestellt…",
 	"device.reconnecting": "Verbindung wird wiederhergestellt…",
