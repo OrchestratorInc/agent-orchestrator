@@ -494,6 +494,101 @@ func (s *Service) Delete(ctx context.Context, id domain.AutomationID) error {
 	return nil
 }
 
+type manualRunStore interface {
+	InsertManualAutomationRun(context.Context, domain.AutomationRun) (domain.AutomationRun, bool, error)
+	MarkAutomationRunManual(context.Context, domain.AutomationRunID, time.Time) (bool, error)
+}
+
+// RunNow queues one manual run for now, which the scheduler dispatches on its
+// next pass. It keeps one run at a time: an automation with a run waiting,
+// starting or running is refused. A paused automation can still be run now;
+// its enabled state, schedule and next run stay as they are, and a scheduled
+// run it left waiting becomes the Run now.
+func (s *Service) RunNow(ctx context.Context, id domain.AutomationID) (domain.AutomationRun, error) {
+	store, ok := s.store.(manualRunStore)
+	if !ok {
+		return domain.AutomationRun{}, apierr.Internal("AUTOMATION_RUN_FAILED", "Failed to run automation")
+	}
+	rec, err := s.definition(ctx, id)
+	if err != nil {
+		return domain.AutomationRun{}, err
+	}
+	if rec.ProjectID != "" {
+		project, found, err := s.store.GetProject(ctx, string(rec.ProjectID))
+		if err != nil {
+			return domain.AutomationRun{}, apierr.Internal("AUTOMATION_RUN_FAILED", "Failed to run automation")
+		}
+		if !found || !project.ArchivedAt.IsZero() {
+			return domain.AutomationRun{}, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")
+		}
+	}
+	if rec.Trigger == domain.AutomationTriggerCall {
+		return domain.AutomationRun{}, apierr.Invalid("AUTOMATION_RUN_NOW_UNSUPPORTED", "An automation that runs when called fills its prompt from each call, so it cannot be run now", nil)
+	}
+	now := s.clock().UTC()
+	queue := func() (domain.AutomationRun, bool, error) {
+		return store.InsertManualAutomationRun(ctx, domain.AutomationRun{
+			ID: domain.AutomationRunID("automation-run-" + s.newID()), AutomationID: id,
+			ScheduledFor: now, Status: domain.AutomationRunPending, CreatedAt: now, UpdatedAt: now,
+			Manual: true,
+		})
+	}
+	run, inserted, err := queue()
+	if err == nil && !inserted {
+		// The open run may have ended without reporting done; close it, then
+		// queue again. Queueing again even when this call closed nothing covers
+		// a scheduler pass that settled the run in between.
+		if err = s.closeEndedManualRun(ctx, run, now); err == nil {
+			run, inserted, err = queue()
+		}
+	}
+	if err == nil && !inserted && !rec.Enabled && !run.Manual && run.Status == domain.AutomationRunPending {
+		if inserted, err = store.MarkAutomationRunManual(ctx, run.ID, now); inserted {
+			run.Manual, run.UpdatedAt = true, now
+		}
+	}
+	if err != nil {
+		return domain.AutomationRun{}, apierr.Internal("AUTOMATION_RUN_FAILED", "Failed to run automation")
+	}
+	if !inserted {
+		return domain.AutomationRun{}, apierr.Conflict("AUTOMATION_RUN_IN_PROGRESS",
+			"This automation already has a run in progress ("+string(run.ID)+")",
+			map[string]any{"runId": string(run.ID), "status": string(run.Status)})
+	}
+	s.wake()
+	return run, nil
+}
+
+// exitedBeforeDoneMessage ends a Run now whose agent process exited without
+// reporting done.
+const exitedBeforeDoneMessage = "The agent exited before reporting done"
+
+// closeEndedManualRun settles an earlier Run now whose session has ended, as
+// the scheduler's next pass would, so it no longer holds the one-run-at-a-time
+// slot. Scheduled runs, and runs whose agent is still alive, are left alone.
+func (s *Service) closeEndedManualRun(ctx context.Context, run domain.AutomationRun, now time.Time) error {
+	if !run.Manual || run.Status != domain.AutomationRunRunning || run.SessionID == nil {
+		return nil
+	}
+	store, err := s.schedulerStore()
+	if err != nil {
+		return err
+	}
+	session, found, err := store.GetSession(ctx, *run.SessionID)
+	if err != nil || !found {
+		return err
+	}
+	switch {
+	case session.IsTerminated && run.ErrorMessage == "":
+		_, err = store.CompleteAutomationRun(ctx, run.ID, now)
+	case session.IsTerminated:
+		_, err = store.FailAutomationRun(ctx, run.ID, run.ErrorMessage, now)
+	case session.Activity.State == domain.ActivityExited:
+		err = s.failExitedManualRun(ctx, store, run, session, now)
+	}
+	return err
+}
+
 // Runs returns one definition's newest-first durable run history.
 func (s *Service) Runs(ctx context.Context, filter domain.AutomationRunFilter) (domain.AutomationRunPage, error) {
 	if _, err := s.Get(ctx, filter.AutomationID); err != nil {

@@ -98,15 +98,18 @@ type taskResult struct {
 	unread bool
 	picks  []string
 	sess   *taskSession
+	cause  error
 }
 
 // taskExitError carries a task outcome's exit code to the process entrypoint.
 type taskExitError struct {
-	code int
-	msg  string
+	code  int
+	msg   string
+	cause error
 }
 
 func (e taskExitError) Error() string { return e.msg }
+func (e taskExitError) Unwrap() error { return e.cause }
 
 type taskStartOptions struct {
 	project string
@@ -133,7 +136,9 @@ func newTaskCommand(ctx *commandContext) *cobra.Command {
 			"Exit codes: 0 started (running or done) when the command waits; a one-shot read (status, or start\n" +
 			"without --wait) also exits 0 while starting or queued, so check status. 1 failed,\n" +
 			"2 usage error, 3 waiting on the user,\n" +
-			"4 the task was submitted but the wait ended before confirming it (timed out or interrupted); do not start it again.\n" +
+			"4 the task was submitted but the wait ended before confirming it (timed out or interrupted); do not start it again,\n" +
+			"5 refused by the caller's grant or agent token (level too low, project outside its limit, action not in the catalog,\n" +
+			"or an invalid token); do not retry.\n" +
 			"--wait and `ao task wait` confirm the task started; poll `ao task status` for completion.\n" +
 			"With --json, stdout is {status, taskId, sessionIds, reason, fix}; status is one of\n" +
 			"starting, queued, running, done, failed, needs_input.",
@@ -171,6 +176,9 @@ func newTaskStartCommand(ctx *commandContext) *cobra.Command {
 			// starts, so nothing could enforce these flags on that path.
 			if !opts.worker && (strings.TrimSpace(opts.agent) != "" || strings.TrimSpace(opts.base) != "") {
 				return usageError{fmt.Errorf("--agent and --base apply only with --worker; the orchestrator chooses agents and branches for its workers (set project defaults with `ao project set-config <id> --worker-agent <agent> --default-branch <branch>`)")}
+			}
+			if ctx.onCloud() && strings.TrimSpace(opts.base) != "" {
+				return usageError{errors.New("--base is not available on Orchestrator Cloud")}
 			}
 			// A signal (Ctrl-C, or a calling agent's tool timeout) cancels the
 			// work cleanly, so the task id is still printed once a brief was sent.
@@ -436,7 +444,7 @@ func (c *commandContext) writeTaskResult(cmd *cobra.Command, res taskResult, asJ
 	}
 	switch res.Status {
 	case taskStatusFailed:
-		return taskExitError{code: taskExitFailed, msg: "task failed: " + msg}
+		return taskExitError{code: taskExitFailed, msg: "task failed: " + msg, cause: res.cause}
 	case taskStatusNeedsInput:
 		return taskExitError{code: taskExitNeedsInput, msg: "task is waiting on you: " + msg}
 	}
@@ -456,6 +464,11 @@ func failedTask(id string, sessions []string, reason, fix string) taskResult {
 	return taskResult{Status: taskStatusFailed, TaskID: id, SessionIDs: sessions, Reason: reason, Fix: fix}
 }
 
+func (r taskResult) withCause(err error) taskResult {
+	r.cause = err
+	return r
+}
+
 // startTask creates the task and returns its first status. Usage errors
 // (such as an ambiguous project) come back as the error; every other failure
 // is a failed result so --json callers always get the same shape.
@@ -466,7 +479,7 @@ func (c *commandContext) startTask(ctx context.Context, brief string, opts taskS
 		return taskResult{}, nil, err
 	}
 	if err != nil {
-		return failedTask("", nil, err.Error(), ""), nil, nil
+		return failedTask("", nil, err.Error(), "").withCause(err), nil, nil
 	}
 	return c.createTask(ctx, project, brief, opts), project.Config, nil
 }
@@ -520,7 +533,7 @@ func (c *commandContext) createTask(ctx context.Context, project projectDetails,
 		workerFix = "pick a supported agent from `ao agent ls` and pass it with `--worker --agent <agent>`"
 	}
 	probe := func(agent, unsupportedFix string) *taskResult {
-		if agent == "" || probed[agent] {
+		if agent == "" || probed[agent] || c.onCloud() {
 			return nil
 		}
 		probed[agent] = true
@@ -530,7 +543,7 @@ func (c *commandContext) createTask(ctx context.Context, project projectDetails,
 		path := "/api/v1/agents/" + url.PathEscape(agent) + "/probe"
 		verdict, err := c.accessVerdict(ctx, http.MethodPost, path, nil, nil)
 		if err != nil {
-			res := failedTask("", nil, fmt.Sprintf("check agent %s: %s", agent, err.Error()), "")
+			res := failedTask("", nil, fmt.Sprintf("check agent %s: %s", agent, err.Error()), "").withCause(err)
 			return &res
 		}
 		if !verdict.Allowed {
@@ -571,12 +584,12 @@ func (c *commandContext) createTask(ctx context.Context, project projectDetails,
 			// request record not yet committed) leaves it unknown whether the
 			// worker started, so keep the recovery handle.
 			return failedTask("", nil, fmt.Sprintf("could not confirm that the worker started (client request id %s): %s", req.ClientRequestID, err.Error()),
-				"check `ao session ls` before starting the task again, so it does not run twice")
+				"check `ao session ls` before starting the task again, so it does not run twice").withCause(err)
 		case errors.As(err, &apiErr):
 			return c.taskAPIFailure(ctx, nil, workerAgent, "start worker", err)
 		case err != nil:
 			return failedTask("", nil, fmt.Sprintf("could not confirm that the worker started (client request id %s): %s", req.ClientRequestID, err.Error()),
-				"check `ao session ls` before starting the task again, so it does not run twice")
+				"check `ao session ls` before starting the task again, so it does not run twice").withCause(err)
 		}
 		if strings.TrimSpace(out.WorkerID) == "" {
 			return failedTask("", nil, "daemon returned no worker id", "")
@@ -609,7 +622,7 @@ func (c *commandContext) createTask(ctx context.Context, project projectDetails,
 	sessions := []string{orchestratorID}
 	sess, err := c.fetchTaskSession(ctx, orchestratorID)
 	if err != nil {
-		return failedTask("", sessions, err.Error(), "")
+		return failedTask("", sessions, err.Error(), "").withCause(err)
 	}
 	orchestratorFix := settingFix("--orchestrator-agent") + fmt.Sprintf("; the setting applies to new orchestrators only, so archive the running one (`ao session kill %s`) before starting the task again", orchestratorID)
 	if res := probe(sess.Harness, orchestratorFix); res != nil {
@@ -647,7 +660,7 @@ func (c *commandContext) createTask(ctx context.Context, project projectDetails,
 			if wait := taskTerminalBootWait - c.deps.Now().Sub(sess.CreatedAt); wait > 0 {
 				c.deps.Sleep(wait)
 				if err := ctx.Err(); err != nil {
-					return failedTask("", sessions, "interrupted before the task was sent: "+err.Error(), "")
+					return failedTask("", sessions, "interrupted before the task was sent: "+err.Error(), "").withCause(err)
 				}
 			}
 		}
@@ -687,7 +700,7 @@ func (c *commandContext) createTask(ctx context.Context, project projectDetails,
 	case sendErr != nil:
 		// No task id: a bare session id would name the orchestrator's other turns.
 		return failedTask("", sessions, fmt.Sprintf("could not confirm that orchestrator %s received the task (client message id %s): %s", orchestratorID, clientMessageID, sendErr.Error()),
-			fmt.Sprintf("check `ao session history %s` before starting the task again, so it is not sent twice", orchestratorID))
+			fmt.Sprintf("check `ao session history %s` before starting the task again, so it is not sent twice", orchestratorID)).withCause(sendErr)
 	case strings.TrimSpace(sent.TurnID) == "":
 		// Accepted but unnamed: the task may still run, so this must not read as
 		// "nothing was created".
@@ -711,6 +724,9 @@ func newTaskClientMessageID() string {
 func (c *commandContext) resolveTaskProject(ctx context.Context, explicit string) (projectDetails, error) {
 	if id := strings.TrimSpace(explicit); id != "" {
 		return c.fetchProjectDetails(ctx, id)
+	}
+	if c.onCloud() {
+		return projectDetails{}, usageError{fmt.Errorf("--project is required with --host cloud; list Cloud projects with `ao project ls%s`", c.hostFlags())}
 	}
 	if id := strings.TrimSpace(os.Getenv("AO_PROJECT_ID")); id != "" {
 		return c.fetchProjectDetails(ctx, id)
@@ -736,9 +752,9 @@ var signInErrorCodes = map[string]bool{
 func (c *commandContext) taskAPIFailure(ctx context.Context, sessions []string, agent, action string, err error) taskResult {
 	var apiErr apiResponseError
 	if errors.As(err, &apiErr) && signInErrorCodes[apiErr.ErrorBody.Code] {
-		return failedTask("", sessions, fmt.Sprintf("%s: %s", action, err.Error()), c.signInFix(ctx, agent))
+		return failedTask("", sessions, fmt.Sprintf("%s: %s", action, err.Error()), c.signInFix(ctx, agent)).withCause(err)
 	}
-	return failedTask("", sessions, fmt.Sprintf("%s: %s", action, err.Error()), "")
+	return failedTask("", sessions, fmt.Sprintf("%s: %s", action, err.Error()), "").withCause(err)
 }
 
 // preflightTaskAgent re-checks an agent's sign-in now. Only a definite answer
@@ -753,7 +769,7 @@ func (c *commandContext) preflightTaskAgent(ctx context.Context, agent, unsuppor
 		Installed bool `json:"installed"`
 	}
 	if err := c.postJSON(ctx, "agents/"+url.PathEscape(agent)+"/probe", struct{}{}, &probe); err != nil {
-		res := failedTask("", nil, fmt.Sprintf("check agent %s: %s", agent, err.Error()), "")
+		res := failedTask("", nil, fmt.Sprintf("check agent %s: %s", agent, err.Error()), "").withCause(err)
 		return &res
 	}
 	switch {
@@ -924,6 +940,14 @@ func (conv *taskConversation) findTurn(turnID string) int {
 	return -1
 }
 
+func (conv *taskConversation) turnEnded(turnID string) bool {
+	if conv == nil || turnID == "" {
+		return false
+	}
+	i := conv.findTurn(turnID)
+	return i >= 0 && slices.Contains([]string{"completed", "recovered", "failed", "interrupted", "cancelled"}, conv.Turns[i].State)
+}
+
 // prepend merges an older page in front of the loaded one.
 func (conv *taskConversation) prepend(older taskConversation) {
 	seenTurns := map[string]bool{}
@@ -1013,24 +1037,24 @@ func (c *commandContext) observeTask(ctx context.Context, id taskID) (obs taskOb
 	sessions := []string{id.session}
 	sess, err := c.fetchTaskSession(ctx, id.session)
 	if err != nil {
-		return taskObservation{result: failedTask(id.String(), sessions, err.Error(), ""), readFailed: true, transient: isTransientReadErr(err)}
+		return taskObservation{result: failedTask(id.String(), sessions, err.Error(), "").withCause(err), readFailed: true, transient: isTransientReadErr(err)}
 	}
 	defer func() { obs.result.sess = &sess }()
 	var conv *taskConversation
 	// An archived session's history is still read: a turn that finished
 	// before the session was archived (normal cleanup after merge) stays done.
-	if sess.Mode != "tui" && sess.ProvisionState != "provisioning" {
+	if sess.Mode != "tui" && (sess.ProvisionState != "provisioning" || c.onCloud()) {
 		conv, err = c.fetchTaskConversation(ctx, id)
 		var apiErr apiResponseError
 		switch {
 		case err == nil:
 		case errors.As(err, &apiErr) && apiErr.ErrorBody.Code == "SESSION_MODE_MISMATCH":
 			conv = nil
-		case sess.IsTerminated && !isTransientReadErr(err):
+		case sess.IsTerminated && !isTransientReadErr(err) && !refusedByGrant(err):
 			conv = nil // no readable history: report the archive
 		default:
 			return taskObservation{
-				result:     failedTask(id.String(), sessions, fmt.Sprintf("read conversation of %s: %s", id.session, err.Error()), ""),
+				result:     failedTask(id.String(), sessions, fmt.Sprintf("read conversation of %s: %s", id.session, err.Error()), "").withCause(err),
 				harness:    sess.Harness,
 				readFailed: true,
 				transient:  isTransientReadErr(err),
@@ -1054,7 +1078,7 @@ func (c *commandContext) observeTask(ctx context.Context, id taskID) (obs taskOb
 		switch {
 		case histErr != nil:
 			return taskObservation{
-				result:     failedTask(id.String(), sessions, fmt.Sprintf("read history of %s: %s", id.session, histErr.Error()), ""),
+				result:     failedTask(id.String(), sessions, fmt.Sprintf("read history of %s: %s", id.session, histErr.Error()), "").withCause(histErr),
 				harness:    sess.Harness,
 				readFailed: true,
 				transient:  isTransientReadErr(histErr),
@@ -1142,6 +1166,7 @@ type taskWorkerPass struct {
 	// recovery. needs holds both.
 	asks    []string
 	stopped []taskStoppedWorker
+	refusal error
 }
 
 // taskStoppedWorker is a waiting worker whose own evaluation named the
@@ -1157,6 +1182,10 @@ func (c *commandContext) readTaskWorkers(ctx context.Context, workers, current [
 	for _, worker := range workers {
 		obs := c.observeTask(ctx, taskID{session: worker, latest: true})
 		w := obs.result
+		if obs.readFailed && refusedByGrant(w.cause) {
+			pass.refusal = fmt.Errorf("read worker %s: %w", worker, w.cause)
+			return pass
+		}
 		if obs.readFailed {
 			// An unread worker may still be working, whichever attempt started
 			// it, so the task cannot be reported done or failed from it.
@@ -1201,12 +1230,14 @@ func (c *commandContext) readTaskWorkers(ctx context.Context, workers, current [
 func (c *commandContext) foldTaskWorkers(ctx context.Context, res taskResult, workers, current []string) taskResult {
 	pass := c.readTaskWorkers(ctx, workers, current)
 	turnDone := res.Status == taskStatusDone
-	if turnDone && len(pass.needs) == 0 && len(pass.failed) == 0 && len(pass.active) == 0 {
+	if turnDone && pass.refusal == nil && len(pass.needs) == 0 && len(pass.failed) == 0 && len(pass.active) == 0 {
 		// Everything looked finished: confirm with a second pass, judged by
 		// the same rules (needs input, current-attempt failure, still working).
 		pass = c.readTaskWorkers(ctx, workers, current)
 	}
 	switch {
+	case pass.refusal != nil:
+		res.Status, res.Reason, res.Fix, res.cause = taskStatusFailed, pass.refusal.Error(), "", pass.refusal
 	case len(pass.needs) > 0:
 		res.Status = taskStatusNeedsInput
 		res.Reason, res.Fix = waitingWorkersResult(pass, res.TaskID)
@@ -1286,6 +1317,10 @@ func evaluateTaskTurn(sess taskSession, conv *taskConversation, turnID string, l
 
 // evaluateLiveTask evaluates a session that has not been archived.
 func evaluateLiveTask(sess taskSession, conv *taskConversation, turnID string, latest bool) taskEvaluation {
+	eval := evaluateLiveTurn(sess, conv, turnID, latest)
+	if conv.turnEnded(eval.turnID) {
+		return eval
+	}
 	switch sess.ProvisionState {
 	case "failed":
 		reason := strings.TrimSpace(sess.ProvisionError)
@@ -1296,6 +1331,10 @@ func evaluateLiveTask(sess taskSession, conv *taskConversation, turnID string, l
 	case "provisioning":
 		return taskEvaluation{status: taskStatusStarting, reason: "preparing the workspace", phase: taskPhaseProvisioning}
 	}
+	return eval
+}
+
+func evaluateLiveTurn(sess taskSession, conv *taskConversation, turnID string, latest bool) taskEvaluation {
 	if conv == nil {
 		return evaluateTerminalTask(sess)
 	}
@@ -1490,9 +1529,10 @@ func (c *commandContext) fetchTaskHistory(ctx context.Context, id taskID) (*task
 	return hist, nil
 }
 
-// transientOnly keeps err only when a later read could succeed.
+// transientOnly keeps err only when a later read could succeed, or when the
+// caller's grant refused the read.
 func transientOnly(err error) error {
-	if isTransientReadErr(err) {
+	if isTransientReadErr(err) || refusedByGrant(err) {
 		return err
 	}
 	return nil
@@ -1845,6 +1885,9 @@ func (c *commandContext) waitTask(ctx context.Context, res taskResult, timeout t
 		// wait, not exit 4 from the stale observation.
 		if err := ctx.Err(); err != nil {
 			return interruptedTask(id, last)
+		}
+		if final.readFailed && refusedByGrant(final.result.cause) {
+			return final.result
 		}
 		finalReadFailed = final.readFailed
 		finalReadReason = final.result.Reason

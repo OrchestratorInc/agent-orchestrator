@@ -400,3 +400,32 @@ func TestBuild_Deterministic(t *testing.T) {
 func normalizeYAML(in []byte) []byte {
 	return bytes.ReplaceAll(in, []byte("\r\n"), []byte("\n"))
 }
+
+// Run now sits behind the access gate at operate level, so a token below it
+// gets 403 GRANT_REFUSED; the contract must say so beside its 202 and 409.
+func TestBuild_RunAutomationDeclaresAccessRefusal(t *testing.T) {
+	got, err := specgen.Build()
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	var doc struct {
+		Paths map[string]struct {
+			Post struct {
+				OperationID string         `yaml:"operationId"`
+				Responses   map[string]any `yaml:"responses"`
+			} `yaml:"post"`
+		} `yaml:"paths"`
+	}
+	if err := yaml.Unmarshal(got, &doc); err != nil {
+		t.Fatalf("parse generated OpenAPI: %v", err)
+	}
+	op := doc.Paths["/api/v1/automations/{automationId}/run"].Post
+	if op.OperationID != "runAutomation" {
+		t.Fatalf("run route operationId = %q, want runAutomation", op.OperationID)
+	}
+	for _, status := range []string{"202", "403", "409"} {
+		if _, ok := op.Responses[status]; !ok {
+			t.Fatalf("runAutomation does not declare %s; responses = %v", status, op.Responses)
+		}
+	}
+}

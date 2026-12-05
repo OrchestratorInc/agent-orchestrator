@@ -110,9 +110,12 @@ type sessionDTO struct {
 }
 
 type sessionArtifactDTO struct {
-	Path     string `json:"path"`
-	Kind     string `json:"kind,omitempty"`
-	ShareURL string `json:"shareUrl,omitempty"`
+	Path      string    `json:"path"`
+	Name      string    `json:"name,omitempty"`
+	Kind      string    `json:"kind,omitempty"`
+	Size      int64     `json:"size,omitempty"`
+	UpdatedAt time.Time `json:"updatedAt,omitzero"`
+	ShareURL  string    `json:"shareUrl,omitempty"`
 }
 
 type branchStateDTO struct {
@@ -956,7 +959,7 @@ func (c *commandContext) getSession(ctx context.Context, cmd *cobra.Command, id 
 		}
 		return err
 	}
-	view := buildTranscriptView(id, opts.project, req, snap)
+	view := buildTranscriptView(id, opts.project, c.hostFlags(), req, snap)
 	if opts.json {
 		return writeJSON(cmd.OutOrStdout(), sessionTranscriptResponse{Session: sess, Transcript: view})
 	}
