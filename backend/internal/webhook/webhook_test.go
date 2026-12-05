@@ -3,6 +3,7 @@ package webhook
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -106,9 +107,9 @@ func TestRetriesServerErrorsWithTheSameIDButNotClientErrors(t *testing.T) {
 	r, srv := newReceiver(t, 503, 429, 200, 400)
 	_, h := start(t, &Config{URL: srv.URL})
 	h <- created("n1", domain.NotificationPRMerged)
-	hits := r.wait(t, 3)
+	r.wait(t, 3)
 	h <- created("n2", domain.NotificationPRMerged)
-	hits = r.wait(t, 1)
+	hits := r.wait(t, 1)
 	ids := []string{}
 	for _, x := range hits {
 		ids = append(ids, x.body.ID)
@@ -131,11 +132,11 @@ func TestSendsNothingWithoutAWebhook(t *testing.T) {
 func TestSaveKeepsTheKeyPrivateAndRefusesPlainHTTPElsewhere(t *testing.T) {
 	d := NewDispatcher(t.TempDir(), "", nil)
 	for _, bad := range []string{"http://example.com/x", "ftp://127.0.0.1/x", "not a url", ""} {
-		if err := d.Save(Config{URL: bad}); err != ErrInvalidURL {
+		if err := d.Save(Config{URL: bad}); !errors.Is(err, ErrInvalidURL) {
 			t.Fatalf("Save(%q) = %v", bad, err)
 		}
 	}
-	if err := d.Save(Config{URL: "https://x.example/a", Key: "a\nb"}); err != ErrInvalidKey {
+	if err := d.Save(Config{URL: "https://x.example/a", Key: "a\nb"}); !errors.Is(err, ErrInvalidKey) {
 		t.Fatalf("multi-line key: %v", err)
 	}
 	if err := d.Save(Config{URL: " https://x.example/routine/secret ", Key: " k "}); err != nil {
@@ -161,7 +162,7 @@ func TestSaveKeepsTheKeyPrivateAndRefusesPlainHTTPElsewhere(t *testing.T) {
 	if err := d.Remove(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.Test(context.Background()); err != ErrNotSet {
+	if _, err := d.Test(context.Background()); !errors.Is(err, ErrNotSet) {
 		t.Fatalf("Test with none set = %v", err)
 	}
 }

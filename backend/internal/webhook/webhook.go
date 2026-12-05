@@ -67,6 +67,37 @@ func load(dataDir string) (Config, bool, error) {
 	return c, true, nil
 }
 
+// Dispatcher sends every created notification to the saved webhook.
+type Dispatcher struct {
+	dataDir string
+	hostID  string
+	log     *slog.Logger
+	client  *http.Client
+	retries []time.Duration
+	agent   chan Payload
+	mu      sync.Mutex
+	gen     context.Context
+	endGen  context.CancelFunc
+}
+
+// NewDispatcher builds a dispatcher that reads the webhook from dataDir.
+func NewDispatcher(dataDir, hostID string, log *slog.Logger) *Dispatcher {
+	if log == nil {
+		log = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+	d := &Dispatcher{
+		dataDir: dataDir, hostID: hostID, log: log,
+		client: &http.Client{
+			Timeout:       10 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
+		retries: []time.Duration{2 * time.Second, 10 * time.Second, 30 * time.Second},
+		agent:   make(chan Payload, 64),
+	}
+	d.newGeneration()
+	return d
+}
+
 // Config returns the saved webhook; ok is false when none is set.
 func (d *Dispatcher) Config() (Config, bool, error) { return load(d.dataDir) }
 
@@ -151,37 +182,6 @@ func payloadFor(rec domain.NotificationRecord) Payload {
 	return p
 }
 
-// Dispatcher sends every created notification to the saved webhook.
-type Dispatcher struct {
-	dataDir string
-	hostID  string
-	log     *slog.Logger
-	client  *http.Client
-	retries []time.Duration
-	agent   chan Payload
-	mu      sync.Mutex
-	gen     context.Context
-	endGen  context.CancelFunc
-}
-
-// NewDispatcher builds a dispatcher that reads the webhook from dataDir.
-func NewDispatcher(dataDir, hostID string, log *slog.Logger) *Dispatcher {
-	if log == nil {
-		log = slog.New(slog.NewTextHandler(io.Discard, nil))
-	}
-	d := &Dispatcher{
-		dataDir: dataDir, hostID: hostID, log: log,
-		client: &http.Client{
-			Timeout:       10 * time.Second,
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		},
-		retries: []time.Duration{2 * time.Second, 10 * time.Second, 30 * time.Second},
-		agent:   make(chan Payload, 64),
-	}
-	d.newGeneration()
-	return d
-}
-
 const (
 	typeAgentFinished = "agent_finished"
 	typeAgentFailed   = "agent_failed"
@@ -262,11 +262,11 @@ func (d *Dispatcher) send(ctx context.Context, p Payload) {
 		return
 	}
 	if set {
-		go d.deliver(ctx, cfg, gen, p)
+		go d.deliver(ctx, gen, cfg, p)
 	}
 }
 
-func (d *Dispatcher) deliver(ctx context.Context, cfg Config, gen context.Context, p Payload) {
+func (d *Dispatcher) deliver(ctx, gen context.Context, cfg Config, p Payload) {
 	body, err := json.Marshal(p)
 	if err != nil {
 		return
