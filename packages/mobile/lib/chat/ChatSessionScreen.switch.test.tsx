@@ -548,6 +548,24 @@ describe("Resume after a usage limit", () => {
 		expect(conversationMock().retryTurn).not.toHaveBeenCalled();
 	});
 
+	// The switch went through but the send's answer was lost: the handoff may already be queued.
+	it("resolves an unconfirmed Resume under its id once the switch has landed", async () => {
+		const send = vi.fn(async (..._args: unknown[]): Promise<string> => { throw new Error("offline"); });
+		await limited(send);
+		await pickCodex();
+		await act(async () => { await recovery().resume("turn-1").catch(() => {}); });
+		const id = send.mock.calls[0]?.[5] as string;
+		const retrySend = vi.fn(async () => {});
+		fixtures.conversation = { ...fixtures.conversation, retrySend, pendingSends: [{ id, state: "failed", providerSwitch: { targetHarness: "codex", resumeTurnId: "turn-1" } }] } as typeof fixtures.conversation;
+		await switchLanded();
+		expect(recovery().limitedTurnId).toBe("turn-1");
+		await act(async () => recovery().resume("turn-1"));
+		expect(retrySend).toHaveBeenCalledWith(id);
+		expect(conversationMock().acknowledgeSend).toHaveBeenCalledWith(id);
+		expect(send).toHaveBeenCalledTimes(1);
+		expect(conversationMock().retryTurn).not.toHaveBeenCalled();
+	});
+
 	it("treats Resume as new once the limited turn has changed", async () => {
 		const send = vi.fn(async (..._args: unknown[]) => "resume-1");
 		await limited(send);

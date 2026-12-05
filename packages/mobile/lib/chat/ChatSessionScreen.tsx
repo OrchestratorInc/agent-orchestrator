@@ -785,7 +785,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	const accountPicker = useMemo(() => ({ options: agentAccountOptions(agentAccounts.accounts, agentAccounts.current), selected: agentAccounts.current ?? "" }), [agentAccounts.accounts, agentAccounts.current]);
 	const subscribeAccountPicker = useValueFeed(accountPicker);
 	const limitedTurnId = useMemo(() => conversation.snapshot ? usageLimitedTurn(conversation.snapshot)?.id : undefined, [conversation.snapshot]);
-	const { retryTurn, setTurnAutoResume, acknowledgeSend } = conversation;
+	const { retryTurn, setTurnAutoResume, acknowledgeSend, retrySend, pendingSends } = conversation;
 	// With another agent picked, Resume moves the chat to it, as on desktop: a plain message
 	// sent with the switch, which names the limited turn so the daemon hands that request
 	// over in its note. Not a retry, which would replay it on the agent that hit the limit.
@@ -839,6 +839,15 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 			if (pending?.id === handedOver.deliveredId && !pending.inFlight) await acknowledgeResume(pending.id);
 			return;
 		}
+		// Sent but unconfirmed, and the switch has landed since: resolve that send under its
+		// id. A retry of the original request could run beside a handoff already queued.
+		const unconfirmed = resumeIntent.current;
+		if (!pendingSwitch && unconfirmed?.turnId === turnId && pendingSends.some((pending) => pending.id === unconfirmed.id)) {
+			await retrySend(unconfirmed.id);
+			unconfirmed.deliveredId = unconfirmed.id;
+			await acknowledgeResume(unconfirmed.id);
+			return;
+		}
 		if (!pendingSwitch) return retryTurn(turnId);
 		const key = `${resumeConversationId}:${resumeBranchId ?? ""}:${turnId}:${pendingSwitch.harness}`;
 		if (resumeIntent.current?.key !== key) resumeIntent.current = { key, turnId, id: clientMessageId() };
@@ -849,7 +858,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 		// Delivered: drop its retry record, as the composer does after a send, or the next
 		// message is refused as an unresolved one.
 		await acknowledgeResume(id);
-	}, [acknowledgeResume, pendingSwitch, resumeBranchId, resumeConversationId, retryTurn, sendThroughPick]);
+	}, [acknowledgeResume, pendingSends, pendingSwitch, resumeBranchId, resumeConversationId, retrySend, retryTurn, sendThroughPick]);
 	const turnRecovery = useMemo((): TurnRecovery => ({
 		limitedTurnId,
 		resume: resumeTurn,
