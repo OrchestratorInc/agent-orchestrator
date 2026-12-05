@@ -809,12 +809,6 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	useEffect(() => {
 		if (resumeIntent.current && resumeIntent.current.turnId !== limitedTurnId) resumeIntent.current = undefined;
 	}, [limitedTurnId]);
-	// A Resume the failed-send banner's Retry delivered: the composer drops its record,
-	// and a later tap must not replay the request.
-	const completedRetryId = conversation.completedRetry?.id;
-	useEffect(() => {
-		if (completedRetryId && resumeIntent.current?.id === completedRetryId) resumeIntent.current.deliveredId = completedRetryId;
-	}, [completedRetryId]);
 	// A delivered Resume whose retry record could not be dropped yet. It outlives the
 	// intent, since the record refuses the next message even once Resume is gone, and is
 	// tried again on each update until it goes.
@@ -833,6 +827,15 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 		const pending = unacknowledgedResume.current;
 		if (pending && !pending.inFlight) void acknowledgeResume(pending.id).catch(() => {});
 	}, [acknowledgeResume, conversation.snapshot]);
+	// A Resume the failed-send banner's Retry delivered: a later tap must not replay the
+	// request, and its record is dropped here as well as by the composer, so a failed
+	// attempt is retried like a direct delivery's.
+	const completedRetryId = conversation.completedRetry?.id;
+	useEffect(() => {
+		if (!completedRetryId || resumeIntent.current?.id !== completedRetryId) return;
+		resumeIntent.current.deliveredId = completedRetryId;
+		void acknowledgeResume(completedRetryId).catch(() => {});
+	}, [acknowledgeResume, completedRetryId]);
 	const resumeTurn = useCallback(async (turnId: string) => {
 		// Already handed over and queued on the new agent. The switch has landed, so the
 		// pick is gone, and falling through would replay the prompt there as a retry. Only

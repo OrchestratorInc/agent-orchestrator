@@ -511,6 +511,22 @@ describe("Resume after a usage limit", () => {
 		expect(conversationMock().retryTurn).not.toHaveBeenCalled();
 	});
 
+	it("keeps retrying the acknowledgement of a Resume the failed-send banner delivered", async () => {
+		const send = vi.fn(async (..._args: unknown[]): Promise<string> => { throw new Error("offline"); });
+		await limited(send);
+		await pickCodex();
+		await act(async () => { await recovery().resume("turn-1").catch(() => {}); });
+		const id = send.mock.calls[0]?.[5] as string;
+		conversationMock().acknowledgeSend.mockRejectedValueOnce(new Error("database or disk is full"));
+		fixtures.conversation = { ...fixtures.conversation, completedRetry: { id, draftText: "" } } as typeof fixtures.conversation;
+		await rerender();
+		await switchLanded();
+		await act(async () => recovery().resume("turn-1"));
+		expect(conversationMock().acknowledgeSend.mock.calls).toEqual([[id], [id]]);
+		expect(send).toHaveBeenCalledTimes(1);
+		expect(conversationMock().retryTurn).not.toHaveBeenCalled();
+	});
+
 	it("treats Resume as new once the limited turn has changed", async () => {
 		const send = vi.fn(async (..._args: unknown[]) => "resume-1");
 		await limited(send);
