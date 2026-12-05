@@ -20,7 +20,7 @@ import { ChevronRight, Loader2, RunKindEdit, RunKindExecute, RunKindFetch, RunKi
 import { cn } from "../../lib/utils";
 import { ToolImageThumbsRow } from "./ToolImageThumbs";
 import { Pressable } from "../ui/pressable";
-import { ActivityRow, ActivityTransition, RevealedChatActivity } from "./ChatTimelineItems";
+import { ActivityRail, ActivityRow, ActivityTransition, RevealedChatActivity } from "./ChatTimelineItems";
 import { useChatEntrance } from "./chat-entrance";
 import {
 	ACTIVITY_SUMMARY_BUTTON_CLASS,
@@ -113,6 +113,7 @@ export const ActivityRun = memo(function ActivityRun({
 			<Pressable
 				onClick={() => updateOverride(disclosureKey ?? "", !open)}
 				aria-expanded={open}
+				data-thread-parent={open ? "" : undefined}
 				className={cn(ACTIVITY_SUMMARY_BUTTON_CLASS, "activity-run-toggle", withThumbs && "w-auto min-w-0")}
 			>
 				<RunMark activities={activities} />
@@ -174,7 +175,7 @@ export const ActivityRun = memo(function ActivityRun({
 						transition={{ duration: reducedMotion ? 0 : MOTION_S.moderate, ease: EASE_OUT }}
 						className="overflow-hidden"
 					>
-						<div className="chat-tree flex flex-col gap-1 pt-1">
+						<ActivityRail className="chat-tree flex flex-col gap-1 pt-1 [--thread-gap:0.25rem] [--thread-lead:0.25rem] [--thread-lead-top:0px]">
 							{subgroups.length === 1
 								? renderActivityRows(subgroups[0]!.activities, nodesByActivityID)
 								: subgroups.map((group) => (
@@ -187,7 +188,7 @@ export const ActivityRun = memo(function ActivityRun({
 											nodesByActivityID={nodesByActivityID}
 										/>
 								  ))}
-						</div>
+						</ActivityRail>
 					</motion.div>
 				) : null}
 			</AnimatePresence>
@@ -361,6 +362,7 @@ function ActivitySubgroup({
 			<Pressable
 				onClick={() => updateOverride(!open)}
 				aria-expanded={open}
+				data-thread-parent={open ? "" : undefined}
 				className={cn(ACTIVITY_SUMMARY_BUTTON_CLASS, "activity-subgroup-toggle", withThumbs && "w-auto min-w-0")}
 			>
 				<RunMark activities={activities} />
@@ -388,9 +390,9 @@ function ActivitySubgroup({
 						transition={{ duration: reducedMotion ? 0 : MOTION_S.normal, ease: EASE_OUT }}
 						className="overflow-hidden"
 					>
-						<div className="chat-tree flex flex-col gap-1">
+						<ActivityRail className="chat-tree flex flex-col gap-1 [--thread-gap:0.25rem]">
 							{renderActivityRows(activities, nodesByActivityID)}
-						</div>
+						</ActivityRail>
 					</motion.div>
 				) : null}
 			</AnimatePresence>
