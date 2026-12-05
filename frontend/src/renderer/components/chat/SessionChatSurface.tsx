@@ -484,7 +484,9 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	}, [currentHarness, providerSwitchMarker, snapshot?.settings.approvalMode]);
 	// The modes follow the shown switch, so a sent one keeps its starting mode until the chat catches up.
 	const permissionModes = useChatPermissionModes(hostId, displayedSwitch?.harness);
-	const pendingPermissionModes = displayedSwitch ? permissionModes?.get(displayedSwitch.harness) : undefined;
+	const pendingPermissionModes = displayedSwitch ? permissionModes?.modes.get(displayedSwitch.harness) : undefined;
+	// Why the picked agent has no modes, once its Chat check has failed.
+	const pendingUnavailable = displayedSwitch ? permissionModes?.unavailable.get(displayedSwitch.harness) : undefined;
 	const accountSwitch = useSessionAccountSwitch(session, hostId ?? session.hostId);
 	const account = accountSwitch.choice;
 	const agentSwitch = useMemo(
@@ -767,8 +769,12 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		if (!pendingSwitch) return sendWhenReady(message);
 		// The bar shows the mode the agent will start in only once its modes are known
 		// (Pi runs only with permissions bypassed); nothing goes before then.
+		// A check that failed says why, instead of asking to wait for one that is not coming.
 		if (!pendingPermissionModes) {
-			const reason = { message: t("agentSwitch.checkingPermissionModes", { agent: agentLabel(pendingSwitch.harness) }) };
+			const agent = agentLabel(pendingSwitch.harness);
+			const reason = { message: pendingUnavailable
+				? t("agentSwitch.chatCheckFailed", { agent, reason: pendingUnavailable })
+				: t("agentSwitch.checkingPermissionModes", { agent }) };
 			setSendSwitchError(reason);
 			throw Object.assign(new Error(reason.message), { code: AGENT_SWITCH_FAILED });
 		}

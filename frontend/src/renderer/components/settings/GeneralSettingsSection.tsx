@@ -29,7 +29,7 @@ import { freshMachineSimActive, setFreshMachineSim } from "../../lib/fresh-machi
 import { agentReadinessQueryKey } from "../../hooks/useAgentReadinessQuery";
 import { githubAuthRequirementQueryOptions, systemRequirementsQueryKey } from "../../hooks/useSystemRequirementsGate";
 import { BotsExperienceRow } from "./BotsExperienceRow";
-import { useSettings, useUpdateCommitAttribution, useUpdateSessionInterface, useUpdateSessionRetention, useUpdateSkillSharing, useUpdateVersionRefresh } from "../../hooks/useSettings";
+import { useSettings, useUpdateCommitAttribution, useUpdateSessionInterface, useUpdateSessionRetention, useUpdateCanvas, useUpdateSkillSharing, useUpdateVersionRefresh } from "../../hooks/useSettings";
 import { useEditorPreference, useSetPreferredEditor } from "../../hooks/useEditorHandoff";
 import { OpenTargetIcon } from "../OpenTargetIcon";
 import type { EditorId } from "../../../shared/editor-handoff";
@@ -555,6 +555,7 @@ export function GeneralSettingsSection({
 				<CliLinkSettings />
 				<CliShadowSettingsRow />
 				{developerMode && <SplitPanesRow />}
+				{developerMode && <CanvasRow />}
 				{developerMode && <PRViewRow />}
 				{developerMode && <ModularSidebarRow />}
 				{developerMode && <ChromeAgentsRow />}
@@ -686,6 +687,29 @@ function NewDesktopUiRow() {
 	return (
 		<SettingsRow label={t("settings.newDesktopUi")} description={t("settings.newDesktopUiHint")}>
 			<Switch aria-label={t("settings.newDesktopUi")} checked={newDesktopUi} onCheckedChange={setNewDesktopUi} />
+		</SettingsRow>
+	);
+}
+
+/**
+ * Developer Mode-only: the design canvas. Daemon-owned, because the daemon
+ * gives new chat sessions the canvas tools. Hidden on a daemon that predates it.
+ */
+function CanvasRow() {
+	const { t } = useTranslation();
+	const { settings } = useSettings();
+	const { update, saving, error } = useUpdateCanvas();
+	if (settings?.canvas === undefined) return null;
+	return (
+		<SettingsRow
+			label={t("settings.canvas")}
+			description={
+				<span className={cn(error && "text-error")} role={error ? "alert" : undefined}>
+					{error ? t("settings.canvasSaveFailed") : t("settings.canvasHint")}
+				</span>
+			}
+		>
+			<Switch aria-label={t("settings.canvas")} checked={settings.canvas} disabled={saving} onCheckedChange={update} />
 		</SettingsRow>
 	);
 }

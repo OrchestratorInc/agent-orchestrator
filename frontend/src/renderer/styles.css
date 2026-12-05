@@ -2480,67 +2480,6 @@ html[data-new-desktop-ui] .chat-tree.chat-tree-updates {
 	animation: chat-live-label-in var(--duration-moderate) var(--ease-out) both;
 }
 
-/* Usage-limit sign (right of the model) and its tooltip: the status hue on the icon and label only. */
-.quota-sign,
-.quota-tip-title {
-	--quota-tone: var(--color-status-in-review);
-}
-.quota-sign[data-severity="full"],
-.quota-tip-title[data-severity="full"] {
-	--quota-tone: var(--color-status-exited);
-}
-.quota-sign {
-	display: inline-flex;
-	flex-shrink: 0;
-	align-items: center;
-	justify-content: center;
-	width: 22px;
-	height: 22px;
-	border-radius: 999px;
-	color: var(--quota-tone);
-	cursor: default;
-	animation: quota-sign-in var(--duration-slow) var(--ease-out);
-}
-.quota-sign:focus-visible {
-	outline: 2px solid var(--color-ring);
-	outline-offset: 1px;
-}
-.quota-sign > svg {
-	width: 14px;
-	height: 14px;
-}
-@keyframes quota-sign-in {
-	from { opacity: 0; transform: scale(0.5); }
-}
-.quota-tip {
-	display: flex;
-	flex-direction: column;
-	gap: 3px;
-	font-size: var(--font-size-sm);
-	line-height: 16px;
-}
-.quota-tip-title {
-	display: flex;
-	align-items: center;
-	gap: 6px;
-	font-weight: 500;
-	color: color-mix(in srgb, var(--quota-tone) 80%, var(--color-foreground));
-}
-.quota-tip-title > svg {
-	width: 13px;
-	height: 13px;
-	flex-shrink: 0;
-	color: var(--quota-tone);
-}
-.quota-tip-meta {
-	color: var(--color-muted-foreground);
-	font-size: var(--font-size-sm-md);
-	font-variant-numeric: tabular-nums;
-}
-@media (prefers-reduced-motion: reduce) {
-	.quota-sign { animation: none; }
-}
-
 @keyframes chat-live-label-in {
 	from { opacity: 0; transform: translateY(2px); }
 }
@@ -3379,6 +3318,224 @@ html.sidebar-reordering * {
 	min-width: 0;
 }
 
+/* A thread, like a comment thread: the line drops from an opened row's icon, branches
+   straight into each child's icon (a file row's first letter) and curves into the last
+   child's, where it ends. Every child's first line is a 28px row, so its icon sits 14px
+   down. */
+/* In the normal UI only: Interface v2 draws its own rail on the same lists (`.chat-tree`). */
+html:not([data-new-desktop-ui]) {
+	.activity-thread,
+	.activity-step-line,
+	.subagent-thread,
+	[data-thread-parent],
+	.activity-row-toggle[data-step-open] {
+		/* Stronger than border-strong, which is too faint to follow down a long thread. Opaque,
+		   mixed over the canvas's solid colour, so where a curve leaves the line the overlap
+		   does not show brighter (a translucent window keeps the solid copy on :root). */
+		--thread-line: color-mix(in oklch, var(--color-text-primary) 22%, var(--solid-bg-primary, var(--color-bg-primary)));
+		--thread-stroke: 1.5px;
+		/* As Interface v2's rail: a small round where a middle arm leaves the line, and a
+		   tight curve into the last child. */
+		--thread-fillet: 2px;
+		--thread-radius: 5px;
+	}
+	/* A step opened on its own: a straight line under its icon (7px in), in the thread's
+	   stroke and colour, with its details where the step's text starts (22px). */
+	.activity-step-line {
+		position: relative;
+		/* Under the opened row's icon: its row sets --step-icon-x (7px for a compact row). */
+		margin-left: calc(var(--step-icon-x, 7px) - var(--thread-stroke) / 2);
+		border-left: var(--thread-stroke) solid var(--thread-line);
+		padding-left: calc(15px - var(--thread-stroke) / 2);
+	}
+	/* Like a thread's, the line starts 3px under the opened row's icon: down the rest of the
+	   row from its button, then up through any space above the details (cut off by the
+	   details' own frame, so it never reaches past the row). */
+	.activity-step-line::before {
+		content: "";
+		position: absolute;
+		left: calc(-1 * var(--thread-stroke));
+		top: -12px;
+		height: 12px;
+		border-left: var(--thread-stroke) solid var(--thread-line);
+		pointer-events: none;
+	}
+	/* The row whose details drew that line marks itself `data-step-open`. */
+	.activity-row-toggle[data-step-open] {
+		position: relative;
+	}
+	.activity-row-toggle[data-step-open]::after {
+		content: "";
+		position: absolute;
+		left: calc(var(--step-icon-x, 7px) - var(--thread-stroke) / 2);
+		top: calc(50% + 10px);
+		bottom: 0;
+		border-left: var(--thread-stroke) solid var(--thread-line);
+		pointer-events: none;
+	}
+	/* Plain text in an opened step lines up with the step's label (22px in), under a thread. */
+	.activity-step-text {
+		padding-left: 22px;
+	}
+	/* An AO action's lines sit flush with that text, and its link keeps its own width. */
+	.activity-action-lines {
+		align-items: flex-start;
+		padding: 0 0 0.375rem;
+	}
+	/* An edited file's row and diff start 10px in, where an arm reaches them. */
+	.activity-file-inset {
+		padding-left: 0.625rem;
+	}
+	.activity-thread {
+		--thread-indent: 19px;
+		--thread-row: 14px;
+		position: relative;
+		margin-left: calc(7px - var(--thread-stroke) / 2);
+		padding-left: var(--thread-indent);
+	}
+	.activity-thread > :not(ul),
+	.activity-thread > ul > li {
+		position: relative;
+	}
+	/* The curve into a child, stopping just short of it. A file row's text starts 10px in. */
+	.activity-thread > :not(ul)::before,
+	.activity-thread > ul > li::before {
+		content: "";
+		position: absolute;
+		left: calc(-1 * var(--thread-indent));
+		top: 0;
+		width: calc(var(--thread-indent) - 3px);
+		height: var(--thread-row);
+		border-left: var(--thread-stroke) solid var(--thread-line);
+		border-bottom: var(--thread-stroke) solid var(--thread-line);
+		border-bottom-left-radius: var(--thread-radius);
+		pointer-events: none;
+	}
+	.activity-thread > ul > li::before {
+		width: calc(var(--thread-indent) + 0.625rem - 3px);
+	}
+	/* A child in the middle branches off straight, from a line that runs on past it, with a
+	   small round on each side where it leaves; only the last child's branch curves in, where
+	   the line ends. */
+	.activity-thread > :not(ul):not(:last-child)::before,
+	.activity-thread > ul > li:not(:last-child)::before {
+		left: calc(-1 * var(--thread-indent) + var(--thread-stroke));
+		top: calc(var(--thread-row) - var(--thread-fillet));
+		width: calc(var(--thread-indent) - 3px - var(--thread-stroke));
+		height: calc(var(--thread-stroke) + var(--thread-fillet) * 2);
+		border: 0;
+		border-radius: 0;
+		background: var(--thread-arm);
+	}
+	.activity-thread > ul > li:not(:last-child)::before {
+		width: calc(var(--thread-indent) + 0.625rem - 3px - var(--thread-stroke));
+	}
+	.activity-thread,
+	.subagent-thread {
+		/* A straight arm with the two rounds above and below where it meets the line. */
+		--thread-arm:
+			radial-gradient(circle at 100% 0, transparent calc(var(--thread-fillet) - 0.5px), var(--thread-line) var(--thread-fillet))
+				0 0 / var(--thread-fillet) var(--thread-fillet) no-repeat,
+			radial-gradient(circle at 100% 100%, transparent calc(var(--thread-fillet) - 0.5px), var(--thread-line) var(--thread-fillet))
+				0 100% / var(--thread-fillet) var(--thread-fillet) no-repeat,
+			linear-gradient(var(--thread-line), var(--thread-line)) 0 50% / 100% var(--thread-stroke) no-repeat;
+	}
+	/* Past every child but the last, the line runs straight on, through the gap, to the next. */
+	.activity-thread > :not(ul):not(:last-child)::after,
+	.activity-thread > ul > li:not(:last-child)::after {
+		content: "";
+		position: absolute;
+		left: calc(-1 * var(--thread-indent));
+		top: 0;
+		bottom: calc(-1 * var(--thread-gap, 0px));
+		border-left: var(--thread-stroke) solid var(--thread-line);
+		pointer-events: none;
+	}
+	/* The line's start: from just under the opened row's icon, across any space above the thread. */
+	.activity-thread::before {
+		content: "";
+		position: absolute;
+		left: 0;
+		top: var(--thread-lead-top, calc(-1 * var(--thread-lead, 0px)));
+		height: var(--thread-lead, 0px);
+		border-left: var(--thread-stroke) solid var(--thread-line);
+		pointer-events: none;
+	}
+	[data-thread-parent] {
+		position: relative;
+	}
+	[data-thread-parent]::after {
+		content: "";
+		position: absolute;
+		/* From 3px under the row's icon: its centre (--thread-x) and half its height plus 3. */
+		left: calc(var(--thread-x, 7px) - var(--thread-stroke) / 2);
+		top: calc(50% + var(--thread-drop, 10px));
+		bottom: 0;
+		border-left: var(--thread-stroke) solid var(--thread-line);
+		pointer-events: none;
+	}
+	/* A team's subagents, threaded the same way from the first (18px) mark in the team's row. Each
+	   agent's row is two lines tall, so its branch lands on the row's middle, at its mark. */
+	.subagent-thread {
+		--thread-indent: 19px;
+		position: relative;
+		margin-left: calc(9px - var(--thread-stroke) / 2);
+		padding-left: var(--thread-indent);
+	}
+	.subagent-thread::before {
+		content: "";
+		position: absolute;
+		left: 0;
+		top: calc(-1 * var(--thread-lead, 0px));
+		height: var(--thread-lead, 0px);
+		border-left: var(--thread-stroke) solid var(--thread-line);
+		pointer-events: none;
+	}
+	.subagent-thread > li {
+		position: relative;
+	}
+	.subagent-thread > li:not(:last-child)::after {
+		content: "";
+		position: absolute;
+		left: calc(-1 * var(--thread-indent));
+		top: 0;
+		bottom: 0;
+		border-left: var(--thread-stroke) solid var(--thread-line);
+		pointer-events: none;
+	}
+	.subagent-thread > li > [data-thread-anchor],
+	.subagent-thread > li > div > [data-thread-anchor] {
+		position: relative;
+	}
+	.subagent-thread > li > [data-thread-anchor]::before,
+	.subagent-thread > li > div > [data-thread-anchor]::before {
+		content: "";
+		position: absolute;
+		left: calc(-1 * var(--thread-indent));
+		top: 0;
+		width: calc(var(--thread-indent) - 3px);
+		height: 50%;
+		border-left: var(--thread-stroke) solid var(--thread-line);
+		border-bottom: var(--thread-stroke) solid var(--thread-line);
+		border-bottom-left-radius: var(--thread-radius);
+		pointer-events: none;
+	}
+	.subagent-thread > li:not(:last-child) > [data-thread-anchor]::before,
+	.subagent-thread > li:not(:last-child) > div > [data-thread-anchor]::before {
+		left: calc(-1 * var(--thread-indent) + var(--thread-stroke));
+		top: calc(50% - var(--thread-fillet));
+		width: calc(var(--thread-indent) - 3px - var(--thread-stroke));
+		height: calc(var(--thread-stroke) + var(--thread-fillet) * 2);
+		border: 0;
+		border-radius: 0;
+		background: var(--thread-arm);
+	}
+}
+/* Interface v2 has no rail on a subagent team: its rows keep their plain inset. */
+html[data-new-desktop-ui] .subagent-thread {
+	padding-left: 12px;
+}
+
 /* Keep Worked disclosure motion in lockstep with tool-call accordions. Radix
    exposes the measured content height through this variable. */
 @keyframes chat-worked-accordion-down {
@@ -3582,27 +3739,77 @@ html.sidebar-reordering * {
 	margin: 0 1.25rem;
 	padding: var(--tray-inset) var(--tray-inset) 0;
 	border-radius: calc(var(--radius-lg) + var(--tray-inset)) calc(var(--radius-lg) + var(--tray-inset)) 0 0;
-	background: color-mix(in srgb, var(--color-text-primary) 9%, transparent);
+	background: color-mix(in srgb, var(--color-text-primary) 9%, var(--solid-bg-primary, var(--color-bg-primary)));
 }
 
 /* Light's composer is lighter than the canvas and the wash darkens, so a light
    one already sets the band apart. */
 :root[data-theme="light"] .chat-composer-band-tray {
-	background: color-mix(in srgb, var(--color-text-primary) 5%, transparent);
+	background: color-mix(in srgb, var(--color-text-primary) 5%, var(--solid-bg-primary, var(--color-bg-primary)));
 }
 
-/* Background work rides the composer's top edge: the tray's mirror, with the same
-   inset and fill. It meets the edge rather than tucking under it, for the same
-   see-through reason. It grows in the flow, so the queue's footprint above moves
-   up with it and the queue's floating list can never cover it. */
+/* Boxes that sit on top of the composer (background tasks, queued messages,
+   elicitations, unsent strip, bands, notices) float together in one stack once
+   a conversation is docked, taking no flow space so the transcript extends all
+   the way down to the composer and scrolls behind them. On an empty centered
+   chat they stay in flow so the welcome stack above stays clear of them. */
+.chat-composer-floating-stack {
+	display: flex;
+	flex-direction: column;
+}
+
+[data-composer-placement="dock"] .chat-composer-floating-stack {
+	position: absolute;
+	right: 0;
+	bottom: 100%;
+	left: 0;
+	pointer-events: none;
+}
+
+[data-composer-placement="dock"] .chat-composer-floating-stack > :not(.pointer-events-none) {
+	pointer-events: auto;
+}
+
+/* Keep the last line scrollable clear of the floating stack (on the observed
+   messages column so pinned scroll follows automatically), and lift the
+   jump-to-latest button so it never sits behind any floating box or clips past
+   the top of a short viewport. */
+[data-composer-placement="dock"] [data-chat-column="messages"] {
+	padding-bottom: var(--composer-float-overlap, var(--composer-float-height, 0px));
+}
+
+[data-composer-placement="dock"] .chat-jump-to-latest {
+	bottom: min(calc(0.75rem + var(--composer-float-overlap, var(--composer-float-height, 0px))), calc(100% - 3.5rem));
+}
+
+/* When an in-flow notice sits directly above the composer (UsageLimitNotice,
+   RolledBackNotice, connectorDock, McpServerBanner), keep the stack in flow
+   below that notice so floating controls never cover its actions, and skip the
+   transcript padding and jump-to-latest lift since the stack no longer overlaps
+   the transcript. */
+[data-composer-placement="dock"] [data-chat-column="composer"] > :not([data-chat-composer-box]) ~ [data-chat-composer-box] .chat-composer-floating-stack,
+[data-composer-placement="dock"] [data-chat-composer-box] > :not([data-chat-composer-stack], .chat-welcome-leaving) ~ [data-chat-composer-stack] .chat-composer-floating-stack {
+	position: static;
+	pointer-events: auto;
+}
+
+[data-composer-placement="dock"]:has([data-chat-column="composer"] > :not([data-chat-composer-box]) ~ [data-chat-composer-box]),
+[data-composer-placement="dock"]:has([data-chat-composer-box] > :not([data-chat-composer-stack], .chat-welcome-leaving) ~ [data-chat-composer-stack]) {
+	--composer-float-overlap: 0px;
+}
+
+/* Background work rides the composer's top edge with an opaque canvas-tinted
+   fill so scrolled text never bleeds through, including in translucent mode. */
 .chat-composer-tasks {
 	margin: 0 1rem;
 	padding: 0 0.75rem;
+	border: 1px solid color-mix(in srgb, var(--color-text-primary) 6%, transparent);
+	border-bottom: 0;
 	border-radius: calc(var(--radius-lg) + 0.375rem) calc(var(--radius-lg) + 0.375rem) 0 0;
-	background: color-mix(in srgb, var(--color-text-primary) 3%, transparent);
+	background: color-mix(in srgb, var(--color-text-primary) 3%, var(--solid-bg-primary, var(--color-bg-primary)));
 }
 
-.chat-composer-tasks + .cursor-chat-composer {
+.chat-composer-floating-stack:has(.chat-composer-tasks) + .cursor-chat-composer {
 	box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-text-primary) 7%, transparent);
 }
 
@@ -3645,9 +3852,14 @@ html.sidebar-reordering * {
 
 /* Join only a notice that actually rendered, after the floating queue. */
 [data-composer-notice] + [data-composer-notice],
-[data-composer-notice] + .cursor-chat-composer {
+.chat-composer-floating-stack:has([data-composer-notice]) + .cursor-chat-composer {
 	border-top-left-radius: 0;
 	border-top-right-radius: 0;
+}
+
+/* Error notices floating over scrolled chat keep an opaque canvas backing. */
+.chat-composer-floating-stack [data-composer-notice]:not([data-shared-composer-notice]) {
+	background: color-mix(in srgb, var(--destructive) 10%, var(--solid-bg-primary, var(--color-bg-primary)));
 }
 
 /*
@@ -3741,9 +3953,9 @@ html.sidebar-reordering * {
 	left: 0;
 }
 
-/* On a translucent window bg-surface is a 5% tint, so the transcript under the
-   open dock showed through it. The queue box keeps its solid fill there. */
-html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue-dock-body) {
+/* On a translucent window bg-surface is a 5% tint, so the transcript under
+   floating composer boxes showed through them. Keep their solid fill there. */
+html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue-dock-body, .elicitation-dock, [data-testid="unsent-message-strip"], [data-shared-composer-notice]) {
 	background-color: var(--solid-bg-secondary);
 }
 
@@ -6547,6 +6759,29 @@ html[data-shell-linux] body > .files-popout-overlay {
 	pointer-events: auto;
 }
 
+/* The revealed actions float over the field. Reserve their width on that
+   side so a long URL ellipsizes before the buttons instead of running
+   underneath them. */
+.browser-panel__url-input {
+	text-overflow: ellipsis;
+}
+
+.browser-panel__url-wrap:is(
+		:hover:not(:has(.browser-panel__url-input:focus)),
+		:has(:is(.browser-panel__url-external, .browser-panel__url-copy):focus-visible)
+	):has(.browser-panel__url-copy)
+	> .browser-panel__url-input {
+	padding-inline-end: 29px;
+}
+
+.browser-panel__url-wrap:is(
+		:hover:not(:has(.browser-panel__url-input:focus)),
+		:has(:is(.browser-panel__url-external, .browser-panel__url-copy):focus-visible)
+	):has(.browser-panel__url-external)
+	> .browser-panel__url-input {
+	padding-inline-end: 56px;
+}
+
 .browser-panel__content {
 	position: relative;
 	flex: 1;
@@ -9120,4 +9355,40 @@ html[data-new-desktop-ui] [data-testid="inspector-tab-launcher"] [data-inspector
 html[data-new-desktop-ui] [data-testid="inspector-tab-launcher"] [data-inspector-launcher-shortcut] {
 	letter-spacing: normal;
 	color: var(--muted-foreground);
+}
+
+/* The design canvas while it zooms (SessionCanvasView): the parts drawn at
+ * screen size (titles, pins, outlines) hide until the zoom they are drawn for
+ * catches up, then fade back. */
+.session-canvas__board[data-zooming] [data-canvas-overlay] {
+	opacity: 0;
+}
+.session-canvas__board:not([data-zooming]) [data-canvas-overlay] {
+	transition: opacity 120ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+	.session-canvas__board [data-canvas-overlay] {
+		transition: none;
+	}
+}
+
+/* Canvas controls nest concentrically: a control's radius is the radius
+ * around it less the gap between them, so its corners run parallel. */
+.session-canvas__pane {
+	--canvas-pane-radius: 0px;
+	--canvas-tool-inset: 4px;
+	--canvas-tool-radius: max(5px, calc(var(--canvas-pane-radius) - var(--canvas-tool-inset)));
+}
+
+/* The design canvas fills the rail panel, whose top edge runs just under the
+ * tab bar: inside its 1px edge on every side, with corners at the panel's
+ * radius less that edge, so the two run parallel and the board clips to it. */
+html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspector-container"][data-state="expanded"] .session-canvas {
+	/* The inspector body already starts below the panel's top edge. */
+	padding: 0 1px 1px;
+}
+
+html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspector-container"][data-state="expanded"] .session-canvas__pane {
+	--canvas-pane-radius: calc(var(--floating-panel-radius) - 1px);
+	border-radius: var(--canvas-pane-radius);
 }

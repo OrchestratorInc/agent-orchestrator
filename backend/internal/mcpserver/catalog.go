@@ -11,6 +11,10 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 const (
@@ -37,7 +41,7 @@ type routeTool struct {
 	pick         func(map[string]any) any
 }
 
-func (t catalogTool) definition() map[string]any {
+func (t catalogTool) definition() *mcp.Tool {
 	props := t.props
 	if props == nil {
 		props = map[string]any{}
@@ -46,30 +50,29 @@ func (t catalogTool) definition() map[string]any {
 	if len(t.required) > 0 {
 		schema["required"] = t.required
 	}
-	return map[string]any{
-		"name": t.name, "title": t.title, "description": t.desc, "inputSchema": schema,
-		"annotations": map[string]any{"title": t.title, "readOnlyHint": !t.act, "destructiveHint": t.destructive, "openWorldHint": false},
+	return &mcp.Tool{
+		Name: t.name, Title: t.title, Description: t.desc, InputSchema: schema,
+		Annotations: &mcp.ToolAnnotations{
+			Title: t.title, ReadOnlyHint: !t.act, DestructiveHint: &t.destructive, OpenWorldHint: new(false),
+		},
 	}
 }
 
-func catalogDefinitions() []map[string]any {
-	defs := make([]map[string]any, 0, len(catalog))
+// addCatalogTools lists the catalog tools. The SDK passes their arguments
+// through unchecked; callCatalog validates them against props itself.
+func (s *server) addCatalogTools() {
 	for _, t := range catalog {
-		defs = append(defs, t.definition())
+		s.mcp.AddTool(t.definition(), func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return s.callCatalog(ctx, t, req.Params.Arguments), nil
+		})
 	}
-	return defs
 }
 
-func findCatalogTool(name string) (catalogTool, bool) {
-	for _, t := range catalog {
-		if t.name == name {
-			return t, true
-		}
-	}
-	return catalogTool{}, false
+func isCatalogTool(name string) bool {
+	return slices.ContainsFunc(catalog, func(t catalogTool) bool { return t.name == name })
 }
 
-func (s *server) callCatalog(ctx context.Context, t catalogTool, raw json.RawMessage) map[string]any {
+func (s *server) callCatalog(ctx context.Context, t catalogTool, raw json.RawMessage) *mcp.CallToolResult {
 	args := map[string]any{}
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &args); err != nil {
@@ -142,7 +145,7 @@ func (s *server) callCatalog(ctx context.Context, t catalogTool, raw json.RawMes
 	if len(text) > maxToolResultChars {
 		text = strings.ToValidUTF8(text[:maxToolResultChars], "") + fmt.Sprintf("\n[cut: %d of %d bytes shown, so this is not complete JSON; narrow the request]", maxToolResultChars, len(encoded))
 	}
-	return map[string]any{"content": []any{mcpText(text)}}
+	return &mcp.CallToolResult{Content: []mcp.Content{mcpText(text)}}
 }
 
 func (s *server) requireFullAccess(ctx context.Context) error {
@@ -154,6 +157,7 @@ func (s *server) requireFullAccess(ctx context.Context) error {
 		return errors.New("this tool must run inside an Orchestrator session, or with an agent token in " + agentTokenEnv)
 	}
 	var conversation struct {
+		Harness  string `json:"harness"`
 		Settings struct {
 			ApprovalMode string `json:"approvalMode"`
 			PlanMode     bool   `json:"planMode"`
@@ -162,7 +166,8 @@ func (s *server) requireFullAccess(ctx context.Context) error {
 	if err := s.daemon.DoJSON(ctx, http.MethodGet, "sessions/"+url.PathEscape(caller)+"/conversation?limit=1", nil, &conversation); err != nil {
 		return fmt.Errorf("could not read this session's permission mode: %w", err)
 	}
-	if mode := conversation.Settings.ApprovalMode; mode != fullAccessMode {
+	// Codex's default is full access, and the mode picker shows it as such.
+	if mode := conversation.Settings.ApprovalMode; string(domain.PortablePermissionMode(domain.AgentHarness(conversation.Harness), domain.PermissionMode(mode))) != fullAccessMode {
 		if mode == "" {
 			mode = "not set"
 		}
@@ -441,7 +446,8 @@ var catalog = []catalogTool{
 		desc: "Starts a new session with its own worktree and sends it the prompt. It returns as soon as the session exists; " +
 			"call session_wait, then session_read, to get the result. The new session knows only the prompt: write a complete brief. " +
 			"Pass requestId, so that a retry of this call does not start a second session. " +
-			"The project, agent and model default to this session's project and that project's settings.",
+			"The project, agent and model default to this session's project and that project's settings. " +
+			"Inside a bot's session, which has no project, it starts one of the bot's workers; leave projectId out there.",
 		props: map[string]any{
 			"prompt":      stringProp("The task, as a complete brief."),
 			"projectId":   stringProp("Project id. Defaults to this session's project."),

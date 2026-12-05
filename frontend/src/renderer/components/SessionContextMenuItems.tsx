@@ -12,6 +12,7 @@ import { editorHandoffErrorMessage, useEditorHandoffState, useOpenSessionTarget 
 import { usePinSession, useUnpinSession } from "../hooks/usePinSession";
 import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { aoBridge } from "../lib/bridge";
+import { isBotSession } from "../lib/bots";
 import { CLOUD_BRANCH_FEATURE } from "../lib/move-session";
 import { sessionLink } from "../lib/session-links";
 import { sessionBranchPresentation } from "../lib/session-branch";
@@ -87,7 +88,8 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 	// the sharer's to name and lists outside this sidebar's pins.
 	const canRenameAndPin = !session.cloud?.shared;
 	// A live worker on this computer can move to AO Cloud when Cloud is on.
-	const canMove = cloudEnabled && !session.cloud && !isOrchestratorSession(session) && sessionIsActive(session);
+	// A bot's sessions run in the bot's folders on this computer and cannot move to AO Cloud.
+	const canMove = cloudEnabled && !session.cloud && !isOrchestratorSession(session) && !isBotSession(session) && sessionIsActive(session);
 	// A live worker this person started in AO Cloud can move to this computer.
 	const canMoveHere =
 		cloudEnabled &&
