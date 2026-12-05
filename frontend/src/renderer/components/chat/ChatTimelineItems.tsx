@@ -2806,7 +2806,7 @@ function cachedRead(read: (activity: ConversationActivity) => FileRead | undefin
 }
 
 /**
- * A finished command that printed one file and nothing else (`cat`, `cat -n`, `nl`,
+ * A finished command that printed one file and nothing else (`cat`, `cat -n`, `nl -ba`,
  * `head`, `sed -n 'A,Bp'`), as that file. Anything with a pipe, a redirect, a
  * second command or a cut output keeps the command card: its output is not the file.
  */
@@ -2827,7 +2827,7 @@ const commandFileRead = cachedRead((activity) => {
 	if (!file || file.startsWith("-") || /['"*?[\]{}]/.test(file)) return undefined;
 	const flags = args.slice(0, -1).join(" ");
 	let start: number | undefined;
-	// Only `cat -n` and `nl` number their own lines; a plain copy's leading numbers are its text.
+	// Only `cat -n` and `nl -ba` number their own lines; a plain copy's leading numbers are its text.
 	let numbered = false;
 	// How many lines a range asked for (`head -N`, `sed -n 'A,Bp'`), to check its numbers by.
 	let expected: number | undefined;
@@ -2835,8 +2835,9 @@ const commandFileRead = cachedRead((activity) => {
 		start = 1;
 		numbered = flags === "-n";
 	}
-	// nl numbers its own lines, which readFileLines takes as given.
-	else if (binary === "nl" && /^(?:|-ba|-b a)$/.test(flags)) numbered = true;
+	// `nl -ba` numbers every line, so its numbers are the file's. A bare `nl` skips blank
+	// lines, so its numbers are not: it keeps the Shell card.
+	else if (binary === "nl" && /^(?:-ba|-b a)$/.test(flags)) numbered = true;
 	else if (binary === "head" && /^(?:|-\d+|-n ?\d+)$/.test(flags)) {
 		start = 1;
 		expected = Number(/\d+/.exec(flags)?.[0] ?? 10);
@@ -2879,8 +2880,9 @@ const toolFileRead = cachedRead((activity) => {
 	// An image read keeps its card: there is no text to show.
 	if (Array.isArray(detail.content) && JSON.stringify(detail.content).includes('"type":"image"')) return undefined;
 	let raw = typeof detail.output === "string" && detail.output ? detail.output : normalizeToolCode(toolContentText(detail.content));
-	// Claude Code appends its own notes to a read; they are not the file.
-	if (claudeRead) raw = raw.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, "");
+	// Claude Code appends its own notes to a read, on unnumbered lines after the file's;
+	// they are not the file. A reminder on a numbered line is the file's own text and stays.
+	if (claudeRead) raw = raw.replace(/^[ \t]*<system-reminder>[\s\S]*?<\/system-reminder>/gm, "");
 	// OpenCode wraps a read in <file>…</file> with a closing note after it. Only that
 	// outer envelope is taken off, up to its last closing tag: a `</file>` inside the
 	// file is text.

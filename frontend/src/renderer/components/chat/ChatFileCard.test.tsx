@@ -176,6 +176,10 @@ describe("file cards in the timeline", () => {
 		const claude = card({ providerToolName: "Read", output: "1\tone\n<system-reminder>note</system-reminder>\n" });
 		expect(claude).toContain("one");
 		expect(claude).not.toContain("note");
+		// A reminder on the file's own numbered lines is its text: only Claude's note after them goes.
+		const own = card({ providerToolName: "Read", output: "1→<system-reminder>\n2→Keep me\n3→</system-reminder>\n4→<tail />\n\n<system-reminder>\nnote\n</system-reminder>\n" });
+		expect(own).toContain("1<system-reminder>2Keep me3</system-reminder>4<tail />");
+		expect(own).not.toContain("note");
 		// OpenCode's envelope: numbered lines, a closing note after it, a </file> inside it.
 		const enveloped = card({ output: "<file>\n00001| const end = \"</file>\";\n00002| done();\n</file>\n(End of file)" });
 		expect(enveloped).toContain('const end = "</file>";');
@@ -214,6 +218,23 @@ describe("file cards in the timeline", () => {
 		expect(card("cat src/a.ts", { outputMayBePartial: true })).toBeNull();
 		expect(card("cat src/*.ts")).toBeNull();
 		expect(card("cat src/a.{ts,js}")).toBeNull();
+	});
+
+	it("takes nl's numbers only when it numbered every line", () => {
+		const open = (command: string, output: string) => {
+			const view = render(<ActivityRow activity={activity({ summary: "nl", detail: { command, output, exitCode: 0 } })} />);
+			fireEvent.click(screen.getAllByRole("button")[0]!);
+			const text = document.querySelector('[data-chat-file-card="read"]')?.textContent;
+			view.unmount();
+			return text;
+		};
+		// notes.txt is "alpha", a blank line, then "beta". A bare nl skips the blank line,
+		// so its 2 is the file's line 3: the Shell card stays.
+		expect(open("nl notes.txt", "     1\talpha\n       \n     2\tbeta\n")).toBeUndefined();
+		// nl -ba numbers the blank line too, so its numbers are the file's.
+		const numbered = "     1\talpha\n     2\t\n     3\tbeta\n";
+		expect(open("nl -ba notes.txt", numbered)).toContain("1alpha2 3beta");
+		expect(open("nl -b a notes.txt", numbered)).toContain("1alpha2 3beta");
 	});
 
 	it("keeps a literal system-reminder a command printed", () => {
