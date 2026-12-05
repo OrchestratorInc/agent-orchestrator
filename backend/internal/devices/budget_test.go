@@ -647,6 +647,32 @@ func TestADeviceRestartedOutsideAOIsNotPutToSleep(t *testing.T) {
 	}
 }
 
+// The same for an emulator restarted from Android Studio: it comes back as a
+// new emulator process (its boot), so it is theirs and keeps running.
+func TestAnEmulatorRestartedOutsideAOIsNotPutToSleep(t *testing.T) {
+	p := &fakeProvider{
+		platforms: []ports.DevicePlatformAvailability{{Platform: ports.DevicePlatformAndroid, Available: true}},
+		devices:   []ports.DeviceInfo{{ID: "pixel", Name: "pixel", Platform: ports.DevicePlatformAndroid}},
+		bootID:    func(ports.DeviceInfo) string { return "emulator-5556" },
+	}
+	svc, clock := budgetService(t, p, 3*androidDeviceMemory)
+	openOn(t, svc, p, "s-1", OpenRequest{DeviceID: "pixel"})
+	p.mu.Lock()
+	p.devices = []ports.DeviceInfo{{ID: "emulator-5556", Name: "pixel", Platform: ports.DevicePlatformAndroid, Booted: true}}
+	p.mu.Unlock()
+	p.rebootOutside("emulator-5556")
+	clock.advance(time.Hour)
+	svc.suspendIdle(context.Background())
+	if held, _ := svc.Lease("s-1"); held.Suspended {
+		t.Fatal("put an emulator restarted outside AO to sleep")
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.shutdowns) != 0 {
+		t.Fatalf("shut down %v, want the emulator restarted outside AO left running", p.shutdowns)
+	}
+}
+
 // AO's own wake is a new boot too, and the device stays AO's: unused again,
 // it goes back to sleep.
 func TestAWokenDeviceStaysAOsToPutToSleep(t *testing.T) {

@@ -18,6 +18,29 @@ function setup(overrides: Partial<QuitOptions> = {}) {
 }
 
 describe("desktop quit", () => {
+	it("reports a quit hidden to the tray once the window is gone, or cancelled by the draft guard", () => {
+		const hidden = vi.fn();
+		const hideCanceled = vi.fn();
+		const { controller, event } = setup({ hidden, hideCanceled });
+		controller.handleBeforeQuit(event);
+		controller.windowCloseCanceled();
+		expect(hideCanceled).toHaveBeenCalledOnce();
+		expect(hidden).not.toHaveBeenCalled();
+		controller.handleBeforeQuit(event);
+		controller.windowClosed();
+		expect(hidden).toHaveBeenCalledOnce();
+		// A close the quit did not start reports nothing.
+		controller.windowCloseCanceled();
+		expect(hideCanceled).toHaveBeenCalledOnce();
+	});
+
+	it("reports hidden at once when there is no window to close", () => {
+		const hidden = vi.fn();
+		const { controller, event } = setup({ hasWindow: () => false, hidden });
+		controller.handleBeforeQuit(event);
+		expect(hidden).toHaveBeenCalledOnce();
+	});
+
 	it("closes the macOS window without quitting the tray or daemon owner", () => {
 		const { options, controller, event } = setup();
 		expect(controller.handleBeforeQuit(event)).toBe(true);

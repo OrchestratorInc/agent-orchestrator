@@ -28,6 +28,7 @@ const h = vi.hoisted(() => ({
 	cloudGetSession: vi.fn(),
 	cloudOfferingLoaded: false,
 	cloudDefaultProvider: "",
+	cloudFeatures: [] as string[],
 	cloudListUserAgentModels: vi.fn(),
 	cloudListProviderConnections: vi.fn(),
 	cloudChatHarnesses: ["claude-code", "codex", "cursor"],
@@ -38,7 +39,10 @@ const h = vi.hoisted(() => ({
 	cloudUpload: vi.fn(),
 	// Projects the host's already-loaded project list has.
 	listedProjects: [] as string[],
+	// The person's role in the Cloud org; unknown (undefined) unless a test says so.
+	cloudOrgRole: undefined as string | undefined,
 }));
+
 
 vi.mock("../hooks/useChatPermissionModes", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("../hooks/useChatPermissionModes")>();
@@ -46,7 +50,7 @@ vi.mock("../hooks/useChatPermissionModes", async (importOriginal) => {
 		...actual,
 		useChatPermissionModesQuery: (host: string | undefined, harness: string | undefined) => h.realPermissionDiscovery
 			? actual.useChatPermissionModesQuery(host, harness)
-			: { data: harness ? new Map([[harness, harness === "kimi" ? ["default"] : ["default", "accept-edits", "auto", "bypass-permissions"]]]) : undefined, isPending: false },
+			: { data: harness ? { modes: new Map([[harness, harness === "kimi" ? ["default"] : ["default", "accept-edits", "auto", "bypass-permissions"]]]), unavailable: new Map() } : undefined, isPending: false },
 	};
 });
 
@@ -136,7 +140,10 @@ vi.mock("../hooks/useCloudCp", () => ({
 }));
 
 vi.mock("../hooks/useCloudOffering", () => ({
-	useCloudOffering: () => ({ chatHarnesses: h.cloudChatHarnesses, loaded: h.cloudOfferingLoaded, defaultProvider: h.cloudDefaultProvider, maxAttachmentBytes: h.cloudMaxAttachmentBytes }),
+	useCloudOffering: () => ({
+		chatHarnesses: h.cloudChatHarnesses, loaded: h.cloudOfferingLoaded, defaultProvider: h.cloudDefaultProvider, maxAttachmentBytes: h.cloudMaxAttachmentBytes, features: h.cloudFeatures,
+		...(h.cloudOrgRole ? { org: { id: h.cloudOrgId, role: h.cloudOrgRole }, canManageBilling: h.cloudOrgRole === "owner" || h.cloudOrgRole === "admin" } : {}),
+	}),
 }));
 
 // A Cloud task's files upload to its session through the main process's binary channel.
@@ -282,6 +289,7 @@ afterEach(() => {
 	h.cloudGetSession.mockReset();
 	h.cloudOfferingLoaded = false;
 	h.cloudDefaultProvider = "";
+	h.cloudFeatures = [];
 	window.localStorage.removeItem("ao.cloudPreparedSessions.v1");
 	h.cloudListUserAgentModels.mockReset();
 	h.cloudListProviderConnections.mockReset();
@@ -292,6 +300,7 @@ afterEach(() => {
 	h.cloudMaxAttachmentBytes = undefined;
 	h.cloudUpload.mockReset();
 	h.listedProjects.length = 0;
+	h.cloudOrgRole = undefined;
 	resetKeptTaskPreparationsForTests();
 	vi.unstubAllGlobals();
 	h.agentValues.length = 0;
@@ -1464,6 +1473,26 @@ describe("TaskComposer", () => {
 		fireEvent.change(task(), { target: { value: "Do the work" } });
 		fireEvent.click(startTask());
 		await waitFor(() => expect(h.cloudCreateSession).toHaveBeenCalledWith("org-1", expect.objectContaining({ interfaceMode: "chat" }), { idempotencyKey: expect.any(String) }));
+	});
+
+	it("asks the control plane to name a cloud task from its brief only when it offers to", async () => {
+		h.cloudProjects.push({ id: "cloud-1", displayName: "Cloud", repositoryUrl: "https://example.com/repo", defaultBranch: "main", config: { worker: { agent: "claude-code" } } });
+		h.cloudCreateSession.mockResolvedValue({ session: { id: "session-1" } });
+		const start = async () => {
+			const view = render(<Wrap><TaskComposer projectId="cloud-1" onCreated={vi.fn()} /></Wrap>);
+			await waitForTaskReady();
+			fireEvent.change(task(), { target: { value: "Fix the login redirect" } });
+			fireEvent.click(startTask());
+			await waitFor(() => expect(h.cloudCreateSession).toHaveBeenCalled());
+			const body = h.cloudCreateSession.mock.calls.at(-1)?.[1];
+			view.unmount();
+			h.cloudCreateSession.mockClear();
+			return body;
+		};
+
+		expect(await start()).not.toHaveProperty("nameFromPrompt");
+		h.cloudFeatures = ["session.nameFromPrompt"];
+		expect(await start()).toEqual(expect.objectContaining({ nameFromPrompt: true }));
 	});
 
 	it("starts a Cloud standalone agent as the one session of a project of its own", async () => {
@@ -4696,6 +4725,30 @@ it("starts nothing for a Cloud project with no agent and none connected, and say
 		expect(h.cloudCreateSession).not.toHaveBeenCalled();
 	});
 
+it.each([
+		["never connected", []],
+		["refused since it was connected", [{ id: "codex-connection", provider: "codex", label: "default", validationState: "invalid", updatedAt: "2026-10-24T00:00:00Z", config: {} }]],
+	])("starts nothing for a Cloud project whose agent is %s, and offers to connect it", async (_, connections) => {
+		const queryClient = cloudFixture("codex", {}, connections);
+		h.cloudOfferingLoaded = true;
+		h.cloudDefaultProvider = "freestyle";
+		h.cloudListUserAgentModels.mockResolvedValue(releaseCatalog([{ id: "gpt-5.6-sol", displayName: "Sol", default: true }]));
+		function Notice() {
+			task = useTaskLaunch({ projectId: "cloud-1" });
+			return <>{task.agent.value}{task.modelWarning}</>;
+		}
+		render(<Wrap queryClient={queryClient}><Notice /></Wrap>);
+		expect(await screen.findByText("Codex isn't connected to Orchestrator Cloud. Connect it to start a Cloud task.")).toBeInTheDocument();
+		expect(task.agent.value).toBe("codex");
+		expect(task.canSubmit).toBe(false);
+		await act(async () => {
+			await expect(task.launch("Fix the bug", { clientRequestId: "req-7" })).rejects.toThrow("Codex isn't connected to Orchestrator Cloud.");
+		});
+		expect(h.cloudCreateSession).not.toHaveBeenCalled();
+		await userEvent.click(screen.getByRole("button", { name: "Connect Codex" }));
+		expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global" });
+	});
+
 it("creates a Coder project's session only on send too, through the same create", async () => {
 		const queryClient = freestyleFixture();
 		h.cloudProjects[0].config = { ...h.cloudProjects[0].config, sandboxProvider: "coder" };
@@ -5134,5 +5187,81 @@ describe("Chat launch permission discovery recovery", () => {
 		expect(delegate).toHaveBeenCalledTimes(2);
 		expect(delegate.mock.calls[0][0].body.mode).toBeUndefined();
 		expect(delegate.mock.calls[1][0].body.mode).toBe("tui");
+	});
+});
+
+// Bring-your-own compute follows the Coder flow: no per-task compute choice;
+// a refused create is worded and points where it is fixed.
+describe("useTaskLaunch compute refusals", () => {
+	let task!: ReturnType<typeof useTaskLaunch>;
+	function Launcher() {
+		task = useTaskLaunch({ projectId: "cloud-1" });
+		return <p>{task.canSubmit ? "ready" : "loading"}</p>;
+	}
+	function fixture() {
+		const queryClient = cloudFixture("codex");
+		h.cloudOfferingLoaded = true;
+		h.cloudDefaultProvider = "freestyle";
+		h.cloudListUserAgentModels.mockResolvedValue(releaseCatalog([{ id: "gpt-5.6-sol", displayName: "Sol", default: true }]));
+		h.cloudCreateSession.mockResolvedValue({ session: { id: "s-1", harness: "codex" } });
+		return queryClient;
+	}
+
+	it("sends no compute of its own: the control plane places the task", async () => {
+		const queryClient = fixture();
+		render(<Wrap queryClient={queryClient}><Launcher /></Wrap>);
+		await screen.findByText("ready");
+		await act(async () => { await task.launch("Fix the bug", { clientRequestId: "req-1" }); });
+		expect(h.cloudCreateSession.mock.calls[0][1]).not.toHaveProperty("computeConnectionId");
+	});
+
+	it("points an admin to Settings > Compute when the org's own compute refuses, with the control plane's reason", async () => {
+		const queryClient = fixture();
+		h.cloudCreateSession.mockRejectedValue(new CloudCpError("Prepare the compute account before starting sessions on it.", { status: 409, code: "COMPUTE_NOT_PREPARED" }));
+		render(<Wrap queryClient={queryClient}><Launcher /></Wrap>);
+		await screen.findByText("ready");
+		let outcome: unknown;
+		await act(async () => { outcome = await task.launch("Fix the bug", { clientRequestId: "req-1" }).catch((error: unknown) => error); });
+		expect(outcome).toMatchObject({ name: "TaskCreateError", code: "COMPUTE_NOT_PREPARED", status: 409 });
+		await waitFor(() => expect(task.error).toBe("Prepare the compute account before starting sessions on it."));
+		expect(task.errorAction?.label).toBe("Open Compute settings");
+		act(() => task.errorAction?.onClick());
+		expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global", section: "compute" });
+	});
+
+	it("offers a member no way to Settings > Compute, which is for owners and admins", async () => {
+		const queryClient = fixture();
+		h.cloudOrgRole = "member";
+		h.cloudCreateSession.mockRejectedValue(new CloudCpError("Validate the compute connection before starting sessions on it.", { status: 409, code: "COMPUTE_CONNECTION_INVALID" }));
+		render(<Wrap queryClient={queryClient}><Launcher /></Wrap>);
+		await screen.findByText("ready");
+		await act(async () => { await task.launch("Fix the bug", { clientRequestId: "req-1" }).catch(() => undefined); });
+		await waitFor(() => expect(task.error).toBe("Validate the compute connection before starting sessions on it."));
+		expect(task.errorAction).toBeUndefined();
+	});
+
+	it("says a task is out of usage credits, and offers Top up", async () => {
+		const queryClient = fixture();
+		h.cloudCreateSession.mockRejectedValueOnce(new CloudCpError("credits", { status: 402, code: "CREDITS_REQUIRED", details: { usage: "byoc" } }));
+		render(<Wrap queryClient={queryClient}><Launcher /></Wrap>);
+		await screen.findByText("ready");
+		await act(async () => { await task.launch("Fix the bug", { clientRequestId: "req-1" }).catch(() => undefined); });
+		await waitFor(() => expect(task.error).toBe("Not enough usage credits. Top up to run this."));
+		expect(task.errorAction?.label).toBe("Top up");
+		act(() => task.errorAction?.onClick());
+		expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global", section: "billing" });
+	});
+
+	// Past the plan's usage limit on the Orchestrator VM, the refusal says so.
+	it("says the plan's limit is reached when credits can't cover running past it", async () => {
+		const queryClient = fixture();
+		h.cloudCreateSession.mockRejectedValueOnce(new CloudCpError("past the limit", {
+			status: 402, code: "CREDITS_REQUIRED", details: { balanceMinutes: 0, neededMinutes: 10, usage: "overflow", limit: "WINDOW_LIMIT_REACHED" },
+		}));
+		render(<Wrap queryClient={queryClient}><Launcher /></Wrap>);
+		await screen.findByText("ready");
+		await act(async () => { await task.launch("Fix the bug", { clientRequestId: "req-1" }).catch(() => undefined); });
+		await waitFor(() => expect(task.error).toBe("Your plan's usage limit is reached, and your credits don't cover running past it. Top up to continue."));
+		expect(task.errorAction?.label).toBe("Top up");
 	});
 });

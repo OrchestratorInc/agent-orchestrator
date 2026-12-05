@@ -2,7 +2,6 @@ package project
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
@@ -16,6 +15,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"golang.org/x/text/unicode/norm"
 
@@ -1356,11 +1357,7 @@ func (m *Service) SetPermissions(ctx context.Context, id domain.ProjectID, in Se
 	}
 	// Codex default grants full access; remember its portable equivalent so
 	// another harness does not interpret it as its own manual baseline.
-	permissions := in.Permissions
-	if in.SourceHarness == domain.HarnessCodex && permissions == domain.PermissionModeDefault {
-		permissions = domain.PermissionModeBypassPermissions
-	}
-	return m.storePermissions(ctx, id, permissions)
+	return m.storePermissions(ctx, id, domain.PortablePermissionMode(in.SourceHarness, in.Permissions))
 }
 
 // ForgetPermissions clears the remembered approval policy. Existing sessions keep theirs.

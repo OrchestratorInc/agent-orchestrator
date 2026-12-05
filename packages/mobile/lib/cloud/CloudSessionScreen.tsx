@@ -12,6 +12,7 @@ import { ChatComposer } from "../chat/ChatComposer";
 import { sessionLink } from "../chat/automationMessages";
 import { ChatLinkProvider } from "../chat/ChatMarkdown";
 import { ChatTimeline, type TimelineStartup } from "../chat/ChatTimeline";
+import { composerOpening } from "../chat/composerOpening";
 import { useFlag } from "../chat/flag";
 import { chatSheetRoute } from "../chat/chatSheetRegistry";
 import type { ConversationMenuAction, ConversationMenuGroup } from "../chat/conversationMenuModel";
@@ -140,11 +141,20 @@ export function CloudSessionScreen({ sessionId }: { sessionId: string }) {
 	// React state of the conversation's: padding that followed the field put a
 	// new line over the last message for a quarter second, then jumped.
 	const composerFieldGrowth = useSharedValue(0);
+	const [composerOpens] = useState(() => composerOpening("cloud"));
+	// Whether the composer is a request card, read where it lays out (above the card's own state).
+	const composerIsCard = useRef(false);
 	const measureComposer = useCallback((event: LayoutChangeEvent) => {
 		const height = event.nativeEvent.layout.height;
+		const known = composerOpens.laidOut(height, composerIsCard.current);
+		if (known !== undefined) setComposerHeight(known);
 		clearTimeout(composerSettle.current);
-		composerSettle.current = setTimeout(() => setComposerHeight(Math.round(height + composerDeficit.value - composerFieldGrowth.value)), COMPOSER_SETTLE_MS);
-	}, [composerDeficit, composerFieldGrowth]);
+		composerSettle.current = setTimeout(() => {
+			const padding = Math.round(height + composerDeficit.value - composerFieldGrowth.value);
+			setComposerHeight(padding);
+			composerOpens.settledAt(padding);
+		}, COMPOSER_SETTLE_MS);
+	}, [composerDeficit, composerFieldGrowth, composerOpens]);
 
 	const tui = session?.interfaceMode === "tui";
 	const current: SessionView = view ?? (tui ? "agent" : "chat");
@@ -338,6 +348,7 @@ export function CloudSessionScreen({ sessionId }: { sessionId: string }) {
 	const answeredBelow = request && !requestDismissed && request.canAnswerInline ? request.sequence : undefined;
 	const cardShowing = Boolean(request && !requestDismissed);
 	useLayoutEffect(() => {
+		composerIsCard.current = cardShowing;
 		navigation.setOptions({ gestureEnabled: !cardShowing });
 	}, [cardShowing, navigation]);
 
@@ -417,6 +428,7 @@ export function CloudSessionScreen({ sessionId }: { sessionId: string }) {
 	// Each item's work, read when it is chosen.
 	const menuActions: Partial<Record<ConversationMenuAction, () => void>> = {
 		shell: () => router.push({ pathname: "/cloud/terminal", params: { sessionId, kind: "workspace" } }),
+		browser: () => router.push({ pathname: "/cloud/browser", params: { sessionId } }),
 		agent_terminal: () => setView("agent"),
 		project: () => { if (project) router.push({ pathname: "/project/[id]", params: { id: project.id, hostId: CLOUD_HOST_ID } }); },
 		pin: () => void setWorkerPinned(sessionId, !pinned, CLOUD_HOST_ID).then(() => haptics.success(), (error: unknown) => {
@@ -572,6 +584,13 @@ export function CloudSessionScreen({ sessionId }: { sessionId: string }) {
 	// One notice, in the order the desktop shows them (the shared model): Paused
 	// or Waking up is never hidden by a failure, which the chat's checklist shows.
 	const sessionNotice = cloudSessionNotice(session, { wake: wake.phase, checklistShowsWorkspaceFailure: checklist });
+	// The agent is on its way (waking, being created, starting, or retrying its
+	// start): as on the desktop, the composer shimmers and says a message waits
+	// for it, rather than a banner over the conversation.
+	// Only where the composer shows: the terminal, and a chat still loading, keep the banner.
+	const composerShown = current === "chat" && Boolean(snapshot);
+	const agentOnItsWay = sessionNotice?.kind === "waking" || sessionNotice?.kind === "retrying" || (sessionNotice?.kind === "stage" && Boolean(stageTitle));
+	const queuePlaceholder = agentOnItsWay ? `Queued until ${cloudAgentLabel(harness)} is ready` : undefined;
 	const retryAction = busyAction === "retry" ? "Retrying…" : "Retry";
 	const failureBody = (message: string, detail: string | undefined) => [message, detail?.slice(-200)].filter(Boolean).join(" ");
 
@@ -585,7 +604,7 @@ export function CloudSessionScreen({ sessionId }: { sessionId: string }) {
 				<InlineBanner tone="warning" icon="timer" title="Paused: usage limit reached" body={[wake.message, wake.reset].filter(Boolean).join(" ")} action="Try again" onPress={conversation.retryWake} />
 			) : sessionNotice?.kind === "wake_failed" && wake.phase === "failed" ? (
 				<InlineBanner tone="danger" icon="warning" title="Couldn't wake this session" body={wake.message} action="Retry" onPress={conversation.retryWake} />
-			) : sessionNotice?.kind === "waking" ? (
+			) : sessionNotice?.kind === "waking" && !composerShown ? (
 				<InlineBanner tone="muted" icon="busy" title="Waking up" body="Starting its sandbox so the agent can continue." />
 			) : sessionNotice?.kind === "paused" ? (
 				<InlineBanner tone="muted" icon="idle" title="Paused" body="It wakes when you send a message." />
@@ -599,7 +618,7 @@ export function CloudSessionScreen({ sessionId }: { sessionId: string }) {
 				// A first start reads as the checklist; only a retry's reason joins it.
 				checklist ? <InlineBanner tone="muted" icon="busy" title="Still starting" body={sessionNotice.problem.message} />
 					: <InlineBanner tone="muted" icon="busy" title={stageTitle ?? "Starting"} body={sessionNotice.problem.message} />
-			) : sessionNotice?.kind === "stage" && stageTitle && !checklist ? (
+			) : sessionNotice?.kind === "stage" && stageTitle && !checklist && !composerShown ? (
 				<InlineBanner tone="muted" icon="busy" title={stageTitle} body="Messages you send now are delivered once the agent is ready." />
 			) : null}
 			{switchActive && !switchCardShown ? (
@@ -719,6 +738,7 @@ export function CloudSessionScreen({ sessionId }: { sessionId: string }) {
 								underHeader={headerOverlap}
 								topInset={bannersHeight}
 								bottomInset={composerHeight}
+								insetsPending={composerHeight === 0}
 								keyboardOffset={chatKeyboard.listKeyboardOffset}
 								composerGrowth={composerFieldGrowth}
 								jumpHidden={composerOpen}
@@ -785,6 +805,8 @@ export function CloudSessionScreen({ sessionId }: { sessionId: string }) {
 					fieldGrowth={composerFieldGrowth}
 					dockRiseOverride={chatKeyboard.dockRiseOverride}
 					startingAgentName={startingAgentName}
+					starting={agentOnItsWay}
+					queuePlaceholder={queuePlaceholder}
 					fileUploads={attachmentLimit ? { maxBytes: attachmentLimit } : undefined}
 					attachmentsUnavailable={!attachmentLimit}
 					changes={changeSummary?.files ? { ...changeSummary, onOpen: filesNavigation.openChanges } : undefined}
