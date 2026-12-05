@@ -2,6 +2,7 @@ package automation
 
 import (
 	"context"
+	"log/slog"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -11,11 +12,12 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 )
 
 const (
 	maxDisplayNameRunes = 120
-	maxPromptBytes      = 4096
+	maxPromptBytes      = 100 << 10
 )
 
 // Store is the persistence surface needed for definition management.
@@ -38,6 +40,7 @@ type Deps struct {
 	// Spawner is the existing daemon session service; automations do not add a
 	// second launch path.
 	Spawner SessionSpawner
+	Logger  *slog.Logger
 	Clock   func() time.Time
 	NewID   func() string
 }
@@ -47,8 +50,10 @@ type Service struct {
 	store     Store
 	telemetry ports.EventSink
 	spawner   SessionSpawner
+	logger    *slog.Logger
 	clock     func() time.Time
 	newID     func() string
+	kick      chan struct{}
 }
 
 // New constructs the daemon-owned automation service.
@@ -59,7 +64,10 @@ func New(deps Deps) *Service {
 	if deps.NewID == nil {
 		deps.NewID = uuid.NewString
 	}
-	return &Service{store: deps.Store, telemetry: deps.Telemetry, spawner: deps.Spawner, clock: deps.Clock, newID: deps.NewID}
+	if deps.Logger == nil {
+		deps.Logger = slog.Default()
+	}
+	return &Service{store: deps.Store, telemetry: deps.Telemetry, spawner: deps.Spawner, logger: deps.Logger, clock: deps.Clock, newID: deps.NewID, kick: make(chan struct{}, 1)}
 }
 
 // CreateInput is the validated user intent for one recurring definition.
@@ -78,6 +86,13 @@ type CreateInput struct {
 	Cron        string
 	Timezone    string
 	Enabled     *bool
+
+	Trigger             string
+	HookSecret          string
+	HookSignatureHeader string
+	HookFilters         []string
+	HookDedupeKey       string
+	ContinueSession     *bool
 }
 
 // UpdateInput distinguishes omitted fields from explicit false/empty values.
@@ -95,6 +110,12 @@ type UpdateInput struct {
 	Cron        *string
 	Timezone    *string
 	Enabled     *bool
+
+	HookSecret          *string
+	HookSignatureHeader *string
+	HookFilters         *[]string
+	HookDedupeKey       *string
+	ContinueSession     *bool
 }
 
 // Create validates, canonicalizes, and persists an automation definition.
@@ -133,7 +154,7 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Automat
 	}
 	prompt := strings.TrimSpace(input.Prompt)
 	if prompt == "" || len(prompt) > maxPromptBytes {
-		return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_PROMPT", "Automation prompt must be between 1 and 4096 bytes", nil)
+		return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_PROMPT", "Automation prompt must be between 1 byte and 100 KiB", nil)
 	}
 	if input.Kind != domain.KindWorker && input.Kind != domain.KindOrchestrator {
 		return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_KIND", "Automation kind must be worker or orchestrator", nil)
@@ -141,12 +162,38 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Automat
 	if input.Harness != "" && !input.Harness.IsKnown() {
 		return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_HARNESS", "Unknown automation harness", nil)
 	}
+	if err := checkEffort(input.Harness, input.Effort); err != nil {
+		return domain.Automation{}, err
+	}
 	now := s.clock().UTC()
-	schedule, err := CanonicalizeSchedule(ScheduleInput{
-		RRule: input.RRule, Cron: input.Cron, Timezone: input.Timezone,
-	}, now)
-	if err != nil {
-		return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_SCHEDULE", err.Error(), nil)
+	schedule := Schedule{NextRunAt: now}
+	var err error
+	hookKey := ""
+	switch input.Trigger {
+	case "", domain.AutomationTriggerSchedule:
+		input.Trigger = domain.AutomationTriggerSchedule
+		if input.HookSecret != "" || input.HookSignatureHeader != "" || len(input.HookFilters) > 0 || input.HookDedupeKey != "" {
+			return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_HOOK", "Hook settings only apply to an automation that runs when called", nil)
+		}
+		if schedule, err = CanonicalizeSchedule(ScheduleInput{
+			RRule: input.RRule, Cron: input.Cron, Timezone: input.Timezone,
+		}, now); err != nil {
+			return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_SCHEDULE", err.Error(), nil)
+		}
+	case domain.AutomationTriggerCall:
+		if input.RRule != "" || input.Cron != "" || input.Timezone != "" {
+			return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_SCHEDULE", "An automation that runs when called has no schedule", nil)
+		}
+		input.HookSignatureHeader = strings.TrimSpace(input.HookSignatureHeader)
+		if err := validateHook(input.HookSecret, input.HookSignatureHeader, input.HookFilters, input.HookDedupeKey); err != nil {
+			return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_HOOK", err.Error(), nil)
+		}
+		if len(prompt) > maxHookPromptBytes {
+			return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_PROMPT", "A prompt for an automation that runs when called must be 64 KiB or fewer", nil)
+		}
+		hookKey = newHookKey()
+	default:
+		return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_TRIGGER", "Trigger must be schedule or call", nil)
 	}
 	enabled := true
 	if input.Enabled != nil {
@@ -170,6 +217,14 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Automat
 		NextRunAt:   schedule.NextRunAt,
 		CreatedAt:   now,
 		UpdatedAt:   now,
+
+		Trigger:             input.Trigger,
+		HookKey:             hookKey,
+		HookSecret:          input.HookSecret,
+		HookSignatureHeader: input.HookSignatureHeader,
+		HookFilters:         input.HookFilters,
+		HookDedupeKey:       input.HookDedupeKey,
+		ContinueSession:     input.ContinueSession != nil && *input.ContinueSession,
 	}
 	created, err := s.store.CreateAutomation(ctx, rec)
 	if err != nil {
@@ -286,7 +341,7 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 	if input.Prompt != nil {
 		rec.Prompt = strings.TrimSpace(*input.Prompt)
 		if rec.Prompt == "" || len(rec.Prompt) > maxPromptBytes {
-			return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_PROMPT", "Automation prompt must be between 1 and 4096 bytes", nil)
+			return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_PROMPT", "Automation prompt must be between 1 byte and 100 KiB", nil)
 		}
 	}
 	if input.Kind != nil {
@@ -318,9 +373,43 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 	}
 	if input.Effort != nil {
 		rec.Effort = strings.TrimSpace(*input.Effort)
+		// Check against the harness the update leaves. A harness change without
+		// an effort clears it above, and an update that leaves effort alone
+		// keeps a stored value as it is, so renaming never starts failing.
+		if err := checkEffort(rec.Harness, rec.Effort); err != nil {
+			return domain.Automation{}, err
+		}
 	}
 	now := s.clock().UTC()
 	scheduleChanged := input.RRule != nil || input.Cron != nil || input.Timezone != nil
+	hookChanged := input.HookSecret != nil || input.HookSignatureHeader != nil || input.HookFilters != nil || input.HookDedupeKey != nil
+	called := rec.Trigger == domain.AutomationTriggerCall
+	if called && len(rec.Prompt) > maxHookPromptBytes {
+		return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_PROMPT", "A prompt for an automation that runs when called must be 64 KiB or fewer", nil)
+	}
+	if called && scheduleChanged {
+		return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_SCHEDULE", "An automation that runs when called has no schedule", nil)
+	}
+	if !called && hookChanged {
+		return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_HOOK", "Hook settings only apply to an automation that runs when called", nil)
+	}
+	if hookChanged {
+		if input.HookSecret != nil {
+			rec.HookSecret = *input.HookSecret
+		}
+		if input.HookSignatureHeader != nil {
+			rec.HookSignatureHeader = strings.TrimSpace(*input.HookSignatureHeader)
+		}
+		if input.HookFilters != nil {
+			rec.HookFilters = *input.HookFilters
+		}
+		if input.HookDedupeKey != nil {
+			rec.HookDedupeKey = *input.HookDedupeKey
+		}
+		if err := validateHook(rec.HookSecret, rec.HookSignatureHeader, rec.HookFilters, rec.HookDedupeKey); err != nil {
+			return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_HOOK", err.Error(), nil)
+		}
+	}
 	if scheduleChanged {
 		rruleText, cronText, timezone := "", "", rec.Timezone
 		if input.RRule != nil {
@@ -342,10 +431,13 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 		}
 		rec.RRuleText, rec.Timezone, rec.NextRunAt = schedule.RRuleText, schedule.Timezone, schedule.NextRunAt
 	}
+	if input.ContinueSession != nil {
+		rec.ContinueSession = *input.ContinueSession
+	}
 	if input.Enabled != nil {
 		wasEnabled := rec.Enabled
 		rec.Enabled = *input.Enabled
-		if !wasEnabled && rec.Enabled && !scheduleChanged {
+		if !wasEnabled && rec.Enabled && !scheduleChanged && !called {
 			next, nextErr := NextOccurrence(rec.RRuleText, rec.Timezone, now)
 			if nextErr != nil {
 				return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_SCHEDULE", nextErr.Error(), nil)
@@ -362,6 +454,18 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 		return domain.Automation{}, apierr.NotFound("AUTOMATION_NOT_FOUND", "Unknown automation")
 	}
 	return s.Get(ctx, id)
+}
+
+// checkEffort refuses, before it is saved, an effort that every run would fail
+// to launch with, using the spawn's own offline checks and error code. Levels
+// only the model catalog or the agent's CLI can judge, an effort with no
+// harness set (the project default decides at run time), and the model id are
+// left for the run to check.
+func checkEffort(harness domain.AgentHarness, effort string) error {
+	if err := sessionmanager.CheckEffortOffline(harness, effort); err != nil {
+		return apierr.Invalid("UNSUPPORTED_EFFORT", err.Error(), nil)
+	}
+	return nil
 }
 
 // validateScratchpad holds a Scratchpad automation, one with no project, to the

@@ -184,9 +184,9 @@ describe("TurnOutcome", () => {
 		expect(screen.getByRole("link", { name: "https://example.com/billing" })).toHaveAttribute("href", "https://example.com/billing");
 	});
 
-	it("resumes an eligible limited prompt after its reset", () => {
+	it("resumes an eligible limited prompt when its reset is unknown", () => {
 		const onRetry = vi.fn();
-		render(<TurnOutcome state="failed" usageLimit={{ resetsAt: "2020-01-01T00:00:00Z", autoResume: false }} retry={{ onRetry }} />);
+		render(<TurnOutcome state="failed" usageLimit={{ autoResume: false }} retry={{ onRetry }} />);
 
 		fireEvent.click(screen.getByRole("button", { name: "Resume" }));
 
@@ -194,7 +194,7 @@ describe("TurnOutcome", () => {
 		expect(screen.queryByText("The agent ran into a problem")).not.toBeInTheDocument();
 	});
 
-	it("waits for a limited prompt's reset before exposing manual recovery", () => {
+	it("offers no manual recovery before or after a known reset", () => {
 		vi.useFakeTimers();
 		vi.setSystemTime(new Date("2026-10-14T15:00:00Z"));
 		const onRetry = vi.fn();
@@ -203,8 +203,7 @@ describe("TurnOutcome", () => {
 		expect(screen.queryByRole("button")).not.toBeInTheDocument();
 		act(() => vi.advanceTimersByTime(60_000));
 
-		expect(screen.getByRole("button", { name: "Resume" })).toBeEnabled();
-		expect(onRetry).not.toHaveBeenCalled();
+		expect(screen.queryByRole("button")).not.toBeInTheDocument();
 	});
 
 	it.each([{ pending: true }, { disabled: true }])("keeps limited-prompt retry errors visible while recovery is unavailable: %j", (control) => {
@@ -312,6 +311,44 @@ describe("TurnOutcome", () => {
 		render(<TurnOutcome state="interrupted" />);
 		expect(screen.getByText("The agent was interrupted by you")).toBeInTheDocument();
 		expect(screen.queryByRole("button")).not.toBeInTheDocument();
+	});
+
+	it("presents a cancelled ACP request as a calm stop instead of a raw JSON error", () => {
+		const onRetry = vi.fn();
+		const raw = 'ACP session/prompt: {"code":-32800,"message":"Request cancelled","data":{"error":"context canceled"}}';
+		render(<TurnOutcome state="failed" error={raw} retry={{ onRetry }} />);
+
+		expect(screen.getByText("Stopped before finishing")).toBeInTheDocument();
+		expect(screen.queryByText("The agent ran into a problem")).not.toBeInTheDocument();
+		expect(screen.queryByText(raw)).not.toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "Retry this turn" }));
+		expect(onRetry).toHaveBeenCalledOnce();
+	});
+
+	it("presents a controller-ended turn as a calm stop instead of internal jargon", () => {
+		render(<TurnOutcome state="failed" error="controller ended before the turn completed" />);
+
+		expect(screen.getByText("The agent stopped before this turn finished")).toBeInTheDocument();
+		expect(screen.queryByText("The agent ran into a problem")).not.toBeInTheDocument();
+		expect(screen.queryByText(/controller ended/)).not.toBeInTheDocument();
+	});
+
+	it("extracts a readable summary from ACP JSON-RPC errors and tucks raw details behind a disclosure", () => {
+		const raw = 'ACP session/prompt: {"code":-32603,"message":"Internal error: Model is temporarily overloaded","data":{"error":"overloaded"}}';
+		render(<TurnOutcome state="failed" error={raw} />);
+
+		expect(screen.getByText("The agent ran into a problem")).toBeInTheDocument();
+		expect(screen.getByText("Model is temporarily overloaded")).toBeInTheDocument();
+		expect(screen.getByText(raw).closest("details")).toBeInTheDocument();
+	});
+
+	it("keeps non-SDK -32603 errors with extra data fields as failed even if data.error mentions context canceled", () => {
+		const raw = 'ACP session/prompt: {"code":-32603,"message":"Upstream call failed","data":{"error":"context canceled","details":"proxy timeout"}}';
+		render(<TurnOutcome state="failed" error={raw} />);
+
+		expect(screen.getByText("The agent ran into a problem")).toBeInTheDocument();
+		expect(screen.getByText("Upstream call failed")).toBeInTheDocument();
+		expect(screen.getByText(raw).closest("details")).toBeInTheDocument();
 	});
 });
 

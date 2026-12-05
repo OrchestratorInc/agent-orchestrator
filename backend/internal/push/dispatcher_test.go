@@ -14,6 +14,8 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
+	"github.com/aoagents/agent-orchestrator/backend/internal/notifytelemetry"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 type fakeSubscriber struct {
@@ -707,5 +709,71 @@ func TestDispatcherReceiptAmbiguitySurvivesCapacityEviction(t *testing.T) {
 	}
 	if len(d.pending) != maxPendingReceipts-1 {
 		t.Errorf("pending = %d, want %d unresolved fresh tickets", len(d.pending), maxPendingReceipts-1)
+	}
+}
+
+// An approval push names the approval so the phone can open its card, and
+// carries the category whose Deny button acts from the notification.
+func TestMessageForBrowserApproval(t *testing.T) {
+	rec := domain.NotificationRecord{
+		ID: "ntf_1", SessionID: "sess-1", Type: domain.NotificationBrowserApproval,
+		Title: "Approval needed", Body: "x wants to click", SourceKey: "browser_approval:apr_1",
+	}
+	msg := messageFor(rec, "tok", "host-1", "Mac")
+	if msg.Data["approvalId"] != "apr_1" || msg.CategoryID != "browser_approval" {
+		t.Fatalf("message = %+v", msg)
+	}
+	other := messageFor(domain.NotificationRecord{ID: "n", SessionID: "s", Type: domain.NotificationNeedsInput, Title: "t"}, "tok", "host-1", "Mac")
+	if _, ok := other.Data["approvalId"]; ok || other.CategoryID != "" {
+		t.Fatalf("needs-input message = %+v", other)
+	}
+}
+
+type telemetrySink struct {
+	mu     sync.Mutex
+	events []ports.TelemetryEvent
+}
+
+func (s *telemetrySink) Emit(_ context.Context, ev ports.TelemetryEvent) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.events = append(s.events, ev)
+}
+func (s *telemetrySink) Close(context.Context) error { return nil }
+
+func TestDispatchEmitsMobilePushSentOncePerNotification(t *testing.T) {
+	store := &fakeDeviceStore{devices: []mobilebridge.PushDevice{{Token: "ExponentPushToken[a]"}, {Token: "ExponentPushToken[b]"}}}
+	sender := newFakeSender([]Ticket{{Status: "ok", ID: "t1"}, {Status: "ok", ID: "t2"}})
+	d := NewDispatcher(&fakeSubscriber{}, store, sender, "h_machine_a", nil)
+	sink := &telemetrySink{}
+	d.SetTelemetry(notifytelemetry.New(sink, 50, true))
+	d.dispatch(context.Background(), domain.NotificationRecord{ID: "ntf_1", Type: domain.NotificationPRMerged, Title: "t"})
+	if len(sink.events) != 1 {
+		t.Fatalf("events = %d, want 1 per notification", len(sink.events))
+	}
+	p := sink.events[0].Payload
+	if p["channel"] != notifytelemetry.ChannelMobilePush || p["held_out"] != false || p["type"] != "pr_merged" {
+		t.Fatalf("payload = %+v", p)
+	}
+}
+
+func TestDispatchWithoutDevicesEmitsNothing(t *testing.T) {
+	d := NewDispatcher(&fakeSubscriber{}, &fakeDeviceStore{}, newFakeSender(nil), "h", nil)
+	sink := &telemetrySink{}
+	d.SetTelemetry(notifytelemetry.New(sink, 0, true))
+	d.dispatch(context.Background(), domain.NotificationRecord{ID: "ntf_1", Type: domain.NotificationPRMerged})
+	if len(sink.events) != 0 {
+		t.Fatalf("events = %+v", sink.events)
+	}
+}
+
+func TestDispatchErrorOnlyBatchEmitsNoSent(t *testing.T) {
+	store := &fakeDeviceStore{devices: []mobilebridge.PushDevice{{Token: "ExponentPushToken[a]"}}}
+	d := NewDispatcher(&fakeSubscriber{}, store, newFakeSender([]Ticket{{Status: "error"}}), "h", nil)
+	sink := &telemetrySink{}
+	d.SetTelemetry(notifytelemetry.New(sink, 0, true))
+	d.dispatch(context.Background(), domain.NotificationRecord{ID: "ntf_1", Type: domain.NotificationPRMerged})
+	if len(sink.events) != 0 {
+		t.Fatalf("an error-only batch sent %+v", sink.events)
 	}
 }

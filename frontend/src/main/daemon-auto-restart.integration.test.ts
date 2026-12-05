@@ -87,6 +87,10 @@ function setup(platform: "linux" | "win32" = "linux") {
 	const planDaemonSpawnIsolation = vi.fn(async (): Promise<unknown> => ({ kind: "unchanged", reason: "disabled" }));
 	const applyDaemonOomScoreAdj = vi.fn(() => 300);
 	const openSync = vi.fn(() => 73);
+	let updateRestart = false;
+	let quitEventHeld = Promise.resolve();
+	const quitTelemetry = { begin: vi.fn(), finish: vi.fn((_result: string) => quitEventHeld) };
+	const shutdownDaemonForDesktopQuit = vi.fn(async () => undefined);
 	const context = vm.createContext({
 		lifecycleLog, planDaemonSpawnIsolation, applyDaemonOomScoreAdj,
 		console, Date, setTimeout, clearTimeout, setInterval, clearInterval, Buffer, path,
@@ -113,13 +117,20 @@ function setup(platform: "linux" | "win32" = "linux") {
 		planDaemonAutoRestart, daemonExitWasUngraceful, disposeBrowserRuntimeLink: vi.fn(), captureSideChatState: async () => undefined,
 		desktopQuit: { handleBeforeQuit: () => false }, exitFeedbackGate: { intercept: () => false }, chatDraftRisks: [], browserCleanupComplete: true,
 		disposeBrowserStreamLink: vi.fn(), trayLifecycle: { dispose: vi.fn() }, launchTiming: { mark: vi.fn() },
-		agentQuitCleanupComplete: false, agentQuitCleanupPromise: null, shutdownDaemonForDesktopQuit: async () => undefined,
+		agentQuitCleanupComplete: false, agentQuitCleanupPromise: null, shutdownDaemonForDesktopQuit,
+		mainWindow: null, writeWindowState: vi.fn(), captureWindowState: vi.fn(),
+		BaseWindow: { getAllWindows: () => [] }, hideWindowsForQuit: vi.fn(),
+		isUpdateRestartRequested: () => updateRestart, systemSessionEnding: false,
+		quitTelemetry,
 	});
 	vm.runInContext(`${controller}\nfunction setDaemonStatus(status) { daemonStatus = status; }`, context);
 	return {
 		read, unlink, spawn, children, replace, lifecycleLog, planDaemonSpawnIsolation, applyDaemonOomScoreAdj, openSync, inspect, direct, probe, readProcessStartMs, kill, stage, supervisorDisposed, establishSupervisorLink, daemonEnv, env,
 		setShellEnvReady(promise: Promise<void>) { shellEnvReady = promise; },
 		setMarker(value: string | Error) { marker = value; },
+		quitTelemetry, shutdownDaemonForDesktopQuit,
+		setUpdateRestart(value: boolean) { updateRestart = value; },
+		holdQuitEvent(promise: Promise<void>) { quitEventHeld = promise; },
 		start: () => ipc.get("daemon:start")!(), stop: () => ipc.get("daemon:stop")!(), restart: () => ipc.get("daemon:restart")!(),
 		status: () => vm.runInContext("daemonStatus", context),
 		refresh: () => ipc.get("daemon:getStatus")!(),
@@ -133,6 +144,33 @@ function setup(platform: "linux" | "win32" = "linux") {
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
+
+describe("main.ts quit telemetry wiring", () => {
+	it("records a plain quit as other, and holds the daemon stop for the quit event", async () => {
+		const h = setup();
+		const event = deferred<void>();
+		h.holdQuitEvent(event.promise);
+		h.quit();
+		expect(h.quitTelemetry.begin).toHaveBeenCalledWith("other");
+		expect(h.quitTelemetry.finish).toHaveBeenCalledWith("quit");
+		await vi.advanceTimersByTimeAsync(0);
+		expect(h.shutdownDaemonForDesktopQuit).not.toHaveBeenCalled();
+		event.resolve();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(h.shutdownDaemonForDesktopQuit).toHaveBeenCalledOnce();
+	});
+
+	it("names an update restart and never holds it for the quit event", async () => {
+		const h = setup();
+		h.setUpdateRestart(true);
+		h.holdQuitEvent(new Promise<void>(() => {}));
+		h.quit();
+		expect(h.quitTelemetry.begin.mock.calls[0]).toEqual(["update_restart"]);
+		expect(h.quitTelemetry.finish).toHaveBeenCalledWith("quit");
+		await vi.advanceTimersByTimeAsync(0);
+		expect(h.shutdownDaemonForDesktopQuit).toHaveBeenCalledOnce();
+	});
+});
 
 describe("main.ts daemon HTTP probe", () => {
 	it("records a stalled request only when its deadline aborts", async () => {

@@ -48,6 +48,7 @@ import (
 )
 
 type fakeSessionService struct {
+	restorePicks          sessionsvc.RestoreSettings
 	artifactsRegistered   []string
 	artifactsWorkingDir   string
 	artifactsUnregistered []string
@@ -425,7 +426,8 @@ func (f *fakeSessionService) SetAutoReview(_ context.Context, id domain.SessionI
 	return s, nil
 }
 
-func (f *fakeSessionService) Restore(_ context.Context, id domain.SessionID) (sessionsvc.RestoreOutcome, error) {
+func (f *fakeSessionService) RestoreWithSettings(_ context.Context, id domain.SessionID, picks sessionsvc.RestoreSettings) (sessionsvc.RestoreOutcome, error) {
+	f.restorePicks = picks
 	s := f.sessions[id]
 	s.IsTerminated = false
 	s.Status = domain.StatusIdle
@@ -769,6 +771,14 @@ func (f *fakeSessionService) UpdateWorkspaceFile(_ context.Context, id domain.Se
 	file.Path = input.Path
 	file.Content = input.Content
 	return file, f.workspaceErr
+}
+
+func (f *fakeSessionService) GetMemoryFile(ctx context.Context, id domain.SessionID, path, _ string) (sessionsvc.WorkspaceFileDetail, error) {
+	return f.GetWorkspaceFile(ctx, id, path, "")
+}
+
+func (f *fakeSessionService) UpdateMemoryFile(ctx context.Context, id domain.SessionID, input sessionsvc.UpdateWorkspaceFileInput, _ string) (sessionsvc.WorkspaceFileDetail, error) {
+	return f.UpdateWorkspaceFile(ctx, id, input)
 }
 
 func (f *fakeSessionService) GetWorkspaceFileBlob(_ context.Context, id domain.SessionID, path string, side sessionsvc.WorkspaceFileBlobSide) (sessionsvc.WorkspaceFileBlob, error) {
@@ -1409,6 +1419,20 @@ func TestSessionsAPI_ListSpawnGetAndActions(t *testing.T) {
 	mustJSON(t, body, &restored)
 	if restored.SessionID != "ao-2" || restored.RestoreMode != "native" {
 		t.Fatalf("restore response = %#v", restored)
+	}
+	if svc.restorePicks != (sessionsvc.RestoreSettings{}) {
+		t.Fatalf("an empty restore body picked %+v", svc.restorePicks)
+	}
+	body, status, _ = doRequest(t, srv, "POST", "/api/v1/sessions/ao-2/restore", `{"model":" opus ","effort":"high"}`)
+	if status != http.StatusOK || svc.restorePicks != (sessionsvc.RestoreSettings{Model: "opus", Effort: "high"}) {
+		t.Fatalf("restore on a model = %d picks=%+v body=%s", status, svc.restorePicks, body)
+	}
+	svc.restorePicks = sessionsvc.RestoreSettings{}
+	if _, status, _ = doRequest(t, srv, "POST", "/api/v1/sessions/ao-2/restore", `{"model":"`+strings.Repeat("m", 257)+`"}`); status != http.StatusBadRequest || svc.restorePicks != (sessionsvc.RestoreSettings{}) {
+		t.Fatalf("oversized model = %d picks=%+v, want 400 and no restore", status, svc.restorePicks)
+	}
+	if _, status, _ = doRequest(t, srv, "POST", "/api/v1/sessions/ao-2/restore", `{"model":`); status != http.StatusBadRequest {
+		t.Fatalf("malformed restore body = %d, want 400", status)
 	}
 
 	body, status, _ = doRequest(t, srv, "POST", "/api/v1/sessions/ao-2/exit-agent", "")
@@ -4898,6 +4922,58 @@ func TestSessionsAPI_ResolveWorkspacePath(t *testing.T) {
 	}
 }
 
+func TestSessionsAPI_MemoryFile(t *testing.T) {
+	svc := newFakeSessionService()
+	svc.workspaceFile = sessionsvc.WorkspaceFileDetail{
+		SessionID:       "ao-1",
+		Path:            "no-artifacts-use-repo.md",
+		Status:          sessionsvc.WorkspaceFileUnmodified,
+		Content:         "# Rule\n",
+		Editable:        true,
+		FileFingerprint: "fp-1",
+	}
+	srv := newSessionTestServer(t, svc)
+
+	body, status, headers := doRequest(t, srv, http.MethodGet, "/api/v1/sessions/ao-1/memory/file?path="+url.QueryEscape("no-artifacts-use-repo.md"), "")
+	assertJSON(t, headers)
+	if status != http.StatusOK {
+		t.Fatalf("GET memory file = %d body=%s", status, body)
+	}
+	var got controllers.WorkspaceFileResponse
+	mustJSON(t, body, &got)
+	if got.Path != "no-artifacts-use-repo.md" || got.Content != "# Rule\n" {
+		t.Fatalf("GET response = %#v", got)
+	}
+
+	_, status, _ = doRequest(t, srv, http.MethodGet, "/api/v1/sessions/ao-1/memory/file", "")
+	if status != http.StatusBadRequest {
+		t.Fatalf("GET memory file without path = %d, want 400", status)
+	}
+
+	body, status, _ = doRequest(t, srv, http.MethodPut, "/api/v1/sessions/ao-1/memory/file", `{"path":"no-artifacts-use-repo.md","content":"# New\n","expectedFileFingerprint":"fp-1"}`)
+	if status != http.StatusOK {
+		t.Fatalf("PUT memory file = %d body=%s", status, body)
+	}
+	mustJSON(t, body, &got)
+	if got.Content != "# New\n" {
+		t.Fatalf("PUT response = %#v", got)
+	}
+
+	_, status, _ = doRequest(t, srv, http.MethodPut, "/api/v1/sessions/ao-1/memory/file", `{"path":"no-artifacts-use-repo.md","expectedFileFingerprint":"fp-1"}`)
+	if status != http.StatusBadRequest {
+		t.Fatalf("PUT memory file without content = %d, want 400", status)
+	}
+
+	body, status, _ = doRequest(t, srv, http.MethodPut, "/api/v1/sessions/ao-1/memory/file", `{"path":"no-artifacts-use-repo.md","content":"","expectedFileFingerprint":"fp-1"}`)
+	if status != http.StatusOK {
+		t.Fatalf("PUT memory file with explicit empty content = %d body=%s", status, body)
+	}
+	mustJSON(t, body, &got)
+	if got.Content != "" {
+		t.Fatalf("PUT empty content response = %#v", got)
+	}
+}
+
 func TestSessionsAPI_GetWorkspaceFileBlob(t *testing.T) {
 	svc := newFakeSessionService()
 	svc.workspaceBlob = sessionsvc.WorkspaceFileBlob{
@@ -5983,5 +6059,59 @@ func TestSessionsAPI_PreviewArtifactNamesResolvedPath(t *testing.T) {
 		if status != http.StatusOK || headers.Get(previewutil.ResolvedPathHeader) != tc.want {
 			t.Fatalf("%s: status %d, %s = %q, want %q", tc.path, status, previewutil.ResolvedPathHeader, headers.Get(previewutil.ResolvedPathHeader), tc.want)
 		}
+	}
+}
+
+func TestSessionsAPI_ListFiltersByBotAndParent(t *testing.T) {
+	svc := newFakeSessionService()
+	srv := newSessionTestServer(t, svc)
+
+	body, status, _ := doRequest(t, srv, "GET", "/api/v1/sessions?botId=bot-1&parentSessionId=home-1", "")
+	if status != http.StatusOK {
+		t.Fatalf("GET sessions = %d, want 200; body=%s", status, body)
+	}
+	if f := svc.lastListFilter; f.BotID != "bot-1" || f.ParentSessionID != "home-1" {
+		t.Fatalf("filter = %+v, want bot-1 / home-1", f)
+	}
+}
+
+// A bot's worker names only the session that starts it: no repos (it gets
+// every one of the bot's) and never a bot.
+func TestSessionsAPI_SpawnPassesBotParent(t *testing.T) {
+	svc := newFakeSessionService()
+	srv := newSessionTestServer(t, svc)
+
+	body, status, _ := doRequest(t, srv, http.MethodPost, "/api/v1/sessions",
+		`{"kind":"worker","parentSessionId":"home-1","prompt":"ship it"}`)
+	if status != http.StatusCreated {
+		t.Fatalf("spawn = %d, want 201; body=%s", status, body)
+	}
+	got := svc.lastSpawn
+	if got.ParentSessionID != "home-1" || got.Prompt == "" {
+		t.Fatalf("spawn config = %+v, want parent home-1", got)
+	}
+	if got.BotID != "" {
+		t.Fatalf("spawn config BotID = %q; the API never names a bot", got.BotID)
+	}
+}
+
+func TestSessionsAPI_SessionCarriesBotAndParent(t *testing.T) {
+	svc := newFakeSessionService()
+	sess := svc.sessions["ao-1"]
+	sess.BotID = "bot-1"
+	sess.ParentSessionID = "home-1"
+	sess.BotRepoID = "repo-1"
+	svc.sessions["ao-1"] = sess
+	srv := newSessionTestServer(t, svc)
+
+	body, status, _ := doRequest(t, srv, "GET", "/api/v1/sessions/ao-1", "")
+	if status != http.StatusOK {
+		t.Fatalf("GET session = %d, want 200; body=%s", status, body)
+	}
+	if !strings.Contains(string(body), `"botId":"bot-1"`) || !strings.Contains(string(body), `"parentSessionId":"home-1"`) {
+		t.Fatalf("session body lacks botId/parentSessionId: %s", body)
+	}
+	if strings.Contains(string(body), "repo-1") {
+		t.Fatalf("session body exposes the bot repo id: %s", body)
 	}
 }

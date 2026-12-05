@@ -374,6 +374,42 @@ describe("FileContentPane", () => {
 		expect(getMock).not.toHaveBeenCalled();
 	});
 
+	it("loads a memory file from the memory endpoint without showing the outside-workspace message", async () => {
+		getMock.mockResolvedValue({
+			data: {
+				sessionId: "sess-1",
+				path: "no-artifacts-use-repo.md",
+				status: "unmodified",
+				additions: 0,
+				deletions: 0,
+				size: 16,
+				binary: false,
+				deleted: false,
+				content: "# Memory Rule\n",
+				contentTruncated: false,
+				diff: "",
+				diffTruncated: false,
+				editable: true,
+				fileFingerprint: "fp-mem-1",
+			},
+		});
+
+		const cancel = vi.fn();
+		const annotation = {
+			...noopAnnotation(),
+			cancel,
+			targets: [{ path: "no-artifacts-use-repo.md", side: "file" as const, scope: "combined" as const, surface: "focused" as const }],
+		};
+		renderWithQuery(<FileContentPane annotation={annotation} initialMode="file" path="no-artifacts-use-repo.md" sessionId="sess-1" source={{ kind: "memory", rootId: "root-1" }} split={false} />);
+		expect(await screen.findByText(/# Memory Rule/)).toBeInTheDocument();
+		expect(getMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/memory/file", {
+			params: { path: { sessionId: "sess-1" }, query: { path: "no-artifacts-use-repo.md", rootId: "root-1" } },
+		});
+		expect(screen.queryByText("This file is outside the session's workspace, so it can't be opened here.")).toBeNull();
+		expect(screen.queryByRole("button", { name: /add feedback/i })).toBeNull();
+		expect(cancel).not.toHaveBeenCalled();
+	});
+
 	it("renders the diff view for a changed file", async () => {
 		getMock.mockResolvedValue({
 			data: {

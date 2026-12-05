@@ -9,6 +9,8 @@ import type { ServerConfig } from "../config";
 const fixture = vi.hoisted(() => ({
 	request: vi.fn(),
 	listeners: new Set<(event: { payload?: { conversationId?: string } }) => void>(),
+	/** Added to the fake wall clock to get the monotonic one: a wall-clock change does not move it. */
+	monotonicShift: 0,
 }));
 vi.mock("../api", () => ({ apiRequest: fixture.request, ApiError: class extends Error {}, ATTACHMENT_REQUEST_TIMEOUT_MS: 1 }));
 vi.mock("../config", () => ({ machineIdentity: (cfg: { hostId?: string }) => `host.${cfg.hostId}`, authHeaders: () => ({}), httpBase: () => "http://qa-host" }));
@@ -21,6 +23,8 @@ vi.mock("./conversationEvents", () => ({
 	},
 }));
 vi.mock("./conversationPoll", () => ({ conversationPollIntervalFor: () => null }));
+// Pacing reads a monotonic clock; here it follows the fake one, so a test can make showing a read cost time.
+vi.mock("./refreshPacing", async (importOriginal) => ({ ...await importOriginal<typeof import("./refreshPacing")>(), monotonicNow: () => Date.now() + fixture.monotonicShift }));
 // Saving the transcript for after a restart is not under test here.
 vi.mock("./savedConversations", () => ({ conversationSaver: { schedule: () => {}, flush: async () => {} }, loadSavedConversation: async () => null }));
 import { REFRESH_INTERVAL_MS, useMobileConversation, type MobileConversation } from "./useConversation";
@@ -98,6 +102,7 @@ beforeEach(() => {
 	inFlight = 0;
 	mostInFlight = 0;
 	shown.length = 0;
+	fixture.monotonicShift = 0;
 });
 afterEach(async () => {
 	if (renderer) await act(async () => renderer!.unmount());
@@ -187,4 +192,103 @@ it("reads through the new connection while a read on the old one is still out", 
 	expect(readsTo(tailnet.host)).toBeGreaterThan(reconnected + 1);
 	expect(readsTo(lan.host)).toBe(stuck);
 	expect(shown.at(-1)).toBe(`words ${reads}`);
+});
+
+/**
+ * The machine's answer while an agent works through steps: each read has one
+ * more settled step. Unlike a reply's text growing, every read changes the
+ * conversation, so the screen renders it.
+ */
+function answerGrowing(delayMs: number) {
+	fixture.request.mockImplementation(() => {
+		const steps = ++reads;
+		return new Promise((resolve) => setTimeout(() => resolve({ json: async () => ({
+			conversationId: "c-a",
+			controller: "busy",
+			capabilities: [],
+			latestSequence: steps + 1,
+			turns: [],
+			messages: [
+				{ id: "m1", sequence: 1, revision: 1, role: "user", origin: "human", text: "Fix the test", streaming: false, createdAt: "2026-11-14T00:00:00Z" },
+				...Array.from({ length: steps }, (_, index) => ({ id: `s${index + 1}`, sequence: index + 2, revision: 1, role: "assistant", origin: "provider", text: `step ${index + 1}`, streaming: false, createdAt: "2026-11-14T00:00:01Z" })),
+			],
+		}) }), delayMs));
+	});
+}
+
+// A slow phone: showing each new read takes the JS thread 300 ms (render,
+// commit and layout of a long running turn). Reading every 250 ms kept it
+// busy half the time; reads are spaced by what showing one costs instead.
+function SlowHarness({ id }: { id: string }) {
+	conversation = useMobileConversation(lan, "host.a", id);
+	const text = conversation.snapshot?.items.at(-1);
+	const latest = text && text.kind === "message" ? text.text : "";
+	if (shown.at(-1) !== latest) {
+		shown.push(latest);
+		vi.setSystemTime(Date.now() + 300);
+	}
+	return null;
+}
+
+it("spaces reads out when showing each one is slow", async () => {
+	answerGrowing(30);
+	await act(async () => { renderer = create(<SlowHarness id="slow-render" />); await vi.advanceTimersByTimeAsync(50); });
+	const before = reads;
+	await stream(6_000);
+	const during = reads - before;
+	// About 4 × 300 ms between reads, not REFRESH_INTERVAL_MS: 6 s is ~5 reads, not ~24.
+	expect(during).toBeLessThanOrEqual(8);
+	expect(during).toBeGreaterThanOrEqual(3);
+	await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+	expect(shown.at(-1)).toBe(`step ${reads}`);
+});
+
+it("waits out a gap that grew after the next read was scheduled", async () => {
+	answerGrowing(30);
+	await act(async () => { renderer = create(<SlowHarness id="late-cost" />); await vi.advanceTimersByTimeAsync(2_500); });
+	const before = reads;
+	// A change is read at once; a second change, while that read is out, sets the
+	// timer at the old pace. The read then lands and showing it costs 300 ms.
+	await act(async () => {
+		for (const listener of fixture.listeners) listener({ payload: { conversationId: "c-a" } });
+		await vi.advanceTimersByTimeAsync(10);
+		for (const listener of fixture.listeners) listener({ payload: { conversationId: "c-a" } });
+		await vi.advanceTimersByTimeAsync(40);
+	});
+	// The read has landed and is on screen (its cost recorded); the timer is still set.
+	await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+	// The timer set for 250 ms fired, but the gap is now ~4 × the cost: no read yet.
+	expect(reads - before).toBe(1);
+	await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
+	expect(reads - before).toBe(2);
+});
+
+it("keeps its pace when the wall clock is set back while a read waits", async () => {
+	answerAfter(30);
+	await act(async () => { renderer = create(<Harness id="clock-back" />); await vi.advanceTimersByTimeAsync(2_500); });
+	const before = reads;
+	await act(async () => {
+		for (const listener of fixture.listeners) listener({ payload: { conversationId: "c-a" } });
+		await vi.advanceTimersByTimeAsync(10);
+		for (const listener of fixture.listeners) listener({ payload: { conversationId: "c-a" } });
+		// The phone's clock is set back a minute; elapsed time is not.
+		vi.setSystemTime(Date.now() - 60_000);
+		fixture.monotonicShift += 60_000;
+		await vi.advanceTimersByTimeAsync(400);
+	});
+	expect(reads - before).toBe(2);
+});
+
+it("speeds back up while only a reply's text grows after a slow change", async () => {
+	answerGrowing(30);
+	await act(async () => { renderer = create(<SlowHarness id="text-after-slow" />); await vi.advanceTimersByTimeAsync(50); });
+	// A few slow structural reads set a long gap.
+	await stream(3_000);
+	// Then only the reply's text grows: each read renders the reply alone.
+	answerAfter(30);
+	await stream(2_000);
+	const before = reads;
+	await stream(3_000);
+	// Back at about one read per REFRESH_INTERVAL_MS, not one per 1.2 s.
+	expect(reads - before).toBeGreaterThanOrEqual(Math.floor(3_000 / REFRESH_INTERVAL_MS) - 2);
 });

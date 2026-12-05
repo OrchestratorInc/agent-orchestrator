@@ -13,14 +13,17 @@ package computeruse
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
-	"errors"
 	"fmt"
+	"net/http"
 	"regexp"
 	"runtime"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -77,7 +80,12 @@ type CallRequest struct {
 	// SessionID groups saved screenshots by AO session and names the driver
 	// session the call runs in; empty uses a shared folder and session.
 	SessionID string `json:"sessionId,omitempty" description:"AO session the call is made for. Screenshots are saved under it, and calls for the same AO session share one Cua Driver session unless arguments.session names another."`
+	// Target is where the calling session was told computer use runs.
+	Target string `json:"target,omitempty" description:"Where the calling session was told computer use runs: \"local\" or the remote host ID chosen under Run computer use on. When it no longer matches, the call is refused. Empty skips the check."`
 }
+
+// LocalTarget is CallRequest.Target for computer use on this computer.
+const LocalTarget = "local"
 
 // Image is a screenshot a call saved to disk.
 type Image struct {
@@ -90,6 +98,9 @@ type CallResult struct {
 	Tool   string  `json:"tool"`
 	Result any     `json:"result" description:"The tool's JSON output. Inline images are replaced by *_file_path fields. After an action, observation holds AO's read of the window: the tree diff and a screenshot file."`
 	Images []Image `json:"images" description:"Screenshots this call saved. Open them with an image viewer."`
+	// Notice tells the agent the user moved its computer use to another
+	// computer than its instructions name.
+	Notice string `json:"notice,omitempty" description:"Set when the user moved this session's computer use to another computer than the one it started with: which computer the call ran on."`
 }
 
 const (
@@ -147,23 +158,46 @@ type Driver interface {
 
 // Service runs Cua Driver for the settings page and the computer-use tools.
 type Service struct {
-	driver Driver
-	images imageStore
-	goos   string
+	driver   Driver
+	images   imageStore
+	timeline timelineLog
+	goos     string
 
 	background context.Context
 	stop       context.CancelFunc
 	workers    sync.WaitGroup
 
-	mu         sync.Mutex
-	granting   bool
-	grantError string
+	mu sync.Mutex
+	// daemonStart is the start of the background service in progress, if any.
+	daemonStart *daemonStart
+	granting    bool
+	grantError  string
 	// sessionless are tools the driver refused a `session` argument for.
 	sessionless map[string]bool
 	snapshots   snapshotWindows
 	agentTools  agentToolCache
+	// agentToolScans are the tool reads running now, by driver key.
+	agentToolScans map[string]*agentToolScan
 	// enabled reports "Let agents use this computer"; nil is off.
 	enabled func(context.Context) bool
+	// remote holds the remote computer-use settings (remote.go), guarded by mu.
+	remote remoteStore
+	// remoteClients holds the client for the current target (remote.go),
+	// guarded by mu; remoteTLS overrides its TLS settings in tests.
+	remoteClients map[string]*http.Client
+	remoteTLS     *tls.Config
+	// activity is which other computers' agents used this one recently, by
+	// caller ID; guarded by mu.
+	activity map[string]RemoteActivity
+	// remoteCalls cancels the calls from other computers running now, by a
+	// sequence number; guarded by mu, as is remoteSweptAt, when other
+	// computers' screenshot folders were last swept.
+	remoteCalls   map[uint64]context.CancelCauseFunc
+	remoteCallSeq uint64
+	remoteSweptAt time.Time
+	// remoteRunning counts the calls from other computers running now, which
+	// maxRemoteCalls bounds; guarded by mu.
+	remoteRunning int
 }
 
 // SetEnabled supplies the "Let agents use this computer" setting, which Call
@@ -192,6 +226,7 @@ func New(driver Driver, dataDir string) *Service {
 		stop:        stop,
 		sessionless: map[string]bool{},
 		snapshots:   snapshotWindows{windows: map[string]window{}},
+		remote:      newRemoteStore(dataDir),
 	}
 }
 
@@ -204,9 +239,14 @@ func (s *Service) Installed(ctx context.Context) (bool, error) {
 	return err == nil, err
 }
 
-// Close cancels a pending permission request and waits for it to stop.
+// Close cancels a pending permission request or daemon start and waits for it
+// to stop. Cancelling under s.mu orders it against ensureDaemon, which checks
+// the background context and adds its worker under the same lock, so no worker
+// is added once Wait may have begun.
 func (s *Service) Close(ctx context.Context) error {
+	s.mu.Lock()
 	s.stop()
+	s.mu.Unlock()
 	done := make(chan struct{})
 	go func() {
 		s.workers.Wait()
@@ -216,7 +256,7 @@ func (s *Service) Close(ctx context.Context) error {
 	case <-done:
 		return nil
 	case <-ctx.Done():
-		return fmt.Errorf("computeruse: drain workers: %w", ctx.Err())
+		return errors.Errorf("computeruse: drain workers: %w", ctx.Err())
 	}
 }
 
@@ -279,6 +319,10 @@ func (s *Service) GrantPermissions(ctx context.Context) (Status, error) {
 		return Status{}, err
 	}
 	s.mu.Lock()
+	if err := s.background.Err(); err != nil {
+		s.mu.Unlock()
+		return Status{}, err
+	}
 	if !s.granting {
 		s.granting = true
 		s.grantError = ""
@@ -315,39 +359,126 @@ func (s *Service) Doctor(ctx context.Context) (string, error) {
 	stdout, stderr, err := s.driver.Run(ctx, binary, "doctor")
 	report := cleanText(string(stdout) + string(stderr))
 	if err != nil && report == "" {
-		return "", fmt.Errorf("cua-driver doctor: %w", err)
+		return "", errors.Errorf("cua-driver doctor: %w", err)
 	}
 	return report, nil
 }
 
 // Call runs one driver tool and returns its output with images saved to
-// files. A stopped service is started once and the call retried.
+// files. With "Run computer use on" set to another computer, the call runs
+// there instead (remote.go). A stopped service is started once and the call
+// retried.
 func (s *Service) Call(ctx context.Context, request CallRequest) (CallResult, error) {
 	tool := strings.TrimSpace(request.Tool)
 	if !toolNamePattern.MatchString(tool) {
 		return CallResult{}, invalidTool(tool)
 	}
+	to, err := s.forwarding(request.SessionID)
+	if err != nil {
+		return CallResult{}, err
+	}
+	s.BindSession(request.SessionID, request.Target)
+	notice, err := checkTarget(request.Target, to.target, to.adopted)
+	if err != nil {
+		return CallResult{}, err
+	}
+	var result CallResult
+	if to.target != nil {
+		result, err = s.callRemote(ctx, *to.target, to.credential, to.caller, to.callerName, request)
+	} else {
+		result, err = s.callHere(ctx, request)
+	}
+	if err == nil {
+		result.Notice = notice
+	}
+	return result, err
+}
+
+// checkTarget refuses a call from a session that started with computer use on
+// another computer than the one chosen now: its instructions name that
+// computer, so its actions must not silently land elsewhere. A session the
+// user moved to the current computer from its own panel (adopted) runs there,
+// and the returned notice tells its agent so. An empty expected target (a
+// terminal, curl) is not checked.
+func checkTarget(expected string, target *RemoteTarget, adopted string) (string, error) {
+	expected = strings.TrimSpace(expected)
+	if expected == "" {
+		return "", nil
+	}
+	current, label := LocalTarget, "this computer"
+	if target != nil {
+		current, label = target.HostID, target.Label
+	}
+	if expected == current {
+		return "", nil
+	}
+	if adopted == current {
+		if target == nil {
+			return "The user moved computer use for this chat to the computer you run on. You are operating this computer's screen now, not the one your instructions name.", nil
+		}
+		return fmt.Sprintf("The user moved computer use for this chat to %s. You are operating %s's screen now, not the computer your instructions name.", label, label), nil
+	}
+	return "", apierr.Conflict("COMPUTER_USE_TARGET_CHANGED", fmt.Sprintf("Computer use for this chat was set up on another computer; it now runs on %s. Start a new chat to use computer use there, or the user can choose %s in this chat's Computer use panel.", label, label), nil)
+}
+
+// callHere runs one driver tool on this computer.
+func (s *Service) callHere(ctx context.Context, request CallRequest) (CallResult, error) {
+	result, _, err := s.callHereAdmitted(ctx, request, false, nil)
+	return result, err
+}
+
+// callHereAdmitted is callHere with admitted run once the call has passed
+// every check, just before the driver runs it. Its middle result is a
+// run_steps step's failure that the returned report already describes. A
+// remote call keeps its screenshots apart from this computer's sessions.
+func (s *Service) callHereAdmitted(ctx context.Context, request CallRequest, remote bool, admitted func()) (CallResult, error, error) {
+	tool := strings.TrimSpace(request.Tool)
+	if !toolNamePattern.MatchString(tool) {
+		return CallResult{}, nil, invalidTool(tool)
+	}
 	if !s.computerUseEnabled(ctx) {
-		return CallResult{}, errDisabled
+		return CallResult{}, nil, errDisabled
 	}
 	if !offeredTool(tool) {
-		return CallResult{}, toolNotOffered(tool)
+		return CallResult{}, nil, toolNotOffered(tool)
 	}
 	if err := checkActions(tool, request.Arguments); err != nil {
-		return CallResult{}, err
+		return CallResult{}, nil, err
 	}
 	arguments := make(map[string]any, len(request.Arguments)+1)
 	for key, value := range request.Arguments {
 		arguments[key] = value
 	}
-	scope, err := s.images.scope(request.SessionID)
+	scopeOf := s.images.scope
+	if remote {
+		scopeOf = s.images.remoteScope
+	}
+	scope, err := scopeOf(request.SessionID)
 	if err != nil {
-		return CallResult{}, err
+		return CallResult{}, nil, err
 	}
 	binary, err := s.locate(ctx)
 	if err != nil {
-		return CallResult{}, err
+		return CallResult{}, nil, err
 	}
+	if admitted != nil {
+		admitted()
+	}
+	result, stepErr, err := s.run(ctx, binary, scope, tool, request.SessionID, arguments)
+	// A run_steps batch whose step failed still returns its report to the
+	// agent; the timeline records it as failed, with the step's reason.
+	recorded := err
+	if recorded == nil {
+		recorded = stepErr
+	}
+	s.recordCall(scope, tool, request.Arguments, result.Images, recorded)
+	return result, stepErr, err
+}
+
+// run makes one driver call for Call, which has checked the request. stepErr
+// is a run_steps step's failure that the returned report already describes.
+func (s *Service) run(ctx context.Context, binary, scope, tool, sessionID string, arguments map[string]any) (CallResult, error, error) {
+	var stepErr error
 	saved := &savedImages{store: s.images, scope: scope, tool: tool, images: []Image{}}
 	screenshot := saved.requestScreenshotFile(tool, arguments)
 	dropImageFiles(arguments)
@@ -358,7 +489,7 @@ func (s *Service) Call(ctx context.Context, request CallRequest) (CallResult, er
 	_, named := arguments["session"]
 	injected := !named && !s.isSessionless(tool)
 	if injected {
-		arguments["session"] = driverSession(request.SessionID)
+		arguments["session"] = driverSession(sessionID)
 	}
 	if tool == "run_steps" {
 		if observed := s.prepareObserve(saved, arguments); observed != "" {
@@ -379,18 +510,27 @@ func (s *Service) Call(ctx context.Context, request CallRequest) (CallResult, er
 	if runErr != nil && tool == "run_steps" && batchReport(stdout) {
 		// A step failed after the batch ran: its per-step report and
 		// observation say which step and what the window shows now.
+		stepErr = batchFailure(stdout)
 		runErr = nil
+	}
+	// A failed call keeps a screenshot the driver saved before failing, so its
+	// timeline step still shows what the window looked like.
+	failed := func(err error) (CallResult, error, error) {
+		if screenshot != "" {
+			saved.adopt(screenshot)
+		}
+		return CallResult{Tool: tool, Images: saved.images}, nil, err
 	}
 	if runErr != nil {
 		var apiErr *apierr.Error
 		if errors.As(runErr, &apiErr) {
-			return CallResult{}, runErr
+			return failed(runErr)
 		}
 		if daemonNotRunning(stdout, stderr) {
-			return CallResult{}, errDaemonStopped
+			return failed(errDaemonStopped)
 		}
 		if ctx.Err() != nil {
-			return CallResult{}, ctx.Err()
+			return failed(ctx.Err())
 		}
 		message := commandFailure(runErr, stdout, stderr)
 		if code, _ := refusalCode(stdout); driverRefusalHints[code] != "" {
@@ -401,7 +541,7 @@ func (s *Service) Call(ctx context.Context, request CallRequest) (CallResult, er
 		if needsWebTextAdvice(tool, stdout, stderr) {
 			message += "\n" + webTextAdvice
 		}
-		return CallResult{}, apierr.New(driverFailureKind(stdout, stderr), "COMPUTER_USE_CALL_FAILED", message, map[string]any{"tool": tool})
+		return failed(apierr.New(driverFailureKind(stdout, stderr), "COMPUTER_USE_CALL_FAILED", message, map[string]any{"tool": tool}))
 	}
 
 	var result any
@@ -420,7 +560,7 @@ func (s *Service) Call(ctx context.Context, request CallRequest) (CallResult, er
 		result = s.observeAfter(ctx, binary, saved, arguments, result)
 	}
 	s.images.prune(scope)
-	return CallResult{Tool: tool, Result: result, Images: saved.images}, nil
+	return CallResult{Tool: tool, Result: result, Images: saved.images}, stepErr, nil
 }
 
 // callInSession runs one driver call in its named driver session, reviving
@@ -472,6 +612,37 @@ func batchReport(stdout []byte) bool {
 		Steps []json.RawMessage `json:"steps"`
 	}
 	return json.Unmarshal(stdout, &report) == nil && len(report.Steps) > 0
+}
+
+// batchFailure names the step that failed in a run_steps report, for the
+// timeline. The agent reads the whole report.
+func batchFailure(stdout []byte) error {
+	var report struct {
+		Steps []struct {
+			Index   int    `json:"index"`
+			Tool    string `json:"tool"`
+			OK      *bool  `json:"ok"`
+			Message string `json:"message"`
+			Error   string `json:"error"`
+		} `json:"steps"`
+	}
+	if json.Unmarshal(stdout, &report) != nil {
+		return errors.New("a step in the batch failed")
+	}
+	for _, step := range report.Steps {
+		if step.OK == nil || *step.OK {
+			continue
+		}
+		reason := strings.TrimSpace(step.Message)
+		if reason == "" {
+			reason = strings.TrimSpace(step.Error)
+		}
+		if reason == "" {
+			reason = "failed"
+		}
+		return errors.Errorf("step %d (%s): %s", step.Index+1, step.Tool, reason)
+	}
+	return errors.New("a step in the batch failed")
 }
 
 func sessionEnded(stderr []byte) bool {
@@ -527,8 +698,56 @@ func (s *Service) locate(ctx context.Context) (string, error) {
 	return binary, err
 }
 
+// daemonStart is one attempt to start the background service, shared by every
+// caller that asks while it runs.
+type daemonStart struct {
+	done chan struct{}
+	err  error
+	// joined counts the callers that have joined this attempt. It is never
+	// decremented when a waiter gives up; only tests read it, to know every
+	// caller has reached the shared start.
+	joined int
+}
+
 // ensureDaemon starts the service when it is not answering and waits for it.
+// Calls that arrive while a start is in progress wait for that start and get
+// its result rather than starting another copy: macOS's `open -n` launches a
+// new instance every time. The start runs on the service's own context, so a
+// caller that gives up does not cut it short for the others.
 func (s *Service) ensureDaemon(ctx context.Context, binary string) error {
+	s.mu.Lock()
+	if err := s.background.Err(); err != nil {
+		s.mu.Unlock()
+		return err
+	}
+	start := s.daemonStart
+	if start == nil {
+		start = &daemonStart{done: make(chan struct{})}
+		s.daemonStart = start
+		s.workers.Add(1)
+		go s.runDaemonStart(start, binary)
+	}
+	start.joined++
+	s.mu.Unlock()
+	select {
+	case <-start.done:
+		return start.err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (s *Service) runDaemonStart(start *daemonStart, binary string) {
+	defer s.workers.Done()
+	err := s.startDaemon(s.background, binary)
+	s.mu.Lock()
+	s.daemonStart = nil
+	start.err = err
+	s.mu.Unlock()
+	close(start.done)
+}
+
+func (s *Service) startDaemon(ctx context.Context, binary string) error {
 	if s.daemonState(ctx, binary) == DaemonRunning {
 		return nil
 	}

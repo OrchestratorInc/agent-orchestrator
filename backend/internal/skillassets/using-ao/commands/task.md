@@ -33,6 +33,12 @@ orchestrator chooses agents and branches for the workers it starts. Set the
 project's defaults with `ao project set-config <id> --worker-agent <agent>
 --default-branch <branch>` instead.
 
+Without `--json`, `start` also prints the agent, model and effort the session
+got, and the setting each one came from when it matches one, for example
+`model: opus (project worker model)`. `agent default` means none is set, so the
+agent uses its own. Without `--worker` the values come with no setting: the
+project's orchestrator may have been running before the settings changed.
+
 ## Exit codes
 
 | Code | Meaning |

@@ -57,13 +57,14 @@ func providerSwitchRouteRequest(t *testing.T, svc controllers.ConversationServic
 func TestProviderSwitchRoutePassesTheRequestAndAnswersOK(t *testing.T) {
 	svc := &fakeConversationService{}
 	status, body := providerSwitchRouteRequest(t, svc, http.MethodPost, "/sessions/p1-1/provider-switch",
-		`{"targetHarness":"codex","idempotencyKey":"k1","model":" gpt-5 ","effort":"high","fastMode":true,"ultracode":true,"permissionMode":"accept-edits"}`)
+		`{"targetHarness":"codex","idempotencyKey":"k1","model":" gpt-5 ","effort":"high","fastMode":true,"ultracode":true,"permissionMode":"accept-edits","resumeTurnId":" turn-limited "}`)
 	if status != http.StatusOK || string(bytes.TrimSpace(body)) != `{"status":"ok"}` {
 		t.Fatalf("switch = %d %s, want 200 with an ok body", status, body)
 	}
 	want := domain.ProviderSwitchRequest{
 		TargetHarness: domain.HarnessCodex, IdempotencyKey: "k1", Model: "gpt-5", Effort: "high",
 		FastMode: true, Ultracode: true, PermissionMode: domain.PermissionMode("accept-edits"),
+		ResumeTurnID: "turn-limited",
 	}
 	if svc.switchRequest != want {
 		t.Fatalf("service request = %+v, want %+v", svc.switchRequest, want)
@@ -160,15 +161,16 @@ func TestProviderSwitchRouteSendsTheMessageAfterTheSwitch(t *testing.T) {
 	}
 	withMessage := `{"targetHarness":"codex","message":{"text":"Recall the word.","clientMessageId":"m1"}}`
 
-	svc := &fakeConversationService{}
+	state := domain.ProviderSwitchState{Harness: domain.HarnessCodex, ConversationID: "chat-1", ActiveBranchID: "branch-2", LatestSequence: 8}
+	svc := &fakeConversationService{switchState: &state}
 	rec := route(svc, withMessage)
 	if rec.Code != http.StatusOK || svc.sent.Text != "Recall the word." || svc.sent.ClientMessageID != "m1" ||
 		svc.sent.Origin != domain.MessageOriginHuman {
 		t.Fatalf("switch with message = %d %s, sent %+v", rec.Code, rec.Body, svc.sent)
 	}
 	var got controllers.ProviderSwitchResponse
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || got.Message == nil || got.Message.TurnID != "turn-1" {
-		t.Fatalf("response = %s, want the send's turn", rec.Body)
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || got.Message == nil || got.Message.TurnID != "turn-1" || got.State == nil || *got.State != state {
+		t.Fatalf("response = %s, want the send's turn and switch state", rec.Body)
 	}
 
 	// Attachments go with the switch too, so no other switch can come between
@@ -240,6 +242,8 @@ func (permissionModesChatService) PermissionModes(_ context.Context, harness dom
 		return []ports.PermissionMode{ports.PermissionModeBypassPermissions}, nil
 	case domain.HarnessKimi:
 		return []ports.PermissionMode{ports.PermissionModeDefault}, nil
+	case domain.HarnessCodex:
+		return nil, errors.New("codex app-server exited during initialize")
 	}
 	return nil, ports.ErrChatUnsupported
 }
@@ -248,6 +252,17 @@ func TestChatPermissionModesRouteListsEachAgentsModes(t *testing.T) {
 	status, body := providerSwitchRouteRequest(t, &permissionModesChatService{}, http.MethodGet,
 		"/agents/chat/permission-modes?agents=pi,kimi,unknown", "")
 	want := `{"agents":[{"agent":"pi","modes":["bypass-permissions"]},{"agent":"kimi","modes":["default"]}]}`
+	if status != http.StatusOK || string(bytes.TrimSpace(body)) != want {
+		t.Fatalf("permission modes = %d %s\nwant 200 %s", status, body, want)
+	}
+}
+
+// An agent whose Chat check failed is named with the reason, so a client
+// stops waiting on modes that will not come; one with no Chat stays unnamed.
+func TestChatPermissionModesRouteNamesAFailedCheck(t *testing.T) {
+	status, body := providerSwitchRouteRequest(t, &permissionModesChatService{}, http.MethodGet,
+		"/agents/chat/permission-modes?agents=codex,kimi,unknown", "")
+	want := `{"agents":[{"agent":"kimi","modes":["default"]}],"unavailable":[{"agent":"codex","reason":"codex app-server exited during initialize"}]}`
 	if status != http.StatusOK || string(bytes.TrimSpace(body)) != want {
 		t.Fatalf("permission modes = %d %s\nwant 200 %s", status, body, want)
 	}
