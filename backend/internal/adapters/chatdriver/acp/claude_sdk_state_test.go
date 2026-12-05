@@ -134,9 +134,18 @@ func TestClaudeSignedInServerIsReported(t *testing.T) {
 		t.Fatalf("a new error = %+v", event)
 	}
 	conv.handleNotification(claudeMCPServersMethod, retried)
-	conv.handleNotification(claudeMCPServersMethod, []byte(`{"sessionId":"claude-session","mcp_servers":[{"name":"tracker","status":"needs-auth","error":"The sign-in timed out. Start again.","failureReason":"signInFailed"}]}`))
+	timedOut := []byte(`{"sessionId":"claude-session","mcp_servers":[{"name":"tracker","status":"needs-auth","error":"The sign-in timed out. Start again.","failureReason":"signInFailed"}]}`)
+	conv.handleNotification(claudeMCPServersMethod, timedOut)
 	if event := <-conv.events; event.MCPServers[0] != (ports.ChatMCPServer{Name: "tracker", Status: "needs-auth", Error: "The sign-in timed out. Start again.", FailureReason: "signInFailed"}) {
 		t.Fatalf("an expired sign-in = %+v", event)
+	}
+	conv.handleNotification(claudeMCPServersMethod, []byte(`{"sessionId":"claude-session","mcp_servers":[{"name":"tracker","status":"pending"}]}`))
+	if event := <-conv.events; event.MCPServers[0] != (ports.ChatMCPServer{Name: "tracker", Status: "starting"}) {
+		t.Fatalf("a new attempt = %+v", event)
+	}
+	conv.handleNotification(claudeMCPServersMethod, timedOut)
+	if event := <-conv.events; event.MCPServers[0].Error != "The sign-in timed out. Start again." {
+		t.Fatalf("a second expired sign-in = %+v", event)
 	}
 	select {
 	case extra := <-conv.events:

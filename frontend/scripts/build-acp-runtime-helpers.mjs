@@ -613,7 +613,18 @@ export function patchClaudeBackgroundTasks(adapterPath) {
 
 async function aoWatchMcpSignIn(client, sessionId, session, query, server) {
 	const deadline = Date.now() + 600000;
-	let statuses = [];
+	const report = servers => client.extNotification("_ao/session/mcp_servers", {
+		sessionId,
+		mcp_servers: servers.map(({ name, status, error, failureReason }) => ({ name, status, error, failureReason })),
+	}).catch(() => {});
+	const others = statuses => statuses.filter(item => item.name !== server);
+	let statuses;
+	try {
+		statuses = await query.mcpServerStatus();
+	} catch {
+		return;
+	}
+	await report([...others(statuses), { name: server, status: "pending" }]);
 	while (Date.now() < deadline && !session.queryClosed && session.query === query) {
 		await new Promise(resolve => setTimeout(resolve, 1000));
 		try {
@@ -623,20 +634,11 @@ async function aoWatchMcpSignIn(client, sessionId, session, query, server) {
 		}
 		const status = statuses.find(item => item.name === server)?.status;
 		if (status === "needs-auth" || status === "pending") continue;
-		await client.extNotification("_ao/session/mcp_servers", {
-			sessionId,
-			mcp_servers: statuses.map(({ name, status, error }) => ({ name, status, error })),
-		}).catch(() => {});
+		await report(statuses);
 		return;
 	}
 	if (session.queryClosed || session.query !== query) return;
-	await client.extNotification("_ao/session/mcp_servers", {
-		sessionId,
-		mcp_servers: [
-			...statuses.filter(item => item.name !== server).map(({ name, status, error }) => ({ name, status, error })),
-			{ name: server, status: "needs-auth", error: "The sign-in timed out. Start again.", failureReason: "signInFailed" },
-		],
-	}).catch(() => {});
+	await report([...others(statuses), { name: server, status: "needs-auth", error: "The sign-in timed out. Start again.", failureReason: "signInFailed" }]);
 }
 
 export function patchClaudeMcpServers(adapterPath) {

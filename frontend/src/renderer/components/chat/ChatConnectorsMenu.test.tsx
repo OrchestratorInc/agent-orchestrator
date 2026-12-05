@@ -217,6 +217,11 @@ describe("ChatConnectorsMenu", () => {
 		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 		view.rerender(menu({ name: "tracker", status: "failed", error: "invalid_grant" }));
 		expect(await screen.findByRole("alert")).toHaveTextContent("invalid_grant");
+		await user.click(screen.getByRole("button", { name: "Start again" }));
+		view.rerender(menu({ name: "tracker", status: "starting" }));
+		expect(await screen.findByLabelText("Page did not load after you approved? Paste its address.")).toBeInTheDocument();
+		view.rerender(menu({ name: "tracker", status: "failed", error: "invalid_grant" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("invalid_grant");
 	});
 
 	it("turns one of Claude's own servers off and back on for this project", async () => {
