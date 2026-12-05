@@ -467,6 +467,21 @@ describe("Resume after a usage limit", () => {
 		expect(conversationMock().retryTurn).not.toHaveBeenCalled();
 	});
 
+	// Storage failed to drop the record once: a later tap finishes that, and only that.
+	it("retries only the acknowledgement after it failed for a delivered Resume", async () => {
+		const send = vi.fn(async (..._args: unknown[]) => "resume-1");
+		await limited(send);
+		conversationMock().acknowledgeSend.mockRejectedValueOnce(new Error("database or disk is full"));
+		await pickCodex();
+		await act(async () => { await recovery().resume("turn-1").catch(() => {}); });
+		await switchLanded();
+		await act(async () => recovery().resume("turn-1"));
+		await act(async () => recovery().resume("turn-1"));
+		expect(send).toHaveBeenCalledTimes(1);
+		expect(conversationMock().retryTurn).not.toHaveBeenCalled();
+		expect(conversationMock().acknowledgeSend.mock.calls).toEqual([["resume-1"], ["resume-1"]]);
+	});
+
 	it("treats Resume as new once the limited turn has changed", async () => {
 		const send = vi.fn(async (..._args: unknown[]) => "resume-1");
 		await limited(send);
