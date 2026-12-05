@@ -1111,7 +1111,7 @@ label:
 - Sidebar: `sidebar.home`, `sidebar.collapse`, `sidebar.new_project`,
   `sidebar.settings`, `sidebar.connect_mobile`, `sidebar.project_row`,
   `sidebar.project_toggle`, `sidebar.project_new_session`,
-  `sidebar.project_orchestrator`, `sidebar.project_menu`, `sidebar.project_unpin`, `sidebar.session_row`,
+  `sidebar.project_board`, `sidebar.project_orchestrator`, `sidebar.project_menu`, `sidebar.project_unpin`, `sidebar.session_row`,
   `sidebar.session_pin`, `sidebar.session_archive`,
   `sidebar.archived_sessions`
 - Tabs and top bar: `tab.select`, `tab.close`, `tab.new`,

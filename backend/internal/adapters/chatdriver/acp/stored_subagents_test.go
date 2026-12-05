@@ -310,18 +310,6 @@ func dispatchingConversation() *conversation {
 	return conv
 }
 
-func drainEvents(conv *conversation) []ports.ChatEvent {
-	var out []ports.ChatEvent
-	for {
-		select {
-		case e := <-conv.events:
-			out = append(out, e)
-		default:
-			return out
-		}
-	}
-}
-
 func eventDetail(e ports.ChatEvent) map[string]any {
 	var detail map[string]any
 	_ = json.Unmarshal(e.Detail, &detail)

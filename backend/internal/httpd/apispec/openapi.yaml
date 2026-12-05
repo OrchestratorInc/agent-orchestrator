@@ -26944,6 +26944,10 @@ components:
       type: object
     ConversationTurnResponse:
       properties:
+        anchorSequence:
+          type:
+          - "null"
+          - number
         artifacts:
           $ref: '#/components/schemas/ControllersConversationTurnArtifactsResponse'
         completedAt:
