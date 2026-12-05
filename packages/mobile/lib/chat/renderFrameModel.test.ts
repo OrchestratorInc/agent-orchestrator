@@ -124,16 +124,36 @@ describe("render theme", () => {
 });
 
 describe("mobileReflowScript", () => {
-	it("adds the mobile reflow stylesheet before an artifact page lays out", () => {
-		const appended: Array<{ id?: string; textContent?: string }> = [];
+	it("adds a viewport and the mobile reflow stylesheet before an artifact page lays out", () => {
+		const appended: Array<{ name?: string; content?: string; id?: string; textContent?: string }> = [];
 		const document = {
-			head: { appendChild: (node: { id?: string; textContent?: string }) => appended.push(node) },
+			head: { appendChild: (node: { name?: string; content?: string; id?: string; textContent?: string }) => appended.push(node) },
 			documentElement: null,
+			querySelector: () => null,
 			getElementById: () => null,
 			createElement: () => ({}),
 			addEventListener: vi.fn(),
 		};
 		new Function("document", mobileReflowScript())(document);
+		expect(appended).toEqual([
+			{ name: "viewport", content: "width=device-width, initial-scale=1" },
+			{ id: "ao-mobile-reflow", textContent: MOBILE_REFLOW_CSS },
+		]);
+	});
+
+	it("preserves a viewport already supplied by the artifact", () => {
+		const appended: Array<{ name?: string; content?: string; id?: string; textContent?: string }> = [];
+		const existingViewport = { name: "viewport", content: "width=900" };
+		const document = {
+			head: { appendChild: (node: { name?: string; content?: string; id?: string; textContent?: string }) => appended.push(node) },
+			documentElement: null,
+			querySelector: () => existingViewport,
+			getElementById: () => null,
+			createElement: () => ({}),
+			addEventListener: vi.fn(),
+		};
+		new Function("document", mobileReflowScript())(document);
+		expect(existingViewport.content).toBe("width=900");
 		expect(appended).toEqual([{ id: "ao-mobile-reflow", textContent: MOBILE_REFLOW_CSS }]);
 	});
 });
