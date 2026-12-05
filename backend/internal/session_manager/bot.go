@@ -27,12 +27,8 @@ var (
 	// ErrBotRepoUnavailable reports a bot repo git could not read, so the
 	// repos a worker worked in cannot be told. Retry once the repo is back.
 	ErrBotRepoUnavailable = errors.New("a bot repo could not be read; try again once it is available")
-	// ErrBotRepoNotAllowed reports a repo the bot does not own.
-	ErrBotRepoNotAllowed = errors.New("repo is not one of this bot's repos")
 	// ErrBotSpawnInvalid reports a bot spawn shape the daemon refuses.
 	ErrBotSpawnInvalid = errors.New("invalid bot spawn")
-	// ErrBotRepoOutsideBot reports --repo from a session no bot started.
-	ErrBotRepoOutsideBot = errors.New("--repo works only inside a bot's session")
 	// ErrBotChatOnly reports a terminal request for a bot session. A bot's
 	// sessions are always chats: they never start in, fall back to, or switch
 	// to a terminal.
@@ -49,7 +45,6 @@ var (
 type botStore interface {
 	GetBot(ctx context.Context, id domain.BotID) (domain.Bot, bool, error)
 	ListBotRepos(ctx context.Context, botID domain.BotID) ([]domain.BotRepo, error)
-	GetBotRepoByName(ctx context.Context, botID domain.BotID, name string) (domain.BotRepo, bool, error)
 	SetSessionBotRepos(ctx context.Context, sessionID domain.SessionID, repos []domain.BotRepoID) error
 	ListSessionBotRepoIDs(ctx context.Context, sessionID domain.SessionID) ([]domain.BotRepoID, error)
 }
@@ -106,9 +101,10 @@ type SessionSource struct {
 // SourceRepo is one repo of a SessionSource.
 type SourceRepo struct {
 	botrepos.Repo
-	ID        domain.BotRepoID
-	OriginURL string
-	Setup     domain.BotRepoSetup
+	ID            domain.BotRepoID
+	OriginURL     string
+	DefaultBranch string
+	Setup         domain.BotRepoSetup
 }
 
 // WorkRepos is the worktree layout of the source's repos.
@@ -154,7 +150,7 @@ func (m *Manager) botWorkerBranch(id domain.SessionID) string {
 }
 
 // newSessionSource builds the source for a session of bot. repos are the
-// worker's repos, or all the bot's repos for its home session.
+// bot's repos: a new session gets all of them.
 func (m *Manager) newSessionSource(bot domain.Bot, kind domain.SessionKind, id domain.SessionID, repos []domain.BotRepo, baseRef string) (SessionSource, error) {
 	folder, err := m.botWorkspace().SessionDir(string(bot.ID), string(id))
 	if err != nil {
@@ -171,10 +167,11 @@ func (m *Manager) newSessionSource(bot domain.Bot, kind domain.SessionKind, id d
 			}
 		}
 		src.Repos = append(src.Repos, SourceRepo{
-			Repo:      botrepos.Repo{Name: repo.Name, Path: repo.Path, Ref: ref, Branch: branch},
-			ID:        repo.ID,
-			OriginURL: repo.OriginURL,
-			Setup:     repo.Setup,
+			Repo:          botrepos.Repo{Name: repo.Name, Path: repo.Path, Ref: ref, Branch: branch},
+			ID:            repo.ID,
+			OriginURL:     repo.OriginURL,
+			DefaultBranch: repo.DefaultBranch,
+			Setup:         repo.Setup,
 		})
 		for key, value := range repo.Setup.Env {
 			src.Env[key] = value
@@ -183,8 +180,8 @@ func (m *Manager) newSessionSource(bot domain.Bot, kind domain.SessionKind, id d
 	return src, nil
 }
 
-// botSpawn is a resolved bot spawn: the bot and, for a worker, the repos it
-// named. A worker that names none is a scratch worker.
+// botSpawn is a resolved bot spawn: the bot and its repos, all of which the
+// session gets. A worker of a bot with no repos is a scratch worker.
 type botSpawn struct {
 	bot   domain.Bot
 	repos []domain.BotRepo
@@ -208,9 +205,6 @@ func (m *Manager) isBotSpawn(ctx context.Context, cfg *ports.SpawnConfig) (bool,
 	if cfg.ProjectID != "" {
 		if cfg.BotID != "" || cfg.Kind == domain.KindBot {
 			return false, errors.Errorf("%w: a bot session has no project", ErrBotSpawnInvalid)
-		}
-		if len(cfg.BotRepoNames) > 0 {
-			return false, ErrBotRepoOutsideBot
 		}
 		return false, nil
 	}
@@ -238,9 +232,6 @@ func (m *Manager) isBotSpawn(ctx context.Context, cfg *ports.SpawnConfig) (bool,
 		}
 	}
 	if cfg.BotID == "" && cfg.Kind != domain.KindBot {
-		if len(cfg.BotRepoNames) > 0 {
-			return false, ErrBotRepoOutsideBot
-		}
 		return false, nil
 	}
 	if cfg.Kind != domain.KindBot && cfg.ParentSessionID == "" {
@@ -272,88 +263,26 @@ func (m *Manager) resolveBotSpawn(ctx context.Context, cfg ports.SpawnConfig) (b
 	if !found {
 		return botSpawn{}, domain.ErrBotNotFound
 	}
-	out := botSpawn{bot: bot}
-	switch cfg.Kind {
-	case domain.KindBot:
-		if len(cfg.BotRepoNames) > 0 {
-			return botSpawn{}, errors.Errorf("%w: a bot's home session gets all of the bot's repos", ErrBotSpawnInvalid)
-		}
-		if out.repos, err = bots.ListBotRepos(ctx, bot.ID); err != nil {
-			return botSpawn{}, errors.Errorf("load repos of bot %s: %w", bot.ID, err)
-		}
-	case domain.KindWorker:
-		if out.repos, err = m.allowedBotRepos(ctx, bots, bot.ID, cfg.BotRepoNames); err != nil {
-			return botSpawn{}, err
-		}
-	default:
+	if cfg.Kind != domain.KindBot && cfg.Kind != domain.KindWorker {
 		return botSpawn{}, errors.Errorf("%w: a bot starts %q sessions only from its home session", ErrBotSpawnInvalid, cfg.Kind)
 	}
-	return out, nil
-}
-
-// allowedBotRepos is the spawn allow-list: every named repo must be the
-// bot's own. Names are kept in the order given, without repeats. A bot with
-// repos always works on them: no names takes its only repo, and is refused
-// with its repos listed when it has several. Only a bot with no repos starts
-// a scratch worker.
-func (m *Manager) allowedBotRepos(ctx context.Context, bots botStore, botID domain.BotID, names []string) ([]domain.BotRepo, error) {
-	if !hasName(names) {
-		return m.defaultBotRepos(ctx, bots, botID)
-	}
-	seen := map[string]bool{}
-	var repos []domain.BotRepo
-	for _, name := range names {
-		name = strings.TrimSpace(name)
-		if name == "" || seen[name] {
-			continue
-		}
-		seen[name] = true
-		repo, found, err := bots.GetBotRepoByName(ctx, botID, name)
-		if err != nil {
-			return nil, errors.Errorf("load repo %s of bot %s: %w", name, botID, err)
-		}
-		if !found {
-			return nil, m.botRepoError(ctx, bots, botID, ErrBotRepoNotAllowed, name)
-		}
-		if err := checkBotRepoFolder(ctx, repo); err != nil {
-			return nil, err
-		}
-		repos = append(repos, repo)
-	}
-	return repos, nil
-}
-
-// defaultBotRepos is the repos of a worker spawned without --repo: none for
-// a bot with no repos (a scratch worker), its only repo, or an error naming
-// its repos so the caller picks with --repo.
-func (m *Manager) defaultBotRepos(ctx context.Context, bots botStore, botID domain.BotID) ([]domain.BotRepo, error) {
-	all, err := bots.ListBotRepos(ctx, botID)
+	repos, err := bots.ListBotRepos(ctx, bot.ID)
 	if err != nil {
-		return nil, errors.Errorf("load repos of bot %s: %w", botID, err)
+		return botSpawn{}, errors.Errorf("load repos of bot %s: %w", bot.ID, err)
 	}
-	switch len(all) {
-	case 0:
-		return nil, nil
-	case 1:
-		if err := checkBotRepoFolder(ctx, all[0]); err != nil {
-			return nil, err
-		}
-		return all, nil
+	if cfg.Kind == domain.KindWorker && len(repos) == 0 && strings.TrimSpace(cfg.BaseBranch) != "" {
+		return botSpawn{}, errors.Errorf("%w: this bot has no repos yet, so its worker gets a scratch folder with no base branch", ErrBotSpawnInvalid)
 	}
-	names := make([]string, 0, len(all))
-	for _, repo := range all {
-		names = append(names, repo.Name)
-	}
-	return nil, errors.Errorf("%w: this bot's workers start on its repos; name the ones the task needs with --repo (this bot's repos: %s)", ErrBotSpawnInvalid, strings.Join(names, ", "))
-}
-
-func hasName(names []string) bool {
-	for _, name := range names {
-		if strings.TrimSpace(name) != "" {
-			return true
+	if cfg.Kind == domain.KindWorker {
+		// A worker gets a worktree in every repo, so each must still be usable
+		// before any folder or row is made for it.
+		for _, repo := range repos {
+			if err := checkBotRepoFolder(ctx, repo); err != nil {
+				return botSpawn{}, err
+			}
 		}
 	}
-	return false
+	return botSpawn{bot: bot, repos: repos}, nil
 }
 
 // ErrBotRepoBroken reports a bot repo whose folder is gone or is no longer a
@@ -375,23 +304,6 @@ func checkBotRepoFolder(ctx context.Context, repo domain.BotRepo) error {
 		return broken("is no longer a Git repo with a commit")
 	}
 	return nil
-}
-
-// botRepoError names the bot's repos so the bot can correct itself.
-func (m *Manager) botRepoError(ctx context.Context, bots botStore, botID domain.BotID, base error, name string) error {
-	repos, err := bots.ListBotRepos(ctx, botID)
-	if err != nil {
-		return base
-	}
-	names := make([]string, 0, len(repos))
-	for _, repo := range repos {
-		names = append(names, repo.Name)
-	}
-	has := "none yet"
-	if len(names) > 0 {
-		has = strings.Join(names, ", ")
-	}
-	return errors.Errorf("%w: %q (this bot's repos: %s)", base, name, has)
 }
 
 // sessionSource rebuilds an existing bot session's source from its bot as it
@@ -474,12 +386,17 @@ func botWorkerCandidates(rec domain.SessionRecord, all []domain.BotRepo, used []
 	return out
 }
 
-func (s SessionSource) promptContext(all []domain.BotRepo) botPromptContext {
-	c := botPromptContext{Bot: s.Bot, Repos: all, Scratch: s.Scratch()}
-	if s.Kind != domain.KindBot {
-		for _, repo := range s.Repos {
-			c.Worked = append(c.Worked, repo.Name)
-		}
+func (s SessionSource) promptContext() botPromptContext {
+	c := botPromptContext{Bot: s.Bot, Scratch: s.Scratch()}
+	if s.Kind == domain.KindBot {
+		c.ReposFile = s.reposFileText()
+		return c
+	}
+	for _, repo := range s.Repos {
+		c.Worked = append(c.Worked, repo.Name)
 	}
 	return c
 }
+
+// reposFileText is the home session's REPOS.md, from its repos.
+func (s SessionSource) reposFileText() string { return botReposFileText(s.Repos) }

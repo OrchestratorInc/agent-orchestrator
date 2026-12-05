@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -12,6 +11,7 @@ import (
 	"net/url"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 )
@@ -112,7 +112,7 @@ func publishRemoteHostAddress(ctx context.Context, client *http.Client, controlP
 	case mobilebridge.IsHostDigestRefusal(response):
 		return errAddressRefused
 	default:
-		return fmt.Errorf("control plane returned %d", response.StatusCode)
+		return errors.Errorf("control plane returned %d", response.StatusCode)
 	}
 	return nil
 }
