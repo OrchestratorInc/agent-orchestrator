@@ -165,6 +165,11 @@ func TestTurnFailureObserverFollowsContinuedInWithoutChildHooks(t *testing.T) {
 	if got.Metadata.AgentSessionID != "child-1" || got.Metadata.NativeTranscriptPath != childPath {
 		t.Fatalf("linked metadata = (%q, %q), want (child-1, %q)", got.Metadata.AgentSessionID, got.Metadata.NativeTranscriptPath, childPath)
 	}
+	// Observer completion must not write a promptless Stop into Claude's native
+	// checkpoint evidence journal (which would invalidate TUI-to-Chat replay).
+	if got.Metadata.NativeCheckpointEvidence != "" {
+		t.Fatalf("NativeCheckpointEvidence = %q, want empty (not poisoned invalid)", got.Metadata.NativeCheckpointEvidence)
+	}
 	turns, err := h.store.ListTerminalTurns(h.ctx, h.session.ID)
 	if err != nil || len(turns) != 1 {
 		t.Fatalf("ListTerminalTurns = (%+v, %v), want 1", turns, err)

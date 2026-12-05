@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -522,10 +523,192 @@ func TestGateFollowsContinuedInAfterObserverAlreadyLinkedTarget(t *testing.T) {
 	rec.Metadata.NativeTranscriptPath = childTranscript
 	h.sessions["ao-1"] = rec
 
+	// While parent's transcript still ends with continued-in -> 19fd9e72, a
+	// stale hook from the still-pinned parent (pid 20) for 511e68be is dropped.
+	if h.hook(t, 20, func(s *ports.ActivitySignal) {
+		s.AgentSessionID = "511e68be"
+		s.TranscriptPath = parentTranscript
+	}) {
+		t.Fatal("stale parent hook should be dropped after observer linked continued-in target")
+	}
+
 	if !h.hook(t, 40, func(s *ports.ActivitySignal) {
 		s.AgentSessionID = "19fd9e72"
 		s.TranscriptPath = childTranscript
 	}) {
 		t.Fatal("child hook should re-pin after observer linked continued-in target")
+	}
+}
+
+// If the parent transcript genuinely resumes (writes a newer main-turn user
+// record after continued-in), the same-PID check accepts the parent hook again.
+func TestGateAcceptsGenuineParentResumeAfterObserverLink(t *testing.T) {
+	h := newGateHarness()
+	dir := t.TempDir()
+	parentTranscript := filepath.Join(dir, "511e68be.jsonl")
+	childTranscript := filepath.Join(dir, "19fd9e72.jsonl")
+	if err := os.WriteFile(parentTranscript, []byte(
+		`{"type":"continued-in","timestamp":"2026-12-05T15:22:30.000Z","sessionId":"511e68be","continuedInSessionId":"19fd9e72"}`+"\n",
+	), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(childTranscript, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := h.sessions["ao-1"]
+	rec.Metadata.AgentSessionID = "511e68be"
+	rec.Metadata.NativeTranscriptPath = parentTranscript
+	h.sessions["ao-1"] = rec
+	if !h.hook(t, 20, func(s *ports.ActivitySignal) { s.AgentSessionID = "511e68be"; s.TranscriptPath = parentTranscript }) {
+		t.Fatal("parent hook should pin pid 20")
+	}
+
+	rec.Metadata.AgentSessionID = "19fd9e72"
+	rec.Metadata.NativeTranscriptPath = childTranscript
+	h.sessions["ao-1"] = rec
+
+	// Parent resumes with a newer main-turn user message.
+	f, err := os.OpenFile(parentTranscript, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString(`{"type":"user","timestamp":"2026-12-05T15:30:00.000Z","message":{"content":"resumed"}}` + "\n")
+	_ = f.Close()
+
+	if !h.hook(t, 20, func(s *ports.ActivitySignal) { s.AgentSessionID = "511e68be"; s.TranscriptPath = parentTranscript }) {
+		t.Fatal("genuinely resumed parent should be accepted")
+	}
+}
+
+// Across chained handoffs A -> B -> C, stale hooks from earlier hops (both A
+// and B) remain rejected while C runs, and after C exits while original parent
+// A is still alive, a warm --bg-spare cannot take the pin; only A resuming a
+// non-superseded conversation (or another verified handoff) can.
+func TestGateChainedHandoffsAndSuccessorExitRejectSpares(t *testing.T) {
+	const chainTable = `
+   10     1  1000 0:00.01 -zsh
+   20    10  1000 0:01.00 claude --resume sess-a
+   25    20  1000 0:00.20 claude daemon run --origin transient
+   35    25  1000 0:00.05 claude --bg-spare
+   40    25  1000 0:00.50 claude --session-id sess-b
+   60    40  1000 0:00.50 claude --session-id sess-c
+`
+	h := newGateHarness()
+	h.runtime.roots = []int{10}
+	h.table = chainTable
+
+	dir := t.TempDir()
+	pathA := filepath.Join(dir, "sess-a.jsonl")
+	pathB := filepath.Join(dir, "sess-b.jsonl")
+	pathC := filepath.Join(dir, "sess-c.jsonl")
+	for _, p := range []string{pathA, pathB, pathC} {
+		if err := os.WriteFile(p, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	setRec := func(nativeID, path string) {
+		rec := h.sessions["ao-1"]
+		rec.Metadata.AgentSessionID = nativeID
+		rec.Metadata.NativeTranscriptPath = path
+		h.sessions["ao-1"] = rec
+	}
+
+	// Pin A (pid 20).
+	setRec("sess-a", pathA)
+	if !h.hook(t, 20, func(s *ports.ActivitySignal) { s.AgentSessionID = "sess-a"; s.TranscriptPath = pathA }) {
+		t.Fatal("A should pin")
+	}
+
+	// Handoff A -> B (pid 40).
+	if err := os.WriteFile(pathA, []byte(`{"type":"continued-in","timestamp":"2026-12-05T15:22:30.000Z","sessionId":"sess-a","continuedInSessionId":"sess-b"}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !h.hook(t, 40, func(s *ports.ActivitySignal) { s.AgentSessionID = "sess-b"; s.TranscriptPath = pathB }) {
+		t.Fatal("B should take pin via continued-in")
+	}
+	setRec("sess-b", pathB)
+
+	// Handoff B -> C (pid 60).
+	if err := os.WriteFile(pathB, []byte(`{"type":"continued-in","timestamp":"2026-12-05T15:25:00.000Z","sessionId":"sess-b","continuedInSessionId":"sess-c"}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !h.hook(t, 60, func(s *ports.ActivitySignal) { s.AgentSessionID = "sess-c"; s.TranscriptPath = pathC }) {
+		t.Fatal("C should take pin via continued-in")
+	}
+	setRec("sess-c", pathC)
+
+	// Stale hooks from BOTH A (earlier hop) and B must be rejected while C runs.
+	if h.hook(t, 20, func(s *ports.ActivitySignal) { s.AgentSessionID = "sess-a"; s.TranscriptPath = pathA }) {
+		t.Fatal("stale hook from earlier hop A must not steal pin from C")
+	}
+	if h.hook(t, 40, func(s *ports.ActivitySignal) { s.AgentSessionID = "sess-b"; s.TranscriptPath = pathB }) {
+		t.Fatal("stale hook from B must not steal pin from C")
+	}
+
+	// C exits while original terminal parent (pid 20) and warm --bg-spare (pid 35) remain alive.
+	h.table = strings.Replace(chainTable, "   60    40  1000 0:00.50 claude --session-id sess-c\n", "", 1)
+	h.now = h.now.Add(time.Minute)
+	if h.hook(t, 35, func(s *ports.ActivitySignal) { s.AgentSessionID = "spare-1" }) {
+		t.Fatal("warm --bg-spare must not take pin after handed-off successor exits while parent lives")
+	}
+	// Original terminal parent starting a fresh conversation (sess-d) can reclaim the pin.
+	if !h.hook(t, 20, func(s *ports.ActivitySignal) { s.AgentSessionID = "sess-d" }) {
+		t.Fatal("original terminal parent starting a new conversation should reclaim pin after successor exits")
+	}
+}
+
+// An overlapping hook for an earlier hop (A -> B) must not overwrite a newer
+// hop (A -> B -> C) that pinned C while the earlier hook was checking disk.
+func TestGateConcurrentEarlierHopCannotOverwriteNewerPin(t *testing.T) {
+	h := newGateHarness()
+	dir := t.TempDir()
+	pathA := filepath.Join(dir, "sess-a.jsonl")
+	pathB := filepath.Join(dir, "sess-b.jsonl")
+	pathC := filepath.Join(dir, "sess-c.jsonl")
+	if err := os.WriteFile(pathA, []byte(`{"type":"continued-in","timestamp":"2026-12-05T15:22:30.000Z","sessionId":"sess-a","continuedInSessionId":"sess-b"}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(pathB, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(pathC, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rec := h.sessions["ao-1"]
+	rec.Metadata.AgentSessionID = "sess-a"
+	rec.Metadata.NativeTranscriptPath = pathA
+	h.sessions["ao-1"] = rec
+
+	if !h.hook(t, 20, func(s *ports.ActivitySignal) { s.AgentSessionID = "sess-a"; s.TranscriptPath = pathA }) {
+		t.Fatal("A should pin")
+	}
+
+	// Simulate an overlapping hook for C completing the pin while B's
+	// followContinuation call is in flight.
+	baseFollow := h.gate.followContinuation
+	h.gate.followContinuation = func(path string) (claudecode.ContinuationHandoff, bool, error) {
+		handoff, ok, err := baseFollow(path)
+		h.gate.mu.Lock()
+		h.gate.pin("ao-1", terminalProcess{
+			launchID:            "launch-1",
+			pid:                 60,
+			rootTerminalPID:     20,
+			nativeSessionID:     "sess-c",
+			supersededNativeIDs: map[string]struct{}{"sess-a": {}, "sess-b": {}},
+		})
+		h.gate.mu.Unlock()
+		return handoff, ok, err
+	}
+
+	if h.hook(t, 40, func(s *ports.ActivitySignal) { s.AgentSessionID = "sess-b"; s.TranscriptPath = pathB }) {
+		t.Fatal("overlapping earlier hop B must not overwrite newer pin C")
+	}
+	h.gate.mu.Lock()
+	pinned := h.gate.terminals["ao-1"]
+	h.gate.mu.Unlock()
+	if pinned.pid != 60 || pinned.nativeSessionID != "sess-c" {
+		t.Fatalf("pin = %+v, want C (pid 60) preserved", pinned)
 	}
 }

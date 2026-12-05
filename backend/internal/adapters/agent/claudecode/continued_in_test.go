@@ -97,11 +97,12 @@ func TestFollowContinuationChain(t *testing.T) {
 		t.Fatalf("chain target = %+v, want sess-c (%s)", got, c)
 	}
 
-	// Cycle guard: c points back to a.
-	writeJSONL(t, c, `{"type":"continued-in","timestamp":"2026-12-05T15:26:00.000Z","sessionId":"sess-c","continuedInSessionId":"sess-a"}`)
+	// Cycle guard: a 2-cycle (A -> B -> A) distinguishes cycle detection from
+	// the even 8-hop limit (without visited tracking, 8 hops would land on A).
+	writeJSONL(t, b, `{"type":"continued-in","timestamp":"2026-12-05T15:26:00.000Z","sessionId":"sess-b","continuedInSessionId":"sess-a"}`)
 	got, ok, err = FollowContinuationChain(a)
-	if err != nil || !ok || got.TargetSessionID != "sess-c" {
-		t.Fatalf("cyclic chain = (%+v, %v, %v), want sess-c without looping", got, ok, err)
+	if err != nil || !ok || got.TargetSessionID != "sess-b" {
+		t.Fatalf("cyclic chain = (%+v, %v, %v), want sess-b without looping", got, ok, err)
 	}
 }
 
