@@ -276,8 +276,8 @@ describe("dropRepeatedTerminations", () => {
 		expect(dropRepeatedTerminations(mention)).toBe(mention);
 	});
 
-	it("keeps the record beside a kill call that failed or was cancelled", () => {
-		for (const status of ["failed", "cancelled"] as const) {
+	it("keeps the record beside a kill call that failed, was cancelled or was recovered", () => {
+		for (const status of ["failed", "cancelled", "recovered"] as const) {
 			const items = [{ ...kill("ao session kill s-1 | grep never-matches"), status }, record("s-1")];
 			expect(dropRepeatedTerminations(items)).toBe(items);
 		}
@@ -290,6 +290,18 @@ describe("dropRepeatedTerminations", () => {
 		expect(dropRepeatedTerminations(unused)).toBe(unused);
 		const called = [kill("cleanup() { echo bye; }; cleanup; printf '' | ao session kill s-1"), record("s-1")];
 		expect(dropRepeatedTerminations(called).map((each) => each.id)).toEqual(["c1"]);
+	});
+
+	it("reads a kill inside a function where the function is called", () => {
+		const called = [kill("cleanup() { ao session kill s-1; }; cleanup"), record("s-1")];
+		expect(dropRepeatedTerminations(called).map((each) => each.id)).toEqual(["c1"]);
+		const keyword = [kill("function stop {\n  ao session kill s-1\n}\nstop"), record("s-1")];
+		expect(dropRepeatedTerminations(keyword).map((each) => each.id)).toEqual(["c1"]);
+	});
+
+	it("reads the command as its row does, from the wrapped original", () => {
+		const wrapped = activity({ id: "c1", activityKind: "command", summary: "Stop the audit", detail: { rawCommand: "/bin/zsh -lc 'ao session kill s-1'", exitCode: 0 } });
+		expect(dropRepeatedTerminations([wrapped, record("s-1")]).map((each) => each.id)).toEqual(["c1"]);
 	});
 
 	it("matches a record against the call in another part of the same turn", () => {

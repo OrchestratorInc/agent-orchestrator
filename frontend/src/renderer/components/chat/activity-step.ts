@@ -487,22 +487,34 @@ function killedBy(segment: Segment, depth: number): string[] {
 /**
  * Every program a command runs, each pipeline stage included: `printf '' | ao session
  * kill x` runs the kill, though a summary of the command names only its first stage.
- * A function's body only runs when it is called, so it is left out.
+ * A function's body runs where the function is called, not where it is defined.
  */
 function everyStage(command: string): Segment[] {
 	const words = logicalLines(command, true).flatMap((line): Word[] => [...tokenize(line), { text: ";", operator: true }]);
+	return stagesOf(words, new Map(), 0);
+}
+
+/** The stages `words` run, with each call to a function in `functions` read as its body. */
+function stagesOf(words: Word[], functions: Map<string, Word[]>, depth: number): Segment[] {
 	const segments: Segment[] = [];
 	let stage: Word[] = [];
 	const endStage = () => {
 		const segment = stage.length > 0 ? toSegment(stage) : undefined;
-		if (segment) segments.push(segment);
+		const body = segment ? functions.get(segment.binary) : undefined;
+		// A function that calls itself, or one nested deeper than this, is not followed.
+		if (body) segments.push(...(depth < 3 ? stagesOf(body, functions, depth + 1) : []));
+		else if (segment) segments.push(segment);
 		stage = [];
 	};
 	for (let index = 0; index < words.length; index += 1) {
 		const word = words[index]!;
 		const body = stage.length === 0 && !word.operator ? functionBody(words, index) : undefined;
-		if (body !== undefined) index = blockEnd(words, body);
-		else if (word.operator) endStage();
+		if (body !== undefined) {
+			const end = blockEnd(words, body);
+			const name = word.text === "function" ? words[index + 1]?.text : word.text;
+			if (name) functions.set(name, words.slice(body + 1, end));
+			index = end;
+		} else if (word.operator) endStage();
 		else stage.push(word);
 	}
 	endStage();
