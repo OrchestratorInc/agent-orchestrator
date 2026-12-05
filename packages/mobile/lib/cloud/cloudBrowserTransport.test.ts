@@ -216,6 +216,9 @@ describe("cloud browser transport", () => {
 		["Cmd+A is a shortcut, not text", { key: "a", code: "KeyA", modifiers: ["meta"] }, { type: "rawKeyDown", key: "a", code: "KeyA", keyCode: 65, mods: 4 }],
 		["Ctrl+Shift+Z keeps both modifiers", { key: "Z", code: "KeyZ", modifiers: ["control", "shift"] }, { type: "rawKeyDown", key: "Z", code: "KeyZ", keyCode: 90, mods: 10 }],
 		["Alt+Enter is a shortcut", { key: "Enter", code: "Enter", modifiers: ["alt"] }, { type: "rawKeyDown", key: "Enter", code: "Enter", keyCode: 13, mods: 1 }],
+		["Space types a space", { key: " ", code: "Space" }, { type: "keyDown", key: " ", code: "Space", keyCode: 32, mods: 0, text: " " }],
+		["a named Space key types a space", { key: "Space", code: "Space" }, { type: "keyDown", key: "Space", code: "Space", keyCode: 32, mods: 0, text: " " }],
+		["Ctrl+Space is a shortcut", { key: " ", code: "Space", modifiers: ["control"] }, { type: "rawKeyDown", key: " ", code: "Space", keyCode: 32, mods: 2 }],
 		["Backspace types nothing", { key: "Backspace", code: "Backspace" }, { type: "rawKeyDown", key: "Backspace", code: "Backspace", keyCode: 8, mods: 0 }],
 	])("maps a key down: %s", async (_name, input, expected) => {
 		const { transport, socket } = await connected();
