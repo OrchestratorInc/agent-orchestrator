@@ -57,7 +57,7 @@ func CLIActorType(actorType, commandPath string) string {
 		return "user"
 	}
 	switch normalized {
-	case "ao hooks", "ao report", "ao artifact", "ao artifact add", "ao cloud advise", "ao cloud suggest":
+	case "ao hooks", "ao report", "ao artifact", "ao artifact add", "ao artifact ls", "ao artifact get", "ao cloud advise", "ao cloud suggest":
 		return "agent"
 	}
 	return "system"
