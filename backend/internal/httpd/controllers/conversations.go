@@ -1019,15 +1019,32 @@ func (c *ConversationsController) snapshot(w http.ResponseWriter, r *http.Reques
 			return
 		}
 	}
-	var snapshot chatsvc.Snapshot
-	if paged, ok := c.Svc.(pagedConversationService); ok {
-		snapshot, err = paged.SnapshotPage(r.Context(), session, before, after, limit)
-	} else {
-		snapshot, err = c.Svc.Snapshot(r.Context(), session)
-	}
+	response, err := c.ReadPage(r.Context(), session, before, after, limit, outputLimit)
 	if err != nil {
 		writeConversationErrorWithCode(w, r, err, "CONVERSATION_READ_FAILED", "Conversation read failed")
 		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, response)
+}
+
+var errConversationsUnavailable = errors.New("conversations are not available")
+
+// ReadPage is the conversation page GET /sessions/{id}/conversation serves, for
+// a caller that already validated the cursors: the event stream builds the rows
+// it pushes from the same read, so a pushed row is byte-for-byte a page row.
+func (c *ConversationsController) ReadPage(ctx context.Context, session domain.SessionID, before, after, limit, outputLimit int64) (ConversationSnapshotResponse, error) {
+	if c.Svc == nil {
+		return ConversationSnapshotResponse{}, errConversationsUnavailable
+	}
+	var snapshot chatsvc.Snapshot
+	var err error
+	if paged, ok := c.Svc.(pagedConversationService); ok {
+		snapshot, err = paged.SnapshotPage(ctx, session, before, after, limit)
+	} else {
+		snapshot, err = c.Svc.Snapshot(ctx, session)
+	}
+	if err != nil {
+		return ConversationSnapshotResponse{}, err
 	}
 	response := conversationSnapshotResponse(snapshot)
 	if outputLimit > 0 {
@@ -1039,7 +1056,7 @@ func (c *ConversationsController) snapshot(w http.ResponseWriter, r *http.Reques
 	// Older daemons ignore this request field, so clients must negotiate support.
 	response.SupportsExcerpts = true
 	response.SupportsFileReferences = true
-	envelope.WriteJSON(w, http.StatusOK, response)
+	return response, nil
 }
 
 // outputElision joins the head and tail of a cut command output.
