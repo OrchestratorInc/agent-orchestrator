@@ -183,6 +183,8 @@ export class CloudBrowserTransport implements BrowserTransport {
 	// since replaced must not answer the new one.
 	private chooserGeneration = 0;
 	private holdTimer: ReturnType<typeof setTimeout> | null = null;
+	// Closes the stream for the trip to the background a chooser's hold delayed.
+	private pauseHeld: (() => void) | null = null;
 	private pinger: ReturnType<typeof setInterval> | null = null;
 	private handlers: BrowserTransportHandlers = { onStatus() {}, onState() {}, onFrame() {} };
 	private tabs: HostTab[] = [];
@@ -211,7 +213,10 @@ export class CloudBrowserTransport implements BrowserTransport {
 				handlers.onStatus("error", "The browser stream paused while the app was in the background.");
 			};
 			if (!this.chooserWaiting) pause();
-			else this.holdTimer ??= setTimeout(pause, CHOOSER_HOLD_MS);
+			else {
+				this.pauseHeld = pause;
+				this.holdTimer ??= setTimeout(pause, CHOOSER_HOLD_MS);
+			}
 		}) ?? null;
 		void this.dial(generation);
 	}
@@ -273,8 +278,10 @@ export class CloudBrowserTransport implements BrowserTransport {
 
 	send(command: BrowserCommand): void {
 		if (command.type === "files") {
-			this.chooserWaiting = false;
-			void this.sendFiles(command.payload.files, command.payload.folder, this.chooserGeneration);
+			// The hold lasts until the files reach the host (or fail to): the
+			// upload needs this stream to hand them to the page.
+			const chooser = this.chooserGeneration;
+			void this.sendFiles(command.payload.files, command.payload.folder, chooser).finally(() => this.chooserAnswered(chooser));
 			return;
 		}
 		const message = this.encode(command);
@@ -297,6 +304,17 @@ export class CloudBrowserTransport implements BrowserTransport {
 	private stopHolding(): void {
 		if (this.holdTimer) clearTimeout(this.holdTimer);
 		this.holdTimer = null;
+		this.pauseHeld = null;
+	}
+
+	// The chooser has its answer: the hold ends, and a trip to the background it
+	// delayed closes the stream now.
+	private chooserAnswered(chooser: number): void {
+		if (this.chooserGeneration !== chooser) return;
+		this.chooserWaiting = false;
+		const pause = this.holdTimer ? this.pauseHeld : null;
+		this.stopHolding();
+		pause?.();
 	}
 
 	private drop(): void {
@@ -471,8 +489,8 @@ export class CloudBrowserTransport implements BrowserTransport {
 					: { kind: kind as "alert" | "confirm" | "beforeunload", message: text });
 				return;
 			}
+			// The host sends this for the page's own dialogs, never a file chooser.
 			case "dialogClosed":
-				this.chooserWaiting = false;
 				this.handlers.onDialogClosed?.();
 				return;
 			case "auth":
