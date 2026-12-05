@@ -472,6 +472,16 @@ export function aoKilledSessions(command: string): string[] {
 	return everyStage(command).flatMap((segment) => killedBy(segment, 0));
 }
 
+/**
+ * The session a kill call's row names ("Terminated s-1"), when the call ran that kill.
+ * A call whose row names another program (`Ran cleanup`) shows no kill.
+ */
+export function aoKillShownBy(activity: ConversationActivity): string | undefined {
+	const step = activityCommandStep(activity);
+	if (step.done !== "Terminated" || !step.target) return undefined;
+	return aoKilledSessions(ranCommand(activity.detail) ?? activity.summary).includes(step.target) ? step.target : undefined;
+}
+
 function killedBy(segment: Segment, depth: number): string[] {
 	if (segment.binary === "ao") {
 		// `ao session kill s-1 --help` only asks how the command works.
@@ -500,7 +510,8 @@ function stagesOf(words: Word[], functions: Map<string, Word[]>, depth: number):
 	let stage: Word[] = [];
 	const endStage = () => {
 		const segment = stage.length > 0 ? toSegment(stage) : undefined;
-		const body = segment ? functions.get(segment.binary) : undefined;
+		// Only a bare name calls a function: `/bin/echo` runs the program, not `echo() {…}`.
+		const body = segment && segment.binaryPath === segment.binary ? functions.get(segment.binary) : undefined;
 		// A function that calls itself, or one nested deeper than this, is not followed.
 		if (body) segments.push(...(depth < 3 ? stagesOf(body, functions, depth + 1) : []));
 		else if (segment) segments.push(segment);

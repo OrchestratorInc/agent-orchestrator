@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ConversationActivity } from "../../types/conversation";
 import { actionDetailLines, describeConversationActivity, dropRepeatedTerminations, isFailedSpawn, isOrdinaryActivity, isSpawnFailure, isStandaloneSessionRename, mergeFailedSpawns, summarizeAOActions } from "./activity-action";
+import { activityCommandStep } from "./activity-step";
 
 function activity(overrides: Partial<ConversationActivity>): ConversationActivity {
 	return {
@@ -264,7 +265,6 @@ describe("dropRepeatedTerminations", () => {
 		const items = [kill("ao session kill market-place-7 2>&1 | tail -2; sleep 5; ao session get standalone-2"), record("market-place-7")];
 		expect(dropRepeatedTerminations(items).map((each) => each.id)).toEqual(["c1"]);
 		expect(dropRepeatedTerminations([kill("bash -lc 'ao session kill s-1'"), record("s-1")]).map((each) => each.id)).toEqual(["c1"]);
-		expect(dropRepeatedTerminations([kill("printf '' | ao session kill s-1"), record("s-1")]).map((each) => each.id)).toEqual(["c1"]);
 	});
 
 	it("keeps a failed record, one for another session, and one beside a mere mention", () => {
@@ -288,15 +288,24 @@ describe("dropRepeatedTerminations", () => {
 		expect(dropRepeatedTerminations(help)).toBe(help);
 		const unused = [kill("function cleanup() { ao session kill s-1; }; printf ready"), record("s-1")];
 		expect(dropRepeatedTerminations(unused)).toBe(unused);
-		const called = [kill("cleanup() { echo bye; }; cleanup; printf '' | ao session kill s-1"), record("s-1")];
+		// `/bin/echo` runs the program, not the `echo` function that kills.
+		const program = [kill("echo() { ao session kill s-1; }; /bin/echo ready"), record("s-1")];
+		expect(dropRepeatedTerminations(program)).toBe(program);
+		const called = [kill("cleanup() { echo bye; }; cleanup; ao session kill s-1"), record("s-1")];
 		expect(dropRepeatedTerminations(called).map((each) => each.id)).toEqual(["c1"]);
 	});
 
-	it("reads a kill inside a function where the function is called", () => {
-		const called = [kill("cleanup() { ao session kill s-1; }; cleanup"), record("s-1")];
-		expect(dropRepeatedTerminations(called).map((each) => each.id)).toEqual(["c1"]);
-		const keyword = [kill("function stop {\n  ao session kill s-1\n}\nstop"), record("s-1")];
-		expect(dropRepeatedTerminations(keyword).map((each) => each.id)).toEqual(["c1"]);
+	it("keeps the record when the call's row names another program, not the kill", () => {
+		for (const [command, label] of [
+			["cleanup() { ao session kill s-1; }; cleanup", "Ran cleanup"],
+			["function stop {\n  ao session kill s-1\n}\nstop", "Ran stop"],
+			["printf '' | ao session kill s-1", "Ran printf"],
+		] as const) {
+			const items = [kill(command), record("s-1")];
+			expect(dropRepeatedTerminations(items)).toBe(items);
+			const step = activityCommandStep(items[0]!);
+			expect(`${step.done} ${step.target}`).toBe(label);
+		}
 	});
 
 	it("reads the command as its row does, from the wrapped original", () => {
