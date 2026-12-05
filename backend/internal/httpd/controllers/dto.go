@@ -732,10 +732,7 @@ type SpawnSessionRequest struct {
 	IssueID   domain.IssueID   `json:"issueId,omitempty"`
 	// ParentSessionID is supplied by `ao spawn` inside an AO session. The daemon
 	// validates it before deriving inherited worker settings.
-	ParentSessionID domain.SessionID `json:"parentSessionId,omitempty"`
-	// Repos names the bot repos a bot's worker works in (`ao spawn --repo`).
-	// The bot is the parent session's; every name must be one of its repos.
-	Repos           []string               `json:"repos,omitempty" maxItems:"64" description:"Bot repo names the worker works in. Requires parentSessionId, the bot session that starts the worker."`
+	ParentSessionID domain.SessionID       `json:"parentSessionId,omitempty"`
 	TrackerProvider domain.TrackerProvider `json:"trackerProvider,omitempty" enum:"github,gitlab"`
 	Kind            domain.SessionKind     `json:"kind,omitempty" enum:"worker,orchestrator"`
 	Harness         domain.AgentHarness    `json:"harness,omitempty" enum:"claude-code,codex,aider,opencode,opencode-v2,grok,droid,amp,agy,crush,cursor,qwen,gemini,copilot,goose,auggie,continue,devin,cline,kimi,muse,kiro,kilocode,vibe,pi,kimchi,omp,fx,prime-agent,autohand,unreal-agent,codewhale,mimo-code,minimax-code,deepseek-harness,openhands,command-code,mastra-code,docker-agent,memcode,hermes,stakpak,open-interpreter,tau"`
@@ -5827,28 +5824,27 @@ type BotIDParam struct {
 
 // BotRepoRequest adds one existing local repo to a bot.
 type BotRepoRequest struct {
-	// Name is what `ao spawn --repo` uses. Empty derives it from the folder.
-	Name  string              `json:"name,omitempty" maxLength:"64" description:"Name workers use with ao spawn --repo. Empty derives it from the folder name."`
+	// Name is the repo's folder in each bot session. Empty derives it from the
+	// folder name.
+	Name  string              `json:"name,omitempty" maxLength:"64" description:"The repo's folder name in each of the bot's sessions, and how REPOS.md names it. Empty derives it from the folder name."`
 	Path  string              `json:"path" maxLength:"4096" description:"Absolute path of a local git repository."`
 	Setup domain.BotRepoSetup `json:"setup,omitempty"`
 }
 
 // CreateBotRequest is the body of POST /api/v1/bots.
 type CreateBotRequest struct {
-	Name      string              `json:"name" maxLength:"64"`
-	Color     string              `json:"color,omitempty" maxLength:"32" description:"Palette token, such as violet. Defaults to blue."`
-	Objective string              `json:"objective,omitempty" maxLength:"4096"`
-	Settings  *domain.BotSettings `json:"settings,omitempty"`
-	Repos     []BotRepoRequest    `json:"repos,omitempty" maxItems:"64"`
+	Name     string              `json:"name" maxLength:"64"`
+	Color    string              `json:"color,omitempty" maxLength:"32" description:"Palette token, such as violet. Defaults to blue."`
+	Settings *domain.BotSettings `json:"settings,omitempty"`
+	Repos    []BotRepoRequest    `json:"repos,omitempty" maxItems:"64"`
 }
 
 // UpdateBotRequest is the body of PATCH /api/v1/bots/{botId}. Omitted fields
 // are left as they are; settings replace the bot's settings as a whole.
 type UpdateBotRequest struct {
-	Name      *string             `json:"name,omitempty" maxLength:"64"`
-	Color     *string             `json:"color,omitempty" maxLength:"32"`
-	Objective *string             `json:"objective,omitempty" maxLength:"4096"`
-	Settings  *domain.BotSettings `json:"settings,omitempty"`
+	Name     *string             `json:"name,omitempty" maxLength:"64"`
+	Color    *string             `json:"color,omitempty" maxLength:"32"`
+	Settings *domain.BotSettings `json:"settings,omitempty"`
 }
 
 // ReplaceBotReposRequest is the body of PUT /api/v1/bots/{botId}/repos.
@@ -5872,7 +5868,6 @@ type BotResponse struct {
 	ID            string             `json:"id"`
 	Name          string             `json:"name"`
 	Color         string             `json:"color"`
-	Objective     string             `json:"objective,omitempty"`
 	Settings      domain.BotSettings `json:"settings"`
 	Runtime       string             `json:"runtime"`
 	HomeSessionID string             `json:"homeSessionId,omitempty"`

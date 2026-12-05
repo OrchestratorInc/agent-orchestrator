@@ -227,7 +227,6 @@ import { ChatTokenSkills } from "./sentComposerTokens";
 import { ChatComposer, type ChatComposerHandle, type ComposerMentionSource, type StoredComposerAttachment } from "./ChatComposer";
 import type { ComposerMention } from "../../lib/cloud-mentions";
 import { ContextMeter } from "./ContextMeter";
-import { nearQuotaWindow, QuotaSign, QuotaStatus } from "./QuotaReadout";
 import { stagedAttachmentParts, attachmentName } from "./messageAttachments";
 import type { QueuedMessageEditOptions } from "../../types/conversation";
 import { QueuedMessageDock, type QueuedMessage } from "./QueuedMessageDock";
@@ -285,9 +284,6 @@ import {
 } from "../../types/conversation";
 
 const NO_SKILLS: ChatSkill[] = [];
-
-// The empty composer teaches its two shortcuts: "/" opens skills, "@" adds context.
-const EMPTY_CHAT_PLACEHOLDER = "Ask anything, / for skills, @ for context";
 
 /**
  * The newest pending approval or question the live turn is waiting on.
@@ -2047,11 +2043,6 @@ function ChatWorkspaceContent({
 			: compactRefusal;
 	const stableUsage = useStableValue(snapshot.usage);
 	const { t } = useTranslation();
-	// Near the account's usage limit, a warning sign sits right of the model; its tooltip says why.
-	const nearQuota = useStableValue(nearQuotaWindow(snapshot.rateLimits));
-	// The running agent's limit; a pending switch names another agent, so the sign steps aside.
-	const runningQuota = agentSwitch?.pending ? undefined : nearQuota;
-	const quotaSign = useMemo(() => (runningQuota ? <QuotaSign quota={runningQuota} /> : null), [runningQuota]);
 	// A reroute describes the model it was recorded against; once the user picks a
 	// different model it no longer says anything about the next turn.
 	const currentModelReroute =
@@ -2071,7 +2062,7 @@ function ChatWorkspaceContent({
 				<TurnSettingsBar
 					agentSwitch={agentSwitch}
 					beforePicker={agentSwitch ? <ContextMeter usage={stableUsage} compactsAt={compactsAt} onCompact={meterCompact} compactBlockedReason={meterCompactBlocked} /> : undefined}
-					afterPicker={connectorsMenu ? <>{quotaSign}{connectorsMenu}</> : quotaSign}
+					afterPicker={connectorsMenu}
 					// While the agent wakes or starts; a chat reads "hibernated" until ready.
 					modelsLoading={settingsLoading}
 					lastModel={lastModel}
@@ -2121,7 +2112,6 @@ function ChatWorkspaceContent({
 			stableUsage,
 			meterCompact,
 			meterCompactBlocked,
-			nearQuota,
 			newWorkDisabled,
 			session?.provisionState,
 			onChooseConfigOption,
@@ -2148,14 +2138,11 @@ function ChatWorkspaceContent({
 			draftSettings ?? (
 				<>
 					{agentSwitch ? null : <ContextMeter usage={stableUsage} compactsAt={compactsAt} onCompact={meterCompact} compactBlockedReason={meterCompactBlocked} />}
-					{/* Normally right of the model control; with no settings bar, beside the ring. */}
-					{composerSettings ? null : quotaSign}
-					<QuotaStatus quota={runningQuota} />
 					{/* Shown so the chat reads as itself, but nothing runs its picks until it is restored. */}
 					{terminated && composerSettings ? <div inert className="contents">{composerSettings}</div> : composerSettings}
 				</>
 			),
-		[draftSettings, agentSwitch, stableUsage, compactsAt, meterCompact, meterCompactBlocked, composerSettings, quotaSign, runningQuota, terminated],
+		[draftSettings, agentSwitch, stableUsage, compactsAt, meterCompact, meterCompactBlocked, composerSettings, terminated],
 	);
 	const composerAddMenuItems = useMemo(
 		() =>
@@ -2851,11 +2838,9 @@ function ChatWorkspaceContent({
 														? t("chat.reauth.composerPlaceholder")
 														: undefined
 										}
-										// Keep the composer useful outside the centered welcome state too. A
-										// task can have non-message activity before its first visible chat
-										// message, and the generic placeholder makes a still-empty composer
-										// look like a regression.
-										emptyPlaceholder={conversationEmpty ? (artifactSession ? t("chat.welcome.artifactPlaceholder") : sessionRole === "orchestrator" ? t("chat.welcome.orchestratorPlaceholder") : EMPTY_CHAT_PLACEHOLDER) : undefined}
+										// Artifact and orchestrator welcomes use role-specific prompts until the
+										// conversation starts; every other idle chat keeps the default shortcut hint.
+										emptyPlaceholder={conversationEmpty ? (artifactSession ? t("chat.welcome.artifactPlaceholder") : sessionRole === "orchestrator" ? t("chat.welcome.orchestratorPlaceholder") : undefined) : undefined}
 										skills={skills}
 										skillsLoading={skillsLoading}
 										filePaths={filePaths}
@@ -4188,6 +4173,9 @@ export function Timeline({
 		const source = anchor?.closest<HTMLElement>("[data-chat-message-id]");
 		if (
 			!source ||
+			// A sent annotation's quote and comment are not the message's own text.
+			anchor?.closest("[data-sent-annotation]") ||
+			focus?.closest("[data-sent-annotation]") ||
 			source !== focus?.closest<HTMLElement>("[data-chat-message-id]") ||
 			!scrollContent.current?.contains(source)
 		) {
@@ -6041,7 +6029,7 @@ export function Timeline({
 			loadOlderToFill();
 		});
 		if (scroller.current) observer.observe(scroller.current);
-		if (scrollContent.current) observer.observe(scrollContent.current);
+		if (scrollContent.current) observer.observe(scrollContent.current, { box: "border-box" });
 		return () => observer.disconnect();
 	}, [groups.length, captureViewportResize, virtualizer, loadOlderToFill]);
 
@@ -6749,7 +6737,7 @@ export function Timeline({
 					aria-label="Jump to latest"
 					title="Jump to latest"
 					onClick={requestGlideToEnd}
-					className="absolute bottom-3 left-1/2 size-12 -translate-x-1/2 rounded-full border-border-strong bg-raised p-0 text-foreground shadow-sm hover:bg-surface dark:bg-raised dark:hover:bg-surface"
+					className="chat-jump-to-latest absolute bottom-3 left-1/2 size-12 -translate-x-1/2 rounded-full border-border-strong bg-raised p-0 text-foreground shadow-sm hover:bg-surface dark:bg-raised dark:hover:bg-surface"
 				>
 					<ArrowDown aria-hidden="true" className="size-5" />
 				</Button>

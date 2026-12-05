@@ -1,0 +1,39 @@
+// Package errorstest checks that converted packages report where an error was created.
+package errorstest
+
+import (
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+)
+
+const modulePrefix = "github.com/aoagents/agent-orchestrator/backend/internal/"
+
+// RequireOriginStack fails t unless err's outermost recorded stack starts in pkg,
+// a path relative to backend/internal such as "service/chat".
+func RequireOriginStack(t testing.TB, err error, pkg string) {
+	t.Helper()
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	var stacked interface{ StackTrace() []uintptr }
+	if !errors.As(err, &stacked) {
+		t.Fatalf("%T carries no creation stack", err)
+	}
+	frame, _ := runtime.CallersFrames(stacked.StackTrace()).Next()
+	if want := modulePrefix + pkg + "."; !strings.HasPrefix(frame.Function, want) {
+		t.Fatalf("stack starts in %s, want a %s function", frame.Function, want)
+	}
+}
+
+// RequireStackless fails t if a package-initialization sentinel carries a stack,
+// which would point reports at package init instead of the failure site.
+func RequireStackless(t testing.TB, sentinel error) {
+	t.Helper()
+	var stacked interface{ StackTrace() []uintptr }
+	if errors.As(sentinel, &stacked) {
+		t.Fatalf("sentinel %q carries an initialization stack", sentinel)
+	}
+}

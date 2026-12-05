@@ -88,7 +88,7 @@ linters:
       rules:
         stack-errors:
           files:
-            - "**/internal/service/session/*.go"
+            - "**/internal/service/*/*.go"
             - "**/internal/session_manager/*.go"
             - "!$test"
           deny:
@@ -111,7 +111,7 @@ linters:
   exclusions:
     generated: lax # skip sqlc/codegen ("Code generated ... DO NOT EDIT")
     rules:
-      - path-except: internal/(service/session|session_manager)/
+      - path-except: internal/(service/[^/]+|session_manager)/
         linters: [forbidigo]
         text: "use internal/errors Errorf"
       # Tests: relax the noisiest checks (deliberate error-drops, repeated setup,

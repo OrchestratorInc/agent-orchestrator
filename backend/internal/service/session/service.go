@@ -271,6 +271,13 @@ type Service struct {
 	// each session's last reconciled branch, remote, and base tips.
 	branchStateMu sync.Mutex
 	branchTips    map[domain.SessionID]string
+	// branchRemotes caches each repository's remote URLs for matching a PR to
+	// its remote, keyed by common git dir. Guarded by branchStateMu.
+	branchRemotes map[string]branchRemoteURLs
+	// branchMissingBases holds, per session, a PR base snapshot whose commit
+	// was not local at the last reconcile, so an idle pass rechecks it.
+	// Guarded by branchStateMu.
+	branchMissingBases map[domain.SessionID]string
 	// conflicts remembers the conflicting files of a PR's head against its base.
 	conflicts conflictCache
 	// signalCapable reports whether a harness has a hook pipeline that can
@@ -673,14 +680,14 @@ func (s *Service) spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 }
 
 // isBotSpawn reports a project-less spawn that runs on the bot path: a bot's
-// home session, a worker naming bot repos, or a worker a bot's session starts.
+// home session, or a worker a bot's session starts.
 // The session manager resolves its bot and agent; this only lifts the
 // standalone harness requirement.
 func (s *Service) isBotSpawn(ctx context.Context, cfg ports.SpawnConfig) bool {
 	if cfg.ProjectID != "" {
 		return false
 	}
-	if cfg.BotID != "" || len(cfg.BotRepoNames) > 0 {
+	if cfg.BotID != "" {
 		return true
 	}
 	if cfg.ParentSessionID == "" || s.store == nil {
@@ -2271,12 +2278,8 @@ func mapSessionError(err error) error {
 	case errors.Is(err, sessionmanager.ErrBotChatOnly):
 		return apierr.Conflict("BOT_CHAT_ONLY",
 			"A bot's sessions run in Chat only; they cannot switch to a terminal", nil)
-	case errors.Is(err, sessionmanager.ErrBotRepoNotAllowed):
-		return apierr.Invalid("BOT_REPO_NOT_ALLOWED", err.Error(), nil)
 	case errors.Is(err, sessionmanager.ErrBotRepoBroken):
 		return apierr.Conflict("BOT_REPO_BROKEN", err.Error(), nil)
-	case errors.Is(err, sessionmanager.ErrBotRepoOutsideBot):
-		return apierr.Invalid("BOT_REPO_OUTSIDE_BOT", err.Error(), nil)
 	case errors.Is(err, sessionmanager.ErrBotSpawnInvalid):
 		return apierr.Invalid("BOT_SPAWN_INVALID", err.Error(), nil)
 	case errors.Is(err, sessionmanager.ErrBotNeedsAgent):
