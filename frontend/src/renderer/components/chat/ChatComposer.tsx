@@ -625,8 +625,10 @@ export const ChatComposer = memo(function ChatComposer({
 	const [sendError, setSendError] = useState<{ message: string; code: ComposerErrorCode } | null>(null);
 	const [steerOutcomeNotice, setSteerOutcomeNotice] = useState<string | null>(null);
 	const [deliveryRecoveryNotice, setDeliveryRecoveryNotice] = useState<string | null>(null);
-	// Why the parked send failed, for the strip; known only when this window saw it fail.
-	const [unsentReason, setUnsentReason] = useState<{ clientMessageId: string; reason: UnsentReason } | undefined>();
+	// Why each unconfirmed send failed, by delivery id, for the strip: a send that
+	// waits for the strip's slot keeps its reason until it is shown. Known only for
+	// failures this window saw.
+	const [unsentReasons, setUnsentReasons] = useState<Record<string, UnsentReason>>({});
 	const [deliveryUncertain, setDeliveryUncertain] = useState(
 		() =>
 			draftScope !== undefined &&
@@ -2450,10 +2452,11 @@ export const ChatComposer = memo(function ChatComposer({
 				return;
 			}
 			console.warn("[chat] send got no answer", { sessionId: draftScope.sessionId, code: apiErrorCode(error) ?? (error instanceof Error ? error.name : "unknown"), retry: prepared.recovered });
+			// Orchestrator answered with an error, or the app got no reply (#9795). Neither
+			// proves the message did not arrive, which the strip's wording respects.
+			const reason: UnsentReason = apiErrorCode(error) ? "failed" : "noAnswer";
+			setUnsentReasons((reasons) => ({ ...reasons, [delivery.clientMessageId]: reason }));
 			if (parks) {
-				// An error code means Orchestrator answered and could not deliver it; none
-				// means it never answered (busy, or the request never got through, #9795).
-				setUnsentReason({ clientMessageId: delivery.clientMessageId, reason: apiErrorCode(error) ? "failed" : "noAnswer" });
 				if (prepared.recovered) setSendError({ message: "chat.draft.unsentRetryFailed", code: "UNSENT_RETRY_FAILED" });
 				return;
 			}
@@ -2764,7 +2767,7 @@ export const ChatComposer = memo(function ChatComposer({
 			text={stripDelivery.draft.text}
 			attachmentCount={stripDelivery.draft.attachments.length}
 			sending={!unsent}
-			reason={unsentReason?.clientMessageId === stripDelivery.clientMessageId ? unsentReason.reason : undefined}
+			reason={unsentReasons[stripDelivery.clientMessageId]}
 			retryDisabled={Boolean(busy || disabled || typingLocked || sendBlockedReason || durableDelivery || submitting || composerMutation.pending)}
 			onRetry={retryUnsent}
 			onDiscard={discardUnsent}

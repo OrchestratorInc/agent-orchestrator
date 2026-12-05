@@ -238,18 +238,39 @@ func (c *Controller) undoFileRestore(ctx context.Context, restore filesnapshot.R
 // the agent accepting the prompt (#9795).
 const slowDispatchThreshold = 5 * time.Second
 
-// logSlowDispatch reports a dispatch that took longer than slowDispatchThreshold.
-// The times are wall-clock on purpose: c.now is the injectable clock.
-func (c *Controller) logSlowDispatch(turnID string, started, prepared, snapshotted, sent time.Time, sendErr error) {
-	total := sent.Sub(started)
-	if total < slowDispatchThreshold {
+// logSlowDispatch reports a dispatch that took longer than slowDispatchThreshold,
+// from its start to its exit. Wall-clock times on purpose: c.now is the
+// injectable clock.
+func (c *Controller) logSlowDispatch(turnID string, started, prepared, snapshotted, sent, ended time.Time, sendErr error) {
+	attrs := slowDispatchAttrs(started, prepared, snapshotted, sent, ended, sendErr)
+	if attrs == nil {
 		return
 	}
 	c.log.Warn("chat dispatch slow: the turn took long to reach the agent",
-		"session", c.sessionID, "turn", turnID,
-		"total_ms", total.Milliseconds(),
-		"prepare_ms", prepared.Sub(started).Milliseconds(),
-		"snapshot_ms", snapshotted.Sub(prepared).Milliseconds(),
-		"provider_send_ms", sent.Sub(snapshotted).Milliseconds(),
-		"send_failed", sendErr != nil)
+		append([]any{"session", c.sessionID, "turn", turnID}, attrs...)...)
+}
+
+// slowDispatchAttrs is what a slow dispatch logs, or nil for one under
+// slowDispatchThreshold. prepared, snapshotted and sent mark the end of AO's
+// bookkeeping, the snapshots, and the agent accepting the prompt; a stage the
+// dispatch never reached is zero and its duration is left out.
+func slowDispatchAttrs(started, prepared, snapshotted, sent, ended time.Time, sendErr error) []any {
+	total := ended.Sub(started)
+	if total < slowDispatchThreshold {
+		return nil
+	}
+	attrs := []any{"total_ms", total.Milliseconds()}
+	if !prepared.IsZero() {
+		attrs = append(attrs, "prepare_ms", prepared.Sub(started).Milliseconds())
+	}
+	if !snapshotted.IsZero() {
+		attrs = append(attrs, "snapshot_ms", snapshotted.Sub(prepared).Milliseconds())
+	}
+	if !sent.IsZero() {
+		attrs = append(attrs, "provider_send_ms", sent.Sub(snapshotted).Milliseconds(),
+			"after_send_ms", ended.Sub(sent).Milliseconds(), "send_failed", sendErr != nil)
+	} else {
+		attrs = append(attrs, "reached_provider", false)
+	}
+	return attrs
 }

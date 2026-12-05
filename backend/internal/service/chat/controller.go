@@ -2151,7 +2151,13 @@ func (c *Controller) dispatch(
 	// the user's behalf: a queued message draining, or a relay from `ao send`. A
 	// setting that only applied when the user pressed send would silently stop
 	// applying exactly when they were not watching.
+	// One slow-dispatch warning per dispatch, at its exit: the caller waits for all
+	// of it, including a preparation error or binding the provider's turn after the
+	// send. A stage not reached stays zero and is left out of the warning.
 	dispatchStarted := time.Now()
+	var prepared, snapshotted, sent time.Time
+	var sendErr error
+	defer func() { c.logSlowDispatch(turnID, dispatchStarted, prepared, snapshotted, sent, time.Now(), sendErr) }()
 	msg.Settings = c.turnSettings()
 	msg = excerptDeliveryMessage(c.withSharedSkillInstructions(ctx, msg))
 	deferred, hasDeferredStart := c.conv.(ports.ChatDeferredTurnStarter)
@@ -2187,17 +2193,17 @@ func (c *Controller) dispatch(
 		}
 	}
 
-	prepared := time.Now()
+	prepared = time.Now()
 	c.snapshotFiles(ctx, append([]string{turnID}, followers...))
 	// Before the provider has the prompt, so nothing the turn writes predates it.
 	c.captureArtifactBaseline(ctx, true)
-	snapshotted := time.Now()
+	snapshotted = time.Now()
 	c.mu.Lock()
 	c.dispatchingTurnID = turnID
 	c.dispatchedApproval, c.hasDispatchedApproval = msg.Settings.Approval, true
 	c.mu.Unlock()
 	ref, err := c.conv.SendTurn(ctx, msg)
-	c.logSlowDispatch(turnID, dispatchStarted, prepared, snapshotted, time.Now(), err)
+	sent, sendErr = time.Now(), err
 	if err != nil {
 		captureChatFault(ctx, err, c.harness, "chat_turn", "send")
 		failFollowers("batch delivery to provider is uncertain: " + err.Error())

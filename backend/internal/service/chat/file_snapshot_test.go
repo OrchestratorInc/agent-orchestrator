@@ -451,3 +451,31 @@ func TestTurnSnapshotsKeepRunningWhileTheyFinishInTime(t *testing.T) {
 		t.Fatalf("snapshot attempts = %d, want one per turn when none ran out of time", calls)
 	}
 }
+
+// A slow dispatch is logged at its exit, so a preparation error and the work after
+// the agent accepts the prompt count toward the total; a stage never reached is
+// left out rather than reported as zero (#9795).
+func TestSlowDispatchAttrsCoverTheWholeDispatch(t *testing.T) {
+	start := time.Date(2026, 12, 5, 9, 0, 0, 0, time.UTC)
+	at := func(d time.Duration) time.Time { return start.Add(d) }
+	attrs := func(kv []any) map[string]any {
+		m := map[string]any{}
+		for i := 0; i+1 < len(kv); i += 2 {
+			m[kv[i].(string)] = kv[i+1]
+		}
+		return m
+	}
+	if got := chatsvc.SlowDispatchAttrs(start, at(time.Second), at(2*time.Second), at(3*time.Second), at(4*time.Second), nil); got != nil {
+		t.Fatalf("a 4 s dispatch logged %v, want nothing under the threshold", got)
+	}
+	// Failed while preparing, 6 s in: never reached the snapshots or the agent.
+	prep := attrs(chatsvc.SlowDispatchAttrs(start, time.Time{}, time.Time{}, time.Time{}, at(6*time.Second), nil))
+	if prep["total_ms"] != int64(6000) || prep["reached_provider"] != false || prep["prepare_ms"] != nil || prep["provider_send_ms"] != nil {
+		t.Fatalf("preparation failure attrs = %v", prep)
+	}
+	// The agent took the prompt at 2 s, then binding its turn took until 7 s.
+	full := attrs(chatsvc.SlowDispatchAttrs(start, at(500*time.Millisecond), at(time.Second), at(2*time.Second), at(7*time.Second), errors.New("x")))
+	if full["total_ms"] != int64(7000) || full["provider_send_ms"] != int64(1000) || full["after_send_ms"] != int64(5000) || full["send_failed"] != true {
+		t.Fatalf("full dispatch attrs = %v", full)
+	}
+}

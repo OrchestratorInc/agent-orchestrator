@@ -9,7 +9,9 @@ export const UNSENT_SENDING_SLOW_MS = 8000;
 
 /**
  * Why a send was not confirmed: Orchestrator answered with an error ("failed"),
- * or never answered ("noAnswer"). Unknown after a reload.
+ * or the app got no reply ("noAnswer"). Neither proves the message did not
+ * arrive (a delivered send can still fail a later step), so both say delivery
+ * could not be confirmed. Unknown after a reload.
  */
 export type UnsentReason = "failed" | "noAnswer";
 
@@ -61,7 +63,9 @@ export function UnsentMessageStrip(props:
 	const { text, attachmentCount, reason, retryDisabled, onRetry, onDiscard } = props;
 	const preview = text.replace(/\s+/g, " ").trim() || t("chat.unsent.attachmentsOnly");
 	const hint = reason === "failed" ? t("chat.unsent.reason.failed") : reason === "noAnswer" ? t("chat.unsent.reason.noAnswer") : t("chat.unsent.retryHint");
-	const line = sending && sendingSlow ? t("chat.unsent.sendingSlow") : expanded ? hint : preview;
+	// While a retry runs the row shows the message (or that Orchestrator is busy),
+	// never the reason the previous attempt failed, even if the strip stays open.
+	const line = sending ? (sendingSlow ? t("chat.unsent.sendingSlow") : preview) : expanded ? hint : preview;
 	return (
 		<div className="overflow-hidden rounded-[var(--radius-chat-composer)] border border-border bg-surface" data-testid="unsent-message-strip">
 			<div className="flex h-10 w-full min-w-0 items-center gap-2.5 overflow-hidden pl-3 pr-1.5">
@@ -73,7 +77,7 @@ export function UnsentMessageStrip(props:
 				<span className={cn("shrink-0 text-xs font-medium", sending ? "text-muted-foreground" : "text-status-needs-you")} title={sending ? undefined : hint}>
 					{t(sending ? "chat.unsent.sending" : "chat.unsent.label")}
 				</span>
-				<p className={cn("min-w-0 flex-1 truncate text-xs leading-relaxed", sending ? "text-muted-foreground" : "text-foreground")} title={expanded || (sending && sendingSlow) ? undefined : text} data-testid="unsent-message-line">
+				<p className={cn("min-w-0 flex-1 truncate text-xs leading-relaxed", sending ? "text-muted-foreground" : "text-foreground")} title={(expanded && !sending) || (sending && sendingSlow) ? undefined : text} data-testid="unsent-message-line" aria-live="polite" aria-atomic="true">
 					{line}
 				</p>
 				{sending ? null : (

@@ -66,3 +66,6 @@ func SetFileSnapshotCapture(capture func(ctx context.Context, dir string, refs .
 	captureFileSnapshot = capture
 	return func() { captureFileSnapshot = previous }
 }
+
+// SlowDispatchAttrs exposes what a slow dispatch logs, nil under the threshold.
+var SlowDispatchAttrs = slowDispatchAttrs

@@ -47,6 +47,22 @@ describe("UnsentMessageStrip", () => {
 		expect(screen.getByTestId("unsent-message-line")).toHaveTextContent(expected);
 	});
 
+	// A retry started from the open strip shows the message, not why the last try failed.
+	it("hides the last failure's reason while a retry runs", () => {
+		const { rerender } = render(strip({ sending: false, reason: "failed" }));
+		fireEvent.click(screen.getByRole("button", { name: appI18n.t("chat.unsent.expand") }));
+		expect(screen.getByTestId("unsent-message-line")).toHaveTextContent(appI18n.t("chat.unsent.reason.failed"));
+		rerender(strip({ sending: true, reason: "failed" }));
+		expect(screen.getByTestId("unsent-message-line")).toHaveTextContent("resolve the conflicts");
+	});
+
+	it("announces status changes politely, outside the controls", () => {
+		render(strip({ sending: true }));
+		const line = screen.getByTestId("unsent-message-line");
+		expect(line).toHaveAttribute("aria-live", "polite");
+		expect(line.querySelector("button")).toBeNull();
+	});
+
 	// After a reload the window never saw the failure, so it keeps the generic hint.
 	it("keeps the generic retry hint when the reason is unknown", () => {
 		render(strip({ sending: false }));
