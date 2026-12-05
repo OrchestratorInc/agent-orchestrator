@@ -160,7 +160,7 @@ func (c *commandContext) fetchConversationSnapshot(ctx context.Context, id strin
 	return snap, nil
 }
 
-func buildTranscriptView(id, project string, req transcriptRequest, snap conversationSnapshotWire) *transcriptDocument {
+func buildTranscriptView(id, project, target string, req transcriptRequest, snap conversationSnapshotWire) *transcriptDocument {
 	doc := &transcriptDocument{
 		Source:         transcriptSource,
 		ConversationID: snap.ConversationID,
@@ -211,7 +211,7 @@ func buildTranscriptView(id, project string, req transcriptRequest, snap convers
 		sanitizeTree(entry)
 		stripAttachmentPayloads(entry)
 		splitWorkerReportField(entry)
-		fullCmd := transcriptCommand(id, 1, entrySequence(entry)+1, intPtr(0), project)
+		fullCmd := transcriptCommand(id, 1, entrySequence(entry)+1, intPtr(0), project, target)
 		doc.TruncatedFields += capTree(entry, "", req.cap, fullCmd, entry)
 		doc.Entries = append(doc.Entries, entry)
 	}
@@ -228,7 +228,7 @@ func buildTranscriptView(id, project string, req transcriptRequest, snap convers
 			doc.OldestSequence = cursor
 			doc.Next = &transcriptNext{
 				Before:  cursor,
-				Command: transcriptCommand(id, req.n, cursor, nil, project),
+				Command: transcriptCommand(id, req.n, cursor, nil, project, target),
 			}
 		} else {
 			doc.HasMoreBefore = false
@@ -547,7 +547,7 @@ func truncationMarker(omitted int, fullCmd string) string {
 	return fmt.Sprintf("[... %d chars omitted; full entry: %s ...]", omitted, fullCmd)
 }
 
-func transcriptCommand(id string, n int, before int64, fieldCap *int, project string) string {
+func transcriptCommand(id string, n int, before int64, fieldCap *int, project, target string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "ao session get %s --transcript %d", id, n)
 	if before > 0 {
@@ -559,7 +559,7 @@ func transcriptCommand(id string, n int, before int64, fieldCap *int, project st
 	if project != "" {
 		fmt.Fprintf(&b, " -p %s", project)
 	}
-	return b.String()
+	return b.String() + target
 }
 
 func incompleteItems(turns, entries []map[string]any) []any {
