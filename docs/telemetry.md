@@ -1079,6 +1079,12 @@ Counters (a counter that stayed at 0 is left out):
 | `dead_click_count` | Dead clicks (below) |
 | `error_shown_count`, `error_toast_count` | User-visible errors, all and toasts only |
 | `retry_click_count` | Clicks on a Retry control after a failure |
+| `browser_user_navigation_addressbar_count` | Addresses a person opened from the Browser panel's address bar or its history suggestions |
+| `browser_user_navigation_link_count` | Navigations a page started in a person's Browser panel tab: a link they clicked (including a link within the same page), or the page moving itself |
+| `browser_agent_navigation_count` | Navigations in an agent's Browser panel tab |
+| `browser_user_tab_new_count` | New tabs a person opened with the Browser panel's new-tab button |
+| `browser_device_preset_change_count` | Times a person switched the Browser panel's device frame to a different preset or custom width |
+| `browser_devtools_open_count` | Times DevTools opened for a Browser panel tab, from the menu or its shortcut |
 
 `surfaces` is a list with one entry per surface that had any activity in the
 window. Each entry has `surface` and any of these that are above 0:

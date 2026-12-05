@@ -4505,6 +4505,36 @@ describe("agent browser runtime", () => {
 		});
 	});
 
+	it("reports link navigations in a person's tab and navigations in the agent's tab, never the address", async () => {
+		const { host, invoke, sent, views } = setupTabHost();
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
+		await host.execute("sess-1", "open", { url: "https://agent.example.test/" });
+		await invoke("browser:openTab", { viewId, url: "https://person.example.test/" });
+		const usage = () => sent.filter(({ channel }) => channel === "browser:usage").map(({ payload }) => payload);
+		const fire = (event: string) => {
+			for (const view of views) (view.listeners.get(event) as ((...args: unknown[]) => void) | undefined)?.({}, "https://private.example/");
+		};
+		const before = usage().length;
+		fire("will-navigate");
+		expect(usage().slice(before)).toEqual(["link_navigation"]);
+		const beforeInPage = usage().length;
+		for (const view of views) {
+			const inPage = view.listeners.get("did-navigate-in-page") as ((...args: unknown[]) => void) | undefined;
+			inPage?.({}, "https://private.example/#a", false);
+		}
+		expect(usage().slice(beforeInPage)).toEqual([]);
+		for (const view of views) {
+			const inPage = view.listeners.get("did-navigate-in-page") as ((...args: unknown[]) => void) | undefined;
+			inPage?.({}, "https://private.example/#a", true);
+		}
+		// The person's tab counts a link; the agent's native tab counts its own move.
+		expect(usage().slice(beforeInPage).sort()).toEqual(["agent_navigation", "link_navigation"]);
+		const afterLinks = usage().length;
+		fire("did-navigate");
+		expect(usage().slice(afterLinks)).toEqual(["agent_navigation"]);
+		expect(JSON.stringify(usage())).not.toContain("private.example");
+	});
+
 	it("keeps the panel's address bar on the person's tab while the agent's new tab loads behind it", async () => {
 		const { host, sent } = setupTabHost();
 		await host.execute("sess-1", "open", { url: "http://localhost:3000" });
@@ -5171,6 +5201,18 @@ describe("agent browser runtime", () => {
 				return native(sessionId, action, args, provider, signal);
 			});
 		};
+
+		it("counts the remote agent page moving, not the viewer loading", async () => {
+			const { agent, sent, views } = await openAgent();
+			const usage = () => sent.filter(({ channel }) => channel === "browser:usage").map(({ payload }) => payload);
+			agent.emitConsoleMessage(0, report());
+			(views[1].listeners.get("did-navigate") as ((...args: unknown[]) => void) | undefined)?.({}, "viewer");
+			agent.emitConsoleMessage(0, report({ shown: true }));
+			expect(usage()).toEqual([]);
+			agent.emitConsoleMessage(0, report({ url: "https://github.com/" }));
+			expect(usage()).toEqual(["agent_navigation"]);
+			expect(JSON.stringify(usage())).not.toContain("github.com");
+		});
 
 		it("shows and drives the agent browser page its viewer reports, like any tab", async () => {
 			const { emit, invoke, agent, viewId, tabs } = await openAgent();

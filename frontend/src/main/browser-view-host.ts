@@ -681,6 +681,34 @@ export function createBrowserViewHost(
     // the renderer's toggle state in sync with that user action. Programmatic
     // close/reopen cycles used for retargeting or placement changes are marked
     // and ignored so they do not look like a user close.
+    // Usage counts: a page-started navigation in a person's tab (a link, or
+    // the page itself), and each navigation in an agent's tab. Only the kind
+    // goes to the renderer, never the address.
+    const isAgentsTab = () =>
+      entry.agentTab !== undefined || session.agentTargetTabId === entry.tabId;
+    view.webContents.on("will-navigate", () => {
+      if (!isCurrentEntry() || isAgentsTab()) return;
+      shellWebContents.send("browser:usage", "link_navigation");
+    });
+    // A same-document navigation (a #fragment, or a page changing its own
+    // route) fires only did-navigate-in-page. Frames are not counted; neither
+    // is a remote viewer tab (its page moves arrive as remote reports), nor
+    // the very address the panel itself is loading from the address bar.
+    view.webContents.on("did-navigate-in-page", (_event, url, isMainFrame) => {
+      if (!isMainFrame || !isCurrentEntry() || entry.agentTab !== undefined) return;
+      if (isAgentsTab()) {
+        shellWebContents.send("browser:usage", "agent_navigation");
+        return;
+      }
+      if (entry.pendingNavigation?.url === url) return;
+      shellWebContents.send("browser:usage", "link_navigation");
+    });
+    // A tab showing the agent's own remote browser loads a viewer here; its
+    // page changes arrive as remote reports instead (onRemoteTabReport).
+    view.webContents.on("did-navigate", () => {
+      if (!isCurrentEntry() || !isAgentsTab() || entry.agentTab !== undefined) return;
+      shellWebContents.send("browser:usage", "agent_navigation");
+    });
     view.webContents.on("devtools-closed", () => {
       const devtools = session.devtools;
       if (!devtools || devtools.contents !== view.webContents) return;
@@ -798,6 +826,10 @@ export function createBrowserViewHost(
       if (!report) return;
       // A follow is news once: each report repeats the viewer's last one.
       const followed = report.follow && report.follow !== entry.remote?.follow ? report.follow : "";
+      // Usage counts: the remote page moved. The first report is the viewer
+      // catching up, not a navigation. Only the kind is sent.
+      if (entry.remote && report.url && report.url !== entry.remote.url)
+        shellWebContents.send("browser:usage", "agent_navigation");
       entry.remote = report;
       entry.agentTab ||= report.tabId;
       entry.driver().show(session.activeTabId === entry.tabId);
