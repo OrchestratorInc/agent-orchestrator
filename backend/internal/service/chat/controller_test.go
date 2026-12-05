@@ -6700,7 +6700,7 @@ func testStartSettlesWorkLeftByAKilledController(t *testing.T, queuedOnly bool) 
 	// Retry moves an interrupted async start back to provisioning. That state
 	// must not hide the running turn left by its previous controller.
 	if !queuedOnly {
-		if _, err := h.st.SetSessionProvisionState(ctx, testSession, domain.SessionProvisionProvisioning, "", "", h.now()); err != nil {
+		if _, err := h.st.SetSessionProvisionState(ctx, testSession, domain.SessionProvisionProvisioning, "", h.now()); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -1,7 +1,7 @@
 import { useCallback, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { Archive, Cloud, Code2, Copy, ExternalLink, GitBranch, GitFork, Laptop, Pencil, Pin, PinOff, Play } from "@/components/app-icons";
+import { Archive, Cloud, Code2, Copy, ExternalLink, GitBranch, GitFork, Laptop, Link, Pencil, Pin, PinOff, Play } from "@/components/app-icons";
 import type { OpenTarget } from "../../shared/editor-handoff";
 import { resumeAgentOnOpen, useCanResumeAgent } from "../hooks/useCanResumeAgent";
 import { useIsCloudSessionCreator } from "../hooks/useCloudAgentSwitch";
@@ -12,7 +12,9 @@ import { editorHandoffErrorMessage, useEditorHandoffState, useOpenSessionTarget 
 import { usePinSession, useUnpinSession } from "../hooks/usePinSession";
 import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { aoBridge } from "../lib/bridge";
+import { isBotSession } from "../lib/bots";
 import { CLOUD_BRANCH_FEATURE } from "../lib/move-session";
+import { sessionLink } from "../lib/session-links";
 import { sessionBranchPresentation } from "../lib/session-branch";
 import { useUiStore } from "../stores/ui-store";
 import { isOrchestratorSession, primaryPR, sessionIsActive, type WorkspaceSession } from "../types/workspace";
@@ -86,7 +88,8 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 	// the sharer's to name and lists outside this sidebar's pins.
 	const canRenameAndPin = !session.cloud?.shared;
 	// A live worker on this computer can move to AO Cloud when Cloud is on.
-	const canMove = cloudEnabled && !session.cloud && !isOrchestratorSession(session) && sessionIsActive(session);
+	// A bot's sessions run in the bot's folders on this computer and cannot move to AO Cloud.
+	const canMove = cloudEnabled && !session.cloud && !isOrchestratorSession(session) && !isBotSession(session) && sessionIsActive(session);
 	// A live worker this person started in AO Cloud can move to this computer.
 	const canMoveHere =
 		cloudEnabled &&
@@ -184,6 +187,9 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 	if (showBranch && branch) {
 		entries.push({ kind: "item", id: "session-copy-branch", icon: <GitBranch aria-hidden="true" />, label: t("command.copyBranch"), onSelect: () => copyToClipboard(branch), accelerator: "b" });
 	}
+	if (session && hasLocalWorkspace) {
+		entries.push({ kind: "item", id: "session-copy-link", icon: <Link aria-hidden="true" />, label: t("command.copySessionLink"), onSelect: () => copyToClipboard(sessionLink(session.workspaceId, session.id)) });
+	}
 	if (onArchive) {
 		entries.push(
 			{ kind: "separator", id: "session-archive-sep" },
@@ -199,9 +205,9 @@ export function SessionContextMenuItems({ session, ...options }: SessionMenuOpti
 }
 
 /** Open in the default editor, or any other detected target from its submenu,
- *  and copy the worktree path: the same Electron handoff as the session topbar's
- *  editor button. The editor row holds its place while the lookup runs so the
- *  menu does not jump when it resolves. No session, no lookup and no entries. */
+ *  and copy the worktree path via Electron's editor handoff. The editor row
+ *  holds its place while the lookup runs so the menu does not jump when it
+ *  resolves. No session, no lookup and no entries. */
 function useSessionWorkspaceEntries(session: WorkspaceSession | undefined): MenuEntry[] {
 	const { t } = useTranslation();
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
