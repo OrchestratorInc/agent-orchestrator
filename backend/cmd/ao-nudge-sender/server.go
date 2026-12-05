@@ -116,9 +116,9 @@ func decode(w http.ResponseWriter, r *http.Request, into any) bool {
 	return dec.Decode(into) == nil
 }
 
-func validText(s string, max int) bool {
+func validText(s string, limit int) bool {
 	s = strings.TrimSpace(s)
-	return s != "" && utf8.ValidString(s) && utf8.RuneCountInString(s) <= max
+	return s != "" && utf8.ValidString(s) && utf8.RuneCountInString(s) <= limit
 }
 
 func clientIP(r *http.Request) string {

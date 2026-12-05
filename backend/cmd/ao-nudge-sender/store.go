@@ -64,7 +64,7 @@ FROM nudges WHERE send_at <= ? ORDER BY send_at LIMIT ?`, now.Unix(), limit)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []Nudge
 	for rows.Next() {
 		var n Nudge
@@ -91,4 +91,3 @@ func (s *Store) Retry(ctx context.Context, n Nudge, next time.Time) error {
 		next.Unix(), n.InstallID, n.Token, n.SendAt.Unix())
 	return err
 }
-

@@ -46,7 +46,7 @@ func run(logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	db.SetMaxOpenConns(1)
 	store := &Store{db: db}
 	if err := store.Migrate(ctx); err != nil {

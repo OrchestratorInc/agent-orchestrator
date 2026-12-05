@@ -152,7 +152,7 @@ func (a *APNs) Push(ctx context.Context, n Nudge) error {
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode == http.StatusOK {
 		return nil
 	}
