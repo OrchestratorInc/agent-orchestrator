@@ -417,9 +417,16 @@ describe("Resume after a usage limit", () => {
 				...fixtures.conversation.snapshot, conversationId: "c-1", controller: { state: "ready" },
 				turns: [{ id: "turn-1", state: "failed", providerTurnId: "p-1", hasHumanPrompt: true, usageLimit: { autoResume: false } }, { id: "turn-2", state: "queued" }],
 			},
-			send, retryTurn: vi.fn(async () => {}),
+			send, retryTurn: vi.fn(async () => {}), acknowledgeSend: vi.fn(async () => {}),
 		} as typeof fixtures.conversation;
 		await mount();
+	};
+	const conversationMock = () => fixtures.conversation as unknown as { retryTurn: ReturnType<typeof vi.fn>; acknowledgeSend: ReturnType<typeof vi.fn> };
+	// The daemon's next snapshot: the chat is on Codex, the handoff still queued behind the limited turn.
+	const switchLanded = async (turns?: unknown[]) => {
+		const snapshot = fixtures.conversation.snapshot as unknown as { turns: unknown[] };
+		fixtures.conversation = { ...fixtures.conversation, snapshot: { ...snapshot, harness: "codex", turns: turns ?? [...snapshot.turns, { id: "turn-3", state: "queued" }] } } as typeof fixtures.conversation;
+		await rerender();
 	};
 	const pickCodex = async () => {
 		await act(async () => composer().props.otherAgents.onPick({ harness: "codex", model: "gpt-6.1-sol", modelLabel: "GPT-6.1-Sol" }));
@@ -437,6 +444,39 @@ describe("Resume after a usage limit", () => {
 		expect(providerSwitch).toEqual({ targetHarness: "codex", model: "gpt-6.1-sol", resumeTurnId: "turn-1" });
 		expect(id).toEqual(expect.any(String));
 		expect((fixtures.conversation as unknown as { retryTurn: ReturnType<typeof vi.fn> }).retryTurn).not.toHaveBeenCalled();
+	});
+
+	// The send's retry record would otherwise refuse the next message as unresolved.
+	it("acknowledges a delivered Resume", async () => {
+		const send = vi.fn(async (..._args: unknown[]) => "resume-1");
+		await limited(send);
+		await pickCodex();
+		await act(async () => recovery().resume("turn-1"));
+		expect(conversationMock().acknowledgeSend).toHaveBeenCalledWith("resume-1");
+	});
+
+	it("sends nothing for a second tap while the handoff is still queued", async () => {
+		const send = vi.fn(async (..._args: unknown[]) => "resume-1");
+		await limited(send);
+		await pickCodex();
+		await act(async () => recovery().resume("turn-1"));
+		await switchLanded();
+		expect(recovery().limitedTurnId).toBe("turn-1");
+		await act(async () => recovery().resume("turn-1"));
+		expect(send).toHaveBeenCalledTimes(1);
+		expect(conversationMock().retryTurn).not.toHaveBeenCalled();
+	});
+
+	it("treats Resume as new once the limited turn has changed", async () => {
+		const send = vi.fn(async (..._args: unknown[]) => "resume-1");
+		await limited(send);
+		await pickCodex();
+		await act(async () => recovery().resume("turn-1"));
+		const { turns } = fixtures.conversation.snapshot as unknown as { turns: Array<Record<string, unknown>> };
+		await switchLanded(turns.map((turn) => turn.id === "turn-2" ? { ...turn, state: "completed" } : turn));
+		expect(recovery().limitedTurnId).toBeUndefined();
+		await act(async () => recovery().resume("turn-1"));
+		expect(conversationMock().retryTurn).toHaveBeenCalledWith("turn-1");
 	});
 
 	it("keeps one id for a Resume tapped again after it failed", async () => {
