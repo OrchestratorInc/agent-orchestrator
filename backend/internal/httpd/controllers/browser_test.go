@@ -132,7 +132,7 @@ func TestBrowserCoreInteractionActionsReachRuntime(t *testing.T) {
 		"tabs", "tab-new", "tab-select", "tab-close",
 		"scroll", "select", "check", "uncheck", "get",
 		"network-start", "network-status", "network-list", "network-stop", "network-clear",
-		"devtools-open", "devtools-close",
+		"devtools-open", "devtools-close", "run",
 	}
 
 	for _, action := range actions {
@@ -181,6 +181,11 @@ func TestBrowserCommandValidationAndErrors(t *testing.T) {
 	body, status, _ = doRequest(t, srv, http.MethodPost, "/api/v1/browser/commands", `{"sessionId":"ao-1","action":"screenshot"}`)
 	if status != http.StatusGatewayTimeout || !containsAll(body, `"code":"AGENT_BROWSER_TIMEOUT"`) {
 		t.Fatalf("native timeout = %d body=%s", status, body)
+	}
+	runtime.err = browserruntime.CommandError{Code: "BROWSER_REPL_UNAVAILABLE", Message: "ao browser run requires the built-in Panel browser engine"}
+	body, status, _ = doRequest(t, srv, http.MethodPost, "/api/v1/browser/commands", `{"sessionId":"ao-1","action":"run"}`)
+	if status != http.StatusServiceUnavailable || !containsAll(body, `"code":"BROWSER_REPL_UNAVAILABLE"`) {
+		t.Fatalf("repl unavailable = %d body=%s", status, body)
 	}
 	runtime.err = context.DeadlineExceeded
 	body, status, _ = doRequest(t, srv, http.MethodPost, "/api/v1/browser/commands", `{"sessionId":"ao-1","action":"screenshot"}`)

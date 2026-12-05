@@ -84,7 +84,7 @@ export function ApprovalChatCard({
 					<img
 						src={`data:image/png;base64,${request.image}`}
 						alt={request.element ? `${t("approvals.elementAlt")}: ${request.element}` : t("approvals.elementAlt")}
-						className="h-10 w-30 shrink-0 rounded-md border border-border/70 bg-background object-cover"
+						className="h-10 w-30 shrink-0 rounded-md border border-border/70 bg-background object-contain"
 						data-testid="approval-image"
 					/>
 				) : request.kind === "credential-use" ? (

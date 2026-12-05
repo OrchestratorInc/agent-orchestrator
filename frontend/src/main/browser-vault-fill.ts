@@ -315,11 +315,8 @@ export function createCredentialFiller(options: { store: VaultStore; now?: () =>
       throw new FillRefused("The verified field changed before typing; nothing was typed", "field changed");
     }
     ensureLive();
-    await target.cdp.sendCommand("Input.insertText", { text: secret });
-    if (!(await evaluate<boolean>(target.cdp, frame.id, afterInsert(token)))) {
-      throw new FillRefused("Focus moved while the secret went in; that field was cleared", "focus moved");
-    }
-    if (field !== "username") {
+    const trackFilledDocument = () => {
+      if (field === "username") return;
       const documents = filledDocuments.get(target.sessionId) ?? new Map<string, FilledDocument>();
       const key = target.documentKey();
       const filled = documents.get(key) ?? { frames: new Set<string>(), hasPassword: false };
@@ -328,7 +325,22 @@ export function createCredentialFiller(options: { store: VaultStore; now?: () =>
       else filled.codeUntil = now() + CODE_ON_SCREEN_MS;
       documents.set(key, filled);
       filledDocuments.set(target.sessionId, documents);
+    };
+    await target.cdp.sendCommand("Input.insertText", { text: secret });
+    let insertedCleanly: boolean;
+    try {
+      insertedCleanly = await evaluate<boolean>(target.cdp, frame.id, afterInsert(token));
+    } catch (error) {
+      // Input.insertText already ran; track the document fail-closed so locks
+      // and live scrubbing still protect the page if the post-insert check throws.
+      trackFilledDocument();
+      throw error;
     }
+    if (!insertedCleanly) {
+      // afterInsert already cleared the focused input before returning false.
+      throw new FillRefused("Focus moved while the secret went in; that field was cleared", "focus moved");
+    }
+    trackFilledDocument();
     return origin;
   };
 
@@ -496,13 +508,10 @@ export function createCredentialFiller(options: { store: VaultStore; now?: () =>
      * fails, the screenshot waits too.
      */
     async screenshotBlocked(sessionId: string, documentKey: string, cdp: CdpLike): Promise<string | undefined> {
-      const documents = filledDocuments.get(sessionId);
-      const filled = documents?.get(documentKey);
-      if (!documents || !filled) return undefined;
+      const filled = filledDocuments.get(sessionId)?.get(documentKey);
+      if (!filled) return undefined;
       const codeExpired = filled.codeUntil === undefined || now() >= filled.codeUntil;
       if (codeExpired && !filled.hasPassword) {
-        documents.delete(documentKey);
-        if (!documents.size) filledDocuments.delete(sessionId);
         return undefined;
       }
       const check = revealedSecretsCheck(codeExpired ? ["totp"] : []);
@@ -581,6 +590,19 @@ export function createCredentialFiller(options: { store: VaultStore; now?: () =>
         return item;
       };
       return walk(scrubbed) as T;
+    },
+
+    /**
+     * Read-only check: true while this document holds a filled password or an
+     * unexpired 2FA code. Does not discard the tracking record on code expiry
+     * so field-level keyPressBlocked / scrubLive / selectorProbeBlocked checks
+     * remain active until the document or session is cleared.
+     */
+    hasFilledSecret(sessionId: string, documentKey: string): boolean {
+      const filled = filledDocuments.get(sessionId)?.get(documentKey);
+      if (!filled) return false;
+      if (filled.hasPassword) return true;
+      return filled.codeUntil !== undefined && now() < filled.codeUntil;
     },
 
     /**

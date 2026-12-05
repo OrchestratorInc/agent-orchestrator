@@ -30,6 +30,12 @@ type DownloadSessionLike = Pick<Session, "on" | "removeListener" | "downloadURL"
 type DownloadWebContentsLike = Pick<WebContents, "downloadURL" | "isDestroyed">;
 type DownloadEventLike = { preventDefault: () => void };
 
+export type TabDownloadInterceptor = (
+	event: DownloadEventLike,
+	item: DownloadItemLike,
+	webContents: DownloadWebContentsLike,
+) => boolean;
+
 // A blocked download keeps only what is needed to request it again after the
 // user allows it. Nothing has been written to disk for it.
 type BlockedRequest = {
@@ -159,6 +165,7 @@ export function createBrowserDownloadManager(options: BrowserDownloadManagerOpti
 		DownloadSessionLike,
 		(event: DownloadEventLike, item: DownloadItem, webContents?: DownloadWebContentsLike | null) => void
 	>();
+	const tabInterceptors = new Map<DownloadWebContentsLike, TabDownloadInterceptor>();
 	const blockedRequests = new Map<string, BlockedRequest>();
 	// An approval belongs to the browser context that will request the file
 	// again: the session, and the tab when the request is replayed through one.
@@ -391,16 +398,47 @@ export function createBrowserDownloadManager(options: BrowserDownloadManagerOpti
 			const listener = (event: DownloadEventLike, item: DownloadItem, webContents?: DownloadWebContentsLike | null) => {
 				// Electron reports a session-level request with a null WebContents.
 				const tab = webContents ?? undefined;
+				// Consume an explicit user Downloads approval before consulting a tab's
+				// REPL download interceptor so clicking Download on a blocked row replays
+				// into Downloads instead of being captured by a later REPL listener.
 				const approvedId = takeApproval(item, session, tab);
-				if (approvedId) begin(item, approvedId);
-				else block(event, item, session, tab);
+				if (approvedId) {
+					begin(item, approvedId);
+					return;
+				}
+				if (tab) {
+					const interceptor = tabInterceptors.get(tab);
+					if (interceptor) {
+						let claimed = false;
+						try {
+							claimed = interceptor(event, item, tab) === true;
+						} catch {
+							claimed = false;
+						}
+						if (claimed) return;
+					}
+				}
+				block(event, item, session, tab);
 			};
 			attachedSessions.set(session, listener);
 			session.on("will-download", listener);
 		},
+		registerTabDownloadInterceptor(
+			webContents: DownloadWebContentsLike | undefined,
+			handler: TabDownloadInterceptor,
+		): () => void {
+			if (disposed || !webContents) return () => undefined;
+			tabInterceptors.set(webContents, handler);
+			return () => {
+				if (tabInterceptors.get(webContents) === handler) {
+					tabInterceptors.delete(webContents);
+				}
+			};
+		},
 		dispose(): void {
 			if (disposed) return;
 			disposed = true;
+			tabInterceptors.clear();
 			for (const [session, listener] of attachedSessions) {
 				session.removeListener("will-download", listener);
 			}

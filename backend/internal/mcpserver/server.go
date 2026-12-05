@@ -67,6 +67,7 @@ func newServer(daemon Daemon, version string) *server {
 	s.mcp.AddTool(htmlPreviewTool, s.callHTMLPreview)
 	s.mcp.AddTool(htmlRenderTool, s.callHTMLRender)
 	s.addCatalogTools()
+	s.addBrowserTools()
 	s.addCanvasTools()
 	// Computer use tools come from the daemon, so they are listed lazily: each
 	// tools/list, or call of a tool that is not one of the HTML tools, tries
@@ -95,7 +96,7 @@ func needsCuaTools(method string, req mcp.Request) bool {
 			return true
 		}
 		name := call.Params.Name
-		return name != htmlPreviewTool.Name && name != htmlRenderTool.Name && !isCatalogTool(name) && !isCanvasTool(name)
+		return name != htmlPreviewTool.Name && name != htmlRenderTool.Name && name != browserRunToolName && !isCatalogTool(name) && !isCanvasTool(name)
 	}
 	return false
 }
