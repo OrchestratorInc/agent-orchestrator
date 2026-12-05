@@ -495,6 +495,7 @@ type ConversationTurn struct {
 	BatchDeliverySteerID  string
 	ArtifactsJson         string
 	ReleasedAfterSequence sql.NullInt64
+	ReleasedRank          sql.NullInt64
 }
 
 type DeletedSessionAccountUsage struct {

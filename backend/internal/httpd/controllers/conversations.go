@@ -1570,32 +1570,17 @@ func writeConversationErrorWithCode(w http.ResponseWriter, r *http.Request, err 
 	}
 }
 
-// releasedTurnAnchors places each turn a provider switch released from a held queue
-// just after the switch row (after < anchor < after+1), turns released by the same
-// switch in their queue order. Every read carries all turns, so a tail read that
-// leaves out the older prompt and switch row still gives the same anchors.
-func releasedTurnAnchors(turns []domain.ConversationTurn) map[string]*float64 {
-	released := map[int64]int{}
-	for _, turn := range turns {
-		if turn.ReleasedAfterSequence > 0 {
-			released[turn.ReleasedAfterSequence]++
-		}
-	}
-	if len(released) == 0 {
+// releasedTurnAnchor places a turn a provider switch released from a held queue just
+// after the switch row: after + rank/(rank+1), below the next row and in queue order.
+// It reads only the turn, because a history page carries only the turns with rows in
+// it, and a turn must sort the same on every page.
+func releasedTurnAnchor(turn domain.ConversationTurn) *float64 {
+	if turn.ReleasedAfterSequence <= 0 || turn.ReleasedRank <= 0 {
 		return nil
 	}
-	anchors := make(map[string]*float64, len(turns))
-	placed := map[int64]int{}
-	for _, turn := range turns {
-		after := turn.ReleasedAfterSequence
-		if after <= 0 {
-			continue
-		}
-		placed[after]++
-		anchor := float64(after) + float64(placed[after])/float64(released[after]+1)
-		anchors[turn.ID] = &anchor
-	}
-	return anchors
+	rank := float64(turn.ReleasedRank)
+	anchor := float64(turn.ReleasedAfterSequence) + rank/(rank+1)
+	return &anchor
 }
 
 // conversationSnapshotResponse maps the service snapshot onto the wire shape.
@@ -1633,14 +1618,13 @@ func conversationSnapshotResponse(s chatsvc.Snapshot) ConversationSnapshotRespon
 		Capabilities:                     capabilityNames(s.Capabilities),
 	}
 
-	anchors := releasedTurnAnchors(s.Turns)
 	for _, turn := range s.Turns {
 		out.Turns = append(out.Turns, ConversationTurnResponse{
 			ID:              turn.ID,
 			State:           string(turn.State),
 			ProviderTurnID:  turn.ProviderTurnID,
 			RetryOfTurnID:   turn.RetryOfTurnID,
-			AnchorSequence:  anchors[turn.ID],
+			AnchorSequence:  releasedTurnAnchor(turn),
 			HasRetryAttempt: turn.HasRetryAttempt,
 			HasHumanPrompt:  turn.HasHumanPrompt,
 			HasEventPrompt:  turn.HasEventPrompt,

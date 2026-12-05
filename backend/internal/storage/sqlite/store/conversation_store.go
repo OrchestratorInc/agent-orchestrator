@@ -5298,6 +5298,9 @@ func turnToDomain(row gen.ConversationTurn) domain.ConversationTurn {
 	if row.ReleasedAfterSequence.Valid {
 		turn.ReleasedAfterSequence = row.ReleasedAfterSequence.Int64
 	}
+	if row.ReleasedRank.Valid {
+		turn.ReleasedRank = row.ReleasedRank.Int64
+	}
 	if row.StartedAt.Valid {
 		started := row.StartedAt.Time
 		turn.StartedAt = &started

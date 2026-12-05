@@ -4,37 +4,61 @@ import (
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 )
 
-// Messages a switch released from a held queue sort just after its "Switched" row,
-// in queue order and before whatever came after that row; other turns keep their place.
-func TestReleasedTurnAnchorsPlaceHeldMessagesAfterTheirSwitchRow(t *testing.T) {
-	turns := []domain.ConversationTurn{
-		{ID: "done"},
-		{ID: "limited", State: domain.TurnStateFailed},
-		{ID: "held-1", ReleasedAfterSequence: 6},
-		{ID: "held-2", ReleasedAfterSequence: 6},
-		{ID: "sent-with-switch"},
+// Messages a switch released from a held queue sort just after its "Switched" row, in
+// queue order and before whatever came after that row; other turns keep their place.
+func TestReleasedTurnAnchorPlacesHeldMessagesAfterTheirSwitchRow(t *testing.T) {
+	a := domain.ConversationTurn{ID: "a", ReleasedAfterSequence: 6, ReleasedRank: 1}
+	b := domain.ConversationTurn{ID: "b", ReleasedAfterSequence: 6, ReleasedRank: 2}
+	c := domain.ConversationTurn{ID: "c", ReleasedAfterSequence: 6, ReleasedRank: 3}
+	anchors := []*float64{releasedTurnAnchor(a), releasedTurnAnchor(b), releasedTurnAnchor(c)}
+	for i, anchor := range anchors {
+		if anchor == nil {
+			t.Fatalf("released turn %d has no anchor", i)
+		}
 	}
-	anchors := releasedTurnAnchors(turns)
-	if len(anchors) != 2 {
-		t.Fatalf("anchors = %v, want only the two held messages", anchors)
-	}
-	first, second := anchors["held-1"], anchors["held-2"]
-	if first == nil || second == nil {
-		t.Fatalf("anchors = %v, want both held messages placed", anchors)
-	}
-	if !(6 < *first && *first < *second && *second < 7) {
-		t.Fatalf("anchors = %v, %v; want 6 < held-1 < held-2 < 7", *first, *second)
-	}
-	again := releasedTurnAnchors(turns)
-	if *again["held-1"] != *first || *again["held-2"] != *second {
-		t.Fatalf("anchors moved between reads: %v, %v then %v, %v", *first, *second, *again["held-1"], *again["held-2"])
+	if !(6 < *anchors[0] && *anchors[0] < *anchors[1] && *anchors[1] < *anchors[2] && *anchors[2] < 7) {
+		t.Fatalf("anchors = %v, %v, %v; want 6 < a < b < c < 7", *anchors[0], *anchors[1], *anchors[2])
 	}
 }
 
-func TestReleasedTurnAnchorsLeaveAnOrdinaryChatAlone(t *testing.T) {
-	if anchors := releasedTurnAnchors([]domain.ConversationTurn{{ID: "a"}, {ID: "b"}}); anchors != nil {
-		t.Fatalf("anchors = %v, want none", anchors)
+// A history page carries only the turns with rows in it, so a page may hold one turn
+// of a released queue without the others. Its anchor must not depend on them: the
+// older page holding only a, and the newer holding b and c, still merge as a, b, c.
+func TestReleasedTurnAnchorIsTheSameOnEveryPage(t *testing.T) {
+	a := domain.ConversationTurn{ID: "a", ReleasedAfterSequence: 6, ReleasedRank: 1}
+	b := domain.ConversationTurn{ID: "b", ReleasedAfterSequence: 6, ReleasedRank: 2}
+	c := domain.ConversationTurn{ID: "c", ReleasedAfterSequence: 6, ReleasedRank: 3}
+	full := conversationSnapshotResponse(snapshotOfTurns(a, b, c))
+	older := conversationSnapshotResponse(snapshotOfTurns(a))
+	newer := conversationSnapshotResponse(snapshotOfTurns(b, c))
+	paged := map[string]*float64{}
+	for _, turn := range append(older.Turns, newer.Turns...) {
+		paged[turn.ID] = turn.AnchorSequence
 	}
+	for _, turn := range full.Turns {
+		if turn.AnchorSequence == nil || paged[turn.ID] == nil || *turn.AnchorSequence != *paged[turn.ID] {
+			t.Fatalf("turn %s anchored at %v on the full read but %v on its page", turn.ID, turn.AnchorSequence, paged[turn.ID])
+		}
+	}
+	if !(*paged["a"] < *paged["b"] && *paged["b"] < *paged["c"]) {
+		t.Fatalf("merged pages order a=%v b=%v c=%v, want a < b < c", *paged["a"], *paged["b"], *paged["c"])
+	}
+}
+
+func TestReleasedTurnAnchorLeavesAnOrdinaryTurnAlone(t *testing.T) {
+	for _, turn := range []domain.ConversationTurn{
+		{ID: "ordinary"},
+		{ID: "no-rank", ReleasedAfterSequence: 6},
+	} {
+		if anchor := releasedTurnAnchor(turn); anchor != nil {
+			t.Fatalf("turn %s anchored at %v, want none", turn.ID, *anchor)
+		}
+	}
+}
+
+func snapshotOfTurns(turns ...domain.ConversationTurn) chatsvc.Snapshot {
+	return chatsvc.Snapshot{Turns: turns}
 }

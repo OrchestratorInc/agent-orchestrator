@@ -1316,8 +1316,17 @@ WHERE id = ? AND queue_held_turn_id IS NOT NULL;
 -- name: MarkQueuedTurnsReleasedAfter :exec
 -- A provider switch that keeps the queue: the queued turns run on the new agent,
 -- after the switch row at sequence, though their prompts were recorded before it.
-UPDATE conversation_turns SET released_after_sequence = sqlc.arg(sequence)
-WHERE conversation_id = sqlc.arg(conversation_id) AND state = 'queued' AND rolled_back_at IS NULL;
+-- Each also gets its place in that queue (1 = first), in the order the queue runs.
+UPDATE conversation_turns SET released_after_sequence = sqlc.arg(sequence),
+    released_rank = (
+        SELECT COUNT(*) FROM conversation_turns AS earlier
+        WHERE earlier.conversation_id = conversation_turns.conversation_id
+          AND earlier.state = 'queued' AND earlier.rolled_back_at IS NULL
+          AND (earlier.requested_at < conversation_turns.requested_at
+               OR (earlier.requested_at = conversation_turns.requested_at AND earlier.rowid <= conversation_turns.rowid))
+    )
+WHERE conversation_turns.conversation_id = sqlc.arg(conversation_id)
+  AND conversation_turns.state = 'queued' AND conversation_turns.rolled_back_at IS NULL;
 
 -- name: ReleaseConversationQueueHeldByTurn :exec
 UPDATE conversations SET queue_held_turn_id = NULL
