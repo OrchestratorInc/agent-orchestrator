@@ -5,6 +5,8 @@ package hookprocess
 import (
 	"cmp"
 	"context"
+	"errors"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -363,7 +365,12 @@ func (g *Gate) isSupersededByObserverHandoff(rec domain.SessionRecord, terminal 
 	}
 	prevPath := filepath.Join(filepath.Dir(rec.Metadata.NativeTranscriptPath), terminal.nativeSessionID+".jsonl")
 	target, ok, err := g.cachedContinuationTarget(prevPath)
-	return err == nil && ok && target == rec.Metadata.AgentSessionID
+	if err != nil {
+		// Fail closed on transcript read errors (matching
+		// supersededParentResumed), while tolerating a missing sibling file.
+		return !errors.Is(err, fs.ErrNotExist)
+	}
+	return ok && target == rec.Metadata.AgentSessionID
 }
 
 // supersededParentResumed reports whether a superseded native session ID's
