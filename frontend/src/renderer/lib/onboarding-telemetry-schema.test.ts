@@ -190,8 +190,6 @@ describe("chat-first onboarding events", () => {
 			.toEqual({ error_code: "REPLY_TIMEOUT", harness: "claude-code", duration_ms: 15_002 });
 		expect(sanitizeOnboardingProperties("ao.onboarding.chat_skipped", { messages_sent: 0, answered: false, time_on_step_ms: 4000 }))
 			.toEqual({ messages_sent: 0, answered: false, time_on_step_ms: 4000 });
-		expect(sanitizeOnboardingProperties("ao.onboarding.chat_offer_clicked", { action: "clone", messages_sent: 1, url: "https://x" }))
-			.toEqual({ action: "clone", messages_sent: 1 });
 	});
 
 	it("puts intro_chat at index 11 and entry on tour_project completion", () => {

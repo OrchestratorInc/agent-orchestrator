@@ -6,12 +6,10 @@ import { useSyncExternalStore } from "react";
 // open, so a launch after one that quit mid-chat lands on Home with Add
 // Project instead (docs/onboarding.md).
 
-export type IntroChatOffer = "projects" | "projects_sign_in";
 export type IntroChatMessage = {
 	id: string;
 	from: "ao" | "user";
 	text: string;
-	offer?: IntroChatOffer;
 };
 
 export type IntroChatState = {
@@ -71,6 +69,15 @@ export function noteIntroChatMounted(): () => void {
 }
 export function introChatMounted(): boolean {
 	return mounted > 0;
+}
+
+// What the chat does when the person clicks something it outlined (IntroChat).
+let highlightClicked: ((target: string) => void) | null = null;
+export function setIntroChatHighlightHandler(handler: ((target: string) => void) | null) {
+	highlightClicked = handler;
+}
+export function noteIntroChatHighlightClicked(target: string) {
+	if (state.open) highlightClicked?.(target);
 }
 
 export function updateIntroChat(patch: Partial<IntroChatState> | ((current: IntroChatState) => Partial<IntroChatState>)) {

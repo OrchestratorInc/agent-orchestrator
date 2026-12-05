@@ -72,7 +72,6 @@ export const ONBOARDING_EVENTS = new Set([
 	"ao.onboarding.chat_message_sent",
 	"ao.onboarding.chat_reply_failed",
 	"ao.onboarding.chat_skipped",
-	"ao.onboarding.chat_offer_clicked",
 ]);
 
 const MINUTE = 60_000;
@@ -187,10 +186,6 @@ export function sanitizeOnboardingProperties(event: string, properties?: Propert
 			set(safe, "messages_sent", boundedInt(p?.messages_sent, 0, 1000));
 			if (typeof p?.answered === "boolean") safe.answered = p.answered;
 			set(safe, "time_on_step_ms", duration(p?.time_on_step_ms));
-			return safe;
-		case "ao.onboarding.chat_offer_clicked":
-			set(safe, "action", oneOf(p?.action, ["local_folder", "clone", "sign_in"] as const));
-			set(safe, "messages_sent", boundedInt(p?.messages_sent, 0, 1000));
 			return safe;
 	}
 	stepFields(safe, p);

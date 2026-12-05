@@ -9,7 +9,8 @@ vi.mock("../../lib/telemetry", async (importOriginal) => ({
 	captureRendererEventOnUnload: vi.fn(() => true),
 }));
 vi.mock("../../lib/api-client", () => ({ apiClient: { POST: vi.fn(), GET: vi.fn() }, apiErrorCode: () => undefined }));
-vi.mock("../../lib/shell-context", () => ({ useShell: () => ({ cloneProject: vi.fn(), createProject: vi.fn(), initializeProjectRepository: vi.fn() }) }));
+const highlight = vi.hoisted(() => vi.fn((_target: string, _note: string, _session: string, _opts?: unknown) => "shown"));
+vi.mock("../../lib/app-highlight", () => ({ showAppHighlight: highlight }));
 type Project = { id: string; kind: string; name: string; path: string; sessions: Array<{ id: string }> };
 const workspaces = vi.hoisted(() => ({ data: [] as Project[] }));
 vi.mock("../../hooks/useWorkspaceQuery", () => ({ useWorkspaceQuery: () => ({ data: workspaces.data }), workspaceQueryKey: ["workspaces"] }));
@@ -25,9 +26,6 @@ vi.mock("../../lib/project-defaults", () => ({ readProjectDefaults: () => ({ wor
 vi.mock("../../lib/spawn-orchestrator", () => ({ spawnOrchestrator: vi.fn(async () => "app-orchestrator-1") }));
 vi.mock("../chat/ChatMarkdown", () => ({ ChatMarkdown: ({ text }: { text: string }) => <div>{text}</div> }));
 vi.mock("../chat/ChatTimelineItems", () => ({ humanBubbleClass: () => "bubble" }));
-vi.mock("../CreateProjectFlow", () => ({
-	CreateProjectFlow: ({ sourceSignal }: { sourceSignal: { source: string } | null }) => <div data-testid="flow" data-source={sourceSignal?.source ?? ""} />,
-}));
 // The app's own chat surfaces: stubs that draw what the onboarding chat hands them.
 type Choice = { id: string; label: string; onPick: () => void };
 type Item = { role: string; text: string };
@@ -51,7 +49,7 @@ vi.mock("../chat/SessionChatSurface", () => ({
 vi.mock("../chat/OrchestratorStartingChat", () => ({ startingConversationSnapshot: () => ({ items: [] }) }));
 
 import { apiClient } from "../../lib/api-client";
-import { closeIntroChat, getIntroChat, openIntroChat } from "../../lib/intro-chat";
+import { closeIntroChat, getIntroChat, noteIntroChatHighlightClicked, openIntroChat } from "../../lib/intro-chat";
 import { resetOnboardingExperimentMemory } from "../../lib/onboarding-experiment";
 import { spawnOrchestrator } from "../../lib/spawn-orchestrator";
 import { useUiStore } from "../../stores/ui-store";
@@ -60,6 +58,11 @@ import { INTRO_CHAT_REPLY_TIMEOUT_MS, IntroChat } from "./IntroChat";
 
 const sent = (name: string) => capture.mock.calls.filter(([event]) => event === name).map(([, props]) => props);
 const EXPLORING = /Orchestrator runs coding agents like Claude Code and Codex/;
+/** What the chat outlined, after the frame it waits for. */
+const pointedAt = async () => {
+	await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
+	return highlight.mock.calls.map(([target, note, , opts]) => ({ target, note, opts }));
+};
 
 beforeEach(() => {
 	vi.clearAllMocks();
@@ -71,9 +74,11 @@ beforeEach(() => {
 	startFirstTaskFunnel();
 	openIntroChat();
 });
-afterEach(() => {
-	closeIntroChat();
+afterEach(async () => {
 	vi.useRealTimers();
+	// Let a highlight the test queued for the next frame run here, not in the next test.
+	await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
+	closeIntroChat();
 });
 
 describe("IntroChat", () => {
@@ -83,47 +88,43 @@ describe("IntroChat", () => {
 		for (const answer of ["Run more than one coding agent at a time", "Check on my agents from my phone", "Spend less time watching agents", "Not sure yet, show me what it does"]) {
 			expect(screen.getByRole("button", { name: answer })).toBeInTheDocument();
 		}
-		expect(screen.queryByRole("button", { name: "Open a folder" })).toBeNull();
+		expect(highlight).not.toHaveBeenCalled();
 		expect(screen.getByRole("button", { name: "Skip, set up a project myself" })).toBeInTheDocument();
 	});
 
-	it("answers a tap in the timeline with its fixed reply, and offers the project actions above the chat box", () => {
+	it("answers a tap in the timeline with its fixed reply, then points at the add-project button", async () => {
 		render(<IntroChat />);
 		fireEvent.click(screen.getByRole("button", { name: "Run more than one coding agent at a time" }));
 		expect(screen.getByText("Run more than one coding agent at a time").dataset.role).toBe("user");
 		expect(screen.getByText(/That's the main thing Orchestrator does/).dataset.role).toBe("assistant");
 		expect(screen.queryByRole("button", { name: "Spend less time watching agents" })).toBeNull();
-		expect(screen.getByRole("button", { name: "Open a folder" })).toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "Clone a repo" })).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Open a folder" })).toBeNull();
+		expect(await pointedAt()).toEqual([{ target: "add-project", note: "Add your first project here", opts: { fromChat: true } }]);
 		expect(sent("ao.onboarding.chat_problem_picked")).toEqual([{ problem: "parallel", input: "tap" }]);
 		expect(apiClient.POST).not.toHaveBeenCalled();
 	});
 
-	it("asks a signed-out person to sign in for the phone app, and not a signed-in one", () => {
+	it("points a signed-out person at Sign in for the phone app, and a signed-in one at add project", async () => {
 		const view = render(<IntroChat />);
 		fireEvent.click(screen.getByRole("button", { name: "Check on my agents from my phone" }));
 		expect(screen.getByText(/so sign in first/)).toBeInTheDocument();
-		fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
-		expect(cloud.signIn).toHaveBeenCalledOnce();
+		expect((await pointedAt()).map(({ target }) => target)).toEqual(["cloud-sign-in"]);
 		view.unmount();
 
+		highlight.mockClear();
 		closeIntroChat();
 		openIntroChat();
 		cloud.status = "authenticated";
 		render(<IntroChat />);
 		fireEvent.click(screen.getByRole("button", { name: "Check on my agents from my phone" }));
 		expect(screen.getByText(/You're signed in/)).toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
+		expect((await pointedAt()).map(({ target }) => target)).toEqual(["add-project"]);
 	});
 
-	it("opens the same folder picker and clone dialog as the Add Project tiles", () => {
+	it("counts a click on the outlined add-project button as a project from the chat", () => {
 		render(<IntroChat />);
 		fireEvent.click(screen.getByRole("button", { name: "Not sure yet, show me what it does" }));
-		fireEvent.click(screen.getByRole("button", { name: "Clone a repo" }));
-		expect(screen.getByTestId("flow").dataset.source).toBe("clone");
-		fireEvent.click(screen.getByRole("button", { name: "Open a folder" }));
-		expect(screen.getByTestId("flow").dataset.source).toBe("local");
-		expect(sent("ao.onboarding.chat_offer_clicked")).toEqual([{ action: "clone", messages_sent: 1 }, { action: "local_folder", messages_sent: 1 }]);
+		noteIntroChatHighlightClicked("add-project");
 		expect(JSON.parse(window.localStorage.getItem("ao.guidedTour") ?? "null")).toMatchObject({ entry: "chat" });
 	});
 
@@ -150,7 +151,9 @@ describe("IntroChat", () => {
 		workspaces.data = [{ id: "standalone", kind: "standalone", name: "Scratchpad", path: "", sessions: [{ id: "ao-9" }] }];
 		view.rerender(<IntroChat />);
 		expect(screen.getByTestId("session-chat").dataset.session).toBe("ao-9");
-		expect(screen.getByRole("button", { name: "Open a folder" })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Skip, set up a project myself" })).toBeInTheDocument();
+		// The agent points at the app itself when it suggests starting.
+		expect(highlight).not.toHaveBeenCalled();
 	});
 
 	it("falls back at once when the agent cannot start", async () => {
@@ -187,6 +190,7 @@ describe("IntroChat", () => {
 		});
 		expect(screen.getByTestId("session-chat")).toHaveTextContent(EXPLORING);
 		expect(sent("ao.onboarding.chat_reply_failed")).toEqual([expect.objectContaining({ error_code: "REPLY_TIMEOUT" })]);
+		expect((await pointedAt()).map(({ target }) => target)).toEqual(["add-project"]);
 	});
 
 	it("opens the orchestrator of a project the agent added", async () => {

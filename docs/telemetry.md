@@ -1504,7 +1504,6 @@ The chat's typed text is never sent: only closed values, counts and buckets.
 | `ao.onboarding.chat_message_sent` | Each later message the person types | `message_index` (2 for the second message), `typed_length_bucket` |
 | `ao.onboarding.chat_reply_failed` | The chat's agent did not start, or sent no reply within 15 seconds; the fixed "Not sure yet" reply shows instead | `error_code` (an API code, or `REPLY_TIMEOUT`), `harness`, `duration_ms` |
 | `ao.onboarding.chat_skipped` | The chat's Skip link: Home with Add Project, as control | `messages_sent`, `answered`, `time_on_step_ms` |
-| `ao.onboarding.chat_offer_clicked` | Open a folder, Clone a repo, or (after the phone answer, signed out) Sign in | `action` (`local_folder`, `clone`, `sign_in`), `messages_sent` |
 
 - `typed_length_bucket` is `1_20`, `21_80`, `81_200` or `201_plus` characters.
 - `onboarding_variant` (`chat`, `control`) is on every `ao.onboarding.*` event
@@ -1513,7 +1512,7 @@ The chat's typed text is never sent: only closed values, counts and buckets.
   desktop renderer event for 30 days after it was picked, kept on this
   machine, and set as a person property at AO Cloud sign-in (anonymous
   events drop `$set`).
-- `entry` on `tour_project`'s `step_completed`: `chat` (the chat's buttons),
+- `entry` on `tour_project`'s `step_completed`: `chat` (a click on the add project button the chat or its agent outlined),
   `chat_agent` (a project added while the chat was open, not through Add
   Project: the chat's agent ran `ao project add`), `dialog` (the Add Project
   onboarding opened, or the one Skip opened), or `other`.

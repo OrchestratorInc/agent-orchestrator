@@ -1,5 +1,5 @@
 import { APP_HIGHLIGHT_GLOBAL, APP_HIGHLIGHT_NOTE_MAX, isAppHighlightTarget, type AppHighlightReply, type AppHighlightTarget } from "../../shared/app-highlight";
-import { getIntroChat } from "./intro-chat";
+import { getIntroChat, noteIntroChatHighlightClicked } from "./intro-chat";
 import { captureRendererEvent } from "./telemetry";
 
 // `ao app highlight <target>`: a pulsing outline and an optional one-line note
@@ -32,16 +32,23 @@ export function visibleTarget(target: AppHighlightTarget, root: Document = docum
 	});
 }
 
-function report(target: AppHighlightTarget, sessionId: string, outcome: Outcome) {
-	const source = sessionId && sessionId === getIntroChat().sessionId ? "onboarding_chat" : "session";
-	void captureRendererEvent("ao.app.highlight_shown", { target, source, outcome });
+/** The onboarding chat's own highlights (`fromIntroChat`) and its agent's count as the chat's. */
+function fromIntroChat(sessionId: string, fromChat: boolean): boolean {
+	return fromChat || Boolean(sessionId && sessionId === getIntroChat().sessionId);
 }
 
-export function showAppHighlight(target: AppHighlightTarget, note: string, sessionId: string): AppHighlightReply {
+function report(target: AppHighlightTarget, chat: boolean, outcome: Outcome) {
+	void captureRendererEvent("ao.app.highlight_shown", { target, source: chat ? "onboarding_chat" : "session", outcome });
+	// A click on what the chat pointed at is how its first project starts.
+	if (chat && outcome === "clicked") noteIntroChatHighlightClicked(target);
+}
+
+export function showAppHighlight(target: AppHighlightTarget, note: string, sessionId: string, { fromChat = false }: { fromChat?: boolean } = {}): AppHighlightReply {
+	const chat = fromIntroChat(sessionId, fromChat);
 	active?.end("timed_out");
 	const element = visibleTarget(target);
 	if (!element) {
-		report(target, sessionId, "not_visible");
+		report(target, chat, "not_visible");
 		return "not_visible";
 	}
 	const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
@@ -118,7 +125,7 @@ export function showAppHighlight(target: AppHighlightTarget, note: string, sessi
 		window.removeEventListener("resize", place);
 		pulse?.cancel();
 		layer.remove();
-		report(target, sessionId, outcome);
+		report(target, chat, outcome);
 	};
 	document.addEventListener("pointerdown", onPointer, true);
 	active = { end };

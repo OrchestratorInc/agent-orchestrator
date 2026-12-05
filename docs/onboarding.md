@@ -6,10 +6,11 @@ desktop install lands on one of two things:
 - `chat`: a short chat on Home, drawn with the app's own chat. Before
   anything is typed it is the New chat surface: the opening question as its
   heading, four answers as its chips, the normal chat box, and "Skip, set up a
-  project myself". After the first reply, "Open a folder" and "Clone a repo"
-  (the same folder picker and clone dialog as the Add Project tiles) sit above
-  the chat box. The first typed message starts the onboarding agent and the
-  page becomes that session's real chat.
+  project myself". The chat has no buttons of its own: after a reply it
+  outlines the sidebar's add project (+) button with `ao app highlight` (Sign
+  in first after the phone answer when signed out), and its agent does the
+  same when it suggests starting. The first typed message starts the
+  onboarding agent and the page becomes that session's real chat.
 - `control`: Home with the Add Project dialog open (the old landing).
 
 Skip in the chat lands exactly where control does. The chat shows once per
