@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { HoverCardContent } from "../ui/hover-card";
 import { Skeleton } from "../ui/skeleton";
@@ -18,14 +19,15 @@ export function MarkdownFrontmatterPreview({ path, source }: { path: string; sou
 		staleTime: 30_000,
 		queryFn: ({ signal }) => loadMarkdownPreviewText(source, path, { client: cloud.client, ready: cloud.ready, signal }),
 	});
-	if (source.kind === "cloud" && !cloud.ready) return <UnavailableCard message={t("files.error.loadFile")} />;
-	if (query.isPending) return <LoadingCard />;
+	const showLoading = useDelayedPending(query.isPending);
+	if (source.kind === "cloud" && !cloud.ready) return <LoadingCard />;
+	if (query.isPending) return showLoading ? <LoadingCard /> : null;
 	if (query.isError || query.data == null) return <UnavailableCard message={t("files.error.loadFile")} />;
 	const meta = parseMarkdownFrontmatter(query.data);
 	if (meta.status === "malformed") return <UnavailableCard message={t("markdownPreview.frontmatterReadFailed")} />;
 	const name = meta.name ? clampPreviewText(meta.name) : undefined;
 	const description = meta.description ? clampPreviewText(meta.description) : undefined;
-	if (!name && !description) return <UnavailableCard message="No name or description." />;
+	if (!name && !description) return null;
 	return (
 		<HoverCardContent collisionPadding={8} sideOffset={6} className="max-h-48 overflow-y-auto p-3">
 			<div className="space-y-1" role="status" aria-label={[name, description].filter(Boolean).join(". ")}>
@@ -34,6 +36,19 @@ export function MarkdownFrontmatterPreview({ path, source }: { path: string; sou
 			</div>
 		</HoverCardContent>
 	);
+}
+
+function useDelayedPending(pending: boolean, delayMs = 150) {
+	const [elapsed, setElapsed] = useState(false);
+	useEffect(() => {
+		if (!pending) {
+			setElapsed(false);
+			return;
+		}
+		const timer = setTimeout(() => setElapsed(true), delayMs);
+		return () => clearTimeout(timer);
+	}, [pending, delayMs]);
+	return pending && elapsed;
 }
 
 function LoadingCard() {
