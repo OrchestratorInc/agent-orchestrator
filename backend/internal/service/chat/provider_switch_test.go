@@ -205,12 +205,27 @@ func limitAutomatedTurnWithMessageQueued(t *testing.T, h *harness) {
 		}
 		return states[domain.TurnStateFailed] == 1 && states[domain.TurnStateQueued] == 1 && states[domain.TurnStateRunning] == 0
 	})
+	// The failed row can land before the controller clears its pending turn; a
+	// switch in between would be refused as busy, which is not what these test.
+	awaitControllerReady(t, h)
 	conversation, err := h.st.ConversationForSession(ctx, testSession)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if held, err := h.st.ConversationQueueHeld(ctx, conversation.ID, h.now()); err != nil || held {
 		t.Fatalf("stored queue hold = %v, %v; the scenario needs a limit with no stored hold", held, err)
+	}
+}
+
+// awaitControllerReady waits until the chat's controller has nothing pending.
+func awaitControllerReady(t *testing.T, h *harness) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for h.ctrl.State() != ports.ChatControllerReady {
+		if time.Now().After(deadline) {
+			t.Fatalf("controller state = %v, want ready", h.ctrl.State())
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 
@@ -308,6 +323,81 @@ func TestPlainProviderSwitchMovesAChatWhoseAutomatedTurnHitAUsageLimit(t *testin
 	}
 	if queued := queuedTurns(t, h); queued != 1 {
 		t.Fatalf("queued turns after the switch = %d, want the user's message kept", queued)
+	}
+}
+
+// A Codex child keeps running after its parent turn completes, with nothing pending
+// on the controller. If a newer automated turn then fails while the user's message
+// waits, the failed turn alone must not admit the switch: closing the source for it
+// would kill the child's work.
+func TestProviderSwitchRefusesAFailedAutomatedTurnWhileAChildStillRuns(t *testing.T) {
+	h, _, _ := newEditHarness(t, false)
+	ctx := context.Background()
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "check the build", Origin: domain.MessageOriginAutomation}); err != nil {
+		t.Fatalf("Send parent: %v", err)
+	}
+	h.conv.emit(
+		ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-1", ProviderConversationID: "thread-1"},
+		ports.ChatEvent{
+			Kind: ports.ChatEventActivityCompleted, ProviderTurnID: "provider-turn-1", ProviderItemID: "call-spawn",
+			ActivityKind: domain.ActivityKindMCPTool, ActivityStatus: domain.ActivityStatusCompleted, Summary: "Check the build",
+			Detail: []byte(`{"providerToolName":"spawnAgent","background":true}`),
+		},
+		ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-child-1", ProviderConversationID: "child-thread-1"},
+		ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1", ProviderConversationID: "thread-1", TurnState: domain.TurnStateCompleted},
+	)
+	awaitControllerReady(t, h)
+	// The child's turn exists before the next prompt is sent, and is older than it.
+	h.awaitSnapshot(t, func(snapshot store.ConversationSnapshot) bool {
+		for _, turn := range snapshot.Turns {
+			if turn.ProviderTurnID == "provider-child-1" && turn.State == domain.TurnStateRunning {
+				return true
+			}
+		}
+		return false
+	})
+	h.advance(time.Minute)
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "unresolved review comments on your PR", Origin: domain.MessageOriginAutomation}); err != nil {
+		t.Fatalf("Send automated: %v", err)
+	}
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-2", ProviderConversationID: "thread-1"})
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "queued behind it", Origin: domain.MessageOriginHuman}); err != nil {
+		t.Fatalf("Send queued: %v", err)
+	}
+	h.conv.emit(ports.ChatEvent{
+		Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-2", ProviderConversationID: "thread-1",
+		TurnState: domain.TurnStateFailed, Err: errors.New(timedUsageLimit),
+	})
+	h.awaitSnapshot(t, func(snapshot store.ConversationSnapshot) bool {
+		states := map[domain.TurnState]int{}
+		for _, turn := range snapshot.Turns {
+			states[turn.State]++
+		}
+		return states[domain.TurnStateFailed] == 1 && states[domain.TurnStateQueued] == 1
+	})
+	awaitControllerReady(t, h)
+	conversation, err := h.st.ConversationForSession(ctx, testSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if running, err := h.st.ListVisibleRunningTurnProviderIDs(ctx, conversation.ID); err != nil || len(running) == 0 {
+		t.Fatalf("running turns = %v, %v; the scenario needs the child still running", running, err)
+	}
+	// The failed turn is the latest one that ran, so only the running child can
+	// stop the switch here.
+	if held, err := h.st.ConversationQueueHeldByFailedTurn(ctx, conversation.ID); err != nil || !held {
+		t.Fatalf("failed latest turn = %v, %v; the scenario needs the newer automated failure to be the latest", held, err)
+	}
+
+	err = h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{
+		TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "child-running",
+	})
+	var refusal *domain.ProviderSwitchError
+	if !errors.As(err, &refusal) || refusal.Kind != domain.ProviderSwitchRefusalBusy || !errors.Is(err, chatsvc.ErrTurnRunning) {
+		t.Fatalf("switch with a child still running = %v, want a busy refusal", err)
+	}
+	if record, found, err := h.st.GetSession(ctx, testSession); err != nil || !found || record.Harness != domain.HarnessCodex {
+		t.Fatalf("session = %+v found=%v err=%v, want it left on Codex", record, found, err)
 	}
 }
 

@@ -2713,8 +2713,18 @@ func (c *Controller) beginIdleBranchHandoff(ctx context.Context, queueHoldMaySta
 				return fmt.Errorf("check queue hold before provider switch: %w", err)
 			}
 			if !held {
-				if held, err = queueHeldByFailedTurn(ctx, c.store, c.conversation.ID); err != nil {
-					return fmt.Errorf("check failed turn before provider switch: %w", err)
+				// A turn can still run with nothing pending here: a Codex child keeps
+				// working after its parent completes. Closing the source for the switch
+				// would kill it, so a failure only holds the queue with none running,
+				// as heldQueueMayStay requires for the cold switch.
+				running, err := c.store.ListVisibleRunningTurnProviderIDs(ctx, c.conversation.ID)
+				if err != nil {
+					return fmt.Errorf("read running chat turns before provider switch: %w", err)
+				}
+				if len(running) == 0 {
+					if held, err = queueHeldByFailedTurn(ctx, c.store, c.conversation.ID); err != nil {
+						return fmt.Errorf("check failed turn before provider switch: %w", err)
+					}
 				}
 			}
 		}
