@@ -350,11 +350,19 @@ func clipStrings(value any, limit int) any {
 	case map[string]any:
 		out := make(map[string]any, len(v))
 		for key, item := range v {
-			out[key] = clipStrings(item, limit)
+			if isID(key) {
+				out[key] = item
+			} else {
+				out[key] = clipStrings(item, limit)
+			}
 		}
 		return out
 	}
 	return value
+}
+
+func isID(key string) bool {
+	return key == "id" || strings.HasSuffix(key, "Id")
 }
 
 func acknowledgement(value any) map[string]any {
@@ -363,12 +371,15 @@ func acknowledgement(value any) map[string]any {
 	for key, item := range object {
 		switch v := item.(type) {
 		case string:
-			ack[key] = clip(v, 64)
+			if !isID(key) {
+				v = clip(v, 64)
+			}
+			ack[key] = v
 		case json.Number, bool:
 			ack[key] = v
 		case map[string]any:
 			if id, ok := v["id"].(string); ok {
-				ack[key] = map[string]any{"id": clip(id, 64)}
+				ack[key] = map[string]any{"id": id}
 			}
 		}
 	}

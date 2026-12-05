@@ -213,10 +213,13 @@ func TestAWriteOverTheCapStillReportsSuccess(t *testing.T) {
 	envJSON, _ := json.Marshal(env)
 	env["automation"] = map[string]any{"id": "auto-1"}
 	topLevel, _ := json.Marshal(env)
+	longID := strings.Repeat("a", 120)
+	notes, _ := json.Marshal(slices.Repeat([]string{strings.Repeat("n", 400)}, 300))
 	for name, c := range map[string]struct{ response, want string }{
 		"one long prompt":       {`{"automation":{"id":"auto-1","prompt":"` + strings.Repeat("p", 60_000) + `"}}`, `"id":"auto-1"`},
 		"many short filters":    {`{"automation":{"id":"auto-1","hookFilters":` + string(filters) + `}}`, `"automation":{"id":"auto-1"}`},
-		"many short map values": {`{"automation":{"id":"auto-1","env":` + string(envJSON) + `}}`, `"automation":{"id":"auto-1"}`},
+		"many long notes":       {`{"automation":{"id":"` + longID + `","notes":` + string(notes) + `}}`, `"id":"` + longID + `"`},
+		"many short map values": {`{"automation":{"id":"` + longID + `","env":` + string(envJSON) + `}}`, `"automation":{"id":"` + longID + `"}`},
 		"many top-level fields": {string(topLevel), `{"cut":"The action completed.`},
 	} {
 		t.Run(name, func(t *testing.T) {
