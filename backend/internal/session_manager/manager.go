@@ -26,6 +26,7 @@ import (
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/modelcatalog"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/attachmentstore"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/canvas"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/config"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
@@ -645,6 +646,9 @@ type Manager struct {
 	// commitAttribution reports the Orchestrator attribution beta; nil is off.
 	commitAttributionMu sync.Mutex
 	commitAttribution   func(context.Context) bool
+	// canvas reports the design canvas setting; nil is off.
+	canvasMu sync.Mutex
+	canvas   func(context.Context) bool
 	// skillSharing reports the skill sharing setting; nil is off.
 	skillSharingMu sync.Mutex
 	skillSharing   func(context.Context) bool
@@ -7772,6 +7776,19 @@ func (m *Manager) cleanupArtifactDir(id domain.SessionID) {
 	}
 	if err := os.RemoveAll(dir); err != nil {
 		m.logger.Warn("artifact dir cleanup failed", "session", id, "path", dir, "err", err)
+	}
+	m.cleanupCanvasDir(id)
+}
+
+// cleanupCanvasDir removes a session's design canvas (its frames' pages and
+// comments) with its artifacts: it goes wherever the session's folders go.
+func (m *Manager) cleanupCanvasDir(id domain.SessionID) {
+	dir, err := canvas.Dir(m.dataDir, id)
+	if err != nil {
+		return
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		m.logger.Warn("canvas dir cleanup failed", "session", id, "path", dir, "err", err)
 	}
 }
 

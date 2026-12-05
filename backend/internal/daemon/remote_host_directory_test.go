@@ -106,3 +106,32 @@ func TestAddressPublisherReportsARefusedLinkUntilALinkNudgesIt(t *testing.T) {
 	}
 	waitFor(false)
 }
+
+func TestAccountListingAddressIsTheTailnetWhileUseTailscaleIsOn(t *testing.T) {
+	path := mobilebridge.Path(t.TempDir())
+	none := func() []string { return nil }
+	bridge := &controllers.BridgeService{
+		LAN: &fakeLAN{started: true, port: 3011}, ConfigPath: path, HostID: "h_test",
+		Tunnel: fakeQuickTunnel{}, PickLANHosts: none, PickTailscaleHosts: none,
+		QueryTS: func() mobilebridge.TailscaleInfo {
+			return mobilebridge.TailscaleInfo{Name: "mac.tail1234.ts.net", CertsEnabled: true}
+		},
+		ServeTarget: func() int { return 3011 },
+	}
+	hash := strings.Repeat("a", 64)
+	for _, tc := range []struct {
+		useTailscale bool
+		want         string
+	}{
+		{false, "https://quick.trycloudflare.com:443"},
+		{true, "https://mac.tail1234.ts.net:443"},
+	} {
+		state := mobilebridge.State{Enabled: true, Password: "secret12", AccountTokenHash: hash, SecurePairing: true, UseTailscale: tc.useTailscale, NoPublicTunnel: tc.useTailscale}
+		if err := mobilebridge.Save(path, state); err != nil {
+			t.Fatal(err)
+		}
+		if got, gotHash := accountListingAddress(bridge); got != tc.want || gotHash != hash {
+			t.Errorf("useTailscale=%v: got %q, %q; want %q", tc.useTailscale, got, gotHash, tc.want)
+		}
+	}
+}

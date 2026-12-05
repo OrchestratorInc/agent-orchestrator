@@ -84,6 +84,37 @@ func TestSettingsSkillSharingRequiresBoolean(t *testing.T) {
 	}
 }
 
+type canvasSettingsService struct {
+	hibernationSettingsService
+	canvas bool
+}
+
+func (s *canvasSettingsService) SetCanvas(_ context.Context, enabled bool) (settingssvc.Snapshot, error) {
+	s.canvas = enabled
+	s.calls++
+	return settingssvc.Snapshot{Canvas: enabled}, nil
+}
+
+func TestSettingsCanvasRequiresBoolean(t *testing.T) {
+	svc := &canvasSettingsService{}
+	c := &SettingsController{Svc: svc}
+	patch := func(body string) int {
+		w := httptest.NewRecorder()
+		c.setCanvas(w, httptest.NewRequest(http.MethodPatch, "/api/v1/settings/canvas", strings.NewReader(body)))
+		return w.Code
+	}
+	for _, body := range []string{`{}`, `{"enabled":null}`, `{"enabled":"true"}`} {
+		if code := patch(body); code != http.StatusBadRequest || svc.calls != 0 {
+			t.Fatalf("body=%s status=%d calls=%d", body, code, svc.calls)
+		}
+	}
+	for _, enabled := range []bool{true, false} {
+		if code := patch(`{"enabled":` + strconv.FormatBool(enabled) + `}`); code != http.StatusOK || svc.canvas != enabled {
+			t.Fatalf("enabled=%v status=%d stored=%v", enabled, code, svc.canvas)
+		}
+	}
+}
+
 type versionRefreshSettingsService struct {
 	hibernationSettingsService
 	refresh bool

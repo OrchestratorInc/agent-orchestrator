@@ -112,6 +112,9 @@ type conversation struct {
 	canDeleteFork        bool
 	// task ID to reference-only native session alias; guarded by mu.
 	backgroundAgentSessions map[string]string
+	// rewriteUpdate is the binding's rewrite of each session update, or nil.
+	// See Config.RewriteUpdates.
+	rewriteUpdate UpdateRewriter
 	// announcedSubagents files subagents the agent announces over ACP;
 	// announced holds the children it announced, by session, and
 	// announcedLaunches the launches seen, oldest first. Guarded by mu. See
@@ -146,6 +149,7 @@ type conversation struct {
 	accepted          map[string]persistentInteractionCommand
 	messages          map[string]string
 	thoughts          map[string]string
+	thoughtParents    map[string]string // launch of each child's reasoning, kept when it settles
 	nestedMessages    map[string]nestedMessageState
 	tools             map[string]*toolState
 	turnDiffs         *turnDiffAccumulator
@@ -154,6 +158,13 @@ type conversation struct {
 	configOptions     []ports.ChatConfigOption
 	skills            []ports.ChatSkill
 	skillsKnown       bool
+	// childSessions follows subagents that run as sessions of their own, with
+	// the launch environment and workspace their sessions load with; children
+	// is what is known of them. See child_sessions.go.
+	childSessions *ChildSessions
+	childEnv      map[string]string
+	childCwd      string
+	children      *childSessionState
 	// subagentRecords reads subagents the agent records only in its own store,
 	// with the launch environment and workspace it reads them under;
 	// recordFollower is what is known of them. See subagent_records.go.
@@ -379,7 +390,15 @@ type conversation struct {
 	// delivery; normalization of replay batches does not hold it.
 	replayMu      sync.Mutex
 	replaying     bool
-	replayUpdates []acpsdk.SessionNotification
+	replayUpdates []replayUpdate
+}
+
+// replayUpdate is a captured replay notification and the event index it
+// numbers from, shared by the updates one notification was rewritten into;
+// nil for a notification of its own.
+type replayUpdate struct {
+	params     acpsdk.SessionNotification
+	eventIndex *int
 }
 
 var _ ports.ChatConversation = (*conversation)(nil)
@@ -422,6 +441,7 @@ func newConversation(
 		capabilities:     make(ports.ChatCapabilities),
 		messages:         make(map[string]string),
 		thoughts:         make(map[string]string),
+		thoughtParents:   make(map[string]string),
 		nestedMessages:   make(map[string]nestedMessageState),
 		tools:            make(map[string]*toolState),
 		events:           make(chan ports.ChatEvent, eventBuffer),
@@ -2401,6 +2421,7 @@ func (c *conversation) settleOpenItems(turnID string, keepOpen map[string]bool, 
 	c.mu.Lock()
 	messages := maps.Clone(c.messages)
 	thoughts := maps.Clone(c.thoughts)
+	thoughtParents := maps.Clone(c.thoughtParents)
 	nestedMessages := maps.Clone(c.nestedMessages)
 	liveTools := c.tools
 	tools := make(map[string]toolState, len(liveTools))
@@ -2421,9 +2442,14 @@ func (c *conversation) settleOpenItems(turnID string, keepOpen map[string]bool, 
 	thoughtIDs := sortedKeys(thoughts)
 	for _, id := range thoughtIDs {
 		text := thoughts[id]
-		c.emit(ports.ChatEvent{Kind: ports.ChatEventActivityCompleted, ProviderTurnID: turnID,
+		event := ports.ChatEvent{Kind: ports.ChatEventActivityCompleted, ProviderTurnID: turnID,
 			ProviderItemID: id, ActivityKind: domain.ActivityKindReasoning,
-			ActivityStatus: activityStatus, Summary: "Reasoning", Text: text})
+			ActivityStatus: activityStatus, Summary: "Reasoning", Text: text}
+		if parent := thoughtParents[id]; parent != "" {
+			// The completion's detail replaces the start's, so it keeps the link.
+			event.Detail = reasoningDetail(parent)
+		}
+		c.emit(event)
 	}
 	nestedIDs := sortedKeys(nestedMessages)
 	for _, id := range nestedIDs {
