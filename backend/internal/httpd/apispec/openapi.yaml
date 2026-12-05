@@ -6213,6 +6213,17 @@ paths:
   /api/v1/devices:
     get:
       operationId: getDeviceStatus
+      parameters:
+      - description: 'When true, skip platform availability and the device list (both
+          empty), which take the device tools most of a second to answer: enough to
+          tell whether device support is on.'
+        in: query
+        name: summary
+        schema:
+          description: 'When true, skip platform availability and the device list
+            (both empty), which take the device tools most of a second to answer:
+            enough to tell whether device support is on.'
+          type: boolean
       responses:
         "200":
           content:
@@ -14145,6 +14156,15 @@ paths:
         schema:
           description: Session identifier, e.g. project-1.
           type: string
+      - description: 'Which of the session''s devices: ios or android.'
+        in: query
+        name: platform
+        schema:
+          description: 'Which of the session''s devices: ios or android.'
+          enum:
+          - ios
+          - android
+          type: string
       responses:
         "200":
           content:
@@ -14188,7 +14208,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Service Unavailable
-      summary: Get the device a session holds
+      summary: Get the devices a session holds (one per platform at most)
       tags:
       - devices
   /api/v1/sessions/{sessionId}/device/button:
@@ -14339,6 +14359,15 @@ paths:
         required: true
         schema:
           description: Session identifier, e.g. project-1.
+          type: string
+      - description: 'Which of the session''s devices: ios or android.'
+        in: query
+        name: platform
+        schema:
+          description: 'Which of the session''s devices: ios or android.'
+          enum:
+          - ios
+          - android
           type: string
       responses:
         "200":
@@ -14655,6 +14684,15 @@ paths:
         required: true
         schema:
           description: Session identifier, e.g. project-1.
+          type: string
+      - description: 'Which of the session''s devices: ios or android.'
+        in: query
+        name: platform
+        schema:
+          description: 'Which of the session''s devices: ios or android.'
+          enum:
+          - ios
+          - android
           type: string
       responses:
         "200":
@@ -23822,6 +23860,13 @@ components:
       type: object
     CloseSessionDeviceRequest:
       properties:
+        platform:
+          description: Which of the session's devices; required when it holds one
+            of each.
+          enum:
+          - ios
+          - android
+          type: string
         shutdown:
           description: Also power the simulator or emulator off.
           type: boolean
@@ -28467,6 +28512,13 @@ components:
           description: Absolute path to a .app bundle (iOS) or .apk (Android).
           minLength: 1
           type: string
+        platform:
+          description: Which of the session's devices; required when it holds one
+            of each.
+          enum:
+          - ios
+          - android
+          type: string
       required:
       - path
       type: object
@@ -28510,6 +28562,13 @@ components:
         appId:
           description: Bundle identifier (iOS) or package name (Android).
           minLength: 1
+          type: string
+        platform:
+          description: Which of the session's devices; required when it holds one
+            of each.
+          enum:
+          - ios
+          - android
           type: string
       required:
       - appId
@@ -29898,6 +29957,13 @@ components:
       properties:
         button:
           description: home, back or recents.
+          type: string
+        platform:
+          description: 'Which of the session''s devices (default: the only one, or
+            the most recently opened).'
+          enum:
+          - ios
+          - android
           type: string
       required:
       - button
@@ -31435,6 +31501,14 @@ components:
           - type: "null"
           - $ref: '#/components/schemas/DeviceLease'
             type: object
+          description: 'The lease asked for: of the platform named, the session''s
+            only one, or the most recently opened of two.'
+        leases:
+          description: Every device the session holds (at most one per platform),
+            oldest first. Set when reading the session's device.
+          items:
+            $ref: '#/components/schemas/DeviceLease'
+          type: array
       required:
       - lease
       type: object
@@ -32791,6 +32865,13 @@ components:
       type: object
     SetSessionDeviceQualityRequest:
       properties:
+        platform:
+          description: 'Which of the session''s devices (default: the only one, or
+            the most recently opened).'
+          enum:
+          - ios
+          - android
+          type: string
         quality:
           description: high, balanced or low.
           type: string
