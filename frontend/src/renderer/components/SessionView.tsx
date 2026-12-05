@@ -1764,8 +1764,14 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	}, [activateAuxiliaryTab, adjacentAuxiliaryTab, fileTabs.activePath, removeAuxiliaryTab, uiSessionId]);
 	const closeCenterFile = useCallback((path: string) => {
 		if (session?.cloud && dirtyFiles[path]) {
+			// ⌘W while a Save/Discard/Cancel question is open must not replace it:
+			// that question already covers this file, and a leave or quit waits
+			// on its answer.
+			if (pendingFileCloseRef.current) return;
 			activateCenterFile(path);
-			setPendingFileClose({ kind: "close", sessionId: uiSessionId, path });
+			const request: PendingFileClose = { kind: "close", sessionId: uiSessionId, path };
+			pendingFileCloseRef.current = request;
+			setPendingFileClose(request);
 			return;
 		}
 		finishCloseCenterFile(path);
@@ -2308,7 +2314,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		const sibling = selectedTabKey === key ? (members[index - 1] ?? members[index + 1]) : undefined;
 		if (key.startsWith("file:")) {
 			const path = key.slice("file:".length);
-			// An edited Cloud file asks first, whichever control closed it.
+			// An edited Cloud file asks first, whichever control closed it. Cloud
+			// files are never split (see splittableKeys), so no sibling waits on it.
 			if (session?.cloud && dirtyFiles[path]) {
 				closeCenterFile(path);
 				return;

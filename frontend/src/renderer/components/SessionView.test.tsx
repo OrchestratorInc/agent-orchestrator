@@ -7129,6 +7129,23 @@ describe("SessionView", () => {
 		publishRisk.mockRestore();
 	});
 
+	it.each(["quit", "leave"] as const)("keeps the %s question when ⌘W tries to close the edited file under it", async (intent) => {
+		editCloudFile();
+		let answer!: Promise<boolean>;
+		act(() => {
+			answer = intent === "quit" ? unsavedFileQuitGuard()!() : Promise.resolve(routeBlockerState.files!.shouldBlockFn(leaving));
+		});
+		const title = intent === "quit" ? "Save changes before quitting?" : "Save changes before leaving?";
+		expect(await screen.findByRole("dialog", { name: title })).toBeInTheDocument();
+		// ⌘W reaches the active file tab's close even with the dialog open.
+		fireEvent.click(screen.getByRole("button", { name: "Close cloud.ts", hidden: true }));
+		expect(screen.getByRole("dialog", { name: title })).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+		// The question still answers: quitting is refused, leaving stays blocked.
+		await expect(answer).resolves.toBe(intent === "leave");
+		expect(screen.getByTestId("cloud-file-workspace")).toBeInTheDocument();
+	});
+
 	it("drops the ⌘Q guard once the edits are gone", async () => {
 		const view = editCloudFile();
 		expect(unsavedFileQuitGuard()).not.toBeNull();
