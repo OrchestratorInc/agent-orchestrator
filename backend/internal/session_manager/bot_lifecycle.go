@@ -1,6 +1,7 @@
 package sessionmanager
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"os"
@@ -18,9 +19,12 @@ import (
 )
 
 // The bot path's own kill, restore, resume and cleanup. Each mirrors its
-// project counterpart for what a bot session has (a chat controller and a
-// folder of worktrees) and skips what it does not (terminals, imports, forks,
-// Cloud moves, workspace projects, reviewers).
+// project counterpart for what a bot session has (a chat controller, or for a
+// worker switched to Terminal UI a terminal, and a folder of worktrees) and
+// skips what it does not (imports, forks, Cloud moves, workspace projects,
+// reviewers). A worker's terminal launches, probes and stops through the
+// shared terminal code, which takes the bot's env and prompt from its
+// launchSource.
 
 // killBot ends a bot session. The caller holds the kill operation and has
 // checked for interface transitions. A worker's folder is removed unless it
@@ -31,7 +35,9 @@ func (m *Manager) killBot(ctx context.Context, rec domain.SessionRecord) (KillRe
 	id := rec.ID
 	m.stopPreviewBestEffort(ctx, id)
 	m.destroyBrowserBestEffort(ctx, id)
-	m.stopChatBestEffort(ctx, id)
+	if err := m.stopSessionController(ctx, rec); err != nil {
+		return KillResult{}, errors.Errorf("kill %s: runtime: %w", id, err)
+	}
 	if err := m.terminateReviewer(ctx, id, "cancelled by worker session termination"); err != nil {
 		return KillResult{}, errors.Errorf("kill %s: reviewer: %w", id, err)
 	}
@@ -347,14 +353,37 @@ func (m *Manager) restoreBot(ctx context.Context, rec domain.SessionRecord) (Res
 	if !rec.IsTerminated {
 		return RestoreResult{}, errors.Errorf("restore %s: %w", id, ErrNotRestorable)
 	}
-	if rec.Metadata.WorkspacePath == "" || strings.TrimSpace(rec.Metadata.ProviderConversationID) == "" {
+	if rec.Metadata.WorkspacePath == "" || (!botInTerminal(rec) && strings.TrimSpace(rec.Metadata.ProviderConversationID) == "") {
 		return RestoreResult{}, errors.Errorf("restore %s: %w", id, ErrIncompleteHandle)
 	}
 	src, err := m.placeBotSessionLocked(ctx, rec)
 	if err != nil {
 		return RestoreResult{}, errors.Errorf("restore %s: workspace: %w", id, err)
 	}
-	return m.resumeBot(ctx, "restore", rec, src, botResume{})
+	return m.relaunchBot(ctx, "restore", rec, src, false, botResume{})
+}
+
+// botInTerminal reports a bot worker switched to Terminal UI. Its runtime is
+// a terminal like a project session's, so it launches, probes and stops
+// through the shared terminal paths; everything else stays on the bot path.
+func botInTerminal(rec domain.SessionRecord) bool {
+	return domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeTUI
+}
+
+// relaunchBot starts a placed bot session's controller in its interface:
+// the bot path's Chat, or for a worker in Terminal UI the shared terminal
+// launch, which takes the bot's env and system prompt from its launch source.
+func (m *Manager) relaunchBot(ctx context.Context, operation string, rec domain.SessionRecord, src SessionSource, forceFresh bool, opts botResume) (RestoreResult, error) {
+	if !botInTerminal(rec) {
+		return m.resumeBot(ctx, operation, rec, src, opts)
+	}
+	var restart *ports.RuntimeHandle
+	if handle := runtimeHandle(rec.Metadata); handle.ID != "" && !rec.IsTerminated {
+		restart = &handle
+	}
+	return m.relaunchSessionWithPolicyAndGeneration(ctx, operation, rec, domain.ProjectRecord{}, workspaceInfo(rec), restart,
+		forceFresh, opts.requireNativeHistory, opts.generation,
+		cmp.Or(opts.historyPolicy, domain.SessionInterfaceTransitionHistoryStrict), nil)
 }
 
 // resumeBotRecord is the bot path of resumeAgentRecordWithReservedGeneration:
@@ -363,16 +392,20 @@ func (m *Manager) resumeBotRecord(ctx context.Context, operation string, rec dom
 	if rec.Metadata.WorkspacePath == "" {
 		return RestoreResult{}, errors.Errorf("%s %s: %w", operation, rec.ID, ErrIncompleteHandle)
 	}
-	if forceFresh {
-		rec.Metadata.ProviderConversationID = ""
-	} else if strings.TrimSpace(rec.Metadata.ProviderConversationID) == "" {
-		return RestoreResult{}, errors.Errorf("%s %s: %w", operation, rec.ID, ErrIncompleteHandle)
+	// A worker in Terminal UI needs no Chat conversation: the terminal launch
+	// handles a fresh start and a missing native id itself.
+	if !botInTerminal(rec) {
+		if forceFresh {
+			rec.Metadata.ProviderConversationID = ""
+		} else if strings.TrimSpace(rec.Metadata.ProviderConversationID) == "" {
+			return RestoreResult{}, errors.Errorf("%s %s: %w", operation, rec.ID, ErrIncompleteHandle)
+		}
 	}
 	src, err := m.placeBotSessionLocked(ctx, rec)
 	if err != nil {
 		return RestoreResult{}, relaunchFailed("workspace", errors.Errorf("%s %s: workspace: %w", operation, rec.ID, err))
 	}
-	return m.resumeBot(ctx, operation, rec, src, botResume{
+	return m.relaunchBot(ctx, operation, rec, src, forceFresh, botResume{
 		requireNativeHistory: requireNativeHistory,
 		generation:           reservedGeneration,
 	})
@@ -498,6 +531,8 @@ type botResume struct {
 	reconnectOnly        bool
 	generation           string
 	awakeTarget          *domain.AwakeAgentTarget
+	// historyPolicy is an interface switch's; empty is strict.
+	historyPolicy domain.SessionInterfaceTransitionHistoryPolicy
 }
 
 // resumeBot reattaches a bot session to its provider conversation: the bot
@@ -583,7 +618,7 @@ func (m *Manager) resumeBot(ctx context.Context, operation string, rec domain.Se
 		ProviderHandoff:                    providerHandoff,
 		ControllerGeneration:               opts.generation,
 		HistoryMode:                        historyMode,
-		HistoryPolicy:                      domain.SessionInterfaceTransitionHistoryStrict,
+		HistoryPolicy:                      cmp.Or(opts.historyPolicy, domain.SessionInterfaceTransitionHistoryStrict),
 		ControllerReady: func(started ChatStarted) (ChatControllerCommit, error) {
 			metadata := rec.Metadata
 			metadata.WorkspacePath = src.Folder
@@ -656,6 +691,9 @@ func (m *Manager) checkBotSessionHealth(ctx context.Context, rec domain.SessionR
 		m.rollbackSpawnSeedRow(ctx, rec.ID)
 		return nil
 	}
+	if botInTerminal(rec) {
+		return m.checkTerminalHealth(ctx, rec)
+	}
 	if m.chat == nil {
 		return ports.ErrChatUnsupported
 	}
@@ -682,6 +720,11 @@ func (m *Manager) reconcileBot(ctx context.Context, rec domain.SessionRecord) er
 	if rec.Metadata.WorkspacePath == "" {
 		m.rollbackSpawnSeedRow(ctx, rec.ID)
 		return nil
+	}
+	if botInTerminal(rec) {
+		if survived, err := m.terminalSurvived(ctx, rec); err != nil || survived {
+			return err
+		}
 	}
 	_, err := m.resumeBotRecord(ctx, "reconcile", rec, false, false, "")
 	if err == nil {

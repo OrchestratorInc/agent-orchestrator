@@ -417,6 +417,7 @@
 	"contextMeter.compactFailed": "Der Gesprächsverlauf konnte nicht komprimiert werden. Versuche es erneut.",
 	"agentSwitch.notOffered": "Für dieses Modell nicht verfügbar",
 	"agentSwitch.checkingPermissionModes": "Es wird geprüft, in welchen Berechtigungsmodi {{agent}} läuft. Gleich noch einmal senden.",
+	"agentSwitch.chatCheckFailed": "{{agent}} kann im Chat nicht starten: {{reason}}",
 	"agentSwitch.autoCompactHint": "Wann Claude Code die Unterhaltung selbst komprimiert.",
 	"agentSwitch.favoriteAgent": ", {{agent}}",
 	"agentSwitch.busy": "Der Agent arbeitet. Wechsle, sobald er untätig ist.",

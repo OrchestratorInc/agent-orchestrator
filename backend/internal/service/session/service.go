@@ -2277,7 +2277,9 @@ func mapSessionError(err error) error {
 			"Provider history can be used only after Orchestrator identifies a legacy text-only mismatch", nil)
 	case errors.Is(err, sessionmanager.ErrBotChatOnly):
 		return apierr.Conflict("BOT_CHAT_ONLY",
-			"A bot's sessions run in Chat only; they cannot switch to a terminal", nil)
+			"A bot's sessions start in Chat, and its home session stays there; its workers can switch to a terminal", nil)
+	case errors.Is(err, sessionmanager.ErrBotSessionBotDeleted):
+		return apierr.Conflict("BOT_DELETED", err.Error(), nil)
 	case errors.Is(err, sessionmanager.ErrBotRepoBroken):
 		return apierr.Conflict("BOT_REPO_BROKEN", err.Error(), nil)
 	case errors.Is(err, sessionmanager.ErrBotSpawnInvalid):

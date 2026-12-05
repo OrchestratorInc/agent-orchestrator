@@ -9,9 +9,12 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/sessionenv"
 )
 
 const (
@@ -287,7 +290,9 @@ func callSessionSpawn(ctx context.Context, s *server, args map[string]any) (any,
 	if id := stringArg(args, "requestId"); id != "" {
 		body["clientRequestId"] = id
 	}
-	if body["projectId"] == nil {
+	// A bot's session has no project: like `ao spawn` there, the daemon starts
+	// the bot's worker from the calling session.
+	if body["projectId"] == nil && os.Getenv(sessionenv.EnvBotID) == "" {
 		var own struct {
 			Session struct {
 				ProjectID string `json:"projectId"`
