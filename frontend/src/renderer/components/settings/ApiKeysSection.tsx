@@ -40,7 +40,8 @@ export function ApiKeysSection({ titleHidden }: { titleHidden?: boolean }) {
 		enabled: ready && orgId !== "",
 		queryFn: () => client.listServiceKeys(orgId),
 	});
-	const [creating, setCreating] = useState(false);
+	const identity = `${baseUrl}|${userId}|${orgId}`;
+	const [creatingFor, setCreatingFor] = useState<string | null>(null);
 	const [revoking, setRevoking] = useState<{ key: CloudCpServiceKey; orgId: string } | null>(null);
 	const [revokeBusy, setRevokeBusy] = useState(false);
 	const [revokeError, setRevokeError] = useState("");
@@ -84,7 +85,7 @@ export function ApiKeysSection({ titleHidden }: { titleHidden?: boolean }) {
 				titleHidden={titleHidden}
 				grouped
 				action={
-					<Button disabled={orgId === ""} onClick={() => setCreating(true)} size="sm" type="button" variant="quiet">
+					<Button disabled={orgId === ""} onClick={() => setCreatingFor(identity)} size="sm" type="button" variant="quiet">
 						<Plus aria-hidden="true" className="size-icon-base" />
 						{t("settings.apiKeys.new")}
 					</Button>
@@ -115,7 +116,7 @@ export function ApiKeysSection({ titleHidden }: { titleHidden?: boolean }) {
 					))
 				)}
 			</SettingsSection>
-			{creating ? <NewApiKeyDialog orgId={orgId} onClose={() => setCreating(false)} onCreated={() => void refresh()} /> : null}
+			{creatingFor === identity ? <NewApiKeyDialog orgId={orgId} onClose={() => setCreatingFor(null)} onCreated={() => void refresh()} /> : null}
 			<ConfirmDialog
 				open={revoking !== null}
 				onOpenChange={(open) => {

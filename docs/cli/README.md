@@ -74,7 +74,7 @@ This is the only time the secret is shown. Revoke it with `ao token revoke notes
 | Level | What it allows |
 | --- | --- |
 | `read` | Look: sessions, their history, PRs and reviews, projects, automations, agents, accounts, settings and reports. |
-| `operate` | Also run work: start, message, steer, interrupt, restore, rename, fork, switch and kill sessions; answer their questions and approvals; claim and merge PRs and resolve review threads; start and cancel reviews; add a project; create and edit automations. |
+| `operate` | Also run work: start, message, steer, interrupt, restore, rename, fork, switch and kill sessions; answer their questions and approvals; claim and merge PRs and resolve review threads; start and cancel reviews; add a project; create and edit automations and run one now. |
 | `manage` | Also change setup and delete: project settings, removing a project, deleting sessions, deleting automations, machine settings, the default account and moving a session to another account. |
 
 A token limited to projects is refused for any call that names another
@@ -127,8 +127,8 @@ $ AO_API_KEY=aok_... ao session ls --host cloud
 - `--project` is refused: a key works in its whole organization.
 - A key stops working when it is revoked, when it expires, and when you leave
   the organization.
-- A call the key's level does not allow exits `5` with `SERVICE_KEY_FORBIDDEN`;
-  `ao task` commands report it as a failed task.
+- A call the key's level does not allow exits `5` with `SERVICE_KEY_FORBIDDEN`,
+  and `ao task` commands also print it as a failed task.
 - What a key sends is marked `[via <key name>]`.
 - Settings › API keys in the desktop app does the same.
 
@@ -140,8 +140,9 @@ this machine.
 - A value that does not start with `aoa_` is refused with exit `5` and
   `AO_TOKEN is not an agent token`. It is never treated as no token.
 - A revoked or expired token is refused with exit `5` and `AGENT_TOKEN_INVALID`.
-- The `ao task` commands report both as a failed task instead; see
-  [Exit codes](#exit-codes-and---json).
+- The `ao task` commands exit `5` too, and print the task as `failed` with the
+  error in `reason`, except a refused `--dry-run`, which prints its `Refused.`
+  verdict; see [Exit codes](#exit-codes-and---json).
 - Inside an Orchestrator session the CLI does not send `AO_TOKEN`, so a token
   in a shell profile cannot limit the app's own sessions. `ao whoami` warns
   when it is set there.
@@ -286,10 +287,14 @@ this grant is read, and session.send needs operate
 | `4` | Still going when the wait ended. Do not start it again. |
 | `5` | Refused by the grant or the token. Do not retry; tell the person what was refused. |
 
-`ao task start`, `status` and `wait` report a refused call or a bad token as a
-failed task: exit `1`, with `GRANT_REFUSED`, `AGENT_TOKEN_INVALID`,
-`SERVICE_KEY_FORBIDDEN` or `AO_TOKEN is not an agent token` in `reason`. For `status` and `wait` the task
-itself may still be running.
+`ao task start`, `status` and `wait` print a refused call or a bad token as a
+failed task, with `GRANT_REFUSED`, `AGENT_TOKEN_INVALID`,
+`SERVICE_KEY_FORBIDDEN` or `AO_TOKEN is not an agent token` in `reason`, and
+exit `5`. When the output has a `taskId` (always for `status` and `wait`; for
+`start` when the refusal came after the task was submitted), the task was
+submitted and may still be running.
+A refused `ao task start --dry-run` prints the `Refused.` verdict shown in
+[`--dry-run`](#check-before-you-act---dry-run) instead, also with exit `5`.
 
 These commands print JSON with `--json`: `ao task start|status|wait`,
 `ao spawn`, `ao send`, `ao session get|ls|wait|history|kill|interrupt|restore|rename|delete|cleanup|fork`,
@@ -593,7 +598,7 @@ the report. Re-running skips rows that already exist.
 | `ao account default <account-id>`   | `POST /api/v1/agents/accounts/{id}/default`    |
 | `ao account show [<session-id>]`    | `GET /api/v1/agents/accounts/sessions/{id}`    |
 | `ao account switch <session-id> <account-id>` | `PUT /api/v1/agents/accounts/sessions/{id}`; `--wait` polls `GET /api/v1/sessions/{id}/interface-transition` |
-| `ao automation create/list/get/update/delete/runs` | `POST/GET/PATCH/DELETE /api/v1/automations` |
+| `ao automation create/list/get/update/delete/run/runs` | `POST/GET/PATCH/DELETE /api/v1/automations`, `POST /api/v1/automations/{id}/run` |
 | `ao bot ls` / `ao bot show <bot>`   | `GET /api/v1/bots`; `show` takes an id or a name |
 | `ao bot create <name> --agent <a> [--color <c>] [--worker-agent <a>] [--repo <path>]...` | `POST /api/v1/bots`; starts the bot's home session, whose folder gets a `REPOS.md` listing the bot's repos. Every bot works as an orchestrator |
 | `ao bot delete <bot> [--yes]`       | `DELETE /api/v1/bots/{id}`; the bot disappears at once, then its sessions are stopped and its folder removed in the background, keeping session folders with uncommitted changes (bots are never archived) |
@@ -625,7 +630,7 @@ the report. Re-running skips rows that already exist.
 | `ao session switch <id> [agent]` / `--from <agent> [agent]` `[--model <m>] [--effort <e>] [--permission <p>] [--force] [-m <text>]` | `--from` lists via `GET /api/v1/sessions?active=true`; each switch is `POST /api/v1/sessions/{id}/provider-switch`, then `POST /api/v1/sessions/{id}/send` for `-m` |
 | `ao orchestrator ls`                | `GET /api/v1/orchestrators`                    |
 | `ao send`                           | `POST /api/v1/sessions/{id}/send`; `--wait` then polls `GET /api/v1/sessions/{id}`. `--json` prints one object; with `--wait` it also holds the wait outcome and the agent's reply from `GET /api/v1/sessions/{id}/history?limit=1`. |
-| `ao task start "<brief>"`           | `POST /api/v1/agents/{id}/probe`, then `POST /api/v1/orchestrators` and `POST /api/v1/sessions/{id}/conversation/messages` (or `/send` for a TUI orchestrator); `--worker` uses `POST /api/v1/orchestrators/delegate`. The text output's agent, model and effort lines come from `GET /api/v1/sessions/{id}`. Exit 0 started, 1 failed or timed out, 2 usage error, 3 waiting on the user, 4 `--wait` ran out while still queued (do not resend). |
+| `ao task start "<brief>"`           | `POST /api/v1/agents/{id}/probe`, then `POST /api/v1/orchestrators` and `POST /api/v1/sessions/{id}/conversation/messages` (or `/send` for a TUI orchestrator); `--worker` uses `POST /api/v1/orchestrators/delegate`. The text output's agent, model and effort lines come from `GET /api/v1/sessions/{id}`. Exit 0 started, 1 failed or timed out, 2 usage error, 3 waiting on the user, 4 `--wait` ran out while still queued (do not resend), 5 refused by the grant or the token. |
 | `ao task status/wait <task-id>`     | `GET /api/v1/sessions/{id}` and `GET /api/v1/sessions/{id}/conversation` (paged with `beforeSequence`); a sign-in fix comes from `GET /api/v1/agents/auth-plans`. |
 | `ao report ...`                     | `POST /api/v1/reports`                         |
 | `ao preview [url]`                  | `POST /api/v1/sessions/{id}/preview`           |

@@ -72,8 +72,8 @@ func (c *commandContext) createCloudKey(ctx context.Context, out io.Writer, name
 		return writeJSON(out, res)
 	}
 	_, err = fmt.Fprintf(out,
-		"Made API key %s (%s): %s on Orchestrator Cloud, expires %s.\n\n  %s=%s\n\nThis is the only time the secret is shown. Use it with --host cloud. Revoke it with `ao token revoke %s --host cloud`.\n",
-		res.Key.Name, res.Key.ID, res.Key.Level, res.Key.expiry(), cloudKeyEnv, res.Secret, res.Key.Name)
+		"Made API key %s (%s): %s on Orchestrator Cloud, expires %s.\n\n  %s=%s\n\nThis is the only time the secret is shown. Use it with --host cloud. Revoke it with `ao token revoke %s%s`.\n",
+		res.Key.Name, res.Key.ID, res.Key.Level, res.Key.expiry(), cloudKeyEnv, res.Secret, res.Key.ID, c.hostFlags())
 	return err
 }
 
@@ -98,7 +98,7 @@ func (c *commandContext) listCloudKeys(ctx context.Context, out io.Writer, asJSO
 		}{keys})
 	}
 	if len(keys) == 0 {
-		_, err := fmt.Fprintln(out, "No Orchestrator Cloud API keys. Make one with `ao token create <name> --host cloud`.")
+		_, err := fmt.Fprintf(out, "No Orchestrator Cloud API keys. Make one with `ao token create <name>%s`.\n", c.hostFlags())
 		return err
 	}
 	writer := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
@@ -125,7 +125,7 @@ func (c *commandContext) revokeCloudKey(ctx context.Context, out io.Writer, idOr
 	matches := slices.DeleteFunc(keys, func(k cloudServiceKey) bool { return k.ID != idOrName && k.Name != idOrName })
 	switch {
 	case len(matches) == 0:
-		return fmt.Errorf("no Orchestrator Cloud API key of yours has the id or name %q; `ao token ls --host cloud` lists them", idOrName)
+		return fmt.Errorf("no Orchestrator Cloud API key of yours has the id or name %q; `ao token ls%s` lists them", idOrName, c.hostFlags())
 	case len(matches) > 1:
 		return errors.New(strconv.Itoa(len(matches)) + " of your API keys are named " + strconv.Quote(idOrName) + "; revoke one by id")
 	}

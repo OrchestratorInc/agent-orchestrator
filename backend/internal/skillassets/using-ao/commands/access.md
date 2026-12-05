@@ -25,7 +25,7 @@ A grant is a level, optionally limited to project ids, with an expiry.
 | Level | Allows |
 |---|---|
 | `read` | Look at sessions, projects, automations, accounts and settings |
-| `operate` | `read`, and run work: start, message, steer and stop sessions, answer their questions and approvals, merge PRs, run reviews, add a project, create and edit automations |
+| `operate` | `read`, and run work: start, message, steer and stop sessions, answer their questions and approvals, merge PRs, run reviews, add a project, create and edit automations, run an automation now |
 | `manage` | `operate`, and change setup or delete: project settings, removing projects, deleting automations, settings, accounts, deleting sessions |
 
 ## What you may run: ao actions
@@ -98,6 +98,21 @@ ao token revoke <id-or-name>
 - A name cannot start with `tok_`: that prefix marks a token id, and `revoke`
   takes either.
 - An empty `--project` value is refused: an empty limit would mean every project.
+- With a token limited to projects, name the project in each command
+  (`ao spawn --project api`). The CLI cannot pick it from the working
+  directory, because listing every project is refused.
+- A token limited to projects cannot run an action that reaches every project:
+  machine-wide settings, the default account, automations. It can read settings.
+- A token that has expired no longer holds its name or counts toward the
+  limit of 64 tokens.
+- `create` prints the secret once. Give it to the other agent as `AO_TOKEN`.
+  Never write it into a file in the repository, a commit, a PR or a chat message
+  that leaves the machine.
+- With remote access on (`ao remote-host`), the token also works from another
+  machine as `Authorization: Bearer aoa_...`, held to the same grant.
+
+A grant limits calls to the daemon. It does not confine a process that runs as
+the same OS user.
 
 ### Orchestrator Cloud API keys: ao token --host cloud
 
@@ -115,20 +130,5 @@ ao token revoke <id-or-name> --host cloud
 - A key does what the user who made it may do, capped by its level, and stops
   working when that user leaves the organization.
 - A program runs `--host cloud` commands with the key in `AO_API_KEY`, with no
-  `ao login`. A refused call exits `5` with `SERVICE_KEY_FORBIDDEN`; `ao task`
-  commands report it as a failed task.
-- With a token limited to projects, name the project in each command
-  (`ao spawn --project api`). The CLI cannot pick it from the working
-  directory, because listing every project is refused.
-- A token limited to projects cannot run an action that reaches every project:
-  machine-wide settings, the default account, automations. It can read settings.
-- A token that has expired no longer holds its name or counts toward the
-  limit of 64 tokens.
-- `create` prints the secret once. Give it to the other agent as `AO_TOKEN`.
-  Never write it into a file in the repository, a commit, a PR or a chat message
-  that leaves the machine.
-- With remote access on (`ao remote-host`), the token also works from another
-  machine as `Authorization: Bearer aoa_...`, held to the same grant.
-
-A grant limits calls to the daemon. It does not confine a process that runs as
-the same OS user.
+  `ao login`. A refused call exits `5` with `SERVICE_KEY_FORBIDDEN`, and
+  `ao task` commands also print it as a failed task.

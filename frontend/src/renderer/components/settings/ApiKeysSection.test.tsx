@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
 	listServiceKeys: vi.fn(),
 	createServiceKey: vi.fn(),
 	revokeServiceKey: vi.fn(),
+	orgId: "org-1",
 }));
 
 vi.mock("../../hooks/useCloudCp", () => ({
@@ -21,7 +22,7 @@ vi.mock("../../hooks/useCloudCp", () => ({
 		userId: "user-1",
 	}),
 }));
-vi.mock("../../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ org: { id: "org-1" } }) }));
+vi.mock("../../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ org: { id: mocks.orgId } }) }));
 
 const key = (over: Partial<CloudCpServiceKey> = {}): CloudCpServiceKey => ({
 	id: "k1",
@@ -37,19 +38,23 @@ const key = (over: Partial<CloudCpServiceKey> = {}): CloudCpServiceKey => ({
 });
 
 function renderSection() {
-	render(
-		<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const ui = () => (
+		<QueryClientProvider client={queryClient}>
 			<TooltipProvider>
 				<ApiKeysSection />
 			</TooltipProvider>
-		</QueryClientProvider>,
+		</QueryClientProvider>
 	);
+	const { rerender } = render(ui());
+	return () => rerender(ui());
 }
 
 describe("ApiKeysSection", () => {
 	beforeEach(async () => {
 		await appI18n.changeLanguage("en");
 		vi.clearAllMocks();
+		mocks.orgId = "org-1";
 	});
 
 	it("lists live keys with their level, last 4 characters and expiry", async () => {
@@ -84,6 +89,18 @@ describe("ApiKeysSection", () => {
 		await user.click(await screen.findByRole("menuitem", { name: "Never" }));
 		await user.click(screen.getByRole("button", { name: "Create key" }));
 		expect(mocks.createServiceKey).toHaveBeenCalledWith("org-1", { name: "Bot", level: "operate", expiresInDays: null });
+	});
+
+	it("closes the new key dialog when the organization changes", async () => {
+		const user = userEvent.setup();
+		mocks.listServiceKeys.mockResolvedValue({ keys: [] });
+		const rerender = renderSection();
+		await user.click(await screen.findByRole("button", { name: "New key" }));
+		await user.type(screen.getByLabelText("Name"), "CI deploys");
+		mocks.orgId = "org-2";
+		rerender();
+		await waitFor(() => expect(screen.queryByLabelText("Name")).not.toBeInTheDocument());
+		expect(mocks.createServiceKey).not.toHaveBeenCalled();
 	});
 
 	it("revokes a key after confirming", async () => {
