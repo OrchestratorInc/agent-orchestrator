@@ -248,12 +248,15 @@ export function useCloudConversation(input: {
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [orgId, sessionId]);
 
+	// Counts the person's choices, so a stored choice read before one doesn't replace it.
+	const choices = useRef(0);
 	useEffect(() => {
 		if (!orgId) return;
 		let cancelled = false;
+		const choicesAtRead = choices.current;
 		void readSettings(orgId, sessionId).then((value) => {
 			if (cancelled) return;
-			setSettings(value);
+			if (choices.current === choicesAtRead) setSettings(value);
 			setSettingsRead(`${orgId}/${sessionId}`);
 		});
 		return () => { cancelled = true; };
@@ -652,6 +655,7 @@ export function useCloudConversation(input: {
 	const chooseSettings = useCallback(async (next: CloudTurnSettings) => {
 		if (!orgId || lockedSettings) return;
 		const merged = { ...ownSettings, ...next };
+		choices.current++;
 		setSettings(merged);
 		await AsyncStorage.setItem(settingsKey(orgId, sessionId), JSON.stringify(merged)).catch(() => {});
 		// The owner's choice becomes the session's, so everyone in it runs with it.

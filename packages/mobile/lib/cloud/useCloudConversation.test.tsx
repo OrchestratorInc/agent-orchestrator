@@ -462,6 +462,22 @@ describe("a shared session's owner-set settings", () => {
 		expect(client.setSessionChatSettings).toHaveBeenCalledWith("org", "s1", { model: "sonnet" });
 	});
 
+	// The read started on open could land after the person chose, putting the
+	// old model back on their screen and in the turns they send.
+	it("keeps a choice made while the stored settings were still being read", async () => {
+		let answerRead: (value: string | null) => void = () => {};
+		storage.getItem = () => new Promise((resolve) => { answerRead = resolve; });
+		const client = withSettings();
+		await open(client);
+		await settle();
+		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: { model: "opus" } })));
+		await act(async () => { await chat.chooseSettings({ model: "sonnet" }); });
+		await act(async () => { answerRead(JSON.stringify({ model: "opus" })); });
+		await settle();
+		expect(chat.settings.model).toBe("sonnet");
+		expect(client.setSessionChatSettings).toHaveBeenLastCalledWith("org", "s1", { model: "sonnet" });
+	});
+
 	// A refused write left everyone else on the old settings, with nothing said and no retry.
 	it("says when the owner's choice didn't reach the session, and offers it again", async () => {
 		vi.useFakeTimers();
