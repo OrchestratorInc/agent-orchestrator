@@ -5447,14 +5447,25 @@ export function Timeline({
 		return () => cancelAnimationFrame(frame);
 	}, [annotationTarget, groups, hasOlder, loadingOlder, onLoadOlder, sourceSnapshot.oldestSequence, virtualized, virtualizer, virtualRows, activityDisclosureOverrides, showFindWindowAt, openSubagent, openSubagentId, subagentPanel?.container]);
 	const showTimelineStart = Boolean(timelineStart) && (!hasOlder || Boolean(timelineStartWithOlder));
+	// The prefix (timelineStart) sits above the virtual content: its coming or
+	// going, and any change in its height (a bot's setup answers settling), move
+	// where that content starts, so the margin is measured again for each.
+	const timelineStartBox = useRef<HTMLDivElement | null>(null);
 	useEffect(() => {
-		const node = scroller.current;
-		const content = virtualized ? virtualContent.current
-			: virtualContent.current?.querySelector<HTMLElement>('[data-index="0"]');
-		if (node && content) {
-			setVirtualScrollMargin(content.getBoundingClientRect().top - node.getBoundingClientRect().top + node.scrollTop);
-		}
-	// The prefix (timelineStart) sits above the virtual content, so its coming or going moves it too.
+		const measure = () => {
+			const node = scroller.current;
+			const content = virtualized ? virtualContent.current
+				: virtualContent.current?.querySelector<HTMLElement>('[data-index="0"]');
+			if (node && content) {
+				setVirtualScrollMargin(content.getBoundingClientRect().top - node.getBoundingClientRect().top + node.scrollTop);
+			}
+		};
+		measure();
+		const box = timelineStartBox.current;
+		if (!box || typeof ResizeObserver === "undefined") return;
+		const observer = new ResizeObserver(measure);
+		observer.observe(box);
+		return () => observer.disconnect();
 	}, [virtualized, hasOlder, showTimelineStart]);
 
 	// Long transcripts use measured/estimated row positions for the full minimap,
@@ -6468,7 +6479,7 @@ export function Timeline({
 							</Button>
 						</div>
 					) : null}
-					{showTimelineStart ? timelineStart : null}
+					{showTimelineStart ? <div ref={timelineStartBox} className="min-w-0">{timelineStart}</div> : null}
 					<div ref={virtualContent} className={virtualized ? "relative w-full" : "contents"}
 						style={virtualized ? { height: virtualHeight } : undefined}>
 					{renderedGroups.map(({ group, row, index }) => {
