@@ -37,7 +37,8 @@ export type BrowserTransportHandlers = {
 	onFrame(frame: BrowserFrame): void;
 	onDialog?(dialog: BrowserDialog): void;
 	// Also used when an older desktop does not support browser streaming.
-	onDisabled?(): void;
+	/** The host stopped the stream for good; `reason` says why when it isn't "sharing is off". */
+	onDisabled?(reason?: string): void;
 	/**
 	 * Any message arrived. `heartbeat` is true for a host that sends one on a
 	 * schedule (a Cloud pong, the daemon's heartbeat): only then does silence

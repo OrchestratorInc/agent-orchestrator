@@ -7,7 +7,7 @@ type Handlers = {
 	onStatus(status: "connecting" | "open" | "closed" | "error", message?: string): void;
 	onState(state: BrowserLiveState): void;
 	onFrame(frame: { sequence: bigint; capturedAtMs: bigint; width: number; height: number; jpeg: ArrayBuffer }): void;
-	onDisabled?(): void;
+	onDisabled?(reason?: string): void;
 };
 
 const fixtures = vi.hoisted(() => ({
@@ -528,6 +528,38 @@ describe("live browser recovery", () => {
 		expect(check).toBeDefined();
 		await act(async () => { check!.props.onPress(); });
 		expect(fixtures.clients).toHaveLength(2);
+	});
+
+	it("shows the Reconnecting… pill over the kept frame while the app's own connection returns", async () => {
+		await render();
+		await open();
+		await showFrame();
+		fixtures.config = null;
+		await act(async () => { screen.update(<BrowserLivePane sessionID="session-1" onTitle={onTitle} headerItem={headerItem} />); });
+		expect(pill()).toHaveLength(1);
+	});
+
+	it("a Check again after sharing was off that fails waits for the person instead of retrying", async () => {
+		vi.useFakeTimers();
+		try {
+			await act(async () => { screen = create(<BrowserLivePane sessionID="session-1" onDisabled={vi.fn()} onTitle={onTitle} />); });
+			await act(async () => { client().handlers.onDisabled?.(); });
+			await act(async () => { nodes("Button").find((node) => node.props.title === "Check again")!.props.onPress(); });
+			expect(fixtures.clients).toHaveLength(2);
+			await act(async () => { client().handlers.onStatus("error", "gone"); });
+			await act(async () => { vi.advanceTimersByTime(60_000); });
+			expect(fixtures.clients).toHaveLength(2);
+			expect(nodes("Button").find((node) => node.props.title === "Check again")).toBeDefined();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("keeps the host's reason when it stopped the stream for another cause than sharing being off", async () => {
+		await render();
+		await act(async () => { client().handlers.onDisabled?.("Update the desktop app to view its browser from your phone."); });
+		const messages = nodes("EmptyState").map((node) => node.props.message);
+		expect(messages).toContain("Update the desktop app to view its browser from your phone.");
 	});
 
 	it("mounted while the app is in the background, it opens no stream until the app returns", async () => {

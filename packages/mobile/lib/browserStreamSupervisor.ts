@@ -20,7 +20,8 @@ export type SupervisorEvents = {
 	onState(state: BrowserViewState): void;
 	onFrame(frame: BrowserFrame): void;
 	onDialog?(dialog: BrowserDialog): void;
-	onDisabled?(): void;
+	/** The host stopped the stream for good; `reason` says why when it isn't "sharing is off". */
+	onDisabled?(reason?: string): void;
 	/** Whether the last frame on screen may be out of date: the stream went quiet or is reconnecting. */
 	onStale(stale: boolean): void;
 };
@@ -43,6 +44,12 @@ export type SupervisorDeps = {
 	disabledIsFinal?: boolean;
 	/** The stream was open before (on another address): failures read as reconnecting. */
 	resumed?: boolean;
+	/**
+	 * False for an attempt the person started by hand after the host stopped
+	 * the stream: until it opens, a failure waits for them (no timer, no
+	 * network retry) rather than retrying on its own.
+	 */
+	retryBeforeOpen?: boolean;
 };
 
 /**
@@ -92,7 +99,7 @@ export class BrowserStreamSupervisor {
 			this.offline = !connected;
 			// A new network invalidates the old socket's path; reconnect now
 			// rather than wait out a backoff.
-			if (connected && !this.away && (wasOffline || !this.healthy)) this.reconnectNow();
+			if (connected && !this.away && !this.waitsForPerson() && (wasOffline || !this.healthy)) this.reconnectNow();
 		});
 		this.unsubscribes = [app, net].filter((fn): fn is () => void => Boolean(fn));
 		// A background event before the listener above existed would be missed.
@@ -199,7 +206,7 @@ export class BrowserStreamSupervisor {
 			onDialog: (dialog) => { if (live()) this.events.onDialog?.(dialog); },
 			// Sharing being off is the host's answer, not one socket's: it counts
 			// even from a connection a retry has replaced.
-			onDisabled: () => {
+			onDisabled: (reason) => {
 				if (!this.running || this.away || this.disabled) return;
 				if (this.deps.disabledIsFinal === false && !this.openedHere) {
 					this.fail("Reconnecting to this machine…");
@@ -208,7 +215,7 @@ export class BrowserStreamSupervisor {
 				this.disabled = true;
 				this.drop();
 				this.closeRetired();
-				this.events.onDisabled?.();
+				this.events.onDisabled?.(reason);
 			},
 			onAlive: ({ heartbeat }) => { if (live()) this.markAlive(heartbeat); },
 		});
@@ -246,6 +253,10 @@ export class BrowserStreamSupervisor {
 		this.healthy = false;
 		if (this.disabled || this.away) return;
 		this.setStale(true);
+		if (this.waitsForPerson()) {
+			this.events.onStatus("error", message);
+			return;
+		}
 		this.events.onStatus(this.everOpen ? "reconnecting" : "error", message);
 		// Offline: the network listener reconnects when it comes back.
 		if (this.offline) return;
@@ -255,6 +266,10 @@ export class BrowserStreamSupervisor {
 			this.retry = null;
 			this.connect();
 		}, delay);
+	}
+
+	private waitsForPerson(): boolean {
+		return this.deps.retryBeforeOpen === false && !this.openedHere;
 	}
 
 	private startWatchdog(): void {

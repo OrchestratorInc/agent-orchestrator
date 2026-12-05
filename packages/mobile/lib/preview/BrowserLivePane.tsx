@@ -103,6 +103,9 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 	const [stale, setStale] = useState(false);
 	// The host turned sharing off: no automatic retries, but Check again starts over.
 	const [sharingOff, setSharingOff] = useState(false);
+	// The stream now starting is the person's own Check again after the host
+	// stopped it: until it opens, a failure waits for them instead of retrying.
+	const byHand = useRef(false);
 	const [error, setError] = useState<string>();
 	const [page, setPage] = useState<BrowserViewState | null>(null);
 	const [frameURI, setFrameURI] = useState<string>();
@@ -165,12 +168,16 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 			currentAppState,
 			subscribeNetwork,
 			resumed,
+			retryBeforeOpen: !byHand.current,
 			disabledIsFinal: !resumed || openedOn.current?.endpoint === endpoint,
 		}, {
 			onStatus: (next, message) => {
 				if (disposed) return;
 				setStatus(next);
-				if (next === "open") openedOn.current = { sessionID, endpoint };
+				if (next === "open") {
+					openedOn.current = { sessionID, endpoint };
+					byHand.current = false;
+				}
 				// A new connection's frame is the only one a tap may land on: the
 				// image on screen came from the last one, and the page may have moved.
 				if (next === "connecting" || next === "reconnecting") setFrameIsLive(false);
@@ -183,11 +190,11 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 				}
 			},
 			onStale: (value) => { if (!disposed) setStale(value); },
-			onDisabled: () => {
+			onDisabled: (reason) => {
 				if (disposed) return;
 				setSharingOff(true);
 				setStatus("error");
-				setError("Browser sharing is off. Turn it on in Connect Mobile, then check again.");
+				setError(reason ?? "Browser sharing is off. Turn it on in Connect Mobile, then check again.");
 				onDisabled?.();
 			},
 			onState: (state) => {
@@ -299,7 +306,7 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 	const markOpacity = useSharedValue(0);
 	const interactive = status === "open" && !stale && Boolean(frameURI) && frameIsLive && !blank;
 	// The last frame stays up while the stream comes back, so the page doesn't blank.
-	const reconnecting = Boolean(frameURI) && !blank && (status === "reconnecting" || (status === "open" && (stale || !frameIsLive)));
+	const reconnecting = Boolean(frameURI) && !blank && (status === "reconnecting" || (status === "connecting" && !frameIsLive) || (status === "open" && (stale || !frameIsLive)));
 	// Reconnecting with the last stream's frame on screen: it stays visible under
 	// a loading bar instead of being covered until the new stream draws (it takes
 	// no gestures meanwhile, see frameIsLive). The socket opens before that first
@@ -378,7 +385,10 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 
 	const retry = () => {
 		// A stopped-for-good supervisor ignores reconnectNow: start a new one.
-		if (sharingOff) setAttempt((value) => value + 1);
+		if (sharingOff || byHand.current) {
+			byHand.current = true;
+			setAttempt((value) => value + 1);
+		}
 		else if (client.current) client.current.reconnectNow();
 		else setAttempt((value) => value + 1);
 	};

@@ -91,8 +91,9 @@ export class LocalBrowserTransport implements BrowserTransport {
 			// OTA mobile updates can reach desktops that predate this route.
 			// Keep their selected app preview accessible without enabling streaming.
 			if (error.status === 404) {
-				this.handlers.onStatus("error", "Update the desktop app to view its browser from your phone.");
-				this.handlers.onDisabled?.();
+				const reason = "Update the desktop app to view its browser from your phone.";
+				this.handlers.onStatus("error", reason);
+				this.handlers.onDisabled?.(reason);
 			} else if (error.code === "BROWSER_REMOTE_DISABLED") {
 				this.handlers.onDisabled?.();
 			}

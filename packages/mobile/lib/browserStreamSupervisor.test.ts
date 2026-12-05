@@ -15,7 +15,7 @@ class FakeTransport implements BrowserTransport {
 	frame() { this.handlers?.onFrame({ seq: 1, timestamp: 0, width: 1, height: 1, jpeg: new Uint8Array() } as never); }
 }
 
-function setup(extra: { disabledIsFinal?: boolean; resumed?: boolean; currentAppState?: () => string } = {}) {
+function setup(extra: { disabledIsFinal?: boolean; resumed?: boolean; currentAppState?: () => string; retryBeforeOpen?: boolean } = {}) {
 	const made: FakeTransport[] = [];
 	let appState: ((state: string) => void) | null = null;
 	let network: ((connected: boolean) => void) | null = null;
@@ -135,6 +135,33 @@ describe("network and app state", () => {
 		s.last().alive();
 		vi.advanceTimersByTime(1_000);
 		expect(s.made).toHaveLength(2);
+	});
+
+	it("a manual attempt (retryBeforeOpen false) that fails waits for the person: no timer, no network retry", () => {
+		const s = setup({ retryBeforeOpen: false });
+		s.supervisor.start();
+		s.last().fail();
+		expect(s.events.onStatus).toHaveBeenLastCalledWith("error", "gone");
+		s.network(false);
+		s.network(true);
+		vi.advanceTimersByTime(60_000);
+		expect(s.made).toHaveLength(1);
+	});
+
+	it("once a manual attempt has opened, a later drop retries as usual", () => {
+		const s = setup({ retryBeforeOpen: false });
+		s.supervisor.start();
+		s.last().open();
+		s.last().fail();
+		vi.advanceTimersByTime(1_000);
+		expect(s.made).toHaveLength(2);
+	});
+
+	it("passes the host's reason for stopping on to the pane", () => {
+		const s = setup();
+		s.supervisor.start();
+		s.last().handlers?.onDisabled?.("Update the desktop app to view its browser from your phone.");
+		expect(s.events.onDisabled).toHaveBeenCalledWith("Update the desktop app to view its browser from your phone.");
 	});
 
 	it("stop closes the stream and every subscription", () => {
