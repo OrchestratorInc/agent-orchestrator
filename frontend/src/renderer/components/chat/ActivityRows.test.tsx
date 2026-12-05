@@ -1,7 +1,9 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { fireEvent, render as rtlRender } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { ReactElement } from "react";
-import { ActivityRow } from "./ChatTimelineItems";
+import { ActivityRow, FileChangeList } from "./ChatTimelineItems";
 import { ActivityRun } from "./ActivityRun";
 import type { ConversationActivity, FileChangeFile } from "../../types/conversation";
 import { TooltipProvider } from "../ui/tooltip";
@@ -44,6 +46,26 @@ describe("step rows and their threads", () => {
 		fireEvent.click(row!);
 		expect(row).toHaveAttribute("aria-expanded", "true");
 		expect(container.textContent).toContain(command);
+	});
+
+	// #9636: a loop's `$s` is not a session the row can name.
+	it("titles a looped session lookup by its description or verb, never by the unexpanded variable", () => {
+		const loop = "for s in 13 14 15; do ao session get agent-orchestrator-$s --json; done";
+		const toggle = (detail: ConversationActivity["detail"]) => {
+			const { container, unmount } = render(<ActivityRow activity={activity({ summary: `\`${String(detail?.command)}\``, detail })} />);
+			const element = container.querySelector(".activity-row-toggle");
+			const shown = { text: element?.textContent ?? "", html: element?.innerHTML ?? "" };
+			unmount();
+			return shown;
+		};
+		const described = toggle({ command: loop, input: { command: loop, description: "Check sessions 13 to 15" } });
+		expect(described.text).toContain("Check sessions 13 to 15");
+		expect(described.html).not.toContain("$s");
+		const bare = toggle({ command: loop });
+		expect(bare.text).toContain("Checked session");
+		expect(bare.html).not.toContain("$s");
+		// A session named literally is still shown.
+		expect(toggle({ command: "ao session get agent-orchestrator-13" }).text).toMatch(/Checked session\s*agent-orchestrator-13/);
 	});
 
 	it("marks another agent's tool by its kind, and keeps the question mark for questions", () => {
@@ -208,4 +230,83 @@ describe("step rows and their threads", () => {
 		expect(other.container).toHaveTextContent("Synced the demo files.");
 		expect(other.container.querySelector(".activity-thread")).toBeNull();
 	});
+
+	it("lights run, subgroup, file-edit, and auto-review text alongside the caret without color transitions", () => {
+		const run = render(
+			<ActivityRun
+				activities={[
+					activity({ id: "a1", sequence: 1, activityKind: "mcp_tool", status: "completed", summary: "first" }),
+					activity({ id: "a2", sequence: 2, activityKind: "mcp_tool", status: "failed", summary: "second" }),
+					activity({ id: "a3", sequence: 3, activityKind: "command", status: "completed", summary: "node", detail: { command: "node -v", exitCode: 0 } }),
+					activity({ id: "a4", sequence: 4, activityKind: "command", status: "completed", summary: "uname", detail: { command: "uname -a", exitCode: 0 } }),
+				]}
+			/>,
+		);
+		const runButton = run.container.querySelector("button.activity-run-toggle")!;
+		expect(runButton.querySelector(".activity-row-icon")).not.toBeNull();
+		expect(runButton.querySelector(".activity-summary-label")).not.toBeNull();
+		expect(runButton.querySelector(".activity-row-target")?.textContent).toBe("1 failed");
+		const runChevron = runButton.querySelector("svg.icon-chevron-right");
+		expect(runChevron?.getAttribute("class")).toContain("group-hover/run:text-muted-foreground");
+		expect(runChevron?.getAttribute("class")).toContain("group-hover/cmdrow:text-muted-foreground");
+		expect(runChevron?.getAttribute("class")).not.toContain("transition-colors");
+		expect(runChevron?.getAttribute("class")).not.toContain("transition-all");
+
+		fireEvent.click(runButton);
+		const subButton = run.container.querySelector("button.activity-subgroup-toggle")!;
+		const subChevron = subButton.querySelector("svg.icon-chevron-right");
+		expect(subButton.querySelector(".activity-row-icon")).not.toBeNull();
+		expect(subButton.querySelector(".activity-summary-label")).not.toBeNull();
+		expect(subChevron?.getAttribute("class")).toContain("text-muted-foreground/40");
+		expect(subChevron?.getAttribute("class")).toContain("group-hover/run:text-muted-foreground");
+		run.unmount();
+
+		const edit = render(
+			<ActivityRow
+				activity={activity({
+					activityKind: "file_change",
+					summary: "Edited src/app.ts",
+					detail: { files: [{ path: "src/app.ts", status: "modified", additions: 2, deletions: 1, patch: "@@ -1 +1 @@\n-a\n+b" }] },
+				})}
+			/>,
+		);
+		const editButton = edit.container.querySelector("button.activity-row-toggle")!;
+		expect(editButton.querySelector(".activity-row-icon")).not.toBeNull();
+		expect(editButton.querySelector(".activity-row-label")?.textContent).toBe("Edited");
+		expect(editButton.querySelector(".activity-row-target")?.textContent).toBe("app.ts");
+		edit.unmount();
+
+		const fileList = render(
+			<FileChangeList files={[{ path: "src/app.ts", status: "modified", additions: 2, deletions: 1, patch: "@@ -1 +1 @@\n-a\n+b" }]} />,
+		);
+		const fileButton = fileList.container.querySelector("button.activity-row-toggle")!;
+		expect(fileButton.className).toContain("group/run");
+		expect(fileButton.querySelector(".activity-row-label")?.textContent).toBe("Edited");
+		expect(fileButton.querySelector(".activity-row-target")?.textContent).toBe("app.ts");
+		expect(fileButton.querySelector("svg.icon-chevron-right")?.getAttribute("class")).toContain("group-hover/run:text-muted-foreground");
+		fileList.unmount();
+
+		const autoReview = render(
+			<ActivityRow
+				activity={activity({
+					activityKind: "auto_review",
+					summary: "git status",
+					detail: { decision: "approve", riskLevel: "low", command: "git status" },
+				})}
+			/>,
+		);
+		const reviewButton = autoReview.container.querySelector("button.activity-row-toggle")!;
+		expect(reviewButton.querySelector(".activity-row-icon")).not.toBeNull();
+		const reviewTargets = [...reviewButton.querySelectorAll(".activity-row-target")].map((node) => node.textContent);
+		expect(reviewTargets).toEqual(["git status", "low risk"]);
+		expect(reviewButton.querySelector("svg.icon-chevron-right")?.getAttribute("class")).toContain("group-hover/run:text-muted-foreground");
+		autoReview.unmount();
+
+		const styles = readFileSync(resolve(import.meta.dirname, "../../styles.css"), "utf8");
+		expect(styles).toMatch(/\.activity-summary-label,\s*\.activity-row-label,\s*\.activity-row-target,\s*\.activity-row-icon\s*\{\s*transition:\s*none;/);
+		expect(styles).toContain(".activity-summary-button:hover .activity-summary-label");
+		expect(styles).toContain(".activity-summary-button:hover :is(.activity-row-target, .activity-row-icon)");
+		expect(styles).toContain(".group\\/cmdrow:hover :is(.activity-summary-label, .activity-row-label, .activity-row-target, .activity-row-icon)");
+	});
+
 });
