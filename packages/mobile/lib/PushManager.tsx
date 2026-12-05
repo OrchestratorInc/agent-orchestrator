@@ -19,6 +19,7 @@ import { useApp } from "./store";
 import { useCloud } from "./cloud/CloudProvider";
 import { cloudPushTarget, foreignCloudPushOrganization } from "./cloud/pushTarget";
 import { MOBILE_EVENTS } from "./telemetry/events";
+import { notificationOpenedProperties } from "./telemetry/notificationOpened";
 import { mobileTelemetry } from "./telemetry/runtime";
 
 // Set the foreground presentation policy before any notification can arrive.
@@ -106,7 +107,7 @@ export function PushManager(): null {
 
 		const handle = (resp: Notifications.NotificationResponse | null, coldStart: boolean) => {
 			if (!resp) return;
-			void route((resp.notification.request.content.data ?? {}) as PushData, coldStart);
+			void route((resp.notification.request.content.data ?? {}) as PushData, coldStart, resp.notification.date);
 		};
 
 		// The launch's own tap only: one handled before (an earlier launch, or the
@@ -124,7 +125,7 @@ export function PushManager(): null {
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [navState?.key]);
 
-	async function route(data: PushData, coldStart = false) {
+	async function route(data: PushData, coldStart = false, deliveredAt?: number) {
 		const cloudTarget = cloudPushTarget(data);
 		if (cloudTarget) {
 			mobileTelemetry()?.capture(MOBILE_EVENTS.notificationOpened, { target: "cloud", cold_start: coldStart });
@@ -154,7 +155,15 @@ export function PushManager(): null {
 		const target = destination.startsWith("/review")
 			? "review"
 			: destination.startsWith("/session") ? "session" : "prs";
-		mobileTelemetry()?.capture(MOBILE_EVENTS.notificationOpened, { target, cold_start: coldStart });
+		// Hashed off the navigation path: the tap opens at once.
+		void notificationOpenedProperties(
+			{ type: data.type, notificationId: data.notificationId, deliveredAt, nowMs: Date.now() },
+			// Loaded lazily, as in sentry.ts: the native module is only needed on a tap.
+			async (value) => {
+				const { CryptoDigestAlgorithm, digestStringAsync } = await import("expo-crypto");
+				return digestStringAsync(CryptoDigestAlgorithm.SHA256, value);
+			},
+		).then((joinKeys) => mobileTelemetry()?.capture(MOBILE_EVENTS.notificationOpened, { target, cold_start: coldStart, ...joinKeys }));
 		// Best-effort mark-read so unread counts stay consistent with the dashboard.
 		if (source?.config && source.connection === "open" && data.notificationId) {
 			markNotificationRead(source.config, data.notificationId).catch(() => {});

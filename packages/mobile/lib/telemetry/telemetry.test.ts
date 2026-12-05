@@ -133,6 +133,16 @@ describe("createMobileTelemetry", () => {
 			expect(captures.at(-1)?.props?.install_id).toBe("phone_install");
 			expect(calls.some((call) => call.startsWith("identify:"))).toBe(false);
 		});
+		it("stamps first_app_version on every event when known, and never a caller's value", () => {
+			const { client, captures } = fakeClient();
+			let first: string | null = null;
+			const t = createMobileTelemetry(client, {}, { firstAppVersion: () => first });
+			t.capture(MOBILE_EVENTS.paired, { method: "qr", first_app_version: "9.9.9" });
+			expect(captures.at(-1)?.props).not.toHaveProperty("first_app_version");
+			first = "1.4.0";
+			t.capture(MOBILE_EVENTS.paired, { method: "qr" });
+			expect(captures.at(-1)?.props?.first_app_version).toBe("1.4.0");
+		});
 		it("keeps the phone identity and stamps only the authenticated paired install", () => {
 			const { client, captures, calls } = fakeClient();
 			const t = createMobileTelemetry(client, {}, { phoneInstallId: () => "phone_install" });

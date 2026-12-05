@@ -10,6 +10,7 @@
 // forwarded. Adding a field is a deliberate edit to this file, reviewable in one
 // place.
 
+import { NOTIFICATION_TYPES } from "./notificationOpened";
 export const MOBILE_EVENTS = {
 	// Once per UTC day, the phone's counterpart of ao.app.active (desktop) and
 	// ao.cli.active (CLI). Same shape; union the three for total active users.
@@ -42,14 +43,20 @@ export type MobileEventName = (typeof MOBILE_EVENTS)[keyof typeof MOBILE_EVENTS]
  *
  * A key absent here is dropped. A key present with a `oneOf` is dropped unless
  * the value is in that set. A key present with `kind: "count"` keeps a finite
- * non-negative integer; `kind: "flag"` keeps a boolean. No `kind: "string"`
+ * non-negative integer; `kind: "flag"` keeps a boolean; `hash` keeps only a
+ * 64-character lowercase hex digest. No `kind: "string"`
  * exists on purpose: there is no free-text field in the mobile vocabulary, so a
  * title or path can never ride along.
  */
 export type PropRule =
 	| { readonly oneOf: readonly string[] }
 	| { readonly kind: "count" }
-	| { readonly flag: true };
+	| { readonly flag: true }
+	// A lowercase hex SHA-256 (64 characters): an ID that has already been
+	// hashed on the device, never free text.
+	| { readonly hash: true };
+
+const COUNT = { kind: "count" } as const;
 
 export const MOBILE_ALLOWLIST: Record<string, Readonly<Record<string, PropRule>>> = {
 	[MOBILE_EVENTS.active]: {},
@@ -67,6 +74,11 @@ export const MOBILE_ALLOWLIST: Record<string, Readonly<Record<string, PropRule>>
 		// notificationView already maps a push to a small set of destinations.
 		target: { oneOf: ["session", "prs"] },
 		cold_start: { flag: true },
+		// Join ao.notifications.sent (channel mobile_push) on the hashed ID.
+		type: { oneOf: NOTIFICATION_TYPES },
+		channel: { oneOf: ["mobile_push"] },
+		notification_id_hash: { hash: true },
+		ms_since_sent: COUNT,
 	},
 	[MOBILE_EVENTS.featureUsed]: {
 		feature: {
