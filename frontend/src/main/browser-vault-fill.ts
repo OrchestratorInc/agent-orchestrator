@@ -508,13 +508,10 @@ export function createCredentialFiller(options: { store: VaultStore; now?: () =>
      * fails, the screenshot waits too.
      */
     async screenshotBlocked(sessionId: string, documentKey: string, cdp: CdpLike): Promise<string | undefined> {
-      const documents = filledDocuments.get(sessionId);
-      const filled = documents?.get(documentKey);
-      if (!documents || !filled) return undefined;
+      const filled = filledDocuments.get(sessionId)?.get(documentKey);
+      if (!filled) return undefined;
       const codeExpired = filled.codeUntil === undefined || now() >= filled.codeUntil;
       if (codeExpired && !filled.hasPassword) {
-        documents.delete(documentKey);
-        if (!documents.size) filledDocuments.delete(sessionId);
         return undefined;
       }
       const check = revealedSecretsCheck(codeExpired ? ["totp"] : []);

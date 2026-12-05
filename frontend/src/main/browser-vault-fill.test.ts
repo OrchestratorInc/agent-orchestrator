@@ -540,7 +540,7 @@ describe("credential filler", () => {
     expect(await filler.screenshotBlocked("s1", t.documentKey(), t.cdp)).toMatch(/visible on screen/);
   });
 
-  it("keeps field tracking intact after a TOTP code lock expires when hasFilledSecret is checked", async () => {
+  it("keeps field tracking intact after a TOTP code lock expires across hasFilledSecret and screenshotBlocked checks", async () => {
     let clock = 1_000;
     const filler = createCredentialFiller({ store, now: () => clock });
     const frames: FakeFrame[] = [
@@ -549,18 +549,22 @@ describe("credential filler", () => {
         url: `${ORIGIN}/2fa`,
         focused: { tag: "INPUT", type: "text", role: "totp" },
         focusOnFilled: true,
+        revealedKind: "totp",
         filledValues: ["987654-edited"],
       },
     ];
     const t = target(frames);
     await filler.fillSecret(t, { itemId, field: "totp" });
 
-    // Before expiry: hasFilledSecret is true.
+    // Before expiry: both hasFilledSecret and screenshotBlocked protect the code.
     expect(filler.hasFilledSecret("s1", t.documentKey())).toBe(true);
+    await expect(filler.screenshotBlocked("s1", t.documentKey(), t.cdp)).resolves.toMatch(/on screen/);
 
-    // Advance past CODE_ON_SCREEN_MS (60s): hasFilledSecret returns false without deleting field tracking.
+    // Advance past CODE_ON_SCREEN_MS (60s): hasFilledSecret and screenshotBlocked allow
+    // reads/screenshots without deleting field tracking.
     clock += 120_000;
     expect(filler.hasFilledSecret("s1", t.documentKey())).toBe(false);
+    await expect(filler.screenshotBlocked("s1", t.documentKey(), t.cdp)).resolves.toBeUndefined();
     // selectorProbeBlocked, keyPressBlocked, and scrubLive still consult the tracked document.
     expect(filler.selectorProbeBlocked("s1", t.documentKey(), { selector: 'input[value^="1"]' })).toBeTruthy();
     expect(await filler.keyPressBlocked("s1", t.documentKey(), t.cdp)).toMatch(/filled/);
