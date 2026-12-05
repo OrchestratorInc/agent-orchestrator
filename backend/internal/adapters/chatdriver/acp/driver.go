@@ -259,6 +259,10 @@ type Config struct {
 	QuickStop bool
 	// CanHibernate checks provider-owned work that outlives an ACP prompt.
 	CanHibernate func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId) (bool, error)
+	// SubagentJournal reads the subagents an agent records only in its own
+	// store. Nil for agents whose subagents need none of it. See
+	// subagent_journal.go.
+	SubagentJournal *SubagentJournal
 	// RewriteUpdates returns one conversation's rewrite of the session updates
 	// its agent sends, run in wire order before anything else reads them. The
 	// rewrite returns the updates to process in place of the one it was given:
@@ -278,7 +282,6 @@ type Config struct {
 	// children it announces. Nil for agents without it. See
 	// spawned_subagents.go.
 	SpawnedSubagents *SpawnedSubagents
-	// BackgroundTasks reads native background work without issuing a prompt.
 	// AnnouncedSubagents files the subagents the agent announces over ACP.
 	// Nil for agents without them. See announced_subagents.go.
 	AnnouncedSubagents *AnnouncedSubagents
@@ -1089,6 +1092,7 @@ func (d *Driver) initialize(
 	conv.sessionPromptResponseFailure = d.cfg.SessionPromptResponseFailure
 	conv.promptErrorFailure = d.cfg.PromptErrorFailure
 	conv.hibernationCheck = d.cfg.CanHibernate
+	conv.subagentJournal, conv.journalLaunch = d.cfg.SubagentJournal, cfg
 	if d.cfg.RewriteUpdates != nil {
 		conv.rewriteUpdate = d.cfg.RewriteUpdates()
 	}

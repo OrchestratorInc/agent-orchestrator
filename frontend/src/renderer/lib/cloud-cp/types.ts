@@ -90,6 +90,17 @@ export interface CloudCpOffering {
 	 * applies only with the workspace user.
 	 */
 	coderWorkerWorkingFolder?: boolean;
+	/**
+	 * The compute provider types the org may connect its own account of, sent
+	 * with "byo_compute" in features (bring-your-own compute). Absent otherwise.
+	 */
+	computeProviders?: string[];
+	/**
+	 * The org's own compute connection that is its default cloud sandbox, or
+	 * null when the default is a built-in provider. Absent from a control plane
+	 * that cannot make a connection the default.
+	 */
+	defaultComputeConnectionId?: string | null;
 }
 
 /** GET /me */
@@ -563,6 +574,24 @@ export interface CloudCpProjectListQuery extends CloudCpListQuery {
 
 import type { ChatFileReference, FileAnnotationResolution } from "../../../shared/chat-file-reference";
 import type { AddAgentAccountInput, CloudAgentAccount, SessionAgentAccount } from "../../../../../packages/cloud-client/src/types";
+import type { ComputeConnection, ComputeProvider, ComputeProviderField, CreateComputeConnectionInput, SessionCompute, SessionFailureOwner, UpdateComputeConnectionInput } from "../../../../../packages/cloud-client/src/types";
+
+// ---------------------------------------------------------------------------
+// Bring-your-own compute (`/orgs/{orgId}/compute/*`, offered with byo_compute)
+// ---------------------------------------------------------------------------
+
+/** A provider the org may connect its own account of, with its connection fields. */
+export type CloudCpComputeProvider = ComputeProvider;
+/** One field a provider's connection takes; a secret field is write-only. */
+export type CloudCpComputeProviderField = ComputeProviderField;
+/** One of the org's own compute accounts; its secrets are never returned. */
+export type CloudCpComputeConnection = ComputeConnection;
+export type CloudCpCreateComputeConnectionRequest = CreateComputeConnectionInput;
+export type CloudCpUpdateComputeConnectionRequest = UpdateComputeConnectionInput;
+/** Where a session runs: AO Cloud, or one of the org's own compute connections. */
+export type CloudCpSessionCompute = SessionCompute;
+/** Whose failure a session's startup error was. */
+export type CloudCpSessionFailureOwner = SessionFailureOwner;
 import type { Project as CloudProjectSchema, ProjectConfig, ProjectAgentConfig, ProjectSettingsInput, ProjectRoleConfig, ProjectReviewer, ProjectEnvironment, ProjectIntakeStatus, ProjectTrackerIntake, Automation, AutomationRun, AutomationList, AutomationRunList, CreateAutomationInput, UpdateAutomationInput } from "../../../../../packages/cloud-client/src/types";
 
 export type CloudCpProjectAgentConfig = ProjectAgentConfig;
@@ -780,6 +809,13 @@ export interface CloudCpCreateSessionRequest {
 	approvalMode?: "default" | "accept-edits" | "auto" | "bypass-permissions";
 	deniedCommands?: string[];
 	sandboxProviderConnectionId?: string;
+	/**
+	 * One of the org's own compute connections to run the session on, or "" for
+	 * the Orchestrator VM. Omitted, the control plane applies the project's
+	 * default (config.defaultComputeConnectionId) while the org has
+	 * byo_compute, else the Orchestrator VM. Only sent with byo_compute.
+	 */
+	computeConnectionId?: string;
 	/**
 	 * Sandbox provider for this session. Optional: omitted uses the control
 	 * plane default. When set it must be one of `sandboxProviders.available`
@@ -1037,6 +1073,8 @@ export interface CloudCpSession {
 	 * Coder, other providers, and older control planes.
 	 */
 	coderWorkspaceUrl?: string;
+	/** Where the session runs (AO Cloud or the org's own compute). Absent from older control planes. */
+	compute?: CloudCpSessionCompute;
 	isTerminated: boolean;
 	/**
 	 * The session moved to another computer: the delete that finished its move
@@ -1246,6 +1284,10 @@ export interface CloudCpSessionStartupError {
 	 * compute, where the customer can act on them. Absent otherwise.
 	 */
 	detail?: string;
+	/** Whose failure it was: the compute provider, AO's worker, or AO Cloud. */
+	failureOwner?: CloudCpSessionFailureOwner;
+	/** The provider's own reason when failureOwner is "provider" (quota_exceeded, unauthorized...). */
+	providerErrorCode?: string;
 }
 
 /** POST /orgs/{orgId}/sessions/{sessionId}/startup-retry responds 202. */
@@ -2483,6 +2525,48 @@ export interface CloudCpBillingSummary {
 	usage?: CloudCpBillingUsage;
 	/** Plans available for checkout, cheapest first. */
 	plans?: CloudCpPlanOffer[];
+	/** The account's usage credits; absent from a control plane without them. */
+	credits?: CloudCpCreditSummary;
+}
+
+/** The account's usage credits (one credit is one session-hour; amounts in credit-minutes). */
+export interface CloudCpCreditSummary {
+	enabled: boolean;
+	balance: number;
+	balanceMinutes: number;
+	pendingMinutes: number;
+	/** Runs on credits past the plan's usage limits. */
+	overflowEnabled: boolean;
+	low: boolean;
+	nextExpiry?: string;
+	nextExpiryMinutes?: number;
+	/** What a top-up can buy now; absent when credits cannot be bought. */
+	topUp?: CloudCpCreditTopUpOffer;
+}
+
+/** A top-up: whole credits from minCredits to maxCredits, each at unitAmount (minor units of currency). */
+export interface CloudCpCreditTopUpOffer {
+	minCredits: number;
+	maxCredits: number;
+	unitAmount: number;
+	currency: string;
+}
+
+export interface CloudCpCreditEntry {
+	id: string;
+	kind: "grant" | "purchase" | "debit" | "adjustment" | "expiry";
+	amountMinutes: number;
+	amount: number;
+	balanceAfterMinutes: number;
+	createdAt: string;
+	usageKind?: "byoc" | "overflow";
+	note?: string;
+}
+
+export interface CloudCpCreditLedger {
+	credits: CloudCpCreditSummary;
+	entries: CloudCpCreditEntry[];
+	nextCursor?: string;
 }
 
 /** A plan the org can choose, priced from Stripe. Price fields are absent when Stripe could not be read. */
