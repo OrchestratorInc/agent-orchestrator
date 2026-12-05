@@ -796,21 +796,33 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	const accountPicker = useMemo(() => ({ options: agentAccountOptions(agentAccounts.accounts, agentAccounts.current), selected: agentAccounts.current ?? "" }), [agentAccounts.accounts, agentAccounts.current]);
 	const subscribeAccountPicker = useValueFeed(accountPicker);
 	const limitedTurnId = useMemo(() => conversation.snapshot ? usageLimitedTurn(conversation.snapshot)?.id : undefined, [conversation.snapshot]);
-	const { retryTurn, setTurnAutoResume } = conversation;
+	const { retryTurn, setTurnAutoResume, acknowledgeSend } = conversation;
 	// With another agent picked, Resume moves the chat to it, as on desktop: a plain message
 	// sent with the switch, which names the limited turn so the daemon hands that request
 	// over in its note. Not a retry, which would replay it on the agent that hit the limit.
 	// One id serves the same unanswered Resume, so a second tap cannot send it twice.
-	const resumeIntent = useRef<{ key: string; id: string }>(undefined);
+	const resumeIntent = useRef<{ key: string; turnId: string; id: string; delivered?: boolean }>(undefined);
 	const resumeConversationId = conversation.snapshot?.conversationId;
 	const resumeBranchId = conversation.snapshot?.activeBranchId;
+	// The limited turn keeps its Resume until the handed-over message starts; only then
+	// is the intent spent.
+	useEffect(() => {
+		if (resumeIntent.current && resumeIntent.current.turnId !== limitedTurnId) resumeIntent.current = undefined;
+	}, [limitedTurnId]);
 	const resumeTurn = useCallback(async (turnId: string) => {
+		// Already handed over and queued on the new agent. The switch has landed, so the
+		// pick is gone, and falling through would replay the prompt there as a retry.
+		if (resumeIntent.current?.delivered && resumeIntent.current.turnId === turnId) return;
 		if (!pendingSwitch) return retryTurn(turnId);
 		const key = `${resumeConversationId}:${resumeBranchId ?? ""}:${turnId}:${pendingSwitch.harness}`;
-		if (resumeIntent.current?.key !== key) resumeIntent.current = { key, id: clientMessageId() };
-		await sendThroughPick(RESUME_ON_PICKED_AGENT_PROMPT, undefined, undefined, undefined, { turnId, id: resumeIntent.current.id });
-		resumeIntent.current = undefined;
-	}, [pendingSwitch, resumeBranchId, resumeConversationId, retryTurn, sendThroughPick]);
+		if (resumeIntent.current?.key !== key) resumeIntent.current = { key, turnId, id: clientMessageId() };
+		const intent = resumeIntent.current;
+		const id = await sendThroughPick(RESUME_ON_PICKED_AGENT_PROMPT, undefined, undefined, undefined, { turnId, id: intent.id });
+		intent.delivered = true;
+		// Delivered: drop its retry record, as the composer does after a send, or the next
+		// message is refused as an unresolved one.
+		await acknowledgeSend(id);
+	}, [acknowledgeSend, pendingSwitch, resumeBranchId, resumeConversationId, retryTurn, sendThroughPick]);
 	const turnRecovery = useMemo((): TurnRecovery => ({
 		limitedTurnId,
 		resume: resumeTurn,
