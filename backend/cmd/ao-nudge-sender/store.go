@@ -83,7 +83,7 @@ FROM nudges WHERE send_at <= ? ORDER BY send_at LIMIT ?`, now.Unix(), limit)
 // nudge canceled or replaced after Due is not pushed.
 func (s *Store) Pending(ctx context.Context, n Nudge) (bool, error) {
 	var one int
-	err := s.db.QueryRowContext(ctx, `SELECT 1 FROM nudges WHERE install_id = ? AND apns_token = ? AND send_at = ?`, n.InstallID, n.Token, n.SendAt.Unix()).Scan(&one)
+	err := s.db.QueryRowContext(ctx, `SELECT 1 FROM nudges WHERE install_id = ? AND apns_token = ? AND send_at = ? AND title = ? AND body = ? AND link = ?`, n.InstallID, n.Token, n.SendAt.Unix(), n.Title, n.Body, n.Link).Scan(&one)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -91,15 +91,16 @@ func (s *Store) Pending(ctx context.Context, n Nudge) (bool, error) {
 }
 
 // Done removes a nudge that was sent or can never be sent. It only removes the
-// exact row that was read, so a re-registration in between survives.
+// exact row that was read (same token, time and text), so a re-registration
+// in between survives.
 func (s *Store) Done(ctx context.Context, n Nudge) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM nudges WHERE install_id = ? AND apns_token = ? AND send_at = ?`, n.InstallID, n.Token, n.SendAt.Unix())
+	_, err := s.db.ExecContext(ctx, `DELETE FROM nudges WHERE install_id = ? AND apns_token = ? AND send_at = ? AND title = ? AND body = ? AND link = ?`, n.InstallID, n.Token, n.SendAt.Unix(), n.Title, n.Body, n.Link)
 	return err
 }
 
 // Retry pushes a failed nudge back by backoff.
 func (s *Store) Retry(ctx context.Context, n Nudge, next time.Time) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE nudges SET attempts = attempts + 1, send_at = ? WHERE install_id = ? AND apns_token = ? AND send_at = ?`,
-		next.Unix(), n.InstallID, n.Token, n.SendAt.Unix())
+	_, err := s.db.ExecContext(ctx, `UPDATE nudges SET attempts = attempts + 1, send_at = ? WHERE install_id = ? AND apns_token = ? AND send_at = ? AND title = ? AND body = ? AND link = ?`,
+		next.Unix(), n.InstallID, n.Token, n.SendAt.Unix(), n.Title, n.Body, n.Link)
 	return err
 }

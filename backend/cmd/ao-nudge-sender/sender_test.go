@@ -244,3 +244,20 @@ func TestRateLimitIgnoresForwardedHeadersUnlessTrusted(t *testing.T) {
 		t.Fatalf("trusted = %s", got)
 	}
 }
+
+func TestDoneKeepsReplacementWithNewText(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 6, 11, 0, 0, 0, time.UTC)
+	store := newTestStore(t)
+	read := Nudge{InstallID: "install-0001", Token: token, SendAt: now.Add(-time.Minute), Title: "old", Body: "b"}
+	_ = store.Put(ctx, read, now)
+	replaced := read
+	replaced.Title = "new"
+	_ = store.Put(ctx, replaced, now)
+	if err := store.Done(ctx, read); err != nil {
+		t.Fatal(err)
+	}
+	if pending, _ := store.Pending(ctx, replaced); !pending {
+		t.Fatal("Done for the old text removed the replacement")
+	}
+}
