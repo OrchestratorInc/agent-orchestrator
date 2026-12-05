@@ -87,10 +87,13 @@ func (d *Dispatcher) Save(c Config) error {
 	if err := os.MkdirAll(d.dataDir, 0o700); err != nil {
 		return err
 	}
+	cur, set, _ := load(d.dataDir)
 	if err := hookutil.AtomicWriteFile(path(d.dataDir), raw, 0o600); err != nil {
 		return err
 	}
-	d.gen.Add(1)
+	if !set || cur != c {
+		d.gen.Add(1)
+	}
 	return nil
 }
 

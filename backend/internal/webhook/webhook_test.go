@@ -197,7 +197,7 @@ func TestSendsAgentEventsWithTheHost(t *testing.T) {
 }
 
 func TestARetryStopsWhenTheWebhookIsRemovedOrReplaced(t *testing.T) {
-	for _, change := range []string{"remove", "replace", "remove and save the same values"} {
+	for _, change := range []string{"remove", "replace", "remove and save the same values", "save the same values"} {
 		t.Run(change, func(t *testing.T) {
 			var d *Dispatcher
 			var same Config
@@ -209,6 +209,8 @@ func TestARetryStopsWhenTheWebhookIsRemovedOrReplaced(t *testing.T) {
 					_ = d.Remove()
 				case "replace":
 					_ = d.Save(Config{URL: "https://new.example/hook", Key: "new"})
+				case "save the same values":
+					_ = d.Save(same)
 				default:
 					_ = d.Remove()
 					_ = d.Save(same)
@@ -224,8 +226,13 @@ func TestARetryStopsWhenTheWebhookIsRemovedOrReplaced(t *testing.T) {
 			}
 			select {
 			case got := <-hits:
-				t.Fatalf("retried to the old receiver after %s (auth %q)", change, got)
+				if change != "save the same values" {
+					t.Fatalf("retried to the old receiver after %s (auth %q)", change, got)
+				}
 			case <-time.After(200 * time.Millisecond):
+				if change == "save the same values" {
+					t.Fatal("saving unchanged values cancelled the retry")
+				}
 			}
 		})
 	}
