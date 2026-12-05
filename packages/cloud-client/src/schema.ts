@@ -59,7 +59,7 @@ export interface paths {
             query?: never;
             header?: never;
             path: {
-                agent: "claude-code" | "codex" | "cursor" | "opencode";
+                agent: "claude-code" | "codex" | "cursor" | "opencode" | "agy";
             };
             cookie?: never;
         };
@@ -79,7 +79,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description The authenticated user's coding-agent accounts: every login or key they saved for Claude Code, Codex, Cursor and opencode. Present only on a control plane whose CurrentAccount reports agentAccounts. */
+        /** @description The authenticated user's coding-agent accounts: every login or key they saved for Claude Code, Codex, Cursor, opencode and agy. Present only on a control plane whose CurrentAccount reports agentAccounts. */
         get: operations["listAgentAccounts"];
         put?: never;
         /** @description Validates, encrypts and saves another account for an agent. The first account of an agent becomes its default. 409 AGENT_ACCOUNT_DUPLICATE when the user already saved the same login. */
@@ -518,7 +518,7 @@ export interface paths {
             header?: never;
             path: {
                 orgId: components["parameters"]["OrgId"];
-                agent: "claude-code" | "codex" | "cursor" | "opencode";
+                agent: "claude-code" | "codex" | "cursor" | "opencode" | "agy";
             };
             cookie?: never;
         };
@@ -2669,7 +2669,7 @@ export interface paths {
             header?: never;
             path: {
                 orgId: components["parameters"]["OrgId"];
-                provider: "claude-code" | "codex" | "cursor" | "opencode";
+                provider: "claude-code" | "codex" | "cursor" | "opencode" | "agy";
             };
             cookie?: never;
         };
@@ -4302,7 +4302,7 @@ export interface components {
             nextCursor?: string;
         };
         /** @enum {string} */
-        CloudAgentHarness: "claude-code" | "codex" | "cursor" | "opencode";
+        CloudAgentHarness: "claude-code" | "codex" | "cursor" | "opencode" | "agy";
         ProjectAgentConfig: {
             model?: string;
             /**
@@ -7998,14 +7998,14 @@ export interface components {
             };
         };
         /** @enum {string} */
-        ProviderName: "daytona" | "claude-code" | "codex" | "cursor" | "opencode" | "github" | "coder" | "nodeops";
+        ProviderName: "daytona" | "claude-code" | "codex" | "cursor" | "opencode" | "agy" | "github" | "coder" | "nodeops";
         ProviderPublicConfig: {
             /** Format: uri */
             apiUrl?: string;
             /** @enum {string} */
             target?: "us" | "eu";
             /** @enum {string} */
-            credentialType?: "oauth_token" | "api_key" | "access_token" | "auth_json" | "personal_access_token" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key";
+            credentialType?: "oauth_token" | "api_key" | "access_token" | "auth_json" | "personal_access_token" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key" | "google_oauth";
             /** Format: uri */
             baseUrl?: string;
             owner?: string;
@@ -8021,7 +8021,7 @@ export interface components {
         };
         PutAgentProviderConnectionInput: {
             /** @enum {string} */
-            credentialType: "oauth_token" | "api_key" | "access_token" | "auth_json" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key";
+            credentialType: "oauth_token" | "api_key" | "access_token" | "auth_json" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key" | "google_oauth";
             secret: string;
         };
         WorkerCredentialResponse: {
@@ -8053,7 +8053,7 @@ export interface components {
             /** @description The name the user gave the account; empty when they gave none. */
             name: string;
             /** @enum {string} */
-            credentialType: "oauth_token" | "api_key" | "access_token" | "auth_json" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key";
+            credentialType: "oauth_token" | "api_key" | "access_token" | "auth_json" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key" | "google_oauth";
             /** @description New sessions of the agent run on it. */
             isDefault: boolean;
             /** @enum {string} */
@@ -8075,7 +8075,7 @@ export interface components {
             agent: components["schemas"]["CloudAgentHarness"];
             name?: string;
             /** @enum {string} */
-            credentialType: "oauth_token" | "api_key" | "access_token" | "auth_json" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key";
+            credentialType: "oauth_token" | "api_key" | "access_token" | "auth_json" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key" | "google_oauth";
             secret: string;
         };
         RenameAgentAccountInput: {
@@ -8397,7 +8397,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                agent: "claude-code" | "codex" | "cursor" | "opencode";
+                agent: "claude-code" | "codex" | "cursor" | "opencode" | "agy";
             };
             cookie?: never;
         };
@@ -8426,7 +8426,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                agent: "claude-code" | "codex" | "cursor" | "opencode";
+                agent: "claude-code" | "codex" | "cursor" | "opencode" | "agy";
             };
             cookie?: never;
         };
@@ -9227,7 +9227,7 @@ export interface operations {
             header?: never;
             path: {
                 orgId: components["parameters"]["OrgId"];
-                agent: "claude-code" | "codex" | "cursor" | "opencode";
+                agent: "claude-code" | "codex" | "cursor" | "opencode" | "agy";
             };
             cookie?: never;
         };
@@ -13295,7 +13295,7 @@ export interface operations {
             header?: never;
             path: {
                 orgId: components["parameters"]["OrgId"];
-                provider: "claude-code" | "codex" | "cursor" | "opencode";
+                provider: "claude-code" | "codex" | "cursor" | "opencode" | "agy";
             };
             cookie?: never;
         };
@@ -13325,7 +13325,7 @@ export interface operations {
             header?: never;
             path: {
                 orgId: components["parameters"]["OrgId"];
-                provider: "claude-code" | "codex" | "cursor" | "opencode";
+                provider: "claude-code" | "codex" | "cursor" | "opencode" | "agy";
             };
             cookie?: never;
         };
