@@ -1,910 +1,251 @@
 package cli
 
 import (
-	"bytes"
-	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"net/http"
 	"net/url"
-	"slices"
+	"os"
 	"strconv"
 	"strings"
-	"time"
 
-	"github.com/google/uuid"
-
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/spf13/cobra"
 )
 
-const (
-	cloudMaxSequence    = "9007199254740991"
-	cloudEventPageLimit = "500"
-	codexStdinNotice    = "Reading additional input from stdin..."
-)
-
-var (
-	cloudTurnEnds = map[string]string{
-		"chat.turn_completed":   "completed",
-		"chat.turn_interrupted": "interrupted",
-		"chat.turn_aborted":     "failed",
-	}
-	cloudBusyTurns         = map[string]bool{"queued": true, "provisioning": true, "running": true, "cancel_requested": true}
-	cloudWorkerStartupErrs = map[string]bool{
-		"repository_checkout_failed": true, "working_directory_unusable": true, "working_directory_occupied": true,
-		"project_setup_failed": true, "agent_start_failed": true, "conversation_restore_failed": true,
-	}
-	cloudHarnessPriority = []string{"codex", "claude-code", "cursor", "opencode"}
-	cloudActivityKinds   = map[string]bool{"command": true, "file_change": true, "reasoning": true, "plan": true, "mcp_tool": true}
-)
-
-type cloudAccount struct {
-	root, token, orgID string
+// cloudSignalsDTO mirrors controllers.CloudSuggestionSignals.
+type cloudSignalsDTO struct {
+	MemoryUsedPct        *int   `json:"memoryUsedPct,omitempty"`
+	MemoryPressure       string `json:"memoryPressure,omitempty"`
+	OnBattery            *bool  `json:"onBattery,omitempty"`
+	BatteryPct           *int   `json:"batteryPct,omitempty"`
+	Charging             *bool  `json:"charging,omitempty"`
+	Thermal              string `json:"thermal,omitempty"`
+	LidClosedKeepAwake   *bool  `json:"lidClosedKeepAwake,omitempty"`
+	RunningLocalSessions int    `json:"runningLocalSessions"`
+	SignedIn             bool   `json:"signedIn"`
+	Entitled             *bool  `json:"entitled,omitempty"`
+	FreeCloudMinutesLeft *int   `json:"freeCloudMinutesLeft,omitempty"`
+	Strained             bool   `json:"strained"`
+	StrainMemory         bool   `json:"strainMemory"`
+	StrainBattery        bool   `json:"strainBattery"`
 }
 
-func (c *commandContext) onCloud() bool {
-	return strings.EqualFold(strings.TrimSpace(c.host), "cloud")
+// cloudConfigDTO mirrors controllers.CloudSuggestionConfig.
+type cloudConfigDTO struct {
+	Enabled             bool `json:"enabled"`
+	UserEnabled         bool `json:"userEnabled"`
+	WorkersMin          int  `json:"workersMin"`
+	MemoryUsedPct       int  `json:"memoryUsedPct"`
+	OnBattery           bool `json:"onBattery"`
+	ParallelSessionsMin int  `json:"parallelSessionsMin"`
+	LongSessionMinutes  int  `json:"longSessionMinutes"`
+	BatteryLowPct       int  `json:"batteryLowPct"`
+	SnoozeDays          int  `json:"snoozeDays"`
+	MaxPerSession       int  `json:"maxPerSession"`
+	RequireGithubRemote bool `json:"requireGithubRemote"`
 }
 
-func (c *commandContext) hostFlags() string {
-	switch {
-	case c.onCloud() && c.cloud != nil:
-		return " --host cloud --org " + c.cloud.orgID
-	case c.onCloud() && strings.TrimSpace(c.org) != "":
-		return " --host cloud --org " + shellQuote(strings.TrimSpace(c.org))
-	case c.onCloud():
-		return " --host cloud"
-	case c.hostID != "":
-		return " --host " + c.hostID
-	}
-	return ""
-}
-
-func cloudRefusal(message string) error {
-	return apiResponseError{StatusCode: http.StatusBadRequest, ErrorBody: apiError{Message: message}}
-}
-
-func (c *commandContext) cloudLogin(ctx context.Context, fresh bool) (*cloudAccount, error) {
-	c.hostMu.Lock()
-	defer c.hostMu.Unlock()
-	if c.cloud != nil && !fresh {
-		return c.cloud, nil
-	}
-	login, session, err := c.accountSession(ctx)
-	if err != nil {
-		return nil, err
-	}
-	account := &cloudAccount{root: strings.TrimRight(login.CloudURL, "/"), token: session.AccessToken}
-	if c.cloud != nil {
-		account.orgID = c.cloud.orgID
-		c.cloud = account
-		return account, nil
-	}
-	var me struct {
-		Organizations        []cloudOrg `json:"organizations"`
-		ActiveOrganizationID string     `json:"activeOrganizationId"`
-	}
-	if err := c.cloudDo(ctx, account, http.MethodGet, "/me", nil, "", &me); err != nil {
-		return nil, fmt.Errorf("read your Orchestrator Cloud account: %w", err)
-	}
-	orgs := me.Organizations
-	if len(orgs) == 0 {
-		return nil, errors.New("your account has no Orchestrator Cloud organization")
-	}
-	pick := slices.IndexFunc(orgs, func(o cloudOrg) bool { return o.ID == me.ActiveOrganizationID })
-	if pick < 0 {
-		pick = max(slices.IndexFunc(orgs, func(o cloudOrg) bool { return o.Offering.Kind == "b2b" || o.Offering.Kind == "both" }), 0)
-	}
-	if want := strings.TrimSpace(c.org); want != "" {
-		pick = slices.IndexFunc(orgs, func(o cloudOrg) bool { return o.ID == want })
-		if pick < 0 {
-			pick = slices.IndexFunc(orgs, func(o cloudOrg) bool { return strings.EqualFold(o.Slug, want) })
-		}
-		if pick < 0 {
-			pick = slices.IndexFunc(orgs, func(o cloudOrg) bool { return strings.EqualFold(o.DisplayName, want) })
-		}
-	}
-	if pick < 0 {
-		var list strings.Builder
-		for _, o := range orgs {
-			fmt.Fprintf(&list, "\n  %s (%s)", cmp.Or(o.DisplayName, o.Slug), o.ID)
-		}
-		return nil, fmt.Errorf("no Orchestrator Cloud organization matches --org %q; your organizations:%s", c.org, list.String())
-	}
-	account.orgID = orgs[pick].ID
-	c.cloud = account
-	return account, nil
-}
-
-type cloudOrg struct {
+// cloudRequestDTO mirrors controllers.CloudSuggestionRequestView.
+type cloudRequestDTO struct {
 	ID          string `json:"id"`
-	Slug        string `json:"slug"`
-	DisplayName string `json:"displayName"`
-	Offering    struct {
-		Kind string `json:"kind"`
-	} `json:"offering"`
+	SessionID   string `json:"sessionId"`
+	Reason      string `json:"reason"`
+	Workers     int    `json:"workers"`
+	RequestedAt string `json:"requestedAt"`
+	Outcome     string `json:"outcome,omitempty"`
+	BlockedBy   string `json:"blockedBy,omitempty"`
+	ResolvedAt  string `json:"resolvedAt,omitempty"`
 }
 
-func (c *commandContext) cloudCall(ctx context.Context, method, rel string, body any, idempotencyKey string, out any) error {
-	account, err := c.cloudLogin(ctx, false)
-	if err != nil {
+// cloudAdviceDTO mirrors controllers.CloudAdviceResponse.
+type cloudAdviceDTO struct {
+	SessionID   string           `json:"sessionId"`
+	Available   bool             `json:"available"`
+	ReportedAt  string           `json:"reportedAt,omitempty"`
+	Recommend   bool             `json:"recommend"`
+	Reasons     []string         `json:"reasons"`
+	WouldShow   bool             `json:"wouldShow"`
+	BlockedBy   string           `json:"blockedBy,omitempty"`
+	Showing     string           `json:"showing,omitempty"`
+	Signals     *cloudSignalsDTO `json:"signals,omitempty"`
+	Config      *cloudConfigDTO  `json:"config,omitempty"`
+	LastRequest *cloudRequestDTO `json:"lastRequest,omitempty"`
+}
+
+// cloudSuggestRequestDTO mirrors controllers.CloudSuggestionRequest.
+type cloudSuggestRequestDTO struct {
+	Reason  string `json:"reason"`
+	Workers *int   `json:"workers,omitempty"`
+}
+
+// cloudSuggestResponseDTO mirrors controllers.CloudSuggestionSubmitResponse.
+type cloudSuggestResponseDTO struct {
+	Request   cloudRequestDTO `json:"request"`
+	WouldShow bool            `json:"wouldShow"`
+	BlockedBy string          `json:"blockedBy,omitempty"`
+}
+
+// cloudReasonMaxRunes matches the daemon's limit, so a too-long reason is a
+// usage error here rather than a silent cut there.
+const cloudReasonMaxRunes = 140
+
+func newCloudCommand(ctx *commandContext) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "cloud",
+		Short: "Check whether Orchestrator Cloud would help, and suggest it to the user",
+		Long: `Check whether this computer is strained and moving work to Orchestrator
+Cloud would help, and ask the desktop app to suggest it to the user.
+
+The app decides: it applies the user's switch, snoozes and caps, and the user
+chooses. Run these from inside an AO session.`,
+		Example: `  ao cloud advise --json --workers 6
+  ao cloud suggest --reason "6 parallel workers on a Mac at 86% memory" --workers 6`,
+	}
+	cmd.AddCommand(newCloudAdviseCommand(ctx), newCloudSuggestCommand(ctx))
+	return cmd
+}
+
+func newCloudAdviseCommand(ctx *commandContext) *cobra.Command {
+	var asJSON bool
+	var workers int
+	cmd := &cobra.Command{
+		Use:   "advise",
+		Short: "Show this computer's load and whether a cloud suggestion would show",
+		Args:  noArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if workers < 0 || workers > 100 {
+				return usageError{errors.New("--workers must be between 0 and 100")}
+			}
+			return ctx.cloudAdvise(cmd.Context(), cmd.OutOrStdout(), workers, asJSON)
+		},
+	}
+	cmd.Flags().BoolVar(&asJSON, "json", false, "print JSON")
+	cmd.Flags().IntVar(&workers, "workers", 0, "workers you are about to start (0 for one long task)")
+	return cmd
+}
+
+func newCloudSuggestCommand(ctx *commandContext) *cobra.Command {
+	var asJSON bool
+	var workers int
+	var reason string
+	cmd := &cobra.Command{
+		Use:   "suggest",
+		Short: "Ask the desktop app to suggest running this work in Orchestrator Cloud",
+		Args:  noArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			reason = strings.TrimSpace(reason)
+			if reason == "" {
+				return usageError{errors.New("--reason is required: say in a short sentence why cloud would help")}
+			}
+			if n := len([]rune(reason)); n > cloudReasonMaxRunes {
+				return usageError{fmt.Errorf("--reason is %d characters; keep it to %d or fewer", n, cloudReasonMaxRunes)}
+			}
+			if workers < 0 || workers > 100 {
+				return usageError{errors.New("--workers must be between 0 and 100")}
+			}
+			req := cloudSuggestRequestDTO{Reason: reason}
+			if cmd.Flags().Changed("workers") {
+				req.Workers = &workers
+			}
+			return ctx.cloudSuggest(cmd.Context(), cmd.OutOrStdout(), req, asJSON)
+		},
+	}
+	cmd.Flags().BoolVar(&asJSON, "json", false, "print JSON")
+	cmd.Flags().IntVar(&workers, "workers", 0, "workers the plan starts")
+	cmd.Flags().StringVar(&reason, "reason", "", "why cloud would help, in a short sentence (shown to the user)")
+	return cmd
+}
+
+// cloudRequest calls this session's cloud suggestion routes. Like `ao pane`,
+// it proves the session with the capability AO injects into its agent only.
+func (c *commandContext) cloudRequest(ctx context.Context, method, suffix string, body, out any) error {
+	sessionID := strings.TrimSpace(os.Getenv("AO_SESSION_ID"))
+	if sessionID == "" {
+		return usageError{errors.New("ao cloud must run inside an AO session (AO_SESSION_ID is not set)")}
+	}
+	capability := strings.TrimSpace(os.Getenv("AO_BROWSER_CAPABILITY"))
+	if capability == "" {
+		return usageError{errors.New("ao cloud requires the owning session capability (AO_BROWSER_CAPABILITY is not set)")}
+	}
+	return c.doJSONPathWithHeaders(ctx, method, "/api/v1/desktop/cloud-suggestions/sessions/"+url.PathEscape(sessionID)+suffix, body, out,
+		map[string]string{browserCapabilityHeader: capability})
+}
+
+func (c *commandContext) cloudAdvise(ctx context.Context, w io.Writer, workers int, asJSON bool) error {
+	suffix := "/advice"
+	if workers > 0 {
+		suffix += "?workers=" + strconv.Itoa(workers)
+	}
+	var out cloudAdviceDTO
+	if err := c.cloudRequest(ctx, http.MethodGet, suffix, nil, &out); err != nil {
 		return err
 	}
-	err = c.cloudDo(ctx, account, method, rel, body, idempotencyKey, out)
-	var refused apiResponseError
-	if !errors.As(err, &refused) || refused.StatusCode != http.StatusUnauthorized {
+	if out.Reasons == nil {
+		out.Reasons = []string{}
+	}
+	if asJSON {
+		return writeJSON(w, out)
+	}
+	return writeCloudAdvice(w, out)
+}
+
+func writeCloudAdvice(w io.Writer, out cloudAdviceDTO) error {
+	if !out.Available {
+		_, err := fmt.Fprintln(w, "The desktop app has not reported this computer's state; no suggestion can show.")
 		return err
 	}
-	if account, err = c.cloudLogin(ctx, true); err != nil {
-		return err
+	lines := []string{}
+	if out.Recommend {
+		lines = append(lines, "Recommend: yes, Orchestrator Cloud would help ("+strings.Join(out.Reasons, ", ")+"). Run ao cloud suggest.")
+	} else {
+		lines = append(lines, "Recommend: no")
 	}
-	return c.cloudDo(ctx, account, method, rel, body, idempotencyKey, out)
-}
-
-func (c *commandContext) cloudDo(ctx context.Context, account *cloudAccount, method, rel string, body any, idempotencyKey string, out any) error {
-	target := account.root + "/api/cloud/v1"
-	if rel != "/me" && !strings.HasPrefix(rel, "/me/") {
-		target += "/orgs/" + url.PathEscape(account.orgID)
+	if out.WouldShow {
+		lines = append(lines, "Suggestion: would show")
+	} else {
+		lines = append(lines, "Suggestion: would not show ("+out.BlockedBy+")")
 	}
-	return cloudFailure(cloudJSON(ctx, c.cloudClient(), method, target+rel, account.token, idempotencyKey, body, out))
-}
-
-func (c *commandContext) cloudClient() *http.Client {
-	client := *c.deps.HTTPClient
-	client.Timeout = commandTimeout
-	return &client
-}
-
-func cloudFailure(err error) error {
-	var refused *cloudError
-	if errors.As(err, &refused) {
-		message := cmp.Or(refused.message, fmt.Sprintf("Orchestrator Cloud answered HTTP %d", refused.status))
-		return apiResponseError{StatusCode: refused.status, ErrorBody: apiError{Message: message, Code: refused.code}}
+	if s := out.Signals; s != nil {
+		if s.MemoryUsedPct != nil {
+			lines = append(lines, fmt.Sprintf("Memory: %d%% used", *s.MemoryUsedPct))
+		}
+		if s.OnBattery != nil {
+			power := "on power adapter"
+			if *s.OnBattery {
+				power = "on battery"
+			}
+			if s.BatteryPct != nil {
+				power += fmt.Sprintf(", battery %d%%", *s.BatteryPct)
+			}
+			lines = append(lines, "Power: "+power)
+		}
+		lines = append(lines, fmt.Sprintf("Local sessions running: %d", s.RunningLocalSessions))
 	}
-	var unreachable *url.Error
-	if errors.As(err, &unreachable) {
-		return daemonUnavailableError{message: "reach Orchestrator Cloud: " + unreachable.Err.Error(), cause: unreachable.Err}
+	if r := out.LastRequest; r != nil {
+		outcome := r.Outcome
+		if outcome == "" {
+			outcome = "waiting for the app"
+		}
+		lines = append(lines, "Last suggestion: "+outcome)
 	}
+	_, err := fmt.Fprintln(w, strings.Join(lines, "\n"))
 	return err
 }
 
-func (c *commandContext) sendToCloud(ctx context.Context, method, path string, payload []byte, _ map[string]string, _ time.Duration) (*http.Response, error) {
-	route, rawQuery, _ := strings.Cut(strings.TrimPrefix(path, "/api/v1/"), "?")
-	query, err := url.ParseQuery(rawQuery)
-	if err != nil {
-		return nil, err
-	}
-	parts := strings.Split(route, "/")
-	for i, part := range parts {
-		if parts[i], err = url.PathUnescape(part); err != nil {
-			return nil, err
-		}
-	}
-	session := len(parts) >= 2 && parts[0] == "sessions"
-	var out any
-	switch {
-	case method == http.MethodGet && route == "sessions":
-		out, err = c.cloudSessions(ctx, query)
-	case method == http.MethodGet && session && len(parts) == 2:
-		out, err = c.cloudSession(ctx, parts[1])
-	case method == http.MethodGet && session && len(parts) == 3 && parts[2] == "conversation":
-		out, err = c.cloudConversation(ctx, parts[1], query)
-	case method == http.MethodGet && session && len(parts) == 3 && parts[2] == "history":
-		out, err = c.cloudHistory(ctx, parts[1], query)
-	case method == http.MethodGet && session && len(parts) >= 4 && parts[2] == "artifact-files":
-		return c.cloudArtifactFile(ctx, parts[1], strings.Join(parts[3:], "/"))
-	case method == http.MethodPost && session && len(parts) == 3 && parts[2] == "send":
-		var req sendAPIRequest
-		if err = json.Unmarshal(payload, &req); err == nil {
-			err = c.cloudCall(ctx, http.MethodPost, "/sessions/"+url.PathEscape(parts[1])+"/messages", map[string]string{"text": req.Message}, uuid.NewString(), nil)
-		}
-		out = struct{}{}
-	case method == http.MethodPost && session && len(parts) == 4 && parts[2] == "conversation" && parts[3] == "messages":
-		out, err = c.cloudMessage(ctx, parts[1], payload)
-	case method == http.MethodPost && route == "orchestrators/delegate":
-		out, err = c.cloudDelegate(ctx, payload)
-	case method == http.MethodPost && route == "orchestrators":
-		out, err = c.cloudOrchestrator(ctx, payload)
-	case method == http.MethodGet && route == "projects":
-		out, err = c.cloudProjects(ctx)
-	case method == http.MethodGet && len(parts) == 2 && parts[0] == "projects":
-		out, err = c.cloudProjectGet(ctx, parts[1])
-	default:
-		return nil, cloudRefusal(fmt.Sprintf("this command is not available on Orchestrator Cloud yet (%s %s)", method, route))
-	}
-	if err != nil {
-		return nil, err
-	}
-	body, err := json.Marshal(out)
-	if err != nil {
-		return nil, err
-	}
-	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(body))}, nil
-}
-
-func cloudPages[T any](ctx context.Context, c *commandContext, rel string, params url.Values) ([]T, error) {
-	params.Set("limit", "100")
-	var all []T
-	for {
-		var page struct {
-			Items []T `json:"items"`
-			Page  struct {
-				HasMore    bool   `json:"hasMore"`
-				NextCursor string `json:"nextCursor"`
-			} `json:"page"`
-		}
-		if err := c.cloudCall(ctx, http.MethodGet, rel+"?"+params.Encode(), nil, "", &page); err != nil {
-			return nil, err
-		}
-		all = append(all, page.Items...)
-		if !page.Page.HasMore || page.Page.NextCursor == "" {
-			return all, nil
-		}
-		params.Set("cursor", page.Page.NextCursor)
-	}
-}
-
-type cloudSessionWire struct {
-	ID                     string  `json:"id"`
-	ProjectID              string  `json:"projectId"`
-	Kind                   string  `json:"kind"`
-	Harness                string  `json:"harness"`
-	DisplayName            string  `json:"displayName"`
-	Branch                 string  `json:"branch"`
-	Model                  string  `json:"model"`
-	CurrentModel           *string `json:"currentModel"`
-	CurrentReasoningEffort string  `json:"currentReasoningEffort"`
-	InterfaceMode          string  `json:"interfaceMode"`
-	ActivityState          string  `json:"activityState"`
-	Status                 string  `json:"status"`
-	RuntimeConnected       bool    `json:"runtimeConnected"`
-	RuntimeState           string  `json:"runtimeState"`
-	ObservedState          string  `json:"observedState"`
-	StartupError           *struct {
-		Code    string `json:"code"`
-		Message string `json:"message"`
-	} `json:"startupError"`
-	ActiveTurn *struct {
-		State string `json:"state"`
-	} `json:"activeTurn"`
-	IsTerminated  bool                 `json:"isTerminated"`
-	ArtifactFiles []sessionArtifactDTO `json:"artifactFiles"`
-	CreatedAt     time.Time            `json:"createdAt"`
-	UpdatedAt     time.Time            `json:"updatedAt"`
-}
-
-func (s cloudSessionWire) dto() sessionDTO {
-	activity := s.ActivityState
-	if activity == "idle" && s.ActiveTurn != nil && cloudBusyTurns[s.ActiveTurn.State] {
-		activity = "active"
-	}
-	model := s.Model
-	if s.CurrentModel != nil {
-		model = *s.CurrentModel
-	}
-	dto := sessionDTO{
-		ID: s.ID, ProjectID: s.ProjectID, Kind: s.Kind, Harness: s.Harness, Model: model, Effort: s.CurrentReasoningEffort,
-		DisplayName: s.DisplayName, Activity: sessionActivity{State: activity, LastActivityAt: s.UpdatedAt},
-		IsTerminated: s.IsTerminated, CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt, Status: s.Status, Branch: s.Branch,
-		PRs: []sessionPRDTO{}, Mode: s.InterfaceMode, ArtifactFiles: s.ArtifactFiles, ProvisionState: "ready",
-	}
-	if s.StartupError == nil || strings.TrimSpace(s.StartupError.Message) == "" {
-		return dto
-	}
-	switch {
-	case cloudWorkerStartupErrs[s.StartupError.Code] || cmp.Or(s.RuntimeState, s.ObservedState) == "terminated":
-		dto.ProvisionState, dto.ProvisionError = "failed", strings.TrimSpace(s.StartupError.Message)
-	case !s.RuntimeConnected:
-		dto.ProvisionState = "provisioning"
-	}
-	return dto
-}
-
-func (c *commandContext) cloudSessions(ctx context.Context, query url.Values) (sessionListResponse, error) {
-	out := sessionListResponse{Sessions: []sessionDTO{}}
-	if query.Get("parentSessionId") != "" {
-		return out, nil
-	}
-	params := url.Values{}
-	if project := query.Get("project"); project != "" {
-		params.Set("projectId", project)
-	}
-	sessions, err := cloudPages[cloudSessionWire](ctx, c, "/sessions", params)
-	if err != nil {
-		return out, err
-	}
-	active := query.Get("active")
-	for _, s := range sessions {
-		if active != "" && (active == "true") == s.IsTerminated {
-			continue
-		}
-		out.Sessions = append(out.Sessions, s.dto())
-	}
-	return out, nil
-}
-
-func (c *commandContext) cloudSession(ctx context.Context, id string) (sessionResponse, error) {
-	var res struct {
-		Session cloudSessionWire `json:"session"`
-	}
-	rel := "/sessions/" + url.PathEscape(id)
-	if err := c.cloudCall(ctx, http.MethodGet, rel, nil, "", &res); err != nil {
-		return sessionResponse{}, err
-	}
-	dto := res.Session.dto()
-	query := url.Values{"before": {cloudMaxSequence}, "limit": {"1"},
-		"types": {"chat.turn_started,chat.turn_completed,chat.turn_interrupted,chat.turn_aborted,chat.approval_requested"}}
-	var page cloudEventPage
-	if c.cloudCall(ctx, http.MethodGet, rel+"/chat-events?"+query.Encode(), nil, "", &page) == nil && len(page.Events) > 0 {
-		dto.Activity.LastActivityAt = page.Events[len(page.Events)-1].CreatedAt
-	}
-	return sessionResponse{Session: dto}, nil
-}
-
-type cloudEvent struct {
-	Sequence  int64           `json:"sequence"`
-	Type      string          `json:"type"`
-	Payload   json.RawMessage `json:"payload"`
-	CreatedAt time.Time       `json:"createdAt"`
-}
-
-type cloudEventPayload struct {
-	TurnID            string            `json:"turnId"`
-	ItemID            string            `json:"itemId"`
-	Text              string            `json:"text"`
-	DisplayText       *string           `json:"displayText"`
-	Origin            string            `json:"origin"`
-	SenderSessionID   string            `json:"senderSessionId"`
-	SenderDisplayName string            `json:"senderDisplayName"`
-	RequestID         string            `json:"requestId"`
-	Summary           string            `json:"summary"`
-	Error             string            `json:"error"`
-	QueuedTurnID      string            `json:"queuedTurnId"`
-	Reason            string            `json:"reason"`
-	Content           []json.RawMessage `json:"content"`
-	Activity          *struct {
-		ID      string         `json:"id"`
-		Kind    string         `json:"kind"`
-		Status  string         `json:"status"`
-		Summary string         `json:"summary"`
-		Detail  map[string]any `json:"detail"`
-	} `json:"activity"`
-}
-
-func (e cloudEvent) payload() cloudEventPayload {
-	var p cloudEventPayload
-	_ = json.Unmarshal(e.Payload, &p)
-	return p
-}
-
-func (p cloudEventPayload) userText() string {
-	if p.DisplayText != nil {
-		return *p.DisplayText
-	}
-	if p.Origin != "automation" && p.Content != nil {
-		return ""
-	}
-	return p.Text
-}
-
-type cloudEventPage struct {
-	Events     []cloudEvent `json:"events"`
-	HasMore    bool         `json:"hasMore"`
-	NextAfter  int64        `json:"nextAfter"`
-	HasOlder   bool         `json:"hasOlder"`
-	NextBefore int64        `json:"nextBefore"`
-}
-
-func (c *commandContext) cloudEvents(ctx context.Context, id string, query url.Values) (cloudEventPage, error) {
-	query.Set("limit", cloudEventPageLimit)
-	var page cloudEventPage
-	err := c.cloudCall(ctx, http.MethodGet, "/sessions/"+url.PathEscape(id)+"/chat-events?"+query.Encode(), nil, "", &page)
-	return page, err
-}
-
-type cloudEntry struct {
-	Kind              string         `json:"kind"`
-	ID                string         `json:"id"`
-	TurnID            string         `json:"turnId,omitempty"`
-	Sequence          int64          `json:"sequence"`
-	Revision          int64          `json:"revision"`
-	Role              string         `json:"role,omitempty"`
-	Origin            string         `json:"origin,omitempty"`
-	Text              string         `json:"text,omitempty"`
-	SenderSessionID   string         `json:"senderSessionId,omitempty"`
-	SenderDisplayName string         `json:"senderDisplayName,omitempty"`
-	Streaming         bool           `json:"streaming,omitempty"`
-	ActivityKind      string         `json:"activityKind,omitempty"`
-	Status            string         `json:"status,omitempty"`
-	Summary           string         `json:"summary,omitempty"`
-	RequestID         string         `json:"requestId,omitempty"`
-	Detail            map[string]any `json:"detail,omitempty"`
-	CreatedAt         time.Time      `json:"createdAt"`
-}
-
-type cloudTurn struct {
-	ID           string     `json:"id"`
-	State        string     `json:"state"`
-	ErrorMessage string     `json:"errorMessage,omitempty"`
-	RequestedAt  time.Time  `json:"requestedAt"`
-	StartedAt    *time.Time `json:"startedAt,omitempty"`
-	CompletedAt  *time.Time `json:"completedAt,omitempty"`
-}
-
-func cloudConversationOf(events []cloudEvent) ([]*cloudEntry, []*cloudTurn, []taskBatchedDelivery) {
-	var entries []*cloudEntry
-	var turns []*cloudTurn
-	var batched []taskBatchedDelivery
-	byTurn := map[string]*cloudTurn{}
-	approvals := map[string]*cloudEntry{}
-	replies := map[string]*cloudEntry{}
-	activities := map[string]*cloudEntry{}
-	withdrawn := map[string]bool{}
-	for _, e := range events {
-		p := e.payload()
-		turn := byTurn[p.TurnID]
-		if turn == nil && p.TurnID != "" {
-			turn = &cloudTurn{ID: p.TurnID, State: "running", RequestedAt: e.CreatedAt}
-			if e.Type == "chat.user_message" {
-				turn.State = "queued"
-			}
-			byTurn[p.TurnID] = turn
-			turns = append(turns, turn)
-		}
-		at := e.CreatedAt
-		switch e.Type {
-		case "chat.turn_started":
-			if turn != nil {
-				turn.State, turn.StartedAt = "running", &at
-			}
-		case "chat.turn_completed", "chat.turn_interrupted", "chat.turn_aborted":
-			if turn != nil {
-				turn.State, turn.CompletedAt, turn.ErrorMessage = cloudTurnEnds[e.Type], &at, p.Error
-				if e.Type == "chat.turn_interrupted" && (p.Reason == "deleted" || p.Reason == "steered") {
-					turn.State, withdrawn[turn.ID] = "cancelled", p.Reason == "deleted"
-				}
-			}
-		case "chat.turn_steered":
-			if p.QueuedTurnID != "" && p.TurnID != "" {
-				batched = append(batched, taskBatchedDelivery{TurnID: p.QueuedTurnID, DeliveredWithTurnID: p.TurnID})
-			}
-		case "chat.activity":
-			a := p.Activity
-			if a == nil || a.ID == "" || p.TurnID == "" || !cloudActivityKinds[a.Kind] {
-				continue
-			}
-			key := p.TurnID + ":" + a.ID
-			entry := activities[key]
-			if entry == nil {
-				entry = &cloudEntry{Kind: "activity", ID: "cloud-activity-" + key, TurnID: p.TurnID, ActivityKind: a.Kind, Summary: a.Kind, Detail: map[string]any{}, CreatedAt: at}
-				activities[key] = entry
-				entries = append(entries, entry)
-			}
-			text, _ := entry.Detail["text"].(string)
-			output, _ := entry.Detail["output"].(string)
-			maps.Copy(entry.Detail, a.Detail)
-			if delta, ok := a.Detail["textDelta"].(string); ok {
-				entry.Detail["text"] = text + delta
-			}
-			if delta, ok := a.Detail["outputDelta"].(string); ok {
-				entry.Detail["output"] = output + delta
-			}
-			delete(entry.Detail, "textDelta")
-			delete(entry.Detail, "outputDelta")
-			entry.Status = "running"
-			if a.Status == "completed" || a.Status == "failed" {
-				entry.Status = a.Status
-			}
-			entry.Sequence, entry.Summary = e.Sequence, cmp.Or(a.Summary, entry.Summary)
-			entry.Revision++
-		case "chat.approval_requested":
-			if p.RequestID == "" {
-				continue
-			}
-			approval := &cloudEntry{Kind: "activity", ID: "cloud-approval-" + p.RequestID, TurnID: p.TurnID, Sequence: e.Sequence, Revision: 1,
-				ActivityKind: "approval", Status: "pending", Summary: cmp.Or(p.Summary, "Permission required"), RequestID: p.RequestID, CreatedAt: at}
-			approvals[p.RequestID] = approval
-			entries = append(entries, approval)
-		case "chat.approval_decided":
-			if approval := approvals[p.RequestID]; approval != nil {
-				approval.Status = "completed"
-				approval.Revision++
-			}
-		case "chat.user_message":
-			message := &cloudEntry{Kind: "message", ID: fmt.Sprintf("cloud-event-%d", e.Sequence), TurnID: p.TurnID, Sequence: e.Sequence, Revision: 1,
-				Role: "user", Origin: "human", Text: p.userText(), CreatedAt: at}
-			if p.Origin == "automation" {
-				message.Origin, message.SenderSessionID, message.SenderDisplayName = "automation", p.SenderSessionID, p.SenderDisplayName
-			}
-			entries = append(entries, message)
-		case "chat.assistant_delta":
-			if p.Text == "" || strings.TrimSpace(p.Text) == codexStdinNotice {
-				continue
-			}
-			key := cmp.Or(p.TurnID, fmt.Sprintf("event-%d", e.Sequence)) + ":" + cmp.Or(p.ItemID, "reply")
-			if reply := replies[key]; reply != nil {
-				reply.Text += p.Text
-				reply.Sequence = e.Sequence
-				reply.Revision++
-				continue
-			}
-			reply := &cloudEntry{Kind: "message", ID: "cloud-assistant-" + key, TurnID: p.TurnID, Sequence: e.Sequence, Revision: 1,
-				Role: "assistant", Origin: "provider", Text: p.Text, CreatedAt: at}
-			replies[key] = reply
-			entries = append(entries, reply)
-		}
-	}
-	for _, reply := range replies {
-		reply.Streaming = byTurn[reply.TurnID] != nil && byTurn[reply.TurnID].State == "running"
-	}
-	for _, approval := range approvals {
-		if turn := byTurn[approval.TurnID]; approval.Status == "pending" && turn != nil && cloudTurnEnded(turn.State) {
-			approval.Status = "cancelled"
-			approval.Revision++
-		}
-	}
-	for _, activity := range activities {
-		if turn := byTurn[activity.TurnID]; activity.Status == "running" && turn != nil && cloudTurnEnded(turn.State) {
-			activity.Status = "recovered"
-			if turn.State == "interrupted" {
-				activity.Status = "cancelled"
-			}
-			activity.Revision++
-		}
-	}
-	entries = slices.DeleteFunc(entries, func(entry *cloudEntry) bool { return withdrawn[entry.TurnID] })
-	return entries, turns, batched
-}
-
-func cloudTurnEnded(state string) bool {
-	return state == "completed" || state == "interrupted" || state == "failed"
-}
-
-func (c *commandContext) cloudConversation(ctx context.Context, id string, query url.Values) (any, error) {
-	limit, err := strconv.Atoi(query.Get("limit"))
-	if err != nil || limit < 1 {
-		limit = transcriptLimitMax
-	}
-	page, err := c.cloudEvents(ctx, id, url.Values{
-		"before": {cmp.Or(query.Get("beforeSequence"), cloudMaxSequence)},
-		"types": {"chat.user_message,chat.assistant_delta,chat.turn_started,chat.turn_completed,chat.turn_interrupted," +
-			"chat.turn_aborted,chat.approval_requested,chat.approval_decided,chat.activity,chat.turn_steered"},
-	})
-	if err != nil {
-		return nil, err
-	}
-	events := page.Events
-	if n := len(events); n > 0 && query.Get("beforeSequence") != "" {
-		later, err := c.cloudEvents(ctx, id, url.Values{"after": {strconv.FormatInt(events[n-1].Sequence, 10)}, "types": {"chat.turn_completed,chat.turn_interrupted,chat.turn_aborted,chat.approval_decided"}})
-		if err != nil {
-			return nil, err
-		}
-		onPage := map[string]bool{}
-		for _, e := range events {
-			onPage[e.payload().TurnID] = true
-		}
-		for _, e := range later.Events {
-			if onPage[e.payload().TurnID] {
-				events = append(events, e)
-			}
-		}
-	}
-	entries, turns, batched := cloudConversationOf(events)
-	slices.SortStableFunc(entries, func(a, b *cloudEntry) int { return cmp.Compare(a.Sequence, b.Sequence) })
-	hasMore, oldest := page.HasOlder, page.NextBefore
-	if len(entries) > limit {
-		hasMore, oldest = true, entries[len(entries)-limit-1].Sequence+1
-		entries = entries[len(entries)-limit:]
-	}
-	var latest int64
-	if n := len(page.Events); n > 0 {
-		latest = page.Events[n-1].Sequence
-		oldest = cmp.Or(oldest, page.Events[0].Sequence)
-	}
-	messages, activities := []*cloudEntry{}, []*cloudEntry{}
-	for _, entry := range entries {
-		if entry.Kind == "activity" {
-			activities = append(activities, entry)
-		} else {
-			messages = append(messages, entry)
-		}
-	}
-	return struct {
-		ConversationID    string                `json:"conversationId"`
-		LatestSequence    int64                 `json:"latestSequence"`
-		OldestSequence    int64                 `json:"oldestSequence"`
-		HasMoreBefore     bool                  `json:"hasMoreBefore"`
-		Turns             []*cloudTurn          `json:"turns"`
-		BatchedDeliveries []taskBatchedDelivery `json:"batchedDeliveries"`
-		Messages          []*cloudEntry         `json:"messages"`
-		Activities        []*cloudEntry         `json:"activities"`
-	}{id, latest, oldest, hasMore, turns, batched, messages, activities}, nil
-}
-
-func (c *commandContext) cloudHistory(ctx context.Context, id string, query url.Values) (sessionHistoryResponse, error) {
-	offset, _ := strconv.Atoi(query.Get("offset"))
-	offset = max(offset, 0)
-	limit, err := strconv.Atoi(query.Get("limit"))
-	if err != nil || limit < 1 {
-		limit = 10
-	}
-	limit = min(limit, 50)
-	var ends []cloudEvent
-	endIndex := map[string]int{}
-	for after := int64(0); ; {
-		page, err := c.cloudEvents(ctx, id, url.Values{"after": {strconv.FormatInt(after, 10)}, "types": {"chat.turn_completed,chat.turn_interrupted,chat.turn_aborted"}})
-		if err != nil {
-			return sessionHistoryResponse{}, err
-		}
-		for _, e := range page.Events {
-			turn := e.payload().TurnID
-			if cloudTurnEnds[e.Type] == "" || turn == "" {
-				continue
-			}
-			if i, seen := endIndex[turn]; seen {
-				ends[i] = e
-				continue
-			}
-			endIndex[turn] = len(ends)
-			ends = append(ends, e)
-		}
-		if !page.HasMore || page.NextAfter <= after {
-			break
-		}
-		after = page.NextAfter
-	}
-	res := sessionHistoryResponse{Turns: []domain.HandoffTurn{}, Total: len(ends), Offset: offset}
-	var picked []cloudEvent
-	for i := len(ends) - 1 - offset; i >= 0 && len(picked) < limit; i-- {
-		picked = append(picked, ends[i])
-	}
-	if len(picked) == 0 {
-		return res, nil
-	}
-	users := map[string]cloudEvent{}
-	deltas := map[string][]cloudEvent{}
-	seen := map[int64]bool{}
-	var newest int64
-	for _, end := range picked {
-		users[end.payload().TurnID] = cloudEvent{}
-		newest = max(newest, end.Sequence)
-	}
-	for before := newest + 1; ; {
-		page, err := c.cloudEvents(ctx, id, url.Values{"before": {strconv.FormatInt(before, 10)}, "types": {"chat.user_message,chat.assistant_delta"}})
-		if err != nil {
-			return sessionHistoryResponse{}, err
-		}
-		for _, e := range page.Events {
-			turn := e.payload().TurnID
-			first, wanted := users[turn]
-			if !wanted || seen[e.Sequence] {
-				continue
-			}
-			seen[e.Sequence] = true
-			switch {
-			case e.Type == "chat.user_message" && (first.Sequence == 0 || e.Sequence < first.Sequence):
-				users[turn] = e
-			case e.Type == "chat.assistant_delta":
-				deltas[turn] = append(deltas[turn], e)
-			}
-		}
-		missing := slices.ContainsFunc(picked, func(end cloudEvent) bool { return users[end.payload().TurnID].Sequence == 0 })
-		if !missing || !page.HasOlder || page.NextBefore <= 0 || page.NextBefore >= before {
-			break
-		}
-		before = page.NextBefore
-	}
-	for _, end := range picked {
-		p := end.payload()
-		user := users[p.TurnID]
-		turn := domain.HandoffTurn{UserRequest: user.payload().userText(), AgentResponse: cloudReply(deltas[p.TurnID]), At: user.CreatedAt, Unfinished: end.Type != "chat.turn_completed"}
-		if end.Type == "chat.turn_aborted" {
-			turn.AgentResponse = strings.TrimLeft(turn.AgentResponse+"\n\n(turn failed: "+cmp.Or(p.Error, "unknown error")+")", "\n")
-		}
-		res.Turns = append(res.Turns, turn)
-	}
-	return res, nil
-}
-
-func cloudReply(deltas []cloudEvent) string {
-	deltas = slices.DeleteFunc(deltas, func(e cloudEvent) bool { return strings.TrimSpace(e.payload().Text) == codexStdinNotice })
-	if len(deltas) == 0 {
-		return ""
-	}
-	slices.SortFunc(deltas, func(a, b cloudEvent) int { return cmp.Compare(a.Sequence, b.Sequence) })
-	item := deltas[len(deltas)-1].payload().ItemID
-	var reply strings.Builder
-	for _, delta := range deltas {
-		if p := delta.payload(); p.ItemID == item {
-			reply.WriteString(p.Text)
-		}
-	}
-	return reply.String()
-}
-
-func (c *commandContext) cloudMessage(ctx context.Context, id string, payload []byte) (any, error) {
-	var req conversationMessageAPIRequest
-	if err := json.Unmarshal(payload, &req); err != nil {
-		return nil, err
-	}
-	var res struct {
-		Event struct {
-			Payload struct {
-				TurnID string `json:"turnId"`
-			} `json:"payload"`
-		} `json:"event"`
-	}
-	if err := c.cloudCall(ctx, http.MethodPost, "/sessions/"+url.PathEscape(id)+"/messages", map[string]string{"text": req.Text}, req.ClientMessageID, &res); err != nil {
-		return nil, err
-	}
-	return map[string]string{"turnId": res.Event.Payload.TurnID}, nil
-}
-
-type cloudProjectWire struct {
-	ID            string `json:"id"`
-	DisplayName   string `json:"displayName"`
-	RepositoryURL string `json:"repositoryUrl"`
-	DefaultBranch string `json:"defaultBranch"`
-	Config        struct {
-		SessionPrefix string       `json:"sessionPrefix"`
-		Worker        roleOverride `json:"worker"`
-		Orchestrator  roleOverride `json:"orchestrator"`
-	} `json:"config"`
-}
-
-func (c *commandContext) cloudProject(ctx context.Context, id string) (cloudProjectWire, error) {
-	var res struct {
-		Project cloudProjectWire `json:"project"`
-	}
-	err := c.cloudCall(ctx, http.MethodGet, "/projects/"+url.PathEscape(id), nil, "", &res)
-	return res.Project, err
-}
-
-func (c *commandContext) cloudProjects(ctx context.Context) (projectListResult, error) {
-	projects, err := cloudPages[cloudProjectWire](ctx, c, "/projects", url.Values{})
-	out := projectListResult{Projects: []projectSummary{}}
-	for _, p := range projects {
-		out.Projects = append(out.Projects, projectSummary{ID: p.ID, Name: p.DisplayName, SessionPrefix: p.Config.SessionPrefix})
-	}
-	return out, err
-}
-
-func (c *commandContext) cloudProjectGet(ctx context.Context, id string) (projectGetResult, error) {
-	p, err := c.cloudProject(ctx, id)
-	return projectGetResult{Status: "ok", Project: projectDetails{
-		ID: p.ID, Name: p.DisplayName, Repo: p.RepositoryURL, DefaultBranch: p.DefaultBranch,
-		Config: &projectConfig{SessionPrefix: p.Config.SessionPrefix, Worker: p.Config.Worker, Orchestrator: p.Config.Orchestrator},
-	}}, err
-}
-
-func (c *commandContext) cloudHarness(ctx context.Context, preferred string) (string, error) {
-	var res struct {
-		ProviderConnections []struct {
-			Provider        string `json:"provider"`
-			Label           string `json:"label"`
-			ValidationState string `json:"validationState"`
-		} `json:"providerConnections"`
-	}
-	if err := c.cloudCall(ctx, http.MethodGet, "/me/providers", nil, "", &res); err != nil {
-		return "", err
-	}
-	connected := map[string]bool{}
-	for _, p := range res.ProviderConnections {
-		connected[p.Provider] = connected[p.Provider] || p.Label == "default" && p.ValidationState == "valid"
-	}
-	for _, harness := range append([]string{preferred}, cloudHarnessPriority...) {
-		if connected[harness] {
-			return harness, nil
-		}
-	}
-	return "", cloudRefusal("connect a coding agent in Orchestrator Cloud first")
-}
-
-func (c *commandContext) cloudCreateSession(ctx context.Context, body map[string]string, key string) (string, error) {
-	body["interfaceMode"] = "chat"
-	var res struct {
-		Session struct {
-			ID string `json:"id"`
-		} `json:"session"`
-	}
-	err := c.cloudCall(ctx, http.MethodPost, "/sessions", body, key, &res)
-	return res.Session.ID, err
-}
-
-func (c *commandContext) cloudDelegate(ctx context.Context, payload []byte) (any, error) {
-	var req struct {
-		ClientRequestID string `json:"clientRequestId"`
-		ProjectID       string `json:"projectId"`
-		Brief           string `json:"brief"`
-		Agent           string `json:"agent"`
-	}
-	if err := json.Unmarshal(payload, &req); err != nil {
-		return nil, err
-	}
-	harness := req.Agent
-	if harness == "" {
-		project, err := c.cloudProject(ctx, req.ProjectID)
-		if err != nil {
-			return nil, err
-		}
-		harness = project.Config.Worker.Agent
-	}
-	if harness == "" {
-		var err error
-		if harness, err = c.cloudHarness(ctx, ""); err != nil {
-			return nil, err
-		}
-	}
-	name := []rune(oneLine(req.Brief))
-	name = name[:min(len(name), 100)]
-	id, err := c.cloudCreateSession(ctx, map[string]string{
-		"projectId": req.ProjectID, "kind": "worker", "harness": harness,
-		"displayName": cmp.Or(strings.TrimSpace(string(name)), harness), "prompt": req.Brief,
-	}, req.ClientRequestID)
-	return map[string]string{"workerId": id}, err
-}
-
-func (c *commandContext) cloudOrchestrator(ctx context.Context, payload []byte) (any, error) {
-	var req spawnOrchestratorAPIRequest
-	if err := json.Unmarshal(payload, &req); err != nil {
-		return nil, err
-	}
-	reply := func(id string) any { return map[string]map[string]string{"orchestrator": {"id": id}} }
-	sessions, err := cloudPages[cloudSessionWire](ctx, c, "/sessions", url.Values{"projectId": {req.ProjectID}})
-	if err != nil {
-		return nil, err
-	}
-	var live []cloudSessionWire
-	for _, s := range sessions {
-		if s.Kind == "orchestrator" && !s.IsTerminated && s.Status != "terminated" && s.ProjectID == req.ProjectID {
-			live = append(live, s)
-		}
-	}
-	if len(live) > 0 {
-		return reply(slices.MaxFunc(live, func(a, b cloudSessionWire) int { return a.CreatedAt.Compare(b.CreatedAt) }).ID), nil
-	}
-	project, err := c.cloudProject(ctx, req.ProjectID)
-	if err != nil {
-		return nil, err
-	}
-	harness, err := c.cloudHarness(ctx, project.Config.Orchestrator.Agent)
-	if err != nil {
-		return nil, err
-	}
-	id, err := c.cloudCreateSession(ctx, map[string]string{
-		"projectId": req.ProjectID, "kind": "orchestrator", "harness": harness, "displayName": "Orchestrator", "prompt": "",
-		"defaultInterfaceMode": "chat",
-	}, uuid.NewString())
-	return reply(id), err
-}
-
-func (c *commandContext) cloudArtifactFile(ctx context.Context, id, path string) (*http.Response, error) {
-	var access struct {
-		FilesPrefix string `json:"filesPrefix"`
-	}
-	if err := c.cloudCall(ctx, http.MethodPost, "/sessions/"+url.PathEscape(id)+"/artifacts/access", nil, "", &access); err != nil {
-		return nil, err
-	}
-	account, err := c.cloudLogin(ctx, false)
-	if err != nil {
-		return nil, err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, account.root+access.FilesPrefix+(&url.URL{Path: path}).EscapedPath(), http.NoBody)
-	if err != nil {
-		return nil, errors.New("the artifact address from Orchestrator Cloud is unusable")
-	}
-	resp, err := c.cloudClient().Do(req) // #nosec G704 -- the files address Orchestrator Cloud issued for this session.
-	if err != nil {
-		return nil, cloudFailure(err)
-	}
-	if resp.StatusCode != http.StatusOK {
-		defer func() { _ = resp.Body.Close() }()
-		data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-		return nil, cloudFailure(newCloudError(resp.StatusCode, data))
-	}
-	return resp, nil
+func (c *commandContext) cloudSuggest(ctx context.Context, w io.Writer, req cloudSuggestRequestDTO, asJSON bool) error {
+	var out cloudSuggestResponseDTO
+	if err := c.cloudRequest(ctx, http.MethodPost, "/requests", req, &out); err != nil {
+		return err
+	}
+	if asJSON {
+		return writeJSON(w, out)
+	}
+	msg := "Asked the desktop app to suggest Orchestrator Cloud. The user decides; ao cloud advise shows their answer."
+	if !out.WouldShow {
+		msg = "Asked the desktop app, but it would not show a suggestion now (" + out.BlockedBy + "). Carry on with your plan."
+	}
+	_, err := fmt.Fprintln(w, msg)
+	return err
 }

@@ -98,11 +98,12 @@ func newLoginCommand(ctx *commandContext) *cobra.Command {
 	var noQR bool
 	cmd := &cobra.Command{
 		Use:   "login",
-		Short: "Sign in to your Orchestrator account from another device",
-		Long: "Sign in to your Orchestrator account from another device.\n\n" +
-			"Open the printed link on any device, or scan its QR code with your phone, and sign in.\n" +
+		Short: "Sign this CLI in to your Orchestrator account",
+		Long: "Sign this CLI in to your Orchestrator account.\n\n" +
+			"It prints a sign-in link and a code. Open the link on this machine or any other device\n" +
+			"(or scan its QR code with your phone), check the code, and sign in; this CLI keeps the sign-in.\n" +
 			"Then `ao hosts` lists your account's machines, and --host runs a command on one of them.\n" +
-			"To add this machine to your account, run `ao remote on`.",
+			"Signing in does not add this machine to your account; `ao remote on` does.",
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return ctx.runLogin(cmd.Context(), cmd.OutOrStdout(), !noQR)
