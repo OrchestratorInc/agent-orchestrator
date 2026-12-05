@@ -1,0 +1,152 @@
+name: CLI-only download
+
+# The standalone `ao` CLI, without the desktop app: one archive per platform
+# plus checksums.txt (scripts/cli-release/build.sh), and the container image
+# made from them (scripts/cli-release/Dockerfile). build-artifacts.yml calls
+# this on every release dispatch; pull requests that touch the packaging build
+# it too. Like the rest of the public build it is unsigned and publishes
+# nothing: the image is built and tested here but never pushed, and the macOS
+# binaries are signed and notarized downstream by the release conductor.
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        required: true
+      version:
+        type: string
+        required: true
+  pull_request:
+    paths:
+      - ".github/workflows/cli-standalone.yml"
+      - "scripts/cli-release/**"
+
+permissions:
+  contents: read
+
+# run_id keeps release builds out of the cancel group; only PR runs share one.
+concurrency:
+  group: cli-standalone-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build CLI-only archives and image
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # build.sh stamps it, so `ao login` signs in with the desktop's WorkOS
+      # client, as the app's own ao does.
+      VITE_WORKOS_CLIENT_ID: ${{ vars.VITE_WORKOS_CLIENT_ID }}
+      # A pull request has no release version; any valid one exercises the build.
+      BUILD_VERSION: ${{ inputs.version || '0.0.0-ci' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - name: Verify WorkOS build configuration
+        if: inputs.version != ''
+        run: |
+          if [ -z "$VITE_WORKOS_CLIENT_ID" ]; then
+            echo "::error::Repository variable VITE_WORKOS_CLIENT_ID is required for release artifacts." >&2
+            exit 1
+          fi
+      - name: Build archives
+        run: scripts/cli-release/build.sh "$BUILD_VERSION" dist/cli
+      - name: Smoke-test archives
+        run: |
+          set -euo pipefail
+          version="${BUILD_VERSION%%+*}"
+          check="$RUNNER_TEMP/cli-check"
+          (cd dist/cli && sha256sum --strict -c checksums.txt)
+          test "$(wc -l < dist/cli/checksums.txt)" -eq 5
+          expect_arch() {
+            local info
+            info="$(file "$1")"
+            echo "$info"
+            [[ "$info" == *"$2"* ]] || { echo "::error::$1 is not $2" >&2; exit 1; }
+          }
+          for platform in darwin_arm64 darwin_x64 linux_x64 linux_arm64; do
+            archive="dist/cli/ao_${version}_${platform}.tar.gz"
+            [[ "$(tar -tzf "$archive" | LC_ALL=C sort | paste -sd' ')" == "LICENSE README.md ao" ]]
+            mkdir -p "$check/$platform"
+            tar -xzf "$archive" -C "$check/$platform"
+          done
+          zip="dist/cli/ao_${version}_windows_x64.zip"
+          [[ "$(unzip -Z1 "$zip" | LC_ALL=C sort | paste -sd' ')" == "LICENSE README.md ao.exe" ]]
+          mkdir -p "$check/windows_x64"
+          unzip -q "$zip" -d "$check/windows_x64"
+          expect_arch "$check/darwin_arm64/ao" "Mach-O 64-bit arm64"
+          expect_arch "$check/darwin_x64/ao" "Mach-O 64-bit x86_64"
+          expect_arch "$check/linux_x64/ao" "ELF 64-bit LSB executable, x86-64"
+          expect_arch "$check/linux_arm64/ao" "ELF 64-bit LSB executable, ARM aarch64"
+          expect_arch "$check/windows_x64/ao.exe" "PE32+ executable"
+          ao="$check/linux_x64/ao"
+          actual="$("$ao" version | awk '{print $1}')"
+          if [ "$actual" != "$version" ]; then
+            echo "::error::ao version reports $actual, expected $version" >&2
+            exit 1
+          fi
+          "$ao" --help >/dev/null
+          "$ao" hosts --help >/dev/null
+      - name: Build and test the container image (not pushed)
+        run: |
+          set -euo pipefail
+          version="${BUILD_VERSION%%+*}"
+          context="$RUNNER_TEMP/cli-image"
+          mkdir -p "$context/linux_amd64" "$context/linux_arm64"
+          tar -xzf "dist/cli/ao_${version}_linux_x64.tar.gz" -C "$context/linux_amd64" ao
+          tar -xzf "dist/cli/ao_${version}_linux_arm64.tar.gz" -C "$context/linux_arm64" ao
+          # A docker-container builder: the runner's engine alone cannot build
+          # a multi-platform image. Both platforms build; with no RUN steps
+          # neither needs emulation.
+          docker buildx create --name ao-cli --driver docker-container --use
+          docker buildx build --platform linux/amd64,linux/arm64 \
+            -f scripts/cli-release/Dockerfile --build-arg "VERSION=$version" "$context"
+          docker buildx build --platform linux/amd64 --load -t ao-cli:check \
+            -f scripts/cli-release/Dockerfile --build-arg "VERSION=$version" "$context"
+          actual="$(docker run --rm ao-cli:check version | awk '{print $1}')"
+          if [ "$actual" != "$version" ]; then
+            echo "::error::image ao version reports $actual, expected $version" >&2
+            exit 1
+          fi
+          docker run --rm ao-cli:check --version
+          docker run --rm ao-cli:check >/dev/null
+          user="$(docker image inspect ao-cli:check --format '{{.Config.User}}')"
+          [ "$user" = "65532:65532" ] || { echo "::error::image runs as '$user', expected 65532:65532" >&2; exit 1; }
+      - name: Compute digests
+        run: |
+          set -euo pipefail
+          mkdir -p dist/cli-digest
+          # Pinned digest contract: a flat filename -> sha256 hex map, merged
+          # into digests.json by build-artifacts.yml's digests job.
+          {
+            cat dist/cli/checksums.txt
+            (cd dist/cli && sha256sum checksums.txt)
+          } | jq -Rn '[inputs | capture("^(?<h>[0-9a-f]{64})  (?<f>[^/]+)$") | {(.f): .h}] | add' \
+            > dist/cli-digest/cli.digest.json
+          test "$(jq length dist/cli-digest/cli.digest.json)" -eq 6
+          { echo '### CLI-only archives'; echo '```json'; cat dist/cli-digest/cli.digest.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload archives
+        uses: actions/upload-artifact@v4
+        with:
+          # The release conductor reads the archives and checksums.txt from
+          # this artifact by name. Do not rename either without updating it.
+          name: cli
+          path: dist/cli/
+          # A week for PR builds, so someone can try one.
+          retention-days: ${{ inputs.version != '' && 1 || 7 }}
+          if-no-files-found: error
+      - name: Upload digest
+        uses: actions/upload-artifact@v4
+        with:
+          # build-artifacts.yml's digests job merges every digest-* artifact.
+          name: digest-cli
+          path: dist/cli-digest/cli.digest.json
+          retention-days: 1
+          if-no-files-found: error

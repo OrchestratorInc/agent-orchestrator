@@ -49,6 +49,29 @@ Windows installers follow the same boundary (#4502): the NSIS maker
 when signing credentials are present in the environment, so the public build
 stays unsigned while the conductor signs with its own credentials downstream.
 
+### CLI-only download
+
+The same dispatch also builds the standalone `ao` CLI, without the desktop app
+(`cli-standalone.yml`, which runs `scripts/cli-release/build.sh`):
+`ao_<version>_{darwin_arm64,darwin_x64,linux_x64,linux_arm64}.tar.gz`,
+`ao_<version>_windows_x64.zip` and `checksums.txt`, uploaded as the `cli` run
+artifact with their digests in `digests.json`. Each archive holds `ao` (or
+`ao.exe`), `LICENSE` and `scripts/cli-release/README.md`. The binaries are
+static (cgo off) and stamped the way `frontend/scripts/build-daemon.mjs` stamps
+the app's `ao`: version, commit, build time and the WorkOS client id.
+
+The job also builds `scripts/cli-release/Dockerfile` (the image for
+`ghcr.io/orchestratorinc/ao`) for amd64 and arm64 and runs `ao` in it, but it
+never pushes. The conductor signs and notarizes the two macOS binaries, rewrites
+`checksums.txt` over the archives it publishes, adds an `install.sh`, and
+pushes the image from the published Linux binaries.
+
+The CLI-only download is for Orchestrator Cloud, remote hosts (`ao hosts`,
+`--host`) and scripts. It leaves out what local sessions use from the app bundle
+(the Claude Chat runtime, bundled tmux, the browser bridge, the macOS helpers),
+so local sessions belong to the desktop app or, on a headless Linux server, to
+the self-hosted install (`scripts/bootstrap-self-hosted.sh`).
+
 ## Channels
 
 - **Stable** releases are deliberate production cuts. After all verification
