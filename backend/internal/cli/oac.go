@@ -1036,3 +1036,14 @@ func adminChanges(plan *oac.Plan) []string {
 	}
 	return out
 }
+
+// oacCommandPath reports an orchestrator file command, whose errors under
+// --json are one JSON object on stderr, as ao cloud's are.
+func oacCommandPath(path string) bool {
+	for _, name := range []string{"init", "validate", "export", "plan", "up", "run"} {
+		if path == "ao "+name || strings.HasPrefix(path, "ao "+name+" ") {
+			return true
+		}
+	}
+	return false
+}

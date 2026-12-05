@@ -427,7 +427,7 @@ func cloudJSONErrors(cmd *cobra.Command, args []string) bool {
 	if !asJSON && !slices.Contains(args, "--json") {
 		return false
 	}
-	if strings.HasPrefix(cmd.CommandPath(), "ao cloud") {
+	if strings.HasPrefix(cmd.CommandPath(), "ao cloud") || oacCommandPath(cmd.CommandPath()) {
 		return true
 	}
 	cloud, _ := cmd.Flags().GetBool("cloud")

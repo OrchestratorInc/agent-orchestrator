@@ -999,3 +999,33 @@ func TestRunUsage(t *testing.T) {
 	_, _, err = runCloud(t, "run", "usage", "--from", "2026-12-02", "--to", "2026-12-01")
 	wantExit(t, err, 2)
 }
+
+// With --json an orchestrator file command's error is one JSON object, as
+// ao cloud's are, and the exit code does not change.
+func TestOACJSONErrors(t *testing.T) {
+	newOACCloud(t)
+	oacRepo(t, oacFile)
+	for _, tc := range []struct {
+		args []string
+		exit int
+		code string
+	}{
+		{[]string{"run", "nope", "--json"}, 2, ""},
+		{[]string{"run", "usage", "--from", "soon", "--json"}, 2, "USAGE_ERROR"},
+	} {
+		out, _, err := executeCLIRoot(t, Deps{ProcessAlive: func(int) bool { return false }}, tc.args...)
+		if ExitCode(err) != tc.exit || out != "" {
+			t.Fatalf("%v: exit %d, stdout %q", tc.args, ExitCode(err), out)
+		}
+		var got struct {
+			Error struct {
+				Code     string `json:"code"`
+				Message  string `json:"message"`
+				ExitCode int    `json:"exitCode"`
+			} `json:"error"`
+		}
+		if jerr := json.Unmarshal([]byte(err.Error()), &got); jerr != nil || got.Error.Message == "" || got.Error.ExitCode != tc.exit || (tc.code != "" && got.Error.Code != tc.code) {
+			t.Fatalf("%v: error is not JSON: %v %q", tc.args, jerr, err.Error())
+		}
+	}
+}
