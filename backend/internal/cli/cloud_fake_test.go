@@ -34,7 +34,9 @@ type fakeCloud struct {
 	routes       map[string]http.HandlerFunc
 	requests     []fakeRequest
 	exchanges    int
-	refreshes    int
+	// exchangeStatus, when set, is how the token exchange fails.
+	exchangeStatus int
+	refreshes      int
 }
 
 type fakeRequest struct {
@@ -135,6 +137,10 @@ func (f *fakeCloud) serve(w http.ResponseWriter, r *http.Request) {
 		case "/api/cloud/v1/auth/cli/token":
 			if bearer(r) != f.workOSAccess {
 				fakeError(w, http.StatusUnauthorized, "TOKEN_INVALID", nil)
+				return
+			}
+			if f.exchangeStatus != 0 {
+				fakeError(w, f.exchangeStatus, "unavailable", nil)
 				return
 			}
 			f.exchanges++

@@ -136,6 +136,13 @@ func TestCloudSessionCreateWaitExitCodes(t *testing.T) {
 		"startup failed": {map[string]any{"startupError": map[string]any{"code": "repository_checkout_failed", "message": "no access"}}, 1, cloudStatusFailed},
 		"needs you":      {map[string]any{"runtimeConnected": true, "activityState": "waiting_input"}, exitNeedsInput, cloudStatusNeedsInput},
 		"still starting": {nil, exitTimedOut, cloudStatusStarting},
+		// AO Cloud marks a chat session active once its first turn is queued;
+		// started means the sandbox connected, and a failed one is a failure.
+		"queued, not connected": {map[string]any{"activityState": "active", "runtimeState": "provisioning"}, exitTimedOut, cloudStatusStarting},
+		"sandbox failed":        {map[string]any{"activityState": "active", "runtimeState": "failed", "runtimeError": "docker engine returned 500"}, 1, cloudStatusFailed},
+		"runtime error":         {map[string]any{"activityState": "active", "runtimeError": "docker engine returned 500"}, 1, cloudStatusFailed},
+		"waiting for capacity":  {map[string]any{"startupError": map[string]any{"code": "capacity_unavailable", "message": "no room"}, "runtimeState": "requested"}, exitTimedOut, cloudStatusStarting},
+		"capacity gave up":      {map[string]any{"startupError": map[string]any{"code": "capacity_unavailable", "message": "no room"}, "runtimeState": "terminated"}, 1, cloudStatusFailed},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := signedIn(t)
@@ -592,7 +599,7 @@ func TestCloudErrorExitCodes(t *testing.T) {
 		fakeError(w, http.StatusTooManyRequests, "ACTIVE_SESSION_LIMIT_REACHED", map[string]any{"limit": 2, "active": 2})
 	})
 	_, _, err := runCloud(t, "cloud", "session", "create", "--project", fakeProjectID, "--agent", "codex", "--prompt", "x")
-	if ExitCode(err) != 1 || !strings.Contains(err.Error(), "ACTIVE_SESSION_LIMIT_REACHED") || !strings.Contains(err.Error(), "req-1") {
+	if ExitCode(err) != exitNeedsInput || !strings.Contains(err.Error(), "ACTIVE_SESSION_LIMIT_REACHED") || !strings.Contains(err.Error(), "req-1") {
 		t.Fatalf("limit refusal: %v (exit %d)", err, ExitCode(err))
 	}
 	f.route("POST "+orgBase+"/sessions", func(w http.ResponseWriter, _ *http.Request) {

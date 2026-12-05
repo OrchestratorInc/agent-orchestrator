@@ -52,7 +52,7 @@ func (cc *cloudCLI) artifactLsCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:   "ls <session-id>",
 		Short: "List a cloud session's artifact files",
-		Args:  usageArgs(cobra.ExactArgs(1)),
+		Args:  sessionArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			files, err := cc.sessionArtifacts(cmd, args[0])
 			if err != nil {
@@ -81,7 +81,7 @@ func (cc *cloudCLI) artifactDownloadCommand() *cobra.Command {
 		Short: "Download a cloud session's artifact file (or --all of them)",
 		Long: "Download one artifact file to --output (default: its name in the current folder; - for\n" +
 			"stdout), or --all of them into the --output folder (default: the current folder).",
-		Args: usageArgs(cobra.RangeArgs(1, 2)),
+		Args: sessionArgs(cobra.RangeArgs(1, 2)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if all == (len(args) == 2) {
 				return usageError{errors.New("name one file, or pass --all")}

@@ -45,7 +45,7 @@ func executeWithDeps(deps Deps, args []string) error {
 	}
 	cmd := NewRootCommand(deps)
 	cmd.SetArgs(args)
-	err := cmd.Execute()
+	executed, err := cmd.ExecuteC()
 	var ue usageError
 	if err != nil && errors.As(err, &ue) {
 		(&commandContext{deps: deps}).emitCLIUsageError(context.Background(), args, err)
@@ -60,6 +60,9 @@ func executeWithDeps(deps Deps, args []string) error {
 			return nil
 		}
 		return exitError{code: exitRefused, err: errors.New(dry.Error())}
+	}
+	if err != nil && cloudJSONErrors(executed, args) {
+		return cloudJSONError{err: err}
 	}
 	return err
 }
@@ -385,7 +388,7 @@ func NewRootCommand(deps Deps) *cobra.Command {
 
 	for _, cmd := range root.Commands() {
 		if hostCommands[cmd.Name()] {
-			cmd.PersistentFlags().StringVar(&ctx.host, "host", "", "Run on one of your account's machines, by name or ID from `ao hosts`")
+			cmd.PersistentFlags().StringVar(&ctx.host, "host", "", "Run on one of your account's machines, by name or ID from ao hosts")
 			cmd.PersistentFlags().BoolVar(&ctx.dryRun, "dry-run", false, "Say whether this caller may run the command, without running it")
 		}
 	}

@@ -477,7 +477,9 @@ func cloudClientContext(getenv func(string) string, tty bool) string {
 	return "interactive"
 }
 
-func currentClientContext() string { return cloudClientContext(os.Getenv, cloudClientTTY()) }
+// currentClientContext is how this process runs; a variable so tests can
+// stand in a person at a terminal.
+var currentClientContext = func() string { return cloudClientContext(os.Getenv, cloudClientTTY()) }
 
 // cloudClientHeader names the CLI on every AO Cloud request. AO Cloud counts
 // usage by client from it; it authorizes nothing.
@@ -536,6 +538,11 @@ func (c *commandContext) refreshCLITokens(ctx context.Context, auth cloudCLIAuth
 	var apiErr *cloudapi.Error
 	if errors.As(err, &apiErr) && apiErr.Status == http.StatusUnauthorized {
 		return cliTokenPair{}, fmt.Errorf("your Orchestrator Cloud sign-in has ended (%s): %w", or(apiErr.Code, "401"), errCloudSignedOut)
+	}
+	// CLI sign-ins were turned off (a rollback): this one cannot be renewed,
+	// and `ao cloud login` signs in again the way this AO Cloud supports.
+	if cliAuthUnavailable(err) {
+		return cliTokenPair{}, fmt.Errorf("this Orchestrator Cloud has CLI sign-ins turned off (%s): %w", or(apiErr.Code, "404"), errCloudSignedOut)
 	}
 	if err != nil {
 		return cliTokenPair{}, fmt.Errorf("refresh your Orchestrator Cloud sign-in: %w", err)

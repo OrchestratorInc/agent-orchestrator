@@ -138,7 +138,7 @@ func (f *cloudFixture) serveCloud(w http.ResponseWriter, r *http.Request) {
 		_, _ = fmt.Fprintf(w, `{"user":{"id":"u1","email":"me@example.com","displayName":"Me","authProvider":"workos"},"organizations":[{"id":%q,"slug":"personal","displayName":"Personal","role":"owner"},{"id":%q,"slug":"team-b","displayName":"Team B","role":"member"}]}`, cloudTestOrgA, cloudTestOrgB)
 	case r.Method == http.MethodPost && r.URL.Path == orgPrefix+"/standalone-agents":
 		w.WriteHeader(http.StatusCreated)
-		_, _ = fmt.Fprintf(w, `{"project":{"id":"proj-1","orgId":%q,"displayName":"x","standalone":true},"session":%s}`, cloudTestOrgA, session("sess-1", false))
+		_, _ = fmt.Fprintf(w, `{"project":{"id":"proj-1","orgId":%q,"displayName":"x","standalone":true},"session":%s}`, cloudTestOrgA, session("51111111-1111-4111-8111-111111111111", false))
 	case r.Method == http.MethodGet && r.URL.Path == orgPrefix+"/sessions":
 		cursor := r.URL.Query().Get("cursor")
 		start := 0
@@ -163,7 +163,7 @@ func (f *cloudFixture) serveCloud(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, `{"event":{"type":"user_message","text":"hi"}}`)
 	case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, orgPrefix+"/sessions/"):
 		w.WriteHeader(http.StatusAccepted)
-		_, _ = io.WriteString(w, `{"session":{"id":"sess-1","desiredState":"deleted"}}`)
+		_, _ = io.WriteString(w, `{"session":{"id":"51111111-1111-4111-8111-111111111111","desiredState":"deleted"}}`)
 	default:
 		w.WriteHeader(http.StatusNotFound)
 		_, _ = io.WriteString(w, `{"error":"not_found","code":"not_found","message":"No such route.","requestId":"req_404"}`)
@@ -324,7 +324,7 @@ func TestCloudAgentSpawnStartsAStandaloneAgent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantOutput(t, out, `Started standalone agent "Summarize the release"`, "project: proj-1", "session: sess-1")
+	wantOutput(t, out, `Started standalone agent "Summarize the release"`, "project: proj-1", "session: 51111111-1111-4111-8111-111111111111")
 	req, body := f.lastRequest()
 	if req.URL.Path != "/api/cloud/v1/orgs/"+cloudTestOrgA+"/standalone-agents" {
 		t.Fatalf("path = %s", req.URL.Path)
@@ -361,7 +361,7 @@ func TestCloudAgentSpawnWaitsForTheSessionAndPrintsJSON(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &got); err != nil {
 		t.Fatalf("stdout %q is not JSON: %v", out, err)
 	}
-	if got.Project["id"] != "proj-1" || got.Session["id"] != "sess-1" || got.Session["runtimeConnected"] != true || got.Project["standalone"] != true {
+	if got.Project["id"] != "proj-1" || got.Session["id"] != "51111111-1111-4111-8111-111111111111" || got.Session["runtimeConnected"] != true || got.Project["standalone"] != true {
 		t.Fatalf("spawn --json = %s", out)
 	}
 	if f.pollsToStart > 0 {
@@ -380,7 +380,7 @@ func TestCloudIdempotencyKeyCanBeReused(t *testing.T) {
 	if req, _ := f.lastRequest(); req.Header.Get("Idempotency-Key") != "retry-1" {
 		t.Fatalf("spawn Idempotency-Key = %q, want retry-1", req.Header.Get("Idempotency-Key"))
 	}
-	if _, _, err := f.run("session", "send", "--idempotency-key", "retry-2", "sess-1", "hi"); err != nil {
+	if _, _, err := f.run("session", "send", "--idempotency-key", "retry-2", "51111111-1111-4111-8111-111111111111", "hi"); err != nil {
 		t.Fatal(err)
 	}
 	if req, _ := f.lastRequest(); req.Header.Get("Idempotency-Key") != "retry-2" {
@@ -401,7 +401,7 @@ func TestCloudAgentSpawnWaitFailurePrintsTheIDs(t *testing.T) {
 		Project map[string]any `json:"project"`
 		Session map[string]any `json:"session"`
 	}
-	if jsonErr := json.Unmarshal([]byte(out), &got); jsonErr != nil || got.Project["id"] != "proj-1" || got.Session["id"] != "sess-1" {
+	if jsonErr := json.Unmarshal([]byte(out), &got); jsonErr != nil || got.Project["id"] != "proj-1" || got.Session["id"] != "51111111-1111-4111-8111-111111111111" {
 		t.Fatalf("stdout = %q (%v), want the created ids", out, jsonErr)
 	}
 }
@@ -436,23 +436,23 @@ func TestCloudSessionCommands(t *testing.T) {
 	}
 	wantOutput(t, out, "ID", "s1", "s5", "claude-code")
 
-	out, _, err = f.run("session", "get", "sess-9")
+	out, _, err = f.run("session", "get", "59999999-9999-4999-8999-999999999999")
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantOutput(t, out, "Session:   sess-9", "Harness:   claude-code")
+	wantOutput(t, out, "Session:   59999999-9999-4999-8999-999999999999", "Harness:   claude-code")
 
-	out, _, err = f.run("session", "send", "sess-9", "hello", "there")
+	out, _, err = f.run("session", "send", "59999999-9999-4999-8999-999999999999", "hello", "there")
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantOutput(t, out, "Sent to sess-9")
+	wantOutput(t, out, "Sent to 59999999-9999-4999-8999-999999999999")
 	req, body := f.lastRequest()
-	if req.Method != http.MethodPost || !strings.HasSuffix(req.URL.Path, "/sessions/sess-9/messages") || body["text"] != "hello there" || req.Header.Get("Idempotency-Key") == "" {
+	if req.Method != http.MethodPost || !strings.HasSuffix(req.URL.Path, "/sessions/59999999-9999-4999-8999-999999999999/messages") || body["text"] != "hello there" || req.Header.Get("Idempotency-Key") == "" {
 		t.Fatalf("send = %s %s %v", req.Method, req.URL.Path, body)
 	}
 
-	out, _, err = f.run("session", "kill", "sess-1", "--json")
+	out, _, err = f.run("session", "kill", "51111111-1111-4111-8111-111111111111", "--json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -462,7 +462,7 @@ func TestCloudSessionCommands(t *testing.T) {
 		t.Fatalf("kill method = %s", req.Method)
 	}
 
-	_, _, err = f.run("session", "get", "missing", "--org", "nope")
+	_, _, err = f.run("session", "get", "5aaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "--org", "nope")
 	if err == nil || !strings.Contains(err.Error(), `organization "nope"`) {
 		t.Fatalf("unknown org slug: err = %v", err)
 	}
@@ -527,7 +527,7 @@ func TestCloudAgentSpawnFollowUpNamesTheOrg(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantOutput(t, out, "ao cloud session get --org "+cloudTestOrgA+" sess-1")
+	wantOutput(t, out, "ao cloud session get --org "+cloudTestOrgA+" 51111111-1111-4111-8111-111111111111")
 }
 
 // A sign-in replaced by another account mid-command is not adopted.

@@ -6,10 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"os"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -71,7 +73,57 @@ func (cc *cloudCLI) doKey(ctx context.Context, method, path, idempotencyKey stri
 	if err != nil {
 		return err
 	}
-	return cloudCallError(conn.client.Do(ctx, method, path, nil, idempotencyKey, body, out))
+	err = conn.client.Do(ctx, method, path, nil, idempotencyKey, body, out)
+	var apiErr *cloudapi.Error
+	if errors.As(err, &apiErr) && apiErr.Status == http.StatusForbidden && apiErr.Code == reauthRequiredCode {
+		return cc.reauthAndRetry(ctx, conn, method, path, idempotencyKey, body, out)
+	}
+	return cloudCallError(err)
+}
+
+// reauthRequiredCode is AO Cloud's answer to a sensitive change (a service
+// key, limits, invitations, roles) made with a CLI token or a service key:
+// it needs a WorkOS sign-in confirmed in the last few minutes (sudo mode).
+const reauthRequiredCode = "REAUTH_REQUIRED"
+
+// reauthActions names the sensitive changes for the confirmation prompt.
+var reauthActions = map[string]string{
+	"createServiceKey": "Creating a service key",
+	"revokeServiceKey": "Revoking a service key",
+	"putOrgLimits":     "Changing the organization's limits",
+}
+
+// reauthAndRetry is sudo mode: a person confirms their sign-in with the
+// device flow, and the refused request is sent once more with that fresh
+// WorkOS access token. The token is used for this one request only and never
+// saved; no WorkOS refresh token is kept either. A service key, or a run with
+// no person at a terminal, cannot confirm and exits 3.
+func (cc *cloudCLI) reauthAndRetry(ctx context.Context, conn *cloudConn, method, path, idempotencyKey string, body, out any) error {
+	action := "This change"
+	if op, ok := cloudapi.MatchOperation(method, strings.SplitN(path, "?", 2)[0]); ok && reauthActions[op.ID] != "" {
+		action = reauthActions[op.ID]
+	}
+	lower := strings.ToLower(action[:1]) + action[1:]
+	switch {
+	case conn.serviceKey:
+		return needsUser(fmt.Errorf("%s needs a person to confirm their sign-in, which a service key cannot do; run it as yourself after `ao cloud login`, at a terminal (AO Cloud answered %s)", lower, reauthRequiredCode))
+	case currentClientContext() != "interactive":
+		return needsUser(fmt.Errorf("%s needs you to confirm your sign-in in a browser; run the command again at a terminal (AO Cloud answered %s)", lower, reauthRequiredCode))
+	}
+	status := cc.ctx.deps.Err
+	if _, err := fmt.Fprintf(status, "%s needs you to confirm your sign-in.\n", action); err != nil {
+		return err
+	}
+	session, err := cc.ctx.signInWithDeviceCode(ctx, status, workOSClientID(), false)
+	if err != nil {
+		return err
+	}
+	if session.User.ID != conn.auth.UserID {
+		return errors.New("you confirmed as a different account than this CLI is signed in as; nothing was changed")
+	}
+	fresh := session.AccessToken
+	client := cc.ctx.cloudAPIClient(conn.auth.CloudURL, func(context.Context) (string, error) { return fresh, nil })
+	return cloudCallError(client.Do(ctx, method, path, nil, idempotencyKey, body, out))
 }
 
 // me is GET /me, read once per command.
@@ -250,11 +302,127 @@ func (c *commandContext) checkServiceKeyLogin(ctx context.Context, out io.Writer
 	return err
 }
 
-// errNoSessionID refuses an argument that is not a session id.
+// sessionIDArg checks a session id argument: AO Cloud's ids are UUIDs, so
+// anything else is a usage error (exit 2) rather than a refused request.
 func sessionIDArg(arg string) (string, error) {
 	id := strings.TrimSpace(arg)
 	if id == "" {
 		return "", usageError{errors.New("name a session id; see `ao cloud session ls`")}
 	}
+	if !uuidText.MatchString(id) {
+		return "", usageError{fmt.Errorf("%q is not a session id; see `ao cloud session ls`", id)}
+	}
 	return id, nil
+}
+
+// limitRefusal explains a 429 from the organization's or a service key's own
+// limits (getOrgLimits, the key's limits): whose limit, how much of it is in
+// use and when it frees up, and what a person can do. Other answers give "".
+func limitRefusal(apiErr *cloudapi.Error) string {
+	whose, raise := "the organization's", "an owner or admin can raise it with `ao cloud limits set`"
+	if apiErr.Details["scope"] == "service_key" {
+		whose, raise = "this service key's", "an owner or admin can make a key with a higher limit (`ao cloud key create`)"
+	}
+	number := func(key string) string {
+		if n, ok := apiErr.Details[key].(float64); ok {
+			return strconv.FormatFloat(n, 'f', -1, 64)
+		}
+		return "?"
+	}
+	switch apiErr.Code {
+	case "ACTIVE_SESSION_LIMIT_REACHED":
+		return fmt.Sprintf("%s limit of %s active sessions is reached (%s active); end one with `ao cloud session kill <id>`, or %s",
+			whose, number("limit"), number("active"), raise)
+	case "DAILY_MINUTES_LIMIT_REACHED":
+		reset := "at the next 00:00 UTC"
+		if at, ok := apiErr.Details["resetsAt"].(string); ok && at != "" {
+			reset = "at " + at
+		} else if apiErr.RetryAfter != "" {
+			reset = "in " + apiErr.RetryAfter + " seconds"
+		}
+		return fmt.Sprintf("%s limit of %s session minutes a day is used (%s used); it resets %s, or %s",
+			whose, number("limit"), number("used"), reset, raise)
+	}
+	return ""
+}
+
+// cloudJSONError is the error of a cloud command run with --json: its text is
+// one JSON object, {"error": {code, message, requestId, details, status,
+// exitCode}}, which the process prints to stderr, so a script reads errors in
+// the same form as results. Its exit code is the wrapped error's.
+type cloudJSONError struct{ err error }
+
+func (e cloudJSONError) Unwrap() error { return e.err }
+
+func (e cloudJSONError) Error() string {
+	body := map[string]any{"code": cliErrorCode(e.err), "message": e.err.Error(), "exitCode": ExitCode(e.err)}
+	var apiErr *cloudapi.Error
+	if errors.As(e.err, &apiErr) {
+		body["status"] = apiErr.Status
+		if apiErr.RequestID != "" {
+			body["requestId"] = apiErr.RequestID
+		}
+		if len(apiErr.Details) > 0 {
+			body["details"] = apiErr.Details
+		}
+	}
+	var buf strings.Builder
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(map[string]any{"error": body}); err != nil {
+		return e.err.Error()
+	}
+	return strings.TrimSuffix(buf.String(), "\n")
+}
+
+// cliErrorCode is AO Cloud's error code, or one for the kind of failure.
+func cliErrorCode(err error) string {
+	var apiErr *cloudapi.Error
+	if errors.As(err, &apiErr) && apiErr.Code != "" {
+		return apiErr.Code
+	}
+	if errors.Is(err, errCloudSignedOut) {
+		return "NOT_SIGNED_IN"
+	}
+	switch ExitCode(err) {
+	case 2:
+		return "USAGE_ERROR"
+	case exitNeedsInput:
+		return "NEEDS_USER"
+	case exitTimedOut:
+		return "TIMED_OUT"
+	case exitRefused:
+		return "REFUSED"
+	}
+	return "FAILED"
+}
+
+// cloudJSONErrors reports a run whose errors print as JSON: an `ao cloud`
+// command, or `ao spawn --cloud` / `ao task start --cloud`, with --json.
+func cloudJSONErrors(cmd *cobra.Command, args []string) bool {
+	if cmd == nil {
+		return false
+	}
+	asJSON, _ := cmd.Flags().GetBool("json")
+	if !asJSON && !slices.Contains(args, "--json") {
+		return false
+	}
+	if strings.HasPrefix(cmd.CommandPath(), "ao cloud") {
+		return true
+	}
+	cloud, _ := cmd.Flags().GetBool("cloud")
+	return cloud || slices.Contains(args, "--cloud")
+}
+
+// sessionArgs checks the argument count with validate and that the first
+// argument is a session id, so a mistyped id is a usage error (exit 2)
+// before anything is sent.
+func sessionArgs(validate cobra.PositionalArgs) cobra.PositionalArgs {
+	return func(cmd *cobra.Command, args []string) error {
+		if err := usageArgs(validate)(cmd, args); err != nil {
+			return err
+		}
+		_, err := sessionIDArg(args[0])
+		return err
+	}
 }

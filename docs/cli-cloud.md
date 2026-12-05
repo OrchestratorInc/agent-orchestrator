@@ -15,8 +15,13 @@ slug>` (for this call only) and `--cloud-url`. The exit codes are stable, as for
 | 0 | Done. |
 | 1 | Failed (the error names AO Cloud's code and request id). |
 | 2 | Usage error: a wrong flag or argument. |
-| 3 | A person must act: sign in, connect GitHub, choose a plan, answer the agent. |
+| 3 | A person must act: sign in, confirm a sign-in, connect GitHub, choose a plan, end a session or raise a limit, answer the agent. |
 | 4 | Accepted, but a `--wait` ended before it was confirmed. Do not repeat it. |
+
+With `--json`, an error is one JSON object on stderr, `{"error": {"code", "message",
+"requestId", "details", "status", "exitCode"}}`, and stdout stays empty. `code` is AO
+Cloud's error code, or `USAGE_ERROR`, `NEEDS_USER`, `NOT_SIGNED_IN`, `TIMED_OUT` or
+`FAILED`.
 
 ## Signing in
 
@@ -48,6 +53,21 @@ cli-sessions revoke <id>` signs one out.
 Where Orchestrator Cloud does not offer CLI tokens yet, `ao cloud login` keeps
 the account sign-in it always used and moves to CLI tokens once they are
 offered. `ao cloud whoami` says which one you have.
+
+If the trade fails for any other reason than Orchestrator Cloud not offering
+CLI tokens, `ao cloud login` saves nothing and asks you to run it again. If CLI
+tokens are turned off later, the next renewal asks you to run `ao cloud login`
+(exit 3), which then keeps the account sign-in.
+
+#### Confirming your sign-in
+
+Making a service key, changing limits, invitations and role changes
+need a sign-in confirmed in the last few minutes, as GitHub's sudo mode does.
+When Orchestrator Cloud answers 403 `REAUTH_REQUIRED`, the CLI prints why (for
+example "Creating a service key needs you to confirm your sign-in."), runs the
+same code sign-in as `ao cloud login`, and sends that one request again with the
+fresh sign-in. It never saves that sign-in. Without a terminal, or with
+`AO_API_KEY`, it exits 3 instead: a service key cannot confirm anyone.
 
 `ao cloud login` signs in to `--cloud-url`, else `AO_CLOUD_URL`, else the
 daemon's Orchestrator Cloud, else `https://api.aoagents.dev`. Other commands
@@ -154,8 +174,9 @@ ao cloud limits set --max-sessions 5 --max-minutes-per-day 600
 ```
 
 A start or wake over a limit is refused with 429 `ACTIVE_SESSION_LIMIT_REACHED`
-or `DAILY_MINUTES_LIMIT_REACHED` (exit 1, with the limit in the message);
-running sessions are never stopped by it. A key's own limits apply on top.
+or `DAILY_MINUTES_LIMIT_REACHED` (exit 3: whose limit, how much is in use, and
+when it resets); running sessions are never stopped by it. A key's own limits
+apply on top.
 
 ## Security notes
 

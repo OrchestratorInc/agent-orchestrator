@@ -208,7 +208,7 @@ func newTaskStartCommand(ctx *commandContext) *cobra.Command {
 	f.BoolVar(&opts.wait, "wait", false, "Wait until the task has started, failed, or needs the user")
 	f.DurationVar(&opts.timeout, "timeout", defaultTaskTimeout, "How long --wait waits before failing")
 	f.BoolVar(&opts.json, "json", false, "Print the result as JSON")
-	f.BoolVar(&opts.cloud, "cloud", false, "Start the task in Orchestrator Cloud: --project names a cloud project (see `ao cloud session create`)")
+	f.BoolVar(&opts.cloud, "cloud", false, "Start the task in Orchestrator Cloud: --project names a cloud project (see ao cloud session create)")
 	f.StringVar(&opts.org, "org", "", "With --cloud: organization id or slug")
 	return cmd
 }

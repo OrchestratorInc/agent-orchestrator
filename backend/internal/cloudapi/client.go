@@ -255,6 +255,8 @@ type Error struct {
 	Message   string         `json:"message"`
 	RequestID string         `json:"requestId"`
 	Details   map[string]any `json:"details,omitempty"`
+	// RetryAfter is the Retry-After header of a 429 or 503, in seconds.
+	RetryAfter string `json:"-"`
 }
 
 func (e *Error) Error() string {
@@ -330,8 +332,13 @@ type Session struct {
 	CurrentModel     string `json:"currentModel,omitempty"`
 	InterfaceMode    string `json:"interfaceMode,omitempty"`
 	ArtifactCount    int    `json:"artifactCount,omitempty"`
-	// StartupError is why the session could not start; set, it will not
-	// start without a retry.
+	// RuntimeState is the sandbox's state (requested, provisioning, running,
+	// failed, terminated, ...); RuntimeError is why it failed.
+	RuntimeState string `json:"runtimeState,omitempty"`
+	RuntimeError string `json:"runtimeError,omitempty"`
+	// StartupError is why the session has not started. It will not start
+	// without a retry, except capacity_unavailable and provider_unavailable
+	// while RuntimeState is not terminated: those start on their own.
 	StartupError *StartupError `json:"startupError,omitempty"`
 	ActiveTurn   *Turn         `json:"activeTurn,omitempty"`
 
@@ -581,6 +588,7 @@ func (c *Client) send(ctx context.Context, method, target, token, idempotencyKey
 		apiErr := &Error{}
 		_ = json.Unmarshal(data, apiErr)
 		apiErr.Status = res.StatusCode
+		apiErr.RetryAfter = res.Header.Get("Retry-After")
 		if apiErr.RequestID == "" {
 			apiErr.RequestID = res.Header.Get("X-Request-Id")
 		}

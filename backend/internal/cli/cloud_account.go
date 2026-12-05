@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -185,9 +186,14 @@ func (cc *cloudCLI) githubReposCommand() *cobra.Command {
 
 var cloudAgents = map[string]bool{"claude-code": true, "codex": true, "cursor": true, "opencode": true}
 
-var cloudCredentialTypes = map[string]bool{
-	"oauth_token": true, "api_key": true, "access_token": true, "auth_json": true,
-	"opencode_api_key": true, "anthropic_api_key": true, "openai_api_key": true, "openrouter_api_key": true,
+// cloudCredentialTypes is the credential types each agent takes, as AO
+// Cloud's per-harness specs accept them (the contract's credentialType enum
+// is their union), so a wrong --type is a usage error, not a 422.
+var cloudCredentialTypes = map[string][]string{
+	"claude-code": {"oauth_token", "api_key"},
+	"codex":       {"api_key", "access_token", "auth_json"},
+	"cursor":      {"api_key"},
+	"opencode":    {"opencode_api_key", "anthropic_api_key", "openai_api_key", "openrouter_api_key"},
 }
 
 func (cc *cloudCLI) accountCommand() *cobra.Command {
@@ -277,8 +283,8 @@ func (cc *cloudCLI) agentConnectCommand() *cobra.Command {
 			if !cloudAgents[agent] {
 				return usageError{fmt.Errorf("unknown agent %q: use claude-code, codex, cursor or opencode", agent)}
 			}
-			if credentialType != "" && !cloudCredentialTypes[credentialType] {
-				return usageError{fmt.Errorf("unknown --type %q", credentialType)}
+			if credentialType != "" && !slices.Contains(cloudCredentialTypes[agent], credentialType) {
+				return usageError{fmt.Errorf("%s takes --type %s, not %q", agent, strings.Join(cloudCredentialTypes[agent], ", "), credentialType)}
 			}
 			ctx := cmd.Context()
 			var secret string
@@ -296,7 +302,7 @@ func (cc *cloudCLI) agentConnectCommand() *cobra.Command {
 					credentialType = guessCredentialType(agent, secret)
 				}
 				if credentialType == "" {
-					return usageError{fmt.Errorf("pass --type for %s: opencode_api_key, anthropic_api_key, openai_api_key or openrouter_api_key", agent)}
+					return usageError{fmt.Errorf("pass --type for %s: %s", agent, strings.Join(cloudCredentialTypes[agent], ", "))}
 				}
 			case agent == "claude-code":
 				if currentClientContext() != "interactive" {
@@ -323,7 +329,7 @@ func (cc *cloudCLI) agentConnectCommand() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&secretSource, "secret", "", "Read an API key or token: - for stdin, or a file path")
-	cmd.Flags().StringVar(&credentialType, "type", "", "Kind of --secret: oauth_token, api_key, access_token, auth_json, opencode_api_key, anthropic_api_key, openai_api_key, openrouter_api_key")
+	cmd.Flags().StringVar(&credentialType, "type", "", "Kind of --secret (guessed when left out): claude-code oauth_token or api_key; codex api_key, access_token or auth_json; cursor api_key; opencode opencode_api_key, anthropic_api_key, openai_api_key or openrouter_api_key")
 	cmd.Flags().StringVar(&account, "account", "", "new adds another account; an account id signs that one in again")
 	cmd.Flags().StringVar(&name, "name", "", "Name for a new account (with --account new)")
 	cmd.Flags().DurationVar(&timeout, "timeout", 5*time.Minute, "How long the browser sign-in may take")
@@ -512,16 +518,21 @@ func (cc *cloudCLI) keyLsCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			// --json prints AO Cloud's answer as it is, every field and null.
+			var raw map[string]any
+			if err := cc.do(cmd.Context(), http.MethodGet, path, nil, &raw); err != nil {
+				return err
+			}
+			if raw["keys"] == nil {
+				raw["keys"] = []any{}
+			}
 			var res struct {
 				Keys []cloudServiceKey `json:"keys"`
 			}
-			if err := cc.do(cmd.Context(), http.MethodGet, path, nil, &res); err != nil {
+			if err := decodeInto(raw, &res); err != nil {
 				return err
 			}
-			if res.Keys == nil {
-				res.Keys = []cloudServiceKey{}
-			}
-			return cc.output(cmd, res, func(out io.Writer) error {
+			return cc.output(cmd, raw, func(out io.Writer) error {
 				if len(res.Keys) == 0 {
 					_, err := fmt.Fprintln(out, "No service keys. Make one with `ao cloud key create --name ci`.")
 					return err
@@ -578,14 +589,18 @@ func (cc *cloudCLI) keyCreateCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			var raw map[string]any
+			if err := cc.do(cmd.Context(), http.MethodPost, path, body, &raw); err != nil {
+				return err
+			}
 			var res struct {
 				Key    cloudServiceKey `json:"key"`
 				Secret string          `json:"secret"`
 			}
-			if err := cc.do(cmd.Context(), http.MethodPost, path, body, &res); err != nil {
+			if err := decodeInto(raw, &res); err != nil {
 				return err
 			}
-			return cc.output(cmd, res, func(out io.Writer) error {
+			return cc.output(cmd, raw, func(out io.Writer) error {
 				if _, err := fmt.Fprintln(cmd.ErrOrStderr(), "Service key "+res.Key.Name+" ("+res.Key.ID+") expires "+shortTime(res.Key.ExpiresAt)+". Store it now; it is not shown again:"); err != nil {
 					return err
 				}
@@ -741,7 +756,7 @@ func (cc *cloudCLI) usageCommand() *cobra.Command {
 			return cc.billingLink(cmd, "/billing/checkout", body)(ctx)
 		},
 	}
-	upgrade.Flags().StringVar(&plan, "plan", "", "Plan id or name from `ao cloud usage`")
+	upgrade.Flags().StringVar(&plan, "plan", "", "Plan id or name, as ao cloud usage lists them")
 	upgrade.Flags().BoolVar(&yearly, "yearly", false, "Pay yearly")
 	var cancel bool
 	portal := &cobra.Command{

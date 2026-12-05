@@ -209,7 +209,8 @@ func (c *commandContext) connectCloud(ctx context.Context, flags *cloudFlags, ne
 }
 
 // cloudCallError points a refused sign-in at `ao cloud login`. Answers a
-// person must act on (sign in, pick a plan) exit 3.
+// person must act on (sign in, pick a plan, end a session or raise a limit)
+// exit 3.
 func cloudCallError(err error) error {
 	var apiErr *cloudapi.Error
 	switch {
@@ -220,6 +221,8 @@ func cloudCallError(err error) error {
 		return needsUser(fmt.Errorf("%w; run `ao cloud login`", err))
 	case errors.As(err, &apiErr) && apiErr.Status == http.StatusPaymentRequired:
 		return needsUser(fmt.Errorf("%w; choose a plan with `ao cloud usage upgrade`", err))
+	case errors.As(err, &apiErr) && apiErr.Status == http.StatusTooManyRequests && limitRefusal(apiErr) != "":
+		return needsUser(fmt.Errorf("%w; %s", err, limitRefusal(apiErr)))
 	case errors.Is(err, errCloudSignedOut):
 		return needsUser(err)
 	}
@@ -304,14 +307,17 @@ func (c *commandContext) runCloudLogin(ctx context.Context, out io.Writer, flags
 		UserEmail:    session.User.Email,
 	}
 	// Trade the WorkOS session for AO's own CLI tokens and keep only those.
-	// An AO Cloud without them (404 CLI_AUTH_DISABLED) keeps the WorkOS
-	// sign-in; any other failure does too, and a later command tries again.
+	// Only an AO Cloud without them (404 CLI_AUTH_DISABLED) keeps the WorkOS
+	// sign-in. Any other failure stores nothing: a WorkOS refresh token never
+	// lands on disk where AO Cloud offers CLI tokens.
 	pair, exchangeErr := c.exchangeCLIToken(ctx, cloudURL, session.AccessToken)
 	switch {
 	case exchangeErr == nil:
 		applyCLITokens(&auth, pair)
 	case cliAuthUnavailable(exchangeErr):
 		auth.CLIAuthCheckedAt = c.now()
+	default:
+		return fmt.Errorf("could not finish signing in to %s (%w); nothing was saved, run `ao cloud login` again", cloudURL, exchangeErr)
 	}
 	// The new token as-is: it is not saved yet, so it must not be swapped for
 	// a saved sign-in, however near its expiry.
@@ -719,9 +725,10 @@ func (c *commandContext) waitForCloudSession(ctx context.Context, conn *cloudCon
 		if session.IsTerminated {
 			return session, fmt.Errorf("session %s ended before it started (status: %s)", sessionID, session.Status)
 		}
-		if session.StartupError != nil {
-			// It will not start without a retry: waiting on would only time out.
-			return session, fmt.Errorf("session %s could not start (%s): %s", sessionID, session.StartupError.Code, session.StartupError.Message)
+		// A failed sandbox, or a start AO Cloud will not retry: waiting on
+		// would only time out.
+		if reason, failed := startFailure(session.RuntimeState, session.RuntimeError, session.RuntimeConnected, session.StartupError); failed {
+			return session, fmt.Errorf("session %s could not start (%s)", sessionID, reason)
 		}
 		if session.RuntimeConnected {
 			return session, nil
@@ -789,7 +796,7 @@ func newCloudSessionCommand(ctx *commandContext, flags *cloudFlags) *cobra.Comma
 	cmd.AddCommand(&cobra.Command{
 		Use:   "get <sessionId>",
 		Short: "Show one cloud session",
-		Args:  usageArgs(cobra.ExactArgs(1)),
+		Args:  sessionArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			conn, err := ctx.connectCloud(cmd.Context(), flags, true)
 			if err != nil {
@@ -816,7 +823,7 @@ func newCloudSessionCommand(ctx *commandContext, flags *cloudFlags) *cobra.Comma
 			"a lone - reads it from stdin, and --file reads it from a file.\n\n" +
 			"With --wait it exits once the agent has answered (0), failed (1), needs you (3),\n" +
 			"or the wait ended first (4; the message was sent, do not send it again).",
-		Args: usageArgs(cobra.MinimumNArgs(1)),
+		Args: sessionArgs(cobra.MinimumNArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			text := strings.Join(args[1:], " ")
 			switch {
@@ -879,7 +886,7 @@ func newCloudSessionCommand(ctx *commandContext, flags *cloudFlags) *cobra.Comma
 		Short:   "Stop a cloud session and delete its sandbox; its history is kept",
 		Long: "Stop a cloud session and delete its sandbox; its history is kept, and\n" +
 			"`ao cloud session resume` brings it back.",
-		Args: usageArgs(cobra.ExactArgs(1)),
+		Args: sessionArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			conn, err := ctx.connectCloud(cmd.Context(), flags, true)
 			if err != nil {

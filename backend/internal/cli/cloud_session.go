@@ -19,31 +19,32 @@ import (
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/cloudapi"
 )
 
 // cloudSession is the part of a cloud Session the CLI reads; --json output
 // passes the whole object through.
 type cloudSession struct {
-	ID             string `json:"id"`
-	ProjectID      string `json:"projectId"`
-	Kind           string `json:"kind"`
-	Harness        string `json:"harness"`
-	DisplayName    string `json:"displayName"`
-	Branch         string `json:"branch"`
-	Model          string `json:"model,omitempty"`
-	CurrentModel   string `json:"currentModel,omitempty"`
-	InterfaceMode  string `json:"interfaceMode"`
-	ActivityState  string `json:"activityState"`
-	Status         string `json:"status"`
-	RuntimeConnect bool   `json:"runtimeConnected"`
-	IsTerminated   bool   `json:"isTerminated"`
-	CreatedAt      string `json:"createdAt"`
-	UpdatedAt      string `json:"updatedAt"`
-	StartupError   *struct {
-		Code    string `json:"code"`
-		Message string `json:"message"`
-	} `json:"startupError,omitempty"`
-	ActiveTurn *struct {
+	ID             string                 `json:"id"`
+	ProjectID      string                 `json:"projectId"`
+	Kind           string                 `json:"kind"`
+	Harness        string                 `json:"harness"`
+	DisplayName    string                 `json:"displayName"`
+	Branch         string                 `json:"branch"`
+	Model          string                 `json:"model,omitempty"`
+	CurrentModel   string                 `json:"currentModel,omitempty"`
+	InterfaceMode  string                 `json:"interfaceMode"`
+	ActivityState  string                 `json:"activityState"`
+	Status         string                 `json:"status"`
+	RuntimeConnect bool                   `json:"runtimeConnected"`
+	IsTerminated   bool                   `json:"isTerminated"`
+	CreatedAt      string                 `json:"createdAt"`
+	UpdatedAt      string                 `json:"updatedAt"`
+	RuntimeState   string                 `json:"runtimeState,omitempty"`
+	RuntimeError   string                 `json:"runtimeError,omitempty"`
+	StartupError   *cloudapi.StartupError `json:"startupError,omitempty"`
+	ActiveTurn     *struct {
 		ID           string `json:"id"`
 		State        string `json:"state"`
 		ErrorMessage string `json:"errorMessage,omitempty"`
@@ -97,7 +98,7 @@ func addCloudSessionCreateFlags(cmd *cobra.Command, o *cloudSessionCreateOptions
 	f.StringVar(&o.name, "name", "", "Display name (default: the task's first line)")
 	f.StringVar(&o.mode, "mode", "", "What the agent may do: read-only, standard or trusted (default trusted)")
 	f.StringVar(&o.approvalMode, "approval-mode", "", "Approval mode for the first turn: default, accept-edits, auto or bypass-permissions")
-	f.StringVar(&o.account, "account", "", "Agent account id from `ao cloud account ls` (default: the harness's default account)")
+	f.StringVar(&o.account, "account", "", "Agent account id, as ao cloud account ls lists them (default: the harness's default account)")
 	f.StringVar(&o.output, "output", "", "Deliverable: artifact asks for a file instead of a pull request")
 	f.StringVar(&o.provider, "provider", "", "Sandbox provider (default: the organization's)")
 	f.BoolVar(&o.wait, "wait", false, "Wait until the session has started, failed, or needs you")
@@ -291,11 +292,13 @@ func (cc *cloudCLI) getSession(ctx context.Context, id string) (map[string]any, 
 	return res.Session, s, err
 }
 
-// classifySession reads where a session is for a wait: until "started"
-// (the agent is working or done) or "idle" (its turn finished).
+// classifySession reads where a session is for a wait: until "started" (its
+// sandbox connected) or "idle" (its turn finished). A failed sandbox or a
+// start AO Cloud will not retry is a failure, whatever activityState says:
+// AO Cloud marks a chat session active as soon as its first turn is queued.
 func classifySession(s cloudSession, until string) (status, reason string, done bool) {
-	if s.StartupError != nil {
-		return cloudStatusFailed, strings.TrimSpace(s.StartupError.Code + ": " + s.StartupError.Message), true
+	if reason, failed := startFailure(s.RuntimeState, s.RuntimeError, s.RuntimeConnect, s.StartupError); failed {
+		return cloudStatusFailed, reason, true
 	}
 	if s.IsTerminated {
 		return cloudStatusEnded, "the session ended", true
@@ -310,11 +313,11 @@ func classifySession(s cloudSession, until string) (status, reason string, done 
 			return cloudStatusFailed, or(s.ActiveTurn.ErrorMessage, "the turn failed"), true
 		}
 	}
-	working := s.ActivityState == "active" || turn == "running"
+	working := s.RuntimeConnect && (s.ActivityState == "active" || turn == "running")
 	settled := s.RuntimeConnect && s.ActivityState == "idle" && (turn == "" || turn == "completed")
 	switch until {
 	case "started":
-		if working || settled {
+		if s.RuntimeConnect {
 			return cloudStatusRunning, "", true
 		}
 	case "idle":
@@ -325,7 +328,30 @@ func classifySession(s cloudSession, until string) (status, reason string, done 
 			return cloudStatusRunning, "", false
 		}
 	}
+	if s.StartupError != nil {
+		return cloudStatusStarting, "waiting (" + s.StartupError.Code + "): " + s.StartupError.Message + "; it starts on its own", false
+	}
 	return cloudStatusStarting, "", false
+}
+
+// startFailure reports a session that failed to start and why, as
+// "code: message": its sandbox failed (runtimeState failed, or a
+// runtimeError while it is not connected), or it has a startup error AO
+// Cloud will not retry. A start waiting for capacity or for the sandbox
+// provider (capacity_unavailable or provider_unavailable while runtimeState
+// is not terminated) starts on its own, so it is no failure.
+func startFailure(runtimeState, runtimeError string, connected bool, startup *cloudapi.StartupError) (string, bool) {
+	retrying := startup != nil && (startup.Code == "capacity_unavailable" || startup.Code == "provider_unavailable") &&
+		runtimeState != "terminated" && runtimeState != "failed"
+	switch {
+	case startup != nil && !retrying:
+		return strings.TrimSpace(startup.Code + ": " + or(startup.Message, runtimeError)), true
+	case runtimeState == "failed":
+		return "runtime_failed: " + or(runtimeError, "the sandbox failed"), true
+	case runtimeError != "" && !connected && !retrying:
+		return "runtime_failed: " + runtimeError, true
+	}
+	return "", false
 }
 
 // waitSession polls a session until it reaches until, fails, needs the user,
@@ -387,7 +413,7 @@ func (cc *cloudCLI) sessionInterruptCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:   "interrupt <session-id>",
 		Short: "Stop the agent's current turn",
-		Args:  usageArgs(cobra.ExactArgs(1)),
+		Args:  sessionArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 			_, s, err := cc.getSession(ctx, args[0])
@@ -424,7 +450,7 @@ func (cc *cloudCLI) sessionWaitCommand() *cobra.Command {
 		Long: "Wait until a cloud session has started (--until started) or the agent's turn has\n" +
 			"finished (--until idle, the default). Exits 0 when it got there, 1 if it failed or\n" +
 			"ended, 3 if the agent needs you, 4 if the wait ended first.",
-		Args: usageArgs(cobra.ExactArgs(1)),
+		Args: sessionArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if until != "started" && until != "idle" {
 				return usageError{errors.New(`--until must be "started" or "idle"`)}
@@ -465,7 +491,7 @@ func (cc *cloudCLI) sessionTranscriptCommand() *cobra.Command {
 		Short: "Print a cloud session's conversation",
 		Long: "Print a cloud session's conversation: your messages and the agent's answers.\n" +
 			"--json prints the raw events, with nextAfter to continue from.",
-		Args: usageArgs(cobra.ExactArgs(1)),
+		Args: sessionArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 			path, err := cc.orgPath(ctx, "/sessions/%s/chat-events", strings.TrimSpace(args[0]))
@@ -557,7 +583,7 @@ func (cc *cloudCLI) sessionResumeCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "resume <session-id>",
 		Short: "Wake a paused cloud session, or restore an ended one",
-		Args:  usageArgs(cobra.ExactArgs(1)),
+		Args:  sessionArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 			_, s, err := cc.getSession(ctx, args[0])
@@ -594,7 +620,7 @@ func (cc *cloudCLI) sessionRenameCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:   "rename <session-id> <title>",
 		Short: "Rename a cloud session",
-		Args:  usageArgs(cobra.ExactArgs(2)),
+		Args:  sessionArgs(cobra.ExactArgs(2)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			title := strings.TrimSpace(args[1])
 			if title == "" || utf8.RuneCountInString(title) > 100 {
@@ -624,7 +650,7 @@ func (cc *cloudCLI) sessionOpenCommand() *cobra.Command {
 		Short: "Open a cloud session in the Orchestrator app",
 		Long: "Open a cloud session in the Orchestrator app through its ao:// link. The link is\n" +
 			"printed too, to open on a machine with the app.",
-		Args: usageArgs(cobra.ExactArgs(1)),
+		Args: sessionArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			_, s, err := cc.getSession(cmd.Context(), args[0])
 			if err != nil {
