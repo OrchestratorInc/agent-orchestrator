@@ -161,6 +161,8 @@ import { ReportedArtifactRow } from "./ReportedArtifactRow";
 import { ConversationBranchNavigator } from "./ConversationBranchNavigator";
 import { ConversationContentItems } from "./ConversationContentItems";
 import { AttachmentStrip, StagedAttachmentItems } from "./StagedAttachmentItems";
+import { CanvasCommentTile } from "./ComposerAttachmentTile";
+import { CANVAS_COMMENTS_PATH, splitCanvasComments } from "../../lib/canvas-comments";
 import { UsageLimitMarker, UsageLimitNotice } from "./UsageLimitNotice";
 import {
 	ACTIVITY_SUMMARY_BUTTON_CLASS,
@@ -1502,8 +1504,14 @@ export function HumanMessage({
 	// A cloud message's files are listed by the message itself; the references
 	// its local echo carries until the server's copy arrives are not prose.
 	// Artifact comments sent with the message are drawn as their own line, above it.
-	const carried = parseArtifactCommentMessage(humanVisibleText(splitCloudAttachmentReferences(message.text).text));
-	const visibleMessageText = carried ? carried.message : humanVisibleText(splitCloudAttachmentReferences(message.text).text);
+	const visibleText = humanVisibleText(splitCloudAttachmentReferences(message.text).text);
+	const outerComments = parseArtifactCommentMessage(visibleText);
+	// A canvas batch is drawn as tiles (below), not as an artifact's comment line;
+	// it may also sit inside an artifact's batch, as the user's message there.
+	const carried = outerComments && outerComments.batch.path !== CANVAS_COMMENTS_PATH ? outerComments : null;
+	// Canvas comments the message carried are drawn as tiles, not as their text.
+	const canvasParts = splitCanvasComments(carried ? carried.message : visibleText);
+	const visibleMessageText = canvasParts.text;
 	const excerptReferences = (message.content ?? []).filter(
 		(content) => (content.type === "excerpt" && (Boolean(content.text) || content.snapshot?.badgeOnly === true)) || Boolean(content.fileReference),
 	);
@@ -1517,7 +1525,7 @@ export function HumanMessage({
 		revision: excerpt.sourceRevision,
 		snapshot: excerpt.snapshot,
 	}));
-	const stripAttachments = attachments.length > 0 || Boolean(message.cloudAttachments?.length);
+	const stripAttachments = attachments.length > 0 || Boolean(message.cloudAttachments?.length) || canvasParts.comments.length > 0;
 	const hasAttachments = annotations.length > 0 || stripAttachments;
 	// The skills and files it sent as chips, drawn as colored text, and the people it named.
 	const renderText = useUserTextRenderer(sessionId, body, attachments, apiBaseUrl, message.mentions);
@@ -1592,6 +1600,13 @@ export function HumanMessage({
 								className="contents"
 							/>
 							<CloudMessageAttachments attachments={message.cloudAttachments} className="contents" />
+							{canvasParts.comments.length > 0 ? (
+								<ul className="contents" aria-label="Canvas comments">
+									{canvasParts.comments.map((comment) => (
+										<CanvasCommentTile key={comment.id} text={comment.text} frame={comment.frame} target={comment.target} />
+									))}
+								</ul>
+							) : null}
 						</AttachmentStrip>
 					) : null}
 					{message.fromAside ? (
@@ -2312,40 +2327,49 @@ function AOActionRow({ activity }: { activity: ConversationActivity }) {
 	const reducedMotion = useReducedMotion();
 	const label = descriptor?.label ?? activity.summary;
 	const href = descriptor?.href;
-	const hasBody = lines.length > 0 || Boolean(href);
+	// "Terminated an agent" says all there is: its name, harness and status would only repeat it.
+	// Its session link stays on the row, so the ended agent can still be opened.
+	const bare = activity.detail?.action === "session.terminated" && activity.status === "completed";
+	const hasBody = !bare && (lines.length > 0 || Boolean(href));
+	const inlineLink = bare && href && descriptor?.linkLabelKey ? { href, label: t(descriptor.linkLabelKey) } : undefined;
 	const open = override ?? false;
 	const stepLine = useStepLine();
 	return (
 		<div className="flex min-w-0 max-w-full flex-col">
-			<Pressable
-				onClick={() => setOverride(!open)}
-				disabled={!hasBody}
-				aria-expanded={hasBody ? open : undefined}
-				data-step-open={open && hasBody && stepLine ? "" : undefined}
-				aria-label={descriptor?.ariaLabel ?? label}
-				className={cn(ACTIVITY_SUMMARY_BUTTON_CLASS, "activity-row-toggle", !hasBody && "cursor-default")}
-			>
-				<Bot aria-hidden="true" className="activity-row-icon size-3.5 shrink-0 text-muted-foreground/70" />
-				<span className="activity-row-label min-w-0 truncate text-control font-normal text-muted-foreground">{label}</span>
-				{descriptor?.state === "failed" ? (
-					<span className="text-xs text-destructive">{t("chat.action.status.failed")}</span>
+			<div className="flex min-w-0 items-center gap-2">
+				<Pressable
+					onClick={() => setOverride(!open)}
+					disabled={!hasBody}
+					aria-expanded={hasBody ? open : undefined}
+					data-step-open={open && hasBody && stepLine ? "" : undefined}
+					aria-label={descriptor?.ariaLabel ?? label}
+					className={cn(ACTIVITY_SUMMARY_BUTTON_CLASS, "activity-row-toggle", !hasBody && "cursor-default", inlineLink && "w-auto min-w-0")}
+				>
+					<Bot aria-hidden="true" className="activity-row-icon size-3.5 shrink-0 text-muted-foreground/70" />
+					<span className="activity-row-label min-w-0 truncate text-control font-normal text-muted-foreground">{label}</span>
+					{descriptor?.state === "failed" ? (
+						<span className="text-xs text-destructive">{t("chat.action.status.failed")}</span>
+					) : null}
+					{descriptor?.state === "cancelled" ? (
+						<span className="activity-row-target shrink-0 text-xs text-muted-foreground/70">{t("chat.action.status.cancelled")}</span>
+					) : null}
+					{descriptor?.state === "running" ? (
+						<Loader2 aria-hidden="true" className="size-3 animate-spin text-muted-foreground/60" />
+					) : null}
+					{hasBody ? (
+						<ChevronRight
+							aria-hidden="true"
+							className={cn(
+								"size-3 shrink-0 text-muted-foreground/40 transition-transform group-hover/run:text-muted-foreground",
+								open && "rotate-90",
+							)}
+						/>
+					) : null}
+				</Pressable>
+				{inlineLink ? (
+					<SessionLabelLink href={inlineLink.href} className="shrink-0 text-xs">{inlineLink.label}</SessionLabelLink>
 				) : null}
-				{descriptor?.state === "cancelled" ? (
-					<span className="activity-row-target shrink-0 text-xs text-muted-foreground/70">{t("chat.action.status.cancelled")}</span>
-				) : null}
-				{descriptor?.state === "running" ? (
-					<Loader2 aria-hidden="true" className="size-3 animate-spin text-muted-foreground/60" />
-				) : null}
-				{hasBody ? (
-					<ChevronRight
-						aria-hidden="true"
-						className={cn(
-							"size-3 shrink-0 text-muted-foreground/40 transition-transform group-hover/run:text-muted-foreground",
-							open && "rotate-90",
-						)}
-					/>
-				) : null}
-			</Pressable>
+			</div>
 			<AnimatePresence initial={false}>
 				{open && hasBody ? (
 					<motion.div
