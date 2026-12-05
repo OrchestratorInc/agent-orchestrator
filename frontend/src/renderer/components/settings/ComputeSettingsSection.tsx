@@ -130,8 +130,11 @@ function ComputeSettingsSectionInner({ titleHidden }: { titleHidden?: boolean })
 	const list = (connections.data ?? []).filter((connection) => !connection.readOnly);
 	const listedCoder = (connections.data ?? []).find((connection) => connection.readOnly);
 	const coderConnected = Boolean(listedCoder) || (offering.customCoder && coder.data != null);
+	// A section heading's action is a ghost button (SettingsSection). Its pill
+	// overhangs by its own padding (px-2.5), so the label ends on the rows'
+	// right content edge, over their "..." column.
 	const addButton = (
-		<Button type="button" variant="primary" size="sm" className="gap-1.5" disabled={!providers.data?.length} onClick={() => setAdding(true)} data-compute-add="">
+		<Button type="button" variant="ghost" size="sm" className={ADD_BUTTON_CLASS} disabled={!providers.data?.length} onClick={() => setAdding(true)} data-compute-add="">
 			<Plus className="size-3.5" aria-hidden="true" />
 			{t("settings.compute.add")}
 		</Button>
@@ -215,6 +218,9 @@ function ComputeSettingsSectionInner({ titleHidden }: { titleHidden?: boolean })
 		</>
 	);
 }
+
+/** Add connection's classes beside its ghost variant: the icon gap and the optical overhang. */
+const ADD_BUTTON_CLASS = "gap-1.5 -mr-2.5";
 
 /**
  * A refusal for the person's role: the contract's ORG_ADMIN_REQUIRED, or any

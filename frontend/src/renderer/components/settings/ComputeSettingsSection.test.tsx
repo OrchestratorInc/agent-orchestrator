@@ -5,6 +5,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { appI18n } from "../../i18n";
 import { CloudCpError, type CloudCpComputeConnection, type CloudCpComputeProvider } from "../../lib/cloud-cp";
 import { useUiStore } from "../../stores/ui-store";
+import { cn } from "../../lib/utils";
+import { buttonVariants } from "../ui/button";
 import { ComputeSettingsSection } from "./ComputeSettingsSection";
 
 const mocks = vi.hoisted(() => ({
@@ -104,6 +106,15 @@ describe("ComputeSettingsSection", () => {
 		renderSection();
 		expect(await screen.findByText("No connections yet. Sessions run on the Orchestrator VM.")).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Add connection" })).toBeEnabled();
+	});
+
+	// The heading's action is a ghost button (SettingsSection's contract); a filled
+	// primary pill read as shifted left of the rows under it.
+	it("draws Add connection as the heading's ghost action, overhanging by its padding", async () => {
+		renderSection();
+		const add = await screen.findByRole("button", { name: "Add connection" });
+		expect(add.className).toBe(cn(buttonVariants({ variant: "ghost", size: "sm", className: "gap-1.5 -mr-2.5" })));
+		expect(add).toHaveClass("-mr-2.5");
 	});
 
 	it("lists each connection with its provider, state and active sessions", async () => {
