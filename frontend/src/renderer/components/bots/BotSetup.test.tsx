@@ -34,7 +34,7 @@ const bot: Bot = {
 	color: "blue",
 	runtime: "local",
 	homeSessionId: "home-1",
-	settings: { version: 1, rules: "Be brief" },
+	settings: { version: 1, askBeforeSessions: 2 },
 	repos: [],
 	createdAt: "2026-12-01T00:00:00Z",
 	updatedAt: "2026-12-01T00:00:00Z",

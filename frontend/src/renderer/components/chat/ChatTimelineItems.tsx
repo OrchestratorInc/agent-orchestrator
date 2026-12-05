@@ -1390,7 +1390,10 @@ export function steerAnnotations(content: SteerContent = []): ChatAnnotationSumm
 const BOT_CONTEXT_OPEN = "<ao-bot-context>";
 const BOT_CONTEXT_CLOSE = "</ao-bot-context>";
 
-/** Drops the bot settings the daemon added to the end of a user's message; the bot reads them, the user never sees them. */
+/**
+ * Drops the bot-settings envelope an earlier build (the 2026-12-04 nightly) added to the end of a user's message.
+ * Nothing writes it any more; this only hides it in messages stored then. Remove once no supported build can have stored one.
+ */
 export function withoutBotContext(text: string): string {
 	if (!text.trimEnd().endsWith(BOT_CONTEXT_CLOSE)) return text;
 	const start = text.lastIndexOf(`\n\n${BOT_CONTEXT_OPEN}\n`);

@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"log/slog"
 	"path/filepath"
-	"reflect"
 	"regexp"
 	"strings"
 	"sync"
@@ -21,7 +20,6 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 )
 
 // Store is the bot persistence boundary.
@@ -129,8 +127,8 @@ func New(deps Deps) *Service {
 	return s
 }
 
-// RepoInput adds one existing local repo to a bot. Name is what
-// `ao spawn --repo` uses; empty derives it from the folder name.
+// RepoInput adds one existing local repo to a bot. Name is its folder in
+// each of the bot's sessions; empty derives it from the folder name.
 type RepoInput struct {
 	Name  string
 	Path  string
@@ -139,19 +137,17 @@ type RepoInput struct {
 
 // CreateInput is a new bot. Repos may be empty.
 type CreateInput struct {
-	Name      string
-	Color     string
-	Objective string
-	Settings  domain.BotSettings
-	Repos     []RepoInput
+	Name     string
+	Color    string
+	Settings domain.BotSettings
+	Repos    []RepoInput
 }
 
 // UpdateInput changes a bot's definition. Nil fields are left as they are.
 type UpdateInput struct {
-	Name      *string
-	Color     *string
-	Objective *string
-	Settings  *domain.BotSettings
+	Name     *string
+	Color    *string
+	Settings *domain.BotSettings
 }
 
 // ErrHomeSession wraps a failure to start a new bot's home session. The bot
@@ -176,7 +172,8 @@ func (e *IncompleteBotError) Error() string {
 func (e *IncompleteBotError) Unwrap() []error { return []error{ErrHomeSession, e.Cause, e.Cleanup} }
 
 // Create adds a bot with its repos and starts its home session in the bot's
-// own folder. Any failure after the bot row exists deletes it again.
+// own folder, where the session manager writes its REPOS.md. Any failure
+// after the bot row exists deletes it again.
 func (s *Service) Create(ctx context.Context, in CreateInput) (domain.Bot, error) {
 	now := s.clock()
 	bot := domain.Bot{
@@ -184,7 +181,6 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (domain.Bot, error
 		OwnerID:   domain.LocalBotOwnerID,
 		Name:      strings.TrimSpace(in.Name),
 		Color:     botColorOrDefault(in.Color),
-		Objective: strings.TrimSpace(in.Objective),
 		Settings:  in.Settings.Normalize(),
 		Runtime:   domain.BotRuntimeLocal,
 		CreatedAt: now,
@@ -265,23 +261,21 @@ func (s *Service) Repos(ctx context.Context, id domain.BotID) ([]domain.BotRepo,
 	return s.store.ListBotRepos(ctx, id)
 }
 
-// Update changes a bot's definition. When its objective or settings change,
-// the home session hears it with the user's next message; nothing is sent
-// to it now and it is not restarted.
+// Update changes a bot's definition. A running home session is not told and
+// not restarted: settings apply from its next start. That includes its agent
+// choices and AskBeforeSessions, which its prompt's Session Limit is built
+// from, so a running home keeps the limit it started with until it restarts.
+// Its repos are different: they reach it live through REPOS.md.
 func (s *Service) Update(ctx context.Context, id domain.BotID, in UpdateInput) (domain.Bot, error) {
 	bot, err := s.Get(ctx, id)
 	if err != nil {
 		return domain.Bot{}, err
 	}
-	before := bot
 	if in.Name != nil {
 		bot.Name = strings.TrimSpace(*in.Name)
 	}
 	if in.Color != nil {
 		bot.Color = strings.TrimSpace(*in.Color)
-	}
-	if in.Objective != nil {
-		bot.Objective = strings.TrimSpace(*in.Objective)
 	}
 	if in.Settings != nil {
 		bot.Settings = in.Settings.Normalize()
@@ -299,14 +293,13 @@ func (s *Service) Update(ctx context.Context, id domain.BotID, in UpdateInput) (
 	if !found {
 		return domain.Bot{}, domain.ErrBotNotFound
 	}
-	if contextChanged(before, bot) {
-		s.markContext(bot)
-	}
 	return bot, nil
 }
 
 // ReplaceRepos makes repos the bot's whole repo list. A repo the bot keeps
-// (same name) keeps its id, so sessions working in it stay linked.
+// (same name) keeps its id, so sessions working in it stay linked. The home
+// session's REPOS.md is rewritten, which is how its agent learns of the
+// change.
 func (s *Service) ReplaceRepos(ctx context.Context, id domain.BotID, in []RepoInput) ([]domain.BotRepo, error) {
 	bot, err := s.Get(ctx, id)
 	if err != nil {
@@ -330,7 +323,6 @@ func (s *Service) ReplaceRepos(ctx context.Context, id domain.BotID, in []RepoIn
 	if err := s.syncHome(ctx, bot); err != nil {
 		s.logger.Warn("bot home: sync repo copies", "bot", bot.ID, "session", bot.HomeSessionID, "error", err)
 	}
-	s.markContext(bot)
 	return stored, nil
 }
 
@@ -363,8 +355,8 @@ func (s *Service) remove(ctx context.Context, id domain.BotID) error {
 	return err
 }
 
-// syncHome brings a running home session's repo copies in line with the
-// bot's repos.
+// syncHome brings the home session's REPOS.md and, while it runs, its repo
+// copies in line with the bot's repos.
 func (s *Service) syncHome(ctx context.Context, bot domain.Bot) error {
 	if s.folders == nil || bot.HomeSessionID == "" {
 		return nil
@@ -414,71 +406,6 @@ func (s *Service) killSessions(ctx context.Context, id domain.BotID) error {
 		}
 	}
 	return nil
-}
-
-// contextMarks is the session manager's record of a bot's settings changes
-// its home session has not heard yet. Folders provides it when wired with the
-// session manager.
-type contextMarks interface {
-	MarkBotContextPending(bot domain.BotID) error
-	PendingBotContext(bot domain.BotID) (string, error)
-	ClearBotContextPending(bot domain.BotID, token string) error
-}
-
-func (s *Service) marks() contextMarks {
-	marks, _ := s.folders.(contextMarks)
-	return marks
-}
-
-// markContext records that the bot's settings changed. The home session is
-// never sent a message for it: the change rides on the user's next message
-// (see PrepareTurnContext), and a home session that starts again reads it from
-// its system prompt.
-func (s *Service) markContext(bot domain.Bot) {
-	marks := s.marks()
-	if marks == nil || bot.HomeSessionID == "" {
-		return
-	}
-	if err := marks.MarkBotContextPending(bot.ID); err != nil {
-		s.logger.Warn("bot context: record pending update", "bot", bot.ID, "error", err)
-	}
-}
-
-// PrepareTurnContext gives a bot's home session its pending settings change,
-// to ride on the user's next message as hidden context. It is rendered from
-// the bot as it is now, so several changes arrive as one. accept settles it
-// once the message is recorded. Any other session has nothing to add.
-func (s *Service) PrepareTurnContext(ctx context.Context, id domain.SessionID) (string, func(context.Context) error, error) {
-	marks := s.marks()
-	if marks == nil {
-		return "", nil, nil
-	}
-	rec, found, err := s.store.GetSession(ctx, id)
-	if err != nil || !found || rec.Kind != domain.KindBot || rec.BotID == "" {
-		return "", nil, err
-	}
-	bot, found, err := s.store.GetBot(ctx, rec.BotID)
-	if err != nil || !found || bot.HomeSessionID != id {
-		return "", nil, err
-	}
-	token, err := marks.PendingBotContext(bot.ID)
-	if err != nil || token == "" {
-		return "", nil, err
-	}
-	repos, err := s.store.ListBotRepos(ctx, bot.ID)
-	if err != nil {
-		return "", nil, err
-	}
-	accept := func(context.Context) error { return marks.ClearBotContextPending(bot.ID, token) }
-	return sessionmanager.BotContextUpdate(bot, repos), accept, nil
-}
-
-// contextChanged reports whether any of the bot's settings changed (rules,
-// role, agents and anything settings gain later), so the home session hears
-// it with the user's next message. Name and color are only the bot's look,
-// and the objective is no longer in the prompt (the role is).
-func contextChanged(before, after domain.Bot) bool {
-	return !reflect.DeepEqual(before.Settings, after.Settings)
 }
 
 // authorize is the one access check every bot read and write goes through.

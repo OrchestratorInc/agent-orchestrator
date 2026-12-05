@@ -81,7 +81,7 @@ func (c *BotsController) create(w http.ResponseWriter, r *http.Request) {
 	if !decodeBotBody(w, r, &req) {
 		return
 	}
-	in := botsvc.CreateInput{Name: req.Name, Color: req.Color, Objective: req.Objective, Repos: botRepoInputs(req.Repos)}
+	in := botsvc.CreateInput{Name: req.Name, Color: req.Color, Repos: botRepoInputs(req.Repos)}
 	if req.Settings != nil {
 		in.Settings = *req.Settings
 	}
@@ -123,7 +123,7 @@ func (c *BotsController) update(w http.ResponseWriter, r *http.Request) {
 	if !decodeBotBody(w, r, &req) {
 		return
 	}
-	bot, err := c.Svc.Update(r.Context(), id, botsvc.UpdateInput{Name: req.Name, Color: req.Color, Objective: req.Objective, Settings: req.Settings})
+	bot, err := c.Svc.Update(r.Context(), id, botsvc.UpdateInput{Name: req.Name, Color: req.Color, Settings: req.Settings})
 	if err != nil {
 		writeBotError(w, r, err)
 		return
@@ -219,7 +219,7 @@ func botRepoInputs(in []BotRepoRequest) []botsvc.RepoInput {
 
 func botResponse(bot domain.Bot, repos []domain.BotRepo) BotResponse {
 	out := BotResponse{
-		ID: string(bot.ID), Name: bot.Name, Color: bot.Color, Objective: bot.Objective,
+		ID: string(bot.ID), Name: bot.Name, Color: bot.Color,
 		Settings: bot.Settings, Runtime: string(bot.Runtime), HomeSessionID: string(bot.HomeSessionID),
 		Repos: make([]BotRepoResponse, 0, len(repos)), CreatedAt: bot.CreatedAt, UpdatedAt: bot.UpdatedAt,
 	}
@@ -265,7 +265,6 @@ func botAPIError(err error) error {
 		return apierr.Conflict("BOT_REPO_NOT_READY", err.Error(), map[string]any{"path": notReady.Path, "gaps": notReady.Gaps})
 	case errors.Is(err, domain.ErrInvalidBotName),
 		errors.Is(err, domain.ErrInvalidBotColor),
-		errors.Is(err, domain.ErrInvalidBotObjective),
 		errors.Is(err, domain.ErrInvalidBotSettings),
 		errors.Is(err, domain.ErrInvalidBotRepo):
 		return apierr.Invalid("BOT_INVALID", err.Error(), nil)
