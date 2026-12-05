@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 import { Check, Loader2 } from "@/components/app-icons";
+import { agentMcpApi } from "../../hooks/useAgentMcpServers";
 import { connectorsApi, connectorsQueryKey, type Connector } from "../../hooks/useConnectors";
 import { aoBridge } from "../../lib/bridge";
 import { Button } from "../ui/button";
@@ -27,10 +28,11 @@ function openPage(url: string) {
 	void Promise.resolve().then(() => aoBridge.app.openExternal(url)).catch(() => undefined);
 }
 
-export function ConnectorSignInDialog({ connector, hostId, own, onClose }: {
+export function ConnectorSignInDialog({ connector, hostId, own, agentId, onClose }: {
 	connector: Pick<Connector, "id" | "name" | "signedIn">;
 	hostId?: string;
 	own?: { sessionId: string; ready: boolean; refused?: string };
+	agentId?: string;
 	onClose: (signedIn: boolean) => void;
 }) {
 	const { t } = useTranslation();
@@ -48,8 +50,9 @@ export function ConnectorSignInDialog({ connector, hostId, own, onClose }: {
 	}, [ownRefused]);
 
 	const start = useMutation({
-		mutationFn: (): Promise<{ authorizationUrl?: string; callbackUrl?: string; connector?: Pick<Connector, "signedIn"> }> =>
-			own ? connectorsApi.startOwnSignIn(own.sessionId, connector.id, hostId) : connectorsApi.startSignIn(connector.id, hostId),
+		mutationFn: (): Promise<{ id?: string; authorizationUrl?: string; callbackUrl?: string; needsAddress?: boolean; error?: string; connector?: Pick<Connector, "signedIn"> }> =>
+			agentId ? agentMcpApi.startSignIn(agentId, connector.id, hostId)
+				: own ? connectorsApi.startOwnSignIn(own.sessionId, connector.id, hostId) : connectorsApi.startSignIn(connector.id, hostId),
 		onMutate: () => {
 			setStaleRefusal(latestRefusal.current);
 			void queryClient.resetQueries({ queryKey: liveKey });
@@ -59,8 +62,9 @@ export function ConnectorSignInDialog({ connector, hostId, own, onClose }: {
 		},
 	});
 	const finish = useMutation({
-		mutationFn: (): Promise<unknown> =>
-			own ? connectorsApi.finishOwnSignIn(own.sessionId, connector.id, address.trim(), hostId) : connectorsApi.finishSignIn(connector.id, address.trim(), hostId),
+		mutationFn: (): Promise<{ needsAddress?: boolean; error?: string } | undefined> =>
+			agentId ? agentMcpApi.finishSignIn(agentId, start.data?.id ?? "", address.trim(), hostId)
+				: own ? connectorsApi.finishOwnSignIn(own.sessionId, connector.id, address.trim(), hostId).then(() => undefined) : connectorsApi.finishSignIn(connector.id, address.trim(), hostId).then(() => undefined),
 	});
 	const startSignIn = start.mutate;
 	useEffect(() => {
@@ -73,15 +77,28 @@ export function ConnectorSignInDialog({ connector, hostId, own, onClose }: {
 	const live = useQuery({
 		queryKey: liveKey,
 		queryFn: () => connectorsApi.get(connector.id, hostId),
-		enabled: !own && Boolean(page) && !finish.isSuccess,
+		enabled: !own && !agentId && Boolean(page) && !finish.isSuccess,
 		refetchInterval: (query) => (query.state.data?.signedIn || refusal(query.state.data) ? false : 2000),
 	});
-	const refused = own ? (ownRefused !== staleRefusal ? ownRefused : undefined) : refusal(live.data);
-	const done = finish.isSuccess || Boolean(own?.ready) || (start.isSuccess && (!page || Boolean(live.data?.signedIn)));
+	const agentSignIn = useQuery({
+		queryKey: ["agent-mcp-sign-in", agentId, start.data?.id],
+		queryFn: () => agentMcpApi.signInState(agentId ?? "", start.data?.id ?? "", hostId),
+		enabled: Boolean(agentId && start.data?.id),
+		refetchInterval: (query) => (query.state.data?.needsAddress === false ? false : 2000),
+		retry: false,
+	});
+	const agentState = [finish.data, agentSignIn.data, start.data].find((state) => state?.needsAddress === false);
+	const agentFinished = Boolean(agentState);
+	const refused = agentId ? agentState?.error || undefined : own ? (ownRefused !== staleRefusal ? ownRefused : undefined) : refusal(live.data);
+	const done = agentId ? !refused && agentFinished : finish.isSuccess || Boolean(own?.ready) || (start.isSuccess && (!page || Boolean(live.data?.signedIn)));
+	const close = () => {
+		if (agentId && start.data?.id && !done) void agentMcpApi.cancelSignIn(agentId, start.data.id, hostId).catch(() => undefined);
+		onClose(done);
+	};
 	const error = start.error ?? finish.error;
 
 	return (
-		<Dialog open onOpenChange={(open) => { if (!open) onClose(done); }}>
+		<Dialog open onOpenChange={(open) => { if (!open) close(); }}>
 			<DialogContent showCloseButton={false} className={cn(settingsDialogContentClass, "w-[min(480px,calc(100vw-24px))]")} data-connector-sign-in aria-describedby={undefined}>
 				<DialogClose asChild>
 					<CloseButton floating aria-label={t("confirm.close")} />
@@ -96,7 +113,7 @@ export function ConnectorSignInDialog({ connector, hostId, own, onClose }: {
 								<Check className="size-4 text-success" aria-hidden="true" />
 								{t(start.isSuccess && !page && !connector.signedIn && !start.data.connector?.signedIn ? "settings.connectors.signInDialog.notNeeded" : "settings.connectors.signInDialog.done")}
 							</p>
-							<Button type="button" variant="primary" className="self-end" onClick={() => onClose(done)}>{t("settings.connectors.signInDialog.close")}</Button>
+							<Button type="button" variant="primary" className="self-end" onClick={close}>{t("settings.connectors.signInDialog.close")}</Button>
 						</>
 					) : start.isPending || !page ? (
 						start.isPending ? (
@@ -108,7 +125,7 @@ export function ConnectorSignInDialog({ connector, hostId, own, onClose }: {
 					) : refused ? (
 						<>
 							<p role="alert" className="text-caption leading-4 text-error">{refused}</p>
-							<Button type="button" variant="secondary" size="sm" className="self-start" onClick={() => startSignIn()}>
+							<Button type="button" variant="secondary" size="sm" className="self-start" onClick={() => { finish.reset(); startSignIn(); }}>
 								{t("settings.connectors.signInDialog.again")}
 							</Button>
 						</>

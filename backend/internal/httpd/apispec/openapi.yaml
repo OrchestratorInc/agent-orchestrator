@@ -989,6 +989,555 @@ paths:
       summary: Open the fixed native logout flow for one agent
       tags:
       - agents
+  /api/v1/agents/{agent}/mcp-servers:
+    get:
+      operationId: listAgentMCPServers
+      parameters:
+      - description: Agent adapter identifier.
+        in: path
+        name: agent
+        required: true
+        schema:
+          description: Agent adapter identifier.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentMCPServersResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: List the tool servers an agent configures for itself
+      tags:
+      - agents
+    post:
+      operationId: addAgentMCPServer
+      parameters:
+      - description: Agent adapter identifier.
+        in: path
+        name: agent
+        required: true
+        schema:
+          description: Agent adapter identifier.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AddAgentMCPServerRequest'
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: 'Declare a tool server for an agent: a URL or the command that starts
+        it'
+      tags:
+      - agents
+  /api/v1/agents/{agent}/mcp-servers/enabled:
+    post:
+      operationId: setAgentMCPServerEnabled
+      parameters:
+      - description: Agent adapter identifier.
+        in: path
+        name: agent
+        required: true
+        schema:
+          description: Agent adapter identifier.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetAgentMCPServerEnabledRequest'
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Turn an agent's tool server on or off for every session
+      tags:
+      - agents
+  /api/v1/agents/{agent}/mcp-servers/remove:
+    post:
+      operationId: removeAgentMCPServer
+      parameters:
+      - description: Agent adapter identifier.
+        in: path
+        name: agent
+        required: true
+        schema:
+          description: Agent adapter identifier.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AgentMCPServerRequest'
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Remove a tool server the user declared for an agent
+      tags:
+      - agents
+  /api/v1/agents/{agent}/mcp-servers/sign-in:
+    post:
+      operationId: startAgentMCPSignIn
+      parameters:
+      - description: Agent adapter identifier.
+        in: path
+        name: agent
+        required: true
+        schema:
+          description: Agent adapter identifier.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AgentMCPServerRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentMCPSignIn'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Start the agent's own sign-in to a tool server as the default account
+      tags:
+      - agents
+  /api/v1/agents/{agent}/mcp-servers/sign-ins/{signInId}:
+    delete:
+      operationId: cancelAgentMCPSignIn
+      parameters:
+      - description: Agent adapter identifier.
+        in: path
+        name: agent
+        required: true
+        schema:
+          description: Agent adapter identifier.
+          type: string
+      - description: Open sign-in identifier.
+        in: path
+        name: signInId
+        required: true
+        schema:
+          description: Open sign-in identifier.
+          type: string
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Stop an open tool server sign-in
+      tags:
+      - agents
+    get:
+      operationId: getAgentMCPSignIn
+      parameters:
+      - description: Agent adapter identifier.
+        in: path
+        name: agent
+        required: true
+        schema:
+          description: Agent adapter identifier.
+          type: string
+      - description: Open sign-in identifier.
+        in: path
+        name: signInId
+        required: true
+        schema:
+          description: Open sign-in identifier.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentMCPSignIn'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Report whether an open tool server sign-in still waits for the browser
+      tags:
+      - agents
+  /api/v1/agents/{agent}/mcp-servers/sign-ins/{signInId}/finish:
+    post:
+      operationId: finishAgentMCPSignIn
+      parameters:
+      - description: Agent adapter identifier.
+        in: path
+        name: agent
+        required: true
+        schema:
+          description: Agent adapter identifier.
+          type: string
+      - description: Open sign-in identifier.
+        in: path
+        name: signInId
+        required: true
+        schema:
+          description: Open sign-in identifier.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FinishAgentMCPSignInRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentMCPSignIn'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Give an open sign-in the page the browser opened after approval
+      tags:
+      - agents
+  /api/v1/agents/{agent}/mcp-servers/sign-out:
+    post:
+      operationId: signOutAgentMCPServer
+      parameters:
+      - description: Agent adapter identifier.
+        in: path
+        name: agent
+        required: true
+        schema:
+          description: Agent adapter identifier.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AgentMCPServerRequest'
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Forget the default account's sign-in to an agent's tool server
+      tags:
+      - agents
   /api/v1/agents/{agent}/models:
     get:
       operationId: getAgentModels
@@ -12328,6 +12877,60 @@ paths:
       summary: Cancel the in-flight turn in a chat session
       tags:
       - conversations
+  /api/v1/sessions/{sessionId}/conversation/mcp/enabled:
+    post:
+      operationId: setSessionConversationMcpServerEnabled
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetConversationMCPServerEnabledRequest'
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Turn one of the agent's own tool servers on or off for this session's
+        project
+      tags:
+      - conversations
   /api/v1/sessions/{sessionId}/conversation/mcp/reload:
     post:
       operationId: reloadSessionConversationMcpServers
@@ -20655,6 +21258,16 @@ components:
       required:
       - activeBranchId
       type: object
+    AddAgentMCPServerRequest:
+      properties:
+        name:
+          type: string
+        target:
+          type: string
+      required:
+      - name
+      - target
+      type: object
     AddCanvasCommentRequest:
       properties:
         element:
@@ -21402,6 +22015,78 @@ components:
       - method
       - status
       - expiresAt
+      type: object
+    AgentMCPServer:
+      properties:
+        canRemove:
+          type: boolean
+        canSignIn:
+          type: boolean
+        canSignOut:
+          type: boolean
+        canToggle:
+          type: boolean
+        detail:
+          type: string
+        enabled:
+          type:
+          - "null"
+          - boolean
+        name:
+          type: string
+        plugin:
+          type: string
+        source:
+          type: string
+        status:
+          type: string
+        target:
+          type: string
+        transport:
+          type: string
+      required:
+      - name
+      - source
+      - transport
+      - target
+      - status
+      - canSignIn
+      - canSignOut
+      - canRemove
+      - canToggle
+      type: object
+    AgentMCPServerRequest:
+      properties:
+        name:
+          type: string
+      required:
+      - name
+      type: object
+    AgentMCPServersResponse:
+      properties:
+        servers:
+          items:
+            $ref: '#/components/schemas/AgentMCPServer'
+          type: array
+      required:
+      - servers
+      type: object
+    AgentMCPSignIn:
+      properties:
+        authorizationUrl:
+          type: string
+        error:
+          type: string
+        id:
+          type: string
+        needsAddress:
+          type: boolean
+        output:
+          type: string
+      required:
+      - id
+      - authorizationUrl
+      - needsAddress
       type: object
     AgentModelInfo:
       properties:
@@ -27923,6 +28608,13 @@ components:
       - path
       - gitRepo
       type: object
+    FinishAgentMCPSignInRequest:
+      properties:
+        address:
+          type: string
+      required:
+      - address
+      type: object
     FinishConnectorSignInRequest:
       properties:
         callbackUrl:
@@ -32594,6 +33286,16 @@ components:
       required:
       - baseUrl
       type: object
+    SetAgentMCPServerEnabledRequest:
+      properties:
+        enabled:
+          type: boolean
+        name:
+          type: string
+      required:
+      - name
+      - enabled
+      type: object
     SetBotFolderRemoteRequest:
       properties:
         github:
@@ -32657,6 +33359,17 @@ components:
           - boolean
         value:
           type: string
+      type: object
+    SetConversationMCPServerEnabledRequest:
+      properties:
+        enabled:
+          type: boolean
+        server:
+          maxLength: 128
+          type: string
+      required:
+      - server
+      - enabled
       type: object
     SetConversationTitleRequest:
       properties:

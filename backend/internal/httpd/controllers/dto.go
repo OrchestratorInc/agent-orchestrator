@@ -4642,6 +4642,12 @@ type ConversationMCPSignInRequest struct {
 	Server string `json:"server" maxLength:"128"`
 }
 
+// SetConversationMCPServerEnabledRequest turns one of the agent's own tool servers on or off.
+type SetConversationMCPServerEnabledRequest struct {
+	Server  string `json:"server" maxLength:"128"`
+	Enabled bool   `json:"enabled"`
+}
+
 // ConversationMCPSignInResponse is the page to open and the address that page returns to.
 type ConversationMCPSignInResponse struct {
 	AuthorizationURL string `json:"authorizationUrl"`
