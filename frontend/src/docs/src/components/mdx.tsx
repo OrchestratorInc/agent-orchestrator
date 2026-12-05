@@ -96,7 +96,7 @@ const CALLOUT_TONE: Record<string, { icon: typeof Info; frame: string; mark: str
 CALLOUT_TONE.warning = CALLOUT_TONE.warn;
 
 export function Callout({ type = "info", title, children }: { type?: string; title?: ReactNode; children: ReactNode }) {
-  const tone = CALLOUT_TONE[type] ?? CALLOUT_TONE.info;
+  const tone = Object.hasOwn(CALLOUT_TONE, type) ? CALLOUT_TONE[type] : CALLOUT_TONE.info;
   const Icon = tone.icon;
   return (
     <div className={`not-prose my-6 flex gap-3 rounded-[var(--radius-control)] border px-4 py-3 ${tone.frame}`}>
