@@ -17,7 +17,7 @@ import { ARTIFACT_PROBE_BYTES, artifactCacheEntry, artifactCommentTarget, artifa
 import { backOr } from "../../lib/backNavigation";
 import { HighlightedCodeText } from "../../lib/chat/HighlightedCodeText";
 import { useRenderTheme } from "../../lib/chat/RenderFrame";
-import { MOBILE_REFLOW_CSS, renderThemeScript, withRenderTheme } from "../../lib/chat/renderFrameModel";
+import { mobileReflowScript, renderThemeScript, withRenderTheme } from "../../lib/chat/renderFrameModel";
 import { ChatMarkdown, type MarkdownImageSource } from "../../lib/chat/ChatMarkdown";
 import type { ArtifactsBackend, ArtifactSource } from "../../lib/artifactsBackend";
 import { useArtifactsBackend } from "../../lib/useArtifactsBackend";
@@ -719,7 +719,7 @@ function ArtifactWeb({ backend, file, version, page, active = true }: {
 	// load; it never reloads the page); changes reach a loaded page as posts.
 	const pageView = Boolean(page);
 	const mediaGate = pageView ? artifactMediaGateScript(active) : undefined;
-	const mobileReflow = pageView ? `(function(){var css=${JSON.stringify(MOBILE_REFLOW_CSS)};function apply(){var root=document.head||document.documentElement;if(!root)return false;var style=document.getElementById("ao-mobile-reflow");if(!style){style=document.createElement("style");style.id="ao-mobile-reflow";root.appendChild(style);}style.textContent=css;return true;}if(!apply())document.addEventListener("DOMContentLoaded",apply,{once:true});})(); true;` : undefined;
+	const mobileReflow = pageView ? mobileReflowScript() : undefined;
 	useEffect(() => {
 		if (pageView) web.current?.injectJavaScript(artifactMediaActiveScript(active));
 	}, [active, pageView]);
