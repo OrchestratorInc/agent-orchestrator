@@ -319,7 +319,6 @@ func (a *attachment) setPTY(p ports.Stream) bool {
 	}
 	a.pty = p
 	a.inputReady = false
-	rows, cols := a.rows, a.cols
 	shouldOpen := !a.opened
 	if shouldOpen {
 		a.opened = true
@@ -331,7 +330,7 @@ func (a *attachment) setPTY(p ports.Stream) bool {
 	// after. An older size can never land after a newer one.
 	a.resizeMu.Lock()
 	a.mu.Lock()
-	rows, cols = a.rows, a.cols
+	rows, cols := a.rows, a.cols
 	a.mu.Unlock()
 	if rows > 0 && cols > 0 {
 		_ = p.Resize(rows, cols)
