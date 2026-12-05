@@ -183,7 +183,7 @@ func runCallError(err error) error {
 			return fmt.Errorf("%w; only the run's creator or an organization owner or admin can resume or cancel it", err)
 		}
 	}
-	return cloudCallError(err)
+	return oacCallError(err)
 }
 
 // cloudProjectID finds the cloud project a file project maps to, the way ao
@@ -194,7 +194,7 @@ func cloudProjectID(ctx context.Context, conn *cloudConn, doc *oacDoc, project *
 	for {
 		page, err := conn.client.ListProjectDetails(ctx, conn.orgID, cursor, oacPageSize)
 		if err != nil {
-			return "", cloudCallError(err)
+			return "", oacCallError(err)
 		}
 		for _, d := range page.Items {
 			if !d.StandaloneAgent {

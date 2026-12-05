@@ -165,7 +165,7 @@ func (c *commandContext) connectOAC(ctx context.Context, flags *oacFlags, doc *o
 	if fileOrg != "" && strings.TrimSpace(flags.cloud.org) != "" && fileOrg != strings.TrimSpace(flags.cloud.org) {
 		account, err := conn.client.CurrentAccount(ctx)
 		if err != nil {
-			return nil, cloudCallError(err)
+			return nil, oacCallError(err)
 		}
 		found, err := findCloudOrg(account.Organizations, fileOrg)
 		if err != nil {
@@ -485,7 +485,7 @@ func readCloudState(ctx context.Context, conn *cloudConn, envFor func(oac.CloudP
 	for {
 		page, err := conn.client.ListProjectDetails(ctx, conn.orgID, cursor, oacPageSize)
 		if err != nil {
-			return nil, cloudCallError(err)
+			return nil, oacCallError(err)
 		}
 		for _, d := range page.Items {
 			if d.StandaloneAgent {
@@ -516,7 +516,7 @@ func readCloudState(ctx context.Context, conn *cloudConn, envFor func(oac.CloudP
 			if errors.As(err, &apiErr) && apiErr.Status == 404 {
 				break // automations are not offered here
 			}
-			return nil, cloudCallError(err)
+			return nil, oacCallError(err)
 		}
 		for _, a := range page.Items {
 			st.state.Automations = append(st.state.Automations, cloudAutomationFrom(a))
@@ -882,13 +882,13 @@ func newUpCommand(c *commandContext) *cobra.Command {
 			if admin := adminChanges(planned.plan); len(admin) > 0 {
 				// Refuse before writing anything: a half-applied file is worse
 				// than none.
-				ev.errorCode = "ADMIN_REQUIRED"
+				ev.errorCode = orgAdminRequiredCode
 				if !flags.cloud.json {
 					if err := writePlan(out, planned); err != nil {
 						return err
 					}
 				}
-				return exitError{code: 3, err: fmt.Errorf("nothing applied: as %s you may not make %s; run ao up signed in as an organization owner or admin", planned.caller, strings.Join(admin, "; "))}
+				return newAdminRefusal(fmt.Sprintf("nothing applied: as %s you may not make %s; run ao up signed in as an organization owner or admin", planned.caller, strings.Join(admin, "; ")))
 			}
 			if counts.Create+counts.Update+counts.Adopt+counts.Delete == 0 {
 				if flags.cloud.json {

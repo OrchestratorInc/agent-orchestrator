@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 
 	"github.com/google/uuid"
@@ -36,14 +37,14 @@ func (c *commandContext) applyPlan(ctx context.Context, planned *oacPlanned) ([]
 		case oac.ActionCreate:
 			id, err := c.createProject(ctx, conn, ch.Project, managedBy)
 			if err != nil {
-				return applied, fmt.Errorf("create project %s: %w", ch.Key, cloudCallError(err))
+				return applied, fmt.Errorf("create project %s: %w", ch.Key, oacCallError(err))
 			}
 			projectIDs[ch.Key] = id
 			applied = append(applied, appliedChange{Action: ch.Action, Type: "project", Key: ch.Key, ID: id})
 		case oac.ActionUpdate, oac.ActionAdopt:
 			body := projectSettingsBody(ch, planned.state.details[ch.ID], managedBy)
 			if _, err := conn.client.UpdateProjectSettings(ctx, conn.orgID, ch.ID, body); err != nil {
-				return applied, fmt.Errorf("%s project %s: %w", ch.Action, ch.Key, cloudCallError(err))
+				return applied, fmt.Errorf("%s project %s: %w", ch.Action, ch.Key, oacCallError(err))
 			}
 			projectIDs[ch.Key] = ch.ID
 			applied = append(applied, appliedChange{Action: ch.Action, Type: "project", Key: ch.Key, ID: ch.ID})
@@ -62,13 +63,13 @@ func (c *commandContext) applyPlan(ctx context.Context, planned *oacPlanned) ([]
 			body := automationCreateBody(ch.Automation, projects[ch.ProjectKey], projectID, managedBy)
 			created, err := conn.client.CreateAutomationDetail(ctx, conn.orgID, body)
 			if err != nil {
-				return applied, fmt.Errorf("create automation %s: %w", ch.Key, cloudCallError(err))
+				return applied, fmt.Errorf("create automation %s: %w", ch.Key, oacCallError(err))
 			}
 			applied = append(applied, appliedChange{Action: ch.Action, Type: "automation", Key: ch.Key, ID: created.ID})
 		case oac.ActionUpdate, oac.ActionAdopt:
 			body := automationUpdateBody(ch, managedBy)
 			if _, err := conn.client.UpdateAutomationDetail(ctx, conn.orgID, ch.ID, body); err != nil {
-				return applied, fmt.Errorf("%s automation %s: %w", ch.Action, ch.Key, cloudCallError(err))
+				return applied, fmt.Errorf("%s automation %s: %w", ch.Action, ch.Key, oacCallError(err))
 			}
 			applied = append(applied, appliedChange{Action: ch.Action, Type: "automation", Key: ch.Key, ID: ch.ID})
 		}
@@ -85,7 +86,7 @@ func (c *commandContext) applyPlan(ctx context.Context, planned *oacPlanned) ([]
 				err = conn.client.DeleteProject(ctx, conn.orgID, ch.ID)
 			}
 			if err != nil {
-				return applied, fmt.Errorf("delete %s %s: %w", kind, ch.Name, cloudCallError(err))
+				return applied, fmt.Errorf("delete %s %s: %w", kind, ch.Name, oacCallError(err))
 			}
 			applied = append(applied, appliedChange{Action: ch.Action, Type: kind, Key: ch.Name, ID: ch.ID})
 		}
@@ -315,4 +316,32 @@ func withMarker(body map[string]any, managedBy string) map[string]any {
 		body["managedBy"] = managedBy
 	}
 	return body
+}
+
+// oacCallError explains AO Cloud's refusals to the orchestrator file
+// commands. ORG_ADMIN_REQUIRED goes through cloudCallError (exit 3, saying
+// who can make the change). REAUTH_REQUIRED is for a few sensitive changes
+// (keys, limits, members), none of which the file makes, so here it can only
+// mean the sign-in must be renewed: exit 3 with that step.
+func oacCallError(err error) error {
+	var apiErr *cloudapi.Error
+	if errors.As(err, &apiErr) && apiErr.Status == http.StatusForbidden && apiErr.Code == reauthRequiredCode {
+		return needsUser(fmt.Errorf("%w; AO Cloud wants you to confirm your sign-in for this change: run `ao cloud login`, then the command again", err))
+	}
+	return cloudCallError(err)
+}
+
+// adminRefusal is ao up's own refusal of changes only an owner or admin may
+// make. It carries AO Cloud's ORG_ADMIN_REQUIRED code, so --json and
+// telemetry name it as AO Cloud would, without claiming AO Cloud answered.
+type adminRefusal struct {
+	msg  string
+	code *cloudapi.Error
+}
+
+func (e adminRefusal) Error() string { return e.msg }
+func (e adminRefusal) Unwrap() error { return e.code }
+
+func newAdminRefusal(msg string) error {
+	return needsUser(adminRefusal{msg: msg, code: &cloudapi.Error{Status: http.StatusForbidden, Code: orgAdminRequiredCode, Message: msg}})
 }

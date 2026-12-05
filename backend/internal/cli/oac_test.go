@@ -1029,3 +1029,49 @@ func TestOACJSONErrors(t *testing.T) {
 		}
 	}
 }
+
+// AO Cloud's own refusals during ao up exit 3 with the next step:
+// ORG_ADMIN_REQUIRED says who can make the change, REAUTH_REQUIRED asks for
+// a fresh sign-in.
+func TestUpExplainsAdminAndReauthRefusals(t *testing.T) {
+	for _, tc := range []struct{ code, route, want string }{
+		{"ORG_ADMIN_REQUIRED", "PATCH /api/cloud/v1/orgs/" + fakeOrgID + "/projects/" + oacProjectAPI + "/settings", "Ask an owner or admin to make it"},
+		{"REAUTH_REQUIRED", "POST /api/cloud/v1/orgs/" + fakeOrgID + "/github/projects", "confirm your sign-in for this change: run `ao cloud login`"},
+	} {
+		t.Run(tc.code, func(t *testing.T) {
+			o := newOACCloud(t)
+			o.addProject(oacProjectAPI, "api", "acme/api", map[string]any{"worker": map[string]any{"agent": "claude-code"}})
+			o.route(tc.route, func(w http.ResponseWriter, _ *http.Request) {
+				fakeError(w, http.StatusForbidden, tc.code, nil)
+			})
+			oacRepo(t, "version: 1\nprojects:\n  api:\n    repo: github.com/acme/api\n    setup: [\"npm ci\"]\n  web:\n    repo: github.com/acme/web\n    harness: codex\n")
+			_, _, err := runCloud(t, "up", "--yes")
+			wantExit(t, err, 3)
+			if !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), tc.code) {
+				t.Fatalf("err = %v", err)
+			}
+		})
+	}
+}
+
+// ao up's own admin refusal names AO Cloud's code under --json.
+func TestUpAdminRefusalJSONCode(t *testing.T) {
+	o := newOACCloud(t)
+	o.setAccess(true, "member", "service_key")
+	o.addProject(oacProjectAPI, "api", "acme/api", map[string]any{})
+	oacRepo(t, "version: 1\nprojects:\n  api:\n    repo: github.com/acme/api\n    cleanup: [\"make clean\"]\n")
+	out, _, err := executeCLIRoot(t, Deps{ProcessAlive: func(int) bool { return false }}, "up", "--yes", "--json")
+	wantExit(t, err, 3)
+	var got struct {
+		Error struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if out != "" || json.Unmarshal([]byte(err.Error()), &got) != nil || got.Error.Code != "ORG_ADMIN_REQUIRED" || !strings.Contains(got.Error.Message, "project api (cleanup)") {
+		t.Fatalf("stdout %q, err %q", out, err.Error())
+	}
+	if w := o.writes(); len(w) != 0 {
+		t.Fatalf("wrote: %v", w)
+	}
+}
