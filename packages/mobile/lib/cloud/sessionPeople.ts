@@ -39,11 +39,6 @@ export function sessionPeopleFromLive(live: CloudSessionLive): SessionPerson[] {
 	}));
 }
 
-/** The person other than me writing to the agent now, if any. */
-export function someoneElseWorking<T extends SessionPerson>(people: readonly T[], me: string | undefined): T | undefined {
-	return people.find((person) => person.state === "working" && person.userId !== me);
-}
-
 /** Initials for a person's circle: up to two letters from their name. */
 export function personInitials(name: string): string {
 	const letters = name.trim().split(/[\s._-]+/).filter(Boolean).slice(0, 2).map((part) => part[0]?.toUpperCase() ?? "");
@@ -99,10 +94,4 @@ export function sharedNoticeModel(live: CloudSessionLive, lease: Pick<ComposerLe
 	if (lease.position) actions.push("leaveLine");
 	if (lease.holder && lease.canTakeOver) actions.push("takeOver");
 	return { status, ...(detail ? { detail } : {}), actions };
-}
-
-/** The board's status for a shared session someone else is writing in. */
-export function sharedWorkingLabel(people: readonly SessionPerson[] | undefined, me: string | undefined): string | undefined {
-	const working = people ? someoneElseWorking(people, me) : undefined;
-	return working ? `${working.name || SOMEONE} working` : undefined;
 }

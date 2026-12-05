@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { orderSessionPeople, personInitials, personName, personStateLabel, sessionPeopleFromLive, sessionPeopleLabel, sharedNoticeModel, sharedWorkingLabel, type SessionPerson } from "./sessionPeople";
+import { orderSessionPeople, personInitials, personName, personStateLabel, sessionPeopleFromLive, sessionPeopleLabel, sharedNoticeModel, type SessionPerson } from "./sessionPeople";
 import type { CloudComposerLease, CloudSessionLive, CloudSessionViewer } from "./types";
 
 vi.mock("react-native", () => ({ AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) } }));
@@ -40,12 +40,6 @@ describe("session people", () => {
 		expect(personName({ userId: ME, name: "Me" }, ME)).toBe("Me (you)");
 		expect(personName({ userId: "x", name: "" }, ME)).toBe("Someone");
 		expect(sessionPeopleLabel([person("ann", "idle"), person("bo", "working")], ME)).toBe("People in this session: BO, ANN");
-	});
-
-	it("says on the board who else is writing, never the reader", () => {
-		expect(sharedWorkingLabel([person("ann", "working")], ME)).toBe("ANN working");
-		expect(sharedWorkingLabel([person(ME, "working")], ME)).toBeUndefined();
-		expect(sharedWorkingLabel(undefined, ME)).toBeUndefined();
 	});
 });
 

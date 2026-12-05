@@ -29,7 +29,6 @@ import { iconSize, space, type } from "./tokens";
 import { userFacingError } from "./connectionError";
 import { reviewRouteForPR } from "./reviewView";
 import { peopleViewer, useSessionPeople } from "./cloud/peopleStore";
-import { sharedWorkingLabel } from "./cloud/sessionPeople";
 import { SessionPeopleStack } from "./cloud/SessionPeopleStack";
 import { isCloudHost } from "./cloud/mapping";
 import { MachineAvatar } from "./MachineIdentity";
@@ -470,35 +469,32 @@ export function pullRequestLabel(session: DashboardSession): string | null {
 }
 
 /**
- * On a session someone shared with this person: what they can do in it and,
- * when it came through a team, which one. "Can watch · via Platform", after
- * the desktop's access tag, its eye or pencil leading. Nothing until the role
- * is read, rather than a guess.
- */
-/**
- * Who else is in a shared Cloud session: "{name} working" while someone else
- * writes to its agent, and their circles, as the desktop's board card shows.
+ * Who else is in a shared Cloud session, as circles: whoever is writing to its
+ * agent wears the ring, with no name beside it to crowd the line.
  */
 function RowPeople({ sessionId, styles }: { sessionId: string; styles: ReturnType<typeof makeStyles> }) {
 	const participants = useSessionPeople(sessionId);
 	const me = peopleViewer();
 	if (!participants?.length) return null;
-	const working = sharedWorkingLabel(participants, me);
 	return (
 		<View style={styles.people}>
-			{working ? <Text testID="worker-shared-working" style={[styles.meta, styles.working]} numberOfLines={1}>{working}</Text> : null}
 			<SessionPeopleStack people={participants} me={me} size={16} />
 		</View>
 	);
 }
 
+/**
+ * On a session someone shared with this person, what they can do in it, as
+ * its symbol alone: an eye to watch, a pencil to write. The words ("Can watch
+ * · via Platform") are its accessibility label. Nothing until the role is
+ * read, rather than a guess.
+ */
 function SharedAccessTag({ access, t, styles }: { access: { role?: "viewer" | "editor"; via?: string }; t: Theme; styles: ReturnType<typeof makeStyles> }) {
 	const label = sharedAccessLabel(access);
 	if (!label) return null;
 	return (
-		<View testID="worker-access-tag" accessibilityLabel={label} style={[styles.pill, styles.accessTag]}>
-			<AppSymbol name={access.role === "viewer" ? "canWatch" : "canWrite"} size={10} color={t.textTertiary} />
-			<Text style={[styles.pillText, styles.accessTagText]} numberOfLines={1}>{label}</Text>
+		<View testID="worker-access-tag" accessible accessibilityLabel={label} style={[styles.pill, styles.accessTag]}>
+			<AppSymbol name={access.role === "viewer" ? "canWatch" : "canWrite"} size={12} color={t.textTertiary} />
 		</View>
 	);
 }
@@ -568,13 +564,9 @@ const makeStyles = (t: Theme) =>
 		project: { flexShrink: 1, minWidth: 0 },
 		shrink: { flexShrink: 1 },
 		pill: { flexDirection: "row", alignItems: "center", gap: 3, flexShrink: 0, height: 20, paddingHorizontal: 7, borderRadius: 10 },
-		// Quiet, as the desktop's muted pill: it shrinks before the project does.
-		// Gives up its room before "{name} working" beside it does: who is writing matters more.
-		accessTag: { backgroundColor: t.bgElevated, flexShrink: 4, minWidth: 0 },
-		// Kept whole, up to a cap a long name truncates at: the project and access tag take the squeeze.
-		people: { flexDirection: "row", alignItems: "center", gap: space.xs, flexShrink: 0 },
-		working: { color: t.orange, flexShrink: 1, maxWidth: 160 },
-		accessTagText: { color: t.textTertiary, flexShrink: 1 },
+		// Quiet, as the desktop's muted pill; a square of its height around the symbol.
+		accessTag: { backgroundColor: t.bgElevated, width: 20, paddingHorizontal: 0, justifyContent: "center" },
+		people: { flexDirection: "row", alignItems: "center", flexShrink: 0 },
 		pillText: { fontFamily: "DMSans_500Medium", fontSize: 12, lineHeight: 15, fontWeight: "500", fontVariant: ["tabular-nums"] },
 		// A row whose machine can't be reached shows the last thing heard, so it
 		// must not read as live: the spinner and status stay, at a lower voice.

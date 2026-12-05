@@ -840,8 +840,8 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 					models={isShared && !live ? NO_MODELS : conversation.models}
 					settingsLocked={isShared || conversation.settingsLocked}
 					disabled={terminated || wake.phase === "refused" || tui}
-					lockedPlaceholder={terminated && isShared ? "Only the owner can restore this archived session"
-						: readOnly ? (sharedRole === "viewer" ? "You can view this session but not write to the agent" : "Checking what this session lets you do…")
+					lockedPlaceholder={terminated && isShared ? "Only the owner can restore this session"
+						: readOnly ? (sharedRole === "viewer" ? "You can only watch this session" : "Checking your access…")
 							// The strip above names the writer and the place in line:
 							// an empty placeholder keeps the field locked without repeating it.
 							: lease.locked ? ""
