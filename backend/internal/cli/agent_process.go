@@ -111,7 +111,8 @@ func crashed(err error) bool {
 	if status, ok := exit.Sys().(syscall.WaitStatus); ok && status.Signaled() && status.Signal() == syscall.SIGINT {
 		return false
 	}
-	return exit.ExitCode() != 130
+	code := exit.ExitCode()
+	return code != 130 && code != 0xC000013A
 }
 
 func (c *commandContext) reportSupervisedExit(sessionID, reviewID, launchID string, failed bool) {
