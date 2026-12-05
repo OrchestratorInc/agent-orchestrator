@@ -14,13 +14,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"regexp"
 	"runtime"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -223,7 +224,7 @@ func (s *Service) Close(ctx context.Context) error {
 	case <-done:
 		return nil
 	case <-ctx.Done():
-		return fmt.Errorf("computeruse: drain workers: %w", ctx.Err())
+		return errors.Errorf("computeruse: drain workers: %w", ctx.Err())
 	}
 }
 
@@ -326,7 +327,7 @@ func (s *Service) Doctor(ctx context.Context) (string, error) {
 	stdout, stderr, err := s.driver.Run(ctx, binary, "doctor")
 	report := cleanText(string(stdout) + string(stderr))
 	if err != nil && report == "" {
-		return "", fmt.Errorf("cua-driver doctor: %w", err)
+		return "", errors.Errorf("cua-driver doctor: %w", err)
 	}
 	return report, nil
 }

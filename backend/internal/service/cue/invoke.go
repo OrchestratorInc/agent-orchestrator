@@ -2,8 +2,9 @@ package cue
 
 import (
 	"context"
-	"fmt"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
@@ -33,7 +34,7 @@ func (s *Service) Invoke(ctx context.Context, cueID domain.CueID, input InvokeIn
 		return InvokeResult{}, err
 	}
 	if s == nil || s.store == nil {
-		return InvokeResult{}, fmt.Errorf("cue: store is required")
+		return InvokeResult{}, errors.Errorf("cue: store is required")
 	}
 	if strings.TrimSpace(string(cueID)) == "" {
 		return InvokeResult{}, apierr.Invalid("INVALID_CUE_ID", "Cue id is required", nil)
@@ -50,7 +51,7 @@ func (s *Service) Invoke(ctx context.Context, cueID domain.CueID, input InvokeIn
 			return InvokeResult{}, apierr.Forbidden("CUE_COMMAND_LOOPBACK_REQUIRED", "Command Cues can only run through the local daemon")
 		}
 		if s.terminals == nil {
-			return InvokeResult{}, fmt.Errorf("cue: command terminals are required")
+			return InvokeResult{}, errors.Errorf("cue: command terminals are required")
 		}
 		terminal, err := s.terminals.RunCueCommand(ctx, shellterm.RunCueCommandInput{
 			ProjectID: cue.ProjectID, SessionID: input.SessionID, Shell: input.Shell,
@@ -62,7 +63,7 @@ func (s *Service) Invoke(ctx context.Context, cueID domain.CueID, input InvokeIn
 		return InvokeResult{Kind: domain.CueTypeCommand, Terminal: &terminal}, nil
 	}
 	if s.sessions == nil {
-		return InvokeResult{}, fmt.Errorf("cue: sessions are required")
+		return InvokeResult{}, errors.Errorf("cue: sessions are required")
 	}
 	message := cue.Prompt
 

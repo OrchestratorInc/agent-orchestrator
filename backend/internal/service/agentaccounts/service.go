@@ -7,7 +7,6 @@ package agentaccounts
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -18,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/google/uuid"
 
@@ -876,7 +877,7 @@ func (s *Service) startLogin(ctx context.Context, p domain.AgentAccountProvider,
 		}
 	}
 	if err := os.MkdirAll(home, 0o700); err != nil {
-		return LoginStart{}, fmt.Errorf("create account folder: %w", err)
+		return LoginStart{}, errors.Errorf("create account folder: %w", err)
 	}
 	// Linking first means the sign-in never creates a private copy of a shared folder.
 	if err := s.prepare(provider, home); err != nil {
@@ -893,7 +894,7 @@ func (s *Service) startLogin(ctx context.Context, p domain.AgentAccountProvider,
 	})
 	if err != nil {
 		discard()
-		return LoginStart{}, fmt.Errorf("open sign-in terminal: %w", err)
+		return LoginStart{}, errors.Errorf("open sign-in terminal: %w", err)
 	}
 	s.mu.Lock()
 	s.logins[id] = &login{id: id, provider: p, home: home, terminal: terminal.HandleID, account: account}
@@ -927,7 +928,7 @@ func (s *Service) VerifyLogin(ctx context.Context, operationID string) (LoginSta
 	provider := s.providers[op.provider]
 	identity, err := provider.Identity(ctx, op.home)
 	if err != nil {
-		return "", nil, fmt.Errorf("check sign-in: %w", err)
+		return "", nil, errors.Errorf("check sign-in: %w", err)
 	}
 	// A per-token method (Anthropic Console, an OpenAI API key) makes a
 	// metered account; any other sign-in must be a subscription. A metered
@@ -1146,7 +1147,7 @@ func (s *Service) Remove(ctx context.Context, accountID string) error {
 	}()
 	if stop != nil {
 		if err := stop(ctx, accountID); err != nil {
-			return fmt.Errorf("%w: %w", ports.ErrAgentAccountInUse, err)
+			return errors.Errorf("%w: %w", ports.ErrAgentAccountInUse, err)
 		}
 	}
 	// A key change under way finishes first; any later one sees the removal.
@@ -1344,13 +1345,13 @@ func (s *Service) SessionLimits(ctx context.Context, id domain.SessionID, harnes
 		return account.ID, domain.AgentAccountLimits{}, errors.New("account limits are unavailable")
 	}
 	if r.identityErr != "" {
-		return account.ID, domain.AgentAccountLimits{}, fmt.Errorf("read account identity: %s", r.identityErr)
+		return account.ID, domain.AgentAccountLimits{}, errors.Errorf("read account identity: %s", r.identityErr)
 	}
 	if !r.identity.SignedIn {
 		return account.ID, domain.AgentAccountLimits{}, ports.ErrAgentAccountSignedOut
 	}
 	if r.limitsErr != "" {
-		return account.ID, domain.AgentAccountLimits{}, fmt.Errorf("read account limits: %s", r.limitsErr)
+		return account.ID, domain.AgentAccountLimits{}, errors.Errorf("read account limits: %s", r.limitsErr)
 	}
 	if r.limits == nil {
 		return account.ID, domain.AgentAccountLimits{}, errors.New("account limits are unavailable")

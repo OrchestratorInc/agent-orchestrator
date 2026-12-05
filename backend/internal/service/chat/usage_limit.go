@@ -2,10 +2,10 @@ package chat
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -135,10 +135,10 @@ func validateUsageLimitSession(record domain.SessionRecord) error {
 		return ErrNotChatMode
 	}
 	if record.IsTerminated || record.ProvisionState.WithDefault() != domain.SessionProvisionReady {
-		return fmt.Errorf("%w: this session is no longer ready", ErrUsageLimitAutoResumeInvalid)
+		return errors.Errorf("%w: this session is no longer ready", ErrUsageLimitAutoResumeInvalid)
 	}
 	if record.Activity.State == domain.ActivityBlocked || record.Activity.State == domain.ActivityWaitingInput {
-		return fmt.Errorf("%w: the agent needs input", ErrUsageLimitAutoResumeInvalid)
+		return errors.Errorf("%w: the agent needs input", ErrUsageLimitAutoResumeInvalid)
 	}
 	return nil
 }
@@ -212,7 +212,7 @@ func (s *Service) postponeUsageLimit(ctx context.Context, store usageLimitStore,
 
 func validateUsageLimitSource(ctx context.Context, turns Store, store usageLimitStore, source domain.ConversationTurn, sessionID domain.SessionID) error {
 	if source.State != domain.TurnStateFailed || source.RolledBackAt != nil || source.UsageLimit == nil || source.HandledBySessionID != sessionID {
-		return fmt.Errorf("%w: this turn is not an actionable usage-limit failure", ErrUsageLimitAutoResumeInvalid)
+		return errors.Errorf("%w: this turn is not an actionable usage-limit failure", ErrUsageLimitAutoResumeInvalid)
 	}
 	if source.UsageLimit.ResetsAt == nil {
 		return ErrUsageLimitResetUnknown
@@ -237,14 +237,14 @@ func validateUsageLimitRetry(ctx context.Context, turns Store, store usageLimitS
 	if _, retried, err := turns.RetryTurnIDForSource(ctx, source.ConversationID, source.ID); err != nil {
 		return err
 	} else if retried {
-		return fmt.Errorf("%w: this turn already has a retry", ErrUsageLimitAutoResumeInvalid)
+		return errors.Errorf("%w: this turn already has a retry", ErrUsageLimitAutoResumeInvalid)
 	}
 	latest, err := store.LatestAutoResumeTurn(ctx, source.ConversationID)
 	if err != nil {
 		return err
 	}
 	if latest.ID != source.ID {
-		return fmt.Errorf("%w: a newer turn superseded this prompt", ErrUsageLimitAutoResumeInvalid)
+		return errors.Errorf("%w: a newer turn superseded this prompt", ErrUsageLimitAutoResumeInvalid)
 	}
 	return nil
 }

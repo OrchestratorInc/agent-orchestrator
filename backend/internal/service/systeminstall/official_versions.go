@@ -3,13 +3,13 @@ package systeminstall
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // officialReleaseSource marks an advisory compared against the vendor's own
@@ -153,7 +153,7 @@ func officialReleaseVersionWith(client *http.Client, goos, goarch string) func(c
 		case officialNPM:
 			raw, err = npmLatestTag(ctx, client, source.ref)
 			if err == nil && source.match != nil && !source.match.MatchString(strings.TrimPrefix(strings.TrimSpace(raw), "v")) {
-				return "", fmt.Errorf("%s latest %q is not a release its installer installs", source.ref, raw)
+				return "", errors.Errorf("%s latest %q is not a release its installer installs", source.ref, raw)
 			}
 		case officialGitHub:
 			if tag, tagErr := githubLatestReleaseTag(ctx, client, source.ref); tagErr == nil {
@@ -205,7 +205,7 @@ func parseOfficialVersion(source officialSource, body []byte) (string, error) {
 	// Tags such as v1.2.3 and rust-v0.160.1 carry the version after a prefix.
 	version, ok := versionSemver.find(raw)
 	if !ok {
-		return "", fmt.Errorf("no version in official release metadata %q", raw)
+		return "", errors.Errorf("no version in official release metadata %q", raw)
 	}
 	return version.display, nil
 }
@@ -227,7 +227,7 @@ func githubLatestReleaseTag(ctx context.Context, client *http.Client, repo strin
 	}
 	_ = response.Body.Close()
 	if response.StatusCode < 300 || response.StatusCode > 399 {
-		return "", fmt.Errorf("github releases/latest for %s returned status %d", repo, response.StatusCode)
+		return "", errors.Errorf("github releases/latest for %s returned status %d", repo, response.StatusCode)
 	}
 	location, err := url.Parse(response.Header.Get("Location"))
 	if err != nil {
@@ -236,11 +236,11 @@ func githubLatestReleaseTag(ctx context.Context, client *http.Client, repo strin
 	// A repository without releases redirects to its releases list instead.
 	prefix := strings.ToLower("/" + repo + "/releases/tag/")
 	if !strings.HasPrefix(strings.ToLower(location.Path), prefix) {
-		return "", fmt.Errorf("github releases/latest for %s redirected to %q", repo, location.Path)
+		return "", errors.Errorf("github releases/latest for %s redirected to %q", repo, location.Path)
 	}
 	tag, err := url.PathUnescape(location.Path[len(prefix):])
 	if err != nil || tag == "" || strings.Contains(tag, "/") {
-		return "", fmt.Errorf("github releases/latest for %s has no release tag", repo)
+		return "", errors.Errorf("github releases/latest for %s has no release tag", repo)
 	}
 	return tag, nil
 }
