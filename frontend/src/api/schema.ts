@@ -7880,13 +7880,17 @@ export interface components {
         };
         BotSettings: {
             askBeforeSessions?: number;
+            autoInjectCI?: null | boolean;
+            autoInjectReview?: null | boolean;
             autoReview?: boolean;
             orchestrator?: components["schemas"]["RoleOverride"];
             reviewers?: components["schemas"]["DomainReviewerConfig"][];
             /** @enum {string} */
             role?: "orchestrator";
+            terminateOnPrMerge?: null | boolean;
             version: number;
             worker?: components["schemas"]["RoleOverride"];
+            workersRequestReview?: boolean;
         };
         BrowserCommandRequest: {
             action: string;
@@ -9411,6 +9415,7 @@ export interface components {
             truncated?: boolean;
         };
         ConversationTurnResponse: {
+            anchorSequence?: null | number;
             artifacts?: components["schemas"]["ControllersConversationTurnArtifactsResponse"];
             completedAt?: null | string;
             diff?: components["schemas"]["ConversationTurnDiffResponse"];

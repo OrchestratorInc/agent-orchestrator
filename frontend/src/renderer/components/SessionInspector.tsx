@@ -51,6 +51,7 @@ import {
 	MoreVertical,
 } from "@/components/app-icons";
 import { InfoRow, InfoRowLabelButton, InfoRowLink } from "./InspectorInfoRow";
+import { InspectorPolicyRow } from "./InspectorPolicyRow";
 import type { components } from "../../api/schema";
 import { usePRDetailsLoad } from "../hooks/usePRDetailsLoad";
 import { usePRNoChecksClock } from "../hooks/usePRNoChecksClock";
@@ -72,7 +73,8 @@ import { SessionArtifactsView, type ArtifactOpenRequest } from "./SessionArtifac
 import { OrchestratorChildrenSection } from "./OrchestratorChildrenSection";
 import { SessionForksSection } from "./SessionForksSection";
 import { ProductExternalLink } from "./ProductExternalLink";
-import { openPR, prSidebarUrl, prSidebarView, usePRTabs } from "../lib/pr-tabs";
+import { CardPRLinkContext, SessionCardLink } from "./PRCardLink";
+import { openPR, prSidebarUrl, prSidebarView, usePRTabs, type PRTabSection } from "../lib/pr-tabs";
 import { PRTabPane } from "./PRTabPane";
 import { usePRViewEnabled } from "../lib/pr-view";
 import { ClassicSessionBranchSummary } from "./ClassicSessionBranchSummary";
@@ -131,7 +133,6 @@ import { SessionArchiveDialog, type SessionArchiveChoice } from "./SessionArchiv
 import { CloudReviewerPicker, ReviewerPicker, type ReviewerModelConfig } from "./ReviewerPicker";
 import { agentLabel } from "../lib/agent-options";
 import { useAgentReadinessQuery, useEnsureAgentReadiness } from "../hooks/useAgentReadinessQuery";
-import { Switch } from "./ui/switch";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { appI18n } from "../i18n";
@@ -367,6 +368,18 @@ export const SessionInspector = memo(function SessionInspector({
 	const prTabState = usePRTabs(uiSessionId ?? "");
 	const revealSignalKey = `${artifactRequest?.key ?? ""}:${prTabState.sidebar?.key ?? ""}:${launcherDismissSignal ?? 0}`;
 	const lastRevealRef = useRef({ view: viewProp, signal: revealSignalKey });
+	// Uncontrolled, the inspector owns its selection: a PR asked for selects its tab.
+	const sidebarRequestKey = prTabState.sidebar?.key;
+	const lastSidebarRequestRef = useRef(sidebarRequestKey);
+	useEffect(() => {
+		if (lastSidebarRequestRef.current === sidebarRequestKey) return;
+		lastSidebarRequestRef.current = sidebarRequestKey;
+		const url = prTabState.sidebar?.url;
+		if (viewProp !== undefined || !url) return;
+		const next = prSidebarView(url);
+		setInternalOpenTabs((prev) => normalizeInspectorOpenTabs(prev, next));
+		setInternalView(next);
+	}, [prTabState.sidebar?.url, sidebarRequestKey, viewProp]);
 	useEffect(() => {
 		const last = lastRevealRef.current;
 		if (last.view === viewProp && last.signal === revealSignalKey) return;
@@ -1160,56 +1173,6 @@ const ReviewsView = memo(function ReviewsView({
 	);
 });
 
-function InspectorPolicyRow({
-	id,
-	label,
-	ariaLabel = label,
-	description,
-	tooltipClassName,
-	checked,
-	disabled,
-	onCheckedChange,
-}: {
-	id: string;
-	label: string;
-	ariaLabel?: string;
-	description?: string;
-	tooltipClassName?: string;
-	checked: boolean;
-	disabled: boolean;
-	onCheckedChange: (checked: boolean) => void;
-}) {
-	return (
-		<div className="flex min-h-8 items-center justify-between gap-3 py-1" data-slot="inspector-policy-row">
-			<div className="flex min-w-0 items-center gap-1.5">
-				<label className="min-w-0 text-sm text-settings-label" htmlFor={id}>
-					{label}
-				</label>
-				{description ? (
-					<Tooltip>
-						<TooltipTrigger asChild>
-							<Pressable
-								aria-label={description}
-								className="inline-flex size-5 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground"
-							>
-								<Info aria-hidden="true" className="size-icon-2xs" />
-							</Pressable>
-						</TooltipTrigger>
-						<TooltipContent className={cn("leading-normal", tooltipClassName)}>{description}</TooltipContent>
-					</Tooltip>
-				) : null}
-			</div>
-			<Switch
-				aria-label={ariaLabel}
-				checked={checked}
-				disabled={disabled}
-				id={id}
-				onCheckedChange={onCheckedChange}
-			/>
-		</div>
-	);
-}
-
 function projectRepositoryUrls(project: components["schemas"]["Project"] | undefined): Array<string | undefined> | undefined {
 	if (!project) return undefined;
 	return [project.repo, project.config?.canonicalRepoURL, ...(project.workspaceRepos?.map((repo) => repo.repo) ?? [])];
@@ -1907,11 +1870,18 @@ function ClassicPRSummaryCard({
 			</Button>
 		) : undefined,
 	};
+	// A local PR's card links open it in its own tab beside the chat; a modified
+	// click, AO Cloud and a guest still leave for the provider.
+	const opensInApp = !cloudOrgId && !guest && Boolean(pr.url);
+	const openPRFor = (href: string) => opensInApp && href === viewModel.href
+		? (section?: PRTabSection) => openPR(sessionUiKey(sessionId, hostId), pr.url, section)
+		: undefined;
 	return (
+		<CardPRLinkContext.Provider value={openPRFor}>
 		<InspectorPullRequestCardView
 			countNounLabel={(count, noun) => `${count} ${t(prNounKeys[noun], { count })}`}
 			externalIcon={<ArrowUpRight aria-hidden="true" className="size-icon-2xs shrink-0" strokeWidth={2} />}
-			externalLink={ProductExternalLink}
+			externalLink={opensInApp ? SessionCardLink : ProductExternalLink}
 			mergeAction={
 				mergeOutsideAO ? mergeOutsideAO : canMerge && asksToMerge ? (
 					<Button
@@ -1956,6 +1926,7 @@ function ClassicPRSummaryCard({
 			pr={viewModel}
 			pullRequestIcon={<GitPullRequest className="size-icon-sm shrink-0" aria-hidden="true" />}
 		/>
+		</CardPRLinkContext.Provider>
 	);
 }
 
@@ -2707,6 +2678,17 @@ function CloudReviewsSection({
 		queryFn: () => client.listSessionPullRequests(orgId, session.id),
 		retry: 1,
 	});
+	// The board and Summary hear of a pull request from the session's own facts.
+	// This list is read once, so it is read again when those facts change: a
+	// draft the agent opened after the panel mounted counts for reviews at once.
+	const prFactsKey = session.prs.map((pr) => `${pr.url} ${pr.state}`).join("\n");
+	const lastPrFactsKey = useRef(prFactsKey);
+	const refetchPullRequests = pullRequestsQuery.refetch;
+	useEffect(() => {
+		if (lastPrFactsKey.current === prFactsKey) return;
+		lastPrFactsKey.current = prFactsKey;
+		if (ready) void refetchPullRequests();
+	}, [prFactsKey, ready, refetchPullRequests]);
 	const reviewsQuery = useQuery({
 		queryKey: ["cloud-session-reviews", baseUrl, orgId, session.id],
 		enabled: ready,
@@ -2803,9 +2785,11 @@ function CloudReviewsSection({
 	const selectedCredentialReady =
 		credentialHarnesses.includes(selectedReviewerHarness) ||
 		(credentialHarnesses.length === 0 && selectedReviewerHarness === session.provider);
+	const listedPRs = (pullRequestsQuery.data?.pullRequests ?? []).map(cloudPullRequestFacts);
 	const cloudSession = {
 		...session,
-		prs: (pullRequestsQuery.data?.pullRequests ?? []).map(cloudPullRequestFacts),
+		// A pull request the session's facts already show counts while the list catches up.
+		prs: [...listedPRs, ...session.prs.filter((pr) => !listedPRs.some((listed) => listed.url === pr.url))],
 	};
 	const reviewState = cloudReviewsToLocal(reviewsQuery.data, effectiveReviewerHarness);
 	const guest = session.cloud?.shared === true;

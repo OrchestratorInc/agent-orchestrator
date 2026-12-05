@@ -776,6 +776,56 @@ describe("CenterPane toolbar session label", () => {
 		expect(scrollTo).toHaveBeenCalledWith({ behavior: "smooth", left: 170 });
 	});
 
+	it.each(["shell", "worker"] as const)("reveals the active %s again when the tab strip narrows", (kind) => {
+		let notify: (() => void) | undefined;
+		const originalObserver = globalThis.ResizeObserver;
+		const originalFrame = window.requestAnimationFrame;
+		globalThis.ResizeObserver = class {
+			constructor(callback: () => void) {
+				notify = callback;
+			}
+			observe() {}
+			unobserve() {}
+			disconnect() {}
+		} as unknown as typeof ResizeObserver;
+		const frames: FrameRequestCallback[] = [];
+		window.requestAnimationFrame = ((callback: FrameRequestCallback) => frames.push(callback)) as typeof window.requestAnimationFrame;
+		const resize = () => {
+			notify?.();
+			for (const frame of frames.splice(0)) frame(0);
+		};
+		try {
+			const [shell] = makeShells(1);
+			renderCenterPane({
+				session: worker,
+				shellTerminals: [shell],
+				terminalTarget: kind === "worker" ? { kind: "worker" } : { generation: shell.createdAt, handleId: shell.handleId, kind: "shell", title: shell.title },
+			});
+			const scrollRegion = document.querySelector(".overflow-x-auto") as HTMLElement;
+			const shellCard = scrollRegion.querySelector<HTMLElement>(`[data-terminal-tab-key="${kind === "worker" ? "session" : "h-0"}"]`);
+			if (!shellCard) throw new Error("Expected shell terminal card");
+			const scrollTo = vi.fn();
+			let width = 400;
+			Object.defineProperties(scrollRegion, {
+				clientWidth: { configurable: true, get: () => width },
+				scrollLeft: { configurable: true, value: 0 },
+				scrollTo: { configurable: true, value: scrollTo },
+			});
+			scrollRegion.getBoundingClientRect = () => ({ left: 100, right: 100 + width }) as DOMRect;
+			shellCard.getBoundingClientRect = () => ({ left: 350, right: 450 }) as DOMRect;
+			act(resize);
+			expect(scrollTo).not.toHaveBeenCalled();
+
+			// The inspector opens: the strip is now 200px wide and the active tab sits past its edge.
+			width = 200;
+			act(resize);
+			expect(scrollTo).toHaveBeenCalledWith({ behavior: "auto", left: 150 });
+		} finally {
+			globalThis.ResizeObserver = originalObserver;
+			window.requestAnimationFrame = originalFrame;
+		}
+	});
+
 	it("uses roving keyboard focus to select terminal tabs", () => {
 		const shells = makeShells(2);
 		const onSelectShellTerminal = vi.fn();
