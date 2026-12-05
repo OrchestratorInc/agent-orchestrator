@@ -89,6 +89,7 @@ var legacyActorlessUserCLICommands = map[string]struct{}{
 	"ao automation delete":                      {},
 	"ao automation get":                         {},
 	"ao automation list":                        {},
+	"ao automation run":                         {},
 	"ao automation runs":                        {},
 	"ao automation update":                      {},
 	"ao browser":                                {},

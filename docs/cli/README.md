@@ -74,7 +74,7 @@ This is the only time the secret is shown. Revoke it with `ao token revoke notes
 | Level | What it allows |
 | --- | --- |
 | `read` | Look: sessions, their history, PRs and reviews, projects, automations, agents, accounts, settings and reports. |
-| `operate` | Also run work: start, message, steer, interrupt, restore, rename, fork, switch and kill sessions; answer their questions and approvals; claim and merge PRs and resolve review threads; start and cancel reviews; add a project; create and edit automations. |
+| `operate` | Also run work: start, message, steer, interrupt, restore, rename, fork, switch and kill sessions; answer their questions and approvals; claim and merge PRs and resolve review threads; start and cancel reviews; add a project; create and edit automations and run one now. |
 | `manage` | Also change setup and delete: project settings, removing a project, deleting sessions, deleting automations, machine settings, the default account and moving a session to another account. |
 
 A token limited to projects is refused for any call that names another
@@ -111,8 +111,9 @@ this machine.
 - A value that does not start with `aoa_` is refused with exit `5` and
   `AO_TOKEN is not an agent token`. It is never treated as no token.
 - A revoked or expired token is refused with exit `5` and `AGENT_TOKEN_INVALID`.
-- The `ao task` commands report both as a failed task instead; see
-  [Exit codes](#exit-codes-and---json).
+- The `ao task` commands exit `5` too, and print the task as `failed` with the
+  error in `reason`, except a refused `--dry-run`, which prints its `Refused.`
+  verdict; see [Exit codes](#exit-codes-and---json).
 - Inside an Orchestrator session the CLI does not send `AO_TOKEN`, so a token
   in a shell profile cannot limit the app's own sessions. `ao whoami` warns
   when it is set there.
@@ -257,10 +258,13 @@ this grant is read, and session.send needs operate
 | `4` | Still going when the wait ended. Do not start it again. |
 | `5` | Refused by the grant or the token. Do not retry; tell the person what was refused. |
 
-`ao task start`, `status` and `wait` report a refused call or a bad token as a
-failed task: exit `1`, with `GRANT_REFUSED`, `AGENT_TOKEN_INVALID` or
-`AO_TOKEN is not an agent token` in `reason`. For `status` and `wait` the task
-itself may still be running.
+`ao task start`, `status` and `wait` print a refused call or a bad token as a
+failed task, with `GRANT_REFUSED`, `AGENT_TOKEN_INVALID` or
+`AO_TOKEN is not an agent token` in `reason`, and exit `5`. When the output has
+a `taskId` (always for `status` and `wait`; for `start` when the refusal came
+after the task was submitted), the task was submitted and may still be running.
+A refused `ao task start --dry-run` prints the `Refused.` verdict shown in
+[`--dry-run`](#check-before-you-act---dry-run) instead, also with exit `5`.
 
 These commands print JSON with `--json`: `ao task start|status|wait`,
 `ao spawn`, `ao send`, `ao session get|ls|wait|history|kill|interrupt|restore|rename|delete|cleanup|fork`,
@@ -564,7 +568,7 @@ the report. Re-running skips rows that already exist.
 | `ao account default <account-id>`   | `POST /api/v1/agents/accounts/{id}/default`    |
 | `ao account show [<session-id>]`    | `GET /api/v1/agents/accounts/sessions/{id}`    |
 | `ao account switch <session-id> <account-id>` | `PUT /api/v1/agents/accounts/sessions/{id}`; `--wait` polls `GET /api/v1/sessions/{id}/interface-transition` |
-| `ao automation create/list/get/update/delete/runs` | `POST/GET/PATCH/DELETE /api/v1/automations` |
+| `ao automation create/list/get/update/delete/run/runs` | `POST/GET/PATCH/DELETE /api/v1/automations`, `POST /api/v1/automations/{id}/run` |
 | `ao bot ls` / `ao bot show <bot>`   | `GET /api/v1/bots`; `show` takes an id or a name |
 | `ao bot create <name> --agent <a> [--color <c>] [--worker-agent <a>] [--repo <path>]...` | `POST /api/v1/bots`; starts the bot's home session, whose folder gets a `REPOS.md` listing the bot's repos. Every bot works as an orchestrator |
 | `ao bot delete <bot> [--yes]`       | `DELETE /api/v1/bots/{id}`; the bot disappears at once, then its sessions are stopped and its folder removed in the background, keeping session folders with uncommitted changes (bots are never archived) |

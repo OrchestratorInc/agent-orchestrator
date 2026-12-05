@@ -110,8 +110,7 @@ func ExitCode(err error) int {
 	if errors.As(err, &ee) {
 		return ee.code
 	}
-	var apiErr apiResponseError
-	if errors.As(err, &apiErr) && (apiErr.ErrorBody.Code == "GRANT_REFUSED" || apiErr.ErrorBody.Code == "AGENT_TOKEN_INVALID") {
+	if refusedByGrant(err) {
 		return exitRefused
 	}
 	var te taskExitError
@@ -125,6 +124,11 @@ func ExitCode(err error) int {
 		return exitSchemaNewer
 	}
 	return 1
+}
+
+func refusedByGrant(err error) bool {
+	var apiErr apiResponseError
+	return errors.As(err, &apiErr) && (apiErr.ErrorBody.Code == "GRANT_REFUSED" || apiErr.ErrorBody.Code == "AGENT_TOKEN_INVALID")
 }
 
 // Deps holds the small set of side effects the CLI needs. Tests replace these
