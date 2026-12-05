@@ -339,6 +339,17 @@ describe("ChatMarkdown", () => {
 		expect(onFileOpen).toHaveBeenNthCalledWith(2, "main.go", 42);
 	});
 
+	it("opens an HTML file link with a line in Files instead of the Browser", async () => {
+		const onFileOpen = vi.fn();
+		const onLinkOpen = vi.fn();
+		renderWithLinkHandler("See [index.html:5](index.html:5).", onLinkOpen, ["index.html"], onFileOpen);
+
+		await userEvent.click(screen.getByRole("link", { name: "index.html:5" }));
+
+		expect(onFileOpen).toHaveBeenCalledExactlyOnceWith("index.html", 5);
+		expect(onLinkOpen).not.toHaveBeenCalled();
+	});
+
 	it("opens an explicit relative file link before the workspace catalog catches up", async () => {
 		const onFileOpen = vi.fn();
 		renderWithLinkHandler(

@@ -14,7 +14,8 @@ export function decodePath(path: string): string {
 }
 
 export function isBareFileLineReference(reference: string): boolean {
-	return /^[^/\\:]+\.[A-Za-z\d][A-Za-z\d._-]*:\d+(?::\d+)?$/.test(reference);
+	const name = /^([^/\\:]+):\d+(?::\d+)?$/.exec(reference)?.[1];
+	return name !== undefined && /.\.[A-Za-z\d][A-Za-z\d_+-]*$/.test(name);
 }
 
 function hasNonFileScheme(reference: string): boolean {

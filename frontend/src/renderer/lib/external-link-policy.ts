@@ -76,7 +76,7 @@ export function isPotentialWorkspaceFileLink(url: string): boolean {
 	if (isBareFileLineReference(path)) return true;
 	if (/^[a-z][a-z\d+.-]*:/i.test(path) && !/^[a-z]:\//i.test(path)) return false;
 
-	return path.includes("/") || /^\.[^/]+$/.test(path) || /\.[a-z\d][a-z\d._-]*$/i.test(path);
+	return path.includes("/") || /^\.[^/]+$/.test(path) || /\.[a-z\d][a-z\d_-]*$/i.test(path);
 }
 
 export async function openLinkInSystemBrowser(url: string): Promise<void> {
