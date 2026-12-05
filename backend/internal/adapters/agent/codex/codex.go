@@ -335,7 +335,20 @@ func (p *Plugin) AuthStatus(ctx context.Context) (ports.AgentAuthStatus, error) 
 	}
 	if provider, ok := customModelProvider(); ok {
 		// `codex login status` only covers the OpenAI login, which this provider does not use.
-		if provider.EnvKey != "" && authprobe.CredentialEnvironment(ctx, domain.AgentAccountMethodAPIKey, provider.EnvKey) != "" {
+		envKey := strings.TrimSpace(provider.EnvKey)
+		authCmd := provider.authCommand()
+		if envKey != "" && authCmd != "" {
+			// Codex rejects combining env_key with [model_providers.<name>.auth].
+			return ports.AgentAuthStatusUnknown, nil
+		}
+		if envKey != "" && authprobe.CredentialEnvironment(ctx, domain.AgentAccountMethodAPIKey, envKey) != "" {
+			return ports.AgentAuthStatusConfigured, nil
+		}
+		if authCmd != "" && codexAuthCommandAvailable(authCmd) {
+			// Do not execute arbitrary user-configured credential helpers during an
+			// advisory readiness probe; confirming the command resolves matches how
+			// env_key reports configured without calling the provider.
+			ports.RecordAuthEvidence(ctx, authprobe.FileSource(filepath.Join(codexHomeDir(), "config.toml")).WithMethod(domain.AgentAccountMethodToken))
 			return ports.AgentAuthStatusConfigured, nil
 		}
 		return ports.AgentAuthStatusUnknown, nil
@@ -394,9 +407,26 @@ func codexHomeDir() string {
 	return filepath.Join(userHome, ".codex")
 }
 
+type codexModelProviderAuth struct {
+	Command string `toml:"command"`
+}
+
 type codexModelProvider struct {
-	EnvKey             string `toml:"env_key"`
-	RequiresOpenAIAuth bool   `toml:"requires_openai_auth"`
+	EnvKey             string                  `toml:"env_key"`
+	RequiresOpenAIAuth bool                    `toml:"requires_openai_auth"`
+	Auth               *codexModelProviderAuth `toml:"auth"`
+}
+
+func (p codexModelProvider) authCommand() string {
+	if p.Auth == nil {
+		return ""
+	}
+	return strings.TrimSpace(p.Auth.Command)
+}
+
+func codexAuthCommandAvailable(command string) bool {
+	_, err := exec.LookPath(command)
+	return err == nil
 }
 
 // UsesCustomModelProvider reports whether config.toml points Codex at a model
