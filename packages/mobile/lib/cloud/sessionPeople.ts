@@ -27,6 +27,21 @@ export function orderSessionPeople<T extends SessionPerson>(people: readonly T[]
 		.map(({ person }) => person);
 }
 
+/**
+ * Everyone with the session open, from the participants the lists last read:
+ * what the session shows while its live state is on its way, so the people
+ * the board showed are there the moment the session opens.
+ */
+export function sessionPeopleFromParticipants(participants: readonly CloudSessionParticipant[]): SessionPerson[] {
+	return participants.filter((person) => person.present).map((person) => ({
+		userId: person.userId,
+		name: person.name,
+		...(person.avatarUrl ? { avatarUrl: person.avatarUrl } : {}),
+		present: true,
+		state: person.state,
+	}));
+}
+
 /** Everyone with the session open, from its live state, with what they are doing. */
 export function sessionPeopleFromLive(live: CloudSessionLive): SessionPerson[] {
 	const waiting = new Set(live.composer.waitlist.map((waiter) => waiter.userId));

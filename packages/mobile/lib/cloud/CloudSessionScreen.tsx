@@ -76,7 +76,8 @@ import { useCloudConversation } from "./useCloudConversation";
 import { useComposerLease } from "./useComposerLease";
 import { SharedComposerNotice } from "./SharedComposerNotice";
 import { SessionPeopleStack, showSessionPeople } from "./SessionPeopleStack";
-import { sessionPeopleFromLive, sessionPeopleLabel } from "./sessionPeople";
+import { readSessionPeople, useSessionPeople } from "./peopleStore";
+import { sessionPeopleFromLive, sessionPeopleFromParticipants, sessionPeopleLabel } from "./sessionPeople";
 import { useCloudPRSummaries } from "./useCloudPRSummaries";
 import { useSessionContentShown } from "../telemetry/useSessionSurface";
 
@@ -149,8 +150,18 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 	const lease = useComposerLease({ client, orgId, sessionId, userId: me, live, canWrite: !readOnly && conversation.session?.isTerminated !== true });
 	const leaseRef = useRef(lease);
 	leaseRef.current = lease;
-	const others = useMemo(() => live ? sessionPeopleFromLive(live).filter((person) => person.userId !== me) : [], [live, me]);
-	const present = useMemo(() => live ? sessionPeopleFromLive(live) : [], [live]);
+	// Until the live state arrives (it follows the chat's first read), the
+	// people the lists last read: whoever the board showed shows at once.
+	const listedPeople = useSessionPeople(sessionId);
+	const present = useMemo(() => live ? sessionPeopleFromLive(live) : listedPeople ? sessionPeopleFromParticipants(listedPeople) : [], [listedPeople, live]);
+	const others = useMemo(() => present.filter((person) => person.userId !== me), [me, present]);
+	// Fresh on every visit, and there for a session opened from a link before
+	// any list read it; only a shared session has people to read.
+	const peopleShared = isShared || listedPeople !== undefined;
+	useEffect(() => {
+		if (!focused || status !== "ready" || !orgId || !peopleShared) return;
+		void readSessionPeople(client, new Map([[orgId, [sessionId]]]));
+	}, [client, focused, orgId, peopleShared, sessionId, status]);
 	// Who else is here, as a chip of their circles over the composer, beside
 	// the session's other chips: the header keeps to the title.
 	const presence = useMemo(() => others.length ? {
