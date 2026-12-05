@@ -161,7 +161,8 @@ export function explicitWorkspaceFilePath(reference: string): string | undefined
 		/^\.\.\//.test(normalized) ||
 		/^~\//.test(normalized) ||
 		/^[A-Za-z]:\//.test(normalized) ||
-		normalized.includes("/")
+		normalized.includes("/") ||
+		isBareFileLineReference(reference.trim())
 	) {
 		return normalized;
 	}

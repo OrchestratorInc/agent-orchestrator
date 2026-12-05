@@ -352,16 +352,20 @@ describe("ChatMarkdown", () => {
 
 	it("opens an explicit relative file link before the workspace catalog catches up", async () => {
 		const onFileOpen = vi.fn();
+		const onLinkOpen = vi.fn();
 		renderWithLinkHandler(
-			"See [the new file](src/generated/new-file.ts#L8).",
-			vi.fn(),
+			"See [the new file](src/generated/new-file.ts#L8) and [NEW.md:5](NEW.md:5).",
+			onLinkOpen,
 			[],
 			onFileOpen,
 		);
 
 		await userEvent.click(screen.getByRole("link", { name: "the new file" }));
+		await userEvent.click(screen.getByRole("link", { name: "NEW.md:5" }));
 
-		expect(onFileOpen).toHaveBeenCalledWith("src/generated/new-file.ts", 8);
+		expect(onFileOpen).toHaveBeenNthCalledWith(1, "src/generated/new-file.ts", 8);
+		expect(onFileOpen).toHaveBeenNthCalledWith(2, "NEW.md", 5);
+		expect(onLinkOpen).not.toHaveBeenCalled();
 	});
 
 	it("escapes raw HTML instead of rendering it", () => {
