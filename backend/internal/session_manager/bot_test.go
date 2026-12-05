@@ -1208,8 +1208,9 @@ func TestBotRolePromptVariants(t *testing.T) {
 				"## Coordination Workflow", "1. Inspect current state with `ao session ls --mine`.",
 				"## Review and CI Workflow", "supported by the repo's own agent rules",
 				"read-only copy of each repo in REPOS.md", "self-contained prompt", "Workers cannot report to you yet", "`ao session get <session-id> --transcript 20`",
+				"`ao session claim-pr <worker-session-id> <pr-ref>`", "add `--claim-pr <pr-url>` to `ao spawn`",
 			},
-			unwanted: []string{"ao status", "--project", "--issue", "claim-pr", "ao://sessions", "## In-App Session Links", "## How You Work", "Quick tasks", "Reports since your previous turn", "--repo", "your rules"},
+			unwanted: []string{"ao status", "--project", "--issue", "ao://sessions", "## In-App Session Links", "## How You Work", "Quick tasks", "Reports since your previous turn", "--repo", "your rules"},
 		},
 		{
 			name:     "unset",

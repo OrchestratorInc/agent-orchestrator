@@ -977,6 +977,7 @@ func (c *conversation) processUpdateFrom(params acpsdk.SessionNotification, even
 		c.observeRecordedLaunch(tool)
 		c.observeSubagentLaunch(turnID, tool, emit)
 		c.noteAnnouncedLaunch(tool, turnID)
+		c.observeJournalLaunch(tool)
 	case update.ToolCallUpdate != nil:
 		c.mu.Lock()
 		_, knownTool := c.tools[string(update.ToolCallUpdate.ToolCallId)]
@@ -996,6 +997,7 @@ func (c *conversation) processUpdateFrom(params acpsdk.SessionNotification, even
 		c.observeRecordedLaunch(tool)
 		c.observeSubagentLaunch(turnID, tool, emit)
 		c.noteAnnouncedLaunch(tool, turnID)
+		c.observeJournalLaunch(tool)
 	case update.Plan != nil:
 		plan := normalizePlan(update.Plan.Entries)
 		plan.SpansTurns = c.plansSpanTurns
@@ -1459,6 +1461,9 @@ func (c *conversation) toolEvent(turnID string, tool *toolState, completed bool)
 		}
 	}
 	c.decorateAnnouncedLaunch(tool, detailMap)
+	if name := c.launchToolName(tool); name != "" {
+		detailMap["providerToolName"] = name
+	}
 	detail, _ := json.Marshal(detailMap)
 	status := activityStatusFromTool(tool.status)
 	if completed && activityKind == domain.ActivityKindCommand && status == domain.ActivityStatusCompleted {

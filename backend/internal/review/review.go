@@ -101,6 +101,12 @@ type Projects interface {
 	GetProject(ctx stdctx.Context, id string) (domain.ProjectRecord, bool, error)
 }
 
+// botGetter is the optional bot read boundary of Projects: a bot's worker
+// takes its reviewers from its bot.
+type botGetter interface {
+	GetBot(ctx stdctx.Context, id domain.BotID) (domain.Bot, bool, error)
+}
+
 // Deps wires the engine.
 type Deps struct {
 	// HarnessUse, when set, is held across each reviewer launch.
@@ -372,7 +378,8 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 			if err != nil {
 				return TriggerResult{}, err
 			}
-			if !found || caller.ProjectID != worker.ProjectID || caller.IsTerminated {
+			// Bot sessions have no project: only the worker's own bot may ask.
+			if !found || caller.ProjectID != worker.ProjectID || caller.BotID != worker.BotID || caller.IsTerminated {
 				return TriggerResult{}, errors.Errorf("%w: requesting session must be active in this project", ErrInvalid)
 			}
 		}
@@ -2135,7 +2142,17 @@ func (e *Engine) projectReviewerSelection(
 	worker domain.SessionRecord,
 ) (domain.ReviewerHarness, domain.AgentConfig, error) {
 	var cfg domain.ProjectConfig
-	if e.projects != nil {
+	switch bots, isBots := e.projects.(botGetter); {
+	case worker.ProjectID == "" && worker.BotID != "":
+		// A bot's worker takes its bot's reviewers.
+		if isBots {
+			if bot, ok, err := bots.GetBot(ctx, worker.BotID); err != nil {
+				return "", domain.AgentConfig{}, err
+			} else if ok {
+				cfg = bot.Settings.ReviewerConfig()
+			}
+		}
+	case e.projects != nil:
 		if proj, ok, err := e.projects.GetProject(ctx, string(worker.ProjectID)); err != nil {
 			return "", domain.AgentConfig{}, err
 		} else if ok {

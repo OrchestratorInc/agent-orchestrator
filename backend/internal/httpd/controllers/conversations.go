@@ -1570,6 +1570,19 @@ func writeConversationErrorWithCode(w http.ResponseWriter, r *http.Request, err 
 	}
 }
 
+// releasedTurnAnchor places a turn a provider switch released from a held queue just
+// after the switch row: after + rank/(rank+1), below the next row and in queue order.
+// It reads only the turn, because a history page carries only the turns with rows in
+// it, and a turn must sort the same on every page.
+func releasedTurnAnchor(turn domain.ConversationTurn) *float64 {
+	if turn.ReleasedAfterSequence <= 0 || turn.ReleasedRank <= 0 {
+		return nil
+	}
+	rank := float64(turn.ReleasedRank)
+	anchor := float64(turn.ReleasedAfterSequence) + rank/(rank+1)
+	return &anchor
+}
+
 // conversationSnapshotResponse maps the service snapshot onto the wire shape.
 // Items arrive already ordered by sequence, so nothing is re-sorted here.
 func conversationSnapshotResponse(s chatsvc.Snapshot) ConversationSnapshotResponse {
@@ -1611,6 +1624,7 @@ func conversationSnapshotResponse(s chatsvc.Snapshot) ConversationSnapshotRespon
 			State:           string(turn.State),
 			ProviderTurnID:  turn.ProviderTurnID,
 			RetryOfTurnID:   turn.RetryOfTurnID,
+			AnchorSequence:  releasedTurnAnchor(turn),
 			HasRetryAttempt: turn.HasRetryAttempt,
 			HasHumanPrompt:  turn.HasHumanPrompt,
 			HasEventPrompt:  turn.HasEventPrompt,

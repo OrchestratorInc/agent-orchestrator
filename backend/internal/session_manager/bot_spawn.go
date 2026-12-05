@@ -105,11 +105,14 @@ func (m *Manager) spawnBot(ctx context.Context, cfg ports.SpawnConfig) (domain.S
 		},
 		RequestedOutput:    cfg.RequestedOutput,
 		OutputType:         domain.SessionOutputNone,
-		TerminateOnPRMerge: m.botTerminateOnPRMerge(cfg),
-		AutoInjectReview:   true,
-		AutoInjectCI:       true,
-		BotID:              bot.ID,
-		ParentSessionID:    cfg.ParentSessionID,
+		TerminateOnPRMerge: m.botTerminateOnPRMerge(cfg, bot.Settings),
+		// A worker takes the bot's PR settings, as a project worker takes its
+		// project's: review on, CI and review feedback sent unless turned off.
+		AutoReviewEnabled: cfg.Kind == domain.KindWorker && bot.Settings.AutoReview,
+		AutoInjectReview:  boolOrTrue(bot.Settings.AutoInjectReview),
+		AutoInjectCI:      boolOrTrue(bot.Settings.AutoInjectCI),
+		BotID:             bot.ID,
+		ParentSessionID:   cfg.ParentSessionID,
 	}
 	if len(resolved.repos) == 1 && cfg.Kind == domain.KindWorker {
 		seed.BotRepoID = resolved.repos[0].ID
@@ -376,11 +379,14 @@ func botHarnessTakesEffort(harness domain.AgentHarness) bool {
 	return harnessTakesEffort(harness) || harness == domain.HarnessGrok
 }
 
-// botTerminateOnPRMerge is a bot session's merge policy: the request's, else
-// the user's global default.
-func (m *Manager) botTerminateOnPRMerge(cfg ports.SpawnConfig) bool {
+// botTerminateOnPRMerge is a bot session's merge policy: the request's, then
+// the bot's, else the user's global default.
+func (m *Manager) botTerminateOnPRMerge(cfg ports.SpawnConfig, settings domain.BotSettings) bool {
 	if cfg.TerminateOnPRMerge != nil {
 		return *cfg.TerminateOnPRMerge
+	}
+	if settings.TerminateOnPRMerge != nil {
+		return *settings.TerminateOnPRMerge
 	}
 	if m.terminateOnPRMergeDefault != nil {
 		return *m.terminateOnPRMergeDefault

@@ -73,9 +73,8 @@ func botOrchestratorRole() string {
 		heading:    "## Your Role: Orchestrator",
 		identity:   "You are the human-facing orchestrator for your repos (listed in REPOS.md).",
 		keepMoving: "Keep the work on your repos moving",
-		// No claim-pr yet: claiming a PR into a bot's worker fails today
-		// (gap C1), so the prompt must not offer it. Turn this on with C1.
-		claims: false,
+		// A bot's worker claims PRs on the repos it works in.
+		claims: true,
 		inspect: []string{
 			"- `ao session ls --mine` - list the sessions you started and their state.",
 		},
@@ -89,6 +88,7 @@ func botOrchestratorRole() string {
 		tail: "## Your Repos and Workers\n" +
 			botReadOnlyCopiesLine +
 			botNeedsRepoLine +
+			botClaimLine +
 			"- Workers do not see this chat. Give each a self-contained prompt: the goal, constraints, and what done looks like.\n" +
 			"- Workers cannot report to you yet. Check on them with `ao session ls --mine`, and read what one did with `ao session get <session-id> --transcript 20`: its last message says what changed, or what it needs.",
 	})
@@ -101,6 +101,10 @@ const botSpawnLine = "- `ao spawn --name \"<short title>\" --prompt \"<clear wor
 
 // botReadOnlyCopiesLine points at the home folder's read-only repo copies.
 const botReadOnlyCopiesLine = "- This folder holds a read-only copy of each repo in REPOS.md (`./<repo>`), at its default branch. Read them to plan and to answer questions. Never edit, commit or check out branches in them.\n"
+
+// botClaimLine is how the home session starts a worker on an existing PR. A
+// worker gets every one of the bot's repos, so the PR's repo is among them.
+const botClaimLine = "- To start a worker on an existing PR in one of the repos in REPOS.md, add `--claim-pr <pr-url>` to `ao spawn`. A worker's PRs get the same CI, review-comment and merge-conflict routing, and native review, as any worker's.\n"
 
 // botReposContext tells the home session where its repos are listed: REPOS.md
 // in its folder, which Orchestrator rewrites whenever they change, so the
@@ -228,6 +232,35 @@ func botWorkerFinishLine(result string) string {
 	return "- Do not use `ao report`: it does not reach the bot yet. The bot reads your last message, so end each turn with a few lines: " + result + " when finished, the decision you need, or what blocks you.\n"
 }
 
+// botWorkerScope is a repo worker's share of the project worker prompt: the
+// same role, task source, lifecycle, PR/MR, CI and review rules, from the same
+// text. It has no project report or session-link sections (bot reports and
+// app links to bot sessions are not built yet), and it hands its result and
+// any request for help to the bot in its last message.
+func botWorkerScope() workerScope {
+	return workerScope{
+		owner:        "bot",
+		parallelHelp: "- If parallel help is needed for CI or review follow-up, say so in your last message: the bot can start more workers.",
+		finalReport:  "end your turn with the result for the bot, with PR links",
+		stopWhen:     "once you have given the bot your result",
+	}
+}
+
+// botWorkerPRPrompt is a repo worker's PR lifecycle and native review: the
+// project worker's sections, with the bot's review setting in place of the
+// project's.
+func botWorkerPRPrompt(c botPromptContext) string {
+	review := workerNativeReviewPrompt(promptProject{WorkersRequestReview: c.Bot.Settings.WorkersRequestReview}, true)
+	review = strings.NewReplacer(
+		"This project leaves", "This bot leaves",
+		"This project asks", "This bot asks",
+		"the project's reviewer", "the bot's reviewer",
+		"the user or the orchestrator", "the user or the bot",
+		"ask the orchestrator to spawn", "ask the bot to start",
+	).Replace(review)
+	return workerPromptText(botWorkerScope()) + "\n\n" + review
+}
+
 // buildBotSystemPromptText assembles a bot session's standing instructions
 // from the bot template, the bot's context and the project-free sections
 // every session gets.
@@ -245,7 +278,7 @@ func buildBotSystemPromptText(kind domain.SessionKind, c botPromptContext, timeZ
 		// No git, so no branch, PR or worktree rules.
 		sections = append(sections, workerContainerLabelPrompt())
 	case kind != domain.KindBot:
-		sections = append(sections, workerMultiPRPrompt(), workerContainerLabelPrompt(), workerGitIsolationPrompt())
+		sections = append(sections, botWorkerPRPrompt(c), workerMultiPRPrompt(), workerContainerLabelPrompt(), workerGitIsolationPrompt())
 	}
 	// Bots speak only when needed, which the per-call narration asked of
 	// other sessions contradicts.

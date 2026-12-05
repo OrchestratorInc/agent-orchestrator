@@ -273,3 +273,18 @@ func TestChildReasoningInACycleKeepsItsLaunchWhenTheCycleSettles(t *testing.T) {
 		t.Fatalf("reasoning completions = %d; want the cycle's and the late delta's", completions)
 	}
 }
+
+func TestUpdatesWithoutAnEventIDCarryNone(t *testing.T) {
+	conv := rewriteTestConversation(func(update acpsdk.SessionUpdate) []acpsdk.SessionUpdate {
+		return []acpsdk.SessionUpdate{update, update}
+	})
+	if err := conv.SessionUpdate(context.Background(), acpsdk.SessionNotification{SessionId: "s",
+		Update: acpsdk.StartToolCall("child", "Read", acpsdk.WithStartStatus(acpsdk.ToolCallStatusCompleted))}); err != nil {
+		t.Fatal(err)
+	}
+	for len(conv.events) > 0 {
+		if e := <-conv.events; e.ProviderEventID != "" {
+			t.Fatalf("event id = %q; an update without one must carry none", e.ProviderEventID)
+		}
+	}
+}

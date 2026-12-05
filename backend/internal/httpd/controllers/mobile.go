@@ -1665,7 +1665,7 @@ func probeIdentity(ctx context.Context, client *http.Client, link, hostID string
 	}
 	var identity IdentityResponse
 	if resp.StatusCode != http.StatusOK || json.NewDecoder(resp.Body).Decode(&identity) != nil || identity.HostID != hostID {
-		return fmt.Errorf("%s did not answer as this computer (%s)", link, resp.Status)
+		return errors.Errorf("%s did not answer as this computer (%s)", link, resp.Status)
 	}
 	return nil
 }

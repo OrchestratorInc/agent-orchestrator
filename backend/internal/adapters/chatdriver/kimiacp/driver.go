@@ -27,9 +27,11 @@ func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 			ports.ChatCapabilityHistory: true,
 			ports.ChatCapabilityPlans:   true,
 		},
-		Configure:            configure,
-		SessionPreamble:      sessionPreamble,
-		SessionOptions:       sessionOptions,
+		Configure:       configure,
+		SessionPreamble: sessionPreamble,
+		SessionOptions:  sessionOptions,
+		// Subagents are read from Kimi's session store; see subagents.go.
+		SubagentJournal:      subagentJournal(plugin),
 		ValidateTurnSettings: validateTurnSettings,
 	}, log)
 }

@@ -681,11 +681,7 @@ func (c *commandContext) claimSessionPR(ctx context.Context, cmd *cobra.Command,
 	if err != nil {
 		return err
 	}
-	project, err := c.fetchProjectDetails(ctx, sess.ProjectID)
-	if err != nil {
-		return err
-	}
-	resolvedRef, err := c.resolvePRRef(ctx, ref, project)
+	resolvedRef, err := c.resolveSessionPRRef(ctx, ref, sess.ProjectID)
 	if err != nil {
 		return err
 	}
