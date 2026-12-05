@@ -112,7 +112,7 @@ vi.mock("../ThemeProvider", () => {
 vi.mock("./api", () => ({
 	getWorkspacePaths: vi.fn(),
 	openSessionShell: vi.fn(),
-	prewarmChatAgent: vi.fn(),
+	prewarmChatAgent: vi.fn(async () => {}),
 	// The screen asks whether its turns can be forked.
 	getForkOptions: () => Promise.resolve({ allowed: false }),
 	forkSession: () => Promise.resolve(undefined),
@@ -182,10 +182,8 @@ vi.mock("./TurnArtifacts", async () => {
 	const React = await import("react");
 	return { TurnArtifactsContext: React.createContext(null), useTurnArtifactSourceFor: () => null };
 });
-vi.mock("./UsageLimitNotice", async () => {
-	const React = await import("react");
-	return { TurnRecoveryContext: React.createContext(null) };
-});
+// A named host for the recovery context, so tests read the Resume the notice calls.
+vi.mock("./UsageLimitNotice", async () => ({ TurnRecoveryContext: { Provider: await host("TurnRecoveryProvider") } }));
 vi.mock("./automationMessages", () => ({ sessionLink: () => undefined }));
 vi.mock("./sessionLookup", () => ({ readSession: vi.fn(async () => undefined) }));
 
@@ -403,6 +401,60 @@ describe("Switching the chat's agent", () => {
 	it("offers none to a terminated orchestrator, which must be restarted first", async () => {
 		await mount({ ...(orchestrator as object), isTerminal: true } as never);
 		expect(lastEnabled()).toBe(false);
+	});
+});
+
+// Resume on the usage limit notice: with another agent picked it moves the chat
+// there, as desktop does, instead of retrying on the agent that hit the limit.
+describe("Resume after a usage limit", () => {
+	const menu = { agents: [{ id: "codex", label: "Codex" }], models: {} };
+	const recovery = () => find("TurnRecoveryProvider")[0].props.value as { limitedTurnId?: string; resume(id: string): Promise<void> };
+	const limited = async (send: (...args: unknown[]) => Promise<string>) => {
+		fixtures.agentSwitchMenu.mockReturnValue(menu);
+		fixtures.conversation = {
+			...fixtures.conversation,
+			snapshot: {
+				...fixtures.conversation.snapshot, conversationId: "c-1", controller: { state: "ready" },
+				turns: [{ id: "turn-1", state: "failed", providerTurnId: "p-1", hasHumanPrompt: true, usageLimit: { autoResume: false } }, { id: "turn-2", state: "queued" }],
+			},
+			send, retryTurn: vi.fn(async () => {}),
+		} as typeof fixtures.conversation;
+		await mount();
+	};
+	const pickCodex = async () => {
+		await act(async () => composer().props.otherAgents.onPick({ harness: "codex", model: "gpt-6.1-sol", modelLabel: "GPT-6.1-Sol" }));
+	};
+
+	it("sends the handoff prompt as a switch that names the limited turn", async () => {
+		const send = vi.fn(async (..._args: unknown[]) => "resume-1");
+		await limited(send);
+		await pickCodex();
+		expect(recovery().limitedTurnId).toBe("turn-1");
+		await act(async () => recovery().resume("turn-1"));
+		expect(send).toHaveBeenCalledTimes(1);
+		const [text, , , , providerSwitch, id] = send.mock.calls[0] as unknown[];
+		expect(text).toBe("The previous agent hit its usage limit before it could answer. Carry on with the unfinished request from your handoff note.");
+		expect(providerSwitch).toEqual({ targetHarness: "codex", model: "gpt-6.1-sol", resumeTurnId: "turn-1" });
+		expect(id).toEqual(expect.any(String));
+		expect((fixtures.conversation as unknown as { retryTurn: ReturnType<typeof vi.fn> }).retryTurn).not.toHaveBeenCalled();
+	});
+
+	it("keeps one id for a Resume tapped again after it failed", async () => {
+		const send = vi.fn(async (..._args: unknown[]): Promise<string> => { throw new Error("offline"); });
+		await limited(send);
+		await pickCodex();
+		await act(async () => { await recovery().resume("turn-1").catch(() => {}); });
+		await act(async () => { await recovery().resume("turn-1").catch(() => {}); });
+		expect(send).toHaveBeenCalledTimes(2);
+		expect(send.mock.calls[0]?.[5]).toBe(send.mock.calls[1]?.[5]);
+	});
+
+	it("retries on the same agent when no other agent is picked", async () => {
+		const send = vi.fn(async (..._args: unknown[]) => "x");
+		await limited(send);
+		await act(async () => recovery().resume("turn-1"));
+		expect(send).not.toHaveBeenCalled();
+		expect((fixtures.conversation as unknown as { retryTurn: ReturnType<typeof vi.fn> }).retryTurn).toHaveBeenCalledWith("turn-1");
 	});
 });
 
