@@ -255,7 +255,10 @@ type orchestratorScope struct {
 	// links: session ids have the project id the in-app link needs.
 	links bool
 	// reports: workers report back with `ao report`. Bot workers cannot yet.
-	reports    bool
+	reports bool
+	// cloud: its workers can move to Orchestrator Cloud, which the desktop
+	// app may offer (ao cloud advise). A bot's sessions cannot move.
+	cloud      bool
 	mergeRules string
 	tail       string
 }
@@ -277,6 +280,7 @@ func projectOrchestratorScope(project promptProject) orchestratorScope {
 		firstStep:  `1. Inspect current state with ` + "`" + `ao status` + "`" + `.`,
 		links:      true,
 		reports:    true,
+		cloud:      true,
 		mergeRules: "project rules",
 		tail:       projectContextSection(project),
 	}
@@ -347,6 +351,15 @@ Your job is to coordinate work, not to perform implementation. `)
 7. Summarize status and blockers for the human.
 
 `)
+	if s.cloud {
+		b.WriteString(`## Orchestrator Cloud
+
+- Before you start several workers at once, or one long task, run ` + "`ao cloud advise --json --workers <N>`" + ` (` + "`--workers 0`" + ` for one long task). It reports this computer's memory, power and running sessions, and whether a suggestion would show.
+- Start the work as planned whatever advise returns. Only when it returns ` + "`\"recommend\": true`" + `, also run ` + "`ao cloud suggest --reason \"<why, one short sentence>\" --workers <N>`" + `. The app may then offer the human to run that work in Orchestrator Cloud; the human decides, and ` + "`ao cloud advise`" + ` shows their answer as ` + "`lastRequest.outcome`" + `.
+- Never move sessions to the cloud yourself, never ask again after a dismissal, and do not suggest the cloud when advise does not recommend it. A worker the human moves to Orchestrator Cloud continues there and leaves this project's local sessions.
+
+`)
+	}
 	if s.links {
 		b.WriteString(`## In-App Session Links
 

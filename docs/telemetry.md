@@ -2092,6 +2092,106 @@ server-side events are off unless the AO Cloud operator configures PostHog and
 are not controlled by the desktop opt-out below, which cannot reach the hosted
 service. Contact us to have an account's data removed.
 
+## Orchestrator Cloud placement, free hour and plans
+
+These desktop events follow a person from the first Orchestrator Cloud offer to
+a paid plan. Every property is from a fixed list; no project name, path,
+repository, org name, email, price or Stripe ID is sent.
+
+- `ao.renderer.project_placement_shown`: the Add Project step that asks where
+  agents work (On this computer or Orchestrator Cloud) showed. `variant` is the
+  Cloud tile's copy, `control` (the earlier "Cloud" wording) or `benefit` (the
+  Orchestrator Cloud wording with its price badge), from a split the control
+  plane sets in `offering.cloudSuggestions.tileCopySplitPct` (50 by default).
+  Each install draws a bucket from 0 to 99 once and keeps it in local storage,
+  so it sees the same copy every time; buckets below the split see `benefit`.
+  `badge` is the price badge the tile showed: `free` (the free hour), `starter`
+  or `none`. `signed_in` is whether the person was signed in to Orchestrator
+  Cloud.
+- `ao.renderer.project_placement_chosen`: a placement was picked, with the
+  same properties and `placement` (`local` or `cloud`).
+- `ao.renderer.project_placement_backed_out`: the flow closed on that step
+  without a choice, with the same properties as `shown`.
+- `ao.renderer.cloud_free_card_shown`: the "Your free hour is used" card
+  showed. `reason` is `paused` (the control plane paused the session because
+  the free hour ran out), `refused` (waking the session was refused) or
+  `create_refused` (starting a new cloud task was refused). `manager` is
+  whether the viewer may start the trial (an owner or admin), and `move_here`
+  whether Move back to this computer was offered. Once per card.
+- `ao.renderer.cloud_trial_started_from_free`: a Checkout started from that
+  card finished with a trial: `plan`, `interval` (`month` or `year`) and
+  `duration_ms` from opening Checkout. It is reported alongside
+  `ao.renderer.cloud_checkout_completed`.
+- `ao.renderer.cloud_checkout_started` and `ao.renderer.cloud_checkout_completed`
+  also carry `source`: `free_cloud_used` for a Checkout started from the
+  free-hour card, `settings` for one started on Plans.
+- `ao.renderer.cloud_upgrade_viewed` (the Plans page opened) carries `source`,
+  where it was opened from: `settings` (the Settings rail), `plan_refusal`
+  (Plans opened after a request was refused for having no plan),
+  `limit_refusal` (after a request hit a usage or slot limit),
+  `limit_notice` (the Upgrade plan link on a chat's plan limit notice),
+  `artifact_limit` (the artifact share limit), `free_cloud_used` (from the free
+  hour being used) or `checkout_return` (Stripe's return link). Events sent
+  before this release always said `settings`.
+- A request refused because the free hour is used is reported as
+  `ao.renderer.cloud_plan_refusal_shown` with `code` `FREE_CLOUD_USED` and
+  `shown` `false`: it shows the free-hour card instead of opening Plans.
+
+## Cloud suggestions
+
+While you work locally, the desktop app may suggest moving agents to
+Orchestrator Cloud: when an orchestrator starts several workers on a computer
+short of memory or on battery, when many agents run at once, when a long task
+meets a low battery, or under the lid-closed keep-awake setting (macOS). You can
+turn this off in Settings, General, Cloud ("Suggest Orchestrator Cloud when this
+Mac is busy", or "when this computer is busy" on Windows and Linux). The app
+reads the computer's memory use, power source, battery level and thermal state
+locally to decide; it never sends those readings as they are.
+
+It sends `ao.renderer.cloud_suggestion_shown`, `_accepted` (once a move
+succeeds), `_dismissed` and `_snoozed`, each with only:
+
+- `rule`: `plan_workers_strain`, `parallel_sessions`, `long_task_low_battery`,
+  `lid_closed`, `agent_requested`, or `other`.
+- `surface`: `orchestrator_chat`, `session_list`, `session_banner`,
+  `lid_setting`, `session_header`, or `other`.
+- `workers` (`0`, `1`, `2_3`, `4_5`, `6_10`, `11_plus`), `memory` (`unknown`,
+  `under_70`, `70_84`, `85_94`, `95_plus`), `battery` (`unknown`, `under_10`,
+  `10_19`, `20_49`, `50_plus`), `power` (`unknown`, `battery`, `ac`),
+  `sessions` (`0`, `1_2`, `3_4`, `5_9`, `10_plus`) and `run_minutes`
+  (`unknown`, `under_30`, `30_59`, `60_119`, `120_plus`): coarse buckets.
+- `signed_in` (boolean), and on `_accepted` `result` (`moved` or `partial`).
+
+No session or request ids, paths, repository names, or the text an agent gave
+as its reason are sent. A sign-in started from a suggestion carries `source`
+`cloud_suggestion` on `ao.renderer.cloud_signed_in`.
+
+## In-app nudges
+
+When your organization's control plane turns them on, the desktop app may show
+a short line about Orchestrator Cloud: a warning as your plan's usage window or
+week fills up, the next plan when your organization keeps reaching its limits,
+Try Cloud if you only work locally, or a reminder when your organization's
+cloud has gone quiet. You can turn off the last three in Settings, General,
+Cloud ("Tips about Orchestrator Cloud and plans"); what you dismiss is kept on
+your computer.
+
+It sends `ao.renderer.nudge_shown`, `ao.renderer.nudge_clicked` and
+`ao.renderer.nudge_dismissed`, each with only:
+
+- `nudge`: `near_limit`, `upgrade`, `try_cloud` or `reengage`.
+- `surface`: `chat`, `usage`, `settings`, `new_chat` or `home`.
+- For `near_limit`, `level` (`warn`, `urgent`, `full`) and `scope` (`window`,
+  `week`); for plan nudges, `plan` (`free`, `starter`, `pro`, `scale` or
+  `other`).
+- On `_clicked`, `action` (`upgrade`, `see_usage`, `try_cloud`, `sign_in`,
+  `start_task`); on `_dismissed`, `dismiss` (`snooze` or `never`).
+
+No usage numbers, prices, session or organization ids are sent. Plans opened
+from a nudge carry `source` `nudge` on `ao.renderer.cloud_upgrade_viewed`, and
+a sign-in started from one (or from a move's Sign in) carries `source` `nudge`
+(or `move`) on `ao.renderer.cloud_signed_in`.
+
 ## Sharing your GitHub handle
 
 Orchestrator.inc resolves the GitHub account signed in to its GitHub integration (at
@@ -2311,6 +2411,7 @@ renamed event. Events not listed keep their names.
 | `ao.renderer.artifact_create_failed` | `ao.artifacts.session_start_failed` |
 | (new) | other `ao.artifacts.*` events (see "Artifacts") |
 | (new) | `ao.surfaces.viewed`, `ao.features.first_used`, `ao.ui.usage_summary`, `ao.ui.error_shown`, `ao.ui.rage_clicked` (see "UI usage") |
+| (new) | `ao.renderer.project_placement_shown`, `ao.renderer.project_placement_chosen`, `ao.renderer.project_placement_backed_out`, `ao.renderer.cloud_free_card_shown`, `ao.renderer.cloud_trial_started_from_free` (see "Orchestrator Cloud placement, free hour and plans") |
 
 
 ## Questions or corrections

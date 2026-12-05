@@ -1321,7 +1321,7 @@ describe("AO Cloud automations", () => {
 	/** Picks Runs on: AO Cloud in an open create form. */
 	async function runOnCloud(user: User, dialog: HTMLElement) {
 		await user.click(within(dialog).getByRole("combobox", { name: "Runs on" }));
-		await user.click(await screen.findByRole("option", { name: "AO Cloud" }));
+		await user.click(await screen.findByRole("option", { name: "Orchestrator Cloud" }));
 	}
 
 	/** Picks a project from the form's project picker. */
@@ -1367,7 +1367,7 @@ describe("AO Cloud automations", () => {
 		const runsOn = within(screen.getByRole("dialog")).getByRole("combobox", { name: "Runs on" });
 		expect(runsOn).toHaveTextContent("This computer");
 		await user.click(runsOn);
-		expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual(["This computer", "AO Cloud"]);
+		expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual(["This computer", "Orchestrator Cloud"]);
 	});
 
 	it("creates a cloud automation in a cloud project with its rule and timezone", async () => {
@@ -1378,7 +1378,7 @@ describe("AO Cloud automations", () => {
 		await openBlankCreate(user);
 		const dialog = screen.getByRole("dialog", { name: "New automation" });
 		await runOnCloud(user, dialog);
-		expect(within(dialog).getByText("Runs in AO Cloud with your agent account, whether or not this computer is on. Everyone in your workspace can see it.")).toBeInTheDocument();
+		expect(within(dialog).getByText("Runs in Orchestrator Cloud with your agent account, whether or not this computer is on. Everyone in your workspace can see it.")).toBeInTheDocument();
 		await user.click(within(dialog).getByRole("button", { name: /^Project:/ }));
 		// Only the organization's cloud projects run in AO Cloud: no local project, and no Sessions (the Scratchpad is this computer's).
 		expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Cloud app"]);
@@ -1547,7 +1547,7 @@ describe("AO Cloud automations", () => {
 		mocks.createCloudVariables = { harness: "claude-code" };
 		renderView();
 		await openBlankCreate(user);
-		expect(within(screen.getByRole("dialog")).getByText("Log in to Claude Code in AO Cloud first: the automation runs with that login.")).toHaveAttribute("role", "alert");
+		expect(within(screen.getByRole("dialog")).getByText("Log in to Claude Code in Orchestrator Cloud first: the automation runs with that login.")).toHaveAttribute("role", "alert");
 	});
 
 	it("says a full plan means a zero limit when saving, and full right now on Run now", async () => {
@@ -1726,7 +1726,7 @@ describe("AO Cloud automations", () => {
 		const dialog = screen.getByRole("dialog", { name: "New automation" });
 		await runOnCloud(user, dialog);
 		expect(within(dialog).getByRole("button", { name: /^Agent:/ })).toHaveTextContent("Log in to an agent first");
-		expect(within(dialog).getByText("An automation runs with your agent login in AO Cloud. Log in to an agent first.")).toBeInTheDocument();
+		expect(within(dialog).getByText("An automation runs with your agent login in Orchestrator Cloud. Log in to an agent first.")).toBeInTheDocument();
 	});
 
 	it("does not send a cloud automation without an agent, and opens the cloud agent logins", async () => {
@@ -1752,7 +1752,7 @@ describe("AO Cloud automations", () => {
 		mocks.cloudAutomations = [cloudAutomation];
 		mocks.runNow.mockResolvedValue({});
 		renderView();
-		expect(within(automationRow("Nightly debt")).getByText("AO Cloud")).toBeInTheDocument();
+		expect(within(automationRow("Nightly debt")).getByText("Orchestrator Cloud")).toBeInTheDocument();
 		const details = await openCloudDetails(user, "Nightly debt");
 		expect(within(details).getByText("Runs as Priya")).toBeInTheDocument();
 		expect(within(details).getByRole("alert")).toHaveTextContent("Skipped: your workspace is at its session limit.");
@@ -1811,7 +1811,7 @@ describe("AO Cloud automations", () => {
 		renderView();
 		expect(within(await openCloudDetails(user, "Nightly debt")).getByRole("alert")).toHaveTextContent("Skipped: your plan's limit was reached.");
 		expect(within(await openCloudDetails(user, "Docs drift")).getByRole("alert")).toHaveTextContent("Skipped: the automation was turned off before this run started.");
-		expect(within(await openCloudDetails(user, "Security scan")).getByRole("alert")).toHaveTextContent("Failed: the person it runs as has no valid agent login in AO Cloud.");
+		expect(within(await openCloudDetails(user, "Security scan")).getByRole("alert")).toHaveTextContent("Failed: the person it runs as has no valid agent login in Orchestrator Cloud.");
 		// A failed run marks its row, as a local one's does.
 		expect(automationRow("Security scan")).toHaveAccessibleName(/Failed/);
 	});
@@ -1930,10 +1930,10 @@ describe("AO Cloud automations", () => {
 		const details = await openCloudDetails(user, "Nightly debt");
 		const toggle = within(details).getByRole("switch", { name: "Enable Nightly debt" });
 		await user.hover(toggle);
-		expect(await screen.findByRole("tooltip")).toHaveTextContent("Turning it on makes it run as you, with your Codex login in AO Cloud.");
+		expect(await screen.findByRole("tooltip")).toHaveTextContent("Turning it on makes it run as you, with your Codex login in Orchestrator Cloud.");
 		await user.click(toggle);
 		expect(mocks.updateCloud).toHaveBeenCalledWith({ id: "c1", body: { enabled: true } });
-		expect(await screen.findByText("Turning it on makes it run as you. Log in to Codex in AO Cloud first.")).toBeInTheDocument();
+		expect(await screen.findByText("Turning it on makes it run as you. Log in to Codex in Orchestrator Cloud first.")).toBeInTheDocument();
 	});
 
 	it("tells an editor who is not its run-as person that saving makes it run as them", async () => {
@@ -1944,7 +1944,7 @@ describe("AO Cloud automations", () => {
 		const details = await openCloudDetails(user, "Nightly debt");
 		await user.click(within(details).getByRole("button", { name: "Edit Nightly debt" }));
 		const dialog = screen.getByRole("dialog", { name: "Edit automation" });
-		expect(within(dialog).getByText("Saving makes it run as you, with your Codex login in AO Cloud.")).toBeInTheDocument();
+		expect(within(dialog).getByText("Saving makes it run as you, with your Codex login in Orchestrator Cloud.")).toBeInTheDocument();
 	});
 
 	it("tells the person it runs as nothing about it running as them", async () => {
@@ -1960,7 +1960,7 @@ describe("AO Cloud automations", () => {
 		expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
 		await user.click(toggle);
 		// The refusal names the agent whose login is missing.
-		expect(await screen.findByText("Log in to Codex in AO Cloud first: the automation runs with that login.")).toBeInTheDocument();
+		expect(await screen.findByText("Log in to Codex in Orchestrator Cloud first: the automation runs with that login.")).toBeInTheDocument();
 		await user.click(within(details).getByRole("button", { name: "Edit Nightly debt" }));
 		const dialog = screen.getByRole("dialog", { name: "Edit automation" });
 		expect(within(dialog).queryByText(/Saving makes it run as you/)).not.toBeInTheDocument();

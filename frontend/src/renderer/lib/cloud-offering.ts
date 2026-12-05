@@ -242,7 +242,9 @@ export function projectSandboxProvider(
 }
 
 export const cloudMeQueryKey = ["cloud-me"] as const;
-const cloudBillingQueryPrefix = ["cloud-billing"] as const;
+/** The billing summary's query key prefix; the org id follows it. */
+export const cloudBillingQueryKey = ["cloud-billing"] as const;
+const cloudBillingQueryPrefix = cloudBillingQueryKey;
 
 /**
  * The billing mode from the query cache, for code outside React (the plan
