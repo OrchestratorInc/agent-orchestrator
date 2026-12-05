@@ -124,7 +124,7 @@ linters:
   exclusions:
     generated: lax # skip sqlc/codegen ("Code generated ... DO NOT EDIT")
     rules:
-      - path-except: internal/((service/session|session_manager)/|(httpd(/apierr|/apispec|/controllers|/envelope|/requestscope)?|daemon(/supervisor)?|lifecycle|lifecyclelog|autoreview|review|reviewgateway)/[^/]+$)
+      - path-except: internal/((service/session|session_manager)/|(httpd(/apierr|/apispec|/controllers|/envelope|/requestscope)?|daemon(/supervisor)?|lifecycle|lifecyclelog|autoreview|review|reviewgateway)/[\w.-]+$)
         linters: [forbidigo]
         text: "use internal/errors Errorf"
       # Tests: relax the noisiest checks (deliberate error-drops, repeated setup,
