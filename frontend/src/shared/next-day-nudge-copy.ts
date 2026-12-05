@@ -30,7 +30,7 @@ export const NEXT_DAY_NUDGE_COPY: Record<NudgeTemplateId, readonly NudgeCopy[]> 
 		{ id: "finished_review", title: "{task}", body: "{agent} finished this yesterday in {minutes} min. Review it and start the next one." },
 	],
 	worker_started: [
-		{ id: "started_waiting", title: "{task}", body: "{agent} is waiting on you. Pick it up where it left off." },
+		{ id: "started_pickup", title: "{task}", body: "{agent} started this yesterday. Pick it up where it left off." },
 	],
 	// Picked by Harshit, 2026-12-05.
 	never_started: [

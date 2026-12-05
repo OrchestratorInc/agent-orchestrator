@@ -4087,7 +4087,7 @@ function nextDayNudge(): Promise<ReturnType<typeof createNextDayNudge> | null> {
 	nextDayNudgePromise ??= readFile(path.join(desktopDataDir, "telemetry_install_id"), "utf8")
 		.then((raw) => {
 			const installId = raw.trim();
-			if (!installId) return null;
+			if (!installId) throw new Error("no install id yet");
 			let scheduler: NudgeScheduler | null = null;
 			if (process.platform === "win32") scheduler = createWindowsNudgeScheduler({ run: runNudgeCommand, aumid: "dev.agent-orchestrator.desktop" });
 			else if (process.platform === "linux") scheduler = createLinuxNudgeScheduler({ run: runNudgeCommand, appPath: process.env.APPIMAGE || process.execPath });
@@ -4118,7 +4118,11 @@ function nextDayNudge(): Promise<ReturnType<typeof createNextDayNudge> | null> {
 				log: (message, error) => console.warn(`AO: ${message}`, error ?? ""),
 			});
 		})
-		.catch(() => null);
+		.catch(() => {
+			// The renderer may create the install id after this first lookup; look again on the next leave.
+			nextDayNudgePromise = null;
+			return null;
+		});
 	return nextDayNudgePromise;
 }
 let lastNudgeLeave: { at: number; done: Promise<void> } | null = null;

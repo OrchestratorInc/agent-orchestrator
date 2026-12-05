@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"time"
 )
 
@@ -76,6 +77,17 @@ FROM nudges WHERE send_at <= ? ORDER BY send_at LIMIT ?`, now.Unix(), limit)
 		out = append(out, n)
 	}
 	return out, rows.Err()
+}
+
+// Pending reports whether the exact row that was read is still queued, so a
+// nudge canceled or replaced after Due is not pushed.
+func (s *Store) Pending(ctx context.Context, n Nudge) (bool, error) {
+	var one int
+	err := s.db.QueryRowContext(ctx, `SELECT 1 FROM nudges WHERE install_id = ? AND apns_token = ? AND send_at = ?`, n.InstallID, n.Token, n.SendAt.Unix()).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // Done removes a nudge that was sent or can never be sent. It only removes the

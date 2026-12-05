@@ -147,6 +147,36 @@ func TestDispatcher(t *testing.T) {
 	}
 }
 
+// cancelingPusher cancels the second install's nudge while pushing the first.
+type cancelingPusher struct {
+	store    *Store
+	pushed   []string
+	canceled bool
+}
+
+func (c *cancelingPusher) Push(ctx context.Context, n Nudge) error {
+	c.pushed = append(c.pushed, n.InstallID)
+	removed, err := c.store.Cancel(ctx, "install-0002", token)
+	c.canceled = c.canceled || removed
+	return err
+}
+
+func TestDispatcherSkipsNudgeCanceledMidBatch(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 6, 11, 0, 0, 0, time.UTC)
+	store := newTestStore(t)
+	_ = store.Put(ctx, Nudge{InstallID: "install-0001", Token: token, SendAt: now.Add(-2 * time.Minute), Title: "t", Body: "b"}, now)
+	_ = store.Put(ctx, Nudge{InstallID: "install-0002", Token: token, SendAt: now.Add(-time.Minute), Title: "t", Body: "b"}, now)
+	pusher := &cancelingPusher{store: store}
+	(&Dispatcher{Store: store, Pusher: pusher, Now: func() time.Time { return now }, Logger: quiet()}).Tick(ctx)
+	if len(pusher.pushed) != 1 || pusher.pushed[0] != "install-0001" {
+		t.Fatalf("pushed = %v, want only install-0001", pusher.pushed)
+	}
+	if !pusher.canceled {
+		t.Fatal("the second nudge was never canceled")
+	}
+}
+
 func TestAPNsPush(t *testing.T) {
 	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	der, _ := x509.MarshalPKCS8PrivateKey(key)

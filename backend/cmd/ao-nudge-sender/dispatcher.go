@@ -38,6 +38,10 @@ func (d *Dispatcher) Tick(ctx context.Context) {
 		return
 	}
 	for _, n := range due {
+		// An earlier push in this batch can take a while; skip a nudge canceled meanwhile.
+		if pending, err := d.Store.Pending(ctx, n); err != nil || !pending {
+			continue
+		}
 		err := d.Pusher.Push(ctx, n)
 		var permanent PermanentError
 		switch {
