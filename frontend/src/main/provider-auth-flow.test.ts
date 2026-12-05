@@ -153,7 +153,7 @@ describe("findCodexAuthFile", () => {
 	});
 });
 
-describe("resolveViaLoginShell", () => {
+describe.skipIf(process.platform === "win32")("resolveViaLoginShell", () => {
 	afterEach(() => {
 		vi.useRealTimers();
 	});
