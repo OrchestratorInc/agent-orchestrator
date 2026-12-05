@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -326,6 +327,25 @@ func TestLoginOnlySignsIn(t *testing.T) {
 			}
 			if login, err := readCLILogin(); err != nil || login == nil || login.CloudURL != f.cloudURL {
 				t.Fatalf("sign-in not saved: %+v, %v", login, err)
+			}
+		})
+	}
+}
+
+func TestLoginWhenTheDaemonDoesNotAnswer(t *testing.T) {
+	for name, alive := range map[string]bool{"stale run file": false, "daemon not answering": true} {
+		t.Run(name, func(t *testing.T) {
+			f := &linkFixture{noDaemon: true}
+			f.start(t)
+			gone := httptest.NewServer(http.NotFoundHandler())
+			gone.Close()
+			writeRunFileFor(t, testConfig{runFile: os.Getenv("AO_RUN_FILE")}, gone)
+			deps := (&fakeClock{}).deps()
+			deps.ProcessAlive = func(int) bool { return alive }
+			_, _, err := executeCLI(t, deps, "login", "--no-qr")
+			login, _ := readCLILogin()
+			if alive != (err != nil) || alive != (login == nil) || errors.Is(err, errDaemonNotRunning) {
+				t.Fatalf("err = %v, signed in = %v; want a sign-in only when the run file is stale", err, login != nil)
 			}
 		})
 	}
