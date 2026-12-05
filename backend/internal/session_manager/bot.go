@@ -18,6 +18,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionenv"
 )
 
 // Bot session errors. Each is phrased so a bot can relay it to the user.
@@ -29,14 +30,18 @@ var (
 	ErrBotRepoUnavailable = errors.New("a bot repo could not be read; try again once it is available")
 	// ErrBotSpawnInvalid reports a bot spawn shape the daemon refuses.
 	ErrBotSpawnInvalid = errors.New("invalid bot spawn")
-	// ErrBotChatOnly reports a terminal request for a bot session. A bot's
-	// sessions are always chats: they never start in, fall back to, or switch
-	// to a terminal.
-	ErrBotChatOnly = errors.New("a bot's sessions run in Chat only")
+	// ErrBotChatOnly reports a terminal request a bot session refuses: a bot
+	// session always starts in Chat, and a bot's home session stays there.
+	// Its workers may switch to Terminal UI afterwards.
+	ErrBotChatOnly = errors.New("a bot's sessions start in Chat, and its home session stays there")
+	// ErrBotSessionBotDeleted reports a session whose bot was deleted. It has
+	// no bot left to take its repos, env and instructions from, so it cannot
+	// start again in either interface. It wraps domain.ErrBotNotFound.
+	ErrBotSessionBotDeleted = errors.New("this session's bot was deleted, so the session cannot start again")
 	// ErrBotNeedsAgent reports a bot with no agent chosen for the session.
 	ErrBotNeedsAgent = errors.New("choose an agent for this bot")
 	// ErrBotSessionUnsupported reports an operation bot sessions do not have
-	// yet (forks, Cloud moves, agent or account switches).
+	// yet (forks, Cloud moves, account switches).
 	ErrBotSessionUnsupported = errors.New("not available for a bot's sessions yet")
 )
 
@@ -75,6 +80,64 @@ func (m *Manager) isBotSession(rec domain.SessionRecord) bool {
 	}
 	rel, err := filepath.Rel(filepath.Join(m.dataDir, domain.BotsDirName), path)
 	return err == nil && rel != "." && !strings.HasPrefix(rel, "..") && !filepath.IsAbs(rel)
+}
+
+// launchSource is what a launch takes from where its session belongs: the
+// env config merged under AO's own variables (the project's, or a bot
+// session's repo env) and, for a bot session, its source, which adds
+// AO_BOT_ID and the bot's system prompt. The launch paths shared by project
+// and bot sessions (Terminal UI, interface and agent switches) read it, so a
+// bot worker launches the same way in either interface.
+type launchSource struct {
+	env map[string]string
+	bot *SessionSource
+}
+
+// launchSourceFor resolves rec's launch source. project is rec's loaded
+// project, empty for a bot session.
+func (m *Manager) launchSourceFor(ctx context.Context, rec domain.SessionRecord, project domain.ProjectRecord) (launchSource, error) {
+	if !m.isBotSession(rec) {
+		return launchSource{env: project.Config.Env}, nil
+	}
+	src, err := m.sessionSource(ctx, rec)
+	if err != nil {
+		return launchSource{}, err
+	}
+	return launchSource{env: src.Env, bot: &src}, nil
+}
+
+// tag adds what AO sets for the source itself to a launch env built from it.
+func (l launchSource) tag(env map[string]string) map[string]string {
+	if l.bot != nil && env != nil {
+		env[sessionenv.EnvBotID] = string(l.bot.Bot.ID)
+	}
+	return env
+}
+
+// sourceRuntimeEnv is runtimeEnvForHarness for rec's launch source.
+func (m *Manager) sourceRuntimeEnv(rec domain.SessionRecord, l launchSource, harness domain.AgentHarness) (map[string]string, error) {
+	env, err := m.runtimeEnvForHarness(rec.ID, rec.ProjectID, rec.IssueID, l.env, harness)
+	return l.tag(env), err
+}
+
+// trackLaunchFiles runs prepare, which may write agent files (hooks, skills,
+// settings) into the session folder. For a bot session it records each file
+// prepare adds, as spawn and resume do, so the folder's cleanup knows
+// Orchestrator put them there and a kill still removes the folder.
+func (m *Manager) trackLaunchFiles(l launchSource, prepare func() error) error {
+	if l.bot == nil {
+		return prepare()
+	}
+	return m.botWorkspace().Track(l.bot.Folder, prepare)
+}
+
+// launchSystemPrompt is rec's standing instructions: the bot's for a bot session,
+// the project's otherwise.
+func (m *Manager) launchSystemPrompt(ctx context.Context, rec domain.SessionRecord, l launchSource, chat bool) (string, error) {
+	if l.bot != nil {
+		return m.botSystemPrompt(ctx, *l.bot, rec.ID, rec.RequestedOutput, chat), nil
+	}
+	return m.buildSystemPrompt(ctx, rec.Kind, rec.ProjectID, rec.ID, rec.RequestedOutput, chat)
 }
 
 // SessionSource is everything a bot session needs to start, restore or end,
@@ -318,14 +381,14 @@ func (m *Manager) sessionSource(ctx context.Context, rec domain.SessionRecord) (
 		return SessionSource{}, ErrBotsUnavailable
 	}
 	if rec.BotID == "" {
-		return SessionSource{}, domain.ErrBotNotFound
+		return SessionSource{}, errors.Errorf("%w: %w", ErrBotSessionBotDeleted, domain.ErrBotNotFound)
 	}
 	bot, found, err := bots.GetBot(ctx, rec.BotID)
 	if err != nil {
 		return SessionSource{}, errors.Errorf("load bot %s: %w", rec.BotID, err)
 	}
 	if !found {
-		return SessionSource{}, domain.ErrBotNotFound
+		return SessionSource{}, errors.Errorf("%w: %w", ErrBotSessionBotDeleted, domain.ErrBotNotFound)
 	}
 	all, err := bots.ListBotRepos(ctx, rec.BotID)
 	if err != nil {

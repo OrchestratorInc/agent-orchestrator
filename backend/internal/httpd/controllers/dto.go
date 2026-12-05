@@ -148,9 +148,11 @@ type UnavailableChatAgent struct {
 }
 
 // ChatPermissionModesResponse lists, for each asked agent that can run a chat,
-// the permission modes it runs in.
+// the permission modes it runs in, and why each asked agent whose Chat check
+// failed is not listed, so a client can say so instead of waiting on it.
 type ChatPermissionModesResponse struct {
-	Agents []ChatAgentPermissionModes `json:"agents"`
+	Agents      []ChatAgentPermissionModes `json:"agents"`
+	Unavailable []UnavailableChatAgent     `json:"unavailable,omitempty" description:"Asked agents whose Chat readiness check failed, with the reason. An agent with no Chat driver is left out of both lists."`
 }
 
 // ChatAgentPermissionModes is one agent's permission modes, strictest first; a
