@@ -116,6 +116,8 @@ export function WorkerBoardList({ rowWidths, ...props }: ComponentProps<typeof W
 	return <MenuRowWidthScope widths={rowWidths}><WorkerBoard {...props} /></MenuRowWidthScope>;
 }
 
+const NO_EXTRA_PROJECTS: readonly { id: string; hostId?: string; name: string }[] = [];
+
 function WorkerBoard({
 	sessions,
 	query = "",
@@ -136,8 +138,14 @@ function WorkerBoard({
 	onEmptyChange,
 	onScroll,
 	onScrollEnd,
+	extraProjects = NO_EXTRA_PROJECTS,
 }: {
 	sessions: DashboardSession[];
+	/**
+	 * Projects the rows may belong to that aren't the person's own: those of
+	 * sessions shared with them, so a shared row names its project too.
+	 */
+	extraProjects?: readonly { id: string; hostId?: string; name: string }[];
 	/** Non-empty switches the board to a single flat "Search results" section. */
 	query?: string;
 	listRef?: RefObject<FlatList<BoardRow> | null>;
@@ -226,8 +234,8 @@ function WorkerBoard({
 	const nowBucket = Math.floor(Date.now() / 60_000);
 
 	const projectNames = useMemo(
-		() => new Map([...projects, ...allProjects].map((project) => [hostedProjectKey(project), project.name])),
-		[projects, allProjects],
+		() => new Map([...extraProjects, ...projects, ...allProjects].map((project) => [hostedProjectKey(project), project.name])),
+		[extraProjects, projects, allProjects],
 	);
 	const projectNameFor = useCallback((session: DashboardSession) => {
 		const hostId = sessionHostId(session);

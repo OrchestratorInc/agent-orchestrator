@@ -50,7 +50,7 @@ const CAUTION_FILLED = "border-transparent bg-caution text-caution-foreground ho
 const CAUTION_OUTLINE = "border-caution/60 text-caution hover:bg-caution/10 dark:hover:bg-caution/10";
 
 export function CloudPlanUsage({ now, className }: { now: Date; className?: string }) {
-	const billing = useCloudBilling({ refreshEvery: 60_000 });
+	const billing = useCloudBilling({ refreshMs: 60_000 });
 	const summary = billing.data;
 	if (!billing.offering.selfServeBilling || !summary || !plansApply(summary)) return null;
 	return <PlanUsage summary={summary} orgId={billing.orgId} canManage={billing.offering.canManageBilling} now={now} className={className} />;

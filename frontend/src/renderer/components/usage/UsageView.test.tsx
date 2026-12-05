@@ -7,6 +7,7 @@ import { TooltipProvider } from "../ui/tooltip";
 import { UsageView } from "./UsageView";
 
 vi.mock("../NotificationCenter", () => ({ NotificationCenter: () => null }));
+vi.mock("../nudges/Nudges", () => ({ UsageNudge: () => <p>Usage nudge content</p> }));
 
 const mocks = vi.hoisted(() => ({
 	report: vi.fn(),
@@ -88,6 +89,7 @@ describe("UsageView", () => {
 	it("keeps only the title in the topbar and switches views from pills", async () => {
 		const user = userEvent.setup();
 		renderView();
+		expect(screen.getByText("Usage nudge content")).toBeInTheDocument();
 		const title = screen.getByRole("heading", { name: "Usage", level: 1 });
 		expect(title.closest("header")?.querySelectorAll("button")).toHaveLength(0);
 		const views = screen.getByRole("group", { name: "Usage view" });
@@ -150,6 +152,7 @@ describe("UsageView", () => {
 		await user.click(within(scope).getByRole("button", { name: "Cloud" }));
 		expect(within(scope).getByRole("button", { name: "Cloud" })).toHaveAttribute("aria-pressed", "true");
 		expect(screen.getByText("Cloud usage content")).toBeInTheDocument();
+		expect(screen.getByText("Usage nudge content")).toBeInTheDocument();
 		expect(mocks.cloudUsage).toHaveBeenLastCalledWith(7, 0, true);
 		// Cloud has Local's views; the project filter is Local's alone.
 		const cloudViews = screen.getByRole("group", { name: "Usage view" });
