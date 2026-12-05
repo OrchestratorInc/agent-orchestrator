@@ -1066,25 +1066,28 @@ export function useFreshFailureReport(state: string | undefined, failedAt: strin
 function RetryTurnButton({ retry }: { retry: TurnOutcomeRetryControl }) {
 	// Icon-only like copy and roll back beside it; the tooltip names it the same way.
 	const tip = retry.pending ? "Retrying…" : retry.disabled ? "Wait for the current turn to finish" : "Retry this turn";
+	const blocked = Boolean(retry.pending || retry.disabled);
 	return (
 		<Tooltip>
 			<TooltipTrigger asChild>
+				{/* aria-disabled, not disabled: a disabled button takes no focus or pointer, so
+				    its tooltip (why it can't retry now) could never be reached. */}
 				<Button
 					type="button"
 					variant="quiet"
 					size="icon-sm"
-					onClick={retry.onRetry}
-					disabled={retry.pending || retry.disabled}
-					aria-label="Retry this turn"
+					onClick={blocked ? undefined : retry.onRetry}
+					aria-disabled={blocked || undefined}
+					aria-label={retry.pending ? "Retrying…" : "Retry this turn"}
 					aria-busy={retry.pending || undefined}
 					data-telemetry-id="chat.retry"
 					data-testid="retry-turn"
+					className="aria-disabled:cursor-default aria-disabled:opacity-50"
 				>
 					<RotateCw
 						aria-hidden="true"
 						className={cn("size-3.5", retry.pending && "animate-spin motion-reduce:animate-none")}
 					/>
-					{retry.pending ? <span className="sr-only">Retrying…</span> : null}
 				</Button>
 			</TooltipTrigger>
 			<TooltipContent side="bottom">{tip}</TooltipContent>
@@ -1144,9 +1147,11 @@ export function TurnActions({
 								type="button"
 								variant="quiet"
 								size="icon-sm"
-								onClick={onRollback}
-								disabled={rollbackDisabled}
+								// aria-disabled keeps its tooltip reachable while it can't be used.
+								onClick={rollbackDisabled ? undefined : onRollback}
+								aria-disabled={rollbackDisabled || undefined}
 								aria-label="Roll back to here"
+								className="aria-disabled:cursor-default aria-disabled:opacity-50"
 							>
 								<Undo2 aria-hidden="true" className="size-3.5" />
 							</Button>
@@ -3320,15 +3325,9 @@ function FileChangeRow({ file, cwd }: { file: FileChangeFile; cwd?: string }) {
 }
 
 /**
- * One file's unified diff.
- *
- * Highlighted by the same engine the prose fences use — `diff` is one of the shipped
- * grammars — rather than by a second highlighter that would double the payload and
- * eventually disagree with the first.
- *
- * An added file's "patch" is its whole contents with no hunk header, which the diff
- * grammar renders as plain text. That is the right outcome: there is no diff to
- * colour, only a new file to read.
+ * One file's patch, as the diff card reads it (`chatDiff`): the provider's unified
+ * diff, or one built from its old and new text. An added file from a tool that sends
+ * the file whole (Codex) is its plain contents, which the card shows whole.
  */
 function fileChangePatch(file: FileChangeFile | undefined): string | undefined {
 	if (!file) return undefined;

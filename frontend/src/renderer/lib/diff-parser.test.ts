@@ -27,10 +27,28 @@ describe("parseUnifiedDiff", () => {
 
 	it("keeps a header-like line in a hunk that states no size", () => {
 		// An editor's old/new text arrives with no ranges; the card gives it a bare header.
-		expect(rows("@@ -1 +1 @@\n--- a comment\n+select 1;\n index stays")).toEqual([
+		expect(rows("@@ @@\n--- a comment\n+select 1;\n index stays")).toEqual([
 			["del", "-- a comment"],
 			["add", "select 1;"],
 			["context", "index stays"],
+		]);
+	});
+
+	it("counts a one-line hunk whose header leaves its size out", () => {
+		// Git writes `@@ -3 +3 @@` for a size of 1, so the header-like lines are still its own.
+		expect(rows("@@ -3 +3,2 @@\n--- old note\n+++ new note\n++ more")).toEqual([
+			["del", "-- old note"],
+			["add", "++ new note"],
+			["add", "+ more"],
+		]);
+		expect(rows("@@ -0,0 +1 @@\n+--- only line")).toEqual([["add", "--- only line"]]);
+	});
+
+	it("skips a no-newline note inside a counted hunk without ending it early", () => {
+		expect(rows("@@ -1,2 +1,2 @@\n-a\n\\ No newline at end of file\n+b\n\\ No newline at end of file\n c")).toEqual([
+			["del", "a"],
+			["add", "b"],
+			["context", "c"],
 		]);
 	});
 

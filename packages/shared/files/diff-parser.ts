@@ -76,9 +76,11 @@ export function parseUnifiedDiff(raw: string): DiffRow[] {
 			const hunk = hunkHeaderPattern.exec(line);
 			oldNo = hunk ? Number(hunk[1]) : 1;
 			newNo = hunk ? Number(hunk[3]) : 1;
-			// A header that states both sizes is counted; one without them is not.
-			oldLeft = hunk?.[2] !== undefined && hunk[4] !== undefined ? Number(hunk[2]) : undefined;
-			newLeft = hunk?.[2] !== undefined && hunk[4] !== undefined ? Number(hunk[4]) : undefined;
+			// A ranged header is counted. Git leaves a size out when it is 1 (`@@ -3 +3 @@`,
+			// `@@ -0,0 +1 @@`), so a missing size counts as 1. A bare `@@ @@` (no range) is not
+			// counted: its hunk runs until the next header.
+			oldLeft = hunk ? Number(hunk[2] ?? 1) : undefined;
+			newLeft = hunk ? Number(hunk[4] ?? 1) : undefined;
 			inHunk = true;
 			const sectionStart = line.indexOf("@@", 2);
 			const range = sectionStart >= 0 ? line.slice(0, sectionStart + 2) : line;

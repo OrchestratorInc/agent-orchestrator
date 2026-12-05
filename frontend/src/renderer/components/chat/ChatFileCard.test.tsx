@@ -27,6 +27,19 @@ function activity(overrides: Partial<ConversationActivity>): ConversationActivit
 }
 
 describe("chatDiff", () => {
+	it("shows a Codex new file whole, even when its text looks like a patch", () => {
+		const text = "--- notes\n+++ more\nSome prose about diffs:\n@@ here @@\nlast line\n";
+		const { rows, numbered } = chatDiff(text, "added");
+		expect(numbered).toBe(true);
+		expect(rows.filter((row) => row.kind !== "hunk").map((row) => [row.kind, row.newNo, row.text])).toEqual([
+			["add", 1, "--- notes"],
+			["add", 2, "+++ more"],
+			["add", 3, "Some prose about diffs:"],
+			["add", 4, "@@ here @@"],
+			["add", 5, "last line"],
+		]);
+	});
+
 	it("keeps a hunk's own line numbers", () => {
 		const { rows, numbered } = chatDiff("--- a/x.ts\n+++ b/x.ts\n@@ -38,3 +38,4 @@\n a\n-b\n+c\n+d\n e");
 		expect(numbered).toBe(true);
@@ -103,6 +116,44 @@ describe("fileCardPath", () => {
 });
 
 describe("file cards in the timeline", () => {
+	it("counts the unchanged lines before an insert-only hunk from after its start", () => {
+		// `-10,0` means "after old line 10": lines 3 to 10 are unchanged, eight of them.
+		const patch = "@@ -1,2 +1,2 @@\n-a\n+b\n c\n@@ -10,0 +11,1 @@\n+inserted";
+		render(
+			<ActivityRow
+				activity={activity({
+					activityKind: "file_change",
+					summary: "Edit src/x.ts",
+					detail: { files: [{ path: `${root}/src/x.ts`, status: "modified", additions: 2, deletions: 1, patch }] },
+				})}
+			/>,
+		);
+		fireEvent.click(screen.getByRole("button", { name: /x\.ts/ }));
+		expect(screen.getByText("8 unchanged lines")).toBeInTheDocument();
+	});
+
+	it("opens each file of a multi-file edit onto its own card", () => {
+		const { container } = render(
+			<ActivityRow
+				activity={activity({
+					activityKind: "file_change",
+					summary: "Edit 2 files",
+					detail: {
+						files: [
+							{ path: `${root}/src/a.ts`, status: "modified", additions: 1, deletions: 1, patch: "@@ -1 +1 @@\n-a\n+b" },
+							{ path: `${root}/src/b.ts`, status: "modified", additions: 1, deletions: 1, patch: "@@ -1 +1 @@\n-c\n+d" },
+						],
+					},
+				})}
+			/>,
+		);
+		fireEvent.click(container.querySelector(".activity-row-toggle")!);
+		fireEvent.click(screen.getByRole("button", { name: /b\.ts/ }));
+		const card = container.querySelector("[data-chat-file-card=\"edit\"]");
+		expect(card).toHaveTextContent("b.ts");
+		expect([...card!.querySelectorAll("[data-tool-diff-row]")].map((row) => row.getAttribute("data-kind"))).toEqual(["del", "add"]);
+	});
+
 	it("shows a 2,000-line edit as the part the daemon stores, inside the card's scroll box", () => {
 		// Codex's adapter keeps the first 16 KB of a patch and cuts it mid-line.
 		const whole = ["@@ -0,0 +1,2000 @@", ...Array.from({ length: 2000 }, (_, index) => `+export const value${index} = ${index};`)].join("\n");

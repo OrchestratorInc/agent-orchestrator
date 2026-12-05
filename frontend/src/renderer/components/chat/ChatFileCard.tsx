@@ -203,7 +203,7 @@ function renderTokens(tokens: LineToken[]): ReactNode {
 /* edit                                                                       */
 /* -------------------------------------------------------------------------- */
 
-const HUNK_RANGE = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/;
+const HUNK_RANGE = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,\d+)? @@/;
 
 export type ChatDiff = { rows: DiffRow[]; numbered: boolean };
 
@@ -215,24 +215,33 @@ export type ChatDiff = { rows: DiffRow[]; numbered: boolean };
  */
 export function chatDiff(patch: string, status?: string): ChatDiff {
 	const lines = patch.replace(/\r\n?/g, "\n").split("\n");
+	// A tool that sends a new or deleted file whole (Codex) sends its plain text, which
+	// can hold lines that look like a patch (`--- x`, `@@` in a .patch file or notes about
+	// diffs). It is a patch only with a `diff --git` line or a ranged hunk header; else it
+	// is the file's own text, shown whole, unless every line already carries the marker.
+	const whole = status === "added" ? "+" : status === "deleted" ? "-" : undefined;
+	if (whole && !lines.some((line) => line.startsWith("diff --git ") || HUNK_RANGE.test(line))) {
+		const text = lines.at(-1) === "" ? lines.slice(0, -1) : lines;
+		// An editor's new file comes as a `--- x` / `+++ y` pair, then every line marked.
+		const headed = text[0]?.startsWith("--- ") && text[1]?.startsWith("+++ ");
+		const marked = (headed ? text.slice(2) : text).every((line) => line === "" || line.startsWith(whole));
+		if (!marked) {
+			const range = whole === "+" ? `@@ -0,0 +1,${text.length} @@` : `@@ -1,${text.length} +0,0 @@`;
+			return { rows: parseUnifiedDiff([range, ...text.map((line) => whole + line)].join("\n")), numbered: true };
+		}
+	}
 	let header = 0;
 	while (header < lines.length && /^(?:--- |\+\+\+ |diff --git |index )/.test(lines[header]!)) header += 1;
 	const body = lines.slice(header);
 	const hunks = body.filter((line) => line.startsWith("@@"));
-	// A tool that sends a new or deleted file whole (Codex) sends its plain text: no
-	// hunk and no markers, so every line is the file's own, not a marker and the rest.
-	const whole = status === "added" ? "+" : status === "deleted" ? "-" : undefined;
-	if (whole && hunks.length === 0 && body.some((line) => line !== "" && !line.startsWith(whole))) {
-		const text = body.at(-1) === "" ? body.slice(0, -1) : body;
-		return { rows: parseUnifiedDiff(["@@ -1 +1 @@", ...text.map((line) => whole + line)].join("\n")), numbered: true };
-	}
 	if (hunks.length > 0 && hunks.every((line) => HUNK_RANGE.test(line))) {
 		return { rows: parseUnifiedDiff(body.join("\n")), numbered: true };
 	}
 	// The new text's own trailing newline is not a line the reader added.
 	if (body.length > 1 && body.at(-1) === "+") body.pop();
-	const ranged = body.map((line) => (line.startsWith("@@") ? "@@ -1 +1 @@" : line));
-	if (!ranged[0]?.startsWith("@@")) ranged.unshift("@@ -1 +1 @@");
+	// A bare `@@ @@` marks a hunk with no range: the parser does not count its lines.
+	const ranged = body.map((line) => (line.startsWith("@@") ? "@@ @@" : line));
+	if (!ranged[0]?.startsWith("@@")) ranged.unshift("@@ @@");
 	const rows = parseUnifiedDiff(ranged.join("\n"));
 	const added = status === "added" && rows.every((row) => row.kind === "add" || row.kind === "hunk");
 	if (added && hunks.length === 0) return { rows, numbered: true };
@@ -270,7 +279,9 @@ export function FileDiffCard({
 			// The first hunk opens the card; each later one stands for the lines between.
 			if (seenHunk) {
 				const start = HUNK_RANGE.exec(row.text);
-				const skipped = start && lastOld !== undefined ? Number(start[1]) - lastOld - 1 : undefined;
+				// An insert-only hunk (`-10,0`) starts after its old line, not on it.
+				const oldStart = start ? Number(start[1]) + (start[2] === "0" ? 1 : 0) : undefined;
+				const skipped = oldStart !== undefined && lastOld !== undefined ? oldStart - lastOld - 1 : undefined;
 				rows.push(
 					<div key={index} className="flex text-passive" data-chat-diff-gap="">
 						<span aria-hidden="true" className="shrink-0 select-none pr-4 pl-3 text-right" style={{ minWidth: gutter }}>
