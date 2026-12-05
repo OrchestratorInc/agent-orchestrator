@@ -6502,5 +6502,7 @@
 	"quickDetails.filesChanged_one": "파일 {{count}}개",
 	"quickDetails.filesChanged_other": "파일 {{count}}개",
 	"quickDetails.viewAll": "모두 보기",
-	"quickDetails.actions": "세션 작업"
+	"quickDetails.actions": "세션 작업",
+	"markdownPreview.loading": "파일 미리보기 로드 중",
+	"markdownPreview.frontmatterReadFailed": "이 파일의 프런트매터를 읽을 수 없습니다。"
 }

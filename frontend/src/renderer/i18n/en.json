@@ -6482,5 +6482,7 @@
 	"quickDetails.filesChanged_one": "{{count}} file",
 	"quickDetails.filesChanged_other": "{{count}} files",
 	"quickDetails.viewAll": "View all",
-	"quickDetails.actions": "Session actions"
+	"quickDetails.actions": "Session actions",
+	"markdownPreview.loading": "Loading file preview",
+	"markdownPreview.frontmatterReadFailed": "This file's frontmatter could not be read."
 }

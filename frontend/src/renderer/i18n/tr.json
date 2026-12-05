@@ -6482,5 +6482,7 @@
 	"quickDetails.filesChanged_one": "{{count}} dosya",
 	"quickDetails.filesChanged_other": "{{count}} dosya",
 	"quickDetails.viewAll": "Tümünü gör",
-	"quickDetails.actions": "Oturum eylemleri"
+	"quickDetails.actions": "Oturum eylemleri",
+	"markdownPreview.loading": "Dosya önizlemesi yükleniyor",
+	"markdownPreview.frontmatterReadFailed": "Bu dosyanın ön bilgisi okunamadı."
 }
