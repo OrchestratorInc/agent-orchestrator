@@ -168,6 +168,9 @@ func (c *commandContext) signIn(ctx context.Context, out io.Writer, showQR bool)
 	}
 	switch err := c.doJSON(ctx, http.MethodGet, "settings", nil, &settings); {
 	case errors.Is(err, errDaemonNotRunning):
+		if st, serr := c.inspectDaemon(ctx); serr != nil || (st.State != stateStopped && st.State != stateStale) {
+			return accountLink{}, remoteHostDaemonError(err)
+		}
 		cfg, err := config.Load()
 		if err != nil {
 			return accountLink{}, err

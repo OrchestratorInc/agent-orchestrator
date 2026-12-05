@@ -333,18 +333,29 @@ func TestLoginOnlySignsIn(t *testing.T) {
 }
 
 func TestLoginWhenTheDaemonDoesNotAnswer(t *testing.T) {
-	for name, alive := range map[string]bool{"stale run file": false, "daemon not answering": true} {
+	for name, tc := range map[string]struct{ alive, hidden bool }{
+		"stale run file":              {},
+		"daemon not answering":        {alive: true},
+		"hidden PID, probe times out": {hidden: true},
+	} {
 		t.Run(name, func(t *testing.T) {
 			f := &linkFixture{noDaemon: true}
 			f.start(t)
-			gone := httptest.NewServer(http.NotFoundHandler())
-			gone.Close()
-			writeRunFileFor(t, testConfig{runFile: os.Getenv("AO_RUN_FILE")}, gone)
+			daemon := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))
+			writeRunFileFor(t, testConfig{runFile: os.Getenv("AO_RUN_FILE")}, daemon)
 			deps := (&fakeClock{}).deps()
-			deps.ProcessAlive = func(int) bool { return alive }
+			deps.ProcessAlive = func(int) bool { return tc.alive }
+			if tc.hidden {
+				t.Cleanup(daemon.Close)
+				deps.PIDMayBeHidden = pidsCanHide
+				deps.HTTPClient = &http.Client{Timeout: 200 * time.Millisecond}
+			} else {
+				daemon.Close()
+			}
 			_, _, err := executeCLI(t, deps, "login", "--no-qr")
 			login, _ := readCLILogin()
-			if alive != (err != nil) || alive != (login == nil) || errors.Is(err, errDaemonNotRunning) {
+			stale := !tc.alive && !tc.hidden
+			if stale != (err == nil) || stale != (login != nil) || (tc.alive && errors.Is(err, errDaemonNotRunning)) {
 				t.Fatalf("err = %v, signed in = %v; want a sign-in only when the run file is stale", err, login != nil)
 			}
 		})
