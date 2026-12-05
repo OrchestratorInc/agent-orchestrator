@@ -2,7 +2,6 @@ package controllers
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -13,6 +12,7 @@ import (
 
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/approval"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/caller"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/httpd/envelope"
 )

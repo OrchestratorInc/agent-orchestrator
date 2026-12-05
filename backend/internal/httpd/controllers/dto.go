@@ -2,12 +2,12 @@ package controllers
 
 import (
 	"encoding/json"
-	"errors"
 	"sort"
 	"time"
 
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/devimport"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/harnessendpoint"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/legacyimport"

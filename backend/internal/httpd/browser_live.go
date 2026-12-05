@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
-	"errors"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -17,6 +16,7 @@ import (
 
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/browserstream"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/httpd/requestscope"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/preview"

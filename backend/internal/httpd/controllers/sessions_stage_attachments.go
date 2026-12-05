@@ -2,10 +2,10 @@ package controllers
 
 import (
 	"context"
-	"errors"
 	"net/http"
 
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"

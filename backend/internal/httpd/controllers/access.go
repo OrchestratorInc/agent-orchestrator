@@ -1,7 +1,6 @@
 package controllers
 
 import (
-	"errors"
 	"net/http"
 	"net/url"
 	"strings"
@@ -11,6 +10,7 @@ import (
 
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/access"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/httpd/requestscope"

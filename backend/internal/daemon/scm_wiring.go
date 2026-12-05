@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"sync"
 
@@ -11,6 +10,7 @@ import (
 	scmmulti "github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/scm/multi"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/config"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/lifecycle"
 	scmobserve "github.com/OrchestratorInc/agent-orchestrator/backend/internal/observe/scm"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
