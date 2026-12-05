@@ -39,8 +39,19 @@ func SetTurnArtifactSnapshot(snapshot func(context.Context, domain.SessionID, []
 
 // fileSnapshotBudget bounds the snapshot taken before each turn. The turn waits
 // for it, so a repository too large to snapshot in time costs that turn its file
-// restore rather than holding the agent.
-const fileSnapshotBudget = 10 * time.Second
+// restore rather than holding the agent. A var only so tests can shorten it.
+var fileSnapshotBudget = 10 * time.Second
+
+// fileSnapshotCooldown is how long a controller stops taking turn snapshots after
+// one ran out of its budget. A snapshot that times out means git can't keep up
+// (a huge worktree, or a host so loaded that git is being killed), and every send
+// in that state would otherwise wait the full budget before it reaches the agent
+// for a snapshot that also fails (#9795: one send waited 44 s). The turns sent
+// meanwhile can't restore files on rollback, as a timed-out snapshot couldn't.
+const fileSnapshotCooldown = 2 * time.Minute
+
+// captureFileSnapshot is filesnapshot.Capture, a var so tests can make it slow.
+var captureFileSnapshot = filesnapshot.Capture
 
 // RollbackPreview says what rolling back to a turn would do to the worktree.
 type RollbackPreview struct {
@@ -149,6 +160,11 @@ func planFileRestore(ctx context.Context, workspace string, session domain.Sessi
 func (c *Controller) snapshotFiles(ctx context.Context, turnIDs []string) {
 	_, rollsBack := c.conv.(ports.ChatRollbacker)
 	forForks := forkSnapshots.Load() && forksOlderTurns(c.harness) && c.reviewID == ""
+	if c.fileSnapshotsPaused() {
+		// The artifacts snapshot is skipped with the files one: it only serves
+		// the same forks, and the turn would still wait for it.
+		return
+	}
 	// The session's artifacts are kept alongside the files, not after them, so
 	// the turn waits for the slower of the two rather than both.
 	var artifacts sync.WaitGroup
@@ -169,7 +185,7 @@ func (c *Controller) snapshotFiles(ctx context.Context, turnIDs []string) {
 	}
 	captureCtx, cancel := context.WithTimeout(ctx, fileSnapshotBudget)
 	defer cancel()
-	if err := filesnapshot.Capture(captureCtx, c.workspacePath, refs...); err != nil {
+	if err := captureFileSnapshot(captureCtx, c.workspacePath, refs...); err != nil {
 		level := slog.LevelWarn
 		switch {
 		case errors.Is(err, filesnapshot.ErrNotRepository):
@@ -179,7 +195,27 @@ func (c *Controller) snapshotFiles(ctx context.Context, turnIDs []string) {
 		}
 		c.log.Log(ctx, level, "chat file snapshot failed; rolling this turn back will not restore files",
 			"session", c.sessionID, "turn", turnIDs[0], "error", err)
+		// Ran out of its own budget, not cancelled by the caller: git can't keep up.
+		if errors.Is(captureCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
+			c.pauseFileSnapshots()
+			c.log.Warn("chat file snapshots paused: the last one ran out of time, so turns are sent without one for a while",
+				"session", c.sessionID, "budget", fileSnapshotBudget, "pause", fileSnapshotCooldown)
+		}
 	}
+}
+
+// fileSnapshotsPaused reports whether a recent snapshot ran out of time and the
+// cooldown it started is still running.
+func (c *Controller) fileSnapshotsPaused() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return !c.fileSnapshotsPausedUntil.IsZero() && c.now().Before(c.fileSnapshotsPausedUntil)
+}
+
+func (c *Controller) pauseFileSnapshots() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.fileSnapshotsPausedUntil = c.now().Add(fileSnapshotCooldown)
 }
 
 // undoFileRestore puts back files a rollback restored before the step that
@@ -194,4 +230,26 @@ func (c *Controller) undoFileRestore(ctx context.Context, restore filesnapshot.R
 		return errors.Join(cause, fmt.Errorf("put restored files back: %w", err))
 	}
 	return cause
+}
+
+// slowDispatchThreshold is how long a dispatch may take before it is logged with
+// the time each step took. A user's send waits for the whole dispatch, so the
+// log says which step held a slow send: AO's own bookkeeping, the snapshots, or
+// the agent accepting the prompt (#9795).
+const slowDispatchThreshold = 5 * time.Second
+
+// logSlowDispatch reports a dispatch that took longer than slowDispatchThreshold.
+// The times are wall-clock on purpose: c.now is the injectable clock.
+func (c *Controller) logSlowDispatch(turnID string, started, prepared, snapshotted, sent time.Time, sendErr error) {
+	total := sent.Sub(started)
+	if total < slowDispatchThreshold {
+		return
+	}
+	c.log.Warn("chat dispatch slow: the turn took long to reach the agent",
+		"session", c.sessionID, "turn", turnID,
+		"total_ms", total.Milliseconds(),
+		"prepare_ms", prepared.Sub(started).Milliseconds(),
+		"snapshot_ms", snapshotted.Sub(prepared).Milliseconds(),
+		"provider_send_ms", sent.Sub(snapshotted).Milliseconds(),
+		"send_failed", sendErr != nil)
 }
