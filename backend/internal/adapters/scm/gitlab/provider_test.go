@@ -439,6 +439,21 @@ func TestFetchReviewThreads(t *testing.T) {
 				},
 			},
 			{
+				"id":              "disc-deleted",
+				"individual_note": false,
+				"notes": []map[string]any{
+					{
+						"id":         102,
+						"body":       "Why remove this?",
+						"system":     false,
+						"resolvable": true,
+						"resolved":   false,
+						"author":     map[string]any{"username": "reviewer1"},
+						"position":   map[string]any{"old_path": "old.go", "old_line": 7, "new_path": "new.go", "new_line": nil},
+					},
+				},
+			},
+			{
 				"id":              "disc-2",
 				"individual_note": false,
 				"notes": []map[string]any{
@@ -473,18 +488,18 @@ func TestFetchReviewThreads(t *testing.T) {
 	if review.Decision != "review_required" {
 		t.Errorf("Decision = %q, want %q", review.Decision, "review_required")
 	}
-	if len(review.Threads) != 1 {
-		t.Fatalf("Threads = %d, want 1 (system note discussion should be filtered)", len(review.Threads))
+	if len(review.Threads) != 2 {
+		t.Fatalf("Threads = %d, want 2 (system note discussion should be filtered)", len(review.Threads))
 	}
 	th := review.Threads[0]
 	if th.Resolved {
 		t.Error("expected thread to be unresolved")
 	}
-	if th.Path != "main.go" {
-		t.Errorf("Path = %q, want %q", th.Path, "main.go")
+	if th.Path != "main.go" || th.Line != 42 || th.Side != "" {
+		t.Errorf("thread = %q:%d side %q, want main.go:42 side \"\"", th.Path, th.Line, th.Side)
 	}
-	if th.Line != 42 {
-		t.Errorf("Line = %d, want %d", th.Line, 42)
+	if del := review.Threads[1]; del.Path != "old.go" || del.Line != 7 || del.Side != "LEFT" {
+		t.Errorf("deleted-line thread = %q:%d side %q, want old.go:7 side LEFT", del.Path, del.Line, del.Side)
 	}
 	if len(review.Reviews) != 1 {
 		t.Fatalf("Reviews = %d, want 1", len(review.Reviews))
