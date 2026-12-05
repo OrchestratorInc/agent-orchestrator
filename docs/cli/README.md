@@ -259,8 +259,9 @@ this grant is read, and session.send needs operate
 
 `ao task start`, `status` and `wait` print a refused call or a bad token as a
 failed task, with `GRANT_REFUSED`, `AGENT_TOKEN_INVALID` or
-`AO_TOKEN is not an agent token` in `reason`, and exit `5`. For `status` and
-`wait` the task itself may still be running.
+`AO_TOKEN is not an agent token` in `reason`, and exit `5`. When the output has
+a `taskId` (always for `status` and `wait`; for `start` when the refusal came
+after the task was submitted), the task was submitted and may still be running.
 
 These commands print JSON with `--json`: `ao task start|status|wait`,
 `ao spawn`, `ao send`, `ao session get|ls|wait|history|kill|interrupt|restore|rename|delete|cleanup|fork`,
