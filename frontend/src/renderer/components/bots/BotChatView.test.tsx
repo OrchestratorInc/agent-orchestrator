@@ -195,11 +195,11 @@ describe("BotChatView", () => {
 		expect(lastSurface()).toMatchObject({ openDocked: true, hideComposer: false, timelineStartWithOlder: false });
 		expect(screen.getByTestId("chat")).toContainElement(screen.getByTestId("greeting"));
 		expect(screen.getByTestId("chat")).toContainElement(screen.getByTestId("records"));
-		// No repos yet, so the bot does not say it is ready.
-		expect(screen.queryByTestId("ready")).not.toBeInTheDocument();
+		// No repos (Add later), and the bot still says it is ready.
+		expect(screen.getByTestId("chat")).toContainElement(screen.getByTestId("ready"));
 	});
 
-	it("says let's get started under the answers once the bot has repos", async () => {
+	it("says let's get started under the answers once the bot has repos too", async () => {
 		state.bot = { ...bot, repos: [] };
 		state.last = { isSuccess: true, data: null };
 		const { rerender } = render(<BotChatView botId="b1" panelOpen={false} onPanelOpenChange={vi.fn()} />);

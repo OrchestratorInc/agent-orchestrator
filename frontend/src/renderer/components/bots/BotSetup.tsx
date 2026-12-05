@@ -363,7 +363,7 @@ export function BotSetupGreeting({ bot }: { bot: Bot }) {
 	);
 }
 
-/** The bot's line once its repos are picked, under the setup answers. */
+/** The bot's line once its setup is done, under the setup answers: with repos or with Add later. */
 export function BotSetupReady({ bot }: { bot: Bot }) {
 	const { t } = useTranslation();
 	return (
@@ -511,8 +511,9 @@ export function BotSetup({ bot, record, onRecord }: {
 	let choices: Choice[] = [];
 	let footerStart: ReactNode;
 	let footerEnd: ReactNode;
+	// A real choice next to Continue, so a filled secondary button rather than a muted one that reads as disabled.
 	const later = (onClick: () => void) => (
-		<Button variant="quiet" size="sm" className="text-muted-foreground" disabled={busy} onClick={onClick}>
+		<Button variant="secondary" size="sm" disabled={busy} onClick={onClick}>
 			{t("bots.setup.later")}
 		</Button>
 	);
