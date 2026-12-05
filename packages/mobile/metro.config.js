@@ -33,6 +33,20 @@ config.resolver.nodeModulesPaths = [localModules, path.resolve(workspaceRoot, "n
 const generatedAssets = path.resolve(projectRoot, "assets/generated");
 fs.mkdirSync(generatedAssets, { recursive: true });
 fs.copyFileSync(require.resolve("mermaid/dist/mermaid.min.js", { paths: [projectRoot] }), path.join(generatedAssets, "mermaid.webjs"));
+// The terminal's xterm.js runs in a WebView the same way (lib/terminal): the
+// core, its fit and WebGL renderer addons, and its stylesheet, joined into one
+// asset so the page loads them with a single read. All three packages come
+// from one xterm.js release, pinned exactly in package.json.
+const xtermFile = (file) => fs.readFileSync(require.resolve(file, { paths: [projectRoot] }), "utf8");
+fs.writeFileSync(
+	path.join(generatedAssets, "xterm.webjs"),
+	[
+		xtermFile("@xterm/xterm/lib/xterm.js"),
+		xtermFile("@xterm/addon-fit/lib/addon-fit.js"),
+		xtermFile("@xterm/addon-webgl/lib/addon-webgl.js"),
+		`window.__AO_XTERM_CSS = ${JSON.stringify(xtermFile("@xterm/xterm/css/xterm.css"))};`,
+	].join("\n;\n"),
+);
 config.resolver.assetExts = [...config.resolver.assetExts, "webjs"];
 
 const pinned = config.resolver.resolveRequest;

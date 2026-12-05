@@ -21,7 +21,7 @@ vi.mock("react-native", async () => {
 	};
 });
 vi.mock("expo-router", () => ({ Stack: { Toolbar: Object.assign(() => null, { Menu: () => null, MenuAction: () => null, Label: () => null }) } }));
-vi.mock("@fressh/react-native-xtermjs-webview", async () => {
+vi.mock("../terminal/XtermWebView", async () => {
 	const React = await import("react");
 	return { XtermJsWebView: (props: object) => React.createElement("XtermJsWebView", props) };
 });
