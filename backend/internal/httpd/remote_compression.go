@@ -19,11 +19,15 @@ import (
 // page and 35 µs more per refresh. Level 9 costs 2.7 times level 6's CPU for 1-3 more points.
 const remoteJSONCompressionLevel = 6
 
-// remoteJSONCompression compresses only remote JSON. Chi retains responsibility
+// remoteEventStreamCompressionHeader set to "1" opts an event stream into compression. It is
+// opt-in because phones advertise gzip themselves and an intermediary may hold back a gzip stream.
+const remoteEventStreamCompressionHeader = "X-AO-Event-Stream-Compression"
+
+// remoteJSONCompression compresses remote JSON and opted-in event streams. Chi retains responsibility
 // for content types, existing encodings and streaming/upgrade writer interfaces;
 // its pinned version does not negotiate Accept-Encoding quality values.
 func remoteJSONCompression(next http.Handler) http.Handler {
-	compressor := middleware.NewCompressor(remoteJSONCompressionLevel, "application/json")
+	compressor := middleware.NewCompressor(remoteJSONCompressionLevel, "application/json", "text/event-stream")
 	// HTTP deflate requires zlib framing; chi's default encoder emits raw DEFLATE.
 	compressor.SetEncoder("deflate", func(w io.Writer, level int) io.Writer {
 		writer, err := zlib.NewWriterLevel(w, level)
@@ -46,8 +50,9 @@ func remoteJSONCompression(next http.Handler) http.Handler {
 		// may proxy the request) still sees the original, unmodified headers.
 		negotiated := r.Clone(r.Context())
 		negotiated.Header.Set("Accept-Encoding", encoding)
+		eventStream := r.Header.Get(remoteEventStreamCompressionHeader) == "1"
 		compressor.Handler(http.HandlerFunc(func(encoded http.ResponseWriter, _ *http.Request) {
-			next.ServeHTTP(&remoteJSONResponseWriter{ResponseWriter: encoded, uncompressed: w}, r)
+			next.ServeHTTP(&remoteJSONResponseWriter{ResponseWriter: encoded, uncompressed: w, eventStream: eventStream}, r)
 		})).ServeHTTP(w, negotiated)
 	})
 }
@@ -59,33 +64,27 @@ func remoteJSONCompression(next http.Handler) http.Handler {
 type remoteJSONResponseWriter struct {
 	http.ResponseWriter
 	uncompressed http.ResponseWriter
+	eventStream  bool // the client asked for a compressed event stream
 	wroteHeader  bool
 }
 
 func (w *remoteJSONResponseWriter) WriteHeader(status int) {
 	if !w.wroteHeader {
 		w.wroteHeader = true
+		// Match chi's check (media type as written, no parameters) so both agree on what gets encoded.
+		contentType, _, _ := strings.Cut(w.Header().Get("Content-Type"), ";")
 		if w.uncompressed == nil {
-			var variesByEncoding bool
-			for _, field := range w.Header().Values("Vary") {
-				for _, token := range strings.Split(field, ",") {
-					token = strings.TrimSpace(token)
-					if token == "*" || strings.EqualFold(token, "Accept-Encoding") {
-						variesByEncoding = true
-					}
-				}
+			addVary(w.Header(), "Accept-Encoding")
+			if contentType == "text/event-stream" {
+				addVary(w.Header(), remoteEventStreamCompressionHeader)
 			}
-			if !variesByEncoding {
-				w.Header().Add("Vary", "Accept-Encoding")
-			}
-		} else if status == http.StatusPartialContent {
+		} else if status == http.StatusPartialContent || (contentType == "text/event-stream" && !w.eventStream) {
 			w.ResponseWriter = w.uncompressed
 		} else {
-			contentType, _, _ := strings.Cut(w.Header().Get("Content-Type"), ";")
 			// ServeContent removes Content-Type on 304. Without that type, use a
 			// weak validator conservatively: compression was negotiated, and a
 			// cached encoded representation must not acquire a strong raw tag.
-			if (contentType == "application/json" || (status == http.StatusNotModified && contentType == "")) && w.Header().Get("Content-Encoding") == "" {
+			if (contentType == "application/json" || contentType == "text/event-stream" || (status == http.StatusNotModified && contentType == "")) && w.Header().Get("Content-Encoding") == "" {
 				if etag := w.Header().Get("ETag"); strings.HasPrefix(etag, `"`) {
 					w.Header().Set("ETag", "W/"+etag)
 				}
@@ -126,6 +125,18 @@ func (w *remoteJSONResponseWriter) Push(target string, opts *http.PushOptions) e
 }
 
 func (w *remoteJSONResponseWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func addVary(h http.Header, name string) {
+	for _, field := range h.Values("Vary") {
+		for _, token := range strings.Split(field, ",") {
+			token = strings.TrimSpace(token)
+			if token == "*" || strings.EqualFold(token, name) {
+				return
+			}
+		}
+	}
+	h.Add("Vary", name)
+}
 
 func preferredRemoteEncoding(fields []string) string {
 	qualities := make(map[string]int, 4)
