@@ -1,0 +1,139 @@
+package sessionmanager
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionenv"
+)
+
+// botWorkerInTerminal marks a bot worker as switched to Terminal UI, as a
+// committed interface transition leaves it.
+func (f *botFixture) botWorkerInTerminal(t *testing.T, id domain.SessionID) domain.SessionRecord {
+	t.Helper()
+	rec := f.st.sessions[id]
+	rec.Mode = domain.SessionModeTUI
+	rec.Metadata.ProviderConversationID = ""
+	f.st.sessions[id] = rec
+	return rec
+}
+
+func TestBotHomeStaysInChatButItsWorkersMaySwitch(t *testing.T) {
+	f := newBotFixture(t)
+	home := f.spawnHome(t)
+	worker := f.spawnWorker(t, home)
+
+	status, err := f.m.InterfaceTransitionStatus(context.Background(), home.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.Supported || status.ReasonCode != "BOT_CHAT_ONLY" {
+		t.Fatalf("home status = %+v, want BOT_CHAT_ONLY", status)
+	}
+	status, err = f.m.InterfaceTransitionStatus(context.Background(), worker.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.ReasonCode == "BOT_CHAT_ONLY" || status.TargetMode != domain.SessionModeTUI {
+		t.Fatalf("worker status = %+v, want a Terminal UI target", status)
+	}
+	if _, err := f.m.StartInterfaceTransition(context.Background(), worker.ID, domain.SessionModeTUI,
+		domain.SessionInterfaceTransitionDrain, domain.SessionInterfaceTransitionHistoryStrict); errors.Is(err, ErrBotChatOnly) || errors.Is(err, ErrBotSessionUnsupported) {
+		t.Fatalf("worker switch to a terminal refused as a bot session: %v", err)
+	}
+}
+
+func TestBotWorkerInTerminalLaunchesWithTheBotsEnvAndPrompt(t *testing.T) {
+	f := newBotFixture(t)
+	home := f.spawnHome(t)
+	worker := f.spawnWorker(t, home)
+	f.botWorkerInTerminal(t, worker.ID)
+	folder := f.folder(worker.ID)
+
+	if _, err := f.m.Kill(context.Background(), worker.ID); err != nil {
+		t.Fatalf("kill worker: %v", err)
+	}
+	chats := len(f.chat.started)
+	if _, err := f.m.RestoreWithMode(context.Background(), worker.ID); err != nil {
+		t.Fatalf("restore worker in Terminal UI: %v", err)
+	}
+	if len(f.chat.started) != chats {
+		t.Fatal("restoring a worker in Terminal UI started a chat")
+	}
+	if f.rt.created != 1 {
+		t.Fatalf("restore created %d terminals, want 1", f.rt.created)
+	}
+	cfg := f.rt.lastCfg
+	if cfg.WorkspacePath != folder {
+		t.Fatalf("terminal runs in %q, want the worker folder %q", cfg.WorkspacePath, folder)
+	}
+	// The repo's env applies, but cannot spoof the bot.
+	if cfg.Env[sessionenv.EnvBotID] != "bot-1" || cfg.Env["FROM_REPO"] != "1" {
+		t.Fatalf("terminal env = %v", cfg.Env)
+	}
+	restored := f.st.sessions[worker.ID]
+	if restored.IsTerminated || restored.Metadata.RuntimeHandleID == "" {
+		t.Fatalf("restored worker = %+v", restored)
+	}
+
+	// A kill stops the terminal it launched.
+	if _, err := f.m.Kill(context.Background(), worker.ID); err != nil {
+		t.Fatalf("kill worker: %v", err)
+	}
+	if f.rt.destroyed != 1 {
+		t.Fatalf("kill destroyed %d terminals, want 1", f.rt.destroyed)
+	}
+}
+
+func TestBotWorkerTerminalPreflightUsesTheBotsPrompt(t *testing.T) {
+	f := newBotFixture(t)
+	home := f.spawnHome(t)
+	worker := f.spawnWorker(t, home)
+	rec := f.st.sessions[worker.ID]
+	launch, err := f.m.launchSourceFor(context.Background(), rec, domain.ProjectRecord{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prompt, err := f.m.launchSystemPrompt(context.Background(), rec, launch, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(prompt, "## How You Talk") {
+		t.Fatalf("terminal prompt is not the bot's:\n%s", prompt)
+	}
+}
+
+func TestBotWorkerColdAgentSwitchCarriesTheBot(t *testing.T) {
+	f := newBotFixture(t)
+	home := f.spawnHome(t)
+	worker := f.spawnWorker(t, home)
+
+	var got ChatStart
+	err := f.m.LaunchColdChatSwitch(context.Background(), worker.ID, domain.HarnessCodex, func(_ context.Context, start ChatStart) error {
+		got = start
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("cold switch of a bot worker: %v", err)
+	}
+	if got.Harness != domain.HarnessCodex || got.WorkspacePath != f.folder(worker.ID) {
+		t.Fatalf("cold switch start = %+v", got)
+	}
+	if got.Env[sessionenv.EnvBotID] != "bot-1" || got.Env["FROM_REPO"] != "1" {
+		t.Fatalf("cold switch env = %v", got.Env)
+	}
+	if !strings.Contains(got.SystemPrompt, "## How You Talk") {
+		t.Fatalf("cold switch prompt is not the bot's:\n%s", got.SystemPrompt)
+	}
+
+	err = f.m.LaunchColdChatSwitch(context.Background(), home.ID, domain.HarnessCodex, func(context.Context, ChatStart) error {
+		t.Fatal("home session cold switch started")
+		return nil
+	})
+	if !errors.Is(err, ErrBotSessionUnsupported) {
+		t.Fatalf("home cold switch err = %v, want ErrBotSessionUnsupported", err)
+	}
+}
