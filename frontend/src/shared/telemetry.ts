@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { randomInt, randomUUID } from "node:crypto";
 import type { TelemetryPolicySnapshot } from "./telemetry-policy";
-import { detectCiEnvironment, installDay, normalizeInstallSource, safeOsVersion } from "./install-environment";
+import { detectCiEnvironment, installDay, launchCiVerdict, normalizeInstallSource, safeOsVersion } from "./install-environment";
 
 /**
  * Segmentation the renderer cannot see for itself: CPU architecture, the real
@@ -84,7 +84,7 @@ export async function readTelemetryInstallContext(input: {
 		...(osVersion ? { osVersion } : {}),
 		installSource: normalizeInstallSource(typeof state.installSource === "string" ? state.installSource : undefined),
 		...(installedAt ? { installedAt } : {}),
-		isCi: ci.isCi,
+		isCi: launchCiVerdict(input.env, input.exists),
 		isContainer: ci.isContainer,
 		...(input.machineIdHash ? { machineIdHash: input.machineIdHash } : {}),
 	};

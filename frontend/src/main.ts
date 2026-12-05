@@ -225,7 +225,7 @@ import { EXIT_FEEDBACK_EVENT_CHANNEL, EXIT_FEEDBACK_REQUEST_CHANNEL, EXIT_FEEDBA
 import { EXIT_FEEDBACK_MARKER, createExitFeedbackFacts, createExitFeedbackGate, createExitFeedbackSender, decideExitFeedback, parseExitFeedbackOverride } from "./main/exit-feedback";
 import { daemonSentryDsn } from "./shared/sentry-config";
 import { boundCloudUserId, buildTelemetryBootstrap, claimFirstOpen, loadOrAssignExperimentCohort, readTelemetryInstallContext, rendererTelemetryEnabled, type TelemetryBootstrap } from "./shared/telemetry";
-import { detectCiEnvironment, detectInstallSource } from "./shared/install-environment";
+import { detectInstallSource, launchCiVerdict } from "./shared/install-environment";
 import { readMachineIdHash } from "./main/machine-id";
 import {
 	TELEMETRY_CLEAR_RENDERER_QUEUES_CHANNEL,
@@ -1908,7 +1908,7 @@ function telemetryOverrides(): Record<string, string> {
 		// the same check the renderer's is_ci uses. The daemon env below also
 		// merges the login shell's exports, so a person whose shell profile sets
 		// CI=1 was reported as CI by the daemon and as not CI by the renderer.
-		AO_TELEMETRY_CI: process.env.AO_TELEMETRY_CI ?? (detectCiEnvironment(process.env, existsSync).isCi ? "on" : "off"),
+		AO_TELEMETRY_CI: launchCiVerdict(process.env, existsSync) ? "on" : "off",
 		// Kill switch: forwarded so a noisy stream can be silenced by env on an
 		// install that already exists, without shipping a new build.
 		...(process.env.AO_TELEMETRY_DISABLED_EVENTS
