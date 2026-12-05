@@ -796,6 +796,9 @@ export const useUiStore = create<UiState>((set, get) => ({
 			// on Windows and Linux, an opaque window's early reveal). Send the
 			// current mode again; main skips it when nothing changed.
 			void sendThemePreference(themePreference);
+			// This choice cancels any System update still queued, so read the
+			// appearance again to replace it.
+			if (themePreference === "system") get().recheckSystemTheme();
 			return;
 		}
 		// The transition's callbacks run later too, so each one checks that no

@@ -264,6 +264,35 @@ describe("theme preference", () => {
 		}
 	});
 
+	it("replaces a queued System update that choosing System again cancels", async () => {
+		const lookup = vi.spyOn(aoBridge.theme, "systemAppearance").mockResolvedValue("dark");
+		useUiStore.getState().setThemePreference("system");
+		await vi.waitFor(() => expect(lookup).toHaveBeenCalledTimes(2));
+		const updates: Array<() => void> = [];
+		Object.defineProperty(document, "startViewTransition", {
+			configurable: true,
+			writable: true,
+			value: (update: () => void) => {
+				updates.push(update);
+				return { ready: Promise.resolve(), finished: Promise.resolve() };
+			},
+		});
+		try {
+			lookup.mockResolvedValue("light");
+			useUiStore.getState().recheckSystemTheme();
+			await vi.waitFor(() => expect(updates).toHaveLength(1));
+			// A toggle that lands back on System, before the queued light update runs.
+			useUiStore.getState().setThemePreference("system");
+			await vi.waitFor(() => expect(updates).toHaveLength(2));
+			for (const update of updates) update();
+
+			expect(useUiStore.getState().themePreference).toBe("system");
+			expect(useUiStore.getState().resolvedTheme).toBe("light");
+		} finally {
+			Reflect.deleteProperty(document, "startViewTransition");
+		}
+	});
+
 	it("drops a re-check that resolves after a newer appearance change", async () => {
 		const lookup = vi.spyOn(aoBridge.theme, "systemAppearance").mockResolvedValue("dark");
 		useUiStore.getState().setThemePreference("system");
