@@ -92,7 +92,7 @@ func (f *cloudFake) cloud(w http.ResponseWriter, r *http.Request) {
 	if rest, ok := strings.CutPrefix(r.URL.EscapedPath(), "/files/tok-secret/"); ok {
 		name, _ := url.PathUnescape(rest)
 		content, found := f.files[name]
-		if !found || rest != escapeSegments(name) {
+		if !found || rest != (&url.URL{Path: name}).EscapedPath() {
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = io.WriteString(w, `{"code":"not_found","message":"no such artifact file"}`)
 			return
@@ -429,8 +429,8 @@ func TestCloudTaskStartAndStatus(t *testing.T) {
 	if _, err := f.run(t, "task", "start", "Fix the login bug", "--worker"); err == nil || ExitCode(err) != 2 || !strings.Contains(err.Error(), "--project is required with --host cloud") {
 		t.Fatalf("no project: %v", err)
 	}
-	if out, err := f.run(t, "task", "start", "x", "--worker", "--project", "p1", "--base", "dev", "--json"); err == nil || !strings.Contains(out, "--base is not available on Orchestrator Cloud") {
-		t.Fatalf("--base: %v %s", err, out)
+	if _, err := f.run(t, "task", "start", "x", "--worker", "--project", "p1", "--base", "dev"); ExitCode(err) != 2 || !strings.Contains(err.Error(), "--base is not available on Orchestrator Cloud") {
+		t.Fatalf("--base: %v", err)
 	}
 
 	out, err := f.run(t, "task", "start", "Fix the login bug\non Safari", "--worker", "--project", "p1", "--json")
@@ -479,6 +479,22 @@ func TestCloudTaskStartAndStatus(t *testing.T) {
 		t.Fatalf("status err = %v: %s", err, out)
 	}
 	wantOutput(t, out, `"status": "needs_input"`)
+}
+
+func TestCloudTaskStartUsesTheNewestOrchestrator(t *testing.T) {
+	f := newCloudFake(t)
+	f.sessions["o1"] = cloudSessionJSON("o1", "p1", "orchestrator", map[string]any{"createdAt": "2026-12-05T08:00:00Z"})
+	f.sessions["o2"] = cloudSessionJSON("o2", "p1", "orchestrator", map[string]any{"createdAt": "2026-12-05T09:30:00Z",
+		"activeTurn": map[string]any{"state": "provisioning"}})
+	f.sessions["o3"] = cloudSessionJSON("o3", "p1", "orchestrator", map[string]any{"createdAt": "2026-12-05T10:00:00Z", "isTerminated": true})
+	out, err := f.run(t, "task", "start", "Ship it", "--project", "p1", "--json")
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if len(f.find(http.MethodPost, "/orgs/org_team/sessions/o2/messages")) != 1 || len(f.find(http.MethodPost, "/orgs/org_team/sessions")) != 0 {
+		t.Fatalf("requests = %+v", f.requests)
+	}
+	wantOutput(t, out, `"status": "starting"`, "preparing the workspace")
 }
 
 func TestCloudSendAndWait(t *testing.T) {

@@ -114,45 +114,26 @@ func (c *commandContext) cloudDo(ctx context.Context, account *cloudAccount, met
 	if rel != "/me" && !strings.HasPrefix(rel, "/me/") {
 		target += "/orgs/" + url.PathEscape(account.orgID)
 	}
-	var payload []byte
-	if body != nil {
-		var err error
-		if payload, err = json.Marshal(body); err != nil {
-			return err
-		}
-	}
-	headers := map[string]string{"Authorization": "Bearer " + account.token, "Accept": "application/json"}
-	if idempotencyKey != "" {
-		headers["Idempotency-Key"] = idempotencyKey
-	}
-	req, err := newJSONRequest(ctx, method, target+rel, payload, headers)
-	if err != nil {
-		return err
-	}
-	client := *c.deps.HTTPClient
-	client.Timeout = commandTimeout
-	resp, err := client.Do(req) // #nosec G704 -- the Orchestrator Cloud address saved by `ao login`.
-	if err != nil {
-		return daemonUnavailableError{message: fmt.Sprintf("reach Orchestrator Cloud: %v", err), cause: err}
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode >= 300 {
-		return cloudResponseError(resp)
-	}
-	if out == nil {
-		_, _ = io.CopyN(io.Discard, resp.Body, maxDrainedBodyBytes)
-		return nil
-	}
-	return json.NewDecoder(io.LimitReader(resp.Body, maxRawResponseBytes)).Decode(out)
+	return cloudFailure(cloudJSON(ctx, c.cloudClient(), method, target+rel, account.token, idempotencyKey, body, out))
 }
 
-func cloudResponseError(resp *http.Response) error {
-	var body apiError
-	_ = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&body)
-	if body.Message == "" {
-		body.Message = fmt.Sprintf("Orchestrator Cloud answered HTTP %d", resp.StatusCode)
+func (c *commandContext) cloudClient() *http.Client {
+	client := *c.deps.HTTPClient
+	client.Timeout = commandTimeout
+	return &client
+}
+
+func cloudFailure(err error) error {
+	var refused *cloudError
+	if errors.As(err, &refused) {
+		message := cmp.Or(refused.message, fmt.Sprintf("Orchestrator Cloud answered HTTP %d", refused.status))
+		return apiResponseError{StatusCode: refused.status, ErrorBody: apiError{Message: message, Code: refused.code}}
 	}
-	return apiResponseError{StatusCode: resp.StatusCode, ErrorBody: body}
+	var unreachable *url.Error
+	if errors.As(err, &unreachable) {
+		return daemonUnavailableError{message: "reach Orchestrator Cloud: " + unreachable.Err.Error(), cause: unreachable.Err}
+	}
+	return err
 }
 
 func (c *commandContext) sendToCloud(ctx context.Context, method, path string, payload []byte, _ map[string]string, _ time.Duration) (*http.Response, error) {
@@ -276,6 +257,9 @@ func (s cloudSessionWire) dto() sessionDTO {
 		PRs: []sessionPRDTO{}, Mode: s.InterfaceMode, ArtifactFiles: s.ArtifactFiles, ProvisionState: "ready",
 	}
 	if s.StartupError == nil || strings.TrimSpace(s.StartupError.Message) == "" {
+		if s.ActiveTurn != nil && s.ActiveTurn.State == "provisioning" {
+			dto.ProvisionState = "provisioning"
+		}
 		return dto
 	}
 	switch {
@@ -628,9 +612,6 @@ func (c *commandContext) cloudMessage(ctx context.Context, id string, payload []
 	if err := json.Unmarshal(payload, &req); err != nil {
 		return nil, err
 	}
-	if req.RecoverOnly {
-		return nil, cloudRefusal("--recover-only is not available on Orchestrator Cloud")
-	}
 	var res struct {
 		Event struct {
 			Payload struct {
@@ -638,8 +619,7 @@ func (c *commandContext) cloudMessage(ctx context.Context, id string, payload []
 			} `json:"payload"`
 		} `json:"event"`
 	}
-	key := cmp.Or(req.ClientMessageID, uuid.NewString())
-	if err := c.cloudCall(ctx, http.MethodPost, "/sessions/"+url.PathEscape(id)+"/messages", map[string]string{"text": req.Text}, key, &res); err != nil {
+	if err := c.cloudCall(ctx, http.MethodPost, "/sessions/"+url.PathEscape(id)+"/messages", map[string]string{"text": req.Text}, req.ClientMessageID, &res); err != nil {
 		return nil, err
 	}
 	return map[string]string{"turnId": res.Event.Payload.TurnID}, nil
@@ -726,13 +706,9 @@ func (c *commandContext) cloudDelegate(ctx context.Context, payload []byte) (any
 		ProjectID       string `json:"projectId"`
 		Brief           string `json:"brief"`
 		Agent           string `json:"agent"`
-		BaseBranch      string `json:"baseBranch"`
 	}
 	if err := json.Unmarshal(payload, &req); err != nil {
 		return nil, err
-	}
-	if req.BaseBranch != "" {
-		return nil, cloudRefusal("--base is not available on Orchestrator Cloud")
 	}
 	harness := req.Agent
 	if harness == "" {
@@ -767,10 +743,14 @@ func (c *commandContext) cloudOrchestrator(ctx context.Context, payload []byte) 
 	if err != nil {
 		return nil, err
 	}
+	var live []cloudSessionWire
 	for _, s := range sessions {
 		if s.Kind == "orchestrator" && !s.IsTerminated && s.ProjectID == req.ProjectID {
-			return reply(s.ID), nil
+			live = append(live, s)
 		}
+	}
+	if len(live) > 0 {
+		return reply(slices.MaxFunc(live, func(a, b cloudSessionWire) int { return a.CreatedAt.Compare(b.CreatedAt) }).ID), nil
 	}
 	project, err := c.cloudProject(ctx, req.ProjectID)
 	if err != nil {
@@ -797,23 +777,18 @@ func (c *commandContext) cloudArtifactFile(ctx context.Context, id, path string)
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, account.root+access.FilesPrefix+escapeSegments(path), http.NoBody)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, account.root+access.FilesPrefix+(&url.URL{Path: path}).EscapedPath(), http.NoBody)
 	if err != nil {
 		return nil, errors.New("Orchestrator Cloud gave an unusable artifact address")
 	}
-	client := *c.deps.HTTPClient
-	client.Timeout = commandTimeout
-	resp, err := client.Do(req) // #nosec G704 -- the files address Orchestrator Cloud issued for this session.
+	resp, err := c.cloudClient().Do(req) // #nosec G704 -- the files address Orchestrator Cloud issued for this session.
 	if err != nil {
-		var urlErr *url.Error
-		if errors.As(err, &urlErr) {
-			err = urlErr.Err
-		}
-		return nil, daemonUnavailableError{message: fmt.Sprintf("reach Orchestrator Cloud: %v", err), cause: err}
+		return nil, cloudFailure(err)
 	}
 	if resp.StatusCode != http.StatusOK {
 		defer func() { _ = resp.Body.Close() }()
-		return nil, cloudResponseError(resp)
+		data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		return nil, cloudFailure(newCloudError(resp.StatusCode, data))
 	}
 	return resp, nil
 }

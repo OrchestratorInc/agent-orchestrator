@@ -172,6 +172,9 @@ func newTaskStartCommand(ctx *commandContext) *cobra.Command {
 			if !opts.worker && (strings.TrimSpace(opts.agent) != "" || strings.TrimSpace(opts.base) != "") {
 				return usageError{fmt.Errorf("--agent and --base apply only with --worker; the orchestrator chooses agents and branches for its workers (set project defaults with `ao project set-config <id> --worker-agent <agent> --default-branch <branch>`)")}
 			}
+			if ctx.onCloud() && strings.TrimSpace(opts.base) != "" {
+				return usageError{errors.New("--base is not available on Orchestrator Cloud")}
+			}
 			// A signal (Ctrl-C, or a calling agent's tool timeout) cancels the
 			// work cleanly, so the task id is still printed once a brief was sent.
 			runCtx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)

@@ -22,7 +22,7 @@ go build -o ./bin/ao ./cmd/ao
 
 ## Current commands
 
-Product commands use daemon HTTP routes. The offline `ao triage` and `ao import` commands are the exceptions. Run `ao <command>
+Product commands use daemon HTTP routes. The offline `ao triage` and `ao import` commands, and commands run with `--host cloud`, are the exceptions. Run `ao <command>
 --help` for the authoritative flag shape.
 
 ### Daemon control

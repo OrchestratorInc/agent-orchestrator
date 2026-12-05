@@ -256,7 +256,7 @@ func (c *commandContext) linkThisMachine(ctx context.Context, out io.Writer, acc
 	// No time limit: AO Cloud may first make or retire the machine's tunnel,
 	// which can take more than a minute, and finishes either way.
 	putClient := &http.Client{}
-	err := cloudJSON(ctx, putClient, http.MethodPut, put, session.AccessToken, registration, nil)
+	err := cloudJSON(ctx, putClient, http.MethodPut, put, session.AccessToken, "", registration, nil)
 	var refused *cloudError
 	if errors.As(err, &refused) && noFixedAddressNow(refused.status) && registration["url"] == "" {
 		// AO Cloud could not make the fixed address: list the machine at its
@@ -267,7 +267,7 @@ func (c *commandContext) linkThisMachine(ctx context.Context, out io.Writer, acc
 			return "", waitErr
 		}
 		registration["url"] = address
-		err = cloudJSON(ctx, putClient, http.MethodPut, put, session.AccessToken, registration, nil)
+		err = cloudJSON(ctx, putClient, http.MethodPut, put, session.AccessToken, "", registration, nil)
 	}
 	if err != nil {
 		return "", fmt.Errorf("add this machine to your Orchestrator account: %w; run `ao remote on` again", err)
@@ -434,7 +434,7 @@ func (c *commandContext) refreshAccountHosts(ctx context.Context) (*cliLogin, er
 func readAccountHosts(ctx context.Context, cloudBase, accessToken string) (accountHostDirectory, error) {
 	var directory accountHostDirectory
 	client := &http.Client{Timeout: 30 * time.Second}
-	if err := cloudJSON(ctx, client, http.MethodGet, cloudBase+"/api/cloud/v1/me/hosts", accessToken, nil, &directory); err != nil {
+	if err := cloudJSON(ctx, client, http.MethodGet, cloudBase+"/api/cloud/v1/me/hosts", accessToken, "", nil, &directory); err != nil {
 		return directory, fmt.Errorf("read your Orchestrator account's machines: %w", err)
 	}
 	return directory, nil
@@ -578,8 +578,9 @@ func workOSPost(ctx context.Context, client *http.Client, path, contentType stri
 }
 
 type cloudError struct {
-	status int
-	code   string
+	status  int
+	code    string
+	message string
 }
 
 func (e *cloudError) Error() string {
@@ -589,7 +590,7 @@ func (e *cloudError) Error() string {
 	return fmt.Sprintf("Orchestrator Cloud answered %d", e.status)
 }
 
-func cloudJSON(ctx context.Context, client *http.Client, method, target, bearer string, body, out any) error {
+func cloudJSON(ctx context.Context, client *http.Client, method, target, bearer, idempotencyKey string, body, out any) error {
 	var reader io.Reader
 	if body != nil {
 		data, err := json.Marshal(body)
@@ -607,26 +608,34 @@ func cloudJSON(ctx context.Context, client *http.Client, method, target, bearer 
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	if idempotencyKey != "" {
+		req.Header.Set("Idempotency-Key", idempotencyKey)
+	}
 	res, err := client.Do(req)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = res.Body.Close() }()
-	data, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+	data, err := io.ReadAll(io.LimitReader(res.Body, maxRawResponseBytes))
 	if err != nil {
 		return err
 	}
 	if res.StatusCode >= 300 {
-		var envelope struct {
-			Code string `json:"code"`
-		}
-		_ = json.Unmarshal(data, &envelope)
-		return &cloudError{status: res.StatusCode, code: envelope.Code}
+		return newCloudError(res.StatusCode, data)
 	}
 	if out == nil || len(data) == 0 {
 		return nil
 	}
 	return json.Unmarshal(data, out)
+}
+
+func newCloudError(status int, data []byte) *cloudError {
+	var envelope struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+	}
+	_ = json.Unmarshal(data, &envelope)
+	return &cloudError{status: status, code: envelope.Code, message: envelope.Message}
 }
 
 func fitHostLabel(name string) string {

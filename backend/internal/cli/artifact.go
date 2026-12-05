@@ -124,7 +124,7 @@ func (c *commandContext) artifactGet(ctx context.Context, out io.Writer, session
 		}
 	}
 	var raw rawResponse
-	if err := c.getJSON(ctx, "sessions/"+url.PathEscape(sessionID)+"/artifact-files/"+escapeSegments(artifactPath)+"?source=1", &raw); err != nil {
+	if err := c.getJSON(ctx, "sessions/"+url.PathEscape(sessionID)+"/artifact-files/"+(&url.URL{Path: artifactPath}).EscapedPath()+"?source=1", &raw); err != nil {
 		return err
 	}
 	if output == "-" {
@@ -136,14 +136,6 @@ func (c *commandContext) artifactGet(ctx context.Context, out io.Writer, session
 	}
 	_, err := fmt.Fprintf(out, "Saved %s (%d bytes)\n", output, len(raw.body))
 	return err
-}
-
-func escapeSegments(p string) string {
-	segments := strings.Split(p, "/")
-	for i, segment := range segments {
-		segments[i] = url.PathEscape(segment)
-	}
-	return strings.Join(segments, "/")
 }
 
 func (c *commandContext) artifactAdd(ctx context.Context, out io.Writer, paths []string, asJSON bool) error {
