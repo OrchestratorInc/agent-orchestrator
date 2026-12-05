@@ -694,6 +694,36 @@ type TranscriptTurnFailureDetector interface {
 	LastTurnFailure(ctx context.Context, transcriptPath string) (failure TurnFailure, ok bool, err error)
 }
 
+// TranscriptContinuation describes a conversation that a harness handed off
+// from its current native transcript to a successor native session (for
+// example Claude Code writing a "continued-in" record when moving a turn to a
+// background session without emitting Stop on the original session).
+type TranscriptContinuation struct {
+	TargetSessionID string
+	TargetPath      string
+	At              time.Time
+	TargetExists    bool
+	// TargetCompleted reports explicit transcript proof that the successor's
+	// newest turn ended (e.g. stop_hook_summary without preventedContinuation,
+	// turn_duration, or Esc interrupt).
+	TargetCompleted   bool
+	TargetCompletedAt time.Time
+	TargetInterrupted bool
+	TargetFinalReply  string
+	// TargetEndTurnAt is set when the successor's newest main record is an
+	// assistant end_turn without an explicit stop_hook_summary or turn_duration.
+	// The observer waits a settle window past this time before idling so a Stop
+	// hook with preventedContinuation still has time to run.
+	TargetEndTurnAt time.Time
+}
+
+// TranscriptContinuationDetector is implemented by adapters whose harness can
+// hand off a live conversation to a successor native session without emitting
+// Stop or SessionEnd on the original session.
+type TranscriptContinuationDetector interface {
+	DetectTranscriptContinuation(ctx context.Context, transcriptPath string) (TranscriptContinuation, bool, error)
+}
+
 // NativeMessage is one message a harness recorded: a user prompt, or an
 // assistant reply when Assistant is set.
 type NativeMessage struct {
