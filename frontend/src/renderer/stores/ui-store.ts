@@ -87,7 +87,7 @@ export type SettingsModal =
 /** Worker detail view toggles — Changes (Git rail) is the default. */
 export type WorkbenchTab = "changes" | "files" | "terminal";
 /** A tab's id: a panel, or one pull request's own tab (`pr:<url>`), so several can be open at once. */
-export type InspectorView = "summary" | "reviews" | "browser" | "device" | "sideChat" | "subagents" | "files" | "artifacts" | "task" | "pr" | "computerUse" | `pr:${string}`;
+export type InspectorView = "summary" | "reviews" | "browser" | "device" | "sideChat" | "subagents" | "files" | "artifacts" | "canvas" | "task" | "pr" | "computerUse" | `pr:${string}`;
 
 /**
  * A background task listed in the side panel's Background tasks tab. `task` is
@@ -158,6 +158,8 @@ export type InspectorSessionState = {
 	subagentsAvailable?: boolean;
 	/** An artifact was registered while the user was busy in Browser or Files. */
 	artifactsUnseen?: boolean;
+	/** The agent drew on the design canvas while Canvas was not visible. */
+	canvasUnseen?: boolean;
 	/** A computer-use step arrived while the Computer Use tab was not visible. */
 	computerUseUnseen?: boolean;
 	/** Files tab: review changed files directly. Defaults to true; false shows the full tree. */
@@ -509,6 +511,7 @@ export type UiState = {
 	setBrowserUnseen: (sessionId: string, unseen: boolean) => void;
 	setSubagentsAvailable: (sessionId: string, available: boolean) => void;
 	setArtifactsUnseen: (sessionId: string, unseen: boolean) => void;
+	setCanvasUnseen: (sessionId: string, unseen: boolean) => void;
 	setComputerUseUnseen: (sessionId: string, unseen: boolean) => void;
 	setFilesChangedOnly: (sessionId: string, changedOnly: boolean) => void;
 	setFilesSelection: (sessionId: string, selection: FilesSelection) => void;
@@ -1142,12 +1145,13 @@ export const useUiStore = create<UiState>((set, get) => ({
 			const current = inspectorState(state.inspectorSessions, sessionId);
 			const browserUnseen = view === "browser" ? false : current.browserUnseen;
 			const artifactsUnseen = view === "artifacts" ? false : current.artifactsUnseen;
+			const canvasUnseen = view === "canvas" ? false : current.canvasUnseen;
 			const computerUseUnseen = view === "computerUse" ? false : current.computerUseUnseen;
 			const openTabs = normalizeInspectorOpenTabs(current.openTabs, view);
 			return {
 				inspectorSessions: {
 					...state.inspectorSessions,
-					[sessionId]: { ...current, view, openTabs, browserUnseen, artifactsUnseen, computerUseUnseen },
+					[sessionId]: { ...current, view, openTabs, browserUnseen, artifactsUnseen, canvasUnseen, computerUseUnseen },
 				},
 			};
 		}),
@@ -1157,11 +1161,12 @@ export const useUiStore = create<UiState>((set, get) => ({
 			const openTabs = normalizeInspectorOpenTabs(current.openTabs, view);
 			const browserUnseen = view === "browser" ? false : current.browserUnseen;
 			const artifactsUnseen = view === "artifacts" ? false : current.artifactsUnseen;
+			const canvasUnseen = view === "canvas" ? false : current.canvasUnseen;
 			const computerUseUnseen = view === "computerUse" ? false : current.computerUseUnseen;
 			return {
 				inspectorSessions: {
 					...state.inspectorSessions,
-					[sessionId]: { ...current, view, openTabs, browserUnseen, artifactsUnseen, computerUseUnseen },
+					[sessionId]: { ...current, view, openTabs, browserUnseen, artifactsUnseen, canvasUnseen, computerUseUnseen },
 				},
 			};
 		}),
@@ -1327,6 +1332,17 @@ export const useUiStore = create<UiState>((set, get) => ({
 				inspectorSessions: {
 					...state.inspectorSessions,
 					[sessionId]: { ...current, artifactsUnseen },
+				},
+			};
+		}),
+	setCanvasUnseen: (sessionId, canvasUnseen) =>
+		set((state) => {
+			const current = inspectorState(state.inspectorSessions, sessionId);
+			if (Boolean(current.canvasUnseen) === canvasUnseen) return state;
+			return {
+				inspectorSessions: {
+					...state.inspectorSessions,
+					[sessionId]: { ...current, canvasUnseen },
 				},
 			};
 		}),

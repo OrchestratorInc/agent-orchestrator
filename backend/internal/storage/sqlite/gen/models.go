@@ -196,6 +196,7 @@ type AppSetting struct {
 	CommitAttribution    bool
 	SkillSharing         bool
 	BotsExperience       bool
+	Canvas               bool
 }
 
 type Automation struct {

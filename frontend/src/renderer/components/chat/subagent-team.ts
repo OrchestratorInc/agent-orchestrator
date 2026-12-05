@@ -183,8 +183,8 @@ export function readSubagent(
 	const sinceReport = handback === undefined ? [] : allSteps.slice(allSteps.indexOf(handback) + 1).filter(addressed);
 	const resumed = sinceReport.length > 0;
 	const result = launchResultText(launch);
-	// A background launch settles as soon as the child starts. The OpenCode, Codex and
-	// Grok drivers say so in the detail; Claude says it in the result note.
+	// A background launch settles as soon as the child starts. The OpenCode, Codex,
+	// Copilot and Grok drivers say so in the detail; Claude says it in the result note.
 	const background = launch.detail?.background === true || ASYNC_RESULT.test(result);
 	const startedAt = timeOf(launch.createdAt);
 	const lastStepAt = steps.reduce((latest, step) => Math.max(latest, timeOf(step.createdAt)), startedAt);
