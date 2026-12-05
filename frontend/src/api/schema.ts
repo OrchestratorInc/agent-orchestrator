@@ -4764,7 +4764,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get the device a session holds */
+        /** Get the devices a session holds (one per platform at most) */
         get: operations["getSessionDevice"];
         put?: never;
         post?: never;
@@ -7869,6 +7869,11 @@ export interface components {
             remoteUrl: string;
         };
         CloseSessionDeviceRequest: {
+            /**
+             * @description Which of the session's devices; required when it holds one of each.
+             * @enum {string}
+             */
+            platform?: "ios" | "android";
             /** @description Also power the simulator or emulator off. */
             shutdown?: boolean;
         };
@@ -9673,6 +9678,11 @@ export interface components {
         InstallSessionDeviceRequest: {
             /** @description Absolute path to a .app bundle (iOS) or .apk (Android). */
             path: string;
+            /**
+             * @description Which of the session's devices; required when it holds one of each.
+             * @enum {string}
+             */
+            platform?: "ios" | "android";
         };
         KillReviewResponse: {
             reviewerHandleId: string;
@@ -9690,6 +9700,11 @@ export interface components {
         LaunchSessionDeviceRequest: {
             /** @description Bundle identifier (iOS) or package name (Android). */
             appId: string;
+            /**
+             * @description Which of the session's devices; required when it holds one of each.
+             * @enum {string}
+             */
+            platform?: "ios" | "android";
         };
         LinkPreviewResponse: {
             description?: string;
@@ -10205,6 +10220,11 @@ export interface components {
         PressSessionDeviceButtonRequest: {
             /** @description home, back or recents. */
             button: string;
+            /**
+             * @description Which of the session's devices (default: the only one, or the most recently opened).
+             * @enum {string}
+             */
+            platform?: "ios" | "android";
         };
         PreviewServerStatusResponse: {
             configuration?: string;
@@ -10810,7 +10830,10 @@ export interface components {
             transport?: "http" | "stdio";
         };
         SessionDeviceResponse: {
+            /** @description The lease asked for: of the platform named, the session's only one, or the most recently opened of two. */
             lease: null | components["schemas"]["DeviceLease"];
+            /** @description Every device the session holds (at most one per platform), oldest first. Set when reading the session's device. */
+            leases?: components["schemas"]["DeviceLease"][];
         };
         SessionHistoryResponse: {
             offset: number;
@@ -11357,6 +11380,11 @@ export interface components {
             sessionId: string;
         };
         SetSessionDeviceQualityRequest: {
+            /**
+             * @description Which of the session's devices (default: the only one, or the most recently opened).
+             * @enum {string}
+             */
+            platform?: "ios" | "android";
             /** @description high, balanced or low. */
             quality: string;
         };
@@ -20607,7 +20635,10 @@ export interface operations {
     };
     getDeviceStatus: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description When true, skip platform availability and the device list (both empty), which take the device tools most of a second to answer: enough to tell whether device support is on. */
+                summary?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -29676,7 +29707,10 @@ export interface operations {
     };
     getSessionDevice: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Which of the session's devices: ios or android. */
+                platform?: "ios" | "android";
+            };
             header?: never;
             path: {
                 /** @description Session identifier, e.g. project-1. */
@@ -29921,7 +29955,10 @@ export interface operations {
     };
     getSessionDeviceHub: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Which of the session's devices: ios or android. */
+                platform?: "ios" | "android";
+            };
             header?: never;
             path: {
                 /** @description Session identifier, e.g. project-1. */
@@ -30307,7 +30344,10 @@ export interface operations {
     };
     getSessionDeviceScreenshot: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Which of the session's devices: ios or android. */
+                platform?: "ios" | "android";
+            };
             header?: never;
             path: {
                 /** @description Session identifier, e.g. project-1. */
