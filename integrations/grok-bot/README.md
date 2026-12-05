@@ -28,6 +28,7 @@ The bot runs the `ao` command on its own cloud computer (the box). `ao login` si
 ## Needs
 
 - An Orchestrator release with `ao login` and `--host` on `ao call`. Setup says `TOO_OLD` until then.
+- Your Orchestrator sign-in on the bot's computer. For now it is your full account sign-in, so the bot gets full access to your account; setup warns you before you sign in. It moves to an operate-level Cloud key before the template is made public.
 - Remote access on each machine the bot should reach.
 - For events: the Grok Bot routine webhook (setup connects it).
 
