@@ -13,13 +13,18 @@ export function decodePath(path: string): string {
 	}
 }
 
+export function isBareFileLineReference(reference: string): boolean {
+	return /^[^/\\:]+\.[A-Za-z\d][A-Za-z\d._-]*:\d+(?::\d+)?$/.test(reference);
+}
+
 function hasNonFileScheme(reference: string): boolean {
 	const trimmed = reference.trim();
 	return (
 		trimmed.startsWith("//") ||
 		(/^[A-Za-z][A-Za-z\d+.-]*:/.test(trimmed) &&
 			!/^file:\/\//i.test(trimmed) &&
-			!/^\/?[A-Za-z]:[\\/]/.test(trimmed))
+			!/^\/?[A-Za-z]:[\\/]/.test(trimmed) &&
+			!isBareFileLineReference(trimmed))
 	);
 }
 
