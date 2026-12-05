@@ -235,13 +235,15 @@ describe("composer chips", () => {
 
 	// The row scrolls sideways with no indicator, and the quota chip is the only
 	// quota warning: last, behind a PR and a changes chip, it starts off screen.
-	it("puts the quota chip first, ahead of the PR, changes and context chips", () => {
+	it("puts the quota chip right after the people chip, ahead of the PR, changes and context chips", () => {
 		const at = (marker: string) => {
 			const index = composer.indexOf(marker);
 			expect(index, marker).toBeGreaterThan(-1);
 			return index;
 		};
 		const quota = at("{quotaChip ? <ComposerChip");
+		// Only the people chip, a pair of circles, comes before it.
+		expect(at("{presence ? <ComposerChip")).toBeLessThan(quota);
 		expect(quota).toBeLessThan(at("{prChip ? <ComposerChip"));
 		expect(quota).toBeLessThan(at("{changes ? <ComposerChip"));
 		expect(quota).toBeLessThan(at("{contextMeter ? <View"));
