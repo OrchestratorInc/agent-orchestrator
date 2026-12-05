@@ -243,8 +243,8 @@ func (g *Gate) fromTerminal(ctx context.Context, rec domain.SessionRecord, s por
 		return true
 	}
 	if rejected {
-		if !(pinned && pid == terminal.rootTerminalPID && terminal.isSuperseded(s.AgentSessionID) &&
-			g.supersededParentResumed(rec, s.AgentSessionID)) {
+		if !pinned || pid != terminal.rootTerminalPID || !terminal.isSuperseded(s.AgentSessionID) ||
+			!g.supersededParentResumed(rec, s.AgentSessionID) {
 			return false
 		}
 	}
@@ -313,6 +313,12 @@ func (g *Gate) fromTerminal(ctx context.Context, rec domain.SessionRecord, s por
 		// continued-in handoff above may take the pin.
 		if pid == terminal.rootTerminalPID &&
 			(s.AgentSessionID == "" || !terminal.isSuperseded(s.AgentSessionID) || rootResumed) {
+			// Recheck under g.mu so a stale root reclaim cannot overwrite a
+			// newer successor pin established while this decision ran.
+			if cur, curOK := g.terminals[rec.ID]; curOK && cur.launchID == launchID &&
+				(cur.pid != terminal.pid || cur.nativeSessionID != terminal.nativeSessionID) {
+				break
+			}
 			superseded := cloneSuperseded(terminal.supersededNativeIDs)
 			delete(superseded, s.AgentSessionID)
 			g.pin(rec.ID, terminalProcess{
@@ -356,13 +362,14 @@ func (g *Gate) isSupersededByObserverHandoff(rec domain.SessionRecord, terminal 
 		return false
 	}
 	prevPath := filepath.Join(filepath.Dir(rec.Metadata.NativeTranscriptPath), terminal.nativeSessionID+".jsonl")
-	target, ok := g.cachedContinuationTarget(prevPath)
-	return ok && target == rec.Metadata.AgentSessionID
+	target, ok, err := g.cachedContinuationTarget(prevPath)
+	return err == nil && ok && target == rec.Metadata.AgentSessionID
 }
 
 // supersededParentResumed reports whether a superseded native session ID's
-// transcript exists on disk and no longer has an active continued-in handoff
-// (meaning newer main-conversation activity was written after the handoff).
+// transcript exists on disk and a successful read confirms it no longer has an
+// active continued-in handoff (meaning newer main-conversation activity was
+// written after the handoff). Read errors fail closed and return false.
 func (g *Gate) supersededParentResumed(rec domain.SessionRecord, nativeID string) bool {
 	if g.followContinuation == nil || rec.Metadata.NativeTranscriptPath == "" ||
 		nativeID == "" || filepath.Base(nativeID) != nativeID || nativeID == "." || nativeID == ".." {
@@ -373,8 +380,8 @@ func (g *Gate) supersededParentResumed(rec domain.SessionRecord, nativeID string
 	if err != nil || !info.Mode().IsRegular() {
 		return false
 	}
-	_, activeHandoff := g.cachedContinuationTarget(prevPath)
-	return !activeHandoff
+	_, activeHandoff, err := g.cachedContinuationTarget(prevPath)
+	return err == nil && !activeHandoff
 }
 
 // continuedInHandoff reports whether the session's tracked transcript wrote a
@@ -391,24 +398,27 @@ func (g *Gate) continuedInHandoff(rec domain.SessionRecord, terminal terminalPro
 		return "", false
 	}
 	if s.AgentSessionID != rec.Metadata.AgentSessionID {
-		if target, ok := g.cachedContinuationTarget(transcriptPath); ok && target == s.AgentSessionID {
+		if target, ok, err := g.cachedContinuationTarget(transcriptPath); err == nil && ok && target == s.AgentSessionID {
 			return cmp.Or(rec.Metadata.AgentSessionID, terminal.nativeSessionID), true
 		}
 		return "", false
 	}
 	if terminal.nativeSessionID != "" && terminal.nativeSessionID != s.AgentSessionID {
 		prevPath := filepath.Join(filepath.Dir(transcriptPath), terminal.nativeSessionID+".jsonl")
-		if target, ok := g.cachedContinuationTarget(prevPath); ok && target == s.AgentSessionID {
+		if target, ok, err := g.cachedContinuationTarget(prevPath); err == nil && ok && target == s.AgentSessionID {
 			return terminal.nativeSessionID, true
 		}
 	}
 	return "", false
 }
 
-func (g *Gate) cachedContinuationTarget(path string) (string, bool) {
+func (g *Gate) cachedContinuationTarget(path string) (string, bool, error) {
 	info, err := os.Stat(path)
-	if err != nil || !info.Mode().IsRegular() {
-		return "", false
+	if err != nil {
+		return "", false, err
+	}
+	if !info.Mode().IsRegular() {
+		return "", false, nil
 	}
 	g.mu.Lock()
 	cached, hit := g.continuationCache[path]
@@ -417,11 +427,11 @@ func (g *Gate) cachedContinuationTarget(path string) (string, bool) {
 	// file stat. When a transcript already handed off, re-follow the chain so
 	// subsequent hops (A -> B -> C) are seen even if A never changes again.
 	if hit && !cached.found && cached.size == info.Size() && cached.modTime.Equal(info.ModTime()) {
-		return "", false
+		return "", false, nil
 	}
 	handoff, ok, err := g.followContinuation(path)
 	if err != nil {
-		return "", false
+		return "", false, err
 	}
 	entry := cachedContinuation{
 		size:    info.Size(),
@@ -435,7 +445,7 @@ func (g *Gate) cachedContinuationTarget(path string) (string, bool) {
 	}
 	g.continuationCache[path] = entry
 	g.mu.Unlock()
-	return entry.target, entry.found
+	return entry.target, entry.found, nil
 }
 
 // pin makes proc the session's terminal process. Callers hold g.mu.

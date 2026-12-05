@@ -729,3 +729,87 @@ func TestGateConcurrentEarlierHopCannotOverwriteNewerPin(t *testing.T) {
 		t.Fatalf("pin = %+v, want C (pid 60) preserved", pinned)
 	}
 }
+
+// Transcript read errors fail closed on root reclaim (never mistaken for
+// resumed activity), and a concurrent newer successor pin established while a
+// root reclaim decision is in flight cannot be overwritten by the stale reclaim.
+func TestGateRootReclaimFailsClosedOnReadErrorAndConcurrentSuccessorPin(t *testing.T) {
+	const tableWithOnlyParent = `
+   10     1  1000 0:00.01 -zsh
+   20    10  1000 0:01.00 claude --resume sess-a
+`
+	dir := t.TempDir()
+	pathA := filepath.Join(dir, "sess-a.jsonl")
+	pathB := filepath.Join(dir, "sess-b.jsonl")
+	if err := os.WriteFile(pathA, []byte(`{"type":"continued-in","timestamp":"2026-12-05T15:22:30.000Z","sessionId":"sess-a","continuedInSessionId":"sess-b"}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(pathB, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("read error does not reclaim", func(t *testing.T) {
+		h := newGateHarness()
+		h.runtime.roots = []int{10}
+		h.table = tableWithOnlyParent
+		rec := h.sessions["ao-1"]
+		rec.Metadata.AgentSessionID = "sess-b"
+		rec.Metadata.NativeTranscriptPath = pathB
+		h.sessions["ao-1"] = rec
+		h.gate.pin("ao-1", terminalProcess{
+			launchID:            "launch-1",
+			pid:                 40, // exited
+			rootTerminalPID:     20,
+			nativeSessionID:     "sess-b",
+			supersededNativeIDs: map[string]struct{}{"sess-a": {}},
+		})
+		h.gate.followContinuation = func(string) (claudecode.ContinuationHandoff, bool, error) {
+			return claudecode.ContinuationHandoff{}, false, errors.New("read failed")
+		}
+		if h.hook(t, 20, func(s *ports.ActivitySignal) { s.AgentSessionID = "sess-a"; s.TranscriptPath = pathA }) {
+			t.Fatal("transcript read error must not be treated as resumed parent activity")
+		}
+	})
+
+	t.Run("concurrent successor pin is not overwritten by root reclaim", func(t *testing.T) {
+		h := newGateHarness()
+		h.runtime.roots = []int{10}
+		h.table = tableWithOnlyParent
+		rec := h.sessions["ao-1"]
+		rec.Metadata.AgentSessionID = "sess-b"
+		rec.Metadata.NativeTranscriptPath = pathB
+		h.sessions["ao-1"] = rec
+		h.gate.pin("ao-1", terminalProcess{
+			launchID:            "launch-1",
+			pid:                 40, // exited
+			rootTerminalPID:     20,
+			nativeSessionID:     "sess-b",
+			supersededNativeIDs: map[string]struct{}{"sess-a": {}},
+		})
+		h.gate.followContinuation = func(path string) (claudecode.ContinuationHandoff, bool, error) {
+			if path == pathA {
+				// Simulate a newer successor (pid 60, sess-c) taking the pin
+				// while the root reclaim check is in flight.
+				h.gate.mu.Lock()
+				h.gate.pin("ao-1", terminalProcess{
+					launchID:            "launch-1",
+					pid:                 60,
+					rootTerminalPID:     20,
+					nativeSessionID:     "sess-c",
+					supersededNativeIDs: map[string]struct{}{"sess-a": {}, "sess-b": {}},
+				})
+				h.gate.mu.Unlock()
+			}
+			return claudecode.ContinuationHandoff{}, false, nil
+		}
+		if h.hook(t, 20, func(s *ports.ActivitySignal) { s.AgentSessionID = "sess-a"; s.TranscriptPath = pathA }) {
+			t.Fatal("stale root reclaim must not overwrite newer successor pin C")
+		}
+		h.gate.mu.Lock()
+		pinned := h.gate.terminals["ao-1"]
+		h.gate.mu.Unlock()
+		if pinned.pid != 60 || pinned.nativeSessionID != "sess-c" {
+			t.Fatalf("pin = %+v, want C (pid 60) preserved", pinned)
+		}
+	})
+}
