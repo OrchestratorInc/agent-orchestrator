@@ -359,6 +359,22 @@ describe("mention chips that share a name", () => {
 	});
 });
 
+describe("picking a suggestion with the caret inside a word", () => {
+	it.each([
+		["skill", "/review the diff", 4, "/review the diff"],
+		["file", "open @cart.ts now", 9, "open src/checkout/cart.ts now"],
+	])("replaces the whole %s word, leaving none of it behind", async (_kind, typed, caret, sent) => {
+		const { field, onSend } = renderComposer({ skills: [{ name: "review", displayName: "review", description: "Look it over", source: "repo" }] });
+		await typeInLexicalEditor(field, typed);
+		await placeLexicalCaret(field, caret);
+		await screen.findByRole("listbox");
+		await userEvent.keyboard("{Enter}");
+		await userEvent.keyboard("{Enter}");
+		await waitFor(() => expect(onSend).toHaveBeenCalled());
+		expect(onSend.mock.calls[0]![0]).toBe(sent);
+	});
+});
+
 describe("a refused send with chips", () => {
 	it("saves its chips beside the restored text, so a remount still draws them", async () => {
 		const scope = chatDraftScopeKey({ sessionId: "session-refused", incarnation: "session-refused" });
