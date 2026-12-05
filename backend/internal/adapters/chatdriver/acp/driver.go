@@ -259,6 +259,13 @@ type Config struct {
 	QuickStop bool
 	// CanHibernate checks provider-owned work that outlives an ACP prompt.
 	CanHibernate func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId) (bool, error)
+	// RewriteUpdates returns one conversation's rewrite of the session updates
+	// its agent sends, run in wire order before anything else reads them. The
+	// rewrite returns the updates to process in place of the one it was given:
+	// none drops it, more adds to it. A binding uses it to put an agent's own
+	// annotations into the shape the chat reads, such as tagging a subagent's
+	// work with its launch (_meta.claudeCode.parentToolUseId). Nil for none.
+	RewriteUpdates func() UpdateRewriter
 	// ChildSessions follows subagents that the agent runs as ACP sessions of
 	// their own and never names on the parent's session. Nil for agents whose
 	// subagents need none of it. See child_sessions.go.
@@ -271,13 +278,6 @@ type Config struct {
 	// children it announces. Nil for agents without it. See
 	// spawned_subagents.go.
 	SpawnedSubagents *SpawnedSubagents
-	// RewriteUpdates returns one conversation's rewrite of the session updates
-	// its agent sends, run in wire order before anything else reads them. The
-	// rewrite returns the updates to process in place of the one it was given:
-	// none drops it, more adds to it. A binding uses it to put an agent's own
-	// annotations into the shape the chat reads, such as tagging a subagent's
-	// work with its launch (_meta.claudeCode.parentToolUseId). Nil for none.
-	RewriteUpdates func() UpdateRewriter
 	// AnnouncedSubagents files the subagents the agent announces over ACP.
 	// Nil for agents without them. See announced_subagents.go.
 	AnnouncedSubagents *AnnouncedSubagents

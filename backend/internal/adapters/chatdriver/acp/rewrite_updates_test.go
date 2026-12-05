@@ -256,3 +256,97 @@ func TestChildReasoningInACycleKeepsItsLaunchWhenTheCycleSettles(t *testing.T) {
 		t.Fatalf("reasoning completions = %d; want the cycle's and the late delta's", completions)
 	}
 }
+
+func TestChildReasoningFilesUnderItsLaunch(t *testing.T) {
+	conv := rewriteTestConversation(nil)
+	// thought sends one thought chunk and returns the activity it started,
+	// picked by its item id from all the events the chunk emitted.
+	thought := func(id, parent string) ports.ChatEvent {
+		t.Helper()
+		update := acpsdk.UpdateAgentThoughtText("Thinking.")
+		update.AgentThoughtChunk.MessageId = &id
+		if parent != "" {
+			update.AgentThoughtChunk.Meta = map[string]any{"claudeCode": map[string]any{"parentToolUseId": parent}}
+		}
+		if err := conv.processUpdate(acpsdk.SessionNotification{SessionId: "s", Update: update}); err != nil {
+			t.Fatal(err)
+		}
+		var started *ports.ChatEvent
+		for len(conv.events) > 0 {
+			if e := <-conv.events; e.Kind == ports.ChatEventActivityStarted && e.ProviderItemID == conv.providerItemID(id) {
+				started = &e
+			}
+		}
+		if started == nil {
+			t.Fatalf("thought %s started no activity", id)
+		}
+		return *started
+	}
+	child := thought("t-child", "launch")
+	var detail map[string]any
+	_ = json.Unmarshal(child.Detail, &detail)
+	if child.ActivityKind != domain.ActivityKindReasoning || detail["parentProviderItemId"] != conv.providerItemID("launch") {
+		t.Fatalf("child reasoning = %+v %v; want it under its launch", child, detail)
+	}
+	parent := thought("t-parent", "")
+	if parent.ActivityKind != domain.ActivityKindReasoning || len(parent.Detail) != 0 {
+		t.Fatalf("parent reasoning = %+v; want a reasoning row with no detail", parent)
+	}
+
+	// The turn's settle completes both; the child's keeps its launch.
+	conv.settleOpenItems("turn-1", nil)
+	settled := map[string]map[string]any{}
+	for len(conv.events) > 0 {
+		if e := <-conv.events; e.ActivityKind == domain.ActivityKindReasoning && e.Kind == ports.ChatEventActivityCompleted {
+			var detail map[string]any
+			_ = json.Unmarshal(e.Detail, &detail)
+			settled[e.ProviderItemID] = detail
+		}
+	}
+	if got := settled[child.ProviderItemID]; got["parentProviderItemId"] != conv.providerItemID("launch") {
+		t.Fatalf("settled child reasoning detail = %v; want it still under its launch", got)
+	}
+	if got, ok := settled[parent.ProviderItemID]; !ok || got != nil {
+		t.Fatalf("settled parent reasoning detail = %v (seen %v); want none", got, ok)
+	}
+}
+
+func TestChildReasoningWithoutIDsStaysApart(t *testing.T) {
+	conv := rewriteTestConversation(nil)
+	// Each chunk carries no message id: the parent's, then two children's.
+	parents := map[string]string{}
+	for _, parent := range []string{"", "launch-a", "launch-b", "launch-a"} {
+		update := acpsdk.UpdateAgentThoughtText("Thinking.")
+		if parent != "" {
+			update.AgentThoughtChunk.Meta = map[string]any{"claudeCode": map[string]any{"parentToolUseId": parent}}
+		}
+		if err := conv.processUpdate(acpsdk.SessionNotification{SessionId: "s", Update: update}); err != nil {
+			t.Fatal(err)
+		}
+		for len(conv.events) > 0 {
+			if e := <-conv.events; e.Kind == ports.ChatEventActivityStarted {
+				var detail map[string]any
+				_ = json.Unmarshal(e.Detail, &detail)
+				launch, _ := detail["parentProviderItemId"].(string)
+				if _, seen := parents[e.ProviderItemID]; seen {
+					t.Fatalf("reasoning %s started twice", e.ProviderItemID)
+				}
+				parents[e.ProviderItemID] = launch
+			}
+		}
+	}
+	if len(parents) != 3 {
+		t.Fatalf("reasoning rows = %v; want the parent's and one per child", parents)
+	}
+	want := map[string]bool{"": true, conv.providerItemID("launch-a"): true, conv.providerItemID("launch-b"): true}
+	for id, launch := range parents {
+		if !want[launch] {
+			t.Fatalf("reasoning %s filed under %q", id, launch)
+		}
+		delete(want, launch)
+		// A child's later chunk grows its own row.
+		if launch == conv.providerItemID("launch-a") && conv.thoughts[id] != "Thinking.Thinking." {
+			t.Fatalf("launch-a reasoning = %q; want both of its chunks", conv.thoughts[id])
+		}
+	}
+}
