@@ -17,6 +17,7 @@ import { isWebDistinctId, type CloudAccount, type CloudSignInContext } from "../
 // incorrectly and panic. Both modules only use each other's exports inside
 // functions, so the static ES cycle is safe at module-init time.
 import { authCallbackReturnUrl, renderAuthCallbackPage } from "./auth-callback-page";
+import { cloudClientHeaders } from "./cloud-client-headers";
 import { revokeLocalSession } from "./cloud-auth-local";
 import { providerAuthFlow } from "./provider-auth-flow";
 
@@ -1124,7 +1125,7 @@ export function installCloudIPC(
     const response = await fetch(target, {
       method: save.method,
       redirect: "error",
-      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      headers: { ...cloudClientHeaders(), Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
       body: JSON.stringify(save.body),
     });
     if (!response.ok) throw new Error(await controlPlaneRefusal(response) ?? "Orchestrator Cloud could not save the provider credential.");

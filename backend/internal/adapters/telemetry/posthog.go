@@ -22,6 +22,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
 )
 
 const postHogBufferSize = 128
@@ -56,6 +57,12 @@ var legacyEventNames = map[string][]string{
 }
 
 var remoteCommandTokens = map[string]struct{}{
+	// `ao cloud` command tokens (ao.cli.cloud_command carries the same paths).
+	"artifact": {}, "automation": {}, "cloud": {}, "connect": {}, "create": {}, "default": {}, "disable": {},
+	"download": {}, "enable": {}, "end": {}, "env": {}, "github": {}, "interrupt": {}, "key": {}, "limits": {},
+	"open": {}, "org": {}, "portal": {}, "repos": {}, "reset": {}, "resume": {}, "revoke": {}, "run": {},
+	"runs": {}, "set": {}, "settings": {}, "setup": {}, "cli-sessions": {}, "transcript": {}, "unset": {},
+	"update": {}, "upgrade": {}, "usage": {}, "use": {}, "wait": {}, "whoami": {},
 	"add":              {},
 	"agent":            {},
 	"agent-process":    {},
@@ -640,6 +647,11 @@ func (s *PostHogSink) sendQueued(ctx context.Context, entry queuedPostHogEvent) 
 		identity.AnonymousID = s.ident.AnonymousID()
 	}
 	distinctID := identity.DistinctID()
+	if ev.DistinctID != "" {
+		// A CLI cloud event names its own person: the CLI's sign-in or a
+		// hashed service key, which may not be this install's user.
+		distinctID = ev.DistinctID
+	}
 	body := map[string]any{
 		"api_key":     s.apiKey,
 		"event":       eventName,
@@ -784,7 +796,16 @@ func (s *PostHogSink) propertiesWithCount(ev ports.TelemetryEvent, lifetimeSessi
 	for k, v := range sanitizeRemotePayload(ev.Name, ev.Payload) {
 		props[k] = v
 	}
-	s.stampIdentity(props)
+	if len(ev.Groups) > 0 {
+		props["$groups"] = ev.Groups
+	}
+	if ev.DistinctID != "" {
+		// Attributed to the CLI's own person (see sendQueued), so the
+		// install's signed-in user and GitHub login are not stamped on it.
+		props["$process_person_profile"] = strings.HasPrefix(ev.DistinctID, "user_")
+	} else {
+		s.stampIdentity(props)
+	}
 	if s.ident != nil {
 		props["install_id"] = s.ident.InstallID()
 		if age, ok := s.ident.DaysSinceInstall(time.Now()); ok {
@@ -878,6 +899,10 @@ func validArtifactValue(key string, value any) bool {
 }
 
 func sanitizeRemotePayload(name string, payload map[string]any) map[string]any {
+	if telemetrymeta.IsCLICloudEvent(name) {
+		// Closed vocabularies; command is a command path, never arguments.
+		return telemetrymeta.SanitizeCLICloudEvent(name, payload)
+	}
 	allowed := remotePayloadAllowlist[name]
 	if len(allowed) == 0 || len(payload) == 0 {
 		return nil
@@ -1027,6 +1052,14 @@ func versionChannel(appVersion string) string {
 	}
 	return "stable"
 }
+
+// VersionChannel is versionChannel for the CLI's direct telemetry path.
+func VersionChannel(appVersion string) string { return versionChannel(appVersion) }
+
+// LoadOrCreateInstallID returns this machine's telemetry install id, making it
+// the way the daemon does when none exists, so the CLI and the daemon count
+// one machine as one install.
+func LoadOrCreateInstallID(dataDir string) (string, error) { return loadOrCreateInstallID(dataDir) }
 
 func loadOrCreateInstallID(dataDir string) (string, error) {
 	path := filepath.Join(dataDir, installIDFile)

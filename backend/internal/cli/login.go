@@ -147,12 +147,14 @@ func (c *commandContext) runLogin(ctx context.Context, out io.Writer, showQR boo
 	if _, err := c.signIn(ctx, out, showQR); err != nil {
 		return err
 	}
-	var status remoteHostStatus
-	if err := c.doJSON(ctx, http.MethodGet, "mobile/status", nil, &status); err != nil {
-		return remoteHostDaemonError(err)
-	}
 	hint := "Run `ao hosts` to list your machines."
-	if !status.Enabled || !status.AccountLinked || status.AccountLinkRefused {
+	var status remoteHostStatus
+	switch err := c.doJSON(ctx, http.MethodGet, "mobile/status", nil, &status); {
+	case errors.Is(err, errDaemonUnavailable):
+		// No daemon (the CLI-only install): nothing to say about this machine.
+	case err != nil:
+		return remoteHostDaemonError(err)
+	case !status.Enabled || !status.AccountLinked || status.AccountLinkRefused:
 		hint += " To reach this machine from your other devices too, run `ao remote on`."
 	}
 	_, err := fmt.Fprintln(out, hint)
@@ -165,7 +167,17 @@ func (c *commandContext) signIn(ctx context.Context, out io.Writer, showQR bool)
 	var settings struct {
 		CloudControlPlaneURL string `json:"cloudControlPlaneUrl"`
 	}
-	if err := c.doJSON(ctx, http.MethodGet, "settings", nil, &settings); err != nil {
+	switch err := c.doJSON(ctx, http.MethodGet, "settings", nil, &settings); {
+	case errors.Is(err, errDaemonUnavailable):
+		// No daemon (the CLI-only install): the AO Cloud a daemon started
+		// here would use, this build's default, which
+		// AO_CLOUD_CONTROL_PLANE_URL overrides.
+		cfg, cfgErr := config.Load()
+		if cfgErr != nil {
+			return accountLink{}, cfgErr
+		}
+		settings.CloudControlPlaneURL = cfg.CloudControlPlaneURL
+	case err != nil:
 		return accountLink{}, remoteHostDaemonError(err)
 	}
 	cloudBase := strings.TrimRight(settings.CloudControlPlaneURL, "/")

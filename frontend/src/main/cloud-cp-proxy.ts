@@ -15,6 +15,7 @@
 import { ipcMain } from "electron";
 import { randomUUID } from "node:crypto";
 import { getCloudAccessToken } from "./cloud-auth";
+import { applyCloudClientHeaders } from "./cloud-client-headers";
 import { ExpectedIpcError } from "./main-error-capture";
 import { isUnreachableFetchError } from "./network-unreachable";
 import { sameControlPlaneUrl, type ControlPlaneUrlResolver } from "./cloud-control-plane-url";
@@ -300,7 +301,8 @@ function buildHeaders(requested: Record<string, string> | undefined, token: stri
 		headers.set(name, value);
 	}
 	headers.set("Authorization", `Bearer ${token}`);
-	return headers;
+	// The app names itself; a renderer cannot claim to be another client.
+	return applyCloudClientHeaders(headers);
 }
 
 function unauthorizedResponse(): CloudCpProxyResponse {

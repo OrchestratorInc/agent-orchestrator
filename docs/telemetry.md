@@ -1945,6 +1945,57 @@ available it sends nothing. The handle is part of product telemetry and has no
 separate switch: turning telemetry off (see below) stops it. Anything already
 stored in PostHog from earlier events is not deleted retroactively.
 
+## Orchestrator Cloud from the CLI
+
+`ao cloud` (see [cli-cloud.md](cli-cloud.md)) reports how Orchestrator Cloud is
+used from the command line, so cloud use can be counted by client: the CLI, the
+desktop app and the web.
+
+**On every AO Cloud request**, the CLI sends `X-AO-Client: cli`,
+`X-AO-Client-Version`, `X-AO-Client-Context` (`ci` when a known CI variable
+such as `CI`, `GITHUB_ACTIONS`, `GITLAB_CI` or `BUILDKITE` is set, `agent`
+inside an AO session or another coding agent, `script` without a terminal,
+else `interactive`) and `User-Agent: ao-cli/<version> (<os>; <arch>)`. The
+desktop app sends `X-AO-Client: desktop` and its version on every AO Cloud
+request it makes from its main process. AO Cloud keeps its own counts from
+these headers (and from the token type: a service key counts as
+`service_key`), whether or not the client's own telemetry is on. They
+authorize nothing.
+
+**Usage events.** Each `ao cloud` command run sends one event, with closed
+values only: never a command's arguments, prompts, titles, names, repository
+or branch names, paths, emails or error text.
+
+| Event | Properties |
+| --- | --- |
+| `ao.cli.cloud_command` | `command` (the command path, for example `cloud session create`), `outcome` (`ok`, `failed`, `needs_user`, `usage_error`), `error_code` (AO Cloud's code, such as `ACTIVE_SESSION_LIMIT_REACHED`, or `http_<status>`), `duration_ms`, `auth_kind` (`cli_token`, `workos`, `service_key`, `none`), `client_context`, `org_kind` (`personal`, `team`, `enterprise`, `unknown`), `client_version`, `os`, `arch` |
+| `ao.cli.cloud_session_created` | `kind` (`worker`, `orchestrator`), `harness`, `interface` (`tui`, `chat`), `entry` (`cloud_session_create`, `cloud_agent_spawn`, `spawn_cloud`, `task_cloud`), `client_context`, `auth_kind`, `client_version`, `os`, `arch` |
+| `ao.cli.login` | `method` (`device`, `service_key`), `outcome`, `error_code`, `auth_kind`, `client_context`, `client_version`, `os`, `arch` |
+
+`ao spawn --cloud` and `ao task start --cloud` report as `spawn` and `task
+start`.
+
+**Who an event is.** Signed in, the event's `distinct_id` is the same user ID
+the desktop app identifies you by in PostHog (the WorkOS user ID). With
+`AO_API_KEY`, it is `svckey_` and the first 16 hex characters of the SHA-256 of
+the key's ID (never the key), and the organization is the event's PostHog
+group (`$groups.organization`). Signed out, it is this machine's
+`install_id`, the one the daemon uses.
+
+**How they are sent.** With a daemon running, the CLI hands the event to it
+(`POST /internal/telemetry/cli-cloud` on loopback), and the daemon applies its
+opt-out, the allowlist and its caps. With no daemon (the CLI-only download,
+CI), the CLI sends the event straight to the same PostHog project with the same
+public key, under the same rules: nothing is sent when **Share usage
+analytics** is off (the `telemetry_opt_out` marker), when `DO_NOT_TRACK` is set
+or `AO_TELEMETRY_REMOTE=off`, or from a development build. The install ID is
+created in the AO data dir in the daemon's format if it does not exist yet.
+
+**Caps.** These events are one per command run, so a script's burst is not cut
+by the per-minute cap of 5; instead each event name is capped at 2000 a day, by
+the daemon and, without one, by the CLI (`cli-cloud-telemetry.json` in the data
+dir).
+
 ## Turn desktop and daemon telemetry off
 
 The simplest way is **Settings > General > Privacy > Share usage analytics**.

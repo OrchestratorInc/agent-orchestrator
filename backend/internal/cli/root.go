@@ -45,10 +45,14 @@ func executeWithDeps(deps Deps, args []string) error {
 	}
 	cmd := NewRootCommand(deps)
 	cmd.SetArgs(args)
-	err := cmd.Execute()
+	executed, err := cmd.ExecuteC()
 	var ue usageError
 	if err != nil && errors.As(err, &ue) {
 		(&commandContext{deps: deps}).emitCLIUsageError(context.Background(), args, err)
+		var reported cloudReportedError
+		if _, path := usageErrorCommand(args); strings.HasPrefix(path, "ao cloud") && !errors.As(err, &reported) {
+			(&commandContext{deps: deps}).emitCloudCommand(context.Background(), strings.TrimPrefix(path, "ao "), deps.Now(), err)
+		}
 	}
 	var dry dryRunResult
 	if errors.As(err, &dry) {
@@ -56,6 +60,9 @@ func executeWithDeps(deps Deps, args []string) error {
 			return nil
 		}
 		return exitError{code: exitRefused, err: errors.New(dry.Error())}
+	}
+	if err != nil && cloudJSONErrors(executed, args) {
+		return cloudJSONError{err: err}
 	}
 	return err
 }
@@ -333,6 +340,9 @@ func NewRootCommand(deps Deps) *cobra.Command {
 	root.AddCommand(newHostsCommand(ctx))
 	root.AddCommand(newRemoteCommand(ctx))
 	root.AddCommand(newRemoteHostAliasCommand(ctx))
+	cloud := newCloudCommand(ctx)
+	ctx.instrumentCloudCommands(cloud)
+	root.AddCommand(cloud)
 	root.AddCommand(newDoctorCommand(ctx))
 	root.AddCommand(newTriageCommand(ctx))
 	root.AddCommand(newAgentCommand(ctx))
@@ -378,7 +388,7 @@ func NewRootCommand(deps Deps) *cobra.Command {
 
 	for _, cmd := range root.Commands() {
 		if hostCommands[cmd.Name()] {
-			cmd.PersistentFlags().StringVar(&ctx.host, "host", "", "Run on one of your account's machines, by name or ID from `ao hosts`")
+			cmd.PersistentFlags().StringVar(&ctx.host, "host", "", "Run on one of your account's machines, by name or ID from ao hosts")
 			cmd.PersistentFlags().BoolVar(&ctx.dryRun, "dry-run", false, "Say whether this caller may run the command, without running it")
 		}
 	}
@@ -395,6 +405,8 @@ type commandContext struct {
 	dryRun      bool
 	dry         *dryRunResult
 	fromSession string
+	// cloud is this command's Orchestrator Cloud connection, made once.
+	cloud *cloudConn
 	// browserResultObserver, when set, receives each successful browser
 	// command's structured result; `ao browser batch` uses it to judge steps.
 	browserResultObserver func(action string, result map[string]any)

@@ -157,6 +157,13 @@ var ciEnvVars = []string{
 	"BUILDKITE_AGENT_ID", "WOODPECKER", "HARNESS_BUILD_ID",
 }
 
+// IsCI reports whether getenv names a CI runner, by the same rules the
+// telemetry environment uses.
+func IsCI(getenv func(string) string) bool {
+	ci, _ := detectCI(getenv, func(string) bool { return false })
+	return ci
+}
+
 // detectCI classifies CI runners and containers independently. A development
 // container is not a CI runner. The frontend mirror is
 // frontend/src/shared/install-environment.ts.

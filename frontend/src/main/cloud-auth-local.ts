@@ -24,6 +24,7 @@ import {
 	withAuthMutation,
 	writeAuthStore,
 } from "./cloud-auth";
+import { cloudClientHeaders } from "./cloud-client-headers";
 
 const LOCAL_AUTH_PREFIX = "/api/cloud/v1/auth/local";
 /** Opaque tokens the local CP mints all carry this prefix (never a JWT). */
@@ -158,7 +159,7 @@ async function postLocalAuth(
 	try {
 		response = await fetchImpl(url, {
 			method: "POST",
-			headers: { "Content-Type": "application/json", Accept: "application/json" },
+			headers: { ...cloudClientHeaders(), "Content-Type": "application/json", Accept: "application/json" },
 			body: JSON.stringify(body),
 		});
 	} catch (error) {
@@ -264,7 +265,7 @@ export async function revokeLocalSession(
 	try {
 		await fetchImpl(`${normalizeCpUrl(session.cpBaseUrl)}${LOCAL_AUTH_PREFIX}/logout`, {
 			method: "POST",
-			headers: { Authorization: `Bearer ${session.accessToken}` },
+			headers: { ...cloudClientHeaders(), Authorization: `Bearer ${session.accessToken}` },
 		});
 	} catch {
 		// Ignore: revocation is best-effort.

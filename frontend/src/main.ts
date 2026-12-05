@@ -215,6 +215,7 @@ import { registerCloudShareIpc } from "./main/cloud-share-ipc";
 import { ShareLinkRecords } from "./main/cloud-share-links";
 import { registerSessionShareUrlsIpc, SessionShareUrls } from "./main/session-share-urls";
 import { createCloudAgentProxy } from "./main/cloud-agent-proxy";
+import { setCloudClientVersion } from "./main/cloud-client-headers";
 import { installCloudCpProxy } from "./main/cloud-cp-proxy";
 import { clearFolderImports, isChosenFolder, registerCloudFolderPushIpc, rememberChosenFolder } from "./main/cloud-folder-push";
 import { createControlPlaneUrlResolver } from "./main/cloud-control-plane-url";
@@ -4798,6 +4799,8 @@ installCloudLocalAuthIPC(cloudDataDir, notifyRenderersOfCloudSession);
 
 // Cloud control-plane proxy IPC — cloudCp:request/openStream/closeStream.
 // CP calls go through main so the WorkOS bearer token never reaches a renderer.
+// Every AO Cloud request names the app and its version (X-AO-Client).
+setCloudClientVersion(app.getVersion());
 const cloudCpProxy = installCloudCpProxy(cloudDataDir, cloudControlPlaneUrl);
 
 // A local folder added to a cloud workspace is uploaded from here, into the

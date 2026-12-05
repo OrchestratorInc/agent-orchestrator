@@ -29,6 +29,7 @@ var grantOpenRoutes = map[string]bool{
 	"GET /readyz":                              true,
 	"POST /internal/telemetry/cli-invoked":     true,
 	"POST /internal/telemetry/cli-usage-error": true,
+	"POST /internal/telemetry/cli-cloud":       true,
 	"GET /api/v1/access/whoami":                true,
 	"GET /api/v1/access/actions":               true,
 	"GET /api/v1/access/actions/{actionId}":    true,

@@ -47,6 +47,10 @@ type spawnOptions struct {
 	// repos are a bot's repos the worker works in. The bot is the calling
 	// session's; the daemon refuses repos that are not its own.
 	repos []string
+	// cloud starts the session in Orchestrator Cloud instead (`ao cloud
+	// session create`); org is its --org.
+	cloud bool
+	org   string
 }
 
 // spawnRequest mirrors the daemon's SpawnSessionRequest body for
@@ -102,6 +106,9 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 			"fresh isolated workspace. Git projects use worktrees; standalone agents use an Orchestrator-managed plain directory.",
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if opts.cloud {
+				return ctx.spawnCloud(cmd, opts)
+			}
 			if opts.standalone && strings.TrimSpace(opts.project) != "" {
 				return usageError{fmt.Errorf("--standalone and --project cannot be used together")}
 			}
@@ -322,6 +329,8 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 	f.BoolVar(&opts.review, "review", false, "Claim the PR to review it, not work on it: start with automatic CI and review-comment fixing and native auto-review off; implies --no-takeover (requires --claim-pr)")
 	f.BoolVar(&opts.skipAgentCheck, "skip-agent-check", false, "Skip CLI readiness warnings (the daemon still validates launch readiness)")
 	f.BoolVar(&opts.json, "json", false, "Output as JSON")
+	f.BoolVar(&opts.cloud, "cloud", false, "Start the session in Orchestrator Cloud (same as ao cloud session create; --project names a cloud project)")
+	f.StringVar(&opts.org, "org", "", "With --cloud: organization id or slug")
 	return cmd
 }
 

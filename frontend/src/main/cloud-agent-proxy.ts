@@ -10,6 +10,7 @@ import type { TLSSocket } from "node:tls";
 import { WebSocket, WebSocketServer } from "ws";
 import { agentBrowserRunning, agentViewerUrl, HOP_BY_HOP_HEADERS, listenOnStablePort } from "./agent-viewer";
 import { getCloudAccessToken } from "./cloud-auth";
+import { cloudClientHeaders } from "./cloud-client-headers";
 import { sameControlPlaneUrl, type ControlPlaneUrlResolver } from "./cloud-control-plane-url";
 import { parseCloudBaseUrl } from "./cloud-cp-proxy";
 import { previewCertificate } from "./preview-certificate";
@@ -142,6 +143,7 @@ export function createCloudAgentProxy(getDataDir: () => string, controlPlaneUrl?
 				if (!name.startsWith(":") && !STRIP_REQUEST_HEADERS.has(name)) headers[name] = value;
 			}
 			headers.authorization = `Bearer ${token}`;
+			for (const [name, value] of Object.entries(cloudClientHeaders())) headers[name.toLowerCase()] = value;
 			const fail = (error: Error): void => {
 				// The tab left (destroying the request reports an error): no one to answer.
 				if (left) return;
@@ -181,7 +183,7 @@ export function createCloudAgentProxy(getDataDir: () => string, controlPlaneUrl?
 			if (!token || socket.destroyed) return void socket.destroy();
 			const url = cpUrl(found.target, found.tail, found.search);
 			url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-			const upstream = new WebSocket(url, { headers: { authorization: `Bearer ${token}` }, perMessageDeflate: false, handshakeTimeout: 8_000 });
+			const upstream = new WebSocket(url, { headers: { authorization: `Bearer ${token}`, ...cloudClientHeaders() }, perMessageDeflate: false, handshakeTimeout: 8_000 });
 			let client: WebSocket | undefined;
 			// Unheard, a socket error would crash the main process; "close" follows it.
 			upstream.on("error", (error: Error) => warn(`control plane socket failed (${error.message})`));
@@ -268,7 +270,7 @@ export function createCloudAgentProxy(getDataDir: () => string, controlPlaneUrl?
 			if (notConnectedUntil.has(sessionKey)) return "";
 			const token = await bearer();
 			if (!token) return "";
-			const probe = await fetch(cpUrl(target, "stats"), { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(8_000) })
+			const probe = await fetch(cpUrl(target, "stats"), { headers: { authorization: `Bearer ${token}`, ...cloudClientHeaders() }, signal: AbortSignal.timeout(8_000) })
 				.catch(() => null);
 			if (probe?.status === 409) {
 				notConnectedUntil.set(sessionKey, Date.now() + retryAfterMs(probe.headers.get("retry-after")));

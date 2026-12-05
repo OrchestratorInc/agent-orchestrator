@@ -38,6 +38,93 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/auth/cli/token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Trades a WorkOS access token, the one the `ao` CLI gets from its device sign-in, for an AO CLI token pair. The WorkOS token is verified once, here; the CLI then keeps only the AO tokens. Both tokens are opaque: 32 random bytes in base62 with a type prefix (aoc_ access, aor_ refresh) and a 6-character CRC32 checksum suffix, stored by the control plane only as a SHA-256 digest and their last 4 characters. Nothing in them is signed, so they hold up against a quantum computer. The access token lives 1 hour. The refresh token rotates on every use, expires after 30 days unused and 90 days after this sign-in. 404 CLI_AUTH_DISABLED when the deployment has not turned CLI tokens on; the CLI then keeps calling with the WorkOS token as before. An aoc_ or aok_ bearer answers 401 TOKEN_INVALID: only a WorkOS token can be exchanged. The aoc_ token carries the WorkOS organization of the token it was exchanged from; for another WorkOS team organization, sign in again for it. The sign-in is also bound to that token's WorkOS session (sid): signing out of WorkOS everywhere ends it. 503 authentication_unavailable when WorkOS cannot be asked: retry; nothing was created. */
+        post: operations["exchangeCliToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/auth/cli/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Trades a CLI refresh token for a new pair; the old refresh token stops working (rotation). Presenting a refresh token that was already rotated answers 401 REFRESH_TOKEN_REUSED and revokes every token of that sign-in, as RFC 9700 describes: a stolen copy and the real one cannot both be used. An unknown, expired or revoked token answers 401 TOKEN_INVALID. Every refresh, like every use of an aoc_ token, is held to WorkOS (its answer cached about 5 minutes): a person removed from the WorkOS organization, deleted, or whose WorkOS session was revoked gets 401 TOKEN_INVALID, and the sign-in is ended for good (sign in again). 503 authentication_unavailable when WorkOS cannot be asked and there is no recent answer: retry; nothing is revoked, so a client keeps the sign-in. */
+        post: operations["refreshCliToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/auth/cli/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Signs a CLI sign-in out: the refresh token in the body, or the CLI access token in the Authorization header, and every token of the same sign-in stop working. Revoking a token that is already unknown, expired or revoked also answers 204, so `ao cloud logout` can always finish. It leaves the automations the sign-in saved and the service keys it made alone (revokeCliSession and a refresh-token reuse do not). */
+        post: operations["revokeCliToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/me/cli-sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The caller's live CLI sign-ins, newest first. current marks the one the request's access token belongs to. */
+        get: operations["listCliSessions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/me/cli-sessions/{cliSessionId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cliSessionId: components["parameters"]["CliSessionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** @description Signs one of the caller's CLI sign-ins out, as revokeCliToken does, and, as a refresh-token reuse does, also turns off the automations that sign-in saved and revokes the service keys it made. */
+        delete: operations["revokeCliSession"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/me/providers": {
         parameters: {
             query?: never;
@@ -1095,6 +1182,7 @@ export interface paths {
         };
         get: operations["listSessions"];
         put?: never;
+        /** @description Starts a session. An Idempotency-Key replay answers the same session (201) and is not recorded or counted again. */
         post: operations["createSession"];
         delete?: never;
         options?: never;
@@ -1155,6 +1243,26 @@ export interface paths {
         put?: never;
         /** @description Restores a deleted session under the same id: it is no longer terminated and a new sandbox is provisioned, which resumes the conversation and work captured before the delete. The provisioning happens after the response. */
         post: operations["restoreSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Wakes a session whose sandbox was paused while idle; the app asks when a session is opened. A session that ended is brought back with restoreSession instead. The wake happens after the response. */
+        post: operations["resumeSession"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3119,6 +3227,7 @@ export interface paths {
         /** @description Lists this orchestrator's direct child sessions with their pull requests. Terminated children are hidden unless includeTerminated. */
         get: operations["listWorkerChildren"];
         put?: never;
+        /** @description Starts a worker under this orchestrator. A worker of an orchestrator a service key started runs as that key too: when the key is revoked or expired, or its creator is no longer an owner or admin, this answers 403 SERVICE_KEY_REVOKED and starts nothing. */
         post: operations["createWorkerChild"];
         delete?: never;
         options?: never;
@@ -3373,6 +3482,123 @@ export interface paths {
          *      */
         get: operations["getOrgBilling"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/billing/checkout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description A Stripe Checkout page that subscribes the organization to a plan from getOrgBilling's plans (or changes it), monthly unless interval is year. A plan with trialDays starts its free trial there. Owners and admins only. */
+        post: operations["createBillingCheckout"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/billing/portal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description A Stripe billing portal page for the organization's subscription: payment method, invoices and cancelling (flow cancel goes straight to it). Owners and admins only. */
+        post: operations["createBillingPortal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/billing/usage/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Uses one of the plan's manual resets of the rolling usage window (BillingUsage.manualResetsAllowed) and answers the new summary. */
+        post: operations["resetBillingUsage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/service-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        /** @description The organization's service keys, revoked ones included, newest first. Organization owners and admins only (403 forbidden for a member, 403 SERVICE_KEY_FORBIDDEN for a service key). */
+        get: operations["listServiceKeys"];
+        put?: never;
+        /** @description Makes a service key (aok_) for scripts and CI. It acts with member rights in this one organization and cannot manage keys, members, billing or organization settings (403 SERVICE_KEY_FORBIDDEN). Sessions it starts belong to the key's creator and record the key (Session.createdVia). The secret is in this response only; the control plane keeps its SHA-256 digest and last 4 characters. Organization owners and admins only, signed in with WorkOS in the last 10 minutes (sudo mode, see SudoModeForbidden). */
+        post: operations["createServiceKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/service-keys/{keyId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                keyId: components["parameters"]["ServiceKeyId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** @description Revokes a service key at once; calls with it answer 401 TOKEN_INVALID. Revoking a revoked key also answers 204. Organization owners and admins only; no fresh sign-in is needed. */
+        delete: operations["revokeServiceKey"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/limits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        /** @description The organization's own budget limits, on top of its plan. Any member may read them. null is no extra limit. */
+        get: operations["getOrgLimits"];
+        /** @description Replaces the organization's limits. Organization owners and admins only, signed in with WorkOS in the last 10 minutes (sudo mode, see SudoModeForbidden). The control plane enforces them, with a service key's own limits, when a session is created or resumed and when an orchestrator starts a worker: 429 ACTIVE_SESSION_LIMIT_REACHED or 429 DAILY_MINUTES_LIMIT_REACHED (see ActiveSessionLimitReached). */
+        put: operations["putOrgLimits"];
         post?: never;
         delete?: never;
         options?: never;
@@ -3674,6 +3900,144 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * @description The AO client a request names in X-AO-Client.
+         * @enum {string}
+         */
+        AOClientKind: "desktop" | "web" | "cli";
+        /** @enum {string} */
+        AOClientContext: "interactive" | "ci" | "agent" | "script";
+        /** @description Both fields are optional; an empty body is accepted. */
+        CliTokenRequest: {
+            /** @description The machine's name, shown in the user's list of CLI sign-ins; trimmed to 100 printable characters. */
+            deviceName?: string;
+            /** @description The CLI's version; kept only when it matches ^[0-9A-Za-z][0-9A-Za-z.+_-]{0,31}$. */
+            clientVersion?: string;
+        };
+        CliRefreshRequest: {
+            refreshToken: string;
+        };
+        CliRevokeRequest: {
+            refreshToken?: string;
+        };
+        CliTokenPair: {
+            /** @description An aoc_ token for the Authorization header, valid 1 hour. */
+            accessToken: string;
+            /** Format: date-time */
+            accessTokenExpiresAt: string;
+            /** @description An aor_ token for refreshCliToken; it works once. */
+            refreshToken: string;
+            /**
+             * Format: date-time
+             * @description When the refresh token stops working if unused (30 days), never later than 90 days after the sign-in.
+             */
+            refreshTokenExpiresAt: string;
+            /**
+             * Format: uuid
+             * @description The CLI sign-in, as listCliSessions lists it.
+             */
+            sessionId: string;
+        };
+        CliSession: {
+            /** Format: uuid */
+            id: string;
+            deviceName: string;
+            clientVersion: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            lastUsedAt?: string;
+            /** @description The sign-in the request's own access token belongs to. */
+            current: boolean;
+        };
+        CliSessionList: {
+            sessions: components["schemas"]["CliSession"][];
+        };
+        /** @description A service key's own limits, combined with the organization's: a session the key starts (or a worker an orchestrator it started spawns) must fit both. null is no extra limit; 0 allows none. */
+        ServiceKeyLimits: {
+            maxActiveSessions?: number | null;
+            maxSessionMinutesPerDay?: number | null;
+        };
+        ServiceKey: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @description The secret's last 4 characters, to tell keys apart. */
+            last4: string;
+            /**
+             * Format: uuid
+             * @description The AO user who made the key; sessions the key starts are theirs.
+             */
+            createdBy: string;
+            /** @description The creator's display name, when known. */
+            createdByName?: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            expiresAt: string;
+            /** Format: date-time */
+            lastUsedAt?: string | null;
+            /** Format: date-time */
+            revokedAt?: string | null;
+            limits: components["schemas"]["ServiceKeyLimits"];
+        };
+        ServiceKeyList: {
+            keys: components["schemas"]["ServiceKey"][];
+        };
+        CreateServiceKeyInput: {
+            name: string;
+            /** @default 90 */
+            expiresInDays: number;
+            limits?: components["schemas"]["ServiceKeyLimits"];
+        };
+        CreatedServiceKey: {
+            key: components["schemas"]["ServiceKey"];
+            /** @description The aok_ secret. Returned only here; store it in your CI's secret store as AO_API_KEY. */
+            secret: string;
+        };
+        /** @description An organization's own budget limits for scripts and the app alike, on top of its plan. null is no extra limit; 0 allows none. A maxSessionMinutesPerDay set without maxActiveSessions comes with an effective maxActiveSessions of 5 for the same scope (an organization or a service key), so a 429 ACTIVE_SESSION_LIMIT_REACHED can show limit 5 while this object still reads null. */
+        OrgLimits: {
+            /** @description Sessions whose sandbox is meant to run at once, any provider, orchestrators included; a paused session holds no slot. */
+            maxActiveSessions: number | null;
+            /** @description Metered session minutes the organization may run per UTC day. */
+            maxSessionMinutesPerDay: number | null;
+        };
+        /** @description ErrorEnvelope.details of a 429 ACTIVE_SESSION_LIMIT_REACHED. */
+        ActiveSessionLimitReachedDetails: {
+            /**
+             * @description Whose limit was reached.
+             * @enum {string}
+             */
+            scope: "org" | "service_key";
+            limit: number;
+            active: number;
+        };
+        /** @description ErrorEnvelope.details of a 429 DAILY_MINUTES_LIMIT_REACHED. */
+        DailyMinutesLimitReachedDetails: {
+            /**
+             * @description Whose limit was reached.
+             * @enum {string}
+             */
+            scope: "org" | "service_key";
+            limit: number;
+            used: number;
+            /**
+             * Format: date-time
+             * @description The next 00:00 UTC.
+             */
+            resetsAt: string;
+        };
+        /** @description How the session was started. kind service_key names the key (the session still belongs to the key's creator). client is the client the control plane resolved for the create: service_key for an aok_ token, cli for an aoc_ token, else the X-AO-Client header when it is desktop, web or cli, and unknown otherwise; orchestrator for a worker an orchestrator started and automation for an automation run. Older sessions and older control planes leave it out. */
+        SessionCreatedVia: {
+            /** @enum {string} */
+            kind: "user" | "service_key";
+            /** Format: uuid */
+            keyId?: string;
+            /** @enum {string} */
+            client?: "desktop" | "web" | "cli" | "service_key" | "orchestrator" | "automation" | "unknown";
+            clientContext?: components["schemas"]["AOClientContext"];
+            clientVersion?: string;
+        };
         /** @description A finished move export: the pushed branch, in the shape an AO daemon's move/import takes. */
         SessionMoveExport: {
             /**
@@ -3795,6 +4159,13 @@ export interface components {
             features: string[];
             /** @description Plans the organization can choose, cheapest first; empty unless billingMode is self_serve. */
             plans: components["schemas"]["PlanOffer"][];
+        };
+        BillingLink: {
+            /**
+             * Format: uri
+             * @description A Stripe page to open in a browser.
+             */
+            url: string;
         };
         /** @description A plan's limits, from its Stripe product metadata. */
         PlanLimits: {
@@ -4264,6 +4635,26 @@ export interface components {
             agentSwitchHarnesses?: components["schemas"]["CloudAgentHarness"][];
             /** @description The control plane keeps several accounts per coding agent (listAgentAccounts) and moves a session between them (switchSessionAgentAccount). Absent or false otherwise. */
             agentAccounts?: boolean;
+            /**
+             * @description What the request authenticated with: a WorkOS access token, an aoc_ CLI access token, an aok_ service key, or a development stack's local sign-in. Absent from older control planes.
+             * @enum {string}
+             */
+            authKind?: "workos" | "cli_token" | "service_key" | "local";
+            /**
+             * Format: uuid
+             * @description The CLI sign-in (listCliSessions) an aoc_ caller belongs to; null otherwise.
+             */
+            cliSessionId?: string | null;
+            /** @description The service key the request authenticated with, when authKind is service_key; null otherwise. user is then the key's creator and organizations lists only the key's organization, with role member. */
+            serviceKey?: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+                /** Format: uuid */
+                orgId: string;
+                /** Format: date-time */
+                expiresAt?: string;
+            } | null;
         };
         /** @enum {string} */
         AgentCapability: "interface.chat" | "interface.tui" | "model.catalog" | "model.custom" | "attachments" | "browser.preview" | "review.execute" | "session.resume";
@@ -4634,7 +5025,7 @@ export interface components {
             startedAt?: string;
             /** Format: date-time */
             finishedAt?: string;
-            /** @description Why a skipped, failed or timed_out run did not finish: a skip's code (AutomationRunStatus), TIMED_OUT, AGENT_FAILED (the run's turn failed), STOPPED (someone stopped the run's turn in its session), SESSION_ENDED (its session was deleted first), SESSION_MOVED (failed: someone moved the run's session to another machine before it finished; it does not count toward consecutiveFailures), SESSION_MOVING (skipped: a session of the automation's runs is moving to another machine), START_FAILED, or the create-session refusal's own code (such as agent_provider_required when the person it runs as has no valid credential for the harness, forbidden when they are no longer an active member of the organization, or PLAN_REQUIRED when the organization has no active plan). Clients show errorMessage for a code they do not know. */
+            /** @description Why a skipped, failed or timed_out run did not finish: a skip's code (AutomationRunStatus), TIMED_OUT, AGENT_FAILED (the run's turn failed), STOPPED (someone stopped the run's turn in its session), SESSION_ENDED (its session was deleted first), SESSION_MOVED (failed: someone moved the run's session to another machine before it finished; it does not count toward consecutiveFailures), SESSION_MOVING (skipped: a session of the automation's runs is moving to another machine), START_FAILED, or the create-session refusal's own code (such as agent_provider_required when the person it runs as has no valid credential for the harness, forbidden when they are no longer an active member of the organization, PLAN_REQUIRED when the organization has no active plan, or SERVICE_KEY_REVOKED when the service key the automation was saved with is revoked or expired, or its creator is no longer an owner or admin). Clients show errorMessage for a code they do not know. */
             errorCode?: string;
             /** @description The reason in words, for a person to read. */
             errorMessage?: string;
@@ -4678,9 +5069,9 @@ export interface components {
             };
             /** Format: uuid */
             createdByUserId?: string;
-            /** @description Scheduled runs in a row that failed or timed out (a run failed with SESSION_MOVED, its session moved to another machine, does not count); a completed scheduled run resets it, and skipped and manual runs leave it. At 5 the automation is turned off. A scheduled run refused with agent_provider_required, forbidden or PLAN_REQUIRED turns it off at once. */
+            /** @description Scheduled runs in a row that failed or timed out (a run failed with SESSION_MOVED, its session moved to another machine, does not count); a completed scheduled run resets it, and skipped and manual runs leave it. At 5 the automation is turned off. A scheduled run refused with agent_provider_required, forbidden, PLAN_REQUIRED or SERVICE_KEY_REVOKED turns it off at once. */
             consecutiveFailures: number;
-            /** @description Why it was turned off automatically, such as after 5 scheduled runs in a row that failed or timed out, in words for a person to read. Absent while enabled or turned off by a person. A scheduled run refused because the person it runs as has no valid credential for the harness (agent_provider_required) or is no longer in the organization (forbidden), or because the organization has no active plan (PLAN_REQUIRED, whether it would start a new session or wake a kept one), turns the automation off at once. Deleting a project turns its automations off at once, with "Turned off: its project was deleted. Delete the automation, or move its prompt to another project."; such an automation can only be deleted (409 AUTOMATION_PROJECT_DELETED to a change or Run now). */
+            /** @description Why it was turned off automatically, such as after 5 scheduled runs in a row that failed or timed out, in words for a person to read. Absent while enabled or turned off by a person. A scheduled run refused because the person it runs as has no valid credential for the harness (agent_provider_required) or is no longer in the organization (forbidden), or because the organization has no active plan (PLAN_REQUIRED, whether it would start a new session or wake a kept one), or because the service key it was saved with is revoked or expired or its creator is no longer an owner or admin (SERVICE_KEY_REVOKED), turns the automation off at once. Ending the CLI sign-in it was saved with (revokeCliSession, or a refresh-token reuse) turns it off as well. Deleting a project turns its automations off at once, with "Turned off: its project was deleted. Delete the automation, or move its prompt to another project."; such an automation can only be deleted (409 AUTOMATION_PROJECT_DELETED to a change or Run now). */
             disabledReason?: string;
             /** @description Whether the caller is notified of its runs. */
             subscribed: boolean;
@@ -6216,6 +6607,7 @@ export interface components {
              * @description The automation run the session was started for. Such a session is shared only to watch (viewer access), with teams and by link; other shares are refused with AUTOMATION_SESSION_VIEW_ONLY.
              */
             automationRunId?: string;
+            createdVia?: components["schemas"]["SessionCreatedVia"];
             /**
              * Format: uuid
              * @description The person who started the session (for a spawned worker, its orchestrator's). Only they share its files as public links (shareSessionArtifact) and change them (saveSessionArtifact, restoreSessionArtifactVersion, deleteSessionArtifact); every other member of the organization sees them read-only. Omitted when none is on record.
@@ -8223,6 +8615,99 @@ export interface components {
                 "application/json": components["schemas"]["ErrorEnvelope"];
             };
         };
+        /** @description TOKEN_INVALID: the bearer token is unknown, expired or revoked. The answer is the same in every case, so it never says which. */
+        TokenInvalid: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ErrorEnvelope"];
+            };
+        };
+        /** @description REFRESH_TOKEN_REUSED: the refresh token was already rotated, so every token of its sign-in is now revoked; sign in again. TOKEN_INVALID: the refresh token is unknown, expired or revoked. */
+        RefreshTokenRejected: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ErrorEnvelope"];
+            };
+        };
+        /** @description CLI_AUTH_DISABLED: the deployment has not turned on CLI tokens and service keys (AO_CLOUD_CLI_AUTH). Clients keep using the WorkOS token. */
+        CliAuthDisabled: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ErrorEnvelope"];
+            };
+        };
+        /** @description ORG_LIMITS_DISABLED: the deployment has not turned on organization limits (AO_CLOUD_ORG_LIMITS); nothing beyond the plan is enforced. */
+        OrgLimitsDisabled: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ErrorEnvelope"];
+            };
+        };
+        /** @description SERVICE_KEY_FORBIDDEN: a service key called a route it may not use (see bearerAuth). ORG_ADMIN_REQUIRED: the caller is not an organization owner or admin. */
+        ServiceKeyForbidden: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ErrorEnvelope"];
+            };
+        };
+        /** @description A sensitive change (sudo mode, see bearerAuth). REAUTH_REQUIRED: the bearer is not a WorkOS access token issued in the last 10 minutes; an aoc_ CLI token always gets it. Sign in again with WorkOS (the CLI runs its device sign-in) and retry this one request with the new WorkOS access token as the bearer; a client never stores that token. SERVICE_KEY_FORBIDDEN: an aok_ service key, which can never make the change. ORG_ADMIN_REQUIRED: the caller is not an organization owner or admin. */
+        SudoModeForbidden: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ErrorEnvelope"];
+            };
+        };
+        /** @description ORG_ADMIN_REQUIRED: the request sets a project's admin-only settings (Setup and Cleanup commands, agent rules, repositories, start folder, working folder or issue intake) and the caller is a member or a service key, which acts with member rights; the message says which. Only organization owners and admins, signed in, can. */
+        ProjectAdminSettingsForbidden: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ErrorEnvelope"];
+            };
+        };
+        /** @description authentication_unavailable: the control plane could not ask WorkOS whether the sign-in or key still stands, and has no recent answer. Retry shortly. Nothing was revoked: a client keeps its sign-in. */
+        AuthenticationUnavailable: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ErrorEnvelope"];
+            };
+        };
+        /** @description The organization's own limits (getOrgLimits), or the calling service key's, refuse a new start or a wake; running sessions are never paused by them. ACTIVE_SESSION_LIMIT_REACHED: maxActiveSessions is reached (sessions whose sandbox is meant to run; a paused one holds no slot); details is ActiveSessionLimitReachedDetails. DAILY_MINUTES_LIMIT_REACHED: today's (UTC) metered session minutes reached maxSessionMinutesPerDay; details is DailyMinutesLimitReachedDetails, with a Retry-After header. The plan's own refusals keep their codes (SESSION_LIMIT_REACHED is the plan's total-sessions refusal). */
+        ActiveSessionLimitReached: {
+            headers: {
+                /** @description Seconds until the next UTC day, for DAILY_MINUTES_LIMIT_REACHED. */
+                "Retry-After"?: number;
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ErrorEnvelope"];
+            };
+        };
+        /** @description rate_limited: more than 30 calls a minute from one address to this route. Retry after the Retry-After header's seconds. */
+        CliAuthRateLimited: {
+            headers: {
+                "Retry-After"?: number;
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ErrorEnvelope"];
+            };
+        };
     };
     parameters: {
         /** @description The link's public ID, the slug of an ArtifactShare. */
@@ -8266,6 +8751,14 @@ export interface components {
          *     Reusing it with a different command returns an IDEMPOTENCY_CONFLICT.
          *      */
         IdempotencyKey: string;
+        CliSessionId: string;
+        ServiceKeyId: string;
+        /** @description Which AO client made the call, for the control plane's own usage counts. Every request from the `ao` CLI, the desktop app and the cloud web app sends it. The control plane trusts only these values and records anything else as unknown; a request with an aok_ service key counts as service_key and one with an aoc_ CLI token as cli whatever this says. */
+        AOClient: components["schemas"]["AOClientKind"];
+        /** @description The client's version, for example 0.16.0 or 0.16.0-nightly.3. Any other shape is ignored. */
+        AOClientVersion: string;
+        /** @description How the `ao` CLI was run: ci (a known CI environment variable such as CI or GITHUB_ACTIONS is set), agent (inside an AO session or another coding agent), script (no terminal), or interactive. Only the CLI sends it. */
+        AOClientContext: components["schemas"]["AOClientContext"];
     };
     requestBodies: never;
     headers: never;
@@ -8364,6 +8857,151 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            default: components["responses"]["Error"];
+        };
+    };
+    exchangeCliToken: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Which AO client made the call, for the control plane's own usage counts. Every request from the `ao` CLI, the desktop app and the cloud web app sends it. The control plane trusts only these values and records anything else as unknown; a request with an aok_ service key counts as service_key and one with an aoc_ CLI token as cli whatever this says. */
+                "X-AO-Client"?: components["parameters"]["AOClient"];
+                /** @description The client's version, for example 0.16.0 or 0.16.0-nightly.3. Any other shape is ignored. */
+                "X-AO-Client-Version"?: components["parameters"]["AOClientVersion"];
+                /** @description How the `ao` CLI was run: ci (a known CI environment variable such as CI or GITHUB_ACTIONS is set), agent (inside an AO session or another coding agent), script (no terminal), or interactive. Only the CLI sends it. */
+                "X-AO-Client-Context"?: components["parameters"]["AOClientContext"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CliTokenRequest"];
+            };
+        };
+        responses: {
+            /** @description The new CLI sign-in. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CliTokenPair"];
+                };
+            };
+            401: components["responses"]["TokenInvalid"];
+            404: components["responses"]["CliAuthDisabled"];
+            429: components["responses"]["CliAuthRateLimited"];
+            503: components["responses"]["AuthenticationUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    refreshCliToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CliRefreshRequest"];
+            };
+        };
+        responses: {
+            /** @description The rotated pair. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CliTokenPair"];
+                };
+            };
+            401: components["responses"]["RefreshTokenRejected"];
+            404: components["responses"]["CliAuthDisabled"];
+            429: components["responses"]["CliAuthRateLimited"];
+            503: components["responses"]["AuthenticationUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    revokeCliToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["CliRevokeRequest"];
+            };
+        };
+        responses: {
+            /** @description The sign-in is revoked. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description invalid_request, neither a refresh token in the body nor a bearer token. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: components["responses"]["CliAuthDisabled"];
+            429: components["responses"]["CliAuthRateLimited"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listCliSessions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's CLI sign-ins. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CliSessionList"];
+                };
+            };
+            404: components["responses"]["CliAuthDisabled"];
+            default: components["responses"]["Error"];
+        };
+    };
+    revokeCliSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cliSessionId: components["parameters"]["CliSessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The sign-in is revoked. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["CliAuthDisabled"];
             default: components["responses"]["Error"];
         };
     };
@@ -9421,6 +10059,7 @@ export interface operations {
                     };
                 };
             };
+            403: components["responses"]["ProjectAdminSettingsForbidden"];
             default: components["responses"]["Error"];
         };
     };
@@ -9527,6 +10166,7 @@ export interface operations {
                     "application/json": components["schemas"]["ProjectResponse"];
                 };
             };
+            403: components["responses"]["ProjectAdminSettingsForbidden"];
             default: components["responses"]["Error"];
         };
     };
@@ -10042,6 +10682,7 @@ export interface operations {
                     };
                 };
             };
+            403: components["responses"]["ProjectAdminSettingsForbidden"];
             default: components["responses"]["Error"];
         };
     };
@@ -10106,6 +10747,7 @@ export interface operations {
                     "application/json": components["schemas"]["ProjectResponse"];
                 };
             };
+            403: components["responses"]["ProjectAdminSettingsForbidden"];
             default: components["responses"]["Error"];
         };
     };
@@ -10141,6 +10783,7 @@ export interface operations {
                     };
                 };
             };
+            429: components["responses"]["ActiveSessionLimitReached"];
             default: components["responses"]["Error"];
         };
     };
@@ -10468,6 +11111,7 @@ export interface operations {
                     };
                 };
             };
+            429: components["responses"]["ActiveSessionLimitReached"];
             default: components["responses"]["Error"];
         };
     };
@@ -10646,6 +11290,40 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            429: components["responses"]["ActiveSessionLimitReached"];
+            default: components["responses"]["Error"];
+        };
+    };
+    resumeSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The resume was requested. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        session: {
+                            /** Format: uuid */
+                            id: string;
+                            sandboxProvider?: string;
+                            desiredState?: string;
+                            observedState?: string;
+                        };
+                    };
+                };
+            };
+            429: components["responses"]["ActiveSessionLimitReached"];
             default: components["responses"]["Error"];
         };
     };
@@ -11815,7 +12493,7 @@ export interface operations {
             };
             /** @description `validation_error`: a field is invalid. For a mention, details.field is `mentions` and details.reason says why: `unknown` (no such person or team in the workspace), `no_access` (the person can't open the session), `outside_session` (a guest named someone who isn't in the session, or a team), `too_many` (more than 20), or `team_too_large` (the teams named, with the people named, reach more than 100 people, counted before access is checked). Nothing is appended. */
             422: components["responses"]["ValidationError"];
-            /** @description `rate_limited`: the request carries mentions and the caller sent 20 messages, steers and comments with mentions in this session within 10 minutes. Retry-After says when to try again. Nothing is stored. Requests without mentions are not limited. */
+            /** @description `rate_limited`: the request carries mentions and the caller sent 20 messages, steers and comments with mentions in this session within 10 minutes. Retry-After says when to try again. Nothing is stored. Requests without mentions are not limited. Also ACTIVE_SESSION_LIMIT_REACHED or DAILY_MINUTES_LIMIT_REACHED when the message would wake a paused session past the organization's or the service key's own limits (see ActiveSessionLimitReached). */
             429: {
                 headers: {
                     /** @description Seconds until the caller may send mentions in this session again. */
@@ -14439,6 +15117,235 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            default: components["responses"]["Error"];
+        };
+    };
+    createBillingCheckout: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    plan: string;
+                    /** @enum {string} */
+                    interval?: "month" | "year";
+                };
+            };
+        };
+        responses: {
+            /** @description The page to open in a browser. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingLink"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createBillingPortal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    flow?: "cancel";
+                };
+            };
+        };
+        responses: {
+            /** @description The page to open in a browser. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingLink"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    resetBillingUsage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmptyObject"];
+            };
+        };
+        responses: {
+            /** @description The organization's billing summary after the reset. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingSummary"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listServiceKeys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The organization's service keys. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceKeyList"];
+                };
+            };
+            403: components["responses"]["ServiceKeyForbidden"];
+            404: components["responses"]["CliAuthDisabled"];
+            default: components["responses"]["Error"];
+        };
+    };
+    createServiceKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateServiceKeyInput"];
+            };
+        };
+        responses: {
+            /** @description The new key and its secret, shown once. */
+            201: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedServiceKey"];
+                };
+            };
+            403: components["responses"]["SudoModeForbidden"];
+            404: components["responses"]["CliAuthDisabled"];
+            /** @description SERVICE_KEY_LIMIT, the organization already has 100 live (unrevoked, unexpired) keys. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    revokeServiceKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                keyId: components["parameters"]["ServiceKeyId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The key is revoked. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: components["responses"]["ServiceKeyForbidden"];
+            404: components["responses"]["CliAuthDisabled"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getOrgLimits: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The organization's limits. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrgLimits"];
+                };
+            };
+            404: components["responses"]["OrgLimitsDisabled"];
+            default: components["responses"]["Error"];
+        };
+    };
+    putOrgLimits: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrgLimits"];
+            };
+        };
+        responses: {
+            /** @description The organization's limits. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrgLimits"];
+                };
+            };
+            403: components["responses"]["SudoModeForbidden"];
+            404: components["responses"]["OrgLimitsDisabled"];
             default: components["responses"]["Error"];
         };
     };

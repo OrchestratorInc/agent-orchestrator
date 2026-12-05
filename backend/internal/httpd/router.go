@@ -366,6 +366,53 @@ func mountTelemetry(r chi.Router, cfg config.Config, sink ports.EventSink) {
 		})
 		w.WriteHeader(http.StatusAccepted)
 	})
+	// The CLI's Orchestrator Cloud usage events (ao.cli.cloud_command,
+	// ao.cli.cloud_session_created, ao.cli.login). Only the allowlisted
+	// properties with closed values pass; the distinct id may only be a
+	// WorkOS user id, a hashed service key id or empty (this install).
+	r.Post("/internal/telemetry/cli-cloud", func(w http.ResponseWriter, req *http.Request) {
+		if !localControlRequest(req) {
+			envelope.WriteJSON(w, http.StatusForbidden, map[string]any{
+				"status":  "forbidden",
+				"service": daemonmeta.ServiceName,
+			})
+			return
+		}
+		var body cliCloudEventRequest
+		dec := json.NewDecoder(io.LimitReader(req.Body, 16<<10))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&body); err != nil {
+			envelope.WriteAPIError(w, req, http.StatusBadRequest, "bad_request", "INVALID_JSON", "request body must be valid JSON", nil)
+			return
+		}
+		if !telemetrymeta.IsCLICloudEvent(body.Event) {
+			envelope.WriteAPIError(w, req, http.StatusBadRequest, "bad_request", "UNKNOWN_EVENT", "event is not a CLI cloud event", nil)
+			return
+		}
+		ev := ports.TelemetryEvent{
+			Name:       body.Event,
+			Source:     "cli",
+			OccurredAt: time.Now().UTC(),
+			Level:      ports.TelemetryLevelInfo,
+			RequestID:  middleware.GetReqID(req.Context()),
+			Payload:    telemetrymeta.SanitizeCLICloudEvent(body.Event, body.Properties),
+		}
+		if telemetrymeta.ValidCLIDistinctID(body.DistinctID) {
+			ev.DistinctID = body.DistinctID
+		}
+		if telemetrymeta.ValidCLIOrgID(body.OrgID) {
+			ev.Groups = map[string]string{"organization": body.OrgID}
+		}
+		sink.Emit(req.Context(), ev)
+		w.WriteHeader(http.StatusAccepted)
+	})
+}
+
+type cliCloudEventRequest struct {
+	Event      string         `json:"event"`
+	DistinctID string         `json:"distinctId"`
+	OrgID      string         `json:"orgId"`
+	Properties map[string]any `json:"properties"`
 }
 
 type telemetryIdentityRequest struct {

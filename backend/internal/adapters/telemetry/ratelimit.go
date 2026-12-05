@@ -54,6 +54,8 @@ type RateLimitedSink struct {
 	// cap still applies.
 	skipMinute map[string]struct{}
 	usageDay   map[string]struct{}
+	// dayLimits sets a daily ceiling for named events (UseDailyLimit).
+	dayLimits map[string]int
 
 	mu      sync.Mutex
 	minutes map[string]*rateWindow
@@ -79,6 +81,7 @@ func NewRateLimitedSink(next ports.EventSink, aggregatedNames []string) *RateLim
 		aggregated: aggregated,
 		skipMinute: map[string]struct{}{},
 		usageDay:   map[string]struct{}{},
+		dayLimits:  map[string]int{},
 		minutes:    make(map[string]*rateWindow),
 		days:       make(map[string]*rateWindow),
 	}
@@ -93,6 +96,18 @@ func (s *RateLimitedSink) UseUsageDailyWindow(names ...string) {
 	defer s.mu.Unlock()
 	for _, name := range names {
 		s.usageDay[name] = struct{}{}
+	}
+}
+
+// UseDailyLimit sets the daily ceiling of the named events.
+func (s *RateLimitedSink) UseDailyLimit(limit int, names ...string) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, name := range names {
+		s.dayLimits[name] = limit
 	}
 }
 
@@ -133,6 +148,9 @@ func (s *RateLimitedSink) reserve(name string, now time.Time) bool {
 	}
 	if _, ok := s.usageDay[name]; ok {
 		dayLimit = eventsPerNamePerDayUsage
+	}
+	if limit, ok := s.dayLimits[name]; ok {
+		dayLimit = limit
 	}
 	return reserveWindow(s.days, name, now, 24*time.Hour, dayLimit)
 }

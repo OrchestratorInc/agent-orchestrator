@@ -11,6 +11,13 @@ info:
     orchestration, and durable workspace and terminal transport.
     This is the currently documented Cloud API subset; broader route parity is
     tracked in https://github.com/Untrivial-ai/agent-orchestrator/issues/6220.
+
+    Client identification: every request from an AO client names it with
+    X-AO-Client (desktop, web or cli) and X-AO-Client-Version; the `ao` CLI
+    also sends X-AO-Client-Context and a User-Agent of the form
+    `ao-cli/<version> (<os>; <arch>)`. See the AOClient, AOClientVersion and
+    AOClientContext parameters. They only feed usage counts; nothing is
+    authorized by them.
 security:
   - bearerAuth: []
 tags:
@@ -34,6 +41,7 @@ tags:
   - name: Push Devices
   - name: Billing
   - name: Automations
+  - name: Auth
 paths:
   /api/cloud/v1/me:
     get:
@@ -127,6 +135,178 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/auth/cli/token:
+    post:
+      operationId: exchangeCliToken
+      tags: [Auth]
+      description: >-
+        Trades a WorkOS access token, the one the `ao` CLI gets from its
+        device sign-in, for an AO CLI token pair. The WorkOS token is
+        verified once, here; the CLI then keeps only the AO tokens. Both
+        tokens are opaque: 32 random bytes in base62 with a type prefix
+        (aoc_ access, aor_ refresh) and a 6-character CRC32 checksum
+        suffix, stored by the control plane only as a SHA-256 digest and
+        their last 4 characters. Nothing in them is signed, so they hold up
+        against a quantum computer. The access token lives 1 hour. The
+        refresh token rotates on every use, expires after 30 days unused and
+        90 days after this sign-in. 404 CLI_AUTH_DISABLED when the
+        deployment has not turned CLI tokens on; the CLI then keeps calling
+        with the WorkOS token as before. An aoc_ or aok_ bearer answers 401
+        TOKEN_INVALID: only a WorkOS token can be exchanged. The aoc_ token
+        carries the WorkOS organization of the token it was exchanged from;
+        for another WorkOS team organization, sign in again for it. The
+        sign-in is also bound to that token's WorkOS session (sid): signing
+        out of WorkOS everywhere ends it. 503 authentication_unavailable
+        when WorkOS cannot be asked: retry; nothing was created.
+      parameters:
+        - $ref: "#/components/parameters/AOClient"
+        - $ref: "#/components/parameters/AOClientVersion"
+        - $ref: "#/components/parameters/AOClientContext"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CliTokenRequest"
+      responses:
+        "200":
+          description: The new CLI sign-in.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CliTokenPair"
+        "401":
+          $ref: "#/components/responses/TokenInvalid"
+        "429":
+          $ref: "#/components/responses/CliAuthRateLimited"
+        "404":
+          $ref: "#/components/responses/CliAuthDisabled"
+        "503":
+          $ref: "#/components/responses/AuthenticationUnavailable"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/auth/cli/refresh:
+    post:
+      operationId: refreshCliToken
+      tags: [Auth]
+      security: []
+      description: >-
+        Trades a CLI refresh token for a new pair; the old refresh token
+        stops working (rotation). Presenting a refresh token that was
+        already rotated answers 401 REFRESH_TOKEN_REUSED and revokes every
+        token of that sign-in, as RFC 9700 describes: a stolen copy and the
+        real one cannot both be used. An unknown, expired or revoked token
+        answers 401 TOKEN_INVALID. Every refresh, like every use of an aoc_
+        token, is held to WorkOS (its answer cached about 5 minutes): a
+        person removed from the WorkOS organization, deleted, or whose
+        WorkOS session was revoked gets 401 TOKEN_INVALID, and the sign-in
+        is ended for good (sign in again). 503 authentication_unavailable
+        when WorkOS cannot be asked and there is no recent answer: retry;
+        nothing is revoked, so a client keeps the sign-in.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CliRefreshRequest"
+      responses:
+        "200":
+          description: The rotated pair.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CliTokenPair"
+        "401":
+          $ref: "#/components/responses/RefreshTokenRejected"
+        "429":
+          $ref: "#/components/responses/CliAuthRateLimited"
+        "404":
+          $ref: "#/components/responses/CliAuthDisabled"
+        "503":
+          $ref: "#/components/responses/AuthenticationUnavailable"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/auth/cli/revoke:
+    post:
+      operationId: revokeCliToken
+      tags: [Auth]
+      security:
+        - {}
+        - bearerAuth: []
+      description: >-
+        Signs a CLI sign-in out: the refresh token in the body, or the CLI
+        access token in the Authorization header, and every token of the
+        same sign-in stop working. Revoking a token that is already unknown,
+        expired or revoked also answers 204, so `ao cloud logout` can always
+        finish. It leaves the automations the sign-in saved and the service
+        keys it made alone (revokeCliSession and a refresh-token reuse do
+        not).
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CliRevokeRequest"
+      responses:
+        "204":
+          description: The sign-in is revoked.
+        "400":
+          description: invalid_request, neither a refresh token in the body nor a bearer token.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          $ref: "#/components/responses/CliAuthRateLimited"
+        "404":
+          $ref: "#/components/responses/CliAuthDisabled"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/me/cli-sessions:
+    get:
+      operationId: listCliSessions
+      tags: [Auth]
+      description: >-
+        The caller's live CLI sign-ins, newest first. current marks the one
+        the request's access token belongs to.
+      responses:
+        "200":
+          description: The caller's CLI sign-ins.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CliSessionList"
+        "404":
+          $ref: "#/components/responses/CliAuthDisabled"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/me/cli-sessions/{cliSessionId}:
+    parameters:
+      - $ref: "#/components/parameters/CliSessionId"
+    delete:
+      operationId: revokeCliSession
+      tags: [Auth]
+      description: >-
+        Signs one of the caller's CLI sign-ins out, as revokeCliToken does,
+        and, as a refresh-token reuse does, also turns off the automations
+        that sign-in saved and revokes the service keys it made.
+      responses:
+        "204":
+          description: The sign-in is revoked.
+        "404":
+          $ref: "#/components/responses/CliAuthDisabled"
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/me/providers:
@@ -1228,6 +1408,8 @@ paths:
                 properties:
                   project:
                     $ref: "#/components/schemas/Project"
+        "403":
+          $ref: "#/components/responses/ProjectAdminSettingsForbidden"
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/projects/{projectId}:
@@ -1302,6 +1484,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ProjectResponse"
+        "403":
+          $ref: "#/components/responses/ProjectAdminSettingsForbidden"
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/projects/{projectId}/environment:
@@ -1744,6 +1928,8 @@ paths:
                 properties:
                   project:
                     $ref: "#/components/schemas/Project"
+        "403":
+          $ref: "#/components/responses/ProjectAdminSettingsForbidden"
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/projects/scratch:
@@ -1796,6 +1982,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ProjectResponse"
+        "403":
+          $ref: "#/components/responses/ProjectAdminSettingsForbidden"
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/standalone-agents:
@@ -1833,6 +2021,8 @@ paths:
                     $ref: "#/components/schemas/Project"
                   session:
                     $ref: "#/components/schemas/Session"
+        "429":
+          $ref: "#/components/responses/ActiveSessionLimitReached"
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/automations:
@@ -2125,6 +2315,9 @@ paths:
     post:
       operationId: createSession
       tags: [Sessions]
+      description: >-
+        Starts a session. An Idempotency-Key replay answers the same session
+        (201) and is not recorded or counted again.
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
@@ -2144,6 +2337,8 @@ paths:
                 properties:
                   session:
                     $ref: "#/components/schemas/Session"
+        "429":
+          $ref: "#/components/responses/ActiveSessionLimitReached"
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/wake:
@@ -2306,6 +2501,45 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          $ref: "#/components/responses/ActiveSessionLimitReached"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/resume:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+    post:
+      operationId: resumeSession
+      tags: [Sessions]
+      description: >-
+        Wakes a session whose sandbox was paused while idle; the app asks
+        when a session is opened. A session that ended is brought back with
+        restoreSession instead. The wake happens after the response.
+      responses:
+        "202":
+          description: The resume was requested.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [session]
+                properties:
+                  session:
+                    type: object
+                    required: [id]
+                    properties:
+                      id:
+                        type: string
+                        format: uuid
+                      sandboxProvider:
+                        type: string
+                      desiredState:
+                        type: string
+                      observedState:
+                        type: string
+        "429":
+          $ref: "#/components/responses/ActiveSessionLimitReached"
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/pin:
@@ -3473,7 +3707,10 @@ paths:
             `rate_limited`: the request carries mentions and the caller sent
             20 messages, steers and comments with mentions in this session
             within 10 minutes. Retry-After says when to try again. Nothing is
-            stored. Requests without mentions are not limited.
+            stored. Requests without mentions are not limited. Also
+            ACTIVE_SESSION_LIMIT_REACHED or DAILY_MINUTES_LIMIT_REACHED when the
+            message would wake a paused session past the organization's or the
+            service key's own limits (see ActiveSessionLimitReached).
           headers:
             Retry-After:
               description: Seconds until the caller may send mentions in this session again.
@@ -5899,6 +6136,11 @@ paths:
     post:
       operationId: createWorkerChild
       tags: [Worker Orchestration]
+      description: >-
+        Starts a worker under this orchestrator. A worker of an orchestrator
+        a service key started runs as that key too: when the key is revoked
+        or expired, or its creator is no longer an owner or admin, this
+        answers 403 SERVICE_KEY_REVOKED and starts nothing.
       security:
         - workerAuth: []
       parameters:
@@ -6328,6 +6570,229 @@ paths:
                 $ref: "#/components/schemas/BillingSummary"
         "400":
           $ref: "#/components/responses/BadRequest"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/billing/checkout:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+    post:
+      operationId: createBillingCheckout
+      tags: [Billing]
+      description: >-
+        A Stripe Checkout page that subscribes the organization to a plan from
+        getOrgBilling's plans (or changes it), monthly unless interval is
+        year. A plan with trialDays starts its free trial there. Owners and
+        admins only.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [plan]
+              properties:
+                plan:
+                  type: string
+                  minLength: 1
+                interval:
+                  type: string
+                  enum: [month, year]
+      responses:
+        "200":
+          description: The page to open in a browser.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BillingLink"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/billing/portal:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+    post:
+      operationId: createBillingPortal
+      tags: [Billing]
+      description: >-
+        A Stripe billing portal page for the organization's subscription:
+        payment method, invoices and cancelling (flow cancel goes straight to
+        it). Owners and admins only.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                flow:
+                  type: string
+                  enum: [cancel]
+      responses:
+        "200":
+          description: The page to open in a browser.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BillingLink"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/billing/usage/reset:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+    post:
+      operationId: resetBillingUsage
+      tags: [Billing]
+      description: >-
+        Uses one of the plan's manual resets of the rolling usage window
+        (BillingUsage.manualResetsAllowed) and answers the new summary.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EmptyObject"
+      responses:
+        "200":
+          description: The organization's billing summary after the reset.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BillingSummary"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/service-keys:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+    get:
+      operationId: listServiceKeys
+      tags: [Auth]
+      description: >-
+        The organization's service keys, revoked ones included, newest
+        first. Organization owners and admins only (403 forbidden for a
+        member, 403 SERVICE_KEY_FORBIDDEN for a service key).
+      responses:
+        "200":
+          description: The organization's service keys.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ServiceKeyList"
+        "403":
+          $ref: "#/components/responses/ServiceKeyForbidden"
+        "404":
+          $ref: "#/components/responses/CliAuthDisabled"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createServiceKey
+      tags: [Auth]
+      description: >-
+        Makes a service key (aok_) for scripts and CI. It acts with member
+        rights in this one organization and cannot manage keys, members,
+        billing or organization settings (403 SERVICE_KEY_FORBIDDEN).
+        Sessions it starts belong to the key's creator and record the key
+        (Session.createdVia). The secret is in this response only; the
+        control plane keeps its SHA-256 digest and last 4 characters.
+        Organization owners and admins only, signed in with WorkOS in the
+        last 10 minutes (sudo mode, see SudoModeForbidden).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateServiceKeyInput"
+      responses:
+        "201":
+          description: The new key and its secret, shown once.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreatedServiceKey"
+        "409":
+          description: SERVICE_KEY_LIMIT, the organization already has 100 live (unrevoked, unexpired) keys.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          $ref: "#/components/responses/SudoModeForbidden"
+        "404":
+          $ref: "#/components/responses/CliAuthDisabled"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/service-keys/{keyId}:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ServiceKeyId"
+    delete:
+      operationId: revokeServiceKey
+      tags: [Auth]
+      description: >-
+        Revokes a service key at once; calls with it answer 401
+        TOKEN_INVALID. Revoking a revoked key also answers 204.
+        Organization owners and admins only; no fresh sign-in is needed.
+      responses:
+        "204":
+          description: The key is revoked.
+        "403":
+          $ref: "#/components/responses/ServiceKeyForbidden"
+        "404":
+          $ref: "#/components/responses/CliAuthDisabled"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/limits:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+    get:
+      operationId: getOrgLimits
+      tags: [Billing]
+      description: >-
+        The organization's own budget limits, on top of its plan. Any member
+        may read them. null is no extra limit.
+      responses:
+        "200":
+          description: The organization's limits.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OrgLimits"
+        "404":
+          $ref: "#/components/responses/OrgLimitsDisabled"
+        default:
+          $ref: "#/components/responses/Error"
+    put:
+      operationId: putOrgLimits
+      tags: [Billing]
+      description: >-
+        Replaces the organization's limits. Organization owners and admins
+        only, signed in with WorkOS in the last 10 minutes (sudo mode, see
+        SudoModeForbidden). The control plane enforces them, with a service key's own
+        limits, when a session is created or resumed and when an
+        orchestrator starts a worker: 429 ACTIVE_SESSION_LIMIT_REACHED or 429
+        DAILY_MINUTES_LIMIT_REACHED (see ActiveSessionLimitReached).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OrgLimits"
+      responses:
+        "200":
+          description: The organization's limits.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OrgLimits"
+        "403":
+          $ref: "#/components/responses/SudoModeForbidden"
+        "404":
+          $ref: "#/components/responses/OrgLimitsDisabled"
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/notifications:
@@ -6906,6 +7371,50 @@ components:
       type: http
       scheme: bearer
       bearerFormat: JWT
+      description: |
+        A WorkOS access token (a JWT, as the desktop app sends), or, where
+        the deployment turned CLI tokens on (AO_CLOUD_CLI_AUTH), an opaque
+        aoc_ CLI access token from exchangeCliToken or an aok_ organization
+        service key from createServiceKey. An unknown, expired or revoked
+        aoc_ or aok_ token answers 401 TOKEN_INVALID (also while CLI tokens
+        are off). Every token is 53 characters: the prefix, 43 base62
+        characters of randomness and 6 base62 characters of a CRC32 checksum.
+
+        A service key acts with member rights in its one organization, and
+        sessions it starts belong to its creator. It is refused with 403
+        SERVICE_KEY_FORBIDDEN on service keys (all methods), members,
+        invitations and the sandbox provider; on writes to billing, limits,
+        teams, Coder config, harness versions, provider connections, GitHub
+        installations, a project's environment and a project's shares; and
+        outside its organization on everything but GET /me, GET
+        /me/agent-accounts and GET /me/providers. Every owner or admin
+        check refuses it too (for example a project's environment answers
+        editable false with no values, and a project's admin-only settings
+        answer 403 ORG_ADMIN_REQUIRED).
+
+        aoc_ and aok_ tokens, and CLI refreshes, are held to WorkOS on every
+        use (its answer cached about 5 minutes). A person removed from the
+        WorkOS organization, deleted, or whose WorkOS session was revoked
+        gets 401 TOKEN_INVALID, and the CLI sign-in is ended for good: sign
+        in again. A CLI sign-in is bound to the WorkOS session (sid) it was
+        exchanged from, so signing out of WorkOS everywhere ends it. A
+        service key stops when its creator leaves or is no longer an owner
+        or admin. When WorkOS cannot be asked and there is no recent answer,
+        a request answers 503 authentication_unavailable
+        (AuthenticationUnavailable): retry; nothing is revoked.
+
+        Sudo mode, as GitHub's: four changes need a WorkOS access token
+        issued in the last 10 minutes as the bearer: POST
+        /orgs/{orgId}/service-keys (createServiceKey), PUT
+        /orgs/{orgId}/limits (putOrgLimits), POST /orgs/{orgId}/invitations
+        and PATCH /orgs/{orgId}/members/{userId}. An aoc_ token, or an older
+        WorkOS token, gets 403 REAUTH_REQUIRED (SudoModeForbidden); an aok_
+        key gets SERVICE_KEY_FORBIDDEN. Revoking a key does not need it.
+
+        Background work started as a service key (an automation run, issue
+        intake, a worker of an orchestrator the key started) is refused with
+        403 SERVICE_KEY_REVOKED once the key is revoked or expired or its
+        creator is no longer an owner or admin.
     workerAuth:
       type: apiKey
       in: header
@@ -7135,6 +7644,55 @@ components:
         type: string
         minLength: 1
         maxLength: 200
+    CliSessionId:
+      name: cliSessionId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    ServiceKeyId:
+      name: keyId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    AOClient:
+      name: X-AO-Client
+      in: header
+      required: false
+      description: >-
+        Which AO client made the call, for the control plane's own usage
+        counts. Every request from the `ao` CLI, the desktop app and the
+        cloud web app sends it. The control plane trusts only these values
+        and records anything else as unknown; a request with an aok_
+        service key counts as service_key and one with an aoc_ CLI token as
+        cli whatever this says.
+      schema:
+        $ref: "#/components/schemas/AOClientKind"
+    AOClientVersion:
+      name: X-AO-Client-Version
+      in: header
+      required: false
+      description: >-
+        The client's version, for example 0.16.0 or 0.16.0-nightly.3. Any
+        other shape is ignored.
+      schema:
+        type: string
+        maxLength: 32
+        pattern: "^[0-9A-Za-z.+_-]{1,32}$"
+    AOClientContext:
+      name: X-AO-Client-Context
+      in: header
+      required: false
+      description: >-
+        How the `ao` CLI was run: ci (a known CI environment variable such
+        as CI or GITHUB_ACTIONS is set), agent (inside an AO session or
+        another coding agent), script (no terminal), or interactive. Only
+        the CLI sends it.
+      schema:
+        $ref: "#/components/schemas/AOClientContext"
   responses:
     Error:
       description: Standard Cloud API error.
@@ -7224,7 +7782,369 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/ErrorEnvelope"
+    TokenInvalid:
+      description: >-
+        TOKEN_INVALID: the bearer token is unknown, expired or revoked. The
+        answer is the same in every case, so it never says which.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+    RefreshTokenRejected:
+      description: >-
+        REFRESH_TOKEN_REUSED: the refresh token was already rotated, so every
+        token of its sign-in is now revoked; sign in again. TOKEN_INVALID: the
+        refresh token is unknown, expired or revoked.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+    CliAuthDisabled:
+      description: >-
+        CLI_AUTH_DISABLED: the deployment has not turned on CLI tokens and
+        service keys (AO_CLOUD_CLI_AUTH). Clients keep using the WorkOS
+        token.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+    OrgLimitsDisabled:
+      description: >-
+        ORG_LIMITS_DISABLED: the deployment has not turned on organization
+        limits (AO_CLOUD_ORG_LIMITS); nothing beyond the plan is enforced.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+    ServiceKeyForbidden:
+      description: >-
+        SERVICE_KEY_FORBIDDEN: a service key called a route it may not use
+        (see bearerAuth). ORG_ADMIN_REQUIRED: the caller is not an
+        organization owner or admin.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+    SudoModeForbidden:
+      description: >-
+        A sensitive change (sudo mode, see bearerAuth). REAUTH_REQUIRED: the
+        bearer is not a WorkOS access token issued in the last 10 minutes;
+        an aoc_ CLI token always gets it. Sign in again with WorkOS (the
+        CLI runs its device sign-in) and retry this one request with the
+        new WorkOS access token as the bearer; a client never stores that
+        token. SERVICE_KEY_FORBIDDEN: an aok_ service key, which can never
+        make the change. ORG_ADMIN_REQUIRED: the caller is not an
+        organization owner or admin.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+    ProjectAdminSettingsForbidden:
+      description: >-
+        ORG_ADMIN_REQUIRED: the request sets a project's admin-only settings
+        (Setup and Cleanup commands, agent rules, repositories, start
+        folder, working folder or issue intake) and the caller is a member
+        or a service key, which acts with member rights; the message says
+        which. Only organization owners and admins, signed in, can.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+    AuthenticationUnavailable:
+      description: >-
+        authentication_unavailable: the control plane could not ask WorkOS
+        whether the sign-in or key still stands, and has no recent answer.
+        Retry shortly. Nothing was revoked: a client keeps its sign-in.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+    ActiveSessionLimitReached:
+      description: >-
+        The organization's own limits (getOrgLimits), or the calling service
+        key's, refuse a new start or a wake; running sessions are never
+        paused by them. ACTIVE_SESSION_LIMIT_REACHED: maxActiveSessions is
+        reached (sessions whose sandbox is meant to run; a paused one holds
+        no slot); details is ActiveSessionLimitReachedDetails.
+        DAILY_MINUTES_LIMIT_REACHED: today's (UTC) metered session minutes
+        reached maxSessionMinutesPerDay; details is
+        DailyMinutesLimitReachedDetails, with a Retry-After header. The
+        plan's own refusals keep their codes (SESSION_LIMIT_REACHED is the
+        plan's total-sessions refusal).
+      headers:
+        Retry-After:
+          description: Seconds until the next UTC day, for DAILY_MINUTES_LIMIT_REACHED.
+          schema:
+            type: integer
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+    CliAuthRateLimited:
+      description: >-
+        rate_limited: more than 30 calls a minute from one address to this
+        route. Retry after the Retry-After header's seconds.
+      headers:
+        Retry-After:
+          schema:
+            type: integer
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
   schemas:
+    AOClientKind:
+      type: string
+      enum: [desktop, web, cli]
+      description: The AO client a request names in X-AO-Client.
+    AOClientContext:
+      type: string
+      enum: [interactive, ci, agent, script]
+    CliTokenRequest:
+      type: object
+      additionalProperties: false
+      description: Both fields are optional; an empty body is accepted.
+      properties:
+        deviceName:
+          type: string
+          maxLength: 200
+          description: The machine's name, shown in the user's list of CLI sign-ins; trimmed to 100 printable characters.
+        clientVersion:
+          type: string
+          maxLength: 64
+          description: The CLI's version; kept only when it matches ^[0-9A-Za-z][0-9A-Za-z.+_-]{0,31}$.
+    CliRefreshRequest:
+      type: object
+      additionalProperties: false
+      required: [refreshToken]
+      properties:
+        refreshToken:
+          type: string
+          minLength: 1
+          maxLength: 200
+    CliRevokeRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        refreshToken:
+          type: string
+          minLength: 1
+          maxLength: 200
+    CliTokenPair:
+      type: object
+      additionalProperties: false
+      required: [accessToken, accessTokenExpiresAt, refreshToken, refreshTokenExpiresAt, sessionId]
+      properties:
+        accessToken:
+          type: string
+          description: An aoc_ token for the Authorization header, valid 1 hour.
+        accessTokenExpiresAt:
+          type: string
+          format: date-time
+        refreshToken:
+          type: string
+          description: An aor_ token for refreshCliToken; it works once.
+        refreshTokenExpiresAt:
+          type: string
+          format: date-time
+          description: When the refresh token stops working if unused (30 days), never later than 90 days after the sign-in.
+        sessionId:
+          type: string
+          format: uuid
+          description: The CLI sign-in, as listCliSessions lists it.
+    CliSession:
+      type: object
+      additionalProperties: false
+      required: [id, deviceName, clientVersion, createdAt, current]
+      properties:
+        id:
+          type: string
+          format: uuid
+        deviceName:
+          type: string
+        clientVersion:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        lastUsedAt:
+          type: string
+          format: date-time
+        current:
+          type: boolean
+          description: The sign-in the request's own access token belongs to.
+    CliSessionList:
+      type: object
+      additionalProperties: false
+      required: [sessions]
+      properties:
+        sessions:
+          type: array
+          items:
+            $ref: "#/components/schemas/CliSession"
+    ServiceKeyLimits:
+      type: object
+      additionalProperties: false
+      description: >-
+        A service key's own limits, combined with the organization's: a
+        session the key starts (or a worker an orchestrator it started
+        spawns) must fit both. null is no extra limit; 0 allows none.
+      properties:
+        maxActiveSessions:
+          type: [integer, "null"]
+          minimum: 0
+          maximum: 10000
+        maxSessionMinutesPerDay:
+          type: [integer, "null"]
+          minimum: 0
+          maximum: 10000000
+    ServiceKey:
+      type: object
+      additionalProperties: false
+      required: [id, name, last4, createdBy, createdAt, expiresAt, limits]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        last4:
+          type: string
+          description: The secret's last 4 characters, to tell keys apart.
+        createdBy:
+          type: string
+          format: uuid
+          description: The AO user who made the key; sessions the key starts are theirs.
+        createdByName:
+          type: string
+          description: The creator's display name, when known.
+        createdAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+        lastUsedAt:
+          type: [string, "null"]
+          format: date-time
+        revokedAt:
+          type: [string, "null"]
+          format: date-time
+        limits:
+          $ref: "#/components/schemas/ServiceKeyLimits"
+    ServiceKeyList:
+      type: object
+      additionalProperties: false
+      required: [keys]
+      properties:
+        keys:
+          type: array
+          items:
+            $ref: "#/components/schemas/ServiceKey"
+    CreateServiceKeyInput:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        expiresInDays:
+          type: integer
+          minimum: 1
+          maximum: 365
+          default: 90
+        limits:
+          $ref: "#/components/schemas/ServiceKeyLimits"
+    CreatedServiceKey:
+      type: object
+      additionalProperties: false
+      required: [key, secret]
+      properties:
+        key:
+          $ref: "#/components/schemas/ServiceKey"
+        secret:
+          type: string
+          description: The aok_ secret. Returned only here; store it in your CI's secret store as AO_API_KEY.
+    OrgLimits:
+      type: object
+      additionalProperties: false
+      required: [maxActiveSessions, maxSessionMinutesPerDay]
+      description: >-
+        An organization's own budget limits for scripts and the app alike,
+        on top of its plan. null is no extra limit; 0 allows none. A
+        maxSessionMinutesPerDay set without maxActiveSessions comes with an
+        effective maxActiveSessions of 5 for the same scope (an organization
+        or a service key), so a 429 ACTIVE_SESSION_LIMIT_REACHED can show
+        limit 5 while this object still reads null.
+      properties:
+        maxActiveSessions:
+          type: [integer, "null"]
+          minimum: 0
+          maximum: 10000
+          description: Sessions whose sandbox is meant to run at once, any provider, orchestrators included; a paused session holds no slot.
+        maxSessionMinutesPerDay:
+          type: [integer, "null"]
+          minimum: 0
+          maximum: 10000000
+          description: Metered session minutes the organization may run per UTC day.
+    ActiveSessionLimitReachedDetails:
+      type: object
+      description: ErrorEnvelope.details of a 429 ACTIVE_SESSION_LIMIT_REACHED.
+      required: [scope, limit, active]
+      properties:
+        scope:
+          type: string
+          enum: [org, service_key]
+          description: Whose limit was reached.
+        limit:
+          type: integer
+        active:
+          type: integer
+    DailyMinutesLimitReachedDetails:
+      type: object
+      description: ErrorEnvelope.details of a 429 DAILY_MINUTES_LIMIT_REACHED.
+      required: [scope, limit, used, resetsAt]
+      properties:
+        scope:
+          type: string
+          enum: [org, service_key]
+          description: Whose limit was reached.
+        limit:
+          type: integer
+        used:
+          type: integer
+        resetsAt:
+          type: string
+          format: date-time
+          description: The next 00:00 UTC.
+    SessionCreatedVia:
+      type: object
+      additionalProperties: false
+      required: [kind]
+      description: >-
+        How the session was started. kind service_key names the key (the
+        session still belongs to the key's creator). client is the client
+        the control plane resolved for the create: service_key for an aok_
+        token, cli for an aoc_ token, else the X-AO-Client header when it is
+        desktop, web or cli, and unknown otherwise; orchestrator for a
+        worker an orchestrator started and automation for an automation
+        run. Older sessions and older control planes leave it out.
+      properties:
+        kind:
+          type: string
+          enum: [user, service_key]
+        keyId:
+          type: string
+          format: uuid
+        client:
+          type: string
+          enum: [desktop, web, cli, service_key, orchestrator, automation, unknown]
+        clientContext:
+          $ref: "#/components/schemas/AOClientContext"
+        clientVersion:
+          type: string
     SessionMoveExport:
       description: >-
         A finished move export: the pushed branch, in the shape an AO
@@ -7416,6 +8336,15 @@ components:
           description: Plans the organization can choose, cheapest first; empty unless billingMode is self_serve.
           items:
             $ref: "#/components/schemas/PlanOffer"
+    BillingLink:
+      type: object
+      additionalProperties: false
+      required: [url]
+      properties:
+        url:
+          type: string
+          format: uri
+          description: A Stripe page to open in a browser.
     PlanLimits:
       type: object
       additionalProperties: false
@@ -8441,6 +9370,38 @@ components:
             The control plane keeps several accounts per coding agent
             (listAgentAccounts) and moves a session between them
             (switchSessionAgentAccount). Absent or false otherwise.
+        authKind:
+          type: string
+          enum: [workos, cli_token, service_key, local]
+          description: >-
+            What the request authenticated with: a WorkOS access token, an
+            aoc_ CLI access token, an aok_ service key, or a development
+            stack's local sign-in. Absent from older control planes.
+        cliSessionId:
+          type: [string, "null"]
+          format: uuid
+          description: The CLI sign-in (listCliSessions) an aoc_ caller belongs to; null otherwise.
+        serviceKey:
+          type: [object, "null"]
+          additionalProperties: false
+          required: [id, name, orgId]
+          description: >-
+            The service key the request authenticated with, when authKind is
+            service_key; null otherwise. user is then the key's creator and
+            organizations lists only the key's organization, with role
+            member.
+          properties:
+            id:
+              type: string
+              format: uuid
+            name:
+              type: string
+            orgId:
+              type: string
+              format: uuid
+            expiresAt:
+              type: string
+              format: date-time
     AgentCapability:
       type: string
       enum:
@@ -9288,9 +10249,11 @@ components:
             or the create-session refusal's own code (such as
             agent_provider_required when the person it runs as has no valid
             credential for the harness, forbidden when they are no longer an
-            active member of the organization, or PLAN_REQUIRED when the
-            organization has no active plan). Clients show errorMessage for a
-            code they do not know.
+            active member of the organization, PLAN_REQUIRED when the
+            organization has no active plan, or SERVICE_KEY_REVOKED when the
+            service key the automation was saved with is revoked or expired,
+            or its creator is no longer an owner or admin). Clients show
+            errorMessage for a code they do not know.
         errorMessage:
           type: string
           description: The reason in words, for a person to read.
@@ -9403,8 +10366,8 @@ components:
             not count); a completed scheduled run resets it, and skipped and
             manual runs leave it. At 5
             the automation is turned off. A scheduled run refused with
-            agent_provider_required, forbidden or PLAN_REQUIRED turns it off
-            at once.
+            agent_provider_required, forbidden, PLAN_REQUIRED or
+            SERVICE_KEY_REVOKED turns it off at once.
         disabledReason:
           type: string
           description: >-
@@ -9415,7 +10378,11 @@ components:
             for the harness (agent_provider_required) or is no longer in the
             organization (forbidden), or because the organization has no
             active plan (PLAN_REQUIRED, whether it would start a new session
-            or wake a kept one), turns the automation off at once. Deleting
+            or wake a kept one), or because the service key it was saved with
+            is revoked or expired or its creator is no longer an owner or
+            admin (SERVICE_KEY_REVOKED), turns the automation off at once.
+            Ending the CLI sign-in it was saved with (revokeCliSession, or a
+            refresh-token reuse) turns it off as well. Deleting
             a project turns its automations off at once, with "Turned off:
             its project was deleted. Delete the automation, or move its
             prompt to another project."; such an automation can only be
@@ -12587,6 +13554,8 @@ components:
             The automation run the session was started for. Such a session is
             shared only to watch (viewer access), with teams and by link;
             other shares are refused with AUTOMATION_SESSION_VIEW_ONLY.
+        createdVia:
+          $ref: "#/components/schemas/SessionCreatedVia"
         createdByUserId:
           type: string
           format: uuid

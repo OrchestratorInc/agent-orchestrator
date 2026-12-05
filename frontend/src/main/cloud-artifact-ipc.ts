@@ -16,6 +16,7 @@ import { pipeline } from "node:stream/promises";
 import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 import type { IpcMain, Session } from "electron";
 import { isBrowserArtifactPath } from "../shared/editor-handoff";
+import { cloudClientHeaders } from "./cloud-client-headers";
 
 /** The control plane refuses artifact files over 100 MiB. */
 export const MAX_CLOUD_ARTIFACT_BYTES = 100 * 1024 * 1024;
@@ -45,7 +46,7 @@ async function requestCloudArtifact(session: Pick<Session, "fetch">, url: string
 	if ((parsed.protocol !== "http:" && parsed.protocol !== "https:") || !parsed.pathname.includes(ARTIFACT_FILES_ROUTE)) {
 		throw new Error("Not a cloud artifact URL");
 	}
-	const response = await session.fetch(parsed.toString());
+	const response = await session.fetch(parsed.toString(), { headers: cloudClientHeaders() });
 	if (!response.ok) throw new Error(`Artifact request failed (${response.status})`);
 	const declared = Number(response.headers.get("content-length"));
 	if (Number.isFinite(declared) && declared > MAX_CLOUD_ARTIFACT_BYTES) throw new Error("Artifact is too large");
