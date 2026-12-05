@@ -313,13 +313,17 @@ func (c *commandContext) cloudSessionDTO(ctx context.Context, s cloudSessionWire
 	}
 	var res struct {
 		PullRequests []struct {
-			URL          string                    `json:"url"`
-			Number       int                       `json:"number"`
-			State        string                    `json:"state"`
-			CI           struct{ State string }    `json:"ci"`
-			Review       struct{ Decision string } `json:"review"`
-			Mergeability struct{ State string }    `json:"mergeability"`
-			UpdatedAt    time.Time                 `json:"updatedAt"`
+			URL    string                 `json:"url"`
+			Number int                    `json:"number"`
+			State  string                 `json:"state"`
+			CI     struct{ State string } `json:"ci"`
+			Review struct {
+				Decision                   string
+				HasUnresolvedHumanComments bool
+				UnresolvedBy               []struct{}
+			} `json:"review"`
+			Mergeability struct{ State string } `json:"mergeability"`
+			UpdatedAt    time.Time              `json:"updatedAt"`
 		} `json:"pullRequests"`
 	}
 	if c.cloudCall(ctx, http.MethodGet, "/sessions/"+url.PathEscape(s.ID)+"/pull-requests", nil, "", &res) != nil {
@@ -327,7 +331,7 @@ func (c *commandContext) cloudSessionDTO(ctx context.Context, s cloudSessionWire
 	}
 	for _, pr := range res.PullRequests {
 		dto.PRs = append(dto.PRs, sessionPRDTO{URL: pr.URL, Number: pr.Number, State: pr.State, CI: pr.CI.State, Review: pr.Review.Decision,
-			Mergeability: pr.Mergeability.State, UpdatedAt: pr.UpdatedAt})
+			Mergeability: pr.Mergeability.State, ReviewComments: pr.Review.HasUnresolvedHumanComments || len(pr.Review.UnresolvedBy) > 0, UpdatedAt: pr.UpdatedAt})
 	}
 	return dto
 }

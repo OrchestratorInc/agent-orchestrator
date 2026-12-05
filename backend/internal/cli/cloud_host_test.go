@@ -779,7 +779,7 @@ func TestCloudReadsAClaimedPullRequest(t *testing.T) {
 	f.sessions["s1"] = cloudSessionJSON("s1", "p1", "worker", map[string]any{"outputType": "pr"})
 	f.sessions["s2"] = cloudSessionJSON("s2", "p1", "worker", map[string]any{"outputType": "none"})
 	f.pulls = map[string]any{"s1": []map[string]any{{"url": "https://github.com/acme/web/pull/7", "number": 7, "state": "open",
-		"ci": map[string]any{"state": "passing"}, "review": map[string]any{"decision": "approved"}, "mergeability": map[string]any{"state": "clean"}}}}
+		"ci": map[string]any{"state": "passing"}, "review": map[string]any{"decision": "approved", "unresolvedBy": []map[string]any{{"reviewerId": "bot", "count": 1, "isBot": true}}}, "mergeability": map[string]any{"state": "clean"}}}}
 	out, err := f.run(t, "session", "get", "s1", "--json")
 	if err != nil {
 		t.Fatal(err)
@@ -788,7 +788,7 @@ func TestCloudReadsAClaimedPullRequest(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &got); err != nil {
 		t.Fatal(err)
 	}
-	if prs := got.Session.PRs; len(prs) != 1 || prs[0].Number != 7 || prs[0].CI != "passing" || prs[0].Review != "approved" {
+	if prs := got.Session.PRs; len(prs) != 1 || prs[0].Number != 7 || prs[0].CI != "passing" || prs[0].Review != "approved" || !prs[0].ReviewComments {
 		t.Fatalf("prs = %+v", prs)
 	}
 	if _, err := f.run(t, "session", "ls"); err != nil {
