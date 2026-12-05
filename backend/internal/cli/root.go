@@ -278,7 +278,7 @@ func (d Deps) withDefaults() Deps {
 
 var hostCommands = map[string]bool{
 	"task": true, "session": true, "project": true, "send": true, "orchestrator": true,
-	"pr": true, "review": true, "automation": true, "search": true,
+	"pr": true, "review": true, "automation": true, "search": true, "call": true, "actions": true,
 }
 
 // NewRootCommand builds a testable root command.
