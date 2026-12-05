@@ -111,6 +111,8 @@ const DICTATION_INSET = space.md;
 const sendsInFlight = new Map<string, string>();
 const failedSendListeners = new Map<string, Set<(text: string) => void>>();
 /** Whether a failed send left a record the daemon may already hold (useConversation's `deliver`). */
+const SEND_AGAIN_COPY = "Send again to retry.";
+
 function deliveryUncertain(cause: unknown): boolean {
 	return typeof cause === "object" && cause !== null && (cause as { deliveryUncertain?: unknown }).deliveryUncertain === true;
 }
@@ -151,6 +153,9 @@ function Composer({
 	onAcknowledgeSend,
 	completedRetry,
 	discardedSend,
+	heldSendId,
+	heldSendError,
+	onDiscardHeldSend,
 	onSendStart,
 	onSteer,
 	onPromoteQueuedTurn,
@@ -217,6 +222,14 @@ function Composer({
 	 * comes back to the field (see `deliveryUncertain`).
 	 */
 	discardedSend?: { id: string; text: string };
+	/**
+	 * A failed send this composer still holds, text and files (failedSendBanner):
+	 * its error line carries Discard, so the record can always be dropped, even
+	 * when the machine can't say whether it arrived and Send stays refused.
+	 */
+	heldSendId?: string;
+	heldSendError?: string;
+	onDiscardHeldSend?(id: string): void;
 	/**
 	 * Told just before a send or steer goes out whether it closes the keyboard
 	 * (the send button does; Return on a hardware keyboard keeps it), so the
@@ -606,7 +619,11 @@ function Composer({
 				latestText.current = text;
 				setText(text);
 			}
-			setLocalError(userFacingError(cause));
+			// A send that left the field is held by its banner, with Retry and
+			// Discard: saying it here too showed the same error twice. One with
+			// files is still here, and Send goes again (failedSendBanner).
+			if (!deliveryUncertain(cause)) setLocalError(userFacingError(cause));
+			else if (!clearedAtSend) setLocalError(`${userFacingError(cause)} ${SEND_AGAIN_COPY}`);
 			haptics.error();
 		} finally {
 			if (clearedAtSend && draftKey && sendsInFlight.get(draftKey) === text) sendsInFlight.delete(draftKey);
@@ -945,7 +962,18 @@ function Composer({
 			{chips}
 			{/* Composer-local only. Conversation and action failures are banners above
 			    the timeline; echoing them here showed one failure twice. */}
-			{localError || attachmentNotice || voice.error ? <Text accessibilityRole="alert" style={styles.error}>{localError || attachmentNotice || voice.error}</Text> : null}
+			{heldSendId ? <View style={styles.errorRow}>
+				<Text accessibilityRole="alert" style={[styles.error, styles.errorText]}>{localError || attachmentNotice || voice.error || `${heldSendError || "Delivery failed."} ${SEND_AGAIN_COPY}`}</Text>
+				<Pressable
+					accessibilityRole="button"
+					accessibilityLabel="Discard the failed message"
+					android_ripple={buttonFeedback.android_ripple}
+					onPress={() => { haptics.tap(); setLocalError(undefined); onDiscardHeldSend?.(heldSendId); }}
+					style={({ pressed }) => [styles.errorAction, pressed && buttonFeedback.pressed]}
+				>
+					<Text style={styles.errorActionText}>Discard</Text>
+				</Pressable>
+			</View> : localError || attachmentNotice || voice.error ? <Text accessibilityRole="alert" style={styles.error}>{localError || attachmentNotice || voice.error}</Text> : null}
 			{visibleQueuedMessages.length ? <View accessibilityRole="list" style={styles.queueDock}>
 				{visibleQueuedMessages.map((entry, index) => {
 					const promoting = promotingQueuedTurnId === entry.turnId;
@@ -1169,6 +1197,10 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	// No fill: the conversation scrolls on behind the dock, under the chips' and
 	// the composer's own glass.
 	floatingDock: { backgroundColor: "transparent" },
+	errorRow: { flexDirection: "row", alignItems: "center", gap: space.xs },
+	errorText: { flex: 1, minWidth: 0 },
+	errorAction: { minHeight: touchTarget, justifyContent: "center", paddingHorizontal: space.xs, marginBottom: space.xs },
+	errorActionText: { fontFamily: "DMSans_600SemiBold", fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "600", color: t.textSecondary },
 	// Attach at one bottom corner, the round button at the other, a touch target
 	// tall: the field's row when the pill is closed, the controls row when open.
 	corner: { position: "absolute", bottom: space.xs, height: touchTarget, flexDirection: "row", alignItems: "center", gap: space.xxs },
