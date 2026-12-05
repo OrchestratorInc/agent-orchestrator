@@ -116,7 +116,7 @@ Made API key ci-deploy (...): operate on Orchestrator Cloud, expires 2027-01-05 
 
   AO_API_KEY=aok_...
 
-This is the only time the secret is shown. Use it with --host cloud. Revoke it with `ao token revoke ci-deploy --host cloud`.
+This is the only time the secret is shown. Use it with --host cloud. Revoke it with `ao token revoke <id> --host cloud --org <org>`.
 
 $ AO_API_KEY=aok_... ao session ls --host cloud
 ```
@@ -127,6 +127,8 @@ $ AO_API_KEY=aok_... ao session ls --host cloud
 - `--project` is refused: a key works in its whole organization.
 - A key stops working when it is revoked, when it expires, and when you leave
   the organization.
+- An `AO_API_KEY` that is set but empty is refused (exit `2`); it never falls
+  back to your `ao login`.
 - A call the key's level does not allow exits `5` with `SERVICE_KEY_FORBIDDEN`,
   and `ao task` commands also print it as a failed task.
 - What a key sends is marked `[via <key name>]`.

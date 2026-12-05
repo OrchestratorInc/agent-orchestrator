@@ -48,6 +48,10 @@ type cloudFake struct {
 func newCloudFake(t *testing.T) *cloudFake {
 	t.Helper()
 	setConfigEnv(t)
+	for _, name := range []string{cloudKeyEnv, "AO_CLOUD_CONTROL_PLANE_URL"} {
+		t.Setenv(name, "")
+		_ = os.Unsetenv(name)
+	}
 	f := &cloudFake{
 		me:        `{"organizations":[{"id":"org_personal","offering":{"kind":"b2c"}},{"id":"org_team","offering":{"kind":"b2b"}}]}`,
 		sessions:  map[string]map[string]any{},

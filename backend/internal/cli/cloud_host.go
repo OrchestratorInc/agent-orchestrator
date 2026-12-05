@@ -122,18 +122,38 @@ func (c *commandContext) cloudLogin(ctx context.Context, fresh bool) (*cloudAcco
 }
 
 func (c *commandContext) cloudCredentials(ctx context.Context) (*cloudAccount, error) {
-	if key := strings.TrimSpace(os.Getenv(cloudKeyEnv)); key != "" {
-		cfg, err := config.Load()
+	if key, set := os.LookupEnv(cloudKeyEnv); set {
+		if key = strings.TrimSpace(key); key == "" {
+			return nil, usageError{fmt.Errorf("%s is set but empty; set it to an API key, or unset it to use your `ao login`", cloudKeyEnv)}
+		}
+		root, err := cloudKeyRoot()
 		if err != nil {
 			return nil, err
 		}
-		return &cloudAccount{root: strings.TrimRight(cfg.CloudControlPlaneURL, "/"), token: key}, nil
+		return &cloudAccount{root: root, token: key}, nil
 	}
 	login, session, err := c.accountSession(ctx)
 	if err != nil {
 		return nil, err
 	}
 	return &cloudAccount{root: strings.TrimRight(login.CloudURL, "/"), token: session.AccessToken}, nil
+}
+
+func cloudKeyRoot() (string, error) {
+	if strings.TrimSpace(os.Getenv("AO_CLOUD_CONTROL_PLANE_URL")) == "" {
+		login, err := readCLILogin()
+		if err != nil {
+			return "", err
+		}
+		if login != nil {
+			return strings.TrimRight(login.CloudURL, "/"), nil
+		}
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimRight(cfg.CloudControlPlaneURL, "/"), nil
 }
 
 type cloudOrg struct {

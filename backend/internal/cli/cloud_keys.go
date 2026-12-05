@@ -122,7 +122,10 @@ func (c *commandContext) revokeCloudKey(ctx context.Context, out io.Writer, idOr
 	if err != nil {
 		return err
 	}
-	matches := slices.DeleteFunc(keys, func(k cloudServiceKey) bool { return k.ID != idOrName && k.Name != idOrName })
+	matches := slices.DeleteFunc(slices.Clone(keys), func(k cloudServiceKey) bool { return k.ID != idOrName })
+	if len(matches) == 0 {
+		matches = slices.DeleteFunc(keys, func(k cloudServiceKey) bool { return k.Name != idOrName })
+	}
 	switch {
 	case len(matches) == 0:
 		return fmt.Errorf("no Orchestrator Cloud API key of yours has the id or name %q; `ao token ls%s` lists them", idOrName, c.hostFlags())

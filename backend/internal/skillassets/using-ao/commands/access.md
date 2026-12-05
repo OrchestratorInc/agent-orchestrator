@@ -130,5 +130,6 @@ ao token revoke <id-or-name> --host cloud
 - A key does what the user who made it may do, capped by its level, and stops
   working when that user leaves the organization.
 - A program runs `--host cloud` commands with the key in `AO_API_KEY`, with no
-  `ao login`. A refused call exits `5` with `SERVICE_KEY_FORBIDDEN`, and
-  `ao task` commands also print it as a failed task.
+  `ao login`. An empty `AO_API_KEY` is refused, not replaced by `ao login`.
+  A refused call exits `5` with `SERVICE_KEY_FORBIDDEN`, and `ao task`
+  commands also print it as a failed task.

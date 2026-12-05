@@ -112,4 +112,16 @@ describe("ApiKeysSection", () => {
 		await user.click(await screen.findByRole("button", { name: "Revoke" }));
 		await waitFor(() => expect(mocks.revokeServiceKey).toHaveBeenCalledWith("org-1", "k1"));
 	});
+
+	it("closes the revoke confirmation when the organization changes", async () => {
+		const user = userEvent.setup();
+		mocks.listServiceKeys.mockResolvedValue({ keys: [key()] });
+		const rerender = renderSection();
+		await user.click(await screen.findByRole("button", { name: "Revoke CI deploys" }));
+		expect(await screen.findByRole("button", { name: "Revoke" })).toBeInTheDocument();
+		mocks.orgId = "org-2";
+		rerender();
+		await waitFor(() => expect(screen.queryByRole("button", { name: "Revoke" })).not.toBeInTheDocument());
+		expect(mocks.revokeServiceKey).not.toHaveBeenCalled();
+	});
 });

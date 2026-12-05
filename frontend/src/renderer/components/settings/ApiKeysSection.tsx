@@ -42,17 +42,17 @@ export function ApiKeysSection({ titleHidden }: { titleHidden?: boolean }) {
 	});
 	const identity = `${baseUrl}|${userId}|${orgId}`;
 	const [creatingFor, setCreatingFor] = useState<string | null>(null);
-	const [revoking, setRevoking] = useState<{ key: CloudCpServiceKey; orgId: string } | null>(null);
+	const [revoking, setRevoking] = useState<{ key: CloudCpServiceKey; identity: string } | null>(null);
 	const [revokeBusy, setRevokeBusy] = useState(false);
 	const [revokeError, setRevokeError] = useState("");
 	const refresh = () => queryClient.invalidateQueries({ queryKey: serviceKeysQueryKey });
 
 	const confirmRevoke = async () => {
-		if (!revoking) return;
+		if (revoking?.identity !== identity) return;
 		setRevokeBusy(true);
 		setRevokeError("");
 		try {
-			await client.revokeServiceKey(revoking.orgId, revoking.key.id);
+			await client.revokeServiceKey(orgId, revoking.key.id);
 			setRevoking(null);
 			await refresh();
 		} catch (caught) {
@@ -105,7 +105,7 @@ export function ApiKeysSection({ titleHidden }: { titleHidden?: boolean }) {
 							<Button
 								aria-label={t("settings.apiKeys.revokeLabel", { name: key.name })}
 								className="size-control-sm"
-								onClick={() => setRevoking({ key, orgId })}
+								onClick={() => setRevoking({ key, identity })}
 								size="none"
 								type="button"
 								variant="quiet"
@@ -118,7 +118,7 @@ export function ApiKeysSection({ titleHidden }: { titleHidden?: boolean }) {
 			</SettingsSection>
 			{creatingFor === identity ? <NewApiKeyDialog orgId={orgId} onClose={() => setCreatingFor(null)} onCreated={() => void refresh()} /> : null}
 			<ConfirmDialog
-				open={revoking !== null}
+				open={revoking?.identity === identity}
 				onOpenChange={(open) => {
 					if (open || revokeBusy) return;
 					setRevoking(null);

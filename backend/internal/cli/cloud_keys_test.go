@@ -12,6 +12,7 @@ func TestCloudKeyCommands(t *testing.T) {
 	f.keys = []map[string]any{
 		{"id": "k1", "name": "ci", "level": "operate", "last4": "abcd", "createdAt": "2026-12-05T10:00:00Z", "expiresAt": nil, "lastUsedAt": nil, "revokedAt": nil},
 		{"id": "k0", "name": "old", "level": "read", "last4": "wxyz", "createdAt": "2026-12-01T10:00:00Z", "expiresAt": nil, "lastUsedAt": nil, "revokedAt": "2026-12-02T10:00:00Z"},
+		{"id": "k5", "name": "k1", "level": "read", "last4": "efgh", "createdAt": "2026-12-01T10:00:00Z", "expiresAt": nil, "lastUsedAt": nil, "revokedAt": nil},
 	}
 	const keysPath = "/orgs/org_team/service-keys"
 	created := func() string {
@@ -47,14 +48,15 @@ func TestCloudKeyCommands(t *testing.T) {
 	if out, err := f.run(t, "token", "ls"); err != nil || !strings.Contains(out, "ci") || strings.Contains(out, "old") {
 		t.Fatalf("ls = %q, %v", out, err)
 	}
-	if out, err := f.run(t, "token", "revoke", "ci"); err != nil || out != "Revoked ci.\n" || len(f.find(http.MethodDelete, keysPath+"/k1")) != 1 {
-		t.Fatalf("revoke = %q, %v", out, err)
+	for i, idOrName := range []string{"ci", "k1"} {
+		if out, err := f.run(t, "token", "revoke", idOrName); err != nil || out != "Revoked ci.\n" || len(f.find(http.MethodDelete, keysPath+"/k1")) != i+1 {
+			t.Fatalf("revoke %s = %q, %v", idOrName, out, err)
+		}
 	}
 	if _, err := f.run(t, "token", "revoke", "old"); err == nil {
 		t.Fatal("revoking an already revoked key succeeded")
 	}
 
-	t.Setenv("AO_CLOUD_CONTROL_PLANE_URL", f.url)
 	t.Setenv(cloudKeyEnv, "aok_test")
 	if _, err := f.run(t, "session", "ls"); err != nil {
 		t.Fatalf("session ls with a key: %v", err)
@@ -63,5 +65,9 @@ func TestCloudKeyCommands(t *testing.T) {
 		if _, err := f.run(t, args...); ExitCode(err) != exitRefused {
 			t.Fatalf("%v with a key exit = %d (%v), want %d", args, ExitCode(err), err, exitRefused)
 		}
+	}
+	t.Setenv(cloudKeyEnv, " ")
+	if _, err := f.run(t, "session", "ls"); ExitCode(err) != 2 || !strings.Contains(err.Error(), "set but empty") {
+		t.Fatalf("blank key exit = %d (%v), want 2", ExitCode(err), err)
 	}
 }
