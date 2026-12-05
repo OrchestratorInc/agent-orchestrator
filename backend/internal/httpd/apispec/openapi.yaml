@@ -30538,6 +30538,8 @@ components:
           type: boolean
         head:
           type: string
+        remoteAhead:
+          type: integer
         remoteBranch:
           type: string
         remoteHead:

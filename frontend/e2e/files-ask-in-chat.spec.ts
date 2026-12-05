@@ -790,8 +790,7 @@ test("sent file annotations retain their captured preview after restoring conver
  await expect.poll(()=>sentToChat.length).toBe(1);
  await expect(composer).toHaveText("");
  await page.reload();
- await page.getByRole("button",{name:"1 annotation"}).click();
- await expect(page.locator("pre").filter({hasText:"const value4 = 4;"}).last()).toBeVisible();
+ await expect(page.locator("[data-sent-annotation] pre").filter({hasText:"const value4 = 4;"})).toBeVisible();
  expect(sentToChat[0].text).toBe("explain captured code");
  expect(sentToChat[0].fileReferences[0].lines.some(row=>row.text==="const value4 = 4;")).toBe(true);
 });

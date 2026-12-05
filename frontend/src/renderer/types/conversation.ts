@@ -958,21 +958,6 @@ export interface ConversationUsage {
 }
 
 /**
- * The account's quota position, which is why a turn can fail for reasons that
- * have nothing to do with what the user asked.
- */
-export interface ConversationRateLimits {
-	/** Percentages in 0..100. Negative means the provider did not report that
-	 *  window, which is not the same as reporting it empty. */
-	primaryUsedPercent: number;
-	secondaryUsedPercent: number;
-	/** Seconds remaining, not an absolute instant. */
-	primaryResetsInSeconds?: number;
-	secondaryResetsInSeconds?: number;
-	planLabel?: string;
-}
-
-/**
  * The provider answering with a model other than the one that was asked for.
  *
  * Deliberately separate from `settings`: settings say what the user chose, this says
@@ -1065,7 +1050,6 @@ export interface ConversationSnapshot {
 	/** Undefined until the provider reports. Distinct from a conversation using
 	 *  nothing, so the meter is withheld rather than drawn empty. */
 	usage?: ConversationUsage;
-	rateLimits?: ConversationRateLimits;
 	/**
 	 * When history was last summarized to reclaim context, or absent if never.
 	 *

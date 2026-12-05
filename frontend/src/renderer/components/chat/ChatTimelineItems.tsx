@@ -172,7 +172,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { Button } from "../ui/button";
 import { formatTimeCompact } from "../../lib/format-time";
 import { Pressable } from "../ui/pressable";
-import { ChatAnnotationSummary, type ChatAnnotationSummaryItem } from "./ChatAnnotationSummary";
+import { ChatAnnotationSummary, SentAnnotations, type ChatAnnotationSummaryItem } from "./ChatAnnotationSummary";
 import {
 	DropdownMenu,
 	DropdownMenuContent,
@@ -1480,21 +1480,17 @@ export function HumanMessage({
 		(content) => (content.type === "excerpt" && (Boolean(content.text) || content.snapshot?.badgeOnly === true)) || Boolean(content.fileReference),
 	);
 	const { body, attachments } = stagedAttachmentParts(withoutAnnotationPlaceholder(visibleMessageText, excerptReferences.length));
-	const annotationSummary = excerptReferences.length > 0 ? (
-		<ChatAnnotationSummary
-			annotations={excerptReferences.map((excerpt) => ({
-				fileReference: excerpt.fileReference, id: excerpt.annotationId ?? excerpt.fileReference?.id, order: excerpt.annotationOrder ?? excerpt.fileReference?.order,
-				text: excerpt.text ?? "",
-				comment: excerpt.comment,
-				conversationId: excerpt.sourceConversationId,
-				messageId: excerpt.sourceMessageId,
-				revision: excerpt.sourceRevision,
-				snapshot: excerpt.snapshot,
-			}))}
-			onSelect={onSelectAnnotation}
-		/>
-	) : null;
-	const hasAttachments = Boolean(annotationSummary) || attachments.length > 0 || Boolean(message.cloudAttachments?.length);
+	const annotations = excerptReferences.map((excerpt): ChatAnnotationSummaryItem => ({
+		fileReference: excerpt.fileReference, id: excerpt.annotationId ?? excerpt.fileReference?.id, order: excerpt.annotationOrder ?? excerpt.fileReference?.order,
+		text: excerpt.text ?? "",
+		comment: excerpt.comment,
+		conversationId: excerpt.sourceConversationId,
+		messageId: excerpt.sourceMessageId,
+		revision: excerpt.sourceRevision,
+		snapshot: excerpt.snapshot,
+	}));
+	const stripAttachments = attachments.length > 0 || Boolean(message.cloudAttachments?.length);
+	const hasAttachments = annotations.length > 0 || stripAttachments;
 	// The skills and files it sent as chips, drawn as colored text, and the people it named.
 	const renderText = useUserTextRenderer(sessionId, body, attachments, apiBaseUrl, message.mentions);
 	// Attachments carry themselves, so a message of nothing else draws no empty bubble.
@@ -1536,7 +1532,7 @@ export function HumanMessage({
 					apiBaseUrl={apiBaseUrl}
 					className={humanBubbleClass()}
 					actionsClassName={editActionRowClass}
-					leading={annotationSummary}
+					leading={annotations.length > 0 ? <ChatAnnotationSummary annotations={annotations} onSelect={onSelectAnnotation} /> : null}
 					cloudAttachments={message.cloudAttachments?.length ? <CloudMessageAttachments attachments={message.cloudAttachments} className="contents" /> : undefined}
 					pending={editPending}
 					locked={Boolean(editRecoveryLabel)}
@@ -1555,9 +1551,11 @@ export function HumanMessage({
 			) : (
 				<>
 					{/* Attachments sit above the text they came with, outside its bubble and fold. */}
-					{hasAttachments ? (
+					{annotations.length > 0 ? (
+						<SentAnnotations annotations={annotations} onSelect={onSelectAnnotation} className={cn(animateIn && "chat-human-message-enter")} />
+					) : null}
+					{stripAttachments ? (
 						<AttachmentStrip className={cn(animateIn && "chat-human-message-enter")}>
-							{annotationSummary}
 							<StagedAttachmentItems
 								paths={attachments}
 								sessionId={sessionId}
@@ -4160,9 +4158,6 @@ export function SteerMessage({
 	// Composer images are recorded twice: once as durable staged paths and once as
 	// native prompt blocks. Suppress only the corresponding leading native images;
 	// later image blocks may be distinct provider content and must remain visible.
-	const annotationSummary = annotations.length > 0
-		? <ChatAnnotationSummary annotations={annotations} onSelect={onSelectAnnotation} />
-		: null;
 	const remainingContent = (activity.detail?.content ?? []).filter((item) => {
 		if (item.type === "excerpt" || item.type === "file_reference") return false;
 		if (item.type !== "image" || stagedImagesToMatch === 0) return true;
@@ -4178,13 +4173,13 @@ export function SteerMessage({
 					<SessionLinkedText text={preview} />
 				</p>
 			) : null}
-				{annotationSummary ? <div className={cn(body && "mt-2")}>{annotationSummary}</div> : null}
+				{annotations.length > 0 ? <SentAnnotations annotations={annotations} onSelect={onSelectAnnotation} className={cn("max-w-full items-start", body && "mt-2")} /> : null}
 				<StagedAttachmentItems
 					paths={attachments}
 					sessionId={sessionId}
 					apiBaseUrl={apiBaseUrl}
 					ariaLabel="Steered attachments"
-					className={cn((body || annotationSummary) && "mt-2")}
+					className={cn((body || annotations.length > 0) && "mt-2")}
 				/>
 				<ConversationContentItems
 					content={remainingContent}
@@ -4209,9 +4204,9 @@ export function SteerMessage({
 			) : (
 				<>
 					{/* As on a sent message: attachments above the text, outside its bubble. */}
-					{annotationSummary || attachments.length > 0 || remainingContent.length > 0 ? (
+					{annotations.length > 0 ? <SentAnnotations annotations={annotations} onSelect={onSelectAnnotation} /> : null}
+					{attachments.length > 0 || remainingContent.length > 0 ? (
 						<AttachmentStrip>
-							{annotationSummary}
 							<StagedAttachmentItems
 								paths={attachments}
 								sessionId={sessionId}
@@ -4240,7 +4235,7 @@ export function SteerMessage({
 								) : null}
 							</div>
 						</div>
-					) : body || (!carried && !annotationSummary && attachments.length === 0 && remainingContent.length === 0) ? (
+					) : body || (!carried && annotations.length === 0 && attachments.length === 0 && remainingContent.length === 0) ? (
 						<div className={cn("w-fit max-w-[min(78%,560px)] break-words bg-raised text-foreground", CHAT_BUBBLE_SHAPE)} data-chat-focus-bubble="">
 							{body ? (
 								<div className={USER_BODY_CLASS} onCopy={(event) => copyWholeMessageAsTyped(event, body)}>

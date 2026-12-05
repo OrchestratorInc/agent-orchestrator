@@ -10788,6 +10788,7 @@ export interface components {
             commits: number;
             conflicts: boolean;
             head?: string;
+            remoteAhead?: number;
             remoteBranch?: string;
             remoteHead?: string;
             unpushed: number;
