@@ -114,6 +114,7 @@ import {
 	FileCode2 as LucideFileCode2,
 	FileJson2 as LucideFileJson2,
 	FilePen as LucideFilePen,
+	Frame as LucideFrame,
 	FolderTree as LucideFolderTree,
 	Folders as LucideFolders,
 	GitFork as LucideGitFork,
@@ -316,6 +317,7 @@ export const FolderOpen = fromEditorial(editorialIcons.FolderOpen, "folder-open"
 export const FolderPlus = fromEditorial(editorialIcons.FolderPlus, "folder-plus");
 export const FolderTree = fromLucide(LucideFolderTree, "folder-tree");
 export const Folders = fromLucide(LucideFolders, "folders");
+export const Frame = fromLucide(LucideFrame, "frame");
 export const GalleryHorizontal = fromLucide(LucideGalleryHorizontal, "gallery-horizontal");
 export const Gauge = fromEditorial(editorialIcons.Gauge, "gauge");
 export const GitBranch = fromEditorial(editorialIcons.GitBranch, "git-branch");
