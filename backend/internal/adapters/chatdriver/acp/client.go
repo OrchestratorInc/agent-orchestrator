@@ -614,7 +614,10 @@ func (c *conversation) discardPermission(requestID string) {
 }
 
 func (c *conversation) SessionUpdate(_ context.Context, params acpsdk.SessionNotification) error {
-	// An announced subagent's own session is filed under its launch.
+	// A subagent's own session is filed under its launch, never as the parent's.
+	if c.routeChildUpdate(params) {
+		return nil
+	}
 	if c.spawnedSubagents != nil && c.routeSpawnedChild(params) {
 		return nil
 	}
@@ -922,6 +925,7 @@ func (c *conversation) processUpdate(params acpsdk.SessionNotification) error {
 		c.observeBackgroundTool(tool)
 		emit(c.toolEvent(turnID, tool, toolTerminal(tool.status)))
 		c.emitDiffs(turnID, tool.id, tool.content, emit)
+		c.observeChildLaunch(tool, sessionID)
 		c.observeRecordedLaunch(tool)
 		c.observeSubagentLaunch(turnID, tool, emit)
 		c.noteAnnouncedLaunch(tool, turnID)
@@ -941,6 +945,7 @@ func (c *conversation) processUpdate(params acpsdk.SessionNotification) error {
 		c.observeBackgroundTool(tool)
 		emit(c.toolEvent(turnID, tool, toolTerminal(tool.status)))
 		c.emitDiffs(turnID, tool.id, tool.content, emit)
+		c.observeChildLaunch(tool, sessionID)
 		c.observeRecordedLaunch(tool)
 		c.observeSubagentLaunch(turnID, tool, emit)
 		c.noteAnnouncedLaunch(tool, turnID)
@@ -1352,6 +1357,7 @@ func (c *conversation) toolEvent(turnID string, tool *toolState, completed bool)
 			detailMap["providerTitle"] = title
 		}
 	}
+	c.decorateSubagentLaunch(tool, detailMap)
 	c.decorateRecordedLaunch(tool, detailMap)
 	if tool.parentID != "" {
 		detailMap["parentProviderItemId"] = c.providerItemID(tool.parentID)
