@@ -186,7 +186,7 @@ run: |
     const host = await readFile(path.join(workflowsDirectory, "linux-arm64-host.yml"), "utf8");
 
     expect(builder).toContain("uses: ./.github/workflows/linux-arm64-host.yml");
-    expect(builder).toContain("needs: [build, host-linux-arm64]");
+    expect(builder).toContain("needs: [build, host-linux-arm64, cli]");
     expect(host).toContain("workflow_call:");
     expect(host).toContain("runs-on: ubuntu-22.04-arm");
     expect(host).toMatch(/permissions:\s*\n\s*contents:\s*read/);
@@ -195,6 +195,22 @@ run: |
     expect(host).toContain("name: linux-arm64-host\n          path: frontend/dist-artifact/ao-host-linux-arm64.tar.gz");
     expect(host).toContain("name: digest-linux-arm64-host");
     expect(host).toContain("github.event.pull_request.number || github.run_id");
+  });
+
+  it("builds the CLI-only archives, and an image it never pushes, in every release build", async () => {
+    const builder = await readFile(artifactBuilder, "utf8");
+    const cli = await readFile(path.join(workflowsDirectory, "cli-standalone.yml"), "utf8");
+
+    expect(builder).toContain("uses: ./.github/workflows/cli-standalone.yml");
+    expect(cli).toContain("workflow_call:");
+    expect(cli).toMatch(/permissions:\s*\n\s*contents:\s*read/);
+    expect(cli).not.toContain("${{ secrets.");
+    expect(cli).not.toMatch(/--push|docker push|docker\/login-action|packages:\s*write/);
+    expect(cli).toContain("scripts/cli-release/build.sh");
+    // The release conductor reads these exact artifact names.
+    expect(cli).toContain("name: cli\n          path: dist/cli/");
+    expect(cli).toContain("name: digest-cli");
+    expect(cli).toContain("github.event.pull_request.number || github.run_id");
   });
 
   it("takes Teams for stable builds only from the VITE_AO_TEAMS repository variable", async () => {
