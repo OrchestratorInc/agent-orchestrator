@@ -153,7 +153,8 @@ Most actions have a typed command (`ao session get`, `ao send`). For the rest,
 `ao actions show <action>` prints the input as JSON (path and query parameters
 and the body schema), and `ao call <action> --input '<json>'` runs it. Keys that
 name a path or query parameter go there; the rest form the body. `--input -`
-reads the JSON from stdin. `ao call` prints the daemon's JSON answer.
+reads the JSON from stdin. `ao call` prints the daemon's JSON answer, or an
+empty line when the action answers with no body, such as `automation.delete`.
 
 ```console
 $ ao call session.get --input '{"sessionId":"notes-app-1"}'
@@ -179,7 +180,9 @@ when the task went to a session that already had turns. `--wait` (and
 `ao task wait`) waits up to `--timeout` (default 2 minutes) until the task has
 started, failed, or needs the person. It does not wait for the task to finish.
 `ao task status` reads the state once; the task is `done` when the agent's turn
-and every worker it started have finished.
+and every worker it started have finished. A terminal orchestrator does not
+report the workers it started, so its `done` covers only its own turn. Before
+dependent work, check its workers with `ao session ls -p P --include-terminated`.
 
 `status` is one of `starting`, `queued`, `running`, `done`, `failed` or
 `needs_input`. `fix` says what to do next when there is something to do. The
@@ -199,7 +202,8 @@ the agent in notes-app-1 has reported no activity since it started, so the daemo
 
 `ao send --wait` waits for the turn that answers the message. If the session is
 in the middle of a turn, it sends nothing and exits `1`: run
-`ao session wait <id>` first, or add `--steer` to steer the running turn.
+`ao session wait <id>`, then send again. A Chat session also takes `--steer`,
+which steers the running turn; a terminal session does not.
 
 ### Check before you act: `--dry-run`
 
@@ -244,26 +248,28 @@ this grant is read, and session.send needs operate
 
 | Exit | Meaning |
 | --- | --- |
-| `0` | Done. |
+| `0` | The command succeeded. A task can still be `queued` or `running`: read its `status` before going on. |
 | `1` | Failed. Also: `ao session wait` and `ao send --wait` on a session that was terminated, failed to start or reports no activity. |
 | `2` | Wrong usage, including an unknown catalog action. |
 | `3` | A person must act: the session waits for an answer or an approval. |
 | `4` | Still going when the wait ended. Do not start it again. |
 | `5` | Refused by the grant or the token. Do not retry; tell the person what was refused. |
 
-`ao task start` reports a refused call as a failed task: exit `1`, with
-`GRANT_REFUSED` in the reason.
+`ao task start`, `status` and `wait` report a refused call or an invalid token
+as a failed task: exit `1`, with `GRANT_REFUSED` or `AGENT_TOKEN_INVALID` in
+`reason`. For `status` and `wait` the task itself may still be running.
 
 These commands print JSON with `--json`: `ao task start|status|wait`,
 `ao spawn`, `ao send`, `ao session get|ls|wait|history|kill|interrupt|restore|rename|delete|cleanup|fork`,
 `ao pr merge`, `ao pr resolve-comments`, `ao report`, `ao artifact add`,
 `ao review trigger`, `ao whoami`, `ao actions ls` and `ao token create|ls|revoke`.
-`ao actions show` and `ao call` always print JSON.
+`ao actions show` always prints JSON, and `ao call` prints it whenever the
+action answers with a body.
 
 - `ao task ... --json` prints `{status, taskId, sessionIds, reason, fix}`.
 - `ao send --wait --json` prints `{sessionId, wait, reply}`, where `reply` is
   the agent's answer. It prints the object also when the wait ends with exit
-  `3` or `4`.
+  `3` or `4`, but without `reply`: check the exit code and `wait` first.
 - `ao session delete` and `ao session cleanup` ask a question, so `--json`
   needs `--yes` (or `--dry-run` for cleanup).
 
