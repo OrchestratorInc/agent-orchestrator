@@ -437,6 +437,34 @@ describe("cloud browser transport", () => {
 			expect(socket.closed).toBe(true);
 		});
 
+		// Found in review: the hold ended when the files were handed over, so a
+		// trip to the background mid-upload closed the stream the upload needed.
+		it("holds the stream until the picked files have uploaded, then lets the background close it", async () => {
+			let finish!: () => void;
+			const upload = vi.fn(() => new Promise<undefined>((resolve) => { finish = () => resolve(undefined); }));
+			const appState = { listener: null as ((state: string) => void) | null };
+			const { socket, transport } = await connected(upload, undefined, appState);
+			socket.message({ t: "filechooser", mode: "selectSingle", accept: "", folder: false });
+			socket.sent.length = 0;
+			transport.send({ type: "files", payload: { folder: false, files: [{ uri: "file:///a", name: "a" }] } });
+			await vi.waitFor(() => expect(upload).toHaveBeenCalled());
+			appState.listener!("background");
+			expect(socket.closed).toBe(false);
+			finish();
+			await vi.waitFor(() => expect(socket.sent).toEqual([expect.objectContaining({ t: "upload", names: ["a"] })]));
+			// Delivered, and still in the background: the stream closes now.
+			expect(socket.closed).toBe(true);
+		});
+
+		it("keeps holding for a file chooser when an unrelated page dialog closes", async () => {
+			const appState = { listener: null as ((state: string) => void) | null };
+			const { socket } = await connected(undefined, undefined, appState);
+			socket.message({ t: "filechooser", mode: "selectSingle", accept: "", folder: false });
+			socket.message({ t: "dialogClosed" });
+			appState.listener!("background");
+			expect(socket.closed).toBe(false);
+		});
+
 		it("stops holding the stream for a picker left open too long in the background", async () => {
 			vi.useFakeTimers();
 			try {
