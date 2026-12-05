@@ -731,6 +731,7 @@ func (p *Provider) listReport(ctx context.Context) ([]ports.DeviceInfo, map[port
 		fail(ports.DevicePlatformAndroid, emuErr.Error())
 	}
 	out = append(append(out, sims...), emus...)
+	p.addEmulatorBoots(ctx, out)
 	// Nothing listed and the hub says why (no avdmanager, simctl failing):
 	// that is an error to show, not an empty machine.
 	if len(out) == 0 && len(body.Errors) > 0 {
@@ -849,6 +850,89 @@ func (p *Provider) runningAVDs(ctx context.Context) map[string]string {
 		}
 	}
 	return running
+}
+
+// addEmulatorBoots sets the boot of each running emulator in devices (see
+// emulatorBoots), reading the process table only when one is running.
+func (p *Provider) addEmulatorBoots(ctx context.Context, devices []ports.DeviceInfo) {
+	var boots map[string]string
+	for i := range devices {
+		d := &devices[i]
+		if d.Platform != ports.DevicePlatformAndroid || !d.Booted || d.Name == "" {
+			continue
+		}
+		if boots == nil {
+			if boots = p.emulatorBoots(ctx); boots == nil {
+				return
+			}
+		}
+		d.BootID = boots[d.Name]
+	}
+}
+
+// emulatorBoots reads each running emulator's boot by AVD name: its emulator
+// process id and start time. The kernel's own boot_id does not do: a Quick
+// Boot snapshot restores it, and the hub stops emulators with `adb emu kill`,
+// which saves one, so an emulator someone restarts from Android Studio comes
+// back on the same boot_id. A restart is always a new process. The qemu
+// process is preferred over the `emulator` launcher that starts it; nil when
+// ps cannot say.
+func (p *Provider) emulatorBoots(ctx context.Context) map[string]string {
+	out, err := p.run(ctx, "ps", "-axww", "-o", "pid=,lstart=,args=")
+	if err != nil {
+		return nil
+	}
+	type found struct {
+		boot string
+		qemu bool
+	}
+	seen := map[string]found{}
+	for _, line := range strings.Split(string(out), "\n") {
+		// pid, then lstart's five words ("Wed Dec  2 10:00:00 2026"), then args.
+		fields := strings.Fields(line)
+		if len(fields) < 8 {
+			continue
+		}
+		if _, err := strconv.Atoi(fields[0]); err != nil {
+			continue
+		}
+		// The executable runs up to its first option: its path may hold
+		// spaces ("/Users/me/Android SDK/emulator/emulator").
+		words := fields[6:]
+		first := 1
+		for first < len(words) && !strings.HasPrefix(words[first], "-") && !strings.HasPrefix(words[first], "@") {
+			first++
+		}
+		program := filepath.Base(strings.Join(words[:first], " "))
+		qemu := strings.HasPrefix(program, "qemu-system")
+		if !qemu && program != "emulator" {
+			continue
+		}
+		args := words[first:]
+		name := ""
+		for i, w := range args {
+			if w == "-avd" && i+1 < len(args) {
+				name = args[i+1]
+				break
+			}
+			if strings.HasPrefix(w, "@") && len(w) > 1 {
+				name = w[1:]
+				break
+			}
+		}
+		if name == "" {
+			continue
+		}
+		if prev, ok := seen[name]; ok && (prev.qemu || !qemu) {
+			continue
+		}
+		seen[name] = found{boot: "pid:" + fields[0] + " " + strings.Join(fields[1:6], " "), qemu: qemu}
+	}
+	boots := make(map[string]string, len(seen))
+	for name, f := range seen {
+		boots[name] = f.boot
+	}
+	return boots
 }
 
 // avdVersion reads the Android API level an AVD targets ("target=android-35"
@@ -1066,6 +1150,10 @@ func (p *Provider) Boot(ctx context.Context, device ports.DeviceInfo) (ports.Dev
 		helperBoot = p.currentBoots(ctx)[device.ID]
 		// The device service records it as the boot AO started.
 		device.BootID = helperBoot
+	}
+	if device.Platform == ports.DevicePlatformAndroid && startedHere {
+		// The emulator process the hub just started: the boot AO started.
+		device.BootID = p.emulatorBoots(ctx)[device.Name]
 	}
 	if device.Platform == ports.DevicePlatformIOS {
 		// Booting alone does not attach a stream helper; the grid start does

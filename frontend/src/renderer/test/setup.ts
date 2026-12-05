@@ -126,9 +126,9 @@ if (typeof window !== "undefined") {
 		});
 	};
 	installLocalStorage();
-	// Interface v2 is on by default in Developer mode. Tests that turn Developer
-	// mode on expect the current UI, so start with it off; a test that wants it
-	// sets `newDesktopUi: true` on the store.
+	// Interface v2 is on by default. Existing tests expect the classic UI unless
+	// they opt in, so start with it off; a test that wants it sets
+	// `newDesktopUi: true` on the store (or clears localStorage before booting).
 	localStorageStub.setItem("ao.newDesktopUi", "false");
 	// A test can spy on the getter and return a Storage that has no clear().
 	// The next file's beforeEach calls clear(). Put the stub back first.
@@ -321,6 +321,8 @@ if (typeof window !== "undefined") {
 			setPlan: async () => false,
 			getGithubLogin: async () => null,
 			getLifetimeSessions: async () => null,
+			getDaemonVersion: async () => null,
+			getSessionStates: async () => null,
 			takeLaunchStart: async () => null,
 			takeResourceSummary: async () => null,
 			launchSteps: async () => null,
