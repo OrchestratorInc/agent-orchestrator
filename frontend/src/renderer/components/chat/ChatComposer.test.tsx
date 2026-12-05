@@ -4144,7 +4144,8 @@ describe("unsent message strip", () => {
 		fireEvent.keyDown(field, { key: "Enter" });
 		await waitFor(() => expect(screen.getByTestId("unsent-message-strip")).toHaveTextContent("sent during undo"), { timeout: 8000 });
 		const strip = screen.getByTestId("unsent-message-strip");
-		expect(within(strip).getByRole("button", { name: appI18n.t("chat.unsent.retry") })).toHaveAttribute("title", appI18n.t("chat.unsent.reason.failed"));
+		fireEvent.click(within(strip).getByRole("button", { name: appI18n.t("chat.unsent.expand") }));
+		expect(within(strip).getByTestId("unsent-message-reason")).toHaveTextContent(appI18n.t("chat.unsent.reason.failed"));
 	}, 15000);
 
 	function restoreTwoUnsent(sessionId: string) {

@@ -4272,6 +4272,7 @@
 	"chat.unsent.retryHint": "同じ配信 ID でこのメッセージをそのまま再送するため、二重に届くことはありません。",
 	"chat.unsent.sendingSlow": "Orchestrator が混み合っています。メッセージは送信中です。",
 	"chat.unsent.reason.noAnswer": "アプリが Orchestrator から応答を受け取れなかったため、配信を確認できませんでした。再送は同じ配信 ID を使うため、二重に届くことはありません。",
+	"chat.unsent.reason.busy": "Orchestrator が混み合っていたため、配信を確認できませんでした。再送は同じ配信 ID を使うため、二重に届くことはありません。",
 	"chat.unsent.reason.failed": "Orchestrator がエラーを返したため、配信を確認できませんでした。再送は同じ配信 ID を使うため、二重に届くことはありません。",
 	"chat.unsent.discard": "未送信のメッセージを破棄",
 	"chat.unsent.discarded": "未送信のメッセージを破棄しました",

@@ -9,11 +9,17 @@ export const UNSENT_SENDING_SLOW_MS = 8000;
 
 /**
  * Why a send was not confirmed: Orchestrator answered with an error ("failed"),
- * or the app got no reply ("noAnswer"). Neither proves the message did not
- * arrive (a delivered send can still fail a later step), so both say delivery
- * could not be confirmed. Unknown after a reload.
+ * was too busy to take it ("busy"), or the app got no reply ("noAnswer"). None
+ * proves the message did not arrive (a delivered send can still fail a later
+ * step), so each says delivery could not be confirmed. Unknown after a reload.
  */
-export type UnsentReason = "failed" | "noAnswer";
+export type UnsentReason = "failed" | "busy" | "noAnswer";
+
+const REASON_KEYS = {
+	failed: "chat.unsent.reason.failed",
+	busy: "chat.unsent.reason.busy",
+	noAnswer: "chat.unsent.reason.noAnswer",
+} as const satisfies Record<UnsentReason, string>;
 
 /**
  * A sent message whose delivery was never confirmed, shown above the composer.
@@ -62,10 +68,9 @@ export function UnsentMessageStrip(props:
 
 	const { text, attachmentCount, reason, retryDisabled, onRetry, onDiscard } = props;
 	const preview = text.replace(/\s+/g, " ").trim() || t("chat.unsent.attachmentsOnly");
-	const hint = reason === "failed" ? t("chat.unsent.reason.failed") : reason === "noAnswer" ? t("chat.unsent.reason.noAnswer") : t("chat.unsent.retryHint");
-	// While a retry runs the row shows the message (or that Orchestrator is busy),
-	// never the reason the previous attempt failed, even if the strip stays open.
-	const line = sending ? (sendingSlow ? t("chat.unsent.sendingSlow") : preview) : expanded ? hint : preview;
+	// Too long for the one-line row or a tooltip, so it wraps in the open strip.
+	const hint = t(reason ? REASON_KEYS[reason] : "chat.unsent.retryHint");
+	const line = sending && sendingSlow ? t("chat.unsent.sendingSlow") : preview;
 	return (
 		<div className="overflow-hidden rounded-[var(--radius-chat-composer)] border border-border bg-surface" data-testid="unsent-message-strip">
 			<div className="flex h-10 w-full min-w-0 items-center gap-2.5 overflow-hidden pl-3 pr-1.5">
@@ -74,7 +79,7 @@ export function UnsentMessageStrip(props:
 				) : (
 					<CircleAlert aria-hidden="true" className="size-3.5 shrink-0 text-status-needs-you" />
 				)}
-				<span className={cn("shrink-0 text-xs font-medium", sending ? "text-muted-foreground" : "text-status-needs-you")} title={sending ? undefined : hint}>
+				<span className={cn("shrink-0 text-xs font-medium", sending ? "text-muted-foreground" : "text-status-needs-you")}>
 					{t(sending ? "chat.unsent.sending" : "chat.unsent.label")}
 				</span>
 				<p className={cn("min-w-0 flex-1 truncate text-xs leading-relaxed", sending ? "text-muted-foreground" : "text-foreground")} title={(expanded && !sending) || (sending && sendingSlow) ? undefined : text} data-testid="unsent-message-line" aria-live="polite" aria-atomic="true">
@@ -93,7 +98,7 @@ export function UnsentMessageStrip(props:
 						>
 							<ChevronDown aria-hidden="true" className={cn("size-3.5 shrink-0 transition-transform duration-normal motion-reduce:transition-none", expanded && "rotate-180")} />
 						</Button>
-						<Button type="button" variant="quiet" size="sm" disabled={retryDisabled} onClick={onRetry} title={hint} className="gap-1.5">
+						<Button type="button" variant="quiet" size="sm" disabled={retryDisabled} onClick={onRetry} className="gap-1.5">
 							<RotateCw aria-hidden="true" className="size-3.5 shrink-0" />
 							{t("chat.unsent.retry")}
 						</Button>
@@ -112,6 +117,7 @@ export function UnsentMessageStrip(props:
 			</div>
 			{expanded && !sending ? (
 				<div className="border-t border-border">
+					<p className="px-3 pt-2.5 text-xs leading-relaxed text-foreground" data-testid="unsent-message-reason">{hint}</p>
 					<pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words px-3 py-2.5 font-mono text-xs leading-relaxed text-muted-foreground">{text}</pre>
 					<div className="flex items-center justify-between px-3 pb-2 text-xs text-muted-foreground">
 						<span>{attachmentCount > 0 ? t("chat.unsent.attachments", { count: attachmentCount }) : null}</span>

@@ -292,23 +292,42 @@ describe("optimistic message delivery", () => {
 		expect(field).toHaveTextContent("second message");
 	});
 
-	// #9795: the strip says whether Orchestrator answered with an error or never answered.
-	it("says a send was not sent because Orchestrator could not deliver it", async () => {
+	// #9795: the strip says whether Orchestrator answered with an error, was busy, or
+	// never answered. A busy Orchestrator answers 503 SERVICE_UNAVAILABLE, and the
+	// app answers for a daemon it can't reach (not_ready) without asking it.
+	it.each([
+		["Orchestrator answered with an error", { code: "CHAT_DELIVERY_FAILED", message: "Chat delivery failed" }, "chat.unsent.reason.failed"],
+		["Orchestrator was busy", { code: "SERVICE_UNAVAILABLE", message: "The service is momentarily unavailable, please retry." }, "chat.unsent.reason.busy"],
+		["the app's daemon check failed", { code: "not_ready", message: "Orchestrator is not ready." }, "chat.unsent.reason.noAnswer"],
+		["Orchestrator did not answer", new TypeError("Failed to fetch"), "chat.unsent.reason.noAnswer"],
+	] as const)("says a send was not confirmed because %s", async (_, error, key) => {
 		const pending = pendingSend();
-		renderComposer("optimistic-unsent-reason-failed", pending.onSend);
+		renderComposer(`optimistic-unsent-reason-${key}-${String((error as { code?: string }).code ?? "none")}`, pending.onSend);
 		await startSend(pending.onSend, "resolve the conflicts");
-		await act(async () => pending.reject({ code: "CHAT_DELIVERY_FAILED", message: "Chat delivery failed" }));
+		await act(async () => pending.reject(error));
 		await screen.findByTestId("unsent-message-strip");
-		expect(screen.getByRole("button", { name: appI18n.t("chat.unsent.retry") })).toHaveAttribute("title", appI18n.t("chat.unsent.reason.failed"));
+		fireEvent.click(screen.getByRole("button", { name: appI18n.t("chat.unsent.expand") }));
+		expect(screen.getByTestId("unsent-message-reason")).toHaveTextContent(appI18n.t(key));
 	});
 
-	it("says a send was not sent because Orchestrator did not answer", async () => {
+	// The strip says why a parked send failed, so the surface's error line for the same
+	// failure stays out of the composer; another error still shows.
+	it("leaves the reason for a parked send to the strip", async () => {
 		const pending = pendingSend();
-		renderComposer("optimistic-unsent-reason-no-answer", pending.onSend);
-		await startSend(pending.onSend, "update on all the prs");
-		await act(async () => pending.reject(new TypeError("Failed to fetch")));
+		const failure = { code: "SERVICE_UNAVAILABLE", message: "The service is momentarily unavailable, please retry." };
+		const composer = (commandError?: string) => (
+			<TooltipProvider>
+				<ChatComposer draftSessionId="optimistic-unsent-one-message" onSend={pending.onSend} commandError={commandError} />
+			</TooltipProvider>
+		);
+		const { rerender } = render(composer());
+		await startSend(pending.onSend, "resolve the conflicts");
+		await act(async () => pending.reject(failure));
 		await screen.findByTestId("unsent-message-strip");
-		expect(screen.getByRole("button", { name: appI18n.t("chat.unsent.retry") })).toHaveAttribute("title", appI18n.t("chat.unsent.reason.noAnswer"));
+		rerender(composer(failure.message));
+		expect(screen.queryByText(failure.message)).not.toBeInTheDocument();
+		rerender(composer("Couldn’t stop the turn."));
+		expect(screen.getByText("Couldn’t stop the turn.")).toBeInTheDocument();
 	});
 
 	it("persists the next draft after storage reads recover before the original message is accepted", async () => {

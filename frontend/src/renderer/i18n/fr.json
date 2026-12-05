@@ -4385,6 +4385,7 @@
 	"chat.unsent.retryHint": "Réessayer envoie exactement ce message avec le même identifiant de livraison : il ne peut pas arriver deux fois.",
 	"chat.unsent.sendingSlow": "Orchestrator est occupé. Votre message est toujours en route.",
 	"chat.unsent.reason.noAnswer": "L’app n’a reçu aucune réponse d’Orchestrator, la livraison n’a donc pas pu être confirmée. Réessayer l’envoie avec le même identifiant de livraison, pour qu’il n’arrive pas deux fois.",
+	"chat.unsent.reason.busy": "Orchestrator était occupé, la livraison n’a donc pas pu être confirmée. Réessayer l’envoie avec le même identifiant de livraison, pour qu’il n’arrive pas deux fois.",
 	"chat.unsent.reason.failed": "Orchestrator a répondu par une erreur, la livraison n’a donc pas pu être confirmée. Réessayer l’envoie avec le même identifiant de livraison, pour qu’il n’arrive pas deux fois.",
 	"chat.unsent.discard": "Supprimer le message non envoyé",
 	"chat.unsent.discarded": "Message non envoyé supprimé",

@@ -4253,6 +4253,7 @@
 	"chat.unsent.retryHint": "Retry sends exactly this message with the same delivery ID, so it can’t arrive twice.",
 	"chat.unsent.sendingSlow": "Orchestrator is busy. Your message is still on its way.",
 	"chat.unsent.reason.noAnswer": "The app got no reply from Orchestrator, so delivery couldn’t be confirmed. Retry sends it with the same delivery ID, so it can’t arrive twice.",
+	"chat.unsent.reason.busy": "Orchestrator was busy, so delivery couldn’t be confirmed. Retry sends it with the same delivery ID, so it can’t arrive twice.",
 	"chat.unsent.reason.failed": "Orchestrator answered with an error, so delivery couldn’t be confirmed. Retry sends it with the same delivery ID, so it can’t arrive twice.",
 	"chat.unsent.discard": "Discard unsent message",
 	"chat.unsent.discarded": "Unsent message discarded",

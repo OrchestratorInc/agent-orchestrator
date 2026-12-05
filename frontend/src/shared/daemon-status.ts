@@ -6,16 +6,18 @@ import type { DaemonExitReason } from "./daemon-exit-reason";
 // Machine-readable failure classification for telemetry. `message` is
 // human-facing and may contain local paths; `code` is what gets reported.
 // Statuses without a code (normal ready, user-initiated stop) are not failures.
-export type DaemonFailureCode =
-	| "not_configured"
-	| "daemon_unreachable"
-	| "binary_missing"
-	| "spawn_failed"
-	| "exited"
-	| "port_unconfirmed"
-	| "not_ready"
-	| "identity_mismatch"
-	| "datadir_unwritable";
+export const DAEMON_FAILURE_CODES = [
+	"not_configured",
+	"daemon_unreachable",
+	"binary_missing",
+	"spawn_failed",
+	"exited",
+	"port_unconfirmed",
+	"not_ready",
+	"identity_mismatch",
+	"datadir_unwritable",
+] as const;
+export type DaemonFailureCode = (typeof DAEMON_FAILURE_CODES)[number];
 
 export type DaemonStatus = {
 	state: "starting" | "ready" | "stopped" | "error";
