@@ -4,6 +4,7 @@ import { useSyncExternalStore } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../types/workspace";
 import { useUiStore } from "../stores/ui-store";
+import { useArtifactsViewStore } from "../stores/artifacts-view-store";
 import { useSessionImportStore } from "../stores/session-import-store";
 import { peekSessionSearchReveal, resetSessionSearchReveals } from "../lib/session-search-reveal";
 import { sessionUiKey } from "../lib/hosts";
@@ -139,6 +140,11 @@ vi.mock("../hooks/useCloudCp", () => ({
 		baseUrl: "https://cloud.example.test",
 		userId: "user-1",
 	}),
+}));
+
+const artifactGroups = vi.hoisted(() => ({ current: [] as import("../lib/artifacts").ArtifactGroup[] }));
+vi.mock("../hooks/useAllArtifacts", () => ({
+	useAllArtifacts: () => ({ groups: artifactGroups.current }),
 }));
 
 vi.mock("../hooks/useWorkspaceQuery", () => ({
@@ -399,6 +405,37 @@ describe("CommandPalette gating", () => {
 		await screen.findByPlaceholderText(/search sessions/i);
 		expect(screen.queryByPlaceholderText("Search files")).toBeNull();
 	});
+
+	it("finds artifacts by name while searching and opens the picked one's preview", async () => {
+		artifactGroups.current = [{
+			id: "proj-1",
+			name: "app",
+			isScratchpad: false,
+			cloud: false,
+			rows: [
+				{ path: "out/pricing-analysis.html", name: "pricing-analysis.html", kind: "html", updatedAt: "2026-12-01T00:00:00Z", sessionId: "w-merge", sessionTitle: "Pricing", projectId: "proj-1" },
+				{ path: "out/notes.md", name: "notes.md", kind: "markdown", updatedAt: "2026-12-02T00:00:00Z", sessionId: "w-merge", sessionTitle: "Pricing", projectId: "proj-1" },
+			],
+		}];
+		renderPalette();
+		act(() => useUiStore.getState().setCommandPaletteOpen(true));
+		const input = await screen.findByPlaceholderText(/search sessions/i);
+		// Nothing typed lists no artifacts.
+		expect(screen.queryByText(rowTitle("pricing-analysis.html"))).toBeNull();
+
+		fireEvent.change(input, { target: { value: "pricing" } });
+		const row = await screen.findByText(rowTitle("pricing-analysis.html"));
+		expect(screen.getByText("Artifacts")).toBeTruthy();
+		expect(screen.queryByText(rowTitle("notes.md"))).toBeNull();
+
+		fireEvent.click(row);
+		await waitFor(() => expect(useUiStore.getState().isCommandPaletteOpen).toBe(false));
+		expect(navigateMock).toHaveBeenCalledWith({ to: "/artifacts" });
+		expect(useArtifactsViewStore.getState().openArtifact).toMatchObject({ row: { name: "pricing-analysis.html" }, projectName: "app" });
+		useArtifactsViewStore.getState().requestOpenArtifact(null);
+		artifactGroups.current = [];
+	});
+
 });
 
 /** Answers the palette's searches: file names, file contents and chats. */

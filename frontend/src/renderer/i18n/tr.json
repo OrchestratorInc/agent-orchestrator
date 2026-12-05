@@ -980,6 +980,7 @@
 	"command.group.attention": "Dikkat gerektiriyor",
 	"command.group.current": "İşlemler",
 	"command.group.files": "Dosyalar",
+	"command.group.artifacts": "Çıktılar",
 	"command.group.projects": "Projeler",
 	"command.group.prs": "Çekme istekleri",
 	"command.group.sessions": "Oturumlar",

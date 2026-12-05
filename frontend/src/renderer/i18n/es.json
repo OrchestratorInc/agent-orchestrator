@@ -1000,6 +1000,7 @@
 	"command.group.attention": "Requiere atención",
 	"command.group.current": "Acciones",
 	"command.group.files": "Files",
+	"command.group.artifacts": "Artefactos",
 	"command.group.projects": "Proyectos",
 	"command.group.prs": "Pull requests",
 	"command.group.sessions": "Sesiones",

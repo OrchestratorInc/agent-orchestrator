@@ -1006,6 +1006,7 @@
 	"command.group.attention": "Требует внимания",
 	"command.group.current": "Действия",
 	"command.group.files": "Файлы",
+	"command.group.artifacts": "Артефакты",
 	"command.group.projects": "Проекты",
 	"command.group.prs": "Pull request",
 	"command.group.sessions": "Сессии",
