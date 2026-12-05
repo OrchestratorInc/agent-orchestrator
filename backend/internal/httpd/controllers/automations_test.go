@@ -22,6 +22,7 @@ type fakeAutomationService struct {
 	deleted domain.AutomationID
 	called  automationsvc.CallInput
 	result  automationsvc.CallResult
+	ranNow  domain.AutomationID
 }
 
 func (f *fakeAutomationService) Create(_ context.Context, input automationsvc.CreateInput) (domain.Automation, error) {
@@ -49,6 +50,11 @@ func (f *fakeAutomationService) Runs(_ context.Context, filter domain.Automation
 func (f *fakeAutomationService) Call(_ context.Context, key string, in automationsvc.CallInput) (automationsvc.CallResult, error) {
 	f.called = in
 	return f.result, nil
+}
+
+func (f *fakeAutomationService) RunNow(_ context.Context, id domain.AutomationID) (domain.AutomationRun, error) {
+	f.ranNow = id
+	return domain.AutomationRun{ID: "automation-run-1", AutomationID: id, Status: domain.AutomationRunPending}, nil
 }
 
 func automationTestRouter(service AutomationService) http.Handler {
@@ -138,6 +144,19 @@ func TestAutomationGetReturnsBlockingRun(t *testing.T) {
 	}
 	if active := response.Automation.ActiveRun; active == nil || active.ID != "yesterday" || active.SessionID != "worker-1" || response.Automation.LatestRun.ID != "today" {
 		t.Fatalf("automation=%#v", response.Automation)
+	}
+}
+
+func TestAutomationRunNowQueuesRun(t *testing.T) {
+	service := &fakeAutomationService{}
+	rec := httptest.NewRecorder()
+	automationTestRouter(service).ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/automations/automation-1/runs", nil))
+	var response AutomationRunEnvelope
+	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil || rec.Code != http.StatusAccepted {
+		t.Fatalf("status=%d body=%s err=%v", rec.Code, rec.Body.String(), err)
+	}
+	if service.ranNow != "automation-1" || response.Run.ID != "automation-run-1" || response.Run.Status != "pending" {
+		t.Fatalf("ranNow=%q run=%#v", service.ranNow, response.Run)
 	}
 }
 

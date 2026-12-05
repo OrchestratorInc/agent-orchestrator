@@ -43,6 +43,7 @@ const mocks = vi.hoisted(() => ({
 	updateCloudError: null as Error | null,
 	removeCloud: vi.fn(),
 	runNow: vi.fn(),
+	runLocalNow: vi.fn(),
 	subscribe: vi.fn(),
 	cloudProjectsLoaded: false,
 	cloudProjects: undefined as Array<{ id: string }> | undefined,
@@ -93,6 +94,7 @@ vi.mock("../hooks/useAutomations", async (importOriginal) => ({
 	useUpdateAutomation: () => ({ mutateAsync: mocks.update, isPending: false, error: null }),
 	useDeleteAutomation: () => ({ mutate: vi.fn(), isPending: false, error: null }),
 	useAutomationRuns: () => ({ data: mocks.runs, isLoading: false, error: mocks.runsError }),
+	useRunAutomationNow: () => ({ mutateAsync: mocks.runLocalNow, isPending: false }),
 }));
 vi.mock("../hooks/useProviderConnections", () => ({ useProviderConnections: () => ({ data: mocks.providerConnections }) }));
 // AO Cloud's own model list for the account, as the control plane answers it: the same for each agent here.
@@ -131,7 +133,7 @@ vi.mock("../hooks/useCloudAutomations", async (importOriginal) => ({
 beforeEach(() => {
 	mocks.cloudAvailable = false; mocks.cloudCatalogGap = undefined; mocks.cloudAutomations = []; mocks.cloudRuns = []; mocks.cloudUserId = "u1"; mocks.providerConnections = undefined; mocks.cloudProjectsLoaded = false; mocks.cloudProjects = undefined;
 	mocks.createCloudError = null; mocks.createCloudVariables = undefined; mocks.updateCloudError = null;
-	for (const mock of [mocks.createCloud, mocks.updateCloud, mocks.removeCloud, mocks.runNow, mocks.subscribe, mocks.navigate]) mock.mockReset();
+	for (const mock of [mocks.createCloud, mocks.updateCloud, mocks.removeCloud, mocks.runNow, mocks.runLocalNow, mocks.subscribe, mocks.navigate]) mock.mockReset();
 });
 
 function renderView(ui: ReactNode = <AutomationsView />) {
@@ -1099,6 +1101,38 @@ describe("AutomationsView", () => {
 		await userEvent.click(within(details).getByRole("button", { name: "Close" }));
 		expect(screen.queryByRole("complementary")).not.toBeInTheDocument();
 		expect(row).toHaveFocus();
+	});
+
+	it("runs a local automation now from its details and surfaces a refusal", async () => {
+		mocks.automations = [{ id: "active", projectId: "demo", displayName: "Morning triage", prompt: "Review the board", kind: "worker", harness: "codex", rrule: "FREQ=DAILY;BYHOUR=9;BYMINUTE=30;BYSECOND=0", timezone: "UTC", enabled: true }];
+		mocks.runLocalNow.mockResolvedValueOnce({ id: "run-1", automationId: "active", status: "pending" }).mockRejectedValueOnce(new Error("A run of this automation is already starting"));
+		renderView();
+		await openDetails(userEvent, "Morning triage");
+		const details = screen.getByRole("complementary", { name: "Morning triage" });
+		const runNow = within(details).getByRole("button", { name: "Run Morning triage now" });
+		expect(runNow).toHaveTextContent("Run now");
+		expect(runNow.closest("[data-slot=tooltip-trigger]")).toBeNull();
+		await userEvent.click(runNow);
+		expect(mocks.runLocalNow).toHaveBeenCalledWith("active");
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+		await userEvent.click(runNow);
+		expect(screen.getByRole("alert")).toHaveTextContent("A run of this automation is already starting");
+	});
+
+	it("turns local Run now off while a run is in flight, waiting, or the automation is paused", async () => {
+		const base = { projectId: "demo", prompt: "Review the board", kind: "worker", harness: "codex", rrule: "FREQ=DAILY;BYHOUR=9;BYMINUTE=30;BYSECOND=0", timezone: "UTC", enabled: true };
+		mocks.automations = [
+			{ ...base, id: "busy", displayName: "Busy", activeRun: { id: "r1", status: "running", scheduledFor: "2026-12-05T09:30:00Z" } },
+			{ ...base, id: "queued", displayName: "Queued", latestRun: { id: "r2", status: "pending", scheduledFor: "2026-12-05T09:30:00Z" } },
+			{ ...base, id: "off", displayName: "Off", enabled: false },
+		];
+		renderView();
+		for (const name of ["Busy", "Queued", "Off"]) {
+			await openDetails(userEvent, name);
+			const details = screen.getByRole("complementary", { name });
+			expect(within(details).getByRole("button", { name: `Run ${name} now` })).toBeDisabled();
+		}
+		expect(mocks.runLocalNow).not.toHaveBeenCalled();
 	});
 
 	it("moves focus into the details when a narrow window hides the list", async () => {

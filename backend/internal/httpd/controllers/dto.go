@@ -2970,6 +2970,11 @@ type AutomationRunResponse struct {
 	UpdatedAt      time.Time  `json:"updatedAt"`
 }
 
+// AutomationRunEnvelope wraps one automation run response.
+type AutomationRunEnvelope struct {
+	Run AutomationRunResponse `json:"run"`
+}
+
 // ListAutomationRunsResponse is one page of automation run history.
 type ListAutomationRunsResponse struct {
 	Runs       []AutomationRunResponse `json:"runs"`

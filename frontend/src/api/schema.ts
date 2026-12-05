@@ -1215,7 +1215,8 @@ export interface paths {
         /** List durable automation run history */
         get: operations["listAutomationRuns"];
         put?: never;
-        post?: never;
+        /** Queue one run of an automation now */
+        post: operations["runAutomationNow"];
         delete?: never;
         options?: never;
         head?: never;
@@ -8374,6 +8375,9 @@ export interface components {
             name?: string;
             /** @enum {string} */
             provider: "claude";
+        };
+        ControllersAutomationRunEnvelope: {
+            run: components["schemas"]["AutomationRunResponse"];
         };
         ControllersBrowserChromeChannel: {
             available: boolean;
@@ -16592,6 +16596,65 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ListAutomationRunsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    runAutomationNow: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Automation identifier. */
+                automationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ControllersAutomationRunEnvelope"];
                 };
             };
             /** @description Bad Request */

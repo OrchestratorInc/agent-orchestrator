@@ -3276,6 +3276,50 @@ paths:
       summary: List durable automation run history
       tags:
       - automations
+    post:
+      operationId: runAutomationNow
+      parameters:
+      - description: Automation identifier.
+        in: path
+        name: automationId
+        required: true
+        schema:
+          description: Automation identifier.
+          type: string
+      responses:
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControllersAutomationRunEnvelope'
+          description: Accepted
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Queue one run of an automation now
+      tags:
+      - automations
   /api/v1/awake:
     get:
       operationId: getAwake
@@ -24312,6 +24356,13 @@ components:
       required:
       - provider
       - apiKey
+      type: object
+    ControllersAutomationRunEnvelope:
+      properties:
+        run:
+          $ref: '#/components/schemas/AutomationRunResponse'
+      required:
+      - run
       type: object
     ControllersBrowserChromeChannel:
       properties:
