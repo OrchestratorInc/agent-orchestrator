@@ -328,6 +328,7 @@ func TestCloudSessionListAndGet(t *testing.T) {
 	f := newCloudFake(t)
 	f.sessions["s1"] = cloudSessionJSON("s1", "p1", "worker", map[string]any{"currentModel": "gpt-5.5", "currentReasoningEffort": "high",
 		"activeTurn":    map[string]any{"state": "running"},
+		"prs":           []map[string]any{{"url": "https://github.com/acme/web/pull/12", "number": 12, "state": "open", "ci": "failing", "review": "approved"}},
 		"artifactFiles": []map[string]any{{"path": "out/report.html", "name": "report.html", "kind": "html", "size": 12, "updatedAt": "2026-12-05T09:10:00Z", "sha256": "x"}}})
 	f.sessions["s2"] = cloudSessionJSON("s2", "p1", "worker", map[string]any{"isTerminated": true})
 	f.sessions["s3"] = cloudSessionJSON("s3", "p2", "worker", map[string]any{"runtimeConnected": false, "runtimeState": "terminated",
@@ -353,6 +354,18 @@ func TestCloudSessionListAndGet(t *testing.T) {
 	}
 	if !slices.Equal(ids, []string{"s1", "s3", "s4"}) || list.Meta.HiddenTerminatedCount != 1 {
 		t.Fatalf("listed %v hidden %d, want s1 s3 s4 and one terminated", ids, list.Meta.HiddenTerminatedCount)
+	}
+	if out, err = f.run(t, "session", "ls"); err != nil {
+		t.Fatal(err)
+	}
+	var row []string
+	for _, line := range strings.Split(out, "\n") {
+		if fields := strings.Fields(line); len(fields) > 0 && fields[0] == "s1" {
+			row = fields
+		}
+	}
+	if !slices.Contains(row, "#12") || !slices.Contains(row, "failing") || slices.Contains(row, "0") {
+		t.Fatalf("a Cloud PR row must show the PR and an unknown thread count: %q", out)
 	}
 
 	out, err = f.run(t, "session", "get", "s1", "--json")
@@ -571,6 +584,9 @@ func TestCloudTranscriptReadsAsTheDesktopDoes(t *testing.T) {
 	if out, err = f.run(t, "task", "status", "s1:t2", "--json"); err == nil || !strings.Contains(out, "cancelled") {
 		t.Fatalf("a withdrawn prompt's task: %v %s", err, out)
 	}
+	if out, err = f.run(t, "session", "history", "s1", "--json"); err != nil || strings.Contains(out, "WITHDRAWN DRAFT") || !strings.Contains(out, `"total": 1`) {
+		t.Fatalf("history must leave out a withdrawn prompt: %v %s", err, out)
+	}
 }
 
 func TestCloudTaskFollowsASteeredTurn(t *testing.T) {
@@ -582,13 +598,23 @@ func TestCloudTaskFollowsASteeredTurn(t *testing.T) {
 		{3, "chat.user_message", map[string]any{"turnId": "t2", "text": "the brief"}, "2026-12-05T09:00:02Z"},
 		{4, "chat.turn_steered", map[string]any{"turnId": "t1", "queuedTurnId": "t2", "text": "the brief"}, "2026-12-05T09:00:03Z"},
 		{5, "chat.turn_interrupted", map[string]any{"turnId": "t2", "reason": "steered"}, "2026-12-05T09:00:03Z"},
-		{6, "chat.turn_completed", map[string]any{"turnId": "t1"}, "2026-12-05T09:00:04Z"},
+		{6, "chat.turn_steered", map[string]any{"turnId": "t1", "text": "also run lint"}, "2026-12-05T09:00:04Z"},
+		{7, "chat.turn_completed", map[string]any{"turnId": "t1"}, "2026-12-05T09:00:05Z"},
 	}
 	out, err := f.run(t, "task", "status", "s1:t2", "--json")
 	if err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
 	wantOutput(t, out, `"status": "done"`)
+	if out, err = f.run(t, "session", "get", "s1", "--transcript", "10"); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(out, "the brief") != 1 || !strings.Contains(out, "also run lint") {
+		t.Fatalf("each steer must show once on the running turn: %s", out)
+	}
+	if out, err = f.run(t, "session", "history", "s1", "--json"); err != nil || !strings.Contains(out, `"total": 1`) {
+		t.Fatalf("history must count the steered prompt with the turn it joined: %v %s", err, out)
+	}
 }
 
 func TestCloudFinishedTaskOutlivesALaterStartupError(t *testing.T) {

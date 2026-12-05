@@ -273,6 +273,7 @@ type cloudSessionWire struct {
 	} `json:"activeTurn"`
 	IsTerminated  bool                 `json:"isTerminated"`
 	ArtifactFiles []sessionArtifactDTO `json:"artifactFiles"`
+	PRs           []sessionPRDTO       `json:"prs"`
 	CreatedAt     time.Time            `json:"createdAt"`
 	UpdatedAt     time.Time            `json:"updatedAt"`
 }
@@ -290,7 +291,7 @@ func (s cloudSessionWire) dto() sessionDTO {
 		ID: s.ID, ProjectID: s.ProjectID, Kind: s.Kind, Harness: s.Harness, Model: model, Effort: s.CurrentReasoningEffort,
 		DisplayName: s.DisplayName, Activity: sessionActivity{State: activity, LastActivityAt: s.UpdatedAt},
 		IsTerminated: s.IsTerminated, CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt, Status: s.Status, Branch: s.Branch,
-		PRs: []sessionPRDTO{}, Mode: s.InterfaceMode, ArtifactFiles: s.ArtifactFiles, ProvisionState: "ready",
+		PRs: append([]sessionPRDTO{}, s.PRs...), Mode: s.InterfaceMode, ArtifactFiles: s.ArtifactFiles, ProvisionState: "ready",
 	}
 	if s.StartupError == nil || strings.TrimSpace(s.StartupError.Message) == "" {
 		return dto
@@ -373,6 +374,11 @@ type cloudEventPayload struct {
 		Summary string         `json:"summary"`
 		Detail  map[string]any `json:"detail"`
 	} `json:"activity"`
+}
+
+func (e cloudEvent) withdrawn() bool {
+	reason := e.payload().Reason
+	return e.Type == "chat.turn_interrupted" && (reason == "deleted" || reason == "steered")
 }
 
 func (e cloudEvent) payload() cloudEventPayload {
@@ -464,13 +470,17 @@ func cloudConversationOf(events []cloudEvent) ([]*cloudEntry, []*cloudTurn, []ta
 		case "chat.turn_completed", "chat.turn_interrupted", "chat.turn_aborted":
 			if turn != nil {
 				turn.State, turn.CompletedAt, turn.ErrorMessage = cloudTurnEnds[e.Type], &at, p.Error
-				if e.Type == "chat.turn_interrupted" && (p.Reason == "deleted" || p.Reason == "steered") {
-					turn.State, withdrawn[turn.ID] = "cancelled", p.Reason == "deleted"
+				if e.withdrawn() {
+					turn.State, withdrawn[turn.ID] = "cancelled", true
 				}
 			}
 		case "chat.turn_steered":
 			if p.QueuedTurnID != "" && p.TurnID != "" {
 				batched = append(batched, taskBatchedDelivery{TurnID: p.QueuedTurnID, DeliveredWithTurnID: p.TurnID})
+			}
+			if text := p.userText(); text != "" && p.TurnID != "" {
+				entries = append(entries, &cloudEntry{Kind: "activity", ID: fmt.Sprintf("cloud-event-%d", e.Sequence), TurnID: p.TurnID, Sequence: e.Sequence, Revision: 1,
+					ActivityKind: "system", Status: "completed", Summary: text, CreatedAt: at})
 			}
 		case "chat.activity":
 			a := p.Activity
@@ -642,7 +652,7 @@ func (c *commandContext) cloudHistory(ctx context.Context, id string, query url.
 		}
 		for _, e := range page.Events {
 			turn := e.payload().TurnID
-			if cloudTurnEnds[e.Type] == "" || turn == "" {
+			if cloudTurnEnds[e.Type] == "" || turn == "" || e.withdrawn() {
 				continue
 			}
 			if i, seen := endIndex[turn]; seen {
