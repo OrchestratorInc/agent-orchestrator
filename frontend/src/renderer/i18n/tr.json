@@ -2042,7 +2042,7 @@
 	"settings.openOrchestratorOnProjectClick": "Projeye tıklayınca düzenleyiciyi aç",
 	"settings.openOrchestratorOnProjectClickHint": "Kenar çubuğunda bir projeye tıklamak pano yerine düzenleyiciyi açar.",
 	"projectClickNotice.title": "Projeler artık düzenleyiciyi açıyor",
-	"projectClickNotice.description": "Kenar çubuğunda bir projeye tıklamak artık Kanban panosu yerine düzenleyici dizisini açar. Panoyu yine proje satırındaki simgeden açabilir ve bunu istediğiniz zaman Ayarlar’dan değiştirebilirsiniz.",
+	"projectClickNotice.description": "Kenar çubuğunda bir projeye tıklamak artık Kanban panosu yerine düzenleyici konuşmasını açar. Panoyu yine proje satırındaki simgeden açabilir ve bunu istediğiniz zaman Ayarlar’dan değiştirebilirsiniz.",
 	"projectClickNotice.confirm": "Anladım",
 	"projectClickNotice.optOut": "Panoyu açmaya devam et",
 	"projectClickNotice.previewLabel": "Kenar çubuğunda bir projeye tıklayıp düzenleyiciyi açmayı gösteren önizleme",

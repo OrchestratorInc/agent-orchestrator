@@ -191,4 +191,30 @@ describe("ProjectClickOrchestratorNotice", () => {
 		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 		expect(await screen.findByRole("region", { name: "Agent updates available" })).toBeInTheDocument();
 	});
+
+	it("dismisses and restores focus even when localStorage.setItem throws", async () => {
+		const user = userEvent.setup();
+		const trigger = document.createElement("button");
+		trigger.textContent = "Prior focus";
+		document.body.appendChild(trigger);
+		trigger.focus();
+
+		const setItemSpy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+			throw new DOMException("QuotaExceededError");
+		});
+
+		try {
+			renderNotice();
+			await screen.findByRole("dialog", { name: "Projects now open their orchestrator" });
+			await user.click(screen.getByRole("button", { name: "Keep opening board" }));
+
+			await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+			expect(useUiStore.getState().openOrchestratorOnProjectClick).toBe(false);
+			expect(useUiStore.getState().projectClickOrchestratorNoticeSeen).toBe(true);
+			await waitFor(() => expect(document.activeElement).toBe(trigger));
+		} finally {
+			setItemSpy.mockRestore();
+			trigger.remove();
+		}
+	});
 });

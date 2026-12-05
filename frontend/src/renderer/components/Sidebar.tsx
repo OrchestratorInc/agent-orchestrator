@@ -2146,19 +2146,17 @@ const ProjectItem = memo(function ProjectItem({
 								{/* project-sidebar__proj-row */}
 								<SidebarMenuButton
 									data-telemetry-id="sidebar.project_row"
-									aria-label={hostLabel
-										? isStandalone
-											? t("shell.toggleProject", { name: nameWithHost })
-											: clickOpensOrchestrator
-												? orchestratorReplyLabel(
-													orchestrator
-														? t("shell.openProjectOrchestrator", { name: nameWithHost })
-														: t("shell.spawnProjectOrchestrator", { name: nameWithHost }),
-													orchestratorReply,
-													t,
-												)
-												: t("shell.openProjectDashboard", { name: nameWithHost })
-										: undefined}
+									aria-label={isStandalone
+										? hostLabel ? t("shell.toggleProject", { name: nameWithHost }) : undefined
+										: clickOpensOrchestrator
+											? orchestratorReplyLabel(
+												orchestrator
+													? t("shell.openProjectOrchestrator", { name: nameWithHost })
+													: t("shell.spawnProjectOrchestrator", { name: nameWithHost }),
+												orchestratorReply,
+												t,
+											)
+											: hostLabel ? t("shell.openProjectDashboard", { name: nameWithHost }) : undefined}
 									aria-current={(clickOpensOrchestrator ? orchestratorActive : dashboardActive) ? "page" : undefined}
 									aria-expanded={expanded}
 									isActive={projectActive}

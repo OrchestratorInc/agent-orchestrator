@@ -16,6 +16,7 @@ import {
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useEffect, useLayoutEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useRestoreFocusOnClose } from "../hooks/useRestoreFocusOnClose";
 import { useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
 import { aoBridge } from "../lib/bridge";
 import { EASE_OUT, MOTION_S } from "../lib/motion";
@@ -547,13 +548,12 @@ export function ProjectClickOrchestratorNotice() {
 		(firstRunPrompt === "pending" && (!workspaceQuery.isSuccess || projectCount === 0));
 
 	const open = !seen && !usesPreviewWorkspaceData && daemonReady && !waitingForFirstRunCheck;
+	const restoreFocusOnClose = useRestoreFocusOnClose(open);
 
 	useLayoutEffect(() => {
 		setNoticeOpen(open);
 		return () => setNoticeOpen(false);
 	}, [open, setNoticeOpen]);
-
-	if (!open) return null;
 
 	const handleConfirm = () => {
 		setOpenOrchestratorOnProjectClick(true);
@@ -572,6 +572,7 @@ export function ProjectClickOrchestratorNotice() {
 				data-dialog-layout="confirm"
 				data-dialog-size="wide"
 				showCloseButton={false}
+				onCloseAutoFocus={restoreFocusOnClose}
 				onPointerDownOutside={(event) => event.preventDefault()}
 				onInteractOutside={(event) => event.preventDefault()}
 				onEscapeKeyDown={(event) => event.preventDefault()}

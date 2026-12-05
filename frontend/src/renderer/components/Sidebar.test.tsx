@@ -1722,11 +1722,29 @@ describe("Sidebar", () => {
 
 		const boardButton = screen.getByLabelText("Open Project One dashboard");
 		expect(boardButton).toBeInTheDocument();
-		expect(screen.queryByLabelText("Spawn Project One orchestrator")).not.toBeInTheDocument();
+		expect(document.querySelector('[data-telemetry-id="sidebar.project_orchestrator"]')).toBeNull();
+		expect(screen.getByText("Project One").closest("button")).toHaveAttribute("aria-label", "Spawn Project One orchestrator");
 		expect(screen.getByLabelText("Project actions for Project One")).toBeInTheDocument();
 
 		await user.click(boardButton);
 		expect(navigateMock).toHaveBeenCalledWith({ to: "/projects/$projectId", params: { projectId: "proj-1" } });
+	});
+
+	it("exposes orchestrator reply state in local project row aria-label when project click opens orchestrator", () => {
+		const workingOrchestrator: WorkspaceSession = {
+			...session,
+			id: "proj-1-orc",
+			kind: "orchestrator",
+			title: "Orchestrator",
+			status: "working",
+			activity: { state: "active", lastActivityAt: new Date().toISOString() },
+		};
+		renderSidebar({ workspaces: [{ ...workspace, sessions: [workingOrchestrator, session] }] });
+
+		expect(screen.getByText("Project One").closest("button")).toHaveAttribute(
+			"aria-label",
+			"Open Project One orchestrator · Working",
+		);
 	});
 
 	it("marks the inline board button aria-current when on the board and the project row when on the orchestrator", () => {

@@ -629,6 +629,21 @@ describe("open orchestrator on project click", () => {
 		expect(store.getState().openOrchestratorOnProjectClick).toBe(false);
 		expect(store.getState().projectClickOrchestratorNoticeSeen).toBe(true);
 	});
+
+	it("still updates in-memory state when localStorage.setItem throws", async () => {
+		const store = await bootStore();
+		const setItemSpy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+			throw new DOMException("QuotaExceededError");
+		});
+		try {
+			expect(() => store.getState().setOpenOrchestratorOnProjectClick(false)).not.toThrow();
+			expect(() => store.getState().markProjectClickOrchestratorNoticeSeen()).not.toThrow();
+			expect(store.getState().openOrchestratorOnProjectClick).toBe(false);
+			expect(store.getState().projectClickOrchestratorNoticeSeen).toBe(true);
+		} finally {
+			setItemSpy.mockRestore();
+		}
+	});
 });
 
 describe("terminalCopyOnSelect flag", () => {

@@ -932,11 +932,19 @@ export const useUiStore = create<UiState>((set, get) => ({
 		set({ navigationGestures });
 	},
 	setOpenOrchestratorOnProjectClick: (openOrchestratorOnProjectClick) => {
-		getLocalStorage()?.setItem(openOrchestratorOnProjectClickStorageKey, String(openOrchestratorOnProjectClick));
+		try {
+			getLocalStorage()?.setItem(openOrchestratorOnProjectClickStorageKey, String(openOrchestratorOnProjectClick));
+		} catch {
+			// Persistence is best-effort; always apply the choice in memory so the modal can dismiss.
+		}
 		set({ openOrchestratorOnProjectClick });
 	},
 	markProjectClickOrchestratorNoticeSeen: () => {
-		getLocalStorage()?.setItem(projectClickOrchestratorNoticeSeenStorageKey, "true");
+		try {
+			getLocalStorage()?.setItem(projectClickOrchestratorNoticeSeenStorageKey, "true");
+		} catch {
+			// Persistence is best-effort; always mark seen in memory so the modal can dismiss.
+		}
 		set({ projectClickOrchestratorNoticeSeen: true });
 	},
 	setRenderMath: (renderMath) => {

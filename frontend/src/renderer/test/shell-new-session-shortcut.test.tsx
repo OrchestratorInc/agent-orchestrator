@@ -692,13 +692,11 @@ describe("shell workspace startup", () => {
 		}
 	});
 
-	it("suppresses the harness update notice while the project-click notice modal is open", async () => {
+	it("keeps the harness update notice mounted while the project-click notice modal is open so in-flight update state is preserved", async () => {
 		useUiStore.setState({ projectClickOrchestratorNoticeOpen: true });
 		try {
 			shellMocks.state.daemonStatus = { state: "ready", port: 4777, pid: 101 };
 			await renderShell();
-			expect(screen.queryByTestId("harness-update-notice")).toBeNull();
-			act(() => useUiStore.setState({ projectClickOrchestratorNoticeOpen: false }));
 			expect(screen.getByTestId("harness-update-notice")).toBeInTheDocument();
 		} finally {
 			useUiStore.setState({ projectClickOrchestratorNoticeOpen: false });
