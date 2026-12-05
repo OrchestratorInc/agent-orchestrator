@@ -71,7 +71,7 @@ export function useSessionLinkNavigation(sourceHostId?: string, sourceKind?: "cl
 	const requestWorkspaceFileOpen = useUiStore((state) => state.requestWorkspaceFileOpen);
 	const restoreSession = useRestoreSession();
 	const queryClient = useQueryClient();
-	const openAppLink = useAppLinkNavigation(source, remoteHostId);
+	const openAppLink = useAppLinkNavigation(source, remoteHostId, sourceKind);
 	return useCallback((url: string) => {
 		const place = parseAppLink(url);
 		if (place) return openAppLink(place);
@@ -134,27 +134,37 @@ export function useSessionLinkNavigation(sourceHostId?: string, sourceKind?: "cl
  * project settings as their dialog, the rest as routes, then its section
  * anchor. A missing project or section lands on the nearest page and says so.
  */
-function useAppLinkNavigation(remoteSource: SessionLinkSource, remoteHostId: string | undefined): (target: AppLinkTarget) => boolean {
-	const navigate = useNavigate();
-	const router = useRouter();
-	const openGlobalSettings = useUiStore((state) => state.openGlobalSettings);
-	const openProjectSettings = useUiStore((state) => state.openProjectSettings);
-	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
-	// Local links name local and Cloud projects alike; a remote host's name its own.
-	const allProjects = useWorkspaceQuery({ enabled: !remoteHostId });
-	// The merged list holds Cloud projects only once they load; until then a Cloud project would read as deleted.
-	const cloudProjects = useCloudProjectsQuery({ enabled: !remoteHostId });
+type AppLinkProjects = Pick<SessionLinkSource, "ready" | "isError" | "workspaces">;
+
+/**
+ * The projects a local chat's links can name: local and Cloud alike. A Cloud
+ * project would read as deleted until Cloud lists load, so it waits for them.
+ */
+function useLocalAppLinkProjects(): AppLinkProjects {
+	const allProjects = useWorkspaceQuery();
+	const cloudProjects = useCloudProjectsQuery();
 	// Projects shared from other organizations merge in from their own list.
-	const sharedProjects = useSharedCloudWorkspacesQuery({ enabled: !remoteHostId });
+	const sharedProjects = useSharedCloudWorkspacesQuery();
 	const cloudOrg = useCloudOrg();
 	// Signed out there are no Cloud projects; signed in, wait for the org, then its own and shared projects.
 	// A failed org lookup or project list is not "no Cloud projects": the link is then trusted.
 	const signedInOrg = Boolean(cloudOrg.org?.id);
 	const cloudFailed = cloudOrg.ready && (Boolean(cloudOrg.error) || (signedInOrg && (cloudProjects.isError || sharedProjects.isError)));
 	const cloudSettled = !cloudOrg.ready || (!cloudOrg.isLoading && !cloudOrg.error && (!signedInOrg || (cloudProjects.isSuccess && sharedProjects.isSuccess)));
-	const projects: Pick<SessionLinkSource, "ready" | "isError" | "workspaces"> = remoteHostId
-		? remoteSource
-		: { ready: allProjects.isSuccess && cloudSettled, isError: allProjects.isError || cloudFailed, workspaces: allProjects.data ?? [] };
+	return { ready: allProjects.isSuccess && cloudSettled, isError: allProjects.isError || cloudFailed, workspaces: allProjects.data ?? [] };
+}
+
+function useAppLinkNavigation(source: SessionLinkSource, remoteHostId: string | undefined, sourceKind: "cloud" | undefined): (target: AppLinkTarget) => boolean {
+	const navigate = useNavigate();
+	const router = useRouter();
+	const openGlobalSettings = useUiStore((state) => state.openGlobalSettings);
+	const openProjectSettings = useUiStore((state) => state.openProjectSettings);
+	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
+	// A remote host's or a Cloud chat's links name that source's own projects,
+	// which the chat's link source already lists; only a local chat looks further.
+	// The source kind is fixed for a chat, so the hook chosen never changes.
+	const useProjects = remoteHostId || sourceKind === "cloud" ? () => source : useLocalAppLinkProjects;
+	const projects: AppLinkProjects = useProjects();
 	// A project link clicked before projects are known waits for them, so a deleted one still lands on Home with its notice.
 	const [pending, setPending] = useState<AppLinkTarget | null>(null);
 	// Only the latest link's anchor may report that it was not found.
