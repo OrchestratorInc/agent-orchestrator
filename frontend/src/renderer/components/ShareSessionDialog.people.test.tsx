@@ -206,9 +206,26 @@ describe("ShareSessionDialog people and teams", () => {
 		expect(row.textContent).toContain("Nikhil A");
 		expect(row.textContent).toContain("nikhil@acme.co");
 		expect(row.textContent).toContain("Left fix login 2 hours ago");
+		// The status truncates; its full text stays on hover.
+		expect([...row.querySelectorAll("[title]")].map((element) => element.getAttribute("title"))).toContain("Left fix login 2 hours ago");
 		// Nothing to change: it is not one of the people with access.
 		expect(row.hasAttribute("data-share-entry")).toBe(false);
 		expect(row.querySelector("[data-access-menu]")).toBeNull();
+	});
+
+	it("drops a Left row once the person has the same share again, under a new grant", async () => {
+		mocks.access.left = [{
+			grantId: "g-old",
+			subject: { kind: "email", email: "Riya@acme.co" },
+			scope: "session",
+			sessionId: "sess",
+			leftAt: new Date(Date.now() - 60 * 60 * 1000).toISOString(),
+		}];
+		renderDialog();
+		const list = await accessList();
+		await within(list).findByText("Platform");
+		// riya@acme.co is an active session entry already: back, not gone.
+		expect(list.querySelector("[data-share-left-row]")).toBeNull();
 	});
 
 	it("keeps 'from project' whole, so it can be clicked however long the email", async () => {

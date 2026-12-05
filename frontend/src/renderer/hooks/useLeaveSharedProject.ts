@@ -41,7 +41,7 @@ export function useLeaveSharedProject(): (workspace: WorkspaceSummary, options?:
 
 		const restore = () => {
 			setSharedLeavePending(key, false);
-			return queryClient.refetchQueries({ queryKey: sharedCloudWorkspacesQueryKey });
+			return queryClient.refetchQueries({ queryKey: sharedCloudWorkspacesQueryKey }).catch(() => undefined);
 		};
 		const showFailure = (message?: string) => showGlobalToast(t("shell.couldNotLeaveSharedProject", { name }), message, {
 			tone: "error",
@@ -49,6 +49,25 @@ export function useLeaveSharedProject(): (workspace: WorkspaceSummary, options?:
 			durationMs: SHARED_LEAVE_ERROR_TOAST_MS,
 			dedupeKey: toastKey,
 		});
+		if (options?.viewing) void navigate({ to: "/", replace: true }).catch(() => undefined);
+		setSharedLeavePending(key, true);
+		// Each list's place for the row, so Undo puts it back without the
+		// control plane (it may be unreachable), and the refresh reconciles.
+		const removedAt = new Map<string, number>();
+		for (const [queryKey, current] of queryClient.getQueriesData<WorkspaceSummary[]>({ queryKey: sharedCloudWorkspacesQueryKey })) {
+			const index = current?.findIndex((item) => item.id === workspace.id && item.cloudOrgId === workspace.cloudOrgId) ?? -1;
+			if (index < 0) continue;
+			removedAt.set(JSON.stringify(queryKey), index);
+			queryClient.setQueryData<WorkspaceSummary[]>(queryKey, current!.filter((_, at) => at !== index));
+		}
+		const putBack = () => {
+			for (const [queryKey, current] of queryClient.getQueriesData<WorkspaceSummary[]>({ queryKey: sharedCloudWorkspacesQueryKey })) {
+				const index = removedAt.get(JSON.stringify(queryKey));
+				if (index === undefined || !current || isListed(current, workspace)) continue;
+				queryClient.setQueryData<WorkspaceSummary[]>(queryKey, [...current.slice(0, index), workspace, ...current.slice(index)]);
+			}
+		};
+
 		const send = async () => {
 			try {
 				await Promise.all(plan.grantIds.map(async (grantId) => {
@@ -60,6 +79,7 @@ export function useLeaveSharedProject(): (workspace: WorkspaceSummary, options?:
 					}
 				}));
 			} catch (error) {
+				putBack();
 				await restore();
 				showFailure(error instanceof Error ? error.message : undefined);
 				return;
@@ -71,11 +91,15 @@ export function useLeaveSharedProject(): (workspace: WorkspaceSummary, options?:
 			if (stillShared) showFailure();
 		};
 
-		if (options?.viewing) void navigate({ to: "/", replace: true }).catch(() => undefined);
-		setSharedLeavePending(key, true);
-		queryClient.setQueriesData<WorkspaceSummary[]>({ queryKey: sharedCloudWorkspacesQueryKey }, (current) =>
-			current?.filter((item) => !(item.id === workspace.id && item.cloudOrgId === workspace.cloudOrgId)));
-		const timer = setTimeout(() => void send(), SHARED_LEAVE_UNDO_MS);
+		// Undo is offered only until the leave is sent. The toast can outlive
+		// the window (hovered, focused, or the window hidden), so when it closes
+		// the toast is replaced by one without Undo, and a late Undo does nothing.
+		let sent = false;
+		const timer = setTimeout(() => {
+			sent = true;
+			showGlobalToast(t("shell.leftSharedProject", { name }), undefined, { tone: "success", dedupeKey: toastKey });
+			void send();
+		}, SHARED_LEAVE_UNDO_MS);
 		showGlobalToast(t("shell.leftSharedProject", { name }), undefined, {
 			tone: "success",
 			durationMs: SHARED_LEAVE_UNDO_MS,
@@ -83,7 +107,9 @@ export function useLeaveSharedProject(): (workspace: WorkspaceSummary, options?:
 			action: {
 				label: t("share.undo"),
 				run: () => {
+					if (sent) return;
 					clearTimeout(timer);
+					putBack();
 					void restore();
 				},
 			},

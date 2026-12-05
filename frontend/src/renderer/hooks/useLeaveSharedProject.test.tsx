@@ -38,12 +38,16 @@ const teamProject = shared("p-team", { wholeProject: { grantId: "g-team", source
 
 /** What the control plane lists; the read leaves out pending leaves, as the real query does. */
 let server: WorkspaceSummary[];
+let serverUnreachable: boolean;
 
 function setup() {
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
 	const key = [...sharedCloudWorkspacesQueryKey, "https://cp.test"];
 	queryClient.setQueryDefaults(sharedCloudWorkspacesQueryKey, {
-		queryFn: async () => server.filter((item) => !isSharedLeavePending(sharedLeaveKey(item.cloudOrgId, item.id))),
+		queryFn: async () => {
+			if (serverUnreachable) throw new Error("offline");
+			return server.filter((item) => !isSharedLeavePending(sharedLeaveKey(item.cloudOrgId, item.id)));
+		},
 	});
 	queryClient.setQueryData(key, server);
 	const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
@@ -58,6 +62,7 @@ const waitOutUndo = () => act(async () => { await vi.advanceTimersByTimeAsync(SH
 beforeEach(() => {
 	vi.useFakeTimers({ shouldAdvanceTime: true });
 	server = [linkProject, otherProject, teamProject];
+	serverUnreachable = false;
 	leaveMock.mockReset().mockImplementation(async (grantId: string) => {
 		// The control plane drops the project once its grants are left.
 		server = server.filter((item) => item.shared?.wholeProject?.grantId !== grantId);
@@ -94,6 +99,33 @@ describe("useLeaveSharedProject", () => {
 		await waitOutUndo();
 		expect(leaveMock).not.toHaveBeenCalled();
 		expect(listed()).toEqual(["p-link", "p-other", "p-team"]);
+	});
+
+	it("puts the row back in its place on Undo even when the control plane can't be reached", async () => {
+		const { leave, listed } = setup();
+		act(() => leave(otherProject));
+		expect(listed()).toEqual(["p-link", "p-team"]);
+		serverUnreachable = true;
+		await act(async () => { toasts().at(-1)?.action?.run(); });
+		expect(listed()).toEqual(["p-link", "p-other", "p-team"]);
+		await waitOutUndo();
+		expect(leaveMock).not.toHaveBeenCalled();
+	});
+
+	it("takes Undo away once the leave is sent, and a late Undo does nothing", async () => {
+		const { leave, listed } = setup();
+		act(() => leave(otherProject));
+		const offered = toasts().at(-1)!;
+		await waitOutUndo();
+		expect(leaveMock).toHaveBeenCalledWith("g-other");
+		// The toast with Undo was replaced by one without it.
+		expect(toasts().filter((toast) => toast.dedupeKey === offered.dedupeKey)).toEqual([
+			expect.objectContaining({ title: "Left Project p-other", tone: "success" }),
+		]);
+		expect(toasts().find((toast) => toast.dedupeKey === offered.dedupeKey)?.action).toBeUndefined();
+		// A toast kept open past the window (hovered) can still be clicked: nothing comes back.
+		await act(async () => { offered.action?.run(); });
+		expect(listed()).toEqual(["p-link", "p-team"]);
 	});
 
 	it("leaves the page first when it shows the project", () => {

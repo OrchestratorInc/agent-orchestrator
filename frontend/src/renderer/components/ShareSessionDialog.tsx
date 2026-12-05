@@ -1379,10 +1379,21 @@ function AccessList({ orgId, projectId, sessionId, scope, access, entries, loadi
 						onShowProject={onShowProject}
 					/>
 				))}
-				{(access?.left ?? []).map((left) => <LeftRow key={`left:${left.grantId}`} left={left} />)}
+				{(access?.left ?? [])
+					// Shared with again (maybe as a new grant): the person is back, not gone.
+					.filter((left) => !entries.some((entry) => sameShare(entry, left)))
+					.map((left) => <LeftRow key={`left:${left.grantId}`} left={left} />)}
 			</ul>
 		</div>
 	);
+}
+
+/** Whether an active entry is the same person's share of the same thing as one they left. */
+function sameShare(entry: CloudCpShareEntry, left: CloudCpShareLeft): boolean {
+	if (entry.scope !== left.scope || (entry.sessionId ?? "") !== (left.sessionId ?? "")) return false;
+	if (entry.subject.userId && entry.subject.userId === left.subject.userId) return true;
+	const email = left.subject.email?.toLowerCase();
+	return Boolean(email) && entry.subject.email?.toLowerCase() === email;
 }
 
 /**
@@ -1393,6 +1404,9 @@ function LeftRow({ left }: { left: CloudCpShareLeft }) {
 	const { t, i18n } = useTranslation();
 	const name = left.subject.name || left.subject.email || "";
 	const when = formatRelativeTime(left.leftAt, new Date(), i18n.language);
+	const status = left.scope === "session" && left.sessionName
+		? t("share.leftSession", { when, session: left.sessionName })
+		: t("share.left", { when });
 	return (
 		<li className="flex min-h-11 items-center gap-2.5 py-1.5 pr-2 pl-2.5 opacity-60" data-share-left-row={left.grantId}>
 			<PersonAvatar name={left.subject.name} email={left.subject.email} invited={!left.subject.name} />
@@ -1400,10 +1414,9 @@ function LeftRow({ left }: { left: CloudCpShareLeft }) {
 				<p className="truncate text-control text-foreground">{name}</p>
 				{left.subject.name && left.subject.email ? <p className="truncate text-xs text-muted-foreground">{left.subject.email}</p> : null}
 			</div>
-			<span className="shrink-0 pr-1 text-xs italic text-muted-foreground">
-				{left.scope === "session" && left.sessionName
-					? t("share.leftSession", { when, session: left.sessionName })
-					: t("share.left", { when })}
+			{/* Bounded, so a long session name never squeezes out who it was. */}
+			<span className="max-w-[45%] min-w-0 truncate pr-1 text-xs italic text-muted-foreground" title={status}>
+				{status}
 			</span>
 		</li>
 	);
