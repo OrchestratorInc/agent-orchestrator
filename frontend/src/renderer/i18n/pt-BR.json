@@ -1242,6 +1242,8 @@
 	"device.shutdown": "Desligar o dispositivo",
 	"device.start": "Iniciar",
 	"device.options": "Opções do dispositivo",
+	"device.switcher": "Dispositivos da sessão",
+	"device.addPlatform": "Adicionar dispositivo {{platform}}",
 	"device.screenAlt": "Tela de {{name}}",
 	"device.connecting": "Conectando…",
 	"device.reconnecting": "Reconectando…",

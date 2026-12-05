@@ -1228,6 +1228,8 @@
 	"device.shutdown": "기기 종료",
 	"device.start": "시작",
 	"device.options": "기기 옵션",
+	"device.switcher": "세션 기기",
+	"device.addPlatform": "{{platform}} 기기 추가",
 	"device.screenAlt": "{{name}} 화면",
 	"device.connecting": "연결하는 중…",
 	"device.reconnecting": "다시 연결하는 중…",
