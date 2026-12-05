@@ -2,7 +2,6 @@ package review
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -13,6 +12,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/providerkeys"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
@@ -230,17 +230,17 @@ func NewLauncher(reviewers ports.ReviewerResolver, rt reviewerRuntime, dataDir s
 func (l *agentLauncher) Preflight(ctx context.Context, harness domain.ReviewerHarness, workspacePath string, mode ...domain.ReviewerInterfaceMode) error {
 	reviewer, ok := l.reviewers.Reviewer(harness)
 	if !ok {
-		return fmt.Errorf("no reviewer adapter for harness %q", harness)
+		return errors.Errorf("no reviewer adapter for harness %q", harness)
 	}
 	if profile, ok := reviewer.(ports.ReviewerChatProfile); ok && (len(mode) == 0 || mode[0] != domain.ReviewerInterfaceTUI) && l.reviewChatSupported(profile) {
 		return l.chat.PreflightReviewChat(ctx, profile.ReviewChatHarness(), workspacePath)
 	}
 	cmd, err := reviewer.ReviewCommand(ctx, ports.ReviewInvocation{WorkspacePath: workspacePath})
 	if err != nil {
-		return fmt.Errorf("reviewer command: %w", err)
+		return errors.Errorf("reviewer command: %w", err)
 	}
 	if len(cmd.Argv) == 0 {
-		return fmt.Errorf("reviewer produced empty command")
+		return errors.Errorf("reviewer produced empty command")
 	}
 	// Unwrap any leading env KEY=value ... prefix so the real binary is
 	// validated. Mirrors launchBinary in the session manager, which already
@@ -255,14 +255,14 @@ func (l *agentLauncher) Preflight(ctx context.Context, harness domain.ReviewerHa
 		}
 	}
 	if _, err := exec.LookPath(bin); err != nil {
-		return fmt.Errorf("reviewer binary %q not found: %w", bin, err)
+		return errors.Errorf("reviewer binary %q not found: %w", bin, err)
 	}
 	authStatus, authKnown, err := l.agentAuthStatus(ctx, harness)
 	if err != nil {
 		return err
 	}
 	if authKnown && authStatus == ports.AgentAuthStatusUnauthorized {
-		return fmt.Errorf("reviewer harness %q: %w", harness, ports.ErrChatAuthRequired)
+		return errors.Errorf("reviewer harness %q: %w", harness, ports.ErrChatAuthRequired)
 	}
 	if pf, ok := reviewer.(preflightReviewer); ok {
 		if err := pf.ReviewPreflight(ctx, workspacePath); err != nil {
@@ -298,7 +298,7 @@ func (l *agentLauncher) agentAuthStatus(ctx context.Context, harness domain.Revi
 	}
 	status, ok, err := l.auth.AuthStatus(ctx, harness)
 	if err != nil {
-		return "", false, fmt.Errorf("agent auth catalog for reviewer harness %q: %w", harness, err)
+		return "", false, errors.Errorf("agent auth catalog for reviewer harness %q: %w", harness, err)
 	}
 	return status, ok, nil
 }
@@ -352,22 +352,22 @@ func (l *agentLauncher) prepareInvocation(ctx context.Context, spec LaunchSpec) 
 	}
 	inv := l.invocation(spec)
 	if strings.TrimSpace(l.dataDir) == "" {
-		return ports.ReviewInvocation{}, fmt.Errorf("reviewer prompt data directory is required")
+		return ports.ReviewInvocation{}, errors.Errorf("reviewer prompt data directory is required")
 	}
 	if strings.TrimSpace(spec.BatchID) == "" || strings.TrimSpace(spec.RunID) == "" {
-		return ports.ReviewInvocation{}, fmt.Errorf("reviewer prompt batch and run ids are required")
+		return ports.ReviewInvocation{}, errors.Errorf("reviewer prompt batch and run ids are required")
 	}
 	promptRoot := filepath.Join(l.dataDir, "prompts", string(spec.WorkerID), "reviewer")
 	requestDir := filepath.Join(promptRoot, "requests", spec.BatchID, spec.RunID)
 	if err := os.MkdirAll(requestDir, 0o700); err != nil {
-		return ports.ReviewInvocation{}, fmt.Errorf("create reviewer prompt directory: %w", err)
+		return ports.ReviewInvocation{}, errors.Errorf("create reviewer prompt directory: %w", err)
 	}
 	if err := ctx.Err(); err != nil {
 		return ports.ReviewInvocation{}, err
 	}
 	taskPath := filepath.Join(requestDir, "task.md")
 	if err := os.WriteFile(taskPath, []byte(strings.TrimRight(inv.Prompt, "\n")+"\n"), 0o600); err != nil {
-		return ports.ReviewInvocation{}, fmt.Errorf("write reviewer task prompt: %w", err)
+		return ports.ReviewInvocation{}, errors.Errorf("write reviewer task prompt: %w", err)
 	}
 	if err := ctx.Err(); err != nil {
 		return ports.ReviewInvocation{}, err
@@ -377,7 +377,7 @@ func (l *agentLauncher) prepareInvocation(ctx context.Context, spec LaunchSpec) 
 		"Orchestrator stores each review task in an immutable file. Whenever Orchestrator asks you to start a review task, " +
 		"read the exact file path in that request first and follow it completely.\n"
 	if err := os.WriteFile(systemPath, []byte(systemPrompt), 0o600); err != nil {
-		return ports.ReviewInvocation{}, fmt.Errorf("write reviewer system prompt: %w", err)
+		return ports.ReviewInvocation{}, errors.Errorf("write reviewer system prompt: %w", err)
 	}
 	if err := ctx.Err(); err != nil {
 		return ports.ReviewInvocation{}, err
@@ -396,10 +396,10 @@ func (l *agentLauncher) prepareIdleInvocation(spec LaunchSpec) (ports.ReviewInvo
 	systemPrompt := reviewSystemPrompt() + "\n\n" +
 		"Orchestrator may restore your terminal before a new review task exists. In that state, wait for Orchestrator to send a review task file path before reviewing or submitting results.\n"
 	if err := os.MkdirAll(promptRoot, 0o700); err != nil {
-		return ports.ReviewInvocation{}, fmt.Errorf("create reviewer prompt directory: %w", err)
+		return ports.ReviewInvocation{}, errors.Errorf("create reviewer prompt directory: %w", err)
 	}
 	if err := os.WriteFile(systemPath, []byte(systemPrompt), 0o600); err != nil {
-		return ports.ReviewInvocation{}, fmt.Errorf("write reviewer system prompt: %w", err)
+		return ports.ReviewInvocation{}, errors.Errorf("write reviewer system prompt: %w", err)
 	}
 	prompt := fmt.Sprintf("Reviewer terminal restored for worker session %s.\n\n%s\n\nWait for Orchestrator to send the next review task file path before submitting a new review.", spec.WorkerID, previousReviewHistoryText(spec.PreviousRuns))
 	return ports.ReviewInvocation{
@@ -491,7 +491,7 @@ func (l *agentLauncher) RestoreTerminal(ctx context.Context, spec LaunchSpec) (L
 func (l *agentLauncher) startReviewerChat(ctx context.Context, spec LaunchSpec, inv ports.ReviewInvocation, profile ports.ReviewerChatProfile, restore bool) (LaunchResult, error) {
 	systemPrompt, err := os.ReadFile(inv.SystemPromptFile)
 	if err != nil {
-		return LaunchResult{}, fmt.Errorf("read reviewer system prompt: %w", err)
+		return LaunchResult{}, errors.Errorf("read reviewer system prompt: %w", err)
 	}
 	providerID := strings.TrimSpace(spec.ProviderConversationID)
 	if providerID == "" {
@@ -516,7 +516,7 @@ func (l *agentLauncher) startReviewerChat(ctx context.Context, spec LaunchSpec, 
 func (l *agentLauncher) launchReviewerTerminalWithMode(ctx context.Context, spec LaunchSpec, inv ports.ReviewInvocation, restoring bool) (LaunchResult, error) {
 	reviewer, ok := l.reviewers.Reviewer(spec.Harness)
 	if !ok {
-		return LaunchResult{}, fmt.Errorf("no reviewer adapter for harness %q", spec.Harness)
+		return LaunchResult{}, errors.Errorf("no reviewer adapter for harness %q", spec.Harness)
 	}
 	// Some adapters deliver the task in argv rather than InitialMessage.
 	// A replacement must start idle regardless of the delivery strategy.
@@ -525,7 +525,7 @@ func (l *agentLauncher) launchReviewerTerminalWithMode(ctx context.Context, spec
 	}
 	if pl, ok := reviewer.(preLaunchReviewer); ok {
 		if err := pl.PreLaunch(ctx, inv); err != nil {
-			return LaunchResult{}, fmt.Errorf("reviewer pre-launch: %w", err)
+			return LaunchResult{}, errors.Errorf("reviewer pre-launch: %w", err)
 		}
 	}
 	var cmd ports.ReviewCommandSpec
@@ -534,7 +534,7 @@ func (l *agentLauncher) launchReviewerTerminalWithMode(ctx context.Context, spec
 		if restorer, ok := reviewer.(ports.ReviewerRestorer); ok {
 			restoreCmd, restoreOK, err := restorer.ReviewRestoreCommand(ctx, inv)
 			if err != nil {
-				return LaunchResult{}, fmt.Errorf("reviewer restore command: %w", err)
+				return LaunchResult{}, errors.Errorf("reviewer restore command: %w", err)
 			}
 			if restoreOK {
 				cmd = restoreCmd
@@ -549,7 +549,7 @@ func (l *agentLauncher) launchReviewerTerminalWithMode(ctx context.Context, spec
 		var err error
 		cmd, err = reviewer.ReviewCommand(ctx, inv)
 		if err != nil {
-			return LaunchResult{}, fmt.Errorf("reviewer command: %w", err)
+			return LaunchResult{}, errors.Errorf("reviewer command: %w", err)
 		}
 	}
 	handleID := reviewerHandleID(spec.WorkerID)
@@ -560,7 +560,7 @@ func (l *agentLauncher) launchReviewerTerminalWithMode(ctx context.Context, spec
 	// sandbox/permissions/env — which are applied only here at Create, never by
 	// Notify. Destroy is idempotent when no pane exists (first spawn / dead pane).
 	if err := l.runtime.Destroy(ctx, ports.RuntimeHandle{ID: handleID}); err != nil {
-		return LaunchResult{}, fmt.Errorf("reviewer replace stale pane: %w", err)
+		return LaunchResult{}, errors.Errorf("reviewer replace stale pane: %w", err)
 	}
 	workingDirectory := cmd.WorkingDirectory
 	if workingDirectory == "" {
@@ -571,7 +571,7 @@ func (l *agentLauncher) launchReviewerTerminalWithMode(ctx context.Context, spec
 	if strings.TrimSpace(spec.LaunchID) != "" {
 		executable, resolveErr := l.executable()
 		if resolveErr != nil {
-			return LaunchResult{}, fmt.Errorf("resolve Orchestrator executable: %w", resolveErr)
+			return LaunchResult{}, errors.Errorf("resolve Orchestrator executable: %w", resolveErr)
 		}
 		env[sessionmanager.EnvSupervisedProcess] = "1"
 		supervisorArgv := []string{executable, "agent-process", "supervise", "--session", handleID}
@@ -588,14 +588,14 @@ func (l *agentLauncher) launchReviewerTerminalWithMode(ctx context.Context, spec
 		Env:           env,
 	})
 	if err != nil {
-		return LaunchResult{}, fmt.Errorf("reviewer runtime: %w", agentlaunch.RedactError(err, spec.ProjectEnv))
+		return LaunchResult{}, errors.Errorf("reviewer runtime: %w", agentlaunch.RedactError(err, spec.ProjectEnv))
 	}
 	if cmd.InitialMessage != "" && !spec.DeferInitialMessage {
 		if err := l.waitForPromptReadiness(ctx, reviewer, handle); err != nil {
-			return LaunchResult{}, fmt.Errorf("reviewer prompt readiness: %w", err)
+			return LaunchResult{}, errors.Errorf("reviewer prompt readiness: %w", err)
 		}
 		if err := l.runtime.SendMessage(ctx, handle, cmd.InitialMessage); err != nil {
-			return LaunchResult{}, fmt.Errorf("reviewer initial message: %w", err)
+			return LaunchResult{}, errors.Errorf("reviewer initial message: %w", err)
 		}
 	}
 	agentSessionID := strings.TrimSpace(cmd.AgentSessionID)
@@ -718,31 +718,31 @@ func (l *agentLauncher) runtimeEnv(ctx context.Context, spec LaunchSpec, argv []
 
 func (l *agentLauncher) ensureAOShimDir() (string, error) {
 	if strings.TrimSpace(l.dataDir) == "" {
-		return "", fmt.Errorf("reviewer Orchestrator shim data directory is required")
+		return "", errors.Errorf("reviewer Orchestrator shim data directory is required")
 	}
 	exe, err := l.executable()
 	if err != nil {
-		return "", fmt.Errorf("resolve Orchestrator executable: %w", err)
+		return "", errors.Errorf("resolve Orchestrator executable: %w", err)
 	}
 	if !filepath.IsAbs(exe) {
 		exe, err = filepath.Abs(exe)
 		if err != nil {
-			return "", fmt.Errorf("make Orchestrator executable absolute: %w", err)
+			return "", errors.Errorf("make Orchestrator executable absolute: %w", err)
 		}
 	}
 	shimDir := filepath.Join(l.dataDir, "reviewer-runtime", "bin")
 	if err := os.MkdirAll(shimDir, 0o700); err != nil {
-		return "", fmt.Errorf("create reviewer Orchestrator shim directory: %w", err)
+		return "", errors.Errorf("create reviewer Orchestrator shim directory: %w", err)
 	}
 	shimPath := filepath.Join(shimDir, "ao")
 	if runtime.GOOS == "windows" {
 		shimPath += ".cmd"
 	}
 	if err := os.WriteFile(shimPath, []byte(aoShimScript(exe)), 0o600); err != nil {
-		return "", fmt.Errorf("write reviewer Orchestrator shim: %w", err)
+		return "", errors.Errorf("write reviewer Orchestrator shim: %w", err)
 	}
 	if err := os.Chmod(shimPath, 0o700); err != nil { // #nosec G302 -- the reviewer shim must be executable by the AO user.
-		return "", fmt.Errorf("mark reviewer Orchestrator shim executable: %w", err)
+		return "", errors.Errorf("mark reviewer Orchestrator shim executable: %w", err)
 	}
 	return shimDir, nil
 }
@@ -768,7 +768,7 @@ func prependPathDir(dir, path string) string {
 func (l *agentLauncher) Notify(ctx context.Context, handleID string, spec LaunchSpec) error {
 	reviewer, ok := l.reviewers.Reviewer(spec.Harness)
 	if !ok {
-		return fmt.Errorf("no reviewer adapter for harness %q", spec.Harness)
+		return errors.Errorf("no reviewer adapter for harness %q", spec.Harness)
 	}
 	inv, err := l.prepareInvocation(ctx, spec)
 	if err != nil {
@@ -776,13 +776,13 @@ func (l *agentLauncher) Notify(ctx context.Context, handleID string, spec Launch
 	}
 	msg, err := reviewer.ReviewMessage(ctx, inv)
 	if err != nil {
-		return fmt.Errorf("reviewer message: %w", err)
+		return errors.Errorf("reviewer message: %w", err)
 	}
 	if reviewID, ok := reviewerChatID(handleID); ok && l.chat != nil {
 		return l.chat.SendReviewChat(ctx, reviewID, msg, spec.BatchID)
 	}
 	if err := l.runtime.SendMessage(ctx, ports.RuntimeHandle{ID: handleID}, msg); err != nil {
-		return fmt.Errorf("notify reviewer: %w", err)
+		return errors.Errorf("notify reviewer: %w", err)
 	}
 	return nil
 }
@@ -848,21 +848,21 @@ func (l *agentLauncher) Cancel(ctx context.Context, handleID string, harness dom
 	}
 	reviewer, ok := l.reviewers.Reviewer(harness)
 	if !ok {
-		return fmt.Errorf("no reviewer adapter for harness %q", harness)
+		return errors.Errorf("no reviewer adapter for harness %q", harness)
 	}
 	canceller, ok := reviewer.(ports.ReviewerCanceller)
 	if !ok {
-		return fmt.Errorf("reviewer adapter %q does not support cancellation", harness)
+		return errors.Errorf("reviewer adapter %q does not support cancellation", harness)
 	}
 	spec, err := canceller.ReviewCancel(ctx)
 	if err != nil {
-		return fmt.Errorf("reviewer cancel: %w", err)
+		return errors.Errorf("reviewer cancel: %w", err)
 	}
 	switch spec.Mode {
 	case ports.ReviewCancelMessage:
 		message := strings.TrimSpace(spec.Message)
 		if message == "" {
-			return fmt.Errorf("reviewer adapter %q returned empty cancel message", harness)
+			return errors.Errorf("reviewer adapter %q returned empty cancel message", harness)
 		}
 		return l.runtime.SendMessage(ctx, ports.RuntimeHandle{ID: handleID}, message)
 	case ports.ReviewCancelInput:
@@ -871,11 +871,11 @@ func (l *agentLauncher) Cancel(ctx context.Context, handleID string, harness dom
 			inputs = []string{spec.Input}
 		}
 		if len(inputs) == 0 {
-			return fmt.Errorf("reviewer adapter %q returned empty cancel input", harness)
+			return errors.Errorf("reviewer adapter %q returned empty cancel input", harness)
 		}
 		for i, input := range inputs {
 			if input == "" {
-				return fmt.Errorf("reviewer adapter %q returned empty cancel input", harness)
+				return errors.Errorf("reviewer adapter %q returned empty cancel input", harness)
 			}
 			if err := l.runtime.SendInput(ctx, ports.RuntimeHandle{ID: handleID}, input); err != nil {
 				return err
@@ -912,7 +912,7 @@ func (l *agentLauncher) Cancel(ctx context.Context, handleID string, harness dom
 		}
 		return nil
 	default:
-		return fmt.Errorf("reviewer adapter %q returned unsupported cancel mode %q", harness, spec.Mode)
+		return errors.Errorf("reviewer adapter %q returned unsupported cancel mode %q", harness, spec.Mode)
 	}
 }
 
