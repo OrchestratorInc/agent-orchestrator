@@ -54,6 +54,26 @@ describe("BotSettingsDialog", () => {
 		expect(update).toHaveBeenCalledWith({ botId: "b1", name: "Release bot" });
 	});
 
+	it("undoes a name edit on Escape without saving it or closing the dialog", async () => {
+		const onOpenChange = vi.fn();
+		render(<BotSettingsDialog bot={bot} open onOpenChange={onOpenChange} />);
+		const field = screen.getByRole("textbox", { name: "Name" });
+		await userEvent.clear(field);
+		await userEvent.type(field, "Release bot");
+		await userEvent.keyboard("{Escape}");
+		expect(field).toHaveValue("Bot 2");
+		expect(update).not.toHaveBeenCalled();
+		expect(onOpenChange).not.toHaveBeenCalled();
+	});
+
+	it("closes on Escape when the name is not being edited", async () => {
+		const onOpenChange = vi.fn();
+		render(<BotSettingsDialog bot={bot} open onOpenChange={onOpenChange} />);
+		screen.getByRole("textbox", { name: "Name" }).focus();
+		await userEvent.keyboard("{Escape}");
+		expect(onOpenChange).toHaveBeenCalledWith(false);
+	});
+
 	it("saves how many sessions the bot starts before asking", async () => {
 		render(<BotSettingsDialog bot={bot} open onOpenChange={vi.fn()} />);
 		await section("Approvals");

@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -23,7 +23,14 @@ vi.mock("./BotRepoAdder", () => ({
 	useBotRepoAdding: ({ onAdd }: { onAdd: (path: string) => void }) => ({ openFolder: () => onAdd("/src/new"), openClone, elements: null }),
 }));
 vi.mock("./BotRepoSetup", () => ({
-	BotRepoSetupQueue: ({ items }: { items: { path: string }[] }) => <p>Set up {items.map((item) => item.path).join(", ")}</p>,
+	BotRepoSetupQueue: ({ items, onReady }: { items: { path: string }[]; onReady: (setUp: object[]) => void }) => (
+		<div>
+			<p>Set up {items.map((item) => item.path).join(", ")}</p>
+			<button type="button" onClick={() => onReady(items.map((item) => ({ path: item.path, name: "new", repository: "me/new", url: "https://github.com/me/new", private: true })))}>
+				finish repo setup
+			</button>
+		</div>
+	),
 }));
 
 import { TooltipProvider } from "../ui/tooltip";
@@ -158,6 +165,66 @@ describe("BotSetup", () => {
 		expect(within(card).getByRole("button", { name: "Continue" })).toBeDisabled();
 		await userEvent.click(within(card).getByRole("button", { name: /^api/ }));
 		expect(within(card).queryByRole("button", { name: /this folder has git repos inside it/ })).not.toBeInTheDocument();
+	});
+
+	it("moves focus with the arrow keys so Enter picks the highlighted repo, leaving the footer's buttons alone", async () => {
+		render(<Harness />);
+		const card = reposCard();
+		const web = within(card).getByRole("button", { name: /^web/ });
+		const api = within(card).getByRole("button", { name: /^api/ });
+		web.focus();
+		await userEvent.keyboard("{ArrowDown}");
+		expect(api).toHaveFocus();
+		await userEvent.keyboard("{Enter}");
+		expect(api).toHaveAttribute("aria-pressed", "true");
+		expect(web).toHaveAttribute("aria-pressed", "false");
+		const later = within(card).getByRole("button", { name: "Add later" });
+		later.focus();
+		await userEvent.keyboard("{ArrowDown}");
+		expect(later).toHaveFocus();
+	});
+
+	it("ignores an older check of a folder that settles after a newer one", async () => {
+		const settle: ((ok: boolean) => void)[] = [];
+		checkRepo.mockImplementation((path: string) => new Promise((resolve, reject) => {
+			settle.push((ok) => (ok ? resolve({ path, name: "api", ready: true }) : reject({ code: "BOT_REPO_INVALID", message: "nested repos" })));
+		}));
+		render(<Harness />);
+		const api = () => within(reposCard()).getByRole("button", { name: /^api/ });
+		await userEvent.click(api());
+		await userEvent.click(api());
+		await userEvent.click(api());
+		await act(async () => {
+			settle[1](true);
+			settle[0](false);
+		});
+		expect(within(reposCard()).queryByRole("button", { name: /nested repos/ })).not.toBeInTheDocument();
+		expect(within(reposCard()).getByRole("button", { name: "Continue" })).toBeEnabled();
+	});
+
+	it("keeps where a set-up folder went when saving fails, so a retry still names it", async () => {
+		checkRepo.mockImplementation(async (path: string) => ({ path, name: "new", ready: path !== "/src/new" }));
+		replaceRepos.mockRejectedValueOnce({ code: "INTERNAL", message: "Couldn't save" });
+		render(<Harness />);
+		await userEvent.click(within(reposCard()).getByRole("button", { name: /Open a local folder/ }));
+		await userEvent.click(within(reposCard()).getByRole("button", { name: "Continue" }));
+		await userEvent.click(await screen.findByRole("button", { name: "finish repo setup" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't save");
+		// Set up now, the folder checks ready; the retry still carries where it went.
+		checkRepo.mockImplementation(async (path: string) => ({ path, name: "new", ready: true }));
+		await userEvent.click(within(reposCard()).getByRole("button", { name: "Continue" }));
+		expect(latest).toMatchObject({
+			repos: { names: ["new"], paths: ["/src/new"], onGitHub: [{ path: "/src/new", repository: "me/new", url: "https://github.com/me/new", private: true }] },
+			done: true,
+		});
+	});
+
+	it("matches GitHub details to the folder, not its name, and leaves out a visibility nobody reported", () => {
+		render(<Harness initial={{ repos: { names: ["notes", "notes"], paths: ["/a/notes", "/b/notes"], onGitHub: [{ path: "/b/notes", name: "notes", repository: "me/notes", url: "https://github.com/me/notes" }] }, done: true }} />);
+		const answers = screen.getByRole("list", { name: "Setup answers" });
+		expect(within(answers).getAllByRole("button", { name: "Open on GitHub" })).toHaveLength(1);
+		expect(answers).toHaveTextContent("On GitHub as me/notes");
+		expect(answers).not.toHaveTextContent(/Private|Public/);
 	});
 
 	it("says where a set-up repo went on its answer, with Open on GitHub", () => {

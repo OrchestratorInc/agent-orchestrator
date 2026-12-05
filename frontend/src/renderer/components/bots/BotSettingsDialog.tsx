@@ -1,6 +1,6 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { type AppIcon, Folder, Settings, ShieldCheck } from "@/components/app-icons";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { type Bot, useUpdateBot } from "../../hooks/useBots";
 import { agentLabel } from "../../lib/agent-options";
@@ -26,15 +26,22 @@ function SaveError({ error }: { error: unknown }) {
 	return error ? <p role="alert" className="text-sm text-error">{apiErrorMessage(error, t("bots.saveFailed"))}</p> : null;
 }
 
-/** The bot's name, saved when the field is left or Enter is pressed; Escape puts it back. */
+/**
+ * The bot's name, saved when the field is left or Enter is pressed; Escape puts
+ * it back. While the field holds an unsaved edit it carries `data-name-edit`, so
+ * the dialog's Escape undoes the edit instead of closing.
+ */
 function NameRow({ bot }: { bot: Bot }) {
 	const { t } = useTranslation();
 	const update = useUpdateBot();
 	const [name, setName] = useState(bot.name);
+	// Escape blurs the field before the restored name renders; this stops that blur from saving the edit.
+	const cancelled = useRef(false);
 	useEffect(() => setName(bot.name), [bot.name]);
 	const save = () => {
 		const next = name.trim();
-		if (!next || next === bot.name) {
+		if (cancelled.current || !next || next === bot.name) {
+			cancelled.current = false;
 			setName(bot.name);
 			return;
 		}
@@ -47,12 +54,13 @@ function NameRow({ bot }: { bot: Bot }) {
 				value={name}
 				maxLength={64}
 				disabled={update.isPending}
+				data-name-edit={name !== bot.name ? "" : undefined}
 				onChange={(event) => setName(event.target.value)}
 				onBlur={save}
 				onKeyDown={(event) => {
 					if (event.key === "Enter") event.currentTarget.blur();
 					if (event.key === "Escape") {
-						event.stopPropagation();
+						cancelled.current = true;
 						setName(bot.name);
 						event.currentTarget.blur();
 					}
@@ -166,6 +174,10 @@ export function BotSettingsDialog({ bot, open, onOpenChange }: {
 					<Dialog.Content
 						aria-modal="true"
 						data-bot-settings=""
+						// Escape in a name being edited undoes the edit (the field's own handler); the dialog stays open.
+						onEscapeKeyDown={(event) => {
+							if (event.target instanceof Element && event.target.closest("[data-name-edit]")) event.preventDefault();
+						}}
 						className={cn(
 							settingsDialogSurfaceClass,
 							"fixed left-1/2 top-1/2 z-overlay h-[min(40rem,calc(100vh-3rem))] w-(--size-settings-dialog-wide) max-h-none -translate-x-1/2 -translate-y-1/2 origin-center overflow-hidden p-0 animate-modal-in motion-reduce:animate-none sm:rounded-lg",

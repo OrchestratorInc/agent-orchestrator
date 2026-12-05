@@ -27,8 +27,8 @@ import { type Choice, QuestionCard, SETUP_CARD_CLASS } from "./SetupQuestionCard
 
 /** A picked folder that isn't ready to join a bot, and what the check found. */
 export type BotRepoToSetUp = { path: string; check: BotRepoCheck };
-/** A folder the setup put on GitHub: where it went, for the answer that names it. */
-export type BotRepoSetUp = { path: string; name: string; repository: string; url?: string; private: boolean };
+/** A folder the setup put on GitHub: where it went, for the answer that names it. `private` only when the daemon reported creating it. */
+export type BotRepoSetUp = { path: string; name: string; repository: string; url?: string; private?: boolean };
 
 /** Groups left out of the first commit that are listed by name; the rest are counted. */
 const LEFT_OUT_SHOWN = 6;
@@ -101,13 +101,17 @@ export function BotRepoSetupQueue({ items, look, onReady, onPickOther }: {
 				item={current}
 				look={look}
 				position={items.length > 1 ? { current: done.length + 1, total: items.length } : undefined}
-				onDone={(result) => setDone((list) => [...list, {
-					path: current.path,
-					name: current.check.name,
-					repository: result.repository ?? current.check.name,
-					url: result.url,
-					private: result.steps.find((step) => step.id === "github_created")?.detail !== "public",
-				}])}
+				onDone={(result) => {
+					// No github_created step (the folder already had a remote): its visibility isn't known.
+					const created = result.steps.find((step) => step.id === "github_created");
+					setDone((list) => [...list, {
+						path: current.path,
+						name: current.check.name,
+						repository: result.repository ?? current.check.name,
+						url: result.url,
+						...(created ? { private: created.detail !== "public" } : {}),
+					}]);
+				}}
 				onPickOther={() => onPickOther(current.path)}
 			/>
 		</div>
@@ -476,11 +480,15 @@ function RepoReviewCard({ item, look, position, onBack, onDone }: {
 					</div>
 				) : null}
 				{shown?.newCommit && ignoreLines.length ? (
-					<div className="flex items-center gap-2.5 pt-0.5" title={ignoreLines.join("\n")}>
-						<Switch id="bot-repo-setup-gitignore" checked={gitignore} disabled={busy} onCheckedChange={setGitignore} />
-						<Label htmlFor="bot-repo-setup-gitignore" className="text-sm text-foreground">
-							{t("bots.repoSetup.gitignore")} <span className="text-muted-foreground">{t("bots.repoSetup.gitignoreHint")}</span>
-						</Label>
+					<div className="flex flex-col gap-1 pt-0.5">
+						<div className="flex items-center gap-2.5">
+							<Switch id="bot-repo-setup-gitignore" aria-describedby="bot-repo-setup-gitignore-lines" checked={gitignore} disabled={busy} onCheckedChange={setGitignore} />
+							<Label htmlFor="bot-repo-setup-gitignore" className="text-sm text-foreground">
+								{t("bots.repoSetup.gitignore")} <span className="text-muted-foreground">{t("bots.repoSetup.gitignoreHint")}</span>
+							</Label>
+						</div>
+						{/* The lines it adds, in view (not only on hover) so every reader can see them; under the label. */}
+						<p id="bot-repo-setup-gitignore-lines" className="pl-10.5 font-mono text-xs text-muted-foreground">{ignoreLines.join("  ")}</p>
 					</div>
 				) : null}
 			</div>

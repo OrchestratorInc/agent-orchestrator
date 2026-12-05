@@ -2,16 +2,13 @@ import { Plus, X } from "@/components/app-icons";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { type Bot, botRepoInputs, useBotSessions, useReplaceBotRepos, useUpdateBot } from "../../hooks/useBots";
-// Agent card off for now: import { agentLabel } from "../../lib/agent-options";
 import { apiErrorMessage } from "../../lib/api-client";
 import { BOT_CHARACTER_LABEL_KEYS, parseBotLook } from "../../lib/bot-palette";
 import { cn } from "../../lib/utils";
-// Agent card off for now: import { ProviderMark } from "../chat/ProviderMark";
 import { WorkspaceEntryIcon } from "../WorkspaceEntryIcon";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { BotLookPopover } from "./BotLookPopover";
-import type { BotPanelSection } from "./BotOverviewCard";
 import { BotRepoAdder } from "./BotRepoAdder";
 import { useBotRepoAdd } from "./BotRepoSetup";
 import { BotSessionList } from "./BotSessionList";
@@ -41,10 +38,13 @@ function NameField({ bot }: { bot: Bot }) {
 	const { t } = useTranslation();
 	const update = useUpdateBot();
 	const [name, setName] = useState(bot.name);
+	// Escape blurs the field before the restored name renders; this stops that blur from saving the edit.
+	const cancelled = useRef(false);
 	useEffect(() => setName(bot.name), [bot.name]);
 	const save = () => {
 		const next = name.trim();
-		if (!next || next === bot.name) {
+		if (cancelled.current || !next || next === bot.name) {
+			cancelled.current = false;
 			setName(bot.name);
 			return;
 		}
@@ -57,18 +57,19 @@ function NameField({ bot }: { bot: Bot }) {
 				value={name}
 				maxLength={64}
 				disabled={update.isPending}
-				// Plain text: no box, edge or fill, at rest or while typing.
-				data-field="none"
+				// An inline edit: plain text at rest, the field's focus ring while editing.
+				data-field="inline"
 				onChange={(event) => setName(event.target.value)}
 				onBlur={save}
 				onKeyDown={(event) => {
 					if (event.key === "Enter") event.currentTarget.blur();
 					if (event.key === "Escape") {
+						cancelled.current = true;
 						setName(bot.name);
 						event.currentTarget.blur();
 					}
 				}}
-				className="h-8 max-w-full border-0 bg-transparent text-center text-lg font-semibold shadow-none focus-visible:ring-0"
+				className="h-8 max-w-full rounded-md border-0 bg-transparent text-center text-lg font-semibold shadow-none focus-visible:ring-1"
 			/>
 			<ErrorText error={update.error ? apiErrorMessage(update.error, t("bots.saveFailed")) : undefined} />
 		</div>
@@ -126,24 +127,17 @@ export function BotReposSection({ bot, hideTitle, grouped }: { bot: Bot; hideTit
 
 /**
  * A bot's details, in the same right rail as a session's: its look and name
- * at the top (the look opens the character and colour picker), then its repos,
- * the sessions it started and its agent, each in a rounded box. Every field saves as it
- * changes. `focus` scrolls to the section the overview card was opened at.
+ * at the top (the look opens the character and colour picker), then the
+ * sessions it started and its repos, each in a rounded box. Every field saves
+ * as it changes.
  */
-export function BotPanel({ bot, focus }: { bot: Bot; focus?: BotPanelSection }) {
+export function BotPanel({ bot }: { bot: Bot }) {
 	const { t } = useTranslation();
 	const update = useUpdateBot();
-	// Agent card off for now: const agent = bot.settings.orchestrator?.agent || bot.settings.worker?.agent;
-	const { data: sessions = [] } = useBotSessions(bot.id, bot.homeSessionId);
-	// Agent card off for now: const model = (bot.settings.orchestrator?.agent ? bot.settings.orchestrator.agentConfig : bot.settings.worker?.agentConfig)?.model;
+	const { data: sessions = [], isError: sessionsFailed } = useBotSessions(bot.id, bot.homeSessionId);
 	const { character } = parseBotLook(bot.color);
-	const scrollRef = useRef<HTMLDivElement>(null);
-	useEffect(() => {
-		if (!focus) return;
-		scrollRef.current?.querySelector(`#bot-panel-${focus}`)?.scrollIntoView({ block: "start" });
-	}, [focus]);
 	return (
-		<div ref={scrollRef} className="flex flex-col gap-6 p-4">
+		<div className="flex flex-col gap-6 p-4">
 			<div className="flex flex-col items-center gap-1 text-center">
 				<BotLookPopover
 					name={bot.name}
@@ -157,24 +151,13 @@ export function BotPanel({ bot, focus }: { bot: Bot; focus?: BotPanelSection }) 
 				<NameField bot={bot} />
 				<span className="text-xs text-muted-foreground">{t(BOT_CHARACTER_LABEL_KEYS[character].name)}</span>
 			</div>
-			{/* Only once the bot has sessions; nothing to show before that. */}
-			{sessions.length ? (
+			{/* Only once the bot has sessions, or to say they couldn't be read. */}
+			{sessions.length || sessionsFailed ? (
 				<Section id="bot-panel-sessions" title={t("bots.sessions.title")}>
 					<BotSessionList botId={bot.id} homeSessionId={bot.homeSessionId} />
 				</Section>
 			) : null}
 			<BotReposSection bot={bot} />
-			{/* Agent card off for now.
-			{agent ? (
-				<Section title={t("bots.agent")}>
-					<div className={cn(CARD, "flex min-h-10 min-w-0 items-center gap-2.5 px-3 text-sm")}>
-						<ProviderMark provider={agent} />
-						<span className="min-w-0 flex-1 truncate text-foreground">{agentLabel(agent)}</span>
-						{model ? <span className="shrink-0 truncate text-xs text-muted-foreground">{model}</span> : null}
-					</div>
-				</Section>
-			) : null}
-			*/}
 		</div>
 	);
 }

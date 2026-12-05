@@ -470,6 +470,10 @@ export interface ChatWorkspaceProps {
 	timelineEnd?: ReactNode;
 	/** Drawn before the first turn, such as a bot's setup answers. */
 	timelineStart?: ReactNode;
+	/** Draws `timelineStart` even while older messages are still unread, such as a bot's open setup question. */
+	timelineStartWithOlder?: boolean;
+	/** Leaves the composer out, such as while a bot's setup questions are open. */
+	hideComposer?: boolean;
 	/** Renderer-owned state identity; the snapshot's sessionId remains the daemon wire ID. */
 	uiSessionId?: string;
 	/** Durable draft owner for a conversation that is not a worker session. */
@@ -927,6 +931,8 @@ function ChatWorkspaceContent({
 	promptSuggestion,
 	timelineEnd,
 	timelineStart,
+	timelineStartWithOlder,
+	hideComposer,
 	sessionTitle,
 	sessionRole = "worker",
 	assetBaseUrl,
@@ -2611,6 +2617,7 @@ function ChatWorkspaceContent({
 								<Timeline
 									shownAt={panelShownAt}
 									timelineStart={timelineStart}
+									timelineStartWithOlder={timelineStartWithOlder}
 									timelineEnd={timelineEnd}
 							onAddToSideChat={onAddToSideChat}
 									subagentPanel={subagentPanel}
@@ -2690,6 +2697,7 @@ function ChatWorkspaceContent({
 						    go, and so the composer sits where the centered group used to put it. */}
 						<div
 							ref={composerDockRef}
+							hidden={hideComposer}
 							className="cursor-chat-composer-dock shrink-0 px-4 pb-3"
 							style={conversationEmpty ? { paddingTop: `max(6.5rem, ${welcomeRoom}px)` } : undefined}
 						>
@@ -3703,6 +3711,7 @@ function minimapCrowdsText(track: HTMLElement, content: HTMLElement, side: "left
  */
 export function Timeline({
 	timelineStart,
+	timelineStartWithOlder,
 	timelineEnd,
 	onAddToSideChat,
 	subagentPanel,
@@ -3763,6 +3772,8 @@ export function Timeline({
 }: {
 	/** Shown before the first message once the oldest messages are loaded, such as a bot's setup answers. */
 	timelineStart?: ReactNode;
+	/** Shows `timelineStart` before the oldest messages are loaded too, such as a bot's open setup question. */
+	timelineStartWithOlder?: boolean;
 	timelineEnd?: ReactNode;
 	/** The agent controller is really gone; a turn still marked running settles with an unknown outcome. */
 	controllerStopped?: boolean;
@@ -6455,7 +6466,7 @@ export function Timeline({
 							</Button>
 						</div>
 					) : null}
-					{hasOlder ? null : timelineStart}
+					{hasOlder && !timelineStartWithOlder ? null : timelineStart}
 					<div ref={virtualContent} className={virtualized ? "relative w-full" : "contents"}
 						style={virtualized ? { height: virtualHeight } : undefined}>
 					{renderedGroups.map(({ group, row, index }) => {

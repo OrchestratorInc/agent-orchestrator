@@ -1323,6 +1323,9 @@ export const LiveWorkingMarkOverride = createContext<ReactNode>(undefined);
 /** On in a chat whose turns offer Copy only, with no Roll back or Fork (a bot's chat). */
 export const TurnActionsCopyOnly = createContext(false);
 
+/** On while a chat keeps its "Setting up session" row out of view (a bot nobody has written to yet); a failed start still shows. */
+export const HideLiveStartup = createContext(false);
+
 export function formatTime(iso: string): string {
 	const parsed = new Date(iso);
 	return Number.isNaN(parsed.getTime()) ? "" : timeFormatter.format(parsed);
@@ -1980,6 +1983,7 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 	const reducedMotion = useReducedMotion();
 	const labelId = useId();
 	const markOverride = useContext(LiveWorkingMarkOverride);
+	const hideStartup = useContext(HideLiveStartup);
 	// Setup and a provider retry still say so first; a compaction is the work.
 	const compacting = Boolean(compaction && !startupLabel && !reconnect);
 	// Per step: the row stays one line, even while the step prints, until the reader
@@ -2073,7 +2077,7 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 		</>
 	);
 	return (
-		<div className="min-w-0" data-live-startup={startupLabel && !failed ? "" : undefined}>
+		<div className="min-w-0" hidden={hideStartup && Boolean(startupLabel) && !failed}>
 			{/* The row is the same element whether or not it opens, so the loader's beat,
 			    the label's entrance and the status region are not remounted each time a
 			    step with details takes over from Thinking and hands back. When there is

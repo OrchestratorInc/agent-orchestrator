@@ -31,15 +31,17 @@ vi.mock("../../hooks/useBots", async (importOriginal) => ({
 	useUpdateBot: () => ({ mutate: update, isPending: false }),
 }));
 vi.mock("../../hooks/useWorkspaceQuery", () => ({ useWorkspaceSession: () => ({ data: state.home }) }));
-vi.mock("./BotSettingsDialog", () => ({
-	BotSettingsDialog: ({ open }: { open: boolean }) => (open ? <div data-testid="bot-settings" /> : null),
-}));
-vi.mock("../chat/SessionChatSurface", () => ({
-	SessionChatSurface: (props: { session: { id: string }; timelineStart?: React.ReactNode }) => {
-		surface(props);
-		return <div data-testid="chat">{props.session.id}{props.timelineStart}</div>;
-	},
-}));
+vi.mock("../chat/SessionChatSurface", async () => {
+	const { useContext } = await import("react");
+	const { HideLiveStartup } = await import("../chat/ChatTimelineItems");
+	return {
+		SessionChatSurface: (props: { session: { id: string }; timelineStart?: React.ReactNode }) => {
+			// The startup row's hiding comes through context; record it with the props.
+			surface({ ...props, hideStartup: useContext(HideLiveStartup) });
+			return <div data-testid="chat">{props.session.id}{props.timelineStart}</div>;
+		},
+	};
+});
 vi.mock("../PageTopbar", () => ({
 	noDragStyle: undefined,
 	PageTopbar: ({ lead, actions }: { lead: React.ReactNode; actions: React.ReactNode }) => <header>{lead}{actions}</header>,
@@ -48,10 +50,7 @@ vi.mock("../SessionInspectorRail", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../SessionInspectorRail")>()),
 	SessionInspectorRail: ({ isOpen, children }: { isOpen: boolean; children: React.ReactNode }) => (isOpen ? <div data-testid="rail">{children}</div> : null),
 }));
-vi.mock("./BotPanel", () => ({ BotPanel: ({ bot, focus }: { bot: Bot; focus?: string }) => <div data-testid="panel">{bot.name} {focus}</div> }));
-vi.mock("./BotOverviewCard", () => ({
-	BotOverviewCard: ({ onOpen }: { onOpen: (section: string) => void }) => <button type="button" onClick={() => onOpen("repos")}>overview</button>,
-}));
+vi.mock("./BotPanel", () => ({ BotPanel: ({ bot }: { bot: Bot }) => <div data-testid="panel">{bot.name}</div> }));
 vi.mock("./BotSetup", () => ({
 	BotSetup: ({ onRecord }: { onRecord: (record: object) => void }) => (
 		<div data-testid="setup">
@@ -84,7 +83,16 @@ const bot: Bot = {
 	updatedAt: "2026-11-01T00:00:00Z",
 };
 
-type SurfaceProps = { welcomeHeading?: string; welcomePrompts?: boolean; composerTray?: unknown; timelineStart?: unknown; openDocked?: boolean; composerLockedPlaceholder?: string };
+type SurfaceProps = {
+	welcomeHeading?: string;
+	welcomePrompts?: boolean;
+	composerTray?: unknown;
+	timelineStart?: unknown;
+	timelineStartWithOlder?: boolean;
+	openDocked?: boolean;
+	hideComposer?: boolean;
+	hideStartup?: boolean;
+};
 const lastSurface = () => surface.mock.lastCall?.[0] as SurfaceProps;
 
 describe("BotChatView", () => {
@@ -104,33 +112,23 @@ describe("BotChatView", () => {
 		resetBotSetupCache();
 	});
 
-	// The overview box is off for now.
-	it.skip("shows the overview card on a set-up bot even with no repos, for its prompt to add one", () => {
-		state.bot = { ...bot, repos: [] };
-		render(<BotChatView botId="b1" panelOpen={false} onPanelOpenChange={vi.fn()} />);
-		expect(screen.getByRole("button", { name: "overview" })).toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "Hide overview" })).toBeInTheDocument();
-	});
 
-	it("shows the home session's chat under the bot's mascot and name (no repos), filtered by origin, with no overview card", () => {
+	it("shows the home session's chat under the bot's mascot and name (no repos), filtered by origin", () => {
 		render(<BotChatView botId="b1" panelOpen={false} onPanelOpenChange={vi.fn()} />);
 		expect(screen.getByRole("heading", { name: "Release bot" })).toBeInTheDocument();
 		expect(screen.queryByText("web, api")).not.toBeInTheDocument();
 		expect(screen.getByTestId("chat")).toHaveTextContent("home-1");
 		expect(surface).toHaveBeenLastCalledWith(expect.objectContaining({ itemFilter: isBotChatItemVisible }));
-		expect(screen.queryByRole("button", { name: "overview" })).not.toBeInTheDocument();
 		expect(screen.queryByTestId("panel")).not.toBeInTheDocument();
 	});
 
-	it("asks a new bot's setup inside its chat, docked, with nothing to send until it is answered", () => {
+	it("asks a new bot's setup inside its chat, with no composer until it is answered, even with older messages unread", () => {
 		// A new bot: no messages and no repos yet.
 		state.bot = { ...bot, repos: [] };
 		state.last = { isSuccess: true, data: null };
 		render(<BotChatView botId="b1" panelOpen={false} onPanelOpenChange={vi.fn()} />);
 		expect(screen.getByTestId("chat")).toContainElement(screen.getByTestId("setup"));
-		expect(lastSurface()).toMatchObject({ openDocked: true, composerLockedPlaceholder: "Answer the setup questions first" });
-		expect(screen.queryByRole("button", { name: "overview" })).not.toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: "Hide overview" })).not.toBeInTheDocument();
+		expect(lastSurface()).toMatchObject({ openDocked: true, hideComposer: true, timelineStartWithOlder: true });
 		expect(JSON.parse(window.localStorage.getItem("ao.bots.setup.b1") ?? "null")).toEqual({});
 	});
 
@@ -141,14 +139,24 @@ describe("BotChatView", () => {
 		state.home = { id: "home-1", provisionState: "provisioning" };
 		render(<BotChatView botId="b1" panelOpen={false} onPanelOpenChange={vi.fn()} />);
 		expect(screen.getByTestId("chat")).toContainElement(screen.getByTestId("setup"));
-		// The startup row is hidden by its data hook; a failed start is not hidden.
-		expect(screen.getByTestId("chat").parentElement?.className).toContain("[&_[data-live-startup]]:hidden");
+		// The chat hides its startup row; a failed start still shows.
+		expect(lastSurface().hideStartup).toBe(true);
 	});
 
 	it("shows the chat's startup row again once the bot has a message", () => {
 		state.home = { id: "home-1", provisionState: "provisioning" };
 		render(<BotChatView botId="b1" panelOpen={false} onPanelOpenChange={vi.fn()} />);
-		expect(screen.getByTestId("chat").parentElement?.className).not.toContain("data-live-startup");
+		expect(lastSurface().hideStartup).toBe(false);
+	});
+
+	it("shows the startup row for the first message as soon as it is sent, before the last-message poll", () => {
+		state.last = { isSuccess: true, data: null };
+		state.home = { id: "home-1" };
+		const { rerender } = render(<BotChatView botId="b1" panelOpen={false} onPanelOpenChange={vi.fn()} />);
+		expect(lastSurface().hideStartup).toBe(true);
+		state.home = { id: "home-1", lastUserMessageAt: "2026-12-05T10:00:00Z" };
+		rerender(<BotChatView botId="b1" panelOpen={false} onPanelOpenChange={vi.fn()} />);
+		expect(lastSurface().hideStartup).toBe(false);
 	});
 
 	it("keeps the chat once setup is done, with the answers at the top of the thread", async () => {
@@ -162,13 +170,11 @@ describe("BotChatView", () => {
 		expect(lastSurface()).toMatchObject({ welcomeHeading: "What should this bot take on?", welcomePrompts: false });
 		expect(lastSurface().composerTray).toBeTruthy();
 		// It stays the chat: docked composer, no welcome page, the greeting and answers on top.
-		expect(lastSurface()).toMatchObject({ openDocked: true });
-		expect(lastSurface().composerLockedPlaceholder).toBeUndefined();
+		expect(lastSurface()).toMatchObject({ openDocked: true, hideComposer: false, timelineStartWithOlder: false });
 		expect(screen.getByTestId("chat")).toContainElement(screen.getByTestId("greeting"));
 		expect(screen.getByTestId("chat")).toContainElement(screen.getByTestId("records"));
 		// No repos yet, so the bot does not say it is ready.
 		expect(screen.queryByTestId("ready")).not.toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: "overview" })).not.toBeInTheDocument();
 	});
 
 	it("says let's get started under the answers once the bot has repos", async () => {
@@ -212,36 +218,18 @@ describe("BotChatView", () => {
 		expect(container).toBeEmptyDOMElement();
 	});
 
-	// The overview box is off for now.
-	it.skip("hides and shows the overview card from the header", async () => {
-		render(<BotChatView botId="b1" panelOpen={false} onPanelOpenChange={vi.fn()} />);
-		await userEvent.click(screen.getByRole("button", { name: "Hide overview" }));
-		expect(screen.queryByRole("button", { name: "overview" })).not.toBeInTheDocument();
-		await userEvent.click(screen.getByRole("button", { name: "Show overview" }));
-		expect(screen.getByRole("button", { name: "overview" })).toBeInTheDocument();
-	});
 
-	// The overview box is off for now.
-	it.skip("keeps the overview card hidden after a reload once hidden", async () => {
-		const { unmount } = render(<BotChatView botId="b1" panelOpen={false} onPanelOpenChange={vi.fn()} />);
-		await userEvent.click(screen.getByRole("button", { name: "Hide overview" }));
-		unmount();
-		render(<BotChatView botId="b1" panelOpen={false} onPanelOpenChange={vi.fn()} />);
-		expect(screen.queryByRole("button", { name: "overview" })).not.toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "Show overview" })).toBeInTheDocument();
-	});
 
-	// The overview box is off for now.
-	it.skip("opens the details from the header button or at a section from the card, not from the name", async () => {
+
+	it("opens and closes the details from the header button, not from the name", async () => {
 		const onPanelOpenChange = vi.fn();
 		const { rerender } = render(<BotChatView botId="b1" panelOpen={false} onPanelOpenChange={onPanelOpenChange} />);
 		await userEvent.click(screen.getByRole("heading", { name: "Release bot" }));
 		expect(onPanelOpenChange).not.toHaveBeenCalled();
-		await userEvent.click(screen.getByRole("button", { name: "overview" }));
+		await userEvent.click(screen.getByRole("button", { name: "Bot details" }));
 		expect(onPanelOpenChange).toHaveBeenLastCalledWith(true);
 		rerender(<BotChatView botId="b1" panelOpen onPanelOpenChange={onPanelOpenChange} />);
-		expect(screen.getByTestId("panel")).toHaveTextContent("Release bot repos");
-		expect(screen.queryByRole("button", { name: "overview" })).not.toBeInTheDocument();
+		expect(screen.getByTestId("panel")).toHaveTextContent("Release bot");
 		await userEvent.click(screen.getByRole("button", { name: "Bot details" }));
 		expect(onPanelOpenChange).toHaveBeenLastCalledWith(false);
 	});

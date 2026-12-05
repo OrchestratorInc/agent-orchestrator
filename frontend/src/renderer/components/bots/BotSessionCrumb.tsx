@@ -23,12 +23,13 @@ function Crumb({ botId }: { botId: string }) {
 	const bot = useBots().data?.find((item) => item.id === botId);
 	if (!bot) return null;
 	return (
-		<nav aria-label={t("common.breadcrumb")} className="flex shrink-0 items-center gap-1 pl-1 pr-1 [-webkit-app-region:no-drag]" data-bot-session-crumb="">
+		// Capped and shrinkable, so a long bot name truncates and the tabs keep their room.
+		<nav aria-label={t("common.breadcrumb")} className="flex min-w-0 max-w-48 shrink items-center gap-1 pl-1 pr-1 [-webkit-app-region:no-drag]" data-bot-session-crumb="">
 			<Button
 				type="button"
 				variant="quiet"
 				size="sm"
-				className="min-w-0 gap-2 px-2 text-sm font-medium"
+				className="min-w-0 shrink gap-2 px-2 text-sm font-medium"
 				aria-label={t("bots.sidebar.open", { name: bot.name })}
 				onClick={() => void navigate({ to: "/bots/$botId", params: { botId: bot.id } })}
 			>

@@ -4,13 +4,13 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bot } from "../../hooks/useBots";
 
-const { update, replace, checkRepo, sessionsState } = vi.hoisted(() => ({ update: vi.fn(), replace: vi.fn(), checkRepo: vi.fn(), sessionsState: { list: [] as object[] } }));
+const { update, replace, checkRepo, sessionsState } = vi.hoisted(() => ({ update: vi.fn(), replace: vi.fn(), checkRepo: vi.fn(), sessionsState: { list: [] as object[], isError: false } }));
 
 vi.mock("../../hooks/useBots", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../../hooks/useBots")>()),
 	useUpdateBot: () => ({ mutate: update, isPending: false, error: null, reset: vi.fn() }),
 	useReplaceBotRepos: () => ({ mutateAsync: replace, isPending: false, error: null }),
-	useBotSessions: () => ({ data: sessionsState.list }),
+	useBotSessions: () => ({ data: sessionsState.isError ? undefined : sessionsState.list, isError: sessionsState.isError }),
 	checkBotRepo: checkRepo,
 }));
 vi.mock("./BotSessionList", () => ({ BotSessionList: () => <p>sessions</p> }));
@@ -48,6 +48,15 @@ describe("BotPanel", () => {
 		await userEvent.clear(field);
 		await userEvent.type(field, "Release bot{Enter}");
 		expect(update).toHaveBeenCalledWith({ botId: "b1", name: "Release bot" });
+	});
+
+	it("undoes a name edit on Escape without saving it", async () => {
+		render(<BotPanel bot={bot} />);
+		const field = screen.getByRole("textbox", { name: "Name" });
+		await userEvent.clear(field);
+		await userEvent.type(field, "Release bot{Escape}");
+		expect(field).toHaveValue("Bot 3");
+		expect(update).not.toHaveBeenCalled();
 	});
 
 	it("does not save an empty or unchanged name", async () => {
@@ -88,13 +97,6 @@ describe("BotPanel", () => {
 		expect(screen.queryByText(/Orchestrator/)).not.toBeInTheDocument();
 	});
 
-	// The Agent card is off for now.
-	it.skip("shows the bot's agent read-only", () => {
-		render(<BotPanel bot={{ ...bot, settings: { version: 1, orchestrator: { agent: "codex" }, worker: { agent: "codex" } } }} />);
-		expect(screen.getByRole("region", { name: "Agent" })).toHaveTextContent("Codex");
-		expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
-	});
-
 	it("leaves deleting the bot to its sidebar row", () => {
 		render(<BotPanel bot={bot} />);
 		expect(screen.queryByRole("button", { name: "Delete bot" })).not.toBeInTheDocument();
@@ -109,5 +111,12 @@ describe("BotPanel", () => {
 		render(<BotPanel bot={bot} />);
 		expect(screen.getByRole("region", { name: "Sessions" })).toBeInTheDocument();
 		sessionsState.list = [];
+	});
+
+	it("shows Sessions when they couldn't be read, so the error is seen", () => {
+		sessionsState.isError = true;
+		render(<BotPanel bot={bot} />);
+		expect(screen.getByRole("region", { name: "Sessions" })).toBeInTheDocument();
+		sessionsState.isError = false;
 	});
 });

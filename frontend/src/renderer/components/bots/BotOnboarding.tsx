@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useOpenBot } from "../../hooks/useBotCreation";
 import { useRememberPlaceBeforeBots } from "../../hooks/useBotReturnPlace";
@@ -43,6 +43,13 @@ function BotOnboardingDialog() {
 	const create = useCreateBot();
 	const openBot = useOpenBot();
 	const [name, setName] = useState(() => nextBotName(bots));
+	// The default name follows the bot list until the user types one: the list
+	// can arrive after the pop-up opens, and a stale "Bot 1" would be taken.
+	const [nameEdited, setNameEdited] = useState(false);
+	const defaultName = nextBotName(bots);
+	useEffect(() => {
+		if (!nameEdited) setName(defaultName);
+	}, [defaultName, nameEdited]);
 	const [color, setColor] = useState(() => nextBotColor(bots.map((bot) => bot.color)));
 	const [character, setCharacter] = useState<BotCharacter>(DEFAULT_BOT_CHARACTER);
 	const [error, setError] = useState<string>();
@@ -89,10 +96,13 @@ function BotOnboardingDialog() {
 					value={name}
 					maxLength={64}
 					autoFocus
-					onChange={(event) => setName(event.target.value)}
-					// Out of the shared field style, so no edge or ring shows, even while typing.
+					onChange={(event) => {
+						setNameEdited(true);
+						setName(event.target.value);
+					}}
+					// Out of the shared field style: no edge at rest, a thin focus ring while typing.
 					data-field="none"
-					className="h-9 flex-1 border-0 shadow-none focus-visible:ring-0"
+					className="h-9 flex-1 border-0 shadow-none focus-visible:ring-1 focus-visible:ring-ring/55"
 				/>
 				<Button variant="primary" disabled={busy || agentLoading || !name.trim()} onClick={() => void submit()}>{t("bots.onboarding.create")}</Button>
 			</div>

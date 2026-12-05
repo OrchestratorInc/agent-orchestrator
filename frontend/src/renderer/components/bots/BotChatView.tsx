@@ -1,7 +1,5 @@
 import { useNavigate } from "@tanstack/react-router";
-// ListTodo is the overview toggle's icon, off for now.
-// Settings is the bot settings button's icon, off for now.
-import { /* ListTodo, Settings, */ PanelRight } from "@/components/app-icons";
+import { PanelRight } from "@/components/app-icons";
 import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useLeaveBot } from "../../hooks/useBotReturnPlace";
@@ -12,8 +10,7 @@ import { useWorkspaceSession } from "../../hooks/useWorkspaceQuery";
 import { isBotChatItemVisible } from "../../lib/bot-chat";
 import { useBotSetupRecord } from "../../lib/bot-setup";
 import { apiErrorMessage } from "../../lib/api-client";
-import { cn } from "../../lib/utils";
-import { LiveWorkingMarkOverride, TurnActionsCopyOnly } from "../chat/ChatTimelineItems";
+import { HideLiveStartup, LiveWorkingMarkOverride, TurnActionsCopyOnly } from "../chat/ChatTimelineItems";
 import { SessionChatSurface } from "../chat/SessionChatSurface";
 import { noDragStyle, PageTopbar } from "../PageTopbar";
 import { inspectorMaxWidthCss } from "../../lib/inspector-width";
@@ -21,39 +18,13 @@ import { INSPECTOR_SPRING_EASING, INSPECTOR_SPRING_MS, SessionInspectorRail, ins
 import { Button } from "../ui/button";
 import { BotLookPopover } from "./BotLookPopover";
 import { BotMascot } from "./BotMascot";
-import { /* BotOverviewCard, */ type BotPanelSection } from "./BotOverviewCard";
 import { BotPanel } from "./BotPanel";
 import { BotRepoTray } from "./BotRepoTray";
-// Bot settings button off for now: import { BotSettingsDialog } from "./BotSettingsDialog";
 import { BotSetup, BotSetupGreeting, BotSetupReady, BotSetupRecords } from "./BotSetup";
 
 // The bot panel uses a session panel's rail, but keeps a width of its own.
 // Narrower than a session panel's 500px by default.
 const SIZING = { ...inspectorSizing("summary"), defaultWidth: 380, storageKey: "ao.bots.panelWidthPx" };
-// Overview box off for now; its hidden state comes back with it.
-// const OVERVIEW_HIDDEN_KEY = "ao.bots.overviewHidden";
-//
-// function readOverviewHidden() {
-// 	try {
-// 		return window.localStorage.getItem(OVERVIEW_HIDDEN_KEY) === "true";
-// 	} catch {
-// 		return false;
-// 	}
-// }
-//
-// /** Whether the overview card is hidden: once hidden it stays hidden, across reloads. */
-// function useOverviewHidden(): [boolean, (hidden: boolean) => void] {
-// 	const [hidden, setHidden] = useState(readOverviewHidden);
-// 	const set = (next: boolean) => {
-// 		setHidden(next);
-// 		try {
-// 			window.localStorage.setItem(OVERVIEW_HIDDEN_KEY, String(next));
-// 		} catch {
-// 			// Storage may be unavailable; the choice still holds for this run.
-// 		}
-// 	};
-// 	return [hidden, set];
-// }
 
 function BotHeader({ bot }: { bot: Bot }) {
 	return (
@@ -79,8 +50,7 @@ function Notice({ children, alert }: { children: string; alert?: boolean }) {
  * message: answered in place and saved to
  * the bot, never sent to it. Once
  * setup is done the page is the chat, with the answers at the top of the
- * thread, a small overview card at the right, and the details in the same
- * rail a session's panel uses. Only the user's messages and the bot's replies
+ * thread and the details in the same rail a session's panel uses. Only the user's messages and the bot's replies
  * are drawn; worker reports and other messages the user did not write are
  * hidden by origin. Renders nothing, and goes home, while the Bots Experience is off.
  */
@@ -119,12 +89,11 @@ export function BotChatView({ botId, panelOpen, onPanelOpenChange }: {
 	useEffect(() => {
 		if (setupActive && !setupRecord) setSetupRecord({});
 	}, [setupActive, setupRecord, setSetupRecord]);
-	// Overview box off for now: const [overviewHidden, setOverviewHidden] = useOverviewHidden();
-	const [focus, setFocus] = useState<BotPanelSection>();
-	// Bot settings button off for now: const [settingsOpen, setSettingsOpen] = useState(false);
 	// A bot nobody has written to yet shows its greeting at once: the chat's
-	// "Setting up session" row stays out of the way unless the start fails.
-	const hideStartup = setupActive || (lastMessage.isSuccess && !lastMessage.data);
+	// "Setting up session" row stays out of the way unless the start fails. The
+	// session's own last-sent time ends that at once when the first message goes,
+	// so the row is back for it without waiting for the last-message poll.
+	const hideStartup = setupActive || (lastMessage.isSuccess && !lastMessage.data && !home?.lastUserMessageAt);
 	const splitRef = useRef<HTMLDivElement | null>(null);
 	const [settledClosed, setSettledClosed] = useState(!panelOpen);
 	useLayoutEffect(() => {
@@ -137,56 +106,24 @@ export function BotChatView({ botId, panelOpen, onPanelOpenChange }: {
 		if (isLoading) return <Notice>{t("bots.loading")}</Notice>;
 		return <Notice alert>{error ? apiErrorMessage(error, t("bots.loadFailed")) : t("bots.loadFailed")}</Notice>;
 	}
-	// Overview box off for now: const showOverview = !setupActive && !panelOpen && !overviewHidden;
 	return (
 		<div className="flex h-full min-h-0 flex-col" data-bot-id={bot.id}>
-			{/* Bot settings button off for now: <BotSettingsDialog bot={bot} open={settingsOpen} onOpenChange={setSettingsOpen} /> */}
 			<PageTopbar
 				lead={<BotHeader bot={bot} />}
 				actions={
 					<div className="flex items-center gap-1" style={noDragStyle}>
-						{/* Overview box turned off for now, with its toggle.
-						{setupActive || panelOpen ? null : (
+						{/* Hidden, with the composer, while the setup questions are open. */}
+						{setupActive ? null : (
 							<Button
 								variant="quiet"
 								size="icon-sm"
-								aria-label={overviewHidden ? t("bots.overview.show") : t("bots.overview.hide")}
-								title={overviewHidden ? t("bots.overview.show") : t("bots.overview.hide")}
-								aria-pressed={!overviewHidden}
-								onClick={() => setOverviewHidden(!overviewHidden)}
+								aria-label={t("bots.togglePanel")}
+								title={t("bots.togglePanel")}
+								aria-pressed={panelOpen}
+								onClick={() => onPanelOpenChange(!panelOpen)}
 							>
-								<ListTodo aria-hidden="true" />
+								<PanelRight aria-hidden="true" />
 							</Button>
-						)}
-						*/}
-						{/* Hidden, with the composer, while the setup questions are open. */}
-						{setupActive ? null : (
-						<>
-						{/* Bot settings button off for now.
-						<Button
-							variant="quiet"
-							size="icon-sm"
-							aria-label={t("bots.settings.title")}
-							title={t("bots.settings.title")}
-							onClick={() => setSettingsOpen(true)}
-						>
-							<Settings aria-hidden="true" />
-						</Button>
-						*/}
-						<Button
-							variant="quiet"
-							size="icon-sm"
-							aria-label={t("bots.togglePanel")}
-							title={t("bots.togglePanel")}
-							aria-pressed={panelOpen}
-							onClick={() => {
-								setFocus(undefined);
-								onPanelOpenChange(!panelOpen);
-							}}
-						>
-							<PanelRight aria-hidden="true" />
-						</Button>
-						</>
 						)}
 					</div>
 				}
@@ -201,8 +138,7 @@ export function BotChatView({ botId, panelOpen, onPanelOpenChange }: {
 				} as CSSProperties}
 			>
 				<div data-panel="" className="relative flex min-w-0 flex-1">
-					{/* No composer while the setup questions are open; it comes back once they are answered. */}
-					<div className={cn("relative min-w-0 flex-1", setupActive && "[&_.cursor-chat-composer-dock]:hidden", hideStartup && "[&_[data-live-startup]]:hidden")} data-setup-open={setupActive || undefined}>
+					<div className="relative min-w-0 flex-1" data-setup-open={setupActive || undefined}>
 						{!homeSessionId ? (
 							<Notice alert>{t("bots.noHome")}</Notice>
 						) : (setupActive && !setupRecord) || setupUnknown ? (
@@ -212,6 +148,7 @@ export function BotChatView({ botId, panelOpen, onPanelOpenChange }: {
 							<LiveWorkingMarkOverride.Provider value={<BotMascot color={bot.color} size="sm" />}>
 							{/* The bot's replies offer Copy only: no Roll back or Fork. */}
 							<TurnActionsCopyOnly.Provider value>
+							<HideLiveStartup.Provider value={hideStartup}>
 							<SessionChatSurface
 								key={home.id}
 								session={home}
@@ -231,29 +168,19 @@ export function BotChatView({ botId, panelOpen, onPanelOpenChange }: {
 										{bot.repos.length > 0 ? <BotSetupReady bot={bot} /> : null}
 									</div>
 								) : undefined}
+								// An open setup question shows even while older messages are still unread.
+								timelineStartWithOlder={setupActive}
 								openDocked
-								// Nothing can be sent while the setup questions are open.
-								composerLockedPlaceholder={setupActive ? t("bots.setup.composerLocked") : undefined}
+								// No composer while the setup questions are open; it comes back once they are answered.
+								hideComposer={setupActive}
 							/>
+							</HideLiveStartup.Provider>
 							</TurnActionsCopyOnly.Provider>
 							</LiveWorkingMarkOverride.Provider>
 						) : (
 							<Notice>{t("bots.loading")}</Notice>
 						)}
 					</div>
-					{/* Overview box turned off for now.
-					{showOverview ? (
-						<div className="w-[17rem] shrink-0 overflow-y-auto pt-3 pr-3 pb-3">
-							<BotOverviewCard
-								bot={bot}
-								onOpen={(section) => {
-									setFocus(section);
-									onPanelOpenChange(true);
-								}}
-							/>
-						</div>
-					) : null}
-					*/}
 				</div>
 				<SessionInspectorRail
 					sessionKey={bot.id}
@@ -264,7 +191,7 @@ export function BotChatView({ botId, panelOpen, onPanelOpenChange }: {
 					splitRef={splitRef}
 				>
 					<aside aria-label={t("bots.panel")} className="h-full min-h-0 overflow-y-auto">
-						<BotPanel bot={bot} focus={focus} />
+						<BotPanel bot={bot} />
 					</aside>
 				</SessionInspectorRail>
 			</div>

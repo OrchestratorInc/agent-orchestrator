@@ -1277,8 +1277,9 @@ export const Sidebar = memo(function Sidebar({
 				</SidebarMenu>
 				{/* At the collapsed rail the bots list fades out with the sections, so
 				    each bot stays reachable here as its face. */}
+				{/* Bounded and scrolling, so many bots never push the rail past the window. */}
 				{isCollapsed && collapsible === "rail" ? (
-					<SidebarMenu className="mb-3 gap-0.5" data-sidebar-bots-rail="">
+					<SidebarMenu className="scrollbar-none mb-3 max-h-[40vh] min-h-0 gap-0.5 overflow-y-auto" data-sidebar-bots-rail="">
 						<BotsSidebarRail
 							renderBot={({ bot, active, open }) => (
 								<SidebarMenuItem key={bot.id}>

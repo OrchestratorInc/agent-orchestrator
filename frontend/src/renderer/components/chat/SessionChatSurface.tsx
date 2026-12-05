@@ -150,8 +150,9 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	welcomePrompts,
 	composerTray,
 	timelineStart,
+	timelineStartWithOlder,
 	openDocked,
-	composerLockedPlaceholder,
+	hideComposer,
 }: {
 	/**
 	 * Keeps only the timeline items this returns true for, such as a bot's chat
@@ -168,10 +169,12 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	composerTray?: ReactNode;
 	/** Shown before the first message, such as a bot's setup answers. */
 	timelineStart?: ReactNode;
+	/** Shows `timelineStart` even while older messages are still unread, such as a bot's open setup question. */
+	timelineStartWithOlder?: boolean;
 	/** Opens with the composer docked at the bottom even while the chat is empty, so no welcome page shows (a bot's chat). */
 	openDocked?: boolean;
-	/** Locks the composer, saying this in it, such as while a bot's setup questions are open. */
-	composerLockedPlaceholder?: string;
+	/** Leaves the composer out, such as while a bot's setup questions are open. */
+	hideComposer?: boolean;
 	/** The switch to the terminal view, for states without the tab strip and its menu, and its error. */
 	interfaceSwitch?: { control: ReactNode; errorNotice?: ReactNode };
 	sideChatContainer?: HTMLDivElement | null;
@@ -1041,7 +1044,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				promptSuggestion={promptSuggestion}
 				timelineEnd={showApprovals ? <SessionChatApprovalCard sessionId={session.id} hostId={hostId} /> : undefined}
 				newWorkDisabled={newWorkDisabled || savedCopy}
-				composerLockedPlaceholder={hostUnreachable && newWorkDisabled ? t("remote.offlineCopy") : showingSavedPage ? "Loading conversation…" : composerLockedPlaceholder}
+				composerLockedPlaceholder={hostUnreachable && newWorkDisabled ? t("remote.offlineCopy") : showingSavedPage ? "Loading conversation…" : undefined}
 				sendBlockedReason={hostUnreachable && !newWorkDisabled ? t("remote.sendWhenConnected") : undefined}
 				savedCopy={savedCopy}
 				importBlock={importBlock}
@@ -1054,6 +1057,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				welcomePrompts={welcomePrompts}
 				composerTray={composerTray}
 				timelineStart={timelineStart}
+				timelineStartWithOlder={timelineStartWithOlder}
+				hideComposer={hideComposer}
 				sessionRole={session.kind}
 				session={session}
 				onSessionRenamed={onSessionRenamed}

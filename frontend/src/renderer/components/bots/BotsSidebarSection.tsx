@@ -66,10 +66,12 @@ export function BotsSidebarRail({ renderBot }: { renderBot: (props: { bot: Bot; 
 function BotsRail({ renderBot }: { renderBot: (props: { bot: Bot; active: boolean; open: () => void }) => ReactNode }) {
 	const navigate = useNavigate();
 	const bots = useBots();
+	// A bot being deleted leaves the rail, as its sidebar row turns into a status row.
+	const deleting = useBotPendingStore((state) => state.deleting);
 	const activeBotId = useRouterState({
 		select: (state) => /^\/bots\/([^/]+)$/.exec(state.location.pathname)?.[1],
 	});
-	return <>{(bots.data ?? []).map((bot) => renderBot({ bot, active: bot.id === activeBotId, open: () => void navigate({ to: "/bots/$botId", params: { botId: bot.id } }) }))}</>;
+	return <>{(bots.data ?? []).filter((bot) => !deleting[bot.id]).map((bot) => renderBot({ bot, active: bot.id === activeBotId, open: () => void navigate({ to: "/bots/$botId", params: { botId: bot.id } }) }))}</>;
 }
 
 function BotsSection({ renderHeader }: { renderHeader: (props: BotsSectionHeaderProps) => ReactNode }) {

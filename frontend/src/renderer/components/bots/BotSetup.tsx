@@ -75,7 +75,9 @@ function SetupRecord({ bot, record, step, onChange, disabled }: {
 		);
 	} else {
 		rows = answer.names.map((name, index) => {
-			const github = answer.onGitHub?.find((repo) => repo.name === name);
+			// By folder: two picked folders can share a name. Records saved before paths were kept match by name.
+			const path = answer.paths?.[index];
+			const github = answer.onGitHub?.find((repo) => (path && repo.path ? repo.path === path : repo.name === name));
 			const url = github?.url;
 			return (
 				<div key={`${index}:${name}`} className={rowClass}>
@@ -84,7 +86,9 @@ function SetupRecord({ bot, record, step, onChange, disabled }: {
 						<span className="truncate">{name}</span>
 						{github ? (
 							<span className="truncate text-xs text-muted-foreground">
-								{t("bots.setup.onGitHub", { repository: github.repository, visibility: t(github.private ? "bots.repoSetup.private" : "bots.repoSetup.public") })}
+								{github.private === undefined
+									? t("bots.setup.onGitHubRepo", { repository: github.repository })
+									: t("bots.setup.onGitHub", { repository: github.repository, visibility: t(github.private ? "bots.repoSetup.private" : "bots.repoSetup.public") })}
 							</span>
 						) : null}
 					</span>
@@ -185,6 +189,7 @@ function QuestionCard({ question, hint, color, choices, busy, error, footerStart
 	footerEnd?: ReactNode;
 }) {
 	const cardRef = useRef<HTMLDivElement>(null);
+	const choiceRefs = useRef<(HTMLButtonElement | null)[]>([]);
 	// No row is marked until the pointer or the arrow keys land on one.
 	const [active, setActive] = useState(-1);
 	const [fieldOpen, setFieldOpen] = useState<string>();
@@ -214,9 +219,16 @@ function QuestionCard({ question, hint, color, choices, busy, error, footerStart
 			event.preventDefault();
 			choose(letter);
 		} else if ((event.key === "ArrowDown" || event.key === "ArrowUp") && choices.length > 0) {
+			if (event.target instanceof Element && event.target.closest("[data-setup-footer]")) return;
 			event.preventDefault();
 			const step = event.key === "ArrowDown" ? 1 : -1;
-			setActive((current) => (current < 0 ? (step > 0 ? 0 : choices.length - 1) : (current + step + choices.length) % choices.length));
+			// From the focused choice when there is one, else the highlighted row.
+			const focused = choiceRefs.current.findIndex((element) => element === event.target);
+			const from = focused >= 0 ? focused : active;
+			const next = from < 0 ? (step > 0 ? 0 : choices.length - 1) : (from + step + choices.length) % choices.length;
+			setActive(next);
+			// Focus follows, so Enter runs the highlighted choice.
+			choiceRefs.current[next]?.focus();
 		} else if (event.key === "Enter" && event.target === cardRef.current) {
 			event.preventDefault();
 			choose(active);
@@ -273,6 +285,9 @@ function QuestionCard({ question, hint, color, choices, busy, error, footerStart
 					return (
 						<li key={choice.id} className="relative">
 							<Button
+								ref={(element) => {
+									choiceRefs.current[index] = element;
+								}}
 								type="button"
 								variant="ghost"
 								size="none"
@@ -309,7 +324,7 @@ function QuestionCard({ question, hint, color, choices, busy, error, footerStart
 			</ul>
 			{error ? <p role="alert" className="px-3 pt-1 text-sm text-error">{error}</p> : null}
 			{footerStart || footerEnd ? (
-				<div className="mx-1 mt-1.5 flex flex-wrap items-center gap-1.5 border-t border-border px-0.5 pt-2 pb-0.5">
+				<div className="mx-1 mt-1.5 flex flex-wrap items-center gap-1.5 border-t border-border px-0.5 pt-2 pb-0.5" data-setup-footer="">
 					{footerStart}
 					<span className="flex-1" />
 					{footerEnd}
@@ -319,13 +334,16 @@ function QuestionCard({ question, hint, color, choices, busy, error, footerStart
 	);
 }
 
-/** When the bot was made, the first time in its chat: "Today 2:58 PM" on its first day. */
+/** When the bot was made, the first time in its chat: "Today 2:58 PM", "Yesterday 2:58 PM", then the date. */
 function createdLabel(iso: string, language: string): string {
-	const time = formatMessageTimestamp(iso);
 	const created = new Date(iso);
-	if (Number.isNaN(created.getTime()) || created.toDateString() !== new Date().toDateString()) return time;
-	const today = new Intl.RelativeTimeFormat(language, { numeric: "auto" }).format(0, "day");
-	return `${today.charAt(0).toLocaleUpperCase(language)}${today.slice(1)} ${time}`;
+	if (Number.isNaN(created.getTime())) return "";
+	const day = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+	const daysAgo = Math.round((day(new Date()) - day(created)) / 86_400_000);
+	if (daysAgo !== 0 && daysAgo !== 1) return formatMessageTimestamp(iso);
+	const relative = new Intl.RelativeTimeFormat(language, { numeric: "auto" }).format(daysAgo === 0 ? 0 : -1, "day");
+	// The time alone: the chat's timestamp for a message from the same day.
+	return `${relative.charAt(0).toLocaleUpperCase(language)}${relative.slice(1)} ${formatMessageTimestamp(iso, created)}`;
 }
 
 /** The bot's greeting, opening its setup and, once setup is done, its chat: the time, then its face and hello. */
@@ -375,6 +393,10 @@ export function BotSetup({ bot, record, onRecord }: {
 	const [checking, setChecking] = useState(false);
 	// What the check said of each newly picked folder: one that can never be a bot's repo is flagged on its row.
 	const [blocked, setBlocked] = useState<Record<string, string>>({});
+	// The newest check of each folder; an older one that settles later is ignored.
+	const checkIds = useRef<Record<string, number>>({});
+	// Folders already set up on GitHub, kept until the repos are saved so a retry still names where they went.
+	const [setUpDone, setSetUpDone] = useState<Record<string, BotRepoSetUp>>({});
 	const step = openSetupStep(record);
 	const busy = replaceRepos.isPending || checking;
 
@@ -412,15 +434,26 @@ export function BotSetup({ bot, record, onRecord }: {
 			}),
 			() => answerSetup(record, "repos", {
 				names: paths.map(nameOf),
-				...(setUp.length ? { onGitHub: setUp.map((repo) => ({ name: nameOf(repo.path), repository: repo.repository, url: repo.url, private: repo.private })) } : {}),
+				paths,
+				...(setUp.length
+					? { onGitHub: setUp.map((repo) => ({ path: repo.path, name: nameOf(repo.path), repository: repo.repository, url: repo.url, ...(repo.private === undefined ? {} : { private: repo.private }) })) }
+					: {}),
 			}),
 		);
+	const keptSetUp = (paths: string[], kept = setUpDone) => paths.flatMap((path) => (kept[path] ? [kept[path]] : []));
 	// Checks a folder as it is picked, so one that can't join says so on its row at once.
 	const checkPicked = (path: string) => {
 		if (bot.repos.some((repo) => repo.path === path)) return;
+		const id = (checkIds.current[path] ?? 0) + 1;
+		checkIds.current[path] = id;
+		const current = () => checkIds.current[path] === id;
 		void checkBotRepo(path).then(
-			() => setBlocked(({ [path]: _cleared, ...rest }) => rest),
-			(err: unknown) => setBlocked((current) => ({ ...current, [path]: apiErrorMessage(err, t("bots.repos.addFailed")) })),
+			() => {
+				if (current()) setBlocked(({ [path]: _cleared, ...rest }) => rest);
+			},
+			(err: unknown) => {
+				if (current()) setBlocked((blockedNow) => ({ ...blockedNow, [path]: apiErrorMessage(err, t("bots.repos.addFailed")) }));
+			},
 		);
 	};
 	// A folder joins only once it's a Git repo on a remote: check the new ones first.
@@ -439,7 +472,7 @@ export function BotSetup({ bot, record, onRecord }: {
 			setChecking(false);
 		}
 		if (pending.length) setToSetUp(pending);
-		else await setRepos(paths);
+		else await setRepos(paths, keptSetUp(paths));
 	};
 	// Add later leaves the bot with no repo, clearing ones picked before a Change.
 	const reposLater = () =>
@@ -510,8 +543,10 @@ export function BotSetup({ bot, record, onRecord }: {
 					items={toSetUp}
 					look={bot.color}
 					onReady={(setUp) => {
+						const kept = { ...setUpDone, ...Object.fromEntries(setUp.map((repo) => [repo.path, repo])) };
+						setSetUpDone(kept);
 						setToSetUp(undefined);
-						void setRepos(picked, setUp);
+						void setRepos(picked, keptSetUp(picked, kept));
 					}}
 					onPickOther={(path) => {
 						setToSetUp(undefined);
