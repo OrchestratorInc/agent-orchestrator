@@ -571,15 +571,20 @@ describe("patchClaudeMcpServers", () => {
 		expect(notifications).toEqual([pending, servers({ name: "tracker", status: "connected" })]);
 		query.mcpAuthenticate.mockResolvedValueOnce({ requiresUserAction: false });
 		await expect(signIn({ params: { sessionId: "native", server: "tracker" } })).resolves.toEqual({ authorizationUrl: "" });
-		await vi.advanceTimersByTimeAsync(1000);
-		expect(notifications).toHaveLength(4);
+		expect(notifications).toHaveLength(3);
+		expect(notifications.at(-1)).toEqual(servers({ name: "tracker", status: "connected" }));
 		status = "needs-auth";
 		for (let attempt = 0; attempt < 2; attempt++) {
 			await signIn({ params: { sessionId: "native", server: "tracker" } });
 			await vi.advanceTimersByTimeAsync(600000);
 			expect(notifications.slice(-2)).toEqual([pending, timedOut]);
 		}
-		expect(notifications).toHaveLength(8);
+		expect(notifications).toHaveLength(7);
+		await signIn({ params: { sessionId: "native", server: "tracker" } });
+		query.mcpServerStatus.mockRejectedValueOnce(new Error("query ended"));
+		await vi.advanceTimersByTimeAsync(1000);
+		expect(notifications.slice(-2)).toEqual([pending,
+			servers({ name: "tracker", status: "needs-auth", error: "Could not check the sign-in. Start again.", failureReason: "signInFailed" })]);
 		for (const sessionId of [undefined, "missing", "__proto__"]) {
 			await expect(signIn({ params: { sessionId, server: "tracker" } })).rejects.toThrow("Live Claude session unavailable.");
 		}
