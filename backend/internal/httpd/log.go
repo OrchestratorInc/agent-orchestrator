@@ -2,7 +2,6 @@ package httpd
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -11,6 +10,7 @@ import (
 
 	"github.com/go-chi/chi/v5/middleware"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -199,7 +199,7 @@ func requestLoggerWithCapture(log *slog.Logger, sink ports.EventSink, captureHTT
 					if captureSentry {
 						err := capErr
 						if err == nil {
-							err = fmt.Errorf("HTTP %d %s %s", ww.Status(), r.Method, path)
+							err = errors.Errorf("HTTP %d %s %s", ww.Status(), r.Method, path)
 						}
 						captureHTTPError(r.Context(), err, map[string]string{
 							"component":  "httpd",
@@ -241,7 +241,7 @@ func captureFaultCode(r *http.Request, status int, captured envelope.CapturedErr
 	path := route.String()
 	err := captured.Err
 	if err == nil {
-		err = fmt.Errorf("HTTP %d %s %s", status, r.Method, path)
+		err = errors.Errorf("HTTP %d %s %s", status, r.Method, path)
 	}
 	errorType := telemetrymeta.ErrorType(captured.Err)
 	captureHTTPError(r.Context(), err, map[string]string{

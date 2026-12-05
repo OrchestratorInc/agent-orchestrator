@@ -2,11 +2,11 @@ package lifecycle
 
 import (
 	"encoding/json"
-	"fmt"
 	"sort"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -218,7 +218,7 @@ func reduceSubagentActivity(
 	}
 	encoded, err := json.Marshal(facts)
 	if err != nil {
-		return s, "", fmt.Errorf("encode subagent activity facts: %w", err)
+		return s, "", errors.Errorf("encode subagent activity facts: %w", err)
 	}
 	return s, string(encoded), nil
 }
