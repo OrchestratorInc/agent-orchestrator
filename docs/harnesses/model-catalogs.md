@@ -48,6 +48,24 @@ session-history recency lookup that task pickers use, so frontend query keys
 can differ while the underlying catalog stays shared. Existing picker display
 ordering is preserved.
 
+OpenCode picker reads use one response containing catalog choices and recency,
+rather than downloading the Settings browsing response first. They share the
+existing per-device/host/credential-scope query cache across projects. A local
+OpenCode catalog names its ACP `session/new` choices as `runnableModels`; the
+rest of `models` is the native provider cache (thousands of models), which ACP
+rejects. Picker responses (task, project, reviewer and agent-switch pickers)
+carry only the runnable models plus the default, without context windows, input
+modalities or discovery metadata, so they stay small. `catalogOnly=true` keeps
+the full list and those fields for Settings browsing. A credential-scoped
+catalog names no runnable models and keeps every model. The renderer saves
+picker responses in their own snapshot, apart from the full catalog Settings
+opens on, and paints a picker from Settings' saved catalog, narrowed the same
+way, until its first read returns. A picker with nothing saved or loaded at all
+also sends `catalogOnly=true&runnableOnly=true`, the same small list without the
+session-history recency lookup, alongside its read and paints from whichever
+arrives first; the recency read always replaces it. That is the only case with
+a second catalog request, and its result is never saved.
+
 ## Cloud tasks
 
 New Task in a Cloud project lists the control plane's catalog for the agent
