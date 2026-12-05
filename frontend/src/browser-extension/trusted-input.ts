@@ -105,7 +105,9 @@ export class TrustedInput {
 					"BROWSER_DEBUGGER_UNAVAILABLE",
 					/attached|another debugger/i.test(message)
 						? "Another debugger (DevTools?) is attached to this tab; close it or use synthetic input for this site"
-						: `Chrome refused trusted input for this tab: ${message}`,
+						: /chrome-extension:\/\//i.test(message)
+							? `Chrome does not allow trusted input on this tab because of a chrome-extension:// URL restriction (${message}); if another extension is involved, disabling it may help, or use synthetic input for this site`
+							: `Chrome refused trusted input for this tab: ${message}`,
 				);
 			}
 			await send("Page.enable").catch(() => undefined);

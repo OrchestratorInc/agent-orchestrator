@@ -568,6 +568,38 @@ describe("Executor", () => {
 		expect(synthetic).toBe(1);
 	});
 
+	it("fails a trusted click with ELEMENT_COVERED when another element covers the target", async () => {
+		const { run, approve } = setup();
+		await approve();
+		await run("open", { url: "https://shop.test/" });
+		const { refs } = (await run("snapshot", { interactive: true })) as { refs: Record<string, { name: string }> };
+		const buy = Object.entries(refs).find(([, info]) => info.name === "Buy now")![0];
+		const overlay = document.createElement("div");
+		overlay.id = "consent-overlay";
+		document.body.appendChild(overlay);
+		(document as { elementFromPoint?: unknown }).elementFromPoint = () => overlay;
+		try {
+			await expect(run("click", { ref: buy })).rejects.toMatchObject({ code: "ELEMENT_COVERED" });
+		} finally {
+			delete (document as { elementFromPoint?: unknown }).elementFromPoint;
+		}
+	});
+
+	it("still clicks when the hit test reaches the target's own content", async () => {
+		const { fake, run, approve } = setup();
+		await approve();
+		await run("open", { url: "https://shop.test/" });
+		const { refs } = (await run("snapshot", { interactive: true })) as { refs: Record<string, { name: string }> };
+		const buy = Object.entries(refs).find(([, info]) => info.name === "Buy now")![0];
+		(document as { elementFromPoint?: unknown }).elementFromPoint = () => document.getElementById("buy");
+		try {
+			expect(await run("click", { ref: buy })).toMatchObject({ inputTier: "trusted", clicked: true });
+			expect(fake.debuggerCalls.some((call) => call.method === "Input.dispatchMouseEvent")).toBe(true);
+		} finally {
+			delete (document as { elementFromPoint?: unknown }).elementFromPoint;
+		}
+	});
+
 	it("describes an action's target for the approval gate without dispatching input", async () => {
 		const { fake, run, approve } = setup();
 		await approve();
@@ -885,6 +917,7 @@ describe("Executor", () => {
 		fake.frameResponder = (frameId, message) => {
 			if (message.op === "frameOffset" && frameId === 0 && message.ref === "eOuter") return { x: 100, y: 200, src: "https://shop.test/outer", name: "Outer" };
 			if (message.op === "frameOffset" && frameId === 1 && message.ref === "eInner") return { x: 20, y: 30, src: "https://shop.test/inner", name: "Inner" };
+			if (message.op === "frameCoverage") return {};
 			if (message.op === "geometry" && frameId === 2) return { x: 10, y: 15, width: 4, height: 4, inViewport: true };
 			if (message.op === "ping" && frameId === 0) return { visibility: "visible" };
 			return undefined;
@@ -902,6 +935,37 @@ describe("Executor", () => {
 			message.op === "geometry" && frameId === 0 ? { x: 10, y: 15, width: 4, height: 4, inViewport: true } : message.op === "ping" ? { visibility: "visible" } : undefined;
 		await run("click", { ref: "eButton" });
 		expect(fake.debuggerCalls.find((call) => call.params?.type === "mousePressed")?.params).toMatchObject({ x: 10, y: 15 });
+	});
+
+	it("rejects a framed trusted click when a parent document element covers the iframe", async () => {
+		const { fake, run, approve } = setup();
+		await approve();
+		await run("open", { url: "https://shop.test/" });
+		fake.frames = [
+			{ frameId: 0, parentFrameId: -1, url: "https://shop.test/" },
+			{ frameId: 1, parentFrameId: 0, url: "https://shop.test/outer" },
+		];
+		let parentCover: string | undefined = '<div#cookie-banner> "Accept cookies"';
+		const seen: Array<{ x: unknown; y: unknown }> = [];
+		fake.frameResponder = (frameId, message) => {
+			if (message.op === "frameOffset" && frameId === 0) return { x: 100, y: 200, src: "https://shop.test/outer", name: "Outer" };
+			if (message.op === "frameCoverage" && frameId === 0) {
+				seen.push({ x: message.x, y: message.y });
+				return parentCover ? { coveredBy: parentCover } : {};
+			}
+			if (message.op === "geometry" && frameId === 1) return { x: 10, y: 15, width: 4, height: 4, inViewport: true };
+			if (message.op === "ping" && frameId === 0) return { visibility: "visible" };
+			return undefined;
+		};
+		await run("frame", { target: "eOuter" });
+		await expect(run("click", { ref: "eButton" })).rejects.toMatchObject({ code: "ELEMENT_COVERED", message: expect.stringContaining("cookie-banner") });
+		expect(seen).toEqual([{ x: 110, y: 215 }]);
+		expect(fake.debuggerCalls.find((call) => call.params?.type === "mousePressed")).toBeUndefined();
+
+		// An unobscured iframe still dispatches at the translated point.
+		parentCover = undefined;
+		await run("click", { ref: "eButton" });
+		expect(fake.debuggerCalls.find((call) => call.params?.type === "mousePressed")?.params).toMatchObject({ x: 110, y: 215 });
 	});
 
 	it("never returns another session's tab when sessions capture the same window at once", async () => {
@@ -1022,6 +1086,27 @@ describe("Executor", () => {
 		const { run, approve } = setup();
 		await approve();
 		expect(await run("open", { url: "https://shop.test/" })).toMatchObject({ isLoading: false });
+	});
+
+	it("fails open with NAVIGATION_FAILED when the tab never starts navigating", async () => {
+		const { fake, run, approve } = setup();
+		await approve();
+		await run("open", { url: "https://shop.test/" });
+		// tabs.update accepts the URL but no navigation ever commits: the old URL
+		// must not come back as a silent success.
+		fake.holdCommit = true;
+		vi.useFakeTimers();
+		try {
+			const opening = run("open", { url: "https://shop.test/down?token=sekret#frag-sekret" });
+			const assertion = expect(opening).rejects.toMatchObject({
+				code: "NAVIGATION_FAILED",
+				message: expect.not.stringContaining("sekret"),
+			});
+			await vi.advanceTimersByTimeAsync(31_000);
+			await assertion;
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it("applies the site policy to frames, not just the tab", async () => {

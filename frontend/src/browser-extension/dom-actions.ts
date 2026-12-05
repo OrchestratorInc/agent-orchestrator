@@ -7,7 +7,7 @@ import { buildSnapshot, INTERACTIVE_ROLES, type RefRegistry, roleOf, accessibleN
 
 const MAX_TEXT = 50_000;
 
-export type Geometry = { x: number; y: number; width: number; height: number; inViewport: boolean };
+export type Geometry = { x: number; y: number; width: number; height: number; inViewport: boolean; coveredBy?: string };
 
 function htmlElement(element: Element): HTMLElement {
 	return element as HTMLElement;
@@ -19,17 +19,89 @@ function assertEnabled(element: Element): void {
 	}
 }
 
-/** Scroll the element to the viewport centre when needed and return its centre. */
-export function geometry(element: Element): Geometry {
+/** A short human-readable tag for the element sitting over a click target. */
+function describeElement(element: Element): string {
+	const tag = element.tagName.toLowerCase();
+	const id = element.id ? `#${element.id}` : "";
+	const label = (element.getAttribute("aria-label") ?? element.textContent ?? "").trim().replace(/\s+/g, " ").slice(0, 40);
+	return label ? `<${tag}${id}> "${label}"` : `<${tag}${id}>`;
+}
+
+const fullyVisible = (rect: DOMRect, view: Window): boolean =>
+	rect.width > 0 && rect.height > 0 && rect.top >= 0 && rect.left >= 0 && rect.bottom <= view.innerHeight && rect.right <= view.innerWidth;
+
+const partlyVisible = (rect: DOMRect, view: Window): boolean =>
+	rect.bottom > 0 && rect.right > 0 && rect.top < view.innerHeight && rect.left < view.innerWidth;
+
+type HitResult = { kind: "reached" } | { kind: "covered"; by: Element } | { kind: "unknown" };
+
+type HitRoot = Document | ShadowRoot;
+
+const isShadowRoot = (node: Node): node is ShadowRoot => "host" in node && (node as ShadowRoot).host instanceof Element;
+
+/**
+ * The element a trusted click at (x, y) would actually land on, when the DOM can say.
+ * Document-level hit testing retargets anything inside an open shadow root to its
+ * host, so test each enclosing host from its own parent root first (an overlay
+ * outside the shadow tree still rejects), then the target within its own root.
+ */
+function hitTarget(view: Window, element: Element, x: number, y: number): HitResult {
+	const chain: Array<{ root: HitRoot; expected: Element }> = [];
+	let expected: Element = element;
+	for (let root = element.getRootNode(); isShadowRoot(root); root = root.host.getRootNode()) {
+		chain.unshift({ root, expected });
+		expected = root.host;
+	}
+	chain.unshift({ root: view.document, expected });
+	for (const { root, expected: want } of chain) {
+		const fromPoint = root.elementFromPoint;
+		if (typeof fromPoint !== "function") return { kind: "unknown" };
+		const hit = fromPoint.call(root, x, y);
+		// null means the point is outside the painted viewport; the rect-based
+		// visibility check already reports that, so stay silent here.
+		if (hit === null) return { kind: "unknown" };
+		if (hit !== want && !want.contains(hit)) return { kind: "covered", by: hit };
+	}
+	return { kind: "reached" };
+}
+
+/**
+ * Scroll the element to the viewport centre when needed and return its centre.
+ * A partly visible element counts as needing the scroll: its centre can sit
+ * outside the window or past the clip of a scrolling container. With `verify`,
+ * also hit-test the centre so a trusted click provably reaches the element
+ * instead of an overlay; a covered centre gets one recentring retry, since a
+ * scrolling container (a tall dialog) can clip a target the window shows.
+ */
+export function geometry(element: Element, verify = false): Geometry {
 	const view = element.ownerDocument.defaultView!;
 	let rect = element.getBoundingClientRect();
-	const outside = rect.bottom < 0 || rect.right < 0 || rect.top > view.innerHeight || rect.left > view.innerWidth;
-	if (outside || rect.width === 0) {
+	let scrolled = false;
+	if (!fullyVisible(rect, view)) {
 		htmlElement(element).scrollIntoView?.({ block: "center", inline: "center" });
+		scrolled = true;
 		rect = element.getBoundingClientRect();
 	}
-	const inViewport = rect.bottom > 0 && rect.right > 0 && rect.top < view.innerHeight && rect.left < view.innerWidth;
-	return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, width: rect.width, height: rect.height, inViewport };
+	let inViewport = partlyVisible(rect, view);
+	let coveredBy: string | undefined;
+	if (verify && inViewport && rect.width > 0 && rect.height > 0) {
+		let hit = hitTarget(view, element, rect.left + rect.width / 2, rect.top + rect.height / 2);
+		if (hit.kind === "covered" && !scrolled) {
+			htmlElement(element).scrollIntoView?.({ block: "center", inline: "center" });
+			rect = element.getBoundingClientRect();
+			inViewport = partlyVisible(rect, view);
+			if (inViewport) hit = hitTarget(view, element, rect.left + rect.width / 2, rect.top + rect.height / 2);
+		}
+		if (hit.kind === "covered") coveredBy = describeElement(hit.by);
+	}
+	return {
+		x: rect.left + rect.width / 2,
+		y: rect.top + rect.height / 2,
+		width: rect.width,
+		height: rect.height,
+		inViewport,
+		...(coveredBy ? { coveredBy } : {}),
+	};
 }
 
 function nativeValueSetter(element: HTMLInputElement | HTMLTextAreaElement): ((value: string) => void) | undefined {
@@ -333,6 +405,19 @@ export function frameOffset(element: Element): { x: number; y: number; src: stri
 		src: (element as HTMLIFrameElement).src,
 		name: accessibleName(element),
 	};
+}
+
+/**
+ * Whether a trusted click at (x, y), given in this document's viewport
+ * coordinates, would reach the iframe element rather than something stacked
+ * over it. Run in each enclosing parent document of a framed click target.
+ */
+export function frameCoverage(element: Element, x: number, y: number): { coveredBy?: string } {
+	if (element.tagName !== "IFRAME" && element.tagName !== "FRAME") {
+		throw new BridgeError("INVALID_ARGUMENT", "The element is not a frame");
+	}
+	const hit = hitTarget(element.ownerDocument.defaultView!, element, x, y);
+	return hit.kind === "covered" ? { coveredBy: describeElement(hit.by) } : {};
 }
 
 /** Synthetic key press (T0) on the focused element. */

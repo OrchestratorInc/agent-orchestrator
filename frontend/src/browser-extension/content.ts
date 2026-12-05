@@ -10,6 +10,7 @@ import {
 	elementValue,
 	fill,
 	frameOffset,
+	frameCoverage,
 	geometry,
 	highlight,
 	hoverSynthetic,
@@ -120,7 +121,7 @@ export function handleContentRequest(document: Document, registry: RefRegistry, 
 			return { snapshot: result.snapshot, refs: result.refs, truncated: result.truncated };
 		}
 		case "geometry":
-			return geometry(element());
+			return geometry(element(), request.verify === true);
 		case "focus":
 			(element() as HTMLElement).focus?.();
 			return { focused: true };
@@ -197,6 +198,8 @@ export function handleContentRequest(document: Document, registry: RefRegistry, 
 			return { annotations: annotations(document, registry), dpr: document.defaultView?.devicePixelRatio ?? 1 };
 		case "frameOffset":
 			return frameOffset(element());
+		case "frameCoverage":
+			return frameCoverage(element(), Number(request.x), Number(request.y));
 		case "describe":
 			// The approval gate's read of what an action would act on.
 			return {
