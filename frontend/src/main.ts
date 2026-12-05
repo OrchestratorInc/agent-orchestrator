@@ -218,6 +218,7 @@ import { createCloudAgentProxy } from "./main/cloud-agent-proxy";
 import { installCloudCpProxy } from "./main/cloud-cp-proxy";
 import { clearFolderImports, isChosenFolder, registerCloudFolderPushIpc, rememberChosenFolder } from "./main/cloud-folder-push";
 import { createControlPlaneUrlResolver } from "./main/cloud-control-plane-url";
+import { watchArtifactFrameLinks } from "./main/artifact-frame-links";
 import { DEFAULT_POSTHOG_HOST, DEFAULT_POSTHOG_PROJECT_KEY } from "./shared/posthog-config";
 import { EXIT_FEEDBACK_EVENT_CHANNEL, EXIT_FEEDBACK_REQUEST_CHANNEL, EXIT_FEEDBACK_SECOND_CLOSE_CHANNEL, EXIT_FEEDBACK_STATE_CHANNEL, type ExitFeedbackRequest } from "./shared/exit-feedback";
 import { EXIT_FEEDBACK_MARKER, createExitFeedbackFacts, createExitFeedbackGate, createExitFeedbackSender, decideExitFeedback, parseExitFeedbackOverride } from "./main/exit-feedback";
@@ -1392,6 +1393,10 @@ async function createWindowInternal(): Promise<void> {
 		}
 		shellWebContents.send("cloudArtifact:frameNavigated", { url, status: httpResponseCode });
 	});
+
+	// A link out of a shared or cloud artifact page is refused by frame-src;
+	// the renderer opens it in the browser if the person was using that page.
+	watchArtifactFrameLinks(shellWebContents, (link) => shellWebContents.send("artifactFrame:linkRefused", link));
 
 	// Agent pages framed in the chat (renders, HTML artifacts) stay off this
 	// computer and its network, as the render check's window does: they may

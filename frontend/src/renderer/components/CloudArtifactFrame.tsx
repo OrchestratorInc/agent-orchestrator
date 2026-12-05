@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { useArtifactFrameLinks } from "../hooks/useArtifactFrameLinks";
 import { aoBridge } from "../lib/bridge";
 import { cloudCpFetch } from "../lib/cloud-cp/renderer-client";
 import { PanelMessage, RetryButton } from "./WorkspaceDiffView";
@@ -14,7 +15,8 @@ import { PanelMessage, RetryButton } from "./WorkspaceDiffView";
  * calls onAccessRefused so the caller can take a fresh one. When the page
  * opens another file of its session, onNavigate gets that file's path, and a
  * link refused on the way (the frame shows "Link expired") calls
- * onAccessRefused. A zoom scales the frame as browser zoom does: the page
+ * onAccessRefused. A link to another site opens in the browser
+ * (useArtifactFrameLinks), and the page reloads in place. A zoom scales the frame as browser zoom does: the page
  * gets a viewport of the pane's size over zoom, shown scaled by zoom, so it
  * reflows and pans with its own scrolling.
  *
@@ -51,6 +53,10 @@ export function CloudArtifactFrame({ title, url, source = "cloud", onAccessRefus
 			if (path) onNavigate?.(path);
 		});
 	}, [url, source, onAccessRefused, onNavigate]);
+	// A followed link leaves an error in the frame: show the page again.
+	const frame = useRef<HTMLIFrameElement | null>(null);
+	const [reloads, setReloads] = useState(0);
+	useArtifactFrameLinks(frame, () => setReloads((count) => count + 1));
 	const status = useQuery({
 		queryKey: [source === "host" ? "host-artifact-status" : "cloud-artifact-status", url],
 		queryFn: async ({ signal }) => {
@@ -86,6 +92,8 @@ export function CloudArtifactFrame({ title, url, source = "cloud", onAccessRefus
 			style={thumbnail
 				? { width: 1000, height: thumbnail.height ?? 625, transform: `scale(${thumbnail.width / 1000})` }
 				: zoom !== 1 ? { width: `${100 / zoom}%`, height: `${100 / zoom}%`, transform: `scale(${zoom})`, transformOrigin: "0 0" } : undefined}
+			key={reloads}
+			ref={frame}
 			referrerPolicy="no-referrer"
 			sandbox="allow-scripts allow-forms"
 			src={url}

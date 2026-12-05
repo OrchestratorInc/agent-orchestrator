@@ -1,6 +1,7 @@
-import { useEffect, useRef, type ReactNode, type Ref } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import { useArtifactFrameLinks } from "../hooks/useArtifactFrameLinks";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { isSharedLinkUnavailable } from "../lib/artifacts";
 import type { CloudCpArtifactShareView } from "../lib/cloud-cp";
@@ -13,7 +14,8 @@ import { PanelMessage, RetryButton } from "./WorkspaceDiffView";
  * carries a short-lived view token and opens only while it is still shared
  * with them. The frame is sandboxed without allow-same-origin, and the file
  * host's own Content-Security-Policy sandboxes the page and blocks its network
- * requests. A token outlives the frame's load, so an open page keeps showing;
+ * requests. A link the page follows to another site opens in the browser
+ * (useArtifactFrameLinks), and the page reloads in place. A token outlives the frame's load, so an open page keeps showing;
  * reopening takes a fresh one.
  *
  * A video plays in a video element, as on the link's web page: its file host
@@ -32,6 +34,9 @@ export type SharedMediaSource = {
 	/** Fetches a fresh URL (a new contentUrl follows). */
 	refresh: () => void;
 };
+
+/** How long a view URL is used before a fresh one is fetched; its token lasts 10 minutes. */
+const VIEW_URL_FRESH_MS = 5 * 60_000;
 
 /** The account a shared link was viewed with: the control plane and the person signed in to it. */
 export type SharedViewAccount = { baseUrl: string; userId: string };
@@ -65,7 +70,7 @@ export function SharedArtifactFrame({ frameRef, linkId, onFailed, onShown, onVie
 		// Per account: the view URL carries this account's access.
 		queryKey: ["shared-artifact-view", baseUrl, userId, linkId],
 		enabled: ready,
-		staleTime: 5 * 60_000,
+		staleTime: VIEW_URL_FRESH_MS,
 		gcTime: 0,
 		retry: (count, error) => !isSharedLinkUnavailable(error) && count < 1,
 		queryFn: ({ signal }) => client.viewArtifactShare(linkId, { signal }),
@@ -93,6 +98,20 @@ export function SharedArtifactFrame({ frameRef, linkId, onFailed, onShown, onVie
 		failureSaid.current = true;
 		onFailedRef.current?.(failure);
 	}, [failure]);
+	// The page's frame, for its links, and the caller's ref to it.
+	const pageFrame = useRef<HTMLIFrameElement | null>(null);
+	const setPageFrame = useCallback((node: HTMLIFrameElement | null) => {
+		pageFrame.current = node;
+		if (typeof frameRef === "function") frameRef(node);
+		else if (frameRef) frameRef.current = node;
+	}, [frameRef]);
+	// A followed link leaves an error in the frame: show the page again, from a
+	// fresh URL once its view token may be near its end.
+	const [reloads, setReloads] = useState(0);
+	useArtifactFrameLinks(pageFrame, () => {
+		if (Date.now() - view.dataUpdatedAt > VIEW_URL_FRESH_MS) void view.refetch();
+		else setReloads((count) => count + 1);
+	});
 	// A message (sign in, gone, error) is something to see; a page is once it loads.
 	const showsMessage = !ready || view.isError;
 	useEffect(() => {
@@ -128,9 +147,9 @@ export function SharedArtifactFrame({ frameRef, linkId, onFailed, onShown, onVie
 	return (
 		<iframe
 			className="h-full w-full border-0 bg-background"
-			key={view.data.contentUrl}
+			key={`${view.data.contentUrl}#${reloads}`}
 			onLoad={() => onShownRef.current?.()}
-			ref={frameRef}
+			ref={setPageFrame}
 			referrerPolicy="no-referrer"
 			sandbox="allow-scripts allow-forms"
 			src={view.data.contentUrl}

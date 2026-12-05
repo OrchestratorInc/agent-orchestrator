@@ -205,6 +205,7 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					fetch: async () => new Uint8Array(),
 					openFolder: async () => undefined,
 					onFrameNavigated: () => () => undefined,
+					onLinkRefused: () => () => undefined,
 				},
 				daemon: {
 					getStatus: async () => status,
@@ -1277,6 +1278,7 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					fetch: async () => new Uint8Array(),
 					openFolder: async () => undefined,
 					onFrameNavigated: () => () => undefined,
+					onLinkRefused: () => () => undefined,
 				},
 				daemon: {
 					getStatus: async () => status,

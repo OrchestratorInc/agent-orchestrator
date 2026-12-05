@@ -194,6 +194,7 @@ export const aoBridge: AoBridge =
 				throw new Error("Opening a folder needs the desktop app");
 			},
 			onFrameNavigated: () => () => undefined,
+			onLinkRefused: () => () => undefined,
 		},
 		artifactSnapshot: {
 			request: async () => false,

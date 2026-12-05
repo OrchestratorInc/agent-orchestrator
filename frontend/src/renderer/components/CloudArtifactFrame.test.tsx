@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { resetArtifactFrameLinksForTest } from "../hooks/useArtifactFrameLinks";
 import { aoBridge } from "../lib/bridge";
 import { artifactPathUnder, CloudArtifactFrame } from "./CloudArtifactFrame";
 
@@ -11,6 +12,7 @@ const ROOT = "https://cp.test/api/cloud/v1/artifact-files/token/";
 
 describe("CloudArtifactFrame", () => {
 	let navigate: (navigation: { url: string; status: number }) => void = () => {};
+	let linkRefused: (link: { url: string; frameUrl: string }) => void = () => {};
 
 	beforeEach(() => {
 		mocks.status = 200;
@@ -18,6 +20,36 @@ describe("CloudArtifactFrame", () => {
 			navigate = listener;
 			return () => undefined;
 		});
+		vi.spyOn(aoBridge.cloudArtifact, "onLinkRefused").mockImplementation((listener) => {
+			linkRefused = listener;
+			return () => undefined;
+		});
+		resetArtifactFrameLinksForTest();
+	});
+
+	it("opens a link out of the page the person is using in the browser, and reloads the page", async () => {
+		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
+		renderFrame({});
+		const frame = await screen.findByTitle("index.html");
+		const link = { url: "https://github.com/o/r/pull/1", frameUrl: `${ROOT}index.html?v=1` };
+		// A page nobody clicked into (a script, a thumbnail) opens nothing.
+		act(() => linkRefused(link));
+		expect(openExternal).not.toHaveBeenCalled();
+		expect(screen.getByTitle("index.html")).toBe(frame);
+		frame.focus();
+		expect(document.activeElement).toBe(frame);
+		act(() => linkRefused({ ...link, frameUrl: "https://elsewhere.test/api/cloud/v1/artifact-files/t/a.html" }));
+		expect(openExternal).not.toHaveBeenCalled();
+		act(() => linkRefused(link));
+		expect(openExternal).toHaveBeenCalledWith("https://github.com/o/r/pull/1");
+		const reloaded = screen.getByTitle("index.html");
+		expect(reloaded).not.toBe(frame);
+		expect(reloaded).toHaveAttribute("src", `${ROOT}index.html?v=1`);
+		// A second link right away reloads the page but opens nothing more.
+		reloaded.focus();
+		act(() => linkRefused(link));
+		expect(openExternal).toHaveBeenCalledTimes(1);
+		expect(screen.getByTitle("index.html")).not.toBe(reloaded);
 	});
 
 	function renderFrame(props: { onAccessRefused?: () => void; onNavigate?: (path: string) => void }) {

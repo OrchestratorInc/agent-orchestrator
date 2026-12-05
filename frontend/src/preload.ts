@@ -629,6 +629,17 @@ const api = {
 				ipcRenderer.off("cloudArtifact:frameNavigated", wrapped);
 			};
 		},
+		/**
+		 * A shared or cloud artifact page framed in the app followed a link to another site,
+		 * which the app's frame-src refused (the frame now shows an error); `frameUrl` is the page.
+		 */
+		onLinkRefused: (listener: (link: { url: string; frameUrl: string }) => void) => {
+			const wrapped = (_event: Electron.IpcRendererEvent, link: { url: string; frameUrl: string }) => listener(link);
+			ipcRenderer.on("artifactFrame:linkRefused", wrapped);
+			return () => {
+				ipcRenderer.off("artifactFrame:linkRefused", wrapped);
+			};
+		},
 	},
 	daemon: {
 		getStatus: () => ipcRenderer.invoke("daemon:getStatus") as Promise<DaemonStatus>,
