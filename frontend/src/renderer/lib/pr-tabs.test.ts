@@ -19,6 +19,12 @@ describe("openPR", () => {
 		expect(useUiStore.getState().inspectorSessions.s1).toMatchObject({ isOpen: true, view: `pr:${url}` });
 	});
 
+	it("keeps a PR opened before the session is first entered in front", () => {
+		act(() => { openPR("s1", url); });
+		act(() => { useUiStore.getState().initializeInspectorSession("s1", false, true); });
+		expect(useUiStore.getState().inspectorSessions.s1).toMatchObject({ initialized: true, isOpen: true, view: `pr:${url}` });
+	});
+
 	it("keeps the PR view preview's own tab beside the chat with the modular sidebar off", () => {
 		useUiStore.setState({ developerMode: true, prView: true });
 		const tabs = renderHook(() => usePRTabs("s1"));
