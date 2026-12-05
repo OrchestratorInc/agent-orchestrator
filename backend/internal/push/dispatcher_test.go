@@ -726,3 +726,100 @@ func TestMessageForBrowserApproval(t *testing.T) {
 		t.Fatalf("needs-input message = %+v", other)
 	}
 }
+
+type fakeAttention struct {
+	mu       sync.Mutex
+	attended bool
+	muted    string // a kind the desktop does not show
+}
+
+func (f *fakeAttention) Showing(kind string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.attended && kind != f.muted
+}
+
+func (f *fakeAttention) set(attended bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.attended = attended
+}
+
+// While the person is at a desktop, it shows the notification already, so the
+// phone stays quiet. Once they leave, the next notification buzzes it again.
+func TestDispatcherHoldsBackPushWhileDesktopAttended(t *testing.T) {
+	sub := &fakeSubscriber{ch: make(chan domain.NotificationEvent)}
+	store := &fakeDeviceStore{devices: []mobilebridge.PushDevice{{Token: "ExponentPushToken[a]"}}}
+	sender := newFakeSender([]Ticket{{Status: "ok"}})
+	desk := &fakeAttention{attended: true}
+	d := NewDispatcher(sub, store, sender, "h_machine_a", nil).WithAttention(desk)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go d.Run(ctx)
+
+	// An unbuffered channel: the second send returns only after the loop has
+	// finished dispatching the first.
+	sub.ch <- created(domain.NotificationRecord{ID: "ntf_1", Type: domain.NotificationNeedsInput, Title: "t", Body: "b"})
+	sub.ch <- domain.NotificationEvent{Kind: domain.NotificationResolved}
+	sender.mu.Lock()
+	sent := sender.sent
+	sender.mu.Unlock()
+	if sent {
+		t.Fatal("pushed while a desktop was attended")
+	}
+
+	desk.set(false)
+	sub.ch <- created(domain.NotificationRecord{ID: "ntf_2", Type: domain.NotificationNeedsInput, Title: "t", Body: "b"})
+	sender.waitSent(t)
+	sender.mu.Lock()
+	defer sender.mu.Unlock()
+	if len(sender.gotMsgs) != 1 || sender.gotMsgs[0].Data["notificationId"] != "ntf_2" {
+		t.Fatalf("messages = %+v, want only ntf_2", sender.gotMsgs)
+	}
+}
+
+// A kind muted on the desktop is not shown there, so the phone still gets it
+// while the person is at the desktop.
+func TestDispatcherPushesWhatTheAttendedDesktopDoesNotShow(t *testing.T) {
+	sub := &fakeSubscriber{ch: make(chan domain.NotificationEvent)}
+	store := &fakeDeviceStore{devices: []mobilebridge.PushDevice{{Token: "ExponentPushToken[a]"}}}
+	sender := newFakeSender([]Ticket{{Status: "ok"}})
+	desk := &fakeAttention{attended: true, muted: domain.NotificationKindPRMerged}
+	d := NewDispatcher(sub, store, sender, "h_machine_a", nil).WithAttention(desk)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go d.Run(ctx)
+
+	sub.ch <- created(domain.NotificationRecord{ID: "ntf_shown", Type: domain.NotificationNeedsInput, Title: "t", Body: "b"})
+	sub.ch <- created(domain.NotificationRecord{ID: "ntf_muted", Type: domain.NotificationPRMerged, Title: "t", Body: "b"})
+	sender.waitSent(t)
+	sender.mu.Lock()
+	defer sender.mu.Unlock()
+	if len(sender.gotMsgs) != 1 || sender.gotMsgs[0].Data["notificationId"] != "ntf_muted" {
+		t.Fatalf("messages = %+v, want only ntf_muted", sender.gotMsgs)
+	}
+}
+
+// Each phone is pushed only what it chose in its own settings.
+func TestDispatchSkipsWhatThePhoneMuted(t *testing.T) {
+	now := time.Now().UTC()
+	store := &fakeDeviceStore{devices: []mobilebridge.PushDevice{
+		{InstallID: "all", Token: "ExponentPushToken[all]", CreatedAt: now, LastSeenAt: now},
+		{InstallID: "kind", Token: "ExponentPushToken[kind]", CreatedAt: now, LastSeenAt: now,
+			Notifications: &mobilebridge.PushNotifications{MutedKinds: []string{domain.NotificationKindPRMerged}}},
+		{InstallID: "machine", Token: "ExponentPushToken[machine]", CreatedAt: now, LastSeenAt: now,
+			Notifications: &mobilebridge.PushNotifications{Off: true}},
+	}}
+	sender := newFakeSender([]Ticket{{Status: "ok"}})
+	d := NewDispatcher(nil, store, sender, "h_machine_a", slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+	d.dispatch(context.Background(), domain.NotificationRecord{ID: "n1", Type: domain.NotificationPRMerged, Title: "hi"})
+
+	sender.mu.Lock()
+	defer sender.mu.Unlock()
+	if len(sender.gotMsgs) != 1 || sender.gotMsgs[0].To != "ExponentPushToken[all]" {
+		t.Fatalf("messages = %+v, want only the phone that wants pr_merged", sender.gotMsgs)
+	}
+}

@@ -35,6 +35,13 @@ type Sender interface {
 	GetReceipts(ctx context.Context, ids []string) (map[string]Receipt, error)
 }
 
+// Attention reports whether the person is at a desktop app connected to this
+// daemon that shows a notification of the given kind
+// (domain.NotificationType.Kind). Satisfied by *attention.Tracker.
+type Attention interface {
+	Showing(kind string) bool
+}
+
 // androidChannelID is the single high-importance channel the client registers so
 // needs-input notifications actually buzz.
 const androidChannelID = "default"
@@ -75,6 +82,9 @@ type Dispatcher struct {
 	hostID  string
 	log     *slog.Logger
 	clock   func() time.Time
+	// attention, when set, holds back a push while the person is at a desktop
+	// that already shows them the notification.
+	attention Attention
 
 	mu      sync.Mutex
 	pending []sentTicket // accepted tickets awaiting a delivery receipt
@@ -86,6 +96,13 @@ func NewDispatcher(sub Subscriber, devices DeviceStore, sender Sender, hostID st
 		log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
 	return &Dispatcher{sub: sub, devices: devices, sender: sender, hostID: hostID, log: log, clock: time.Now}
+}
+
+// WithAttention makes the dispatcher skip a push while a desktop the person is
+// using shows it. It returns d so it can be chained onto NewDispatcher.
+func (d *Dispatcher) WithAttention(a Attention) *Dispatcher {
+	d.attention = a
+	return d
 }
 
 // Run subscribes and dispatches until ctx is cancelled. It blocks, so callers run
@@ -123,6 +140,14 @@ func (d *Dispatcher) dispatch(ctx context.Context, rec domain.NotificationRecord
 	if d.hostID == "" {
 		return
 	}
+	// The person is at a desktop that shows this notification already; a phone
+	// buzzing beside them would only repeat it. One the desktop does not show
+	// (its notifications are off, or this kind or machine is muted there) still
+	// reaches the phone, which keeps its own settings.
+	if d.attention != nil && d.attention.Showing(rec.Type.Kind()) {
+		d.log.Debug("push held back: a desktop is in use", "notification", rec.ID, "type", rec.Type)
+		return
+	}
 	devices := d.devices.List()
 	if len(devices) == 0 {
 		return
@@ -135,6 +160,10 @@ func (d *Dispatcher) dispatch(ctx context.Context, rec domain.NotificationRecord
 		// preserves the 1:1 ticket-to-message index correspondence the pruning
 		// loop below depends on.
 		if dev.Token == "" {
+			continue
+		}
+		// The phone muted this machine or this kind in its own settings.
+		if !dev.Wants(rec.Type.Kind()) {
 			continue
 		}
 		messages = append(messages, messageFor(rec, dev.Token, d.hostID, dev.HostName))

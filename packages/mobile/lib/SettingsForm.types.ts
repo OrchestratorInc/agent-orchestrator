@@ -33,6 +33,8 @@ export const settingsIcons = {
 	feature: { ios: "lightbulb", android: "lightbulb" },
 	// Orchestrator Cloud's page and its coding agents' pages.
 	organization: { ios: "building.2", android: "group" },
+	// Open a shared session, by the mark shared projects carry.
+	shared: symbols.shared,
 	// The organization's plan and its usage, on Orchestrator Cloud's page.
 	plan: { ios: "gauge.medium", android: "speed" },
 	usageWindow: { ios: "clock", android: "history" },
@@ -50,6 +52,11 @@ export const settingsIcons = {
 	add: symbols.add,
 	cancel: symbols.close,
 	remove: symbols.delete,
+	// The kinds of notification, on the Notifications page.
+	chat: symbols.chat,
+	review: symbols.fileSearch,
+	edit: symbols.rename,
+	checkmark: symbols.checkmark,
 } as const satisfies Record<string, { ios: IOSSymbol; android: MaterialDrawableName }>;
 
 export type SettingsIconName = keyof typeof settingsIcons;

@@ -1224,6 +1224,8 @@
 	"device.shutdown": "Cihazı kapat",
 	"device.start": "Başlat",
 	"device.options": "Cihaz seçenekleri",
+	"device.switcher": "Oturum cihazları",
+	"device.addPlatform": "{{platform}} cihazı ekle",
 	"device.screenAlt": "{{name}} ekranı",
 	"device.connecting": "Bağlanıyor…",
 	"device.reconnecting": "Yeniden bağlanıyor…",

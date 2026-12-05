@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, AppState, StyleSheet, View } from "react-native";
 import { shouldPoll } from "../../lib/appStatePoll";
 import { ChatSessionScreen } from "../../lib/chat/ChatSessionScreen";
+import { useSwitcherArrival } from "../../lib/chat/switcherArrival";
 import { CloudSessionScreen } from "../../lib/cloud/CloudSessionScreen";
 import { isCloudHost } from "../../lib/cloud/mapping";
 import { hostRouteMatches } from "../../lib/hostRoute";
@@ -31,16 +32,17 @@ import { Button, EmptyState } from "../../lib/ui";
  * `sessionRouteView`, and when the route asks is `sessionLookupDue`.
  */
 export default function MobileSessionRoute() {
-	const { id, hostId } = useLocalSearchParams<{ id: string; hostId?: string }>();
+	const { id, hostId, orgId } = useLocalSearchParams<{ id: string; hostId?: string; orgId?: string }>();
 	useSessionSurface(isCloudHost(hostId) ? "cloud" : null, `${hostId ?? ""}|${id ?? ""}`);
 	// Orchestrator Cloud sessions open the same route with the cloud host: their chat and
 	// terminal come from the control plane rather than a paired daemon.
-	if (isCloudHost(hostId)) return <CloudSessionScreen key={String(id ?? "")} sessionId={String(id ?? "")} />;
+	// A session shared from another organization names it (`orgId`).
+	if (isCloudHost(hostId)) return <CloudSessionScreen key={String(id ?? "")} sessionId={String(id ?? "")} orgId={typeof orgId === "string" && orgId ? orgId : undefined} />;
 	return hostId ? <HostScope key={hostId} hostId={hostId}><SessionRouteContent /></HostScope> : <SessionRouteContent />;
 }
 
 function SessionRouteContent() {
-	const { id: rawId, hostId: routeHostId } = useLocalSearchParams<{ id: string; hostId?: string }>();
+	const { id: rawId, hostId: routeHostId, via } = useLocalSearchParams<{ id: string; hostId?: string; via?: string }>();
 	const id = String(rawId ?? "");
 	const router = useRouter();
 	// `machine` and `paired`, not `config`: the verified connection drops on every
@@ -135,6 +137,8 @@ function SessionRouteContent() {
 	const rememberedProjectId = shownProjectId && projects.some((project) => project.id === shownProjectId) ? shownProjectId : undefined;
 	useFocusEffect(useCallback(() => { rememberLastProject(currentHostId, rememberedProjectId); }, [currentHostId, rememberedProjectId]));
 	useSessionSurface(view.kind === "screen" ? view.session.mode : null, `${routeHostId ?? currentHostId ?? ""}|${id}`);
+	// A chat says it has drawn once its conversation shows (ChatTimeline); a terminal, once it is on screen.
+	useSwitcherArrival(id, via, view.kind === "screen" && view.session.mode !== "chat");
 
 	switch (view.kind) {
 		case "screen":

@@ -1168,6 +1168,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/attention/{clientId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Report whether the person is using this desktop app, holding back phone pushes while they are */
+        put: operations["reportAttention"];
+        post?: never;
+        /** End this desktop app's attention lease, as when it quits */
+        delete: operations["forgetAttention"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/automations": {
         parameters: {
             query?: never;
@@ -4764,7 +4782,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get the device a session holds */
+        /** Get the devices a session holds (one per platform at most) */
         get: operations["getSessionDevice"];
         put?: never;
         post?: never;
@@ -7259,6 +7277,12 @@ export interface components {
             bytes: number;
             uploadId: string;
         };
+        AttentionNotifications: {
+            /** @description False when the desktop shows none of this daemon's notifications: its notifications are off, or this machine is muted there. */
+            enabled: boolean;
+            /** @description Notification kinds the desktop does not show, such as pr_merged or other. Unknown kinds are ignored. At most 32, each at most 64 characters. */
+            mutedKinds?: string[];
+        };
         AttributionConfig: {
             disableCommitTrailer?: boolean;
             disablePRFooter?: boolean;
@@ -7869,6 +7893,11 @@ export interface components {
             remoteUrl: string;
         };
         CloseSessionDeviceRequest: {
+            /**
+             * @description Which of the session's devices; required when it holds one of each.
+             * @enum {string}
+             */
+            platform?: "ios" | "android";
             /** @description Also power the simulator or emulator off. */
             shutdown?: boolean;
         };
@@ -9127,6 +9156,7 @@ export interface components {
             truncated?: boolean;
         };
         ConversationTurnResponse: {
+            anchorSequence?: null | number;
             artifacts?: components["schemas"]["ControllersConversationTurnArtifactsResponse"];
             completedAt?: null | string;
             diff?: components["schemas"]["ConversationTurnDiffResponse"];
@@ -9673,6 +9703,11 @@ export interface components {
         InstallSessionDeviceRequest: {
             /** @description Absolute path to a .app bundle (iOS) or .apk (Android). */
             path: string;
+            /**
+             * @description Which of the session's devices; required when it holds one of each.
+             * @enum {string}
+             */
+            platform?: "ios" | "android";
         };
         KillReviewResponse: {
             reviewerHandleId: string;
@@ -9690,6 +9725,11 @@ export interface components {
         LaunchSessionDeviceRequest: {
             /** @description Bundle identifier (iOS) or package name (Android). */
             appId: string;
+            /**
+             * @description Which of the session's devices; required when it holds one of each.
+             * @enum {string}
+             */
+            platform?: "ios" | "android";
         };
         LinkPreviewResponse: {
             description?: string;
@@ -10205,6 +10245,11 @@ export interface components {
         PressSessionDeviceButtonRequest: {
             /** @description home, back or recents. */
             button: string;
+            /**
+             * @description Which of the session's devices (default: the only one, or the most recently opened).
+             * @enum {string}
+             */
+            platform?: "ios" | "android";
         };
         PreviewServerStatusResponse: {
             configuration?: string;
@@ -10373,6 +10418,12 @@ export interface components {
         PushDeviceEnvelope: {
             device: components["schemas"]["PushDeviceResponse"];
         };
+        PushDeviceNotifications: {
+            /** @description False when the phone has muted this machine: none of its notifications are pushed. */
+            enabled: boolean;
+            /** @description Notification kinds the phone does not want pushed, such as pr_merged or other. Unknown kinds are ignored. At most 32, each at most 64 characters. */
+            mutedKinds?: string[];
+        };
         PushDeviceResponse: {
             /** Format: date-time */
             createdAt: string;
@@ -10412,6 +10463,8 @@ export interface components {
             hostName?: string;
             /** @description Stable per-install device id, keying the registry so a rotated push token updates the same row. Optional: older app builds omit it and the daemon synthesizes one. */
             installId?: string;
+            /** @description Which of this daemon's notifications the phone wants pushed, from the phone's own settings. Omitted: the choice the phone last sent stands (every notification for a phone that never sent one). */
+            notifications?: components["schemas"]["PushDeviceNotifications"];
             /**
              * @description Device platform.
              * @enum {string}
@@ -10536,6 +10589,14 @@ export interface components {
             needsGitInit: boolean;
             repoPath: string;
             requiredActions: string[];
+        };
+        ReportAttentionRequest: {
+            /** @description True while the person is using the desktop app: its window is focused and the computer has had recent input. False ends the lease at once. */
+            attended: boolean;
+            /** @description Which of this daemon's notifications the desktop shows, following its notification settings. Phone pushes are held back only for those. Omitted: it shows every one. */
+            notifications?: components["schemas"]["AttentionNotifications"];
+            /** @description How long an attended lease lasts without renewal. Defaults to 75 and is capped at 120. */
+            ttlSeconds?: number;
         };
         ReportOutputRequest: {
             /** @enum {string} */
@@ -10810,7 +10871,10 @@ export interface components {
             transport?: "http" | "stdio";
         };
         SessionDeviceResponse: {
+            /** @description The lease asked for: of the platform named, the session's only one, or the most recently opened of two. */
             lease: null | components["schemas"]["DeviceLease"];
+            /** @description Every device the session holds (at most one per platform), oldest first. Set when reading the session's device. */
+            leases?: components["schemas"]["DeviceLease"][];
         };
         SessionHistoryResponse: {
             offset: number;
@@ -11357,6 +11421,11 @@ export interface components {
             sessionId: string;
         };
         SetSessionDeviceQualityRequest: {
+            /**
+             * @description Which of the session's devices (default: the only one, or the most recently opened).
+             * @enum {string}
+             */
+            platform?: "ios" | "android";
             /** @description high, balanced or low. */
             quality: string;
         };
@@ -16272,6 +16341,106 @@ export interface operations {
             };
         };
     };
+    reportAttention: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Random id the desktop app picks per launch, 1 to 128 characters. */
+                clientId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReportAttentionRequest"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    forgetAttention: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Random id the desktop app picks per launch, 1 to 128 characters. */
+                clientId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     listAutomations: {
         parameters: {
             query?: {
@@ -20607,7 +20776,10 @@ export interface operations {
     };
     getDeviceStatus: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description When true, skip platform availability and the device list (both empty), which take the device tools most of a second to answer: enough to tell whether device support is on. */
+                summary?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -29676,7 +29848,10 @@ export interface operations {
     };
     getSessionDevice: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Which of the session's devices: ios or android. */
+                platform?: "ios" | "android";
+            };
             header?: never;
             path: {
                 /** @description Session identifier, e.g. project-1. */
@@ -29921,7 +30096,10 @@ export interface operations {
     };
     getSessionDeviceHub: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Which of the session's devices: ios or android. */
+                platform?: "ios" | "android";
+            };
             header?: never;
             path: {
                 /** @description Session identifier, e.g. project-1. */
@@ -30307,7 +30485,10 @@ export interface operations {
     };
     getSessionDeviceScreenshot: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Which of the session's devices: ios or android. */
+                platform?: "ios" | "android";
+            };
             header?: never;
             path: {
                 /** @description Session identifier, e.g. project-1. */

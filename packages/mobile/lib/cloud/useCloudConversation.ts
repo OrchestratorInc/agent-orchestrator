@@ -9,10 +9,10 @@ import { appendCloudEvents, cloudConversationSnapshot, cloudSessionModel, mergeC
 import { followCloudSessionEvents } from "./eventStream";
 import { CloudError, cloudErrorMessage, isPlanRefusal, planResetCopy } from "./errors";
 import { agentModelCatalog, cachedAgentCatalog, cachedSessionCatalog, catalogAccount, namedCloudModels, readSessionCatalog, rememberSessionCatalog, sessionCatalogKey } from "./modelCatalog";
-import { cloudLifecycleStage } from "./lifecycle";
+import { cloudLifecycleStage, cloudWakeOnOpen } from "./lifecycle";
 import { checkoutOnOpen, recoverCloudStartup } from "./recovery";
 import { cloudTurnSettings, withSessionEffort } from "./turnEffort";
-import type { CloudApprovalMode, CloudChatModel, CloudChatModels, CloudClientEvent, CloudSession } from "./types";
+import type { CloudApprovalMode, CloudChatModel, CloudChatModels, CloudClientEvent, CloudSession, CloudSessionChatSettings, CloudSessionLive } from "./types";
 
 // Chat events arrive over the session's event stream as they are committed.
 // The poll is the safety net, as on the desktop: every second while the
@@ -21,6 +21,10 @@ import type { CloudApprovalMode, CloudChatModel, CloudChatModels, CloudClientEve
 const EVENT_POLL_MS = 1_000;
 const EVENT_SAFETY_POLL_MS = 10_000;
 const SESSION_POLL_MS = 5_000;
+/** While its agent is on its way, the row is read this often, as the desktop's startup screen does. */
+const SESSION_STARTING_POLL_MS = 2_000;
+/** Events that say a worker (or its agent) just came up: the row is read at once, not at the next poll. */
+const WORKER_UP_EVENTS: ReadonlySet<string> = new Set(["worker.connected", "worker.ready", "agent.ready"]);
 const PRESENCE_MS = 60_000;
 
 type ShownCatalog = { catalog: CloudChatModels; source: "session" | "agent" };
@@ -40,6 +44,29 @@ function knownCatalog(orgId: string | undefined, sessionId: string, session: Clo
 }
 
 export type CloudTurnSettings = { model?: string; reasoningEffort?: string; approvalMode?: CloudApprovalMode; plan?: boolean };
+
+/** A shared session's owner-set settings, as the composer's turn settings (the desktop's fromSessionChatSettings). */
+export function fromSessionChatSettings(shared: CloudSessionChatSettings | undefined): CloudTurnSettings {
+	return {
+		...(shared?.model ? { model: shared.model } : {}),
+		...(shared?.reasoningEffort ? { reasoningEffort: shared.reasoningEffort } : {}),
+		...(shared?.approvalMode ? { approvalMode: shared.approvalMode } : {}),
+		...(shared?.mode === "read-only" ? { plan: true } : {}),
+	};
+}
+
+/** The composer's turn settings, as the session's owner-set settings. */
+export function toSessionChatSettings(settings: CloudTurnSettings): CloudSessionChatSettings {
+	return {
+		...(settings.model ? { model: settings.model } : {}),
+		...(settings.reasoningEffort ? { reasoningEffort: settings.reasoningEffort } : {}),
+		...(settings.approvalMode ? { approvalMode: settings.approvalMode } : {}),
+		...(settings.plan ? { mode: "read-only" as const } : {}),
+	};
+}
+
+/** What a send or steer presents in a session someone else has open: the composer lease's grant. */
+export type CloudSendOptions = { composerEpoch?: number };
 
 /**
  * Waking a paused sandbox, kept apart from load errors: a plan refusing the
@@ -75,6 +102,14 @@ export type CloudConversation = {
 	models: CloudChatModel[];
 	modelsLoading: boolean;
 	settings: CloudTurnSettings;
+	/** The session's owner set its model and settings, and the reader isn't its owner: they show read-only. */
+	settingsLocked: boolean;
+	/**
+	 * The session's live state while its stream is open: who has it open, its
+	 * composer lease, its owner's settings. Undefined until the first frame and
+	 * again after the stream drops, as on the desktop.
+	 */
+	live: CloudSessionLive | undefined;
 	/** Plan mode is offered by this worker (Claude Code). */
 	planAvailable: boolean;
 	sending: boolean;
@@ -83,9 +118,9 @@ export type CloudConversation = {
 	 * Appends a message. While a turn runs it waits behind it: the control plane
 	 * keeps the session's messages in order, as the composer's "Send after this" says.
 	 */
-	send(text: string, attachmentIds?: readonly string[]): Promise<void>;
+	send(text: string, attachmentIds?: readonly string[], options?: CloudSendOptions): Promise<void>;
 	/** Adds the text to the running turn; with no turn running it is sent as a message. */
-	steer(text: string): Promise<void>;
+	steer(text: string, options?: CloudSendOptions): Promise<void>;
 	stop(): Promise<void>;
 	decide(requestId: string, decisionId: string): Promise<void>;
 	chooseSettings(settings: CloudTurnSettings): Promise<void>;
@@ -107,7 +142,11 @@ export type CloudConversation = {
  * half hour before it, and older pages on request. A chat reopened within the
  * hour shows what it held at once and reads only what is newer.
  */
-export function useCloudConversation(input: { client: CloudClient; orgId: string | undefined; sessionId: string; initial?: CloudSession; active: boolean }): CloudConversation {
+export function useCloudConversation(input: {
+	client: CloudClient; orgId: string | undefined; sessionId: string; initial?: CloudSession; active: boolean;
+	/** The reader's control-plane user id (GET /me), until the live stream says it. */
+	viewerUserId?: string;
+}): CloudConversation {
 	const { client, orgId, sessionId, initial, active } = input;
 	const [session, setSession] = useState<CloudSession | null>(initial ?? null);
 	const chatKey = orgId ? cloudChatKey(client.baseUrl, orgId, sessionId) : undefined;
@@ -121,7 +160,15 @@ export function useCloudConversation(input: { client: CloudClient; orgId: string
 	const listedModels: CloudChatModel[] = useMemo(() => namedCloudModels(session?.harness, shown?.catalog.models ?? []), [session?.harness, shown]);
 	const modes: string[] = shown?.catalog.modes ?? [];
 	const [modelsLoading, setModelsLoading] = useState(false);
-	const [settings, setSettings] = useState<CloudTurnSettings>({});
+	const [ownSettings, setSettings] = useState<CloudTurnSettings>({});
+	const [live, setLive] = useState<CloudSessionLive | undefined>();
+	// An archived session has no one to be present with: its stream asks for no live state.
+	const terminatedNow = Boolean(session?.isTerminated);
+	// The owner sets a shared session's model and settings; everyone else sees
+	// them read-only and their turns run with them, as on the desktop.
+	const lockedSettings = useMemo(() => live && !live.canConfigure ? fromSessionChatSettings(live.chatSettings) : undefined, [live]);
+	const settings = lockedSettings ?? ownSettings;
+	const viewerUserId = live?.you || input.viewerUserId;
 	// The session's own level shows as its model's default, not the level a woken worker reset to.
 	const models: CloudChatModel[] = useMemo(() => session ? withSessionEffort(listedModels, session, settings) : listedModels, [listedModels, session, settings]);
 	const [sending, setSending] = useState(false);
@@ -146,6 +193,7 @@ export function useCloudConversation(input: { client: CloudClient; orgId: string
 	const lastPoll = useRef(0);
 	const [foreground, setForeground] = useState(() => shouldPoll(AppState.currentState));
 	const resumed = useRef(false);
+	const nudged = useRef(false);
 	const checkedOut = useRef(false);
 	// Ends a checkout still waiting for its worker when this chat goes away or changes session.
 	const checkoutAbort = useRef(new AbortController());
@@ -176,7 +224,9 @@ export function useCloudConversation(input: { client: CloudClient; orgId: string
 		setError(null);
 		setWake({ phase: "idle" });
 		resumed.current = false;
+		nudged.current = false;
 		checkedOut.current = false;
+		setLive(undefined);
 		// Only the identity of the session resets the view.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [orgId, sessionId]);
@@ -188,16 +238,27 @@ export function useCloudConversation(input: { client: CloudClient; orgId: string
 		return () => { cancelled = true; };
 	}, [orgId, sessionId]);
 
+	// Reads overlap (the polls, a worker-up read, a resume's follow-up) and may
+	// answer out of order: an answer is applied unless one from a read started
+	// after it already was, so an older row never replaces a newer one, and
+	// reads slower than the poll still land.
+	const sessionRead = useRef(0);
+	const sessionApplied = useRef(0);
 	const loadSession = useCallback(async () => {
 		if (!orgId) return;
 		const requested = `${orgId}/${sessionId}`;
+		// A read for a session this view has left (its wake settling late) takes
+		// no ticket, so it can't drop the read for the one shown now.
+		if (sessionKeyRef.current !== requested) return;
+		const ticket = ++sessionRead.current;
 		try {
 			const { session: next } = await client.getSession(orgId, sessionId);
-			if (sessionKeyRef.current !== requested) return;
+			if (sessionKeyRef.current !== requested || ticket < sessionApplied.current) return;
+			sessionApplied.current = ticket;
 			setSession(next);
 			setError(null);
 		} catch (cause) {
-			if (sessionKeyRef.current !== requested) return;
+			if (sessionKeyRef.current !== requested || ticket < sessionApplied.current) return;
 			setError(cloudErrorMessage(cause));
 		}
 	}, [client, orgId, sessionId]);
@@ -305,12 +366,16 @@ export function useCloudConversation(input: { client: CloudClient; orgId: string
 				hold(chatKey, merged, historyRef.current);
 			},
 			onOpenChange: setStreaming,
+			// Live state too, as the desktop asks for every Cloud session it shows:
+			// it lists this person as present for everyone else in a shared one.
+			...(terminatedNow ? {} : { onLive: setLive }),
 		});
 		return () => {
 			stop();
 			setStreaming(false);
+			setLive(undefined);
 		};
-	}, [active, chatKey, client, eventsLoaded, foreground, hold, orgId, sessionId]);
+	}, [active, chatKey, client, eventsLoaded, foreground, hold, orgId, sessionId, terminatedNow]);
 
 	// Opening a session asks its worker, once per visit, to prepare the
 	// workspace (which retries a recorded checkout failure), as the desktop does
@@ -328,11 +393,22 @@ export function useCloudConversation(input: { client: CloudClient; orgId: string
 		if (!active || !session || session.isTerminated || checkedOut.current || cloudLifecycleStage(session) === "paused") return;
 		askCheckout(session);
 	}, [active, askCheckout, session]);
-	// Opening a paused session wakes it, once per visit (the desktop does the same).
+	// Opening a session that is not running yet asks for it, once per visit, as
+	// the desktop does (cloudWakeOnOpen). A paused one is woken with its notice;
+	// one already meant to run (still waking, starting, or waiting out a failed
+	// start's backoff) is nudged quietly, so the control plane works on it now.
 	useEffect(() => {
-		if (!active || !orgId || !session || resumed.current || session.isTerminated) return;
+		if (!active || !orgId || !session || session.isTerminated) return;
 		const opened = session;
-		if (cloudLifecycleStage(opened) !== "paused") return;
+		const ask = cloudWakeOnOpen(opened);
+		if (!ask || resumed.current || (ask === "nudge" && nudged.current)) return;
+		if (ask === "nudge") {
+			nudged.current = true;
+			// A refusal (a start that needs its Retry, say) is the session's own
+			// notice to explain; the next read shows it.
+			void client.resumeSession(orgId, sessionId).then(() => loadSession(), () => loadSession());
+			return;
+		}
 		resumed.current = true;
 		setWake({ phase: "waking" });
 		void client.resumeSession(orgId, sessionId).then(() => {
@@ -347,6 +423,35 @@ export function useCloudConversation(input: { client: CloudClient; orgId: string
 		// wakeAttempt re-runs this after an explicit retry.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [active, client, loadSession, orgId, session, sessionId, wakeAttempt]);
+
+	// While the agent is on its way (waking, being created, starting), the row
+	// is read more often, so the chat takes messages as soon as it connects.
+	const startingNow = Boolean(session && !session.isTerminated && !session.runtimeConnected && cloudWakeOnOpen(session) === "nudge");
+	useEffect(() => {
+		if (!active || !orgId || !startingNow) return;
+		const rows = setInterval(() => { if (shouldPoll(AppState.currentState)) void loadSession(); }, SESSION_STARTING_POLL_MS);
+		return () => clearInterval(rows);
+	}, [active, loadSession, orgId, startingNow]);
+
+	// The worker's connect arrives in the chat's events (streamed, or polled
+	// every second) before the row says so: read the row then, as the desktop's
+	// chat does, instead of waiting for its next poll.
+	const seenEvent = useRef<{ key: string; sequence: number } | undefined>(undefined);
+	const sessionConnected = Boolean(session?.runtimeConnected);
+	useEffect(() => {
+		const key = `${orgId}/${sessionId}`;
+		const last = events.at(-1)?.sequence;
+		// A loaded list with no events has no history: its first event is new.
+		if (last === undefined) {
+			if (eventsLoaded && seenEvent.current?.key !== key) seenEvent.current = { key, sequence: 0 };
+			return;
+		}
+		const seen = seenEvent.current?.key === key ? seenEvent.current.sequence : undefined;
+		seenEvent.current = { key, sequence: last };
+		// The first list read is history: a connect in it is an earlier worker's.
+		if (seen === undefined || sessionConnected || !active) return;
+		if (events.some((item) => item.sequence > seen && WORKER_UP_EVENTS.has(item.type))) void loadSession();
+	}, [active, events, eventsLoaded, loadSession, orgId, sessionConnected, sessionId]);
 
 	// A sandbox that came back (the limit lifted, or a wake from elsewhere) clears the notice.
 	const connectedNow = Boolean(session && cloudLifecycleStage(session) === "connected");
@@ -411,8 +516,9 @@ export function useCloudConversation(input: { client: CloudClient; orgId: string
 		return cloudConversationSnapshot(session, events, {
 			settings: { model: settings.model ?? cloudSessionModel(session), reasoningEffort: settings.reasoningEffort, approvalMode: settings.approvalMode },
 			partial: Boolean(history?.hasOlder),
+			viewerUserId,
 		});
-	}, [events, eventsLoaded, history?.hasOlder, session, settings]);
+	}, [events, eventsLoaded, history?.hasOlder, session, settings, viewerUserId]);
 
 	// Newest events that show none of the conversation (a paused session's pull
 	// request updates can fill a page and its half hour; comments between people,
@@ -462,7 +568,7 @@ export function useCloudConversation(input: { client: CloudClient; orgId: string
 	}, [chatKey, holdsConversation, loadOlder, readBackReady]);
 	const snapshot = readingBack ? null : conversation;
 
-	const send = useCallback(async (text: string, attachmentIds: readonly string[] = []) => {
+	const send = useCallback(async (text: string, attachmentIds: readonly string[] = [], sendOptions: CloudSendOptions = {}) => {
 		const body = text.trim();
 		if (!orgId || !session || (!body && !attachmentIds.length)) return;
 		setSending(true);
@@ -475,6 +581,7 @@ export function useCloudConversation(input: { client: CloudClient; orgId: string
 				// Plan mode is a read-only turn; the session's own mode applies otherwise.
 				...(settings.plan ? { mode: "read-only" as const } : {}),
 				...(settings.approvalMode ? { approvalMode: settings.approvalMode } : {}),
+				...(sendOptions.composerEpoch !== undefined ? { composerEpoch: sendOptions.composerEpoch } : {}),
 			});
 			await loadEvents();
 		} catch (cause) {
@@ -486,15 +593,15 @@ export function useCloudConversation(input: { client: CloudClient; orgId: string
 		}
 	}, [client, loadEvents, models, orgId, session, sessionId, settings, snapshot]);
 
-	const steer = useCallback(async (text: string) => {
+	const steer = useCallback(async (text: string, sendOptions: CloudSendOptions = {}) => {
 		const body = text.trim();
 		const running = snapshot ? runningCloudTurnId(snapshot) : undefined;
 		if (!orgId || !body) return;
 		// The turn ended while the steer was being typed: it becomes the next message.
-		if (!running || !snapshot?.capabilities?.includes("steer")) return send(body);
+		if (!running || !snapshot?.capabilities?.includes("steer")) return send(body, [], sendOptions);
 		setSending(true);
 		try {
-			await client.steerTurn(orgId, sessionId, running, body);
+			await client.steerTurn(orgId, sessionId, running, body, undefined, sendOptions.composerEpoch);
 			await loadEvents();
 		} finally {
 			setSending(false);
@@ -519,12 +626,27 @@ export function useCloudConversation(input: { client: CloudClient; orgId: string
 		await loadEvents();
 	}, [client, loadEvents, orgId, sessionId]);
 
+	const canConfigure = live?.canConfigure === true;
 	const chooseSettings = useCallback(async (next: CloudTurnSettings) => {
-		if (!orgId) return;
-		const merged = { ...settings, ...next };
+		if (!orgId || lockedSettings) return;
+		const merged = { ...ownSettings, ...next };
 		setSettings(merged);
 		await AsyncStorage.setItem(settingsKey(orgId, sessionId), JSON.stringify(merged)).catch(() => {});
-	}, [orgId, sessionId, settings]);
+		// The owner's choice becomes the session's, so everyone in it runs with it.
+		if (canConfigure) await client.setSessionChatSettings(orgId, sessionId, toSessionChatSettings(merged)).catch(() => undefined);
+	}, [canConfigure, client, lockedSettings, orgId, ownSettings, sessionId]);
+
+	// The owner opening a shared session whose settings were never set makes
+	// their current choice the session's, once, as the desktop does.
+	const seeded = useRef("");
+	const liveSettingsEmpty = live ? Object.keys(live.chatSettings ?? {}).length === 0 : false;
+	useEffect(() => {
+		const key = `${orgId}/${sessionId}`;
+		if (!orgId || !canConfigure || !liveSettingsEmpty || seeded.current === key) return;
+		seeded.current = key;
+		const shared = toSessionChatSettings(ownSettings);
+		if (Object.keys(shared).length) void client.setSessionChatSettings(orgId, sessionId, shared).catch(() => undefined);
+	}, [canConfigure, client, liveSettingsEmpty, orgId, ownSettings, sessionId]);
 
 	const loadOlderPage = useCallback(() => loadOlder(), [loadOlder]);
 
@@ -550,6 +672,8 @@ export function useCloudConversation(input: { client: CloudClient; orgId: string
 		models,
 		modelsLoading,
 		settings,
+		settingsLocked: Boolean(lockedSettings),
+		live,
 		planAvailable: harness === "claude-code" && modes.includes("plan"),
 		sending,
 		stopping,

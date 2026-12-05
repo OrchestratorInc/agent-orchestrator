@@ -1228,6 +1228,8 @@
 	"device.shutdown": "关闭设备",
 	"device.start": "启动",
 	"device.options": "设备选项",
+	"device.switcher": "会话设备",
+	"device.addPlatform": "添加 {{platform}} 设备",
 	"device.screenAlt": "{{name}} 屏幕",
 	"device.connecting": "正在连接…",
 	"device.reconnecting": "正在重新连接…",
