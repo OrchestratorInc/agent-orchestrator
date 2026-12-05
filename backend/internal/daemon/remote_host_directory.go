@@ -23,7 +23,7 @@ func runRemoteHostAddressPublisher(ctx context.Context, bridge *controllers.Brid
 	client := &http.Client{Timeout: 8 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	lastSent, nextAt, refusedWait := "", time.Time{}, refusedRetry
 	publish := func() {
-		address, hash := accountTunnelAddress(bridge)
+		address, hash := accountListingAddress(bridge)
 		key := address + "\x00" + hash
 		// Sent again now and then: the desktop also writes the listing, so the
 		// last address sent is not always the one listed.
@@ -79,13 +79,17 @@ const (
 // errAddressRefused is AO Cloud refusing the digest: no account lists it.
 var errAddressRefused = errors.New("no account lists this machine under its link")
 
-func accountTunnelAddress(bridge *controllers.BridgeService) (string, string) {
+func accountListingAddress(bridge *controllers.BridgeService) (string, string) {
 	state, err := mobilebridge.Load(bridge.ConfigPath)
 	if err != nil || !state.Enabled || state.AccountTokenHash == "" || !bridge.LAN.Running() {
 		return "", ""
 	}
+	kind := mobilebridge.KindTunnel
+	if state.UseTailscale {
+		kind = mobilebridge.KindTailscale
+	}
 	for _, endpoint := range bridge.AdvertisedEndpoints() {
-		if endpoint.Kind == mobilebridge.KindTunnel && endpoint.Secure {
+		if endpoint.Kind == kind && endpoint.Secure {
 			return "https://" + net.JoinHostPort(endpoint.Host, fmt.Sprint(endpoint.Port)), state.AccountTokenHash
 		}
 	}

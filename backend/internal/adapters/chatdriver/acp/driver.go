@@ -58,6 +58,10 @@ type LaunchConfig struct {
 	SkillSessionID domain.SessionID
 }
 
+// UpdateRewriter rewrites one session update into the updates to process in
+// its place. It is called from one goroutine at a time, in wire order.
+type UpdateRewriter func(acpsdk.SessionUpdate) []acpsdk.SessionUpdate
+
 // Config binds one harness to an ACP agent implementation.
 type Config struct {
 	// AsyncTasks advertises the Air extension only for bindings verified to use it.
@@ -259,6 +263,13 @@ type Config struct {
 	// records only in its own store. Nil for agents without them. See
 	// stored_subagents.go.
 	StoredSubagents *StoredSubagents
+	// RewriteUpdates returns one conversation's rewrite of the session updates
+	// its agent sends, run in wire order before anything else reads them. The
+	// rewrite returns the updates to process in place of the one it was given:
+	// none drops it, more adds to it. A binding uses it to put an agent's own
+	// annotations into the shape the chat reads, such as tagging a subagent's
+	// work with its launch (_meta.claudeCode.parentToolUseId). Nil for none.
+	RewriteUpdates func() UpdateRewriter
 	// ChildSessions follows subagents that the agent runs as ACP sessions of
 	// their own and never names on the parent's session. Nil for agents whose
 	// subagents need none of it. See child_sessions.go.
@@ -1083,6 +1094,9 @@ func (d *Driver) initialize(
 	conv.promptErrorFailure = d.cfg.PromptErrorFailure
 	conv.hibernationCheck = d.cfg.CanHibernate
 	conv.storedSubagents, conv.storedLaunch = d.cfg.StoredSubagents, cfg
+	if d.cfg.RewriteUpdates != nil {
+		conv.rewriteUpdate = d.cfg.RewriteUpdates()
+	}
 	if d.cfg.SubagentRecords != nil && cfg.WorkspacePath != "" {
 		conv.subagentRecords, conv.subagentRecordEnv, conv.subagentRecordCwd = d.cfg.SubagentRecords, cfg.Env, cfg.WorkspacePath
 	}
