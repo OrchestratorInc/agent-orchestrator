@@ -11,6 +11,8 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 const (
@@ -37,7 +39,7 @@ type routeTool struct {
 	pick         func(map[string]any) any
 }
 
-func (t catalogTool) definition() map[string]any {
+func (t catalogTool) definition() *mcp.Tool {
 	props := t.props
 	if props == nil {
 		props = map[string]any{}
@@ -46,40 +48,29 @@ func (t catalogTool) definition() map[string]any {
 	if len(t.required) > 0 {
 		schema["required"] = t.required
 	}
-	return map[string]any{
-		"name": t.name, "title": t.title, "description": t.desc, "inputSchema": schema,
-		"annotations": map[string]any{"title": t.title, "readOnlyHint": !t.act, "destructiveHint": t.destructive, "openWorldHint": false},
+	return &mcp.Tool{
+		Name: t.name, Title: t.title, Description: t.desc, InputSchema: schema,
+		Annotations: &mcp.ToolAnnotations{
+			Title: t.title, ReadOnlyHint: !t.act, DestructiveHint: &t.destructive, OpenWorldHint: new(false),
+		},
 	}
 }
 
-func (s *server) catalogOn(ctx context.Context) bool {
-	var out struct {
-		Enabled *bool `json:"enabled"`
-	}
-	if s.daemon.GetJSON(ctx, "connectors/availability", &out) != nil || out.Enabled == nil {
-		return true
-	}
-	return *out.Enabled
-}
-
-func catalogDefinitions() []map[string]any {
-	defs := make([]map[string]any, 0, len(catalog))
+// addCatalogTools lists the catalog tools. The SDK passes their arguments
+// through unchecked; callCatalog validates them against props itself.
+func (s *server) addCatalogTools() {
 	for _, t := range catalog {
-		defs = append(defs, t.definition())
+		s.mcp.AddTool(t.definition(), func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return s.callCatalog(ctx, t, req.Params.Arguments), nil
+		})
 	}
-	return defs
 }
 
-func findCatalogTool(name string) (catalogTool, bool) {
-	for _, t := range catalog {
-		if t.name == name {
-			return t, true
-		}
-	}
-	return catalogTool{}, false
+func isCatalogTool(name string) bool {
+	return slices.ContainsFunc(catalog, func(t catalogTool) bool { return t.name == name })
 }
 
-func (s *server) callCatalog(ctx context.Context, t catalogTool, raw json.RawMessage) map[string]any {
+func (s *server) callCatalog(ctx context.Context, t catalogTool, raw json.RawMessage) *mcp.CallToolResult {
 	args := map[string]any{}
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &args); err != nil {
@@ -152,7 +143,7 @@ func (s *server) callCatalog(ctx context.Context, t catalogTool, raw json.RawMes
 	if len(text) > maxToolResultChars {
 		text = strings.ToValidUTF8(text[:maxToolResultChars], "") + fmt.Sprintf("\n[cut: %d of %d bytes shown, so this is not complete JSON; narrow the request]", maxToolResultChars, len(encoded))
 	}
-	return map[string]any{"content": []any{mcpText(text)}}
+	return &mcp.CallToolResult{Content: []mcp.Content{mcpText(text)}}
 }
 
 func (s *server) requireFullAccess(ctx context.Context) error {

@@ -64,7 +64,7 @@ describe("ChatWorkspace refused login", () => {
 		const box = screen.getByLabelText("Message the agent");
 		expect(box).toHaveAttribute("aria-readonly", "true");
 		expect(box).not.toHaveAttribute("aria-disabled");
-		expect(box).toHaveAccessibleDescription("Message the agent");
+		expect(box).toHaveAccessibleDescription("Ask anything, / for skills, @ for context");
 		expect(box).not.toHaveAttribute("aria-placeholder");
 		expect(box).not.toHaveClass("opacity-50");
 		expect(within(band()).getByRole("button", { name: "Log in" })).toBeInTheDocument();

@@ -2196,7 +2196,7 @@ func gitCommitLogChanges(ctx context.Context, root, revRange string, maxCommits,
 func gitCommitLogChangesArgs(ctx context.Context, root string, revArgs []string, maxCommits, maxBytes int) ([]CommitSummary, map[string]commitChangeSet, map[string]map[string][2]int, bool, error) {
 	// Reading one commit past the cap tells a full list from a truncated one.
 	maxCount := "--max-count=" + strconv.Itoa(maxCommits+1)
-	statusArgs := append([]string{"log", maxCount, "--format=%x1e%H%x1f%s%x1f%an%x1f%aI", "--name-status", "--find-renames", "-z"}, revArgs...)
+	statusArgs := append([]string{"log", maxCount, "--encoding=UTF-8", "--format=%x1e%H%x1f%s%x1f%an%x1f%aI", "--name-status", "--find-renames", "-z"}, revArgs...)
 	numstatArgs := append([]string{"log", maxCount, "--format=%x1e%H", "--numstat", "--find-renames", "-z"}, revArgs...)
 	var statusOutput, numstatOutput string
 	var statusCapped, numstatCapped bool

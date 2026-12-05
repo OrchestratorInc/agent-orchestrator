@@ -24,6 +24,8 @@ type sessionWaitOptions struct {
 	timeout, interval time.Duration
 	json              bool
 	after             map[string]time.Time
+	// result, when set, receives the outcome and nothing is printed.
+	result *sessionWaitResult
 }
 
 const (
@@ -107,6 +109,10 @@ func (c *commandContext) waitForSessions(cmd *cobra.Command, ids []string, opts 
 	defer cancel()
 	emit := func(result sessionWaitResult) error {
 		result.WaitedSeconds = int(c.deps.Now().Sub(started).Seconds())
+		if opts.result != nil {
+			*opts.result = result
+			return nil
+		}
 		if opts.json {
 			return writeJSON(cmd.OutOrStdout(), result)
 		}

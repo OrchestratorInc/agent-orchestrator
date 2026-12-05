@@ -39,18 +39,12 @@ func (d *fakeDaemon) last(t *testing.T, method, path string) daemonCall {
 	return daemonCall{}
 }
 
-const availabilityRoute = "GET /api/v1/connectors/availability"
-
 const bypassConversation = `{"settings":{"approvalMode":"bypass-permissions"}}`
 
 func startFakeDaemon(t *testing.T, routes map[string]func() (int, string)) *fakeDaemon {
 	t.Helper()
 	daemon := &fakeDaemon{routes: routes}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if _, custom := daemon.routes[availabilityRoute]; !custom && r.Method+" "+r.URL.Path == availabilityRoute {
-			_, _ = io.WriteString(w, `{"enabled":true}`)
-			return
-		}
 		body, _ := io.ReadAll(r.Body)
 		daemon.mu.Lock()
 		daemon.calls = append(daemon.calls, daemonCall{r.Method, r.URL.Path, r.URL.RawQuery, string(body), r.Header.Get("Authorization"), r.Header.Get("X-AO-Caller-Session")})
@@ -94,7 +88,7 @@ func runMCPOpenThen(t *testing.T, want int, beforeClose func(), lines ...string)
 		_ = outW.Close()
 	}()
 	go func() {
-		for _, line := range lines {
+		for _, line := range append([]string{mcpInitialize, `{"jsonrpc":"2.0","method":"notifications/initialized"}`}, lines...) {
 			_, _ = io.WriteString(inW, line+"\n")
 		}
 	}()
@@ -105,6 +99,10 @@ func runMCPOpenThen(t *testing.T, want int, beforeClose func(), lines ...string)
 		var reply mcpReply
 		if err := json.Unmarshal(scanner.Bytes(), &reply); err != nil {
 			t.Fatalf("reply %q: %v", scanner.Text(), err)
+		}
+		// Skip the initialize reply and server notifications.
+		if reply.ID == nil || string(reply.ID) == `"init"` {
+			continue
 		}
 		replies = append(replies, reply)
 	}
@@ -147,7 +145,7 @@ func TestCatalogToolsAreListedWithValidSchemas(t *testing.T) {
 				t.Errorf("tool %q requires %q, which its schema does not define", tool.name, name)
 			}
 		}
-		if readOnly := tool.definition()["annotations"].(map[string]any)["readOnlyHint"]; readOnly != !tool.act {
+		if readOnly := tool.definition().Annotations.ReadOnlyHint; readOnly != !tool.act {
 			t.Errorf("tool %q readOnlyHint = %v, act = %v", tool.name, readOnly, tool.act)
 		}
 	}
@@ -339,24 +337,6 @@ func TestSessionPathDefaultsToThisSession(t *testing.T) {
 		t.Fatalf("pr_status = %s", text)
 	}
 	daemon.last(t, "GET", "/api/v1/sessions/ao-1/pr")
-}
-
-func TestCatalogToolsAreHiddenWhileDeveloperModeIsOff(t *testing.T) {
-	daemon := startFakeDaemon(t, map[string]func() (int, string){availabilityRoute: fixed(200, `{"enabled":false}`)})
-	replies := runMCP(t, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, mcpCall("session_read", map[string]any{"session": "ao-2"}))
-	for _, tool := range replies[0].Result.Tools {
-		if _, ok := findCatalogTool(tool.Name); ok {
-			t.Errorf("tool %q is listed while Developer mode is off", tool.Name)
-		}
-	}
-	if replies[1].Error == nil || !strings.Contains(replies[1].Error.Message, "unknown tool") {
-		t.Fatalf("session_read while off = %+v", replies[1])
-	}
-	for _, call := range daemon.seen() {
-		if call.path != "/api/v1/connectors/availability" {
-			t.Errorf("a hidden tool reached the daemon: %+v", call)
-		}
-	}
 }
 
 func TestDaemonErrorsReachTheAgentAsToolErrors(t *testing.T) {
@@ -571,7 +551,10 @@ func TestSessionWaitDoesNotBlockOtherRequestsAndCanBeCancelled(t *testing.T) {
 		t.Fatalf("replies = %+v; a running wait must not hold a ping back", replies)
 	}
 
-	replies = runMCPOpenThen(t, 2, func() {
+	// The SDK still answers a cancelled call (with the wait's last result, or
+	// an error if it never started); the client ignores that answer (MCP spec,
+	// cancellation). The point is that the wait stops.
+	replies = runMCPOpenThen(t, 3, func() {
 		if polledWhileOpen() {
 			t.Error("the wait still polls the daemon after notifications/cancelled, with stdin open")
 		}
@@ -581,8 +564,12 @@ func TestSessionWaitDoesNotBlockOtherRequestsAndCanBeCancelled(t *testing.T) {
 		`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":7}}`,
 		`{"jsonrpc":"2.0","id":9,"method":"ping"}`,
 	)
-	if len(replies) != 2 || string(replies[0].ID) != "8" || string(replies[1].ID) != "9" {
-		t.Fatalf("replies = %+v; a cancelled wait must get no reply", replies)
+	byID := map[string]mcpReply{}
+	for _, reply := range replies {
+		byID[string(reply.ID)] = reply
+	}
+	if len(byID) != 3 || byID["8"].Error != nil || byID["9"].Error != nil {
+		t.Fatalf("replies = %+v; want both pings answered and the cancelled wait to end", replies)
 	}
 }
 
@@ -800,7 +787,7 @@ func TestSessionWaitRefusesAnIdThatIsNotAString(t *testing.T) {
 func TestOnlyToolsThatStopOrOverwriteAreMarkedDestructive(t *testing.T) {
 	want := map[string]bool{"session_stop": true, "session_interrupt": true, "review_cancel": true, "automation_update": true}
 	for _, tool := range catalog {
-		hint := tool.definition()["annotations"].(map[string]any)["destructiveHint"]
+		hint := *tool.definition().Annotations.DestructiveHint
 		if hint != want[tool.name] {
 			t.Errorf("%s destructiveHint = %v, want %v", tool.name, hint, want[tool.name])
 		}
