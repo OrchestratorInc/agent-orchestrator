@@ -8352,7 +8352,9 @@ components:
             (ProjectOrchestratorSandboxProvider): the deployment offers coder
             and freestyle, and the organization may run Coder as its own
             (customCoder), session.branch and session.transcriptImport for
-            sessions moving here from another machine, and mentions when this
+            sessions moving here from another machine,
+            session.browserPreferences when a session create takes
+            browserPreferences, and mentions when this
             control plane offers @mentions of people and teams and comment
             threads (asides) in shared sessions, with the Threads view and its
             read state, "Also send to agent", the personal inbox across
@@ -12652,6 +12654,28 @@ components:
       description: >-
         The deliverable a session was created for. artifact asks the agent for
         a file in its artifact directory instead of a pull request.
+    BrowserPreferences:
+      type: object
+      additionalProperties: false
+      description: >-
+        The language, time zone and color scheme of the person starting a
+        session, for its cloud browser, so pages format dates and numbers and
+        pick light or dark themes for them rather than for a server. Every
+        field is optional; an omitted one, or a value the control plane does
+        not recognise, leaves the browser's default. A worker an orchestrator
+        spawns without its own takes its orchestrator's.
+      properties:
+        language:
+          type: string
+          maxLength: 64
+          description: A BCP 47 language tag, such as de-DE.
+        timeZone:
+          type: string
+          maxLength: 64
+          description: An IANA time zone name, such as Europe/Berlin.
+        colorScheme:
+          type: string
+          enum: [light, dark]
     SessionOutputType:
       type: string
       enum: [none, pr, artifact, pr_artifact]
@@ -14102,6 +14126,13 @@ components:
             caller's and for this harness, else 422
             transcript_import_not_found; a create uses it up. Send it only
             when /me offering.features lists session.transcriptImport.
+        browserPreferences:
+          $ref: "#/components/schemas/BrowserPreferences"
+          description: >-
+            The creator's language, time zone and color scheme for the
+            session's cloud browser. Send it only when /me offering.features
+            lists session.browserPreferences: an older control plane rejects
+            the whole create.
     CreateStandaloneAgentInput:
       type: object
       additionalProperties: false
@@ -14181,6 +14212,12 @@ components:
             from the default stored when the orchestrator was created, unlike
             local spawns, which read the user's default at spawn time; a
             changed default reaches them once a new orchestrator is created.
+        browserPreferences:
+          $ref: "#/components/schemas/BrowserPreferences"
+          description: >-
+            The creator's language, time zone and color scheme for the
+            agent's cloud browser. Send it only when /me offering.features
+            lists session.browserPreferences.
     UpdateSessionInput:
       type: object
       additionalProperties: false
