@@ -221,9 +221,9 @@ export async function saveDownload(
 		const name = safeName(download.name);
 		const { url, headers } = await request(download.id);
 		const file = await fetchWatched(use, url, headers, name, folder, download.name);
-		// A fetch cut short, or answered empty, is never handed over as the file.
-		const complete = download.size > 0 ? file.size === download.size : file.size > 0;
-		if (!complete) throw new TypeError(`The download of ${download.name} was incomplete.`);
+		// The host lists a download once it is complete, with its final size (an
+		// empty file's is 0): a fetch of any other size is never handed over.
+		if (file.size !== download.size) throw new TypeError(`The download of ${download.name} was incomplete.`);
 		await use.keep(file.uri, name);
 	} finally {
 		use?.discard?.(folder);

@@ -78,6 +78,15 @@ describe("saving a download", () => {
 		expect(keep).toHaveBeenCalledWith("file:///cache/a.pdf", "a.pdf");
 	});
 
+	// The host lists a download only once complete, with its final size: zero
+	// is an empty file, not an unknown size.
+	it("saves an empty download, and refuses a fetch that isn't the host's size", async () => {
+		const keep = vi.fn(async () => undefined);
+		await saveDownload({ id: "e0", name: "empty.txt", size: 0 }, async () => ({ url: "u", headers: {} }), { download: vi.fn(async () => ({ uri: "file:///c/e", size: 0 })), keep });
+		expect(keep).toHaveBeenCalledWith("file:///c/e", "empty.txt");
+		await expect(saveDownload({ id: "e1", name: "x", size: 0 }, async () => ({ url: "u", headers: {} }), { download: vi.fn(async () => ({ uri: "file:///c/x", size: 5 })), keep })).rejects.toThrow(/incomplete/);
+	});
+
 	it("never saves a dot-only name as the folder above", async () => {
 		const download = vi.fn(async () => ({ uri: "file:///cache/x", size: 1 }));
 		await saveDownload({ id: "g9", name: " .. ", size: 1 }, async () => ({ url: "u", headers: {} }), { download, keep: vi.fn(async () => undefined) });
