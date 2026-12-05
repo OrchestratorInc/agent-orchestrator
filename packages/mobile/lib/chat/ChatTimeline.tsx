@@ -216,6 +216,7 @@ function Timeline({
 	jumpHidden,
 	sendAnchor,
 	liveReplies,
+	emptyHeading,
 }: {
 	snapshot: ConversationSnapshot;
 	loadingOlder: boolean;
@@ -281,6 +282,8 @@ function Timeline({
 	sendAnchor?: SendAnchor;
 	/** Streaming replies' newer text than `snapshot` has (see useConversation's `liveReplies`). */
 	liveReplies?: LiveReplies;
+	/** What an empty conversation asks for, when not the default "Start with a task" (an orchestrator's). */
+	emptyHeading?: string;
 }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
@@ -809,7 +812,7 @@ function Timeline({
 		return (
 			<View style={styles.timelineWrap}>
 				<View style={[styles.emptySurface, { paddingTop: underHeader + topInset }]}>
-					<EmptyConversation controller={snapshot.controller.state} />
+					<EmptyConversation controller={snapshot.controller.state} heading={emptyHeading} />
 				</View>
 			</View>
 		);
@@ -2027,9 +2030,9 @@ function ErrorActivity({ activity }: { activity: ConversationActivity }) {
 	return <View style={[styles.errorCard, { borderColor: t.tintRed }]}><Feather name="alert-triangle" size={iconSize.sm} color={t.red} /><View style={{ flex: 1 }}><Text style={styles.errorTitle}>{headline}</Text>{detail ? <Text selectable style={styles.errorCopy}>{detail}</Text> : null}</View></View>;
 }
 
-function EmptyConversation({ controller }: { controller: string }) {
+function EmptyConversation({ controller, heading }: { controller: string; heading?: string }) {
 	const styles = useThemedStyles(makeStyles);
-	return <View style={styles.empty}><View style={styles.emptyMascot}><MascotLamp size={48} /></View><Text accessibilityRole="header" style={styles.emptyTitle}>{controller === "connecting" ? "Connecting to the agent…" : "Start with a task"}</Text></View>;
+	return <View style={styles.empty}><View style={styles.emptyMascot}><MascotLamp size={48} /></View><Text accessibilityRole="header" style={styles.emptyTitle}>{controller === "connecting" ? "Connecting to the agent…" : heading ?? "Start with a task"}</Text></View>;
 }
 
 function LabelValue({ label, value }: { label: string; value: string }) { const styles = useThemedStyles(makeStyles); return <View style={styles.labelValue}><Text style={styles.detailLabel}>{label}</Text><Text selectable style={styles.detailValue}>{value}</Text></View>; }

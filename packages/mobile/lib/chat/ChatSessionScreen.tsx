@@ -96,6 +96,7 @@ import { useChangeSummary } from "../files/useChangeSummary";
 import { sessionLink } from "./automationMessages";
 import { readSession } from "./sessionLookup";
 import { rememberChatSkills } from "./rememberedSkills";
+import { orchestratorEmptyHeading, orchestratorIdlePlaceholder } from "./orchestratorChatCopy";
 
 type MobileChatSession = DashboardSession | OrchestratorLink;
 
@@ -993,6 +994,10 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 
 	const snapshot = conversation.snapshot;
 	const active = snapshot.turns.some((turn) => turn.state === "running" || turn.state === "queued");
+	// An orchestrator's chat speaks of the workers it starts, not as a worker's would.
+	// The store lists workers apart from orchestrators, so any session on the project is one.
+	const emptyHeading = orchestratorEmptyHeading(isOrchestrator ? { hasWorkers: sessions.some((worker) => worker.projectId === session.projectId) } : undefined);
+	const idlePlaceholder = orchestratorIdlePlaceholder(isOrchestrator, !snapshot.items.some((item) => item.kind === "message"));
 	const brokenServers = brokenMcpServers(snapshot);
 	// Once per run of the session, like the desktop: a restart starts its tool servers again.
 	const noticeKey = mcpNoticeKey(currentHostId, session.id, "createdAt" in session ? session.createdAt : undefined);
@@ -1130,6 +1135,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 					composerGrowth={composerFieldGrowth}
 					jumpHidden={composerOpen}
 					sendAnchor={sendAnchor}
+					emptyHeading={emptyHeading}
 				/> : null}
 				</TurnRecoveryContext.Provider>
 				</TurnArtifactsContext.Provider>
@@ -1237,6 +1243,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 					dockRiseOverride={chatKeyboard.dockRiseOverride}
 					openingTurnId={startupView?.openingTurnId}
 					startingAgentName={startupShown && !startupView?.failed ? startupView?.agentName : undefined}
+					idlePlaceholder={idlePlaceholder}
 				/>
 			</View>
 		</KeyboardFollower>
