@@ -330,8 +330,7 @@ describe("steer message", () => {
 		expect(screen.getByText(/Steered/i)).toBeInTheDocument();
 	});
 
-	it("draws a steered chat excerpt as an annotation chip, without the placeholder message", async () => {
-		const user = userEvent.setup();
+	it("draws a steered chat excerpt as its quote, without the placeholder message", () => {
 		render(
 			<SteerMessage
 				sessionId="ao-1"
@@ -352,12 +351,10 @@ describe("steer message", () => {
 		);
 		expect(screen.queryByText(/Use the attached/)).not.toBeInTheDocument();
 		expect(screen.queryByText("excerpt")).not.toBeInTheDocument();
-		await user.click(screen.getByRole("button", { name: "1 annotation" }));
-		expect(await screen.findByText("Split across two pastes")).toBeInTheDocument();
+		expect(screen.getByText("“Split across two pastes”")).toBeInTheDocument();
 	});
 
-	it("keeps an automation steer's annotation and comment", async () => {
-		const user = userEvent.setup();
+	it("keeps an automation steer's annotation and comment", () => {
 		render(
 			<SteerMessage
 				sessionId="target-1"
@@ -378,8 +375,7 @@ describe("steer message", () => {
 			/>,
 		);
 		expect(screen.getByText("look at this")).toBeInTheDocument();
-		await user.click(screen.getByRole("button", { name: "1 annotation" }));
-		expect(await screen.findByText("Split across two pastes")).toBeInTheDocument();
+		expect(screen.getByText("“Split across two pastes”")).toBeInTheDocument();
 		expect(screen.getByText("Why twice?")).toBeInTheDocument();
 	});
 

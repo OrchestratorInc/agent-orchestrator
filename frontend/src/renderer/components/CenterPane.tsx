@@ -1,4 +1,5 @@
 import { isSettingsPageOpen, onDedicatedShortcut } from "../hooks/useAppShortcut";
+import { tabShortcutsTargetInspector, useTabShortcutsTargetInspector } from "../lib/inspector-shortcut-scope";
 import { motion, Reorder, useDragControls, useMotionValue } from "motion/react";
 import {
 	useCallback,
@@ -406,6 +407,8 @@ export function CenterPane({
 	useEffect(
 		() =>
 			onDedicatedShortcut("close-shell-terminal", (handler) => aoBridge.app.onCloseShellTerminalShortcut(handler), () => {
+				// Working in the right sidebar, the shortcut closes its tab instead.
+				if (tabShortcutsTargetInspector()) return;
 				if (closeFocusedSplitPane) closeFocusedSplitPane();
 				else if (activeWorkspaceTab?.onClose) activeWorkspaceTab.onClose();
 				else if (target.kind === "shell") onCloseShellTerminal?.(target.handleId);
@@ -415,10 +418,10 @@ export function CenterPane({
 
 	useEffect(() => {
 		const disposePrevious = onDedicatedShortcut("previous-tab", (handler) => aoBridge.app.onPreviousTabShortcut(handler), () => {
-			if (!isSettingsPageOpen()) selectAdjacentTab(-1);
+			if (!isSettingsPageOpen() && !tabShortcutsTargetInspector()) selectAdjacentTab(-1);
 		});
 		const disposeNext = onDedicatedShortcut("next-tab", (handler) => aoBridge.app.onNextTabShortcut(handler), () => {
-			if (!isSettingsPageOpen()) selectAdjacentTab(1);
+			if (!isSettingsPageOpen() && !tabShortcutsTargetInspector()) selectAdjacentTab(1);
 		});
 		return () => {
 			disposePrevious();
@@ -426,12 +429,15 @@ export function CenterPane({
 		};
 	}, [selectAdjacentTab]);
 
+	const inspectorScoped = useTabShortcutsTargetInspector();
 	useEffect(() => {
+		// The right sidebar decides while the person works in it.
+		if (inspectorScoped) return;
 		aoBridge.app.setCloseShellTerminalShortcutEnabled(
 			Boolean(closeFocusedSplitPane) || Boolean(activeWorkspaceTab?.onClose) || (target.kind === "shell" && Boolean(onCloseShellTerminal)),
 		);
 		return () => aoBridge.app.setCloseShellTerminalShortcutEnabled(false);
-	}, [activeWorkspaceTab, closeFocusedSplitPane, target.kind, onCloseShellTerminal]);
+	}, [activeWorkspaceTab, closeFocusedSplitPane, inspectorScoped, target.kind, onCloseShellTerminal]);
 
 	useEffect(() => {
 		if (availableAuxiliaryKeys.length > previousTabCountRef.current) scrollTabsToEnd();

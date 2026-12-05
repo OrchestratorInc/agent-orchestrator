@@ -1,4 +1,5 @@
 import { apiErrorException } from "../lib/api-error-exception";
+import { clearQuickDetailsEntry, quickDetailsEntryPending } from "../lib/quick-details-entry";
 import { SessionApprovalDock } from "./approvals/ApprovalHost";
 import { DeviceRevealWatcher } from "./DeviceRevealWatcher";
 import { useDevicesEnabled } from "../lib/devices-enabled";
@@ -194,6 +195,7 @@ import { SessionAccessTag } from "./teams/SessionAccessTag";
 import { SharedProjectPanel } from "./SharedProjectPanel";
 import { useSessionMenuAvailable } from "../hooks/useAppMenuCommand";
 import { focusAfterPaint, useSessionShortcut } from "../hooks/useAppShortcut";
+import { tabShortcutsTargetInspector } from "../lib/inspector-shortcut-scope";
 import { queryShown } from "../lib/dom-selectors";
 import { KeepRecentAlive } from "./KeepRecentAlive";
 import { openComposerModelPicker, toggleComposerDictation } from "../lib/composer-shortcuts";
@@ -3087,7 +3089,43 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		return () => observer.disconnect();
 	}, [hasInspector]);
 	const modularSidebar = useModularSidebarEnabled();
-	const isQuickDetailsVisible = quickDetailsShown;
+	// A new chat hands over to this view with Quick Details already on, and the
+	// card (in the rail, which waits for the session's record) would appear all at
+	// once. For a session the new chat page marked, or one whose record arrives
+	// while this view is open, the card is held closed for its first frames, so it
+	// slides in as a toggle does, with the chat making room in step. A switch to a
+	// loaded session still shows it in place.
+	const quickDetailsEntryWanted = !session || quickDetailsEntryPending(uiSessionId);
+	const [quickDetailsEntry, setQuickDetailsEntry] = useState<{ id: string; arrived: boolean } | null>(() =>
+		quickDetailsEntryWanted ? { id: uiSessionId, arrived: Boolean(session) } : null);
+	if (quickDetailsEntryWanted && quickDetailsEntry?.id !== uiSessionId) setQuickDetailsEntry({ id: uiSessionId, arrived: Boolean(session) });
+	if (session && quickDetailsEntry?.id === uiSessionId && !quickDetailsEntry.arrived) setQuickDetailsEntry({ id: uiSessionId, arrived: true });
+	if (!quickDetailsEntryWanted && quickDetailsEntry && quickDetailsEntry.id !== uiSessionId) setQuickDetailsEntry(null);
+	useEffect(() => {
+		if (!quickDetailsEntry?.arrived) return;
+		// The closed card paints first, so the slide has a start. The session's first
+		// render keeps the main thread busy for a few hundred ms, and a slide begun
+		// in it froze halfway with the chat's padding jumping after; so it opens once
+		// that work settles, or after half a second at most.
+		const { id } = quickDetailsEntry;
+		let idle = 0;
+		let frame = requestAnimationFrame(() => {
+			const open = () => {
+				frame = requestAnimationFrame(() => {
+					clearQuickDetailsEntry(id);
+					setQuickDetailsEntry(null);
+				});
+			};
+			if (typeof requestIdleCallback === "function") idle = requestIdleCallback(open, { timeout: 500 });
+			else open();
+		});
+		return () => {
+			cancelAnimationFrame(frame);
+			if (idle && typeof cancelIdleCallback === "function") cancelIdleCallback(idle);
+		};
+	}, [quickDetailsEntry]);
+	const quickDetailsEntering = quickDetailsEntry?.id === uiSessionId;
+	const isQuickDetailsVisible = quickDetailsShown && Boolean(session) && !quickDetailsEntering;
 
 	const handleToggleQuickDetails = useCallback(() => {
 		toggleQuickDetails(uiSessionId, { closeInspector: true });
@@ -3270,6 +3308,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	useSessionShortcut(
 		"reopen-closed-tab",
 		() => {
+			// Working in the right sidebar, it reopens the sidebar's last closed tab.
+			if (tabShortcutsTargetInspector()) return;
 			const path = closedFilePathsRef.current[uiSessionId]?.pop();
 			if (path) {const request=centerFileRequestsBySession[uiSessionId]?.[path];openCenterFile(request?.path ?? path, { ...request, editing:false, mode: "file" });}
 		},
@@ -3358,7 +3398,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 							sizing.maxPercent,
 							sizing.chatMinWidth,
 						),
-						"--session-inspector-motion-duration": newDesktopUi ? "var(--duration-panel)" : `${INSPECTOR_SPRING_MS}ms`,
+						"--session-inspector-motion-duration": newDesktopUi ? "var(--duration-shell)" : `${INSPECTOR_SPRING_MS}ms`,
 						"--session-inspector-motion-easing": newDesktopUi ? "var(--ease-drawer)" : INSPECTOR_SPRING_EASING,
 					} as CSSProperties
 				}
@@ -3377,6 +3417,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 						<div
 							className="relative flex min-h-0 flex-1 overflow-hidden"
 							data-slot="session-content"
+							data-session-content=""
 							// A docked Quick Details card makes room below the topbar only
 							// (styles.css pads this while the rail is closed; the rail trades
 							// it for its own column frame by frame across a handover).

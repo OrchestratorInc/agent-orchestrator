@@ -83,7 +83,7 @@ import { SessionBranchSummary, useOtherPRConflictStep, type BranchWork } from ".
 import { SessionAccountSummary } from "./SessionAccountSummary";
 import { CloudPRGitStepButton, PRActionButton, PRMaintainerMergeNotice, PRMergeOutsideAO } from "./PRActions";
 import { PRPills, prFocusKey, prStateIcon, sortSessionPRs } from "./PRPills";
-import { PRChecksGroups, PRConflictFiles, PRLabels } from "./PRCardDetails";
+import { listedChecks, PRChecksGroups, PRConflictFiles, PRLabels } from "./PRCardDetails";
 import {
 	sessionScmSummaryQueryKey,
 	useSessionScmSummary,
@@ -98,7 +98,7 @@ import { sessionWorkerMessageMaxBytes, useSendToSessionWorker } from "../hooks/u
 import { pendingMergeRequestFor, useMergeRequestActions, useProjectMergeRequests } from "../hooks/useProjectMergeRequests";
 import { useSessionBrowserLink } from "../hooks/useSessionBrowserLink";
 import { clearTerminateSessionState, useTerminateSession } from "../hooks/useTerminateSession";
-import { prBrowserUrl, prCanMerge, prCardPresentation, prHasNoChecks, prMergeRoute, prNounKeys, prRepositoryFromUrl, prsSpanRepositories, sessionBranchPR, sessionPRDisplaySummaries, prRepositoryShortName, samePRUrl, prQuickStatus } from "../lib/pr-display";
+import { prBrowserUrl, prCanMerge, prCardPresentation, prCommitCount, prHasNoChecks, prMergeRoute, prNounKeys, prRepositoryFromUrl, prsSpanRepositories, sessionBranchPR, sessionPRDisplaySummaries, prRepositoryShortName, samePRUrl, prQuickStatus } from "../lib/pr-display";
 import type { SessionArtifact, WorkspaceSession, WorkspaceSummary } from "../types/workspace";
 import {
 	openPRs,
@@ -114,6 +114,9 @@ import type { BrowserViewModel } from "../hooks/useBrowserView";
 import { useTabScrollEdges } from "../hooks/useTabScrollEdges";
 import { FilesActionsHostContext, FilesTopbarHostContext } from "./files-topbar-host";
 import { mergeVisibleInspectorTabOrder, normalizeInspectorOpenTabs, useUiStore } from "../stores/ui-store";
+import { aoBridge } from "../lib/bridge";
+import { isSettingsPageOpen, onDedicatedShortcut, useSessionShortcut } from "../hooks/useAppShortcut";
+import { leaveInspectorShortcutScope, tabShortcutsTargetInspector, useTabShortcutsTargetInspector } from "../lib/inspector-shortcut-scope";
 import { isMacPlatform } from "../lib/platform";
 import { useModularSidebarEnabled } from "../lib/modular-sidebar";
 import { effectiveShortcutBindings, shortcutBindingLabel } from "../../shared/shortcuts";
@@ -167,7 +170,7 @@ type ReviewerSurface = components["schemas"]["DomainReviewerSurface"];
 export type { InspectorView } from "@aoagents/product-ui";
 
 // Computer use is listed only once the session has made a call (availableViewDefs).
-const LAUNCHER_ORDER: readonly InspectorPanel[] = ["browser", "files", "reviews", "pr", "device", "computerUse", "artifacts", "sideChat", "subagents", "task"];
+const LAUNCHER_ORDER: readonly InspectorPanel[] = ["summary", "browser", "files", "reviews", "pr", "device", "computerUse", "artifacts", "sideChat", "subagents", "task"];
 
 const VIEW_DEFS: {
 	id: InspectorPanel;
@@ -275,6 +278,15 @@ export const SessionInspector = memo(function SessionInspector({
 	const [internalView, setInternalView] = useState<InspectorView>("summary");
 	const [internalOpenTabs, setInternalOpenTabs] = useState<InspectorView[]>(["summary"]);
 	const [newTabOpen, setNewTabOpen] = useState(false);
+	// The last tab was closed and the New tab page stands in for it, alone.
+	const [tabsCleared, setTabsClearedState] = useState(false);
+	// Mirrored in a ref: a pick from the page closes the New tab right after
+	// opening its tab, in the same event, before state has re-rendered.
+	const tabsClearedRef = useRef(false);
+	const setTabsCleared = useCallback((next: boolean) => {
+		tabsClearedRef.current = next;
+		setTabsClearedState(next);
+	}, []);
 	const [launcherOpen, setLauncherOpen] = useState(false);
 	const [browserTopbarHost, setBrowserTopbarHost] = useState<HTMLDivElement | null>(null);
 	const [filesTopbarHost, setFilesTopbarHost] = useState<HTMLDivElement | null>(null);
@@ -324,14 +336,16 @@ export const SessionInspector = memo(function SessionInspector({
 	}, [onLauncherOpenChange]);
 	useEffect(() => {
 		setNewTabOpen(false);
+		setTabsCleared(false);
 		updateLauncherOpen(false);
-	}, [modularSidebar, uiSessionId, updateLauncherOpen]);
+	}, [modularSidebar, setTabsCleared, uiSessionId, updateLauncherOpen]);
 	useEffect(() => {
 		if (!isInspectorVisible) {
 			setNewTabOpen(false);
+			setTabsCleared(false);
 			updateLauncherOpen(false);
 		}
-	}, [isInspectorVisible, updateLauncherOpen]);
+	}, [isInspectorVisible, setTabsCleared, updateLauncherOpen]);
 	// An explicit reveal closes the launcher: a newly requested view, each new
 	// artifact link (its key covers the already-selected panel), or a shortcut.
 	// Data refreshes leave it open, including the availability fallback below,
@@ -350,8 +364,9 @@ export const SessionInspector = memo(function SessionInspector({
 		const explicitView = last.view !== viewProp && viewProp !== fallbackView;
 		if (!explicitView && last.signal === revealSignalKey) return;
 		setNewTabOpen(false);
+		setTabsCleared(false);
 		updateLauncherOpen(false);
-	}, [revealSignalKey, updateLauncherOpen, viewProp]);
+	}, [revealSignalKey, setTabsCleared, updateLauncherOpen, viewProp]);
 	const inspectorQueryClient = useQueryClient();
 	// Computer use runs on this machine only, so only a local session has a
 	// timeline. The tab appears once the session has made a call.
@@ -399,13 +414,14 @@ export const SessionInspector = memo(function SessionInspector({
 	}, [artifactRequest, session?.artifactFiles]);
 	const setView = useCallback((next: InspectorView) => {
 		updateLauncherOpen(false);
+		setTabsCleared(false);
 		setInternalView(next);
 		setInternalOpenTabs((prev) => normalizeInspectorOpenTabs(prev, next));
 		if (uiSessionId) openInspectorTab(uiSessionId, next);
 		onViewChange?.(next);
 		if (next === "files") onOpenFiles?.();
 		if (next !== "artifacts" && artifactRequest) setSettledArtifactRequestKey(artifactRequest.key);
-	}, [artifactRequest, onOpenFiles, onViewChange, openInspectorTab, uiSessionId, updateLauncherOpen]);
+	}, [artifactRequest, onOpenFiles, onViewChange, openInspectorTab, setTabsCleared, uiSessionId, updateLauncherOpen]);
 	const openReviews = useCallback(() => setView("reviews"), [setView]);
 	const openFilesView = useCallback(() => setView("files"), [setView]);
 	// A persisted/controlled Reviews selection can outlive the last reviewable PR.
@@ -493,13 +509,39 @@ export const SessionInspector = memo(function SessionInspector({
 		onViewChange?.(view);
 	}, [awaitingComputerUse, awaitingSubagents, onViewChange, orchestrator, requestedView, sessionLoaded, view]);
 	const availableById = new Map(availableViewDefs.map((entry) => [entry.id, entry]));
-	const openTabIds = normalizeInspectorOpenTabs(storedTabIds, view)
+	const openTabIds = tabsCleared ? [] : normalizeInspectorOpenTabs(storedTabIds, view)
 		.filter((id) => (prSidebarUrl(id) !== undefined ? sidebarPRFor(id) !== undefined : id !== "pr" && availableById.has(id as InspectorPanel)));
 	const openTabSet = new Set(openTabIds);
+	// Closed tabs, newest last, for Reopen closed tab while working in the sidebar.
+	const closedTabsRef = useRef<InspectorView[]>([]);
 	const handleCloseTab = useCallback((target: InspectorView) => {
-		if (target === "summary") return;
 		const index = openTabIds.indexOf(target);
+		if (index === -1) return;
 		const nextTabIds = openTabIds.filter((id) => id !== target);
+		closedTabsRef.current = [...closedTabsRef.current.filter((id) => id !== target), target].slice(-20);
+		// Every tab can close, Summary too. Closing the last one leaves the New
+		// tab page in its place (closing that too closes the sidebar); the
+		// classic layout closes the sidebar at once. Either way the sidebar
+		// opens on Summary next time.
+		if (nextTabIds.length === 0) {
+			// Empty in the modular layout, so a pick from the New tab page opens alone.
+			setInternalOpenTabs(modularSidebar ? [] : ["summary"]);
+			setInternalView("summary");
+			if (uiSessionId) {
+				closeInspectorTab(uiSessionId, target);
+				if (!modularSidebar) useUiStore.getState().setInspectorOpen(uiSessionId, false);
+			}
+			// A controlled parent hands "summary" back as viewProp; mark it ours so
+			// the reveal effect doesn't take it for a reveal and drop the New tab page.
+			if (modularSidebar && viewProp !== undefined && viewProp !== "summary") fallbackViewRef.current = "summary";
+			onViewChange?.("summary");
+			if (modularSidebar) {
+				setTabsCleared(true);
+				setNewTabOpen(true);
+				updateLauncherOpen(true);
+			}
+			return;
+		}
 		const nextView = target === view
 			? (nextTabIds[Math.min(Math.max(index - 1, 0), nextTabIds.length - 1)] ?? "summary")
 			: view;
@@ -509,7 +551,15 @@ export const SessionInspector = memo(function SessionInspector({
 			setInternalView(nextView);
 			onViewChange?.(nextView);
 		}
-	}, [closeInspectorTab, onViewChange, openTabIds, uiSessionId, view]);
+	}, [closeInspectorTab, modularSidebar, onViewChange, openTabIds, setTabsCleared, uiSessionId, updateLauncherOpen, view, viewProp]);
+	// The New tab page standing alone is the last tab: closing it closes the sidebar.
+	const handleNewTabOpenChange = useCallback((open: boolean) => {
+		setNewTabOpen(open);
+		if (open || !tabsClearedRef.current) return;
+		setTabsCleared(false);
+		updateLauncherOpen(false);
+		if (uiSessionId) useUiStore.getState().setInspectorOpen(uiSessionId, false);
+	}, [setTabsCleared, uiSessionId, updateLauncherOpen]);
 	const handleReorderTabs = useCallback((orderedVisible: InspectorView[]) => {
 		setInternalOpenTabs((prev) => mergeVisibleInspectorTabOrder(prev, orderedVisible));
 		if (uiSessionId) reorderInspectorTabs(uiSessionId, orderedVisible);
@@ -519,7 +569,7 @@ export const SessionInspector = memo(function SessionInspector({
 		return {
 			...entry,
 			badge: (entry.id === "browser" && browserUnseen) || (entry.id === "artifacts" && artifactsUnseen) || (entry.id === "computerUse" && computerUseUnseen),
-			closable: modularSidebar && entry.id !== "summary",
+			closable: modularSidebar,
 			count: entry.id === "files" ? filesChangedCount : undefined,
 			displayLabel:
 				entry.id === "files" && filesChangedCount !== undefined && (filesChangedCount > 0 || hasWorkspaceInventory)
@@ -536,7 +586,7 @@ export const SessionInspector = memo(function SessionInspector({
 		const facts = session ? sortedPRs(session).find((candidate) => samePRUrl(candidate.url, pr.url)) : undefined;
 		// The shown summary's state wins: just after a merge the session's facts can
 		// still say open and mergeable. The facts add checks, review and conflicts.
-		const status = prQuickStatus({ ...facts, state: pr.state });
+		const status = prQuickStatus({ ...facts, state: pr.state }, pr.ci.checks);
 		const state = prStateIcon[pr.state];
 		const Icon = state.icon;
 		return {
@@ -556,6 +606,58 @@ export const SessionInspector = memo(function SessionInspector({
 			return entry ? [buildTab(entry)] : [];
 		})
 		: availableViewDefs.filter((entry) => entry.id !== "pr").map(buildTab);
+	// The tab shortcuts act on these tabs while the person works in the sidebar
+	// (lib/inspector-shortcut-scope); the centre pane's own handlers stand aside.
+	const tabShortcutsLive = modularSidebar && Boolean(isInspectorVisible) && session !== undefined;
+	const inspectorScoped = useTabShortcutsTargetInspector();
+	const tabShortcuts = useRef({ cycle: (_step: number) => {}, close: () => {}, reopen: () => {} });
+	tabShortcuts.current = {
+		cycle: (step) => {
+			const ids = tabs.map((tab) => tab.id);
+			if (ids.length < 2) return;
+			const index = ids.indexOf(view);
+			setView(ids[(Math.max(index, 0) + step + ids.length) % ids.length]!);
+		},
+		close: () => {
+			if (activeNewTabOpen) {
+				updateLauncherOpen(false);
+				handleNewTabOpenChange(false);
+			} else handleCloseTab(view);
+		},
+		reopen: () => {
+			const id = closedTabsRef.current.pop();
+			if (id) setView(id);
+		},
+	};
+	useEffect(() => {
+		if (!tabShortcutsLive) return;
+		const when = (run: () => void) => () => {
+			if (!isSettingsPageOpen() && tabShortcutsTargetInspector()) run();
+		};
+		const disposers = [
+			onDedicatedShortcut("previous-tab", (handler) => aoBridge.app.onPreviousTabShortcut(handler), when(() => tabShortcuts.current.cycle(-1))),
+			onDedicatedShortcut("next-tab", (handler) => aoBridge.app.onNextTabShortcut(handler), when(() => tabShortcuts.current.cycle(1))),
+			onDedicatedShortcut("close-shell-terminal", (handler) => aoBridge.app.onCloseShellTerminalShortcut(handler), when(() => tabShortcuts.current.close())),
+		];
+		return () => {
+			for (const dispose of disposers) dispose();
+		};
+	}, [tabShortcutsLive]);
+	useSessionShortcut("reopen-closed-tab", () => {
+		if (tabShortcutsTargetInspector()) tabShortcuts.current.reopen();
+	}, tabShortcutsLive);
+	// A closed sidebar hands the tab shortcuts straight back to the centre pane.
+	const wasVisibleRef = useRef(isInspectorVisible);
+	useEffect(() => {
+		if (wasVisibleRef.current && !isInspectorVisible) leaveInspectorShortcutScope();
+		wasVisibleRef.current = isInspectorVisible;
+	}, [isInspectorVisible]);
+	// Working in the sidebar, Close tab is ours to handle (every tab can close).
+	useEffect(() => {
+		if (!tabShortcutsLive || !inspectorScoped) return;
+		aoBridge.app.setCloseShellTerminalShortcutEnabled(true);
+		return () => aoBridge.app.setCloseShellTerminalShortcutEnabled(false);
+	}, [inspectorScoped, tabShortcutsLive]);
 	const totalModularTabs = modularSidebar ? tabs.length + (activeNewTabOpen ? 1 : 0) : 0;
 	const {
 		scrollRef: modularTabScrollRef,
@@ -680,7 +782,7 @@ export const SessionInspector = memo(function SessionInspector({
 				newTabOpen={activeNewTabOpen}
 				onCloseTab={modularSidebar ? handleCloseTab : undefined}
 				onLauncherOpenChange={modularSidebar ? updateLauncherOpen : undefined}
-				onNewTabOpenChange={modularSidebar ? setNewTabOpen : undefined}
+				onNewTabOpenChange={modularSidebar ? handleNewTabOpenChange : undefined}
 				onOpenLauncherTab={modularSidebar ? (next) => {
 					setNewTabOpen(false);
 					setView(next === "pr" && launcherPRView ? launcherPRView : next);
@@ -1504,6 +1606,8 @@ function PRViewSummaryCard({
 		card: presentation,
 		href: prBrowserUrl(pr),
 		stateLabel: t(prStateLabelKeys[pr.state]),
+		// The provider's count, once the PR's details are read; the branch rows count local commits.
+		commitCount: prCommitCount(pr),
 		repositoryLabel: showRepository ? pr.repo || prRepositoryFromUrl(pr.htmlUrl || pr.url) : undefined,
 	};
 	const cardView = (
@@ -1563,7 +1667,7 @@ function PRViewSummaryCard({
 			pullRequestIcon={<GitPullRequest className="size-icon-sm shrink-0" aria-hidden="true" />}
 			details={<PRLabels pr={pr} />}
 			readinessDetails={{
-				...((pr.ci.checks ?? []).length > 0 ? { ci: <PRChecksGroups pr={pr} /> } : {}),
+				...(listedChecks(pr).checks.length > 0 ? { ci: <PRChecksGroups pr={pr} /> } : {}),
 				...(pr.mergeability.state === "conflicting" ? { merge: <PRConflictFiles pr={pr} /> } : {}),
 			}}
 		/>
@@ -1676,6 +1780,8 @@ function ClassicPRSummaryCard({
 	const queryClient = useQueryClient();
 	const workspaceKey = workspaceQueryKeyForHost(hostId);
 	const { client: cloudClient, baseUrl: cloudBaseUrl } = useCloudCp();
+	// The commit count is one of the PR's details; the observer reads them only for open PRs it follows.
+	usePRDetailsLoad(pr, sessionId, hostId, !cloudOrgId);
 	const presentation = prCardPresentation(pr);
 	const canMerge = prCanMerge(pr) && Boolean(pr.url && pr.headSha);
 	const mergeOutsideAO = cloudMergeOutsideAO(pr, canMerge, cloudOrgId);
@@ -1731,6 +1837,8 @@ function ClassicPRSummaryCard({
 		card: presentation,
 		href: prBrowserUrl(pr),
 		stateLabel: t(prStateLabelKeys[pr.state]),
+		// The provider's count, once the PR's details are read; the branch rows count local commits.
+		commitCount: prCommitCount(pr),
 		repositoryLabel: showRepository ? pr.repo || prRepositoryFromUrl(pr.htmlUrl || pr.url) : undefined,
 		reviewDetailsAction: canOpenReviews && pr.review.decision !== "none" ? (
 			<Button className="whitespace-nowrap text-settings-muted" onClick={onOpenReviews} type="button" variant="link">

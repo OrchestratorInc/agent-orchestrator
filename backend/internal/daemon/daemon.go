@@ -22,6 +22,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	agyagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agy"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
 	claudecodeagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
@@ -79,7 +80,7 @@ import (
 	browsersvc "github.com/aoagents/agent-orchestrator/backend/internal/service/browser"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/computeruse"
-	cuesvc "github.com/aoagents/agent-orchestrator/backend/internal/service/cue"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/connectors"
 	devimportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/devimport"
 	fsbrowsersvc "github.com/aoagents/agent-orchestrator/backend/internal/service/fsbrowser"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/githubpat"
@@ -918,6 +919,14 @@ func Run(buildVersion string) (retErr error) {
 	if !ok {
 		return errors.New("wire report delivery: session manager lacks semantic send support")
 	}
+	botSvc, err := wireBots(store, sessionSvc, sessMgr, log)
+	if err != nil {
+		return err
+	}
+	botDeletes, err := wireBotDeletes(ctx, botSvc, cfg.DataDir, log)
+	if err != nil {
+		return err
+	}
 	var reportCoordinator *reportsvc.Coordinator
 	reportSvc := reportsvc.New(reportsvc.Deps{Store: store, Artifacts: chatSvc, OnCreated: func(domain.ReportRecord) {
 		if reportCoordinator != nil {
@@ -929,6 +938,16 @@ func Run(buildVersion string) (retErr error) {
 		Delivery: reportSemanticDelivery{chat: chatSvc, sessions: reportSessions, store: store},
 	})
 	chatSvc.SetReportCoordinator(reportCoordinator)
+	// A bot's settings changes ride on the user's next message to its home
+	// session; without this they stay pending.
+	chatSvc.SetTurnContext(botSvc)
+	// The user's messages to a bot reach it on current repo copies, as an
+	// invocation does.
+	homeSync, ok := sessMgr.(chatsvc.BotHomeSync)
+	if !ok {
+		return errors.New("wire bots: session manager lacks bot home sync")
+	}
+	chatSvc.SetBotHomeSync(homeSync)
 	reportDeliveryDone, unsubscribeReportActivity := startReportCoordinator(ctx, cdcPipe.Broadcaster, reportCoordinator)
 	defer func() {
 		unsubscribeReportActivity()
@@ -1007,6 +1026,8 @@ func Run(buildVersion string) (retErr error) {
 	sessMgr.SetComputerUseBinding(computerUse.BindSession)
 	// A restored chat keeps the computer its history names.
 	sessMgr.SetComputerUseSessionTarget(computerUse.SessionBinding)
+	connectorSvc := connectors.New(cfg.DataDir, fmt.Sprintf("http://%s:%d", config.LoopbackHost, cfg.Port))
+	wireConnectors(connectorSvc, store, sessMgr)
 	sessMgr.SetVersionRefreshPolicy(func() sessionmanager.VersionRefreshPolicy {
 		return versionRefreshPolicy(ctx, cfg, settingsSvc)
 	})
@@ -1030,6 +1051,10 @@ func Run(buildVersion string) (retErr error) {
 	accessDevices, accessErr := mobilebridge.LoadAccessDevices(mobilebridge.AccessDevicesPath(cfg.DataDir))
 	if accessErr != nil {
 		log.Warn("load access device registry failed; paired devices must pair again", "err", accessErr)
+	}
+	agentTokens, agentTokensErr := access.LoadRegistry(access.TokensPath(cfg.DataDir))
+	if agentTokensErr != nil {
+		log.Warn("load agent token registry failed", "err", agentTokensErr)
 	}
 	pairingCodes := mobilebridge.NewPairingCodes(nil)
 	bs := &controllers.BridgeService{
@@ -1282,8 +1307,11 @@ func Run(buildVersion string) (retErr error) {
 		return fmt.Errorf("reconcile sessions on boot: %w", reconcileErr)
 	}
 	steps.done(stepStartupReconcile)
+	// Bot deletes left from the last run kill sessions; they wait for the
+	// reconcile above so they never race it.
+	botDeletes.Resume()
 	agentSvc.WarmCodexAccounts()
-	automationSvc, automationDone := startAutomations(ctx, store, sessionSvc, telemetrySink, log)
+	automationSvc, automationDone := startAutomations(ctx, store, sessionSvc, sessMgr, telemetrySink, log)
 	lcStack.automationDone = automationDone
 	autoReview := autoreview.New(store, reviewSvc, autoreview.Config{Logger: log})
 	lcStack.autoReviewDone = autoReview.Start(ctx)
@@ -1452,12 +1480,15 @@ func Run(buildVersion string) (retErr error) {
 		DeviceLive:         presenceTracker,
 		DeviceAccess:       bs,
 		AccessDevices:      accessDevices,
+		Access:             agentTokens,
 		Import:             importsvc.New(importsvc.Deps{Store: store}),
 		SessionImport:      sessionImportSvc,
 		Directories:        fsbrowsersvc.New(),
 		ShellTerminals:     shellTermSvc,
 		PaneTerminals:      shellTermSvc,
-		Cues:               cuesvc.New(cuesvc.Deps{Store: store, Sessions: sessionSvc, Terminals: shellTermSvc}),
+		Bots:               botDeletes,
+		BotFolders:         botSvc,
+		Connectors:         connectorSvc,
 		AgentAuth:          agentAuthSvc,
 		GitHub:             newGitHubStatusService(githubpat.New(cfg.DataDir), prReader),
 		GitHubRepos:        githubRepos,
@@ -1521,6 +1552,7 @@ func Run(buildVersion string) (retErr error) {
 		return err
 	}
 	browserLive.SetLoopbackBaseURL("http://" + srv.Addr().String())
+	connectorSvc.SetBaseURL("http://" + srv.Addr().String())
 	previewDone := preview.NewPoller(store, sessionSvc, "http://"+srv.Addr().String(), preview.PollerConfig{
 		Logger:       log,
 		Wake:         cdcPipe.sessionChanges(),
@@ -1569,6 +1601,7 @@ func Run(buildVersion string) (retErr error) {
 	// the LAN surface and loopback surface never drift apart.
 	lan := httpd.NewMobileLAN(srv.Handler(), hostIdentity.HostID, mobilebridge.DefaultPort, log, telemetrySink)
 	lan.UseDeviceCredentials(accessDevices, pairingCodes)
+	lan.UseAgentTokens(agentTokens)
 	if tcp, ok := srv.Addr().(*net.TCPAddr); ok {
 		lan.SetDaemonPort(tcp.Port)
 	}
@@ -2101,7 +2134,15 @@ func usagePipelineWatchRoots(roots usagesvc.SourceRoots) []string {
 // holds the data-dir lock (see deferredLogFile).
 func newDaemonLogger() (*slog.Logger, func(dataDir string)) {
 	file := &deferredLogFile{}
-	log := slog.New(slog.NewTextHandler(teeLogWriter{stderr: os.Stderr, file: file}, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	// The level is debug, as it always was, so support keeps the detail of every
+	// readiness check and observer poll; AO_LOG_LEVEL (trace, debug, info, warn,
+	// error) overrides it. Routine reads from the desktop app's polls log at
+	// trace, below debug: they were most of the lines at rest, and each one is
+	// written here twice and copied again by the desktop app.
+	log := slog.New(slog.NewTextHandler(teeLogWriter{stderr: os.Stderr, file: file}, &slog.HandlerOptions{
+		Level:       logLevelFromEnv(os.Getenv("AO_LOG_LEVEL")),
+		ReplaceAttr: nameTraceLevel,
+	}))
 	return log, func(dataDir string) {
 		rotating, err := openRotatingLogFile(filepath.Join(dataDir, daemonLogName), maxDaemonLogBytes)
 		if err != nil {
@@ -2110,6 +2151,30 @@ func newDaemonLogger() (*slog.Logger, func(dataDir string)) {
 		}
 		file.attach(rotating)
 	}
+}
+
+// nameTraceLevel writes trace lines as level=TRACE, the name AO_LOG_LEVEL
+// takes, where slog would write DEBUG-4.
+func nameTraceLevel(groups []string, attr slog.Attr) slog.Attr {
+	if len(groups) == 0 && attr.Key == slog.LevelKey {
+		if level, ok := attr.Value.Any().(slog.Level); ok && level == httpd.LevelTrace {
+			attr.Value = slog.StringValue("TRACE")
+		}
+	}
+	return attr
+}
+
+// logLevelFromEnv maps AO_LOG_LEVEL to a slog level; empty or unknown is debug.
+func logLevelFromEnv(value string) slog.Level {
+	value = strings.TrimSpace(value)
+	if strings.EqualFold(value, "trace") {
+		return httpd.LevelTrace
+	}
+	var level slog.Level
+	if err := level.UnmarshalText([]byte(value)); err != nil || value == "" {
+		return slog.LevelDebug
+	}
+	return level
 }
 
 // dataDirTakeoverWait covers the capped shutdown stages plus one ordinary

@@ -178,6 +178,14 @@ sampled by install rather than by event:
   `/internal/telemetry/identity` route. An install on `starter`, `pro` or
   `enterprise` sends non-fatal errors outside the sample; the daily caps below
   still apply.
+- A published nightly build sends non-fatal errors from every install, outside
+  the sample, tagged `sample_rate` `1`. It uses separate `ao-electron` and
+  `ao-daemon` client keys (`NIGHTLY_*_SENTRY_DSN` in
+  `frontend/src/shared/sentry-config.ts`), each with a low daily rate limit in
+  Sentry. The limits bound how much of the shared error quota nightly can use;
+  accepted nightly events still count against that quota, so the limits do not
+  reserve capacity for stable. Stable and release candidates keep the sample. The daily
+  caps below still apply.
 - Every event carries a `sample_rate` tag: `0.1` for sampled non-fatal events
   and `1` for always-sent events. Multiply counts of `sample_rate:0.1`
   events by 10 to estimate the real volume.
@@ -292,6 +300,19 @@ Orchestrator.inc sends structured events in a few broad categories:
   `ao.projects.first_added` events (formerly `ao.onboarding.first_*`) are
   deprecated: they fire again whenever the session or project list is empty,
   and are kept only so existing dashboards continue
+- The version an installation first ran, `first_app_version`, on every
+  desktop and daemon event. It is recorded once, on the first run of a new
+  installation, in `~/.ao/data/telemetry_first_version`, and never changes
+  when the app updates, so installations can be grouped by the release they
+  started on. It is only recorded when the installation identifier was
+  created in the last day and no earlier build has run there yet, so
+  installations from before this was added, including ones that updated on
+  their first day, have no value rather than a guess. The installation
+  identifier file's modification time is the anchor, as for
+  `days_since_install`, so copying `~/.ao` without keeping timestamps can make
+  an old installation look new. When you are signed in to AO Cloud it is also
+  set once on your PostHog person profile, from whichever of your
+  installations reports it first
 - A fixed experiment bucket, `experiment_cohort` (a whole number from 0 to
   99), on every desktop and daemon event. It is picked at random on the first
   run that reaches it and stored in `~/.ao/data/telemetry_experiment_cohort`,
@@ -537,7 +558,7 @@ New (`historical: false`) PR outcomes add:
 | Event | When it is sent | Properties |
 | --- | --- | --- |
 | `ao.sessions.spawned` | A session becomes usable: a synchronous start returns, or an asynchronous Chat start finishes its worktree, Setup, controller start and opening prompt | `kind`, `harness`, `spawn_duration_ms`, `duration_ms`, `created_by`, `mode`, `async`, `model`, the step timings below and, for sessions a request started, `surface` |
-| `ao.sessions.spawn_failed` | A start attempt fails, including an asynchronous Chat start that fails in the background | `kind`, `harness`, `spawn_duration_ms`, `duration_ms`, `error_kind`, `error_code`, `error_id`, `failed_step`, `cause`, `created_by`, `surface`, `mode`, `async`, `model` and the step timings below |
+| `ao.sessions.spawn_failed` | A start attempt fails, including an asynchronous Chat start that fails in the background | `kind`, `harness`, `spawn_duration_ms`, `duration_ms`, `error_kind`, `error_code`, `failed_step`, `cause`, `created_by`, `surface`, `mode`, `async`, `model` and the step timings below |
 | `ao.sessions.spawn_cancelled` | A start attempt is cancelled on purpose (`SPAWN_CANCELLED`: the client left, the session was killed while starting, or the daemon shut down) | The same properties as `ao.sessions.spawn_failed` |
 | `ao.sessions.ended` | A session is killed, replaced, torn down after its pull requests merged or its issue closed, or its runtime dies | `kind` (`standalone`, `worker`, or `orchestrator`), `harness`, `outcome`, `duration_ms`, `had_pr`, `waiting_input_count`, `created_by`, `session_telemetry_id`, and for project sessions `project_telemetry_id`. Project sessions use the same grouping IDs as the usage counts; a standalone session's `session_telemetry_id` is a one-way hash of its session ID salted with the installation identifier |
 
@@ -596,10 +617,6 @@ New (`historical: false`) PR outcomes add:
     `exited` (the agent process exited or disconnected while starting),
     `no_response` (the agent did not answer in time) and `incompatible` (the
     agent's version does not speak the protocol AO expects).
-- `error_id` is the failure's error ID: ten digits naming the place in the
-  code and the cause (see `contracts/errors/ids.json`), never text. It is sent
-  only when the failure carries one, and also on `ao.session.relaunch_failed`.
-  Values that are not ten digits are dropped.
 - `mode` is `chat` or `terminal` (absent when the start failed before a mode
   was chosen), `async` is whether the start went on in the background after
   the request was answered, and `model` is a fixed Claude family alias
@@ -1181,7 +1198,7 @@ screenshot. There is no session replay.
   `conversation_actions`, `review`, `review_actions`, `reviewer`, `files`,
   `file_viewer`, `files_review`, `files_branch`, `files_changes`, `artifacts`,
   `artifact`, `artifact_history`, `render`, `preview`, `browser`, `device`,
-  `shell`, `cloud_terminal`, `cloud_new_project`, `cloud_plan`,
+  `shell`, `cloud_terminal`, `cloud_browser`, `cloud_new_project`, `cloud_plan`,
   `conversation_usage`, `model_picker`, `agent_picker`, `account`,
   `machine_name`, `onboarding`, `pair`, `connect`, `settings`,
   `settings_theme`, `settings_machine`, `settings_cloud`, `not_found` (a link
@@ -1955,11 +1972,6 @@ code, or by a bounded cause type when no code exists. Ordinary Go errors carry
 no synthetic throw stack. Recovered panics retain the interrupted AO function.
 Agent relaunches group by operation and failure step, with a fixed step tag
 and no HTTP route tag.
-A daemon error that carries an error ID also has an `error_id` tag (ten digits,
-anything else is dropped) and adds the ID to its existing grouping key (the
-method, route and error code of an HTTP fault; the operation and step of a
-relaunch). Different IDs never share an issue, but one ID can appear in several
-issues when it fails on different routes or operations.
 An event may include a bounded `git`, `db`, `agent`, or `network` area when the
 error provides evidence. Panic events keep function and line information, but
 remove stack paths, request data, project, session, repository and branch

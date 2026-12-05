@@ -128,7 +128,7 @@ export const ActivityRun = memo(function ActivityRun({
 					</span>
 				) : null}
 				{failed > 0 ? (
-					<span className="text-xs text-muted-foreground">
+					<span className="activity-row-target text-xs text-muted-foreground">
 						{failed} failed
 					</span>
 				) : null}
@@ -157,7 +157,7 @@ export const ActivityRun = memo(function ActivityRun({
 				<ChevronRight
 					aria-hidden="true"
 					className={cn(
-						"size-3 shrink-0 text-muted-foreground/40 transition-transform group-hover/run:text-muted-foreground",
+						"size-3 shrink-0 text-muted-foreground/40 transition-transform group-hover/run:text-muted-foreground group-hover/cmdrow:text-muted-foreground",
 						open && "rotate-90",
 					)}
 				/>
@@ -369,7 +369,13 @@ function ActivitySubgroup({
 						{summary}
 					</ActivityTransition>
 				</span>
-				<ChevronRight aria-hidden="true" className={cn("size-3 shrink-0 transition-transform", open && "rotate-90")} />
+				<ChevronRight
+					aria-hidden="true"
+					className={cn(
+						"size-3 shrink-0 text-muted-foreground/40 transition-transform group-hover/run:text-muted-foreground group-hover/cmdrow:text-muted-foreground",
+						open && "rotate-90",
+					)}
+				/>
 			</Pressable>
 			)}
 			</ToolImageThumbsRow>
@@ -506,7 +512,7 @@ function NestedAgentRun({ nodes }: { nodes: ActivityNode[] }) {
 				aria-expanded={open}
 				className="activity-row-toggle flex min-h-7 w-full select-none items-center gap-2 text-control text-muted-foreground hover:text-foreground"
 			>
-				<span className="font-medium text-foreground/80">Subagent</span>
+				<span className="activity-row-label font-medium text-foreground/80">Subagent</span>
 				<span>{count} {count === 1 ? "step" : "steps"}</span>
 				{running ? <Loader2 aria-hidden="true" className="size-3 animate-spin" /> : null}
 				<ChevronRight aria-hidden="true" className={cn("size-3 transition-transform", open && "rotate-90")} />
@@ -626,7 +632,7 @@ function RunMark({ activities }: { activities: readonly ConversationActivity[] }
 		return most;
 	}, [activities]);
 	const Icon = RUN_KIND_ICON[best];
-	return <Icon aria-hidden="true" data-run-kind={best} className="size-3.5 shrink-0 text-muted-foreground/70" />;
+	return <Icon aria-hidden="true" data-run-kind={best} className="activity-row-icon size-3.5 shrink-0 text-muted-foreground/70" />;
 }
 
 function summarize(activities: ConversationActivity[]): string {

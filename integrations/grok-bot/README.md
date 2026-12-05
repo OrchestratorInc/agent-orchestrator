@@ -22,7 +22,7 @@ Seven skills that let a Grok Bot run Orchestrator from chat: see what every sess
 
 Each host's Orchestrator keeps its own projects; a repo cloned on two Macs is two separate projects. Orchestrator names a project after its folder, so both can get the same id, and session ids such as `agent-orchestrator-1-12` can then exist on both. The bot names every session `<host>/<session id>`.
 
-A remote host needs Orchestrator's network access turned on (Orchestrator remote access settings, or `ao remote-host enable` on the host). Its password is typed once into a Terminal window on the laptop and kept in `~/.ao-grok/<host>.header` (mode 600). It never passes through chat.
+A remote host needs Orchestrator's network access turned on (Orchestrator remote access settings, or `ao remote on --lan-only` on the host). Its password is typed once into a Terminal window on the laptop and kept in `~/.ao-grok/<host>.header` (mode 600). It never passes through chat.
 
 ## Install
 
