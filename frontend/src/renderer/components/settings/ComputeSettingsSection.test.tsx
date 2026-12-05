@@ -100,9 +100,9 @@ describe("ComputeSettingsSection", () => {
 		expect(mocks.client.listComputeProviders).not.toHaveBeenCalled();
 	});
 
-	it("says sessions run on Orchestrator Cloud while nothing is connected", async () => {
+	it("says sessions run on the Orchestrator VM while nothing is connected", async () => {
 		renderSection();
-		expect(await screen.findByText("No connections yet. Sessions run on Orchestrator Cloud.")).toBeInTheDocument();
+		expect(await screen.findByText("No connections yet. Sessions run on the Orchestrator VM.")).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Add connection" })).toBeEnabled();
 	});
 
@@ -239,22 +239,64 @@ describe("ComputeSettingsSection", () => {
 		expect(mocks.client.deleteComputeConnection).not.toHaveBeenCalled();
 	});
 
-	it("deletes an unused connection, and says so when sessions started meanwhile", async () => {
+	it("deletes an unused connection", async () => {
+		mocks.client.listComputeConnections.mockResolvedValue({ connections: [connection()] });
+		mocks.client.deleteComputeConnection.mockResolvedValueOnce(undefined);
+		renderSection();
+		await userEvent.click(await screen.findByRole("button", { name: "More actions for Team Daytona" }));
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
+		const dialog = await screen.findByRole("dialog", { name: "Delete Team Daytona?" });
+		expect(dialog).toHaveTextContent("Its key is deleted, and projects that use it go back to the Orchestrator VM.");
+		mocks.client.listComputeConnections.mockResolvedValue({ connections: [] });
+		await userEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+		await waitFor(() => expect(screen.queryByText("Team Daytona")).toBeNull());
+		expect(mocks.client.deleteComputeConnection).toHaveBeenCalledWith("org-1", "c-1", undefined);
+	});
+
+	it("says so when sessions started on it meanwhile", async () => {
 		mocks.client.listComputeConnections.mockResolvedValue({ connections: [connection()] });
 		mocks.client.deleteComputeConnection.mockRejectedValueOnce(new CloudCpError("in use", { status: 409, code: "COMPUTE_CONNECTION_IN_USE" }));
 		renderSection();
 		await userEvent.click(await screen.findByRole("button", { name: "More actions for Team Daytona" }));
 		await userEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
 		const dialog = await screen.findByRole("dialog", { name: "Delete Team Daytona?" });
-		expect(dialog).toHaveTextContent("Its key is deleted, and projects that use it go back to Orchestrator Cloud.");
+		mocks.client.listComputeConnections.mockResolvedValue({ connections: [connection({ sessionsActive: 1 })] });
 		await userEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
-		expect(await within(dialog).findByRole("alert")).toHaveTextContent("Sessions still run on it. End them first.");
+		await waitFor(() => expect(dialog).toHaveTextContent("1 session still runs on it. End it first."));
+		expect(within(dialog).getByRole("button", { name: "Delete" })).toBeDisabled();
 		expect(mocks.telemetry.reportComputeConnectionFailed).toHaveBeenCalledWith("daytona", "delete", "COMPUTE_CONNECTION_IN_USE");
-		mocks.client.deleteComputeConnection.mockResolvedValueOnce(undefined);
-		mocks.client.listComputeConnections.mockResolvedValue({ connections: [] });
+	});
+
+	// Review 2026-12-05: with no session running, the control plane still refuses
+	// while ended sessions' sandboxes are in the account (forever, if the key was
+	// revoked); the dialog said sessions run on it and had no way out.
+	it("deletes anyway when only ended sessions' sandboxes are left in the account", async () => {
+		mocks.client.listComputeConnections.mockResolvedValue({ connections: [connection()] });
+		mocks.client.deleteComputeConnection
+			.mockRejectedValueOnce(new CloudCpError("in use", { status: 409, code: "COMPUTE_CONNECTION_IN_USE" }))
+			.mockResolvedValueOnce(undefined);
+		renderSection();
+		await userEvent.click(await screen.findByRole("button", { name: "More actions for Team Daytona" }));
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
+		const dialog = await screen.findByRole("dialog", { name: "Delete Team Daytona?" });
 		await userEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+		await waitFor(() => expect(dialog).toHaveTextContent("No session runs on it, but sandboxes of ended sessions are still in your account. Delete anyway to leave them there."));
+		expect(mocks.client.deleteComputeConnection).toHaveBeenNthCalledWith(1, "org-1", "c-1", undefined);
+		mocks.client.listComputeConnections.mockResolvedValue({ connections: [] });
+		await userEvent.click(within(dialog).getByRole("button", { name: "Delete anyway" }));
 		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-		await waitFor(() => expect(screen.queryByText("Team Daytona")).toBeNull());
+		expect(mocks.client.deleteComputeConnection).toHaveBeenNthCalledWith(2, "org-1", "c-1", { force: true });
+	});
+
+	// Review 2026-12-05: a control plane answers a member's change with a plain 403
+	// "forbidden" about access to the org, not the contract's ORG_ADMIN_REQUIRED.
+	it("says a refused change is for owners and admins, whatever the 403's code", async () => {
+		mocks.client.listComputeConnections.mockResolvedValue({ connections: [connection({ validation: { state: "unvalidated", checkedAt: null } })] });
+		mocks.client.validateComputeConnection.mockRejectedValue(new CloudCpError("You do not have access to this organization.", { status: 403, code: "forbidden" }));
+		renderSection();
+		await userEvent.click(await screen.findByRole("button", { name: "Validate" }));
+		await waitFor(() => expect(row("Team Daytona")).toHaveTextContent("Only organization owners and admins can change compute."));
 	});
 
 	it("shows a Coder connection read-only, with the way to its own settings", async () => {
@@ -267,7 +309,7 @@ describe("ComputeSettingsSection", () => {
 		await userEvent.click(within(coderRow).getByRole("button", { name: "Open Coder settings" }));
 		expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global", section: "coder" });
 		// A Coder connection alone is not "nothing connected".
-		expect(screen.queryByText("No connections yet. Sessions run on Orchestrator Cloud.")).toBeNull();
+		expect(screen.queryByText("No connections yet. Sessions run on the Orchestrator VM.")).toBeNull();
 	});
 
 	it("shows the Coder connection the control plane lists read-only, once", async () => {

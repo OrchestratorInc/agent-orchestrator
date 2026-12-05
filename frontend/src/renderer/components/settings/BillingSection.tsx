@@ -379,7 +379,8 @@ function BillingSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 						<p className="settings-content-row text-pretty text-control leading-4 text-settings-muted">{t("settings.billing.usageNote")}</p>
 					</SettingsSection>
 			) : null}
-			<CreditsSection orgId={orgId} summary={summary} onCheckoutOpened={() => setPollUntil(Date.now() + POLL_WINDOW_MS)} />
+			{/* Running on credits is the owners' and admins' to change; a role the renderer does not know leaves it to the control plane. */}
+			<CreditsSection orgId={orgId} summary={summary} canChangeOverflow={offering.org?.role === undefined || manage} onCheckoutOpened={() => setPollUntil(Date.now() + POLL_WINDOW_MS)} />
 			<Dialog open={confirmReset} onOpenChange={(open) => { if (pending !== "reset") setConfirmReset(open); }}>
 				<DialogContent showCloseButton={false}>
 					<DialogHeader>

@@ -95,10 +95,13 @@ describe("compute copy", () => {
 	});
 
 	it("words each compute refusal, with the way out", () => {
-		expect(computeRefusalText(t, "COMPUTE_CONNECTION_INVALID", "Team Daytona")).toBe("Team Daytona isn't validated yet. Validate it in Settings > Compute, or run on Orchestrator Cloud.");
-		expect(computeRefusalText(t, "COMPUTE_NOT_PREPARED", "Team Daytona")).toBe("Team Daytona isn't prepared yet. Prepare the account in Settings > Compute, or run on Orchestrator Cloud.");
-		expect(computeRefusalText(t, "CREDITS_REQUIRED")).toBe("Not enough usage credits. Top up to run this, or run it on Orchestrator Cloud.");
-		expect(computeRefusalText(t, "BYO_COMPUTE_DISABLED")).toBe("Your own compute isn't available to this organization. Run it on Orchestrator Cloud.");
+		expect(computeRefusalText(t, "COMPUTE_CONNECTION_INVALID", "Team Daytona")).toBe("Team Daytona isn't validated yet. Validate it in Settings > Compute, or run on the Orchestrator VM.");
+		expect(computeRefusalText(t, "COMPUTE_NOT_PREPARED", "Team Daytona")).toBe("Team Daytona isn't prepared yet. Prepare the account in Settings > Compute, or run on the Orchestrator VM.");
+		expect(computeRefusalText(t, "CREDITS_REQUIRED")).toBe("Not enough usage credits. Top up to run this, or run it on the Orchestrator VM.");
+		expect(computeRefusalText(t, "CREDITS_REQUIRED", undefined, "byoc")).toBe("Not enough usage credits. Top up to run this, or run it on the Orchestrator VM.");
+		// Past the plan's limit it already is on the Orchestrator VM: no other compute to offer.
+		expect(computeRefusalText(t, "CREDITS_REQUIRED", undefined, "overflow")).toBe("Your plan's usage limit is reached, and your credits don't cover running past it. Top up to continue.");
+		expect(computeRefusalText(t, "BYO_COMPUTE_DISABLED")).toBe("Your own compute isn't available to this organization. Run it on the Orchestrator VM.");
 		expect(computeRefusalText(t, "COMPUTE_NOT_PREPARED")).toContain("This connection isn't prepared yet.");
 		expect(computeRefusalText(t, "PLAN_REQUIRED")).toBeUndefined();
 		expect(computeRefusalFixedInSettings("COMPUTE_CONNECTION_INVALID")).toBe(true);

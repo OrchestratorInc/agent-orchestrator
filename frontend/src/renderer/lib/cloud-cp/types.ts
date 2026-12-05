@@ -804,8 +804,10 @@ export interface CloudCpCreateSessionRequest {
 	deniedCommands?: string[];
 	sandboxProviderConnectionId?: string;
 	/**
-	 * One of the org's own compute connections to run the session on; omitted
-	 * runs it on AO Cloud. Only sent when offering.features lists byo_compute.
+	 * One of the org's own compute connections to run the session on, or "" for
+	 * the Orchestrator VM. Omitted, the control plane applies the project's
+	 * default (config.defaultComputeConnectionId) while the org has
+	 * byo_compute, else the Orchestrator VM. Only sent with byo_compute.
 	 */
 	computeConnectionId?: string;
 	/**

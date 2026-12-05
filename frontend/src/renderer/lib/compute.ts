@@ -122,9 +122,12 @@ export const COMPUTE_REFUSAL_CODES = new Set(["BYO_COMPUTE_DISABLED", "COMPUTE_C
 
 /**
  * What a refused create says, or undefined for a code that is not a compute
- * refusal. CREDITS_REQUIRED is answered with Top up (Settings > Billing).
+ * refusal. CREDITS_REQUIRED is answered with Top up (Settings > Billing); its
+ * `usage` (the refusal's details.usage) says what the credits were for: the
+ * org's own compute (byoc), or the Orchestrator VM past the plan's usage limit
+ * (overflow), where there is no other compute to offer.
  */
-export function computeRefusalText(t: TFunction, code: string | undefined, connectionLabel?: string): string | undefined {
+export function computeRefusalText(t: TFunction, code: string | undefined, connectionLabel?: string, usage?: string): string | undefined {
 	const label = connectionLabel || t("compute.thisConnection");
 	switch (code) {
 		case "BYO_COMPUTE_DISABLED":
@@ -134,7 +137,7 @@ export function computeRefusalText(t: TFunction, code: string | undefined, conne
 		case "COMPUTE_NOT_PREPARED":
 			return t("compute.refusal.notPrepared", { label });
 		case "CREDITS_REQUIRED":
-			return t("compute.refusal.credits");
+			return usage === "overflow" ? t("compute.refusal.creditsOverflow") : t("compute.refusal.credits");
 		default:
 			return undefined;
 	}

@@ -104,7 +104,7 @@ type CreateTaskInput = {
 	/** A local Chat task's starting Fast mode and auto-compaction. */
 	fastMode?: boolean;
 	autoCompactWindow?: TurnSettings["autoCompactWindow"];
-	/** A Cloud task's compute: one of the org's own connections; absent runs it on AO Cloud. */
+	/** A Cloud task's compute: one of the org's own connections, or "" for the Orchestrator VM; absent applies the project's default. */
 	computeConnectionId?: string;
 };
 
@@ -336,6 +336,12 @@ export function useTaskLaunch({ projectId, hostId }: {
 		? computePick.value
 		: undefined;
 	const computeConnectionId = compute.offered ? pickedCompute ?? projectDefaultCompute : "";
+	// What a send asks for. Without the picker nothing is sent, so the control
+	// plane applies the project's default; but Run on Orchestrator VM after a
+	// refusal sends "" even then, or the default it just refused applies again.
+	const sentComputeConnectionId = !isCloudProject
+		? undefined
+		: compute.offered ? computeConnectionId : compute.byoCompute && pickedCompute === "" ? "" : undefined;
 	const computeConnection = compute.ready.find((connection) => connection.id === computeConnectionId);
 	const computeAdmin = cloudOffering.org?.role === undefined || cloudOffering.canManageBilling;
 	const preferenceContext = hostId ? `${hostId}:${projectId ?? ""}` : projectId ?? "";
@@ -452,8 +458,9 @@ export function useTaskLaunch({ projectId, hostId }: {
 				if (err instanceof CloudCpError && err.code === "MODEL_UNAVAILABLE" && cloudOrg?.id && input.agent) {
 					void invalidateCloudModelCatalogs(queryClient, { baseUrl: cloudBaseUrl, userId: cloudUserId, orgId: cloudOrg.id, agent: input.agent });
 				}
-				// The code drives the same fallbacks a local create error does ("Create as Terminal").
-				if (err instanceof CloudCpError) throw new TaskCreateError(err.message, err.code, undefined, err.status);
+				// The code drives the same fallbacks a local create error does ("Create as Terminal"),
+				// and the details word some refusals (what CREDITS_REQUIRED's credits were for).
+				if (err instanceof CloudCpError) throw new TaskCreateError(err.message, err.code, err.details, err.status);
 				// A task with files that left nothing behind is refused as final, to send again.
 				if (err instanceof CloudTaskFilesNeedChatError) throw new TaskCreateError(t("newTask.cloudAttachmentsStartedInTerminal", { defaultValue: err.message }), err.code);
 				if (err instanceof CloudTaskFilesUndeliveredError) throw new TaskCreateError(err.message, err.code);
@@ -1339,7 +1346,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 					fastMode: replay.fastMode,
 					autoCompactWindow: replay.autoCompactWindow,
 					// A retry asks for the compute the send asked for.
-					computeConnectionId: replay.computeConnectionId ?? (isCloudProject && compute.offered ? computeConnectionId : undefined),
+					computeConnectionId: replay.computeConnectionId ?? sentComputeConnectionId,
 				} : {
 					agent: selectedAgent ? (selectedAgent as CreateTaskInput["agent"]) : undefined,
 					model: requestedModel,
@@ -1352,7 +1359,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 					accountId,
 					fastMode: requestedFast,
 					autoCompactWindow: requestedAutoCompact,
-					computeConnectionId: isCloudProject && compute.offered ? computeConnectionId : undefined,
+					computeConnectionId: sentComputeConnectionId,
 				}),
 				attachments: attachmentPayloads.length > 0 ? attachmentPayloads : undefined,
 				taskPreparation: submittedPreparation || undefined,
@@ -1450,7 +1457,15 @@ export function useTaskLaunch({ projectId, hostId }: {
 				} else if (err.code && COMPUTE_REFUSAL_CODES.has(err.code)) {
 					// The picked compute cannot run it: its settings fix the connection
 					// (for an admin, who can open them); AO Cloud runs it either way.
-					message = computeRefusalText(t, err.code, computeConnection?.label) ?? err.message;
+					// CREDITS_REQUIRED says what the credits were for (details.usage); an
+					// older control plane does not, and then a task that asked for no own
+					// compute (and whose project has no default) was past the plan's limit.
+					const usage = typeof err.details?.usage === "string"
+						? err.details.usage
+						: sentComputeConnectionId || (sentComputeConnectionId === undefined && compute.byoCompute && projectDefaultComputeConnectionId(cloudProject?.config))
+							? "byoc"
+							: "overflow";
+					message = computeRefusalText(t, err.code, computeConnection?.label, usage) ?? err.message;
 					setErrorAction(err.code === "CREDITS_REQUIRED"
 						? "top-up"
 						: computeRefusalFixedInSettings(err.code) && computeAdmin ? "open-compute" : "use-ao-cloud");
@@ -1608,7 +1623,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 			accountId,
 			fastMode: requestedFast,
 			autoCompactWindow: requestedAutoCompact,
-			...(isCloudProject && compute.offered ? { computeConnectionId } : {}),
+			...(sentComputeConnectionId !== undefined ? { computeConnectionId: sentComputeConnectionId } : {}),
 		}),
 		account: accountProvider && !isCloudProject ? {
 			provider: accountProvider,

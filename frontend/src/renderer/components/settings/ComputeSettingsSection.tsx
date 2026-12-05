@@ -76,7 +76,7 @@ function ComputeSettingsSectionInner({ titleHidden }: { titleHidden?: boolean })
 				: [updated, ...(current ?? [])]);
 	};
 	const failureText = (error: unknown, fallback: string) =>
-		error instanceof CloudCpError && error.code === "ORG_ADMIN_REQUIRED" ? t("settings.compute.adminOnly") : error instanceof Error && error.message ? error.message : fallback;
+		adminRefusal(error) ? t("settings.compute.adminOnly") : error instanceof Error && error.message ? error.message : fallback;
 	const fail = (connection: CloudCpComputeConnection, stage: ComputeConnectionStage, error: unknown, fallback: string) => {
 		reportComputeConnectionFailed(connection.provider, stage, error instanceof CloudCpError ? error.code : undefined);
 		setRowErrors((errors) => ({ ...errors, [connection.id]: failureText(error, fallback) }));
@@ -214,6 +214,15 @@ function ComputeSettingsSectionInner({ titleHidden }: { titleHidden?: boolean })
 			) : null}
 		</>
 	);
+}
+
+/**
+ * A refusal for the person's role: the contract's ORG_ADMIN_REQUIRED, or any
+ * 403 on a compute route (a control plane may answer a member with a plain
+ * "forbidden", whose message is about access to the org, not the role).
+ */
+function adminRefusal(error: unknown): boolean {
+	return error instanceof CloudCpError && (error.code === "ORG_ADMIN_REQUIRED" || error.status === 403);
 }
 
 /** The next step a connection needs, as its row's one visible action. */
@@ -437,7 +446,7 @@ function AddComputeConnectionDialog({ orgId, providers, onClose, onAdded }: {
 			onAdded(connection);
 		} catch (failure) {
 			reportComputeConnectionFailed(provider.type, "add", failure instanceof CloudCpError ? failure.code : undefined);
-			setError(failure instanceof CloudCpError && failure.code === "ORG_ADMIN_REQUIRED"
+			setError(adminRefusal(failure)
 				? t("settings.compute.adminOnly")
 				: failure instanceof Error && failure.message ? failure.message : t("settings.compute.addFailed"));
 			setPending(false);
@@ -535,7 +544,7 @@ function RotateKeyDialog({ orgId, connection, provider, onClose, onSaved }: {
 			onSaved(await client.updateComputeConnection(orgId, connection.id, { secrets }));
 		} catch (failure) {
 			reportComputeConnectionFailed(connection.provider, "rotate", failure instanceof CloudCpError ? failure.code : undefined);
-			setError(failure instanceof CloudCpError && failure.code === "ORG_ADMIN_REQUIRED"
+			setError(adminRefusal(failure)
 				? t("settings.compute.adminOnly")
 				: failure instanceof Error && failure.message ? failure.message : t("settings.compute.rotateFailed"));
 			setPending(false);
@@ -573,7 +582,13 @@ function RotateKeyDialog({ orgId, connection, provider, onClose, onSaved }: {
 	);
 }
 
-/** Deletes a connection; refused while sessions still run on it. */
+/**
+ * Deletes a connection; refused while sessions still run on it. The control
+ * plane also refuses while an ended session's sandbox in the account is not
+ * deleted yet, which can last (a revoked key cannot delete it): then Delete
+ * anyway removes the connection and leaves those sandboxes in the account,
+ * as a CloudFormation stack deletion can retain resources it failed to delete.
+ */
 function DeleteConnectionDialog({ orgId, connection, onClose, onDeleted }: {
 	orgId: string;
 	connection: CloudCpComputeConnection;
@@ -584,21 +599,34 @@ function DeleteConnectionDialog({ orgId, connection, onClose, onDeleted }: {
 	const { client } = useCloudCp();
 	const [pending, setPending] = useState(false);
 	const [error, setError] = useState("");
-	const inUse = connection.sessionsActive > 0;
+	// Sessions found running on it after the list was read.
+	const [running, setRunning] = useState(connection.sessionsActive);
+	// No session runs on it, but ended sessions' sandboxes are still in the account.
+	const [lingering, setLingering] = useState(false);
+	const inUse = running > 0;
 	const remove = async () => {
 		if (inUse) return;
 		setPending(true);
 		setError("");
 		try {
-			await client.deleteComputeConnection(orgId, connection.id);
+			await client.deleteComputeConnection(orgId, connection.id, lingering ? { force: true } : undefined);
 			onDeleted();
 		} catch (failure) {
 			reportComputeConnectionFailed(connection.provider, "delete", failure instanceof CloudCpError ? failure.code : undefined);
-			setError(failure instanceof CloudCpError && (failure.code === "COMPUTE_CONNECTION_IN_USE" || failure.code === "connection_in_use")
-				? t("settings.compute.deleteInUseNow")
-				: failure instanceof CloudCpError && failure.code === "ORG_ADMIN_REQUIRED"
+			if (failure instanceof CloudCpError && (failure.code === "COMPUTE_CONNECTION_IN_USE" || failure.code === "connection_in_use") && !lingering) {
+				// Read it again to tell running sessions from sandboxes still being removed.
+				const now = await client.listComputeConnections(orgId).then(
+					({ connections }) => connections.find((candidate) => candidate.id === connection.id),
+					() => undefined,
+				);
+				if (now && now.sessionsActive > 0) setRunning(now.sessionsActive);
+				else if (now) setLingering(true);
+				else setError(t("settings.compute.deleteInUseNow"));
+			} else {
+				setError(adminRefusal(failure)
 					? t("settings.compute.adminOnly")
 					: failure instanceof Error && failure.message ? failure.message : t("settings.compute.deleteFailed"));
+			}
 			setPending(false);
 		}
 	};
@@ -606,8 +634,10 @@ function DeleteConnectionDialog({ orgId, connection, onClose, onDeleted }: {
 		<ConfirmDialog
 			open
 			title={t("settings.compute.deleteTitle", { label: connection.label })}
-			description={inUse ? t("settings.compute.deleteInUse", { count: connection.sessionsActive }) : t("settings.compute.deleteDescription")}
-			confirmLabel={pending ? t("settings.compute.deleting") : t("settings.compute.delete")}
+			description={inUse
+				? t("settings.compute.deleteInUse", { count: running })
+				: lingering ? t("settings.compute.deleteLingering") : t("settings.compute.deleteDescription")}
+			confirmLabel={pending ? t("settings.compute.deleting") : lingering ? t("settings.compute.deleteAnyway") : t("settings.compute.delete")}
 			destructive
 			initialFocus="cancel"
 			busy={pending}

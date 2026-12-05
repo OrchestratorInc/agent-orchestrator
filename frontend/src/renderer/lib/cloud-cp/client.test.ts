@@ -1055,4 +1055,32 @@ describe("Cloud bring-your-own compute routes", () => {
 			`DELETE ${base}/connections/c-1`,
 		]);
 	});
+
+	// Review 2026-12-05: the contract's force=true was unreachable from the app.
+	it("deletes with force when asked", async () => {
+		const fetchImpl = vi.fn(async () => new Response(null, { status: 204 }));
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl });
+		await client.deleteComputeConnection("o", "c-1", { force: true });
+		const calls = fetchImpl.mock.calls as unknown as Array<[string, RequestInit]>;
+		expect(calls.map(([url, init]) => `${init.method} ${url}`)).toEqual([
+			"DELETE https://cloud.example.test/api/cloud/v1/orgs/o/compute/connections/c-1?force=true",
+		]);
+	});
+});
+
+describe("Cloud usage credits routes", () => {
+	// Review 2026-12-05: only owners and admins change running on credits; a
+	// member's 403 is the role's answer, not a stale org to re-resolve.
+	it("does not re-resolve the org on a refused change of running on credits", async () => {
+		const onForbidden = vi.fn();
+		const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ error: "Forbidden", code: "forbidden", message: "no", requestId: "r" }), {
+			status: 403, headers: { "Content-Type": "application/json" },
+		}));
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl, onForbidden });
+		await expect(client.setCreditOverflow("o", true)).rejects.toMatchObject({ status: 403 });
+		expect(onForbidden).not.toHaveBeenCalled();
+		const calls = fetchImpl.mock.calls as unknown as Array<[string, RequestInit]>;
+		expect(`${calls[0]![1].method} ${calls[0]![0]}`).toBe("PUT https://cloud.example.test/api/cloud/v1/orgs/o/billing/credits/overflow");
+		expect(calls[0]![1].body).toBe(JSON.stringify({ enabled: true }));
+	});
 });

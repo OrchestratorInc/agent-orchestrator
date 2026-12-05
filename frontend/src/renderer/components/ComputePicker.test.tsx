@@ -43,14 +43,14 @@ describe("ComputePicker", () => {
 		await appI18n.changeLanguage("en");
 	});
 
-	it("offers Orchestrator Cloud and each ready connection, and shows the pick", async () => {
+	it("offers the Orchestrator VM and each ready connection, and shows the pick", async () => {
 		const onChange = vi.fn();
 		const { rerender } = render(<ComputePicker value="" options={[{ value: "c-1", label: "Team Daytona", provider: "Daytona" }]} onChange={onChange} />);
-		const trigger = screen.getByRole("button", { name: "Compute: Orchestrator Cloud" });
+		const trigger = screen.getByRole("button", { name: "Compute: Orchestrator VM" });
 		await userEvent.click(trigger);
 		const option = await screen.findByRole("menuitem", { name: /Team Daytona/ });
 		expect(option).toHaveTextContent("Daytona");
-		expect(screen.getByRole("menuitem", { name: "Orchestrator Cloud" })).toBeInTheDocument();
+		expect(screen.getByRole("menuitem", { name: "Orchestrator VM" })).toBeInTheDocument();
 		await userEvent.click(option);
 		expect(onChange).toHaveBeenCalledWith("c-1");
 		rerender(<ComputePicker value="c-1" options={[{ value: "c-1", label: "Team Daytona", provider: "Daytona" }]} onChange={onChange} />);
@@ -86,11 +86,11 @@ describe("ProjectComputeRow", () => {
 		expect(within(row).getByRole("button", { name: "Compute" })).toHaveTextContent("Team Daytona");
 	});
 
-	it("goes back to Orchestrator Cloud by clearing the default", async () => {
+	it("goes back to the Orchestrator VM by clearing the default", async () => {
 		mocks.updateProjectSettings.mockResolvedValue({ project: project({ defaultComputeConnectionId: null }) });
 		renderRow(project({ defaultComputeConnectionId: "c-1" }));
 		await userEvent.click(screen.getByRole("button", { name: "Compute" }));
-		await userEvent.click(await screen.findByRole("menuitem", { name: "Orchestrator Cloud" }));
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Orchestrator VM" }));
 		await waitFor(() => expect(mocks.updateProjectSettings).toHaveBeenCalledWith("org-1", "p-1", { config: { defaultComputeConnectionId: null } }));
 	});
 });

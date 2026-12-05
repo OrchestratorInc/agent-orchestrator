@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { appI18n } from "../../i18n";
+import { CloudCpError } from "../../lib/cloud-cp/errors";
 import type { CloudCpBillingSummary } from "../../lib/cloud-cp/types";
 import { BillingSection } from "./BillingSection";
 
@@ -139,5 +140,97 @@ describe("CreditsSection", () => {
 		renderSection();
 		fireEvent.click(await screen.findByRole("button", { name: "Continue on credits" }));
 		await waitFor(() => expect(mocks.client.setCreditOverflow).toHaveBeenCalledWith("org-1", true));
+	});
+
+	// Review 2026-12-05: the control plane lets only owners and admins change it
+	// (403 for a member), so a member is offered Top up but no switch.
+	it("offers a member Top up but not the switch the control plane would refuse", async () => {
+		mocks.orgRole = "member";
+		mocks.client.me.mockResolvedValue({ user: { id: "user-1" }, organizations: [{ id: "org-1", role: "member" }] });
+		const atLimit = subscribed().usage!;
+		mocks.client.getBilling.mockResolvedValue(withCredits(
+			{ enabled: true, balance: 3, balanceMinutes: 180, pendingMinutes: 0, overflowEnabled: false, low: false, topUp: offer },
+			{ usage: { ...atLimit, windowUsedMinutes: 480 } },
+		));
+		renderSection();
+		expect(await screen.findByRole("button", { name: "Top up" })).toBeInTheDocument();
+		expect(screen.queryByRole("switch", { name: "Use credits past my plan's limits" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Continue on credits" })).not.toBeInTheDocument();
+	});
+
+	// Running on credits extends a plan: without one (Free) the control plane pauses at the limit either way.
+	it("offers no switch to an account without a plan", async () => {
+		mocks.client.getBilling.mockResolvedValue(withCredits(
+			{ enabled: true, balance: 3, balanceMinutes: 180, pendingMinutes: 0, overflowEnabled: false, low: false, topUp: offer },
+			{ plan: "free", entitled: false, subscriptionStatus: undefined, limits: undefined },
+		));
+		renderSection();
+		expect(await screen.findByRole("button", { name: "Top up" })).toBeInTheDocument();
+		expect(screen.queryByRole("switch", { name: "Use credits past my plan's limits" })).not.toBeInTheDocument();
+	});
+
+	// Review 2026-12-05: off past the limit pauses the sessions running on credits.
+	it("asks before turning it off past the plan's limit", async () => {
+		const atLimit = subscribed().usage!;
+		mocks.client.getBilling.mockResolvedValue(withCredits(
+			{ enabled: true, balance: 40, balanceMinutes: 2400, pendingMinutes: 0, overflowEnabled: true, low: false, topUp: offer },
+			{ usage: { ...atLimit, windowUsedMinutes: 480 } },
+		));
+		mocks.client.setCreditOverflow.mockResolvedValue({ enabled: false });
+		renderSection();
+		fireEvent.click(await screen.findByRole("switch", { name: "Use credits past my plan's limits" }));
+		let dialog = await screen.findByRole("dialog", { name: "Stop running on credits?" });
+		expect(within(dialog).getByText("Sessions past your plan's limit pause.")).toBeInTheDocument();
+		fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+		expect(mocks.client.setCreditOverflow).not.toHaveBeenCalled();
+		fireEvent.click(screen.getByRole("switch", { name: "Use credits past my plan's limits" }));
+		dialog = await screen.findByRole("dialog", { name: "Stop running on credits?" });
+		fireEvent.click(within(dialog).getByRole("button", { name: "Turn off" }));
+		await waitFor(() => expect(mocks.client.setCreditOverflow).toHaveBeenCalledWith("org-1", false));
+	});
+
+	it("turns it off at once within the plan's limits", async () => {
+		mocks.client.getBilling.mockResolvedValue(withCredits({ enabled: true, balance: 40, balanceMinutes: 2400, pendingMinutes: 0, overflowEnabled: true, low: false, topUp: offer }));
+		mocks.client.setCreditOverflow.mockResolvedValue({ enabled: false });
+		renderSection();
+		fireEvent.click(await screen.findByRole("switch", { name: "Use credits past my plan's limits" }));
+		await waitFor(() => expect(mocks.client.setCreditOverflow).toHaveBeenCalledWith("org-1", false));
+		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+	});
+
+	// Review 2026-12-05: with nothing to spend, running on credits starts nothing.
+	it("opens Top up when Continue on credits finds no credits", async () => {
+		const atLimit = subscribed().usage!;
+		mocks.client.getBilling.mockResolvedValue(withCredits(
+			{ enabled: true, balance: 0, balanceMinutes: 0, pendingMinutes: 0, overflowEnabled: false, low: true, topUp: offer },
+			{ usage: { ...atLimit, weeklyUsedMinutes: 1200 } },
+		));
+		mocks.client.setCreditOverflow.mockResolvedValue({ enabled: true });
+		renderSection();
+		fireEvent.click(await screen.findByRole("button", { name: "Continue on credits" }));
+		await waitFor(() => expect(mocks.client.setCreditOverflow).toHaveBeenCalledWith("org-1", true));
+		expect(await screen.findByRole("dialog", { name: "Top up credits" })).toBeInTheDocument();
+	});
+
+	// Review 2026-12-05: a balance of one read "1 credits".
+	it("says one credit in the singular", async () => {
+		mocks.client.getBilling.mockResolvedValue(withCredits({ enabled: true, balance: 1, balanceMinutes: 60, pendingMinutes: 0, overflowEnabled: false, low: true, topUp: { ...offer, minCredits: 1 } }));
+		renderSection();
+		expect(await screen.findByText("1 credit")).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "Top up" }));
+		fireEvent.change(await screen.findByLabelText("Credits"), { target: { value: "1" } });
+		expect(screen.getByText("1 credit = $1")).toBeInTheDocument();
+	});
+
+	// Review 2026-12-05: an account that does not use credits was told to try again.
+	it("says why a top-up is refused for an account that does not use credits", async () => {
+		mocks.client.getBilling.mockResolvedValue(withCredits({ enabled: true, balance: 0, balanceMinutes: 0, pendingMinutes: 0, overflowEnabled: false, low: true, topUp: offer }));
+		mocks.client.createCreditCheckout.mockRejectedValue(new CloudCpError("This organization does not use credits.", { status: 409, code: "CREDITS_NOT_APPLICABLE" }));
+		renderSection();
+		fireEvent.click(await screen.findByRole("button", { name: "Top up" }));
+		fireEvent.click(await screen.findByRole("button", { name: "Continue to payment" }));
+		expect(await screen.findByText("This organization does not use credits.")).toBeInTheDocument();
+		expect(mocks.openExternal).not.toHaveBeenCalled();
 	});
 });

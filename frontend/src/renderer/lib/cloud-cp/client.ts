@@ -452,7 +452,7 @@ export interface CloudCpClient {
 	getCredits(orgId: string, options?: CloudCpRequestOptions): Promise<CloudCpCreditLedger>;
 	/** A Stripe Checkout URL that buys `credits` whole credits at the current price. */
 	createCreditCheckout(orgId: string, credits: number, options?: CloudCpRequestOptions): Promise<CloudCpBillingLinkResponse>;
-	/** Turns running on credits past the plan's usage limits on or off. */
+	/** Turns running on credits past the plan's usage limits on or off (owners and admins; 403 otherwise). */
 	setCreditOverflow(orgId: string, enabled: boolean, options?: CloudCpRequestOptions): Promise<{ enabled: boolean }>;
 	/**
 	 * A Stripe Checkout URL that subscribes the org to `plan`. Admins only. `interval: "year"`
@@ -501,8 +501,13 @@ export interface CloudCpClient {
 	createComputeConnection(orgId: string, body: CloudCpCreateComputeConnectionRequest, options?: CloudCpRequestOptions): Promise<CloudCpComputeConnection>;
 	/** Renames a connection or rotates its secrets (admins); a changed key is validated again. */
 	updateComputeConnection(orgId: string, connectionId: string, body: CloudCpUpdateComputeConnectionRequest, options?: CloudCpRequestOptions): Promise<CloudCpComputeConnection>;
-	/** Removes a connection (admins); refused with connection_in_use while sessions run on it. */
-	deleteComputeConnection(orgId: string, connectionId: string, options?: CloudCpRequestOptions): Promise<void>;
+	/**
+	 * Removes a connection (admins); refused with COMPUTE_CONNECTION_IN_USE while
+	 * sessions run on it, and without `force` while an ended session's sandbox
+	 * on it is not deleted yet. `force` removes it then, leaving such sandboxes
+	 * in the customer's account.
+	 */
+	deleteComputeConnection(orgId: string, connectionId: string, options?: CloudCpRequestOptions & { force?: boolean }): Promise<void>;
 	/** Checks a connection with one read-only provider call; answers with its validation state. */
 	validateComputeConnection(orgId: string, connectionId: string, options?: CloudCpRequestOptions): Promise<CloudCpComputeConnection>;
 	/** Starts preparing the account (AO's base image in it); the list shows its progress. */
@@ -1338,8 +1343,10 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 		getCredits: (orgId, o) => requestJson("GET", `/orgs/${seg(orgId)}/billing/credits`, { signal: o?.signal }),
 		createCreditCheckout: (orgId, credits, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/billing/credits/checkout`, { body: { credits }, signal: o?.signal }),
+		// A 403 here is the role's refusal (owners and admins change it), not a
+		// stale org, so it does not re-resolve the org.
 		setCreditOverflow: (orgId, enabled, o) =>
-			requestJson("PUT", `/orgs/${seg(orgId)}/billing/credits/overflow`, { body: { enabled }, signal: o?.signal }),
+			requestJson("PUT", `/orgs/${seg(orgId)}/billing/credits/overflow`, { body: { enabled }, signal: o?.signal, resourceForbidden: true }),
 		createBillingCheckout: (orgId, plan, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/billing/checkout`, {
 				// Monthly sends the plan alone, as every control plane accepts.
@@ -1371,7 +1378,9 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 		updateComputeConnection: (orgId, connectionId, body, o) =>
 			requestJson("PATCH", `/orgs/${seg(orgId)}/compute/connections/${seg(connectionId)}`, { body, signal: o?.signal, resourceForbidden: true }),
 		deleteComputeConnection: (orgId, connectionId, o) =>
-			requestVoid("DELETE", `/orgs/${seg(orgId)}/compute/connections/${seg(connectionId)}`, { signal: o?.signal, resourceForbidden: true }),
+			requestVoid("DELETE", `/orgs/${seg(orgId)}/compute/connections/${seg(connectionId)}`, {
+				query: o?.force ? { force: "true" } : undefined, signal: o?.signal, resourceForbidden: true,
+			}),
 		validateComputeConnection: (orgId, connectionId, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/compute/connections/${seg(connectionId)}/validate`, { signal: o?.signal, resourceForbidden: true }),
 		prepareComputeConnection: (orgId, connectionId, o) =>
