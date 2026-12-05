@@ -37,6 +37,14 @@ describe("a Cloud branch's commit and push facts", () => {
 		expect(cloudBranchState(review(), true, "feat/x")).toMatchObject({ unpushed: 0, remoteBranch: "origin/feat/x" });
 	});
 
+	it("counts the tracked branch's commits the checkout lacks, and offers to sync them rather than push", () => {
+		const branch = cloudBranchState(review({ ahead: 1, behind: 2 }), true, "feat/x");
+		expect(branch).toMatchObject({ unpushed: 1, remoteAhead: 2, remoteBranch: "origin/feat/x" });
+		const facts = { loaded: true, uncommitted: [], committed: [], branch, base: "main" };
+		expect(gitActionPlan(facts, 7)?.primary).toBe("syncRemote");
+		expect(gitActionPlan(facts, 7)?.primary).not.toBe("push");
+	});
+
 	it("is unknown until the worker's review answers", () => {
 		expect(cloudBranchState(undefined, true)).toBeUndefined();
 	});

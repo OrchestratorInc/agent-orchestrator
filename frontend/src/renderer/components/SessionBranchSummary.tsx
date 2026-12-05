@@ -694,9 +694,10 @@ function pendingLabel(kind: SessionGitActionKind, base: string | undefined, t: T
  * A Cloud branch's commit and push facts, from its worker's review: the
  * commits since the base, and how far the checkout is ahead of the branch it
  * tracks. Without a tracked branch the commits are not pushed, unless the
- * branch's open PR says they are (a worker that doesn't report it). Behind
- * the base stays unknown: the review counts behind against the tracked
- * branch, and the PR's own mergeability says when it conflicts.
+ * branch's open PR says they are (a worker that doesn't report it). The
+ * review's behind counts the tracked branch's commits the checkout lacks
+ * (remoteAhead: someone else pushed, or it moved). Behind the base stays
+ * unknown; the PR's own mergeability says when it conflicts.
  */
 export function cloudBranchState(review: CloudCpWorkspaceReviewResponse | undefined, hasOpenPR: boolean, branch?: string): SessionBranchState | undefined {
 	if (!review) return undefined;
@@ -708,6 +709,7 @@ export function cloudBranchState(review: CloudCpWorkspaceReviewResponse | undefi
 		behind: 0,
 		conflicts: false,
 		...(tracked ? { remoteBranch: branch ? `origin/${branch}` : "origin" } : {}),
+		...(tracked && review.behind ? { remoteAhead: review.behind } : {}),
 		...(review.commits[0] ? { head: review.commits[0].sha } : {}),
 	};
 }
