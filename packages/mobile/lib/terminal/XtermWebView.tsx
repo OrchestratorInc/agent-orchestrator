@@ -312,9 +312,11 @@ export function XtermJsWebView({
 		<WebView
 			ref={webRef}
 			source={{ html, baseUrl: "https://localhost/" }}
-			onMessage={onMessage}
 			style={style}
 			{...mergedWebViewOptions}
+			// Last, so a caller's onMessage cannot replace the bridge; it still gets
+			// the messages the bridge does not handle.
+			onMessage={onMessage}
 		/>
 	);
 }

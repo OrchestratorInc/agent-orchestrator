@@ -175,6 +175,18 @@ describe("XtermJsWebView", () => {
 		expect(sent()).toEqual([{ type: "setOptions", opts: expect.objectContaining({ fontSize: 11, convertEol: true }) }]);
 	});
 
+	it("keeps its own message bridge when the caller passes onMessage", async () => {
+		const onInitialized = vi.fn();
+		const callerOnMessage = vi.fn();
+		const { view } = await mount({ onInitialized, webViewOptions: { onMessage: callerOnMessage } });
+		act(() => view().props.onMessage({ nativeEvent: { data: JSON.stringify({ type: "initialized" }) } }));
+		expect(onInitialized).toHaveBeenCalledTimes(1);
+		expect(callerOnMessage).not.toHaveBeenCalled();
+		const other = { nativeEvent: { data: JSON.stringify({ type: "custom" }) } };
+		act(() => view().props.onMessage(other));
+		expect(callerOnMessage).toHaveBeenCalledWith(other);
+	});
+
 	it("keeps the caller's WebView options and crash handlers", async () => {
 		const onRenderProcessGone = vi.fn();
 		const { view } = await mount({ webViewOptions: { injectedJavaScript: "enhance()", onRenderProcessGone } });
