@@ -106,14 +106,14 @@ func asyncWorkerFailure(out chan<- error) {
 
 func panickingHelper() { panic("private panic") }
 
-var initSentinel = errors.New("private init sentinel")
+var errInitSentinel = errors.New("private init sentinel")
 
 func stacklessDependencyHandler(w http.ResponseWriter, r *http.Request) {
 	envelope.WriteError(w, r, io.ErrUnexpectedEOF)
 }
 
 func sentinelHandler(w http.ResponseWriter, r *http.Request) {
-	envelope.WriteError(w, r, initSentinel)
+	envelope.WriteError(w, r, errInitSentinel)
 }
 
 func serve(handler http.Handler) *httptest.ResponseRecorder {
