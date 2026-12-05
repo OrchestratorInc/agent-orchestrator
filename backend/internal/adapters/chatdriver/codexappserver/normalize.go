@@ -763,7 +763,10 @@ func turnIDFallback(params json.RawMessage) string {
 // the statuses drive whether a step reads as done, and inventing "done" for a word
 // AO does not know would tick off work that may not have happened.
 func planFrom(p codexproto.TurnPlanUpdatedNotification) domain.ConversationPlan {
-	plan := domain.ConversationPlan{Steps: make([]domain.ConversationPlanStep, 0, len(p.Plan))}
+	plan := domain.ConversationPlan{
+		Steps:                make([]domain.ConversationPlanStep, 0, len(p.Plan)),
+		PreserveStepStatuses: true,
+	}
 	if p.Explanation != nil {
 		plan.Explanation = strings.TrimSpace(*p.Explanation)
 	}
