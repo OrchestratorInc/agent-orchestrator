@@ -223,6 +223,7 @@ type Automation struct {
 	HookSignatureHeader string
 	HookFilters         string
 	HookDedupeKey       string
+	ContinueSession     bool
 }
 
 type AutomationRun struct {

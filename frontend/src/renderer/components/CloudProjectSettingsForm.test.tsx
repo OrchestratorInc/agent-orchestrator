@@ -300,6 +300,7 @@ describe("Cloud project settings", () => {
 		await waitFor(() => expect(mocks.patch).toHaveBeenCalledWith("org", "project", { displayName: "New name" }));
 		// The control plane runs issue intake, so its rule shows as on local projects.
 		expect(screen.getByRole("switch", { name: "Enable issue intake" })).toBeChecked();
+		expect(screen.queryByRole("button", { name: "Add label" })).not.toBeInTheDocument();
 		expect(screen.getByText("legacy")).toBeInTheDocument();
 	});
 
