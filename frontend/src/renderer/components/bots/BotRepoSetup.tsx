@@ -74,14 +74,15 @@ export function useBotRepoAdd(bot: Bot, setRepos: (repos: ReturnType<typeof botR
  * nothing else beside it: each is set up (made a Git repo and pushed to a new
  * GitHub repo) or swapped for another, then its card gives way to the next.
  * `onReady` runs once every folder is set up, with where each went;
- * `onPickOther` drops one folder and ends the run, so the caller can go back
- * to its picker. `look` is the bot's look: its face marks the running step.
+ * `onPickOther` drops one folder and ends the run, with the folders already
+ * set up, so the caller can go back to its picker without losing where they
+ * went. `look` is the bot's look: its face marks the running step.
  */
 export function BotRepoSetupQueue({ items, look, onReady, onPickOther }: {
 	items: BotRepoToSetUp[];
 	look?: string;
 	onReady: (setUp: BotRepoSetUp[]) => void;
-	onPickOther: (path: string) => void;
+	onPickOther: (path: string, setUp: BotRepoSetUp[]) => void;
 }) {
 	const [done, setDone] = useState<BotRepoSetUp[]>([]);
 	const current = items[done.length];
@@ -112,7 +113,7 @@ export function BotRepoSetupQueue({ items, look, onReady, onPickOther }: {
 						...(created ? { private: created.detail !== "public" } : {}),
 					}]);
 				}}
-				onPickOther={() => onPickOther(current.path)}
+				onPickOther={() => onPickOther(current.path, done)}
 			/>
 		</div>
 	) : null;

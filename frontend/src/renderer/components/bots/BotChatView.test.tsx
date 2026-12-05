@@ -202,6 +202,14 @@ describe("BotChatView", () => {
 		expect(lastSurface().timelineStart).toBeUndefined();
 	});
 
+	it("keeps the startup row hidden while the first read is still out after setup is done", () => {
+		window.localStorage.setItem("ao.bots.setup.b1", JSON.stringify({ repos: { names: ["web"] }, done: true }));
+		state.last = { isSuccess: false, isPending: true, data: null } as typeof state.last;
+		state.home = { id: "home-1", provisionState: "provisioning" };
+		render(<BotChatView botId="b1" panelOpen={false} onPanelOpenChange={vi.fn()} />);
+		expect(lastSurface().hideStartup).toBe(true);
+	});
+
 	it("waits for the chat's first read before choosing between setup and chat", () => {
 		state.last = { isSuccess: false, isPending: true, data: null } as typeof state.last;
 		render(<BotChatView botId="b1" panelOpen={false} onPanelOpenChange={vi.fn()} />);

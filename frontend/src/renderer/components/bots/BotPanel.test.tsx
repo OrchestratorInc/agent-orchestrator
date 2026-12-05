@@ -4,13 +4,17 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bot } from "../../hooks/useBots";
 
-const { update, replace, checkRepo, sessionsState } = vi.hoisted(() => ({ update: vi.fn(), replace: vi.fn(), checkRepo: vi.fn(), sessionsState: { list: [] as object[], isError: false } }));
+const { update, replace, checkRepo, sessionsState } = vi.hoisted(() => ({ update: vi.fn(), replace: vi.fn(), checkRepo: vi.fn(), sessionsState: { list: [] as object[], isError: false, retrying: false } }));
 
 vi.mock("../../hooks/useBots", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../../hooks/useBots")>()),
 	useUpdateBot: () => ({ mutate: update, isPending: false, error: null, reset: vi.fn() }),
 	useReplaceBotRepos: () => ({ mutateAsync: replace, isPending: false, error: null }),
-	useBotSessions: () => ({ data: sessionsState.isError ? undefined : sessionsState.list, isError: sessionsState.isError }),
+	useBotSessions: () => ({
+		data: sessionsState.isError || sessionsState.retrying ? undefined : sessionsState.list,
+		isError: sessionsState.isError,
+		errorUpdateCount: sessionsState.isError || sessionsState.retrying ? 1 : 0,
+	}),
 	checkBotRepo: checkRepo,
 }));
 vi.mock("./BotSessionList", () => ({ BotSessionList: () => <p>sessions</p> }));
@@ -118,5 +122,16 @@ describe("BotPanel", () => {
 		render(<BotPanel bot={bot} />);
 		expect(screen.getByRole("region", { name: "Sessions" })).toBeInTheDocument();
 		sessionsState.isError = false;
+	});
+
+	it("keeps Sessions up while a failed read is retried, so the list doesn't remount and retry again", () => {
+		sessionsState.isError = true;
+		const { rerender } = render(<BotPanel bot={bot} />);
+		// The retry puts the query back to pending: no error and still no list.
+		sessionsState.isError = false;
+		sessionsState.retrying = true;
+		rerender(<TooltipProvider><BotPanel bot={bot} /></TooltipProvider>);
+		expect(screen.getByRole("region", { name: "Sessions" })).toBeInTheDocument();
+		sessionsState.retrying = false;
 	});
 });

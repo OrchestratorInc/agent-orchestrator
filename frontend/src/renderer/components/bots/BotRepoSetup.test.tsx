@@ -90,7 +90,8 @@ describe("BotRepoSetupQueue", () => {
 		const onPickOther = vi.fn();
 		render(<BotRepoSetupQueue items={[{ path: "/src/scratch", check: notGit("/src/scratch", "scratch") }]} onReady={vi.fn()} onPickOther={onPickOther} />);
 		await userEvent.keyboard("b");
-		expect(onPickOther).toHaveBeenCalledWith("/src/scratch");
+		// Nothing was set up before it, so no finished folders come back with it.
+		expect(onPickOther).toHaveBeenCalledWith("/src/scratch", []);
 		expect(apply).not.toHaveBeenCalled();
 	});
 

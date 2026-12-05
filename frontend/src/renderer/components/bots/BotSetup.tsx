@@ -441,6 +441,11 @@ export function BotSetup({ bot, record, onRecord }: {
 			}),
 		);
 	const keptSetUp = (paths: string[], kept = setUpDone) => paths.flatMap((path) => (kept[path] ? [kept[path]] : []));
+	const keepSetUp = (setUp: BotRepoSetUp[]) => {
+		const kept = { ...setUpDone, ...Object.fromEntries(setUp.map((repo) => [repo.path, repo])) };
+		setSetUpDone(kept);
+		return kept;
+	};
 	// Checks a folder as it is picked, so one that can't join says so on its row at once.
 	const checkPicked = (path: string) => {
 		if (bot.repos.some((repo) => repo.path === path)) return;
@@ -543,12 +548,12 @@ export function BotSetup({ bot, record, onRecord }: {
 					items={toSetUp}
 					look={bot.color}
 					onReady={(setUp) => {
-						const kept = { ...setUpDone, ...Object.fromEntries(setUp.map((repo) => [repo.path, repo])) };
-						setSetUpDone(kept);
+						const kept = keepSetUp(setUp);
 						setToSetUp(undefined);
 						void setRepos(picked, keptSetUp(picked, kept));
 					}}
-					onPickOther={(path) => {
+					onPickOther={(path, setUp) => {
+						keepSetUp(setUp);
 						setToSetUp(undefined);
 						setPicked((current) => current.filter((item) => item !== path));
 					}}

@@ -23,14 +23,21 @@ vi.mock("./BotRepoAdder", () => ({
 	useBotRepoAdding: ({ onAdd }: { onAdd: (path: string) => void }) => ({ openFolder: () => onAdd("/src/new"), openClone, elements: null }),
 }));
 vi.mock("./BotRepoSetup", () => ({
-	BotRepoSetupQueue: ({ items, onReady }: { items: { path: string }[]; onReady: (setUp: object[]) => void }) => (
-		<div>
-			<p>Set up {items.map((item) => item.path).join(", ")}</p>
-			<button type="button" onClick={() => onReady(items.map((item) => ({ path: item.path, name: "new", repository: "me/new", url: "https://github.com/me/new", private: true })))}>
-				finish repo setup
-			</button>
-		</div>
-	),
+	BotRepoSetupQueue: ({ items, onReady, onPickOther }: { items: { path: string }[]; onReady: (setUp: object[]) => void; onPickOther: (path: string, setUp: object[]) => void }) => {
+		const setUp = (list: { path: string }[]) => list.map((item) => ({ path: item.path, name: "new", repository: "me/new", url: "https://github.com/me/new", private: true }));
+		return (
+			<div>
+				<p>Set up {items.map((item) => item.path).join(", ")}</p>
+				<button type="button" onClick={() => onReady(setUp(items))}>
+					finish repo setup
+				</button>
+				{/* Every folder but the last set up, then another picked for the last. */}
+				<button type="button" onClick={() => onPickOther(items[items.length - 1].path, setUp(items.slice(0, -1)))}>
+					pick another for the last
+				</button>
+			</div>
+		);
+	},
 }));
 
 import { TooltipProvider } from "../ui/tooltip";
@@ -215,6 +222,22 @@ describe("BotSetup", () => {
 		await userEvent.click(within(reposCard()).getByRole("button", { name: "Continue" }));
 		expect(latest).toMatchObject({
 			repos: { names: ["new"], paths: ["/src/new"], onGitHub: [{ path: "/src/new", repository: "me/new", url: "https://github.com/me/new", private: true }] },
+			done: true,
+		});
+	});
+
+	it("keeps where a set-up folder went when another folder is swapped out after it", async () => {
+		checkRepo.mockImplementation(async (path: string) => ({ path, name: "new", ready: false }));
+		render(<Harness />);
+		await userEvent.click(within(reposCard()).getByRole("button", { name: /^api/ }));
+		await userEvent.click(within(reposCard()).getByRole("button", { name: /Open a local folder/ }));
+		await userEvent.click(within(reposCard()).getByRole("button", { name: "Continue" }));
+		await userEvent.click(await screen.findByRole("button", { name: "pick another for the last" }));
+		// api is set up now and checks ready; the save still names where it went.
+		checkRepo.mockImplementation(async (path: string) => ({ path, name: "api", ready: true }));
+		await userEvent.click(within(reposCard()).getByRole("button", { name: "Continue" }));
+		expect(latest).toMatchObject({
+			repos: { paths: ["/src/api"], onGitHub: [{ path: "/src/api", repository: "me/new", url: "https://github.com/me/new", private: true }] },
 			done: true,
 		});
 	});

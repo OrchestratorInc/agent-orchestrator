@@ -134,7 +134,11 @@ export function BotReposSection({ bot, hideTitle, grouped }: { bot: Bot; hideTit
 export function BotPanel({ bot }: { bot: Bot }) {
 	const { t } = useTranslation();
 	const update = useUpdateBot();
-	const { data: sessions = [], isError: sessionsFailed } = useBotSessions(bot.id, bot.homeSessionId);
+	const sessionsQuery = useBotSessions(bot.id, bot.homeSessionId);
+	const sessions = sessionsQuery.data ?? [];
+	// A retry of a failed first read goes back to pending; still failed until a list arrives, so the
+	// list below (which reads the same query) stays mounted instead of retrying on every mount.
+	const sessionsFailed = sessionsQuery.isError || (sessionsQuery.data === undefined && sessionsQuery.errorUpdateCount > 0);
 	const { character } = parseBotLook(bot.color);
 	return (
 		<div className="flex flex-col gap-6 p-4">

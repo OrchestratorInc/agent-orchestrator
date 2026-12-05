@@ -12,9 +12,13 @@ import { BotMascot } from "./BotMascot";
  * for any other session, or while Bots Experience is off.
  */
 export function BotSessionCrumb({ botId }: { botId?: string }) {
+	// Most sessions have no bot: those read no settings and no bots at all.
+	return botId ? <BotCrumb botId={botId} /> : null;
+}
+
+function BotCrumb({ botId }: { botId: string }) {
 	const enabled = useBotsExperience();
-	if (!enabled || !botId) return null;
-	return <Crumb botId={botId} />;
+	return enabled ? <Crumb botId={botId} /> : null;
 }
 
 function Crumb({ botId }: { botId: string }) {
