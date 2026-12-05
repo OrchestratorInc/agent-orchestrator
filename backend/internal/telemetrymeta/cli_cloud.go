@@ -65,7 +65,7 @@ var cliNumericKeys = map[string]int64{
 }
 
 // oacCommands are the commands ao.cli.oac_command names.
-var oacCommands = set("init", "validate", "export", "plan", "up", "run", "run_status", "run_resume", "run_cancel")
+var oacCommands = set("init", "validate", "export", "plan", "up", "run", "run_status", "run_resume", "run_cancel", "run_usage")
 
 func set(values ...string) map[string]bool {
 	m := make(map[string]bool, len(values))

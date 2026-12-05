@@ -777,17 +777,25 @@ func TestRunLocalOverflowSendsTheRestToTheCloud(t *testing.T) {
 
 // setRunsFeature answers /me with or without runs in the active org's
 // offering; without it AO Cloud records no managedBy.
-func (o *oacCloud) setRunsFeature(on bool) {
+func (o *oacCloud) setRunsFeature(on bool) { o.setAccess(on, "owner", "") }
+
+// setAccess answers /me with the runs feature on or off, the caller's role in
+// the org and how it authenticated.
+func (o *oacCloud) setAccess(runs bool, role, authKind string) {
 	features := []string{"automations"}
-	if on {
+	if runs {
 		features = append(features, "runs")
 	}
-	o.json("GET /api/cloud/v1/me", http.StatusOK, map[string]any{
+	me := map[string]any{
 		"user": map[string]any{"id": "u-1", "email": "me@example.com", "displayName": "Me", "authProvider": "workos"},
 		"organizations": []map[string]any{
-			{"id": fakeOrgID, "slug": "acme", "displayName": "Acme", "role": "owner", "kind": "team", "offering": map[string]any{"features": features}},
+			{"id": fakeOrgID, "slug": "acme", "displayName": "Acme", "role": role, "kind": "team", "offering": map[string]any{"features": features}},
 		},
-	})
+	}
+	if authKind != "" {
+		me["authKind"] = authKind
+	}
+	o.json("GET /api/cloud/v1/me", http.StatusOK, me)
 }
 
 // Without the runs feature AO Cloud refuses managedBy: ao up sends none,
@@ -848,4 +856,146 @@ func TestRunResumeExplainsTheBudgetRefusal(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "larger --budget") {
 		t.Fatalf("err = %v", err)
 	}
+}
+
+// Q1: a service key (or a member) may not change Setup or Cleanup, so plan
+// marks those changes and up refuses before writing anything (exit 3).
+func TestUpRefusesAdminOnlyChangesBeforeWriting(t *testing.T) {
+	for _, tc := range []struct{ role, authKind, who string }{{"member", "service_key", "a service key"}, {"member", "cli_token", "a member"}} {
+		t.Run(tc.who, func(t *testing.T) {
+			o := newOACCloud(t)
+			o.setAccess(true, tc.role, tc.authKind)
+			o.addProject(oacProjectAPI, "api", "acme/api", map[string]any{"worker": map[string]any{"agent": "claude-code"}})
+			oacRepo(t, "version: 1\nprojects:\n  api:\n    repo: github.com/acme/api\n    branch: develop\n    setup: [\"npm ci\"]\n  web:\n    repo: github.com/acme/web\n    harness: codex\n")
+			out, _, err := runCloud(t, "plan")
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantOutput(t, out, "~ project api: update (needs an organization owner or admin: setup)", "Signed in as "+tc.who+", ao up refuses: project api (setup)")
+			if strings.Contains(out, "web: create (needs") {
+				t.Fatalf("a change with no admin-only field is marked:\n%s", out)
+			}
+			out, _, err = runCloud(t, "plan", "--json")
+			if err != nil || !strings.Contains(out, `"needsAdmin": true`) {
+				t.Fatalf("plan --json: %v\n%s", err, out)
+			}
+			_, _, err = runCloud(t, "up", "--yes")
+			wantExit(t, err, 3)
+			if !strings.Contains(err.Error(), "project api (setup)") || !strings.Contains(err.Error(), "run ao up signed in as an organization owner or admin") {
+				t.Fatalf("err = %v", err)
+			}
+			if w := o.writes(); len(w) != 0 {
+				t.Fatalf("up wrote before refusing: %v", w)
+			}
+		})
+	}
+}
+
+// Q3: standard input that is not a terminal (here /dev/null, as under
+// `docker exec` without -t) never confirms: without --yes it exits 2.
+func TestConfirmationNeedsATerminal(t *testing.T) {
+	o := newOACCloud(t)
+	o.addProject(oacProjectAPI, "api", "acme/api", map[string]any{})
+	oacRepo(t, oacFile)
+	devNull, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = devNull.Close() })
+	for _, args := range [][]string{{"up"}, {"run", "tidy-docs"}, {"run", "cancel", oacRunID}} {
+		_, _, err := executeCLI(t, Deps{In: devNull, ProcessAlive: func(int) bool { return false }}, args...)
+		wantExit(t, err, 2)
+		if !strings.Contains(err.Error(), "pass --yes") {
+			t.Fatalf("%v: err = %v", args, err)
+		}
+	}
+	if w := o.writes(); len(w) != 0 {
+		t.Fatalf("wrote without confirmation: %v", w)
+	}
+	// A terminal that answers no starts nothing; yes goes ahead.
+	previous := oacStdinIsTerminal
+	oacStdinIsTerminal = func(io.Reader) bool { return true }
+	t.Cleanup(func() { oacStdinIsTerminal = previous })
+	out, _, err := runCloudIn(t, "n\n", "run", "tidy-docs")
+	if err != nil || !strings.Contains(out, "Start the run? [y/N] Not started.") {
+		t.Fatalf("answer no: %v\n%s", err, out)
+	}
+	if _, _, err := runCloudIn(t, "y\n", "run", "tidy-docs"); err != nil || o.count("POST", "/api/cloud/v1/orgs/"+fakeOrgID+"/runs") != 1 {
+		t.Fatalf("answer yes: %v", err)
+	}
+}
+
+// Q4: ao up creates a codex automation in a claude-code project without the
+// project's Claude model.
+func TestUpDoesNotGiveAnAutomationAnotherHarnesssModel(t *testing.T) {
+	o := newOACCloud(t)
+	o.addProject(oacProjectAPI, "api", "acme/api", map[string]any{"worker": map[string]any{"agent": "claude-code", "agentConfig": map[string]any{"model": "sonnet"}}})
+	o.route("POST /api/cloud/v1/orgs/"+fakeOrgID+"/automations", func(w http.ResponseWriter, _ *http.Request) {
+		writeFakeJSON(w, http.StatusCreated, map[string]any{"automation": map[string]any{"id": "a-new"}})
+	})
+	oacRepo(t, "version: 1\nprojects:\n  api:\n    repo: github.com/acme/api\n    harness: claude-code\n    model: sonnet\nautomations:\n  nightly:\n    project: api\n    harness: codex\n    schedule: \"0 2 * * *\"\n    prompt: x\n")
+	if out, _, err := runCloud(t, "up", "--yes"); err != nil {
+		t.Fatalf("up: %v\n%s", err, out)
+	}
+	body := o.last("POST", "/api/cloud/v1/orgs/"+fakeOrgID+"/automations").json(t)
+	if body["harness"] != "codex" || body["model"] != nil || body["reasoningEffort"] != nil {
+		t.Fatalf("automation body = %v", body)
+	}
+}
+
+// Q11: ao export --json prints the file as orchestrator.json; --out x.json
+// writes that form too.
+func TestExportJSON(t *testing.T) {
+	o := newOACCloud(t)
+	o.addProject(oacProjectAPI, "api", "acme/api", map[string]any{"worker": map[string]any{"agent": "claude-code"}})
+	dir := oacRepo(t, "")
+	out, _, err := runCloud(t, "export", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file map[string]any
+	if err := json.Unmarshal([]byte(out), &file); err != nil || file["version"] != float64(1) || file["$schema"] != oac.SchemaURL {
+		t.Fatalf("export --json is not the file as JSON: %v\n%s", err, out)
+	}
+	if _, _, err := runCloud(t, "export", "--out", "orchestrator.json"); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(filepath.Join(dir, "orchestrator.json"))
+	if !json.Valid(data) {
+		t.Fatalf("orchestrator.json:\n%s", data)
+	}
+	if out, _, err := runCloud(t, "validate", "--offline"); err != nil || !strings.Contains(out, "orchestrator.json is valid") {
+		t.Fatalf("validate: %v\n%s", err, out)
+	}
+}
+
+// Q14: ao run usage lists minutes per run for a range.
+func TestRunUsage(t *testing.T) {
+	o := newOACCloud(t)
+	oacRepo(t, "")
+	o.json("GET /api/cloud/v1/orgs/"+fakeOrgID+"/usage/runs", http.StatusOK, map[string]any{"items": []map[string]any{
+		{"runId": oacRunID, "recipe": "tidy-docs", "projectId": oacProjectAPI, "minutes": 42, "sessions": 3, "createdBy": "u-1"},
+		{"runId": "88888888-8888-4888-8888-888888888882", "recipe": "bump", "projectId": oacProjectAPI, "minutes": 8, "sessions": 1, "createdBy": "u-1"},
+	}})
+	out, _, err := runCloud(t, "run", "usage", "--from", "2026-11-01", "--to", "2026-12-01T00:00:00Z")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantOutput(t, out, "RUN", "tidy-docs", "42", "2 runs, 50 minutes from 2026-11-01 to 2026-12-01.")
+	req := o.last("GET", "/api/cloud/v1/orgs/"+fakeOrgID+"/usage/runs")
+	if req.Query != "from=2026-11-01T00%3A00%3A00Z&to=2026-12-01T00%3A00%3A00Z" {
+		t.Fatalf("query = %q", req.Query)
+	}
+	out, _, err = runCloud(t, "run", "usage", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows []map[string]any
+	if err := json.Unmarshal([]byte(out), &rows); err != nil || len(rows) != 2 || rows[0]["minutes"] != float64(42) {
+		t.Fatalf("json = %v\n%s", err, out)
+	}
+	_, _, err = runCloud(t, "run", "usage", "--from", "last week")
+	wantExit(t, err, 2)
+	_, _, err = runCloud(t, "run", "usage", "--from", "2026-12-02", "--to", "2026-12-01")
+	wantExit(t, err, 2)
 }

@@ -132,7 +132,7 @@ automations and recipes as code. Reference:
 | `ao plan [--prune]` | Show what `ao up` would create, update, adopt or delete. |
 | `ao up [--yes] [--prune]` | Apply it; only what the file names, deletion only with `--prune`. |
 | `ao run <recipe> [--yes] [--dry-run] [--item <item>]` | Run a recipe once per item, in AO Cloud or on this machine. |
-| `ao run ls` / `status <id> [--watch]` / `resume <id> [--budget]` / `cancel <id> [--yes]` | Follow and steer cloud runs. |
+| `ao run ls` / `status <id> [--watch]` / `resume <id> [--budget]` / `cancel <id> [--yes]` / `usage [--from] [--to]` | Follow and steer cloud runs; minutes per run. |
 
 Each takes `-f <file>` and `--json`; those that read AO Cloud take `--org` and
 `--cloud-url` like `ao cloud`.

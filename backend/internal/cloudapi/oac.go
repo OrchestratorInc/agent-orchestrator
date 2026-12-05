@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/url"
 	"strconv"
+	"time"
 )
 
 // ProjectDetail is a cloud project with the settings the orchestrator file
@@ -351,24 +352,61 @@ func (c *Client) CancelRun(ctx context.Context, orgID, runID, idempotencyKey str
 	return out.Run, err
 }
 
-// OrgFeatures reads an organization's offering features (getCurrentAccount's
-// organizations[].offering.features); nil when the control plane sends none.
-func (c *Client) OrgFeatures(ctx context.Context, orgID string) ([]string, error) {
+// OrgAccess is what the caller may do in an organization, from
+// getCurrentAccount: the offering's features, the caller's role there and how
+// the request authenticated (workos, cli_token or service_key; "" from an
+// older control plane).
+type OrgAccess struct {
+	Features []string
+	Role     string
+	AuthKind string
+}
+
+// OrgAccess reads the caller's access to one organization.
+func (c *Client) OrgAccess(ctx context.Context, orgID string) (OrgAccess, error) {
 	var out struct {
+		AuthKind      string `json:"authKind"`
 		Organizations []struct {
 			ID       string `json:"id"`
+			Role     string `json:"role"`
 			Offering *struct {
 				Features []string `json:"features"`
 			} `json:"offering"`
 		} `json:"organizations"`
 	}
 	if err := c.Call(ctx, "getCurrentAccount", nil, nil, "", nil, &out); err != nil {
-		return nil, err
+		return OrgAccess{}, err
 	}
+	access := OrgAccess{AuthKind: out.AuthKind}
 	for _, org := range out.Organizations {
-		if org.ID == orgID && org.Offering != nil {
-			return org.Offering.Features, nil
+		if org.ID == orgID {
+			access.Role = org.Role
+			if org.Offering != nil {
+				access.Features = org.Offering.Features
+			}
 		}
 	}
-	return nil, nil
+	return access, nil
+}
+
+// RunUsageRow is one run's metered minutes (listRunUsage).
+type RunUsageRow struct {
+	RunID     string `json:"runId"`
+	Recipe    string `json:"recipe"`
+	ProjectID string `json:"projectId"`
+	Minutes   int    `json:"minutes"`
+	Sessions  int    `json:"sessions"`
+	CreatedBy string `json:"createdBy"`
+}
+
+// ListRunUsage calls listRunUsage for runs created in [from, to).
+func (c *Client) ListRunUsage(ctx context.Context, orgID string, from, to time.Time) ([]RunUsageRow, error) {
+	q := url.Values{}
+	q.Set("from", from.UTC().Format(time.RFC3339))
+	q.Set("to", to.UTC().Format(time.RFC3339))
+	var out struct {
+		Items []RunUsageRow `json:"items"`
+	}
+	err := c.Call(ctx, "listRunUsage", []string{orgID}, q, "", nil, &out)
+	return out.Items, err
 }

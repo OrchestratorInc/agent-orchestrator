@@ -84,6 +84,9 @@ type Change struct {
 	Diffs []Diff `json:"diffs,omitempty"`
 	// ProjectKey is an automation's project in the file.
 	ProjectKey string `json:"projectKey,omitempty"`
+	// NeedsAdmin marks a change the caller may not make: it sets something only
+	// an organization owner or admin may (see AdminFields).
+	NeedsAdmin bool `json:"needsAdmin,omitempty"`
 
 	Project    *Project    `json:"-"`
 	Automation *Automation `json:"-"`
@@ -387,12 +390,36 @@ type AutomationSettings struct {
 	Harness, Model, Effort, Timezone string
 }
 
+// inherit resolves a harness, model and effort against the project's
+// defaults. The project's model and effort are its harness's, so they apply
+// only when the resource runs that harness: a codex automation in a
+// claude-code project never takes the project's Claude model.
+func inherit(harness, model, effort string, p *Project) (string, string, string) {
+	if p == nil {
+		return harness, model, effort
+	}
+	if harness == "" || harness == p.Harness {
+		return firstSet(harness, p.Harness), firstSet(model, p.Model), firstSet(effort, p.Effort)
+	}
+	return harness, model, effort
+}
+
+// RecipeSettings are a recipe's effective harness, model and effort.
+type RecipeSettings struct {
+	Harness, Model, Effort string
+}
+
+// Effective resolves a recipe's harness, model and effort against its project.
+func (r *Recipe) Effective(p *Project) RecipeSettings {
+	var s RecipeSettings
+	s.Harness, s.Model, s.Effort = inherit(r.Harness, r.Model, r.Effort, p)
+	return s
+}
+
 // Effective resolves an automation's settings against its project.
 func (a *Automation) Effective(p *Project) AutomationSettings {
-	s := AutomationSettings{Harness: a.Harness, Model: a.Model, Effort: a.Effort, Timezone: a.Timezone}
-	if p != nil {
-		s.Harness, s.Model, s.Effort = firstSet(s.Harness, p.Harness), firstSet(s.Model, p.Model), firstSet(s.Effort, p.Effort)
-	}
+	s := AutomationSettings{Timezone: a.Timezone}
+	s.Harness, s.Model, s.Effort = inherit(a.Harness, a.Model, a.Effort, p)
 	if s.Timezone == "" {
 		s.Timezone = DefaultTimezone
 	}
@@ -472,4 +499,24 @@ func summarize(text string) string {
 		return line + " ..."
 	}
 	return line
+}
+
+// adminOnlyProjectFields are project settings only an organization owner or
+// admin may change in AO Cloud: Setup and Cleanup run commands in every
+// session.
+var adminOnlyProjectFields = []string{"setup", "cleanup"}
+
+// AdminFields lists the fields of a change that only an organization owner
+// or admin may set.
+func (c Change) AdminFields() []string {
+	if c.Type != "project" {
+		return nil
+	}
+	var out []string
+	for _, d := range c.Diffs {
+		if slices.Contains(adminOnlyProjectFields, d.Field) {
+			out = append(out, d.Field)
+		}
+	}
+	return out
 }

@@ -599,3 +599,158 @@ func TestManagedByIDEscapesWhitespace(t *testing.T) {
 		t.Fatalf("ManagedByID = %q", got)
 	}
 }
+
+// Q4: a project's model and effort belong to its harness, so an automation
+// or recipe on another harness does not take them, and a model error the
+// resource inherits still has a line and column.
+func TestModelAndEffortInheritOnlyWithTheProjectsHarness(t *testing.T) {
+	f := mustValidate(t, `version: 1
+projects:
+  api:
+    standalone: true
+    harness: claude-code
+    model: sonnet
+    effort: high
+automations:
+  nightly:
+    project: api
+    harness: codex
+    schedule: "0 2 * * *"
+    prompt: x
+  same:
+    project: api
+    schedule: "0 3 * * *"
+    prompt: y
+recipes:
+  r:
+    project: api
+    harness: codex
+    task: t {{item}}
+    for_each: [a]
+`)
+	api := f.Projects[0]
+	if got := f.Automations[0].Effective(api); got.Harness != "codex" || got.Model != "" || got.Effort != "" {
+		t.Fatalf("codex automation took the project's Claude settings: %+v", got)
+	}
+	if got := f.Automations[1].Effective(api); got.Harness != "claude-code" || got.Model != "sonnet" || got.Effort != "high" {
+		t.Fatalf("same-harness automation = %+v", got)
+	}
+	if got := f.Recipes[0].Effective(api); got.Harness != "codex" || got.Model != "" {
+		t.Fatalf("codex recipe = %+v", got)
+	}
+	plan, err := BuildPlan(f, managed, State{}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range byKey(plan, "automation", "nightly").Diffs {
+		if d.Field == "model" || d.Field == "effort" {
+			t.Fatalf("codex automation plans %s %q", d.Field, d.To)
+		}
+	}
+	// With the catalogs known, the file is valid: nothing checks sonnet against codex.
+	opts := CheckOptions{Models: map[string][]Model{"codex": {{ID: "gpt-5.6-terra"}}, "claude-code": {{ID: "sonnet", Efforts: []string{"low", "high"}}}}}
+	if problems := Check(f, opts); problems.Errors() != 0 {
+		t.Fatalf("problems = %+v", problems)
+	}
+	// An inherited model the harness does not offer is reported at the resource.
+	bad := strings.Replace(specExample, "    model: sonnet\n    effort: medium\n", "    model: opus-99\n", 1)
+	_, problems := Validate("orchestrator.yaml", []byte(bad), CheckOptions{Models: map[string][]Model{"claude-code": {{ID: "sonnet"}}}})
+	if problems.Errors() == 0 {
+		t.Fatal("no error for an unknown inherited model")
+	}
+	for _, p := range problems {
+		if p.Line == 0 || p.Column == 0 {
+			t.Fatalf("problem without a position: %+v", p)
+		}
+	}
+}
+
+// Every problem the checker reports carries a line and column.
+func TestEveryProblemHasAPosition(t *testing.T) {
+	texts := []string{
+		"", "version: 1\nprojects: [\n", "[1, 2]\n", "projects: {}\n", specExample + "  extra: 1\n",
+		"version: 1\nprojects:\n  p:\n    standalone: true\n    harness: codex\n    model: nope\nautomations:\n  a:\n    project: q\n    schedule: bad\n    prompt: x {{item}}\n",
+	}
+	opts := CheckOptions{Models: map[string][]Model{"codex": {{ID: "gpt-5.6-terra"}}}}
+	for _, text := range texts {
+		_, problems := Validate("orchestrator.yaml", []byte(text), opts)
+		if len(problems) == 0 {
+			t.Fatalf("no problems for %q", text)
+		}
+		for _, p := range problems {
+			if p.Line == 0 || p.Column == 0 {
+				t.Fatalf("%q: problem without a position: %+v", text, p)
+			}
+		}
+	}
+}
+
+// Q4 and Q10: export leaves out a model its harness does not offer (and an
+// effort the model does not take), with a comment, and puts the env comment
+// on the env line.
+func TestExportWritesOnlyValidModelsAndCommentsEnv(t *testing.T) {
+	st := State{
+		Projects: []CloudProject{{ID: "p1", Name: "api", Repo: "github.com/acme/api", Harness: "claude-code", Model: "sonnet", Effort: "ultra", EnvNames: []string{"NPM_TOKEN"}}},
+		Automations: []CloudAutomation{
+			{ID: "a1", ProjectID: "p1", Name: "nightly", Prompt: "x", RRule: "FREQ=DAILY;BYHOUR=2;BYMINUTE=0", Timezone: "UTC", Harness: "codex", Model: "sonnet", Effort: "low", Enabled: true, MaxRuntimeMinutes: 60},
+		},
+	}
+	models := map[string][]Model{"codex": {{ID: "gpt-5.6-terra", Efforts: []string{"low"}}}, "claude-code": {{ID: "sonnet", Efforts: []string{"low", "high"}}}}
+	data, err := Export(ExportInput{Projects: st.Projects, Automations: st.Automations, Models: models})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(data)
+	for _, line := range strings.Split(text, "\n") {
+		if strings.Contains(line, "env:") && !strings.Contains(line, "names only") {
+			t.Fatalf("env line has no comment: %q\n%s", line, text)
+		}
+		if strings.HasPrefix(strings.TrimSpace(line), "automations:") && strings.Contains(line, "#") {
+			t.Fatalf("a comment landed on automations: %q", line)
+		}
+	}
+	if !strings.Contains(text, "# model sonnet left out: codex does not offer it") || !strings.Contains(text, "# effort ultra left out: sonnet does not take it") {
+		t.Fatalf("export:\n%s", text)
+	}
+	f, problems := Validate("orchestrator.yaml", data, CheckOptions{Models: models})
+	if problems.Errors() != 0 {
+		t.Fatalf("export does not validate: %+v\n%s", problems, text)
+	}
+	if plan, err := BuildPlan(f, managed, st, false); err != nil || plan.HasChanges() {
+		t.Fatalf("plan after export: %v %+v", err, plan)
+	}
+}
+
+// Q11: the JSON form of an export is a valid orchestrator.json with the same
+// content.
+func TestExportJSONIsTheSameFile(t *testing.T) {
+	st := cloudState()
+	data, err := Export(ExportInput{Projects: st.Projects, Automations: st.Automations})
+	if err != nil {
+		t.Fatal(err)
+	}
+	asJSON, err := ExportJSON(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var probe map[string]any
+	if err := json.Unmarshal(asJSON, &probe); err != nil || probe["$schema"] != SchemaURL || probe["version"] != float64(1) {
+		t.Fatalf("json = %v %v\n%s", err, probe, asJSON)
+	}
+	f := mustValidate(t, string(asJSON))
+	schemaValid(t, asJSON)
+	if plan, err := BuildPlan(f, managed, st, false); err != nil || plan.HasChanges() {
+		t.Fatalf("plan after JSON export: %v %+v", err, plan)
+	}
+}
+
+func TestExportLeavesOutEffortsTheFileDoesNotTake(t *testing.T) {
+	data, err := Export(ExportInput{Projects: []CloudProject{{ID: "p1", Name: "api", Repo: "github.com/acme/api", Harness: "codex", Model: "gpt-5.6-terra", Effort: "minimal"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "# effort minimal left out: the file takes low, medium, high, xhigh, max") {
+		t.Fatalf("export:\n%s", data)
+	}
+	mustValidate(t, string(data))
+}

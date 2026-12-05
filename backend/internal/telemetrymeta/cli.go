@@ -350,6 +350,7 @@ var legacyActorlessUserCLICommands = map[string]struct{}{
 	"ao run ls":     {},
 	"ao run resume": {},
 	"ao run status": {},
+	"ao run usage":  {},
 	"ao up":         {},
 	"ao validate":   {},
 }

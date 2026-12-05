@@ -105,6 +105,7 @@ var Operations = []Operation{
 	{"getRun", http.MethodGet, "/api/cloud/v1/orgs/{orgId}/runs/{runId}"},
 	{"resumeRun", http.MethodPost, "/api/cloud/v1/orgs/{orgId}/runs/{runId}/resume"},
 	{"cancelRun", http.MethodPost, "/api/cloud/v1/orgs/{orgId}/runs/{runId}/cancel"},
+	{"listRunUsage", http.MethodGet, "/api/cloud/v1/orgs/{orgId}/usage/runs"},
 }
 
 // TokenSource returns the bearer token for the next request.

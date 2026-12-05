@@ -252,7 +252,9 @@ var yamlLineRE = regexp.MustCompile(`line (\d+)`)
 
 func yamlProblem(err error) Problem {
 	msg := strings.TrimPrefix(err.Error(), "yaml: ")
-	p := Problem{Severity: SeverityError, Message: "not valid YAML: " + msg}
+	// Every problem has a position; a YAML error that names no line is the
+	// file's start.
+	p := Problem{Pos: Pos{Line: 1, Column: 1}, Severity: SeverityError, Message: "not valid YAML: " + msg}
 	if m := yamlLineRE.FindStringSubmatch(msg); m != nil {
 		p.Line, _ = strconv.Atoi(m[1])
 		p.Column = 1
@@ -267,7 +269,7 @@ type decoder struct{ problems Problems }
 
 func posOf(n *yaml.Node) Pos {
 	if n == nil {
-		return Pos{}
+		return Pos{Line: 1, Column: 1}
 	}
 	return Pos{Line: n.Line, Column: n.Column}
 }

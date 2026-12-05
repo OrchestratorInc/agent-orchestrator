@@ -1999,7 +1999,7 @@ dir).
 ## Orchestrator file commands
 
 Each run of `ao init`, `ao validate`, `ao export`, `ao plan`, `ao up`,
-`ao run`, `ao run status`, `ao run resume` and `ao run cancel`
+`ao run`, `ao run status`, `ao run resume`, `ao run cancel` and `ao run usage`
 ([orchestrator-file.md](orchestrator-file.md)) sends one
 `ao.cli.oac_command` event. It goes the way the CLI's AO Cloud events go:
 through the local daemon when one runs, else straight to PostHog with the same
@@ -2008,7 +2008,7 @@ public key, under the same opt-out rules (Share usage analytics,
 
 | Property | Values |
 | --- | --- |
-| `command` | `init`, `validate`, `export`, `plan`, `up`, `run`, `run_status`, `run_resume`, `run_cancel` |
+| `command` | `init`, `validate`, `export`, `plan`, `up`, `run`, `run_status`, `run_resume`, `run_cancel`, `run_usage` |
 | `outcome` | `ok`, `failed`, `needs_user`, `usage_error` |
 | `error_code` | An AO Cloud error code, or `INVALID_FILE`, `PLAN_CONFLICT`, `UNKNOWN_RECIPE`, `ITEMS_NEEDED`, `ITEMS_FAILED`, `RUNS_DISABLED`, or a finished run's status for `run_status --watch` |
 | `projects`, `automations`, `recipes` | How many the file has |

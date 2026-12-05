@@ -79,7 +79,7 @@ func (c *checker) project(p *Project) {
 			c.add(p.Fields.At("env"), fmt.Sprintf("%s.env[%d]", base, i), SeverityError, "%s is reserved by AO Cloud (agent logins go in the agent's connection)", name)
 		}
 	}
-	c.model(p.Fields, base, p.Harness, p.Model, p.Effort)
+	c.model(p.Fields, p.Pos, base, p.Harness, p.Model, p.Effort)
 }
 
 func (c *checker) ref(a fields, base, project string) *Project {
@@ -136,11 +136,8 @@ func (c *checker) automation(a *Automation) {
 			c.add(a.Fields.At("prompt"), base+".prompt", SeverityError, "an automation prompt takes no {{...}} placeholders (found %s)", strings.Join(tokens, ", "))
 		}
 	}
-	model, effort := a.Model, a.Effort
-	if p != nil {
-		model, effort = firstSet(model, p.Model), firstSet(effort, p.Effort)
-	}
-	c.model(a.Fields, base, harness, model, effort)
+	eff := a.Effective(p)
+	c.model(a.Fields, a.Pos, base, harness, eff.Model, eff.Effort)
 }
 
 func (c *checker) recipe(r *Recipe) {
@@ -186,16 +183,14 @@ func (c *checker) recipe(r *Recipe) {
 		}
 		c.add(pos, base+".max_parallel", SeverityWarning, "is %d but the organization allows %d active sessions, so items will wait for a free slot", r.MaxParallel, c.opts.MaxActiveSessions)
 	}
-	model, effort := r.Model, r.Effort
-	if p != nil {
-		model, effort = firstSet(model, p.Model), firstSet(effort, p.Effort)
-	}
-	c.model(r.Fields, base, harness, model, effort)
+	eff := r.Effective(p)
+	c.model(r.Fields, r.Pos, base, eff.Harness, eff.Model, eff.Effort)
 }
 
 // model checks a model and effort against the harness's catalog when the CLI
-// could read it.
-func (c *checker) model(f fields, base, harness, model, effort string) {
+// could read it. A value the resource inherits is reported at the resource
+// (owner), so every problem has a line and column.
+func (c *checker) model(f fields, owner Pos, base, harness, model, effort string) {
 	catalog, ok := c.opts.Models[harness]
 	if !ok || model == "" {
 		return
@@ -209,7 +204,7 @@ func (c *checker) model(f fields, base, harness, model, effort string) {
 	}
 	pos := f.At("model")
 	if !f.Has("model") {
-		pos = Pos{}
+		pos = owner
 	}
 	if found == nil {
 		ids := make([]string, 0, len(catalog))

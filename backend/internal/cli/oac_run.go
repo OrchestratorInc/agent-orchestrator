@@ -64,7 +64,7 @@ func newRunCommand(c *commandContext) *cobra.Command {
 	cmd.Flags().BoolVar(&opts.dryRun, "dry-run", false, "Show the items and the estimate; start nothing")
 	cmd.Flags().StringArrayVar(&opts.items, "item", nil, "An item to run instead of the recipe's for_each (repeat it); needed for a glob when the repository is not checked out here")
 	cmd.Flags().StringVar(&opts.idempotencyKey, "idempotency-key", "", idempotencyKeyHelp)
-	cmd.AddCommand(newRunLsCommand(c, opts), newRunStatusCommand(c, opts), newRunResumeCommand(c, opts), newRunCancelCommand(c, opts))
+	cmd.AddCommand(newRunLsCommand(c, opts), newRunStatusCommand(c, opts), newRunResumeCommand(c, opts), newRunCancelCommand(c, opts), newRunUsageCommand(c, opts))
 	return cmd
 }
 
@@ -146,12 +146,8 @@ func (c *commandContext) prepareRecipe(cmd *cobra.Command, name string, opts *ru
 		return nil, exitError{code: 2, err: err}
 	}
 	ev.items = len(items)
-	return &recipeRun{
-		doc: doc, recipe: recipe, project: project, items: items,
-		harness: firstNonEmpty(recipe.Harness, project.Harness),
-		model:   firstNonEmpty(recipe.Model, project.Model),
-		effort:  firstNonEmpty(recipe.Effort, project.Effort),
-	}, nil
+	eff := recipe.Effective(project)
+	return &recipeRun{doc: doc, recipe: recipe, project: project, items: items, harness: eff.Harness, model: eff.Model, effort: eff.Effort}, nil
 }
 
 func (c *commandContext) runRecipe(cmd *cobra.Command, name string, opts *runOptions, ev *oacEvent) error {
@@ -980,5 +976,82 @@ func newRunCancelCommand(c *commandContext, opts *runOptions) *cobra.Command {
 	}
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "Cancel without asking")
 	cmd.Flags().StringVar(&idempotencyKey, "idempotency-key", "", idempotencyKeyHelp)
+	return cmd
+}
+
+// parseUsageTime reads --from and --to: RFC 3339, or a date (UTC midnight).
+func parseUsageTime(flag, value string) (time.Time, error) {
+	if t, err := time.Parse(time.RFC3339, value); err == nil {
+		return t, nil
+	}
+	if t, err := time.Parse(time.DateOnly, value); err == nil {
+		return t, nil
+	}
+	return time.Time{}, usageError{fmt.Errorf("--%s takes a date (2026-12-01) or an RFC 3339 time", flag)}
+}
+
+func newRunUsageCommand(c *commandContext, opts *runOptions) *cobra.Command {
+	var from, to string
+	cmd := &cobra.Command{
+		Use:   "usage",
+		Short: "Show the metered minutes of each cloud run in a time range",
+		Long: "Show the metered session minutes of each cloud run created in [--from, --to), newest\n" +
+			"first, for the usage report: recipe, project, minutes, sessions and who started it.\n" +
+			"Default: the last 30 days.",
+		Args: noArgs,
+		RunE: c.oacCommand("run_usage", func(cmd *cobra.Command, _ []string, ev *oacEvent) error {
+			end := c.now().UTC()
+			start := end.AddDate(0, 0, -30)
+			var err error
+			if strings.TrimSpace(to) != "" {
+				if end, err = parseUsageTime("to", to); err != nil {
+					return err
+				}
+			}
+			if strings.TrimSpace(from) != "" {
+				if start, err = parseUsageTime("from", from); err != nil {
+					return err
+				}
+			}
+			if !end.After(start) {
+				return usageError{errors.New("--to must be after --from")}
+			}
+			ctx := cmd.Context()
+			conn, err := c.connectRuns(ctx, opts)
+			if err != nil {
+				return err
+			}
+			rows, err := conn.client.ListRunUsage(ctx, conn.orgID, start, end)
+			if err != nil {
+				return runCallError(err)
+			}
+			ev.items = len(rows)
+			if opts.flags.cloud.json {
+				if rows == nil {
+					rows = []cloudapi.RunUsageRow{}
+				}
+				return writeJSON(cmd.OutOrStdout(), rows)
+			}
+			out := cmd.OutOrStdout()
+			if len(rows) == 0 {
+				_, err := fmt.Fprintf(out, "No runs from %s to %s.\n", start.Format(time.DateOnly), end.Format(time.DateOnly))
+				return err
+			}
+			tw := tabwriter.NewWriter(out, 0, 2, 2, ' ', 0)
+			_, _ = fmt.Fprintln(tw, "RUN\tRECIPE\tPROJECT\tMINUTES\tSESSIONS\tCREATED BY")
+			total := 0
+			for _, r := range rows {
+				total += r.Minutes
+				_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%d\t%s\n", r.RunID, r.Recipe, r.ProjectID, r.Minutes, r.Sessions, r.CreatedBy)
+			}
+			if err := tw.Flush(); err != nil {
+				return err
+			}
+			_, err = fmt.Fprintf(out, "%s, %d minutes from %s to %s.\n", plural(len(rows), "run"), total, start.Format(time.DateOnly), end.Format(time.DateOnly))
+			return err
+		}),
+	}
+	cmd.Flags().StringVar(&from, "from", "", "Start of the range, a date or RFC 3339 time (default: 30 days ago)")
+	cmd.Flags().StringVar(&to, "to", "", "End of the range, exclusive (default: now)")
 	return cmd
 }

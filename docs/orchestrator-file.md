@@ -117,7 +117,9 @@ letters, digits, `-` and `_`, and are at most 63 characters.
 
 Setup, Cleanup and environment variables are owner and admin settings in AO
 Cloud; `ao up` sends a field only when it changes, so a member can apply a file
-whose Setup already matches.
+whose Setup already matches. Signed in as a member, or with a service key (which acts
+as a member), `ao plan` marks a change to Setup or Cleanup as needing an
+owner or admin, and `ao up` refuses before writing anything (exit 3).
 
 ### automations
 
@@ -128,7 +130,7 @@ whose Setup already matches.
 | `timezone` | IANA timezone. Default: `UTC`, so the file means the same on every machine. |
 | `prompt` | Required. The prompt each run sends. No placeholders. |
 | `kind` | `worker`. AO Cloud automations run workers today; `orchestrator` is refused. |
-| `harness`, `model`, `effort` | Default: the project's. Automations run `claude-code`, `codex` or `cursor`. A new automation takes the project's model and effort; after that `ao up` keeps only the automation's own `model` and `effort` in step. |
+| `harness`, `model`, `effort` | Default: the project's. Automations run `claude-code`, `codex` or `cursor`. The project's model and effort apply only when the automation runs the project's harness: a new automation takes them; after that `ao up` keeps only the automation's own `model` and `effort` in step. |
 | `enabled` | `false` turns it off. Unset, `ao up` leaves it as it is. |
 | `max_runtime` | Longest a run may take, `5m` to `8h`. Default: `1h`. |
 | `name` | The cloud automation's display name. Default: the key. Automations are matched by it. |
@@ -145,7 +147,7 @@ whose Setup already matches.
 | `max_parallel` | Items running at once, 1 to 100. Default: 4. |
 | `budget` | Total session time across the run, such as `90m`, `8h` or `1h30m`. Nothing new starts once it is used. |
 | `kind` | `worker` (default) or `orchestrator`. |
-| `harness`, `model`, `effort` | Default: the project's. A cloud run needs a harness with Chat: `claude-code`, `codex` or `cursor`. |
+| `harness`, `model`, `effort` | Default: the project's. A cloud run needs a harness with Chat: `claude-code`, `codex` or `cursor`. The project's model and effort apply only when the recipe runs the project's harness. |
 | `checks` | Commands that must pass before a pull request is opened. |
 | `open_pr` | Ask each item for a pull request. Default: `true`. With `false`, an item is done when its first turn finishes. |
 
@@ -193,7 +195,10 @@ It exits 2 when the file has errors. Warnings (a task without `{{item}}`, a
 automations as an orchestrator file: repository, branch, agent defaults, Setup
 and Cleanup commands, environment variable names (never values), schedules
 (as cron when they fit), timezones and prompts. It writes no recipes. Standalone
-agents (one-off sessions) are left out.
+agents (one-off sessions) are left out. A model the harness does not offer (or
+an effort the model does not take) is left out with a comment, so the file
+always validates. `--json` prints the file as `orchestrator.json`; an `--out`
+ending in `.json` writes that form.
 
 ### ao plan
 
@@ -217,9 +222,11 @@ A resource another file manages is never taken over: the plan stops with exit 3.
 
 ### ao up
 
-`ao up [--yes] [--prune]` prints the plan, asks to confirm (without a terminal
-it needs `--yes`), then creates, updates and adopts in order (projects, then
-automations, then deletions with `--prune`, automations first). Running it
+`ao up [--yes] [--prune]` prints the plan and asks to confirm, then creates,
+updates and adopts in order (projects, then automations, then deletions with
+`--prune`, automations first). Without a terminal it needs `--yes`, and
+standard input that is not a terminal (a pipe, a file, /dev/null) counts as
+none; `ao run` and `ao run cancel` ask the same way. Running it
 again changes nothing. It never writes environment variable values; it lists
 the missing ones as `ao cloud project env set <project> NAME -`.
 
@@ -268,6 +275,8 @@ starts.
   items again. A run that used its budget resumes only with a new budget.
 - `ao run cancel <run-id> [--yes]` ends the run's running sessions (their
   transcripts and pull requests stay) and cancels the rest.
+- `ao run usage [--from] [--to]` lists the metered minutes of each run created in
+  the range (default: the last 30 days), for the usage report.
 
 `on: local` runs the queue on this machine's AO instead: the CLI starts each
 item as a session of the local project for the recipe's repository (add it with

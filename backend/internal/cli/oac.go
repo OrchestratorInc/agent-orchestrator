@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/charmbracelet/x/term"
 	"github.com/spf13/cobra"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/cloudapi"
@@ -182,10 +184,31 @@ func confirmOrRefuse(cmd *cobra.Command, yes bool, prompt string) (bool, error) 
 	if yes {
 		return true, nil
 	}
-	if !stdinIsInteractive(cmd.InOrStdin()) {
+	in := cmd.InOrStdin()
+	if !oacStdinIsTerminal(in) {
 		return false, exitError{code: 2, err: errors.New("no terminal to confirm in; pass --yes to go ahead")}
 	}
-	return confirm(cmd.InOrStdin(), cmd.OutOrStdout(), prompt, false)
+	if _, err := fmt.Fprint(cmd.OutOrStdout(), prompt+" [y/N] "); err != nil {
+		return false, err
+	}
+	line, err := bufio.NewReader(in).ReadString('\n')
+	if err != nil && line == "" {
+		return false, nil
+	}
+	switch strings.ToLower(strings.TrimSpace(line)) {
+	case "y", "yes":
+		return true, nil
+	}
+	return false, nil
+}
+
+// oacStdinIsTerminal reports whether in is a terminal. /dev/null (as under
+// `docker exec` without -t), pipes and files are not, so a script without
+// --yes is refused rather than read as a silent no. A variable so tests can
+// stand in a terminal.
+var oacStdinIsTerminal = func(in io.Reader) bool {
+	f, ok := in.(*os.File)
+	return ok && term.IsTerminal(f.Fd())
 }
 
 func newOACCommands(c *commandContext) []*cobra.Command {
@@ -607,11 +630,18 @@ func newExportCommand(c *commandContext) *cobra.Command {
 			if strings.TrimSpace(flags.cloud.org) != "" {
 				org = conn.orgID
 			}
-			data, err := oac.Export(oac.ExportInput{Org: org, Projects: st.state.Projects, Automations: st.state.Automations})
+			data, err := oac.Export(oac.ExportInput{Org: org, Projects: st.state.Projects, Automations: st.state.Automations, Models: exportCatalogs(ctx, conn, st.state)})
 			if err != nil {
 				return err
 			}
 			ev.counts(mustParse(data))
+			// --json, or an --out ending in .json, writes orchestrator.json.
+			asJSON := (strings.TrimSpace(out) == "" && flags.cloud.json) || strings.EqualFold(filepath.Ext(out), ".json")
+			if asJSON {
+				if data, err = oac.ExportJSON(data); err != nil {
+					return err
+				}
+			}
 			if strings.TrimSpace(out) == "" {
 				_, err = cmd.OutOrStdout().Write(data)
 				return err
@@ -631,7 +661,7 @@ func newExportCommand(c *commandContext) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&flags.cloud.org, "org", "", "Organization id or slug (default: the active one); written into the file when given")
 	cmd.Flags().StringVar(&flags.cloud.cloudURL, "cloud-url", "", "Orchestrator Cloud API URL (default: the one you signed in to)")
-	cmd.Flags().BoolVar(&flags.cloud.json, "json", false, "Print JSON (with --out)")
+	cmd.Flags().BoolVar(&flags.cloud.json, "json", false, "Print the file as JSON (orchestrator.json); with --out, print a JSON summary")
 	cmd.Flags().StringVar(&out, "out", "", "Write to this file instead of stdout")
 	cmd.Flags().BoolVar(&force, "force", false, "Overwrite --out if it exists")
 	return cmd
@@ -648,6 +678,9 @@ type oacPlanned struct {
 	// markers says AO Cloud records managedBy here (the runs feature): without
 	// it ao up matches by repository and name, adopts nothing and cannot prune.
 	markers bool
+	// caller names a caller who may not change admin-only settings ("a service
+	// key", "a member"); empty for an owner or admin.
+	caller string
 }
 
 func (c *commandContext) planOAC(cmd *cobra.Command, flags *oacFlags, prune bool, ev *oacEvent) (*oacPlanned, error) {
@@ -673,7 +706,7 @@ func (c *commandContext) planOAC(cmd *cobra.Command, flags *oacFlags, prune bool
 	if err != nil {
 		return nil, err
 	}
-	markers := c.cloudRecordsMarkers(ctx, conn)
+	markers, admin, who := c.orgAccess(ctx, conn)
 	if prune && !markers {
 		ev.errorCode = "MARKERS_UNSUPPORTED"
 		return nil, exitError{code: 2, err: errors.New("--prune needs AO Cloud to record which file manages what (the runs feature), and this organization does not; nothing was planned")}
@@ -695,7 +728,13 @@ func (c *commandContext) planOAC(cmd *cobra.Command, flags *oacFlags, prune bool
 			}
 		}
 	}
-	return &oacPlanned{doc: doc, conn: conn, state: st, plan: plan, markers: markers}, nil
+	if !admin {
+		for i := range plan.Changes {
+			ch := &plan.Changes[i]
+			ch.NeedsAdmin = (ch.Action == oac.ActionCreate || ch.Action == oac.ActionUpdate) && len(ch.AdminFields()) > 0
+		}
+	}
+	return &oacPlanned{doc: doc, conn: conn, state: st, plan: plan, markers: markers, caller: who}, nil
 }
 
 type planOutput struct {
@@ -782,6 +821,9 @@ func writePlan(w io.Writer, planned *oacPlanned) error {
 		case oac.ActionOrphan:
 			note = "no longer in the file; kept (ao up --prune deletes it)"
 		}
+		if ch.NeedsAdmin {
+			note += " (needs an organization owner or admin: " + strings.Join(ch.AdminFields(), ", ") + ")"
+		}
 		fmt.Fprintf(&b, "  %s %s %s: %s\n", symbol, ch.Type, label, note)
 		for _, d := range ch.Diffs {
 			if d.From == "" {
@@ -793,6 +835,9 @@ func writePlan(w io.Writer, planned *oacPlanned) error {
 	}
 	if shown == 0 {
 		b.WriteString("  No changes: AO Cloud matches the file.\n")
+	}
+	if admin := adminChanges(plan); len(admin) > 0 {
+		fmt.Fprintf(&b, "\nSigned in as %s, ao up refuses: %s. Run it signed in as an organization owner or admin.\n", planned.caller, strings.Join(admin, "; "))
 	}
 	if len(plan.MissingEnv) > 0 {
 		b.WriteString("\n")
@@ -834,6 +879,17 @@ func newUpCommand(c *commandContext) *cobra.Command {
 			}
 			out := cmd.OutOrStdout()
 			counts := countsOf(planned.plan)
+			if admin := adminChanges(planned.plan); len(admin) > 0 {
+				// Refuse before writing anything: a half-applied file is worse
+				// than none.
+				ev.errorCode = "ADMIN_REQUIRED"
+				if !flags.cloud.json {
+					if err := writePlan(out, planned); err != nil {
+						return err
+					}
+				}
+				return exitError{code: 3, err: fmt.Errorf("nothing applied: as %s you may not make %s; run ao up signed in as an organization owner or admin", planned.caller, strings.Join(admin, "; "))}
+			}
 			if counts.Create+counts.Update+counts.Adopt+counts.Delete == 0 {
 				if flags.cloud.json {
 					return writeJSON(out, upOutput{File: planned.doc.display, OrgID: planned.conn.orgID, Applied: []appliedChange{}})
@@ -920,10 +976,63 @@ type appliedChange struct {
 	ID     string     `json:"id"`
 }
 
-// cloudRecordsMarkers reports whether AO Cloud records managedBy for the
-// organization: it does where the offering lists runs (AO_CLOUD_RUNS), and
-// refuses the field elsewhere.
-func (c *commandContext) cloudRecordsMarkers(ctx context.Context, conn *cloudConn) bool {
-	features, err := conn.client.OrgFeatures(ctx, conn.orgID)
-	return err == nil && slices.Contains(features, "runs")
+// orgAccess reads, in one call, whether AO Cloud records managedBy for the
+// organization (it does where the offering lists runs, AO_CLOUD_RUNS, and
+// refuses the field elsewhere) and whether the caller may change admin-only
+// settings: an owner or admin signed in as a person. A service key acts as a
+// member. When /me cannot be read the CLI does not guess against the caller:
+// AO Cloud refuses what it must.
+func (c *commandContext) orgAccess(ctx context.Context, conn *cloudConn) (markers, admin bool, who string) {
+	access, err := conn.client.OrgAccess(ctx, conn.orgID)
+	if err != nil {
+		return false, true, ""
+	}
+	markers = slices.Contains(access.Features, "runs")
+	switch {
+	case access.AuthKind == "service_key":
+		return markers, false, "a service key"
+	case access.Role == "owner" || access.Role == "admin" || access.Role == "":
+		return markers, true, ""
+	}
+	return markers, false, "a member"
+}
+
+// exportCatalogs reads the model catalog of each harness the cloud's projects
+// and automations use, so ao export leaves out a model a harness does not
+// offer. A catalog it cannot read is left out (nothing is dropped then).
+func exportCatalogs(ctx context.Context, conn *cloudConn, st oac.State) map[string][]oac.Model {
+	harnesses := map[string]bool{}
+	for _, p := range st.Projects {
+		if p.Harness != "" && p.Model != "" {
+			harnesses[p.Harness] = true
+		}
+	}
+	for _, a := range st.Automations {
+		if a.Harness != "" && a.Model != "" {
+			harnesses[a.Harness] = true
+		}
+	}
+	out := map[string][]oac.Model{}
+	for harness := range harnesses {
+		models, err := conn.client.UserAgentModels(ctx, conn.orgID, harness)
+		if err != nil || len(models) == 0 {
+			continue
+		}
+		for _, m := range models {
+			out[harness] = append(out[harness], oac.Model{ID: m.ID, Efforts: m.Efforts})
+		}
+	}
+	return out
+}
+
+// adminChanges names the plan's changes that need an organization owner or
+// admin, such as "project api (setup, cleanup)".
+func adminChanges(plan *oac.Plan) []string {
+	var out []string
+	for _, ch := range plan.Changes {
+		if ch.NeedsAdmin {
+			out = append(out, fmt.Sprintf("%s %s (%s)", ch.Type, ch.Key, strings.Join(ch.AdminFields(), ", ")))
+		}
+	}
+	return out
 }

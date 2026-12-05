@@ -1,8 +1,11 @@
 package oac
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -14,6 +17,10 @@ type ExportInput struct {
 	Org         string
 	Projects    []CloudProject
 	Automations []CloudAutomation
+	// Models are the harnesses' catalogs, when the CLI could read them: a
+	// model the harness does not offer (or an effort the model does not
+	// take) is left out with a comment, so the file always validates.
+	Models map[string][]Model
 }
 
 var slugRE = regexp.MustCompile(`[^a-z0-9]+`)
@@ -75,12 +82,7 @@ func Export(in ExportInput) ([]byte, error) {
 			if p.Harness != "" {
 				addScalar(n, "harness", p.Harness, "!!str")
 			}
-			if p.Model != "" {
-				addScalar(n, "model", p.Model, "!!str")
-			}
-			if p.Effort != "" {
-				addScalar(n, "effort", p.Effort, "!!str")
-			}
+			addModel(n, in.Models, p.Harness, p.Model, p.Effort)
 			if len(p.Setup) > 0 {
 				addList(n, "setup", p.Setup)
 			}
@@ -89,7 +91,9 @@ func Export(in ExportInput) ([]byte, error) {
 			}
 			if len(p.EnvNames) > 0 {
 				addList(n, "env", p.EnvNames)
-				n.Content[len(n.Content)-2].LineComment = "names only; set values with `ao cloud project env set`"
+				// On the value: a key's line comment is written after the whole
+				// value, which lands it on the next line.
+				n.Content[len(n.Content)-1].LineComment = "names only; set values with `ao cloud project env set`"
 			}
 			addNode(projects, key, n)
 		}
@@ -118,12 +122,7 @@ func Export(in ExportInput) ([]byte, error) {
 		if a.Harness != "" {
 			addScalar(n, "harness", a.Harness, "!!str")
 		}
-		if a.Model != "" {
-			addScalar(n, "model", a.Model, "!!str")
-		}
-		if a.Effort != "" {
-			addScalar(n, "effort", a.Effort, "!!str")
-		}
+		addModel(n, in.Models, a.Harness, a.Model, a.Effort)
 		if !a.Enabled {
 			addScalar(n, "enabled", "false", "!!bool")
 		}
@@ -173,4 +172,122 @@ func addList(m *yaml.Node, key string, values []string) {
 		}
 	}
 	addNode(m, key, list)
+}
+
+// addModel writes a model and effort, leaving out what the harness's catalog
+// (when known) does not offer, with a comment saying so.
+func addModel(n *yaml.Node, models map[string][]Model, harness, model, effort string) {
+	catalog, known := models[harness]
+	if model != "" && known {
+		var found *Model
+		for i := range catalog {
+			if catalog[i].ID == model {
+				found = &catalog[i]
+				break
+			}
+		}
+		if found == nil {
+			n.Content[len(n.Content)-1].LineComment = fmt.Sprintf("model %s left out: %s does not offer it", model, harness)
+			return
+		}
+		if effort != "" && len(found.Efforts) > 0 && !slices.Contains(found.Efforts, effort) {
+			addScalar(n, "model", model, "!!str")
+			n.Content[len(n.Content)-1].LineComment = fmt.Sprintf("effort %s left out: %s does not take it", effort, model)
+			return
+		}
+	}
+	if model != "" {
+		addScalar(n, "model", model, "!!str")
+	}
+	switch {
+	case effort == "":
+	case slices.Contains(Efforts, effort):
+		addScalar(n, "effort", effort, "!!str")
+	default:
+		// AO Cloud knows efforts (none, minimal, ultra) the file does not.
+		n.Content[len(n.Content)-1].LineComment = fmt.Sprintf("effort %s left out: the file takes %s", effort, strings.Join(Efforts, ", "))
+	}
+}
+
+// ExportJSON writes an exported file as orchestrator.json: the same
+// content, keys in the same order, with $schema for editors.
+func ExportJSON(yamlData []byte) ([]byte, error) {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(yamlData, &doc); err != nil {
+		return nil, err
+	}
+	if len(doc.Content) != 1 {
+		return nil, fmt.Errorf("not one YAML document")
+	}
+	var b bytes.Buffer
+	b.WriteString("{\n  \"$schema\": ")
+	writeJSONString(&b, SchemaURL)
+	root := doc.Content[0]
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		b.WriteString(",\n  ")
+		writeJSONString(&b, root.Content[i].Value)
+		b.WriteString(": ")
+		if err := writeJSONNode(&b, root.Content[i+1], "  "); err != nil {
+			return nil, err
+		}
+	}
+	b.WriteString("\n}\n")
+	return b.Bytes(), nil
+}
+
+func writeJSONString(b *bytes.Buffer, s string) {
+	data, _ := json.Marshal(s)
+	b.Write(data)
+}
+
+func writeJSONNode(b *bytes.Buffer, n *yaml.Node, indent string) error {
+	inner := indent + "  "
+	switch n.Kind {
+	case yaml.MappingNode:
+		if len(n.Content) == 0 {
+			b.WriteString("{}")
+			return nil
+		}
+		b.WriteString("{")
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			if i > 0 {
+				b.WriteString(",")
+			}
+			b.WriteString("\n" + inner)
+			writeJSONString(b, n.Content[i].Value)
+			b.WriteString(": ")
+			if err := writeJSONNode(b, n.Content[i+1], inner); err != nil {
+				return err
+			}
+		}
+		b.WriteString("\n" + indent + "}")
+	case yaml.SequenceNode:
+		if len(n.Content) == 0 {
+			b.WriteString("[]")
+			return nil
+		}
+		b.WriteString("[")
+		for i, item := range n.Content {
+			if i > 0 {
+				b.WriteString(",")
+			}
+			b.WriteString("\n" + inner)
+			if err := writeJSONNode(b, item, inner); err != nil {
+				return err
+			}
+		}
+		b.WriteString("\n" + indent + "]")
+	case yaml.ScalarNode:
+		switch n.Tag {
+		case "!!int", "!!bool":
+			b.WriteString(n.Value)
+		case "!!null":
+			b.WriteString("null")
+		default:
+			writeJSONString(b, n.Value)
+		}
+	default:
+		return fmt.Errorf("unexpected YAML node kind %d", n.Kind)
+	}
+	return nil
 }
