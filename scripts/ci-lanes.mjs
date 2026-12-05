@@ -14,7 +14,8 @@ export const LANES = {
   // The app copies the desktop's harness marks; its parity test reads them and the daemon's harness list.
   mobile: [/^packages\/(mobile|shared)\//, /^frontend\/src\/renderer\/(assets\/agents\/|components\/AgentAvatar\.tsx$)/, /^backend\/internal\/domain\/harness\.go$/],
   'mac-native': [/^frontend\/native\//, /^frontend\/scripts\/build-(mac|update|wake|dictation)/, /^frontend\/assets\/(icon\.icns$|dmg\/)/],
-  config: [/^\.github\//, /^scripts\//],
+  // scripts/check-agent-rules.mjs guards agent docs, skill stubs, CLI imports and shipped migrations.
+  config: [/^\.github\//, /^scripts\//, /^(AGENTS|CLAUDE|DESIGN|ICONS|CONTEXT)\.md$/, /^\.(agents|claude)\//, /^backend\/internal\/cli\/[^/]+\.go$/, /^backend\/internal\/storage\/sqlite\/migrations\//],
 };
 
 export const FRONTEND_WORKFLOW_LANES = ['frontend', 'docs', 'boundary', 'cloud', 'product-ui', 'mac-native'];

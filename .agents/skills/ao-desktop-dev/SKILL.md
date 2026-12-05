@@ -163,6 +163,12 @@ Once one PR merges, prefer rebasing the remaining PR onto current `main`; the no
   first one's daemon to take the port.
 - After merging `main`, `npm run dev` re-syncs `node_modules` with `package-lock.json` on its own before building. If the window still shows a Vite `Failed to resolve import` overlay for a package the merge added, stop the app, run `npm ci` in `frontend/`, and relaunch.
 - An inherited `AO_DATA_DIR` changes dev mode from isolated data to real data. Always choose and report the mode instead of inheriting it accidentally.
+- Never symlink another checkout's `node_modules`. React then resolves from two physical paths (black window, `Invalid hook call` / `useSyncExternalStore` errors) and the Vite optimizer writes into the other checkout. `npm run dev:warm` never symlinks; it clones a byte-identical install from `~/.ao/warm` or runs a real `npm ci`.
+- For reviewing a PR branch, use a separate worktree (`git worktree add /tmp/ao-lab <branch>`) with scratch `AO_DATA_DIR`, never the invoking working tree, which may hold unrelated uncommitted work.
+- `predev` (`frontend/scripts/dev-prepare.mjs`) caches each output by input hash under `~/.ao/build-cache`. `AO_DEV_BUILD_CACHE=0` disables the cache; `AO_DEV_DAEMON_REUSE=<path to ao>` copies an existing daemon binary and is only safe when the backend is unchanged.
+- Blank window: set `ELECTRON_ENABLE_LOGGING=1` so renderer console errors land in the launcher's stdout. A missing-dependency warning for a lazily imported module such as `mermaid` is informational.
+- `pkill -f electron-forge` leaves the Electron main process (cmdline `Electron .`) running, and the next launch exits silently. Stop the exact main process for this checkout.
+- To warm every new AO session, add the project setup step `cd frontend && (npm run dev:warm || echo "dev:warm failed; run npm ci in frontend/")`; a failing setup step blocks session start, hence the fallback.
 - Repeated `/healthz/` 404 entries from external probes can be noisy; readiness is determined by Electron's daemon status and successful API traffic, not by log volume.
 
 ## Completion report

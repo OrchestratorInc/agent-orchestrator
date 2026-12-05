@@ -36,7 +36,16 @@ test('CI retarget re-runs a PR that moves to any tested base', () => {
 });
 
 test('a docs-only PR runs no lanes', () => {
-  assert.deepEqual(pickLanes(pr(['README.md', 'docs/ci.md', 'AGENTS.md'])).lanes, []);
+  assert.deepEqual(pickLanes(pr(['README.md', 'docs/ci.md'])).lanes, []);
+});
+
+test('agent instructions, skills, CLI imports and migrations run the agent-rules check', () => {
+  for (const file of ['AGENTS.md', 'CLAUDE.md', 'DESIGN.md', '.agents/skills/x/SKILL.md', '.claude/skills/x/SKILL.md']) {
+    assert.deepEqual(pickLanes(pr([file])).lanes, ['config'], file);
+  }
+  assert.ok(pickLanes(pr(['backend/internal/cli/send.go'])).lanes.includes('config'));
+  assert.ok(pickLanes(pr(['backend/internal/storage/sqlite/migrations/0001_init.sql'])).lanes.includes('config'));
+  assert.ok(!pickLanes(pr(['backend/internal/cli/send_test.go/x'])).lanes.includes('config'));
 });
 
 test('drafts and stacked PRs from forks', () => {
