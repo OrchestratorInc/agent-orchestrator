@@ -32,7 +32,10 @@ function bootCloudPage({ framed = true } = {}) {
 		emitDocument("click", event);
 		return event;
 	};
-	return { page, postMessage, windowEvents, context, click };
+	const rangeBox = (rect: DOMRect) => {
+		(frame.contentWindow as unknown as { Range: typeof Range }).Range.prototype.getBoundingClientRect = () => rect;
+	};
+	return { page, postMessage, windowEvents, context, click, rangeBox };
 }
 
 afterEach(() => document.body.replaceChildren());
@@ -86,5 +89,51 @@ describe("comment mode on a cloud page (pagecomments.Script)", () => {
 	it("does nothing when the page is opened on its own", () => {
 		const cloud = bootCloudPage({ framed: false });
 		expect(cloud.windowEvents.has("message")).toBe(false);
+	});
+
+	it("quotes a picked element's text by the rule its pin is found by, without a script's text", () => {
+		const cloud = bootCloudPage();
+		const section = cloud.page.createElement("section");
+		section.innerHTML = `<p>Revenue</p><script type="application/json">{"q3": 12}</script>`;
+		cloud.page.body.append(section);
+		section.getBoundingClientRect = () => new DOMRect(0, 0, 400, 200);
+		cloud.context({ comments: { on: true, picking: true, marks: [] } });
+		cloud.click(section);
+		expect(cloud.postMessage).toHaveBeenCalledWith(expect.objectContaining({
+			method: "ao/commentPick",
+			params: expect.objectContaining({ text: "Revenue", tag: "section" }),
+		}), "*");
+	});
+
+	it("scrolls a reveal into view once its text appears, and not again for the same reveal", () => {
+		const cloud = bootCloudPage();
+		cloud.rangeBox(new DOMRect(10, 900, 200, 20));
+		const marks = [{ id: "c1", n: 1, quote: "Late section" }];
+		cloud.context({ comments: { on: true, picking: false, marks, reveal: "c1" } });
+		expect(cloud.postMessage).toHaveBeenCalledWith(expect.objectContaining({ method: "ao/commentRect", params: { id: "c1", rect: null } }), "*");
+		const heading = cloud.page.createElement("h2");
+		heading.textContent = "Late section";
+		const scrollIntoView = vi.fn();
+		heading.scrollIntoView = scrollIntoView;
+		cloud.page.body.append(heading);
+		cloud.windowEvents.get("resize")?.({});
+		expect(scrollIntoView).toHaveBeenCalledTimes(1);
+		cloud.context({ comments: { on: true, picking: false, marks, reveal: "c1" } });
+		cloud.windowEvents.get("resize")?.({});
+		expect(scrollIntoView).toHaveBeenCalledTimes(1);
+	});
+
+	it("sends the picked element's new place when a resize moves it", () => {
+		const cloud = bootCloudPage();
+		const heading = cloud.page.createElement("h2");
+		heading.textContent = "Root cause";
+		cloud.page.body.append(heading);
+		let top = 20;
+		heading.getBoundingClientRect = () => new DOMRect(10, top, 200, 24);
+		cloud.context({ comments: { on: true, picking: true, marks: [] } });
+		cloud.click(heading);
+		top = 140;
+		cloud.windowEvents.get("resize")?.({});
+		expect(cloud.postMessage).toHaveBeenCalledWith({ jsonrpc: "2.0", method: "ao/commentPickRect", params: { rect: { x: 10, y: 140, w: 200, h: 24 } } }, "*");
 	});
 });

@@ -21,6 +21,8 @@ function createCommentMode(notify, zoomOf) {
     // (ao/commentEscape) while the host has comments on, as the page has focus.
     var commentOn = false, picking = false, accent = "#3b82f6", tint = "rgba(59,130,246,0.14)";
     var marks = [], revealId = null, markLayer = null, pickBox = null, hovered = null, picked = null, commentStyle = null;
+    // A new reveal scrolls its text into view once, when that text is first found: it may render after the reveal.
+    var scrollPending = false;
     function commentUi(node) {
       return node && node.closest && node.closest("[data-ao-comment-ui]");
     }
@@ -82,20 +84,32 @@ function createCommentMode(notify, zoomOf) {
     }
     // The page's text without whitespace, each character with its place: built
     // once per redraw and shared by every mark's search.
-    function textIndex() {
-      var text = "", at = [];
-      if (!document.body) return { text: text, at: at };
-      var walker = document.createTreeWalker(document.body, 4); // NodeFilter.SHOW_TEXT
+    // The text nodes under root that count as the page's text: not a script's or
+    // style's, nor comment mode's own. A pick quotes by the same rule, so its pin is found again.
+    function eachPageText(root, visit) {
+      var walker = document.createTreeWalker(root, 4); // NodeFilter.SHOW_TEXT
       for (var node = walker.nextNode(); node; node = walker.nextNode()) {
         if (commentUi(node.parentElement)) continue;
         var tag = node.parentElement && node.parentElement.localName;
         if (tag === "script" || tag === "style") continue;
+        visit(node);
+      }
+    }
+    function pageTextOf(el) {
+      var text = "";
+      eachPageText(el, function (node) { text += node.data; });
+      return text;
+    }
+    function textIndex() {
+      var text = "", at = [];
+      if (!document.body) return { text: text, at: at };
+      eachPageText(document.body, function (node) {
         for (var i = 0; i < node.data.length; i++) {
           if (/\s/.test(node.data[i])) continue;
           text += node.data[i];
           at.push([node, i]);
         }
-      }
+      });
       return { text: text, at: at };
     }
     // The first range whose text reads as quote, ignoring whitespace.
@@ -118,7 +132,13 @@ function createCommentMode(notify, zoomOf) {
       window.requestAnimationFrame(function () {
         marksScheduled = false;
         drawMarks();
+        // A resize or a change to the page may move the picked element too.
+        reportPicked();
       });
+    }
+    // The new comment's box follows the element it was opened on.
+    function reportPicked() {
+      if (picked && picked.isConnected) notify("ao/commentPickRect", { rect: boxOf(picked.getBoundingClientRect()) });
     }
     function drawMarks() {
       if (!markLayer) return;
@@ -151,6 +171,11 @@ function createCommentMode(notify, zoomOf) {
         if (ranges.length) highlights.set("ao-comment", new window.Highlight(...ranges));
         else highlights.delete("ao-comment");
       }
+      if (revealed && scrollPending) {
+        scrollPending = false;
+        var target = revealed.startContainer.parentElement;
+        if (target) target.scrollIntoView({ block: "center", behavior: "smooth" });
+      }
       if (revealId) notify("ao/commentRect", { id: revealId, rect: revealed ? boxOf(revealed.getBoundingClientRect()) : null });
     }
     function applyComments(c) {
@@ -165,16 +190,12 @@ function createCommentMode(notify, zoomOf) {
         return m && typeof m.id === "string" && typeof m.quote === "string" && typeof m.n === "number";
       }) : [];
       var nextReveal = commentOn && typeof c.reveal === "string" ? c.reveal : null;
-      var newlyRevealed = nextReveal && nextReveal !== revealId;
+      if (!nextReveal) scrollPending = false;
+      else if (nextReveal !== revealId) scrollPending = true;
       revealId = nextReveal;
       if (!picking) showPickBox(null);
       paintCommentStyle();
       drawMarks();
-      if (newlyRevealed) {
-        var range = findQuote((marks.filter(function (m) { return m.id === revealId; })[0] || {}).quote);
-        var target = range && range.startContainer.parentElement;
-        if (target) target.scrollIntoView({ block: "center", behavior: "smooth" });
-      }
     }
     document.addEventListener("mousemove", function (e) {
       if (picking) showPickBox(pickable(e.target));
@@ -203,7 +224,7 @@ function createCommentMode(notify, zoomOf) {
       picked = el;
       // Its text as the page holds it, so findQuote finds it again for the pin; an element
       // with no text (an image, a chart) sends its name instead, and is told by that.
-      var text = (el.textContent || "").replace(/\s+/g, " ").trim();
+      var text = pageTextOf(el).replace(/\s+/g, " ").trim();
       var name = text ? "" : (el.getAttribute("alt") || el.getAttribute("aria-label") || el.getAttribute("title") || "").replace(/\s+/g, " ").trim();
       notify("ao/commentPick", { text: text.slice(0, 600), name: name.slice(0, 200), tag: el.localName, rect: boxOf(el.getBoundingClientRect()) });
     }, true);
@@ -214,8 +235,7 @@ function createCommentMode(notify, zoomOf) {
       if (picking && hovered) showPickBox(hovered);
       // Any scroller may move the commented text, the page's or one inside it.
       if (revealId || marks.length) scheduleMarks();
-      // The new comment's box follows the element it was opened on.
-      if (picked && picked.isConnected) notify("ao/commentPickRect", { rect: boxOf(picked.getBoundingClientRect()) });
+      reportPicked();
     }, { passive: true, capture: true });
     window.addEventListener("resize", scheduleMarks);
     // A page that changes all the time (a counter, an animation) redraws the
@@ -223,7 +243,7 @@ function createCommentMode(notify, zoomOf) {
     var mutationTimer = null;
     if (window.MutationObserver) {
       new window.MutationObserver(function (list) {
-        if (mutationTimer !== null || !commentOn || (!marks.length && !revealId)) return;
+        if (mutationTimer !== null || !commentOn || (!marks.length && !revealId && !picked)) return;
         for (var i = 0; i < list.length; i++) {
           if (commentUi(list[i].target)) continue;
           mutationTimer = window.setTimeout(function () {
