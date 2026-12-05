@@ -576,13 +576,14 @@ holdout: nothing is scheduled, and the same events are sent.
 | --- | --- |
 | `nudge_arm` | `treatment`, `holdout` |
 | `nudge_template` | `worker_finished`, `worker_started`, `never_started`, `generic` |
+| `nudge_variant` | Which wording of the template (its id in `next-day-nudge-copy.ts`), fixed per install by a hash of `install_id`; `never_started` has `give_task`, `try_artifacts`, `real_repo` |
 | `nudge_outcome` | `scheduled`, `holdout`, `unsupported` (no systemd-run, no APNs token or no sender configured), `failed` |
 | `nudge_trigger` | `quit`, `hidden_to_tray` |
 | `nudge_due_at` | When it is due (ISO 8601) |
 | `hours_until_due` | Hours from the quit |
 
 `ao.app.next_day_nudge_returned`, at the next launch or window after one was
-recorded: `nudge_arm`, `nudge_template`, `nudge_outcome`, `nudge_due_at`,
+recorded: `nudge_arm`, `nudge_template`, `nudge_variant`, `nudge_outcome`, `nudge_due_at`,
 `nudge_was_due` (whether the return came after it was due) and
 `hours_since_quit`. Day-2 return by arm is the measure of the nudge.
 

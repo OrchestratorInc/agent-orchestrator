@@ -18,6 +18,7 @@ import {
 	NEXT_DAY_NUDGE_COPY,
 	NUDGE_BODY_MAX,
 	NUDGE_TITLE_MAX,
+	type NudgeCopy,
 	type NudgeTemplateId,
 } from "../shared/next-day-nudge-copy";
 
@@ -124,6 +125,8 @@ export function latestWorkerFrom(sessions: unknown): LatestWorker | undefined {
 
 export interface RenderedNudge {
 	template: NudgeTemplateId;
+	/** Which wording of the template was used (NudgeCopy.id). */
+	variant: string;
 	title: string;
 	body: string;
 	link?: string;
@@ -147,7 +150,17 @@ function fill(template: string, slots: Record<string, string>): string | undefin
 /** Stands in for the worker's title when the text leaves the machine (macOS APNs): titles come from prompts, which AO does not send. */
 export const PRIVATE_TASK_LABEL = "Your last task";
 
-export function renderNudge(facts: DayOneFacts, copy = NEXT_DAY_NUDGE_COPY, options: { localOnly: boolean } = { localOnly: true }): RenderedNudge {
+/** One of the template's variants, fixed per install. */
+export function pickVariant(variants: readonly NudgeCopy[], installId: string): NudgeCopy {
+	const index = createHash("sha256").update(`next-day-nudge-variant:${installId}`).digest().readUInt32BE(0) % variants.length;
+	return variants[index];
+}
+
+export function renderNudge(
+	facts: DayOneFacts,
+	copy: Record<NudgeTemplateId, readonly NudgeCopy[]> = NEXT_DAY_NUDGE_COPY,
+	options: { localOnly: boolean; installId?: string } = { localOnly: true },
+): RenderedNudge {
 	const worker = facts.latestWorker;
 	let template: NudgeTemplateId = "generic";
 	if (worker) template = worker.finished ? "worker_finished" : "worker_started";
@@ -155,13 +168,17 @@ export function renderNudge(facts: DayOneFacts, copy = NEXT_DAY_NUDGE_COPY, opti
 	const slots: Record<string, string> = worker
 		? { task: worker.title && !options.localOnly ? PRIVATE_TASK_LABEL : clip(worker.title, 40), agent: worker.agent, minutes: worker.minutes > 0 ? String(worker.minutes) : "" }
 		: {};
-	const title = fill(copy[template].title, slots);
-	const body = fill(copy[template].body, slots);
+	const installId = options.installId ?? "";
+	const chosen = pickVariant(copy[template], installId);
+	const title = fill(chosen.title, slots);
+	const body = fill(chosen.body, slots);
 	if (title === undefined || body === undefined) {
-		return { template: "generic", title: clip(copy.generic.title, NUDGE_TITLE_MAX), body: clip(copy.generic.body, NUDGE_BODY_MAX) };
+		const fallback = pickVariant(copy.generic, installId);
+		return { template: "generic", variant: fallback.id, title: clip(fallback.title, NUDGE_TITLE_MAX), body: clip(fallback.body, NUDGE_BODY_MAX) };
 	}
 	return {
 		template,
+		variant: chosen.id,
 		title: clip(title, NUDGE_TITLE_MAX),
 		body: clip(body, NUDGE_BODY_MAX),
 		...(worker?.link && options.localOnly ? { link: worker.link } : {}),
@@ -350,6 +367,7 @@ export function createApnsNudgeScheduler(deps: {
 export interface NudgeRecord {
 	arm: NudgeArm;
 	template: NudgeTemplateId;
+	variant?: string;
 	outcome: ScheduleOutcome | "holdout";
 	sendAtMs: number;
 	scheduledAtMs: number;
@@ -383,6 +401,7 @@ export function createNextDayNudge(deps: NextDayNudgeDeps) {
 			await deps.track(NUDGE_RETURNED_EVENT, {
 				nudge_arm: record.arm,
 				nudge_template: record.template,
+				...(record.variant ? { nudge_variant: record.variant } : {}),
 				nudge_outcome: record.outcome,
 				nudge_due_at: new Date(record.sendAtMs).toISOString(),
 				nudge_was_due: now >= record.sendAtMs,
@@ -398,14 +417,15 @@ export function createNextDayNudge(deps: NextDayNudgeDeps) {
 				const arm = nudgeArm(deps.installId);
 				const facts = await deps.readFacts().catch(() => ({}) as DayOneFacts);
 				// Only macOS sends the text off the machine (to the APNs sender).
-				const rendered = renderNudge(facts, undefined, { localOnly: deps.platform !== "darwin" });
+				const rendered = renderNudge(facts, undefined, { localOnly: deps.platform !== "darwin", installId: deps.installId });
 				const nudge: ScheduledNudge = { ...rendered, sendAtMs: nudgeSendAt(now) };
 				let outcome: NudgeRecord["outcome"] = "holdout";
 				if (arm === "treatment") outcome = deps.scheduler ? await deps.scheduler.schedule(nudge) : "unsupported";
-				await deps.writeRecord({ arm, template: rendered.template, outcome, sendAtMs: nudge.sendAtMs, scheduledAtMs: now }).catch(() => undefined);
+				await deps.writeRecord({ arm, template: rendered.template, variant: rendered.variant, outcome, sendAtMs: nudge.sendAtMs, scheduledAtMs: now }).catch(() => undefined);
 				await deps.track(NUDGE_SCHEDULED_EVENT, {
 					nudge_arm: arm,
 					nudge_template: rendered.template,
+					nudge_variant: rendered.variant,
 					nudge_outcome: outcome,
 					nudge_trigger: trigger,
 					nudge_due_at: new Date(nudge.sendAtMs).toISOString(),

@@ -17,6 +17,7 @@ import {
 	type NudgeRecord,
 	type NudgeScheduler,
 } from "./next-day-nudge";
+import { NEXT_DAY_NUDGE_COPY, NUDGE_BODY_MAX, NUDGE_TITLE_MAX } from "../shared/next-day-nudge-copy";
 
 const HOUR = 3_600_000;
 
@@ -80,14 +81,14 @@ describe("latestWorkerFrom", () => {
 
 describe("renderNudge", () => {
 	const copy = {
-		worker_finished: { title: "{task}", body: "{agent} done in {minutes} min" },
-		worker_started: { title: "{task}", body: "{agent} stopped" },
-		never_started: { title: "Start", body: "Go" },
-		generic: { title: "AO", body: "Hi" },
+		worker_finished: [{ id: "f", title: "{task}", body: "{agent} done in {minutes} min" }],
+		worker_started: [{ id: "s", title: "{task}", body: "{agent} stopped" }],
+		never_started: [{ id: "a", title: "Start A", body: "Go A" }, { id: "b", title: "Start B", body: "Go B" }, { id: "c", title: "Start C", body: "Go C" }],
+		generic: [{ id: "g", title: "AO", body: "Hi" }],
 	};
 	it("fills the finished template", () => {
 		expect(renderNudge({ latestWorker: { title: "Fix login", agent: "Codex", minutes: 7, finished: true, link: "ao://sessions/p/w" } }, copy))
-			.toEqual({ template: "worker_finished", title: "Fix login", body: "Codex done in 7 min", link: "ao://sessions/p/w" });
+			.toEqual({ template: "worker_finished", variant: "f", title: "Fix login", body: "Codex done in 7 min", link: "ao://sessions/p/w" });
 	});
 	it("falls back to generic when a slot is empty", () => {
 		expect(renderNudge({ latestWorker: { title: "", agent: "Codex", minutes: 7, finished: true } }, copy).template).toBe("generic");
@@ -98,7 +99,25 @@ describe("renderNudge", () => {
 	});
 	it("keeps the task title and link off the network when not local", () => {
 		const out = renderNudge({ latestWorker: { title: "Secret project", agent: "Codex", minutes: 7, finished: true, link: "ao://sessions/p/w" } }, copy, { localOnly: false });
-		expect(out).toEqual({ template: "worker_finished", title: "Your last task", body: "Codex done in 7 min" });
+		expect(out).toEqual({ template: "worker_finished", variant: "f", title: "Your last task", body: "Codex done in 7 min" });
+	});
+	it("gives each install one never-started variant, and uses them all", () => {
+		const pick = (installId: string) => renderNudge({ lifetimeWorkSessions: 0 }, copy, { localOnly: true, installId });
+		expect(pick("ins_1")).toEqual(pick("ins_1"));
+		const seen = new Set(Array.from({ length: 300 }, (_, i) => pick(`ins_${i}`).variant));
+		expect([...seen].sort()).toEqual(["a", "b", "c"]);
+		const one = pick("ins_1");
+		expect(one.title).toBe(`Start ${one.variant.toUpperCase()}`);
+	});
+	it("ships the three never-started wordings", () => {
+		expect(NEXT_DAY_NUDGE_COPY.never_started.map((v) => v.title)).toEqual(["Give AO a task", "Try artifacts in AO", "Try AO on a real repo"]);
+		for (const variants of Object.values(NEXT_DAY_NUDGE_COPY)) {
+			for (const v of variants) {
+				expect(v.title.length).toBeLessThanOrEqual(NUDGE_TITLE_MAX);
+				expect(v.body.length).toBeLessThanOrEqual(NUDGE_BODY_MAX);
+			}
+			expect(new Set(variants.map((v) => v.id)).size).toBe(variants.length);
+		}
 	});
 	it("clips a long task title", () => {
 		const { title } = renderNudge({ latestWorker: { title: "x".repeat(100), agent: "A", minutes: 1, finished: true } }, copy);
@@ -109,15 +128,15 @@ describe("renderNudge", () => {
 
 describe("Windows scheduler", () => {
 	it("escapes text and links through the protocol", () => {
-		const xml = windowsToastXml({ template: "generic", title: "a<b & \"c\"", body: "d", link: "ao://sessions/p/w" });
+		const xml = windowsToastXml({ template: "generic", variant: "g", title: "a<b & \"c\"", body: "d", link: "ao://sessions/p/w" });
 		expect(xml).toContain("a&lt;b &amp; &quot;c&quot;");
 		expect(xml).toContain('activationType="protocol" launch="ao://sessions/p/w"');
-		expect(windowsToastXml({ template: "generic", title: "t", body: "b" })).not.toContain("launch=");
+		expect(windowsToastXml({ template: "generic", variant: "g", title: "t", body: "b" })).not.toContain("launch=");
 	});
 	it("passes data only through the environment", async () => {
 		const run = vi.fn(async () => ({ code: 0, stdout: "", stderr: "" }));
 		const scheduler = createWindowsNudgeScheduler({ run, aumid: "dev.agent-orchestrator.desktop" });
-		expect(await scheduler.schedule({ template: "generic", title: "$(evil)", body: "b", sendAtMs: 5 })).toBe("scheduled");
+		expect(await scheduler.schedule({ template: "generic", variant: "g", title: "$(evil)", body: "b", sendAtMs: 5 })).toBe("scheduled");
 		const [command, args, options] = run.mock.calls[0] as unknown as [string, string[], { env: Record<string, string> }];
 		expect(command).toBe("powershell.exe");
 		expect(args.join(" ")).not.toContain("evil");
@@ -127,7 +146,7 @@ describe("Windows scheduler", () => {
 	});
 	it("reports failure on a non-zero exit", async () => {
 		const scheduler = createWindowsNudgeScheduler({ run: async () => ({ code: 1, stdout: "", stderr: "x" }), aumid: "a" });
-		expect(await scheduler.schedule({ template: "generic", title: "t", body: "b", sendAtMs: 5 })).toBe("failed");
+		expect(await scheduler.schedule({ template: "generic", variant: "g", title: "t", body: "b", sendAtMs: 5 })).toBe("failed");
 	});
 });
 
@@ -138,7 +157,7 @@ describe("Linux scheduler", () => {
 	it("cancels the old timer, then schedules with text as arguments", async () => {
 		const run = vi.fn(async () => ({ code: 0, stdout: "", stderr: "" }));
 		const scheduler = createLinuxNudgeScheduler({ run, appPath: "/opt/ao/agent-orchestrator" });
-		expect(await scheduler.schedule({ template: "generic", title: "t'; rm -rf /", body: "b", sendAtMs: Date.UTC(2026, 11, 6, 10) })).toBe("scheduled");
+		expect(await scheduler.schedule({ template: "generic", variant: "g", title: "t'; rm -rf /", body: "b", sendAtMs: Date.UTC(2026, 11, 6, 10) })).toBe("scheduled");
 		const calls = run.mock.calls as unknown as [string, string[]][];
 		expect(calls[0][0]).toBe("systemctl");
 		const [command, args] = calls[calls.length - 1];
@@ -151,7 +170,7 @@ describe("Linux scheduler", () => {
 			if (command === "systemd-run") throw Object.assign(new Error("nope"), { code: "ENOENT" });
 			return { code: 0, stdout: "", stderr: "" };
 		});
-		expect(await createLinuxNudgeScheduler({ run, appPath: "x" }).schedule({ template: "generic", title: "t", body: "b", sendAtMs: 0 })).toBe("unsupported");
+		expect(await createLinuxNudgeScheduler({ run, appPath: "x" }).schedule({ template: "generic", variant: "g", title: "t", body: "b", sendAtMs: 0 })).toBe("unsupported");
 	});
 });
 
@@ -159,7 +178,7 @@ describe("APNs scheduler", () => {
 	it("PUTs the nudge and DELETEs it with the token", async () => {
 		const fetch = vi.fn(async () => new Response(null, { status: 204 }));
 		const scheduler = createApnsNudgeScheduler({ fetch: fetch as unknown as typeof globalThis.fetch, apiUrl: "https://nudge.example/", installId: "ins 1", deviceToken: async () => "tok" });
-		expect(await scheduler.schedule({ template: "generic", title: "t", body: "b", sendAtMs: Date.UTC(2026, 11, 6, 10) })).toBe("scheduled");
+		expect(await scheduler.schedule({ template: "generic", variant: "g", title: "t", body: "b", sendAtMs: Date.UTC(2026, 11, 6, 10) })).toBe("scheduled");
 		await scheduler.cancel();
 		const calls = fetch.mock.calls as unknown as [string, RequestInit][];
 		expect(calls[0][0]).toBe("https://nudge.example/v1/nudges/ins%201");
@@ -172,7 +191,7 @@ describe("APNs scheduler", () => {
 		const fetch = vi.fn();
 		const noToken = createApnsNudgeScheduler({ fetch: fetch as unknown as typeof globalThis.fetch, apiUrl: "https://x", installId: "i", deviceToken: async () => undefined });
 		const noUrl = createApnsNudgeScheduler({ fetch: fetch as unknown as typeof globalThis.fetch, apiUrl: "", installId: "i", deviceToken: async () => "t" });
-		const nudge = { template: "generic" as const, title: "t", body: "b", sendAtMs: 0 };
+		const nudge = { template: "generic" as const, variant: "g", title: "t", body: "b", sendAtMs: 0 };
 		expect(await noToken.schedule(nudge)).toBe("unsupported");
 		expect(await noUrl.schedule(nudge)).toBe("unsupported");
 		expect(fetch).not.toHaveBeenCalled();
@@ -206,12 +225,12 @@ describe("createNextDayNudge", () => {
 		await nudge.onLeave("quit");
 		expect(scheduler.schedule).toHaveBeenCalledTimes(1);
 		expect(getRecord()).toMatchObject({ arm: "treatment", outcome: "scheduled", template: "never_started" });
-		expect(track).toHaveBeenCalledWith(NUDGE_SCHEDULED_EVENT, expect.objectContaining({ nudge_arm: "treatment", nudge_outcome: "scheduled", nudge_trigger: "quit" }));
+		expect(track).toHaveBeenCalledWith(NUDGE_SCHEDULED_EVENT, expect.objectContaining({ nudge_arm: "treatment", nudge_outcome: "scheduled", nudge_trigger: "quit", nudge_variant: expect.stringMatching(/^(give_task|try_artifacts|real_repo)$/) }));
 		advance(30 * HOUR);
 		await nudge.onReturn();
 		expect(scheduler.cancel).toHaveBeenCalled();
 		expect(getRecord()).toBeUndefined();
-		expect(track).toHaveBeenLastCalledWith(NUDGE_RETURNED_EVENT, expect.objectContaining({ nudge_arm: "treatment", nudge_was_due: true }));
+		expect(track).toHaveBeenLastCalledWith(NUDGE_RETURNED_EVENT, expect.objectContaining({ nudge_arm: "treatment", nudge_was_due: true, nudge_variant: expect.any(String) }));
 	});
 	it("records a holdout without scheduling", async () => {
 		const { nudge, scheduler, getRecord } = setup(holdoutId);
