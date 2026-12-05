@@ -38,6 +38,12 @@ export const QUEUED_STEER_FEATURE = "queued-steer";
 /** Offering feature of a control plane that schedules cloud automations (/orgs/{orgId}/automations). */
 export const AUTOMATIONS_FEATURE = "automations";
 /**
+ * Offering feature of a control plane that takes createSession's nameFromPrompt
+ * and titles such a session from its prompt once it starts. Only then may a
+ * create send the field: an older control plane rejects it.
+ */
+export const NAME_FROM_PROMPT_FEATURE = "session.nameFromPrompt";
+/**
  * Offering feature the control plane sends when a project whose sessions run on
  * Coder may run its orchestrator on Coder too (config.orchestratorSandboxProvider
  * "coder") instead of the instant VM it gets by default: the deployment offers

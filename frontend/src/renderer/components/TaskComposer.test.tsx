@@ -28,6 +28,7 @@ const h = vi.hoisted(() => ({
 	cloudGetSession: vi.fn(),
 	cloudOfferingLoaded: false,
 	cloudDefaultProvider: "",
+	cloudFeatures: [] as string[],
 	cloudListUserAgentModels: vi.fn(),
 	cloudListProviderConnections: vi.fn(),
 	cloudChatHarnesses: ["claude-code", "codex", "cursor"],
@@ -139,7 +140,7 @@ vi.mock("../hooks/useCloudCp", () => ({
 }));
 
 vi.mock("../hooks/useCloudOffering", () => ({
-	useCloudOffering: () => ({ chatHarnesses: h.cloudChatHarnesses, loaded: h.cloudOfferingLoaded, defaultProvider: h.cloudDefaultProvider, maxAttachmentBytes: h.cloudMaxAttachmentBytes, canManageBilling: h.cloudCanManageBilling }),
+	useCloudOffering: () => ({ chatHarnesses: h.cloudChatHarnesses, loaded: h.cloudOfferingLoaded, defaultProvider: h.cloudDefaultProvider, maxAttachmentBytes: h.cloudMaxAttachmentBytes, canManageBilling: h.cloudCanManageBilling, features: h.cloudFeatures }),
 }));
 
 // A Cloud task's files upload to its session through the main process's binary channel.
@@ -286,6 +287,7 @@ afterEach(() => {
 	h.cloudGetSession.mockReset();
 	h.cloudOfferingLoaded = false;
 	h.cloudDefaultProvider = "";
+	h.cloudFeatures = [];
 	window.localStorage.removeItem("ao.cloudPreparedSessions.v1");
 	h.cloudListUserAgentModels.mockReset();
 	h.cloudListProviderConnections.mockReset();
@@ -1468,6 +1470,26 @@ describe("TaskComposer", () => {
 		fireEvent.change(task(), { target: { value: "Do the work" } });
 		fireEvent.click(startTask());
 		await waitFor(() => expect(h.cloudCreateSession).toHaveBeenCalledWith("org-1", expect.objectContaining({ interfaceMode: "chat" }), { idempotencyKey: expect.any(String) }));
+	});
+
+	it("asks the control plane to name a cloud task from its brief only when it offers to", async () => {
+		h.cloudProjects.push({ id: "cloud-1", displayName: "Cloud", repositoryUrl: "https://example.com/repo", defaultBranch: "main", config: { worker: { agent: "claude-code" } } });
+		h.cloudCreateSession.mockResolvedValue({ session: { id: "session-1" } });
+		const start = async () => {
+			const view = render(<Wrap><TaskComposer projectId="cloud-1" onCreated={vi.fn()} /></Wrap>);
+			await waitForTaskReady();
+			fireEvent.change(task(), { target: { value: "Fix the login redirect" } });
+			fireEvent.click(startTask());
+			await waitFor(() => expect(h.cloudCreateSession).toHaveBeenCalled());
+			const body = h.cloudCreateSession.mock.calls.at(-1)?.[1];
+			view.unmount();
+			h.cloudCreateSession.mockClear();
+			return body;
+		};
+
+		expect(await start()).not.toHaveProperty("nameFromPrompt");
+		h.cloudFeatures = ["session.nameFromPrompt"];
+		expect(await start()).toEqual(expect.objectContaining({ nameFromPrompt: true }));
 	});
 
 	it("starts a Cloud standalone agent as the one session of a project of its own", async () => {

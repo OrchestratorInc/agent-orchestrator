@@ -13,6 +13,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/approval"
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
+	"github.com/aoagents/agent-orchestrator/backend/internal/canvas"
 	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
 	"github.com/aoagents/agent-orchestrator/backend/internal/clienttz"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
@@ -30,8 +31,15 @@ import (
 // APIDeps bundles every service the API layer's controllers depend on.
 type APIDeps struct {
 	// SessionForks serves the experimental fork routes. Nil refuses them.
-	SessionForks       controllers.SessionForkService
-	UsageFlush         func(context.Context)
+	SessionForks controllers.SessionForkService
+	UsageFlush   func(context.Context)
+	// SessionStateCounts is the live-session display-status breakdown added to
+	// the daily heartbeats. Nil omits it.
+	SessionStateCounts func(context.Context) map[string]any
+	// SessionStatesQuit sends ao.sessions.state_snapshot and the open
+	// ao.sessions.state_rollup for a desktop quit, or for a close to the menu
+	// bar when hidden is true. Nil sends nothing.
+	SessionStatesQuit  func(ctx context.Context, method string, hidden bool)
 	Awake              controllers.AwakeService
 	Agents             controllers.AgentCatalog
 	CodexAccounts      controllers.CodexAccountService
@@ -263,6 +271,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 			PreviewServer:            deps.PreviewServer,
 			Capabilities:             deps.SessionCapabilities,
 			ArtifactVersions:         deps.ArtifactVersions,
+			Canvas:                   canvas.NewStore(cfg.DataDir),
 			ShellPreviewCapabilities: deps.ShellPreviewCapabilities,
 			AgentBrowser:             agentBrowserURL(cfg.AgentBrowserURL),
 			AgentBrowserToken:        cfg.AgentBrowserToken,

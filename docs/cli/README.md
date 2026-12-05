@@ -126,7 +126,7 @@ the report. Re-running skips rows that already exist.
 | `--dry-run` on a `--host` command   | `POST /api/v1/access/check` in place of the command's first changing call |
 | `ao session wait <id>...`           | Polls `GET /api/v1/sessions/{id}` until a session stops working |
 | `ao spawn`                          | Targeted launch ensure, then `POST /api/v1/sessions` |
-| `ao spawn` (inside a bot's session) | `AO_BOT_ID` set, no `--project`/`--standalone`: `POST /api/v1/sessions` with the calling session as parent and no project. The worker gets a worktree, on its own branch, in every one of the bot's repos, or a scratch folder when the bot has none. `--repo` was removed and is a usage error |
+| `ao spawn` (inside a bot's session) | `AO_BOT_ID` set, no `--project`/`--standalone`: `POST /api/v1/sessions` with the calling session as parent and no project. The worker gets a worktree, on its own branch, in every one of the bot's repos, or a scratch folder when the bot has none. `--repo` was removed and is a usage error. `--claim-pr` claims a PR on one of the bot's repos (refused for a scratch worker) |
 | `ao session ls`                     | `GET /api/v1/sessions` plus per-session PR summaries; shows branch, PR, CI, review, unresolved threads, activity, and age. `--mine` (inside a bot's session) adds `parentSessionId=$AO_SESSION_ID`. |
 | `ao session get <id>`               | `GET /api/v1/sessions/{id}`. `--transcript N` also reads `GET /api/v1/sessions/{id}/conversation` for chat sessions on the local daemon. |
 | `ao session interrupt <id>`         | `POST /api/v1/sessions/{id}/conversation/interrupt` |
@@ -482,7 +482,9 @@ are preserved and must match too; `gitlab.example.com:8443` is a different
 authority from `gitlab.example.com`.
 
 Both `ao session claim-pr 42` and `ao spawn --claim-pr 42` resolve numbers against
-canonical when configured, otherwise origin. A full PR/MR URL may name either
+canonical when configured, otherwise origin. A bot's worker has no project: it
+claims PRs on the bot repos it was started on, and a number resolves against its
+repo when it has exactly one (pass the full URL otherwise). A full PR/MR URL may name either
 identity. Unrelated repositories and different hosts/providers remain rejected.
 Removing `canonicalRepoURL` restores origin-only claims. This does not unlink PRs
 already claimed or move existing worktrees. Repository identity is read at claim

@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
+import { useCloudBilling } from "./useCloudBilling";
 import { useCloudCp } from "./useCloudCp";
 import { useCloudGitHubAppRepositories } from "./useCloudGitHubAppRepositories";
 import { useCloudOffering } from "./useCloudOffering";
@@ -15,7 +16,9 @@ import { agentLabel } from "../lib/agent-options";
 import { CLOUD_AGENT_PROVIDERS, isCloudHarnessConnected } from "../lib/cloud-agents";
 import { clientForSessionHost, labelForHost } from "../lib/host-clients";
 import { LOCAL_HOST, type HostId } from "../lib/hosts";
-import { CLOUD_BRANCH_FEATURE, cloudHarness, MoveError, moveSession, type MoveDeps, type MoveResult, type MoveStep, type MoveTarget } from "../lib/move-session";
+import type { CloudCpBillingSummary } from "../lib/cloud-cp";
+import { PLAN_REFUSAL_CODES } from "../lib/cloud-cp/client";
+import { CLOUD_BRANCH_FEATURE, cloudHarness, MoveError, moveSession, type MoveDeps, type MoveNewProject, type MoveResult, type MoveStep, type MoveTarget } from "../lib/move-session";
 import { repoKey } from "../lib/repo-key";
 import type { WorkspaceSession } from "../types/workspace";
 
@@ -27,6 +30,29 @@ export const MOVE_STEPS: MoveStep[] = ["stop", "export", "import", "complete"];
 // Stand-ins until the move is seeded (useSessionMove): no move runs then.
 const NO_CLOUD_REQUEST: NonNullable<MoveDeps["cloudRequest"]> = Object.freeze({});
 const NO_CREATED_PROJECT: { current: string | undefined } = Object.freeze({ current: undefined as string | undefined });
+
+/** Whether someone has a valid GitHub token saved in Orchestrator Cloud (projects made before the GitHub App). */
+function hasSavedGitHubToken(connections: { provider: string; validationState?: string }[] | undefined): boolean {
+	return (connections ?? []).some((connection) => connection.provider === "github" && connection.validationState === "valid");
+}
+
+/**
+ * Whether the organization has no plan that lets it start Orchestrator Cloud
+ * sessions: self-serve billing applies, the org is not exempt, and the control
+ * plane says its subscription is not entitled (no active or trialing plan). An
+ * org on a contract, the internal plan or without billing is never refused
+ * here; Cloud still decides when the session starts.
+ */
+export function moveNeedsPlan(selfServeBilling: boolean, summary: CloudCpBillingSummary | undefined): boolean {
+	if (!selfServeBilling || !summary?.enabled || summary.exempt) return false;
+	if (summary.billingMode !== undefined && summary.billingMode !== "self_serve") return false;
+	return !summary.entitled;
+}
+
+/** Whether a failed move was refused by the organization's plan, which a plan change fixes. */
+export function planRefused(error: unknown): boolean {
+	return error instanceof MoveError && error.code !== undefined && PLAN_REFUSAL_CODES.has(error.code);
+}
 
 /**
  * One session's move to Orchestrator Cloud: what it would push, why it cannot
@@ -41,6 +67,7 @@ export function useSessionMove(session: WorkspaceSession) {
 	const { client: cloudClient, baseUrl: cloudBaseUrl, userId } = useCloudCp();
 	const { org, isLoading: orgLoading } = useCloudOrg();
 	const offering = useCloudOffering();
+	const billing = useCloudBilling();
 	const cloudProjects = useCloudProjectsQuery();
 	const cloudSessions = useCloudSessionsQuery();
 	const sourceHost: HostId = session.hostId ?? LOCAL_HOST;
@@ -125,28 +152,43 @@ export function useSessionMove(session: WorkspaceSession) {
 	const authenticated = userId !== "";
 	const orgPending = authenticated && !org && Boolean(orgLoading);
 	const connections = useProviderConnections(signedIn);
-	const loading = signedIn && (sourceRepo.isPending || cloudProjects.isPending || cloudSessions.isPending || preview.isPending || connections.isPending);
 	const repo = sourceRepo.data?.key ?? "";
+	const repoName = repo.split("/").slice(1).join("/");
 	const project = repo ? (cloudProjects.data ?? []).find((candidate) => repoKey(candidate.repositoryUrl) === repo) : undefined;
+	// Cloud has no project for this GitHub repository: the move connects the
+	// repository to Cloud first, through the organization's GitHub App.
+	const needsProject = signedIn && !sourceRepo.isPending && !cloudProjects.isPending && !project && repo.startsWith("github.com/");
+	// Checked before anything is pushed, so the dialog can offer to connect
+	// GitHub instead of failing after the push.
+	const githubRepos = useCloudGitHubAppRepositories(org?.id, needsProject && !finishing, { retry: false });
+	const grant = needsProject
+		? githubRepos.data?.find((candidate) => repoKey(candidate.htmlUrl || `https://github.com/${candidate.fullName}`) === repo)
+		: undefined;
+	const githubPending = needsProject && !finishing && githubRepos.isPending && githubRepos.fetchStatus !== "idle";
+	// The plan is read before anything moves: without one Cloud refuses the
+	// session only after the agent stopped and the branch was pushed. A summary
+	// that cannot be read refuses nothing here; Cloud still decides.
+	const billingPending = offering.selfServeBilling && billing.isPending && !billing.isError;
+	const loading = signedIn && (sourceRepo.isPending || cloudProjects.isPending || cloudSessions.isPending || preview.isPending || connections.isPending || billingPending);
 	// The repository's default branch: the daemon resolves it from origin when
 	// the project only knows it as "auto", which Cloud would take literally.
 	const localDefault = sourceRepo.data?.defaultBranch === "auto" ? "" : sourceRepo.data?.defaultBranch;
 	const defaultBranch = preview.data?.defaultBranch || localDefault || "";
-	// Cloud has no project for this GitHub repository: the move creates one first.
-	const newProject = !loading && !project && repo.startsWith("github.com/")
-		? { displayName: sourceRepo.data?.name || repo.split("/").at(-1) || repo, repositoryUrl: `https://${repo}`, defaultBranch }
+	const displayName = sourceRepo.data?.name || repo.split("/").at(-1) || repo;
+	// Only a Cloud project is made, for the repository that exists: through the
+	// GitHub App when it grants the repository, else from its URL for someone
+	// who still has a GitHub token saved in Cloud from before the App.
+	const newProject: MoveNewProject | undefined = !loading && !githubPending && needsProject
+		? grant
+			? { kind: "github", repositoryKey: repo, request: { githubRepositoryId: grant.githubRepositoryId, displayName } }
+			: hasSavedGitHubToken(connections.data)
+				? { kind: "token", repositoryKey: repo, request: { displayName, repositoryUrl: `https://${repo}`, defaultBranch } }
+				: undefined
 		: undefined;
-	// Creating that project needs the org's GitHub App to reach the repository.
-	// Checked before anything is pushed, so the dialog can offer to connect
-	// GitHub instead of failing after the push. A failed read does not block:
-	// Cloud still refuses an ungranted repository when the project is made.
-	const githubRepos = useCloudGitHubAppRepositories(org?.id, signedIn && Boolean(newProject) && !finishing, { retry: false });
-	const githubGranted = githubRepos.isSuccess
-		? githubRepos.data.some((candidate) => repoKey(candidate.htmlUrl || `https://github.com/${candidate.fullName}`) === repo)
-		: undefined;
-	const githubPending = Boolean(newProject) && !finishing && githubRepos.isPending && githubRepos.fetchStatus !== "idle";
 	/** What the person must do before this move can run: sign in, or let Cloud's GitHub App reach the repository. */
-	const access: MoveAccess | undefined = !signedIn ? (authenticated ? undefined : "sign_in") : newProject && !finishing && githubGranted === false ? "github" : undefined;
+	const access: MoveAccess | undefined = !signedIn
+		? (authenticated ? undefined : "sign_in")
+		: needsProject && !finishing && !loading && !githubPending && !newProject ? "github" : undefined;
 	const harness = cloudHarness(session.provider);
 	const branch = preview.data?.branch ?? "";
 	// Cloud refuses a second live session on a branch, but only after the push.
@@ -157,16 +199,21 @@ export function useSessionMove(session: WorkspaceSession) {
 			: undefined;
 	// Refused here so nothing is pushed: Cloud would start the session on the
 	// project's default branch, and the push would land the work on it.
-	const onCloudDefault = Boolean(project && branch && project.defaultBranch === branch);
+	const cloudDefault = project?.defaultBranch ?? (newProject?.kind === "github" ? grant?.defaultBranch : undefined);
+	const onCloudDefault = Boolean(cloudDefault && branch && cloudDefault === branch);
+	// An earlier move being finished is not refused: Cloud may already hold its session.
+	const needsPlan = signedIn && !loading && !finishing && moveNeedsPlan(offering.selfServeBilling, billing.data);
 	const unavailable = orgPending
 		? undefined
 		: !signedIn
 		? authenticated ? t("move.orgUnavailable") : t("move.signedOut")
 		: loading || githubPending
 			? undefined
+			: needsPlan
+				? t("move.planNeeded")
 			: access === "github"
-				? t("move.githubNeeded", { repo: repo.split("/").slice(1).join("/") })
-			: !project && !newProject
+				? t("move.githubNeeded", { repo: repoName })
+			: !project && !newProject && !(finishing && createdProject.current)
 				? // Without an origin there is no repository to look up; the daemon says why.
 					(!repo && preview.error?.message) || t("move.noCloudProject")
 				: !offering.features.includes(CLOUD_BRANCH_FEATURE)
@@ -181,7 +228,7 @@ export function useSessionMove(session: WorkspaceSession) {
 									? preview.error.message
 									: onCloudDefault
 										? t("move.onDefaultBranch", { branch })
-										: newProject && !defaultBranch
+										: newProject?.kind === "token" && !defaultBranch
 											? t("move.noDefaultBranch")
 											: branchHolder
 												? t("move.branchInUse", { branch, session: branchHolder.displayName })
@@ -270,7 +317,7 @@ export function useSessionMove(session: WorkspaceSession) {
 
 
 	return {
-		sourceHost, step, steps, result, error, moving, saved, loading: loading || githubPending || orgPending, unavailable, access, repo, project, newProject, branch,
+		sourceHost, step, steps, result, error, moving, saved, loading: loading || githubPending || orgPending, unavailable, access, needsPlan, repo, repoName, project, newProject, branch,
 		target, changes, withheld, transcript, carriesTranscript, start,
 		/** The Cloud project this move created, once it has. */
 		createdProjectId: () => createdProject.current,

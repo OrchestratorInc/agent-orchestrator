@@ -70,7 +70,7 @@ import { sessionNameFromBrief } from "../lib/report-problem";
 import { useUiStore } from "../stores/ui-store";
 import { ModelCatalogNotice } from "./ModelCatalogNotice";
 import { CLOUD_STANDALONE_WORKSPACE_ID, STANDALONE_WORKSPACE_ID, toAgentProvider } from "../types/workspace";
-import { CODER_PROVIDER, cloudBillingQueryKey, projectSandboxProvider } from "../lib/cloud-offering";
+import { CODER_PROVIDER, NAME_FROM_PROMPT_FEATURE, cloudBillingQueryKey, projectSandboxProvider } from "../lib/cloud-offering";
 import { FREE_CLOUD_USED_CODE, freeCloudTrialOffer } from "../lib/cloud-free";
 import { reportFreeCloudCardShown } from "../lib/cloud-telemetry";
 import { openCloudUpgrade } from "../lib/cloud-upgrade";
@@ -394,6 +394,12 @@ export function useTaskLaunch({ projectId, hostId }: {
 					...(input.approvalMode ? { approvalMode: input.approvalMode } : {}),
 				};
 				const createOptions = input.clientRequestId ? { idempotencyKey: input.clientRequestId } : undefined;
+				// The name above is cut from the brief; a control plane that offers it
+				// titles the session from the brief instead, as a local task is named.
+				// A standalone agent's create does not take the field.
+				const naming = cloudOffering.features.includes(NAME_FROM_PROMPT_FEATURE) && input.brief.trim()
+					? { nameFromPrompt: true }
+					: {};
 				const orgId = cloudOrg.id;
 				let session;
 				if (isCloudStandalone) {
@@ -410,11 +416,11 @@ export function useTaskLaunch({ projectId, hostId }: {
 					session = created.session;
 				} else if (files.length > 0) {
 					({ session } = await createCloudChatSessionWithFiles(cloudClient, orgId,
-						{ projectId: input.projectId, kind: "worker", ...body, interfaceMode: "chat" }, cloudFiles,
+						{ projectId: input.projectId, kind: "worker", ...body, ...naming, interfaceMode: "chat" }, cloudFiles,
 						(sessionId, file, signal) => uploadCloudAttachment(cloudBaseUrl, orgId, sessionId, { name: file.name || "attachment", data: file.data }, { signal }),
 						{ idempotencyKey: input.clientRequestId }));
 				} else {
-					({ session } = await createCloudSession(cloudClient, orgId, { projectId: input.projectId, kind: "worker", ...body }, createOptions));
+					({ session } = await createCloudSession(cloudClient, orgId, { projectId: input.projectId, kind: "worker", ...body, ...naming }, createOptions));
 				}
 				// The session's Chat composer shows, and its turns keep, what the task
 				// was started with, as a local task's chat does.

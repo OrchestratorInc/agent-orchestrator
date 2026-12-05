@@ -342,6 +342,28 @@ describe("readSubagent", () => {
 		expect(readSubagent(launch("a", { status: "cancelled" }), [], true).state).toBe("stopped");
 	});
 
+	// Copilot's driver files a background child's work itself: its launch completes at
+	// once with a note to the model, and says it is background in the detail.
+	function copilotLaunch(id: string): ConversationActivity {
+		const base = launch(id, {
+			output: JSON.stringify([{ text: "Agent started in background with agent_id: a1. You'll be notified when it completes.", type: "text" }]),
+		});
+		return { ...base, activityKind: "mcp_tool", detail: { ...base.detail, providerToolName: "Task", nestedAgent: undefined, background: true } };
+	}
+
+	it("keeps a Copilot background launch working until its child reports, and done after", () => {
+		expect(readSubagent(copilotLaunch("a"), [], true).state).toBe("working");
+		const agent = readSubagent(copilotLaunch("a"), [step("a1", "tool-a"), handback("h", "tool-a", "Only README.md.")], false);
+		expect(agent.state).toBe("done");
+		expect(agent.report).toBe("Only README.md.");
+	});
+
+	it("never presents a background launch's note as its report", () => {
+		const agent = readSubagent(copilotLaunch("a"), [step("a1", "tool-a")], false);
+		expect(agent.state).toBe("unknown");
+		expect(agent.report).toBeUndefined();
+	});
+
 	// Grok's driver files the child's work itself: its background launch completes at
 	// once, with a plain note, and says it is background in the detail.
 	function grokLaunch(id: string): ConversationActivity {
@@ -605,5 +627,196 @@ describe("latestSubagentLine", () => {
 			detail: { files: [{ path: "src/app/cart/page.tsx", additions: 1, deletions: 0 }] },
 		});
 		expect(latestSubagentLine([edit])).toEqual({ kind: "edit", running: false, path: "page.tsx" });
+	});
+});
+
+// The shape the ACP driver records for Antigravity: agy's invoke_subagent tool call,
+// with the child's own session filed under it (backend agyacp/subagents.go).
+describe("Antigravity subagents", () => {
+	const agyLaunch: ConversationActivity = {
+		...launch("agy"),
+		activityKind: "mcp_tool",
+		summary: "Run invoke_subagent",
+		detail: {
+			providerToolName: "invoke_subagent",
+			background: true,
+			subagentType: "research",
+			input: { description: "Codebase Researcher", prompt: "Read a.txt and report its exact contents." },
+			output: "",
+		} as ConversationActivity["detail"],
+	};
+
+	it("groups the child's steps, messages and hand-back under the launch", () => {
+		const read = step("read", "tool-agy", { activityKind: "mcp_tool", summary: "File a.txt" });
+		const said = step("said", "tool-agy", {
+			activityKind: "mcp_tool",
+			summary: "Subagent response",
+			detail: { nestedAgent: true, text: "Reading it now." },
+		});
+		const report = handback("hb", "tool-agy", "alpha");
+		const { items, steps } = partitionSubagentSteps([agyLaunch, read, said, report]);
+
+		expect(isSubagentLaunch(agyLaunch)).toBe(true);
+		expect(items).toEqual([agyLaunch]);
+		expect(readSubagent(agyLaunch, steps.get("agy") ?? [], false)).toMatchObject({
+			title: "Codebase Researcher",
+			agentType: "research",
+			prompt: "Read a.txt and report its exact contents.",
+			state: "done",
+			report: "alpha",
+			steps: [read, said],
+		});
+	});
+
+	// The launch settles as soon as the child starts, so it says nothing of the child.
+	it("keeps a child working until its hand-back", () => {
+		const read = step("read", "tool-agy", { activityKind: "mcp_tool", summary: "File a.txt" });
+		expect(readSubagent(agyLaunch, [read], true).state).toBe("working");
+		expect(readSubagent(agyLaunch, [read], false).state).toBe("unknown");
+	});
+
+	const run = (id: string, status: ConversationActivity["status"], sequence: number) =>
+		step(id, "tool-agy", { activityKind: "mcp_tool", summary: "SubagentRun", status, sequence, detail: { providerToolName: "SubagentRun" } });
+	const report = (id: string, message: string, sequence: number) => ({ ...handback(id, "tool-agy", message), sequence });
+
+	it("reads a child as working while its run is open, with no step running", () => {
+		const read = step("read", "tool-agy", { activityKind: "mcp_tool", summary: "File a.txt", sequence: 3 });
+		expect(readSubagent(agyLaunch, [run("run-1", "running", 2), read], false)).toMatchObject({ state: "working", steps: [read] });
+		expect(readSubagent(agyLaunch, [run("run-1", "running", 2), read], false, true).state).not.toBe("working");
+	});
+
+	// agy exited mid-step: a new controller fails the child's turn-less rows.
+	it("reads a child whose run failed with no report as unknown, not working", () => {
+		const read = step("read", "tool-agy", { activityKind: "mcp_tool", summary: "File a.txt", status: "failed", sequence: 3 });
+		expect(readSubagent(agyLaunch, [run("run-1", "failed", 2), read], false).state).toBe("unknown");
+	});
+
+	it("takes the second report, and reads the run between the reports as working", () => {
+		const first = [run("run-1", "completed", 2), report("hb-1", "alpha", 3)];
+		const working = [...first, run("run-2", "running", 4), step("ls", "tool-agy", { sequence: 5 })];
+		expect(readSubagent(agyLaunch, working, false).state).toBe("working");
+
+		const second = [...first, run("run-2", "completed", 4), step("ls", "tool-agy", { sequence: 5 }), report("hb-2", "beta", 6)];
+		const agent = readSubagent(agyLaunch, second, false);
+		expect(agent).toMatchObject({ state: "done", report: "beta" });
+		expect(agent.steps.map((item) => item.id)).toEqual(["hb-1", "ls"]);
+	});
+});
+
+// The shape AO's DeepSeek Harness driver records: an ordinary tool call that
+// completes as soon as the child starts, marked background, with the child's
+// steps and report read from DeepSeek's session store.
+function deepseekLaunch(id: string, tool: "subagent" | "subagent_fork" = "subagent", agentType?: string): ConversationActivity {
+	return {
+		kind: "activity",
+		id,
+		providerItemId: `tool-${id}`,
+		sequence: 1,
+		revision: 1,
+		activityKind: "mcp_tool",
+		status: "completed",
+		summary: tool,
+		detail: {
+			providerToolName: tool,
+			background: true,
+			input: { description: "Audit the cart", prompt: "Read-only. Audit the cart." },
+			content: [{ type: "text", text: "started subagent agent-1" }],
+			...(agentType ? { subagentType: agentType } : {}),
+		} as ConversationActivity["detail"],
+		createdAt: at(0),
+	};
+}
+
+describe("DeepSeek Harness subagents", () => {
+	it("recognizes both launch tools, with a fork's type", () => {
+		expect(isSubagentLaunch(deepseekLaunch("a"))).toBe(true);
+		const fork = readSubagent(deepseekLaunch("b", "subagent_fork", "fork"), [], true);
+		expect(isSubagentLaunch(fork.launch)).toBe(true);
+		expect(fork).toMatchObject({ title: "Audit the cart", agentType: "fork", prompt: "Read-only. Audit the cart." });
+	});
+
+	it("is working while the turn holding it runs, not done with its start note", () => {
+		const subagent = readSubagent(deepseekLaunch("a"), [], true);
+		expect(subagent.state).toBe("working");
+		expect(subagent.report).toBeUndefined();
+	});
+
+	it("reports what its hand-back says", () => {
+		const subagent = readSubagent(
+			deepseekLaunch("a"),
+			[step("s1", "tool-a", { activityKind: "mcp_tool", summary: "bash" }), handback("h1", "tool-a", "The cart is fine.")],
+			false,
+		);
+		expect(subagent).toMatchObject({ state: "done", report: "The cart is fine." });
+		expect(subagent.steps.map((s) => s.id)).toEqual(["s1"]);
+	});
+
+	it("reports its latest run once a follow-up gives it more work", () => {
+		const subagent = readSubagent(
+			deepseekLaunch("a"),
+			[handback("h1", "tool-a", "First pass.", at(5)), step("s2", "tool-a", { createdAt: at(6) }), handback("h2", "tool-a", "Second pass.", at(9))],
+			false,
+		);
+		expect(subagent).toMatchObject({ state: "done", report: "Second pass." });
+		expect(subagent.steps.map((s) => s.id)).toEqual(["h1", "s2"]);
+	});
+
+	it("is working on a follow-up run, not done with the earlier report", () => {
+		const subagent = readSubagent(
+			deepseekLaunch("a"),
+			[handback("h1", "tool-a", "First pass.", at(5)), step("s2", "tool-a", { status: "running", createdAt: at(6) })],
+			false,
+		);
+		expect(subagent.state).toBe("working");
+	});
+
+	it("reads a failed run as failed with its reason, and a cancelled one as stopped", () => {
+		const failedEnd = { ...handback("h1", "tool-a", "rate limited\n\nBackground subagent agent-1 failed before it finished."), status: "failed" as const };
+		expect(readSubagent(deepseekLaunch("a"), [failedEnd], true)).toMatchObject({
+			state: "failed",
+			error: "rate limited",
+		});
+		const stoppedEnd = { ...handback("h1", "tool-a", "Background subagent agent-1 was stopped."), status: "cancelled" as const };
+		expect(readSubagent(deepseekLaunch("a"), [stoppedEnd], true).state).toBe("stopped");
+	});
+
+	it("has no report, rather than its start note, once the turn ends without one", () => {
+		const subagent = readSubagent(deepseekLaunch("a"), [], false);
+		expect(subagent.state).toBe("unknown");
+		expect(subagent.report).toBeUndefined();
+	});
+});
+
+// The shape AO's Cursor driver records: a Task call that completes when its
+// child does, with the child's steps and its last message, as a hand-back,
+// streamed over ACP.
+function cursorLaunch(status: ConversationActivity["status"]): ConversationActivity {
+	return {
+		kind: "activity",
+		id: "c",
+		providerItemId: "tool-c",
+		sequence: 1,
+		revision: 1,
+		activityKind: "mcp_tool",
+		status,
+		summary: "Task: Read notes",
+		detail: {
+			providerToolName: "Task",
+			input: { description: "Read notes", prompt: "Read notes.txt." },
+			subagentType: "explore",
+		} as ConversationActivity["detail"],
+		createdAt: at(0),
+	};
+}
+
+describe("Cursor subagents", () => {
+	it("is working while its Task runs, typed by its subagent type", () => {
+		const subagent = readSubagent(cursorLaunch("running"), [], true);
+		expect(subagent).toMatchObject({ state: "working", title: "Read notes", agentType: "explore" });
+	});
+
+	it("reports the child's last message once its Task completes", () => {
+		const subagent = readSubagent(cursorLaunch("completed"), [handback("h1", "tool-c", "The second line says kiwi.")], false);
+		expect(subagent).toMatchObject({ state: "done", report: "The second line says kiwi." });
 	});
 });

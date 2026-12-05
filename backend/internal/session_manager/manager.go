@@ -26,6 +26,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/modelcatalog"
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
+	"github.com/aoagents/agent-orchestrator/backend/internal/canvas"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -645,6 +646,9 @@ type Manager struct {
 	// commitAttribution reports the Orchestrator attribution beta; nil is off.
 	commitAttributionMu sync.Mutex
 	commitAttribution   func(context.Context) bool
+	// canvas reports the design canvas setting; nil is off.
+	canvasMu sync.Mutex
+	canvas   func(context.Context) bool
 	// skillSharing reports the skill sharing setting; nil is off.
 	skillSharingMu sync.Mutex
 	skillSharing   func(context.Context) bool
@@ -7243,17 +7247,14 @@ func seedRecordWithDefault(cfg ports.SpawnConfig, projectConfig domain.ProjectCo
 		OutputType:         domain.SessionOutputNone,
 		TerminateOnPRMerge: resolveTerminateOnPRMerge(cfg, projectConfig, defaultPolicy),
 		AutoReviewEnabled:  projectConfig.AutoReview,
-		AutoInjectReview:   boolOrDefault(projectConfig.AutoInjectReview, true),
-		AutoInjectCI:       boolOrDefault(projectConfig.AutoInjectCI, true),
+		AutoInjectReview:   boolOrTrue(projectConfig.AutoInjectReview),
+		AutoInjectCI:       boolOrTrue(projectConfig.AutoInjectCI),
 	}
 }
 
-// boolOrDefault reads an optional project setting, falling back when unset.
-func boolOrDefault(value *bool, fallback bool) bool {
-	if value == nil {
-		return fallback
-	}
-	return *value
+// boolOrTrue reads an optional on-by-default setting: unset means on.
+func boolOrTrue(value *bool) bool {
+	return value == nil || *value
 }
 
 func seedRecord(cfg ports.SpawnConfig, projectConfig domain.ProjectConfig, now time.Time) domain.SessionRecord {
@@ -7772,6 +7773,19 @@ func (m *Manager) cleanupArtifactDir(id domain.SessionID) {
 	}
 	if err := os.RemoveAll(dir); err != nil {
 		m.logger.Warn("artifact dir cleanup failed", "session", id, "path", dir, "err", err)
+	}
+	m.cleanupCanvasDir(id)
+}
+
+// cleanupCanvasDir removes a session's design canvas (its frames' pages and
+// comments) with its artifacts: it goes wherever the session's folders go.
+func (m *Manager) cleanupCanvasDir(id domain.SessionID) {
+	dir, err := canvas.Dir(m.dataDir, id)
+	if err != nil {
+		return
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		m.logger.Warn("canvas dir cleanup failed", "session", id, "path", dir, "err", err)
 	}
 }
 

@@ -4,7 +4,9 @@ import { useTranslation } from "react-i18next";
 import { Check, CircleAlert, Loader2 } from "@/components/app-icons";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { useAgentReadinessQuery } from "../hooks/useAgentReadinessQuery";
-import { MOVE_STEPS, useSessionMove } from "../hooks/useSessionMove";
+import { MOVE_STEPS, planRefused, useSessionMove } from "../hooks/useSessionMove";
+
+export { moveNeedsPlan } from "../hooks/useSessionMove";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudOffering } from "../hooks/useCloudOffering";
 import { cloudSessionsQueryKey, useCloudProjectsQuery, workspaceQueryKeyForHost, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
@@ -59,7 +61,13 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 	const navigateToSession = useNavigateToSession();
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const move = useSessionMove(session);
-	const { step, steps, result, error, moving, saved, loading, unavailable, access, repo, project, newProject, branch, target, changes, withheld, transcript, carriesTranscript } = move;
+	const { step, steps, result, error, moving, saved, loading, unavailable, access, needsPlan, repoName, project, newProject, branch, target, changes, withheld, transcript, carriesTranscript } = move;
+	const offering = useCloudOffering();
+	const openSettings = useUiStore((state) => state.openGlobalSettings);
+	const choosePlan = () => {
+		onClose();
+		openSettings("billing");
+	};
 
 	const start = async () => {
 		const moved = await move.start();
@@ -97,9 +105,16 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 								{t("move.loading")}
 							</p>
 						) : access ? (
-							<MoveCloudAccess access={access} repos={repo ? [repo.split("/").slice(1).join("/")] : []} />
+							<MoveCloudAccess access={access} repos={repoName ? [repoName] : []} />
 						) : unavailable ? (
-							<p className="text-sm text-settings-muted">{unavailable}</p>
+							<div className="space-y-3">
+								<p className="text-sm text-settings-muted">{unavailable}</p>
+								{needsPlan ? (
+									<Button type="button" variant="secondary" size="sm" onClick={choosePlan}>
+										{t("move.choosePlan")}
+									</Button>
+								) : null}
+							</div>
 						) : saved ? (
 							<p className="text-sm text-settings-muted">{t("move.finishEarlier")}</p>
 						) : (
@@ -109,10 +124,13 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 									<dd className="min-w-0 truncate font-mono text-settings-label">{branch}</dd>
 									<dt className="text-settings-muted">{t("move.cloudProject")}</dt>
 									{project ? (
-										<dd className="min-w-0 truncate text-settings-label">{project.displayName}</dd>
+										<dd className="flex min-w-0 gap-2">
+											<span className="truncate text-settings-label">{project.displayName}</span>
+											<span className="truncate text-settings-muted">{t("move.useCloudProject", { repo: repoName })}</span>
+										</dd>
 									) : (
 										<dd className="flex min-w-0 gap-2">
-											<span className="truncate text-settings-label">{newProject?.displayName}</span>
+											<span className="truncate text-settings-label">{newProject?.request.displayName}</span>
 											<span className="truncate text-settings-muted">{t("move.newCloudProject")}</span>
 										</dd>
 									)}
@@ -157,7 +175,7 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 							lastFailed={Boolean(result?.completeError)}
 							label={(candidate) =>
 								candidate === "project"
-									? t("move.step.project", { repo: repo.split("/").slice(1).join("/") })
+									? t("move.step.project", { repo: repoName })
 									: t(`move.step.${candidate as Exclude<MoveStep, "clone" | "project">}`, { branch })}
 						/>
 					)}
@@ -177,6 +195,11 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 								resumed: t("move.failedResumed"),
 								rolledBack: t("move.failedRolledBack"),
 							})}
+							{planRefused(error) && offering.selfServeBilling && !moving ? (
+								<Button type="button" variant="secondary" size="sm" onClick={choosePlan}>
+									{t("move.choosePlan")}
+								</Button>
+							) : null}
 						</div>
 					) : null}
 					{result?.completeError ? (

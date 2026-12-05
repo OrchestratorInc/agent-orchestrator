@@ -66,20 +66,20 @@ function MoveGitHubAccess({ repos }: { repos: readonly string[] }) {
 	const { signIn } = useCloudSession();
 	const connection = useCloudGitHubAppConnection(signIn);
 	const repo = repos[0];
-	// GitHub is connected but this repository is not among the ones it shares: add it in the app's settings.
+	// GitHub is connected but the App does not reach this repository: install it there.
 	const appConnected = connection.appConnected;
-	const message = appConnected
-		? t("move.githubRepoMissing", { repo: repo ?? "" })
-		: repo
-			? t("move.githubNeeded", { repo })
-			: t("move.githubNeededAny");
+	const message = !repo
+		? t("move.githubNeededAny")
+		: appConnected
+			? t("move.githubAppNeeded", { repo })
+			: t("move.githubConnectNeeded", { repo });
 	return (
 		<div className="flex flex-col items-start gap-2" data-testid="move-github-access">
-			<p className="text-sm text-settings-muted">{connection.busy ? t("move.githubWaiting") : message}</p>
+			<p className="text-sm text-settings-muted">{connection.busy ? t("move.githubFinishInBrowser") : message}</p>
 			<div className="flex items-center gap-2">
 				<Button type="button" size="sm" variant="primary" disabled={connection.busy} onClick={() => void connection.connect()}>
 					{connection.busy ? <Loader2 className="size-icon-sm animate-spin" aria-hidden="true" /> : <GitHubIcon className="size-icon-sm" />}
-					{appConnected ? t("move.addRepository") : t("move.connectGitHub")}
+					{connection.busy ? t("move.githubWaiting") : appConnected && repo ? t("move.githubInstallApp", { repo }) : t("move.githubConnect")}
 				</Button>
 				{!connection.busy && appConnected ? (
 					<Button type="button" size="sm" variant="quiet" disabled={connection.repositories.isFetching} onClick={() => void connection.repositories.refetch()}>
