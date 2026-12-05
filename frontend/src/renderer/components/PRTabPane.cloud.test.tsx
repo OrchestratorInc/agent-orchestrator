@@ -184,7 +184,7 @@ describe("a Cloud PR's view", () => {
 		expect(pane.queryByTestId("pr-tab-side-loading")).not.toBeInTheDocument();
 	});
 
-	it("shows every check with its passed count, failures first, the rest behind +N more, and the failing summary", () => {
+	it("shows every check with its passed count, failures first, the rest behind +N more, and the failing summary", async () => {
 		const checks = [
 			check("frontend / renderer-smoke (1)", "failed"),
 			check("go / storage-race", "in_progress"),
@@ -201,9 +201,10 @@ describe("a Cloud PR's view", () => {
 		const rows = list.getAllByRole("listitem");
 		expect(rows[0]).toHaveTextContent("frontend / renderer-smoke (1)");
 		expect(rows[1]).toHaveTextContent("go / storage-race");
-		// Six named, then the other five behind one link to the checks page.
-		expect(rows).toHaveLength(7);
-		expect(list.getByRole("link", { name: "+5 more" })).toBeInTheDocument();
+		// Six named, then the other five shown in place, as on a local PR.
+		expect(rows).toHaveLength(6);
+		await userEvent.click(pane.getByRole("button", { name: "+5 more" }));
+		expect(list.getAllByRole("listitem")).toHaveLength(11);
 		expect(pane.getByText("1 check failing")).toBeInTheDocument();
 	});
 
