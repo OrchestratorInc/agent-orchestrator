@@ -540,7 +540,7 @@ func (c *commandContext) createTask(ctx context.Context, project projectDetails,
 		path := "/api/v1/agents/" + url.PathEscape(agent) + "/probe"
 		verdict, err := c.accessVerdict(ctx, http.MethodPost, path, nil, nil)
 		if err != nil {
-			res := failedTask("", nil, fmt.Sprintf("check agent %s: %s", agent, err.Error()), "")
+			res := failedTask("", nil, fmt.Sprintf("check agent %s: %s", agent, err.Error()), "").withCause(err)
 			return &res
 		}
 		if !verdict.Allowed {
@@ -581,12 +581,12 @@ func (c *commandContext) createTask(ctx context.Context, project projectDetails,
 			// request record not yet committed) leaves it unknown whether the
 			// worker started, so keep the recovery handle.
 			return failedTask("", nil, fmt.Sprintf("could not confirm that the worker started (client request id %s): %s", req.ClientRequestID, err.Error()),
-				"check `ao session ls` before starting the task again, so it does not run twice")
+				"check `ao session ls` before starting the task again, so it does not run twice").withCause(err)
 		case errors.As(err, &apiErr):
 			return c.taskAPIFailure(ctx, nil, workerAgent, "start worker", err)
 		case err != nil:
 			return failedTask("", nil, fmt.Sprintf("could not confirm that the worker started (client request id %s): %s", req.ClientRequestID, err.Error()),
-				"check `ao session ls` before starting the task again, so it does not run twice")
+				"check `ao session ls` before starting the task again, so it does not run twice").withCause(err)
 		}
 		if strings.TrimSpace(out.WorkerID) == "" {
 			return failedTask("", nil, "daemon returned no worker id", "")
@@ -619,7 +619,7 @@ func (c *commandContext) createTask(ctx context.Context, project projectDetails,
 	sessions := []string{orchestratorID}
 	sess, err := c.fetchTaskSession(ctx, orchestratorID)
 	if err != nil {
-		return failedTask("", sessions, err.Error(), "")
+		return failedTask("", sessions, err.Error(), "").withCause(err)
 	}
 	orchestratorFix := settingFix("--orchestrator-agent") + fmt.Sprintf("; the setting applies to new orchestrators only, so archive the running one (`ao session kill %s`) before starting the task again", orchestratorID)
 	if res := probe(sess.Harness, orchestratorFix); res != nil {
@@ -657,7 +657,7 @@ func (c *commandContext) createTask(ctx context.Context, project projectDetails,
 			if wait := taskTerminalBootWait - c.deps.Now().Sub(sess.CreatedAt); wait > 0 {
 				c.deps.Sleep(wait)
 				if err := ctx.Err(); err != nil {
-					return failedTask("", sessions, "interrupted before the task was sent: "+err.Error(), "")
+					return failedTask("", sessions, "interrupted before the task was sent: "+err.Error(), "").withCause(err)
 				}
 			}
 		}
@@ -697,7 +697,7 @@ func (c *commandContext) createTask(ctx context.Context, project projectDetails,
 	case sendErr != nil:
 		// No task id: a bare session id would name the orchestrator's other turns.
 		return failedTask("", sessions, fmt.Sprintf("could not confirm that orchestrator %s received the task (client message id %s): %s", orchestratorID, clientMessageID, sendErr.Error()),
-			fmt.Sprintf("check `ao session history %s` before starting the task again, so it is not sent twice", orchestratorID))
+			fmt.Sprintf("check `ao session history %s` before starting the task again, so it is not sent twice", orchestratorID)).withCause(sendErr)
 	case strings.TrimSpace(sent.TurnID) == "":
 		// Accepted but unnamed: the task may still run, so this must not read as
 		// "nothing was created".
@@ -1152,6 +1152,7 @@ type taskWorkerPass struct {
 	// recovery. needs holds both.
 	asks    []string
 	stopped []taskStoppedWorker
+	refusal error
 }
 
 // taskStoppedWorker is a waiting worker whose own evaluation named the
@@ -1167,6 +1168,10 @@ func (c *commandContext) readTaskWorkers(ctx context.Context, workers, current [
 	for _, worker := range workers {
 		obs := c.observeTask(ctx, taskID{session: worker, latest: true})
 		w := obs.result
+		if obs.readFailed && refusedByGrant(w.cause) {
+			pass.refusal = fmt.Errorf("read worker %s: %w", worker, w.cause)
+			return pass
+		}
 		if obs.readFailed {
 			// An unread worker may still be working, whichever attempt started
 			// it, so the task cannot be reported done or failed from it.
@@ -1211,12 +1216,14 @@ func (c *commandContext) readTaskWorkers(ctx context.Context, workers, current [
 func (c *commandContext) foldTaskWorkers(ctx context.Context, res taskResult, workers, current []string) taskResult {
 	pass := c.readTaskWorkers(ctx, workers, current)
 	turnDone := res.Status == taskStatusDone
-	if turnDone && len(pass.needs) == 0 && len(pass.failed) == 0 && len(pass.active) == 0 {
+	if turnDone && pass.refusal == nil && len(pass.needs) == 0 && len(pass.failed) == 0 && len(pass.active) == 0 {
 		// Everything looked finished: confirm with a second pass, judged by
 		// the same rules (needs input, current-attempt failure, still working).
 		pass = c.readTaskWorkers(ctx, workers, current)
 	}
 	switch {
+	case pass.refusal != nil:
+		res.Status, res.Reason, res.Fix, res.cause = taskStatusFailed, pass.refusal.Error(), "", pass.refusal
 	case len(pass.needs) > 0:
 		res.Status = taskStatusNeedsInput
 		res.Reason, res.Fix = waitingWorkersResult(pass, res.TaskID)
@@ -1856,6 +1863,9 @@ func (c *commandContext) waitTask(ctx context.Context, res taskResult, timeout t
 		// wait, not exit 4 from the stale observation.
 		if err := ctx.Err(); err != nil {
 			return interruptedTask(id, last)
+		}
+		if final.readFailed && refusedByGrant(final.result.cause) {
+			return final.result
 		}
 		finalReadFailed = final.readFailed
 		finalReadReason = final.result.Reason
