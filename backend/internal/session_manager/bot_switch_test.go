@@ -106,34 +106,31 @@ func TestBotWorkerTerminalPreflightUsesTheBotsPrompt(t *testing.T) {
 	}
 }
 
-func TestBotWorkerColdAgentSwitchCarriesTheBot(t *testing.T) {
+// Every bot session, its home session included, can switch agents. A cold
+// switch (the old agent cannot start) launches the target with the bot's env
+// and prompt, as the session's own resume would.
+func TestBotSessionsColdAgentSwitchCarriesTheBot(t *testing.T) {
 	f := newBotFixture(t)
 	home := f.spawnHome(t)
 	worker := f.spawnWorker(t, home)
 
-	var got ChatStart
-	err := f.m.LaunchColdChatSwitch(context.Background(), worker.ID, domain.HarnessCodex, func(_ context.Context, start ChatStart) error {
-		got = start
-		return nil
-	})
-	if err != nil {
-		t.Fatalf("cold switch of a bot worker: %v", err)
-	}
-	if got.Harness != domain.HarnessCodex || got.WorkspacePath != f.folder(worker.ID) {
-		t.Fatalf("cold switch start = %+v", got)
-	}
-	if got.Env[sessionenv.EnvBotID] != "bot-1" || got.Env["FROM_REPO"] != "1" {
-		t.Fatalf("cold switch env = %v", got.Env)
-	}
-	if !strings.Contains(got.SystemPrompt, "## How You Talk") {
-		t.Fatalf("cold switch prompt is not the bot's:\n%s", got.SystemPrompt)
-	}
-
-	err = f.m.LaunchColdChatSwitch(context.Background(), home.ID, domain.HarnessCodex, func(context.Context, ChatStart) error {
-		t.Fatal("home session cold switch started")
-		return nil
-	})
-	if !errors.Is(err, ErrBotSessionUnsupported) {
-		t.Fatalf("home cold switch err = %v, want ErrBotSessionUnsupported", err)
+	for _, id := range []domain.SessionID{home.ID, worker.ID} {
+		var got ChatStart
+		err := f.m.LaunchColdChatSwitch(context.Background(), id, domain.HarnessCodex, func(_ context.Context, start ChatStart) error {
+			got = start
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("cold switch of bot session %s: %v", id, err)
+		}
+		if got.Harness != domain.HarnessCodex || got.WorkspacePath != f.folder(id) {
+			t.Fatalf("cold switch of %s start = %+v", id, got)
+		}
+		if got.Env[sessionenv.EnvBotID] != "bot-1" || got.Env["FROM_REPO"] != "1" {
+			t.Fatalf("cold switch of %s env = %v", id, got.Env)
+		}
+		if !strings.Contains(got.SystemPrompt, "## How You Talk") {
+			t.Fatalf("cold switch of %s prompt is not the bot's:\n%s", id, got.SystemPrompt)
+		}
 	}
 }

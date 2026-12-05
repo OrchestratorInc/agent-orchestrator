@@ -37,7 +37,7 @@ var (
 	// ErrBotNeedsAgent reports a bot with no agent chosen for the session.
 	ErrBotNeedsAgent = errors.New("choose an agent for this bot")
 	// ErrBotSessionUnsupported reports an operation bot sessions do not have
-	// yet (forks, Cloud moves, account switches, a home session's agent switch).
+	// yet (forks, Cloud moves, account switches).
 	ErrBotSessionUnsupported = errors.New("not available for a bot's sessions yet")
 )
 

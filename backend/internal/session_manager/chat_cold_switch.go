@@ -42,9 +42,6 @@ func (m *Manager) LaunchColdChatSwitch(
 	if err != nil {
 		return err
 	}
-	if rec.Kind == domain.KindBot && m.isBotSession(rec) {
-		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported, Detail: "a bot's home session takes its agent from the bot", Cause: ErrBotSessionUnsupported}
-	}
 	if rec.IsTerminated {
 		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalRecoveryRequired, Detail: "terminated sessions must be restored before switching", Cause: ErrTerminated}
 	}
