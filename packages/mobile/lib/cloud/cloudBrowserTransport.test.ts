@@ -329,6 +329,43 @@ describe("cloud browser transport", () => {
 			expect(socket.sent).toEqual([]);
 		});
 
+		it("never hands files to the page once the agent has it", async () => {
+			let finish!: () => void;
+			const upload = vi.fn(() => new Promise<undefined>((resolve) => { finish = () => resolve(undefined); }));
+			const { socket, transport } = await connected(upload);
+			socket.message({ t: "filechooser", mode: "selectSingle", accept: "", folder: false });
+			socket.sent.length = 0;
+			transport.send({ type: "files", payload: { folder: false, files: [{ uri: "file:///a", name: "a" }] } });
+			await vi.waitFor(() => expect(upload).toHaveBeenCalled());
+			socket.message({ t: "control", owner: "agent" });
+			finish();
+			await new Promise((resolve) => setTimeout(resolve, 0));
+			expect(socket.sent).toEqual([]);
+		});
+
+		it("closes the ask a declined folder chooser replaced, and its upload", async () => {
+			let finish!: () => void;
+			const upload = vi.fn(() => new Promise<undefined>((resolve) => { finish = () => resolve(undefined); }));
+			const { socket, transport, handlers } = await connected(upload);
+			socket.message({ t: "filechooser", mode: "selectSingle", accept: "", folder: false });
+			socket.sent.length = 0;
+			transport.send({ type: "files", payload: { folder: false, files: [{ uri: "file:///a", name: "a" }] } });
+			await vi.waitFor(() => expect(upload).toHaveBeenCalled());
+			socket.message({ t: "filechooser", mode: "selectSingle", accept: "", folder: true });
+			expect(handlers.onDialogClosed).toHaveBeenCalled();
+			finish();
+			await new Promise((resolve) => setTimeout(resolve, 0));
+			expect(socket.sent).toEqual([]);
+		});
+
+		it("offers every file rather than a cut-off accept list", async () => {
+			const { socket, handlers } = await connected();
+			socket.message({ t: "filechooser", mode: "selectSingle", accept: "image/png,".repeat(30) + "application/pdf", folder: false });
+			expect(handlers.onDialog).toHaveBeenLastCalledWith(expect.objectContaining({ kind: "filechooser", accept: "" }));
+			socket.message({ t: "filechooser", mode: "selectSingle", accept: "image/png", folder: false });
+			expect(handlers.onDialog).toHaveBeenLastCalledWith(expect.objectContaining({ accept: "image/png" }));
+		});
+
 		it("asks to sign in, and answers or cancels", async () => {
 			const { socket, transport, handlers } = await connected();
 			socket.message({ t: "auth", origin: "https://intranet.example", url: "https://intranet.example/x", realm: "Staff", failed: true });

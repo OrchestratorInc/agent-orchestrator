@@ -90,6 +90,11 @@ const ORIGIN_MAX = 4096;
 export const CHOOSER_HOLD_MS = 5 * 60_000;
 const OPTIONS_MAX = 1000;
 const pageText = (value: unknown, max = PAGE_TEXT_MAX) => String(value ?? "").slice(0, max);
+/** The picker's filter: whole, or none at all. A cut list would hide a file the page takes. */
+const pickerAccept = (value: unknown) => {
+	const accept = String(value ?? "");
+	return accept.length > OPTION_TEXT_MAX ? "" : accept;
+};
 
 /** Names for one upload folder: a repeated name gets " (2)", " (3)" before its extension. */
 function distinctNames(names: string[]): string[] {
@@ -385,8 +390,9 @@ export class CloudBrowserTransport implements BrowserTransport {
 				current = file;
 				await upload(`${base}/upload?dir=${dir}&name=${encodeURIComponent(names[index]!)}`, { Authorization: `Bearer ${token}` }, file);
 			}
-			// The page may have opened another chooser while these uploaded.
-			if (this.chooserGeneration !== chooser) return;
+			// The page may have opened another chooser while these uploaded, or the
+			// agent taken the page: neither gets the person's files.
+			if (this.chooserGeneration !== chooser || this.state.control === "agent") return;
 			if (this.socket === socket && socket?.readyState === OPEN) socket.send(JSON.stringify({ t: "upload", dir, names, folder }));
 		} catch {
 			if (this.socket === socket) this.handlers.onStatus("open", `Couldn't send ${current.name} to the page.`);
@@ -519,13 +525,16 @@ export class CloudBrowserTransport implements BrowserTransport {
 			case "filechooser":
 				// The host takes a folder from the first name's path, and the
 				// phone's pickers give files, not a folder.
+				// Either way it replaces any chooser before it, and that one's files.
+				this.chooserGeneration++;
 				if (message.folder) {
+					this.chooserWaiting = false;
+					this.handlers.onDialogClosed?.();
 					this.handlers.onStatus("open", "This page asks for a folder, which the phone can't send.");
 					return;
 				}
 				this.chooserWaiting = true;
-				this.chooserGeneration++;
-				this.handlers.onDialog?.({ kind: "filechooser", multiple: message.mode === "selectMultiple", accept: pageText(message.accept, OPTION_TEXT_MAX), folder: Boolean(message.folder) });
+				this.handlers.onDialog?.({ kind: "filechooser", multiple: message.mode === "selectMultiple", accept: pickerAccept(message.accept), folder: Boolean(message.folder) });
 				return;
 			case "download":
 				if (typeof message.guid !== "string" || !message.guid) return;

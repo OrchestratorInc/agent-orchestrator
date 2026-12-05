@@ -259,6 +259,8 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 		// Read now, not when the sheet opened: the stream may have changed since.
 		const live = client.current;
 		if (streamReady.current && live && commandSupported(live.capabilities, command)) send(command);
+		// A sign-in carries a password: it goes now or not at all, never kept for later.
+		else if (command.type === "auth") showNotice("The connection dropped, so the sign-in wasn't sent. Try again once it's back.");
 		else pendingRef.current = { command, until: Date.now() + PENDING_ANSWER_MS, sessionID: sessionRef.current };
 	}, [control, send, showNotice]);
 	// An answer held over a reconnect goes once the new stream can carry it.
