@@ -1799,6 +1799,7 @@ export const ChatComposer = memo(function ChatComposer({
 		if (
 			previous?.key !== next?.key ||
 			previous?.end !== next?.end ||
+			previous?.wordEnd !== next?.wordEnd ||
 			previous?.query !== next?.query ||
 			previous?.kind !== next?.kind
 		) {
