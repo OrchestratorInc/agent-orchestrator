@@ -304,6 +304,31 @@ describe("cloud browser transport", () => {
 			expect(handlers.onDialog).toHaveBeenCalledTimes(3);
 		});
 
+		it("answers a sign-in with the host's own origin, however long", async () => {
+			const { socket, transport, handlers } = await connected();
+			const origin = `https://${"a".repeat(300)}.example`;
+			socket.message({ t: "auth", origin, realm: "R" });
+			expect(handlers.onDialog).toHaveBeenLastCalledWith(expect.objectContaining({ kind: "auth", origin }));
+			socket.sent.length = 0;
+			transport.send({ type: "auth", payload: { origin, cancel: true } });
+			expect(socket.sent).toEqual([{ t: "authResp", origin, cancel: true }]);
+		});
+
+		it("never answers a newer file chooser with files picked for the one it replaced", async () => {
+			let finish!: () => void;
+			const upload = vi.fn(() => new Promise<undefined>((resolve) => { finish = () => resolve(undefined); }));
+			const { socket, transport } = await connected(upload);
+			socket.message({ t: "filechooser", mode: "selectSingle", accept: "", folder: false });
+			socket.sent.length = 0;
+			transport.send({ type: "files", payload: { folder: false, files: [{ uri: "file:///a", name: "a" }] } });
+			await vi.waitFor(() => expect(upload).toHaveBeenCalled());
+			// The page opens another chooser while the first's file is still uploading.
+			socket.message({ t: "filechooser", mode: "selectSingle", accept: "", folder: false });
+			finish();
+			await new Promise((resolve) => setTimeout(resolve, 0));
+			expect(socket.sent).toEqual([]);
+		});
+
 		it("asks to sign in, and answers or cancels", async () => {
 			const { socket, transport, handlers } = await connected();
 			socket.message({ t: "auth", origin: "https://intranet.example", url: "https://intranet.example/x", realm: "Staff", failed: true });

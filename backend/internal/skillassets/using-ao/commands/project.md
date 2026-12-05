@@ -32,7 +32,7 @@ ao project add [flags]
 | `--id string` | Project id | Derived by the daemon from the path |
 | `--name string` | Display name | - |
 | `--orchestrator-agent string` | Default orchestrator session agent | - |
-| `--path string` | Absolute path to the local git repo | Required |
+| `--path string` | Path to the local git repo, relative to the current directory; with `--host`, a path on that machine | Required |
 | `--worker-agent string` | Default worker session agent | - |
 
 **Examples:**
