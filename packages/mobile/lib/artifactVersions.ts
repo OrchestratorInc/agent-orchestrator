@@ -4,7 +4,7 @@
  * newest first; the first one is the file's current content.
  */
 
-import { renderThemeRule, type RenderTheme } from "./chat/renderFrameModel";
+import { MOBILE_REFLOW_CSS, renderThemeRule, type RenderTheme } from "./chat/renderFrameModel";
 
 /** One kept version of an artifact file. */
 export type ArtifactVersionSummary = {
@@ -111,7 +111,7 @@ const PAGE_VIEWPORT = /<meta\s(?:[^>]*?\s)?name\s*=\s*(?:"viewport"|'viewport'|v
  * and the daemon only writes this in for the current file.
  */
 export function versionPageHtml(content: string, theme: RenderTheme): string {
-	const head = `<style id="ao-theme">${renderThemeRule(theme)}</style><style>${BASE_PAGE_CSS}</style>`
+	const head = `<style id="ao-theme">${renderThemeRule(theme)}</style><style>${BASE_PAGE_CSS}</style><style id="ao-mobile-reflow">${MOBILE_REFLOW_CSS}</style>`
 		+ (PAGE_VIEWPORT.test(content) ? "" : '<meta name="viewport" content="width=device-width, initial-scale=1">');
 	const doctype = LEADING_DOCTYPE.exec(content);
 	return doctype ? doctype[0] + head + content.slice(doctype[0].length) : `<!doctype html>${head}${content}`;

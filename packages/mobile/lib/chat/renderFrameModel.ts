@@ -263,7 +263,7 @@ export type RenderDisplayMode = "inline" | "fullscreen";
  * Fullscreen centers a width-capped top-level block and shows the scrollbar.
  */
 export function renderThemeFragment(theme: RenderTheme, displayMode: RenderDisplayMode = "inline"): string {
-	return `#ao-theme=${encodeURIComponent(JSON.stringify({ ...theme, displayMode, wrapContent: false }))}`;
+	return `#ao-theme=${encodeURIComponent(JSON.stringify({ ...theme, displayMode, wrapContent: true }))}`;
 }
 
 /**
@@ -279,6 +279,12 @@ export function renderThemeRule(theme: RenderTheme): string {
 }
 
 const THEME_STYLE = /(<style id="ao-theme">)[\s\S]*?(<\/style>)/;
+export const MOBILE_REFLOW_CSS = "html,body,body *{min-width:0!important;max-width:100%!important;box-sizing:border-box!important;overflow-wrap:anywhere!important;text-wrap-mode:wrap!important}table{width:100%!important;table-layout:fixed!important}colgroup,col,th,td{width:auto!important}img,video{height:auto!important}";
+
+/** Injects the mobile reflow rules before an HTML artifact's first layout. */
+export function mobileReflowScript(): string {
+	return `(function(){var css=${JSON.stringify(MOBILE_REFLOW_CSS)};function apply(){var root=document.head||document.documentElement;if(!root)return false;var viewport=document.querySelector('meta[name="viewport"]');if(!viewport){viewport=document.createElement("meta");viewport.name="viewport";viewport.content="width=device-width, initial-scale=1";root.appendChild(viewport);}var style=document.getElementById("ao-mobile-reflow");if(!style){style=document.createElement("style");style.id="ao-mobile-reflow";root.appendChild(style);}style.textContent=css;return true;}if(!apply())document.addEventListener("DOMContentLoaded",apply,{once:true});})(); true;`;
+}
 
 /**
  * A page served with AO's bootstrap, with the app's theme written into it. A

@@ -70,8 +70,9 @@ describe("versionAuthor", () => {
 describe("versionPageHtml", () => {
 	const theme = { appearance: "dark" as const, variables: { "--background": "#000", "--foreground": "#fff" } };
 
-	it("writes AO's theme and base style in after the doctype", () => {
+	it("writes AO's theme, base style, and mobile reflow rules after the doctype", () => {
 		const page = versionPageHtml('<!doctype html><html><head><meta name="viewport" content="width=device-width"></head><body>b</body></html>', theme);
+		expect(page).toContain('<style id="ao-mobile-reflow">html,body,body *{min-width:0!important;max-width:100%!important;');
 		expect(page.startsWith('<!doctype html><style id="ao-theme">:root{color-scheme:dark;--background:#000;--foreground:#fff;}</style><style>html{')).toBe(true);
 		expect(page.endsWith('</style><html><head><meta name="viewport" content="width=device-width"></head><body>b</body></html>')).toBe(true);
 	});
