@@ -290,19 +290,9 @@ func callSessionSpawn(ctx context.Context, s *server, args map[string]any) (any,
 	if id := stringArg(args, "requestId"); id != "" {
 		body["clientRequestId"] = id
 	}
-	repos, err := botRepoNames(args)
-	if err != nil {
-		return nil, err
-	}
-	if len(repos) > 0 {
-		body["repos"] = repos
-	}
 	// A bot's session has no project: like `ao spawn` there, the daemon starts
-	// the bot's worker from the calling session, in repos or the bot's default.
+	// the bot's worker from the calling session.
 	if body["projectId"] == nil && os.Getenv(sessionenv.EnvBotID) == "" {
-		if len(repos) > 0 {
-			return nil, errors.New("repos works only inside a bot's session")
-		}
 		var own struct {
 			Session struct {
 				ProjectID string `json:"projectId"`
@@ -323,22 +313,6 @@ func callSessionSpawn(ctx context.Context, s *server, args map[string]any) (any,
 		return nil, err
 	}
 	return sessionSummary(response.Session), nil
-}
-
-// botRepoNames reads session_spawn's repos: bot repo names, each once.
-func botRepoNames(args map[string]any) ([]string, error) {
-	raw, _ := args["repos"].([]any)
-	names := make([]string, 0, len(raw))
-	for _, value := range raw {
-		name, ok := value.(string)
-		if name = strings.TrimSpace(name); !ok || name == "" {
-			return nil, errors.New("repos must contain only non-empty bot repo names")
-		}
-		if !slices.Contains(names, name) {
-			names = append(names, name)
-		}
-	}
-	return names, nil
 }
 
 func callSessionFork(ctx context.Context, s *server, args map[string]any) (any, error) {

@@ -140,7 +140,7 @@ func TestBotSessionsColdAgentSwitchCarriesTheBot(t *testing.T) {
 func TestBotSessionToolServerKnowsItsBot(t *testing.T) {
 	f := newBotFixture(t)
 	home := f.spawnHome(t)
-	f.spawnWorker(t, home, "web")
+	f.spawnWorker(t, home)
 	for _, started := range f.chat.started {
 		if len(started.MCPServers) == 0 {
 			t.Fatalf("bot session %s started without the ao tool server", started.SessionID)
@@ -148,5 +148,32 @@ func TestBotSessionToolServerKnowsItsBot(t *testing.T) {
 		if got := started.MCPServers[0].Env[sessionenv.EnvBotID]; got != "bot-1" {
 			t.Fatalf("bot session %s tool server %s = %q, want bot-1", started.SessionID, sessionenv.EnvBotID, got)
 		}
+	}
+}
+
+// A worker whose bot was deleted has no bot to take its repos, env and
+// instructions from: it refuses to start again, in either interface, with a
+// reason that says so.
+func TestDeletedBotsWorkerRefusesToStartAgainInEitherInterface(t *testing.T) {
+	for _, mode := range []domain.SessionMode{domain.SessionModeChat, domain.SessionModeTUI} {
+		t.Run(string(mode), func(t *testing.T) {
+			f := newBotFixture(t)
+			home := f.spawnHome(t)
+			worker := f.spawnWorker(t, home)
+			if mode == domain.SessionModeTUI {
+				f.botWorkerInTerminal(t, worker.ID)
+			}
+			if _, err := f.m.Kill(context.Background(), worker.ID); err != nil {
+				t.Fatalf("kill worker: %v", err)
+			}
+			delete(f.st.bots, "bot-1")
+			_, err := f.m.RestoreWithMode(context.Background(), worker.ID)
+			if !errors.Is(err, ErrBotSessionBotDeleted) || !errors.Is(err, domain.ErrBotNotFound) {
+				t.Fatalf("restore of a deleted bot's worker: err = %v, want ErrBotSessionBotDeleted", err)
+			}
+			if f.rt.created != 0 {
+				t.Fatalf("restore of a deleted bot's worker created %d terminals", f.rt.created)
+			}
+		})
 	}
 }

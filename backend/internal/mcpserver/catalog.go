@@ -447,8 +447,7 @@ var catalog = []catalogTool{
 			"call session_wait, then session_read, to get the result. The new session knows only the prompt: write a complete brief. " +
 			"Pass requestId, so that a retry of this call does not start a second session. " +
 			"The project, agent and model default to this session's project and that project's settings. " +
-			"Inside a bot's session, which has no project, it starts one of the bot's workers: name the bot repos in repos, " +
-			"or leave repos out for the bot's only repo, or for a scratch worker when the bot has none.",
+			"Inside a bot's session, which has no project, it starts one of the bot's workers; leave projectId out there.",
 		props: map[string]any{
 			"prompt":      stringProp("The task, as a complete brief."),
 			"projectId":   stringProp("Project id. Defaults to this session's project."),
@@ -460,9 +459,7 @@ var catalog = []catalogTool{
 			"branch":      stringProp("Branch name for the session."),
 			"baseBranch":  stringProp("Branch to start from. Defaults to the project's default branch."),
 			"displayName": stringProp("Name shown in the sidebar."),
-			"repos": map[string]any{"type": "array", "maxItems": 64, "items": map[string]any{"type": "string"},
-				"description": "Bot sessions only: the bot repos, by name, the worker works in."},
-			"requestId": requestIDProp,
+			"requestId":   requestIDProp,
 		},
 		required: []string{"prompt"},
 		call:     callSessionSpawn,

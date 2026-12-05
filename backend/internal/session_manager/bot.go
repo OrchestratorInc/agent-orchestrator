@@ -34,6 +34,10 @@ var (
 	// session always starts in Chat, and a bot's home session stays there.
 	// Its workers may switch to Terminal UI afterwards.
 	ErrBotChatOnly = errors.New("a bot's sessions start in Chat, and its home session stays there")
+	// ErrBotSessionBotDeleted reports a session whose bot was deleted. It has
+	// no bot left to take its repos, env and instructions from, so it cannot
+	// start again in either interface. It wraps domain.ErrBotNotFound.
+	ErrBotSessionBotDeleted = errors.New("this session's bot was deleted, so the session cannot start again")
 	// ErrBotNeedsAgent reports a bot with no agent chosen for the session.
 	ErrBotNeedsAgent = errors.New("choose an agent for this bot")
 	// ErrBotSessionUnsupported reports an operation bot sessions do not have
@@ -114,6 +118,17 @@ func (l launchSource) tag(env map[string]string) map[string]string {
 func (m *Manager) sourceRuntimeEnv(rec domain.SessionRecord, l launchSource, harness domain.AgentHarness) (map[string]string, error) {
 	env, err := m.runtimeEnvForHarness(rec.ID, rec.ProjectID, rec.IssueID, l.env, harness)
 	return l.tag(env), err
+}
+
+// trackLaunchFiles runs prepare, which may write agent files (hooks, skills,
+// settings) into the session folder. For a bot session it records each file
+// prepare adds, as spawn and resume do, so the folder's cleanup knows
+// Orchestrator put them there and a kill still removes the folder.
+func (m *Manager) trackLaunchFiles(l launchSource, prepare func() error) error {
+	if l.bot == nil {
+		return prepare()
+	}
+	return m.botWorkspace().Track(l.bot.Folder, prepare)
 }
 
 // launchSystemPrompt is rec's standing instructions: the bot's for a bot session,
@@ -366,14 +381,14 @@ func (m *Manager) sessionSource(ctx context.Context, rec domain.SessionRecord) (
 		return SessionSource{}, ErrBotsUnavailable
 	}
 	if rec.BotID == "" {
-		return SessionSource{}, domain.ErrBotNotFound
+		return SessionSource{}, errors.Errorf("%w: %w", ErrBotSessionBotDeleted, domain.ErrBotNotFound)
 	}
 	bot, found, err := bots.GetBot(ctx, rec.BotID)
 	if err != nil {
 		return SessionSource{}, errors.Errorf("load bot %s: %w", rec.BotID, err)
 	}
 	if !found {
-		return SessionSource{}, domain.ErrBotNotFound
+		return SessionSource{}, errors.Errorf("%w: %w", ErrBotSessionBotDeleted, domain.ErrBotNotFound)
 	}
 	all, err := bots.ListBotRepos(ctx, rec.BotID)
 	if err != nil {
