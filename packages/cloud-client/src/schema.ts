@@ -1074,10 +1074,10 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** @description The organization's service keys, revoked ones included, newest first. Organization owners and admins only: 403 ORG_ADMIN_REQUIRED for a member, 403 SERVICE_KEY_FORBIDDEN for a service key. */
+        /** @description The caller's service keys in this organization, revoked ones included, newest first. 403 SERVICE_KEY_FORBIDDEN for a service key. */
         get: operations["listServiceKeys"];
         put?: never;
-        /** @description Makes a service key (aok_) for scripts, CI and bots. It acts as its creator, only in this organization, held to its level (see bearerAuth). The secret is in this response only; the control plane keeps its SHA-256 and last 4 characters. Organization owners and admins only: 403 ORG_ADMIN_REQUIRED for a member, 403 SERVICE_KEY_FORBIDDEN for a service key. 422 validation_error for a missing or too-long name, an unknown level or expiresInDays out of range. */
+        /** @description Makes the caller a service key (aok_) for scripts, CI and bots. It acts as the caller, only in this organization, held to its level (see bearerAuth): it never does more than the caller may, and stops working when the caller leaves the organization. The secret is in this response only; the control plane keeps its SHA-256 and last 4 characters. 403 SERVICE_KEY_FORBIDDEN for a service key. 422 validation_error for a missing or too-long name, an unknown level or expiresInDays out of range. */
         post: operations["createServiceKey"];
         delete?: never;
         options?: never;
@@ -1098,7 +1098,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** @description Revokes a service key at once: calls with it answer 401. Revoking a revoked key also answers 204. Organization owners and admins only. */
+        /** @description Revokes one of the caller's service keys at once: calls with it answer 401. Revoking a revoked key also answers 204; anyone else's key is 404. */
         delete: operations["revokeServiceKey"];
         options?: never;
         head?: never;
@@ -4314,8 +4314,11 @@ export interface components {
             createdByName?: string;
             /** Format: date-time */
             createdAt: string;
-            /** Format: date-time */
-            expiresAt: string;
+            /**
+             * Format: date-time
+             * @description Null never expires.
+             */
+            expiresAt: string | null;
             /**
              * Format: date-time
              * @description Updated at most every 5 minutes.
@@ -4331,8 +4334,8 @@ export interface components {
             name: string;
             /** @description Absent is operate. */
             level?: components["schemas"]["ServiceKeyLevel"];
-            /** @description Absent is 90. */
-            expiresInDays?: number;
+            /** @description Absent is 30; null never expires. */
+            expiresInDays?: number | null;
         };
         CreatedServiceKey: {
             key: components["schemas"]["ServiceKey"];
@@ -4359,7 +4362,7 @@ export interface components {
                 orgId: string;
                 level: components["schemas"]["ServiceKeyLevel"];
                 /** Format: date-time */
-                expiresAt: string;
+                expiresAt: string | null;
             } | null;
         };
         /** @enum {string} */
@@ -10493,7 +10496,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The organization's service keys. */
+            /** @description The caller's service keys. */
             200: {
                 headers: {
                     [name: string]: unknown;

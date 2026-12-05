@@ -1166,7 +1166,6 @@ paths:
       - $ref: "#/components/parameters/OrgId"
     get:
       operationId: listAgents
-      x-ao-key-level: read
       tags: [Agents]
       responses:
         "200":
@@ -2085,12 +2084,11 @@ paths:
       operationId: listServiceKeys
       tags: [Service Keys]
       description: >-
-        The organization's service keys, revoked ones included, newest first.
-        Organization owners and admins only: 403 ORG_ADMIN_REQUIRED for a
-        member, 403 SERVICE_KEY_FORBIDDEN for a service key.
+        The caller's service keys in this organization, revoked ones
+        included, newest first. 403 SERVICE_KEY_FORBIDDEN for a service key.
       responses:
         "200":
-          description: The organization's service keys.
+          description: The caller's service keys.
           content:
             application/json:
               schema:
@@ -2101,14 +2099,14 @@ paths:
       operationId: createServiceKey
       tags: [Service Keys]
       description: >-
-        Makes a service key (aok_) for scripts, CI and bots. It acts as its
-        creator, only in this organization, held to its level (see
-        bearerAuth). The secret is in this response only; the control plane
-        keeps its SHA-256 and last 4 characters. Organization owners and
-        admins only: 403 ORG_ADMIN_REQUIRED for a member, 403
-        SERVICE_KEY_FORBIDDEN for a service key. 422 validation_error for a
-        missing or too-long name, an unknown level or expiresInDays out of
-        range.
+        Makes the caller a service key (aok_) for scripts, CI and bots. It
+        acts as the caller, only in this organization, held to its level
+        (see bearerAuth): it never does more than the caller may, and stops
+        working when the caller leaves the organization. The secret is in
+        this response only; the control plane keeps its SHA-256 and last 4
+        characters. 403 SERVICE_KEY_FORBIDDEN for a service key. 422
+        validation_error for a missing or too-long name, an unknown level or
+        expiresInDays out of range.
       requestBody:
         required: true
         content:
@@ -2139,8 +2137,9 @@ paths:
       operationId: revokeServiceKey
       tags: [Service Keys]
       description: >-
-        Revokes a service key at once: calls with it answer 401. Revoking a
-        revoked key also answers 204. Organization owners and admins only.
+        Revokes one of the caller's service keys at once: calls with it
+        answer 401. Revoking a revoked key also answers 204; anyone else's
+        key is 404.
       responses:
         "204":
           description: The key is revoked.
@@ -8553,8 +8552,9 @@ components:
           type: string
           format: date-time
         expiresAt:
-          type: string
+          type: [string, "null"]
           format: date-time
+          description: Null never expires.
         lastUsedAt:
           type: [string, "null"]
           format: date-time
@@ -8584,10 +8584,10 @@ components:
           $ref: "#/components/schemas/ServiceKeyLevel"
           description: Absent is operate.
         expiresInDays:
-          type: integer
+          type: [integer, "null"]
           minimum: 1
           maximum: 365
-          description: Absent is 90.
+          description: Absent is 30; null never expires.
     CreatedServiceKey:
       type: object
       additionalProperties: false
@@ -8653,7 +8653,7 @@ components:
             level:
               $ref: "#/components/schemas/ServiceKeyLevel"
             expiresAt:
-              type: string
+              type: [string, "null"]
               format: date-time
     AgentCapability:
       type: string
