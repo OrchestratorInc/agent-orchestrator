@@ -3722,7 +3722,12 @@ ipcMain.handle("theme:set", (_event, preference: "light" | "dark" | "system") =>
 // window material still flips with the new frame (theme:set on reveal).
 // Elsewhere there is no reading independent of themeSource; dropping the
 // forced mode first is safe there because no material sits under the page.
+// While System is already in effect, nativeTheme is the answer: it is what the
+// window material follows, so the page's colors can never disagree with it.
+// The AppleInterfaceStyle default can lag the real appearance (Auto
+// appearance, sleep/wake), which left a light page over dark material.
 ipcMain.handle("theme:system-appearance", (): "light" | "dark" => {
+	if (nativeTheme.themeSource === "system") return nativeTheme.shouldUseDarkColors ? "dark" : "light";
 	if (process.platform === "darwin") {
 		return systemPreferences.getUserDefault("AppleInterfaceStyle", "string") === "Dark" ? "dark" : "light";
 	}
