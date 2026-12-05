@@ -801,7 +801,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// sent with the switch, which names the limited turn so the daemon hands that request
 	// over in its note. Not a retry, which would replay it on the agent that hit the limit.
 	// One id serves the same unanswered Resume, so a second tap cannot send it twice.
-	const resumeIntent = useRef<{ key: string; turnId: string; id: string; delivered?: boolean }>(undefined);
+	const resumeIntent = useRef<{ key: string; turnId: string; id: string; deliveredId?: string; acknowledged?: boolean }>(undefined);
 	const resumeConversationId = conversation.snapshot?.conversationId;
 	const resumeBranchId = conversation.snapshot?.activeBranchId;
 	// The limited turn keeps its Resume until the handed-over message starts; only then
@@ -811,17 +811,26 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	}, [limitedTurnId]);
 	const resumeTurn = useCallback(async (turnId: string) => {
 		// Already handed over and queued on the new agent. The switch has landed, so the
-		// pick is gone, and falling through would replay the prompt there as a retry.
-		if (resumeIntent.current?.delivered && resumeIntent.current.turnId === turnId) return;
+		// pick is gone, and falling through would replay the prompt there as a retry. Only
+		// an acknowledgement that failed is left to finish.
+		const handedOver = resumeIntent.current;
+		if (handedOver?.deliveredId && handedOver.turnId === turnId) {
+			if (!handedOver.acknowledged) {
+				await acknowledgeSend(handedOver.deliveredId);
+				handedOver.acknowledged = true;
+			}
+			return;
+		}
 		if (!pendingSwitch) return retryTurn(turnId);
 		const key = `${resumeConversationId}:${resumeBranchId ?? ""}:${turnId}:${pendingSwitch.harness}`;
 		if (resumeIntent.current?.key !== key) resumeIntent.current = { key, turnId, id: clientMessageId() };
 		const intent = resumeIntent.current;
 		const id = await sendThroughPick(RESUME_ON_PICKED_AGENT_PROMPT, undefined, undefined, undefined, { turnId, id: intent.id });
-		intent.delivered = true;
+		intent.deliveredId = id;
 		// Delivered: drop its retry record, as the composer does after a send, or the next
 		// message is refused as an unresolved one.
 		await acknowledgeSend(id);
+		intent.acknowledged = true;
 	}, [acknowledgeSend, pendingSwitch, resumeBranchId, resumeConversationId, retryTurn, sendThroughPick]);
 	const turnRecovery = useMemo((): TurnRecovery => ({
 		limitedTurnId,
