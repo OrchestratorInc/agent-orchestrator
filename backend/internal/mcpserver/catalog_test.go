@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -203,15 +204,34 @@ func TestAResultOverTheCapIsAnErrorWithoutStructuredContent(t *testing.T) {
 }
 
 func TestAWriteOverTheCapStillReportsSuccess(t *testing.T) {
+	filters, _ := json.Marshal(slices.Repeat([]string{"label:ready"}, 6_000))
+	for name, automation := range map[string]string{
+		"one long prompt":    `{"id":"auto-1","prompt":"` + strings.Repeat("p", 60_000) + `"}`,
+		"many short filters": `{"id":"auto-1","hookFilters":` + string(filters) + `}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			startFakeDaemon(t, map[string]func() (int, string){
+				"GET /api/v1/sessions/ao-1/conversation": fixed(200, bypassConversation),
+				"POST /api/v1/automations":               fixed(201, `{"automation":`+automation+`}`),
+			})
+			text, isError := callTool(t, "automation_create", map[string]any{
+				"projectId": "p1", "displayName": "Nightly", "prompt": "Triage", "kind": "worker", "timezone": "UTC",
+			})
+			if isError || len(text) > maxToolResultChars || !strings.Contains(text, `"id":"auto-1"`) || !strings.Contains(text, `"cut":`) {
+				t.Fatalf("isError = %v, len = %d, text head = %q", isError, len(text), text[:min(len(text), 160)])
+			}
+		})
+	}
+}
+
+func TestAReadActionOverTheCapThroughCallIsAnError(t *testing.T) {
 	startFakeDaemon(t, map[string]func() (int, string){
-		"GET /api/v1/sessions/ao-1/conversation": fixed(200, bypassConversation),
-		"POST /api/v1/automations":               fixed(201, `{"automation":{"id":"auto-1","prompt":"`+strings.Repeat("p", 60_000)+`"}}`),
+		"GET /api/v1/access/actions/session.list": fixed(200, listAction),
+		"GET /api/v1/sessions":                    fixed(200, `{"sessions":[{"id":"ao-2","displayName":"`+strings.Repeat("n", maxToolResultChars)+`"}]}`),
 	})
-	text, isError := callTool(t, "automation_create", map[string]any{
-		"projectId": "p1", "displayName": "Nightly", "prompt": strings.Repeat("p", 60_000), "kind": "worker", "timezone": "UTC",
-	})
-	if isError || len(text) > maxToolResultChars || !strings.Contains(text, `"id":"auto-1"`) || !strings.Contains(text, "[cut: ") {
-		t.Fatalf("isError = %v, len = %d, text head = %q", isError, len(text), text[:min(len(text), 120)])
+	text, isError := callTool(t, "call", map[string]any{"action": "session.list"})
+	if !isError || !strings.Contains(text, "narrow the request") {
+		t.Fatalf("isError = %v, text tail = %q", isError, text[max(0, len(text)-120):])
 	}
 }
 

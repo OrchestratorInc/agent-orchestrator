@@ -141,12 +141,16 @@ func (s *server) callCatalog(ctx context.Context, t catalogTool, raw json.RawMes
 	if err != nil {
 		return mcpToolError(err)
 	}
+	write := t.act
+	if read, ok := result.(readOnly); ok {
+		result, write = read.result, false
+	}
 	encoded, err := encodeResult(result)
 	if err != nil {
 		return mcpToolError(err)
 	}
-	if len(encoded) > maxToolResultChars && t.act {
-		encoded = clipLongStrings(encoded)
+	if len(encoded) > maxToolResultChars && write {
+		encoded = fitWrite(encoded)
 	}
 	if len(encoded) > maxToolResultChars {
 		text := strings.ToValidUTF8(string(encoded[:maxToolResultChars]), "") + fmt.Sprintf("\n[cut: %d of %d bytes shown, so this is not complete JSON; narrow the request]", maxToolResultChars, len(encoded))
@@ -303,35 +307,42 @@ func clip(text string, limit int) string {
 	return strings.ToValidUTF8(text[:limit], "") + fmt.Sprintf(" [cut: %d more bytes]", len(text)-limit)
 }
 
-func clipLongStrings(encoded []byte) []byte {
+type readOnly struct{ result any }
+
+func fitWrite(encoded []byte) []byte {
 	decoder := json.NewDecoder(bytes.NewReader(encoded))
 	decoder.UseNumber()
 	var value any
 	if decoder.Decode(&value) != nil {
 		return encoded
 	}
-	for limit := maxTurnTextChars; limit >= 64 && len(encoded) > maxToolResultChars; limit /= 2 {
-		if clipped, err := encodeResult(clipStrings(value, limit)); err == nil {
-			encoded = clipped
+	size := len(encoded)
+	for limit := maxTurnTextChars; limit > 0 && len(encoded) > maxToolResultChars; limit /= 2 {
+		shrunk := shrink(value, limit)
+		if object, ok := shrunk.(map[string]any); ok {
+			object["cut"] = fmt.Sprintf("The action completed. Its %d-byte result is cut to fit, so long text and lists may be incomplete.", size)
+		}
+		if out, err := encodeResult(shrunk); err == nil {
+			encoded = out
 		}
 	}
 	return encoded
 }
 
-func clipStrings(value any, limit int) any {
+func shrink(value any, limit int) any {
 	switch v := value.(type) {
 	case string:
-		return clip(v, limit)
+		return clip(v, max(limit, 64))
 	case []any:
-		out := make([]any, len(v))
-		for i, item := range v {
-			out[i] = clipStrings(item, limit)
+		out := make([]any, min(len(v), limit))
+		for i := range out {
+			out[i] = shrink(v[i], limit)
 		}
 		return out
 	case map[string]any:
 		out := make(map[string]any, len(v))
 		for key, item := range v {
-			out[key] = clipStrings(item, limit)
+			out[key] = shrink(item, limit)
 		}
 		return out
 	}
