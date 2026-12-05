@@ -618,6 +618,28 @@ func TestHostFlagMustNameAMachine(t *testing.T) {
 	}
 }
 
+func TestHostFlagIsRefusedWithAnAgentToken(t *testing.T) {
+	var calls []hostCall
+	remote := remoteDaemon(t, "tok-b", &calls)
+	f := &linkFixture{listed: `[{"hostId":"h_b","label":"box","url":"` + remote.URL + `","token":"tok-b"}]`}
+	f.start(t)
+	f.signIn(t, accountHost{HostID: "h_b", Label: "box", URL: remote.URL, Token: "tok-b"})
+	clearCallerEnv(t)
+	t.Setenv(agentTokenEnv, "aoa_agent")
+	for _, args := range [][]string{
+		{"project", "ls", "--host", "box"},
+		{"task", "start", "fix calc", "--project", "remote-demo", "--host", "box", "--dry-run"},
+	} {
+		_, err := f.exec(t, args...)
+		if ExitCode(err) != exitRefused || !strings.Contains(err.Error(), agentTokenEnv) {
+			t.Fatalf("%v: err = %v (exit %d), want exit %d naming %s", args, err, ExitCode(err), exitRefused, agentTokenEnv)
+		}
+	}
+	if len(calls) != 0 {
+		t.Fatalf("%d calls reached the account's machine with an agent token set: %+v", len(calls), calls)
+	}
+}
+
 func TestHostFlagKeepsFollowUpHintsOnThatMachine(t *testing.T) {
 	got := (&commandContext{host: "build", hostID: "h_b"}).onHost("run `ao task start s-1` then `ao send --session s-1`; pick one from `ao agent ls`")
 	if want := "run `ao task start s-1 --host h_b` then `ao send --session s-1 --host h_b`; pick one from `ao agent ls` on that machine"; got != want {
