@@ -91,6 +91,17 @@ export interface CloudCpOffering {
 	 */
 	coderWorkerWorkingFolder?: boolean;
 	/**
+	 * When the desktop suggests Orchestrator Cloud, and the Add Project tile's
+	 * copy experiment. Every field is optional; absent fields (and an absent
+	 * object, from older control planes) take the client defaults.
+	 */
+	cloudSuggestions?: CloudCpCloudSuggestions;
+	/**
+	 * The desktop's in-app nudges (lib/nudges): sent only while the
+	 * deployment has them on. Absent, no nudge shows.
+	 */
+	nudges?: CloudCpNudges;
+	/**
 	 * The compute provider types the org may connect its own account of, sent
 	 * with "byo_compute" in features (bring-your-own compute). Absent otherwise.
 	 */
@@ -102,6 +113,22 @@ export interface CloudCpOffering {
 	 */
 	defaultComputeConnectionId?: string | null;
 }
+
+/**
+ * `offering.nudges`, typed from the cloud contract: every field is optional
+ * and a client applies the default named on each one (lib/nudges/config.ts).
+ */
+export type CloudCpNudges = OfferingNudges;
+
+/** The billing summary's `nudgeSignals`: days with a limit reached and the last cloud session. */
+export type CloudCpNudgeSignals = BillingNudgeSignals;
+
+/**
+ * `offering.cloudSuggestions`, typed from the cloud contract: every field is
+ * optional and a client applies the default named on each one when it is
+ * absent (lib/cloud-suggestions/config.ts and lib/cloud-tile-experiment.ts).
+ */
+export type CloudCpCloudSuggestions = OfferingCloudSuggestions;
 
 /** GET /me */
 export interface CloudCpMeResponse {
@@ -573,7 +600,7 @@ export interface CloudCpProjectListQuery extends CloudCpListQuery {
 // ---------------------------------------------------------------------------
 
 import type { ChatFileReference, FileAnnotationResolution } from "../../../shared/chat-file-reference";
-import type { AddAgentAccountInput, CloudAgentAccount, SessionAgentAccount } from "../../../../../packages/cloud-client/src/types";
+import type { AddAgentAccountInput, BillingNudgeSignals, CloudAgentAccount, OfferingCloudSuggestions, OfferingNudges, SessionAgentAccount } from "../../../../../packages/cloud-client/src/types";
 import type { ComputeConnection, ComputeProvider, ComputeProviderField, CreateComputeConnectionInput, SessionCompute, SessionFailureOwner, UpdateComputeConnectionInput } from "../../../../../packages/cloud-client/src/types";
 
 // ---------------------------------------------------------------------------
@@ -1060,6 +1087,12 @@ export interface CloudCpSession {
 	observedState?: string;
 	runtimeState?: string;
 	runtimeError?: string;
+	/**
+	 * Why the control plane paused the sandbox, other than for being idle:
+	 * "free_cloud_used" while the org's free first hour is used (work kept;
+	 * it resumes on its own once the org is entitled). Absent otherwise.
+	 */
+	pausedReason?: string;
 	/**
 	 * Why the session's worker has not started yet. Set while AO is retrying
 	 * startup and kept once it gives up (`runtimeState === "terminated"`);
@@ -2525,6 +2558,16 @@ export interface CloudCpBillingSummary {
 	usage?: CloudCpBillingUsage;
 	/** Plans available for checkout, cheapest first. */
 	plans?: CloudCpPlanOffer[];
+	/**
+	 * The free first hour of Orchestrator Cloud, once per person. Absent when
+	 * the server has no allowance configured, and from older control planes.
+	 */
+	freeCloud?: CloudCpFreeCloud;
+	/**
+	 * What the upgrade suggestion and the quiet-cloud reminder are decided
+	 * from; sent only while offering.nudges is on, for a self-serve org.
+	 */
+	nudgeSignals?: CloudCpNudgeSignals;
 	/** The account's usage credits; absent from a control plane without them. */
 	credits?: CloudCpCreditSummary;
 }
@@ -2550,6 +2593,30 @@ export interface CloudCpCreditTopUpOffer {
 	maxCredits: number;
 	unitAmount: number;
 	currency: string;
+}
+
+/** GET /public/free-cloud: the deployment's free first hour, read without signing in. */
+export interface CloudCpPublicFreeCloud {
+	/** The deployment offers the free first hour. */
+	enabled: boolean;
+	/** Working minutes it gives each person; 0 when it is not offered. */
+	minutesTotal: number;
+	/** A signed-out client may show Try Cloud (offering.nudges on, with tryCloud); absent when it may not. */
+	tryCloud?: boolean;
+}
+
+/** `freeCloud` on the billing summary: the one-time free working minutes. */
+export interface CloudCpFreeCloud {
+	/** The allowance is configured and this org's kind can use it. */
+	enabled: boolean;
+	/** This org can use free minutes right now: not entitled, and the person has not used the allowance elsewhere. */
+	eligible: boolean;
+	minutesTotal: number;
+	minutesUsed: number;
+	minutesLeft: number;
+	exhausted: boolean;
+	/** Free sandboxes pause after this many idle minutes and stop counting. */
+	idlePauseMinutes: number;
 }
 
 export interface CloudCpCreditEntry {

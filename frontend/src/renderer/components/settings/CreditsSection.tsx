@@ -15,7 +15,7 @@ import { Switch } from "../ui/switch";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
 import { cloudBillingQueryKey } from "../../hooks/useCloudBilling";
-import { formatMoney } from "./BillingSection";
+import { formatMoney } from "../../lib/cloud-billing-format";
 
 /**
  * Usage credits on Settings > Billing: the balance, Top up (any whole number
