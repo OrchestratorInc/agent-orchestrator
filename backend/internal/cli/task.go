@@ -85,6 +85,7 @@ type taskResult struct {
 	Status     string   `json:"status"`
 	TaskID     string   `json:"taskId"`
 	SessionIDs []string `json:"sessionIds"`
+	URL        string   `json:"url,omitempty"`
 	Reason     string   `json:"reason"`
 	Fix        string   `json:"fix"`
 	// phase is the reading behind Status (not printed), so `start --wait`
@@ -400,6 +401,9 @@ func (c *commandContext) writeTaskResult(cmd *cobra.Command, res taskResult, asJ
 	}
 	out := cmd.OutOrStdout()
 	if asJSON {
+		if res.sess != nil {
+			res.URL = res.sess.URL
+		}
 		if err := writeJSON(out, res); err != nil {
 			return err
 		}
@@ -810,6 +814,7 @@ func (c *commandContext) signInFix(ctx context.Context, agent string) string {
 // taskSession is the part of GET /sessions/{id} a task status needs.
 type taskSession struct {
 	ID             string    `json:"id"`
+	URL            string    `json:"url"`
 	CreatedAt      time.Time `json:"createdAt"`
 	Harness        string    `json:"harness"`
 	Model          string    `json:"model"`

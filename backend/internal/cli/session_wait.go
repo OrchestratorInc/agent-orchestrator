@@ -14,6 +14,7 @@ import (
 
 type sessionWaitResult struct {
 	SessionID     string `json:"sessionId"`
+	URL           string `json:"url,omitempty"`
 	State         string `json:"state"`
 	Status        string `json:"status,omitempty"`
 	WaitedSeconds int    `json:"waitedSeconds"`
@@ -188,7 +189,7 @@ func (c *commandContext) waitForSessions(cmd *cobra.Command, ids []string, opts 
 			if state == "" {
 				continue
 			}
-			if err := emit(sessionWaitResult{SessionID: id, State: state, Status: res.Session.Status}); err != nil {
+			if err := emit(sessionWaitResult{SessionID: id, URL: res.Session.URL, State: state, Status: res.Session.Status}); err != nil {
 				return err
 			}
 			switch state {

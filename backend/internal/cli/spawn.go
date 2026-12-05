@@ -78,6 +78,7 @@ type spawnRequest struct {
 
 type spawnedSession struct {
 	ID             string `json:"id"`
+	URL            string `json:"url,omitempty"`
 	Status         string `json:"status"`
 	DisplayName    string `json:"displayName"`
 	ProvisionState string `json:"provisionState,omitempty"`
