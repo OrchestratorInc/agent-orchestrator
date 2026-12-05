@@ -73,7 +73,9 @@ export type ConversationTurn = {
 	/**
 	 * Where the turn sorts when its prompt is above the loaded history (a Cloud
 	 * chat read newest first): just before the loaded events, which its first
-	 * loaded item would otherwise place it among.
+	 * loaded item would otherwise place it among. The daemon sets it for a message
+	 * a provider switch released from a held queue: its prompt was recorded before
+	 * the "Switched" row, but it ran on the new agent after it.
 	 */
 	anchorSequence?: number;
 };

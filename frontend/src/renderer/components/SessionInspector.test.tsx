@@ -6494,11 +6494,11 @@ describe("SessionInspector Cloud reviews", () => {
     if (shared) {
       await waitFor(() => expect(screen.queryByText("Loading reviews...")).not.toBeInTheDocument());
       expect(screen.queryByRole("switch", { name: "Auto-review" })).not.toBeInTheDocument();
-      expect(screen.queryByRole("combobox", { name: "Select reviewer agent" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /Select reviewer agent/ })).not.toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Review now" })).not.toBeInTheDocument();
     } else {
       expect(await screen.findByRole("switch", { name: "Auto-review" })).toBeInTheDocument();
-      expect(screen.getByRole("combobox", { name: "Select reviewer agent" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /Select reviewer agent/ })).toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Review now" })).toBeInTheDocument();
     }
     expect(cloudCpMock.triggerSessionReviews).not.toHaveBeenCalled();
@@ -6571,6 +6571,32 @@ describe("SessionInspector Cloud reviews", () => {
     ).not.toBeInTheDocument();
     expect(onOpenReviewerTerminal).not.toHaveBeenCalled();
   });
+  it("shows the worker's own cloud reviewer as ready when no credentials are listed", async () => {
+    cloudCpMock.listSessionPullRequests.mockResolvedValue({
+      sessionId: "sess-1",
+      pullRequests: [{ url: "https://github.com/acme/repo/pull/7", number: 7, state: "open", updatedAt: "2026-06-15T00:00:00Z" }],
+    });
+    cloudCpMock.getSessionReviewState.mockResolvedValue({
+      sessionId: "sess-1",
+      reviewerHarness: "claude-code",
+      availableReviewerHarnesses: [],
+      reviews: [{ pullRequestUrl: "https://github.com/acme/repo/pull/7", pullRequestNumber: 7, title: "PR 7", targetSha: "head-7", status: "needs_review" }],
+      runs: [],
+    });
+
+    renderWithQuery(<SessionInspector session={session([], { cloud: { orgId: "org-1" } })} />);
+
+    await userEvent.click(screen.getByRole("tab", { name: "Reviews" }));
+    // The picker agrees with the review gate: the worker's agent runs, so it needs no setup.
+    const picker = await screen.findByRole("button", { name: /Select reviewer agent/ });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Review now" })).toBeEnabled());
+    expect(picker).not.toHaveTextContent("Needs setup");
+    await userEvent.click(picker);
+    expect(await screen.findByRole("menuitemradio", { name: /^Claude Code/ })).not.toHaveTextContent("Needs setup");
+    // Only the agents the owner is signed in to are offered.
+    expect(screen.queryByRole("menuitemradio", { name: /^Codex/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("menuitemradio", { name: /^Cursor/ })).not.toBeInTheDocument();
+  });
   it("installs a missing cloud reviewer harness before selecting it", async () => {
     cloudCpMock.listSessionPullRequests.mockResolvedValue({
       sessionId: "sess-1",
@@ -6612,14 +6638,21 @@ describe("SessionInspector Cloud reviews", () => {
 
     await userEvent.click(screen.getByRole("tab", { name: "Reviews" }));
     await userEvent.click(
-      await screen.findByRole("combobox", { name: /Select reviewer agent/ }),
+      await screen.findByRole("button", { name: /Select reviewer agent/ }),
     );
+    // Only signed-in agents are offered; one not on the runtime yet says so.
+    expect(await screen.findByRole("menuitemradio", { name: /^Cursor/ })).toHaveTextContent("Not installed");
+    expect(screen.queryByRole("menuitemradio", { name: /^Codex/ })).not.toBeInTheDocument();
     await userEvent.click(
-      await screen.findByRole("option", {
-        name: /^Cursor$/i,
+      await screen.findByRole("menuitemradio", {
+        name: /^Cursor/,
       }),
     );
 
+    // The pill's accessible name carries the agent and its status, not only the label.
+    expect(screen.getByRole("button", { name: /Select reviewer agent/ })).toHaveAccessibleName(
+      "Select reviewer agent: Cursor, Not installed",
+    );
     const install = await screen.findByRole("button", { name: "Install" });
     expect(cloudCpMock.updateSessionPreferences).not.toHaveBeenCalled();
     await userEvent.click(install);
@@ -7812,6 +7845,31 @@ describe("SessionInspector without the PR view", () => {
     expect(screen.queryByTestId("pr-focus")).not.toBeInTheDocument();
     expect(screen.queryByText("Open tab")).not.toBeInTheDocument();
     expect(screen.queryByText(/^Comments \(/)).not.toBeInTheDocument();
+  });
+
+  it("opens a PR from the classic card in its tab beside the chat with Developer mode off", async () => {
+    useUiStore.setState({ developerMode: false, prView: false, modularSidebar: false });
+    function OpenTabs() {
+      const tabs = usePRTabs(sessionUiKey("sess-1"));
+      return <output data-testid="pr-tabs">{tabs.open.join(" ")}</output>;
+    }
+    const prs = [readyPR()];
+    const respond = commonGetsResponder();
+    getMock.mockImplementation(async (path: string) => path === "/api/v1/sessions/{sessionId}/pr"
+      ? { data: { prs, linkedPrs: [] } }
+      : respond(path));
+    renderWithQuery(
+      <><SessionInspector session={session([pr(7, "open")])} /><OpenTabs /></>,
+      undefined,
+      (client) => seedPRSummaries(client, prs),
+    );
+
+    await userEvent.click(screen.getByRole("link", { name: "Open PR #7" }));
+
+    expect(screen.getByTestId("pr-tabs")).toHaveTextContent("https://example.com/pr/7");
+    // The right sidebar keeps its fixed tabs; the PR opens in the centre.
+    expect(screen.queryByRole("tab", { name: /^Pull request #7,/ })).not.toBeInTheDocument();
+    expect(useUiStore.getState().inspectorSessions[sessionUiKey("sess-1")]?.view).not.toBe("pr:https://example.com/pr/7");
   });
 
   it("merges from the card through the daemon, as before the PR view", async () => {

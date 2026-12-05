@@ -103,6 +103,11 @@ describe("SpawnComposer", () => {
 		expect(props.onChoosePhoto).toHaveBeenCalledOnce();
 	});
 
+	it("turns attaching off where the task's target can't take files", async () => {
+		const root = await render(baseProps({ attachDisabled: true }));
+		expect(root.findByType("ChatAttachmentMenu" as never).props.disabled).toBe(true);
+	});
+
 	// Pasting an image is a way to attach, as in a conversation's composer.
 	it("grows the field with the text size up to the composer's cap, so the placeholder is never cut", async () => {
 		const flat = (style: unknown): Record<string, unknown> => Object.assign({}, ...[style].flat(Infinity).filter(Boolean));
