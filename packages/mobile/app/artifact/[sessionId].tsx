@@ -17,7 +17,7 @@ import { ARTIFACT_PROBE_BYTES, artifactCacheEntry, artifactCommentTarget, artifa
 import { backOr } from "../../lib/backNavigation";
 import { HighlightedCodeText } from "../../lib/chat/HighlightedCodeText";
 import { useRenderTheme } from "../../lib/chat/RenderFrame";
-import { renderThemeScript, withRenderTheme } from "../../lib/chat/renderFrameModel";
+import { MOBILE_REFLOW_CSS, renderThemeScript, withRenderTheme } from "../../lib/chat/renderFrameModel";
 import { ChatMarkdown, type MarkdownImageSource } from "../../lib/chat/ChatMarkdown";
 import type { ArtifactsBackend, ArtifactSource } from "../../lib/artifactsBackend";
 import { useArtifactsBackend } from "../../lib/useArtifactsBackend";
@@ -719,6 +719,7 @@ function ArtifactWeb({ backend, file, version, page, active = true }: {
 	// load; it never reloads the page); changes reach a loaded page as posts.
 	const pageView = Boolean(page);
 	const mediaGate = pageView ? artifactMediaGateScript(active) : undefined;
+	const mobileReflow = pageView ? `(function(){var css=${JSON.stringify(MOBILE_REFLOW_CSS)};function apply(){var root=document.head||document.documentElement;if(!root)return false;var style=document.getElementById("ao-mobile-reflow");if(!style){style=document.createElement("style");style.id="ao-mobile-reflow";root.appendChild(style);}style.textContent=css;return true;}if(!apply())document.addEventListener("DOMContentLoaded",apply,{once:true});})(); true;` : undefined;
 	useEffect(() => {
 		if (pageView) web.current?.injectJavaScript(artifactMediaActiveScript(active));
 	}, [active, pageView]);
@@ -732,7 +733,7 @@ function ArtifactWeb({ backend, file, version, page, active = true }: {
 		<View style={styles.screen}>
 			<WebView
 				{...(pageView ? ARTIFACT_MEDIA_PLAYBACK : undefined)}
-				injectedJavaScriptBeforeContentLoaded={mediaGate}
+				injectedJavaScriptBeforeContentLoaded={pageView ? `${mobileReflow}\n${mediaGate}` : mediaGate}
 				// The relaxed policy covers the page's frames too, so the gate goes into each.
 				injectedJavaScriptBeforeContentLoadedForMainFrameOnly={!pageView}
 				// A new version of the file reloads the page, and so does Retry.
