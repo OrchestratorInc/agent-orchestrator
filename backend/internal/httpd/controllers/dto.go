@@ -6019,3 +6019,23 @@ type BotEnvelope struct {
 type ListBotsResponse struct {
 	Bots []BotResponse `json:"bots"`
 }
+
+// PutWebhookRequest saves the webhook that receives every new notification.
+type PutWebhookRequest struct {
+	URL string `json:"url" description:"https URL, or http to this computer, that receives one POST per new notification." required:"true"`
+	Key string `json:"key,omitempty" description:"Sent as Authorization: Bearer <key>. Never returned."`
+}
+
+// WebhookResponse describes the saved webhook without its path or key.
+type WebhookResponse struct {
+	Set    bool   `json:"set" description:"Whether a webhook is saved." required:"true"`
+	Host   string `json:"host,omitempty" description:"The webhook URL's host."`
+	HasKey bool   `json:"hasKey" description:"Whether a key is saved." required:"true"`
+}
+
+// WebhookTestResponse is the receiver's answer to one test event.
+type WebhookTestResponse struct {
+	OK     bool   `json:"ok" description:"The receiver answered 2xx." required:"true"`
+	Status int    `json:"status" description:"The receiver's HTTP status, or 0 when it could not be reached." required:"true"`
+	Error  string `json:"error,omitempty" description:"Why the request failed, without the URL."`
+}
