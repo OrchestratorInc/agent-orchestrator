@@ -120,6 +120,12 @@ export type SessionBranchState = {
 	/** The commit the remote branch points at, as last read. */
 	remoteHead?: string;
 	unpushed: number;
+	/**
+	 * Commits the remote branch has that the branch lacks, as of the last fetch
+	 * (someone else pushed, or it was force-moved). A plain push would be
+	 * refused while above zero. Absent from daemons that predate it.
+	 */
+	remoteAhead?: number;
 	/** Short name of the branch commits and behind are counted against, such as "main". Absent when the daemon only knows the base as a commit. */
 	base?: string;
 	/** The exact ref that was read for base, such as "origin/main". */
@@ -327,10 +333,16 @@ export type WorkspaceSession = {
 		/** The epoch of the session's latest worker connection; absent until a worker has ever connected. */
 		workerEpoch?: number;
 		runtimeError?: string;
-		/** Why the worker has not started; cleared once it connects. */
-		startupError?: { code: string; message: string; at: string; detail?: string };
+		/**
+		 * Why the worker has not started; cleared once it connects. failureOwner
+		 * says whose failure it was (the compute provider, AO's worker or AO
+		 * Cloud) and providerErrorCode the provider's own reason.
+		 */
+		startupError?: { code: string; message: string; at: string; detail?: string; failureOwner?: string; providerErrorCode?: string };
 		/** Bring-your-own Coder workspace page; absent for managed compute. */
 		coderWorkspaceUrl?: string;
+		/** Where the session runs: AO Cloud, or one of the org's own compute connections (byo). */
+		compute?: { kind: string; provider: string; connectionId?: string };
 		/** The session moved to another computer and continues there; it cannot be restored. */
 		movedAway?: true;
 	};

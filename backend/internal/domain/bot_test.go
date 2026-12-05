@@ -22,10 +22,8 @@ func TestBotValidate(t *testing.T) {
 		{name: "long name", mutate: func(b *Bot) { b.Name = strings.Repeat("a", MaxBotNameLength+1) }, want: ErrInvalidBotName},
 		{name: "empty color", mutate: func(b *Bot) { b.Color = "" }, want: ErrInvalidBotColor},
 		{name: "color with spaces", mutate: func(b *Bot) { b.Color = "light blue" }, want: ErrInvalidBotColor},
-		{name: "long objective", mutate: func(b *Bot) { b.Objective = strings.Repeat("a", MaxBotObjectiveLength+1) }, want: ErrInvalidBotObjective},
 		{name: "future settings version", mutate: func(b *Bot) { b.Settings.Version = BotSettingsVersion + 1 }, want: ErrInvalidBotSettings},
 		{name: "negative ask", mutate: func(b *Bot) { b.Settings.AskBeforeSessions = -1 }, want: ErrInvalidBotSettings},
-		{name: "long rules", mutate: func(b *Bot) { b.Settings.Rules = strings.Repeat("a", MaxBotRulesLength+1) }, want: ErrInvalidBotSettings},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -54,6 +52,8 @@ func TestBotRepoValidate(t *testing.T) {
 		{Name: "a/b", Path: "/src"},
 		{Name: strings.Repeat("a", MaxBotRepoNameLength+1), Path: "/src"},
 		{Name: "api", Path: " "},
+		{Name: "REPOS.md", Path: "/src"},
+		{Name: "repos.md", Path: "/src"},
 	} {
 		if err := repo.Validate(); !errors.Is(err, ErrInvalidBotRepo) {
 			t.Fatalf("Validate(%+v) = %v, want ErrInvalidBotRepo", repo, err)

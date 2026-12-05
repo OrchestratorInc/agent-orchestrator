@@ -36,6 +36,8 @@ export type SpawnComposerProps = {
 	onChooseFile: () => void;
 	/** Takes images pasted into the field; null while they can't be attached. */
 	onPasteImages?: ((assets: ComposerImageAsset[], overflow?: PasteOverflow) => void) | null;
+	/** Attaching is off where the task's target can't take files. */
+	attachDisabled?: boolean;
 	voice: SpawnComposerVoice;
 	/**
 	 * The agent's skills for a `/` at the start of the prompt, read when the list
@@ -64,7 +66,7 @@ export const SpawnSuggestionHost = createContext<((overlay: SpawnSuggestionOverl
  * page is for choosing who runs the task, so the model, effort and approval
  * stay in sight while the field is empty and unfocused.
  */
-export function SpawnComposer({ prompt, onChangePrompt, placeholder, attachments, settings, onChoosePhoto, onChooseFile, onPasteImages, voice, onLoadSkills, onSpawn, busy, disabled }: SpawnComposerProps) {
+export function SpawnComposer({ prompt, onChangePrompt, placeholder, attachments, settings, onChoosePhoto, onChooseFile, onPasteImages, attachDisabled, voice, onLoadSkills, onSpawn, busy, disabled }: SpawnComposerProps) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const sendFeedback = usePressFeedback("button", { tone: "onAccent" });
@@ -177,7 +179,7 @@ export function SpawnComposer({ prompt, onChangePrompt, placeholder, attachments
 					<View style={styles.settingsSlot}>{settings}</View>
 				</View>
 				<View style={[styles.corner, styles.cornerLeading]}>
-					<ChatAttachmentMenu disabled={busy} canAttachFile onChoosePhoto={onChoosePhoto} onChooseFile={onChooseFile} />
+					<ChatAttachmentMenu disabled={busy || Boolean(attachDisabled)} canAttachFile onChoosePhoto={onChoosePhoto} onChooseFile={onChooseFile} />
 				</View>
 			</>}
 			<View style={[styles.corner, styles.cornerTrailing]}>{roundButton}</View>

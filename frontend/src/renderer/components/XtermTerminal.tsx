@@ -38,6 +38,7 @@ import { TERMINAL_FONT_SIZE_DEFAULT } from "../lib/design-tokens";
 import { isWebLink, openLinkInSystemBrowser } from "../lib/external-link-policy";
 import { findSessionLinks } from "../lib/session-links";
 import { droppedPathsText } from "../lib/terminal-drop";
+import { terminalUrlRegex } from "../lib/terminal-web-link";
 import {
 	forcesTerminalSelection,
 	isForwardableMouseReport,
@@ -946,7 +947,7 @@ export function XtermTerminal(props: XtermTerminalProps) {
 		// passed to it (main.ts setWindowOpenHandler), so the default handlers'
 		// empty open is dropped and clicks silently no-op. Pass the matched URL to
 		// window.open directly so the main process routes it to shell.openExternal.
-		term.loadAddon(new WebLinksAddon(activateLink, { hover: trackHover, leave: clearHover }));
+		term.loadAddon(new WebLinksAddon(activateLink, { hover: trackHover, leave: clearHover, urlRegex: terminalUrlRegex }));
 		term.registerLinkProvider(
 			sessionLinkProvider(term, activateLink, {
 				hover: () => {

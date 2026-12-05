@@ -2,12 +2,12 @@ package controllers
 
 import (
 	"context"
-	"errors"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -58,6 +58,7 @@ func (c *ConversationsController) steerOrSend(w http.ResponseWriter, r *http.Req
 		ports.ChatUserMessage{
 			Text: req.Text, Content: content, ClientMessageID: req.ClientMessageID,
 			SenderSessionID: req.SenderSessionID, Origin: domain.MessageOriginHuman,
+			SenderDisplayName: senderName(r, req.SenderName, req.SenderSessionID),
 		},
 		req.RecoverOnly,
 	)
@@ -126,11 +127,12 @@ func (c *ConversationsController) steer(w http.ResponseWriter, r *http.Request) 
 
 	result, err := c.Svc.Steer(r.Context(), domain.SessionID(chi.URLParam(r, "sessionId")),
 		ports.ChatUserMessage{
-			Text:            req.Text,
-			Content:         content,
-			ClientMessageID: req.ClientMessageID,
-			SenderSessionID: req.SenderSessionID,
-			Origin:          domain.MessageOriginHuman,
+			Text:              req.Text,
+			Content:           content,
+			ClientMessageID:   req.ClientMessageID,
+			SenderSessionID:   req.SenderSessionID,
+			Origin:            domain.MessageOriginHuman,
+			SenderDisplayName: senderName(r, req.SenderName, req.SenderSessionID),
 		})
 	if err != nil {
 		writeSteerError(w, r, err)

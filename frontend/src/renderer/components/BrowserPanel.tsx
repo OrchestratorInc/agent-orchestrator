@@ -446,6 +446,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 		navState,
 		slotRef,
 		navigate,
+		navigateFromAddress = navigate,
 		goBack,
 		goForward,
 		reload,
@@ -870,7 +871,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 		setHistorySuggestions([]);
 		setActiveHistorySuggestion(-1);
 		uiUsage.browserUsed("addressbar_navigation");
-		void navigate(url);
+		void navigateFromAddress(url);
 	};
 
 	const submit = (event: FormEvent<HTMLFormElement>) => {

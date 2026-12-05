@@ -247,7 +247,8 @@ func newTokenListCommand(ctx *commandContext) *cobra.Command {
 }
 
 func newTokenRevokeCommand(ctx *commandContext) *cobra.Command {
-	return &cobra.Command{
+	var asJSON bool
+	cmd := &cobra.Command{
 		Use:   "revoke <id-or-name>",
 		Short: "Revoke a token",
 		Args:  usageArgs(cobra.ExactArgs(1)),
@@ -255,10 +256,17 @@ func newTokenRevokeCommand(ctx *commandContext) *cobra.Command {
 			if err := ctx.deleteJSON(cmd.Context(), "access/tokens/"+url.PathEscape(args[0]), nil); err != nil {
 				return err
 			}
+			if asJSON {
+				return writeJSON(cmd.OutOrStdout(), struct {
+					Revoked string `json:"revoked"`
+				}{args[0]})
+			}
 			_, err := fmt.Fprintf(cmd.OutOrStdout(), "Revoked %s.\n", args[0])
 			return err
 		},
 	}
+	cmd.Flags().BoolVar(&asJSON, "json", false, "Output as JSON")
+	return cmd
 }
 
 func newActionsCommand(ctx *commandContext) *cobra.Command {
@@ -350,7 +358,7 @@ func actionRequest(action accessActionDTO, input map[string]any) (path string, b
 
 func callTimeout(action string) time.Duration {
 	switch action {
-	case "session.spawn", "orchestrator.spawn", "session.restore":
+	case "session.spawn", "orchestrator.spawn", "orchestrator.delegate", "session.restore":
 		return 0
 	}
 	return commandTimeout

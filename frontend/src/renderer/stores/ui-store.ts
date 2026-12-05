@@ -41,6 +41,7 @@ export type GlobalSettingsSection =
 	| "billing"
 	| "remoteHosts"
 	| "coder"
+	| "compute"
 	| "mobile"
 	| "shortcuts"
 	| "browserProfiles"
@@ -87,7 +88,7 @@ export type SettingsModal =
 /** Worker detail view toggles — Changes (Git rail) is the default. */
 export type WorkbenchTab = "changes" | "files" | "terminal";
 /** A tab's id: a panel, or one pull request's own tab (`pr:<url>`), so several can be open at once. */
-export type InspectorView = "summary" | "reviews" | "browser" | "device" | "sideChat" | "subagents" | "files" | "artifacts" | "task" | "pr" | "computerUse" | `pr:${string}`;
+export type InspectorView = "summary" | "reviews" | "browser" | "device" | "sideChat" | "subagents" | "files" | "artifacts" | "canvas" | "task" | "pr" | "computerUse" | `pr:${string}`;
 
 /**
  * A background task listed in the side panel's Background tasks tab. `task` is
@@ -158,6 +159,8 @@ export type InspectorSessionState = {
 	subagentsAvailable?: boolean;
 	/** An artifact was registered while the user was busy in Browser or Files. */
 	artifactsUnseen?: boolean;
+	/** The agent drew on the design canvas while Canvas was not visible. */
+	canvasUnseen?: boolean;
 	/** A computer-use step arrived while the Computer Use tab was not visible. */
 	computerUseUnseen?: boolean;
 	/** Files tab: review changed files directly. Defaults to true; false shows the full tree. */
@@ -354,6 +357,10 @@ export type UiState = {
 	/** Chat only: plain Enter sends by default; mod-enter reserves it for newlines. */
 	chatSendKeyMode: ChatSendKeyMode;
 	navigationGestures: boolean;
+	/** Clicking a project in the sidebar opens its orchestrator instead of the board. Default on. */
+	openOrchestratorOnProjectClick: boolean;
+	/** The one-time notice introducing the project-click-to-orchestrator default has been resolved. */
+	projectClickOrchestratorNoticeSeen: boolean;
 	/** Typeset `$…$`, `$$…$$`, `\(…\)` and `\[…\]` in markdown. Default off: a lone `$` is also currency. */
 	renderMath: boolean;
 	/** Show each project's repository owner avatar in the sidebar instead of a folder. Default on. */
@@ -366,6 +373,9 @@ export type UiState = {
 	// Full-window first-run onboarding is showing; transient shell notices wait.
 	firstRunOnboardingOpen: boolean;
 	setFirstRunOnboardingOpen: (open: boolean) => void;
+	// One-time project-click behavior change notice is showing; transient shell notices wait.
+	projectClickOrchestratorNoticeOpen: boolean;
+	setProjectClickOrchestratorNoticeOpen: (open: boolean) => void;
 	/** Bumped by Developer mode's Replay onboarding; the flow reopens on each change. */
 	onboardingReplayRequest: number;
 	requestOnboardingReplay: () => void;
@@ -437,6 +447,8 @@ export type UiState = {
 	markTerminalSelectHintShown: () => void;
 	setChatSendKeyMode: (mode: ChatSendKeyMode) => void;
 	setNavigationGestures: (enabled: boolean) => void;
+	setOpenOrchestratorOnProjectClick: (enabled: boolean) => void;
+	markProjectClickOrchestratorNoticeSeen: () => void;
 	setRenderMath: (enabled: boolean) => void;
 	setProjectAvatars: (enabled: boolean) => void;
 	/** True while the restart-to-update confirmation is open. */
@@ -465,8 +477,10 @@ export type UiState = {
 	settleLoginReturn: (sessionId: string, turnId?: string) => void;
 	/** Drop the waiting chat, or only when it is this session's. */
 	clearLoginReturn: (sessionId?: string) => void;
-	/** Refresh resolvedTheme from OS without writing light/dark to storage. */
-	syncSystemTheme: () => void;
+	/** While Theme is System, shows `next` (default: the media query) without writing light/dark to storage. */
+	syncSystemTheme: (next?: Theme) => void;
+	/** While Theme is System, re-reads the appearance main applies and shows it. */
+	recheckSystemTheme: () => void;
 	toggleSidebar: () => void;
 	setInspectorOpen: (sessionId: string, isOpen: boolean) => void;
 	toggleInspector: (sessionId: string) => void;
@@ -498,6 +512,7 @@ export type UiState = {
 	setBrowserUnseen: (sessionId: string, unseen: boolean) => void;
 	setSubagentsAvailable: (sessionId: string, available: boolean) => void;
 	setArtifactsUnseen: (sessionId: string, unseen: boolean) => void;
+	setCanvasUnseen: (sessionId: string, unseen: boolean) => void;
 	setComputerUseUnseen: (sessionId: string, unseen: boolean) => void;
 	setFilesChangedOnly: (sessionId: string, changedOnly: boolean) => void;
 	setFilesSelection: (sessionId: string, selection: FilesSelection) => void;
@@ -555,6 +570,8 @@ const terminalClickModeStorageKey = "ao.terminalClickMode";
 const terminalSelectHintShownStorageKey = "ao.terminalSelectHintShown";
 const chatSendKeyModeStorageKey = "ao.chatSendKeyMode";
 const navigationGesturesStorageKey = "ao.navigationGestures";
+export const openOrchestratorOnProjectClickStorageKey = "ao.openOrchestratorOnProjectClick";
+export const projectClickOrchestratorNoticeSeenStorageKey = "ao.projectClickOrchestratorNoticeSeen";
 const renderMathStorageKey = "ao.renderMath";
 const projectAvatarsStorageKey = "ao.projectAvatars";
 // The retired Developer Mode opt-out from the old left sidebar. Ignored, and
@@ -724,6 +741,13 @@ function sendThemePreference(themePreference: ThemePreference): Promise<void> {
 }
 
 const initialThemePreference = readStoredThemePreference();
+// The latest theme choice made, committed or not. An opaque window sends a
+// choice to main before the store commits it, so the store alone can still say
+// System while Light or Dark is on its way.
+let requestedThemePreference: ThemePreference = initialThemePreference;
+// Bumped by each System appearance change or re-check, so an older re-check
+// that resolves late cannot overwrite a newer appearance.
+let systemThemeChange = 0;
 const initialThemeStyle = readStoredThemeStyle();
 const initialDeveloperModeValue = initialDeveloperMode();
 
@@ -753,12 +777,16 @@ export const useUiStore = create<UiState>((set, get) => ({
 	terminalSelectHintShown: getLocalStorage()?.getItem(terminalSelectHintShownStorageKey) === "true",
 	chatSendKeyMode: initialChatSendKeyMode(),
 	navigationGestures: getLocalStorage()?.getItem(navigationGesturesStorageKey) !== "false",
+	openOrchestratorOnProjectClick: getLocalStorage()?.getItem(openOrchestratorOnProjectClickStorageKey) !== "false",
+	projectClickOrchestratorNoticeSeen: getLocalStorage()?.getItem(projectClickOrchestratorNoticeSeenStorageKey) === "true",
 	renderMath: getLocalStorage()?.getItem(renderMathStorageKey) === "true",
 	projectAvatars: initialProjectAvatars(),
 	restartingProjectIds: new Set<string>(),
 	provisioningProjectIds: new Set<string>(),
 	firstRunOnboardingOpen: false,
 	setFirstRunOnboardingOpen: (open) => set({ firstRunOnboardingOpen: open }),
+	projectClickOrchestratorNoticeOpen: false,
+	setProjectClickOrchestratorNoticeOpen: (open) => set({ projectClickOrchestratorNoticeOpen: open }),
 	onboardingReplayRequest: 0,
 	requestOnboardingReplay: () => set((state) => ({ onboardingReplayRequest: state.onboardingReplayRequest + 1 })),
 	projectCreationPending: false,
@@ -781,11 +809,15 @@ export const useUiStore = create<UiState>((set, get) => ({
 	setWorkbenchTab: (workbenchTab) => set({ workbenchTab }),
 	setThemePreference: (themePreference) => {
 		const request = ++themePreferenceRequest;
+		requestedThemePreference = themePreference;
 		if (get().themePreference === themePreference) {
 			// An overtaken System choice may already have reached main (the lookup
 			// on Windows and Linux, an opaque window's early reveal). Send the
 			// current mode again; main skips it when nothing changed.
 			void sendThemePreference(themePreference);
+			// This choice cancels any System update still queued, so read the
+			// appearance again to replace it.
+			if (themePreference === "system") get().recheckSystemTheme();
 			return;
 		}
 		// The transition's callbacks run later too, so each one checks that no
@@ -903,6 +935,22 @@ export const useUiStore = create<UiState>((set, get) => ({
 		getLocalStorage()?.setItem(navigationGesturesStorageKey, String(navigationGestures));
 		set({ navigationGestures });
 	},
+	setOpenOrchestratorOnProjectClick: (openOrchestratorOnProjectClick) => {
+		try {
+			getLocalStorage()?.setItem(openOrchestratorOnProjectClickStorageKey, String(openOrchestratorOnProjectClick));
+		} catch {
+			// Persistence is best-effort; always apply the choice in memory so the modal can dismiss.
+		}
+		set({ openOrchestratorOnProjectClick });
+	},
+	markProjectClickOrchestratorNoticeSeen: () => {
+		try {
+			getLocalStorage()?.setItem(projectClickOrchestratorNoticeSeenStorageKey, "true");
+		} catch {
+			// Persistence is best-effort; always mark seen in memory so the modal can dismiss.
+		}
+		set({ projectClickOrchestratorNoticeSeen: true });
+	},
 	setRenderMath: (renderMath) => {
 		getLocalStorage()?.setItem(renderMathStorageKey, String(renderMath));
 		set({ renderMath });
@@ -994,14 +1042,34 @@ export const useUiStore = create<UiState>((set, get) => ({
 			: {}),
 	clearLoginReturn: (sessionId) => set((state) =>
 		!state.loginReturn || (sessionId !== undefined && state.loginReturn.sessionId !== sessionId) ? {} : { loginReturn: null }),
-	syncSystemTheme: () => {
+	syncSystemTheme: (next) => {
+		if (next === undefined) {
+			// A media-query change: anything a re-check reads now is older.
+			systemThemeChange += 1;
+			next = systemTheme();
+		}
 		const { themePreference, resolvedTheme } = get();
 		if (themePreference !== "system") return;
-		const next = systemTheme();
 		if (next === resolvedTheme) return;
+		// The transition writes later; a newer appearance change or theme choice
+		// made meanwhile wins, even one that matched what the store still shows.
+		const request = themePreferenceRequest;
+		const change = systemThemeChange;
 		runThemeTransition(() => {
+			if (request !== themePreferenceRequest || change !== systemThemeChange || get().themePreference !== "system") return;
 			applyDocumentTheme(next);
 			set({ resolvedTheme: next });
+		});
+	},
+	recheckSystemTheme: () => {
+		// Skip while a Light or Dark choice is on its way: on Windows and Linux
+		// the lookup sets themeSource back to "system", over that choice.
+		if (get().themePreference !== "system" || requestedThemePreference !== "system") return;
+		const request = themePreferenceRequest;
+		const change = ++systemThemeChange;
+		void readSystemTheme().then((os) => {
+			if (request !== themePreferenceRequest || change !== systemThemeChange) return;
+			get().syncSystemTheme(os);
 		});
 	},
 	toggleSidebar: () =>
@@ -1078,12 +1146,13 @@ export const useUiStore = create<UiState>((set, get) => ({
 			const current = inspectorState(state.inspectorSessions, sessionId);
 			const browserUnseen = view === "browser" ? false : current.browserUnseen;
 			const artifactsUnseen = view === "artifacts" ? false : current.artifactsUnseen;
+			const canvasUnseen = view === "canvas" ? false : current.canvasUnseen;
 			const computerUseUnseen = view === "computerUse" ? false : current.computerUseUnseen;
 			const openTabs = normalizeInspectorOpenTabs(current.openTabs, view);
 			return {
 				inspectorSessions: {
 					...state.inspectorSessions,
-					[sessionId]: { ...current, view, openTabs, browserUnseen, artifactsUnseen, computerUseUnseen },
+					[sessionId]: { ...current, view, openTabs, browserUnseen, artifactsUnseen, canvasUnseen, computerUseUnseen },
 				},
 			};
 		}),
@@ -1093,11 +1162,12 @@ export const useUiStore = create<UiState>((set, get) => ({
 			const openTabs = normalizeInspectorOpenTabs(current.openTabs, view);
 			const browserUnseen = view === "browser" ? false : current.browserUnseen;
 			const artifactsUnseen = view === "artifacts" ? false : current.artifactsUnseen;
+			const canvasUnseen = view === "canvas" ? false : current.canvasUnseen;
 			const computerUseUnseen = view === "computerUse" ? false : current.computerUseUnseen;
 			return {
 				inspectorSessions: {
 					...state.inspectorSessions,
-					[sessionId]: { ...current, view, openTabs, browserUnseen, artifactsUnseen, computerUseUnseen },
+					[sessionId]: { ...current, view, openTabs, browserUnseen, artifactsUnseen, canvasUnseen, computerUseUnseen },
 				},
 			};
 		}),
@@ -1211,7 +1281,9 @@ export const useUiStore = create<UiState>((set, get) => ({
 					[sessionId]: {
 						...current,
 						initialized: true,
-						view: "summary",
+						// A PR asked for on the way in (a hover card or chat link that
+						// switches here) stays in front; anything else starts on Summary.
+						view: current.view?.startsWith("pr:") ? current.view : "summary",
 						openTabs: normalizeInspectorOpenTabs(current.openTabs),
 						browserContentRevealed: current.browserContentRevealed ?? hasBrowserContent,
 					},
@@ -1263,6 +1335,17 @@ export const useUiStore = create<UiState>((set, get) => ({
 				inspectorSessions: {
 					...state.inspectorSessions,
 					[sessionId]: { ...current, artifactsUnseen },
+				},
+			};
+		}),
+	setCanvasUnseen: (sessionId, canvasUnseen) =>
+		set((state) => {
+			const current = inspectorState(state.inspectorSessions, sessionId);
+			if (Boolean(current.canvasUnseen) === canvasUnseen) return state;
+			return {
+				inspectorSessions: {
+					...state.inspectorSessions,
+					[sessionId]: { ...current, canvasUnseen },
 				},
 			};
 		}),

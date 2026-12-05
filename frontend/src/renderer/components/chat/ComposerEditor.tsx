@@ -1633,7 +1633,7 @@ export const ComposerEditor = forwardRef<
 
 	const placeholderNode = useCallback(
 		() => (
-			<div className={cn(
+			<div aria-hidden="true" className={cn(
 				"py-1 leading-relaxed text-muted-foreground",
 				compact ? "text-sm!" : "text-base!",
 				COMPOSER_TEXT_INSET,
@@ -1663,12 +1663,13 @@ export const ComposerEditor = forwardRef<
 			<ComposerImages.Provider value={images}>
 			<div className={cn("relative", suggestion && cn("max-h-40 overflow-y-auto overscroll-contain", COMPOSER_SCROLL_GUTTER))}>
 				<PlainTextPlugin
+					placeholder={placeholderNode}
 					contentEditable={
 						<ContentEditable
 							aria-label={label}
-							aria-placeholder={placeholder}
+							// Like aria-placeholder, the hint describes only an empty field.
+							aria-description={empty ? placeholder : undefined}
 							aria-describedby={suggestion ? suggestionDescriptionId : undefined}
-							placeholder={placeholderNode}
 							aria-disabled={disabled || undefined}
 							role="combobox"
 							aria-expanded={menuOpen}
@@ -1702,7 +1703,7 @@ export const ComposerEditor = forwardRef<
 				{concealed ? <div aria-hidden="true">{placeholderNode()}</div> : null}
 				{suggestion ? (
 					<span id={suggestionDescriptionId} className="sr-only">
-						{t("chat.promptSuggestion.description", { prompt: suggestion.text })}
+						{placeholder} {t("chat.promptSuggestion.description", { prompt: suggestion.text })}
 					</span>
 				) : null}
 				<HistoryPlugin />
