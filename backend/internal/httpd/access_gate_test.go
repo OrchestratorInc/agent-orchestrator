@@ -553,8 +553,12 @@ func TestWebhookRoutesServeTheUserAndAManageToken(t *testing.T) {
 	}
 	hooks := &fakeWebhooks{}
 	router := NewRouterWithControl(config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, APIDeps{Access: registry, Webhook: hooks}, ControlDeps{})
-	put := func(header, value string) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(http.MethodPut, "/api/v1/webhook", strings.NewReader(`{"url":"https://x.example/hook","key":"secret-key"}`))
+	put := func(header, value string, hookURL ...string) *httptest.ResponseRecorder {
+		target := "https://x.example/hook"
+		if len(hookURL) > 0 {
+			target = hookURL[0]
+		}
+		req := httptest.NewRequest(http.MethodPut, "/api/v1/webhook", strings.NewReader(`{"url":"`+target+`","key":"secret-key"}`))
 		if header != "" {
 			req.Header.Set(header, value)
 		}
@@ -568,8 +572,14 @@ func TestWebhookRoutesServeTheUserAndAManageToken(t *testing.T) {
 	if w := put(caller.Header, "api-1"); w.Code != 403 || !strings.Contains(w.Body.String(), "WEBHOOK_REQUIRES_USER") {
 		t.Errorf("an agent's CLI: %d %s, want 403 WEBHOOK_REQUIRES_USER", w.Code, w.Body)
 	}
+	if w := put("Authorization", "Bearer "+secrets[access.LevelManage], "http://127.0.0.1:3001/api/v1/control/shutdown"); w.Code != 400 || !strings.Contains(w.Body.String(), "INVALID_WEBHOOK") {
+		t.Errorf("a manage token with a loopback http URL: %d %s, want 400 INVALID_WEBHOOK", w.Code, w.Body)
+	}
 	if hooks.saved.URL != "" {
 		t.Fatalf("an agent saved the webhook: %+v", hooks.saved)
+	}
+	if w := put("", "", "http://127.0.0.1:3938/hook"); w.Code != 200 || hooks.saved.URL != "http://127.0.0.1:3938/hook" {
+		t.Errorf("the user with a loopback http URL: %d %s, saved %+v", w.Code, w.Body, hooks.saved)
 	}
 	for _, who := range []struct{ header, value string }{{"", ""}, {"Authorization", "Bearer " + secrets[access.LevelManage]}} {
 		hooks.saved = webhook.Config{}

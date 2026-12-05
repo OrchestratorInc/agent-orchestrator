@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
@@ -54,9 +55,9 @@ func (c *WebhookController) put(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
 		return
 	}
-	if u, err := url.Parse(strings.TrimSpace(req.URL)); requestscope.IsLAN(r.Context()) && (err != nil || u.Scheme != "https") {
+	if u, err := url.Parse(strings.TrimSpace(req.URL)); (requestscope.IsLAN(r.Context()) || access.CallerFrom(r.Context()).Grant != nil) && (err != nil || u.Scheme != "https") {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_WEBHOOK",
-			"Over remote access the webhook URL must start with https://", nil)
+			"Over remote access or with a token, the webhook URL must start with https://", nil)
 		return
 	}
 	if err := c.Svc.Save(webhook.Config{URL: req.URL, Key: req.Key}); err != nil {
