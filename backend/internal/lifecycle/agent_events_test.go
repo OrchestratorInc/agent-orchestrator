@@ -14,7 +14,10 @@ type fakeAgentEvents struct {
 	ends  []string
 	at    []time.Time
 	stops []domain.SessionID
+	died  []domain.SessionID
 }
+
+func (f *fakeAgentEvents) SessionDied(rec domain.SessionRecord) { f.died = append(f.died, rec.ID) }
 
 func (f *fakeAgentEvents) TurnEnded(rec domain.SessionRecord, failed bool) {
 	f.ends = append(f.ends, fmt.Sprintf("%s:%v", rec.ID, failed))
@@ -239,5 +242,64 @@ func TestHeldParentOutcomesKeepTheirOwnTime(t *testing.T) {
 		if want := start.Add(time.Duration(second) * time.Second); !events.at[i].Equal(want) {
 			t.Errorf("turn end %d at %v, want its own end at %v", i, events.at[i], want)
 		}
+	}
+}
+
+func TestARuntimeThatDiesOnItsOwnIsReportedOnce(t *testing.T) {
+	st := newFakeStore()
+	events := &fakeAgentEvents{}
+	m := New(st, nil, WithAgentEvents(events))
+	st.sessions["s-1"] = domain.SessionRecord{ID: "s-1", ProjectID: "p", Activity: domain.Activity{State: domain.ActivityActive, LastActivityAt: time.Now().Add(-2 * time.Minute)}}
+	for range 2 {
+		if err := m.ApplyRuntimeObservation(ctx, "s-1", ports.RuntimeFacts{Runtime: ports.ProbeDead, Workload: ports.ProbeFailed}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if fmt.Sprint(events.died) != "[s-1]" || len(events.ends) != 0 || len(events.stops) != 0 {
+		t.Fatalf("died = %v, ends = %v, stops = %v; want one death only", events.died, events.ends, events.stops)
+	}
+}
+
+func TestAnAgentThatExitsOnItsOwnIsReportedOnceAsDied(t *testing.T) {
+	for _, tc := range []struct {
+		name, event string
+		operation   bool
+		want        string
+	}{
+		{name: "killed or crashed", event: "process-failed", want: "[s-1]"},
+		{name: "exited cleanly", event: "process-exited", want: "[]"},
+		{name: "stopped by an Orchestrator operation", event: "process-failed", operation: true, want: "[]"},
+		{name: "chat provider died", event: "chat.controller.failed", want: "[s-1]"},
+		{name: "chat controller closed", event: "chat.controller.stopped", want: "[]"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := newFakeStore()
+			events := &fakeAgentEvents{}
+			m := New(st, nil, WithAgentEvents(events))
+			m.SetSessionOperationGate(fixedSessionOperationGate(tc.operation))
+			rec := domain.SessionRecord{ID: "s-1", ProjectID: "p", Mode: domain.SessionModeTUI,
+				Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: time.Now().Add(-4 * time.Minute)}, Metadata: domain.SessionMetadata{RuntimeLaunchID: "launch"}}
+			signal := ports.ActivitySignal{Valid: true, State: domain.ActivityExited, Event: tc.event, LaunchID: "launch"}
+			if strings.HasPrefix(tc.event, "chat.") {
+				rec.Mode, rec.Metadata = domain.SessionModeChat, domain.SessionMetadata{ControllerGeneration: "gen"}
+				signal.LaunchID, signal.ControllerGeneration = "", "gen"
+			}
+			st.sessions["s-1"] = rec
+			for range 2 {
+				signal.Timestamp = time.Now().Add(-3 * time.Minute)
+				if err := m.ApplyActivitySignal(ctx, "s-1", signal); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := m.ApplyRuntimeObservation(ctx, "s-1", ports.RuntimeFacts{Runtime: ports.ProbeDead, Workload: ports.ProbeDead, LaunchID: signal.LaunchID}); err != nil {
+				t.Fatal(err)
+			}
+			if !st.sessions["s-1"].IsTerminated && !tc.operation {
+				t.Fatal("the reaper did not end the session whose runtime died")
+			}
+			if got := fmt.Sprint(events.died); got != tc.want || len(events.ends) != 0 {
+				t.Fatalf("died = %v, ends = %v; want died %s and no turn end", got, events.ends, tc.want)
+			}
+		})
 	}
 }

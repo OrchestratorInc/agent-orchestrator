@@ -228,3 +228,13 @@ func TestARetryStopsWhenTheWebhookIsRemovedOrReplaced(t *testing.T) {
 		})
 	}
 }
+
+func TestSendsAnUnexpectedDeathAsAFailureWithItsReason(t *testing.T) {
+	r, srv := newReceiver(t)
+	d, _ := start(t, &Config{URL: srv.URL})
+	d.SessionDied(domain.SessionRecord{ID: "s-1", ProjectID: "p", DisplayName: "fix-login"})
+	p := r.wait(t, 1)[0].body
+	if p.Type != typeAgentFailed || p.Title != "fix-login stopped unexpectedly" || !strings.Contains(p.Body, "stopped unexpectedly") || p.SessionID != "s-1" {
+		t.Fatalf("death = %+v", p)
+	}
+}

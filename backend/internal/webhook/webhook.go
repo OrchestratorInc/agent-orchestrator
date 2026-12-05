@@ -182,6 +182,14 @@ func (d *Dispatcher) SessionStopped(rec domain.SessionRecord) {
 	d.queue(agentPayload(rec, typeAgentStopped, displayName(rec)+" was stopped", time.Now()))
 }
 
+// SessionDied queues an agent_failed event for a runtime that ended with no
+// stop request. It never blocks.
+func (d *Dispatcher) SessionDied(rec domain.SessionRecord) {
+	p := agentPayload(rec, typeAgentFailed, displayName(rec)+" stopped unexpectedly", time.Now())
+	p.Body = "The agent stopped unexpectedly: its process ended without anyone stopping it."
+	d.queue(p)
+}
+
 func displayName(rec domain.SessionRecord) string {
 	if rec.DisplayName != "" {
 		return rec.DisplayName

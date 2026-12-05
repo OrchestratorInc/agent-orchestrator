@@ -556,6 +556,9 @@ func (m *Manager) ApplyRuntimeObservation(ctx context.Context, id domain.Session
 	}
 	if terminated {
 		m.delivery.SessionEnded(ctx, beforeEnd, deliverytelemetry.EndRuntimeDied)
+		if m.agentEvents != nil && beforeEnd.Activity.State != domain.ActivityExited {
+			m.agentEvents.SessionDied(beforeEnd)
+		}
 		// Route reaper-observed death through the same container-reap hook as
 		// every other terminal path (#2652): a crash/SIGKILL detected by the
 		// runtime reaper must not leave the session's Docker containers behind
@@ -1210,6 +1213,10 @@ retryProjection:
 			m.reportTurnEnd(next, parentEnd.event, false)
 		}
 	}
+	if (s.Event == "process-failed" || s.Event == "chat.controller.failed") && prevState != domain.ActivityExited && next.Activity.State == domain.ActivityExited &&
+		m.agentEvents != nil && !m.sessionMutationInProgress(id) {
+		m.agentEvents.SessionDied(next)
+	}
 	for _, ev := range waitingEvents {
 		m.emitTelemetry(ctx, ev)
 	}
@@ -1349,7 +1356,8 @@ func cursorResolvedExecutionKey(s ports.ActivitySignal) (string, bool) {
 // session. Generic active/tool events remain insufficient to clear blocked.
 func isTurnBoundaryEvent(event string) bool {
 	return event == "user-prompt-submit" || event == "stop" || event == "stop-failure" || event == "interrupt" || event == "session-end" ||
-		event == "process-exited" || event == "chat.controller.stopped" || event == "permission-resolved" ||
+		event == "process-exited" || event == "process-failed" || event == "chat.controller.stopped" || event == "chat.controller.failed" ||
+		event == "permission-resolved" ||
 		event == "liveness-probe"
 }
 
