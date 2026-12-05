@@ -28,6 +28,13 @@ const TurnFailureEvent = "stop-failure"
 // reports, matching Codex's Interrupt hook.
 const TurnInterruptEvent = "interrupt"
 
+// TurnContinuationStopEvent is the activity event a transcript-proven
+// continued-in turn completion reports. Using a distinct event rather than
+// "stop" still closes the open terminal turn with the reply and marks the
+// session idle without recording a promptless Stop into Claude's native
+// checkpoint journal (which would invalidate TUI-to-Chat replay verification).
+const TurnContinuationStopEvent = "continuation-stop"
+
 const (
 	// defaultContinuationEndTurnSettle is how long a successor transcript's
 	// bare assistant end_turn (without stop_hook_summary or turn_duration) must
@@ -399,7 +406,7 @@ func (o *TurnFailureObserver) reconcileContinuation(ctx context.Context, session
 		if cont.TargetInterrupted {
 			event, what = TurnInterruptEvent, "was interrupted after continuation handoff"
 		} else {
-			event, what = "stop", "completed after continuation handoff"
+			event, what = TurnContinuationStopEvent, "completed after continuation handoff"
 		}
 	case cont.TargetExists && !cont.TargetEndTurnAt.IsZero():
 		if now.Sub(cont.TargetEndTurnAt) < o.continuationEndTurnSettle {
@@ -408,7 +415,7 @@ func (o *TurnFailureObserver) reconcileContinuation(ctx context.Context, session
 		guardAt, signalAt = cont.TargetEndTurnAt, cont.TargetEndTurnAt
 		linkTarget = true
 		finalReply = cont.TargetFinalReply
-		event, what = "stop", "settled after continuation handoff"
+		event, what = TurnContinuationStopEvent, "settled after continuation handoff"
 	case !cont.TargetExists && !cont.At.IsZero():
 		if now.Sub(cont.At) < o.continuationMissingGrace {
 			return

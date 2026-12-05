@@ -41,7 +41,7 @@ func (m *Manager) recordTerminalTurn(ctx context.Context, rec domain.SessionReco
 			SessionID: rec.ID, Harness: rec.Harness, UserRequest: request, RequestedAt: at,
 			NativeSessionID: cmp.Or(s.AgentSessionID, rec.Metadata.AgentSessionID),
 		})
-	case "stop":
+	case "stop", "continuation-stop":
 		// The turn is over even when the hook carries no text. Closing it
 		// keeps the next request from piling onto this one.
 		if s.SubagentID == "" && !staleTerminalStop(rec, s) {

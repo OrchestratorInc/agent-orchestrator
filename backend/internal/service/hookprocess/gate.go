@@ -70,10 +70,39 @@ type Gate struct {
 }
 
 type terminalProcess struct {
-	launchID              string
-	pid                   int
-	nativeSessionID       string
-	handedOffFromNativeID string
+	launchID            string
+	pid                 int
+	rootTerminalPID     int
+	nativeSessionID     string
+	supersededNativeIDs map[string]struct{}
+}
+
+func (p terminalProcess) isSuperseded(nativeID string) bool {
+	if nativeID == "" {
+		return false
+	}
+	_, ok := p.supersededNativeIDs[nativeID]
+	return ok
+}
+
+func cloneSuperseded(src map[string]struct{}, extra ...string) map[string]struct{} {
+	n := len(src) + len(extra)
+	if n == 0 {
+		return nil
+	}
+	dst := make(map[string]struct{}, n)
+	for id := range src {
+		dst[id] = struct{}{}
+	}
+	for _, id := range extra {
+		if id != "" {
+			dst[id] = struct{}{}
+		}
+	}
+	if len(dst) == 0 {
+		return nil
+	}
+	return dst
 }
 
 type cachedContinuation struct {
@@ -141,6 +170,15 @@ func (g *Gate) fromTerminal(ctx context.Context, rec domain.SessionRecord, s por
 	rejected = rejected && g.now().Sub(rejectedAt) < rejectedFor
 	g.mu.Unlock()
 	if pinned && terminal.pid == pid {
+		// If an observer already linked a continued-in successor before the
+		// successor's next hook arrived, reject a stale hook from this pinned
+		// parent whose own transcript still has an active continued-in to the
+		// durable successor. If the parent genuinely resumed (wrote a newer
+		// main-turn record), ReadContinuationHandoff returns false and we
+		// continue accepting it.
+		if g.isSupersededByObserverHandoff(rec, terminal, s) {
+			return false
+		}
 		if s.AgentSessionID != "" && terminal.nativeSessionID != s.AgentSessionID {
 			g.mu.Lock()
 			if cur, ok := g.terminals[rec.ID]; ok && cur.launchID == launchID && cur.pid == pid {
@@ -159,7 +197,45 @@ func (g *Gate) fromTerminal(ctx context.Context, rec domain.SessionRecord, s por
 	// warm --bg-spare) never match continuedInSessionId and stay rejected.
 	if fromNativeID, ok := g.continuedInHandoff(rec, terminal, pinned, s); ok {
 		g.mu.Lock()
-		g.pin(rec.ID, launchID, pid, s.AgentSessionID, fromNativeID)
+		cur, curOK := g.terminals[rec.ID]
+		curPinned := curOK && cur.launchID == launchID
+		if curPinned && cur.pid == pid {
+			if cur.nativeSessionID != s.AgentSessionID {
+				cur.nativeSessionID = s.AgentSessionID
+				g.terminals[rec.ID] = cur
+			}
+			g.mu.Unlock()
+			return true
+		}
+		// Recheck under g.mu so an overlapping hook from an earlier hop
+		// (A -> B) cannot overwrite a newer hop (A -> B -> C) that already
+		// pinned C for this launch.
+		if curPinned && (cur.isSuperseded(s.AgentSessionID) ||
+			((cur.pid != terminal.pid || cur.nativeSessionID != terminal.nativeSessionID) &&
+				cur.nativeSessionID != fromNativeID)) {
+			g.mu.Unlock()
+			return false
+		}
+		rootPID := terminal.rootTerminalPID
+		if rootPID == 0 {
+			rootPID = terminal.pid
+		}
+		var prevSuperseded map[string]struct{}
+		if curPinned {
+			if cur.rootTerminalPID != 0 {
+				rootPID = cur.rootTerminalPID
+			}
+			prevSuperseded = cur.supersededNativeIDs
+		}
+		superseded := cloneSuperseded(prevSuperseded, fromNativeID, terminal.nativeSessionID)
+		delete(superseded, s.AgentSessionID)
+		g.pin(rec.ID, terminalProcess{
+			launchID:            launchID,
+			pid:                 pid,
+			rootTerminalPID:     rootPID,
+			nativeSessionID:     s.AgentSessionID,
+			supersededNativeIDs: superseded,
+		})
 		g.mu.Unlock()
 		g.log.Info("hook process gate: followed Claude continued-in handoff",
 			"session", rec.ID, "from_pid", terminal.pid, "to_pid", pid,
@@ -189,6 +265,10 @@ func (g *Gate) fromTerminal(ctx context.Context, rec domain.SessionRecord, s por
 	if pinned {
 		_, terminalRunning = parents[terminal.pid]
 	}
+	rootRunning := false
+	if pinned && terminal.rootTerminalPID > 0 && terminal.rootTerminalPID != terminal.pid {
+		_, rootRunning = parents[terminal.rootTerminalPID]
+	}
 	underRoots := descends(parents, pid, roots...)
 
 	g.mu.Lock()
@@ -197,21 +277,49 @@ func (g *Gate) fromTerminal(ctx context.Context, rec domain.SessionRecord, s por
 	case terminalRunning && descends(parents, pid, terminal.pid):
 		// A Claude process the terminal's agent started.
 	case terminalRunning && underRoots && descends(parents, terminal.pid, pid):
-		// After an explicit continued-in handoff, a stale hook from the
-		// superseded parent process must not steal the pin back while the
-		// successor process is still running.
-		if terminal.handedOffFromNativeID != "" &&
-			(s.AgentSessionID == "" || s.AgentSessionID == terminal.handedOffFromNativeID) {
+		// After an explicit continued-in handoff (including multi-hop chains
+		// A -> B -> C), a stale hook from any superseded ancestor must not
+		// steal the pin back while the successor process is still running.
+		if len(terminal.supersededNativeIDs) > 0 &&
+			(s.AgentSessionID == "" || terminal.isSuperseded(s.AgentSessionID)) {
 			break
 		}
 		// The pinned process was one this process started: this is the
 		// terminal's.
-		g.pin(rec.ID, launchID, pid, cmp.Or(s.AgentSessionID, rec.Metadata.AgentSessionID), "")
+		g.pin(rec.ID, terminalProcess{
+			launchID:            launchID,
+			pid:                 pid,
+			rootTerminalPID:     pid,
+			nativeSessionID:     cmp.Or(s.AgentSessionID, rec.Metadata.AgentSessionID),
+			supersededNativeIDs: cloneSuperseded(terminal.supersededNativeIDs),
+		})
 		return true
 	case terminalRunning:
 		// Another Claude process in the session's panes or worktree.
+	case !terminalRunning && rootRunning:
+		// The handed-off successor exited while the original terminal Claude
+		// process is still running: do not let a warm --bg-spare or other
+		// unrelated descendant grab the pin. Only the original terminal
+		// process resuming (or a further verified continued-in handoff above)
+		// may take the pin.
+		if pid == terminal.rootTerminalPID &&
+			(s.AgentSessionID == "" || !terminal.isSuperseded(s.AgentSessionID)) {
+			g.pin(rec.ID, terminalProcess{
+				launchID:            launchID,
+				pid:                 pid,
+				rootTerminalPID:     pid,
+				nativeSessionID:     cmp.Or(s.AgentSessionID, rec.Metadata.AgentSessionID),
+				supersededNativeIDs: cloneSuperseded(terminal.supersededNativeIDs),
+			})
+			return true
+		}
 	case underRoots:
-		g.pin(rec.ID, launchID, pid, cmp.Or(s.AgentSessionID, rec.Metadata.AgentSessionID), "")
+		g.pin(rec.ID, terminalProcess{
+			launchID:        launchID,
+			pid:             pid,
+			rootTerminalPID: pid,
+			nativeSessionID: cmp.Or(s.AgentSessionID, rec.Metadata.AgentSessionID),
+		})
 		return true
 	default:
 		// Nothing to place it against: apply, as before the gate.
@@ -222,6 +330,23 @@ func (g *Gate) fromTerminal(ctx context.Context, rec domain.SessionRecord, s por
 	}
 	g.rejected[key] = g.now()
 	return false
+}
+
+// isSupersededByObserverHandoff reports whether a same-PID hook carries the
+// pinned process's superseded native ID after an observer already linked a
+// continued-in successor whose parent transcript still has an active handoff.
+func (g *Gate) isSupersededByObserverHandoff(rec domain.SessionRecord, terminal terminalProcess, s ports.ActivitySignal) bool {
+	if g.followContinuation == nil || rec.Metadata.NativeTranscriptPath == "" ||
+		rec.Metadata.AgentSessionID == "" || terminal.nativeSessionID == "" ||
+		rec.Metadata.AgentSessionID == terminal.nativeSessionID {
+		return false
+	}
+	if s.AgentSessionID != "" && s.AgentSessionID != terminal.nativeSessionID {
+		return false
+	}
+	prevPath := filepath.Join(filepath.Dir(rec.Metadata.NativeTranscriptPath), terminal.nativeSessionID+".jsonl")
+	target, ok := g.cachedContinuationTarget(prevPath)
+	return ok && target == rec.Metadata.AgentSessionID
 }
 
 // continuedInHandoff reports whether the session's tracked transcript wrote a
@@ -285,14 +410,9 @@ func (g *Gate) cachedContinuationTarget(path string) (string, bool) {
 	return entry.target, entry.found
 }
 
-// pin makes pid the session's terminal process. Callers hold g.mu.
-func (g *Gate) pin(id domain.SessionID, launchID string, pid int, nativeSessionID, handedOffFromNativeID string) {
-	g.terminals[id] = terminalProcess{
-		launchID:              launchID,
-		pid:                   pid,
-		nativeSessionID:       nativeSessionID,
-		handedOffFromNativeID: handedOffFromNativeID,
-	}
+// pin makes proc the session's terminal process. Callers hold g.mu.
+func (g *Gate) pin(id domain.SessionID, proc terminalProcess) {
+	g.terminals[id] = proc
 	for key := range g.rejected {
 		if key.session == id {
 			delete(g.rejected, key)
