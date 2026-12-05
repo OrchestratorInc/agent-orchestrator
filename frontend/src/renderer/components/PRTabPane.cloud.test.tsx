@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { prStackQueryKey } from "../hooks/usePRStack";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CloudCpPullRequestSummary } from "../lib/cloud-cp";
@@ -310,6 +310,17 @@ describe("a Cloud PR's view", () => {
 			expect(pane.queryByText("Checks passing")).not.toBeInTheDocument();
 			// One skeleton for Reviewers, one for Checks.
 			expect(pane.getAllByTestId("pr-tab-side-loading")).toHaveLength(2);
+		});
+
+		it("reads the PR's details once, when the control plane's summary comes, not first on the facts", async () => {
+			offering.features = ["pull-request.view"];
+			let answer: (value: unknown) => void = () => {};
+			cloudMock.listSessionPullRequests.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+			renderFromFacts({ ci: "passing" });
+			await new Promise((resolve) => setTimeout(resolve, 50));
+			expect(cloudMock.getPullRequestDetails).not.toHaveBeenCalled();
+			await act(async () => answer({ sessionId: "sess-1", pullRequests: [cloudPR()] }));
+			await waitFor(() => expect(cloudMock.getPullRequestDetails).toHaveBeenCalledTimes(1));
 		});
 
 		it("names the failing checks the session's facts know, without a passed count", () => {

@@ -151,7 +151,8 @@ export function SessionBranchSummary({
 		// head_fallback compares against HEAD because the base is unknown.
 		base: workspace?.compareMode === "head_fallback" ? undefined : displayBaseRef(workspace?.compareBaseRef),
 	};
-	const plan = gitActionPlan(facts, openPRNumber, shippedHeadShas, openPRConflicting, merged);
+	// A guest on a shared Cloud session sees the branch but leaves its git steps to the owner.
+	const plan = session.cloud?.shared ? null : gitActionPlan(facts, openPRNumber, shippedHeadShas, openPRConflicting, merged);
 	const { pending, run, error: sendError } = useAgentGitAction(session, hostId, "", (kind) => gitActionDone(kind, facts, openPRNumber, openPRConflicting));
 	const send = (kind: SessionGitActionKind) => run(kind, gitActionMessage(kind, facts.branch?.base ?? facts.base, openPRNumber, conflictFiles));
 

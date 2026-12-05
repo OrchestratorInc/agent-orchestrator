@@ -6768,6 +6768,39 @@ describe("SessionInspector Cloud reviews", () => {
   });
 });
 
+describe("a Cloud branch with no PR", () => {
+  const file = { path: "a.ts", status: "modified" as const, additions: 3, deletions: 1, size: 10, binary: false, editable: true, fileFingerprint: "f" };
+  beforeEach(() => {
+    useUiStore.setState({ developerMode: true, prView: true });
+    cloudCpMockState.enabled = true;
+    cloudCpMock.listChatEvents.mockReset().mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
+    cloudCpMock.listSessionPullRequests.mockResolvedValue({ sessionId: "sess-1", pullRequests: [] });
+    cloudCpMock.getWorkspaceReview.mockResolvedValue({
+      workspaceVersion: "v1", compareBaseRef: "origin/main", compareMode: "base", files: [file], truncated: false,
+      sections: { staged: [], unstaged: [file], untracked: [], committed: [file] },
+      commits: [{ sha: "c1", subject: "first", author: "ada", timestamp: "2026-12-04T09:00:00Z", files: [file] }],
+      summary: { files: 1, additions: 3, deletions: 1 },
+    });
+  });
+  afterEach(() => {
+    cloudCpMockState.enabled = false;
+    cloudCpMock.getWorkspaceReview.mockReset().mockImplementation(() => new Promise(() => {}));
+  });
+
+  it("offers its owner the branch's git step", async () => {
+    renderWithQuery(<SessionInspector session={session([], { cloud: { orgId: "org-1" }, runtimeConnected: true })} />);
+    expect(await screen.findByRole("button", { name: /^(Push|Commit & push)$/ })).toBeInTheDocument();
+  });
+
+  it("shows a guest the branch's work but no git step: the owner takes those", async () => {
+    renderWithQuery(<SessionInspector session={session([], { cloud: { orgId: "org-1", shared: true }, runtimeConnected: true })} />);
+    await waitFor(() => expect(cloudCpMock.getWorkspaceReview).toHaveBeenCalledWith("org-1", "sess-1"));
+    expect(await screen.findByText(/not pushed/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^(Push|Commit & push|Commit)$/ })).not.toBeInTheDocument();
+    expect(cloudCpMock.sendSessionMessage).not.toHaveBeenCalled();
+  });
+});
+
 describe("SessionInspector branch summary", () => {
   // The one-card PR summary and its tab are the PR view, a Developer mode preview.
   beforeEach(() => {

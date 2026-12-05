@@ -41,7 +41,9 @@ export function useCloudPRDetails(cloud: { orgId: string; sessionId: string } | 
 	const query = useQuery({
 		// The summary's updatedAt moves when the PR does: a new comment, push or edit reads again.
 		queryKey: [...cloudPRDetailsQueryKey(baseUrl, orgId, sessionId, pr?.url ?? ""), pr?.updatedAt ?? ""],
-		enabled: enabled && offered && ready && !usePreviewData && Boolean(pr?.url) && pr?.provider === "github",
+		// Only once the control plane's summary row has come (checksListed is set): the
+		// session's own facts carry no updatedAt, and reading on them would read again.
+		enabled: enabled && offered && ready && !usePreviewData && Boolean(pr?.url) && pr?.provider === "github" && pr?.checksListed !== undefined,
 		queryFn: ({ signal }) => client.getPullRequestDetails(orgId, sessionId, pr!.number, pr!.url, { signal }),
 		// While it reads again the details read before stay, but never another PR's.
 		placeholderData: (previous, previousQuery) => (previousQuery?.queryKey[4] === pr?.url ? previous : undefined),
