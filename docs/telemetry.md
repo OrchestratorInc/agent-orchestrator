@@ -1779,7 +1779,10 @@ that waitlist as described in the [privacy policy](https://orchestrator.inc/priv
   `count`. At most 20 of those events are sent per day. The minute rate limit
   does not apply to this event, because each one is already a summary. Paths
   that are not a known `ao` command are reported as `other`. No raw arguments
-  are included. Each event is stamped at the last millisecond of that UTC day.
+  are included. On other events, `command` and `command_path` keep only words
+  from a fixed list of `ao` command names, including `browser` and every
+  `ao browser` subcommand (for example `ao browser run`); any path with another
+  word is sent as a short one-way hash instead. Each event is stamped at the last millisecond of that UTC day.
   The on-disk summary is removed on opt-out and when the install ID is retired.
 - Renderer errors in Sentry carry diagnostic tags beyond their scrubbed title.
   An API error has `route` (the normalized route above, as `GET
