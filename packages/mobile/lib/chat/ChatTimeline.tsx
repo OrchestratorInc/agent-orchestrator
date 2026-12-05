@@ -1274,6 +1274,8 @@ const TimelineItem = memo(function TimelineItem({
 				<>
 				{reports.length > 0 ? <WorkerUpdateRows updates={reports} /> : null}
 				<View ref={userRow.ref} style={styles.userRow} onLayout={userRow.onLayout}>
+					{/* Someone else's prompt in a shared Cloud session names them, as the desktop's does. */}
+					{item.authorName ? <Text numberOfLines={1} style={styles.author} testID="chat-message-author">{item.authorName}</Text> : null}
 					<MessageContextMenu canEdit={Boolean(onEdit)} onAction={(action) => {
 						if (action === "edit") onEdit?.(item);
 						else { void Clipboard.setStringAsync(editableMessageText(humanVisibleText(item.text)).body.trim()); haptics.success(); }
@@ -2182,6 +2184,7 @@ const makeStyles = (t: Theme) => {
 		// turns, and a prompt sits close over its own reply. Each was a full 16pt,
 		// which with the copy button's row left a screen-height of air per exchange.
 		userRow: { alignItems: "flex-end", paddingTop: space.md, paddingBottom: space.xs },
+		author: { maxWidth: "88%", paddingHorizontal: space.xxs, paddingBottom: space.xxs, fontFamily: "DMSans_400Regular", fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, color: t.textTertiary },
 		userBubble: { maxWidth: "88%", backgroundColor: userMessageSurfaceStyle(t).backgroundColor, borderRadius: radius.xl, borderCurve: "continuous", paddingHorizontal: space.lg, paddingVertical: space.md },
 		userText: { fontFamily: "DMSans_400Regular", color: userMessageSurfaceStyle(t).foregroundColor, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight },
 		delivery: { fontFamily: "DMSans_400Regular", marginTop: space.xxs, color: t.amber, fontSize: type.footnote.fontSize },

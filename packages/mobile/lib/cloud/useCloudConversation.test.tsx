@@ -9,11 +9,12 @@ import { useCloudConversation, type CloudConversation } from "./useCloudConversa
 
 vi.mock("@react-native-async-storage/async-storage", () => ({ default: { getItem: async () => null, setItem: async () => undefined } }));
 vi.mock("react-native", () => ({ AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) } }));
-const streams = vi.hoisted(() => ({ onEvents: undefined as undefined | ((events: unknown[]) => void) }));
+const streams = vi.hoisted(() => ({ onEvents: undefined as undefined | ((events: unknown[]) => void), onLive: undefined as undefined | ((live: unknown) => void) }));
 vi.mock("./eventStream", () => ({
-	followCloudSessionEvents: (input: { onEvents(events: unknown[]): void }) => {
+	followCloudSessionEvents: (input: { onEvents(events: unknown[]): void; onLive?(live: unknown): void }) => {
 		streams.onEvents = input.onEvents;
-		return () => { streams.onEvents = undefined; };
+		streams.onLive = input.onLive;
+		return () => { streams.onEvents = undefined; streams.onLive = undefined; };
 	},
 }));
 
@@ -407,5 +408,37 @@ describe("opening a session whose agent is not connected", () => {
 		await settle();
 		expect(chat.session?.id).toBe("s2");
 		expect(chat.session?.runtimeConnected).toBe(true);
+	});
+});
+
+describe("a shared session's owner-set settings", () => {
+	const live = (extra: Record<string, unknown>) => ({
+		type: "session.live", viewers: [], composer: { holder: null, epoch: 0, waitlist: [] }, canTakeOver: false, you: "u", chatSettings: {}, canConfigure: false, ...extra,
+	});
+	const withSettings = () => Object.assign(cloud(), { setSessionChatSettings: vi.fn(async () => ({})) });
+
+	it("shows a guest the owner's settings, read-only", async () => {
+		const client = withSettings();
+		await open(client);
+		await settle();
+		act(() => streams.onLive?.(live({ chatSettings: { model: "opus", reasoningEffort: "high", mode: "read-only" } })));
+		expect(chat.settingsLocked).toBe(true);
+		expect(chat.settings).toEqual({ model: "opus", reasoningEffort: "high", plan: true });
+		await act(async () => { await chat.chooseSettings({ model: "sonnet" }); });
+		expect(chat.settings.model).toBe("opus");
+		expect(client.setSessionChatSettings).not.toHaveBeenCalled();
+		// The stream dropping hands the composer back to the phone's own settings.
+		act(() => streams.onLive?.(undefined));
+		expect(chat.settingsLocked).toBe(false);
+	});
+
+	it("makes the owner's choice the session's", async () => {
+		const client = withSettings();
+		await open(client);
+		await settle();
+		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: { model: "opus" } })));
+		expect(chat.settingsLocked).toBe(false);
+		await act(async () => { await chat.chooseSettings({ model: "sonnet", plan: true }); });
+		expect(client.setSessionChatSettings).toHaveBeenLastCalledWith("org", "s1", { model: "sonnet", mode: "read-only" });
 	});
 });
