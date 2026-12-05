@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { orderSessionPeople, personInitials, personName, personStateLabel, sessionPeopleFromLive, sessionPeopleLabel, sharedNoticeModel, type SessionPerson } from "./sessionPeople";
+import { orderSessionPeople, personInitials, personName, personStateLabel, sessionPeopleFromLive, sessionPeopleFromParticipants, sessionPeopleLabel, sharedNoticeModel, type SessionPerson } from "./sessionPeople";
 import type { CloudComposerLease, CloudSessionLive, CloudSessionViewer } from "./types";
 
 vi.mock("react-native", () => ({ AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) } }));
@@ -30,6 +30,19 @@ describe("session people", () => {
 	it("reads who is here and what they are doing from the live state", () => {
 		const state = live([viewer(ME, "Me"), viewer("ann", "Ann"), viewer("bo", "Bo")], { holder: { userId: "ann", name: "Ann" }, waitlist: [{ userId: "bo", name: "Bo" }] });
 		expect(sessionPeopleFromLive(state).map(({ userId, state: doing }) => [userId, doing])).toEqual([["me", "idle"], ["ann", "working"], ["bo", "waiting"]]);
+	});
+
+	// What the session shows the moment it opens, before its live state arrives.
+	it("reads who is here and what they are doing from the participants the lists read", () => {
+		const participants = [
+			{ userId: "ann", name: "Ann", role: "owner" as const, present: true, state: "working" as const, avatarUrl: "https://example.com/ann.png" },
+			{ userId: "bo", name: "Bo", role: "editor" as const, present: false, state: "idle" as const },
+			{ userId: ME, name: "Me", role: "viewer" as const, present: true, state: "idle" as const },
+		];
+		expect(sessionPeopleFromParticipants(participants)).toEqual([
+			{ userId: "ann", name: "Ann", avatarUrl: "https://example.com/ann.png", present: true, state: "working" },
+			{ userId: ME, name: "Me", present: true, state: "idle" },
+		]);
 	});
 
 	it("names people as the desktop's list does", () => {
