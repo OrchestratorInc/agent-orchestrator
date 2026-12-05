@@ -119,6 +119,11 @@ type acpRelay struct {
 	// command (keepsTurn) is still running. See providerFrame.
 	heldResult    *acpHeldResult
 	openToolCalls map[string]struct{}
+
+	// clientState and clientStateSession are what a controller asked the host
+	// to keep and the session it is for; see ACPState.ClientState.
+	clientState        json.RawMessage
+	clientStateSession string
 }
 
 // acpHeldResult is a prompt answer the relay settles the turn with later.
@@ -155,7 +160,29 @@ func (r *acpRelay) snapshot() *ACPState {
 	if r.availableCommandsSession != "" && r.availableCommandsSession == state.SessionID {
 		state.AvailableCommands = append(json.RawMessage(nil), r.availableCommands...)
 	}
+	state.KeepsClientState = true
+	if r.clientStateSession != "" && r.clientStateSession == state.SessionID {
+		state.ClientState = append(json.RawMessage(nil), r.clientState...)
+	}
 	return &state
+}
+
+// maxACPClientStateBytes bounds what one controller may ask the host to keep.
+const maxACPClientStateBytes = 4 << 20
+
+// keepClientState keeps the state an ACPClientStateMethod notification
+// carries. Each replaces the last; one past the bound clears it.
+func (r *acpRelay) keepClientState(params json.RawMessage) {
+	var request struct {
+		SessionID string          `json:"sessionId"`
+		State     json.RawMessage `json:"state"`
+	}
+	if json.Unmarshal(params, &request) != nil || request.SessionID == "" || len(request.State) > maxACPClientStateBytes {
+		r.clientState, r.clientStateSession = nil, ""
+		return
+	}
+	r.clientState = append(json.RawMessage(nil), request.State...)
+	r.clientStateSession = request.SessionID
 }
 
 // captureSessionUpdate keeps the latest available_commands_update and, during
@@ -302,6 +329,10 @@ func (r *acpRelay) clientFrame(ctx context.Context, frame []byte, generation uin
 	}
 	if method == ACPInteractionCommandMethod {
 		return r.acceptInteractionCommand(ctx, envelope)
+	}
+	if method == ACPClientStateMethod {
+		r.keepClientState(envelope["params"])
+		return acpClientFrames{}, nil
 	}
 	if method == "$/cancel_request" {
 		return acpClientFrames{provider: r.clientCancellation(envelope, frame, generation)}, nil

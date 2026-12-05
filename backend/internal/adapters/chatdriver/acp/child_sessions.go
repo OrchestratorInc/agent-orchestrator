@@ -513,7 +513,8 @@ func (c *conversation) childUpdate(child, launch string, params acpsdk.SessionNo
 		}
 		event := c.toolEvent("", tool, toolTerminal(tool.status))
 		event.ProviderItemID = c.childItemID(child, tool.id)
-		emit(withParentItem(event, launch))
+		event.Detail = withParentItem(event.Detail, launch, false)
+		emit(event)
 		// A child can start a child of its own.
 		c.observeChildLaunch(tool, child)
 
@@ -678,20 +679,4 @@ func (c *conversation) childHandbackEvent(launch, call, message string) ports.Ch
 		ActivityKind:   domain.ActivityKindMCPTool, ActivityStatus: domain.ActivityStatusCompleted,
 		Summary: childSessionHandbackTool, Detail: encoded,
 	}
-}
-
-// withParentItem files a step under the launch whose provider item id is parent.
-func withParentItem(event ports.ChatEvent, parent string) ports.ChatEvent {
-	var detail map[string]any
-	if len(event.Detail) > 0 && json.Unmarshal(event.Detail, &detail) != nil {
-		return event
-	}
-	if detail == nil {
-		detail = map[string]any{}
-	}
-	detail["parentProviderItemId"] = parent
-	if encoded, err := json.Marshal(detail); err == nil {
-		event.Detail = encoded
-	}
-	return event
 }
