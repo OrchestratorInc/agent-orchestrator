@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { findAnchorTarget, flashHighlight, parseAppLink, planAppLink, revealAnchor } from "./app-links";
+import { anchorSpells, findAnchorTarget, flashHighlight, parseAppLink, planAppLink, revealAnchor } from "./app-links";
 import { findSessionLinks, isAoLink, parseSessionLink } from "./session-links";
 
 describe("parseAppLink", () => {
@@ -43,7 +43,7 @@ describe("parseAppLink", () => {
 });
 
 describe("planAppLink", () => {
-	const exists = (id: string) => id === "app";
+	const exists = (id: string) => id === "app" ? { cloud: false } : id === "cloud-app" ? { cloud: true } : undefined;
 
 	it("maps section names to pages", () => {
 		expect(planAppLink(parseAppLink("ao://settings/Agents")!)).toEqual({ open: "settings", section: "harness" });
@@ -57,7 +57,11 @@ describe("planAppLink", () => {
 		expect(planAppLink(parseAppLink("ao://settings/nope#a")!)).toEqual({ open: "settings", notice: expect.stringContaining("\"nope\"") });
 		expect(planAppLink(parseAppLink("ao://projects/app/settings/nope")!, exists)).toEqual({ open: "projectSettings", projectId: "app", notice: expect.stringContaining("\"nope\"") });
 		expect(planAppLink(parseAppLink("ao://projects/gone/settings")!, exists)).toEqual({ open: "/", notice: expect.stringContaining("\"gone\" no longer exists") });
-		// Projects not known yet: the link is trusted.
+		// A page only Cloud projects have, or one a remote host's project lacks.
+		expect(planAppLink(parseAppLink("ao://projects/app/settings/sharing")!, exists)).toEqual({ open: "projectSettings", projectId: "app", notice: expect.stringContaining("\"sharing\"") });
+		expect(planAppLink(parseAppLink("ao://projects/cloud-app/settings/sharing")!, exists)).toEqual({ open: "projectSettings", projectId: "cloud-app", section: "sharing" });
+		expect(planAppLink(parseAppLink("ao://projects/app/settings/scripts")!, exists, true)).toEqual({ open: "projectSettings", projectId: "app", notice: expect.stringContaining("\"scripts\"") });
+		// Projects could not be listed: the link is trusted.
 		expect(planAppLink(parseAppLink("ao://projects/gone")!)).toEqual({ open: "project", projectId: "gone" });
 	});
 });
@@ -76,6 +80,14 @@ describe("section anchors", () => {
 		expect(findAnchorTarget(document.body, "keep-awake")?.id).toBe("s");
 		expect(findAnchorTarget(document.body, "built-in-browser")?.id).toBe("row");
 		expect(findAnchorTarget(document.body, "missing")).toBeNull();
+	});
+
+	it("finds a section by its label in the app's language", () => {
+		document.body.innerHTML = `<main><section id="s"><h2>Apparence</h2></section></main>`;
+		expect(findAnchorTarget(document.body, "appearance")).toBeNull();
+		expect(findAnchorTarget(document.body, "appearance", ["Apparence"])?.id).toBe("s");
+		expect(anchorSpells("built-in-browser", "Built-in browser")).toBe(true);
+		expect(anchorSpells("appearance", "Appearances")).toBe(false);
 	});
 
 	it("scrolls to the section and draws the brief ring, or reports it missing", async () => {

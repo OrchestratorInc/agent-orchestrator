@@ -1,13 +1,14 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
-import { useCallback, useMemo, useSyncExternalStore } from "react";
+import { useNavigate, useRouter } from "@tanstack/react-router";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useRestoreSession } from "../hooks/useRestoreSession";
 import { useCloudProjectsQuery, useCloudSessionsQuery, remoteWorkspaceQueryKey, toCloudWorkspace, useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
 import { useCloudOrg } from "../hooks/useCloudOrg";
 import { useUiStore } from "../stores/ui-store";
-import type { WorkspaceSummary } from "../types/workspace";
 import { LOCAL_HOST } from "./hosts";
-import { missingAnchorNotice, parseAppLink, planAppLink, revealAnchor, type AppLinkTarget } from "./app-links";
+import { appI18n } from "../i18n/instance";
+import { CLOUD_PROJECT_KIND, type WorkspaceSummary } from "../types/workspace";
+import { anchorSpells, missingAnchorNotice, parseAppLink, planAppLink, revealAnchor, type AppLinkTarget } from "./app-links";
 import { projectNavigateTarget, useNavigateToSession } from "./navigate-to-session";
 import { parseArtifactLink, parseSessionLink, resolveSessionLink } from "./session-links";
 
@@ -133,32 +134,87 @@ export function useSessionLinkNavigation(sourceHostId?: string, sourceKind?: "cl
  * project settings as their dialog, the rest as routes, then its section
  * anchor. A missing project or section lands on the nearest page and says so.
  */
-function useAppLinkNavigation(source: SessionLinkSource, remoteHostId: string | undefined): (target: AppLinkTarget) => boolean {
+function useAppLinkNavigation(remoteSource: SessionLinkSource, remoteHostId: string | undefined): (target: AppLinkTarget) => boolean {
 	const navigate = useNavigate();
+	const router = useRouter();
 	const openGlobalSettings = useUiStore((state) => state.openGlobalSettings);
 	const openProjectSettings = useUiStore((state) => state.openProjectSettings);
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
-	return useCallback((target: AppLinkTarget) => {
+	// Local links name local and Cloud projects alike; a remote host's name its own.
+	const allProjects = useWorkspaceQuery({ enabled: !remoteHostId });
+	// The merged list holds Cloud projects only once they load; until then a Cloud project would read as deleted.
+	const cloudProjects = useCloudProjectsQuery({ enabled: !remoteHostId });
+	const cloudOrg = useCloudOrg();
+	// Signed out there are no Cloud projects; signed in, wait for the org, then its projects.
+	const cloudSettled = !cloudOrg.ready || (!cloudOrg.isLoading && (!cloudOrg.org?.id || cloudProjects.isSuccess));
+	const projects: Pick<SessionLinkSource, "ready" | "isError" | "workspaces"> = remoteHostId
+		? remoteSource
+		: { ready: allProjects.isSuccess && cloudSettled, isError: allProjects.isError || Boolean(cloudOrg.org?.id && cloudProjects.isError), workspaces: allProjects.data ?? [] };
+	// A project link clicked before projects are known waits for them, so a deleted one still lands on Home with its notice.
+	const [pending, setPending] = useState<AppLinkTarget | null>(null);
+	// Only the latest link's anchor may report that it was not found.
+	const latest = useRef(0);
+
+	const open = useCallback((target: AppLinkTarget) => {
+		const request = ++latest.current;
 		const notify = (title: string) => showGlobalToast(title, undefined, { tone: "info", placement: "top-center", dismissible: true, dedupeKey: "app-link:notice" });
-		// Projects are checked only once they are known; until then the link is trusted.
-		const plan = planAppLink(target, source.ready ? (id) => source.workspaces.some((workspace) => workspace.id === id) : undefined);
+		const findProject = projects.ready
+			? (id: string) => {
+				const project = projects.workspaces.find((workspace) => workspace.id === id);
+				return project ? { cloud: project.kind === CLOUD_PROJECT_KIND } : undefined;
+			}
+			: undefined;
+		const plan = planAppLink(target, findProject, Boolean(remoteHostId));
 		if (plan.open === "settings") openGlobalSettings(plan.section);
 		else if (plan.open === "projectSettings") openProjectSettings(plan.projectId, { ...(plan.section ? { section: plan.section } : {}), ...(remoteHostId ? { hostId: remoteHostId } : {}) });
 		else if (plan.open === "project") void navigate(projectNavigateTarget(plan.projectId, remoteHostId));
 		else void navigate({ to: plan.open });
 		if ("notice" in plan && plan.notice) notify(plan.notice);
 		const anchor = "anchor" in plan ? plan.anchor : undefined;
-		if (anchor) {
-			const inDialog = plan.open === "settings" || plan.open === "projectSettings";
-			// Settings (a dialog, or a page in the new interface) draws its open page in
-			// .settings-dialog-body, beside hidden covered layers; a page's sections are in the shell's main column.
-			const root = () => inDialog
+		if (!anchor) return;
+		const inSettings = plan.open === "settings" || plan.open === "projectSettings";
+		const path = inSettings ? undefined : router.state.location.pathname;
+		// The destination is still on screen: Settings still open, or the route not left.
+		const stillThere = () => request === latest.current && (inSettings ? useUiStore.getState().settingsModal !== null : router.state.location.pathname === path);
+		// Settings (a dialog, or a page in the new interface) draws its open page in
+		// .settings-dialog-body, beside hidden covered layers; a page's sections are in the shell's main column.
+		const root = () => !stillThere()
+			? null
+			: inSettings
 				? [...document.querySelectorAll<HTMLElement>(".settings-dialog-body")].filter((body) => body.getClientRects().length > 0).at(-1) ?? null
 				: document.querySelector("main");
-			void revealAnchor(anchor, root).then((found) => {
-				if (!found) notify(missingAnchorNotice(anchor));
-			});
-		}
+		void revealAnchor(anchor, root, localizedAnchorLabels(anchor)).then((found) => {
+			if (!found && stillThere()) notify(missingAnchorNotice(anchor));
+		});
+	}, [navigate, openGlobalSettings, openProjectSettings, projects, remoteHostId, router, showGlobalToast]);
+
+	useEffect(() => {
+		if (!pending || !(projects.ready || projects.isError)) return;
+		setPending(null);
+		open(pending);
+	}, [open, pending, projects.isError, projects.ready]);
+
+	return useCallback((target: AppLinkTarget) => {
+		const needsProject = target.kind === "project" || target.kind === "projectSettings";
+		if (needsProject && !projects.ready && !projects.isError) setPending(target);
+		else open(target);
 		return true;
-	}, [navigate, openGlobalSettings, openProjectSettings, remoteHostId, showGlobalToast, source]);
+	}, [open, projects.isError, projects.ready]);
+}
+
+/**
+ * An anchor names a label as it reads in English (`#appearance`); the app may
+ * show it in another language. The labels to look for: each English string
+ * the anchor spells, as the app currently shows it.
+ */
+function localizedAnchorLabels(anchor: string): string[] {
+	const english = (appI18n.getResourceBundle("en", "translation") ?? {}) as Record<string, unknown>;
+	const labels = new Set<string>();
+	for (const [key, value] of Object.entries(english)) {
+		if (typeof value !== "string" || !anchorSpells(anchor, value)) continue;
+		// The key comes from the catalog itself, so it is one t() knows.
+		const shown = (appI18n.t as (key: string) => unknown)(key);
+		if (typeof shown === "string" && shown) labels.add(shown);
+	}
+	return [...labels];
 }

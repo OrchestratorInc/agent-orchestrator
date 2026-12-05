@@ -52,6 +52,12 @@ const GLOBAL_SECTIONS: Record<string, GlobalSettingsSection> = {
 };
 
 const PROJECT_SECTIONS: readonly ProjectSettingsSection[] = ["general", "agents", "sandbox", "environment", "scripts", "repositories", "instructions", "sharing"];
+/** Project settings pages only a Cloud project has, and pages a remote host's project lacks (SettingsDialog's list). */
+const CLOUD_ONLY_SECTIONS: ReadonlySet<ProjectSettingsSection> = new Set(["repositories", "instructions", "sandbox", "sharing"]);
+const LOCAL_MACHINE_SECTIONS: ReadonlySet<ProjectSettingsSection> = new Set(["scripts", "environment"]);
+
+/** What a link needs to know about the project it names. */
+export type AppLinkProject = { cloud: boolean };
 
 /** The Settings page a link's section names, case-insensitively. */
 export function globalSettingsSection(name: string): GlobalSettingsSection | undefined {
@@ -105,11 +111,12 @@ export type AppLinkPlan =
 	| { open: "/"; notice: string };
 
 /**
- * Resolve a parsed link against what exists: a section the app lacks opens
- * its page's first section, and a project that no longer exists opens Home,
- * each with a notice. `projectExists` is undefined while projects are unknown.
+ * Resolve a parsed link against what exists: a section the app or the project
+ * lacks opens its page's first section, and a project that no longer exists
+ * opens Home, each with a notice. `findProject` is undefined when projects
+ * could not be listed: the link is then trusted. `remote` is a remote host's project.
  */
-export function planAppLink(target: AppLinkTarget, projectExists?: (projectId: string) => boolean): AppLinkPlan {
+export function planAppLink(target: AppLinkTarget, findProject?: (projectId: string) => AppLinkProject | undefined, remote = false): AppLinkPlan {
 	const anchor = target.anchor ? { anchor: target.anchor } : {};
 	switch (target.kind) {
 		case "settings": {
@@ -124,13 +131,19 @@ export function planAppLink(target: AppLinkTarget, projectExists?: (projectId: s
 			return { open: `/${target.kind}`, ...anchor };
 		case "project":
 		case "projectSettings": {
-			if (projectExists && !projectExists(target.projectId)) return { open: "/", notice: `Project "${target.projectId}" no longer exists, so Home opened instead.` };
+			const project = findProject?.(target.projectId);
+			if (findProject && !project) return { open: "/", notice: `Project "${target.projectId}" no longer exists, so Home opened instead.` };
 			if (target.kind === "project") return { open: "project", projectId: target.projectId, ...anchor };
 			if (!target.section) return { open: "projectSettings", projectId: target.projectId, ...anchor };
-			const section = projectSettingsSection(target.section);
+			const known = projectSettingsSection(target.section);
+			const section = known
+				&& !(project && CLOUD_ONLY_SECTIONS.has(known) && !project.cloud)
+				&& !(remote && LOCAL_MACHINE_SECTIONS.has(known))
+				? known
+				: undefined;
 			return section
 				? { open: "projectSettings", projectId: target.projectId, section, ...anchor }
-				: { open: "projectSettings", projectId: target.projectId, notice: `Project settings have no "${target.section}" section, so they opened on General.` };
+				: { open: "projectSettings", projectId: target.projectId, notice: `This project's settings have no "${target.section}" section, so they opened on General.` };
 		}
 	}
 }
@@ -153,22 +166,37 @@ function decode(segment: string): string | undefined {
 const ANCHOR_RETRY_MS = 100;
 const ANCHOR_ATTEMPTS = 40;
 
-/** The element an anchor names inside `root`: an element id, else a heading or setting whose label it spells. */
-export function findAnchorTarget(root: ParentNode, anchor: string): HTMLElement | null {
+/**
+ * The element an anchor names inside `root`: an element id, else a heading or
+ * setting showing one of `labels` (the anchor's label in the app's language),
+ * else one whose label the anchor spells.
+ */
+export function findAnchorTarget(root: ParentNode, anchor: string, labels: readonly string[] = []): HTMLElement | null {
 	const byId = root.querySelector<HTMLElement>(`[id="${CSS.escape(anchor)}"]`);
-	return byId ?? findSettingsTarget(root, anchor.replace(/[-_]+/g, " "));
+	if (byId) return byId;
+	for (const label of labels) {
+		const match = findSettingsTarget(root, label);
+		if (match) return match;
+	}
+	return findSettingsTarget(root, anchor.replace(/[-_]+/g, " "));
+}
+
+/** Whether an English label is the one an anchor spells (`#built-in-browser` for "Built-in browser"). */
+export function anchorSpells(anchor: string, label: string): boolean {
+	const words = (text: string) => text.replace(/[-_\s]+/g, " ").trim().toLocaleLowerCase();
+	return words(anchor) !== "" && words(anchor) === words(label);
 }
 
 /**
  * Scroll to the section `anchor` names inside the root `getRoot` returns and
  * outline it briefly. Resolves false when it never appears.
  */
-export function revealAnchor(anchor: string, getRoot: () => ParentNode | null): Promise<boolean> {
+export function revealAnchor(anchor: string, getRoot: () => ParentNode | null, labels: readonly string[] = []): Promise<boolean> {
 	return new Promise((resolve) => {
 		let attempts = 0;
 		const attempt = () => {
 			const root = getRoot();
-			const target = root ? findAnchorTarget(root, anchor) : null;
+			const target = root ? findAnchorTarget(root, anchor, labels) : null;
 			if (target) {
 				target.scrollIntoView({ block: target.tagName === "SECTION" ? "start" : "center" });
 				flashHighlight(target);
