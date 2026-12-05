@@ -196,6 +196,23 @@ describe("theme preference", () => {
 		expect(set).toHaveBeenCalledWith("dark");
 		expect(useUiStore.getState().themePreference).toBe("dark");
 	});
+
+	it("shows the appearance main reports while System is on, even when the media query has not moved", () => {
+		// The test media query reports dark; main says the window material is light.
+		useUiStore.setState({ themePreference: "system", resolvedTheme: "dark" });
+		useUiStore.getState().syncSystemTheme("light");
+
+		expect(useUiStore.getState().resolvedTheme).toBe("light");
+		expect(document.documentElement.dataset.theme).toBe("light");
+		expect(window.localStorage.getItem("ao.theme")).toBeNull();
+	});
+
+	it("ignores a System re-check once Light or Dark is chosen", () => {
+		useUiStore.getState().syncSystemTheme("light");
+
+		expect(useUiStore.getState().themePreference).toBe("dark");
+		expect(useUiStore.getState().resolvedTheme).toBe("dark");
+	});
 });
 
 describe("color theme selection", () => {
