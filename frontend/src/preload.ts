@@ -34,7 +34,7 @@ import {
 } from "./shared/tray";
 import type { DaemonStatus } from "./shared/daemon-status";
 import type { AgentLoginRequest, AgentLoginResponse } from "./main/agent-login-ipc";
-import type { DictationEvent } from "./shared/dictation";
+import { dictationIpc } from "./shared/dictation-ipc";
 import { OPEN_SESSION_DEEP_LINK_CHANNEL } from "./shared/deep-links";
 import type { RemoteHostView } from "./main/remotes-ipc";
 import type { ConnectedHostView } from "./main/remote-registry";
@@ -280,18 +280,7 @@ const api = {
 	triage: {
 		launch: () => ipcRenderer.invoke("triage.launch") as Promise<TriageResult>,
 	},
-	dictation: {
-		start: () => ipcRenderer.invoke("dictation:start") as Promise<void>,
-		stop: () => ipcRenderer.invoke("dictation:stop") as Promise<void>,
-		cancel: () => ipcRenderer.invoke("dictation:cancel") as Promise<void>,
-		onEvent: (listener: (event: DictationEvent) => void) => {
-			const handler = (_event: Electron.IpcRendererEvent, message: DictationEvent) => listener(message);
-			ipcRenderer.on("dictation:event", handler);
-			return () => {
-				ipcRenderer.removeListener("dictation:event", handler);
-			};
-		},
-	},
+	dictation: dictationIpc(ipcRenderer),
 	app: {
 		getVersion: () => ipcRenderer.invoke("app:getVersion") as Promise<string>,
 		chooseDirectory: (input?: string | { title?: string; defaultPath?: string }) => ipcRenderer.invoke("app:chooseDirectory", input) as Promise<string | null>,
@@ -1022,12 +1011,12 @@ const api = {
 		markFirstRunProjectPromptSeen: () => ipcRenderer.invoke("appState:markFirstRunProjectPromptSeen") as Promise<void>,
 	},
 	cliLink: {
-		setEnabled: (enabled: boolean) => ipcRenderer.invoke("cliLink:setEnabled", enabled) as Promise<void>,
 		inspect: () => ipcRenderer.invoke("cliLink:inspect") as Promise<import("./shared/cli-link").CliLinkView>,
 		link: (confirmReplacement: boolean, expectedTarget?: string | null) =>
 			ipcRenderer.invoke("cliLink:link", confirmReplacement, expectedTarget) as Promise<import("./shared/cli-link").CliLinkResult>,
 		unlink: (confirmReplacement: boolean, expectedTarget?: string | null) =>
 			ipcRenderer.invoke("cliLink:unlink", confirmReplacement, expectedTarget) as Promise<import("./shared/cli-link").CliLinkResult>,
+		addToPath: () => ipcRenderer.invoke("cliLink:addToPath") as Promise<import("./shared/cli-link").CliLinkView>,
 	},
 	cliShadow: {
 		inspect: (identity?: string) => ipcRenderer.invoke("cliShadow:inspect", identity) as Promise<import("./shared/cli-shadow").CliShadowStatus>,

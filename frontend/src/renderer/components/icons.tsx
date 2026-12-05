@@ -2,11 +2,14 @@ import type { ComponentType, SVGProps } from "react";
 
 export type AppIcon = ComponentType<SVGProps<SVGSVGElement>>;
 
-export function BrowserIcon(props: SVGProps<SVGSVGElement>) {
-	// Myna UI "globe", matching the app icon set (components/app-icons).
+export function BrowserIcon({ strokeWidth, ...props }: SVGProps<SVGSVGElement>) {
+	// Editorial globe on the shared 17x17 cropped 20x20 / 1.35 stroke system (see ICONS.md).
 	return (
-		<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="1.2 1.2 21.6 21.6" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" {...props}>
-			<path d="M12 21a9 9 0 1 0 0-18m0 18a9 9 0 1 1 0-18m0 18c2.761 0 3.941-5.163 3.941-9S14.761 3 12 3m0 18c-2.761 0-3.941-5.163-3.941-9S9.239 3 12 3M3.5 9h17m-17 6h17" />
+		<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="1.5 1.5 17 17" fill="none" stroke="currentColor" strokeWidth={strokeWidth !== undefined ? Number(strokeWidth) * (1.35 / 1.5) : 1.35} strokeLinecap="round" strokeLinejoin="round" {...props}>
+			<circle cx="10" cy="10" r="6.8" />
+			<ellipse cx="10" cy="10" rx="3.1" ry="6.8" />
+			<path d="M3.55 7.75H16.45" />
+			<path d="M3.55 12.25H16.45" />
 		</svg>
 	);
 }
@@ -37,34 +40,30 @@ export function CodexIcon({ className, ...props }: SVGProps<SVGSVGElement>) {
 	);
 }
 
-// Orchestrator mark: a parent node fanning out to three child nodes, drawn in
-// lucide's 24x24 stroke style so it drops into the same slots as the lucide
-// icons (size comes from `className`/the parent's `[&_svg]:size-*`). Lucide has
-// no 1-parent / 3-child hierarchy glyph, so we author this one to match the
-// org-chart icon called for in the design.
-export function OrchestratorIcon({ className, ...props }: SVGProps<SVGSVGElement>) {
+// Orchestrator mark: a parent node curving smoothly into three child nodes,
+// drawn on the shared 20x20 / 1.55 editorial stroke system (see ICONS.md).
+export function OrchestratorIcon({ className, strokeWidth, ...props }: SVGProps<SVGSVGElement>) {
 	return (
 		<svg
 			xmlns="http://www.w3.org/2000/svg"
-			width="24"
-			height="24"
-			viewBox="0 0 24 24"
+			width="20"
+			height="20"
+			viewBox="1.5 1.5 17 17"
 			fill="none"
 			stroke="currentColor"
-			strokeWidth="2"
+			strokeWidth={strokeWidth !== undefined ? Number(strokeWidth) * (1.35 / 2) : 1.35}
 			strokeLinecap="round"
 			strokeLinejoin="round"
 			className={className}
 			{...props}
 		>
-			<circle cx="12" cy="4" r="2" />
-			<circle cx="5" cy="20" r="2" />
-			<circle cx="12" cy="20" r="2" />
-			<circle cx="19" cy="20" r="2" />
-			<path d="M12 6v12" />
-			<path d="M5 11h14" />
-			<path d="M5 11v7" />
-			<path d="M19 11v7" />
+			<circle cx="10" cy="4.2" r="1.75" />
+			<circle cx="3.85" cy="15.8" r="1.45" />
+			<circle cx="10" cy="15.8" r="1.45" />
+			<circle cx="16.15" cy="15.8" r="1.45" />
+			<path d="M10 6.0V14.3" />
+			<path d="M10 8.8C10 10.65 3.85 9.85 3.85 12.25V14.3" />
+			<path d="M10 8.8C10 10.65 16.15 9.85 16.15 12.25V14.3" />
 		</svg>
 	);
 }
@@ -91,26 +90,26 @@ export function OrchestratorIcon({ className, ...props }: SVGProps<SVGSVGElement
 // COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN
 // AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 // WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-export function SubagentIcon({ className, ...props }: SVGProps<SVGSVGElement>) {
+export function SubagentIcon({ className, strokeWidth, ...props }: SVGProps<SVGSVGElement>) {
 	return (
 		<svg
 			xmlns="http://www.w3.org/2000/svg"
-			width="24"
-			height="24"
-			viewBox="0 0 24 24"
+			width="20"
+			height="20"
+			viewBox="1.5 1.5 17 17"
 			fill="none"
 			stroke="currentColor"
-			strokeWidth="1.5"
+			strokeWidth={strokeWidth !== undefined ? Number(strokeWidth) * (1.35 / 1.5) : 1.35}
 			strokeLinecap="round"
 			strokeLinejoin="round"
 			className={className}
 			{...props}
 		>
-			<path d="M12 2.85Q12.24 4.61 14 4.85Q12.24 5.09 12 6.85Q11.76 5.09 10 4.85Q11.76 4.61 12 2.85Z" />
-			<rect x="3.75" y="8.75" width="16.5" height="12.5" rx="4.5" />
-			<rect x="7" y="12.25" width="10" height="4.5" rx="2.25" />
-			<path d="M9.75 14.5h.01" strokeWidth="2" />
-			<path d="M14.25 14.5h.01" strokeWidth="2" />
+			<path d="M10 2.55Q10.2 3.95 11.55 4.15Q10.2 4.35 10 5.75Q9.8 4.35 8.45 4.15Q9.8 3.95 10 2.55Z" />
+			<rect x="3.2" y="7.4" width="13.6" height="10.0" rx="3.6" />
+			<rect x="6.0" y="10.3" width="8.0" height="3.8" rx="1.9" />
+			<path d="M8.3 12.2H8.31" strokeWidth="2.0" />
+			<path d="M11.7 12.2H11.71" strokeWidth="2.0" />
 		</svg>
 	);
 }

@@ -205,6 +205,11 @@ import {
 } from "./main/cloud-auth";
 import { createPendingCloudSignIn } from "./main/pending-cloud-sign-in";
 import { installCloudLocalAuthIPC } from "./main/cloud-auth-local";
+import {
+	classifySessionDeepLink,
+	findSessionDeepLinkArg,
+	registerSessionProtocol,
+} from "./main/session-deep-link";
 import { clearShareSnapshots } from "./main/cloud-share";
 import { registerCloudShareIpc } from "./main/cloud-share-ipc";
 import { ShareLinkRecords } from "./main/cloud-share-links";
@@ -286,7 +291,7 @@ import { planDaemonScope, raiseOomScoreAdj, type DaemonScopePlan } from "./main/
 import { createLifecycleLog, linuxProcessContext, markRunStarted, observeUnhandledRejections, type LifecycleRecord } from "./main/lifecycle-log";
 import { planDaemonAutoRestart, daemonExitWasUngraceful } from "./main/daemon-auto-restart";
 import { readProcessStartMs } from "./main/process-start";
-import { claimFirstRunExperimentExposure, markFirstRunProjectPromptSeen, readFirstRunProjectPrompt, readMigrationState, updateMigration, writeAppStateMarker, type MigrationState } from "./main/app-state";
+import { claimFirstRunExperimentExposure, cliLinkFirstLaunchPending, markFirstRunProjectPromptSeen, readFirstRunProjectPrompt, readMigrationState, spendCliLinkFirstLaunch, updateMigration, writeAppStateMarker, type MigrationState } from "./main/app-state";
 import { isAllowedAppExternalURL, openAllowedAppExternalURL } from "./main/external-open";
 import { coercePrivacyGuideRequest, CUA_DRIVER_APP_PATH, isPrivacyGuideTarget, PRIVACY_GUIDE_HEIGHT, PrivacyGuide, type PrivacyGuideApp, type PrivacyPane } from "./main/privacy-guide";
 import { appBundlePath, readAppPrivacy, requestAppPrivacy, type AppPrivacyGrants } from "./main/app-privacy";
@@ -804,6 +809,7 @@ if (!app.requestSingleInstanceLock()) {
 	app.exit(0);
 } else {
 	registerCloudProtocol();
+	registerSessionProtocol();
 	installLifecycleLog();
 }
 
@@ -2066,6 +2072,9 @@ function daemonEnv(forceKeep = keepDaemonAlive(process.env)): NodeJS.ProcessEnv 
 			process.env.AO_ALLOWED_ORIGINS,
 			rendererUrl(),
 		);
+		// Dev keeps a line for every request; packaged daemons log routine reads at trace.
+		// A level set in the app or login-shell environment wins.
+		if (!process.env.AO_LOG_LEVEL && !cachedShellEnv?.AO_LOG_LEVEL) devExtras.AO_LOG_LEVEL = "trace";
 	}
 	// Windows keeps its native environment semantics while overlaying values
 	// exported by the selected login-shell probe.
@@ -3414,13 +3423,23 @@ async function restartDaemon(): Promise<DaemonStatus> {
 	return startDaemonForRestart();
 }
 
-registerCliLinkIpc({
+const linkCliOnFirstLaunch = registerCliLinkIpc({
 	isPackaged: () => app.isPackaged,
 	resourcesPath: process.resourcesPath,
 	appImage: process.env.APPIMAGE,
 	dataDir: desktopDataDir,
 	appVersion: app.getVersion(),
-	shellPath: () => cachedShellEnv?.PATH ?? process.env.PATH,
+	shellEnv: () => ({ ...process.env, ...(cachedShellEnv ?? {}) }),
+	firstLaunch: {
+		pending: async () => {
+			const runFile = runFilePath();
+			return runFile ? cliLinkFirstLaunchPending(path.dirname(runFile)) : false;
+		},
+		spend: async () => {
+			const runFile = runFilePath();
+			if (runFile) await spendCliLinkFirstLaunch(path.dirname(runFile));
+		},
+	},
 });
 
 const CLI_SHADOW_SHELL_TIMEOUT_MS = 60_000;
@@ -3548,7 +3567,8 @@ const dictation = registerDictationIpc(
 		app.isPackaged ? process.resourcesPath : app.getAppPath(),
 		"dictation-helper", "Orchestrator.app", "Contents", "MacOS", "Orchestrator",
 	),
-	getShellWebContents,
+	// The chat composer, or a browser page's annotation composer while annotating.
+	(sender) => sender === getShellWebContents() || Boolean(browserViewHost?.isAnnotationDictationSender(sender)),
 );
 ipcMain.handle("app:openExternal", async (_event, url: string) => {
 	await openAllowedAppExternalURL(url, shell);
@@ -4846,6 +4866,30 @@ function isShareDeepLink(raw: string): boolean {
 	}
 }
 
+// ao://sessions/… links, from anywhere on the OS. The gate validates them,
+// then they join the ao-app://sessions/… path in handleCloudDeepLinkAndFocus
+// (queued until the shell is ready, resolved by the shell). A rejected link
+// only says so.
+async function handleSessionSchemeLink(raw: string): Promise<void> {
+	const verdict = classifySessionDeepLink(raw);
+	if (verdict.ok) {
+		// macOS keeps running after its last window closes. Once startup has made a
+		// window at least once, open a new one to take the link (queued until the
+		// shell is ready); before that, startup's own window does.
+		if (app.isReady() && windowRequestedAt > 0 && BaseWindow.getAllWindows().length === 0) {
+			void createWindow().catch((error) => console.error("failed to recreate main window:", error));
+		}
+		await handleCloudDeepLinkAndFocus(verdict.url);
+		return;
+	}
+	focusCloudWindow();
+	await dialog.showMessageBox({
+		type: "error",
+		title: "Can't open AO link",
+		message: verdict.reason === "malformed" ? "This AO link is malformed." : "This AO link points to something AO can't open.",
+	});
+}
+
 async function handleCloudDeepLinkAndFocus(url: string): Promise<void> {
 	// A published artifact's "Open on orchestrator": the Artifacts page opens it,
 	// or hands it back to openSharedArtifact's isolated window when it cannot.
@@ -4960,10 +5004,19 @@ function isBillingDeepLink(raw: string): boolean {
 // on first launch (handled in app.whenReady below).
 app.on("open-url", (event, url) => {
 	event.preventDefault();
+	if (/^ao:\/\//i.test(url)) {
+		void handleSessionSchemeLink(url);
+		return;
+	}
 	void handleCloudDeepLinkAndFocus(url);
 });
 
 app.on("second-instance", (_event, argv) => {
+	const sessionLinkArg = findSessionDeepLinkArg(argv);
+	if (sessionLinkArg) {
+		void handleSessionSchemeLink(sessionLinkArg);
+		return;
+	}
 	const deepLink = argv.find((value) => value.startsWith("ao-app://"));
 	if (deepLink) {
 		void handleCloudDeepLinkAndFocus(deepLink);
@@ -5173,9 +5226,19 @@ app.whenReady().then(async () => {
 	// Refresh the marker post-relocation so appPath records the final bundle path;
 	// the sticky installSource preserves the value captured above. Non-fatal and
 	// independent of window creation, so run in the background.
-	void writeAppStateOnLaunch().catch((err) => {
+	const appStateWritten = writeAppStateOnLaunch().catch((err) => {
 		console.error("failed to write app-state marker:", err);
 	});
+	if (cliShadowEnabled(process.env, app.isPackaged) && (process.platform !== "darwin" || app.isInApplicationsFolder())) {
+		void appStateWritten
+			.then(ensureShellEnv)
+			.then(retryFailedEarlyShellEnvProbe)
+			.then(() => linkCliOnFirstLaunch(cachedShellEnv?.PATH))
+			.then((result) => {
+				if (result) console.log(result.ok ? `AO: first launch linked ao at ${result.linkPath}` : `AO: first launch did not link ao: ${result.message}`);
+			})
+			.catch((err) => console.error("AO: first launch ao link failed:", err));
+	}
 
 	const keybindingRunFile = runFilePath();
 	const settingsDir = keybindingRunFile ? path.dirname(keybindingRunFile) : null;
@@ -5327,6 +5390,10 @@ app.whenReady().then(async () => {
 	if (deepLinkArg) {
 		void handleCloudDeepLinkAndFocus(deepLinkArg);
 	}
+
+	// Windows/Linux cold launch from an ao:// link; macOS delivers it as open-url.
+	const sessionLinkArg = findSessionDeepLinkArg(process.argv);
+	if (sessionLinkArg) void handleSessionSchemeLink(sessionLinkArg);
 
 	// Windows/Linux: a folder dropped on the taskbar icon/shortcut while the
 	// app was not running launches it with the folder's path in argv. The

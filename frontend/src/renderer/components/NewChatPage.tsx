@@ -28,6 +28,9 @@ import { mergeChatSkills, useAgentSkillsQuery } from "../hooks/useAgentSkillsQue
 import { agentModelDisplayLabel } from "../lib/agent-model-choices";
 import { ChatWorkspace } from "./chat/ChatWorkspace";
 import type { ChatComposerHandle } from "./chat/ChatComposer";
+import { spawnAttachmentPaths, stagedAttachmentParts, withSpawnAttachmentReferences } from "./chat/messageAttachments";
+import { decodeSentAttachment, rememberSentAttachments, type SentAttachmentSource } from "../lib/sent-attachment-previews";
+import { markQuickDetailsEntry } from "../lib/quick-details-entry";
 import { handOffComposerDraft } from "../lib/chat-context-bus";
 import { sessionUiKey } from "../lib/hosts";
 import { startingConversationSnapshot } from "./chat/OrchestratorStartingChat";
@@ -42,7 +45,7 @@ import { ProjectIcon } from "./ProjectIcon";
 import { SessionTabsTopbar } from "./PageTopbar";
 import { useTaskLaunch, type LaunchReplay } from "./TaskComposer";
 import { agentAccountChoiceOption, agentAccountUsable, oneRowPerLogin, useAgentAccounts } from "../hooks/useAgentAccounts";
-import type { AccountChoice } from "./chat/AgentSwitchPicker";
+import { switchEffort, type AccountChoice } from "./chat/AgentSwitchPicker";
 import { accountLetters } from "../lib/account-identity";
 import { Button } from "./ui/button";
 import { cn } from "../lib/utils";
@@ -316,6 +319,7 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 		// terminal sessions open on their own surfaces and need none of it.
 		const sessionChat = !taskRef.current.isCloudProject && interfaceMode === "chat";
 		if (sessionChat) {
+			markQuickDetailsEntry(sessionUiKey(sessionId, target.hostId));
 			seedOpeningLocalEcho(queryClient, sessionId, target.hostId, brief);
 			rememberLaunchSettings(queryClient, sessionId, target.hostId, settings);
 			rememberOpeningStart(queryClient, sessionId, target.hostId, brief.createdAt);
@@ -343,10 +347,37 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 		}, 0);
 	};
 
+	// Files sent with the brief show in it at once, under the paths the daemon
+	// gives them, drawn from the bytes still here: on this page first, then in
+	// the session's chat, whose own message keeps the same pictures.
+	const openingAttachments = (text: string, attachments: readonly FileAttachmentPayload[] | undefined) => {
+		const held = attachments ?? [];
+		const paths = spawnAttachmentPaths(held.map((attachment) => attachment.mimeType));
+		// Decoded once, so the page and then the session share one URL and the picture never reloads.
+		const previews: SentAttachmentSource[] = held.map((attachment, index) => ({
+			path: paths[index]!,
+			mimeType: attachment.mimeType,
+			bytes: attachment.file?.size ?? Math.floor((attachment.data.length * 3) / 4),
+			file: attachment.file ?? (attachment.data ? decodeSentAttachment(attachment.data, attachment.mimeType) : undefined),
+		}));
+		// The page's message tiles belong to its draft chat; its inline images to the prepared worktree's session.
+		if (previews.length > 0) {
+			rememberSentAttachments(previews, draftId);
+			if (preparedId) rememberSentAttachments(previews, preparedId);
+		}
+		return {
+			text: withSpawnAttachmentReferences(text, paths),
+			showInSession: (sessionId: string) => {
+				if (previews.length > 0) rememberSentAttachments(previews, sessionId);
+			},
+		};
+	};
+
 	const send = async (text: string, attachments?: FileAttachmentPayload[], clientMessageId: string = crypto.randomUUID()) => {
 		const target = { ...targetRef.current };
 		const saved = readPendingLaunch(hostKey, draftScope, clientMessageId);
-		const brief = { clientMessageId, text, createdAt: new Date().toISOString() };
+		const opening = openingAttachments(text, attachments);
+		const brief = { clientMessageId, text: opening.text, createdAt: new Date().toISOString() };
 		setEcho(brief);
 		setRefusedRetry(undefined);
 		// Held still from Enter; replaced by the loaded bar once the page is ready.
@@ -374,6 +405,7 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 			writePendingLaunch(hostKey, { clientMessageId, projectId: target.projectId, replay, settings });
 			// Ultracode is the one saved with the send, so a retry asks for it as the first try did.
 			const sessionId = await launch.launch(settings.ultracode ? withUltracode(text) : text, { clientRequestId: clientMessageId, replay, attachments });
+			opening.showInSession(sessionId);
 			resolveLaunch(clientMessageId);
 			await openSession(sessionId, brief, settings, replay.mode ?? launch.effectiveInterface, target);
 		} catch (error) {
@@ -414,7 +446,8 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 		const target = { ...targetRef.current };
 		fallbackRequest.current ??= crypto.randomUUID();
 		const clientMessageId = fallbackRequest.current;
-		const brief = { clientMessageId, text, createdAt: new Date().toISOString() };
+		const opening = openingAttachments(text, heldAttachments);
+		const brief = { clientMessageId, text: opening.text, createdAt: new Date().toISOString() };
 		const fallback = task.fallbackAction;
 		// The bar shows what the fallback actually sends.
 		const settings = fallback === "bypass-permissions"
@@ -425,7 +458,8 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 		setEcho(brief);
 		setLaunched(settings);
 		try {
-			const sessionId = await task.launchFallback(settings.ultracode ? withUltracode(brief.text) : brief.text, clientMessageId, heldAttachments);
+			const sessionId = await task.launchFallback(settings.ultracode ? withUltracode(text) : text, clientMessageId, heldAttachments);
+			opening.showInSession(sessionId);
 			fallbackRequest.current = undefined;
 			writeChatComposerText(draftScope, "");
 			writeChatAttachments(draftScope, []);
@@ -524,7 +558,7 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 				// The pending launch below tracks its own unanswered send.
 				parkUnsentSends={false}
 				// The session is titled after its brief, so the tab already reads that way.
-				sessionTitle={echo ? sessionNameFromBrief(echo.text) : t("command.newTask")}
+				sessionTitle={echo ? sessionNameFromBrief(stagedAttachmentParts(echo.text).body) : t("command.newTask")}
 				sessionRole="worker"
 				hideHeader
 				centerInWindow
@@ -579,7 +613,7 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 								agents: task.agentChoices,
 								disabled: task.agent.disabled,
 								onPendingChange: (next) => {
-									if (next) task.switchAgent(next.harness, { model: next.model, effort: next.effort ?? next.shownEffort });
+									if (next) task.switchAgent(next.harness, { model: next.model, effort: switchEffort(next) });
 								},
 								account: accountChoice,
 								...(offersUltracode ? { ultracode: { on: ultracodeOn, onChange: setUltracodeOn } } : {}),

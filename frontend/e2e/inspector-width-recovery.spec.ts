@@ -92,9 +92,9 @@ test("@P0 Browser grows back when the sidebar collapses after the window narrowe
 	await settledInspectorWidth(page);
 
 	// Narrowing must not write the 300px cap into the width: collapsing the
-	// sidebar widens the split without a window resize, and the rail has to
-	// grow into that room on its own.
-	await page.setViewportSize({ width: 960, height: 720 });
+	// sidebar to its Interface v2 rail widens the split without a window resize,
+	// and the rail has to grow past the 440px unwrap threshold on its own.
+	await page.setViewportSize({ width: 990, height: 720 });
 	await expect.poll(() => inspectorWidth(page)).toBeLessThan(301);
 	await expect.poll(() => isBelowTabs(page, address)).toBe(true);
 	await page.keyboard.press("ControlOrMeta+b");

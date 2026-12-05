@@ -93,11 +93,11 @@ function DaemonFailureContent({ status }: { status: DaemonStatus }) {
 			<div className="flex items-start gap-3">
 				{slowStartup ? (
 					<Clock3
-						className="mt-0.5 size-icon-base shrink-0 text-[var(--color-text-import-muted)]"
+						className="size-icon-base shrink-0 text-[var(--color-text-import-muted)]"
 						aria-hidden="true"
 					/>
 				) : (
-					<AlertTriangle className="mt-0.5 size-icon-base shrink-0 text-error" aria-hidden="true" />
+					<AlertTriangle className="size-icon-base shrink-0 text-error" aria-hidden="true" />
 				)}
 				<div className="min-w-0 flex-1">
 					<p className="font-medium text-(--color-text-import-title)">{title}</p>
