@@ -33,10 +33,10 @@ describe("BotOverviewCard", () => {
 		expect(screen.queryByRole("button", { name: /Role/ })).not.toBeInTheDocument();
 	});
 
-	it("shows no role or objective: every bot is an orchestrator", () => {
-		render(<BotOverviewCard bot={{ ...bot, objective: "Old objective", settings: { version: 1, role: "orchestrator" } }} onOpen={vi.fn()} />);
+	it("shows no role: every bot is an orchestrator", () => {
+		render(<BotOverviewCard bot={{ ...bot, settings: { version: 1, role: "orchestrator" } }} onOpen={vi.fn()} />);
 		expect(screen.queryByRole("button", { name: /Role/ })).not.toBeInTheDocument();
-		expect(screen.queryByText(/Orchestrator|Old objective/)).not.toBeInTheDocument();
+		expect(screen.queryByText(/Orchestrator/)).not.toBeInTheDocument();
 	});
 
 	it("opens the details at the line that was clicked", async () => {

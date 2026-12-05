@@ -2,13 +2,13 @@ package chat
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"net"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -93,7 +93,7 @@ func (c *Controller) FinishMCPSignIn(ctx context.Context, name, address string) 
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode >= http.StatusBadRequest {
-		return fmt.Errorf("%w: the listener answered %d", ErrMCPSignInClosed, resp.StatusCode)
+		return errors.Errorf("%w: the listener answered %d", ErrMCPSignInClosed, resp.StatusCode)
 	}
 	return nil
 }

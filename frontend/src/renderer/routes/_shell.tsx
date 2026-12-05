@@ -469,17 +469,21 @@ function ShellLayout() {
 			preloadSessionView();
 		});
 	}, [daemonIsReady]);
-	const [harnessUpdateChecksDue, setHarnessUpdateChecksDue] = useState(false);
+	// Keyed by the daemon that waited out its launch, so a replacement is not
+	// checked on its first render, before the cleanup below resets the flag.
+	const harnessUpdateDaemonKey = `${daemonStatus.pid}:${daemonStatus.port}`;
+	const [harnessUpdateChecksDueFor, setHarnessUpdateChecksDueFor] = useState<string | null>(null);
+	const harnessUpdateChecksDue = harnessUpdateChecksDueFor === harnessUpdateDaemonKey;
 	useEffect(() => {
 		if (!daemonIsReady) return;
-		const timer = setTimeout(() => setHarnessUpdateChecksDue(true), HARNESS_UPDATE_CHECKS_DELAY_MS);
+		const timer = setTimeout(() => setHarnessUpdateChecksDueFor(harnessUpdateDaemonKey), HARNESS_UPDATE_CHECKS_DELAY_MS);
 		// A daemon that comes back, or a new one that replaces it, has cold checks
 		// again: wait out its launch too.
 		return () => {
 			clearTimeout(timer);
-			setHarnessUpdateChecksDue(false);
+			setHarnessUpdateChecksDueFor(null);
 		};
-	}, [daemonIsReady, daemonStatus.pid, daemonStatus.port]);
+	}, [daemonIsReady, harnessUpdateDaemonKey]);
 	const [workspaceStartupState, setWorkspaceStartupState] = useState<"loading" | "ready" | "error">("loading");
 	const workspaceStartupBaselineRef = useRef(0);
 	const sidebarDragStripRef = useRef<HTMLDivElement>(null);
@@ -1418,7 +1422,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			if (color) void aoBridge.theme?.setWindowBackground(color);
 		});
 		return () => cancelAnimationFrame(frame);
-	}, [resolvedTheme, themeStyle, windowTranslucent]);
+	}, [resolvedTheme, themeStyle, windowTranslucent, newDesktopUi]);
 	useEffect(() => {
 		if (!isMac) return;
 		applyWindowTranslucency(windowTranslucent);

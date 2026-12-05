@@ -18,6 +18,8 @@ export interface McpToolName {
 
 const CLAUDE_MCP_NAME = /^mcp__(.+?)__(.+)$/;
 const CODEX_MCP_SUMMARY = /^Called (\S+?)\/(\S+)$/;
+/** Antigravity titles an MCP call `Run mcp_<server>_<tool>` and sends no tool name. */
+const AGY_MCP_SUMMARY = /^Run mcp_([A-Za-z0-9-]+)_(\S+)$/;
 
 export function mcpToolName(activity: ConversationActivity): McpToolName {
 	const detail = activity.detail;
@@ -27,7 +29,7 @@ export function mcpToolName(activity: ConversationActivity): McpToolName {
 		const match = name ? CLAUDE_MCP_NAME.exec(name.trim()) : null;
 		if (match) return { server: match[1], tool: match[2] };
 	}
-	const called = CODEX_MCP_SUMMARY.exec(activity.summary.trim());
+	const called = CODEX_MCP_SUMMARY.exec(activity.summary.trim()) ?? AGY_MCP_SUMMARY.exec(activity.summary.trim());
 	if (called) return { server: called[1], tool: called[2] };
 	return { tool: detail?.toolName ?? activity.summary, server };
 }

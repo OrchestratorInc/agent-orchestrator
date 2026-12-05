@@ -3521,27 +3521,77 @@ html.sidebar-reordering * {
 	margin: 0 1.25rem;
 	padding: var(--tray-inset) var(--tray-inset) 0;
 	border-radius: calc(var(--radius-lg) + var(--tray-inset)) calc(var(--radius-lg) + var(--tray-inset)) 0 0;
-	background: color-mix(in srgb, var(--color-text-primary) 9%, transparent);
+	background: color-mix(in srgb, var(--color-text-primary) 9%, var(--solid-bg-primary, var(--color-bg-primary)));
 }
 
 /* Light's composer is lighter than the canvas and the wash darkens, so a light
    one already sets the band apart. */
 :root[data-theme="light"] .chat-composer-band-tray {
-	background: color-mix(in srgb, var(--color-text-primary) 5%, transparent);
+	background: color-mix(in srgb, var(--color-text-primary) 5%, var(--solid-bg-primary, var(--color-bg-primary)));
 }
 
-/* Background work rides the composer's top edge: the tray's mirror, with the same
-   inset and fill. It meets the edge rather than tucking under it, for the same
-   see-through reason. It grows in the flow, so the queue's footprint above moves
-   up with it and the queue's floating list can never cover it. */
+/* Boxes that sit on top of the composer (background tasks, queued messages,
+   elicitations, unsent strip, bands, notices) float together in one stack once
+   a conversation is docked, taking no flow space so the transcript extends all
+   the way down to the composer and scrolls behind them. On an empty centered
+   chat they stay in flow so the welcome stack above stays clear of them. */
+.chat-composer-floating-stack {
+	display: flex;
+	flex-direction: column;
+}
+
+[data-composer-placement="dock"] .chat-composer-floating-stack {
+	position: absolute;
+	right: 0;
+	bottom: 100%;
+	left: 0;
+	pointer-events: none;
+}
+
+[data-composer-placement="dock"] .chat-composer-floating-stack > :not(.pointer-events-none) {
+	pointer-events: auto;
+}
+
+/* Keep the last line scrollable clear of the floating stack (on the observed
+   messages column so pinned scroll follows automatically), and lift the
+   jump-to-latest button so it never sits behind any floating box or clips past
+   the top of a short viewport. */
+[data-composer-placement="dock"] [data-chat-column="messages"] {
+	padding-bottom: var(--composer-float-overlap, var(--composer-float-height, 0px));
+}
+
+[data-composer-placement="dock"] .chat-jump-to-latest {
+	bottom: min(calc(0.75rem + var(--composer-float-overlap, var(--composer-float-height, 0px))), calc(100% - 3.5rem));
+}
+
+/* When an in-flow notice sits directly above the composer (UsageLimitNotice,
+   RolledBackNotice, connectorDock, McpServerBanner), keep the stack in flow
+   below that notice so floating controls never cover its actions, and skip the
+   transcript padding and jump-to-latest lift since the stack no longer overlaps
+   the transcript. */
+[data-composer-placement="dock"] [data-chat-column="composer"] > :not([data-chat-composer-box]) ~ [data-chat-composer-box] .chat-composer-floating-stack,
+[data-composer-placement="dock"] [data-chat-composer-box] > :not([data-chat-composer-stack], .chat-welcome-leaving) ~ [data-chat-composer-stack] .chat-composer-floating-stack {
+	position: static;
+	pointer-events: auto;
+}
+
+[data-composer-placement="dock"]:has([data-chat-column="composer"] > :not([data-chat-composer-box]) ~ [data-chat-composer-box]),
+[data-composer-placement="dock"]:has([data-chat-composer-box] > :not([data-chat-composer-stack], .chat-welcome-leaving) ~ [data-chat-composer-stack]) {
+	--composer-float-overlap: 0px;
+}
+
+/* Background work rides the composer's top edge with an opaque canvas-tinted
+   fill so scrolled text never bleeds through, including in translucent mode. */
 .chat-composer-tasks {
 	margin: 0 1rem;
 	padding: 0 0.75rem;
+	border: 1px solid color-mix(in srgb, var(--color-text-primary) 6%, transparent);
+	border-bottom: 0;
 	border-radius: calc(var(--radius-lg) + 0.375rem) calc(var(--radius-lg) + 0.375rem) 0 0;
-	background: color-mix(in srgb, var(--color-text-primary) 3%, transparent);
+	background: color-mix(in srgb, var(--color-text-primary) 3%, var(--solid-bg-primary, var(--color-bg-primary)));
 }
 
-.chat-composer-tasks + .cursor-chat-composer {
+.chat-composer-floating-stack:has(.chat-composer-tasks) + .cursor-chat-composer {
 	box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-text-primary) 7%, transparent);
 }
 
@@ -3584,9 +3634,14 @@ html.sidebar-reordering * {
 
 /* Join only a notice that actually rendered, after the floating queue. */
 [data-composer-notice] + [data-composer-notice],
-[data-composer-notice] + .cursor-chat-composer {
+.chat-composer-floating-stack:has([data-composer-notice]) + .cursor-chat-composer {
 	border-top-left-radius: 0;
 	border-top-right-radius: 0;
+}
+
+/* Error notices floating over scrolled chat keep an opaque canvas backing. */
+.chat-composer-floating-stack [data-composer-notice]:not([data-shared-composer-notice]) {
+	background: color-mix(in srgb, var(--destructive) 10%, var(--solid-bg-primary, var(--color-bg-primary)));
 }
 
 /*
@@ -3680,9 +3735,9 @@ html.sidebar-reordering * {
 	left: 0;
 }
 
-/* On a translucent window bg-surface is a 5% tint, so the transcript under the
-   open dock showed through it. The queue box keeps its solid fill there. */
-html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue-dock-body) {
+/* On a translucent window bg-surface is a 5% tint, so the transcript under
+   floating composer boxes showed through them. Keep their solid fill there. */
+html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue-dock-body, .elicitation-dock, [data-testid="unsent-message-strip"], [data-shared-composer-notice]) {
 	background-color: var(--solid-bg-secondary);
 }
 
