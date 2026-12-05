@@ -81,6 +81,8 @@ login` signed in to, in the organization the desktop app opens. It covers
 `ao session ls|get|history|wait` (and `get --transcript`), `ao send` (not
 `--steer`), `ao task start|status|wait`, `ao project ls|get`, and `ao artifact
 ls|get`; any other command says it is not available on Orchestrator Cloud yet.
+`--org <id, slug or name>` picks another of your organizations; with no match
+it lists the ones you can use.
 `ao task start --host cloud` needs `--project` (a Cloud project ID from `ao
 project ls --host cloud`), does not take `--base`, and skips the agent sign-in
 check. Sessions it starts open in Chat, and its messages are recorded as the

@@ -71,15 +71,24 @@ func (c *commandContext) cloudLogin(ctx context.Context, fresh bool) (*cloudAcco
 		return nil, fmt.Errorf("read your Orchestrator Cloud account: %w", err)
 	}
 	orgs := me.Organizations
+	if len(orgs) == 0 {
+		return nil, errors.New("your account has no Orchestrator Cloud organization")
+	}
 	pick := slices.IndexFunc(orgs, func(o cloudOrg) bool { return o.ID == me.ActiveOrganizationID })
 	if pick < 0 {
-		pick = slices.IndexFunc(orgs, func(o cloudOrg) bool { return o.Offering.Kind == "b2b" || o.Offering.Kind == "both" })
+		pick = max(slices.IndexFunc(orgs, func(o cloudOrg) bool { return o.Offering.Kind == "b2b" || o.Offering.Kind == "both" }), 0)
 	}
-	if pick < 0 && len(orgs) > 0 {
-		pick = 0
+	if want := strings.TrimSpace(c.org); want != "" {
+		pick = slices.IndexFunc(orgs, func(o cloudOrg) bool {
+			return o.ID == want || strings.EqualFold(o.Slug, want) || strings.EqualFold(o.DisplayName, want)
+		})
 	}
 	if pick < 0 {
-		return nil, errors.New("your account has no Orchestrator Cloud organization")
+		var list strings.Builder
+		for _, o := range orgs {
+			fmt.Fprintf(&list, "\n  %s (%s)", cmp.Or(o.DisplayName, o.Slug), o.ID)
+		}
+		return nil, fmt.Errorf("no Orchestrator Cloud organization matches --org %q; your organizations:%s", c.org, list.String())
 	}
 	account.orgID = orgs[pick].ID
 	c.cloud = account
@@ -87,8 +96,10 @@ func (c *commandContext) cloudLogin(ctx context.Context, fresh bool) (*cloudAcco
 }
 
 type cloudOrg struct {
-	ID       string `json:"id"`
-	Offering struct {
+	ID          string `json:"id"`
+	Slug        string `json:"slug"`
+	DisplayName string `json:"displayName"`
+	Offering    struct {
 		Kind string `json:"kind"`
 	} `json:"offering"`
 }

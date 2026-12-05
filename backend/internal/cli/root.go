@@ -308,6 +308,9 @@ func NewRootCommand(deps Deps) *cobra.Command {
 			if ctx.dryRun && ctx.onCloud() {
 				return usageError{errors.New("--dry-run is not available on Orchestrator Cloud")}
 			}
+			if cmd.Flags().Changed("org") && !ctx.onCloud() {
+				return usageError{errors.New("--org applies only with --host cloud")}
+			}
 			if ctx.host != "" {
 				return os.Unsetenv("AO_SESSION_ID")
 			}
@@ -383,6 +386,7 @@ func NewRootCommand(deps Deps) *cobra.Command {
 		if hostCommands[cmd.Name()] {
 			cmd.PersistentFlags().StringVar(&ctx.host, "host", "", "Run on one of your account's machines, by name or ID from `ao hosts`, or on Orchestrator Cloud with cloud")
 			cmd.PersistentFlags().BoolVar(&ctx.dryRun, "dry-run", false, "Say whether this caller may run the command, without running it")
+			cmd.PersistentFlags().StringVar(&ctx.org, "org", "", "With --host cloud, the Orchestrator Cloud organization to use, by ID, slug or name (default: the desktop's active organization)")
 		}
 	}
 
@@ -398,6 +402,7 @@ type commandContext struct {
 	dryRun      bool
 	dry         *dryRunResult
 	cloud       *cloudAccount
+	org         string
 	fromSession string
 	// browserResultObserver, when set, receives each successful browser
 	// command's structured result; `ao browser batch` uses it to judge steps.

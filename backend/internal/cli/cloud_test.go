@@ -282,6 +282,41 @@ func TestCloudPicksTheDesktopsOrganization(t *testing.T) {
 	}
 }
 
+const cloudTwoOrgsMe = `{"organizations":[{"id":"org_personal","slug":"me","displayName":"Personal"},{"id":"org_team","slug":"acme","displayName":"Acme Inc"}],"activeOrganizationId":"org_personal"}`
+
+func TestCloudOrgFlagPicksByIDSlugOrName(t *testing.T) {
+	for _, org := range []string{"org_team", "ACME", "acme inc"} {
+		f := newCloudFake(t)
+		f.me = cloudTwoOrgsMe
+		out, err := f.run(t, "project", "ls", "--org", org)
+		if err != nil {
+			t.Fatalf("--org %s: %v", org, err)
+		}
+		wantOutput(t, out, "p1", "Web app")
+	}
+}
+
+func TestCloudOrgFlagListsOrganizationsWhenNoneMatch(t *testing.T) {
+	f := newCloudFake(t)
+	f.me = cloudTwoOrgsMe
+	_, err := f.run(t, "session", "ls", "--org", "nope")
+	if ExitCode(err) != 1 || !strings.Contains(err.Error(), `no Orchestrator Cloud organization matches --org "nope"`) ||
+		!strings.Contains(err.Error(), "Personal (org_personal)") || !strings.Contains(err.Error(), "Acme Inc (org_team)") {
+		t.Fatalf("err = %v", err)
+	}
+	if len(f.find(http.MethodGet, "/orgs/org_team/sessions"))+len(f.find(http.MethodGet, "/orgs/org_personal/sessions")) != 0 {
+		t.Fatalf("an organization was read: %+v", f.requests)
+	}
+}
+
+func TestOrgFlagNeedsHostCloud(t *testing.T) {
+	setConfigEnv(t)
+	_, _, err := executeCLI(t, (&fakeClock{}).deps(), "project", "ls", "--org", "acme")
+	if ExitCode(err) != 2 || !strings.Contains(err.Error(), "--org applies only with --host cloud") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
 func TestCloudSessionListAndGet(t *testing.T) {
 	f := newCloudFake(t)
 	f.sessions["s1"] = cloudSessionJSON("s1", "p1", "worker", map[string]any{"currentModel": "gpt-5.5", "currentReasoningEffort": "high",
