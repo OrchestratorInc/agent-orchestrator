@@ -229,6 +229,22 @@ describe("ChatMarkdown", () => {
 		expect(scroller?.className).toContain("overflow-x-auto");
 	});
 
+	it("renders <br> in a table cell as a line break, not literal text", () => {
+		const { container } = render(
+			<ChatMarkdown text={"| notes |\n| --- |\n| first<br>second<BR/>third<br />fourth |"} />,
+		);
+		const cell = screen.getByRole("cell");
+		expect(cell.querySelectorAll("br")).toHaveLength(3);
+		expect(cell.textContent).not.toMatch(/<br/i);
+		expect(container.textContent).toContain("fourth");
+	});
+
+	it("still escapes other raw HTML", () => {
+		const { container } = render(<ChatMarkdown text={"a <b>bold</b> <img src=x onerror=alert(1)> z"} />);
+		expect(container.querySelector("b")).toBeNull();
+		expect(container.querySelector("img")).toBeNull();
+	});
+
 	it("compacts emoji status markers inside markdown tables", () => {
 		render(<ChatMarkdown text={"| status |\n| --- |\n| 🟡 idle |\n| ✅ merged |"} />);
 		const idle = screen.getByRole("cell", { name: "🟡 idle" });
