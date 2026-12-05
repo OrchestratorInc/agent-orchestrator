@@ -261,26 +261,23 @@ func (r *Recorder) Observe(rec domain.SessionRecord, status domain.SessionStatus
 	r.observeLocked(string(rec.ID), SessionKind(rec.Kind), status, at)
 }
 
-// observeLocked records one derived status and reports whether it was a
-// transition.
-func (r *Recorder) observeLocked(id, kind string, status domain.SessionStatus, at time.Time) bool {
+// observeLocked records one derived status.
+func (r *Recorder) observeLocked(id, kind string, status domain.SessionStatus, at time.Time) {
 	cur, ok := r.w.Sessions[id]
 	if !ok {
 		// A first sighting starts the clock; a session first seen already
 		// terminated is an archive read, not a live one.
 		if status == domain.StatusTerminated {
-			return false
+			return
 		}
 		r.w.Sessions[id] = tracked{Status: status, Kind: kind, Since: at, EnteredAt: at}
 		r.w.Seen[id] = kind
-		return false
+		return
 	}
 	r.w.Seen[id] = kind
-	if cur.Status == status {
-		return false
+	if cur.Status != status {
+		r.transitionLocked(id, cur, status, at)
 	}
-	r.transitionLocked(id, cur, status, at)
-	return true
 }
 
 func (r *Recorder) transitionLocked(id string, cur tracked, status domain.SessionStatus, at time.Time) {
