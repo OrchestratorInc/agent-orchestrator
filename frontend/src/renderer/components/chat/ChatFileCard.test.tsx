@@ -2,7 +2,7 @@ import { fireEvent, render as rtlRender, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { ReactElement } from "react";
 import { ActivityRow } from "./ChatTimelineItems";
-import { fileCardPath, readFileLines } from "./ChatFileCard";
+import { chatDiff, fileCardPath, readFileLines } from "./ChatFileCard";
 import type { ConversationActivity } from "../../types/conversation";
 import { TooltipProvider } from "../ui/tooltip";
 
@@ -25,6 +25,63 @@ function activity(overrides: Partial<ConversationActivity>): ConversationActivit
 		...overrides,
 	} as ConversationActivity;
 }
+
+describe("chatDiff", () => {
+	it("shows a Codex new file whole, even when its text looks like a patch", () => {
+		const text = "--- notes\n+++ more\nSome prose about diffs:\n@@ here @@\nlast line\n";
+		const { rows, numbered } = chatDiff(text, "added");
+		expect(numbered).toBe(true);
+		expect(rows.filter((row) => row.kind !== "hunk").map((row) => [row.kind, row.newNo, row.text])).toEqual([
+			["add", 1, "--- notes"],
+			["add", 2, "+++ more"],
+			["add", 3, "Some prose about diffs:"],
+			["add", 4, "@@ here @@"],
+			["add", 5, "last line"],
+		]);
+	});
+
+	it("keeps a hunk's own line numbers", () => {
+		const { rows, numbered } = chatDiff("--- a/x.ts\n+++ b/x.ts\n@@ -38,3 +38,4 @@\n a\n-b\n+c\n+d\n e");
+		expect(numbered).toBe(true);
+		expect(rows.filter((row) => row.kind !== "hunk").map((row) => [row.kind, row.oldNo, row.newNo])).toEqual([
+			["context", 38, 38],
+			["del", 39, null],
+			["add", null, 39],
+			["add", null, 40],
+			["context", 40, 41],
+		]);
+	});
+
+	it("leaves an edit without a hunk range unnumbered", () => {
+		const { rows, numbered } = chatDiff(`--- ${root}/a.yaml\n+++ ${root}/a.yaml\n-replicas: 1\n+replicas: 3`);
+		expect(numbered).toBe(false);
+		expect(rows.filter((row) => row.kind !== "hunk").map((row) => [row.kind, row.text, row.oldNo, row.newNo])).toEqual([
+			["del", "replicas: 1", null, null],
+			["add", "replicas: 3", null, null],
+		]);
+	});
+
+	it("keeps every character of a new or deleted file sent whole, with no markers (Codex)", () => {
+		const added = chatDiff("This is a note.\n- a bullet\n+ not a marker\n", "added");
+		expect(added.numbered).toBe(true);
+		expect(added.rows.filter((row) => row.kind === "add").map((row) => [row.newNo, row.text])).toEqual([
+			[1, "This is a note."],
+			[2, "- a bullet"],
+			[3, "+ not a marker"],
+		]);
+		const deleted = chatDiff("gone\nfor good", "deleted");
+		expect(deleted.rows.filter((row) => row.kind === "del").map((row) => [row.oldNo, row.text])).toEqual([[1, "gone"], [2, "for good"]]);
+	});
+
+	it("numbers a new file from 1 and drops its trailing newline", () => {
+		const { rows, numbered } = chatDiff(`--- ${root}/a.sh\n+++ ${root}/a.sh\n+#!/bin/sh\n+echo hi\n+`, "added");
+		expect(numbered).toBe(true);
+		expect(rows.filter((row) => row.kind === "add").map((row) => [row.newNo, row.text])).toEqual([
+			[1, "#!/bin/sh"],
+			[2, "echo hi"],
+		]);
+	});
+});
 
 describe("readFileLines", () => {
 	it("takes Read's and cat -n's numbers and drops a reminder", () => {
@@ -59,6 +116,97 @@ describe("fileCardPath", () => {
 });
 
 describe("file cards in the timeline", () => {
+	it("counts the unchanged lines before an insert-only hunk from after its start", () => {
+		// `-10,0` means "after old line 10": lines 3 to 10 are unchanged, eight of them.
+		const patch = "@@ -1,2 +1,2 @@\n-a\n+b\n c\n@@ -10,0 +11,1 @@\n+inserted";
+		render(
+			<ActivityRow
+				activity={activity({
+					activityKind: "file_change",
+					summary: "Edit src/x.ts",
+					detail: { files: [{ path: `${root}/src/x.ts`, status: "modified", additions: 2, deletions: 1, patch }] },
+				})}
+			/>,
+		);
+		fireEvent.click(screen.getByRole("button", { name: /x\.ts/ }));
+		expect(screen.getByText("8 unchanged lines")).toBeInTheDocument();
+	});
+
+	it("opens each file of a multi-file edit onto its own card", () => {
+		const { container } = render(
+			<ActivityRow
+				activity={activity({
+					activityKind: "file_change",
+					summary: "Edit 2 files",
+					detail: {
+						files: [
+							{ path: `${root}/src/a.ts`, status: "modified", additions: 1, deletions: 1, patch: "@@ -1 +1 @@\n-a\n+b" },
+							{ path: `${root}/src/b.ts`, status: "modified", additions: 1, deletions: 1, patch: "@@ -1 +1 @@\n-c\n+d" },
+						],
+					},
+				})}
+			/>,
+		);
+		fireEvent.click(container.querySelector(".activity-row-toggle")!);
+		fireEvent.click(screen.getByRole("button", { name: /b\.ts/ }));
+		const card = container.querySelector("[data-chat-file-card=\"edit\"]");
+		expect(card).toHaveTextContent("b.ts");
+		expect([...card!.querySelectorAll("[data-tool-diff-row]")].map((row) => row.getAttribute("data-kind"))).toEqual(["del", "add"]);
+	});
+
+	it("shows a 2,000-line edit as the part the daemon stores, inside the card's scroll box", () => {
+		// Codex's adapter keeps the first 16 KB of a patch and cuts it mid-line.
+		const whole = ["@@ -0,0 +1,2000 @@", ...Array.from({ length: 2000 }, (_, index) => `+export const value${index} = ${index};`)].join("\n");
+		const patch = whole.slice(0, 16 * 1024);
+		const { container } = render(
+			<ActivityRow
+				activity={activity({
+					activityKind: "file_change",
+					summary: "Add src/values.ts",
+					detail: { files: [{ path: `${root}/src/values.ts`, status: "added", additions: 2000, deletions: 0, patch, patchTruncated: true }] },
+				})}
+			/>,
+		);
+		fireEvent.click(screen.getByRole("button", { name: /values\.ts/ }));
+		const rows = container.querySelectorAll("[data-tool-diff-row]");
+		// Only what was stored is drawn, the last line as far as it was kept.
+		expect(rows.length).toBe(patch.split("\n").length - 1);
+		expect(rows.length).toBeLessThan(600);
+		expect(rows[0]).toHaveTextContent("export const value0 = 0;");
+		expect(rows[rows.length - 1]!.getAttribute("data-kind")).toBe("add");
+		// The header keeps the whole change's count, and the card says where the rest is.
+		expect(container.querySelector("[data-chat-file-card]")).toHaveTextContent("+2000");
+		expect(screen.getByText(/longer than Orchestrator stores/)).toBeInTheDocument();
+		// A fixed-height box the reader scrolls inside, not 2,000 lines down the chat.
+		expect(container.querySelector("[data-chat-file-card] .max-h-80.overflow-auto")).not.toBeNull();
+	});
+
+	it("opens an edit onto the file's diff, named by its workspace path", () => {
+		render(
+			<ActivityRow
+				activity={activity({
+					activityKind: "file_change",
+					summary: "Edit scratch/a.yaml",
+					detail: {
+						files: [{
+							path: `${root}/scratch/a.yaml`,
+							status: "modified",
+							additions: 1,
+							deletions: 1,
+							patch: `--- ${root}/scratch/a.yaml\n+++ ${root}/scratch/a.yaml\n-replicas: 1\n+replicas: 3`,
+						}],
+					},
+				})}
+			/>,
+		);
+		fireEvent.click(screen.getByRole("button", { name: /a\.yaml/ }));
+		const card = document.querySelector('[data-chat-file-card="edit"]');
+		expect(card).toHaveTextContent("scratch/a.yaml");
+		expect(card?.querySelectorAll('[data-kind="del"]')).toHaveLength(1);
+		expect(card?.querySelectorAll('[data-kind="add"]')).toHaveLength(1);
+		expect(screen.getByRole("button", { name: "Copy diff" })).toBeInTheDocument();
+	});
+
 	it("opens Claude Code's Read onto the file it returned", () => {
 		render(
 			<ActivityRow

@@ -147,7 +147,7 @@ import { HighlightedCode } from "./HighlightedCode";
 import { ProviderMark } from "./ProviderMark";
 import { CopyButton } from "./CopyButton";
 import { CHAT_BOX_CLASS, ChatBoxHeader } from "./ChatBox";
-import { FileReadCard, fileCardPath, readFileLines } from "./ChatFileCard";
+import { FileDiffCard, FileReadCard, fileCardPath, readFileLines } from "./ChatFileCard";
 import { CollapsibleHumanBody } from "./CollapsibleHumanBody";
 import { MentionedText, MentionTintContext } from "./MentionChip";
 import { asideBoxClass, markdownPreviewLines, NO_MENTION_TINT, useAsideMarker } from "./AsideMarker";
@@ -1064,24 +1064,34 @@ export function useFreshFailureReport(state: string | undefined, failedAt: strin
 }
 
 function RetryTurnButton({ retry }: { retry: TurnOutcomeRetryControl }) {
+	// Icon-only like copy and roll back beside it; the tooltip names it the same way.
+	const tip = retry.pending ? "Retrying…" : retry.disabled ? "Wait for the current turn to finish" : "Retry this turn";
+	const blocked = Boolean(retry.pending || retry.disabled);
 	return (
-		<Button
-			type="button"
-			variant="quiet"
-			size="sm"
-			onClick={retry.onRetry}
-			disabled={retry.pending || retry.disabled}
-			aria-label="Retry this turn"
-			data-telemetry-id="chat.retry"
-			title={retry.error ?? (retry.disabled ? "Wait for the current turn to finish" : "Send this prompt again as a new turn")}
-			data-testid="retry-turn"
-		>
-			<RotateCw
-				aria-hidden="true"
-				className={cn("size-3", retry.pending && "animate-spin motion-reduce:animate-none")}
-			/>
-			{retry.pending ? "Retrying…" : "Retry"}
-		</Button>
+		<Tooltip>
+			<TooltipTrigger asChild>
+				{/* aria-disabled, not disabled: a disabled button takes no focus or pointer, so
+				    its tooltip (why it can't retry now) could never be reached. */}
+				<Button
+					type="button"
+					variant="quiet"
+					size="icon-sm"
+					onClick={blocked ? undefined : retry.onRetry}
+					aria-disabled={blocked || undefined}
+					aria-label={retry.pending ? "Retrying…" : "Retry this turn"}
+					aria-busy={retry.pending || undefined}
+					data-telemetry-id="chat.retry"
+					data-testid="retry-turn"
+					className="aria-disabled:cursor-default aria-disabled:opacity-50"
+				>
+					<RotateCw
+						aria-hidden="true"
+						className={cn("size-3.5", retry.pending && "animate-spin motion-reduce:animate-none")}
+					/>
+				</Button>
+			</TooltipTrigger>
+			<TooltipContent side="bottom">{tip}</TooltipContent>
+		</Tooltip>
 	);
 }
 
@@ -1137,9 +1147,11 @@ export function TurnActions({
 								type="button"
 								variant="quiet"
 								size="icon-sm"
-								onClick={onRollback}
-								disabled={rollbackDisabled}
+								// aria-disabled keeps its tooltip reachable while it can't be used.
+								onClick={rollbackDisabled ? undefined : onRollback}
+								aria-disabled={rollbackDisabled || undefined}
 								aria-label="Roll back to here"
+								className="aria-disabled:cursor-default aria-disabled:opacity-50"
 							>
 								<Undo2 aria-hidden="true" className="size-3.5" />
 							</Button>
@@ -2721,15 +2733,20 @@ function GenericActivityBody({ activity, commandTitled = false, filesThreaded = 
 		return <CommandExploreBody activity={activity} showCommand={!commandTitled} />;
 	}
 	// Several edited files: their own list, hung on the row's thread by the caller.
-	if (filesThreaded && isFileChange && files.length > 1) return <FileChangeList files={files} />;
+	if (filesThreaded && isFileChange && files.length > 1) return <FileChangeList files={files} cwd={detail?.cwd} />;
+	// One edited file: open straight onto its card, which names the file. Listing the
+	// same name again under "Edited name" is noise.
+	if (isFileChange && files.length === 1 && fileChangePatch(files[0])) {
+		return <FileChangePatchCard file={files[0]!} hints={{ cwd: detail?.cwd, summary: activity.summary }} />;
+	}
 	return (
 		<div className="flex flex-col gap-1.5 px-1 pb-1 pt-0.5">
-			{/* One file: open straight onto its patch. Listing the same
-			    basename again under "Edited name" is noise. */}
-			{files.length === 1 && fileChangePatch(files[0]) ? (
-				<Patch patch={fileChangePatch(files[0])!} truncated={files[0].patchTruncated} />
+			{/* Files this step names that are not threaded from its row: a folded run of
+			    edits, or a step that carries files beside its own details. */}
+			{!isFileChange && files.length === 1 && fileChangePatch(files[0]) ? (
+				<FileChangePatchCard file={files[0]!} hints={{ cwd: detail?.cwd, summary: activity.summary }} />
 			) : null}
-			{files.length > 1 ? <FileChangeList files={files} /> : null}
+			{files.length > 1 ? <FileChangeList files={files} cwd={detail?.cwd} /> : null}
 			{!isFileChange && detail?.command ? (
 				// Said explicitly rather than implied by the label: "Ran command"
 				// alone never tells the reader what ran, and the collapsed row
@@ -3237,18 +3254,18 @@ function ActivityState({
  * expanded edit reads the same as the turn-level changed-files list. Hovering the
  * basename shows the full location; a file that carries a patch can still open it.
  */
-export function FileChangeList({ files }: { files: FileChangeFile[] }) {
+export function FileChangeList({ files, cwd }: { files: FileChangeFile[]; cwd?: string }) {
 	if (!files.length) return null;
 	return (
 		<ul className="flex flex-col">
 			{files.map((file) => (
-				<FileChangeRow key={`${file.oldPath ?? ""}→${file.path}`} file={file} />
+				<FileChangeRow key={`${file.oldPath ?? ""}→${file.path}`} file={file} cwd={cwd} />
 			))}
 		</ul>
 	);
 }
 
-function FileChangeRow({ file }: { file: FileChangeFile }) {
+function FileChangeRow({ file, cwd }: { file: FileChangeFile; cwd?: string }) {
 	const [open, setOpen] = useState(false);
 	const status = diffStatusMark[file.status ?? "modified"] ?? diffStatusMark.modified;
 	const hasPatch = Boolean(file.patch);
@@ -3300,7 +3317,7 @@ function FileChangeRow({ file }: { file: FileChangeFile }) {
 			{/* The diff starts where the row's text does, under "Edited". */}
 			{open ? (
 				<ActivityStepBody className="activity-file-inset">
-					<Patch patch={file.patch!} truncated={file.patchTruncated} />
+					<FileChangePatchCard file={file} hints={{ cwd }} />
 				</ActivityStepBody>
 			) : null}
 		</li>
@@ -3308,15 +3325,9 @@ function FileChangeRow({ file }: { file: FileChangeFile }) {
 }
 
 /**
- * One file's unified diff.
- *
- * Highlighted by the same engine the prose fences use — `diff` is one of the shipped
- * grammars — rather than by a second highlighter that would double the payload and
- * eventually disagree with the first.
- *
- * An added file's "patch" is its whole contents with no hunk header, which the diff
- * grammar renders as plain text. That is the right outcome: there is no diff to
- * colour, only a new file to read.
+ * One file's patch, as the diff card reads it (`chatDiff`): the provider's unified
+ * diff, or one built from its old and new text. An added file from a tool that sends
+ * the file whole (Codex) is its plain contents, which the card shows whole.
  */
 function fileChangePatch(file: FileChangeFile | undefined): string | undefined {
 	if (!file) return undefined;
@@ -3332,19 +3343,20 @@ function fileChangePatch(file: FileChangeFile | undefined): string | undefined {
 	].join("\n");
 }
 
-function Patch({ patch, truncated }: { patch: string; truncated?: boolean }) {
+function FileChangePatchCard({ file, hints }: { file: FileChangeFile; hints: { cwd?: string; summary?: string } }) {
+	const patch = fileChangePatch(file);
+	if (!patch) return null;
 	return (
-		// `chat-code` is what the token colours are scoped to, so a patch without it
-		// tokenizes correctly and renders in one flat colour.
-			<div className="mb-1 mt-0.5 overflow-hidden bg-background">
-			<ToolDiffCode text={patch} />
-			{truncated ? (
-				<p className="border-t border-border px-2.5 py-1.5 text-xs leading-relaxed text-warning">
-					This patch is longer than Orchestrator stores, so it stops early. The whole change is in the
-					worktree and in the turn&rsquo;s diff.
-				</p>
-			) : null}
-		</div>
+		<FileDiffCard
+			path={file.path}
+			oldPath={file.oldPath}
+			label={fileCardPath(file.path, hints)}
+			patch={patch}
+			status={file.status}
+			additions={file.additions}
+			deletions={file.deletions}
+			truncated={file.patchTruncated}
+		/>
 	);
 }
 
