@@ -44,8 +44,10 @@ func newRenderCommand(ctx *commandContext) *cobra.Command {
 			"Make the page responsive for mobile too: include a viewport meta tag, avoid fixed\n" +
 			"widths and fixed multi-column layouts, and let grid/flex content shrink. Check\n" +
 			"both 720px and 390px widths; fix horizontal overflow and clipped content.\n" +
-			"Let the page fill the width without outer padding, a card, or a border; give\n" +
-			"charts a fixed pixel height; do not size html or body with 100vh. Chat sessions\n" +
+			"Let the page fill the width without outer padding, a card, or a border. The same\n" +
+			"page appears on phones around 390-440 CSS px wide; collapse multi-column\n" +
+			"layouts to one column when narrow. Give charts a fixed pixel height; do not\n" +
+			"size html or body with 100vh. Chat sessions\n" +
 			"only: in a terminal session use `ao preview` instead.\n\n" +
 			"Run `ao render --check <file>` first: the Orchestrator desktop app returns a\n" +
 			"screenshot, the page's content height, and its console messages.",
