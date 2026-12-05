@@ -97,6 +97,15 @@ describe("XtermJsWebView", () => {
 		expect(((await mount({ gpu: true })).view().props.source as { html: string }).html).toContain("AO_XTERM_GPU = true");
 	});
 
+	it("rebuilds the page with the current options, and only when its HTML inputs change", async () => {
+		const { ref, view } = await mount({ xtermOptions: { fontSize: 11 } });
+		const first = view().props.source.html as string;
+		await act(async () => renderer!.update(createElement(XtermJsWebView, { ref, xtermOptions: { fontSize: 15 } })));
+		expect(view().props.source.html).toBe(first);
+		await act(async () => renderer!.update(createElement(XtermJsWebView, { ref, xtermOptions: { fontSize: 15 }, gpu: false })));
+		expect(view().props.source.html).toContain('\\"fontSize\\":15');
+	});
+
 	it("holds the space until the runtime is read, then shows the page", async () => {
 		fixtures.loaded = undefined;
 		let resolve!: (text: string) => void;

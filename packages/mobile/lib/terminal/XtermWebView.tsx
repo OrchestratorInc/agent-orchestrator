@@ -232,9 +232,11 @@ export function XtermJsWebView({
 
 	const mergedXtermOptions = useMemo(() => ({ ...DEFAULT_XTERM_OPTIONS, ...xtermOptions }), [xtermOptions]);
 
-	// The page boots with the options of its first render; later changes reach it
-	// as setOptions once it is up, as they did through the old package.
+	// A page boots with the options current when its HTML is built; changes while
+	// it is up reach it as setOptions, as they did through the old package. Not a
+	// dependency of the HTML, so an option change alone never reloads the page.
 	const bootOptionsRef = useRef(mergedXtermOptions);
+	bootOptionsRef.current = mergedXtermOptions;
 	const html = useMemo(
 		() => (runtime === undefined ? undefined : xtermPageHtml({ runtime, options: bootOptionsRef.current, gpu })),
 		[runtime, gpu],
