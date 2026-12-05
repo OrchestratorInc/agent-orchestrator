@@ -18,6 +18,7 @@ import { GeneralSettingsSection } from "./GeneralSettingsSection";
 import { HarnessSettingsSection } from "./HarnessSettingsSection";
 import { KeyboardShortcutsContent } from "./KeyboardShortcutsContent";
 import { MobileDevicesSection } from "./MobileDevicesSection";
+import { UseTailscaleSection } from "./UseTailscaleSection";
 import { NotificationsSection } from "./NotificationsSection";
 import { ReportProblemContent } from "./ReportProblemContent";
 import { RemoteHostsSettings } from "./RemoteHostsSettings";
@@ -200,6 +201,7 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 				</SettingsSection>
 				{/* Its own section (and card) when devices are paired; renders nothing otherwise. */}
 				<MobileDevicesSection />
+				<UseTailscaleSection />
 			</>
 		),
 	},
