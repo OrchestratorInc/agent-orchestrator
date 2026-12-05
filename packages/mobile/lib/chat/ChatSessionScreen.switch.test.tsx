@@ -527,6 +527,27 @@ describe("Resume after a usage limit", () => {
 		expect(conversationMock().retryTurn).not.toHaveBeenCalled();
 	});
 
+	// The refresh inside the banner's Retry can start the handoff, clearing the intent,
+	// before the retry completes.
+	it("retries the acknowledgement of a banner-delivered Resume after its intent cleared", async () => {
+		const send = vi.fn(async (..._args: unknown[]): Promise<string> => { throw new Error("offline"); });
+		await limited(send);
+		await pickCodex();
+		await act(async () => { await recovery().resume("turn-1").catch(() => {}); });
+		const id = send.mock.calls[0]?.[5] as string;
+		const { turns } = fixtures.conversation.snapshot as unknown as { turns: Array<Record<string, unknown>> };
+		const started = turns.map((turn) => turn.id === "turn-2" ? { ...turn, state: "completed" } : turn);
+		await switchLanded(started);
+		expect(recovery().limitedTurnId).toBeUndefined();
+		conversationMock().acknowledgeSend.mockRejectedValueOnce(new Error("database or disk is full"));
+		fixtures.conversation = { ...fixtures.conversation, completedRetry: { id, draftText: "" } } as typeof fixtures.conversation;
+		await rerender();
+		await switchLanded([...started]);
+		expect(conversationMock().acknowledgeSend.mock.calls).toEqual([[id], [id]]);
+		expect(send).toHaveBeenCalledTimes(1);
+		expect(conversationMock().retryTurn).not.toHaveBeenCalled();
+	});
+
 	it("treats Resume as new once the limited turn has changed", async () => {
 		const send = vi.fn(async (..._args: unknown[]) => "resume-1");
 		await limited(send);

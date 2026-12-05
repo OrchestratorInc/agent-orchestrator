@@ -802,10 +802,14 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// intent, since the record refuses the next message even once Resume is gone, and is
 	// tried again on each update until it goes.
 	const unacknowledgedResume = useRef<{ id: string; inFlight?: boolean }>(undefined);
+	// Every Resume sent here and not yet acknowledged, kept past the intent: the refresh
+	// that delivers a banner Retry can clear the intent before the retry completes.
+	const sentResumeIds = useRef(new Set<string>());
 	const acknowledgeResume = useCallback(async (id: string) => {
 		unacknowledgedResume.current = { id, inFlight: true };
 		try {
 			await acknowledgeSend(id);
+			sentResumeIds.current.delete(id);
 			if (unacknowledgedResume.current?.id === id) unacknowledgedResume.current = undefined;
 		} catch (cause) {
 			if (unacknowledgedResume.current?.id === id) unacknowledgedResume.current = { id };
@@ -818,11 +822,11 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	}, [acknowledgeResume, conversation.snapshot]);
 	// A Resume the failed-send banner's Retry delivered: a later tap must not replay the
 	// request, and its record is dropped here as well as by the composer, so a failed
-	// attempt is retried like a direct delivery's.
+	// attempt is retried like a direct delivery's, whether or not the intent is still there.
 	const completedRetryId = conversation.completedRetry?.id;
 	useEffect(() => {
-		if (!completedRetryId || resumeIntent.current?.id !== completedRetryId) return;
-		resumeIntent.current.deliveredId = completedRetryId;
+		if (!completedRetryId || !sentResumeIds.current.has(completedRetryId)) return;
+		if (resumeIntent.current?.id === completedRetryId) resumeIntent.current.deliveredId = completedRetryId;
 		void acknowledgeResume(completedRetryId).catch(() => {});
 	}, [acknowledgeResume, completedRetryId]);
 	const resumeTurn = useCallback(async (turnId: string) => {
@@ -839,6 +843,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 		const key = `${resumeConversationId}:${resumeBranchId ?? ""}:${turnId}:${pendingSwitch.harness}`;
 		if (resumeIntent.current?.key !== key) resumeIntent.current = { key, turnId, id: clientMessageId() };
 		const intent = resumeIntent.current;
+		sentResumeIds.current.add(intent.id);
 		const id = await sendThroughPick(RESUME_ON_PICKED_AGENT_PROMPT, undefined, undefined, undefined, { turnId, id: intent.id });
 		intent.deliveredId = id;
 		// Delivered: drop its retry record, as the composer does after a send, or the next
