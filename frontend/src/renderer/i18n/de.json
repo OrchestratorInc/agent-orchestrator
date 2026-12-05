@@ -354,6 +354,8 @@
 	"settings.compute.deleteInUse_other": "Darauf laufen noch {{count}} Sitzungen. Beende sie zuerst.",
 	"settings.compute.deleteInUseNow": "Darauf laufen noch Sitzungen. Beende sie zuerst.",
 	"settings.compute.deleteLingering": "Darauf läuft keine Sitzung mehr, aber Sandboxen beendeter Sitzungen sind noch in deinem Konto. Trotzdem löschen lässt sie dort.",
+	"settings.compute.deleteCleaningUp_one": "{{count}} Sandbox einer beendeten Sitzung wird noch aus deinem Konto entfernt. Trotzdem löschen lässt sie dort.",
+	"settings.compute.deleteCleaningUp_other": "{{count}} Sandboxen beendeter Sitzungen werden noch aus deinem Konto entfernt. Trotzdem löschen lässt sie dort.",
 	"settings.compute.deleteAnyway": "Trotzdem löschen",
 	"settings.compute.deleting": "Wird gelöscht",
 	"settings.compute.deleteFailed": "Die Verbindung konnte nicht gelöscht werden.",

@@ -223,9 +223,11 @@ function balanceDetail(credits: CloudCpCreditSummary, t: TFunction): string {
 /**
  * Refusals the control plane words for the person: a top-up outside the
  * bounds, credits not sold or not on now, or an account that does not use
- * credits (CREDITS_NOT_APPLICABLE), which no retry fixes.
+ * credits (CREDITS_NOT_APPLICABLE), which no retry fixes, and a member who
+ * is not an owner or admin turning running on credits on or off
+ * (ORG_ADMIN_REQUIRED).
  */
-const WORDED_CREDIT_REFUSALS = new Set(["INVALID_CREDIT_AMOUNT", "TOPUP_UNAVAILABLE", "CREDITS_NOT_APPLICABLE", "CREDITS_DISABLED"]);
+const WORDED_CREDIT_REFUSALS = new Set(["INVALID_CREDIT_AMOUNT", "TOPUP_UNAVAILABLE", "CREDITS_NOT_APPLICABLE", "CREDITS_DISABLED", "ORG_ADMIN_REQUIRED"]);
 
 function creditsErrorText(cause: unknown, t: TFunction): string {
 	if (cause instanceof CloudCpError && cause.code && WORDED_CREDIT_REFUSALS.has(cause.code) && cause.message) {

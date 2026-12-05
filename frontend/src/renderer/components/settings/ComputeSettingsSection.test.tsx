@@ -289,6 +289,25 @@ describe("ComputeSettingsSection", () => {
 		expect(mocks.client.deleteComputeConnection).toHaveBeenNthCalledWith(2, "org-1", "c-1", { force: true });
 	});
 
+	// The control plane names the case (COMPUTE_CONNECTION_CLEANING_UP) and counts the sandboxes: no re-read.
+	it("offers Delete anyway at once when the control plane says the account is still being cleaned up", async () => {
+		mocks.client.listComputeConnections.mockResolvedValue({ connections: [connection()] });
+		mocks.client.deleteComputeConnection
+			.mockRejectedValueOnce(new CloudCpError("cleaning up", { status: 409, code: "COMPUTE_CONNECTION_CLEANING_UP", details: { sandboxesRemaining: 2 } }))
+			.mockResolvedValueOnce(undefined);
+		renderSection();
+		await userEvent.click(await screen.findByRole("button", { name: "More actions for Team Daytona" }));
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
+		const dialog = await screen.findByRole("dialog", { name: "Delete Team Daytona?" });
+		const reads = mocks.client.listComputeConnections.mock.calls.length;
+		await userEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+		await waitFor(() => expect(dialog).toHaveTextContent("2 sandboxes of ended sessions are still being removed from your account. Delete anyway to leave them there."));
+		expect(mocks.client.listComputeConnections.mock.calls.length).toBe(reads);
+		await userEvent.click(within(dialog).getByRole("button", { name: "Delete anyway" }));
+		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+		expect(mocks.client.deleteComputeConnection).toHaveBeenNthCalledWith(2, "org-1", "c-1", { force: true });
+	});
+
 	// Review 2026-12-05: a control plane answers a member's change with a plain 403
 	// "forbidden" about access to the org, not the contract's ORG_ADMIN_REQUIRED.
 	it("says a refused change is for owners and admins, whatever the 403's code", async () => {

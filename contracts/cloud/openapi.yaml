@@ -5525,7 +5525,9 @@ paths:
         or secrets returns the connection to unvalidated (and a config change
         that moves it to another account or region to prepare state none),
         so it is validated again before new sessions run on it. Sessions
-        already running keep running.
+        already running keep running. A change to apiUrl or domain must
+        enter the secrets again (422 validation_error otherwise), so a stored
+        key is never sent to a new address.
       requestBody:
         required: true
         content:
@@ -5582,7 +5584,13 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "409":
-          description: COMPUTE_CONNECTION_IN_USE. Sessions still run on the connection; end them first.
+          description: >-
+            COMPUTE_CONNECTION_IN_USE: sessions that have not ended still run
+            on the connection; end them first. COMPUTE_CONNECTION_CLEANING_UP
+            (without force): no session runs on it, but ended sessions'
+            sandboxes are still being removed from the account;
+            details.sandboxesRemaining says how many, and force=true removes
+            the connection anyway, leaving them there.
           content:
             application/json:
               schema:
@@ -6747,6 +6755,15 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/CreditOverflowSetting"
+        "403":
+          description: >-
+            ORG_ADMIN_REQUIRED for a member who is not an owner or admin
+            (only they turn it on or off); forbidden for someone outside the
+            organization.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/notifications:

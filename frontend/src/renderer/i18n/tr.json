@@ -354,6 +354,8 @@
 	"settings.compute.deleteInUse_other": "Üzerinde hâlâ {{count}} oturum çalışıyor. Önce onları sonlandırın.",
 	"settings.compute.deleteInUseNow": "Üzerinde hâlâ oturumlar çalışıyor. Önce onları sonlandırın.",
 	"settings.compute.deleteLingering": "Üzerinde çalışan oturum yok, ancak sonlanan oturumların sandbox'ları hâlâ hesabında. Yine de silersen orada kalırlar.",
+	"settings.compute.deleteCleaningUp_one": "Sonlanan oturumların {{count}} sandbox'ı hâlâ hesabından kaldırılıyor. Yine de silersen orada kalır.",
+	"settings.compute.deleteCleaningUp_other": "Sonlanan oturumların {{count}} sandbox'ı hâlâ hesabından kaldırılıyor. Yine de silersen orada kalırlar.",
 	"settings.compute.deleteAnyway": "Yine de sil",
 	"settings.compute.deleting": "Siliniyor",
 	"settings.compute.deleteFailed": "Bağlantı silinemedi.",

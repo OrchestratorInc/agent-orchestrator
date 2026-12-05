@@ -213,6 +213,15 @@ describe("CreditsSection", () => {
 		expect(await screen.findByRole("dialog", { name: "Top up credits" })).toBeInTheDocument();
 	});
 
+	// A role the renderer does not know shows the switch; the control plane's refusal is worded.
+	it("says why the control plane refused the switch for the person's role", async () => {
+		mocks.client.getBilling.mockResolvedValue(withCredits({ enabled: true, balance: 40, balanceMinutes: 2400, pendingMinutes: 0, overflowEnabled: false, low: false, topUp: offer }));
+		mocks.client.setCreditOverflow.mockRejectedValue(new CloudCpError("Only organization owners and admins can turn Continue on credits on or off.", { status: 403, code: "ORG_ADMIN_REQUIRED" }));
+		renderSection();
+		fireEvent.click(await screen.findByRole("switch", { name: "Use credits past my plan's limits" }));
+		expect(await screen.findByText("Only organization owners and admins can turn Continue on credits on or off.")).toBeInTheDocument();
+	});
+
 	// Review 2026-12-05: a balance of one read "1 credits".
 	it("says one credit in the singular", async () => {
 		mocks.client.getBilling.mockResolvedValue(withCredits({ enabled: true, balance: 1, balanceMinutes: 60, pendingMinutes: 0, overflowEnabled: false, low: true, topUp: { ...offer, minCredits: 1 } }));

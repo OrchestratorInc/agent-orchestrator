@@ -354,6 +354,8 @@
 	"settings.compute.deleteInUse_other": "仍有 {{count}} 个会话在其上运行。请先结束它们。",
 	"settings.compute.deleteInUseNow": "仍有会话在其上运行。请先结束它们。",
 	"settings.compute.deleteLingering": "已没有会话在其上运行，但已结束会话的沙盒仍在你的账户中。仍然删除会将它们留在那里。",
+	"settings.compute.deleteCleaningUp_one": "已结束会话的 {{count}} 个沙盒仍在从你的账户中移除。仍然删除会将它们留在那里。",
+	"settings.compute.deleteCleaningUp_other": "已结束会话的 {{count}} 个沙盒仍在从你的账户中移除。仍然删除会将它们留在那里。",
 	"settings.compute.deleteAnyway": "仍然删除",
 	"settings.compute.deleting": "正在删除",
 	"settings.compute.deleteFailed": "无法删除连接。",

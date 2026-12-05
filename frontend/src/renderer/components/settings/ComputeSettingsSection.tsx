@@ -603,6 +603,8 @@ function DeleteConnectionDialog({ orgId, connection, onClose, onDeleted }: {
 	const [running, setRunning] = useState(connection.sessionsActive);
 	// No session runs on it, but ended sessions' sandboxes are still in the account.
 	const [lingering, setLingering] = useState(false);
+	// How many such sandboxes the control plane counted (COMPUTE_CONNECTION_CLEANING_UP), when it says.
+	const [remaining, setRemaining] = useState<number>();
 	const inUse = running > 0;
 	const remove = async () => {
 		if (inUse) return;
@@ -613,8 +615,14 @@ function DeleteConnectionDialog({ orgId, connection, onClose, onDeleted }: {
 			onDeleted();
 		} catch (failure) {
 			reportComputeConnectionFailed(connection.provider, "delete", failure instanceof CloudCpError ? failure.code : undefined);
-			if (failure instanceof CloudCpError && (failure.code === "COMPUTE_CONNECTION_IN_USE" || failure.code === "connection_in_use") && !lingering) {
-				// Read it again to tell running sessions from sandboxes still being removed.
+			if (failure instanceof CloudCpError && failure.code === "COMPUTE_CONNECTION_CLEANING_UP") {
+				// No session runs on it; ended sessions' sandboxes are still being removed.
+				const count = failure.details?.sandboxesRemaining;
+				setRemaining(typeof count === "number" && count > 0 ? count : undefined);
+				setLingering(true);
+			} else if (failure instanceof CloudCpError && (failure.code === "COMPUTE_CONNECTION_IN_USE" || failure.code === "connection_in_use") && !lingering) {
+				// An older control plane answers IN_USE for both: read it again to tell
+				// running sessions from sandboxes still being removed.
 				const now = await client.listComputeConnections(orgId).then(
 					({ connections }) => connections.find((candidate) => candidate.id === connection.id),
 					() => undefined,
@@ -636,7 +644,9 @@ function DeleteConnectionDialog({ orgId, connection, onClose, onDeleted }: {
 			title={t("settings.compute.deleteTitle", { label: connection.label })}
 			description={inUse
 				? t("settings.compute.deleteInUse", { count: running })
-				: lingering ? t("settings.compute.deleteLingering") : t("settings.compute.deleteDescription")}
+				: lingering
+					? remaining !== undefined ? t("settings.compute.deleteCleaningUp", { count: remaining }) : t("settings.compute.deleteLingering")
+					: t("settings.compute.deleteDescription")}
 			confirmLabel={pending ? t("settings.compute.deleting") : lingering ? t("settings.compute.deleteAnyway") : t("settings.compute.delete")}
 			destructive
 			initialFocus="cancel"

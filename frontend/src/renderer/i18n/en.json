@@ -354,6 +354,8 @@
 	"settings.compute.deleteInUse_other": "{{count}} sessions still run on it. End them first.",
 	"settings.compute.deleteInUseNow": "Sessions still run on it. End them first.",
 	"settings.compute.deleteLingering": "No session runs on it, but sandboxes of ended sessions are still in your account. Delete anyway to leave them there.",
+	"settings.compute.deleteCleaningUp_one": "{{count}} sandbox of an ended session is still being removed from your account. Delete anyway to leave it there.",
+	"settings.compute.deleteCleaningUp_other": "{{count}} sandboxes of ended sessions are still being removed from your account. Delete anyway to leave them there.",
 	"settings.compute.deleteAnyway": "Delete anyway",
 	"settings.compute.deleting": "Deleting",
 	"settings.compute.deleteFailed": "Couldn't delete the connection.",

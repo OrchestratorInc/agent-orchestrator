@@ -2880,7 +2880,7 @@ export interface paths {
         delete: operations["deleteComputeConnection"];
         options?: never;
         head?: never;
-        /** @description Rename a connection, change its non-secret config, or rotate its secrets (organization owners and admins). config and secrets merge by field key: a key left out keeps its stored value. A change to config or secrets returns the connection to unvalidated (and a config change that moves it to another account or region to prepare state none), so it is validated again before new sessions run on it. Sessions already running keep running. */
+        /** @description Rename a connection, change its non-secret config, or rotate its secrets (organization owners and admins). config and secrets merge by field key: a key left out keeps its stored value. A change to config or secrets returns the connection to unvalidated (and a config change that moves it to another account or region to prepare state none), so it is validated again before new sessions run on it. Sessions already running keep running. A change to apiUrl or domain must enter the secrets again (422 validation_error otherwise), so a stored key is never sent to a new address. */
         patch: operations["updateComputeConnection"];
         trace?: never;
     };
@@ -14293,7 +14293,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description COMPUTE_CONNECTION_IN_USE. Sessions still run on the connection; end them first. */
+            /** @description COMPUTE_CONNECTION_IN_USE: sessions that have not ended still run on the connection; end them first. COMPUTE_CONNECTION_CLEANING_UP (without force): no session runs on it, but ended sessions' sandboxes are still being removed from the account; details.sandboxesRemaining says how many, and force=true removes the connection anyway, leaving them there. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -15392,6 +15392,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CreditOverflowSetting"];
+                };
+            };
+            /** @description ORG_ADMIN_REQUIRED for a member who is not an owner or admin (only they turn it on or off); forbidden for someone outside the organization. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             default: components["responses"]["Error"];
