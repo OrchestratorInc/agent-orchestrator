@@ -286,6 +286,14 @@ const api = {
 		chooseDirectory: (input?: string | { title?: string; defaultPath?: string }) => ipcRenderer.invoke("app:chooseDirectory", input) as Promise<string | null>,
 		checkGitRepository: (remoteUrl: string) => ipcRenderer.invoke("app:checkGitRepository", remoteUrl) as Promise<boolean>,
 		openExternal: (url: string) => ipcRenderer.invoke("app:openExternal", url) as Promise<void>,
+		openClaudeConnectors: () => ipcRenderer.invoke("app:openClaudeConnectors") as Promise<void>,
+		onClaudeConnectorsClosed: (listener: () => void) => {
+			const handler = () => listener();
+			ipcRenderer.on("app:claudeConnectorsClosed", handler);
+			return () => {
+				ipcRenderer.removeListener("app:claudeConnectorsClosed", handler);
+			};
+		},
 		showPrivacyGuide: (request: PrivacyGuideRequest) => ipcRenderer.invoke("app:showPrivacyGuide", request) as Promise<void>,
 		updatePrivacyGuide: (target: PrivacyGuideTarget, granted: Record<PrivacyPane, boolean>) => ipcRenderer.invoke("app:updatePrivacyGuide", target, granted) as Promise<boolean>,
 		closePrivacyGuide: () => ipcRenderer.invoke("app:closePrivacyGuide") as Promise<void>,

@@ -33,6 +33,10 @@ export const aoBridge: AoBridge =
 			openExternal: async (url: string) => {
 				window.open(url, "_blank", "noopener,noreferrer");
 			},
+			openClaudeConnectors: async () => {
+				window.open("https://claude.ai/settings/connectors", "_blank", "noopener,noreferrer");
+			},
+			onClaudeConnectorsClosed: () => () => undefined,
 			showPrivacyGuide: async () => undefined,
 			updatePrivacyGuide: async () => false,
 			closePrivacyGuide: async () => undefined,
