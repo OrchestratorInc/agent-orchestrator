@@ -113,7 +113,8 @@ def plan(sha=None):
             st[i] = "both"; m = merge(l, b, n)
             if m: merged[i] = m
     lives = sorted(d for d in os.listdir(LIVE) if d.startswith("ao-")) if has_live else []
-    removed = sorted(set(lives) - set(rel)) or sorted({s["id"] for s in old["skills"]} - set(rel))
+    former = {s["id"] for s in old["skills"]} - set(rel)
+    removed = sorted(former & set(lives)) if has_live else sorted(former)
     return sha, new, old, rel, bases, st, merged, removed, has_live
 cmd = sys.argv[1] if len(sys.argv) > 1 else "check"
 if cmd == "check":

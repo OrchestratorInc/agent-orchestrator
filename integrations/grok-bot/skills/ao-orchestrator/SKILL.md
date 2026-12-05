@@ -35,10 +35,11 @@ f(){ export PATH="/workspace/ao-bot/bin:$PATH"; F=$(mktemp /workspace/ao-bot/out
 EOF
   ao task start "$(cat "$F")" --project '<project>' --host '<host>' --wait --json; }; f
 ```
-`sessionIds` has the orchestrator's id. `failed`, or any result with `fix`: the request may have arrived, or may wait in the orchestrator's terminal for the user to submit it. Relay `reason` and `fix` to the user, and stop. Never start or send it again on your own; only when the user checked the session in Orchestrator and asks you to. Otherwise, by `status`:
+`sessionIds` has the orchestrator's id. Take the first line that matches:
+- `needs_input`: the request arrived and a session asks something; `fix` names that session or sessions. Run ao-answer for each, then go to step 4 as for a send that timed out, with boundary 0.
+- `failed`, or any other result with `fix`: the request may have arrived, or may wait in the orchestrator's terminal for the user to submit it. Relay `reason` and `fix` to the user, and stop. Never start or send it again on your own; only when the user checked the session in Orchestrator and asks you to.
 - `starting`, `queued`, `running`: it has the request. Go to step 4 as for a send that timed out, with boundary 0.
 - `done`: find its reply as step 4's routine does, with boundary 0, and relay it.
-- `needs_input`: run ao-answer for that session.
 
 **Send** (orchestrator exists). If step 2 said it is `active`, leave out `--wait --timeout 5m`: a waiting send refuses a busy session and sends nothing. The plain send queues the message for after its current turn. If a waiting send says the message was not sent because the session is busy, send it once more without `--wait --timeout 5m`.
 ```sh
@@ -49,7 +50,7 @@ EOF
   ao session history '<orchestrator id>' --host '<host>' --json --limit 1 | python3 -c 'import json,sys; print("boundary:", json.load(sys.stdin)["total"])'
   ao send --host '<host>' --session '<orchestrator id>' --message "$(cat "$F")" --wait --timeout 5m --json; }; f
 ```
-Keep the `boundary` number: the reply is in a turn after it. `wait.state` `needs_input`: the message arrived and the orchestrator asks something: run ao-answer for it, never send the message again, then go to step 4 as for a send that timed out. After a plain send to a busy orchestrator succeeds, tell the user: "The orchestrator is busy with <what its last turn is about>. Your question is queued and runs next." Then go to step 4 as for a send that timed out.
+Keep the `boundary` number: the reply is in a turn after it. If the orchestrator was busy when you sent (step 2 said `active`, or the waiting send was refused as busy) and you didn't `--steer`, add 1: the turn running then also ends after the boundary. `wait.state` `needs_input`: the message arrived and the orchestrator asks something: run ao-answer for it, never send the message again, then go to step 4 as for a send that timed out. After a plain send to a busy orchestrator succeeds, tell the user: "The orchestrator is busy with <what its last turn is about>. Your question is queued and runs next." Then go to step 4 as for a send that timed out.
 
 To change what it is doing right now ("stop that", "use X instead"), add `--steer`.
 
@@ -59,7 +60,8 @@ To change what it is doing right now ("stop that", "use X instead"), add `--stee
 - The orchestrator asks the user something back: show it as a card if it gives clear options, and send the pick as a new message.
 - An error that says the message was sent (only the wait failed): never send it again. Tell the user it was delivered and read the reply later with `ao session history`.
 - A `--steer` error that names a delivery handle: run only the command it gives (with that `--client-message-id`), never a new send.
-- The send failed: resume the agent once (`ao session resume-agent`) and try again. Still failing: tell the user the orchestrator isn't accepting messages and to open it in Orchestrator.
+- The send failed and the error says the message was not sent: resume the agent once (`ao session resume-agent`) and try again. Still failing: tell the user the orchestrator isn't accepting messages and to open it in Orchestrator.
+- Any other send error (a timeout, a lost connection, a server error): the message may have arrived. Never send it again. Look for it after the boundary with `ao session history`, and tell the user whether it is there.
 
 ## 5. After
 If the orchestrator started workers, list them in one line (ao-status "Sessions" for that project). Don't watch them unless the user asks. Their questions reach the user through ao-answer.
