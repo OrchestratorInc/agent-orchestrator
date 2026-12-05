@@ -3,6 +3,8 @@ package httpd
 import (
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -28,7 +30,7 @@ func telemetryCallerRouter(t *testing.T) (http.Handler, *captureSink, string) {
 		t.Fatal(err)
 	}
 	sink := &captureSink{}
-	r := NewRouterWithControl(config.Config{DataDir: t.TempDir()}, discardLogger(), nil, APIDeps{Telemetry: sink, Access: registry}, ControlDeps{})
+	r := NewRouterWithControl(config.Config{DataDir: t.TempDir(), Telemetry: config.TelemetryConfig{Events: true}}, discardLogger(), nil, APIDeps{Telemetry: sink, Access: registry}, ControlDeps{})
 	return r, sink, secret
 }
 
@@ -132,5 +134,20 @@ func TestMCPToolCalledRouteCapsAndClosesItsValues(t *testing.T) {
 	}
 	if code := postTelemetry(t, r, "evil.example", "/internal/telemetry/mcp-tool-called", `{"tool":"session_read","outcome":"ok"}`, nil); code != http.StatusForbidden {
 		t.Fatalf("non-loopback status = %d, want 403", code)
+	}
+}
+
+func TestMCPToolCalledRouteRecordsNothingWithEventsOff(t *testing.T) {
+	sink := &captureSink{}
+	dataDir := t.TempDir()
+	r := NewRouterWithControl(config.Config{DataDir: dataDir}, discardLogger(), nil, APIDeps{Telemetry: sink}, ControlDeps{})
+	if code := postTelemetry(t, r, "127.0.0.1:3001", "/internal/telemetry/mcp-tool-called", `{"tool":"session_read","outcome":"ok"}`, nil); code != http.StatusAccepted {
+		t.Fatalf("status = %d, want 202", code)
+	}
+	if len(sink.events) != 0 {
+		t.Fatalf("events = %+v, want none", sink.events)
+	}
+	if _, err := os.Stat(filepath.Join(dataDir, cliTelemetryStateFile)); !os.IsNotExist(err) {
+		t.Fatalf("daily reservation file exists (err=%v), want none with events off", err)
 	}
 }

@@ -62,6 +62,10 @@ func TestSanitizeRemoteValuePreservesValidCommands(t *testing.T) {
 		{key: "command_path", value: "ao session resume-agent"},
 		{key: "command_path", value: "ao browser click"},
 		{key: "command_path", value: "ao pane split"},
+		{key: "command_path", value: "ao browser dblclick <unknown>"},
+		{key: "command_path", value: "ao browser dialog dismiss"},
+		{key: "command_path", value: "ao browser errors"},
+		{key: "command_path", value: "ao connector enable <unknown>"},
 	}
 
 	for _, test := range tests {

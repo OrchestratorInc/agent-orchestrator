@@ -446,6 +446,10 @@ func mountTelemetry(r chi.Router, cfg config.Config, sink ports.EventSink, sessi
 			envelope.WriteAPIError(w, req, http.StatusBadRequest, "bad_request", "OUTCOME_INVALID", "outcome must be ok or error", nil)
 			return
 		}
+		if !cfg.Telemetry.Events {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
 		tool := body.Tool
 		if !mcpserver.IsFixedTool(tool) && !computeruse.OfferedTool(tool) {
 			tool = "other"

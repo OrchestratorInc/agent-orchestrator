@@ -94,7 +94,7 @@ func newServer(daemon Daemon, version string) *server {
 }
 
 func (s *server) reportedToolName(name string) string {
-	if IsFixedTool(name) {
+	if IsFixedTool(name) && (canvasOffered() || !isCanvasTool(name)) {
 		return name
 	}
 	s.cuaMu.Lock()
@@ -105,7 +105,7 @@ func (s *server) reportedToolName(name string) string {
 	return "other"
 }
 
-// IsFixedTool reports whether name is a tool every Orchestrator MCP server registers.
+// IsFixedTool reports whether name is one of the MCP server's built-in tools.
 func IsFixedTool(name string) bool {
 	return name == htmlPreviewTool.Name || name == htmlRenderTool.Name || isCatalogTool(name) || isCanvasTool(name)
 }
