@@ -12251,6 +12251,60 @@ paths:
       summary: Cancel the in-flight turn in a chat session
       tags:
       - conversations
+  /api/v1/sessions/{sessionId}/conversation/mcp/enabled:
+    post:
+      operationId: setSessionConversationMcpServerEnabled
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetConversationMCPServerEnabledRequest'
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Turn one of the agent's own tool servers on or off for this session's
+        project
+      tags:
+      - conversations
   /api/v1/sessions/{sessionId}/conversation/mcp/reload:
     post:
       operationId: reloadSessionConversationMcpServers
@@ -32373,6 +32427,17 @@ components:
           - boolean
         value:
           type: string
+      type: object
+    SetConversationMCPServerEnabledRequest:
+      properties:
+        enabled:
+          type: boolean
+        server:
+          maxLength: 128
+          type: string
+      required:
+      - server
+      - enabled
       type: object
     SetConversationTitleRequest:
       properties:

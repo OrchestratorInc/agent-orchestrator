@@ -302,6 +302,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersConversationThreadStatePayload":            "ConversationThreadStatePayload",
 	"ControllersConversationMCPServerPayload":              "ConversationMCPServerPayload",
 	"ControllersReloadConversationMCPServersResponse":      "ReloadConversationMCPServersResponse",
+	"ControllersSetConversationMCPServerEnabledRequest":    "SetConversationMCPServerEnabledRequest",
 	"ControllersConversationMCPSignInRequest":              "ConversationMCPSignInRequest",
 	"ControllersConversationMCPSignInResponse":             "ConversationMCPSignInResponse",
 	"ControllersFinishConversationMCPSignInRequest":        "FinishConversationMCPSignInRequest",
@@ -2326,6 +2327,20 @@ func shellTerminalOperations() []operation {
 			pathParams: []any{controllers.SessionIDParam{}},
 			resps: []respUnit{
 				{http.StatusAccepted, controllers.CompactConversationResponse{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/conversation/mcp/enabled", id: "setSessionConversationMcpServerEnabled", tag: "conversations",
+			summary:    "Turn one of the agent's own tool servers on or off for this session's project",
+			pathParams: []any{controllers.SessionIDParam{}},
+			reqBody:    controllers.SetConversationMCPServerEnabledRequest{},
+			resps: []respUnit{
+				{http.StatusNoContent, nil},
+				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusNotFound, envelope.APIError{}},
 				{http.StatusConflict, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},

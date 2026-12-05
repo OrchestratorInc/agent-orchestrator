@@ -166,6 +166,8 @@
 	"chat.connectors.fromOrchestrator": "Orchestrator'dan",
 	"chat.connectors.fromAgent": "{{agent}} kendi ayarlarından",
 	"chat.connectors.signIn": "{{name}} için oturum aç",
+	"chat.connectors.toggle": "{{name}} bu projede kullanılsın",
+	"chat.connectors.toggleFailed": "{{name}} değiştirilemedi",
 	"chat.connectors.manage": "Bağlayıcıları yönet",
 	"chat.connectorProposal.dock": "Bağlayıcı isteği",
 	"chat.connectorProposal.title": "Bağlayıcı eklensin mi?",

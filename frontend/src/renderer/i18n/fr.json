@@ -170,6 +170,8 @@
 	"chat.connectors.fromOrchestrator": "Depuis Orchestrator",
 	"chat.connectors.fromAgent": "Depuis les réglages propres à {{agent}}",
 	"chat.connectors.signIn": "Se connecter à {{name}}",
+	"chat.connectors.toggle": "Utiliser {{name}} dans ce projet",
+	"chat.connectors.toggleFailed": "Impossible de modifier {{name}}",
 	"chat.connectors.manage": "Gérer les connecteurs",
 	"chat.connectorProposal.dock": "Demande de connecteur",
 	"chat.connectorProposal.title": "Ajouter un connecteur ?",

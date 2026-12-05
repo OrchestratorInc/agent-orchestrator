@@ -99,10 +99,16 @@ enabled = true
 func TestAddRunsTheHarnessCLIAsTheComputer(t *testing.T) {
 	var ran [][]string
 	s := New(Deps{
-		Binary:     func(context.Context, domain.AgentHarness) (string, error) { return "cli", nil },
-		AccountEnv: func(context.Context, domain.AgentHarness) (map[string]string, error) { t.Fatal("writes must not use the account"); return nil, nil },
+		Binary: func(context.Context, domain.AgentHarness) (string, error) { return "cli", nil },
+		AccountEnv: func(context.Context, domain.AgentHarness) (map[string]string, error) {
+			t.Fatal("writes must not use the account")
+			return nil, nil
+		},
 	})
-	s.run = func(_ context.Context, _ []string, argv ...string) ([]byte, error) { ran = append(ran, argv); return nil, nil }
+	s.run = func(_ context.Context, _ []string, argv ...string) ([]byte, error) {
+		ran = append(ran, argv)
+		return nil, nil
+	}
 	ctx := context.Background()
 	for _, add := range []struct {
 		h      domain.AgentHarness
@@ -147,8 +153,10 @@ func TestSignInTypesTheReturnAddressIntoTheCLI(t *testing.T) {
 	pty := &fakePTY{Reader: r, out: w, typed: make(chan string, 1)}
 	var spawned []string
 	s := New(Deps{
-		Binary:     func(context.Context, domain.AgentHarness) (string, error) { return "claude", nil },
-		AccountEnv: func(context.Context, domain.AgentHarness) (map[string]string, error) { return map[string]string{"CLAUDE_CONFIG_DIR": "/acct"}, nil },
+		Binary: func(context.Context, domain.AgentHarness) (string, error) { return "claude", nil },
+		AccountEnv: func(context.Context, domain.AgentHarness) (map[string]string, error) {
+			return map[string]string{"CLAUDE_CONFIG_DIR": "/acct"}, nil
+		},
 		Spawn: func(_ context.Context, argv, env []string) (ports.Stream, error) {
 			spawned = argv
 			if !slices.Contains(env, "CLAUDE_CONFIG_DIR=/acct") {

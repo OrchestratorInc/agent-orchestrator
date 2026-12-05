@@ -166,6 +166,8 @@
 	"chat.connectors.fromOrchestrator": "From Orchestrator",
 	"chat.connectors.fromAgent": "From {{agent}}'s own settings",
 	"chat.connectors.signIn": "Sign in to {{name}}",
+	"chat.connectors.toggle": "Use {{name}} in this project",
+	"chat.connectors.toggleFailed": "Couldn't change {{name}}",
 	"chat.connectors.manage": "Manage connectors",
 	"chat.connectorProposal.dock": "Connector request",
 	"chat.connectorProposal.title": "Add a connector?",
