@@ -163,7 +163,7 @@ describe("the composer and the keyboard", () => {
 	// left it over the last line until the list jumped up after the keyboard.
 	it("pads the conversation for the composer fully open, local and Cloud alike", () => {
 		for (const source of [screenSource, cloudScreenSource]) {
-			expect(source).toContain("const padding = Math.round(height + composerDeficit.value - composerFieldGrowth.value);\n\t\t\tsetComposerHeight(padding);");
+			expect(source).toContain("useComposerPadding(composerDeficit, composerFieldGrowth, COMPOSER_SETTLE_MS,");
 			expect(source).toContain("openDeficit={composerDeficit}");
 			// Lines typed lift the conversation on the UI thread instead of through its padding.
 			expect(source).toContain("fieldGrowth={composerFieldGrowth}");
