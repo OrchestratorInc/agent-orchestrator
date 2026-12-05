@@ -216,14 +216,16 @@ export function useCloudSessionAccountSwitch(session: WorkspaceSession) {
 		return account ? cloudAgentAccountName(account, t) : t("settings.agentAccounts.removedAccount");
 	};
 	// An account that stopped working cannot take the session; the control plane refuses it.
-	const options = providerAccounts.map((account) => ({
+	// Kept by reference while its inputs hold, as the local choice is: the chat's
+	// agent picker memoizes on it, and a new one each render re-renders the composer.
+	const options = useMemo(() => providerAccounts.map((account) => ({
 		id: account.id,
 		label: cloudAgentAccountName(account, t),
 		disabled: account.validationState !== "valid",
 		name: account.name || undefined,
 		email: account.email || undefined,
 		letters: letters.get(account.id),
-	}));
+	})), [letters, providerAccounts, t]);
 	const working = session.activity?.state === "active" || session.activity?.state === "blocked";
 	// "Moved from … to …" answers the move; the next message makes it history.
 	const messagedSinceMove = Boolean(accountMove && session.lastUserMessageAt &&
@@ -256,12 +258,12 @@ export function useCloudSessionAccountSwitch(session: WorkspaceSession) {
 				? accountMove?.errorDetail || t("settings.agentAccounts.switchFailed")
 				: "";
 
-	const choice: AccountChoice | undefined = shown ? {
+	const choice = useMemo<AccountChoice | undefined>(() => shown ? {
 		options,
 		value: currentId,
 		onPick: (id) => void moveRef.current(id),
 		disabled: moving || options.length < 2,
-	} : undefined;
+	} : undefined, [currentId, moving, options, shown]);
 
 	const dialog = confirming ? <ConfirmDialog open
 		title={t("settings.agentAccounts.stopAndMoveTitle")}
