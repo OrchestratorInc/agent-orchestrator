@@ -120,7 +120,7 @@ type Service struct {
 	// later session may reuse. A device someone else booted is not assumed
 	// free to take.
 	owned map[string]bool
-	// ownedBoot holds, for an owned simulator, the boot AO started it on (its
+	// ownedBoot holds, for an owned device, the boot AO started it on (its
 	// BootID). A device someone shut down and started again outside AO is on
 	// another boot: it is theirs now, and AO no longer sleeps, parks, evicts or
 	// powers it off (forgetRebootedLocked).
@@ -318,7 +318,7 @@ func (s *Service) noteOwnBootLocked(key string, booted ports.DeviceInfo) {
 
 // forgetRebootedLocked disowns each listed device that runs on another boot
 // than the one this service started it on: shut down and started again
-// outside AO (by its user in Xcode, or by another tool), it is not AO's to
+// outside AO (by its user in Xcode or Android Studio, or by another tool), it is not AO's to
 // put to sleep or power off any more. A lease on it stays, as on any device
 // AO did not boot. Devices an open or release is busy with are skipped: their
 // boot is AO's own and is recorded when it ends. Callers hold s.mu.
