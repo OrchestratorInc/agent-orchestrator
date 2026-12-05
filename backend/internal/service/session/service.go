@@ -315,6 +315,14 @@ type Service struct {
 	githubRepos ports.GitHubRepositoryResolver
 	// moveNotes renders the handoff note of a session moved to AO Cloud.
 	moveNotes MoveNoter
+	// statusObserver sees every derived display status (session state
+	// telemetry). Nil disables it.
+	statusObserver func(domain.SessionRecord, domain.SessionStatus, time.Time)
+}
+
+// SetStatusObserver registers a callback for every derived display status.
+func (s *Service) SetStatusObserver(observe func(domain.SessionRecord, domain.SessionStatus, time.Time)) {
+	s.statusObserver = observe
 }
 
 // renewTaskPreparation extends a hidden preparation's expiry when its files
@@ -2158,6 +2166,10 @@ func (s *Service) toSessionWithFacts(ctx context.Context, rec domain.SessionReco
 	}); ok {
 		readiness = recovery.SessionStatusReadiness(rec)
 	}
+	status := deriveStatus(rec, prs, now, s.harnessSignals(rec.Harness))
+	if s.statusObserver != nil {
+		s.statusObserver(rec, status, now)
+	}
 	return domain.Session{
 		SessionRecord:              rec,
 		WorkspaceCleanup:           cleanup.WorkspaceDisposition,
@@ -2167,7 +2179,7 @@ func (s *Service) toSessionWithFacts(ctx context.Context, rec domain.SessionReco
 		NeedsResume:                rec.NeedsImportResume(),
 		ChatProviderPreserved: rec.Mode == domain.SessionModeChat && !rec.IsTerminated &&
 			s.chatProviderPreserved != nil && s.chatProviderPreserved(rec.ID),
-		Status:           deriveStatus(rec, prs, now, s.harnessSignals(rec.Harness)),
+		Status:           status,
 		SCMStatus:        deriveSCMStatus(prs),
 		KanbanColumn:     presentation.Column,
 		DisplayStatus:    presentation.DisplayStatus,

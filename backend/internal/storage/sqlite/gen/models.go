@@ -196,6 +196,7 @@ type AppSetting struct {
 	CommitAttribution    bool
 	SkillSharing         bool
 	BotsExperience       bool
+	Canvas               bool
 }
 
 type Automation struct {
@@ -1103,6 +1104,11 @@ type TelemetryLifetimeSession struct {
 type TelemetryLifetimeWorkSession struct {
 	Singleton int64
 	Count     int64
+}
+
+type TelemetrySessionStateRollup struct {
+	Singleton int64
+	State     string
 }
 
 type TimestampRepairControl struct {
