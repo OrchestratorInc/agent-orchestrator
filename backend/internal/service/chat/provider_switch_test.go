@@ -580,6 +580,62 @@ func coldSwitchAfterDaemonRestart(t *testing.T, h *harness) (*chatsvc.Service, *
 	return restarted, target
 }
 
+// awaitSentTexts waits until conv has been sent at least n messages.
+func awaitSentTexts(conv *fakeConversation, n int) []string {
+	var got []string
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if got = conv.sentTexts(); len(got) >= n {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	return got
+}
+
+// failedTurnID is the id of the chat's one failed turn.
+func failedTurnID(t *testing.T, h *harness) string {
+	t.Helper()
+	snapshot, err := h.st.LoadConversationSnapshot(context.Background(), h.ctrl.ConversationID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, turn := range snapshot.Turns {
+		if turn.State == domain.TurnStateFailed {
+			return turn.ID
+		}
+	}
+	t.Fatal("no failed turn")
+	return ""
+}
+
+// The cold switch end to end: the daemon died while a usage limit held the queue
+// behind an automated turn, and the chat's agent will not start again. Resume on
+// another agent runs the user's queued message there first, then the message sent
+// with the switch.
+func TestColdResumeAfterAnAutomatedTurnHitAUsageLimitRunsTheQueuedMessageFirst(t *testing.T) {
+	h, _, _ := newEditHarness(t, false)
+	ctx := context.Background()
+	limitAutomatedTurnWithMessageQueued(t, h)
+	limited := failedTurnID(t, h)
+	restarted, target := coldSwitchAfterDaemonRestart(t, h)
+
+	result, err := restarted.SwitchProviderAndSend(ctx, testSession,
+		domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "cold-resume", ResumeTurnID: limited},
+		ports.ChatUserMessage{Text: "Carry on with the request above.", Origin: domain.MessageOriginHuman, ClientMessageID: "cold-resume-1"})
+	if err != nil || !result.Switched {
+		t.Fatalf("cold resume on another agent = switched %v, err %v", result.Switched, err)
+	}
+	if got := awaitSentTexts(target, 1); len(got) != 1 || !strings.Contains(got[0], "queued behind it") {
+		t.Fatalf("the new agent received %q, want the queued message first", got)
+	}
+	target.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-101"},
+		ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-101", TurnState: domain.TurnStateCompleted})
+	if got := awaitSentTexts(target, 2); len(got) != 2 || !strings.Contains(got[1], "Carry on with the request above.") {
+		t.Fatalf("the new agent received %q, want the message sent with the switch after the queued one", got)
+	}
+}
+
 // A forced cold switch that keeps the queue still closes the approvals and
 // questions the dead agent left: nothing can answer them now, and the switch
 // reports them as failed. Only the queued message goes on with the chat.
