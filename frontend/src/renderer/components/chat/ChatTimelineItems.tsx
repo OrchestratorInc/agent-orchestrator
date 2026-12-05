@@ -17,7 +17,7 @@ import { ToolImageThumbsRow } from "./ToolImageThumbs";
 import { useSentAttachmentPreview } from "../../lib/sent-attachment-previews";
 import { CloudMessageAttachments } from "./CloudMessageAttachments";
 import { splitCloudAttachmentReferences } from "../../lib/cloud-attachments";
-import { createContext, Fragment, memo, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ClipboardEvent, type CSSProperties, type ReactNode } from "react";
+import { createContext, Fragment, memo, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ClipboardEvent, type ComponentPropsWithRef, type CSSProperties, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
@@ -234,8 +234,21 @@ function originReportPreview(text: string): string {
  */
 export function markdownPreview(text: string): string {
 	const cut = `${text.slice(0, ORIGIN_REPORT_PREVIEW_LENGTH).trimEnd()}…`;
-	const fences = cut.match(/^ {0,3}(?:```|~~~)/gm)?.length ?? 0;
-	return fences % 2 === 1 ? `${cut}\n\`\`\`` : cut;
+	// A fence closes only on a run of its own marker, at least as long, with nothing
+	// after it but spaces; a ``` inside a ~~~~ block, say, is code.
+	let open: string | undefined;
+	for (const line of cut.split("\n")) {
+		const fence = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+		if (!fence) continue;
+		const [, marker, rest] = fence as unknown as [string, string, string];
+		if (open === undefined) {
+			// A backtick fence's info string cannot hold a backtick.
+			if (marker[0] !== "`" || !rest.includes("`")) open = marker;
+		} else if (marker[0] === open[0] && marker.length >= open.length && rest.trim() === "") {
+			open = undefined;
+		}
+	}
+	return open === undefined ? cut : `${cut}\n${open}`;
 }
 
 /**
@@ -5058,9 +5071,10 @@ type StepChip = { kind: "file" | "dir"; path: string; text: string };
 /** A step target drawn as chips, with the plain text (", ", " → ") between them. */
 type StepTargetPart = StepChip | string;
 
-function StepChipView({ chip }: { chip: StepChip }) {
+function StepChipView({ chip, ...props }: ComponentPropsWithRef<"span"> & { chip: StepChip }) {
+	// A tooltip trigger hands its ref and handlers to this span.
 	return (
-		<span data-step-file-chip={chip.kind} className={STEP_FILE_CHIP_CLASS} title="">
+		<span {...props} data-step-file-chip={chip.kind} className={STEP_FILE_CHIP_CLASS} title="">
 			{chip.kind === "dir" ? (
 				<WorkspaceEntryIcon kind="dir" name={fileBasename(chip.path)} className="size-3.5 shrink-0" />
 			) : (
@@ -5077,27 +5091,27 @@ function StepTarget({ text, title, parts }: {
 	/** Set when the target names files or folders. */
 	parts?: StepTargetPart[];
 }) {
-	if (!parts) {
-		const label = <span className="activity-row-target min-w-0 truncate text-control text-foreground/65 outline-none" title="">{text}</span>;
-		// Only a shortened or cut target gets a tooltip: the row's text is there to scan, and
-		// one that is shown whole needs nothing repeating it.
-		if ((!title || title === text) && text.length <= 48) return label;
-		return (
-			<Tooltip>
-				<TooltipTrigger asChild>{label}</TooltipTrigger>
-				<TooltipContent side="top" className="max-w-[min(28rem,90vw)] font-mono text-caption font-normal">
-					{shortenPaths(title ?? text)}
-				</TooltipContent>
-			</Tooltip>
-		);
-	}
-	if (parts.length === 1 && typeof parts[0] !== "string") return <StepChipView chip={parts[0]!} />;
+	const label = !parts
+		? <span className="activity-row-target min-w-0 truncate text-control text-foreground/65 outline-none" title="">{text}</span>
+		: parts.length === 1 && typeof parts[0] !== "string"
+			? <StepChipView chip={parts[0]!} />
+			: (
+				<span className="inline-flex min-w-0 items-center gap-1 overflow-hidden text-control text-foreground/65">
+					{parts.map((part, index) => typeof part === "string"
+						? <span key={index} className="shrink-0">{part.trim()}</span>
+						: <StepChipView key={index} chip={part} />)}
+				</span>
+			);
+	// Only a shortened or cut target gets a tooltip, as text or as chips: the row's text is
+	// there to scan, and one that is shown whole needs nothing repeating it.
+	if ((!title || title === text) && text.length <= 48) return label;
 	return (
-		<span className="inline-flex min-w-0 items-center gap-1 overflow-hidden text-control text-foreground/65">
-			{parts.map((part, index) => typeof part === "string"
-				? <span key={index} className="shrink-0">{part.trim()}</span>
-				: <StepChipView key={index} chip={part} />)}
-		</span>
+		<Tooltip>
+			<TooltipTrigger asChild>{label}</TooltipTrigger>
+			<TooltipContent side="top" className="max-w-[min(28rem,90vw)] font-mono text-caption font-normal">
+				{shortenPaths(title ?? text)}
+			</TooltipContent>
+		</Tooltip>
 	);
 }
 

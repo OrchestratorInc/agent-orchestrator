@@ -12,6 +12,9 @@ type InputAction = "accept" | "decline" | "cancel";
 type InputValue = string | number | boolean | string[];
 type PropertyEntry = [string, Record<string, unknown>];
 
+/** The form's own answer inputs; a task-list checkbox in the question's markdown is not one. */
+const ANSWER = "input[data-elicitation-answer]";
+
 /**
  * Pending questions dock above the composer. After resolution, their prompt and
  * submitted answers remain readable in the transcript through ElicitationHistory.
@@ -351,7 +354,7 @@ function FormRequest({
 		shownQuestion.current = activeQuestion;
 		const form = formRef.current;
 		if (!form || form.contains(document.activeElement)) return;
-		(form.querySelector<HTMLInputElement>("input:checked") ?? form.querySelector<HTMLInputElement>("input"))?.focus();
+		(form.querySelector<HTMLInputElement>(`${ANSWER}:checked`) ?? form.querySelector<HTMLInputElement>(ANSWER))?.focus();
 	}, [activeQuestion]);
 
 	// Claude puts a single prompt in message and each prompt of a multi-question
@@ -382,8 +385,8 @@ function FormRequest({
 		}
 		if (!/^[0-9]$/.test(event.key)) return;
 		const target = event.key === "0"
-			? form.querySelector<HTMLInputElement>("input[type=text], input[type=number]")
-			: form.querySelectorAll<HTMLInputElement>("input[type=radio], input[type=checkbox]")[Number(event.key) - 1];
+			? form.querySelector<HTMLInputElement>(`${ANSWER}[type=text], ${ANSWER}[type=number]`)
+			: form.querySelectorAll<HTMLInputElement>(`${ANSWER}[type=radio], ${ANSWER}[type=checkbox]`)[Number(event.key) - 1];
 		if (!target) return;
 		event.preventDefault();
 		if (event.key === "0") target.focus();
@@ -647,6 +650,7 @@ function FormField({
 								)}
 							>
 								<input
+									data-elicitation-answer=""
 									type={multi ? "checkbox" : "radio"}
 									name={name}
 									value={option.value}
@@ -701,6 +705,7 @@ function FormField({
 					)}
 				>
 					<input
+						data-elicitation-answer=""
 						type="checkbox"
 						checked={value === true}
 						disabled={disabled}
@@ -731,6 +736,7 @@ function FormField({
 	const numeric = property.type === "number" || property.type === "integer";
 	const control = (
 		<input
+			data-elicitation-answer=""
 			id={id}
 			type={numeric ? "number" : "text"}
 			placeholder={rows ? `${label}…` : undefined}			aria-required={required || undefined}

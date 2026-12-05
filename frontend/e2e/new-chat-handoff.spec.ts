@@ -82,7 +82,9 @@ test("renderer: Cmd/Ctrl+Shift+M opens the model menu on the new chat page and i
 		const prompt = page.getByRole("combobox", { name: "Message the agent" });
 		await expect(prompt).toBeVisible();
 		await expect(page.locator("[data-shortcut-target='model-picker']")).toBeEnabled();
-		await prompt.click();
+		// Focus, not click: a click's selectionchange can land after the menu opens,
+		// and Lexical then pulls focus back to the composer, which closes the menu.
+		await prompt.focus();
 		await page.keyboard.press("ControlOrMeta+Shift+KeyM");
 		await expect(page.getByRole("menu")).toBeVisible();
 		// Closing hands the caret back to the composer.

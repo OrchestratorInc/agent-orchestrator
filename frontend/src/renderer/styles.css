@@ -2568,8 +2568,8 @@ html[data-new-desktop-ui] .chat-tree.chat-tree-updates {
 
 /* Markdown set in small text (a plan's explanation, the question dock's notes): its code
    shrinks with it. As specific as the timeline's own code size, which it must win over. */
-.chat-md.chat-md-small :is(code, .font-mono),
-.cursor-chat-timeline .chat-md.chat-md-small :is(code, .font-mono) {
+.chat-md.chat-md-small :is(code, .font-mono, .chat-code pre span),
+.cursor-chat-timeline .chat-md.chat-md-small :is(code, .font-mono, .chat-code pre span) {
 	font-size: var(--font-size-caption);
 }
 

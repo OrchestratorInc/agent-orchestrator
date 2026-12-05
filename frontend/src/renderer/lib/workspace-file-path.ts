@@ -286,9 +286,11 @@ export function namedPath(
 	const raw = text.trim();
 	if (!raw || raw.length > 260 || /\s/.test(raw) || raw.startsWith("-")) return undefined;
 	if (/[(){}[\]<>=,;'"`*?|$&!^+]/.test(raw)) return undefined;
-	const reference = raw.replace(/#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?$/i, "").replace(/:\d+(?::\d+)?$/, "");
+	const located = raw.replace(/#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?$/i, "").replace(/:\d+(?::\d+)?$/, "");
 	// After the position is gone, so `cart.js:42` is not read as a `cart.js:` scheme.
-	if (hasNonFileScheme(reference)) return undefined;
+	if (hasNonFileScheme(located)) return undefined;
+	// A Windows path (`src\cart.js`) reads like its slash-separated twin.
+	const reference = located.replace(/\\/g, "/");
 	if (/\/$/.test(reference)) {
 		const name = fileBasename(reference.replace(/\/+$/, ""));
 		return name && name !== "." && name !== ".." ? { kind: "dir", name } : undefined;
@@ -306,6 +308,8 @@ export function namedPath(
 	}
 	if (extension && FILE_EXTENSIONS.has(extension.toLowerCase())) {
 		if (!known && !reference.includes("/") && !isBareFileName(base, extension)) return undefined;
+		// A folder can carry a file's extension (`packages/socket.js`).
+		if (isDir(reference)) return { kind: "dir", name: base };
 		return { kind: "file", iconPath };
 	}
 	if (!reference.includes("/")) return undefined;

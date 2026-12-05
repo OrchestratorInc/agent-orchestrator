@@ -224,6 +224,19 @@ describe("namedPath", () => {
 		expect(namedPath("public/nothing", isDir)).toBeUndefined();
 	});
 
+	it("names a folder with a file's extension as a folder when the workspace has it", () => {
+		const dirs = createWorkspaceDirLookup(["packages/socket.js/index.ts"]);
+		expect(namedPath("packages/socket.js", dirs)).toEqual({ kind: "dir", name: "socket.js" });
+		expect(namedPath("packages/other.js", dirs)).toEqual({ kind: "file", iconPath: "other.js" });
+	});
+
+	it("reads Windows backslash paths like their slash twins", () => {
+		expect(namedPath("src\\cart.js")).toEqual({ kind: "file", iconPath: "cart.js" });
+		expect(namedPath("src\\lib\\supabase\\")).toEqual({ kind: "dir", name: "supabase" });
+		expect(namedPath("public\\catalog", isDir)).toEqual({ kind: "dir", name: "catalog" });
+		expect(namedPath("console.log", isDir)).toBeUndefined();
+	});
+
 	it("leaves code alone", () => {
 		for (const code of ["process.env", "arr.map", "--resume", "user.name", "npm run dev", "fn()", "https://a.b/c.ts", "..", "./"]) {
 			expect(namedPath(code, isDir)).toBeUndefined();

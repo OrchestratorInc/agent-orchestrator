@@ -1155,4 +1155,11 @@ describe("markdownPreview", () => {
 	it("leaves a preview with no open fence as it was cut", () => {
 		expect(markdownPreview("a".repeat(500))).toBe(`${"a".repeat(240)}…`);
 	});
+
+	it("closes only on a matching fence, and with the opener's own marker", () => {
+		const text = `~~~~\n\`\`\`\n~~~ not a closer\n${"x".repeat(400)}`;
+		expect(markdownPreview(text).endsWith("\n~~~~")).toBe(true);
+		expect(markdownPreview("```js\na\n```\n``` ok\n" + "y".repeat(400)).endsWith("\n```")).toBe(true);
+		expect(markdownPreview("```inline``` code\n" + "z".repeat(400))).toBe(`${"```inline``` code\n" + "z".repeat(240 - 18)}…`);
+	});
 });

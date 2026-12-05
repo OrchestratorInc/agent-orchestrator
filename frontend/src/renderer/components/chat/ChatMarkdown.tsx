@@ -34,6 +34,7 @@ import {
 	useMemo,
 	useRef,
 	useState,
+	type ComponentPropsWithRef,
 	type MouseEvent as ReactMouseEvent,
 	type ReactNode,
 } from "react";
@@ -835,9 +836,10 @@ function InlineSessionReference({ id, node, fallback }: { id: string; node?: Has
  * surface, in the primary text colour. Not a button, and never the file tint, which
  * marks a name that opens.
  */
-function NamedPathChip({ named, children }: { named: NonNullable<ReturnType<typeof namedPath>>; children: ReactNode }) {
+function NamedPathChip({ named, children, className, ...props }: ComponentPropsWithRef<"span"> & { named: NonNullable<ReturnType<typeof namedPath>> }) {
+	// The path menu's trigger hands its ref and right-click handler to this span.
 	return (
-		<span data-named-path={named.kind} className="mx-0.5 rounded bg-surface py-[2px] pr-[5px] pl-1 font-mono text-xs text-card-foreground">
+		<span {...props} data-named-path={named.kind} className={cn("mx-0.5 rounded bg-surface py-[2px] pr-[5px] pl-1 font-mono text-xs text-card-foreground", className)}>
 			{named.kind === "dir" ? (
 				<WorkspaceEntryIcon kind="dir" name={named.name} className="mr-[5px] inline-block size-3.5 align-[-2px]" />
 			) : (
@@ -872,7 +874,7 @@ function InlineCode({ children, className, node }: { children?: ReactNode; class
 		// A file or folder name that opens nothing here (missing, shared by two
 		// files, cut short, a folder) still wears its icon, on a plain chip.
 		const named = text ? namedPath(text, findDir) : undefined;
-		const plain = named ? <NamedPathChip named={named}><code {...positions} data-excerpt-kind="inline-code">{children}</code></NamedPathChip> : code;
+		const plain = named ? <NamedPathChip named={named}><code {...positions} data-excerpt-kind="inline-code" className="[overflow-wrap:anywhere]">{children}</code></NamedPathChip> : code;
 		if (text?.includes("/") && openSession) return <ArtifactPathCode text={text} unlisted={plain}>{name}</ArtifactPathCode>;
 		const path = text ? explicitWorkspaceFilePath(text) : undefined;
 		return path ? <ChatPathMenu path={path}>{plain}</ChatPathMenu> : plain;
