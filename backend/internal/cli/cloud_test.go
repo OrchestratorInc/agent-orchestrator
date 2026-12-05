@@ -56,7 +56,7 @@ func newCloudFake(t *testing.T) *cloudFake {
 		refresh:   "refresh-1",
 		projects: []map[string]any{{
 			"id": "p1", "displayName": "Web app", "repositoryUrl": "https://github.com/acme/web", "defaultBranch": "main",
-			"config": map[string]any{"sessionPrefix": "web", "worker": map[string]any{"agent": "claude-code"}, "agentRules": map[string]any{"text": "x"}},
+			"config": map[string]any{"sessionPrefix": "web", "worker": map[string]any{"agent": "claude-code", "agentConfig": map[string]any{"model": "opus", "effort": "high"}}, "agentRules": map[string]any{"text": "x"}},
 		}},
 	}
 	cloud := httptest.NewServer(http.HandlerFunc(f.cloud))
@@ -533,6 +533,46 @@ func TestCloudTranscriptShowsActivitiesAndLateDecisions(t *testing.T) {
 	}
 }
 
+func TestCloudTranscriptReadsAsTheDesktopDoes(t *testing.T) {
+	f := newCloudFake(t)
+	f.sessions["s1"] = cloudSessionJSON("s1", "p1", "worker", nil)
+	quote := []map[string]any{{"type": "excerpt", "text": "QUOTED SOURCE"}}
+	f.events["s1"] = []cloudFakeEvent{
+		{1, "chat.user_message", map[string]any{"turnId": "t1", "text": "QUOTED SOURCE\nfix this", "displayText": "fix this", "content": quote}, "2026-12-05T09:00:00Z"},
+		{2, "chat.turn_started", map[string]any{"turnId": "t1"}, "2026-12-05T09:00:01Z"},
+		{3, "chat.activity", map[string]any{"turnId": "t1", "activity": map[string]any{"id": "c1", "kind": "command", "status": "running",
+			"detail": map[string]any{"command": "npm test"}}}, "2026-12-05T09:00:02Z"},
+		{4, "chat.user_message", map[string]any{"turnId": "t2", "text": "WITHDRAWN DRAFT"}, "2026-12-05T09:00:03Z"},
+		{5, "chat.turn_interrupted", map[string]any{"turnId": "t1"}, "2026-12-05T09:00:04Z"},
+		{6, "chat.turn_interrupted", map[string]any{"turnId": "t2", "reason": "deleted"}, "2026-12-05T09:00:05Z"},
+		{7, "chat.user_message", map[string]any{"turnId": "t3", "text": "QUOTED SOURCE", "content": quote}, "2026-12-05T09:00:06Z"},
+	}
+	out, err := f.run(t, "session", "get", "s1", "--transcript", "10", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out, "QUOTED SOURCE") || strings.Contains(out, "WITHDRAWN DRAFT") {
+		t.Fatalf("a capture or a withdrawn prompt reads as typed text: %s", out)
+	}
+	var doc sessionTranscriptResponse
+	if err := json.Unmarshal([]byte(out), &doc); err != nil {
+		t.Fatal(err)
+	}
+	statuses := map[string]any{}
+	for _, entry := range doc.Transcript.Entries {
+		e := entry.(map[string]any)
+		text, _ := e["text"].(string)
+		kind, _ := e["activityKind"].(string)
+		statuses[text+"|"+kind] = e["status"]
+	}
+	if _, ok := statuses["fix this|"]; !ok || statuses["|command"] != "cancelled" {
+		t.Fatalf("entries = %+v", doc.Transcript.Entries)
+	}
+	if out, err = f.run(t, "task", "status", "s1:t2", "--json"); err == nil || !strings.Contains(out, "cancelled") {
+		t.Fatalf("a withdrawn prompt's task: %v %s", err, out)
+	}
+}
+
 func TestCloudTaskFollowsASteeredTurn(t *testing.T) {
 	f := newCloudFake(t)
 	f.sessions["s1"] = cloudSessionJSON("s1", "p1", "worker", nil)
@@ -557,12 +597,15 @@ func TestCloudFinishedTaskOutlivesALaterStartupError(t *testing.T) {
 		f.sessions[id] = cloudSessionJSON(id, "p1", "worker", map[string]any{"runtimeConnected": false,
 			"startupError": map[string]any{"code": "conversation_restore_failed", "message": "could not restore the conversation"}})
 	}
+	f.sessions["s3"] = cloudSessionJSON("s3", "p1", "worker", map[string]any{"runtimeConnected": false,
+		"startupError": map[string]any{"code": "workspace_not_ready", "message": "Waiting for the workspace."}})
 	f.events["s1"] = []cloudFakeEvent{
 		{1, "chat.user_message", map[string]any{"turnId": "t1", "text": "go"}, "2026-12-05T09:00:00Z"},
 		{2, "chat.turn_started", map[string]any{"turnId": "t1"}, "2026-12-05T09:00:01Z"},
 		{3, "chat.turn_completed", map[string]any{"turnId": "t1"}, "2026-12-05T09:00:02Z"},
 	}
-	for _, id := range []string{"s1", "s1:t1"} {
+	f.events["s3"] = f.events["s1"]
+	for _, id := range []string{"s1", "s1:t1", "s3"} {
 		out, err := f.run(t, "task", "status", id, "--json")
 		if err != nil {
 			t.Fatalf("%s: %v: %s", id, err, out)
@@ -722,9 +765,11 @@ func TestCloudRefusesWhatItCannotRun(t *testing.T) {
 func TestCloudRetriesOnceWithAFreshSignIn(t *testing.T) {
 	f := newCloudFake(t)
 	f.reject401 = 1
-	if _, err := f.run(t, "project", "get", "p1"); err != nil {
+	out, err := f.run(t, "project", "get", "p1", "--json")
+	if err != nil {
 		t.Fatal(err)
 	}
+	wantOutput(t, out, `"model": "opus"`, `"effort": "high"`)
 	if f.refreshes != 2 || len(f.find(http.MethodGet, "/me")) != 1 {
 		t.Fatalf("refreshes = %d, /me reads = %d, want 2 and 1", f.refreshes, len(f.find(http.MethodGet, "/me")))
 	}

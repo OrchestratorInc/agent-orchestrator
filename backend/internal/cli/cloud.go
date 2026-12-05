@@ -353,17 +353,19 @@ type cloudEvent struct {
 }
 
 type cloudEventPayload struct {
-	TurnID            string  `json:"turnId"`
-	ItemID            string  `json:"itemId"`
-	Text              string  `json:"text"`
-	DisplayText       *string `json:"displayText"`
-	Origin            string  `json:"origin"`
-	SenderSessionID   string  `json:"senderSessionId"`
-	SenderDisplayName string  `json:"senderDisplayName"`
-	RequestID         string  `json:"requestId"`
-	Summary           string  `json:"summary"`
-	Error             string  `json:"error"`
-	QueuedTurnID      string  `json:"queuedTurnId"`
+	TurnID            string            `json:"turnId"`
+	ItemID            string            `json:"itemId"`
+	Text              string            `json:"text"`
+	DisplayText       *string           `json:"displayText"`
+	Origin            string            `json:"origin"`
+	SenderSessionID   string            `json:"senderSessionId"`
+	SenderDisplayName string            `json:"senderDisplayName"`
+	RequestID         string            `json:"requestId"`
+	Summary           string            `json:"summary"`
+	Error             string            `json:"error"`
+	QueuedTurnID      string            `json:"queuedTurnId"`
+	Reason            string            `json:"reason"`
+	Content           []json.RawMessage `json:"content"`
 	Activity          *struct {
 		ID      string         `json:"id"`
 		Kind    string         `json:"kind"`
@@ -380,8 +382,11 @@ func (e cloudEvent) payload() cloudEventPayload {
 }
 
 func (p cloudEventPayload) userText() string {
-	if p.Origin == "automation" && p.DisplayText != nil {
+	if p.DisplayText != nil {
 		return *p.DisplayText
+	}
+	if p.Origin != "automation" && p.Content != nil {
+		return ""
 	}
 	return p.Text
 }
@@ -438,6 +443,7 @@ func cloudConversationOf(events []cloudEvent) ([]*cloudEntry, []*cloudTurn, []ta
 	approvals := map[string]*cloudEntry{}
 	replies := map[string]*cloudEntry{}
 	activities := map[string]*cloudEntry{}
+	withdrawn := map[string]bool{}
 	for _, e := range events {
 		p := e.payload()
 		turn := byTurn[p.TurnID]
@@ -458,6 +464,9 @@ func cloudConversationOf(events []cloudEvent) ([]*cloudEntry, []*cloudTurn, []ta
 		case "chat.turn_completed", "chat.turn_interrupted", "chat.turn_aborted":
 			if turn != nil {
 				turn.State, turn.CompletedAt, turn.ErrorMessage = cloudTurnEnds[e.Type], &at, p.Error
+				if e.Type == "chat.turn_interrupted" && (p.Reason == "deleted" || p.Reason == "steered") {
+					turn.State, withdrawn[turn.ID] = "cancelled", p.Reason == "deleted"
+				}
 			}
 		case "chat.turn_steered":
 			if p.QueuedTurnID != "" && p.TurnID != "" {
@@ -538,6 +547,16 @@ func cloudConversationOf(events []cloudEvent) ([]*cloudEntry, []*cloudTurn, []ta
 			approval.Revision++
 		}
 	}
+	for _, activity := range activities {
+		if turn := byTurn[activity.TurnID]; activity.Status == "running" && turn != nil && cloudTurnEnded(turn.State) {
+			activity.Status = "recovered"
+			if turn.State == "interrupted" {
+				activity.Status = "cancelled"
+			}
+			activity.Revision++
+		}
+	}
+	entries = slices.DeleteFunc(entries, func(entry *cloudEntry) bool { return withdrawn[entry.TurnID] })
 	return entries, turns, batched
 }
 
@@ -731,13 +750,9 @@ type cloudProjectWire struct {
 	RepositoryURL string `json:"repositoryUrl"`
 	DefaultBranch string `json:"defaultBranch"`
 	Config        struct {
-		SessionPrefix string `json:"sessionPrefix"`
-		Worker        struct {
-			Agent string `json:"agent"`
-		} `json:"worker"`
-		Orchestrator struct {
-			Agent string `json:"agent"`
-		} `json:"orchestrator"`
+		SessionPrefix string       `json:"sessionPrefix"`
+		Worker        roleOverride `json:"worker"`
+		Orchestrator  roleOverride `json:"orchestrator"`
 	} `json:"config"`
 }
 
@@ -762,7 +777,7 @@ func (c *commandContext) cloudProjectGet(ctx context.Context, id string) (projec
 	p, err := c.cloudProject(ctx, id)
 	return projectGetResult{Status: "ok", Project: projectDetails{
 		ID: p.ID, Name: p.DisplayName, Repo: p.RepositoryURL, DefaultBranch: p.DefaultBranch,
-		Config: &projectConfig{SessionPrefix: p.Config.SessionPrefix, Worker: roleOverride{Agent: p.Config.Worker.Agent}, Orchestrator: roleOverride{Agent: p.Config.Orchestrator.Agent}},
+		Config: &projectConfig{SessionPrefix: p.Config.SessionPrefix, Worker: p.Config.Worker, Orchestrator: p.Config.Orchestrator},
 	}}, err
 }
 

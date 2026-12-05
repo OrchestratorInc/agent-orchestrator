@@ -1033,7 +1033,7 @@ func (c *commandContext) observeTask(ctx context.Context, id taskID) (obs taskOb
 	var conv *taskConversation
 	// An archived session's history is still read: a turn that finished
 	// before the session was archived (normal cleanup after merge) stays done.
-	if sess.Mode != "tui" && sess.ProvisionState != "provisioning" {
+	if sess.Mode != "tui" && (sess.ProvisionState != "provisioning" || c.onCloud()) {
 		conv, err = c.fetchTaskConversation(ctx, id)
 		var apiErr apiResponseError
 		switch {
