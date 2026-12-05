@@ -51,6 +51,8 @@ func settledState(session sessionDTO) string {
 		return ""
 	case session.Activity.State == "waiting_input" || session.Activity.State == "blocked":
 		return "needs_input"
+	case session.Activity.State == "idle" && session.LastTurnError != "":
+		return "turn_failed"
 	default:
 		return session.Activity.State
 	}
@@ -76,9 +78,9 @@ idle state from before the message.
 
 Exit codes: 0 the agent finished its turn or exited; 3 the session waits for
 an answer or an approval; 4 no session settled before --timeout; 5 refused by
-the grant; 1 the session was terminated or failed to start, its agent reports
-no activity, the daemon could not verify it after a restart, or any other
-failure.`,
+the grant; 1 the agent's turn failed, the session was terminated or failed to
+start, its agent reports no activity, the daemon could not verify it after a
+restart, or any other failure.`,
 		Args: usageArgs(cobra.MinimumNArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return ctx.waitForSessions(cmd, args, opts)
@@ -182,7 +184,7 @@ func (c *commandContext) waitForSessions(cmd *cobra.Command, ids []string, opts 
 					state = ""
 				}
 			}
-			if sent && !moved && (state == "idle" || state == "needs_input" || state == "unverified") {
+			if sent && !moved && (state == "idle" || state == "turn_failed" || state == "needs_input" || state == "unverified") {
 				state = ""
 			}
 			if state == "" {
@@ -194,6 +196,8 @@ func (c *commandContext) waitForSessions(cmd *cobra.Command, ids []string, opts 
 			switch state {
 			case "needs_input":
 				return exitError{code: exitNeedsInput, err: fmt.Errorf("%s waits for an answer", id)}
+			case "turn_failed":
+				return exitError{code: 1, err: fmt.Errorf("the agent's turn in %s failed: %s", id, readableTurnError(res.Session.LastTurnError))}
 			case "terminated":
 				return fmt.Errorf("%s was terminated", id)
 			case "failed":

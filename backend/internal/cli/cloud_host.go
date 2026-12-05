@@ -341,7 +341,11 @@ func (c *commandContext) cloudSession(ctx context.Context, id string) (sessionRe
 		"types": {"chat.turn_started,chat.turn_completed,chat.turn_interrupted,chat.turn_aborted,chat.approval_requested"}}
 	var page cloudEventPage
 	if c.cloudCall(ctx, http.MethodGet, rel+"/chat-events?"+query.Encode(), nil, "", &page) == nil && len(page.Events) > 0 {
-		dto.Activity.LastActivityAt = page.Events[len(page.Events)-1].CreatedAt
+		last := page.Events[len(page.Events)-1]
+		dto.Activity.LastActivityAt = last.CreatedAt
+		if last.Type == "chat.turn_aborted" {
+			dto.LastTurnError = cmp.Or(last.payload().Error, "unknown error")
+		}
 	}
 	return sessionResponse{Session: dto}, nil
 }

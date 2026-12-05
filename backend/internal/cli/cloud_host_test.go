@@ -769,6 +769,13 @@ func TestCloudSendAndWait(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantOutput(t, out, "s1: idle")
+	f.events["s1"] = append(f.events["s1"],
+		cloudFakeEvent{3, "chat.user_message", map[string]any{"turnId": "t2", "text": "again"}, "2026-12-05T09:00:03Z"},
+		cloudFakeEvent{4, "chat.turn_aborted", map[string]any{"turnId": "t2", "error": "model refused"}, "2026-12-05T09:00:04Z"})
+	if out, err = f.run(t, "session", "wait", "s1"); ExitCode(err) != 1 || !strings.Contains(err.Error(), "failed: model refused") {
+		t.Fatalf("a failed turn: exit %d, out %q, err %v", ExitCode(err), out, err)
+	}
+	wantOutput(t, out, "s1: turn_failed")
 }
 
 func TestCloudRefusesWhatItCannotRun(t *testing.T) {

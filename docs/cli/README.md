@@ -252,7 +252,7 @@ this grant is read, and session.send needs operate
 | Exit | Meaning |
 | --- | --- |
 | `0` | The command succeeded. A task can still be `queued` or `running`: read its `status` before going on. |
-| `1` | Failed. Also: `ao session wait` and `ao send --wait` on a session that was terminated, failed to start or reports no activity. |
+| `1` | Failed. Also: `ao session wait` and `ao send --wait` when the agent's turn failed, or on a session that was terminated, failed to start or reports no activity. |
 | `2` | Wrong usage, including an unknown catalog action. |
 | `3` | A person must act: the session waits for an answer or an approval. |
 | `4` | Still going when the wait ended. Do not start it again. |
@@ -276,7 +276,9 @@ action answers with a body.
 - `ao task ... --json` prints `{status, taskId, sessionIds, reason, fix}`.
 - `ao send --wait --json` prints `{sessionId, wait, reply}`, where `reply` is
   the agent's answer. It prints the object also when the wait ends with exit
-  `3` or `4`, but without `reply`: check the exit code and `wait` first.
+  `1`, `3` or `4`, but without `reply`: check the exit code and `wait` first.
+  When the agent's turn failed, `wait.state` is `turn_failed` and the error is
+  on stderr.
 - `ao session delete` and `ao session cleanup` ask a question, so `--json`
   needs `--yes` (or `--dry-run` for cleanup).
 
