@@ -1316,6 +1316,8 @@
 	"inspector.git.diverged": "{{ahead}} por enviar · {{behind}} nuevos en el remoto",
 	"pr.labels": "Etiquetas",
 	"pr.checks.more": "+{{count}} más",
+	"pr.checks.failingOnly": "Solo se muestran las comprobaciones fallidas de este PR.",
+	"pr.checks.showFewer": "Mostrar menos",
 	"pr.checks.status.failed": "fallida",
 	"pr.checks.status.running": "en curso",
 	"pr.checks.status.passed": "superada",

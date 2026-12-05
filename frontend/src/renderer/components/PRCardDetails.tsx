@@ -35,7 +35,38 @@ export const checkTone: Record<Check["status"], { className: string; key: "faile
 };
 
 export function sortedChecks(checks: Check[]): Check[] {
-	return [...checks].sort((a, b) => checkOrder[a.status] - checkOrder[b.status] || a.name.localeCompare(b.name));
+	return [...checks].sort((a, b) =>
+		checkOrder[a.status] - checkOrder[b.status] || a.name.localeCompare(b.name) || (a.url ?? "").localeCompare(b.url ?? ""));
+}
+
+/**
+ * The checks a PR can name: every check when the daemon lists them, otherwise
+ * the failures the summary carries. A cloud PR's summary lists only its
+ * failures, so `complete` is false there and the list says so. The failures
+ * count whatever CI's state: a cancelled run with no replacement leaves CI
+ * "unknown" and is listed there.
+ */
+export function listedChecks(pr: SessionPRSummary): { checks: Check[]; complete: boolean } {
+	const all = pr.ci.checks ?? [];
+	if (all.length > 0) return { checks: all, complete: true };
+	const failing = pr.ci.failingChecks;
+	return { checks: failing.map((check) => ({ name: check.name, status: check.status, url: check.url })), complete: failing.length === 0 };
+}
+
+/**
+ * Row keys for a list of checks, in order. Two workflows can run a job with the
+ * same name, so a key is the name and run URL; only an exact repeat of both gets
+ * a count. Keys don't hold a row's position, so a reorder moves rows rather than
+ * remounting them, and a focused link keeps its focus.
+ */
+export function checkKeys(checks: Check[]): string[] {
+	const seen = new Map<string, number>();
+	return checks.map((check) => {
+		const identity = `${check.name}\u0000${check.url ?? ""}`;
+		const repeat = seen.get(identity) ?? 0;
+		seen.set(identity, repeat + 1);
+		return repeat === 0 ? identity : `${identity}\u0000${repeat}`;
+	});
 }
 
 /**
@@ -77,7 +108,7 @@ export function PRLabels({ pr }: { pr: SessionPRSummary }) {
  */
 export function PRChecksGroups({ pr }: { pr: SessionPRSummary }) {
 	const { t } = useTranslation();
-	const checks = pr.ci.checks ?? [];
+	const { checks, complete } = listedChecks(pr);
 	const checksUrl = prChecksUrl(pr);
 	if (checks.length === 0) return null;
 	const inState = (states: PRCheckState[]) => sortedChecks(checks.filter((check) => states.includes(prCheckState[check.status])));
@@ -99,6 +130,8 @@ export function PRChecksGroups({ pr }: { pr: SessionPRSummary }) {
 					state={group.key}
 				/>
 			))}
+			{/* Only the failures are known here: say so rather than imply they are all the checks. */}
+			{complete ? null : <p className="m-0 text-passive" data-testid="pr-checks-failing-only">{t("pr.checks.failingOnly")}</p>}
 		</div>
 	);
 }
@@ -137,13 +170,15 @@ function PRChecksFold({ checks, checksUrl, defaultOpen, label, state }: { checks
 function PRCheckList({ checks, checksUrl, className, emphasis = false }: { checks: Check[]; checksUrl?: string; className?: string; emphasis?: boolean }) {
 	const { t } = useTranslation();
 	const hidden = checks.length - PR_CHECKS_SHOWN;
+	const shown = checks.slice(0, PR_CHECKS_SHOWN);
+	const keys = checkKeys(shown);
 	return (
 		<ul className={cn("m-0 flex min-w-0 list-none flex-col p-0", className)}>
-			{checks.slice(0, PR_CHECKS_SHOWN).map((check) => {
+			{shown.map((check, index) => {
 				const state = prCheckState[check.status];
 				const name = <span className="min-w-0 truncate">{check.name}</span>;
 				return (
-					<li className={cn(rowClass, emphasis ? "text-foreground" : "text-muted-foreground")} key={check.name}>
+					<li className={cn(rowClass, emphasis ? "text-foreground" : "text-muted-foreground")} key={keys[index]}>
 						<CheckStateGlyph state={state} />
 						{check.url ? <ProductExternalLink className={linkClass} href={check.url}>{name}</ProductExternalLink> : name}
 						{/* The glyph shows the state; the word is read out. */}
