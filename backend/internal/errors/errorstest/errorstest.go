@@ -6,10 +6,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 )
 
-const modulePrefix = "github.com/aoagents/agent-orchestrator/backend/internal/"
+const modulePrefix = "github.com/OrchestratorInc/agent-orchestrator/backend/internal/"
 
 // RequireOriginStack fails t unless err's outermost recorded stack starts in pkg,
 // a path relative to backend/internal such as "service/chat".

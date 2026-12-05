@@ -3,9 +3,9 @@ package specgen
 import (
 	"net/http"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
-	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
-	botsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/bot"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/httpd/controllers"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/httpd/envelope"
+	botsvc "github.com/OrchestratorInc/agent-orchestrator/backend/internal/service/bot"
 )
 
 // botFolderOperations declares /bots/folders: what a picked folder is, making

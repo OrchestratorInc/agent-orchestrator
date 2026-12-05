@@ -4,13 +4,13 @@ import (
 	"context"
 	"log/slog"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	automationobserver "github.com/aoagents/agent-orchestrator/backend/internal/observe/automations"
-	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
-	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	automationsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/automation"
-	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
-	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
+	automationobserver "github.com/OrchestratorInc/agent-orchestrator/backend/internal/observe/automations"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/observe/sentryobs"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
+	automationsvc "github.com/OrchestratorInc/agent-orchestrator/backend/internal/service/automation"
+	sessionsvc "github.com/OrchestratorInc/agent-orchestrator/backend/internal/service/session"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/storage/sqlite"
 )
 
 // startAutomations builds the service synchronously (API handlers need it) and

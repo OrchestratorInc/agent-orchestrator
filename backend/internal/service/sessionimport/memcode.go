@@ -11,10 +11,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/memcode"
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/memcode"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
 )
 
 var memcodeImportID = regexp.MustCompile(`^sess_([0-9a-f]{8}|[0-9a-f]{16})$`)
