@@ -78,6 +78,11 @@ var ErrReconnecting = errors.New("browser runtime is reconnecting")
 // answering liveness pings.
 var ErrUnresponsive = errors.New("browser runtime is unresponsive")
 
+// ErrProtocolUpgradeRequired indicates that the connected desktop runtime speaks
+// an older wire protocol that does not support the requested action (such as
+// protocol v4 mid-run approval checks for "run").
+var ErrProtocolUpgradeRequired = errors.New("browser runtime protocol upgrade required")
+
 // livenessConfig tunes the broker heartbeat. A runtime whose desktop process
 // wedged (busy event loop, system sleep, wedged network stack) keeps its
 // socket open but stops answering pings, so the stall check — not the socket
@@ -367,6 +372,10 @@ func (b *Broker) Execute(ctx context.Context, sessionID domain.SessionID, action
 		}
 		b.mu.Lock()
 		if b.conn == conn {
+			if action == "run" && b.protocolVersion < ProtocolVersion {
+				b.mu.Unlock()
+				return Result{}, ErrProtocolUpgradeRequired
+			}
 			b.pending[requestID] = &pendingCommand{
 				ch:        resultCh,
 				conn:      conn,

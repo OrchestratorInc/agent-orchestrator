@@ -2,7 +2,9 @@ package browser
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"net"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -17,6 +19,7 @@ type protocolRuntime struct {
 	status   browserruntime.Status
 	lastAct  string
 	lastArgs map[string]interface{}
+	execErr  error
 }
 
 func (r *protocolRuntime) Status() browserruntime.Status {
@@ -31,6 +34,9 @@ func (r *protocolRuntime) Execute(
 ) (browserruntime.Result, error) {
 	r.lastAct = action
 	r.lastArgs = args
+	if r.execErr != nil {
+		return browserruntime.Result{}, r.execErr
+	}
 	return browserruntime.Result{RequestID: "run-1", Value: map[string]interface{}{"ok": true}}, nil
 }
 
@@ -171,12 +177,87 @@ func TestRunActionValidationTargetAndProtocolGuards(t *testing.T) {
 	}
 	panel.status.ProtocolVersion = browserruntime.ProtocolVersion
 
+	// If an older peer wins the race inside Broker.Execute after the early Status()
+	// check saw v4, Service.Execute still maps ErrProtocolUpgradeRequired cleanly.
+	panel.execErr = browserruntime.ErrProtocolUpgradeRequired
+	if _, _, err := svc.Execute(context.Background(), "s1", token, "run", map[string]interface{}{"code": "1"}); apiErrorCode(err) != "BROWSER_RUNTIME_UPGRADE_REQUIRED" {
+		t.Fatalf("race v3 peer err = %v, want BROWSER_RUNTIME_UPGRADE_REQUIRED", err)
+	}
+	panel.execErr = nil
+
 	// Chrome mode rejects run cleanly.
 	if err := targets.Set("s1", TargetChrome); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := svc.Execute(context.Background(), "s1", token, "run", map[string]interface{}{"code": "1"}); apiErrorCode(err) != "BROWSER_REPL_CHROME_UNSUPPORTED" {
 		t.Fatalf("chrome mode err = %v, want BROWSER_REPL_CHROME_UNSUPPORTED", err)
+	}
+}
+
+func TestServiceExecuteRunRejectsV3PeerConnectingDuringReconnectWindow(t *testing.T) {
+	broker := browserruntime.New(nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = broker.Serve(ctx, ln) }()
+
+	svc, _, token := newRunTestService(t, broker, "proj-1")
+
+	// Start Service.Execute("run") while no peer is connected yet:
+	// the early Status() guard sees Connected==false and enters Broker.Execute.
+	errCh := make(chan error, 1)
+	go func() {
+		_, _, execErr := svc.Execute(ctx, "s1", token, "run", map[string]interface{}{"code": "console.log('hi')"})
+		errCh <- execErr
+	}()
+
+	// Connect an older protocol-v3 desktop peer while Execute is waiting.
+	conn, err := net.Dial("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	enc := json.NewEncoder(conn)
+	dec := json.NewDecoder(conn)
+
+	if err := enc.Encode(map[string]any{
+		"type":    "hello",
+		"version": 3,
+		"client":  "desktop-old",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var ack map[string]any
+	if err := dec.Decode(&ack); err != nil {
+		t.Fatal(err)
+	}
+	if ack["type"] != "hello-ok" {
+		t.Fatalf("handshake ack = %#v, want hello-ok", ack)
+	}
+
+	// Listen briefly on the v3 peer socket: it must NOT receive any "run" command.
+	receivedCh := make(chan map[string]any, 1)
+	go func() {
+		_ = conn.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
+		var msg map[string]any
+		if err := dec.Decode(&msg); err == nil {
+			receivedCh <- msg
+		}
+	}()
+
+	select {
+	case msg := <-receivedCh:
+		t.Fatalf("v3 peer received frame over the wire when it should have been rejected: %#v", msg)
+	case execErr := <-errCh:
+		if apiErrorCode(execErr) != "BROWSER_RUNTIME_UPGRADE_REQUIRED" {
+			t.Fatalf("Service.Execute(run) err = %v, want BROWSER_RUNTIME_UPGRADE_REQUIRED", execErr)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for Service.Execute(run)")
 	}
 }
 

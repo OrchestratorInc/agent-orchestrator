@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -1082,5 +1083,42 @@ func TestBrokerCancelSessionCancelsActiveCommandsSkipsDestroyAndCancelsApproval(
 		}
 	case <-time.After(browserRuntimeTestTimeout()):
 		t.Fatal("session-2 Execute did not complete")
+	}
+}
+
+type writeDetectConn struct {
+	net.Conn
+	wrote bool
+}
+
+func (c *writeDetectConn) Write(p []byte) (int, error) {
+	c.wrote = true
+	return len(p), nil
+}
+
+func TestBrokerExecuteRunRequiresProtocolV4UnderLock(t *testing.T) {
+	for _, version := range []int{2, 3} {
+		t.Run(fmt.Sprintf("v%d", version), func(t *testing.T) {
+			broker := New(slog.Default())
+			serverConn, clientConn := net.Pipe()
+			defer func() {
+				_ = serverConn.Close()
+				_ = clientConn.Close()
+			}()
+
+			conn := &writeDetectConn{Conn: serverConn}
+			broker.mu.Lock()
+			broker.conn = conn
+			broker.protocolVersion = version
+			broker.mu.Unlock()
+
+			_, err := broker.Execute(context.Background(), "session-1", "run", map[string]interface{}{"code": "1"})
+			if !errors.Is(err, ErrProtocolUpgradeRequired) {
+				t.Fatalf("Execute(run) on v%d error = %v, want ErrProtocolUpgradeRequired", version, err)
+			}
+			if conn.wrote {
+				t.Fatalf("Execute(run) wrote to v%d peer", version)
+			}
+		})
 	}
 }

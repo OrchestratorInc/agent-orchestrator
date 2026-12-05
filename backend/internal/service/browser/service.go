@@ -172,6 +172,12 @@ func (s *Service) Execute(
 		// "run" skips top-level preflight because every consequential step inside
 		// the script is gated dynamically via browser.sock v4 approval-check.
 		result, err := rt.Execute(ctx, sessionID, action, validated)
+		if errors.Is(err, browserruntime.ErrProtocolUpgradeRequired) {
+			return browserruntime.Result{}, action, apierr.Unavailable(
+				"BROWSER_RUNTIME_UPGRADE_REQUIRED",
+				"Update or restart Orchestrator desktop to use ao browser run",
+			)
+		}
 		return result, action, err
 	}
 	// Consequential actions (pay, send, post, delete...) wait for the user.
