@@ -13562,4 +13562,3 @@ func TestLaunchBinaryUnwrapsProviderEnvWrapper(t *testing.T) {
 		t.Fatalf("launchBinary = %q, %v; want the wrapped agent", got, ok)
 	}
 }
-
