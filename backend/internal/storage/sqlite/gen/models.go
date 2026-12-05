@@ -1138,6 +1138,13 @@ type UsageBinding struct {
 	ProviderHint   string
 }
 
+type UsageBrowserToolCount struct {
+	SessionID string
+	Family    string
+	Count     int64
+	FirstAt   time.Time
+}
+
 type UsageCodexPendingChild struct {
 	BindingID       int64
 	NativeSessionID string
