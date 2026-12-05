@@ -134,6 +134,10 @@ func TestClaudeSignedInServerIsReported(t *testing.T) {
 		t.Fatalf("a new error = %+v", event)
 	}
 	conv.handleNotification(claudeMCPServersMethod, retried)
+	conv.handleNotification(claudeMCPServersMethod, []byte(`{"sessionId":"claude-session","mcp_servers":[{"name":"tracker","status":"needs-auth","error":"The sign-in timed out. Start again.","failureReason":"signInFailed"}]}`))
+	if event := <-conv.events; event.MCPServers[0] != (ports.ChatMCPServer{Name: "tracker", Status: "needs-auth", Error: "The sign-in timed out. Start again.", FailureReason: "signInFailed"}) {
+		t.Fatalf("an expired sign-in = %+v", event)
+	}
 	select {
 	case extra := <-conv.events:
 		t.Fatalf("an unchanged or foreign list was reported: %+v", extra)

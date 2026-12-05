@@ -613,9 +613,9 @@ export function patchClaudeBackgroundTasks(adapterPath) {
 
 async function aoWatchMcpSignIn(client, sessionId, session, query, server) {
 	const deadline = Date.now() + 600000;
+	let statuses = [];
 	while (Date.now() < deadline && !session.queryClosed && session.query === query) {
 		await new Promise(resolve => setTimeout(resolve, 1000));
-		let statuses;
 		try {
 			statuses = await query.mcpServerStatus();
 		} catch {
@@ -629,6 +629,14 @@ async function aoWatchMcpSignIn(client, sessionId, session, query, server) {
 		}).catch(() => {});
 		return;
 	}
+	if (session.queryClosed || session.query !== query) return;
+	await client.extNotification("_ao/session/mcp_servers", {
+		sessionId,
+		mcp_servers: [
+			...statuses.filter(item => item.name !== server).map(({ name, status, error }) => ({ name, status, error })),
+			{ name: server, status: "needs-auth", error: "The sign-in timed out. Start again.", failureReason: "signInFailed" },
+		],
+	}).catch(() => {});
 }
 
 export function patchClaudeMcpSignIn(adapterPath) {
