@@ -182,13 +182,15 @@ export function useComposerLease({ client, orgId, sessionId, userId, live, canWr
 		const edited = text !== draftRef.current;
 		draftRef.current = text;
 		caretRef.current = caret;
-		if (!shared) return;
+		// Let go even once everyone else has left: the lease keeps its draft
+		// until released, and whoever opens the session next would see it.
 		if (text.trim() === "") {
 			// Released here, it could pass to the next in line before the send
 			// lands, which the server would then refuse as from a stale grant.
 			if (!sendingRef.current && holding && epoch !== undefined && orgId) void run(() => client.releaseComposer(orgId, sessionId, epoch));
 			return;
 		}
+		if (!shared) return;
 		sendingRef.current = false;
 		if (edited) typedRef.current = true;
 		if (holding) scheduleDraft();
