@@ -36,6 +36,26 @@ const (
 	relayErrorCode  = -32000
 )
 
+// mcpRequest, mcpError and mcpResponse are the JSON-RPC fields the relay
+// reads to route and answer messages it passes through.
+type mcpRequest struct {
+	ID     json.RawMessage `json:"id"`
+	Method string          `json:"method"`
+	Params json.RawMessage `json:"params"`
+}
+
+type mcpError struct {
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+}
+
+type mcpResponse struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id"`
+	Result  any             `json:"result,omitempty"`
+	Error   *mcpError       `json:"error,omitempty"`
+}
+
 type relay struct {
 	target, authorization string
 	client                *http.Client

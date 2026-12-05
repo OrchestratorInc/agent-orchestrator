@@ -9,14 +9,13 @@ package sessionmanager
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/workspace/botrepos"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/OrchestratorInc/agent-orchestrator/backend/internal/process"
 )
@@ -200,15 +199,15 @@ func (m *Manager) isBotSpawn(ctx context.Context, cfg *ports.SpawnConfig) (bool,
 	if cfg.Fork != nil && cfg.Fork.SourceSessionID != "" {
 		source, ok, err := m.store.GetSession(ctx, cfg.Fork.SourceSessionID)
 		if err != nil {
-			return false, fmt.Errorf("load fork source %s: %w", cfg.Fork.SourceSessionID, err)
+			return false, errors.Errorf("load fork source %s: %w", cfg.Fork.SourceSessionID, err)
 		}
 		if ok && m.isBotSession(source) {
-			return false, fmt.Errorf("fork: %w", ErrBotSessionUnsupported)
+			return false, errors.Errorf("fork: %w", ErrBotSessionUnsupported)
 		}
 	}
 	if cfg.ProjectID != "" {
 		if cfg.BotID != "" || cfg.Kind == domain.KindBot {
-			return false, fmt.Errorf("%w: a bot session has no project", ErrBotSpawnInvalid)
+			return false, errors.Errorf("%w: a bot session has no project", ErrBotSpawnInvalid)
 		}
 		if len(cfg.BotRepoNames) > 0 {
 			return false, ErrBotRepoOutsideBot
@@ -218,7 +217,7 @@ func (m *Manager) isBotSpawn(ctx context.Context, cfg *ports.SpawnConfig) (bool,
 	if cfg.ParentSessionID != "" {
 		parent, ok, err := m.store.GetSession(ctx, cfg.ParentSessionID)
 		if err != nil {
-			return false, fmt.Errorf("load parent session %s: %w", cfg.ParentSessionID, err)
+			return false, errors.Errorf("load parent session %s: %w", cfg.ParentSessionID, err)
 		}
 		parentBot := domain.BotID("")
 		if ok && parent.ProjectID == "" {
@@ -228,14 +227,14 @@ func (m *Manager) isBotSpawn(ctx context.Context, cfg *ports.SpawnConfig) (bool,
 			// A worker inherits its bot's environment, so a plain `ao spawn`
 			// in it would land here: only the bot's home session starts
 			// workers.
-			return false, fmt.Errorf("%w: a bot worker starts from its bot's home session, not from another worker; ask the bot", ErrBotSpawnInvalid)
+			return false, errors.Errorf("%w: a bot worker starts from its bot's home session, not from another worker; ask the bot", ErrBotSpawnInvalid)
 		}
 		switch {
 		case cfg.BotID == "":
 			cfg.BotID = parentBot
 		case cfg.BotID != parentBot:
 			// The bot comes from the parent, never from the caller alone.
-			return false, fmt.Errorf("%w: session %s is not bot %s's", ErrBotSpawnInvalid, cfg.ParentSessionID, cfg.BotID)
+			return false, errors.Errorf("%w: session %s is not bot %s's", ErrBotSpawnInvalid, cfg.ParentSessionID, cfg.BotID)
 		}
 	}
 	if cfg.BotID == "" && cfg.Kind != domain.KindBot {
@@ -246,7 +245,7 @@ func (m *Manager) isBotSpawn(ctx context.Context, cfg *ports.SpawnConfig) (bool,
 	}
 	if cfg.Kind != domain.KindBot && cfg.ParentSessionID == "" {
 		// A worker's bot comes from its parent, never from the caller alone.
-		return false, fmt.Errorf("%w: a bot worker starts from its bot's home session", ErrBotSpawnInvalid)
+		return false, errors.Errorf("%w: a bot worker starts from its bot's home session", ErrBotSpawnInvalid)
 	}
 	return true, nil
 }
@@ -258,17 +257,17 @@ func (m *Manager) resolveBotSpawn(ctx context.Context, cfg ports.SpawnConfig) (b
 		return botSpawn{}, ErrBotsUnavailable
 	}
 	if cfg.BotID == "" {
-		return botSpawn{}, fmt.Errorf("%w: no bot named", ErrBotSpawnInvalid)
+		return botSpawn{}, errors.Errorf("%w: no bot named", ErrBotSpawnInvalid)
 	}
 	if cfg.TaskPreparation != "" || cfg.Fork != nil || cfg.Transfer != nil || cfg.AutomationRunID != nil {
-		return botSpawn{}, fmt.Errorf("%w: prepared, forked, moved and scheduled sessions are not bot sessions yet", ErrBotSpawnInvalid)
+		return botSpawn{}, errors.Errorf("%w: prepared, forked, moved and scheduled sessions are not bot sessions yet", ErrBotSpawnInvalid)
 	}
 	if strings.TrimSpace(cfg.Branch) != "" {
-		return botSpawn{}, fmt.Errorf("%w: a bot session's branch is chosen by the bot", ErrBotSpawnInvalid)
+		return botSpawn{}, errors.Errorf("%w: a bot session's branch is chosen by the bot", ErrBotSpawnInvalid)
 	}
 	bot, found, err := bots.GetBot(ctx, cfg.BotID)
 	if err != nil {
-		return botSpawn{}, fmt.Errorf("load bot %s: %w", cfg.BotID, err)
+		return botSpawn{}, errors.Errorf("load bot %s: %w", cfg.BotID, err)
 	}
 	if !found {
 		return botSpawn{}, domain.ErrBotNotFound
@@ -277,17 +276,17 @@ func (m *Manager) resolveBotSpawn(ctx context.Context, cfg ports.SpawnConfig) (b
 	switch cfg.Kind {
 	case domain.KindBot:
 		if len(cfg.BotRepoNames) > 0 {
-			return botSpawn{}, fmt.Errorf("%w: a bot's home session gets all of the bot's repos", ErrBotSpawnInvalid)
+			return botSpawn{}, errors.Errorf("%w: a bot's home session gets all of the bot's repos", ErrBotSpawnInvalid)
 		}
 		if out.repos, err = bots.ListBotRepos(ctx, bot.ID); err != nil {
-			return botSpawn{}, fmt.Errorf("load repos of bot %s: %w", bot.ID, err)
+			return botSpawn{}, errors.Errorf("load repos of bot %s: %w", bot.ID, err)
 		}
 	case domain.KindWorker:
 		if out.repos, err = m.allowedBotRepos(ctx, bots, bot.ID, cfg.BotRepoNames); err != nil {
 			return botSpawn{}, err
 		}
 	default:
-		return botSpawn{}, fmt.Errorf("%w: a bot starts %q sessions only from its home session", ErrBotSpawnInvalid, cfg.Kind)
+		return botSpawn{}, errors.Errorf("%w: a bot starts %q sessions only from its home session", ErrBotSpawnInvalid, cfg.Kind)
 	}
 	return out, nil
 }
@@ -311,7 +310,7 @@ func (m *Manager) allowedBotRepos(ctx context.Context, bots botStore, botID doma
 		seen[name] = true
 		repo, found, err := bots.GetBotRepoByName(ctx, botID, name)
 		if err != nil {
-			return nil, fmt.Errorf("load repo %s of bot %s: %w", name, botID, err)
+			return nil, errors.Errorf("load repo %s of bot %s: %w", name, botID, err)
 		}
 		if !found {
 			return nil, m.botRepoError(ctx, bots, botID, ErrBotRepoNotAllowed, name)
@@ -330,7 +329,7 @@ func (m *Manager) allowedBotRepos(ctx context.Context, bots botStore, botID doma
 func (m *Manager) defaultBotRepos(ctx context.Context, bots botStore, botID domain.BotID) ([]domain.BotRepo, error) {
 	all, err := bots.ListBotRepos(ctx, botID)
 	if err != nil {
-		return nil, fmt.Errorf("load repos of bot %s: %w", botID, err)
+		return nil, errors.Errorf("load repos of bot %s: %w", botID, err)
 	}
 	switch len(all) {
 	case 0:
@@ -345,7 +344,7 @@ func (m *Manager) defaultBotRepos(ctx context.Context, bots botStore, botID doma
 	for _, repo := range all {
 		names = append(names, repo.Name)
 	}
-	return nil, fmt.Errorf("%w: this bot's workers start on its repos; name the ones the task needs with --repo (this bot's repos: %s)", ErrBotSpawnInvalid, strings.Join(names, ", "))
+	return nil, errors.Errorf("%w: this bot's workers start on its repos; name the ones the task needs with --repo (this bot's repos: %s)", ErrBotSpawnInvalid, strings.Join(names, ", "))
 }
 
 func hasName(names []string) bool {
@@ -366,7 +365,7 @@ var ErrBotRepoBroken = errors.New("repo is no longer usable")
 // any folder or row is made for the worker.
 func checkBotRepoFolder(ctx context.Context, repo domain.BotRepo) error {
 	broken := func(why string) error {
-		return fmt.Errorf("%w: %q %s (%s). Remove it and add it again in the bot's side panel", ErrBotRepoBroken, repo.Name, why, repo.Path)
+		return errors.Errorf("%w: %q %s (%s). Remove it and add it again in the bot's side panel", ErrBotRepoBroken, repo.Name, why, repo.Path)
 	}
 	if info, err := os.Stat(repo.Path); err != nil || !info.IsDir() {
 		return broken("is missing")
@@ -392,7 +391,7 @@ func (m *Manager) botRepoError(ctx context.Context, bots botStore, botID domain.
 	if len(names) > 0 {
 		has = strings.Join(names, ", ")
 	}
-	return fmt.Errorf("%w: %q (this bot's repos: %s)", base, name, has)
+	return errors.Errorf("%w: %q (this bot's repos: %s)", base, name, has)
 }
 
 // sessionSource rebuilds an existing bot session's source from its bot as it
@@ -411,14 +410,14 @@ func (m *Manager) sessionSource(ctx context.Context, rec domain.SessionRecord) (
 	}
 	bot, found, err := bots.GetBot(ctx, rec.BotID)
 	if err != nil {
-		return SessionSource{}, fmt.Errorf("load bot %s: %w", rec.BotID, err)
+		return SessionSource{}, errors.Errorf("load bot %s: %w", rec.BotID, err)
 	}
 	if !found {
 		return SessionSource{}, domain.ErrBotNotFound
 	}
 	all, err := bots.ListBotRepos(ctx, rec.BotID)
 	if err != nil {
-		return SessionSource{}, fmt.Errorf("load repos of bot %s: %w", rec.BotID, err)
+		return SessionSource{}, errors.Errorf("load repos of bot %s: %w", rec.BotID, err)
 	}
 	repos := all
 	if rec.Kind != domain.KindBot {
@@ -434,7 +433,7 @@ func (m *Manager) sessionSource(ctx context.Context, rec domain.SessionRecord) (
 				// Unreadable is not "never worked there": refuse, so a
 				// restore can be retried once the repo is back, instead of
 				// resuming the worker without it.
-				return SessionSource{}, fmt.Errorf("%w: repo %s: %w", ErrBotRepoUnavailable, repo.Name, err)
+				return SessionSource{}, errors.Errorf("%w: repo %s: %w", ErrBotRepoUnavailable, repo.Name, err)
 			}
 			if has {
 				repos = append(repos, repo)

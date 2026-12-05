@@ -1513,6 +1513,158 @@ func TestCISummaryUnknownConclusionBlocksPassing(t *testing.T) {
 	}
 }
 
+// Skipped checks count as success, as they do in GitHub's rollup. A head whose
+// current checks were all skipped (a draft PR, path filters, a guard job) used
+// to fall through to CIUnknown, which the PR view shows as "Checks unknown".
+func TestCISummarySkippedChecks(t *testing.T) {
+	inProgress := actionsCheckRun("CI", "build", "", 7)
+	inProgress["status"] = "IN_PROGRESS"
+	cases := []struct {
+		name       string
+		rollup     string
+		nodes      []any
+		hasNext    bool
+		wantLegacy domain.CIState
+		wantSCM    domain.CIState
+		wantChecks int
+	}{
+		{
+			name:       "a single skipped check is passing",
+			rollup:     "SUCCESS",
+			nodes:      []any{actionsCheckRun("CI", "rerun", "SKIPPED", 1)},
+			wantLegacy: domain.CIPassing, wantSCM: domain.CIPassing, wantChecks: 1,
+		},
+		{
+			name:   "several skipped checks are passing",
+			rollup: "SUCCESS",
+			nodes: []any{
+				actionsCheckRun("Go", "lint", "SKIPPED", 1),
+				actionsCheckRun("Frontend", "vitest", "SKIPPED", 2),
+			},
+			wantLegacy: domain.CIPassing, wantSCM: domain.CIPassing, wantChecks: 2,
+		},
+		{
+			// STALE means the check never finished, so it is not a success.
+			name:       "a stale-only head stays unknown",
+			rollup:     "SUCCESS",
+			nodes:      []any{actionsCheckRun("Go", "lint", "STALE", 1)},
+			wantLegacy: domain.CIUnknown, wantSCM: domain.CIUnknown, wantChecks: 1,
+		},
+		{
+			name:   "a stale check beside a passed check does not block passing",
+			rollup: "SUCCESS",
+			nodes: []any{
+				actionsCheckRun("Go", "lint", "STALE", 1),
+				actionsCheckRun("Go", "test", "SUCCESS", 2),
+			},
+			wantLegacy: domain.CIPassing, wantSCM: domain.CIPassing, wantChecks: 2,
+		},
+		{
+			name:   "a stale check beside a skipped check is passing",
+			rollup: "SUCCESS",
+			nodes: []any{
+				actionsCheckRun("Go", "lint", "STALE", 1),
+				actionsCheckRun("Go", "test", "SKIPPED", 2),
+			},
+			wantLegacy: domain.CIPassing, wantSCM: domain.CIPassing, wantChecks: 2,
+		},
+		{
+			name:   "skipped and passed checks are passing",
+			rollup: "SUCCESS",
+			nodes: []any{
+				actionsCheckRun("Go", "lint", "SKIPPED", 1),
+				actionsCheckRun("Go", "test", "SUCCESS", 2),
+			},
+			wantLegacy: domain.CIPassing, wantSCM: domain.CIPassing, wantChecks: 2,
+		},
+		{
+			// The rollup still counts the superseded failure, so it must not
+			// decide the verdict for a head whose current run only skipped.
+			name:   "a skipped rerun of a superseded failure is passing",
+			rollup: "FAILURE",
+			nodes: []any{
+				actionsCheckRunAt("CI", "rerun", "FAILURE", 10, 1, 1),
+				actionsCheckRunAt("CI", "rerun", "SKIPPED", 20, 2, 1),
+			},
+			wantLegacy: domain.CIPassing, wantSCM: domain.CIPassing, wantChecks: 1,
+		},
+		{
+			name:   "skipped beside a running check is pending",
+			rollup: "PENDING",
+			nodes: []any{
+				actionsCheckRun("Go", "lint", "SKIPPED", 1),
+				inProgress,
+			},
+			wantLegacy: domain.CIPending, wantSCM: domain.CIPending, wantChecks: 2,
+		},
+		{
+			name:   "skipped beside a failed check is failing",
+			rollup: "FAILURE",
+			nodes: []any{
+				actionsCheckRun("Go", "lint", "SKIPPED", 1),
+				actionsCheckRun("Go", "test", "FAILURE", 2),
+			},
+			wantLegacy: domain.CIFailing, wantSCM: domain.CIFailing, wantChecks: 2,
+		},
+		{
+			name:   "skipped beside a check without a conclusion stays unknown",
+			rollup: "PENDING",
+			nodes: []any{
+				actionsCheckRun("Go", "lint", "SKIPPED", 1),
+				actionsCheckRun("Go", "build", "", 2),
+			},
+			wantLegacy: domain.CIUnknown, wantSCM: domain.CIUnknown, wantChecks: 2,
+		},
+		{
+			// A later page could still hold a failure; the observer then reads
+			// GitHub's aggregate state instead.
+			name:       "a paginated skipped page is not decided from the visible checks",
+			rollup:     "FAILURE",
+			nodes:      []any{actionsCheckRun("Go", "lint", "SKIPPED", 1)},
+			hasNext:    true,
+			wantLegacy: domain.CIUnknown, wantSCM: domain.CIFailing, wantChecks: 1,
+		},
+		{
+			name:       "no contexts falls back to the rollup state",
+			rollup:     "SUCCESS",
+			nodes:      []any{},
+			wantLegacy: domain.CIPassing, wantSCM: domain.CIPassing, wantChecks: 0,
+		},
+		{
+			name:       "no contexts and no rollup state is unknown",
+			rollup:     "",
+			nodes:      []any{},
+			wantLegacy: domain.CIUnknown, wantSCM: domain.CIUnknown, wantChecks: 0,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var pr map[string]any
+			basePRFixture().prData(func(m map[string]any) {
+				pr = m
+				roll := statusRollup(m)
+				roll["state"] = tc.rollup
+				roll["contexts"] = map[string]any{"nodes": tc.nodes, "pageInfo": map[string]any{"hasNextPage": tc.hasNext}}
+			})
+			if got := ciSummaryFromGraphQL(pr); got != tc.wantLegacy {
+				t.Fatalf("ciSummaryFromGraphQL = %q, want %q", got, tc.wantLegacy)
+			}
+			obs := scmObservationFromGraphQL(ports.SCMPRRef{Repo: ports.SCMRepo{Provider: "github", Host: "github.com", Owner: "octocat", Name: "hello"}, Number: 42}, pr)
+			if obs.CI.Summary != string(tc.wantSCM) {
+				t.Fatalf("observer CI summary = %q, want %q", obs.CI.Summary, tc.wantSCM)
+			}
+			if len(obs.CI.Checks) != tc.wantChecks {
+				t.Fatalf("observer checks = %#v, want %d", obs.CI.Checks, tc.wantChecks)
+			}
+			for _, ch := range obs.CI.FailedChecks {
+				if ch.Status == string(domain.PRCheckSkipped) {
+					t.Fatalf("skipped check %q reported as failed", ch.Name)
+				}
+			}
+		})
+	}
+}
+
 func TestCISummaryPreservesDifferentEventsOnSameHead(t *testing.T) {
 	for _, conclusion := range []string{"FAILURE", "CANCELLED"} {
 		t.Run(conclusion, func(t *testing.T) {

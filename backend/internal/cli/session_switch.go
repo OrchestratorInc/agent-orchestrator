@@ -205,6 +205,9 @@ func (c *commandContext) switchSessionsFrom(ctx context.Context, cmd *cobra.Comm
 		_, err := fmt.Fprintf(out, none, from)
 		return err
 	}
+	if c.dryRun {
+		return c.switchSession(ctx, out, errOut, ids[0], agent, opts)
+	}
 	var mu sync.Mutex
 	failed, unsent := 0, 0
 	var group errgroup.Group

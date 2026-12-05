@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -297,7 +298,11 @@ func (t *Tracker) List(ctx context.Context, repo domain.TrackerRepo, filter doma
 	default:
 		q.Set("state", "all")
 	}
-	if len(filter.Labels) > 0 {
+	matchLabelsHere := slices.ContainsFunc(filter.Labels, isGitLabLabelSelector)
+	switch {
+	case matchLabelsHere:
+		q.Set("labels", "Any")
+	case len(filter.Labels) > 0:
 		q.Set("labels", strings.Join(filter.Labels, ","))
 	}
 	if filter.Assignee != "" {
@@ -324,6 +329,9 @@ func (t *Tracker) List(ctx context.Context, repo domain.TrackerRepo, filter doma
 		}
 		pageIssues := make([]domain.Issue, 0, len(raw))
 		for _, r := range raw {
+			if matchLabelsHere && !hasAllLabels(r.Labels, filter.Labels) {
+				continue
+			}
 			issue := issueFromGitLab(projectPath, r)
 			issue.ID.Host = repo.Host // preserve host for round-trip
 			pageIssues = append(pageIssues, issue)
@@ -336,6 +344,23 @@ func (t *Tracker) List(ctx context.Context, repo domain.TrackerRepo, filter doma
 		path = nextPath
 	}
 	return out, nil
+}
+
+func isGitLabLabelSelector(label string) bool {
+	switch strings.ToLower(label) {
+	case "none", "any", "no+label":
+		return true
+	}
+	return false
+}
+
+func hasAllLabels(have, want []string) bool {
+	for _, w := range want {
+		if !slices.ContainsFunc(have, func(h string) bool { return strings.EqualFold(h, w) }) {
+			return false
+		}
+	}
+	return true
 }
 
 // ---------------------------------------------------------------------------

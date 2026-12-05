@@ -21,30 +21,7 @@ import (
 
 func connectorsOn(t *testing.T) *connectors.Service {
 	svc := connectors.New(t.TempDir(), "http://127.0.0.1:3001")
-	svc.SetAvailable(true)
 	return svc
-}
-
-func TestConnectorRoutesWaitForDeveloperMode(t *testing.T) {
-	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	router := httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{Connectors: connectors.New(t.TempDir(), "http://127.0.0.1:3001")}, httpd.ControlDeps{})
-	srv := httptest.NewServer(router)
-	t.Cleanup(srv.Close)
-	if status, body := connectorCall(t, srv, http.MethodGet, "/api/v1/connectors/availability", ""); status != http.StatusOK || !strings.Contains(body, `"enabled":false`) {
-		t.Fatalf("availability at start = %d %s", status, body)
-	}
-	if status, body := connectorCall(t, srv, http.MethodGet, "/api/v1/connectors", ""); status != http.StatusConflict || !strings.Contains(body, "CONNECTORS_UNAVAILABLE") {
-		t.Fatalf("list while off = %d %s", status, body)
-	}
-	if status, body := connectorCall(t, srv, http.MethodPut, "/api/v1/connectors/availability", `{}`); status != http.StatusBadRequest {
-		t.Fatalf("availability without a value = %d %s", status, body)
-	}
-	if status, body := connectorCall(t, srv, http.MethodPut, "/api/v1/connectors/availability", `{"enabled":true}`); status != http.StatusOK || !strings.Contains(body, `"enabled":true`) {
-		t.Fatalf("turn on = %d %s", status, body)
-	}
-	if status, body := connectorCall(t, srv, http.MethodGet, "/api/v1/connectors", ""); status != http.StatusOK {
-		t.Fatalf("list while on = %d %s", status, body)
-	}
 }
 
 func newConnectorTestServer(t *testing.T, lan bool) *httptest.Server {

@@ -3,13 +3,12 @@ package sessionmanager
 import (
 	"crypto/rand"
 	"encoding/hex"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 )
 
 // A bot's changed settings (repos, objective, rules) reach its home session
@@ -94,7 +93,7 @@ func (m *Manager) checkBotDir(marker string) error {
 		return err
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("%s is a symlink; a bot folder must be a real folder", filepath.Dir(marker))
+		return errors.Errorf("%s is a symlink; a bot folder must be a real folder", filepath.Dir(marker))
 	}
 	return nil
 }

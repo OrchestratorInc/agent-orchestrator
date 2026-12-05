@@ -2,13 +2,12 @@ package sessionmanager
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"maps"
 	"strings"
 
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/sessionenv"
 )
@@ -19,14 +18,14 @@ import (
 // prepared ahead, forked, moved or scheduled, and starts synchronously.
 func (m *Manager) spawnBot(ctx context.Context, cfg ports.SpawnConfig) (domain.SessionRecord, int, int, error) {
 	if cfg.RequestedMode == domain.SessionModeTUI {
-		return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: %w", ErrBotChatOnly)
+		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", ErrBotChatOnly)
 	}
 	cfg.RequestedMode = domain.SessionModeChat
 	if m.chat == nil {
-		return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: %w: chat mode is not available in this build", ports.ErrChatUnsupported)
+		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w: chat mode is not available in this build", ports.ErrChatUnsupported)
 	}
 	if cfg.RequestedOutput == domain.RequestedOutputArtifact && m.artifactDir("") == "" {
-		return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: %w", ErrArtifactOutputUnavailable)
+		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", ErrArtifactOutputUnavailable)
 	}
 	if cfg.ClientRequestID != "" {
 		existing, found, err := m.store.GetSessionByClientRequestID(ctx, cfg.ClientRequestID)
@@ -40,7 +39,7 @@ func (m *Manager) spawnBot(ctx context.Context, cfg ports.SpawnConfig) (domain.S
 	}
 	resolved, err := m.resolveBotSpawn(ctx, cfg)
 	if err != nil {
-		return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: %w", err)
+		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
 	}
 	bot := resolved.bot
 	agentChoice := botAgent(bot.Settings, cfg.Kind)
@@ -48,11 +47,11 @@ func (m *Manager) spawnBot(ctx context.Context, cfg ports.SpawnConfig) (domain.S
 		cfg.Harness = agentChoice.Harness
 	}
 	if cfg.Harness == "" {
-		return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: %w: %s", ErrBotNeedsAgent, bot.Name)
+		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w: %s", ErrBotNeedsAgent, bot.Name)
 	}
 	releaseHarness, err := m.beginHarnessUse(cfg.Harness)
 	if err != nil {
-		return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: %w", err)
+		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
 	}
 	// An async home start hands the harness to the background, which
 	// releases it when the start settles.
@@ -64,21 +63,21 @@ func (m *Manager) spawnBot(ctx context.Context, cfg ports.SpawnConfig) (domain.S
 	}()
 	asyncHome := botHomeStartsInBackground(cfg)
 	if _, ok := m.agents.Agent(cfg.Harness); !ok {
-		return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: %w: %q", ErrUnknownHarness, cfg.Harness)
+		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w: %q", ErrUnknownHarness, cfg.Harness)
 	}
 	agentConfig, err := m.botAgentConfig(ctx, cfg, agentChoice)
 	if err != nil {
-		return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: %w", err)
+		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
 	}
 	repoEnv := mergedRepoEnv(resolved.repos)
 	preflightEnv, err := m.chatPreflightEnv(cfg, repoEnv)
 	if err != nil {
-		return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: %w", err)
+		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
 	}
 	// Chat is the only interface a bot session has, so an unavailable Chat
 	// fails the spawn instead of falling back to a terminal.
 	if err := m.preflightChat(ctx, cfg.Harness, agentConfig.Permissions, preflightEnv); err != nil {
-		return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: %w", agentlaunch.RedactError(err, repoEnv))
+		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", agentlaunch.RedactError(err, repoEnv))
 	}
 	cfg.AgentConfig = agentConfig
 	cfg.AgentConfigResolved = true
@@ -284,11 +283,11 @@ func (m *Manager) botAgentConfig(ctx context.Context, cfg ports.SpawnConfig, cho
 	explicitPermissions := base.Permissions != "" || cfg.AgentConfig.Permissions != ""
 	resolved := applySpawnAgentConfig(base, cfg.AgentConfig)
 	if err := validateSpawnModel(cfg.Harness, resolved.Model); err != nil {
-		return ports.AgentConfig{}, fmt.Errorf("%w: %s", ErrUnsupportedModel, err.Error())
+		return ports.AgentConfig{}, errors.Errorf("%w: %s", ErrUnsupportedModel, err.Error())
 	}
 	if strings.TrimSpace(resolved.Effort) != "" && !botHarnessTakesEffort(cfg.Harness) {
 		if cfg.EffortOverride {
-			return ports.AgentConfig{}, fmt.Errorf("%w for harness %q", ports.ErrUnsupportedEffort, cfg.Harness)
+			return ports.AgentConfig{}, errors.Errorf("%w for harness %q", ports.ErrUnsupportedEffort, cfg.Harness)
 		}
 		resolved.Effort = ""
 	}
@@ -347,10 +346,10 @@ func (m *Manager) provisionBotRepos(ctx context.Context, src SessionSource, only
 		}
 		dir := src.Folder + "/" + repo.Name
 		if err := applySymlinks(repo.Path, dir, repo.Setup.Symlinks); err != nil {
-			return fmt.Errorf("repo %s: %w", repo.Name, err)
+			return errors.Errorf("repo %s: %w", repo.Name, err)
 		}
 		if err := runPostCreate(ctx, dir, repo.Path, repo.Setup.PostCreate, src.Env, nil); err != nil {
-			return fmt.Errorf("repo %s: %w", repo.Name, err)
+			return errors.Errorf("repo %s: %w", repo.Name, err)
 		}
 	}
 	return nil
@@ -452,7 +451,7 @@ func (m *Manager) launchBotChat(ctx context.Context, in botChatLaunch) (domain.S
 		PrepareControllerEnv: func(launchCtx context.Context, expected domain.SessionControllerOwner) (map[string]string, error) {
 			prepared, launchEnv, prepareErr := m.prepareChatControllerEnv(launchCtx, in.record, in.src.Env, expected)
 			if prepareErr != nil {
-				return nil, fmt.Errorf("%w: %w", ErrSpawnBrowser, prepareErr)
+				return nil, errors.Errorf("%w: %w", ErrSpawnBrowser, prepareErr)
 			}
 			launchEnv[sessionenv.EnvBotID] = string(in.src.Bot.ID)
 			if agent, ok := m.agents.Agent(in.cfg.Harness); ok {
@@ -506,7 +505,7 @@ func (m *Manager) launchBotChat(ctx context.Context, in botChatLaunch) (domain.S
 
 // errBotSession wraps a refusal of an operation bot sessions do not have.
 func errBotSession(operation string, id domain.SessionID) error {
-	return fmt.Errorf("%s %s: %w", operation, id, ErrBotSessionUnsupported)
+	return errors.Errorf("%s %s: %w", operation, id, ErrBotSessionUnsupported)
 }
 
 // botHomeStartsInBackground reports whether a spawn is a bot's home session
@@ -644,11 +643,11 @@ func (m *Manager) restoreBotAttachments(ctx context.Context, id domain.SessionID
 func (m *Manager) retryFailedBotStart(ctx context.Context, rec domain.SessionRecord) (RestoreResult, error) {
 	id := rec.ID
 	if m.chat == nil {
-		return RestoreResult{}, fmt.Errorf("retry start %s: %w", id, ports.ErrChatUnsupported)
+		return RestoreResult{}, errors.Errorf("retry start %s: %w", id, ports.ErrChatUnsupported)
 	}
 	src, err := m.sessionSource(ctx, rec)
 	if err != nil {
-		return RestoreResult{}, fmt.Errorf("retry start %s: %w", id, err)
+		return RestoreResult{}, errors.Errorf("retry start %s: %w", id, err)
 	}
 	var setup []string
 	for _, repo := range src.Repos {
@@ -660,7 +659,7 @@ func (m *Manager) retryFailedBotStart(ctx context.Context, rec domain.SessionRec
 	defer cancel()
 	done, ok := m.registerBotStart(id, cancel)
 	if !ok {
-		return RestoreResult{}, fmt.Errorf("retry start %s: %w", id, ErrResumeInProgress)
+		return RestoreResult{}, errors.Errorf("retry start %s: %w", id, ErrResumeInProgress)
 	}
 	defer done()
 	if _, err := m.setProvisionState(startCtx, id, domain.SessionProvisionProvisioning, ""); err != nil {

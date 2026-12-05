@@ -182,10 +182,11 @@ func (o *Observer) pollProject(ctx context.Context, project domain.ProjectRecord
 		o.logger.Warn("tracker intake: no adapter for provider", "project", project.ID, "provider", cfg.Provider, "err", err)
 		return true
 	}
-	issues, err := tracker.List(ctx, repo, domain.ListFilter{
-		State:    domain.ListOpen,
-		Assignee: cfg.Assignee,
-	})
+	filter := domain.ListFilter{State: domain.ListOpen, Assignee: cfg.Assignee}
+	if cfg.Label != "" {
+		filter.Labels = []string{cfg.Label}
+	}
+	issues, err := tracker.List(ctx, repo, filter)
 	if err != nil {
 		o.logger.Error("tracker intake: list issues failed", "project", project.ID, "repo", repo.Native, "err", err)
 		return true
@@ -227,6 +228,9 @@ func (o *Observer) pollProject(ctx context.Context, project domain.ProjectRecord
 }
 
 func issueMatchesConfig(issue domain.Issue, cfg domain.TrackerIntakeConfig) bool {
+	if label := strings.TrimSpace(cfg.Label); label != "" && !containsFold(issue.Labels, label) {
+		return false
+	}
 	assignee := strings.TrimSpace(cfg.Assignee)
 	switch {
 	case assignee == "":

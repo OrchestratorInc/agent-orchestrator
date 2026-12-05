@@ -42,6 +42,7 @@ type spawnOptions struct {
 	noTakeover      bool
 	review          bool
 	skipAgentCheck  bool
+	json            bool
 	trackerProvider string
 	// repos are a bot's repos the worker works in. The bot is the calling
 	// session's; the daemon refuses repos that are not its own.
@@ -273,6 +274,14 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 			if displayName == "" {
 				displayName = name
 			}
+			if opts.json {
+				res.Session.DisplayName = displayName
+				return writeJSON(out, struct {
+					spawnResult
+					ClaimedPR     string `json:"claimedPr,omitempty"`
+					BranchChanged bool   `json:"branchChanged,omitempty"`
+				}{res, claimed, claim.BranchChanged})
+			}
 			if _, err := fmt.Fprintf(out, "spawned session %s %q (%s)%s%s\n", res.Session.ID, displayName, res.Session.Status, claimLabel, promptSize); err != nil {
 				return err
 			}
@@ -312,6 +321,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 	f.BoolVar(&opts.noTakeover, "no-takeover", false, "Refuse if another active session owns the claimed PR (requires --claim-pr)")
 	f.BoolVar(&opts.review, "review", false, "Claim the PR to review it, not work on it: start with automatic CI and review-comment fixing and native auto-review off; implies --no-takeover (requires --claim-pr)")
 	f.BoolVar(&opts.skipAgentCheck, "skip-agent-check", false, "Skip CLI readiness warnings (the daemon still validates launch readiness)")
+	f.BoolVar(&opts.json, "json", false, "Output as JSON")
 	return cmd
 }
 

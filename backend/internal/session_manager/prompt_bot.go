@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/skillassets"
 )
 
@@ -276,7 +277,7 @@ func (m *Manager) botSystemPrompt(ctx context.Context, src SessionSource, id dom
 	if bots, ok := m.botStore(); ok {
 		repos, err := bots.ListBotRepos(ctx, src.Bot.ID)
 		if err != nil {
-			return "", fmt.Errorf("load repos of bot %s: %w", src.Bot.ID, err)
+			return "", errors.Errorf("load repos of bot %s: %w", src.Bot.ID, err)
 		}
 		all = repos
 	}

@@ -66,7 +66,9 @@ func NewRouterWithControl(cfg config.Config, log *slog.Logger, termMgr *terminal
 	r.Use(caller.Middleware)
 	r.Use(requestLogger(log, deps.Telemetry))
 	r.Use(recoverTelemetry(log, deps.Telemetry))
-	r.Use(newAccessGate(deps.Access, r, deps.Sessions).middleware)
+	gate := newAccessGate(deps.Access, r, deps.Sessions)
+	api.access.Check = gate.check
+	r.Use(gate.middleware)
 	// Account-management and computer-use routes retain their exact
 	// renderer-only boundary, even for authenticated LAN callers, and so do
 	// mobile controls. Check before CORS can answer a preflight.

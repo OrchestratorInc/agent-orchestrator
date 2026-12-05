@@ -360,6 +360,11 @@ type Controller struct {
 	// turnlessPlanItemID keys the plan row of the agent's current run of work
 	// outside any turn; see planItemID. Cleared when an event names a turn.
 	turnlessPlanItemID string
+	// planWorked holds, per plan row, the steps of a list that spans turns that the
+	// row's turn or run has seen unfinished; see ConversationPlanStep.Worked. Only
+	// the latest few rows are kept: a turn's plan stops changing once it ends.
+	planWorked     map[string]map[string]bool
+	planWorkedKeys []string
 	// mcpServers is keyed by name; mcpServerOrder preserves first-seen order so the
 	// list a client renders does not reshuffle on every turn.
 	mcpServers            map[string]domain.ConversationMCPServer
@@ -3991,6 +3996,10 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 		if event.Plan == nil {
 			return nil
 		}
+		itemID := c.planItemID(event.ProviderTurnID)
+		if event.Plan.SpansTurns {
+			c.markWorkedSteps(itemID, event.Plan)
+		}
 		found, err := c.store.SetTurnPlan(ctx, c.conversation.ID, event.ProviderTurnID, *event.Plan)
 		if err != nil {
 			return err
@@ -4006,7 +4015,6 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 		// which the column cannot. The compaction projection already sets this
 		// precedent, and the two cannot disagree because both are written from one
 		// event.
-		itemID := c.planItemID(event.ProviderTurnID)
 		if err := c.store.UpsertActivity(ctx, c.conversation.ID, event.ProviderTurnID,
 			domain.ConversationActivity{
 				ID:             c.newID(),
@@ -4720,6 +4728,40 @@ func (c *Controller) planItemID(providerTurnID string) string {
 	return c.turnlessPlanItemID
 }
 
+// planWorkedRows is how many plan rows markWorkedSteps remembers.
+const planWorkedRows = 8
+
+// markWorkedSteps sets Worked on each step of a cross-turn list that the plan row
+// itemID has seen unfinished at this or any earlier revision. Steps are keyed by
+// text and occurrence, since a list can hold two steps of the same name.
+func (c *Controller) markWorkedSteps(itemID string, plan *domain.ConversationPlan) {
+	if c.planWorked == nil {
+		c.planWorked = map[string]map[string]bool{}
+	}
+	worked, ok := c.planWorked[itemID]
+	if !ok {
+		worked = map[string]bool{}
+		c.planWorked[itemID] = worked
+		c.planWorkedKeys = append(c.planWorkedKeys, itemID)
+		if len(c.planWorkedKeys) > planWorkedRows {
+			delete(c.planWorked, c.planWorkedKeys[0])
+			c.planWorkedKeys = c.planWorkedKeys[1:]
+		}
+	}
+	seen := map[string]int{}
+	steps := make([]domain.ConversationPlanStep, len(plan.Steps))
+	for index, step := range plan.Steps {
+		key := fmt.Sprintf("%d\x00%s", seen[step.Text], step.Text)
+		seen[step.Text]++
+		if step.Status != domain.PlanStepCompleted {
+			worked[key] = true
+		}
+		step.Worked = worked[key]
+		steps[index] = step
+	}
+	plan.Steps = steps
+}
+
 // rerouteItemID keys a reroute notice the same way, for the same reason.
 func rerouteItemID(providerTurnID string) string {
 	if providerTurnID == "" {
@@ -4779,7 +4821,11 @@ func withSubagentLink(detail, from []byte) []byte {
 func planDetail(plan domain.ConversationPlan, writtenAt time.Time) []byte {
 	steps := make([]map[string]any, 0, len(plan.Steps))
 	for _, step := range plan.Steps {
-		steps = append(steps, map[string]any{"text": step.Text, "status": string(step.Status)})
+		entry := map[string]any{"text": step.Text, "status": string(step.Status)}
+		if step.Worked {
+			entry["worked"] = true
+		}
+		steps = append(steps, entry)
 	}
 	detail := map[string]any{"event": "plan", "steps": steps}
 	if plan.Explanation != "" {

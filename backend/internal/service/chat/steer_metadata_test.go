@@ -93,4 +93,16 @@ func TestMakeSteerActivitySenderMetadata(t *testing.T) {
 			t.Errorf("detail unexpectedly contains %q without sender", key)
 		}
 	}
+
+	named, err := makeSteerActivity("activity-3", ports.ChatUserMessage{Text: "guidance", SenderDisplayName: "claude-code"}, "")
+	if err != nil {
+		t.Fatalf("makeSteerActivity with a name only: %v", err)
+	}
+	detail = nil
+	if err := json.Unmarshal(named.Detail, &detail); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := detail["senderSessionId"]; ok || detail["senderDisplayName"] != "claude-code" {
+		t.Errorf("a sender outside a session keeps only its name: %v", detail)
+	}
 }

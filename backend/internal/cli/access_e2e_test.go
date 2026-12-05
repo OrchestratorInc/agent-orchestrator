@@ -489,7 +489,7 @@ func TestMalformedTokenIsRefusedBeforeAnyRequest(t *testing.T) {
 }
 
 func TestCallGivesSetupActionsNoClientTimeout(t *testing.T) {
-	for action, want := range map[string]time.Duration{"session.spawn": 0, "orchestrator.spawn": 0, "session.restore": 0, "session.send": commandTimeout, "project.list": commandTimeout} {
+	for action, want := range map[string]time.Duration{"session.spawn": 0, "orchestrator.spawn": 0, "orchestrator.delegate": 0, "session.restore": 0, "session.send": commandTimeout, "project.list": commandTimeout} {
 		if got := callTimeout(action); got != want {
 			t.Errorf("%s: client timeout %s, want %s", action, got, want)
 		}
