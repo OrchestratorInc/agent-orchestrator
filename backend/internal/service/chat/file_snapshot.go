@@ -232,17 +232,39 @@ func (c *Controller) undoFileRestore(ctx context.Context, restore filesnapshot.R
 	return cause
 }
 
-// slowDispatchThreshold is how long a dispatch may take before it is logged with
-// the time each step took. A user's send waits for the whole dispatch, so the
-// log says which step held a slow send: AO's own bookkeeping, the snapshots, or
-// the agent accepting the prompt (#9795).
+// slowDispatchThreshold is how long a send may take, from the moment Service.Send
+// took it to the end of its dispatch, before it is logged with the time each step
+// took. The user waits for all of it, so the log says which step held a slow send:
+// taking the request in, AO's own bookkeeping, the snapshots, or the agent
+// accepting the prompt (#9795).
 const slowDispatchThreshold = 5 * time.Second
 
-// logSlowDispatch reports a dispatch that took longer than slowDispatchThreshold,
-// from its start to its exit. Wall-clock times on purpose: c.now is the
-// injectable clock.
-func (c *Controller) logSlowDispatch(turnID string, started, prepared, snapshotted, sent, ended time.Time, sendErr error) {
-	attrs := slowDispatchAttrs(started, prepared, snapshotted, sent, ended, sendErr)
+type sendReceivedKey struct{}
+
+// withSendReceived marks when a send entered the service, so the dispatch it
+// leads to can count the session checks, the wait for the send lock and the
+// recording of the message. An outer mark wins.
+func withSendReceived(ctx context.Context, at time.Time) context.Context {
+	if _, ok := ctx.Value(sendReceivedKey{}).(time.Time); ok {
+		return ctx
+	}
+	return context.WithValue(ctx, sendReceivedKey{}, at)
+}
+
+// sendReceivedAt is when the send behind ctx entered the service, or fallback for
+// a dispatch no send is waiting on (a queued message draining after a turn).
+func sendReceivedAt(ctx context.Context, fallback time.Time) time.Time {
+	if at, ok := ctx.Value(sendReceivedKey{}).(time.Time); ok && at.Before(fallback) {
+		return at
+	}
+	return fallback
+}
+
+// logSlowDispatch reports a send that took longer than slowDispatchThreshold,
+// from when the service took it to the dispatch's exit. Wall-clock times on
+// purpose: c.now is the injectable clock.
+func (c *Controller) logSlowDispatch(turnID string, received, started, prepared, snapshotted, sent, ended time.Time, sendErr error) {
+	attrs := slowDispatchAttrs(received, started, prepared, snapshotted, sent, ended, sendErr)
 	if attrs == nil {
 		return
 	}
@@ -251,15 +273,17 @@ func (c *Controller) logSlowDispatch(turnID string, started, prepared, snapshott
 }
 
 // slowDispatchAttrs is what a slow dispatch logs, or nil for one under
-// slowDispatchThreshold. prepared, snapshotted and sent mark the end of AO's
-// bookkeeping, the snapshots, and the agent accepting the prompt; a stage the
-// dispatch never reached is zero and its duration is left out.
-func slowDispatchAttrs(started, prepared, snapshotted, sent, ended time.Time, sendErr error) []any {
-	total := ended.Sub(started)
+// slowDispatchThreshold. received is when the service took the send and started
+// when its dispatch began: accept_ms is the time between (session checks, the
+// wait for the send lock, recording the message). prepared, snapshotted and sent
+// mark the end of AO's bookkeeping, the snapshots, and the agent accepting the
+// prompt; a stage the dispatch never reached is zero and its duration is left out.
+func slowDispatchAttrs(received, started, prepared, snapshotted, sent, ended time.Time, sendErr error) []any {
+	total := ended.Sub(received)
 	if total < slowDispatchThreshold {
 		return nil
 	}
-	attrs := []any{"total_ms", total.Milliseconds()}
+	attrs := []any{"total_ms", total.Milliseconds(), "accept_ms", started.Sub(received).Milliseconds()}
 	if !prepared.IsZero() {
 		attrs = append(attrs, "prepare_ms", prepared.Sub(started).Milliseconds())
 	}

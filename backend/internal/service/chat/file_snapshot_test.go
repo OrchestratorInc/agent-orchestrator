@@ -3,10 +3,13 @@ package chat_test
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -465,17 +468,71 @@ func TestSlowDispatchAttrsCoverTheWholeDispatch(t *testing.T) {
 		}
 		return m
 	}
-	if got := chatsvc.SlowDispatchAttrs(start, at(time.Second), at(2*time.Second), at(3*time.Second), at(4*time.Second), nil); got != nil {
+	if got := chatsvc.SlowDispatchAttrs(start, start, at(time.Second), at(2*time.Second), at(3*time.Second), at(4*time.Second), nil); got != nil {
 		t.Fatalf("a 4 s dispatch logged %v, want nothing under the threshold", got)
 	}
 	// Failed while preparing, 6 s in: never reached the snapshots or the agent.
-	prep := attrs(chatsvc.SlowDispatchAttrs(start, time.Time{}, time.Time{}, time.Time{}, at(6*time.Second), nil))
+	prep := attrs(chatsvc.SlowDispatchAttrs(start, start, time.Time{}, time.Time{}, time.Time{}, at(6*time.Second), nil))
 	if prep["total_ms"] != int64(6000) || prep["reached_provider"] != false || prep["prepare_ms"] != nil || prep["provider_send_ms"] != nil {
 		t.Fatalf("preparation failure attrs = %v", prep)
 	}
 	// The agent took the prompt at 2 s, then binding its turn took until 7 s.
-	full := attrs(chatsvc.SlowDispatchAttrs(start, at(500*time.Millisecond), at(time.Second), at(2*time.Second), at(7*time.Second), errors.New("x")))
-	if full["total_ms"] != int64(7000) || full["provider_send_ms"] != int64(1000) || full["after_send_ms"] != int64(5000) || full["send_failed"] != true {
+	full := attrs(chatsvc.SlowDispatchAttrs(start, start, at(500*time.Millisecond), at(time.Second), at(2*time.Second), at(7*time.Second), errors.New("x")))
+	if full["total_ms"] != int64(7000) || full["accept_ms"] != int64(0) || full["provider_send_ms"] != int64(1000) || full["after_send_ms"] != int64(5000) || full["send_failed"] != true {
 		t.Fatalf("full dispatch attrs = %v", full)
+	}
+	// The service held the send 4 s before its 2 s dispatch began: the total counts
+	// from when the service took it.
+	held := attrs(chatsvc.SlowDispatchAttrs(start, at(4*time.Second), at(4100*time.Millisecond), at(4200*time.Millisecond), at(5*time.Second), at(6*time.Second), nil))
+	if held["total_ms"] != int64(6000) || held["accept_ms"] != int64(4000) || held["prepare_ms"] != int64(100) {
+		t.Fatalf("held send attrs = %v", held)
+	}
+}
+
+// lockedBuffer collects log output written from the controller's goroutines.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf strings.Builder
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// A send held before its dispatch (here recording the message, in #9795 a session
+// read or a SQLite write under load) is the slow part the user waited for, so the
+// slow-dispatch warning counts it as its own step.
+func TestSlowDispatchCountsTheTimeBeforeDispatch(t *testing.T) {
+	var logs lockedBuffer
+	h, probe := newProbeHarnessWithLog(t, slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	probe.afterAppend = func() { time.Sleep(6 * time.Second) }
+	if _, err := h.svc.Send(context.Background(), testSession, ports.ChatUserMessage{
+		Text: "hello", ClientMessageID: "slow-before-dispatch", Origin: domain.MessageOriginHuman,
+	}); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	var slow []string
+	for _, line := range strings.Split(logs.String(), "\n") {
+		if strings.Contains(line, "chat dispatch slow") {
+			slow = append(slow, line)
+		}
+	}
+	if len(slow) != 1 {
+		t.Fatalf("slow-dispatch lines = %d, want 1:\n%s", len(slow), logs.String())
+	}
+	accept := regexp.MustCompile(`accept_ms=(\d+)`).FindStringSubmatch(slow[0])
+	if accept == nil {
+		t.Fatalf("slow-dispatch line has no accept_ms: %s", slow[0])
+	}
+	if ms, _ := strconv.Atoi(accept[1]); ms < 6000 {
+		t.Fatalf("accept_ms = %d, want the 6 s the send was held before dispatch: %s", ms, slow[0])
 	}
 }

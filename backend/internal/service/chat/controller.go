@@ -2153,11 +2153,15 @@ func (c *Controller) dispatch(
 	// applying exactly when they were not watching.
 	// One slow-dispatch warning per dispatch, at its exit: the caller waits for all
 	// of it, including a preparation error or binding the provider's turn after the
-	// send. A stage not reached stays zero and is left out of the warning.
+	// send, and for what the service did before it. A stage not reached stays zero
+	// and is left out of the warning.
 	dispatchStarted := time.Now()
+	received := sendReceivedAt(ctx, dispatchStarted)
 	var prepared, snapshotted, sent time.Time
 	var sendErr error
-	defer func() { c.logSlowDispatch(turnID, dispatchStarted, prepared, snapshotted, sent, time.Now(), sendErr) }()
+	defer func() {
+		c.logSlowDispatch(turnID, received, dispatchStarted, prepared, snapshotted, sent, time.Now(), sendErr)
+	}()
 	msg.Settings = c.turnSettings()
 	msg = excerptDeliveryMessage(c.withSharedSkillInstructions(ctx, msg))
 	deferred, hasDeferredStart := c.conv.(ports.ChatDeferredTurnStarter)
