@@ -333,10 +333,16 @@ export type WorkspaceSession = {
 		/** The epoch of the session's latest worker connection; absent until a worker has ever connected. */
 		workerEpoch?: number;
 		runtimeError?: string;
-		/** Why the worker has not started; cleared once it connects. */
-		startupError?: { code: string; message: string; at: string; detail?: string };
+		/**
+		 * Why the worker has not started; cleared once it connects. failureOwner
+		 * says whose failure it was (the compute provider, AO's worker or AO
+		 * Cloud) and providerErrorCode the provider's own reason.
+		 */
+		startupError?: { code: string; message: string; at: string; detail?: string; failureOwner?: string; providerErrorCode?: string };
 		/** Bring-your-own Coder workspace page; absent for managed compute. */
 		coderWorkspaceUrl?: string;
+		/** Where the session runs: AO Cloud, or one of the org's own compute connections (byo). */
+		compute?: { kind: string; provider: string; connectionId?: string };
 		/** The session moved to another computer and continues there; it cannot be restored. */
 		movedAway?: true;
 	};

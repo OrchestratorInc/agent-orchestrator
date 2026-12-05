@@ -9,7 +9,7 @@
 
 import { CloudCpAuthError, CloudCpError } from "./errors";
 import { createSseFrameParser } from "./sse";
-import type {
+import type { CloudCpCreditLedger,
 	CloudCpArtifactShareView,
 	CloudCpArtifactComment,
 	CloudCpArtifactCommentEditRequest,
@@ -34,6 +34,10 @@ import type {
 	CloudCpChatModelsResponse,
 	CloudCpCoderTemplateParametersResponse,
 	CloudCpCoderTemplatesResponse,
+	CloudCpComputeConnection,
+	CloudCpComputeProvider,
+	CloudCpCreateComputeConnectionRequest,
+	CloudCpUpdateComputeConnectionRequest,
 	CloudCpClientEvent,
 	CloudCpCreateOrganizationRequest,
 	CloudCpCreateOrganizationResponse,
@@ -444,6 +448,12 @@ export interface CloudCpClient {
 	getOrgCoderConfig(orgId: string, options?: CloudCpRequestOptions): Promise<CloudCpOrgCoderConfigResponse>;
 	/** The org's plan, its limits, and usage against them. */
 	getBilling(orgId: string, options?: CloudCpRequestOptions): Promise<CloudCpBillingSummary>;
+	/** The account's usage credits and its ledger (404 CREDITS_DISABLED on a control plane without credits). */
+	getCredits(orgId: string, options?: CloudCpRequestOptions): Promise<CloudCpCreditLedger>;
+	/** A Stripe Checkout URL that buys `credits` whole credits at the current price. */
+	createCreditCheckout(orgId: string, credits: number, options?: CloudCpRequestOptions): Promise<CloudCpBillingLinkResponse>;
+	/** Turns running on credits past the plan's usage limits on or off (owners and admins; 403 otherwise). */
+	setCreditOverflow(orgId: string, enabled: boolean, options?: CloudCpRequestOptions): Promise<{ enabled: boolean }>;
 	/**
 	 * A Stripe Checkout URL that subscribes the org to `plan`. Admins only. `interval: "year"`
 	 * subscribes at the plan's yearly price; send it only for an offer that carries `yearly`,
@@ -465,6 +475,16 @@ export interface CloudCpClient {
 	 */
 	putOrgSandboxProvider(orgId: string, defaultProvider: string, options?: CloudCpRequestOptions): Promise<CloudCpOffering>;
 	/**
+	 * Make one of the org's own compute connections its default cloud sandbox
+	 * (org owners and admins; 403 ORG_ADMIN_REQUIRED otherwise): new projects
+	 * run there, and sessions go there when a project picks nothing, as with
+	 * Coder. 409 COMPUTE_CONNECTION_INVALID or COMPUTE_NOT_PREPARED until the
+	 * connection can run sessions, 404 BYO_COMPUTE_DISABLED when its provider is
+	 * not offered, 404 not_found for another org's. Returns the org's updated
+	 * offering. A built-in putOrgSandboxProvider clears it.
+	 */
+	putOrgDefaultComputeConnection(orgId: string, computeConnectionId: string, options?: CloudCpRequestOptions): Promise<CloudCpOffering>;
+	/**
 	 * How long the signed-in user's Cloud sessions and their conversation
 	 * content are kept. An older control plane without the route answers 404 or
 	 * 405; one whose store can't keep the setting answers 501.
@@ -483,6 +503,25 @@ export interface CloudCpClient {
 	): Promise<CloudCpOrgCoderConfigResponse>;
 	/** Removes the org's bring-your-own-Coder connection. */
 	deleteOrgCoderConfig(orgId: string, options?: CloudCpRequestOptions): Promise<void>;
+	/** The compute providers the org may connect its own account of (offered with byo_compute). */
+	listComputeProviders(orgId: string, options?: CloudCpRequestOptions): Promise<{ providers: CloudCpComputeProvider[] }>;
+	/** The org's own compute connections, without their secrets. */
+	listComputeConnections(orgId: string, options?: CloudCpRequestOptions): Promise<{ connections: CloudCpComputeConnection[] }>;
+	/** Connects a compute account (admins). The secrets are sent once and never returned. */
+	createComputeConnection(orgId: string, body: CloudCpCreateComputeConnectionRequest, options?: CloudCpRequestOptions): Promise<CloudCpComputeConnection>;
+	/** Renames a connection or rotates its secrets (admins); a changed key is validated again. */
+	updateComputeConnection(orgId: string, connectionId: string, body: CloudCpUpdateComputeConnectionRequest, options?: CloudCpRequestOptions): Promise<CloudCpComputeConnection>;
+	/**
+	 * Removes a connection (admins); refused with COMPUTE_CONNECTION_IN_USE while
+	 * sessions run on it, and without `force` while an ended session's sandbox
+	 * on it is not deleted yet. `force` removes it then, leaving such sandboxes
+	 * in the customer's account.
+	 */
+	deleteComputeConnection(orgId: string, connectionId: string, options?: CloudCpRequestOptions & { force?: boolean }): Promise<void>;
+	/** Checks a connection with one read-only provider call; answers with its validation state. */
+	validateComputeConnection(orgId: string, connectionId: string, options?: CloudCpRequestOptions): Promise<CloudCpComputeConnection>;
+	/** Starts preparing the account (AO's base image in it); the list shows its progress. */
+	prepareComputeConnection(orgId: string, connectionId: string, options?: CloudCpRequestOptions): Promise<CloudCpComputeConnection>;
 	/** Lists the sessions an orchestrator spawned, with each child's pull requests. */
 	listSessionChildren(
 		orgId: string,
@@ -1311,6 +1350,13 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 		getOrgCoderConfig: (orgId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/coder-config`, { signal: o?.signal }),
 		getBilling: (orgId, o) => requestJson("GET", `/orgs/${seg(orgId)}/billing`, { signal: o?.signal }),
+		getCredits: (orgId, o) => requestJson("GET", `/orgs/${seg(orgId)}/billing/credits`, { signal: o?.signal }),
+		createCreditCheckout: (orgId, credits, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/billing/credits/checkout`, { body: { credits }, signal: o?.signal }),
+		// A 403 here is the role's refusal (owners and admins change it), not a
+		// stale org, so it does not re-resolve the org.
+		setCreditOverflow: (orgId, enabled, o) =>
+			requestJson("PUT", `/orgs/${seg(orgId)}/billing/credits/overflow`, { body: { enabled }, signal: o?.signal, resourceForbidden: true }),
 		createBillingCheckout: (orgId, plan, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/billing/checkout`, {
 				// Monthly sends the plan alone, as every control plane accepts.
@@ -1323,14 +1369,36 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("POST", `/orgs/${seg(orgId)}/billing/usage/reset`, { body: {}, signal: o?.signal }),
 		touchSessionPresence: (orgId, sessionId, o) =>
 			requestVoid("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/presence`, { signal: o?.signal }),
+		// A 403 here is the role's refusal (ORG_ADMIN_REQUIRED) or the provider's
+		// (provider_forbidden), not a stale org, so it does not re-resolve the org.
 		putOrgSandboxProvider: (orgId, defaultProvider, o) =>
-			requestJson("PUT", `/orgs/${seg(orgId)}/sandbox-provider`, { body: { defaultProvider }, signal: o?.signal }),
+			requestJson("PUT", `/orgs/${seg(orgId)}/sandbox-provider`, { body: { defaultProvider }, signal: o?.signal, resourceForbidden: true }),
+		putOrgDefaultComputeConnection: (orgId, computeConnectionId, o) =>
+			requestJson("PUT", `/orgs/${seg(orgId)}/sandbox-provider`, { body: { defaultProvider: "byo", computeConnectionId }, signal: o?.signal, resourceForbidden: true }),
 		getDataRetention: (o) => requestJson("GET", "/me/data-retention", { signal: o?.signal }),
 		putDataRetention: (body, o) => requestJson("PUT", "/me/data-retention", { body, signal: o?.signal }),
 		putOrgCoderConfig: (orgId, body, o) =>
 			requestJson("PUT", `/orgs/${seg(orgId)}/coder-config`, { body, signal: o?.signal }),
 		deleteOrgCoderConfig: (orgId, o) =>
 			requestVoid("DELETE", `/orgs/${seg(orgId)}/coder-config`, { signal: o?.signal }),
+		// A 403 on a compute route is the role's refusal (ORG_ADMIN_REQUIRED),
+		// not a stale org, so it does not re-resolve the org.
+		listComputeProviders: (orgId, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/compute/providers`, { signal: o?.signal, resourceForbidden: true }),
+		listComputeConnections: (orgId, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/compute/connections`, { signal: o?.signal, resourceForbidden: true }),
+		createComputeConnection: (orgId, body, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/compute/connections`, { body, signal: o?.signal, resourceForbidden: true }),
+		updateComputeConnection: (orgId, connectionId, body, o) =>
+			requestJson("PATCH", `/orgs/${seg(orgId)}/compute/connections/${seg(connectionId)}`, { body, signal: o?.signal, resourceForbidden: true }),
+		deleteComputeConnection: (orgId, connectionId, o) =>
+			requestVoid("DELETE", `/orgs/${seg(orgId)}/compute/connections/${seg(connectionId)}`, {
+				query: o?.force ? { force: "true" } : undefined, signal: o?.signal, resourceForbidden: true,
+			}),
+		validateComputeConnection: (orgId, connectionId, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/compute/connections/${seg(connectionId)}/validate`, { signal: o?.signal, resourceForbidden: true }),
+		prepareComputeConnection: (orgId, connectionId, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/compute/connections/${seg(connectionId)}/prepare`, { signal: o?.signal, resourceForbidden: true }),
 		listSessionChildren: (orgId, sessionId, query, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/children`, {
 				query: { limit: query?.limit, cursor: query?.cursor },

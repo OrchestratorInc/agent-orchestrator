@@ -112,6 +112,8 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 	const [reportedLoadError, setReportedLoadError] = useState<string>();
 	// Why the daemon refused a retry of a send whose first answer was lost.
 	const [refusedRetry, setRefusedRetry] = useState<string>();
+	// The reason the composer shows with a refused brief, so a notice under it does not repeat it.
+	const [reportedSendError, setReportedSendError] = useState<string>();
 	// A fallback start keeps its request id until it is answered, so a retry after a
 	// lost response cannot create a second session.
 	const fallbackRequest = useRef<string | undefined>(undefined);
@@ -419,7 +421,9 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 			if (sendIsUncertain(error) || saved) throw error;
 			resolveLaunch(clientMessageId);
 			keepFollowUpBelowBrief();
-			throw Object.assign(apiErrorException(error, t("newTask.unableToStart")), { code: "TASK_CREATE_FAILED" });
+			const refused = Object.assign(apiErrorException(error, t("newTask.unableToStart")), { code: "TASK_CREATE_FAILED" });
+			setReportedSendError(refused.message);
+			throw refused;
 		}
 	};
 
@@ -497,9 +501,11 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 	// After a refused send the composer shows the load error itself, so the notice
 	// drops the text and keeps only the action, which the composer cannot show.
 	const loadErrorInComposer = task.remoteLoadError === reportedLoadError;
+	// The composer already shows a refused send's reason with its brief: the notice keeps only the way out.
+	const sendErrorInComposer = task.error !== undefined && task.error === reportedSendError;
 	const notice = pending ? null : task.error && (task.errorAction || fallbackFailed) ? (
-		<div role="alert" className="flex items-center gap-2 px-1 text-xs text-destructive">
-			<span>{task.error}</span>
+		<div role={sendErrorInComposer ? undefined : "alert"} className={cn("flex items-center gap-2 px-1 text-xs text-destructive", sendErrorInComposer && "justify-end")}>
+			{sendErrorInComposer ? null : <span>{task.error}</span>}
 			{task.errorAction ? <div className="flex items-center gap-2">
 				{task.errorAction.input ? <input
 					aria-label={task.errorAction.input.label}
