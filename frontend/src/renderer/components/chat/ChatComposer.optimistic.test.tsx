@@ -1,3 +1,4 @@
+import { appI18n } from "../../i18n/instance";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { CONTROLLED_TEXT_INSERTION_COMMAND, HISTORY_PUSH_TAG, type LexicalEditor, REDO_COMMAND, UNDO_COMMAND } from "lexical";
@@ -289,6 +290,25 @@ describe("optimistic message delivery", () => {
 		await act(async () => {});
 		expect(pending.onSend).toHaveBeenCalledOnce();
 		expect(field).toHaveTextContent("second message");
+	});
+
+	// #9795: the strip says whether Orchestrator answered with an error or never answered.
+	it("says a send was not sent because Orchestrator could not deliver it", async () => {
+		const pending = pendingSend();
+		renderComposer("optimistic-unsent-reason-failed", pending.onSend);
+		await startSend(pending.onSend, "resolve the conflicts");
+		await act(async () => pending.reject({ code: "CHAT_DELIVERY_FAILED", message: "Chat delivery failed" }));
+		await screen.findByTestId("unsent-message-strip");
+		expect(screen.getByRole("button", { name: appI18n.t("chat.unsent.retry") })).toHaveAttribute("title", appI18n.t("chat.unsent.reason.failed"));
+	});
+
+	it("says a send was not sent because Orchestrator did not answer", async () => {
+		const pending = pendingSend();
+		renderComposer("optimistic-unsent-reason-no-answer", pending.onSend);
+		await startSend(pending.onSend, "update on all the prs");
+		await act(async () => pending.reject(new TypeError("Failed to fetch")));
+		await screen.findByTestId("unsent-message-strip");
+		expect(screen.getByRole("button", { name: appI18n.t("chat.unsent.retry") })).toHaveAttribute("title", appI18n.t("chat.unsent.reason.noAnswer"));
 	});
 
 	it("persists the next draft after storage reads recover before the original message is accepted", async () => {

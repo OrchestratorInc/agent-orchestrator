@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/filesnapshot"
@@ -381,5 +382,100 @@ func TestRollbackWithFilesRestoresAPlainFolder(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Join(workspace, ".git")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("snapshots wrote .git into the plain folder: %v", err)
+	}
+}
+
+// A snapshot that runs out of its budget means git can't keep up, and every send
+// waits that budget before it reaches the agent (#9795: one send waited 44 s under
+// load). The next turns are sent without trying again until a cooldown passes.
+func TestTurnSnapshotsPauseAfterOneRunsOutOfTime(t *testing.T) {
+	chatsvc.EnableForkSnapshots(true)
+	t.Cleanup(func() { chatsvc.EnableForkSnapshots(false) })
+	t.Cleanup(chatsvc.SetFileSnapshotBudget(50 * time.Millisecond))
+	var mu sync.Mutex
+	calls := 0
+	t.Cleanup(chatsvc.SetFileSnapshotCapture(func(ctx context.Context, _ string, _ ...string) error {
+		mu.Lock()
+		calls++
+		first := calls == 1
+		mu.Unlock()
+		if first {
+			<-ctx.Done() // git too slow: the budget runs out
+			return ctx.Err()
+		}
+		return nil
+	}))
+	captures := func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		return calls
+	}
+	workspace := gitWorkspace(t)
+	h := newGitHarnessFor(t, nil, workspace, domain.HarnessClaudeCode)
+
+	finishEarlierTurn(t, h, "first", "provider-turn-1")
+	if got := captures(); got != 1 {
+		t.Fatalf("snapshot attempts after the first turn = %d, want 1", got)
+	}
+	finishEarlierTurn(t, h, "second", "provider-turn-2")
+	if got := captures(); got != 1 {
+		t.Fatalf("snapshot attempts during the cooldown = %d, want the second turn sent without one", got)
+	}
+	h.advance(chatsvc.FileSnapshotCooldown + time.Second)
+	finishEarlierTurn(t, h, "third", "provider-turn-3")
+	if got := captures(); got != 2 {
+		t.Fatalf("snapshot attempts after the cooldown = %d, want snapshots resumed", got)
+	}
+}
+
+// A snapshot that works keeps every turn snapshotted: the pause is only for one
+// that ran out of time.
+func TestTurnSnapshotsKeepRunningWhileTheyFinishInTime(t *testing.T) {
+	chatsvc.EnableForkSnapshots(true)
+	t.Cleanup(func() { chatsvc.EnableForkSnapshots(false) })
+	var mu sync.Mutex
+	calls := 0
+	t.Cleanup(chatsvc.SetFileSnapshotCapture(func(context.Context, string, ...string) error {
+		mu.Lock()
+		defer mu.Unlock()
+		calls++
+		return errors.New("some other snapshot failure")
+	}))
+	workspace := gitWorkspace(t)
+	h := newGitHarnessFor(t, nil, workspace, domain.HarnessClaudeCode)
+	finishEarlierTurn(t, h, "first", "provider-turn-1")
+	finishEarlierTurn(t, h, "second", "provider-turn-2")
+	mu.Lock()
+	defer mu.Unlock()
+	if calls != 2 {
+		t.Fatalf("snapshot attempts = %d, want one per turn when none ran out of time", calls)
+	}
+}
+
+// A slow dispatch is logged at its exit, so a preparation error and the work after
+// the agent accepts the prompt count toward the total; a stage never reached is
+// left out rather than reported as zero (#9795).
+func TestSlowDispatchAttrsCoverTheWholeDispatch(t *testing.T) {
+	start := time.Date(2026, 12, 5, 9, 0, 0, 0, time.UTC)
+	at := func(d time.Duration) time.Time { return start.Add(d) }
+	attrs := func(kv []any) map[string]any {
+		m := map[string]any{}
+		for i := 0; i+1 < len(kv); i += 2 {
+			m[kv[i].(string)] = kv[i+1]
+		}
+		return m
+	}
+	if got := chatsvc.SlowDispatchAttrs(start, at(time.Second), at(2*time.Second), at(3*time.Second), at(4*time.Second), nil); got != nil {
+		t.Fatalf("a 4 s dispatch logged %v, want nothing under the threshold", got)
+	}
+	// Failed while preparing, 6 s in: never reached the snapshots or the agent.
+	prep := attrs(chatsvc.SlowDispatchAttrs(start, time.Time{}, time.Time{}, time.Time{}, at(6*time.Second), nil))
+	if prep["total_ms"] != int64(6000) || prep["reached_provider"] != false || prep["prepare_ms"] != nil || prep["provider_send_ms"] != nil {
+		t.Fatalf("preparation failure attrs = %v", prep)
+	}
+	// The agent took the prompt at 2 s, then binding its turn took until 7 s.
+	full := attrs(chatsvc.SlowDispatchAttrs(start, at(500*time.Millisecond), at(time.Second), at(2*time.Second), at(7*time.Second), errors.New("x")))
+	if full["total_ms"] != int64(7000) || full["provider_send_ms"] != int64(1000) || full["after_send_ms"] != int64(5000) || full["send_failed"] != true {
+		t.Fatalf("full dispatch attrs = %v", full)
 	}
 }

@@ -69,7 +69,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { formatCapturedFileReferences, type ChatFileReference } from "../../../shared/chat-file-reference";
 import { chatDraftAnnotations, writeChatFileReferences } from "../../lib/chat-drafts";
 import { ChatAnnotationSummary } from "./ChatAnnotationSummary";
-import { UnsentMessageStrip } from "./UnsentMessageStrip";
+import { UnsentMessageStrip, type UnsentReason } from "./UnsentMessageStrip";
 import { cn } from "../../lib/utils";
 import { useUiStore } from "../../stores/ui-store";
 import { apiErrorCode, apiErrorMessage, getApiBaseUrl } from "../../lib/api-client";
@@ -625,6 +625,10 @@ export const ChatComposer = memo(function ChatComposer({
 	const [sendError, setSendError] = useState<{ message: string; code: ComposerErrorCode } | null>(null);
 	const [steerOutcomeNotice, setSteerOutcomeNotice] = useState<string | null>(null);
 	const [deliveryRecoveryNotice, setDeliveryRecoveryNotice] = useState<string | null>(null);
+	// Why each unconfirmed send failed, by delivery id, for the strip: a send that
+	// waits for the strip's slot keeps its reason until it is shown. Known only for
+	// failures this window saw.
+	const [unsentReasons, setUnsentReasons] = useState<Record<string, UnsentReason>>({});
 	const [deliveryUncertain, setDeliveryUncertain] = useState(
 		() =>
 			draftScope !== undefined &&
@@ -2448,6 +2452,10 @@ export const ChatComposer = memo(function ChatComposer({
 				return;
 			}
 			console.warn("[chat] send got no answer", { sessionId: draftScope.sessionId, code: apiErrorCode(error) ?? (error instanceof Error ? error.name : "unknown"), retry: prepared.recovered });
+			// Orchestrator answered with an error, or the app got no reply (#9795). Neither
+			// proves the message did not arrive, which the strip's wording respects.
+			const reason: UnsentReason = apiErrorCode(error) ? "failed" : "noAnswer";
+			setUnsentReasons((reasons) => ({ ...reasons, [delivery.clientMessageId]: reason }));
 			if (parks) {
 				if (prepared.recovered) setSendError({ message: "chat.draft.unsentRetryFailed", code: "UNSENT_RETRY_FAILED" });
 				return;
@@ -2759,6 +2767,7 @@ export const ChatComposer = memo(function ChatComposer({
 			text={stripDelivery.draft.text}
 			attachmentCount={stripDelivery.draft.attachments.length}
 			sending={!unsent}
+			reason={unsentReasons[stripDelivery.clientMessageId]}
 			retryDisabled={Boolean(busy || disabled || typingLocked || sendBlockedReason || durableDelivery || submitting || composerMutation.pending)}
 			onRetry={retryUnsent}
 			onDiscard={discardUnsent}

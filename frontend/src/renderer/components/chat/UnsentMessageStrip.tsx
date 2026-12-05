@@ -1,8 +1,19 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, ChevronDown, CircleAlert, Copy, Loader2, RotateCw, Trash2 } from "@/components/app-icons";
 import { Button } from "../ui/button";
 import { cn } from "../../lib/utils";
+
+/** How long a send runs before the strip says Orchestrator is busy rather than just "Sending…". */
+export const UNSENT_SENDING_SLOW_MS = 8000;
+
+/**
+ * Why a send was not confirmed: Orchestrator answered with an error ("failed"),
+ * or the app got no reply ("noAnswer"). Neither proves the message did not
+ * arrive (a delivered send can still fail a later step), so both say delivery
+ * could not be confirmed. Unknown after a reload.
+ */
+export type UnsentReason = "failed" | "noAnswer";
 
 /**
  * A sent message whose delivery was never confirmed, shown above the composer.
@@ -16,6 +27,8 @@ export function UnsentMessageStrip(props:
 		attachmentCount: number;
 		/** The retry is in flight. */
 		sending: boolean;
+		/** Why it was not sent, when this window saw it fail. */
+		reason?: UnsentReason;
 		retryDisabled: boolean;
 		onRetry: () => void;
 		onDiscard: () => void;
@@ -24,6 +37,16 @@ export function UnsentMessageStrip(props:
 ) {
 	const { t } = useTranslation();
 	const [expanded, setExpanded] = useState(false);
+	const sending = !props.discarded && props.sending;
+	// A send that has not answered for a while is most likely waiting on a busy
+	// Orchestrator (#9795), which the row says instead of repeating the message.
+	const [sendingSlow, setSendingSlow] = useState(false);
+	useEffect(() => {
+		setSendingSlow(false);
+		if (!sending) return;
+		const timer = window.setTimeout(() => setSendingSlow(true), UNSENT_SENDING_SLOW_MS);
+		return () => window.clearTimeout(timer);
+	}, [sending]);
 
 	if (props.discarded) {
 		return (
@@ -37,8 +60,12 @@ export function UnsentMessageStrip(props:
 		);
 	}
 
-	const { text, attachmentCount, sending, retryDisabled, onRetry, onDiscard } = props;
+	const { text, attachmentCount, reason, retryDisabled, onRetry, onDiscard } = props;
 	const preview = text.replace(/\s+/g, " ").trim() || t("chat.unsent.attachmentsOnly");
+	const hint = reason === "failed" ? t("chat.unsent.reason.failed") : reason === "noAnswer" ? t("chat.unsent.reason.noAnswer") : t("chat.unsent.retryHint");
+	// While a retry runs the row shows the message (or that Orchestrator is busy),
+	// never the reason the previous attempt failed, even if the strip stays open.
+	const line = sending ? (sendingSlow ? t("chat.unsent.sendingSlow") : preview) : expanded ? hint : preview;
 	return (
 		<div className="overflow-hidden rounded-[var(--radius-chat-composer)] border border-border bg-surface" data-testid="unsent-message-strip">
 			<div className="flex h-10 w-full min-w-0 items-center gap-2.5 overflow-hidden pl-3 pr-1.5">
@@ -47,11 +74,11 @@ export function UnsentMessageStrip(props:
 				) : (
 					<CircleAlert aria-hidden="true" className="size-3.5 shrink-0 text-status-needs-you" />
 				)}
-				<span className={cn("shrink-0 text-xs font-medium", sending ? "text-muted-foreground" : "text-status-needs-you")}>
+				<span className={cn("shrink-0 text-xs font-medium", sending ? "text-muted-foreground" : "text-status-needs-you")} title={sending ? undefined : hint}>
 					{t(sending ? "chat.unsent.sending" : "chat.unsent.label")}
 				</span>
-				<p className={cn("min-w-0 flex-1 truncate text-xs leading-relaxed", sending ? "text-muted-foreground" : "text-foreground")} title={expanded ? undefined : text}>
-					{expanded ? t("chat.unsent.retryHint") : preview}
+				<p className={cn("min-w-0 flex-1 truncate text-xs leading-relaxed", sending ? "text-muted-foreground" : "text-foreground")} title={(expanded && !sending) || (sending && sendingSlow) ? undefined : text} data-testid="unsent-message-line" aria-live="polite" aria-atomic="true">
+					{line}
 				</p>
 				{sending ? null : (
 					<div className="flex shrink-0 items-center gap-0.5 whitespace-nowrap">
@@ -66,7 +93,7 @@ export function UnsentMessageStrip(props:
 						>
 							<ChevronDown aria-hidden="true" className={cn("size-3.5 shrink-0 transition-transform duration-normal motion-reduce:transition-none", expanded && "rotate-180")} />
 						</Button>
-						<Button type="button" variant="quiet" size="sm" disabled={retryDisabled} onClick={onRetry} title={t("chat.unsent.retryHint")} className="gap-1.5">
+						<Button type="button" variant="quiet" size="sm" disabled={retryDisabled} onClick={onRetry} title={hint} className="gap-1.5">
 							<RotateCw aria-hidden="true" className="size-3.5 shrink-0" />
 							{t("chat.unsent.retry")}
 						</Button>

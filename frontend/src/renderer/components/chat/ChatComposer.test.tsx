@@ -4134,6 +4134,20 @@ describe("unsent message strip", () => {
 		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 	}, 15000);
 
+	// #9795: a send that failed while another held the strip keeps its own reason
+	// for when it is parked, instead of falling back to the generic hint.
+	it("keeps the reason of a send that waited for the strip until it is parked", async () => {
+		const { onSend, field } = restoreUnsent("unsent-reason-waits-for-slot");
+		await screen.findByTestId("unsent-message-strip");
+		onSend.mockRejectedValueOnce({ code: "CHAT_DELIVERY_FAILED", message: "Chat delivery failed" });
+		await userEvent.click(screen.getByRole("button", { name: "Discard unsent message" }));
+		await typeInComposer(field, "sent during undo");
+		fireEvent.keyDown(field, { key: "Enter" });
+		await waitFor(() => expect(screen.getByTestId("unsent-message-strip")).toHaveTextContent("sent during undo"), { timeout: 8000 });
+		const strip = screen.getByTestId("unsent-message-strip");
+		expect(within(strip).getByRole("button", { name: appI18n.t("chat.unsent.retry") })).toHaveAttribute("title", appI18n.t("chat.unsent.reason.failed"));
+	}, 15000);
+
 	function restoreTwoUnsent(sessionId: string) {
 		const first = { kind: "send" as const, composerText: "first message", attachments: [], requestText: "first message", clientMessageId: `${sessionId}-a` };
 		if (!prepareChatComposerDelivery(sessionId, first).ok || !parkChatComposerDelivery(sessionId, first.clientMessageId).ok) throw new Error("Failed to park A");
