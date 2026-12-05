@@ -41,12 +41,20 @@ export function ConnectorSignInDialog({ connector, hostId, own, agentId, onClose
 	const started = useRef(false);
 	const queryClient = useQueryClient();
 	const liveKey = [...connectorsQueryKey, connector.id];
+	const ownRefused = own?.refused;
+	const latestRefusal = useRef(ownRefused);
+	latestRefusal.current = ownRefused;
+	const [staleRefusal, setStaleRefusal] = useState<string>();
+	useEffect(() => {
+		if (!ownRefused) setStaleRefusal(undefined);
+	}, [ownRefused]);
 
 	const start = useMutation({
-		mutationFn: (): Promise<{ id?: string; authorizationUrl?: string; callbackUrl?: string; connector?: Pick<Connector, "signedIn"> }> =>
+		mutationFn: (): Promise<{ id?: string; authorizationUrl?: string; callbackUrl?: string; needsAddress?: boolean; error?: string; connector?: Pick<Connector, "signedIn"> }> =>
 			agentId ? agentMcpApi.startSignIn(agentId, connector.id, hostId)
 				: own ? connectorsApi.startOwnSignIn(own.sessionId, connector.id, hostId) : connectorsApi.startSignIn(connector.id, hostId),
 		onMutate: () => {
+			setStaleRefusal(latestRefusal.current);
 			void queryClient.resetQueries({ queryKey: liveKey });
 		},
 		onSuccess: (result) => {
@@ -54,7 +62,7 @@ export function ConnectorSignInDialog({ connector, hostId, own, agentId, onClose
 		},
 	});
 	const finish = useMutation({
-		mutationFn: (): Promise<{ output?: string } | undefined> =>
+		mutationFn: (): Promise<{ needsAddress?: boolean; error?: string } | undefined> =>
 			agentId ? agentMcpApi.finishSignIn(agentId, start.data?.id ?? "", address.trim(), hostId)
 				: own ? connectorsApi.finishOwnSignIn(own.sessionId, connector.id, address.trim(), hostId).then(() => undefined) : connectorsApi.finishSignIn(connector.id, address.trim(), hostId).then(() => undefined),
 	});
@@ -75,14 +83,14 @@ export function ConnectorSignInDialog({ connector, hostId, own, agentId, onClose
 	const agentSignIn = useQuery({
 		queryKey: ["agent-mcp-sign-in", agentId, start.data?.id],
 		queryFn: () => agentMcpApi.signInState(agentId ?? "", start.data?.id ?? "", hostId),
-		enabled: Boolean(agentId && start.data?.id) && !finish.isSuccess,
+		enabled: Boolean(agentId && start.data?.id),
 		refetchInterval: (query) => (query.state.data?.needsAddress === false ? false : 2000),
 		retry: false,
 	});
-	const agentFinished = agentSignIn.data?.needsAddress === false;
-	const agentOutput = finish.data?.output ?? (agentFinished ? agentSignIn.data?.output : undefined);
-	const refused = agentId ? (agentOutput && /fail|error|invalid|denied/i.test(agentOutput) ? agentOutput : undefined) : own ? own.refused : refusal(live.data);
-	const done = !(agentId && refused) && (finish.isSuccess || agentFinished || Boolean(own?.ready) || (start.isSuccess && (!page || Boolean(live.data?.signedIn))));
+	const agentState = [finish.data, agentSignIn.data, start.data].find((state) => state?.needsAddress === false);
+	const agentFinished = Boolean(agentState);
+	const refused = agentId ? agentState?.error || undefined : own ? (ownRefused !== staleRefusal ? ownRefused : undefined) : refusal(live.data);
+	const done = agentId ? !refused && agentFinished : finish.isSuccess || Boolean(own?.ready) || (start.isSuccess && (!page || Boolean(live.data?.signedIn)));
 	const close = () => {
 		if (agentId && start.data?.id && !done) void agentMcpApi.cancelSignIn(agentId, start.data.id, hostId).catch(() => undefined);
 		onClose(done);

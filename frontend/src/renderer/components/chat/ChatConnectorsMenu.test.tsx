@@ -212,7 +212,11 @@ describe("ChatConnectorsMenu", () => {
 		expect(await screen.findByLabelText("Page did not load after you approved? Paste its address.")).toBeInTheDocument();
 		view.rerender(menu({ name: "tracker", status: "failed", error: "token exchange failed" }));
 		expect(await screen.findByRole("alert")).toHaveTextContent("token exchange failed");
-		expect(screen.getByRole("button", { name: "Start again" })).toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Start again" }));
+		expect(await screen.findByLabelText("Page did not load after you approved? Paste its address.")).toBeInTheDocument();
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+		view.rerender(menu({ name: "tracker", status: "failed", error: "invalid_grant" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("invalid_grant");
 	});
 
 	it("turns one of Claude's own servers off and back on for this project", async () => {
