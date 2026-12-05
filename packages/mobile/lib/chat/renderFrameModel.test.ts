@@ -24,6 +24,8 @@ import {
 	readRenderRef,
 	renderTheme,
 	renderThemeFragment,
+	mobileReflowScript,
+	MOBILE_REFLOW_CSS,
 	renderThemeRule,
 	renderThemeScript,
 	withRenderTheme,
@@ -121,12 +123,18 @@ describe("render theme", () => {
 	});
 });
 
-describe("withRenderTheme", () => {
-	it("applies the app theme and mobile reflow rules to inlined artifact pages", () => {
-		const html = '<style id="ao-theme">:root{}</style><style id="ao-wrap"></style>';
-		const themed = withRenderTheme(html, renderTheme(darkTheme, "dark"));
-		expect(themed).toContain("color-scheme:dark");
-		expect(themed).toContain('id="ao-wrap">html,body,body *{min-width:0!important;');
+describe("mobileReflowScript", () => {
+	it("adds the mobile reflow stylesheet before an artifact page lays out", () => {
+		const appended: Array<{ id?: string; textContent?: string }> = [];
+		const document = {
+			head: { appendChild: (node: { id?: string; textContent?: string }) => appended.push(node) },
+			documentElement: null,
+			getElementById: () => null,
+			createElement: () => ({}),
+			addEventListener: vi.fn(),
+		};
+		new Function("document", mobileReflowScript())(document);
+		expect(appended).toEqual([{ id: "ao-mobile-reflow", textContent: MOBILE_REFLOW_CSS }]);
 	});
 });
 
