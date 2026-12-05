@@ -87,6 +87,33 @@ func setCodexEnabled(text, name string, enabled bool) (string, error) {
 	return out, nil
 }
 
+func addCodexURL(text, name, url string) (string, error) {
+	value, err := toml.Marshal(map[string]string{"url": url})
+	if err != nil {
+		return "", err
+	}
+	entry := "[mcp_servers." + name + "]\n" + string(value)
+	if text != "" && !strings.HasSuffix(text, "\n") {
+		text += "\n"
+	}
+	if text != "" {
+		text += "\n"
+	}
+	out := text + entry
+	var cfg struct {
+		MCPServers map[string]struct {
+			URL string `toml:"url"`
+		} `toml:"mcp_servers"`
+	}
+	if err := toml.Unmarshal([]byte(out), &cfg); err != nil {
+		return "", err
+	}
+	if cfg.MCPServers[name].URL != url {
+		return "", errCodexServerNotDeclared
+	}
+	return out, nil
+}
+
 func tableHeader(line string) string {
 	line = strings.TrimSpace(line)
 	if i := strings.Index(line, "#"); i >= 0 {

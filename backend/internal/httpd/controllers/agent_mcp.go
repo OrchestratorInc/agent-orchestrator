@@ -189,6 +189,8 @@ func writeAgentMCPError(w http.ResponseWriter, r *http.Request, err error) {
 		envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found", "AGENT_MCP_UNSUPPORTED", err.Error(), nil)
 	case errors.Is(err, agentmcp.ErrSignInUnknown):
 		envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found", "AGENT_MCP_SIGN_IN_UNKNOWN", err.Error(), nil)
+	case errors.Is(err, agentmcp.ErrExists):
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "AGENT_MCP_EXISTS", err.Error(), nil)
 	case errors.Is(err, agentmcp.ErrInvalid):
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "AGENT_MCP_INVALID", err.Error(), nil)
 	case errors.Is(err, agentmcp.ErrCommand):

@@ -1499,8 +1499,9 @@ func Run(buildVersion string) (retErr error) {
 				}
 				return claudecodeagent.New().ResolveBinary(ctx)
 			},
-			AccountEnv: agentAccountSvc.DefaultAccountEnv,
-			CodexHome:  codexHome,
+			AccountEnv:   agentAccountSvc.DefaultAccountEnv,
+			CodexHome:    codexHome,
+			ClaudeConfig: func() string { _, config := claudeDeviceConfig(); return config }(),
 			Spawn: func(ctx context.Context, argv, env []string) (ports.Stream, error) {
 				return ptyexec.Spawn(ctx, argv, env, 24, 4000)
 			},
@@ -2222,16 +2223,22 @@ func (l accountUILogin) CancelAccountLogin(ctx context.Context, harness domain.A
 	return err
 }
 
+// claudeDeviceConfig is the computer's own Claude Code folder and global config.
+func claudeDeviceConfig() (home, config string) {
+	if home = strings.TrimSpace(os.Getenv("CLAUDE_CONFIG_DIR")); home != "" {
+		return home, filepath.Join(home, ".claude.json")
+	}
+	if dir, err := os.UserHomeDir(); err == nil {
+		return filepath.Join(dir, ".claude"), filepath.Join(dir, ".claude.json")
+	}
+	return "", ""
+}
+
 // newAgentAccounts builds the Claude Code, Codex and Antigravity account catalog. Each
 // account is a config folder under the state dir; "This computer" is the CLI's
 // own folder, which AO never changes the login of.
 func newAgentAccounts(cfg config.Config, store *sqlite.Store, codexHome string, codexAccounts ports.CodexAccountClientFactory, log *slog.Logger) *agentaccounts.Service {
-	claudeHome, claudeConfig := strings.TrimSpace(os.Getenv("CLAUDE_CONFIG_DIR")), ""
-	if claudeHome != "" {
-		claudeConfig = filepath.Join(claudeHome, ".claude.json")
-	} else if home, err := os.UserHomeDir(); err == nil {
-		claudeHome, claudeConfig = filepath.Join(home, ".claude"), filepath.Join(home, ".claude.json")
-	}
+	claudeHome, claudeConfig := claudeDeviceConfig()
 	claudePlugin := claudecodeagent.New()
 	// A saved agy account shares the computer's own agy folder; without it,
 	// Prepare refuses to set one up.

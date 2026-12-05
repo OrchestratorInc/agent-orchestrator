@@ -71,6 +71,27 @@ it("says Signed in once the agent finishes a sign-in the browser completed", asy
 	expect(await screen.findByText("Signed in.", undefined, { timeout: 4000 })).toBeInTheDocument();
 });
 
+it("keeps waiting after a pasted address until the agent reports how the sign-in ended", async () => {
+	vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined as never);
+	const { client } = mount("codex", [
+		server({ name: "tracker", status: "needs-auth", canSignIn: true }),
+	]);
+	client.POST.mockImplementation((async (path: string) => ({ data: { id: "s1", authorizationUrl: path.endsWith("/finish") ? "" : "https://tracker.example/authorize", needsAddress: true } })) as never);
+	let ended = false;
+	client.GET.mockImplementation((async (path: string) => (path.endsWith("{signInId}")
+		? { data: { id: "s1", authorizationUrl: "", needsAddress: !ended, error: ended ? "The sign-in did not finish. Start again." : undefined } }
+		: { data: { servers: [] } })) as never);
+	const user = userEvent.setup();
+	await user.click(await screen.findByRole("button", { name: "Sign in" }));
+	await user.type(await screen.findByLabelText("Page did not load after you approved? Paste its address."), "http://127.0.0.1:9/cb?code=1");
+	await user.click(screen.getByRole("button", { name: "Finish" }));
+	await vi.waitFor(() => expect(client.POST).toHaveBeenCalledWith("/api/v1/agents/{agent}/mcp-servers/sign-ins/{signInId}/finish", expect.anything()));
+	expect(screen.queryByText("Signed in.")).not.toBeInTheDocument();
+	ended = true;
+	expect(await screen.findByRole("alert", undefined, { timeout: 4000 })).toHaveTextContent("The sign-in did not finish.");
+	expect(screen.queryByText("Signed in.")).not.toBeInTheDocument();
+});
+
 it("turns a Codex server off with its switch and adds one from a URL", async () => {
 	const { post } = mount("codex", [
 		server({ name: "node_repl", transport: "stdio", target: "node repl", status: "on", enabled: true, canToggle: true, canRemove: true }),

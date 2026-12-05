@@ -2,6 +2,8 @@ package agentmcp
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"net/url"
 	"regexp"
 	"strings"
@@ -21,6 +23,7 @@ type SignIn struct {
 	AuthorizationURL string `json:"authorizationUrl"`
 	NeedsAddress     bool   `json:"needsAddress"`
 	Output           string `json:"output,omitempty"`
+	Error            string `json:"error,omitempty"`
 }
 
 type signIn struct {
@@ -30,6 +33,7 @@ type signIn struct {
 	mu     sync.Mutex
 	out    []byte
 	link   string
+	err    string
 	ready  chan struct{}
 	done   chan struct{}
 	once   sync.Once
@@ -70,12 +74,27 @@ func (s *Service) StartSignIn(ctx context.Context, h domain.AgentHarness, name s
 	s.mu.Unlock()
 	go func() {
 		defer func() {
+			stopped := life.Err()
 			_ = stream.Close()
 			cancel()
 			in.mu.Lock()
 			if in.link == "" {
 				in.link = signInLink.FindString(ansi.ReplaceAllString(string(in.out), ""))
 			}
+			linked := in.link != ""
+			in.mu.Unlock()
+			result := ""
+			switch {
+			case !linked:
+			case errors.Is(stopped, context.DeadlineExceeded):
+				result = "The sign-in timed out. Start again."
+			case stopped != nil:
+				result = "The sign-in was stopped."
+			default:
+				result = s.confirmSignIn(h, name)
+			}
+			in.mu.Lock()
+			in.err = result
 			in.mu.Unlock()
 			in.once.Do(func() { close(in.ready) })
 			close(in.done)
@@ -93,8 +112,9 @@ func (s *Service) StartSignIn(ctx context.Context, h domain.AgentHarness, name s
 				in.out = append(in.out, buf[:n]...)
 			}
 			if in.link == "" {
-				for _, link := range signInLink.FindAllString(string(in.out), -1) {
-					if strings.Contains(link, "redirect_uri=") {
+				text := string(in.out)
+				for _, at := range signInLink.FindAllStringIndex(text, -1) {
+					if link := text[at[0]:at[1]]; at[1] < len(text) && strings.Contains(link, "redirect_uri=") {
 						in.link = link
 						in.once.Do(func() { close(in.ready) })
 						break
@@ -130,7 +150,45 @@ func (in *signIn) state(id string) (SignIn, error) {
 	if in.link == "" {
 		return SignIn{}, aoerrors.Errorf("%w: %s", ErrCommand, tail(in.out))
 	}
-	return SignIn{ID: id, AuthorizationURL: in.link, Output: tail(in.out)}, nil
+	return SignIn{ID: id, AuthorizationURL: in.link, Output: tail(in.out), Error: in.err}, nil
+}
+
+func (s *Service) confirmSignIn(h domain.AgentHarness, name string) string {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	failed := "The sign-in did not finish. Start again."
+	if h == domain.HarnessCodex {
+		out, err := s.exec(ctx, h, true, time.Minute, "list", "--json")
+		if err != nil {
+			return failed
+		}
+		var listed []struct {
+			Name       string `json:"name"`
+			AuthStatus string `json:"auth_status"`
+		}
+		if json.Unmarshal(out, &listed) != nil {
+			return failed
+		}
+		for _, server := range listed {
+			if server.Name == name && server.AuthStatus != "not_logged_in" {
+				return ""
+			}
+		}
+		return failed
+	}
+	out, err := s.exec(ctx, h, true, time.Minute, "get", name)
+	if err != nil {
+		return failed
+	}
+	for _, line := range strings.Split(ansi.ReplaceAllString(string(out), ""), "\n") {
+		if status, ok := strings.CutPrefix(strings.TrimSpace(line), "Status:"); ok {
+			if strings.Contains(status, "✔") {
+				return ""
+			}
+			return failed + " " + strings.TrimSpace(status)
+		}
+	}
+	return failed
 }
 
 // FinishSignIn gives the CLI the address the browser opened after approval

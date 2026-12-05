@@ -3,6 +3,8 @@ package agentmcp
 import (
 	"context"
 	"io"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -98,12 +100,18 @@ enabled = true
 
 func TestAddRunsTheHarnessCLIAsTheComputer(t *testing.T) {
 	var ran [][]string
+	home := t.TempDir()
+	config := filepath.Join(home, "config.toml")
+	if err := os.WriteFile(config, []byte("model = \"o3\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	s := New(Deps{
 		Binary: func(context.Context, domain.AgentHarness) (string, error) { return "cli", nil },
 		AccountEnv: func(context.Context, domain.AgentHarness) (map[string]string, error) {
 			t.Fatal("writes must not use the account")
 			return nil, nil
 		},
+		CodexHome: home,
 	})
 	s.run = func(_ context.Context, _ []string, argv ...string) ([]byte, error) {
 		ran = append(ran, argv)
@@ -111,29 +119,68 @@ func TestAddRunsTheHarnessCLIAsTheComputer(t *testing.T) {
 	}
 	ctx := context.Background()
 	for _, add := range []struct {
-		h      domain.AgentHarness
-		target string
-	}{{domain.HarnessClaudeCode, "https://x/mcp"}, {domain.HarnessClaudeCode, "npx -y srv"}, {domain.HarnessCodex, "https://x/mcp"}, {domain.HarnessCodex, "npx -y srv"}} {
-		if err := s.Add(ctx, add.h, "srv", add.target); err != nil {
+		h            domain.AgentHarness
+		name, target string
+	}{
+		{domain.HarnessClaudeCode, "srv", "https://x/mcp"},
+		{domain.HarnessClaudeCode, "srv", `node "/Users/me/My Server/index.js"`},
+		{domain.HarnessCodex, "srv", "https://x/mcp"},
+		{domain.HarnessCodex, "local", "npx -y srv"},
+	} {
+		if err := s.Add(ctx, add.h, add.name, add.target); err != nil {
 			t.Fatal(err)
 		}
 	}
-	want := []string{
-		"cli mcp add -s user -t http srv https://x/mcp",
-		"cli mcp add -s user srv -- npx -y srv",
-		"cli mcp add srv --url https://x/mcp",
-		"cli mcp add srv -- npx -y srv",
+	want := [][]string{
+		{"cli", "mcp", "add", "-s", "user", "-t", "http", "srv", "https://x/mcp"},
+		{"cli", "mcp", "add", "-s", "user", "srv", "--", "node", "/Users/me/My Server/index.js"},
+		{"cli", "mcp", "add", "local", "--", "npx", "-y", "srv"},
 	}
-	for i, argv := range ran {
-		if got := strings.Join(argv, " "); got != want[i] {
-			t.Fatalf("add %d = %q, want %q", i, got, want[i])
-		}
+	if !slices.EqualFunc(ran, want, slices.Equal) {
+		t.Fatalf("ran %q, want %q", ran, want)
+	}
+	text, _ := os.ReadFile(config)
+	if !strings.Contains(string(text), "model = \"o3\"\n\n[mcp_servers.srv]\nurl = 'https://x/mcp'\n") {
+		t.Fatalf("a Codex URL server is written without starting a sign-in:\n%s", text)
+	}
+	if err := s.Add(ctx, domain.HarnessCodex, "srv", "npx other"); err != ErrExists {
+		t.Fatalf("an existing Codex name = %v, want ErrExists", err)
+	}
+	if err := s.Add(ctx, domain.HarnessCodex, "two words", "https://x"); err != ErrInvalid {
+		t.Fatalf("a Codex name that is not a bare key = %v", err)
 	}
 	if err := s.Add(ctx, domain.HarnessClaudeCode, "-s", "x"); err == nil {
 		t.Fatal("a flag-like name must be refused")
 	}
+	if err := s.Add(ctx, domain.HarnessClaudeCode, "srv", `node "unclosed`); err != ErrInvalid {
+		t.Fatalf("an unbalanced quote = %v", err)
+	}
 	if err := s.Add(ctx, "gemini", "srv", "x"); err != ErrUnsupported {
 		t.Fatalf("other harness = %v", err)
+	}
+}
+
+func TestClaudeRemoveOnlyForTheComputersOwnDefinition(t *testing.T) {
+	config := filepath.Join(t.TempDir(), ".claude.json")
+	shared := `{"mcpServers":{"linear":{"type":"http","url":"https://mcp.linear.app/mcp"},"cua-driver":{"command":"/elsewhere/cua-driver","args":["mcp"]}}}`
+	if err := os.WriteFile(config, []byte(shared), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := New(Deps{
+		Binary:       func(context.Context, domain.AgentHarness) (string, error) { return "claude", nil },
+		ClaudeConfig: config,
+	})
+	s.run = func(context.Context, []string, ...string) ([]byte, error) { return []byte(claudeList), nil }
+	servers, err := s.List(context.Background(), domain.HarnessClaudeCode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	removable := map[string]bool{}
+	for _, server := range servers {
+		removable[server.Name] = server.CanRemove
+	}
+	if !removable["linear"] || removable["cua-driver"] || removable["broken"] {
+		t.Fatalf("removable = %v; want only the server the computer's config defines the same way", removable)
 	}
 }
 
@@ -152,6 +199,7 @@ func TestSignInTypesTheReturnAddressIntoTheCLI(t *testing.T) {
 	r, w := io.Pipe()
 	pty := &fakePTY{Reader: r, out: w, typed: make(chan string, 1)}
 	var spawned []string
+	var checked []string
 	s := New(Deps{
 		Binary: func(context.Context, domain.AgentHarness) (string, error) { return "claude", nil },
 		AccountEnv: func(context.Context, domain.AgentHarness) (map[string]string, error) {
@@ -165,9 +213,14 @@ func TestSignInTypesTheReturnAddressIntoTheCLI(t *testing.T) {
 			return pty, nil
 		},
 	})
+	s.run = func(_ context.Context, _ []string, argv ...string) ([]byte, error) {
+		checked = argv
+		return []byte("plugin:context7:context7:\n  Scope: Dynamic config\n  Status: \u2714 Connected\n"), nil
+	}
 	link := "https://auth.example/authorize?client_id=c&redirect_uri=http%3A%2F%2Flocalhost%3A5994%2Fcallback&state=s"
 	go func() {
-		_, _ = io.WriteString(w, "Visit this URL to authorize:\r\n  \x1b]8;;"+link+"\x07\x1b[94m"+link+"\x1b[39m\x1b]8;;\x07\r\nOr paste the redirect URL here: ")
+		_, _ = io.WriteString(w, "Visit this URL to authorize:\r\n  \x1b]8;;"+link[:60])
+		_, _ = io.WriteString(w, link[60:]+"\x07\x1b[94m"+link+"\x1b[39m\x1b]8;;\x07\r\nOr paste the redirect URL here: ")
 	}()
 	ctx := context.Background()
 	open, err := s.StartSignIn(ctx, domain.HarnessClaudeCode, "plugin:context7:context7")
@@ -191,13 +244,41 @@ func TestSignInTypesTheReturnAddressIntoTheCLI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if done.NeedsAddress || !strings.Contains(done.Output, "Authentication successful.") {
-		t.Fatalf("done = %+v", done)
+	if done.NeedsAddress || done.Error != "" || !strings.Contains(done.Output, "Authentication successful.") || strings.Join(checked, " ") != "claude mcp get plugin:context7:context7" {
+		t.Fatalf("done = %+v, checked %v", done, checked)
 	}
 	if state, err := s.SignInState(open.ID); err != nil || state.NeedsAddress {
 		t.Fatalf("finished sign-in state = %+v, %v", state, err)
 	}
 	if _, err := s.SignInState("gone"); err != ErrSignInUnknown {
 		t.Fatalf("unknown sign-in = %v, want ErrSignInUnknown", err)
+	}
+}
+
+func TestSignInReportsWhatTheAgentSaysAfterTheCLIEnds(t *testing.T) {
+	r, w := io.Pipe()
+	pty := &fakePTY{Reader: r, out: w, typed: make(chan string, 1)}
+	s := New(Deps{
+		Binary: func(context.Context, domain.AgentHarness) (string, error) { return "codex", nil },
+		Spawn:  func(context.Context, []string, []string) (ports.Stream, error) { return pty, nil },
+	})
+	s.run = func(context.Context, []string, ...string) ([]byte, error) {
+		return []byte(`[{"name":"tracker","auth_status":"not_logged_in"}]`), nil
+	}
+	go func() {
+		_, _ = io.WriteString(w, "Authorize at https://auth.example/a?redirect_uri=http%3A%2F%2F127.0.0.1%3A9%2Fcb\n")
+		_ = w.Close()
+	}()
+	open, err := s.StartSignIn(context.Background(), domain.HarnessCodex, "tracker")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for open.NeedsAddress {
+		if open, err = s.SignInState(open.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if open.Error == "" {
+		t.Fatalf("a CLI that ended while Codex still reports the server signed out must not count as signed in: %+v", open)
 	}
 }

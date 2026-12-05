@@ -12,6 +12,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mattn/go-shellwords"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/processenv"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	aoerrors "github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -46,6 +48,9 @@ var ErrInvalid = aoerrors.New("invalid tool server")
 // ErrCommand reports the harness CLI refusing a request; the message is its own.
 var ErrCommand = aoerrors.New("the agent refused")
 
+// ErrExists reports a name the harness already uses for another server.
+var ErrExists = aoerrors.New("a tool server with this name already exists")
+
 // ErrSignInUnknown reports a sign-in that is not open.
 var ErrSignInUnknown = aoerrors.New("the sign-in is no longer open")
 
@@ -67,10 +72,11 @@ type Server struct {
 
 // Deps are what the service needs from the daemon.
 type Deps struct {
-	Binary     func(context.Context, domain.AgentHarness) (string, error)
-	AccountEnv func(context.Context, domain.AgentHarness) (map[string]string, error)
-	CodexHome  string
-	Spawn      func(ctx context.Context, argv, env []string) (ports.Stream, error)
+	Binary       func(context.Context, domain.AgentHarness) (string, error)
+	AccountEnv   func(context.Context, domain.AgentHarness) (map[string]string, error)
+	CodexHome    string
+	ClaudeConfig string
+	Spawn        func(ctx context.Context, argv, env []string) (ports.Stream, error)
 }
 
 // Service runs the harness CLIs. Changes to configuration run as the
@@ -81,6 +87,7 @@ type Service struct {
 	run     func(ctx context.Context, env []string, argv ...string) ([]byte, error)
 	mu      sync.Mutex
 	signIns map[string]*signIn
+	config  sync.Mutex
 }
 
 // New builds the service.
@@ -151,30 +158,92 @@ func (s *Service) List(ctx context.Context, h domain.AgentHarness) ([]Server, er
 	if err != nil {
 		return nil, err
 	}
-	return parseClaudeList(string(out)), nil
+	servers := parseClaudeList(string(out))
+	shared := claudeSharedTargets(s.deps.ClaudeConfig)
+	for i := range servers {
+		if target, ok := shared[servers[i].Name]; !ok || target != servers[i].Target {
+			servers[i].CanRemove = false
+		}
+	}
+	return servers, nil
 }
 
 // Add declares a server for every account: a URL is a remote server, anything
 // else is the command that starts one.
 func (s *Service) Add(ctx context.Context, h domain.AgentHarness, name, target string) error {
-	fields := strings.Fields(target)
-	if !validName(name) || len(fields) == 0 {
+	fields, err := shellwords.Parse(target)
+	if err != nil || !validName(name) || len(fields) == 0 {
 		return ErrInvalid
 	}
 	remote := strings.HasPrefix(fields[0], "https://") || strings.HasPrefix(fields[0], "http://")
+	if h == domain.HarnessCodex {
+		return s.addCodex(ctx, name, fields, remote)
+	}
 	var args []string
 	switch {
-	case h == domain.HarnessCodex && remote:
-		args = []string{"add", name, "--url", fields[0]}
-	case h == domain.HarnessCodex:
-		args = append([]string{"add", name, "--"}, fields...)
 	case remote:
 		args = []string{"add", "-s", "user", "-t", "http", name, fields[0]}
 	default:
 		args = append([]string{"add", "-s", "user", name, "--"}, fields...)
 	}
-	_, err := s.exec(ctx, h, false, 30*time.Second, args...)
+	_, err = s.exec(ctx, h, false, 30*time.Second, args...)
 	return err
+}
+
+func (s *Service) addCodex(ctx context.Context, name string, fields []string, remote bool) error {
+	if !bareTOMLKey.MatchString(name) {
+		return ErrInvalid
+	}
+	s.config.Lock()
+	defer s.config.Unlock()
+	path := s.codexConfigPath()
+	text, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if codexDeclared(string(text))[name] {
+		return ErrExists
+	}
+	if !remote {
+		_, err := s.exec(ctx, domain.HarnessCodex, false, 30*time.Second, append([]string{"add", name, "--"}, fields...)...)
+		return err
+	}
+	out, err := addCodexURL(string(text), name, fields[0])
+	if err != nil {
+		return aoerrors.Join(ErrInvalid, err)
+	}
+	return replaceFile(path, out)
+}
+
+func (s *Service) codexConfigPath() string {
+	path := filepath.Join(s.deps.CodexHome, "config.toml")
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		return real
+	}
+	return path
+}
+
+func replaceFile(path, text string) error {
+	mode := os.FileMode(0o600)
+	if info, err := os.Stat(path); err == nil {
+		mode = info.Mode().Perm()
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".ao-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.WriteString(text); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmp.Name(), mode); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
 }
 
 // Remove deletes a server the user declared.
@@ -185,6 +254,9 @@ func (s *Service) Remove(ctx context.Context, h domain.AgentHarness, name string
 	args := []string{"remove", name}
 	if h == domain.HarnessClaudeCode {
 		args = []string{"remove", "-s", "user", name}
+	} else {
+		s.config.Lock()
+		defer s.config.Unlock()
 	}
 	_, err := s.exec(ctx, h, false, 30*time.Second, args...)
 	return err
@@ -204,10 +276,9 @@ func (s *Service) SetEnabled(_ context.Context, h domain.AgentHarness, name stri
 	if h != domain.HarnessCodex {
 		return ErrUnsupported
 	}
-	path := filepath.Join(s.deps.CodexHome, "config.toml")
-	if real, err := filepath.EvalSymlinks(path); err == nil {
-		path = real
-	}
+	s.config.Lock()
+	defer s.config.Unlock()
+	path := s.codexConfigPath()
 	text, err := os.ReadFile(path)
 	if err != nil {
 		return err
@@ -216,15 +287,7 @@ func (s *Service) SetEnabled(_ context.Context, h domain.AgentHarness, name stri
 	if err != nil {
 		return aoerrors.Join(ErrInvalid, err)
 	}
-	info, err := os.Stat(path)
-	if err != nil {
-		return err
-	}
-	tmp := path + ".ao-tmp"
-	if err := os.WriteFile(tmp, []byte(out), info.Mode().Perm()); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return replaceFile(path, out)
 }
 
 func validName(name string) bool {

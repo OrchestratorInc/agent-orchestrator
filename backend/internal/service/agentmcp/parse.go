@@ -2,6 +2,7 @@ package agentmcp
 
 import (
 	"encoding/json"
+	"os"
 	"regexp"
 	"strings"
 )
@@ -98,4 +99,30 @@ func parseCodexList(out []byte, declared map[string]bool) ([]Server, error) {
 		servers = append(servers, s)
 	}
 	return servers, nil
+}
+
+func claudeSharedTargets(path string) map[string]string {
+	text, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var cfg struct {
+		MCPServers map[string]struct {
+			URL     string   `json:"url"`
+			Command string   `json:"command"`
+			Args    []string `json:"args"`
+		} `json:"mcpServers"`
+	}
+	if json.Unmarshal(text, &cfg) != nil {
+		return nil
+	}
+	targets := make(map[string]string, len(cfg.MCPServers))
+	for name, server := range cfg.MCPServers {
+		if server.URL != "" {
+			targets[name] = server.URL
+			continue
+		}
+		targets[name] = strings.TrimSpace(server.Command + " " + strings.Join(server.Args, " "))
+	}
+	return targets
 }

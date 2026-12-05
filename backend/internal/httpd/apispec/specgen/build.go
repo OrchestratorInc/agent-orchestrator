@@ -2925,6 +2925,7 @@ func agentOperations() []operation {
 	agentMCPErrors := []respUnit{
 		{http.StatusBadRequest, envelope.APIError{}},
 		{http.StatusNotFound, envelope.APIError{}},
+		{http.StatusConflict, envelope.APIError{}},
 		{http.StatusUnprocessableEntity, envelope.APIError{}},
 		{http.StatusInternalServerError, envelope.APIError{}},
 		{http.StatusNotImplemented, envelope.APIError{}},
