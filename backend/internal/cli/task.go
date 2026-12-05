@@ -3121,8 +3121,8 @@ type taskBackgroundTasks struct {
 // liveBackgroundTask names a background task the session's agent started that
 // is still running or paused. A daemon that cannot say (an older one, or a
 // provider that reports none) reads as having none. A task that started at or
-// after laterWork (when set: the moment a later turn for other work was
-// requested) belongs to that work, not this task.
+// after laterWork (when set: the moment a later turn for other work started
+// running) belongs to that work, not this task.
 func (c *commandContext) liveBackgroundTask(ctx context.Context, session string, laterWork time.Time) (string, bool, error) {
 	var got taskBackgroundTasks
 	if err := c.getJSON(ctx, "sessions/"+url.PathEscape(session)+"/background-tasks", &got); err != nil {
