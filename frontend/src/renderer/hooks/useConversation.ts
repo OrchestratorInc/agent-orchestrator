@@ -74,6 +74,7 @@ type WireImageContent = components["schemas"]["ConversationImageContentRequest"]
 type WireResourceContent = components["schemas"]["ConversationResourceContentRequest"];
 type WireExcerptReference = components["schemas"]["ConversationExcerptReferenceRequest"];
 type WireConfigOption = components["schemas"]["ConversationConfigOptionResponse"];
+type WireTurn = components["schemas"]["ConversationTurnResponse"];
 
 export interface ConversationSendInput {
 	text: string;
@@ -439,6 +440,8 @@ const LOCAL_OLDER_PAGE_SIZE = 200;
 const REMOTE_LIVE_PAGE_SIZE = 30;
 const REMOTE_OLDER_PAGE_SIZE = 100;
 const REMOTE_OUTPUT_LIMIT = 512;
+// The remote event stream asks for pushed rows in the same page shape.
+export { REMOTE_LIVE_PAGE_SIZE, REMOTE_OUTPUT_LIMIT };
 const remoteConversationRefreshErrorKey = (sessionId: string, hostId: string) => ["remote-conversation-refresh-error", hostId, sessionId] as const;
 const CONFIG_OPTIONS_POLL_INTERVAL_MS = 5_000;
 const CONFIG_OPTION_WRITE_TIMEOUT_MS = 60_000;
@@ -971,6 +974,254 @@ export function refreshRemoteConversationOnce(queryClient: QueryClient, sessionI
 		} while (state.dirty);
 		running.delete(key);
 	})();
+}
+
+/**
+ * One chat_rows frame of a remote event stream that pushes a followed chat's
+ * changed rows instead of a notice to re-read its tail (the daemon's
+ * backend/internal/httpd/chat_rows.go is the protocol's source of truth).
+ */
+export type ConversationRowsFrame = {
+	v: number;
+	sessionId: string;
+	mode: "sync" | "rows" | "page" | "error";
+	/** The floor: the frame speaks for every row above it. */
+	from?: number;
+	/** Changed page fields, spelled as the conversation page spells them. */
+	set?: Record<string, unknown>;
+	unset?: string[];
+	messages?: WireMessage[];
+	activities?: WireActivity[];
+	turns?: WireTurn[];
+	removed?: { messages?: string[]; activities?: string[]; turns?: string[] };
+	rowsDigest?: string;
+	page?: WireSnapshot;
+	reason?: string;
+	code?: string;
+};
+
+/** Fields that describe which rows a read covered, not the chat: each page keeps its own. */
+const ROWS_PAGE_SHAPE = new Set(["messages", "activities", "turns", "oldestSequence", "hasMoreBefore", "afterSequence"]);
+
+/** The last page fields each followed chat's frames described, as the wire spells them. */
+const conversationRowEnvelopes = new WeakMap<QueryClient, Map<string, Record<string, unknown>>>();
+let rowsDigestMismatchWarned = false;
+let utf8: TextEncoder | undefined;
+
+/** FNV-1a 64 of the UTF-8 bytes of `text`, as 16 lowercase hex digits, in two 32-bit halves. */
+export function fnv1a64Hex(text: string): string {
+	let hi = 0xcbf29ce4;
+	let lo = 0x84222325;
+	for (const byte of (utf8 ??= new TextEncoder()).encode(text)) {
+		lo = (lo ^ byte) >>> 0;
+		// The prime is 2^40 + 0x1b3: lo * 2^40 lands in the high half as lo << 8.
+		const low = lo * 0x1b3;
+		const high = hi * 0x1b3 + Math.floor(low / 2 ** 32) + ((lo << 8) >>> 0);
+		hi = high >>> 0;
+		lo = low >>> 0;
+	}
+	return hi.toString(16).padStart(8, "0") + lo.toString(16).padStart(8, "0");
+}
+
+/**
+ * The daemon's digest of a chat's rows above `from`: their count, then FNV-1a 64
+ * of `id:sequence:revision;` for each message and activity in sequence order.
+ */
+export function conversationRowsDigest(pages: readonly ConversationSnapshot[], from: number): string {
+	const rows = new Map<string, ConversationItem>();
+	// The live page's copy of a row wins, as it does when the pages are merged.
+	for (let index = pages.length - 1; index >= 0; index -= 1) {
+		for (const item of pages[index]!.items) if (item.sequence > from) rows.set(`${item.kind}:${item.id}`, item);
+	}
+	const sorted = [...rows.values()].sort((a, b) => a.sequence - b.sequence);
+	return `${sorted.length}-${fnv1a64Hex(sorted.map((item) => `${item.id}:${item.sequence}:${item.revision};`).join(""))}`;
+}
+
+/**
+ * What a remote stream tells the daemon it already holds of a loaded chat,
+ * `sessionId~floor~digest`, so a matching sync frame can leave its rows out.
+ */
+export function conversationRowsHave(queryClient: QueryClient, sessionId: string, hostId: string): string | undefined {
+	const pages = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(conversationQueryKey(sessionId, hostId))?.pages;
+	if (!pages?.length) return undefined;
+	const floor = remoteConversationFloor(pages[0]!);
+	return floor >= 1 ? `${sessionId}~${floor}~${conversationRowsDigest(pages, floor)}` : undefined;
+}
+
+/**
+ * Patches one loaded page with a frame's rows: replaces the rows and turns it
+ * holds (keeping the held object when nothing in it changed), drops removed ones
+ * and, for a sync that carries rows, every row above `dropAbove` the frame left
+ * out. Marks what it placed, and answers the page itself when nothing changed.
+ */
+function patchConversationRows(
+	page: ConversationSnapshot,
+	rows: Map<string, ConversationItem>,
+	turns: Map<string, ConversationSnapshot["turns"][number]>,
+	removedRows: Set<string>,
+	removedTurns: Set<string>,
+	dropAbove: number,
+	placed: Set<string>,
+): ConversationSnapshot {
+	let itemsChanged = false;
+	const items: ConversationItem[] = [];
+	for (const item of page.items) {
+		const id = `${item.kind}:${item.id}`;
+		const next = rows.get(id);
+		if (next) {
+			placed.add(id);
+			const kept = sameConversationItem(item, next) ? item : next;
+			if (kept !== item) itemsChanged = true;
+			items.push(kept);
+		} else if (removedRows.has(id) || item.sequence > dropAbove) {
+			itemsChanged = true;
+		} else {
+			items.push(item);
+		}
+	}
+	let turnsChanged = false;
+	const keptTurns: ConversationSnapshot["turns"] = [];
+	for (const turn of page.turns) {
+		const next = turns.get(turn.id);
+		if (next) {
+			placed.add(`turn:${turn.id}`);
+			const kept = sameConversationTurn(turn, next) ? turn : next;
+			if (kept !== turn) turnsChanged = true;
+			keptTurns.push(kept);
+		} else if (removedTurns.has(turn.id)) {
+			turnsChanged = true;
+		} else {
+			keptTurns.push(turn);
+		}
+	}
+	if (!itemsChanged && !turnsChanged) return page;
+	return { ...page, items: itemsChanged ? items : page.items, turns: turnsChanged ? keptTurns : page.turns };
+}
+
+/**
+ * Applies a chat_rows frame to a remote chat's cache. Anything it cannot apply
+ * safely (no page fields to build on, a sync for another conversation or branch,
+ * a held page that may be stale below the frame's floor, rows that do not match
+ * the frame's digest, or the daemon no longer following the chat) falls back to
+ * reading the tail over HTTP as a notice would. A chat not loaded yet only
+ * records the page fields; its open read loads it.
+ */
+export function applyConversationRows(queryClient: QueryClient, hostId: string, frame: ConversationRowsFrame): void {
+	const { sessionId } = frame;
+	const key = conversationQueryKey(sessionId, hostId);
+	let envelopes = conversationRowEnvelopes.get(queryClient);
+	if (!envelopes) conversationRowEnvelopes.set(queryClient, (envelopes = new Map()));
+	const chat = rereadChatKey(hostId, sessionId);
+	const current = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(key);
+	const live = current?.pages[0];
+	if (frame.mode === "error" || (frame.mode === "page" && !frame.page)) {
+		envelopes.delete(chat);
+		refreshRemoteConversationOnce(queryClient, sessionId, hostId);
+		return;
+	}
+	if (frame.mode === "page") {
+		const envelope: Record<string, unknown> = {};
+		for (const [field, value] of Object.entries(frame.page!)) if (!ROWS_PAGE_SHAPE.has(field)) envelope[field] = value;
+		envelopes.set(chat, envelope);
+		if (!current || !live) return;
+		const latest = toSnapshot(frame.page!);
+		const held = new Map(live.items.map((item) => [`${item.kind}:${item.id}`, item]));
+		const items = latest.items.map((item) => {
+			const before = held.get(`${item.kind}:${item.id}`);
+			return before && sameConversationItem(before, item) ? before : item;
+		});
+		queryClient.setQueryData<InfiniteData<ConversationSnapshot>>(key, { pages: [{ ...latest, items }], pageParams: [undefined] });
+		afterConversationRowsApplied(queryClient, key, sessionId, hostId, live.controller.state, latest.controller.state, latest.oldestSequence);
+		return;
+	}
+	const prior = envelopes.get(chat);
+	if (frame.mode === "rows" && !prior) {
+		if (live) refreshRemoteConversationOnce(queryClient, sessionId, hostId);
+		return;
+	}
+	const envelope: Record<string, unknown> = frame.mode === "sync" ? { ...frame.set } : { ...prior, ...frame.set };
+	for (const field of frame.unset ?? []) delete envelope[field];
+	envelopes.set(chat, envelope);
+	if (!current || !live) return;
+	const from = frame.from ?? 0;
+	const incoming = toSnapshot({ ...envelope, messages: frame.messages ?? [], activities: frame.activities ?? [], turns: frame.turns ?? [] } as WireSnapshot);
+	if (
+		incoming.conversationId !== live.conversationId ||
+		incoming.activeBranchId !== live.activeBranchId ||
+		incoming.compactedAt !== live.compactedAt ||
+		incoming.nativeForkAvailableAfterSequence !== live.nativeForkAvailableAfterSequence
+	) {
+		// The rows the client holds below the floor belong to another history.
+		refreshRemoteConversationOnce(queryClient, sessionId, hostId);
+		return;
+	}
+	// Rows between the held floor and the frame's may have changed unseen.
+	const stale = frame.mode === "sync" && remoteConversationFloor(live) < from;
+	const rows = new Map(incoming.items.map((item) => [`${item.kind}:${item.id}`, item]));
+	const turns = new Map(incoming.turns.map((turn) => [turn.id, turn]));
+	const removedRows = new Set([
+		...(frame.removed?.messages ?? []).map((id) => `message:${id}`),
+		...(frame.removed?.activities ?? []).map((id) => `activity:${id}`),
+	]);
+	const removedTurns = new Set(frame.removed?.turns ?? []);
+	// A sync names every row above its floor, unless the daemon left them out
+	// because the stream said it already held them (then the digest checks it).
+	const dropAbove = frame.mode === "sync" && (frame.messages !== undefined || frame.activities !== undefined) ? from : Infinity;
+	const placed = new Set<string>();
+	const pages = current.pages.map((page) => patchConversationRows(page, rows, turns, removedRows, removedTurns, dropAbove, placed));
+	const patched = pages[0]!;
+	let items = patched.items;
+	const added = incoming.items.filter((item) => !placed.has(`${item.kind}:${item.id}`));
+	if (added.length) {
+		items = [...items, ...added];
+		if (items.some((item, index) => index > 0 && items[index - 1]!.sequence > item.sequence)) items.sort((a, b) => a.sequence - b.sequence);
+	}
+	let liveTurns = patched.turns;
+	const addedTurns = incoming.turns.filter((turn) => !placed.has(`turn:${turn.id}`));
+	if (addedTurns.length) {
+		liveTurns = [...liveTurns, ...addedTurns];
+		if (liveTurns.some((turn, index) => index > 0 && liveTurns[index - 1]!.requestedAt.localeCompare(turn.requestedAt) > 0)) {
+			liveTurns.sort((a, b) => a.requestedAt.localeCompare(b.requestedAt));
+		}
+	}
+	const next: ConversationSnapshot = { ...incoming, items, turns: liveTurns, oldestSequence: live.oldestSequence, hasMoreBefore: live.hasMoreBefore };
+	// Page fields that did not change keep the held objects, so their readers do not re-render.
+	const fields = next as unknown as Record<string, unknown>;
+	const held = live as unknown as Record<string, unknown>;
+	for (const field of Object.keys(fields)) {
+		if (field !== "items" && field !== "turns" && deepEqualValue(held[field], fields[field])) fields[field] = held[field];
+	}
+	pages[0] = next;
+	queryClient.setQueryData<InfiniteData<ConversationSnapshot>>(key, { ...current, pages });
+	if (frame.rowsDigest && conversationRowsDigest(pages, from) !== frame.rowsDigest) {
+		if (!rowsDigestMismatchWarned) {
+			rowsDigestMismatchWarned = true;
+			console.warn(`Pushed chat rows for ${sessionId} do not match the host's digest; reading the chat instead.`);
+		}
+		refreshRemoteConversationOnce(queryClient, sessionId, hostId);
+		return;
+	}
+	afterConversationRowsApplied(queryClient, key, sessionId, hostId, live.controller.state, next.controller.state, from + 1);
+	if (stale) refreshRemoteConversationOnce(queryClient, sessionId, hostId);
+}
+
+/** What a merged tail read does after it lands, for a frame that was applied. */
+function afterConversationRowsApplied(queryClient: QueryClient, key: QueryKey, sessionId: string, hostId: string, before: string, after: string, coveredFrom: number): void {
+	queryClient.setQueryData(remoteConversationRefreshErrorKey(sessionId, hostId), false);
+	forgetRereadsOnControllerChange(queryClient, sessionId, hostId, before, after);
+	// A read already in flight may have started before this frame and would write
+	// the older rows back when it lands, so it reads once more after.
+	const inFlight = remoteConversationRefreshes.get(queryClient)?.get(`${hostId}\0${sessionId}`);
+	if (inFlight) {
+		inFlight.dirty = true;
+	} else {
+		const query = queryClient.getQueryCache().find({ queryKey: key, exact: true });
+		if (query?.state.fetchStatus === "fetching") {
+			const catchUp = () => refreshRemoteConversationOnce(queryClient, sessionId, hostId);
+			void query.promise?.then(catchUp, catchUp);
+		}
+	}
+	void rereadUncoveredUnsettledActivities(queryClient, key, sessionId, hostId, coveredFrom);
 }
 
 function cachedLivePage(queryClient: QueryClient, key: QueryKey): ConversationSnapshot | undefined {
