@@ -618,27 +618,34 @@ async function aoWatchMcpSignIn(client, sessionId, session, query, server) {
 		mcp_servers: servers.map(({ name, status, error, failureReason }) => ({ name, status, error, failureReason })),
 	}).catch(() => {});
 	const others = statuses => statuses.filter(item => item.name !== server);
+	const waiting = statuses => ["needs-auth", "pending"].includes(statuses.find(item => item.name === server)?.status);
+	const live = () => !session.queryClosed && session.query === query;
 	let statuses;
 	try {
 		statuses = await query.mcpServerStatus();
 	} catch {
 		return;
 	}
+	if (!waiting(statuses)) {
+		await report(statuses);
+		return;
+	}
 	await report([...others(statuses), { name: server, status: "pending" }]);
-	while (Date.now() < deadline && !session.queryClosed && session.query === query) {
+	let error = "The sign-in timed out. Start again.";
+	while (Date.now() < deadline && live()) {
 		await new Promise(resolve => setTimeout(resolve, 1000));
 		try {
 			statuses = await query.mcpServerStatus();
 		} catch {
-			return;
+			error = "Could not check the sign-in. Start again.";
+			break;
 		}
-		const status = statuses.find(item => item.name === server)?.status;
-		if (status === "needs-auth" || status === "pending") continue;
+		if (waiting(statuses)) continue;
 		await report(statuses);
 		return;
 	}
-	if (session.queryClosed || session.query !== query) return;
-	await report([...others(statuses), { name: server, status: "needs-auth", error: "The sign-in timed out. Start again.", failureReason: "signInFailed" }]);
+	if (!live()) return;
+	await report([...others(statuses), { name: server, status: "needs-auth", error, failureReason: "signInFailed" }]);
 }
 
 export function patchClaudeMcpSignIn(adapterPath) {
