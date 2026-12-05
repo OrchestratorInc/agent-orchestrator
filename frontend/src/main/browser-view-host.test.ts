@@ -10424,6 +10424,88 @@ describe("browser view host REPL runner (action: run)", () => {
 		}
 	});
 
+	it.runIf(hasBrowserEngine)("after a run ends, claims downloads only in agent-opened tabs within the grace window, never in the user's own tab", async () => {
+		const { EventEmitter } = await import("node:events");
+		const { mkdir, mkdtemp, rm } = await import("node:fs/promises");
+		const { writeFileSync } = await import("node:fs");
+		const os = await import("node:os");
+		const path = await import("node:path");
+		const { createBrowserDownloadManager } = await import("./browser-download-manager");
+
+		const sandboxRoot = await mkdtemp(path.join(os.tmpdir(), "ao-repl-dl-late-"));
+		const artifactDir = path.join(sandboxRoot, "artifacts");
+		await mkdir(artifactDir, { recursive: true });
+		const downloadManager = createBrowserDownloadManager({
+			downloadsDirectory: path.join(sandboxRoot, "Downloads"),
+			historyPath: path.join(sandboxRoot, "downloads.json"),
+			shell: {
+				openPath: vi.fn(async () => ""),
+				showItemInFolder: vi.fn(),
+				trashItem: vi.fn(async () => undefined),
+			},
+			notify: vi.fn(),
+		});
+		const makeItem = (filename: string) => {
+			const url = `https://files.example.test/${filename}`;
+			return Object.assign(new EventEmitter(), {
+				getFilename: () => filename,
+				getURL: () => url,
+				getURLChain: () => [url],
+				getReceivedBytes: () => 1,
+				getTotalBytes: () => 1,
+				isPaused: () => false,
+				canResume: () => false,
+				pause: vi.fn(),
+				resume: vi.fn(),
+				cancel: vi.fn(),
+				setSavePath: vi.fn((dest: string) => writeFileSync(dest, "x")),
+				getSavedPath: () => "",
+			});
+		};
+
+		const graceMs = 300;
+		const { host, views, mockElectronSession } = setupReplHost({
+			browserDownloadManager: downloadManager,
+			replPopupGraceMs: graceMs,
+		});
+		const download = (view: (typeof views)[number], filename: string) => {
+			const ev = { preventDefault: vi.fn() };
+			mockElectronSession.emit("will-download", ev, makeItem(filename), view.webContents);
+			// The normal Downloads flow blocks it (preventDefault); a REPL claim lets it through.
+			return ev.preventDefault.mock.calls.length === 0 ? "claimed" : "downloads";
+		};
+		try {
+			await host.execute("repl-dl-late", "tabs");
+			const userView = views[0]!;
+
+			// A run leaves persistent download listeners on the user's tab and on a tab it opened.
+			const res = (await host.execute("repl-dl-late", "run", {
+				_artifactDir: artifactDir,
+				code: `
+					page.on("download", () => {});
+					const agentTab = await openTab("https://agent.example.test/");
+					agentTab.on("download", () => {});
+					console.log("listening");
+				`,
+			})) as { ok: boolean; output: string };
+			expect(res.ok, res.output).toBe(true);
+			const agentView = views[views.length - 1]!;
+			expect(agentView).not.toBe(userView);
+
+			// Right after the run: the agent's tab may still catch its last download; the user's tab never.
+			expect(download(userView, "user-file.txt")).toBe("downloads");
+			expect(download(agentView, "export.csv")).toBe("claimed");
+
+			// Once the grace window passes, the leftover listener claims nothing.
+			await new Promise((resolve) => setTimeout(resolve, graceMs + 100));
+			expect(download(agentView, "later.csv")).toBe("downloads");
+			expect(download(userView, "user-later.txt")).toBe("downloads");
+		} finally {
+			await host.dispose();
+			await rm(sandboxRoot, { recursive: true, force: true });
+		}
+	});
+
 	it.runIf(hasBrowserEngine)("wires non-destructive tab borrowing, ownership tagging, and viewport cleanup in the Browser panel", async () => {
 		const { host, handlers, views } = setupReplHost();
 		const fakeEvent = { sender: { id: 1, getZoomFactor: () => 1, send: vi.fn() } };

@@ -1026,6 +1026,16 @@ export function createReplSessionManager(
           if (managed.disposed || !managed.downloadListeners.has(targetId)) {
             return false;
           }
+          // A listener left in the sandbox must not take over downloads the
+          // user starts later. Between runs, only a download that lands in an
+          // agent-opened tab right after a run (its last click) is claimed;
+          // everything else goes to the normal Downloads flow.
+          if (!managed.activeRun) {
+            const withinGrace =
+              managed.lastRunEndedAt > 0 &&
+              Date.now() - managed.lastRunEndedAt <= popupGraceMs;
+            if (!withinGrace || entry.openedByAgent !== true) return false;
+          }
           const artifactDir = currentArtifactDir();
           if (!artifactDir) return false;
 
