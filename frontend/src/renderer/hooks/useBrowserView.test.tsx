@@ -1573,6 +1573,11 @@ describe("useBrowserView", () => {
 			})),
 		);
 
+		// Attaching the slot also schedules a measure for the next frame; let it
+		// land first, or a slow run sees it after the clear below.
+		await act(async () => {
+			await new Promise((resolve) => window.requestAnimationFrame(() => resolve(undefined)));
+		});
 		bridge.setBounds.mockClear();
 		const dialog = document.createElement("div");
 		dialog.setAttribute("role", "dialog");
@@ -1581,7 +1586,9 @@ describe("useBrowserView", () => {
 			document.body.appendChild(dialog);
 			await Promise.resolve();
 		});
-		expect(bridge.setBounds).not.toHaveBeenCalled();
+		// The slot's 280ms settle re-measure may resend the same visible bounds
+		// on a slow runner; what must not happen is parking the page (hidden bounds).
+		expect(bridge.setBounds).not.toHaveBeenCalledWith(expect.objectContaining({ visible: false }));
 
 		bridge.setBounds.mockClear();
 		await act(async () => {

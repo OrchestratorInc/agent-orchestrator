@@ -124,10 +124,10 @@ vi.mock("../lib/bridge", () => ({
 		daemon: { getStatus: getDaemonStatus },
 		remotes: { list: vi.fn(async () => []) },
 		cliLink: {
-			setEnabled: vi.fn(async () => undefined),
 			inspect: vi.fn(async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" })),
 			link: vi.fn(async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" })),
 			unlink: vi.fn(async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" })),
+			addToPath: vi.fn(async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" })),
 		},
 		updateSettings: {
 			get: getUpdate,
@@ -296,6 +296,23 @@ describe("GlobalSettingsForm", () => {
 		renderForm("general");
 		await screen.findByRole("switch", { name: "Developer mode" });
 		expect(screen.queryByRole("switch", { name: "Window transparency" })).not.toBeInTheDocument();
+	});
+
+	it("keeps Interface v2 in Appearance when Developer Mode changes", async () => {
+		useUiStore.setState({ newDesktopUi: true });
+		const user = userEvent.setup();
+		renderForm("general");
+		const appearance = screen.getByRole("heading", { name: "Appearance" }).closest("section")!;
+		const interfaceV2 = within(appearance).getByRole("switch", { name: "Interface v2" });
+		expect(interfaceV2).toHaveAttribute("aria-checked", "true");
+		await user.click(interfaceV2);
+		expect(window.localStorage.getItem("ao.newDesktopUi")).toBe("false");
+		expect(useUiStore.getState().newDesktopUi).toBe(false);
+		const developerMode = screen.getByRole("switch", { name: "Developer mode" });
+		await user.click(developerMode);
+		await user.click(developerMode);
+		expect(within(appearance).getByRole("switch", { name: "Interface v2" })).toHaveAttribute("aria-checked", "false");
+		expect(useUiStore.getState().newDesktopUi).toBe(false);
 	});
 
 	it("propagates a Harness focus target through the settings catalog", async () => {

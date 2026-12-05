@@ -57,6 +57,67 @@ WHERE (
     LIMIT 1
 ) = 'interrupted';
 
+-- Sessions in the batch whose latest Chat turn failed, with the provider's
+-- error. The conversation is the one SelectConversationBySession picks, and the
+-- latest turn is SelectLatestConversationTurn's: on the active branch lineage,
+-- not rolled back or promoted. A withdrawn queued turn never counts, so any
+-- newer real turn (completed, working, queued) clears the failure.
+-- name: ListFailedLatestTurns :many
+WITH RECURSIVE wanted_session AS (
+    SELECT CAST(j.value AS TEXT) AS session_id
+    FROM json_each(?) AS j
+),
+session_conversation AS (
+    SELECT wanted_session.session_id, (
+        SELECT conversations.id FROM conversations
+        WHERE conversations.current_session_id = wanted_session.session_id
+        ORDER BY conversations.scope = 'project' DESC, conversations.created_at DESC, conversations.id DESC
+        LIMIT 1
+    ) AS conversation_id
+    FROM wanted_session
+),
+active_path(conversation_id, branch_id, max_sequence) AS (
+    SELECT conversations.id, conversations.active_branch_id, CAST(NULL AS INTEGER)
+    FROM conversations
+    JOIN session_conversation ON session_conversation.conversation_id = conversations.id
+    UNION ALL
+    SELECT path.conversation_id, branch.parent_branch_id,
+           CASE
+               WHEN path.max_sequence IS NULL THEN branch.fork_after_sequence
+               WHEN branch.fork_after_sequence < path.max_sequence THEN branch.fork_after_sequence
+               ELSE path.max_sequence
+           END
+    FROM active_path AS path
+    JOIN conversation_branches AS branch ON branch.id = path.branch_id
+    WHERE branch.parent_branch_id IS NOT NULL
+)
+SELECT CAST(session_conversation.session_id AS TEXT) AS session_id,
+       conversation_turns.error_message
+FROM session_conversation
+JOIN conversation_turns ON conversation_turns.id = (
+    SELECT latest.id FROM conversation_turns AS latest
+    JOIN active_path AS path
+      ON path.conversation_id = latest.conversation_id AND path.branch_id = latest.branch_id
+    WHERE latest.conversation_id = session_conversation.conversation_id
+      AND latest.promoted_to_turn_id IS NULL
+      AND latest.rolled_back_at IS NULL
+      AND latest.state <> 'cancelled'
+      AND (path.max_sequence IS NULL OR EXISTS (
+          SELECT 1 FROM conversation_messages AS lineage_message
+          WHERE lineage_message.turn_id = latest.id
+            AND lineage_message.conversation_id = latest.conversation_id
+            AND lineage_message.sequence <= path.max_sequence
+          UNION ALL
+          SELECT 1 FROM conversation_activities AS lineage_activity
+          WHERE lineage_activity.turn_id = latest.id
+            AND lineage_activity.conversation_id = latest.conversation_id
+            AND lineage_activity.sequence <= path.max_sequence
+      ))
+    ORDER BY latest.requested_at DESC, latest.rowid DESC
+    LIMIT 1
+)
+WHERE conversation_turns.state = 'failed';
+
 -- The session-scoped rows a session is bound to besides the given conversation:
 -- where an orchestrator's provisioning-time prompts wait for its project row.
 -- name: SelectProvisioningConversationsForSession :many
@@ -798,6 +859,33 @@ WHERE conversation_activities.conversation_id = sqlc.arg(conversation_id)
         AND owner.state IN ('completed', 'recovered', 'interrupted', 'failed', 'cancelled')
   );
 
+-- A background child's run (a SubagentRun row under its launch) carries no
+-- turn, and so can its steps, since the child runs on its own clock: none of
+-- the turn-based settles above reach them. Only the controller that saw the
+-- child start can end them, from what it holds in memory. Once that controller
+-- is gone, or a new one starts without the child's state, nothing will: settle
+-- them as failed, as orphaned work is, rather than leave the launch reading as
+-- working forever. Only a launch with a run is touched. Another driver's child
+-- rows with no turn (Claude Code's, in a provider cycle) end through whichever
+-- controller sees the child's next update, also one that reconnected live.
+-- name: FailDetachedSubagentActivities :exec
+UPDATE conversation_activities
+SET status = 'failed', revision = revision + 1, updated_at = sqlc.arg(updated_at)
+WHERE conversation_activities.conversation_id = sqlc.arg(conversation_id)
+  AND status = 'running'
+  AND turn_id IS NULL
+  AND kind <> 'ao_action'
+  AND json_valid(detail_json)
+  AND COALESCE(json_extract(detail_json, '$.parentProviderItemId'), '') <> ''
+  AND EXISTS (
+      SELECT 1 FROM conversation_activities AS run
+      WHERE run.conversation_id = conversation_activities.conversation_id
+        AND json_valid(run.detail_json)
+        AND json_extract(run.detail_json, '$.providerToolName') = 'SubagentRun'
+        AND json_extract(run.detail_json, '$.parentProviderItemId') =
+            json_extract(conversation_activities.detail_json, '$.parentProviderItemId')
+  );
+
 -- The same invariant applies when startup discovers work abandoned by a dead
 -- controller. This runs before SettleOrphanedConversationTurns while their turn
 -- states still identify the affected rows.
@@ -1304,7 +1392,8 @@ SELECT conversation_turns.id,
        conversation_messages.client_message_id,
        conversation_messages.origin,
        conversation_messages.authored_by_user,
-       conversation_messages.delivery_content_json
+       conversation_messages.delivery_content_json,
+       conversation_messages.sender_display_name
 FROM conversation_turns
 JOIN conversation_messages
     ON conversation_messages.turn_id = conversation_turns.id
@@ -2372,3 +2461,16 @@ WHERE member.conversation_id = sqlc.arg(conversation_id)
         AND loaded.promoted_to_turn_id IS NOT NULL
         AND loaded.batch_delivery_kind != ''
   );
+
+-- name: SelectAssistantMessageTextsForTurn :many
+-- The texts of a turn's assistant messages, newest first, used as a fallback
+-- failure detail when the turn's error_message is empty (e.g. the reviewer
+-- settled as completed without submitting a review). Newer messages can be
+-- blank or whitespace-only, so the caller picks the first one that is still
+-- usable after sanitizing and folding.
+SELECT text FROM conversation_messages
+WHERE turn_id = sqlc.arg(turn_id)
+  AND role = 'assistant'
+  AND text != ''
+ORDER BY sequence DESC
+LIMIT 10;

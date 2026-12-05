@@ -130,11 +130,16 @@ describe("iOS harness mark", () => {
 		expect(await drawn("codex")).toEqual({ assetName: "HarnessLogo-codex", systemName: undefined });
 	});
 
-	// gemini has a mark, but its image set only reaches users with the next store
-	// build; asking an older catalog for it would draw an empty slot.
+	// A harness added after the latest store build has no image set in the
+	// binary yet; asking the catalog for it would draw an empty slot.
 	it("draws the terminal symbol for a harness whose image set the binary may lack", async () => {
-		expect(await drawn("gemini")).toEqual({ assetName: undefined, systemName: "terminal" });
 		expect(await drawn("some-new-agent")).toEqual({ assetName: undefined, systemName: "terminal" });
+	});
+
+	// Marks added since 2.4.0 (gemini, mastra-code) ship with the 2.5.0 binary.
+	it("draws the marks the 2.5.0 build added by name", async () => {
+		expect(await drawn("gemini")).toEqual({ assetName: "HarnessLogo-gemini", systemName: undefined });
+		expect(await drawn("mastra-code")).toEqual({ assetName: "HarnessLogo-mastra-code", systemName: undefined });
 	});
 });
 

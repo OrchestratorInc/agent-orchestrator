@@ -2,12 +2,13 @@ package shellterm
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -57,11 +58,11 @@ func prepareCueShellReadiness(dataDir string, argv []string, env map[string]stri
 	}
 	dir := filepath.Join(dataDir, "cue-readiness")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return result, fmt.Errorf("prepare cue shell readiness: %w", err)
+		return result, errors.Errorf("prepare cue shell readiness: %w", err)
 	}
 	f, err := os.CreateTemp(dir, "ready-*")
 	if err != nil {
-		return result, fmt.Errorf("prepare cue shell readiness: %w", err)
+		return result, errors.Errorf("prepare cue shell readiness: %w", err)
 	}
 	result.file = f.Name()
 	result.env["AO_CUE_READY_FILE"] = result.file
