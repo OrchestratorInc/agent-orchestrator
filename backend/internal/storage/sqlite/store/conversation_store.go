@@ -3365,6 +3365,11 @@ func (s *Store) ReorderQueuedTurns(
 			return fmt.Errorf("%w: %s", ErrQueuedTurnNotAvailable, turnID)
 		}
 	}
+	// Turns a provider switch released show in queue order after its "Switched" row,
+	// so their places follow the new order.
+	if err := q.RerankReleasedQueuedTurns(ctx, conversationID); err != nil {
+		return fmt.Errorf("rerank released queued turns: %w", err)
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit queued turn reorder: %w", err)
 	}
