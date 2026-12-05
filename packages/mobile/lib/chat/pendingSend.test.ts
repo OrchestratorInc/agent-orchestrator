@@ -85,6 +85,23 @@ describe("pending Chat send", () => {
 		expect(await readPendingSend(key)).toEqual(toCodex);
 	});
 
+	// Every Resume sends the same prompt; an earlier one's record must not resume another turn.
+	it("refuses to reuse an uncertain Resume for a different turn", async () => {
+		const key = pendingSendKey("host", "resume");
+		const resumeA = { id: "resume-a", draftText: "carry on", text: "carry on", hasAttachments: false, kind: "send" as const, providerSwitch: { targetHarness: "codex", model: "gpt-6-sol", resumeTurnId: "turn-a" } };
+		await reservePendingSend(key, resumeA);
+		await expect(reservePendingSend(key, { ...resumeA, id: "resume-b", providerSwitch: { ...resumeA.providerSwitch, resumeTurnId: "turn-b" } })).rejects.toThrow("resuming a different request");
+		const { resumeTurnId: _dropped, ...plainSwitch } = resumeA.providerSwitch;
+		await expect(reservePendingSend(key, { ...resumeA, id: "plain", providerSwitch: plainSwitch })).rejects.toThrow("resuming a different request");
+		expect(await reservePendingSend(key, { ...resumeA, id: "retry-a" })).toEqual(resumeA);
+	});
+
+	it("treats a damaged Resume turn on a saved send as a damaged record", async () => {
+		const key = pendingSendKey("host", "damaged-resume");
+		saved.set(key, JSON.stringify({ id: "x", draftText: "a", text: "a", hasAttachments: false, providerSwitch: { targetHarness: "codex", resumeTurnId: 7 } }));
+		await expect(readPendingSend(key)).rejects.toThrow("damaged");
+	});
+
 	it("treats a damaged switch on a saved send as a damaged record", async () => {
 		const key = pendingSendKey("host", "damaged-switch");
 		saved.set(key, JSON.stringify({ id: "x", draftText: "a", text: "a", hasAttachments: false, providerSwitch: { model: 3 } }));

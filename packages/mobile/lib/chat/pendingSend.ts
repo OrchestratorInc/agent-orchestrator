@@ -51,7 +51,8 @@ export async function readPendingSend(key: string): Promise<PendingSendRecord | 
 		(saved.kind !== undefined && saved.kind !== "send" && saved.kind !== "steer") ||
 		(saved.excerpts !== undefined && (!Array.isArray(saved.excerpts) || saved.excerpts.length > 8 || !saved.excerpts.every(isChatExcerpt))) ||
 		(saved.providerSwitch !== undefined && (typeof saved.providerSwitch?.targetHarness !== "string" ||
-			(saved.providerSwitch.model !== undefined && typeof saved.providerSwitch.model !== "string")))) {
+			(saved.providerSwitch.model !== undefined && typeof saved.providerSwitch.model !== "string") ||
+			(saved.providerSwitch.resumeTurnId !== undefined && typeof saved.providerSwitch.resumeTurnId !== "string")))) {
 		throw new Error("The previous message's retry record is damaged. Discard it before sending another message.");
 	}
 	return saved;
@@ -73,6 +74,11 @@ export function pendingSendConflict(
 	// shows the new pick. Retry keeps the original; a new send must not.
 	if (switchTarget(existing.providerSwitch) !== switchTarget(candidate.providerSwitch)) {
 		return "Resolve the previous message first. It was sent to a different agent or model.";
+	}
+	// Every Resume sends the same prompt, so only the turn tells two apart: an
+	// earlier Resume's record would hand the new agent the wrong request.
+	if ((existing.providerSwitch?.resumeTurnId ?? "") !== (candidate.providerSwitch?.resumeTurnId ?? "")) {
+		return "Resolve the previous message first. It was resuming a different request.";
 	}
 	if (candidate.hasAttachments) {
 		return "Resolve the previous message first. Retrying with new attachments could silently discard them.";
