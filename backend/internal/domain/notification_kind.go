@@ -1,10 +1,10 @@
 package domain
 
 // Notification kinds group the notification types that mean the same thing to
-// the person; they are what a person mutes. The ids are the desktop's
-// (NOTIFICATION_KINDS in frontend/src/renderer/lib/notification-preferences.ts),
-// which also groups AO Cloud's types, so a mute chosen there means the same
-// thing here. A type no kind names is "other", so a type added later still
+// the person; they are what a person mutes. The ids are the apps'
+// (packages/shared/notifications/kinds.ts, which also groups AO Cloud's types),
+// so a mute chosen there means the same thing here; a test holds the two
+// together. A type no kind names is "other", so a type added later still
 // notifies until "other" is muted.
 const (
 	NotificationKindNeedsInput      = "needs_input"

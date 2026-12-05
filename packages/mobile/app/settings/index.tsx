@@ -410,6 +410,7 @@ function ColorThemeRow() {
  * and the row above it lost its rounded bottom corners.
  */
 function useNotificationsRow(): ReactElement | null {
+	const router = useRouter();
 	const { config, connection } = useApp();
 	const [snapshot, setSnapshot] = useState<{ config: ServerConfig | null; status: PushStatus } | null>(null);
 	const status = snapshot?.config === config ? snapshot.status : null;
@@ -461,10 +462,14 @@ function useNotificationsRow(): ReactElement | null {
 	}
 
 	// Notifications are on by default (PushManager registers as soon as the
-	// system allows it), so the row only shows when they are off and can be
-	// turned on here; one just switched stays up until the change lands.
-	// Still being checked, or impossible here (no device, nothing paired): hidden too.
-	if (pending === null && (toggle.value || toggle.disabled)) return null;
+	// system allows it). While they are on, the row opens what they cover, the
+	// machines and kinds; while off, it is the switch that turns them on, and one
+	// just switched stays up until the change lands.
+	// Still being checked, or impossible here (no device, nothing paired): hidden.
+	if (pending === null && toggle.disabled) return null;
+	if (pending === null && toggle.value) {
+		return <SettingsLinkRow icon="notifications" label="Notifications" onPress={() => router.push("/settings/notifications")} testID="settings-notifications" />;
+	}
 
 	return (
 		<SettingsToggleRow

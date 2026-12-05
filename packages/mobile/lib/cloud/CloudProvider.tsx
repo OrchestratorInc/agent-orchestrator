@@ -16,6 +16,8 @@ import { resolveOrganization } from "./org";
 import { mergeCloudProjectLists, upsertCloudProject } from "./standaloneAgents";
 import { presentPlanRefusal } from "./planRefusal";
 import { registerCloudPush, unregisterCloudPush } from "./push";
+import { CLOUD_HOST_ID } from "./mapping";
+import { useNotificationPreferences } from "../notificationPreferences";
 import { withDeadline } from "../request";
 import type { CloudMe, CloudOrganization, CloudProject, CloudProviderConnection, CloudSession } from "./types";
 
@@ -329,6 +331,21 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 		}
 	}, [client, refreshConnections, refreshNotifications, refreshProjects, refreshSessions]);
 	resolveRef.current = resolve;
+
+	// Muting or unmuting Orchestrator Cloud in the phone's notification settings
+	// reaches the control plane at once; a sign-in later follows the choice too.
+	const cloudMuted = useNotificationPreferences().mutedHosts.includes(CLOUD_HOST_ID);
+	const cloudMutedSeen = useRef(cloudMuted);
+	useEffect(() => {
+		if (cloudMutedSeen.current === cloudMuted) return;
+		cloudMutedSeen.current = cloudMuted;
+		if (status !== "ready" || signingOut.current) return;
+		const sending = { sent: false };
+		pushSent.current = sending;
+		pushRegistration.current = pushRegistration.current
+			.then(() => registerCloudPush(client, { ask: false, cancelled: () => signingOut.current, sending: () => { sending.sent = true; } }))
+			.catch(() => {});
+	}, [client, cloudMuted, status]);
 
 	// The account last adopted. Drafts outlive a restart, so they go only when
 	// one account gives way to none or another, never when the app opens.
