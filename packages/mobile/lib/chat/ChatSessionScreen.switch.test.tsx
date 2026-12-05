@@ -143,12 +143,16 @@ vi.mock("./conversationBanners", () => ({
 	threadBanner: () => undefined,
 }));
 vi.mock("./conversationErrors", () => ({ conversationActionError: () => undefined, conversationActionUnsupported: () => false }));
-// The real busy test: the agent menu's disabled state reads it.
-vi.mock("./types", async (importOriginal) => ({
-	brokenMcpServers: () => [],
-	can: () => false,
-	sendWaitsInQueue: (await importOriginal<typeof import("./types")>()).sendWaitsInQueue,
-}));
+// The real busy tests: the agent menu's disabled state reads them.
+vi.mock("./types", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("./types")>();
+	return {
+		brokenMcpServers: () => [],
+		can: () => false,
+		queueHeldByFailure: actual.queueHeldByFailure,
+		sendWaitsInQueue: actual.sendWaitsInQueue,
+	};
+});
 vi.mock("./useConversation", () => ({ useMobileConversation: () => fixtures.conversation, clientMessageId: () => "send-1" }));
 vi.mock("./useAgentSwitchMenu", () => ({ useAgentSwitchMenu: fixtures.agentSwitchMenu }));
 // Whether the chat says its content is on screen, for session-open timing.
@@ -369,6 +373,31 @@ describe("Switching the chat's agent", () => {
 		await mount(orchestrator);
 		expect(lastEnabled()).toBe(true);
 		expect(composer().props.otherAgents).toMatchObject({ agents: menu.agents, disabled: false });
+	});
+
+	it("offers them while a usage limit holds queued messages, as desktop does (#9387)", async () => {
+		fixtures.agentSwitchMenu.mockReturnValue(menu);
+		fixtures.conversation.snapshot.controller = { state: "ready" };
+		fixtures.conversation.snapshot.turns = [{ id: "turn-1", state: "failed" }, { id: "turn-2", state: "queued" }];
+		await mount();
+		expect(composer().props.otherAgents).toMatchObject({ agents: menu.agents, disabled: false });
+	});
+
+	it("holds them while queued messages wait on a running turn", async () => {
+		fixtures.agentSwitchMenu.mockReturnValue(menu);
+		fixtures.conversation.snapshot.controller = { state: "ready" };
+		fixtures.conversation.snapshot.turns = [{ id: "turn-1", state: "failed" }, { id: "turn-2", state: "running" }, { id: "turn-3", state: "queued" }];
+		await mount();
+		expect(composer().props.otherAgents).toMatchObject({ disabled: true });
+	});
+
+	it("holds them while a switch to another agent is on its way", async () => {
+		fixtures.agentSwitchMenu.mockReturnValue(menu);
+		fixtures.conversation.snapshot.controller = { state: "ready" };
+		fixtures.conversation.snapshot.turns = [{ id: "turn-1", state: "failed" }, { id: "turn-2", state: "queued" }];
+		fixtures.conversation.pendingSends = [{ id: "send-1", state: "sending", providerSwitch: { targetHarness: "codex" } }];
+		await mount();
+		expect(composer().props.otherAgents).toMatchObject({ disabled: true });
 	});
 
 	it("offers none to a terminated orchestrator, which must be restarted first", async () => {

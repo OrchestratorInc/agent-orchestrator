@@ -58,7 +58,7 @@ import { controllerStoppedBanner, errorBanner, mcpNoticeKey, reauthBanner, rolle
 import { contextReadout } from "./conversationChrome";
 import { conversationActionError, conversationActionUnsupported } from "./conversationErrors";
 import { providerCatalogLive, turnOptionsLoadFor } from "./turnOptionsCatalog";
-import { activeTurn, brokenMcpServers, can, sendWaitsInQueue, type ChatExcerpt, type ChatImage, type ChatResource, type ConversationSnapshot } from "./types";
+import { activeTurn, brokenMcpServers, can, queueHeldByFailure, sendWaitsInQueue, type ChatExcerpt, type ChatImage, type ChatResource, type ConversationSnapshot } from "./types";
 import { clientMessageId, useMobileConversation } from "./useConversation";
 import { useLastVerifiedConfig } from "../useLastVerifiedConfig";
 import { SessionStartupStatus } from "./SessionStartup";
@@ -267,11 +267,15 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 		if (config && pendingHarness) void prewarmChatAgent(config, pendingHarness).catch(() => {});
 	}, [config, pendingHarness]);
 	const agentBusy = sendWaitsInQueue(conversation.snapshot);
-	const otherAgents = useMemo(
-		() => (agentSwitchMenu ? { ...agentSwitchMenu, pending: pendingSwitch, disabled: agentBusy, onPick: setChosenSwitch } : undefined),
-		[agentBusy, agentSwitchMenu, pendingSwitch],
-	);
 	const agentSwitchSending = conversation.pendingSends.some((item) => item.state === "sending" && Boolean(item.providerSwitch));
+	// A failed turn (a usage limit, an outage) holding queued messages is not the
+	// agent working: the user needs to move off the agent that failed, as on
+	// desktop. A switch already on its way holds the picker until it lands.
+	const switchBlocked = (agentBusy && !queueHeldByFailure(conversation.snapshot)) || agentSwitchSending;
+	const otherAgents = useMemo(
+		() => (agentSwitchMenu ? { ...agentSwitchMenu, pending: pendingSwitch, disabled: switchBlocked, onPick: setChosenSwitch } : undefined),
+		[agentSwitchMenu, pendingSwitch, switchBlocked],
+	);
 	const sendConversation = conversation.send;
 	// The send under way, for the timeline to show its message and bring it up
 	// (ChatTimeline's `sendAnchor`). A plain message or steer shows the moment it
