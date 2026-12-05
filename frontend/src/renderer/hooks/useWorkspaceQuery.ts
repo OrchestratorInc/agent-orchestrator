@@ -1,4 +1,5 @@
 import { markApiError } from "../lib/reported-errors";
+import { isSharedLeavePending, sharedLeaveKey } from "../lib/shared-leave";
 import { type QueryClient, useQueries, useQuery, useQueryClient, type Query } from "@tanstack/react-query";
 import { useRemoteUnpinStore, withRemoteUnpins } from "../stores/remote-unpin-store";
 import { cleanUpLegacyPreparedCloudSessions } from "../lib/cloud-session-prestart";
@@ -978,7 +979,9 @@ export function useSharedCloudWorkspacesQuery(options: WorkspaceSubscriptionOpti
 				};
 			}));
 			rememberSharedSessions(baseUrl, userId, workspaces.flatMap((workspace) => workspace.sessions.map((session) => session.id)));
-			return workspaces;
+			// One the person just left stays out while its leave waits out the
+			// toast's undo window or is in flight (useLeaveSharedProject).
+			return workspaces.filter((workspace) => !isSharedLeavePending(sharedLeaveKey(workspace.cloudOrgId, workspace.id)));
 		},
 	});
 }

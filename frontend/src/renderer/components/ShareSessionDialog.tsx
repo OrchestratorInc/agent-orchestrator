@@ -18,12 +18,14 @@ import {
 } from "../hooks/useTeams";
 import type {
 	CloudCpShareAccess,
+	CloudCpShareLeft,
 	CloudCpShareEntry,
 	CloudCpShareLink,
 	CloudCpShareRole,
 	CloudCpTeamMemberAccess,
 } from "../lib/cloud-cp";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { formatRelativeTime } from "../lib/usage-format";
 import { AccessMenu, CapMenu, ShareViewerOnlyContext } from "./share/AccessMenu";
 import { defaultCap, effectiveAccessText, listNames, roleLabel, type ShareModeCap, type ShareScope } from "./share/accessLabels";
 import { canCopy, CopyLinkButton } from "./share/CopyLinkButton";
@@ -1377,8 +1379,33 @@ function AccessList({ orgId, projectId, sessionId, scope, access, entries, loadi
 						onShowProject={onShowProject}
 					/>
 				))}
+				{(access?.left ?? []).map((left) => <LeftRow key={`left:${left.grantId}`} left={left} />)}
 			</ul>
 		</div>
+	);
+}
+
+/**
+ * Someone who gave up a share of theirs: shown muted, with when, so the owner
+ * can tell they left from never having joined. Nothing to change on it.
+ */
+function LeftRow({ left }: { left: CloudCpShareLeft }) {
+	const { t, i18n } = useTranslation();
+	const name = left.subject.name || left.subject.email || "";
+	const when = formatRelativeTime(left.leftAt, new Date(), i18n.language);
+	return (
+		<li className="flex min-h-11 items-center gap-2.5 py-1.5 pr-2 pl-2.5 opacity-60" data-share-left-row={left.grantId}>
+			<PersonAvatar name={left.subject.name} email={left.subject.email} invited={!left.subject.name} />
+			<div className="min-w-0 flex-1">
+				<p className="truncate text-control text-foreground">{name}</p>
+				{left.subject.name && left.subject.email ? <p className="truncate text-xs text-muted-foreground">{left.subject.email}</p> : null}
+			</div>
+			<span className="shrink-0 pr-1 text-xs italic text-muted-foreground">
+				{left.scope === "session" && left.sessionName
+					? t("share.leftSession", { when, session: left.sessionName })
+					: t("share.left", { when })}
+			</span>
+		</li>
 	);
 }
 

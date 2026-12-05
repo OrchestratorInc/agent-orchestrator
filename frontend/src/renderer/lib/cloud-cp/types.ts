@@ -2794,6 +2794,21 @@ export interface CloudCpShareAccess {
 	/** The session's creator; absent for a whole project. */
 	owner?: CloudCpShareSubject;
 	entries: CloudCpShareEntry[];
+	/**
+	 * Who recently gave up a share of theirs and hasn't been given it again,
+	 * newest first. Absent from a control plane from before people could leave.
+	 */
+	left?: CloudCpShareLeft[];
+}
+
+/** A share its recipient left themselves. */
+export interface CloudCpShareLeft {
+	grantId: string;
+	subject: CloudCpShareSubject;
+	scope: "session" | "project";
+	sessionId?: string;
+	sessionName?: string;
+	leftAt: string;
 }
 
 export interface CloudCpEffectiveAccess {

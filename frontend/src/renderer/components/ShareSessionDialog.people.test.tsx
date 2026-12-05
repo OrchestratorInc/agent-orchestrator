@@ -187,6 +187,30 @@ describe("ShareSessionDialog people and teams", () => {
 		expect(rows[3]!.textContent).toContain("Added by email · gets access when they sign in");
 	});
 
+	it("shows who left a share of theirs, muted and with when, below the people with access", async () => {
+		mocks.access.left = [{
+			grantId: "g-left",
+			subject: { kind: "user", userId: "u-nik", name: "Nikhil A", email: "nikhil@acme.co" },
+			scope: "session",
+			sessionId: "sess",
+			sessionName: "fix login",
+			leftAt: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString(),
+		}];
+		renderDialog();
+		const list = await accessList();
+		const row = await waitFor(() => {
+			const found = list.querySelector('[data-share-left-row="g-left"]');
+			expect(found).not.toBeNull();
+			return found!;
+		});
+		expect(row.textContent).toContain("Nikhil A");
+		expect(row.textContent).toContain("nikhil@acme.co");
+		expect(row.textContent).toContain("Left fix login 2 hours ago");
+		// Nothing to change: it is not one of the people with access.
+		expect(row.hasAttribute("data-share-entry")).toBe(false);
+		expect(row.querySelector("[data-access-menu]")).toBeNull();
+	});
+
 	it("keeps 'from project' whole, so it can be clicked however long the email", async () => {
 		mocks.access.entries[2] = entry("g-long", { kind: "user", userId: "u-long", name: "Someone With A Long Name", email: `${"a".repeat(80)}@northwind.dev` }, { scope: "project", sessionId: undefined });
 		renderDialog();

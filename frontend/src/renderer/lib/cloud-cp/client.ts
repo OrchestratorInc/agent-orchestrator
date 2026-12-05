@@ -682,6 +682,12 @@ export interface CloudCpClient {
 	listMyTeams(options?: CloudCpRequestOptions): Promise<{ teams: CloudCpTeam[] }>;
 	getMyTeam(teamId: string, options?: CloudCpRequestOptions): Promise<CloudCpTeamDetail>;
 	leaveTeam(teamId: string, options?: CloudCpRequestOptions): Promise<void>;
+	/**
+	 * Gives up a project or session shared with the caller by link or
+	 * directly, named by the grant id the shared list carries. A share that
+	 * reaches them through a team is not found (404): they leave the team.
+	 */
+	leaveSharedGrant(grantId: string, options?: CloudCpRequestOptions): Promise<void>;
 	leaveTeamImpact(teamId: string, options?: CloudCpRequestOptions): Promise<CloudCpTeamImpact>;
 	/** Teams and known people for the share dialog's people field. */
 	listShareCandidates(orgId: string, query: string, options?: CloudCpRequestOptions): Promise<{ candidates: CloudCpShareCandidate[] }>;
@@ -1557,6 +1563,7 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 		listMyTeams: (o) => requestJson("GET", "/teams", { signal: o?.signal }),
 		getMyTeam: (teamId, o) => requestJson("GET", `/teams/${seg(teamId)}`, { signal: o?.signal }),
 		leaveTeam: (teamId, o) => requestVoid("POST", `/teams/${seg(teamId)}/leave`, { signal: o?.signal }),
+		leaveSharedGrant: (grantId, o) => requestVoid("POST", `/shared/grants/${seg(grantId)}/leave`, { signal: o?.signal }),
 		leaveTeamImpact: (teamId, o) => requestJson("GET", `/teams/${seg(teamId)}/leave-impact`, { signal: o?.signal }),
 		listShareCandidates: (orgId, query, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/share-candidates`, { query: { q: query }, signal: o?.signal }),

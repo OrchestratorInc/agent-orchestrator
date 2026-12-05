@@ -4,6 +4,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 // Disable motion animations so AnimatePresence unmounts children immediately
 // (no exit-animation timer keeps them alive after conditional removal).
+const { leaveSharedProjectMock } = vi.hoisted(() => ({ leaveSharedProjectMock: vi.fn() }));
+vi.mock("../hooks/useLeaveSharedProject", () => ({ useLeaveSharedProject: () => leaveSharedProjectMock }));
 vi.mock("motion/react", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("motion/react")>();
 	return {
@@ -2857,6 +2859,44 @@ describe("Sidebar", () => {
 		expect(screen.queryByRole("menuitem", { name: "Delete project" })).not.toBeInTheDocument();
 		expect(screen.queryByRole("menuitem", { name: "Remove project" })).not.toBeInTheDocument();
 		await user.keyboard("{Escape}");
+	});
+
+	it("lets a guest leave a project shared with them by link, after confirming", async () => {
+		const user = userEvent.setup();
+		leaveSharedProjectMock.mockReset();
+		const sharedProject: WorkspaceSummary = {
+			...workspace, id: "their-cloud", name: "Their Cloud", kind: "cloud", cloudOrgId: "org-2", path: "", sessions: [],
+			shared: { byName: "Alice", wholeProject: { byName: "Alice", grantId: "g-1", source: "link" } },
+		};
+		renderSidebar({ workspaces: [sharedProject] });
+
+		const row = document.querySelector('li[data-project-id="their-cloud"]') as HTMLElement;
+		fireEvent.contextMenu(within(row).getAllByText("Their Cloud")[0]!);
+		const item = await screen.findByRole("menuitem", { name: /Leave project…/ });
+		expect(item).toHaveTextContent("Shared by Alice");
+		await user.click(item);
+
+		const dialog = await screen.findByRole("dialog", { name: "Leave Their Cloud?" });
+		expect(dialog).toHaveTextContent("Leave Their Cloud?");
+		expect(dialog).toHaveTextContent("shared by Alice");
+		expect(leaveSharedProjectMock).not.toHaveBeenCalled();
+		await user.click(within(dialog).getByRole("button", { name: "Leave project" }));
+		await waitFor(() => expect(leaveSharedProjectMock).toHaveBeenCalledWith(sharedProject, { viewing: false }));
+	});
+
+	it("points a guest who has a project through a team to leaving the team instead", async () => {
+		leaveSharedProjectMock.mockReset();
+		const sharedProject: WorkspaceSummary = {
+			...workspace, id: "team-cloud", name: "Team Cloud", kind: "cloud", cloudOrgId: "org-2", path: "", sessions: [],
+			shared: { viaTeamName: "Platform", wholeProject: { grantId: "g-team", source: "team", viaTeamName: "Platform" } },
+		};
+		renderSidebar({ workspaces: [sharedProject] });
+
+		const row = document.querySelector('li[data-project-id="team-cloud"]') as HTMLElement;
+		fireEvent.contextMenu(within(row).getAllByText("Team Cloud")[0]!);
+		const item = await screen.findByRole("menuitem", { name: /Leave project…/ });
+		expect(item).toHaveAttribute("aria-disabled", "true");
+		expect(item).toHaveTextContent("Shared through team Platform. Leave the team in Settings → Teams.");
 	});
 
 	it("warns when removing a project would hide open pull requests", async () => {

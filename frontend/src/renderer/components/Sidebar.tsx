@@ -2,6 +2,8 @@ import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { noteAddProjectClosed } from "./onboarding/FirstTaskFunnel";
 import { useQueryClient } from "@tanstack/react-query";
 import { projectAvatarKey, useProjectAvatars } from "../hooks/useProjectAvatars";
+import { useLeaveSharedProject } from "../hooks/useLeaveSharedProject";
+import { sharedLeavePlan } from "../lib/shared-leave";
 import { paidPlanBadge, useCloudBilling } from "../hooks/useCloudBilling";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useParams, useRouterState } from "@tanstack/react-router";
@@ -1945,6 +1947,13 @@ const ProjectItem = memo(function ProjectItem({
 
 	const removeProject = () => setConfirmOpen(true);
 	const isCloudProject = !workspace.hostId && workspace.kind === CLOUD_PROJECT_KIND;
+	// A project shared from another organization is the person's to leave, not
+	// to delete: their own link and direct shares go; a team's share stays
+	// until they leave the team.
+	const [leaveOpen, setLeaveOpen] = useState(false);
+	const leaveSharedProject = useLeaveSharedProject();
+	const leavePlan = workspace.hostId ? sharedLeavePlan(undefined) : sharedLeavePlan(workspace.shared);
+	const sharedByName = workspace.shared?.wholeProject?.byName ?? workspace.shared?.byName;
 	const copyToClipboard = useCopyToClipboard();
 	// Pins are a local list preference; remote host rows and the Scratchpad
 	// have their own sections and are not pinnable.
@@ -2060,7 +2069,35 @@ const ProjectItem = memo(function ProjectItem({
 					}]),
 				]
 				: []),
+			...(leavePlan.kind === "leave"
+				? [{
+					kind: "item" as const,
+					id: "leave-shared",
+					icon: <LogOut aria-hidden="true" />,
+					label: t("shell.leaveSharedProject"),
+					description: sharedByName ? t("shell.sharedByName", { name: sharedByName }) : undefined,
+					destructive: true,
+					onSelect: () => setLeaveOpen(true),
+				}]
+				: []),
+			...(leavePlan.kind === "team"
+				? [{
+					kind: "item" as const,
+					id: "leave-shared",
+					icon: <LogOut aria-hidden="true" />,
+					label: t("shell.leaveSharedProject"),
+					description: leavePlan.teamName
+						? t("shell.leaveSharedProjectViaTeam", { team: leavePlan.teamName })
+						: t("shell.leaveSharedProjectViaATeam"),
+					disabled: true,
+				}]
+				: []),
 		];
+	};
+
+	const handleConfirmLeave = () => {
+		setLeaveOpen(false);
+		leaveSharedProject(workspace, { viewing: activeProjectMatches });
 	};
 
 	// Removal is optimistic: the row, its sessions and its pin leave at once,
@@ -2433,6 +2470,26 @@ const ProjectItem = memo(function ProjectItem({
 						destructive
 						onConfirm={handleConfirmRemove}
 					/>
+					{leavePlan.kind === "leave" ? (
+						<ConfirmDialog
+							open={leaveOpen}
+							onOpenChange={setLeaveOpen}
+							title={t("shell.leaveSharedProjectTitle", { name: workspace.name })}
+							description={
+								<>
+									<p className="text-sm font-medium text-foreground">
+										{sharedByName
+											? t("shell.leaveSharedProjectLeadBy", { name: workspace.name, owner: sharedByName })
+											: t("shell.leaveSharedProjectLead", { name: workspace.name })}
+									</p>
+									<p className="mt-1 text-xs text-muted-foreground">{t("shell.leaveSharedProjectBody")}</p>
+								</>
+							}
+							confirmLabel={t("shell.leaveSharedProjectConfirm")}
+							destructive
+							onConfirm={handleConfirmLeave}
+						/>
+					) : null}
 				</li>
 			</ContextMenuTrigger>
 			<ContextMenuContent className="w-48">
