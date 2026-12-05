@@ -106,9 +106,11 @@ describe("render theme", () => {
 		const theme = renderTheme(darkTheme, "dark");
 		const fragment = renderThemeFragment(theme);
 		expect(fragment.startsWith("#ao-theme=")).toBe(true);
-		expect(JSON.parse(decodeURIComponent(fragment.slice("#ao-theme=".length)))).toEqual({ ...theme, displayMode: "inline", wrapContent: false });
+		expect(JSON.parse(decodeURIComponent(fragment.slice("#ao-theme=".length)))).toEqual({ ...theme, displayMode: "inline", wrapContent: true });
 		const expanded = renderThemeFragment(theme, "fullscreen");
-		expect(JSON.parse(decodeURIComponent(expanded.slice("#ao-theme=".length))).displayMode).toBe("fullscreen");
+		const expandedContext = JSON.parse(decodeURIComponent(expanded.slice("#ao-theme=".length)));
+		expect(expandedContext.displayMode).toBe("fullscreen");
+		expect(expandedContext.wrapContent).toBe(true);
 	});
 
 	it("posts later changes as the host-context message the bootstrap listens for", () => {
