@@ -57,13 +57,14 @@ func providerSwitchRouteRequest(t *testing.T, svc controllers.ConversationServic
 func TestProviderSwitchRoutePassesTheRequestAndAnswersOK(t *testing.T) {
 	svc := &fakeConversationService{}
 	status, body := providerSwitchRouteRequest(t, svc, http.MethodPost, "/sessions/p1-1/provider-switch",
-		`{"targetHarness":"codex","idempotencyKey":"k1","model":" gpt-5 ","effort":"high","fastMode":true,"ultracode":true,"autoCompactWindow":"1m","permissionMode":"accept-edits"}`)
+		`{"targetHarness":"codex","idempotencyKey":"k1","model":" gpt-5 ","effort":"high","fastMode":true,"ultracode":true,"permissionMode":"accept-edits","resumeTurnId":" turn-limited "}`)
 	if status != http.StatusOK || string(bytes.TrimSpace(body)) != `{"status":"ok"}` {
 		t.Fatalf("switch = %d %s, want 200 with an ok body", status, body)
 	}
 	want := domain.ProviderSwitchRequest{
 		TargetHarness: domain.HarnessCodex, IdempotencyKey: "k1", Model: "gpt-5", Effort: "high",
-		FastMode: true, Ultracode: true, AutoCompactWindow: "1m", PermissionMode: domain.PermissionMode("accept-edits"),
+		FastMode: true, Ultracode: true, PermissionMode: domain.PermissionMode("accept-edits"),
+		ResumeTurnID: "turn-limited",
 	}
 	if svc.switchRequest != want {
 		t.Fatalf("service request = %+v, want %+v", svc.switchRequest, want)
@@ -160,15 +161,16 @@ func TestProviderSwitchRouteSendsTheMessageAfterTheSwitch(t *testing.T) {
 	}
 	withMessage := `{"targetHarness":"codex","message":{"text":"Recall the word.","clientMessageId":"m1"}}`
 
-	svc := &fakeConversationService{}
+	state := domain.ProviderSwitchState{Harness: domain.HarnessCodex, ConversationID: "chat-1", ActiveBranchID: "branch-2", LatestSequence: 8}
+	svc := &fakeConversationService{switchState: &state}
 	rec := route(svc, withMessage)
 	if rec.Code != http.StatusOK || svc.sent.Text != "Recall the word." || svc.sent.ClientMessageID != "m1" ||
 		svc.sent.Origin != domain.MessageOriginHuman {
 		t.Fatalf("switch with message = %d %s, sent %+v", rec.Code, rec.Body, svc.sent)
 	}
 	var got controllers.ProviderSwitchResponse
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || got.Message == nil || got.Message.TurnID != "turn-1" {
-		t.Fatalf("response = %s, want the send's turn", rec.Body)
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || got.Message == nil || got.Message.TurnID != "turn-1" || got.State == nil || *got.State != state {
+		t.Fatalf("response = %s, want the send's turn and switch state", rec.Body)
 	}
 
 	// Attachments go with the switch too, so no other switch can come between
@@ -306,5 +308,27 @@ func TestProviderSwitchReportsWhatAForcedSwitchStopped(t *testing.T) {
 	status, body := providerSwitchRouteRequest(t, svc, http.MethodPost, "/sessions/p1-1/provider-switch", `{"targetHarness":"codex","force":true}`)
 	if status != http.StatusOK || string(bytes.TrimSpace(body)) != `{"status":"ok","stoppedTurn":true,"cancelledQueuedMessages":2,"failedPendingApprovals":true}` {
 		t.Fatalf("switch = %d %s", status, body)
+	}
+}
+
+func TestProviderSwitchRefusesAChoiceTheTargetCannotTake(t *testing.T) {
+	for _, tc := range []struct {
+		body, want string
+		status     int
+	}{
+		{`{"targetHarness":"codex","autoCompactWindow":"1m"}`, `auto-compaction window \"1m\" is for Claude Code`, http.StatusBadRequest},
+		{`{"targetHarness":"claude-code","autoCompactWindow":"off"}`, "claude-code cannot turn auto-compaction off", http.StatusBadRequest},
+		{`{"targetHarness":"claude-code","fastMode":true}`, "claude-code has no Fast mode", http.StatusBadRequest},
+		// The fake catalog's models have no faster tier.
+		{`{"targetHarness":"codex","model":"claude-opus-5-5","fastMode":true}`, "claude-opus-5-5 has no Fast mode", http.StatusBadRequest},
+		{`{"targetHarness":"codex","fastMode":true}`, `{"status":"ok"}`, http.StatusOK},
+		{`{"targetHarness":"opencode","autoCompactWindow":"off"}`, `{"status":"ok"}`, http.StatusOK},
+		{`{"targetHarness":"claude-code","autoCompactWindow":"500k"}`, `{"status":"ok"}`, http.StatusOK},
+	} {
+		svc := &fakeConversationService{}
+		status, body := switchWithCatalog(t, svc, tc.body)
+		if status != tc.status || !bytes.Contains([]byte(body), []byte(tc.want)) || (svc.switchRequest.TargetHarness != "") != (tc.status == http.StatusOK) {
+			t.Fatalf("%s: %d %s called=%v", tc.body, status, body, svc.switchRequest.TargetHarness != "")
+		}
 	}
 }

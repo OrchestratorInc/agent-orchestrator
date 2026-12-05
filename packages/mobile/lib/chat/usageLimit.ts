@@ -3,7 +3,8 @@ import type { ConversationSnapshot, ConversationTurn, ConversationUsageLimit } f
 /**
  * The turn whose usage-limit notice offers Resume and auto-resume, as the
  * desktop picks it: the latest settled turn, refused for a usage limit, that
- * answered a person's prompt, reached the provider and has no retry yet.
+ * answered a prompt from a person or an event, reached the provider and has no
+ * retry yet.
  */
 export function usageLimitedTurn(snapshot: Pick<ConversationSnapshot, "turns">): ConversationTurn | undefined {
 	let latest: ConversationTurn | undefined;
@@ -14,7 +15,8 @@ export function usageLimitedTurn(snapshot: Pick<ConversationSnapshot, "turns">):
 		break;
 	}
 	if (!latest || latest.state !== "failed" || !latest.usageLimit) return undefined;
-	if (!latest.providerTurnId || latest.hasRetryAttempt || !latest.hasHumanPrompt) return undefined;
+	if (!latest.providerTurnId || latest.hasRetryAttempt) return undefined;
+	if (!latest.hasHumanPrompt && !latest.hasEventPrompt) return undefined;
 	const id = latest.id;
 	return snapshot.turns.some((turn) => turn.retryOfTurnId === id) ? undefined : latest;
 }
@@ -36,15 +38,15 @@ export type UsageLimitNoticeView = {
 };
 
 /**
- * What the notice offers, as on the desktop: Resume once the limit has reset,
- * and before it, a way to have the daemon resume at the reset. The daemon owns
- * the resuming, so the phone need not be open when it happens.
+ * What the notice offers, as on the desktop: a way to have the daemon resume at
+ * the reset, or Resume when the reset time is unknown. The daemon owns the
+ * resuming, so the phone need not be open when it happens.
  */
 export function usageLimitNoticeView(limit: ConversationUsageLimit, now: number): UsageLimitNoticeView {
 	const resetAt = usageLimitResetAt(limit);
 	const ready = resetAt === undefined || now >= resetAt;
 	const scheduled = limit.autoResume;
-	const showResume = ready && !scheduled;
+	const showResume = resetAt === undefined && !scheduled;
 	const showAutoResume = scheduled || (resetAt !== undefined && !ready);
 	let status: string | undefined;
 	if (scheduled) status = ready ? "Auto-resume is waiting to retry." : `Resumes automatically ${resetTimeCopy(resetAt!, now)}.`;

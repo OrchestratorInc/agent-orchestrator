@@ -6,6 +6,10 @@ import {
 	describeCommandStep,
 	isExploratoryTool,
 	isOrchestratorPlumbing,
+	runsAOSpawn,
+	isFileStepCommand,
+	ranCommand,
+	unwrapShellCommand,
 	type CommandStep,
 } from "./activity-step";
 
@@ -182,7 +186,8 @@ describe("describeCommandStep", () => {
 		expect(done("npm test &> out.log")).toBe("Ran tests");
 		expect(done("cd $(git rev-parse --show-toplevel) && npm test")).toBe("Ran tests");
 		expect(done("FOO=$(date) npm test")).toBe("Ran tests");
-		expect(done("rm -rf $(find . -name x)")).toBe("Deleted $(find . -name x)");
+		// One word, so one item; unexpanded, so it is not named.
+		expect(done("rm -rf $(find . -name x)")).toBe("Deleted");
 	});
 
 	it("names scripts, tests, installs and builds", () => {
@@ -305,6 +310,81 @@ describe("Orchestrator CLI", () => {
 		expect(live("ao preview README.md")).toBe("Previewing README.md");
 	});
 
+	it("names a session only when the command names one literally", () => {
+		expect(done("ao session get agent-orchestrator-13")).toBe("Checked session agent-orchestrator-13");
+		expect(done('ao send --session agent-orchestrator-447 --message "hi"')).toBe("Messaged session agent-orchestrator-447");
+		// A loop variable is not a session id.
+		expect(done("for s in 13 14 15; do ao session get agent-orchestrator-$s --json; done")).toBe("Checked session");
+		expect(live('ao session get "agent-orchestrator-${s}"')).toBe("Checking session");
+		expect(done('ao send --session "$SESSION" --message "hi"')).toBe("Messaged session");
+		expect(done("ao session get $(cat id.txt)")).toBe("Checked session");
+		expect(done("ao session get app-$$")).toBe("Checked session");
+		// Single quotes keep `$s` literal, so that is the session's name.
+		expect(done("ao session get 'agent-orchestrator-$s'")).toBe("Checked session agent-orchestrator-$s");
+		// A `bash -c` script is shell code, so its `$s` expands even inside the outer quotes.
+		expect(done("bash -lc 'ao session get agent-orchestrator-$s'")).toBe("Checked session");
+		expect(done("bash -lc \"ao session get 'agent-orchestrator-\\$s'\"")).toBe("Checked session agent-orchestrator-$s");
+		// Unescaped, the outer double quotes expand `$s` before the inner single quotes apply.
+		expect(done("bash -lc \"ao session get 'agent-orchestrator-$s'\"")).toBe("Checked session");
+	});
+
+	it("falls back to the step's own label when its target is still a shell variable", () => {
+		expect(done('ao spawn --name "worker-$i" --task x')).toBe("Started a session");
+		expect(done("ao preview $URL")).toBe("Previewed the page");
+		expect(done("for f in a.ts b.ts; do cat src/$f; done")).toBe("Read file");
+		expect(done('grep "$PATTERN" src')).toBe("Searched files");
+		expect(done("ls $DIR")).toBe("Listed files");
+		expect(done("git diff $BASE..HEAD")).toBe("Viewed changes");
+		expect(describeCommandStep("git diff $BASE..HEAD").targetTitle).toBeUndefined();
+		// A blanked operand leaves no half-named target behind.
+		expect(done('cp "$SRC" "$DEST"')).toBe("Copied");
+		expect(describeCommandStep('cp "$SRC" "$DEST"').targetTitle).toBeUndefined();
+		expect(done('mv "$a" "$b"')).toBe("Moved");
+		expect(done('rm "$a" b.txt')).toBe("Deleted 2 items");
+		// The fallback keeps the step's own verb: a new branch is not a switch.
+		expect(done('git checkout -b "$B"')).toBe("Created branch");
+		expect(live('git switch -c "$B"')).toBe("Creating branch");
+		expect(done('git checkout -B "$B" origin/main')).toBe("Created branch");
+		// No label ends waiting for a target.
+		expect(done('echo x >> "$LOG"')).toBe("Appended to file");
+		expect(live('git checkout "$BRANCH"')).toBe("Switching branch");
+		expect(live('chmod +x "$f"')).toBe("Changing permissions");
+		expect(live('which "$BIN"')).toBe("Checking for a command");
+		// A variable in an assignment in front of the program leaves the program named.
+		expect(done('FOO=$BAR grep "$P" src')).toBe("Searched files");
+		expect(done("FOO=$BAR cat src/$f")).toBe("Read file");
+		expect(done("A=$B ls $DIR")).toBe("Listed files");
+		expect(done("PORT=$PORT ao preview http://localhost:$PORT")).toBe("Previewed the page");
+		// Inside a `bash -c` script the script is what gets named again.
+		expect(done("bash -lc 'grep \"$PATTERN\" src'")).toBe("Searched files");
+		expect(done("bash -lc \"grep '\\$x' src\"")).toBe("Searched for $x");
+		// Literal operands still name the step.
+		expect(done('ao spawn --name "worker-1" --task x')).toBe("Started worker-1");
+		expect(done("ls src")).toBe("Listed src");
+	});
+
+	it("names a spawn for the agent it starts", () => {
+		const spawn = "ao spawn --project market-place --name 'background config snapshot' --prompt 'Read the config'";
+		expect(done(spawn)).toBe("Started background config snapshot");
+		expect(live(spawn)).toBe("Starting background config snapshot");
+		expect(done("ao spawn --project market-place")).toBe("Started a session");
+	});
+
+	it("knows a spawn by `ao spawn` in a command's place, not by the words anywhere", () => {
+		expect(runsAOSpawn("ao spawn --project market-place --name 'snapshot'")).toBe(true);
+		expect(runsAOSpawn("cd /repo && AO_DEBUG=1 ao spawn --name 'snapshot'")).toBe(true);
+		expect(runsAOSpawn("'/Users/me/.ao/bin/ao' spawn --name 'snapshot'")).toBe(true);
+		expect(runsAOSpawn("\"/opt/ao tools/ao\" spawn")).toBe(true);
+		expect(runsAOSpawn("bash -lc 'ao spawn --name snapshot'")).toBe(true);
+		expect(runsAOSpawn("bash -lc 'cd /repo\nao spawn --name snapshot'")).toBe(true);
+		expect(runsAOSpawn("zsh -lc \"cd /repo\nexport AO_DEBUG=1\nao spawn --name 'snapshot'\"")).toBe(true);
+		expect(runsAOSpawn("bash -lc 'cd /repo\ngrep -rn \"ao spawn\" docs/'")).toBe(false);
+		expect(runsAOSpawn("grep -rn 'ao spawn' docs/")).toBe(false);
+		expect(runsAOSpawn("echo \"run ao spawn later\"")).toBe(false);
+		expect(runsAOSpawn("ao send --session s-1 --message 'ao spawn failed'")).toBe(false);
+		expect(runsAOSpawn("ao spawned")).toBe(false);
+	});
+
 	it("names a chain of browser steps by the step that acts", () => {
 		expect(done('ao preview a.html && ao browser wait --load && ao browser act "Click me" ; ao browser console')).toBe(
 			"Interacted with the page",
@@ -363,6 +443,45 @@ describe("activityCommandStep", () => {
 	it("reads the command from detail when there is one", () => {
 		const step = activityCommandStep(commandActivity({ summary: "ls", detail: { command: "rg TODO" } }));
 		expect(text(step, "done")).toBe("Searched for TODO");
+	});
+
+	it("uses the provider's description when the command's target is still a shell variable", () => {
+		const loop = "for s in 13 14 15; do ao session get agent-orchestrator-$s --json; done";
+		const described = commandActivity({ detail: { command: loop, input: { command: loop, description: "Check sessions 13 to 15" } } });
+		expect(activityCommandStep(described)).toEqual({ done: "Check sessions 13 to 15", live: "Check sessions 13 to 15", icon: "tool" });
+		// Without one, the row still does not claim a session called "agent-orchestrator-$s".
+		expect(text(activityCommandStep(commandActivity({ detail: { command: loop } })), "done")).toBe("Checked session");
+		expect(text(activityCommandStep(commandActivity({ detail: { command: loop, input: { command: loop, description: "  " } } })), "done")).toBe(
+			"Checked session",
+		);
+		// `$f` is not taken for a file name, so the row names no file and keeps its own label.
+		const read = 'for f in a.ts b.ts; do cat "$f"; done';
+		expect(text(activityCommandStep(commandActivity({ detail: { command: read, input: { description: "Show both files" } } })), "done")).toBe(
+			"Read file",
+		);
+	});
+
+	it("reads what expands from the wrapped command, not the unwrapped one", () => {
+		const row = (rawCommand: string, description?: string) =>
+			text(activityCommandStep(commandActivity({ detail: { command: rawCommand, rawCommand, ...(description ? { input: { description } } : {}) } })), "done");
+		// The outer double quotes expand `$s` before the script's single quotes apply.
+		expect(row(`bash -lc "ao session get 'app-$s'"`)).toBe("Checked session");
+		expect(row(`bash -lc "ao session get 'app-$s'"`, "Check the app sessions")).toBe("Check the app sessions");
+		expect(row(`bash -lc "grep '$x' src"`, "Search for the pattern")).toBe("Search for the pattern");
+		// Escaped for the outer shell, the script's single quotes keep it literal.
+		expect(row(`bash -lc "ao session get 'app-\\$s'"`)).toBe("Checked session app-$s");
+		// A single-quoted script still has its own variable found inside it.
+		expect(row("/bin/zsh -lc 'for s in 1 2; do ao session get app-$s; done'")).toBe("Checked session");
+	});
+
+	it("keeps the command's own name when its target is literal", () => {
+		const input = { description: "Look up session 13" };
+		expect(text(activityCommandStep(commandActivity({ detail: { command: "ao session get agent-orchestrator-13", input } })), "done")).toBe(
+			"Checked session agent-orchestrator-13",
+		);
+		// A `$` that ends a pattern is a regex anchor, not a variable.
+		expect(text(activityCommandStep(commandActivity({ detail: { command: "rg 'TODO$' src", input } })), "done")).toBe("Searched for TODO$");
+		expect(text(activityCommandStep(commandActivity({ detail: { command: "cat README.md", input } })), "done")).toBe("Read README.md");
 	});
 
 	it("names a Codex web search, which has only a summary", () => {
@@ -441,5 +560,84 @@ describe("activityToolStep", () => {
 		expect(isExploratoryTool(toolActivity("WebSearch", "fetch", {}))).toBe(true);
 		expect(isExploratoryTool(toolActivity("ToolSearch", "other", {}))).toBe(false);
 		expect(isExploratoryTool(commandActivity({ summary: "cat a.ts", detail: { command: "cat a.ts" } }))).toBe(false);
+	});
+});
+
+describe("isFileStepCommand", () => {
+	it("names a command by its files only when every stage reads, searches, lists or writes", () => {
+		for (const command of [
+			"cat package.json",
+			"cat -n src/lib/money.ts && echo ==== && cat -n supabase/migrations/0001_init.sql",
+			"sed -n '1,140p' supabase/migrations/0001_init.sql",
+			"head -60 README.md | wc -l",
+			"grep -rn \"TODO\" src --exclude-dir=node_modules",
+			"rg -n policy supabase",
+			"find src -name '*.test.ts'",
+			"ls -la src/components",
+			"cd src && tree app",
+			"tree -L 2 src",
+			"cat > notes.md <<'EOF'\nhello\nEOF",
+			"echo hi > notes.md",
+			"sed -i 's/a/b/' a.ts",
+			"/bin/zsh -lc 'cat a.ts'",
+			"fd -e png assets",
+		]) {
+			expect(isFileStepCommand(command), command).toBe(true);
+		}
+	});
+
+	it("shows anything else as the command", () => {
+		for (const command of [
+			"fd . -x rm -f",
+			"fdfind -e log --exec-batch rm",
+			"npm run typecheck",
+			"node --version",
+			"git status --short",
+			"uname -a",
+			"go test ./...",
+			"cat a.ts && npm install",
+			"grep TODO src | python3 -c 'print(1)'",
+			"find src -type f | sort",
+			"find . -name '*.log' -delete",
+			// xargs runs a program of its own, which can delete or edit what was found.
+			"find . -name '*.log' | xargs rm -f",
+			"grep -rl foo . | xargs sed -i 's/a/b/'",
+			"for f in a.ts b.ts; do cat -n \"$f\"; done",
+			"cat $(git ls-files)",
+			"echo hi",
+			// A read or list naming no file or folder has nothing to name the row by.
+			"ls -la",
+			"ls",
+			"tree -L 2",
+			"cd src && ls",
+			"curl -s https://example.com > page.html",
+		]) {
+			expect(isFileStepCommand(command), command).toBe(false);
+		}
+	});
+});
+
+describe("unwrapShellCommand", () => {
+	it("drops a login-shell wrapper around one whole script", () => {
+		expect(unwrapShellCommand("/bin/zsh -lc 'npm run typecheck'")).toBe("npm run typecheck");
+		expect(unwrapShellCommand('bash -c "echo \\"hi\\""')).toBe('echo "hi"');
+		expect(unwrapShellCommand("bash -lc 'echo '\\''x'\\'''")).toBe("echo 'x'");
+	});
+
+	it("keeps a wrapper it cannot read whole", () => {
+		expect(unwrapShellCommand("bash -lc 'a' && b")).toBe("bash -lc 'a' && b");
+		expect(unwrapShellCommand("npm test")).toBe("npm test");
+	});
+});
+
+describe("ranCommand", () => {
+	it("gives the command as it ran, unescaping the wrapper's quoting from the original", () => {
+		// The backend drops the wrapper but keeps the quoting inside it in `command`.
+		const script = "echo 'hi'";
+		const quoted = script.replace(/'/g, "'\\''");
+		expect(ranCommand({ command: quoted, rawCommand: `/bin/zsh -lc '${quoted}'` })).toBe(script);
+		expect(ranCommand({ command: "npm test" })).toBe("npm test");
+		expect(ranCommand({ command: "npm test", rawCommand: "npm test" })).toBe("npm test");
+		expect(ranCommand({})).toBeUndefined();
 	});
 });

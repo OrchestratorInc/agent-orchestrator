@@ -1,10 +1,12 @@
 package cli
 
 import (
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -97,7 +99,14 @@ func TestDeviceInstall_SendsAbsolutePath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if capture.path != "/api/v1/sessions/aa-47/device/install" || !strings.Contains(capture.body, `/build/App.app"`) || !strings.HasPrefix(capture.body, `{"path":"/`) {
+	var sent struct {
+		Path string `json:"path"`
+	}
+	if err := json.Unmarshal([]byte(capture.body), &sent); err != nil {
+		t.Fatalf("request body %q: %v", capture.body, err)
+	}
+	// Compare as paths, not text: Windows sends backslashes and a drive letter.
+	if capture.path != "/api/v1/sessions/aa-47/device/install" || !filepath.IsAbs(sent.Path) || filepath.Base(sent.Path) != "App.app" || filepath.Base(filepath.Dir(sent.Path)) != "build" {
 		t.Fatalf("request = %s %s", capture.path, capture.body)
 	}
 	if !strings.Contains(out, "on iPhone 17 Pro") {
@@ -134,6 +143,28 @@ func TestDeviceStatus_ListsPlatformsAndLeases(t *testing.T) {
 		t.Fatalf("path = %s", capture.path)
 	}
 	for _, want := range []string{"Device support: ready", "android  unavailable: Install the Android SDK.", "[booted, leased to aa-47]"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("output missing %q:\n%s", want, out)
+		}
+	}
+}
+
+// A sleeping device reads as asleep, and a stopped emulator (listed by its AVD
+// name, leased under its old serial) still names its session.
+func TestDeviceStatus_ShowsSleepingAndStoppedLeasedDevices(t *testing.T) {
+	cfg := setConfigEnv(t)
+	srv, _ := deviceServer(t, http.StatusOK, `{"available":true,"enabled":true,"state":"ready",
+"platforms":[{"platform":"ios","available":true},{"platform":"android","available":true}],
+"devices":[{"id":"UDID-1","name":"iPhone 17 Pro","platform":"ios","booted":false},{"id":"Pixel_9","name":"Pixel_9","platform":"android","booted":false}],
+"leases":[{"sessionId":"aa-47","provider":"local","reason":"r","suspended":true,"device":{"id":"UDID-1","name":"iPhone 17 Pro","platform":"ios"},"agentDevice":{"command":"","args":[]}},
+{"sessionId":"aa-48","provider":"local","reason":"r","device":{"id":"emulator-5554","name":"Pixel_9","platform":"android"},"agentDevice":{"command":"","args":[]}}]}`)
+	writeRunFileFor(t, cfg, srv)
+
+	out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "device", "status")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"iPhone 17 Pro  [asleep, leased to aa-47]", "Pixel_9  [off, leased to aa-48]"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("output missing %q:\n%s", want, out)
 		}

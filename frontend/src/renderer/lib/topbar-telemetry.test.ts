@@ -9,8 +9,8 @@ describe("captureTopbarAction", () => {
 	beforeEach(() => capture.mockClear());
 
 	it("reports a click from the top bar", () => {
-		captureTopbarAction("run_cue", "worker");
-		expect(capture).toHaveBeenCalledWith("ao.renderer.topbar_action_clicked", { action: "run_cue", view: "worker" });
+		captureTopbarAction("open_orchestrator", "worker");
+		expect(capture).toHaveBeenCalledWith("ao.renderer.topbar_action_clicked", { action: "open_orchestrator", view: "worker" });
 	});
 
 	it("omits the view when there is none", () => {
