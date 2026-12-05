@@ -246,6 +246,7 @@ function addConversationLocalEcho(
 	targetSessionId: string,
 	echo: ConversationLocalEcho,
 ): void {
+	settleAcceptedSendsWithDroppedConversation(queryClient);
 	// An echo shown while an agent switch ran is replaced by its send's own.
 	queryClient.setQueryData<ConversationLocalEchosBySession>(conversationLocalEchosQueryKey, (current = {}) => ({
 		...current,
@@ -254,6 +255,38 @@ function addConversationLocalEcho(
 			echo,
 		],
 	}));
+}
+
+const settlingClients = new WeakSet<QueryClient>();
+
+function settleAcceptedSendsWithDroppedConversation(queryClient: QueryClient): void {
+	if (settlingClients.has(queryClient)) return;
+	settlingClients.add(queryClient);
+	queryClient.getQueryCache().subscribe((event) => {
+		if (event.type !== "removed") return;
+		const [root, first, second] = event.query.queryKey as readonly unknown[];
+		const key = root === conversationQueryRoot[0] && typeof first === "string"
+			? first
+			: root === "remote-conversation" && typeof first === "string" && typeof second === "string"
+				? sessionUiKey(second, first)
+				: undefined;
+		if (!key) return;
+		queryClient.setQueryData<ConversationLocalEchosBySession>(conversationLocalEchosQueryKey, (current = {}) => {
+			const echoes = current[key];
+			const pending = echoes?.filter((echo) => !echo.turnId);
+			if (!echoes || pending?.length === echoes.length) return current;
+			const next = { ...current };
+			if (pending?.length) next[key] = pending;
+			else delete next[key];
+			return next;
+		});
+		queryClient.setQueryData<ConversationDispatchTrackingBySession>(conversationDispatchTrackingQueryKey, (current = {}) => {
+			if (current[key]?.state !== "accepted") return current;
+			const next = { ...current };
+			delete next[key];
+			return next;
+		});
+	});
 }
 
 /** Shows a new session's brief before its first conversation read lands. */
@@ -314,6 +347,7 @@ function claimConversationDispatch(
 	operation: ConversationDispatchOperation,
 	sourceTurnId?: string,
 ): boolean {
+	settleAcceptedSendsWithDroppedConversation(queryClient);
 	const current =
 		queryClient.getQueryData<ConversationDispatchTrackingBySession>(
 			conversationDispatchTrackingQueryKey,
@@ -2840,7 +2874,6 @@ export function toSnapshot(wire: WireSnapshot): ConversationSnapshot {
 		// Absent means the provider has not reported, which the meter renders as
 		// nothing rather than as an empty bar.
 		usage: wire.usage ? { ...wire.usage } : undefined,
-		rateLimits: wire.rateLimits ? { ...wire.rateLimits } : undefined,
 		compactedAt: wire.compactedAt ?? undefined,
 		title: wire.title || undefined,
 		// What actually answered, as opposed to what was asked for. Kept separate from
@@ -2957,6 +2990,7 @@ export function toSnapshot(wire: WireSnapshot): ConversationSnapshot {
 							(step): PlanStep => ({
 								text: step.text,
 								status: step.status as PlanStepStatus,
+								...(step.worked ? { worked: true } : {}),
 							}),
 						),
 						spansTurns: turn.plan.spansTurns || undefined,

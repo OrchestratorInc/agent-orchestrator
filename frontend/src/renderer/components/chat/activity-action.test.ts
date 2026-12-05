@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ConversationActivity } from "../../types/conversation";
-import { actionDetailLines, describeConversationActivity, isFailedSpawn, isOrdinaryActivity, isSpawnFailure, mergeFailedSpawns, summarizeAOActions } from "./activity-action";
+import { actionDetailLines, describeConversationActivity, isFailedSpawn, isOrdinaryActivity, isSpawnFailure, isStandaloneSessionRename, mergeFailedSpawns, summarizeAOActions } from "./activity-action";
 
 function activity(overrides: Partial<ConversationActivity>): ConversationActivity {
 	return {
@@ -111,6 +111,81 @@ describe("describeConversationActivity", () => {
 			activity({ id: "activity-3", detail: { action: "session.agent_switched" } }),
 		]);
 		expect(summary).toBe("Spawned 2 agents · Switched the agent");
+	});
+
+	it("omits Open session when an action targets the same session it was recorded on", () => {
+		const selfRename = describeConversationActivity(activity({
+			detail: {
+				action: "session.renamed",
+				sourceSessionId: "mer-1",
+				targetSessionId: "mer-1",
+				href: "ao://sessions/mer/mer-1",
+			},
+		}));
+		expect(selfRename?.href).toBeUndefined();
+		expect(selfRename?.linkLabelKey).toBeUndefined();
+
+		const otherRename = describeConversationActivity(activity({
+			detail: {
+				action: "session.renamed",
+				sourceSessionId: "parent",
+				targetSessionId: "mer-1",
+				href: "ao://sessions/mer/mer-1",
+			},
+		}));
+		expect(otherRename?.href).toBe("ao://sessions/mer/mer-1");
+		expect(otherRename?.linkLabelKey).toBe("chat.action.openSession");
+
+		// PR links on the same session stay intact.
+		const selfClaim = describeConversationActivity(activity({
+			detail: {
+				action: "pull_request.claimed",
+				sourceSessionId: "mer-1",
+				targetSessionId: "mer-1",
+				href: "https://github.com/acme/repo/pull/7",
+			},
+		}));
+		expect(selfClaim?.href).toBe("https://github.com/acme/repo/pull/7");
+		expect(selfClaim?.linkLabelKey).toBe("chat.action.openPullRequest");
+	});
+
+	it("identifies only legacy self-linked turn-less session.renamed actions as standalone human renames", () => {
+		expect(isStandaloneSessionRename(activity({
+			detail: {
+				action: "session.renamed",
+				sourceSessionId: "mer-1",
+				targetSessionId: "mer-1",
+				href: "ao://sessions/mer/mer-1",
+			},
+		}))).toBe(true);
+		// Turn-scoped renames stay visible.
+		expect(isStandaloneSessionRename(activity({
+			turnId: "turn-1",
+			detail: {
+				action: "session.renamed",
+				sourceSessionId: "mer-1",
+				targetSessionId: "mer-1",
+				href: "ao://sessions/mer/mer-1",
+			},
+		}))).toBe(false);
+		// New turn-less agent self-renames omit href and stay visible.
+		expect(isStandaloneSessionRename(activity({
+			detail: {
+				action: "session.renamed",
+				sourceSessionId: "mer-1",
+				targetSessionId: "mer-1",
+			},
+		}))).toBe(false);
+		// New turn-less parent renames target a different session and stay visible.
+		expect(isStandaloneSessionRename(activity({
+			detail: {
+				action: "session.renamed",
+				sourceSessionId: "parent",
+				targetSessionId: "mer-1",
+				href: "ao://sessions/mer/mer-1",
+			},
+		}))).toBe(false);
+		expect(isStandaloneSessionRename(activity({ detail: { action: "session.agent_switched" } }))).toBe(false);
 	});
 
 	it("batches AO actions with ordinary tool calls and keeps boundaries", () => {

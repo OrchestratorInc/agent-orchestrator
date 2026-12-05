@@ -332,6 +332,7 @@ func (c *Controller) PromoteQueuedTurn(
 	msg := ports.ChatUserMessage{
 		Text: queued.Text, Content: content, Origin: queued.Origin,
 		AuthoredByUser: queued.AuthoredByUser, ClientMessageID: queued.ClientMessageID,
+		SenderDisplayName: queued.SenderDisplayName,
 	}
 	providerMessage := c.withSharedSkillInstructions(ctx, msg)
 	ref, err := steerer.Steer(ctx, target, excerptDeliveryMessage(providerMessage))
@@ -892,9 +893,9 @@ func makeSteerActivity(
 		if msg.SenderProjectID != "" {
 			detail["senderProjectId"] = msg.SenderProjectID
 		}
-		if msg.SenderDisplayName != "" {
-			detail["senderDisplayName"] = msg.SenderDisplayName
-		}
+	}
+	if msg.SenderDisplayName != "" {
+		detail["senderDisplayName"] = msg.SenderDisplayName
 	}
 	if msg.ClientMessageID != "" {
 		detail["clientMessageId"] = msg.ClientMessageID
