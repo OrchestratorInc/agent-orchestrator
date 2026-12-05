@@ -324,9 +324,11 @@ function useAttachmentConsent(location: string) {
 	return { confirm, dialog };
 }
 
-export function PRComments({ detailsFailed, hostId, onViewInDiff, pr, session }: {
+export function PRComments({ detailsFailed, detailsUnsupported, hostId, onViewInDiff, pr, session }: {
 	/** The reads of a PR's missing details failed (see usePRDetailsLoad). */
 	detailsFailed?: boolean;
+	/** The PR's details never come here: by default a Cloud PR's (useCloudPRDetails says when they do). */
+	detailsUnsupported?: boolean;
 	hostId?: string;
 	/** Opens a review thread's file in the diff at its line. */
 	onViewInDiff?: (target: { line?: number; path: string; threadId?: string }) => void;
@@ -334,7 +336,7 @@ export function PRComments({ detailsFailed, hostId, onViewInDiff, pr, session }:
 	session: WorkspaceSession;
 }) {
 	const { t } = useTranslation();
-	const detailsStatus = prDetailsStatus(pr, { cloud: Boolean(session.cloud), failed: detailsFailed });
+	const detailsStatus = prDetailsStatus(pr, { cloud: detailsUnsupported ?? Boolean(session.cloud), failed: detailsFailed });
 	// Only the PR view's review draws threads on their lines; without it View in diff opens the file at the line.
 	const prView = usePRViewEnabled();
 	const [replying, setReplying] = useState<string | null>(null);

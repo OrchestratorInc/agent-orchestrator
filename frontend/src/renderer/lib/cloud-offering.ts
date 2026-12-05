@@ -51,6 +51,13 @@ export const ORCHESTRATOR_ON_CODER_FEATURE = "orchestrator-on-coder";
  * mention and thread notifications. Without it none of them show.
  */
 export const MENTIONS_FEATURE = "mentions";
+/**
+ * Offering feature the control plane sends when a session's PR view works as a
+ * local one: its details (description, conversation, labels, requested
+ * reviewers, commits), state changes (close, reopen, draft, ready) and the
+ * merge method a merge takes. Without it a Cloud PR's view shows its status only.
+ */
+export const PR_VIEW_FEATURE = "pull-request.view";
 /** The largest Cloud attachment when the control plane takes files but names no limit. */
 export const CLOUD_MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 

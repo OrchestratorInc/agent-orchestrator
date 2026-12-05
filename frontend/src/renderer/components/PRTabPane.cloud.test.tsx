@@ -10,14 +10,18 @@ import { PRTabPane } from "./PRTabPane";
 
 const BASE_URL = "https://cloud.example.test";
 
-const { cloudMock, openExternalMock } = vi.hoisted(() => ({
+const { cloudMock, offering, openExternalMock } = vi.hoisted(() => ({
 	cloudMock: {
 		// Pending: the test seeds what the control plane listed.
 		listSessionPullRequests: vi.fn(() => new Promise(() => {})),
 		listProjectMergeRequests: vi.fn(async () => ({ mergeRequests: [] })),
 		mergePullRequest: vi.fn(async () => ({ status: "merged" })),
 		requestPullRequestMerge: vi.fn(),
+		getPullRequestDetails: vi.fn(),
+		changePullRequestState: vi.fn(async () => ({ status: "accepted" })),
 	},
+	// The control plane's offering.features: none, as an older control plane sends, unless a test says.
+	offering: { features: [] as string[] },
 	openExternalMock: vi.fn(async () => undefined),
 }));
 
@@ -28,6 +32,7 @@ vi.mock("../lib/cloud-cp/renderer-client", () => ({
 vi.mock("../hooks/useCloudCp", () => ({
 	useCloudCp: () => ({ client: cloudMock, ready: true, baseUrl: BASE_URL, userId: "user-1" }),
 }));
+vi.mock("../hooks/useCloudOffering", () => ({ useCloudOffering: () => offering }));
 vi.mock("../hooks/useSettings", () => ({
 	useSettings: () => ({ settings: { cloudControlPlaneUrl: BASE_URL } }),
 }));
@@ -109,6 +114,9 @@ beforeEach(() => {
 	cloudMock.listSessionPullRequests.mockReset().mockImplementation(() => new Promise(() => {}));
 	cloudMock.mergePullRequest.mockClear();
 	cloudMock.requestPullRequestMerge.mockReset().mockResolvedValue({ mergeRequest: {} });
+	cloudMock.getPullRequestDetails.mockReset().mockImplementation(() => new Promise(() => {}));
+	cloudMock.changePullRequestState.mockClear();
+	offering.features = [];
 	openExternalMock.mockClear();
 });
 afterEach(() => vi.clearAllTimers());
@@ -313,14 +321,20 @@ describe("a Cloud PR's view", () => {
 	describe("its action button, by who may merge it", () => {
 		it("merges through the control plane where AO can merge it, with Merge on GitHub in its menu", async () => {
 			const pane = renderCloudPR(cloudPR());
+			await userEvent.click(pane.getByRole("button", { name: "More actions for PR #7" }));
+			// Without the PR view the control plane picks no method and changes no state.
+			expect(screen.queryByRole("menuitemradio")).not.toBeInTheDocument();
+			expect(screen.queryByRole("menuitem", { name: "Close pull request" })).not.toBeInTheDocument();
+			await userEvent.click(await screen.findByRole("menuitem", { name: "Merge on GitHub" }));
+			expect(openExternalMock).toHaveBeenCalledWith(PR_URL);
+
 			const merge = pane.getByRole("button", { name: "Merge PR #7" });
 			expect(merge).toBeEnabled();
 			await userEvent.click(merge);
+			// No method: an older control plane refuses the field.
 			await waitFor(() => expect(cloudMock.mergePullRequest).toHaveBeenCalledWith("org-1", "sess-1", 7, PR_URL, "head-7"));
-
-			await userEvent.click(pane.getByRole("button", { name: "More actions for PR #7" }));
-			await userEvent.click(await screen.findByRole("menuitem", { name: "Merge on GitHub" }));
-			expect(openExternalMock).toHaveBeenCalledWith(PR_URL);
+			// Merged at once, as a local PR's merge shows it; the next read confirms it.
+			await waitFor(() => expect(pane.getByTestId("pr-state")).toHaveTextContent("Merged"));
 		});
 
 		it("greys out Merge with the reason while checks fail", () => {
@@ -354,5 +368,65 @@ describe("a Cloud PR's view", () => {
 			await waitFor(() => expect(cloudMock.requestPullRequestMerge).toHaveBeenCalledWith("org-1", "sess-1", 7, PR_URL));
 			expect(cloudMock.mergePullRequest).not.toHaveBeenCalled();
 		});
+	});
+});
+
+describe("a Cloud PR's view where the control plane serves the PR view", () => {
+	const details = {
+		description: "Keeps **one** plan card per prompt.",
+		descriptionTruncated: false,
+		labels: [{ name: "bug", color: "d73a4a" }],
+		requestedReviewers: [{ login: "coderabbitai" }],
+		commitCount: 3,
+		commits: [{ sha: "c3", headline: "third" }],
+		conversation: [{ id: "IC_1", author: "grace", body: "Can this land today?", isBot: false, createdAt: "2026-12-04T09:00:00Z" }],
+		threads: [{ id: "RT_1", path: "src/plan.ts", line: 12, resolved: false, comments: [{ id: "RC_1", author: "linus", body: "Rename this.", isBot: false }] }],
+		observedAt: "2026-12-04T10:00:00Z",
+	};
+	beforeEach(() => {
+		offering.features = ["pull-request.view"];
+	});
+
+	it("shows its description and conversation, as a local PR's view does", async () => {
+		cloudMock.getPullRequestDetails.mockResolvedValue(details);
+		const pane = renderCloudPR(cloudPR());
+		await waitFor(() => expect(cloudMock.getPullRequestDetails).toHaveBeenCalledWith("org-1", "sess-1", 7, PR_URL, expect.anything()));
+		expect(await pane.findByText("one")).toBeInTheDocument();
+		expect(pane.getByTestId("pr-tab-commit-count")).toHaveTextContent("3 commits");
+		expect(pane.getByText("coderabbitai")).toBeInTheDocument();
+
+		await userEvent.click(pane.getByRole("tab", { name: /Comments/ }));
+		expect(await pane.findByText("Can this land today?")).toBeInTheDocument();
+		expect(pane.getByText("Rename this.")).toBeInTheDocument();
+	});
+
+	it("says its details are loading until they come, then unavailable if the read fails", async () => {
+		cloudMock.getPullRequestDetails.mockRejectedValue(new Error("GitHub could not read this pull request's details."));
+		const pane = renderCloudPR(cloudPR());
+		expect(within(pane.getByTestId("pr-description")).getByText("Details load on the next sync.")).toBeInTheDocument();
+		// After its one retry.
+		expect(await within(pane.getByTestId("pr-description")).findByText("Couldn't load this PR's details.", {}, { timeout: 4000 })).toBeInTheDocument();
+	});
+
+	it("changes its state as its owner, from the state pill", async () => {
+		const pane = renderCloudPR(cloudPR());
+		await userEvent.click(pane.getByRole("button", { name: "Change the state of PR #7, now Open" }));
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Convert to draft" }));
+		await waitFor(() => expect(cloudMock.changePullRequestState).toHaveBeenCalledWith("org-1", "sess-1", 7, PR_URL, "draft"));
+		await waitFor(() => expect(pane.getByTestId("pr-state")).toHaveTextContent("Draft"));
+	});
+
+	it("leaves a guest's pill a label: the owner changes it", () => {
+		const pane = renderCloudPR(cloudPR(), cloudSession({ shared: true }));
+		expect(pane.getByTestId("pr-state").tagName).toBe("SPAN");
+	});
+
+	it("merges with the method picked in its menu", async () => {
+		const pane = renderCloudPR(cloudPR());
+		await userEvent.click(pane.getByRole("button", { name: "More actions for PR #7" }));
+		expect(await screen.findByRole("menuitem", { name: "Close pull request" })).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("menuitemradio", { name: "Rebase and merge" }));
+		await userEvent.click(pane.getByRole("button", { name: "Rebase and merge: PR #7" }));
+		await waitFor(() => expect(cloudMock.mergePullRequest).toHaveBeenCalledWith("org-1", "sess-1", 7, PR_URL, "head-7", { method: "rebase" }));
 	});
 });

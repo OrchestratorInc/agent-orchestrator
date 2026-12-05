@@ -940,7 +940,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// The PRs are the ones the inspector shows, its summary as well as the
 	// session's facts, so a PR the summary found first keeps the tab it opened.
 	// Nothing closes until the summary has loaded.
-	const prSummaryQuery = useSessionScmSummary(session?.id, prView && Boolean(session) && !session?.cloud, undefined, false, hostId);
+	const prSummaryQuery = useSessionScmSummary(session?.id, prView && Boolean(session), session?.cloud?.orgId, session?.cloud ? session.autoInjectCI === true : false, hostId);
 	const prSummaries = prSummaryQuery.data?.prs;
 	const sessionPRUrls = session && prSummaries ? sessionPRDisplaySummaries(session, prSummaries).map((pr) => pr.url).join("\n") : undefined;
 	useEffect(() => {
@@ -3749,7 +3749,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 								))
 								: null}
 							{/* Like a file tab, a PR's tab stays mounted behind the others: coming back finds the same section, scroll and half-written comment. */}
-							{session && !session.cloud ? prTabs.open.map((url) => (
+							{session ? prTabs.open.map((url) => (
 								<div className={cn("absolute inset-0 z-10", url !== activePRUrl && "invisible pointer-events-none [content-visibility:hidden]")} key={url}>
 									<PRTabPane
 										// Not on screen while a maximized Browser or Files covers the workspace.

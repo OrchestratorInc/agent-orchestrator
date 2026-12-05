@@ -110,7 +110,10 @@ import type {
 	CloudCpComposerAnswer,
 	CloudCpSessionChatSettings,
 	CloudCpSharedSessionParticipants,
+	CloudCpMergeMethod,
 	CloudCpMergeRequest,
+	CloudCpPullRequestDetails,
+	CloudCpPullRequestStateAction,
 	CloudCpCreateShareLinkRequest,
 	CloudCpShareLink,
 	CloudCpSharedProject,
@@ -510,7 +513,16 @@ export interface CloudCpClient {
 		sessionId: string,
 		options?: CloudCpRequestOptions,
 	): Promise<CloudCpSessionReviewState>;
-	mergePullRequest(orgId: string, sessionId: string, number: number, prUrl: string, expectedHeadSha: string, options?: CloudCpRequestOptions): Promise<{ status: string }>;
+	/**
+	 * Merge a session's pull request. `method` picks GitHub's merge method; send it
+	 * only when /me offering.features lists pull-request.view (an older control
+	 * plane refuses the field). Omitted, the control plane squashes.
+	 */
+	mergePullRequest(orgId: string, sessionId: string, number: number, prUrl: string, expectedHeadSha: string, options?: CloudCpRequestOptions & { method?: CloudCpMergeMethod }): Promise<{ status: string }>;
+	/** One of a session's pull requests' details, read from GitHub for its view (pull-request.view). */
+	getPullRequestDetails(orgId: string, sessionId: string, number: number, prUrl: string, options?: CloudCpRequestOptions): Promise<CloudCpPullRequestDetails>;
+	/** Close, reopen, draft or ready a session's pull request as its owner (pull-request.view). */
+	changePullRequestState(orgId: string, sessionId: string, number: number, prUrl: string, action: CloudCpPullRequestStateAction, options?: CloudCpRequestOptions): Promise<{ status: string }>;
 	/** Ask a shared project's owner to merge a pull request this person may not merge. */
 	requestPullRequestMerge(orgId: string, sessionId: string, number: number, prUrl: string, options?: CloudCpRequestOptions): Promise<{ mergeRequest: CloudCpMergeRequest }>;
 	/** A project's merge requests: all for its owner, a guest's own for them. */
@@ -1352,7 +1364,13 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("POST", `/orgs/${seg(orgId)}/merge-requests/${seg(requestId)}/reject`, { signal: o?.signal }),
 		mergePullRequest: (orgId, sessionId, number, prUrl, expectedHeadSha, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/pull-requests/${seg(String(number))}/merge`, {
-				body: { prUrl, expectedHeadSha }, signal: o?.signal,
+				body: { prUrl, expectedHeadSha, ...(o?.method ? { method: o.method } : {}) }, signal: o?.signal,
+			}),
+		getPullRequestDetails: (orgId, sessionId, number, prUrl, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/pull-requests/${seg(String(number))}/details?prUrl=${encodeURIComponent(prUrl)}`, { signal: o?.signal }),
+		changePullRequestState: (orgId, sessionId, number, prUrl, action, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/pull-requests/${seg(String(number))}/state`, {
+				body: { prUrl, action }, signal: o?.signal,
 			}),
 		getSessionReviewState: (orgId, sessionId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/reviews`, { signal: o?.signal }),

@@ -1,13 +1,14 @@
 import { apiErrorException } from "../lib/api-error-exception";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowUpFromLine, ArrowUpRight, ChevronDown, GitCommitHorizontal, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, ListEnd, ListX, Loader2, RefreshCw, type LucideIcon } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { prStackQueryKey, usePRStack } from "../hooks/usePRStack";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { sessionScmSummaryQueryKey } from "../hooks/useSessionScmSummary";
 import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { clientForSessionHost } from "../lib/host-clients";
+import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudPRMerge } from "../hooks/useCloudPRMerge";
 import { openLinkInSystemBrowser } from "../lib/external-link-policy";
 import { prBrowserUrl, prMergeQueueDetail, prMergeQueueEntry, prMergeRoute, prSummaryBlockReason, type PRBlockReason, type PRMergeQueueEntry, type PRMergeRoute } from "../lib/pr-display";
@@ -120,60 +121,60 @@ export function PRMergeOutsideAO({ pr, route }: { pr: SessionPRSummary; route: E
 	);
 }
 
-// The split button's halves, shared by the local and Cloud action buttons' looks.
-const splitPrimaryClass = cn(
-	"gap-1 rounded-r-none px-2 text-xs",
-	"min-w-0 flex-1",
-	// The menu half stays live while this half is blocked, so the pair keeps one
-	// solid surface: only this half's words fade, never its face, edge or bevel.
-	"disabled:opacity-100 disabled:[box-shadow:var(--shadow-control-inset)]",
-);
-const goClass = "[--button-color:var(--color-success)] text-on-foreground";
-const splitMenuClass = "rounded-l-none border-l w-control-md px-0";
-
 /**
- * A Cloud PR's action button in its PR view. The control plane merges as the
- * session's owner, with no method to pick, state to change, queue or stack,
- * so it does less than a local PR's PRActionButton and keeps the Cloud card's
- * merge rules (useCloudPRMerge, prMergeRoute): Merge where AO can merge it
- * as the person, with Merge on GitHub in its menu; Merge on GitHub alone where
- * only GitHub can; Open on GitHub with a note where a maintainer has to; and
- * Request merge for someone the session was shared with.
+ * A Cloud PR's action button, on its card and in its PR view. Where AO can merge
+ * it as the person (prMergeRoute "ao") it is the local PR's own PRActionButton,
+ * whose merge, state changes and refresh go to the control plane; with a
+ * control plane that has no PR view (pull-request.view) that button only
+ * merges. Elsewhere it keeps the Cloud card's merge rules (useCloudPRMerge):
+ * Merge on GitHub where only GitHub can, Open on GitHub with a note where a
+ * maintainer has to, and Request merge for someone the session was shared
+ * with, under the branch's git step when there is one.
  */
-export function CloudPRActionButton({ canMerge, cloudOrgId, guest, hostId, pr, projectId, sessionId }: {
+export function CloudPRActionButton({ canMerge, cloudOrgId, git, guest, hostId, liveSessionId, pr, projectId, sessionId, viewOffered = false }: {
 	/** Readiness allows merging, fenced to the head commit the view shows. */
 	canMerge: boolean;
 	cloudOrgId: string;
+	/** The branch's git step, when this is the PR the branch updates. */
+	git?: BranchGitStep;
 	/** Reached through a share: this person asks the project's owner to merge. */
 	guest: boolean;
 	hostId?: string;
+	/** The session on screen, whose live stream says when a guest's merge requests change; the PR's own by default. */
+	liveSessionId?: string;
 	pr: SessionPRSummary;
 	projectId?: string;
 	sessionId: string;
+	/** The control plane serves the PR view: merge methods and state changes (useCloudPRViewOffered). */
+	viewOffered?: boolean;
 }) {
 	const { t } = useTranslation();
-	const cloud = useCloudPRMerge({ cloudOrgId, guest, hostId, pr, projectId, sessionId });
-	if ((pr.state !== "open" && pr.state !== "draft") || !pr.url) return null;
+	const cloud = useCloudPRMerge({ cloudOrgId, guest, hostId, liveSessionId, pr, projectId, sessionId });
+	if (pr.state === "merged" || !pr.url) return null;
 	const route = prMergeRoute(pr);
+	if (route === "ao" && !cloud.asksToMerge) {
+		// A closed PR reopens from here only where its state can change.
+		if (pr.state === "closed" && !viewOffered) return null;
+		return <PRActionButton canMerge={canMerge} cloud={{ orgId: cloudOrgId, viewOffered }} git={git} hostId={hostId} pr={pr} sessionId={sessionId} />;
+	}
+	const gitStep = git && !guest ? <CloudPRGitStepButton git={git} /> : null;
+	if (pr.state === "closed") return gitStep;
 	const error = cloud.error ? <p className="m-0 text-xs leading-normal text-error" role="status">{cloud.error}</p> : null;
+	let control: ReactNode = null;
 	if (route === "maintainer") {
-		if (pr.state !== "open") return null;
-		return (
-			<div className="flex min-w-0 flex-col items-stretch gap-1" data-testid="pr-action-button">
+		control = pr.state === "open" ? (
+			<>
 				<PRMergeOutsideAO pr={pr} route="maintainer" />
 				<p className="m-0 text-xs leading-normal text-muted-foreground" data-testid="pr-merge-maintainer" title={t("pr.merge.noWriteAccess", { repository: pr.repo || prBrowserUrl(pr) })}>
 					{t("pr.merge.waitingForMaintainer")}
 				</p>
-			</div>
-		);
-	}
-	if (route === "github") {
-		return canMerge ? <div className="flex min-w-0 flex-col items-stretch gap-1" data-testid="pr-action-button"><PRMergeOutsideAO pr={pr} route="github" /></div> : null;
-	}
-	if (cloud.asksToMerge) {
-		if (!canMerge) return null;
-		return (
-			<div className="flex min-w-0 flex-col items-stretch gap-1" data-testid="pr-action-button">
+			</>
+		) : null;
+	} else if (route === "github") {
+		control = canMerge ? <PRMergeOutsideAO pr={pr} route="github" /> : null;
+	} else if (canMerge) {
+		control = (
+			<>
 				<Button
 					aria-label={t("pr.merge.requestFor", { number: pr.number })}
 					className="gap-1 px-2 text-xs"
@@ -188,52 +189,14 @@ export function CloudPRActionButton({ canMerge, cloudOrgId, guest, hostId, pr, p
 					{cloud.pendingRequest ? t("pr.merge.requested") : t("pr.merge.request")}
 				</Button>
 				{error}
-			</div>
+			</>
 		);
 	}
-	const merging = cloud.merge.isPending;
-	const blocker = canMerge ? undefined : t(blockedSentence[prSummaryBlockReason(pr) ?? "provider"]);
+	if (!control) return gitStep;
 	return (
-		<div className="flex min-w-0 flex-col items-stretch gap-1" data-testid="pr-action-button">
-			<div className="flex w-full items-stretch">
-				<Button
-					aria-label={t("pr.merge.actionFor", { number: pr.number })}
-					className={cn(splitPrimaryClass, canMerge && goClass)}
-					disabled={!canMerge || merging}
-					onClick={() => cloud.merge.mutate()}
-					size="sm"
-					title={blocker}
-					type="button"
-					variant={canMerge ? "primary" : "secondary"}
-				>
-					<span className="inline-flex min-w-0 items-center gap-1 group-disabled/button:opacity-50">
-						{merging ? <Loader2 aria-hidden="true" className="size-icon-sm animate-spin" /> : <GitMerge aria-hidden="true" className="size-icon-sm" />}
-						<span className="truncate">{merging ? t("pr.merge.merging") : t("pr.merge.action")}</span>
-					</span>
-				</Button>
-				<DropdownMenu>
-					<DropdownMenuTrigger asChild>
-						<Button
-							aria-label={t("pr.actions.menu", { number: pr.number })}
-							className={cn(splitMenuClass, canMerge ? cn(goClass, "border-l-on-foreground/25") : "border-l-border")}
-							disabled={merging}
-							size="sm"
-							type="button"
-							variant={canMerge ? "primary" : "secondary"}
-						>
-							<ChevronDown aria-hidden="true" className="size-icon-sm" />
-						</Button>
-					</DropdownMenuTrigger>
-					<DropdownMenuContent align="end" className="w-56 max-w-[calc(100vw-2rem)]">
-						{/* GitHub's merge box picks the method, which a Cloud merge leaves to the repository. */}
-						<DropdownMenuItem onSelect={() => void openLinkInSystemBrowser(prBrowserUrl(pr))}>
-							<ArrowUpRight aria-hidden="true" />
-							{t("pr.merge.onGitHub")}
-						</DropdownMenuItem>
-					</DropdownMenuContent>
-				</DropdownMenu>
-			</div>
-			{error}
+		<div className="flex min-w-0 flex-col items-stretch gap-2">
+			{gitStep}
+			<div className="flex min-w-0 flex-col items-stretch gap-1" data-testid="pr-action-button">{control}</div>
 		</div>
 	);
 }
@@ -249,27 +212,46 @@ export function PRMaintainerMergeNotice({ pr }: { pr: SessionPRSummary }) {
 	);
 }
 
+/**
+ * Where a Cloud PR's writes go: its session's control plane, which merges,
+ * and with the PR view (pull-request.view) also picks the merge method and
+ * changes the PR's state.
+ */
+export type PRCloudTarget = { orgId: string; viewOffered: boolean };
+
+/** The summary a PR's card and view read: the daemon's, or for a Cloud session its control plane's. */
+function usePRSummaryKey(sessionId: string, hostId?: string, cloud?: PRCloudTarget) {
+	const { baseUrl } = useCloudCp(Boolean(cloud));
+	return cloud ? ["cloud-session-scm-summary", baseUrl, cloud.orgId, sessionId] as const : sessionScmSummaryQueryKey(sessionId, hostId);
+}
+
 /** Refreshes what the inspector shows of the PR after a write to the provider. */
-function useRefreshPR(sessionId: string, hostId?: string) {
+function useRefreshPR(sessionId: string, hostId?: string, cloud?: PRCloudTarget) {
 	const queryClient = useQueryClient();
+	const summaryKey = usePRSummaryKey(sessionId, hostId, cloud);
 	return () => Promise.all([
-		queryClient.invalidateQueries({ queryKey: sessionScmSummaryQueryKey(sessionId, hostId) }),
+		queryClient.invalidateQueries({ queryKey: summaryKey }),
 		queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) }),
 	]);
 }
+
+/** The state a Cloud PR takes after a change GitHub accepted; the control plane doesn't answer with it. */
+const stateAfter: Record<PRStateAction, SessionPRSummary["state"]> = { close: "closed", reopen: "open", draft: "draft", ready: "open" };
 
 /**
  * Changes a PR's state on the provider. The UI shows the confirmed state at once;
  * the refetch reconciles the rest (the workspace refetch alone can take several
  * seconds) without holding the control.
  */
-function usePRStateChange(pr: SessionPRSummary, sessionId: string, hostId?: string, onChanged?: () => void) {
+function usePRStateChange(pr: SessionPRSummary, sessionId: string, hostId?: string, onChanged?: () => void, cloud?: PRCloudTarget) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
-	const refresh = useRefreshPR(sessionId, hostId);
+	const { client: cloudClient } = useCloudCp(Boolean(cloud));
+	const summaryKey = usePRSummaryKey(sessionId, hostId, cloud);
+	const refresh = useRefreshPR(sessionId, hostId, cloud);
 	const showState = (state: SessionPRSummary["state"], changedAt: string) => {
 		queryClient.setQueryData<{ prs: SessionPRSummary[]; linkedPrs: unknown[] }>(
-			sessionScmSummaryQueryKey(sessionId, hostId),
+			summaryKey,
 			(current) => current ? {
 				...current,
 				prs: current.prs.map((cached) => cached.url === pr.url ? { ...cached, state, stateChangedAt: changedAt, updatedAt: changedAt } : cached),
@@ -279,6 +261,11 @@ function usePRStateChange(pr: SessionPRSummary, sessionId: string, hostId?: stri
 	const change = useMutation({
 		mutationFn: async (action: PRStateAction) => {
 			if (usePreviewData) return undefined;
+			if (cloud) {
+				// GitHub made the change once the control plane answers; its webhook records it.
+				await cloudClient.changePullRequestState(cloud.orgId, sessionId, pr.number, pr.url, action);
+				return { state: stateAfter[action], stateChangedAt: new Date().toISOString() };
+			}
 			const { data, error } = await clientForSessionHost(hostId).POST("/api/v1/prs/{id}/state", {
 				params: { path: { id: String(pr.number) } },
 				body: { prUrl: pr.url, action },
@@ -295,7 +282,7 @@ function usePRStateChange(pr: SessionPRSummary, sessionId: string, hostId?: stri
 	/** Shows the PR's confirmed place in its merge queue, or that it left, before the next sync. */
 	const showQueue = (entry: PRMergeQueueEntry | undefined) => {
 		queryClient.setQueryData<{ prs: SessionPRSummary[]; linkedPrs: unknown[] }>(
-			sessionScmSummaryQueryKey(sessionId, hostId),
+			summaryKey,
 			(current) => current ? {
 				...current,
 				prs: current.prs.map((cached) => cached.url === pr.url ? { ...cached, mergeQueueRequired: true, mergeQueue: entry } : cached),
@@ -316,9 +303,11 @@ function usePRStateChange(pr: SessionPRSummary, sessionId: string, hostId?: stri
  * branch steps, the merge method and Close. Merge stays visible while the PR
  * isn't ready, greyed out with the reason.
  */
-export function PRActionButton({ canMerge, git, hostId, pr, sessionId }: {
+export function PRActionButton({ canMerge, cloud, git, hostId, pr, sessionId }: {
 	/** Readiness allows merging, fenced to the head commit the card shows. */
 	canMerge: boolean;
+	/** A Cloud session's PR: its control plane merges and changes it (CloudPRActionButton). */
+	cloud?: PRCloudTarget;
 	/** The branch's git step, when this is the PR the branch updates. */
 	git?: BranchGitStep;
 	hostId?: string;
@@ -331,17 +320,29 @@ export function PRActionButton({ canMerge, git, hostId, pr, sessionId }: {
 	const [method, setMethod] = useState<PRMergeMethod>(() => chosenMethod.get(repoKey) ?? "squash");
 	const [confirmClose, setConfirmClose] = useState(false);
 	const [confirmStack, setConfirmStack] = useState(false);
-	const { change, refresh, showQueue, showState } = usePRStateChange(pr, sessionId, hostId, () => setConfirmClose(false));
+	const { change, refresh, showQueue, showState } = usePRStateChange(pr, sessionId, hostId, () => setConfirmClose(false), cloud);
+	const { client: cloudClient } = useCloudCp(Boolean(cloud));
+	// A Cloud control plane without the PR view only merges, and squashes.
+	const canChangeState = !cloud || cloud.viewOffered;
+	const picksMethod = !cloud || cloud.viewOffered;
 	const queued = prMergeQueueEntry(pr);
 	// The base branch merges through a queue: merging means joining it.
 	const viaQueue = pr.mergeQueueRequired === true;
-	const stackQuery = usePRStack(pr, hostId, pr.state === "open" || pr.state === "draft");
+	// Stacks are the local daemon's; a Cloud PR has none to land.
+	const stackQuery = usePRStack(pr, hostId, !cloud && (pr.state === "open" || pr.state === "draft"));
 	const stack = stackQuery.data?.stack;
 	const landing = stackLayersToLand(stack, pr.number);
 
 	const merge = useMutation({
 		mutationFn: async () => {
 			if (usePreviewData) return undefined;
+			if (cloud) {
+				// Merged as the session's owner; the control plane answers once GitHub has merged it.
+				// The method only where the control plane takes it: an older one refuses the field.
+				const options = cloud.viewOffered ? [{ method }] as const : [] as const;
+				await cloudClient.mergePullRequest(cloud.orgId, sessionId, pr.number, pr.url, pr.headSha, ...options);
+				return { state: "merged" as const, stateChangedAt: new Date().toISOString(), queue: undefined };
+			}
 			const { data, error } = await clientForSessionHost(hostId).POST("/api/v1/prs/{id}/merge", {
 				params: { path: { id: String(pr.number) } },
 				// The PR view merges a PR nothing checks; the daemon confirms it first.
@@ -361,6 +362,9 @@ export function PRActionButton({ canMerge, git, hostId, pr, sessionId }: {
 			if (result?.queue) showQueue(result.queue);
 			await refresh();
 		},
+		// A refused Cloud merge can change what the card offers: the control
+		// plane records who may merge when GitHub refuses, and the PR may have moved.
+		onError: () => { if (cloud) void refresh(); },
 	});
 	const dequeue = useMutation({
 		mutationFn: async () => {
@@ -410,9 +414,9 @@ export function PRActionButton({ canMerge, git, hostId, pr, sessionId }: {
 	const mergeNow = severalLayers ? () => setConfirmStack(true) : landing ? () => mergeStack.mutate() : () => merge.mutate();
 	const merging = merge.isPending || mergeStack.isPending;
 	const mergeNotice = mergeStack.data?.status === "enqueued" ? t("pr.stack.queued") : mergeStack.data?.status === "pending" ? t("pr.stack.pending") : null;
-	const methodLabel = t(`pr.merge.method.${method}`);
+	const methodLabel = picksMethod ? t(`pr.merge.method.${method}`) : t("pr.merge.action");
 	const mergeLabel = severalLayers ? t("pr.stack.mergeThrough", { layers: severalLayers.length, number: pr.number }) : viaQueue ? t("pr.queue.add") : methodLabel;
-	const mergeAria = severalLayers ? mergeLabel : viaQueue ? t("pr.queue.addFor", { number: pr.number }) : t("pr.merge.methodFor", { method: methodLabel, number: pr.number });
+	const mergeAria = severalLayers ? mergeLabel : viaQueue ? t("pr.queue.addFor", { number: pr.number }) : picksMethod ? t("pr.merge.methodFor", { method: methodLabel, number: pr.number }) : t("pr.merge.actionFor", { number: pr.number });
 	const queuedLabel = queued ? (queued.position > 0 ? t("pr.queue.queuedAt", { position: queued.position }) : t("pr.queue.queued")) : "";
 	const choose = (next: string) => {
 		const value = next as PRMergeMethod;
@@ -430,7 +434,7 @@ export function PRActionButton({ canMerge, git, hostId, pr, sessionId }: {
 		: git?.primary
 			? { label: git.primary.label, aria: git.primary.label, icon: gitIcon[git.primary.kind], run: () => git.run(git.primary!.kind), disabled: busy || stackPending, tone: "secondary" as const, spinning: false }
 			: undefined;
-	const prPrimary = pr.state === "draft"
+	const prPrimary = pr.state === "draft" && canChangeState
 		? { label: t("pr.state.action.ready"), aria: t("pr.state.action.ready"), icon: GitPullRequest, run: () => change.mutate("ready"), disabled: busy, tone: "secondary" as const }
 		: pr.state === "closed"
 			? { label: t("pr.state.action.reopen"), aria: t("pr.state.action.reopen"), icon: GitPullRequest, run: () => change.mutate("reopen"), disabled: busy, tone: "secondary" as const }
@@ -441,7 +445,7 @@ export function PRActionButton({ canMerge, git, hostId, pr, sessionId }: {
 	const primary = gitPrimary ?? { ...prPrimary, spinning: false };
 	const gitMenu = updateYields && git?.primary ? [git.primary, ...git.menu] : (git?.menu ?? []).filter((step) => step.kind !== git?.primary?.kind);
 	// Ready for review, when branch work holds the button on a draft.
-	const stateSteps = pr.state === "draft" && gitPrimary ? [{ key: "ready" as const, label: t("pr.state.action.ready"), icon: GitPullRequest }] : [];
+	const stateSteps = pr.state === "draft" && gitPrimary && canChangeState ? [{ key: "ready" as const, label: t("pr.state.action.ready"), icon: GitPullRequest }] : [];
 	const errorText = [merge.error, dequeue.error, change.error, confirmStack ? null : mergeStack.error].find((value): value is Error => value instanceof Error && !confirmClose)?.message ?? git?.error ?? null;
 
 	return (
@@ -463,7 +467,8 @@ export function PRActionButton({ canMerge, git, hostId, pr, sessionId }: {
 					key={gitPrimary ? "git" : "pr"}
 					onClick={primary.run}
 					size="sm"
-					title={!gitPrimary && pr.state === "open" && blocker ? blocker : undefined}
+					// A draft that can't be readied from here says what it waits for too.
+					title={!gitPrimary && (pr.state === "open" || (pr.state === "draft" && !canChangeState)) && blocker ? blocker : undefined}
 					type="button"
 					variant={primary.tone === "go" ? "primary" : "secondary"}
 				>
@@ -510,7 +515,7 @@ export function PRActionButton({ canMerge, git, hostId, pr, sessionId }: {
 								) : viaQueue && pr.state === "open" ? (
 									// The queue's own settings pick how its entries merge.
 									<DropdownMenuLabel className="text-micro font-normal text-muted-foreground">{t("pr.queue.methodNote")}</DropdownMenuLabel>
-								) : (
+								) : picksMethod ? (
 									<>
 										<DropdownMenuLabel className="text-micro font-medium text-muted-foreground">{t("pr.merge.methodTitle")}</DropdownMenuLabel>
 										<DropdownMenuRadioGroup onValueChange={choose} value={method}>
@@ -519,6 +524,12 @@ export function PRActionButton({ canMerge, git, hostId, pr, sessionId }: {
 											))}
 										</DropdownMenuRadioGroup>
 									</>
+								) : (
+									// GitHub's merge box picks the method, which this control plane's merge leaves to the repository.
+									<DropdownMenuItem onSelect={() => void openLinkInSystemBrowser(prBrowserUrl(pr))}>
+										<ArrowUpRight aria-hidden="true" />
+										{t("pr.merge.onGitHub")}
+									</DropdownMenuItem>
 								)}
 								{/* With branch work on the button, merging is still one pick away. */}
 								{gitPrimary && pr.state === "open" && !queued ? (
@@ -527,24 +538,28 @@ export function PRActionButton({ canMerge, git, hostId, pr, sessionId }: {
 										{mergeLabel}
 									</DropdownMenuItem>
 								) : null}
-								<DropdownMenuSeparator />
-								{stateSteps.map((step) => (
-									<DropdownMenuItem disabled={busy} key={step.key} onSelect={() => change.mutate(step.key)}>
-										<step.icon aria-hidden="true" />
-										{step.label}
-									</DropdownMenuItem>
-								))}
-								<DropdownMenuItem className="text-error focus:text-error" onSelect={() => setConfirmClose(true)}>
-									<GitPullRequestClosed aria-hidden="true" />
-									{t("pr.actions.close")}
-								</DropdownMenuItem>
+								{canChangeState ? (
+									<>
+										<DropdownMenuSeparator />
+										{stateSteps.map((step) => (
+											<DropdownMenuItem disabled={busy} key={step.key} onSelect={() => change.mutate(step.key)}>
+												<step.icon aria-hidden="true" />
+												{step.label}
+											</DropdownMenuItem>
+										))}
+										<DropdownMenuItem className="text-error focus:text-error" onSelect={() => setConfirmClose(true)}>
+											<GitPullRequestClosed aria-hidden="true" />
+											{t("pr.actions.close")}
+										</DropdownMenuItem>
+									</>
+								) : null}
 							</>
-						) : (
+						) : canChangeState ? (
 							<DropdownMenuItem onSelect={() => change.mutate("reopen")}>
 								<GitPullRequest aria-hidden="true" />
 								{t("pr.state.action.reopen")}
 							</DropdownMenuItem>
-						)}
+						) : null}
 					</DropdownMenuContent>
 				</DropdownMenu>
 			</div>
@@ -603,16 +618,18 @@ const stateLabel = {
  * marked ready for review or close, and a closed one can reopen. Closing asks
  * first, as it does on the card. A merged PR is done, so its pill is only a label.
  */
-export function PRStateMenu({ hostId, pr, readOnly = false, sessionId }: {
+export function PRStateMenu({ cloud, hostId, pr, readOnly = false, sessionId }: {
+	/** A Cloud session's PR, whose control plane changes it (pull-request.view). */
+	cloud?: PRCloudTarget;
 	hostId?: string;
 	pr: SessionPRSummary;
-	/** Only a label: where the state can't change from here, as on a Cloud PR. */
+	/** Only a label: where the state can't change from here, as for a guest or a Cloud control plane without the PR view. */
 	readOnly?: boolean;
 	sessionId: string;
 }) {
 	const { t } = useTranslation();
 	const [confirmClose, setConfirmClose] = useState(false);
-	const { change } = usePRStateChange(pr, sessionId, hostId, () => setConfirmClose(false));
+	const { change } = usePRStateChange(pr, sessionId, hostId, () => setConfirmClose(false), cloud);
 	const { icon: Icon, className } = prStateIcon[pr.state];
 	const pill = cn("inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-control font-medium", stateTint[pr.state], className);
 	const label = t(stateLabel[pr.state]);

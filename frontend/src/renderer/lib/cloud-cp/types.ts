@@ -1701,6 +1701,35 @@ export interface CloudCpPullRequestMergeAccess {
 	via: "ao" | "github" | "none";
 }
 
+/** GitHub's merge methods a Cloud merge may pick (pull-request.view). */
+export type CloudCpMergeMethod = "squash" | "merge" | "rebase";
+
+/** The state changes a Cloud pull request takes from its view (pull-request.view). */
+export type CloudCpPullRequestStateAction = "close" | "reopen" | "draft" | "ready";
+
+export interface CloudCpPullRequestComment {
+	id: string;
+	author: string;
+	body: string;
+	url?: string;
+	createdAt?: string;
+	isBot: boolean;
+}
+
+/** GET .../pull-requests/{number}/details: what a PR's view shows beside its status, read from GitHub. */
+export interface CloudCpPullRequestDetails {
+	description: string;
+	descriptionTruncated: boolean;
+	labels: Array<{ name: string; color?: string }>;
+	requestedReviewers: Array<{ login: string; avatarUrl?: string; isTeam?: boolean }>;
+	/** Every commit on the PR; commits holds the newest 100, newest first. */
+	commitCount: number;
+	commits: Array<{ sha: string; headline: string; author?: string; committedAt?: string }>;
+	conversation: CloudCpPullRequestComment[];
+	threads: Array<{ id: string; path?: string; line?: number; side?: string; resolved: boolean; comments: CloudCpPullRequestComment[] }>;
+	observedAt: string;
+}
+
 export interface CloudCpPullRequestSummary {
 	url: string;
 	htmlUrl?: string;

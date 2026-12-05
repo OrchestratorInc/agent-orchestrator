@@ -4303,6 +4303,77 @@ paths:
                     $ref: "#/components/schemas/SessionChatSettings"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/pull-requests/{number}/details:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+      - name: number
+        in: path
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+      - name: prUrl
+        in: query
+        required: true
+        description: The pull request's URL, as the session's pull request list names it.
+        schema:
+          type: string
+    get:
+      operationId: getSessionPullRequestDetails
+      tags: [Pull Requests]
+      description: Read one of the session's pull requests' details from GitHub for its view (its description, labels, requested reviewers, commits, conversation and review threads). Anyone who may list the session's pull requests may read them. Offered with the pull-request.view feature.
+      responses:
+        "200":
+          description: The pull request's details, as GitHub reports them now.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PullRequestDetails"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/pull-requests/{number}/state:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+      - name: number
+        in: path
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+    post:
+      operationId: changeSessionPullRequestState
+      tags: [Pull Requests]
+      description: Close, reopen, draft or ready one of the session's pull requests as the session's owner, with their GitHub authorization (never as the GitHub App). Someone the project or session was shared with is refused; the owner changes it. The webhook records the new state. Offered with the pull-request.view feature.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [prUrl, action]
+              properties:
+                prUrl:
+                  type: string
+                action:
+                  type: string
+                  enum: [close, reopen, draft, ready]
+      responses:
+        "202":
+          description: GitHub made the change.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    enum: [accepted]
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/pull-requests/{number}/merge-requests:
     parameters:
       - $ref: "#/components/parameters/OrgId"
@@ -8358,7 +8429,10 @@ components:
             read state, "Also send to agent", the personal inbox across
             organizations (the /me notification, notification event and
             notification preference operations) and the mentioned and
-            aside_reply notifications.
+            aside_reply notifications, and pull-request.view when a session's
+            pull request view reads its details
+            (getSessionPullRequestDetails), changes its state
+            (changeSessionPullRequestState) and merges with a chosen method.
             Without mentions, those operations answer 501 not_implemented and
             a message's or steer's mentions are ignored (it goes to the agent
             as plain text and notifies nobody); a client shows none of the
@@ -14368,6 +14442,123 @@ components:
           description: GitHub's conclusion or commit status state, lowercase; empty while it runs.
         url:
           type: string
+    PullRequestDetails:
+      type: object
+      additionalProperties: false
+      required: [description, descriptionTruncated, labels, requestedReviewers, commitCount, commits, conversation, threads, observedAt]
+      description: What a pull request's view shows beside its status, read from GitHub when the view asks.
+      properties:
+        description:
+          type: string
+          description: The pull request's body, Markdown, cut at 64 KiB.
+        descriptionTruncated:
+          type: boolean
+        labels:
+          type: array
+          items:
+            $ref: "#/components/schemas/PullRequestLabel"
+        requestedReviewers:
+          type: array
+          items:
+            $ref: "#/components/schemas/PullRequestRequestedReviewer"
+        commitCount:
+          type: integer
+          minimum: 0
+          description: Every commit on the pull request; commits holds the newest 100.
+        commits:
+          type: array
+          description: Newest first.
+          items:
+            $ref: "#/components/schemas/PullRequestCommit"
+        conversation:
+          type: array
+          description: The conversation's comments, oldest first; the last 100.
+          items:
+            $ref: "#/components/schemas/PullRequestComment"
+        threads:
+          type: array
+          description: Review threads on the diff, with their comments.
+          items:
+            $ref: "#/components/schemas/PullRequestThread"
+        observedAt:
+          type: string
+          format: date-time
+    PullRequestLabel:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name:
+          type: string
+        color:
+          type: string
+          description: Hex color without the leading '#'.
+    PullRequestRequestedReviewer:
+      type: object
+      additionalProperties: false
+      required: [login]
+      properties:
+        login:
+          type: string
+          description: A person's or bot's login, or a team's name.
+        avatarUrl:
+          type: string
+        isTeam:
+          type: boolean
+    PullRequestCommit:
+      type: object
+      additionalProperties: false
+      required: [sha, headline]
+      properties:
+        sha:
+          type: string
+        headline:
+          type: string
+        author:
+          type: string
+        committedAt:
+          type: string
+          format: date-time
+    PullRequestComment:
+      type: object
+      additionalProperties: false
+      required: [id, author, body, isBot]
+      properties:
+        id:
+          type: string
+        author:
+          type: string
+        body:
+          type: string
+          description: Markdown, cut at 16 KiB.
+        url:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        isBot:
+          type: boolean
+    PullRequestThread:
+      type: object
+      additionalProperties: false
+      required: [id, resolved, comments]
+      properties:
+        id:
+          type: string
+        path:
+          type: string
+        line:
+          type: integer
+          minimum: 0
+        side:
+          type: string
+          description: LEFT when line counts in the old file; otherwise it counts in the new one.
+        resolved:
+          type: boolean
+        comments:
+          type: array
+          items:
+            $ref: "#/components/schemas/PullRequestComment"
     PullRequestReviewCommentLink:
       type: object
       additionalProperties: false

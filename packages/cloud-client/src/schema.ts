@@ -2227,6 +2227,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/pull-requests/{number}/details": {
+        parameters: {
+            query: {
+                /** @description The pull request's URL, as the session's pull request list names it. */
+                prUrl: string;
+            };
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                number: number;
+            };
+            cookie?: never;
+        };
+        /** @description Read one of the session's pull requests' details from GitHub for its view (its description, labels, requested reviewers, commits, conversation and review threads). Anyone who may list the session's pull requests may read them. Offered with the pull-request.view feature. */
+        get: operations["getSessionPullRequestDetails"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/pull-requests/{number}/state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                number: number;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Close, reopen, draft or ready one of the session's pull requests as the session's owner, with their GitHub authorization (never as the GitHub App). Someone the project or session was shared with is refused; the owner changes it. The webhook records the new state. Offered with the pull-request.view feature. */
+        post: operations["changeSessionPullRequestState"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/pull-requests/{number}/merge-requests": {
         parameters: {
             query?: never;
@@ -4234,7 +4279,7 @@ export interface components {
              * @enum {string}
              */
             kind: "b2b" | "b2c" | "both" | "none";
-            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), automations when cloud automations can be scheduled (createAutomation), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and freestyle, and the organization may run Coder as its own (customCoder), session.branch and session.transcriptImport for sessions moving here from another machine, and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. Empty when none apply. */
+            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), automations when cloud automations can be scheduled (createAutomation), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and freestyle, and the organization may run Coder as its own (customCoder), session.branch and session.transcriptImport for sessions moving here from another machine, and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications, and pull-request.view when a session's pull request view reads its details (getSessionPullRequestDetails), changes its state (changeSessionPullRequestState) and merges with a chosen method. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. Empty when none apply. */
             features: string[];
             /**
              * Format: int64
@@ -7012,6 +7057,61 @@ export interface components {
             /** @description GitHub's conclusion or commit status state, lowercase; empty while it runs. */
             conclusion: string;
             url?: string;
+        };
+        /** @description What a pull request's view shows beside its status, read from GitHub when the view asks. */
+        PullRequestDetails: {
+            /** @description The pull request's body, Markdown, cut at 64 KiB. */
+            description: string;
+            descriptionTruncated: boolean;
+            labels: components["schemas"]["PullRequestLabel"][];
+            requestedReviewers: components["schemas"]["PullRequestRequestedReviewer"][];
+            /** @description Every commit on the pull request; commits holds the newest 100. */
+            commitCount: number;
+            /** @description Newest first. */
+            commits: components["schemas"]["PullRequestCommit"][];
+            /** @description The conversation's comments, oldest first; the last 100. */
+            conversation: components["schemas"]["PullRequestComment"][];
+            /** @description Review threads on the diff, with their comments. */
+            threads: components["schemas"]["PullRequestThread"][];
+            /** Format: date-time */
+            observedAt: string;
+        };
+        PullRequestLabel: {
+            name: string;
+            /** @description Hex color without the leading '#'. */
+            color?: string;
+        };
+        PullRequestRequestedReviewer: {
+            /** @description A person's or bot's login, or a team's name. */
+            login: string;
+            avatarUrl?: string;
+            isTeam?: boolean;
+        };
+        PullRequestCommit: {
+            sha: string;
+            headline: string;
+            author?: string;
+            /** Format: date-time */
+            committedAt?: string;
+        };
+        PullRequestComment: {
+            id: string;
+            author: string;
+            /** @description Markdown, cut at 16 KiB. */
+            body: string;
+            url?: string;
+            /** Format: date-time */
+            createdAt?: string;
+            isBot: boolean;
+        };
+        PullRequestThread: {
+            id: string;
+            path?: string;
+            line?: number;
+            /** @description LEFT when line counts in the old file; otherwise it counts in the new one. */
+            side?: string;
+            resolved: boolean;
+            comments: components["schemas"]["PullRequestComment"][];
         };
         PullRequestReviewCommentLink: {
             url?: string;
@@ -12550,6 +12650,70 @@ export interface operations {
                 content: {
                     "application/json": {
                         chatSettings: components["schemas"]["SessionChatSettings"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getSessionPullRequestDetails: {
+        parameters: {
+            query: {
+                /** @description The pull request's URL, as the session's pull request list names it. */
+                prUrl: string;
+            };
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The pull request's details, as GitHub reports them now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PullRequestDetails"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    changeSessionPullRequestState: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    prUrl: string;
+                    /** @enum {string} */
+                    action: "close" | "reopen" | "draft" | "ready";
+                };
+            };
+        };
+        responses: {
+            /** @description GitHub made the change. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        status: "accepted";
                     };
                 };
             };

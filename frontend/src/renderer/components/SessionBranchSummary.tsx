@@ -21,6 +21,9 @@ import {
 import { sessionWorkspaceFilesQueryOptions, type WorkspaceFileSummary } from "../hooks/useSessionWorkspaceFiles";
 import { clientForSessionHost } from "../lib/host-clients";
 import { useCloudCp } from "../hooks/useCloudCp";
+import { cloudWorkspaceReviewSummaryQueryOptions } from "../hooks/useCloudWorkspaceReview";
+import { useCloudWorkspaceReady } from "../hooks/useCloudWorkspaceReady";
+import type { CloudCpWorkspaceReviewResponse } from "../lib/cloud-cp";
 import { sessionUiKey } from "../lib/hosts";
 import { sessionBranchPresentation } from "../lib/session-branch";
 import { cn } from "../lib/utils";
@@ -122,21 +125,31 @@ export function SessionBranchSummary({
 }) {
 	const { t } = useTranslation();
 	const issue = useSessionIssueLink(session, hostId);
-	// Cloud sessions have no local workspace facts; orchestrators coordinate
-	// workers rather than shipping a branch of their own. An imported chat has
-	// no branch until it is opened.
-	const showGit = !session.cloud && session.kind !== "orchestrator" && !session.needsResume;
+	// Orchestrators coordinate workers rather than shipping a branch of their
+	// own. An imported chat has no branch until it is opened.
+	const showGit = session.kind !== "orchestrator" && !session.needsResume;
 	// No worktree yet means a guaranteed 404; read it once the start publishes one.
-	const manifest = useQuery({ ...sessionWorkspaceFilesQueryOptions(session.id, undefined, hostId), enabled: showGit && sessionWorkspaceReady(session) });
+	const manifest = useQuery({ ...sessionWorkspaceFilesQueryOptions(session.id, undefined, hostId), enabled: showGit && !session.cloud && sessionWorkspaceReady(session) });
+	// A Cloud session's branch is its worker's checkout: the same review the
+	// Files panel and the inspector's file count read, while the worker answers.
+	const { client: cloudClient, ready: cloudReady, baseUrl: cloudBaseUrl } = useCloudCp(Boolean(session.cloud));
+	const cloudWorkspaceReady = useCloudWorkspaceReady(session);
+	const cloudReview = useQuery({
+		...cloudWorkspaceReviewSummaryQueryOptions({
+			client: cloudClient, baseUrl: cloudBaseUrl, orgId: session.cloud?.orgId ?? "", sessionId: session.id,
+			enabled: showGit && cloudReady && session.cloud !== undefined && cloudWorkspaceReady,
+		}),
+	});
 
-	const sections = manifest.data?.sections;
+	const workspace = session.cloud ? cloudReview.data : manifest.data;
+	const sections = workspace?.sections;
 	const facts: GitFacts = {
-		loaded: manifest.data !== undefined,
-		uncommitted: sections ? uniqueByPath([...sections.staged, ...sections.unstaged, ...sections.untracked]) : [],
-		committed: sections?.committed ?? [],
-		branch: session.branchState,
+		loaded: workspace !== undefined,
+		uncommitted: sections ? uniqueByPath([...sections.staged, ...sections.unstaged, ...sections.untracked] as WorkspaceFileSummary[]) : [],
+		committed: (sections?.committed ?? []) as WorkspaceFileSummary[],
+		branch: session.cloud ? cloudBranchState(cloudReview.data, openPRNumber !== undefined, session.branch) : session.branchState,
 		// head_fallback compares against HEAD because the base is unknown.
-		base: manifest.data?.compareMode === "head_fallback" ? undefined : displayBaseRef(manifest.data?.compareBaseRef),
+		base: workspace?.compareMode === "head_fallback" ? undefined : displayBaseRef(workspace?.compareBaseRef),
 	};
 	const plan = gitActionPlan(facts, openPRNumber, shippedHeadShas, openPRConflicting, merged);
 	const { pending, run, error: sendError } = useAgentGitAction(session, hostId, "", (kind) => gitActionDone(kind, facts, openPRNumber, openPRConflicting));
@@ -631,6 +644,28 @@ function pendingLabel(kind: SessionGitActionKind, base: string | undefined, t: T
 		case "resolveConflicts":
 			return t("inspector.git.resolvingConflicts");
 	}
+}
+
+/**
+ * A Cloud branch's commit and push facts, from its worker's review: the
+ * commits since the base, and how far the checkout is ahead of the branch it
+ * tracks. Without a tracked branch the commits are not pushed, unless the
+ * branch's open PR says they are (a worker that doesn't report it). Behind
+ * the base stays unknown: the review counts behind against the tracked
+ * branch, and the PR's own mergeability says when it conflicts.
+ */
+export function cloudBranchState(review: CloudCpWorkspaceReviewResponse | undefined, hasOpenPR: boolean, branch?: string): SessionBranchState | undefined {
+	if (!review) return undefined;
+	const commits = review.commits.length;
+	const tracked = review.ahead !== undefined || hasOpenPR;
+	return {
+		commits,
+		unpushed: review.ahead ?? (tracked ? 0 : commits),
+		behind: 0,
+		conflicts: false,
+		...(tracked ? { remoteBranch: branch ? `origin/${branch}` : "origin" } : {}),
+		...(review.commits[0] ? { head: review.commits[0].sha } : {}),
+	};
 }
 
 function displayBaseRef(ref: string | undefined): string | undefined {

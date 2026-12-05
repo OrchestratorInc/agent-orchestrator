@@ -3,6 +3,7 @@ import { CheckStateGlyph, type PRCheckState } from "@aoagents/product-ui";
 import { ArrowRight, ArrowUpRight, Circle, CircleAlert, FileDiff, FileText, MessageSquare, type LucideIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useCloudPRDetails } from "../hooks/useCloudPRView";
 import { usePRDetailsLoad } from "../hooks/usePRDetailsLoad";
 import { usePRNoChecksClock } from "../hooks/usePRNoChecksClock";
 import { usePRStack } from "../hooks/usePRStack";
@@ -341,8 +342,18 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 	const { t } = useTranslation();
 	const sidebar = variant === "sidebar";
 	useTelemetrySurface("pr_tab", active);
-	const { pr, readSettled } = useSessionPRRead(session, url, hostId);
-	const detailsFailed = usePRDetailsLoad(pr, session.id, hostId, !session.cloud);
+	const read = useSessionPRRead(session, url, hostId);
+	const readSettled = read.readSettled;
+	// A Cloud PR's description, conversation, labels and commits come from its
+	// control plane, as the local daemon's details do for a local PR.
+	const cloudDetails = useCloudPRDetails(session.cloud ? { orgId: session.cloud.orgId, sessionId: session.id } : undefined, read.pr);
+	const pr = cloudDetails.pr;
+	const localDetailsFailed = usePRDetailsLoad(pr, session.id, hostId, !session.cloud);
+	const detailsFailed = session.cloud ? cloudDetails.failed : localDetailsFailed;
+	// Details that never come here: a Cloud control plane without the PR view.
+	const detailsUnsupported = Boolean(session.cloud) && !cloudDetails.offered;
+	const guest = session.cloud?.shared === true;
+	const cloudTarget = session.cloud ? { orgId: session.cloud.orgId, viewOffered: cloudDetails.offered } : undefined;
 	usePRNoChecksClock([pr]);
 	const [section, setSection] = useState<PRTabSection>(request?.section ?? "summary");
 	const scrollerRef = useRef<HTMLDivElement>(null);
@@ -406,8 +417,8 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 				<Tabs className={cn("relative mx-auto w-full max-w-[1080px] min-w-0", sidebar ? "px-4 @3xl:pr-[calc(1rem+252px)]" : "px-6 @3xl:pr-[calc(1.5rem+252px)]")} onValueChange={show} value={section}>
 					<header className={cn("flex min-w-0 flex-col gap-2.5 pb-3", sidebar ? "pt-4" : "pt-6")}>
 						<div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
-							{/* A Cloud PR's state changes on GitHub: the control plane only merges. */}
-							<PRStateMenu hostId={hostId} pr={pr} readOnly={Boolean(session.cloud)} sessionId={session.id} />
+							{/* A Cloud PR's state changes from here as its owner, where its control plane serves the PR view. */}
+							<PRStateMenu cloud={cloudTarget} hostId={hostId} pr={pr} readOnly={Boolean(session.cloud) && (detailsUnsupported || guest)} sessionId={session.id} />
 							<span className="min-w-0 truncate text-control text-muted-foreground">{pr.repo.split("/").pop()} #{pr.number}</span>
 							<ProductExternalLink ariaLabel={t("pr.comments.openOnProvider")} className="ml-auto inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full bg-muted px-2.5 text-control font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60" href={prBrowserUrl(pr)}>
 								{pr.provider === "github" ? <GitHubIcon className="size-icon-sm" /> : <ArrowUpRight aria-hidden="true" className="size-icon-sm" />}
@@ -425,11 +436,12 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 									<CloudPRActionButton
 										canMerge={canMerge}
 										cloudOrgId={session.cloud.orgId}
-										guest={session.cloud.shared === true}
+										guest={guest}
 										hostId={hostId}
 										pr={pr}
 										projectId={session.workspaceId}
 										sessionId={session.id}
+										viewOffered={cloudDetails.offered}
 									/>
 								</div>
 							) : null}
@@ -453,8 +465,8 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 						</div>
 					</header>
 					<PRTabSide detailsFailed={detailsFailed} hostId={hostId} pr={pr} readSettled={readSettled} session={session} sidebar={sidebar} />
-					{/* AO Cloud doesn't send a PR's description or conversation yet: its view is the card above. */}
-					{session.cloud ? null : <>
+					{/* A Cloud control plane without the PR view sends no description or conversation: its view is the card above. */}
+					{detailsUnsupported ? null : <>
 					<div className="sticky top-0 z-10 border-b border-border bg-background" ref={stripRef}>
 						<TabsList aria-label={t("pr.tab.label", { number: pr.number })} className="flex h-auto w-full justify-start gap-5 rounded-none bg-transparent p-0">
 							<TabsTrigger className={tabClass} value="summary">
@@ -470,10 +482,10 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 					</div>
 					<div className={cn("min-w-0", sidebar ? "py-4" : "py-5")} ref={bodyRef}>
 						<TabsContent className="min-w-0 data-[state=inactive]:hidden" forceMount value="summary">
-							<PRDescriptionBody cloud={Boolean(session.cloud)} detailsFailed={detailsFailed} pr={pr} />
+							<PRDescriptionBody cloud={detailsUnsupported} detailsFailed={detailsFailed} pr={pr} />
 						</TabsContent>
 						<TabsContent className="min-w-0 data-[state=inactive]:hidden" forceMount value="comments">
-							<PRComments detailsFailed={detailsFailed} hostId={hostId} onViewInDiff={onViewInDiff} pr={pr} session={session} />
+							<PRComments detailsFailed={detailsFailed} detailsUnsupported={detailsUnsupported} hostId={hostId} onViewInDiff={onViewInDiff} pr={pr} session={session} />
 						</TabsContent>
 					</div>
 					</>}

@@ -1455,9 +1455,13 @@ describe("SessionInspector PR section", () => {
   it.each([
     { who: "its owner", shared: false },
     { who: "a guest", shared: true },
-  ])("keeps a Cloud PR's title plain for $who: AO has no description to show there yet", ({ shared }) => {
+  ])("opens a Cloud PR's tab from its title for $who, as a local one's", async ({ shared }) => {
+    function OpenTabs() {
+      const tabs = usePRTabs(sessionUiKey("sess-1"));
+      return <output data-testid="pr-tabs">{tabs.active ?? ""}</output>;
+    }
     renderWithQuery(
-      <SessionInspector session={session([pr(7, "open")], { cloud: { orgId: "cloud-org-1", ...(shared ? { shared: true } : {}) } })} />,
+      <><SessionInspector session={session([pr(7, "open")], { cloud: { orgId: "cloud-org-1", ...(shared ? { shared: true } : {}) } })} /><OpenTabs /></>,
       undefined,
       (client) => {
         client.setQueryData(settingsQueryKey, {
@@ -1467,10 +1471,12 @@ describe("SessionInspector PR section", () => {
         client.setQueryData(["cloud-session-scm-summary", "https://cloud.example.test", "cloud-org-1", "sess-1"], { prs: [prSummary(7, "open")], linkedPrs: [] });
       },
     );
-    const card = within(screen.getByTestId("pr-card"));
-    expect(card.getByText("PR 7")).toBeInTheDocument();
-    expect(card.queryByRole("button", { name: /^PR #7/ })).not.toBeInTheDocument();
-    expect(card.getByRole("link", { name: "Open PR #7" })).toBeInTheDocument();
+    const card = within(await screen.findByTestId("pr-card"));
+    // The PR's tab has Open on GitHub, so the title row holds the title alone.
+    expect(card.queryByRole("link", { name: "Open PR #7" })).not.toBeInTheDocument();
+    await userEvent.click(await within(await screen.findByTestId("pr-card")).findByRole("button", { name: /^PR #7/ }));
+    // The PR the card shows: its summary's, else the session's own fact of it.
+    expect(screen.getByTestId("pr-tabs")).toHaveTextContent(/\/(pr|pulls)\/7$/);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
@@ -7987,18 +7993,21 @@ describe("SessionInspector modular sidebar", () => {
 
   it.each([
     ["opens a Cloud PR's sidebar tab from its card's title", true],
-    ["keeps a Cloud PR's title a link to GitHub without the modular sidebar", false],
+    ["opens a Cloud PR's tab beside the chat without the modular sidebar, as a local one's", false],
   ])("%s", async (_label, modularSidebar) => {
     useUiStore.setState({ developerMode: true, prView: true, modularSidebar });
+    function OpenTabs() {
+      const tabs = usePRTabs(sessionUiKey("sess-1"));
+      return <output data-testid="pr-tabs">{tabs.active ?? ""}</output>;
+    }
     const only = pr(12, "open");
-    renderWithQuery(<SessionInspector session={session([only], { cloud: { orgId: "org-1" } as WorkspaceSession["cloud"] })} view="summary" />);
+    renderWithQuery(<><SessionInspector session={session([only], { cloud: { orgId: "org-1" } as WorkspaceSession["cloud"] })} view="summary" /><OpenTabs /></>);
     const card = within(await screen.findByTestId("pr-card"));
+    await userEvent.click(card.getByRole("button", { name: /^PR #12/ }));
     if (!modularSidebar) {
-      expect(card.queryByRole("button", { name: /^PR #12/ })).not.toBeInTheDocument();
-      expect(card.getByRole("link", { name: "Open PR #12" })).toBeInTheDocument();
+      expect(screen.getByTestId("pr-tabs")).toHaveTextContent(only.url);
       return;
     }
-    await userEvent.click(card.getByRole("button", { name: /^PR #12/ }));
     expect(useUiStore.getState().inspectorSessions[sessionUiKey("sess-1")]?.openTabs).toContain(`pr:${only.url}`);
   });
 

@@ -81,7 +81,7 @@ import { latestScriptRun } from "../lib/cloud-script-runs";
 import { ResumeAgentControl } from "./ResumeAgentControl";
 import { SessionBranchSummary, useOtherPRConflictStep, type BranchWork } from "./SessionBranchSummary";
 import { SessionAccountSummary } from "./SessionAccountSummary";
-import { CloudPRGitStepButton, PRActionButton, PRMaintainerMergeNotice, PRMergeOutsideAO } from "./PRActions";
+import { CloudPRActionButton, PRActionButton, PRMaintainerMergeNotice, PRMergeOutsideAO } from "./PRActions";
 import { PRPills, prFocusKey, prStateIcon, sortSessionPRs } from "./PRPills";
 import { PRChecksGroups, PRConflictFiles, PRLabels } from "./PRCardDetails";
 import {
@@ -93,6 +93,7 @@ import {
 import { sessionWorkspaceFilesQueryKey, sessionWorkspaceHistoryQueryOptions, useSessionWorkspaceFilesChangedCount } from "../hooks/useSessionWorkspaceFiles";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudPRMerge } from "../hooks/useCloudPRMerge";
+import { useCloudPRDetails } from "../hooks/useCloudPRView";
 import { cloudWorkspaceReviewSummaryQueryOptions } from "../hooks/useCloudWorkspaceReview";
 import { useCloudWorkspaceReady } from "../hooks/useCloudWorkspaceReady";
 import { sessionWorkerMessageMaxBytes, useSendToSessionWorker } from "../hooks/useSendToSessionWorker";
@@ -1012,7 +1013,8 @@ const SummaryView = memo(function SummaryView({
 										projectId={session.workspaceId}
 										sessionId={session.id}
 										showRepository={prsSpanRepositories(prSummaries)}
-										work={focusedIsBranchPR && !session.cloud ? work : otherPRConflict ? { content: null, hasRows: false, git: otherPRConflict } : undefined}
+										// A Cloud branch's work is its worker's; while that can't answer, the PR's own conflict step stands in.
+										work={focusedIsBranchPR && (work || !session.cloud) ? work : otherPRConflict ? { content: null, hasRows: false, git: otherPRConflict } : undefined}
 									/>
 								</div>
 							) : null}
@@ -1547,7 +1549,7 @@ function PRViewSummaryCard({
 	hostId,
 	cloudOrgId,
 	guest = false,
-	pr,
+	pr: summaryPR,
 	projectId,
 	liveSessionId,
 	sessionId,
@@ -1578,7 +1580,11 @@ function PRViewSummaryCard({
 	work?: BranchWork;
 }) {
 	const { t } = useTranslation();
-	const modularSidebar = useModularSidebarEnabled();
+	const focus = layout === "focus";
+	// A Cloud PR in focus reads its details (labels, commits) from its control
+	// plane, as the local daemon's details fill a local one.
+	const cloudDetails = useCloudPRDetails(cloudOrgId ? { orgId: cloudOrgId, sessionId } : undefined, summaryPR, focus);
+	const pr = cloudDetails.pr ?? summaryPR;
 	usePRNoChecksClock([pr]);
 	const noChecks = prHasNoChecks(pr);
 	// Labels, reviewers and checks on the card come from the PR's details.
@@ -1609,7 +1615,8 @@ function PRViewSummaryCard({
 			externalIcon={<ArrowUpRight aria-hidden="true" className="size-icon-2xs shrink-0" strokeWidth={2} />}
 			externalLink={ProductExternalLink}
 			mergeAction={
-				mergeOutsideAO ? mergeOutsideAO : canMerge && asksToMerge ? (
+				// In focus, a Cloud PR acts from the one button at the card's foot, as a local one does.
+				focus && cloudOrgId ? undefined : mergeOutsideAO ? mergeOutsideAO : canMerge && asksToMerge ? (
 					<Button
 						aria-label={t("pr.merge.requestFor", { number: pr.number })}
 						className="gap-1 px-2"
@@ -1648,8 +1655,8 @@ function PRViewSummaryCard({
 					</Button>
 				) : undefined
 			}
-			mergeError={mergeError}
-			statusNotice={cloudMaintainerMergeNotice(pr, cloudOrgId)}
+			mergeError={focus && cloudOrgId ? null : mergeError}
+			statusNotice={focus ? undefined : cloudMaintainerMergeNotice(pr, cloudOrgId)}
 			openLabel={t("inspector.openPR", { number: pr.number })}
 			openedViaLabel={t("pr.openedVia")}
 			pr={viewModel}
@@ -1663,9 +1670,9 @@ function PRViewSummaryCard({
 	);
 	if (layout === "card") return cardView;
 	const state = prStateIcon[pr.state];
-	// A local PR opens in its own tab, in the centre: description, conversation and changes.
-	// A Cloud PR opens in the right sidebar's PR tab, which only the modular sidebar has.
-	const opensTab = Boolean(pr.url) && (cloudOrgId ? modularSidebar : !guest);
+	// A PR, local or Cloud, opens in its own tab: the right sidebar's PR tab with
+	// the modular sidebar on, else beside the chat (openPR).
+	const opensTab = Boolean(pr.url);
 	const titleLabel = (
 		<>
 			{/* The chips above name the repository in full on hover; here its short name leaves room for the title. */}
@@ -1710,9 +1717,21 @@ function PRViewSummaryCard({
 				<div className={cn("pt-2 pb-2", !work?.hasRows && !elsewhere && "border-t border-(--color-border-settings-input)")}>
 					<PRActionButton canMerge={canMerge} git={work?.git} hostId={hostId} pr={pr} sessionId={sessionId} />
 				</div>
-			) : cloudOrgId && !guest && pr.state !== "merged" && work?.git ? (
-				<div className={cn("pt-2 pb-2", !work.hasRows && !elsewhere && "border-t border-(--color-border-settings-input)")}>
-					<CloudPRGitStepButton git={work.git} />
+			) : cloudOrgId && pr.state !== "merged" ? (
+				// Empty when nothing applies (a guest's PR not ready, a draft only a maintainer merges).
+				<div className={cn("pt-2 pb-2 empty:hidden", !work?.hasRows && !elsewhere && "border-t border-(--color-border-settings-input)")}>
+					<CloudPRActionButton
+						canMerge={canMerge}
+						cloudOrgId={cloudOrgId}
+						git={work?.git}
+						guest={guest}
+						hostId={hostId}
+						liveSessionId={liveSessionId}
+						pr={pr}
+						projectId={projectId}
+						sessionId={sessionId}
+						viewOffered={cloudDetails.offered}
+					/>
 				</div>
 			) : null}
 		</section>
