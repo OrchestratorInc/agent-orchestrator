@@ -84,7 +84,17 @@ export function useLeaveSharedProject(): (workspace: WorkspaceSummary, options?:
 				showFailure(error instanceof Error ? error.message : undefined);
 				return;
 			}
-			await restore();
+			// Only a list read after the leave says it took: a failed read keeps
+			// the cache this hook already took the row out of, which would read as
+			// gone (say an older control plane answered 404 but kept the grant).
+			setSharedLeavePending(key, false);
+			try {
+				await queryClient.refetchQueries({ queryKey: sharedCloudWorkspacesQueryKey }, { throwOnError: true });
+			} catch {
+				putBack();
+				showFailure();
+				return;
+			}
 			const stillShared = queryClient
 				.getQueriesData<WorkspaceSummary[]>({ queryKey: sharedCloudWorkspacesQueryKey })
 				.some(([, workspaces]) => isListed(workspaces, workspace));

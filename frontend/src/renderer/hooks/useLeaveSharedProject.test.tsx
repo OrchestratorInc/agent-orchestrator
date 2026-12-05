@@ -164,6 +164,19 @@ describe("useLeaveSharedProject", () => {
 		expect(toasts().at(-1)).toMatchObject({ title: "Could not leave Project p-other", tone: "error" });
 	});
 
+	it("brings the project back with an error when it can't confirm the leave took", async () => {
+		// An older control plane: 404, and the grant stays. The list can't be read either.
+		leaveMock.mockImplementation(async () => {
+			serverUnreachable = true;
+			throw new CloudCpError("not found", { status: 404 });
+		});
+		const { leave, listed } = setup();
+		act(() => leave(otherProject));
+		await waitOutUndo();
+		expect(listed()).toEqual(["p-link", "p-other", "p-team"]);
+		expect(toasts().at(-1)).toMatchObject({ title: "Could not leave Project p-other", tone: "error" });
+	});
+
 	it("does nothing for a project shared through a team", async () => {
 		const { leave, listed } = setup();
 		act(() => leave(teamProject));
