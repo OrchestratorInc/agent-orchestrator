@@ -1,10 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, renderHook, screen, waitFor } from "@testing-library/react";
+import type { ReactNode } from "react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { appI18n } from "../i18n";
 import type { WorkspaceSession } from "../types/workspace";
-import { SessionAccountSummary } from "./SessionAccountSummary";
+import { SessionAccountSummary, useCloudSessionAccountSwitch } from "./SessionAccountSummary";
 
 const cloud = vi.hoisted(() => ({
 	listAgentAccounts: vi.fn(),
@@ -99,6 +100,43 @@ describe("SessionAccountSummary on a Cloud session", () => {
 		await user.click(picker);
 		await user.click(screen.getByRole("option", { name: "me@example.com" }));
 		await waitFor(() => expect(cloud.switchSessionAgentAccount).toHaveBeenLastCalledWith("org-1", "s-1", { accountId: "a-2" }));
+	});
+
+	it("shows a running move's target and holds the picker until it settles", async () => {
+		cloud.getInterfaceTransition.mockResolvedValue({ supported: true, targetMode: "chat", transition: {
+			id: "t-1", phase: "draining", sourceMode: "chat", targetMode: "chat", sourceAccountId: "a-1", targetAccountId: "a-2",
+			createdAt: "2026-12-01T00:00:00Z", updatedAt: "2026-12-01T00:00:00Z",
+		} });
+		renderSummary(session());
+		expect(await screen.findByRole("status")).toHaveTextContent("Switching to me@example.com…");
+		const picker = screen.getByRole("combobox", { name: "Account" });
+		expect(picker).toHaveTextContent("me@example.com");
+		expect(picker).toBeDisabled();
+	});
+
+	it("says why a move failed", async () => {
+		cloud.getInterfaceTransition.mockResolvedValue({ supported: true, targetMode: "chat", transition: {
+			id: "t-1", phase: "failed", sourceMode: "chat", targetMode: "chat", sourceAccountId: "a-1", targetAccountId: "a-2",
+			errorDetail: "The new account could not start the agent.",
+			createdAt: "2026-12-01T00:00:00Z", updatedAt: "2026-12-01T00:00:00Z",
+		} });
+		renderSummary(session());
+		expect(await screen.findByRole("status")).toHaveTextContent("The new account could not start the agent.");
+		await waitFor(() => expect(screen.getByRole("combobox", { name: "Account" })).toHaveTextContent("work@example.com"));
+	});
+
+	it("keeps its account choice by reference across a render with the same inputs", async () => {
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
+		const value = session();
+		const { result, rerender } = renderHook(() => useCloudSessionAccountSwitch(value), { wrapper });
+		await waitFor(() => expect(result.current.choice?.value).toBe("a-1"));
+		await waitFor(() => expect(result.current.choice?.options).toHaveLength(3));
+		const choice = result.current.choice;
+		rerender();
+		// The chat's agent picker memoizes on it; a new one each render would re-render the composer.
+		expect(result.current.choice).toBe(choice);
+		expect(result.current.choice?.options).toBe(choice?.options);
 	});
 
 	it("stays hidden for anyone but the creator, and without accounts", () => {
