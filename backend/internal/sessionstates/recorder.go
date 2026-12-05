@@ -33,8 +33,13 @@ const (
 	TriggerQuit      = "quit"
 	TriggerShutdown  = "shutdown"
 	TriggerRecovered = "recovered"
-	// TriggerAppQuit is the snapshot sent on the desktop's quit call.
-	TriggerAppQuit = "app_quit"
+	// TriggerHidden is the rollup sent when the desktop window was closed to
+	// the menu bar (the app keeps running), as opposed to a quit.
+	TriggerHidden = "hidden"
+	// TriggerAppQuit and TriggerAppHidden are the snapshot triggers for the
+	// desktop's quit call: a real quit, or a close to the menu bar.
+	TriggerAppQuit   = "app_quit"
+	TriggerAppHidden = "app_hidden"
 )
 
 // Window is how long one rollup window stays open before an hourly send.
@@ -143,9 +148,10 @@ type Recorder struct {
 
 	mu sync.Mutex
 	w  window
-	// optedOut is the opt-out state the recorder last saw. On the change back
-	// to opted in, every accrual baseline restarts, so time spent opted out
-	// never reaches a rollup.
+	// optedOut is the opt-out state the last sample saw. Reads use it rather
+	// than checking the opt-out file once per session; on the change back to
+	// opted in, every accrual baseline restarts, so time spent opted out never
+	// reaches a rollup.
 	optedOut bool
 }
 
@@ -206,7 +212,20 @@ func (r *Recorder) Recover(ctx context.Context) {
 				prev.LastSeenAt = prev.Start
 			}
 			r.w = prev
-			r.sendLocked(ctx, TriggerRecovered, prev.LastSeenAt, nil)
+			if r.w.Total > 0 {
+				r.sendLocked(ctx, TriggerRecovered, prev.LastSeenAt, nil)
+			} else {
+				// No transition yet: keep the time already spent (up to when the
+				// previous run was last seen) in the window that carries on.
+				for _, cur := range r.w.Sessions {
+					r.accrueLocked(cur, prev.LastSeenAt)
+				}
+				carried := newWindow(now)
+				carried.Start, carried.Ms, carried.Seen = prev.Start, r.w.Ms, prev.Seen
+				r.w = carried
+				r.saveLocked(ctx)
+				return
+			}
 		}
 	}
 	r.w = newWindow(now)
@@ -226,7 +245,10 @@ func (r *Recorder) Observe(rec domain.SessionRecord, status domain.SessionStatus
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	at = at.UTC()
-	if r.syncOptOutLocked(at) {
+	// In memory only: the read path never stats the opt-out file or writes
+	// SQLite. The minute sample re-reads the opt-out (discarding anything
+	// counted since an opt-out) and saves.
+	if r.optedOut {
 		// Opted out: track the status as a baseline but count nothing, so no
 		// transition seen now can be exported after an opt-in.
 		if status == domain.StatusTerminated {
@@ -236,16 +258,11 @@ func (r *Recorder) Observe(rec domain.SessionRecord, status domain.SessionStatus
 		}
 		return
 	}
-	if r.observeLocked(string(rec.ID), SessionKind(rec.Kind), status, at) {
-		// A crash before the next sample closes the recovered window here.
-		if at.After(r.w.LastSeenAt) {
-			r.w.LastSeenAt = at
-		}
-		r.saveLocked(context.Background())
-	}
+	r.observeLocked(string(rec.ID), SessionKind(rec.Kind), status, at)
 }
 
-// observeLocked reports whether the window changed in a way worth saving now.
+// observeLocked records one derived status and reports whether it was a
+// transition.
 func (r *Recorder) observeLocked(id, kind string, status domain.SessionStatus, at time.Time) bool {
 	cur, ok := r.w.Sessions[id]
 	if !ok {
@@ -296,6 +313,9 @@ func (r *Recorder) Sample(ctx context.Context) {
 	if r == nil {
 		return
 	}
+	// Statuses a read records after this moment are newer than the list
+	// below and win over it.
+	readAt := r.now().UTC()
 	var live []domain.Session
 	if r.source != nil {
 		var err error
@@ -315,11 +335,16 @@ func (r *Recorder) Sample(ctx context.Context) {
 		}
 		id := string(sess.ID)
 		present[id] = struct{}{}
+		if cur, ok := r.w.Sessions[id]; ok && cur.EnteredAt.After(readAt) {
+			continue // a read already recorded a newer status
+		}
 		r.observeLocked(id, SessionKind(sess.Kind), sess.Status, now)
 	}
 	if r.source != nil {
 		for id, cur := range r.w.Sessions {
-			if _, ok := present[id]; !ok {
+			// A session first seen or changed after the list was read (a
+			// spawn in that gap) is not missing from it.
+			if _, ok := present[id]; !ok && !cur.EnteredAt.After(readAt) {
 				r.transitionLocked(id, cur, domain.StatusTerminated, now)
 			}
 		}
@@ -336,14 +361,14 @@ func (r *Recorder) Sample(ctx context.Context) {
 	}
 	r.w.LastSeenAt = now
 	if now.Sub(r.w.Start) >= Window {
-		r.sendLocked(ctx, TriggerHourly, now, nil)
-		r.resetLocked(now)
+		r.closeWindowLocked(ctx, TriggerHourly, now, nil)
 	}
 	r.saveLocked(ctx)
 }
 
-// Flush sends the open window now (quit, shutdown) and starts a new one.
-// quitMethod is set only for TriggerQuit.
+// Flush sends the open window now (quit, hide, shutdown) and starts a new
+// one; a window with no transition carries on instead (closeWindowLocked).
+// quitMethod is set only for the desktop's quit call.
 func (r *Recorder) Flush(ctx context.Context, trigger, quitMethod string) {
 	if r == nil {
 		return
@@ -359,9 +384,19 @@ func (r *Recorder) Flush(ctx context.Context, trigger, quitMethod string) {
 		}
 		extra = map[string]any{"quit_method": quitMethod}
 	}
-	r.sendLocked(ctx, trigger, now, extra)
-	r.resetLocked(now)
+	r.closeWindowLocked(ctx, trigger, now, extra)
 	r.saveLocked(ctx)
+}
+
+// closeWindowLocked sends the window and opens a new one. A window with no
+// transition is neither sent nor closed: it carries on, so time in a steady
+// status (a session waiting all night) reaches the first window that is sent.
+func (r *Recorder) closeWindowLocked(ctx context.Context, trigger string, end time.Time, extra map[string]any) {
+	if r.w.Total == 0 {
+		return
+	}
+	r.sendLocked(ctx, trigger, end, extra)
+	r.resetLocked(end)
 }
 
 // resetLocked opens a new window at now, keeping each live session's status
@@ -487,10 +522,16 @@ func (r *Recorder) Snapshot(ctx context.Context, trigger string) {
 	})
 }
 
-// Quit handles the desktop's quit call: the rollup (trigger quit) and the
-// snapshot (trigger app_quit).
-func (r *Recorder) Quit(ctx context.Context, method string) {
+// Quit handles the desktop's quit call. hidden is a close to the menu bar
+// (the app keeps running) rather than a quit; each gets its own triggers so
+// the two never mix: snapshot app_quit / app_hidden, rollup quit / hidden.
+func (r *Recorder) Quit(ctx context.Context, method string, hidden bool) {
 	if r == nil {
+		return
+	}
+	if hidden {
+		r.Snapshot(ctx, TriggerAppHidden)
+		r.Flush(ctx, TriggerHidden, method)
 		return
 	}
 	r.Snapshot(ctx, TriggerAppQuit)

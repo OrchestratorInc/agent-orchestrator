@@ -1529,9 +1529,9 @@ func Run(buildVersion string) (retErr error) {
 			}
 		},
 		SessionStateCounts: sessionStates.Counts,
-		SessionStatesQuit: func(ctx context.Context, method string) {
+		SessionStatesQuit: func(ctx context.Context, method string, hidden bool) {
 			// The desktop stops waiting after 1 s; finish the send regardless.
-			sessionStates.Quit(context.WithoutCancel(ctx), method)
+			sessionStates.Quit(context.WithoutCancel(ctx), method, hidden)
 		},
 		Mobile:      mc,
 		BrowserLive: browserLive,

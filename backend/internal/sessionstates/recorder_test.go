@@ -196,7 +196,7 @@ func TestQuitSendsSnapshotAndRollup(t *testing.T) {
 	f.live[1].Status = domain.StatusNeedsInput
 	f.rec.Sample(ctx)
 	f.advance(90 * time.Second)
-	f.rec.Quit(ctx, "not-a-method")
+	f.rec.Quit(ctx, "not-a-method", false)
 
 	snaps := f.sink.named(SnapshotEvent)
 	if len(snaps) != 1 {
@@ -252,7 +252,10 @@ func TestObservedTransitionAdvancesRecoveryClose(t *testing.T) {
 	ctx := context.Background()
 	f.live = []domain.Session{sess("a", domain.KindWorker, domain.StatusWorking)}
 	f.rec.Sample(ctx)
-	f.rec.Observe(domain.SessionRecord{ID: "a", Kind: domain.KindWorker}, domain.StatusIdle, f.clock.Add(30*time.Second))
+	f.advance(30 * time.Second)
+	f.rec.Observe(domain.SessionRecord{ID: "a", Kind: domain.KindWorker}, domain.StatusIdle, f.clock)
+	f.live[0].Status = domain.StatusIdle
+	f.rec.Sample(ctx) // the read path keeps it in memory; the sample saves it
 	g := newFixture(store)
 	g.clock = f.clock.Add(time.Hour)
 	g.rec.Recover(ctx)
@@ -288,10 +291,10 @@ func TestOptedOutTimeNeverReachesARollup(t *testing.T) {
 	f.advance(time.Minute)
 	f.rec.Sample(ctx) // opted-out sample at 10:01
 	f.optOut = false
-	f.advance(20 * time.Second) // opt-in at 10:01:20, noticed by this read
-	f.rec.Observe(domain.SessionRecord{ID: "a", Kind: domain.KindWorker}, domain.StatusWorking, f.clock)
+	f.advance(20 * time.Second)
+	f.rec.Sample(ctx) // the opt-in is noticed here, at 10:01:20
 	f.advance(10 * time.Second)
-	f.rec.Observe(domain.SessionRecord{ID: "a", Kind: domain.KindWorker}, domain.StatusIdle, f.clock)
+	f.live[0].Status = domain.StatusIdle
 	f.rec.Flush(ctx, TriggerShutdown, "")
 	got := f.sink.named(RollupEvent)
 	if len(got) != 1 || got[0].Payload["working_ms"] != int64(10_000) {
@@ -313,5 +316,91 @@ func TestArchivedMergedReadsDoNotInflateTerminations(t *testing.T) {
 	p := f.sink.named(RollupEvent)[0].Payload
 	if p["terminated_entered"] != int64(0) || p["merged_entered"] != int64(0) || p["sessions_seen"] != 1 {
 		t.Fatalf("payload = %+v", p)
+	}
+}
+
+func TestSteadyStatusTimeReachesTheFirstSentWindow(t *testing.T) {
+	f := newFixture(&memStore{})
+	ctx := context.Background()
+	f.live = []domain.Session{sess("a", domain.KindWorker, domain.StatusWorking)}
+	f.rec.Sample(ctx)
+	f.live[0].Status = domain.StatusNeedsInput
+	f.rec.Sample(ctx)
+	f.rec.Flush(ctx, TriggerShutdown, "") // sends working -> needs_input; needs_input starts here
+	start := len(f.sink.named(RollupEvent))
+	// Nine quiet hours, then the session moves on.
+	for range 9 * 60 {
+		f.advance(time.Minute)
+		f.rec.Sample(ctx)
+	}
+	if n := len(f.sink.named(RollupEvent)); n != start {
+		t.Fatalf("quiet hours sent %d windows", n-start)
+	}
+	f.live[0].Status = domain.StatusIdle
+	f.rec.Sample(ctx)
+	got := f.sink.named(RollupEvent)
+	if len(got) != start+1 || got[len(got)-1].Payload["needs_input_ms"] != int64(9*time.Hour/time.Millisecond) {
+		t.Fatalf("needs_input_ms = %v, want 9 h", got[len(got)-1].Payload["needs_input_ms"])
+	}
+}
+
+func TestQuietWindowCarriesAcrossADaemonRestart(t *testing.T) {
+	store := &memStore{}
+	f := newFixture(store)
+	ctx := context.Background()
+	f.live = []domain.Session{sess("a", domain.KindWorker, domain.StatusNeedsInput)}
+	f.rec.Sample(ctx)
+	f.advance(2 * time.Hour)
+	f.rec.Flush(ctx, TriggerShutdown, "") // no transition: nothing sent, window carries
+	g := newFixture(store)
+	g.clock = f.clock.Add(time.Minute)
+	g.rec.Recover(ctx)
+	g.live = []domain.Session{sess("a", domain.KindWorker, domain.StatusNeedsInput)}
+	g.rec.Sample(ctx)
+	g.advance(time.Hour)
+	g.live[0].Status = domain.StatusIdle
+	g.rec.Sample(ctx)
+	got := g.sink.named(RollupEvent)
+	if len(got) != 1 || got[0].Payload["needs_input_ms"] != int64(3*time.Hour/time.Millisecond) {
+		t.Fatalf("needs_input_ms = %+v, want 3 h (2 before the restart, 1 after)", got)
+	}
+}
+
+func TestSampleKeepsAStatusAReadRecordedWhileItListed(t *testing.T) {
+	f := newFixture(&memStore{})
+	ctx := context.Background()
+	f.live = []domain.Session{sess("a", domain.KindWorker, domain.StatusWorking)}
+	f.rec.Sample(ctx)
+	// While the sample lists sessions, a read sees a newer status and a new
+	// session spawns; the list the sample then applies is older than both.
+	f.rec.source = func(context.Context) ([]domain.Session, error) {
+		stale := []domain.Session{sess("a", domain.KindWorker, domain.StatusWorking)}
+		f.advance(time.Second)
+		f.rec.Observe(domain.SessionRecord{ID: "a", Kind: domain.KindWorker}, domain.StatusNeedsInput, f.clock)
+		f.rec.Observe(domain.SessionRecord{ID: "b", Kind: domain.KindWorker}, domain.StatusWorking, f.clock)
+		return stale, nil
+	}
+	f.rec.Sample(ctx)
+	f.rec.source = func(context.Context) ([]domain.Session, error) { return f.live, nil }
+	f.live = []domain.Session{sess("a", domain.KindWorker, domain.StatusNeedsInput), sess("b", domain.KindWorker, domain.StatusWorking)}
+	f.rec.Flush(ctx, TriggerShutdown, "")
+	p := f.sink.named(RollupEvent)[0].Payload
+	if p["transitions_total"] != int64(1) || p["needs_input_entered"] != int64(1) || p["terminated_entered"] != int64(0) {
+		t.Fatalf("payload = %+v, want only the one real change", p)
+	}
+}
+
+func TestHideAndQuitUseTheirOwnTriggers(t *testing.T) {
+	f := newFixture(&memStore{})
+	ctx := context.Background()
+	f.live = []domain.Session{sess("a", domain.KindWorker, domain.StatusWorking)}
+	f.rec.Sample(ctx)
+	f.live[0].Status = domain.StatusIdle
+	f.rec.Quit(ctx, "window_close", true)
+	if s := f.sink.named(SnapshotEvent); len(s) != 1 || s[0].Payload["trigger"] != TriggerAppHidden {
+		t.Fatalf("snapshot = %+v", s)
+	}
+	if r := f.sink.named(RollupEvent); len(r) != 1 || r[0].Payload["trigger"] != TriggerHidden {
+		t.Fatalf("rollup = %+v", r)
 	}
 }

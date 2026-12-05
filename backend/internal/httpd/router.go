@@ -120,7 +120,7 @@ func mountUsageFlush(r chi.Router, flush func(context.Context)) {
 // the live-session status counts for the ao.app.active heartbeat, and the
 // quit call that sends ao.sessions.state_snapshot and the open
 // ao.sessions.state_rollup. Counts only: no session IDs or names.
-func mountSessionStates(r chi.Router, counts func(context.Context) map[string]any, quit func(context.Context, string)) {
+func mountSessionStates(r chi.Router, counts func(context.Context) map[string]any, quit func(context.Context, string, bool)) {
 	forbidden := func(w http.ResponseWriter) {
 		envelope.WriteJSON(w, http.StatusForbidden, map[string]any{"status": "forbidden", "service": daemonmeta.ServiceName})
 	}
@@ -144,13 +144,16 @@ func mountSessionStates(r chi.Router, counts func(context.Context) map[string]an
 		}
 		var in struct {
 			Method string `json:"method"`
+			// Result is the desktop's quit result: "hidden_to_tray" is a close
+			// to the menu bar; anything else (or none) is a quit.
+			Result string `json:"result"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, req.Body, 1024)).Decode(&in); err != nil && !errors.Is(err, io.EOF) {
 			envelope.WriteAPIError(w, req, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid quit telemetry request", nil)
 			return
 		}
 		if quit != nil {
-			quit(req.Context(), in.Method)
+			quit(req.Context(), in.Method, in.Result == "hidden_to_tray")
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})

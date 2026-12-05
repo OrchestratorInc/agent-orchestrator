@@ -36,8 +36,9 @@ type APIDeps struct {
 	// the daily heartbeats. Nil omits it.
 	SessionStateCounts func(context.Context) map[string]any
 	// SessionStatesQuit sends ao.sessions.state_snapshot and the open
-	// ao.sessions.state_rollup for a desktop quit. Nil sends nothing.
-	SessionStatesQuit  func(ctx context.Context, method string)
+	// ao.sessions.state_rollup for a desktop quit, or for a close to the menu
+	// bar when hidden is true. Nil sends nothing.
+	SessionStatesQuit  func(ctx context.Context, method string, hidden bool)
 	Awake              controllers.AwakeService
 	Agents             controllers.AgentCatalog
 	CodexAccounts      controllers.CodexAccountService
