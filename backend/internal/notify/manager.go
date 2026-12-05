@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/notifytelemetry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -52,6 +53,7 @@ type Manager struct {
 	barrier   sync.Locker
 	clock     func() time.Time
 	newID     func() string
+	telemetry *notifytelemetry.Recorder
 }
 
 // Deps configures a Manager.
@@ -62,11 +64,13 @@ type Deps struct {
 	Barrier sync.Locker
 	Clock   func() time.Time
 	NewID   func() string
+	// Telemetry emits ao.notifications.sent (channel in_app). Nil sends nothing.
+	Telemetry *notifytelemetry.Recorder
 }
 
 // New constructs a write-side notification manager.
 func New(d Deps) *Manager {
-	m := &Manager{store: d.Store, publisher: d.Publisher, barrier: d.Barrier, clock: d.Clock, newID: d.NewID}
+	m := &Manager{store: d.Store, publisher: d.Publisher, barrier: d.Barrier, clock: d.Clock, newID: d.NewID, telemetry: d.Telemetry}
 	if m.barrier == nil {
 		m.barrier = &sync.Mutex{}
 	}
@@ -99,7 +103,12 @@ func (m *Manager) Notify(ctx context.Context, intent Intent) error {
 	if err != nil {
 		return fmt.Errorf("notify store: %w", err)
 	}
-	if !inserted || m.publisher == nil {
+	if !inserted {
+		return nil
+	}
+	// In-app notifications are never held out.
+	m.telemetry.Sent(ctx, created, notifytelemetry.ChannelInApp, false)
+	if m.publisher == nil {
 		return nil
 	}
 	if err := m.publisher.Publish(ctx, domain.NotificationEvent{Kind: domain.NotificationCreated, Record: created}); err != nil {

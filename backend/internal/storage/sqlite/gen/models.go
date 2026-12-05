@@ -195,6 +195,8 @@ type AppSetting struct {
 	LimitHistory         bool
 	CommitAttribution    bool
 	SkillSharing         bool
+	BotsExperience       bool
+	Canvas               bool
 }
 
 type Automation struct {
@@ -222,6 +224,7 @@ type Automation struct {
 	HookSignatureHeader string
 	HookFilters         string
 	HookDedupeKey       string
+	ContinueSession     bool
 }
 
 type AutomationRun struct {
@@ -252,7 +255,6 @@ type Bot struct {
 	OwnerID       string
 	Name          string
 	Color         string
-	Objective     string
 	Settings      string
 	Runtime       domain.BotRuntime
 	HomeSessionID *domain.SessionID
@@ -493,17 +495,6 @@ type ConversationTurn struct {
 	BatchDeliveryKind     string
 	BatchDeliverySteerID  string
 	ArtifactsJson         string
-}
-
-type Cue struct {
-	ID        domain.CueID
-	ProjectID domain.ProjectID
-	Name      string
-	Type      domain.CueType
-	Command   string
-	Prompt    string
-	CreatedAt time.Time
-	UpdatedAt time.Time
 }
 
 type DeletedSessionAccountUsage struct {
@@ -937,6 +928,12 @@ type SessionArtifactVersion struct {
 	RestoredFrom int64
 }
 
+type SessionBotRepo struct {
+	SessionID domain.SessionID
+	BotRepoID domain.BotRepoID
+	Position  int64
+}
+
 type SessionCleanupFact struct {
 	SessionID            domain.SessionID
 	SessionGeneration    int64
@@ -1107,6 +1104,11 @@ type TelemetryLifetimeSession struct {
 type TelemetryLifetimeWorkSession struct {
 	Singleton int64
 	Count     int64
+}
+
+type TelemetrySessionStateRollup struct {
+	Singleton int64
+	State     string
 }
 
 type TimestampRepairControl struct {

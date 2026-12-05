@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/pricing"
@@ -41,7 +43,7 @@ const (
 // Report reads the last days of usage.
 func (r *ReportReader) Report(ctx context.Context, days, offset int, timeZone string, projectID domain.ProjectID) (domain.UsageReport, error) {
 	if r == nil || r.store == nil {
-		return domain.UsageReport{}, fmt.Errorf("usage report store is unavailable")
+		return domain.UsageReport{}, errors.Errorf("usage report store is unavailable")
 	}
 	report, periodOf, err := r.window(days, offset, timeZone)
 	if err != nil {

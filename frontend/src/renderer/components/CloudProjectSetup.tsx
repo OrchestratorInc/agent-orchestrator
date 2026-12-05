@@ -177,7 +177,7 @@ export function CloudAgentSetupStep({
  * repositories before they are read. No GitHub credential ever touches the
  * desktop.
  */
-export function useCloudGitHubAppConnection(onAuthRequired: () => void) {
+export function useCloudGitHubAppConnection(onAuthRequired: () => void, enabled = true) {
 	const { t } = useTranslation();
 	const { client, baseUrl } = useCloudCp();
 	const { org } = useCloudOrg();
@@ -189,7 +189,7 @@ export function useCloudGitHubAppConnection(onAuthRequired: () => void) {
 
 	const installationsQuery = useQuery({
 		queryKey: ["cloud-github-installations", baseUrl, org?.id],
-		enabled: org !== undefined,
+		enabled: enabled && org !== undefined,
 		staleTime: 0,
 		refetchOnMount: "always",
 		refetchInterval: (query) => {
@@ -331,6 +331,8 @@ export function useCloudGitHubAppConnection(onAuthRequired: () => void) {
 	};
 
 	return {
+		/** The installations are not known yet (or the hook is not enabled). */
+		installationsPending: installationsQuery.isPending,
 		activeInstallations,
 		appConnected,
 		appRepositoriesReady,

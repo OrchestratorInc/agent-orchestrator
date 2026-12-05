@@ -2,10 +2,11 @@ package chat
 
 import (
 	"encoding/json"
-	"fmt"
 	"strings"
 	"unicode/utf16"
 	"unicode/utf8"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -55,7 +56,7 @@ func validateSnapshotRetry(msg ports.ChatUserMessage, existing domain.Conversati
 
 // Snapshot validation bounds user input only. It must never read source history.
 func validateExcerptSnapshot(s *domain.ChatExcerptSnapshot) error {
-	invalid := func() error { return fmt.Errorf("%w: malformed captured excerpt", ErrExcerptInvalid) }
+	invalid := func() error { return errors.Errorf("%w: malformed captured excerpt", ErrExcerptInvalid) }
 	if (s.ReferenceFormat != "" && s.ReferenceFormat != "numbered-v1") || (s.BadgeOnly && !isFlowchartOnlySnapshot(s)) || s.Version != 1 || (s.CaptureMode != "exact" && s.CaptureMode != "block" && s.CaptureMode != "legacy") ||
 		(s.RawText == "" && s.CaptureMode != "legacy") || utf8.RuneCountInString(s.Prefix) > 64 || utf8.RuneCountInString(s.Suffix) > 64 {
 		return invalid()
