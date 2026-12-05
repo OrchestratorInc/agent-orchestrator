@@ -960,7 +960,7 @@ retryProjection:
 		m.mu.Unlock()
 		return nil
 	}
-	s, subagentFacts, parentTurnEnd, err := reduceSubagentActivity(rec, s, now)
+	s, subagentFacts, heldTurnEnd, err := reduceSubagentActivity(rec, s, now)
 	if err != nil {
 		m.mu.Unlock()
 		return err
@@ -1048,6 +1048,9 @@ retryProjection:
 			applied, err = m.store.UpdateSessionFromActivitySignal(ctx, next, observedRevision)
 		}
 		if applied {
+			if heldTurnEnd != "" {
+				m.reportTurnEnd(next, heldTurnEnd, false)
+			}
 			return applied, false, err
 		}
 		m.restoreToolFlightLocked(id, toolFlightBeforeProjection)
@@ -1197,12 +1200,8 @@ retryProjection:
 			ender.SessionTurnEnded(next)
 		}
 	}
-	if next.Activity.State == domain.ActivityIdle && (prevState != domain.ActivityIdle || completedIdleTurn) {
-		endEvent := s.Event
-		if parentTurnEnd != "" {
-			endEvent = parentTurnEnd
-		}
-		m.reportTurnEnd(next, endEvent, kimiChild.endsFailedTurn)
+	if heldTurnEnd == "" && next.Activity.State == domain.ActivityIdle && (prevState != domain.ActivityIdle || completedIdleTurn) {
+		m.reportTurnEnd(next, s.Event, kimiChild.endsFailedTurn)
 	}
 	for _, ev := range waitingEvents {
 		m.emitTelemetry(ctx, ev)

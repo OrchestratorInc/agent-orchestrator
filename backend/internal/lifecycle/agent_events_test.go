@@ -120,6 +120,14 @@ func TestAParentTurnEndWaitsForItsChildren(t *testing.T) {
 			{event: "stop-failure", state: domain.ActivityIdle},
 			{event: "subagent-stop", child: "child-1"},
 		}},
+		{name: "the next prompt flushes the failed parent", harness: domain.HarnessClaudeCode, want: "s-1:true,s-1:false", steps: []step{
+			{event: "user-prompt-submit", state: domain.ActivityActive},
+			{event: "subagent-start", child: "child-1"},
+			{event: "stop-failure", state: domain.ActivityIdle},
+			{event: "user-prompt-submit", state: domain.ActivityActive},
+			{event: "stop", state: domain.ActivityIdle},
+			{event: "subagent-stop", child: "child-1"},
+		}},
 		{name: "an expired child releases the failed parent", harness: domain.HarnessCodex, want: "s-1:true", steps: []step{
 			{event: "user-prompt-submit", state: domain.ActivityActive},
 			{event: "subagent-start", child: "child-1"},

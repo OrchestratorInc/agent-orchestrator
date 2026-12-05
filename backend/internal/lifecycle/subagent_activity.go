@@ -41,9 +41,9 @@ type subagentActivityFacts struct {
 }
 
 // reduceSubagentActivity combines the parent turn with native child
-// lifetimes before the existing permission/tool precedence rule runs. It also
-// returns the event that ended the parent's turn once the session goes idle,
-// which can be a child's stop later than the parent's own.
+// lifetimes before the existing permission/tool precedence rule runs. A
+// parent turn that ends while children run is held in the facts, and returned
+// once the session goes idle or the parent starts its next turn.
 func reduceSubagentActivity(
 	rec domain.SessionRecord, s ports.ActivitySignal, now time.Time,
 ) (ports.ActivitySignal, string, string, error) {
@@ -76,6 +76,8 @@ func reduceSubagentActivity(
 		(s.AgentSessionID != "" && facts.NativeSessionID != "" && facts.NativeSessionID != s.AgentSessionID) {
 		facts = subagentActivityFacts{LaunchID: s.LaunchID, ParentState: rec.Activity.State}
 	}
+	heldTurnEnd := facts.PendingTurnEnd
+	releasedTurnEnd := ""
 	if s.AgentSessionID != "" {
 		facts.NativeSessionID = s.AgentSessionID
 	}
@@ -160,7 +162,7 @@ func reduceSubagentActivity(
 		}
 		if s.Event != "notification" || (!childRunning && facts.ParentAt >= facts.LastChildAt) {
 			if s.State != domain.ActivityIdle {
-				facts.PendingTurnEnd = ""
+				releasedTurnEnd, facts.PendingTurnEnd = facts.PendingTurnEnd, ""
 			} else if facts.ParentState != domain.ActivityIdle || facts.PendingTurnEnd == "" {
 				facts.PendingTurnEnd = s.Event
 			}
@@ -224,15 +226,17 @@ func reduceSubagentActivity(
 		s.Valid = true
 		s.State = state
 	}
-	parentTurnEnd := ""
-	if s.Valid && s.State == domain.ActivityIdle {
-		parentTurnEnd, facts.PendingTurnEnd = facts.PendingTurnEnd, ""
+	if s.Valid && s.State == domain.ActivityIdle && facts.PendingTurnEnd != "" {
+		if heldTurnEnd != "" {
+			releasedTurnEnd = facts.PendingTurnEnd
+		}
+		facts.PendingTurnEnd = ""
 	}
 	encoded, err := json.Marshal(facts)
 	if err != nil {
 		return s, "", "", errors.Errorf("encode subagent activity facts: %w", err)
 	}
-	return s, string(encoded), parentTurnEnd, nil
+	return s, string(encoded), releasedTurnEnd, nil
 }
 
 func hasRunningChild(children map[string]subagentChildFact) bool {
