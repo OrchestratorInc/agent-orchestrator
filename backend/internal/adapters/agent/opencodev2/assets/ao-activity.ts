@@ -31,6 +31,28 @@ export default {
     const toolsInFlight = new Map()
     const runningExecutions = new Set()
     let rootSessionID = null
+    // An inbox item can be re-delivered or reconciled, and a replayed prompt
+    // does not clear AO's unsettled checkpoint. Emit each inbox item once.
+    const seenInboxItems = new Set()
+    // OpenCode 2 publishes a durable execution lifecycle per turn
+    // (session.execution.started -> succeeded / failed / interrupted) and also
+    // an ephemeral session.status that can report idle between the steps of a
+    // still-running execution. Once a session reports execution events, the
+    // execution terminal is its turn boundary and an idle status cannot end a
+    // turn early.
+    const executionSessions = new Set()
+    // A turn can end with both a terminal and a trailing status idle, and a
+    // coalesced drain can repeat a terminal. Report one stop per turn; only a
+    // new user prompt opens the next one.
+    const stoppedSessions = new Set()
+    // Until the plugin has seen a prompt (for example when it subscribed
+    // mid-turn), a new execution segment is the only evidence of a new turn.
+    const promptedSessions = new Set()
+    // Sessions that reported work after their turn's stop without a new prompt
+    // (a compaction, a synthetic continuation, a queued prompt run as its own
+    // execution). That work reads as active, and its end cannot be a second
+    // stop, so it is settled with a non-boundary `idle` instead.
+    const reopenedSessions = new Set()
     const controller = new AbortController()
 
     let queue = Promise.resolve()
@@ -61,6 +83,7 @@ export default {
     // Activity is observational: report in order but asynchronously so it never blocks OpenCode.
     function report(event, sessionID, payload = {}) {
       if (!sessionID) return
+      if (event !== "stop" && event !== "idle" && stoppedSessions.has(sessionID)) reopenedSessions.add(sessionID)
       queue = queue.then(() => send(event, sessionID, payload))
     }
 
@@ -68,6 +91,24 @@ export default {
       if (!sessionID || seenSessions.has(sessionID)) return
       seenSessions.add(sessionID)
       report("session-start", sessionID)
+    }
+
+    // A second stop in the same turn would mark the completed conversation
+    // checkpoint unsettled, so the turn boundary is emitted at most once.
+    // Returns whether this call reported it.
+    function reportStop(sessionID) {
+      if (!sessionID || stoppedSessions.has(sessionID)) return false
+      stoppedSessions.add(sessionID)
+      reopenedSessions.delete(sessionID)
+      report("stop", sessionID)
+      return true
+    }
+
+    // End work reported after the turn's stop. `idle` is not a turn boundary,
+    // so it returns the session to idle without touching AO's checkpoint.
+    function settleIdle(sessionID) {
+      if (!reopenedSessions.delete(sessionID)) return
+      report("idle", sessionID)
     }
 
     function isChildSession(sessionID) {
@@ -127,7 +168,15 @@ export default {
         case "session.execution.started": {
           const root = resolveSessionID(sessionID)
           ensureSession(root)
-          if (sessionID && !isChildSession(sessionID)) runningExecutions.add(root)
+          if (sessionID && !isChildSession(sessionID)) {
+            runningExecutions.add(root)
+            executionSessions.add(root)
+            // A segment boundary only reopens a turn the plugin never saw a
+            // prompt for. Once a prompt is observed, a further segment belongs
+            // to that turn: reopening here would let a completed checkpoint be
+            // marked unsettled by the turn's own next boundary.
+            if (!promptedSessions.has(root)) stoppedSessions.delete(root)
+          }
           report("active", root)
           break
         }
@@ -138,11 +187,12 @@ export default {
           if (!sessionID || isChildSession(sessionID)) break
           adoptRoot(sessionID)
           ensureSession(sessionID)
+          executionSessions.add(sessionID)
           // The execution is over, so any still-open tool step ended without its
           // after hook: close it as failed before the turn boundary.
           runningExecutions.delete(sessionID)
           failOpenTools(sessionID)
-          report("stop", sessionID)
+          if (!reportStop(sessionID)) settleIdle(sessionID)
           break
         case "session.status":
           if (!sessionID || isChildSession(sessionID)) break
@@ -151,9 +201,42 @@ export default {
           if (data?.status?.type === "idle") {
             if (runningExecutions.has(sessionID)) break
             failOpenTools(sessionID)
-            report("stop", sessionID)
-          } else if (data?.status?.type === "busy") report("active", sessionID)
+            // A status-only session (no execution lifecycle on its bus) still
+            // gets its boundary, but a session that reports executions is
+            // stopped by their terminal so a mid-turn idle cannot end the turn.
+            // Either way, work reported after the turn's stop settles to idle.
+            if (executionSessions.has(sessionID) || !reportStop(sessionID)) settleIdle(sessionID)
+          } else if (data?.status?.type === "busy") {
+            // Before a prompt is seen, busy is a status-only session's only
+            // evidence of a new turn. A session that reports executions gets
+            // that evidence from execution.started, so its busy after the stop
+            // is post-stop work and must stay reopened to settle to idle.
+            if (!promptedSessions.has(sessionID) && !executionSessions.has(sessionID)) stoppedSessions.delete(sessionID)
+            report("active", sessionID)
+          }
           break
+        case "session.inbox.enqueued": {
+          // Only real user input is a prompt boundary. Synthetic, compaction,
+          // and move items would otherwise mark the session active with no
+          // prompt of their own.
+          if (!sessionID || isChildSession(sessionID)) break
+          const item = data?.item
+          if (item?.type !== "user") break
+          const inboxID = data?.inboxID || item?.id || ""
+          if (inboxID) {
+            if (seenInboxItems.has(inboxID)) break
+            seenInboxItems.add(inboxID)
+          }
+          const root = resolveSessionID(sessionID)
+          ensureSession(root)
+          promptedSessions.add(root)
+          stoppedSessions.delete(root)
+          reopenedSessions.delete(root)
+          // Forward only the prompt text; files and metadata stay native.
+          const text = typeof item.payload?.text === "string" ? item.payload.text : ""
+          report("user-prompt-submit", root, { prompt: text })
+          break
+        }
         case "permission.asked": {
           // A child dialog still blocks the tree; surface it on the root id.
           const root = resolveSessionID(sessionID)
