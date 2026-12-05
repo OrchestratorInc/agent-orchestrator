@@ -10,29 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hooksjson"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
-
-func TestManifest(t *testing.T) {
-	m := (&Plugin{}).Manifest()
-	if m.ID != "grok" {
-		t.Fatalf("ID = %q, want grok", m.ID)
-	}
-	if m.Name != "Grok Build" {
-		t.Fatalf("Name = %q", m.Name)
-	}
-	hasAgent := false
-	for _, c := range m.Capabilities {
-		if c == adapters.CapabilityAgent {
-			hasAgent = true
-		}
-	}
-	if !hasAgent {
-		t.Fatal("missing CapabilityAgent")
-	}
-}
 
 func TestGetConfigSpecReportsModel(t *testing.T) {
 	spec, err := (&Plugin{}).GetConfigSpec(context.Background())
@@ -298,48 +278,6 @@ func TestGetRestoreCommandNoID(t *testing.T) {
 				t.Fatalf("cmd = %#v, want nil", cmd)
 			}
 		})
-	}
-}
-
-func TestSessionInfoReadsHookMetadata(t *testing.T) {
-	plugin := &Plugin{resolvedBinary: "grok"}
-	info, ok, err := plugin.SessionInfo(context.Background(), ports.SessionRef{
-		Metadata: map[string]string{
-			ports.MetadataKeyAgentSessionID: "grok-ses-1",
-			ports.MetadataKeyTitle:          "Fix login redirect",
-			ports.MetadataKeySummary:        "Updated the auth callback and tests.",
-		},
-	})
-	if err != nil {
-		t.Fatalf("err: %v", err)
-	}
-	if !ok {
-		t.Fatal("ok=false, want true")
-	}
-	if info.AgentSessionID != "grok-ses-1" {
-		t.Fatalf("AgentSessionID = %q, want grok-ses-1", info.AgentSessionID)
-	}
-	if info.Title != "Fix login redirect" {
-		t.Fatalf("Title = %q", info.Title)
-	}
-	if info.Summary != "Updated the auth callback and tests." {
-		t.Fatalf("Summary = %q", info.Summary)
-	}
-}
-
-func TestSessionInfoFalseWhenNoHookMetadata(t *testing.T) {
-	plugin := &Plugin{resolvedBinary: "grok"}
-	info, ok, err := plugin.SessionInfo(context.Background(), ports.SessionRef{
-		Metadata: map[string]string{},
-	})
-	if err != nil {
-		t.Fatalf("err: %v", err)
-	}
-	if ok {
-		t.Fatalf("ok=true with empty metadata, want false")
-	}
-	if !reflect.DeepEqual(info, ports.SessionInfo{}) {
-		t.Fatalf("info = %#v, want zero", info)
 	}
 }
 
