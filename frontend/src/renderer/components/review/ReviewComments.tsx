@@ -27,6 +27,7 @@ export type ReviewCommentActions = {
 	/**
 	 * Sends every open comment on a PR to the worker agent. `onSent` is called for
 	 * each comment once it is delivered, so a failure partway keeps the ones that landed.
+	 * Only those are marked sent: one a message had no room for stays unsent.
 	 */
 	onSendAll?: (block: ReviewPRBlock, comments: ReviewComment[], onSent: (comment: ReviewComment) => void) => Promise<void>;
 	/** Resolves an inline thread on the provider. */
@@ -175,9 +176,9 @@ function ReviewPRBlockView({
 	} : actions;
 	const listId = useId();
 	const queryClient = useQueryClient();
-	// The SCM observer reads a PR's threads only for PRs it follows; ask once for the rest.
+	// The SCM observer reads a PR's threads only for PRs it follows; ask for the rest.
 	const detailsFailed = usePRDetailsLoad(block.provider, sessionId, hostId, open);
-	// Resetting the one-shot read runs it again.
+	// Resetting the read runs it again, with its retries.
 	const retryDetails = () => {
 		if (block.provider) void queryClient.resetQueries({ queryKey: prDetailsLoadQueryKey(block.provider.url, hostId) });
 	};
@@ -226,7 +227,6 @@ function ReviewPRBlockView({
 		setSendAllError(false);
 		try {
 			await actions.onSendAll(block, batch, (comment) => markSent([comment.sentKey]));
-			markSent(keys);
 		} catch {
 			setSendAllError(true);
 		} finally {
@@ -286,7 +286,7 @@ function ReviewPRBlockView({
 				data-testid="review-pr-row"
 				onClick={() => setOpen((current) => !current)}
 			>
-				{open ? <ChevronDown aria-hidden="true" className="mt-0.5 size-icon-xs shrink-0 text-passive transition-colors group-hover:text-foreground" /> : <ChevronRight aria-hidden="true" className="mt-0.5 size-icon-xs shrink-0 text-passive transition-colors group-hover:text-foreground" />}
+				{open ? <ChevronDown aria-hidden="true" className="mt-[3.65px] size-icon-xs shrink-0 text-passive transition-colors group-hover:text-foreground" /> : <ChevronRight aria-hidden="true" className="mt-[3.65px] size-icon-xs shrink-0 text-passive transition-colors group-hover:text-foreground" />}
 				<span className="flex min-w-0 flex-1 flex-col gap-0.5">
 					<span className="break-words text-sm-md font-semibold leading-snug text-foreground">{block.title}</span>
 					<span className="text-micro tabular-nums text-passive transition-colors group-hover:text-muted-foreground">{meta}</span>

@@ -71,11 +71,11 @@ describe("worker row working indicator", () => {
 describe("board sections that cannot be folded", () => {
 	const board = source("./worker-board-list.tsx");
 
-	// "Needs you" is why the app was opened, "Pinned" is what the user put at the
-	// top on purpose, and "Recent" is a plain separator for the normal worker list.
-	// None should behave like an accordion or hide its rows behind a chevron.
-	it("keeps every live worker section always open", () => {
-		expect(board).toContain('const ALWAYS_OPEN = new Set<ListSection["zone"]>(["search", "needs_you", "pinned", "recent"]);');
+	// "Needs you" is why the app was opened and "Recent" is a plain separator for
+	// the normal worker list. Neither should behave like an accordion or hide its
+	// rows behind a chevron. "Pinned" folds, so a long pinned list can be put away.
+	it("keeps Needs you and Recent always open, and lets Pinned fold", () => {
+		expect(board).toContain('const ALWAYS_OPEN = new Set<ListSection["zone"]>(["search", "needs_you", "recent"]);');
 		expect(board).toContain("const collapsible = !ALWAYS_OPEN.has(section.zone);");
 		// The previous rule made everything but search foldable.
 		expect(board).not.toContain('const collapsible = section.zone !== "search";');

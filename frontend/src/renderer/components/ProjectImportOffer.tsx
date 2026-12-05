@@ -52,7 +52,7 @@ export function ProjectImportOffer({ projectId, className }: { projectId: string
 	if (!chats.length) return null;
 	const perAgent = countBy(chats.map((chat) => chat.harness));
 	return (
-		<div className={cn("animate-in fade-in-0 duration-300 motion-reduce:animate-none", className)}>
+		<div className={cn("animate-in fade-in-0 duration-slow motion-reduce:animate-none", className)}>
 			<div className="flex items-center gap-3 rounded-lg border border-border bg-surface py-1.5 pl-3 pr-1.5">
 				<Download aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
 				<div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-0.5">

@@ -23,7 +23,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-const handshakeTimeout = 60 * time.Second
+const handshakeTimeout = ports.ChatStartHandshakeLimit
 
 // Launch describes one ACP agent process. Command may be either AO's packaged
 // protocol bridge or the exact user-installed provider executable resolved by
@@ -255,11 +255,14 @@ type Config struct {
 	QuickStop bool
 	// CanHibernate checks provider-owned work that outlives an ACP prompt.
 	CanHibernate func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId) (bool, error)
-	// BackgroundTasks reads native background work without issuing a prompt.
 	// SubagentJournal reads the subagents an agent records only in its own
 	// store. Nil for agents whose subagents need none of it. See
 	// subagent_journal.go.
 	SubagentJournal *SubagentJournal
+	// AnnouncedSubagents files the subagents the agent announces over ACP.
+	// Nil for agents without them. See announced_subagents.go.
+	AnnouncedSubagents *AnnouncedSubagents
+	// BackgroundTasks reads native background work without issuing a prompt.
 	BackgroundTasks func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId) ([]ports.ChatBackgroundTask, error)
 	// StopBackgroundTask stops one native background task. Nil when the
 	// provider has no stop control; tasks are then never reported stoppable.
@@ -807,6 +810,10 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 				conv.replaceAvailableCommands(commands)
 			}
 		}
+		// The children the agent announced before the restart, so their later
+		// frames still file under their launches. Restored before the reader
+		// gate opens, ahead of any frame.
+		conv.restoreAnnouncedSubagents(live.ClientState)
 		modeFor, permissionFor := d.sessionPolicy(launchCfg, init)
 		conv.start(
 			cfg.ProviderConversationID, conversationCapabilities(d.cfg.Capabilities, init, steeringFor(d.cfg)),
@@ -1063,6 +1070,12 @@ func (d *Driver) initialize(
 	conv.promptErrorFailure = d.cfg.PromptErrorFailure
 	conv.hibernationCheck = d.cfg.CanHibernate
 	conv.subagentJournal, conv.journalLaunch = d.cfg.SubagentJournal, cfg
+	conv.announcedSubagents = d.cfg.AnnouncedSubagents
+	if conv.announcedSubagents != nil && proc.acpState != nil && proc.acpState.KeepsClientState {
+		conv.rememberAnnouncedSubagents(func(ctx context.Context, params any) error {
+			return conv.conn.NotifyExtension(ctx, persistenthost.ACPClientStateMethod, params)
+		})
+	}
 	conv.backgroundTasks = d.cfg.BackgroundTasks
 	conv.stopBackgroundTask = d.cfg.StopBackgroundTask
 	conv.backgroundTaskOutput = d.cfg.BackgroundTaskOutput
@@ -1134,24 +1147,7 @@ func (d *Driver) initialize(
 			Version: "0.1.0",
 		},
 		ClientCapabilities: acpsdk.ClientCapabilities{
-			// These two Claude bridge extensions enrich the transcript. They do
-			// not grant the agent access to AO's terminal or filesystem APIs.
-			Meta: map[string]any{
-				// Cursor reports a model's effort, thinking and speed as their own
-				// settings only to a client that asks. Other agents ignore it.
-				"parameterizedModelPicker": true,
-				"subagent-transcript":      true,
-				"terminal_output":          true,
-				// claude-agent-acp publishes retryable API/transport failures only
-				// when the client opts into this namespaced metadata extension. It is
-				// observational: AO receives status, but grants no new capability.
-				"jetbrains": map[string]any{
-					"air": map[string]any{
-						"version":      1,
-						"capabilities": airCapabilities,
-					},
-				},
-			},
+			Meta: clientCapabilityMeta(d.cfg.Harness, airCapabilities),
 			Elicitation: &acpsdk.ElicitationCapabilities{
 				Form: &acpsdk.ElicitationFormCapabilities{},
 				Url:  &acpsdk.ElicitationUrlCapabilities{},
@@ -1479,6 +1475,25 @@ func sdkMadeRequestError(err *acpsdk.RequestError) bool {
 	return ok
 }
 
+// isACPRequestCancelled reports a JSON-RPC "Request cancelled" (-32800)
+// answer or an SDK-synthesized internal error carrying "context canceled":
+// the peer or prompt context stopped the request on purpose, so the turn it
+// ends was interrupted, not failed.
+func isACPRequestCancelled(err error) bool {
+	var requestErr *acpsdk.RequestError
+	if !errors.As(err, &requestErr) {
+		return false
+	}
+	if requestErr.Code == -32800 {
+		return true
+	}
+	if sdkMadeRequestError(requestErr) {
+		reason, _ := requestErr.Data.(map[string]any)["error"].(string)
+		return strings.Contains(reason, "context canceled")
+	}
+	return false
+}
+
 func normalizeACPError(operation string, err error) error {
 	if isACPAuthRequired(err) {
 		return fmt.Errorf("%w: %s: %w", ports.ErrChatAuthRequired, operation, err)
@@ -1501,4 +1516,32 @@ func normalizeACPLoadError(operation string, err error) error {
 		return fmt.Errorf("%w: %s: %w", ports.ErrChatHistoryLoadFailed, operation, err)
 	}
 	return normalizeACPError(operation, err)
+}
+
+// clientCapabilityMeta is the extensions AO asks for in initialize. None grants
+// the agent access to AO's terminal or filesystem APIs.
+func clientCapabilityMeta(harness domain.AgentHarness, airCapabilities []string) map[string]any {
+	meta := map[string]any{
+		// Cursor reports a model's effort, thinking and speed as their own
+		// settings only to a client that asks. Other agents ignore it.
+		"parameterizedModelPicker": true,
+		// These two Claude bridge extensions enrich the transcript.
+		"subagent-transcript": true,
+		"terminal_output":     true,
+		// claude-agent-acp publishes retryable API/transport failures only
+		// when the client opts into this namespaced metadata extension. It is
+		// observational: AO receives status, but grants no new capability.
+		"jetbrains": map[string]any{
+			"air": map[string]any{
+				"version":      1,
+				"capabilities": airCapabilities,
+			},
+		},
+	}
+	if harness == domain.HarnessOpenCodeV2 {
+		// OpenCode 2 then streams each subagent's session to AO, including after
+		// the turn that launched it ends. See opencode_subagents.go.
+		meta[openCodeChildUpdatesCapability] = true
+	}
+	return meta
 }

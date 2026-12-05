@@ -146,6 +146,24 @@ describe("the New task draft", () => {
 		expect((await loadSpawnDraft())?.request).toEqual({ id: "r", payload: "{}", attachments: attachmentsKey([]) });
 	});
 
+	// The effort a Start sent goes with its id as the model does: on Cloud it can
+	// be the catalog's default, which may change before the retry.
+	it("keeps the effort a Start sent", async () => {
+		const request = { id: "req-3", payload: "{\"prompt\":\"Ship it\"}", attachments: attachmentsKey([]), effort: "high" };
+		await saveSpawnDraft({ prompt: "Ship it", attachments: [], request });
+		expect((await loadSpawnDraft())?.request).toEqual(request);
+		store.items.set(SPAWN_DRAFT_KEY, JSON.stringify({ v: 1, savedAt: Date.now(), prompt: "x", attachments: [], request: { id: "r", payload: "{}", attachments: attachmentsKey([]), effort: 3 } }));
+		expect((await loadSpawnDraft())?.request).toEqual({ id: "r", payload: "{}", attachments: attachmentsKey([]) });
+	});
+
+	// Saved before the field existed, the effort went only in the payload, which
+	// the retry still matches: it sends that effort again.
+	it("recovers the effort from a draft saved before the field existed", async () => {
+		const payload = JSON.stringify({ hostId: "orchestrator-cloud", prompt: "Ship it", harness: "claude-code", effort: "high", mode: "chat" });
+		store.items.set(SPAWN_DRAFT_KEY, JSON.stringify({ v: 1, savedAt: Date.now(), prompt: "Ship it", attachments: [], request: { id: "legacy", payload, attachments: attachmentsKey([]) } }));
+		expect((await loadSpawnDraft())?.request).toEqual({ id: "legacy", payload, attachments: attachmentsKey([]), effort: "high" });
+	});
+
 	// A draft saved before the field existed kept a picked model only in its
 	// payload. Its retry still matches that payload and reuses the request id,
 	// so it must send that model too, or the daemon, which fingerprints the
@@ -174,6 +192,17 @@ describe("the New task draft", () => {
 		const restored = (await loadSpawnDraft())!;
 		expect(restored.attachments.map((attachment) => attachment.name)).toEqual(["build.log"]);
 		expect(requestMatches(restored.request, request.payload, restored.attachments)).toBe(true);
+	});
+
+	// On Cloud an untouched gauge still sends the level it shows, outside the
+	// payload. Picking that same level before the retry changes nothing sent, so
+	// the retry keeps the id and the daemon answers with the task it may have
+	// started instead of starting a second one.
+	it("keeps the request id when the retry picks the level the Start sent unpicked", () => {
+		const request = { id: "req-1", payload: "{\"prompt\":\"Ship it\",\"harness\":\"claude-code\"}", attachments: attachmentsKey([]), effort: "high" };
+		expect(requestMatches(request, "{\"prompt\":\"Ship it\",\"harness\":\"claude-code\",\"effort\":\"high\"}", [])).toBe(true);
+		expect(requestMatches(request, "{\"prompt\":\"Ship it\",\"harness\":\"claude-code\",\"effort\":\"low\"}", [])).toBe(false);
+		expect(requestMatches(request, "{\"prompt\":\"Ship it now\",\"harness\":\"claude-code\",\"effort\":\"high\"}", [])).toBe(false);
 	});
 
 	// After a Start that did not land, the attachments changed: the next Start

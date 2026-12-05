@@ -38,3 +38,9 @@ func SetForcedHandoffInterruptLimit(limit time.Duration) (restore func()) {
 	forcedHandoffInterruptLimit = limit
 	return func() { forcedHandoffInterruptLimit = previous }
 }
+
+// ContinuedRequest and HasAttachments expose what a resumed request is read from.
+var (
+	ContinuedRequest = continuedRequest
+	HasAttachments   = hasAttachments
+)

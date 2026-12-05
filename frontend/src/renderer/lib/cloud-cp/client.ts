@@ -59,6 +59,7 @@ import type {
 	CloudCpDataRetentionChange,
 	CloudCpPutDataRetentionRequest,
 	CloudCpOrgMembersResponse,
+	CloudCpBillingInterval,
 	CloudCpBillingLinkResponse,
 	CloudCpBillingSummary,
 	CloudCpPutOrgCoderConfigRequest,
@@ -70,9 +71,6 @@ import type {
 	CloudCpProjectSettingsRequest,
 	CloudCpProjectEnvironment,
 	CloudCpProjectIntakeStatus,
-	CloudCpCue,
-	CloudCpCueDefinition,
-	CloudCpInvokeCueResult,
 	CloudCpAutomation,
 	CloudCpAutomationList,
 	CloudCpAutomationRun,
@@ -164,6 +162,14 @@ import type {
 	CloudCpWorkspaceReviewTreeResponse,
 	CloudCpWorkspaceReviewWriteRequest,
 	CloudCpWorkspaceReviewWriteResponse,
+	CloudCpWorkspaceReviewView,
+	CloudCpWorkspaceBranchesResponse,
+	CloudCpWorkspaceHistoryQuery,
+	CloudCpWorkspaceHistoryResponse,
+	CloudCpWorkspaceCommitSelectionRequest,
+	CloudCpWorkspaceCommitSelectionResponse,
+	CloudCpFileReferenceResolveRequest,
+	CloudCpFileReferenceResolution,
 	CloudCpTerminalTicketRequest,
 	CloudCpTerminalTicketResponse,
 	CloudCpUpdateProjectRequest,
@@ -270,12 +276,6 @@ export interface CloudCpClient {
 	/** PUT /orgs/{orgId}/projects/{projectId}/environment: replaces them as a whole; owners and admins only. */
 	putProjectEnvironment(orgId: string, projectId: string, variables: Record<string, string>, options?: CloudCpRequestOptions): Promise<CloudCpProjectEnvironment>;
 	getProjectIntakeStatus(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<CloudCpProjectIntakeStatus>;
-	listProjectCues(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<{ cues: CloudCpCue[] }>;
-	createProjectCue(orgId: string, projectId: string, body: CloudCpCueDefinition, options?: CloudCpRequestOptions): Promise<{ cue: CloudCpCue }>;
-	updateProjectCue(orgId: string, cueId: string, body: CloudCpCueDefinition, options?: CloudCpRequestOptions): Promise<{ cue: CloudCpCue }>;
-	deleteProjectCue(orgId: string, cueId: string, options?: CloudCpRequestOptions): Promise<void>;
-	/** Runs a cue into a session: an agent cue is sent there; a command cue comes back to run in a new shell. */
-	invokeProjectCue(orgId: string, cueId: string, sessionId: string, options?: CloudCpMutationOptions): Promise<CloudCpInvokeCueResult>;
 	/** The organization's automations, newest first (offered when offering.features lists automations). */
 	listAutomations(orgId: string, query?: { projectId?: string; limit?: number; cursor?: string }, options?: CloudCpRequestOptions): Promise<CloudCpAutomationList>;
 	/** Saves an automation that runs as the caller, with their coding-agent credential. */
@@ -444,8 +444,12 @@ export interface CloudCpClient {
 	getOrgCoderConfig(orgId: string, options?: CloudCpRequestOptions): Promise<CloudCpOrgCoderConfigResponse>;
 	/** The org's plan, its limits, and usage against them. */
 	getBilling(orgId: string, options?: CloudCpRequestOptions): Promise<CloudCpBillingSummary>;
-	/** A Stripe Checkout URL that subscribes the org to `plan`. Admins only. */
-	createBillingCheckout(orgId: string, plan: string, options?: CloudCpRequestOptions): Promise<CloudCpBillingLinkResponse>;
+	/**
+	 * A Stripe Checkout URL that subscribes the org to `plan`. Admins only. `interval: "year"`
+	 * subscribes at the plan's yearly price; send it only for an offer that carries `yearly`,
+	 * since a control plane without yearly billing refuses the field.
+	 */
+	createBillingCheckout(orgId: string, plan: string, options?: CloudCpRequestOptions & { interval?: CloudCpBillingInterval }): Promise<CloudCpBillingLinkResponse>;
 	/**
 	 * A Stripe Customer Portal URL for changing plan, card, or cancelling. Admins only.
 	 * `flow: "cancel"` opens the portal straight on cancelling the plan (downgrading to Free).
@@ -543,6 +547,14 @@ export interface CloudCpClient {
 	getWorkspaceReviewDiffs(orgId: string, sessionId: string, body: CloudCpWorkspaceReviewDiffsRequest, options?: CloudCpWorkspaceRequestOptions): Promise<CloudCpWorkspaceReviewDiffsResponse>;
 	getWorkspaceReviewRevision(orgId: string, sessionId: string, query: CloudCpWorkspaceReviewRevisionQuery, options?: CloudCpWorkspaceRequestOptions): Promise<CloudCpWorkspaceReviewRevisionResponse>;
 	updateWorkspaceReviewFile(orgId: string, sessionId: string, body: CloudCpWorkspaceReviewWriteRequest, options?: CloudCpWorkspaceRequestOptions): Promise<CloudCpWorkspaceReviewWriteResponse>;
+	/** The branches and PRs a review can show instead of the worktree. 501 `WORKSPACE_VIEW_UNSUPPORTED` from a worker that predates views. */
+	getWorkspaceBranches(orgId: string, sessionId: string, options?: CloudCpWorkspaceRequestOptions): Promise<CloudCpWorkspaceBranchesResponse>;
+	/** A branch's or PR's commits, newest first, with the tip and base later reads fence to. */
+	getWorkspaceHistory(orgId: string, sessionId: string, query: CloudCpWorkspaceHistoryQuery, options?: CloudCpWorkspaceRequestOptions): Promise<CloudCpWorkspaceHistoryResponse>;
+	/** The files picked commits of a view change together (none picked: the view's whole range). */
+	getWorkspaceCommitSelection(orgId: string, sessionId: string, body: CloudCpWorkspaceCommitSelectionRequest, options?: CloudCpWorkspaceRequestOptions): Promise<CloudCpWorkspaceCommitSelectionResponse>;
+	/** Where a sent chat file reference's lines are now. A sibling repository's reference names it in the body. */
+	resolveFileReference(orgId: string, sessionId: string, body: CloudCpFileReferenceResolveRequest, options?: CloudCpRequestOptions): Promise<CloudCpFileReferenceResolution>;
 	/** Re-provision a deleted session, keeping its conversation and work intact. */
 	restoreSession(
 		orgId: string,
@@ -857,6 +869,14 @@ function buildUrl(baseUrl: string, path: string, query?: QueryParams): string {
 	return url;
 }
 
+/** A review view's query parameters; `commitShas` repeats once per SHA. Undefined fields are left out. */
+function viewQuery(view: CloudCpWorkspaceReviewView): QueryParams {
+	return {
+		branch: view.branch, prNumber: view.prNumber, sourceUrl: view.sourceUrl,
+		expectedTipSha: view.expectedTipSha, expectedBaseSha: view.expectedBaseSha, commitShas: view.commitShas,
+	};
+}
+
 /** The `repository` query parameter of a workspace call; undefined for the main repository. */
 function repositoryQuery(options: CloudCpWorkspaceRequestOptions | undefined): QueryParams | undefined {
 	const repository = options?.repository?.trim();
@@ -867,6 +887,10 @@ function repositoryQuery(options: CloudCpWorkspaceRequestOptions | undefined): Q
 function seg(value: string): string {
 	return encodeURIComponent(value);
 }
+
+/** A view of another branch or a pull request still being prepared: asked again after Retry-After. */
+const VIEW_PREPARING_CODE = "WORKSPACE_VIEW_PREPARING";
+const VIEW_PREPARING_RETRIES = 3;
 
 /** Error codes the control plane uses when a plan does not allow the request. */
 export const PLAN_REFUSAL_CODES: ReadonlySet<string> = new Set([
@@ -987,6 +1011,26 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 	async function requestJson<T>(method: string, path: string, init: SendOptions = {}): Promise<T> {
 		const response = await send(method, path, init);
 		return (await response.json()) as T;
+	}
+
+	// A view of another branch or a pull request may first fetch through the
+	// session's git proxy for longer than the load balancer waits; the control
+	// plane then answers WORKSPACE_VIEW_PREPARING (429, a busy answer with
+	// Retry-After, not a server error) and keeps the fetch running, so asking
+	// again shortly finds it done.
+	async function requestView<T>(method: string, path: string, init: SendOptions = {}): Promise<T> {
+		for (let attempt = 0; ; attempt++) {
+			try {
+				return await requestJson<T>(method, path, init);
+			} catch (error) {
+				if (!(error instanceof CloudCpError) || error.code !== VIEW_PREPARING_CODE || attempt >= VIEW_PREPARING_RETRIES || init.signal?.aborted) throw error;
+				await new Promise<void>((resolve) => {
+					const timer = setTimeout(resolve, error.retryAfterMs ?? 3_000);
+					init.signal?.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
+				});
+				if (init.signal?.aborted) throw error;
+			}
+		}
 	}
 
 	async function requestVoid(method: string, path: string, init: SendOptions = {}): Promise<void> {
@@ -1111,20 +1155,6 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("PUT", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/environment`, { body: { variables }, signal: o?.signal }),
 		getProjectIntakeStatus: (orgId, projectId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/intake`, { signal: o?.signal }),
-		listProjectCues: (orgId, projectId, o) =>
-			requestJson("GET", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/cues`, { signal: o?.signal }),
-		createProjectCue: (orgId, projectId, body, o) =>
-			requestJson("POST", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/cues`, { body, signal: o?.signal }),
-		updateProjectCue: (orgId, cueId, body, o) =>
-			requestJson("PATCH", `/orgs/${seg(orgId)}/cues/${seg(cueId)}`, { body, signal: o?.signal }),
-		deleteProjectCue: (orgId, cueId, o) =>
-			requestVoid("DELETE", `/orgs/${seg(orgId)}/cues/${seg(cueId)}`, { signal: o?.signal }),
-		invokeProjectCue: (orgId, cueId, sessionId, o) =>
-			requestJson("POST", `/orgs/${seg(orgId)}/cues/${seg(cueId)}/invoke`, {
-				body: { sessionId },
-				signal: o?.signal,
-				idempotencyKey: o?.idempotencyKey ?? newIdempotencyKey(),
-			}),
 		listAutomations: (orgId, query, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/automations`, {
 				query: { projectId: query?.projectId, limit: query?.limit, cursor: query?.cursor },
@@ -1177,7 +1207,8 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 		createSessionArtifactAccess: (orgId, sessionId, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/artifacts/access`, { signal: o?.signal }),
 		listSharedArtifacts: (o) => requestJson("GET", "/me/shared-artifacts", { signal: o?.signal }),
-		viewArtifactShare: (linkId, o) => requestJson("POST", `/artifact-shares/${seg(linkId)}/view`, { signal: o?.signal }),
+		// A 403 is about the link (not shared with this person), not a stale org.
+		viewArtifactShare: (linkId, o) => requestJson("POST", `/artifact-shares/${seg(linkId)}/view`, { resourceForbidden: true, signal: o?.signal }),
 		listArtifactShareComments: async (linkId, o) => {
 			const response = await send("GET", `/artifact-shares/${seg(linkId)}/comments`, {
 				query: { version: o?.version },
@@ -1281,7 +1312,11 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("GET", `/orgs/${seg(orgId)}/coder-config`, { signal: o?.signal }),
 		getBilling: (orgId, o) => requestJson("GET", `/orgs/${seg(orgId)}/billing`, { signal: o?.signal }),
 		createBillingCheckout: (orgId, plan, o) =>
-			requestJson("POST", `/orgs/${seg(orgId)}/billing/checkout`, { body: { plan }, signal: o?.signal }),
+			requestJson("POST", `/orgs/${seg(orgId)}/billing/checkout`, {
+				// Monthly sends the plan alone, as every control plane accepts.
+				body: o?.interval === "year" ? { plan, interval: "year" } : { plan },
+				signal: o?.signal,
+			}),
 		createBillingPortal: (orgId, flow, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/billing/portal`, { body: flow ? { flow } : {}, signal: o?.signal }),
 		resetBillingUsage: (orgId, o) =>
@@ -1360,23 +1395,39 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 				query: { query: query.query, cursor: query.cursor, limit: query.limit, mode: query.mode, ...repositoryQuery(o) }, signal: o?.signal,
 			}),
 		getWorkspaceReviewFile: (orgId, sessionId, query, o) =>
-			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/workspace/review/file`, {
-				query: { path: query.path, scope: query.scope, commitSha: query.commitSha, ...repositoryQuery(o) }, signal: o?.signal,
+			requestView("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/workspace/review/file`, {
+				query: { path: query.path, scope: query.scope, commitSha: query.commitSha, ...viewQuery(query), ...repositoryQuery(o) }, signal: o?.signal,
 			}),
 		getWorkspaceReviewDiffs: (orgId, sessionId, body, o) =>
-			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/workspace/review/diffs`, {
+			requestView("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/workspace/review/diffs`, {
 				body, query: repositoryQuery(o), signal: o?.signal,
 			}),
 		getWorkspaceReviewRevision: (orgId, sessionId, query, o) =>
-			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/workspace/review/revision`, {
+			requestView("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/workspace/review/revision`, {
 				query: {
 					path: query.path, scope: query.scope, side: query.side, workspaceVersion: query.workspaceVersion,
-					expectedRevision: query.expectedRevision, commitSha: query.commitSha, ...repositoryQuery(o),
+					expectedRevision: query.expectedRevision, commitSha: query.commitSha, ...viewQuery(query), ...repositoryQuery(o),
 				}, signal: o?.signal,
 			}),
 		updateWorkspaceReviewFile: (orgId, sessionId, body, o) =>
 			requestJson("PUT", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/workspace/review/file`, {
 				body, query: repositoryQuery(o), signal: o?.signal,
+			}),
+		getWorkspaceBranches: (orgId, sessionId, o) =>
+			requestView("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/workspace/branches`, {
+				query: repositoryQuery(o), signal: o?.signal,
+			}),
+		getWorkspaceHistory: (orgId, sessionId, query, o) =>
+			requestView("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/workspace/history`, {
+				query: { branch: query.branch, prNumber: query.prNumber, sourceUrl: query.sourceUrl, ...repositoryQuery(o) }, signal: o?.signal,
+			}),
+		getWorkspaceCommitSelection: (orgId, sessionId, body, o) =>
+			requestView("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/workspace/history/selection`, {
+				body, query: repositoryQuery(o), signal: o?.signal,
+			}),
+		resolveFileReference: (orgId, sessionId, body, o) =>
+			requestView("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/conversation/file-references/resolve`, {
+				body, signal: o?.signal,
 			}),
 		restoreSession: (orgId, sessionId, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/restore`, {

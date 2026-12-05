@@ -9,7 +9,7 @@
  * as a spawn tree, a row each saying where it is now, until each one answers.
  */
 
-import { Bot, ChevronDown, ChevronRight, CircleAlert, CornerDownRight, FileText, GitPullRequest, Layers, Tag } from "@/components/app-icons";
+import { Bot, ChevronDown, ChevronRight, CircleAlert, CornerDownRight, FileText, GitPullRequest, Layers, Tag, Terminal } from "@/components/app-icons";
 import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import { Trans, useTranslation } from "react-i18next";
@@ -20,8 +20,10 @@ import { cn } from "../../lib/utils";
 import { isSteer, type BatchedDelivery, type ConversationItem } from "../../types/conversation";
 import type { WorkspaceSession } from "../../types/workspace";
 import { ArtifactPathCode, ChatMarkdown, SessionLabelLink, useChatLinkWorkspaces } from "./ChatMarkdown";
-import { formatMessageTimestamp, formatTime, humanVisibleText, QueuedNote, ResponseSpinner, stripSteerSenderPrefix } from "./ChatTimelineItems";
+import { formatMessageTimestamp, formatTime, humanVisibleText, QueuedNote, ResponseSpinner, stripSteerSenderPrefix, withoutBotContext } from "./ChatTimelineItems";
+import { ConversationContentItems } from "./ConversationContentItems";
 import { AgentAvatar } from "../AgentAvatar";
+import { AGENT_LABELS, type AgentId } from "../../lib/agent-options";
 import { Pressable } from "../ui/pressable";
 
 export interface WorkerUpdate {
@@ -126,16 +128,19 @@ export const workerUpdatesOf = cachedBy((item): WorkerUpdate[] => {
 });
 
 /** The outside tool a message or steer came through and what it said, when no AO session sent it. */
-// ponytail: reads the tool's text prefix, so anyone can type one; a sender name on the send API would replace it.
+// ponytail: a row with no stored sender name (an older ao, the bot's prefix) still reads the text prefix, so anyone can type one there.
 export const relayedVia = cachedBy((item): { name: string; body: string } | null => {
+	const [raw, stored] = item.kind === "message"
+		? item.role === "user" && !item.senderSessionId ? [item.text, item.senderLabel ? undefined : item.senderDisplayName] : []
+		: isSteer(item) && !item.detail?.senderSessionId?.trim()
+			? [item.detail?.text ?? item.summary, item.detail?.senderLabel ? undefined : item.detail?.senderDisplayName]
+			: [];
+	if (raw === undefined) return null;
 	// A message's piggybacked reports draw as their own rows, as under a human message.
-	const text = item.kind === "message"
-		? item.role === "user" && !item.senderSessionId ? humanVisibleText(item.text) : undefined
-		: isSteer(item) && !item.detail?.senderSessionId?.trim() ? humanVisibleText(item.detail?.text ?? item.summary) : undefined;
-	if (text === undefined) return null;
+	const text = humanVisibleText(raw);
 	const via = VIA_PREFIX.exec(text);
-	const name = via?.[1]?.trim();
-	return via && name ? { name, body: text.slice(via[0].length) } : null;
+	const name = stored?.trim() || via?.[1]?.trim();
+	return name ? { name, body: via ? text.slice(via[0].length) : text } : null;
 });
 
 export function isTaskTitleUpdate(item: ConversationItem): boolean {
@@ -171,9 +176,10 @@ export const piggybackedUpdates = cachedBy((item): WorkerUpdate[] => {
 		? item.role === "user" && item.origin === "human" ? item.text : undefined
 		: isSteer(item) && !item.detail?.senderSessionId?.trim() ? item.detail?.text ?? item.summary : undefined;
 	if (text === undefined) return [];
-	const visible = humanVisibleText(text);
-	if (visible === text) return [];
-	const envelope = text
+	const withReports = withoutBotContext(text);
+	const visible = humanVisibleText(withReports);
+	if (visible === withReports) return [];
+	const envelope = withReports
 		.slice(visible.length)
 		.trim()
 		.replace(/^<ao-worker-reports>/, "")
@@ -659,22 +665,31 @@ export function FromAgent({ item, queued, children }: { item: ConversationItem; 
 	const session = useWorkerSession(update?.sessionId, update?.projectId);
 	const via = relayedVia(item);
 	if (via) {
+		const terminal = /^ao send(?= |$)/.test(via.name);
+		const [agent = "", ...rest] = via.name.split(" ");
+		const harness = Object.hasOwn(AGENT_LABELS, agent) ? (agent as AgentId) : undefined;
+		const name = terminal ? t("settings.sessionInterface.terminal") + via.name.slice("ao send".length) : harness ? [AGENT_LABELS[harness], ...rest].join(" ") : via.name;
+		const images = item.kind === "activity" ? (item.detail?.content ?? []).filter((content) => content.type === "image") : [];
 		return (
-			<SenderRow
-				avatar={<Bot aria-hidden="true" className="absolute left-0 top-[3px] size-4 text-muted-foreground" />}
-				createdAt={item.createdAt}
-				body={via.body}
-				queued={queued}
-			>
-				<span className={SENDER_NAME}>{via.name}</span>
-			</SenderRow>
+			<>
+				<SenderRow avatar={<SenderAvatar provider={harness} terminal={terminal} />} createdAt={item.createdAt} body={via.body} queued={queued}>
+					<span className={SENDER_NAME}>{name}</span>
+				</SenderRow>
+				<ConversationContentItems
+					content={images}
+					ariaLabel="Steered attachments"
+					imageLabel="Image"
+					imageAlt={(position) => `Steered attachment ${position}`}
+					className="mt-2 pl-6"
+				/>
+			</>
 		);
 	}
 	if (!update || !session) return <>{children}</>;
 	const name = session.kind === "orchestrator" ? t("shell.orchestrator") : session.title || update.name;
 	const href = sessionHref({ sessionId: update.sessionId, projectId: update.projectId ?? session.workspaceId });
 	return (
-		<SenderRow avatar={<Bot aria-hidden="true" className="absolute left-0 top-[3px] size-4 text-muted-foreground" />} createdAt={update.createdAt} body={update.body}>
+		<SenderRow avatar={<SenderAvatar provider={session.provider} />} createdAt={update.createdAt} body={update.body}>
 			{href ? (
 				<SessionLabelLink href={href} className={cn(SENDER_NAME, "decoration-foreground/40 underline-offset-2 hover:underline")}>
 					{name}
@@ -682,6 +697,13 @@ export function FromAgent({ item, queued, children }: { item: ConversationItem; 
 			) : null}
 		</SenderRow>
 	);
+}
+
+function SenderAvatar({ provider, terminal }: { provider?: string; terminal?: boolean }) {
+	const Icon = terminal ? Terminal : Bot;
+	return provider
+		? <AgentAvatar provider={provider} decorative className="absolute left-0 top-[3px] size-4" />
+		: <Icon aria-hidden="true" className="absolute left-0 top-[3px] size-4 text-muted-foreground" />;
 }
 
 const SENDER_NAME = "float-left mr-2 text-[length:var(--chat-readable-font-size)] font-medium leading-[1.58] text-foreground";

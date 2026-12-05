@@ -5,6 +5,7 @@ import { excerptSizeError, fitExcerptContext, LOCAL_CHAT_MESSAGE_BYTES } from ".
 import { upgradeExcerpt } from "../../lib/chat-excerpt-snapshot";
 import { hasCodeSelection } from "../diffs/SelectionStableContent";
 import { asideReplyBoxHasFocus, isDialogOrMenuOpen } from "../../lib/dom-selectors";
+import { artifactFindEngaged } from "../../lib/artifact-find-focus";
 import { useChatDraftTranslation } from "../../lib/chat-draft-messages";
 /**
  * The Chat composer.
@@ -144,6 +145,7 @@ import { rememberSentAttachments } from "../../lib/sent-attachment-previews";
 import { isCloudAttachmentReference } from "../../lib/cloud-attachment-reference";
 import { setChatDraftBoundary } from "../../lib/chat-draft-boundary";
 import { subscribeChatComposerReferences, subscribeChatComposerText, takeComposerHandoff, type ComposerHandoff } from "../../lib/chat-context-bus";
+import { EASE_OUT, MOTION_S } from "@/lib/motion";
 
 /**
  * AO's own `/model`: it opens the composer's agent and model menu instead of
@@ -194,13 +196,13 @@ function ComposerBand({ band }: { band?: ReactNode }) {
 	return (
 		<AnimatePresence initial={false}>
 			{band ? (
-				<div key="band" className="overflow-hidden">
+				<div key="band" className="pointer-events-none overflow-hidden">
 					<motion.div
-						className="chat-composer-band-tray"
+						className="chat-composer-band-tray pointer-events-auto"
 						initial={{ y: "100%" }}
 						// --duration-normal (150ms), DESIGN.md's small panel movement.
-						animate={{ y: 0, transition: { duration: reducedMotion ? 0 : 0.15, ease: "easeOut" } }}
-						exit={{ y: "100%", transition: { duration: reducedMotion ? 0 : 0.15, ease: "easeIn" } }}
+						animate={{ y: 0, transition: { duration: reducedMotion ? 0 : MOTION_S.normal, ease: EASE_OUT } }}
+						exit={{ y: "100%", transition: { duration: reducedMotion ? 0 : MOTION_S.normal, ease: EASE_OUT } }}
 					>
 						{band}
 					</motion.div>
@@ -228,6 +230,9 @@ type HeldSubmit = {
  * message it just queued.
  */
 const STEER_NEXT_AFTER_SEND_MS = 1000;
+
+/** The idle composer teaches its two shortcuts: `/` opens skills, `@` adds context. */
+const DEFAULT_CHAT_PLACEHOLDER = "Ask anything, / for skills, @ for context";
 
 /** How long a discarded unsent message can be brought back. */
 const UNSENT_UNDO_MS = 5000;
@@ -353,6 +358,7 @@ export const ChatComposer = memo(function ChatComposer({
 	commandError,
 	notice,
 	trayBand,
+	contextChip,
 	queuedDock,
 	onCompact,
 	compacting,
@@ -538,6 +544,8 @@ export const ChatComposer = memo(function ChatComposer({
 	notice?: ReactNode;
 	/** A band hung on top of the chat box (a refused login's); the box itself is not moved or recolored. */
 	trayBand?: ReactNode;
+	/** A chip inside the chat box, first in its attachment row, for something that goes with the next message (an artifact's unsent comments). */
+	contextChip?: ReactNode;
 	/** Queued messages rendered above the composer. */
 	queuedDock?: ReactNode;
 	/** Run AO's built-in `/compact` command instead of sending it to the agent. */
@@ -1250,7 +1258,7 @@ export const ChatComposer = memo(function ChatComposer({
 		if (!autoFocus) return;
 
 		const onWindowFocus = () => {
-			if (isDialogOrMenuOpen() || window.getSelection()?.isCollapsed === false || hasCodeSelection(document.body)) return;
+			if (isDialogOrMenuOpen() || artifactFindEngaged() || window.getSelection()?.isCollapsed === false || hasCodeSelection(document.body)) return;
 			// A click that activates the window can land in another field (the Browser
 			// address bar, a terminal) before this fires; taking focus would send the
 			// user's typing into the composer instead.
@@ -2760,34 +2768,58 @@ export const ChatComposer = memo(function ChatComposer({
 	) : null;
 	const elicitationEnters = useDockEntrance(elicitation ? String((isValidElement(elicitation) && elicitation.key) || "elicitation") : null);
 	const unsentEnters = useDockEntrance(unsentStrip ? (stripDelivery?.draft ? "unsent" : "discarded") : null);
+	const floatingStackRef = useRef<HTMLDivElement>(null);
+	useLayoutEffect(() => {
+		const stack = floatingStackRef.current;
+		if (!stack) return;
+		const placement = stack.closest<HTMLElement>("[data-composer-placement]");
+		if (!placement) return;
+		const sync = () => {
+			const h = Math.ceil(stack.getBoundingClientRect().height);
+			if (h > 0) placement.style.setProperty("--composer-float-height", `${h}px`);
+			else placement.style.removeProperty("--composer-float-height");
+		};
+		sync();
+		if (typeof ResizeObserver === "undefined") {
+			return () => { placement.style.removeProperty("--composer-float-height"); };
+		}
+		const observer = new ResizeObserver(sync);
+		observer.observe(stack);
+		return () => {
+			observer.disconnect();
+			placement.style.removeProperty("--composer-float-height");
+		};
+	}, []);
 	const withQueueStack = (form: ReactElement) =>
 		(
-			<div className="relative mx-auto flex w-full max-w-3xl flex-col">
-				{queuedDock ? (
-				<div
-					// The queue appears at once, like its rows: no entrance fade.
-					className="cursor-chat-composer-queue relative z-10 mx-auto mb-2 w-[calc(100%-2rem)]"
-					data-testid="queued-composer-dock"
-				>
-					{queuedDockWithSteer}
+			<div className="relative mx-auto flex w-full max-w-3xl flex-col" data-chat-composer-stack="">
+				<div ref={floatingStackRef} className="chat-composer-floating-stack">
+					{queuedDock ? (
+						<div
+							// The queue appears at once, like its rows: no entrance fade.
+							className="cursor-chat-composer-queue relative z-10 mx-auto mb-2 w-[calc(100%-2rem)]"
+							data-testid="queued-composer-dock"
+						>
+							{queuedDockWithSteer}
+						</div>
+					) : null}
+					{elicitation ? (
+						<div
+							className={cn("relative z-10 mx-auto mb-2 w-[calc(100%-2rem)]", elicitationEnters && "queue-dock-enter")}
+							data-testid="elicitation-composer-dock"
+							data-dock-quiet={elicitationEnters ? undefined : ""}
+						>
+							{elicitation}
+						</div>
+					) : null}
+					{unsentStrip ? (
+						<div className={cn("relative z-10 mx-auto mb-2 w-[calc(100%-2rem)]", unsentEnters && "queue-dock-enter")}>
+							{unsentStrip}
+						</div>
+					) : null}
+					<ComposerBand band={trayBand} />
+					{notice}
 				</div>
-				) : null}
-				{elicitation ? (
-					<div
-						className={cn("relative z-10 mx-auto mb-2 w-[calc(100%-2rem)]", elicitationEnters && "queue-dock-enter")}
-						data-testid="elicitation-composer-dock"
-						data-dock-quiet={elicitationEnters ? undefined : ""}
-					>
-						{elicitation}
-					</div>
-				) : null}
-				{unsentStrip ? (
-					<div className={cn("relative z-10 mx-auto mb-2 w-[calc(100%-2rem)]", unsentEnters && "queue-dock-enter")}>
-						{unsentStrip}
-					</div>
-				) : null}
-				<ComposerBand band={trayBand} />
-				{notice}
 				{form}
 			</div>
 		);
@@ -2872,13 +2904,15 @@ export const ChatComposer = memo(function ChatComposer({
 						</Button>
 					</div>
 				) : null}
-				{(staged && !stripConcealed) || pendingAttachments.length > 0 || contextReferences.length > 0 ? (
+				{contextChip || (staged && !stripConcealed) || pendingAttachments.length > 0 || contextReferences.length > 0 ? (
 					<AttachmentStrip
 						// The top and right padding leave room for each tile's corner remove control and its focus ring.
-						className="-mr-1 -mt-1 max-w-none pr-2.5 pt-2.5"
+						// The top is pulled back by as much, so the tiles keep the composer's own padding above them.
+						className="-mr-1 -mt-2.5 max-w-none pr-2.5 pt-2.5"
 						itemCount={stripAttachments.length + pendingAttachments.length}
 						data-testid="composer-attachments-and-annotations"
 					>
+						{contextChip}
 						{(staged && !stripConcealed) || pendingAttachments.length > 0 ? (
 							<ul className="contents" aria-label="Attached files">
 								{stripAttachments.map(({ file, path, preview, mediaUrl }) => (
@@ -2976,7 +3010,7 @@ export const ChatComposer = memo(function ChatComposer({
 							? "The controller is not connected"
 							: nextMessageQueues
 								? (queuePlaceholder ?? "Next message you send will be queued")
-								: emptyPlaceholder ?? "Message the agent")
+								: emptyPlaceholder ?? DEFAULT_CHAT_PLACEHOLDER)
 					}
 					menuOpen={menuOpen}
 					menuId={menuId}
@@ -3067,7 +3101,7 @@ export const ChatComposer = memo(function ChatComposer({
 											alignOffset={addMenuBox?.shift}
 											avoidCollisions={false}
 											style={addMenuBox ? { width: addMenuBox.width } : undefined}
-											className="chat-settings-menu max-w-none text-[12px]!"
+											className="chat-settings-menu max-w-none text-label!"
 										>
 											<OptionMenuLabel>Add</OptionMenuLabel>
 											<ComposerMenuRow
@@ -3129,7 +3163,7 @@ export const ChatComposer = memo(function ChatComposer({
 											aria-label={dictating ? "Finish dictation" : "Dictate"}
 											aria-pressed={dictating}
 											className={cn(
-												"mr-1 h-7 overflow-hidden p-0 transition-[width,background-color,color] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none",
+												"mr-1 h-7 overflow-hidden p-0 transition-[width,background-color,color] duration-moderate ease-out motion-reduce:transition-none",
 												dictating ? "w-[76px]" : "w-7",
 											)}
 										>
@@ -3141,7 +3175,7 @@ export const ChatComposer = memo(function ChatComposer({
 										</Button>
 									</span>
 								</TooltipTrigger>
-								<TooltipContent side="bottom">{dictating ? "Finish dictation" : "Dictate"}</TooltipContent>
+								<TooltipContent side="bottom" shortcut="dictate">{dictating ? "Finish dictation" : "Dictate"}</TooltipContent>
 							</Tooltip>
 						) : null}
 						<Tooltip>
