@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -286,7 +287,15 @@ func newProjectAddCommand(ctx *commandContext) *cobra.Command {
 			if opts.path == "" {
 				return usageError{fmt.Errorf("--path is required")}
 			}
-			req := addProjectRequest{Path: opts.path, AsWorkspace: opts.asWorkspace}
+			path := opts.path
+			if ctx.host == "" && !strings.HasPrefix(path, "~") {
+				abs, err := filepath.Abs(path)
+				if err != nil {
+					return usageError{fmt.Errorf("--path: %w", err)}
+				}
+				path = abs
+			}
+			req := addProjectRequest{Path: path, AsWorkspace: opts.asWorkspace}
 			if opts.id != "" {
 				req.ProjectID = &opts.id
 			}
@@ -318,7 +327,7 @@ func newProjectAddCommand(ctx *commandContext) *cobra.Command {
 		},
 	}
 	f := cmd.Flags()
-	f.StringVar(&opts.path, "path", "", "Absolute path to the local git repo (required)")
+	f.StringVar(&opts.path, "path", "", "Path to the local git repo, relative to the current directory (required; with --host, a path on that machine)")
 	f.StringVar(&opts.id, "id", "", "Project id (default: derived by the daemon from the path)")
 	f.StringVar(&opts.name, "name", "", "Display name")
 	f.StringVar(&opts.workerAgent, "worker-agent", "", "Default worker session agent (default: the most preferred installed agent)")
