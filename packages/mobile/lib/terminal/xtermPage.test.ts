@@ -8,14 +8,14 @@ type WebglMode = "ok" | "absent" | "throws-on-create" | "throws-on-load";
  * Runs the page script against stand-ins for the WebView's DOM, xterm.js and its
  * addons, recording what the page posts to RN and which renderers it loads.
  */
-function bootPage({ gpu, webgl = "ok" }: { gpu: boolean; webgl?: WebglMode }) {
+function bootPage({ gpu, webgl = "ok", screen: startScreen }: { gpu: boolean; webgl?: WebglMode; screen?: { offsetWidth: number; offsetHeight: number } }) {
 	const posted: Posted[] = [];
 	const webgls: FakeWebgl[] = [];
 	const listeners: Record<string, (event: { data: unknown }) => void> = {};
 	const textarea = { setAttribute: vi.fn() };
 	const body = { style: {} as Record<string, string> };
 	// A phone-sized grid in CSS pixels; tests grow it to a desktop's.
-	const screen = { offsetWidth: 390, offsetHeight: 600 };
+	const screen = { offsetWidth: 390, offsetHeight: 600, ...startScreen };
 
 	class FakeWebgl {
 		disposed = false;
@@ -172,6 +172,16 @@ describe("xterm page", () => {
 		vi.advanceTimersByTime(150);
 		expect(page.live()).toHaveLength(1);
 		expect(page.webgls).toHaveLength(2);
+	});
+
+	it("checks the grid size before the first WebGL activation", () => {
+		const page = bootPage({ gpu: true, screen: { offsetWidth: 1440, offsetHeight: 600 } });
+		expect(page.webgls).toHaveLength(0);
+		// Once the grid shrinks to fit, the GPU takes over.
+		page.screen.offsetWidth = 390;
+		page.scale(1);
+		vi.advanceTimersByTime(150);
+		expect(page.live()).toHaveLength(1);
 	});
 
 	it("leaves a grid too large for a full-resolution canvas to the DOM renderer", () => {

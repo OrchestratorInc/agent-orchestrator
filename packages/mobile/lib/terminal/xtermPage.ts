@@ -139,9 +139,11 @@ export const PAGE_SCRIPT = `
         if (blocked) gpuOff();
         else gpu.timer = setTimeout(gpuOn, 150);
       };
+      // Fit first, so the size check sees the grid the page actually opens at.
+      fit.fit();
+      gpu.blocked = gpuBlocked(1);
       gpuOn();
 
-      fit.fit();
       window.terminal = term;
       window.fitAddon = fit;
       term.onData(function (str) { post({ type: 'input', str: str }); });
