@@ -465,8 +465,8 @@ export type UiState = {
 	settleLoginReturn: (sessionId: string, turnId?: string) => void;
 	/** Drop the waiting chat, or only when it is this session's. */
 	clearLoginReturn: (sessionId?: string) => void;
-	/** Refresh resolvedTheme from OS without writing light/dark to storage. */
-	syncSystemTheme: () => void;
+	/** While Theme is System, shows `next` (default: the media query) without writing light/dark to storage. */
+	syncSystemTheme: (next?: Theme) => void;
 	toggleSidebar: () => void;
 	setInspectorOpen: (sessionId: string, isOpen: boolean) => void;
 	toggleInspector: (sessionId: string) => void;
@@ -994,10 +994,9 @@ export const useUiStore = create<UiState>((set, get) => ({
 			: {}),
 	clearLoginReturn: (sessionId) => set((state) =>
 		!state.loginReturn || (sessionId !== undefined && state.loginReturn.sessionId !== sessionId) ? {} : { loginReturn: null }),
-	syncSystemTheme: () => {
+	syncSystemTheme: (next = systemTheme()) => {
 		const { themePreference, resolvedTheme } = get();
 		if (themePreference !== "system") return;
-		const next = systemTheme();
 		if (next === resolvedTheme) return;
 		runThemeTransition(() => {
 			applyDocumentTheme(next);

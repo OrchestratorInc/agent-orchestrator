@@ -91,7 +91,7 @@ import {
 	isWindowsPlatform,
 	hidesShellTopbar,
 } from "../lib/platform";
-import { sidebarIsVisible, sidebarOccupiesLayout, useUiStore } from "../stores/ui-store";
+import { readSystemTheme, sidebarIsVisible, sidebarOccupiesLayout, useUiStore } from "../stores/ui-store";
 import { CLOUD_PROJECT_KIND, CLOUD_STANDALONE_WORKSPACE_ID, newestActiveOrchestrator, isScratchpadWorkspace, sessionIsActive, STANDALONE_WORKSPACE_ID, toProjectKind, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
 import type { components } from "../../api/schema";
 import { parseArtifactLink, parseSessionLink, resolveSessionLink } from "../lib/session-links";
@@ -1438,8 +1438,21 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 
 		const mediaQuery = window.matchMedia("(prefers-color-scheme: light)");
 		const handleChange = () => syncSystemTheme();
+		// A change can be missed while the window is hidden or the machine sleeps,
+		// leaving the page on the old appearance over the window's new material.
+		// Re-read the appearance main applies whenever the window comes back.
+		const recheck = () => {
+			if (document.visibilityState !== "visible") return;
+			void readSystemTheme().then((os) => syncSystemTheme(os));
+		};
 		mediaQuery.addEventListener("change", handleChange);
-		return () => mediaQuery.removeEventListener("change", handleChange);
+		window.addEventListener("focus", recheck);
+		document.addEventListener("visibilitychange", recheck);
+		return () => {
+			mediaQuery.removeEventListener("change", handleChange);
+			window.removeEventListener("focus", recheck);
+			document.removeEventListener("visibilitychange", recheck);
+		};
 	}, [themePreference, syncSystemTheme]);
 
 	// These arrive from the main process (see main/app-shortcuts.ts) so they also
