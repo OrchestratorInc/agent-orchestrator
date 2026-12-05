@@ -37,7 +37,6 @@ type cloudFake struct {
 	projects  []map[string]any
 	providers string
 	files     map[string]string
-	pulls     map[string]any
 	refresh   string
 	access    string
 	refreshes int
@@ -183,8 +182,6 @@ func (f *cloudFake) cloud(w http.ResponseWriter, r *http.Request) {
 		events = append(events, cloudFakeEvent{int64(len(events) + 1), "chat.user_message", map[string]any{"turnId": turn, "text": req.body["text"]}, "2026-12-05T11:00:00Z"})
 		f.events[parts[1]] = events
 		write(map[string]any{"event": events[len(events)-1]})
-	case len(parts) == 3 && parts[2] == "pull-requests" && r.Method == http.MethodGet:
-		write(map[string]any{"sessionId": parts[1], "pullRequests": f.pulls[parts[1]]})
 	case len(parts) == 3 && parts[2] == "chat-events":
 		write(f.chatEvents(parts[1], r.URL.Query()))
 	case len(parts) == 4 && parts[2] == "artifacts" && parts[3] == "access":
@@ -772,31 +769,6 @@ func TestCloudSendAndWait(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantOutput(t, out, "s1: idle")
-}
-
-func TestCloudReadsAClaimedPullRequest(t *testing.T) {
-	f := newCloudFake(t)
-	f.sessions["s1"] = cloudSessionJSON("s1", "p1", "worker", map[string]any{"outputType": "pr"})
-	f.sessions["s2"] = cloudSessionJSON("s2", "p1", "worker", map[string]any{"outputType": "none"})
-	f.pulls = map[string]any{"s1": []map[string]any{{"url": "https://github.com/acme/web/pull/7", "number": 7, "state": "open",
-		"ci": map[string]any{"state": "passing"}, "review": map[string]any{"decision": "approved", "unresolvedBy": []map[string]any{{"reviewerId": "bot", "count": 1, "isBot": true}}}, "mergeability": map[string]any{"state": "clean"}}}}
-	out, err := f.run(t, "session", "get", "s1", "--json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var got sessionResponse
-	if err := json.Unmarshal([]byte(out), &got); err != nil {
-		t.Fatal(err)
-	}
-	if prs := got.Session.PRs; len(prs) != 1 || prs[0].Number != 7 || prs[0].CI != "passing" || prs[0].Review != "approved" || !prs[0].ReviewComments {
-		t.Fatalf("prs = %+v", prs)
-	}
-	if _, err := f.run(t, "session", "ls"); err != nil {
-		t.Fatal(err)
-	}
-	if len(f.find(http.MethodGet, "/orgs/org_team/sessions/s2/pull-requests")) != 0 {
-		t.Fatal("a session without a pull request was asked for its pull requests")
-	}
 }
 
 func TestCloudRefusesWhatItCannotRun(t *testing.T) {

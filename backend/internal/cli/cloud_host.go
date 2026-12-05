@@ -274,7 +274,6 @@ type cloudSessionWire struct {
 	IsTerminated  bool                 `json:"isTerminated"`
 	ArtifactFiles []sessionArtifactDTO `json:"artifactFiles"`
 	PRs           []sessionPRDTO       `json:"prs"`
-	OutputType    string               `json:"outputType"`
 	CreatedAt     time.Time            `json:"createdAt"`
 	UpdatedAt     time.Time            `json:"updatedAt"`
 }
@@ -306,36 +305,6 @@ func (s cloudSessionWire) dto() sessionDTO {
 	return dto
 }
 
-func (c *commandContext) cloudSessionDTO(ctx context.Context, s cloudSessionWire) sessionDTO {
-	dto := s.dto()
-	if len(dto.PRs) > 0 || s.OutputType != "pr" && s.OutputType != "pr_artifact" {
-		return dto
-	}
-	var res struct {
-		PullRequests []struct {
-			URL    string                 `json:"url"`
-			Number int                    `json:"number"`
-			State  string                 `json:"state"`
-			CI     struct{ State string } `json:"ci"`
-			Review struct {
-				Decision                   string
-				HasUnresolvedHumanComments bool
-				UnresolvedBy               []struct{}
-			} `json:"review"`
-			Mergeability struct{ State string } `json:"mergeability"`
-			UpdatedAt    time.Time              `json:"updatedAt"`
-		} `json:"pullRequests"`
-	}
-	if c.cloudCall(ctx, http.MethodGet, "/sessions/"+url.PathEscape(s.ID)+"/pull-requests", nil, "", &res) != nil {
-		return dto
-	}
-	for _, pr := range res.PullRequests {
-		dto.PRs = append(dto.PRs, sessionPRDTO{URL: pr.URL, Number: pr.Number, State: pr.State, CI: pr.CI.State, Review: pr.Review.Decision,
-			Mergeability: pr.Mergeability.State, ReviewComments: pr.Review.HasUnresolvedHumanComments || len(pr.Review.UnresolvedBy) > 0, UpdatedAt: pr.UpdatedAt})
-	}
-	return dto
-}
-
 func (c *commandContext) cloudSessions(ctx context.Context, query url.Values) (sessionListResponse, error) {
 	out := sessionListResponse{Sessions: []sessionDTO{}}
 	if query.Get("parentSessionId") != "" {
@@ -354,7 +323,7 @@ func (c *commandContext) cloudSessions(ctx context.Context, query url.Values) (s
 		if active != "" && (active == "true") == s.IsTerminated {
 			continue
 		}
-		out.Sessions = append(out.Sessions, c.cloudSessionDTO(ctx, s))
+		out.Sessions = append(out.Sessions, s.dto())
 	}
 	return out, nil
 }
@@ -367,7 +336,7 @@ func (c *commandContext) cloudSession(ctx context.Context, id string) (sessionRe
 	if err := c.cloudCall(ctx, http.MethodGet, rel, nil, "", &res); err != nil {
 		return sessionResponse{}, err
 	}
-	dto := c.cloudSessionDTO(ctx, res.Session)
+	dto := res.Session.dto()
 	query := url.Values{"before": {cloudMaxSequence}, "limit": {"1"},
 		"types": {"chat.turn_started,chat.turn_completed,chat.turn_interrupted,chat.turn_aborted,chat.approval_requested"}}
 	var page cloudEventPage
