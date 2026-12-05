@@ -233,6 +233,20 @@ describe("ReadOnlyFileView", () => {
 		open.mockRestore();
 	});
 
+	it("offers to open a local Office artifact in the system's app, and only an Office one", async () => {
+		const open = vi.spyOn(aoBridge.editorHandoff, "openArtifactInDefaultApp").mockRejectedValue(new Error("Error invoking remote method 'editorHandoff:openArtifactInDefaultApp': AoError: No app opens this file."));
+		const client = new QueryClient();
+		const view = (path: string) => <QueryClientProvider client={client}><ReadOnlyFileView annotation={annotation()} detail={baseDetail({ binary: true, content: "", path })} sessionId="sess-1" source={{ kind: "artifact" }} /></QueryClientProvider>;
+		const { rerender } = render(view("exports/report.docx"));
+		expect(screen.getByRole("button", { name: /^Show in/ })).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "Open in default app" }));
+		await waitFor(() => expect(open).toHaveBeenCalledWith({ sessionId: "sess-1", path: "exports/report.docx" }));
+		expect((await screen.findByRole("alert")).textContent).toBe("No app opens this file.");
+		rerender(view("exports/report.zip"));
+		expect(screen.queryByRole("button", { name: "Open in default app" })).not.toBeInTheDocument();
+		open.mockRestore();
+	});
+
 	it("explains a reveal failure and clears it when another artifact opens", async () => {
 		const open = vi.spyOn(aoBridge.editorHandoff, "openArtifacts").mockRejectedValue(new Error("This session has no artifacts folder yet."));
 		const client = new QueryClient();

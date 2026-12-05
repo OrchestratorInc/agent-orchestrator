@@ -11,6 +11,7 @@ import {
 	type EditorId,
 	type EditorPreferenceState,
 	isBrowserArtifactPath,
+	isOfficeArtifactPath,
 	type OpenArtifactInBrowserInput,
 	type OpenSessionArtifactsInput,
 	type OpenSessionTargetInput,
@@ -19,6 +20,7 @@ import {
 	type TerminalId,
 } from "../shared/editor-handoff";
 import type { MacTerminalApp } from "./mac-terminal-apps";
+import { AoError } from "../../../packages/shared/telemetry/ao-error";
 
 type Platform = NodeJS.Platform;
 
@@ -100,6 +102,8 @@ export type EditorHandoffDeps = {
 	revealPath: (filePath: string) => Promise<void>;
 	/** Opens one file in the system's default browser. */
 	openInBrowser?: (filePath: string) => Promise<void>;
+	/** Opens one file in the app the system uses for its type. */
+	openInDefaultApp?: (filePath: string) => Promise<void>;
 	/** Resolves symlinks in an existing path. */
 	realPath: (candidatePath: string) => Promise<string>;
 	/** Puts text on the system clipboard. The workspace path never reaches the renderer. */
@@ -123,6 +127,8 @@ export type EditorHandoff = {
 	open(input: OpenSessionTargetInput): Promise<OpenSessionTargetResult>;
 	openArtifacts(input: OpenSessionArtifactsInput): Promise<OpenSessionTargetResult>;
 	openArtifactInBrowser(input: OpenArtifactInBrowserInput): Promise<void>;
+	/** Opens a Word, Excel or PowerPoint artifact in the system's app for it. */
+	openArtifactInDefaultApp(input: OpenArtifactInBrowserInput): Promise<void>;
 	copyWorkspacePath(sessionId: string): Promise<void>;
 };
 
@@ -695,6 +701,19 @@ export function createEditorHandoff(deps: EditorHandoffDeps): EditorHandoff {
 			// The resolved file, not just the name asked for, must be one a browser renders.
 			if (!isBrowserArtifactPath(filePath)) throw new Error("This file does not open in a browser.");
 			await deps.openInBrowser(filePath);
+		},
+
+		async openArtifactInDefaultApp(input) {
+			const sessionId = typeof input.sessionId === "string" ? input.sessionId.trim() : "";
+			if (!sessionId) throw new AoError("ARTIFACT_OPEN_REFUSED", "Session is required.");
+			if (!deps.openInDefaultApp) throw new AoError("ARTIFACT_OPEN_UNAVAILABLE", "Opening in another app is not available.");
+			const refused = () => new AoError("ARTIFACT_OPEN_REFUSED", "This file does not open in another app.");
+			if (typeof input.path !== "string" || !isOfficeArtifactPath(input.path)) throw refused();
+			const artifactDir = await deps.resolveArtifactDir(sessionId);
+			const filePath = await artifactFilePath(pathAPI(deps.platform), deps.realPath, artifactDir, input.path);
+			// The resolved file, not just the name asked for, must be an Office file.
+			if (!isOfficeArtifactPath(filePath)) throw refused();
+			await deps.openInDefaultApp(filePath);
 		},
 
 		async copyWorkspacePath(sessionId) {

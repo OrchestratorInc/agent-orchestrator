@@ -90,6 +90,15 @@ const BROWSER_ARTIFACT_EXTENSIONS: ReadonlySet<string> = new Set([
 	".aac", ".flac", ".m4a", ".mp3", ".oga", ".ogg", ".opus", ".wav",
 ]);
 
+/** Word, Excel and PowerPoint files, which open in the system's own app when the viewer cannot show them. */
+const OFFICE_ARTIFACT_EXTENSIONS: ReadonlySet<string> = new Set([".docx", ".xlsx", ".pptx"]);
+
+export function isOfficeArtifactPath(path: string): boolean {
+	const name = path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1);
+	const dot = name.lastIndexOf(".");
+	return dot > 0 && OFFICE_ARTIFACT_EXTENSIONS.has(name.slice(dot).toLowerCase());
+}
+
 /** Whether an artifact opens in the default browser: the one rule the Open in browser action and the main process share. */
 export function isBrowserArtifactPath(path: string): boolean {
 	const name = path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1);

@@ -8,6 +8,7 @@ import type { ArtifactSave } from "../hooks/useSessionWorkspaceFiles";
 import { ArtifactSelectionAsk } from "./ArtifactSelectionAsk";
 import { FileContentPane, type FileViewMode } from "./FileContentPane";
 import { isDelimitedTextPath } from "../lib/delimited-text";
+import { officeKind } from "../lib/office-files";
 import { isMermaidPath, isSvgPath } from "../lib/image-files";
 import { isMarkdownPreviewPath } from "../lib/markdown-frontmatter";
 import type { ArtifactMenuActions } from "../lib/artifact-menu";
@@ -130,7 +131,7 @@ export function ArtifactFileView({
 	// A document scales with a transform and pans by the pane's scroll; media
 	// zoom in their own viewers, and an open editor keeps its own size.
 	// Applied straight to the DOM, so a pinch does not re-render the document.
-	const zoomController = useArtifactZoomRegistration(!fileMediaKind(path) && !editing);
+	const zoomController = useArtifactZoomRegistration(!fileMediaKind(path) && !officeKind(path) && !editing);
 	const contentRef = useRef<HTMLDivElement>(null);
 	useLayoutEffect(() => {
 		const element = scrollRef.current;
@@ -175,7 +176,7 @@ export function ArtifactFileView({
 		<div className={cn("relative flex h-full min-h-0 flex-col", !fileMediaKind(path) && !isSvgPath(path) ? "ao-document-surface" : "bg-background")}>
 			{/* The app shell is unselectable; an artifact's text is meant to be selected. */}
 			{/* Its scroll is remembered for a return to the file; media files scroll in their own viewers (a PDF marks its own). */}
-			<div className={cn("board-scrollbar relative min-h-0 flex-1 select-text overflow-x-hidden overflow-y-auto overscroll-contain", picking && "cursor-crosshair")} data-artifact-scroll={fileMediaKind(path) ? undefined : ""} data-artifact-selection-scope="" ref={scrollRef}>
+			<div className={cn("board-scrollbar relative min-h-0 flex-1 select-text overflow-x-hidden overflow-y-auto overscroll-contain", picking && "cursor-crosshair")} data-artifact-scroll={fileMediaKind(path) || officeKind(path) ? undefined : ""} data-artifact-selection-scope="" ref={scrollRef}>
 				{/* Room under the end of the file, so the comments bar never covers its last lines. */}
 				<div className={cn("h-full origin-top-left", local && queue.comments.length > 0 && "pb-16")} ref={contentRef}>
 					<LocalMediaCommentsContext.Provider value={local ? queue : null}>

@@ -310,6 +310,7 @@ if (typeof window !== "undefined") {
 				? { id: "terminal", name: "Terminal", kind: "terminal" }
 				: { id: "file-manager", name: "Finder", kind: "file_manager" },
 			openArtifactInBrowser: async () => undefined,
+			openArtifactInDefaultApp: async () => undefined,
 			copyWorkspacePath: async () => undefined,
 		},
 		telemetry: {

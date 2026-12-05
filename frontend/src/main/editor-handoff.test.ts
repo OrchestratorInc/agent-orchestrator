@@ -571,6 +571,31 @@ describe("editor handoff", () => {
 		expect(openInBrowser).not.toHaveBeenCalled();
 	});
 
+	it.each(["plans/report.docx", "sheet.XLSX", "deck.pptx"])("opens %j in the system's app for it", async (artifactPath) => {
+		const openInDefaultApp = vi.fn(async () => undefined);
+		const handoff = createEditorHandoff(deps({ openInDefaultApp }));
+		await handoff.openArtifactInDefaultApp({ sessionId: "ao-1", path: artifactPath });
+		expect(openInDefaultApp).toHaveBeenCalledWith(`/ao/data/artifacts/ao-1/${artifactPath}`);
+	});
+
+	it.each([
+		["../ao-2/report.docx", "That artifact is not valid."],
+		["report.docm", "This file does not open in another app."],
+		["run.sh", "This file does not open in another app."],
+	])("refuses to open %j in another app", async (artifactPath, message) => {
+		const openInDefaultApp = vi.fn(async () => undefined);
+		const handoff = createEditorHandoff(deps({ openInDefaultApp }));
+		await expect(handoff.openArtifactInDefaultApp({ sessionId: "ao-1", path: artifactPath })).rejects.toThrow(message);
+		expect(openInDefaultApp).not.toHaveBeenCalled();
+	});
+
+	it("refuses an Office name that is a symlink to another kind of file", async () => {
+		const openInDefaultApp = vi.fn(async () => undefined);
+		const handoff = createEditorHandoff(deps({ openInDefaultApp, realPath: vi.fn(async (candidatePath: string) => candidatePath.replace("report.docx", "run.sh")) }));
+		await expect(handoff.openArtifactInDefaultApp({ sessionId: "ao-1", path: "report.docx" })).rejects.toThrow("This file does not open in another app.");
+		expect(openInDefaultApp).not.toHaveBeenCalled();
+	});
+
 	it("refuses a page that is a symlink to a file a browser does not render", async () => {
 		const openInBrowser = vi.fn(async () => undefined);
 		const handoff = createEditorHandoff(deps({

@@ -3,6 +3,41 @@ import type { AoBridge } from "../../preload";
 import { coerceUiSettings, DEFAULT_UI_SETTINGS } from "../../shared/ui-locale";
 import { createWebSideCloseBridge } from "./web-side-close";
 import { SIDE_CLOSE_PROTOCOL_VERSION } from "../../shared/side-close";
+
+/** A response's bytes, refused as soon as they pass `limit`, without reading the rest. */
+async function readAtMost(response: Response, limit: number): Promise<Uint8Array> {
+	const tooLarge = () => new AoError("CLOUD_ARTIFACT_TOO_LARGE", "Artifact is too large");
+	if (Number(response.headers.get("content-length")) > limit) {
+		void response.body?.cancel().catch(() => undefined);
+		throw tooLarge();
+	}
+	if (!response.body) {
+		const bytes = new Uint8Array(await response.arrayBuffer());
+		if (bytes.byteLength > limit) throw tooLarge();
+		return bytes;
+	}
+	const reader = response.body.getReader();
+	const chunks: Uint8Array[] = [];
+	let total = 0;
+	for (;;) {
+		const { done, value } = await reader.read();
+		if (done) break;
+		total += value.byteLength;
+		if (total > limit) {
+			void reader.cancel().catch(() => undefined);
+			throw tooLarge();
+		}
+		chunks.push(value);
+	}
+	const bytes = new Uint8Array(total);
+	let at = 0;
+	for (const chunk of chunks) {
+		bytes.set(chunk, at);
+		at += chunk.byteLength;
+	}
+	return bytes;
+}
+
 export type { FeatureBuild } from "../../main/feature-builds";
 
 
@@ -185,10 +220,10 @@ export const aoBridge: AoBridge =
 			onProgress: () => () => undefined,
 		},
 		cloudArtifact: {
-			fetch: async (url: string) => {
+			fetch: async (url: string, maxBytes?: number) => {
 				const response = await fetch(url);
 				if (!response.ok) throw new Error(`Artifact request failed (${response.status})`);
-				return new Uint8Array(await response.arrayBuffer());
+				return maxBytes === undefined ? new Uint8Array(await response.arrayBuffer()) : readAtMost(response, maxBytes);
 			},
 			openFolder: async () => {
 				throw new Error("Opening a folder needs the desktop app");
@@ -237,6 +272,9 @@ export const aoBridge: AoBridge =
 			},
 			openArtifactInBrowser: async () => {
 				throw new Error("Desktop app is required to open artifacts.");
+			},
+			openArtifactInDefaultApp: async () => {
+				throw new AoError("DESKTOP_APP_REQUIRED", "Desktop app is required to open artifacts.");
 			},
 			copyWorkspacePath: async () => {
 				throw new Error("Desktop app is required to copy a workspace path.");
