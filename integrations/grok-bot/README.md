@@ -42,6 +42,8 @@ To build the bot yourself instead, create a bot and save each `skills/<id>/SKILL
 
 After changing any skill, run `python3 make-manifest.py <version>` to rewrite `manifest.json` (version plus sha256 per skill). Installed bots run `ao-update`: it reads the newest commit on `main`, downloads the manifest and the changed skills from that exact commit, checks every sha256, and rewrites the skills only if all match. A skill the user edited is offered as a merge or kept, never overwritten silently.
 
+**Not published yet.** `manifest.json` still lists the earlier 7-skill version, so installed bots keep their working skills. Publish this version only after an Orchestrator release has `ao login` and `--host` on `ao call`: run `python3 make-manifest.py <version>` in its own PR.
+
 ## Tested
 
 Run on 2026-12-06 against an isolated lab daemon built from this branch with the `ao login`, `--host` and webhook changes merged in. Each skill's shell blocks ran as written, with `--host` dropped by a test shim (the `--host` transport is covered by the CLI's Go tests):
@@ -57,6 +59,7 @@ Run on 2026-12-06 against an isolated lab daemon built from this branch with the
 | Event webhook: set, test, get; `agent_stopped` and `agent_failed` events | Passed; events reached a local receiver with the key as a bearer token |
 | `notification.mark-read` | Route reached (`NOTIFICATION_NOT_FOUND` for an unknown id) |
 | Install on Linux arm64 and x86_64 (containers) | Passed: download, extract, `TOO_OLD` on v0.15.9 |
-| `ao-update` from the 7-skill version: new, changed, an edited skill, done, tampered file | Passed; the edited skill is asked about, tampering gives `HASH_MISMATCH` |
+| `ao-update` from the 7-skill version, with this version's manifest: new, changed, an edited skill, done, tampered file | Passed; the edited skill is asked about, tampering gives `HASH_MISMATCH` |
+| Installed 7-skill bots while `manifest.json` is unchanged | Nothing to update; a bot never updated before stops at `HASH_MISMATCH` and changes nothing |
 
 Not tested here: answering a real approval or question (no signed-in agent in the lab; same routes and JSON as before), the real sign-in, a second physical machine, Orchestrator Cloud, and Grok Bot's own side (cards, routines, UpdateSkill).
