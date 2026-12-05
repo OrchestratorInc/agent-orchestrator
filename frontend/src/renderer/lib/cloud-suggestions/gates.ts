@@ -149,9 +149,20 @@ export const githubRemoteGate: Gate = {
 	},
 };
 
+/**
+ * Needs a running session to move. Rules offer only running ones, but a card
+ * on screen keeps its sessions while it waits for an answer: one that stopped
+ * meanwhile is dropped (the move would skip it), and the card with it once
+ * none runs.
+ */
 export const hasSessionsGate: Gate = {
 	id: "no_sessions",
-	check: (s) => (s.targetSessionIds.length === 0 ? block("no_sessions") : PASS),
+	check: (s, ctx) => {
+		const sessions = sessionById(ctx);
+		const targets = s.targetSessionIds.filter((id) => sessions.get(id)?.running !== false);
+		if (targets.length === 0) return block("no_sessions");
+		return targets.length === s.targetSessionIds.length ? PASS : { pass: true, targets };
+	},
 };
 
 /** Every gate, in the order their reasons are reported. Add a gate here to apply it to every rule. */

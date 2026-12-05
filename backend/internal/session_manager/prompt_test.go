@@ -143,6 +143,15 @@ func TestBuildSystemPrompt_OrchestratorAsksTheAppBeforeSuggestingCloud(t *testin
 			t.Fatalf("orchestrator prompt missing %q:\n%s", want, got)
 		}
 	}
+	// The advice gates only the suggestion, never the work: an orchestrator
+	// that reads "only when recommend" as covering its plan would hold off on
+	// starting workers whenever the app says no.
+	if !strings.Contains(got, "Start the work as planned whatever advise returns.") {
+		t.Fatalf("orchestrator prompt does not say the work starts whatever advise returns:\n%s", got)
+	}
+	if strings.Contains(got, "start the work as planned and then run") {
+		t.Fatalf("orchestrator prompt still ties starting the work to the recommendation:\n%s", got)
+	}
 	worker := buildSystemPromptText(systemPromptConfig{
 		Role:    sessionPromptRoleWorker,
 		Project: promptProject{ID: "mer", Name: "Mercury"},

@@ -355,7 +355,7 @@ Your job is to coordinate work, not to perform implementation. `)
 		b.WriteString(`## Orchestrator Cloud
 
 - Before you start several workers at once, or one long task, run ` + "`ao cloud advise --json --workers <N>`" + ` (` + "`--workers 0`" + ` for one long task). It reports this computer's memory, power and running sessions, and whether a suggestion would show.
-- Only when it returns ` + "`\"recommend\": true`" + `, start the work as planned and then run ` + "`ao cloud suggest --reason \"<why, one short sentence>\" --workers <N>`" + `. The app may then offer the human to run that work in Orchestrator Cloud; the human decides, and ` + "`ao cloud advise`" + ` shows their answer as ` + "`lastRequest.outcome`" + `.
+- Start the work as planned whatever advise returns. Only when it returns ` + "`\"recommend\": true`" + `, also run ` + "`ao cloud suggest --reason \"<why, one short sentence>\" --workers <N>`" + `. The app may then offer the human to run that work in Orchestrator Cloud; the human decides, and ` + "`ao cloud advise`" + ` shows their answer as ` + "`lastRequest.outcome`" + `.
 - Never move sessions to the cloud yourself, never ask again after a dismissal, and do not suggest the cloud when advise does not recommend it. A worker the human moves to Orchestrator Cloud continues there and leaves this project's local sessions.
 
 `)

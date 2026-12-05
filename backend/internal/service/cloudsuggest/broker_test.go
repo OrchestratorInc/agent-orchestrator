@@ -71,6 +71,21 @@ func TestSanitizeReasonCutsLongTextAtAWord(t *testing.T) {
 	}
 }
 
+// The word cut counts runes, as the limit does: in multibyte text (CJK, three
+// bytes a rune) a space early on must not cut the reason far below the limit.
+// The app's own cut (sanitizeAgentReason) counts characters the same way.
+func TestSanitizeReasonCutsMultibyteTextByRunes(t *testing.T) {
+	head := strings.Repeat("内存", 15) // 30 runes, 90 bytes
+	tail := strings.Repeat("电池", 100)
+	got := SanitizeReason(head + " " + tail)
+	if n := len([]rune(got)); n != MaxReasonRunes {
+		t.Fatalf("multibyte reason cut to %d runes, want %d: %q", n, MaxReasonRunes, got)
+	}
+	if !strings.HasPrefix(got, head+" ") || !strings.HasSuffix(got, "…") {
+		t.Fatalf("got %q, want the head kept and an ellipsis", got)
+	}
+}
+
 func TestSubmitValidatesAndReplacesThePendingRequest(t *testing.T) {
 	b, clock := newTestBroker()
 	if _, err := b.Submit("aa-1", " \n ", 0); !errors.Is(err, ErrReasonRequired) {

@@ -1,4 +1,5 @@
 import type { AgentSuggestionRequest, CloudSuggestion, CloudSuggestionRule, SessionFact, SuggestionHistory } from "../types";
+import { OPEN_SUGGESTION_TTL_MS } from "../history";
 import { movableLocalSessions } from "../sessions";
 import { sanitizeAgentReason } from "../reason";
 
@@ -22,11 +23,11 @@ export const agentRequestedRule: CloudSuggestionRule = {
 	signals: ["agentRequests", "sessions"],
 	priority: 60,
 	surface: "orchestrator_chat",
-	evaluate({ signals }) {
+	evaluate({ now, signals }) {
 		const sessions = signals.sessions ?? [];
 		const handled = new Set(signals.history?.handledRequests ?? []);
 		const suggestions: CloudSuggestion[] = [];
-		for (const request of withOpenRequests(signals.agentRequests ?? [], signals.history)) {
+		for (const request of withOpenRequests(signals.agentRequests ?? [], signals.history, now)) {
 			if (handled.has(request.id)) continue;
 			const subject = sessions.find((session) => session.id === request.sessionId);
 			if (!subject) continue;
@@ -55,11 +56,15 @@ export const agentRequestedRule: CloudSuggestionRule = {
  * The daemon's pending requests, and those whose card is open: a request
  * leaves the pending list once the app reports it shown, but its card stays
  * until answered and keeps taking in the workers the agent starts after it.
+ * A card left unanswered past OPEN_SUGGESTION_TTL_MS is not rebuilt, as the
+ * engine drops other open cards then; otherwise a per-session cap above one
+ * would let it pass again and keep it on screen for good.
  */
-function withOpenRequests(pending: readonly AgentSuggestionRequest[], history: SuggestionHistory | undefined): AgentSuggestionRequest[] {
+function withOpenRequests(pending: readonly AgentSuggestionRequest[], history: SuggestionHistory | undefined, now: number): AgentSuggestionRequest[] {
 	const requests = [...pending];
-	for (const { suggestion } of Object.values(history?.open ?? {})) {
+	for (const { suggestion, openedAt } of Object.values(history?.open ?? {})) {
 		if (suggestion.ruleId !== AGENT_REQUESTED || !suggestion.requestId || !suggestion.subjectSessionId || typeof suggestion.requestedAt !== "number") continue;
+		if (now - openedAt > OPEN_SUGGESTION_TTL_MS) continue;
 		if (requests.some((request) => request.id === suggestion.requestId)) continue;
 		requests.push({
 			id: suggestion.requestId,

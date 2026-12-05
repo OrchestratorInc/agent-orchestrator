@@ -99,9 +99,15 @@ describe("nearLimitNudge", () => {
 	it("says nothing at the limit while running on credits, and warns before it as usual", () => {
 		const credits = { enabled: true, balance: 10, balanceMinutes: 600, pendingMinutes: 0, overflowEnabled: true, low: false };
 		expect(nearLimitNudge(summary({ credits }, { windowUsedMinutes: 360 }), CONFIG, NOW)).toBeNull();
-		expect(nearLimitNudge(summary({ credits }, { windowUsedMinutes: 330 }), CONFIG, NOW)?.level).toBe("urgent");
+		// Not the urgent strip: it says the agents pause if they reach the limit
+		// first, which is not so while they would run on credits past it.
+		expect(nearLimitNudge(summary({ credits }, { windowUsedMinutes: 330 }), CONFIG, NOW)).toMatchObject({ level: "warn", percent: 91 });
+		expect(nearLimitNudge(summary({ credits }, { windowUsedMinutes: 272 }), CONFIG, NOW)).toMatchObject({ level: "warn", percent: 75 });
 		// Out of credits, the sessions are paused again.
 		expect(nearLimitNudge(summary({ credits: { ...credits, balance: 0, balanceMinutes: 0 } }, { windowUsedMinutes: 360 }), CONFIG, NOW)?.level).toBe("full");
+		// Continue on credits off, or credits not metered: the limit pauses them as before.
+		expect(nearLimitNudge(summary({ credits: { ...credits, overflowEnabled: false } }, { windowUsedMinutes: 330 }), CONFIG, NOW)?.level).toBe("urgent");
+		expect(nearLimitNudge(summary({ credits: { ...credits, enabled: false } }, { windowUsedMinutes: 360 }), CONFIG, NOW)?.level).toBe("full");
 	});
 
 	it("reads a window whose reset has passed as reset", () => {

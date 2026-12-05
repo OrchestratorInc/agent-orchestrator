@@ -5,6 +5,7 @@ import { longTaskLowBatteryRule } from "../rules/long-task-low-battery";
 import { parallelSessionsRule } from "../rules/parallel-sessions";
 import { planWorkersStrainRule } from "../rules/plan-workers-strain";
 import { CLOUD_SUGGESTION_RULES } from "../rules/registry";
+import { OPEN_SUGGESTION_TTL_MS } from "../history";
 import type { CloudSuggestion, CloudSuggestionRule, SignalSnapshot } from "../types";
 import { config, MIN, NOW, session, signals } from "./fixtures";
 
@@ -184,6 +185,10 @@ describe("agent_requested", () => {
 		expect(later).toMatchObject({ requestId: "r1", targetSessionIds: ["w1", "w2", "w3"], workers: 3, reason: { agentText: "6 parallel workers" } });
 		// Answered: nothing comes back.
 		expect(run(agentRequestedRule, signals({ sessions: all, agentRequests: [], history: { ...history, handledRequests: ["r1"] } }))).toEqual([]);
+		// Left unanswered past the open card's lifetime: it is not rebuilt, so a
+		// cap above one cannot keep it on screen for good.
+		const expired = { ...history, open: { "agent_requested:o1:r1": { suggestion: shown, openedAt: NOW - OPEN_SUGGESTION_TTL_MS - 1 } } };
+		expect(run(agentRequestedRule, signals({ sessions: all, agentRequests: [], history: expired }), { maxPerSession: 5 })).toEqual([]);
 	});
 
 	it("sanitises the agent's words before they can show", () => {

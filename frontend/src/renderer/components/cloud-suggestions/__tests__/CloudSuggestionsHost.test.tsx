@@ -8,13 +8,14 @@ const env = vi.hoisted(() => ({
 	lidOn: false,
 	hostId: undefined as string | undefined,
 	memory: 90,
+	suggestionsEnabled: true,
 	requests: [] as { id: string; sessionId: string; reason: string; workers: number; requestedAt: string }[],
 }));
 vi.mock("../../../hooks/useCloudGate", () => ({ useCloudGate: () => ({ cloudEnabled: env.cloudEnabled, localEnabled: true, client: "", loading: false }) }));
 vi.mock("../../../lib/cloud-session", () => ({ useCloudSession: () => ({ status: env.status }) }));
 // Signed out there is no account, so the suggestion history switches scope on sign-in, as in the app.
 vi.mock("../../../hooks/useCloudCp", () => ({ useCloudCp: () => ({ client: {}, ready: true, baseUrl: "https://cp.test", userId: env.status === "authenticated" ? "u1" : "" }) }));
-vi.mock("../../../hooks/useCloudOffering", () => ({ useCloudOffering: () => ({ org: { id: "org-1", offering: { providers: ["freestyle"], cloudSuggestions: { workersMin: 3 } } } }) }));
+vi.mock("../../../hooks/useCloudOffering", () => ({ useCloudOffering: () => ({ org: { id: "org-1", offering: { providers: ["freestyle"], cloudSuggestions: { workersMin: 3, enabled: env.suggestionsEnabled } } } }) }));
 vi.mock("../../../hooks/useCloudBilling", () => ({ useCloudBilling: () => ({ data: undefined, dataUpdatedAt: 0 }) }));
 vi.mock("../../../hooks/useStayAwake", () => ({ useStayAwake: () => ({ lidOn: env.lidOn }) }));
 vi.mock("../../../lib/platform", async (importOriginal) => ({ ...(await importOriginal<object>()), isMacPlatform: () => true }));
@@ -23,9 +24,10 @@ const api = vi.hoisted(() => ({ GET: vi.fn(), POST: vi.fn(async () => ({})), PUT
 vi.mock("../../../lib/api-client", async (importOriginal) => ({ ...(await importOriginal<object>()), apiClient: api }));
 const capture = vi.hoisted(() => vi.fn(async () => true));
 vi.mock("../../../lib/telemetry", async (importOriginal) => ({ ...(await importOriginal<object>()), captureRendererEvent: capture }));
+const systemLoad = vi.hoisted(() => ({ read: vi.fn() }));
 vi.mock("../../../lib/bridge", async (importOriginal) => {
 	const actual = await importOriginal<{ aoBridge: Record<string, unknown> }>();
-	return { aoBridge: { ...actual.aoBridge, systemLoad: { read: async () => ({ memory: { usedPct: env.memory, source: "pressure" }, onBattery: false, readAt: 0 }) } } };
+	return { aoBridge: { ...actual.aoBridge, systemLoad } };
 });
 vi.mock("../MoveSessionsDialog", () => ({ MoveSessionsDialog: () => null }));
 
@@ -43,7 +45,9 @@ const workers = ["w1", "w2", "w3"].map((id) => workerSession(id, { createdAt: re
 beforeEach(() => {
 	window.localStorage.clear();
 	resetCloudSuggestionsStore();
-	Object.assign(env, { cloudEnabled: true, status: "authenticated", lidOn: false, hostId: undefined, memory: 90, requests: [] });
+	Object.assign(env, { cloudEnabled: true, status: "authenticated", lidOn: false, hostId: undefined, memory: 90, suggestionsEnabled: true, requests: [] });
+	systemLoad.read.mockReset();
+	systemLoad.read.mockImplementation(async () => ({ memory: { usedPct: env.memory, source: "pressure" }, onBattery: false, readAt: 0 }));
 	api.GET.mockReset();
 	api.GET.mockImplementation(async (path: string) => {
 		if (path === "/api/v1/projects/{id}") return { data: { status: "ok", project: { repo: "https://github.com/acme/api" } } };
@@ -174,6 +178,62 @@ describe("CloudSuggestionsHost", () => {
 			});
 			expect(useCloudSuggestionsStore.getState().signingIn).toBeUndefined();
 		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	// On macOS each reading runs vm_stat and sysctl in the main process, and the
+	// host cycles every 10 s for as long as the app runs: it reads only while a
+	// suggestion could show and a local session runs that one could move.
+	it.each([
+		{ name: "the user's switch is off", sessions: () => [orchestrator, ...workers], setup: () => useCloudSuggestionsStore.getState().setUserEnabled(false) },
+		{ name: "Cloud is off in this app", sessions: () => [orchestrator, ...workers], setup: () => { env.cloudEnabled = false; } },
+		{ name: "the server turned suggestions off", sessions: () => [orchestrator, ...workers], setup: () => { env.suggestionsEnabled = false; } },
+		{ name: "no local session runs", sessions: () => [] as WorkspaceSession[], setup: () => undefined },
+	])("does not read this computer's load when $name", async ({ sessions, setup }) => {
+		setup();
+		renderWithApp(<CloudSuggestionsHost />, sessions());
+		await waitFor(() => expect(api.PUT).toHaveBeenCalled());
+		expect(systemLoad.read).not.toHaveBeenCalled();
+	});
+
+	it("reads this computer's load while a suggestion could show", async () => {
+		renderWithApp(<CloudSuggestionsHost />, [orchestrator, ...workers]);
+		await waitFor(() => expect(systemLoad.read).toHaveBeenCalled());
+	});
+
+	it("drops an evaluation that an account switch overtook", async () => {
+		// The account switched to has snoozed suggestions; the one before has not.
+		const next = "https://cp.test|u2";
+		window.localStorage.setItem(`ao.cloudSuggestions.history.v1:${next}`, JSON.stringify({ snoozedUntil: Date.now() + 86_400_000, shown: {}, handledRequests: [], open: {} }));
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		let shownAfterSwitch = false;
+		const unsubscribe = useCloudSuggestionsStore.subscribe((state) => {
+			if (state.scope === next && state.visible.length > 0) shownAfterSwitch = true;
+		});
+		try {
+			renderWithApp(<CloudSuggestionsHost />, [orchestrator, ...workers]);
+			await waitFor(() => expect(useCloudSuggestionsStore.getState().visible.map((s) => s.ruleId)).toEqual(["plan_workers_strain"]));
+			// The next cycle's reading of this computer is slow; the account switches meanwhile.
+			let release!: () => void;
+			systemLoad.read.mockImplementationOnce(() => new Promise((resolve) => {
+				release = () => resolve({ memory: { usedPct: env.memory, source: "pressure" }, onBattery: false, readAt: 0 });
+			}));
+			const reads = systemLoad.read.mock.calls.length;
+			await act(async () => {
+				await vi.advanceTimersByTimeAsync(10_500);
+			});
+			await waitFor(() => expect(systemLoad.read.mock.calls.length).toBe(reads + 1));
+			act(() => useCloudSuggestionsStore.getState().setScope(next));
+			await act(async () => {
+				release();
+				await vi.advanceTimersByTimeAsync(1_000);
+			});
+			// The evaluation that started for the other account never puts its suggestions on screen for this one.
+			expect(shownAfterSwitch).toBe(false);
+			expect(useCloudSuggestionsStore.getState().visible).toEqual([]);
+		} finally {
+			unsubscribe();
 			vi.useRealTimers();
 		}
 	});

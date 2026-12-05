@@ -97,9 +97,11 @@ function future(iso: string | undefined, now: number): boolean {
 	return !Number.isFinite(at) || at > now;
 }
 
-function levelFor(percent: number, config: NudgesConfig): NearLimitLevel | undefined {
+function levelFor(percent: number, config: NudgesConfig, onCredits: boolean): NearLimitLevel | undefined {
 	if (percent >= 100) return "full";
-	if (percent >= config.urgentPct) return "urgent";
+	// The urgent strip says agents pause if they reach the limit first, which is
+	// not so while they would run on credits past it: it stays the plain warning.
+	if (percent >= config.urgentPct) return onCredits ? "warn" : "urgent";
 	if (percent >= config.warnPct) return "warn";
 	return undefined;
 }
@@ -115,13 +117,14 @@ export function nearLimitNudge(summary: CloudCpBillingSummary | undefined, confi
 	if (!config?.nearLimit || !paysSelfServe(summary) || !summary.usage) return null;
 	const usage = summary.usage;
 	const windowHours = usage.windowHours || summary.limits?.windowHours || 0;
+	const onCredits = runsOnCredits(summary);
 	const candidates = [
 		{ scope: "window" as const, used: usage.windowUsedMinutes, limit: usage.windowLimitMinutes, resetsAt: usage.windowResetsAt },
 		{ scope: "week" as const, used: usage.weeklyUsedMinutes, limit: usage.weeklyLimitMinutes, resetsAt: usage.weeklyResetsAt },
 	].flatMap((window) => {
 		if (!(window.limit > 0) || !Number.isFinite(window.used) || !future(window.resetsAt, now)) return [];
 		const percent = (Math.max(0, window.used) / window.limit) * 100;
-		const level = levelFor(percent, config);
+		const level = levelFor(percent, config, onCredits);
 		return level ? [{ ...window, percent, level }] : [];
 	});
 	const pick = candidates.reduce<(typeof candidates)[number] | undefined>((best, candidate) => {
@@ -133,7 +136,7 @@ export function nearLimitNudge(summary: CloudCpBillingSummary | undefined, confi
 	}, undefined);
 	if (!pick) return null;
 	// Past the limit on credits, sessions keep running: nothing is paused to warn about.
-	if (pick.level === "full" && runsOnCredits(summary)) return null;
+	if (pick.level === "full" && onCredits) return null;
 	const percent = pick.level === "full" ? 100 : Math.min(99, Math.floor(pick.percent));
 	return {
 		kind: "near_limit",

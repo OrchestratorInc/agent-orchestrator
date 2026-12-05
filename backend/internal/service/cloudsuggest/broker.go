@@ -213,11 +213,16 @@ func SanitizeReason(raw string) string {
 	if len(runes) <= MaxReasonRunes {
 		return text
 	}
-	cut := string(runes[:MaxReasonRunes-1])
-	if i := strings.LastIndexByte(cut, ' '); i >= MaxReasonRunes/2 {
-		cut = cut[:i]
+	cut := runes[:MaxReasonRunes-1]
+	// Cut at the last word break past half the limit, counted in runes as the
+	// limit is (a byte index would cut multibyte text far too short).
+	for i := len(cut) - 1; i >= MaxReasonRunes/2; i-- {
+		if cut[i] == ' ' {
+			cut = cut[:i]
+			break
+		}
 	}
-	return strings.TrimRight(cut, " ") + "…"
+	return strings.TrimRight(string(cut), " ") + "…"
 }
 
 func (b *Broker) pruneLocked(now time.Time) {

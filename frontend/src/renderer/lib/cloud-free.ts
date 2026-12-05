@@ -371,6 +371,9 @@ const entitlements = new Map<string, boolean>();
  * becomes entitled (a trial or plan started), the control plane resumes the
  * sessions it paused for the free hour: the session queries are read again so
  * the resume shows without a manual refresh. Returns whether it refreshed.
+ * An entitled org has no session held by the free hour, so its refusals are
+ * forgotten on any entitled summary, also the first one this app reads (a
+ * wake refused before billing was read, by an org whose trial started since).
  */
 export function noteBillingEntitlement(
 	orgId: string,
@@ -379,8 +382,9 @@ export function noteBillingEntitlement(
 ): boolean {
 	const previous = entitlements.get(orgId);
 	entitlements.set(orgId, summary.entitled);
-	if (previous !== false || !summary.entitled) return false;
+	if (!summary.entitled) return false;
 	clearFreeCloudRefusals(orgId);
+	if (previous !== false) return false;
 	refresh();
 	return true;
 }

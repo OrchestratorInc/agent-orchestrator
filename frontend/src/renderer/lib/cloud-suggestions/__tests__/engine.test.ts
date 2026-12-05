@@ -69,6 +69,21 @@ describe("evaluateSuggestions", () => {
 		expect(evaluateSuggestions({ now: NOW, signals: { ...strained, sessions: moved, memory: { usedPct: 30 }, history: open } }).visible).toEqual([]);
 	});
 
+	it("drops stopped workers from an open card, and the card once none of them runs", () => {
+		// Accepting moves only running sessions (canMoveToCloud), so a card that
+		// kept a stopped worker would count it in its title, and one whose workers
+		// all stopped would offer Run in cloud that opens nothing.
+		const shown = suggestion({ targetSessionIds: ["w1", "w2"], workers: 2 });
+		const history = { shown: { "session:o1": 1 }, handledRequests: [], open: { [instanceKey(shown)]: { suggestion: shown, openedAt: NOW - MIN } } };
+		const oneStopped = [orchestrator, session({ id: "w1", running: false }), session({ id: "w2" })];
+		const calm = { ...strained, sessions: oneStopped, runningLocalSessions: 1, workerBursts: [], memory: { usedPct: 30 }, history };
+		expect(evaluateSuggestions({ now: NOW, signals: calm }).visible.find((s) => s.ruleId === "plan_workers_strain")).toMatchObject({ targetSessionIds: ["w2"], workers: 1 });
+		const allStopped = [orchestrator, session({ id: "w1", running: false }), session({ id: "w2", running: false })];
+		const { visible, decisions } = evaluateSuggestions({ now: NOW, signals: { ...calm, sessions: allStopped, runningLocalSessions: 0 } });
+		expect(visible).toEqual([]);
+		expect(decisions).toContainEqual(expect.objectContaining({ ruleId: "plan_workers_strain", blockedBy: "no_sessions", open: true }));
+	});
+
 	it("marks a refusal of an open card, or of sessions moving now, so it is not final", () => {
 		const shown = suggestion({ targetSessionIds: ["w1"], workers: 1 });
 		const open = { shown: { "session:o1": 1 }, handledRequests: [], open: { [instanceKey(shown)]: { suggestion: shown, openedAt: NOW } } };

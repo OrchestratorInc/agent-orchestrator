@@ -12,6 +12,7 @@ import { apiErrorException } from "../../lib/api-error-exception";
 import { aoBridge } from "../../lib/bridge";
 import { useFreeCloud, usePublicFreeCloud } from "../../lib/cloud-free";
 import { useCloudSession } from "../../lib/cloud-session";
+import { cloudSuggestionsFromOffering, parseCloudSuggestionsConfig } from "../../lib/cloud-suggestions/config";
 import { agentRequestsQueryKey, fetchAgentRequests, reportRequestOutcome, reportState } from "../../lib/cloud-suggestions/daemon";
 import { emitSuggestionEvent } from "../../lib/cloud-suggestions/emit";
 import { evaluateSuggestions } from "../../lib/cloud-suggestions/engine";
@@ -163,8 +164,12 @@ export function CloudSuggestionsHost() {
 		return ids;
 	}, [moveTarget, batchMove]);
 
+	// Nor while the server has suggestions off, or no local session runs that a
+	// suggestion could be about: the reading then only feeds advise, which
+	// answers blocked or not applicable without it.
+	const readsLoad = !idle && anyLocalRunning && parseCloudSuggestionsConfig(cloudSuggestionsFromOffering(offering.org?.offering)).enabled;
 	const env: SignalEnvironment = {
-		...(idle ? {} : { readSystemLoad, readBattery }),
+		...(readsLoad ? { readSystemLoad, readBattery } : {}),
 		workspaces: local.data,
 		projectRepos,
 		movingSessionIds,

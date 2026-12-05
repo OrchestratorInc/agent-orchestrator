@@ -313,6 +313,17 @@ describe("noteBillingEntitlement", () => {
 		expect(noteBillingEntitlement("org-2", { entitled: true }, refresh)).toBe(false);
 		expect(refresh).toHaveBeenCalledTimes(1);
 	});
+
+	it("forgets a refusal seen before the first summary when that summary is already entitled", () => {
+		// A wake refused before billing was first read, by an org whose trial
+		// started meanwhile (on another computer): the session resumes, so it
+		// must not keep the free-hour-used card until the refusal expires.
+		const refresh = vi.fn();
+		noteFreeCloudRefusal({ orgId: "org-3", sessionId: "s-9" });
+		expect(noteBillingEntitlement("org-3", { entitled: true }, refresh)).toBe(false);
+		expect(freeCloudRefused("org-3", "s-9")).toBe(false);
+		expect(refresh).not.toHaveBeenCalled();
+	});
 });
 
 describe("freeCloudTrialOffer", () => {
