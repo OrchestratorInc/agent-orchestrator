@@ -92,4 +92,11 @@ describe("external link policy", () => {
 		expect(isPotentialWorkspaceFileLink("file://[")).toBe(false);
 		expect(isPotentialWorkspaceFileLink("../outside/report.html")).toBe(false);
 	});
+
+	it("reads a top-level file with a line suffix as a file, not a scheme", () => {
+		expect(isPotentialWorkspaceFileLink("README.md:5")).toBe(true);
+		expect(isPotentialWorkspaceFileLink("main.go:42:3")).toBe(true);
+		expect(isPotentialWorkspaceFileLink("tel:5551234")).toBe(false);
+		expect(isPotentialWorkspaceFileLink("..\\README.md:5")).toBe(false);
+	});
 });
