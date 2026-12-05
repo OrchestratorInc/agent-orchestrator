@@ -16,11 +16,11 @@ Organization owners and admins connect accounts in **Settings > Compute**.
 3. Choose **Connect**. Orchestrator checks the key at once with one read-only call to your provider. A key the provider refuses shows why, for example "Not valid: invalid key".
 4. When the row says **Account not prepared**, choose **Prepare account**. Orchestrator builds its base image, template or snapshot in your account so sessions start quickly. The row shows progress until it says **Ready**. Providers that need no preparation are ready as soon as the key checks out.
 
-Each row shows the provider, where the connection stands, and how many sessions run on it. The row's menu has **Validate**, **Prepare again**, **Rotate key** and **Delete**. A new key is checked before sessions use it. A connection cannot be deleted while sessions still run on it; end them first.
+Each row shows the provider, where the connection stands, and how many sessions run on it. The row's menu has **Validate**, **Prepare again**, **Rotate key** and **Delete**. A new key is checked before sessions use it. A connection cannot be deleted while sessions still run on it; end them first. When no session runs on it but sandboxes of ended sessions are still in your account, **Delete anyway** removes the connection and leaves those sandboxes there.
 
 ## Pick where a task runs
 
-On the new task page, a Cloud project shows a compute picker beside the project once a connection is ready: **Orchestrator Cloud**, or one of your connections. The project's default comes first.
+On the new task page, a Cloud project shows a compute picker beside the project once a connection is ready: the **Orchestrator VM**, or one of your connections. The project's default comes first.
 
 To set a project's default, open the project's settings, then **Sandbox > Compute**. The project's orchestrator starts there, and the workers it spawns run where it runs. Changing the default affects sessions started afterwards; running sessions stay where they are.
 
@@ -34,9 +34,9 @@ When a start fails, the session says whose failure it was. "Your Daytona account
 
 - **Not validated yet:** the connection's key has not been checked or was refused. Validate it, or rotate the key, in **Settings > Compute**.
 - **Not prepared yet:** prepare the account in **Settings > Compute**.
-- **Out of usage credits:** tasks on your own compute use credits for orchestration. Ask an admin to add credits.
+- **Out of usage credits:** tasks on your own compute use credits for orchestration. Choose **Top up** to buy credits in **Settings > Billing**.
 
-In every case you can choose **Run on Orchestrator Cloud** to start the task on Orchestrator Cloud instead.
+When a connection cannot run the task, you can choose **Run on Orchestrator VM** to start it on Orchestrator's own machines instead.
 
 <details>
 <summary>Verification scope</summary>
