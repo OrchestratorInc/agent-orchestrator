@@ -154,7 +154,9 @@ func (c *commandContext) sendAndWait(cmd *cobra.Command, opts sendOptions) error
 	if opts.result == nil {
 		return err
 	}
-	opts.result.URL = before.Session.URL
+	if opts.result.URL == "" {
+		opts.result.URL = before.Session.URL
+	}
 	if wait.SessionID != "" {
 		opts.result.Wait = &wait
 	}
