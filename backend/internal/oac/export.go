@@ -62,12 +62,36 @@ func Export(in ExportInput) ([]byte, error) {
 	}
 	keys := map[string]string{} // cloud project id -> file key
 	taken := map[string]bool{}
+	// Projects the file cannot tell apart by repository (standalone: by name)
+	// and name are pinned by id.
+	group := func(p CloudProject) string {
+		if p.Standalone {
+			return "standalone\x00" + p.Name
+		}
+		return p.Repo + "\x00" + p.Name
+	}
+	groups := map[string]int{}
+	for _, p := range in.Projects {
+		if p.ManagedBy == "" {
+			groups[group(p)]++
+		}
+	}
+	skippedProjects, skippedAutomations := 0, 0
 	if len(in.Projects) > 0 {
 		projects := &yaml.Node{Kind: yaml.MappingNode}
 		for _, p := range in.Projects {
+			if p.ManagedBy != "" {
+				// Another orchestrator file manages it; naming it here could
+				// only conflict with that file.
+				skippedProjects++
+				continue
+			}
 			key := uniqueKey(Slug(p.Name), taken)
 			keys[p.ID] = key
 			n := &yaml.Node{Kind: yaml.MappingNode}
+			if groups[group(p)] > 1 {
+				addScalar(n, "id", p.ID, "!!str")
+			}
 			if p.Name != key {
 				addScalar(n, "name", p.Name, "!!str")
 			}
@@ -102,9 +126,13 @@ func Export(in ExportInput) ([]byte, error) {
 	automations := &yaml.Node{Kind: yaml.MappingNode}
 	automationKeys := map[string]bool{}
 	for _, a := range in.Automations {
+		if a.ManagedBy != "" {
+			skippedAutomations++
+			continue
+		}
 		projectKey, ok := keys[a.ProjectID]
 		if !ok {
-			continue // its project is gone or not exported
+			continue // its project is gone, managed by another file, or not exported
 		}
 		key := uniqueKey(Slug(a.Name), automationKeys)
 		n := &yaml.Node{Kind: yaml.MappingNode}
@@ -133,6 +161,9 @@ func Export(in ExportInput) ([]byte, error) {
 	}
 	if len(automations.Content) > 0 {
 		addNode(root, "automations", automations)
+	}
+	if skippedProjects+skippedAutomations > 0 {
+		root.HeadComment += fmt.Sprintf("\nLeft out: %d project(s) and %d automation(s) another orchestrator file manages\n(their managedBy marker names it); change them in that file.", skippedProjects, skippedAutomations)
 	}
 	doc := &yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{root}}
 	var b strings.Builder

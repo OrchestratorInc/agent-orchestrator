@@ -754,3 +754,82 @@ func TestExportLeavesOutEffortsTheFileDoesNotTake(t *testing.T) {
 	}
 	mustValidate(t, string(data))
 }
+
+// Projects the file cannot tell apart (same repository and name, or two
+// standalone projects with one name, as on a shared staging org) are pinned by
+// id, so the export plans to no change; what another file manages is left out.
+func TestExportPinsLookalikeProjectsByID(t *testing.T) {
+	const (
+		s1 = "aaaaaaaa-0000-4000-8000-000000000001"
+		s2 = "aaaaaaaa-0000-4000-8000-000000000002"
+		r1 = "bbbbbbbb-0000-4000-8000-000000000001"
+		r2 = "bbbbbbbb-0000-4000-8000-000000000002"
+	)
+	st := State{
+		Projects: []CloudProject{
+			{ID: s1, Name: "scratch (delete me)", Standalone: true},
+			{ID: s2, Name: "scratch (delete me)", Standalone: true},
+			{ID: r1, Name: "api", Repo: "github.com/acme/api"},
+			{ID: r2, Name: "api", Repo: "github.com/acme/api"},
+			{ID: "cccccccc-0000-4000-8000-000000000001", Name: "web", Repo: "github.com/acme/web"},
+			{ID: "dddddddd-0000-4000-8000-000000000001", Name: "infra", Repo: "github.com/acme/infra", ManagedBy: "github.com/acme/infra/orchestrator.yaml"},
+		},
+		Automations: []CloudAutomation{
+			{ID: "a1", ProjectID: r2, Name: "nightly", Prompt: "x", RRule: "FREQ=DAILY;BYHOUR=2;BYMINUTE=0", Timezone: "UTC", Harness: "codex", Enabled: true, MaxRuntimeMinutes: 60},
+			{ID: "a2", ProjectID: "dddddddd-0000-4000-8000-000000000001", Name: "theirs", Prompt: "y", RRule: "FREQ=DAILY;BYHOUR=3;BYMINUTE=0", Timezone: "UTC", Harness: "codex", Enabled: true, ManagedBy: "github.com/acme/infra/orchestrator.yaml"},
+		},
+	}
+	data, err := Export(ExportInput{Projects: st.Projects, Automations: st.Automations})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(data)
+	for _, id := range []string{s1, s2, r1, r2} {
+		if !strings.Contains(text, "id: "+id) {
+			t.Fatalf("export does not pin %s:\n%s", id, text)
+		}
+	}
+	if strings.Contains(text, "id: cccccccc") || strings.Contains(text, "infra") || strings.Contains(text, "theirs") {
+		t.Fatalf("export pins a unique project or names another file's:\n%s", text)
+	}
+	if !strings.Contains(text, "Left out: 1 project(s) and 1 automation(s) another orchestrator file manages") {
+		t.Fatalf("no note on what was left out:\n%s", text)
+	}
+	f := mustValidate(t, text)
+	schemaValid(t, data)
+	plan, err := BuildPlan(f, managed, st, false)
+	if err != nil {
+		t.Fatalf("plan: %v\n%s", err, text)
+	}
+	if plan.HasChanges() || plan.Counts()[ActionAdopt] != 6 {
+		t.Fatalf("plan after export = %+v", plan.Counts())
+	}
+	// Each pinned entry got its own project, and the automation its project.
+	if byKey(plan, "automation", "nightly").ID != "a1" {
+		t.Fatalf("automation = %+v", byKey(plan, "automation", "nightly"))
+	}
+}
+
+func TestPinnedProjectIDErrors(t *testing.T) {
+	st := State{Projects: []CloudProject{
+		{ID: "bbbbbbbb-0000-4000-8000-000000000001", Name: "api", Repo: "github.com/acme/api"},
+		{ID: "bbbbbbbb-0000-4000-8000-000000000003", Name: "theirs", Repo: "github.com/acme/api", ManagedBy: "github.com/acme/other/orchestrator.yaml"},
+	}}
+	for _, tc := range []struct{ file, want string }{
+		{"version: 1\nprojects:\n  api:\n    id: bbbbbbbb-0000-4000-8000-000000000009\n    repo: github.com/acme/api\n", "no cloud project has id"},
+		{"version: 1\nprojects:\n  api:\n    id: bbbbbbbb-0000-4000-8000-000000000001\n    repo: github.com/acme/web\n", "is not this entry's (it is github.com/acme/api)"},
+		{"version: 1\nprojects:\n  api:\n    id: bbbbbbbb-0000-4000-8000-000000000003\n    repo: github.com/acme/api\n", "managed by another file"},
+	} {
+		if _, err := BuildPlan(mustValidate(t, tc.file), managed, st, false); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("%q: err = %v", tc.file, err)
+		}
+	}
+	if _, problems := Validate("orchestrator.yaml", []byte("version: 1\nprojects:\n  api:\n    id: 42\n    standalone: true\n"), CheckOptions{}); problems.Errors() == 0 {
+		t.Fatal("a non-UUID id was accepted")
+	}
+	// Two lookalikes and no id: the plan says to pin one.
+	st.Projects = append(st.Projects, CloudProject{ID: "bbbbbbbb-0000-4000-8000-000000000002", Name: "api", Repo: "github.com/acme/api"})
+	if _, err := BuildPlan(mustValidate(t, "version: 1\nprojects:\n  api:\n    repo: github.com/acme/api\n"), managed, st, false); err == nil || !strings.Contains(err.Error(), "set id: to the one this file manages") {
+		t.Fatalf("err = %v", err)
+	}
+}

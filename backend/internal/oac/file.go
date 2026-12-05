@@ -89,6 +89,10 @@ func (f fields) At(key string) Pos { return f[key] }
 // or a standalone one.
 type Project struct {
 	Key string
+	// ID pins the entry to one cloud project, for when several share the
+	// repository (or, standalone, the name) and the name; ao export writes it
+	// only then.
+	ID string
 	// Name is the display name; empty means Key.
 	Name       string
 	Repo       string // normalized: github.com/<owner>/<name>
@@ -224,6 +228,7 @@ var (
 	nameRE    = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
 	repoRE    = regexp.MustCompile(`^(https://)?github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
 	envNameRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	uuidRE    = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 )
 
 // Parse reads the file's bytes (YAML or JSON) and checks its shape. A nil
@@ -480,7 +485,7 @@ func (d *decoder) projects(n *yaml.Node, f *File) {
 	if !ok {
 		return
 	}
-	known := []string{"name", "repo", "standalone", "branch", "harness", "model", "effort", "setup", "cleanup", "env"}
+	known := []string{"id", "name", "repo", "standalone", "branch", "harness", "model", "effort", "setup", "cleanup", "env"}
 	for _, e := range entries {
 		path := join("projects", e.key)
 		d.name(e, path)
@@ -494,6 +499,14 @@ func (d *decoder) projects(n *yaml.Node, f *File) {
 			fp := join(path, pe.key)
 			p.Fields[pe.key] = posOf(pe.value)
 			switch pe.key {
+			case "id":
+				if s, ok := d.str(pe.value, fp, 36); ok {
+					if !uuidRE.MatchString(s) {
+						d.errorf(pe.value, fp, "must be a cloud project id (a UUID, as ao export writes it)")
+					} else {
+						p.ID = strings.ToLower(s)
+					}
+				}
 			case "name":
 				p.Name, _ = d.str(pe.value, fp, MaxDisplayName)
 			case "repo":

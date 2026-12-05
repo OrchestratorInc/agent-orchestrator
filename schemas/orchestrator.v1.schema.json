@@ -77,6 +77,11 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+          "description": "Pins the entry to one cloud project, for when several share the repository (standalone: the name) and the name. ao export writes it only then."
+        },
         "name": {
           "type": "string",
           "minLength": 1,

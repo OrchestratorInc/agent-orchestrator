@@ -148,8 +148,16 @@ func BuildPlan(f *File, managedBy string, state State, prune bool) (*Plan, error
 	var conflicts []string
 	used := map[string]bool{}
 	projectIDs := map[string]string{} // file key -> cloud id
+	// Projects pinned by id are out of reach of the entries that match by
+	// repository and name.
+	reserved := map[string]bool{}
 	for _, p := range f.Projects {
-		cloud, adopt, err := matchProject(p, managedBy, state.Projects, used)
+		if p.ID != "" {
+			reserved[p.ID] = true
+		}
+	}
+	for _, p := range f.Projects {
+		cloud, adopt, err := matchProject(p, managedBy, state.Projects, used, reserved)
 		if err != nil {
 			conflicts = append(conflicts, err.Error())
 			continue
@@ -226,7 +234,10 @@ func BuildPlan(f *File, managedBy string, state State, prune bool) (*Plan, error
 	return plan, nil
 }
 
-func matchProject(p *Project, managedBy string, projects []CloudProject, used map[string]bool) (*CloudProject, bool, error) {
+func matchProject(p *Project, managedBy string, projects []CloudProject, used, reserved map[string]bool) (*CloudProject, bool, error) {
+	if p.ID != "" {
+		return matchProjectID(p, managedBy, projects, used)
+	}
 	fits := func(c *CloudProject) bool {
 		if p.Standalone {
 			return c.Standalone && c.Name == p.DisplayName()
@@ -236,7 +247,7 @@ func matchProject(p *Project, managedBy string, projects []CloudProject, used ma
 	var managed, free, foreign []*CloudProject
 	for i := range projects {
 		c := &projects[i]
-		if used[c.ID] || !fits(c) {
+		if used[c.ID] || reserved[c.ID] || !fits(c) {
 			continue
 		}
 		switch {
@@ -260,7 +271,7 @@ func matchProject(p *Project, managedBy string, projects []CloudProject, used ma
 		if len(managed) == 1 {
 			return managed[0], false, nil
 		}
-		return nil, false, fmt.Errorf("projects.%s: %d cloud projects for %s carry this file's marker; delete the extra ones", p.Key, len(managed), what)
+		return nil, false, fmt.Errorf("projects.%s: %d cloud projects for %s carry this file's marker; set id: to the one this file manages, or delete the extra ones", p.Key, len(managed), what)
 	case len(free) == 1:
 		return free[0], true, nil
 	case len(free) > 1:
@@ -268,7 +279,7 @@ func matchProject(p *Project, managedBy string, projects []CloudProject, used ma
 		if len(named) == 1 {
 			return named[0], true, nil
 		}
-		return nil, false, fmt.Errorf("projects.%s: %d cloud projects use %s; set name: to the one this file manages", p.Key, len(free), what)
+		return nil, false, fmt.Errorf("projects.%s: %d cloud projects use %s with the name %q; set id: to the one this file manages (ao export writes it)", p.Key, len(free), what, p.DisplayName())
 	case len(foreign) > 0:
 		return nil, false, fmt.Errorf("projects.%s: the cloud project for %s is managed by another file (%s); edit that file, or clear its marker to move it here", p.Key, what, foreign[0].ManagedBy)
 	}
@@ -519,4 +530,34 @@ func (c Change) AdminFields() []string {
 		}
 	}
 	return out
+}
+
+// matchProjectID matches a file project pinned by id: that cloud project or
+// none. It must still be the kind of project the entry describes.
+func matchProjectID(p *Project, managedBy string, projects []CloudProject, used map[string]bool) (*CloudProject, bool, error) {
+	for i := range projects {
+		c := &projects[i]
+		if c.ID != p.ID {
+			continue
+		}
+		switch {
+		case used[c.ID]:
+			return nil, false, fmt.Errorf("projects.%s: id %s is named by another entry too", p.Key, p.ID)
+		case p.Standalone != c.Standalone || (!p.Standalone && c.Repo != p.Repo):
+			return nil, false, fmt.Errorf("projects.%s: cloud project %s is not this entry's (it is %s)", p.Key, p.ID, describeCloudProject(c))
+		case managedBy != "" && c.ManagedBy == managedBy:
+			return c, false, nil
+		case c.ManagedBy == "":
+			return c, true, nil
+		}
+		return nil, false, fmt.Errorf("projects.%s: cloud project %s is managed by another file (%s); edit that file, or clear its marker to move it here", p.Key, p.ID, c.ManagedBy)
+	}
+	return nil, false, fmt.Errorf("projects.%s: no cloud project has id %s; remove id: to create one", p.Key, p.ID)
+}
+
+func describeCloudProject(c *CloudProject) string {
+	if c.Standalone {
+		return fmt.Sprintf("standalone %q", c.Name)
+	}
+	return c.Repo
 }

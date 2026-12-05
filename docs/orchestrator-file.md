@@ -108,6 +108,7 @@ letters, digits, `-` and `_`, and are at most 63 characters.
 | `repo` | The GitHub repository, such as `github.com/acme/api` (`https://` and `.git` are accepted). AO's GitHub App must reach it. |
 | `standalone` | `true` for a project with no repository. Set `repo` or `standalone`, not both. |
 | `name` | The cloud project's display name. Default: the key. Standalone projects are matched by it. |
+| `id` | Pins the entry to one cloud project, by its id. Only needed when several cloud projects share the repository (standalone: the name) and the name; `ao export` writes it then. |
 | `branch` | The branch sessions start from. Default: the repository's default branch. |
 | `harness` | `claude-code`, `codex`, `cursor` or `opencode`: the worker agent. |
 | `model`, `effort` | The worker's model and reasoning effort (`low`, `medium`, `high`, `xhigh`, `max`). |
@@ -198,7 +199,9 @@ and Cleanup commands, environment variable names (never values), schedules
 agents (one-off sessions) are left out. A model the harness does not offer (or
 an effort the model does not take) is left out with a comment, so the file
 always validates. `--json` prints the file as `orchestrator.json`; an `--out`
-ending in `.json` writes that form.
+ending in `.json` writes that form. Projects it could not tell apart by repository and
+name get `id:`. What another orchestrator file manages (it carries that file's
+`managedBy`) is left out, with a note at the top: change it in that file.
 
 ### ao plan
 
@@ -214,9 +217,11 @@ ending in `.json` writes that form.
 and the environment variables a project needs that the cloud project does not
 have yet, with the command to set each. It writes nothing.
 
-How resources match: first by this file's marker (see `managedBy`), then a
-project made by hand from the same repository (a standalone one by name), an
-automation made by hand in the same project with the same name. Only the
+How resources match: a project with `id:` matches that cloud project only.
+Otherwise first by this file's marker (see `managedBy`), then a project made by
+hand from the same repository (a standalone one by name; with several, the one
+with the same name), an automation made by hand in the same project with the
+same name. Only the
 fields the file sets are compared; a field the file leaves out is not managed.
 A resource another file manages is never taken over: the plan stops with exit 3.
 
