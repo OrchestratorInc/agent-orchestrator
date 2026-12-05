@@ -24,6 +24,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	previewutil "github.com/aoagents/agent-orchestrator/backend/internal/preview"
+	"github.com/aoagents/agent-orchestrator/backend/internal/webhook"
 )
 
 type gateFixture struct {
@@ -528,5 +529,47 @@ func TestCheckSaysWhatTheGateWouldDoAndRunsNothing(t *testing.T) {
 	}
 	if len(f.bodies) != 0 {
 		t.Errorf("a check reached a handler: %q", f.bodies)
+	}
+}
+
+type fakeWebhooks struct{ saved webhook.Config }
+
+func (f *fakeWebhooks) Config() (webhook.Config, bool, error) { return f.saved, f.saved.URL != "", nil }
+func (f *fakeWebhooks) Save(c webhook.Config) error           { f.saved = c; return nil }
+func (f *fakeWebhooks) Remove() error                         { f.saved = webhook.Config{}; return nil }
+func (f *fakeWebhooks) Test(context.Context) (int, error)     { return http.StatusOK, nil }
+
+func TestWebhookRoutesServeOnlyTheUser(t *testing.T) {
+	registry, err := access.LoadRegistry(access.TokensPath(t.TempDir()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant, _ := access.NewGrant(access.LevelManage, nil, time.Time{})
+	_, secret, err := registry.Create("manager", grant, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	hooks := &fakeWebhooks{}
+	router := NewRouterWithControl(config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, APIDeps{Access: registry, Webhook: hooks}, ControlDeps{})
+	put := func(header, value string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPut, "/api/v1/webhook", strings.NewReader(`{"url":"https://x.example/hook","key":"secret-key"}`))
+		if header != "" {
+			req.Header.Set(header, value)
+		}
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		return w
+	}
+	if w := put("Authorization", "Bearer "+secret); w.Code != 403 || !strings.Contains(w.Body.String(), "GRANT_REFUSED") {
+		t.Errorf("a manage token: %d %s, want 403 GRANT_REFUSED", w.Code, w.Body)
+	}
+	if w := put(caller.Header, "api-1"); w.Code != 403 || !strings.Contains(w.Body.String(), "WEBHOOK_REQUIRES_USER") {
+		t.Errorf("an agent's CLI: %d %s, want 403 WEBHOOK_REQUIRES_USER", w.Code, w.Body)
+	}
+	if hooks.saved.URL != "" {
+		t.Fatalf("an agent saved the webhook: %+v", hooks.saved)
+	}
+	if w := put("", ""); w.Code != 200 || strings.Contains(w.Body.String(), "secret-key") || hooks.saved.Key != "secret-key" {
+		t.Errorf("the user: %d %s, saved %+v", w.Code, w.Body, hooks.saved)
 	}
 }

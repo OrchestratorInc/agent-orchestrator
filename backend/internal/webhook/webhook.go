@@ -119,11 +119,11 @@ type Payload struct {
 	CreatedAt  time.Time `json:"createdAt"`
 }
 
-func payloadFor(rec domain.NotificationRecord, hostID string) Payload {
+func payloadFor(rec domain.NotificationRecord) Payload {
 	p := Payload{
 		ID: rec.ID, Type: string(rec.Type), Title: rec.Title, Body: rec.Body,
 		SessionID: string(rec.SessionID), ProjectID: string(rec.ProjectID), PRURL: rec.PRURL,
-		HostID: hostID, CreatedAt: rec.CreatedAt.UTC(),
+		CreatedAt: rec.CreatedAt.UTC(),
 	}
 	if rec.Type == domain.NotificationBrowserApproval {
 		p.ApprovalID = approvalnotify.ApprovalID(rec.SourceKey)
@@ -143,6 +143,7 @@ type Dispatcher struct {
 	log     *slog.Logger
 	client  *http.Client
 	retries []time.Duration
+	agent   chan Payload
 }
 
 // NewDispatcher builds a dispatcher that reads the webhook from dataDir.
@@ -157,6 +158,49 @@ func NewDispatcher(dataDir, hostID string, log *slog.Logger) *Dispatcher {
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
 		retries: []time.Duration{2 * time.Second, 10 * time.Second, 30 * time.Second},
+		agent:   make(chan Payload, 64),
+	}
+}
+
+const (
+	typeAgentFinished = "agent_finished"
+	typeAgentFailed   = "agent_failed"
+	typeAgentStopped  = "agent_stopped"
+)
+
+// TurnEnded queues an agent_finished or agent_failed event. It never blocks.
+func (d *Dispatcher) TurnEnded(rec domain.SessionRecord, failed bool) {
+	typ, title := typeAgentFinished, displayName(rec)+" finished its turn"
+	if failed {
+		typ, title = typeAgentFailed, displayName(rec)+"'s turn failed"
+	}
+	d.queue(agentPayload(rec, typ, title, rec.Activity.LastActivityAt))
+}
+
+// SessionStopped queues an agent_stopped event. It never blocks.
+func (d *Dispatcher) SessionStopped(rec domain.SessionRecord) {
+	d.queue(agentPayload(rec, typeAgentStopped, displayName(rec)+" was stopped", time.Now()))
+}
+
+func displayName(rec domain.SessionRecord) string {
+	if rec.DisplayName != "" {
+		return rec.DisplayName
+	}
+	return string(rec.ID)
+}
+
+func agentPayload(rec domain.SessionRecord, typ, title string, at time.Time) Payload {
+	return Payload{
+		ID: fmt.Sprintf("%s-%s-%d", typ, rec.ID, at.UnixNano()), Type: typ, Title: title,
+		SessionID: string(rec.ID), ProjectID: string(rec.ProjectID), CreatedAt: at.UTC(),
+	}
+}
+
+func (d *Dispatcher) queue(p Payload) {
+	select {
+	case d.agent <- p:
+	default:
+		d.log.Warn("webhook queue full; event dropped", "type", p.Type, "session", p.SessionID)
 	}
 }
 
@@ -172,20 +216,24 @@ func (d *Dispatcher) Run(ctx context.Context, sub Subscriber) {
 			if !ok {
 				return
 			}
-			if event.Kind != domain.NotificationCreated {
-				continue
+			if event.Kind == domain.NotificationCreated {
+				d.send(ctx, payloadFor(event.Record))
 			}
-			cfg, set, err := load(d.dataDir)
-			if err != nil {
-				d.log.Warn("webhook not loaded", "err", err)
-				continue
-			}
-			if !set {
-				continue
-			}
-			p := payloadFor(event.Record, d.hostID)
-			go d.deliver(ctx, cfg, p)
+		case p := <-d.agent:
+			d.send(ctx, p)
 		}
+	}
+}
+
+func (d *Dispatcher) send(ctx context.Context, p Payload) {
+	p.HostID = d.hostID
+	cfg, set, err := load(d.dataDir)
+	if err != nil {
+		d.log.Warn("webhook not loaded", "err", err)
+		return
+	}
+	if set {
+		go d.deliver(ctx, cfg, p)
 	}
 }
 

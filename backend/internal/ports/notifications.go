@@ -51,3 +51,10 @@ type NotificationResolution struct {
 	SourceKey  string
 	ResolvedAt time.Time
 }
+
+// AgentEvents hears session transitions that only the notification webhook
+// sends. Implementations must not block.
+type AgentEvents interface {
+	TurnEnded(rec domain.SessionRecord, failed bool)
+	SessionStopped(rec domain.SessionRecord)
+}

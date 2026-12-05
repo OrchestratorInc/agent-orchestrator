@@ -4269,6 +4269,12 @@ func (c *Controller) afterProject(ctx context.Context, event ports.ChatEvent, pr
 		}
 		activityState := domain.ActivityIdle
 		activityEvent := "chat.turn.completed"
+		switch settledTurnState(event) {
+		case domain.TurnStateFailed:
+			activityEvent = "chat.turn.failed"
+		case domain.TurnStateInterrupted:
+			activityEvent = "chat.turn.interrupted"
+		}
 		if reauthRequired {
 			activityState = domain.ActivityWaitingInput
 			activityEvent = "chat.account.reauth"

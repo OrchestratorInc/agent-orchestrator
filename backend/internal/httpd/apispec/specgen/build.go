@@ -3808,6 +3808,7 @@ func webhookOperations() []operation {
 			resps: []respUnit{
 				{http.StatusOK, controllers.WebhookResponse{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusForbidden, envelope.APIError{}},
 				{http.StatusNotImplemented, envelope.APIError{}},
 			},
 		},
@@ -3819,6 +3820,7 @@ func webhookOperations() []operation {
 				{http.StatusOK, controllers.WebhookResponse{}},
 				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusForbidden, envelope.APIError{}},
 				{http.StatusNotImplemented, envelope.APIError{}},
 			},
 		},
@@ -3828,6 +3830,7 @@ func webhookOperations() []operation {
 			resps: []respUnit{
 				{http.StatusNoContent, nil},
 				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusForbidden, envelope.APIError{}},
 				{http.StatusNotImplemented, envelope.APIError{}},
 			},
 		},
@@ -3837,6 +3840,7 @@ func webhookOperations() []operation {
 			resps: []respUnit{
 				{http.StatusOK, controllers.WebhookTestResponse{}},
 				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusForbidden, envelope.APIError{}},
 				{http.StatusNotImplemented, envelope.APIError{}},
 			},
 		},

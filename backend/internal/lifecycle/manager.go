@@ -255,6 +255,7 @@ type Manager struct {
 	// nudges become no-ops but the reducer still runs.
 	guard         *sessionguard.Guard
 	notifications notificationSink
+	agentEvents   ports.AgentEvents
 	// completionTerminator is late-bound because Session Manager itself depends
 	// on this lifecycle reducer. It is required before the SCM observer starts.
 	completionTerminator sessionTerminator
@@ -1189,6 +1190,7 @@ retryProjection:
 		if ender, ok := gate.(interface{ SessionTurnEnded(domain.SessionRecord) }); ok {
 			ender.SessionTurnEnded(next)
 		}
+		m.reportTurnEnd(next, s.Event)
 	}
 	for _, ev := range waitingEvents {
 		m.emitTelemetry(ctx, ev)

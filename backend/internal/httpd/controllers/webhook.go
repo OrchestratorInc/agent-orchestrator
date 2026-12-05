@@ -22,7 +22,7 @@ type WebhookService interface {
 }
 
 // WebhookController owns the /webhook routes. It never returns the URL's path
-// or the key.
+// or the key, and refuses agents: the webhook receives every event.
 type WebhookController struct {
 	Svc WebhookService
 }
@@ -36,16 +36,14 @@ func (c *WebhookController) Register(r chi.Router) {
 }
 
 func (c *WebhookController) get(w http.ResponseWriter, r *http.Request) {
-	if c.Svc == nil {
-		apispec.NotImplemented(w, r, "GET", "/api/v1/webhook")
+	if !c.allowed(w, r, "GET", "/api/v1/webhook") {
 		return
 	}
 	c.writeView(w, r)
 }
 
 func (c *WebhookController) put(w http.ResponseWriter, r *http.Request) {
-	if c.Svc == nil {
-		apispec.NotImplemented(w, r, "PUT", "/api/v1/webhook")
+	if !c.allowed(w, r, "PUT", "/api/v1/webhook") {
 		return
 	}
 	var req PutWebhookRequest
@@ -65,8 +63,7 @@ func (c *WebhookController) put(w http.ResponseWriter, r *http.Request) {
 }
 
 func (c *WebhookController) remove(w http.ResponseWriter, r *http.Request) {
-	if c.Svc == nil {
-		apispec.NotImplemented(w, r, "DELETE", "/api/v1/webhook")
+	if !c.allowed(w, r, "DELETE", "/api/v1/webhook") {
 		return
 	}
 	if err := c.Svc.Remove(); err != nil {
@@ -77,8 +74,7 @@ func (c *WebhookController) remove(w http.ResponseWriter, r *http.Request) {
 }
 
 func (c *WebhookController) test(w http.ResponseWriter, r *http.Request) {
-	if c.Svc == nil {
-		apispec.NotImplemented(w, r, "POST", "/api/v1/webhook/test")
+	if !c.allowed(w, r, "POST", "/api/v1/webhook/test") {
 		return
 	}
 	status, err := c.Svc.Test(r.Context())
@@ -91,6 +87,19 @@ func (c *WebhookController) test(w http.ResponseWriter, r *http.Request) {
 		resp.Error = err.Error()
 	}
 	envelope.WriteJSON(w, http.StatusOK, resp)
+}
+
+func (c *WebhookController) allowed(w http.ResponseWriter, r *http.Request, method, path string) bool {
+	if fromAgent(r) {
+		envelope.WriteAPIError(w, r, http.StatusForbidden, "forbidden", "WEBHOOK_REQUIRES_USER",
+			"Only the user or a paired remote can read or change the notification webhook", nil)
+		return false
+	}
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, method, path)
+		return false
+	}
+	return true
 }
 
 func (c *WebhookController) writeView(w http.ResponseWriter, r *http.Request) {

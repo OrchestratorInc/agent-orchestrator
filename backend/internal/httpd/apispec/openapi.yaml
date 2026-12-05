@@ -20435,6 +20435,12 @@ paths:
       responses:
         "204":
           description: No Content
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
         "500":
           content:
             application/json:
@@ -20459,6 +20465,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/WebhookResponse'
           description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
         "500":
           content:
             application/json:
@@ -20495,6 +20507,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
         "500":
           content:
             application/json:
@@ -20520,6 +20538,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/WebhookTestResponse'
           description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
         "404":
           content:
             application/json:

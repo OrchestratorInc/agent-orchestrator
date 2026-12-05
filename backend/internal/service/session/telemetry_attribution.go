@@ -85,6 +85,9 @@ func (s *Service) recordKilled(ctx context.Context, before domain.SessionRecord,
 		return
 	}
 	s.delivery.SessionEnded(ctx, before, deliverytelemetry.EndKilled)
+	if s.agentEvents != nil {
+		s.agentEvents.SessionStopped(before)
+	}
 }
 
 // recordKillOutcome reports a kill that ended a live session. Teardown can

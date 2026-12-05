@@ -72,7 +72,7 @@ func (r *receiver) wait(t *testing.T, n int) []hit {
 	return append([]hit(nil), r.hits...)
 }
 
-func start(t *testing.T, cfg *Config) hub {
+func start(t *testing.T, cfg *Config) (*Dispatcher, hub) {
 	t.Helper()
 	h := make(hub, 8)
 	d := NewDispatcher(t.TempDir(), "host-1", nil)
@@ -85,7 +85,7 @@ func start(t *testing.T, cfg *Config) hub {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	go d.Run(ctx, h)
-	return h
+	return d, h
 }
 
 func created(id string, typ domain.NotificationType) domain.NotificationEvent {
@@ -96,7 +96,7 @@ func created(id string, typ domain.NotificationType) domain.NotificationEvent {
 
 func TestDeliversEachCreatedNotificationOnce(t *testing.T) {
 	r, srv := newReceiver(t)
-	h := start(t, &Config{URL: srv.URL + "/hook", Key: "k1"})
+	_, h := start(t, &Config{URL: srv.URL + "/hook", Key: "k1"})
 	h <- domain.NotificationEvent{Kind: domain.NotificationResolved, Record: domain.NotificationRecord{ID: "n0"}}
 	h <- created("n1", domain.NotificationNeedsInput)
 	hits := r.wait(t, 1)
@@ -107,7 +107,7 @@ func TestDeliversEachCreatedNotificationOnce(t *testing.T) {
 
 func TestRetriesServerErrorsWithTheSameIDButNotClientErrors(t *testing.T) {
 	r, srv := newReceiver(t, 503, 429, 200, 400)
-	h := start(t, &Config{URL: srv.URL})
+	_, h := start(t, &Config{URL: srv.URL})
 	h <- created("n1", domain.NotificationPRMerged)
 	hits := r.wait(t, 3)
 	h <- created("n2", domain.NotificationPRMerged)
@@ -126,7 +126,7 @@ func TestRetriesServerErrorsWithTheSameIDButNotClientErrors(t *testing.T) {
 
 func TestSendsNothingWithoutAWebhook(t *testing.T) {
 	r, _ := newReceiver(t)
-	h := start(t, nil)
+	_, h := start(t, nil)
 	h <- created("n1", domain.NotificationNeedsInput)
 	r.wait(t, 0)
 }
@@ -174,5 +174,28 @@ func TestFailedPostDoesNotRevealTheURL(t *testing.T) {
 	_, err := d.Test(context.Background())
 	if err == nil || strings.Contains(err.Error(), "secret-path") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestSendsAgentEventsWithTheHost(t *testing.T) {
+	r, srv := newReceiver(t)
+	d, _ := start(t, &Config{URL: srv.URL})
+	rec := domain.SessionRecord{ID: "s-1", ProjectID: "p", DisplayName: "fix-login", Activity: domain.Activity{LastActivityAt: time.Unix(200, 0)}}
+	d.TurnEnded(rec, false)
+	d.TurnEnded(rec, true)
+	d.SessionStopped(rec)
+	hits := r.wait(t, 3)
+	got := map[string]Payload{}
+	for _, x := range hits {
+		got[x.body.Type] = x.body
+	}
+	if p := got[typeAgentFinished]; p.Title != "fix-login finished its turn" || p.HostID != "host-1" || p.SessionID != "s-1" || !p.CreatedAt.Equal(time.Unix(200, 0)) {
+		t.Fatalf("finished = %+v", p)
+	}
+	if p := got[typeAgentFailed]; p.Title != "fix-login's turn failed" || p.ID == got[typeAgentFinished].ID {
+		t.Fatalf("failed = %+v", p)
+	}
+	if p := got[typeAgentStopped]; p.Title != "fix-login was stopped" || p.ProjectID != "p" {
+		t.Fatalf("stopped = %+v", p)
 	}
 }
