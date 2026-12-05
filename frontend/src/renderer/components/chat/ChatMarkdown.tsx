@@ -34,6 +34,7 @@ import {
 	useMemo,
 	useRef,
 	useState,
+	type ComponentPropsWithRef,
 	type MouseEvent as ReactMouseEvent,
 	type ReactNode,
 } from "react";
@@ -80,13 +81,16 @@ import {
 	normalizeWorkspaceFileReference,
 	workspaceFileOpenTarget,
 	workspaceFileReferenceLine,
+	createWorkspaceDirLookup,
+	namedPath,
 } from "../../lib/workspace-file-path";
 import { HighlightedCode } from "./HighlightedCode";
 import { MermaidBlock } from "./MermaidBlock";
 import { formulaHtml, MathFormula, useKatex } from "./MathFormula";
 import { CopyButton } from "./CopyButton";
 import { CHAT_BOX_CLASS, ChatBoxHeader } from "./ChatBox";
-import { FileChip } from "./ChatFileIcon";
+import { ChatFileIcon, FileChip } from "./ChatFileIcon";
+import { WorkspaceEntryIcon } from "../WorkspaceEntryIcon";
 import { ChatImage, ChatImageGallery, ChatImageLinkScope, isImageOnlyParagraph } from "./ChatImage";
 import "./code-theme.css";
 import { MOTION_MS } from "@/lib/motion";
@@ -118,6 +122,8 @@ const InsideMarkdownLink = createContext(false);
 /** Inside a link to an artifact: its name reads in the UI font, as everywhere else artifacts are named. */
 const InsideArtifactLink = createContext(false);
 const SafeOriginContent = createContext(false);
+/** Images read as their alt text and load nothing; links and code keep their chips. */
+const InertImages = createContext(false);
 const REMOTE_PREVIEW_UNAVAILABLE = "This link points to the remote host. Preview is unavailable on this device.";
 const OpenChatLink = createContext<{
 	sessionId?: string;
@@ -131,7 +137,8 @@ const OpenChatLink = createContext<{
 	openPullRequest?: (url: string) => boolean;
 	workspacePaths: string[];
 	findFile: (reference: string) => string | undefined;
-}>({ workspacePaths: [], findFile: () => undefined });
+	findDir: (reference: string) => boolean;
+}>({ workspacePaths: [], findFile: () => undefined, findDir: () => false });
 const EMPTY_WORKSPACE_PATHS: string[] = [];
 const EMPTY_LINK_WORKSPACES: WorkspaceSummary[] = [];
 /**
@@ -185,13 +192,14 @@ export function ChatLinkProvider({
 	const openSession = useLatestCallback((url: string) => onSessionLinkOpen?.(url));
 	const openPullRequest = useLatestCallback((url: string) => onPullRequestOpen?.(url) ?? false);
 	const findFile = useMemo(() => createWorkspaceFileLookup(workspacePaths), [workspacePaths]);
+	const findDir = useMemo(() => createWorkspaceDirLookup(workspacePaths), [workspacePaths]);
 	const canOpenLink = Boolean(onLinkOpen);
 	const canOpenFile = Boolean(onFileOpen);
 	const canOpenSession = Boolean(onSessionLinkOpen);
 	const canOpenPullRequest = Boolean(onPullRequestOpen);
 	const value = useMemo(
-		() => ({ sessionId, open: canOpenLink ? openLink : undefined, openFile: canOpenFile ? openFile : undefined, openSession: canOpenSession ? openSession : undefined, openPullRequest: canOpenPullRequest ? openPullRequest : undefined, remoteHost, hostLocalLinks, sessionLinkHostId, sessionLinkSourceKind, workspacePaths, findFile }),
-		[sessionId, canOpenLink, canOpenFile, canOpenSession, canOpenPullRequest, openLink, openFile, openSession, openPullRequest, remoteHost, hostLocalLinks, sessionLinkHostId, sessionLinkSourceKind, workspacePaths, findFile],
+		() => ({ sessionId, open: canOpenLink ? openLink : undefined, openFile: canOpenFile ? openFile : undefined, openSession: canOpenSession ? openSession : undefined, openPullRequest: canOpenPullRequest ? openPullRequest : undefined, remoteHost, hostLocalLinks, sessionLinkHostId, sessionLinkSourceKind, workspacePaths, findFile, findDir }),
+		[sessionId, canOpenLink, canOpenFile, canOpenSession, canOpenPullRequest, openLink, openFile, openSession, openPullRequest, remoteHost, hostLocalLinks, sessionLinkHostId, sessionLinkSourceKind, workspacePaths, findFile, findDir],
 	);
 	const pathMenuValue = useMemo(
 		() => ({ sessionId, remote: Boolean(remoteHost || sessionLinkHostId || sessionLinkSourceKind === "cloud") }),
@@ -238,6 +246,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 	muted = false,
 	className,
 	safeOrigin = false,
+	inertImages = false,
 	remarkPlugins,
 	rehypePlugins,
 }: {
@@ -251,6 +260,8 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 	muted?: boolean;
 	className?: string;
 	safeOrigin?: boolean;
+	/** Images show their alt text and load nothing: another session's steer, until the reader opens it. */
+	inertImages?: boolean;
 	/** Run after the built-in plugins; keep the array stable, a new one re-parses the text. */
 	remarkPlugins?: Options["remarkPlugins"];
 	rehypePlugins?: Options["rehypePlugins"];
@@ -267,6 +278,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 
 	return (
 		<SafeOriginContent.Provider value={safeOrigin}>
+			<InertImages.Provider value={inertImages}>
 			<div
 				className={cn(
 					"chat-md leading-[1.58]",
@@ -283,6 +295,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 					</Markdown>
 				)}
 			</div>
+			</InertImages.Provider>
 		</SafeOriginContent.Provider>
 	);
 });
@@ -610,6 +623,9 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 	const pullRequest = href && !sessionLink && !linksImage(node) ? parsePullRequestLink(href) : undefined;
 	const text = labelText ?? hastLinkText(node);
 	const chip = pullRequest && href && text !== undefined ? pullRequestChipLabel(href, text) : undefined;
+	// A link to a workspace file reads as that file's chip, as its name in inline code does:
+	// the file's icon, then the link's words (its path, when it has none of its own).
+	const fileChip = Boolean(openInFiles && href && !sessionLink && !isWebLink(href) && !className && !chip && !linksImage(node));
 	return (
 		<AppLink
 			href={href}
@@ -653,9 +669,14 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 			}}
 			target="_blank"
 			rel="noreferrer noopener"
-			className={chip ? PULL_REQUEST_CHIP_CLASS : className ?? MARKDOWN_LINK_CLASS}
+			data-chat-chip={fileChip ? "" : undefined}
+			className={chip ? PULL_REQUEST_CHIP_CLASS : fileChip ? "group mx-0.5 inline rounded no-underline" : className ?? MARKDOWN_LINK_CLASS}
 		>
-			{chip && href ? <PullRequestChipContent href={href} repo={chip.repo} number={chip.number} /> : (
+			{chip && href ? <PullRequestChipContent href={href} repo={chip.repo} number={chip.number} /> : fileChip ? (
+				<FileChip path={filePath ?? openInFiles!}>
+					<InsideMarkdownLink.Provider value>{children}</InsideMarkdownLink.Provider>
+				</FileChip>
+			) : (
 				<>
 					{href && !sessionLink && isWebLink(href) && !linksImage(node) ? <InlineLinkFavicon href={href} /> : null}
 					<ChatImageLinkScope>
@@ -675,7 +696,9 @@ export function SessionLabelLink({ href, children, className, preview }: { href:
 }
 
 function MarkdownImage({ src, alt }: { src?: string | Blob; alt?: string }) {
-	if (useContext(SafeOriginContent)) return <span className="text-muted-foreground">{alt || (typeof src === "string" ? src : "")}</span>;
+	const safeOrigin = useContext(SafeOriginContent);
+	const inert = useContext(InertImages);
+	if (safeOrigin || inert) return <span className="text-muted-foreground">{alt || (typeof src === "string" ? src : "")}</span>;
 	const { remoteHost } = useContext(OpenChatLink);
 	if (remoteHost && typeof src === "string" && isHostLocalWebLink(src)) {
 		return <span className="text-muted-foreground" title={REMOTE_PREVIEW_UNAVAILABLE}>{alt || src}</span>;
@@ -828,9 +851,28 @@ function InlineSessionReference({ id, node, fallback }: { id: string; node?: Has
 	}, [href, title, id, fallback, node]);
 }
 
+/**
+ * A named file or folder this chat cannot open: its icon and name on the plain code
+ * surface, in the primary text colour. Not a button, and never the file tint, which
+ * marks a name that opens.
+ */
+function NamedPathChip({ named, children, className, ...props }: ComponentPropsWithRef<"span"> & { named: NonNullable<ReturnType<typeof namedPath>> }) {
+	// The path menu's trigger hands its ref and right-click handler to this span.
+	return (
+		<span {...props} data-named-path={named.kind} className={cn("mx-0.5 rounded bg-surface py-[2px] pr-[5px] pl-1 font-mono text-xs text-card-foreground", className)}>
+			{named.kind === "dir" ? (
+				<WorkspaceEntryIcon kind="dir" name={named.name} className="mr-[5px] inline-block size-3.5 align-[-2px]" />
+			) : (
+				<ChatFileIcon path={named.iconPath} className="mr-[5px] align-[-2px]" />
+			)}
+			{children}
+		</span>
+	);
+}
+
 function InlineCode({ children, className, node }: { children?: ReactNode; className?: string; node?: HastElement }) {
 	const positions = excerptElementProps(node);
-	const { openSession } = useContext(OpenChatLink);
+	const { openSession, findDir } = useContext(OpenChatLink);
 	const safeOrigin = useContext(SafeOriginContent);
 	const insideLink = useContext(InsideMarkdownLink);
 	const insideArtifactLink = useContext(InsideArtifactLink);
@@ -849,9 +891,13 @@ function InlineCode({ children, className, node }: { children?: ReactNode; class
 	if (insideLink) return code;
 	if (!file) {
 		if (!safeOrigin && openSession && text && /^[^\s/\\]+-\d+$/u.test(text)) return <InlineSessionReference id={text} node={node} fallback={code} />;
-		if (text?.includes("/") && openSession) return <ArtifactPathCode text={text} unlisted={code}>{name}</ArtifactPathCode>;
+		// A file or folder name that opens nothing here (missing, shared by two
+		// files, cut short, a folder) still wears its icon, on a plain chip.
+		const named = text ? namedPath(text, findDir) : undefined;
+		const plain = named ? <NamedPathChip named={named}><code {...positions} data-excerpt-kind="inline-code" className="[overflow-wrap:anywhere]">{children}</code></NamedPathChip> : code;
+		if (text?.includes("/") && openSession) return <ArtifactPathCode text={text} unlisted={plain}>{name}</ArtifactPathCode>;
 		const path = text ? explicitWorkspaceFilePath(text) : undefined;
-		return path ? <ChatPathMenu path={path}>{code}</ChatPathMenu> : code;
+		return path ? <ChatPathMenu path={path}>{plain}</ChatPathMenu> : plain;
 	}
 	const openFile = () => file.open(workspaceFileReferenceLine(text ?? ""));
 	// A file this chat can open gets its Files-tree icon on a faint brand wash,
