@@ -199,18 +199,23 @@ export class TrustedInput {
 		}
 	}
 
-	async click(tabId: number, point: Point, options: { clicks?: number; human?: boolean; signal?: AbortSignal } = {}): Promise<InputResult> {
+	async click(tabId: number, point: Point, options: { clicks?: number; human?: boolean; signal?: AbortSignal; binding?: InputBinding } = {}): Promise<InputResult> {
 		this.assertNoDialog(tabId);
 		const clicks = options.clicks ?? 1;
 		return this.withDebugger(
 			tabId,
 			async (send) => {
-				const events: InputEvent[] = this.moveEvents(tabId, point, options.human === true);
-				for (let i = 1; i <= clicks; i++) {
-					events.push(["Input.dispatchMouseEvent", { type: "mousePressed", x: point.x, y: point.y, button: "left", buttons: 1, clickCount: i }]);
-					events.push(["Input.dispatchMouseEvent", { type: "mouseReleased", x: point.x, y: point.y, button: "left", buttons: 0, clickCount: i }]);
+				await options.binding?.verify();
+				try {
+					const events: InputEvent[] = this.moveEvents(tabId, point, options.human === true);
+					for (let i = 1; i <= clicks; i++) {
+						events.push(["Input.dispatchMouseEvent", { type: "mousePressed", x: point.x, y: point.y, button: "left", buttons: 1, clickCount: i }]);
+						events.push(["Input.dispatchMouseEvent", { type: "mouseReleased", x: point.x, y: point.y, button: "left", buttons: 0, clickCount: i }]);
+					}
+					return await this.dispatch(tabId, send, events, options.human === true ? 8 : 0, options.signal, options.binding?.intact);
+				} finally {
+					await options.binding?.settle?.();
 				}
-				return this.dispatch(tabId, send, events, options.human === true ? 8 : 0, options.signal);
 			},
 			options.signal,
 		);

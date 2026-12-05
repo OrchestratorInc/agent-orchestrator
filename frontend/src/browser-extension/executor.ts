@@ -882,20 +882,26 @@ export class Executor {
 
 	private async elementAction(ctx: Context, action: string, ref: string, args: Record<string, unknown>): Promise<unknown> {
 		return this.withPage(ctx, async (page) => {
+			const clicking = action === "click" || action === "dblclick";
+			const binding = clicking && args.approvalBinding !== undefined ? this.inputBinding(ctx, page, args.approvalBinding, ref) : undefined;
 			// A typed line break is an Enter in the field, so an approved type is
 			// bound like a click.
-			if (action === "click" || action === "dblclick" || action === "type") await this.assertApprovalBinding(ctx, page, args.approvalBinding, ref);
+			if (clicking || action === "type") await this.assertApprovalBinding(ctx, page, args.approvalBinding, ref);
 			const trusted = await this.useTrustedInput(ctx, page);
 			let value: unknown;
 			switch (action) {
 				case "click":
 				case "dblclick":
 					if (trusted) {
-						const input = await this.deps.trusted.click(page.tabId, await this.point(ctx, page, ref), {
-							clicks: action === "dblclick" ? 2 : 1,
-							human: args.human === true,
-							signal: ctx.signal,
-						});
+						const point = await this.point(ctx, page, ref);
+						const input = await this.guardedRelease(ctx, page, args.approvalBinding, ref, true, undefined, binding, (guarded) =>
+							this.deps.trusted.click(page.tabId, point, {
+								clicks: action === "dblclick" ? 2 : 1,
+								human: args.human === true,
+								signal: ctx.signal,
+								binding: guarded,
+							}),
+						);
 						value = { clicked: true, ...input };
 					} else {
 						value = await this.content(page, ctx, { op: "click", ref, clicks: action === "dblclick" ? 2 : 1 });
