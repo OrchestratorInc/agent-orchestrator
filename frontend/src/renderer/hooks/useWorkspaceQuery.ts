@@ -622,6 +622,7 @@ export function toCloudWorkspaceSession(
 			...(session.pausedReason ? { pausedReason: session.pausedReason } : {}),
 			startupError: session.startupError,
 			coderWorkspaceUrl: session.coderWorkspaceUrl,
+			...(session.compute ? { compute: session.compute } : {}),
 			...(session.movedAway ? { movedAway: true as const } : {}),
 			...(session.workerEpoch ? { workerEpoch: session.workerEpoch } : {}),
 			...(session.requestedBy ? { requestedBy: session.requestedBy } : {}),

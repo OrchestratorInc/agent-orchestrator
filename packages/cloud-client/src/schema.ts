@@ -2692,7 +2692,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** @description Set the organization's default sandbox provider: the one sessions get when neither the request nor the project picks one (org admins). Only an organization offered more than one provider may set it (409 no_provider_choice otherwise); a provider the deployment does not offer is 403 provider_forbidden. An empty defaultProvider clears the choice. */
+        /** @description Set the organization's default sandbox provider: the one sessions get when neither the request nor the project picks one (org admins). Only an organization offered more than one provider may set it (409 no_provider_choice otherwise); a provider the deployment does not offer is 403 provider_forbidden. An empty defaultProvider clears the choice. With bring-your-own compute (byo_compute), {"defaultProvider": "byo", "computeConnectionId": "<id>"} makes one of the organization's compute connections its default instead, as Coder would be: new projects record it and sessions go there when neither the request nor the project picks one. The connection must be one of the organization's (404 not_found), of a provider it is offered (404 BYO_COMPUTE_DISABLED), and able to run sessions (409 COMPUTE_CONNECTION_INVALID or COMPUTE_NOT_PREPARED). A built-in defaultProvider, or empty, clears the connection; the built-in choice is kept while a connection is the default. An organization with one built-in provider and bring-your-own compute may choose between them. Only organization owners and admins set it, for either kind (403 ORG_ADMIN_REQUIRED). */
         put: operations["putOrgSandboxProvider"];
         post?: never;
         delete?: never;
@@ -2880,7 +2880,7 @@ export interface paths {
         delete: operations["deleteComputeConnection"];
         options?: never;
         head?: never;
-        /** @description Rename a connection, change its non-secret config, or rotate its secrets (organization owners and admins). config and secrets merge by field key: a key left out keeps its stored value. A change to config or secrets returns the connection to unvalidated (and a config change that moves it to another account or region to prepare state none), so it is validated again before new sessions run on it. Sessions already running keep running. */
+        /** @description Rename a connection, change its non-secret config, or rotate its secrets (organization owners and admins). config and secrets merge by field key: a key left out keeps its stored value. A change to config or secrets returns the connection to unvalidated (and a config change that moves it to another account or region to prepare state none), so it is validated again before new sessions run on it. Sessions already running keep running. A change to apiUrl or domain must enter the secrets again (422 validation_error otherwise), so a stored key is never sent to a new address. */
         patch: operations["updateComputeConnection"];
         trace?: never;
     };
@@ -4383,8 +4383,13 @@ export interface components {
             kind?: "personal" | "team" | "enterprise";
         };
         PutOrgSandboxProviderInput: {
-            /** @description A provider from the organization's offering, or empty to clear the choice. */
+            /** @description A provider from the organization's offering, empty to clear the choice, or byo with computeConnectionId to make one of the organization's compute connections the default. */
             defaultProvider: string;
+            /**
+             * Format: uuid
+             * @description The compute connection to make the default, with defaultProvider byo only (400 invalid_request otherwise).
+             */
+            computeConnectionId?: string;
         };
         /** @description How long the caller's Cloud sessions and their conversation content are kept. */
         DataRetention: {
@@ -4509,6 +4514,8 @@ export interface components {
             providers: string[];
             /** @description Provider a session gets when none is chosen. With more than one provider, the organization's own choice (PUT /orgs/{orgId}/sandbox-provider) comes first. Then coder for an organization with the coder capability, freestyle for everyone else, then the deployment default when offered, then the first provider, then empty (no cloud sessions). A new project records this provider, so changing it later moves no existing project. */
             defaultProvider: string;
+            /** @description The organization's compute connection that is its default cloud sandbox (bring-your-own compute), or null: none set, the connection deleted, or bring-your-own compute not offered. defaultProvider stays the built-in default (never byo), which sessions fall back to. Always sent by a control plane that can make a connection the default; absent from older ones. */
+            defaultComputeConnectionId?: string | null;
             /**
              * @description off when the deployment has no Stripe configured or the organization is offered no billed provider; self_serve otherwise. Billed sandboxes need a plan for every organization, contract, internal and grandfathered ones included. contract is no longer sent and is kept for older clients.
              * @enum {string}
@@ -13892,6 +13899,33 @@ export interface operations {
                     "application/json": components["schemas"]["Offering"];
                 };
             };
+            /** @description ORG_ADMIN_REQUIRED for a member who is not an owner or admin; provider_forbidden for a built-in the organization may not use. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description BYO_COMPUTE_DISABLED when bring-your-own compute, or the connection's provider, is not offered to the organization; not_found for a connection that is not the organization's. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description COMPUTE_CONNECTION_INVALID or COMPUTE_NOT_PREPARED when the connection cannot run sessions; no_provider_choice for a built-in choice without one. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };
@@ -14295,7 +14329,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description COMPUTE_CONNECTION_IN_USE. Sessions still run on the connection; end them first. */
+            /** @description COMPUTE_CONNECTION_IN_USE: sessions that have not ended still run on the connection; end them first. COMPUTE_CONNECTION_CLEANING_UP (without force): no session runs on it, but ended sessions' sandboxes are still being removed from the account; details.sandboxesRemaining says how many, and force=true removes the connection anyway, leaving them there. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -15394,6 +15428,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CreditOverflowSetting"];
+                };
+            };
+            /** @description ORG_ADMIN_REQUIRED for a member who is not an owner or admin (only they turn it on or off); forbidden for someone outside the organization. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             default: components["responses"]["Error"];

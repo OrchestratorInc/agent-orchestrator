@@ -44,6 +44,7 @@ import { uploadCloudAttachment } from "../lib/cloud-attachments";
 import { readBlobAsBase64, toWireAttachments } from "../lib/attachment-uploads";
 import { MAX_CLOUD_CP_BINARY_BYTES } from "../../shared/cloud-binary";
 import { reportCloudSessionCreateRequested } from "../lib/cloud-telemetry";
+import { COMPUTE_REFUSAL_CODES, computeRefusalFixedInSettings, computeRefusalText } from "../lib/compute";
 import { rememberStandaloneAgent } from "../lib/cloud-standalone-agents";
 import { cloudDefaultModel, cloudModelLabel, isConcreteModelID, isModelSelectable, modelChoiceLabel, splitClaudeModels, withoutLocalAvailability } from "../lib/agent-model-choices";
 import { collapseModelVariants, findModelVariant, listsModelVariants, pickModelVariant } from "../lib/model-variants";
@@ -271,7 +272,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const [isSubmitting, setIsSubmitting] = useState(false);
 	const [error, setError] = useState<string | undefined>();
 	const [status, setStatus] = useState<string | undefined>();
-	const [errorAction, setErrorAction] = useState<"install-agent" | "choose-branch" | "free-cloud-used" | undefined>();
+	const [errorAction, setErrorAction] = useState<"install-agent" | "choose-branch" | "free-cloud-used" | "open-compute" | "top-up" | undefined>();
 	const [branchOverride, setBranchOverride] = useState("");
 	const [accountPicks, setAccountPicks] = useState<Partial<Record<AgentAccountProvider, string>>>({});
 	useEffect(() => setAccountPicks({}), [hostId]);
@@ -330,7 +331,10 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// Coder projects keep their own New Task dialog and start-up untouched.
 	const isCoderCloudProject = isCloudProject && !isCloudStandalone && projectSandboxProvider(cloudProject?.config, cloudOffering) === CODER_PROVIDER;
 	const isStandalone = projectId === STANDALONE_WORKSPACE_ID;
-	const preferenceContext = hostId ? `${hostId}:${projectId ?? ""}` : projectId ?? "";
+	// The org's own compute (its default cloud sandbox) is fixed in Settings >
+	// Compute, by owners and admins; a role the renderer does not know may try.
+	const computeAdmin = cloudOffering.org?.role === undefined || cloudOffering.canManageBilling;
+	const preferenceContext =hostId ? `${hostId}:${projectId ?? ""}` : projectId ?? "";
 	const persistedPreferences = useMemo(
 		() => readTaskComposerPreferences(preferenceContext),
 		[preferenceContext],
@@ -447,7 +451,8 @@ export function useTaskLaunch({ projectId, hostId }: {
 					void invalidateCloudModelCatalogs(queryClient, { baseUrl: cloudBaseUrl, userId: cloudUserId, orgId: cloudOrg.id, agent: input.agent });
 				}
 				// The code drives the same fallbacks a local create error does ("Create as Terminal").
-				if (err instanceof CloudCpError) throw new TaskCreateError(err.message, err.code, undefined, err.status);
+				// The details word some refusals (what CREDITS_REQUIRED's credits were for).
+				if (err instanceof CloudCpError) throw new TaskCreateError(err.message, err.code, err.details, err.status);
 				// A task with files that left nothing behind is refused as final, to send again.
 				if (err instanceof CloudTaskFilesNeedChatError) throw new TaskCreateError(t("newTask.cloudAttachmentsStartedInTerminal", { defaultValue: err.message }), err.code);
 				if (err instanceof CloudTaskFilesUndeliveredError) throw new TaskCreateError(err.message, err.code);
@@ -1430,6 +1435,15 @@ export function useTaskLaunch({ projectId, hostId }: {
 				} else if (err.code === "BRANCH_ALREADY_EXISTS") {
 					setErrorAction("choose-branch");
 					message = err.message;
+				} else if (err.code && COMPUTE_REFUSAL_CODES.has(err.code)) {
+					// CREDITS_REQUIRED is answered with Top up, worded for what the credits
+					// were for (details.usage). A refusal of the org's own compute keeps
+					// the control plane's message and points an admin to Settings > Compute.
+					const usage = typeof err.details?.usage === "string" ? err.details.usage : undefined;
+					message = err.code === "CREDITS_REQUIRED" ? computeRefusalText(t, err.code, usage) ?? err.message : err.message;
+					setErrorAction(err.code === "CREDITS_REQUIRED"
+						? "top-up"
+						: computeRefusalFixedInSettings(err.code) && computeAdmin ? "open-compute" : undefined);
 				} else if (err.code === "BRANCH_CHECKED_OUT_ELSEWHERE") {
 					if (!isCloudProject && !isStandalone) {
 						setErrorAction("choose-branch");
@@ -1635,6 +1649,13 @@ export function useTaskLaunch({ projectId, hostId }: {
 		errorAction: errorAction === "install-agent" ? {
 			label: t("newTask.openHarnessSettings", { defaultValue: "Open Agents settings" }),
 			onClick: () => openGlobalSettings("harness", { focusAgentId: selectedAgent, ...(hostId ? { hostId } : {}), harnessView: "local", preserveProject: true }),
+		} : errorAction === "open-compute" ? {
+			label: t("compute.openSettings"),
+			onClick: () => openGlobalSettings("compute", { preserveProject: true }),
+		} : errorAction === "top-up" ? {
+			// Not enough credits: Settings > Billing has the balance and Top up.
+			label: t("settings.credits.topUp"),
+			onClick: () => openGlobalSettings("billing", { preserveProject: true }),
 		} : errorAction === "choose-branch" ? {
 			label: t("newTask.chooseNewBranch", { defaultValue: "Choose new branch" }),
 			input: {

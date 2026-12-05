@@ -497,6 +497,23 @@ describe("NewChatPage", () => {
 		expect(chooseBranch).toHaveBeenCalledOnce();
 	});
 
+	it("keeps only the way out when the composer already shows the refused send's reason", async () => {
+		const reason = "Out of usage credits. Tasks on your own compute use credits for orchestration. Ask an admin to add credits, or run on Orchestrator Cloud.";
+		h.launch.mockRejectedValue(Object.assign(new Error(reason), { name: "TaskCreateError", code: "CREDITS_REQUIRED", status: 402 }));
+		const page = renderPage();
+		await act(async () => {
+			await Promise.resolve(h.workspace?.onSend?.("Fix the build", undefined, "cid-1")).catch(() => undefined);
+		});
+		const runOnCloud = vi.fn();
+		h.error = reason;
+		h.errorAction = { label: "Run on Orchestrator Cloud", onClick: runOnCloud };
+		act(() => page.refresh());
+		expect(screen.queryByRole("alert")).toBeNull();
+		expect(screen.queryByText(reason)).toBeNull();
+		fireEvent.click(screen.getByRole("button", { name: "Run on Orchestrator Cloud" }));
+		expect(runOnCloud).toHaveBeenCalledOnce();
+	});
+
 	it("shows the install action after a primary send reports a missing agent", async () => {
 		h.launch.mockRejectedValue(new Error("Agent binary not found"));
 		const page = renderPage();
