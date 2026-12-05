@@ -105,6 +105,7 @@ export function ApiKeysSection({ titleHidden }: { titleHidden?: boolean }) {
 							<Button
 								aria-label={t("settings.apiKeys.revokeLabel", { name: key.name })}
 								className="size-control-sm"
+								disabled={revokeBusy}
 								onClick={() => setRevoking({ key, identity })}
 								size="none"
 								type="button"
