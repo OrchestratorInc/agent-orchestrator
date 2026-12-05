@@ -14,7 +14,7 @@ export { cloudBillingQueryKey };
  * an older control plane reads the same cache entry to learn the billing mode,
  * but only a self-serve org polls it.
  */
-export function useCloudBilling(options: { pollUntil?: number } = {}) {
+export function useCloudBilling(options: { pollUntil?: number; refreshEvery?: number } = {}) {
 	const { status } = useCloudSession();
 	const { client, ready } = useCloudCp();
 	const offering = useCloudOffering();
@@ -26,7 +26,9 @@ export function useCloudBilling(options: { pollUntil?: number } = {}) {
 		staleTime: 30_000,
 		refetchOnWindowFocus: offering.selfServeBilling,
 		refetchInterval: () =>
-			offering.selfServeBilling && options.pollUntil && Date.now() < options.pollUntil ? 5_000 : false,
+			!offering.selfServeBilling ? false
+				: options.pollUntil && Date.now() < options.pollUntil ? 5_000
+				: options.refreshEvery ?? false,
 	});
 	return { ...query, orgId, offering };
 }

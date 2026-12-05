@@ -20365,6 +20365,44 @@ paths:
         for the usage page
       tags:
       - usage
+  /api/v1/usage/report/cloud:
+    post:
+      operationId: getUsageCloudReport
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ControllersUsageCloudReportRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UsageReportResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Price and bucket Cloud usage read from the control plane like local
+        usage, for the usage page
+      tags:
+      - usage
   /api/v1/usage/sessions:
     get:
       operationId: listCompactSessionUsage
@@ -26109,6 +26147,82 @@ components:
           type: string
         secret:
           type: string
+      type: object
+    ControllersUsageCloudHour:
+      properties:
+        cacheCreationInputTokens:
+          format: int64
+          minimum: 0
+          type: integer
+        cacheReadInputTokens:
+          format: int64
+          minimum: 0
+          type: integer
+        harness:
+          type: string
+        hour:
+          format: date-time
+          type: string
+        inputTokens:
+          description: Uncached input.
+          format: int64
+          minimum: 0
+          type: integer
+        model:
+          type: string
+        outputTokens:
+          format: int64
+          minimum: 0
+          type: integer
+        projectId:
+          type: string
+        requests:
+          format: int64
+          minimum: 0
+          type: integer
+        sessionId:
+          type: string
+        sessionTitle:
+          type: string
+        upstream:
+          description: 'The model API: anthropic, openai, chatgpt, openrouter or opencode.'
+          type: string
+      required:
+      - hour
+      - sessionId
+      - upstream
+      - model
+      - requests
+      - inputTokens
+      - cacheCreationInputTokens
+      - cacheReadInputTokens
+      - outputTokens
+      type: object
+    ControllersUsageCloudReportRequest:
+      properties:
+        days:
+          description: Days to read, today included. 1 reads the last 24 hours by
+            hour. Defaults to 7.
+          maximum: 90
+          minimum: 1
+          type: integer
+        hours:
+          description: The control plane's hourly rows (GET /me/token-usage/hours).
+            Rows outside the window are left out.
+          items:
+            $ref: '#/components/schemas/ControllersUsageCloudHour'
+          type: array
+        offset:
+          description: Whole windows to step back. Defaults to 0.
+          minimum: 0
+          type: integer
+        timeZone:
+          description: IANA time zone that days and hours are bucketed in. Defaults
+            to UTC.
+          type: string
+      required:
+      - days
+      - hours
       type: object
     ConversationAccountPayload:
       properties:

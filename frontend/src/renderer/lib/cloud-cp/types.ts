@@ -573,7 +573,7 @@ export interface CloudCpProjectListQuery extends CloudCpListQuery {
 // ---------------------------------------------------------------------------
 
 import type { ChatFileReference, FileAnnotationResolution } from "../../../shared/chat-file-reference";
-import type { AddAgentAccountInput, CloudAgentAccount, SessionAgentAccount } from "../../../../../packages/cloud-client/src/types";
+import type { AddAgentAccountInput, CloudAgentAccount, CloudAgentAccountLimits, CloudAgentAccountLimitWindow, CloudAgentAccountTokenUsage, CloudTokenCounts, CloudTokenUsageByModel, CloudTokenUsageHour, SessionAgentAccount } from "../../../../../packages/cloud-client/src/types";
 import type { ComputeConnection, ComputeProvider, ComputeProviderField, CreateComputeConnectionInput, SessionCompute, SessionFailureOwner, UpdateComputeConnectionInput } from "../../../../../packages/cloud-client/src/types";
 
 // ---------------------------------------------------------------------------
@@ -2339,6 +2339,35 @@ export interface CloudCpAgentAccountsResponse {
 	agentAccounts: CloudCpAgentAccount[];
 }
 
+export type CloudCpTokenCounts = CloudTokenCounts;
+export type CloudCpTokenUsageByModel = CloudTokenUsageByModel;
+export type CloudCpAgentAccountTokenUsage = CloudAgentAccountTokenUsage;
+
+/** GET /me/agent-accounts/token-usage: each account's model tokens in [since, until), by the hour. */
+export interface CloudCpAgentAccountTokenUsageResponse {
+	since: string;
+	until: string;
+	agentAccountTokenUsage: CloudCpAgentAccountTokenUsage[];
+}
+
+export type CloudCpTokenUsageHour = CloudTokenUsageHour;
+
+/** GET /me/token-usage/hours: every hourly row of the caller's accounts' usage in [since, until), per session and model. */
+export interface CloudCpTokenUsageHoursResponse {
+	since: string;
+	until: string;
+	tokenUsageHours: CloudCpTokenUsageHour[];
+}
+
+/** A subscription account's plan usage, as its latest reading reported it. */
+export type CloudCpAgentAccountLimits = CloudAgentAccountLimits;
+export type CloudCpAgentAccountLimitWindow = CloudAgentAccountLimitWindow;
+
+/** GET /me/agent-accounts/limits */
+export interface CloudCpAgentAccountLimitsResponse {
+	agentAccountLimits: CloudCpAgentAccountLimits[];
+}
+
 /** POST /me/agent-accounts and the account's own routes. */
 export interface CloudCpAgentAccountResponse {
 	agentAccount: CloudCpAgentAccount;
@@ -2504,6 +2533,20 @@ export interface CloudCpBillingUsage {
 	activeWorkers: number;
 	runningOrchestrators: number;
 	runningWorkers: number;
+}
+
+/** One local day of an org's session hours. */
+export interface CloudCpDailySessionHours {
+	/** The local day, YYYY-MM-DD. */
+	date: string;
+	sessionHours: number;
+}
+
+/** GET /orgs/{orgId}/billing/usage/daily */
+export interface CloudCpDailyBillingUsage {
+	timeZone: string;
+	/** One entry per local day, oldest first, today last, zero for a day nothing ran. */
+	days: CloudCpDailySessionHours[];
 }
 
 /** GET /orgs/{orgId}/billing */
