@@ -22,6 +22,7 @@ const (
 	linkTestHostKey = "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk"
 	linkFixedHost   = "h-abc.useao.dev"
 	linkQuickHost   = "quick.trycloudflare.com"
+	linkTailnetHost = "build-vm.tail1.ts.net"
 )
 
 // linkFixture fakes the three parties of `ao login` and `ao remote on`: the
@@ -29,7 +30,7 @@ const (
 type linkFixture struct {
 	mu sync.Mutex
 	// Daemon.
-	enabled, loopbackOnly, noPublicTunnel, tunnel, fixed, linked bool
+	enabled, loopbackOnly, noPublicTunnel, tunnel, fixed, linked, useTailscale bool
 	// AO Cloud.
 	listed           string // JSON for the account's hosts
 	fixedAddresses   bool
@@ -112,7 +113,7 @@ func (f *linkFixture) daemon(w http.ResponseWriter, r *http.Request, cloudURL st
 	case "POST /api/v1/mobile/enable-lan-only":
 		f.enabled, f.loopbackOnly, f.noPublicTunnel = true, false, true
 	case "POST /api/v1/mobile/remote-access":
-		if f.enabled {
+		if f.enabled && !f.useTailscale {
 			f.tunnel, f.noPublicTunnel = true, false
 		}
 	case "POST /api/v1/mobile/disable":
@@ -142,8 +143,11 @@ func (f *linkFixture) daemon(w http.ResponseWriter, r *http.Request, cloudURL st
 		}
 		endpoints = append(endpoints, map[string]any{"kind": "tunnel", "host": host, "port": 443, "secure": true})
 	}
+	if f.enabled && f.useTailscale {
+		endpoints = append(endpoints, map[string]any{"kind": "tailscale", "host": linkTailnetHost, "port": 443, "secure": true})
+	}
 	_ = json.NewEncoder(w).Encode(map[string]any{
-		"enabled": f.enabled, "loopbackOnly": f.loopbackOnly, "noPublicTunnel": f.noPublicTunnel, "accountLinked": f.linked, "hostId": "h_vm", "password": "pairing-secret",
+		"enabled": f.enabled, "loopbackOnly": f.loopbackOnly, "noPublicTunnel": f.noPublicTunnel, "useTailscale": f.useTailscale, "accountLinked": f.linked, "hostId": "h_vm", "password": "pairing-secret",
 		"tunnel":    map[string]bool{"supported": true, "running": f.tunnel, "fixed": f.fixed},
 		"endpoints": endpoints,
 	})
@@ -274,6 +278,20 @@ func TestRemoteOnUsesTheQuickTunnelWhenAOCloudCannotMakeTheFixedAddress(t *testi
 				t.Fatalf("output %q waited for a fixed address", out)
 			}
 		})
+	}
+}
+
+func TestRemoteOnListsATailscaleMachineAtItsTailnetAddress(t *testing.T) {
+	f := &linkFixture{enabled: true, noPublicTunnel: true, useTailscale: true, fixedAddresses: true}
+	out, err := f.remoteOn(t, "--label", "build-vm")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.tunnel || len(f.registrations) != 1 || f.registrations[0]["url"] != "https://"+linkTailnetHost {
+		t.Fatalf("tunnel = %v, registrations = %v; want one listing at the tailnet address and no tunnel", f.tunnel, f.registrations)
+	}
+	if strings.Contains(out, "not ready") {
+		t.Fatalf("output %q waited for a tunnel address", out)
 	}
 }
 

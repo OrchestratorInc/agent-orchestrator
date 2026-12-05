@@ -152,7 +152,7 @@ export function useCreateBot() {
 	});
 }
 
-/** Changes a bot's name, colour, objective or settings. Omitted fields stay. */
+/** Changes a bot's name, colour or settings. Omitted fields stay. */
 export function useUpdateBot() {
 	return useBotMutation(async ({ botId, ...body }: UpdateBotInput & { botId: string }) => {
 		const { data, error } = await apiClient.PATCH("/api/v1/bots/{botId}", { params: { path: { botId } }, body });
