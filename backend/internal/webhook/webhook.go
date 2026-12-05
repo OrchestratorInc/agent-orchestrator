@@ -94,7 +94,7 @@ func (d *Dispatcher) Save(c Config) error {
 		return err
 	}
 	if !set || cur != c {
-		d.gen++
+		d.newGeneration()
 	}
 	return nil
 }
@@ -106,8 +106,15 @@ func (d *Dispatcher) Remove() error {
 	if err := os.Remove(path(d.dataDir)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	d.gen++
+	d.newGeneration()
 	return nil
+}
+
+func (d *Dispatcher) newGeneration() {
+	if d.endGen != nil {
+		d.endGen()
+	}
+	d.gen, d.endGen = context.WithCancel(context.Background())
 }
 
 func loopback(host string) bool {
@@ -153,7 +160,8 @@ type Dispatcher struct {
 	retries []time.Duration
 	agent   chan Payload
 	mu      sync.Mutex
-	gen     uint64
+	gen     context.Context
+	endGen  context.CancelFunc
 }
 
 // NewDispatcher builds a dispatcher that reads the webhook from dataDir.
@@ -161,7 +169,7 @@ func NewDispatcher(dataDir, hostID string, log *slog.Logger) *Dispatcher {
 	if log == nil {
 		log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
-	return &Dispatcher{
+	d := &Dispatcher{
 		dataDir: dataDir, hostID: hostID, log: log,
 		client: &http.Client{
 			Timeout:       10 * time.Second,
@@ -170,6 +178,8 @@ func NewDispatcher(dataDir, hostID string, log *slog.Logger) *Dispatcher {
 		retries: []time.Duration{2 * time.Second, 10 * time.Second, 30 * time.Second},
 		agent:   make(chan Payload, 64),
 	}
+	d.newGeneration()
+	return d
 }
 
 const (
@@ -256,12 +266,19 @@ func (d *Dispatcher) send(ctx context.Context, p Payload) {
 	}
 }
 
-func (d *Dispatcher) deliver(ctx context.Context, cfg Config, gen uint64, p Payload) {
+func (d *Dispatcher) deliver(ctx context.Context, cfg Config, gen context.Context, p Payload) {
 	body, err := json.Marshal(p)
 	if err != nil {
 		return
 	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := context.AfterFunc(gen, cancel)
+	defer stop()
 	for attempt := 0; ; attempt++ {
+		if gen.Err() != nil {
+			return
+		}
 		code, err := d.post(ctx, cfg, body)
 		if err == nil && code/100 == 2 {
 			return
@@ -274,12 +291,6 @@ func (d *Dispatcher) deliver(ctx context.Context, cfg Config, gen uint64, p Payl
 		case <-ctx.Done():
 			return
 		case <-time.After(d.retries[attempt]):
-		}
-		d.mu.Lock()
-		changed := d.gen != gen
-		d.mu.Unlock()
-		if changed {
-			return
 		}
 	}
 }
