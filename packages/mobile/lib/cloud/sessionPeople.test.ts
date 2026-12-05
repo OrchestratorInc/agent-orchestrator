@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { orderSessionPeople, personInitials, personName, personStateLabel, sessionPeopleFromLive, sessionPeopleFromParticipants, sessionPeopleLabel, sharedNoticeModel, type SessionPerson } from "./sessionPeople";
+import { listedWriterPlaceholder, orderSessionPeople, personInitials, personName, personStateLabel, sessionPeopleFromLive, sessionPeopleFromParticipants, sessionPeopleLabel, sharedNoticeModel, type SessionPerson } from "./sessionPeople";
 import type { CloudComposerLease, CloudSessionLive, CloudSessionViewer } from "./types";
 
 vi.mock("react-native", () => ({ AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) } }));
@@ -43,6 +43,14 @@ describe("session people", () => {
 			{ userId: "ann", name: "Ann", avatarUrl: "https://example.com/ann.png", present: true, state: "working" },
 			{ userId: ME, name: "Me", present: true, state: "idle" },
 		]);
+	});
+
+	// The field stays locked while someone else writes, before the live state says so.
+	it("names whoever else the lists read as writing, never the reader", () => {
+		expect(listedWriterPlaceholder([person("ann", "working")], ME)).toBe("ANN is writing…");
+		expect(listedWriterPlaceholder([person(ME, "working"), person("bo", "idle")], ME)).toBeUndefined();
+		expect(listedWriterPlaceholder([{ userId: "x", name: "", present: true, state: "working" }], ME)).toBe("Someone is writing…");
+		expect(listedWriterPlaceholder([], ME)).toBeUndefined();
 	});
 
 	it("names people as the desktop's list does", () => {

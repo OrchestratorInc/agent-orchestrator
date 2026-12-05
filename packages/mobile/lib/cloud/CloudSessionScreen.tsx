@@ -77,7 +77,7 @@ import { useComposerLease } from "./useComposerLease";
 import { SharedComposerNotice } from "./SharedComposerNotice";
 import { SessionPeopleStack, showSessionPeople } from "./SessionPeopleStack";
 import { readSessionPeople, useSessionPeople } from "./peopleStore";
-import { sessionPeopleFromLive, sessionPeopleFromParticipants, sessionPeopleLabel } from "./sessionPeople";
+import { listedWriterPlaceholder, sessionPeopleFromLive, sessionPeopleFromParticipants, sessionPeopleLabel } from "./sessionPeople";
 import { useCloudPRSummaries } from "./useCloudPRSummaries";
 import { useSessionContentShown } from "../telemetry/useSessionSurface";
 
@@ -155,6 +155,9 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 	const listedPeople = useSessionPeople(sessionId);
 	const present = useMemo(() => live ? sessionPeopleFromLive(live) : listedPeople ? sessionPeopleFromParticipants(listedPeople) : [], [listedPeople, live]);
 	const others = useMemo(() => present.filter((person) => person.userId !== me), [me, present]);
+	// The lists' word on who holds the turn, until the live state says: someone
+	// else writing keeps the field locked, as their ring above shows.
+	const listedWriter = live ? undefined : listedWriterPlaceholder(present, me);
 	// Fresh on every visit, and there for a session opened from a link before
 	// any list read it; only a shared session has people to read.
 	const peopleShared = isShared || listedPeople !== undefined;
@@ -856,7 +859,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 							// The strip above names the writer and the place in line:
 							// an empty placeholder keeps the field locked without repeating it.
 							: lease.locked ? ""
-							: undefined}
+							: listedWriter}
 					notice={live && me ? <SharedComposerNotice live={live} lease={lease} me={me} /> : undefined}
 					presence={presence}
 					onDraftChange={lease.noteDraft}
