@@ -607,6 +607,30 @@ describe("navigation gestures", () => {
 	});
 });
 
+describe("open orchestrator on project click", () => {
+	beforeEach(() => {
+		window.localStorage.clear();
+		vi.resetModules();
+		useUiStore.setState({ openOrchestratorOnProjectClick: false, projectClickOrchestratorNoticeSeen: false });
+	});
+
+	it("is on by default and persists changes across restarts", async () => {
+		let store = await bootStore();
+		expect(store.getState().openOrchestratorOnProjectClick).toBe(true);
+		expect(store.getState().projectClickOrchestratorNoticeSeen).toBe(false);
+
+		store.getState().setOpenOrchestratorOnProjectClick(false);
+		store.getState().markProjectClickOrchestratorNoticeSeen();
+		expect(window.localStorage.getItem("ao.openOrchestratorOnProjectClick")).toBe("false");
+		expect(window.localStorage.getItem("ao.projectClickOrchestratorNoticeSeen")).toBe("true");
+
+		vi.resetModules();
+		store = await bootStore();
+		expect(store.getState().openOrchestratorOnProjectClick).toBe(false);
+		expect(store.getState().projectClickOrchestratorNoticeSeen).toBe(true);
+	});
+});
+
 describe("terminalCopyOnSelect flag", () => {
 	beforeEach(() => {
 		window.localStorage.clear();

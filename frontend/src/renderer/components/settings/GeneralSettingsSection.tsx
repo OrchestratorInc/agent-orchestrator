@@ -379,6 +379,8 @@ export function GeneralSettingsSection({
 	const setDeveloperMode = useUiStore((state) => state.setDeveloperMode);
 	const navigationGestures = useUiStore((state) => state.navigationGestures);
 	const setNavigationGestures = useUiStore((state) => state.setNavigationGestures);
+	const openOrchestratorOnProjectClick = useUiStore((state) => state.openOrchestratorOnProjectClick);
+	const setOpenOrchestratorOnProjectClick = useUiStore((state) => state.setOpenOrchestratorOnProjectClick);
 	const renderMath = useUiStore((state) => state.renderMath);
 	const setRenderMath = useUiStore((state) => state.setRenderMath);
 	const terminalCopyOnSelect = useUiStore((state) => state.terminalCopyOnSelect);
@@ -475,6 +477,13 @@ export function GeneralSettingsSection({
 			</SettingsSection>
 
 			<SettingsSection title={t("settings.navigation")} grouped>
+				<SettingsRow label={t("settings.openOrchestratorOnProjectClick")} description={t("settings.openOrchestratorOnProjectClickHint")}>
+					<Switch
+						aria-label={t("settings.openOrchestratorOnProjectClick")}
+						checked={openOrchestratorOnProjectClick}
+						onCheckedChange={setOpenOrchestratorOnProjectClick}
+					/>
+				</SettingsRow>
 				<SettingsRow label={t("settings.navigationGestures")} description={t("settings.navigationGesturesHint")}>
 					<Switch
 						aria-label={t("settings.navigationGestures")}
