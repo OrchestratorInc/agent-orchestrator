@@ -12,6 +12,7 @@ import { ChatComposer } from "../chat/ChatComposer";
 import { sessionLink } from "../chat/automationMessages";
 import { ChatLinkProvider } from "../chat/ChatMarkdown";
 import { ChatTimeline, type TimelineStartup } from "../chat/ChatTimeline";
+import { composerOpening } from "../chat/composerOpening";
 import { useFlag } from "../chat/flag";
 import { chatSheetRoute } from "../chat/chatSheetRegistry";
 import type { ConversationMenuAction, ConversationMenuGroup } from "../chat/conversationMenuModel";
@@ -140,11 +141,20 @@ export function CloudSessionScreen({ sessionId }: { sessionId: string }) {
 	// React state of the conversation's: padding that followed the field put a
 	// new line over the last message for a quarter second, then jumped.
 	const composerFieldGrowth = useSharedValue(0);
+	const [composerOpens] = useState(() => composerOpening("cloud"));
+	// Whether the composer is a request card, read where it lays out (above the card's own state).
+	const composerIsCard = useRef(false);
 	const measureComposer = useCallback((event: LayoutChangeEvent) => {
 		const height = event.nativeEvent.layout.height;
+		const known = composerOpens.laidOut(height, composerIsCard.current);
+		if (known !== undefined) setComposerHeight(known);
 		clearTimeout(composerSettle.current);
-		composerSettle.current = setTimeout(() => setComposerHeight(Math.round(height + composerDeficit.value - composerFieldGrowth.value)), COMPOSER_SETTLE_MS);
-	}, [composerDeficit, composerFieldGrowth]);
+		composerSettle.current = setTimeout(() => {
+			const padding = Math.round(height + composerDeficit.value - composerFieldGrowth.value);
+			setComposerHeight(padding);
+			composerOpens.settledAt(padding);
+		}, COMPOSER_SETTLE_MS);
+	}, [composerDeficit, composerFieldGrowth, composerOpens]);
 
 	const tui = session?.interfaceMode === "tui";
 	const current: SessionView = view ?? (tui ? "agent" : "chat");
@@ -338,6 +348,7 @@ export function CloudSessionScreen({ sessionId }: { sessionId: string }) {
 	const answeredBelow = request && !requestDismissed && request.canAnswerInline ? request.sequence : undefined;
 	const cardShowing = Boolean(request && !requestDismissed);
 	useLayoutEffect(() => {
+		composerIsCard.current = cardShowing;
 		navigation.setOptions({ gestureEnabled: !cardShowing });
 	}, [cardShowing, navigation]);
 
@@ -727,6 +738,7 @@ export function CloudSessionScreen({ sessionId }: { sessionId: string }) {
 								underHeader={headerOverlap}
 								topInset={bannersHeight}
 								bottomInset={composerHeight}
+								insetsPending={composerHeight === 0}
 								keyboardOffset={chatKeyboard.listKeyboardOffset}
 								composerGrowth={composerFieldGrowth}
 								jumpHidden={composerOpen}
