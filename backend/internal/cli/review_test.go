@@ -844,3 +844,73 @@ func TestReviewPostGitHubForwardsReview(t *testing.T) {
 		t.Fatalf("got %q, %v; want %q", out, err, want)
 	}
 }
+
+func TestCodexReviewPostGitHubChecksRunBeforeProviderCall(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX gh fixture")
+	}
+	cfg := setReviewEnv(t)
+	t.Setenv("AO_REVIEW_HARNESS", "codex")
+	t.Setenv("AO_REVIEW_WORKER_SESSION_ID", "mer-1")
+	bin := t.TempDir()
+	marker := filepath.Join(bin, "provider-calls")
+	t.Setenv("REVIEW_POST_MARKER", marker)
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\nprintf '%s\n' \"$@\" >> \"$REVIEW_POST_MARKER\"\ncat >> \"$REVIEW_POST_MARKER\"\necho 42\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	const active = `{"id":"retry","sessionId":"mer-1","status":"running","prUrl":"https://github.com/o/r/pull/1","targetSha":"sha1"}`
+	const failed = `{"id":"original","sessionId":"mer-1","status":"failed","prUrl":"https://github.com/o/r/pull/1","targetSha":"sha1"}`
+	const runs = `{"runs":[` + active + "," + failed + `]}`
+	for _, tc := range []struct {
+		name, run, endpoint, commit, response, wantError string
+		status                                           int
+	}{
+		{"failed old run beside an active retry", "original", "repos/o/r/pulls/1/reviews", "sha1", runs, "is not active; skip this task", 200},
+		{"unknown run", "missing", "repos/o/r/pulls/1/reviews", "sha1", runs, "is not active", 200},
+		{"missing run id", "", "repos/o/r/pulls/1/reviews", "sha1", runs, "runId and commit_id are required", 200},
+		{"wrong commit", "retry", "repos/o/r/pulls/1/reviews", "sha2", runs, "does not match the PR and commit", 200},
+		{"wrong PR", "retry", "repos/o/r/pulls/2/reviews", "sha1", runs, "does not match the PR and commit", 200},
+		{"run lookup fails", "retry", "repos/o/r/pulls/1/reviews", "sha1", `{"message":"unavailable"}`, "check review run before posting", 503},
+		{"active retry", "retry", "repos/o/r/pulls/1/reviews", "sha1", runs, "", 200},
+		{"fast reviewer still launching", "retry", "repos/o/r/pulls/1/reviews", "sha1", strings.Replace(runs, "running", "launching", 1), "", 200},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, capture := reviewServer(t, tc.status, tc.response)
+			writeRunFileFor(t, cfg, srv)
+			if err := os.Remove(marker); err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+			input, err := json.Marshal(map[string]any{
+				"runId":    tc.run,
+				"endpoint": tc.endpoint,
+				"review":   map[string]string{"event": "COMMENT", "commit_id": tc.commit, "body": "summary"},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			deps := aliveDeps()
+			deps.In = strings.NewReader(string(input))
+			out, _, err := executeCLI(t, deps, "review", "post-github")
+			if tc.wantError != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantError) {
+					t.Fatalf("got %q, %v; want %q", out, err, tc.wantError)
+				}
+				if _, statErr := os.Stat(marker); !os.IsNotExist(statErr) {
+					t.Fatalf("blocked run reached GitHub: %v", statErr)
+				}
+				return
+			}
+			if err != nil || out != "42\n" {
+				t.Fatalf("post = %q, %v; want review ID 42", out, err)
+			}
+			if capture.method != http.MethodGet || capture.path != "/api/v1/sessions/mer-1/reviews" {
+				t.Fatalf("run lookup = %s %s", capture.method, capture.path)
+			}
+			payload, err := os.ReadFile(marker)
+			if err != nil || strings.Count(string(payload), "repos/o/r/pulls/1/reviews") != 1 {
+				t.Fatalf("expected one provider call: %q, %v", payload, err)
+			}
+		})
+	}
+}

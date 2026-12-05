@@ -96,7 +96,7 @@ func TestReviewPromptSubmitsThroughHeredocWithBoundedFallback(t *testing.T) {
 func TestSingleLineSubmitExamples(t *testing.T) {
 	for _, harness := range []domain.ReviewerHarness{domain.ReviewerAider, domain.ReviewerKimchi, domain.ReviewerOpenCodeV2, domain.ReviewerCodex, domain.ReviewerKiro} {
 		post, record, _ := reviewSubmitExamples(LaunchSpec{Harness: harness, WorkerID: "worker-1"})
-		if strings.HasSuffix(post, " | ao review post-github") != (harness == domain.ReviewerOpenCodeV2) {
+		if strings.HasSuffix(post, " | ao review post-github") != (harness == domain.ReviewerOpenCodeV2 || harness == domain.ReviewerCodex) {
 			t.Errorf("%s unexpected GitHub posting command: %q", harness, post)
 		}
 		for _, cmd := range []string{post, record} {
@@ -107,5 +107,23 @@ func TestSingleLineSubmitExamples(t *testing.T) {
 				t.Errorf("%s unexpected encoding in %q", harness, cmd)
 			}
 		}
+	}
+}
+
+func TestCodexReviewChecksRunBeforePosting(t *testing.T) {
+	prompt, _ := reviewTexts(LaunchSpec{Harness: domain.ReviewerCodex, WorkerID: "worker-1", RunID: "run-1"})
+	for _, want := range []string{
+		`"runId":"<run-id>"`,
+		" | ao review post-github",
+		"Use only ao review post-github for step 1, never gh api directly",
+		"the run is not active, skip that task without posting or recording",
+		"check review run before posting",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("Codex review prompt missing %q", want)
+		}
+	}
+	if strings.Contains(prompt, " | gh api --method POST") {
+		t.Fatal("Codex review prompt bypasses the run check")
 	}
 }
