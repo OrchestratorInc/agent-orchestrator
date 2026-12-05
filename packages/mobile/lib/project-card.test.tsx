@@ -29,6 +29,8 @@ vi.mock("./AppSymbol", async () => {
 	const React = await import("react");
 	return { AppSymbol: (props: object) => React.createElement("AppSymbol", props) };
 });
+vi.mock("./chat/LatticeCometLoader", () => ({ LatticeCometLoader: "LatticeCometLoader" }));
+vi.mock("./ProjectIcon", () => ({ ProjectIcon: "ProjectIcon" }));
 vi.mock("./ui", async () => {
 	const React = await import("react");
 	return { Dot: (props: object) => React.createElement("Dot", props) };
@@ -38,7 +40,8 @@ vi.mock("./ThemeProvider", () => {
 	return { useTheme: () => theme, useThemedStyles: (factory: (value: unknown) => unknown) => factory(theme) };
 });
 
-import { MachineIdentity } from "./MachineIdentity";
+import { MachineAvatar, MachineIdentity } from "./MachineIdentity";
+import { ProjectIcon } from "./ProjectIcon";
 import { ProjectCard } from "./project-card";
 
 function projectRow(): HostedProjectRow {
@@ -61,38 +64,74 @@ function projectRow(): HostedProjectRow {
 }
 
 describe("ProjectCard", () => {
-	it("shows the owning machine name and selected symbol", () => {
+	const render = (row: HostedProjectRow, onOpenProject = () => {}) => {
 		let renderer!: ReactTestRenderer;
+		act(() => { renderer = create(<ProjectCard row={row} onOpenProject={onOpenProject} />); });
+		return renderer.root;
+	};
+	const hosts = (name: string) => (node: { type: unknown; props: { testID?: string } }) => (node.type as unknown) === "View" && node.props.testID === name;
 
-		act(() => {
-			renderer = create(<ProjectCard row={projectRow()} busy={false} onOpenProject={() => {}} onOrchestrator={() => {}} />);
-		});
-
-		const identity = renderer.root.findByType(MachineIdentity);
-		expect(identity.props.name).toBe("Build Laptop");
-		expect(identity.props.appearance).toEqual({ symbol: "laptop" });
+	it("leads with the project's icon, and names its machine under the project", () => {
+		const root = render(projectRow());
+		expect(root.findByType(ProjectIcon).props).toMatchObject({ hostId: "host-1", projectId: "project-1", name: "AO Mobile" });
+		const machine = root.find(hosts("project-machine-identity"));
+		expect(machine.findByType(MachineAvatar).props.appearance).toEqual({ symbol: "laptop" });
+		expect(machine.findAllByType("Text" as never).map((node) => node.props.children)).toContain("Build Laptop");
 	});
 
-	// Only the text block pressed before: a tap beside it did nothing. The whole
-	// card opens the project; its round button starts or opens the orchestrator.
-	it("opens the project from the card, and the orchestrator from its button", () => {
+	// The board's marks at the row's end: the lattice for working workers, the ring for the rest.
+	it("counts working workers by the lattice and the rest by the ring", () => {
+		const row = { ...projectRow(), workers: [
+			{ id: "w1", status: "working", activity: "active" },
+			{ id: "w2", status: "working", activity: "active" },
+			{ id: "w3", status: "pr_open", activity: "idle" },
+		] } as unknown as HostedProjectRow;
+		const root = render(row);
+		const working = root.find(hosts("project-working"));
+		expect(working.findAllByType("LatticeCometLoader" as never)).toHaveLength(1);
+		expect(working.findByType("Text" as never).props.children).toBe(2);
+		expect(root.find(hosts("project-idle")).findByType("Text" as never).props.children).toBe(1);
+	});
+
+	// Workers waiting on you count as active, with the working ones, by the lattice.
+	it("counts workers needing you with the working ones", () => {
+		const row = { ...projectRow(), workers: [
+			{ id: "w1", status: "needs_input", activity: "waiting_input" },
+			{ id: "w2", status: "working", activity: "active" },
+			{ id: "w3", status: "pr_open", activity: "idle" },
+		] } as unknown as HostedProjectRow;
+		const root = render(row);
+		expect(root.find(hosts("project-working")).findByType("Text" as never).props.children).toBe(2);
+		expect(root.find(hosts("project-idle")).findByType("Text" as never).props.children).toBe(1);
+		expect(root.findAll(hosts("project-needs-you"))).toHaveLength(0);
+	});
+
+	it("shows only the ring when nothing is working, and nothing without workers", () => {
+		const idle = render({ ...projectRow(), workers: [{ id: "w3", status: "pr_open", activity: "idle" }] } as unknown as HostedProjectRow);
+		expect(idle.findAll(hosts("project-working"))).toHaveLength(0);
+		expect(idle.findAll(hosts("project-idle"))).toHaveLength(1);
+		const empty = render(projectRow());
+		expect(empty.findAll(hosts("project-working"))).toHaveLength(0);
+		expect(empty.findAll(hosts("project-idle"))).toHaveLength(0);
+	});
+
+	// No orchestrator button on the row: the project's page holds the orchestrator.
+	it("opens the project from anywhere on the row, with no orchestrator button", () => {
 		const onOpenProject = vi.fn();
-		const onOrchestrator = vi.fn();
-		let renderer!: ReactTestRenderer;
-		act(() => {
-			renderer = create(<ProjectCard row={projectRow()} busy={false} onOpenProject={onOpenProject} onOrchestrator={onOrchestrator} />);
-		});
-		const pressables = renderer.root.findAllByType("Pressable" as never);
-		const card = pressables.find((node) => node.props.accessibilityHint === "Opens the project")!;
-		const start = pressables.find((node) => node.props.accessibilityLabel === "Start orchestrator, AO Mobile")!;
-		expect(pressables.some((node) => node.props.accessibilityLabel === "Expand AO Mobile")).toBe(false);
-		act(() => card.props.onPress());
-		act(() => start.props.onPress());
+		const root = render(projectRow(), onOpenProject);
+		const pressables = root.findAllByType("Pressable" as never);
+		expect(pressables).toHaveLength(1);
+		act(() => pressables[0].props.onPress());
 		expect(onOpenProject).toHaveBeenCalledTimes(1);
-		expect(onOrchestrator).toHaveBeenCalledTimes(1);
-		// A screen reader hears the card as one element and reaches the orchestrator as its action.
-		act(() => card.props.onAccessibilityAction({ nativeEvent: { actionName: "trailing" } }));
-		expect(onOrchestrator).toHaveBeenCalledTimes(2);
+		expect(pressables[0].props.accessibilityLabel).toBe("AO Mobile, Build Laptop machine, No workers");
+	});
+
+	// When it last changed, over the machine at the row's end, as a worker row dates itself.
+	it("dates the row by its last activity", () => {
+		const root = render({ ...projectRow(), activityAt: new Date(Date.now() - 5 * 60_000).toISOString() } as HostedProjectRow);
+		expect(root.findAll(hosts("project-updated"))).toHaveLength(0);
+		const dated = root.findAll((node) => (node.type as unknown) === "Text" && node.props.testID === "project-updated");
+		expect(dated[0]?.props.children).toBe("5m");
 	});
 
 	it("shows the routed machine rather than the default machine in a project header", async () => {

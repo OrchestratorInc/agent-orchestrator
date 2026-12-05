@@ -26,6 +26,8 @@ import { boardTitle } from "../lib/board-tabs";
 import { pillHeaderOptions } from "../lib/headerPill";
 import { GLASS_HEADER_OPTIONS, stackScreenOptions } from "../lib/stackScreenOptions";
 import { AppProvider } from "../lib/store";
+import { AgentSwitcherLayer, UnderSwitcher } from "../lib/chat/AgentSwitcher";
+import { openedFromSwitcher } from "../lib/chat/switcherArrival";
 import { CloudProvider } from "../lib/cloud/CloudProvider";
 import { appFonts } from "../lib/appFonts";
 import { symbolFonts } from "../lib/symbolFonts";
@@ -192,6 +194,8 @@ function Shell() {
 			<OnboardingGate />
 			{/* Reopens the last screen after the phone closed the app in the background. */}
 			<RouteRestorer />
+			{/* Not drawn while the agent switcher covers it (UnderSwitcher). */}
+			<UnderSwitcher>
 			{/* The navigator paints surfaces of its own, and it reads them from *its*
 			    theme, not from the palette above. Two of those surfaces are visible
 			    only while a page moves: the stack's own container, which shows
@@ -219,7 +223,11 @@ function Shell() {
 				    opened from them. A machine's edit page holds back while it has
 				    unsaved changes, and a save or forget in flight holds it too. */}
 				<Stack.Screen name="settings" options={{ headerShown: false, title: "Settings", contentStyle: { backgroundColor: t.bgBase } }} />
-				<Stack.Screen name="session/[id]" options={{ title: "Session" }} />
+				{/* A chat opened from the agent switcher comes in under it, still: the
+				    switcher's card has already grown into it, and fades off it once it
+				    has drawn (AgentSwitcher). The chat takes the stack's slide back for
+				    its way out (useSwitcherArrival). */}
+				<Stack.Screen name="session/[id]" options={({ route }) => ({ title: "Session", ...(openedFromSwitcher(route.params) ? { animation: "none" as const } : null) })} />
 				{/* The pages pushed over the board lay out under the clear glass bar on
 				    iOS 26 and later, each insetting its own content (see `useGlassBarInset`). */}
 				<Stack.Screen name="review/[sessionId]" options={{ title: "Pull request", ...GLASS_HEADER_OPTIONS }} />
@@ -361,6 +369,9 @@ function Shell() {
 				/>
 			</Stack>
 			</NavigationThemeProvider>
+			</UnderSwitcher>
+			{/* Over every page, so a chosen agent's chat can open beneath it. */}
+			<AgentSwitcherLayer />
 		</View>
 	);
 }

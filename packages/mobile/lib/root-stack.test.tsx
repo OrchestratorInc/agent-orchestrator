@@ -30,6 +30,8 @@ vi.mock("./themeStore", () => ({ loadThemeSettings: async () => ({ preference: "
 const boardSections = vi.hoisted(() => ({ gate: undefined as Promise<void> | undefined }));
 vi.mock("./boardSectionsStore", () => ({ loadBoardSections: () => boardSections.gate ?? Promise.resolve() }));
 vi.mock("./store", () => ({ AppProvider: "AppProvider" }));
+vi.mock("./chat/AgentSwitcher", () => ({ AgentSwitcherLayer: () => null, UnderSwitcher: ({ children }: { children: unknown }) => children }));
+vi.mock("./chat/switcherArrival", () => ({ openedFromSwitcher: () => false }));
 vi.mock("./cloud/CloudProvider", () => ({ CloudProvider: "CloudProvider" }));
 vi.mock("./OnboardingGate", () => ({ OnboardingGate: () => null }));
 vi.mock("./RouteRestorer", () => ({ RouteRestorer: () => null }));
