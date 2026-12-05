@@ -272,3 +272,40 @@ func TestTurnFailureObserverLeavesNormalClaudeTurnUnchanged(t *testing.T) {
 		t.Fatalf("no-handoff session should remain untouched by continuation observer: state=%q", got.Activity.State)
 	}
 }
+
+// If the session was blocked on a permission dialog when the conversation
+// handed off and the successor transcript completed its turn, continuation-stop
+// is a turn boundary and must clear blocked to idle rather than being
+// suppressed by tool-flight precedence.
+func TestTurnFailureObserverContinuationStopClearsBlockedSession(t *testing.T) {
+	promptAt := time.Date(2026, 12, 5, 15, 22, 2, 0, time.UTC)
+	h := newClaudeContinuationHarness(t, promptAt)
+
+	blockedAt := promptAt.Add(5 * time.Second)
+	if err := h.manager.ApplyActivitySignal(h.ctx, h.session.ID, ports.ActivitySignal{
+		Valid: true, State: domain.ActivityBlocked, Timestamp: blockedAt, Event: "permission-request",
+		LaunchID: "launch-1", AgentSessionID: "parent-1", TranscriptPath: h.parentPath,
+		ToolName: "Bash", ToolUseID: "tool-1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	handoffAt := blockedAt.Add(5 * time.Second)
+	doneAt := handoffAt.Add(20 * time.Second)
+	appendLines(t, h.parentPath,
+		`{"type":"continued-in","timestamp":"`+handoffAt.Format(time.RFC3339Nano)+`","sessionId":"parent-1","continuedInSessionId":"child-unblock"}`,
+	)
+	childPath := filepath.Join(h.dir, "child-unblock.jsonl")
+	appendLines(t, childPath,
+		`{"type":"assistant","timestamp":"`+doneAt.Add(-time.Second).Format(time.RFC3339Nano)+`","message":{"stop_reason":"end_turn","content":[{"type":"text","text":"Resolved."}]}}`,
+		`{"type":"system","subtype":"stop_hook_summary","timestamp":"`+doneAt.Format(time.RFC3339Nano)+`","preventedContinuation":false}`,
+	)
+	h.now = doneAt.Add(2 * time.Second)
+	got := h.poll(t)
+	if got.Activity.State != domain.ActivityIdle {
+		t.Fatalf("blocked session after continuation completion: state=%q, want idle", got.Activity.State)
+	}
+	if got.Metadata.AgentSessionID != "child-unblock" || got.Metadata.NativeCheckpointEvidence != "" {
+		t.Fatalf("metadata = (native=%q evidence=%q), want child-unblock and clean evidence",
+			got.Metadata.AgentSessionID, got.Metadata.NativeCheckpointEvidence)
+	}
+}

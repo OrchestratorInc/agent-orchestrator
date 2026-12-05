@@ -243,7 +243,10 @@ func (g *Gate) fromTerminal(ctx context.Context, rec domain.SessionRecord, s por
 		return true
 	}
 	if rejected {
-		return false
+		if !(pinned && pid == terminal.rootTerminalPID && terminal.isSuperseded(s.AgentSessionID) &&
+			g.supersededParentResumed(rec, s.AgentSessionID)) {
+			return false
+		}
 	}
 	table, err := g.snapshot(ctx)
 	if err != nil {
@@ -268,6 +271,10 @@ func (g *Gate) fromTerminal(ctx context.Context, rec domain.SessionRecord, s por
 	rootRunning := false
 	if pinned && terminal.rootTerminalPID > 0 && terminal.rootTerminalPID != terminal.pid {
 		_, rootRunning = parents[terminal.rootTerminalPID]
+	}
+	rootResumed := false
+	if !terminalRunning && rootRunning && pid == terminal.rootTerminalPID && terminal.isSuperseded(s.AgentSessionID) {
+		rootResumed = g.supersededParentResumed(rec, s.AgentSessionID)
 	}
 	underRoots := descends(parents, pid, roots...)
 
@@ -300,16 +307,20 @@ func (g *Gate) fromTerminal(ctx context.Context, rec domain.SessionRecord, s por
 		// The handed-off successor exited while the original terminal Claude
 		// process is still running: do not let a warm --bg-spare or other
 		// unrelated descendant grab the pin. Only the original terminal
-		// process resuming (or a further verified continued-in handoff above)
-		// may take the pin.
+		// process resuming (with a fresh non-superseded id, or a superseded id
+		// whose own transcript no longer has an active continued-in handoff
+		// because newer main-turn activity was written) or a further verified
+		// continued-in handoff above may take the pin.
 		if pid == terminal.rootTerminalPID &&
-			(s.AgentSessionID == "" || !terminal.isSuperseded(s.AgentSessionID)) {
+			(s.AgentSessionID == "" || !terminal.isSuperseded(s.AgentSessionID) || rootResumed) {
+			superseded := cloneSuperseded(terminal.supersededNativeIDs)
+			delete(superseded, s.AgentSessionID)
 			g.pin(rec.ID, terminalProcess{
 				launchID:            launchID,
 				pid:                 pid,
 				rootTerminalPID:     pid,
 				nativeSessionID:     cmp.Or(s.AgentSessionID, rec.Metadata.AgentSessionID),
-				supersededNativeIDs: cloneSuperseded(terminal.supersededNativeIDs),
+				supersededNativeIDs: superseded,
 			})
 			return true
 		}
@@ -347,6 +358,23 @@ func (g *Gate) isSupersededByObserverHandoff(rec domain.SessionRecord, terminal 
 	prevPath := filepath.Join(filepath.Dir(rec.Metadata.NativeTranscriptPath), terminal.nativeSessionID+".jsonl")
 	target, ok := g.cachedContinuationTarget(prevPath)
 	return ok && target == rec.Metadata.AgentSessionID
+}
+
+// supersededParentResumed reports whether a superseded native session ID's
+// transcript exists on disk and no longer has an active continued-in handoff
+// (meaning newer main-conversation activity was written after the handoff).
+func (g *Gate) supersededParentResumed(rec domain.SessionRecord, nativeID string) bool {
+	if g.followContinuation == nil || rec.Metadata.NativeTranscriptPath == "" ||
+		nativeID == "" || filepath.Base(nativeID) != nativeID || nativeID == "." || nativeID == ".." {
+		return false
+	}
+	prevPath := filepath.Join(filepath.Dir(rec.Metadata.NativeTranscriptPath), nativeID+".jsonl")
+	info, err := os.Stat(prevPath)
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	_, activeHandoff := g.cachedContinuationTarget(prevPath)
+	return !activeHandoff
 }
 
 // continuedInHandoff reports whether the session's tracked transcript wrote a
