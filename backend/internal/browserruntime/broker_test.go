@@ -1322,6 +1322,150 @@ func TestBrokerWriteApprovalReplyFailureDisconnectsLiveCommand(t *testing.T) {
 	})
 }
 
+func TestBrokerWriteFrameClosesPartialConnBeforeReleasingWriteGate(t *testing.T) {
+	broker := New(slog.Default())
+	serverConn, clientConn := net.Pipe()
+	defer func() { _ = clientConn.Close() }()
+
+	inWriteA := make(chan struct{})
+	releaseWriteA := make(chan struct{})
+	var mu sync.Mutex
+	closed := false
+	writesAfterPartial := 0
+
+	cmdCtx, cancel := context.WithCancel(context.Background())
+	conn := &writeDetectConn{
+		Conn: serverConn,
+		writeFn: func(p []byte) (int, error) {
+			mu.Lock()
+			isClosed := closed
+			mu.Unlock()
+			if isClosed {
+				return 0, net.ErrClosed
+			}
+			select {
+			case <-inWriteA:
+				// Second writer reached conn.Write on an open socket!
+				mu.Lock()
+				writesAfterPartial++
+				mu.Unlock()
+				return len(p), nil
+			default:
+				close(inWriteA)
+				<-releaseWriteA
+				cancel()
+				return 4, os.ErrDeadlineExceeded
+			}
+		},
+	}
+	// Wrap Close via a tiny helper so we observe close state under mu.
+	tracked := &lockedCloseConn{
+		writeDetectConn: conn,
+		onClose: func() {
+			mu.Lock()
+			closed = true
+			mu.Unlock()
+		},
+	}
+
+	broker.mu.Lock()
+	broker.conn = tracked
+	broker.protocolVersion = ProtocolVersion
+	broker.mu.Unlock()
+
+	doneA := make(chan writeOutcome, 1)
+	go func() {
+		outcome, _ := broker.writeFrame(cmdCtx, tracked, wireMessage{Type: "command", RequestID: "r1", Action: "tabs"})
+		doneA <- outcome
+	}()
+	<-inWriteA
+
+	// Queue Writer B on writeGate while Writer A holds it.
+	doneB := make(chan error, 1)
+	go func() {
+		_, err := broker.writeFrame(context.Background(), tracked, wireMessage{Type: "ping"})
+		doneB <- err
+	}()
+	// Give Writer B a moment to park on <-b.writeGate.
+	time.Sleep(20 * time.Millisecond)
+
+	close(releaseWriteA)
+	if got := <-doneA; got != writePartial {
+		t.Fatalf("Writer A outcome = %v, want writePartial", got)
+	}
+	errB := <-doneB
+
+	mu.Lock()
+	gotWritesAfterPartial := writesAfterPartial
+	gotClosed := closed
+	mu.Unlock()
+	if gotWritesAfterPartial > 0 || errB == nil || !gotClosed {
+		t.Fatalf("Writer B appended onto partial stream before close (writesAfterPartial=%d, errB=%v, closed=%v, connected=%v)",
+			gotWritesAfterPartial, errB, gotClosed, broker.Status().Connected)
+	}
+
+	t.Run("partial transport write error still returns ErrUnavailable", func(t *testing.T) {
+		broker2 := New(slog.Default())
+		sConn, cConn := net.Pipe()
+		defer func() { _ = cConn.Close() }()
+
+		partialBroken := &writeDetectConn{
+			Conn: sConn,
+			writeFn: func(_ []byte) (int, error) {
+				return 4, errors.New("broken pipe")
+			},
+		}
+		broker2.mu.Lock()
+		broker2.conn = partialBroken
+		broker2.protocolVersion = ProtocolVersion
+		broker2.mu.Unlock()
+
+		_, err := broker2.Execute(context.Background(), "session-1", "tabs", nil)
+		if !errors.Is(err, ErrUnavailable) {
+			t.Fatalf("partial transport write err = %v, want ErrUnavailable", err)
+		}
+		if broker2.Status().Connected || !partialBroken.closed {
+			t.Fatalf("expected disconnect and close after partial transport failure (connected=%v, closed=%v)", broker2.Status().Connected, partialBroken.closed)
+		}
+	})
+
+	t.Run("partial approval reply disconnects even when parent command cancels mid-write", func(t *testing.T) {
+		broker3 := New(slog.Default())
+		sConn, cConn := net.Pipe()
+		defer func() { _ = cConn.Close() }()
+
+		parentCtx, parentCancel := context.WithCancel(context.Background())
+		partialReply := &writeDetectConn{
+			Conn: sConn,
+			writeFn: func(_ []byte) (int, error) {
+				parentCancel()
+				return 6, os.ErrDeadlineExceeded
+			},
+		}
+		broker3.mu.Lock()
+		broker3.conn = partialReply
+		broker3.protocolVersion = ProtocolVersion
+		broker3.mu.Unlock()
+
+		broker3.writeApprovalReply(parentCtx, partialReply, "chk-partial", ApprovalCheckReply{Approved: true})
+		if broker3.Status().Connected || !partialReply.closed {
+			t.Fatalf("expected disconnect and close after partial approval reply (connected=%v, closed=%v)", broker3.Status().Connected, partialReply.closed)
+		}
+	})
+}
+
+type lockedCloseConn struct {
+	*writeDetectConn
+	onClose func()
+}
+
+func (c *lockedCloseConn) Close() error {
+	if c.onClose != nil {
+		c.onClose()
+	}
+	return c.writeDetectConn.Close()
+}
+
 func TestBrokerExecuteRunRequiresProtocolV4UnderLock(t *testing.T) {
 	for _, version := range []int{2, 3} {
 		t.Run(fmt.Sprintf("v%d", version), func(t *testing.T) {

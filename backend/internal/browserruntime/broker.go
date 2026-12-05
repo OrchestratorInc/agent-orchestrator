@@ -400,13 +400,16 @@ func (b *Broker) Execute(ctx context.Context, sessionID domain.SessionID, action
 	if outcome, err := b.writeFrame(cmdCtx, conn, msg); err != nil {
 		// Classify cancellation before removePending cancels cmdCtx so a
 		// transport write failure is never misreported as context.Canceled.
-		canceled := cmdCtx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
-		cancelErr := cmdCtx.Err()
-		if cancelErr == nil {
-			cancelErr = err
+		// On writePartial, writeFrame already disconnected conn (canceling
+		// cmdCtx via failPending), so rely on writeFrame's classified err.
+		canceled := errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+		cancelErr := err
+		if outcome != writePartial && cmdCtx.Err() != nil {
+			canceled = true
+			cancelErr = cmdCtx.Err()
 		}
 		b.removePending(requestID)
-		if outcome == writePartial || !canceled {
+		if !canceled {
 			b.disconnect(conn, fmt.Errorf("write browser command: %w", err))
 		}
 		if canceled {
@@ -792,13 +795,19 @@ func (b *Broker) writeFrame(ctx context.Context, conn net.Conn, msg any) (writeO
 	// deadline) and the context's own timer are independent — the write
 	// deadline can fire microseconds before the context timer, so ctx.Err()
 	// may still be nil when we reach here.
+	writeErr := err
 	if ctx.Err() != nil {
-		return outcome, ctx.Err()
+		writeErr = ctx.Err()
+	} else if requested, ok := ctx.Deadline(); ok && !time.Now().Before(requested) {
+		writeErr = context.DeadlineExceeded
 	}
-	if requested, ok := ctx.Deadline(); ok && !time.Now().Before(requested) {
-		return outcome, context.DeadlineExceeded
+	if outcome == writePartial {
+		// Invalidate and close the corrupted connection before defer releases
+		// b.writeGate so no waiting writer can append bytes onto the partial line.
+		b.disconnect(conn, fmt.Errorf("write partial browser frame: %w", writeErr))
+		_ = conn.Close()
 	}
-	return outcome, err
+	return outcome, writeErr
 }
 
 var errRuntimeBusy = &CommandError{Code: "BROWSER_RUNTIME_BUSY", Message: "Another browser runtime is already connected"}
