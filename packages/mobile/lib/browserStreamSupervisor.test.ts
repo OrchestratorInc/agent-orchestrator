@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { BrowserStreamSupervisor, reconnectDelayMs, STALE_AFTER_MS, type SupervisorEvents } from "./browserStreamSupervisor";
+import { BrowserStreamSupervisor, HEARTBEAT_INTERVAL_MS, MISSED_HEARTBEATS_LIMIT, reconnectDelayMs, SILENCE_LIMIT_MS, STABLE_OPEN_MS, type SupervisorEvents } from "./browserStreamSupervisor";
 import type { BrowserTransport, BrowserTransportHandlers } from "./browserTransport";
 
 class FakeTransport implements BrowserTransport {
@@ -37,7 +37,7 @@ describe("reconnect backoff", () => {
 		expect([0, 1, 2, 3, 4, 5, 9].map(reconnectDelayMs)).toEqual([1000, 2000, 4000, 8000, 15000, 15000, 15000]);
 	});
 
-	it("reconnects after an error, waiting longer each time, and resets once healthy", () => {
+	it("waits longer after each failed attempt, and starts over once a stream draws a frame", () => {
 		const s = setup();
 		s.supervisor.start();
 		expect(s.made).toHaveLength(1);
@@ -55,9 +55,9 @@ describe("reconnect backoff", () => {
 		expect(s.made).toHaveLength(2);
 		vi.advanceTimersByTime(1);
 		expect(s.made).toHaveLength(3);
-		// A stream that opens and proves itself alive resets the schedule.
+		// A stream that opens and draws a real frame resets the schedule.
 		s.last().open();
-		s.last().alive();
+		s.last().frame();
 		s.last().fail();
 		vi.advanceTimersByTime(1000);
 		expect(s.made).toHaveLength(4);
@@ -66,16 +66,38 @@ describe("reconnect backoff", () => {
 });
 
 describe("network and app state", () => {
-	it("reconnect on network change: at once, not after the pending backoff", () => {
+	it("coming back online reconnects at once, without starting the backoff over", () => {
 		const s = setup();
 		s.supervisor.start();
 		s.last().fail();
+		vi.advanceTimersByTime(1_000);
+		s.last().fail();
+		s.network(false);
+		s.network(true);
+		expect(s.made).toHaveLength(3);
+		// The backoff kept its place: the next failure waits 4 s, not 1 s.
+		s.last().fail();
+		vi.advanceTimersByTime(3_999);
+		expect(s.made).toHaveLength(3);
+		vi.advanceTimersByTime(1);
+		expect(s.made).toHaveLength(4);
+	});
+
+	it("a network event that isn't offline-to-online leaves a dial in flight alone and keeps the backoff", () => {
+		const s = setup();
+		s.supervisor.start();
+		s.network(true);
+		expect(s.made).toHaveLength(1);
+		expect(s.made[0].closed).toBe(false);
+		s.last().fail();
+		vi.advanceTimersByTime(1_000);
 		s.last().fail();
 		s.network(true);
 		expect(s.made).toHaveLength(2);
-		vi.advanceTimersByTime(60_000);
-		// The pending backoff timer was replaced, not doubled up.
+		vi.advanceTimersByTime(1_999);
 		expect(s.made).toHaveLength(2);
+		vi.advanceTimersByTime(1);
+		expect(s.made).toHaveLength(3);
 	});
 
 	it("a lost network waits instead of retrying into nothing", () => {
@@ -250,15 +272,31 @@ describe("network and app state", () => {
 });
 
 describe("liveness", () => {
-	it("stale overlay after 3s without a heartbeat, then reconnects", () => {
+	it("the silence limit is a number of missed heartbeats, not a fixed time", () => {
+		expect(SILENCE_LIMIT_MS).toBe(HEARTBEAT_INTERVAL_MS * MISSED_HEARTBEATS_LIMIT);
+		expect(MISSED_HEARTBEATS_LIMIT).toBeGreaterThanOrEqual(3);
+	});
+
+	it("a slow frame or a busy JS thread does not tear down a working stream", () => {
 		const s = setup();
 		s.supervisor.start();
 		s.last().open();
 		s.last().alive(true);
-		vi.advanceTimersByTime(STALE_AFTER_MS - 500);
+		// Two heartbeats late, as a big JPEG or a stalled JS thread can make them.
+		vi.advanceTimersByTime(2 * HEARTBEAT_INTERVAL_MS + 500);
+		expect(s.events.onStale).not.toHaveBeenCalledWith(true);
+		expect(s.made[0].closed).toBe(false);
+	});
+
+	it("after the silence limit without a heartbeat it is stale, then reconnects", () => {
+		const s = setup();
+		s.supervisor.start();
+		s.last().open();
+		s.last().alive(true);
+		vi.advanceTimersByTime(SILENCE_LIMIT_MS - 500);
 		expect(s.events.onStale).not.toHaveBeenCalledWith(true);
 		s.last().alive(true);
-		vi.advanceTimersByTime(STALE_AFTER_MS - 500);
+		vi.advanceTimersByTime(SILENCE_LIMIT_MS - 500);
 		expect(s.events.onStale).not.toHaveBeenCalledWith(true);
 		vi.advanceTimersByTime(1000);
 		expect(s.events.onStale).toHaveBeenCalledWith(true);
@@ -268,6 +306,38 @@ describe("liveness", () => {
 		s.last().open();
 		s.last().alive(true);
 		expect(s.events.onStale).toHaveBeenLastCalledWith(false);
+	});
+
+	it("a host that opens, answers and then errors is not retried every second", () => {
+		const s = setup();
+		s.supervisor.start();
+		const delays: number[] = [];
+		for (let i = 0; i < 4; i++) {
+			s.last().open();
+			// A message before the fatal error (the error itself counts as one).
+			s.last().alive(false);
+			s.last().fail();
+			const before = s.made.length;
+			let waited = 0;
+			while (s.made.length === before) { vi.advanceTimersByTime(250); waited += 250; }
+			delays.push(waited);
+		}
+		expect(delays).toEqual([1000, 2000, 4000, 8000]);
+	});
+
+	it("a stream that stays open a while starts the backoff over, even with no frame", () => {
+		const s = setup();
+		s.supervisor.start();
+		s.last().fail();
+		vi.advanceTimersByTime(1_000);
+		s.last().fail();
+		vi.advanceTimersByTime(2_000);
+		s.last().open();
+		s.last().alive(false);
+		vi.advanceTimersByTime(STABLE_OPEN_MS);
+		s.last().fail();
+		vi.advanceTimersByTime(1_000);
+		expect(s.made).toHaveLength(4);
 	});
 
 	it("a host that sends no heartbeat is never called stale: a still page sends nothing", () => {

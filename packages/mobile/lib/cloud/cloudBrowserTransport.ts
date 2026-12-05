@@ -1,5 +1,6 @@
 import { AoError } from "../../../shared/telemetry/ao-error";
 import { toViewState, type BrowserCapabilities, type BrowserCommand, type BrowserControl, type BrowserDialog, type BrowserFrame, type BrowserTransport, type BrowserTransportHandlers, type BrowserViewState, type FocusedEditable } from "../browserTransport";
+import { HEARTBEAT_INTERVAL_MS } from "../browserStreamSupervisor";
 import { CLOUD_API_PREFIX, cloudWebSocketBase } from "./config";
 
 /**
@@ -37,7 +38,7 @@ const OPEN = 1;
 // way closes the socket as idle; the host's pong also tells the phone the
 // stream is alive (see BrowserStreamSupervisor). The pings stop with the
 // socket, which closes in the background.
-const PING_MS = 2_000;
+const PING_MS = HEARTBEAT_INTERVAL_MS;
 // The host's own defaults: the phone shows the desktop layout and doesn't
 // resize the agent's page to its own screen (phone layout is a later option).
 const HELLO = { t: "hello", w: 1280, h: 800, dpr: 1, quality: 60, maxInFlight: 0 };

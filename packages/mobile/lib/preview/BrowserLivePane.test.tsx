@@ -750,8 +750,9 @@ describe("transport contract", () => {
 		expect(client().closed).toBe(false);
 	});
 
-	it("reconnects at once when the network comes back", async () => {
+	it("reconnects at once when the phone comes back online", async () => {
 		await render();
+		await act(async () => { fixtures.network?.({ isConnected: false }); });
 		await act(async () => { client().handlers.onStatus("error", "offline"); });
 		await act(async () => { fixtures.network?.({ isConnected: true }); });
 		expect(fixtures.clients).toHaveLength(2);

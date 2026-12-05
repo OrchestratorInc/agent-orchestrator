@@ -1,7 +1,13 @@
 import type { BrowserDialog, BrowserFrame, BrowserTransport, BrowserViewState } from "./browserTransport";
 
+/** How often a host sends its heartbeat: the daemon's `/browser/live` message, Cloud's pong. */
+export const HEARTBEAT_INTERVAL_MS = 2_000;
+/** Heartbeats a host may miss before its stream counts as gone: a slow frame or a busy JS thread costs one or two. */
+export const MISSED_HEARTBEATS_LIMIT = 3;
 /** No message for this long, from a host that sends a heartbeat, means the stream is gone. */
-export const STALE_AFTER_MS = 3_000;
+export const SILENCE_LIMIT_MS = HEARTBEAT_INTERVAL_MS * MISSED_HEARTBEATS_LIMIT;
+/** A stream open this long has proved itself: the backoff starts over, even without a frame yet. */
+export const STABLE_OPEN_MS = 5_000;
 const FIRST_RETRY_MS = 1_000;
 const MAX_RETRY_MS = 15_000;
 // A failed transport may still be asking why (the local probe gives up after
@@ -65,6 +71,7 @@ export class BrowserStreamSupervisor {
 	private failures = 0;
 	private retry: ReturnType<typeof setTimeout> | null = null;
 	private watchdog: ReturnType<typeof setInterval> | null = null;
+	private stable: ReturnType<typeof setTimeout> | null = null;
 	private lastAlive = 0;
 	private heartbeat = false;
 	private healthy = false;
@@ -97,9 +104,11 @@ export class BrowserStreamSupervisor {
 		const net = this.deps.subscribeNetwork?.((connected) => {
 			const wasOffline = this.offline;
 			this.offline = !connected;
-			// A new network invalidates the old socket's path; reconnect now
-			// rather than wait out a backoff.
-			if (connected && !this.away && !this.waitsForPerson() && (wasOffline || !this.healthy)) this.reconnectNow();
+			// Only coming back online is a reason to dial now: any other network
+			// event would cut a handshake in flight. The backoff keeps its place.
+			if (!connected || !wasOffline || this.away || this.disabled || this.waitsForPerson()) return;
+			if (this.transport && !this.failed) return;
+			this.connect();
 		});
 		this.unsubscribes = [app, net].filter((fn): fn is () => void => Boolean(fn));
 		// A background event before the listener above existed would be missed.
@@ -161,6 +170,7 @@ export class BrowserStreamSupervisor {
 		this.generation++;
 		this.clearRetry();
 		this.stopWatchdog();
+		this.clearStableTimer();
 		this.healthy = false;
 		const transport = this.transport;
 		this.transport = null;
@@ -189,6 +199,7 @@ export class BrowserStreamSupervisor {
 					this.openedHere = true;
 					this.lastAlive = Date.now();
 					this.startWatchdog();
+					this.startStableTimer();
 					this.events.onStatus("open", message);
 				} else if (status === "error" || status === "closed") {
 					this.fail(message);
@@ -200,6 +211,8 @@ export class BrowserStreamSupervisor {
 				// A frame, not just a heartbeat, proves the failed stream is back:
 				// a retry now would replace a working stream.
 				if (this.failed) this.recover();
+				// A real frame proves the stream works: the backoff starts over.
+				this.failures = 0;
 				this.markAlive(false);
 				this.events.onFrame(frame);
 			},
@@ -231,10 +244,9 @@ export class BrowserStreamSupervisor {
 	private markAlive(heartbeat: boolean): void {
 		this.lastAlive = Date.now();
 		if (heartbeat) this.heartbeat = true;
-		if (!this.healthy) {
-			this.healthy = true;
-			this.failures = 0;
-		}
+		// Any message proves the socket is up, not that the stream works: a host
+		// that answers and then sends a fatal error must not reset the backoff.
+		this.healthy = true;
 		this.setStale(false);
 	}
 
@@ -250,6 +262,7 @@ export class BrowserStreamSupervisor {
 		this.failed = true;
 		this.clearRetry();
 		this.stopWatchdog();
+		this.clearStableTimer();
 		this.healthy = false;
 		if (this.disabled || this.away) return;
 		this.setStale(true);
@@ -275,13 +288,26 @@ export class BrowserStreamSupervisor {
 	private startWatchdog(): void {
 		this.stopWatchdog();
 		this.watchdog = setInterval(() => {
-			if (this.heartbeat && Date.now() - this.lastAlive > STALE_AFTER_MS) this.fail("The browser stopped answering. Reconnecting…", true);
+			if (this.heartbeat && Date.now() - this.lastAlive > SILENCE_LIMIT_MS) this.fail("The browser stopped answering. Reconnecting…", true);
 		}, 500);
 	}
 
 	private stopWatchdog(): void {
 		if (this.watchdog) clearInterval(this.watchdog);
 		this.watchdog = null;
+	}
+
+	private startStableTimer(): void {
+		this.clearStableTimer();
+		this.stable = setTimeout(() => {
+			this.stable = null;
+			this.failures = 0;
+		}, STABLE_OPEN_MS);
+	}
+
+	private clearStableTimer(): void {
+		if (this.stable) clearTimeout(this.stable);
+		this.stable = null;
 	}
 
 	private clearRetry(): void {
