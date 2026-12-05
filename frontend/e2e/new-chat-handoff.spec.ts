@@ -83,6 +83,9 @@ test("renderer: Cmd/Ctrl+Shift+M opens the model menu on the new chat page and i
 		await expect(prompt).toBeVisible();
 		await expect(page.locator("[data-shortcut-target='model-picker']")).toBeEnabled();
 		await prompt.click();
+		// The click's selectionchange can land a task later. Lexical answers it by
+		// focusing the editor, which would close a menu the shortcut opened first.
+		await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0))));
 		await page.keyboard.press("ControlOrMeta+Shift+KeyM");
 		await expect(page.getByRole("menu")).toBeVisible();
 		// Closing hands the caret back to the composer.
