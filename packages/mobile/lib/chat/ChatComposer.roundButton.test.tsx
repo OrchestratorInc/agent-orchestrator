@@ -33,7 +33,7 @@ vi.mock("../ThemeProvider", () => ({ useTheme: () => ({}), useThemedStyles: (fac
 vi.mock("../voice/MicKey", () => ({ MicKey: "MicKey" }));
 vi.mock("../voice/useVoiceInput", () => ({ useVoiceInput: () => ({}) }));
 vi.mock("./chatSheetRegistry", () => ({ chatSheetRoute: vi.fn() }));
-vi.mock("./ChatAttachmentMenu", () => ({ ChatAttachmentMenu: "ChatAttachmentMenu" }));
+vi.mock("./ChatAttachmentMenu", () => ({ ChatAttachmentMenu: "ChatAttachmentMenu", ComposerMenuAnchor: ({ children }: { children?: unknown }) => children }));
 vi.mock("../ImageViewer", () => ({ ImageViewer: "ImageViewer" }));
 vi.mock("./useImagePaste", () => ({ useImagePaste: (handler: typeof paste.handler) => { paste.handler = handler; return () => {}; } }));
 vi.mock("./composer-glass", () => ({ ComposerGlass: "ComposerGlass", composerGlassSupported: false }));
@@ -70,4 +70,18 @@ it("keeps the round button's disc unclipped as a turn ends and the stop face bec
 	await act(async () => { renderer.update(<ChatComposer {...props("completed")} />); });
 	expect(() => renderer.root.findByProps({ accessibilityLabel: "Stop turn" })).toThrow();
 	expect(flatten(discOf("Dictate a message").props.style).overflow).not.toBe("hidden");
+});
+
+// A failed send the composer holds (failedSendBanner) has no banner. When the
+// machine can't say whether it arrived, Send stays refused, so the composer's
+// own error line must offer Discard or the chat stays blocked.
+it("offers Discard on the composer's line for a failed send it holds", async () => {
+	const onDiscardHeldSend = vi.fn();
+	await act(async () => { renderer = create(<ChatComposer {...props("completed")} heldSendId="send-1" heldSendError="The connection dropped while sending." onDiscardHeldSend={onDiscardHeldSend} />); });
+	const texts = renderer.root.findAllByType("Text" as never).map((node) => [node.props.children].flat().join(""));
+	expect(texts).toContain("The connection dropped while sending. Send again to retry.");
+	await act(async () => { renderer.root.findByProps({ accessibilityLabel: "Discard the failed message" }).props.onPress(); });
+	expect(onDiscardHeldSend).toHaveBeenCalledWith("send-1");
+	await act(async () => { renderer.update(<ChatComposer {...props("completed")} onDiscardHeldSend={onDiscardHeldSend} />); });
+	expect(() => renderer.root.findByProps({ accessibilityLabel: "Discard the failed message" })).toThrow();
 });

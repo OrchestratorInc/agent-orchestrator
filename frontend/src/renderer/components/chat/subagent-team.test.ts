@@ -630,6 +630,34 @@ describe("latestSubagentLine", () => {
 	});
 });
 
+// The shape the ACP driver records for Qwen's default background agent: the launch
+// completes at once, Qwen sends none of the child's steps, and the driver files the
+// child's run from the launch to Qwen's end notice.
+describe("Qwen subagents", () => {
+	const qwenLaunch: ConversationActivity = {
+		...launch("qw"),
+		detail: {
+			providerToolName: "Task",
+			background: true,
+			subagentType: "general-purpose",
+			input: { description: "List the files", prompt: "List the files.", subagent_type: "general-purpose" },
+			output: "Background agent launched successfully",
+		} as ConversationActivity["detail"],
+	};
+	const run = (status: ConversationActivity["status"], sequence: number) =>
+		step("run", "tool-qw", { activityKind: "mcp_tool", summary: "SubagentRun", status, sequence, detail: { providerToolName: "SubagentRun" } });
+
+	it("reads a background child as working after the parent's turn, until Qwen says it ended", () => {
+		expect(readSubagent(qwenLaunch, [run("running", 2)], false)).toMatchObject({ state: "working", steps: [] });
+		const report = { ...handback("hb", "tool-qw", "README.md"), sequence: 3 };
+		expect(readSubagent(qwenLaunch, [run("completed", 2), report], false)).toMatchObject({ state: "done", report: "README.md", steps: [] });
+	});
+
+	it("reads a child whose run a new controller failed as unknown, not working", () => {
+		expect(readSubagent(qwenLaunch, [run("failed", 2)], false).state).toBe("unknown");
+	});
+});
+
 // The shape the ACP driver records for Antigravity: agy's invoke_subagent tool call,
 // with the child's own session filed under it (backend agyacp/subagents.go).
 describe("Antigravity subagents", () => {

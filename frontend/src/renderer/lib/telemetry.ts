@@ -1115,6 +1115,33 @@ async function sanitizeCloudFunnelProperties(event: string, properties?: Telemet
 	return safe;
 }
 
+// Bring-your-own compute (cloud-telemetry.ts reportCompute*): provider types,
+// closed results and stages, and error codes only.
+const COMPUTE_EVENTS = new Set([
+	"ao.compute_connections.added",
+	"ao.compute_connections.validated",
+	"ao.compute_connections.prepared",
+	"ao.compute_connections.failed",
+]);
+const COMPUTE_PROVIDER_TYPES = new Set(["freestyle", "daytona", "e2b", "boat", "coder"]);
+const COMPUTE_VALIDATION_RESULTS = new Set(["valid", "invalid"]);
+const COMPUTE_FAILURE_STAGES = new Set(["add", "validate", "prepare", "rotate", "delete"]);
+
+function sanitizeComputeProperties(event: string, properties?: TelemetryProperties): TelemetryProperties {
+	const safe: TelemetryProperties = { provider: enumValue(properties?.provider, COMPUTE_PROVIDER_TYPES, "other") };
+	switch (event) {
+		case "ao.compute_connections.validated":
+			safe.result = enumValue(properties?.result, COMPUTE_VALIDATION_RESULTS, "other");
+			if (safe.result === "invalid") safe.code = cloudCode(properties?.code);
+			break;
+		case "ao.compute_connections.failed":
+			safe.stage = enumValue(properties?.stage, COMPUTE_FAILURE_STAGES, "other");
+			safe.code = cloudCode(properties?.code);
+			break;
+	}
+	return safe;
+}
+
 const CLOUD_FUNNEL_EVENTS = new Set([
 	"ao.renderer.cloud_signed_in",
 	"ao.renderer.cloud_web_visitor_link_requested",
@@ -1234,6 +1261,7 @@ export async function sanitizeRendererProperties(
 	properties?: TelemetryProperties,
 ): Promise<TelemetryProperties> {
 	if (CLOUD_FUNNEL_EVENTS.has(event)) return sanitizeCloudFunnelProperties(event, properties);
+	if (COMPUTE_EVENTS.has(event)) return sanitizeComputeProperties(event, properties);
 	if (ONBOARDING_EVENTS.has(event)) return sanitizeOnboardingProperties(event, properties);
 	if (PERFORMANCE_EVENTS.has(event)) return sanitizePerformanceProperties(event, properties);
 	if (isUiUsageEvent(event)) return sanitizeUiUsageProperties(event, properties);
