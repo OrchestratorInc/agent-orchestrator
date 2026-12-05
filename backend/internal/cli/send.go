@@ -95,7 +95,9 @@ func newSendCommand(ctx *commandContext) *cobra.Command {
 			if err := ctx.sendMessage(cmd.Context(), opts); err != nil || opts.result == nil {
 				return err
 			}
-			opts.result.URL = ctx.sessionURL(cmd.Context(), opts.result.SessionID)
+			if opts.result.URL == "" {
+				opts.result.URL = ctx.sessionURL(cmd.Context(), opts.result.SessionID)
+			}
 			return writeJSON(cmd.OutOrStdout(), opts.result)
 		},
 	}
@@ -214,9 +216,16 @@ func (c *commandContext) sendMessage(ctx context.Context, opts sendOptions) erro
 	// from sanitized issue refs; keep the URL well-formed regardless.
 	path := "sessions/" + url.PathEscape(session)
 	if !opts.steer {
-		return c.retryWhileCode(ctx, []string{"CHAT_INTERFACE_TRANSITION"}, func() error {
-			return c.postJSON(ctx, path+"/send", sendAPIRequest{Message: message, SenderSessionID: sender, SenderName: name, UserAuthored: sender == ""}, nil)
+		var receipt struct {
+			URL string `json:"url"`
+		}
+		err := c.retryWhileCode(ctx, []string{"CHAT_INTERFACE_TRANSITION"}, func() error {
+			return c.postJSON(ctx, path+"/send", sendAPIRequest{Message: message, SenderSessionID: sender, SenderName: name, UserAuthored: sender == ""}, &receipt)
 		})
+		if opts.result != nil {
+			opts.result.URL = receipt.URL
+		}
+		return err
 	}
 	return c.steerMessage(ctx, path, message, sender, name, strings.TrimSpace(opts.clientMessageID), opts.recoverOnly, opts.result)
 }
