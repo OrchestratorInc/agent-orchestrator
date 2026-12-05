@@ -3299,7 +3299,7 @@ function GenericMcpToolRow({ activity }: { activity: ConversationActivity }) {
 	const step = activityToolStep(activity);
 	// Every tool row has a mark, so none reads as plain text: a built-in step its own,
 	// a question the question mark, and any other call what its kind says it does.
-	const StepMark = step ? stepIcon[step.icon] : isQuestionTool(activity) ? ToolQuestion : toolKindMark(detail?.toolKind);
+	const StepMark = isQuestionTool(activity) ? ToolQuestion : step ? stepIcon[step.icon] : toolKindMark(detail?.toolKind);
 	const name = mcpToolName(activity);
 	const tool = step ? step[stepTense(activity, step)] : name.tool;
 	const sourceLabel = step
