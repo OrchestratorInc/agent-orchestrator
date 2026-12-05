@@ -90,6 +90,11 @@ const (
 	// a running prompt handing the turn to a steer prompt. The reattached
 	// controller has no request of its own to match it to.
 	ACPPromptHandoffMethod = "_ao/persistent_prompt_handoff"
+	// ACPClientStateMethod is an AO-private notification asking the host to
+	// keep a controller's state for a session (params: sessionId, state). The
+	// host hands the latest one to the next controller in ACPState.ClientState
+	// and never forwards it to the agent.
+	ACPClientStateMethod = "_ao/persistent_client_state"
 )
 
 var (
@@ -155,6 +160,14 @@ type ACPState struct {
 	// SessionID. Adapters announce it once, as a notification after session
 	// setup, so a controller that reattaches later would otherwise never see it.
 	AvailableCommands json.RawMessage `json:"availableCommands,omitempty"`
+	// KeepsClientState says the host keeps ACPClientStateMethod. A host from
+	// before it forwards the notification to the agent, so a controller sends
+	// it only when this is set.
+	KeepsClientState bool `json:"keepsClientState,omitempty"`
+	// ClientState is the latest state a controller asked the host to keep for
+	// SessionID: what it learned from the agent's frames and needs to read
+	// later ones, such as the subagents the agent announced.
+	ClientState json.RawMessage `json:"clientState,omitempty"`
 }
 
 // Transport is one authenticated attachment to a persistent provider host.
