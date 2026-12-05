@@ -989,16 +989,22 @@ async function run(): Promise<void> {
 			});
 			assert.equal(activeWebContents().getZoomFactor(), 1);
 
-			// Reset clears the explicit Emulation override; since the panel is still visible and narrow (<960px),
-			// host-level desktop-fit immediately re-applies (~1280px innerWidth), and widening >= 960px restores 1.0 zoom.
+			// Reset clears the explicit Emulation override and hands the tab back at zoom 1; the next run on the
+			// still-narrow (<960px) panel desktop-fits it again (~1280px innerWidth), and widening >= 960px restores 1.0 zoom.
 			const fitReset = (await liveHost.execute(fitSession, "run", { reset: true })) as {
 				ok: boolean;
 				reset: boolean;
 			};
 			assert.equal(fitReset.ok, true);
+			assert.equal(activeWebContents().getZoomFactor(), 1);
+			const fitRedrive = (await liveHost.execute(fitSession, "run", { code: "console.log('redrive');" })) as {
+				ok: boolean;
+				error?: unknown;
+			};
+			assert.equal(fitRedrive.ok, true, `Auto-fit redrive failed: ${JSON.stringify(fitRedrive.error)}`);
 			assert.ok(
 				Math.abs(activeWebContents().getZoomFactor() - 500 / 1280) < 0.01,
-				`Expected desktop-fit zoom (~${500 / 1280}) after reset on narrow panel, got ${activeWebContents().getZoomFactor()}`,
+				`Expected desktop-fit zoom (~${500 / 1280}) after the next run on narrow panel, got ${activeWebContents().getZoomFactor()}`,
 			);
 			let refitWidth = 0;
 			const refitDeadline = Date.now() + 1_000;
@@ -1011,7 +1017,7 @@ async function run(): Promise<void> {
 			}
 			assert.ok(
 				refitWidth >= 1270 && refitWidth <= 1290,
-				`Expected ~1280px desktop-fit innerWidth after reset on narrow panel, got ${refitWidth}`,
+				`Expected ~1280px desktop-fit innerWidth after the next run on narrow panel, got ${refitWidth}`,
 			);
 
 			windowContentBounds = { x: 0, y: 0, width: 1024, height: 700 };

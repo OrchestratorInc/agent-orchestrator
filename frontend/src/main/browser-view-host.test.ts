@@ -37,6 +37,42 @@ import type { CredentialFiller } from "./browser-vault-fill";
 
 const hasBrowserEngine = isBrowserEngineAvailable();
 
+// Lets engine-free tests stand in for a browser_run: with `fakeRun` on, a run
+// fits the active tab (or, with reset, releases every tab) through the same
+// dependencies the host hands the real REPL session manager.
+const replTestHooks = vi.hoisted(() => ({ fakeRun: false }));
+
+vi.mock("./browser-host/repl-sessions", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("./browser-host/repl-sessions")>();
+	return {
+		...actual,
+		createReplSessionManager: (deps: import("./browser-host/repl-sessions").ReplSessionManagerDeps) => {
+			const manager = actual.createReplSessionManager(deps);
+			return {
+				...manager,
+				run: async (...args: Parameters<typeof manager.run>) => {
+					if (!replTestHooks.fakeRun) return manager.run(...args);
+					const [session, runArgs] = args;
+					if (runArgs.reset === true) {
+						for (const entry of session.tabs.values()) deps.releaseAutoDesktopFit?.(entry);
+					} else {
+						const entry = session.activeTabId ? session.tabs.get(session.activeTabId) : undefined;
+						if (entry) deps.syncAutoDesktopFit(session, entry);
+					}
+					return {
+						ok: true,
+						output: "",
+						logs: [],
+						truncated: false,
+						durationMs: 0,
+						untrustedExternalContent: true,
+					};
+				},
+			};
+		},
+	};
+});
+
 vi.mock("electron", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("electron")>();
 	return { ...actual, net: { fetch: vi.fn() } };
@@ -8638,7 +8674,8 @@ describe("browser view host REPL runner (action: run)", () => {
 					host.execute("oss-s1", "run", { reset: true }),
 				).rejects.toMatchObject({ code: "BROWSER_ENGINE_UNAVAILABLE" });
 
-				// Normal panel ensure + desktop-fit bounds still work without the optional engine.
+				// Normal panel ensure + bounds still work without the optional engine, and
+				// the user's own narrow tab is never desktop-fitted.
 				const ensured = (await handlers.get("browser:ensure")!(fakeEvent, "oss-s1")) as {
 					viewId: string;
 				};
@@ -8650,7 +8687,7 @@ describe("browser view host REPL runner (action: run)", () => {
 					rect: { x: 0, y: 0, width: 500, height: 600 },
 					visible: true,
 				});
-				expect(getZoom()).toBeCloseTo(500 / 1280, 5);
+				expect(getZoom()).toBe(1);
 			} finally {
 				await host.dispose();
 			}
@@ -9317,7 +9354,7 @@ describe("browser view host REPL runner (action: run)", () => {
 		}
 	});
 
-	it.runIf(hasBrowserEngine)("always desktop-fits narrow visible local tabs (<960px) including manual and revealed tabs, yields to explicit page.setViewportSize, and restores zoom on park/widen/dispose", async () => {
+	it.runIf(hasBrowserEngine)("desktop-fits narrow visible tabs (<960px) only once a run drives them (never manual user tabs), yields to explicit page.setViewportSize, and restores zoom on park/widen/reset/dispose", async () => {
 		const { host, views, handlers, eventHandlers } = setupReplHost();
 		const fakeEvent = { sender: { id: 1, getZoomFactor: () => 1, send: vi.fn() } };
 		try {
@@ -9325,7 +9362,7 @@ describe("browser view host REPL runner (action: run)", () => {
 			await host.execute("repl-parked", "run", { code: "console.log('parked');" });
 			expect((views[0]!.webContents.getZoomFactor as () => number)()).toBe(1);
 
-			// 2. Tab opened while hidden stays at zoom 1, then immediately desktop-fits when revealed at 500x600 (even before any browser_run).
+			// 2. A user tab revealed at 500x600 keeps zoom 1 until a browser_run drives it.
 			const ensured = (await handlers.get("browser:ensure")!(fakeEvent, "repl-narrow")) as {
 				viewId: string;
 			};
@@ -9340,6 +9377,9 @@ describe("browser view host REPL runner (action: run)", () => {
 				rect: { x: 0, y: 0, width: 500, height: 600 },
 				visible: true,
 			});
+			expect(getZoom()).toBe(1);
+
+			await host.execute("repl-narrow", "run", { code: "console.log('drive');" });
 			expect(getZoom()).toBeCloseTo(500 / 1280, 5);
 
 			// Very narrow panel clamps zoom floor to 0.25.
@@ -9359,15 +9399,17 @@ describe("browser view host REPL runner (action: run)", () => {
 			});
 			expect(getZoom()).toBeCloseTo(500 / 1280, 5);
 
-			// Re-applies desktop-fit zoom across did-navigate and dom-ready resets.
+			// Re-applies desktop-fit zoom across the zoom resets a navigation causes.
+			narrowView.emitRaw("did-start-navigation", { isMainFrame: true, isSameDocument: false });
 			setZoom(1);
 			narrowView.emit("did-navigate", "https://tickets.example.com/shows");
 			expect(getZoom()).toBeCloseTo(500 / 1280, 5);
 			setZoom(1);
 			narrowView.emit("dom-ready");
 			expect(getZoom()).toBeCloseTo(500 / 1280, 5);
+			narrowView.emit("did-stop-loading");
 
-			// Manual user '+' tab opened on a narrow visible panel gets desktop-fit immediately,
+			// A manual user '+' tab opened on a narrow visible panel keeps zoom 1,
 			// while the previously active tab (now parked off-screen) restores to 1.0.
 			const initialTabs = (await handlers.get("browser:getTabs")!(fakeEvent, ensured.viewId)) as {
 				activeTabId: string;
@@ -9376,10 +9418,10 @@ describe("browser view host REPL runner (action: run)", () => {
 				viewId: ensured.viewId,
 			})) as { activeTabId: string };
 			const manualTabView = views[views.length - 1]!;
-			expect((manualTabView.webContents.getZoomFactor as () => number)()).toBeCloseTo(500 / 1280, 5);
+			expect((manualTabView.webContents.getZoomFactor as () => number)()).toBe(1);
 			expect(getZoom()).toBe(1);
 
-			// Switch back to the first tab: manual tab restores to 1.0, first tab gets desktop-fit again.
+			// Switch back to the first tab: it is desktop-fitted again; the manual tab stays at 1.0.
 			await handlers.get("browser:selectTab")!(fakeEvent, {
 				viewId: ensured.viewId,
 				tabId: initialTabs.activeTabId,
@@ -9463,8 +9505,8 @@ describe("browser view host REPL runner (action: run)", () => {
 			expect(runClearNull.ok).toBe(true);
 			expect(getZoom()).toBeCloseTo(500 / 1280, 5);
 
-			// 5. Re-set explicit override, then reset: clears override and re-applies desktop-fit while still narrow;
-			//    widening >= 960 restores 1.0, narrowing re-applies, and dispose restores 1.0.
+			// 5. Re-set explicit override, then reset: clears override and hands the tab back at zoom 1;
+			//    the next run fits it again, widening >= 960 restores 1.0, narrowing re-applies, and dispose restores 1.0.
 			await host.execute("repl-narrow", "run", {
 				code: "await page.setViewportSize({ width: 1100, height: 800 });",
 			});
@@ -9478,6 +9520,9 @@ describe("browser view host REPL runner (action: run)", () => {
 			expect(
 				narrowView.debuggerSent.some((c) => c.method === "Emulation.clearDeviceMetricsOverride"),
 			).toBe(true);
+			expect(getZoom()).toBe(1);
+
+			await host.execute("repl-narrow", "run", { code: "console.log('drive again');" });
 			expect(getZoom()).toBeCloseTo(500 / 1280, 5);
 
 			eventHandlers.get("browser:setBounds")!(fakeEvent, {
@@ -9611,9 +9656,10 @@ describe("browser view host REPL runner (action: run)", () => {
 		});
 	});
 
-	it("keeps desktop-fit zoom when the user focuses, clicks, or selects the tab on a narrow panel", async () => {
+	it("keeps desktop-fit zoom when the user focuses, clicks, or selects a driven tab on a narrow panel", async () => {
 		const { host, views, handlers, eventHandlers } = setupReplHost();
 		const fakeEvent = { sender: { id: 1, getZoomFactor: () => 1, send: vi.fn() } };
+		replTestHooks.fakeRun = !hasBrowserEngine;
 		try {
 			const ensured = (await handlers.get("browser:ensure")!(fakeEvent, "repl-keep-fit")) as {
 				viewId: string;
@@ -9626,11 +9672,9 @@ describe("browser view host REPL runner (action: run)", () => {
 				rect: { x: 0, y: 0, width: 500, height: 600 },
 				visible: true,
 			});
-			expect(getZoom()).toBeCloseTo(500 / 1280, 5);
+			expect(getZoom()).toBe(1);
 
-			if (hasBrowserEngine) {
-				await host.execute("repl-keep-fit", "run", { code: "console.log('done');" });
-			}
+			await host.execute("repl-keep-fit", "run", { code: "console.log('done');" });
 			expect(getZoom()).toBeCloseTo(500 / 1280, 5);
 
 			// Focusing, clicking, or selecting the tab while idle must keep desktop-fit zoom (never snap to 1.0).
@@ -9649,6 +9693,79 @@ describe("browser view host REPL runner (action: run)", () => {
 			});
 			expect(getZoom()).toBeCloseTo(500 / 1280, 5);
 		} finally {
+			replTestHooks.fakeRun = false;
+			await host.dispose();
+		}
+	});
+
+	it("desktop-fits only tabs a run drove, re-fits after navigation resets, keeps a user zoom, and restores on reset", async () => {
+		const { host, views, handlers, eventHandlers } = setupReplHost();
+		const fakeEvent = { sender: { id: 1, getZoomFactor: () => 1, send: vi.fn() } };
+		replTestHooks.fakeRun = true;
+		try {
+			const ensured = (await handlers.get("browser:ensure")!(fakeEvent, "repl-driven-only")) as {
+				viewId: string;
+			};
+			const view = views[views.length - 1]!;
+			const getZoom = view.webContents.getZoomFactor as () => number;
+			const setZoom = view.webContents.setZoomFactor as (z: number) => void;
+			let revision = 0;
+			const setWidth = (width: number) =>
+				eventHandlers.get("browser:setBounds")!(fakeEvent, {
+					viewId: ensured.viewId,
+					revision: ++revision,
+					rect: { x: 0, y: 0, width, height: 600 },
+					visible: true,
+				});
+			const navigate = (url: string, resetZoom: () => void = () => setZoom(1)) => {
+				view.emitRaw("did-start-navigation", { isMainFrame: true, isSameDocument: false });
+				resetZoom();
+				view.emit("did-navigate", url);
+				view.emit("dom-ready");
+				view.emit("did-stop-loading");
+			};
+
+			// The user's own narrow tab is never zoomed: not on reveal, resize, or navigation.
+			setWidth(500);
+			expect(getZoom()).toBe(1);
+			navigate("https://user.example.com/", () => undefined);
+			setWidth(480);
+			expect(getZoom()).toBe(1);
+
+			// Once a run drives it, it is desktop-fitted and re-fitted after Chromium's navigation zoom reset.
+			await host.execute("repl-driven-only", "run", { code: "console.log(1)" });
+			expect(getZoom()).toBeCloseTo(480 / 1280, 5);
+			navigate("https://other.example.com/");
+			expect(getZoom()).toBeCloseTo(480 / 1280, 5);
+
+			// A resize while loading does not turn the later commit reset into a "user zoom".
+			view.emitRaw("did-start-navigation", { isMainFrame: true, isSameDocument: false });
+			setWidth(500);
+			expect(getZoom()).toBeCloseTo(500 / 1280, 5);
+			setZoom(1);
+			view.emit("did-navigate", "https://third.example.com/");
+			expect(getZoom()).toBeCloseTo(500 / 1280, 5);
+			view.emit("did-stop-loading");
+
+			// Reset hands the tab back at its old zoom and stops fitting it.
+			await host.execute("repl-driven-only", "run", { reset: true });
+			expect(getZoom()).toBe(1);
+			setWidth(480);
+			expect(getZoom()).toBe(1);
+
+			// A zoom the user sets on a driven tab wins over resize, navigation, and later runs.
+			await host.execute("repl-driven-only", "run", { code: "console.log(2)" });
+			expect(getZoom()).toBeCloseTo(480 / 1280, 5);
+			setZoom(0.8);
+			setWidth(500);
+			expect(getZoom()).toBe(0.8);
+			navigate("https://fourth.example.com/", () => undefined);
+			await host.execute("repl-driven-only", "run", { code: "console.log(3)" });
+			expect(getZoom()).toBe(0.8);
+			await host.execute("repl-driven-only", "run", { reset: true });
+			expect(getZoom()).toBe(0.8);
+		} finally {
+			replTestHooks.fakeRun = false;
 			await host.dispose();
 		}
 	});

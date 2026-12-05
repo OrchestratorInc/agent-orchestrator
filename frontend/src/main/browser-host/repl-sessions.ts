@@ -744,6 +744,8 @@ export type ReplSessionManagerDeps = {
     session: BrowserSessionEntry,
     entry: BrowserEntry,
   ) => number | null;
+  // Stops desktop-fitting a tab and restores the zoom it had before.
+  releaseAutoDesktopFit?: (entry: BrowserEntry) => void;
   setExplicitViewport: (
     session: BrowserSessionEntry,
     entry: BrowserEntry,
@@ -921,6 +923,7 @@ export function createReplSessionManager(
     keepAgentTabPainted,
     closeTab,
     syncAutoDesktopFit,
+    releaseAutoDesktopFit,
     setExplicitViewport,
     onAgentActivityTabChange,
   } = deps;
@@ -960,6 +963,17 @@ export function createReplSessionManager(
       const tabEntry = session.tabs.get(tabId);
       if (tabEntry) setExplicitViewport(session, tabEntry, false);
     }
+  };
+
+  // On reset or dispose, hand every tab back at the zoom it had before a run
+  // desktop-fitted it; the next run fits the tabs it drives again.
+  const releaseViewOverrides = (
+    managed: ManagedReplSession,
+    session: BrowserSessionEntry,
+  ): void => {
+    clearExplicitViewports(managed, session);
+    if (!releaseAutoDesktopFit) return;
+    for (const tabEntry of session.tabs.values()) releaseAutoDesktopFit(tabEntry);
   };
 
   const prepareEntryForRepl = async (
@@ -1882,7 +1896,7 @@ export function createReplSessionManager(
       if (reset) {
         await clearManagedDownloads(managed);
         await managed.repl.reset();
-        clearExplicitViewports(managed, session);
+        releaseViewOverrides(managed, session);
         managed.queuedNotices.length = 0;
         managed.queuedPopupAdopted = false;
         if (!code.trim()) {
@@ -2049,7 +2063,7 @@ export function createReplSessionManager(
     managed.activeRun = null;
     await clearManagedDownloads(managed);
     await managed.repl.dispose().catch(() => undefined);
-    clearExplicitViewports(managed, managed.session);
+    releaseViewOverrides(managed, managed.session);
   };
 
   const disposeAll = async (): Promise<void> => {

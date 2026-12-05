@@ -218,9 +218,19 @@ export function createBrowserViewHost(
     { priorZoom: number; appliedZoom: number }
   >();
   const explicitViewportEntries = new WeakSet<BrowserEntry>();
+  // Desktop-fit only applies to tabs a browser_run has driven; tabs the user
+  // browses on their own keep their zoom. A tab leaves the set on REPL reset.
+  const agentDrivenEntries = new WeakSet<BrowserEntry>();
+  // Driven tabs the user zoomed by hand: their zoom wins until REPL reset.
+  const userZoomedEntries = new WeakSet<BrowserEntry>();
+  // Fitted tabs mid-navigation: Chromium may reset their zoom when the page
+  // commits, so until loading stops a changed zoom is re-fitted rather than
+  // read as a user zoom.
+  const navigationZoomResetEntries = new WeakSet<BrowserEntry>();
   const pendingTemporaryPartitionClears = new Set<Promise<void>>();
 
   function restoreAutoDesktopFitForEntry(entry: BrowserEntry): void {
+    navigationZoomResetEntries.delete(entry);
     const rec = autoFitEntries.get(entry);
     if (!rec) return;
     autoFitEntries.delete(entry);
@@ -235,6 +245,9 @@ export function createBrowserViewHost(
     entry: BrowserEntry,
   ): number | null {
     if (entry.agentTab !== undefined) return null;
+    if (!agentDrivenEntries.has(entry) || userZoomedEntries.has(entry)) {
+      return null;
+    }
     if (explicitViewportEntries.has(entry)) {
       restoreAutoDesktopFitForEntry(entry);
       return null;
@@ -266,10 +279,39 @@ export function createBrowserViewHost(
       autoFitEntries.set(entry, { priorZoom, appliedZoom: targetZoom });
       wc.setZoomFactor(targetZoom);
     } else {
+      const rawCurrent =
+        typeof wc.getZoomFactor === "function"
+          ? wc.getZoomFactor()
+          : existing.appliedZoom;
+      if (
+        !navigationZoomResetEntries.has(entry) &&
+        Number.isFinite(rawCurrent) &&
+        Math.abs(rawCurrent - existing.appliedZoom) > 0.001
+      ) {
+        // The user zoomed this tab (Cmd+= / Cmd+- / pinch): keep their zoom
+        // and stop fitting it, without restoring the pre-fit zoom.
+        userZoomedEntries.add(entry);
+        autoFitEntries.delete(entry);
+        return null;
+      }
       existing.appliedZoom = targetZoom;
       wc.setZoomFactor(targetZoom);
     }
     return targetZoom;
+  }
+
+  function markAgentDrivenForEntry(
+    session: BrowserSessionEntry,
+    entry: BrowserEntry,
+  ): number | null {
+    agentDrivenEntries.add(entry);
+    return syncAutoDesktopFitForEntry(session, entry);
+  }
+
+  function releaseAgentDrivenForEntry(entry: BrowserEntry): void {
+    agentDrivenEntries.delete(entry);
+    userZoomedEntries.delete(entry);
+    restoreAutoDesktopFitForEntry(entry);
   }
 
   function setExplicitViewportForEntry(
@@ -1001,6 +1043,18 @@ export function createBrowserViewHost(
       if (!isCurrentEntry()) return;
       syncAutoDesktopFitForEntry(session, entry);
     };
+    view.webContents.on(
+      "did-start-navigation",
+      (details: { isMainFrame?: boolean; isSameDocument?: boolean } | undefined) => {
+        if (details?.isMainFrame === false || details?.isSameDocument === true) {
+          return;
+        }
+        if (autoFitEntries.has(entry)) navigationZoomResetEntries.add(entry);
+      },
+    );
+    view.webContents.on("did-stop-loading", () => {
+      navigationZoomResetEntries.delete(entry);
+    });
     view.webContents.on("did-navigate", syncDesktopFitIfCurrent);
     view.webContents.on("dom-ready", syncDesktopFitIfCurrent);
     view.webContents.on("focus", () => {
@@ -3916,7 +3970,8 @@ export function createBrowserViewHost(
     queueNativeOperation,
     keepAgentTabPainted,
     closeTab,
-    syncAutoDesktopFit: syncAutoDesktopFitForEntry,
+    syncAutoDesktopFit: markAgentDrivenForEntry,
+    releaseAutoDesktopFit: releaseAgentDrivenForEntry,
     setExplicitViewport: setExplicitViewportForEntry,
     onAgentActivityTabChange: (session, tabId) =>
       updateAgentBrowserActivityTab(session, tabId),
