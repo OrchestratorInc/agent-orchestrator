@@ -345,7 +345,11 @@ func decodeTaskResult(t *testing.T, out string) map[string]any {
 			t.Fatalf("JSON missing %q: %s", want, out)
 		}
 	}
-	if len(res) != 5 {
+	want := 5
+	if _, ok := res["url"]; ok {
+		want++
+	}
+	if len(res) != want {
 		t.Fatalf("JSON has extra keys %v: %s", keys, out)
 	}
 	return res
@@ -883,7 +887,7 @@ func TestTaskStartWorkerRetriesALostReplyWithTheSameRequestID(t *testing.T) {
 func TestTaskStartTerminalDeliveryUnconfirmedPointsAtTheTerminal(t *testing.T) {
 	d := newTaskDaemon(t)
 	d.set("POST /api/v1/orchestrators", 201, `{"orchestrator":{"id":"repo-1","projectId":"repo"}}`)
-	d.set("GET /api/v1/sessions/repo-1", 200, `{"session":{"id":"repo-1","harness":"claude-code","mode":"tui","provisionState":"ready","activity":{"state":"idle"}}}`)
+	d.set("GET /api/v1/sessions/repo-1", 200, `{"session":{"id":"repo-1","url":"https://orchestrator.inc/open/session/repo/repo-1","harness":"claude-code","mode":"tui","provisionState":"ready","activity":{"state":"idle"}}}`)
 	d.set("POST /api/v1/sessions/repo-1/conversation/messages", 409, `{"error":"conflict","code":"SESSION_MODE_MISMATCH","message":"no chat conversation"}`)
 	d.set("POST /api/v1/sessions/repo-1/send", 409, `{"error":"conflict","code":"SESSION_DELIVERY_UNCONFIRMED","message":"Message was written to the terminal but the agent did not start a turn"}`)
 
@@ -894,7 +898,8 @@ func TestTaskStartTerminalDeliveryUnconfirmedPointsAtTheTerminal(t *testing.T) {
 	}
 	res := decodeTaskResult(t, out)
 	if !strings.HasPrefix(res["taskId"].(string), "repo-1:tui-") || !strings.Contains(res["reason"].(string), "do not start the task again") ||
-		!strings.Contains(res["fix"].(string), "submit the brief waiting in its terminal") || !strings.Contains(res["fix"].(string), "run `claude auth login` first") {
+		!strings.Contains(res["fix"].(string), "submit the brief waiting in its terminal") || !strings.Contains(res["fix"].(string), "run `claude auth login` first") ||
+		res["url"] != "https://orchestrator.inc/open/session/repo/repo-1" {
 		t.Fatalf("result = %v", res)
 	}
 

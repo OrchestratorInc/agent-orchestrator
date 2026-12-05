@@ -670,7 +670,7 @@ func (c *commandContext) createTask(ctx context.Context, project projectDetails,
 			}
 			return taskResult{Status: taskStatusStarting, TaskID: id.String(), SessionIDs: sessions, waitTimedOut: true,
 				Reason: fmt.Sprintf("the brief was typed into orchestrator %s's terminal, but the agent did not submit it (%s); it was delivered, so do not start the task again", orchestratorID, err.Error()),
-				Fix:    fix}
+				Fix:    fix, sess: &sess}
 		}
 		if err != nil && !errors.As(err, &apiErr) {
 			// The daemon may have taken the brief before the reply was lost, and

@@ -1340,7 +1340,11 @@ func TestSessionsAPI_URLOpensTheSessionOnThisMachine(t *testing.T) {
 			} `json:"session"`
 		}
 		mustJSON(t, body, &got)
-		if link := got.URL + got.Session.URL; status != http.StatusOK || link != tc.want {
+		link := got.Session.URL
+		if tc.method == "POST" {
+			link = got.URL
+		}
+		if status != http.StatusOK || link != tc.want {
 			t.Fatalf("%s %s = %d url %q, want %q; body=%s", tc.method, tc.path, status, link, tc.want, body)
 		}
 	}

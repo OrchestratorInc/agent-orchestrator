@@ -75,6 +75,10 @@ func (s *timeoutProbeSessionService) GetRecord(ctx context.Context, _ domain.Ses
 // recordBudget is the deadline GetRecord saw. The route has run by the time it
 // is read, so a route that never reached GetRecord fails here instead of
 // blocking the test.
+func (s *timeoutProbeSessionService) Get(_ context.Context, id domain.SessionID) (domain.Session, error) {
+	return domain.Session{ID: id}, nil
+}
+
 func (s *timeoutProbeSessionService) recordBudget(t *testing.T) time.Duration {
 	t.Helper()
 	select {
