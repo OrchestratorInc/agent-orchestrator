@@ -66,6 +66,7 @@ import type { CloudCpCreditLedger,
 	CloudCpBillingInterval,
 	CloudCpBillingLinkResponse,
 	CloudCpBillingSummary,
+	CloudCpPublicFreeCloud,
 	CloudCpPutOrgCoderConfigRequest,
 	CloudCpProjectDeletedResponse,
 	CloudCpProjectListResponse,
@@ -201,8 +202,13 @@ export interface CloudCpClientOptions {
 	 * re-resolve the current org so callers stop hammering a dead org.
 	 */
 	onForbidden?: () => void;
-	/** Called when the control plane refuses work for plan reasons (no plan, slots full, usage limit). */
-	onPlanRefused?: (code: string) => void;
+	/**
+	 * Called when the control plane refuses work for plan reasons (no plan, slots
+	 * full, usage limit, the free hour used). `request` names the refused call by
+	 * method and path (under /api/cloud/v1, without the query), so a refusal can
+	 * be tied to the session it named.
+	 */
+	onPlanRefused?: (code: string, request: { method: string; path: string }) => void;
 }
 
 export interface CloudCpRequestOptions {
@@ -454,6 +460,11 @@ export interface CloudCpClient {
 	createCreditCheckout(orgId: string, credits: number, options?: CloudCpRequestOptions): Promise<CloudCpBillingLinkResponse>;
 	/** Turns running on credits past the plan's usage limits on or off (owners and admins; 403 otherwise). */
 	setCreditOverflow(orgId: string, enabled: boolean, options?: CloudCpRequestOptions): Promise<{ enabled: boolean }>;
+	/**
+	 * Whether the deployment offers the free first hour, and how long it is.
+	 * Public: it needs no sign-in (main reads it without a token).
+	 */
+	getPublicFreeCloud(options?: CloudCpRequestOptions): Promise<CloudCpPublicFreeCloud>;
 	/**
 	 * A Stripe Checkout URL that subscribes the org to `plan`. Admins only. `interval: "year"`
 	 * subscribes at the plan's yearly price; send it only for an offer that carries `yearly`,
@@ -945,6 +956,8 @@ const VIEW_PREPARING_RETRIES = 3;
 /** Error codes the control plane uses when a plan does not allow the request. */
 export const PLAN_REFUSAL_CODES: ReadonlySet<string> = new Set([
 	"PLAN_REQUIRED",
+	// The free first hour is used: a trial (or plan) is what lets it run again.
+	"FREE_CLOUD_USED",
 	"ORCHESTRATOR_SLOTS_FULL",
 	"WORKER_SLOTS_FULL",
 	"SESSION_LIMIT_REACHED",
@@ -1052,7 +1065,7 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			// org-scoped call. Fire before throwing so callers still see the error.
 			if (response.status === 403 && init.resourceForbidden !== true) onForbidden?.();
 			const error = await errorFromResponse(response);
-			if (error.code && PLAN_REFUSAL_CODES.has(error.code)) onPlanRefused?.(error.code);
+			if (error.code && PLAN_REFUSAL_CODES.has(error.code)) onPlanRefused?.(error.code, { method, path });
 			throw error;
 		}
 		return response;
@@ -1368,6 +1381,7 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 		// stale org, so it does not re-resolve the org.
 		setCreditOverflow: (orgId, enabled, o) =>
 			requestJson("PUT", `/orgs/${seg(orgId)}/billing/credits/overflow`, { body: { enabled }, signal: o?.signal, resourceForbidden: true }),
+		getPublicFreeCloud: (o) => requestJson("GET", "/public/free-cloud", { signal: o?.signal }),
 		createBillingCheckout: (orgId, plan, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/billing/checkout`, {
 				// Monthly sends the plan alone, as every control plane accepts.
