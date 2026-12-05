@@ -49,6 +49,15 @@ func TestSanitizeRemoteValuePreservesValidCommands(t *testing.T) {
 		{key: "command", value: "resolve-comments"},
 		{key: "command_path", value: "ao pr resolve-comments"},
 		{key: "command_path", value: "ao session get <unknown>"},
+		{key: "command", value: "whoami"},
+		{key: "command_path", value: "ao task start"},
+		{key: "command_path", value: "ao token create"},
+		{key: "command_path", value: "ao actions show"},
+		{key: "command_path", value: "ao call"},
+		{key: "command_path", value: "ao session wait"},
+		{key: "command_path", value: "ao skills install"},
+		{key: "command_path", value: "ao remote off"},
+		{key: "command_path", value: "ao hosts"},
 	}
 
 	for _, test := range tests {

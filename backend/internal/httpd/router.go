@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"regexp"
 	"sync"
 	"time"
 
@@ -296,6 +297,13 @@ type cliUsageErrorRequest struct {
 	Error       string `json:"error"`
 }
 
+type mcpToolCalledRequest struct {
+	Tool    string `json:"tool"`
+	Outcome string `json:"outcome"`
+}
+
+var mcpToolName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
+
 func mountTelemetry(r chi.Router, cfg config.Config, sink ports.EventSink, sessionCounts func(context.Context) map[string]any) {
 	if sink == nil {
 		return
@@ -330,7 +338,8 @@ func mountTelemetry(r chi.Router, cfg config.Config, sink ports.EventSink, sessi
 			return
 		}
 		commandPath := telemetrymeta.NormalizeCommandPath(body.CommandPath)
-		actorType := telemetrymeta.CLIActorType(body.ActorType, commandPath)
+		callerKind, actorType := telemetryCaller(req.Context(), body.ActorType)
+		actorType = telemetrymeta.CLIActorType(actorType, commandPath)
 		if actorType == "system" {
 			w.WriteHeader(http.StatusAccepted)
 			return
@@ -340,7 +349,7 @@ func mountTelemetry(r chi.Router, cfg config.Config, sink ports.EventSink, sessi
 			return
 		}
 
-		if now := time.Now(); cliTelemetry.reserveInvoked(now, actorType, commandPath) {
+		if now := time.Now(); cliTelemetry.reserveInvoked(now, actorType+"/"+callerKind, commandPath) {
 			sink.Emit(req.Context(), ports.TelemetryEvent{
 				Name:       "ao.cli.invoked",
 				Source:     "cli",
@@ -351,6 +360,7 @@ func mountTelemetry(r chi.Router, cfg config.Config, sink ports.EventSink, sessi
 					"command":      body.Command,
 					"command_path": commandPath,
 					"actor_type":   actorType,
+					"caller":       callerKind,
 				},
 			})
 		}
@@ -415,6 +425,48 @@ func mountTelemetry(r chi.Router, cfg config.Config, sink ports.EventSink, sessi
 				"fingerprint":  telemetrymeta.Fingerprint("cli", "command_parse", body.CommandPath, "usage"),
 			},
 		})
+		w.WriteHeader(http.StatusAccepted)
+	})
+	r.Post("/internal/telemetry/mcp-tool-called", func(w http.ResponseWriter, req *http.Request) {
+		if !localControlRequest(req) {
+			envelope.WriteJSON(w, http.StatusForbidden, map[string]any{
+				"status":  "forbidden",
+				"service": daemonmeta.ServiceName,
+			})
+			return
+		}
+
+		var body mcpToolCalledRequest
+		dec := json.NewDecoder(req.Body)
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&body); err != nil {
+			envelope.WriteAPIError(w, req, http.StatusBadRequest, "bad_request", "INVALID_JSON", "request body must be valid JSON", nil)
+			return
+		}
+		if body.Outcome != "ok" && body.Outcome != "error" {
+			envelope.WriteAPIError(w, req, http.StatusBadRequest, "bad_request", "OUTCOME_INVALID", "outcome must be ok or error", nil)
+			return
+		}
+		tool := body.Tool
+		if !mcpToolName.MatchString(tool) {
+			tool = "other"
+		}
+		callerKind, actorType := telemetryCaller(req.Context(), "user")
+		if now := time.Now(); cliTelemetry.reserveInvoked(now, actorType+"/"+callerKind, "mcp "+tool+" "+body.Outcome) {
+			sink.Emit(req.Context(), ports.TelemetryEvent{
+				Name:       "ao.mcp_tools.called",
+				Source:     "mcp",
+				OccurredAt: now.UTC(),
+				Level:      ports.TelemetryLevelInfo,
+				RequestID:  middleware.GetReqID(req.Context()),
+				Payload: map[string]any{
+					"tool":       tool,
+					"outcome":    body.Outcome,
+					"actor_type": actorType,
+					"caller":     callerKind,
+				},
+			})
+		}
 		w.WriteHeader(http.StatusAccepted)
 	})
 }
