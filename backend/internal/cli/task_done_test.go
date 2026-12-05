@@ -2254,6 +2254,43 @@ func TestTaskWaitUntilDoneRefusedBackgroundTaskRead(t *testing.T) {
 	}
 }
 
+// A worker's refused background-task read ends the orchestrator's wait with
+// exit 5, for either refusal code, whether the worker is current or was
+// superseded by a retry.
+func TestTaskWaitUntilDoneRefusedWorkerBackgroundTaskRead(t *testing.T) {
+	codes := map[string]struct {
+		status int
+		body   string
+	}{
+		"grant": {403, `{"error":"forbidden","code":"GRANT_REFUSED","message":"not granted"}`},
+		"token": {401, `{"error":"unauthorized","code":"AGENT_TOKEN_INVALID","message":"bad token"}`},
+	}
+	turns := map[string]string{
+		"current":    `{"turns":[{"id":"t2","state":"completed"}],"messages":[{"id":"m2","turnId":"t2","sequence":2,"role":"assistant","origin":"provider","text":"Started w1."}],"activities":[` + spawnAct("a0", "t2", "w1") + `]}`,
+		"superseded": `{"turns":[{"id":"t2","state":"failed"},{"id":"t3","state":"completed","retryOfTurnId":"t2"}],"messages":[{"id":"m3","turnId":"t3","sequence":3,"role":"assistant","origin":"provider","text":"Started w2."}],"activities":[` + spawnAct("a0", "t2", "w1") + `,` + spawnAct("a1", "t3", "w2") + `]}`,
+	}
+	for code, refusal := range codes {
+		for which, conv := range turns {
+			t.Run(code+"/"+which, func(t *testing.T) {
+				d := newTaskDaemon(t)
+				d.set("GET /api/v1/sessions/repo-orchestrator", 200, orchestratorSession("waiting_input"))
+				d.set("GET /api/v1/sessions/repo-orchestrator/conversation", 200, conv)
+				d.set("GET /api/v1/reports", 200, `{"recordsDeliveredTurn":true,"reports":[]}`)
+				for _, w := range []string{"w1", "w2"} {
+					d.set("GET /api/v1/sessions/"+w, 200, chatSession(w, "waiting_input"))
+					d.set("GET /api/v1/sessions/"+w+"/conversation", 200, `{"turns":[{"id":"x1","state":"completed"}]}`)
+				}
+				d.set("GET /api/v1/sessions/w1/background-tasks", refusal.status, refusal.body)
+				out, _, err := executeCLI(t, fakeClockDeps(), "task", "wait", "repo-orchestrator:t2", "--until", "done", "--timeout", "10m", "--json")
+				if res := decodeTaskDoneResult(t, out); ExitCode(err) != exitRefused || res["status"] != "failed" ||
+					!strings.Contains(res["reason"].(string), "w1") {
+					t.Fatalf("exit = %d, result = %v", ExitCode(err), res)
+				}
+			})
+		}
+	}
+}
+
 // The reports read starts at the first attempt of a retry chain, so a report
 // filed before a retry and delivered into a later turn is still read.
 func TestConversationChainStartFollowsRetries(t *testing.T) {

@@ -2320,7 +2320,10 @@ func (c *commandContext) readTaskWorkers(ctx context.Context, workers, current [
 	for _, worker := range workers {
 		obs := c.observeTask(ctx, taskID{session: worker, latest: true, untilDone: untilDone})
 		w := obs.result
-		if obs.readFailed && refusedByGrant(w.cause) {
+		// A refusal ends the read whatever it hit: the worker's session, or a
+		// later read (such as its background tasks) on a reading that
+		// otherwise succeeded, and for a superseded worker too.
+		if refusedByGrant(w.cause) {
 			pass.refusal = fmt.Errorf("read worker %s: %w", worker, w.cause)
 			return pass
 		}
