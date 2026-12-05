@@ -121,6 +121,10 @@ type conversation struct {
 	// rewriteUpdate is the binding's rewrite of each session update, or nil.
 	// See Config.RewriteUpdates.
 	rewriteUpdate UpdateRewriter
+	// launchTurns is the turn of each subagent launch a binding marked
+	// (claudeCode.toolName), so a child's report that arrives after the turn
+	// still files beside its launch. Guarded by mu. See launch_turns.go.
+	launchTurns map[string]string
 	// announcedSubagents files subagents the agent announces over ACP;
 	// announced holds the children it announced, by session, and
 	// announcedLaunches the launches seen, oldest first. Guarded by mu. See
