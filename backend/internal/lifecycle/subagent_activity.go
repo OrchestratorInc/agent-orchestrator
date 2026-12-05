@@ -38,6 +38,7 @@ type subagentActivityFacts struct {
 	Children        map[string]subagentChildFact `json:"children,omitempty"`
 	PendingSpawns   map[string]int64             `json:"pendingSpawns,omitempty"`
 	PendingTurnEnd  string                       `json:"pendingTurnEnd,omitempty"`
+	PendingEndAt    int64                        `json:"pendingEndAt,omitempty"`
 }
 
 // parentTurnEnd is the parent turn end a fully reduced signal decides. Once
@@ -48,6 +49,7 @@ type parentTurnEnd struct {
 	reduced bool
 	event   string
 	held    bool
+	at      time.Time
 }
 
 // reduceSubagentActivity combines the parent turn with native child
@@ -174,13 +176,13 @@ func reduceSubagentActivity(
 			switch {
 			case s.State != domain.ActivityIdle:
 				if facts.PendingTurnEnd != "" {
-					end = parentTurnEnd{reduced: true, event: facts.PendingTurnEnd, held: true}
+					end = parentTurnEnd{reduced: true, event: facts.PendingTurnEnd, held: true, at: time.Unix(0, facts.PendingEndAt).UTC()}
 				}
-				facts.PendingTurnEnd = ""
+				facts.PendingTurnEnd, facts.PendingEndAt = "", 0
 			case facts.ParentState != domain.ActivityIdle:
-				facts.PendingTurnEnd = s.Event
+				facts.PendingTurnEnd, facts.PendingEndAt = s.Event, at
 			case facts.PendingTurnEnd == "" && (s.Event == "stop" || s.Event == "stop-failure" || s.Event == "post-agent"):
-				facts.PendingTurnEnd = s.Event
+				facts.PendingTurnEnd, facts.PendingEndAt = s.Event, at
 			}
 			facts.ParentState = s.State
 			facts.ParentAt = at
@@ -243,8 +245,8 @@ func reduceSubagentActivity(
 		s.State = state
 	}
 	if s.Valid && s.State == domain.ActivityIdle && facts.PendingTurnEnd != "" {
-		end = parentTurnEnd{reduced: true, event: facts.PendingTurnEnd, held: wasHeld}
-		facts.PendingTurnEnd = ""
+		end = parentTurnEnd{reduced: true, event: facts.PendingTurnEnd, held: wasHeld, at: time.Unix(0, facts.PendingEndAt).UTC()}
+		facts.PendingTurnEnd, facts.PendingEndAt = "", 0
 	}
 	encoded, err := json.Marshal(facts)
 	if err != nil {

@@ -1049,7 +1049,9 @@ retryProjection:
 		}
 		if applied {
 			if parentEnd.held {
-				m.reportTurnEnd(next, parentEnd.event, false)
+				ended := next
+				ended.Activity.LastActivityAt = parentEnd.at
+				m.reportTurnEnd(ended, parentEnd.event, false)
 			}
 			return applied, false, err
 		}

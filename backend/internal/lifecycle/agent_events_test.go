@@ -12,11 +12,13 @@ import (
 
 type fakeAgentEvents struct {
 	ends  []string
+	at    []time.Time
 	stops []domain.SessionID
 }
 
 func (f *fakeAgentEvents) TurnEnded(rec domain.SessionRecord, failed bool) {
 	f.ends = append(f.ends, fmt.Sprintf("%s:%v", rec.ID, failed))
+	f.at = append(f.at, rec.Activity.LastActivityAt)
 }
 
 func (f *fakeAgentEvents) SessionStopped(rec domain.SessionRecord) {
@@ -202,5 +204,40 @@ func TestAKimiFailureSurvivesARevisionMiss(t *testing.T) {
 	apply(ports.ActivitySignal{Event: "terminal-idle", State: domain.ActivityIdle})
 	if got := strings.Join(events.ends, ","); got != "s-1:true" {
 		t.Fatalf("turn ends = %q, want the failed turn", got)
+	}
+}
+
+func TestHeldParentOutcomesKeepTheirOwnTime(t *testing.T) {
+	st := newFakeStore()
+	start := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+	st.sessions["s-1"] = domain.SessionRecord{ID: "s-1", ProjectID: "p", Harness: domain.HarnessClaudeCode, Mode: domain.SessionModeTUI,
+		Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: start}, Metadata: domain.SessionMetadata{RuntimeLaunchID: "launch"}}
+	events := &fakeAgentEvents{}
+	m := New(st, nil, WithAgentEvents(events))
+	for i, step := range []struct {
+		event, child string
+		state        domain.ActivityState
+	}{
+		{event: "user-prompt-submit", state: domain.ActivityActive},
+		{event: "subagent-start", child: "child-1"},
+		{event: "stop-failure", state: domain.ActivityIdle},
+		{event: "user-prompt-submit", state: domain.ActivityActive},
+		{event: "stop-failure", state: domain.ActivityIdle},
+		{event: "user-prompt-submit", state: domain.ActivityActive},
+		{event: "stop", state: domain.ActivityIdle},
+		{event: "subagent-stop", child: "child-1"},
+	} {
+		if err := m.ApplyActivitySignal(ctx, "s-1", ports.ActivitySignal{Valid: step.state != "", State: step.state, Event: step.event, SubagentID: step.child,
+			LaunchID: "launch", AgentSessionID: "native-root", Timestamp: start.Add(time.Duration(i+1) * time.Second)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := strings.Join(events.ends, ","); got != "s-1:true,s-1:true,s-1:false" {
+		t.Fatalf("turn ends = %q, want two failed turns then the finished one", got)
+	}
+	for i, second := range []int{3, 5, 7} {
+		if want := start.Add(time.Duration(second) * time.Second); !events.at[i].Equal(want) {
+			t.Errorf("turn end %d at %v, want its own end at %v", i, events.at[i], want)
+		}
 	}
 }
