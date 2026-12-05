@@ -54,8 +54,8 @@ export function showPRInSidebar(sessionKey: string, url: string, section: PRTabS
 }
 
 /**
- * Opens a PR where it lives: with the modular sidebar on, the right sidebar's PR
- * tab, opening the sidebar; otherwise the PR's own tab beside the chat.
+ * Opens a PR in its own tab beside the chat, or, with the modular sidebar, in
+ * the right sidebar's PR tab, opening the sidebar.
  */
 export function openPR(sessionKey: string, url: string, section: PRTabSection = "summary"): void {
 	const ui = useUiStore.getState();

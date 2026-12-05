@@ -59,6 +59,7 @@ import { readChatLastModel, rememberChatLastModel } from "../../lib/chat-last-mo
 import { clientForSessionHost } from "../../lib/host-clients";
 import type { ShellTerminal } from "../../hooks/useShellTerminals";
 import { useSessionLinkNavigation } from "../../lib/use-session-link-navigation";
+import { usePullRequestLinkOpen } from "../../lib/use-pr-link-open";
 import type { Theme } from "../../stores/ui-store";
 import { activeTurn, can } from "../../types/conversation";
 import type { ConversationItem, ConversationSnapshot, McpServer, TurnSettings } from "../../types/conversation";
@@ -72,7 +73,7 @@ import { SessionBackgroundTasks } from "../BackgroundTasks";
 import { useConnectorRestartStore, type ReadyConnector } from "../../stores/connector-restart-store";
 import { ChatConnectorsMenu } from "./ChatConnectorsMenu";
 import { ConnectorProposalDock, connectorAskIn } from "./ConnectorProposalDock";
-import { SessionRestoreComposerRow } from "../SessionRestoreComposerRow";
+import { SessionRestoreComposerRow, useSessionRestoreInFlight } from "../SessionRestoreComposerRow";
 import type { BackgroundTask } from "../../hooks/useBackgroundTasks";
 import { useUiStore } from "../../stores/ui-store";
 import { useTranscriptTiming } from "../../lib/performance-telemetry";
@@ -251,6 +252,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	const uiSessionId = sessionUiKey(session.id, hostId);
 	// The host is connecting or unreachable: the chat is its last saved copy, to read only.
 	const hostUnreachable = Boolean(hostId) && !daemonReady;
+	const restoreRunning = useSessionRestoreInFlight(session, hostId);
+	const restoreInFlight = restoreRunning && !sessionIsActive(session);
 	const {
 		snapshot: queriedSnapshot,
 		savedSnapshot: queriedSavedSnapshot,
@@ -733,6 +736,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 
 	const openLinkInBrowser = useSessionBrowserLink(session, onOpenLinkInBrowser, paths, onOpenFile);
 	const openSessionLink = useSessionLinkNavigation(hostId);
+	const openPullRequestLink = usePullRequestLinkOpen(session, hostId);
 	const loopbackReach = useLoopbackReach(hostId);
 	const promptSuggestion = useConversationPromptSuggestion(snapshot, Boolean(
 		controllerCatalogsEnabled && !controllerBusy && !localEchos.length &&
@@ -1044,13 +1048,14 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				promptSuggestion={promptSuggestion}
 				timelineEnd={showApprovals ? <SessionChatApprovalCard sessionId={session.id} hostId={hostId} /> : undefined}
 				newWorkDisabled={newWorkDisabled || savedCopy}
-				composerLockedPlaceholder={hostUnreachable && newWorkDisabled ? t("remote.offlineCopy") : showingSavedPage ? "Loading conversation…" : undefined}
+				composerLockedPlaceholder={hostUnreachable && newWorkDisabled ? t("remote.offlineCopy") : showingSavedPage ? "Loading conversation…" : restoreInFlight ? t("shell.restoringSession") : undefined}
 				sendBlockedReason={hostUnreachable && !newWorkDisabled ? t("remote.sendWhenConnected") : undefined}
 				savedCopy={savedCopy}
 				importBlock={importBlock}
 				onLinkOpen={openLinkInBrowser}
 				hostLocalLinks={loopbackReach && sessionIsActive(session)}
 				onSessionLinkOpen={openSessionLink}
+				onPullRequestOpen={openPullRequestLink}
 				sessionTitle={session.title}
 				welcomeHeading={welcomeHeading ?? orchestratorHeading}
 				welcomeLead={welcomeLead}

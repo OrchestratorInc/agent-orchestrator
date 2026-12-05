@@ -114,7 +114,7 @@ import {
 import { purgeFileAttachments, purgeFileAttachmentsForSession } from "../../hooks/useFileAttachments";
 import { setChatDraftBoundary } from "../../lib/chat-draft-boundary";
 import { sameContent, useStableList } from "../../lib/stable-list";
-import { useTabScrollEdges } from "../../hooks/useTabScrollEdges";
+import { revealSelectedTab, useTabScrollEdges } from "../../hooks/useTabScrollEdges";
 import { useSidebarChromeClearanceRef } from "../../hooks/useSidebarChromeGeometry";
 import { apiErrorCode, apiErrorMessage, getApiBaseUrl, subscribeApiBaseUrl } from "../../lib/api-client";
 import type { components } from "../../../api/schema";
@@ -236,7 +236,7 @@ import { ActivityRun } from "./ActivityRun";
 import { SubagentPanel, type SubagentPanelHost } from "./SubagentPanel";
 import { OpenSubagentContext, SubagentTeam } from "./SubagentTeam";
 import { isSubagentLaunch, partitionSubagentSteps, readSubagent, type SubagentRef } from "./subagent-team";
-import { aoActionName, isFailedSpawn, isOrdinaryActivity, isStandaloneSessionRename, mergeFailedSpawns } from "./activity-action";
+import { aoActionName, dropRepeatedTerminations, isFailedSpawn, isOrdinaryActivity, isStandaloneSessionRename, mergeFailedSpawns } from "./activity-action";
 import { isFailedCall } from "./activity-command";
 import { TurnPlan } from "./TurnPlan";
 import { ComposerModeItems, TurnSettingsBar, type ApprovalModeLimits } from "./TurnSettingsBar";
@@ -545,6 +545,8 @@ export interface ChatWorkspaceProps {
 	reviewerChatSelected?: boolean;
 	/** The parent surface owns the shared session tab strip. */
 	hideHeader?: boolean;
+	/** Reviewer and other secondary chats must not add a page-level heading. */
+	primarySessionSurface?: boolean;
 	inlineHeader?: boolean;
 	/** Older durable history is available but not loaded into the DOM yet. */
 	hasOlder?: boolean;
@@ -596,6 +598,8 @@ export interface ChatWorkspaceProps {
 	 */
 	onContinueTurn?: () => Promise<unknown> | void;
 	commandError?: string;
+	/** The raw failure behind commandError, shown folded under it. */
+	commandErrorDetail?: string;
 	onResumeAgent?: () => void | Promise<unknown>;
 	connectorsMenu?: ReactNode;
 	connectorDock?: ReactNode;
@@ -610,6 +614,8 @@ export interface ChatWorkspaceProps {
 	onLinkOpen?: (url: string) => void;
 	hostLocalLinks?: boolean;
 	onSessionLinkOpen?: (url: string) => void;
+	/** Opens a PR link in the PR view of the session that owns it; false when none does. */
+	onPullRequestOpen?: (url: string) => boolean;
 	/** A send or decision is in flight. */
 	busy?: boolean;
 	/** The provider's model catalog. Empty hides the model control. */
@@ -624,6 +630,8 @@ export interface ChatWorkspaceProps {
 	 * stay available.
 	 */
 	composerLockedPlaceholder?: string;
+	/** Overrides the ordinary empty-chat hint, without changing artifact or orchestrator guidance. */
+	emptyComposerPlaceholder?: string;
 	sendBlockedReason?: string;
 	/** The snapshot is a saved copy, so its controller state says nothing about the agent now. */
 	savedCopy?: boolean;
@@ -966,6 +974,7 @@ function ChatWorkspaceContent({
 	onOpenReviewerChat,
 	reviewerChatSelected = false,
 	hideHeader = false,
+	primarySessionSurface = true,
 	inlineHeader = false,
 	session,
 	onSessionRenamed,
@@ -993,6 +1002,7 @@ function ChatWorkspaceContent({
 	stoppingTurn,
 	onContinueTurn,
 	commandError,
+	commandErrorDetail,
 	onResumeAgent,
 	connectorsMenu,
 	connectorDock,
@@ -1005,11 +1015,13 @@ function ChatWorkspaceContent({
 	onLinkOpen,
 	hostLocalLinks,
 	onSessionLinkOpen,
+	onPullRequestOpen,
 	busy,
 	models,
 	agentSwitch,
 	composerNotice,
 	composerLockedPlaceholder,
+	emptyComposerPlaceholder,
 	sendBlockedReason,
 	savedCopy = false,
 	importBlock,
@@ -1269,7 +1281,7 @@ function ChatWorkspaceContent({
 		// The focusable context tooltip must not redirect focus to the composer.
 		if (
 			target.closest(
-				"button, a, input, textarea, select, [contenteditable='true'], [role='button'], [role='option'], [data-context-meter], [role='menuitem'], [role='dialog'], [data-testid='session-terminal'], .xterm, .terminal-surface",
+				"button, a, details, input, textarea, select, [contenteditable='true'], [role='button'], [role='option'], [data-context-meter], [role='menuitem'], [role='dialog'], [data-testid='session-terminal'], .xterm, .terminal-surface",
 			)
 		)
 			return;
@@ -2456,6 +2468,7 @@ function ChatWorkspaceContent({
 				} as CSSProperties
 			}
 		>
+			{!conversationEmpty && !hideHeader && primarySessionSurface ? <h1 className="sr-only">{sessionRole === "orchestrator" ? t("shell.orchestrator") : (sessionTitle || session?.title || snapshot.title || snapshot.sessionId)}</h1> : null}
 			{hideHeader ? null : <ChatHeader
 				snapshot={snapshot}
 				sessionTitle={sessionTitle}
@@ -2602,6 +2615,7 @@ function ChatWorkspaceContent({
 							onLinkOpen={onLinkOpen}
 							onFileOpen={onOpenFile}
 							onSessionLinkOpen={onSessionLinkOpen}
+							onPullRequestOpen={onPullRequestOpen}
 							remoteHost={Boolean(activeRemoteHostId)}
 							hostLocalLinks={hostLocalLinks}
 							sessionLinkHostId={activeRemoteHostId}
@@ -2735,6 +2749,7 @@ function ChatWorkspaceContent({
 											heading={emptyChatHeading}
 											lead={welcomeLead}
 											showPrompts={welcomePrompts}
+											pageHeading={!hideHeader && primarySessionSurface}
 											// While an orchestrator starts the prompts stay put, disabled, so they don't
 											// pop in at the handoff. Other fenced chats keep them hidden.
 											promptsOpen={composerEmpty && (!newWorkDisabled || pendingInPlaceStart || orchestratorStarting)}
@@ -2805,6 +2820,7 @@ function ChatWorkspaceContent({
 										stopping={stoppingTurn}
 										onContinue={canContinue && !queueEdit && !openingStarting ? stableContinueTurn : undefined}
 										commandError={queueDraftError ?? (queueEdit && !queueEdit.clientMessageId && !queuedMessages.some((entry) => entry.turnId === queueEdit.turnId) ? "chat.draft.queueMissing" : commandError)}
+										commandErrorDetail={queueDraftError != null || (queueEdit && !queueEdit.clientMessageId && !queuedMessages.some((entry) => entry.turnId === queueEdit.turnId)) ? undefined : commandErrorDetail}
 										settings={composerSettingsSlot}
 										addMenuItems={composerAddMenuItems}
 										busy={busy}
@@ -2849,7 +2865,7 @@ function ChatWorkspaceContent({
 										}
 										// Artifact and orchestrator welcomes use role-specific prompts until the
 										// conversation starts; every other idle chat keeps the default shortcut hint.
-										emptyPlaceholder={conversationEmpty ? (artifactSession ? t("chat.welcome.artifactPlaceholder") : sessionRole === "orchestrator" ? t("chat.welcome.orchestratorPlaceholder") : undefined) : undefined}
+										emptyPlaceholder={conversationEmpty ? (artifactSession ? t("chat.welcome.artifactPlaceholder") : sessionRole === "orchestrator" ? t("chat.welcome.orchestratorPlaceholder") : emptyComposerPlaceholder) : undefined}
 										skills={skills}
 										skillsLoading={skillsLoading}
 										filePaths={filePaths}
@@ -3150,6 +3166,22 @@ function owningSubagent(groups: readonly TimelineGroup[], activityId: string): {
 	return undefined;
 }
 
+/**
+ * A turn that ran `ao session kill` shows the call, not also the daemon's record of the
+ * kill. A steer splits a turn into several groups, so the call and the record may sit
+ * in different ones: each group is checked against every visible group of its turn.
+ */
+function withoutRepeatedTerminations(groups: TimelineGroup[]): TimelineGroup[] {
+	const turns = new Map<string, ConversationItem[]>();
+	for (const group of groups) {
+		if (group.turnId) turns.set(group.turnId, [...(turns.get(group.turnId) ?? []), ...group.items]);
+	}
+	return groups.map((group) => {
+		const items = dropRepeatedTerminations(group.items, group.turnId ? turns.get(group.turnId) : group.items);
+		return items === group.items ? group : { ...group, items };
+	});
+}
+
 function runsOf(items: ConversationItem[]): TimelineRun[] {
 	const runs: TimelineRun[] = [];
 	for (const item of items) {
@@ -3332,7 +3364,11 @@ function ChatHeader({
 	const {
 		scrollRef: tabsOverflowRef,
 		scrollToEnd: scrollTabsToEnd,
-	} = useTabScrollEdges([tabScrollWatch]);
+	} = useTabScrollEdges([tabScrollWatch], {
+		// A narrower strip (the inspector opening, the window narrowing) must not
+		// leave the selected tab clipped past its edge.
+		onResize: () => revealSelectedTab(tabsOverflowRef.current),
+	});
 	const previousTabCountRef = useRef(orderedAuxiliaryTabs.length);
 	useEffect(() => {
 		if (orderedAuxiliaryTabs.length > previousTabCountRef.current) scrollTabsToEnd();
@@ -3367,12 +3403,13 @@ function ChatHeader({
 			tabsTrailing={tabStripAction}
 			tabs={
 					<div
-						aria-label="Chat tabs"
+						data-tab-strip=""
 						className="flex h-full min-w-0 items-stretch"
 						onKeyDown={onTabsKeyDown ?? handleTerminalTabListKeyDown}
 						ref={tabListRef}
-						role="tablist"
 					>
+						{/* Own only the selection tabs, not their adjacent menu/close controls. */}
+						<div aria-label="Chat tabs" className="sr-only" data-tablist-owner="" role="tablist" />
 						<div className="relative min-w-0 flex-1 self-stretch overflow-hidden">
 							<motion.div ref={tabsOverflowRef} className="edge-fade edge-fade-x scrollbar-none flex h-full min-w-flex-min min-w-0 items-stretch overflow-x-auto" data-tab-scroll-region layoutScroll>
 								{/* The macOS header is a window drag region outside its controls; the
@@ -5027,7 +5064,8 @@ export function Timeline({
 		const kept = dropped.size > 0 ? timelineItems.map((item) => outlivingAction(item, dropped)) : timelineItems;
 		const items = atCarrier(kept, snapshot.batchedDeliveries ?? [], batchedReports.moved);
 		const pendingTurns = new Set(snapshot.turns.filter((turn) => turn.agentPending).map((turn) => turn.id));
-		const visible = groupByTurn({ ...snapshot, items }, { controllerStopped }).filter((group) => !group.turnId || !hiddenTurns.has(group.turnId));
+		const visible = withoutRepeatedTerminations(groupByTurn({ ...snapshot, items }, { controllerStopped })
+			.filter((group) => !group.turnId || !hiddenTurns.has(group.turnId)));
 		// The user's own queued prompts sit in the dock, so feedback queued around one still merges.
 		const groups = (developerMode ? mergeQueuedPullRequestFeedback(visible, queuedTurnIds(snapshot)) : visible)
 			.map((group, index) => openingPending && (firstTurn ? group.turnId === firstTurn.id : index === 0 && group.turnId?.startsWith("local:"))
@@ -8617,9 +8655,10 @@ function useChatLogin({ snapshot, retryable, retryControl, hostId, cloud, newWor
 		// another agent, nothing new can be sent: the agent would refuse it the same way.
 		// Only when the message can be sent again: the waiting band offers that, so a
 		// login finished where this chat does not look always has a way on. A cloud
-		// login is not watched from here, so a cloud chat stays open.
-		locked: Boolean(refused) && !cloud && resendable &&
-			(state === "signedOut" || state === "waiting" || (state === "failed" && !loggedIn)),
+		// chat reads as refused only while its agent's Cloud connection is missing or
+		// invalid (the Cloud surface marks it), so it stays shut until that works.
+		locked: Boolean(refused) && (cloud || (resendable &&
+			(state === "signedOut" || state === "waiting" || (state === "failed" && !loggedIn)))),
 		...(refused ? {
 			band: {
 				harness: snapshot.harness,
@@ -9437,10 +9476,12 @@ const WELCOME_SETTLE = { duration: MOTION_S.panel, ease: EASE_DRAWER } as const;
  * an opacity, so the animation that starts on the first keystroke never relays out
  * the page while the user types.
  */
-function WelcomeStack({ heading, lead, showPrompts = true, promptsOpen: promptsWanted, kind, unavailable = false, onPick, onRoom }: { heading: string; lead?: ReactNode; showPrompts?: boolean; promptsOpen: boolean; kind: WelcomeKind; unavailable?: boolean; onPick: (text: string) => void; onRoom: (height: number) => void }) {
+function WelcomeStack({ heading, pageHeading, lead, showPrompts = true, promptsOpen: promptsWanted, kind, unavailable = false, onPick, onRoom }: { heading: string; pageHeading: boolean; lead?: ReactNode; showPrompts?: boolean; promptsOpen: boolean; kind: WelcomeKind; unavailable?: boolean; onPick: (text: string) => void; onRoom: (height: number) => void }) {
 	const promptsOpen = showPrompts && promptsWanted;
 	const hasLead = Boolean(lead);
 	const { t } = useTranslation();
+	// A side or reviewer chat beside the main one must not add a second level-one heading.
+	const Heading = pageHeading ? motion.h1 : motion.h2;
 	const reducedMotion = useReducedMotion();
 	const { label, prompts } = WELCOME_PROMPTS[kind];
 	// The prompts sit out of the flow, pinned to the composer's top edge, and this
@@ -9493,7 +9534,7 @@ function WelcomeStack({ heading, lead, showPrompts = true, promptsOpen: promptsW
 	return (
 		<div className="pointer-events-none absolute inset-x-0 bottom-full flex flex-col items-center [clip-path:inset(-100vh_-100vw_0_-100vw)]">
 			{lead ? <div ref={leadRef} className="pointer-events-auto mb-3 flex justify-center transition-opacity duration-150 ease-out motion-reduce:transition-none [[data-chat-composer-box]:has([data-composer-suggest-menu])>*>&]:pointer-events-none [[data-chat-composer-box]:has([data-composer-suggest-menu])>*>&]:opacity-0">{lead}</div> : null}
-			<motion.h1
+			<Heading
 				ref={headingRef}
 				layout={reducedMotion ? false : "position"}
 				// Glide only when the prompts come or go. The first measurement fills the
@@ -9507,7 +9548,7 @@ function WelcomeStack({ heading, lead, showPrompts = true, promptsOpen: promptsW
 				className="mb-5 text-center text-2xl font-normal tracking-tight text-foreground transition-opacity duration-normal ease-out motion-reduce:transition-none [[data-chat-composer-box]:has([data-composer-suggest-menu])>*>&]:opacity-0 sm:text-3xl"
 			>
 				{heading}
-			</motion.h1>
+			</Heading>
 			<div aria-hidden="true" className="w-full shrink-0" style={{ height: promptsOpen ? promptsHeight : 0 }} />
 			{showPrompts ? (
 				<ul ref={ghostRef} aria-hidden="true" className="invisible absolute inset-x-0 bottom-0 flex flex-wrap justify-center gap-2 pb-4">

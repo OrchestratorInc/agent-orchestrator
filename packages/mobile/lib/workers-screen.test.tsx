@@ -9,6 +9,7 @@ const fixtures = vi.hoisted(() => {
 	return {
 		platform: "ios",
 		headerHeight: 155,
+		navigation: { setOptions: vi.fn() },
 		hostStates: [] as HostSnapshot[],
 		projects: [] as HostedProject[],
 		refreshAll: vi.fn(async () => {}),
@@ -34,6 +35,7 @@ vi.mock("expo-router", async () => {
 	const host = (name: string) => ({ children, ...props }: { children?: React.ReactNode }) => React.createElement(name, props, children);
 	return {
 		useRouter: () => fixtures.router,
+		useNavigation: () => fixtures.navigation,
 		// Focused for the whole of a test: the effect runs once, as on mount.
 		useFocusEffect: (effect: () => void | (() => void)) => React.useEffect(effect, [effect]),
 		Stack: {
@@ -89,6 +91,8 @@ vi.mock("./store", () => ({ useApp: () => ({
 	phoneNetwork: { connected: true, internet: true },
 }) }));
 vi.mock("./FreshnessLine", () => ({ FreshnessLine: "FreshnessLine" }));
+vi.mock("./orchestrator-strip", () => ({ OrchestratorStrip: "OrchestratorStrip" }));
+vi.mock("./useOrchestratorLauncher", () => ({ useOrchestratorLauncher: () => ({ busyProjects: new Set(), openOrchestrator: vi.fn(), openSession: vi.fn() }) }));
 vi.mock("./useMachineFreshness", () => ({ useMachineFreshness: () => new Map() }));
 vi.mock("./useBoardFailure", () => ({ useBoardFailure: () => ({ icon: "wifi-off", title: "Can't connect", hint: "Try again" }), useBoardFailureKind: () => "unreachable" }));
 vi.mock("./UnpairedState", () => ({ UnpairedState: "UnpairedState" }));

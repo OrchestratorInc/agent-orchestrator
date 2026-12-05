@@ -19,6 +19,7 @@ import {
 	Pencil,
 	RefreshCw,
 } from "@/components/app-icons";
+import { useCloudBranchFacts } from "../hooks/useCloudBranchFacts";
 import { sessionWorkspaceFilesQueryOptions, type WorkspaceFileSummary } from "../hooks/useSessionWorkspaceFiles";
 import { clientForSessionHost } from "../lib/host-clients";
 import { useCloudCp } from "../hooks/useCloudCp";
@@ -124,15 +125,22 @@ export function SessionBranchSummary({
 }) {
 	const { t } = useTranslation();
 	const issue = useSessionIssueLink(session, hostId);
-	// Cloud sessions have no local workspace facts; orchestrators coordinate
-	// workers rather than shipping a branch of their own. An imported chat has
-	// no branch until it is opened.
-	const showGit = !session.cloud && session.kind !== "orchestrator" && !session.needsResume;
+	// Orchestrators coordinate workers rather than shipping a branch of their
+	// own. An imported chat has no branch until it is opened. A Cloud worker's
+	// work comes from its worker's review summary, not this computer.
+	const showGit = session.kind !== "orchestrator" && !session.needsResume;
+	const localGit = showGit && !session.cloud;
 	// No worktree yet means a guaranteed 404; read it once the start publishes one.
-	const manifest = useQuery({ ...sessionWorkspaceFilesQueryOptions(session.id, undefined, hostId), enabled: showGit && sessionWorkspaceReady(session) });
+	const manifest = useQuery({ ...sessionWorkspaceFilesQueryOptions(session.id, undefined, hostId), enabled: localGit && sessionWorkspaceReady(session) });
+	const cloudFacts = useCloudBranchFacts(session, showGit && Boolean(session.cloud));
 
 	const sections = manifest.data?.sections;
-	const facts: GitFacts = {
+	const facts: GitFacts = cloudFacts ? {
+		loaded: cloudFacts.loaded,
+		uncommitted: cloudFacts.uncommitted,
+		committed: cloudFacts.committed,
+		base: displayBaseRef(cloudFacts.baseRef),
+	} : {
 		loaded: manifest.data !== undefined,
 		uncommitted: sections ? uniqueByPath([...sections.staged, ...sections.unstaged, ...sections.untracked]) : [],
 		committed: sections?.committed ?? [],
@@ -140,7 +148,8 @@ export function SessionBranchSummary({
 		// head_fallback compares against HEAD because the base is unknown.
 		base: manifest.data?.compareMode === "head_fallback" ? undefined : displayBaseRef(manifest.data?.compareBaseRef),
 	};
-	const plan = gitActionPlan(facts, openPRNumber, shippedHeadShas, openPRConflicting, merged);
+	// A Cloud branch has no push facts to plan a git step from; its rows only report the work.
+	const plan = cloudFacts ? null : gitActionPlan(facts, openPRNumber, shippedHeadShas, openPRConflicting, merged);
 	const { pending, run, error: sendError } = useAgentGitAction(session, hostId, "", (kind) => gitActionDone(kind, facts, openPRNumber, openPRConflicting));
 	const send = (kind: SessionGitActionKind) => run(kind, gitActionMessage(kind, facts.branch?.base ?? facts.base, openPRNumber, conflictFiles, facts.branch?.remoteBranch));
 

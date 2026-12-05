@@ -2318,40 +2318,49 @@ function AOActionRow({ activity }: { activity: ConversationActivity }) {
 	const reducedMotion = useReducedMotion();
 	const label = descriptor?.label ?? activity.summary;
 	const href = descriptor?.href;
-	const hasBody = lines.length > 0 || Boolean(href);
+	// "Terminated an agent" says all there is: its name, harness and status would only repeat it.
+	// Its session link stays on the row, so the ended agent can still be opened.
+	const bare = activity.detail?.action === "session.terminated" && activity.status === "completed";
+	const hasBody = !bare && (lines.length > 0 || Boolean(href));
+	const inlineLink = bare && href && descriptor?.linkLabelKey ? { href, label: t(descriptor.linkLabelKey) } : undefined;
 	const open = override ?? false;
 	const stepLine = useStepLine();
 	return (
 		<div className="flex min-w-0 max-w-full flex-col">
-			<Pressable
-				onClick={() => setOverride(!open)}
-				disabled={!hasBody}
-				aria-expanded={hasBody ? open : undefined}
-				data-step-open={open && hasBody && stepLine ? "" : undefined}
-				aria-label={descriptor?.ariaLabel ?? label}
-				className={cn(ACTIVITY_SUMMARY_BUTTON_CLASS, "activity-row-toggle", !hasBody && "cursor-default")}
-			>
-				<Bot aria-hidden="true" className="activity-row-icon size-3.5 shrink-0 text-muted-foreground/70" />
-				<span className="activity-row-label min-w-0 truncate text-control font-normal text-muted-foreground">{label}</span>
-				{descriptor?.state === "failed" ? (
-					<span className="text-xs text-destructive">{t("chat.action.status.failed")}</span>
+			<div className="flex min-w-0 items-center gap-2">
+				<Pressable
+					onClick={() => setOverride(!open)}
+					disabled={!hasBody}
+					aria-expanded={hasBody ? open : undefined}
+					data-step-open={open && hasBody && stepLine ? "" : undefined}
+					aria-label={descriptor?.ariaLabel ?? label}
+					className={cn(ACTIVITY_SUMMARY_BUTTON_CLASS, "activity-row-toggle", !hasBody && "cursor-default", inlineLink && "w-auto min-w-0")}
+				>
+					<Bot aria-hidden="true" className="activity-row-icon size-3.5 shrink-0 text-muted-foreground/70" />
+					<span className="activity-row-label min-w-0 truncate text-control font-normal text-muted-foreground">{label}</span>
+					{descriptor?.state === "failed" ? (
+						<span className="text-xs text-destructive">{t("chat.action.status.failed")}</span>
+					) : null}
+					{descriptor?.state === "cancelled" ? (
+						<span className="activity-row-target shrink-0 text-xs text-muted-foreground/70">{t("chat.action.status.cancelled")}</span>
+					) : null}
+					{descriptor?.state === "running" ? (
+						<Loader2 aria-hidden="true" className="size-3 animate-spin text-muted-foreground/60" />
+					) : null}
+					{hasBody ? (
+						<ChevronRight
+							aria-hidden="true"
+							className={cn(
+								"size-3 shrink-0 text-muted-foreground/40 transition-transform group-hover/run:text-muted-foreground",
+								open && "rotate-90",
+							)}
+						/>
+					) : null}
+				</Pressable>
+				{inlineLink ? (
+					<SessionLabelLink href={inlineLink.href} className="shrink-0 text-xs">{inlineLink.label}</SessionLabelLink>
 				) : null}
-				{descriptor?.state === "cancelled" ? (
-					<span className="activity-row-target shrink-0 text-xs text-muted-foreground/70">{t("chat.action.status.cancelled")}</span>
-				) : null}
-				{descriptor?.state === "running" ? (
-					<Loader2 aria-hidden="true" className="size-3 animate-spin text-muted-foreground/60" />
-				) : null}
-				{hasBody ? (
-					<ChevronRight
-						aria-hidden="true"
-						className={cn(
-							"size-3 shrink-0 text-muted-foreground/40 transition-transform group-hover/run:text-muted-foreground",
-							open && "rotate-90",
-						)}
-					/>
-				) : null}
-			</Pressable>
+			</div>
 			<AnimatePresence initial={false}>
 				{open && hasBody ? (
 					<motion.div

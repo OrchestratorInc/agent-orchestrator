@@ -30,9 +30,10 @@ import {
 	type ComposerSuggestion,
 } from "./composerSuggestions";
 import { ComposerSuggestionPanel } from "./ComposerSuggestionPanel";
-import { ChatAttachmentMenu } from "./ChatAttachmentMenu";
+import { ChatAttachmentMenu, ComposerMenuAnchor } from "./ChatAttachmentMenu";
 import { ComposerAttachmentTray } from "./ComposerAttachmentTray";
 import { ComposerGlass, composerGlassSupported } from "./composer-glass";
+import { ComposerStartingShimmer } from "./ComposerStartingShimmer";
 import { COMPOSER_DISC, COMPOSER_FIELD_HEIGHT, COMPOSER_FONT_SCALE_CAP, COMPOSER_HEIGHT, COMPOSER_RADIUS, composerStyleRules, useComposerFieldSize } from "./composerStyles";
 import { ChatTurnSettingsControl } from "./ChatTurnSettingsControl";
 import type { ChatTurnSettingsControlProps } from "./ChatTurnSettingsControl.types";
@@ -110,6 +111,8 @@ const DICTATION_INSET = space.md;
 const sendsInFlight = new Map<string, string>();
 const failedSendListeners = new Map<string, Set<(text: string) => void>>();
 /** Whether a failed send left a record the daemon may already hold (useConversation's `deliver`). */
+const SEND_AGAIN_COPY = "Send again to retry.";
+
 function deliveryUncertain(cause: unknown): boolean {
 	return typeof cause === "object" && cause !== null && (cause as { deliveryUncertain?: unknown }).deliveryUncertain === true;
 }
@@ -150,6 +153,9 @@ function Composer({
 	onAcknowledgeSend,
 	completedRetry,
 	discardedSend,
+	heldSendId,
+	heldSendError,
+	onDiscardHeldSend,
 	onSendStart,
 	onSteer,
 	onPromoteQueuedTurn,
@@ -172,6 +178,9 @@ function Composer({
 	onRestoreRequest,
 	openingTurnId,
 	startingAgentName,
+	idlePlaceholder,
+	starting,
+	queuePlaceholder,
 	fileUploads,
 	attachmentsUnavailable,
 }: {
@@ -213,6 +222,14 @@ function Composer({
 	 * comes back to the field (see `deliveryUncertain`).
 	 */
 	discardedSend?: { id: string; text: string };
+	/**
+	 * A failed send this composer still holds, text and files (failedSendBanner):
+	 * its error line carries Discard, so the record can always be dropped, even
+	 * when the machine can't say whether it arrived and Send stays refused.
+	 */
+	heldSendId?: string;
+	heldSendError?: string;
+	onDiscardHeldSend?(id: string): void;
 	/**
 	 * Told just before a send or steer goes out whether it closes the keyboard
 	 * (the send button does; Return on a hardware keyboard keeps it), so the
@@ -264,6 +281,16 @@ function Composer({
 	openingTurnId?: string;
 	/** Set while the session starts, for the placeholder. */
 	startingAgentName?: string;
+	/** The idle placeholder, when not the default "Message this worker…" (an orchestrator's). */
+	idlePlaceholder?: string;
+	/**
+	 * The agent is on its way (a Cloud session waking or starting): the pill
+	 * shimmers, as the desktop's composer does, and a message sent now waits
+	 * for it.
+	 */
+	starting?: boolean;
+	/** What the empty field says meanwhile ("Queued until Claude Code is ready"). */
+	queuePlaceholder?: string;
 	/**
 	 * Files of any type go with the message as uploads, up to this size each,
 	 * instead of being embedded as text: an Orchestrator Cloud session takes
@@ -392,7 +419,7 @@ function Composer({
 	useEffect(() => { heldOpen.value = held; }, [held, heldOpen]);
 	const primaryAction = composerPrimaryAction({ stoppable: active && Boolean(onInterrupt), hasDraft, hasAttachments: attachments.length > 0 });
 	const steerEligible = Boolean(canSteer && hasDraft && attachments.length === 0 && quotes.length === 0);
-	const deliveryPresentation = composerDeliveryPresentation({ active, canSteer: Boolean(canSteer && quotes.length === 0), hasDraft, hasAttachments: attachments.length > 0, hasQueued: visibleQueuedMessages.length > 0 });
+	const deliveryPresentation = composerDeliveryPresentation({ active, canSteer: Boolean(canSteer && quotes.length === 0), hasDraft, hasAttachments: attachments.length > 0, hasQueued: visibleQueuedMessages.length > 0, idlePlaceholder });
 	const stopped = snapshot.controller.state === "stopped";
 	const draftKey = machine ? `ao.chat.draft.${machine}.${sessionId}` : null;
 	const draftTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -592,7 +619,11 @@ function Composer({
 				latestText.current = text;
 				setText(text);
 			}
-			setLocalError(userFacingError(cause));
+			// A send that left the field is held by its banner, with Retry and
+			// Discard: saying it here too showed the same error twice. One with
+			// files is still here, and Send goes again (failedSendBanner).
+			if (!deliveryUncertain(cause)) setLocalError(userFacingError(cause));
+			else if (!clearedAtSend) setLocalError(`${userFacingError(cause)} ${SEND_AGAIN_COPY}`);
 			haptics.error();
 		} finally {
 			if (clearedAtSend && draftKey && sendsInFlight.get(draftKey) === text) sendsInFlight.delete(draftKey);
@@ -761,7 +792,7 @@ function Composer({
 		closeEffort();
 		showPRList();
 	}, [pullRequestListRequest, closeEffort, showPRList]);
-	const placeholder = stopped ? "Agent is stopped" : startingAgentName ? `${startingAgentName} is starting…` : deliveryPresentation.placeholder;
+	const placeholder = stopped ? "Agent is stopped" : queuePlaceholder ?? (startingAgentName ? `${startingAgentName} is starting…` : deliveryPresentation.placeholder);
 	const prChip = pullRequests && onOpenPullRequest ? pullRequests : undefined;
 	const sendBlocked = Boolean(disabled || stopped || pending || submitting || (draftKey && !draftLoaded));
 	const nothingToSend = !hasDraft && attachments.length === 0;
@@ -792,7 +823,7 @@ function Composer({
 	const roundButton = primary === "stopTurn"
 		? <Pressable accessibilityRole="button" accessibilityLabel="Stop turn" accessibilityState={{ busy: interrupting, disabled: disabled || interrupting }} disabled={disabled || interrupting} android_ripple={buttonFeedback.android_ripple} onPress={() => { haptics.tap(); onInterrupt?.(); }} style={({ pressed }) => [styles.roundTarget, pressed && buttonFeedback.pressed, (disabled || interrupting) && styles.inactive]}><View style={[styles.roundDisc, styles.roundStop]}>{interrupting ? <ActivityIndicator size="small" color={t.textPrimary} /> : <AppSymbol name="stop" size={iconSize.xs} weight="bold" color={t.textPrimary} />}</View></Pressable>
 		: primary === "send"
-			? <Pressable accessibilityRole="button" accessibilityLabel={active ? "Queue message" : "Send message"} accessibilityState={{ disabled: sendBlocked }} disabled={sendBlocked || nothingToSend} android_ripple={sendFeedback.android_ripple} onPress={() => void submit("send")} style={({ pressed }) => [styles.roundTarget, pressed && sendFeedback.pressed, (sendBlocked || nothingToSend) && styles.inactive]}><View style={[styles.roundDisc, styles.roundAccent]}>{pending || submitting ? <ActivityIndicator size="small" color={t.onAccent} /> : <AppSymbol name="send" size={iconSize.sm} weight="bold" color={t.onAccent} />}</View></Pressable>
+			? <Pressable accessibilityRole="button" accessibilityLabel={active || starting ? "Queue message" : "Send message"} accessibilityState={{ disabled: sendBlocked }} disabled={sendBlocked || nothingToSend} android_ripple={sendFeedback.android_ripple} onPress={() => void submit("send")} style={({ pressed }) => [styles.roundTarget, pressed && sendFeedback.pressed, (sendBlocked || nothingToSend) && styles.inactive]}><View style={[styles.roundDisc, styles.roundAccent]}>{pending || submitting ? <ActivityIndicator size="small" color={t.onAccent} /> : <AppSymbol name="send" size={iconSize.sm} weight="bold" color={t.onAccent} />}</View></Pressable>
 			: <Pressable
 				accessibilityRole="button"
 				accessibilityLabel={primary === "stopDictation" ? "Stop dictating" : primary === "transcribing" ? "Transcribing" : micDenied ? "Turn on microphone access in Settings" : "Dictate a message"}
@@ -931,7 +962,18 @@ function Composer({
 			{chips}
 			{/* Composer-local only. Conversation and action failures are banners above
 			    the timeline; echoing them here showed one failure twice. */}
-			{localError || attachmentNotice || voice.error ? <Text accessibilityRole="alert" style={styles.error}>{localError || attachmentNotice || voice.error}</Text> : null}
+			{heldSendId ? <View style={styles.errorRow}>
+				<Text accessibilityRole="alert" style={[styles.error, styles.errorText]}>{localError || attachmentNotice || voice.error || `${heldSendError || "Delivery failed."} ${SEND_AGAIN_COPY}`}</Text>
+				<Pressable
+					accessibilityRole="button"
+					accessibilityLabel="Discard the failed message"
+					android_ripple={buttonFeedback.android_ripple}
+					onPress={() => { haptics.tap(); setLocalError(undefined); onDiscardHeldSend?.(heldSendId); }}
+					style={({ pressed }) => [styles.errorAction, pressed && buttonFeedback.pressed]}
+				>
+					<Text style={styles.errorActionText}>Discard</Text>
+				</Pressable>
+			</View> : localError || attachmentNotice || voice.error ? <Text accessibilityRole="alert" style={styles.error}>{localError || attachmentNotice || voice.error}</Text> : null}
 			{visibleQueuedMessages.length ? <View accessibilityRole="list" style={styles.queueDock}>
 				{visibleQueuedMessages.map((entry, index) => {
 					const promoting = promotingQueuedTurnId === entry.turnId;
@@ -1018,6 +1060,8 @@ function Composer({
 				if (effort.open || prList.open) setPillHeight(latestPillHeight.current);
 			}}>
 				<ComposerGlass radius={COMPOSER_RADIUS} />
+				{starting && !stopped ? <ComposerStartingShimmer /> : null}
+				<ComposerMenuAnchor>
 				{quotes.length ? <ScrollView style={styles.quotes} keyboardShouldPersistTaps="handled">
 					{quotes.map((quote) => <View key={quote.id} style={styles.quote}>
 						<Text numberOfLines={2} style={styles.quoteText} accessibilityLabel={`Quoted response: ${quote.text}`}>{quote.text}</Text>
@@ -1085,6 +1129,7 @@ function Composer({
 				{effort.open && pillHeight ? <EffortSliderOverlay choices={effort.choices} onChoose={effort.choose} onRelease={effort.release} bottom={pillHeight} /> : null}
 				{/* The session's PR list floats in the same place, over the chips. */}
 				{prList.open && pillHeight && pullRequests && onOpenPullRequest ? <PullRequestPickerOverlay bottom={pillHeight} rows={pullRequests.rows} onChoose={(pr) => { closePRList(); onOpenPullRequest(pr); }} /> : null}
+				</ComposerMenuAnchor>
 			</View>}
 		</Animated.View>
 	);
@@ -1154,6 +1199,10 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	// No fill: the conversation scrolls on behind the dock, under the chips' and
 	// the composer's own glass.
 	floatingDock: { backgroundColor: "transparent" },
+	errorRow: { flexDirection: "row", alignItems: "center", gap: space.xs },
+	errorText: { flex: 1, minWidth: 0 },
+	errorAction: { minHeight: touchTarget, justifyContent: "center", paddingHorizontal: space.xs, marginBottom: space.xs },
+	errorActionText: { fontFamily: "DMSans_600SemiBold", fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "600", color: t.textSecondary },
 	// Attach at one bottom corner, the round button at the other, a touch target
 	// tall: the field's row when the pill is closed, the controls row when open.
 	corner: { position: "absolute", bottom: space.xs, height: touchTarget, flexDirection: "row", alignItems: "center", gap: space.xxs },
