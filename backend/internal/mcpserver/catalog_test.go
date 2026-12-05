@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionenv"
 )
 
 type daemonCall struct{ method, path, query, body, bearer, caller string }
@@ -262,6 +265,48 @@ func TestSessionSpawnMirrorsTheCLIRequest(t *testing.T) {
 	}
 	if !strings.Contains(text, `"id":"ao-9"`) || strings.Contains(text, "prs") {
 		t.Errorf("answer = %s", text)
+	}
+}
+
+// A bot's session has no project: session_spawn starts the bot's worker the
+// way `ao spawn` does there, with no project lookup and the named bot repos.
+func TestSpawnInABotSessionStartsTheBotsWorker(t *testing.T) {
+	t.Setenv(sessionenv.EnvBotID, "bot-1")
+	daemon := startFakeDaemon(t, map[string]func() (int, string){
+		"GET /api/v1/sessions/ao-1/conversation": fixed(200, bypassConversation),
+		"POST /api/v1/sessions":                  fixed(201, `{"session":{"id":"bot-w-2","kind":"worker","status":"working"}}`),
+	})
+	text, isError := callTool(t, "session_spawn", map[string]any{"prompt": "fix the login crash", "repos": []any{"web", " web ", "api"}})
+	if isError {
+		t.Fatalf("session_spawn in a bot session failed: %s", text)
+	}
+	for _, call := range daemon.seen() {
+		if call.method == http.MethodGet && call.path == "/api/v1/sessions/ao-1" {
+			t.Fatal("a bot session's spawn looked up a project")
+		}
+	}
+	var body map[string]any
+	if err := json.Unmarshal([]byte(daemon.last(t, "POST", "/api/v1/sessions").body), &body); err != nil {
+		t.Fatal(err)
+	}
+	if _, has := body["projectId"]; has || body["parentSessionId"] != "ao-1" || fmt.Sprint(body["repos"]) != "[web api]" {
+		t.Fatalf("bot spawn body = %v", body)
+	}
+}
+
+func TestSpawnReposWorkOnlyInABotSession(t *testing.T) {
+	t.Setenv(sessionenv.EnvBotID, "")
+	daemon := startFakeDaemon(t, map[string]func() (int, string){
+		"GET /api/v1/sessions/ao-1/conversation": fixed(200, bypassConversation),
+	})
+	text, isError := callTool(t, "session_spawn", map[string]any{"prompt": "x", "repos": []any{"web"}})
+	if !isError || !strings.Contains(text, "bot") {
+		t.Fatalf("repos outside a bot session: isError = %v, text = %s", isError, text)
+	}
+	for _, call := range daemon.seen() {
+		if call.method == http.MethodPost {
+			t.Fatal("refused spawn reached the daemon")
+		}
 	}
 }
 

@@ -134,3 +134,19 @@ func TestBotSessionsColdAgentSwitchCarriesTheBot(t *testing.T) {
 		}
 	}
 }
+
+// A bot session's ao tool server knows its bot, so session_spawn starts the
+// bot's worker as `ao spawn` does in the same session.
+func TestBotSessionToolServerKnowsItsBot(t *testing.T) {
+	f := newBotFixture(t)
+	home := f.spawnHome(t)
+	f.spawnWorker(t, home, "web")
+	for _, started := range f.chat.started {
+		if len(started.MCPServers) == 0 {
+			t.Fatalf("bot session %s started without the ao tool server", started.SessionID)
+		}
+		if got := started.MCPServers[0].Env[sessionenv.EnvBotID]; got != "bot-1" {
+			t.Fatalf("bot session %s tool server %s = %q, want bot-1", started.SessionID, sessionenv.EnvBotID, got)
+		}
+	}
+}
