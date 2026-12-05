@@ -111,3 +111,14 @@ describe("buildQuitEvent", () => {
 		expect(event?.properties).not.toHaveProperty("$process_person_profile");
 	});
 });
+
+describe("buildQuitEvent under another event name", () => {
+	it("applies the kill switch to that name, not to the quit event", () => {
+		const props = { method: "other", result: "quit", confirm_shown: false, open_ms: 1 } as QuitProperties;
+		const quitOff = { ...bootstrap, disabledEvents: ["ao.app.quit_requested"] };
+		expect(buildQuitEvent(quitOff, "k", props, 0, null, "ao.app.next_day_nudge_scheduled")?.event).toBe("ao.app.next_day_nudge_scheduled");
+		const nudgeOff = { ...bootstrap, disabledEvents: ["ao.app.next_day*"] };
+		expect(buildQuitEvent(nudgeOff, "k", props, 0, null, "ao.app.next_day_nudge_scheduled")).toBeNull();
+		expect(buildQuitEvent(nudgeOff, "k", props, 0, null)?.event).toBe("ao.app.quit_requested");
+	});
+});

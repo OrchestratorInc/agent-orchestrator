@@ -166,8 +166,68 @@ const DICTATION_HELPER_PATHS = [
 ];
 const DICTATION_HELPER_ENTITLEMENTS = ["com.apple.security.device.audio-input"];
 
-export function macSignOptionsForFile(filePath: string): { entitlements?: string[] } {
+// APNs for the next-day nudge (frontend/src/main/next-day-nudge.ts). Push needs
+// the restricted aps-environment entitlement on the main app, which macOS only
+// honours with an embedded Developer ID provisioning profile that grants it.
+// Both are opt-in: set AO_MAC_PROVISIONING_PROFILE (path to the
+// .provisionprofile) and AO_APPLE_TEAM_ID. Signing with the entitlement but
+// without the profile makes macOS refuse to launch the app, so neither is ever
+// used alone. Electron's default main-app entitlements are kept.
+export function macPushSigningConfig(env: NodeJS.ProcessEnv = process.env): { profile: string; teamId: string } | null {
+	const profile = env.AO_MAC_PROVISIONING_PROFILE?.trim();
+	const teamId = env.AO_APPLE_TEAM_ID?.trim();
+	if (!profile || !teamId) return null;
+	if (!/^[A-Z0-9]{10}$/.test(teamId)) throw new Error(`AO_APPLE_TEAM_ID must be a 10-character Apple team ID, got ${teamId}`);
+	if (!existsSync(profile)) throw new Error(`AO_MAC_PROVISIONING_PROFILE does not exist: ${profile}`);
+	return { profile, teamId };
+}
+
+export function macPushEntitlementsPlist(teamId: string, bundleId = "dev.agent-orchestrator.desktop"): string {
+	const flags = [
+		"com.apple.security.cs.allow-jit",
+		"com.apple.security.device.audio-input",
+		"com.apple.security.device.bluetooth",
+		"com.apple.security.device.camera",
+		"com.apple.security.device.print",
+		"com.apple.security.device.usb",
+		"com.apple.security.personal-information.location",
+	].map((key) => `\t\t<key>${key}</key>\n\t\t<true/>`).join("\n");
+	return [
+		'<?xml version="1.0" encoding="UTF-8"?>',
+		'<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
+		'<plist version="1.0">',
+		"\t<dict>",
+		flags,
+		"\t\t<key>com.apple.developer.aps-environment</key>",
+		"\t\t<string>production</string>",
+		"\t\t<key>com.apple.application-identifier</key>",
+		`\t\t<string>${teamId}.${bundleId}</string>`,
+		"\t\t<key>com.apple.developer.team-identifier</key>",
+		`\t\t<string>${teamId}</string>`,
+		"\t</dict>",
+		"</plist>",
+		"",
+	].join("\n");
+}
+
+let macPushEntitlementsFile: string | null | undefined;
+function macPushEntitlementsPath(): string | null {
+	if (macPushEntitlementsFile !== undefined) return macPushEntitlementsFile;
+	const push = macPushSigningConfig();
+	macPushEntitlementsFile = null;
+	if (push) {
+		macPushEntitlementsFile = path.join(tmpdir(), `ao-push-entitlements-${process.pid}.plist`);
+		writeFileSync(macPushEntitlementsFile, macPushEntitlementsPlist(push.teamId));
+	}
+	return macPushEntitlementsFile;
+}
+
+export function macSignOptionsForFile(filePath: string): { entitlements?: string[] | string } {
 	if (DICTATION_HELPER_PATHS.some((helper) => filePath.endsWith(helper))) return { entitlements: DICTATION_HELPER_ENTITLEMENTS };
+	if (filePath.endsWith(`/${PACKAGER_NAME}.app`)) {
+		const pushEntitlements = macPushEntitlementsPath();
+		if (pushEntitlements) return { entitlements: pushEntitlements };
+	}
 	// Cheap gate first: optionsForFile is invoked for every Mach-O in the
 	// bundle, and only the nested Node path can need an override.
 	if (!filePath.endsWith(ACP_RUNTIME_NODE_PATH)) return {};
@@ -251,9 +311,10 @@ const config: ForgeConfig = {
 			? {
 					identity: process.env.APPLE_SIGNING_IDENTITY,
 					optionsForFile: macSignOptionsForFile,
+					...(macPushSigningConfig() ? { provisioningProfile: macPushSigningConfig()!.profile } : {}),
 				}
 			: process.env.CSC_LINK
-				? { optionsForFile: macSignOptionsForFile }
+				? { optionsForFile: macSignOptionsForFile, ...(macPushSigningConfig() ? { provisioningProfile: macPushSigningConfig()!.profile } : {}) }
 				: undefined,
 		osxNotarize: process.env.AO_NOTARY_PROFILE
 			? { keychainProfile: process.env.AO_NOTARY_PROFILE }

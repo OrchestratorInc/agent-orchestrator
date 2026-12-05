@@ -26,6 +26,7 @@ import {
 	net,
 	nativeImage,
 	Notification as ElectronNotification,
+	pushNotifications,
 	powerMonitor,
 	protocol,
 	safeStorage,
@@ -146,11 +147,12 @@ import {
 import { OPEN_SESSION_DEEP_LINK_CHANNEL, normalizeSessionDeepLink } from "./shared/deep-links";
 import { createTrayController, type TrayController } from "./main/tray";
 import { createTrayLifecycle, isTrayEnabled } from "./main/tray-lifecycle";
+import { createApnsNudgeScheduler, createLinuxNudgeScheduler, createNextDayNudge, createWindowsNudgeScheduler, latestWorkerFrom, type DayOneFacts, type NudgeRecord, type NudgeScheduler, type RunCommand } from "./main/next-day-nudge";
 import { createDesktopQuitController, hideWindowsForQuit } from "./main/desktop-quit";
 import { requestDesktopShutdown } from "./main/desktop-shutdown";
 import { createQuitConfirmController } from "./main/quit-confirm";
 import { notificationHeldOut, type NotificationShowResult } from "./shared/notification-holdout";
-import { buildQuitEvent, createQuitTelemetry, DAEMON_FLUSH_WAIT_MS, QUIT_EVENT_HOLD_MS, type QuitMethod, type QuitProperties } from "./main/quit-telemetry";
+import { buildQuitEvent, capped, createQuitTelemetry, DAEMON_FLUSH_WAIT_MS, QUIT_EVENT_HOLD_MS, type QuitMethod, type QuitProperties } from "./main/quit-telemetry";
 import {
 	TRAY_RENDERER_READY_CHANNEL,
 	TRAY_SET_ATTENTION_STATE_CHANNEL,
@@ -565,7 +567,10 @@ const desktopQuit = createDesktopQuitController({
 	},
 	hideDock: () => app.dock?.hide(),
 	quit: () => app.quit(),
-	hidden: () => void quitTelemetry.finish("hidden_to_tray"),
+	hidden: () => {
+		void quitTelemetry.finish("hidden_to_tray");
+		void scheduleNextDayNudge("hidden_to_tray");
+	},
 	hideCanceled: () => void quitTelemetry.finish("cancelled"),
 });
 // macOS app menu Quit. ⌘Q asks the shell to confirm; with no visible window
@@ -1703,11 +1708,17 @@ async function createWindowInternal(): Promise<void> {
 		desktopQuit.windowClosed();
 		// macOS with the tray: the red close button left the app in the menu bar.
 		if (process.platform === "darwin" && quitTelemetry.method() === "window_close") void quitTelemetry.finish("hidden_to_tray");
+		// macOS keeps running in the menu bar after the red close button, which
+		// never reaches before-quit: this is the person leaving for the day too.
+		if (process.platform === "darwin" && !browserQuitRequested && !agentQuitCleanupPromise && !agentQuitCleanupComplete) void scheduleNextDayNudge("hidden_to_tray");
 	});
 }
 
 function createWindow(): Promise<void> {
 	if (createWindowPromise) return createWindowPromise;
+	// Back in AO: whatever next-day nudge is pending must not fire.
+	lastNudgeLeave = null;
+	void nextDayNudge().then((nudge) => nudge?.onReturn());
 	// A background quit hid the Dock icon; bring it back with the window.
 	void app.dock?.show();
 	windowRequestedAt = Date.now();
@@ -4029,6 +4040,134 @@ async function sendQuitEvent(properties: QuitProperties): Promise<void> {
 		if (!response.ok) console.warn("AO: quit telemetry send failed", response.status);
 	} catch (error) { console.warn("AO: quit telemetry send failed", error); }
 }
+// Next-day nudge (main/next-day-nudge.ts): one notification the day after a
+// first day with AO, only if the person has not come back. Packaged builds only;
+// AO_NEXT_DAY_NUDGE=1 turns it on in a dev build to try it.
+const NUDGE_QUIT_HOLD_MS = 3_000;
+const NUDGE_RECORD_FILE = "next_day_nudge.json";
+const nextDayNudgeEnabled = app.isPackaged || process.env.AO_NEXT_DAY_NUDGE === "1";
+const nudgeApiUrl = (process.env.AO_NUDGE_API_URL ?? import.meta.env.VITE_AO_NUDGE_API_URL ?? "").trim();
+/** Runs a helper detached, so a quit that ends main does not end it. */
+const runNudgeCommand: RunCommand = (command, args, options) => new Promise((resolve, reject) => {
+	const child = spawn(command, args, {
+		detached: true,
+		windowsHide: true,
+		stdio: ["ignore", "pipe", "pipe"],
+		env: { ...process.env, ...options?.env },
+	});
+	let stdout = "";
+	let stderr = "";
+	child.stdout?.on("data", (chunk) => { stdout += String(chunk); });
+	child.stderr?.on("data", (chunk) => { stderr += String(chunk); });
+	const timer = setTimeout(() => resolve({ code: null, stdout, stderr }), options?.timeoutMs ?? 10_000);
+	child.once("error", (error) => { clearTimeout(timer); reject(error); });
+	child.once("exit", (code) => {
+		clearTimeout(timer);
+		if (code !== 0) console.warn(`AO: next-day nudge: ${command} exited ${code}`, stderr.trim().slice(0, 500));
+		resolve({ code, stdout, stderr });
+	});
+	child.unref();
+});
+let apnsTokenPromise: Promise<string | undefined> | null = null;
+/** The APNs device token. Fails (undefined) without the push entitlement, for example in an unsigned build. */
+function apnsDeviceToken(): Promise<string | undefined> {
+	if (process.platform !== "darwin" || !nudgeApiUrl) return Promise.resolve(undefined);
+	apnsTokenPromise ??= app.whenReady()
+		.then(() => pushNotifications.registerForAPNSNotifications())
+		.then((token) => token || undefined)
+		.catch((error: unknown) => {
+			console.warn("AO: APNs registration failed; no next-day nudge on this Mac", error);
+			return undefined;
+		});
+	return apnsTokenPromise;
+}
+let nextDayNudgePromise: Promise<ReturnType<typeof createNextDayNudge> | null> | null = null;
+function nextDayNudge(): Promise<ReturnType<typeof createNextDayNudge> | null> {
+	if (!nextDayNudgeEnabled) return Promise.resolve(null);
+	nextDayNudgePromise ??= readFile(path.join(desktopDataDir, "telemetry_install_id"), "utf8")
+		.then((raw) => {
+			const installId = raw.trim();
+			if (!installId) throw new Error("no install id yet");
+			let scheduler: NudgeScheduler | null = null;
+			if (process.platform === "win32") scheduler = createWindowsNudgeScheduler({ run: runNudgeCommand, aumid: "dev.agent-orchestrator.desktop" });
+			else if (process.platform === "linux") scheduler = createLinuxNudgeScheduler({ run: runNudgeCommand, appPath: process.env.APPIMAGE || process.execPath });
+			else if (process.platform === "darwin") scheduler = createApnsNudgeScheduler({ fetch: (url, init) => fetch(url, init), apiUrl: nudgeApiUrl, installId, deviceToken: apnsDeviceToken });
+			const recordPath = path.join(desktopDataDir, NUDGE_RECORD_FILE);
+			return createNextDayNudge({
+				installId,
+				platform: process.platform,
+				scheduler,
+				readInstallCreatedMs: async () => {
+					const mtime = (await stat(path.join(desktopDataDir, "telemetry_install_id"))).mtimeMs;
+					return mtime > 0 ? mtime : undefined;
+				},
+				readFacts: readDayOneFacts,
+				readRecord: async () => {
+					try {
+						return JSON.parse(await readFile(recordPath, "utf8")) as NudgeRecord;
+					} catch {
+						return undefined;
+					}
+				},
+				writeRecord: async (record) => {
+					if (record) await writeFile(recordPath, JSON.stringify(record));
+					else await rm(recordPath, { force: true });
+				},
+				track: trackNudgeEvent,
+				now: () => Date.now(),
+				log: (message, error) => console.warn(`AO: ${message}`, error ?? ""),
+			});
+		})
+		.catch(() => {
+			// The renderer may create the install id after this first lookup; look again on the next leave.
+			nextDayNudgePromise = null;
+			return null;
+		});
+	return nextDayNudgePromise;
+}
+let lastNudgeLeave: { at: number; done: Promise<void> } | null = null;
+function scheduleNextDayNudge(trigger: "quit" | "hidden_to_tray"): Promise<void> {
+	// One leave can reach here twice (the window's close and the tray hide); schedule once.
+	if (lastNudgeLeave && Date.now() - lastNudgeLeave.at < 5_000) return lastNudgeLeave.done;
+	const done = nextDayNudge().then((nudge) => nudge?.onLeave(trigger));
+	lastNudgeLeave = { at: Date.now(), done };
+	return done;
+}
+async function readDayOneFacts(): Promise<DayOneFacts> {
+	if (daemonStatus.state !== "ready" || !daemonStatus.port) return {};
+	const [counts, sessions] = await Promise.all([
+		readExitFeedbackDaemonFacts().catch(() => ({}) as { workSessions?: number }),
+		fetch(`http://127.0.0.1:${daemonStatus.port}/api/v1/sessions`, { signal: AbortSignal.timeout(1500) })
+			.then(async (response) => (response.ok ? ((await response.json()) as { sessions?: unknown }).sessions : undefined))
+			.catch(() => undefined),
+	]);
+	const latestWorker = latestWorkerFrom(sessions);
+	return {
+		...(counts.workSessions === undefined ? {} : { lifetimeWorkSessions: counts.workSessions }),
+		...(latestWorker ? { latestWorker } : {}),
+	};
+}
+/** Posts a nudge event with the quit event's identity and context, once the renderer has handed main its telemetry bootstrap. */
+async function trackNudgeEvent(event: string, properties: Record<string, unknown>): Promise<void> {
+	// At launch the bootstrap arrives a few seconds after the window loads.
+	for (let waited = 0; !lastTelemetryBootstrap && waited < 120_000; waited += 2_000) await new Promise((resolve) => setTimeout(resolve, 2_000));
+	if (!lastTelemetryBootstrap || !exitFeedbackAnalyticsOn()) return;
+	const projectKey = import.meta.env.VITE_AO_POSTHOG_KEY?.trim() || DEFAULT_POSTHOG_PROJECT_KEY;
+	const host = import.meta.env.VITE_AO_POSTHOG_HOST?.trim() || DEFAULT_POSTHOG_HOST;
+	// Same context and kill-switch matching as the quit event, under the nudge event's own name.
+	const built = buildQuitEvent(lastTelemetryBootstrap, projectKey, properties as unknown as QuitProperties, Date.now(), currentDaemonVersion(), event);
+	if (!built) return;
+	const payload = built;
+	try {
+		const response = await fetch(`${host.replace(/\/+$/, "")}/e/`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify(payload),
+			signal: AbortSignal.timeout(QUIT_EVENT_HOLD_MS),
+		});
+		if (!response.ok) console.warn("AO: next-day nudge telemetry send failed", response.status);
+	} catch (error) { console.warn("AO: next-day nudge telemetry send failed", error); }
+}
 /** Asks the daemon to send ao.sessions.state_snapshot and ao.sessions.state_rollup. */
 async function flushDaemonSessionStates(method: QuitMethod, result: "quit" | "hidden_to_tray"): Promise<void> {
 	// Opted out: the daemon would send nothing, so do not make the quit wait on it.
@@ -5595,10 +5734,13 @@ app.on("before-quit", (event) => {
 			// handler still clean up an app-owned daemon.
 			quitTelemetry.begin("other");
 			const quitEventSent = quitTelemetry.finish("quit");
+			// Next-day nudge (main/next-day-nudge.ts): read day-one facts from the
+			// daemon before it stops, held at most NUDGE_QUIT_HOLD_MS.
+			const nudgeScheduled = isUpdateRestartRequested() ? Promise.resolve() : capped(scheduleNextDayNudge("quit"), NUDGE_QUIT_HOLD_MS);
 			// The quit event and the daemon's quit snapshot go out before the
 			// daemon is told to stop (windows are already hidden), held at most
 			// 2 s. An update restart or an OS shutdown is never held.
-			const quitHeld = isUpdateRestartRequested() || systemSessionEnding ? Promise.resolve() : quitEventSent;
+			const quitHeld = isUpdateRestartRequested() || systemSessionEnding ? Promise.resolve() : Promise.all([quitEventSent, nudgeScheduled]);
 			agentQuitCleanupPromise = quitHeld.then(() => shutdownDaemonForDesktopQuit())
 				.catch((error) => {
 					console.error("AO: daemon shutdown on desktop quit failed; quitting anyway", error);

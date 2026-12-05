@@ -31,7 +31,7 @@ vi.mock("./scripts/build-mac-dmg.mjs", async (importOriginal) => {
 	return { ...actual, checkMacDmgLayout };
 });
 
-import config, { extraResourcesForPlatform, labelMacBundle, macSignOptionsForFile, WINDOWS_DISPLAY_NAME } from "./forge.config";
+import config, { extraResourcesForPlatform, labelMacBundle, macPushEntitlementsPlist, macPushSigningConfig, macSignOptionsForFile, WINDOWS_DISPLAY_NAME } from "./forge.config";
 
 // Minimal synthetic Mach-O headers (thin little-endian + fat big-endian), the
 // two on-disk layouts the signing selector must tell apart. Full parser
@@ -511,5 +511,26 @@ describe("macOS bundle display label", () => {
 
 	it("fails when the packaged bundle is missing instead of silently skipping the label", () => {
 		expect(() => labelMacBundle(buildPath, vi.fn())).toThrow();
+	});
+});
+
+describe("macOS push signing (next-day nudge)", () => {
+	it("is off unless both the profile and team id are set", () => {
+		expect(macPushSigningConfig({})).toBeNull();
+		expect(macPushSigningConfig({ AO_APPLE_TEAM_ID: "ABCDE12345" })).toBeNull();
+		expect(macPushSigningConfig({ AO_MAC_PROVISIONING_PROFILE: "/x" })).toBeNull();
+	});
+	it("rejects a malformed team id and a missing profile", () => {
+		expect(() => macPushSigningConfig({ AO_MAC_PROVISIONING_PROFILE: "/x", AO_APPLE_TEAM_ID: "nope" })).toThrow(/team ID/);
+		expect(() => macPushSigningConfig({ AO_MAC_PROVISIONING_PROFILE: "/definitely/missing.provisionprofile", AO_APPLE_TEAM_ID: "ABCDE12345" })).toThrow(/does not exist/);
+	});
+	it("keeps Electron's defaults and adds production APNs", () => {
+		const plist = macPushEntitlementsPlist("ABCDE12345");
+		expect(plist).toContain("<key>com.apple.security.cs.allow-jit</key>");
+		expect(plist).toMatch(/<key>com\.apple\.developer\.aps-environment<\/key>\s*<string>production<\/string>/);
+		expect(plist).toContain("<string>ABCDE12345.dev.agent-orchestrator.desktop</string>");
+	});
+	it("leaves the main app on default entitlements without push config", () => {
+		expect(macSignOptionsForFile("/out/Agent Orchestrator.app")).toEqual({});
 	});
 });

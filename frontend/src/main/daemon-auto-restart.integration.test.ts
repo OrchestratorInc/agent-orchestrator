@@ -12,6 +12,7 @@ import { resolveDaemonFromPort, type DaemonProbe, type DaemonProber } from "../s
 import { daemonExitReason } from "../shared/daemon-exit-reason";
 import { bundledDaemonMissingMessage } from "../shared/daemon-launch";
 import { childStdioDrained } from "./child-stdio-drained";
+import { capped } from "./quit-telemetry";
 import { browserDaemonOwnershipDecision, browserRuntimeRecoveryDecision, keepAliveForReplacement, portHolderPidToReplace, shouldReplaceDaemonForStartup } from "../shared/daemon-takeover";
 
 const source = ts.createSourceFile("main.ts", readFileSync(new URL("../main.ts", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true);
@@ -91,6 +92,8 @@ function setup(platform: "linux" | "win32" = "linux") {
 	let quitEventHeld = Promise.resolve();
 	const quitTelemetry = { begin: vi.fn(), finish: vi.fn((_result: string) => quitEventHeld) };
 	const shutdownDaemonForDesktopQuit = vi.fn(async () => undefined);
+	let nudgeHeld = Promise.resolve();
+	const scheduleNextDayNudge = vi.fn((_trigger: string) => nudgeHeld);
 	const context = vm.createContext({
 		lifecycleLog, planDaemonSpawnIsolation, applyDaemonOomScoreAdj,
 		console, Date, setTimeout, clearTimeout, setInterval, clearInterval, Buffer, path,
@@ -121,14 +124,15 @@ function setup(platform: "linux" | "win32" = "linux") {
 		mainWindow: null, writeWindowState: vi.fn(), captureWindowState: vi.fn(),
 		BaseWindow: { getAllWindows: () => [] }, hideWindowsForQuit: vi.fn(),
 		isUpdateRestartRequested: () => updateRestart, systemSessionEnding: false,
-		quitTelemetry,
+		quitTelemetry, capped, scheduleNextDayNudge, NUDGE_QUIT_HOLD_MS: 3_000,
 	});
 	vm.runInContext(`${controller}\nfunction setDaemonStatus(status) { daemonStatus = status; }`, context);
 	return {
 		read, unlink, spawn, children, replace, lifecycleLog, planDaemonSpawnIsolation, applyDaemonOomScoreAdj, openSync, inspect, direct, probe, readProcessStartMs, kill, stage, supervisorDisposed, establishSupervisorLink, daemonEnv, env,
 		setShellEnvReady(promise: Promise<void>) { shellEnvReady = promise; },
 		setMarker(value: string | Error) { marker = value; },
-		quitTelemetry, shutdownDaemonForDesktopQuit,
+		quitTelemetry, shutdownDaemonForDesktopQuit, scheduleNextDayNudge,
+		holdNudge(promise: Promise<void>) { nudgeHeld = promise; },
 		setUpdateRestart(value: boolean) { updateRestart = value; },
 		holdQuitEvent(promise: Promise<void>) { quitEventHeld = promise; },
 		start: () => ipc.get("daemon:start")!(), stop: () => ipc.get("daemon:stop")!(), restart: () => ipc.get("daemon:restart")!(),
@@ -158,6 +162,24 @@ describe("main.ts quit telemetry wiring", () => {
 		event.resolve();
 		await vi.advanceTimersByTimeAsync(0);
 		expect(h.shutdownDaemonForDesktopQuit).toHaveBeenCalledOnce();
+	});
+
+	it("schedules the next-day nudge on quit, holding the daemon stop at most 3 s for it", async () => {
+		const h = setup();
+		h.holdNudge(new Promise<void>(() => {}));
+		h.quit();
+		expect(h.scheduleNextDayNudge).toHaveBeenCalledWith("quit");
+		await vi.advanceTimersByTimeAsync(2_900);
+		expect(h.shutdownDaemonForDesktopQuit).not.toHaveBeenCalled();
+		await vi.advanceTimersByTimeAsync(200);
+		expect(h.shutdownDaemonForDesktopQuit).toHaveBeenCalledOnce();
+	});
+
+	it("never schedules a nudge for an update restart", async () => {
+		const h = setup();
+		h.setUpdateRestart(true);
+		h.quit();
+		expect(h.scheduleNextDayNudge).not.toHaveBeenCalled();
 	});
 
 	it("names an update restart and never holds it for the quit event", async () => {
