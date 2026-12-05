@@ -1036,11 +1036,11 @@ func (c *commandContext) observeTask(ctx context.Context, id taskID) (obs taskOb
 		case err == nil:
 		case errors.As(err, &apiErr) && apiErr.ErrorBody.Code == "SESSION_MODE_MISMATCH":
 			conv = nil
-		case sess.IsTerminated && !isTransientReadErr(err):
+		case sess.IsTerminated && !isTransientReadErr(err) && !refusedByGrant(err):
 			conv = nil // no readable history: report the archive
 		default:
 			return taskObservation{
-				result:     failedTask(id.String(), sessions, fmt.Sprintf("read conversation of %s: %s", id.session, err.Error()), ""),
+				result:     failedTask(id.String(), sessions, fmt.Sprintf("read conversation of %s: %s", id.session, err.Error()), "").withCause(err),
 				harness:    sess.Harness,
 				readFailed: true,
 				transient:  isTransientReadErr(err),
@@ -1064,7 +1064,7 @@ func (c *commandContext) observeTask(ctx context.Context, id taskID) (obs taskOb
 		switch {
 		case histErr != nil:
 			return taskObservation{
-				result:     failedTask(id.String(), sessions, fmt.Sprintf("read history of %s: %s", id.session, histErr.Error()), ""),
+				result:     failedTask(id.String(), sessions, fmt.Sprintf("read history of %s: %s", id.session, histErr.Error()), "").withCause(histErr),
 				harness:    sess.Harness,
 				readFailed: true,
 				transient:  isTransientReadErr(histErr),
@@ -1500,9 +1500,10 @@ func (c *commandContext) fetchTaskHistory(ctx context.Context, id taskID) (*task
 	return hist, nil
 }
 
-// transientOnly keeps err only when a later read could succeed.
+// transientOnly keeps err only when a later read could succeed, or when the
+// caller's grant refused the read.
 func transientOnly(err error) error {
-	if isTransientReadErr(err) {
+	if isTransientReadErr(err) || refusedByGrant(err) {
 		return err
 	}
 	return nil
