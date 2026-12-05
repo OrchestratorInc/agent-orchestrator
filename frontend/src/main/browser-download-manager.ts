@@ -398,6 +398,14 @@ export function createBrowserDownloadManager(options: BrowserDownloadManagerOpti
 			const listener = (event: DownloadEventLike, item: DownloadItem, webContents?: DownloadWebContentsLike | null) => {
 				// Electron reports a session-level request with a null WebContents.
 				const tab = webContents ?? undefined;
+				// Consume an explicit user Downloads approval before consulting a tab's
+				// REPL download interceptor so clicking Download on a blocked row replays
+				// into Downloads instead of being captured by a later REPL listener.
+				const approvedId = takeApproval(item, session, tab);
+				if (approvedId) {
+					begin(item, approvedId);
+					return;
+				}
 				if (tab) {
 					const interceptor = tabInterceptors.get(tab);
 					if (interceptor) {
@@ -410,9 +418,7 @@ export function createBrowserDownloadManager(options: BrowserDownloadManagerOpti
 						if (claimed) return;
 					}
 				}
-				const approvedId = takeApproval(item, session, tab);
-				if (approvedId) begin(item, approvedId);
-				else block(event, item, session, tab);
+				block(event, item, session, tab);
 			};
 			attachedSessions.set(session, listener);
 			session.on("will-download", listener);

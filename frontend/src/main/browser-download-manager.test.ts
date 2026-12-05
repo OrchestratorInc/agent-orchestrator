@@ -957,4 +957,41 @@ describe("browser download manager", () => {
 		expect(seenItems).toHaveLength(2);
 		expect(afterUnregEv.preventDefault).toHaveBeenCalledOnce();
 	});
+
+	it("honors a matching Downloads approval before consulting a later REPL tab interceptor", async () => {
+		const test = setup();
+		const tab = { isDestroyed: () => false, downloadURL: vi.fn() };
+		const blockedItem = new FakeDownloadItem();
+
+		// 1. Download is blocked before any REPL download listener exists.
+		const blockedEv = { preventDefault: vi.fn() };
+		test.session.emit("will-download", blockedEv, blockedItem, tab);
+		expect(blockedEv.preventDefault).toHaveBeenCalledOnce();
+		expect(test.manager.list().downloads[0]).toMatchObject({ id: "download-1", status: "blocked" });
+
+		// 2. A REPL download interceptor attaches to the same tab afterwards.
+		const interceptor = vi.fn(() => true);
+		test.manager.registerTabDownloadInterceptor(tab, interceptor);
+
+		// 3. The user chooses Download on the blocked row, replaying the request through that tab.
+		await test.manager.action({ id: "download-1", action: "allow" });
+		expect(tab.downloadURL).toHaveBeenCalledWith(blockedItem.url);
+
+		const replayEv = { preventDefault: vi.fn() };
+		const replayItem = new FakeDownloadItem();
+		test.session.emit("will-download", replayEv, replayItem, tab);
+
+		expect(interceptor).not.toHaveBeenCalled();
+		expect(replayEv.preventDefault).not.toHaveBeenCalled();
+		expect(replayItem.setSavePath).toHaveBeenCalledOnce();
+		expect(test.manager.list().downloads[0]).toMatchObject({ id: "download-1", status: "progressing" });
+
+		// 4. Unapproved downloads on the same tab still go to the REPL interceptor.
+		const replEv = { preventDefault: vi.fn() };
+		const replItem = new FakeDownloadItem();
+		replItem.url = "https://downloads.example.test/files/from-repl.csv";
+		test.session.emit("will-download", replEv, replItem, tab);
+		expect(interceptor).toHaveBeenCalledOnce();
+		expect(replEv.preventDefault).not.toHaveBeenCalled();
+	});
 });
