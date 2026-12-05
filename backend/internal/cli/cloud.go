@@ -512,7 +512,23 @@ func (c *commandContext) cloudConversation(ctx context.Context, id string, query
 	if err != nil {
 		return nil, err
 	}
-	entries, turns := cloudConversationOf(page.Events)
+	events := page.Events
+	if n := len(events); n > 0 && query.Get("beforeSequence") != "" {
+		later, err := c.cloudEvents(ctx, id, url.Values{"after": {strconv.FormatInt(events[n-1].Sequence, 10)}, "types": {"chat.turn_completed,chat.turn_interrupted,chat.turn_aborted"}})
+		if err != nil {
+			return nil, err
+		}
+		onPage := map[string]bool{}
+		for _, e := range events {
+			onPage[e.payload().TurnID] = true
+		}
+		for _, e := range later.Events {
+			if onPage[e.payload().TurnID] {
+				events = append(events, e)
+			}
+		}
+	}
+	entries, turns := cloudConversationOf(events)
 	slices.SortStableFunc(entries, func(a, b *cloudEntry) int { return cmp.Compare(a.Sequence, b.Sequence) })
 	hasMore, oldest := page.HasOlder, page.NextBefore
 	if len(entries) > limit {

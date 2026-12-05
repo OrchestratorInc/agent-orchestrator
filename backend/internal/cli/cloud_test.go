@@ -440,6 +440,9 @@ func TestCloudTranscript(t *testing.T) {
 		for _, entry := range doc.Transcript.Entries {
 			seen[entry.(map[string]any)["id"].(string)] = true
 		}
+		if len(doc.Transcript.Incomplete) > 0 {
+			t.Fatalf("an older page shows finished turn t1 as unfinished: %+v", doc.Transcript.Incomplete)
+		}
 		before = ""
 		if doc.Transcript.Next != nil {
 			before = strconv.FormatInt(doc.Transcript.Next.Before, 10)
