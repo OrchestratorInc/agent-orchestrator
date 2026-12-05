@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -23,12 +24,20 @@ import (
 // HarnessID identifies the Agy reviewer adapter.
 const HarnessID domain.ReviewerHarness = "agy"
 
-const minimumVersion = "1.1.6"
+var minimumVersion = minimumVersionFor(runtime.GOOS)
+
+// minimumVersionFor returns the first Agy release with auto mode on goos.
+func minimumVersionFor(goos string) string {
+	if goos == "windows" {
+		return "1.4.4"
+	}
+	return "1.3.5"
+}
 
 // HostTrustWarning documents the authority retained by Agy's interactive TUI.
 const HostTrustWarning = "experimental host-trusted reviewer: Agy sandbox mode is not OS isolation and its built-in tools retain host authority"
 
-var requiredFlags = []string{"--agent", "--conversation", "--prompt-interactive", "--sandbox"}
+var requiredFlags = []string{"--agent", "--conversation", "--mode", "--prompt-interactive", "--sandbox"}
 
 // Reviewer describes Agy's host-trusted interactive lifecycle.
 type Reviewer struct {
@@ -300,7 +309,9 @@ func writePrivateJSON(path string, value any) error {
 }
 
 func interactiveArgv(binary, workspacePath, promptRoot, model, prompt string) []string {
-	argv := []string{binary, "--sandbox"}
+	// Agy's default and accept-edits modes ask before every shell command, which
+	// nobody answers in the reviewer pane. Auto runs them in Agy's terminal sandbox.
+	argv := []string{binary, "--sandbox", "--mode", "auto"}
 	// Mirror the Agy worker launcher: pass the configured model, and omit the
 	// flag when unset so Agy falls back to its own default (#8919).
 	if model = strings.TrimSpace(model); model != "" {

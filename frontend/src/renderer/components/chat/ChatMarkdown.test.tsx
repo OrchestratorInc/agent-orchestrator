@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render as rtlRender, screen, waitFor, type RenderOptions } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactElement, ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -10,6 +10,16 @@ import { findBlocks, findRange, findTextOccurrences, renderedFindBlocks } from "
 import { setApiBaseUrl } from "../../lib/api-client";
 import { renderMermaidDiagram } from "../../lib/mermaid-diagram";
 import { useUiStore } from "../../stores/ui-store";
+import { TooltipProvider } from "../ui/tooltip";
+
+/** Code blocks carry icon buttons, whose tooltips need the app's provider. */
+function render(ui: ReactElement, options?: RenderOptions) {
+	const Outer = options?.wrapper;
+	return rtlRender(ui, {
+		...options,
+		wrapper: ({ children }) => <TooltipProvider>{Outer ? <Outer>{children}</Outer> : children}</TooltipProvider>,
+	});
+}
 import { ActivityTitle, ArtifactPathCode, ChatLinkProvider, ChatMarkdown } from "./ChatMarkdown";
 import { ChatEntrance, createChatEntranceGate, STREAM_OPEN_QUIET_MS } from "./chat-entrance";
 import { WorkerUpdateRows } from "./WorkerUpdates";
@@ -735,6 +745,22 @@ describe("ChatMarkdown", () => {
 		expect(screen.getByRole("link")).toHaveTextContent(/^q3\.md$/);
 	});
 
+	it("names a listed artifact by its file when its link's words are its full path, written plain or as code", () => {
+		linkSource.workspaces = [{ id: "project", sessions: [{ id: "worker-1", artifactFiles: [{ path: "plans/q3.md" }] }] }];
+		renderWithSessionLinkHandler("[/tmp/ao/artifacts/worker-1/plans/q3.md](/tmp/ao/artifacts/worker-1/plans/q3.md), [`/tmp/ao/artifacts/worker-1/plans/q3.md`](/tmp/ao/artifacts/worker-1/plans/q3.md) and [`/tmp/ao/artifacts/worker-9/q3.md`](/tmp/ao/artifacts/worker-9/q3.md)", vi.fn());
+		const links = screen.getAllByRole("link");
+		expect(links).toHaveLength(3);
+		expect(links[0]).toHaveAttribute("href", "ao://sessions/project/worker-1/artifacts/plans/q3.md");
+		for (const link of links) {
+			expect(link).toHaveAttribute("data-chat-chip", "");
+			expect(link).toHaveTextContent(/^q3\.md$/);
+		}
+		cleanup();
+		// Words of its own stay, as code or not.
+		renderWithSessionLinkHandler("[Read `plans/q3.md`](/tmp/ao/artifacts/worker-1/plans/q3.md)", vi.fn());
+		expect(screen.getByRole("link")).toHaveTextContent(/^Read plans\/q3\.md$/);
+	});
+
 	it("never nests a session link inside a session chip whose words are code", () => {
 		linkSource.workspaces = [{ id: "project", sessions: [{ id: "worker-1", title: "Audit usage" }] }];
 		renderWithSessionLinkHandler("Ask [`worker-1`](ao://sessions/project/worker-1).", vi.fn());
@@ -828,6 +854,16 @@ describe("ChatMarkdown", () => {
 		expect(container).toHaveTextContent("Approve deployment or the guide");
 		expect(screen.queryByRole("link", { name: "Approve deployment" })).not.toBeInTheDocument();
 		expect(screen.getByRole("link", { name: "the guide" })).toHaveAttribute("href", "ao://sessions/project/worker-1/artifacts/guide.md");
+	});
+
+	it("keeps a listed artifact's bare name or path written as code inert in safe-origin text", () => {
+		linkSource.workspaces = [{ id: "project", sessions: [{ id: "worker-1", artifactFiles: [{ path: "release-notes.md" }, { path: "plans/q3.md" }] }] }];
+		renderWithQueries(<ChatLinkProvider sessionId="worker-1" onSessionLinkOpen={vi.fn()} onFileOpen={vi.fn()}>
+			<ChatMarkdown safeOrigin text="Wrote `release-notes.md` and `/tmp/ao/artifacts/worker-1/plans/q3.md`." />
+		</ChatLinkProvider>);
+		expect(screen.queryByRole("link")).not.toBeInTheDocument();
+		expect(screen.getByText("release-notes.md").tagName).toBe("CODE");
+		expect(screen.getByText("/tmp/ao/artifacts/worker-1/plans/q3.md").tagName).toBe("CODE");
 	});
 
 	it("opens a listed artifact's file linked with a line, a query or a Windows path as that artifact", () => {

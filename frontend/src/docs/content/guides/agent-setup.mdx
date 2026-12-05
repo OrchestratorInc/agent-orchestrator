@@ -20,7 +20,15 @@ If the page says **No agent is ready**, install and sign in to one under **Setti
 
 ## Ask an agent outside Orchestrator
 
-An agent in your own terminal needs the bundled CLI, which a new install does not add to your PATH. See [Run the CLI](/cli#run-the-cli). Give the agent this page, or these steps:
+An agent in your own terminal needs the bundled CLI, which a new install does not add to your PATH. See [Run the CLI](/cli#run-the-cli). Give the agent [Use Orchestrator from your coding agent](/agent-setup#start-here), which starts with one command:
+
+```bash
+ao setup --path <absolute-path> --json
+```
+
+It starts the daemon, picks an agent, checks that it is signed in, registers the repository and lists anything that needs you. Then `ao task start "<brief>" --project <project-id> --wait` hands the project a task, using the `project.id` that `ao setup` printed (outside the repository, `ao task start` can't tell which project you mean), and `ao task status <task-id>` checks on it.
+
+If `ao setup` is not available in your version, follow these steps instead:
 
 1. `ao status` reports the daemon ready, and `ao doctor` prints no `FAIL` lines.
 2. `ao agent ls --refresh` shows the agent you want as `installed` and `authorized`.

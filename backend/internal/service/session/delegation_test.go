@@ -240,6 +240,33 @@ func TestDelegatedTaskTitles(t *testing.T) {
 	}
 }
 
+func TestDelegateTaskTitlesATokensWorkerFromTheBriefAlone(t *testing.T) {
+	st := newFakeStore()
+	st.projects["ao"] = domain.ProjectRecord{ID: "ao", Kind: domain.ProjectKindScratch}
+	cmd := &fakeCommander{backgroundResult: "Fix login test"}
+	cmd.spawnFunc = func(cfg ports.SpawnConfig) domain.SessionRecord {
+		rec := domain.SessionRecord{ID: "mer-9", ProjectID: cfg.ProjectID, Kind: cfg.Kind, DisplayName: cfg.DisplayName}
+		st.sessions[rec.ID] = rec
+		return rec
+	}
+	brief := "[via api-bot] fix the login test"
+	_, err := (&Service{store: st, manager: cmd, runBackground: runInline}).DelegateTask(
+		context.Background(), DelegateTaskInput{ProjectID: "ao", Brief: brief},
+	)
+	if err != nil {
+		t.Fatalf("DelegateTask: %v", err)
+	}
+	if cmd.spawnedCfg.Prompt != brief || cmd.spawnedCfg.DisplayName != "fix the login test" {
+		t.Fatalf("spawn prompt %q, display name %q", cmd.spawnedCfg.Prompt, cmd.spawnedCfg.DisplayName)
+	}
+	if len(cmd.backgroundCalls) != 1 || cmd.backgroundCalls[0].prompt != "fix the login test" {
+		t.Fatalf("title calls = %#v", cmd.backgroundCalls)
+	}
+	if got := st.sessions["mer-9"].DisplayName; got != "Fix login test" {
+		t.Fatalf("display name = %q, want the generated title", got)
+	}
+}
+
 func TestDelegateTaskStartsPromptlessWorkerWithoutGeneratingTitle(t *testing.T) {
 	st := newFakeStore()
 	st.projects["ao"] = domain.ProjectRecord{ID: "ao", Kind: domain.ProjectKindScratch}
