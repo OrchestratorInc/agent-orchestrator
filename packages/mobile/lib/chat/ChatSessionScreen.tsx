@@ -111,6 +111,13 @@ const COMPOSER_SETTLE_MS = 120;
 /** How long a returned send's early copy is drawn while the conversation does not show it under its key. */
 const OPTIMISTIC_SETTLED_MS = 10_000;
 
+/**
+ * What Resume sends with the agent picked after a usage limit (desktop's text). The request
+ * that hit the limit is not in it: the daemon puts it in the switch's handoff note, under
+ * "Unfinished request", for the turn the switch names (`resumeTurnId`).
+ */
+const RESUME_ON_PICKED_AGENT_PROMPT = "The previous agent hit its usage limit before it could answer. Carry on with the unfinished request from your handoff note.";
+
 async function dismissKeyboardBeforeSheet(keyboardVisible: boolean): Promise<void> {
 	Keyboard.dismiss();
 	if (!keyboardVisible) return;
@@ -305,7 +312,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// just before calling `send` or `steer` (ChatComposer's `onSendStart`).
 	const sendClosesKeyboard = useRef(false);
 	const noteSendStart = useCallback((closes: boolean) => { sendClosesKeyboard.current = closes; }, []);
-	const anchorSend = (kind: "send" | "steer", text?: string): SendAnchor | undefined => {
+	const anchorSend = (kind: "send" | "steer", text?: string, id?: string): SendAnchor | undefined => {
 		const current = latestSnapshot.current;
 		if (!current) return undefined;
 		const turnId = kind === "steer" ? activeTurn(current)?.id : undefined;
@@ -314,7 +321,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 		const shown = waiting && !resends ? undefined : text;
 		const closesKeyboard = sendClosesKeyboard.current;
 		sendClosesKeyboard.current = false;
-		const anchor = { conversationId: current.conversationId, after: newestSequence(current.items), at: Date.now(), kind, text: shown, turnId, clientMessageId: resends && waiting ? waiting.id : clientMessageId(), closesKeyboard };
+		const anchor = { conversationId: current.conversationId, after: newestSequence(current.items), at: Date.now(), kind, text: shown, turnId, clientMessageId: id ?? (resends && waiting ? waiting.id : clientMessageId()), closesKeyboard };
 		setSendAnchor(anchor);
 		return anchor;
 	};
@@ -330,15 +337,19 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	const dropAnchor = (anchor: SendAnchor | undefined) => {
 		if (anchor) setSendAnchor((shown) => shown?.at === anchor.at ? undefined : shown);
 	};
-	const send = useCallback(
-		async (text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[]) => {
+	// A send carries the picked agent as a switch. A Resume on that agent also names the
+	// usage-limited turn and keeps one id per attempt (`resume`).
+	const sendThroughPick = useCallback(
+		async (text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[], resume?: { turnId: string; id: string }) => {
 			const plain = !attachments?.length && !resources?.length && !excerpts?.length;
-			const anchor = anchorSend("send", plain && !agentBusy ? text : undefined);
+			const anchor = anchorSend("send", plain && !agentBusy ? text : undefined, resume?.id);
 			try {
 				const id = await sendConversation(
 					text, attachments, resources, excerpts,
-					pendingSwitch ? { targetHarness: pendingSwitch.harness, model: requestedSwitchModel(pendingSwitch.model) } : undefined,
-					anchor?.clientMessageId,
+					pendingSwitch
+						? { targetHarness: pendingSwitch.harness, model: requestedSwitchModel(pendingSwitch.model), ...(resume ? { resumeTurnId: resume.turnId } : {}) }
+						: undefined,
+					anchor?.clientMessageId ?? resume?.id,
 				);
 				settleAnchor(anchor, id);
 				return id;
@@ -349,6 +360,10 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 		},
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 		[agentBusy, pendingSwitch, sendConversation],
+	);
+	const send = useCallback(
+		(text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[]) => sendThroughPick(text, attachments, resources, excerpts),
+		[sendThroughPick],
 	);
 	const steerConversation = conversation.steer;
 	const steer = useCallback(async (text: string) => {
@@ -782,15 +797,29 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	const subscribeAccountPicker = useValueFeed(accountPicker);
 	const limitedTurnId = useMemo(() => conversation.snapshot ? usageLimitedTurn(conversation.snapshot)?.id : undefined, [conversation.snapshot]);
 	const { retryTurn, setTurnAutoResume } = conversation;
+	// With another agent picked, Resume moves the chat to it, as on desktop: a plain message
+	// sent with the switch, which names the limited turn so the daemon hands that request
+	// over in its note. Not a retry, which would replay it on the agent that hit the limit.
+	// One id serves the same unanswered Resume, so a second tap cannot send it twice.
+	const resumeIntent = useRef<{ key: string; id: string }>(undefined);
+	const resumeConversationId = conversation.snapshot?.conversationId;
+	const resumeBranchId = conversation.snapshot?.activeBranchId;
+	const resumeTurn = useCallback(async (turnId: string) => {
+		if (!pendingSwitch) return retryTurn(turnId);
+		const key = `${resumeConversationId}:${resumeBranchId ?? ""}:${turnId}:${pendingSwitch.harness}`;
+		if (resumeIntent.current?.key !== key) resumeIntent.current = { key, id: clientMessageId() };
+		await sendThroughPick(RESUME_ON_PICKED_AGENT_PROMPT, undefined, undefined, undefined, { turnId, id: resumeIntent.current.id });
+		resumeIntent.current = undefined;
+	}, [pendingSwitch, resumeBranchId, resumeConversationId, retryTurn, sendThroughPick]);
 	const turnRecovery = useMemo((): TurnRecovery => ({
 		limitedTurnId,
-		resume: retryTurn,
+		resume: resumeTurn,
 		setAutoResume: setTurnAutoResume,
 		accountLabel: (accountId) => {
 			const account = agentAccounts.accounts.find((candidate) => candidate.id === accountId);
 			return account ? agentAccountLabel(account, accountPeers) : undefined;
 		},
-	}), [accountPeers, agentAccounts.accounts, limitedTurnId, retryTurn, setTurnAutoResume]);
+	}), [accountPeers, agentAccounts.accounts, limitedTurnId, resumeTurn, setTurnAutoResume]);
 	const menuGroups = useMemo(() => menuReady ? conversationMenuGroups({
 		previewReady,
 		deviceName: menuDeviceName,
