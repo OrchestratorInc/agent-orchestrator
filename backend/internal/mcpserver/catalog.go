@@ -13,6 +13,8 @@ import (
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 const (
@@ -155,6 +157,7 @@ func (s *server) requireFullAccess(ctx context.Context) error {
 		return errors.New("this tool must run inside an Orchestrator session, or with an agent token in " + agentTokenEnv)
 	}
 	var conversation struct {
+		Harness  string `json:"harness"`
 		Settings struct {
 			ApprovalMode string `json:"approvalMode"`
 			PlanMode     bool   `json:"planMode"`
@@ -163,7 +166,8 @@ func (s *server) requireFullAccess(ctx context.Context) error {
 	if err := s.daemon.DoJSON(ctx, http.MethodGet, "sessions/"+url.PathEscape(caller)+"/conversation?limit=1", nil, &conversation); err != nil {
 		return fmt.Errorf("could not read this session's permission mode: %w", err)
 	}
-	if mode := conversation.Settings.ApprovalMode; mode != fullAccessMode {
+	// Codex's default is full access, and the mode picker shows it as such.
+	if mode := conversation.Settings.ApprovalMode; string(domain.PortablePermissionMode(domain.AgentHarness(conversation.Harness), domain.PermissionMode(mode))) != fullAccessMode {
 		if mode == "" {
 			mode = "not set"
 		}
