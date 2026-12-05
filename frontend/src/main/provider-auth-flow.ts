@@ -693,8 +693,19 @@ const agyAuthFlow: ProviderAuthFlow = {
 
 		return new Promise<ProviderAuthCredential>((resolve, reject) => {
 			let redirectUri = "";
+			// finished: the attempt has resolved or rejected, so nothing later
+			// may resolve it or show success. claimed: a callback is being
+			// exchanged; Google's code is single-use, so another callback (a
+			// reload) must not exchange it again or fail this attempt.
+			let finished = false;
+			let claimed = false;
+			// Stops the token exchange and user-info requests when the attempt
+			// ends early: closing the server does not end them.
+			const exchange = new AbortController();
 
 			const timeout = setTimeout(() => {
+				finished = true;
+				exchange.abort();
 				server?.close();
 				cleanup();
 				reject(new Error("Google sign-in timed out after 5 minutes."));
@@ -705,6 +716,8 @@ const agyAuthFlow: ProviderAuthFlow = {
 				signal?.removeEventListener("abort", onAbort);
 			};
 			const onAbort = () => {
+				finished = true;
+				exchange.abort();
 				server?.close();
 				cleanup();
 				reject(new Error("Login was cancelled."));
@@ -717,6 +730,8 @@ const agyAuthFlow: ProviderAuthFlow = {
 				server?.close();
 				res.writeHead(400, { "Content-Type": "text/html; charset=utf-8" });
 				res.end(renderAuthCallbackPage({ provider: "agy", ok: false, returnUrl: authCallbackReturnUrl(app.isPackaged) }));
+				if (finished) return;
+				finished = true;
 				reject(err);
 			};
 
@@ -725,6 +740,11 @@ const agyAuthFlow: ProviderAuthFlow = {
 				if (url.pathname !== "/oauth-callback") {
 					res.writeHead(404, { "Content-Type": "text/plain" });
 					res.end("Not found");
+					return;
+				}
+				if (claimed) {
+					res.writeHead(409, { "Content-Type": "text/plain; charset=utf-8" });
+					res.end("This sign-in is already being completed. Return to Orchestrator.");
 					return;
 				}
 				const errorParam = url.searchParams.get("error");
@@ -737,11 +757,13 @@ const agyAuthFlow: ProviderAuthFlow = {
 					failCallback(res, new Error("Google sign-in callback is invalid."));
 					return;
 				}
+				claimed = true;
 				void (async () => {
 					try {
 						const tokenRes = await fetch(GOOGLE_OAUTH_TOKEN_URL, {
 							method: "POST",
 							redirect: "error",
+							signal: exchange.signal,
 							headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
 							body: new URLSearchParams({
 								grant_type: "authorization_code",
@@ -757,11 +779,16 @@ const agyAuthFlow: ProviderAuthFlow = {
 						const token = (await tokenRes.json()) as Record<string, unknown>;
 						const userRes = await fetch(GOOGLE_USERINFO_URL, {
 							redirect: "error",
+							signal: exchange.signal,
 							headers: { Authorization: `Bearer ${String(token.access_token ?? "")}` },
 						});
 						if (!userRes.ok) throw new Error("Google did not confirm the signed-in account.");
 						const user = (await userRes.json()) as { email?: unknown };
 						const secret = agySignInDocument(token, typeof user.email === "string" ? user.email : "", new Date());
+						// Cancelled or timed out while Google answered: the attempt
+						// already failed, so the page must not say signed in.
+						if (finished) throw new Error("Login was cancelled.");
+						finished = true;
 						cleanup();
 						server?.close();
 						res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
