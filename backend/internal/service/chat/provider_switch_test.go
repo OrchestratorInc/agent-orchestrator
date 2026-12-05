@@ -284,14 +284,63 @@ func TestProviderSwitchPlacesTheHeldQueueAfterItsSwitchRow(t *testing.T) {
 			}
 			continue
 		}
-		if turn.ReleasedAfterSequence != marker {
-			t.Fatalf("held message released after %d, want the switch row %d", turn.ReleasedAfterSequence, marker)
+		if turn.ReleasedAfterSequence != marker || turn.ReleasedRank != 1 {
+			t.Fatalf("held message released after %d at place %d, want the switch row %d at place 1", turn.ReleasedAfterSequence, turn.ReleasedRank, marker)
 		}
 		for _, message := range snapshot.Messages {
 			if message.TurnID == turn.ID && message.Sequence >= marker {
 				t.Fatalf("held prompt at %d, want it recorded before the switch row %d", message.Sequence, marker)
 			}
 		}
+	}
+}
+
+// Several held messages each keep their place in the queue, so they sort in the order
+// they will run on every page, including one that carries only some of them.
+func TestProviderSwitchRanksEachHeldMessageInQueueOrder(t *testing.T) {
+	h, _, _ := newEditHarness(t, false)
+	ctx := context.Background()
+	// Both messages queue while the request runs, then it hits the limit: a message sent
+	// once the queue is held would release it instead.
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "long task", Origin: domain.MessageOriginHuman}); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-1"})
+	var second domain.ConversationTurn
+	for _, text := range []string{"queued behind it", "and this one too"} {
+		turn, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: text, Origin: domain.MessageOriginHuman})
+		if err != nil {
+			t.Fatalf("Send queued %q: %v", text, err)
+		}
+		second = turn
+	}
+	h.conv.emit(ports.ChatEvent{
+		Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1",
+		TurnState: domain.TurnStateFailed, Err: errors.New(timedUsageLimit),
+	})
+	h.awaitSnapshot(t, func(snapshot store.ConversationSnapshot) bool {
+		states := map[domain.TurnState]int{}
+		for _, turn := range snapshot.Turns {
+			states[turn.State]++
+		}
+		return states[domain.TurnStateFailed] == 1 && states[domain.TurnStateQueued] == 2 && states[domain.TurnStateRunning] == 0
+	})
+
+	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{
+		TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "held-queue-ranks",
+	}); err != nil {
+		t.Fatalf("plain switch with two held messages = %v", err)
+	}
+	var ranks []int64
+	var last string
+	for _, turn := range loadTestSnapshot(t, h).Turns {
+		if turn.State == domain.TurnStateQueued {
+			ranks = append(ranks, turn.ReleasedRank)
+			last = turn.ID
+		}
+	}
+	if len(ranks) != 2 || ranks[0] != 1 || ranks[1] != 2 || last != second.ID {
+		t.Fatalf("held ranks in queue order = %v (last %s), want [1 2] ending with %s", ranks, last, second.ID)
 	}
 }
 
