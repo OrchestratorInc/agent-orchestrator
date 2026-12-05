@@ -82,4 +82,20 @@ func TestCloudReportRouteRefusesBadInput(t *testing.T) {
 	if rec := postCloudReport(t, &UsageController{}, `{"hours":[]}`); rec.Code != http.StatusNotImplemented {
 		t.Fatalf("no reader: status = %d", rec.Code)
 	}
+	report := &fakeCloudReport{}
+	for _, row := range []string{
+		`{"sessionId":"s-1","upstream":"anthropic","model":"m","requests":1,"inputTokens":5}`,
+		`{"hour":"2026-12-03T10:00:00Z","upstream":"anthropic","model":"m","requests":1,"inputTokens":5}`,
+	} {
+		rec := postCloudReport(t, &UsageController{Report: report}, `{"hours":[`+row+`]}`)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "USAGE_CLOUD_HOUR_INVALID") {
+			t.Fatalf("%s: status = %d, body %s", row, rec.Code, rec.Body)
+		}
+	}
+	if report.hours != nil {
+		t.Fatalf("an invalid row reached the reader: %+v", report.hours)
+	}
+	if rec := postCloudReport(t, &UsageController{Report: report}, `{"hours":[]}`); rec.Code != http.StatusOK {
+		t.Fatalf("no hours: status = %d", rec.Code)
+	}
 }

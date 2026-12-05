@@ -27,6 +27,10 @@ const DAY_MS = 24 * HOUR_MS;
  * The hours to read for a report `days` long, `offset` windows back: a day
  * wider on each side than the report, so the report's local days are
  * covered in any time zone. The daemon leaves out the hours outside them.
+ * An hour counts where it starts: in the report when its start is inside it,
+ * in the period its start falls in. Rows are whole UTC hours, so in a zone
+ * whose offset is not whole hours (+05:30) an hour that crosses a local
+ * midnight counts in full on the day it started.
  */
 export function cloudTokenUsageWindow(days: number, offset: number, now: Date): { since: string; until: string } {
 	const hourEnd = Math.ceil(now.getTime() / HOUR_MS) * HOUR_MS;

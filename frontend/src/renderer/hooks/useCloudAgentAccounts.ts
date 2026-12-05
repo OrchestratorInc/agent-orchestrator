@@ -27,8 +27,14 @@ export function useCloudAgentAccounts(enabled = true) {
 	});
 }
 
-/** Under the accounts' key, so anything that refreshes the accounts refreshes their limits too. */
-export const cloudAgentAccountLimitsQueryKey = [...cloudAgentAccountsQueryKey, "limits"] as const;
+/**
+ * Under the accounts' key, so anything that refreshes the accounts refreshes
+ * their limits too, and keyed by control plane and person: readings are one
+ * person's, so another sign-in never reads them, and a refresh that answers
+ * after a sign-out writes them only under the person who asked.
+ */
+export const cloudAgentAccountLimitsQueryKey = (baseUrl: string, userId: string) =>
+	[...cloudAgentAccountsQueryKey, "limits", baseUrl, userId] as const;
 
 /** A control plane that keeps accounts but predates their limits answers without the route. */
 function limitsUnsupported(error: unknown): boolean {
@@ -42,9 +48,9 @@ function limitsUnsupported(error: unknown): boolean {
  * useCloudAgentAccountActions().refreshLimits does.
  */
 export function useCloudAgentAccountLimits(enabled = true) {
-	const { client, ready } = useCloudCp(enabled);
+	const { client, ready, baseUrl, userId } = useCloudCp(enabled);
 	return useQuery({
-		queryKey: cloudAgentAccountLimitsQueryKey,
+		queryKey: cloudAgentAccountLimitsQueryKey(baseUrl, userId),
 		enabled: ready && enabled,
 		staleTime: 30_000,
 		refetchInterval: 60_000,
@@ -89,7 +95,7 @@ export function isCloudSubscriptionAccount(account: Pick<CloudCpAgentAccount, "c
 }
 
 export function useCloudAgentAccountActions() {
-	const { client } = useCloudCp();
+	const { client, baseUrl, userId } = useCloudCp();
 	const queryClient = useQueryClient();
 	const refresh = () => Promise.all([
 		queryClient.invalidateQueries({ queryKey: cloudAgentAccountsQueryKey }),
@@ -99,6 +105,8 @@ export function useCloudAgentAccountActions() {
 		refresh,
 		/** Asks for fresh readings where the vendor answers (Codex), then reloads the accounts. */
 		refreshLimits: async () => {
+			// The person who asked: the answer is theirs, whoever is signed in when it arrives.
+			const key = cloudAgentAccountLimitsQueryKey(baseUrl, userId);
 			let readings: CloudCpAgentAccountLimits[] | null;
 			try {
 				readings = (await client.listAgentAccountLimits({ refresh: true })).agentAccountLimits;
@@ -106,7 +114,7 @@ export function useCloudAgentAccountActions() {
 				if (!limitsUnsupported(error)) throw error;
 				readings = null;
 			}
-			queryClient.setQueryData(cloudAgentAccountLimitsQueryKey, readings);
+			queryClient.setQueryData(key, readings);
 			await queryClient.invalidateQueries({ queryKey: cloudAgentAccountsQueryKey, exact: true });
 		},
 		makeDefault: async (accountId: string) => {

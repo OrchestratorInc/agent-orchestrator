@@ -22,6 +22,8 @@ func TestCloudReportPricesAndBucketsCloudHours(t *testing.T) {
 			Upstream: "chatgpt", Model: "gpt-5.5", Requests: 40, InputTokens: 400_000},
 		{Hour: at(15), SessionID: "s-2", Harness: "codex", ProjectID: "p-1",
 			Upstream: "chatgpt", Model: "unknown-model", Requests: 1, InputTokens: 5},
+		// Every response went without usage: no counted request, no tokens.
+		{Hour: at(13), SessionID: "s-4", Harness: "codex", Upstream: "chatgpt", Model: "gpt-5.5"},
 		// Outside the last 24 hours.
 		{Hour: at(15).Add(-25 * time.Hour), SessionID: "s-3", Harness: "codex",
 			Upstream: "chatgpt", Model: "gpt-5.5", Requests: 1, InputTokens: 7},
@@ -36,7 +38,7 @@ func TestCloudReportPricesAndBucketsCloudHours(t *testing.T) {
 	for _, row := range report.Rows {
 		rows[row.ModelID] = row
 	}
-	if len(rows) != 3 {
+	if _, ok := rows["gpt-5.5"]; !ok || len(rows) != 3 {
 		t.Fatalf("rows = %+v", report.Rows)
 	}
 	claude := rows["claude-opus-5-5"]
@@ -56,6 +58,7 @@ func TestCloudReportPricesAndBucketsCloudHours(t *testing.T) {
 	if unknown := rows["unknown-model"]; unknown.Events != 1 || unknown.PricedEvents != 0 || unknown.CostNanos != 0 || unknown.InputTokens != 5 {
 		t.Fatalf("unpriced row = %+v", unknown)
 	}
+	// s-4 had no counted request: it is not a session of the report.
 	if len(report.Sessions) != 2 || report.Sessions[0].SessionID != "s-2" || report.Sessions[0].Events != 41 ||
 		report.Sessions[1].Title != "Fix the build" || report.Sessions[1].ProjectID != "p-1" || report.Sessions[1].Tokens != 3110 ||
 		!report.Sessions[1].LastUsedAt.Equal(at(14)) {

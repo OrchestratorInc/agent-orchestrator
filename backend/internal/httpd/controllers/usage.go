@@ -2,6 +2,7 @@ package controllers
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -237,7 +238,14 @@ func (c *UsageController) cloudReport(w http.ResponseWriter, r *http.Request) {
 		req.Days = 7
 	}
 	hours := make([]domain.CloudUsageHour, 0, len(req.Hours))
-	for _, hour := range req.Hours {
+	for i, hour := range req.Hours {
+		// A row without its hour or session would be dropped as outside the
+		// window, so the report would leave its usage out without saying so.
+		if hour.Hour.IsZero() || hour.SessionID == "" {
+			envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "USAGE_CLOUD_HOUR_INVALID",
+				fmt.Sprintf("hours[%d] needs hour and sessionId", i), nil)
+			return
+		}
 		hours = append(hours, domain.CloudUsageHour{
 			Hour: hour.Hour, SessionID: domain.SessionID(hour.SessionID), SessionTitle: hour.SessionTitle,
 			Harness: domain.AgentHarness(hour.Harness), ProjectID: domain.ProjectID(hour.ProjectID),

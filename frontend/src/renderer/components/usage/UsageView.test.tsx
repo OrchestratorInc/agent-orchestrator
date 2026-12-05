@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useUiStore } from "../../stores/ui-store";
@@ -245,5 +245,20 @@ describe("UsageView", () => {
 		await user.click(screen.getByRole("button", { name: "Local" }));
 		expect(within(screen.getByRole("group", { name: "Usage view" })).getByRole("button", { name: "Spend" })).toHaveAttribute("aria-pressed", "true");
 		expect(screen.queryByText("Plan usage content")).not.toBeInTheDocument();
+	});
+
+	it("keeps Refresh busy until a Cloud limits refresh answers", async () => {
+		mocks.cloudAvailable = true;
+		let answer: () => void = () => {};
+		mocks.cloudRefreshLimits.mockReturnValueOnce(new Promise<void>((resolve) => { answer = resolve; }));
+		const user = userEvent.setup();
+		renderView();
+		await user.click(screen.getByRole("button", { name: "Cloud" }));
+		await user.click(within(screen.getByRole("group", { name: "Usage view" })).getByRole("button", { name: "Limits" }));
+		await user.click(screen.getByRole("button", { name: "Refresh" }));
+		expect(screen.getByRole("button", { name: "Refresh" })).toBeDisabled();
+		answer();
+		await waitFor(() => expect(screen.getByRole("button", { name: "Refresh" })).toBeEnabled());
+		expect(mocks.cloudRefreshLimits).toHaveBeenCalledTimes(1);
 	});
 });

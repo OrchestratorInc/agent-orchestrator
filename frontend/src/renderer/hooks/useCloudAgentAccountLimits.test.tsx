@@ -5,10 +5,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CloudCpError } from "../lib/cloud-cp";
 import { cloudAgentAccountLimitsQueryKey, useCloudAgentAccountActions, useCloudAgentAccountLimits } from "./useCloudAgentAccounts";
 
-const mocks = vi.hoisted(() => ({ listAgentAccountLimits: vi.fn() }));
+const mocks = vi.hoisted(() => ({ listAgentAccountLimits: vi.fn(), userId: "user" }));
 
 vi.mock("./useCloudCp", () => ({
-	useCloudCp: () => ({ client: { listAgentAccountLimits: mocks.listAgentAccountLimits }, ready: true, baseUrl: "https://cloud.test", userId: "user" }),
+	useCloudCp: () => ({ client: { listAgentAccountLimits: mocks.listAgentAccountLimits }, ready: true, baseUrl: "https://cloud.test", userId: mocks.userId }),
 }));
 
 function wrapper(client: QueryClient) {
@@ -24,7 +24,10 @@ const reading = {
 };
 
 describe("useCloudAgentAccountLimits", () => {
-	beforeEach(() => mocks.listAgentAccountLimits.mockReset());
+	beforeEach(() => {
+		mocks.listAgentAccountLimits.mockReset();
+		mocks.userId = "user";
+	});
 
 	it("reads the accounts' limits", async () => {
 		mocks.listAgentAccountLimits.mockResolvedValue({ agentAccountLimits: [reading] });
@@ -55,6 +58,26 @@ describe("useCloudAgentAccountLimits", () => {
 		const { result } = renderHook(() => useCloudAgentAccountActions(), { wrapper: wrapper(client) });
 		await result.current.refreshLimits();
 		expect(mocks.listAgentAccountLimits).toHaveBeenCalledWith({ refresh: true });
-		expect(client.getQueryData(cloudAgentAccountLimitsQueryKey)).toEqual([reading]);
+		expect(client.getQueryData(cloudAgentAccountLimitsQueryKey("https://cloud.test", "user"))).toEqual([reading]);
+	});
+
+	it("keeps each person's readings to them, even when a refresh answers after another signs in", async () => {
+		let answer: (value: { agentAccountLimits: typeof reading[] }) => void = () => {};
+		mocks.listAgentAccountLimits.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const actions = renderHook(() => useCloudAgentAccountActions(), { wrapper: wrapper(client) });
+		const refreshing = actions.result.current.refreshLimits();
+
+		// Someone else signs in before the first person's refresh answers.
+		mocks.userId = "other";
+		mocks.listAgentAccountLimits.mockResolvedValue({ agentAccountLimits: [] });
+		const limits = renderHook(() => useCloudAgentAccountLimits(), { wrapper: wrapper(client) });
+		await waitFor(() => expect(limits.result.current.data).toEqual([]));
+
+		answer({ agentAccountLimits: [reading] });
+		await refreshing;
+		expect(client.getQueryData(cloudAgentAccountLimitsQueryKey("https://cloud.test", "other"))).toEqual([]);
+		expect(limits.result.current.data).toEqual([]);
+		expect(client.getQueryData(cloudAgentAccountLimitsQueryKey("https://cloud.test", "user"))).toEqual([reading]);
 	});
 });
