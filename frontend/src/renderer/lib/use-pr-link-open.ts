@@ -21,7 +21,7 @@ export function usePullRequestLinkOpen(session: WorkspaceSession, hostId?: strin
 	const open = useCallback((url: string) => {
 		const owned = (candidate: WorkspaceSession) => candidate.prs.find((pr) => samePRUrl(pr.url, url));
 		const summary = queryClient.getQueryData<{ prs?: SessionPRSummary[] }>(sessionScmSummaryQueryKey(session.id, hostId));
-		const ownPR = sessionPRDisplaySummaries(session, summary?.prs).find((pr) => Boolean(pr.url) && samePRUrl(pr.url, url));
+		const ownPR = sessionPRDisplaySummaries(session, summary?.prs).find((pr) => Boolean(pr.url) && (samePRUrl(pr.url, url) || samePRUrl(pr.htmlUrl, url)));
 		const workspaces = queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKeyForHost(hostId)) ?? [];
 		const owner = ownPR
 			? session

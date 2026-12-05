@@ -18,9 +18,9 @@ const prFact = (url: string) => ({ url, number: Number(url.split("/").pop()), st
 const session = (id: string, prUrls: string[], extra: Partial<WorkspaceSession> = {}) =>
 	({ id, workspaceId: "proj", prs: prUrls.map(prFact), ...extra }) as unknown as WorkspaceSession;
 
-function renderOpen(current: WorkspaceSession, sessions: WorkspaceSession[], summaryUrls: string[] = []) {
+function renderOpen(current: WorkspaceSession, sessions: WorkspaceSession[], summaryUrls: string[] = [], summaryPRs: object[] = []) {
 	const client = new QueryClient();
-	if (summaryUrls.length > 0) client.setQueryData(sessionScmSummaryQueryKey(current.id, undefined), { prs: summaryUrls.map(prFact) });
+	if (summaryUrls.length > 0 || summaryPRs.length > 0) client.setQueryData(sessionScmSummaryQueryKey(current.id, undefined), { prs: [...summaryUrls.map(prFact), ...summaryPRs] });
 	client.setQueryData<WorkspaceSummary[]>(workspaceQueryKeyForHost(undefined), [{ id: "proj", sessions } as unknown as WorkspaceSummary]);
 	const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
 	return renderHook(() => usePullRequestLinkOpen(current), { wrapper }).result.current;
@@ -61,6 +61,14 @@ describe("usePullRequestLinkOpen", () => {
 		const open = renderOpen(current, [current], [other]);
 		expect(open?.(other)).toBe(true);
 		expect(useUiStore.getState().inspectorSessions.s1).toMatchObject({ view: `pr:${other}` });
+	});
+
+	it("matches a summary PR stored under its API URL by its web URL", () => {
+		const current = session("s1", []);
+		const api = "https://api.github.com/repos/org/repo/pulls/8";
+		const open = renderOpen(current, [current], [], [{ url: api, htmlUrl: other, number: 8, state: "open" }]);
+		expect(open?.(other)).toBe(true);
+		expect(useUiStore.getState().inspectorSessions.s1).toMatchObject({ view: `pr:${api}` });
 	});
 
 	it("answers false for a PR no session owns", () => {
