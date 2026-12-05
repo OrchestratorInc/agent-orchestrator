@@ -976,13 +976,13 @@ heatmap and no session replay.
 - `surface` is one of `sidebar`, `topbar` (the top bar and its tabs), `chat`
   (the transcript), `composer`, `new_chat`, `board`, `pr_tab`,
   `inspector_summary`, `inspector_reviews`, `inspector_browser`,
-  `inspector_device`, `inspector_computer_use`, `inspector_files`, `inspector_artifacts`, `inspector_side_chat`,
+  `inspector_device`, `inspector_computer_use`, `inspector_files`, `inspector_artifacts`, `inspector_canvas`, `inspector_side_chat`,
   `inspector_subagents`, `inspector_background_tasks`, `cmdk`,
   `notifications_panel`, `archive_modal`,
   `model_picker`, `slash_menu`, `mention_menu`, `split_view`, `terminal`,
   `onboarding`, `toast`, or a settings page: `settings_general`,
   `settings_agents`, `settings_teams`, `settings_billing`, `settings_browser`,
-  `settings_computer_use`, `settings_coder`, `settings_remote_hosts`,
+  `settings_computer_use`, `settings_coder`, `settings_compute`, `settings_remote_hosts`,
   `settings_mobile`, `settings_shortcuts`, `settings_diagnostics`,
   `settings_updates`, `settings_help`, or `settings_project`. A settings page
   added later reports as `settings_general` until it is listed.
@@ -996,7 +996,7 @@ heatmap and no session replay.
   `terminal_tab`, `side_chat`, `board`, `pin_session`, `archive_modal`,
   `dictation`, `swipe_navigation`, `notifications_panel`, `inspector_summary`,
   `inspector_reviews`, `inspector_browser`, `inspector_device`, `inspector_computer_use`,
-  `inspector_files`, `inspector_artifacts`, `inspector_subagents`, or
+  `inspector_files`, `inspector_artifacts`, `inspector_canvas`, `inspector_subagents`, or
   `inspector_background_tasks`. Opening a surface counts as
   using its feature only when you opened it (`opened_by` is not `restore` or
   `auto`). The marker is kept in the app's local storage, so an install that
@@ -1111,7 +1111,7 @@ label:
 - Sidebar: `sidebar.home`, `sidebar.collapse`, `sidebar.new_project`,
   `sidebar.settings`, `sidebar.connect_mobile`, `sidebar.project_row`,
   `sidebar.project_toggle`, `sidebar.project_new_session`,
-  `sidebar.project_orchestrator`, `sidebar.project_menu`, `sidebar.project_unpin`, `sidebar.session_row`,
+  `sidebar.project_board`, `sidebar.project_orchestrator`, `sidebar.project_menu`, `sidebar.project_unpin`, `sidebar.session_row`,
   `sidebar.session_pin`, `sidebar.session_archive`,
   `sidebar.archived_sessions`
 - Tabs and top bar: `tab.select`, `tab.close`, `tab.new`,
@@ -1121,7 +1121,7 @@ label:
   `composer.model_picker`, `composer.dictation`
 - Chat: `chat.retry`
 - Inspector tabs: `inspector.tab_summary`, `inspector.tab_reviews`,
-  `inspector.tab_browser`, `inspector.tab_device`, `inspector.tab_computer_use`, `inspector.tab_files`, `inspector.tab_artifacts`,
+  `inspector.tab_browser`, `inspector.tab_device`, `inspector.tab_computer_use`, `inspector.tab_files`, `inspector.tab_artifacts`, `inspector.tab_canvas`,
   `inspector.tab_side_chat`, `inspector.tab_subagents`,
   `inspector.tab_background_tasks`, `inspector.tab_pr`
 - Board: `board.card`
@@ -2003,6 +2003,28 @@ machine; this setting does not change remote telemetry retention.
 The upgrade that enables incremental vacuum performs a one-time full database
 rewrite. Large databases can take longer to upgrade and require temporary free
 disk space for the rewrite.
+
+## Bring-your-own compute
+
+When your Orchestrator Cloud organization can run sessions on its own compute accounts
+(bring-your-own compute, offered only when the control plane lists
+`byo_compute`), the desktop records how connections are set up. These events carry only the provider's type, a
+closed result or stage, and the control plane's error code. They never include
+a connection's name, its settings, its key or token, the provider's message,
+or anything about the account itself.
+
+| Event | When it is sent | Properties |
+| --- | --- | --- |
+| `ao.compute_connections.added` | An admin connects a compute account in Settings > Compute | `provider` |
+| `ao.compute_connections.validated` | A check of a connection's key finished | `provider`, `result` (`valid` or `invalid`), and `code` when invalid |
+| `ao.compute_connections.prepared` | An account this app started preparing became ready | `provider` |
+| `ao.compute_connections.failed` | Adding, checking, preparing, rotating the key of, or deleting a connection failed | `provider`, `stage` (`add`, `validate`, `prepare`, `rotate` or `delete`), `code` |
+
+`provider` is one of `freestyle`, `daytona`, `e2b`, `boat` or `coder`, and
+`other` for a type added later. `code` is the control plane's error code (for example
+`unauthorized`, `quota_exceeded` or `COMPUTE_NOT_PREPARED`), or `other` when it
+is not a plain code, and `unknown` when there was none. Visits to the page are
+recorded with `ao.surfaces.viewed` and `surface: settings_compute`.
 
 ## Signing in to AO Cloud
 

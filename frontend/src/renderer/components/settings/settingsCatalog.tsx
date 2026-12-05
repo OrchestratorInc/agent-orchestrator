@@ -1,6 +1,6 @@
 import { BrowserApprovalsSection } from "./BrowserApprovalsSection";
 import { BrowserIcon, type AppIcon } from "../icons";
-import { Activity, Bell, Bot, CircleHelp, CreditCard, Keyboard, KeyRound, MousePointerClick, Plug, RefreshCw, Server, Settings2, Smartphone, Users } from "@/components/app-icons";
+import { Activity, Bell, Bot, CircleHelp, Cpu, CreditCard, Keyboard, KeyRound, MousePointerClick, Plug, RefreshCw, Server, Settings2, Smartphone, Users } from "@/components/app-icons";
 import { lazy, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import type { GlobalSettingsSection, HarnessDiagnosticsRequest } from "../../stores/ui-store";
@@ -11,6 +11,7 @@ import { BrowserDownloadsSection } from "./BrowserDownloadsSection";
 import { BrowserPasswordsSection } from "./BrowserPasswordsSection";
 import { BrowserProfilesSection } from "./BrowserProfilesSection";
 import { CoderSettingsSection } from "./CoderSettingsSection";
+import { ComputeSettingsSection } from "./ComputeSettingsSection";
 import { ComputerUseSection } from "./ComputerUseSection";
 import { ConnectMobileContent } from "./ConnectMobileContent";
 import { ConnectorsSection } from "./ConnectorsSection";
@@ -64,6 +65,11 @@ type CatalogContext = {
 	diagnostics: boolean;
 	/** The org holds the coder capability: gates the bring-your-own-Coder page. */
 	customCoder: boolean;
+	/**
+	 * The offering lists byo_compute and the person administers the org: gates
+	 * the Compute page (bring-your-own compute connections).
+	 */
+	byoCompute?: boolean;
 	/** The org is on self-serve billing: gates the Upgrade (plans and usage) page. */
 	selfServeBilling: boolean;
 	/**
@@ -178,6 +184,14 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 		label: (t) => t("settings.coder.navLabel"),
 		visible: ({ cloudEnabled, customCoder }) => cloudEnabled && customCoder,
 		render: (_t, titleHidden, { singlePage }) => <CoderSettingsSection titleHidden={titleHidden || Boolean(singlePage)} />,
+	},
+	{
+		id: "compute",
+		icon: Cpu,
+		label: (t) => t("settings.compute.navLabel"),
+		visible: ({ cloudEnabled, byoCompute }) => cloudEnabled && byoCompute === true,
+		// Its section heading (Connections) is not the page title, so it shows on its own page too.
+		render: (_t, titleHidden) => <ComputeSettingsSection titleHidden={titleHidden} />,
 	},
 	{
 		id: "remoteHosts",

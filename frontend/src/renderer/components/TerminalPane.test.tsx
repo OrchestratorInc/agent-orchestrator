@@ -1381,6 +1381,24 @@ describe("terminal restore", () => {
 		}
 	});
 
+	it("discloses raw Cloud restore failures and request IDs in the strip", async () => {
+		terminalState.value = "exited";
+		cloudRestoreMock.mockRejectedValueOnce(new CloudCpError("restore exploded", { status: 503, requestId: "req-restore" }));
+		const view = renderPane({ ...worker, isTerminated: true, status: "terminated", cloud: { orgId: "org-1" }, terminalHandleId: "term-1" });
+		view.queryClient.setQueryData(["settings"], { cloudControlPlaneUrl: "https://cloud.example.test" });
+		view.queryClient.setQueryData(["cloud-sessions", "https://cloud.example.test", "org-1"], [{ id: worker.id, kind: "worker", workerEpoch: 3 }]);
+		try {
+			await userEvent.click(screen.getByRole("button", { name: "Restore session" }));
+			const raw = await screen.findByText(/restore exploded/);
+			expect(raw).toHaveTextContent("req-restore");
+			expect(raw).not.toBeVisible();
+			await userEvent.click(screen.getByText("Details"));
+			expect(raw).toBeVisible();
+		} finally {
+			view.restore();
+		}
+	});
+
 	it("says a Cloud session past its data retention can't be restored, and stops offering Restore", async () => {
 		terminalState.value = "exited";
 		cloudRestoreMock.mockRejectedValueOnce(new CloudCpError(
