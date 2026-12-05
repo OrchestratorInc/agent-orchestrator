@@ -243,8 +243,23 @@ export function XtermJsWebView({
 	);
 
 	const appliedOptionsRef = useRef<TerminalOptions | null>(null);
+	// Whether the page now mounted has said it is up. A ref as well as state:
+	// the reset below must stop the options effect in the same commit, before
+	// the state update lands.
+	const pageUpRef = useRef(false);
+	// A new page (the runtime arriving, or the GPU setting changing) starts from
+	// nothing: it is not up yet, has no options applied, and output batched for
+	// the page it replaced must not land in it before it boots.
 	useEffect(() => {
-		if (!initialized) return;
+		setInitialized(false);
+		pageUpRef.current = false;
+		appliedOptionsRef.current = null;
+		bufRef.current = null;
+		if (rafRef.current != null) cancelAnimationFrame(rafRef.current);
+		rafRef.current = null;
+	}, [html]);
+	useEffect(() => {
+		if (!initialized || !pageUpRef.current) return;
 		if (optionsEqual(appliedOptionsRef.current, mergedXtermOptions)) return;
 		logger?.log?.("setting options: ", mergedXtermOptions);
 		sendToWebView({ type: "setOptions", opts: mergedXtermOptions });
@@ -258,6 +273,7 @@ export function XtermJsWebView({
 				const msg = JSON.parse(e.nativeEvent.data) as XtermInbound;
 				logger?.log?.("received msg from webview: ", msg);
 				if (msg.type === "initialized") {
+					pageUpRef.current = true;
 					onInitialized?.();
 					autoFitFn();
 					setInitialized(true);

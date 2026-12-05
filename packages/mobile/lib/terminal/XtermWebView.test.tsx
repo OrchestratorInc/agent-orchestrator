@@ -106,6 +106,20 @@ describe("XtermJsWebView", () => {
 		expect(view().props.source.html).toContain('\\"fontSize\\":15');
 	});
 
+	it("treats a rebuilt page as new: options are re-sent once it is up", async () => {
+		const { ref, view } = await mount({ autoFit: false, xtermOptions: { fontSize: 11 } });
+		const message = (data: unknown) => act(() => view().props.onMessage({ nativeEvent: { data: JSON.stringify(data) } }));
+		message({ type: "initialized" });
+		expect(sent()).toHaveLength(1);
+		ref.current!.write(new Uint8Array([7]));
+		await act(async () => renderer!.update(createElement(XtermJsWebView, { ref, autoFit: false, xtermOptions: { fontSize: 11 }, gpu: false })));
+		// Output batched for the old page is dropped, not written into the new one.
+		runFrames();
+		expect(sent()).toHaveLength(1);
+		message({ type: "initialized" });
+		expect(sent()).toEqual([sent()[0], { type: "setOptions", opts: expect.objectContaining({ fontSize: 11 }) }]);
+	});
+
 	it("holds the space until the runtime is read, then shows the page", async () => {
 		fixtures.loaded = undefined;
 		let resolve!: (text: string) => void;
