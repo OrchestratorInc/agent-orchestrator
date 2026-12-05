@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -216,18 +217,22 @@ func (c *commandContext) sendMessage(ctx context.Context, opts sendOptions) erro
 	// from sanitized issue refs; keep the URL well-formed regardless.
 	path := "sessions/" + url.PathEscape(session)
 	if !opts.steer {
-		var receipt struct {
-			URL string `json:"url"`
-		}
+		var raw *rawResponse
 		var out any
 		if opts.result != nil {
-			out = &receipt
+			raw = &rawResponse{}
+			out = raw
 		}
 		err := c.retryWhileCode(ctx, []string{"CHAT_INTERFACE_TRANSITION"}, func() error {
 			return c.postJSON(ctx, path+"/send", sendAPIRequest{Message: message, SenderSessionID: sender, SenderName: name, UserAuthored: sender == ""}, out)
 		})
-		if opts.result != nil {
+		if raw != nil && raw.body != nil {
+			var receipt struct {
+				URL string `json:"url"`
+			}
+			_ = json.Unmarshal(raw.body, &receipt)
 			opts.result.URL = receipt.URL
+			return nil
 		}
 		return err
 	}

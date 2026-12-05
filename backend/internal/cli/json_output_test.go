@@ -116,7 +116,7 @@ func TestJSONOutputOnSendAndTheSmallCommands(t *testing.T) {
 	}
 }
 
-func TestPlainSendIgnoresTheReceiptBody(t *testing.T) {
+func TestSendSurvivesACutOffReceipt(t *testing.T) {
 	cfg := setConfigEnv(t)
 	clearCallerEnv(t)
 	t.Setenv("AO_SESSION_ID", "")
@@ -136,7 +136,12 @@ func TestPlainSendIgnoresTheReceiptBody(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	writeRunFileFor(t, cfg, server)
-	if _, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "send", "--session", "api-1", "--message", "run the tests"); err != nil || sends != 1 {
+	deps := Deps{ProcessAlive: func(int) bool { return true }}
+	if _, _, err := executeCLI(t, deps, "send", "--session", "api-1", "--message", "run the tests"); err != nil || sends != 1 {
 		t.Fatalf("plain send with a cut-off receipt: err %v, sends %d; want success after one send", err, sends)
+	}
+	out, _, err := executeCLI(t, deps, "send", "--session", "api-1", "--message", "run the tests", "--json")
+	if err != nil || sends != 2 || !strings.Contains(out, `"sessionId": "api-1"`) {
+		t.Fatalf("send --json with a cut-off receipt: err %v, sends %d, out %s; want success after one more send", err, sends, out)
 	}
 }
