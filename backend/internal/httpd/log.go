@@ -2,6 +2,7 @@ package httpd
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -10,7 +11,6 @@ import (
 
 	"github.com/go-chi/chi/v5/middleware"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -199,7 +199,7 @@ func requestLoggerWithCapture(log *slog.Logger, sink ports.EventSink, captureHTT
 					if captureSentry {
 						err := capErr
 						if err == nil {
-							err = errors.Errorf("HTTP %d %s %s", ww.Status(), r.Method, path)
+							err = statusError(fmt.Sprintf("HTTP %d %s %s", ww.Status(), r.Method, path))
 						}
 						captureHTTPError(r.Context(), err, map[string]string{
 							"component":  "httpd",
@@ -241,7 +241,7 @@ func captureFaultCode(r *http.Request, status int, captured envelope.CapturedErr
 	path := route.String()
 	err := captured.Err
 	if err == nil {
-		err = errors.Errorf("HTTP %d %s %s", status, r.Method, path)
+		err = statusError(fmt.Sprintf("HTTP %d %s %s", status, r.Method, path))
 	}
 	errorType := telemetrymeta.ErrorType(captured.Err)
 	captureHTTPError(r.Context(), err, map[string]string{
@@ -257,3 +257,10 @@ func captureFaultCode(r *http.Request, status int, captured envelope.CapturedErr
 		"area":       sentryobs.Area(captured.Err, errorCode),
 	}, telemetrymeta.Fingerprint("httpd", "http_request", r.Method, path, errorCode, captured.FailureSite.String()), route, captured.FailureSite)
 }
+
+// statusError stands in for a response that recorded no error. It stays
+// stackless on purpose: it is built in this deferred logger, so a stack would
+// name the logger instead of the handler failure site Sentry falls back to.
+type statusError string
+
+func (e statusError) Error() string { return string(e) }

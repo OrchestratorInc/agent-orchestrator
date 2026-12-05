@@ -116,6 +116,10 @@ func sentinelHandler(w http.ResponseWriter, r *http.Request) {
 	envelope.WriteError(w, r, errInitSentinel)
 }
 
+func statusOnlyHandler(w http.ResponseWriter, r *http.Request) {
+	envelope.WriteAPIError(w, r, http.StatusInternalServerError, "internal_error", "PRIVATE_STATUS_ONLY", "private", nil)
+}
+
 func serve(handler http.Handler) *httptest.ResponseRecorder {
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/private/x", nil))
@@ -215,6 +219,18 @@ func TestHTTPReportsKeepOriginatingStack(t *testing.T) {
 			requireNoReporterFrames(t, functions)
 		})
 	}
+
+	t.Run("status without an error uses failure site", func(t *testing.T) {
+		serve(withRequestLogger(statusOnlyHandler))
+		events := transport.take(t)
+		if len(events) != 1 {
+			t.Fatalf("events = %d, want 1", len(events))
+		}
+		exceptions := events[0].Exception
+		// The placeholder is built in the logger's deferred callback; the
+		// report must still end at the handler that wrote the status.
+		requireOrigin(t, exceptions[len(exceptions)-1].Stacktrace, "statusOnlyHandler")
+	})
 
 	t.Run("cancellation is not reported", func(t *testing.T) {
 		serve(withRequestLogger(func(w http.ResponseWriter, r *http.Request) {
