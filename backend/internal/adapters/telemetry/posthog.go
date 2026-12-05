@@ -22,7 +22,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/errid"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionstates"
 )
 
 const postHogBufferSize = 128
@@ -296,7 +296,6 @@ var remotePayloadAllowlist = map[string]map[string]struct{}{
 		"duration_ms":       {},
 		"spawn_duration_ms": {},
 		"error_code":        {},
-		"error_id":          {},
 		"error_kind":        {},
 		"fingerprint":       {},
 		"harness":           {},
@@ -321,7 +320,6 @@ var remotePayloadAllowlist = map[string]map[string]struct{}{
 		"duration_ms":       {},
 		"spawn_duration_ms": {},
 		"error_code":        {},
-		"error_id":          {},
 		"error_kind":        {},
 		"fingerprint":       {},
 		"harness":           {},
@@ -344,7 +342,6 @@ var remotePayloadAllowlist = map[string]map[string]struct{}{
 		"cause_type":  {},
 		"component":   {},
 		"error_code":  {},
-		"error_id":    {},
 		"fingerprint": {},
 		"harness":     {},
 		"kind":        {},
@@ -407,6 +404,32 @@ var remotePayloadAllowlist = map[string]map[string]struct{}{
 		"exited_to": {},
 		"state":     {},
 	},
+	// One per notification per channel (in_app, mobile_push; the desktop sends
+	// desktop_os). notification_id_hash is sha256 of the notification ID, so it
+	// joins the desktop and mobile opened events; held_out marks a holdout
+	// suppression. experiment_cohort rides every event as a common property.
+	"ao.notifications.sent": {
+		"type":                 {},
+		"channel":              {},
+		"notification_id_hash": {},
+		"held_out":             {},
+	},
+}
+
+// The session state keys come from the recorder's closed status vocabulary
+// (internal/sessionstates), so the allowlist cannot drift from what it sends.
+func init() {
+	allow := func(name string, keys []string) {
+		if remotePayloadAllowlist[name] == nil {
+			remotePayloadAllowlist[name] = map[string]struct{}{}
+		}
+		for _, k := range keys {
+			remotePayloadAllowlist[name][k] = struct{}{}
+		}
+	}
+	allow(sessionstates.RollupEvent, sessionstates.RollupKeys())
+	allow(sessionstates.SnapshotEvent, append(sessionstates.CountKeys(), "trigger"))
+	allow("ao.cli.active", sessionstates.CountKeys())
 }
 
 type postHogClient interface {
@@ -428,6 +451,9 @@ type PostHogSink struct {
 	// when it could not be read or assigned, which omits the property.
 	experimentCohort    int
 	hasExperimentCohort bool
+	// firstAppVersion is the version this install first ran (firstversion.go),
+	// stamped as first_app_version. Empty for installs that predate it.
+	firstAppVersion string
 	// ident carries the opt-out switch and the signed-in user attributes. Nil
 	// (zero-value sinks in tests) behaves as anonymous and opted in.
 	ident *Identity
@@ -497,6 +523,7 @@ func NewPostHogSink(dataDir, apiKey, host, appVersion, defaultAgent string, clie
 		cancel:       cancel,
 	}
 	s.experimentCohort, s.hasExperimentCohort = loadOrAssignExperimentCohort(dataDir)
+	s.firstAppVersion = loadOrRecordFirstVersion(dataDir, s.appVersion, time.Now())
 	s.wg.Add(1)
 	go s.loop()
 	return s, nil
@@ -743,6 +770,11 @@ func (s *PostHogSink) propertiesWithCount(ev ports.TelemetryEvent, lifetimeSessi
 		// semver is stable. The renderer sends the same property.
 		props["version_channel"] = versionChannel(s.appVersion)
 	}
+	// The release this install started on. Unlike app_version it does not move
+	// when the install updates, so installs can be grouped by first release.
+	if s.firstAppVersion != "" {
+		props["first_app_version"] = s.firstAppVersion
+	}
 	// Which agent this install actually defaults to. Without it, "how many people
 	// use Claude versus Codex" is only answerable for sessions that were spawned,
 	// which silently excludes everyone who installed and never ran one.
@@ -834,6 +866,12 @@ func (s *PostHogSink) stampIdentity(props map[string]any) {
 		set["ao_cloud_user_id"] = uid
 	}
 	props["$set"] = set
+	if s.firstAppVersion != "" && uid != "" {
+		// Set once and never overwritten, so the person keeps the release the
+		// install started on. Only for AO Cloud sign-ins, like the desktop
+		// identify() that sends the same.
+		props["$set_once"] = map[string]any{"first_app_version": s.firstAppVersion}
+	}
 	props["$unset"] = stalePersonProperties
 	props["$process_person_profile"] = true
 }
@@ -929,15 +967,6 @@ func isAllowedCommandValue(key, value string) bool {
 }
 
 func sanitizeRemoteValue(key string, v any) (any, bool) {
-	if key == "error_id" {
-		// An error ID is exactly ten digits (pkg/errid), whatever type it came in.
-		text, _ := v.(string)
-		id, ok := errid.Parse(text)
-		if !ok || id.String() != text {
-			return nil, false
-		}
-		return text, true
-	}
 	switch value := v.(type) {
 	case string:
 		value = strings.TrimSpace(value)

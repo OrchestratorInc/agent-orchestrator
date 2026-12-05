@@ -25,6 +25,7 @@ import { TrayRuntime } from "../components/TrayRuntime";
 import { SharedWithYouNotifier } from "../components/teams/SharedWithYouNotifier";
 import { NewTaskNavigator } from "../components/NewTaskNavigator";
 import { FirstRunOnboarding } from "../components/onboarding/FirstRunOnboarding";
+import { BotOnboarding } from "../components/bots/BotOnboarding";
 import { projectDefaultsConfig, readProjectDefaults, remoteProjectDefaults, type ProjectDefaults } from "../lib/project-defaults";
 import { FirstTaskFunnel } from "../components/onboarding/FirstTaskFunnel";
 import { ArchiveModalHost } from "../components/ArchiveModalHost";
@@ -91,6 +92,7 @@ import {
 	hidesShellTopbar,
 } from "../lib/platform";
 import { sidebarIsVisible, sidebarOccupiesLayout, useUiStore } from "../stores/ui-store";
+import { useFollowSystemTheme } from "../hooks/useFollowSystemTheme";
 import { CLOUD_PROJECT_KIND, CLOUD_STANDALONE_WORKSPACE_ID, newestActiveOrchestrator, isScratchpadWorkspace, sessionIsActive, STANDALONE_WORKSPACE_ID, toProjectKind, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
 import type { components } from "../../api/schema";
 import { parseArtifactLink, parseSessionLink, resolveSessionLink } from "../lib/session-links";
@@ -468,23 +470,26 @@ function ShellLayout() {
 			preloadSessionView();
 		});
 	}, [daemonIsReady]);
-	const [harnessUpdateChecksDue, setHarnessUpdateChecksDue] = useState(false);
+	// Keyed by the daemon that waited out its launch, so a replacement is not
+	// checked on its first render, before the cleanup below resets the flag.
+	const harnessUpdateDaemonKey = `${daemonStatus.pid}:${daemonStatus.port}`;
+	const [harnessUpdateChecksDueFor, setHarnessUpdateChecksDueFor] = useState<string | null>(null);
+	const harnessUpdateChecksDue = harnessUpdateChecksDueFor === harnessUpdateDaemonKey;
 	useEffect(() => {
 		if (!daemonIsReady) return;
-		const timer = setTimeout(() => setHarnessUpdateChecksDue(true), HARNESS_UPDATE_CHECKS_DELAY_MS);
+		const timer = setTimeout(() => setHarnessUpdateChecksDueFor(harnessUpdateDaemonKey), HARNESS_UPDATE_CHECKS_DELAY_MS);
 		// A daemon that comes back, or a new one that replaces it, has cold checks
 		// again: wait out its launch too.
 		return () => {
 			clearTimeout(timer);
-			setHarnessUpdateChecksDue(false);
+			setHarnessUpdateChecksDueFor(null);
 		};
-	}, [daemonIsReady, daemonStatus.pid, daemonStatus.port]);
+	}, [daemonIsReady, harnessUpdateDaemonKey]);
 	const [workspaceStartupState, setWorkspaceStartupState] = useState<"loading" | "ready" | "error">("loading");
 	const workspaceStartupBaselineRef = useRef(0);
 	const sidebarDragStripRef = useRef<HTMLDivElement>(null);
 	const centerPaneRef = useRef<HTMLDivElement>(null);
 	const prefersReducedMotion = useReducedMotion();
-	const themePreference = useUiStore((state) => state.themePreference);
 	const resolvedTheme = useUiStore((state) => state.resolvedTheme);
 	const themeStyle = useUiStore((state) => state.themeStyle);
 	const windowTranslucency = useUiStore((state) => state.windowTranslucency);
@@ -508,7 +513,6 @@ function ShellLayout() {
 	// sidebar first applies its saved width, so measure the sidebar instead
 	// (see the effect after `isStartupLoading`).
 	const [sidebarWidthPx, setSidebarWidthPx] = useState<number | null>(null);
-	const syncSystemTheme = useUiStore((state) => state.syncSystemTheme);
 	const requestNewTask = useUiStore((state) => state.requestNewTask);
 	const openProjectSettings = useUiStore((state) => state.openProjectSettings);
 	const requestCreateProjectFromPath = useUiStore((state) => state.requestCreateProjectFromPath);
@@ -1417,7 +1421,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			if (color) void aoBridge.theme?.setWindowBackground(color);
 		});
 		return () => cancelAnimationFrame(frame);
-	}, [resolvedTheme, themeStyle, windowTranslucent]);
+	}, [resolvedTheme, themeStyle, windowTranslucent, newDesktopUi]);
 	useEffect(() => {
 		if (!isMac) return;
 		applyWindowTranslucency(windowTranslucent);
@@ -1426,16 +1430,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		applyNewDesktopUi(newDesktopUi);
 	}, [newDesktopUi]);
 
-	// Follow OS appearance while the user keeps Theme on System — updates
-	// resolvedTheme (and thus React consumers) without writing light/dark to storage.
-	useEffect(() => {
-		if (themePreference !== "system") return;
-
-		const mediaQuery = window.matchMedia("(prefers-color-scheme: light)");
-		const handleChange = () => syncSystemTheme();
-		mediaQuery.addEventListener("change", handleChange);
-		return () => mediaQuery.removeEventListener("change", handleChange);
-	}, [themePreference, syncSystemTheme]);
+	useFollowSystemTheme();
 
 	// These arrive from the main process (see main/app-shortcuts.ts) so they also
 	// fire while xterm or a native Browser view holds focus.
@@ -1599,7 +1594,8 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	const pendingSessionDeepLinkRef = useRef<string | null>(null);
 	const handleSessionDeepLink = useCallback(
 		(rawUrl: string) => {
-			const link = `ao://${rawUrl.slice("ao-app://".length)}`;
+			// Main hands over ao-app://sessions/… (ao:// links arrive in that form too).
+			const link = rawUrl.replace(/^ao(?:-app)?:\/\//i, "ao://");
 			const artifact = parseArtifactLink(link);
 			const target = parseSessionLink(link) ?? artifact;
 			const workspaces = workspacesRef.current;
@@ -1640,6 +1636,8 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				useUiStore.getState().showGlobalToast(t("deepLink.sessionTerminated", { sessionId: resolved.sessionId }));
 				return;
 			}
+			// Global settings hides the routed page; close it (its manual close path) so the session shows.
+			if (useUiStore.getState().settingsModal?.scope === "global") useUiStore.getState().closeSettings();
 			if (artifact) useUiStore.getState().requestWorkspaceFileOpen(resolved.sessionId, artifact.path, workspace.hostId, "artifact");
 			void navigate(sessionNavigateTarget(resolved.projectId, resolved.sessionId, workspace.hostId));
 		},
@@ -1750,11 +1748,12 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				) : null}
 				<NewTaskNavigator />
 				<FirstRunOnboarding />
+				<BotOnboarding />
 				<FirstTaskFunnel />
 				<ArchiveModalHost />
 				<GlobalToast />
 				{daemonStatus.state === "ready" ? <GlobalApprovalCard /> : null}
-				<RestartToUpdateDialog />
+				{onboardingCoversShell ? null : <RestartToUpdateDialog />}
 				<SessionImportDialog />
 				<MoveSessionDialog />
 				<UnfinishedMoves />

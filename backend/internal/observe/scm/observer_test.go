@@ -7,6 +7,7 @@ package scm
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -4134,6 +4135,8 @@ func TestPoll_RequestedReviewRefreshFetchesThreadsOnce(t *testing.T) {
 	obs := newTestObserver(store, provider, lc, time.Unix(200, 0).UTC())
 	obs.Cache.RepoPRListETag[prKey(testRepo, 0)] = "repo"
 	obs.Cache.LastSyncCursor[prKey(testRepo, 0)] = time.Unix(190, 0).UTC()
+	// Read recently, so the max-age backstop has nothing to do on the first poll.
+	obs.Cache.LastPRFetchAt[prKey(testRepo, 1)] = time.Unix(195, 0).UTC()
 
 	if err := obs.Poll(context.Background()); err != nil {
 		t.Fatal(err)
@@ -4253,6 +4256,156 @@ func TestPoll_QueuedPRRefreshesPastGuardsAndStoresQueueOnlyChange(t *testing.T) 
 	}
 }
 
+// A commit status (external CI such as Vercel or Buildkite) or a resolved
+// review thread changes neither the PR listing nor the head's check runs, so
+// both guards stay unchanged. Once incremental discovery has a cursor, the
+// DefaultPRMaxAge read is the only thing that picks such a change up: it must
+// still run for a PR whose repository listing was skipped on a 304.
+func TestPoll_MaxAgeReadsPRPastUnchangedGuardsOnceCursorExists(t *testing.T) {
+	store := testStoreWithSession()
+	store.prs["p-1"] = []domain.PullRequest{knownPR(1)}
+	failing := testObs(1)
+	failing.CI.Summary = string(domain.CIFailing)
+	failing.CI.Checks = []ports.SCMCheckObservation{{Name: "vercel", Status: string(domain.PRCheckFailed), Conclusion: "failure", URL: "ci"}}
+	repoKey := prKey(testRepo, 0)
+	commitCacheKey := commitKey(testRepo, "sha1")
+	provider := &fakeProvider{
+		repoGuards:   map[string]ports.SCMGuardResult{repoKey: {ETag: "v1", NotModified: true}},
+		checkGuards:  map[string]ports.SCMGuardResult{commitCacheKey: {ETag: "ci1", NotModified: true}},
+		observations: map[string]ports.SCMObservation{prKey(testRepo, 1): failing},
+	}
+	now := time.Unix(10_000, 0).UTC()
+	obs := newTestObserver(store, provider, &fakeLifecycle{}, now)
+	obs.Cache.RepoPRListETag[repoKey] = "v1"
+	obs.Cache.CommitChecksETag[commitCacheKey] = "ci1"
+	obs.Cache.LastSyncCursor[repoKey] = now.Add(-time.Hour)
+
+	// Inside the window nothing is read.
+	obs.Cache.LastPRFetchAt[prKey(testRepo, 1)] = now.Add(-time.Minute)
+	if err := obs.Poll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(provider.fetchBatches) != 0 {
+		t.Fatalf("expected no read within DefaultPRMaxAge, got %d batches", len(provider.fetchBatches))
+	}
+
+	obs.Cache.LastPRFetchAt[prKey(testRepo, 1)] = now.Add(-(DefaultPRMaxAge + time.Minute))
+	if err := obs.Poll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(provider.fetchBatches) != 1 {
+		t.Fatalf("expected the stale PR to be read past unchanged guards, got %d batches", len(provider.fetchBatches))
+	}
+	var wrote *domain.PullRequest
+	for i := range store.writes {
+		if store.writes[i].pr.Number == 1 {
+			wrote = &store.writes[i].pr
+		}
+	}
+	if wrote == nil || wrote.CI != domain.CIFailing {
+		t.Fatalf("expected the status-only CI change to be stored as failing, got writes: %#v", store.writes)
+	}
+}
+
+// A merged PR stays a subject while its session waits to terminate on merge.
+// Nothing about it moves any more, so the max-age read must not keep fetching it.
+func TestPoll_MaxAgeSkipsTerminalPRPastUnchangedGuards(t *testing.T) {
+	store := testStoreWithSession()
+	store.sessions[0].TerminateOnPRMerge = true
+	merged := knownPR(1)
+	merged.Merged = true
+	store.prs["p-1"] = []domain.PullRequest{merged}
+	repoKey := prKey(testRepo, 0)
+	commitCacheKey := commitKey(testRepo, "sha1")
+	provider := &fakeProvider{
+		repoGuards:   map[string]ports.SCMGuardResult{repoKey: {ETag: "v1", NotModified: true}},
+		checkGuards:  map[string]ports.SCMGuardResult{commitCacheKey: {ETag: "ci1", NotModified: true}},
+		observations: map[string]ports.SCMObservation{prKey(testRepo, 1): testObs(1)},
+	}
+	now := time.Unix(10_000, 0).UTC()
+	obs := newTestObserver(store, provider, &fakeLifecycle{}, now)
+	obs.Cache.RepoPRListETag[repoKey] = "v1"
+	obs.Cache.CommitChecksETag[commitCacheKey] = "ci1"
+	obs.Cache.LastSyncCursor[repoKey] = now.Add(-time.Hour)
+	obs.Cache.LastPRFetchAt[prKey(testRepo, 1)] = now.Add(-(DefaultPRMaxAge + time.Minute))
+
+	if err := obs.Poll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(provider.fetchBatches) != 0 {
+		t.Fatalf("expected no max-age read of a merged PR, got %d batches: %#v", len(provider.fetchBatches), provider.fetchBatches)
+	}
+}
+
+// When the listing ran and left a tracked GitHub PR out, the PR may have
+// merged or closed, and terminal reconciliation reads it. The max-age read must
+// not promote it as well, or reconciliation skips it and the PR is read twice.
+func TestPoll_MaxAgeLeavesUnlistedGitHubPRToReconciliation(t *testing.T) {
+	store := testStoreWithSession()
+	store.prs["p-1"] = []domain.PullRequest{knownPR(1)}
+	repoKey := prKey(testRepo, 0)
+	commitCacheKey := commitKey(testRepo, "sha1")
+	provider := &fakeProvider{
+		repoGuards:   map[string]ports.SCMGuardResult{repoKey: {ETag: "v2"}},
+		checkGuards:  map[string]ports.SCMGuardResult{commitCacheKey: {ETag: "ci1", NotModified: true}},
+		openPRs:      map[string][]ports.SCMPRObservation{repoKey: {}},
+		observations: map[string]ports.SCMObservation{prKey(testRepo, 1): testObs(1)},
+	}
+	now := time.Unix(10_000, 0).UTC()
+	obs := newTestObserver(store, provider, &fakeLifecycle{}, now)
+	obs.Cache.RepoPRListETag[repoKey] = "v1"
+	obs.Cache.CommitChecksETag[commitCacheKey] = "ci1"
+	obs.Cache.LastSyncCursor[repoKey] = now.Add(-time.Hour)
+	obs.Cache.LastPRFetchAt[prKey(testRepo, 1)] = now.Add(-(DefaultPRMaxAge + time.Minute))
+
+	if err := obs.Poll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	reads := 0
+	for _, batch := range provider.fetchBatches {
+		for _, ref := range batch {
+			if ref.Number == 1 {
+				reads++
+			}
+		}
+	}
+	if reads != 1 {
+		t.Fatalf("expected exactly one read of the unlisted PR (reconciliation), got %d: %#v", reads, provider.fetchBatches)
+	}
+}
+
+func TestLeftToTerminalReconciliation(t *testing.T) {
+	gitlab := ports.SCMRepo{Provider: "gitlab", Host: "gitlab.com", Owner: "o", Name: "r", Repo: "o/r"}
+	subjectFor := func(repo ports.SCMRepo) *subject {
+		pr := knownPR(1)
+		return &subject{repo: repo, known: pr, hasPR: true}
+	}
+	changed := func(repo ports.SCMRepo) map[string]repoGuardState {
+		return map[string]repoGuardState{prKey(repo, 0): {result: ports.SCMGuardResult{ETag: "v2"}}}
+	}
+	for _, tc := range []struct {
+		name   string
+		s      *subject
+		guards map[string]repoGuardState
+		listed map[string]bool
+		want   bool
+	}{
+		{name: "github unlisted after a listing", s: subjectFor(testRepo), guards: changed(testRepo), listed: map[string]bool{}, want: true},
+		{name: "github listed", s: subjectFor(testRepo), guards: changed(testRepo), listed: map[string]bool{prKey(testRepo, 1): true}, want: false},
+		{name: "github listed under its subject key", s: subjectFor(testRepo), guards: changed(testRepo), listed: map[string]bool{keyForTrackedPR(knownPR(1), testRepo): true}, want: false},
+		{name: "github listing skipped on a 304", s: subjectFor(testRepo), guards: map[string]repoGuardState{prKey(testRepo, 0): {result: ports.SCMGuardResult{ETag: "v1", NotModified: true}}}, listed: map[string]bool{}, want: false},
+		{name: "github guard failed", s: subjectFor(testRepo), guards: map[string]repoGuardState{prKey(testRepo, 0): {err: errors.New("boom")}}, listed: map[string]bool{}, want: false},
+		{name: "first poll", s: subjectFor(testRepo), guards: changed(testRepo), listed: nil, want: false},
+		{name: "gitlab unlisted after a listing", s: subjectFor(gitlab), guards: changed(gitlab), listed: map[string]bool{}, want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := leftToTerminalReconciliation(tc.s, tc.guards, tc.listed); got != tc.want {
+				t.Fatalf("leftToTerminalReconciliation = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 // Local queue actions write the queue entry without touching the metadata
 // hash, so a fresh read whose only difference is the queue must still count as
 // a change, or the observer skips the write and keeps the stale entry.
@@ -4274,5 +4427,23 @@ func TestPrepareForPersistenceCountsQueueOnlyChange(t *testing.T) {
 	moved.PR.MergeQueue = &domain.MergeQueueEntry{State: domain.MergeQueueQueued, Position: 1}
 	if !o.prepareForPersistence(moved, local, persistenceOptions{}, time.Unix(10, 0).UTC()).Changed.Metadata {
 		t.Fatal("a moved queue position was not counted as a change")
+	}
+}
+
+// Upgrading to thread sides must not make every stored PR's reviews look
+// changed: only a thread on the old file gets a new hash.
+func TestReviewHashUnchangedForThreadsWithoutASide(t *testing.T) {
+	plain := ports.SCMReviewThreadObservation{ID: "t1", Path: "a.go", Line: 3}
+	encoded, err := json.Marshal(plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), "Side") {
+		t.Fatalf("a thread without a side hashes one: %s", encoded)
+	}
+	left := plain
+	left.Side = "LEFT"
+	if threadSemanticHash(left) == threadSemanticHash(plain) {
+		t.Fatal("a thread on the old file keeps the hash it had without a side, so its stored row is never corrected")
 	}
 }

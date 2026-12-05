@@ -2,8 +2,6 @@ package daemon
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"log/slog"
 	"path/filepath"
 	"strings"
@@ -25,6 +23,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/deliverytelemetry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
 	activityobserver "github.com/aoagents/agent-orchestrator/backend/internal/observe/activity"
 	artifactsobserver "github.com/aoagents/agent-orchestrator/backend/internal/observe/artifacts"
@@ -286,9 +285,14 @@ type sessionLifecycle interface {
 	SetVersionTelemetry(sink ports.EventSink)
 	SetVersionRefreshPolicy(policy func() sessionmanager.VersionRefreshPolicy)
 	SetComputerUseEnabled(enabled func(context.Context) bool)
+	SetSessionConnectors(servers func(context.Context, sessionmanager.SessionConnectorsInput) []ports.ChatMCPServerConfig)
+	SetComputerUseRemote(target func(context.Context) (hostID, label string))
+	SetComputerUseBinding(bind func(sessionID, target string))
+	SetComputerUseSessionTarget(target func(ctx context.Context, sessionID string) (hostID, label string, ok bool))
 	SetDevicesOffered(offered func() bool)
 	SetCommitAttributionEnabled(enabled func(context.Context) bool)
 	SetSkillSharingEnabled(enabled func(context.Context) bool)
+	SetCanvasEnabled(enabled func(context.Context) bool)
 	RetryVersionMoves(ctx context.Context) error
 	ObserveChatVersionSwitch(id domain.SessionID, version, result string)
 	MarkHarnessUpdated(ctx context.Context, harness domain.AgentHarness, version string, at time.Time) error
@@ -379,13 +383,13 @@ func startSession(ctx context.Context, cfg config.Config, runtime runtimeselect.
 		Logger:       log,
 	})
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("session workspace: %w", err)
+		return nil, nil, nil, errors.Errorf("session workspace: %w", err)
 	}
 	scratchWS, err := scratchworkspace.New(scratchworkspace.Options{
 		ManagedRoot: filepath.Join(cfg.DataDir, "worktrees"),
 	})
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("scratch session workspace: %w", err)
+		return nil, nil, nil, errors.Errorf("scratch session workspace: %w", err)
 	}
 	ws := workspacerouter.New(workspacerouter.Deps{
 		Git:      gitWS,
@@ -456,7 +460,7 @@ func startSession(ctx context.Context, cfg config.Config, runtime runtimeselect.
 	// writer.
 	if reviewers == nil {
 		if reviewers, err = reviewer.NewResolver(); err != nil {
-			return nil, nil, nil, fmt.Errorf("reviewer resolver: %w", err)
+			return nil, nil, nil, errors.Errorf("reviewer resolver: %w", err)
 		}
 	}
 	reviewerChat, _ := chat.(reviewcore.ReviewerChatController)
@@ -531,10 +535,10 @@ func (m runtimeMessenger) Send(ctx context.Context, id domain.SessionID, message
 		return err
 	}
 	if !ok {
-		return fmt.Errorf("session %s: %w", id, sessionmanager.ErrNotFound)
+		return errors.Errorf("session %s: %w", id, sessionmanager.ErrNotFound)
 	}
 	if rec.IsTerminated {
-		return fmt.Errorf("session %s: %w", id, sessionmanager.ErrTerminated)
+		return errors.Errorf("session %s: %w", id, sessionmanager.ErrTerminated)
 	}
 	if m.agents != nil {
 		agent, found := m.agents.Agent(rec.Harness)
@@ -542,7 +546,7 @@ func (m runtimeMessenger) Send(ctx context.Context, id domain.SessionID, message
 			lock, _ := m.inputLocks.LoadOrStore(id, &terminalMessageAdmission{})
 			admission, validAdmission := lock.(*terminalMessageAdmission)
 			if !validAdmission {
-				return fmt.Errorf("session %s: invalid input admission state", id)
+				return errors.Errorf("session %s: invalid input admission state", id)
 			}
 			admission.Lock()
 			defer admission.Unlock()
@@ -550,7 +554,7 @@ func (m runtimeMessenger) Send(ctx context.Context, id domain.SessionID, message
 				GetStyledOutput(context.Context, ports.RuntimeHandle, int) (string, error)
 			})
 			if !supports {
-				return fmt.Errorf("session %s: current rendered terminal unavailable", id)
+				return errors.Errorf("session %s: current rendered terminal unavailable", id)
 			}
 			screen, err := reader.GetStyledOutput(ctx, ports.RuntimeHandle{ID: rec.Metadata.RuntimeHandleID}, terminalAdmissionCaptureLines)
 			if err != nil {
@@ -566,7 +570,7 @@ func (m runtimeMessenger) Send(ctx context.Context, id domain.SessionID, message
 				if !hasWitness || !witness.TerminalMessageObserved(admission.pending, admission.baseline, screen) {
 					// Admission resets only on a new runtime handle or launch, so name the
 					// recovery instead of looking like a transient failure.
-					return fmt.Errorf("session %s: prior terminal submission remains unconfirmed; check the terminal, then kill and restore the session to resume Orchestrator input", id)
+					return errors.Errorf("session %s: prior terminal submission remains unconfirmed; check the terminal, then kill and restore the session to resume Orchestrator input", id)
 				}
 				admission.pending = ""
 			}
@@ -578,7 +582,7 @@ func (m runtimeMessenger) Send(ctx context.Context, id domain.SessionID, message
 				return err
 			}
 			if !exists || current.IsTerminated || current.Metadata.RuntimeHandleID != rec.Metadata.RuntimeHandleID || current.Metadata.RuntimeLaunchID != rec.Metadata.RuntimeLaunchID {
-				return fmt.Errorf("session %s: runtime changed before input", id)
+				return errors.Errorf("session %s: runtime changed before input", id)
 			}
 			admission.pending = message
 			admission.baseline = screen
@@ -587,7 +591,7 @@ func (m runtimeMessenger) Send(ctx context.Context, id domain.SessionID, message
 			if err := m.runtime.SendMessage(ctx, ports.RuntimeHandle{ID: rec.Metadata.RuntimeHandleID}, message); err != nil {
 				// A runtime may report an error after applying input, so a failed write
 				// stays pending until a native witness or a new runtime generation.
-				return fmt.Errorf("session %s: terminal submission may have been written: %w", id, err)
+				return errors.Errorf("session %s: terminal submission may have been written: %w", id, err)
 			}
 			// A socket write acknowledgement precedes native acceptance. Hold admission
 			// until the adapter witnesses submission through busy chrome or a committed
@@ -604,9 +608,9 @@ func (m runtimeMessenger) Send(ctx context.Context, id domain.SessionID, message
 				}
 				select {
 				case <-ctx.Done():
-					return fmt.Errorf("session %s: terminal submission written but unconfirmed: %w", id, ctx.Err())
+					return errors.Errorf("session %s: terminal submission written but unconfirmed: %w", id, ctx.Err())
 				case <-deadline.C:
-					return fmt.Errorf("session %s: terminal submission written but native echo unconfirmed; do not automatically retry", id)
+					return errors.Errorf("session %s: terminal submission written but native echo unconfirmed; do not automatically retry", id)
 				case <-ticker.C:
 				}
 			}
@@ -615,7 +619,7 @@ func (m runtimeMessenger) Send(ctx context.Context, id domain.SessionID, message
 	}
 	handleID := rec.Metadata.RuntimeHandleID
 	if handleID == "" {
-		return fmt.Errorf("session %s: %w", id, sessionmanager.ErrIncompleteHandle)
+		return errors.Errorf("session %s: %w", id, sessionmanager.ErrIncompleteHandle)
 	}
 	return m.runtime.SendMessage(ctx, ports.RuntimeHandle{ID: handleID}, message)
 }
@@ -667,7 +671,7 @@ func (m *modeAwareMessenger) Send(ctx context.Context, id domain.SessionID, mess
 		m.mu.RUnlock()
 	}
 	if target == nil {
-		return fmt.Errorf("mode-aware lifecycle messenger bound without a target")
+		return errors.Errorf("mode-aware lifecycle messenger bound without a target")
 	}
 	return target.Send(ctx, id, message)
 }
@@ -739,7 +743,7 @@ func buildAgentResolver(defaultAgent string, log *slog.Logger) (ports.AgentResol
 	}
 	resolver := agentRegistry{reg: reg}
 	if _, ok := resolver.Agent(domain.AgentHarness(defaultAgent)); !ok {
-		return nil, fmt.Errorf("configured agent %q is not a registered adapter", defaultAgent)
+		return nil, errors.Errorf("configured agent %q is not a registered adapter", defaultAgent)
 	}
 	ids := make([]string, 0)
 	for _, mf := range reg.Manifests() {
@@ -760,16 +764,16 @@ var _ gitworktree.RepoResolver = projectRepoResolver{}
 func (r projectRepoResolver) RepoPath(projectID domain.ProjectID) (string, error) {
 	rec, ok, err := r.store.GetProject(context.Background(), string(projectID))
 	if err != nil {
-		return "", fmt.Errorf("look up project %q: %w", projectID, err)
+		return "", errors.Errorf("look up project %q: %w", projectID, err)
 	}
 	if !ok {
-		return "", fmt.Errorf("no project registered with id %q — add one with `ao project add`: %w", projectID, sessionmanager.ErrProjectNotResolvable)
+		return "", errors.Errorf("no project registered with id %q — add one with `ao project add`: %w", projectID, sessionmanager.ErrProjectNotResolvable)
 	}
 	if !rec.ArchivedAt.IsZero() {
-		return "", fmt.Errorf("project %q is archived: %w", projectID, sessionmanager.ErrProjectNotResolvable)
+		return "", errors.Errorf("project %q is archived: %w", projectID, sessionmanager.ErrProjectNotResolvable)
 	}
 	if rec.Path == "" {
-		return "", fmt.Errorf("project %q has no repo path on record: %w", projectID, sessionmanager.ErrProjectNotResolvable)
+		return "", errors.Errorf("project %q has no repo path on record: %w", projectID, sessionmanager.ErrProjectNotResolvable)
 	}
 	return rec.Path, nil
 }
@@ -958,6 +962,10 @@ func (c chatLauncher) HibernateChatForUpdate(ctx context.Context, id domain.Sess
 
 func (c chatLauncher) HasChatView(id domain.SessionID) bool { return c.svc.HasChatView(id) }
 
+func (c chatLauncher) SaveConversationModel(ctx context.Context, id domain.SessionID, model, effort string) error {
+	return c.svc.SaveConversationModel(ctx, id, model, effort)
+}
+
 func (c chatLauncher) MoveUsageLimitedSession(ctx context.Context, id domain.SessionID) bool {
 	return c.svc.MoveUsageLimitedSession(ctx, id)
 }
@@ -1040,15 +1048,15 @@ func (r reviewPRRefresher) RefreshPR(ctx context.Context, workerID domain.Sessio
 	case err == nil:
 		return nil
 	case errors.As(err, &owned):
-		return fmt.Errorf("%w: %s belongs to active session %s", reviewcore.ErrPROwnedElsewhere, prURL, owned.Owner)
+		return errors.Errorf("%w: %s belongs to active session %s", reviewcore.ErrPROwnedElsewhere, prURL, owned.Owner)
 	case errors.Is(err, sessionsvc.ErrPRNotFound):
-		return fmt.Errorf("%w: pull request %s was not found on the provider", reviewcore.ErrNotFound, prURL)
+		return errors.Errorf("%w: pull request %s was not found on the provider", reviewcore.ErrNotFound, prURL)
 	case errors.Is(err, sessionsvc.ErrPRNotOpen):
-		return fmt.Errorf("%w: pull request %s is not open", reviewcore.ErrInvalid, prURL)
+		return errors.Errorf("%w: pull request %s is not open", reviewcore.ErrInvalid, prURL)
 	case errors.Is(err, sessionsvc.ErrInvalidPRRef), errors.Is(err, sessionsvc.ErrProjectMismatch):
-		return fmt.Errorf("%w: %s is not a pull request in this project's repository", reviewcore.ErrInvalid, prURL)
+		return errors.Errorf("%w: %s is not a pull request in this project's repository", reviewcore.ErrInvalid, prURL)
 	case errors.Is(err, sessionsvc.ErrSCMUnavailable):
-		return fmt.Errorf("%w: Orchestrator could not fetch %s from the provider; try again shortly", reviewcore.ErrInvalid, prURL)
+		return errors.Errorf("%w: Orchestrator could not fetch %s from the provider; try again shortly", reviewcore.ErrInvalid, prURL)
 	default:
 		return err
 	}

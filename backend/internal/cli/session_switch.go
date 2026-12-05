@@ -92,7 +92,8 @@ Name an agent to move the session to it. The new agent starts from a handoff
 note of the work so far, on --model and --effort if given and on its defaults
 otherwise. Leave the agent out, or name the one already running, to change only
 --model, --effort or --permission: a Chat agent takes them from its next turn,
-and a Terminal UI agent restarts on its own conversation.
+and a Terminal UI agent restarts on its own conversation. A terminated session
+is restored on the new --model or --effort, keeping its conversation.
 
 A switch that has to stop the agent is refused while it is working or waiting
 on an approval. --force stops the current turn, cancels queued messages and
@@ -142,12 +143,17 @@ Run ao agent ls for the agents you can switch to.`,
 				if err != nil {
 					return err
 				}
+				var res sessionResponse
+				if err := ctx.getJSON(cmd.Context(), "sessions/"+url.PathEscape(id), &res); err != nil {
+					return err
+				}
 				if agent == "" {
-					var res sessionResponse
-					if err := ctx.getJSON(cmd.Context(), "sessions/"+url.PathEscape(id), &res); err != nil {
-						return err
-					}
 					agent = res.Session.Harness
+				}
+				// A terminated session has no agent to switch in place: a new model
+				// or effort for its own agent restores it on them instead.
+				if res.Session.IsTerminated && agent == res.Session.Harness && opts.permission == "" && (opts.model != "" || opts.effort != "") {
+					return ctx.restoreOnPicks(cmd.Context(), cmd.OutOrStdout(), id, agent, opts)
 				}
 				return ctx.switchSession(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), id, agent, opts)
 			}
@@ -198,6 +204,9 @@ func (c *commandContext) switchSessionsFrom(ctx context.Context, cmd *cobra.Comm
 	if len(ids) == 0 {
 		_, err := fmt.Fprintf(out, none, from)
 		return err
+	}
+	if c.dryRun {
+		return c.switchSession(ctx, out, errOut, ids[0], agent, opts)
 	}
 	var mu sync.Mutex
 	failed, unsent := 0, 0
@@ -289,6 +298,23 @@ func (c *commandContext) switchSession(ctx context.Context, out, errOut io.Write
 }
 
 var errMessageNotSent = errors.New("switched, but the message was not sent")
+
+func (c *commandContext) restoreOnPicks(ctx context.Context, out io.Writer, id, agent string, opts sessionSwitchOptions) error {
+	if _, err := c.postRestore(ctx, id, restorePicks{Model: opts.model, Effort: opts.effort}); err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintf(out, "restored %s on %s: %s\n", id, agent, opts.picks()); err != nil {
+		return err
+	}
+	if strings.TrimSpace(opts.message) == "" {
+		return nil
+	}
+	if err := c.sendAfterSwitch(ctx, id, opts.message); err != nil {
+		return fmt.Errorf("%w: %w", errMessageNotSent, err)
+	}
+	_, err := fmt.Fprintf(out, "sent message to %s\n", id)
+	return err
+}
 
 func knownAgentFlag(raw string) (string, error) {
 	agent := strings.ToLower(strings.TrimSpace(raw))

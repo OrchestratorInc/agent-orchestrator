@@ -10,7 +10,7 @@ import { useCloudSessionStartRequestInFlight } from "../hooks/useCloudWorkspaceR
 import { cloudSessionsQueryKey } from "../hooks/useWorkspaceQuery";
 import { CloudCpError, type CloudCpClient } from "../lib/cloud-cp";
 import { requestCheckoutUntilWorkerAnswers } from "../../../../packages/shared/cloud/session-lifecycle";
-import { isWorkspaceFailure, requestCloudWorkspaceCheckout, retryCloudSessionStartup, type CloudStartupProblem } from "../lib/cloud-lifecycle";
+import { isWorkspaceFailure, requestCloudWorkspaceCheckout, retryCloudSessionStartup, START_REQUEST_TIMEOUT_CODE, type CloudStartupProblem } from "../lib/cloud-lifecycle";
 import { latestScriptRun } from "../lib/cloud-script-runs";
 import { cn } from "../lib/utils";
 import { CoderWorkspaceLinkButton } from "./CoderWorkspaceLinkButton";
@@ -62,9 +62,9 @@ export function requestWorkspaceRetry(
  * Files panel's Retry say the same.
  */
 export function startupRetryErrorText(t: TFunction, error: unknown): string {
-	return error instanceof CloudCpError && error.code === "startup_retry_unavailable"
-		? t("cloud.startupError.retryUnavailable")
-		: t("cloud.startupError.retryFailed", { message: error instanceof Error ? error.message : String(error) });
+	if (error instanceof CloudCpError && error.code === "startup_retry_unavailable") return t("cloud.startupError.retryUnavailable");
+	if (error instanceof CloudCpError && error.code === START_REQUEST_TIMEOUT_CODE) return t("cloud.startupError.retryTimedOut");
+	return t("cloud.startupError.retryFailed", { message: error instanceof Error ? error.message : String(error) });
 }
 
 /** True once `waiting` has held for {@link RETRY_PICKUP_LIMIT_MS} since this retry. */
@@ -91,6 +91,9 @@ const FAILED_STARTUP_TITLES: Partial<Record<string, MessageKey>> = {
 	// A session that ran and whose compute then stopped responding did not
 	// fail to start: say what happened instead.
 	sandbox_unresponsive: "cloud.startupError.sandboxUnresponsiveTitle",
+	// AO waited on the sandbox provider until it stopped trying: the
+	// provider, not the session, is what failed.
+	provider_unavailable: "cloud.startupError.providerUnavailableTitle",
 };
 
 /**
