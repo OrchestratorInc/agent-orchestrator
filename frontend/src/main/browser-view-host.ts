@@ -1784,7 +1784,8 @@ export function createBrowserViewHost(
     pushNavState(options, next);
     pushFindState(next);
     if (notify) pushTabsState(options, session, { kind: "selected", tabId });
-    if (session.devtools) pushDevToolsState(session);
+    // Every selection: an agent tab's DevTools window is open or not per tab.
+    pushDevToolsState(session);
     if (session.devtools && session.devtools.desiredTabId !== tabId) {
       void retargetDevTools(session, tabId).catch(() => undefined);
     }
@@ -2319,7 +2320,12 @@ export function createBrowserViewHost(
         const handled = operation === "open"
           ? options.agentDevTools.open(viewerUrl, entry.agentTab, title)
           : options.agentDevTools.toggle(viewerUrl, entry.agentTab, title);
-        if (handled) return pushDevToolsState(session);
+        if (handled) {
+          // The panel's DevTools, followed here from another tab, would
+          // inspect the viewer: the page's own window takes over.
+          if (session.devtools) destroyDevTools(session);
+          return pushDevToolsState(session);
+        }
       }
     }
     switch (operation) {
