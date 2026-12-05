@@ -29,6 +29,7 @@ type Store interface {
 	SetVersionRefresh(ctx context.Context, enabled bool, now time.Time) error
 	SetComputerUse(ctx context.Context, enabled bool, now time.Time) error
 	SetCommitAttribution(ctx context.Context, enabled bool, now time.Time) error
+	SetSkillSharing(ctx context.Context, enabled bool, now time.Time) error
 	SetSessionRetentionDays(ctx context.Context, days int, now time.Time) error
 	SetAccountHandoff(ctx context.Context, enabled bool, now time.Time) error
 }
@@ -48,6 +49,13 @@ type Snapshot struct {
 	// Advanced, in Developer mode): new sessions credit Orchestrator on their
 	// commits and PRs, unless the project turns a part off. Off by default.
 	CommitAttribution bool
+	// SkillSharing gives every agent the user's skills it does not load itself
+	// (Settings, General). Off by default.
+	SkillSharing bool
+	// BotsExperience shows the bot UI in the app (Settings, Advanced, in
+	// Developer mode). Off by default. It gates nothing in the daemon: bots,
+	// their API and the CLI work either way, and their data is kept.
+	BotsExperience bool
 	// SessionRetentionDays is how long an archived session whose worktree is
 	// released is kept before the daemon deletes it (Settings, General). 0, the
 	// default, keeps it.
@@ -232,6 +240,44 @@ func (s *Service) CommitAttributionEnabled(ctx context.Context) bool {
 // already running keep what they started with.
 func (s *Service) SetCommitAttribution(ctx context.Context, enabled bool) (Snapshot, error) {
 	if err := s.store.SetCommitAttribution(ctx, enabled, s.now()); err != nil {
+		return Snapshot{}, err
+	}
+	return s.Get(ctx)
+}
+
+// SkillSharingEnabled reports whether sessions get the user's skills their agent
+// misses. A read failure counts as off.
+func (s *Service) SkillSharingEnabled(ctx context.Context) bool {
+	snapshot, err := s.store.GetAppSettings(ctx)
+	return err == nil && snapshot.SkillSharing
+}
+
+// SetSkillSharing switches skill sharing. A running chat's / menu and messages
+// follow at once; the folders an agent loaded follow at its next resume.
+func (s *Service) SetSkillSharing(ctx context.Context, enabled bool) (Snapshot, error) {
+	if err := s.store.SetSkillSharing(ctx, enabled, s.now()); err != nil {
+		return Snapshot{}, err
+	}
+	return s.Get(ctx)
+}
+
+// BotsExperienceStore persists the Bots Experience switch. It is separate
+// from Store so stores that predate bots need not implement it.
+type BotsExperienceStore interface {
+	SetBotsExperience(ctx context.Context, enabled bool, now time.Time) error
+}
+
+// ErrBotsExperienceUnsupported reports a store that cannot save the switch.
+var ErrBotsExperienceUnsupported = errors.New("bots experience setting is not supported by this store")
+
+// SetBotsExperience switches whether the app shows the bot UI. It gates
+// nothing in the daemon.
+func (s *Service) SetBotsExperience(ctx context.Context, enabled bool) (Snapshot, error) {
+	store, ok := s.store.(BotsExperienceStore)
+	if !ok {
+		return Snapshot{}, ErrBotsExperienceUnsupported
+	}
+	if err := store.SetBotsExperience(ctx, enabled, s.now()); err != nil {
 		return Snapshot{}, err
 	}
 	return s.Get(ctx)

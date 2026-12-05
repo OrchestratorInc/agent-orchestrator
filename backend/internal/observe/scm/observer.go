@@ -44,13 +44,14 @@ const (
 	DefaultPRMaxAge = 5 * time.Minute
 	// BatchSize is the maximum number of PRs in one provider batch fetch.
 	BatchSize = 25
-	// DefaultLifecycleTimeout bounds one open PR's lifecycle reaction.
-	// Reactions write into agent panes and chat hosts, and Poll runs them one
-	// after another, so a single wedged session would otherwise stall every
-	// later session's PR status, indefinitely. A timed-out reaction takes the
-	// ordinary lifecycle-failure path: its hashes stay unacknowledged and the
-	// next poll retries it. It only cuts work that honors cancellation; a wake
-	// or a teardown runs on its own budget. Merged and closed PRs are exempt.
+	// DefaultLifecycleTimeout bounds a poll's open-PR lifecycle reactions.
+	// Reactions write into agent panes and chat hosts. Poll runs each session's
+	// reactions on its own goroutine and gives them all this one budget, so
+	// wedged sessions cost a poll one budget however many there are. A
+	// timed-out reaction takes the ordinary lifecycle-failure path: its hashes
+	// stay unacknowledged and the next poll retries it. It only cuts work that
+	// honors cancellation; a wake or a teardown runs on its own budget. Merged
+	// and closed PRs are exempt.
 	DefaultLifecycleTimeout = 30 * time.Second
 )
 
@@ -289,7 +290,7 @@ type Observer struct {
 	sessionRefreshDebounce time.Duration
 	// trigger wakes the poll loop for a forced refresh.
 	trigger chan struct{}
-	// lifecycleTimeout bounds each lifecycle notification.
+	// lifecycleTimeout bounds a poll's open-PR lifecycle notifications.
 	lifecycleTimeout time.Duration
 }
 
@@ -399,6 +400,17 @@ func (o *Observer) RequestReviewRefresh(prURL string) {
 	case o.trigger <- struct{}{}:
 	default:
 	}
+}
+
+// ReviewThreads re-reads obs's review threads from its provider. Lifecycle
+// calls it right before relaying review feedback, so a thread resolved after
+// the poll's snapshot is not relayed as unresolved.
+func (o *Observer) ReviewThreads(ctx context.Context, obs ports.SCMObservation) (ports.SCMReviewObservation, error) {
+	repo := ports.SCMRepo{Provider: obs.Provider, Host: obs.Host, Repo: obs.Repo, Owner: ownerOf(obs.Repo), Name: nameOf(obs.Repo)}
+	started := time.Now()
+	review, err := o.provider.FetchReviewThreads(ctx, ports.SCMPRRef{Repo: repo, Number: obs.PR.Number, URL: obs.PR.URL})
+	o.logProviderRequest("fetch_review_threads", repoFullName(repo), started, err)
+	return review, err
 }
 
 // RequestSessionRefresh asks the poll loop to re-fetch sessionID's open PRs
@@ -677,10 +689,7 @@ func (o *Observer) Poll(ctx context.Context) (pollErr error) {
 		return err
 	}
 
-	for _, key := range dispatchOrder(observations, selection.subjectsByPR) {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
+	apply := func(lifecycleCtx context.Context, key string, subj *subject) dispatchOutcome {
 		obs := observations[key]
 		// Nil out transient per-observation failure metadata before persistence.
 		// obs.Error is routing-only metadata (review Item 7): it carries a
@@ -688,11 +697,6 @@ func (o *Observer) Poll(ctx context.Context) (pollErr error) {
 		// must never reach the storage layer or lifecycle so durable state is
 		// not corrupted by transient failures (cross-cutting rule, finding 1).
 		obs.Error = nil
-		observations[key] = obs
-		subj, ok := selection.subjectsByPR[key]
-		if !ok {
-			continue
-		}
 		local := subj.known
 		reviewMode := reviewModes[key]
 		opts := persistenceOptions{
@@ -711,16 +715,14 @@ func (o *Observer) Poll(ctx context.Context) (pollErr error) {
 			// is nothing new for lifecycle.
 			// Details still owed (a failed read or write) keep the refresh
 			// incomplete, so the repository cursor waits and they are retried.
-			refreshed := !prepared.PR.DetailsPending
 			if prepared.PR.Details != nil {
 				pr, _, _, _, _ := domainFromObservation(subj.session.ID, subj.session, prepared, local, opts, now)
 				if err := o.store.WriteSCMObservation(ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
 					o.logger.Warn("scm observer: PR details write failed", "session", subj.session.ID, "pr", pr.URL, "err", err)
-					refreshed = false
+					return dispatchIncomplete
 				}
 			}
-			prRefreshOK[key] = refreshed
-			continue
+			return dispatchUnchanged
 		}
 		finalPR, finalChecks, finalReviews, finalThreads, finalComments := domainFromObservation(subj.session.ID, subj.session, prepared, local, opts, now)
 		pr, checks, reviews, threads, comments := finalPR, finalChecks, finalReviews, finalThreads, finalComments
@@ -745,40 +747,52 @@ func (o *Observer) Poll(ctx context.Context) (pollErr error) {
 		if err := o.store.WriteSCMObservation(ctx, pr, checks, reviews, threads, comments, reviewMode); err != nil {
 			o.logger.Error("scm observer: DB write failed", "session", subj.session.ID, "pr", pr.URL, "err", err)
 			sentryobs.CaptureBackground(ctx, err, "scm", "scm_persist", map[string]string{"reason": "db_write"})
-			markRepoRefreshFailed(subj.repo)
-			continue
+			return dispatchFailed
 		}
 		if o.lifecycle != nil {
 			// A merged or closed PR is not selected again after a failed
 			// reaction, so its one reaction (teardown, final notifications)
 			// runs unbounded. An open PR is retried on the next poll.
-			lifecycleCtx, cancel := ctx, context.CancelFunc(func() {})
+			reactionCtx := ctx
 			if !prepared.PR.Merged && !prepared.PR.Closed {
-				lifecycleCtx, cancel = context.WithTimeout(ctx, o.lifecycleTimeout)
+				reactionCtx = lifecycleCtx
 			}
-			err := o.lifecycle.ApplySCMObservation(lifecycleCtx, subj.session.ID, prepared)
-			cancel()
-			if err != nil {
+			if err := o.lifecycle.ApplySCMObservation(reactionCtx, subj.session.ID, prepared); err != nil {
 				o.logger.Error("scm observer: lifecycle notification failed", "session", subj.session.ID, "pr", firstNonEmpty(prepared.PR.URL, prepared.PR.HTMLURL, local.URL), "err", err)
 				sentryobs.CaptureBackground(ctx, err, "scm", "scm_persist", map[string]string{"reason": "notify"})
-				markRepoRefreshFailed(subj.repo)
-				continue
+				return dispatchFailed
 			}
 			if err := o.store.WriteSCMObservation(ctx, finalPR, finalChecks, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
 				o.logger.Error("scm observer: DB lifecycle acknowledgement failed", "session", subj.session.ID, "pr", finalPR.URL, "err", err)
 				sentryobs.CaptureBackground(ctx, err, "scm", "scm_persist", map[string]string{"reason": "db_write"})
-				markRepoRefreshFailed(subj.repo)
-				continue
+				return dispatchFailed
 			}
 		}
-		// If this observation came from terminal reconciliation, a successful
-		// terminal persistence (merged/closed transition observed and
-		// persisted) un-marks the repo refresh-incomplete so the repo
-		// ETag/cursor may advance. A "still open" no-op result never reaches
-		// this branch (it returns at the unchanged-hashes check above), so
-		// its repo stays refresh-incomplete and the ETag/cursor stay pinned.
-		markRepoRefreshOK(subj.repo)
-		prRefreshOK[key] = !prepared.PR.DetailsPending
+		return dispatchApplied
+	}
+	keys := dispatchOrder(observations, selection.subjectsByPR)
+	outcomes := o.dispatchObservations(ctx, keys, selection.subjectsByPR, apply)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	for i, key := range keys {
+		switch outcomes[i] {
+		case dispatchUnchanged:
+			prRefreshOK[key] = !observations[key].PR.DetailsPending
+		case dispatchIncomplete:
+			prRefreshOK[key] = false
+		case dispatchFailed:
+			markRepoRefreshFailed(selection.subjectsByPR[key].repo)
+		case dispatchApplied:
+			// If this observation came from terminal reconciliation, a
+			// successful terminal persistence (merged/closed transition
+			// observed and persisted) un-marks the repo refresh-incomplete so
+			// the repo ETag/cursor may advance. A "still open" no-op result
+			// never reaches this branch (it ends dispatchUnchanged), so its
+			// repo stays refresh-incomplete and the ETag/cursor stay pinned.
+			markRepoRefreshOK(selection.subjectsByPR[key].repo)
+			prRefreshOK[key] = !observations[key].PR.DetailsPending
+		}
 	}
 	for key, ok := range prRefreshOK {
 		if !ok {
@@ -867,6 +881,55 @@ func dispatchOrder(observations map[string]ports.SCMObservation, subjectsByPR ma
 	})
 	return keys
 }
+
+// dispatchOutcome is how one observation left the persist → lifecycle →
+// acknowledge pipeline. The zero value means it never entered: no subject owns
+// the key, or the poll was cancelled first.
+type dispatchOutcome int
+
+const (
+	// dispatchUnchanged: the observation matched the local hashes.
+	dispatchUnchanged dispatchOutcome = iota + 1
+	// dispatchFailed: a write or the lifecycle reaction failed, so the next
+	// poll must fetch and deliver it again.
+	dispatchFailed
+	// dispatchApplied: persisted and, with a lifecycle, delivered and
+	// acknowledged.
+	dispatchApplied
+	// dispatchIncomplete: unchanged, but owed PR details could not be stored,
+	// so the PR's refresh stays incomplete and is retried.
+	dispatchIncomplete
+)
+
+// dispatchObservations runs apply for each key and returns the outcomes
+// aligned with keys. Each session's keys run in order on their own goroutine,
+// so a session wedged in a reaction delays only its own later PRs. All open-PR
+// reactions share one lifecycleCtx budget.
+func (o *Observer) dispatchObservations(ctx context.Context, keys []string, subjectsByPR map[string]*subject, apply func(lifecycleCtx context.Context, key string, subj *subject) dispatchOutcome) []dispatchOutcome {
+	lifecycleCtx, cancel := context.WithTimeout(ctx, o.lifecycleTimeout)
+	defer cancel()
+	bySession := map[domain.SessionID][]int{}
+	for i, key := range keys {
+		if subj, ok := subjectsByPR[key]; ok {
+			bySession[subj.session.ID] = append(bySession[subj.session.ID], i)
+		}
+	}
+	outcomes := make([]dispatchOutcome, len(keys))
+	var wg sync.WaitGroup
+	for _, indexes := range bySession {
+		wg.Go(func() {
+			for _, i := range indexes {
+				if ctx.Err() != nil {
+					return
+				}
+				outcomes[i] = apply(lifecycleCtx, keys[i], subjectsByPR[keys[i]])
+			}
+		})
+	}
+	wg.Wait()
+	return outcomes
+}
+
 func (o *Observer) checkCredentials(ctx context.Context) (bool, error) {
 	var probe observe.CredentialProbe
 	if checker, ok := o.provider.(credentialChecker); ok {
@@ -1556,15 +1619,20 @@ func (o *Observer) selectRefreshCandidates(ctx context.Context, subjects map[str
 			// number of tracked PRs. It also fires for every stale PR in the same
 			// tick, so watch secondary-rate-limit burstiness as fleets grow.
 			//
-			// When incremental discovery is active (hasCursor), PRs not in the
-			// updated set are left to the terminal-reconciliation pass — do not
-			// promote them here or reconciliation will skip them (it checks
-			// candidateKeys to avoid double-fetching).
-			// A queued PR is the exception: its place moves as other entries
+			// A GitHub PR missing from a listing that ran this poll is left to
+			// the terminal-reconciliation pass — do not promote it here or
+			// reconciliation will skip it (it checks candidateKeys to avoid
+			// double-fetching). Every other PR gets the backstop, including
+			// one whose repo listing was skipped on a 304: nothing that only
+			// changes a PR's commit statuses or review threads moves either
+			// guard, so without this read such a PR would never refresh.
+			// A queued PR always gets it: its place moves as other entries
 			// land or leave, which changes neither the PR listing nor its head
-			// checks, so it gets the same bounded refresh here.
-			queued := s.known.MergeQueue != nil && !s.known.Merged && !s.known.Closed
-			if !hasCursor || listedPRs == nil || listedPRs[key] || queued {
+			// checks. A merged or closed PR (still a subject while its
+			// session waits to terminate on merge) has nothing left to move.
+			terminal := s.known.Merged || s.known.Closed
+			queued := s.known.MergeQueue != nil && !terminal
+			if !terminal && (queued || !leftToTerminalReconciliation(s, guards, listedPRs)) {
 				last := o.Cache.LastPRFetchAt[key]
 				if last.IsZero() || now.Sub(last) > DefaultPRMaxAge {
 					candidate = true
@@ -1578,6 +1646,24 @@ func (o *Observer) selectRefreshCandidates(ctx context.Context, subjects map[str
 		}
 	}
 	return selection
+}
+
+// leftToTerminalReconciliation reports whether the terminal-reconciliation
+// pass reads s this poll: a GitHub PR whose repository listing ran (its guard
+// was not a 304) and did not include it. GitHub lists every open PR, so such a
+// PR may have merged or closed. GitLab lists state=all, so its terminal MRs
+// never leave the listing and are never reconciled.
+func leftToTerminalReconciliation(s *subject, guards map[string]repoGuardState, listedPRs map[string]bool) bool {
+	if listedPRs == nil || s.repo.Provider != "github" {
+		return false
+	}
+	g := guards[prKey(s.repo, 0)]
+	if g.err != nil || g.result.NotModified {
+		return false
+	}
+	// listedPRs carries the subject key for identity-matched listings and the
+	// name key otherwise; check both so a rename cannot double-fetch.
+	return !listedPRs[keyForTrackedPR(s.known, s.repo)] && !listedPRs[prKey(s.repo, s.known.Number)]
 }
 
 // reconcileTerminalGitHubPRs (Item 2) runs a terminal-state reconciliation
@@ -1630,31 +1716,16 @@ func (o *Observer) reconcileTerminalGitHubPRs(ctx context.Context, subjects map[
 		if !s.hasPR || s.known.Number <= 0 {
 			continue
 		}
-		// Asymmetry: only GitHub needs terminal reconciliation. GitLab uses
-		// state=all so terminal MRs never disappear from the listing.
-		if s.repo.Provider != "github" {
-			continue
-		}
 		// Only tracked open PRs (non-terminal state in durable storage) are
 		// candidates — terminal PRs are not re-fetched since lifecycle already
 		// saw the transition.
 		if s.known.Merged || s.known.Closed {
 			continue
 		}
-		repoKey := prKey(s.repo, 0)
-		g := guards[repoKey]
-		// Reconciliation runs only when the repo-list guard is not a 304.
-		if g.err != nil || g.result.NotModified {
+		if !leftToTerminalReconciliation(s, guards, listedPRs) {
 			continue
 		}
 		key := keyForTrackedPR(s.known, s.repo)
-		// Only reconcile PRs not in the current listing — listed PRs are
-		// already covered by the normal refresh path. listedPRs carries the
-		// subject key for identity-matched listings and the name key
-		// otherwise; check both so a rename cannot double-fetch.
-		if listedPRs[key] || listedPRs[prKey(s.repo, s.known.Number)] {
-			continue
-		}
 		// Skip refs already selected as refresh candidates by the normal
 		// path (e.g. commit-check ETag changed) — they will be fetched
 		// anyway and we must not double-count.
@@ -1782,7 +1853,11 @@ func (o *Observer) enrichFailureLogs(ctx context.Context, obs *ports.SCMObservat
 	}
 	for i := range obs.CI.FailedChecks {
 		tail := obs.CI.FailedChecks[i].LogTail
-		if tail == "" && obs.CI.FailedChecks[i].ProviderID != "" {
+		// A current cancellation is listed for its link, not its log: it is
+		// never sent to the agent, and a job cancelled before it started has
+		// no log, so fetching one only costs a request and a fetch-failed tail.
+		cancelled := obs.CI.FailedChecks[i].Status == string(domain.PRCheckCancelled)
+		if tail == "" && obs.CI.FailedChecks[i].ProviderID != "" && !cancelled {
 			var err error
 			repo := ports.SCMRepo{Provider: obs.Provider, Host: obs.Host, Repo: obs.Repo, Owner: ownerOf(obs.Repo), Name: nameOf(obs.Repo)}
 			started := time.Now()
@@ -2092,7 +2167,7 @@ func domainFromObservation(sessionID domain.SessionID, sessionRecord domain.Sess
 	}
 	comments := make([]domain.PullRequestComment, 0, commentCount)
 	for _, th := range obs.Review.Threads {
-		threads = append(threads, domain.PullRequestReviewThread{ThreadID: th.ID, Path: th.Path, Line: th.Line, Resolved: th.Resolved, IsBot: th.IsBot, SemanticHash: threadSemanticHash(th), UpdatedAt: now})
+		threads = append(threads, domain.PullRequestReviewThread{ThreadID: th.ID, Path: th.Path, Line: th.Line, Side: th.Side, Resolved: th.Resolved, IsBot: th.IsBot, SemanticHash: threadSemanticHash(th), UpdatedAt: now})
 		for _, c := range th.Comments {
 			comments = append(comments, domain.PullRequestComment{ThreadID: th.ID, ReviewID: c.ReviewID, ID: c.ID, Author: c.Author, File: th.Path, Line: th.Line, Body: c.Body, URL: c.URL, Resolved: th.Resolved, IsBot: c.IsBot, CreatedAt: firstTime(c.CreatedAt, now), AutoInjectReview: sessionRecord.AutoInjectReview})
 		}

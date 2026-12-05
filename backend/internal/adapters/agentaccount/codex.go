@@ -110,6 +110,9 @@ func (c *Codex) Identity(ctx context.Context, home string) (domain.AgentAccountI
 	if account.Email != nil {
 		out.Email = *account.Email
 	}
+	// A ChatGPT workspace is the login's organization: the same email in two
+	// workspaces is two accounts.
+	out.OrgID, out.OrgName = account.WorkspaceID, account.WorkspaceName
 	if out.SignedIn {
 		if capacity, err := client.ReadCapacity(ctx); err == nil && capacity.Plan != nil {
 			out.Plan = *capacity.Plan
@@ -131,11 +134,14 @@ func (c *Codex) Limits(ctx context.Context, home string) (domain.AgentAccountLim
 	}
 	out := domain.AgentAccountLimits{
 		Windows: []domain.AgentAccountLimitWindow{}, FetchedAt: time.Now().UTC(),
-		AutoResumeResetsAt: capacity.AutoResumeResetsAt,
+		AutoResumeResetsAt: capacity.AutoResumeResetsAt, Incomplete: capacity.Partial || capacity.DroppedBucket,
 	}
 	addBucket := func(bucket *domain.CodexCapacityBucket, prefix string) {
 		if bucket == nil {
 			return
+		}
+		if bucket.InvalidWindow || bucket.Reached == domain.CodexCapacityReached || bucket.Reached == domain.CodexCapacityReachUnknown {
+			out.Incomplete = true
 		}
 		if bucket.Reached == domain.CodexCapacityReached {
 			out.ReachedScopes = append(out.ReachedScopes, prefix)

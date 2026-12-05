@@ -301,6 +301,7 @@ describe("useWorkspaceQuery", () => {
 							displayName: "fix-bug",
 							issueId: "github:acme/project-one#42",
 							harness: "claude-code",
+							roleAgent: "codex",
 							reviewerHarness: "agy",
 							branch: "qa/modal-worker",
 							status: "mergeable",
@@ -351,6 +352,7 @@ describe("useWorkspaceQuery", () => {
 			title: "fix-bug",
 			issueId: "github:acme/project-one#42",
 			provider: "claude-code",
+			roleAgent: "codex",
 			reviewerHarness: "agy",
 			branch: "qa/modal-worker",
 			status: "mergeable",
@@ -366,6 +368,7 @@ describe("useWorkspaceQuery", () => {
 			id: "sess-2",
 			title: "sess-2",
 			provider: "codex",
+			roleAgent: undefined,
 			reviewerHarness: undefined,
 			status: "unknown",
 			branch: undefined,
@@ -775,6 +778,7 @@ describe("useWorkspaceQuery", () => {
 			name: "cloud-app",
 			kind: "cloud",
 			path: "",
+			repo: "https://github.com/acme/cloud-app",
 			sessions: [],
 		});
 		expect(result.current.data?.[2]).toMatchObject({ id: "__standalone__", name: "Sessions" });
@@ -1257,5 +1261,10 @@ describe("toCloudWorkspace", () => {
 		const workspace = toCloudWorkspace(project({ repos: [{ url: "https://github.com/acme/web" }] }) as never, [], "org-1");
 		expect(workspace.cloudLayout).toBeUndefined();
 		expect(workspace.workspaceRepos).toBeUndefined();
+	});
+
+	it("keeps the main repository for the project's avatar, except on a standalone agent", () => {
+		expect(toCloudWorkspace(project({}) as never, [], "org-1").repo).toBe("https://github.com/acme/api");
+		expect(toCloudWorkspace({ ...project({}), repositoryUrl: "", standaloneAgent: true } as never, [], "org-1").repo).toBeUndefined();
 	});
 });

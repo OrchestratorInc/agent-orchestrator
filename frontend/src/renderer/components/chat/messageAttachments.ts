@@ -38,6 +38,64 @@ export function withAttachmentReferences(text: string, paths: string[]): string 
 	return `${lead}Attached files (read these files in the workspace):\n${paths.map((path) => `- ${path}`).join("\n")}`;
 }
 
+// The extension the daemon gives a file sent with a new task, by MIME type
+// (extensionForMimeType in the session controller): its preferred ones, then a
+// common one from Go's table, then ".<subtype>". Go's table comes partly from the
+// OS, so only types whose answer is the same everywhere are listed; any other
+// file's tile takes the daemon's name once its message lands.
+const SPAWN_ATTACHMENT_EXTENSIONS: Record<string, string> = {
+	"image/jpeg": ".jpg",
+	"image/jpg": ".jpg",
+	"text/plain": ".txt",
+	"video/quicktime": ".mov",
+	"video/mp4": ".mp4",
+	"image/png": ".png",
+	"image/gif": ".gif",
+	"image/webp": ".webp",
+	"image/svg+xml": ".svg",
+	"image/bmp": ".bmp",
+	"image/heic": ".heic",
+	"application/pdf": ".pdf",
+	"application/json": ".json",
+	"application/zip": ".zip",
+	"text/csv": ".csv",
+	"text/markdown": ".md",
+	"text/x-markdown": ".md",
+	"text/html": ".html",
+	"text/css": ".css",
+	"text/javascript": ".js",
+	"application/javascript": ".js",
+	"application/xml": ".xml",
+	"text/xml": ".xml",
+	"application/gzip": ".gz",
+	"application/x-gzip": ".gz",
+	"application/x-tar": ".tar",
+};
+
+function spawnAttachmentExtension(mimeType: string): string {
+	const type = mimeType.trim().toLowerCase();
+	const known = SPAWN_ATTACHMENT_EXTENSIONS[type];
+	if (known) return known;
+	const subtype = type.split("/")[1]?.split("+")[0];
+	return subtype ? `.${subtype}` : ".bin";
+}
+
+/**
+ * The workspace paths the daemon gives files sent with a new task, in order:
+ * .ao/attachments/attachment-1.png, attachment-2.pdf… A new chat's first
+ * message lists them before the session exists, so its tiles show at once.
+ */
+export function spawnAttachmentPaths(mimeTypes: readonly string[]): string[] {
+	return mimeTypes.map((mimeType, index) => `.ao/attachments/attachment-${index + 1}${spawnAttachmentExtension(mimeType)}`);
+}
+
+/** A new task's brief as the daemon records it, with the files sent along listed under it. */
+export function withSpawnAttachmentReferences(text: string, paths: readonly string[]): string {
+	if (paths.length === 0) return text;
+	const lead = text.trim() === "" ? text : `${text}\n\n`;
+	return `${lead}Attached files (read these files in the workspace for context):${paths.map((path) => `\n- ${path}`).join("")}`;
+}
+
 export function attachmentName(path: string): string {
 	return path.slice(path.lastIndexOf("/") + 1);
 }
@@ -153,13 +211,10 @@ export function proseBesideImages(text: string, attached: string[]): string {
 	return onlyImages ? "" : text;
 }
 
-/** Plain-text form for one-line surfaces: attached inline images read as `[Image N]`. */
-export function labelInlineImages(text: string, label: (index: number) => string = (index) => `Image ${index}`): string {
-	const { body, attachments } = stagedAttachmentParts(text);
-	const images = attachments.filter((path) => IMAGE_ATTACHMENT_PATH.test(path));
-	if (images.length === 0) return text;
-	const labelled = splitInlineImagePaths(body, (path) => images.includes(path))
+/** A message body for one-line surfaces: its inline images, numbered in `images` order, read as `[Image N]`. */
+export function labelInlineImages(body: string, images: string[], label: (index: number) => string = (index) => `Image ${index}`): string {
+	if (images.length === 0) return body;
+	return splitInlineImagePaths(body, (path) => images.includes(path))
 		.map((segment) => segment.path === undefined ? segment.text : `[${label(images.indexOf(segment.path) + 1)}]`)
 		.join("");
-	return labelled + text.slice(body.length);
 }

@@ -22,7 +22,7 @@ Seven skills that let a Grok Bot run Orchestrator from chat: see what every sess
 
 Each host's Orchestrator keeps its own projects; a repo cloned on two Macs is two separate projects. Orchestrator names a project after its folder, so both can get the same id, and session ids such as `agent-orchestrator-1-12` can then exist on both. The bot names every session `<host>/<session id>`.
 
-A remote host needs Orchestrator's network access turned on (Orchestrator remote access settings, or `ao remote-host enable` on the host). Its password is typed once into a Terminal window on the laptop and kept in `~/.ao-grok/<host>.header` (mode 600). It never passes through chat.
+A remote host needs Orchestrator's network access turned on (Orchestrator remote access settings, or `ao remote on --lan-only` on the host). Its password is typed once into a Terminal window on the laptop and kept in `~/.ao-grok/<host>.header` (mode 600). It never passes through chat.
 
 ## Install
 
@@ -64,7 +64,7 @@ Not tested here: Grok Bot's own side (cards, routines, UpdateSkill) beyond what 
 |---|---|
 | An orchestrator can't be created when an old folder is left at its worktree path that git no longer tracks (`todo-app` here) | `provisionState: failed`; every message to it fails. The skill reports it |
 | `POST /sessions/<id>/send` returns a bare 500 when the agent controller is stopped | `steer-or-send` returns a clear `CHAT_CONTROLLER_NOT_READY` for the same case |
-| `ao pr merge <n>` posts an empty body, but the route requires `prUrl` and `expectedHeadSha` | The CLI merge fails with `INVALID_PR`. The skill sends the full body |
+| `ao pr merge <n>` posted an empty body, but the route requires `prUrl` and `expectedHeadSha` | The CLI merge failed with `INVALID_PR`. Fixed since: `ao pr merge` now requires `--url` and `--expected-head-sha`. The skill sends the full body |
 
 ## What AO could add to make this better
 
