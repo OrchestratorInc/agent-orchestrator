@@ -266,6 +266,10 @@ type Config struct {
 	// annotations into the shape the chat reads, such as tagging a subagent's
 	// work with its launch (_meta.claudeCode.parentToolUseId). Nil for none.
 	RewriteUpdates func() UpdateRewriter
+	// ChildSessions follows subagents that the agent runs as ACP sessions of
+	// their own and never names on the parent's session. Nil for agents whose
+	// subagents need none of it. See child_sessions.go.
+	ChildSessions *ChildSessions
 	// SubagentRecords follows subagents the agent sends nothing of over ACP and
 	// keeps only in its own store. Nil for agents whose subagents need none of
 	// it. See subagent_records.go.
@@ -1099,6 +1103,9 @@ func (d *Driver) initialize(
 		})
 	}
 	conv.backgroundTasks = d.cfg.BackgroundTasks
+	if d.cfg.ChildSessions != nil && cfg.WorkspacePath != "" {
+		conv.childSessions, conv.childEnv, conv.childCwd = d.cfg.ChildSessions, cfg.Env, cfg.WorkspacePath
+	}
 	conv.stopBackgroundTask = d.cfg.StopBackgroundTask
 	conv.backgroundTaskOutput = d.cfg.BackgroundTaskOutput
 	conv.decodeConversationID = d.cfg.DecodeProviderConversationID
