@@ -72,9 +72,6 @@ import type {
 	CloudCpProjectSettingsRequest,
 	CloudCpProjectEnvironment,
 	CloudCpProjectIntakeStatus,
-	CloudCpCue,
-	CloudCpCueDefinition,
-	CloudCpInvokeCueResult,
 	CloudCpAutomation,
 	CloudCpAutomationList,
 	CloudCpAutomationRun,
@@ -285,12 +282,6 @@ export interface CloudCpClient {
 	/** PUT /orgs/{orgId}/projects/{projectId}/environment: replaces them as a whole; owners and admins only. */
 	putProjectEnvironment(orgId: string, projectId: string, variables: Record<string, string>, options?: CloudCpRequestOptions): Promise<CloudCpProjectEnvironment>;
 	getProjectIntakeStatus(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<CloudCpProjectIntakeStatus>;
-	listProjectCues(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<{ cues: CloudCpCue[] }>;
-	createProjectCue(orgId: string, projectId: string, body: CloudCpCueDefinition, options?: CloudCpRequestOptions): Promise<{ cue: CloudCpCue }>;
-	updateProjectCue(orgId: string, cueId: string, body: CloudCpCueDefinition, options?: CloudCpRequestOptions): Promise<{ cue: CloudCpCue }>;
-	deleteProjectCue(orgId: string, cueId: string, options?: CloudCpRequestOptions): Promise<void>;
-	/** Runs a cue into a session: an agent cue is sent there; a command cue comes back to run in a new shell. */
-	invokeProjectCue(orgId: string, cueId: string, sessionId: string, options?: CloudCpMutationOptions): Promise<CloudCpInvokeCueResult>;
 	/** The organization's automations, newest first (offered when offering.features lists automations). */
 	listAutomations(orgId: string, query?: { projectId?: string; limit?: number; cursor?: string }, options?: CloudCpRequestOptions): Promise<CloudCpAutomationList>;
 	/** Saves an automation that runs as the caller, with their coding-agent credential. */
@@ -1177,20 +1168,6 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("PUT", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/environment`, { body: { variables }, signal: o?.signal }),
 		getProjectIntakeStatus: (orgId, projectId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/intake`, { signal: o?.signal }),
-		listProjectCues: (orgId, projectId, o) =>
-			requestJson("GET", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/cues`, { signal: o?.signal }),
-		createProjectCue: (orgId, projectId, body, o) =>
-			requestJson("POST", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/cues`, { body, signal: o?.signal }),
-		updateProjectCue: (orgId, cueId, body, o) =>
-			requestJson("PATCH", `/orgs/${seg(orgId)}/cues/${seg(cueId)}`, { body, signal: o?.signal }),
-		deleteProjectCue: (orgId, cueId, o) =>
-			requestVoid("DELETE", `/orgs/${seg(orgId)}/cues/${seg(cueId)}`, { signal: o?.signal }),
-		invokeProjectCue: (orgId, cueId, sessionId, o) =>
-			requestJson("POST", `/orgs/${seg(orgId)}/cues/${seg(cueId)}/invoke`, {
-				body: { sessionId },
-				signal: o?.signal,
-				idempotencyKey: o?.idempotencyKey ?? newIdempotencyKey(),
-			}),
 		listAutomations: (orgId, query, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/automations`, {
 				query: { projectId: query?.projectId, limit: query?.limit, cursor: query?.cursor },

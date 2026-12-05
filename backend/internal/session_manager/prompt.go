@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 type sessionPromptRole string
@@ -198,11 +200,11 @@ func buildProjectRules(cfg projectRulesConfig) (string, error) {
 	if rel := strings.TrimSpace(cfg.RulesFile); rel != "" {
 		path, err := projectRelativeFile(cfg.ProjectPath, rel)
 		if err != nil {
-			return "", fmt.Errorf("%s: %w", cfg.RulesFileField, err)
+			return "", errors.Errorf("%s: %w", cfg.RulesFileField, err)
 		}
 		data, err := os.ReadFile(path) //nolint:gosec // path is project config validated as repo-relative
 		if err != nil {
-			return "", fmt.Errorf("read %s %s: %w", cfg.RulesFileField, rel, err)
+			return "", errors.Errorf("read %s %s: %w", cfg.RulesFileField, rel, err)
 		}
 		if rules := strings.TrimSpace(string(data)); rules != "" {
 			parts = append(parts, rules)
@@ -213,19 +215,19 @@ func buildProjectRules(cfg projectRulesConfig) (string, error) {
 
 func projectRelativeFile(projectPath, rel string) (string, error) {
 	if strings.TrimSpace(projectPath) == "" {
-		return "", fmt.Errorf("project path is required")
+		return "", errors.Errorf("project path is required")
 	}
 	trimmed := strings.TrimSpace(rel)
 	if filepath.IsAbs(trimmed) || strings.HasPrefix(trimmed, "/") || strings.HasPrefix(trimmed, `\`) {
-		return "", fmt.Errorf("path must be repo-relative and must not escape the project root")
+		return "", errors.Errorf("path must be repo-relative and must not escape the project root")
 	}
 	clean := filepath.Clean(trimmed)
 	if clean == "." || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
-		return "", fmt.Errorf("path must be repo-relative and must not escape the project root")
+		return "", errors.Errorf("path must be repo-relative and must not escape the project root")
 	}
 	for _, seg := range strings.Split(filepath.ToSlash(clean), "/") {
 		if seg == ".." {
-			return "", fmt.Errorf("path must be repo-relative and must not escape the project root")
+			return "", errors.Errorf("path must be repo-relative and must not escape the project root")
 		}
 	}
 	return filepath.Join(projectPath, clean), nil
