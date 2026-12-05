@@ -2795,7 +2795,9 @@ export const ChatComposer = memo(function ChatComposer({
 			const padding = Math.max(height, reserve);
 			const distance = h < padding ? fromEnd() : 0;
 			height = h;
-			setReserve(distance > 1 ? padding - distance : 0);
+			// A zero gap inside a reserve is the reserve at work, not a return to the
+			// end: only a reader with no reserve is following the end.
+			setReserve(distance > 1 || reserve > 0 ? padding - distance : 0);
 			if (h > 0) placement.style.setProperty("--composer-float-height", `${h}px`);
 			else placement.style.removeProperty("--composer-float-height");
 		};

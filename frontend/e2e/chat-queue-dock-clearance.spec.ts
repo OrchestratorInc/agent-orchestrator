@@ -173,3 +173,24 @@ test("a reader just above the end stays put when a tall queue folds, until they 
 	await scrollToEnd(page);
 	await expectFinalRowClear(page);
 });
+
+test("a reader held by the reserve stays put when the stack grows again @T0", async ({ page }) => {
+	await openChat(page, { queued: 6, viewport: { width: 1100, height: 640 } });
+	const log = page.getByRole("log", { name: "Conversation" });
+	await setQueue(page, true);
+	await scrollToEnd(page);
+	await log.evaluate((node) => { node.scrollTop -= 80; });
+	await setQueue(page, false);
+	await page.waitForTimeout(150);
+	// The reader rests at the end of the reserved space, so its measured gap is zero.
+	await log.evaluate((node) => { node.scrollTop = node.scrollHeight; });
+	const before = await log.evaluate((node) => node.scrollTop);
+	// A box joining the stack (a notice) grows it, though less than the reserve.
+	await page.locator(".chat-composer-floating-stack").evaluate((stack) => {
+		const notice = document.createElement("div");
+		notice.style.height = "24px";
+		stack.append(notice);
+	});
+	await page.waitForTimeout(150);
+	expect(await log.evaluate((node) => node.scrollTop)).toBe(before);
+});
