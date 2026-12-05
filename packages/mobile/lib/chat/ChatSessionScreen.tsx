@@ -790,7 +790,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// sent with the switch, which names the limited turn so the daemon hands that request
 	// over in its note. Not a retry, which would replay it on the agent that hit the limit.
 	// One id serves the same unanswered Resume, so a second tap cannot send it twice.
-	const resumeIntent = useRef<{ key: string; turnId: string; id: string; deliveredId?: string; acknowledged?: boolean }>(undefined);
+	const resumeIntent = useRef<{ key: string; turnId: string; id: string; deliveredId?: string }>(undefined);
 	const resumeConversationId = conversation.snapshot?.conversationId;
 	const resumeBranchId = conversation.snapshot?.activeBranchId;
 	// The limited turn keeps its Resume until the handed-over message starts; only then
@@ -798,16 +798,38 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	useEffect(() => {
 		if (resumeIntent.current && resumeIntent.current.turnId !== limitedTurnId) resumeIntent.current = undefined;
 	}, [limitedTurnId]);
+	// A Resume the failed-send banner's Retry delivered: the composer drops its record,
+	// and a later tap must not replay the request.
+	const completedRetryId = conversation.completedRetry?.id;
+	useEffect(() => {
+		if (completedRetryId && resumeIntent.current?.id === completedRetryId) resumeIntent.current.deliveredId = completedRetryId;
+	}, [completedRetryId]);
+	// A delivered Resume whose retry record could not be dropped yet. It outlives the
+	// intent, since the record refuses the next message even once Resume is gone, and is
+	// tried again on each update until it goes.
+	const unacknowledgedResume = useRef<{ id: string; inFlight?: boolean }>(undefined);
+	const acknowledgeResume = useCallback(async (id: string) => {
+		unacknowledgedResume.current = { id, inFlight: true };
+		try {
+			await acknowledgeSend(id);
+			if (unacknowledgedResume.current?.id === id) unacknowledgedResume.current = undefined;
+		} catch (cause) {
+			if (unacknowledgedResume.current?.id === id) unacknowledgedResume.current = { id };
+			throw cause;
+		}
+	}, [acknowledgeSend]);
+	useEffect(() => {
+		const pending = unacknowledgedResume.current;
+		if (pending && !pending.inFlight) void acknowledgeResume(pending.id).catch(() => {});
+	}, [acknowledgeResume, conversation.snapshot]);
 	const resumeTurn = useCallback(async (turnId: string) => {
 		// Already handed over and queued on the new agent. The switch has landed, so the
 		// pick is gone, and falling through would replay the prompt there as a retry. Only
 		// an acknowledgement that failed is left to finish.
 		const handedOver = resumeIntent.current;
 		if (handedOver?.deliveredId && handedOver.turnId === turnId) {
-			if (!handedOver.acknowledged) {
-				await acknowledgeSend(handedOver.deliveredId);
-				handedOver.acknowledged = true;
-			}
+			const pending = unacknowledgedResume.current;
+			if (pending?.id === handedOver.deliveredId && !pending.inFlight) await acknowledgeResume(pending.id);
 			return;
 		}
 		if (!pendingSwitch) return retryTurn(turnId);
@@ -818,9 +840,8 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 		intent.deliveredId = id;
 		// Delivered: drop its retry record, as the composer does after a send, or the next
 		// message is refused as an unresolved one.
-		await acknowledgeSend(id);
-		intent.acknowledged = true;
-	}, [acknowledgeSend, pendingSwitch, resumeBranchId, resumeConversationId, retryTurn, sendThroughPick]);
+		await acknowledgeResume(id);
+	}, [acknowledgeResume, pendingSwitch, resumeBranchId, resumeConversationId, retryTurn, sendThroughPick]);
 	const turnRecovery = useMemo((): TurnRecovery => ({
 		limitedTurnId,
 		resume: resumeTurn,
