@@ -1724,6 +1724,17 @@ function isAgentSettingUp(error: unknown): boolean {
 	return error instanceof CloudCpError && (error.code === "CHAT_AGENT_INSTALLING" || error.code === "CHAT_ADAPTER_INSTALLING");
 }
 const AGENT_SETUP_RETRIES = 36;
+// Cloud could not be reached at all (offline, DNS, a refused or reset
+// connection): main's fetch rejects with "fetch failed", which reaches here
+// wrapped in Electron's IPC error, not as a CloudCpError. It is usually a
+// moment's drop, so it is asked again a few times before it shows, and then
+// in plain words rather than the IPC wrapper.
+function isCloudUnreachable(error: unknown): boolean {
+	return error instanceof Error && !(error instanceof CloudCpError) &&
+		/fetch failed|Failed to fetch|NetworkError|ECONNREFUSED|ECONNRESET|ENOTFOUND|EAI_AGAIN|ENETUNREACH|ETIMEDOUT/i.test(error.message);
+}
+const UNREACHABLE_RETRIES = 4;
+const UNREACHABLE_MESSAGE = "Could not reach Orchestrator Cloud. Check your connection.";
 const AGENT_SETUP_RETRY_DELAY = 5_000;
 function modelsRetryDelay(failures: number, error: unknown): number {
 	if (isAgentSettingUp(error)) return AGENT_SETUP_RETRY_DELAY;
@@ -1962,7 +1973,8 @@ export function CloudSessionChatSurface({
 		retry: (failures, error) => liveRef.current.connected && !liveRef.current.terminated &&
 			(isWorkerUnavailable(error) || cloudWorkerStartingWaits(error) || (isTransportTimeout(error) && failures < 3) ||
 				(isWorkerOperationFailed(error) && failures < MODELS_FAILED_RETRIES) ||
-				(isAgentSettingUp(error) && failures < AGENT_SETUP_RETRIES)),
+				(isAgentSettingUp(error) && failures < AGENT_SETUP_RETRIES) ||
+				(isCloudUnreachable(error) && failures < UNREACHABLE_RETRIES)),
 		// WORKER_STARTING is asked again after its Retry-After; a timeout or an
 		// absent worker keeps the catalog's own quicker retry.
 		retryDelay: (failures, error) => isWorkerStarting(error) && cloudWorkerStartingWaits(error)
@@ -2670,7 +2682,7 @@ export function CloudSessionChatSurface({
 		? deletedError.message
 		// An error kept from an earlier worker is not this one's.
 		: workerConnected && modelsQuery.error instanceof Error && !isWorkerUnavailable(modelsQuery.error)
-			? `Model choices unavailable: ${modelsQuery.error.message}`
+			? `Model choices unavailable: ${isCloudUnreachable(modelsQuery.error) ? UNREACHABLE_MESSAGE : modelsQuery.error.message}`
 			: undefined;
 	// Claude's model and effort as provider options, the shape local Claude Chat gets from its agent.
 	// Effort levels are named as the local chat and New Task name them ("Extra high" for xhigh).

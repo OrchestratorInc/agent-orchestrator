@@ -2487,6 +2487,45 @@ describe("CloudSessionChatSurface", () => {
 		}
 	});
 
+	it("asks again when Cloud cannot be reached, then says so in plain words", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		try {
+			cloudMocks.listChatEvents.mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
+			const unreachable = () => new Error("Error invoking remote method 'cloudCp:request': Error: fetch failed");
+			cloudMocks.listChatModels.mockReset()
+				.mockRejectedValueOnce(unreachable())
+				.mockRejectedValueOnce(unreachable())
+				.mockResolvedValue({ models: [{ id: "opus", displayName: "Opus", default: true }] });
+			const first = render(
+				<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+					<CloudSessionChatSurface session={{ ...session, cloud: { orgId: "org-1" } }} />
+				</QueryClientProvider>,
+			);
+			await waitFor(() => expect(cloudMocks.listChatModels).toHaveBeenCalledTimes(1));
+			expect(cloudMocks.chatProps.mock.lastCall?.[0].commandError).toBeUndefined();
+			await act(async () => { await vi.advanceTimersByTimeAsync(4_000); });
+			await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].models).toHaveLength(1));
+			expect(cloudMocks.listChatModels).toHaveBeenCalledTimes(3);
+			expect(cloudMocks.chatProps.mock.lastCall?.[0].commandError).toBeUndefined();
+			first.unmount();
+
+			// Still unreachable once the retries run out: no IPC wrapper text.
+			cloudMocks.listChatModels.mockReset().mockRejectedValue(unreachable());
+			cloudMocks.chatProps.mockClear();
+			render(
+				<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+					<CloudSessionChatSurface session={{ ...session, id: "session-2", cloud: { orgId: "org-1" } }} />
+				</QueryClientProvider>,
+			);
+			await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+			await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].commandError)
+				.toBe("Model choices unavailable: Could not reach Orchestrator Cloud. Check your connection."));
+			expect(cloudMocks.listChatModels).toHaveBeenCalledTimes(5);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("asks again when a just-connected worker fails its first catalog reads", async () => {
 		vi.useFakeTimers({ shouldAdvanceTime: true });
 		try {
