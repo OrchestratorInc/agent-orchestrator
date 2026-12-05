@@ -62,7 +62,7 @@ export const terminalTabActionClassName =
 // Laid over the label's own box, growing outward by its padding so the text
 // stays exactly where the label drew it. The ring takes no layout space.
 export const terminalTabRenameInputClassName =
-	"absolute -left-1 -top-0.5 h-[calc(100%+4px)] w-[calc(100%+8px)] rounded-xs bg-background px-1 text-control leading-none text-foreground outline-none ring-1 ring-accent";
+	"absolute -left-1 -top-0.5 h-[calc(100%+4px)] w-[calc(100%+8px)] rounded-xs bg-background px-1 text-control leading-4 text-foreground outline-none ring-1 ring-accent";
 
 /**
  * A tab's ghost close button, for the frame's `action` slot at the tab's
@@ -135,7 +135,7 @@ export function TerminalTabFrame({
 			} : undefined}
 		>
 			{editingContent ? (
-				<span className={cn("flex h-full min-w-0 flex-1 items-center gap-2 text-control leading-none", slotted ? "pl-2 pr-1.5" : "px-2")}>
+				<span className={cn("flex h-full min-w-0 flex-1 items-center gap-2 text-control leading-4", slotted ? "pl-2 pr-1.5" : "px-2")}>
 					{icon ? <span className="grid size-icon-base shrink-0 place-items-center">{icon}</span> : null}
 					<span className="relative flex min-w-0 flex-1">
 						<span aria-hidden="true" className="invisible min-w-0 truncate whitespace-pre">{editingValue || "\u200b"}</span>
@@ -147,8 +147,9 @@ export function TerminalTabFrame({
 					ref={buttonRef}
 					// On the select button only: the rename field and the action slot are not a selection.
 					data-telemetry-id="tab.select"
+					data-terminal-tab-select=""
 					className={cn(
-						"inline-flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 text-control leading-none in-data-dragging:cursor-grabbing!",
+						"inline-flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 text-control leading-4 in-data-dragging:cursor-grabbing!",
 						slotted ? "pl-2 pr-1.5" : "px-2",
 						overlaid &&
 							(actionWide

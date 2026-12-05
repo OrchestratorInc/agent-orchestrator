@@ -173,13 +173,13 @@ func automationServer(t *testing.T, status int, response string) (*httptest.Serv
 // The CLI must remain a thin HTTP client and preserve camel-case wire fields.
 func TestAutomationCreatePostsDaemonContract(t *testing.T) {
 	cfg := setConfigEnv(t)
-	server, capture := automationServer(t, http.StatusCreated, `{"automation":{"id":"automation-1","displayName":"Morning","nextRunAt":"2026-08-26T03:30:00Z"}}`)
+	server, capture := automationServer(t, http.StatusCreated, `{"automation":{"id":"automation-1","displayName":"Morning","enabled":true,"nextRunAt":"2026-08-26T03:30:00Z"}}`)
 	writeRunFileFor(t, cfg, server)
 	out, stderr, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }, Now: func() time.Time { return time.Now() }}, "automation", "create", "--project", "demo", "--name", "Morning", "--prompt", "Review", "--cron", "0 9 * * *", "--timezone", "Asia/Calcutta")
 	if err != nil {
 		t.Fatalf("create: %v stderr=%s", err, stderr)
 	}
-	if capture.method != http.MethodPost || capture.path != "/api/v1/automations" || !strings.Contains(out, "automation-1") {
+	if capture.method != http.MethodPost || capture.path != "/api/v1/automations" || out != "created automation automation-1 (Morning), next run "+time.Date(2026, 8, 26, 3, 30, 0, 0, time.UTC).Local().Format(time.RFC3339)+"\n" {
 		t.Fatalf("request=%s %s output=%s", capture.method, capture.path, out)
 	}
 	var body map[string]any
@@ -188,6 +188,27 @@ func TestAutomationCreatePostsDaemonContract(t *testing.T) {
 	}
 	if body["projectId"] != "demo" || body["displayName"] != "Morning" || body["cron"] != "0 9 * * *" {
 		t.Fatalf("body=%s", capture.body)
+	}
+}
+
+func TestAutomationCreateDisabledShowsPaused(t *testing.T) {
+	cfg := setConfigEnv(t)
+	next := time.Date(2026, time.August, 26, 3, 30, 0, 0, time.UTC)
+	server, _ := automationServer(t, http.StatusCreated, `{"automation":{"id":"automation-1","displayName":"Morning","enabled":false,"nextRunAt":"2026-08-26T03:30:00Z"}}`)
+	writeRunFileFor(t, cfg, server)
+	deps := Deps{ProcessAlive: func(int) bool { return true }}
+	args := []string{"automation", "create", "--project", "demo", "--name", "Morning", "--prompt", "Review", "--cron", "0 9 * * *", "--timezone", "UTC", "--disabled"}
+	out, stderr, err := executeCLI(t, deps, args...)
+	if err != nil || out != "created automation automation-1 (Morning), Paused\n" {
+		t.Fatalf("create output=%q, stderr=%q, err=%v", out, stderr, err)
+	}
+	out, stderr, err = executeCLI(t, deps, append(args, "--json")...)
+	if err != nil {
+		t.Fatalf("create --json: %v stderr=%s", err, stderr)
+	}
+	var response automationEnvelopeDTO
+	if err := json.Unmarshal([]byte(out), &response); err != nil || response.Automation.Enabled || !response.Automation.NextRunAt.Equal(next) {
+		t.Fatalf("create --json output=%q, decode err=%v", out, err)
 	}
 }
 
@@ -390,6 +411,37 @@ func TestAutomationUpdateModelAndEffort(t *testing.T) {
 	}
 }
 
+func TestAutomationContinueSessionFlag(t *testing.T) {
+	cases := []struct {
+		name string
+		args []string
+		want any
+	}{
+		{name: "create fresh by default", args: []string{"create", "--project", "demo", "--name", "Morning", "--prompt", "Review", "--cron", "0 9 * * *", "--timezone", "UTC"}},
+		{name: "create continuing", args: []string{"create", "--project", "demo", "--name", "Morning", "--prompt", "Review", "--cron", "0 9 * * *", "--timezone", "UTC", "--continue-session"}, want: true},
+		{name: "update keeps when omitted", args: []string{"update", "automation-1", "--name", "Renamed"}},
+		{name: "update continuing", args: []string{"update", "automation-1", "--continue-session"}, want: true},
+		{name: "update fresh", args: []string{"update", "automation-1", "--continue-session=false"}, want: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := setConfigEnv(t)
+			server, capture := automationServer(t, http.StatusOK, `{"automation":{"id":"automation-1","displayName":"Morning"}}`)
+			writeRunFileFor(t, cfg, server)
+			if _, stderr, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }, Now: func() time.Time { return time.Now() }}, append([]string{"automation"}, tc.args...)...); err != nil {
+				t.Fatalf("%v: %v stderr=%s", tc.args, err, stderr)
+			}
+			var body map[string]any
+			if err := json.Unmarshal(capture.body, &body); err != nil {
+				t.Fatal(err)
+			}
+			if got, ok := body["continueSession"]; got != tc.want || (tc.want == nil && ok) {
+				t.Fatalf("continueSession=%v (present=%t), want %v: body=%s", got, ok, tc.want, capture.body)
+			}
+		})
+	}
+}
+
 // The daemon owns effort checks: create and update print its refusal as-is.
 func TestAutomationEffortSurfacesDaemonRefusal(t *testing.T) {
 	const refusal = `{"error":"invalid","code":"UNSUPPORTED_EFFORT","message":"unsupported model effort for harness \"aider\": effort is only supported for codex","requestId":"req-1"}`
@@ -417,9 +469,10 @@ func TestAutomationGetPrintsModelAndEffort(t *testing.T) {
 		name, response string
 		want, absent   []string
 	}{
-		{name: "scheduled with both", response: `{"automation":{"id":"automation-1","displayName":"Morning","rrule":"FREQ=DAILY","timezone":"UTC","model":"gpt-5.6-sol","effort":"high"}}`, want: []string{"Model: gpt-5.6-sol\n", "Effort: high\n", "Prompt: "}},
+		{name: "scheduled with both", response: `{"automation":{"id":"automation-1","displayName":"Morning","rrule":"FREQ=DAILY","timezone":"UTC","model":"gpt-5.6-sol","effort":"high"}}`, want: []string{"Model: gpt-5.6-sol\n", "Effort: high\n", "Each run: Starts fresh\n", "Prompt: "}},
 		{name: "called with model only", response: `{"automation":{"id":"automation-1","displayName":"Triage","trigger":"call","hookKey":"k1","model":"sonnet"}}`, want: []string{"Model: sonnet\n"}, absent: []string{"Effort:"}},
 		{name: "unset", response: `{"automation":{"id":"automation-1","displayName":"Morning","rrule":"FREQ=DAILY","timezone":"UTC"}}`, absent: []string{"Model:", "Effort:"}},
+		{name: "called continuing", response: `{"automation":{"id":"automation-1","displayName":"Triage","trigger":"call","hookKey":"k1","continueSession":true}}`, want: []string{"Each run: Continues the last run\n"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -438,6 +491,75 @@ func TestAutomationGetPrintsModelAndEffort(t *testing.T) {
 			for _, absent := range tc.absent {
 				if strings.Contains(out, absent) {
 					t.Fatalf("output=%s, unexpected %q", out, absent)
+				}
+			}
+		})
+	}
+}
+
+// A stored next occurrence is not a promise to dispatch a paused schedule.
+func TestAutomationScheduleDisplay(t *testing.T) {
+	next := time.Date(2026, time.December, 3, 9, 0, 0, 0, time.UTC)
+	nextText := next.Local().Format(time.RFC3339)
+	for _, tc := range []struct {
+		name        string
+		trigger     string
+		enabled     bool
+		wantList    string
+		wantDetails string
+	}{
+		{"paused", "schedule", false, "Paused", "Next run: Paused\n"},
+		{"scheduled", "schedule", true, nextText, "Next run: " + nextText + "\n"},
+		{"called", "call", true, "when called", "Runs: when called at POST /hooks/key\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := setConfigEnv(t)
+			item := automationDTO{
+				ID: "automation-1", ProjectID: "demo", DisplayName: "Morning",
+				Trigger: tc.trigger, Enabled: tc.enabled, NextRunAt: next, HookKey: "key",
+			}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/internal/telemetry/cli-invoked":
+					w.WriteHeader(http.StatusNoContent)
+				case "/api/v1/automations":
+					_ = json.NewEncoder(w).Encode(automationListDTO{Automations: []automationDTO{item}})
+				case "/api/v1/automations/automation-1":
+					_ = json.NewEncoder(w).Encode(automationEnvelopeDTO{Automation: item})
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			t.Cleanup(server.Close)
+			writeRunFileFor(t, cfg, server)
+			deps := Deps{ProcessAlive: func(int) bool { return true }}
+			run := func(args ...string) string {
+				t.Helper()
+				out, stderr, err := executeCLI(t, deps, append([]string{"automation"}, args...)...)
+				if err != nil {
+					t.Fatalf("%v: %v stderr=%s", args, err, stderr)
+				}
+				return out
+			}
+			list := run("list")
+			if !strings.Contains(list, tc.wantList) || (!tc.enabled && strings.Contains(list, nextText)) {
+				t.Errorf("list output = %q; want %q and no next-run time when paused", list, tc.wantList)
+			}
+			details := run("get", item.ID)
+			if !strings.Contains(details, tc.wantDetails) || (!tc.enabled && strings.Contains(details, nextText)) {
+				t.Errorf("get output = %q; want %q and no next-run time when paused", details, tc.wantDetails)
+			}
+			var listed automationListDTO
+			if err := json.Unmarshal([]byte(run("list", "--json")), &listed); err != nil || len(listed.Automations) != 1 {
+				t.Fatalf("list JSON = %#v, err = %v", listed, err)
+			}
+			var detail automationEnvelopeDTO
+			if err := json.Unmarshal([]byte(run("get", item.ID, "--json")), &detail); err != nil {
+				t.Fatal(err)
+			}
+			for _, got := range []automationDTO{listed.Automations[0], detail.Automation} {
+				if got.Enabled != tc.enabled || !got.NextRunAt.Equal(next) || got.Trigger != tc.trigger {
+					t.Errorf("JSON changed schedule state: %#v", got)
 				}
 			}
 		})

@@ -1,6 +1,6 @@
 package pr
 
-import "errors"
+import "github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 // Sentinel errors returned by the PR action service.
 var (

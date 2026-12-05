@@ -64,7 +64,7 @@ describe("ChatWorkspace refused login", () => {
 		const box = screen.getByLabelText("Message the agent");
 		expect(box).toHaveAttribute("aria-readonly", "true");
 		expect(box).not.toHaveAttribute("aria-disabled");
-		expect(box).toHaveAttribute("aria-placeholder", "Message the agent");
+		expect(box).toHaveAttribute("aria-placeholder", "Ask anything, / for skills, @ for context");
 		expect(box).not.toHaveClass("opacity-50");
 		expect(within(band()).getByRole("button", { name: "Log in" })).toBeInTheDocument();
 		// The status is the message's own: it leads one row under the bubble, with the

@@ -7,7 +7,6 @@ import { IS_DEV } from "./is-dev";
 import { captureRendererEvent } from "./telemetry";
 import { captureApiErrorToSentry } from "./sentry";
 import { markApiError, withApiErrorOwnership } from "./reported-errors";
-import { errorIdOf, type ErrorId } from "../../../../packages/shared/telemetry/error-id";
 
 function devApiBaseUrl(): string {
 	return typeof window === "undefined" ? "http://127.0.0.1:3001" : window.location.origin;
@@ -178,6 +177,16 @@ const ROUTE_TEMPLATES = [
 	"/api/v1/sessions/{sessionId}/background-tasks/{taskId}/stop",
 	"/api/v1/sessions/{sessionId}",
 	"/api/v1/sessions/{sessionId}/activity",
+	"/api/v1/sessions/{sessionId}/canvas",
+	"/api/v1/sessions/{sessionId}/canvas/comments",
+	"/api/v1/sessions/{sessionId}/canvas/comments/resolve",
+	"/api/v1/sessions/{sessionId}/canvas/comments/sent",
+	"/api/v1/sessions/{sessionId}/canvas/events",
+	"/api/v1/sessions/{sessionId}/canvas/export",
+	"/api/v1/sessions/{sessionId}/canvas/frames",
+	"/api/v1/sessions/{sessionId}/canvas/frames/delete",
+	"/api/v1/sessions/{sessionId}/canvas/frames/{frameId}",
+	"/api/v1/sessions/{sessionId}/canvas/frames/{frameId}/source",
 	"/api/v1/sessions/{sessionId}/exit-agent",
 	"/api/v1/sessions/{sessionId}/interface-transition",
 	"/api/v1/sessions/{sessionId}/kill",
@@ -502,14 +511,6 @@ export function apiErrorCode(error: unknown): string | undefined {
 		if (typeof body.code === "string" && body.code !== "") return body.code;
 	}
 	return undefined;
-}
-
-/**
- * The error ID from the daemon's error envelope, or from an error thrown with
- * that envelope as its cause: the ten digits naming the place and cause.
- */
-export function apiErrorId(error: unknown): ErrorId | undefined {
-	return errorIdOf(error);
 }
 
 /** Structured recovery metadata from the daemon's stable error envelope. */
