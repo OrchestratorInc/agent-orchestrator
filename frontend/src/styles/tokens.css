@@ -19,39 +19,39 @@
 	/* ── Color scheme hint for native form controls / scrollbars ── */
 	color-scheme: dark;
 
-	/* Near-neutral graphite palette: the default app surfaces use only a trace of blue-gray. */
-	--background: oklch(0.210 0.002 250);
-	--foreground: oklch(0.970 0.002 250);
-	--card: oklch(0.250 0.002 250);
-	--card-foreground: oklch(0.970 0.002 250);
-	--popover: oklch(0.300 0.002 250);
-	--popover-foreground: oklch(0.970 0.002 250);
-	--primary: oklch(0.900 0.002 250);
-	--primary-foreground: oklch(0.210 0.002 250);
-	--secondary: oklch(0.295 0.002 250);
-	--secondary-foreground: oklch(0.970 0.002 250);
-	--muted: oklch(0.295 0.002 250);
-	--muted-foreground: oklch(0.720 0.002 250);
-	--accent: oklch(0.295 0.002 250);
-	--accent-foreground: oklch(0.970 0.002 250);
+	/* Near-neutral graphite with a trace of warmth: the default app surfaces lean warm only slightly. */
+	--background: oklch(0.222 0.002 75);
+	--foreground: oklch(0.970 0.002 85);
+	--card: oklch(0.260 0.002 75);
+	--card-foreground: oklch(0.970 0.002 85);
+	--popover: oklch(0.308 0.002 75);
+	--popover-foreground: oklch(0.970 0.002 85);
+	--primary: oklch(0.905 0.002 85);
+	--primary-foreground: oklch(0.222 0.002 75);
+	--secondary: oklch(0.303 0.002 75);
+	--secondary-foreground: oklch(0.970 0.002 85);
+	--muted: oklch(0.303 0.002 75);
+	--muted-foreground: oklch(0.730 0.003 80);
+	--accent: oklch(0.303 0.002 75);
+	--accent-foreground: oklch(0.970 0.002 85);
 	--destructive: #fb4934; /* Shared Gruvbox red across palettes. */
 	/* Hairlines separate, they do not decorate: below the shadcn dark default of
 	 * 10% so column rules and card edges recede behind content. */
 	--border: oklch(1 0 0 / 7%);
 	--input: oklch(1 0 0 / 4%);
-	--ring: oklch(0.620 0.002 250);
+	--ring: oklch(0.620 0.002 75);
 	--chart-1: oklch(0.84 0 0);
 	--chart-2: oklch(0.6 0 0);
 	--chart-3: oklch(0.48 0 0);
 	--chart-4: oklch(0.4 0 0);
 	--chart-5: oklch(0.29 0 0);
 	--radius: 0.625rem;
-	--sidebar: oklch(0.180 0.002 250);
-	--sidebar-foreground: oklch(0.970 0.002 250);
-	--sidebar-primary: oklch(0.900 0.002 250);
-	--sidebar-primary-foreground: oklch(0.210 0.002 250);
-	--sidebar-accent: oklch(0.295 0.002 250);
-	--sidebar-accent-foreground: oklch(0.970 0.002 250);
+	--sidebar: oklch(0.192 0.002 75);
+	--sidebar-foreground: oklch(0.970 0.002 85);
+	--sidebar-primary: oklch(0.905 0.002 85);
+	--sidebar-primary-foreground: oklch(0.222 0.002 75);
+	--sidebar-accent: oklch(0.303 0.002 75);
+	--sidebar-accent-foreground: oklch(0.970 0.002 85);
 	--sidebar-border: var(--border);
 	--sidebar-ring: oklch(0.62 0 0);
 
@@ -188,6 +188,8 @@
 	--font-size-2xs: 10.5px; /* uppercase meta, board footers */
 	--font-size-xs: 10px; /* micro labels, tight pills */
 	--font-size-nano: 8px; /* smallest chrome text — sidebar search label */
+	--font-size-glyph-xs: 7px; /* count badges on 12px icons */
+	--font-size-glyph: 9px; /* initials in 20px avatars and tiles */
 	--font-size-caption: 11px; /* badges, kanban labels */
 	--font-size-sm-md: 11.5px; /* inspector tabs, status pills */
 	--font-size-sm: 12px; /* secondary chrome / Tailwind text-xs */
@@ -197,6 +199,7 @@
 	--font-size-md: 14px; /* body / Tailwind text-sm */
 	--font-size-subtitle: 15px; /* dialog titles, stat values */
 	--font-size-heading-sm: 17px; /* empty-state headings */
+	--font-size-dialog-title: 18px; /* import and first-run dialog titles */
 	--font-size-heading: 21px; /* dashboard subhead */
 	--font-size-heading-lg: 22px; /* preview mock headings */
 
@@ -221,9 +224,15 @@
 	--tracking-wide-lg: 0.09em;
 	--tracking-wide-xl: 0.12em;
 
-	/* Motion */
-	--duration-fast: 120ms;
-	--duration-normal: 150ms;
+	/* Motion: every UI transition takes one of these steps (DESIGN.md §10).
+	   Loops (pulses, shimmers, sweeps) keep their own rhythm timings. */
+	--duration-quick: 80ms; /* exits, overlay fades */
+	--duration-fast: 120ms; /* hover, colour, icon, small opacity */
+	--duration-normal: 150ms; /* small state changes, menus opening */
+	--duration-moderate: 200ms; /* entries: toasts, rows, accordions */
+	--duration-slow: 250ms; /* larger entries and fades, docks */
+	--duration-panel: 280ms; /* sidebar and shell layout settling */
+	--duration-shell: 200ms; /* Interface v2 sidebars' spring (SHELL_SPRING) and the chrome following it */
 
 	/* State opacity */
 	--opacity-control-disabled: 0.35;
@@ -456,6 +465,8 @@
 	--size-branch-chip: 13rem;
 	--size-inspector-min: 280px;
 	--size-textarea-min: 112px;
+	/* One 24px action + 4px right inset + 4px label clearance. */
+	--size-sidebar-project-actions-single: 32px;
 	/* Two 24px actions + one 6px gap + 4px right inset + 4px label clearance. */
 	--size-sidebar-project-actions: 58px;
 	/* A pinned row adds a third 24px action and its 2px gap. */
@@ -515,6 +526,9 @@
 	--color-border-settings: var(--color-border-welcome-panel);
 	--color-border-settings-menu: var(--color-border-overlay);
 	--font-size-settings-title: 28px;
+	--font-size-import-title: 20px;
+	--font-size-reading: 16px; /* markdown document body */
+	--font-size-composer-input: 16px; /* chat composer textarea */
 	--tracking-settings-title: -0.015em;
 	--tracking-settings-section: 0.06em;
 	--tracking-settings-mono: 0.08em;
@@ -714,20 +728,20 @@
 :root[data-theme="light"] {
 	color-scheme: light;
 
-	--background: oklch(0.985 0 0);
-	--foreground: oklch(0.18 0 0);
-	--card: oklch(1 0 0);
-	--card-foreground: oklch(0.18 0 0);
-	--popover: oklch(1 0 0);
-	--popover-foreground: oklch(0.18 0 0);
-	--primary: oklch(0.24 0 0);
-	--primary-foreground: oklch(0.97 0 0);
-	--secondary: oklch(0.955 0 0);
-	--secondary-foreground: oklch(0.18 0 0);
-	--muted: oklch(0.955 0 0);
-	--muted-foreground: oklch(0.48 0 0);
-	--accent: oklch(0.945 0 0);
-	--accent-foreground: oklch(0.18 0 0);
+	--background: oklch(0.985 0.002 85);
+	--foreground: oklch(0.180 0.002 70);
+	--card: oklch(1.000 0.000 0);
+	--card-foreground: oklch(0.180 0.002 70);
+	--popover: oklch(1.000 0.000 0);
+	--popover-foreground: oklch(0.180 0.002 70);
+	--primary: oklch(0.240 0.002 70);
+	--primary-foreground: oklch(0.970 0.002 85);
+	--secondary: oklch(0.955 0.002 80);
+	--secondary-foreground: oklch(0.180 0.002 70);
+	--muted: oklch(0.955 0.002 80);
+	--muted-foreground: oklch(0.480 0.003 70);
+	--accent: oklch(0.945 0.002 80);
+	--accent-foreground: oklch(0.180 0.002 70);
 	--destructive: #9d0006;
 	/* Translucent like dark: hairlines and input wells are overlays on whatever
 	 * surface they sit on, so a card edge never reads as an opaque gray stroke. */
@@ -739,12 +753,12 @@
 	--chart-3: oklch(0.4 0 0);
 	--chart-4: oklch(0.32 0 0);
 	--chart-5: oklch(0.24 0 0);
-	--sidebar: oklch(0.968 0 0);
-	--sidebar-foreground: oklch(0.18 0 0);
-	--sidebar-primary: oklch(0.24 0 0);
-	--sidebar-primary-foreground: oklch(0.97 0 0);
-	--sidebar-accent: oklch(0.94 0 0);
-	--sidebar-accent-foreground: oklch(0.18 0 0);
+	--sidebar: oklch(0.968 0.002 80);
+	--sidebar-foreground: oklch(0.180 0.002 70);
+	--sidebar-primary: oklch(0.240 0.002 70);
+	--sidebar-primary-foreground: oklch(0.970 0.002 85);
+	--sidebar-accent: oklch(0.940 0.002 80);
+	--sidebar-accent-foreground: oklch(0.180 0.002 70);
 	--sidebar-border: var(--border);
 	--sidebar-ring: oklch(0.64 0 0);
 

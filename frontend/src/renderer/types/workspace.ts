@@ -120,6 +120,12 @@ export type SessionBranchState = {
 	/** The commit the remote branch points at, as last read. */
 	remoteHead?: string;
 	unpushed: number;
+	/**
+	 * Commits the remote branch has that the branch lacks, as of the last fetch
+	 * (someone else pushed, or it was force-moved). A plain push would be
+	 * refused while above zero. Absent from daemons that predate it.
+	 */
+	remoteAhead?: number;
 	/** Short name of the branch commits and behind are counted against, such as "main". Absent when the daemon only knows the base as a commit. */
 	base?: string;
 	/** The exact ref that was read for base, such as "origin/main". */
@@ -147,6 +153,14 @@ export type WorkspaceSession = {
 	terminalGeneration?: string;
 	workspaceId: string;
 	workspaceName: string;
+	/** The bot that started this session, if one did (never set on a bot's own home session). Bot surfaces read it only while Bots Experience is on. */
+	botId?: string;
+	/** A bot's home session: its chat, which lives under the bot, not in session lists. */
+	botHome?: boolean;
+	/** Started by a bot's home session (its parent), so a bot's worker even after the bot is deleted clears `botId`. */
+	botWorker?: boolean;
+	/** The session that started this one, if any. */
+	parentSessionId?: string;
 	title: string;
 	/** Raw issue/task identifier from the daemon. Intake ids are provider-prefixed. */
 	issueId?: string;
@@ -528,7 +542,8 @@ function sessionRecentlyMessagedNewer(a: WorkspaceSession, b: WorkspaceSession):
 }
 
 /** The sidebar's direction-age label and sort share the same timestamp. */
-function sessionLastMessageTimestamp(session: WorkspaceSession): number {
+/** When the person last worked in a session, as the sidebar orders and dates it. */
+export function sessionLastMessageTimestamp(session: WorkspaceSession): number {
 	return (
 		validTimestamp(session.lastInteractionAt) ??
 		validTimestamp(session.lastUserMessageAt) ??
@@ -593,12 +608,6 @@ export function sessionAgentExited(session: WorkspaceSession | undefined): boole
 	return Boolean(session && !session.needsResume && session.activity?.state === "exited" && sessionIsActive(session));
 }
 
-/** Whether a session can accept a Cue from its topbar. The daemon makes the
- * final decision, including whether a command Cue's worktree still exists. */
-export function sessionCueTargetAvailable(session: WorkspaceSession | undefined): boolean {
-	return Boolean(session && sessionIsActive(session) && !session.needsResume && session.activity?.state !== "exited" && session.activity?.state !== "blocked");
-}
-
 export function sessionNeedsAttention(session: WorkspaceSession): boolean {
 	return presentationAttentionZone(session) === "action";
 }
@@ -655,6 +664,11 @@ export type WorkspaceSummary = {
 	 * as a project.
 	 */
 	standaloneAgent?: boolean;
+	/**
+	 * A Cloud project's main repository URL. Local projects leave it unset:
+	 * their origin comes from the daemon's project details.
+	 */
+	repo?: string;
 	/** Local checkout path; empty string for cloud projects (no local folder). */
 	path: string;
 	folderMissing?: boolean;

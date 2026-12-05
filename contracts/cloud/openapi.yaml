@@ -2488,7 +2488,10 @@ paths:
         the worker bootstrap runs again against the existing sandbox; a
         bring-your-own workspace is never recreated. Returns 409
         startup_retry_unavailable when the worker has already checked in or the
-        session is not meant to be running. While the session's work is moving
+        session is not meant to be running, except a session parked with
+        sandbox_unresponsive, which is retried as a fresh start. A worker-reported
+        startup error (see SessionStartupError) is retried with workspace/checkout
+        instead. While the session's work is moving
         to another machine (SESSION_MOVING), its terminal agent is not started
         again; agent/restart abandons the move.
       responses:
@@ -2502,6 +2505,40 @@ paths:
                 properties:
                   session:
                     $ref: "#/components/schemas/Session"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/workspace/checkout:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+    post:
+      operationId: requestWorkspaceCheckout
+      tags: [Workspace]
+      description: >-
+        Asks the session's connected worker to prepare its workspace again: an
+        explicit session-open intent and the Retry for a worker-reported
+        startup error (repository_checkout_failed, working_directory_unusable,
+        working_directory_occupied, project_setup_failed,
+        conversation_restore_failed). The worker acknowledges at once; it
+        retries the checkout and the project's Setup only if they have not
+        completed, and a terminal agent start that failed after the workspace
+        became ready (agent_start_failed) is started again instead. The
+        startup error stays until the worker reports the workspace ready.
+        Answers 409 WORKER_UNAVAILABLE while no worker is connected (a woken
+        session's worker connects shortly after the wake) and 409
+        WORKER_STARTING, with Retry-After, while the worker is still starting.
+      responses:
+        "200":
+          description: The worker took the request.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [requested]
+                properties:
+                  requested:
+                    type: boolean
+                    description: Whether the worker started a checkout or agent start.
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/move/preview:
@@ -8574,6 +8611,10 @@ components:
           $ref: "#/components/schemas/ProjectCoAuthorCommits"
         orchestratorSandboxProvider:
           $ref: "#/components/schemas/ProjectOrchestratorSandboxProvider"
+        sandboxDocker:
+          $ref: "#/components/schemas/ProjectSandboxDocker"
+        agentsCanUseSudo:
+          $ref: "#/components/schemas/ProjectAgentsCanUseSudo"
         trackerIntake:
           $ref: "#/components/schemas/ProjectTrackerIntake"
         source:
@@ -9019,6 +9060,10 @@ components:
           $ref: "#/components/schemas/ProjectCoAuthorCommits"
         orchestratorSandboxProvider:
           $ref: "#/components/schemas/ProjectOrchestratorSandboxProvider"
+        sandboxDocker:
+          $ref: "#/components/schemas/ProjectSandboxDocker"
+        agentsCanUseSudo:
+          $ref: "#/components/schemas/ProjectAgentsCanUseSudo"
         trackerIntake:
           $ref: "#/components/schemas/ProjectTrackerIntake"
     ProjectOrchestratorSandboxProvider:
@@ -9050,6 +9095,25 @@ components:
         Commits a session's agent makes carry a Co-authored-by trailer naming
         the AO GitHub App's bot account, so GitHub shows the App as a
         co-author beside the person the commit is authored as. Defaults to on.
+    ProjectSandboxDocker:
+      type: boolean
+      description: >-
+        Docker inside the project's Coder sandboxes. New projects are created
+        with false; absent, as on a project from before the setting, means on.
+        Read when a sandbox is created, so it applies to new sandboxes. Only
+        the project's creator or an organization owner or admin may change it
+        (Project.canEditSandbox); anyone else gets 403
+        sandbox_settings_forbidden.
+    ProjectAgentsCanUseSudo:
+      type: boolean
+      description: >-
+        The project's agents may run commands as root with sudo. Defaults to
+        off. Saved logins are turned off in a sandbox where agents can use
+        sudo. Read when a session's worker launches, so a change applies to
+        sessions started after it; a running session keeps what it started
+        with. Only the project's creator or an organization owner or admin may
+        change it (Project.canEditSandbox); anyone else gets 403
+        sandbox_settings_forbidden.
     ProjectTrackerIntake:
       type: object
       additionalProperties: false
@@ -9682,6 +9746,16 @@ components:
           description: >-
             True for a standalone agent's project: its owner's one worker
             session, with no orchestrator. Only its owner lists it.
+        canEditSandbox:
+          type: boolean
+          description: >-
+            Whether the caller may change what this project's agents may do
+            in the sandbox (config.sandboxDocker, config.agentsCanUseSudo):
+            the project's creator or an organization owner or admin. Set on
+            the project GET and the settings PATCH responses; absent from
+            older servers and other responses. A settings PATCH that changes
+            either from anyone else is refused whole with 403 and error code
+            sandbox_settings_forbidden.
         config:
           $ref: "#/components/schemas/ProjectConfig"
         createdAt:
@@ -13887,6 +13961,9 @@ components:
             workspace_setup_not_ready (a Coder connection's workspace ready
             check never passed), working_directory_not_durable (the project's
             working folder is outside the Coder connection's durable root),
+            sandbox_unresponsive (a worker that had checked in went silent and
+            every repair of it failed, so AO stopped its compute and parked the
+            session; startup-retry starts it again),
             repository_checkout_failed, working_directory_unusable (also
             reported when the Coder bootstrap cannot prepare the project's
             working folder), working_directory_occupied,

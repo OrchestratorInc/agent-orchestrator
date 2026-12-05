@@ -38,6 +38,7 @@ type automationDTO struct {
 	HookSignatureHeader string   `json:"hookSignatureHeader,omitempty"`
 	HookFilters         []string `json:"hookFilters,omitempty"`
 	HookDedupeKey       string   `json:"hookDedupeKey,omitempty"`
+	ContinueSession     bool     `json:"continueSession"`
 }
 type automationRunSummaryDTO struct {
 	ID           string    `json:"id"`
@@ -76,6 +77,8 @@ type automationCreateDTO struct {
 	TemplateID  string `json:"templateId,omitempty"`
 	Kind        string `json:"kind"`
 	Harness     string `json:"harness,omitempty"`
+	Model       string `json:"model,omitempty"`
+	Effort      string `json:"effort,omitempty"`
 	RRule       string `json:"rrule,omitempty"`
 	Cron        string `json:"cron,omitempty"`
 	Timezone    string `json:"timezone,omitempty"`
@@ -86,6 +89,7 @@ type automationCreateDTO struct {
 	HookSignatureHeader string   `json:"hookSignatureHeader,omitempty"`
 	HookFilters         []string `json:"hookFilters,omitempty"`
 	HookDedupeKey       string   `json:"hookDedupeKey,omitempty"`
+	ContinueSession     *bool    `json:"continueSession,omitempty"`
 }
 type automationUpdateDTO struct {
 	DisplayName *string `json:"displayName,omitempty"`
@@ -93,6 +97,8 @@ type automationUpdateDTO struct {
 	UseCase     *string `json:"useCase,omitempty"`
 	Kind        *string `json:"kind,omitempty"`
 	Harness     *string `json:"harness,omitempty"`
+	Model       *string `json:"model,omitempty"`
+	Effort      *string `json:"effort,omitempty"`
 	RRule       *string `json:"rrule,omitempty"`
 	Cron        *string `json:"cron,omitempty"`
 	Timezone    *string `json:"timezone,omitempty"`
@@ -102,6 +108,7 @@ type automationUpdateDTO struct {
 	HookSignatureHeader *string   `json:"hookSignatureHeader,omitempty"`
 	HookFilters         *[]string `json:"hookFilters,omitempty"`
 	HookDedupeKey       *string   `json:"hookDedupeKey,omitempty"`
+	ContinueSession     *bool     `json:"continueSession,omitempty"`
 }
 
 func newAutomationCommand(ctx *commandContext) *cobra.Command {
@@ -111,9 +118,9 @@ func newAutomationCommand(ctx *commandContext) *cobra.Command {
 }
 
 func newAutomationCreateCommand(ctx *commandContext) *cobra.Command {
-	var project, name, prompt, rrule, cron, timezone, kind, harness, templateID, useCase, hookSecret, hookHeader, dedupeKey string
+	var project, name, prompt, rrule, cron, timezone, kind, harness, model, effort, templateID, useCase, hookSecret, hookHeader, dedupeKey string
 	var filters []string
-	var disabled, whenCalled, jsonOutput bool
+	var disabled, whenCalled, continueSession, jsonOutput bool
 	cmd := &cobra.Command{Use: "create", Short: "Create a recurring or called automation", Args: usageArgs(cobra.NoArgs), RunE: func(cmd *cobra.Command, _ []string) error {
 		if strings.TrimSpace(project) == "" || strings.TrimSpace(name) == "" || strings.TrimSpace(prompt) == "" {
 			return usageError{errors.New("--project, --name, and --prompt are required")}
@@ -137,8 +144,11 @@ func newAutomationCreateCommand(ctx *commandContext) *cobra.Command {
 			return err
 		}
 		enabled := !disabled
-		body := automationCreateDTO{TemplateID: templateID, UseCase: useCase, ProjectID: project, DisplayName: name, Prompt: prompt, Kind: kind, Harness: harness, RRule: rrule, Cron: cron, Timezone: timezone, Enabled: &enabled,
+		body := automationCreateDTO{TemplateID: templateID, UseCase: useCase, ProjectID: project, DisplayName: name, Prompt: prompt, Kind: kind, Harness: harness, Model: strings.TrimSpace(model), Effort: strings.TrimSpace(effort), RRule: rrule, Cron: cron, Timezone: timezone, Enabled: &enabled,
 			Trigger: trigger, HookSecret: hookSecret, HookSignatureHeader: hookHeader, HookFilters: filters, HookDedupeKey: dedupeKey}
+		if continueSession {
+			body.ContinueSession = &continueSession
+		}
 		var response automationEnvelopeDTO
 		if err := ctx.postJSON(cmd.Context(), "automations", body, &response); err != nil {
 			return err
@@ -151,7 +161,11 @@ func newAutomationCreateCommand(ctx *commandContext) *cobra.Command {
 			_, err := fmt.Fprintf(cmd.OutOrStdout(), "created automation %s (%s), runs on POST /hooks/%s at this machine's Remote access address\n", a.ID, a.DisplayName, a.HookKey)
 			return err
 		}
-		_, err := fmt.Fprintf(cmd.OutOrStdout(), "created automation %s (%s), next run %s\n", a.ID, a.DisplayName, formatAutomationTime(a.NextRunAt))
+		when := automationWhen(a)
+		if a.Enabled {
+			when = "next run " + when
+		}
+		_, err := fmt.Fprintf(cmd.OutOrStdout(), "created automation %s (%s), %s\n", a.ID, a.DisplayName, when)
 		return err
 	}}
 	cmd.Flags().StringVar(&templateID, "template-id", "custom", "Starter template origin")
@@ -164,9 +178,11 @@ func newAutomationCreateCommand(ctx *commandContext) *cobra.Command {
 	cmd.Flags().StringVar(&timezone, "timezone", "", "IANA timezone (defaults to local zone when available)")
 	cmd.Flags().StringVar(&kind, "kind", "worker", "Session kind: worker or orchestrator")
 	cmd.Flags().StringVar(&harness, "harness", "", "Agent harness (empty uses project default)")
+	addModelEffortFlags(cmd, &model, &effort)
 	cmd.Flags().BoolVar(&disabled, "disabled", false, "Create disabled")
 	addHookFlags(cmd, &hookSecret, &hookHeader, &filters, &dedupeKey)
 	cmd.Flags().BoolVar(&whenCalled, "when-called", false, "Run when a POST reaches /hooks/<key> instead of on a schedule")
+	cmd.Flags().BoolVar(&continueSession, "continue-session", false, "Send each run's prompt to the last run's chat instead of starting a new session")
 	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")
 	return cmd
 }
@@ -190,9 +206,36 @@ func addHookFlags(cmd *cobra.Command, secret, header *string, filters *[]string,
 	cmd.Flags().StringVar(dedupeKey, "dedupe-key", "", "Template that names one delivery, such as {{headers.X-GitHub-Delivery}}")
 }
 
+func addModelEffortFlags(cmd *cobra.Command, model, effort *string) {
+	cmd.Flags().StringVar(model, "model", "", "Agent model for each run (e.g. sonnet, gpt-5.6-sol); empty uses the agent default")
+	cmd.Flags().StringVar(effort, "effort", "", "Reasoning effort for each run (e.g. low, medium, high); empty uses the agent/model default")
+}
+
+// automationModelLines lists the model and effort an automation pins, if any.
+func automationModelLines(a automationDTO) string {
+	out := ""
+	if a.Model != "" {
+		out += "Model: " + a.Model + "\n"
+	}
+	if a.Effort != "" {
+		out += "Effort: " + a.Effort + "\n"
+	}
+	return out
+}
+
+func automationEachRun(a automationDTO) string {
+	if a.ContinueSession {
+		return "Continues the last run"
+	}
+	return "Starts fresh"
+}
+
 func automationWhen(a automationDTO) string {
 	if a.Trigger == "call" {
 		return "when called"
+	}
+	if !a.Enabled {
+		return "Paused"
 	}
 	return formatAutomationTime(a.NextRunAt)
 }
@@ -262,7 +305,7 @@ func newAutomationGetCommand(ctx *commandContext) *cobra.Command {
 		}
 		a := response.Automation
 		if a.Trigger == "call" {
-			out := fmt.Sprintf("%s\nProject: %s\nRuns: when called at POST /hooks/%s\nEnabled: %t\n", a.DisplayName, a.ProjectID, a.HookKey, a.Enabled)
+			out := fmt.Sprintf("%s\nProject: %s\nRuns: when called at POST /hooks/%s\nEnabled: %t\nEach run: %s\n", a.DisplayName, a.ProjectID, a.HookKey, a.Enabled, automationEachRun(a)) + automationModelLines(a)
 			if a.HookSecretSet {
 				out += "Signature header: " + a.HookSignatureHeader + "\n"
 			} else {
@@ -277,7 +320,7 @@ func newAutomationGetCommand(ctx *commandContext) *cobra.Command {
 			_, err := fmt.Fprint(cmd.OutOrStdout(), out+"Prompt: "+a.Prompt+"\n")
 			return err
 		}
-		_, err := fmt.Fprintf(cmd.OutOrStdout(), "%s\nProject: %s\nSchedule: %s (%s)\nEnabled: %t\nNext run: %s\nPrompt: %s\n", a.DisplayName, a.ProjectID, a.RRule, a.Timezone, a.Enabled, formatAutomationTime(a.NextRunAt), a.Prompt)
+		_, err := fmt.Fprintf(cmd.OutOrStdout(), "%s\nProject: %s\nSchedule: %s (%s)\nEnabled: %t\nNext run: %s\nEach run: %s\n%sPrompt: %s\n", a.DisplayName, a.ProjectID, a.RRule, a.Timezone, a.Enabled, automationWhen(a), automationEachRun(a), automationModelLines(a), a.Prompt)
 		return err
 	}}
 	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")
@@ -285,9 +328,9 @@ func newAutomationGetCommand(ctx *commandContext) *cobra.Command {
 }
 
 func newAutomationUpdateCommand(ctx *commandContext) *cobra.Command {
-	var name, prompt, rrule, cron, timezone, kind, harness, useCase, hookSecret, hookHeader, dedupeKey string
+	var name, prompt, rrule, cron, timezone, kind, harness, model, effort, useCase, hookSecret, hookHeader, dedupeKey string
 	var filters []string
-	var enabled, jsonOutput bool
+	var enabled, continueSession, jsonOutput bool
 	cmd := &cobra.Command{Use: "update <id>", Short: "Update an automation", Args: usageArgs(cobra.ExactArgs(1)), RunE: func(cmd *cobra.Command, args []string) error {
 		body := automationUpdateDTO{}
 		changed := false
@@ -306,6 +349,8 @@ func newAutomationUpdateCommand(ctx *commandContext) *cobra.Command {
 		stringFlag("timezone", timezone, &body.Timezone)
 		stringFlag("kind", kind, &body.Kind)
 		stringFlag("harness", harness, &body.Harness)
+		stringFlag("model", strings.TrimSpace(model), &body.Model)
+		stringFlag("effort", strings.TrimSpace(effort), &body.Effort)
 		if err := readHookSecret(ctx, cmd, &hookSecret); err != nil {
 			return err
 		}
@@ -319,6 +364,10 @@ func newAutomationUpdateCommand(ctx *commandContext) *cobra.Command {
 		}
 		if cmd.Flags().Changed("enabled") {
 			body.Enabled = &enabled
+			changed = true
+		}
+		if cmd.Flags().Changed("continue-session") {
+			body.ContinueSession = &continueSession
 			changed = true
 		}
 		if !changed {
@@ -345,7 +394,10 @@ func newAutomationUpdateCommand(ctx *commandContext) *cobra.Command {
 	cmd.Flags().StringVar(&timezone, "timezone", "", "IANA timezone")
 	cmd.Flags().StringVar(&kind, "kind", "", "Session kind")
 	cmd.Flags().StringVar(&harness, "harness", "", "Harness; empty uses project default")
+	cmd.Flags().StringVar(&model, "model", "", "New agent model; \"\" clears it back to the agent default")
+	cmd.Flags().StringVar(&effort, "effort", "", "New reasoning effort; \"\" clears it back to the agent/model default")
 	cmd.Flags().BoolVar(&enabled, "enabled", true, "Enable or disable future dispatch")
+	cmd.Flags().BoolVar(&continueSession, "continue-session", true, "Send each run's prompt to the last run's chat; --continue-session=false starts each run fresh")
 	addHookFlags(cmd, &hookSecret, &hookHeader, &filters, &dedupeKey)
 	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")
 	return cmd

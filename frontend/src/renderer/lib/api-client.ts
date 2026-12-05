@@ -282,6 +282,10 @@ const EXPECTED_API_ERROR_CODES = new Set([
 	"HOST_IDENTITY_UNVERIFIED",
 	"CODEX_ACCOUNT_MANAGEMENT_UNAVAILABLE",
 	"SHELL_TERMINAL_NOT_FOUND",
+	// A page or pull request its host would not return to a link hover. The
+	// daemon keeps these 502s out of its own Sentry too.
+	"LINK_PREVIEW_FETCH_FAILED",
+	"PR_PREVIEW_FETCH_FAILED",
 ]);
 
 // Conversation probes that 409 while the chat controller is not ready.

@@ -228,7 +228,7 @@ func (o hibernateOptions) enabled(s *Service) bool {
 // provider confirms it has no background work.
 func (o hibernateOptions) eligible(s *Service, rec domain.SessionRecord) bool {
 	candidate := rec
-	if (o.forUpdate || o.versionRefresh) && candidate.Kind == domain.KindOrchestrator {
+	if (o.forUpdate || o.versionRefresh) && (candidate.Kind == domain.KindOrchestrator || candidate.Kind == domain.KindBot) {
 		// Idle hibernation keeps orchestrators running. An update or a move to
 		// a new release stops them only to start them again, so they go too,
 		// under the same turn, queue and approval checks.
@@ -702,7 +702,7 @@ func (s *Service) wakeHibernated(ctx context.Context, id domain.SessionID) error
 		s.wakeMu.Unlock()
 		return resultErr
 	}
-	wakeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 60*time.Second)
+	wakeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ports.ChatStartLimit)
 	defer cancel()
 	if err := s.wakeChat(wakeCtx, id); err != nil {
 		return finish(err)
