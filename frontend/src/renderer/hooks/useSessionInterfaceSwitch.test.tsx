@@ -212,6 +212,18 @@ describe("useSessionInterfaceSwitch Cloud handoff", () => {
 		expect((result.current.switchControl as SwitchControl)?.props.children.props.transition).toBeDefined();
 	});
 
+	it("shows a shared Cloud session's guest a running account move, without cancel or a switch", () => {
+		mocks.status = accountMove("chat", "target_starting");
+		const { result } = renderHook(() => useSessionInterfaceSwitch("session-1", {
+			...cloudSession, mode: "chat", cloud: { orgId: "org-1", shared: true },
+		}, { orgId: "org-1" }));
+		const control = (result.current.switchControl as SwitchControl)?.props.children.props;
+		expect((control?.transition as SessionInterfaceTransition | undefined)?.targetAccountId).toBe("acct-b");
+		expect(control?.onCancel).toBeUndefined();
+		expect(result.current.switchAction).toBeFalsy();
+		expect(result.current.cloudLoader).toBe(false);
+	});
+
 	it("falls back to the source interface when a switch fails after it was shown", () => {
 		mocks.status = {
 			supported: true,

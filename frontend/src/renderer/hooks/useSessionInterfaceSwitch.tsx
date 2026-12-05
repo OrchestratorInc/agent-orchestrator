@@ -470,7 +470,11 @@ export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceS
 	const showStatus = cloudDrainWaiting || ((!isCloud || accountMove) && activeTransition);
 	const cancelRefused = isCloud && !cloudCreator &&
 		Boolean(agentSwitchTarget(interfaceSwitch.transition) || interfaceSwitch.transition?.targetAccountId);
-	const switchControl = session && showAction ? <span className="group inline-flex shrink-0"><SessionInterfaceSwitchButton
+	// A running account move shows its progress to everyone who sees the session,
+	// as a local one does, including a guest who may not start a switch. Starting
+	// one is still offered only by showAction, and cancel only to the creator.
+	const accountMoveProgress = Boolean(isCloud && cloudEnabled && accountMove && activeTransition);
+	const switchControl = session && (showAction || accountMoveProgress) ? <span className="group inline-flex shrink-0"><SessionInterfaceSwitchButton
 		target={target}
 		mayStartFresh={session.provider === "hermes"}
 		supported={showStatus || (Boolean(interfaceSwitch.status?.supported) && (isCloud || !chatLeaveLocked))}
