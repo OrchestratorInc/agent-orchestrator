@@ -109,7 +109,7 @@ import { PRTabChip, PRTabPane } from "./PRTabPane";
 import { activatePRTab, closePRTab, deactivatePRTab, prTabKey, prTabUrl, usePRTabs, type PRTabsState } from "../lib/pr-tabs";
 import { usePRViewEnabled } from "../lib/pr-view";
 import { modularSidebarEnabled, useModularSidebarEnabled } from "../lib/modular-sidebar";
-import { sessionPRDisplaySummaries } from "../lib/pr-display";
+import { samePRUrl, sessionPRDisplaySummaries } from "../lib/pr-display";
 import { useSessionScmSummary } from "../hooks/useSessionScmSummary";
 import type { ArtifactOpenRequest } from "./SessionArtifactsView";
 import { SessionTopbarActions } from "./SessionTopbarActions";
@@ -945,8 +945,9 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const sessionPRUrls = session && prSummaries ? sessionPRDisplaySummaries(session, prSummaries).map((pr) => pr.url).join("\n") : undefined;
 	useEffect(() => {
 		if (sessionPRUrls === undefined) return;
-		const urls = new Set(sessionPRUrls.split("\n"));
-		for (const url of prTabs.open) if (!urls.has(url)) closePRTab(uiSessionId, url);
+		// The list knows a PR by its canonical URL; a tab may hold another spelling of it.
+		const urls = sessionPRUrls.split("\n");
+		for (const url of prTabs.open) if (!urls.some((listed) => samePRUrl(listed, url))) closePRTab(uiSessionId, url);
 	}, [prTabs.open, sessionPRUrls, uiSessionId]);
 	const [dirtyFilesBySession, setDirtyFilesBySession] = useState<Record<string, Record<string, true>>>({});
 	const dirtyFiles = dirtyFilesBySession[uiSessionId] ?? {};

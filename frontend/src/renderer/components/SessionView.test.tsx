@@ -1262,6 +1262,25 @@ describe("SessionView", () => {
 		}
 	});
 
+	it("keeps the tab of a listed PR opened under another spelling of its URL, and closes an unlisted PR's", async () => {
+		useUiStore.setState({ developerMode: true, prView: true });
+		const url = "https://github.com/acme/app/pull/9";
+		const defaultGet = reviewGetMock.getMockImplementation()!;
+		reviewGetMock.mockImplementation(async (path: string, ...args: unknown[]) => path === "/api/v1/sessions/{sessionId}/pr"
+			? { data: { prs: [prSummaryFixture(9, url)], linkedPrs: [] }, error: undefined }
+			: defaultGet(path, ...args));
+		try {
+			openPRTab("sess-1", "https://github.com/acme/app/pull/8");
+			openPRTab("sess-1", "https://github.com/acme/app/issues/9?notification_referrer_id=1");
+			render(<SessionView sessionId="sess-1" />);
+			// The summary names PR #9 by its own spelling; the tab holding another stays.
+			expect(await screen.findByRole("tab", { name: /^#9\b/ })).toBeInTheDocument();
+			await waitFor(() => expect(screen.getAllByRole("button", { name: /^Close (#|Loading pull request)/ })).toHaveLength(1));
+		} finally {
+			resetPRTabs();
+		}
+	});
+
 	it("keeps a PR's tab mounted behind the others, so coming back finds it as it was", () => {
 		// A PR's tab is part of the PR view, a Developer mode preview.
 		useUiStore.setState({ developerMode: true, prView: true });

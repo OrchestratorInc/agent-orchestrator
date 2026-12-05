@@ -1,4 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { prStackQueryKey } from "../hooks/usePRStack";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -96,8 +97,9 @@ function cloudSession(overrides: Partial<NonNullable<WorkspaceSession["cloud"]>>
 	};
 }
 
-function renderCloudPR(pr: CloudCpPullRequestSummary, session = cloudSession()) {
+function renderCloudPR(pr: CloudCpPullRequestSummary, session = cloudSession(), seed?: (client: QueryClient) => void) {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+	seed?.(client);
 	const summary: SessionPRSummary = cloudPRSummaryToSessionPRSummary(pr, true);
 	client.setQueryData(["cloud-session-scm-summary", BASE_URL, "org-1", "sess-1"], { prs: [summary], linkedPrs: [] });
 	render(
@@ -419,6 +421,18 @@ describe("a Cloud PR's view where the control plane serves the PR view", () => {
 	it("leaves a guest's pill a label: the owner changes it", () => {
 		const pane = renderCloudPR(cloudPR(), cloudSession({ shared: true }));
 		expect(pane.getByTestId("pr-state").tagName).toBe("SPAN");
+	});
+
+	it("merges on its own through the control plane, whatever stack a local view of the same URL cached", async () => {
+		const layer = (number: number) => ({
+			ci: "passing", headBranch: `layer-${number}`, headSha: `head-${number}`, mergeability: "mergeable", number, reviewDecision: "none", state: "open", title: `Layer ${number}`, url: `https://github.com/acme/app/pull/${number}`,
+		});
+		const pane = renderCloudPR(cloudPR(), cloudSession(), (client) => client.setQueryData(prStackQueryKey(PR_URL), {
+			stack: { baseBranch: "main", layers: [layer(6), { ...layer(7), url: PR_URL, headSha: "head-7" }], number: 40, open: true, url: "https://github.com/acme/app/stack/40" },
+		}));
+		await userEvent.click(pane.getByRole("button", { name: "Squash and merge: PR #7" }));
+		await waitFor(() => expect(cloudMock.mergePullRequest).toHaveBeenCalledWith("org-1", "sess-1", 7, PR_URL, "head-7", { method: "squash" }));
+		expect(pane.queryByText(/Merge through/)).not.toBeInTheDocument();
 	});
 
 	it("merges with the method picked in its menu", async () => {

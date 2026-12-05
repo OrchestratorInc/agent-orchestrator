@@ -330,7 +330,8 @@ export function PRActionButton({ canMerge, cloud, git, hostId, pr, sessionId }: 
 	const viaQueue = pr.mergeQueueRequired === true;
 	// Stacks are the local daemon's; a Cloud PR has none to land.
 	const stackQuery = usePRStack(pr, hostId, !cloud && (pr.state === "open" || pr.state === "draft"));
-	const stack = stackQuery.data?.stack;
+	// A Cloud PR has no local stack, even when a local view cached one under the same key.
+	const stack = cloud ? undefined : stackQuery.data?.stack;
 	const landing = stackLayersToLand(stack, pr.number);
 
 	const merge = useMutation({
