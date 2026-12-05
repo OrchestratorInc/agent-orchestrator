@@ -121,3 +121,35 @@ func TestUsageBrowserToolsCountEveryToolInOneCommand(t *testing.T) {
 		t.Fatalf("batches = %+v, %v; want one playwright_script alongside ao browser", batches, err)
 	}
 }
+
+// An ACP tool call starts without its input; the command arrives in an update.
+func TestUsageBrowserToolsCountACommandNamedOnlyInAnUpdate(t *testing.T) {
+	s := sqlitetest.MustOpenAt(t, t.TempDir())
+	ctx := context.Background()
+	seedProject(t, s, "project")
+	s.SetUsageTelemetryAllowed(func() bool { return true })
+	session, err := s.CreateSession(ctx, sampleRecord("project"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	conversation, err := s.CreateConversation(ctx, "conv", domain.ConversationScopeSession, "project", session.ID, testNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	upsert := func(id string, status domain.ActivityStatus, summary, detail string) {
+		t.Helper()
+		if err := s.UpsertActivity(ctx, conversation.ID, "turn", domain.ConversationActivity{
+			ID: id, Kind: domain.ActivityKindCommand, Status: status,
+			Summary: summary, Detail: []byte(detail), ProviderItemID: "toolu_1",
+		}, testNow); err != nil {
+			t.Fatal(err)
+		}
+	}
+	upsert("a1", domain.ActivityStatusRunning, "Terminal", `{"protocol":"acp","toolKind":"execute"}`)
+	upsert("a2", domain.ActivityStatusRunning, "npx --yes playwright --version", `{"protocol":"acp","command":"npx --yes playwright --version"}`)
+	upsert("a3", domain.ActivityStatusCompleted, "npx --yes playwright --version", `{"protocol":"acp","command":"npx --yes playwright --version"}`)
+	batches, err := s.DrainUsageBrowserTools(ctx, 1000, false, "install-one")
+	if err != nil || len(batches) != 1 || batches[0].Family != "playwright_script" || batches[0].Count != 1 {
+		t.Fatalf("batches = %+v, %v; want playwright_script counted once", batches, err)
+	}
+}

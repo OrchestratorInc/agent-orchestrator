@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -27,13 +28,40 @@ type UsageBrowserToolBatch struct {
 
 // recordUsageBrowserTool counts a newly stored chat activity that is browser
 // use, once per family it used, by family only. It runs inside the activity
-// insert, so a replayed or updated activity is not counted again. Standalone
-// sessions are excluded.
+// insert, so a replayed activity is not counted again. Standalone sessions are
+// excluded.
 func (s *Store) recordUsageBrowserTool(ctx context.Context, db gen.DBTX, conversationID string, activity domain.ConversationActivity, now time.Time) error {
 	if !s.usageAllowed() {
 		return nil
 	}
-	for _, family := range telemetrymeta.BrowserToolUses(activity.Kind, activity.Summary, activity.Detail) {
+	return s.countUsageBrowserFamilies(ctx, db, conversationID,
+		telemetrymeta.BrowserToolUses(activity.Kind, activity.Summary, activity.Detail), now)
+}
+
+// recordUsageBrowserToolUpdate counts the families an update to a stored
+// activity shows that its stored content did not: a provider can name the
+// tool or command only once the call is under way. An update that repeats
+// what is stored (a replay) counts nothing.
+func (s *Store) recordUsageBrowserToolUpdate(ctx context.Context, db gen.DBTX, conversationID string, storedKind domain.ActivityKind, storedSummary, storedDetail string, activity domain.ConversationActivity, now time.Time) error {
+	if !s.usageAllowed() {
+		return nil
+	}
+	kind := activity.Kind
+	if kind == "" {
+		kind = storedKind
+	}
+	before := telemetrymeta.BrowserToolUses(storedKind, storedSummary, []byte(storedDetail))
+	var added []string
+	for _, family := range telemetrymeta.BrowserToolUses(kind, activity.Summary, activity.Detail) {
+		if !slices.Contains(before, family) {
+			added = append(added, family)
+		}
+	}
+	return s.countUsageBrowserFamilies(ctx, db, conversationID, added, now)
+}
+
+func (s *Store) countUsageBrowserFamilies(ctx context.Context, db gen.DBTX, conversationID string, families []string, now time.Time) error {
+	for _, family := range families {
 		_, err := db.ExecContext(ctx, `INSERT INTO usage_browser_tool_counts (session_id, family, count, first_at)
 			SELECT c.session_id, ?, 1, ? FROM conversations c JOIN sessions s ON s.id = c.session_id
 			WHERE c.id = ? AND s.project_id IS NOT NULL
