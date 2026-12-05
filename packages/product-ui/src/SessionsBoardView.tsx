@@ -686,6 +686,7 @@ function BoardPullRequestGroup({
 								ariaLabel={`${pr.commentCount} comments on PR #${pr.number}`}
 								className={cn("ml-auto inline-flex shrink-0 items-center gap-1 text-xs tabular-nums text-muted-foreground", linkClassName)}
 								href={pr.url}
+								section="comments"
 								stopPropagation
 							>
 								<MessageSquareIcon aria-hidden="true" className="size-icon-2xs" />

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -51,8 +52,17 @@ type appState struct {
 }
 
 type startOptions struct {
-	json bool
+	json   bool
+	noWait bool
 }
+
+// startDaemonWait bounds how long `ao start` waits, after opening the app, for
+// the app's daemon to answer /readyz. The app starts the daemon itself, so the
+// wait only tells the caller whether the next `ao` command will work.
+const startDaemonWait = 30 * time.Second
+
+// startDaemonPoll is the gap between readiness checks during that wait.
+const startDaemonPoll = 500 * time.Millisecond
 
 // startResult is the JSON shape emitted with --json: what `ao start` resolved,
 // whether it fetched, whether it opened, and the resulting bundle path.
@@ -61,6 +71,11 @@ type startResult struct {
 	Fetched  bool   `json:"fetched"`
 	Opened   bool   `json:"opened"`
 	AppPath  string `json:"appPath"`
+	// Daemon is the daemon state after the app was opened (ready, stopped,
+	// not_ready, ...), omitted with --no-wait or when the app did not open.
+	Daemon string `json:"daemon,omitempty"`
+	// DaemonError is the last readiness error when the daemon is not ready.
+	DaemonError string `json:"daemonError,omitempty"`
 }
 
 func newStartCommand(ctx *commandContext) *cobra.Command {
@@ -77,7 +92,8 @@ func newStartCommand(ctx *commandContext) *cobra.Command {
 			return ctx.runStart(cmd.Context(), cmd, opts)
 		},
 	}
-	cmd.Flags().BoolVar(&opts.json, "json", false, "Output start result as JSON")
+	cmd.Flags().BoolVar(&opts.json, "json", false, "Output start result as JSON (still waits up to 30s for the daemon; add --no-wait to return at once)")
+	cmd.Flags().BoolVar(&opts.noWait, "no-wait", false, "Exit right after opening the app instead of waiting for its daemon to be ready")
 	return cmd
 }
 
@@ -109,21 +125,130 @@ func (c *commandContext) runStart(ctx context.Context, cmd *cobra.Command, opts 
 		}
 	}
 
-	opened, err := c.openApp(ctx, appPath)
+	// npm-bootstrap means `ao start` itself downloaded the app. An app that was
+	// already installed (Homebrew cask, dmg, installer) detects its own source;
+	// passing npm-bootstrap for it recorded every cask install as npm.
+	installedVia := ""
+	if res.Fetched || downloadedByStart(appPath) {
+		installedVia = "npm-bootstrap"
+	}
+	opened, err := c.openApp(ctx, appPath, installedVia)
 	if err != nil {
 		return err
 	}
 	res.Opened = opened
 
+	var daemon daemonStatus
+	var waitedFor time.Duration
+	waited := opened && !opts.noWait
+	if waited {
+		began := c.deps.Now()
+		daemon = c.waitForDaemonReady(ctx, startDaemonWait)
+		waitedFor = c.deps.Now().Sub(began).Round(time.Second)
+		// A cancelled wait says nothing about the daemon, in JSON as in text.
+		if ctx.Err() == nil {
+			res.Daemon = string(daemon.State)
+			res.DaemonError = daemon.Error
+		}
+	}
+
 	if opts.json {
 		return writeJSON(out, res)
 	}
 
-	c.printDeprecationNotice(out)
+	// "Opened the app" is only true after a launch; the npm notice applies
+	// either way.
+	if kind := c.cliInstallKind(); opened || kind == "npm" {
+		c.printDeprecationNotice(out, kind)
+	}
 	if !opened {
 		c.printManualOpen(out, appPath)
 	}
+	// A cancelled wait (the caller gave up) says nothing about the daemon.
+	if waited && ctx.Err() == nil {
+		printStartDaemonStatus(out, daemon, waitedFor)
+	}
 	return nil
+}
+
+// waitForDaemonReady polls the daemon the app starts until it is ready, the
+// budget runs out, or ctx ends, and returns the last observed status. An
+// inspection error is reported as a stopped daemon with that error.
+func (c *commandContext) waitForDaemonReady(ctx context.Context, budget time.Duration) daemonStatus {
+	deadline := c.deps.Now().Add(budget)
+	for {
+		st, err := c.inspectDaemon(ctx)
+		if err != nil {
+			st = daemonStatus{State: stateStopped, Error: err.Error()}
+		}
+		if st.State == stateReady || ctx.Err() != nil || !c.deps.Now().Before(deadline) {
+			return st
+		}
+		c.deps.Sleep(startDaemonPoll)
+	}
+}
+
+// printStartDaemonStatus tells the caller whether the daemon behind the app is
+// ready, and when it is not, what state it is in and what to run next, so an
+// `ao start` that opened the app but left the daemon stopped is not silent.
+func printStartDaemonStatus(w io.Writer, st daemonStatus, waited time.Duration) {
+	if st.State == stateReady {
+		_, _ = fmt.Fprintf(w, "Orchestrator is running; its daemon is ready on port %d.\n", st.Port)
+		return
+	}
+	reason := string(st.State)
+	if st.Error != "" {
+		reason += ": " + st.Error
+	}
+	_, _ = fmt.Fprintf(w, "The app is open, but its daemon is not ready after %s (%s).\n"+
+		"If the app window is asking for something, answer it there. Then run `ao status` to check the daemon, or `ao doctor` to see why it stays down.\n",
+		waited, reason)
+}
+
+// cliInstallKind reports where the running `ao` came from: "npm" for the
+// frozen @aoagents/ao package, "app" for the copy bundled inside the desktop
+// app (which the Homebrew cask and Settings' "Link" put on PATH as a symlink),
+// or "" when the path tells neither.
+func (c *commandContext) cliInstallKind() string {
+	exe, err := c.deps.Executable()
+	if err != nil || exe == "" {
+		return ""
+	}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = resolved
+	}
+	return cliInstallKindForPath(exe)
+}
+
+func cliInstallKindForPath(exe string) string {
+	p := strings.ReplaceAll(exe, `\`, "/")
+	switch {
+	case strings.Contains(p, "/node_modules/"):
+		return "npm"
+	case strings.Contains(p, ".app/Contents/Resources/daemon/"),
+		strings.Contains(strings.ToLower(p), "/resources/daemon/"):
+		return "app"
+	default:
+		return ""
+	}
+}
+
+// downloadedByStart reports whether appPath is where an earlier `ao start`
+// put the app it downloaded (macOS staging bundle, Linux AppImage), both under
+// the Orchestrator state dir. A first launch can fail after the download; the
+// next run then finds that copy already there and must still say npm-bootstrap.
+// Windows installs to the same per-user path as the installer, so it cannot
+// tell and relies on res.Fetched alone.
+func downloadedByStart(appPath string) bool {
+	if appPath == "" || runtime.GOOS == "windows" {
+		return false
+	}
+	stateDir, err := aoStateDir()
+	if err != nil {
+		return false
+	}
+	rel, err := filepath.Rel(filepath.Clean(stateDir), filepath.Clean(appPath))
+	return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // resolveApp returns the path to a usable desktop bundle, or "" when none is
@@ -683,14 +808,23 @@ func downloadURL(asset string) string {
 }
 
 // openApp launches the resolved bundle detached and reports whether it launched
-// (spec §6.5). It passes --installed-via=npm-bootstrap so the app can record the
-// install source in its marker. It never waits on the app. A launch failure
-// returns (false, nil) so the caller falls back to manual-open instructions.
-func (c *commandContext) openApp(ctx context.Context, appPath string) (bool, error) {
+// (spec §6.5). A non-empty installedVia is passed as --installed-via=<value> so
+// the app can record the install source in its marker on first creation. It
+// never waits on the app. A launch failure returns (false, nil) so the caller
+// falls back to manual-open instructions.
+func (c *commandContext) openApp(ctx context.Context, appPath, installedVia string) (bool, error) {
+	var appArgs []string
+	if installedVia != "" {
+		appArgs = []string{"--installed-via=" + installedVia}
+	}
 	switch runtime.GOOS {
 	case "darwin":
 		// `open` returns immediately; --args forwards the rest to the app.
-		if out, err := c.deps.CommandOutput(ctx, "open", appPath, "--args", "--installed-via=npm-bootstrap"); err != nil {
+		openArgs := []string{appPath}
+		if len(appArgs) > 0 {
+			openArgs = append(openArgs, append([]string{"--args"}, appArgs...)...)
+		}
+		if out, err := c.deps.CommandOutput(ctx, "open", openArgs...); err != nil {
 			return false, fmt.Errorf("open %s: %w: %s", appPath, err, out)
 		}
 		return true, nil
@@ -704,7 +838,7 @@ func (c *commandContext) openApp(ctx context.Context, appPath string) (bool, err
 		// launch failures appear, append "--no-sandbox" as the follow-up.
 		err := c.deps.StartProcess(processStartConfig{
 			Path: appPath,
-			Args: []string{"--installed-via=npm-bootstrap"},
+			Args: appArgs,
 		})
 		if err != nil {
 			// Treat a launch failure as "not opened" so the caller prints the
@@ -717,12 +851,20 @@ func (c *commandContext) openApp(ctx context.Context, appPath string) (bool, err
 	}
 }
 
-// printDeprecationNotice explains the new role of the npm `ao` binary. Keep it
-// honest: Track B (live auto-update) is not done, so it does not promise it.
-func (c *commandContext) printDeprecationNotice(w io.Writer) {
-	_, _ = fmt.Fprint(w, "Agent Orchestrator is now a desktop app, and the npm `ao` is just its launcher.\n"+
-		"The app is distributed from the website and GitHub Releases; it owns the daemon and updates itself.\n"+
-		"You can keep running `ao start` to fetch (if needed) and open it.\n")
+// printDeprecationNotice explains the role of the running `ao` binary. Only the
+// npm package is "just a launcher"; the copy bundled with the app (and linked
+// onto PATH by the Homebrew cask) is the full CLI for that app's daemon.
+func (c *commandContext) printDeprecationNotice(w io.Writer, kind string) {
+	switch kind {
+	case "npm":
+		_, _ = fmt.Fprint(w, "Agent Orchestrator is now a desktop app, and the npm `ao` is just its launcher.\n"+
+			"The app is distributed from the website and GitHub Releases; it owns the daemon and updates itself.\n"+
+			"You can keep running `ao start` to fetch (if needed) and open it.\n")
+	case "app":
+		_, _ = fmt.Fprint(w, "Opened the Orchestrator desktop app. It runs the daemon this `ao` talks to and updates itself.\n")
+	default:
+		_, _ = fmt.Fprint(w, "Opened the Orchestrator desktop app. It runs the daemon the `ao` CLI talks to and updates itself.\n")
+	}
 }
 
 // printManualOpen tells the user how to open the bundle when `ao start` could
