@@ -134,6 +134,7 @@ const OpenChatLink = createContext<{
 	sessionLinkHostId?: string;
 	sessionLinkSourceKind?: "cloud";
 	openSession?: (url: string) => void;
+	openPullRequest?: (url: string) => boolean;
 	workspacePaths: string[];
 	findFile: (reference: string) => string | undefined;
 	findDir: (reference: string) => boolean;
@@ -170,6 +171,7 @@ export function ChatLinkProvider({
 	sessionLinkHostId,
 	sessionLinkSourceKind,
 	onSessionLinkOpen,
+	onPullRequestOpen,
 	workspacePaths = EMPTY_WORKSPACE_PATHS,
 	children,
 }: {
@@ -181,20 +183,23 @@ export function ChatLinkProvider({
 	sessionLinkHostId?: string;
 	sessionLinkSourceKind?: "cloud";
 	onSessionLinkOpen?: (url: string) => void;
+	onPullRequestOpen?: (url: string) => boolean;
 	workspacePaths?: string[];
 	children: ReactNode;
 }) {
 	const openLink = useLatestCallback((url: string) => onLinkOpen?.(url));
 	const openFile = useLatestCallback((path: string, line?: number) => line == null ? onFileOpen?.(path) : onFileOpen?.(path, line));
 	const openSession = useLatestCallback((url: string) => onSessionLinkOpen?.(url));
+	const openPullRequest = useLatestCallback((url: string) => onPullRequestOpen?.(url) ?? false);
 	const findFile = useMemo(() => createWorkspaceFileLookup(workspacePaths), [workspacePaths]);
 	const findDir = useMemo(() => createWorkspaceDirLookup(workspacePaths), [workspacePaths]);
 	const canOpenLink = Boolean(onLinkOpen);
 	const canOpenFile = Boolean(onFileOpen);
 	const canOpenSession = Boolean(onSessionLinkOpen);
+	const canOpenPullRequest = Boolean(onPullRequestOpen);
 	const value = useMemo(
-		() => ({ sessionId, open: canOpenLink ? openLink : undefined, openFile: canOpenFile ? openFile : undefined, openSession: canOpenSession ? openSession : undefined, remoteHost, hostLocalLinks, sessionLinkHostId, sessionLinkSourceKind, workspacePaths, findFile, findDir }),
-		[sessionId, canOpenLink, canOpenFile, canOpenSession, openLink, openFile, openSession, remoteHost, hostLocalLinks, sessionLinkHostId, sessionLinkSourceKind, workspacePaths, findFile, findDir],
+		() => ({ sessionId, open: canOpenLink ? openLink : undefined, openFile: canOpenFile ? openFile : undefined, openSession: canOpenSession ? openSession : undefined, openPullRequest: canOpenPullRequest ? openPullRequest : undefined, remoteHost, hostLocalLinks, sessionLinkHostId, sessionLinkSourceKind, workspacePaths, findFile, findDir }),
+		[sessionId, canOpenLink, canOpenFile, canOpenSession, canOpenPullRequest, openLink, openFile, openSession, openPullRequest, remoteHost, hostLocalLinks, sessionLinkHostId, sessionLinkSourceKind, workspacePaths, findFile, findDir],
 	);
 	const pathMenuValue = useMemo(
 		() => ({ sessionId, remote: Boolean(remoteHost || sessionLinkHostId || sessionLinkSourceKind === "cloud") }),
@@ -589,7 +594,7 @@ export function InlineLinkFavicon({ href }: { href: string }) {
 
 function MarkdownLinkTarget({ href, children, className, menuPath, node, labelText, preview }: MarkdownLinkProps) {
 	const safeOriginContent = useContext(SafeOriginContent);
-	const { sessionId, open: onLinkOpen, openFile: onFileOpen, openSession: onSessionLinkOpen, remoteHost, hostLocalLinks, sessionLinkHostId, sessionLinkSourceKind, workspacePaths, findFile } = useContext(OpenChatLink);
+	const { sessionId, open: onLinkOpen, openFile: onFileOpen, openSession: onSessionLinkOpen, openPullRequest, remoteHost, hostLocalLinks, sessionLinkHostId, sessionLinkSourceKind, workspacePaths, findFile } = useContext(OpenChatLink);
 	const filePath = href && onFileOpen
 		? workspaceFilePath(href, workspacePaths) ?? findFile(href) ?? explicitWorkspaceFilePath(href)
 		: undefined;
@@ -642,6 +647,12 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 				if (href && sessionLink) {
 					event.preventDefault();
 					onSessionLinkOpen?.(href);
+					return;
+				}
+				// A PR a local session owns opens in its PR view; a modified click,
+				// or a PR no session owns, opens like any other link.
+				if (pullRequest && href && openPullRequest && !event.metaKey && !event.ctrlKey && !event.altKey && openPullRequest(href)) {
+					event.preventDefault();
 					return;
 				}
 				if (openInFiles && onFileOpen) {

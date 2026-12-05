@@ -8,6 +8,7 @@ import type { ProjectSettingsSection as ProjectFormSection } from "../components
 import type { TerminalTarget } from "../types/terminal";
 import type { TerminalClickMode } from "../lib/terminal-mouse";
 import type { WorkspaceSession } from "../types/workspace";
+import type { LeaveShareTarget } from "../lib/leave-share";
 import type { FilesSelection } from "../hooks/useSessionWorkspaceFiles";
 import type { CloudCpWorkspaceReviewScope } from "../lib/cloud-cp";
 import type { BackgroundTask } from "../hooks/useBackgroundTasks";
@@ -41,6 +42,7 @@ export type GlobalSettingsSection =
 	| "billing"
 	| "remoteHosts"
 	| "coder"
+	| "compute"
 	| "mobile"
 	| "shortcuts"
 	| "browserProfiles"
@@ -356,6 +358,10 @@ export type UiState = {
 	/** Chat only: plain Enter sends by default; mod-enter reserves it for newlines. */
 	chatSendKeyMode: ChatSendKeyMode;
 	navigationGestures: boolean;
+	/** Clicking a project in the sidebar opens its orchestrator instead of the board. Default on. */
+	openOrchestratorOnProjectClick: boolean;
+	/** The one-time notice introducing the project-click-to-orchestrator default has been resolved. */
+	projectClickOrchestratorNoticeSeen: boolean;
 	/** Typeset `$…$`, `$$…$$`, `\(…\)` and `\[…\]` in markdown. Default off: a lone `$` is also currency. */
 	renderMath: boolean;
 	/** Show each project's repository owner avatar in the sidebar instead of a folder. Default on. */
@@ -368,6 +374,9 @@ export type UiState = {
 	// Full-window first-run onboarding is showing; transient shell notices wait.
 	firstRunOnboardingOpen: boolean;
 	setFirstRunOnboardingOpen: (open: boolean) => void;
+	// One-time project-click behavior change notice is showing; transient shell notices wait.
+	projectClickOrchestratorNoticeOpen: boolean;
+	setProjectClickOrchestratorNoticeOpen: (open: boolean) => void;
 	/** Bumped by Developer mode's Replay onboarding; the flow reopens on each change. */
 	onboardingReplayRequest: number;
 	requestOnboardingReplay: () => void;
@@ -439,6 +448,8 @@ export type UiState = {
 	markTerminalSelectHintShown: () => void;
 	setChatSendKeyMode: (mode: ChatSendKeyMode) => void;
 	setNavigationGestures: (enabled: boolean) => void;
+	setOpenOrchestratorOnProjectClick: (enabled: boolean) => void;
+	markProjectClickOrchestratorNoticeSeen: () => void;
 	setRenderMath: (enabled: boolean) => void;
 	setProjectAvatars: (enabled: boolean) => void;
 	/** True while the restart-to-update confirmation is open. */
@@ -447,6 +458,10 @@ export type UiState = {
 	moveSessionTarget: WorkspaceSession | null;
 	openMoveSession: (session: WorkspaceSession) => void;
 	closeMoveSession: () => void;
+	/** What the Leave project / Leave session confirmation is open for; null when it is closed. */
+	leaveShareTarget: LeaveShareTarget | null;
+	openLeaveShare: (target: LeaveShareTarget) => void;
+	closeLeaveShare: () => void;
 	openUpdateInstallPrompt: () => void;
 	closeUpdateInstallPrompt: () => void;
 	openGlobalSettings: (section?: GlobalSettingsSection, options?: { focusAgentId?: string; hostId?: string; harnessView?: "local" | "cloud"; startLogin?: boolean; loginAccountId?: string; startPairing?: boolean; showDiagnostics?: HarnessDiagnosticsRequest; preserveProject?: boolean; focusSetting?: string }) => void;
@@ -560,6 +575,8 @@ const terminalClickModeStorageKey = "ao.terminalClickMode";
 const terminalSelectHintShownStorageKey = "ao.terminalSelectHintShown";
 const chatSendKeyModeStorageKey = "ao.chatSendKeyMode";
 const navigationGesturesStorageKey = "ao.navigationGestures";
+export const openOrchestratorOnProjectClickStorageKey = "ao.openOrchestratorOnProjectClick";
+export const projectClickOrchestratorNoticeSeenStorageKey = "ao.projectClickOrchestratorNoticeSeen";
 const renderMathStorageKey = "ao.renderMath";
 const projectAvatarsStorageKey = "ao.projectAvatars";
 // The retired Developer Mode opt-out from the old left sidebar. Ignored, and
@@ -765,12 +782,16 @@ export const useUiStore = create<UiState>((set, get) => ({
 	terminalSelectHintShown: getLocalStorage()?.getItem(terminalSelectHintShownStorageKey) === "true",
 	chatSendKeyMode: initialChatSendKeyMode(),
 	navigationGestures: getLocalStorage()?.getItem(navigationGesturesStorageKey) !== "false",
+	openOrchestratorOnProjectClick: getLocalStorage()?.getItem(openOrchestratorOnProjectClickStorageKey) !== "false",
+	projectClickOrchestratorNoticeSeen: getLocalStorage()?.getItem(projectClickOrchestratorNoticeSeenStorageKey) === "true",
 	renderMath: getLocalStorage()?.getItem(renderMathStorageKey) === "true",
 	projectAvatars: initialProjectAvatars(),
 	restartingProjectIds: new Set<string>(),
 	provisioningProjectIds: new Set<string>(),
 	firstRunOnboardingOpen: false,
 	setFirstRunOnboardingOpen: (open) => set({ firstRunOnboardingOpen: open }),
+	projectClickOrchestratorNoticeOpen: false,
+	setProjectClickOrchestratorNoticeOpen: (open) => set({ projectClickOrchestratorNoticeOpen: open }),
 	onboardingReplayRequest: 0,
 	requestOnboardingReplay: () => set((state) => ({ onboardingReplayRequest: state.onboardingReplayRequest + 1 })),
 	projectCreationPending: false,
@@ -919,6 +940,22 @@ export const useUiStore = create<UiState>((set, get) => ({
 		getLocalStorage()?.setItem(navigationGesturesStorageKey, String(navigationGestures));
 		set({ navigationGestures });
 	},
+	setOpenOrchestratorOnProjectClick: (openOrchestratorOnProjectClick) => {
+		try {
+			getLocalStorage()?.setItem(openOrchestratorOnProjectClickStorageKey, String(openOrchestratorOnProjectClick));
+		} catch {
+			// Persistence is best-effort; always apply the choice in memory so the modal can dismiss.
+		}
+		set({ openOrchestratorOnProjectClick });
+	},
+	markProjectClickOrchestratorNoticeSeen: () => {
+		try {
+			getLocalStorage()?.setItem(projectClickOrchestratorNoticeSeenStorageKey, "true");
+		} catch {
+			// Persistence is best-effort; always mark seen in memory so the modal can dismiss.
+		}
+		set({ projectClickOrchestratorNoticeSeen: true });
+	},
 	setRenderMath: (renderMath) => {
 		getLocalStorage()?.setItem(renderMathStorageKey, String(renderMath));
 		set({ renderMath });
@@ -947,6 +984,9 @@ export const useUiStore = create<UiState>((set, get) => ({
 	moveSessionTarget: null,
 	openMoveSession: (session) => set({ moveSessionTarget: session }),
 	closeMoveSession: () => set({ moveSessionTarget: null }),
+	leaveShareTarget: null,
+	openLeaveShare: (target) => set({ leaveShareTarget: target }),
+	closeLeaveShare: () => set({ leaveShareTarget: null }),
 	openUpdateInstallPrompt: () => set({ updateInstallPromptOpen: true }),
 	closeUpdateInstallPrompt: () => set({ updateInstallPromptOpen: false }),
 	openGlobalSettings: (section, options) => set((state) => ({
@@ -1249,7 +1289,9 @@ export const useUiStore = create<UiState>((set, get) => ({
 					[sessionId]: {
 						...current,
 						initialized: true,
-						view: "summary",
+						// A PR asked for on the way in (a hover card or chat link that
+						// switches here) stays in front; anything else starts on Summary.
+						view: current.view?.startsWith("pr:") ? current.view : "summary",
 						openTabs: normalizeInspectorOpenTabs(current.openTabs),
 						browserContentRevealed: current.browserContentRevealed ?? hasBrowserContent,
 					},
