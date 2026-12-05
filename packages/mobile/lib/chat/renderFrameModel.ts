@@ -263,7 +263,7 @@ export type RenderDisplayMode = "inline" | "fullscreen";
  * Fullscreen centers a width-capped top-level block and shows the scrollbar.
  */
 export function renderThemeFragment(theme: RenderTheme, displayMode: RenderDisplayMode = "inline"): string {
-	return `#ao-theme=${encodeURIComponent(JSON.stringify({ ...theme, displayMode, wrapContent: false }))}`;
+	return `#ao-theme=${encodeURIComponent(JSON.stringify({ ...theme, displayMode, wrapContent: true }))}`;
 }
 
 /**
