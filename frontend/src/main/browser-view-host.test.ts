@@ -3887,6 +3887,7 @@ describe("agent browser runtime", () => {
 			action: "tabs",
 			phase: "started",
 			commandId: expect.any(String),
+			tabId: "t1",
 		});
 		expect(activity[1]?.payload).toMatchObject({
 			viewId: "0:sess-1",
@@ -3895,6 +3896,85 @@ describe("agent browser runtime", () => {
 			phase: "finished",
 			commandId: (activity[0]?.payload as { commandId: string }).commandId,
 		});
+		expect(activity[1]?.payload).not.toHaveProperty("tabId");
+	});
+
+	it("tracks active agent tabId across tab switches and user tab selection, and clears on finish", async () => {
+		const runAction = vi.fn(async () => ({ ok: true }));
+		const runtime = {
+			runAction,
+			reconcileTargets: vi.fn(),
+			closeSession: vi.fn(async () => undefined),
+			dispose: vi.fn(async () => undefined),
+		} as unknown as import("./agent-browser-runtime").AgentBrowserRuntime;
+		const { host, invoke, sent } = setupHost(runtime);
+		try {
+			const ensured = (await invoke("browser:ensure", "sess-1")) as {
+				viewId: string;
+			};
+			await invoke("browser:openTab", {
+				viewId: ensured.viewId,
+				url: "https://two.example.test/",
+			});
+			// User switches back to t1 so activeTabId = t1 while t2 exists.
+			await invoke("browser:selectTab", {
+				viewId: ensured.viewId,
+				tabId: "t1",
+			});
+
+			sent.length = 0;
+			await host.execute("sess-1", "tab-select", { tabId: "t2" });
+
+			const selectActivity = sent
+				.filter((event) => event.channel === "browser:agentActivity")
+				.map((event) => event.payload as Record<string, unknown>);
+			expect(selectActivity).toHaveLength(3);
+			expect(selectActivity[0]).toMatchObject({
+				viewId: ensured.viewId,
+				active: true,
+				action: "tab-select",
+				phase: "started",
+				tabId: "t1",
+			});
+			expect(selectActivity[1]).toMatchObject({
+				viewId: ensured.viewId,
+				active: true,
+				action: "tab-select",
+				commandId: selectActivity[0]?.commandId,
+				tabId: "t2",
+			});
+			expect(selectActivity[1]).not.toHaveProperty("phase");
+			expect(selectActivity[2]).toMatchObject({
+				viewId: ensured.viewId,
+				active: false,
+				action: "tab-select",
+				phase: "finished",
+				commandId: selectActivity[0]?.commandId,
+			});
+			expect(selectActivity[2]).not.toHaveProperty("tabId");
+
+			// Selecting t2 again when agentTargetTabId is already t2 deduplicates mid-command tab updates,
+			// and still highlights t2 even though the user is viewing t1.
+			sent.length = 0;
+			await host.execute("sess-1", "tab-select", { tabId: "t2" });
+
+			const dedupedActivity = sent
+				.filter((event) => event.channel === "browser:agentActivity")
+				.map((event) => event.payload as Record<string, unknown>);
+			expect(dedupedActivity).toHaveLength(2);
+			expect(dedupedActivity[0]).toMatchObject({
+				active: true,
+				phase: "started",
+				tabId: "t2",
+			});
+			expect(dedupedActivity[1]).toMatchObject({
+				active: false,
+				phase: "finished",
+			});
+			expect(dedupedActivity[1]).not.toHaveProperty("tabId");
+		} finally {
+			await host.dispose();
+		}
 	});
 
 	it("waits for a new blank target before native automation starts", async () => {
@@ -10353,6 +10433,61 @@ describe("browser view host REPL runner (action: run)", () => {
 			// Owned agent tab t3 was actually closed and removed from open tabs.
 			expect(out3.openAfterOwnedClose.map(([id]) => id)).not.toContain("t3");
 			expect(agentView.webContents.close).toHaveBeenCalledOnce();
+		} finally {
+			await host.dispose();
+		}
+	});
+
+	it.runIf(hasBrowserEngine)("emits deduplicated tabId updates on browser:agentActivity during browser_run", async () => {
+		const { host, handlers, shellSend } = setupReplHost();
+		const fakeEvent = { sender: { id: 1, getZoomFactor: () => 1, send: vi.fn() } };
+		try {
+			const ensured = (await handlers.get("browser:ensure")!(fakeEvent, "repl-activity-tab")) as {
+				viewId: string;
+			};
+			await handlers.get("browser:openTab")!(fakeEvent, {
+				viewId: ensured.viewId,
+				url: "https://two.example.test/",
+			});
+			// User views t1 while agent switches between tabs inside a single browser_run call.
+			await handlers.get("browser:selectTab")!(fakeEvent, {
+				viewId: ensured.viewId,
+				tabId: "t1",
+			});
+
+			shellSend.mockClear();
+			const res = (await host.execute("repl-activity-tab", "run", {
+				code: `
+					await attachBrowserTab("t2");
+					await attachBrowserTab("t2");
+					const opened = await openTab("https://three.example.test/");
+					console.log(opened.targetId);
+				`,
+			})) as { ok: boolean; output: string };
+			expect(res.ok, res.output).toBe(true);
+
+			const activity = shellSend.mock.calls
+				.filter((call) => call[0] === "browser:agentActivity")
+				.map((call) => call[1] as Record<string, unknown>);
+			expect(activity[0]).toMatchObject({
+				viewId: ensured.viewId,
+				active: true,
+				action: "run",
+				phase: "started",
+				tabId: "t1",
+			});
+			const midRunTabIds = activity
+				.slice(1, -1)
+				.map((event) => event.tabId);
+			expect(midRunTabIds).toEqual(["t2", "t3"]);
+			expect(activity.at(-1)).toMatchObject({
+				viewId: ensured.viewId,
+				active: false,
+				action: "run",
+				phase: "finished",
+				commandId: activity[0]?.commandId,
+			});
+			expect(activity.at(-1)).not.toHaveProperty("tabId");
 		} finally {
 			await host.dispose();
 		}

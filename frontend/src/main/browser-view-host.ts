@@ -485,12 +485,26 @@ export function createBrowserViewHost(
       };
       void promise.then(settle, settle);
     });
+  const resolveAgentActivityTabId = (
+    session: BrowserSessionEntry,
+    targetTabId?: string,
+  ): string | undefined => {
+    if (targetTabId && session.tabs.has(targetTabId)) return targetTabId;
+    if (session.agentTargetTabId && session.tabs.has(session.agentTargetTabId)) {
+      return session.agentTargetTabId;
+    }
+    if (session.activeTabId && session.tabs.has(session.activeTabId)) {
+      return session.activeTabId;
+    }
+    return undefined;
+  };
   const setAgentBrowserActivity = (
     session: BrowserSessionEntry,
     action: string,
     active: boolean,
     commandId?: string,
     phase?: BrowserAgentActivityState["phase"],
+    targetTabId?: string,
   ): void => {
     session.agentBrowserCommands = Math.max(
       0,
@@ -504,12 +518,42 @@ export function createBrowserViewHost(
     }
     syncBackgroundThrottling(session);
     if (!active) wakeIfIdle(session);
+    const isActive = session.agentBrowserCommands > 0;
+    const tabId = isActive ? resolveAgentActivityTabId(session, targetTabId) : undefined;
+    if (isActive) {
+      session.lastAgentActivityTabId = tabId;
+      session.lastAgentActivityAction = action;
+      session.lastAgentActivityCommandId = commandId;
+    } else {
+      session.lastAgentActivityTabId = undefined;
+      session.lastAgentActivityAction = undefined;
+      session.lastAgentActivityCommandId = undefined;
+    }
     shellWebContents.send("browser:agentActivity", {
       viewId: session.viewId,
-      active: session.agentBrowserCommands > 0,
+      active: isActive,
       action,
       ...(phase ? { phase } : {}),
       ...(commandId ? { commandId } : {}),
+      ...(tabId ? { tabId } : {}),
+    } satisfies BrowserAgentActivityState);
+  };
+  const updateAgentBrowserActivityTab = (
+    session: BrowserSessionEntry,
+    tabId: string | undefined,
+    action = session.lastAgentActivityAction ?? "run",
+    commandId = session.lastAgentActivityCommandId,
+  ): void => {
+    if (session.agentBrowserCommands <= 0) return;
+    const resolvedTabId = tabId && session.tabs.has(tabId) ? tabId : undefined;
+    if (session.lastAgentActivityTabId === resolvedTabId) return;
+    session.lastAgentActivityTabId = resolvedTabId;
+    shellWebContents.send("browser:agentActivity", {
+      viewId: session.viewId,
+      active: true,
+      action,
+      ...(commandId ? { commandId } : {}),
+      ...(resolvedTabId ? { tabId: resolvedTabId } : {}),
     } satisfies BrowserAgentActivityState);
   };
   const liveViewportOverrides = new WeakMap<BrowserEntry, string>();
@@ -841,7 +885,10 @@ export function createBrowserViewHost(
           // front unless the agent opened it from a tab the person is not
           // looking at.
           const fromAgent = session.agentTargetTabId === entry.tabId;
-          if (fromAgent) session.agentTargetTabId = popup.tabId;
+          if (fromAgent) {
+            session.agentTargetTabId = popup.tabId;
+            updateAgentBrowserActivityTab(session, popup.tabId);
+          }
           if (!fromAgent || session.activeTabId === entry.tabId)
             activateTab(session, popup.tabId, false);
           queueNativeActiveTabSync(session);
@@ -1579,7 +1626,10 @@ export function createBrowserViewHost(
       // A tab the session's terminal opens (`ao preview`, a link clicked in
       // it) is the agent's from the start, before its page can open popups.
       if (preview) session.previewTabId = entry.tabId;
-      if (preview || forAgent) session.agentTargetTabId = entry.tabId;
+      if (preview || forAgent) {
+        session.agentTargetTabId = entry.tabId;
+        updateAgentBrowserActivityTab(session, entry.tabId);
+      }
       registerBrowserSignalWatcher(session);
       await entry.ready;
       syncAutoDesktopFitForEntry(session, entry);
@@ -3860,6 +3910,8 @@ export function createBrowserViewHost(
     closeTab,
     syncAutoDesktopFit: syncAutoDesktopFitForEntry,
     setExplicitViewport: setExplicitViewportForEntry,
+    onAgentActivityTabChange: (session, tabId) =>
+      updateAgentBrowserActivityTab(session, tabId),
   });
 
   return {
@@ -3873,6 +3925,7 @@ export function createBrowserViewHost(
       agentProfileResult,
       ensureSessionReady,
       setAgentBrowserActivity,
+      updateAgentBrowserActivityTab,
       openUserTab,
       openTab,
       queueNativeOperation,

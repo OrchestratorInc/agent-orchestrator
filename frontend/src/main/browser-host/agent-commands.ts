@@ -95,6 +95,13 @@ export type AgentCommandContext = {
     active: boolean,
     commandId: string,
     phase: "started" | "finished",
+    targetTabId?: string,
+  ) => void;
+  updateAgentBrowserActivityTab: (
+    session: BrowserSessionEntry,
+    tabId: string | undefined,
+    action?: string,
+    commandId?: string,
   ) => void;
   openUserTab: (session: BrowserSessionEntry, url?: string) => Promise<BrowserTabsState>;
   openTab: (
@@ -140,6 +147,7 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
     agentProfileResult,
     ensureSessionReady,
     setAgentBrowserActivity,
+    updateAgentBrowserActivityTab,
     openUserTab,
     openTab,
     queueNativeOperation,
@@ -212,6 +220,7 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
           : undefined;
         await openUserTab(session, url);
         session.agentTargetTabId = session.activeTabId;
+        updateAgentBrowserActivityTab(session, session.agentTargetTabId, action, commandId);
         return agentTabResult(agentEntry(session), true);
       }
       await openTab(session, undefined, true);
@@ -219,6 +228,7 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
     // Set once, for this command: the agent's tab closed since its last
     // command, so it now acts on the tab in front.
     bindAgentTarget(session);
+    updateAgentBrowserActivityTab(session, session.agentTargetTabId, action, commandId);
     const actionTarget = (targetEntry: BrowserEntry) => {
       if (!session.agentRetargetPending) return agentActionTarget(targetEntry);
       reportedRetarget = true;
@@ -365,8 +375,10 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
             const requestedEntry = session.tabs.get(nativeArgs.tabId);
             // The agent's selection moves the agent, never the tab the
             // person has in front.
-            if (requestedEntry && requestedEntry.agentTab === undefined)
+            if (requestedEntry && requestedEntry.agentTab === undefined) {
               session.agentTargetTabId = nativeArgs.tabId;
+              updateAgentBrowserActivityTab(session, nativeArgs.tabId, action, commandId);
+            }
           }
           if (nativeAction === "tab-new" || nativeAction === "tab-close") {
             session.nativeActiveTabId = undefined;
@@ -837,7 +849,10 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
         // The agent closed its own tab: its next command takes the tab in
         // front without reporting `retargeted` (that means the person
         // closed it).
-        if (session.agentTargetTabId === tabId) session.agentTargetTabId = undefined;
+        if (session.agentTargetTabId === tabId) {
+          session.agentTargetTabId = undefined;
+          updateAgentBrowserActivityTab(session, undefined, action, commandId);
+        }
         return { closedTabId: tabId, ...agentTabsResult(session) };
       }
       case "scroll":

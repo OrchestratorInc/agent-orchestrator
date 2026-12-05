@@ -749,6 +749,10 @@ export type ReplSessionManagerDeps = {
     entry: BrowserEntry,
     active: boolean,
   ) => void;
+  onAgentActivityTabChange?: (
+    session: BrowserSessionEntry,
+    tabId: string | undefined,
+  ) => void;
   enableApprovals?: boolean;
 };
 
@@ -918,6 +922,7 @@ export function createReplSessionManager(
     closeTab,
     syncAutoDesktopFit,
     setExplicitViewport,
+    onAgentActivityTabChange,
   } = deps;
   const enableApprovals = (deps.enableApprovals ?? options.enableApprovals) !== false;
   const sessions = new Map<string, ManagedReplSession>();
@@ -1214,6 +1219,7 @@ export function createReplSessionManager(
           liveSession.agentTargetTabId = created.id;
           liveSession.nativeActiveTabId = created.id;
           liveSession.snapshotDeltaBaseline = undefined;
+          onAgentActivityTabChange?.(liveSession, created.id);
           if (managed.activeRun) managed.activeRun.openedTab = true;
           const entry = liveSession.tabs.get(created.id);
           if (entry) {
@@ -1232,6 +1238,7 @@ export function createReplSessionManager(
         if (entry && entry.agentTab === undefined) {
           liveSession.agentTargetTabId = targetId;
           liveSession.nativeActiveTabId = targetId;
+          onAgentActivityTabChange?.(liveSession, targetId);
           await prepareEntryForRepl(liveSession, entry);
         }
       },
@@ -1246,6 +1253,7 @@ export function createReplSessionManager(
         }
         liveSession.agentTargetTabId = targetId;
         liveSession.nativeActiveTabId = targetId;
+        onAgentActivityTabChange?.(liveSession, targetId);
         await prepareEntryForRepl(liveSession, entry);
         return agentBrowserTargets(liveSession)
           .listTargets()
@@ -1260,6 +1268,7 @@ export function createReplSessionManager(
         }
         liveSession.agentTargetTabId = entry.tabId;
         liveSession.nativeActiveTabId = entry.tabId;
+        onAgentActivityTabChange?.(liveSession, entry.tabId);
         await prepareEntryForRepl(liveSession, entry);
         return (
           agentBrowserTargets(liveSession)
@@ -1281,6 +1290,7 @@ export function createReplSessionManager(
         }
         if (liveSession.agentTargetTabId === targetId) {
           liveSession.agentTargetTabId = undefined;
+          onAgentActivityTabChange?.(liveSession, undefined);
         }
         if (liveSession.nativeActiveTabId === targetId) {
           liveSession.nativeActiveTabId = undefined;
@@ -1301,6 +1311,7 @@ export function createReplSessionManager(
         agentBrowserTargets(liveSession).closeTarget(targetId);
         if (liveSession.agentTargetTabId === targetId) {
           liveSession.agentTargetTabId = undefined;
+          onAgentActivityTabChange?.(liveSession, undefined);
         }
         liveSession.nativeActiveTabId = undefined;
         liveSession.snapshotDeltaBaseline = undefined;
@@ -1771,6 +1782,7 @@ export function createReplSessionManager(
         if (session.tabs.size > 1) {
           if (session.agentTargetTabId === popup.tabId && session.tabs.has(opener.tabId)) {
             session.agentTargetTabId = opener.tabId;
+            onAgentActivityTabChange?.(session, opener.tabId);
           }
           closeTab(session, popup.tabId);
         }
@@ -1901,6 +1913,7 @@ export function createReplSessionManager(
         ) {
           runtime.setActiveTargetId(session.sessionId, entry.tabId);
         }
+        onAgentActivityTabChange?.(session, entry.tabId);
       }
 
       const runArtifactDir =

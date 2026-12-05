@@ -105,6 +105,7 @@ export type BrowserAgentActivityState = {
   action: string;
   phase?: "started" | "finished";
   commandId?: string;
+  tabId?: string;
 };
 
 export type BrowserRuntimeState = {
@@ -602,6 +603,9 @@ export type BrowserSessionEntry = {
   layoutRevision: number;
   networkTabId?: string;
   agentBrowserCommands: number;
+  lastAgentActivityTabId?: string;
+  lastAgentActivityAction?: string;
+  lastAgentActivityCommandId?: string;
   browserOperations: number;
   // Woken when no agent command or renderer operation is in flight.
   idleWaiters: Array<() => void>;
