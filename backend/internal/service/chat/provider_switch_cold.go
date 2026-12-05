@@ -295,5 +295,12 @@ func (s *Service) heldQueueMayStay(ctx context.Context, conversationID string) (
 	if err != nil {
 		return false, fmt.Errorf("check queue hold before provider switch: %w", err)
 	}
+	if !held {
+		// A failed latest turn holds the queue too, with no stored hold when an
+		// automation wrote its prompt (#9794).
+		if held, err = queueHeldByFailedTurn(ctx, s.store, conversationID); err != nil {
+			return false, fmt.Errorf("check failed turn before provider switch: %w", err)
+		}
+	}
 	return held, nil
 }

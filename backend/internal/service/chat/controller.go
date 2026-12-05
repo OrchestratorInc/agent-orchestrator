@@ -2705,11 +2705,17 @@ func (c *Controller) beginIdleBranchHandoff(ctx context.Context, queueHoldMaySta
 	keepQueued := false
 	if _, err := c.store.NextQueuedTurn(ctx, c.conversation.ID); err == nil {
 		// Read the hold itself, not just that messages wait: queued rows with
-		// nothing holding them are about to dispatch.
+		// nothing holding them are about to dispatch. A failed latest turn holds
+		// them too, with or without the stored usage-limit hold.
 		held := false
 		if queueHoldMayStay {
 			if held, err = c.queueHeld(ctx); err != nil {
 				return fmt.Errorf("check queue hold before provider switch: %w", err)
+			}
+			if !held {
+				if held, err = queueHeldByFailedTurn(ctx, c.store, c.conversation.ID); err != nil {
+					return fmt.Errorf("check failed turn before provider switch: %w", err)
+				}
 			}
 		}
 		if !held {
