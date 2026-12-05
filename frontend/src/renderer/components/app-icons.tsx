@@ -114,6 +114,7 @@ import {
 	FileCode2 as LucideFileCode2,
 	FileJson2 as LucideFileJson2,
 	FilePen as LucideFilePen,
+	Frame as LucideFrame,
 	FolderTree as LucideFolderTree,
 	Folders as LucideFolders,
 	GitFork as LucideGitFork,
@@ -140,6 +141,7 @@ import {
 	StickyNote as LucideStickyNote,
 	Strikethrough as LucideStrikethrough,
 	WifiOff as LucideWifiOff,
+	Network as LucideNetwork,
 	Workflow as LucideWorkflow,
 	WrapText as LucideWrapText,
 	Ungroup as LucideUngroup,
@@ -315,6 +317,7 @@ export const FolderOpen = fromEditorial(editorialIcons.FolderOpen, "folder-open"
 export const FolderPlus = fromEditorial(editorialIcons.FolderPlus, "folder-plus");
 export const FolderTree = fromLucide(LucideFolderTree, "folder-tree");
 export const Folders = fromLucide(LucideFolders, "folders");
+export const Frame = fromLucide(LucideFrame, "frame");
 export const GalleryHorizontal = fromLucide(LucideGalleryHorizontal, "gallery-horizontal");
 export const Gauge = fromEditorial(editorialIcons.Gauge, "gauge");
 export const GitBranch = fromEditorial(editorialIcons.GitBranch, "git-branch");
@@ -409,6 +412,7 @@ export const PinOff = fromEditorial(editorialIcons.PinOff, "pin-off");
 export const Play = fromEditorial(editorialIcons.Play, "play");
 export const Plug = fromEditorial(editorialIcons.Plug, "plug");
 export const WifiOff = fromLucide(LucideWifiOff, "wifi-off");
+export const Network = fromLucide(LucideNetwork, "network");
 export const Plus = fromEditorial(editorialIcons.Plus, "plus");
 export const Presentation = fromMyna(MynaPresentation, "presentation");
 export const QrCode = fromLucide(LucideQrCode, "qr-code");
