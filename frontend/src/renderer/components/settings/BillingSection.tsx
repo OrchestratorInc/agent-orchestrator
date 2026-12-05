@@ -16,6 +16,7 @@ import { Button } from "../ui/button";
 import { Tabs, TabsList, TabsTrigger } from "../ui/tabs";
 import { useResolvedTheme, useUiStore } from "../../stores/ui-store";
 import { BayerVortex } from "./BayerVortex";
+import { CreditsSection } from "./CreditsSection";
 import { SettingsSection } from "./SettingsSection";
 
 export { cloudBillingQueryKey };
@@ -326,6 +327,8 @@ function BillingSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 				{manage ? null : <p className="px-1 text-xs text-muted-foreground">{t("settings.billing.adminOnly")}</p>}
 				{actionError ? <p role="alert" className="px-1 text-xs text-destructive">{actionError}</p> : null}
 			</SettingsSection>
+			{/* Running on credits is the owners' and admins' to change; a role the renderer does not know leaves it to the control plane. */}
+			<CreditsSection orgId={orgId} summary={summary} canChangeOverflow={offering.org?.role === undefined || manage} onCheckoutOpened={() => setPollUntil(Date.now() + POLL_WINDOW_MS)} />
 		</>
 	);
 }
@@ -599,7 +602,7 @@ function offerPrice(offer: Pick<CloudCpPlanOffer, "unitAmount" | "currency" | "i
 const ZERO_DECIMAL_CURRENCIES = new Set(["bif", "clp", "djf", "gnf", "jpy", "kmf", "krw", "mga", "pyg", "rwf", "vnd", "vuv", "xaf", "xof", "xpf"]);
 
 /** A Stripe amount, in the currency's smallest unit, as money: 2000 usd is $20, 3000 jpy is ¥3,000. */
-function formatMoney(minorUnits: number, currency: string): string {
+export function formatMoney(minorUnits: number, currency: string): string {
 	const scale = ZERO_DECIMAL_CURRENCIES.has(currency.toLowerCase()) ? 1 : 100;
 	const units = minorUnits / scale;
 	try {

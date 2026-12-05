@@ -1,4 +1,5 @@
-import { StrictMode, useEffect, type ReactNode } from "react";
+import type { CloudErrorCopy } from "../lib/cloud-error-copy";
+import { StrictMode, useEffect, useState, type ReactNode } from "react";
 import type { ChatFileReference, FileAnnotationResolution } from "../../shared/chat-file-reference";
 import { noPRDetails } from "../lib/pr-display";
 import { queryShown } from "../lib/dom-selectors";
@@ -31,6 +32,7 @@ import { CloudCpError } from "../lib/cloud-cp/errors";
 import { useFileAttachments, type FileAttachment } from "../hooks/useFileAttachments";
 import { forgetSharedSessions, rememberSharedSessions } from "../lib/shared-session-memory";
 import { useMainViewVisible } from "../lib/main-view-visibility";
+import { unsavedFileQuitGuard } from "../lib/unsaved-file-guard";
 
 const navigateMock = vi.hoisted(() => vi.fn());
 const annotationOpen = vi.hoisted(() => ({ current: undefined as import("../../shared/chat-file-reference").OpenFileAnnotation | undefined }));
@@ -113,7 +115,9 @@ async function chooseSessionAction(name: string) {
 	const user = userEvent.setup();
 	await user.click(await screen.findByRole("button", { name }));
 }
+type BlockerLocations = { current: { pathname: string }; next: { pathname: string } };
 const routeBlockerState = vi.hoisted(() => ({
+	/** The unsafe chat draft blocker. */
 	options: undefined as
 		| {
 				disabled: boolean;
@@ -121,12 +125,21 @@ const routeBlockerState = vi.hoisted(() => ({
 				shouldBlockFn: () => boolean | Promise<boolean>;
 			}
 		| undefined,
+	/** The edited Cloud files blocker, told apart by its unload check being read late. */
+	files: undefined as
+		| {
+				disabled: boolean;
+				enableBeforeUnload: () => boolean;
+				shouldBlockFn: (locations: BlockerLocations) => boolean | Promise<boolean>;
+			}
+		| undefined,
 }));
 
 vi.mock("@tanstack/react-router", () => ({
 	useNavigate: () => navigateMock,
-	useBlocker: (options: NonNullable<typeof routeBlockerState.options>) => {
-		routeBlockerState.options = options;
+	useBlocker: (options: { disabled: boolean; enableBeforeUnload: boolean | (() => boolean); shouldBlockFn: (locations: BlockerLocations) => boolean | Promise<boolean> }) => {
+		if (typeof options.enableBeforeUnload === "function") routeBlockerState.files = options as NonNullable<typeof routeBlockerState.files>;
+		else routeBlockerState.options = options as NonNullable<typeof routeBlockerState.options>;
 	},
 }));
 
@@ -741,14 +754,32 @@ vi.mock("./SessionFileWorkspace", () => ({
 		);
 	},
 }));
+const cloudFileSave = vi.hoisted(() => vi.fn(async (_path?: string): Promise<true | CloudErrorCopy> => true));
+const snapshotFileSave = vi.hoisted(() => vi.fn(async (): Promise<true | CloudErrorCopy> => ({ summary: "Read-only snapshot", retryable: false })));
 vi.mock("./CloudWorkspaceDiff", () => ({
-	CloudFileContentPane: ({ annotationRange, commitSha, initialMode, path, scope, source }: { annotationRange?: { line: number; endLine: number; lines: Array<{ newNo: number | null }> }; commitSha?: string; initialMode?: string; path: string; scope?: string; source?: { kind: string; view?: { prNumber?: number }; commitShas?: string[] } }) => (
-		<div data-commit={commitSha ?? ""} data-mode={initialMode} data-range={annotationRange ? `${annotationRange.line}-${annotationRange.endLine}:${annotationRange.lines.map((row) => row.newNo).join(",")}` : ""} data-scope={scope ?? ""} data-source={source ? `${source.kind}:${source.view?.prNumber ?? ""}:${source.commitShas?.join(",") ?? ""}` : ""} data-testid="cloud-file-workspace">{path}</div>
-	),
-	CloudWorkspaceDiff: ({ isMaximized, onOpenFile, onToggleMaximized }: { isMaximized?: boolean; onOpenFile?: (path: string) => void; onToggleMaximized?: (next: boolean) => void }) => (
+	CloudFileContentPane: ({ annotationRange, commitSha, fileKey, initialMode, path, scope, source, onDirtyChange, onSaveReady }: { fileKey?: string; annotationRange?: { line: number; endLine: number; lines: Array<{ newNo: number | null }> }; commitSha?: string; initialMode?: string; path: string; scope?: string; source?: { kind: string; view?: { prNumber?: number }; commitShas?: string[] }; onDirtyChange?: (path: string, dirty: boolean) => void; onSaveReady?: (path: string, save: (() => Promise<true | CloudErrorCopy>) | null) => void }) => {
+		const tabKey = fileKey ?? path;
+		const [dirty, setDirty] = useState(false);
+		const save = source?.kind === "snapshot" ? snapshotFileSave : cloudFileSave;
+		useEffect(() => {
+			// Like the real pane: a successful save leaves the file clean.
+			const saveFile = async () => {
+				const saved = await save(tabKey);
+				if (saved === true) setDirty(false);
+				return saved;
+			};
+			onSaveReady?.(tabKey, saveFile);
+			return () => onSaveReady?.(tabKey, null);
+		}, [onSaveReady, tabKey, save]);
+		useEffect(() => { onDirtyChange?.(tabKey, dirty); }, [onDirtyChange, tabKey, dirty]);
+		useEffect(() => () => onDirtyChange?.(tabKey, false), [onDirtyChange, tabKey]);
+		return <><div data-commit={commitSha ?? ""} data-mode={initialMode} data-range={annotationRange ? `${annotationRange.line}-${annotationRange.endLine}:${annotationRange.lines.map((row) => row.newNo).join(",")}` : ""} data-scope={scope ?? ""} data-source={source ? `${source.kind}:${source.view?.prNumber ?? ""}:${source.commitShas?.join(",") ?? ""}` : ""} data-testid="cloud-file-workspace">{path}</div><button onClick={() => setDirty(true)} type="button">edit cloud file</button></>;
+	},
+	CloudWorkspaceDiff: ({ isMaximized, onOpenFile, onToggleMaximized }: { isMaximized?: boolean; onOpenFile?: (path: string, options?: import("./FileContentPane").FileOpenOptions) => void; onToggleMaximized?: (next: boolean) => void }) => (
 		<>
 			<button onClick={() => onOpenFile?.("src/cloud.ts")} type="button">open cloud file</button>
 			<button onClick={() => onOpenFile?.("src/other.ts")} type="button">open other cloud file</button>
+			<button onClick={() => onOpenFile?.("src/cloud.ts", { mode: "file", source: { kind: "snapshot", view: { branch: "feature", expectedTipSha: "a".repeat(40) }, label: "feature" } })} type="button">open cloud snapshot</button>
 			{onToggleMaximized ? <button onClick={() => onToggleMaximized(!isMaximized)} type="button">{isMaximized ? "cloud files center" : "cloud files rail"}</button> : null}
 		</>
 	),
@@ -1099,6 +1130,7 @@ describe("SessionView", () => {
 			setChatDraftBoundary(sessionId, "inline-edit", undefined);
 		}
 		routeBlockerState.options = undefined;
+		routeBlockerState.files = undefined;
 		inspectorVisibilityRenders.length = 0;
 		chatSurfaceRenders.length = 0;
 		artifactFeedbackConsumes.length = 0;
@@ -1224,18 +1256,23 @@ describe("SessionView", () => {
 		});
 	});
 
-	it("shows no PR tab while the PR view is off, even one opened before", () => {
+	it("shows a PR tab opened before in the classic layout, and hides it in the modular sidebar's without the PR view", () => {
 		const url = "https://github.com/acme/app/pull/7";
 		const worker = workspaces.flatMap((workspace) => workspace.sessions).find((candidate) => candidate.id === "sess-1")!;
 		worker.prs = [{ number: 7, state: "open", url, title: "Seven" } as unknown as WorkspaceSession["prs"][number]];
 		try {
 			openPRTab("sess-1", url);
 			render(<SessionView sessionId="sess-1" />);
+			// Developer Mode off: the classic layout opens PRs beside the chat.
+			expect(screen.getByTestId("pr-tab-pane")).toBeInTheDocument();
+
+			// The modular sidebar keeps PRs in its own tab instead.
+			act(() => useUiStore.setState({ developerMode: true, modularSidebar: true, prView: false }));
 			expect(screen.queryByTestId("pr-tab-pane")).not.toBeInTheDocument();
 			expect(screen.queryByRole("tab", { name: /^#7 Seven/ })).not.toBeInTheDocument();
 
 			// Turning the PR view on brings the tab back where it was.
-			act(() => useUiStore.setState({ developerMode: true, prView: true }));
+			act(() => useUiStore.setState({ prView: true }));
 			expect(screen.getByTestId("pr-tab-pane")).toBeInTheDocument();
 		} finally {
 			resetPRTabs();
@@ -6906,6 +6943,219 @@ describe("SessionView", () => {
 
 		expect(screen.getByRole("tab", { name: "cloud.ts" })).toHaveAttribute("aria-selected", "true");
 		expect(screen.getByTestId("cloud-file-workspace")).toHaveTextContent("src/cloud.ts");
+	});
+
+	it.each(["Cancel", "Discard", "Save"])("offers %s before closing a dirty Cloud file", async (action) => {
+		cloudFileSave.mockResolvedValue(true);
+		workerSession("sess-1").cloud = { orgId: "cloud-org", sandboxProvider: "docker" };
+		act(() => useUiStore.getState().setInspectorOpen("sess-1", true));
+		render(<SessionView sessionId="sess-1" />);
+		fireEvent.click(screen.getByRole("button", { name: "open files" }));
+		fireEvent.click(screen.getByRole("button", { name: "open cloud file" }));
+		fireEvent.click(screen.getByRole("button", { name: "edit cloud file" }));
+		fireEvent.click(screen.getByRole("button", { name: "Close cloud.ts" }));
+		expect(screen.getByRole("dialog")).toHaveTextContent("src/cloud.ts has unsaved changes.");
+		expect(screen.getByTestId("cloud-file-workspace")).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: action }));
+		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+		if (action === "Cancel") expect(screen.getByTestId("cloud-file-workspace")).toBeInTheDocument();
+		else expect(screen.queryByTestId("cloud-file-workspace")).not.toBeInTheDocument();
+	});
+
+	it.each([false, true])("keeps the live file dirty and saveable beside its same-path snapshot (closeSnapshot=%s)", async (closeSnapshot) => {
+		cloudFileSave.mockResolvedValue(true);
+		cloudFileSave.mockClear();
+		snapshotFileSave.mockClear();
+		workerSession("sess-1").cloud = { orgId: "cloud-org", sandboxProvider: "docker" };
+		act(() => useUiStore.getState().setInspectorOpen("sess-1", true));
+		render(<SessionView sessionId="sess-1" />);
+		fireEvent.click(screen.getByRole("button", { name: "open files" }));
+		fireEvent.click(screen.getByRole("button", { name: "open cloud file" }));
+		fireEvent.click(screen.getByRole("button", { name: "edit cloud file" }));
+		fireEvent.click(screen.getByRole("button", { name: "open cloud snapshot" }));
+		expect(screen.getAllByTestId("cloud-file-workspace")).toHaveLength(2);
+		const snapshotTab = screen.getByRole("tab", { name: /cloud.ts.*feature/ });
+		if (closeSnapshot) fireEvent.click(within(snapshotTab.parentElement!).getByRole("button", { name: /Close/ }));
+		const liveTab = screen.getByRole("tab", { name: "cloud.ts" });
+		fireEvent.click(liveTab);
+		fireEvent.click(within(liveTab.parentElement!).getByRole("button", { name: "Close cloud.ts" }));
+		expect(screen.getByRole("dialog")).toHaveTextContent("src/cloud.ts has unsaved changes.");
+		fireEvent.click(screen.getByRole("button", { name: "Save" }));
+		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+		expect(cloudFileSave).toHaveBeenCalledTimes(1);
+		expect(snapshotFileSave).not.toHaveBeenCalled();
+		expect(screen.queryByRole("tab", { name: "cloud.ts" })).not.toBeInTheDocument();
+	});
+
+	it("ignores a save completion after leaving and returning to the same file", async () => {
+		let resolve!: (saved: true | CloudErrorCopy) => void;
+		cloudFileSave.mockImplementationOnce(() => new Promise<true | CloudErrorCopy>((done) => { resolve = done; }));
+		workerSession("sess-1").cloud = { orgId: "cloud-org", sandboxProvider: "docker" };
+		act(() => useUiStore.getState().setInspectorOpen("sess-1", true));
+		const view = render(<SessionView sessionId="sess-1" />);
+		fireEvent.click(screen.getByRole("button", { name: "open files" }));
+		fireEvent.click(screen.getByRole("button", { name: "open cloud file" }));
+		fireEvent.click(screen.getByRole("button", { name: "edit cloud file" }));
+		fireEvent.click(screen.getByRole("button", { name: "Close cloud.ts" }));
+		fireEvent.click(screen.getByRole("button", { name: "Save" }));
+		view.rerender(<SessionView sessionId="sess-2" />);
+		view.rerender(<SessionView sessionId="sess-1" />);
+		fireEvent.click(screen.getByRole("button", { name: "edit cloud file" }));
+		fireEvent.click(screen.getByRole("button", { name: "Close cloud.ts" }));
+		await act(async () => resolve(true));
+		expect(screen.getByTestId("cloud-file-workspace")).toBeInTheDocument();
+		expect(screen.getByRole("dialog")).toHaveTextContent("src/cloud.ts has unsaved changes.");
+		fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+	});
+
+	it("does not close a dirty Cloud file when saving fails", async () => {
+		cloudFileSave.mockResolvedValueOnce({ summary: "Could not save. The file changed.", detail: "WORKSPACE_FILE_STALE", retryable: false });
+		workerSession("sess-1").cloud = { orgId: "cloud-org", sandboxProvider: "docker" };
+		act(() => useUiStore.getState().setInspectorOpen("sess-1", true));
+		render(<SessionView sessionId="sess-1" />);
+		fireEvent.click(screen.getByRole("button", { name: "open files" }));
+		fireEvent.click(screen.getByRole("button", { name: "open cloud file" }));
+		fireEvent.click(screen.getByRole("button", { name: "edit cloud file" }));
+		fireEvent.click(screen.getByRole("button", { name: "Close cloud.ts" }));
+		fireEvent.click(screen.getByRole("button", { name: "Save" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("Could not save.");
+		expect(screen.getByTestId("cloud-file-workspace")).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+	});
+
+	const editCloudFile = () => {
+		workerSession("sess-1").cloud = { orgId: "cloud-org", sandboxProvider: "docker" };
+		act(() => useUiStore.getState().setInspectorOpen("sess-1", true));
+		const view = render(<SessionView sessionId="sess-1" />);
+		fireEvent.click(screen.getByRole("button", { name: "open files" }));
+		fireEvent.click(screen.getByRole("button", { name: "open cloud file" }));
+		fireEvent.click(screen.getByRole("button", { name: "edit cloud file" }));
+		return view;
+	};
+	const leaving = { current: { pathname: "/sessions/sess-1" }, next: { pathname: "/sessions/sess-2" } };
+
+	it.each([["Cancel", true], ["Discard", false], ["Save", false]] as const)("asks before leaving a session with an edited Cloud file: %s blocks=%s", async (action, blocks) => {
+		cloudFileSave.mockClear();
+		cloudFileSave.mockResolvedValue(true);
+		editCloudFile();
+		expect(routeBlockerState.files).toMatchObject({ disabled: false });
+		expect(routeBlockerState.files!.enableBeforeUnload()).toBe(true);
+		let blocked!: Promise<boolean>;
+		act(() => { blocked = Promise.resolve(routeBlockerState.files!.shouldBlockFn(leaving)); });
+		expect(await screen.findByRole("dialog", { name: "Save changes before leaving?" })).toHaveTextContent("src/cloud.ts has unsaved changes.");
+		fireEvent.click(screen.getByRole("button", { name: action }));
+		await expect(blocked).resolves.toBe(blocks);
+		expect(cloudFileSave).toHaveBeenCalledTimes(action === "Save" ? 1 : 0);
+		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+	});
+
+	it("keeps the session when saving before leaving fails", async () => {
+		cloudFileSave.mockResolvedValueOnce({ summary: "Could not save. The file changed.", retryable: false });
+		editCloudFile();
+		let blocked!: Promise<boolean>;
+		act(() => { blocked = Promise.resolve(routeBlockerState.files!.shouldBlockFn(leaving)); });
+		fireEvent.click(await screen.findByRole("button", { name: "Save" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("Could not save.");
+		fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+		await expect(blocked).resolves.toBe(true);
+		expect(screen.getByTestId("cloud-file-workspace")).toBeInTheDocument();
+	});
+
+	it("retries Save all after a partial failure without saving the already-saved file again", async () => {
+		cloudFileSave.mockReset();
+		cloudFileSave.mockImplementation(async (path?: string) => (path?.includes("other") && cloudFileSave.mock.calls.filter(([called]) => called === path).length === 1
+			? { summary: "Could not save. The file changed.", retryable: false }
+			: true));
+		workerSession("sess-1").cloud = { orgId: "cloud-org", sandboxProvider: "docker" };
+		act(() => useUiStore.getState().setInspectorOpen("sess-1", true));
+		render(<SessionView sessionId="sess-1" />);
+		fireEvent.click(screen.getByRole("button", { name: "open files" }));
+		fireEvent.click(screen.getByRole("button", { name: "open cloud file" }));
+		fireEvent.click(screen.getAllByRole("button", { name: "edit cloud file" })[0]);
+		fireEvent.click(screen.getByRole("button", { name: "open other cloud file" }));
+		fireEvent.click(screen.getAllByRole("button", { name: "edit cloud file" })[1]);
+		let blocked!: Promise<boolean>;
+		act(() => { blocked = Promise.resolve(routeBlockerState.files!.shouldBlockFn(leaving)); });
+		expect(await screen.findByRole("dialog", { name: "Save changes before leaving?" })).toHaveTextContent("2 files have unsaved changes.");
+		fireEvent.click(screen.getByRole("button", { name: "Save all" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("Could not save.");
+		const savedPaths = () => cloudFileSave.mock.calls.map(([path]) => path);
+		expect(savedPaths()).toHaveLength(2);
+		const [first, second] = savedPaths();
+		fireEvent.click(screen.getByRole("button", { name: "Save all" }));
+		await expect(blocked).resolves.toBe(false);
+		// The first file saved once; only the one that failed was tried again.
+		expect(savedPaths()).toEqual([first, second, second]);
+		cloudFileSave.mockReset();
+		cloudFileSave.mockResolvedValue(true);
+	});
+
+	it("does not ask for navigation that stays on the session, or with no edits", async () => {
+		workerSession("sess-1").cloud = { orgId: "cloud-org", sandboxProvider: "docker" };
+		act(() => useUiStore.getState().setInspectorOpen("sess-1", true));
+		render(<SessionView sessionId="sess-1" />);
+		expect(routeBlockerState.files).toMatchObject({ disabled: true });
+		expect(routeBlockerState.files!.enableBeforeUnload()).toBe(false);
+		fireEvent.click(screen.getByRole("button", { name: "open files" }));
+		fireEvent.click(screen.getByRole("button", { name: "open cloud file" }));
+		fireEvent.click(screen.getByRole("button", { name: "edit cloud file" }));
+		await expect(Promise.resolve(routeBlockerState.files!.shouldBlockFn({ current: leaving.current, next: leaving.current }))).resolves.toBe(false);
+		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+	});
+
+	it("tells the main process about edited Cloud files, so quitting or closing the window asks", async () => {
+		const publishRisk = vi.spyOn(window.ao!.app, "setChatDraftRisk");
+		editCloudFile();
+		await waitFor(() => expect(publishRisk).toHaveBeenLastCalledWith(["unsaved-files"], expect.objectContaining({
+			title: "Unsaved file changes",
+			detail: expect.stringContaining("Stay to save them first"),
+		})));
+		publishRisk.mockRestore();
+	});
+
+	it.each([["Discard", true], ["Cancel", false]] as const)("offers Save, Discard or Cancel on ⌘Q with an edited Cloud file: %s quits=%s", async (action, quits) => {
+		const publishRisk = vi.spyOn(window.ao!.app, "setChatDraftRisk");
+		editCloudFile();
+		const guard = unsavedFileQuitGuard();
+		expect(guard).not.toBeNull();
+		let quit!: Promise<boolean>;
+		act(() => { quit = guard!(); });
+		expect(await screen.findByRole("dialog", { name: "Save changes before quitting?" })).toBeInTheDocument();
+		publishRisk.mockClear();
+		fireEvent.click(screen.getByRole("button", { name: action }));
+		await expect(quit).resolves.toBe(quits);
+		// A discarded file must not make the main process ask a second time.
+		if (quits) {
+			expect(publishRisk).toHaveBeenCalledWith([], expect.anything());
+			expect(routeBlockerState.files!.enableBeforeUnload()).toBe(false);
+		} else {
+			expect(screen.getByTestId("cloud-file-workspace")).toBeInTheDocument();
+		}
+		publishRisk.mockRestore();
+	});
+
+	it.each(["quit", "leave"] as const)("keeps the %s question when ⌘W tries to close the edited file under it", async (intent) => {
+		editCloudFile();
+		let answer!: Promise<boolean>;
+		act(() => {
+			answer = intent === "quit" ? unsavedFileQuitGuard()!() : Promise.resolve(routeBlockerState.files!.shouldBlockFn(leaving));
+		});
+		const title = intent === "quit" ? "Save changes before quitting?" : "Save changes before leaving?";
+		expect(await screen.findByRole("dialog", { name: title })).toBeInTheDocument();
+		// ⌘W reaches the active file tab's close even with the dialog open.
+		fireEvent.click(screen.getByRole("button", { name: "Close cloud.ts", hidden: true }));
+		expect(screen.getByRole("dialog", { name: title })).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+		// The question still answers: quitting is refused, leaving stays blocked.
+		await expect(answer).resolves.toBe(intent === "leave");
+		expect(screen.getByTestId("cloud-file-workspace")).toBeInTheDocument();
+	});
+
+	it("drops the ⌘Q guard once the edits are gone", async () => {
+		const view = editCloudFile();
+		expect(unsavedFileQuitGuard()).not.toBeNull();
+		view.unmount();
+		expect(unsavedFileQuitGuard()).toBeNull();
 	});
 
 	it("keeps each open Cloud file's view mounted behind the others, as local file tabs do", () => {
