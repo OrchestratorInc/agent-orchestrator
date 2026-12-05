@@ -285,9 +285,6 @@ import {
 
 const NO_SKILLS: ChatSkill[] = [];
 
-// The empty composer teaches its two shortcuts: "/" opens skills, "@" adds context.
-const EMPTY_CHAT_PLACEHOLDER = "Ask anything, / for skills, @ for context";
-
 /**
  * The newest pending approval or question the live turn is waiting on.
  *
@@ -2841,11 +2838,9 @@ function ChatWorkspaceContent({
 														? t("chat.reauth.composerPlaceholder")
 														: undefined
 										}
-										// Keep the composer useful outside the centered welcome state too. A
-										// task can have non-message activity before its first visible chat
-										// message, and the generic placeholder makes a still-empty composer
-										// look like a regression.
-										emptyPlaceholder={conversationEmpty ? (artifactSession ? t("chat.welcome.artifactPlaceholder") : sessionRole === "orchestrator" ? t("chat.welcome.orchestratorPlaceholder") : EMPTY_CHAT_PLACEHOLDER) : undefined}
+										// Artifact and orchestrator welcomes use role-specific prompts until the
+										// conversation starts; every other idle chat keeps the default shortcut hint.
+										emptyPlaceholder={conversationEmpty ? (artifactSession ? t("chat.welcome.artifactPlaceholder") : sessionRole === "orchestrator" ? t("chat.welcome.orchestratorPlaceholder") : undefined) : undefined}
 										skills={skills}
 										skillsLoading={skillsLoading}
 										filePaths={filePaths}
