@@ -14,7 +14,7 @@ const HOUR = 60 * 60_000;
 const DAY = 24 * HOUR;
 
 const mocks = vi.hoisted(() => ({
-	client: { getBilling: vi.fn(), me: vi.fn(), getPublicFreeCloud: vi.fn(), listProjects: vi.fn() },
+	client: { getBilling: vi.fn(), me: vi.fn(), getPublicFreeCloud: vi.fn(), listProjects: vi.fn(), setCreditOverflow: vi.fn() },
 	capture: vi.fn(async (_event: string, _properties?: Record<string, unknown>) => true),
 	status: "authenticated" as "authenticated" | "unauthenticated" | "loading",
 	role: "owner",
@@ -118,7 +118,7 @@ describe("in-app nudges", () => {
 			expect((entry?.snoozedUntil ?? 0) - Date.now()).toBeLessThanOrEqual(6 * HOUR);
 		});
 
-		it("urges at 90% with minutes left and Upgrade plan for an admin", async () => {
+		it("urges at 90% with minutes left and Upgrade plan", async () => {
 			mocks.client.getBilling.mockResolvedValue(billing({}, { window: 330 }));
 			renderWith(<CloudChatNudge shared={false} />);
 			const band = await screen.findByTestId("nudge-composer-band");
@@ -130,18 +130,19 @@ describe("in-app nudges", () => {
 			expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global", section: "billing" });
 		});
 
-		it("names the week when it is the tighter one, and asks a member to ask an admin", async () => {
+		it("names the week when it is the tighter one, and offers Upgrade plan whatever the person's role", async () => {
+			// Every account is one person's own: no admin to ask.
 			mocks.role = "member";
 			mocks.client.getBilling.mockResolvedValue(billing({}, { week: 1100 }));
 			renderWith(<CloudChatNudge shared={false} />);
 			const band = await screen.findByTestId("nudge-composer-band");
 			expect(band).toHaveTextContent("91% of this week's cloud hours used");
-			expect(band).not.toHaveTextContent("Pro has");
-			expect(band).toHaveTextContent("Ask an admin of your organization to upgrade.");
-			expect(screen.queryByRole("button", { name: "Upgrade plan" })).toBeNull();
+			expect(band).toHaveTextContent("Pro has 4× the hours.");
+			expect(band).not.toHaveTextContent(/admin/i);
+			expect(screen.getByRole("button", { name: "Upgrade plan" })).toBeInTheDocument();
 		});
 
-		it("at the limit says when agents resume, cannot be dismissed, and offers no credits", async () => {
+		it("at the limit says when agents resume, cannot be dismissed, and offers no credits without them", async () => {
 			mocks.client.getBilling.mockResolvedValue(billing({}, { window: 360 }));
 			renderWith(<CloudChatNudge shared={false} />);
 			const band = await screen.findByTestId("nudge-composer-band");
@@ -150,6 +151,31 @@ describe("in-app nudges", () => {
 			expect(band).toHaveTextContent(/Cloud agents are paused until .+\. Local agents keep working\./);
 			expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
 			expect(band).not.toHaveTextContent(/credit/i);
+		});
+
+		it("at the limit offers Continue on credits when credits are on, and it turns running on credits on", async () => {
+			const credits = { enabled: true, balance: 12, balanceMinutes: 720, pendingMinutes: 0, overflowEnabled: false, low: false };
+			mocks.client.getBilling.mockResolvedValue(billing({ credits }, { window: 360 }));
+			mocks.client.setCreditOverflow.mockResolvedValue({ enabled: true });
+			renderWith(<CloudChatNudge shared={false} />);
+			fireEvent.click(await screen.findByRole("button", { name: "Continue on credits" }));
+			await waitFor(() => expect(mocks.client.setCreditOverflow).toHaveBeenCalledWith("org-1", true));
+			expect(events("ao.renderer.nudge_clicked")).toEqual([expect.objectContaining({ action: "continue_on_credits", level: "full" })]);
+			expect(screen.getByRole("button", { name: "Upgrade plan" })).toBeInTheDocument();
+		});
+
+		it("does not offer Continue on credits once it is on, or with no credits left", async () => {
+			const credits = { enabled: true, balance: 12, balanceMinutes: 720, pendingMinutes: 0, overflowEnabled: true, low: false };
+			mocks.client.getBilling.mockResolvedValue(billing({ credits }, { window: 360 }));
+			const on = renderWith(<CloudChatNudge shared={false} />);
+			await screen.findByTestId("nudge-composer-band");
+			expect(screen.queryByRole("button", { name: "Continue on credits" })).toBeNull();
+			on.unmount();
+
+			mocks.client.getBilling.mockResolvedValue(billing({ credits: { ...credits, overflowEnabled: false, balance: 0, balanceMinutes: 0 } }, { window: 360 }));
+			renderWith(<CloudChatNudge shared={false} />);
+			await screen.findByTestId("nudge-composer-band");
+			expect(screen.queryByRole("button", { name: "Continue on credits" })).toBeNull();
 		});
 
 		it("shows nothing to a guest, for Free, or while the control plane has nudges off", async () => {
@@ -195,7 +221,8 @@ describe("in-app nudges", () => {
 	});
 
 	describe("Usage page", () => {
-		it("suggests the next plan with what it adds when the org keeps reaching its limits", async () => {
+		it("suggests the next plan to the signed-in person, whatever their role, when the account keeps reaching its limits", async () => {
+			mocks.role = "member";
 			mocks.client.getBilling.mockResolvedValue(billing({ nudgeSignals: { limitDays: 3, windowDays: 7 } }));
 			renderWith(<UsageNudge />);
 			const row = await screen.findByTestId("nudge-upgrade-row");
@@ -224,6 +251,17 @@ describe("in-app nudges", () => {
 			mocks.client.getBilling.mockResolvedValue(billing({}, { window: 340 }));
 			renderWith(<UsageNudge />);
 			expect(await screen.findByTestId("nudge-near-limit-row")).toHaveTextContent("94% of this 6-hour window used");
+		});
+
+		it("at the limit offers Continue on credits beside Upgrade plan when credits are on", async () => {
+			const credits = { enabled: true, balance: 3, balanceMinutes: 180, pendingMinutes: 0, overflowEnabled: false, low: false };
+			mocks.client.getBilling.mockResolvedValue(billing({ credits }, { window: 360 }));
+			mocks.client.setCreditOverflow.mockRejectedValue(new Error("down"));
+			renderWith(<UsageNudge />);
+			const row = await screen.findByTestId("nudge-near-limit-row");
+			expect(screen.getByRole("button", { name: "Upgrade plan" })).toBeInTheDocument();
+			fireEvent.click(screen.getByRole("button", { name: "Continue on credits" }));
+			await waitFor(() => expect(row).toHaveTextContent("Couldn't turn on credits. Try again."));
 		});
 	});
 

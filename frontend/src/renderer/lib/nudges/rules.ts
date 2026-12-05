@@ -166,13 +166,14 @@ export function planGain(summary: CloudCpBillingSummary, next: CloudCpPlanOffer)
 }
 
 /**
- * The next plan, for an org whose admin is looking and that reached a limit
+ * The next plan, for the signed-in person of an account that reached a limit
  * on upgradeLimitDays days or more within the control plane's window
- * (nudgeSignals). Never on the top plan, or while the subscription is past
- * due or set to cancel.
+ * (nudgeSignals). Every account is one person's own, so there is no admin to
+ * defer to. Never on the top plan, or while the subscription is past due or
+ * set to cancel.
  */
-export function upgradeNudge(summary: CloudCpBillingSummary | undefined, config: NudgesConfig | null, canManage: boolean): UpgradeNudge | null {
-	if (!config?.upgrade || !canManage || !paysSelfServe(summary) || settling(summary)) return null;
+export function upgradeNudge(summary: CloudCpBillingSummary | undefined, config: NudgesConfig | null): UpgradeNudge | null {
+	if (!config?.upgrade || !paysSelfServe(summary) || settling(summary)) return null;
 	const signals = summary.nudgeSignals;
 	if (!signals || signals.limitDays < config.upgradeLimitDays) return null;
 	const next = nextPlan(summary);
@@ -193,6 +194,17 @@ export function upgradeNudge(summary: CloudCpBillingSummary | undefined, config:
  * A reminder for a paying org whose cloud went quiet: no session started,
  * written to or working for reengageDays (or never one at all).
  */
+/**
+ * Whether a usage-limit nudge offers Continue on credits: the control plane
+ * meters credits, the account has not turned running on credits past the
+ * plan's limits on yet, and it has credits to run on. Admission still checks
+ * the balance and the concurrent-VM limit; this only decides the button.
+ */
+export function canContinueOnCredits(summary: CloudCpBillingSummary | undefined): boolean {
+	const credits = summary?.credits;
+	return Boolean(credits?.enabled && !credits.overflowEnabled && credits.balanceMinutes > 0);
+}
+
 export function reengageNudge(summary: CloudCpBillingSummary | undefined, config: NudgesConfig | null, now = Date.now()): ReengageNudge | null {
 	if (!config?.reengage || !paysSelfServe(summary) || settling(summary)) return null;
 	const signals = summary.nudgeSignals;

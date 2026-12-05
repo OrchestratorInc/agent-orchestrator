@@ -2526,6 +2526,31 @@ export interface CloudCpBillingSummary {
 	 * from; sent only while offering.nudges is on, for a self-serve org.
 	 */
 	nudgeSignals?: CloudCpNudgeSignals;
+	/** The account's usage credits; absent from a control plane without them. */
+	credits?: CloudCpCreditSummary;
+}
+
+/** The account's usage credits (one credit is one session-hour; amounts in credit-minutes). */
+export interface CloudCpCreditSummary {
+	enabled: boolean;
+	balance: number;
+	balanceMinutes: number;
+	pendingMinutes: number;
+	/** Runs on credits past the plan's usage limits. */
+	overflowEnabled: boolean;
+	low: boolean;
+	nextExpiry?: string;
+	nextExpiryMinutes?: number;
+	/** What a top-up can buy now; absent when credits cannot be bought. */
+	topUp?: CloudCpCreditTopUpOffer;
+}
+
+/** A top-up: whole credits from minCredits to maxCredits, each at unitAmount (minor units of currency). */
+export interface CloudCpCreditTopUpOffer {
+	minCredits: number;
+	maxCredits: number;
+	unitAmount: number;
+	currency: string;
 }
 
 /** GET /public/free-cloud: the deployment's free first hour, read without signing in. */

@@ -116,12 +116,12 @@ export function useNearLimitNudge(surface: NudgeSurface, options: { shared?: boo
 	});
 }
 
-/** The next plan for an admin whose org keeps reaching its limits (Usage page, Settings > Plans). */
+/** The next plan for the signed-in person whose account keeps reaching its limits (Usage page, Settings > Plans). */
 export function useUpgradeNudge(surface: NudgeSurface): ShownNudge<NonNullable<ReturnType<typeof upgradeNudge>>> | null {
 	const { config, billing } = useNudgesConfig();
 	const tips = useNudgeLedger((state) => state.tipsEnabled);
 	const suggestionOnScreen = useSuggestionOnScreen();
-	const nudge = upgradeNudge(billing.data, config, billing.offering.canManageBilling);
+	const nudge = upgradeNudge(billing.data, config);
 	const id = nudge ? `upgrade:${billing.orgId}:${nudge.key}` : "";
 	const entry = useNudgeLedger((state) => (id ? state.entries[id] : undefined));
 	if (!nudge || !config || !tips || suggestionOnScreen || !mayShow(entry)) return null;

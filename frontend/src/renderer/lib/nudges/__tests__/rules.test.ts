@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { CloudCpBillingSummary, CloudCpPlanLimits, CloudCpPlanOffer } from "../../cloud-cp/types";
 import { DEFAULT_NUDGES_CONFIG, nudgesConfig, type NudgesConfig } from "../config";
-import { nearLimitNudge, nextPlan, paysSelfServe, reengageNudge, tryCloudNudge, upgradeNudge } from "../rules";
+import { canContinueOnCredits, nearLimitNudge, nextPlan, paysSelfServe, reengageNudge, tryCloudNudge, upgradeNudge } from "../rules";
 
 const NOW = Date.parse("2026-12-04T12:00:00Z");
 const HOUR = 60 * 60_000;
@@ -109,26 +109,43 @@ describe("nearLimitNudge", () => {
 describe("upgradeNudge", () => {
 	const hits = (limitDays: number) => ({ nudgeSignals: { limitDays, windowDays: 7 } });
 
-	it("suggests the next plan to an admin after upgradeLimitDays days at a limit", () => {
-		expect(upgradeNudge(summary(hits(1)), CONFIG, true)).toBeNull();
-		expect(upgradeNudge(summary(hits(3)), CONFIG, true)).toMatchObject({ plan: "starter", next: { name: "pro" }, limitDays: 3, hoursFactor: 4, agents: 8 });
+	it("suggests the next plan to the account's signed-in person after upgradeLimitDays days at a limit", () => {
+		expect(upgradeNudge(summary(hits(1)), CONFIG)).toBeNull();
+		expect(upgradeNudge(summary(hits(3)), CONFIG)).toMatchObject({ plan: "starter", next: { name: "pro" }, limitDays: 3, hoursFactor: 4, agents: 8 });
 	});
 
-	it("never suggests on the top plan, to a member, while settling, or without signals", () => {
-		expect(upgradeNudge(summary({ ...hits(5), plan: "scale", limits: limits("scale", 400, 20) }), CONFIG, true)).toBeNull();
-		expect(upgradeNudge(summary(hits(5)), CONFIG, false)).toBeNull();
-		expect(upgradeNudge(summary({ ...hits(5), subscriptionStatus: "past_due" }), CONFIG, true)).toBeNull();
-		expect(upgradeNudge(summary({ ...hits(5), cancelAt: "2026-12-30T00:00:00Z" }), CONFIG, true)).toBeNull();
-		expect(upgradeNudge(summary(), CONFIG, true)).toBeNull();
-		expect(upgradeNudge(summary(hits(5)), { ...CONFIG, upgrade: false }, true)).toBeNull();
+	it("never suggests on the top plan, while settling, or without signals", () => {
+		expect(upgradeNudge(summary({ ...hits(5), plan: "scale", limits: limits("scale", 400, 20) }), CONFIG)).toBeNull();
+		expect(upgradeNudge(summary({ ...hits(5), subscriptionStatus: "past_due" }), CONFIG)).toBeNull();
+		expect(upgradeNudge(summary({ ...hits(5), cancelAt: "2026-12-30T00:00:00Z" }), CONFIG)).toBeNull();
+		expect(upgradeNudge(summary(), CONFIG)).toBeNull();
+		expect(upgradeNudge(summary(hits(5)), { ...CONFIG, upgrade: false })).toBeNull();
 	});
 
 	it("names only what the next plan adds", () => {
 		const flat = summary({ ...hits(2), plans: [PLANS[0]!, { name: "pro", id: "p", limits: limits("pro", 20, 2) }] });
-		const nudge = upgradeNudge(flat, CONFIG, true);
+		const nudge = upgradeNudge(flat, CONFIG);
 		expect(nudge?.hoursFactor).toBeUndefined();
 		expect(nudge?.agents).toBeUndefined();
 		expect(nextPlan(summary({ plan: "pro", limits: limits("pro", 80, 8) }))?.name).toBe("scale");
+	});
+});
+
+describe("canContinueOnCredits", () => {
+	const credits = (over: Record<string, unknown> = {}) => ({
+		credits: { enabled: true, balance: 10, balanceMinutes: 600, pendingMinutes: 0, overflowEnabled: false, low: false, ...over },
+	});
+
+	it("offers it while credits are on, overflow is off and there is a balance", () => {
+		expect(canContinueOnCredits(summary(credits()))).toBe(true);
+	});
+
+	it("not without credits, once overflow is on, or with no balance", () => {
+		expect(canContinueOnCredits(summary())).toBe(false);
+		expect(canContinueOnCredits(summary(credits({ enabled: false })))).toBe(false);
+		expect(canContinueOnCredits(summary(credits({ overflowEnabled: true })))).toBe(false);
+		expect(canContinueOnCredits(summary(credits({ balance: 0, balanceMinutes: 0 })))).toBe(false);
+		expect(canContinueOnCredits(undefined)).toBe(false);
 	});
 });
 

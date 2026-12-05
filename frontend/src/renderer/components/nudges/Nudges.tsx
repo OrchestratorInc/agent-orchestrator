@@ -6,7 +6,8 @@
  * nothing for anyone else (local sessions included).
  */
 
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, CircleArrowUp, Clock, Cloud, Gauge } from "@/components/app-icons";
@@ -24,7 +25,7 @@ import {
 	useUpgradeNudge,
 	type ShownNudge,
 } from "../../lib/nudges/hooks";
-import { nextPlan, planGain, type NearLimitNudge, type ReengageNudge, type UpgradeNudge } from "../../lib/nudges/rules";
+import { canContinueOnCredits, nextPlan, planGain, type NearLimitNudge, type ReengageNudge, type UpgradeNudge } from "../../lib/nudges/rules";
 import type { NudgeSurface } from "../../lib/nudges/telemetry";
 import { cn } from "../../lib/utils";
 import { useUiStore } from "../../stores/ui-store";
@@ -32,7 +33,9 @@ import { SettingsRow } from "../settings/SettingsRow";
 import { Button } from "../ui/button";
 import { CloseButton } from "../ui/close-button";
 import { Switch } from "../ui/switch";
-import { useCloudBilling } from "../../hooks/useCloudBilling";
+import { cloudBillingQueryKey, useCloudBilling } from "../../hooks/useCloudBilling";
+import { useCloudCp } from "../../hooks/useCloudCp";
+import type { CloudCpBillingSummary } from "../../lib/cloud-cp/types";
 
 function Dismiss({ onClick, label }: { onClick: () => void; label: string }) {
 	return <CloseButton size="icon-xs" aria-label={label} title={label} className="-my-1" onClick={onClick} />;
@@ -114,10 +117,8 @@ function useNearLimitCopy(nudge: NearLimitNudge) {
 	const when = formatNudgeReset(nudge.resetsAt, i18n.language);
 	const hours = nudge.windowHours;
 	const left = formatNudgeLeft(nudge.leftMinutes, t);
-	const canUpgrade = billing.offering.canManageBilling;
 	if (nudge.level === "warn") {
 		return {
-			canUpgrade,
 			title: undefined,
 			message: nudge.scope === "window"
 				? t(when ? "nudges.nearLimit.warn.window" : "nudges.nearLimit.warn.windowNoReset", { percent: nudge.percent, hours, when })
@@ -125,12 +126,11 @@ function useNearLimitCopy(nudge: NearLimitNudge) {
 		};
 	}
 	if (nudge.level === "urgent") {
-		// The week is the longer wait: say what the next plan adds, for whoever can buy it.
-		const next = nudge.scope === "week" && canUpgrade && billing.data ? nextPlan(billing.data) : undefined;
+		// The week is the longer wait: say what the next plan adds.
+		const next = nudge.scope === "week" && billing.data ? nextPlan(billing.data) : undefined;
 		const factor = next && billing.data ? planGain(billing.data, next).hoursFactor : undefined;
 		const gain = next && factor ? ` ${t("nudges.upgrade.benefitHours", { plan: nudgePlanName(next.name), factor })}` : "";
 		return {
-			canUpgrade,
 			title: nudge.scope === "window"
 				? t("nudges.nearLimit.urgent.window", { percent: nudge.percent, hours })
 				: t("nudges.nearLimit.urgent.week", { percent: nudge.percent }),
@@ -140,15 +140,51 @@ function useNearLimitCopy(nudge: NearLimitNudge) {
 		};
 	}
 	return {
-		canUpgrade,
 		title: nudge.scope === "window" ? t("nudges.nearLimit.full.window", { hours }) : t("nudges.nearLimit.full.week"),
 		message: when ? t("nudges.nearLimit.fullBody", { when }) : t("nudges.nearLimit.fullBodyNoReset"),
 	};
 }
 
-function NearLimitActions({ shown, canUpgrade }: { shown: ShownNudge<NearLimitNudge>; canUpgrade: boolean }) {
+/**
+ * Continue on credits for a usage-limit nudge, when the account can
+ * (canContinueOnCredits): turns running on credits past the plan's limits
+ * on, so its sessions keep running and new ones start on credits. Null when
+ * it does not apply.
+ */
+function useContinueOnCredits(shown: ShownNudge<NearLimitNudge>) {
+	const { t } = useTranslation();
+	const billing = useCloudBilling();
+	const { client } = useCloudCp();
+	const queryClient = useQueryClient();
+	const [pending, setPending] = useState(false);
+	const [failed, setFailed] = useState(false);
+	if (shown.nudge.level !== "full" || !canContinueOnCredits(billing.data) || !billing.orgId) return null;
+	const orgId = billing.orgId;
+	return {
+		pending,
+		error: failed ? t("nudges.continueOnCreditsFailed") : null,
+		run: async () => {
+			shown.act("continue_on_credits");
+			setPending(true);
+			setFailed(false);
+			try {
+				await client.setCreditOverflow(orgId, true);
+				queryClient.setQueryData<CloudCpBillingSummary>([...cloudBillingQueryKey, orgId], (current) =>
+					current?.credits ? { ...current, credits: { ...current.credits, overflowEnabled: true } } : current);
+				void queryClient.invalidateQueries({ queryKey: cloudBillingQueryKey });
+			} catch {
+				setFailed(true);
+			} finally {
+				setPending(false);
+			}
+		},
+	};
+}
+
+function NearLimitActions({ shown }: { shown: ShownNudge<NearLimitNudge> }) {
 	const { t } = useTranslation();
 	const { nudge } = shown;
+	const credits = useContinueOnCredits(shown);
 	const seeUsage = () => {
 		shown.act("see_usage");
 		openCloudUpgrade("nudge");
@@ -158,22 +194,24 @@ function NearLimitActions({ shown, canUpgrade }: { shown: ShownNudge<NearLimitNu
 	}
 	return (
 		<>
-			{canUpgrade ? (
-				<Button
-					type="button"
-					size="xs"
-					variant={nudge.level === "full" ? "primary" : "secondary"}
-					onClick={() => {
-						shown.act("upgrade");
-						openCloudUpgrade("nudge");
-					}}
-				>
-					{t("nudges.upgradePlan")}
+			{credits ? (
+				<Button type="button" size="xs" variant="primary" disabled={credits.pending} onClick={() => void credits.run()}>
+					{t("nudges.continueOnCredits")}
 				</Button>
-			) : (
-				<span className="text-muted-foreground">{t("nudges.askAdmin")}</span>
-			)}
+			) : null}
+			<Button
+				type="button"
+				size="xs"
+				variant={nudge.level === "full" && !credits ? "primary" : "secondary"}
+				onClick={() => {
+					shown.act("upgrade");
+					openCloudUpgrade("nudge");
+				}}
+			>
+				{t("nudges.upgradePlan")}
+			</Button>
 			<Button type="button" size="xs" variant="quiet" onClick={seeUsage}>{t("nudges.seeUsage")}</Button>
+			{credits?.error ? <span role="alert" className="text-destructive">{credits.error}</span> : null}
 		</>
 	);
 }
@@ -189,7 +227,7 @@ function NearLimitBand({ shown }: { shown: ShownNudge<NearLimitNudge> }) {
 			icon={level === "warn" ? <Gauge /> : level === "urgent" ? <AlertTriangle /> : <Clock />}
 			title={copy.title}
 			message={copy.message}
-			actions={<NearLimitActions shown={shown} canUpgrade={copy.canUpgrade} />}
+			actions={<NearLimitActions shown={shown} />}
 			onDismiss={shown.dismiss}
 			dismissLabel={t("nudges.dismiss")}
 		/>
@@ -252,26 +290,34 @@ function UpgradeRow({ shown, withAction }: { shown: ShownNudge<UpgradeNudge>; wi
 function NearLimitRow({ shown }: { shown: ShownNudge<NearLimitNudge> }) {
 	const { t } = useTranslation();
 	const copy = useNearLimitCopy(shown.nudge);
+	const credits = useContinueOnCredits(shown);
 	useReportNudgeShown(shown);
 	return (
 		<NudgeRow
 			testId="nudge-near-limit-row"
 			icon={shown.nudge.level === "full" ? <Clock /> : <AlertTriangle />}
 			title={copy.title ?? copy.message}
-			detail={copy.title ? copy.message : undefined}
-			actions={copy.canUpgrade ? (
-				<Button
-					type="button"
-					size="sm"
-					variant="primary"
-					onClick={() => {
-						shown.act("upgrade");
-						openCloudUpgrade("nudge");
-					}}
-				>
-					{t("nudges.upgradePlan")}
-				</Button>
-			) : undefined}
+			detail={credits?.error ?? (copy.title ? copy.message : undefined)}
+			actions={(
+				<>
+					{credits ? (
+						<Button type="button" size="sm" variant="primary" disabled={credits.pending} onClick={() => void credits.run()}>
+							{t("nudges.continueOnCredits")}
+						</Button>
+					) : null}
+					<Button
+						type="button"
+						size="sm"
+						variant={credits ? "secondary" : "primary"}
+						onClick={() => {
+							shown.act("upgrade");
+							openCloudUpgrade("nudge");
+						}}
+					>
+						{t("nudges.upgradePlan")}
+					</Button>
+				</>
+			)}
 			onDismiss={shown.dismiss}
 			dismissLabel={t("nudges.dismiss")}
 		/>
