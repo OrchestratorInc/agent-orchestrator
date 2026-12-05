@@ -152,3 +152,24 @@ test("a reader up in the history is not moved by the queue opening or folding @T
 		expect(await log.evaluate((node) => node.scrollTop)).toBe(0);
 	}
 });
+
+test("a reader just above the end stays put when a tall queue folds, until they scroll up @T0", async ({ page }) => {
+	await openChat(page, { queued: 6, viewport: { width: 1100, height: 640 } });
+	const log = page.getByRole("log", { name: "Conversation" });
+	const messages = page.locator('[data-chat-column="messages"]');
+	const padding = () => messages.evaluate((node) => Math.round(parseFloat(getComputedStyle(node).paddingBottom)));
+	await setQueue(page, true);
+	await scrollToEnd(page);
+	const openPadding = await padding();
+	await log.evaluate((node) => { node.scrollTop -= 80; });
+	const before = await log.evaluate((node) => node.scrollTop);
+	await setQueue(page, false);
+	await page.waitForTimeout(150);
+	// The fold frees more end padding than the reader is from the end; their view keeps it.
+	expect(await log.evaluate((node) => node.scrollTop)).toBe(before);
+	// Scrolling up hands the reserve back, leaving the folded queue's own padding.
+	await log.evaluate((node) => { node.scrollTop -= 400; });
+	await expect.poll(padding).toBeLessThan(openPadding - 80);
+	await scrollToEnd(page);
+	await expectFinalRowClear(page);
+});

@@ -2774,20 +2774,47 @@ export const ChatComposer = memo(function ChatComposer({
 		if (!stack) return;
 		const placement = stack.closest<HTMLElement>("[data-composer-placement]");
 		if (!placement) return;
+		// The transcript's end padding is the stack's height, so folding the queue
+		// would make the browser clamp a reader near the end down by the difference.
+		// Keep the padding their position still needs (the reserve) and hand it back
+		// as they scroll up; a reader at the end follows the end as before.
+		let height = 0;
+		let reserve = 0;
+		const fromEnd = () => {
+			if (placement.getAttribute("data-composer-placement") !== "dock") return 0;
+			const viewport = placement.querySelector('[data-chat-column="messages"]')?.closest<HTMLElement>(".chat-scroll-viewport");
+			return viewport ? viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop : 0;
+		};
+		const setReserve = (next: number) => {
+			reserve = next > height ? next : 0;
+			if (reserve > 0) placement.style.setProperty("--composer-float-reserve", `${reserve}px`);
+			else placement.style.removeProperty("--composer-float-reserve");
+		};
 		const sync = () => {
 			const h = Math.ceil(stack.getBoundingClientRect().height);
+			const padding = Math.max(height, reserve);
+			const distance = h < padding ? fromEnd() : 0;
+			height = h;
+			setReserve(distance > 1 ? padding - distance : 0);
 			if (h > 0) placement.style.setProperty("--composer-float-height", `${h}px`);
 			else placement.style.removeProperty("--composer-float-height");
 		};
+		const release = () => {
+			if (reserve > 0) setReserve(reserve - fromEnd());
+		};
+		const clear = () => {
+			placement.removeEventListener("scroll", release, true);
+			placement.style.removeProperty("--composer-float-height");
+			placement.style.removeProperty("--composer-float-reserve");
+		};
 		sync();
-		if (typeof ResizeObserver === "undefined") {
-			return () => { placement.style.removeProperty("--composer-float-height"); };
-		}
+		placement.addEventListener("scroll", release, true);
+		if (typeof ResizeObserver === "undefined") return clear;
 		const observer = new ResizeObserver(sync);
 		observer.observe(stack);
 		return () => {
 			observer.disconnect();
-			placement.style.removeProperty("--composer-float-height");
+			clear();
 		};
 	}, []);
 	const withQueueStack = (form: ReactElement) =>
