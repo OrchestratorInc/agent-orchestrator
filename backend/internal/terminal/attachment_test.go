@@ -38,6 +38,7 @@ func TestAttachmentStreamsOutputToSink(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go a.run(ctx)
+	t.Cleanup(a.close)
 
 	pty.push([]byte("hello"))
 	eventually(t, time.Second, func() bool { return sink.string() == "hello" })
@@ -60,6 +61,7 @@ func TestAttachmentReportsDefinitiveHostedProcessExitWithoutReattach(t *testing.
 	a := newTestAttachment(src, nil, func() { close(exited) })
 
 	go a.run(context.Background())
+	t.Cleanup(a.close)
 	select {
 	case <-exited:
 	case <-time.After(time.Second):
@@ -79,6 +81,7 @@ func TestAttachmentWriteAndResizeReachPTY(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go a.run(ctx)
+	t.Cleanup(a.close)
 
 	eventually(t, time.Second, func() bool { return a.writeLeased([]byte("ls\n"), nil) == nil })
 	eventually(t, time.Second, func() bool { return string(pty.writtenBytes()) == "ls\n" })
@@ -106,6 +109,7 @@ func TestAttachmentSignalsOpenOnlyAfterPTYIsPublished(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go a.run(ctx)
+	t.Cleanup(a.close)
 
 	select {
 	case sawPTY := <-opened:
@@ -131,6 +135,7 @@ func TestAttachmentBuffersInputUntilPTYReady(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go a.run(ctx)
+	t.Cleanup(a.close)
 
 	select {
 	case <-spawnStarted:
@@ -181,6 +186,7 @@ func TestAttachmentAppliesRequestedSizeOnAttach(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go a.run(ctx)
+	t.Cleanup(a.close)
 
 	eventually(t, time.Second, func() bool {
 		rs := pty.resizeCalls()
@@ -209,6 +215,7 @@ func TestAttachmentSpawnsPTYAtRecordedSize(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go a.run(ctx)
+	t.Cleanup(a.close)
 
 	eventually(t, time.Second, func() bool {
 		ss := sp.spawnSizes()
@@ -239,6 +246,7 @@ func TestAttachmentSkipsReattachOnCleanExit(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go a.run(ctx)
+	t.Cleanup(a.close)
 
 	eventually(t, time.Second, func() bool { return sp.calls() == 1 })
 	src.setAlive(false) // runtime session gone -> no re-attach
@@ -266,6 +274,7 @@ func TestAttachmentNeverAttachesToDeadRuntime(t *testing.T) {
 	a := newTestAttachment(src, nil, func() { close(exited) })
 
 	go a.run(context.Background())
+	t.Cleanup(a.close)
 	select {
 	case <-exited:
 	case <-time.After(time.Second):
@@ -289,6 +298,7 @@ func TestAttachmentRetriesProbeErrorsBeforeAttaching(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go a.run(ctx)
+	t.Cleanup(a.close)
 
 	// While probes error the attachment must neither exit nor attach.
 	time.Sleep(50 * time.Millisecond)
@@ -316,6 +326,7 @@ func TestAttachmentReattachesWhileSessionAlive(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go a.run(ctx)
+	t.Cleanup(a.close)
 
 	eventually(t, time.Second, func() bool { return sp.calls() >= 1 })
 	if err := a.resize(24, 80); err != nil {
@@ -354,6 +365,7 @@ func TestAttachmentFailsWhenAttachErrors(t *testing.T) {
 	a.maxReattach = 2 // keep the retry budget small so the test is fast
 
 	go a.run(context.Background())
+	t.Cleanup(a.close)
 	select {
 	case <-exited:
 	case <-time.After(3 * time.Second):
