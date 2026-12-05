@@ -467,6 +467,8 @@ export type UiState = {
 	clearLoginReturn: (sessionId?: string) => void;
 	/** While Theme is System, shows `next` (default: the media query) without writing light/dark to storage. */
 	syncSystemTheme: (next?: Theme) => void;
+	/** While Theme is System, re-reads the appearance main applies and shows it. */
+	recheckSystemTheme: () => void;
 	toggleSidebar: () => void;
 	setInspectorOpen: (sessionId: string, isOpen: boolean) => void;
 	toggleInspector: (sessionId: string) => void;
@@ -724,6 +726,13 @@ function sendThemePreference(themePreference: ThemePreference): Promise<void> {
 }
 
 const initialThemePreference = readStoredThemePreference();
+// The latest theme choice made, committed or not. An opaque window sends a
+// choice to main before the store commits it, so the store alone can still say
+// System while Light or Dark is on its way.
+let requestedThemePreference: ThemePreference = initialThemePreference;
+// Bumped by each System appearance change or re-check, so an older re-check
+// that resolves late cannot overwrite a newer appearance.
+let systemThemeChange = 0;
 const initialThemeStyle = readStoredThemeStyle();
 const initialDeveloperModeValue = initialDeveloperMode();
 
@@ -781,6 +790,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 	setWorkbenchTab: (workbenchTab) => set({ workbenchTab }),
 	setThemePreference: (themePreference) => {
 		const request = ++themePreferenceRequest;
+		requestedThemePreference = themePreference;
 		if (get().themePreference === themePreference) {
 			// An overtaken System choice may already have reached main (the lookup
 			// on Windows and Linux, an opaque window's early reveal). Send the
@@ -994,13 +1004,29 @@ export const useUiStore = create<UiState>((set, get) => ({
 			: {}),
 	clearLoginReturn: (sessionId) => set((state) =>
 		!state.loginReturn || (sessionId !== undefined && state.loginReturn.sessionId !== sessionId) ? {} : { loginReturn: null }),
-	syncSystemTheme: (next = systemTheme()) => {
+	syncSystemTheme: (next) => {
+		if (next === undefined) {
+			// A media-query change: anything a re-check reads now is older.
+			systemThemeChange += 1;
+			next = systemTheme();
+		}
 		const { themePreference, resolvedTheme } = get();
 		if (themePreference !== "system") return;
 		if (next === resolvedTheme) return;
 		runThemeTransition(() => {
 			applyDocumentTheme(next);
 			set({ resolvedTheme: next });
+		});
+	},
+	recheckSystemTheme: () => {
+		// Skip while a Light or Dark choice is on its way: on Windows and Linux
+		// the lookup sets themeSource back to "system", over that choice.
+		if (get().themePreference !== "system" || requestedThemePreference !== "system") return;
+		const request = themePreferenceRequest;
+		const change = ++systemThemeChange;
+		void readSystemTheme().then((os) => {
+			if (request !== themePreferenceRequest || change !== systemThemeChange) return;
+			get().syncSystemTheme(os);
 		});
 	},
 	toggleSidebar: () =>

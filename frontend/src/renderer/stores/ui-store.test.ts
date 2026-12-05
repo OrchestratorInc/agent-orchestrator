@@ -207,6 +207,53 @@ describe("theme preference", () => {
 		expect(window.localStorage.getItem("ao.theme")).toBeNull();
 	});
 
+	it("does not read the OS appearance while a Light or Dark choice is on its way", async () => {
+		const lookup = vi.spyOn(aoBridge.theme, "systemAppearance").mockResolvedValue("dark");
+		useUiStore.getState().setThemePreference("system");
+		await vi.waitFor(() => expect(lookup).toHaveBeenCalledTimes(2));
+		let runUpdate: (() => void) | undefined;
+		Object.defineProperty(document, "startViewTransition", {
+			configurable: true,
+			writable: true,
+			value: (update: () => void) => {
+				runUpdate = update;
+				return { ready: Promise.resolve(), finished: Promise.resolve() };
+			},
+		});
+		try {
+			// Dark is sent to main, but the store still says System until the update runs.
+			useUiStore.getState().setThemePreference("dark");
+			expect(useUiStore.getState().themePreference).toBe("system");
+			lookup.mockClear();
+			useUiStore.getState().recheckSystemTheme();
+
+			// On Windows and Linux the lookup itself would put main back on System.
+			expect(lookup).not.toHaveBeenCalled();
+			runUpdate?.();
+			expect(useUiStore.getState().themePreference).toBe("dark");
+		} finally {
+			Reflect.deleteProperty(document, "startViewTransition");
+		}
+	});
+
+	it("drops a re-check that resolves after a newer appearance change", async () => {
+		const lookup = vi.spyOn(aoBridge.theme, "systemAppearance").mockResolvedValue("dark");
+		useUiStore.getState().setThemePreference("system");
+		await vi.waitFor(() => expect(lookup).toHaveBeenCalledTimes(2));
+		let resolveLookup: (theme: "light" | "dark") => void = () => undefined;
+		lookup.mockReturnValue(new Promise((resolve) => {
+			resolveLookup = resolve;
+		}));
+
+		useUiStore.getState().recheckSystemTheme();
+		// The media query moves (it reports dark) before the read comes back light.
+		useUiStore.getState().syncSystemTheme();
+		resolveLookup("light");
+		await new Promise((resolve) => setTimeout(resolve, 0));
+
+		expect(useUiStore.getState().resolvedTheme).toBe("dark");
+	});
+
 	it("ignores a System re-check once Light or Dark is chosen", () => {
 		useUiStore.getState().syncSystemTheme("light");
 

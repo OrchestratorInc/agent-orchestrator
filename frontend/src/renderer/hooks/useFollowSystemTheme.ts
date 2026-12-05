@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { readSystemTheme, useUiStore } from "../stores/ui-store";
+import { useUiStore } from "../stores/ui-store";
 
 /**
  * Follows the OS appearance while Theme is System: updates resolvedTheme (and
@@ -13,13 +13,14 @@ import { readSystemTheme, useUiStore } from "../stores/ui-store";
 export function useFollowSystemTheme(): void {
 	const themePreference = useUiStore((state) => state.themePreference);
 	const syncSystemTheme = useUiStore((state) => state.syncSystemTheme);
+	const recheckSystemTheme = useUiStore((state) => state.recheckSystemTheme);
 	useEffect(() => {
 		if (themePreference !== "system") return;
 		const mediaQuery = window.matchMedia("(prefers-color-scheme: light)");
 		const handleChange = () => syncSystemTheme();
 		const recheck = () => {
 			if (document.visibilityState !== "visible") return;
-			void readSystemTheme().then((os) => syncSystemTheme(os));
+			recheckSystemTheme();
 		};
 		mediaQuery.addEventListener("change", handleChange);
 		window.addEventListener("focus", recheck);
@@ -29,5 +30,5 @@ export function useFollowSystemTheme(): void {
 			window.removeEventListener("focus", recheck);
 			document.removeEventListener("visibilitychange", recheck);
 		};
-	}, [themePreference, syncSystemTheme]);
+	}, [themePreference, syncSystemTheme, recheckSystemTheme]);
 }
