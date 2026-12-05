@@ -235,11 +235,13 @@ function originReportPreview(text: string): string {
  * leaves open is closed, so the rest of the preview is not read as code.
  */
 export function markdownPreview(text: string): string {
-	const cut = `${text.slice(0, ORIGIN_REPORT_PREVIEW_LENGTH).trimEnd()}…`;
+	const cut = text.slice(0, ORIGIN_REPORT_PREVIEW_LENGTH).trimEnd();
 	// A fence closes only on a run of its own marker, at least as long, with nothing
 	// after it but spaces; a ``` inside a ~~~~ block, say, is code.
 	let open: string | undefined;
+	let endsOnClose = false;
 	for (const line of cut.split("\n")) {
+		endsOnClose = false;
 		const fence = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
 		if (!fence) continue;
 		const [, marker, rest] = fence as unknown as [string, string, string];
@@ -248,9 +250,13 @@ export function markdownPreview(text: string): string {
 			if (marker[0] !== "`" || !rest.includes("`")) open = marker;
 		} else if (marker[0] === open[0] && marker.length >= open.length && rest.trim() === "") {
 			open = undefined;
+			endsOnClose = true;
 		}
 	}
-	return open === undefined ? cut : `${cut}\n${open}`;
+	// The ellipsis goes after the cut, which is scanned without it: on a closing fence's
+	// line it would stop that fence closing, so there it takes a line of its own.
+	if (open !== undefined) return `${cut}…\n${open}`;
+	return endsOnClose ? `${cut}\n…` : `${cut}…`;
 }
 
 /**
@@ -4334,8 +4340,9 @@ export function SteerMessage({
 				<ChatMarkdown text={body} muted />
 			) : body ? (
 				// Markdown like the reply, so a link, path or code reads as its chip before it is opened.
+				// An image another session sent stays its alt text here; only an opened report loads it.
 				<div className={cn(longReport && "line-clamp-3")}>
-					<ChatMarkdown text={preview} muted className="whitespace-pre-wrap text-sm leading-relaxed" />
+					<ChatMarkdown text={preview} muted inertImages className="whitespace-pre-wrap text-sm leading-relaxed" />
 				</div>
 			) : null}
 				{annotations.length > 0 ? <SentAnnotations annotations={annotations} onSelect={onSelectAnnotation} className={cn("max-w-full items-start", body && "mt-2")} /> : null}
@@ -5273,6 +5280,9 @@ function stepTargetParts(icon: StepIcon | undefined, target: string | undefined,
 	if (FILE_STEP_ICONS.has(icon)) {
 		return join(pieces(target, title, ", ").map(icon === "delete" ? anyChip : fileChip), ", ");
 	}
+	// A listing names one folder, and its name may hold ", " itself; only a created
+	// target can be several folders.
+	if (icon === "list") return join([listedChip({ text: target, path: title ?? target })], ", ");
 	if (DIR_STEP_ICONS.has(icon)) {
 		return join(pieces(target, title, ", ").map(listedChip), ", ");
 	}

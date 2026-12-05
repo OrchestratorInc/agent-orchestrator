@@ -377,6 +377,8 @@ describe("step rows and their threads", () => {
 		// A listed file is a file; a glob or a name with no folder or extension stays text.
 		expect(chips("ls package.json")).toEqual(["file:package.json"]);
 		expect(chips("ls src/*.ts")).toEqual([]);
+		// A listing names one folder, ", " and all.
+		expect(chips("ls 'notes, old'")).toEqual(["dir:notes, old"]);
 	});
 
 	it("shows two edited files of one name with their folders", () => {

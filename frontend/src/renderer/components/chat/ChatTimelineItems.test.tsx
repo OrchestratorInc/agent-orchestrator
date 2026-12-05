@@ -1162,4 +1162,11 @@ describe("markdownPreview", () => {
 		expect(markdownPreview("```js\na\n```\n``` ok\n" + "y".repeat(400)).endsWith("\n```")).toBe(true);
 		expect(markdownPreview("```inline``` code\n" + "z".repeat(400))).toBe(`${"```inline``` code\n" + "z".repeat(240 - 18)}…`);
 	});
+
+	it("keeps the ellipsis off a fence the cut ends on", () => {
+		// The first 240 characters end on the block's closing fence.
+		const head = `Ran it:\n\`\`\`\n${"x".repeat(223)}\n\`\`\`\n`;
+		expect(head).toHaveLength(240);
+		expect(markdownPreview(`${head}${"y".repeat(400)}`)).toBe(`${head}…`);
+	});
 });

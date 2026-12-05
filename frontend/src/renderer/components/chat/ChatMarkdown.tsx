@@ -122,6 +122,8 @@ const InsideMarkdownLink = createContext(false);
 /** Inside a link to an artifact: its name reads in the UI font, as everywhere else artifacts are named. */
 const InsideArtifactLink = createContext(false);
 const SafeOriginContent = createContext(false);
+/** Images read as their alt text and load nothing; links and code keep their chips. */
+const InertImages = createContext(false);
 const REMOTE_PREVIEW_UNAVAILABLE = "This link points to the remote host. Preview is unavailable on this device.";
 const OpenChatLink = createContext<{
 	sessionId?: string;
@@ -239,6 +241,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 	muted = false,
 	className,
 	safeOrigin = false,
+	inertImages = false,
 	remarkPlugins,
 	rehypePlugins,
 }: {
@@ -252,6 +255,8 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 	muted?: boolean;
 	className?: string;
 	safeOrigin?: boolean;
+	/** Images show their alt text and load nothing: another session's steer, until the reader opens it. */
+	inertImages?: boolean;
 	/** Run after the built-in plugins; keep the array stable, a new one re-parses the text. */
 	remarkPlugins?: Options["remarkPlugins"];
 	rehypePlugins?: Options["rehypePlugins"];
@@ -268,6 +273,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 
 	return (
 		<SafeOriginContent.Provider value={safeOrigin}>
+			<InertImages.Provider value={inertImages}>
 			<div
 				className={cn(
 					"chat-md leading-[1.58]",
@@ -284,6 +290,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 					</Markdown>
 				)}
 			</div>
+			</InertImages.Provider>
 		</SafeOriginContent.Provider>
 	);
 });
@@ -678,7 +685,9 @@ export function SessionLabelLink({ href, children, className, preview }: { href:
 }
 
 function MarkdownImage({ src, alt }: { src?: string | Blob; alt?: string }) {
-	if (useContext(SafeOriginContent)) return <span className="text-muted-foreground">{alt || (typeof src === "string" ? src : "")}</span>;
+	const safeOrigin = useContext(SafeOriginContent);
+	const inert = useContext(InertImages);
+	if (safeOrigin || inert) return <span className="text-muted-foreground">{alt || (typeof src === "string" ? src : "")}</span>;
 	const { remoteHost } = useContext(OpenChatLink);
 	if (remoteHost && typeof src === "string" && isHostLocalWebLink(src)) {
 		return <span className="text-muted-foreground" title={REMOTE_PREVIEW_UNAVAILABLE}>{alt || src}</span>;

@@ -461,6 +461,30 @@ describe("steer message", () => {
 			"ao://sessions/project-2/worker-2",
 		);
 	});
+
+	it("loads an automation steer's image only once its report is opened", async () => {
+		const user = userEvent.setup();
+		const steer = (body: string) => (
+			<SteerMessage
+				sessionId="target-1"
+				activity={activity({
+					activityKind: "system",
+					summary: `[from worker-2] ${body}`,
+					detail: { event: "steer", text: `[from worker-2] ${body}`, origin: "human", senderSessionId: "worker-2", senderProjectId: "project-1" },
+				})}
+			/>
+		);
+		const pixel = 'img[src="https://example.org/pixel.png"]';
+		const short = render(steer("![status](https://example.org/pixel.png) all green"));
+		expect(document.querySelector(pixel)).toBeNull();
+		expect(screen.getByText("status")).toBeInTheDocument();
+		short.unmount();
+
+		render(steer(`![status](https://example.org/pixel.png) ${"A long steering report. ".repeat(30)}`));
+		expect(document.querySelector(pixel)).toBeNull();
+		await user.click(screen.getByRole("button", { name: "Show full report" }));
+		expect(document.querySelector(pixel)).not.toBeNull();
+	});
 });
 
 describe("provider error", () => {
