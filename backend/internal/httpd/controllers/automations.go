@@ -3,8 +3,6 @@ package controllers
 import (
 	"context"
 	"encoding/base64"
-	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -12,6 +10,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	automationsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/automation"
@@ -267,7 +266,7 @@ func automationPage(r *http.Request) (int64, int64, error) {
 	if raw := r.URL.Query().Get("limit"); raw != "" {
 		parsed, err := strconv.ParseInt(raw, 10, 64)
 		if err != nil || parsed < 1 || parsed > 100 {
-			return 0, 0, fmt.Errorf("limit must be between 1 and 100")
+			return 0, 0, errors.Errorf("limit must be between 1 and 100")
 		}
 		limit = parsed
 	}
@@ -275,11 +274,11 @@ func automationPage(r *http.Request) (int64, int64, error) {
 	if cursor := r.URL.Query().Get("cursor"); cursor != "" {
 		decoded, err := base64.RawURLEncoding.DecodeString(cursor)
 		if err != nil {
-			return 0, 0, fmt.Errorf("cursor is invalid")
+			return 0, 0, errors.Errorf("cursor is invalid")
 		}
 		parsed, err := strconv.ParseInt(string(decoded), 10, 64)
 		if err != nil || parsed < 0 {
-			return 0, 0, fmt.Errorf("cursor is invalid")
+			return 0, 0, errors.Errorf("cursor is invalid")
 		}
 		offset = parsed
 	}

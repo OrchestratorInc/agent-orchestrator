@@ -112,6 +112,19 @@ type conversation struct {
 	canDeleteFork        bool
 	// task ID to reference-only native session alias; guarded by mu.
 	backgroundAgentSessions map[string]string
+	// announcedSubagents files subagents the agent announces over ACP;
+	// announced holds the children it announced, by session, and
+	// announcedLaunches the launches seen, oldest first. Guarded by mu. See
+	// announced_subagents.go.
+	announcedSubagents *AnnouncedSubagents
+	announced          map[string]*announcedChild
+	announcedLaunches  []*announcedLaunch
+	// announcedChanged asks the persistent host to keep the announced children
+	// again; nil when the host keeps nothing. restoredRuns are the children
+	// whose runs a live reconnect restored open, to read as running again once
+	// the controller has settled what it holds.
+	announcedChanged chan struct{}
+	restoredRuns     []string
 
 	// handshake is the agent's initialize answer, for steering details that
 	// vary by agent version.
@@ -141,6 +154,18 @@ type conversation struct {
 	configOptions     []ports.ChatConfigOption
 	skills            []ports.ChatSkill
 	skillsKnown       bool
+	// subagentRecords reads subagents the agent records only in its own store,
+	// with the launch environment and workspace it reads them under;
+	// recordFollower is what is known of them. See subagent_records.go.
+	subagentRecords   *SubagentRecords
+	subagentRecordEnv map[string]string
+	subagentRecordCwd string
+	recordFollower    *recordFollower
+	// spawnedSubagents files subagents the agent announces over ACP, and
+	// spawned holds the children it announced, by session. See
+	// spawned_subagents.go.
+	spawnedSubagents *SpawnedSubagents
+	spawned          map[string]*spawnedChild
 	// subagents follows OpenCode 2's child sessions; see opencode_subagents.go.
 	subagents *openCodeSubagents
 	// compactAdvertised is whether the agent's own list, before HideCommand,
@@ -636,8 +661,13 @@ func (c *conversation) ActivateLiveReconnect(ctx context.Context, providerTurnID
 			c.compactionBefore = c.contextTokens
 		}
 		c.resetTurnItemsLocked()
+		c.followRecordsOnReattachLocked()
 	}
 	c.mu.Unlock()
+	c.pollSubagentRecords()
+	for _, event := range c.reopenRestoredRuns() {
+		c.emit(event)
+	}
 	c.proc.gate.Open()
 	return nil
 }
@@ -1167,6 +1197,8 @@ func (c *conversation) StartDeferredTurn(providerTurnID string) error {
 func (c *conversation) runTurn(ctx context.Context, sessionID string, turn preparedTurn) {
 	c.settleEndedCycle(turn.endedCycle)
 	c.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: turn.id})
+	// A subagent an earlier turn launched can take more work in this one.
+	c.pollSubagentRecords()
 	c.emit(ports.ChatEvent{Kind: ports.ChatEventControllerState, ControllerState: ports.ChatControllerBusy})
 	// ACP message ids are opaque idempotency/correlation keys. Preserve AO's
 	// durable client id when possible so an agent that echoes it from session/load
@@ -1253,6 +1285,9 @@ func (c *conversation) finishPrompt(
 	}
 	c.mu.Unlock()
 	interruptRequested := interrupt != nil && interrupt.turnID == turnID
+	// The children's last steps and reports belong to this turn: file them
+	// before it settles.
+	c.drainSubagentRecords()
 	c.settleOpenItems(turnID, c.keepToolsOutlivingTurn(interruptRequested, resp, err))
 	interruptedLocally := false
 	if interrupt != nil && interrupt.turnID == turnID {

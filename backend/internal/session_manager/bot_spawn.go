@@ -432,11 +432,10 @@ func (m *Manager) rollbackBotSpawnWorkspace(ctx context.Context, src SessionSour
 // botLaunchEnv is a bot session's environment: AO's own variables over the
 // repos' env, plus AO_BOT_ID, which repo env can neither set nor clear.
 func (m *Manager) botLaunchEnv(rec domain.SessionRecord, src SessionSource) (map[string]string, error) {
-	env, err := m.runtimeEnvForHarness(rec.ID, "", rec.IssueID, src.Env, rec.Harness)
+	env, err := m.sourceRuntimeEnv(rec, launchSource{env: src.Env, bot: &src}, rec.Harness)
 	if err != nil {
 		return nil, err
 	}
-	env[sessionenv.EnvBotID] = string(src.Bot.ID)
 	return env, nil
 }
 

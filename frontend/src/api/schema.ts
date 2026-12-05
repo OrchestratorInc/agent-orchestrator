@@ -7816,6 +7816,8 @@ export interface components {
         };
         ChatPermissionModesResponse: {
             agents: components["schemas"]["ChatAgentPermissionModes"][];
+            /** @description Asked agents whose Chat readiness check failed, with the reason. An agent with no Chat driver is left out of both lists. */
+            unavailable?: components["schemas"]["UnavailableChatAgent"][];
         };
         CheckProviderKeyRequest: {
             secret?: string;

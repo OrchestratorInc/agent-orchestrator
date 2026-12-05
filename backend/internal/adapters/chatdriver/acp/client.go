@@ -614,6 +614,13 @@ func (c *conversation) discardPermission(requestID string) {
 }
 
 func (c *conversation) SessionUpdate(_ context.Context, params acpsdk.SessionNotification) error {
+	// An announced subagent's own session is filed under its launch.
+	if c.spawnedSubagents != nil && c.routeSpawnedChild(params) {
+		return nil
+	}
+	if c.announcedSubagents != nil && c.routeAnnouncedChild(params) {
+		return nil
+	}
 	// Keep replay normalization off the SDK's bounded notification queue.
 	if c.captureReplayUpdate(params) {
 		return nil
@@ -633,6 +640,9 @@ func (c *conversation) handleNotification(method string, params json.RawMessage)
 		if bytes.Contains(params, []byte("async_task")) && c.observeAsyncTaskNotification(params) {
 			return true
 		}
+		if c.spawnedSubagents != nil && bytes.Contains(params, []byte("subagent_")) && c.spawnedSubagentNotification(params) {
+			return true
+		}
 		var update acpsdk.SessionNotification
 		if err = json.Unmarshal(params, &update); err == nil {
 			err = update.Validate()
@@ -648,7 +658,10 @@ func (c *conversation) handleNotification(method string, params json.RawMessage)
 	case openCodeChildUpdateMethod:
 		err = c.handleOpenCodeChildUpdate(params)
 	default:
-		return false
+		// An agent's own notification that can announce subagents (Grok's);
+		// anything else on it goes on as before.
+		return c.announcedSubagentMethod(method) && bytes.Contains(params, []byte("subagent_")) &&
+			c.announcedSubagentNotification(params)
 	}
 	if err != nil {
 		c.log.Error("failed to handle ACP notification", "method", method, "err", err)
@@ -909,7 +922,9 @@ func (c *conversation) processUpdate(params acpsdk.SessionNotification) error {
 		c.observeBackgroundTool(tool)
 		emit(c.toolEvent(turnID, tool, toolTerminal(tool.status)))
 		c.emitDiffs(turnID, tool.id, tool.content, emit)
+		c.observeRecordedLaunch(tool)
 		c.observeSubagentLaunch(turnID, tool, emit)
+		c.noteAnnouncedLaunch(tool, turnID)
 	case update.ToolCallUpdate != nil:
 		c.mu.Lock()
 		_, knownTool := c.tools[string(update.ToolCallUpdate.ToolCallId)]
@@ -925,7 +940,9 @@ func (c *conversation) processUpdate(params acpsdk.SessionNotification) error {
 		c.observeBackgroundTool(tool)
 		emit(c.toolEvent(turnID, tool, toolTerminal(tool.status)))
 		c.emitDiffs(turnID, tool.id, tool.content, emit)
+		c.observeRecordedLaunch(tool)
 		c.observeSubagentLaunch(turnID, tool, emit)
+		c.noteAnnouncedLaunch(tool, turnID)
 	case update.Plan != nil:
 		plan := normalizePlan(update.Plan.Entries)
 		plan.SpansTurns = c.plansSpanTurns
@@ -1216,6 +1233,13 @@ func mergeToolState(tools map[string]*toolState, update *acpsdk.SessionToolCallU
 		tool = &toolState{id: id}
 		tools[id] = tool
 	}
+	applyToolUpdate(tool, update)
+	snapshot := *tool
+	return &snapshot
+}
+
+// applyToolUpdate applies one update to the tool it names.
+func applyToolUpdate(tool *toolState, update *acpsdk.SessionToolCallUpdate) {
 	if update.Title != nil {
 		tool.title = *update.Title
 	}
@@ -1241,8 +1265,6 @@ func mergeToolState(tools map[string]*toolState, update *acpsdk.SessionToolCallU
 	if delta := terminalOutput(update.Meta); delta != "" {
 		tool.terminalOutput += delta
 	}
-	snapshot := *tool
-	return &snapshot
 }
 
 func (c *conversation) toolEvent(turnID string, tool *toolState, completed bool) ports.ChatEvent {
@@ -1328,6 +1350,7 @@ func (c *conversation) toolEvent(turnID string, tool *toolState, completed bool)
 			detailMap["providerTitle"] = title
 		}
 	}
+	c.decorateRecordedLaunch(tool, detailMap)
 	if tool.parentID != "" {
 		detailMap["parentProviderItemId"] = c.providerItemID(tool.parentID)
 	}
@@ -1364,6 +1387,7 @@ func (c *conversation) toolEvent(turnID string, tool *toolState, completed bool)
 			detailMap["rawCommand"] = rawCommand
 		}
 	}
+	c.decorateAnnouncedLaunch(tool, detailMap)
 	detail, _ := json.Marshal(detailMap)
 	status := activityStatusFromTool(tool.status)
 	if completed && activityKind == domain.ActivityKindCommand && status == domain.ActivityStatusCompleted {

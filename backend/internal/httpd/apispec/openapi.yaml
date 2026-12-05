@@ -22924,6 +22924,12 @@ components:
           items:
             $ref: '#/components/schemas/ChatAgentPermissionModes'
           type: array
+        unavailable:
+          description: Asked agents whose Chat readiness check failed, with the reason.
+            An agent with no Chat driver is left out of both lists.
+          items:
+            $ref: '#/components/schemas/UnavailableChatAgent'
+          type: array
       required:
       - agents
       type: object
