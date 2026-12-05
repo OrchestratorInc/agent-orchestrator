@@ -171,7 +171,7 @@ func newReviewCommand(ctx *commandContext) *cobra.Command {
 	}
 	cmd.AddCommand(newReviewListCommand(ctx))
 	cmd.AddCommand(newReviewSubmitCommand(ctx))
-	cmd.AddCommand(newReviewPostGitHubCommand())
+	cmd.AddCommand(newReviewPostGitHubCommand(ctx))
 	cmd.AddCommand(newReviewCancelCommand(ctx))
 	cmd.AddCommand(newReviewTriggerCommand(ctx))
 	return cmd
@@ -181,7 +181,7 @@ func newReviewCommand(ctx *commandContext) *cobra.Command {
 // endpoint inside a wildcard. Read both values as data and invoke gh by argv.
 var reviewEndpoint = regexp.MustCompile(`^` + ports.ReviewEndpointPattern + `$`)
 
-func newReviewPostGitHubCommand() *cobra.Command {
+func newReviewPostGitHubCommand(ctx *commandContext) *cobra.Command {
 	return &cobra.Command{
 		Use:    "post-github",
 		Short:  "Post a GitHub pull request review from JSON on stdin",
@@ -190,6 +190,7 @@ func newReviewPostGitHubCommand() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			var request struct {
 				Endpoint string          `json:"endpoint"`
+				RunID    string          `json:"runId"`
 				Review   json.RawMessage `json:"review"`
 			}
 			if err := json.NewDecoder(cmd.InOrStdin()).Decode(&request); err != nil {
@@ -202,12 +203,55 @@ func newReviewPostGitHubCommand() *cobra.Command {
 			if err := json.Unmarshal(request.Review, &fields); err != nil || string(fields["event"]) != `"COMMENT"` {
 				return errors.New("expected a GitHub COMMENT review")
 			}
+			// Older OpenCode V2 task files still use the endpoint-only form.
+			// Codex must not fall back to that form when it omits the run ID.
+			if request.RunID != "" || os.Getenv("AO_REVIEW_HARNESS") == string(domain.ReviewerCodex) {
+				var commitID string
+				_ = json.Unmarshal(fields["commit_id"], &commitID)
+				if err := ctx.checkReviewPostRun(cmd.Context(), request.RunID, request.Endpoint, commitID); err != nil {
+					return fmt.Errorf("check review run before posting: %w", err)
+				}
+			}
 			post := aoprocess.CommandContext(cmd.Context(), "gh", "api", "--method", "POST", request.Endpoint, "--input", "-", "--jq", ".id")
 			post.Stdin = bytes.NewReader(request.Review)
 			post.Stdout, post.Stderr = cmd.OutOrStdout(), cmd.ErrOrStderr()
 			return post.Run()
 		},
 	}
+}
+
+// checkReviewPostRun rejects work left in a persistent reviewer's chat after
+// its run became terminal. Submit already checks this, but it runs after gh.
+func (c *commandContext) checkReviewPostRun(ctx context.Context, runID, endpoint, commitID string) error {
+	worker := strings.TrimSpace(os.Getenv("AO_REVIEW_WORKER_SESSION_ID"))
+	if worker == "" || runID == "" || commitID == "" {
+		return errors.New("review worker, runId and commit_id are required")
+	}
+	var res struct {
+		Runs []reviewRun `json:"runs"`
+	}
+	if err := c.getJSON(ctx, "sessions/"+url.PathEscape(worker)+"/reviews", &res); err != nil {
+		return err
+	}
+	for _, run := range res.Runs {
+		if run.ID != runID || run.SessionID != worker {
+			continue
+		}
+		switch domain.ReviewRunStatus(run.Status) {
+		case domain.ReviewRunLaunching, domain.ReviewRunRunning:
+			// The endpoint was already validated; match it and the commit to
+			// this run so a stale task cannot borrow a current run's ID.
+			parts := strings.Split(endpoint, "/")
+			pr, err := url.Parse(run.PRURL)
+			if err != nil || !strings.EqualFold(strings.TrimSuffix(pr.Path, "/"), "/"+parts[1]+"/"+parts[2]+"/pull/"+parts[4]) ||
+				!strings.EqualFold(run.TargetSHA, commitID) {
+				return fmt.Errorf("GitHub review does not match the PR and commit for run %q", runID)
+			}
+			return nil
+		}
+		break
+	}
+	return fmt.Errorf("review run %q is not active; skip this task", runID)
 }
 
 func newReviewListCommand(ctx *commandContext) *cobra.Command {
