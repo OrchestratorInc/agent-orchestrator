@@ -1256,6 +1256,72 @@ func TestBrokerExecuteCanceledWritePartialVsZeroBytes(t *testing.T) {
 	})
 }
 
+func TestBrokerWriteApprovalReplyFailureDisconnectsLiveCommand(t *testing.T) {
+	broker := New(slog.Default())
+	serverConn, clientConn := net.Pipe()
+	defer func() { _ = clientConn.Close() }()
+
+	conn := &writeDetectConn{
+		Conn: serverConn,
+		err:  errors.New("broken pipe"),
+	}
+	cmdCtx, cmdCancel := context.WithCancel(context.Background())
+	defer cmdCancel()
+	resultCh := make(chan pendingResult, 1)
+
+	broker.mu.Lock()
+	broker.conn = conn
+	broker.protocolVersion = ProtocolVersion
+	broker.pending["req-live"] = &pendingCommand{
+		ch:        resultCh,
+		conn:      conn,
+		sessionID: "session-1",
+		action:    "run",
+		ctx:       cmdCtx,
+		cancel:    cmdCancel,
+	}
+	broker.mu.Unlock()
+
+	broker.writeApprovalReply(cmdCtx, conn, "chk-1", ApprovalCheckReply{Approved: true})
+
+	if broker.Status().Connected || !conn.closed {
+		t.Fatalf("broker stayed connected after live approval-reply write failure (connected=%v, closed=%v)", broker.Status().Connected, conn.closed)
+	}
+	select {
+	case res := <-resultCh:
+		if !errors.Is(res.err, ErrUnavailable) {
+			t.Fatalf("pending command error = %v, want ErrUnavailable", res.err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("live command was not settled after approval-reply write failure")
+	}
+
+	t.Run("ended command suppresses reply without disconnecting healthy connection", func(t *testing.T) {
+		broker2 := New(slog.Default())
+		sConn, cConn := net.Pipe()
+		defer func() {
+			_ = sConn.Close()
+			_ = cConn.Close()
+		}()
+		conn2 := &writeDetectConn{Conn: sConn}
+		broker2.mu.Lock()
+		broker2.conn = conn2
+		broker2.protocolVersion = ProtocolVersion
+		broker2.mu.Unlock()
+
+		endedCtx, endedCancel := context.WithCancel(context.Background())
+		endedCancel()
+		broker2.writeApprovalReply(endedCtx, conn2, "chk-ended", ApprovalCheckReply{Approved: true})
+
+		if conn2.wrote {
+			t.Fatal("wrote approval reply for already-ended command")
+		}
+		if !broker2.Status().Connected || conn2.closed {
+			t.Fatalf("disconnected healthy connection when suppressing reply for ended command (connected=%v, closed=%v)", broker2.Status().Connected, conn2.closed)
+		}
+	})
+}
+
 func TestBrokerExecuteRunRequiresProtocolV4UnderLock(t *testing.T) {
 	for _, version := range []int{2, 3} {
 		t.Run(fmt.Sprintf("v%d", version), func(t *testing.T) {

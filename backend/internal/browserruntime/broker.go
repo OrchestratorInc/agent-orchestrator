@@ -654,6 +654,9 @@ func (b *Broker) handleApprovalCheck(cmdCtx context.Context, conn net.Conn, req 
 }
 
 func (b *Broker) writeApprovalReply(parentCtx context.Context, conn net.Conn, checkID string, reply ApprovalCheckReply) {
+	if parentCtx.Err() != nil {
+		return
+	}
 	writeCtx, cancel := context.WithTimeout(parentCtx, 5*time.Second)
 	defer cancel()
 	msg := approvalReplyWireMessage{
@@ -666,8 +669,13 @@ func (b *Broker) writeApprovalReply(parentCtx context.Context, conn net.Conn, ch
 		Reason:    reply.Reason,
 		Vault:     reply.Vault,
 	}
-	if err := b.write(writeCtx, conn, msg); err != nil && parentCtx.Err() == nil {
-		b.log.Debug("browser runtime approval-reply write failed", "checkId", checkID, "err", err)
+	if outcome, err := b.writeFrame(writeCtx, conn, msg); err != nil {
+		if parentCtx.Err() == nil {
+			b.log.Debug("browser runtime approval-reply write failed", "checkId", checkID, "err", err)
+			b.disconnect(conn, fmt.Errorf("write browser approval reply: %w", err))
+		} else if outcome == writePartial {
+			b.disconnect(conn, fmt.Errorf("write partial browser approval reply: %w", err))
+		}
 	}
 }
 
