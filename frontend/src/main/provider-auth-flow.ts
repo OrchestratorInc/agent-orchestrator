@@ -7,6 +7,7 @@ import path from "node:path";
 import { app, shell } from "electron";
 import crypto from "node:crypto";
 import { authCallbackReturnUrl, renderAuthCallbackPage } from "./auth-callback-page";
+import { AoError } from "../../../packages/shared/telemetry/ao-error";
 
 const MAX_AUTH_DOCUMENT_BYTES = 64 << 10;
 
@@ -665,8 +666,8 @@ export function buildAgyAuthorizeUrl(redirectUri: string, codeChallenge: string,
 export function agySignInDocument(token: Record<string, unknown>, email: string, now: Date): string {
 	const accessToken = token.access_token;
 	const refreshToken = token.refresh_token;
-	if (typeof accessToken !== "string" || accessToken === "") throw new Error("Google did not return an access token.");
-	if (typeof refreshToken !== "string" || refreshToken === "") throw new Error("Google did not return a refresh token.");
+	if (typeof accessToken !== "string" || accessToken === "") throw new AoError("AGY_SIGNIN_NO_ACCESS_TOKEN", "Google did not return an access token.");
+	if (typeof refreshToken !== "string" || refreshToken === "") throw new AoError("AGY_SIGNIN_NO_REFRESH_TOKEN", "Google did not return a refresh token.");
 	const expiresIn = typeof token.expires_in === "number" && token.expires_in > 0 ? token.expires_in : 3600;
 	return JSON.stringify({
 		token: {
@@ -685,7 +686,7 @@ const agyAuthFlow: ProviderAuthFlow = {
 	provider: "agy",
 	async authenticate(_dataDir: string, signal?: AbortSignal): Promise<ProviderAuthCredential> {
 		const clientSecret = process.env.AO_AGY_OAUTH_CLIENT_SECRET?.trim();
-		if (!clientSecret) throw new Error("Antigravity sign-in is not configured. Set AO_AGY_OAUTH_CLIENT_SECRET in your environment.");
+		if (!clientSecret) throw new AoError("AGY_SIGNIN_NOT_CONFIGURED", "Antigravity sign-in is not configured. Set AO_AGY_OAUTH_CLIENT_SECRET in your environment.");
 		const codeVerifier = base64Url(crypto.randomBytes(32));
 		const codeChallenge = base64Url(crypto.createHash("sha256").update(codeVerifier).digest());
 		const state = crypto.randomBytes(32).toString("hex");
@@ -708,7 +709,7 @@ const agyAuthFlow: ProviderAuthFlow = {
 				exchange.abort();
 				server?.close();
 				cleanup();
-				reject(new Error("Google sign-in timed out after 5 minutes."));
+				reject(new AoError("AGY_SIGNIN_TIMED_OUT", "Google sign-in timed out after 5 minutes."));
 			}, 5 * 60 * 1000);
 
 			const cleanup = () => {
@@ -720,7 +721,7 @@ const agyAuthFlow: ProviderAuthFlow = {
 				exchange.abort();
 				server?.close();
 				cleanup();
-				reject(new Error("Login was cancelled."));
+				reject(new AoError("AGY_SIGNIN_CANCELLED", "Login was cancelled."));
 			};
 			if (signal?.aborted) return onAbort();
 			signal?.addEventListener("abort", onAbort, { once: true });
@@ -749,12 +750,12 @@ const agyAuthFlow: ProviderAuthFlow = {
 				}
 				const errorParam = url.searchParams.get("error");
 				if (errorParam) {
-					failCallback(res, new Error(url.searchParams.get("error_description") || `Google sign-in failed: ${errorParam}`));
+					failCallback(res, new AoError("AGY_SIGNIN_DENIED", url.searchParams.get("error_description") || `Google sign-in failed: ${errorParam}`));
 					return;
 				}
 				const code = url.searchParams.get("code");
 				if (!code || url.searchParams.get("state") !== state) {
-					failCallback(res, new Error("Google sign-in callback is invalid."));
+					failCallback(res, new AoError("AGY_SIGNIN_CALLBACK_INVALID", "Google sign-in callback is invalid."));
 					return;
 				}
 				claimed = true;
@@ -775,19 +776,19 @@ const agyAuthFlow: ProviderAuthFlow = {
 								code_verifier: codeVerifier,
 							}).toString(),
 						});
-						if (!tokenRes.ok) throw new Error(`Google token exchange failed (HTTP ${tokenRes.status}).`);
+						if (!tokenRes.ok) throw new AoError("AGY_SIGNIN_TOKEN_EXCHANGE_FAILED", `Google token exchange failed (HTTP ${tokenRes.status}).`);
 						const token = (await tokenRes.json()) as Record<string, unknown>;
 						const userRes = await fetch(GOOGLE_USERINFO_URL, {
 							redirect: "error",
 							signal: exchange.signal,
 							headers: { Authorization: `Bearer ${String(token.access_token ?? "")}` },
 						});
-						if (!userRes.ok) throw new Error("Google did not confirm the signed-in account.");
+						if (!userRes.ok) throw new AoError("AGY_SIGNIN_USERINFO_FAILED", "Google did not confirm the signed-in account.");
 						const user = (await userRes.json()) as { email?: unknown };
 						const secret = agySignInDocument(token, typeof user.email === "string" ? user.email : "", new Date());
 						// Cancelled or timed out while Google answered: the attempt
 						// already failed, so the page must not say signed in.
-						if (finished) throw new Error("Login was cancelled.");
+						if (finished) throw new AoError("AGY_SIGNIN_CANCELLED", "Login was cancelled.");
 						finished = true;
 						cleanup();
 						server?.close();
@@ -795,7 +796,7 @@ const agyAuthFlow: ProviderAuthFlow = {
 						res.end(renderAuthCallbackPage({ provider: "agy", ok: true, returnUrl: authCallbackReturnUrl(app.isPackaged) }));
 						resolve({ provider: "agy", credentialType: "google_oauth", secret });
 					} catch (err) {
-						failCallback(res, err instanceof Error ? err : new Error(String(err)));
+						failCallback(res, err instanceof Error ? err : new AoError("AGY_SIGNIN_FAILED", String(err)));
 					}
 				})();
 			});
@@ -805,7 +806,7 @@ const agyAuthFlow: ProviderAuthFlow = {
 				if (typeof addr === "string" || addr === null) {
 					cleanup();
 					server?.close();
-					reject(new Error("Failed to start local callback server."));
+					reject(new AoError("AGY_SIGNIN_CALLBACK_SERVER_FAILED", "Failed to start local callback server."));
 					return;
 				}
 				redirectUri = `http://127.0.0.1:${addr.port}/oauth-callback`;
