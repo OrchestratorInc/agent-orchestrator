@@ -17,10 +17,6 @@ import (
 
 type hub chan domain.NotificationEvent
 
-func (h hub) Subscribe(domain.ProjectID) (<-chan domain.NotificationEvent, func()) {
-	return h, func() {}
-}
-
 type hit struct {
 	auth string
 	body Payload
@@ -201,21 +197,27 @@ func TestSendsAgentEventsWithTheHost(t *testing.T) {
 }
 
 func TestARetryStopsWhenTheWebhookIsRemovedOrReplaced(t *testing.T) {
-	for _, change := range []string{"remove", "replace"} {
+	for _, change := range []string{"remove", "replace", "remove and save the same values"} {
 		t.Run(change, func(t *testing.T) {
 			var d *Dispatcher
+			var same Config
 			hits := make(chan string, 4)
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				hits <- r.Header.Get("Authorization")
-				if change == "remove" {
+				switch change {
+				case "remove":
 					_ = d.Remove()
-				} else {
+				case "replace":
 					_ = d.Save(Config{URL: "https://new.example/hook", Key: "new"})
+				default:
+					_ = d.Remove()
+					_ = d.Save(same)
 				}
 				w.WriteHeader(http.StatusServiceUnavailable)
 			}))
 			t.Cleanup(srv.Close)
-			d, _ = start(t, &Config{URL: srv.URL, Key: "old"})
+			same = Config{URL: srv.URL, Key: "old"}
+			d, _ = start(t, &same)
 			d.SessionStopped(domain.SessionRecord{ID: "s-1"})
 			if got := <-hits; got != "Bearer old" {
 				t.Fatalf("first attempt auth = %q", got)

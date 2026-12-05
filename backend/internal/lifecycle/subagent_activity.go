@@ -42,14 +42,14 @@ type subagentActivityFacts struct {
 }
 
 // parentTurnEnd is the parent turn end a fully reduced signal decides. Once
-// reduced, it replaces the session's idle transition as the turn end: a
-// child's stop or expiry is not one. A held end was saved by an earlier signal
-// while children ran; it is sent with the write that clears it.
+// reduced, event replaces the session's idle transition as the turn end: a
+// child's stop or expiry is not one. held is an end an earlier signal saved
+// while children ran; it is sent, with its own time, by the write that clears it.
 type parentTurnEnd struct {
 	reduced bool
 	event   string
-	held    bool
-	at      time.Time
+	held    string
+	heldAt  time.Time
 }
 
 // reduceSubagentActivity combines the parent turn with native child
@@ -90,6 +90,12 @@ func reduceSubagentActivity(
 	}
 	end := parentTurnEnd{reduced: true}
 	wasHeld := facts.PendingTurnEnd != ""
+	release := func() {
+		if wasHeld {
+			end.held, end.heldAt = facts.PendingTurnEnd, time.Unix(0, facts.PendingEndAt).UTC()
+		}
+		facts.PendingTurnEnd, facts.PendingEndAt, wasHeld = "", 0, false
+	}
 	if s.AgentSessionID != "" {
 		facts.NativeSessionID = s.AgentSessionID
 	}
@@ -174,14 +180,14 @@ func reduceSubagentActivity(
 		}
 		if s.Event != "notification" || (!childRunning && facts.ParentAt >= facts.LastChildAt) {
 			switch {
-			case s.State != domain.ActivityIdle:
-				if facts.PendingTurnEnd != "" {
-					end = parentTurnEnd{reduced: true, event: facts.PendingTurnEnd, held: true, at: time.Unix(0, facts.PendingEndAt).UTC()}
-				}
+			case s.State == domain.ActivityExited:
 				facts.PendingTurnEnd, facts.PendingEndAt = "", 0
+			case s.State != domain.ActivityIdle:
+				release()
 			case facts.ParentState != domain.ActivityIdle:
 				facts.PendingTurnEnd, facts.PendingEndAt = s.Event, at
-			case facts.PendingTurnEnd == "" && (s.Event == "stop" || s.Event == "stop-failure" || s.Event == "post-agent"):
+			case at > facts.PendingEndAt && (s.Event == "stop" || s.Event == "stop-failure" || s.Event == "post-agent"):
+				release()
 				facts.PendingTurnEnd, facts.PendingEndAt = s.Event, at
 			}
 			facts.ParentState = s.State
@@ -245,8 +251,10 @@ func reduceSubagentActivity(
 		s.State = state
 	}
 	if s.Valid && s.State == domain.ActivityIdle && facts.PendingTurnEnd != "" {
-		end = parentTurnEnd{reduced: true, event: facts.PendingTurnEnd, held: wasHeld, at: time.Unix(0, facts.PendingEndAt).UTC()}
-		facts.PendingTurnEnd, facts.PendingEndAt = "", 0
+		if !wasHeld {
+			end.event = facts.PendingTurnEnd
+		}
+		release()
 	}
 	encoded, err := json.Marshal(facts)
 	if err != nil {

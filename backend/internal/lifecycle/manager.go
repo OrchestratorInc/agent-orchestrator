@@ -1051,10 +1051,10 @@ retryProjection:
 			applied, err = m.store.UpdateSessionFromActivitySignal(ctx, next, observedRevision)
 		}
 		if applied {
-			if parentEnd.held {
+			if parentEnd.held != "" {
 				ended := next
-				ended.Activity.LastActivityAt = parentEnd.at
-				m.reportTurnEnd(ended, parentEnd.event, false)
+				ended.Activity.LastActivityAt = parentEnd.heldAt
+				m.reportTurnEnd(ended, parentEnd.held, false)
 			}
 			return applied, false, err
 		}
@@ -1209,7 +1209,7 @@ retryProjection:
 		switch {
 		case !parentEnd.reduced:
 			m.reportTurnEnd(next, s.Event, kimiChild.endsFailedTurn)
-		case !parentEnd.held && parentEnd.event != "":
+		case parentEnd.event != "":
 			m.reportTurnEnd(next, parentEnd.event, false)
 		}
 	}

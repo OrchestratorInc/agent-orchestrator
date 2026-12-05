@@ -455,6 +455,7 @@ func Run(buildVersion string) (retErr error) {
 	}
 
 	webhooks := webhook.NewDispatcher(cfg.DataDir, hostIdentity.HostID, log)
+	webhookEvents, stopWebhookEvents := notificationHub.Subscribe("")
 	lcStack := startLifecycle(ctx, cfg.DataDir, store, runtimeAdapter, lifecycleMessenger, notificationWriter, webhooks, telemetrySink, agents, log, cdcPipe.sessionChanges())
 	steps.done(stepLifecycleSetup)
 	// ao.sessions.ended joins the usage summaries through the same grouping IDs,
@@ -1429,7 +1430,8 @@ func Run(buildVersion string) (retErr error) {
 	}
 	go func() {
 		defer sentryobs.RecoverBackground()
-		webhooks.Run(ctx, notificationHub)
+		defer stopWebhookEvents()
+		webhooks.Run(ctx, webhookEvents)
 	}()
 	if mobilebridge.KeepAwakeSupported() {
 		ka := mobilebridge.NewKeepAwake(os.Getpid())

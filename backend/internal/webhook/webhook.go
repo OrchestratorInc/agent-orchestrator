@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
@@ -86,7 +87,11 @@ func (d *Dispatcher) Save(c Config) error {
 	if err := os.MkdirAll(d.dataDir, 0o700); err != nil {
 		return err
 	}
-	return hookutil.AtomicWriteFile(path(d.dataDir), raw, 0o600)
+	if err := hookutil.AtomicWriteFile(path(d.dataDir), raw, 0o600); err != nil {
+		return err
+	}
+	d.gen.Add(1)
+	return nil
 }
 
 // Remove deletes the saved webhook.
@@ -94,6 +99,7 @@ func (d *Dispatcher) Remove() error {
 	if err := os.Remove(path(d.dataDir)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
+	d.gen.Add(1)
 	return nil
 }
 
@@ -131,11 +137,6 @@ func payloadFor(rec domain.NotificationRecord) Payload {
 	return p
 }
 
-// Subscriber is satisfied by *notify.Hub.
-type Subscriber interface {
-	Subscribe(projectID domain.ProjectID) (<-chan domain.NotificationEvent, func())
-}
-
 // Dispatcher sends every created notification to the saved webhook.
 type Dispatcher struct {
 	dataDir string
@@ -144,6 +145,7 @@ type Dispatcher struct {
 	client  *http.Client
 	retries []time.Duration
 	agent   chan Payload
+	gen     atomic.Uint64
 }
 
 // NewDispatcher builds a dispatcher that reads the webhook from dataDir.
@@ -212,15 +214,13 @@ func (d *Dispatcher) queue(p Payload) {
 	}
 }
 
-// Run delivers until ctx ends.
-func (d *Dispatcher) Run(ctx context.Context, sub Subscriber) {
-	ch, unsubscribe := sub.Subscribe("")
-	defer unsubscribe()
+// Run delivers until ctx ends or events closes.
+func (d *Dispatcher) Run(ctx context.Context, events <-chan domain.NotificationEvent) {
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case event, ok := <-ch:
+		case event, ok := <-events:
 			if !ok {
 				return
 			}
@@ -235,17 +235,18 @@ func (d *Dispatcher) Run(ctx context.Context, sub Subscriber) {
 
 func (d *Dispatcher) send(ctx context.Context, p Payload) {
 	p.HostID = d.hostID
+	gen := d.gen.Load()
 	cfg, set, err := load(d.dataDir)
 	if err != nil {
 		d.log.Warn("webhook not loaded", "err", err)
 		return
 	}
 	if set {
-		go d.deliver(ctx, cfg, p)
+		go d.deliver(ctx, cfg, gen, p)
 	}
 }
 
-func (d *Dispatcher) deliver(ctx context.Context, cfg Config, p Payload) {
+func (d *Dispatcher) deliver(ctx context.Context, cfg Config, gen uint64, p Payload) {
 	body, err := json.Marshal(p)
 	if err != nil {
 		return
@@ -264,7 +265,7 @@ func (d *Dispatcher) deliver(ctx context.Context, cfg Config, p Payload) {
 			return
 		case <-time.After(d.retries[attempt]):
 		}
-		if cur, set, _ := load(d.dataDir); !set || cur != cfg {
+		if d.gen.Load() != gen {
 			return
 		}
 	}
