@@ -2,7 +2,6 @@ package session
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/url"
 	"sort"
@@ -11,6 +10,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -50,7 +50,7 @@ type ClaimPRResult struct {
 func (s *Service) ListPRs(ctx context.Context, id domain.SessionID) ([]domain.PRFacts, error) {
 	_, ok, err := s.store.GetSession(ctx, id)
 	if err != nil {
-		return nil, fmt.Errorf("get %s: %w", id, err)
+		return nil, errors.Errorf("get %s: %w", id, err)
 	}
 	if !ok {
 		return nil, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
@@ -62,7 +62,7 @@ func (s *Service) ListPRs(ctx context.Context, id domain.SessionID) ([]domain.PR
 func (s *Service) ClaimPR(ctx context.Context, id domain.SessionID, ref string, opts ClaimPROptions) (ClaimPRResult, error) {
 	rec, ok, err := s.store.GetSession(ctx, id)
 	if err != nil {
-		return ClaimPRResult{}, fmt.Errorf("get %s: %w", id, err)
+		return ClaimPRResult{}, errors.Errorf("get %s: %w", id, err)
 	}
 	if !ok {
 		return ClaimPRResult{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
@@ -78,7 +78,7 @@ func (s *Service) ClaimPR(ctx context.Context, id domain.SessionID, ref string, 
 	}
 	project, ok, err := s.store.GetProject(ctx, string(rec.ProjectID))
 	if err != nil {
-		return ClaimPRResult{}, fmt.Errorf("project %s: %w", rec.ProjectID, err)
+		return ClaimPRResult{}, errors.Errorf("project %s: %w", rec.ProjectID, err)
 	}
 	if !ok {
 		return ClaimPRResult{}, apierr.Invalid("PROJECT_NOT_RESOLVABLE", "Project is not registered or has no repo — register it with `ao project add`", nil)
@@ -180,7 +180,7 @@ func (s *Service) requireProjectPRRepository(ctx context.Context, project domain
 	}
 	repos, err := s.store.ListWorkspaceRepos(ctx, project.ID)
 	if err != nil {
-		return fmt.Errorf("list workspace repositories for project %s: %w", project.ID, err)
+		return errors.Errorf("list workspace repositories for project %s: %w", project.ID, err)
 	}
 	for _, repo := range repos {
 		// A workspace root and local-only children may have no SCM identity.
@@ -228,7 +228,7 @@ func (s *Service) fetchClaimObservation(ctx context.Context, ref ports.SCMPRRef)
 		if errors.Is(err, ports.ErrSCMNotFound) {
 			return ports.SCMObservation{}, ErrPRNotFound
 		}
-		return ports.SCMObservation{}, fmt.Errorf("%w: %w", ErrSCMUnavailable, err)
+		return ports.SCMObservation{}, errors.Errorf("%w: %w", ErrSCMUnavailable, err)
 	}
 	if len(batch) == 0 {
 		return ports.SCMObservation{}, ErrPRNotFound
@@ -600,7 +600,7 @@ type BranchPRs struct {
 func (s *Service) FindBranchPRs(ctx context.Context, id domain.SessionID) (BranchPRs, error) {
 	rec, ok, err := s.store.GetSession(ctx, id)
 	if err != nil {
-		return BranchPRs{}, fmt.Errorf("get %s: %w", id, err)
+		return BranchPRs{}, errors.Errorf("get %s: %w", id, err)
 	}
 	if !ok {
 		return BranchPRs{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
@@ -612,7 +612,7 @@ func (s *Service) FindBranchPRs(ctx context.Context, id domain.SessionID) (Branc
 	}
 	project, ok, err := s.store.GetProject(ctx, string(rec.ProjectID))
 	if err != nil {
-		return BranchPRs{}, fmt.Errorf("project %s: %w", rec.ProjectID, err)
+		return BranchPRs{}, errors.Errorf("project %s: %w", rec.ProjectID, err)
 	}
 	if !ok {
 		return BranchPRs{}, nil
@@ -630,7 +630,7 @@ func (s *Service) FindBranchPRs(ctx context.Context, id domain.SessionID) (Branc
 			continue
 		}
 		if err != nil {
-			return BranchPRs{}, fmt.Errorf("list open PRs for %s/%s: %w", repo.Owner, repo.Name, err)
+			return BranchPRs{}, errors.Errorf("list open PRs for %s/%s: %w", repo.Owner, repo.Name, err)
 		}
 		for _, pr := range pulls {
 			if pr.SourceBranch != branch || pr.Merged || pr.Closed {
@@ -668,14 +668,14 @@ func (s *Service) branchPRIdentity(ctx context.Context, cache map[string]ports.S
 	}
 	resolver, ok := s.scm.(ports.ScopedIdentityResolver)
 	if !ok {
-		return ports.SCMIdentity{}, fmt.Errorf("cannot check who opened %s: the %s provider does not report the signed-in account", prURL, repo.Provider)
+		return ports.SCMIdentity{}, errors.Errorf("cannot check who opened %s: the %s provider does not report the signed-in account", prURL, repo.Provider)
 	}
 	identity, err := resolver.AuthenticatedIdentityForProvider(ctx, repo.Provider, repo.Host)
 	if err != nil {
-		return ports.SCMIdentity{}, fmt.Errorf("cannot check who opened %s: resolve the signed-in %s account: %w", prURL, repo.Provider, err)
+		return ports.SCMIdentity{}, errors.Errorf("cannot check who opened %s: resolve the signed-in %s account: %w", prURL, repo.Provider, err)
 	}
 	if !identity.Human || strings.TrimSpace(identity.Login) == "" {
-		return ports.SCMIdentity{}, fmt.Errorf("cannot check who opened %s: the signed-in %s account is not a user account", prURL, repo.Provider)
+		return ports.SCMIdentity{}, errors.Errorf("cannot check who opened %s: the signed-in %s account is not a user account", prURL, repo.Provider)
 	}
 	cache[key] = identity
 	return identity, nil
@@ -705,7 +705,7 @@ func (s *Service) branchPRRepos(ctx context.Context, project domain.ProjectRecor
 	}
 	children, err := s.store.ListWorkspaceRepos(ctx, project.ID)
 	if err != nil {
-		return nil, fmt.Errorf("list workspace repositories for project %s: %w", project.ID, err)
+		return nil, errors.Errorf("list workspace repositories for project %s: %w", project.ID, err)
 	}
 	for _, child := range children {
 		if strings.TrimSpace(child.RepoOriginURL) != "" {

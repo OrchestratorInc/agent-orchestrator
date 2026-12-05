@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -11,6 +10,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/forkseed"
 	"github.com/aoagents/agent-orchestrator/backend/internal/artifactversions"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
@@ -194,7 +194,7 @@ func tellPRMoved(ctx context.Context, send, queue func(context.Context, domain.S
 		return err
 	}
 	if err := resume(ctx, id); err != nil {
-		return fmt.Errorf("start agent: %w", err)
+		return errors.Errorf("start agent: %w", err)
 	}
 	return send(ctx, id, message)
 }

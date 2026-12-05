@@ -7,13 +7,14 @@ package settings
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
 	"unicode"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -233,7 +234,7 @@ func (s *Service) DefaultSessionMode(ctx context.Context) domain.SessionMode {
 // is a preference for future sessions, not an implicit migration of the present.
 func (s *Service) SetDefaultSessionMode(ctx context.Context, mode domain.SessionMode) (Snapshot, error) {
 	if !mode.Valid() {
-		return Snapshot{}, fmt.Errorf("%w: %q", ports.ErrChatUnsupported, mode)
+		return Snapshot{}, errors.Errorf("%w: %q", ports.ErrChatUnsupported, mode)
 	}
 	if err := s.store.SetDefaultSessionMode(ctx, mode, s.now()); err != nil {
 		return Snapshot{}, err
@@ -330,11 +331,11 @@ var ErrUnknownHarness = errors.New("unknown harness")
 // harnesses are kept.
 func (s *Service) SetHarnessDefault(ctx context.Context, agent domain.AgentHarness, value domain.HarnessDefault) (Snapshot, error) {
 	if !slices.Contains(domain.AllHarnesses, agent) {
-		return Snapshot{}, fmt.Errorf("%w %q", ErrUnknownHarness, agent)
+		return Snapshot{}, errors.Errorf("%w %q", ErrUnknownHarness, agent)
 	}
 	disabled, ok := normalizeDisabledModels(value.DisabledModels)
 	if !ok {
-		return Snapshot{}, fmt.Errorf("%w: disabled models must be at most %d model ids of up to 256 characters", ErrInvalidHarnessDefault, maxDisabledModels)
+		return Snapshot{}, errors.Errorf("%w: disabled models must be at most %d model ids of up to 256 characters", ErrInvalidHarnessDefault, maxDisabledModels)
 	}
 	value.DisabledModels = disabled
 	if err := s.store.SetHarnessDefault(ctx, agent, value, s.now()); err != nil {

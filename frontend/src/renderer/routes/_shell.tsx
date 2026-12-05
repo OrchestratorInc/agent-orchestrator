@@ -32,6 +32,7 @@ import { ShareLinkHost } from "../components/OpenShareLinkDialog";
 import { SharedArtifactLinkHost } from "../components/SharedArtifactLinkHost";
 import { KeyboardShortcutsDialog } from "../components/KeyboardShortcutsDialog";
 import { QuitConfirmDialog } from "../components/QuitConfirmDialog";
+import { ExitFeedbackPrompt } from "../components/ExitFeedbackPrompt";
 import { PageTopbar } from "../components/PageTopbar";
 import { SessionTopbarProvider } from "../components/SessionTopbarPortal";
 import { OrchestratorReplacementDialog } from "../components/OrchestratorReplacementDialog";
@@ -181,6 +182,8 @@ function ShellLayoutWithSettings() {
 	return (
 		<SettingsProvider>
 			<ShellLayout />
+			{/* Outside ShellLayout, so an open prompt survives the startup readiness swap. */}
+			<ExitFeedbackPrompt />
 			{/* Outside ShellLayout, so links it holds survive every route and the
 			    startup loader that replaces the shell while the daemon restarts. */}
 			<SharedArtifactLinkHost />
@@ -416,17 +419,21 @@ function ShellLayout() {
 			preloadSessionView();
 		});
 	}, [daemonIsReady]);
-	const [harnessUpdateChecksDue, setHarnessUpdateChecksDue] = useState(false);
+	// Keyed by the daemon that waited out its launch, so a replacement is not
+	// checked on its first render, before the cleanup below resets the flag.
+	const harnessUpdateDaemonKey = `${daemonStatus.pid}:${daemonStatus.port}`;
+	const [harnessUpdateChecksDueFor, setHarnessUpdateChecksDueFor] = useState<string | null>(null);
+	const harnessUpdateChecksDue = harnessUpdateChecksDueFor === harnessUpdateDaemonKey;
 	useEffect(() => {
 		if (!daemonIsReady) return;
-		const timer = setTimeout(() => setHarnessUpdateChecksDue(true), HARNESS_UPDATE_CHECKS_DELAY_MS);
+		const timer = setTimeout(() => setHarnessUpdateChecksDueFor(harnessUpdateDaemonKey), HARNESS_UPDATE_CHECKS_DELAY_MS);
 		// A daemon that comes back, or a new one that replaces it, has cold checks
 		// again: wait out its launch too.
 		return () => {
 			clearTimeout(timer);
-			setHarnessUpdateChecksDue(false);
+			setHarnessUpdateChecksDueFor(null);
 		};
-	}, [daemonIsReady, daemonStatus.pid, daemonStatus.port]);
+	}, [daemonIsReady, harnessUpdateDaemonKey]);
 	const [workspaceStartupState, setWorkspaceStartupState] = useState<"loading" | "ready" | "error">("loading");
 	const workspaceStartupBaselineRef = useRef(0);
 	const sidebarDragStripRef = useRef<HTMLDivElement>(null);
@@ -1505,7 +1512,8 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	const pendingSessionDeepLinkRef = useRef<string | null>(null);
 	const handleSessionDeepLink = useCallback(
 		(rawUrl: string) => {
-			const link = `ao://${rawUrl.slice("ao-app://".length)}`;
+			// Main hands over ao-app://sessions/… (ao:// links arrive in that form too).
+			const link = rawUrl.replace(/^ao(?:-app)?:\/\//i, "ao://");
 			const artifact = parseArtifactLink(link);
 			const target = parseSessionLink(link) ?? artifact;
 			const workspaces = workspacesRef.current;
@@ -1546,6 +1554,8 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				useUiStore.getState().showGlobalToast(t("deepLink.sessionTerminated", { sessionId: resolved.sessionId }));
 				return;
 			}
+			// Global settings hides the routed page; close it (its manual close path) so the session shows.
+			if (useUiStore.getState().settingsModal?.scope === "global") useUiStore.getState().closeSettings();
 			if (artifact) useUiStore.getState().requestWorkspaceFileOpen(resolved.sessionId, artifact.path, workspace.hostId, "artifact");
 			void navigate(sessionNavigateTarget(resolved.projectId, resolved.sessionId, workspace.hostId));
 		},

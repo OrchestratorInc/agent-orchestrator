@@ -28,8 +28,15 @@ import (
 // APIDeps bundles every service the API layer's controllers depend on.
 type APIDeps struct {
 	// SessionForks serves the experimental fork routes. Nil refuses them.
-	SessionForks       controllers.SessionForkService
-	UsageFlush         func(context.Context)
+	SessionForks controllers.SessionForkService
+	UsageFlush   func(context.Context)
+	// SessionStateCounts is the live-session display-status breakdown added to
+	// the daily heartbeats. Nil omits it.
+	SessionStateCounts func(context.Context) map[string]any
+	// SessionStatesQuit sends ao.sessions.state_snapshot and the open
+	// ao.sessions.state_rollup for a desktop quit, or for a close to the menu
+	// bar when hidden is true. Nil sends nothing.
+	SessionStatesQuit  func(ctx context.Context, method string, hidden bool)
 	Awake              controllers.AwakeService
 	Agents             controllers.AgentCatalog
 	CodexAccounts      controllers.CodexAccountService
@@ -81,6 +88,8 @@ type APIDeps struct {
 	BrowserLive       *BrowserLiveHub
 	Browser           controllers.BrowserService
 	BrowserChrome     controllers.BrowserChromeService
+	// LifetimeWork counts worker and standalone sessions ever started.
+	LifetimeWork func(context.Context) (int64, error)
 	// Panes relays split-pane requests from agents to the desktop window.
 	Panes controllers.PaneService
 	// PaneTerminals lets an agent type into and read its session's shell terminals.
@@ -258,7 +267,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		system:        &controllers.SystemController{Checks: deps.SystemChecks},
 		identity:      &controllers.IdentityController{HostID: deps.HostID},
 		endpoints:     &controllers.EndpointsController{Source: deps.Endpoints},
-		telemetryID:   &controllers.TelemetryIdentityController{Source: deps.TelemetryIdentity, LifetimeSessions: deps.LifetimeSessions},
+		telemetryID:   &controllers.TelemetryIdentityController{Source: deps.TelemetryIdentity, LifetimeSessions: deps.LifetimeSessions, LifetimeWork: deps.LifetimeWork},
 		systemInstall: &controllers.SystemInstallController{Installer: deps.Installer},
 		computerUse:   &controllers.ComputerUseController{Svc: deps.ComputerUse},
 		agentAuth:     &controllers.AgentAuthController{Svc: deps.AgentAuth},

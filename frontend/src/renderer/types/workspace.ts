@@ -209,6 +209,12 @@ export type WorkspaceSession = {
 	/** Why a failed start stopped, in the daemon's words. */
 	provisionError?: string;
 	/**
+	 * What the failed step printed (a Cloud start's redacted detail: git's
+	 * output and the repositories' state for a failed checkout), shown as is
+	 * under {@link provisionError}.
+	 */
+	provisionErrorDetail?: string;
+	/**
 	 * The checklist an asynchronous start works through, in order. A step still
 	 * "running" on a failed session is the step that failed.
 	 */

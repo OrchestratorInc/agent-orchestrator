@@ -759,6 +759,25 @@ describe("telemetry sanitizers", () => {
 		}
 	});
 
+	it("hashes the notification ID on sent and opened, matching the daemon's hash", async () => {
+		// sha256("ntf_1"), the value the daemon's notifytelemetry test pins.
+		const hash = "70a8ef0b19bf42bbf38c366410f5effd688c1b7af484a54ea55e1d5bbf2aefad";
+		expect(await sanitizeRendererProperties("ao.notifications.opened", {
+			target: "session", type: "needs_input", channel: "desktop_os", notification_id: "ntf_1", ms_since_sent: 1234.4, title: "secret",
+		})).toEqual({ target: "session", type: "needs_input", channel: "desktop_os", notification_id_hash: hash, ms_since_sent: 1234 });
+		expect(await sanitizeRendererProperties("ao.notifications.sent", {
+			type: "pr_merged", channel: "desktop_os", notification_id: "ntf_1", held_out: false, body: "secret",
+		})).toEqual({ type: "pr_merged", channel: "desktop_os", notification_id_hash: hash, held_out: false });
+		// The daemon owns in_app and mobile_push; unknown types are dropped.
+		expect(await sanitizeRendererProperties("ao.notifications.sent", { type: "bogus", channel: "in_app" })).toEqual({});
+	});
+
+	it("keeps only live-session counts on the desktop heartbeat", async () => {
+		expect(await sanitizeRendererProperties("ao.app.active", {
+			channel: "renderer", sessions_needs_input: 2, workers_live: 3, oldest_needs_input_age_ms: 90_000, sessions_terminated: 4, repo: "x",
+		})).toEqual({ channel: "renderer", sessions_needs_input: 2, workers_live: 3, oldest_needs_input_age_ms: 90_000 });
+	});
+
 	it("keeps only enum values on notification events", async () => {
 		expect(await sanitizeRendererProperties("ao.notifications.opened", { target: "pr" })).toEqual({
 			target: "pr",
@@ -853,6 +872,7 @@ describe("telemetry sanitizers", () => {
 		});
 		expect(props).toEqual({ daemon_state: "error", code: "spawn_failed", exit_code: 1, signal: "SIGKILL" });
 		expect(await sanitizeRendererProperties("ao.daemon.failed", { code: "exited", exit_reason: "store_open_failed" })).toEqual({ code: "exited", exit_reason: "store_open_failed" });
+		expect(await sanitizeRendererProperties("ao.daemon.failed", { code: "exited", exit_code: 3221225477, exit_reason: "crashed" })).toEqual({ code: "exited", exit_code: 3221225477, exit_reason: "crashed" });
 		expect(await sanitizeRendererProperties("ao.daemon.failed", { code: "exited", exit_reason: "open store: /Users/alice/.ao/ao.db" })).toEqual({ code: "exited" });
 	});
 

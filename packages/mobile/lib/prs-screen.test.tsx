@@ -14,6 +14,7 @@ const fixture = vi.hoisted(() => ({
 	theme: new Proxy({}, { get: () => "#888888" }),
 	router: { push: vi.fn(), navigate: vi.fn(), back: vi.fn(), canGoBack: () => true, replace: vi.fn() },
 }));
+vi.mock("./useHeaderOverlap", () => ({ useGlassBarInset: () => 0, useHeaderOverlap: () => 0 }));
 vi.mock("react-native", async () => {
 	const React = await import("react");
 	return {
@@ -91,7 +92,7 @@ beforeEach(() => {
 	fixture.allSessions = [session("mac"), session("windows")];
 	fixture.hostStates = fixture.allSessions.map(s => ({
 		hostId: s.hostId, name: s.hostName, appearance: { symbol: "desktop" }, endpoints: [], config: null,
-		sessions: [s], connection: "open", notificationsUnread: 0, loading: false, error: null, errorStatus: null,
+		sessions: [s], reach: { phase: "connected", attempting: false }, connection: "open", notificationsUnread: 0, loading: false, error: null, errorStatus: null,
 		projects: [], projectsKnown: true, orchestrators: [], orchestratorId: null, stats: {}, lastSyncAt: 0,
 	}));
 	fixture.cardRenders = []; fixture.params = {}; fixture.summaries.clear();

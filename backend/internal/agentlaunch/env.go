@@ -65,9 +65,18 @@ func RedactError(err error, configured map[string]string) error {
 	if message == err.Error() {
 		return err
 	}
-	return redactedError{message: message, cause: err}
+	redacted := redactedError{message: message, cause: err}
+	// A failure cause is a fixed name chosen by AO, never user text, so it is
+	// copied across for spawn telemetry. Only an error that had one gets the
+	// method: callers treat any FailureCause they find as real.
+	var adapter interface{ FailureCause() string }
+	if errors.As(err, &adapter) {
+		return redactedCausedError{redactedError: redacted, failureCause: adapter.FailureCause()}
+	}
+	return redacted
 }
 
+// redactedError deliberately has no Unwrap so the original cannot be reached.
 type redactedError struct {
 	message string
 	cause   error
@@ -76,6 +85,13 @@ type redactedError struct {
 func (e redactedError) Error() string { return e.message }
 
 func (e redactedError) Is(target error) bool { return errors.Is(e.cause, target) }
+
+type redactedCausedError struct {
+	redactedError
+	failureCause string
+}
+
+func (e redactedCausedError) FailureCause() string { return e.failureCause }
 
 // PinnedPATH prepends an AO-only directory to the supplied
 // PATH. It rejects executables not named ao because their directory cannot
@@ -203,7 +219,21 @@ func restorePinnedDir(parts []string, dir string) []string {
 	return parts
 }
 
+// ProviderEnvMarker is the $0 of the POSIX wrapper that reapplies explicit
+// provider env after login-shell startup: sh -c <script> ao-provider-env <argv>.
+const ProviderEnvMarker = "ao-provider-env"
+
+// UnwrapProviderEnv returns the agent argv inside a provider-env wrapper, so
+// binary validation and PATH augmentation see the agent rather than sh.
+func UnwrapProviderEnv(argv []string) []string {
+	if len(argv) >= 5 && filepath.Base(argv[0]) == "sh" && argv[1] == "-c" && argv[3] == ProviderEnvMarker {
+		return argv[4:]
+	}
+	return argv
+}
+
 func launchBinary(argv []string) (string, bool) {
+	argv = UnwrapProviderEnv(argv)
 	if len(argv) == 0 {
 		return "", false
 	}

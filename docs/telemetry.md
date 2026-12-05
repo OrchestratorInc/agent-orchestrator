@@ -73,7 +73,13 @@ and reads the consent policy itself. An import failure can therefore report even
 when the renderer never starts. Early reports use the same error codes and message rules, with a standard
 exception type and validated asset locations. Once the renderer starts,
 the same listeners hand off to its normal reporter. Early captures are not
-replayed through the later renderer boundaries.
+replayed through the later renderer boundaries. Chromium's ResizeObserver loop
+notice (`ResizeObserver loop completed with undelivered notifications` or
+`ResizeObserver loop limit exceeded`, raised with no error object) is a browser
+warning, not a failure, and is never reported. Neither is a bare `Script error.`
+with no error object and no file name, which is how the browser hides a
+cross-origin script's error; one with a file name or an error object still
+reports.
 Router error boundaries and query/mutation cache callbacks also report unexpected
 client failures. The sender excludes query keys, mutation inputs and route
 parameters. API failures retain a local ownership marker through message wrapping,
@@ -145,11 +151,29 @@ sampled by install rather than by event:
   of its processes, and the rest send none. An install whose identifier cannot
   be read is outside the sample.
 - Fatal events send from every install: Electron main uncaught exceptions,
-  Electron process crashes (`process_exit`), and daemon panics. Renderer errors,
+  Electron process crashes (`process_exit`), and daemon panics. A process
+  crash is titled, tagged and grouped by its `reason` (`abnormal-exit`,
+  `crashed`, `oom`, `launch-failed`, `integrity-failure`) and its `process`
+  type: `renderer`, `gpu`, `utility`, `zygote`, `sandbox_helper`,
+  `pepper_plugin`, `pepper_plugin_broker`, or `unknown` for any other name. Renderer errors,
   including unhandled window errors and rejections, are non-fatal and sampled.
   Failed onboarding installs and sign-ins also send from every install (see
   "Onboarding errors in Sentry"): they are rare and block a new user's first
   run.
+- Every desktop and daemon event carries a `plan` tag with the install's AO
+  Cloud plan (the `cloud_plan` list in "Signing in to AO Cloud"). The desktop
+  keeps it in memory and passes it to the daemon on the loopback-only
+  `/internal/telemetry/identity` route. An install on `starter`, `pro` or
+  `enterprise` sends non-fatal errors outside the sample; the daily caps below
+  still apply.
+- A published nightly build sends non-fatal errors from every install, outside
+  the sample, tagged `sample_rate` `1`. It uses separate `ao-electron` and
+  `ao-daemon` client keys (`NIGHTLY_*_SENTRY_DSN` in
+  `frontend/src/shared/sentry-config.ts`), each with a low daily rate limit in
+  Sentry. The limits bound how much of the shared error quota nightly can use;
+  accepted nightly events still count against that quota, so the limits do not
+  reserve capacity for stable. Stable and release candidates keep the sample. The daily
+  caps below still apply.
 - Every event carries a `sample_rate` tag: `0.1` for sampled non-fatal events
   and `1` for always-sent events. Multiply counts of `sample_rate:0.1`
   events by 10 to estimate the real volume.
@@ -189,6 +213,29 @@ Orchestrator.inc sends structured events in a few broad categories:
   (`duration_ms`) and the names and line numbers of the four innermost code
   functions that held it (`caller`). It never includes file paths, database
   contents, or message text
+- Daemon exits: when the desktop app's daemon stops on its own,
+  `ao.daemon.failed` sends the failure `code`, the numeric `exit_code` or
+  `signal`, and `exit_reason`, one of `already_running`, `data_dir_locked`,
+  `store_open_failed`, `run_file_unreadable`, `working_dir_failed`,
+  `port_in_use`, `disk_full`, `permission_denied`, `panic`, `crashed`, or
+  `unknown`. `crashed` is a Windows native crash, read from its NTSTATUS exit
+  code (for example `3221225477`, access violation). The reason is read from
+  the exit code and the daemon's last output line on the device; the output
+  itself is never sent. The handled Sentry report for the exit carries the
+  same code and reason as its `detail` (`code:3221225477:crashed`)
+- Daemon startup time: once the daemon's API starts listening,
+  `ao.daemon.ready` sends `startup_ms`, the milliseconds from the daemon
+  process starting, split into back-to-back steps that add up to it:
+  `prepare_ms`, `lock_wait_ms` (waiting for a previous daemon to release the
+  data directory), `store_open_ms` (opening and migrating the database),
+  `lifecycle_setup_ms`, `chat_setup_ms`, `session_setup_ms`,
+  `install_recovery_ms` (agent installs left by a previous run),
+  `services_setup_ms`, `codex_recovery_ms`, `startup_reconcile_ms` (the
+  session safety check that must finish before the API opens), and
+  `listen_ms`. When the restore that starts alongside the API ends,
+  `ao.daemon.startup_reconciled` sends `reconcile_ms` split into
+  `chat_hosts_ms`, `reviewer_recovery_ms`, `sessions_ms`, and `runtime_ms`.
+  Both carry durations only
 - Basic environment information, such as the Orchestrator.inc version, operating system,
   release channel, and which supported agent types are available. Desktop and
   daemon events carry the operating system name (`$os`) and version
@@ -213,6 +260,9 @@ Orchestrator.inc sends structured events in a few broad categories:
 - Your GitHub username, when Orchestrator.inc can resolve the account signed in
   to its GitHub integration, on every desktop and daemon event (previously only
   session-start events)
+- One answer to the first-day exit feedback prompt, with any text typed in its
+  optional box, when a new install quits without starting work. See "Exit
+  feedback prompt" below
 - Desktop onboarding progress: each step viewed, completed, skipped or left,
   installs and sign-ins started there and how they ended, how long onboarding
   took, and whether the first chat message followed. See "Desktop onboarding
@@ -236,6 +286,21 @@ Orchestrator.inc sends structured events in a few broad categories:
   `ao.projects.first_added` events (formerly `ao.onboarding.first_*`) are
   deprecated: they fire again whenever the session or project list is empty,
   and are kept only so existing dashboards continue
+- The version an installation first ran, `first_app_version`, on every
+  desktop, daemon and mobile event. On the phone it is recorded on the launch
+  that created the phone's install ID and kept in the app's storage; a phone
+  that ran an earlier build has no value. It is recorded once, on the first run of a new
+  installation, in `~/.ao/data/telemetry_first_version`, and never changes
+  when the app updates, so installations can be grouped by the release they
+  started on. It is only recorded when the installation identifier was
+  created in the last day and no earlier build has run there yet, so
+  installations from before this was added, including ones that updated on
+  their first day, have no value rather than a guess. The installation
+  identifier file's modification time is the anchor, as for
+  `days_since_install`, so copying `~/.ao` without keeping timestamps can make
+  an old installation look new. When you are signed in to AO Cloud it is also
+  set once on your PostHog person profile, from whichever of your
+  installations reports it first
 - A fixed experiment bucket, `experiment_cohort` (a whole number from 0 to
   99), on every desktop and daemon event. It is picked at random on the first
   run that reaches it and stored in `~/.ao/data/telemetry_experiment_cohort`,
@@ -255,7 +320,27 @@ Orchestrator.inc sends structured events in a few broad categories:
   while its desktop identity is known,
   and one-way hashes of project or session identifiers when an event needs them
 - Coarse mobile-app usage, such as pairing, reconnecting, completing onboarding,
-  opening a notification, or using a core action
+  opening a notification, or using a core action. A phone's
+  `notification_opened` for a push from a paired machine also carries its
+  `type`, `channel` (`mobile_push`), `notification_id_hash` and
+  `ms_since_sent` (see "Session states, quits and notifications")
+- What state your sessions are in, as counts and durations only: how many
+  times sessions entered each display status and how long they spent there
+  (sent hourly, and when you quit), how many live sessions are in each status
+  when you quit, and the same counts on the daily active heartbeat. Never a
+  session name, prompt, branch, repository or path. See "Session states,
+  quits and notifications" below
+- How you leave the app: each quit attempt's method (window close, ⌘Q, menu,
+  tray, update restart, OS shutdown), whether it quit, hid to the menu bar or
+  was cancelled, whether the "Quit AO?" dialog showed and its answer, and how
+  long the app had been open
+- Which notifications are sent and opened: the notification type, the channel
+  (in app, desktop OS notification, mobile push), a one-way hash of the
+  notification ID so a send and an open can be matched, and the time from
+  send to open. Never the notification's title or text
+- The version of the daemon the desktop app is connected to
+  (`daemon_version`) on every desktop event, which can differ from the app's
+  own version when the app reuses a daemon that was already running
 - Coarse geographic location (country, and where available region and city),
   derived by PostHog from the connection's IP address when it receives each
   event. Orchestrator.inc does not resolve or send precise coordinates, and does not store
@@ -360,6 +445,127 @@ changes. No paths, version strings or usernames are included.
 
 The per-launch agent inventory and the AO Cloud offering summary are written to
 the desktop app's log instead of PostHog.
+
+## Session states, quits and notifications
+
+These events answer how people leave the app and what brings them back. They
+carry closed vocabularies, counts and durations only. Session and notification
+IDs appear only as SHA-256 hashes; titles, prompts, notification text, paths,
+repository and branch names are never sent. All respect the telemetry
+switches, the kill switch (`AO_TELEMETRY_DISABLED_EVENTS`) and the daemon's
+rate limits.
+
+### `ao.sessions.state_rollup` (daemon)
+
+The display status (`working`, `needs_input`, `idle`, `no_signal`, `exited`,
+`terminated`, `pr_open`, `draft`, `ci_failed`, `review_pending`,
+`changes_requested`, `commented`, `approved`, `mergeable`, `merged`) is derived
+on every read and sampled once a minute, so a change is seen even with no
+window open. A change is recorded only when the derived status differs from
+the last one seen for that session; the first sighting after a daemon start
+is not a change, and a session that leaves the live list counts as entering
+`terminated`. The open window is kept in the daemon's SQLite database
+(`telemetry_session_state_rollup`), so a crash or force quit keeps it: the
+next start sends it, closed at the last minute sample that run saved. Time
+after that point, up to the crash, is not counted. Reads only update the
+window in memory; the minute sample saves it.
+
+| Property | Meaning |
+| --- | --- |
+| `trigger` | `hourly`, `quit` (desktop quit), `hidden` (desktop window closed to the menu bar; the app keeps running), `shutdown` (daemon stop, including CLI-only use), or `recovered` (a window left unsent by a previous run, sent at the next start and closed at the last minute that run was seen alive) |
+| `quit_method` | On `quit` and `hidden`: the `method` of `ao.app.quit_requested` |
+| `window_start`, `window_ms` | Window start (RFC 3339) and length |
+| `{status}_entered` | Transitions into each status in the window |
+| `{status}_ms` | Time sessions spent in each status in the window |
+| `transitions_total`, `sessions_seen` | Totals |
+| `worker_transitions`, `orchestrator_transitions`, `worker_sessions_seen`, `orchestrator_sessions_seen` | Split by session kind (bot sessions count as workers) |
+
+A window with no transitions is not sent and not closed: it stays open, across
+hours, quits and daemon restarts, until a transition happens, and is then sent
+with all the time spent in it. So a session waiting all night reports its full
+`needs_input_ms`, and `window_ms` can be longer than an hour (time while the
+daemon was not running is in `window_ms` but in no `{status}_ms`). A window
+collected while export is opted out is discarded, never sent after an opt-in;
+the opt-out is checked once a minute, so an opt-out and opt-in within the same
+minute with no sample in between is not noticed.
+`ao.sessions.input_wait_started` and `ao.sessions.input_wait_ended` are still
+sent and can be retired once this event is established.
+
+### `ao.sessions.state_snapshot` (daemon)
+
+Sent with `trigger: app_quit` when the desktop quits, or `app_hidden` when
+its window is closed to the menu bar, alongside the rollup. `sessions_{status}` counts live sessions in each status (every status
+but `terminated`), plus `workers_live`, `orchestrators_live` and
+`oldest_needs_input_age_ms` (how long the longest-waiting session has needed
+input, as seen by this daemon run). The same count properties ride the daily
+`ao.app.active` (desktop; main waits up to 5 s for the daemon) and
+`ao.cli.active` heartbeats.
+
+### `ao.app.quit_requested` (desktop)
+
+One event per quit attempt, built and posted by the desktop's main process
+(the window may already be gone). A user quit is held until it is delivered or
+2 s pass; an update restart and an OS shutdown are never held.
+
+| Property | Values |
+| --- | --- |
+| `method` | `window_close`, `cmd_q`, `app_menu_quit`, `tray_quit_completely` (the tray's Quit item), `update_restart`, `os_shutdown`, `other`. `tray_quit` is reserved: the tray has a single quit item today |
+| `result` | `quit`, `hidden_to_tray` (macOS with the menu bar icon: ⌘Q or the close button hides the app), `cancelled` (the "Quit AO?" dialog declined, or the unsaved-draft guard kept the window) |
+| `confirm_shown` | Whether "Quit AO?" was shown |
+| `confirm_answer` | When shown: `quit`, `cancel`, or `second_cmd_q` |
+| `open_ms` | Time since this launch |
+
+A quit asks the daemon (waiting at most 1 s) to send the snapshot and the
+rollup with quit triggers, and `hidden_to_tray` with the hidden triggers, so
+the two never mix. A cancelled attempt does not ask (the app was never left),
+and neither does an opted-out desktop. On macOS
+without the menu bar icon, closing the window keeps the app running and is not
+a quit attempt.
+
+### `ao.notifications.sent`
+
+One per notification per channel. The daemon sends `in_app` when a
+notification is stored and `mobile_push` when Expo accepts a push ticket for
+at least one paired phone (acceptance does not confirm delivery); the desktop
+sends `desktop_os` when it shows the OS
+notification (local machine notifications only).
+
+| Property | Values |
+| --- | --- |
+| `type` | `needs_input`, `ready_to_merge`, `pr_merged`, `pr_closed_unmerged`, `review_completed`, `review_changes_requested`, `browser_approval` |
+| `channel` | `in_app`, `desktop_os`, `mobile_push` |
+| `notification_id_hash` | Hex SHA-256 of the notification ID |
+| `held_out` | True when a holdout withheld the OS notification or push |
+
+Unlike other events, `ao.notifications.sent` has no per-minute cap and a
+100,000 per day ceiling (daemon and desktop alike), so a burst of
+notifications never leaves an open without its send.
+
+`experiment_cohort` rides every desktop and daemon event. Holdout: each type
+has a holdout switch, off for every type. When one is on, installs with
+`experiment_cohort` 0 to 9 get no OS notification (toast, sound or bounce) or
+push for that type, and the event still fires with `held_out: true`. In-app
+notifications are never held out. The switches live in
+`backend/internal/notifytelemetry` and `frontend/src/shared/notification-holdout.ts`
+and change together.
+
+### Notification opens
+
+Desktop `ao.notifications.opened` and mobile `mobile.app.notification_opened`
+add `type`, `channel` (`in_app` for the notification list, `desktop_os` for a
+clicked OS notification, `mobile_push`), `notification_id_hash` (the same hash
+as `ao.notifications.sent`, so the two join) and `ms_since_sent` (desktop: from
+the notification's creation; phone: from the push's arrival on the device).
+Notifications from Cloud or from another paired machine keep their existing
+properties: their IDs can never match a sent event from this install.
+
+### `daemon_version` (desktop)
+
+Desktop events carry the version of the daemon the desktop is connected to,
+read from the daemon's telemetry identity route at launch (waiting at most
+1 s) and again each time the desktop reconnects to a daemon. Events captured
+before the first successful read, for example while the daemon is still
+starting, omit `daemon_version`.
 
 ## Usage counts by project
 
@@ -755,8 +961,31 @@ heatmap and no session replay.
   `EXITED`, `PORT_UNCONFIRMED`, `NOT_READY`, `IDENTITY_MISMATCH`,
   `DATADIR_UNWRITABLE`) or a chat turn failure (`AUTH_REQUIRED`,
   `PROVIDER_KEY_MISSING`, or `USAGE_LIMIT` when the agent's account hit its
-  usage limit). Any other code is dropped, and it is omitted when there is
-  none.
+  usage limit). Any other chat turn failure is named by matching its error text,
+  in the app, against fixed patterns: `QUOTA_EXCEEDED`, `RATE_LIMITED`,
+  `PROVIDER_OVERLOADED`, `CONTEXT_TOO_LONG`, `MODEL_UNAVAILABLE`,
+  `NETWORK_ERROR`, `TIMED_OUT`, `PROVIDER_SERVER_ERROR`, `AGENT_NOT_INSTALLED`,
+  `AGENT_EXITED`, or `CONTENT_REFUSED`. The error text itself is never sent. A
+  failed composer send is one of the app's own reasons (`ANNOTATION_LIMIT`,
+  `EXCERPT_TOO_LONG`, `MESSAGE_TOO_LONG`, `FILE_REFERENCES_UNSUPPORTED`,
+  `ATTACHMENTS_UNAVAILABLE`, `ATTACHMENT_UNREADABLE`, `COMPACT_UNAVAILABLE`,
+  `COMPACT_FAILED`, `CONTINUE_FAILED`, `QUEUE_SAVE_FAILED`, `SEND_FAILED`,
+  `SEND_REJECTED`, `UNSENT_RETRY_FAILED`) or the API code that refused the send,
+  in upper case (`AGENT_SWITCH_FAILED`, `TASK_CREATE_FAILED`,
+  `SESSION_RESTORE_FAILED`, `CHAT_FILE_REFERENCE_INVALID`,
+  `CHAT_ANNOTATION_LIMIT`, `CHAT_FILE_REFERENCES_SIDE_UNSUPPORTED`,
+  `VALIDATION_ERROR`, `INVALID_BODY`, `CHAT_MESSAGE_EMPTY`, `INVALID_RESOURCE`,
+  `UNSUPPORTED_ATTACHMENT_TYPE`, `INVALID_ATTACHMENT_DATA`,
+  `ATTACHMENT_TOO_LARGE`, `TOO_MANY_ATTACHMENTS`, `ATTACHMENTS_TOO_LARGE`,
+  `SESSION_NOT_FOUND`, `SESSION_MODE_MISMATCH`, `CHAT_CONTROLLER_NOT_READY`,
+  `CHAT_RESUME_FAILED`, `CHAT_USAGE_LIMITED`, `CHAT_INTERFACE_TRANSITION`,
+  `CHAT_OPEN_ELSEWHERE`,
+  `COMPOSER_LOCKED`, `COMPOSER_LEASE_LOST`, `CHAT_EXCERPT_INVALID`,
+  `CHAT_EXCERPT_STALE`, `CHAT_SIDE_UNAVAILABLE`, `CHAT_SIDE_UNSUPPORTED`,
+  `CHAT_SIDE_ANCHOR_UNAVAILABLE`, `CHAT_SIDE_INVALID_REQUEST`,
+  `CHAT_SIDE_NOT_READY`, `CHAT_SIDE_RECREATE_REQUIRED`, `CHAT_SIDE_CLOSED`,
+  `CHAT_SIDE_IDEMPOTENCY_CONFLICT`). Any other code is dropped, and it is
+  omitted when there is none or no pattern matches.
 - `surface` on `ao.ui.error_shown` is the surface that showed the error, or,
   for a toast, the surface you used in the 10 seconds before it. It is omitted
   when neither is known.
@@ -889,35 +1118,44 @@ milliseconds, buckets, and the closed values listed here; like every event,
 they also carry the shared context described above, such as `app_version` and
 `install_id`. They never include a
 session, project or file name, path, URL, message text, script URL, function
-name, element text, or CSS selector, and the summary does not say which session
-a measurement came from.
+name, element id, text or attribute, or CSS selector, and the summary does not
+say which session a measurement came from. The only names they carry are the
+app's own: a browser entry point type such as `BUTTON.onclick`, and the name
+of one of the app's code bundles such as `SessionView`.
 
 | Event | When it is sent | Performance properties |
 | --- | --- | --- |
-| `ao.launches.timed` | Once per launch, when the window first shows the sidebar with live sessions, or when the window closes or 60 seconds pass without that frame (then without `to_usable_ms`). A reload sends none. `ao.app.loaded` is still sent at startup without these properties | `launch_kind`, `to_visible_ms`, `to_usable_ms` |
+| `ao.launches.timed` | Once per launch, when the window first shows the sidebar with live sessions, or when the window closes or 60 seconds pass without that frame (then without `to_usable_ms`). A reload sends none. `ao.app.loaded` is still sent at startup without these properties | `launch_kind`, `to_visible_ms`, `to_usable_ms`, and on a `first` or `cold` launch `to_app_ready_ms`, `to_window_shown_ms`, `to_server_spawn_ms`, `to_server_ready_ms`, `server_reused` |
 | `ao.usage.ui_performance` | At the end of each window, 45 to 60 minutes of elapsed time (random in that range) that includes idle and hidden time, so a window can hold much less use than that. A window cut short by quitting is kept and sent at the next launch if its end has passed, otherwise when the rest of it runs out. Nothing is sent for a window with no use. Only installs with `experiment_cohort` below 50 send it | see below |
 
 Properties on `ao.launches.timed`:
 
-- `launch_kind` is `cold` (a new app process), `warm` (a window reopened while
-  the app kept running), or `update` (the first cold launch on a new
-  `app_version`).
+- `launch_kind` is `first` (a new app process that found no database, the
+  first run on this data directory), `cold` (a new app process), `warm` (a
+  window reopened while the app kept running), or `update` (the first cold
+  launch on a new `app_version`).
 - `to_visible_ms` is the time from the start of the launch to the window's
   first contentful paint. `to_usable_ms` is the time to the frame that first
   shows the sidebar with live sessions, the same frame the desktop log's
   "launch timing" line ends at. A cold launch starts when the app process
   starts; a warm one when the window is requested.
+- A `first` or `cold` launch also sends the app's steps on the way, in ms
+  from the app process starting: `to_app_ready_ms` (Electron ready),
+  `to_window_shown_ms`, `to_server_spawn_ms` (the daemon process started) and
+  `to_server_ready_ms` (the daemon's API answered). `server_reused` is true
+  when the app attached to a daemon that was already running instead of
+  starting one. A step that had not happened is left out.
 - A launch whose window was hidden after it first appeared but before it
   became usable (the user minimized it or switched away) sends `launch_kind`
   only. Hiding it after it became usable keeps the timings. The window is
   created hidden and shown once the page loads; that wait is part of the
   launch.
 - A window closed before it became usable sends the event as it closes,
-  without `to_usable_ms`.
+  without `to_usable_ms` or the app's steps.
 
 Properties on `ao.usage.ui_performance`:
 
-- Window: `measurement_schema_version` (2), `flush_reason` (`interval` or
+- Window: `measurement_schema_version` (4), `flush_reason` (`interval` or
   `startup`), `window_seconds` (elapsed time while the app was running, so a
   window kept across a quit leaves out the time the app was closed; never less
   than `active_seconds`),
@@ -944,15 +1182,41 @@ Properties on `ao.usage.ui_performance`:
   from the browser's Event Timing API, which reports only interactions of
   40 ms or more, so `interaction_p98_ms` is 0 when none reached 40 ms: a
   fallback, not a measured duration.
-- Frozen frames: `long_frame_count` (frames that took over 50 ms),
-  `long_frame_blocking_ms` (their total blocking time), and
-  `long_frame_top_cause`, the kind of work that took longest inside them:
-  `rendering` (style, layout and paint), a script's invoker type
-  (`event-listener`, `user-callback` for timers and animation frames,
-  `resolve-promise`, `reject-promise`, `classic-script`, `module-script`), or
-  `other`, the rest of those frames' time. The browser credits only scripts
-  that ran over 5 ms, so shorter scripts count as `other`. Version 1 summaries
-  put rendering-only frames under `other`.
+- Frozen frames: `long_frame_count` (frames that took over 50 ms and that
+  someone could notice: an input arrived during the frame, or it drew to the
+  screen while the user was active, within five minutes of their last input),
+  `long_frame_blocking_ms` (their total blocking time), `long_frame_ms` (their
+  total duration), `long_frame_max_ms` (the longest one), and
+  `long_frame_no_script_count` (those the browser listed no script for). Frames
+  over 50 ms that drew nothing with no input waiting, or that came while the
+  user was away, are only counted in `long_frame_unnoticed_count` and
+  `long_frame_unnoticed_ms` (their total duration), and none of the other
+  frozen-frame properties include them. Each counted
+  frame's time is split by phase into causes, and each cause's total is sent
+  as `long_frame_<cause>_ms` with dashes as underscores, such as
+  `long_frame_frame_callbacks_ms`: before rendering starts, each script the
+  browser listed counts under its invoker type (`event-listener`,
+  `user-callback` for timers and animation frames, `resolve-promise`,
+  `reject-promise`, `classic-script`, `module-script`), less the style and
+  layout it forced (`forced-layout`), and the rest of that time is `unlisted`;
+  from the start of rendering to style and layout, listed scripts count the
+  same way and the rest is `frame-callbacks` (animation frame and observer
+  callbacks); style, layout and paint is `rendering`, less listed scripts that
+  ran inside it (such as ResizeObserver callbacks), which count under their
+  invoker type. The browser lists only
+  scripts over 5 ms, so `unlisted` holds shorter scripts (React splits its work
+  into slices of about 5 ms), garbage collection, parsing, other browser work,
+  and gaps between tasks. `long_frame_top_cause` names the cause with the most
+  time. `long_frame_top_invoker` is the entry point whose listed scripts took
+  longest, reduced to its interface or HTML tag and member, such as
+  `Window.requestAnimationFrame`, `MessagePort.onmessage` or `BUTTON.onclick`,
+  with no ids, attributes or URLs; script loads are not named.
+  `long_frame_top_bundle` is the app code bundle whose listed scripts took
+  longest, such as `SessionView`, and is left out for code from anywhere else.
+  Version 3 and earlier summaries counted every frame over 50 ms while the
+  window was visible, including ones no one could notice. Version 2 summaries
+  also put `unlisted` and `frame-callbacks` time under `other`, and version 1
+  also put rendering there.
 - Chat open: `chat_open_count` and `chat_open_p75_ms`, for opening a chat whose
   messages were not in memory, from the click to the frame that shows them.
 - Memory and CPU: `renderer_mb_bucket` (the window's peak memory) and
@@ -1090,7 +1354,7 @@ and `project_source` on its `step_completed` says which it was.
 | Event | When it is sent | Onboarding-specific properties |
 | --- | --- | --- |
 | `ao.onboarding.action_started` | An install or sign-in starts, by a click or (`auto`) by the page, as the GitHub CLI login does once | `action`, `target`, `step`, `step_index`, `attempt`, `auto` |
-| `ao.onboarding.action_finished` | That attempt ends, once, or onboarding ends while it still runs (`left`) | `action`, `target`, `step`, `step_index`, `attempt`, `outcome`, `reason`, `error_code`, `duration_ms` |
+| `ao.onboarding.action_finished` | That attempt ends, once, or onboarding ends while it still runs (`left`) | `action`, `target`, `step`, `step_index`, `attempt`, `outcome`, `reason`, `failure_cause`, `install_method`, `error_code`, `duration_ms` |
 
 `attempt` counts from 1 for each action and target in a launch, so a value
 above 1 is a retry. The existing `ao.projects.clone_failed`,
@@ -1120,8 +1384,11 @@ sampling.
   `<action>:<reason>`, `action`, `reason`, `target` and `flow` `onboarding`.
   `target` is what the action was for, from a fixed list in
   `shared/onboarding-failures.ts` (`gh`, `tmux`, `claude-code`, `codex` and
-  the other registry agents), or `other` for any id not on it. It is a tag to
-  filter by, not part of the grouping. Only these
+  the other registry agents), or `other` for any id not on it. An
+  `install_failed` issue also carries `cause`, the same closed-list value as
+  PostHog's `failure_cause` (below), and an install issue that knows its
+  method carries `install_method`, the same value as PostHog's. All three
+  are tags to filter by, not part of the grouping. Only these
   reasons are sent: `start_failed`, `install_failed`, `interrupted`,
   `lost_contact`, `cleanup_failed`, `request_failed` and `other`. A login the
   person did not finish (`not_signed_in`), a platform with no installer
@@ -1187,7 +1454,51 @@ sampling.
 - `reason` on `action_finished` is `start_failed`, `install_failed`,
   `interrupted`, `unsupported`, `lost_contact`, `not_signed_in`,
   `cleanup_failed`, `request_failed`, `documentation` or `other`.
-  `error_code` is the API's error code, never its message.
+  `error_code` is the API's error code, never its message. It comes with
+  `start_failed` for an install (`dependency_install`, `gh_install`,
+  `agent_install`) and for `agent_sign_in`: why the daemon refused to start
+  it.
+- `install_method` on `action_finished` comes when an install's job ends
+  (`dependency_install`, `gh_install`, `agent_install`): `outcome`
+  `succeeded`, or `failed` with `reason` `install_failed`, `interrupted` or
+  `unsupported`. Successes carry it too, so each method's failure rate can be
+  read. It is how the daemon ran the
+  install (`InstallJob.method`): `homebrew`, `npm`, `pnpm`, `yarn`, `bun`,
+  `winget`, `uv`, `pipx`, `official-installer` (the vendor's install script),
+  `download`, `manual`, or `other` for a method this build does not know.
+  System targets (`gh`, `git`, `tmux`) report `homebrew` on macOS and none
+  on Windows, where theirs is always winget. An attempt that ends before its
+  job does carries none: one that never started (`start_failed`,
+  `request_failed`), one the daemon stopped answering for (`lost_contact`),
+  and one still running when onboarding ended (`left`).
+- `failure_cause` on `action_finished` comes only with `reason`
+  `install_failed` (`dependency_install`, `gh_install` and `agent_install`).
+  The daemon reads it from the failed install job's error and installer
+  output (`InstallJob.failureCause`, `systeminstall/failure_cause.go`); the
+  error and output themselves never leave the machine. It is one of:
+  - `timeout`: the install, or the check after it, ran past its deadline.
+  - `not_found_after_install`: the command finished but the program could
+    not be found afterwards (not on the daemon's PATH, or its adapter cannot
+    resolve it).
+  - `verify_failed`: the program was found but did not start or report the
+    expected version.
+  - `node_missing`, `npm_missing`, `brew_missing`: Node.js, npm or Homebrew
+    is not installed or not on PATH.
+  - `tool_missing`: another program the installer runs (`curl`, `bash`,
+    `winget`, `apt-get` and so on) is missing.
+  - `xcode_tools_missing`: macOS Command Line Tools are missing or broken.
+  - `disk_full`: no space left on the disk.
+  - `permission_denied`: the installer could not write where it installs
+    (`EACCES`, `EPERM`, a `sudo` password prompt, Windows "Access is denied").
+  - `network`: a download or registry request failed (DNS, connection,
+    proxy, TLS or an HTTP error status).
+  - `locked`: the package manager or the agent was busy with another install
+    (a held Homebrew or dpkg lock, an install already running).
+  - `exit_nonzero`: the installer exited with an error none of the above
+    explains.
+  - `other`: anything else, including a cause this build does not know.
+
+  A daemon too old to report a cause sends none, so the property is absent.
 
 `ao.renderer.cloud_signed_in` also carries `source` `onboarding` when the
 sign-in finished within 30 minutes of clicking Sign in on onboarding's account
@@ -1211,6 +1522,73 @@ that was off when it began has no `started`, and so sends no `completed`.
 properties are no longer allowed: they belonged to the first-run prompt on
 Home, which has been removed. Builds from before that still send them.
 
+## Exit feedback prompt
+
+When a new desktop install quits on its first day without starting any work,
+the app shows one small dialog asking what stopped them, then closes. It asks
+at most once per install, ever.
+
+It shows only when all of these are true at the moment of quitting:
+
+- The install is less than 24 hours old (the age of `telemetry_install_id`).
+- No worker session and no standalone session has ever been started on the
+  install. An orchestrator session does not count as work. The daemon keeps a
+  durable count for this (`lifetimeWorkSessions` on
+  `GET /api/v1/telemetry/identity`) that includes sessions later deleted. If
+  the daemon cannot be reached, the prompt does not show.
+- The app has been open for at least 10 seconds in this launch.
+- It is a user quit: on macOS ⌘Q, the Quit menu item or Quit from the Dock;
+  on Windows and Linux, closing the main window or quitting. Restarting to
+  install an update, shutting down, restarting or logging out the computer, a
+  crash, and a forced quit go straight through. With the window hidden or
+  minimized, nothing shows. On macOS the menu bar icon is always on, so a
+  ⌘Q, menu or Dock quit closes the window and leaves Orchestrator running in
+  the menu bar; the prompt still asks on that quit, and its events mean the
+  window closed, not that the app exited. The prompt replaces the "Quit
+  Orchestrator?" confirm for that one quit.
+- Share usage analytics is on, and none of the three events below is silenced
+  by `AO_TELEMETRY_DISABLED_EVENTS`.
+- It has not shown on this install before. The record is the marker file
+  `exit_feedback_shown` in the AO data directory, written the moment the
+  dialog appears, whatever happens next.
+
+The question depends on how far the install got: one version for an install
+with no project, another for an install with a project but no work. The user
+can tap one of five answers, type up to 500 characters in an optional box,
+skip, press Escape (ignored once they have typed, or while an input method
+is composing), quit again or do nothing. With no input it closes itself
+after 15 seconds; once the user types, it waits for an answer or a skip. The
+dialog can never keep the app open on its own: if the check, the dialog or
+sending fails, the app quits normally.
+
+It sends three events, each with the same context as other desktop events
+(installation ID, app version, platform, and the GitHub login or AO Cloud user
+ID when there is one). Answers are not anonymous.
+
+| Event | When | Properties |
+| --- | --- | --- |
+| `ao.exit_feedback.shown` | The dialog appears | `version` |
+| `ao.exit_feedback.answered` | An answer is tapped | `version`, `answer`, `has_text`, `text`, `seconds_open` |
+| `ao.exit_feedback.dismissed` | Skipped, Escape, a second quit, or 15 seconds with no input | `version`, `how`, `seconds_open` |
+
+- `version`: `no_project` or `project_no_work`.
+- `answer`: for `no_project`, `just_looking`, `unsure_where_to_start`,
+  `no_repo_or_agent`, `something_broke` or `not_a_fit`; for
+  `project_no_work`, `no_task_in_mind`, `unsure_what_to_ask`,
+  `agent_not_ready`, `tried_nothing_started` or `not_comfortable`.
+- `how`: `skip`, `escape`, `second_close` or `timeout`.
+- `text`: what the user typed, trimmed, with local paths and local URLs
+  replaced the same way as other event text, at most 500 characters. Sent only
+  with an answer, and left out when the box is empty. Text typed before a skip
+  is not sent.
+- `seconds_open`: whole seconds from the dialog appearing to the action.
+
+The chosen answer and any typed text are sent to PostHog and stored there with
+the rest of the usage analytics, linked to the same identifiers. Because the
+app is closing, the desktop's main process sends these events itself and waits
+up to 2 seconds for them before it quits. Turning off Share usage analytics
+stops the prompt from showing, and nothing is sent.
+
 ## What Orchestrator.inc does not intentionally send
 
 Product telemetry is designed not to include:
@@ -1224,6 +1602,8 @@ Product telemetry is designed not to include:
   account (invitee emails are never sent)
 - Screen recordings, session replays, screenshots, pointer coordinates, or
   the text of anything you click or hover
+- Text you type, with one exception: the optional box in the first-day exit
+  feedback prompt, sent with your answer (see "Exit feedback prompt")
 
 The explicit account fields are the GitHub owner segment, your authenticated
 GitHub username, and, only if you sign in to AO Cloud, your AO Cloud user ID and
@@ -1369,6 +1749,22 @@ mobile app never receive your email; they receive only the user ID. Signing out
 stops attributing new desktop events to you. Only the production WorkOS sign-in
 is identified.
 
+Desktop events also carry the AO Cloud plan as `cloud_plan` (one of `free`,
+`starter`, `pro`, `enterprise`, `none` when signed out or the org has no
+billing, or `unknown` before billing loads, for a contract org, or for any other
+value) and `cloud_paid` (`true` only for a self-serve org that is entitled, not
+exempt and not on Free) and `cloud_trial` (`true` for a paid plan still on its
+free trial; it counts as paid). All three are also person properties of the
+signed-in AO Cloud person; `install_id` is unchanged. When a fresh billing
+summary shows a different plan, or a different trial state, than the one last
+seen for that org, the desktop sends `ao.billing.plan_changed` with
+`from_plan`, `to_plan` (same list), `direction` (`upgrade`, `downgrade`,
+`cancel` for a move to Free, or `same_tier`, as when a trial converts to paid on
+the same plan) and `from_trial` / `to_trial`, so a trial that ends unpaid is
+told apart from a paying customer cancelling. The last plan and trial state per
+org are kept in the app's local storage, keyed by a hash of the org ID. The first summary for an org, a sign-out and a failed
+billing request send nothing. No price, org name, email or Stripe ID is sent.
+
 A release build returns from the sign-in page through
 `https://orchestrator.inc/app/auth/return/` on the Orchestrator.inc website.
 If you accepted analytics on that website, the page passes your website
@@ -1420,7 +1816,8 @@ identity (user ID, email, GitHub username) stays in the client. It takes effect
 immediately and is remembered across restarts (it is a marker file,
 `telemetry_opt_out`, next to the installation identifier). A paired phone picks
 it up the next time it connects and keeps it until a paired desktop that has
-analytics on tells it otherwise. Turning it back on resumes sending; the desktop
+analytics on tells it otherwise. With it off, the first-day exit feedback
+prompt never shows. Turning it back on resumes sending; the desktop
 interface uses a fresh anonymous identifier until the next restart. Data already
 sent to PostHog is not deleted.
 

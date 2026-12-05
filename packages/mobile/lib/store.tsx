@@ -1,5 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { AoError } from "../../shared/telemetry/ao-error";
+import { createContext, useCallback, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 // Aliased: this file already declares its own `AppState` type for the
 // provider's context value, so the React Native app-lifecycle API imports
 // under a different name to avoid colliding with it.
@@ -42,8 +43,7 @@ import { cancelAccountHostSync, syncAccountHosts } from "./accountHosts";
 import { RE_RACE_COOLDOWN_MS, recoveryDelayMs, shouldReRace } from "./reRace";
 import { shouldRaceForUpgrade, UPGRADE_RACE_CHECK_MS } from "./upgradeRace";
 import { pollResultIsCurrent, sameServerConfig } from "./sameConfig";
-import { shouldShowLoading } from "./configLoading";
-import { isDesktopUnreachable, shouldKeepPolling, userFacingError } from "./connectionError";
+import { isDesktopUnreachable, NOT_PAIRED_ACTION_COPY, RECONNECTING_ACTION_COPY, shouldKeepPolling, userFacingError } from "./connectionError";
 import {
 	ANSWER_TRUSTED_FOR_MS,
 	classifyLink,
@@ -75,6 +75,7 @@ import { sameArchiveSummary, type ArchiveSummary } from "./archive/archiveSummar
 import { createHostedRowsCache, type HostedOrchestrator, type HostedProject, type HostedSession } from "./hostedRows";
 import { reconcileRows } from "./rowSharing";
 import { machineAppearance } from "./machineAppearance";
+import { createConnectionWaiters, MachineUnreachableError, nextReach, reachConnection, reachIsLoading, UNKNOWN_REACH, type MachineReach, type ReachEvent } from "./machineConnection";
 import { useCloud } from "./cloud/CloudProvider";
 import { CLOUD_HOST_ID, CLOUD_HOST_NAME, createCloudEnvironment, isCloudHost, type CloudEnvironment } from "./cloud/mapping";
 import { archiveCloudSession, launchCloudOrchestrator, renameCloudSession, restoreCloudSession, resumeCloudAgent, sendCloudMessage, setCloudSessionPinned, spawnCloudWorker, unsupportedCloudAction, type CloudActionContext } from "./cloud/actions";
@@ -164,6 +165,8 @@ type AppState = {
 	orchestratorId: string | null;
 	stats: DashboardStats;
 	activeProjectId: string; // 'all' or a projectId
+	/** What is known about reaching the machine in scope (see machineConnection). */
+	reach: MachineReach;
 	connection: ConnStatus;
 	/** Unread notification count, for the board's bell badge. 0 when unknown. */
 	notificationsUnread: number;
@@ -212,6 +215,12 @@ type AppState = {
 	 * identity check, so a cached address must not receive its credential.
 	 */
 	reloadConfig: (options?: ConnectOptions) => Promise<ServerConfig | null>;
+	/**
+	 * A machine's verified route (default: the one in scope), waiting for the
+	 * attempt that is checking it rather than failing while it does. Rejects
+	 * when that attempt settles without a route. See machineConnection.
+	 */
+	waitForConnection: (hostId?: string) => Promise<ServerConfig>;
 	switchHost: (id: string) => Promise<void>;
 	refresh: () => Promise<void>;
 	refreshHost: (hostId: string) => Promise<void>;
@@ -267,6 +276,7 @@ export function HostScope({ hostId, children }: { hostId: string; children: Reac
 			orchestratorId: host?.orchestratorId ?? null,
 			stats: host?.stats ?? {},
 			activeProjectId: resolveActiveProject(app.activeProjectId, projects, host?.projectsKnown ?? false),
+			reach: host?.reach ?? UNKNOWN_REACH,
 			connection: host?.connection ?? "closed",
 			notificationsUnread: host?.notificationsUnread ?? 0,
 			loading: host?.loading ?? false,
@@ -278,6 +288,7 @@ export function HostScope({ hostId, children }: { hostId: string; children: Reac
 			linkHealth,
 			getLastSyncAt: () => host?.lastSyncAt ?? 0,
 			refresh: () => app.refreshHost(hostId),
+			waitForConnection: () => app.waitForConnection(hostId),
 			spawn: (opts) => app.spawn({ ...opts, hostId }),
 			launchConductor: (projectId, clean, mode) => app.launchConductor(projectId, clean, mode, hostId),
 			merge: (pr) => app.merge(pr, hostId),
@@ -314,6 +325,7 @@ function cloudScope(app: AppState): AppState {
 		orchestratorId: null,
 		stats: {},
 		activeProjectId: ALL_PROJECTS,
+		reach: cloud ? { phase: "connected", attempting: false } : UNKNOWN_REACH,
 		connection: cloud ? "open" : "connecting",
 		notificationsUnread: 0,
 		loading: !cloud,
@@ -323,6 +335,7 @@ function cloudScope(app: AppState): AppState {
 		linkHealth: "ok",
 		getLastSyncAt: () => Date.now(),
 		refresh: () => app.refreshHost(CLOUD_HOST_ID),
+		waitForConnection: () => Promise.reject(new AoError("MACHINE_RECONNECTING", RECONNECTING_ACTION_COPY)),
 		spawn: (opts) => app.spawn({ ...opts, hostId: CLOUD_HOST_ID }),
 		launchConductor: (projectId, clean, mode) => app.launchConductor(projectId, clean, mode, CLOUD_HOST_ID),
 		merge: (pr) => app.merge(pr, CLOUD_HOST_ID),
@@ -344,11 +357,21 @@ function cloudScope(app: AppState): AppState {
  * hides what it freezes, the content stays drawn: a tab the platform switches
  * to natively shows what it had until the switch reaches JS.
  */
-export function FrozenAppScope({ frozen, children }: { frozen: boolean; children: ReactNode }) {
+export function FrozenAppScope({ frozen, background = false, children }: { frozen: boolean; background?: boolean; children: ReactNode }) {
 	const app = useApp();
+	// In the `background` a tab still follows the store, as a render React can
+	// break up and set aside for the frames of the page over it. Rendered at once,
+	// the board under a chat held the JS thread for a third of a second at a
+	// poll, and the reply streaming above it stopped while it did.
+	const deferred = useDeferredValue(app);
+	// What the scope last committed, written only once a render commits: a
+	// deferred render React sets aside never becomes what a frozen tab holds.
 	const held = useRef(app);
-	if (!frozen) held.current = app;
-	return <AppContext.Provider value={held.current}>{children}</AppContext.Provider>;
+	const value = frozen ? held.current : background ? deferred : app;
+	useLayoutEffect(() => {
+		held.current = value;
+	}, [value]);
+	return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
 }
 
 function HostConversationTransport({ config }: { config: ServerConfig }) {
@@ -408,9 +431,25 @@ export function AppProvider({ children }: { children: ReactNode }) {
 	const [orchestratorId, setOrchestratorId] = useState<string | null>(null);
 	const [stats, setStats] = useState<DashboardStats>({});
 	const [chosenProjectId, setChosenProjectId] = useState<string>(ALL_PROJECTS);
-	const [connection, setConnection] = useState<ConnStatus>("closed");
+	// What is known about reaching the selected machine (see machineConnection).
+	// `connection` and `loading` are derived from it, never set on their own.
+	const [reach, setReach] = useState<MachineReach>(UNKNOWN_REACH);
+	const reachRef = useRef(reach);
+	const moveReach = useCallback((event: ReachEvent) => {
+		setReach((current) => {
+			const next = nextReach(current, event);
+			reachRef.current = next;
+			return next;
+		});
+	}, []);
+	reachRef.current = reach;
+	// Actions waiting for the selected machine's verified route (waitForConnection).
+	const [connectionWaiters] = useState(() => createConnectionWaiters());
+	const connection = reachConnection(reach, config && isConfigured(config) ? config : null);
+	// With no machine selected there is nothing to reach: loading only until the
+	// stored selection has been read (see configLoading).
+	const loading = selectedHostId || config ? reachIsLoading(reach) : !configResolved;
 	const [notificationsUnread, setNotificationsUnread] = useState(0);
-	const [loading, setLoading] = useState(true);
 	const [error, setError] = useState<string | null>(null);
 	const [errorStatus, setErrorStatus] = useState<number | null>(null);
 	const cfgRef = useRef<ServerConfig | null>(null);
@@ -534,7 +573,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
 	// Every other machine's board is kept the same way as the selected one's, so
 	// a machine that is off at launch still shows its last rows.
 	const otherHostBoards = useMemo(() => ({ load: loadBoard, save: boardSaver.schedule }), [boardSaver]);
-	const otherHosts = useOtherHosts(pairedHosts, selectedHostId, appActive, otherHostBoards);
+	// One set of waits for every machine (see useOtherHosts): a machine's waits
+	// go with it when it stops or starts being the selected one.
+	const otherHosts = useOtherHosts(pairedHosts, selectedHostId, appActive, otherHostBoards, connectionWaiters);
 	const reloadHostMetadata = useCallback(async () => {
 		const hosts = await loadHosts();
 		setPairedHosts((previous) => sameHostConnections(previous, hosts) ? previous : hosts);
@@ -574,6 +615,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
 		// Marked resolved whatever happens below. An unhandled failure here would
 		// otherwise leave the loader up forever, which is a worse failure than
 		// the blank screen this flag exists to prevent.
+		// Whether this resolution moved the machine's reach to an outcome; a
+		// failure that skipped every branch below must not leave it attempting.
+		let settled = false;
+		let attemptedHostId: string | null = null;
 		try {
 			const selected = await activeHost();
 			if (resolution !== configResolution.current) return null;
@@ -600,6 +645,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
 				// Nothing live is on the board now: coming back to a machine shows
 				// its saved board again until a poll answers.
 				publishedFor.current = "";
+				// Another machine: nothing is known about it yet. Anything waiting
+				// for the previous one is now its own runner's to settle (the waits
+				// are shared with useOtherHosts), or fails if it was forgotten.
+				moveReach("reset");
+			}
+			if (selected) {
+				attemptedHostId = selected.id;
+				moveReach("attempt");
 			}
 			// Let every other paired machine connect while the selected one's
 			// endpoint race is still waiting for an unreachable LAN or tunnel.
@@ -632,7 +685,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
 			// Every endpoint was tried and none answered. The poll stops without a
 			// config, so this race (and the reconnect timer's next ones) is what
 			// moves the link from "reconnecting" to "unreachable".
-			if (selected && !(c && isConfigured(c))) recordLink("no-answer");
+			if (selected && !(c && isConfigured(c))) {
+				recordLink("no-answer");
+				settled = true;
+				moveReach("unanswered");
+				connectionWaiters.reject(selected.id, new MachineUnreachableError(selected.name));
+			} else if (selected) {
+				settled = true;
+				moveReach("routed");
+			}
 		// Keep the previous object when the endpoint has not actually changed.
 		// Resolution builds a fresh one every time, and the live conversation
 		// stream, the poll loop and the terminal mux all key on this value's
@@ -663,14 +724,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
 			setConfig(null);
 			setError(cause.message);
 			setErrorStatus(426);
-			setConnection("closed");
 			// The machine answered, so the link is fine. Without this a link left
 			// "reconnecting" by an earlier failure would keep saying so over the
 			// upgrade guidance, since no poll runs again while the config is null.
 			recordLink("answered-error");
+			settled = true;
+			moveReach("unanswered");
+			if (attemptedHostId) connectionWaiters.reject(attemptedHostId, new AoError("HOST_INCOMPATIBLE", cause.message, { cause }));
 			return null;
 		} finally {
 			if (resolution === configResolution.current) {
+				if (attemptedHostId && !settled) {
+					moveReach("unanswered");
+					connectionWaiters.reject(attemptedHostId, new MachineUnreachableError());
+				}
 				setConfigResolved(true);
 				// An unreachable selected host must not hide other paired hosts.
 				const hosts = await loadHosts().catch(() => null);
@@ -679,7 +746,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 				}
 			}
 		}
-	}, [recordLink]);
+	}, [recordLink, moveReach, connectionWaiters]);
 
 	useEffect(() => {
 		const sub = RNAppState.addEventListener("change", (state) => {
@@ -701,7 +768,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
 				cfgRef.current = null;
 				setConfig(null);
 				setConfigResolved(false);
-				setConnection("closed");
+				// The machine itself is what it was: connected stays connected until
+				// the check on return says otherwise. An action still waiting is
+				// failed now; its text goes back to the composer.
+				moveReach("suspend");
+				if (selectedHostIdRef.current) connectionWaiters.reject(selectedHostIdRef.current, new MachineUnreachableError());
 			} else {
 				resumedRef.current = true;
 				// Failures from before the app went away say nothing about now.
@@ -712,6 +783,34 @@ export function AppProvider({ children }: { children: ReactNode }) {
 		});
 		return () => sub.remove();
 	}, [reloadConfig, resetLink]);
+
+	// Anything waiting for the selected machine goes once the race verifies a route.
+	useEffect(() => {
+		if (config && isConfigured(config) && config.hostId) connectionWaiters.resolve(config.hostId, config);
+	}, [config, connectionWaiters]);
+
+	/**
+	 * A machine's verified route: at once when there is one, else once the
+	 * attempt running for it finds one (the check after a resume, a re-race).
+	 * A machine with no attempt running gets one now. Fails when that attempt
+	 * settles without a route, the app leaves the foreground, or another
+	 * machine is selected; never because a route is merely being re-checked.
+	 */
+	const selectedHostNameRef = useRef(selectedHostName);
+	selectedHostNameRef.current = selectedHostName;
+	const waitForConnection = useCallback((hostId?: string): Promise<ServerConfig> => {
+		const selected = selectedHostIdRef.current;
+		if (hostId && hostId !== selected) {
+			if (isCloudHost(hostId)) return Promise.reject(new AoError("MACHINE_RECONNECTING", RECONNECTING_ACTION_COPY));
+			return otherHosts.waitForConnection(hostId);
+		}
+		const current = cfgRef.current;
+		if (current && isConfigured(current) && (!selected || current.hostId === selected)) return Promise.resolve(current);
+		if (!selected) return Promise.reject(new AoError("MACHINE_NOT_PAIRED", NOT_PAIRED_ACTION_COPY));
+		const waiting = connectionWaiters.wait(selected, () => new MachineUnreachableError(selectedHostNameRef.current));
+		if (!reachRef.current.attempting && pollActiveRef.current) void reloadConfig().catch(() => {});
+		return waiting;
+	}, [connectionWaiters, otherHosts.waitForConnection, reloadConfig]);
 
 	const switchHost = useCallback(async (id: string) => {
 		const snapshot = otherHosts.snapshots[id];
@@ -757,8 +856,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 			publishedFor.current = machineIdentity(incoming.config);
 			lastSyncAtRef.current = incoming.lastSyncAt;
 			lastSyncOwnerRef.current = incoming.hostId;
-			setConnection("open");
-			setLoading(false);
+			setReach({ phase: "connected", attempting: false });
 			setError(null);
 			setErrorStatus(null);
 			return;
@@ -996,7 +1094,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 			setStats(sess.stats);
 			setError(null);
 			setErrorStatus(null);
-			setConnection("open");
+			moveReach("answered");
 			recordLink(Date.now() - startedAt > SLOW_POLL_MS ? "slow" : "ok");
 			lastTickOkRef.current = true;
 			lastSyncAtRef.current = Date.now();
@@ -1060,7 +1158,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 			lastFailUnreachableRef.current = status === undefined;
 			setErrorStatus(status ?? null);
 			openRef.current = false;
-			setConnection("closed");
+			moveReach("unanswered");
 			// Auth failures are not transient — don't keep polling into a lockout.
 			// Network/other errors are transient, so keep polling for recovery.
 			// Decided from the status, not the message text: see shouldKeepPolling.
@@ -1077,10 +1175,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
 				void reloadConfig().catch(() => {});
 			}
 			return keepPolling;
-		} finally {
-			if (isCurrent()) setLoading(false);
 		}
-	}, [reloadConfig, recordLink, boardSaver]);
+	}, [reloadConfig, recordLink, boardSaver, moveReach]);
 
 	// At launch (and on switching machines), the machine's saved board shows
 	// until a poll answers, instead of an empty board and a loader. Only while
@@ -1160,19 +1256,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
 		const preserveVerifiedOpen = promotedConfigRef.current === config;
 		promotedConfigRef.current = null;
 		openRef.current = preserveVerifiedOpen;
-		if (!config || !isConfigured(config)) {
-			setConnection("closed");
-			// Not simply false: until resolution has finished this is "still
-			// finding a path", and turning the loader off here left the screen
-			// rendering an empty list — a black screen — for the whole race.
-			setLoading(shouldShowLoading({ resolved: configResolved, configured: false }));
-			return;
-		}
+		// No verified route: nothing to poll. Whether that reads as loading,
+		// connecting or offline is the machine's reach, which the race sets.
+		if (!config || !isConfigured(config)) return;
 		if (!appActive) return; // backgrounded: stop polling, stop heartbeating
-		if (!preserveVerifiedOpen) {
-			setLoading(true);
-			setConnection("connecting");
-		}
 		let stopped = false;
 		let poll: ReturnType<typeof setTimeout> | undefined;
 		const tick = async () => {
@@ -1309,6 +1396,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 			appearance: machineAppearance(host),
 			endpoints: activeEndpoints,
 			config,
+			reach,
 			connection,
 			loading,
 			error,
@@ -1326,7 +1414,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 			linkTracker: linkTrackerRef.current,
 		};
 		// linkHealth is listed so the tracker (a ref) is re-read when it changes.
-	}), [pairedHosts, selectedHostId, otherHosts.snapshots, activeEndpoints, config, connection, loading, error, errorStatus, projects, projectsKnown, visibleSessions, visibleArchive, visibleOrchestrators, orchestratorId, stats, notificationsUnread, linkHealth]);
+	}), [pairedHosts, selectedHostId, otherHosts.snapshots, activeEndpoints, config, reach, connection, loading, error, errorStatus, projects, projectsKnown, visibleSessions, visibleArchive, visibleOrchestrators, orchestratorId, stats, notificationsUnread, linkHealth]);
 	// Published after commit, never during render: an interrupted or replayed
 	// render must not hand switchHost a snapshot that never reached the screen.
 	// A layout effect runs before any user event can call switchHost.
@@ -1547,6 +1635,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 			orchestratorId: sessionMachine === activeMachine ? orchestratorId : null,
 			stats: sessionMachine === activeMachine ? stats : {},
 			activeProjectId,
+			reach,
 			connection,
 			notificationsUnread: sessionMachine === activeMachine ? notificationsUnread : 0,
 			loading,
@@ -1560,6 +1649,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 			phoneNetwork,
 			getLastSyncAt,
 			getPrimaryLastSyncAt,
+			waitForConnection,
 			reloadConfig,
 			switchHost,
 			refresh,
@@ -1600,6 +1690,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 			orchestratorId,
 			stats,
 			activeProjectId,
+			reach,
 			connection,
 			notificationsUnread,
 			loading,
@@ -1609,6 +1700,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 			phoneOffline,
 			phoneNetwork,
 			getLastSyncAt,
+			waitForConnection,
 			reloadConfig,
 			switchHost,
 			refresh,

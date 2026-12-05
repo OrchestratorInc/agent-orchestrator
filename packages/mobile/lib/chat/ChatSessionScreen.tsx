@@ -3,6 +3,7 @@ import { Stack, useIsFocused, useNavigation, useRouter } from "expo-router";
 import { useHeaderHeight } from "expo-router/react-navigation";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { Alert, Keyboard, Platform, StyleSheet, View, type LayoutChangeEvent } from "react-native";
+import { KeyboardGestureArea } from "react-native-keyboard-controller";
 import { useSharedValue } from "react-native-reanimated";
 import { mobileReachablePreviewURL, restoreSession, resumeSessionAgent, type DashboardSession, type OrchestratorLink } from "../api";
 import { haptics } from "../haptics";
@@ -36,6 +37,7 @@ import { useComposerSnapshot } from "./composerSnapshot";
 import { useChatPushTiming } from "./chatPushTiming";
 import { useKeepUnchanged } from "../keepUnchanged";
 import { useStableFunctionProps } from "../useStableFunctionProps";
+import { keyboardDragOffset } from "../session/keyboardInset";
 import { KeyboardFollower } from "./KeyboardFollower";
 import { KeyboardMotionScope } from "./keyboardMotion";
 import { ChatLinkProvider } from "./ChatMarkdown";
@@ -45,6 +47,7 @@ import { McpServerNotice } from "./McpServerNotice";
 import { ProviderSwitchLine } from "./ProviderSwitchMarker";
 import { useChatKeyboard } from "./useChatKeyboard";
 import { ConversationTitle } from "./ConversationTitle";
+import { conversationProjectLabel } from "./conversationHeaderModel";
 import { chatSheetRoute, type ChatSheetEntry } from "./chatSheetRegistry";
 import { conversationMenuGroups, type CloudConversationMenuAction, type ConversationMenuAction, type ConversationMenuGroup } from "./conversationMenuModel";
 import { shouldAutoResume } from "./autoResume";
@@ -52,11 +55,12 @@ import { controllerStoppedBanner, errorBanner, mcpNoticeKey, reauthBanner, rolle
 import { contextReadout } from "./conversationChrome";
 import { conversationActionError, conversationActionUnsupported } from "./conversationErrors";
 import { providerCatalogLive, turnOptionsLoadFor } from "./turnOptionsCatalog";
-import { brokenMcpServers, can, type ChatExcerpt, type ChatImage, type ChatResource, type ConversationSnapshot } from "./types";
+import { activeTurn, brokenMcpServers, can, sendWaitsInQueue, type ChatExcerpt, type ChatImage, type ChatResource, type ConversationSnapshot } from "./types";
 import { clientMessageId, useMobileConversation } from "./useConversation";
 import { useLastVerifiedConfig } from "../useLastVerifiedConfig";
 import { SessionStartupStatus } from "./SessionStartup";
 import type { TimelineStartup } from "./ChatTimeline";
+import { newestSequence, type SendAnchor } from "./timelineScroll";
 import { sessionStartupView, startupVisible } from "../session/sessionStartup";
 import { startSerialPoll } from "../session/serialPoll";
 import { STARTUP_POLL_MS } from "../session/startupPoll";
@@ -64,6 +68,7 @@ import { useStartupSession } from "../session/useStartupSession";
 import { useSessionPreview } from "../session/useSessionPreview";
 import { toolbarIcon } from "../toolbarIcon";
 import { useChatViewLease } from "./useChatViewLease";
+import { ScreenActiveContext } from "../screenActivity";
 import { useOpenPage } from "../pageNavigation";
 import { usePRSummaries } from "../usePRSummaries";
 import { reviewRouteForPR, reviewRouteForSession, sessionPRReadyForReview } from "../reviewView";
@@ -71,7 +76,8 @@ import { space } from "../tokens";
 import { Button, EmptyState } from "../ui";
 import { backOr } from "../backNavigation";
 import { userFacingError, NOT_PAIRED_ACTION_COPY, RECONNECTING_ACTION_COPY } from "../connectionError";
-import { agentAccountLabel, agentAccountOptions, moveSessionAgentAccount, useAgentAccounts } from "../agentAccounts";
+import { agentAccountLabel, agentAccountOptions, moveSessionAgentAccount, oneRowPerLogin, useAgentAccounts } from "../agentAccounts";
+import { useValueFeed } from "../useValueFeed";
 import { useStillHere } from "../useStillHere";
 import { ARCHIVE_SESSION_CONFIRM } from "../worker-action-model";
 import { changedPathCount, fileRoute, filesRoute, FilesNavigationContext, type FilesNavigation } from "../files/navigation";
@@ -82,6 +88,7 @@ import { usageLimitedTurn } from "./usageLimit";
 import { useChangeSummary } from "../files/useChangeSummary";
 import { sessionLink } from "./automationMessages";
 import { readSession } from "./sessionLookup";
+import { rememberChatSkills } from "./rememberedSkills";
 
 type MobileChatSession = DashboardSession | OrchestratorLink;
 
@@ -90,6 +97,9 @@ const HANDOFF_STALLED_COPY = "This screen hasn't switched over yet. Retry, or go
 
 /** How long the composer's height holds still before the timeline takes it: past its spring. */
 const COMPOSER_SETTLE_MS = 120;
+
+/** How long a returned send's early copy is drawn while the conversation does not show it under its key. */
+const OPTIMISTIC_SETTLED_MS = 10_000;
 
 async function dismissKeyboardBeforeSheet(keyboardVisible: boolean): Promise<void> {
 	Keyboard.dismiss();
@@ -117,10 +127,12 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	const openPage = useOpenPage();
 	// `config` makes requests and drops on every app switch; `machine` keys what
 	// this screen shows and keeps it across one (see viewMachine.ts).
-	const { config, machine, currentHostId, connection, unreachable, linkHealth, projects, sessions, refresh: refreshBoard, setWorkerPinned, kill } = useApp();
+	const { config, machine, currentHostId, connection, unreachable, linkHealth, projects, sessions, refresh: refreshBoard, setWorkerPinned, kill, waitForConnection } = useApp();
 	// The board's row, with its provisioning facts re-read every second while it starts.
 	const session = useStartupSession(config, boardSession);
-	const conversation = useMobileConversation(config, machine, session.id);
+	// Actions taken while the machine's route is checked again (after a return
+	// to the app, or a re-race) wait for it rather than failing.
+	const conversation = useMobileConversation(config, machine, session.id, { waitForConnection });
 	// When the conversation may draw during the push: an uncached one is held
 	// until the slide settles (see `awaitingConversation`), a small cached one
 	// mounts its timeline a frame after the push starts, a large cached one once
@@ -134,7 +146,8 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 		void refreshOnView();
 		void loadTurnOptionsOnView({ refresh: true, ifMissing: true }).catch(() => {});
 	}, [loadTurnOptionsOnView, refreshOnView]);
-	useChatViewLease(config, session.id, onViewing);
+	// Whether the chat can be seen: on top, or under nothing but a chat sheet.
+	const chatViewing = useChatViewLease(config, session.id, onViewing);
 	// Plain focus, not the lease's "focused or under chat sheets": every chat
 	// sheet is a bottom sheet over the composer, where the MCP note sits.
 	const chatFocused = useIsFocused();
@@ -190,12 +203,21 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// (ChatTimeline's `composerGrowth`), so neither waits on React.
 	const composerDeficit = useSharedValue(0);
 	const composerFieldGrowth = useSharedValue(0);
+	// The composer's height as drawn, lines typed and all: where a drag down the
+	// conversation takes hold of the keyboard (`dragOffset`).
+	const [composerDrawnHeight, setComposerDrawnHeight] = useState(0);
 	const measureComposer = useCallback((event: LayoutChangeEvent) => {
 		const height = event.nativeEvent.layout.height;
 		clearTimeout(composerSettle.current);
-		composerSettle.current = setTimeout(() => setComposerHeight(Math.round(height + composerDeficit.value - composerFieldGrowth.value)), COMPOSER_SETTLE_MS);
+		composerSettle.current = setTimeout(() => {
+			setComposerHeight(Math.round(height + composerDeficit.value - composerFieldGrowth.value));
+			setComposerDrawnHeight(Math.round(height));
+		}, COMPOSER_SETTLE_MS);
 	}, [composerDeficit, composerFieldGrowth]);
 	const keyboardVisible = chatKeyboard.keyboardVisible;
+	// A drag down the conversation that reaches the composer pulls the keyboard
+	// down with the finger; a scroll above it leaves the keyboard open.
+	const dragOffset = keyboardDragOffset(composerDrawnHeight, chatKeyboard.restingInset);
 	const turnOptionsRequestedFor = useRef<string | undefined>(undefined);
 	const terminated = "projectName" in session ? Boolean(session.isTerminal) : Boolean(session.isTerminated);
 	const failedStart = "projectName" in session || session.provisionState !== "failed"
@@ -233,21 +255,89 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	useEffect(() => {
 		if (config && pendingHarness) void prewarmChatAgent(config, pendingHarness).catch(() => {});
 	}, [config, pendingHarness]);
-	const agentBusy = conversation.snapshot?.controller.state === "busy" ||
-		Boolean(conversation.snapshot?.turns.some((turn) => turn.state === "running" || turn.state === "queued"));
+	const agentBusy = sendWaitsInQueue(conversation.snapshot);
 	const otherAgents = useMemo(
 		() => (agentSwitchMenu ? { ...agentSwitchMenu, pending: pendingSwitch, disabled: agentBusy, onPick: setChosenSwitch } : undefined),
 		[agentBusy, agentSwitchMenu, pendingSwitch],
 	);
 	const agentSwitchSending = conversation.pendingSends.some((item) => item.state === "sending" && Boolean(item.providerSwitch));
 	const sendConversation = conversation.send;
+	// The send under way, for the timeline to show its message and bring it up
+	// (ChatTimeline's `sendAnchor`). A plain message or steer shows the moment it
+	// is sent, before the daemon has it; one with files or quotes, and a send
+	// that will wait in the queue, appear once the conversation has them. A send
+	// that fails clears it.
+	const [sendAnchor, setSendAnchor] = useState<SendAnchor | undefined>(undefined);
+	useEffect(() => { setSendAnchor(undefined); }, [session.id]);
+	// The send's own key goes with it, so the timeline knows its message from
+	// one another device or agent sends meanwhile.
+	// A failed send waiting to be resolved decides the key: the same text resends
+	// it under its own (reservePendingSend), and other text is refused, so no
+	// early copy is drawn for it.
+	const pendingSendsRef = useRef(conversation.pendingSends);
+	pendingSendsRef.current = conversation.pendingSends;
+	// Whether the send under way closes the keyboard, as the composer reports it
+	// just before calling `send` or `steer` (ChatComposer's `onSendStart`).
+	const sendClosesKeyboard = useRef(false);
+	const noteSendStart = useCallback((closes: boolean) => { sendClosesKeyboard.current = closes; }, []);
+	const anchorSend = (kind: "send" | "steer", text?: string): SendAnchor | undefined => {
+		const current = latestSnapshot.current;
+		if (!current) return undefined;
+		const turnId = kind === "steer" ? activeTurn(current)?.id : undefined;
+		const waiting = pendingSendsRef.current.find((item) => item.state === "failed");
+		const resends = waiting && (waiting.kind ?? "send") === kind && waiting.draftText === text && !waiting.hasAttachments;
+		const shown = waiting && !resends ? undefined : text;
+		const closesKeyboard = sendClosesKeyboard.current;
+		sendClosesKeyboard.current = false;
+		const anchor = { conversationId: current.conversationId, after: newestSequence(current.items), at: Date.now(), kind, text: shown, turnId, clientMessageId: resends && waiting ? waiting.id : clientMessageId(), closesKeyboard };
+		setSendAnchor(anchor);
+		return anchor;
+	};
+	// The send returned with the key it was delivered under (a resend of an
+	// earlier send keeps that one's). Its message shows until the conversation
+	// has it; should the conversation keep it under another key, the early copy
+	// stops being drawn a little later rather than staying beside it.
+	const settleAnchor = (anchor: SendAnchor | undefined, id: string) => {
+		if (!anchor) return;
+		setSendAnchor((shown) => shown?.at === anchor.at ? { ...shown, clientMessageId: id } : shown);
+		setTimeout(() => setSendAnchor((shown) => shown?.at === anchor.at && shown.text ? { ...shown, text: undefined } : shown), OPTIMISTIC_SETTLED_MS);
+	};
+	const dropAnchor = (anchor: SendAnchor | undefined) => {
+		if (anchor) setSendAnchor((shown) => shown?.at === anchor.at ? undefined : shown);
+	};
 	const send = useCallback(
-		(text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[]) => sendConversation(
-			text, attachments, resources, excerpts,
-			pendingSwitch ? { targetHarness: pendingSwitch.harness, model: requestedSwitchModel(pendingSwitch.model) } : undefined,
-		),
-		[pendingSwitch, sendConversation],
+		async (text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[]) => {
+			const plain = !attachments?.length && !resources?.length && !excerpts?.length;
+			const anchor = anchorSend("send", plain && !agentBusy ? text : undefined);
+			try {
+				const id = await sendConversation(
+					text, attachments, resources, excerpts,
+					pendingSwitch ? { targetHarness: pendingSwitch.harness, model: requestedSwitchModel(pendingSwitch.model) } : undefined,
+					anchor?.clientMessageId,
+				);
+				settleAnchor(anchor, id);
+				return id;
+			} catch (cause) {
+				dropAnchor(anchor);
+				throw cause;
+			}
+		},
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+		[agentBusy, pendingSwitch, sendConversation],
 	);
+	const steerConversation = conversation.steer;
+	const steer = useCallback(async (text: string) => {
+		const anchor = anchorSend("steer", text);
+		try {
+			const id = await steerConversation(text, anchor?.clientMessageId);
+			settleAnchor(anchor, id);
+			return id;
+		} catch (cause) {
+			dropAnchor(anchor);
+			throw cause;
+		}
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [steerConversation]);
 	// A new agent brings its own models and options: reload them uncached, so
 	// the outgoing agent's never stay in the menu (desktop's
 	// useAgentSwitchProviderCatalogs).
@@ -368,10 +458,14 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// had that precedence inverted, so renaming from the board changed the row but
 	// left this header on the agent's auto-generated conversation title.
 	const title = sessionName || conversation.snapshot?.title || session.id;
-	const projectName = "projectName" in session
-		? session.projectName
-		: session.projectId ? projects.find((project) => project.id === session.projectId)?.name : "Standalone";
+	const projectName = conversationProjectLabel(session, projects);
 	const headerHarness = conversation.snapshot?.harness || session.harness || "Agent";
+	// What this chat's agent offers on "/", kept for the New task page's list
+	// (see rememberedSkills), so a task started next lists the same skills.
+	const skillsHarness = conversation.snapshot?.harness || session.harness || undefined;
+	useEffect(() => {
+		rememberChatSkills(currentHostId ?? undefined, skillsHarness, session.projectId || undefined, conversation.skills);
+	}, [conversation.skills, currentHostId, session.projectId, skillsHarness]);
 	const headerState = conversation.snapshot?.controller.state;
 	// The PR ready for review, as a chip over the composer that opens it.
 	const reviewPromptPR = "projectName" in session ? undefined : sessionPRReadyForReview(session);
@@ -434,7 +528,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 				const heading = (
 					<ConversationTitle
 						title={title}
-						subtitle={[projectName, headerHarness].filter(Boolean).join(" · ")}
+						subtitle={projectName}
 						harness={headerHarness}
 						state={headerState}
 					/>
@@ -661,8 +755,13 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	const agentAccounts = useAgentAccounts(config, terminated ? undefined : headerHarness, session.id, accountMoving ? undefined : accountMove?.id);
 	const stillHere = useStillHere(`${currentHostId ?? ""}|${session.id}|${config ? JSON.stringify(config) : ""}`, () => navigation.isFocused?.() !== false);
 	const currentAccount = agentAccounts.accounts.find((account) => account.id === agentAccounts.current);
-	const menuAccountName = currentAccount ? agentAccountLabel(currentAccount, agentAccounts.accounts) : undefined;
-	const menuAccountCanMove = agentAccounts.accounts.some((account) => account.signedIn && account.id !== agentAccounts.current);
+	// The CLI's login and the saved account signed in as it are one login: name each against the list the picker shows.
+	const accountPeers = useMemo(() => oneRowPerLogin(agentAccounts.accounts, agentAccounts.current), [agentAccounts.accounts, agentAccounts.current]);
+	const menuAccountName = currentAccount ? agentAccountLabel(currentAccount, accountPeers) : undefined;
+	const menuAccountCanMove = accountPeers.some((account) => account.signedIn && account.id !== agentAccounts.current);
+	// The account sheet follows the accounts while it is up (see `AccountPickerEntry`).
+	const accountPicker = useMemo(() => ({ options: agentAccountOptions(agentAccounts.accounts, agentAccounts.current), selected: agentAccounts.current ?? "" }), [agentAccounts.accounts, agentAccounts.current]);
+	const subscribeAccountPicker = useValueFeed(accountPicker);
 	const limitedTurnId = useMemo(() => conversation.snapshot ? usageLimitedTurn(conversation.snapshot)?.id : undefined, [conversation.snapshot]);
 	const { retryTurn, setTurnAutoResume } = conversation;
 	const turnRecovery = useMemo((): TurnRecovery => ({
@@ -671,9 +770,9 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 		setAutoResume: setTurnAutoResume,
 		accountLabel: (accountId) => {
 			const account = agentAccounts.accounts.find((candidate) => candidate.id === accountId);
-			return account ? agentAccountLabel(account, agentAccounts.accounts) : undefined;
+			return account ? agentAccountLabel(account, accountPeers) : undefined;
 		},
-	}), [agentAccounts.accounts, limitedTurnId, retryTurn, setTurnAutoResume]);
+	}), [accountPeers, agentAccounts.accounts, limitedTurnId, retryTurn, setTurnAutoResume]);
 	const menuGroups = useMemo(() => menuReady ? conversationMenuGroups({
 		previewReady,
 		artifactCount: menuArtifactCount,
@@ -736,15 +835,16 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 			void presentSheet({
 				kind: "account-picker",
 				subtitle: "The agent resumes this conversation on the account you choose.",
-				options: agentAccountOptions(accounts),
+				options: agentAccountOptions(accounts, current),
 				selected: current ?? "",
+				subscribe: subscribeAccountPicker,
 				onSelect: (accountId) => {
 					if (!turnActive) return move(accountId, false);
 					const target = accounts.find((account) => account.id === accountId);
 					haptics.warning();
 					Alert.alert(
 						"Stop the turn and move?",
-						`The agent is still working. Orchestrator stops it now and resumes the conversation on ${target ? agentAccountLabel(target, accounts) : "that account"}.`,
+						`The agent is still working. Orchestrator stops it now and resumes the conversation on ${target ? agentAccountLabel(target, oneRowPerLogin(accounts, current)) : "that account"}.`,
 						[
 							{ text: "Cancel", style: "cancel" },
 							{ text: "Stop and move", style: "destructive", onPress: () => move(accountId, true) },
@@ -952,10 +1052,34 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// One keyboard handler for the composer, its follower and the conversation
 	// (see KeyboardMotionScope).
 	return (
+		<ScreenActiveContext.Provider value={chatViewing}>
 		<KeyboardMotionScope>
 		<View style={styles.screen}>
 		{/* Not padded for the keyboard: the timeline moves its content with the
-		    keyboard on the UI thread (ChatTimeline's `keyboardOffset`). */}
+		    keyboard on the UI thread (ChatTimeline's `keyboardOffset`).
+		    A drag down the conversation that reaches the keyboard moves it with
+		    the finger, and let go it closes or springs back, as in Messages and
+		    WhatsApp; a scroll above leaves it open. On Android 11+ this view
+		    drives the keyboard ("ios": only once the finger reaches it), from the
+		    composer's top edge (`offset`); a drag that starts in the conversation
+		    keeps reaching this view over the composer. The composer itself is
+		    outside it, so a drag on a long draft or a card there scrolls them and
+		    leaves the keyboard alone. Older Android leaves the keyboard alone, as
+		    before. iOS does it natively for the list (ChatTimeline's
+		    `dragDismissesKeyboard`) from the keys' own edge: keyboard-controller's
+		    iOS `offset` (`textInputNativeID`) reported the keyboard back at the
+		    offset's height once a drag let go of it, which threw the composer up
+		    and back down as it closed. Below Android 11 keyboard-controller
+		    renders the area's children alone, without its style, so the
+		    conversation's root is the view inside it. */}
+		<KeyboardGestureArea
+			style={styles.screen}
+			interpolator="ios"
+			showOnSwipeUp={false}
+			offset={dragOffset}
+			// Android only: its insets takeover is what misleads React Native (useChatKeyboard).
+			{...(Platform.OS === "android" ? chatKeyboard.touchHandlers : undefined)}
+		>
 		<View style={[styles.screen, chatKeyboard.floatingRootStyle]}>
 			{headerItems}
 			{CLEAR_HEADER ? null : banners}
@@ -966,6 +1090,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 				<TurnRecoveryContext.Provider value={turnRecovery}>
 				{timelineMounted ? <ChatTimeline
 					snapshot={snapshot}
+					liveReplies={conversation.liveReplies}
 					loadingOlder={conversation.loadingOlder}
 					onLoadOlder={conversation.loadOlder}
 					approvalPending={conversation.pendingActions.includes("approval")}
@@ -987,8 +1112,10 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 					topInset={bannersHeight}
 					bottomInset={composerHeight}
 					keyboardOffset={chatKeyboard.listKeyboardOffset}
+					dragDismissesKeyboard
 					composerGrowth={composerFieldGrowth}
 					jumpHidden={composerOpen}
+					sendAnchor={sendAnchor}
 				/> : null}
 				</TurnRecoveryContext.Provider>
 				</TurnArtifactsContext.Provider>
@@ -1034,6 +1161,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 			</View>
 			{editingMessage ? <View style={{ height: chatKeyboard.restingInset }} /> : null}
 		</View>
+		</KeyboardGestureArea>
 		{/* The composer floats over the conversation, which scrolls on under its
 		    glass; the timeline leaves its measured height clear at the end. It is
 		    out of the padded root above and rides the keyboard by a transform: the
@@ -1079,7 +1207,9 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 					onSend={send}
 					onAcknowledgeSend={conversation.acknowledgeSend}
 					completedRetry={conversation.completedRetry}
-					onSteer={conversation.steer}
+					discardedSend={conversation.discardedSend}
+					onSendStart={noteSendStart}
+					onSteer={steer}
 					onPromoteQueuedTurn={conversation.promoteQueuedTurn}
 					onCancelQueuedTurn={conversation.cancelQueuedTurn}
 					onInterrupt={() => void conversation.interrupt().catch(() => {})}
@@ -1097,6 +1227,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 		</KeyboardFollower>
 		</View>
 		</KeyboardMotionScope>
+		</ScreenActiveContext.Provider>
 	);
 }
 

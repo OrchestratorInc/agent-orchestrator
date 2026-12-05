@@ -6,8 +6,6 @@ package lifecycle
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"log/slog"
 	"strings"
 	"sync"
@@ -15,6 +13,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/deliverytelemetry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/reqid"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionguard"
@@ -399,7 +398,7 @@ func (m *Manager) PrepareLaunch(id domain.SessionID, launchID string) error {
 		if pending.launchID == launchID {
 			return nil
 		}
-		return fmt.Errorf("lifecycle: session %q already has launch %q in progress", id, pending.launchID)
+		return errors.Errorf("lifecycle: session %q already has launch %q in progress", id, pending.launchID)
 	}
 	m.pendingLaunches[id] = pendingLaunch{launchID: launchID, ready: make(chan struct{})}
 	return nil
@@ -676,7 +675,7 @@ retryProjection:
 	}
 	if !ok {
 		m.mu.Unlock()
-		return fmt.Errorf("%w: %s", ports.ErrSessionNotFound, id)
+		return errors.Errorf("%w: %s", ports.ErrSessionNotFound, id)
 	}
 	observedRevision := rec.Revision
 	now := m.clock()
@@ -702,7 +701,7 @@ retryProjection:
 			_, active, transitionErr := reader.GetActiveSessionInterfaceTransition(ctx, id)
 			if transitionErr != nil {
 				m.mu.Unlock()
-				return fmt.Errorf("lifecycle: read active interface transition: %w", transitionErr)
+				return errors.Errorf("lifecycle: read active interface transition: %w", transitionErr)
 			}
 			if active {
 				m.mu.Unlock()
@@ -1019,7 +1018,7 @@ retryProjection:
 		// step ring must still see the event, or a step opened by a pre would
 		// never be closed by its post. No store write follows, so there is no
 		// projection to restore against.
-		if !lateSignal && isToolUseEvent(s.Event) {
+		if isToolUseEvent(s.Event) && (!lateSignal || isPostToolUseEvent(s.Event)) {
 			m.recordStepLocked(id, s, now)
 		}
 		m.mu.Unlock()
@@ -1029,7 +1028,8 @@ retryProjection:
 	// projection that loses its revision race puts the steps back below, and
 	// the retry records the step again against the fresh row.
 	stepsBeforeProjection := m.stepsSnapshotLocked(id)
-	if !lateSignal {
+	// A late post still closes its step: the tool finished. A late pre opens none.
+	if !lateSignal || isPostToolUseEvent(s.Event) {
 		m.recordStepLocked(id, s, now)
 	}
 	project := func(next domain.SessionRecord) (applied, retry bool, err error) {
@@ -1056,7 +1056,7 @@ retryProjection:
 		}
 		if projectionAttempts >= maxActivitySignalProjectionRetries {
 			slog.Default().Warn("lifecycle: activity projection contention", "session", id, "event", s.Event, "attempts", projectionAttempts+1)
-			return false, false, fmt.Errorf("%w for %s: concurrent session writes exhausted %d attempts", ports.ErrActivityProjectionContention, id, projectionAttempts+1)
+			return false, false, errors.Errorf("%w for %s: concurrent session writes exhausted %d attempts", ports.ErrActivityProjectionContention, id, projectionAttempts+1)
 		}
 		projectionAttempts++
 		return false, true, nil
@@ -1621,7 +1621,7 @@ func (m *Manager) MarkChatReconnected(ctx context.Context, id domain.SessionID, 
 	if !ok || rec.IsTerminated || rec.Mode != domain.SessionModeChat ||
 		metadata.ProviderConversationID == "" || metadata.ProviderConversationID != rec.Metadata.ProviderConversationID ||
 		metadata.ControllerGeneration == "" || metadata.ControllerGeneration != rec.Metadata.ControllerGeneration {
-		return fmt.Errorf("lifecycle: live Chat reconnect for %q no longer owns the session", id)
+		return errors.Errorf("lifecycle: live Chat reconnect for %q no longer owns the session", id)
 	}
 	// There are no new lifecycle facts to persist. In particular, avoid a full
 	// record write that could overwrite activity arriving during reconnection.
@@ -1645,7 +1645,7 @@ func (m *Manager) MarkChatSpawned(
 		boundary.ProviderConversationID == "" || boundary.ProviderScopeID != boundary.ID ||
 		metadata.ProviderConversationID != boundary.ProviderConversationID ||
 		strings.TrimSpace(metadata.ControllerGeneration) == "" {
-		return fmt.Errorf("lifecycle: Chat provider boundary for %q has incomplete or mismatched ownership", id)
+		return errors.Errorf("lifecycle: Chat provider boundary for %q has incomplete or mismatched ownership", id)
 	}
 	return m.markSpawned(ctx, id, metadata, &boundary, nil, nil)
 }
@@ -1669,7 +1669,7 @@ func (m *Manager) MarkChatSpawnedPrepared(
 		boundary.ProviderConversationID == "" || boundary.ProviderScopeID != boundary.ID ||
 		metadata.ProviderConversationID != boundary.ProviderConversationID ||
 		strings.TrimSpace(metadata.ControllerGeneration) == "" {
-		return fmt.Errorf("lifecycle: Chat provider boundary for %q has incomplete or mismatched ownership", id)
+		return errors.Errorf("lifecycle: Chat provider boundary for %q has incomplete or mismatched ownership", id)
 	}
 	return m.markSpawned(ctx, id, metadata, &boundary, handoff, prepare)
 }
@@ -1692,7 +1692,7 @@ func (m *Manager) markSpawned(
 			return nil, err
 		}
 		if !ok {
-			return nil, fmt.Errorf("lifecycle: MarkSpawned for unknown session %q", id)
+			return nil, errors.Errorf("lifecycle: MarkSpawned for unknown session %q", id)
 		}
 		now := m.clock()
 		if rec.IsTerminated {
@@ -1805,18 +1805,18 @@ func (m *Manager) changeControllerEpoch(
 	startFresh, restore, archivedChat bool,
 ) (bool, error) {
 	if !source.Valid() || !target.Valid() || source == target {
-		return false, fmt.Errorf("lifecycle: invalid controller epoch %q -> %q", source, target)
+		return false, errors.Errorf("lifecycle: invalid controller epoch %q -> %q", source, target)
 	}
 	nativeConversationID = strings.TrimSpace(nativeConversationID)
 	if nativeConversationID == "" && !startFresh {
-		return false, fmt.Errorf("lifecycle: controller epoch for %q has no native conversation id", id)
+		return false, errors.Errorf("lifecycle: controller epoch for %q has no native conversation id", id)
 	}
 	if nativeConversationID != "" && startFresh {
-		return false, fmt.Errorf("lifecycle: fresh controller epoch for %q also supplied a native conversation id", id)
+		return false, errors.Errorf("lifecycle: fresh controller epoch for %q also supplied a native conversation id", id)
 	}
 	writer, ok := m.store.(controllerEpochStore)
 	if !ok {
-		return false, fmt.Errorf("lifecycle: controller epoch persistence is unavailable")
+		return false, errors.Errorf("lifecycle: controller epoch persistence is unavailable")
 	}
 
 	m.mu.Lock()
@@ -1827,7 +1827,7 @@ func (m *Manager) changeControllerEpoch(
 	}
 	if !found {
 		m.mu.Unlock()
-		return false, fmt.Errorf("%w: %s", ports.ErrSessionNotFound, id)
+		return false, errors.Errorf("%w: %s", ports.ErrSessionNotFound, id)
 	}
 	if previous.IsTerminated || domain.NormalizeSessionMode(previous.Mode) != source {
 		m.mu.Unlock()
@@ -1957,7 +1957,7 @@ func (m *Manager) MarkTerminated(ctx context.Context, id domain.SessionID) error
 			m.reapSessionContainers(ctx, id)
 			return nil
 		case terminationLaunchChanged:
-			return fmt.Errorf("lifecycle: runtime launch changed while terminating session %q", id)
+			return errors.Errorf("lifecycle: runtime launch changed while terminating session %q", id)
 		default:
 			// A same-launch session write changed revision after usage was
 			// finalized. Retry from a fresh snapshot so termination and usage

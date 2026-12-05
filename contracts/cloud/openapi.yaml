@@ -2200,6 +2200,17 @@ paths:
         not serve, 413 artifact_share_video_too_large for one over its size
         limit, as for a local file (createArtifactShareUpload).
 
+        An HTML page's files go with it when files lists them: the images and
+        other files the page refers to by relative path, which the caller
+        finds in the page and the session's artifact list. Each listed file's
+        current committed version is copied beside the page, and the link
+        then serves exactly those files at their paths. A listed file the
+        session no longer holds, a video the control plane does not serve and
+        one over its size limit are left out and named in pageFiles; the page
+        is still published. Without files, an active link keeps the files it
+        has. A control plane that predates files answers 400 invalid_request
+        to a request that lists them.
+
         Only a person publishes: the route accepts only a signed-in account
         session, the bearer token of every user route. Worker, sandbox and
         host credentials get 401, so a cloud session's agent cannot publish
@@ -4697,7 +4708,9 @@ paths:
         within the grace period) is on Free, which runs no billed sessions:
         creating or waking one answers 402 PLAN_REQUIRED. Usage counts every
         running billed session per minute. Plans lists what the organization
-        can buy, cheapest first, for self-serve organizations only.
+        can buy, cheapest first, for self-serve organizations only; a plan
+        also sold yearly carries that price as yearly, and billingInterval
+        says which one the organization pays.
       parameters:
         - $ref: "#/components/parameters/OrgId"
       responses:
@@ -5347,6 +5360,10 @@ components:
         currentPeriodEnd:
           type: string
           format: date-time
+        billingInterval:
+          type: string
+          enum: [month, year]
+          description: How often the organization's subscription renews. Absent without a subscription, and from control planes that do not report it; read absent as month.
         cancelAt:
           type: string
           format: date-time
@@ -5457,6 +5474,35 @@ components:
           type: integer
           minimum: 1
           description: Days of free trial that a Checkout of this plan starts. Present only while the organization can still start a free trial.
+        yearly:
+          $ref: "#/components/schemas/PlanOfferPrice"
+    PlanOfferPrice:
+      type: object
+      additionalProperties: false
+      description: |
+        Another price the same plan is sold at, with the same limits: the
+        plan's yearly price. Present only when the deployment sells the plan
+        yearly. A Checkout with interval year subscribes at it; without this
+        price, a control plane refuses interval year. The price fields are
+        zero or empty when Stripe could not be read.
+      required: [id, unitAmount, currency, interval]
+      properties:
+        id:
+          type: string
+          description: The Stripe price.
+        unitAmount:
+          type: integer
+          format: int64
+          description: In the currency's smallest unit, for the whole interval.
+        currency:
+          type: string
+        interval:
+          type: string
+          description: year.
+        trialDays:
+          type: integer
+          minimum: 1
+          description: Days of free trial that a Checkout at this price starts. Present only while the organization can still start a free trial of it.
     PutPushDeviceInput:
       type: object
       additionalProperties: false
@@ -9550,6 +9596,37 @@ components:
         replaced:
           type: boolean
           description: True when publishing replaced the version of the document's existing link.
+        pageFiles:
+          $ref: "#/components/schemas/SessionArtifactSharePageFiles"
+    SessionArtifactSharePageFiles:
+      type: object
+      additionalProperties: false
+      required: [included, refusedVideos, tooLargeVideos, missing]
+      description: >-
+        What shareSessionArtifact did with the files its request listed;
+        present only when it listed files.
+      properties:
+        included:
+          type: integer
+          minimum: 0
+          description: How many files the link serves beside the page now.
+        refusedVideos:
+          type: array
+          items:
+            type: string
+          description: The paths of listed videos left out because the control plane does not serve them.
+        tooLargeVideos:
+          type: array
+          items:
+            type: string
+          description: The paths of listed videos left out for being over the control plane's size limit.
+        missing:
+          type: array
+          items:
+            type: string
+          description: >-
+            The paths of listed files left out because the session no longer
+            holds them, or holds another version than the sha256 listed.
     ArtifactShareList:
       type: object
       additionalProperties: false
@@ -9835,6 +9912,39 @@ components:
           description: >-
             Emails to share the link with as it is published, as
             addArtifactShareGrants does.
+        files:
+          type: array
+          maxItems: 200
+          description: >-
+            The files the HTML page at path uses, to serve beside it. An empty
+            list leaves the link no files; absent, an active link keeps the
+            files it has.
+          items:
+            $ref: "#/components/schemas/SessionArtifactShareFile"
+    SessionArtifactShareFile:
+      type: object
+      additionalProperties: false
+      required: [path, artifactPath, sha256]
+      properties:
+        path:
+          type: string
+          minLength: 1
+          maxLength: 1024
+          description: >-
+            Where the link serves the file, relative to its root, as the page's
+            relative reference resolves: no empty, "." or ".." segment, and not
+            raw, _ao/ or a first segment starting with ~.
+        artifactPath:
+          type: string
+          minLength: 1
+          description: The file's path in the session's artifact directory, as SessionArtifact.path.
+        sha256:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+          description: >-
+            The file's committed version as the page's sharer listed it, as
+            SessionArtifact.sha256. Only that version is copied: one the
+            session committed again since is left out and named in missing.
     SharedArtifact:
       type: object
       description: >-
@@ -10130,9 +10240,15 @@ components:
         detail:
           type: string
           description: >-
-            Redacted detail behind the error: operator detail for an
-            organization's own (bring-your-own) compute, and the failed
-            command's output for project_setup_failed.
+            Redacted detail behind the error, shown to the session's
+            organization members (never through a project share): operator
+            detail for an organization's own (bring-your-own) compute, and on
+            any compute the session's own workspace output the worker reports
+            for project_setup_failed (the failed command's output),
+            repository_checkout_failed (git's error, including a stash's, then
+            each of the session's repositories' state: branch, an operation
+            left in progress, lock files, commits not on origin, uncommitted
+            changes), agent_start_failed and conversation_restore_failed.
     CreateSessionInput:
       type: object
       additionalProperties: false

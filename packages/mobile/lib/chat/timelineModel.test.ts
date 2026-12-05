@@ -395,6 +395,15 @@ describe("steers split a turn", () => {
 	});
 	const ids = (group: { items: ConversationItem[] }) => group.items.map((item) => item.id);
 
+	// The early copy of a steer just sent has its own id; keyed by the send's key,
+	// its part keeps its row when the real steer replaces it.
+	it("keys a steer's part by the send's key when it has one", () => {
+		const early = groupConversationByTurn(chat("running", [user("u", 1, "go"), steer("optimistic:5", 5.5, { clientMessageId: "mobile-k" })]));
+		const real = groupConversationByTurn(chat("running", [user("u", 1, "go"), steer("s1", 6, { clientMessageId: "mobile-k" })]));
+		expect(early.map((group) => group.key)).toEqual(["turn-t", "turn-t:steer:mobile-k"]);
+		expect(real.map((group) => group.key)).toEqual(early.map((group) => group.key));
+	});
+
 	it("starts a new segment at each steer the person typed, so it never folds into Worked for", () => {
 		const value = chat("completed", [user("u", 1, "go"), command("ls", 2), reply("r1", 3, "Looking"), steer("s1", 10), command("cat", 11), steer("s2", 20), reply("r2", 21, "Done")]);
 		const groups = groupConversationByTurn(value);
@@ -461,5 +470,21 @@ describe("steers split a turn", () => {
 		const value = chat("queued", [user("u", 1, "go"), steer("s1", 10)]);
 		const groups = groupConversationByTurn(value, value.items);
 		expect(groups.map(ids)).toEqual([["u", "s1"]]);
+	});
+});
+
+describe("sameActivities", () => {
+	const activity = (id: string): ConversationActivity => ({ kind: "activity", id, turnId: "t", sequence: 1, revision: 1, activityKind: "command", status: "completed", summary: id, createdAt: "" } as ConversationActivity);
+	const a = activity("a");
+	const b = activity("b");
+
+	it("matches a new array holding the same activities", () => {
+		expect(timelineModel.sameActivities([a, b], [a, b])).toBe(true);
+	});
+
+	it("misses when an activity was replaced, added or moved", () => {
+		expect(timelineModel.sameActivities([a, b], [a, { ...b }])).toBe(false);
+		expect(timelineModel.sameActivities([a], [a, b])).toBe(false);
+		expect(timelineModel.sameActivities([a, b], [b, a])).toBe(false);
 	});
 });

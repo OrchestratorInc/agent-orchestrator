@@ -2,12 +2,11 @@ package sessionmanager
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"sync"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // staleBinaryStore is the durable stale-release mark. It is optional so stores
@@ -82,7 +81,7 @@ func (m *Manager) RefreshStaleChats(ctx context.Context, minIdle time.Duration) 
 	}
 	return m.forEachVersionMove(ctx, ids, func(ctx context.Context, id domain.SessionID) error {
 		if err := m.refreshStaleChat(ctx, refresher, id, minIdle); err != nil {
-			return fmt.Errorf("move chat %s to the installed release: %w", id, err)
+			return errors.Errorf("move chat %s to the installed release: %w", id, err)
 		}
 		return nil
 	})
@@ -103,7 +102,7 @@ func (m *Manager) refreshStaleChat(ctx context.Context, refresher ChatVersionRef
 	waitCtx, cancel := context.WithTimeout(ctx, versionMoveWakeTimeout)
 	defer cancel()
 	if err := waiter.WaitForWake(waitCtx, id); err != nil {
-		return fmt.Errorf("wait for the provider to start: %w", err)
+		return errors.Errorf("wait for the provider to start: %w", err)
 	}
 	return nil
 }
@@ -265,7 +264,7 @@ func (m *Manager) RetryVersionMoves(ctx context.Context) error {
 		// with a fresh task, even when an update stop has no stale-binary mark.
 		if _, err := m.resumeAgentWithMode(ctx, id, domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeTUI); err != nil {
 			release()
-			errs = append(errs, fmt.Errorf("resume %s after a failed version move: %w", id, err))
+			errs = append(errs, errors.Errorf("resume %s after a failed version move: %w", id, err))
 			continue
 		}
 		if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat && m.chat != nil {
@@ -275,7 +274,7 @@ func (m *Manager) RetryVersionMoves(ctx context.Context) error {
 				cancel()
 				if err != nil {
 					release()
-					errs = append(errs, fmt.Errorf("wait for retry %s: %w", id, err))
+					errs = append(errs, errors.Errorf("wait for retry %s: %w", id, err))
 					continue
 				}
 			}

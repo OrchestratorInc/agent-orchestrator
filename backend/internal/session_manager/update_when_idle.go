@@ -2,11 +2,10 @@ package sessionmanager
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"sync"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -175,7 +174,7 @@ func (m *Manager) StopHarnessSessions(ctx context.Context, harness domain.AgentH
 			ids = append(ids, rec.ID)
 		}
 		if err != nil {
-			return ids, fmt.Errorf("stop %s for update: %w", rec.ID, err)
+			return ids, errors.Errorf("stop %s for update: %w", rec.ID, err)
 		}
 	}
 	return ids, nil
@@ -237,7 +236,7 @@ func (m *Manager) stopForUpdate(ctx context.Context, rec domain.SessionRecord) (
 	// Exited, the session neither counts as live while the update installs nor
 	// is reaped; resumeAfterUpdate starts it again.
 	if err := m.recordAgentExited(ctx, current); err != nil {
-		return true, fmt.Errorf("record exit: %w", err)
+		return true, errors.Errorf("record exit: %w", err)
 	}
 	return true, nil
 }
@@ -252,7 +251,7 @@ func (m *Manager) ResumeHarnessSessions(ctx context.Context, ids []domain.Sessio
 			// a transient failure does not leave the session stopped.
 			m.versionRetries.note(id)
 			m.logger.Warn("could not resume a session after a harness update; retrying", "sessionID", id, "error", err)
-			errs = append(errs, fmt.Errorf("resume %s after update: %w", id, err))
+			errs = append(errs, errors.Errorf("resume %s after update: %w", id, err))
 		}
 	}
 	return errors.Join(errs...)

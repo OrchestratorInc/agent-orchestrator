@@ -1,14 +1,15 @@
 import { createHash } from "node:crypto";
 import { AoError } from "../../../packages/shared/telemetry/ao-error";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { mkdtemp, mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import type { RendererTelemetryCapture } from "../shared/telemetry-policy";
 import type { ElectronMainOptions, ErrorEvent } from "@sentry/electron/main";
-import { DEFAULT_ELECTRON_SENTRY_DSN } from "../shared/sentry-config";
+import { DEFAULT_ELECTRON_SENTRY_DSN, NIGHTLY_ELECTRON_SENTRY_DSN } from "../shared/sentry-config";
 import { DesktopTelemetryController } from "./desktop-telemetry-controller";
-import { clearMainSentryCache, createErrorBudget, ERROR_BUDGET_FILE, electronMainSentryDsn, initMainSentry, installInErrorSample, sanitizeRendererCapture } from "./sentry-main";
+import { clearMainSentryCache, createErrorBudget, ERROR_BUDGET_FILE, electronMainSentryDsn, initMainSentry, installInErrorSample, sanitizeRendererCapture, setMainSentryPlan } from "./sentry-main";
 
 const hashParts = (text: string) => ["sha256", createHash("sha256").update(text).digest("hex").slice(0, 10)];
 
@@ -23,6 +24,7 @@ const sdk = vi.hoisted(() => ({
 	makeElectronOfflineTransport: vi.fn((_base?: unknown) => sdkTransport),
 	makeElectronTransport: vi.fn(),
 	onUncaughtExceptionIntegration: vi.fn(() => ({ name: "OnUncaughtException" })),
+	linkedErrorsIntegration: vi.fn(() => ({ name: "LinkedErrors" })),
 	onUnhandledRejectionIntegration: vi.fn(() => ({ name: "OnUnhandledRejection" })),
 	childProcessIntegration: vi.fn(() => ({ name: "ChildProcess" })),
 }));
@@ -44,6 +46,7 @@ beforeEach(() => {
 afterEach(() => {
 	vi.unstubAllEnvs(); vi.restoreAllMocks(); vi.clearAllMocks(); sdk.close.mockResolvedValue(true);
 	installId.value = "ins_sampled_5";
+	setMainSentryPlan("unknown");
 	rmSync(dataDir, { recursive: true, force: true });
 });
 
@@ -75,7 +78,7 @@ describe("Electron main Sentry configuration", () => {
 			maxBreadcrumbs: 0,
 			sendDefaultPii: false,
 		});
-		expect(Array.isArray(options.integrations) ? options.integrations.map((item) => item.name) : undefined).toEqual(["OnUncaughtException", "OnUnhandledRejection", "ChildProcess"]);
+		expect(Array.isArray(options.integrations) ? options.integrations.map((item) => item.name) : undefined).toEqual(["OnUncaughtException", "OnUnhandledRejection", "LinkedErrors", "ChildProcess"]);
 		expect(sdk.childProcessIntegration).toHaveBeenCalledWith({ breadcrumbs: false, events: ["abnormal-exit", "crashed", "oom", "launch-failed", "integrity-failure"] });
 		expect(sdk.setUser).toHaveBeenCalledWith({ id: "ins_sampled_5" });
 		expect(sdk.makeElectronOfflineTransport).toHaveBeenCalledOnce();
@@ -103,6 +106,33 @@ describe("Electron main Sentry configuration", () => {
 		const event = beforeSend(sdk.captureEvent.mock.calls[0]?.[0] as ErrorEvent);
 		expect(event?.tags?.operation).toBe(operation.startsWith("/") ? undefined : operation);
 		expect(JSON.stringify(event)).not.toContain("/private/session");
+	});
+
+	it("tells frameless window errors apart by hash without sending their text", async () => {
+		await initMainSentry("1.0.0", dataDir, "/tmp/ao-electron-test");
+		const beforeSend = sdk.init.mock.calls[0]?.[0].beforeSend as (event: ErrorEvent) => ErrorEvent | null;
+		const windowError = (value: string) => beforeSend({
+			type: undefined,
+			tags: { "ao.origin": "renderer", "ao.kind": "exception", "ao.category": "renderer_exception", "ao.code": "WINDOW_ERROR" },
+			exception: { values: [{ type: "Error", value }] },
+		});
+		const prose = "Request failed: my private prompt contains the launch plan";
+		const event = windowError(prose);
+		expect(event?.message).toBe("Renderer Error in unknown (WINDOW_ERROR)");
+		expect(event?.tags?.message_hash).toBe(hashParts(prose.toLowerCase())[1]);
+		expect(JSON.stringify(event)).not.toMatch(/private prompt|launch plan/);
+		expect(windowError("a different failure")?.tags?.message_hash).not.toBe(event?.tags?.message_hash);
+	});
+
+	it("keeps a coded renderer error in one issue across builds", async () => {
+		await initMainSentry("1.0.0", dataDir, "/tmp/ao-electron-test");
+		const beforeSend = sdk.init.mock.calls[0]?.[0].beforeSend as (event: ErrorEvent) => ErrorEvent | null;
+		const coded = (filename: string) => beforeSend({
+			type: undefined,
+			tags: { "ao.origin": "renderer", "ao.kind": "exception", "ao.category": "renderer_exception", "ao.code": "SESSION_WORKSPACE_NOT_FOUND" },
+			exception: { values: [{ type: "WorkspaceRequestError", value: "missing", stacktrace: { frames: [{ function: "renderer_frame", filename, lineno: 4, colno: 12986 }] } }] },
+		});
+		expect(coded("assets/AppLink-DzNcVpMu.js")?.fingerprint).toEqual(coded("assets/useSessionWorkspaceFiles-DRAZJrV6.js")?.fingerprint);
 	});
 
 	it("reports handled main failures with a scrubbed title", async () => {
@@ -182,7 +212,7 @@ describe("Electron main Sentry configuration", () => {
 		expect(sdk.clearCurrent).toHaveBeenCalledOnce();
 		expect(sdk.clearIsolation).toHaveBeenCalledOnce();
 		await initMainSentry("1.0.0", dataDir, "/tmp/ao-electron-test");
-		expect(Array.isArray(sdk.init.mock.calls[1]?.[0].integrations) ? sdk.init.mock.calls[1]?.[0].integrations.map((item) => item.name) : undefined).toEqual(["OnUncaughtException", "OnUnhandledRejection"]);
+		expect(Array.isArray(sdk.init.mock.calls[1]?.[0].integrations) ? sdk.init.mock.calls[1]?.[0].integrations.map((item) => item.name) : undefined).toEqual(["OnUncaughtException", "OnUnhandledRejection", "LinkedErrors"]);
 	});
 
 	it("removes SDK process crash listeners on opt-out before a later opt-in", async () => {
@@ -332,7 +362,7 @@ describe("Electron main Sentry configuration", () => {
 			tags: { "ao.origin": "renderer", "ao.kind": "exception", "ao.category": "http_5xx", "ao.code": "WORKSPACE_GIT_READ_FAILED", branch: "private" },
 			exception: { values: [{ type: "Error", value: "get project ai-sports-coach-113", stacktrace: { frames: [{ function: "ChatWorkspace", filename: "/Users/alice/private-repo/file.ts", context_line: "private" }] } }] },
 		});
-		expect(result).toMatchObject({ message: "Renderer Error in ChatWorkspace (WORKSPACE_GIT_READ_FAILED)", user: { id: "ins_sampled_5" }, fingerprint: ["electron", "exception", "WORKSPACE_GIT_READ_FAILED", "Error", "ChatWorkspace", "renderer", "code", "WORKSPACE_GIT_READ_FAILED"] });
+		expect(result).toMatchObject({ message: "Renderer Error in ChatWorkspace (WORKSPACE_GIT_READ_FAILED)", user: { id: "ins_sampled_5" }, fingerprint: ["electron", "exception", "WORKSPACE_GIT_READ_FAILED", "Error", "renderer", "code", "WORKSPACE_GIT_READ_FAILED"] });
 		const encoded = JSON.stringify(result);
 		for (const secret of ["ai-sports-coach-113", "private-repo", "private branch", "private@example.test", "private-host", "file:///"]) expect(encoded).not.toContain(secret);
 		expect(result.exception?.values?.[0]?.stacktrace?.frames?.[0]).toEqual({ function: "ChatWorkspace", in_app: true });
@@ -426,6 +456,40 @@ describe("Electron main Sentry configuration", () => {
 		expect(beforeSend(sdk.captureEvent.mock.calls.at(-1)?.[0] as ErrorEvent).tags).not.toHaveProperty("target");
 	});
 
+	it("tags a failed onboarding install with its cause from the closed list only", async () => {
+		const transport = await initMainSentry("1.0.0", dataDir, "/tmp/ao-electron-test");
+		const beforeSend = sdk.init.mock.calls[0]?.[0].beforeSend as (event: ErrorEvent) => ErrorEvent;
+		transport.capture({ consentGeneration: "generation-1", kind: "message", message: "safe", tags: { category: "onboarding", code: "gh_install:install_failed", target: "gh", cause: "brew_missing" } });
+		expect(sdk.captureEvent.mock.calls.at(-1)?.[0].tags).toMatchObject({ "ao.cause": "brew_missing" });
+		const event = beforeSend(sdk.captureEvent.mock.calls.at(-1)?.[0] as ErrorEvent);
+		expect(event.tags).toMatchObject({ action: "gh_install", reason: "install_failed", cause: "brew_missing" });
+		// A tag to filter by: the issue stays grouped by action and reason.
+		expect(event.fingerprint).toEqual(["electron", "onboarding", "gh_install", "install_failed", "renderer"]);
+		transport.capture({ consentGeneration: "generation-1", kind: "message", message: "safe", tags: { category: "onboarding", code: "agent_install:install_failed", target: "codex", cause: "EACCES /Users/alice/.npm" } });
+		expect(sdk.captureEvent.mock.calls.at(-1)?.[0].tags).toMatchObject({ "ao.cause": "other" });
+		expect(JSON.stringify(sdk.captureEvent.mock.calls.at(-1)?.[0])).not.toContain("alice");
+		// Other renderer events don't carry it.
+		transport.capture({ consentGeneration: "generation-1", kind: "message", message: "safe", tags: { category: "http_5xx", code: "CHAT_DELIVERY_FAILED", cause: "network" } });
+		expect(sdk.captureEvent.mock.calls.at(-1)?.[0].tags).not.toHaveProperty("ao.cause");
+	});
+
+	it("tags a failed onboarding install with its method from the closed list only", async () => {
+		const transport = await initMainSentry("1.0.0", dataDir, "/tmp/ao-electron-test");
+		const beforeSend = sdk.init.mock.calls[0]?.[0].beforeSend as (event: ErrorEvent) => ErrorEvent;
+		transport.capture({ consentGeneration: "generation-1", kind: "message", message: "safe", tags: { category: "onboarding", code: "agent_install:install_failed", target: "opencode", cause: "network", install_method: "winget" } });
+		expect(sdk.captureEvent.mock.calls.at(-1)?.[0].tags).toMatchObject({ "ao.cause": "network", "ao.install_method": "winget" });
+		const event = beforeSend(sdk.captureEvent.mock.calls.at(-1)?.[0] as ErrorEvent);
+		expect(event.tags).toMatchObject({ action: "agent_install", reason: "install_failed", cause: "network", install_method: "winget" });
+		// A tag to filter by: the issue stays grouped by action and reason.
+		expect(event.fingerprint).toEqual(["electron", "onboarding", "agent_install", "install_failed", "renderer"]);
+		transport.capture({ consentGeneration: "generation-1", kind: "message", message: "safe", tags: { category: "onboarding", code: "agent_install:install_failed", target: "codex", install_method: "C:\\Users\\alice\\install.ps1" } });
+		expect(sdk.captureEvent.mock.calls.at(-1)?.[0].tags).toMatchObject({ "ao.install_method": "other" });
+		expect(JSON.stringify(sdk.captureEvent.mock.calls.at(-1)?.[0])).not.toContain("alice");
+		// Other renderer events don't carry it.
+		transport.capture({ consentGeneration: "generation-1", kind: "message", message: "safe", tags: { category: "http_5xx", code: "CHAT_DELIVERY_FAILED", install_method: "npm" } });
+		expect(sdk.captureEvent.mock.calls.at(-1)?.[0].tags).not.toHaveProperty("ao.install_method");
+	});
+
 	it("drops onboarding codes outside the closed action and reason lists", async () => {
 		const transport = await initMainSentry("1.0.0", dataDir, "/tmp/ao-electron-test");
 		const beforeSend = sdk.init.mock.calls[0]?.[0].beforeSend as (event: ErrorEvent) => ErrorEvent;
@@ -456,6 +520,26 @@ describe("Electron main Sentry configuration", () => {
 		expect(plain.tags).not.toHaveProperty("flow");
 		transport.capture({ ...request, tags: { ...request.tags, flow: "private-flow" } });
 		expect(sdk.captureEvent.mock.calls.at(-1)?.[0].tags).not.toHaveProperty("ao.flow");
+	});
+
+	it("titles, tags, and groups an Electron process failure by its process type and reason", async () => {
+		await initMainSentry("1.0.0", dataDir, "/tmp/ao-electron-test");
+		const beforeSend = sdk.init.mock.calls[0]?.[0].beforeSend as (event: ErrorEvent) => ErrorEvent;
+		const exit = (message: string) => beforeSend({ type: undefined, level: "fatal", message, tags: { "event.process": "GPU" } });
+		const gpu = exit("'GPU' process exited with 'crashed'");
+		expect(gpu.message).toBe("Electron gpu process failure (crashed)");
+		expect(gpu.exception?.values?.[0]?.value).toBe("Electron gpu process failure (crashed)");
+		expect(gpu.tags).toMatchObject({ surface: "electron-main", kind: "process_exit", reason: "crashed", process: "gpu" });
+		expect(gpu.tags).not.toHaveProperty(["event.process"]);
+		expect(gpu.fingerprint).toEqual(["electron", "process_exit", "crashed", "gpu", "Error", "unknown", "electron-main"]);
+		expect(exit("'Utility' process exited with 'oom'").tags).toMatchObject({ reason: "oom", process: "utility" });
+		expect(exit("'Sandbox helper' process exited with 'launch-failed'").tags).toMatchObject({ process: "sandbox_helper" });
+		expect(exit("'renderer' process exited with 'crashed'").fingerprint).not.toEqual(gpu.fingerprint);
+		// A process name outside Electron's fixed types is never sent.
+		const other = exit("'/Users/alice/private helper' process exited with 'crashed'");
+		expect(other.message).toBe("Electron unknown process failure (crashed)");
+		expect(other.tags).toMatchObject({ process: "unknown" });
+		expect(JSON.stringify(other)).not.toContain("alice");
 	});
 
 	it("groups Electron main exceptions by safe type and top in-app frame", async () => {
@@ -494,6 +578,8 @@ describe("Electron main Sentry configuration", () => {
 		for (const message of ["AbortError", "net::ERR_NETWORK_CHANGED", "net::ERR_INTERNET_DISCONNECTED"]) {
 			expect(beforeSend({ type: undefined, message })).toBeNull();
 		}
+		// The renderer drops the bare ResizeObserver notice; a thrown error with its text still reports.
+		expect(beforeSend({ type: undefined, message: "ResizeObserver loop completed with undelivered notifications.", exception: { values: [{ type: "TypeError", value: "ResizeObserver loop completed with undelivered notifications." }] } })).not.toBeNull();
 		expect(beforeSend({ type: undefined, message: "Updater failed: net::ERR_NETWORK_CHANGED" })).not.toBeNull();
 		const mainError = (message: string) => beforeSend({
 			type: undefined, message,
@@ -501,7 +587,7 @@ describe("Electron main Sentry configuration", () => {
 		});
 		expect(mainError("resume agent ai-sports-coach-113")?.fingerprint).toEqual(["electron", "unhandled_rejection", "unknown", "Error", "unknown", "electron-main", ...hashParts("resume agent <id>")]);
 		expect(mainError("get project private-repo")?.fingerprint).not.toEqual(mainError("resume agent ai-sports-coach-113")?.fingerprint);
-		expect(beforeSend({ type: undefined, message: "'renderer' process exited with 'crashed'" })?.fingerprint).toEqual(["electron", "process_exit", "crashed", "Error", "unknown", "electron-main"]);
+		expect(beforeSend({ type: undefined, message: "'renderer' process exited with 'crashed'" })?.fingerprint).toEqual(["electron", "process_exit", "crashed", "renderer", "Error", "unknown", "electron-main"]);
 		expect(beforeSend({ type: undefined, level: "fatal", exception: { values: [{ type: "TypeError", mechanism: { type: "generic" } }] } })?.fingerprint).toEqual(["electron", "uncaught_exception", "unknown", "TypeError", "unknown", "electron-main"]);
 	});
 
@@ -612,6 +698,89 @@ describe("Electron main error sampling and budget", () => {
 			// A forged onboarding code is an ordinary event, so this install still samples it out.
 			transport.capture({ ...failure, tags: { category: "onboarding", code: "private:install_failed" } });
 			expect(beforeSend(sdk.captureEvent.mock.calls.at(-1)?.[0] as ErrorEvent)).toBeNull();
+		} finally {
+			rmSync(unsampledDir, { recursive: true, force: true });
+		}
+	});
+
+	it("sends a paid install's errors outside the sample, and a free one's not", async () => {
+		installId.value = "ins_unsampled_0";
+		const unsampledDir = mkdtempSync(path.join(os.tmpdir(), "ao-sentry-main-"));
+		try {
+			await initMainSentry("1.0.0", unsampledDir, "/tmp/ao-electron-test");
+			const beforeSend = beforeSendOf();
+			for (const plan of ["free", "none", "unknown", "Pro Plan"]) {
+				setMainSentryPlan(plan);
+				expect(beforeSend(mainError("main"))).toBeNull();
+			}
+			for (const plan of ["starter", "pro", "enterprise"]) {
+				setMainSentryPlan(plan);
+				expect(beforeSend(mainError(plan === "pro" ? "main" : "other"))?.tags).toMatchObject({ plan, sample_rate: "1" });
+			}
+		} finally {
+			rmSync(unsampledDir, { recursive: true, force: true });
+		}
+	});
+
+	it("sends every non-fatal error from a nightly install at rate 1 through the nightly key", async () => {
+		vi.stubEnv("AO_ELECTRON_SENTRY_DSN", undefined);
+		const nightly = "0.15.10-nightly.202612022056";
+		expect(NIGHTLY_ELECTRON_SENTRY_DSN).not.toBe(DEFAULT_ELECTRON_SENTRY_DSN);
+		expect(electronMainSentryDsn(nightly, false)).toBe(NIGHTLY_ELECTRON_SENTRY_DSN);
+		expect(electronMainSentryDsn("0.15.9", false)).toBe(DEFAULT_ELECTRON_SENTRY_DSN);
+		expect(electronMainSentryDsn("0.15.9-rc.1", false)).toBe(DEFAULT_ELECTRON_SENTRY_DSN);
+		installId.value = "ins_unsampled_0";
+		const unsampledDir = mkdtempSync(path.join(os.tmpdir(), "ao-sentry-main-"));
+		try {
+			await initMainSentry(nightly, unsampledDir, "/tmp/ao-electron-test");
+			expect(sdk.init.mock.calls.at(-1)?.[0]).toMatchObject({ dsn: NIGHTLY_ELECTRON_SENTRY_DSN, environment: "nightly" });
+			expect(beforeSendOf()(mainError("main"))?.tags).toMatchObject({ sample_rate: "1" });
+			await initMainSentry("0.15.9", unsampledDir, "/tmp/ao-electron-test");
+			expect(beforeSendOf()(mainError("main"))).toBeNull();
+		} finally {
+			rmSync(unsampledDir, { recursive: true, force: true });
+		}
+	});
+
+	it("tags renderer, main and handled events with the plan, never a value outside the vocabulary", async () => {
+		const transport = await initMainSentry("1.0.0", dataDir, "/tmp/ao-electron-test");
+		const beforeSend = beforeSendOf();
+		expect(beforeSend(mainError("main"))?.tags).toMatchObject({ plan: "unknown" });
+		setMainSentryPlan("Acme Corp $49");
+		expect(beforeSend(mainError("main"))?.tags).toMatchObject({ plan: "unknown" });
+		setMainSentryPlan("pro");
+		transport.capture({ consentGeneration: "generation-1", kind: "exception", message: "", level: "error", exception: { type: "TypeError", frames: [] } });
+		transport.captureMain?.({ category: "daemon", reason: "exited", detail: "signal:SIGKILL" });
+		const [renderer, handled] = sdk.captureEvent.mock.calls.map((call) => beforeSend(call[0] as ErrorEvent));
+		expect(renderer?.tags).toMatchObject({ surface: "renderer", plan: "pro" });
+		expect(handled?.tags).toMatchObject({ kind: "handled", plan: "pro" });
+		expect(beforeSend(mainError("main"))?.tags).toMatchObject({ surface: "electron-main", plan: "pro" });
+	});
+
+	it("keeps the per-fingerprint daily cap for a paid install", async () => {
+		installId.value = "ins_unsampled_0";
+		const unsampledDir = mkdtempSync(path.join(os.tmpdir(), "ao-sentry-main-"));
+		try {
+			await initMainSentry("1.0.0", unsampledDir, "/tmp/ao-electron-test");
+			setMainSentryPlan("pro");
+			const beforeSend = beforeSendOf();
+			// Three per fingerprint per day.
+			for (let sent = 0; sent < 3; sent++) expect(beforeSend(mainError("main"))).not.toBeNull();
+			expect(beforeSend(mainError("main"))).toBeNull();
+		} finally {
+			rmSync(unsampledDir, { recursive: true, force: true });
+		}
+	});
+
+	it("keeps the per-install daily cap for a paid install", async () => {
+		installId.value = "ins_unsampled_0";
+		const unsampledDir = mkdtempSync(path.join(os.tmpdir(), "ao-sentry-main-"));
+		try {
+			// Today's 25 events are already spent.
+			writeFileSync(path.join(unsampledDir, ERROR_BUDGET_FILE), JSON.stringify({ day: new Date().toISOString().slice(0, 10), total: 25, fingerprints: {} }));
+			await initMainSentry("1.0.0", unsampledDir, "/tmp/ao-electron-test");
+			setMainSentryPlan("enterprise");
+			expect(beforeSendOf()(mainError("main"))).toBeNull();
 		} finally {
 			rmSync(unsampledDir, { recursive: true, force: true });
 		}
@@ -833,4 +1002,21 @@ it.each([
 	expect(event?.message).toBe("Renderer " + type + " in unknown (unknown)");
 	expect(event?.fingerprint?.at(-2)).toBe("sha256");
 	expect(JSON.stringify(event)).not.toMatch(privateText);
+});
+
+it("keeps renderer causes, all frames, and closed frame loss tags", async () => {
+ const transport = await initMainSentry("1.0.0", dataDir, "/tmp/ao-electron-test");
+ const frame = { function: "renderer_frame", filename: "assets/app-abcdefgh.js", lineno: 1 };
+ const request = { consentGeneration: "generation-1", kind: "exception", message: "", tags: { frame_loss: "no_stack" }, exception: { type: "Error", frames: Array.from({length: 20}, () => frame), causes: [{ type: "TypeError", frames: [frame] }] } } satisfies RendererTelemetryCapture;
+ expect(sanitizeRendererCapture(request)?.exception?.frames).toHaveLength(20);
+ expect(sanitizeRendererCapture({...request, exception: {...request.exception, causes: Array(6).fill(request.exception.causes[0])}})).toBeNull();
+ transport.capture(request);
+ const beforeSend = sdk.init.mock.calls[0]?.[0].beforeSend as (event: ErrorEvent) => ErrorEvent;
+ const event = beforeSend(sdk.captureEvent.mock.calls.at(-1)?.[0] as ErrorEvent);
+ expect(event.exception?.values).toHaveLength(2);
+ expect(event.exception?.values?.[0].stacktrace?.frames).toHaveLength(1);
+ expect(event.exception?.values?.[1].stacktrace?.frames).toHaveLength(20);
+ expect(event.tags?.frame_loss).toBe("no_stack");
+ transport.capture({...request, tags: {frame_loss: "other"}});
+ expect(beforeSend(sdk.captureEvent.mock.calls.at(-1)?.[0] as ErrorEvent).tags?.frame_loss).toBeUndefined();
 });

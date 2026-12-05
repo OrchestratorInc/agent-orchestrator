@@ -1455,6 +1455,11 @@ describe("useBrowserView", () => {
 			})),
 		);
 
+		// Attaching the slot also schedules a measure for the next frame; let it
+		// land first, or a slow run sees it after the clear below.
+		await act(async () => {
+			await new Promise((resolve) => window.requestAnimationFrame(() => resolve(undefined)));
+		});
 		bridge.setBounds.mockClear();
 		const dialog = document.createElement("div");
 		dialog.setAttribute("role", "dialog");

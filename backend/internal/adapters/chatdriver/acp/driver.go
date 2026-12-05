@@ -211,6 +211,11 @@ type Config struct {
 	// assigned, so an identical provider replay stays identical after the same
 	// rewrite. See hermesacp for the motivating shape.
 	HistoryReconciler func([]ports.ChatEvent) []ports.ChatEvent
+	// NativeHistoryReplay reads authoritative provider state when a resume-only
+	// ACP implementation does not replay session/update. It runs only AFTER a
+	// successful native resume, never as a fresh-session or missing-state fallback.
+	// available=false preserves ordinary resume-only history behavior.
+	NativeHistoryReplay func(context.Context, LaunchConfig, string) ([]acpsdk.SessionNotification, bool, error)
 	// PlansSpanTurns marks the agent's ACP plan as one list kept for the whole
 	// session (claude-agent-acp's task list), re-sent into later turns, rather
 	// than a plan for the turn it arrives in.
@@ -881,6 +886,12 @@ func (d *Driver) resumeSession(
 		configOptions = resp.ConfigOptions
 		modes = resp.Modes
 	}
+	if !init.AgentCapabilities.LoadSession {
+		if err := d.replayNativeHistory(resumeCtx, conv, launchCfg, cfg.ProviderConversationID); err != nil {
+			conv.discard()
+			return nil, fmt.Errorf("%w: native history: %w", ports.ErrChatResumeFailed, err)
+		}
+	}
 	conv.hasDurableTurns = cfg.HasPriorTurns
 	modeFor, permissionFor := d.sessionPolicy(launchCfg, init)
 	conv.start(
@@ -896,12 +907,12 @@ func (d *Driver) resumeSession(
 	conv.setSessionPreamble(d.sessionPreamble(launchCfg))
 	if err := d.applyLaunchSessionOptions(ctx, conv, launchCfg); err != nil {
 		conv.discard()
-		return nil, fmt.Errorf("%w: configure ACP session: %w", ports.ErrChatResumeFailed, err)
+		return nil, fmt.Errorf("%w: configure ACP session: %w", ports.ErrChatResumeFailed, usageLimitedOr(err))
 	}
 	if err := conv.applyTurnSettings(ctx, ports.ChatTurnSettings{Model: cfg.Model, Effort: cfg.Effort, Approval: cfg.Permissions}); err != nil {
 		if !errors.Is(err, ErrACPSetterUnsupported) {
 			conv.discard()
-			return nil, fmt.Errorf("%w: configure ACP session: %w", ports.ErrChatResumeFailed, err)
+			return nil, fmt.Errorf("%w: configure ACP session: %w", ports.ErrChatResumeFailed, usageLimitedOr(err))
 		}
 	}
 	if historyConversation != nil {
@@ -1360,6 +1371,26 @@ func isACPPromptStalled(err error) bool {
 	provider, _ := data["providerData"].(map[string]any)
 	stalled, _ := provider[persistenthost.ACPPromptStalledDataKey].(bool)
 	return stalled
+}
+
+func isACPUsageLimit(err error) bool {
+	var requestErr *acpsdk.RequestError
+	if !errors.As(err, &requestErr) || requestErr.Code != -32603 {
+		return false
+	}
+	data, _ := requestErr.Data.(map[string]any)
+	if provider, ok := data["providerData"].(map[string]any); ok {
+		data = provider
+	}
+	details, _ := data["details"].(string)
+	return strings.Contains(details, "API error: 429")
+}
+
+func usageLimitedOr(err error) error {
+	if isACPUsageLimit(err) {
+		return fmt.Errorf("%w: %w", ports.ErrChatUsageLimited, err)
+	}
+	return err
 }
 
 // promptStalledError keeps the provider error's text and adds the

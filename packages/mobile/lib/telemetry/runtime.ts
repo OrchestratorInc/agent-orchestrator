@@ -5,7 +5,8 @@ import { Platform } from "react-native";
 import PostHog from "posthog-react-native";
 import { getTelemetryIdentity, type SessionMode } from "../api";
 import type { ServerConfig } from "../config";
-import { cachedInstallId } from "../installId";
+import { cachedInstallId, installIdCreatedThisLaunch, primeInstallId } from "../installId";
+import { cachedFirstAppVersion, primeFirstAppVersion } from "./firstAppVersion";
 import { setMobileSentryConsent, setMobileSentryPairedInstallId } from "../sentry";
 import { buildMobileContext } from "./context";
 import { type ActiveStorage } from "./dailyActive";
@@ -97,9 +98,12 @@ export function initMobileTelemetry(): MobileTelemetry | null {
 	});
 
 	loadRateState();
+	// After the install ID is read or created, so a fresh install is known.
+	void primeInstallId().then(() => primeFirstAppVersion(version, installIdCreatedThisLaunch, AsyncStorage), () => undefined);
 	telemetry = createMobileTelemetry(client, context, {
 		disabledEvents: MOBILE_DISABLED_EVENTS,
 		phoneInstallId: cachedInstallId,
+		firstAppVersion: cachedFirstAppVersion,
 		awaitIdentityMigration: true,
 		allow: allowEvent,
 		// Nothing is captured until loadMobileOptOut() has read the saved preference.

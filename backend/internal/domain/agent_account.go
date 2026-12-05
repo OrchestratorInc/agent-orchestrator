@@ -140,6 +140,10 @@ type AgentAccountLimits struct {
 	// AutoResumeResetsAt is present only when native rolling limits identify an
 	// unambiguous future deadline. Nil does not establish available capacity.
 	AutoResumeResetsAt *time.Time `json:"-"`
+	// Incomplete is set when the provider reported a window without a valid
+	// utilization, or a limit state Windows does not show, so Windows alone
+	// cannot establish available capacity.
+	Incomplete bool `json:"-"`
 	// ReachedScopes are the meter scopes the provider reports as exhausted.
 	ReachedScopes []string `json:"-"`
 	// ExtraUsage is Claude's paid usage beyond the plan, in the plan's currency.
@@ -176,6 +180,34 @@ func (l AgentAccountLimits) HandoffHeadroom(p AgentAccountProvider, model string
 		return 0, false
 	}
 	return 100 - fullest, true
+}
+
+// ModelLimited reports a limit only model hit: a meter scoped to it is full
+// while every account-wide meter still has room. Without an account-wide
+// reading nothing shows other models have room, so it reports false. Matching
+// is as Claude's meters name models ("opus", "Fable"), in either direction.
+func (l AgentAccountLimits) ModelLimited(model string) bool {
+	model = normalizeLimitScope(model)
+	if model == "" || l.Incomplete {
+		return false
+	}
+	meters := append([]AgentAccountLimitWindow{}, l.Windows...)
+	for _, scope := range l.ReachedScopes {
+		meters = append(meters, AgentAccountLimitWindow{Scope: scope, UsedPercent: 100})
+	}
+	modelFull, accountWide := false, false
+	for _, w := range meters {
+		scope := normalizeLimitScope(w.Scope)
+		switch {
+		case scope == "" && w.UsedPercent >= 100:
+			return false
+		case scope == "":
+			accountWide = true
+		case w.UsedPercent >= 100 && (strings.Contains(model, scope) || strings.Contains(scope, model)):
+			modelFull = true
+		}
+	}
+	return modelFull && accountWide
 }
 
 func normalizeLimitScope(s string) string {

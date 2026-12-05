@@ -13042,6 +13042,11 @@ paths:
         schema:
           description: Session identifier, e.g. project-1.
           type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ControllersRestoreSessionRequest'
       responses:
         "200":
           content:
@@ -13049,6 +13054,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/RestoreSessionResponse'
           description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
         "404":
           content:
             application/json:
@@ -19487,6 +19498,19 @@ components:
       required:
       - ok
       type: object
+    ControllersRestoreSessionRequest:
+      properties:
+        effort:
+          description: Reasoning effort to restore on; empty keeps the saved one when
+            the model offers it. Control characters are removed and surrounding whitespace
+            trimmed, then a value over 256 bytes is refused with 400 RESTORE_PICK_TOO_LONG.
+          type: string
+        model:
+          description: Model to restore on; empty keeps the saved one. Control characters
+            are removed and surrounding whitespace trimmed, then a value over 256
+            bytes is refused with 400 RESTORE_PICK_TOO_LONG.
+          type: string
+      type: object
     ControllersReviewerMemoryResponse:
       properties:
         harness:
@@ -19662,6 +19686,8 @@ components:
           - Closed without merge
           - Terminated
           type: string
+        effort:
+          type: string
         harness:
           type: string
         hibernatedAt:
@@ -19707,6 +19733,8 @@ components:
           type: string
         model:
           type: string
+        modelPending:
+          type: boolean
         needsResume:
           type: boolean
         outputType:
@@ -21808,6 +21836,25 @@ components:
           type: string
         expectedDestination:
           description: Expected or adapter-resolved executable destination.
+          type: string
+        failureCause:
+          description: 'Set only when status is failed: why, from a closed list read
+            from the error and output.'
+          enum:
+          - timeout
+          - not_found_after_install
+          - verify_failed
+          - node_missing
+          - npm_missing
+          - brew_missing
+          - tool_missing
+          - xcode_tools_missing
+          - disk_full
+          - permission_denied
+          - network
+          - locked
+          - exit_nonzero
+          - other
           type: string
         finishedAt:
           description: Absent until the job finishes.
@@ -26915,6 +26962,10 @@ components:
           - "null"
           - boolean
         lifetimeSessions:
+          type:
+          - "null"
+          - integer
+        lifetimeWorkSessions:
           type:
           - "null"
           - integer

@@ -177,6 +177,36 @@ describe("cloud control-plane data retention", () => {
 	});
 });
 
+describe("cloud control-plane billing Checkout", () => {
+	const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+
+	// A control plane decodes the Checkout body strictly: one without yearly billing refuses
+	// any interval field, so a monthly Checkout must send the plan alone, byte for byte.
+	it("sends the plan alone for monthly, and interval only for a yearly Checkout", async () => {
+		const fetchImpl = vi.fn().mockImplementation(async () => json({ url: "https://checkout.stripe.test/cs" }));
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl });
+		await client.createBillingCheckout("org-1", "starter");
+		await client.createBillingCheckout("org-1", "starter", { interval: "month" });
+		await client.createBillingCheckout("org-1", "pro", { interval: "year" });
+		const calls = fetchImpl.mock.calls as Array<[string, RequestInit]>;
+		for (const [url, init] of calls) {
+			expect(url).toBe("https://cloud.example.test/api/cloud/v1/orgs/org-1/billing/checkout");
+			expect(init).toMatchObject({ method: "POST" });
+		}
+		expect(calls.map(([, init]) => init.body)).toEqual([
+			JSON.stringify({ plan: "starter" }),
+			JSON.stringify({ plan: "starter" }),
+			JSON.stringify({ plan: "pro", interval: "year" }),
+		]);
+	});
+
+	it("surfaces a refused yearly Checkout with its code", async () => {
+		const fetchImpl = vi.fn().mockImplementation(async () => json({ error: "Unprocessable Entity", code: "UNKNOWN_PLAN", message: "This plan isn't sold yearly. Choose monthly billing." }, 422));
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl });
+		await expect(client.createBillingCheckout("org-1", "starter", { interval: "year" })).rejects.toMatchObject({ status: 422, code: "UNKNOWN_PLAN" });
+	});
+});
+
 describe("cloud control-plane new-task model catalogs", () => {
 	it("loads the agent's catalog from the encoded organization route", async () => {
 		const catalog = { models: [{ id: "claude-sonnet-test", displayName: "Sonnet", default: true }], source: "release", cliVersion: "2.1.287" };

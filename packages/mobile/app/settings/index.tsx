@@ -26,7 +26,7 @@ import { activeHost, loadHosts, type Host as PairedHost } from "../../lib/hosts"
 import { checkStore, openOrStartUpdate } from "../../lib/inAppUpdates";
 import { MachineRow, machineStatusTone } from "../../lib/MachineRow";
 import { canRepairWithQr } from "../../lib/machineRecovery";
-import { machineRouteId } from "../../lib/machineRoute";
+import { machineRouteParams } from "../../lib/machineRoute";
 import { openGitHub } from "../../lib/openGitHub";
 import { getPushStatus, openNotificationSettings, registerForPush, unregisterFromPush } from "../../lib/push";
 import { describePushToggle, describeRegisterFailure, type PushStatus } from "../../lib/pushStatus";
@@ -80,7 +80,7 @@ export default function SettingsScreen() {
 	const emulatingMachines = useEmulatedMachines();
 	const t = useTheme();
 	const router = useRouter();
-	const { config, configured, selectedHostName, connection, error, errorStatus, activeEndpoints, linkHealth, loading: appLoading, hostStates, reloadConfig } = useApp();
+	const { config, configured, selectedHostName, reach, connection, error, errorStatus, activeEndpoints, linkHealth, hostStates, reloadConfig } = useApp();
 	const [pairedHosts, setPairedHosts] = useState<PairedHost[]>([]);
 	const [selectedHostId, setSelectedHostId] = useState<string | null>(null);
 	const toast = useToast();
@@ -167,14 +167,15 @@ export default function SettingsScreen() {
 	// A dev build's fake machines, listed after the real ones; see lib/emulatedMachines.
 	const emulatedHosts = hostStates.filter((host) => isEmulatedHost(host.hostId));
 	const machineCount = pairedHosts.length + emulatedHosts.length;
-	// Only a poll that actually failed is a failure. Before the first tick lands
-	// errorStatus is null too, which on its own would read as unreachable.
+	// Only a poll that actually failed has a classified failure. A machine
+	// known to be offline without one (its race found nothing) is unreachable;
+	// one not reached yet has no failure at all.
 	const classified = error ? classifyConnectionFailure(errorStatus ?? undefined) : null;
 	const failure =
 		classified === "unreachable" && tunnelMayHaveRotated(activeEndpoints, { kind: config?.endpointKind, host: config?.host }, connection === "open")
 			? "tunnel-rotated"
-			: classified ?? (paired && !config && !appLoading ? "unreachable" : null);
-	const machineStatus = describeDesktopStatus({ configured: paired, connection, failure, link: linkHealth });
+			: classified ?? (reach.phase === "offline" ? "unreachable" : null);
+	const machineStatus = describeDesktopStatus({ configured: paired, phase: reach.phase, failure, link: linkHealth });
 	function connectionStatus(hostId: string): { label: string; tone: SettingsTone } {
 		// The default machine's status is the board poll's, which can say why it
 		// fails; the others' is their own poll's.
@@ -215,7 +216,7 @@ export default function SettingsScreen() {
 							host={host}
 							status={connectionStatus(host.id)}
 							isDefault={machineCount > 1 && host.id === selectedHostId}
-							onPress={() => router.push({ pathname: "/settings/machine/[id]", params: { id: machineRouteId(host.id) } })}
+							onPress={() => router.push({ pathname: "/settings/machine/[id]", params: machineRouteParams(host) })}
 						/>
 					))}
 					{/* Nothing behind them to open: a fake has no page. */}

@@ -5,7 +5,6 @@ package httpd
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -20,8 +19,10 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/daemonmeta"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
+	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
 	"github.com/aoagents/agent-orchestrator/backend/internal/terminal"
@@ -82,7 +83,8 @@ func NewRouterWithControl(cfg config.Config, log *slog.Logger, termMgr *terminal
 	mountHealth(r, cfg, control.IPv6Loopback)
 	mountTerminalMux(r, termMgr, log, cfg.AllowedOrigins)
 	mountControl(r, control)
-	mountTelemetry(r, cfg, deps.Telemetry)
+	mountTelemetry(r, cfg, deps.Telemetry, deps.SessionStateCounts)
+	mountSessionStates(r, deps.SessionStateCounts, deps.SessionStatesQuit)
 	mountUsageFlush(r, deps.UsageFlush)
 	mountTelemetryIdentity(r, deps.TelemetryIdentity)
 	mountMobile(r, deps.Mobile)
@@ -106,6 +108,49 @@ func mountUsageFlush(r chi.Router, flush func(context.Context)) {
 			return
 		}
 		flush(req.Context())
+		w.WriteHeader(http.StatusNoContent)
+	})
+}
+
+// mountSessionStates serves the desktop main process (loopback, no Origin):
+// the live-session status counts for the ao.app.active heartbeat, and the
+// quit call that sends ao.sessions.state_snapshot and the open
+// ao.sessions.state_rollup. Counts only: no session IDs or names.
+func mountSessionStates(r chi.Router, counts func(context.Context) map[string]any, quit func(context.Context, string, bool)) {
+	forbidden := func(w http.ResponseWriter) {
+		envelope.WriteJSON(w, http.StatusForbidden, map[string]any{"status": "forbidden", "service": daemonmeta.ServiceName})
+	}
+	r.Get("/internal/telemetry/session-states", func(w http.ResponseWriter, req *http.Request) {
+		if !localControlRequest(req) {
+			forbidden(w)
+			return
+		}
+		out := map[string]any{}
+		if counts != nil {
+			if c := counts(req.Context()); c != nil {
+				out = c
+			}
+		}
+		envelope.WriteJSON(w, http.StatusOK, out)
+	})
+	r.Post("/internal/telemetry/session-states/quit", func(w http.ResponseWriter, req *http.Request) {
+		if !localControlRequest(req) {
+			forbidden(w)
+			return
+		}
+		var in struct {
+			Method string `json:"method"`
+			// Result is the desktop's quit result: "hidden_to_tray" is a close
+			// to the menu bar; anything else (or none) is a quit.
+			Result string `json:"result"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, req.Body, 1024)).Decode(&in); err != nil && !errors.Is(err, io.EOF) {
+			envelope.WriteAPIError(w, req, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid quit telemetry request", nil)
+			return
+		}
+		if quit != nil {
+			quit(req.Context(), in.Method, in.Result == "hidden_to_tray")
+		}
 		w.WriteHeader(http.StatusNoContent)
 	})
 }
@@ -246,7 +291,7 @@ type cliUsageErrorRequest struct {
 	Error       string `json:"error"`
 }
 
-func mountTelemetry(r chi.Router, cfg config.Config, sink ports.EventSink) {
+func mountTelemetry(r chi.Router, cfg config.Config, sink ports.EventSink, sessionCounts func(context.Context) map[string]any) {
 	if sink == nil {
 		return
 	}
@@ -306,18 +351,24 @@ func mountTelemetry(r chi.Router, cfg config.Config, sink ports.EventSink) {
 		}
 		if actorType == "user" {
 			if now := time.Now(); cliTelemetry.reserveActive(now) {
+				payload := map[string]any{
+					"channel":      "cli",
+					"command":      body.Command,
+					"command_path": commandPath,
+					"actor_type":   actorType,
+				}
+				if sessionCounts != nil {
+					for k, v := range sessionCounts(req.Context()) {
+						payload[k] = v
+					}
+				}
 				sink.Emit(req.Context(), ports.TelemetryEvent{
 					Name:       "ao.cli.active",
 					Source:     "cli",
 					OccurredAt: now.UTC(),
 					Level:      ports.TelemetryLevelInfo,
 					RequestID:  middleware.GetReqID(req.Context()),
-					Payload: map[string]any{
-						"channel":      "cli",
-						"command":      body.Command,
-						"command_path": commandPath,
-						"actor_type":   actorType,
-					},
+					Payload:    payload,
 				})
 			}
 		}
@@ -364,7 +415,12 @@ func mountTelemetry(r chi.Router, cfg config.Config, sink ports.EventSink) {
 }
 
 type telemetryIdentityRequest struct {
-	CloudUserID string `json:"cloudUserId"`
+	// Absent leaves the identity alone only when Plan is set; a body with
+	// neither keeps the old meaning, a sign-out.
+	CloudUserID *string `json:"cloudUserId"`
+	// Plan is the install's AO Cloud plan from a fixed vocabulary
+	// (sentryobs.SetPlan), kept in memory for Sentry tags and sampling.
+	Plan *string `json:"plan,omitempty"`
 	// Sequence orders hand-offs from one desktop. A request cannot be recalled
 	// once sent (a client timeout leaves it in flight), so the daemon, not the
 	// client, rejects one older than what it already applied. Zero means unordered.
@@ -382,6 +438,9 @@ func mountTelemetryIdentity(r chi.Router, ident ports.TelemetryIdentityStore) {
 	var (
 		seqMu   sync.Mutex
 		lastSeq int64
+		// Plan-only bodies are ordered on their own counter, so they never
+		// advance or reject the identity sequence.
+		lastPlanSeq int64
 	)
 	r.Post("/internal/telemetry/identity", func(w http.ResponseWriter, req *http.Request) {
 		if !localControlRequest(req) {
@@ -395,6 +454,29 @@ func mountTelemetryIdentity(r chi.Router, ident ports.TelemetryIdentityStore) {
 			envelope.WriteAPIError(w, req, http.StatusBadRequest, "bad_request", "INVALID_JSON", "request body must be valid JSON", nil)
 			return
 		}
+		if body.Plan != nil && body.CloudUserID == nil {
+			// Check-and-apply in one critical section, like the identity below: a
+			// plan POST delayed in transit cannot replace a newer one.
+			seqMu.Lock()
+			defer seqMu.Unlock()
+			if body.Sequence > 0 {
+				if body.Sequence < lastPlanSeq {
+					envelope.WriteAPIError(w, req, http.StatusConflict, "conflict", "STALE_TELEMETRY_PLAN", "a newer telemetry plan was already applied", map[string]any{"lastSequence": lastPlanSeq})
+					return
+				}
+				lastPlanSeq = body.Sequence
+			}
+			sentryobs.SetPlan(*body.Plan)
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if body.Plan != nil {
+			sentryobs.SetPlan(*body.Plan)
+		}
+		cloudUserID := ""
+		if body.CloudUserID != nil {
+			cloudUserID = *body.CloudUserID
+		}
 		// Check-and-apply is one critical section so a late older request cannot
 		// slip in after a newer one has committed. The newest sequence is recorded
 		// before applying: it is the user's latest intent even if saving fails.
@@ -407,7 +489,7 @@ func mountTelemetryIdentity(r chi.Router, ident ports.TelemetryIdentityStore) {
 			}
 			lastSeq = body.Sequence
 		}
-		if err := ident.SetCloudUserID(req.Context(), body.CloudUserID); err != nil {
+		if err := ident.SetCloudUserID(req.Context(), cloudUserID); err != nil {
 			if errors.Is(err, ports.ErrInvalidCloudUserID) {
 				envelope.WriteAPIError(w, req, http.StatusBadRequest, "bad_request", "INVALID_CLOUD_USER_ID", "cloudUserId is not a valid user id", nil)
 				return

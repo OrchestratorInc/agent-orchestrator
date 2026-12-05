@@ -1,8 +1,8 @@
 // Package sentryobs is the daemon-side Sentry integration. It captures genuine
 // server faults (5xx, registered fault codes answered with a 4xx or 503,
 // background failures, and panics) with a stable fingerprint. Recovered panics
-// keep their interrupted frame. Ordinary Go errors have no captured stack;
-// their wrapped causes expose bounded types instead of an opaque count.
+// keep their interrupted stack. Errors retain creation stacks when available,
+// otherwise HTTP faults use the stack recorded at their failure site.
 //
 // It is a no-op until a DSN is configured (AO_SENTRY_DSN), and deny-by-default
 // on privacy: no PII, no server name, no request data, no breadcrumbs, and
@@ -21,6 +21,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"runtime/debug"
@@ -43,6 +44,59 @@ var installID atomic.Pointer[string]
 // send. The same hash picks the same installs in Electron main
 // (frontend/src/shared/sentry-config.ts installInErrorSample).
 var sampled atomic.Bool
+
+// fullRate is set for nightly builds: every install sends non-fatal errors,
+// tagged at rate 1, through the nightly key's daily rate limit
+// (frontend/src/shared/sentry-config.ts NIGHTLY_DAEMON_SENTRY_DSN).
+var fullRate atomic.Bool
+
+// plan is the install's AO Cloud plan, as the desktop last reported it
+// (frontend/src/shared/cloud-plan.ts). Every event is tagged with it, and a
+// paid plan sends non-fatal errors outside the sample; budgets still apply.
+var plan atomic.Pointer[string]
+
+var cloudPlans = map[string]struct{}{"free": {}, "starter": {}, "pro": {}, "enterprise": {}, "none": {}, "unknown": {}}
+
+// SetPlan records the plan; a value outside the vocabulary is "unknown".
+func SetPlan(value string) {
+	if _, ok := cloudPlans[value]; !ok {
+		value = "unknown"
+	}
+	plan.Store(&value)
+}
+
+func currentPlan() string {
+	if p := plan.Load(); p != nil {
+		return *p
+	}
+	return "unknown"
+}
+
+func isPaidPlan(p string) bool {
+	switch p {
+	case "starter", "pro", "enterprise":
+		return true
+	}
+	return false
+}
+
+// admitPlan reads the plan once for a non-fatal event: whether the install
+// sends it, and tags carrying that same plan so admission, the plan tag and
+// sample_rate agree even if the plan changes before the send. tags is never
+// modified.
+func admitPlan(tags map[string]string) (map[string]string, bool) {
+	p := currentPlan()
+	if !sampled.Load() && !isPaidPlan(p) {
+		return tags, false
+	}
+	out := make(map[string]string, len(tags)+1)
+	for k, v := range tags {
+		out[k] = v
+	}
+	out["plan"] = p
+	return out, true
+}
+
 var release atomic.Pointer[string]
 var environment atomic.Pointer[string]
 var approvedRoutes sync.Map
@@ -263,7 +317,6 @@ func Init(cfg Config) error {
 	errorBudget.groups = make(map[string]errorBudgetGroup)
 	errorBudget.Unlock()
 	installID.Store(&cfg.InstallID)
-	sampled.Store(InstallInErrorSample(cfg.InstallID))
 	version := cfg.Release
 	if !safeRelease.MatchString(version) {
 		version = "unknown"
@@ -276,6 +329,8 @@ func Init(cfg Config) error {
 	}
 	release.Store(&version)
 	environment.Store(&channel)
+	fullRate.Store(channel == "nightly")
+	sampled.Store(fullRate.Load() || InstallInErrorSample(cfg.InstallID))
 	if cfg.DSN == "" {
 		return nil
 	}
@@ -433,7 +488,9 @@ func scrubEvent(event *sentry.Event) *sentry.Event {
 		}
 	}
 	for i := range event.Exception {
-		event.Exception[i].Type = label
+		if i == len(event.Exception)-1 || !safeTypeName(event.Exception[i].Type) {
+			event.Exception[i].Type = label
+		}
 		event.Exception[i].Value = ""
 		event.Exception[i].Module = ""
 		event.Exception[i].Mechanism = nil
@@ -442,10 +499,11 @@ func scrubEvent(event *sentry.Event) *sentry.Event {
 				frame := st.Frames[j]
 				st.Frames[j] = sentry.Frame{
 					Function: frame.Function,
+					Filename: safeFrameFilename(frame.Filename),
 					Module:   frame.Module,
 					Lineno:   frame.Lineno,
 					Colno:    frame.Colno,
-					InApp:    frame.InApp,
+					InApp:    strings.HasPrefix(frame.Module, ownModule),
 				}
 			}
 		}
@@ -497,6 +555,9 @@ func safeSentryTag(key, value string) bool {
 		return safeErrorCode(value)
 	case "sample_rate":
 		return value == sampledErrorRate || value == fatalErrorRate
+	case "plan":
+		_, ok := cloudPlans[value]
+		return ok
 	case "install_id":
 		id := installID.Load()
 		return id != nil && value != "" && value == *id
@@ -566,11 +627,15 @@ func CaptureErrorAsync(ctx context.Context, err error, tags map[string]string, f
 	if err == nil || errors.Is(err, context.Canceled) || IsRepeat(err) {
 		return
 	}
-	captureAsync(ctx, withErrorTags(tags, err), fingerprint, route, site, tags["operation"])
+	captureAsync(ctx, err, withErrorTags(tags, err), fingerprint, route, site, tags["operation"])
 }
 
 func captureErrorFor(ctx context.Context, err error, tags map[string]string, fingerprint string, route telemetrymeta.SafeRoute, site telemetrymeta.FailureSite, operation string) {
-	if err == nil || errors.Is(err, context.Canceled) || IsRepeat(err) || ctx.Err() != nil || !sampled.Load() || !enterCapture(ctx) {
+	if err == nil || errors.Is(err, context.Canceled) || IsRepeat(err) || ctx.Err() != nil {
+		return
+	}
+	tags, send := admitPlan(tags)
+	if !send || !enterCapture(ctx) {
 		return
 	}
 	defer leaveCapture()
@@ -578,7 +643,7 @@ func captureErrorFor(ctx context.Context, err error, tags map[string]string, fin
 	if !ok {
 		return
 	}
-	capture(sentry.LevelError, withDropped(tags, dropped), fingerprint, route, site, false)
+	capture(sentry.LevelError, err, withDropped(tags, dropped), fingerprint, route, site, false)
 }
 
 // withDropped returns tags carrying how many events of this fingerprint the
@@ -661,7 +726,7 @@ func CapturePanic(ctx context.Context, tags map[string]string, fingerprint strin
 		return
 	}
 	defer leaveCapture()
-	capture(sentry.LevelFatal, tags, fingerprint, route, site, true)
+	capture(sentry.LevelFatal, nil, tags, fingerprint, route, site, true)
 }
 
 // RecoverBackground reports a panic without sending its value to Sentry, then
@@ -682,7 +747,7 @@ func RecoverBackground() {
 	panic(rec)
 }
 
-func capture(level sentry.Level, tags map[string]string, fingerprint string, route telemetrymeta.SafeRoute, site telemetrymeta.FailureSite, isPanic bool) {
+func capture(level sentry.Level, err error, tags map[string]string, fingerprint string, route telemetrymeta.SafeRoute, site telemetrymeta.FailureSite, isPanic bool) {
 	hub := sentry.CurrentHub().Clone()
 	hub.WithScope(func(scope *sentry.Scope) {
 		scope.SetLevel(level)
@@ -693,15 +758,29 @@ func capture(level sentry.Level, tags map[string]string, fingerprint string, rou
 		event := sentry.NewEvent()
 		event.Level = level
 		if isPanic {
-			event.Exception = []sentry.Exception{{Stacktrace: stackAtSite(site, tags["operation"])}}
+			event.Exception = []sentry.Exception{{Stacktrace: siteStacktrace(site, tags["operation"])}}
 		} else {
-			event.Exception = []sentry.Exception{{}}
+			event.SetException(err, 10)
+			// SetException adds a reporting-goroutine stack when no error stack exists.
+			if len(event.Exception) > 0 && sentry.ExtractStacktrace(err) == nil {
+				event.Exception[len(event.Exception)-1].Stacktrace = nil
+				if site.String() != "" {
+					event.Exception[len(event.Exception)-1].Stacktrace = siteStacktrace(site, tags["operation"])
+				}
+			}
 		}
 		hub.CaptureEvent(event)
 	})
 }
 
-func stackAtSite(site telemetrymeta.FailureSite, operation string) *sentry.Stacktrace {
+func siteStacktrace(site telemetrymeta.FailureSite, operation string) *sentry.Stacktrace {
+	if frames := site.Frames(); len(frames) > 0 {
+		out := make([]sentry.Frame, 0, len(frames))
+		for i := len(frames) - 1; i >= 0; i-- {
+			out = append(out, sentry.NewFrame(frames[i]))
+		}
+		return &sentry.Stacktrace{Frames: out}
+	}
 	if site.String() != "" {
 		return &sentry.Stacktrace{Frames: []sentry.Frame{{Function: site.String(), Lineno: site.Line(), InApp: true}}}
 	}
@@ -713,13 +792,19 @@ func stackAtSite(site telemetrymeta.FailureSite, operation string) *sentry.Stack
 
 func applyTags(scope *sentry.Scope, level sentry.Level, tags map[string]string, route telemetrymeta.SafeRoute) {
 	scope.SetTag("platform", "daemon")
-	if level == sentry.LevelFatal {
+	// Non-fatal events carry the plan admitPlan read; panics read it now.
+	plan := tags["plan"]
+	if plan == "" {
+		plan = currentPlan()
+	}
+	scope.SetTag("plan", plan)
+	if level == sentry.LevelFatal || isPaidPlan(plan) || fullRate.Load() {
 		scope.SetTag("sample_rate", fatalErrorRate)
 	} else {
 		scope.SetTag("sample_rate", sampledErrorRate)
 	}
 	for k, v := range tags {
-		if k == "install_id" || k == "path" || k == "area" || k == "sample_rate" {
+		if k == "install_id" || k == "path" || k == "area" || k == "sample_rate" || k == "plan" {
 			continue
 		}
 		if v != "" {
@@ -767,4 +852,16 @@ func Flush(timeout time.Duration) {
 	if enabled.Load() {
 		sentry.Flush(timeout)
 	}
+}
+
+const ownModule = "github.com/aoagents/agent-orchestrator/"
+
+var goTypeName = regexp.MustCompile(`^\*?[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*$`)
+
+func safeTypeName(name string) bool { return len(name) <= 128 && goTypeName.MatchString(name) }
+func safeFrameFilename(name string) string {
+	if filepath.IsAbs(name) || strings.HasPrefix(name, `\`) || (len(name) >= 2 && name[1] == ':') {
+		return ""
+	}
+	return name
 }

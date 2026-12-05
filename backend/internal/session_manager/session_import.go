@@ -6,19 +6,19 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/process"
 	"github.com/aoagents/agent-orchestrator/backend/internal/processalive"
@@ -57,7 +57,7 @@ func (m *Manager) importReplayedThrough(ctx context.Context, id domain.SessionID
 	}
 	conversation, err := store.ConversationForSession(ctx, id)
 	if err != nil {
-		return 0, fmt.Errorf("read the imported history boundary: %w", err)
+		return 0, errors.Errorf("read the imported history boundary: %w", err)
 	}
 	return conversation.LatestSequence, nil
 }
@@ -163,7 +163,7 @@ func (m *Manager) relocateImportedSession(ctx context.Context, rec domain.Sessio
 		Env:               maps.Clone(env),
 	})
 	if err != nil {
-		return rec, fmt.Errorf("%w: %w", importNotice("Orchestrator could not prepare this conversation for its workspace. See the Orchestrator daemon log for details."), agentlaunch.RedactError(err, env))
+		return rec, errors.Errorf("%w: %w", importNotice("Orchestrator could not prepare this conversation for its workspace. See the Orchestrator daemon log for details."), agentlaunch.RedactError(err, env))
 	}
 	if source.ResumeCwd == launchPath {
 		return rec, nil
@@ -193,7 +193,7 @@ func (m *Manager) importLaunch(ctx context.Context, operation string, rec domain
 	if source.ResumeCwd != "" {
 		pinned, err := pinnedImportLaunchPath(workspace, source.ResumeCwd)
 		if err != nil {
-			return rec, "", relaunchFailed("import launch directory", fmt.Errorf("%s %s: %w", operation, rec.ID, err))
+			return rec, "", relaunchFailed("import launch directory", errors.Errorf("%s %s: %w", operation, rec.ID, err))
 		}
 		launchPath = pinned
 	} else if source.WorkingSubdir != "" {
@@ -204,7 +204,7 @@ func (m *Manager) importLaunch(ctx context.Context, operation string, rec domain
 	}
 	rec, err := m.relocateImportedSession(ctx, rec, launchPath, env)
 	if err != nil {
-		return rec, "", relaunchFailed("import relocation", fmt.Errorf("%s %s: %w", operation, rec.ID, err))
+		return rec, "", relaunchFailed("import relocation", errors.Errorf("%s %s: %w", operation, rec.ID, err))
 	}
 	return rec, launchPath, nil
 }
@@ -427,6 +427,23 @@ func claudeProcessLive(ctx context.Context, pid int, registeredAtMillis int64, v
 // live-session registry, and their ACP session/load does not refuse a second
 // writer. See importOwnedElsewhere.
 func writableTranscriptOwner(ctx context.Context, path string) bool {
+	return writableTranscriptOwnerMatching(ctx, path, func(_ context.Context, _ int, command string) bool {
+		for _, name := range importedProcessNames {
+			if name == "fx" {
+				if command == "fx" || command == "fx.exe" {
+					return true
+				}
+				continue
+			}
+			if strings.Contains(command, name) {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+func writableTranscriptOwnerMatching(ctx context.Context, path string, match func(context.Context, int, string) bool) bool {
 	if path == "" {
 		return false
 	}
@@ -434,18 +451,18 @@ func writableTranscriptOwner(ctx context.Context, path string) bool {
 	defer cancel()
 	out, _ := process.CommandContext(probeCtx, "lsof", "-F", "pcfa", "--", path).Output()
 	command := ""
+	pid := 0
 	for _, line := range strings.Split(string(out), "\n") {
 		if strings.HasPrefix(line, "p") {
 			command = ""
+			pid, _ = strconv.Atoi(line[1:])
 		}
 		if strings.HasPrefix(line, "c") {
 			command = strings.ToLower(line[1:])
 		}
 		if line == "aw" || line == "au" {
-			for _, name := range importedProcessNames {
-				if strings.Contains(command, name) {
-					return true
-				}
+			if match(probeCtx, pid, command) {
+				return true
 			}
 		}
 	}
@@ -468,7 +485,7 @@ func importGit(ctx context.Context, path string, args ...string) ([]byte, error)
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		return nil, fmt.Errorf("read source Git state: %w: %s", err, strings.TrimSpace(stderr.String()))
+		return nil, errors.Errorf("read source Git state: %w: %s", err, strings.TrimSpace(stderr.String()))
 	}
 	return out, nil
 }
@@ -479,7 +496,7 @@ func (m *Manager) prepareImportedWorkspace(ctx context.Context, rec domain.Sessi
 	}
 	agent, ok := m.agents.Agent(rec.Harness)
 	if !ok {
-		return rec, fmt.Errorf("no agent adapter for harness %q", rec.Harness)
+		return rec, errors.Errorf("no agent adapter for harness %q", rec.Harness)
 	}
 	source := rec.Metadata.ImportSource
 	deferSourceProbe := source.Prepared && rec.Metadata.WorkspacePath != "" &&
@@ -494,7 +511,7 @@ func (m *Manager) prepareImportedWorkspace(ctx context.Context, rec domain.Sessi
 			return rec, err
 		}
 		if available == ports.NativeSessionAvailabilityUnavailable {
-			return rec, fmt.Errorf("%w: %w", ports.ErrChatResumeFailed, importNotice("the original provider history is missing; restore it and retry"))
+			return rec, errors.Errorf("%w: %w", ports.ErrChatResumeFailed, importNotice("the original provider history is missing; restore it and retry"))
 		}
 	}
 	release := m.acquireWorkspaceGate(rec.ProjectID)
@@ -714,7 +731,7 @@ func (m *Manager) prepareImportedWorkspace(ctx context.Context, rec domain.Sessi
 		}
 		if copyFrom != "" {
 			if err := copyImportedWorkspace(ctx, copyFrom, ws.Path, overrides, importCopyMarker(ws.Path, rec.ID)); err != nil {
-				return rec, fmt.Errorf("copy original files: %w", err)
+				return rec, errors.Errorf("copy original files: %w", err)
 			}
 		}
 	}
@@ -879,12 +896,27 @@ func importChanges(ctx context.Context, repo string) ([]string, error) {
 	var paths []string
 	for _, path := range strings.Split(string(tracked)+string(untracked), "\x00") {
 		// A nested repository is listed as a directory.
-		if path != "" && !strings.HasSuffix(path, "/") {
+		if path != "" && !strings.HasSuffix(path, "/") && !importNativeDatabasePath(path) {
 			paths = append(paths, filepath.FromSlash(path))
 		}
 	}
 	slices.Sort(paths)
 	return slices.Compact(paths), nil
+}
+
+// Native Crush databases are prepared separately, selecting one conversation.
+// Transferring the raw store would leak unrelated history and block preparation.
+func importNativeDatabasePath(path string) bool {
+	path = filepath.FromSlash(path)
+	if filepath.Base(filepath.Dir(path)) != ".crush" {
+		return false
+	}
+	switch filepath.Base(path) {
+	case "crush.db", "crush.db-wal", "crush.db-shm", "crush.db-journal":
+		return true
+	default:
+		return false
+	}
 }
 
 // importFacts records each changed path as it is now; a path missing from the
@@ -1017,7 +1049,9 @@ func copyImportedWorkspace(ctx context.Context, source, destination string, over
 		if err != nil {
 			return err
 		}
-		staged, err := importGit(ctx, state.source, "diff", "--cached", "--binary", "--full-index", "HEAD")
+		staged, err := importGit(ctx, state.source, "diff", "--cached", "--binary", "--full-index", "HEAD", "--", ".",
+			":(glob,exclude)**/.crush/crush.db", ":(glob,exclude)**/.crush/crush.db-wal",
+			":(glob,exclude)**/.crush/crush.db-shm", ":(glob,exclude)**/.crush/crush.db-journal")
 		if err != nil {
 			return err
 		}
@@ -1180,7 +1214,7 @@ func copyImportedWorkspace(ctx context.Context, source, destination string, over
 		cmd := process.CommandContext(ctx, "git", "-C", filepath.Join(destination, state.rel), "apply", "--cached", "--binary", "-")
 		cmd.Stdin = bytes.NewReader(state.staged)
 		if out, err := cmd.CombinedOutput(); err != nil {
-			return fmt.Errorf("preserve staged edits: %w: %s", err, out)
+			return errors.Errorf("preserve staged edits: %w: %s", err, out)
 		}
 	}
 	for _, before := range states {

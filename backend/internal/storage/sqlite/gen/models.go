@@ -1030,6 +1030,16 @@ type TelemetryLifetimeSession struct {
 	Count     int64
 }
 
+type TelemetryLifetimeWorkSession struct {
+	Singleton int64
+	Count     int64
+}
+
+type TelemetrySessionStateRollup struct {
+	Singleton int64
+	State     string
+}
+
 type TimestampRepairControl struct {
 	ID     int64
 	Paused int64

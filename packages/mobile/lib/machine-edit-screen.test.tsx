@@ -6,6 +6,8 @@ import type { Host } from "./hosts";
 const fixtures = vi.hoisted(() => ({
 	platform: { OS: "ios" },
 	findHost: vi.fn<(id: string) => Promise<Host | null>>(async () => null),
+	loadHosts: vi.fn<() => Promise<Host[]>>(async () => []),
+	routeKey: undefined as string | undefined,
 	activeHost: vi.fn<() => Promise<Host | null>>(async () => null),
 	save: vi.fn(async (): Promise<{ routeChanged: boolean; appearanceError?: Error }> => ({ routeChanged: false })),
 	reloadConfig: vi.fn(async () => {}),
@@ -25,6 +27,13 @@ const fixtures = vi.hoisted(() => ({
 	theme: { accent: "accent", bgBase: "base", bgElevated: "card", green: "green", highlight: "caret", red: "red", textPrimary: "ink", textSecondary: "gray", textTertiary: "dim" },
 }));
 
+vi.mock("./headerPill", async () => {
+	const React = await import("react");
+	return {
+		PillHeaderRight: ({ children }: { children?: React.ReactNode }) => children ?? null,
+		HeaderPillButton: ({ children, ...props }: { children?: React.ReactNode }) => React.createElement("HeaderPillButton", props, children),
+	};
+});
 vi.mock("expo-router", async () => {
 	const React = await import("react");
 	const host = (name: string) => ({ children, ...props }: { children?: React.ReactNode }) => React.createElement(name, props, children);
@@ -32,7 +41,7 @@ vi.mock("expo-router", async () => {
 	const navigation = { setOptions: fixtures.setPageOptions, getParent: () => ({ setOptions: fixtures.setSheetOptions }), dispatch: fixtures.dispatch };
 	return {
 		Stack: { Toolbar: Object.assign(host("StackToolbar"), { Button: host("StackToolbarButton"), View: host("StackToolbarView") }) },
-		useLocalSearchParams: () => ({ id: fixtures.routeId }),
+		useLocalSearchParams: () => ({ id: fixtures.routeId, key: fixtures.routeKey }),
 		useNavigation: () => navigation,
 		useRouter: () => router,
 	};
@@ -57,7 +66,14 @@ vi.mock("@expo/ui/swift-ui/modifiers", async () => {
 	return doubles.modifierDouble(doubles.swiftUIModifierNames);
 });
 vi.mock("./environmentActions", () => ({ saveEnvironmentMachine: fixtures.save }));
-vi.mock("./hosts", () => ({ activeHost: fixtures.activeHost, findHost: fixtures.findHost }));
+vi.mock("./hosts", () => ({
+	activeHost: fixtures.activeHost,
+	findHost: fixtures.findHost,
+	loadHosts: fixtures.loadHosts,
+	// The machine a stand-in route's key names, as lib/hosts resolves it.
+	followHostId: (held: { id: string; unidentifiedKey?: string }, stored: readonly Host[]) =>
+		held.id !== "" ? held.id : stored.find((host) => host.unidentifiedKey === held.unidentifiedKey)?.id ?? null,
+}));
 vi.mock("./store", () => ({
 	useApp: () => ({
 		hostStates: fixtures.hostStates,
@@ -101,6 +117,8 @@ beforeEach(() => {
 	fixtures.findHost.mockResolvedValue(a);
 	fixtures.canGoBack = true;
 	fixtures.routeId = "a";
+	fixtures.routeKey = undefined;
+	fixtures.loadHosts.mockReset();
 	fixtures.activeHost.mockResolvedValue(a);
 	// Counted per test: a save that fails in one must not count in the next.
 	for (const fn of Object.values(fixtures.haptics)) fn.mockClear();
@@ -179,6 +197,17 @@ describe("editing a machine", () => {
 		act(() => fixtures.preventRemove.callback?.({ data: { action } }));
 		expect(fixtures.dispatch).toHaveBeenCalledWith(action);
 		expect(fixtures.alert).not.toHaveBeenCalled();
+	});
+
+	// Opened at the stand-in route after the machine adopted an id: the key
+	// the route carries finds it at the id it has now.
+	it("edits a machine opened by its key after it adopted an id", async () => {
+		fixtures.routeId = "unidentified";
+		fixtures.routeKey = "key-a";
+		fixtures.findHost.mockResolvedValue(null);
+		fixtures.loadHosts.mockResolvedValue([{ ...a, unidentifiedKey: "key-a" }]);
+		await open();
+		expect(renderer!.root.findAllByType("EmptyState" as never)).toHaveLength(0);
 	});
 
 	// Settings opens a machine with no id yet (carried over from the
@@ -311,9 +340,12 @@ describe("an account machine", () => {
 });
 
 describe("saving on Android", () => {
-	it("labels the top app bar's icon-only save for TalkBack", async () => {
+	// A pill of its own over the clear bar, not a bare check on the frost.
+	it("saves from a labelled pill over the clear bar", async () => {
 		fixtures.platform.OS = "android";
 		await open();
-		expect(save().props).toMatchObject({ accessibilityLabel: "Save machine changes", disabled: true });
+		const pill = () => renderer!.root.findByType("HeaderPillButton" as never);
+		expect(pill().props).toMatchObject({ icon: "checkmark", label: "Save machine changes", disabled: true });
+		expect(renderer!.root.findAllByType("StackToolbarButton" as never)).toHaveLength(0);
 	});
 });

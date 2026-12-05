@@ -1224,6 +1224,7 @@ export interface paths {
         get?: never;
         put?: never;
         /** @description Publishes one of this session's committed artifact files as a share link, as finalizeArtifactShare publishes a local file: the same link limit (409 artifact_share_limit_reached), one link per file, and shareId to point an existing link at the file's current version. The link serves a copy of the file, so it outlives the session's file; unpublishing deletes only the copy. 404 when the caller is not a member of the organization or the session holds no file at path; 409 artifact_share_source_changed when the session's file is no longer the sha256 the caller was shown (inspect it again); 415 artifact_share_type_unsupported for a video the control plane does not serve, 413 artifact_share_video_too_large for one over its size limit, as for a local file (createArtifactShareUpload).
+         *     An HTML page's files go with it when files lists them: the images and other files the page refers to by relative path, which the caller finds in the page and the session's artifact list. Each listed file's current committed version is copied beside the page, and the link then serves exactly those files at their paths. A listed file the session no longer holds, a video the control plane does not serve and one over its size limit are left out and named in pageFiles; the page is still published. Without files, an active link keeps the files it has. A control plane that predates files answers 400 invalid_request to a request that lists them.
          *     Only a person publishes: the route accepts only a signed-in account session, the bearer token of every user route. Worker, sandbox and host credentials get 401, so a cloud session's agent cannot publish its own files. Only the person who created the session shares its files, under their own link limit: another member of the organization, who may read them, gets 403 artifact_share_not_owner, as does anyone for a session with no creator on record; a guest of a shared project gets 404. */
         post: operations["shareSessionArtifact"];
         delete?: never;
@@ -2812,7 +2813,9 @@ export interface paths {
          *     within the grace period) is on Free, which runs no billed sessions:
          *     creating or waking one answers 402 PLAN_REQUIRED. Usage counts every
          *     running billed session per minute. Plans lists what the organization
-         *     can buy, cheapest first, for self-serve organizations only.
+         *     can buy, cheapest first, for self-serve organizations only; a plan
+         *     also sold yearly carries that price as yearly, and billingInterval
+         *     says which one the organization pays.
          *      */
         get: operations["getOrgBilling"];
         put?: never;
@@ -3059,6 +3062,11 @@ export interface components {
             /** Format: date-time */
             currentPeriodEnd?: string;
             /**
+             * @description How often the organization's subscription renews. Absent without a subscription, and from control planes that do not report it; read absent as month.
+             * @enum {string}
+             */
+            billingInterval?: "month" | "year";
+            /**
              * Format: date-time
              * @description When a subscription set to cancel ends and the organization moves to Free.
              */
@@ -3120,6 +3128,27 @@ export interface components {
             interval: string;
             limits?: components["schemas"]["PlanLimits"];
             /** @description Days of free trial that a Checkout of this plan starts. Present only while the organization can still start a free trial. */
+            trialDays?: number;
+            yearly?: components["schemas"]["PlanOfferPrice"];
+        };
+        /** @description Another price the same plan is sold at, with the same limits: the
+         *     plan's yearly price. Present only when the deployment sells the plan
+         *     yearly. A Checkout with interval year subscribes at it; without this
+         *     price, a control plane refuses interval year. The price fields are
+         *     zero or empty when Stripe could not be read.
+         *      */
+        PlanOfferPrice: {
+            /** @description The Stripe price. */
+            id: string;
+            /**
+             * Format: int64
+             * @description In the currency's smallest unit, for the whole interval.
+             */
+            unitAmount: number;
+            currency: string;
+            /** @description year. */
+            interval: string;
+            /** @description Days of free trial that a Checkout at this price starts. Present only while the organization can still start a free trial of it. */
             trialDays?: number;
         };
         PutPushDeviceInput: {
@@ -5078,6 +5107,18 @@ export interface components {
             share: components["schemas"]["ArtifactShare"];
             /** @description True when publishing replaced the version of the document's existing link. */
             replaced: boolean;
+            pageFiles?: components["schemas"]["SessionArtifactSharePageFiles"];
+        };
+        /** @description What shareSessionArtifact did with the files its request listed; present only when it listed files. */
+        SessionArtifactSharePageFiles: {
+            /** @description How many files the link serves beside the page now. */
+            included: number;
+            /** @description The paths of listed videos left out because the control plane does not serve them. */
+            refusedVideos: string[];
+            /** @description The paths of listed videos left out for being over the control plane's size limit. */
+            tooLargeVideos: string[];
+            /** @description The paths of listed files left out because the session no longer holds them, or holds another version than the sha256 listed. */
+            missing: string[];
         };
         ArtifactShareList: {
             shares: components["schemas"]["ArtifactShare"][];
@@ -5205,6 +5246,16 @@ export interface components {
             access?: components["schemas"]["ArtifactShareAccess"];
             /** @description Emails to share the link with as it is published, as addArtifactShareGrants does. */
             emails?: string[];
+            /** @description The files the HTML page at path uses, to serve beside it. An empty list leaves the link no files; absent, an active link keeps the files it has. */
+            files?: components["schemas"]["SessionArtifactShareFile"][];
+        };
+        SessionArtifactShareFile: {
+            /** @description Where the link serves the file, relative to its root, as the page's relative reference resolves: no empty, "." or ".." segment, and not raw, _ao/ or a first segment starting with ~. */
+            path: string;
+            /** @description The file's path in the session's artifact directory, as SessionArtifact.path. */
+            artifactPath: string;
+            /** @description The file's committed version as the page's sharer listed it, as SessionArtifact.sha256. Only that version is copied: one the session committed again since is left out and named in missing. */
+            sha256: string;
         };
         /** @description A link someone else published and shared with the signed-in person, as their Artifacts list shows it. */
         SharedArtifact: {
@@ -5327,7 +5378,7 @@ export interface components {
             message: string;
             /** Format: date-time */
             at: string;
-            /** @description Redacted detail behind the error: operator detail for an organization's own (bring-your-own) compute, and the failed command's output for project_setup_failed. */
+            /** @description Redacted detail behind the error, shown to the session's organization members (never through a project share): operator detail for an organization's own (bring-your-own) compute, and on any compute the session's own workspace output the worker reports for project_setup_failed (the failed command's output), repository_checkout_failed (git's error, including a stash's, then each of the session's repositories' state: branch, an operation left in progress, lock files, commits not on origin, uncommitted changes), agent_start_failed and conversation_restore_failed. */
             detail?: string;
         };
         CreateSessionInput: {

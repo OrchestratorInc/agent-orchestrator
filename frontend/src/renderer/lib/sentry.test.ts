@@ -104,6 +104,23 @@ it("reports a broken onboarding action as an error titled by action and reason",
 	expect(capture.mock.calls.at(-1)?.[0].tags).not.toHaveProperty("target");
 });
 
+it("tags a failed onboarding install with its cause", () => {
+	captureOnboardingFailureToSentry("agent_install", "install_failed", "codex", "npm_missing");
+	expect(capture.mock.calls.at(-1)?.[0].tags).toMatchObject({ code: "agent_install:install_failed", target: "codex", cause: "npm_missing" });
+	// Only an install failure has one.
+	captureOnboardingFailureToSentry("agent_install", "lost_contact", "codex", "npm_missing");
+	expect(capture.mock.calls.at(-1)?.[0].tags).not.toHaveProperty("cause");
+});
+
+it("tags a failed onboarding install with the method it ran", () => {
+	captureOnboardingFailureToSentry("agent_install", "install_failed", "opencode", "network", "winget");
+	expect(capture.mock.calls.at(-1)?.[0].tags).toMatchObject({ code: "agent_install:install_failed", target: "opencode", cause: "network", install_method: "winget" });
+	captureOnboardingFailureToSentry("agent_install", "interrupted", "codex", undefined, "npm");
+	expect(capture.mock.calls.at(-1)?.[0].tags).toMatchObject({ code: "agent_install:interrupted", install_method: "npm" });
+	captureOnboardingFailureToSentry("gh_install", "install_failed", "gh");
+	expect(capture.mock.calls.at(-1)?.[0].tags).not.toHaveProperty("install_method");
+});
+
 it("does not report onboarding setup states", () => {
 	for (const reason of ["not_signed_in", "unsupported", "documentation"] as const) captureOnboardingFailureToSentry("agent_sign_in", reason);
 	expect(capture).not.toHaveBeenCalled();
@@ -140,4 +157,28 @@ it("forwards a cause code and drops overlong text at the IPC boundary", () => {
 		message: "",
 		tags: expect.objectContaining({ error_code: "WORKSPACE_NO_READY_REPOS", code: "WINDOW_ERROR" }),
 	}));
+});
+
+it("forwards every app frame and bounds cyclic and deep causes", () => {
+ const error = new Error("private");
+ error.stack = "Error\n" + Array.from({length: 20}, (_, i) => ` at app://renderer/assets/app-abcdefgh.js:${i+1}:1`).join("\n");
+ const cause = new TypeError("private cause");
+ Object.assign(error, { cause });
+ captureExceptionToSentry(error, { unhandled: true });
+ expect(capture.mock.calls.at(-1)?.[0].exception.frames).toHaveLength(20);
+ expect(capture.mock.calls.at(-1)?.[0].exception.causes).toHaveLength(1);
+ Object.assign(cause, { cause: error });
+ captureExceptionToSentry(error, { unhandled: true });
+ expect(capture.mock.calls.at(-1)?.[0].exception.causes.length).toBeLessThanOrEqual(5);
+ let deep = new Error("root");
+ for (let i = 0; i < 10; i++) deep = Object.assign(new Error("outer"), { cause: deep });
+ captureExceptionToSentry(deep, { unhandled: true });
+ expect(capture.mock.calls.at(-1)?.[0].exception.causes).toHaveLength(5);
+});
+
+it.each(["no_error_object", "no_stack", "no_app_frames"])("records frame loss: %s", (reason) => {
+ const error = reason === "no_error_object" ? "private" : new Error("private");
+ if (error instanceof Error) error.stack = reason === "no_stack" ? "" : "Error\n at chrome-extension://private/x.js:1:1";
+ captureExceptionToSentry(error, { unhandled: true });
+ expect(capture.mock.calls.at(-1)?.[0].tags.frame_loss).toBe(reason);
 });

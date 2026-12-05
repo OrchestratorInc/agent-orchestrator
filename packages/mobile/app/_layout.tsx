@@ -23,6 +23,7 @@ import { UpdateScreen } from "../lib/UpdateScreen";
 import { UpdateRouteKeeper } from "../lib/UpdateRouteKeeper";
 import { StoreUpdateManager } from "../lib/StoreUpdateManager";
 import { boardTitle } from "../lib/board-tabs";
+import { pillHeaderOptions } from "../lib/headerPill";
 import { GLASS_HEADER_OPTIONS, stackScreenOptions } from "../lib/stackScreenOptions";
 import { AppProvider } from "../lib/store";
 import { CloudProvider } from "../lib/cloud/CloudProvider";
@@ -30,6 +31,7 @@ import { appFonts } from "../lib/appFonts";
 import { symbolFonts } from "../lib/symbolFonts";
 import { ThemeProvider, useTheme, useThemeState } from "../lib/ThemeProvider";
 import { loadThemeSettings, type ThemeSettings } from "../lib/themeStore";
+import { loadBoardSections } from "../lib/boardSectionsStore";
 import { sheetCornerRadius } from "../lib/tokens";
 
 // Sheet routes, and how tall each is allowed to be.
@@ -107,12 +109,14 @@ export default function RootLayout() {
 	const fontsSettled = fontsReady || fontError != null;
 	// The stored theme is read under the splash too, for the same reason as the
 	// fonts: the first frame should already be the user's palette, not the default
-	// one swapped out a tick later. The read never rejects (each half falls back
-	// to its default), so it cannot hold the splash forever.
+	// one swapped out a tick later. The board's folded sections come in with it,
+	// so a folded Pinned is not drawn open and then snapped shut. Neither read
+	// rejects (each falls back to its default), so they cannot hold the splash
+	// forever.
 	const [themeSettings, setThemeSettings] = useState<ThemeSettings | null>(null);
 	useEffect(() => {
 		let active = true;
-		void loadThemeSettings().then((settings) => {
+		void Promise.all([loadThemeSettings(), loadBoardSections()]).then(([settings]) => {
 			if (active) setThemeSettings(settings);
 		});
 		return () => {
@@ -258,7 +262,8 @@ function Shell() {
 				{/* A page pushed over the tabs, laid out as a conversation that has
 				    not begun: its settings sit above the composer at the bottom, and
 				    starting the task replaces it with that conversation. */}
-				<Stack.Screen name="spawn" options={{ title: "New task", ...GLASS_HEADER_OPTIONS }} />
+				{/* Android: the chat's pill bar over its frost, as Settings has. */}
+				<Stack.Screen name="spawn" options={{ title: "New task", ...GLASS_HEADER_OPTIONS, ...pillHeaderOptions() }} />
 				{/* A page pushed over the board, like Settings. */}
 				<Stack.Screen name="notifications" options={{ headerShown: false, title: "Notifications", contentStyle: { backgroundColor: t.bgBase } }} />
 				{/* The page renames itself to the project once it loads. */}

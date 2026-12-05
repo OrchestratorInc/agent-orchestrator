@@ -15,9 +15,9 @@ const fixtures = vi.hoisted(() => ({
 	signOut: vi.fn(async () => {}),
 	clearAccountHosts: vi.fn(async () => {}),
 	reloadConfig: vi.fn(async (): Promise<unknown> => null),
-	hostStates: [] as { hostId: string; connection: "closed" | "connecting" | "open"; loading: boolean }[],
+	hostStates: [] as { hostId: string; reach: { phase: "unknown" | "connecting" | "connected" | "offline"; attempting: boolean }; connection: "closed" | "connecting" | "open"; loading: boolean }[],
 	platform: { OS: "android" },
-	hosts: [] as { id: string; name: string; endpoints: never[]; token: string; platform: string; lastConnected: number }[],
+	hosts: [] as { id: string; name: string; endpoints: never[]; token: string; platform: string; lastConnected: number; unidentifiedKey?: string }[],
 	theme: new Proxy({}, { get: () => "#000000" }),
 	config: null as { host: string; httpPort: string } | null,
 	pushStatus: { supported: true, granted: false, canAskAgain: true, registered: false },
@@ -91,7 +91,7 @@ vi.mock("./push", () => ({
 }));
 vi.mock("./store", () => ({
 	useApp: () => ({
-		config: fixtures.config, configured: false, selectedHostName: "Dev", connection: "closed", activeEndpoints: [],
+		config: fixtures.config, configured: false, selectedHostName: "Dev", reach: { phase: "offline", attempting: false }, connection: "closed", activeEndpoints: [],
 		hostStates: fixtures.hostStates, reloadConfig: fixtures.reloadConfig,
 	}),
 }));
@@ -180,7 +180,7 @@ describe("Settings", () => {
 	it("lists the fake machines after the real ones, without a page to open", async () => {
 		vi.stubGlobal("__DEV__", true);
 		fixtures.emulating = true;
-		fixtures.hostStates = [{ hostId: "emulated-1", name: "Gaming PC", connection: "closed", loading: false, appearance: { symbol: "desktop" } } as never];
+		fixtures.hostStates = [{ hostId: "emulated-1", name: "Gaming PC", reach: { phase: "offline" as const, attempting: false }, connection: "closed", loading: false, appearance: { symbol: "desktop" } } as never];
 		const root = await renderSettings();
 		expect(rowsOf(section(root, "Machines")).map((node) => node.props.label)).toEqual(["Dev", "Gaming PC", "Scan new code", "Add a machine"]);
 		// With a fake beside it, the real machine says it is the default.
@@ -229,9 +229,18 @@ describe("Settings", () => {
 		expect(fixtures.push).toHaveBeenCalledWith({ pathname: "/settings/machine/[id]", params: { id: "unidentified" } });
 	});
 
+	// It may adopt an id while Settings stays open with the list read before:
+	// the key tells its page which saved machine the stand-in route means.
+	it("sends the key of a machine that has no id yet with its page", async () => {
+		fixtures.hosts = [{ ...DEV, id: "", unidentifiedKey: "key-dev" }];
+		const root = await renderSettings();
+		act(() => row(root, "Dev").props.onPress());
+		expect(fixtures.push).toHaveBeenCalledWith({ pathname: "/settings/machine/[id]", params: { id: "unidentified", key: "key-dev" } });
+	});
+
 	it("marks the default only beside another machine, and names it on its repair row", async () => {
 		fixtures.hosts = [DEV, LAB];
-		fixtures.hostStates = [{ hostId: "lab", connection: "open", loading: false }];
+		fixtures.hostStates = [{ hostId: "lab", reach: { phase: "connected" as const, attempting: false }, connection: "open", loading: false }];
 		const root = await renderSettings();
 		expect(row(root, "Dev").props).toMatchObject({ status: "Unreachable · Default", tone: "bad" });
 		expect(row(root, "Lab").props).toMatchObject({ status: "Connected", tone: "good" });

@@ -4,11 +4,12 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -252,7 +253,7 @@ func (s *Service) switchProviderAgent(ctx context.Context, id domain.SessionID, 
 	if err != nil {
 		return err
 	} else if !found {
-		return fmt.Errorf("switch %s: %w", id, ports.ErrSessionNotFound)
+		return errors.Errorf("switch %s: %w", id, ports.ErrSessionNotFound)
 	} else if domain.NormalizeSessionMode(stored.Mode) == domain.SessionModeTUI && s.terminalSwitcher != nil {
 		// One builder writes the note for both UIs.
 		started := time.Now()
@@ -403,7 +404,7 @@ func (s *Service) switchProviderAgent(ctx context.Context, id domain.SessionID, 
 	}
 	stopStarted := time.Now()
 	if err := source.closeForBranchHandoff(operationCtx); err != nil {
-		if err = fmt.Errorf("stop source provider: %w", err); source.State() == ports.ChatControllerStopped {
+		if err = errors.Errorf("stop source provider: %w", err); source.State() == ports.ChatControllerStopped {
 			return restore(err)
 		}
 		return err
@@ -485,7 +486,7 @@ func (s *Service) switchProviderAgent(ctx context.Context, id domain.SessionID, 
 	targetStarted := time.Now()
 	target, err := s.startLocked(operationCtx, targetCfg)
 	if err != nil {
-		return fmt.Errorf("start target provider: %w", restore(err))
+		return errors.Errorf("start target provider: %w", restore(err))
 	}
 	source.completeBranchHandoff()
 	abortSource = false

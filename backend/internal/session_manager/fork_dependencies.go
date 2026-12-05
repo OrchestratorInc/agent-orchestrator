@@ -2,11 +2,12 @@ package sessionmanager
 
 import (
 	"context"
-	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // forkDependencyDirs are the dependency folders a fork clones from its

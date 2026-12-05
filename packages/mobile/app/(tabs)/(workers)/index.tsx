@@ -44,6 +44,7 @@ import {
 	workerProjectOptions,
 } from "../../../lib/worker-controls";
 import { space } from "../../../lib/tokens";
+import { reachIsLoading } from "../../../lib/machineConnection";
 
 export { RouteErrorBoundary as ErrorBoundary } from "../../../lib/RouteErrorBoundary";
 
@@ -67,9 +68,9 @@ export default function FleetScreen() {
 	const cloudFailed = Boolean(cloud) && !cloudSessionsLoaded && Boolean(cloudSessionsError);
 	// Cloud workers on this board refresh at the live rate while it is in front.
 	useFocusEffect(useCallback(() => watchCloud(), [watchCloud]));
-	const fleetLoading = hostStates.length ? hostStates.some((host) => host.loading) : loading;
+	const fleetLoading = hostStates.length ? hostStates.some((host) => reachIsLoading(host.reach)) : loading;
 	const fleetError = hostStates.length > 1
-		? hostStates.every((host) => host.connection === "closed" && !host.loading)
+		? hostStates.every((host) => host.reach.phase === "offline")
 		: Boolean(error);
 	const unreadCount = (hostStates.length > 1
 		? hostStates.reduce((count, host) => count + host.notificationsUnread, 0)
@@ -158,7 +159,7 @@ export default function FleetScreen() {
 		: inlineFinishedAt;
 	const selectEnvironment = useCallback((environmentId: string) => {
 		// Resolve both selectors in one React event. Letting the project reset in the
-		// effect below creates an intermediate empty board and a second remount.
+		// effect below creates an intermediate empty board and a second board change.
 		setWorkerEnvironmentId(environmentId);
 		setWorkerProjectId((projectId) => workerProjectForEnvironment(allProjects, environmentId, projectId));
 	}, [allProjects]);
@@ -217,7 +218,7 @@ export default function FleetScreen() {
 	const emptyView = unpaired ? "unpaired"
 		: resolving || (!selectedHost && fleetLoading && allSessions.length === 0 && !cloudReady) || (cloudInView && cloudLoading) ? "loading"
 			: cloudInView && cloudFailed ? "cloud"
-			: selectedHost && selectedHost.connection !== "open" ? "machine"
+			: selectedHost && selectedHost.reach.phase !== "connected" ? "machine"
 				: fleetError && !cloud ? "error"
 					: workerProjectId !== ALL_WORKER_PROJECTS ? "project"
 						: workerEnvironmentId !== ALL_WORKER_ENVIRONMENTS ? "environment"
@@ -241,9 +242,8 @@ export default function FleetScreen() {
 		? null
 		: <FreshnessLine hostId={boardEmpty ? undefined : lineHostId} onRetry={retry} />;
 	// The title's accessory: under the large title on iOS, pinned under the bar
-	// on Android. The Android bar is solid rather than frosted: the frost's tail
-	// lay over the machine chips and dimmed them at rest.
-	const largeTitle = useLargeTitle(boardTitle("(workers)"), undefined, { accessory: unpaired ? null : freshnessLine, backdrop: "solid", resetKey: boardIdentityKey });
+	// on Android.
+	const largeTitle = useLargeTitle(boardTitle("(workers)"), undefined, { accessory: unpaired ? null : freshnessLine, resetKey: boardIdentityKey });
 	const listHeader = unpaired ? largeTitle.header : (
 		<>
 			{largeTitle.header}
@@ -266,9 +266,10 @@ export default function FleetScreen() {
 			    tracking a view that was gone, so it stayed expanded over the rows. */}
 			<WorkerBoardList
 				onScroll={largeTitle.onScroll}
-				key={boardIdentityKey}
-				// Held here, above the key, so the board rebuilt for a new filter
-				// starts its rows at the width the last board's rows measured.
+				// Not keyed by the filters: rows on both boards stay as they are,
+				// and the board starts over for a new identity (see identityKey).
+				// Held here so the rows a new filter adds start at the width the
+				// board's rows measured.
 				rowWidths={rowWidths}
 				sessions={projectSessions}
 				archiveSources={archiveSources}
