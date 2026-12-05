@@ -16,7 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
+	"sync"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
@@ -87,22 +87,26 @@ func (d *Dispatcher) Save(c Config) error {
 	if err := os.MkdirAll(d.dataDir, 0o700); err != nil {
 		return err
 	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	cur, set, _ := load(d.dataDir)
 	if err := hookutil.AtomicWriteFile(path(d.dataDir), raw, 0o600); err != nil {
 		return err
 	}
 	if !set || cur != c {
-		d.gen.Add(1)
+		d.gen++
 	}
 	return nil
 }
 
 // Remove deletes the saved webhook.
 func (d *Dispatcher) Remove() error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	if err := os.Remove(path(d.dataDir)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	d.gen.Add(1)
+	d.gen++
 	return nil
 }
 
@@ -148,7 +152,8 @@ type Dispatcher struct {
 	client  *http.Client
 	retries []time.Duration
 	agent   chan Payload
-	gen     atomic.Uint64
+	mu      sync.Mutex
+	gen     uint64
 }
 
 // NewDispatcher builds a dispatcher that reads the webhook from dataDir.
@@ -238,8 +243,10 @@ func (d *Dispatcher) Run(ctx context.Context, events <-chan domain.NotificationE
 
 func (d *Dispatcher) send(ctx context.Context, p Payload) {
 	p.HostID = d.hostID
-	gen := d.gen.Load()
+	d.mu.Lock()
+	gen := d.gen
 	cfg, set, err := load(d.dataDir)
+	d.mu.Unlock()
 	if err != nil {
 		d.log.Warn("webhook not loaded", "err", err)
 		return
@@ -268,7 +275,10 @@ func (d *Dispatcher) deliver(ctx context.Context, cfg Config, gen uint64, p Payl
 			return
 		case <-time.After(d.retries[attempt]):
 		}
-		if d.gen.Load() != gen {
+		d.mu.Lock()
+		changed := d.gen != gen
+		d.mu.Unlock()
+		if changed {
 			return
 		}
 	}

@@ -201,20 +201,23 @@ func TestARetryStopsWhenTheWebhookIsRemovedOrReplaced(t *testing.T) {
 		t.Run(change, func(t *testing.T) {
 			var d *Dispatcher
 			var same Config
+			var changed sync.Once
 			hits := make(chan string, 4)
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				hits <- r.Header.Get("Authorization")
-				switch change {
-				case "remove":
-					_ = d.Remove()
-				case "replace":
-					_ = d.Save(Config{URL: "https://new.example/hook", Key: "new"})
-				case "save the same values":
-					_ = d.Save(same)
-				default:
-					_ = d.Remove()
-					_ = d.Save(same)
-				}
+				changed.Do(func() {
+					switch change {
+					case "remove":
+						_ = d.Remove()
+					case "replace":
+						_ = d.Save(Config{URL: "https://new.example/hook", Key: "new"})
+					case "save the same values":
+						_ = d.Save(same)
+					default:
+						_ = d.Remove()
+						_ = d.Save(same)
+					}
+				})
 				w.WriteHeader(http.StatusServiceUnavailable)
 			}))
 			t.Cleanup(srv.Close)
