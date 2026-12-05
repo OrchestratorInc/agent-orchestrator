@@ -34,9 +34,14 @@ type fakeCloud struct {
 	routes       map[string]http.HandlerFunc
 	requests     []fakeRequest
 	exchanges    int
-	// exchangeStatus, when set, is how the token exchange fails.
+	// exchangeStatus, when set, is how the token exchange fails, with
+	// exchangeCode (default "unavailable").
 	exchangeStatus int
-	refreshes      int
+	exchangeCode   string
+	// authUnavailable answers every authenticated call, refresh and
+	// exchange 503 authentication_unavailable, as when WorkOS cannot be asked.
+	authUnavailable bool
+	refreshes       int
 }
 
 type fakeRequest struct {
@@ -122,6 +127,14 @@ func (f *fakeCloud) serve(w http.ResponseWriter, r *http.Request) {
 	f.mu.Unlock()
 	r.Body = io.NopCloser(strings.NewReader(string(body)))
 
+	f.mu.Lock()
+	unavailable := f.authUnavailable && !strings.HasPrefix(r.URL.Path, "/api/cloud/v1/artifact-files/")
+	f.mu.Unlock()
+	if unavailable {
+		fakeError(w, http.StatusServiceUnavailable, "authentication_unavailable", nil)
+		return
+	}
+
 	if strings.HasPrefix(r.URL.Path, "/api/cloud/v1/auth/cli/") {
 		f.mu.Lock()
 		defer f.mu.Unlock()
@@ -140,7 +153,7 @@ func (f *fakeCloud) serve(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if f.exchangeStatus != 0 {
-				fakeError(w, f.exchangeStatus, "unavailable", nil)
+				fakeError(w, f.exchangeStatus, or(f.exchangeCode, "unavailable"), nil)
 				return
 			}
 			f.exchanges++

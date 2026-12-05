@@ -324,7 +324,7 @@ func refreshCloudCLISession(ctx context.Context, auth cloudCLIAuth) (workOSDevic
 	var session workOSDeviceSession
 	err := workOSPost(ctx, client, "/user_management/authenticate", "application/x-www-form-urlencoded", strings.NewReader(form), &session)
 	if session.Error != "" {
-		return workOSDeviceSession{}, fmt.Errorf("your Orchestrator Cloud sign-in has ended (%s); run `ao cloud login`", session.Error)
+		return workOSDeviceSession{}, fmt.Errorf("your Orchestrator Cloud sign-in has ended (%s): %w", session.Error, errCloudSignedOut)
 	}
 	if err != nil {
 		return workOSDeviceSession{}, fmt.Errorf("refresh your Orchestrator Cloud sign-in: %w", err)
@@ -536,13 +536,19 @@ func (c *commandContext) refreshCLITokens(ctx context.Context, auth cloudCLIAuth
 	var pair cliTokenPair
 	err := c.cloudAPIClient(auth.CloudURL, nil).Call(ctx, "refreshCliToken", nil, nil, "", map[string]string{"refreshToken": auth.CLIRefreshToken}, &pair)
 	var apiErr *cloudapi.Error
+	// AO Cloud holds every refresh to WorkOS: 401 means the sign-in ended for
+	// good (revoked, reused, signed out on WorkOS, or no longer a member).
 	if errors.As(err, &apiErr) && apiErr.Status == http.StatusUnauthorized {
-		return cliTokenPair{}, fmt.Errorf("your Orchestrator Cloud sign-in has ended (%s): %w", or(apiErr.Code, "401"), errCloudSignedOut)
+		return cliTokenPair{}, fmt.Errorf("your Orchestrator Cloud sign-in has ended (%s: revoked, signed out, or no longer in the organization): %w", or(apiErr.Code, "401"), errCloudSignedOut)
 	}
 	// CLI sign-ins were turned off (a rollback): this one cannot be renewed,
 	// and `ao cloud login` signs in again the way this AO Cloud supports.
 	if cliAuthUnavailable(err) {
 		return cliTokenPair{}, fmt.Errorf("this Orchestrator Cloud has CLI sign-ins turned off (%s): %w", or(apiErr.Code, "404"), errCloudSignedOut)
+	}
+	// WorkOS could not be asked: the sign-in stands, try again shortly.
+	if authUnavailable(err) {
+		return cliTokenPair{}, authUnavailableError{err}
 	}
 	if err != nil {
 		return cliTokenPair{}, fmt.Errorf("refresh your Orchestrator Cloud sign-in: %w", err)

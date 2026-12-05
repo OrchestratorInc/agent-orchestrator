@@ -46,6 +46,13 @@ lock. If a copy of an old refresh token is ever used again, Orchestrator Cloud
 signs that whole sign-in out, so a stolen copy and the real one cannot both
 work; the CLI then asks you to sign in again (exit 3).
 
+Orchestrator Cloud also checks every sign-in with WorkOS as it is used. If you
+leave the organization, your account is deleted, or you sign out of WorkOS
+everywhere, the CLI sign-in ends for good and the CLI asks you to run `ao cloud
+login` (exit 3). If WorkOS cannot be asked for a moment, the CLI says
+"Orchestrator Cloud can't confirm your sign-in right now; try again shortly"
+(exit 1) and keeps your sign-in.
+
 `ao cloud logout` signs the CLI out on Orchestrator Cloud and forgets it here.
 `ao cloud cli-sessions ls` lists your CLI sign-ins on every machine, and `ao cloud
 cli-sessions revoke <id>` signs one out.
@@ -61,8 +68,9 @@ tokens are turned off later, the next renewal asks you to run `ao cloud login`
 
 #### Confirming your sign-in
 
-Making a service key, changing limits, invitations and role changes
-need a sign-in confirmed in the last few minutes, as GitHub's sudo mode does.
+Making a service key, changing limits, inviting people and changing roles need
+a WorkOS sign-in from the last 10 minutes, as GitHub's sudo mode does (revoking a
+key does not).
 When Orchestrator Cloud answers 403 `REAUTH_REQUIRED`, the CLI prints why (for
 example "Creating a service key needs you to confirm your sign-in."), runs the
 same code sign-in as `ao cloud login`, and sends that one request again with the
@@ -90,9 +98,13 @@ command uses the key, whatever sign-in the machine has (as `GH_TOKEN` works for
   belong to the person who made it and record the key;
 - cannot manage keys, members, billing, limits or organization settings, or
   change a project's environment (AO Cloud answers 403 `SERVICE_KEY_FORBIDDEN`,
-  exit 1);
+  exit 1), or a project's admin settings (Setup and Cleanup, rules, repositories,
+  start and working folder, intake: 403 `ORG_ADMIN_REQUIRED`, exit 3, as for a
+  member);
 - expires after 1 to 365 days (90 by default), and `ao cloud key revoke <id>`
-  stops it at once;
+  stops it at once. It also stops when its creator leaves the organization or is
+  no longer an owner or admin; automations saved with it then fail with
+  `SERVICE_KEY_REVOKED` and turn off;
 - can carry its own limits (`--max-sessions`, `--max-minutes-per-day`) on top
   of the organization's.
 

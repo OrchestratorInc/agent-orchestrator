@@ -76,33 +76,52 @@ func (cc *cloudCLI) doKey(ctx context.Context, method, path, idempotencyKey stri
 	err = conn.client.Do(ctx, method, path, nil, idempotencyKey, body, out)
 	var apiErr *cloudapi.Error
 	if errors.As(err, &apiErr) && apiErr.Status == http.StatusForbidden && apiErr.Code == reauthRequiredCode {
-		return cc.reauthAndRetry(ctx, conn, method, path, idempotencyKey, body, out)
+		action, ok := reauthAction(method, path)
+		if !ok {
+			return needsUser(err)
+		}
+		return cc.reauthAndRetry(ctx, conn, action, method, path, idempotencyKey, body, out)
 	}
 	return cloudCallError(err)
 }
 
-// reauthRequiredCode is AO Cloud's answer to a sensitive change (a service
-// key, limits, invitations, roles) made with a CLI token or a service key:
-// it needs a WorkOS sign-in confirmed in the last few minutes (sudo mode).
+// reauthRequiredCode is AO Cloud's 403 for a sensitive change made without a
+// WorkOS access token issued in the last 10 minutes (sudo mode, as GitHub's):
+// an aoc_ CLI token, or an older WorkOS token, always gets it. A service key
+// gets SERVICE_KEY_FORBIDDEN there instead.
 const reauthRequiredCode = "REAUTH_REQUIRED"
 
-// reauthActions names the sensitive changes for the confirmation prompt.
-var reauthActions = map[string]string{
-	"createServiceKey": "Creating a service key",
-	"revokeServiceKey": "Revoking a service key",
-	"putOrgLimits":     "Changing the organization's limits",
+// reauthRoutes are the changes AO Cloud holds to sudo mode, with the words
+// the confirmation prompt uses. Revoking a key is not one of them.
+var reauthRoutes = []struct {
+	method string
+	path   *regexp.Regexp
+	action string
+}{
+	{http.MethodPost, regexp.MustCompile(`^/api/cloud/v1/orgs/[^/]+/service-keys$`), "Creating a service key"},
+	{http.MethodPut, regexp.MustCompile(`^/api/cloud/v1/orgs/[^/]+/limits$`), "Changing the organization's limits"},
+	{http.MethodPost, regexp.MustCompile(`^/api/cloud/v1/orgs/[^/]+/invitations$`), "Inviting someone"},
+	{http.MethodPatch, regexp.MustCompile(`^/api/cloud/v1/orgs/[^/]+/members/[^/]+$`), "Changing a member's role"},
+}
+
+// reauthAction names a sudo-mode change, or reports that the request is not
+// one AO Cloud confirms sign-ins for.
+func reauthAction(method, path string) (string, bool) {
+	path, _, _ = strings.Cut(path, "?")
+	for _, route := range reauthRoutes {
+		if route.method == method && route.path.MatchString(path) {
+			return route.action, true
+		}
+	}
+	return "", false
 }
 
 // reauthAndRetry is sudo mode: a person confirms their sign-in with the
 // device flow, and the refused request is sent once more with that fresh
-// WorkOS access token. The token is used for this one request only and never
-// saved; no WorkOS refresh token is kept either. A service key, or a run with
-// no person at a terminal, cannot confirm and exits 3.
-func (cc *cloudCLI) reauthAndRetry(ctx context.Context, conn *cloudConn, method, path, idempotencyKey string, body, out any) error {
-	action := "This change"
-	if op, ok := cloudapi.MatchOperation(method, strings.SplitN(path, "?", 2)[0]); ok && reauthActions[op.ID] != "" {
-		action = reauthActions[op.ID]
-	}
+// WorkOS access token as the bearer. The token is used for this one request
+// only and never saved; no WorkOS refresh token is kept either. A service
+// key, or a run with no person at a terminal, cannot confirm and exits 3.
+func (cc *cloudCLI) reauthAndRetry(ctx context.Context, conn *cloudConn, action, method, path, idempotencyKey string, body, out any) error {
 	lower := strings.ToLower(action[:1]) + action[1:]
 	switch {
 	case conn.serviceKey:
@@ -425,4 +444,50 @@ func sessionArgs(validate cobra.PositionalArgs) cobra.PositionalArgs {
 		_, err := sessionIDArg(args[0])
 		return err
 	}
+}
+
+// authUnavailableCode is AO Cloud's 503 when it cannot confirm a sign-in or a
+// key with WorkOS and has no recent answer. Nothing was revoked: the CLI
+// keeps the sign-in and the person tries again.
+const authUnavailableCode = "authentication_unavailable"
+
+// authUnavailableText is what the CLI says for it.
+const authUnavailableText = "Orchestrator Cloud can't confirm your sign-in right now; try again shortly"
+
+func authUnavailable(err error) bool {
+	var apiErr *cloudapi.Error
+	return errors.As(err, &apiErr) && apiErr.Status == http.StatusServiceUnavailable && apiErr.Code == authUnavailableCode
+}
+
+// authUnavailableError says a 503 authentication_unavailable in words; it
+// exits 1, and nothing signs out or deletes the saved sign-in for it.
+type authUnavailableError struct{ err error }
+
+func (e authUnavailableError) Error() string { return authUnavailableText + " (" + e.err.Error() + ")" }
+func (e authUnavailableError) Unwrap() error { return e.err }
+
+// orgAdminRequiredCode is AO Cloud's 403 for a change only an owner or admin
+// may make: a project's admin settings (Setup and Cleanup, rules, repos,
+// start and working folder, intake), keys, limits. For a service key its
+// message says a key acts with member rights.
+const orgAdminRequiredCode = "ORG_ADMIN_REQUIRED"
+
+// adminRequiredError puts AO Cloud's own words first, then who can make the
+// change, then the code and request id.
+type adminRequiredError struct{ apiErr *cloudapi.Error }
+
+func (e adminRequiredError) Unwrap() error { return e.apiErr }
+
+func (e adminRequiredError) Error() string {
+	text := or(strings.TrimSpace(e.apiErr.Message), "Only organization owners and admins can make this change.")
+	if strings.TrimSpace(os.Getenv(cloudAPIKeyEnv)) != "" {
+		text += " Run it without " + cloudAPIKeyEnv + ", signed in as an owner or admin."
+	} else {
+		text += " Ask an owner or admin to make it, or sign in as one with `ao cloud login`."
+	}
+	text += " (" + orgAdminRequiredCode
+	if e.apiErr.RequestID != "" {
+		text += ", request id " + e.apiErr.RequestID
+	}
+	return text + ")"
 }

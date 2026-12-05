@@ -209,16 +209,24 @@ func (c *commandContext) connectCloud(ctx context.Context, flags *cloudFlags, ne
 }
 
 // cloudCallError points a refused sign-in at `ao cloud login`. Answers a
-// person must act on (sign in, pick a plan, end a session or raise a limit)
-// exit 3.
+// person must act on (sign in, pick a plan, end a session or raise a limit,
+// ask an owner or admin) exit 3. AO Cloud unable to confirm a sign-in (503
+// authentication_unavailable) exits 1 and keeps it: nothing was revoked.
 func cloudCallError(err error) error {
 	var apiErr *cloudapi.Error
+	var unavailable authUnavailableError
 	switch {
+	case errors.As(err, &unavailable):
+		return err
+	case authUnavailable(err):
+		return authUnavailableError{err}
 	case errors.As(err, &apiErr) && apiErr.Status == http.StatusUnauthorized:
 		if strings.TrimSpace(os.Getenv(cloudAPIKeyEnv)) != "" {
-			return needsUser(fmt.Errorf("%w; %s is unknown, expired or revoked", err, cloudAPIKeyEnv))
+			return needsUser(fmt.Errorf("%w; %s is unknown, expired or revoked, or its creator is no longer an owner or admin", err, cloudAPIKeyEnv))
 		}
 		return needsUser(fmt.Errorf("%w; run `ao cloud login`", err))
+	case errors.As(err, &apiErr) && apiErr.Status == http.StatusForbidden && apiErr.Code == orgAdminRequiredCode:
+		return needsUser(adminRequiredError{apiErr})
 	case errors.As(err, &apiErr) && apiErr.Status == http.StatusPaymentRequired:
 		return needsUser(fmt.Errorf("%w; choose a plan with `ao cloud usage upgrade`", err))
 	case errors.As(err, &apiErr) && apiErr.Status == http.StatusTooManyRequests && limitRefusal(apiErr) != "":
@@ -316,6 +324,8 @@ func (c *commandContext) runCloudLogin(ctx context.Context, out io.Writer, flags
 		applyCLITokens(&auth, pair)
 	case cliAuthUnavailable(exchangeErr):
 		auth.CLIAuthCheckedAt = c.now()
+	case authUnavailable(exchangeErr):
+		return fmt.Errorf("%w; nothing was saved", authUnavailableError{exchangeErr})
 	default:
 		return fmt.Errorf("could not finish signing in to %s (%w); nothing was saved, run `ao cloud login` again", cloudURL, exchangeErr)
 	}

@@ -156,7 +156,10 @@ paths:
         with the WorkOS token as before. An aoc_ or aok_ bearer answers 401
         TOKEN_INVALID: only a WorkOS token can be exchanged. The aoc_ token
         carries the WorkOS organization of the token it was exchanged from;
-        for another WorkOS team organization, sign in again for it.
+        for another WorkOS team organization, sign in again for it. The
+        sign-in is also bound to that token's WorkOS session (sid): signing
+        out of WorkOS everywhere ends it. 503 authentication_unavailable
+        when WorkOS cannot be asked: retry; nothing was created.
       parameters:
         - $ref: "#/components/parameters/AOClient"
         - $ref: "#/components/parameters/AOClientVersion"
@@ -185,6 +188,8 @@ paths:
           $ref: "#/components/responses/CliAuthRateLimited"
         "404":
           $ref: "#/components/responses/CliAuthDisabled"
+        "503":
+          $ref: "#/components/responses/AuthenticationUnavailable"
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/auth/cli/refresh:
@@ -198,7 +203,13 @@ paths:
         already rotated answers 401 REFRESH_TOKEN_REUSED and revokes every
         token of that sign-in, as RFC 9700 describes: a stolen copy and the
         real one cannot both be used. An unknown, expired or revoked token
-        answers 401 TOKEN_INVALID.
+        answers 401 TOKEN_INVALID. Every refresh, like every use of an aoc_
+        token, is held to WorkOS (its answer cached about 5 minutes): a
+        person removed from the WorkOS organization, deleted, or whose
+        WorkOS session was revoked gets 401 TOKEN_INVALID, and the sign-in
+        is ended for good (sign in again). 503 authentication_unavailable
+        when WorkOS cannot be asked and there is no recent answer: retry;
+        nothing is revoked, so a client keeps the sign-in.
       requestBody:
         required: true
         content:
@@ -223,6 +234,8 @@ paths:
           $ref: "#/components/responses/CliAuthRateLimited"
         "404":
           $ref: "#/components/responses/CliAuthDisabled"
+        "503":
+          $ref: "#/components/responses/AuthenticationUnavailable"
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/auth/cli/revoke:
@@ -237,7 +250,9 @@ paths:
         access token in the Authorization header, and every token of the
         same sign-in stop working. Revoking a token that is already unknown,
         expired or revoked also answers 204, so `ao cloud logout` can always
-        finish.
+        finish. It leaves the automations the sign-in saved and the service
+        keys it made alone (revokeCliSession and a refresh-token reuse do
+        not).
       requestBody:
         required: false
         content:
@@ -283,7 +298,10 @@ paths:
     delete:
       operationId: revokeCliSession
       tags: [Auth]
-      description: Signs one of the caller's CLI sign-ins out, as revokeCliToken does.
+      description: >-
+        Signs one of the caller's CLI sign-ins out, as revokeCliToken does,
+        and, as a refresh-token reuse does, also turns off the automations
+        that sign-in saved and revokes the service keys it made.
       responses:
         "204":
           description: The sign-in is revoked.
@@ -1390,6 +1408,8 @@ paths:
                 properties:
                   project:
                     $ref: "#/components/schemas/Project"
+        "403":
+          $ref: "#/components/responses/ProjectAdminSettingsForbidden"
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/projects/{projectId}:
@@ -1464,6 +1484,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ProjectResponse"
+        "403":
+          $ref: "#/components/responses/ProjectAdminSettingsForbidden"
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/projects/{projectId}/environment:
@@ -1906,6 +1928,8 @@ paths:
                 properties:
                   project:
                     $ref: "#/components/schemas/Project"
+        "403":
+          $ref: "#/components/responses/ProjectAdminSettingsForbidden"
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/projects/scratch:
@@ -1958,6 +1982,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ProjectResponse"
+        "403":
+          $ref: "#/components/responses/ProjectAdminSettingsForbidden"
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/standalone-agents:
@@ -2289,6 +2315,9 @@ paths:
     post:
       operationId: createSession
       tags: [Sessions]
+      description: >-
+        Starts a session. An Idempotency-Key replay answers the same session
+        (201) and is not recorded or counted again.
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
@@ -6107,6 +6136,11 @@ paths:
     post:
       operationId: createWorkerChild
       tags: [Worker Orchestration]
+      description: >-
+        Starts a worker under this orchestrator. A worker of an orchestrator
+        a service key started runs as that key too: when the key is revoked
+        or expired, or its creator is no longer an owner or admin, this
+        answers 403 SERVICE_KEY_REVOKED and starts nothing.
       security:
         - workerAuth: []
       parameters:
@@ -6660,7 +6694,8 @@ paths:
         Sessions it starts belong to the key's creator and record the key
         (Session.createdVia). The secret is in this response only; the
         control plane keeps its SHA-256 digest and last 4 characters.
-        Organization owners and admins only.
+        Organization owners and admins only, signed in with WorkOS in the
+        last 10 minutes (sudo mode, see SudoModeForbidden).
       requestBody:
         required: true
         content:
@@ -6686,7 +6721,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "403":
-          $ref: "#/components/responses/ServiceKeyForbidden"
+          $ref: "#/components/responses/SudoModeForbidden"
         "404":
           $ref: "#/components/responses/CliAuthDisabled"
         default:
@@ -6701,7 +6736,7 @@ paths:
       description: >-
         Revokes a service key at once; calls with it answer 401
         TOKEN_INVALID. Revoking a revoked key also answers 204.
-        Organization owners and admins only.
+        Organization owners and admins only; no fresh sign-in is needed.
       responses:
         "204":
           description: The key is revoked.
@@ -6736,7 +6771,8 @@ paths:
       tags: [Billing]
       description: >-
         Replaces the organization's limits. Organization owners and admins
-        only. The control plane enforces them, with a service key's own
+        only, signed in with WorkOS in the last 10 minutes (sudo mode, see
+        SudoModeForbidden). The control plane enforces them, with a service key's own
         limits, when a session is created or resumed and when an
         orchestrator starts a worker: 429 ACTIVE_SESSION_LIMIT_REACHED or 429
         DAILY_MINUTES_LIMIT_REACHED (see ActiveSessionLimitReached).
@@ -6754,7 +6790,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/OrgLimits"
         "403":
-          $ref: "#/components/responses/ServiceKeyForbidden"
+          $ref: "#/components/responses/SudoModeForbidden"
         "404":
           $ref: "#/components/responses/OrgLimitsDisabled"
         default:
@@ -7353,7 +7389,32 @@ components:
         outside its organization on everything but GET /me, GET
         /me/agent-accounts and GET /me/providers. Every owner or admin
         check refuses it too (for example a project's environment answers
-        editable false with no values).
+        editable false with no values, and a project's admin-only settings
+        answer 403 ORG_ADMIN_REQUIRED).
+
+        aoc_ and aok_ tokens, and CLI refreshes, are held to WorkOS on every
+        use (its answer cached about 5 minutes). A person removed from the
+        WorkOS organization, deleted, or whose WorkOS session was revoked
+        gets 401 TOKEN_INVALID, and the CLI sign-in is ended for good: sign
+        in again. A CLI sign-in is bound to the WorkOS session (sid) it was
+        exchanged from, so signing out of WorkOS everywhere ends it. A
+        service key stops when its creator leaves or is no longer an owner
+        or admin. When WorkOS cannot be asked and there is no recent answer,
+        a request answers 503 authentication_unavailable
+        (AuthenticationUnavailable): retry; nothing is revoked.
+
+        Sudo mode, as GitHub's: four changes need a WorkOS access token
+        issued in the last 10 minutes as the bearer: POST
+        /orgs/{orgId}/service-keys (createServiceKey), PUT
+        /orgs/{orgId}/limits (putOrgLimits), POST /orgs/{orgId}/invitations
+        and PATCH /orgs/{orgId}/members/{userId}. An aoc_ token, or an older
+        WorkOS token, gets 403 REAUTH_REQUIRED (SudoModeForbidden); an aok_
+        key gets SERVICE_KEY_FORBIDDEN. Revoking a key does not need it.
+
+        Background work started as a service key (an automation run, issue
+        intake, a worker of an orchestrator the key started) is refused with
+        403 SERVICE_KEY_REVOKED once the key is revoked or expired or its
+        creator is no longer an owner or admin.
     workerAuth:
       type: apiKey
       in: header
@@ -7764,6 +7825,40 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/ErrorEnvelope"
+    SudoModeForbidden:
+      description: >-
+        A sensitive change (sudo mode, see bearerAuth). REAUTH_REQUIRED: the
+        bearer is not a WorkOS access token issued in the last 10 minutes;
+        an aoc_ CLI token always gets it. Sign in again with WorkOS (the
+        CLI runs its device sign-in) and retry this one request with the
+        new WorkOS access token as the bearer; a client never stores that
+        token. SERVICE_KEY_FORBIDDEN: an aok_ service key, which can never
+        make the change. ORG_ADMIN_REQUIRED: the caller is not an
+        organization owner or admin.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+    ProjectAdminSettingsForbidden:
+      description: >-
+        ORG_ADMIN_REQUIRED: the request sets a project's admin-only settings
+        (Setup and Cleanup commands, agent rules, repositories, start
+        folder, working folder or issue intake) and the caller is a member
+        or a service key, which acts with member rights; the message says
+        which. Only organization owners and admins, signed in, can.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+    AuthenticationUnavailable:
+      description: >-
+        authentication_unavailable: the control plane could not ask WorkOS
+        whether the sign-in or key still stands, and has no recent answer.
+        Retry shortly. Nothing was revoked: a client keeps its sign-in.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
     ActiveSessionLimitReached:
       description: >-
         The organization's own limits (getOrgLimits), or the calling service
@@ -7978,7 +8073,11 @@ components:
       required: [maxActiveSessions, maxSessionMinutesPerDay]
       description: >-
         An organization's own budget limits for scripts and the app alike,
-        on top of its plan. null is no extra limit; 0 allows none.
+        on top of its plan. null is no extra limit; 0 allows none. A
+        maxSessionMinutesPerDay set without maxActiveSessions comes with an
+        effective maxActiveSessions of 5 for the same scope (an organization
+        or a service key), so a 429 ACTIVE_SESSION_LIMIT_REACHED can show
+        limit 5 while this object still reads null.
       properties:
         maxActiveSessions:
           type: [integer, "null"]
@@ -10150,9 +10249,11 @@ components:
             or the create-session refusal's own code (such as
             agent_provider_required when the person it runs as has no valid
             credential for the harness, forbidden when they are no longer an
-            active member of the organization, or PLAN_REQUIRED when the
-            organization has no active plan). Clients show errorMessage for a
-            code they do not know.
+            active member of the organization, PLAN_REQUIRED when the
+            organization has no active plan, or SERVICE_KEY_REVOKED when the
+            service key the automation was saved with is revoked or expired,
+            or its creator is no longer an owner or admin). Clients show
+            errorMessage for a code they do not know.
         errorMessage:
           type: string
           description: The reason in words, for a person to read.
@@ -10265,8 +10366,8 @@ components:
             not count); a completed scheduled run resets it, and skipped and
             manual runs leave it. At 5
             the automation is turned off. A scheduled run refused with
-            agent_provider_required, forbidden or PLAN_REQUIRED turns it off
-            at once.
+            agent_provider_required, forbidden, PLAN_REQUIRED or
+            SERVICE_KEY_REVOKED turns it off at once.
         disabledReason:
           type: string
           description: >-
@@ -10277,7 +10378,11 @@ components:
             for the harness (agent_provider_required) or is no longer in the
             organization (forbidden), or because the organization has no
             active plan (PLAN_REQUIRED, whether it would start a new session
-            or wake a kept one), turns the automation off at once. Deleting
+            or wake a kept one), or because the service key it was saved with
+            is revoked or expired or its creator is no longer an owner or
+            admin (SERVICE_KEY_REVOKED), turns the automation off at once.
+            Ending the CLI sign-in it was saved with (revokeCliSession, or a
+            refresh-token reuse) turns it off as well. Deleting
             a project turns its automations off at once, with "Turned off:
             its project was deleted. Delete the automation, or move its
             prompt to another project."; such an automation can only be
