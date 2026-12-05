@@ -28,7 +28,8 @@ type DeviceInfo struct {
 	// device passes over for a phone.
 	Tablet bool
 	// BootID changes each time the device boots (a simulator's simctl
-	// lastUsedAt); empty when the provider cannot tell.
+	// lastUsedAt, an emulator's process id and start time); empty when the
+	// provider cannot tell.
 	BootID string
 }
 

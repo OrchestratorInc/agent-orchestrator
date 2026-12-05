@@ -232,6 +232,8 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersUpdateComputerUseRequest":                  "UpdateComputerUseRequest",
 	"ControllersUpdateCommitAttributionRequest":            "UpdateCommitAttributionRequest",
 	"ControllersUpdateSkillSharingRequest":                 "UpdateSkillSharingRequest",
+	"ControllersUpdateCanvasRequest":                       "UpdateCanvasRequest",
+	"ControllersUpdateBotsExperienceRequest":               "UpdateBotsExperienceRequest",
 	"ControllersUpdateSessionRetentionRequest":             "UpdateSessionRetentionRequest",
 	"ControllersUpdateAccountHandoffRequest":               "UpdateAccountHandoffRequest",
 	"ControllersConversationSnapshotResponse":              "ConversationSnapshotResponse",
@@ -311,6 +313,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersChatAgentPermissionModes":                  "ChatAgentPermissionModes",
 	"ControllersProviderSwitchResponse":                    "ProviderSwitchResponse",
 	"ControllersProviderSwitchRequest":                     "ProviderSwitchRequest",
+	"DomainProviderSwitchState":                            "ProviderSwitchState",
 	"ControllersSessionHistoryQuery":                       "SessionHistoryQuery",
 	"DomainHandoffTurn":                                    "SessionHistoryTurn",
 	"ControllersSessionHistoryResponse":                    "SessionHistoryResponse",
@@ -323,6 +326,21 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersSetConversationTitleResponse":              "SetConversationTitleResponse",
 	"ControllersSteerConversationRequest":                  "SteerConversationRequest",
 	"ControllersPublishRenderRequest":                      "PublishRenderRequest",
+	"ControllersCanvasFrame":                               "CanvasFrame",
+	"ControllersCanvasResponse":                            "CanvasResponse",
+	"ControllersCanvasFrameInput":                          "CanvasFrameInput",
+	"ControllersPutCanvasFramesRequest":                    "PutCanvasFramesRequest",
+	"ControllersPutCanvasFramesResponse":                   "PutCanvasFramesResponse",
+	"ControllersDeleteCanvasFramesRequest":                 "DeleteCanvasFramesRequest",
+	"ControllersCanvasFrameSourceResponse":                 "CanvasFrameSourceResponse",
+	"ControllersExportCanvasFramesRequest":                 "ExportCanvasFramesRequest",
+	"ControllersExportedCanvasFrame":                       "ExportedCanvasFrame",
+	"ControllersExportCanvasFramesResponse":                "ExportCanvasFramesResponse",
+	"ControllersCanvasElementRef":                          "CanvasElementRef",
+	"ControllersCanvasComment":                             "CanvasComment",
+	"ControllersAddCanvasCommentRequest":                   "AddCanvasCommentRequest",
+	"ControllersAddCanvasCommentResponse":                  "AddCanvasCommentResponse",
+	"ControllersResolveCanvasCommentsRequest":              "ResolveCanvasCommentsRequest",
 	"ControllersPublishRenderResponse":                     "PublishRenderResponse",
 	"ControllersRenderCheckRequest":                        "RenderCheckRequest",
 	"ControllersRenderCheckResponse":                       "RenderCheckResponse",
@@ -708,31 +726,23 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersShellTerminalEnvelope":                 "ShellTerminalEnvelope",
 	"ControllersOpenCodexAccountLoginTerminalResponse": "OpenCodexAccountLoginTerminalResponse",
 	"ControllersCodexAccountLoginTerminalResponse":     "CodexAccountLoginTerminalResponse",
-	// httpd/controllers — project cue wire envelopes
-	"ControllersCueIDParam":                 "CueIDParam",
-	"ControllersCueProjectIDParam":          "CueProjectIDParam",
-	"ControllersCueDefinitionRequest":       "CueDefinitionRequest",
-	"ControllersCueResponse":                "CueResponse",
-	"ControllersListCuesResponse":           "ListCuesResponse",
-	"ControllersInvokeCueRequest":           "InvokeCueRequest",
-	"ControllersInvokeCueResponse":          "InvokeCueResponse",
-	"ControllersCueEnvelope":                "CueEnvelope",
-	"ControllersAccessGrantResponse":        "AccessGrantResponse",
-	"ControllersWhoamiResponse":             "WhoamiResponse",
-	"ControllersAccessActionResponse":       "AccessActionResponse",
-	"ControllersListAccessActionsResponse":  "ListAccessActionsResponse",
-	"ControllersAccessActionDetailResponse": "AccessActionDetailResponse",
-	"ControllersAccessActionEnvelope":       "AccessActionEnvelope",
-	"ControllersAccessActionIDParam":        "AccessActionIDParam",
-	"ControllersAccessTokenResponse":        "AccessTokenResponse",
-	"ControllersListAccessTokensResponse":   "ListAccessTokensResponse",
-	"ControllersCreateAccessTokenRequest":   "CreateAccessTokenRequest",
-	"ControllersCreateAccessTokenResponse":  "CreateAccessTokenResponse",
-	"ControllersAccessTokenIDParam":         "AccessTokenIDParam",
+	"ControllersAccessGrantResponse":                   "AccessGrantResponse",
+	"ControllersWhoamiResponse":                        "WhoamiResponse",
+	"ControllersAccessActionResponse":                  "AccessActionResponse",
+	"ControllersListAccessActionsResponse":             "ListAccessActionsResponse",
+	"ControllersAccessActionDetailResponse":            "AccessActionDetailResponse",
+	"ControllersAccessActionEnvelope":                  "AccessActionEnvelope",
+	"ControllersAccessActionIDParam":                   "AccessActionIDParam",
+	"ControllersAccessCheckRequest":                    "AccessCheckRequest",
+	"ControllersAccessCheckTarget":                     "AccessCheckTarget",
+	"ControllersAccessCheckResponse":                   "AccessCheckResponse",
+	"ControllersAccessTokenResponse":                   "AccessTokenResponse",
+	"ControllersListAccessTokensResponse":              "ListAccessTokensResponse",
+	"ControllersCreateAccessTokenRequest":              "CreateAccessTokenRequest",
+	"ControllersCreateAccessTokenResponse":             "CreateAccessTokenResponse",
+	"ControllersAccessTokenIDParam":                    "AccessTokenIDParam",
 	// httpd/controllers — connector wire envelopes
 	"ControllersConnectorIDParam":                      "ConnectorIDParam",
-	"ControllersConnectorAvailabilityRequest":          "ConnectorAvailabilityRequest",
-	"ControllersConnectorAvailabilityResponse":         "ConnectorAvailabilityResponse",
 	"ControllersConnectorRequest":                      "ConnectorRequest",
 	"ControllersConnectorStatusDetail":                 "ConnectorStatusDetail",
 	"ControllersConnectorResponse":                     "ConnectorResponse",
@@ -751,6 +761,28 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersListConnectorProposalsResponse":        "ListConnectorProposalsResponse",
 	"ControllersApproveConnectorProposalRequest":       "ApproveConnectorProposalRequest",
 	"ControllersApproveConnectorProposalResponse":      "ApproveConnectorProposalResponse",
+	"ControllersBotIDParam":                            "BotIDParam",
+	"ControllersBotRepoRequest":                        "BotRepoRequest",
+	"ControllersCreateBotRequest":                      "CreateBotRequest",
+	"ControllersUpdateBotRequest":                      "UpdateBotRequest",
+	"ControllersReplaceBotReposRequest":                "ReplaceBotReposRequest",
+	"ControllersBotRepoResponse":                       "BotRepoResponse",
+	"ControllersBotResponse":                           "BotResponse",
+	"ControllersBotEnvelope":                           "BotEnvelope",
+	"ControllersListBotsResponse":                      "ListBotsResponse",
+	"DomainBotSettings":                                "BotSettings",
+	"DomainBotRepoSetup":                               "BotRepoSetup",
+	// httpd/controllers — bot folder wire envelopes
+	"ControllersBotFolderPathRequest":      "BotFolderPathRequest",
+	"ControllersInitBotFolderRequest":      "InitBotFolderRequest",
+	"ControllersBotFolderGitHubRemote":     "BotFolderGitHubRemote",
+	"ControllersSetBotFolderRemoteRequest": "SetBotFolderRemoteRequest",
+	"ControllersBotFolderResponse":         "BotFolderResponse",
+	"ControllersBotFolderEnvelope":         "BotFolderEnvelope",
+	"ControllersBotRepoCheckEnvelope":      "BotRepoCheckEnvelope",
+	"ControllersBotRepoPlanEnvelope":       "BotRepoPlanEnvelope",
+	"ControllersBotRepoSetupEnvelope":      "BotRepoSetupEnvelope",
+	"ControllersBotRepoSetupStreamEvent":   "BotRepoSetupStreamEvent",
 	// httpd/controllers — PR wire envelopes
 	"ControllersMergePRRequest":             "MergePRRequest",
 	"ControllersPRStackLayerResponse":       "PRStackLayerResponse",
@@ -809,6 +841,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	// httpd/controllers: mobile wire envelopes
 	"ControllersMobileStatusResponse":             "MobileStatusResponse",
 	"ControllersSetBrowserRemoteAccessRequest":    "SetBrowserRemoteAccessRequest",
+	"ControllersSetUseTailscaleRequest":           "SetUseTailscaleRequest",
 	"MobilebridgeEndpoint":                        "MobileEndpoint",
 	"MobilebridgeTunnelStatus":                    "MobileTunnelStatus",
 	"ControllersIdentityResponse":                 "IdentityResponse",
@@ -991,7 +1024,8 @@ func operations() []operation {
 	ops = append(ops, deviceOperations()...)
 	ops = append(ops, paneOperations()...)
 	ops = append(ops, shellTerminalOperations()...)
-	ops = append(ops, cueOperations()...)
+	ops = append(ops, botOperations()...)
+	ops = append(ops, botFolderOperations()...)
 	ops = append(ops, connectorOperations()...)
 	ops = append(ops, systemOperations()...)
 	ops = append(ops, computerUseOperations()...)
@@ -1019,6 +1053,7 @@ func accessOperations() []operation {
 		{method: http.MethodGet, path: "/api/v1/access/whoami", id: "getAccessWhoami", tag: "access", summary: "Show who the daemon takes the caller to be, and its grant", resps: []respUnit{{http.StatusOK, controllers.WhoamiResponse{}}, {http.StatusUnauthorized, envelope.APIError{}}}},
 		{method: http.MethodGet, path: "/api/v1/access/actions", id: "listAccessActions", tag: "access", summary: "List the actions a caller with a grant can run", resps: []respUnit{{http.StatusOK, controllers.ListAccessActionsResponse{}}, {http.StatusUnauthorized, envelope.APIError{}}}},
 		{method: http.MethodGet, path: "/api/v1/access/actions/{actionId}", id: "getAccessAction", tag: "access", summary: "Show one catalog action with its input shape", pathParams: []any{controllers.AccessActionIDParam{}}, resps: []respUnit{{http.StatusOK, controllers.AccessActionEnvelope{}}, {http.StatusUnauthorized, envelope.APIError{}}, {http.StatusNotFound, envelope.APIError{}}}},
+		{method: http.MethodPost, path: "/api/v1/access/check", id: "checkAccess", tag: "access", summary: "Say whether the caller may run a call, without running it", reqBody: controllers.AccessCheckRequest{}, resps: []respUnit{{http.StatusOK, controllers.AccessCheckResponse{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusUnauthorized, envelope.APIError{}}, {http.StatusNotFound, envelope.APIError{}}}},
 		{method: http.MethodGet, path: "/api/v1/access/tokens", id: "listAccessTokens", tag: "access", summary: "List this machine's agent tokens", resps: append([]respUnit{{http.StatusOK, controllers.ListAccessTokensResponse{}}}, tokenErrors...)},
 		{method: http.MethodPost, path: "/api/v1/access/tokens", id: "createAccessToken", tag: "access", summary: "Create a named agent token with a grant", reqBody: controllers.CreateAccessTokenRequest{}, resps: append([]respUnit{{http.StatusCreated, controllers.CreateAccessTokenResponse{}}}, tokenErrors...)},
 		{method: http.MethodDelete, path: "/api/v1/access/tokens/{tokenId}", id: "revokeAccessToken", tag: "access", summary: "Revoke an agent token by id or name", pathParams: []any{controllers.AccessTokenIDParam{}}, resps: append([]respUnit{{http.StatusNoContent, nil}}, tokenErrors...)},
@@ -1948,9 +1983,31 @@ func shellTerminalOperations() []operation {
 			},
 		},
 		{
+			method: http.MethodPatch, path: "/api/v1/settings/canvas", id: "updateCanvas", tag: "settings",
+			summary: "Turn the design canvas (Developer mode) on or off for new chat sessions",
+			reqBody: controllers.UpdateCanvasRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.SettingsResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
 			method: http.MethodPatch, path: "/api/v1/settings/skill-sharing", id: "updateSkillSharing", tag: "settings",
 			summary: "Turn sharing the user's skills with every agent on or off",
 			reqBody: controllers.UpdateSkillSharingRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.SettingsResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPatch, path: "/api/v1/settings/bots-experience", id: "updateBotsExperience", tag: "settings",
+			summary: "Show or hide bots in the app",
+			reqBody: controllers.UpdateBotsExperienceRequest{},
 			resps: []respUnit{
 				{http.StatusOK, controllers.SettingsResponse{}},
 				{http.StatusBadRequest, envelope.APIError{}},
@@ -2756,94 +2813,6 @@ func shellTerminalOperations() []operation {
 	}
 }
 
-// cueOperations declares the project cue surface: reusable quick actions a
-// user defines per project and invokes through an agent session or normal shell terminal.
-func cueOperations() []operation {
-	return []operation{
-		{
-			method: http.MethodGet, path: "/api/v1/projects/{projectId}/cues", id: "listProjectCues", tag: "cues",
-			summary:    "List a project's cues in name order",
-			pathParams: []any{controllers.CueProjectIDParam{}},
-			resps: []respUnit{
-				{http.StatusOK, controllers.ListCuesResponse{}},
-				{http.StatusBadRequest, envelope.APIError{}},
-				{http.StatusInternalServerError, envelope.APIError{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
-		{
-			method: http.MethodPost, path: "/api/v1/projects/{projectId}/cues", id: "createCue", tag: "cues",
-			summary:    "Create a cue for a project",
-			pathParams: []any{controllers.CueProjectIDParam{}},
-			reqBody:    controllers.CueDefinitionRequest{},
-			resps: []respUnit{
-				{http.StatusCreated, controllers.CueEnvelope{}},
-				{http.StatusBadRequest, envelope.APIError{}},
-				{http.StatusRequestEntityTooLarge, envelope.APIError{}},
-				{http.StatusNotFound, envelope.APIError{}},
-				{http.StatusConflict, envelope.APIError{}},
-				{http.StatusInternalServerError, envelope.APIError{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
-		{
-			method: http.MethodGet, path: "/api/v1/cues/{cueId}", id: "getCue", tag: "cues",
-			summary:    "Get a cue",
-			pathParams: []any{controllers.CueIDParam{}},
-			resps: []respUnit{
-				{http.StatusOK, controllers.CueEnvelope{}},
-				{http.StatusBadRequest, envelope.APIError{}},
-				{http.StatusNotFound, envelope.APIError{}},
-				{http.StatusInternalServerError, envelope.APIError{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
-		{
-			method: http.MethodPatch, path: "/api/v1/cues/{cueId}", id: "updateCue", tag: "cues",
-			summary:    "Replace a cue's definition",
-			pathParams: []any{controllers.CueIDParam{}},
-			reqBody:    controllers.CueDefinitionRequest{},
-			resps: []respUnit{
-				{http.StatusOK, controllers.CueEnvelope{}},
-				{http.StatusBadRequest, envelope.APIError{}},
-				{http.StatusRequestEntityTooLarge, envelope.APIError{}},
-				{http.StatusNotFound, envelope.APIError{}},
-				{http.StatusConflict, envelope.APIError{}},
-				{http.StatusInternalServerError, envelope.APIError{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
-		{
-			method: http.MethodDelete, path: "/api/v1/cues/{cueId}", id: "deleteCue", tag: "cues",
-			summary:    "Delete a cue",
-			pathParams: []any{controllers.CueIDParam{}},
-			resps: []respUnit{
-				{http.StatusNoContent, nil},
-				{http.StatusBadRequest, envelope.APIError{}},
-				{http.StatusNotFound, envelope.APIError{}},
-				{http.StatusInternalServerError, envelope.APIError{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
-		{
-			method: http.MethodPost, path: "/api/v1/cues/{cueId}/invoke", id: "invokeCue", tag: "cues",
-			summary:    "Dispatch an agent cue to a session or send a command cue to a scoped shell terminal",
-			pathParams: []any{controllers.CueIDParam{}},
-			reqBody:    controllers.InvokeCueRequest{}, optionalReqBody: true,
-			resps: []respUnit{
-				{http.StatusOK, controllers.InvokeCueResponse{}},
-				{http.StatusBadRequest, envelope.APIError{}},
-				{http.StatusForbidden, envelope.APIError{}},
-				{http.StatusRequestEntityTooLarge, envelope.APIError{}},
-				{http.StatusNotFound, envelope.APIError{}},
-				{http.StatusConflict, envelope.APIError{}},
-				{http.StatusInternalServerError, envelope.APIError{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
-	}
-}
-
 func connectorOperations() []operation {
 	failures := func(extra ...int) []respUnit {
 		if !slices.Contains(extra, http.StatusConflict) {
@@ -2857,21 +2826,6 @@ func connectorOperations() []operation {
 	}
 	one := []any{controllers.ConnectorIDParam{}}
 	return []operation{
-		{
-			method: http.MethodGet, path: "/api/v1/connectors/availability", id: "getConnectorAvailability", tag: "connectors",
-			summary: "Report whether connectors and the agent session tools are on (the desktop app's Developer mode)",
-			resps:   []respUnit{{http.StatusOK, controllers.ConnectorAvailabilityResponse{}}, {http.StatusNotImplemented, envelope.APIError{}}},
-		},
-		{
-			method: http.MethodPut, path: "/api/v1/connectors/availability", id: "setConnectorAvailability", tag: "connectors",
-			summary: "Turn connectors and the agent session tools on or off; the desktop app sends its Developer mode, and they start off on every daemon boot",
-			reqBody: controllers.ConnectorAvailabilityRequest{},
-			resps: []respUnit{
-				{http.StatusOK, controllers.ConnectorAvailabilityResponse{}},
-				{http.StatusBadRequest, envelope.APIError{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
 		{
 			method: http.MethodGet, path: "/api/v1/connectors", id: "listConnectors", tag: "connectors",
 			summary: "List the connectors in name order",
@@ -3578,6 +3532,18 @@ func mobileOperations() []operation {
 				{http.StatusOK, controllers.MobileStatusResponse{}},
 				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusForbidden, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/mobile/tailscale", id: "setMobileUseTailscale", tag: "mobile",
+			summary: "Reach this computer from phones only through Tailscale HTTPS, or through Orchestrator's tunnel again",
+			reqBody: controllers.SetUseTailscaleRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.MobileStatusResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusForbidden, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
 			},
 		},
@@ -4305,6 +4271,129 @@ func sessionOperations() []operation {
 		{
 			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/artifact-events", id: "streamSessionArtifactChanges", tag: "sessions",
 			summary:    "Stream changes to the files in a session's artifact directory",
+			pathParams: []any{controllers.SessionIDParam{}},
+			resps: []respUnit{
+				{http.StatusOK, ""},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+			contentTypes: map[int]string{http.StatusOK: "text/event-stream"},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/canvas", id: "getSessionCanvas", tag: "sessions",
+			summary:    "Read a session's design canvas: the frames an agent drew and where they sit",
+			pathParams: []any{controllers.SessionIDParam{}},
+			resps: []respUnit{
+				{http.StatusOK, controllers.CanvasResponse{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/canvas/frames", id: "putSessionCanvasFrames", tag: "sessions",
+			summary:    "Create or update frames on a session's design canvas in one change",
+			pathParams: []any{controllers.SessionIDParam{}},
+			reqBody:    controllers.PutCanvasFramesRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.PutCanvasFramesResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/canvas/frames/delete", id: "deleteSessionCanvasFrames", tag: "sessions",
+			summary:    "Remove frames from a session's design canvas",
+			pathParams: []any{controllers.SessionIDParam{}},
+			reqBody:    controllers.DeleteCanvasFramesRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.CanvasResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/canvas/frames/{frameId}", id: "getSessionCanvasFrame", tag: "sessions",
+			summary:    "Serve a canvas frame's page as a sandboxed HTML document",
+			pathParams: []any{controllers.SessionIDParam{}, controllers.CanvasFrameIDParam{}},
+			resps: []respUnit{
+				{http.StatusOK, ""},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+			contentTypes: map[int]string{http.StatusOK: "text/html"},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/canvas/frames/{frameId}/source", id: "getSessionCanvasFrameSource", tag: "sessions",
+			summary:    "Read a canvas frame's page as the agent wrote it",
+			pathParams: []any{controllers.SessionIDParam{}, controllers.CanvasFrameIDParam{}},
+			resps: []respUnit{
+				{http.StatusOK, controllers.CanvasFrameSourceResponse{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/canvas/export", id: "exportSessionCanvasFrames", tag: "sessions",
+			summary:    "Keep canvas frames as session artifacts, one HTML file per frame",
+			pathParams: []any{controllers.SessionIDParam{}},
+			reqBody:    controllers.ExportCanvasFramesRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.ExportCanvasFramesResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/canvas/comments", id: "addSessionCanvasComment", tag: "sessions",
+			summary:    "Pin a comment on a frame of a session's design canvas",
+			pathParams: []any{controllers.SessionIDParam{}},
+			reqBody:    controllers.AddCanvasCommentRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.AddCanvasCommentResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/canvas/comments/resolve", id: "resolveSessionCanvasComments", tag: "sessions",
+			summary:    "Resolve comments on a session's design canvas, removing them",
+			pathParams: []any{controllers.SessionIDParam{}},
+			reqBody:    controllers.ResolveCanvasCommentsRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.CanvasResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/canvas/comments/sent", id: "markSessionCanvasCommentsSent", tag: "sessions",
+			summary:    "Mark comments on a session's design canvas as sent to the agent",
+			pathParams: []any{controllers.SessionIDParam{}},
+			reqBody:    controllers.ResolveCanvasCommentsRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.CanvasResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/canvas/events", id: "streamSessionCanvasChanges", tag: "sessions",
+			summary:    "Stream changes to a session's design canvas",
 			pathParams: []any{controllers.SessionIDParam{}},
 			resps: []respUnit{
 				{http.StatusOK, ""},
@@ -5441,5 +5530,62 @@ func awakeOperations() []operation {
 		common(http.MethodPost, "/api/v1/awake/recover", "recoverAwake", nil, nil),
 		common(http.MethodDelete, "/api/v1/awake/history", "clearAwakeHistory", nil, nil),
 		common(http.MethodPost, "/api/v1/awake/downloads", "awakeDownloads", controllers.AwakeDownloadsRequest{}, nil),
+	}
+}
+
+// botOperations declares the local bot surface: bots and their repos. Bots
+// have no project.
+func botOperations() []operation {
+	errs := func(statuses ...int) []respUnit {
+		out := make([]respUnit, 0, len(statuses))
+		for _, status := range statuses {
+			out = append(out, respUnit{status, envelope.APIError{}})
+		}
+		return out
+	}
+	return []operation{
+		{
+			method: http.MethodGet, path: "/api/v1/bots", id: "listBots", tag: "bots",
+			summary: "List bots with their repos",
+			resps: append([]respUnit{{http.StatusOK, controllers.ListBotsResponse{}}},
+				errs(http.StatusInternalServerError, http.StatusNotImplemented)...),
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/bots", id: "createBot", tag: "bots",
+			summary: "Create a bot with its repos and start its home session",
+			reqBody: controllers.CreateBotRequest{},
+			resps: append([]respUnit{{http.StatusCreated, controllers.BotEnvelope{}}},
+				errs(http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusConflict, http.StatusInternalServerError, http.StatusNotImplemented, http.StatusServiceUnavailable)...),
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/bots/{botId}", id: "getBot", tag: "bots",
+			summary:    "Get a bot with its settings and repos. A bot being deleted answers 409 BOT_DELETING until the delete ends",
+			pathParams: []any{controllers.BotIDParam{}},
+			resps: append([]respUnit{{http.StatusOK, controllers.BotEnvelope{}}},
+				errs(http.StatusBadRequest, http.StatusNotFound, http.StatusConflict, http.StatusInternalServerError, http.StatusNotImplemented)...),
+		},
+		{
+			method: http.MethodPatch, path: "/api/v1/bots/{botId}", id: "updateBot", tag: "bots",
+			summary:    "Change a bot's name, color or settings",
+			pathParams: []any{controllers.BotIDParam{}},
+			reqBody:    controllers.UpdateBotRequest{},
+			resps: append([]respUnit{{http.StatusOK, controllers.BotEnvelope{}}},
+				errs(http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusNotFound, http.StatusConflict, http.StatusInternalServerError, http.StatusNotImplemented)...),
+		},
+		{
+			method: http.MethodDelete, path: "/api/v1/bots/{botId}", id: "deleteBot", tag: "bots",
+			summary:    "Delete a bot. Returns at once; the bot's sessions are stopped, its folder removed (keeping session folders with uncommitted changes) and the bot deleted in the background",
+			pathParams: []any{controllers.BotIDParam{}},
+			resps: append([]respUnit{{http.StatusNoContent, nil}},
+				errs(http.StatusBadRequest, http.StatusNotFound, http.StatusConflict, http.StatusInternalServerError, http.StatusNotImplemented)...),
+		},
+		{
+			method: http.MethodPut, path: "/api/v1/bots/{botId}/repos", id: "replaceBotRepos", tag: "bots",
+			summary:    "Replace a bot's repos. Rewrites the home session's REPOS.md",
+			pathParams: []any{controllers.BotIDParam{}},
+			reqBody:    controllers.ReplaceBotReposRequest{},
+			resps: append([]respUnit{{http.StatusOK, controllers.BotEnvelope{}}},
+				errs(http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusNotFound, http.StatusConflict, http.StatusInternalServerError, http.StatusNotImplemented)...),
+		},
 	}
 }

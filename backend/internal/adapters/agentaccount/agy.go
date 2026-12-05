@@ -169,6 +169,11 @@ func (a *Agy) readUsage(ctx context.Context, home string) ports.AgentAccountProb
 		return ports.AgentAccountProbe{Identity: domain.AgentAccountIdentityCheck{SignedIn: false, LoggedIn: true}}
 	}
 	if (runErr != nil || (parsed && strings.EqualFold(resp.Status, "ERROR"))) && isAgySignedOutError(errDetail, stderrText) {
+		// agy also reports an expired token it could not renew offline as
+		// unauthenticated; that login is still there, so the check failed.
+		if cause := agyTokenRefreshNetworkError(logPath, stderrText); cause != "" {
+			return ports.AgentAccountProbe{IdentityErr: fmt.Errorf("agy could not reach Google to renew its sign-in: %s", cause)}
+		}
 		return ports.AgentAccountProbe{Identity: domain.AgentAccountIdentityCheck{SignedIn: false, LoggedIn: false}}
 	}
 	if runErr != nil {
@@ -459,6 +464,45 @@ func isAgySignedOutError(texts ...string) bool {
 			strings.Contains(lower, "run 'agy' to log in") ||
 			strings.Contains(lower, "not authenticated") ||
 			strings.Contains(lower, "unauthenticated") {
+			return true
+		}
+	}
+	return false
+}
+
+// agyTokenRefreshNetworkError returns the line of agy's log or stderr showing
+// that renewing its sign-in token failed because Google's token server could
+// not be reached, or "" when there is none. A login with no token never tries
+// to renew one, so a real sign-out is not mistaken for a network failure.
+func agyTokenRefreshNetworkError(logPath, stderr string) string {
+	text := stderr
+	if logPath != "" {
+		if f, err := os.Open(logPath); err == nil { //nolint:gosec // logPath is a private temp file created by readUsage.
+			data, _ := io.ReadAll(io.LimitReader(f, maxAgyLogBytes))
+			_ = f.Close()
+			text = string(data) + "\n" + stderr
+		}
+	}
+	for _, line := range strings.Split(text, "\n") {
+		lower := strings.ToLower(line)
+		refresh := strings.Contains(lower, "token refresh failed due to network error") ||
+			strings.Contains(lower, "oauth2.googleapis.com")
+		if refresh && isNetworkFailure(lower) {
+			if _, cause, ok := strings.Cut(line, "] "); ok {
+				return strings.TrimSpace(cause)
+			}
+			return strings.TrimSpace(line)
+		}
+	}
+	return ""
+}
+
+func isNetworkFailure(lower string) bool {
+	for _, marker := range []string{
+		"network error", "no such host", "network is unreachable", "connection refused",
+		"connection reset", "i/o timeout", "tls handshake timeout", "no route to host",
+	} {
+		if strings.Contains(lower, marker) {
 			return true
 		}
 	}
