@@ -543,6 +543,8 @@ describe("activityToolStep", () => {
 		// A search titled with the grep it ran, or ``Find `…` ``, is named from its pattern.
 		expect(text(activityToolStep(toolActivity(undefined, "search", { path: "/w/app", pattern: "\\bax\\b" }, 'grep | head -30 --include="*.md" "\\bax\\b"'))!, "done")).toBe("Searched for \\bax\\b");
 		expect(text(activityToolStep(toolActivity(undefined, "search", { pattern: "*.jsonl" }, "Find `*.jsonl`"))!, "done")).toBe("Found files *.jsonl");
+		// A named tool this does not know keeps its own title.
+		expect(text(activityToolStep(toolActivity("ReadFile", "read", { path: "src/app.ts" }, "ReadFile src/app.ts"))!, "done")).toBe("ReadFile src/app.ts");
 		// An MCP call keeps its own row, named by server and tool.
 		expect(activityToolStep(toolActivity(undefined, "other", { pid: 1 }, "Run mcp_ao_list_windows"))).toBeUndefined();
 		expect(mcpToolName(toolActivity(undefined, "other", {}, "Run mcp_ao_list_windows"))).toEqual({ server: "ao", tool: "list_windows" });

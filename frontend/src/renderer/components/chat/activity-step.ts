@@ -266,7 +266,8 @@ export function activityToolStep(activity: ConversationActivity): CommandStep | 
 			return toolSearchStep(input("query"));
 	}
 	const label = activity.summary.trim();
-	const untitled = untitledToolStep(label, detail.toolKind, detail.input, input);
+	// A call with a tool name this does not know keeps its own title.
+	const untitled = detail.providerToolName ? undefined : untitledToolStep(label, detail.toolKind, detail.input, input);
 	if (untitled) return untitled;
 	const icon = detail.toolKind ? TOOL_KIND_ICONS[detail.toolKind] : undefined;
 	return label && icon ? { done: label, live: label, icon } : undefined;
