@@ -6,7 +6,9 @@ import { GitHubIcon } from "./GitHubIcon";
 import { artifactFileIcon } from "./artifact-file-icon";
 import { ArtifactShareMark } from "./ArtifactShareMark";
 import { useReconciledShareLinks, type ShareAccessByUrl } from "./ShareArtifactPopover";
-import { Chat, CheckWaves, Folder, List, MousePointerClick, Package, Smartphone, SquareTerminal } from "@/components/app-icons";
+import { Chat, CheckWaves, Folder, Frame, List, MousePointerClick, Package, Smartphone, SquareTerminal } from "@/components/app-icons";
+import { SessionCanvasView } from "./SessionCanvasView";
+import { useCanvasEnabled, useSessionCanvas } from "../hooks/useSessionCanvas";
 import { ComputerUsePanel } from "./ComputerUsePanel";
 import { localComputerUseSessionId, pollsComputerUseTimeline, useComputerUseTimeline } from "../hooks/useComputerUseTimeline";
 import { useComputerUseRunsElsewhere } from "../hooks/useComputerUseRunsElsewhere";
@@ -49,6 +51,7 @@ import {
 	MoreVertical,
 } from "@/components/app-icons";
 import { InfoRow, InfoRowLabelButton, InfoRowLink } from "./InspectorInfoRow";
+import { InspectorPolicyRow } from "./InspectorPolicyRow";
 import type { components } from "../../api/schema";
 import { usePRDetailsLoad } from "../hooks/usePRDetailsLoad";
 import { usePRNoChecksClock } from "../hooks/usePRNoChecksClock";
@@ -129,7 +132,6 @@ import { SessionArchiveDialog, type SessionArchiveChoice } from "./SessionArchiv
 import { CloudReviewerPicker, ReviewerPicker, type ReviewerModelConfig } from "./ReviewerPicker";
 import { agentLabel } from "../lib/agent-options";
 import { useAgentReadinessQuery, useEnsureAgentReadiness } from "../hooks/useAgentReadinessQuery";
-import { Switch } from "./ui/switch";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { appI18n } from "../i18n";
@@ -157,6 +159,7 @@ const INSPECTOR_SURFACES: Record<InspectorPanel, UiSurface> = {
 	subagents: "inspector_subagents",
 	files: "inspector_files",
 	artifacts: "inspector_artifacts",
+	canvas: "inspector_canvas",
 	task: "inspector_background_tasks",
 	computerUse: "inspector_computer_use",
 	pr: "pr_tab",
@@ -169,11 +172,11 @@ type ReviewerSurface = components["schemas"]["DomainReviewerSurface"];
 export type { InspectorView } from "@aoagents/product-ui";
 
 // Computer use is listed only once the session has made a call (availableViewDefs).
-const LAUNCHER_ORDER: readonly InspectorPanel[] = ["summary", "browser", "files", "reviews", "pr", "device", "computerUse", "artifacts", "sideChat", "subagents", "task"];
+const LAUNCHER_ORDER: readonly InspectorPanel[] = ["summary", "browser", "files", "reviews", "pr", "device", "computerUse", "artifacts", "canvas", "sideChat", "subagents", "task"];
 
 const VIEW_DEFS: {
 	id: InspectorPanel;
-	labelKey: "inspector.summary" | "inspector.reviewTab" | "inspector.browser" | "inspector.device" | "inspector.computerUse" | "inspector.sideChat" | "inspector.subagents" | "inspector.files" | "artifacts.title" | "backgroundTasks.title" | "inspector.pullRequest";
+	labelKey: "inspector.summary" | "inspector.reviewTab" | "inspector.browser" | "inspector.device" | "inspector.computerUse" | "inspector.sideChat" | "inspector.subagents" | "inspector.files" | "artifacts.title" | "inspector.canvas" | "backgroundTasks.title" | "inspector.pullRequest";
 	icon: ReactNode;
 }[] = [
 	{ id: "summary", labelKey: "inspector.summary", icon: <List /> },
@@ -185,6 +188,7 @@ const VIEW_DEFS: {
 	{ id: "sideChat", labelKey: "inspector.sideChat", icon: <Chat /> },
 	{ id: "subagents", labelKey: "inspector.subagents", icon: <SubagentIcon aria-hidden="true" /> },
 	{ id: "artifacts", labelKey: "artifacts.title", icon: <Package /> },
+	{ id: "canvas", labelKey: "inspector.canvas", icon: <Frame aria-hidden="true" /> },
 	{ id: "task", labelKey: "backgroundTasks.title", icon: <SquareTerminal /> },
 	{ id: "pr", labelKey: "inspector.pullRequest", icon: <GitPullRequest /> },
 ];
@@ -303,6 +307,15 @@ export const SessionInspector = memo(function SessionInspector({
 	// Badge the Artifacts tab when an artifact was registered while Browser or Files was in use.
 	const artifactsUnseen = useUiStore((state) =>
 		uiSessionId ? Boolean(state.inspectorSessions[uiSessionId]?.artifactsUnseen) : false,
+	);
+	// The design canvas is served by this computer's daemon, so only local sessions have one.
+	const canvasEnabled = useCanvasEnabled(!hostId);
+	const canvasAvailable = canvasEnabled && session !== undefined && !session.cloud && !hostId;
+	const canvasQuery = useSessionCanvas(session?.id, canvasAvailable);
+	const canvas = canvasAvailable ? canvasQuery.data : undefined;
+	const canvasFrameCount = canvas?.frames.length ?? 0;
+	const canvasUnseen = useUiStore((state) =>
+		session ? Boolean(state.inspectorSessions[sessionUiKey(session.id, hostId)]?.canvasUnseen) : false,
 	);
 	const computerUseUnseen = useUiStore((state) =>
 		session ? Boolean(state.inspectorSessions[sessionUiKey(session.id, hostId)]?.computerUseUnseen) : false,
@@ -423,6 +436,40 @@ export const SessionInspector = memo(function SessionInspector({
 	}, [artifactRequest, onOpenFiles, onViewChange, openInspectorTab, setTabsCleared, uiSessionId, updateLauncherOpen]);
 	const openReviews = useCallback(() => setView("reviews"), [setView]);
 	const openFilesView = useCallback(() => setView("files"), [setView]);
+	const openArtifactsView = useCallback(() => setView("artifacts"), [setView]);
+	// The agent's first frame opens the canvas beside the chat, as a preview opens
+	// Browser; later drawing while another tab shows badges Canvas instead.
+	const seenCanvasRevision = useRef<{ key: string; revision: number; frames: number } | undefined>(undefined);
+	const canvasWatchedSince = useRef<{ key: string; at: number } | undefined>(undefined);
+	if (uiKey && canvasWatchedSince.current?.key !== uiKey) canvasWatchedSince.current = { key: uiKey, at: Date.now() };
+	useEffect(() => {
+		if (!uiKey || !canvas) return;
+		const previous = seenCanvasRevision.current?.key === uiKey ? seenCanvasRevision.current : undefined;
+		seenCanvasRevision.current = { key: uiKey, revision: canvas.revision, frames: canvas.frames.length };
+		const watching = isInspectorVisible && requestedView === "canvas";
+		if (!previous) {
+			// The first reading after a mount or session switch is history, unless
+			// every frame on it was written since then (the agent's first frame
+			// landed while the canvas was loading). A frame's revision does not
+			// tell: a new frame on a canvas with history starts past 1.
+			const since = canvasWatchedSince.current?.at ?? Date.now();
+			const allNew = canvas.frames.length > 0
+				&& canvas.frames.every((frame) => Date.parse(frame.updatedAt) >= since);
+			if (allNew && !watching) {
+				useUiStore.getState().setInspectorOpen(uiKey, true);
+				setView("canvas");
+			}
+			return;
+		}
+		if (canvas.revision <= previous.revision) return;
+		if (watching) return;
+		if (previous.frames === 0 && canvas.frames.length > 0) {
+			useUiStore.getState().setInspectorOpen(uiKey, true);
+			setView("canvas");
+			return;
+		}
+		useUiStore.getState().setCanvasUnseen(uiKey, true);
+	}, [canvas, isInspectorVisible, requestedView, setView, uiKey]);
 	// A persisted/controlled Reviews selection can outlive the last reviewable PR.
 	// Keep the shell on a real, visible tab instead of rendering an empty, unlabelled body.
 	const reviewsAvailable = reviewsTabVisible(session);
@@ -467,7 +514,8 @@ export const SessionInspector = memo(function SessionInspector({
 		|| (entry.id === "sideChat" && sideChatView !== undefined)
 		|| (entry.id === "subagents" && subagentsView !== undefined)
 		|| (entry.id === "task" && Boolean(taskTabs?.length))
-		|| (entry.id === "artifacts" && ((session?.artifactFiles?.length ?? 0) > 0 || artifactRequestPending)))
+		|| (entry.id === "artifacts" && ((session?.artifactFiles?.length ?? 0) > 0 || artifactRequestPending))
+		|| (entry.id === "canvas" && canvasFrameCount > 0))
 		: VIEW_DEFS.filter((entry) => (!hostId || entry.id !== "browser" || browserView) && (reviewsAvailable || entry.id !== "reviews")
 			// The host passes a side chat view only where side chats can run.
 			&& (entry.id !== "sideChat" || sideChatView !== undefined)
@@ -478,6 +526,8 @@ export const SessionInspector = memo(function SessionInspector({
 			// Artifacts shows whenever the session lists files, or while an artifact
 			// link waits for the list to refresh.
 			&& (entry.id !== "artifacts" || (session?.artifactFiles?.length ?? 0) > 0 || artifactRequestPending)
+			// Canvas shows once the agent has drawn on it.
+			&& (entry.id !== "canvas" || canvasFrameCount > 0)
 			// Background tasks shows once the chat has run one.
 			&& (entry.id !== "task" || Boolean(taskTabs?.length)));
 	const viewAvailable = (target: InspectorView) => prSidebarUrl(target) !== undefined
@@ -485,6 +535,11 @@ export const SessionInspector = memo(function SessionInspector({
 		: target !== "pr" && availableViewDefs.some((entry) => entry.id === target);
 	const view: InspectorView = viewAvailable(resolvedRequestedView) ? resolvedRequestedView : "summary";
 	const activePR = sidebarPRFor(view);
+	// Canvas on screen has been seen, however it got there. The tab is only
+	// shown once a reading has frames, so a pending or failed load keeps the badge.
+	useEffect(() => {
+		if (uiKey && canvasUnseen && isInspectorVisible && view === "canvas") useUiStore.getState().setCanvasUnseen(uiKey, false);
+	}, [canvasUnseen, isInspectorVisible, uiKey, view]);
 	useTelemetrySurface(INSPECTOR_SURFACES[inspectorViewKind(view)], Boolean(isInspectorVisible));
 	// A failure shown in its tab has been seen: the composer strip stops raising it.
 	const shownFailure = view === "task" && isInspectorVisible && activeTaskTab && !activeTaskTab.ended && activeTaskTab.task.state === "failed"
@@ -498,15 +553,17 @@ export const SessionInspector = memo(function SessionInspector({
 	// session the Subagents tab is briefly missing. Show Summary through that gap but
 	// keep the reader's choice, so the tab comes back selected.
 	const awaitingSubagents = (requestedView === "subagents" && subagentsView === undefined) || awaitingPR;
+	// Likewise the Canvas tab is missing until its first reading arrives.
+	const awaitingCanvas = requestedView === "canvas" && canvasAvailable && canvasQuery.isPending;
 	// Likewise keep a Computer Use selection while the session's timeline loads.
 	const awaitingComputerUse = requestedView === "computerUse" && computerUseSessionId !== undefined && computerUseTimeline.isPending;
 	useEffect(() => {
 		// Until the session loads, its tabs are unknown: keep the requested view.
-		if (view === requestedView || (!sessionLoaded && !orchestrator) || awaitingSubagents || awaitingComputerUse) return;
+		if (view === requestedView || (!sessionLoaded && !orchestrator) || awaitingSubagents || awaitingCanvas || awaitingComputerUse) return;
 		fallbackViewRef.current = view;
 		setInternalView(view);
 		onViewChange?.(view);
-	}, [awaitingComputerUse, awaitingSubagents, onViewChange, orchestrator, requestedView, sessionLoaded, view]);
+	}, [awaitingCanvas, awaitingComputerUse, awaitingSubagents, onViewChange, orchestrator, requestedView, sessionLoaded, view]);
 	const availableById = new Map(availableViewDefs.map((entry) => [entry.id, entry]));
 	const openTabIds = tabsCleared ? [] : normalizeInspectorOpenTabs(storedTabIds, view)
 		.filter((id) => (prSidebarUrl(id) !== undefined ? sidebarPRFor(id) !== undefined : id !== "pr" && availableById.has(id as InspectorPanel)));
@@ -567,7 +624,7 @@ export const SessionInspector = memo(function SessionInspector({
 		const label = t(entry.labelKey);
 		return {
 			...entry,
-			badge: (entry.id === "browser" && browserUnseen) || (entry.id === "artifacts" && artifactsUnseen) || (entry.id === "computerUse" && computerUseUnseen),
+			badge: (entry.id === "browser" && browserUnseen) || (entry.id === "artifacts" && artifactsUnseen) || (entry.id === "canvas" && canvasUnseen) || (entry.id === "computerUse" && computerUseUnseen),
 			closable: modularSidebar,
 			count: entry.id === "files" ? filesChangedCount : undefined,
 			displayLabel:
@@ -742,6 +799,11 @@ export const SessionInspector = memo(function SessionInspector({
 					) : undefined
 				}
 				browserPoppedOut={browserPoppedOut}
+				canvasView={
+					session && canvasAvailable ? (
+						<SessionCanvasView canvas={canvas} hostId={hostId} key={sessionUiKey(session.id, hostId)} onOpenArtifacts={openArtifactsView} sessionId={session.id} />
+					) : undefined
+				}
 				deviceView={session && deviceAvailable ? <DevicePanel isActive={isInspectorVisible && !activeLauncherOpen} key={session.id} sessionId={session.id} /> : undefined}
 				computerUseView={
 					computerUseSessionId && hasComputerUse ? (
@@ -1097,56 +1159,6 @@ const ReviewsView = memo(function ReviewsView({
 		</div>
 	);
 });
-
-function InspectorPolicyRow({
-	id,
-	label,
-	ariaLabel = label,
-	description,
-	tooltipClassName,
-	checked,
-	disabled,
-	onCheckedChange,
-}: {
-	id: string;
-	label: string;
-	ariaLabel?: string;
-	description?: string;
-	tooltipClassName?: string;
-	checked: boolean;
-	disabled: boolean;
-	onCheckedChange: (checked: boolean) => void;
-}) {
-	return (
-		<div className="flex min-h-8 items-center justify-between gap-3 py-1" data-slot="inspector-policy-row">
-			<div className="flex min-w-0 items-center gap-1.5">
-				<label className="min-w-0 text-sm text-settings-label" htmlFor={id}>
-					{label}
-				</label>
-				{description ? (
-					<Tooltip>
-						<TooltipTrigger asChild>
-							<Pressable
-								aria-label={description}
-								className="inline-flex size-5 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground"
-							>
-								<Info aria-hidden="true" className="size-icon-2xs" />
-							</Pressable>
-						</TooltipTrigger>
-						<TooltipContent className={cn("leading-normal", tooltipClassName)}>{description}</TooltipContent>
-					</Tooltip>
-				) : null}
-			</div>
-			<Switch
-				aria-label={ariaLabel}
-				checked={checked}
-				disabled={disabled}
-				id={id}
-				onCheckedChange={onCheckedChange}
-			/>
-		</div>
-	);
-}
 
 function projectRepositoryUrls(project: components["schemas"]["Project"] | undefined): Array<string | undefined> | undefined {
 	if (!project) return undefined;

@@ -301,7 +301,9 @@ Orchestrator.inc sends structured events in a few broad categories:
   deprecated: they fire again whenever the session or project list is empty,
   and are kept only so existing dashboards continue
 - The version an installation first ran, `first_app_version`, on every
-  desktop and daemon event. It is recorded once, on the first run of a new
+  desktop, daemon and mobile event. On the phone it is recorded on the launch
+  that created the phone's install ID and kept in the app's storage; a phone
+  that ran an earlier build has no value. It is recorded once, on the first run of a new
   installation, in `~/.ao/data/telemetry_first_version`, and never changes
   when the app updates, so installations can be grouped by the release they
   started on. It is only recorded when the installation identifier was
@@ -342,7 +344,9 @@ Orchestrator.inc sends structured events in a few broad categories:
   `paired_daemon_version` (the desktop named by `paired_install_id`; with
   several connected, the one whose identity the phone adopted).
   `notification_opened` reports its `target` as `session`, `review`, `prs`, or
-  `cloud`. `paired` is sent for every pairing finished from Pair a machine, by
+  `cloud`, and for a push from a paired machine its `type`, `channel`
+  (`mobile_push`), `notification_id_hash` and `ms_since_sent` (see "Session
+  states, quits and notifications"). `paired` is sent for every pairing finished from Pair a machine, by
   scan or manual entry: a new machine, a re-pair, or an edited connection. A
   manual pairing is reported even if the person left the page while it
   connected. `account_signed_out` reports its `reason` as `user` (they signed
@@ -351,6 +355,23 @@ Orchestrator.inc sends structured events in a few broad categories:
   `failed`, or `timed_out`. Neither carries the account's ID or email.
   The phone also reports which of its screens are used and how long its
   launches take (see "Mobile app screens and launches" below)
+- What state your sessions are in, as counts and durations only: how many
+  times sessions entered each display status and how long they spent there
+  (sent hourly, and when you quit), how many live sessions are in each status
+  when you quit, and the same counts on the daily active heartbeat. Never a
+  session name, prompt, branch, repository or path. See "Session states,
+  quits and notifications" below
+- How you leave the app: each quit attempt's method (window close, ⌘Q, menu,
+  tray, update restart, OS shutdown), whether it quit, hid to the menu bar or
+  was cancelled, whether the "Quit AO?" dialog showed and its answer, and how
+  long the app had been open
+- Which notifications are sent and opened: the notification type, the channel
+  (in app, desktop OS notification, mobile push), a one-way hash of the
+  notification ID so a send and an open can be matched, and the time from
+  send to open. Never the notification's title or text
+- The version of the daemon the desktop app is connected to
+  (`daemon_version`) on every desktop event, which can differ from the app's
+  own version when the app reuses a daemon that was already running
 - Coarse geographic location (country, and where available region and city),
   derived by PostHog from the connection's IP address when it receives each
   event. Orchestrator.inc does not resolve or send precise coordinates, and does not store
@@ -455,6 +476,127 @@ changes. No paths, version strings or usernames are included.
 
 The per-launch agent inventory and the AO Cloud offering summary are written to
 the desktop app's log instead of PostHog.
+
+## Session states, quits and notifications
+
+These events answer how people leave the app and what brings them back. They
+carry closed vocabularies, counts and durations only. Session and notification
+IDs appear only as SHA-256 hashes; titles, prompts, notification text, paths,
+repository and branch names are never sent. All respect the telemetry
+switches, the kill switch (`AO_TELEMETRY_DISABLED_EVENTS`) and the daemon's
+rate limits.
+
+### `ao.sessions.state_rollup` (daemon)
+
+The display status (`working`, `needs_input`, `idle`, `no_signal`, `exited`,
+`terminated`, `pr_open`, `draft`, `ci_failed`, `review_pending`,
+`changes_requested`, `commented`, `approved`, `mergeable`, `merged`) is derived
+on every read and sampled once a minute, so a change is seen even with no
+window open. A change is recorded only when the derived status differs from
+the last one seen for that session; the first sighting after a daemon start
+is not a change, and a session that leaves the live list counts as entering
+`terminated`. The open window is kept in the daemon's SQLite database
+(`telemetry_session_state_rollup`), so a crash or force quit keeps it: the
+next start sends it, closed at the last minute sample that run saved. Time
+after that point, up to the crash, is not counted. Reads only update the
+window in memory; the minute sample saves it.
+
+| Property | Meaning |
+| --- | --- |
+| `trigger` | `hourly`, `quit` (desktop quit), `hidden` (desktop window closed to the menu bar; the app keeps running), `shutdown` (daemon stop, including CLI-only use), or `recovered` (a window left unsent by a previous run, sent at the next start and closed at the last minute that run was seen alive) |
+| `quit_method` | On `quit` and `hidden`: the `method` of `ao.app.quit_requested` |
+| `window_start`, `window_ms` | Window start (RFC 3339) and length |
+| `{status}_entered` | Transitions into each status in the window |
+| `{status}_ms` | Time sessions spent in each status in the window |
+| `transitions_total`, `sessions_seen` | Totals |
+| `worker_transitions`, `orchestrator_transitions`, `worker_sessions_seen`, `orchestrator_sessions_seen` | Split by session kind (bot sessions count as workers) |
+
+A window with no transitions is not sent and not closed: it stays open, across
+hours, quits and daemon restarts, until a transition happens, and is then sent
+with all the time spent in it. So a session waiting all night reports its full
+`needs_input_ms`, and `window_ms` can be longer than an hour (time while the
+daemon was not running is in `window_ms` but in no `{status}_ms`). A window
+collected while export is opted out is discarded, never sent after an opt-in;
+the opt-out is checked once a minute, so an opt-out and opt-in within the same
+minute with no sample in between is not noticed.
+`ao.sessions.input_wait_started` and `ao.sessions.input_wait_ended` are still
+sent and can be retired once this event is established.
+
+### `ao.sessions.state_snapshot` (daemon)
+
+Sent with `trigger: app_quit` when the desktop quits, or `app_hidden` when
+its window is closed to the menu bar, alongside the rollup. `sessions_{status}` counts live sessions in each status (every status
+but `terminated`), plus `workers_live`, `orchestrators_live` and
+`oldest_needs_input_age_ms` (how long the longest-waiting session has needed
+input, as seen by this daemon run). The same count properties ride the daily
+`ao.app.active` (desktop; main waits up to 5 s for the daemon) and
+`ao.cli.active` heartbeats.
+
+### `ao.app.quit_requested` (desktop)
+
+One event per quit attempt, built and posted by the desktop's main process
+(the window may already be gone). A user quit is held until it is delivered or
+2 s pass; an update restart and an OS shutdown are never held.
+
+| Property | Values |
+| --- | --- |
+| `method` | `window_close`, `cmd_q`, `app_menu_quit`, `tray_quit_completely` (the tray's Quit item), `update_restart`, `os_shutdown`, `other`. `tray_quit` is reserved: the tray has a single quit item today |
+| `result` | `quit`, `hidden_to_tray` (macOS with the menu bar icon: ⌘Q or the close button hides the app), `cancelled` (the "Quit AO?" dialog declined, or the unsaved-draft guard kept the window) |
+| `confirm_shown` | Whether "Quit AO?" was shown |
+| `confirm_answer` | When shown: `quit`, `cancel`, or `second_cmd_q` |
+| `open_ms` | Time since this launch |
+
+A quit asks the daemon (waiting at most 1 s) to send the snapshot and the
+rollup with quit triggers, and `hidden_to_tray` with the hidden triggers, so
+the two never mix. A cancelled attempt does not ask (the app was never left),
+and neither does an opted-out desktop. On macOS
+without the menu bar icon, closing the window keeps the app running and is not
+a quit attempt.
+
+### `ao.notifications.sent`
+
+One per notification per channel. The daemon sends `in_app` when a
+notification is stored and `mobile_push` when Expo accepts a push ticket for
+at least one paired phone (acceptance does not confirm delivery); the desktop
+sends `desktop_os` when it shows the OS
+notification (local machine notifications only).
+
+| Property | Values |
+| --- | --- |
+| `type` | `needs_input`, `ready_to_merge`, `pr_merged`, `pr_closed_unmerged`, `review_completed`, `review_changes_requested`, `browser_approval` |
+| `channel` | `in_app`, `desktop_os`, `mobile_push` |
+| `notification_id_hash` | Hex SHA-256 of the notification ID |
+| `held_out` | True when a holdout withheld the OS notification or push |
+
+Unlike other events, `ao.notifications.sent` has no per-minute cap and a
+100,000 per day ceiling (daemon and desktop alike), so a burst of
+notifications never leaves an open without its send.
+
+`experiment_cohort` rides every desktop and daemon event. Holdout: each type
+has a holdout switch, off for every type. When one is on, installs with
+`experiment_cohort` 0 to 9 get no OS notification (toast, sound or bounce) or
+push for that type, and the event still fires with `held_out: true`. In-app
+notifications are never held out. The switches live in
+`backend/internal/notifytelemetry` and `frontend/src/shared/notification-holdout.ts`
+and change together.
+
+### Notification opens
+
+Desktop `ao.notifications.opened` and mobile `mobile.app.notification_opened`
+add `type`, `channel` (`in_app` for the notification list, `desktop_os` for a
+clicked OS notification, `mobile_push`), `notification_id_hash` (the same hash
+as `ao.notifications.sent`, so the two join) and `ms_since_sent` (desktop: from
+the notification's creation; phone: from the push's arrival on the device).
+Notifications from Cloud or from another paired machine keep their existing
+properties: their IDs can never match a sent event from this install.
+
+### `daemon_version` (desktop)
+
+Desktop events carry the version of the daemon the desktop is connected to,
+read from the daemon's telemetry identity route at launch (waiting at most
+1 s) and again each time the desktop reconnects to a daemon. Events captured
+before the first successful read, for example while the daemon is still
+starting, omit `daemon_version`.
 
 ## Usage counts by project
 
@@ -834,7 +976,7 @@ heatmap and no session replay.
 - `surface` is one of `sidebar`, `topbar` (the top bar and its tabs), `chat`
   (the transcript), `composer`, `new_chat`, `board`, `pr_tab`,
   `inspector_summary`, `inspector_reviews`, `inspector_browser`,
-  `inspector_device`, `inspector_computer_use`, `inspector_files`, `inspector_artifacts`, `inspector_side_chat`,
+  `inspector_device`, `inspector_computer_use`, `inspector_files`, `inspector_artifacts`, `inspector_canvas`, `inspector_side_chat`,
   `inspector_subagents`, `inspector_background_tasks`, `cmdk`,
   `notifications_panel`, `archive_modal`,
   `model_picker`, `slash_menu`, `mention_menu`, `split_view`, `terminal`,
@@ -854,7 +996,7 @@ heatmap and no session replay.
   `terminal_tab`, `side_chat`, `board`, `pin_session`, `archive_modal`,
   `dictation`, `swipe_navigation`, `notifications_panel`, `inspector_summary`,
   `inspector_reviews`, `inspector_browser`, `inspector_device`, `inspector_computer_use`,
-  `inspector_files`, `inspector_artifacts`, `inspector_subagents`, or
+  `inspector_files`, `inspector_artifacts`, `inspector_canvas`, `inspector_subagents`, or
   `inspector_background_tasks`. Opening a surface counts as
   using its feature only when you opened it (`opened_by` is not `restore` or
   `auto`). The marker is kept in the app's local storage, so an install that
@@ -979,7 +1121,7 @@ label:
   `composer.model_picker`, `composer.dictation`
 - Chat: `chat.retry`
 - Inspector tabs: `inspector.tab_summary`, `inspector.tab_reviews`,
-  `inspector.tab_browser`, `inspector.tab_device`, `inspector.tab_computer_use`, `inspector.tab_files`, `inspector.tab_artifacts`,
+  `inspector.tab_browser`, `inspector.tab_device`, `inspector.tab_computer_use`, `inspector.tab_files`, `inspector.tab_artifacts`, `inspector.tab_canvas`,
   `inspector.tab_side_chat`, `inspector.tab_subagents`,
   `inspector.tab_background_tasks`, `inspector.tab_pr`
 - Board: `board.card`
