@@ -10,12 +10,16 @@ import type { CloudSessionLive } from "./types";
 import type { ComposerLeaseState } from "./useComposerLease";
 
 const ACTION_TITLES = { requestTurn: "Request turn", leaveLine: "Leave line", takeOver: "Take over" } as const;
+/** The notice's line when the owner's settings didn't reach the session and the lease has nothing to say. */
+export const SETTINGS_NOT_SHARED = "Couldn't share settings";
 
 /**
  * The strip above a shared Cloud session's composer, as the desktop's
  * SharedComposerNotice: who else is here, who is writing to the agent, the
  * reader's place in line with the actions that change it, and the holder's
- * draft as they type it. Nothing shows while nobody else has the session open.
+ * draft as they type it. Nothing shows while nobody else has the session open,
+ * unless the owner's settings didn't reach it: an owner changes the model
+ * without typing, when the lease has nothing to say.
  */
 export function SharedComposerNotice({ live, lease, me, settingsError }: {
 	live: CloudSessionLive; lease: ComposerLeaseState; me: string;
@@ -25,18 +29,18 @@ export function SharedComposerNotice({ live, lease, me, settingsError }: {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const model = sharedNoticeModel(live, lease, me);
-	if (!model) return null;
+	if (!model && !settingsError) return null;
 	const actions = { requestTurn: lease.requestTurn, leaveLine: lease.leaveLine, takeOver: lease.takeOver };
 	return (
 		<View style={styles.card} testID="shared-composer-notice">
 			<View accessibilityRole="text" accessibilityLiveRegion="polite" style={styles.row}>
 				<AppSymbol name="shared" size={iconSize.sm} color={t.textTertiary} />
 				<Text numberOfLines={2} style={styles.text}>
-					<Text style={styles.status}>{model.status}</Text>
-					{model.detail ? <Text style={styles.detail}> · {model.detail}</Text> : null}
+					<Text style={styles.status}>{model?.status ?? SETTINGS_NOT_SHARED}</Text>
+					{model?.detail ? <Text style={styles.detail}> · {model.detail}</Text> : null}
 					{lease.error || settingsError ? <Text style={styles.error}> · {lease.error || settingsError}</Text> : null}
 				</Text>
-				{model.actions.map((action) => <NoticeAction key={action} title={ACTION_TITLES[action]} onPress={actions[action]} />)}
+				{(model?.actions ?? []).map((action) => <NoticeAction key={action} title={ACTION_TITLES[action]} onPress={actions[action]} />)}
 			</View>
 			{lease.remoteDraft ? <RemoteDraft text={lease.remoteDraft.text} cursor={lease.remoteDraft.cursor} name={lease.remoteDraft.holder.name || SOMEONE} /> : null}
 		</View>
