@@ -264,7 +264,17 @@ Orchestrator.inc sends structured events in a few broad categories:
   detected independently from well-known CI environment variables and
   container marker files. A development container has `is_ci: false` and
   `is_container: true`; CI inside a container has both true. Only the booleans
-  are sent, never the variables themselves
+  are sent, never the variables themselves. When the desktop app starts the
+  daemon, the daemon reports the app's own verdict, taken from the environment
+  the app was launched with rather than one that includes your login shell's
+  exports, so a `CI=1` in a shell profile does not mark your computer as CI
+- A machine key (`machine_id_hash`) on every desktop and daemon event: the
+  first 16 hex characters of a salted SHA-256 hash of the operating system's
+  machine identifier (the hardware UUID on macOS, `MachineGuid` on Windows,
+  `/etc/machine-id` on Linux). The identifier itself never leaves your
+  computer, and the hash cannot be turned back into it. It lets test and
+  scripted runs, which create many fresh installations on one computer, be
+  filtered out of install and retention counts
 - If you are signed in to AO Cloud: your AO Cloud user ID on every
   desktop and daemon event, and a PostHog person profile holding your email
   address, AO Cloud user ID, and GitHub username. The email is set at sign-in

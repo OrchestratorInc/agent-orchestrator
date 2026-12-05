@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { randomInt, randomUUID } from "node:crypto";
 import type { TelemetryPolicySnapshot } from "./telemetry-policy";
-import { detectCiEnvironment, installDay, normalizeInstallSource, safeOsVersion } from "./install-environment";
+import { detectCiEnvironment, installDay, launchCiVerdict, normalizeInstallSource, safeOsVersion } from "./install-environment";
 
 /**
  * Segmentation the renderer cannot see for itself: CPU architecture, the real
@@ -18,6 +18,8 @@ export type TelemetryInstallContext = {
 	installedAt?: string;
 	isCi: boolean;
 	isContainer: boolean;
+	/** Salted hash of the OS machine ID (main/machine-id.ts); groups install IDs minted on one machine. */
+	machineIdHash?: string;
 };
 
 export type TelemetryBootstrap = {
@@ -63,6 +65,7 @@ export async function readTelemetryInstallContext(input: {
 	osVersion: string;
 	env: Record<string, string | undefined>;
 	exists: (file: string) => boolean;
+	machineIdHash?: string;
 }): Promise<TelemetryInstallContext> {
 	let state: { installSource?: unknown; installedAt?: unknown } = {};
 	if (input.stateDir) {
@@ -81,8 +84,9 @@ export async function readTelemetryInstallContext(input: {
 		...(osVersion ? { osVersion } : {}),
 		installSource: normalizeInstallSource(typeof state.installSource === "string" ? state.installSource : undefined),
 		...(installedAt ? { installedAt } : {}),
-		isCi: ci.isCi,
+		isCi: launchCiVerdict(input.env, input.exists),
 		isContainer: ci.isContainer,
+		...(input.machineIdHash ? { machineIdHash: input.machineIdHash } : {}),
 	};
 }
 

@@ -113,6 +113,18 @@ export function detectCiEnvironment(
 	return { isCi: Boolean((ci && ci !== "false" && ci !== "0") || CI_ENV_VARS.some((name) => env[name]?.trim())), isContainer };
 }
 
+/**
+ * The app's is_ci verdict, shared by the renderer's events and the daemon
+ * (passed on as AO_TELEMETRY_CI) so both report one value per launch. An
+ * explicit AO_TELEMETRY_CI wins; otherwise the CI variables decide.
+ */
+export function launchCiVerdict(env: Record<string, string | undefined>, exists: (file: string) => boolean): boolean {
+	const explicit = env.AO_TELEMETRY_CI?.trim().toLowerCase();
+	if (explicit && ["on", "true", "1", "yes"].includes(explicit)) return true;
+	if (explicit && ["off", "false", "0", "no"].includes(explicit)) return false;
+	return detectCiEnvironment(env, exists).isCi;
+}
+
 /** The recorded install time coarsened to its UTC day, or undefined. */
 export function installDay(raw: string | undefined): string | undefined {
 	if (!raw) return undefined;

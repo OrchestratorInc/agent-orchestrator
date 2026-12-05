@@ -225,7 +225,8 @@ import { EXIT_FEEDBACK_EVENT_CHANNEL, EXIT_FEEDBACK_REQUEST_CHANNEL, EXIT_FEEDBA
 import { EXIT_FEEDBACK_MARKER, createExitFeedbackFacts, createExitFeedbackGate, createExitFeedbackSender, decideExitFeedback, parseExitFeedbackOverride } from "./main/exit-feedback";
 import { daemonSentryDsn } from "./shared/sentry-config";
 import { boundCloudUserId, buildTelemetryBootstrap, claimFirstOpen, loadOrAssignExperimentCohort, readTelemetryInstallContext, rendererTelemetryEnabled, type TelemetryBootstrap } from "./shared/telemetry";
-import { detectInstallSource } from "./shared/install-environment";
+import { detectInstallSource, launchCiVerdict } from "./shared/install-environment";
+import { readMachineIdHash } from "./main/machine-id";
 import {
 	TELEMETRY_CLEAR_RENDERER_QUEUES_CHANNEL,
 	TELEMETRY_POLICY_CHANGED_CHANNEL,
@@ -1903,6 +1904,11 @@ function telemetryOverrides(): Record<string, string> {
 		// The daemon binary has no version of its own that release tooling sets,
 		// so without this every daemon event lands unattributable to a release.
 		AO_TELEMETRY_APP_VERSION: process.env.AO_TELEMETRY_APP_VERSION ?? app.getVersion(),
+		// is_ci comes from the environment the app itself was launched with,
+		// the same check the renderer's is_ci uses. The daemon env below also
+		// merges the login shell's exports, so a person whose shell profile sets
+		// CI=1 was reported as CI by the daemon and as not CI by the renderer.
+		AO_TELEMETRY_CI: launchCiVerdict(process.env, existsSync) ? "on" : "off",
 		// Kill switch: forwarded so a noisy stream can be silenced by env on an
 		// install that already exists, without shipping a new build.
 		...(process.env.AO_TELEMETRY_DISABLED_EVENTS
@@ -1984,6 +1990,9 @@ if (process.platform !== "win32") {
 	earlyShellEnvProbe = ensureShellEnv();
 	earlyShellEnvProbe.catch(() => undefined);
 }
+// Telemetry bootstrap awaits the machine hash (an ioreg/reg call on macOS and
+// Windows), so read it with the process too. It is cached and never rejects.
+void readMachineIdHash(process.platform);
 
 // One id per app launch, minted eagerly so every daemon spawn in this process
 // (including supervisor restarts) reports the same run. An explicit
@@ -3980,6 +3989,7 @@ ipcMain.handle("telemetry:getBootstrap", async () => {
 		osVersion: process.getSystemVersion(),
 		env: process.env,
 		exists: existsSync,
+		machineIdHash: await readMachineIdHash(process.platform),
 	});
 	const bootstrap = await buildTelemetryBootstrap({ ...process.env, AO_DATA_DIR: desktopDataDir }, app.getVersion(), process.platform, os.homedir(), app.isPackaged, telemetryPolicyController.snapshot(), install);
 	if (!bootstrap) return bootstrap;

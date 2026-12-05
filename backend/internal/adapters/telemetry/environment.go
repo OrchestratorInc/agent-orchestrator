@@ -71,6 +71,8 @@ type staticEnvironment struct {
 	arch        string
 	isCI        bool
 	isContainer bool
+	// machineIDHash is hashMachineID(machineID()); "" when the OS gave none.
+	machineIDHash string
 }
 
 func (e staticEnvironment) stamp(props map[string]any) {
@@ -87,17 +89,21 @@ func (e staticEnvironment) stamp(props map[string]any) {
 	props["arch"] = e.arch
 	props["is_ci"] = e.isCI
 	props["is_container"] = e.isContainer
+	if e.machineIDHash != "" {
+		props["machine_id_hash"] = e.machineIDHash
+	}
 }
 
 func detectStaticEnvironment() staticEnvironment {
 	isCI, isContainer := detectCI(os.Getenv, fileExists)
 	return staticEnvironment{
-		os:          posthogOSName(runtime.GOOS),
-		osVersion:   safeOSVersion(osVersion()),
-		platform:    nodePlatform(runtime.GOOS),
-		arch:        nodeArch(runtime.GOARCH),
-		isCI:        isCI,
-		isContainer: isContainer,
+		os:            posthogOSName(runtime.GOOS),
+		osVersion:     safeOSVersion(osVersion()),
+		platform:      nodePlatform(runtime.GOOS),
+		arch:          nodeArch(runtime.GOARCH),
+		isCI:          isCI,
+		isContainer:   isContainer,
+		machineIDHash: hashMachineID(machineID()),
 	}
 }
 

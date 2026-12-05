@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
 	detectCiEnvironment,
 	detectInstallSource,
+	launchCiVerdict,
 	installDay,
 	normalizeInstallSource,
 	safeOsVersion,
@@ -78,5 +79,18 @@ describe("installDay / safeOsVersion", () => {
 	it("admits only version-shaped OS versions", () => {
 		expect(safeOsVersion("15.1.2")).toBe("15.1.2");
 		expect(safeOsVersion("my mac")).toBeUndefined();
+	});
+});
+
+describe("launchCiVerdict", () => {
+	const none = () => false;
+	it("lets an explicit AO_TELEMETRY_CI win both ways", () => {
+		expect(launchCiVerdict({ AO_TELEMETRY_CI: "on" }, none)).toBe(true);
+		expect(launchCiVerdict({ AO_TELEMETRY_CI: "off", GITHUB_ACTIONS: "true" }, none)).toBe(false);
+	});
+	it("falls back to the CI variables when unset or malformed", () => {
+		expect(launchCiVerdict({ GITHUB_ACTIONS: "true" }, none)).toBe(true);
+		expect(launchCiVerdict({ AO_TELEMETRY_CI: "maybe" }, none)).toBe(false);
+		expect(launchCiVerdict({}, none)).toBe(false);
 	});
 });
