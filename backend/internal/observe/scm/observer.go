@@ -1196,6 +1196,16 @@ func (o *Observer) Poll(ctx context.Context) (pollErr error) {
 			prRefreshOK[key] = false
 		case dispatchFailed:
 			markRepoRefreshFailed(selection.subjectsByPR[key].repo)
+			if reviewModes[key] != ports.ReviewWritePreserve {
+				// Review threads fetched this poll were not acknowledged: the
+				// write or the lifecycle reaction failed, so the review hash
+				// was kept at its old value. Nothing else would re-read them
+				// once they are stored (a quiet PR's updated_at does not move,
+				// and an all-resolved re-read leaves no unresolved thread), so
+				// mark the PR for a review refresh, which redelivers it, until
+				// a poll gets the observation through.
+				o.markReviewRefreshFailed(key)
+			}
 		}
 	}
 	for key, ok := range prRefreshOK {
@@ -2228,7 +2238,7 @@ func (o *Observer) refreshReviews(ctx context.Context, subjects map[string]*subj
 		o.logProviderRequest("fetch_review_threads", repoFullName(s.repo), started, err)
 		if err != nil {
 			o.logger.Error("scm observer: review refresh failed", "pr", s.known.URL, "err", err)
-			o.cacheSetBool(o.Cache.ReviewRefreshFailed, &o.Cache.reviewFailedOrder, pkey, true)
+			o.markReviewRefreshFailed(pkey)
 			if hasObs {
 				obs.Review.Decision = string(s.known.Review)
 				obs.Review.Threads = nil
@@ -2948,6 +2958,12 @@ func (o *Observer) cacheSetString(m map[string]string, order *[]string, key, val
 
 func (o *Observer) cacheSetTime(m map[string]time.Time, order *[]string, key string, value time.Time) {
 	observe.CacheSet(m, order, o.Cache.max, key, value)
+}
+
+// markReviewRefreshFailed makes the next poll re-read the PR's review threads:
+// the last read failed, or what it read was not acknowledged by lifecycle.
+func (o *Observer) markReviewRefreshFailed(key string) {
+	o.cacheSetBool(o.Cache.ReviewRefreshFailed, &o.Cache.reviewFailedOrder, key, true)
 }
 
 func (o *Observer) cacheSetBool(m map[string]bool, order *[]string, key string, value bool) {

@@ -15,10 +15,11 @@ import (
 // deliveryCheck answers the queue's revalidation from a fixed verdict per
 // client message id and records which ids it was asked about.
 type deliveryCheck struct {
-	mu      sync.Mutex
-	stale   map[string]bool
-	err     error
-	checked []string
+	mu         sync.Mutex
+	stale      map[string]bool
+	err        error
+	checked    []string
+	droppedIDs []string
 }
 
 func (c *deliveryCheck) check(_ context.Context, _ domain.SessionID, clientMessageID string) (bool, string, error) {
@@ -32,6 +33,24 @@ func (c *deliveryCheck) check(_ context.Context, _ domain.SessionID, clientMessa
 		return true, "the review thread was resolved", nil
 	}
 	return false, "", nil
+}
+
+func (c *deliveryCheck) dropped(_ context.Context, _ domain.SessionID, clientMessageID string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.droppedIDs = append(c.droppedIDs, clientMessageID)
+	return nil
+}
+
+func (c *deliveryCheck) wasDropped(id string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, got := range c.droppedIDs {
+		if got == id {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *deliveryCheck) wasChecked(id string) bool {
@@ -82,7 +101,7 @@ func inTranscript(snapshot store.ConversationSnapshot, clientMessageID string) b
 func TestStaleQueuedNudgeIsDroppedInsteadOfDelivered(t *testing.T) {
 	h := newHarness(t)
 	check := &deliveryCheck{stale: map[string]bool{"pr-nudge:stale": true}}
-	h.svc.SetQueuedDeliveryCheck(check.check)
+	h.svc.SetQueuedDeliveryCheck(check.check, check.dropped)
 	queueBehindRunningTurn(t, h,
 		ports.ChatUserMessage{Text: "resolved thread feedback", ClientMessageID: "pr-nudge:stale", Origin: domain.MessageOriginAutomation},
 		ports.ChatUserMessage{Text: "failing CI feedback", ClientMessageID: "pr-nudge:live", Origin: domain.MessageOriginAutomation},
@@ -106,12 +125,15 @@ func TestStaleQueuedNudgeIsDroppedInsteadOfDelivered(t *testing.T) {
 	if !inTranscript(snapshot, "pr-nudge:live") {
 		t.Fatal("the delivered nudge is missing from the transcript")
 	}
+	if !check.wasDropped("pr-nudge:stale") || check.wasDropped("pr-nudge:live") {
+		t.Fatalf("drop reports = %v, want exactly the cancelled nudge", check.droppedIDs)
+	}
 }
 
 func TestQueuedNudgeIsDeliveredWhenTheCheckFails(t *testing.T) {
 	h := newHarness(t)
 	check := &deliveryCheck{stale: map[string]bool{"pr-nudge:x": true}, err: errors.New("store unavailable")}
-	h.svc.SetQueuedDeliveryCheck(check.check)
+	h.svc.SetQueuedDeliveryCheck(check.check, check.dropped)
 	queueBehindRunningTurn(t, h,
 		ports.ChatUserMessage{Text: "review feedback", ClientMessageID: "pr-nudge:x", Origin: domain.MessageOriginAutomation},
 	)
@@ -125,7 +147,7 @@ func TestQueuedNudgeIsDeliveredWhenTheCheckFails(t *testing.T) {
 func TestQueuedHumanMessageIsNeverRevalidated(t *testing.T) {
 	h := newHarness(t)
 	check := &deliveryCheck{stale: map[string]bool{"typed-by-person": true}}
-	h.svc.SetQueuedDeliveryCheck(check.check)
+	h.svc.SetQueuedDeliveryCheck(check.check, check.dropped)
 	queueBehindRunningTurn(t, h,
 		ports.ChatUserMessage{Text: "please also fix the docs", ClientMessageID: "typed-by-person", Origin: domain.MessageOriginHuman},
 	)
@@ -143,7 +165,7 @@ func TestSteerDoesNotFoldInAStaleQueuedNudge(t *testing.T) {
 	h, provider := steerHarness(t)
 	ctx := context.Background()
 	check := &deliveryCheck{stale: map[string]bool{"pr-nudge:stale": true}}
-	h.svc.SetQueuedDeliveryCheck(check.check)
+	h.svc.SetQueuedDeliveryCheck(check.check, check.dropped)
 	for _, msg := range []ports.ChatUserMessage{
 		{Text: "resolved thread feedback", ClientMessageID: "pr-nudge:stale", Origin: domain.MessageOriginAutomation},
 		{Text: "failing CI feedback", ClientMessageID: "pr-nudge:live", Origin: domain.MessageOriginAutomation},
@@ -164,5 +186,23 @@ func TestSteerDoesNotFoldInAStaleQueuedNudge(t *testing.T) {
 	}
 	if !strings.Contains(delivered, "failing CI feedback") || !strings.Contains(delivered, "steer message") {
 		t.Fatalf("the steer lost a message that still applies: %q", delivered)
+	}
+}
+
+func TestQueuedUserAuthoredRelayIsNeverRevalidated(t *testing.T) {
+	h := newHarness(t)
+	check := &deliveryCheck{stale: map[string]bool{"pr-nudge:relayed": true}}
+	h.svc.SetQueuedDeliveryCheck(check.check, check.dropped)
+	// A message the user wrote that AO relays as automation keeps its author.
+	queueBehindRunningTurn(t, h,
+		ports.ChatUserMessage{Text: "annotation the user wrote", ClientMessageID: "pr-nudge:relayed", Origin: domain.MessageOriginAutomation, AuthoredByUser: true},
+	)
+	finishRunningTurn(h)
+	h.awaitSnapshot(t, func(store.ConversationSnapshot) bool { return len(h.conv.sentTexts()) == 2 })
+	if !strings.Contains(h.conv.sentTexts()[1], "annotation the user wrote") {
+		t.Fatalf("a user-authored relay was not delivered: %q", h.conv.sentTexts()[1])
+	}
+	if check.wasChecked("pr-nudge:relayed") || check.wasDropped("pr-nudge:relayed") {
+		t.Fatal("a user-authored relay must never be revalidated")
 	}
 }

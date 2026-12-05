@@ -2,6 +2,7 @@ package scm
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -194,5 +195,49 @@ func TestUnresolvedThreadsDue_UsesTheLaterOfPollAndObservedTimes(t *testing.T) {
 	local.ReviewObservedAt = base.Add(-2 * interval)
 	if obs.unresolvedThreadsDue(context.Background(), key, local, base) {
 		t.Fatal("want not due when the recheck is disabled")
+	}
+}
+
+func TestPoll_ReviewRereadThatLifecycleRejectedIsRedelivered(t *testing.T) {
+	reviewObservedAt := time.Unix(1_000, 0).UTC()
+	store, provider, local := quietApprovedPR(t, reviewObservedAt)
+	storeUnresolvedThread(store, local.URL)
+	lc := &fakeLifecycle{err: errors.New("readiness evaluation failed")}
+
+	now := reviewObservedAt.Add(DefaultUnresolvedThreadRecheckInterval + time.Second)
+	obs := newTestObserver(store, provider, lc, now)
+	obs.clock = func() time.Time { return now }
+	if err := obs.Poll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if provider.reviewCalls != 1 || len(lc.observed) != 0 {
+		t.Fatalf("first poll: reviewCalls=%d delivered=%d, want one read and a failed delivery", provider.reviewCalls, len(lc.observed))
+	}
+
+	// What the real store now holds: the re-read threads (all resolved) and a
+	// fresh ReviewObservedAt, but the review hash kept unacknowledged.
+	store.threads[local.URL] = []domain.PullRequestReviewThread{{ThreadID: "t1", Resolved: true}}
+	store.mu.Lock()
+	store.prs["p-1"][0].ReviewObservedAt = now
+	store.mu.Unlock()
+
+	lc.err = nil
+	now = now.Add(DefaultTickInterval)
+	if err := obs.Poll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if provider.reviewCalls != 2 {
+		t.Fatalf("poll after a failed delivery reviewCalls = %d, want 2: the unacknowledged review must be read and delivered again", provider.reviewCalls)
+	}
+	if len(lc.observed) != 1 {
+		t.Fatalf("delivered = %d, want the review observation delivered once lifecycle succeeds", len(lc.observed))
+	}
+
+	now = now.Add(DefaultTickInterval)
+	if err := obs.Poll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if provider.reviewCalls != 2 {
+		t.Fatalf("poll after a successful delivery reviewCalls = %d, want 2: the recheck interval applies again", provider.reviewCalls)
 	}
 }

@@ -1223,7 +1223,7 @@ func (m *Manager) sendOnce(ctx context.Context, id domain.SessionID, prURL, key,
 	// a terminal session delivers at once and ignores it.
 	var clientID string
 	if _, ok := parseNudgeKey(key); ok {
-		clientID = prNudgeClientID(key, uniqueNudgeDiscriminator())
+		clientID = sendOnceNudgeClientID(key, sig)
 	} else if fb.kind != "" {
 		clientID = scmFeedbackClientID()
 	}

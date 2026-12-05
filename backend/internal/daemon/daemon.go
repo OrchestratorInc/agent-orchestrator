@@ -640,7 +640,8 @@ func Run(buildVersion string) (retErr error) {
 	// A PR nudge queued behind a long turn is checked against the stored PR
 	// facts again right before it is delivered, so a resolved thread or a
 	// merged/closed PR does not reach the agent as stale feedback (#9596).
-	chatSvc.SetQueuedDeliveryCheck(lcStack.LCM.QueuedNudgeStale)
+	// A dropped nudge never reached the agent, so its dedup is re-armed.
+	chatSvc.SetQueuedDeliveryCheck(lcStack.LCM.QueuedNudgeStale, lcStack.LCM.QueuedNudgeDropped)
 
 	if err := chatSvc.InitializeSideChats(ctx); err != nil {
 		log.Warn("side chat initialization failed", "error", err)

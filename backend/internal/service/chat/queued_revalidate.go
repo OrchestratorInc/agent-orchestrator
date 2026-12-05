@@ -20,30 +20,38 @@ import (
 // unknown id leaves the message to be delivered as before.
 type QueuedDeliveryCheck func(ctx context.Context, sessionID domain.SessionID, clientMessageID string) (stale bool, reason string, err error)
 
-// queuedDeliveryCheckSlot holds the check late-bound by the daemon, read by
-// controllers that may already exist when it is set.
+// QueuedDeliveryDropped is told about a queued automated message the check
+// reported stale and the queue then cancelled, so the sender can forget that it
+// counted the message as sent: it never reached the agent.
+type QueuedDeliveryDropped func(ctx context.Context, sessionID domain.SessionID, clientMessageID string) error
+
+// queuedDeliveryCheckSlot holds the hooks late-bound by the daemon, read by
+// controllers that may already exist when they are set.
 type queuedDeliveryCheckSlot struct {
-	mu    sync.RWMutex
-	check QueuedDeliveryCheck
+	mu      sync.RWMutex
+	check   QueuedDeliveryCheck
+	dropped QueuedDeliveryDropped
 }
 
-func (s *queuedDeliveryCheckSlot) get() QueuedDeliveryCheck {
+func (s *queuedDeliveryCheckSlot) get() (QueuedDeliveryCheck, QueuedDeliveryDropped) {
 	if s == nil {
-		return nil
+		return nil, nil
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.check
+	return s.check, s.dropped
 }
 
 // SetQueuedDeliveryCheck late-binds the check every session's queue consults
-// before it dispatches a queued automated message. The lifecycle manager that
-// answers it is built after the Chat service, so this cannot be a constructor
-// argument. Passing nil turns the check off.
-func (s *Service) SetQueuedDeliveryCheck(check QueuedDeliveryCheck) {
+// before it dispatches a queued automated message, and the hook told about each
+// message it then drops (either may be nil). The lifecycle manager that
+// answers them is built after the Chat service, so this cannot be a
+// constructor argument. A nil check turns the revalidation off.
+func (s *Service) SetQueuedDeliveryCheck(check QueuedDeliveryCheck, dropped QueuedDeliveryDropped) {
 	s.queuedDeliveryCheck.mu.Lock()
 	defer s.queuedDeliveryCheck.mu.Unlock()
 	s.queuedDeliveryCheck.check = check
+	s.queuedDeliveryCheck.dropped = dropped
 }
 
 // dropStaleQueuedAutomation cancels queued automated messages the delivery
@@ -53,7 +61,7 @@ func (s *Service) SetQueuedDeliveryCheck(check QueuedDeliveryCheck) {
 // fails the cancel and is left alone. Messages a person wrote are never
 // checked.
 func (c *Controller) dropStaleQueuedAutomation(ctx context.Context) {
-	check := c.queuedDeliveryCheck.get()
+	check, dropped := c.queuedDeliveryCheck.get()
 	if check == nil {
 		return
 	}
@@ -82,5 +90,10 @@ func (c *Controller) dropStaleQueuedAutomation(ctx context.Context) {
 		}
 		c.log.Info("chat: dropped queued automated message that no longer applies",
 			"session", c.sessionID, "turn", row.TurnID, "clientMessageId", row.ClientMessageID, "reason", reason)
+		if dropped != nil {
+			if err := dropped(ctx, c.sessionID, row.ClientMessageID); err != nil {
+				c.log.Warn("chat: report dropped queued automated message", "session", c.sessionID, "turn", row.TurnID, "error", err)
+			}
+		}
 	}
 }
