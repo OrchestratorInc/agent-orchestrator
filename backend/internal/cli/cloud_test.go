@@ -423,6 +423,21 @@ func TestCloudTranscript(t *testing.T) {
 	if doc.Transcript.Next.Command != "ao session get s1 --transcript 2 --before 10 --host cloud --org org_team" {
 		t.Fatalf("next = %+v", doc.Transcript.Next)
 	}
+
+	if out, err = f.run(t, "session", "get", "s1", "--transcript", "1", "--before", "9", "--cap", "0"); err != nil {
+		t.Fatal(err)
+	}
+	wantOutput(t, out, "#8 ", "Done now.")
+	if out, err = f.run(t, "session", "get", "s1", "--transcript", "1", "--before", "8", "--json"); err != nil {
+		t.Fatal(err)
+	}
+	doc = sessionTranscriptResponse{}
+	if err := json.Unmarshal([]byte(out), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if doc.Transcript.Next == nil || doc.Transcript.Next.Before != 4 {
+		t.Fatalf("an older page must start before the reply's first chunk: %+v", doc.Transcript.Next)
+	}
 }
 
 func TestCloudHistoryCountsEveryTurnAndPagesBack(t *testing.T) {

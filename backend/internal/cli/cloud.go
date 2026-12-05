@@ -408,6 +408,7 @@ type cloudEntry struct {
 	Summary           string    `json:"summary,omitempty"`
 	RequestID         string    `json:"requestId,omitempty"`
 	CreatedAt         time.Time `json:"createdAt"`
+	first             int64
 }
 
 type cloudTurn struct {
@@ -473,10 +474,11 @@ func cloudConversationOf(events []cloudEvent) ([]*cloudEntry, []*cloudTurn) {
 			key := cmp.Or(p.TurnID, fmt.Sprintf("event-%d", e.Sequence)) + ":" + cmp.Or(p.ItemID, "reply")
 			if reply := replies[key]; reply != nil {
 				reply.Text += p.Text
+				reply.Sequence = e.Sequence
 				reply.Revision++
 				continue
 			}
-			reply := &cloudEntry{Kind: "message", ID: "cloud-assistant-" + key, TurnID: p.TurnID, Sequence: e.Sequence, Revision: 1,
+			reply := &cloudEntry{Kind: "message", ID: "cloud-assistant-" + key, TurnID: p.TurnID, Sequence: e.Sequence, first: e.Sequence, Revision: 1,
 				Role: "assistant", Origin: "provider", Text: p.Text, CreatedAt: at}
 			replies[key] = reply
 			entries = append(entries, reply)
@@ -512,10 +514,14 @@ func (c *commandContext) cloudConversation(ctx context.Context, id string, query
 		return nil, err
 	}
 	entries, turns := cloudConversationOf(page.Events)
+	slices.SortStableFunc(entries, func(a, b *cloudEntry) int { return cmp.Compare(a.Sequence, b.Sequence) })
 	hasMore, oldest := page.HasOlder, page.NextBefore
 	if len(entries) > limit {
 		entries = entries[len(entries)-limit:]
 		hasMore, oldest = true, entries[0].Sequence
+		for _, entry := range entries {
+			oldest = min(oldest, cmp.Or(entry.first, entry.Sequence))
+		}
 	}
 	var latest int64
 	if n := len(page.Events); n > 0 {
