@@ -88,6 +88,8 @@ describe("WindowTitlebar", () => {
 
     expect(screen.getByRole("button", { name: "View" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Help" })).toBeInTheDocument();
+    // Named, so it is told apart from the titlebar's other navigation landmark.
+    expect(screen.getByRole("navigation", { name: "Menu bar" })).toContainElement(screen.getByRole("button", { name: "View" }));
     expect(
       screen.queryByRole("button", { name: "File" }),
     ).not.toBeInTheDocument();

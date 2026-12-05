@@ -149,14 +149,15 @@ func (c *commandContext) runLogin(ctx context.Context, out io.Writer, showQR boo
 		return err
 	}
 	var status remoteHostStatus
-	if err := c.doJSON(ctx, http.MethodGet, "mobile/status", nil, &status); err != nil {
+	err := c.doJSON(ctx, http.MethodGet, "mobile/status", nil, &status)
+	if err != nil && !errors.Is(err, errDaemonNotRunning) {
 		return remoteHostDaemonError(err)
 	}
 	hint := "Run `ao hosts` to list your machines."
-	if !status.Enabled || !status.AccountLinked || status.AccountLinkRefused {
+	if err == nil && (!status.Enabled || !status.AccountLinked || status.AccountLinkRefused) {
 		hint += " To reach this machine from your other devices too, run `ao remote on`."
 	}
-	_, err := fmt.Fprintln(out, hint)
+	_, err = fmt.Fprintln(out, hint)
 	return err
 }
 
@@ -166,7 +167,14 @@ func (c *commandContext) signIn(ctx context.Context, out io.Writer, showQR bool)
 	var settings struct {
 		CloudControlPlaneURL string `json:"cloudControlPlaneUrl"`
 	}
-	if err := c.doJSON(ctx, http.MethodGet, "settings", nil, &settings); err != nil {
+	switch err := c.doJSON(ctx, http.MethodGet, "settings", nil, &settings); {
+	case errors.Is(err, errDaemonNotRunning):
+		cfg, err := config.Load()
+		if err != nil {
+			return accountLink{}, err
+		}
+		settings.CloudControlPlaneURL = cfg.CloudControlPlaneURL
+	case err != nil:
 		return accountLink{}, remoteHostDaemonError(err)
 	}
 	cloudBase := strings.TrimRight(settings.CloudControlPlaneURL, "/")
