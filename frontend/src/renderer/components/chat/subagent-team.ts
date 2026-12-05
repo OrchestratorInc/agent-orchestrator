@@ -21,6 +21,9 @@ import { fileChangeFiles, type ConversationActivity, type ConversationItem } fro
  */
 const LAUNCH_TOOLS = new Set(["Agent", "Task", "spawnAgent"]);
 
+/** Antigravity's launch, as its ACP driver names it. */
+LAUNCH_TOOLS.add("invoke_subagent");
+
 /** The child's report back to its caller; its payload is the report, not a step. */
 const HANDBACK_TOOL = "SubagentHandback";
 

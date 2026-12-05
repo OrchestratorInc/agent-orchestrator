@@ -162,6 +162,13 @@ type conversation struct {
 	configOptions     []ports.ChatConfigOption
 	skills            []ports.ChatSkill
 	skillsKnown       bool
+	// childSessions follows subagents that run as sessions of their own, with
+	// the launch environment and workspace their sessions load with; children
+	// is what is known of them. See child_sessions.go.
+	childSessions *ChildSessions
+	childEnv      map[string]string
+	childCwd      string
+	children      *childSessionState
 	// subagentRecords reads subagents the agent records only in its own store,
 	// with the launch environment and workspace it reads them under;
 	// recordFollower is what is known of them. See subagent_records.go.
