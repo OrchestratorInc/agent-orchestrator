@@ -618,6 +618,9 @@ func (c *conversation) SessionUpdate(_ context.Context, params acpsdk.SessionNot
 	if c.routeChildUpdate(params) {
 		return nil
 	}
+	if c.spawnedSubagents != nil && c.routeSpawnedChild(params) {
+		return nil
+	}
 	if c.announcedSubagents != nil && c.routeAnnouncedChild(params) {
 		return nil
 	}
@@ -638,6 +641,9 @@ func (c *conversation) handleNotification(method string, params json.RawMessage)
 		// Decode for an async task only when its discriminator can be present,
 		// so ordinary frames are not decoded twice on the frame reader.
 		if bytes.Contains(params, []byte("async_task")) && c.observeAsyncTaskNotification(params) {
+			return true
+		}
+		if c.spawnedSubagents != nil && bytes.Contains(params, []byte("subagent_")) && c.spawnedSubagentNotification(params) {
 			return true
 		}
 		var update acpsdk.SessionNotification
@@ -920,6 +926,7 @@ func (c *conversation) processUpdate(params acpsdk.SessionNotification) error {
 		emit(c.toolEvent(turnID, tool, toolTerminal(tool.status)))
 		c.emitDiffs(turnID, tool.id, tool.content, emit)
 		c.observeChildLaunch(tool, sessionID)
+		c.observeRecordedLaunch(tool)
 		c.observeSubagentLaunch(turnID, tool, emit)
 		c.noteAnnouncedLaunch(tool, turnID)
 	case update.ToolCallUpdate != nil:
@@ -938,6 +945,7 @@ func (c *conversation) processUpdate(params acpsdk.SessionNotification) error {
 		emit(c.toolEvent(turnID, tool, toolTerminal(tool.status)))
 		c.emitDiffs(turnID, tool.id, tool.content, emit)
 		c.observeChildLaunch(tool, sessionID)
+		c.observeRecordedLaunch(tool)
 		c.observeSubagentLaunch(turnID, tool, emit)
 		c.noteAnnouncedLaunch(tool, turnID)
 	case update.Plan != nil:
@@ -1348,6 +1356,7 @@ func (c *conversation) toolEvent(turnID string, tool *toolState, completed bool)
 		}
 	}
 	c.decorateSubagentLaunch(tool, detailMap)
+	c.decorateRecordedLaunch(tool, detailMap)
 	if tool.parentID != "" {
 		detailMap["parentProviderItemId"] = c.providerItemID(tool.parentID)
 	}
