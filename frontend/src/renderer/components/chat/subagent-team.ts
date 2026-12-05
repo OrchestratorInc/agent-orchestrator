@@ -21,6 +21,9 @@ import { fileChangeFiles, type ConversationActivity, type ConversationItem } fro
  */
 const LAUNCH_TOOLS = new Set(["Agent", "Task", "spawnAgent"]);
 
+/** Antigravity's launch, as its ACP driver names it. */
+LAUNCH_TOOLS.add("invoke_subagent");
+
 /** The child's report back to its caller; its payload is the report, not a step. */
 const HANDBACK_TOOL = "SubagentHandback";
 
@@ -30,8 +33,13 @@ const HANDBACK_TOOL = "SubagentHandback";
  */
 const RUN_TOOL = "SubagentRun";
 
-/** OpenCode 2's launch. ACP carries no tool name, so its driver names the call `subagent`. */
+/**
+ * `subagent` is OpenCode 2's launch (ACP carries no tool name, so its driver names
+ * the call that) and DeepSeek Harness's; `subagent_fork` is DeepSeek's child that
+ * starts from its parent's context.
+ */
 LAUNCH_TOOLS.add("subagent");
+LAUNCH_TOOLS.add("subagent_fork");
 
 /**
  * What Claude returns from a launch when the report is not in the result. Both are
