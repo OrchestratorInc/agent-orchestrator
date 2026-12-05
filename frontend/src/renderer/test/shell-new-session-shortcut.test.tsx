@@ -1914,19 +1914,22 @@ describe("shell session deep links", () => {
 		expect(useUiStore.getState().globalToast).toBeNull();
 	});
 
-	it("refuses a link whose session id matches two remote machines", async () => {
+	it("opens the machine where the session was used last when two remote machines have the same id", async () => {
 		useUiStore.setState({ remoteHosts: true });
 		shellMocks.state.remoteHostsState = { hosts: [{ hostId: "box-a", status: "connected" }, { hostId: "box-b", status: "connected" }], listed: true, settled: true, refresh: async () => undefined };
 		shellMocks.state.remoteLoadedProjectHostIds = ["box-a", "box-b"];
 		shellMocks.state.remoteLoadedSessionHostIds = ["box-a", "box-b"];
 		shellMocks.state.remoteWorkspaces = [
-			{ id: "proj-remote", hostId: "box-a", sessions: [{ id: "sess-remote", status: "working" }] },
-			{ id: "proj-remote", hostId: "box-b", sessions: [{ id: "sess-remote", status: "working" }] },
+			{ id: "proj-remote", hostId: "box-a", sessions: [{ id: "sess-remote", status: "working", lastInteractionAt: "2026-12-01T10:00:00Z" }] },
+			{ id: "proj-remote", hostId: "box-b", sessions: [{ id: "sess-remote", status: "working", lastInteractionAt: "2026-12-02T10:00:00Z" }] },
 		] as unknown as WorkspaceSummary[];
 		await renderShellWithReadyDaemon();
 		emitSessionDeepLink("ao-app://sessions/proj-remote/sess-remote");
-		expect(shellMocks.navigate).not.toHaveBeenCalled();
-		expect(useUiStore.getState().globalToast?.title).toContain("more than one machine");
+		expect(shellMocks.navigate).toHaveBeenCalledWith({
+			to: "/host/$hostId/project/$projectId/session/$sessionId",
+			params: { hostId: "box-b", projectId: "proj-remote", sessionId: "sess-remote" },
+		});
+		expect(useUiStore.getState().globalToast).toBeNull();
 	});
 
 	it("holds a remote-targeted link until the host's workspace data settles", async () => {
