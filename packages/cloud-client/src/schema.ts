@@ -1065,6 +1065,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/service-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        /** @description The organization's service keys, revoked ones included, newest first. Organization owners and admins only: 403 ORG_ADMIN_REQUIRED for a member, 403 SERVICE_KEY_FORBIDDEN for a service key. */
+        get: operations["listServiceKeys"];
+        put?: never;
+        /** @description Makes a service key (aok_) for scripts, CI and bots. It acts as its creator, only in this organization, held to its level (see bearerAuth). The secret is in this response only; the control plane keeps its SHA-256 and last 4 characters. Organization owners and admins only: 403 ORG_ADMIN_REQUIRED for a member, 403 SERVICE_KEY_FORBIDDEN for a service key. 422 validation_error for a missing or too-long name, an unknown level or expiresInDays out of range. */
+        post: operations["createServiceKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/service-keys/{keyId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                keyId: components["parameters"]["ServiceKeyId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** @description Revokes a service key at once: calls with it answer 401. Revoking a revoked key also answers 204. Organization owners and admins only. */
+        delete: operations["revokeServiceKey"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/chat-search": {
         parameters: {
             query?: never;
@@ -4253,6 +4293,52 @@ export interface components {
             available: string[];
             default: string;
         };
+        /**
+         * @description What a service key may do, each level allowing everything the one before it does. read looks. operate also starts, messages and stops sessions and runs automations. manage also deletes them and changes project settings. Each operation a key can call carries x-ao-key-level, the level it needs.
+         * @enum {string}
+         */
+        ServiceKeyLevel: "read" | "operate" | "manage";
+        ServiceKey: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            level: components["schemas"]["ServiceKeyLevel"];
+            /** @description The secret's last 4 characters, to tell keys apart. */
+            last4: string;
+            /**
+             * Format: uuid
+             * @description The user who made the key; it acts as them.
+             */
+            createdBy: string;
+            /** @description The creator's display name, when known. */
+            createdByName?: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            expiresAt: string;
+            /**
+             * Format: date-time
+             * @description Updated at most every 5 minutes.
+             */
+            lastUsedAt?: string | null;
+            /** Format: date-time */
+            revokedAt?: string | null;
+        };
+        ServiceKeyList: {
+            keys: components["schemas"]["ServiceKey"][];
+        };
+        CreateServiceKeyInput: {
+            name: string;
+            /** @description Absent is operate. */
+            level?: components["schemas"]["ServiceKeyLevel"];
+            /** @description Absent is 90. */
+            expiresInDays?: number;
+        };
+        CreatedServiceKey: {
+            key: components["schemas"]["ServiceKey"];
+            /** @description The aok_ secret, returned only here. Scripts send it as AO_API_KEY. */
+            secret: string;
+        };
         CurrentAccount: {
             user: components["schemas"]["CurrentUser"];
             organizations: components["schemas"]["OrganizationMembership"][];
@@ -4264,6 +4350,17 @@ export interface components {
             agentSwitchHarnesses?: components["schemas"]["CloudAgentHarness"][];
             /** @description The control plane keeps several accounts per coding agent (listAgentAccounts) and moves a session between them (switchSessionAgentAccount). Absent or false otherwise. */
             agentAccounts?: boolean;
+            /** @description The service key the request authenticated with; absent or null for a person. user is then the key's creator, and organizations lists only the key's organization. */
+            serviceKey?: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+                /** Format: uuid */
+                orgId: string;
+                level: components["schemas"]["ServiceKeyLevel"];
+                /** Format: date-time */
+                expiresAt: string;
+            } | null;
         };
         /** @enum {string} */
         AgentCapability: "interface.chat" | "interface.tui" | "model.catalog" | "model.custom" | "attachments" | "browser.preview" | "review.execute" | "session.resume";
@@ -8230,6 +8327,7 @@ export interface components {
         /** @description The comment thread's ID. */
         ArtifactShareThreadId: string;
         AgentAccountId: string;
+        ServiceKeyId: string;
         AutomationId: string;
         CueId: string;
         ReviewRunId: string;
@@ -10380,6 +10478,80 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["AutomationSubscription"];
                 };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listServiceKeys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The organization's service keys. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceKeyList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createServiceKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateServiceKeyInput"];
+            };
+        };
+        responses: {
+            /** @description The new key and its secret, shown once. */
+            201: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedServiceKey"];
+                };
+            };
+            422: components["responses"]["ValidationError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    revokeServiceKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                keyId: components["parameters"]["ServiceKeyId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The key is revoked. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Error"];
         };
