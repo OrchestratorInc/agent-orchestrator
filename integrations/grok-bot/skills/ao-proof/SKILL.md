@@ -1,0 +1,50 @@
+---
+name: ao-proof
+description: >-
+  Check that a session's PR shows proof of what was asked: read the session's
+  original ask, the PR's description, screenshots, recordings and the
+  session's files, compare them, ask the agent once for anything missing, and
+  tell the user. Use for "check the proof on <session>", "does <PR> show it
+  works", and before a merge of a PR users will see.
+---
+Follow the ao-rules skill. Run it when the user asks, when they say yes to it before a merge (ao-actions "Merge", ao-event `ready_to_merge`), or from a routine they created. Add `--host <host>` to every command.
+
+## 1. The ask
+```sh
+f(){ export PATH="/workspace/ao-bot/bin:$PATH"; H='<host>'; S='<session id>'
+  N=$(ao session history "$S" --host "$H" --json --limit 1 | python3 -c 'import json,sys; print(json.load(sys.stdin).get("total") or 0)')
+  [ "$N" -gt 0 ] && ao session history "$S" --host "$H" --json --offset $((N-1)) --limit 1 | python3 -c '
+import json,sys; print("first ask:", (json.load(sys.stdin)["turns"][0].get("userRequest") or "")[:3000])'
+  ao session history "$S" --host "$H" --json --limit 10 | python3 -c '
+import json,sys
+t=json.load(sys.stdin).get("turns") or []
+for x in reversed(t): print("later ask:", (x.get("userRequest") or "")[:400])
+if t: print("last reply:", (t[0].get("agentResponse") or "")[-1500:])'; }; f
+```
+The first ask is what the session was started for. Later asks may change it: the user's own later words win. Write the ask as one to three things a person could check ("the Save button shows a spinner", "`ao foo` prints the host").
+
+## 2. The proof
+**PR**: `ao call session.prs --host '<host>' --input '{"sessionId":"<session id>"}'` gives `prs[]` with `url`, `htmlUrl`, `number`, `repo`, `headSha`, `state`. No PR: say so and stop.
+
+**Description**: Orchestrator doesn't return it. For a public repo read it from GitHub:
+```sh
+curl -fsS "https://api.github.com/repos/<repo>/pulls/<number>" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("body") or "")'
+```
+Look at the images and videos it links (`user-attachments`, `.png`, `.gif`, `.mp4`, `.mov`) if you can open them. A private repo returns 404: say you checked without the description.
+
+**Files**: `ao artifact ls '<session id>' --host '<host>' --json` gives `artifacts[]` with `path`, `name`, `kind`, `updatedAt`, `shareUrl`. Download a screenshot, recording or report you need to look at with `ao artifact get '<session id>' '<path>' -o /workspace/ao-bot/out/<name> --host '<host>'`.
+
+## 3. Compare
+For each thing in the ask: is there proof, and does it show that thing, not just something nearby? A screenshot of the wrong screen, a recording that stops before the asked step, "tests pass" for a change people see, or a claim with nothing behind it: that is a gap. If memory holds the user's own proof rules, use them too. Judge only what you saw; don't guess what a missing file would show.
+
+## 4. Ask once for a gap
+For a gap, send the session one message, without `--steer` and without interrupting it. If it is busy, the message waits for its turn:
+```sh
+f(){ export PATH="/workspace/ao-bot/bin:$PATH"; ao send --host '<host>' --session '<session id>' --message '<message>'; }; f
+```
+Message: "Your PR <url> has no proof that <thing from the ask>. Please add <what would show it, for example a screenshot of X or a recording of Y> to the PR description." One message names every gap. Keep `<host> <session> <number> <headSha>` in `/workspace/ao-bot/proof-asked` and don't ask again for the same commit: when the PR gets new commits, check again.
+
+## 5. Tell the user
+One or two lines: the PR link, then either "proof covers <ask>" with the links you looked at, or "asked <session> for <gap>". Say what you could not open (a private description, a video you can't play).
+
+If the check started from a notification (an event or an ao-status item), mark it read after you told the user: `ao call notification.mark-read --host '<host>' --input '{"id":"<notification id>","status":"read"}'`.

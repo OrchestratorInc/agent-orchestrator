@@ -1,0 +1,41 @@
+---
+name: ao-handoff
+description: >-
+  Move a session's work from a machine to Orchestrator Cloud: read the session,
+  write a handoff brief, and after the user's yes start it in the matching
+  Cloud project. Use for "hand this off to the cloud", "continue <session> in
+  the cloud", "my laptop is going offline, keep this going".
+---
+Follow the ao-rules skill. Start the Cloud work only after the user confirms the brief.
+
+## 1. Gather
+1. Find the session (`<host>/<id>`). Read its last 20 turns (`ao session history <id> --host <host> --json --limit 20`) and its PRs (`ao call session.prs --host <host> --input '{"sessionId":"<id>"}'`).
+2. `ao session get <id> --host <host> --json` gives `session.projectId`, `session.branch` and `session.branchState` (`remoteBranch`, `unpushed`). `ao project get <project> --host <host> --json` gives `project.repo` and `project.defaultBranch`.
+3. Cloud sees only what is pushed. `unpushed` above 0 or no `remoteBranch`: ask the session to push first (`ao send`, after the user's yes), or hand off from the default branch and say what is left behind.
+4. Find the Cloud project for the same repo: `ao project ls --host cloud --json`, then `ao project get <id> --host cloud --json` and match `project.repo`. None: stop and tell the user to add the repo in Orchestrator Cloud first.
+
+## 2. Brief
+```
+Repo: <owner/name>   Base branch: <the session's pushed branch, or the default branch>
+Goal: <one or two sentences from the whole session>
+Context: <decisions, constraints, files and areas>
+Current state: <what is done, the open PR if any>
+Task: <the next concrete steps>
+Done when: <checks that must pass>
+Deliver: a branch and a PR against <base>. Do not merge.
+```
+Leave out keys, tokens, personal paths and personal data.
+
+## 3. Start
+1. Show the brief and ask "Start this in Orchestrator Cloud?".
+2. On yes, write it to a file and start it in the Cloud project:
+```sh
+f(){ export PATH="/workspace/ao-bot/bin:$PATH"; F=/workspace/ao-bot/out/$(date +%F)-handoff-<short name>.md
+  cat > "$F" <<'EOF'
+<brief>
+EOF
+  ao task start "$(cat "$F")" --project '<cloud project>' --host cloud --wait --json; }; f
+```
+3. `started`: report `cloud/<session id>` from `sessionIds`. Tell the machine session's orchestrator, in one line, that the work moved to Cloud, so it doesn't continue in parallel (ao-orchestrator). `failed`: relay `reason`.
+
+Follow the Cloud session like any other: ao-status, ao-watch, ao-answer (its questions are answered in Orchestrator, ao-rules). Never merge.
