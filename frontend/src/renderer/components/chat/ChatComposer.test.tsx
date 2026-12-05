@@ -4244,8 +4244,8 @@ describe("queue hint while a send waits for its turn", () => {
 		view.rerender(<ChatComposer {...props} promptSuggestion={{ id: "after", text: "Open a PR" }} />);
 		await waitFor(() => expect(drawnPlaceholder(field)).toBe("suggestion: Open a PR"));
 		view.rerender(<ChatComposer {...props} />);
-		await waitFor(() => expect(drawnPlaceholder(field)).toBe("Message the agent"));
-		expect(field).toHaveAttribute("aria-placeholder", "Message the agent");
+		await waitFor(() => expect(drawnPlaceholder(field)).toBe("Ask anything, / for skills, @ for context"));
+		expect(field).toHaveAttribute("aria-placeholder", "Ask anything, / for skills, @ for context");
 	});
 
 	it("draws the queue hint from the frame a memory-only send clears the box", async () => {
@@ -4283,7 +4283,7 @@ describe("queue hint while a send waits for its turn", () => {
 
 		await waitFor(() => expect(field).toHaveTextContent("Ship it"));
 		expect(stop()).toEqual([null, QUEUED, null]);
-		expect(field).toHaveAttribute("aria-placeholder", "Message the agent");
+		expect(field).toHaveAttribute("aria-placeholder", "Ask anything, / for skills, @ for context");
 		// Nothing was sent, so emptying the box offers the earlier suggestion again.
 		act(() => clearLexicalEditor(field));
 		await waitFor(() => expect(drawnPlaceholder(field)).toBe("suggestion: Run the tests"));
@@ -4301,7 +4301,7 @@ describe("queue hint while a send waits for its turn", () => {
 		// Accepted and finished before the composer saw a running turn: the
 		// surface reports nothing to queue behind, so the box is idle at once.
 		view.rerender(<ChatComposer {...props} />);
-		await waitFor(() => expect(drawnPlaceholder(field)).toBe("Message the agent"));
+		await waitFor(() => expect(drawnPlaceholder(field)).toBe("Ask anything, / for skills, @ for context"));
 	});
 
 	it("previews restored staged images from assetSessionId and skips bogus URLs when assetSessionId is empty", () => {

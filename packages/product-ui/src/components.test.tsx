@@ -120,6 +120,41 @@ describe("portable leaf components", () => {
 		expect(screen.getByText("feature → main")).toHaveClass("break-words");
 	});
 
+	it("states the PR's own commit count first among its size, on both card layouts", () => {
+		const pr = { provider: "github", sourceBranch: "feature", targetBranch: "main", commitCount: 3, changedFiles: 2, additions: 4, deletions: 1 };
+		const label = (count: number, noun: string) => `${count} localized-${noun}`;
+		const { rerender } = render(<PRSummaryMeta countNounLabel={label} externalLink={ExternalLink} pr={pr} />);
+		expect(screen.getByTestId("pr-commit-count")).toHaveTextContent("3 localized-commit");
+		expect(screen.getByTestId("pr-commit-count").parentElement).toHaveTextContent(/^3 localized-commit·2 localized-file·\+4·-1$/);
+
+		rerender(<PRSummaryMeta countNounLabel={label} externalLink={ExternalLink} inline pr={pr} />);
+		expect(screen.getByTestId("pr-meta")).toHaveTextContent(/3 localized-commit2 localized-file\+4−1/);
+	});
+
+	it("leaves an unknown or zero commit count off the PR metadata", () => {
+		const label = (count: number, noun: string) => `${count} ${noun}`;
+		const base = { provider: "github", sourceBranch: "feature", targetBranch: "main", changedFiles: 2, additions: 4, deletions: 1 };
+		for (const commitCount of [undefined, 0, -1, Number.NaN]) {
+			for (const inline of [false, true]) {
+				const { unmount } = render(<PRSummaryMeta countNounLabel={label} externalLink={ExternalLink} inline={inline} pr={{ ...base, commitCount }} />);
+				expect(screen.queryByTestId("pr-commit-count")).not.toBeInTheDocument();
+				expect(screen.queryByText(/commit/)).not.toBeInTheDocument();
+				unmount();
+			}
+		}
+	});
+
+	it("shows a PR's commit count even when it has no diff stats yet", () => {
+		render(
+			<PRSummaryMeta
+				countNounLabel={(count, noun) => `${count} ${noun}${count === 1 ? "" : "s"}`}
+				externalLink={ExternalLink}
+				pr={{ provider: "github", commitCount: 1, changedFiles: 0, additions: 0, deletions: 0 }}
+			/>,
+		);
+		expect(screen.getByTestId("pr-commit-count")).toHaveTextContent("1 commit");
+	});
+
 	it("puts the PR view card's branches, size and author on one line", () => {
 		const { rerender } = render(
 			<PRSummaryMeta
