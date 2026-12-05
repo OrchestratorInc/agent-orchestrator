@@ -1734,7 +1734,6 @@
 	"pr.botSuffix": "{{name}}-Bot",
 	"pr.card.changesRequested": "Änderungen angefordert",
 	"pr.card.checksFailing": "Checks fehlgeschlagen",
-	"pr.card.checksFailingCount": "{{failed}}/{{total}} Checks fehlgeschlagen",
 	"pr.card.checksPassedCount": "{{passed}}/{{total}} Checks bestanden",
 	"pr.card.checksLoading": "Merge-Bereitschaft wird geprüft",
 	"pr.card.checksPassing": "Checks erfolgreich",

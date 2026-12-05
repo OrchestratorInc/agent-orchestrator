@@ -1699,7 +1699,6 @@
 	"pr.botSuffix": "{{name}} botu",
 	"pr.card.changesRequested": "Değişiklik istendi",
 	"pr.card.checksFailing": "Denetimler başarısız",
-	"pr.card.checksFailingCount": "{{failed}}/{{total}} denetim başarısız",
 	"pr.card.checksPassedCount": "{{passed}}/{{total}} denetim geçti",
 	"pr.card.checksLoading": "Birleştirme hazırlığı denetleniyor",
 	"pr.card.checksPassing": "Denetimler geçiyor",
