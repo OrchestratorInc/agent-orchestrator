@@ -48,6 +48,20 @@ func (c *commandContext) onCloud() bool {
 	return strings.EqualFold(strings.TrimSpace(c.host), "cloud")
 }
 
+func (c *commandContext) hostFlags() string {
+	switch {
+	case c.onCloud() && c.org != "" && c.cloud != nil:
+		return " --host cloud --org " + c.cloud.orgID
+	case c.onCloud() && strings.TrimSpace(c.org) != "":
+		return " --host cloud --org " + shellQuote(strings.TrimSpace(c.org))
+	case c.onCloud():
+		return " --host cloud"
+	case c.hostID != "":
+		return " --host " + c.hostID
+	}
+	return ""
+}
+
 func cloudRefusal(message string) error {
 	return apiResponseError{StatusCode: http.StatusBadRequest, ErrorBody: apiError{Message: message}}
 }
@@ -63,6 +77,11 @@ func (c *commandContext) cloudLogin(ctx context.Context, fresh bool) (*cloudAcco
 		return nil, err
 	}
 	account := &cloudAccount{root: strings.TrimRight(login.CloudURL, "/"), token: session.AccessToken}
+	if c.cloud != nil {
+		account.orgID = c.cloud.orgID
+		c.cloud = account
+		return account, nil
+	}
 	var me struct {
 		Organizations        []cloudOrg `json:"organizations"`
 		ActiveOrganizationID string     `json:"activeOrganizationId"`
@@ -79,9 +98,13 @@ func (c *commandContext) cloudLogin(ctx context.Context, fresh bool) (*cloudAcco
 		pick = max(slices.IndexFunc(orgs, func(o cloudOrg) bool { return o.Offering.Kind == "b2b" || o.Offering.Kind == "both" }), 0)
 	}
 	if want := strings.TrimSpace(c.org); want != "" {
-		pick = slices.IndexFunc(orgs, func(o cloudOrg) bool {
-			return o.ID == want || strings.EqualFold(o.Slug, want) || strings.EqualFold(o.DisplayName, want)
-		})
+		pick = slices.IndexFunc(orgs, func(o cloudOrg) bool { return o.ID == want })
+		if pick < 0 {
+			pick = slices.IndexFunc(orgs, func(o cloudOrg) bool { return strings.EqualFold(o.Slug, want) })
+		}
+		if pick < 0 {
+			pick = slices.IndexFunc(orgs, func(o cloudOrg) bool { return strings.EqualFold(o.DisplayName, want) })
+		}
 	}
 	if pick < 0 {
 		var list strings.Builder
@@ -268,9 +291,6 @@ func (s cloudSessionWire) dto() sessionDTO {
 		PRs: []sessionPRDTO{}, Mode: s.InterfaceMode, ArtifactFiles: s.ArtifactFiles, ProvisionState: "ready",
 	}
 	if s.StartupError == nil || strings.TrimSpace(s.StartupError.Message) == "" {
-		if s.ActiveTurn != nil && s.ActiveTurn.State == "provisioning" {
-			dto.ProvisionState = "provisioning"
-		}
 		return dto
 	}
 	switch {
@@ -409,7 +429,10 @@ func cloudConversationOf(events []cloudEvent) ([]*cloudEntry, []*cloudTurn) {
 		p := e.payload()
 		turn := byTurn[p.TurnID]
 		if turn == nil && p.TurnID != "" {
-			turn = &cloudTurn{ID: p.TurnID, State: "queued", RequestedAt: e.CreatedAt}
+			turn = &cloudTurn{ID: p.TurnID, State: "running", RequestedAt: e.CreatedAt}
+			if e.Type == "chat.user_message" {
+				turn.State = "queued"
+			}
 			byTurn[p.TurnID] = turn
 			turns = append(turns, turn)
 		}
@@ -444,7 +467,7 @@ func cloudConversationOf(events []cloudEvent) ([]*cloudEntry, []*cloudTurn) {
 			}
 			entries = append(entries, message)
 		case "chat.assistant_delta":
-			if strings.TrimSpace(p.Text) == "" || strings.TrimSpace(p.Text) == codexStdinNotice {
+			if p.Text == "" || strings.TrimSpace(p.Text) == codexStdinNotice {
 				continue
 			}
 			key := cmp.Or(p.TurnID, fmt.Sprintf("event-%d", e.Sequence)) + ":" + cmp.Or(p.ItemID, "reply")
@@ -604,6 +627,7 @@ func (c *commandContext) cloudHistory(ctx context.Context, id string, query url.
 }
 
 func cloudReply(deltas []cloudEvent) string {
+	deltas = slices.DeleteFunc(deltas, func(e cloudEvent) bool { return strings.TrimSpace(e.payload().Text) == codexStdinNotice })
 	if len(deltas) == 0 {
 		return ""
 	}
@@ -611,7 +635,7 @@ func cloudReply(deltas []cloudEvent) string {
 	item := deltas[len(deltas)-1].payload().ItemID
 	var reply strings.Builder
 	for _, delta := range deltas {
-		if p := delta.payload(); p.ItemID == item && strings.TrimSpace(p.Text) != codexStdinNotice {
+		if p := delta.payload(); p.ItemID == item {
 			reply.WriteString(p.Text)
 		}
 	}
@@ -701,7 +725,7 @@ func (c *commandContext) cloudHarness(ctx context.Context, preferred string) (st
 }
 
 func (c *commandContext) cloudCreateSession(ctx context.Context, body map[string]string, key string) (string, error) {
-	body["defaultInterfaceMode"] = "chat"
+	body["interfaceMode"], body["defaultInterfaceMode"] = "chat", "chat"
 	var res struct {
 		Session struct {
 			ID string `json:"id"`
@@ -756,7 +780,7 @@ func (c *commandContext) cloudOrchestrator(ctx context.Context, payload []byte) 
 	}
 	var live []cloudSessionWire
 	for _, s := range sessions {
-		if s.Kind == "orchestrator" && !s.IsTerminated && s.ProjectID == req.ProjectID {
+		if s.Kind == "orchestrator" && !s.IsTerminated && s.Status != "terminated" && s.ProjectID == req.ProjectID {
 			live = append(live, s)
 		}
 	}

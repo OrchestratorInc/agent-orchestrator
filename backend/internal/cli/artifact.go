@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -116,6 +117,11 @@ func (c *commandContext) artifactGet(ctx context.Context, out io.Writer, session
 	if sessionID == "" || artifactPath == "" {
 		return usageError{errors.New("usage: ao artifact get <session> <path>")}
 	}
+	filePath := "sessions/" + url.PathEscape(sessionID) + "/artifact-files/" + (&url.URL{Path: artifactPath}).EscapedPath()
+	if c.dryRun {
+		return c.checkAccess(ctx, http.MethodGet, "/api/v1/"+filePath, nil, nil)
+	}
+	toStdout := output == "-"
 	if output == "" {
 		output = filepath.Base(artifactPath)
 		if _, err := os.Lstat(output); err == nil {
@@ -123,10 +129,10 @@ func (c *commandContext) artifactGet(ctx context.Context, out io.Writer, session
 		}
 	}
 	var raw rawResponse
-	if err := c.getJSON(ctx, "sessions/"+url.PathEscape(sessionID)+"/artifact-files/"+(&url.URL{Path: artifactPath}).EscapedPath()+"?source=1", &raw); err != nil {
+	if err := c.getJSON(ctx, filePath+"?source=1", &raw); err != nil {
 		return err
 	}
-	if output == "-" {
+	if toStdout {
 		_, err := out.Write(raw.body)
 		return err
 	}

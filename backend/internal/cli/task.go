@@ -716,7 +716,7 @@ func (c *commandContext) resolveTaskProject(ctx context.Context, explicit string
 		return c.fetchProjectDetails(ctx, id)
 	}
 	if c.onCloud() {
-		return projectDetails{}, usageError{errors.New("--project is required with --host cloud; list Cloud projects with `ao project ls --host cloud`")}
+		return projectDetails{}, usageError{fmt.Errorf("--project is required with --host cloud; list Cloud projects with `ao project ls%s`", c.hostFlags())}
 	}
 	if id := strings.TrimSpace(os.Getenv("AO_PROJECT_ID")); id != "" {
 		return c.fetchProjectDetails(ctx, id)

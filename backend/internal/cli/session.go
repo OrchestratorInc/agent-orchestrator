@@ -963,7 +963,7 @@ func (c *commandContext) getSession(ctx context.Context, cmd *cobra.Command, id 
 		}
 		return err
 	}
-	view := buildTranscriptView(id, opts.project, req, snap)
+	view := buildTranscriptView(id, opts.project, c.hostFlags(), req, snap)
 	if opts.json {
 		return writeJSON(cmd.OutOrStdout(), sessionTranscriptResponse{Session: sess, Transcript: view})
 	}
