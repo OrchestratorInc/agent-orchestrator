@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { ConversationActivity } from "../../types/conversation";
+import { mcpToolName } from "../../lib/mcp-tool";
 import {
 	activityCommandStep,
 	activityToolStep,
 	describeCommandStep,
 	isExploratoryTool,
 	isOrchestratorPlumbing,
+	pastTenseHoldsOnFailure,
 	runsAOSpawn,
 	isFileStepCommand,
 	ranCommand,
@@ -520,6 +522,34 @@ function toolActivity(providerToolName: string | undefined, toolKind: string, in
 }
 
 describe("activityToolStep", () => {
+	it("names untitled ACP calls in words instead of their raw titles", () => {
+		const query = '"GitHub Event Streams" "OAuth app" OR "GitHub App"';
+		const search = activityToolStep(toolActivity(undefined, "search", { query }, `${JSON.stringify(query)} on Web`))!;
+		expect(text(search, "done")).toBe(`Searched the web for ${query}`);
+		expect(search.icon).toBe("web");
+		// With no input, the query is read from the title with its escapes undone.
+		expect(activityToolStep(toolActivity(undefined, "search", undefined, '"\\"a b\\" c" on Web'))).toMatchObject({ target: '"a b" c' });
+
+		const read = activityToolStep(toolActivity(undefined, "read", { Path: "/w/app/docs/DESIGN.md", EndLine: 40 }, "File docs/DESIGN.md"))!;
+		expect(text(read, "done")).toBe("Read DESIGN.md");
+		expect(activityToolStep(toolActivity(undefined, "read", {}, "File .ao/attachments/shot.png"))).toMatchObject({ target: "shot.png" });
+
+		expect(text(activityToolStep(toolActivity(undefined, "other", { DurationSeconds: 120, toolSummary: "Check the review again" }, "Run schedule"))!, "done")).toBe("Check the review again");
+		expect(text(activityToolStep(toolActivity(undefined, "other", { Action: "list" }, "Run manage_task"))!, "done")).toBe("Used manage task");
+		expect(text(activityToolStep(toolActivity(undefined, "other", { questions: [] }, "Run ask_question"))!, "done")).toBe("Asked a question");
+		// Using or asking stays true when the call fails, so a failed row keeps the past tense.
+		expect(pastTenseHoldsOnFailure({ done: "Used" })).toBe(true);
+		expect(pastTenseHoldsOnFailure({ done: "Asked a question" })).toBe(true);
+		// A search titled with the grep it ran, or ``Find `…` ``, is named from its pattern.
+		expect(text(activityToolStep(toolActivity(undefined, "search", { path: "/w/app", pattern: "\\bax\\b" }, 'grep | head -30 --include="*.md" "\\bax\\b"'))!, "done")).toBe("Searched for \\bax\\b");
+		expect(text(activityToolStep(toolActivity(undefined, "search", { pattern: "*.jsonl" }, "Find `*.jsonl`"))!, "done")).toBe("Found files *.jsonl");
+		// A named tool this does not know keeps its own title.
+		expect(text(activityToolStep(toolActivity("ReadFile", "read", { path: "src/app.ts" }, "ReadFile src/app.ts"))!, "done")).toBe("ReadFile src/app.ts");
+		// An MCP call keeps its own row, named by server and tool.
+		expect(activityToolStep(toolActivity(undefined, "other", { pid: 1 }, "Run mcp_ao_list_windows"))).toBeUndefined();
+		expect(mcpToolName(toolActivity(undefined, "other", {}, "Run mcp_ao_list_windows"))).toEqual({ server: "ao", tool: "list_windows" });
+	});
+
 	it("names a web search by its query instead of showing the bare query", () => {
 		const search = toolActivity("WebSearch", "fetch", { query: "latest stable Node.js version" }, '"latest stable Node.js version"');
 		const step = activityToolStep(search)!;

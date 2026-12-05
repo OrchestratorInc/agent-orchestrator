@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionenv"
 )
 
 type daemonCall struct{ method, path, query, body, bearer, caller string }
@@ -88,7 +90,7 @@ func runMCPOpenThen(t *testing.T, want int, beforeClose func(), lines ...string)
 		_ = outW.Close()
 	}()
 	go func() {
-		for _, line := range lines {
+		for _, line := range append([]string{mcpInitialize, `{"jsonrpc":"2.0","method":"notifications/initialized"}`}, lines...) {
 			_, _ = io.WriteString(inW, line+"\n")
 		}
 	}()
@@ -99,6 +101,10 @@ func runMCPOpenThen(t *testing.T, want int, beforeClose func(), lines ...string)
 		var reply mcpReply
 		if err := json.Unmarshal(scanner.Bytes(), &reply); err != nil {
 			t.Fatalf("reply %q: %v", scanner.Text(), err)
+		}
+		// Skip the initialize reply and server notifications.
+		if reply.ID == nil || string(reply.ID) == `"init"` {
+			continue
 		}
 		replies = append(replies, reply)
 	}
@@ -141,7 +147,7 @@ func TestCatalogToolsAreListedWithValidSchemas(t *testing.T) {
 				t.Errorf("tool %q requires %q, which its schema does not define", tool.name, name)
 			}
 		}
-		if readOnly := tool.definition()["annotations"].(map[string]any)["readOnlyHint"]; readOnly != !tool.act {
+		if readOnly := tool.definition().Annotations.ReadOnlyHint; readOnly != !tool.act {
 			t.Errorf("tool %q readOnlyHint = %v, act = %v", tool.name, readOnly, tool.act)
 		}
 	}
@@ -175,6 +181,10 @@ func TestActToolNeedsFullAccess(t *testing.T) {
 		wantSend           bool
 	}{
 		{"default mode is refused", `{"settings":{"approvalMode":"default"}}`, false},
+		// Codex runs its default with no approvals or sandbox and shows it as Full access.
+		{"Codex default mode is full access", `{"harness":"codex","settings":{"approvalMode":"default"}}`, true},
+		{"Codex approve-for-me is refused", `{"harness":"codex","settings":{"approvalMode":"auto"}}`, false},
+		{"Claude default mode is refused", `{"harness":"claude-code","settings":{"approvalMode":"default"}}`, false},
 		{"unset mode is refused", `{"settings":{}}`, false},
 		{"full access runs", bypassConversation, true},
 	} {
@@ -254,6 +264,32 @@ func TestSessionSpawnMirrorsTheCLIRequest(t *testing.T) {
 	}
 	if !strings.Contains(text, `"id":"ao-9"`) || strings.Contains(text, "prs") {
 		t.Errorf("answer = %s", text)
+	}
+}
+
+// A bot's session has no project: session_spawn starts the bot's worker the
+// way `ao spawn` does there, with no project lookup and no projectId.
+func TestSpawnInABotSessionStartsTheBotsWorker(t *testing.T) {
+	t.Setenv(sessionenv.EnvBotID, "bot-1")
+	daemon := startFakeDaemon(t, map[string]func() (int, string){
+		"GET /api/v1/sessions/ao-1/conversation": fixed(200, bypassConversation),
+		"POST /api/v1/sessions":                  fixed(201, `{"session":{"id":"bot-w-2","kind":"worker","status":"working"}}`),
+	})
+	text, isError := callTool(t, "session_spawn", map[string]any{"prompt": "fix the login crash"})
+	if isError {
+		t.Fatalf("session_spawn in a bot session failed: %s", text)
+	}
+	for _, call := range daemon.seen() {
+		if call.method == http.MethodGet && call.path == "/api/v1/sessions/ao-1" {
+			t.Fatal("a bot session's spawn looked up a project")
+		}
+	}
+	var body map[string]any
+	if err := json.Unmarshal([]byte(daemon.last(t, "POST", "/api/v1/sessions").body), &body); err != nil {
+		t.Fatal(err)
+	}
+	if _, has := body["projectId"]; has || body["parentSessionId"] != "ao-1" || body["prompt"] != "fix the login crash" {
+		t.Fatalf("bot spawn body = %v", body)
 	}
 }
 
@@ -547,7 +583,10 @@ func TestSessionWaitDoesNotBlockOtherRequestsAndCanBeCancelled(t *testing.T) {
 		t.Fatalf("replies = %+v; a running wait must not hold a ping back", replies)
 	}
 
-	replies = runMCPOpenThen(t, 2, func() {
+	// The SDK still answers a cancelled call (with the wait's last result, or
+	// an error if it never started); the client ignores that answer (MCP spec,
+	// cancellation). The point is that the wait stops.
+	replies = runMCPOpenThen(t, 3, func() {
 		if polledWhileOpen() {
 			t.Error("the wait still polls the daemon after notifications/cancelled, with stdin open")
 		}
@@ -557,8 +596,12 @@ func TestSessionWaitDoesNotBlockOtherRequestsAndCanBeCancelled(t *testing.T) {
 		`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":7}}`,
 		`{"jsonrpc":"2.0","id":9,"method":"ping"}`,
 	)
-	if len(replies) != 2 || string(replies[0].ID) != "8" || string(replies[1].ID) != "9" {
-		t.Fatalf("replies = %+v; a cancelled wait must get no reply", replies)
+	byID := map[string]mcpReply{}
+	for _, reply := range replies {
+		byID[string(reply.ID)] = reply
+	}
+	if len(byID) != 3 || byID["8"].Error != nil || byID["9"].Error != nil {
+		t.Fatalf("replies = %+v; want both pings answered and the cancelled wait to end", replies)
 	}
 }
 
@@ -776,7 +819,7 @@ func TestSessionWaitRefusesAnIdThatIsNotAString(t *testing.T) {
 func TestOnlyToolsThatStopOrOverwriteAreMarkedDestructive(t *testing.T) {
 	want := map[string]bool{"session_stop": true, "session_interrupt": true, "review_cancel": true, "automation_update": true}
 	for _, tool := range catalog {
-		hint := tool.definition()["annotations"].(map[string]any)["destructiveHint"]
+		hint := *tool.definition().Annotations.DestructiveHint
 		if hint != want[tool.name] {
 			t.Errorf("%s destructiveHint = %v, want %v", tool.name, hint, want[tool.name])
 		}

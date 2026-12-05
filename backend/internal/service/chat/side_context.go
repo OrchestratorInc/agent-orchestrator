@@ -2,9 +2,10 @@ package chat
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -115,7 +116,7 @@ func sideIdentityPrompt(inherited string) string {
 // Side conversations must be recoverable independently of their parent.
 func validateSideProvider(caps ports.ChatCapabilities) error {
 	if !caps.Has(ports.ChatCapabilityResume) {
-		return fmt.Errorf("%w: side chats require conversation resume", ErrSideProviderUnsupported)
+		return errors.Errorf("%w: side chats require conversation resume", ErrSideProviderUnsupported)
 	}
 	return nil
 }

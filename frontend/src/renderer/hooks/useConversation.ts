@@ -2874,7 +2874,6 @@ export function toSnapshot(wire: WireSnapshot): ConversationSnapshot {
 		// Absent means the provider has not reported, which the meter renders as
 		// nothing rather than as an empty bar.
 		usage: wire.usage ? { ...wire.usage } : undefined,
-		rateLimits: wire.rateLimits ? { ...wire.rateLimits } : undefined,
 		compactedAt: wire.compactedAt ?? undefined,
 		title: wire.title || undefined,
 		// What actually answered, as opposed to what was asked for. Kept separate from

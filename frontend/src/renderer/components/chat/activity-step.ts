@@ -1,5 +1,5 @@
 import type { ConversationActivity } from "../../types/conversation";
-import { mcpToolName } from "../../lib/mcp-tool";
+import { mcpToolName, selectedToolNames } from "../../lib/mcp-tool";
 
 /**
  * How a shell command or an agent's built-in tool reads in the chat: what it did,
@@ -266,8 +266,42 @@ export function activityToolStep(activity: ConversationActivity): CommandStep | 
 			return toolSearchStep(input("query"));
 	}
 	const label = activity.summary.trim();
+	// A call with a tool name this does not know keeps its own title.
+	const untitled = detail.providerToolName ? undefined : untitledToolStep(label, detail.toolKind, detail.input, input);
+	if (untitled) return untitled;
 	const icon = detail.toolKind ? TOOL_KIND_ICONS[detail.toolKind] : undefined;
 	return label && icon ? { done: label, live: label, icon } : undefined;
+}
+
+/**
+ * A harness that sends no tool name titles a call with its raw argument.
+ * Antigravity: a web search `"<query>" on Web` (quotes escaped), a read
+ * `File <path>`, anything else `Run <tool_name>`; others a search as the grep it
+ * ran. Shown as written those read as leaked syntax, so the step is named in
+ * words from the call's kind and input instead.
+ */
+function untitledToolStep(
+	title: string,
+	toolKind: string | undefined,
+	rawInput: unknown,
+	input: (key: string) => string | undefined,
+): CommandStep | undefined {
+	const web = /^"([\s\S]*)" on Web$/i.exec(title);
+	if (web) return webSearchStep(input("query") ?? web[1]!.replace(/\\(["\\])/g, "$1"));
+	if (toolKind === "read") {
+		const file = input("file_path") ?? input("path") ?? input("Path") ?? /^File (.+)$/.exec(title)?.[1]?.trim();
+		if (file) return readStep([file]);
+	}
+	// Another ACP harness titles a file search ``Find `*.ts` `` or a grep command line.
+	const pattern = input("pattern");
+	if (toolKind === "search" && pattern) return /^Find\b/.test(title) ? findStep(pattern) : searchStep(pattern);
+	const run = /^Run ([A-Za-z][\w-]*)$/.exec(title);
+	if (!run) return undefined;
+	if (isRecord(rawInput) && Array.isArray(rawInput.questions)) return { done: "Asked a question", live: "Asking a question", icon: "tool" };
+	// Antigravity describes each call in `toolSummary` ("Check available agy models").
+	const summary = input("toolSummary");
+	if (summary) return { done: summary, live: summary, icon: "tool" };
+	return { done: "Used", live: "Using", target: run[1]!.replace(/[_-]+/g, " ").trim(), icon: "tool" };
 }
 
 /**
@@ -290,8 +324,18 @@ function webSearchStep(query: string | undefined): CommandStep {
 }
 
 function toolSearchStep(query: string | undefined): CommandStep {
-	const names = query && /^select:/i.test(query) ? query.slice("select:".length).split(",").map((name) => name.trim()).filter(Boolean) : [];
-	if (names.length > 0) return { done: "Loaded tools", live: "Loading tools", target: names.join(", "), icon: "tool" };
+	const names = selectedToolNames(query);
+	// AO's own tools read as what they are for, not as their internal names.
+	if (names.length > 0 && names.every((name) => name.startsWith("mcp__ao__canvas_"))) {
+		return { done: "Loaded the canvas tools", live: "Loading the canvas tools", icon: "tool" };
+	}
+	if (names.length > 0 && names.every((name) => name.startsWith("mcp__ao__"))) {
+		return { done: "Loaded Orchestrator tools", live: "Loading Orchestrator tools", icon: "tool" };
+	}
+	if (names.length > 0) {
+		const shown = names.map((name) => /^mcp__.+?__(.+)$/.exec(name)?.[1] ?? name);
+		return { done: "Loaded tools", live: "Loading tools", target: shown.join(", "), icon: "tool" };
+	}
 	return { done: "Searched tools", live: "Searching tools", target: query || undefined, icon: "tool" };
 }
 
@@ -305,7 +349,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * claims something that did not happen.
  */
 export function pastTenseHoldsOnFailure(step: Pick<CommandStep, "done">): boolean {
-	return /^(?:Ran|Read|Viewed|Checked(?! out)|Listed|Searched|Found|Fetched|Waited|Type-checked|Called)\b/.test(step.done);
+	return /^(?:Ran|Read|Viewed|Checked(?! out)|Listed|Searched|Found|Fetched|Waited|Type-checked|Called|Used|Asked)\b/.test(step.done);
 }
 
 /** Name one shell command line. Anything unrecognized becomes "Ran <program>". */
