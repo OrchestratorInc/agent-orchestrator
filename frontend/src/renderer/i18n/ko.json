@@ -2011,6 +2011,8 @@
 	"settings.cliLink.pathAdded": "<code>{{path}}</code>에 설치되어 있습니다. <code>{{file}}</code>에서 PATH에 추가했습니다. 사용하려면 새 터미널을 여세요.",
 	"settings.remoteHosts": "원격 호스트",
 	"settings.navigation": "탐색",
+	"settings.altMenu": "Show menu bar with Alt",
+	"settings.altMenuSaveFailed": "Could not save this setting.",
 	"settings.navigationGestures": "탐색 제스처",
 	"settings.navigationGesturesHint": "두 손가락으로 좌우로 스와이프하여 뒤로 또는 앞으로 이동합니다.",
 	"settings.renderMath": "수식 표시",

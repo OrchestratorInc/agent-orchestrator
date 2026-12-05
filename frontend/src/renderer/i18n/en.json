@@ -2014,6 +2014,8 @@
 	"settings.cliLink.pathAdded": "Installed at <code>{{path}}</code>. Added to your PATH in <code>{{file}}</code>; open a new terminal to use it.",
 	"settings.remoteHosts": "Remote hosts",
 	"settings.navigation": "Navigation",
+	"settings.altMenu": "Show menu bar with Alt",
+	"settings.altMenuSaveFailed": "Could not save this setting.",
 	"settings.navigationGestures": "Navigation gestures",
 	"settings.navigationGesturesHint": "Use two-finger horizontal swipes to go back or forward.",
 	"settings.renderMath": "Render math",

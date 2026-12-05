@@ -2050,6 +2050,8 @@
 	"settings.cliLink.pathAdded": "Instalado em <code>{{path}}</code>. Adicionado ao seu PATH em <code>{{file}}</code>; abra um novo terminal para usá-lo.",
 	"settings.remoteHosts": "Hosts remotos",
 	"settings.navigation": "Navegação",
+	"settings.altMenu": "Show menu bar with Alt",
+	"settings.altMenuSaveFailed": "Could not save this setting.",
 	"settings.navigationGestures": "Gestos de navegação",
 	"settings.navigationGesturesHint": "Deslize horizontalmente com dois dedos para voltar ou avançar.",
 	"settings.renderMath": "Exibir fórmulas",

@@ -1993,6 +1993,8 @@
 	"settings.cliLink.pathAdded": "已安装在 <code>{{path}}</code>。已在 <code>{{file}}</code> 中将其添加到 PATH；请打开新的终端以使用。",
 	"settings.remoteHosts": "远程主机",
 	"settings.navigation": "导航",
+	"settings.altMenu": "Show menu bar with Alt",
+	"settings.altMenuSaveFailed": "Could not save this setting.",
 	"settings.navigationGestures": "导航手势",
 	"settings.navigationGesturesHint": "用双指水平滑动来后退或前进。",
 	"settings.renderMath": "渲染数学公式",
