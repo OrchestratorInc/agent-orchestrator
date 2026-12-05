@@ -69,7 +69,7 @@ import {
 import { useModelCatalogAuthRecovery } from "../hooks/useModelCatalogAuthRecovery";
 import { sessionNameFromBrief } from "../lib/report-problem";
 import { useUiStore } from "../stores/ui-store";
-import { ModelCatalogNotice } from "./ModelCatalogNotice";
+import { CloudAgentLoginNotice, ModelCatalogNotice } from "./ModelCatalogNotice";
 import { CLOUD_STANDALONE_WORKSPACE_ID, STANDALONE_WORKSPACE_ID, toAgentProvider } from "../types/workspace";
 import { CODER_PROVIDER, NAME_FROM_PROMPT_FEATURE, projectSandboxProvider } from "../lib/cloud-offering";
 import { type EffortAvailability } from "./settings/EffortPicker";
@@ -1162,6 +1162,13 @@ export function useTaskLaunch({ projectId, hostId }: {
 					: cloudCatalogGap === "failed"
 						? t("newTask.cloudModelsFailed", { agent: selectedAgentLabel })
 						: undefined;
+	// A Cloud task runs on the account's own connection for its agent. With none
+	// that works (never connected, or refused since), the task cannot start, so
+	// Create waits for the connection instead of spawning a session that fails
+	// on its first turn. The project's own agent is chosen even when it is not
+	// ready, so this is checked here and not only in the picker.
+	const cloudAgentSignedOut = isCloudProject && cloudConnectionsQuery.isSuccess && selectedAgent !== "" &&
+		(CLOUD_AGENT_PROVIDERS as readonly string[]).includes(selectedAgent) && !selectedCloudConnection;
 	// An omitted agent or failed permission probe must still reach daemon admission
 	// and its default-Chat-to-TUI fallback once initial discovery settles.
 	const canSubmit =
@@ -1176,7 +1183,8 @@ export function useTaskLaunch({ projectId, hostId }: {
 		(!hostId || (agentsQuery.isSuccess && settings !== undefined)) &&
 		// Cloud refuses a model the account's own list lacks (MODEL_UNAVAILABLE),
 		// so the picker's warning asks for another before a send.
-		!cloudModelUnavailable(selectedModelOrMode);
+		!cloudModelUnavailable(selectedModelOrMode) &&
+		!cloudAgentSignedOut;
 	// Named for its remote origins; a local project that failed to load reports here too.
 	// A cloud project is not read locally, so a lookup made before it was known to be
 	// a cloud project must not linger as its error.
@@ -1224,7 +1232,9 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const modelWarningRetries = !(isCloudProject && cloudCatalog !== undefined &&
 		(cloudModelUnavailable(selectedModelOrMode) || projectModelUnavailable));
 	const modelWarning = isCloudProject
-		? cloudModelWarning ?? (localCatalogForCloud ? modelWarningText : undefined)
+		? cloudAgentSignedOut
+			? <CloudAgentLoginNotice agentLabel={selectedAgentLabel} onConnect={startAgentLogin} />
+			: cloudModelWarning ?? (localCatalogForCloud ? modelWarningText : undefined)
 		: modelAuthIssue && showModelNotice ? (
 		<ModelCatalogNotice
 			agentLabel={selectedAgentLabel}
@@ -1286,7 +1296,9 @@ export function useTaskLaunch({ projectId, hostId }: {
 
 	// Rejects with the create error after recording it (and any fallback) here.
 	const launch = async (brief: string, { interfaceMode, approvalMode: requestedApproval, clientRequestId, replay, attachments: files }: TaskLaunchOptions = {}): Promise<string> => {
-		if (!projectId || !canSubmit || isSubmitting) throw new Error(remoteLoadError ?? t("newTask.unableToStart"));
+		if (!projectId || !canSubmit || isSubmitting) {
+			throw new Error(remoteLoadError ?? (cloudAgentSignedOut ? t("newTask.cloudAgentSignedOut", { agent: selectedAgentLabel }) : t("newTask.unableToStart")));
+		}
 
 		setIsSubmitting(true);
 		setError(undefined);

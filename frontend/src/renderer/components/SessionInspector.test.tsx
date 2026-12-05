@@ -6503,6 +6503,34 @@ describe("SessionInspector Cloud reviews", () => {
     }
     expect(cloudCpMock.triggerSessionReviews).not.toHaveBeenCalled();
   });
+  it("counts a draft pull request the agent opens after Reviews was read", async () => {
+    cloudCpMock.listSessionPullRequests.mockResolvedValue({ sessionId: "sess-1", pullRequests: [] });
+    cloudCpMock.getSessionReviewState.mockResolvedValue({
+      sessionId: "sess-1", reviewerHarness: "claude-code", availableReviewerHarnesses: ["claude-code"], reviews: [], runs: [],
+    });
+    const seed = (client: QueryClient) => client.setQueryData(settingsQueryKey, {
+      defaultSessionMode: "tui", chatHarnesses: [], client: "", localEnabled: true,
+      cloudEnabled: true, cloudControlPlaneUrl: "https://cloud.example.test",
+    });
+    const cloud = { cloud: { orgId: "cloud-org-1" } };
+    const { rerender, queryClient } = renderWithQuery(<SessionInspector session={session([], cloud)} />, undefined, seed);
+    await userEvent.click(screen.getByRole("tab", { name: "Reviews" }));
+    expect(await screen.findByText("Reviews start once the worker opens a pull request.")).toBeInTheDocument();
+    expect(cloudCpMock.listSessionPullRequests).toHaveBeenCalledTimes(1);
+
+    // The board's facts now show the draft; the list has it too on its next read.
+    cloudCpMock.listSessionPullRequests.mockResolvedValue({
+      sessionId: "sess-1",
+      pullRequests: [{ url: "https://example.com/pr/2", number: 2, state: "draft", updatedAt: "2026-06-15T00:00:00Z" }],
+    });
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <TooltipProvider><SessionInspector session={session([pr(2, "draft")], cloud)} /></TooltipProvider>
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(screen.queryByText("Reviews start once the worker opens a pull request.")).not.toBeInTheDocument());
+    await waitFor(() => expect(cloudCpMock.listSessionPullRequests).toHaveBeenCalledTimes(2));
+  });
   it("does not report an already-reviewed commit while a cloud review handle is pending", async () => {
     cloudCpMock.listSessionPullRequests.mockResolvedValue({
       sessionId: "sess-1",
@@ -6870,6 +6898,35 @@ describe("SessionInspector Cloud reviews", () => {
       ),
     );
     expect(onOpenReviewerTerminal).not.toHaveBeenCalled();
+  });
+  it.each([
+    { view: "classic", prView: false },
+    { view: "PR view", prView: true },
+  ])("shows a Cloud worker's branch and changes in Summary before any pull request ($view)", async ({ prView }) => {
+    useUiStore.setState({ developerMode: prView, prView });
+    cloudCpMock.listSessionPullRequests.mockResolvedValue({ sessionId: "sess-1", pullRequests: [] });
+    const file = (path: string, additions: number) => ({ path, status: "untracked", additions, deletions: 0, size: 10, binary: false, editable: true, fileFingerprint: path });
+    cloudCpMock.getWorkspaceReview.mockResolvedValue({
+      workspaceVersion: "v1", files: [file("notes/cloud-audit.md", 1)], truncated: false, commits: [],
+      compareBaseRef: "refs/remotes/origin/main",
+      sections: { staged: [], unstaged: [], untracked: [file("notes/cloud-audit.md", 1)], committed: [file("src/app.ts", 4)] },
+      summary: { files: 2, additions: 5, deletions: 0 },
+    });
+    try {
+      // Its own id: a worker's ready workspace is remembered per session.
+      const view = renderWithQuery(<SessionInspector session={session([], { id: "sess-branch", cloud: { orgId: "org-1" }, runtimeConnected: true, branch: "ao/cloud-audit" })} />);
+      const branch = await screen.findByTestId("inspector-branch");
+      expect(await within(branch).findByText("1 uncommitted file")).toBeInTheDocument();
+      expect(within(branch).getByText("1 committed file")).toBeInTheDocument();
+      expect(within(branch).getByText("→ main")).toBeInTheDocument();
+      // No push facts to plan from: the rows report the work, with no git button.
+      expect(within(branch).queryByRole("button", { name: /Commit|Push|Create PR/ })).toBeNull();
+      // Unmounted here, so no read of its review lands after the mock is reset.
+      view.unmount();
+    } finally {
+      cloudCpMock.getWorkspaceReview.mockReset().mockImplementation(() => new Promise(() => {}));
+      useUiStore.setState({ developerMode: false, prView: false });
+    }
   });
   it("does not ask a waking session's absent worker for its files count", async () => {
     cloudCpMock.listSessionPullRequests.mockResolvedValue({ sessionId: "sess-1", pullRequests: [] });

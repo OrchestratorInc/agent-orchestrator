@@ -4725,6 +4725,30 @@ it("starts nothing for a Cloud project with no agent and none connected, and say
 		expect(h.cloudCreateSession).not.toHaveBeenCalled();
 	});
 
+it.each([
+		["never connected", []],
+		["refused since it was connected", [{ id: "codex-connection", provider: "codex", label: "default", validationState: "invalid", updatedAt: "2026-10-24T00:00:00Z", config: {} }]],
+	])("starts nothing for a Cloud project whose agent is %s, and offers to connect it", async (_, connections) => {
+		const queryClient = cloudFixture("codex", {}, connections);
+		h.cloudOfferingLoaded = true;
+		h.cloudDefaultProvider = "freestyle";
+		h.cloudListUserAgentModels.mockResolvedValue(releaseCatalog([{ id: "gpt-5.6-sol", displayName: "Sol", default: true }]));
+		function Notice() {
+			task = useTaskLaunch({ projectId: "cloud-1" });
+			return <>{task.agent.value}{task.modelWarning}</>;
+		}
+		render(<Wrap queryClient={queryClient}><Notice /></Wrap>);
+		expect(await screen.findByText("Codex isn't connected to Orchestrator Cloud. Connect it to start a Cloud task.")).toBeInTheDocument();
+		expect(task.agent.value).toBe("codex");
+		expect(task.canSubmit).toBe(false);
+		await act(async () => {
+			await expect(task.launch("Fix the bug", { clientRequestId: "req-7" })).rejects.toThrow("Codex isn't connected to Orchestrator Cloud.");
+		});
+		expect(h.cloudCreateSession).not.toHaveBeenCalled();
+		await userEvent.click(screen.getByRole("button", { name: "Connect Codex" }));
+		expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global" });
+	});
+
 it("creates a Coder project's session only on send too, through the same create", async () => {
 		const queryClient = freestyleFixture();
 		h.cloudProjects[0].config = { ...h.cloudProjects[0].config, sandboxProvider: "coder" };
