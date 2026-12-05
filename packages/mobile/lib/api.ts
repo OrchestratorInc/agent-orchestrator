@@ -190,6 +190,13 @@ export type ProjectDetail = ProjectInfo & {
 	/** GitHub's id-based picture for the canonical repo's owner. */
 	canonicalOwnerAvatarUrl?: string;
 	agent?: string;
+	/** The project's git remote, for its icon's owner avatar (see repositoryAvatar). */
+	repo?: string;
+	/** GitHub's current owner/name for a github.com remote, and the owner's id-based avatar. */
+	canonicalRepo?: string;
+	canonicalOwnerAvatarUrl?: string;
+	/** A workspace's repositories; the first one's owner stands for it. */
+	workspaceRepos?: { repo?: string }[];
 	config?: {
 		agentConfig?: { model?: string; mode?: string; effort?: string; permissions?: string };
 		worker?: { agent?: string; agentConfig?: { model?: string; mode?: string; effort?: string; permissions?: string } };

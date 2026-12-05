@@ -15,6 +15,19 @@ import { composerGlassSupported } from "./composer-glass";
  */
 export const COMPOSER_HEIGHT = touchTarget + space.xs * 2;
 export const COMPOSER_FIELD_HEIGHT = 44;
+
+/**
+ * How much taller the pill stands opened than closed with an empty field: its
+ * controls row, less what the closed pill's floor (COMPOSER_HEIGHT) already
+ * holds. The field's row ends a padding below the pill's top padding and one
+ * empty line, the field's minimum. ChatComposer reports the same as its
+ * `openDeficit`, which the conversation keeps clear under its end; the agent
+ * switcher's cards leave it too, so a card ends where its chat does.
+ */
+export function composerOpenRoom(fieldMinHeight: number): number {
+	const closed = fieldMinHeight + space.xs * 2;
+	return Math.max(COMPOSER_HEIGHT, closed + touchTarget) - Math.max(COMPOSER_HEIGHT, closed);
+}
 /**
  * Where the pill stops growing and the field starts scrolling instead.
  *

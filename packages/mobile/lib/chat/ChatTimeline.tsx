@@ -101,6 +101,7 @@ const ROOM_PLACE_CAP_MS = 300;
 // Longest a send that closes the keyboard waits for it to finish before its move.
 const KEYBOARD_CLOSE_CAP_MS = 600;
 import { useMessageEdit } from "./useMessageEdit";
+import { announceSessionShown } from "./agentSwitcherStore";
 import { MessageContextMenu } from "./MessageContextMenu";
 import type {
 	ConversationActivity,
@@ -453,6 +454,9 @@ function Timeline({
 		const cap = setTimeout(settleFollow, OPENING_REVEAL_CAP_MS);
 		return () => clearTimeout(cap);
 	}, [opened]);
+	// Shown: an agent switcher standing over this chat fades off it now (AgentSwitcher).
+	const shownSessionId = snapshot.sessionId;
+	useEffect(() => { if (opened && shownSessionId) announceSessionShown(shownSessionId); }, [opened, shownSessionId]);
 	// Held above the virtualized list so a "Worked for" fold keeps its state when its row scrolls away and back.
 	const [openWorked, setOpenWorked] = useState<ReadonlySet<string>>(() => new Set());
 	const toggleWorked = useCallback((key: string) => {

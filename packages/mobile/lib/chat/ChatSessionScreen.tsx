@@ -100,6 +100,12 @@ import { readSession } from "./sessionLookup";
 import { rememberChatSkills } from "./rememberedSkills";
 import { orchestratorEmptyHeading, orchestratorIdlePlaceholder } from "./orchestratorChatCopy";
 import { failedSendBanner } from "./pendingSend";
+import { AgentsPill, switcherAgents, useAgentSwitcher, type SwitcherAgent } from "./AgentSwitcher";
+import { ProjectIcon } from "../ProjectIcon";
+import { MachineAvatar } from "../MachineIdentity";
+import { workersOf } from "../orchestratorView";
+import { isArchived } from "../agentsView";
+import { sessionTitle as workerTitle } from "../sessionStatus";
 
 type MobileChatSession = DashboardSession | OrchestratorLink;
 
@@ -145,7 +151,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	const openPage = useOpenPage();
 	// `config` makes requests and drops on every app switch; `machine` keys what
 	// this screen shows and keeps it across one (see viewMachine.ts).
-	const { config, machine, currentHostId, connection, unreachable, linkHealth, projects, sessions, refresh: refreshBoard, setWorkerPinned, kill, waitForConnection } = useApp();
+	const { config, machine, currentHostId, connection, unreachable, linkHealth, projects, sessions, refresh: refreshBoard, setWorkerPinned, kill, waitForConnection, hostStates, cloud } = useApp();
 	// The board's row, with its provisioning facts re-read every second while it starts.
 	const session = useStartupSession(config, boardSession);
 	// Actions taken while the machine's route is checked again (after a return
@@ -551,21 +557,28 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	}, [cardShowing, navigation]);
 	// Android's title pill leads with the way back (see `HeaderPill`).
 	const goBack = useCallback(() => backOr(router), [router]);
+	// An orchestrator's header is its project's: the project's icon in place of
+	// the agent's logo, and under the title the machine it runs on rather than
+	// the project's name again.
+	const headerProject = "projectName" in session ? session.projectName : undefined;
+	const headerHost = cloud && cloud.hostId === currentHostId ? cloud : hostStates.find((host) => host.hostId === currentHostId);
 	useLayoutEffect(() => {
 		navigation.setOptions({
 			headerTitle: () => {
 				const heading = (
 					<ConversationTitle
 						title={title}
-						subtitle={projectName}
+						subtitle={headerProject !== undefined && headerHost ? headerHost.name : projectName}
 						harness={headerHarness}
 						state={headerState}
+						leading={headerProject !== undefined ? <ProjectIcon hostId={currentHostId} projectId={session.projectId} name={headerProject} size={22} /> : undefined}
+						subtitleLeading={headerProject !== undefined && headerHost ? <MachineAvatar appearance={headerHost.appearance} size={12} color={t.textTertiary} /> : undefined}
 					/>
 				);
 				return PILL_HEADER ? <HeaderPill onBack={goBack}>{heading}</HeaderPill> : heading;
 			},
 		});
-	}, [goBack, headerHarness, headerState, navigation, projectName, title, t]);
+	}, [goBack, headerHarness, headerHost, headerProject, headerState, navigation, projectName, session.projectId, currentHostId, title, t]);
 	// The route keeps its options when it swaps this screen for the terminal,
 	// which sets only `title`. A `headerTitle` left here outranks it, so the bar
 	// stayed on this screen's last state: the Chat controller the switch stopped,
@@ -675,9 +688,12 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// The composer's view of the conversation: unchanged while a reply streams,
 	// so the composer does not re-render with every word (see composerSnapshot).
 	const composerSnapshot = useComposerSnapshot(conversation.snapshot, startupView?.openingTurnId);
+	// No changes chip in an orchestrator's chat: it coordinates rather than
+	// edits, and desktop's inspector shows an orchestrator no files either.
+	const orchestratorChat = "projectName" in session;
 	const composerChanges = useMemo(
-		() => changeSummary?.files ? { ...changeSummary, onOpen: filesNavigation.openChanges } : undefined,
-		[changeSummary, filesNavigation.openChanges],
+		() => !orchestratorChat && changeSummary?.files ? { ...changeSummary, onOpen: filesNavigation.openChanges } : undefined,
+		[changeSummary, filesNavigation.openChanges, orchestratorChat],
 	);
 	// The agent coming up is not a conversation event, so over the direct link
 	// nothing tells the screen. With an opening brief the turn's own events cover
@@ -765,6 +781,38 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// is rebuilt only when one of these changes, not on every event.
 	const menuSnapshot = conversation.snapshot;
 	const isOrchestrator = "projectName" in session;
+	// An orchestrator's chat counts its workers in a pill over the composer,
+	// which opens the project's agents as cards to switch between: the
+	// orchestrator (this chat), then its workers. Workers' chats carry none.
+	const crew = useMemo(() => isOrchestrator ? workersOf(sessions, session.projectId, { id: session.id } as OrchestratorLink).filter((worker) => !isArchived(worker)) : [], [isOrchestrator, sessions, session.projectId, session.id]);
+	const agents = useMemo(() => crew.length ? switcherAgents({ id: session.id, title: sessionName, working: turnActive }, crew, workerTitle) : [], [crew, session.id, sessionName, turnActive]);
+	const crewNeedsYou = agents.filter((agent) => !agent.orchestrator && agent.needsYou).length;
+	const crewWorking = agents.filter((agent) => !agent.orchestrator && !agent.needsYou && agent.working).length;
+	// Opens an agent under the switcher, which stands over it until it has
+	// drawn and then fades off it (see AgentSwitcher's choose): pushed without
+	// the page's slide, which would still be running under it.
+	const selectAgent = useCallback((agent: SwitcherAgent) => {
+		router.push({ pathname: "/session/[id]", params: { id: agent.id, projectId: session.projectId, hostId: currentHostId, via: "switcher" } });
+	}, [currentHostId, router, session.projectId]);
+	const startTask = useCallback(() => {
+		router.push({ pathname: "/spawn", params: { projectId: session.projectId, hostId: currentHostId } });
+	}, [currentHostId, router, session.projectId]);
+	const switcherTitle = "projectName" in session ? session.projectName : sessionName;
+	const switcherHostName = headerHost?.name;
+	const switcherHostAppearance = headerHost?.appearance;
+	const switcherRequest = useMemo(() => agents.length > 1 ? {
+		owner: session.id,
+		title: switcherTitle,
+		project: { hostId: currentHostId, id: session.projectId },
+		hostName: switcherHostName,
+		hostAppearance: switcherHostAppearance,
+		agents,
+		config,
+		machine,
+		onSelect: selectAgent,
+		onNew: startTask,
+	} : null, [agents, config, currentHostId, machine, selectAgent, session.id, session.projectId, startTask, switcherHostAppearance, switcherHostName, switcherTitle]);
+	const openSwitcher = useAgentSwitcher(switcherRequest);
 	const menuReady = Boolean(menuSnapshot);
 	// The daemon refuses to rename the project orchestrator.
 	const menuCanCompact = Boolean(menuSnapshot && can(menuSnapshot, "compaction")) && !conversationActionUnsupported("compact", conversation.actionCodes.compact);
@@ -1295,6 +1343,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 			{/* While a send carries an agent switch, the line desktop draws in the
 			    transcript; the daemon's own marker replaces it once it lands. */}
 			{agentSwitchSending ? <View style={styles.switchingLine}><ProviderSwitchLine switching /></View> : null}
+			{agents.length > 1 && !editingMessage ? <View style={styles.agentsRow}><AgentsPill active={crewNeedsYou + crewWorking} idle={agents.length - 1 - crewNeedsYou - crewWorking} onPress={openSwitcher} /></View> : null}
 			<View style={editingMessage ? styles.composerHidden : undefined}>
 				<StableChatComposer
 					key={composerKey}
@@ -1460,6 +1509,8 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	// banners rather than showing between them.
 	floatingComposer: { position: "absolute", left: 0, right: 0, bottom: 0 },
 	switchingLine: { paddingHorizontal: space.xl },
+	// The agents pill, centred over the composer.
+	agentsRow: { alignItems: "center", paddingBottom: space.sm },
 	floatingBanners: { position: "absolute", left: 0, right: 0, backgroundColor: t.bgBase },
 	headerFrost: { position: "absolute", top: 0, left: 0, right: 0 },
 	// Where the timeline will draw the checklist, so the handoff to it does not move it.

@@ -1,5 +1,5 @@
 import { useFocusEffect, useRouter } from "expo-router";
-import { useCallback, useMemo, useRef } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { FlatList, Platform, RefreshControl, StyleSheet, View } from "react-native";
 import { BoardHeaderItems } from "../../../lib/BoardHeaderItems";
 import { useCloud } from "../../../lib/cloud/CloudProvider";
@@ -14,7 +14,7 @@ import { hostedProjectKey, hostedProjectSections, type HostedProjectRow } from "
 import { connectedSpawnHosts } from "../../../lib/hostRoute";
 import { TitleActionButton, useInlineLargeTitle } from "../../../lib/inlineLargeTitle";
 import { useTabBarFrost } from "../../../lib/frost";
-import type { OrchestratorProjectRow } from "../../../lib/orchestratorView";
+import { LatticeActiveContext } from "../../../lib/chat/latticeActivity";
 import { ProjectCard } from "../../../lib/project-card";
 import { refreshControlColors } from "../../../lib/refreshControlColors";
 import { Spinner } from "../../../lib/Spinner";
@@ -34,6 +34,9 @@ import { Button, EmptyState, ListSectionHeader } from "../../../lib/ui";
 import { reachIsLoading } from "../../../lib/machineConnection";
 
 export { RouteErrorBoundary as ErrorBoundary } from "../../../lib/RouteErrorBoundary";
+
+/** One project in the list. */
+type ProjectListItem = { key: string; row: HostedProjectRow };
 
 export default function ProjectsScreen() {
 	const t = useTheme();
@@ -87,7 +90,7 @@ export default function ProjectsScreen() {
 		accessory: freshnessLine,
 	});
 	const tabBar = useTabBarFrost();
-	const listRef = useRef<FlatList<HostedProjectRow>>(null);
+	const listRef = useRef<FlatList<ProjectListItem>>(null);
 	useScrollToTopOnReselect("(projects)", listRef);
 	const fleetLoading = hostStates.length ? hostStates.some((host) => reachIsLoading(host.reach)) : loading;
 	const fleetError = hostStates.length > 1
@@ -96,11 +99,10 @@ export default function ProjectsScreen() {
 	const unreadCount = (hostStates.length > 1
 		? hostStates.reduce((count, host) => count + host.notificationsUnread, 0)
 		: notificationsUnread) + (cloud ? cloudUnread : 0);
-	const { busyProjects, openOrchestrator } = useOrchestratorLauncher();
-	// One list of rows, no status headers: each row already says how its
-	// orchestrator is doing. The sections' order is kept, so projects that need
-	// attention still come first.
-	// Orchestrator Cloud's projects sit beside each machine's, marked by the cloud environment.
+	// One list, no section headers: each row's counts say how its workers are
+	// doing. The sections' order is kept, so projects that need you still come
+	// first. Orchestrator Cloud's projects sit beside each machine's, marked by
+	// the cloud environment.
 	const rows = useMemo(
 		() => hostedProjectSections(cloud ? [...hostStates, cloud] : hostStates).flatMap((section) => section.data),
 		[cloud, hostStates],
@@ -108,6 +110,17 @@ export default function ProjectsScreen() {
 	// Projects people in other organizations shared with this person, after
 	// the person's own, as the desktop lists them below its own projects.
 	const { entries: sharedEntries } = useSharedProjects();
+	const items = useMemo<ProjectListItem[]>(() => rows.map((row) => ({ key: hostedProjectKey(row.project), row })), [rows]);
+	// A working project's lattice rests while the tab is out of view, as the board's do.
+	const [focused, setFocused] = useState(true);
+	useFocusEffect(useCallback(() => {
+		setFocused(true);
+		return () => setFocused(false);
+	}, []));
+	// A project row goes straight to its orchestrator's chat, starting or
+	// resuming it first when it is not running; the chat's agents pill reaches
+	// the project's workers from there.
+	const { busyProjects, openOrchestrator } = useOrchestratorLauncher();
 	const failure = useBoardFailure();
 	const failureKind = useBoardFailureKind();
 	// The same guards as the render below: nothing while unpaired or while the
@@ -134,21 +147,13 @@ export default function ProjectsScreen() {
 				<ProjectCard
 					key={entry.shared.key}
 					row={entry.row}
-					busy={false}
-					showMachine={false}
 					shared={{ lines: entry.lines }}
-					onOpenProject={() => openSharedProject(entry)}
-					onOrchestrator={() => openSharedOrchestrator(entry)}
+					onOpenProject={() => (entry.row.link && entry.row.action === "open" ? openSharedOrchestrator(entry) : openSharedProject(entry))}
 				/>
 			))}
 		</View>
 	) : null;
 
-	const openProject = (row: OrchestratorProjectRow) => {
-		const hostId = "hostId" in row.project && typeof row.project.hostId === "string" ? row.project.hostId : undefined;
-		if (!hostId) return;
-		router.push({ pathname: "/project/[id]", params: { id: row.project.id, hostId } });
-	};
 
 	if (unpaired) {
 		return (
@@ -164,8 +169,6 @@ export default function ProjectsScreen() {
 		);
 	}
 
-	const showMachine = hostStates.length + (cloud ? 1 : 0) > 1;
-
 	return (
 		<View style={styles.screen}>
 			{(fleetLoading || cloudPending || cloudLoading) && allProjects.length === 0 && !cloudReady ? (
@@ -177,10 +180,11 @@ export default function ProjectsScreen() {
 					</View>
 				</TabPageScroll>
 			) : (
+				<LatticeActiveContext.Provider value={focused}>
 				<FlatList
 					ref={listRef}
-					data={rows}
-					keyExtractor={(row) => hostedProjectKey(row.project)}
+					data={items}
+					keyExtractor={(item) => item.key}
 					contentInsetAdjustmentBehavior="automatic"
 					// Android's tab bar is clear and the list runs on under it.
 					contentContainerStyle={{ flexGrow: 1, paddingBottom: space.xxl + tabBar.inset }}
@@ -191,12 +195,10 @@ export default function ProjectsScreen() {
 					scrollEventThrottle={largeTitle.onScroll ? 16 : undefined}
 					renderItem={({ item }) => (
 						<ProjectCard
-							row={item}
-							busy={busyProjects.has(hostedProjectKey(item.project))}
-							showMachine={showMachine}
-							freshness={showMachine ? freshness.get(item.project.hostId) : undefined}
-							onOpenProject={openProject}
-							onOrchestrator={openOrchestrator}
+							row={item.row}
+							busy={busyProjects.has(item.key)}
+							freshness={freshness.get(item.row.project.hostId)}
+							onOpenProject={openOrchestrator}
 						/>
 					)}
 					ListEmptyComponent={
@@ -225,6 +227,7 @@ export default function ProjectsScreen() {
 						)
 					}
 				/>
+				</LatticeActiveContext.Provider>
 			)}
 			<BoardHeaderItems unread={unreadCount} onAdd={Platform.OS === "android" && (canCreateCloudProject || canCreateLocalProject) ? newProject : undefined} addLabel={newProjectLabel} />
 			{largeTitle.edge}

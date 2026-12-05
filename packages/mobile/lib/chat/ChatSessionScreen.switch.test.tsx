@@ -96,6 +96,8 @@ vi.mock("../store", () => ({
 		refresh: fixtures.refreshBoard,
 		setWorkerPinned: vi.fn(),
 		kill: vi.fn(),
+		hostStates: [],
+		cloud: null,
 	}),
 }));
 vi.mock("../session/useInterfaceTransition", async () => ({
@@ -131,6 +133,8 @@ vi.mock("./useChatKeyboard", () => ({
 	useChatKeyboard: () => ({ keyboardVisible: false, rootStyle: {}, behavior: "padding", keyboardVerticalOffset: 0, composerLift: 0, restingInset: 0, dockRiseOverride: undefined }),
 }));
 vi.mock("./ConversationTitle", async () => ({ ConversationTitle: await host("ConversationTitle") }));
+vi.mock("../ProjectIcon", async () => ({ ProjectIcon: await host("ProjectIcon") }));
+vi.mock("./AgentSwitcher", async () => ({ AgentsPill: await host("AgentsPill"), switcherAgents: () => [], useAgentSwitcher: () => () => {} }));
 vi.mock("./chatSheetRegistry", () => ({ chatSheetRoute: () => "/sheet" }));
 vi.mock("./conversationMenuModel", () => ({ conversationMenuGroups: () => [] }));
 vi.mock("./conversationChrome", () => ({ quotaWarning: () => undefined, contextReadout: () => undefined }));

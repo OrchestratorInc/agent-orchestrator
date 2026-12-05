@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, AppState, StyleSheet, View } from "react-native";
 import { shouldPoll } from "../../lib/appStatePoll";
 import { ChatSessionScreen } from "../../lib/chat/ChatSessionScreen";
+import { useSwitcherArrival } from "../../lib/chat/switcherArrival";
 import { CloudSessionScreen } from "../../lib/cloud/CloudSessionScreen";
 import { isCloudHost } from "../../lib/cloud/mapping";
 import { hostRouteMatches } from "../../lib/hostRoute";
@@ -41,7 +42,7 @@ export default function MobileSessionRoute() {
 }
 
 function SessionRouteContent() {
-	const { id: rawId, hostId: routeHostId } = useLocalSearchParams<{ id: string; hostId?: string }>();
+	const { id: rawId, hostId: routeHostId, via } = useLocalSearchParams<{ id: string; hostId?: string; via?: string }>();
 	const id = String(rawId ?? "");
 	const router = useRouter();
 	// `machine` and `paired`, not `config`: the verified connection drops on every
@@ -136,6 +137,8 @@ function SessionRouteContent() {
 	const rememberedProjectId = shownProjectId && projects.some((project) => project.id === shownProjectId) ? shownProjectId : undefined;
 	useFocusEffect(useCallback(() => { rememberLastProject(currentHostId, rememberedProjectId); }, [currentHostId, rememberedProjectId]));
 	useSessionSurface(view.kind === "screen" ? view.session.mode : null, `${routeHostId ?? currentHostId ?? ""}|${id}`);
+	// A chat says it has drawn once its conversation shows (ChatTimeline); a terminal, once it is on screen.
+	useSwitcherArrival(id, via, view.kind === "screen" && view.session.mode !== "chat");
 
 	switch (view.kind) {
 		case "screen":
