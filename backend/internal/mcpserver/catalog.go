@@ -48,12 +48,16 @@ func (t catalogTool) definition() *mcp.Tool {
 	if len(t.required) > 0 {
 		schema["required"] = t.required
 	}
-	return &mcp.Tool{
+	tool := &mcp.Tool{
 		Name: t.name, Title: t.title, Description: t.desc, InputSchema: schema,
 		Annotations: &mcp.ToolAnnotations{
 			Title: t.title, ReadOnlyHint: !t.act, DestructiveHint: &t.destructive, OpenWorldHint: new(false),
 		},
 	}
+	if output, ok := toolOutputs[t.name]; ok {
+		tool.OutputSchema = output
+	}
+	return tool
 }
 
 // addCatalogTools lists the catalog tools. The SDK passes their arguments
@@ -139,11 +143,15 @@ func (s *server) callCatalog(ctx context.Context, t catalogTool, raw json.RawMes
 	if err != nil {
 		return mcpToolError(err)
 	}
-	text := string(encoded)
-	if len(text) > maxToolResultChars {
-		text = strings.ToValidUTF8(text[:maxToolResultChars], "") + fmt.Sprintf("\n[cut: %d of %d bytes shown, so this is not complete JSON; narrow the request]", maxToolResultChars, len(encoded))
+	if len(encoded) > maxToolResultChars {
+		text := strings.ToValidUTF8(string(encoded[:maxToolResultChars]), "") + fmt.Sprintf("\n[cut: %d of %d bytes shown, so this is not complete JSON; narrow the request]", maxToolResultChars, len(encoded))
+		return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{mcpText(text)}}
 	}
-	return &mcp.CallToolResult{Content: []mcp.Content{mcpText(text)}}
+	out := &mcp.CallToolResult{Content: []mcp.Content{mcpText(string(encoded))}}
+	if bytes.HasPrefix(encoded, []byte("{")) {
+		out.StructuredContent = json.RawMessage(encoded)
+	}
+	return out
 }
 
 func (s *server) requireFullAccess(ctx context.Context) error {

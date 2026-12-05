@@ -7,10 +7,13 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/google/jsonschema-go/jsonschema"
 )
 
 type daemonCall struct{ method, path, query, body, bearer, caller string }
@@ -123,7 +126,78 @@ func callTool(t *testing.T, tool string, args map[string]any) (string, bool) {
 	if len(replies) != 1 || replies[0].Error != nil || len(replies[0].Result.Content) != 1 {
 		t.Fatalf("reply = %+v", replies)
 	}
-	return replies[0].Result.Content[0].Text, replies[0].Result.IsError
+	result := replies[0].Result
+	checkStructuredContent(t, tool, result.Content[0].Text, result.IsError, result.StructuredContent)
+	return result.Content[0].Text, result.IsError
+}
+
+func checkStructuredContent(t *testing.T, tool, text string, isError bool, structured json.RawMessage) {
+	t.Helper()
+	if isError || !strings.HasPrefix(text, "{") {
+		if len(structured) > 0 {
+			t.Errorf("%s: structuredContent on an error or non-object result: %s", tool, structured)
+		}
+		return
+	}
+	var fromText, fromStructured any
+	if err := json.Unmarshal([]byte(text), &fromText); err != nil {
+		t.Fatalf("%s text is not JSON: %v", tool, err)
+	}
+	if err := json.Unmarshal(structured, &fromStructured); err != nil || !reflect.DeepEqual(fromText, fromStructured) {
+		t.Fatalf("%s: structuredContent %s does not match the text %s", tool, structured, text)
+	}
+	output, typed := toolOutputs[tool]
+	if !typed {
+		return
+	}
+	raw, _ := json.Marshal(output)
+	var schema jsonschema.Schema
+	if err := json.Unmarshal(raw, &schema); err != nil {
+		t.Fatalf("%s output schema: %v", tool, err)
+	}
+	resolved, err := schema.Resolve(nil)
+	if err != nil {
+		t.Fatalf("%s output schema: %v", tool, err)
+	}
+	if err := resolved.Validate(fromStructured); err != nil {
+		t.Errorf("%s result does not match its output schema: %v\n%s", tool, err, text)
+	}
+}
+
+func TestCatalogToolsListTheShapeOfTheirResult(t *testing.T) {
+	setConfigEnv(t)
+	replies := runMCP(t, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
+	outputs := map[string]map[string]any{}
+	for _, tool := range replies[0].Result.Tools {
+		outputs[tool.Name] = tool.OutputSchema
+	}
+	for _, tool := range catalog {
+		output := outputs[tool.name]
+		if tool.name == "call" {
+			if output != nil {
+				t.Errorf("call returns any action's answer, so it must not list an output schema: %v", output)
+			}
+			continue
+		}
+		if output["type"] != "object" {
+			t.Errorf("%s output schema = %v", tool.name, output)
+		}
+	}
+	for name := range toolOutputs {
+		if _, ok := outputs[name]; !ok {
+			t.Errorf("toolOutputs names %q, which is not a listed tool", name)
+		}
+	}
+}
+
+func TestAResultOverTheCapIsAnErrorWithoutStructuredContent(t *testing.T) {
+	startFakeDaemon(t, map[string]func() (int, string){
+		"GET /api/v1/sessions/ao-2": fixed(200, `{"session":{"id":"ao-2","displayName":"`+strings.Repeat("n", maxToolResultChars)+`"}}`),
+	})
+	text, isError := callTool(t, "session_get", map[string]any{"sessionId": "ao-2"})
+	if !isError || !strings.Contains(text, "[cut: ") || !strings.Contains(text, "narrow the request") {
+		t.Fatalf("isError = %v, text tail = %q", isError, text[max(0, len(text)-120):])
+	}
 }
 
 func TestCatalogToolsAreListedWithValidSchemas(t *testing.T) {
