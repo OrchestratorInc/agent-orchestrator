@@ -968,15 +968,20 @@ function showWhenRendererLoaded(
 	contents.on("unresponsive", () => captureMainError({ category: "window", reason: "unresponsive" }));
 }
 
+/** Shows a window, through its pending first show when it has one, so the saved maximize/fullscreen still applies. */
+function showWindow(window: BaseWindow): void {
+	const firstShow = windowsAwaitingFirstShow.get(window);
+	if (firstShow) firstShow();
+	else window.show();
+}
+
 function focusMainWindow(): void {
 	if (!mainWindow) {
 		createWindow();
 		return;
 	}
 	if (mainWindow.isMinimized()) mainWindow.restore();
-	const firstShow = windowsAwaitingFirstShow.get(mainWindow);
-	if (firstShow) firstShow();
-	else mainWindow.show();
+	showWindow(mainWindow);
 	mainWindow.focus();
 }
 
@@ -4788,7 +4793,7 @@ function focusCloudWindow(): void {
 	const window = BaseWindow.getAllWindows()[0];
 	if (!window) return;
 	if (window.isMinimized()) window.restore();
-	window.show();
+	showWindow(window);
 	window.focus();
 }
 
@@ -4961,7 +4966,7 @@ app.on("second-instance", (_event, argv) => {
 		const window = BaseWindow.getAllWindows()[0];
 		if (window) {
 			if (window.isMinimized()) window.restore();
-			window.show();
+			showWindow(window);
 			window.focus();
 		}
 		const contents = getShellWebContents();
@@ -4975,7 +4980,7 @@ app.on("second-instance", (_event, argv) => {
 	const window = BaseWindow.getAllWindows()[0];
 	if (!window) return;
 	if (window.isMinimized()) window.restore();
-	window.show();
+	showWindow(window);
 	window.focus();
 });
 // (see forge.config.ts publishers). In dev there is no feed, so it is skipped.
