@@ -236,6 +236,34 @@ describe("theme preference", () => {
 		}
 	});
 
+	it("drops a System update still queued in its transition when the appearance changes again", async () => {
+		const lookup = vi.spyOn(aoBridge.theme, "systemAppearance").mockResolvedValue("dark");
+		useUiStore.getState().setThemePreference("system");
+		await vi.waitFor(() => expect(lookup).toHaveBeenCalledTimes(2));
+		let runUpdate: (() => void) | undefined;
+		Object.defineProperty(document, "startViewTransition", {
+			configurable: true,
+			writable: true,
+			value: (update: () => void) => {
+				runUpdate = update;
+				return { ready: Promise.resolve(), finished: Promise.resolve() };
+			},
+		});
+		try {
+			lookup.mockResolvedValue("light");
+			useUiStore.getState().recheckSystemTheme();
+			await vi.waitFor(() => expect(runUpdate).toBeDefined());
+			// The media query reports dark, which the store still shows, before the
+			// queued light update runs.
+			useUiStore.getState().syncSystemTheme();
+			runUpdate?.();
+
+			expect(useUiStore.getState().resolvedTheme).toBe("dark");
+		} finally {
+			Reflect.deleteProperty(document, "startViewTransition");
+		}
+	});
+
 	it("drops a re-check that resolves after a newer appearance change", async () => {
 		const lookup = vi.spyOn(aoBridge.theme, "systemAppearance").mockResolvedValue("dark");
 		useUiStore.getState().setThemePreference("system");

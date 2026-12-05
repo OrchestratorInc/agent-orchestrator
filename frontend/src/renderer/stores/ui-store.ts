@@ -1013,7 +1013,12 @@ export const useUiStore = create<UiState>((set, get) => ({
 		const { themePreference, resolvedTheme } = get();
 		if (themePreference !== "system") return;
 		if (next === resolvedTheme) return;
+		// The transition writes later; a newer appearance change or theme choice
+		// made meanwhile wins, even one that matched what the store still shows.
+		const request = themePreferenceRequest;
+		const change = systemThemeChange;
 		runThemeTransition(() => {
+			if (request !== themePreferenceRequest || change !== systemThemeChange || get().themePreference !== "system") return;
 			applyDocumentTheme(next);
 			set({ resolvedTheme: next });
 		});
