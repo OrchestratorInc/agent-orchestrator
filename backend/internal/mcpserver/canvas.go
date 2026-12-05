@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // The design canvas tools: the agent draws frames (self-contained HTML pages)
@@ -86,7 +88,7 @@ func decodeArgs(raw json.RawMessage, out any) error {
 	return nil
 }
 
-func mcpJSON(v any) (map[string]any, error) {
+func mcpJSON(v any) (*mcp.TextContent, error) {
 	data, err := json.Marshal(v)
 	if err != nil {
 		return nil, err
@@ -94,7 +96,7 @@ func mcpJSON(v any) (map[string]any, error) {
 	return mcpText(string(data)), nil
 }
 
-func (s *server) callCanvasRead(ctx context.Context) map[string]any {
+func (s *server) callCanvasRead(ctx context.Context) *mcp.CallToolResult {
 	base, err := canvasSessionPath()
 	if err != nil {
 		return mcpToolError(err)
@@ -107,10 +109,10 @@ func (s *server) callCanvasRead(ctx context.Context) map[string]any {
 	if err != nil {
 		return mcpToolError(err)
 	}
-	return map[string]any{"content": []any{text}}
+	return &mcp.CallToolResult{Content: []mcp.Content{text}}
 }
 
-func (s *server) callCanvasPutFrames(ctx context.Context, raw json.RawMessage) map[string]any {
+func (s *server) callCanvasPutFrames(ctx context.Context, raw json.RawMessage) *mcp.CallToolResult {
 	base, err := canvasSessionPath()
 	if err != nil {
 		return mcpToolError(err)
@@ -155,7 +157,7 @@ func (s *server) callCanvasPutFrames(ctx context.Context, raw json.RawMessage) m
 	if err != nil {
 		return mcpToolError(err)
 	}
-	content := []any{mcpText("Written: " + strings.Join(resp.IDs, ", ") + ". The user sees them on the canvas now."), text}
+	content := []mcp.Content{mcpText("Written: " + strings.Join(resp.IDs, ", ") + ". The user sees them on the canvas now."), text}
 	// Each page that changed comes back as a screenshot, so one call both
 	// draws and checks it.
 	shots := 0
@@ -174,7 +176,7 @@ func (s *server) callCanvasPutFrames(ctx context.Context, raw json.RawMessage) m
 		}
 		content = append(content, s.canvasFrameShot(ctx, frame, *input.HTML)...)
 	}
-	return map[string]any{"content": content}
+	return &mcp.CallToolResult{Content: content}
 }
 
 // maxCanvasShotsPerCall caps the screenshots one write returns.
@@ -213,7 +215,7 @@ func applyCanvasEdits(html string, edits []CanvasEdit) (string, error) {
 }
 
 // callCanvasEditFrame changes part of a frame's page without resending it.
-func (s *server) callCanvasEditFrame(ctx context.Context, raw json.RawMessage) map[string]any {
+func (s *server) callCanvasEditFrame(ctx context.Context, raw json.RawMessage) *mcp.CallToolResult {
 	base, err := canvasSessionPath()
 	if err != nil {
 		return mcpToolError(err)
@@ -267,11 +269,11 @@ func (s *server) callCanvasEditFrame(ctx context.Context, raw json.RawMessage) m
 	if err != nil {
 		return mcpToolError(err)
 	}
-	content := []any{mcpText(fmt.Sprintf("Edited %s: %d change(s). The user sees it on the canvas now.", args.ID, len(args.Edits))), text}
+	content := []mcp.Content{mcpText(fmt.Sprintf("Edited %s: %d change(s). The user sees it on the canvas now.", args.ID, len(args.Edits))), text}
 	if frame, ok := findCanvasFrame(resp.Canvas, args.ID); ok {
 		content = append(content, s.canvasFrameShot(ctx, frame, html)...)
 	}
-	return map[string]any{"content": content}
+	return &mcp.CallToolResult{Content: content}
 }
 
 func findCanvasFrame(doc Canvas, id string) (CanvasFrame, bool) {
@@ -285,12 +287,12 @@ func findCanvasFrame(doc Canvas, id string) (CanvasFrame, bool) {
 
 // canvasFrameShot renders a frame's page at its own width: the screenshot and
 // a short report, or a note when it cannot (the desktop app is closed).
-func (s *server) canvasFrameShot(ctx context.Context, frame CanvasFrame, html string) []any {
+func (s *server) canvasFrameShot(ctx context.Context, frame CanvasFrame, html string) []mcp.Content {
 	sessionID := strings.TrimSpace(os.Getenv("AO_SESSION_ID"))
 	width := min(max(frame.Width, 240), 1600)
 	resp, _, err := s.postRenderCheck(ctx, sessionID, staticFramePage(html), width)
 	if err != nil {
-		return []any{mcpText(fmt.Sprintf("No screenshot of %s: %v", frame.ID, err))}
+		return []mcp.Content{mcpText(fmt.Sprintf("No screenshot of %s: %v", frame.ID, err))}
 	}
 	report := struct {
 		ID              string `json:"id"`
@@ -316,13 +318,14 @@ func (s *server) canvasFrameShot(ctx context.Context, frame CanvasFrame, html st
 	if err != nil {
 		return nil
 	}
-	return []any{
-		map[string]any{"type": "image", "mimeType": "image/png", "data": resp.Screenshot.Data},
-		mcpText(string(data)),
+	png, err := base64.StdEncoding.DecodeString(resp.Screenshot.Data)
+	if err != nil {
+		return []mcp.Content{mcpText(fmt.Sprintf("No screenshot of %s: decode screenshot: %v", frame.ID, err))}
 	}
+	return []mcp.Content{&mcp.ImageContent{MIMEType: "image/png", Data: png}, mcpText(string(data))}
 }
 
-func (s *server) callCanvasDeleteFrames(ctx context.Context, raw json.RawMessage) map[string]any {
+func (s *server) callCanvasDeleteFrames(ctx context.Context, raw json.RawMessage) *mcp.CallToolResult {
 	base, err := canvasSessionPath()
 	if err != nil {
 		return mcpToolError(err)
@@ -341,12 +344,12 @@ func (s *server) callCanvasDeleteFrames(ctx context.Context, raw json.RawMessage
 	if err != nil {
 		return mcpToolError(err)
 	}
-	return map[string]any{"content": []any{text}}
+	return &mcp.CallToolResult{Content: []mcp.Content{text}}
 }
 
 // callCanvasScreenshot renders one frame at its own width in the desktop app,
 // the way html_preview checks a page.
-func (s *server) callCanvasScreenshot(ctx context.Context, raw json.RawMessage) map[string]any {
+func (s *server) callCanvasScreenshot(ctx context.Context, raw json.RawMessage) *mcp.CallToolResult {
 	base, err := canvasSessionPath()
 	if err != nil {
 		return mcpToolError(err)
@@ -376,12 +379,12 @@ func (s *server) callCanvasScreenshot(ctx context.Context, raw json.RawMessage) 
 	}
 	shot := s.canvasFrameShot(ctx, frame, source.HTML)
 	if len(shot) == 1 {
-		return map[string]any{"content": shot, "isError": true}
+		return &mcp.CallToolResult{Content: shot, IsError: true}
 	}
-	return map[string]any{"content": shot}
+	return &mcp.CallToolResult{Content: shot}
 }
 
-func (s *server) callCanvasResolveComments(ctx context.Context, raw json.RawMessage) map[string]any {
+func (s *server) callCanvasResolveComments(ctx context.Context, raw json.RawMessage) *mcp.CallToolResult {
 	base, err := canvasSessionPath()
 	if err != nil {
 		return mcpToolError(err)
@@ -403,10 +406,10 @@ func (s *server) callCanvasResolveComments(ctx context.Context, raw json.RawMess
 	if err != nil {
 		return mcpToolError(err)
 	}
-	return map[string]any{"content": []any{text}}
+	return &mcp.CallToolResult{Content: []mcp.Content{text}}
 }
 
-func (s *server) callCanvasExport(ctx context.Context, raw json.RawMessage) map[string]any {
+func (s *server) callCanvasExport(ctx context.Context, raw json.RawMessage) *mcp.CallToolResult {
 	base, err := canvasSessionPath()
 	if err != nil {
 		return mcpToolError(err)
@@ -432,7 +435,7 @@ func (s *server) callCanvasExport(ctx context.Context, raw json.RawMessage) map[
 	for _, f := range resp.Files {
 		lines = append(lines, f.FrameID+" → "+f.AbsPath)
 	}
-	return map[string]any{"content": []any{mcpText(strings.Join(lines, "\n"))}}
+	return &mcp.CallToolResult{Content: []mcp.Content{mcpText(strings.Join(lines, "\n"))}}
 }
 
 const canvasGuide = `The design canvas is an infinite board in the Canvas tab beside this chat, where the user watches you design live. ` +
@@ -470,40 +473,33 @@ var canvasFrameItemSchema = map[string]any{
 	},
 }
 
-var canvasTools = []map[string]any{
+var canvasTools = []*mcp.Tool{
 	{
-		"name":        "canvas_read",
-		"title":       "Read the canvas",
-		"description": "Lists the frames on the design canvas with their ids, titles, places and sizes, and the comments the user pinned on them. " + canvasGuide,
-		"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}},
-		"annotations": map[string]any{
-			"title": "Read the canvas", "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false,
-		},
+		Name: "canvas_read", Title: "Read the canvas",
+		Description: "Lists the frames on the design canvas with their ids, titles, places and sizes, and the comments the user pinned on them. " + canvasGuide,
+		InputSchema: map[string]any{"type": "object", "properties": map[string]any{}},
+		Annotations: &mcp.ToolAnnotations{Title: "Read the canvas", ReadOnlyHint: true, DestructiveHint: boolPtr(false), IdempotentHint: true, OpenWorldHint: boolPtr(false)},
 	},
 	{
-		"name":  "canvas_put_frames",
-		"title": "Draw on the canvas",
-		"description": "Creates frames on the design canvas, or updates existing ones by id: their page, title, place or size. " +
+		Name: "canvas_put_frames", Title: "Draw on the canvas",
+		Description: "Creates frames on the design canvas, or updates existing ones by id: their page, title, place or size. " +
 			"Several frames in one call land together. A new frame needs title, width, height and html. " +
 			"Returns a screenshot of each page it wrote (up to 4). " + canvasGuide + " " + mcpPageRules,
-		"inputSchema": map[string]any{
+		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"frames": map[string]any{"type": "array", "minItems": 1, "maxItems": maxCanvasFramesPerCall, "items": canvasFrameItemSchema},
 			},
 			"required": []string{"frames"},
 		},
-		"annotations": map[string]any{
-			"title": "Draw on the canvas", "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false,
-		},
+		Annotations: &mcp.ToolAnnotations{Title: "Draw on the canvas", ReadOnlyHint: false, DestructiveHint: boolPtr(false), IdempotentHint: false, OpenWorldHint: boolPtr(false)},
 	},
 	{
-		"name":  "canvas_edit_frame",
-		"title": "Edit a canvas frame",
-		"description": "Changes part of one frame's page with find-and-replace edits, applied in order, and returns a screenshot of the result. " +
+		Name: "canvas_edit_frame", Title: "Edit a canvas frame",
+		Description: "Changes part of one frame's page with find-and-replace edits, applied in order, and returns a screenshot of the result. " +
 			"Each find must match the page's source exactly and only once (set all to change every match). " +
 			"Use it for fixes and tweaks instead of resending the whole page with canvas_put_frames.",
-		"inputSchema": map[string]any{
+		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"id": map[string]any{"type": "string", "description": "The frame's id."},
@@ -522,102 +518,89 @@ var canvasTools = []map[string]any{
 			},
 			"required": []string{"id", "edits"},
 		},
-		"annotations": map[string]any{
-			"title": "Edit a canvas frame", "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false,
-		},
+		Annotations: &mcp.ToolAnnotations{Title: "Edit a canvas frame", ReadOnlyHint: false, DestructiveHint: boolPtr(false), IdempotentHint: false, OpenWorldHint: boolPtr(false)},
 	},
 	{
-		"name":        "canvas_delete_frames",
-		"title":       "Delete canvas frames",
-		"description": "Removes frames from the design canvas by id.",
-		"inputSchema": map[string]any{
+		Name: "canvas_delete_frames", Title: "Delete canvas frames",
+		Description: "Removes frames from the design canvas by id.",
+		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"ids": map[string]any{"type": "array", "minItems": 1, "items": map[string]any{"type": "string"}},
 			},
 			"required": []string{"ids"},
 		},
-		"annotations": map[string]any{
-			"title": "Delete canvas frames", "readOnlyHint": false, "destructiveHint": true, "idempotentHint": true, "openWorldHint": false,
-		},
+		Annotations: &mcp.ToolAnnotations{Title: "Delete canvas frames", ReadOnlyHint: false, DestructiveHint: boolPtr(true), IdempotentHint: true, OpenWorldHint: boolPtr(false)},
 	},
 	{
-		"name":  "canvas_screenshot",
-		"title": "Screenshot a canvas frame",
-		"description": "Renders one frame at its own width in the Orchestrator desktop app and returns a PNG screenshot, " +
+		Name: "canvas_screenshot", Title: "Screenshot a canvas frame",
+		Description: "Renders one frame at its own width in the Orchestrator desktop app and returns a PNG screenshot, " +
 			"the page's content height, and its console messages. Look at every frame you draw and fix what is off: spacing, " +
 			"alignment, contrast, text that overflows or wraps badly, content taller than the frame. It only works while the desktop app is running.",
-		"inputSchema": map[string]any{
+		InputSchema: map[string]any{
 			"type":       "object",
 			"properties": map[string]any{"id": map[string]any{"type": "string", "description": "The frame's id."}},
 			"required":   []string{"id"},
 		},
-		"annotations": map[string]any{
-			"title": "Screenshot a canvas frame", "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": true,
-		},
+		Annotations: &mcp.ToolAnnotations{Title: "Screenshot a canvas frame", ReadOnlyHint: true, DestructiveHint: boolPtr(false), IdempotentHint: true, OpenWorldHint: boolPtr(true)},
 	},
 	{
-		"name":        "canvas_resolve_comments",
-		"title":       "Resolve canvas comments",
-		"description": "Resolves comments the user pinned on the design canvas, by id, once you have acted on them. Resolved comments disappear from the canvas.",
-		"inputSchema": map[string]any{
+		Name: "canvas_resolve_comments", Title: "Resolve canvas comments",
+		Description: "Resolves comments the user pinned on the design canvas, by id, once you have acted on them. Resolved comments disappear from the canvas.",
+		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"ids": map[string]any{"type": "array", "minItems": 1, "items": map[string]any{"type": "string"}},
 			},
 			"required": []string{"ids"},
 		},
-		"annotations": map[string]any{
-			"title": "Resolve canvas comments", "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false,
-		},
+		Annotations: &mcp.ToolAnnotations{Title: "Resolve canvas comments", ReadOnlyHint: false, DestructiveHint: boolPtr(false), IdempotentHint: true, OpenWorldHint: boolPtr(false)},
 	},
 	{
-		"name":  "canvas_export",
-		"title": "Keep frames as artifacts",
-		"description": "Keeps frames as session artifacts, one HTML file per frame named after its title, and lists them in the user's Artifacts tab. " +
+		Name: "canvas_export", Title: "Keep frames as artifacts",
+		Description: "Keeps frames as session artifacts, one HTML file per frame named after its title, and lists them in the user's Artifacts tab. " +
 			"Use it when the user wants to keep, share or hand off a design. Exporting an unchanged frame again adds nothing.",
-		"inputSchema": map[string]any{
+		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"ids": map[string]any{"type": "array", "minItems": 1, "items": map[string]any{"type": "string"}},
 			},
 			"required": []string{"ids"},
 		},
-		"annotations": map[string]any{
-			"title": "Keep frames as artifacts", "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false,
-		},
+		Annotations: &mcp.ToolAnnotations{Title: "Keep frames as artifacts", ReadOnlyHint: false, DestructiveHint: boolPtr(false), IdempotentHint: true, OpenWorldHint: boolPtr(false)},
 	},
 }
 
-// callCanvasTool runs a canvas tool, or reports false for another name.
 // canvasOffered reports whether this session's tool server offers the canvas
 // tools: the design canvas (Developer mode) was on as the session started.
 func canvasOffered() bool { return os.Getenv(config.EnvCanvas) == "1" }
 
-// offeredCanvasTools is the canvas tools when the canvas is on, else none.
-func offeredCanvasTools() []map[string]any {
-	if !canvasOffered() {
-		return nil
-	}
-	return canvasTools
+var canvasHandlers = map[string]func(*server, context.Context, json.RawMessage) *mcp.CallToolResult{
+	"canvas_read": func(s *server, ctx context.Context, _ json.RawMessage) *mcp.CallToolResult {
+		return s.callCanvasRead(ctx)
+	},
+	"canvas_put_frames":       (*server).callCanvasPutFrames,
+	"canvas_edit_frame":       (*server).callCanvasEditFrame,
+	"canvas_delete_frames":    (*server).callCanvasDeleteFrames,
+	"canvas_screenshot":       (*server).callCanvasScreenshot,
+	"canvas_resolve_comments": (*server).callCanvasResolveComments,
+	"canvas_export":           (*server).callCanvasExport,
 }
 
-func (s *server) callCanvasTool(ctx context.Context, name string, raw json.RawMessage) (map[string]any, bool) {
-	switch name {
-	case "canvas_read":
-		return s.callCanvasRead(ctx), true
-	case "canvas_put_frames":
-		return s.callCanvasPutFrames(ctx, raw), true
-	case "canvas_edit_frame":
-		return s.callCanvasEditFrame(ctx, raw), true
-	case "canvas_delete_frames":
-		return s.callCanvasDeleteFrames(ctx, raw), true
-	case "canvas_screenshot":
-		return s.callCanvasScreenshot(ctx, raw), true
-	case "canvas_resolve_comments":
-		return s.callCanvasResolveComments(ctx, raw), true
-	case "canvas_export":
-		return s.callCanvasExport(ctx, raw), true
+// addCanvasTools lists the canvas tools when the canvas is on.
+func (s *server) addCanvasTools() {
+	if !canvasOffered() {
+		return
 	}
-	return nil, false
+	for _, tool := range canvasTools {
+		call := canvasHandlers[tool.Name]
+		s.mcp.AddTool(tool, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return call(s, ctx, req.Params.Arguments), nil
+		})
+	}
+}
+
+func isCanvasTool(name string) bool {
+	_, ok := canvasHandlers[name]
+	return ok
 }

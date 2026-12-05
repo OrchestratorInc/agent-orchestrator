@@ -49,11 +49,23 @@ const mergeabilityStates = new Set<SessionPRSummary["mergeability"]["state"]>([
 export const prNounKeys: Record<PRNoun, PluralMessageKey> = {
 	check: "pr.noun.check",
 	comment: "pr.noun.comment",
+	commit: "pr.noun.commit",
 	file: "pr.noun.file",
 	line: "pr.noun.line",
 	reason: "pr.noun.reason",
 	reviewer: "pr.noun.reviewer",
 };
+
+/**
+ * The PR's own commit count as the provider reports it, once its details have
+ * been read. Before then `commitCount` is the summary's 0 default, so it is
+ * left out rather than shown as "0 commits". The count is the PR's, not the
+ * local branch's, which can count commits the PR doesn't contain.
+ */
+export function prCommitCount(pr: Pick<SessionPRSummary, "commitCount" | "detailsObservedAt">): number | undefined {
+	if (!pr.detailsObservedAt) return undefined;
+	return Number.isFinite(pr.commitCount) && pr.commitCount > 0 ? pr.commitCount : undefined;
+}
 
 export function comparePRDisplaySummaries(a: SessionPRSummary, b: SessionPRSummary): number {
 	return prStateRank[a.state] - prStateRank[b.state] || a.number - b.number;
@@ -182,6 +194,28 @@ export function sessionBranchPR(session: WorkspaceSession, prs: SessionPRSummary
 export function noPRDetails(): Pick<SessionPRSummary, "labels" | "requestedReviewers" | "commits" | "commitCount"> {
 	return { labels: [], requestedReviewers: [], commits: [], commitCount: 0 };
 }
+
+/**
+ * Where a PR's details stand when none are stored: still on their way
+ * ("pending"), a read that failed ("unavailable"), or never coming here
+ * ("unsupported"). Only the local daemon reads details, and only from GitHub,
+ * so an AO Cloud session's PR, or another provider's, never gets them. Views
+ * show a loading shape only while pending. Undefined once details are stored.
+ */
+export type PRDetailsStatus = "pending" | "unavailable" | "unsupported";
+
+export function prDetailsStatus(pr: SessionPRSummary, options: { cloud: boolean; failed?: boolean }): PRDetailsStatus | undefined {
+	if (pr.detailsObservedAt) return undefined;
+	if (options.failed) return "unavailable";
+	return pr.provider === "github" && !options.cloud ? "pending" : "unsupported";
+}
+
+/** The sentence a view shows for details that aren't there, keyed by prDetailsStatus. */
+export const prDetailsStatusMessage = {
+	pending: "pr.description.pending",
+	unavailable: "pr.description.unavailable",
+	unsupported: "pr.description.unsupported",
+} as const satisfies Record<PRDetailsStatus, string>;
 
 function sessionPRFactToSummary(session: WorkspaceSession, pr: PullRequestFacts): SessionPRSummary {
 	return {
@@ -430,7 +464,9 @@ function mergeReadinessRows(pr: SessionPRSummary, options: { noChecks?: boolean 
 	} else if (pr.ci.state === "pending") {
 		rows.push(withChecks(cardStatus("ci", "pr.card.checksPending", "neutral", undefined, [], undefined, true)));
 	} else {
-		rows.push(cardStatus("ci", options.noChecks && pr.ci.state === "unknown" ? "pr.tab.noChecks" : "pr.card.checksUnknown", "passive"));
+		// An undecided state can still have checks listed (an older daemon called
+		// an all-skipped head unknown); keep them reachable from the row.
+		rows.push(withChecks(cardStatus("ci", options.noChecks && pr.ci.state === "unknown" ? "pr.tab.noChecks" : "pr.card.checksUnknown", "passive")));
 	}
 	rows.push(reviewReadinessRow(pr));
 	return rows;

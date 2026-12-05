@@ -1086,10 +1086,18 @@ func (c *ConversationsController) send(w http.ResponseWriter, r *http.Request) {
 	if !decodeConversationBody(w, r, &req) {
 		return
 	}
+	_, token := relayed(r, "")
+	if token && strings.TrimSpace(req.Text) == "" {
+		req.Text = ""
+	}
 	message, invalid := chatUserMessage(req, chi.URLParam(r, "sessionId"))
 	if invalid != nil {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", invalid.code, invalid.message, nil)
 		return
+	}
+	if token {
+		message.Text, _ = relayed(r, message.Text)
+		message.Origin = domain.MessageOriginAutomation
 	}
 	turn, err := c.Svc.Send(r.Context(), domain.SessionID(chi.URLParam(r, "sessionId")), message)
 	if err != nil {

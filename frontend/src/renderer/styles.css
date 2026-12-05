@@ -291,6 +291,7 @@ html[data-window-translucent="true"]::view-transition-old(root) {
 	--spacing-pr-col-state: var(--size-pr-col-state);
 	--spacing-inspector-min: var(--size-inspector-min);
 	--spacing-textarea-min: var(--size-textarea-min);
+	--spacing-sidebar-project-actions-single: var(--size-sidebar-project-actions-single);
 	--spacing-sidebar-project-actions: var(--size-sidebar-project-actions);
 	--spacing-sidebar-project-actions-pinned: var(--size-sidebar-project-actions-pinned);
 	--spacing-row-md: var(--size-row-md);
@@ -816,6 +817,18 @@ html[data-ao-platform="darwin"] .settings-dialog-body :is(button, a, input, sele
 	padding-inline-start: var(--space-1);
 }
 
+/* Dark: top bar controls hover in the selected tab's hue, a lighter step of
+ * --secondary, so a hovered button previews the selected tab instead of a
+ * neutral tint that drifts from it on coloured themes. Light keeps the
+ * neutral tint: its near-white --secondary would barely show on the bar. */
+html:not([data-theme="light"]) :is(.workspace-topbar-container, .session-inspector__topbar--modular, .browser-popout-overlay--tab-pills) {
+	--color-interactive-hover: color-mix(in oklab, var(--secondary) 60%, transparent);
+	--color-interactive-active: color-mix(in oklab, var(--secondary) 85%, transparent);
+	/* Utilities read the bridge (inlined theme), so it follows too. */
+	--bridge-interactive-hover: var(--color-interactive-hover);
+	--bridge-interactive-active: var(--color-interactive-active);
+}
+
 /* The pill. */
 :is(.center-panel-shell--tab-pills, .browser-popout-overlay--tab-pills) [data-terminal-tab-frame]::before {
 	content: "";
@@ -891,7 +904,6 @@ html[data-ao-platform="darwin"] .settings-dialog-body :is(button, a, input, sele
 .session-inspector__tab-button[aria-selected="true"],
 :is(.center-panel-shell--tab-pills, .browser-popout-overlay--tab-pills) [data-terminal-tab-frame][data-active]::before {
 	inset: 0;
-	border-color: color-mix(in oklab, var(--secondary), #000 13%);
 	background-color: var(--secondary);
 	box-shadow: var(--shadow-control-inset);
 }
@@ -901,8 +913,8 @@ html[data-ao-platform="darwin"] .settings-dialog-body :is(button, a, input, sele
 	background-color: color-mix(in oklab, var(--secondary), #000 7%);
 }
 
-/* Light: the selected tab's fill leans toward the panel's surface, keeps the
- * control edge, and does not darken on hover. */
+/* Light: the selected tab's fill leans toward the panel's surface and does
+ * not darken on hover. */
 html[data-theme="light"] :is(.center-panel-shell--tab-pills, .browser-popout-overlay--tab-pills) [data-terminal-tab-frame][data-active]::before {
 	background-color: color-mix(in oklab, var(--color-bg-primary), var(--secondary));
 }
@@ -2468,67 +2480,6 @@ html[data-new-desktop-ui] .chat-tree.chat-tree-updates {
 	animation: chat-live-label-in var(--duration-moderate) var(--ease-out) both;
 }
 
-/* Usage-limit sign (right of the model) and its tooltip: the status hue on the icon and label only. */
-.quota-sign,
-.quota-tip-title {
-	--quota-tone: var(--color-status-in-review);
-}
-.quota-sign[data-severity="full"],
-.quota-tip-title[data-severity="full"] {
-	--quota-tone: var(--color-status-exited);
-}
-.quota-sign {
-	display: inline-flex;
-	flex-shrink: 0;
-	align-items: center;
-	justify-content: center;
-	width: 22px;
-	height: 22px;
-	border-radius: 999px;
-	color: var(--quota-tone);
-	cursor: default;
-	animation: quota-sign-in var(--duration-slow) var(--ease-out);
-}
-.quota-sign:focus-visible {
-	outline: 2px solid var(--color-ring);
-	outline-offset: 1px;
-}
-.quota-sign > svg {
-	width: 14px;
-	height: 14px;
-}
-@keyframes quota-sign-in {
-	from { opacity: 0; transform: scale(0.5); }
-}
-.quota-tip {
-	display: flex;
-	flex-direction: column;
-	gap: 3px;
-	font-size: var(--font-size-sm);
-	line-height: 16px;
-}
-.quota-tip-title {
-	display: flex;
-	align-items: center;
-	gap: 6px;
-	font-weight: 500;
-	color: color-mix(in srgb, var(--quota-tone) 80%, var(--color-foreground));
-}
-.quota-tip-title > svg {
-	width: 13px;
-	height: 13px;
-	flex-shrink: 0;
-	color: var(--quota-tone);
-}
-.quota-tip-meta {
-	color: var(--color-muted-foreground);
-	font-size: var(--font-size-sm-md);
-	font-variant-numeric: tabular-nums;
-}
-@media (prefers-reduced-motion: reduce) {
-	.quota-sign { animation: none; }
-}
-
 @keyframes chat-live-label-in {
 	from { opacity: 0; transform: translateY(2px); }
 }
@@ -3342,11 +3293,19 @@ html.sidebar-reordering * {
 	color: var(--color-text-primary);
 }
 
-/* A row lights all its text from anywhere on its line: its label, what it acted on,
-   and, for a row titled with its command, past the command over copy and the chevron. */
-.activity-row-toggle:hover :is(.activity-row-label, .activity-row-target),
-.activity-summary-button:hover .activity-row-target,
-.group\/cmdrow:hover :is(.activity-row-label, .activity-row-target) {
+/* A row lights its mark and all its text from anywhere on its line: its label, what it
+   acted on, and, for a row titled with its command or image thumbs, past the button over
+   the rest of the line. Color changes stay instant (no transition duration). */
+.activity-summary-label,
+.activity-row-label,
+.activity-row-target,
+.activity-row-icon {
+	transition: none;
+}
+
+.activity-row-toggle:hover :is(.activity-row-label, .activity-row-target, .activity-row-icon),
+.activity-summary-button:hover :is(.activity-row-target, .activity-row-icon),
+.group\/cmdrow:hover :is(.activity-summary-label, .activity-row-label, .activity-row-target, .activity-row-icon) {
 	color: var(--color-text-primary);
 }
 
@@ -3562,27 +3521,77 @@ html.sidebar-reordering * {
 	margin: 0 1.25rem;
 	padding: var(--tray-inset) var(--tray-inset) 0;
 	border-radius: calc(var(--radius-lg) + var(--tray-inset)) calc(var(--radius-lg) + var(--tray-inset)) 0 0;
-	background: color-mix(in srgb, var(--color-text-primary) 9%, transparent);
+	background: color-mix(in srgb, var(--color-text-primary) 9%, var(--solid-bg-primary, var(--color-bg-primary)));
 }
 
 /* Light's composer is lighter than the canvas and the wash darkens, so a light
    one already sets the band apart. */
 :root[data-theme="light"] .chat-composer-band-tray {
-	background: color-mix(in srgb, var(--color-text-primary) 5%, transparent);
+	background: color-mix(in srgb, var(--color-text-primary) 5%, var(--solid-bg-primary, var(--color-bg-primary)));
 }
 
-/* Background work rides the composer's top edge: the tray's mirror, with the same
-   inset and fill. It meets the edge rather than tucking under it, for the same
-   see-through reason. It grows in the flow, so the queue's footprint above moves
-   up with it and the queue's floating list can never cover it. */
+/* Boxes that sit on top of the composer (background tasks, queued messages,
+   elicitations, unsent strip, bands, notices) float together in one stack once
+   a conversation is docked, taking no flow space so the transcript extends all
+   the way down to the composer and scrolls behind them. On an empty centered
+   chat they stay in flow so the welcome stack above stays clear of them. */
+.chat-composer-floating-stack {
+	display: flex;
+	flex-direction: column;
+}
+
+[data-composer-placement="dock"] .chat-composer-floating-stack {
+	position: absolute;
+	right: 0;
+	bottom: 100%;
+	left: 0;
+	pointer-events: none;
+}
+
+[data-composer-placement="dock"] .chat-composer-floating-stack > :not(.pointer-events-none) {
+	pointer-events: auto;
+}
+
+/* Keep the last line scrollable clear of the floating stack (on the observed
+   messages column so pinned scroll follows automatically), and lift the
+   jump-to-latest button so it never sits behind any floating box or clips past
+   the top of a short viewport. */
+[data-composer-placement="dock"] [data-chat-column="messages"] {
+	padding-bottom: var(--composer-float-overlap, var(--composer-float-height, 0px));
+}
+
+[data-composer-placement="dock"] .chat-jump-to-latest {
+	bottom: min(calc(0.75rem + var(--composer-float-overlap, var(--composer-float-height, 0px))), calc(100% - 3.5rem));
+}
+
+/* When an in-flow notice sits directly above the composer (UsageLimitNotice,
+   RolledBackNotice, connectorDock, McpServerBanner), keep the stack in flow
+   below that notice so floating controls never cover its actions, and skip the
+   transcript padding and jump-to-latest lift since the stack no longer overlaps
+   the transcript. */
+[data-composer-placement="dock"] [data-chat-column="composer"] > :not([data-chat-composer-box]) ~ [data-chat-composer-box] .chat-composer-floating-stack,
+[data-composer-placement="dock"] [data-chat-composer-box] > :not([data-chat-composer-stack], .chat-welcome-leaving) ~ [data-chat-composer-stack] .chat-composer-floating-stack {
+	position: static;
+	pointer-events: auto;
+}
+
+[data-composer-placement="dock"]:has([data-chat-column="composer"] > :not([data-chat-composer-box]) ~ [data-chat-composer-box]),
+[data-composer-placement="dock"]:has([data-chat-composer-box] > :not([data-chat-composer-stack], .chat-welcome-leaving) ~ [data-chat-composer-stack]) {
+	--composer-float-overlap: 0px;
+}
+
+/* Background work rides the composer's top edge with an opaque canvas-tinted
+   fill so scrolled text never bleeds through, including in translucent mode. */
 .chat-composer-tasks {
 	margin: 0 1rem;
 	padding: 0 0.75rem;
+	border: 1px solid color-mix(in srgb, var(--color-text-primary) 6%, transparent);
+	border-bottom: 0;
 	border-radius: calc(var(--radius-lg) + 0.375rem) calc(var(--radius-lg) + 0.375rem) 0 0;
-	background: color-mix(in srgb, var(--color-text-primary) 3%, transparent);
+	background: color-mix(in srgb, var(--color-text-primary) 3%, var(--solid-bg-primary, var(--color-bg-primary)));
 }
 
-.chat-composer-tasks + .cursor-chat-composer {
+.chat-composer-floating-stack:has(.chat-composer-tasks) + .cursor-chat-composer {
 	box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-text-primary) 7%, transparent);
 }
 
@@ -3625,9 +3634,14 @@ html.sidebar-reordering * {
 
 /* Join only a notice that actually rendered, after the floating queue. */
 [data-composer-notice] + [data-composer-notice],
-[data-composer-notice] + .cursor-chat-composer {
+.chat-composer-floating-stack:has([data-composer-notice]) + .cursor-chat-composer {
 	border-top-left-radius: 0;
 	border-top-right-radius: 0;
+}
+
+/* Error notices floating over scrolled chat keep an opaque canvas backing. */
+.chat-composer-floating-stack [data-composer-notice]:not([data-shared-composer-notice]) {
+	background: color-mix(in srgb, var(--destructive) 10%, var(--solid-bg-primary, var(--color-bg-primary)));
 }
 
 /*
@@ -3721,9 +3735,9 @@ html.sidebar-reordering * {
 	left: 0;
 }
 
-/* On a translucent window bg-surface is a 5% tint, so the transcript under the
-   open dock showed through it. The queue box keeps its solid fill there. */
-html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue-dock-body) {
+/* On a translucent window bg-surface is a 5% tint, so the transcript under
+   floating composer boxes showed through them. Keep their solid fill there. */
+html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue-dock-body, .elicitation-dock, [data-testid="unsent-message-strip"], [data-shared-composer-notice]) {
 	background-color: var(--solid-bg-secondary);
 }
 
@@ -7932,8 +7946,7 @@ html[data-new-desktop-ui] :is(.center-panel-shell--tab-pills, .browser-popout-ov
 }
 
 /* Top-bar tabs: no separators, so tabs sit one gap apart; inactive tabs keep
- * full-strength text, and the selected one keeps its fill and adds a faint
- * edge. */
+ * full-strength text, and the selected one keeps its fill with no edge. */
 html[data-new-desktop-ui] :is(.center-panel-shell--tab-pills, .browser-popout-overlay--tab-pills) [data-terminal-tab-frame] {
 	--floating-tab-separator: transparent;
 	margin-inline-end: var(--floating-tab-gap);
@@ -7941,10 +7954,6 @@ html[data-new-desktop-ui] :is(.center-panel-shell--tab-pills, .browser-popout-ov
 
 html[data-new-desktop-ui] :is(.center-panel-shell--tab-pills, .browser-popout-overlay--tab-pills) [data-terminal-tab-frame]:not([data-active]) {
 	color: var(--color-foreground);
-}
-
-html[data-new-desktop-ui] :is(.center-panel-shell--tab-pills, .browser-popout-overlay--tab-pills) [data-terminal-tab-frame][data-active]::before {
-	border-color: color-mix(in oklch, var(--color-foreground) 3%, transparent);
 }
 
 /* The selected tab is where you already are, so hovering it changes nothing. */
@@ -8355,6 +8364,10 @@ html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light
 html[data-new-desktop-ui]:not([data-window-translucent="true"]):not([data-theme="light"]) {
 	--ao-opaque-frame: var(--background);
 	--ao-opaque-center: var(--sidebar);
+	/* Terminals mount outside the centre panel and read their plate from the
+	 * root, so they take the panel's colour here, not the frame's. */
+	--color-bg-terminal-opaque: var(--ao-opaque-center);
+	--color-bg-terminal: var(--ao-opaque-center);
 }
 
 html[data-new-desktop-ui]:not([data-window-translucent="true"]):not([data-theme="light"]) body {
@@ -8947,7 +8960,7 @@ html[data-new-desktop-ui] [data-dialog-layout="confirm"] {
 
 /* A confirm that carries reading material (release notes) gets more room. */
 html[data-new-desktop-ui] [data-dialog-layout="confirm"][data-dialog-size="wide"] {
-	width: min(520px, calc(100vw - 24px));
+	width: min(700px, calc(100vw - 24px));
 }
 
 html[data-new-desktop-ui] [data-dialog-layout="confirm"] > [data-slot="dialog-header"] {

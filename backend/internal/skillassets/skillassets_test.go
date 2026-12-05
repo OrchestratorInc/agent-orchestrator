@@ -221,9 +221,6 @@ func TestInstall_WritesSkillAndIsIdempotent(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(Dir(dataDir), "commands", "spawn.md")); err != nil {
 		t.Fatalf("commands/spawn.md missing: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(Dir(dataDir), "commands", "cue.md")); err != nil {
-		t.Fatalf("commands/cue.md missing: %v", err)
-	}
 	if _, err := os.Stat(filepath.Join(Dir(dataDir), "commands", "browser.md")); err != nil {
 		t.Fatalf("commands/browser.md missing: %v", err)
 	}
@@ -360,5 +357,48 @@ func TestArtifactGuidanceUsesPathsThatWorkInLocalSessions(t *testing.T) {
 		if !strings.Contains(guidance, want) {
 			t.Fatalf("artifact guidance missing %q", want)
 		}
+	}
+}
+
+func TestInstallManaged_RefreshesItsOwnCopyAndKeepsAForeignOne(t *testing.T) {
+	skills := filepath.Join(t.TempDir(), "skills")
+	path, err := InstallManaged(skills)
+	if err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	skillFile := filepath.Join(path, "SKILL.md")
+	if err := os.WriteFile(skillFile, []byte("stale"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := InstallManaged(skills); err != nil {
+		t.Fatalf("refresh: %v", err)
+	}
+	if body, err := os.ReadFile(skillFile); err != nil || string(body) == "stale" {
+		t.Fatalf("refresh left SKILL.md stale: err=%v", err)
+	}
+
+	foreign := filepath.Join(t.TempDir(), "skills")
+	mine := filepath.Join(foreign, SkillName, "SKILL.md")
+	if err := os.MkdirAll(filepath.Dir(mine), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(mine, []byte("mine"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := InstallManaged(foreign); err == nil {
+		t.Fatal("install replaced a using-ao folder it did not write")
+	}
+	if body, _ := os.ReadFile(mine); string(body) != "mine" {
+		t.Fatalf("foreign SKILL.md = %q, want it untouched", body)
+	}
+
+	if err := os.RemoveAll(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(path, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := InstallManaged(skills); err == nil {
+		t.Fatal("install replaced a using-ao folder the user made after removing ours")
 	}
 }
