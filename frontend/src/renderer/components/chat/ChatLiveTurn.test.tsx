@@ -210,3 +210,56 @@ describe("settling under a reader who scrolled up", () => {
 		expect(log.scrollTop).toBe(700);
 	});
 });
+
+// The agent explains the options, asks the reader to pick one with a question card,
+// and closes the turn with a short line once answered. The explanation is what the
+// question asks about, so it stays beside the answered card instead of folding under
+// "Worked for" with the steps.
+describe("text that leads into a question", () => {
+	const options: ConversationItem = { kind: "message", id: "options", turnId: "t", sequence: 4, revision: 0, role: "assistant", origin: "provider", text: "There are three ways to cache the build output.", streaming: false, createdAt: at };
+	const ask: ConversationItem = { kind: "activity", id: "ask", turnId: "t", sequence: 5, revision: 0, activityKind: "mcp_tool", status: "completed", summary: "Which cache should we use?", detail: { providerToolName: "AskUserQuestion" }, createdAt: at };
+	const question = (status: "pending" | "resolved"): ConversationItem => ({
+		kind: "activity", id: "question", turnId: "t", sequence: 6, revision: status === "resolved" ? 1 : 0, activityKind: "user_input", status,
+		summary: "Which cache should we use?", requestId: "question",
+		inputResponse: status === "resolved" ? { action: "accept", content: { question_0_custom: "Skip it for now." } } : undefined,
+		detail: { inputMode: "form", message: "Which cache should we use?" }, createdAt: at,
+	});
+	const noted: ConversationItem = { kind: "activity", id: "noted", turnId: "t", sequence: 7, revision: 0, activityKind: "command", status: "completed", summary: "echo skipped >> notes.md", detail: { command: "echo skipped >> notes.md", exitCode: 0 }, createdAt: at };
+	const closing: ConversationItem = { kind: "message", id: "closing", turnId: "t", sequence: 8, revision: 0, role: "assistant", origin: "provider", text: "Understood, leaving the cache as it is.", streaming: false, createdAt: at };
+
+	it("shows the text above the waiting question", () => {
+		render(<ChatWorkspace snapshot={snapshot("running", [user, { ...options, streaming: true }, { ...ask, status: "pending" }, question("pending")])} onResolveInput={vi.fn()} />);
+
+		expect(within(screen.getByRole("log", { name: "Conversation" })).getByText("There are three ways to cache the build output.")).toBeInTheDocument();
+	});
+
+	it("keeps the text readable once the question is answered and the turn has finished", () => {
+		render(<ChatWorkspace snapshot={snapshot("completed", [user, note, command, options, ask, question("resolved"), noted, closing])} />);
+
+		const conversation = screen.getByRole("log", { name: "Conversation" });
+		const text = within(conversation).getByText("There are three ways to cache the build output.");
+		expect(within(conversation).getByText("Understood, leaving the cache as it is.")).toBeInTheDocument();
+		// The steps, and the text that did not lead into the question, still fold.
+		expect(screen.getByRole("button", { name: /Worked for/ })).toBeInTheDocument();
+		expect(within(conversation).queryByText("Checking the folder layout first.")).toBeNull();
+		expect(within(conversation).queryByText("echo skipped >> notes.md")).toBeNull();
+		// The text reads before the answered question.
+		const card = within(conversation).getByText("Which cache should we use?");
+		expect(text.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	});
+
+	it("folds earlier text when the text before the question is the turn's last reply", () => {
+		render(<ChatWorkspace snapshot={snapshot("completed", [user, note, command, options, ask, question("resolved"), noted])} />);
+
+		expect(screen.getByText("There are three ways to cache the build output.")).toBeInTheDocument();
+		expect(screen.queryByText("Checking the folder layout first.")).toBeNull();
+	});
+
+	it("folds text that a reply from the user separates from the question", () => {
+		const reply: ConversationItem = { kind: "message", id: "steer", turnId: "t", sequence: 5, revision: 0, role: "user", origin: "human", text: "Ask me which one", content: [], streaming: false, delivery: "accepted", createdAt: at };
+		render(<ChatWorkspace snapshot={snapshot("completed", [user, options, reply, { ...ask, sequence: 6 }, { ...question("resolved"), sequence: 7 }, { ...noted, sequence: 8 }, { ...closing, sequence: 9 }])} />);
+
+		expect(screen.queryByText("There are three ways to cache the build output.")).toBeNull();
+		expect(screen.getByText("Ask me which one")).toBeInTheDocument();
+	});
+});
