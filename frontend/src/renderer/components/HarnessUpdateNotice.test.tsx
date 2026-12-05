@@ -58,7 +58,7 @@ describe("startup harness update notice", () => {
 	beforeEach(async () => {
 		await appI18n.changeLanguage("en");
 		localStorage.clear();
-		useUiStore.setState({ settingsModal: null });
+		useUiStore.setState({ settingsModal: null, projectClickOrchestratorNoticeOpen: false });
 		const readiness = { agents: [agentReadiness("claude-code", "Claude Code")] };
 		vi.spyOn(apiClient, "GET").mockImplementation(async (path) => {
 			if (path === "/api/v1/agents/readiness") return { data: readiness } as never;
@@ -77,6 +77,17 @@ describe("startup harness update notice", () => {
 		const notice = await screen.findByRole("region", { name: "Agent updates available" });
 		expect(notice).not.toHaveAttribute("data-browser-native-overlay");
 		expect(notice).toHaveClass("absolute", "top-3", "right-3");
+	});
+
+	it("stays hidden while the one-time project-click notice modal is open and appears after it closes", async () => {
+		useUiStore.setState({ projectClickOrchestratorNoticeOpen: true });
+		mountNotice();
+		// Let all readiness and advisory queries settle while the modal is open.
+		await waitFor(() => expect(apiClient.GET).toHaveBeenCalledWith("/api/v1/agents/{agent}/update-advisory", expect.anything()));
+		expect(screen.queryByRole("region", { name: "Agent updates available" })).toBeNull();
+
+		act(() => useUiStore.setState({ projectClickOrchestratorNoticeOpen: false }));
+		expect(await screen.findByRole("region", { name: "Agent updates available" })).toBeInTheDocument();
 	});
 
 	it("publishes the corner it covers while shown, so session content can keep clear of it", async () => {
@@ -591,7 +602,7 @@ describe("harness updates while sessions run", () => {
 	beforeEach(async () => {
 		await appI18n.changeLanguage("en");
 		localStorage.clear();
-		useUiStore.setState({ settingsModal: null });
+		useUiStore.setState({ settingsModal: null, projectClickOrchestratorNoticeOpen: false });
 		advisories = { "claude-code": claudeAdvisory };
 		installs = [];
 		installResponse = (agent) => ({ data: { target: agent, status: "installing" } });

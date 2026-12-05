@@ -607,6 +607,45 @@ describe("navigation gestures", () => {
 	});
 });
 
+describe("open orchestrator on project click", () => {
+	beforeEach(() => {
+		window.localStorage.clear();
+		vi.resetModules();
+		useUiStore.setState({ openOrchestratorOnProjectClick: false, projectClickOrchestratorNoticeSeen: false });
+	});
+
+	it("is on by default and persists changes across restarts", async () => {
+		let store = await bootStore();
+		expect(store.getState().openOrchestratorOnProjectClick).toBe(true);
+		expect(store.getState().projectClickOrchestratorNoticeSeen).toBe(false);
+
+		store.getState().setOpenOrchestratorOnProjectClick(false);
+		store.getState().markProjectClickOrchestratorNoticeSeen();
+		expect(window.localStorage.getItem("ao.openOrchestratorOnProjectClick")).toBe("false");
+		expect(window.localStorage.getItem("ao.projectClickOrchestratorNoticeSeen")).toBe("true");
+
+		vi.resetModules();
+		store = await bootStore();
+		expect(store.getState().openOrchestratorOnProjectClick).toBe(false);
+		expect(store.getState().projectClickOrchestratorNoticeSeen).toBe(true);
+	});
+
+	it("still updates in-memory state when localStorage.setItem throws", async () => {
+		const store = await bootStore();
+		const setItemSpy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+			throw new DOMException("QuotaExceededError");
+		});
+		try {
+			expect(() => store.getState().setOpenOrchestratorOnProjectClick(false)).not.toThrow();
+			expect(() => store.getState().markProjectClickOrchestratorNoticeSeen()).not.toThrow();
+			expect(store.getState().openOrchestratorOnProjectClick).toBe(false);
+			expect(store.getState().projectClickOrchestratorNoticeSeen).toBe(true);
+		} finally {
+			setItemSpy.mockRestore();
+		}
+	});
+});
+
 describe("terminalCopyOnSelect flag", () => {
 	beforeEach(() => {
 		window.localStorage.clear();
