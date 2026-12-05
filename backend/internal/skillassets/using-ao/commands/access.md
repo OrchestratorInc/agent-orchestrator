@@ -98,6 +98,25 @@ ao token revoke <id-or-name>
 - A name cannot start with `tok_`: that prefix marks a token id, and `revoke`
   takes either.
 - An empty `--project` value is refused: an empty limit would mean every project.
+
+### Orchestrator Cloud API keys: ao token --host cloud
+
+```
+ao token create <name> --host cloud [--org <org>] [--level read|operate|manage] [--expires 30d] [--json]
+ao token ls --host cloud [--json]
+ao token revoke <id-or-name> --host cloud
+```
+
+- Run these only when the user asks for a key. They make, list and revoke the
+  user's own keys in one organization.
+- `--level` defaults to `operate` here. `--expires` takes `1d` to `365d`, or
+  `never`; it defaults to `30d`. `--project` is refused: a key works in its
+  whole organization.
+- A key does what the user who made it may do, capped by its level, and stops
+  working when that user leaves the organization.
+- A program runs `--host cloud` commands with the key in `AO_API_KEY`, with no
+  `ao login`. A refused call exits `5` with `SERVICE_KEY_FORBIDDEN`; `ao task`
+  commands report it as a failed task.
 - With a token limited to projects, name the project in each command
   (`ao spawn --project api`). The CLI cannot pick it from the working
   directory, because listing every project is refused.

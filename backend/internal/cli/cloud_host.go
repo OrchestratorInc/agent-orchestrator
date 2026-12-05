@@ -11,6 +11,7 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
@@ -74,11 +76,10 @@ func (c *commandContext) cloudLogin(ctx context.Context, fresh bool) (*cloudAcco
 	if c.cloud != nil && !fresh {
 		return c.cloud, nil
 	}
-	login, session, err := c.accountSession(ctx)
+	account, err := c.cloudCredentials(ctx)
 	if err != nil {
 		return nil, err
 	}
-	account := &cloudAccount{root: strings.TrimRight(login.CloudURL, "/"), token: session.AccessToken}
 	if c.cloud != nil {
 		account.orgID = c.cloud.orgID
 		c.cloud = account
@@ -118,6 +119,21 @@ func (c *commandContext) cloudLogin(ctx context.Context, fresh bool) (*cloudAcco
 	account.orgID = orgs[pick].ID
 	c.cloud = account
 	return account, nil
+}
+
+func (c *commandContext) cloudCredentials(ctx context.Context) (*cloudAccount, error) {
+	if key := strings.TrimSpace(os.Getenv(cloudKeyEnv)); key != "" {
+		cfg, err := config.Load()
+		if err != nil {
+			return nil, err
+		}
+		return &cloudAccount{root: strings.TrimRight(cfg.CloudControlPlaneURL, "/"), token: key}, nil
+	}
+	login, session, err := c.accountSession(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &cloudAccount{root: strings.TrimRight(login.CloudURL, "/"), token: session.AccessToken}, nil
 }
 
 type cloudOrg struct {

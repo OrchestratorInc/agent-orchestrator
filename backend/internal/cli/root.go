@@ -111,7 +111,7 @@ func ExitCode(err error) int {
 		return ee.code
 	}
 	var apiErr apiResponseError
-	if errors.As(err, &apiErr) && (apiErr.ErrorBody.Code == "GRANT_REFUSED" || apiErr.ErrorBody.Code == "AGENT_TOKEN_INVALID") {
+	if errors.As(err, &apiErr) && (apiErr.ErrorBody.Code == "GRANT_REFUSED" || apiErr.ErrorBody.Code == "AGENT_TOKEN_INVALID" || apiErr.ErrorBody.Code == "SERVICE_KEY_FORBIDDEN") {
 		return exitRefused
 	}
 	var te taskExitError
