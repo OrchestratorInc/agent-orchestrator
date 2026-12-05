@@ -652,7 +652,7 @@ func nextChildRun(t *testing.T, conv *conversation) ports.ChatEvent {
 }
 
 // childEvents gathers the activities the conversation emits until it goes quiet.
-func childEvents(t *testing.T, conv *conversation) []ports.ChatEvent {
+func childSessionEvents(t *testing.T, conv *conversation) []ports.ChatEvent {
 	t.Helper()
 	var events []ports.ChatEvent
 	for {
@@ -702,7 +702,7 @@ func TestChildSessionRunSpansItsWorkToItsReport(t *testing.T) {
 
 	childSessionUpdate(t, agent, "child-1", childRead("call-read"))
 	childSessionUpdate(t, agent, "child-1", childSays("Reading it."))
-	events := childEvents(t, conv)
+	events := childSessionEvents(t, conv)
 	runs := childEventsNamed(t, events, childSessionRunTool)
 	if len(runs) != 1 || runs[0].Kind != ports.ChatEventActivityStarted || runs[0].ActivityStatus != domain.ActivityStatusRunning ||
 		runs[0].ProviderTurnID != "" || childDetail(t, runs[0])["parentProviderItemId"] != "call-launch" {
@@ -717,7 +717,7 @@ func TestChildSessionRunSpansItsWorkToItsReport(t *testing.T) {
 
 	childSessionUpdate(t, agent, "child-1", childSendsMessage("call-send", childTestParent, "alpha"))
 	childSessionUpdate(t, agent, "child-1", childSays("Sent."))
-	events = childEvents(t, conv)
+	events = childSessionEvents(t, conv)
 	ended := childEventsNamed(t, events, childSessionRunTool)
 	if len(ended) != 1 || ended[0].ProviderItemID != runs[0].ProviderItemID ||
 		ended[0].Kind != ports.ChatEventActivityCompleted || ended[0].ActivityStatus != domain.ActivityStatusCompleted {
@@ -741,10 +741,10 @@ func TestChildSessionReportsEachOnItsOwn(t *testing.T) {
 
 	childSessionUpdate(t, agent, "child-1", childRead("call-read"))
 	childSessionUpdate(t, agent, "child-1", childSendsMessage("call-send-1", childTestParent, "first"))
-	first := childEvents(t, conv)
+	first := childSessionEvents(t, conv)
 	childSessionUpdate(t, agent, "child-1", childRead("call-read-2"))
 	childSessionUpdate(t, agent, "child-1", childSendsMessage("call-send-2", childTestParent, "second"))
-	second := childEvents(t, conv)
+	second := childSessionEvents(t, conv)
 
 	firstReports, secondReports := childEventsNamed(t, first, childSessionHandbackTool), childEventsNamed(t, second, childSessionHandbackTool)
 	if len(firstReports) != 1 || len(secondReports) != 1 {
@@ -786,7 +786,7 @@ func TestChildSessionRunEndsWhenTheChildGoesIdle(t *testing.T) {
 	childSessionUpdate(t, agent, "child-1", childRead("call-read"))
 	childSessionUpdate(t, agent, "child-1", childSays("I could not finish."))
 	childSessionUpdate(t, agent, "child-1", usageUpdate())
-	events := childEvents(t, conv)
+	events := childSessionEvents(t, conv)
 	runs := childEventsNamed(t, events, childSessionRunTool)
 	if len(runs) != 2 || runs[1].ProviderItemID != runs[0].ProviderItemID ||
 		runs[1].Kind != ports.ChatEventActivityCompleted || runs[1].ActivityStatus != domain.ActivityStatusCompleted {
@@ -801,7 +801,7 @@ func TestChildSessionRunEndsWhenTheChildGoesIdle(t *testing.T) {
 
 	// A report that follows is the child's report, as after any run.
 	childSessionUpdate(t, agent, "child-1", childSendsMessage("call-send", childTestParent, "late"))
-	events = childEvents(t, conv)
+	events = childSessionEvents(t, conv)
 	if runs := childEventsNamed(t, events, childSessionRunTool); len(runs) != 0 {
 		t.Fatalf("a report opened a run: %#v", runs)
 	}
@@ -831,7 +831,7 @@ func TestChildSessionRunStaysOpenWhileTheChildWorks(t *testing.T) {
 	}})
 	childSessionUpdate(t, agent, "child-1", usageUpdate())
 	childSessionUpdate(t, agent, "child-1", childRead("call-read"))
-	if runs := childEventsNamed(t, childEvents(t, conv), childSessionRunTool); len(runs) != 1 ||
+	if runs := childEventsNamed(t, childSessionEvents(t, conv), childSessionRunTool); len(runs) != 1 ||
 		runs[0].ActivityStatus != domain.ActivityStatusRunning {
 		t.Fatalf("runs while the child works = %#v", runs)
 	}

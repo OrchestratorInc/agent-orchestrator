@@ -26,7 +26,6 @@ import (
 
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 	"github.com/aoagents/agent-orchestrator/backend/internal/processalive"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/errid"
 )
 
 const (
@@ -336,7 +335,7 @@ func validateDescriptor(cfg Config, d Descriptor) error {
 func ConnectOrStart(ctx context.Context, cfg Config) (*Transport, error) {
 	if d, err := readDescriptor(cfg.DataDir, cfg.SessionID); err == nil {
 		if err := validateDescriptor(cfg, d); err != nil && processalive.Alive(d.PID) {
-			return nil, atCause(errid.ChatdriverPersistenthostExistingHostAttachCauses, errid.ChatdriverPersistenthostCauseIncompatible, err)
+			return nil, err
 		}
 		transport, attachErr := attach(ctx, d, true)
 		if attachErr == nil {
@@ -352,7 +351,7 @@ func ConnectOrStart(ctx context.Context, cfg Config) (*Transport, error) {
 				select {
 				case <-ctx.Done():
 					timer.Stop()
-					return nil, atCause(errid.ChatdriverPersistenthostExistingHostAttachCauses, errid.SharedCause(ctx.Err()), ctx.Err())
+					return nil, ctx.Err()
 				case <-timer.C:
 				}
 				transport, attachErr = attach(ctx, d, true)
@@ -368,8 +367,7 @@ func ConnectOrStart(ctx context.Context, cfg Config) (*Transport, error) {
 		// process observation permits clearing the descriptor and falling back to
 		// native resume in a new host.
 		if processalive.Alive(d.PID) {
-			return nil, atCause(errid.ChatdriverPersistenthostExistingHostAttachCauses, attachFailureCause(attachErr),
-				fmt.Errorf("%w: %w", ErrOwnershipInconclusive, attachErr))
+			return nil, fmt.Errorf("%w: %w", ErrOwnershipInconclusive, attachErr)
 		}
 		// Do not remove stale ownership files here. Another starter may have
 		// already reclaimed the dead lock and published a replacement descriptor
@@ -378,15 +376,13 @@ func ConnectOrStart(ctx context.Context, cfg Config) (*Transport, error) {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		// A malformed or unreadable ownership record is not proof that no host
 		// exists. Fail closed instead of launching a competing process.
-		return nil, atCause(errid.ChatdriverPersistenthostExistingHostAttachCauses, errid.ChatdriverPersistenthostCauseOwnershipInconclusive,
-			fmt.Errorf("%w: %w", ErrOwnershipInconclusive, err))
+		return nil, fmt.Errorf("%w: %w", ErrOwnershipInconclusive, err)
 	}
 	if cfg.ReconnectOnly {
 		return nil, ErrNotRunning
 	}
 	if !filepath.IsAbs(cfg.Workdir) {
-		return nil, atCause(errid.ChatdriverPersistenthostStartRequestCheckCauses, errid.ChatdriverPersistenthostCauseInvalidRequest,
-			errors.New("chat host start requires an absolute workdir"))
+		return nil, errors.New("chat host start requires an absolute workdir")
 	}
 	if cfg.Prepare != nil {
 		prepared, err := cfg.Prepare(ctx)
@@ -397,22 +393,21 @@ func ConnectOrStart(ctx context.Context, cfg Config) (*Transport, error) {
 		cfg.Argv = prepared.Argv
 	}
 	if len(cfg.Argv) == 0 {
-		return nil, atCause(errid.ChatdriverPersistenthostStartRequestCheckCauses, errid.ChatdriverPersistenthostCauseInvalidRequest,
-			errors.New("chat host start requires provider argv"))
+		return nil, errors.New("chat host start requires provider argv")
 	}
 	if err := spawnDetached(ctx, cfg); err != nil {
-		return nil, atCause(errid.ChatdriverPersistenthostHostSpawnCauses, errid.SharedCause(err), hostStartError{err: err})
+		return nil, hostStartError{err: err}
 	}
 	deadline := time.Now().Add(startupTimeout)
 	var lastErr error
 	for time.Now().Before(deadline) {
 		if err := ctx.Err(); err != nil {
-			return nil, atCause(errid.ChatdriverPersistenthostHostStartWaitCauses, errid.SharedCause(err), err)
+			return nil, err
 		}
 		d, err := readDescriptor(cfg.DataDir, cfg.SessionID)
 		if err == nil {
 			if compatibleErr := validateDescriptor(cfg, d); compatibleErr != nil {
-				return nil, atCause(errid.ChatdriverPersistenthostHostStartWaitCauses, errid.ChatdriverPersistenthostCauseIncompatible, compatibleErr)
+				return nil, compatibleErr
 			}
 			transport, attachErr := attach(ctx, d, false)
 			if attachErr == nil {
@@ -424,52 +419,10 @@ func ConnectOrStart(ctx context.Context, cfg Config) (*Transport, error) {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	// The window can close on the caller's own deadline or cancellation; that
-	// cause comes before the host's.
-	stopped := stoppedCause(ctx, lastErr)
 	if d, readErr := readDescriptor(cfg.DataDir, cfg.SessionID); readErr == nil && processalive.Alive(d.PID) {
-		return nil, atCause(errid.ChatdriverPersistenthostHostStartWaitCauses, firstCause(stopped, errid.ChatdriverPersistenthostCauseOwnershipInconclusive),
-			fmt.Errorf("%w: %w", ErrOwnershipInconclusive, lastErr))
+		return nil, fmt.Errorf("%w: %w", ErrOwnershipInconclusive, lastErr)
 	}
-	return nil, atCause(errid.ChatdriverPersistenthostHostStartWaitCauses, firstCause(stopped, errid.ChatdriverPersistenthostCauseHostNeverReady),
-		hostStartError{err: fmt.Errorf("start chat host: %w", lastErr)})
-}
-
-// attachFailureCause names why attaching to a live host failed: a host of
-// another version is incompatible, a stopped or timed-out attach is that, and
-// any other failure leaves ownership inconclusive.
-func attachFailureCause(err error) errid.Cause {
-	if errors.Is(err, ErrIncompatible) {
-		return errid.ChatdriverPersistenthostCauseIncompatible
-	}
-	if typed := errid.SharedCause(err); typed == errid.CauseCancelled || typed == errid.CauseTimeout {
-		return typed
-	}
-	return errid.ChatdriverPersistenthostCauseOwnershipInconclusive
-}
-
-// stoppedCause is Cancelled or Timeout when the caller's context, or else the
-// last attempt, was stopped or ran out of time; 0 otherwise.
-func stoppedCause(ctx context.Context, lastErr error) errid.Cause {
-	for _, err := range []error{ctx.Err(), lastErr} {
-		if typed := errid.SharedCause(err); typed == errid.CauseCancelled || typed == errid.CauseTimeout {
-			return typed
-		}
-	}
-	return 0
-}
-
-// firstCause is cause, or fallback when cause is 0.
-func firstCause(cause, fallback errid.Cause) errid.Cause {
-	if cause != 0 {
-		return cause
-	}
-	return fallback
-}
-
-// atCause attaches the place's ID for a cause the place decided itself.
-func atCause(place errid.Causes, cause errid.Cause, err error) error {
-	return errid.Wrap(errid.ForCause(place, cause), err)
+	return nil, hostStartError{err: fmt.Errorf("start chat host: %w", lastErr)}
 }
 
 // hostStartError marks a detached chat host that could not be launched or

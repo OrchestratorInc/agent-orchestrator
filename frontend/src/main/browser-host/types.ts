@@ -431,6 +431,8 @@ export type BrowserViewHost = {
   clearProfileData: (profileId: BrowserProfileId) => Promise<void>;
   // Whether browser-owned UI was the most recently used application surface.
   isLastUsedBrowser: () => boolean;
+  // Whether `contents` is a page whose annotation composer may dictate right now.
+  isAnnotationDictationSender: (contents: Pick<WebContents, "id">) => boolean;
   // Whether any Browser panel is on screen with a page in it.
   hasVisiblePanel: () => boolean;
   // Refresh the live page after raising the transparent shell for an overlay.
@@ -488,6 +490,8 @@ export type BrowserEntry = {
   agentTab?: string;
   // The agent browser page this tab shows, as its viewer last reported it.
   remote?: RemoteTabReport;
+  // Whether main last told its viewer to stream (show()); its reports lag.
+  streaming?: boolean;
   // An agent tab not shown yet: the viewer it loads when first shown
   // (openAgentTab). Until then it has no viewer, so no socket or CDP session
   // on the agent's host.
@@ -516,6 +520,8 @@ export type BrowserEntry = {
     { session: BrowserAnnotationSession; token: string }
   >;
   annotationTheme?: BrowserAnnotationModeInput["theme"];
+  // Whether the annotation composer may offer dictation (macOS only).
+  annotationDictation?: boolean;
   documentGeneration: number;
   navigationGeneration: number;
   blockedNavigationGeneration: number;

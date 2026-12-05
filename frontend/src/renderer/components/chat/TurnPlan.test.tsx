@@ -187,6 +187,27 @@ describe("TurnPlan", () => {
 		expect(await screen.findByRole("list")).toBeInTheDocument();
 		expect(screen.getByText("3/4")).toBeInTheDocument();
 	});
+
+	it("keeps a plan the reader folded folded, across a remount and a re-plan", async () => {
+		const user = userEvent.setup();
+		const first = render(<TurnPlan plan={plan} live stateKey="turn-folded" />);
+		await user.click(screen.getByRole("button", { name: "Collapse plan" }));
+		first.unmount();
+
+		const { rerender } = render(<TurnPlan plan={plan} live stateKey="turn-folded" />);
+		expect(screen.getByRole("button", { name: "Expand plan" })).toBeInTheDocument();
+		expect(screen.queryByRole("list")).not.toBeInTheDocument();
+
+		rerender(<TurnPlan plan={finished(plan)} live stateKey="turn-folded" />);
+		rerender(
+			<TurnPlan
+				plan={{ steps: [...finished(plan).steps, { text: "Fix the flaky test", status: "in_progress" }] }}
+				live
+				stateKey="turn-folded"
+			/>,
+		);
+		expect(screen.queryByRole("list")).not.toBeInTheDocument();
+	});
 });
 
 describe("TurnPlan scroll window", () => {

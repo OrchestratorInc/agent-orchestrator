@@ -33,6 +33,9 @@ const HANDBACK_TOOL = "SubagentHandback";
  */
 const RUN_TOOL = "SubagentRun";
 
+/** OpenCode 2's launch. ACP carries no tool name, so its driver names the call `subagent`. */
+LAUNCH_TOOLS.add("subagent");
+
 /**
  * What Claude returns from a launch when the report is not in the result. Both are
  * notes to the model ("never quote this"), so they are never shown as a report.

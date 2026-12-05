@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"iter"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -168,8 +169,12 @@ func (s *Store) BindSessionAgentAccount(ctx context.Context, id domain.SessionID
 		if current == previous {
 			return nil
 		}
+		harness, ok := domain.AgentHarnessFor(p)
+		if !ok {
+			return nil
+		}
 		return q.CancelSessionTurnAutoResume(ctx, gen.CancelSessionTurnAutoResumeParams{
-			SessionID: id, Provider: string(p),
+			SessionID: id, Harness: harness,
 		})
 	})
 }
@@ -192,9 +197,15 @@ func (s *Store) GetSessionAgentAccount(ctx context.Context, id domain.SessionID,
 // An account, day and model may appear twice (live and deleted); callers sum.
 func (s *Store) AgentAccountUsageSince(ctx context.Context, since time.Time) ([]domain.AgentAccountUsage, error) {
 	since = since.UTC()
-	rows, err := s.qr.AgentAccountUsageSince(ctx, sql.NullTime{Time: since, Valid: true})
-	if err != nil {
-		return nil, fmt.Errorf("read agent account usage: %w", err)
+	var rows []gen.AgentAccountUsageSinceRow
+	for p, harness := range accountProviderHarnesses() {
+		providerRows, err := s.qr.AgentAccountUsageSince(ctx, gen.AgentAccountUsageSinceParams{
+			Provider: string(p), Harness: harness, Since: sql.NullTime{Time: since, Valid: true},
+		})
+		if err != nil {
+			return nil, fmt.Errorf("read %s account usage: %w", p, err)
+		}
+		rows = append(rows, providerRows...)
 	}
 	deleted, err := s.qr.DeletedSessionAccountUsageSince(ctx, since.Format(time.DateOnly))
 	if err != nil {
@@ -223,16 +234,46 @@ func (s *Store) AgentAccountUsageSince(ctx context.Context, since time.Time) ([]
 // totals. It runs inside the delete's transaction, before the session row (and
 // with it the usage events and account bindings) cascades away.
 func foldDeletedSessionAccountUsage(ctx context.Context, q *gen.Queries, id domain.SessionID) error {
-	rows, err := q.SessionAgentAccountUsageSince(ctx, gen.SessionAgentAccountUsageSinceParams{
-		SessionID: id, Since: sql.NullTime{Time: time.Time{}, Valid: true},
-	})
-	if err != nil {
-		return err
-	}
-	for _, row := range rows {
-		if err := q.AddDeletedSessionAccountUsage(ctx, gen.AddDeletedSessionAccountUsageParams(row)); err != nil {
+	for p, harness := range accountProviderHarnesses() {
+		rows, err := q.SessionAgentAccountUsageSince(ctx, gen.SessionAgentAccountUsageSinceParams{
+			Provider: string(p), Harness: harness, SessionID: id, Since: sql.NullTime{Time: time.Time{}, Valid: true},
+		})
+		if err != nil {
 			return err
+		}
+		for _, row := range rows {
+			if err := q.AddDeletedSessionAccountUsage(ctx, gen.AddDeletedSessionAccountUsageParams(row)); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
+}
+
+// accountProviderHarnesses yields each account provider with the harness it
+// signs in. The account queries take the pair as arguments, so this mapping
+// is the only one.
+func accountProviderHarnesses() iter.Seq2[domain.AgentAccountProvider, domain.AgentHarness] {
+	return func(yield func(domain.AgentAccountProvider, domain.AgentHarness) bool) {
+		for _, p := range domain.AgentAccountProviders {
+			if harness, ok := domain.AgentHarnessFor(p); ok && !yield(p, harness) {
+				return
+			}
+		}
+	}
+}
+
+// sessionAgentAccountChangedSince reports whether the session's account for
+// its harness's provider changed after requestedAt. Only the provider of the
+// session's own harness can match.
+func sessionAgentAccountChangedSince(ctx context.Context, q *gen.Queries, id domain.SessionID, requestedAt time.Time) (bool, error) {
+	for p, harness := range accountProviderHarnesses() {
+		changed, err := q.SessionAgentAccountChangedSince(ctx, gen.SessionAgentAccountChangedSinceParams{
+			SessionID: id, Provider: string(p), Harness: harness, RequestedAt: requestedAt,
+		})
+		if err != nil || changed {
+			return changed, err
+		}
+	}
+	return false, nil
 }
