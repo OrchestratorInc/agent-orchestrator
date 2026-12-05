@@ -33,8 +33,8 @@ type fakeBotService struct {
 func newFakeBotService() *fakeBotService {
 	at := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 	bot := domain.Bot{
-		ID: "bot-1", Name: "Ship", Color: "violet", Objective: "Keep main green",
-		Settings: domain.BotSettings{Version: 1, Rules: "be terse"}, Runtime: domain.BotRuntimeLocal,
+		ID: "bot-1", Name: "Ship", Color: "violet",
+		Settings: domain.BotSettings{Version: 1, AskBeforeSessions: 4}, Runtime: domain.BotRuntimeLocal,
 		HomeSessionID: "home-1", CreatedAt: at, UpdatedAt: at,
 	}
 	return &fakeBotService{
@@ -125,7 +125,7 @@ func TestBotsAPI_ListReturnsBotsWithRepos(t *testing.T) {
 		t.Fatalf("bots = %+v, want one", got.Bots)
 	}
 	bot := got.Bots[0]
-	if bot.ID != "bot-1" || bot.HomeSessionID != "home-1" || bot.Settings.Rules != "be terse" || bot.Runtime != "local" {
+	if bot.ID != "bot-1" || bot.HomeSessionID != "home-1" || bot.Settings.AskBeforeSessions != 4 || bot.Runtime != "local" {
 		t.Fatalf("bot = %+v", bot)
 	}
 	if len(bot.Repos) != 1 || bot.Repos[0].Name != "web" || bot.Repos[0].DefaultBranch != "main" {
@@ -137,14 +137,14 @@ func TestBotsAPI_CreatePassesDefinitionAndRepos(t *testing.T) {
 	svc := newFakeBotService()
 	srv := newBotTestServer(t, svc)
 	body, status, _ := doRequest(t, srv, http.MethodPost, "/api/v1/bots",
-		`{"name":"Ship","color":"violet","objective":"Keep main green",
+		`{"name":"Ship","color":"violet",
 		  "settings":{"orchestrator":{"agent":"claude-code"},"worker":{"agent":"codex"}},
 		  "repos":[{"path":"/src/web"},{"name":"backend","path":"/src/api","setup":{"postCreate":["make deps"]}}]}`)
 	if status != http.StatusCreated {
 		t.Fatalf("POST /bots = %d; body=%s", status, body)
 	}
 	in := svc.created
-	if in.Name != "Ship" || in.Color != "violet" || in.Objective != "Keep main green" {
+	if in.Name != "Ship" || in.Color != "violet" {
 		t.Fatalf("create input = %+v", in)
 	}
 	if in.Settings.Orchestrator.Harness != domain.HarnessClaudeCode || in.Settings.Worker.Harness != domain.HarnessCodex {
@@ -254,11 +254,11 @@ func TestBotsAPI_GetUpdateReplaceDelete(t *testing.T) {
 		t.Fatalf("GET missing bot = %d; body=%s", status, body)
 	}
 
-	body, status, _ := doRequest(t, srv, http.MethodPatch, "/api/v1/bots/bot-1", `{"name":"Shipper","settings":{"rules":"short"}}`)
+	body, status, _ := doRequest(t, srv, http.MethodPatch, "/api/v1/bots/bot-1", `{"name":"Shipper","settings":{"askBeforeSessions":2}}`)
 	if status != http.StatusOK {
 		t.Fatalf("PATCH = %d; body=%s", status, body)
 	}
-	if svc.updated.Name == nil || *svc.updated.Name != "Shipper" || svc.updated.Color != nil || svc.updated.Settings == nil || svc.updated.Settings.Rules != "short" {
+	if svc.updated.Name == nil || *svc.updated.Name != "Shipper" || svc.updated.Color != nil || svc.updated.Settings == nil || svc.updated.Settings.AskBeforeSessions != 2 {
 		t.Fatalf("update input = %+v", svc.updated)
 	}
 
@@ -285,5 +285,30 @@ func TestBotsAPI_HasNoInvokeRoute(t *testing.T) {
 	body, status, _ := doRequest(t, srv, http.MethodPost, "/api/v1/bots/bot-1/messages", `{"message":"hi"}`)
 	if status != http.StatusNotFound && status != http.StatusMethodNotAllowed {
 		t.Fatalf("POST messages = %d; body=%s; invoking a bot is not exposed yet", status, body)
+	}
+}
+
+// Bots have no objective or rules: the API refuses them as unknown fields on
+// create and on update, before the service sees the request.
+func TestBotsAPI_RejectsObjectiveAndRules(t *testing.T) {
+	for _, tc := range []struct {
+		name, method, path, body string
+	}{
+		{"create objective", http.MethodPost, "/api/v1/bots", `{"name":"Ship","objective":"Keep main green"}`},
+		{"create rules", http.MethodPost, "/api/v1/bots", `{"name":"Ship","settings":{"rules":"be terse"}}`},
+		{"update objective", http.MethodPatch, "/api/v1/bots/bot-1", `{"objective":"Keep main green"}`},
+		{"update rules", http.MethodPatch, "/api/v1/bots/bot-1", `{"settings":{"rules":"be terse"}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := newFakeBotService()
+			srv := newBotTestServer(t, svc)
+			body, status, _ := doRequest(t, srv, tc.method, tc.path, tc.body)
+			if status != http.StatusBadRequest || !strings.Contains(string(body), "INVALID_JSON") {
+				t.Fatalf("%s %s = %d; body=%s, want 400 INVALID_JSON", tc.method, tc.path, status, body)
+			}
+			if svc.created.Name != "" || svc.updated.Name != nil || svc.updated.Settings != nil {
+				t.Fatalf("service reached: created=%+v updated=%+v", svc.created, svc.updated)
+			}
+		})
 	}
 }

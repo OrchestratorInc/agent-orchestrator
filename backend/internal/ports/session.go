@@ -37,9 +37,6 @@ type SpawnConfig struct {
 	// service sets it for a bot's home session, and Spawn derives it from a
 	// bot-owned parent session for everything a bot starts.
 	BotID domain.BotID
-	// BotRepoNames are the caller bot's repos the session works in
-	// (`ao spawn --repo`). Each must be one of the bot's own repos.
-	BotRepoNames []string
 	// CreatedBy names an unattended source the daemon cannot infer from the
 	// other fields (tracker intake sets automation). Empty derives it: an
 	// AutomationRunID is scheduled, a parent orchestrator is orchestrator, any

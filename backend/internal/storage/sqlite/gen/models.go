@@ -254,7 +254,6 @@ type Bot struct {
 	OwnerID       string
 	Name          string
 	Color         string
-	Objective     string
 	Settings      string
 	Runtime       domain.BotRuntime
 	HomeSessionID *domain.SessionID

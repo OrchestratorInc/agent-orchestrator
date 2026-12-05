@@ -48,7 +48,6 @@ func (s *Store) InsertBot(ctx context.Context, bot domain.Bot, repos []domain.Bo
 		OwnerID:   ownerID,
 		Name:      bot.Name,
 		Color:     bot.Color,
-		Objective: bot.Objective,
 		Settings:  settings,
 		Runtime:   runtime,
 		CreatedAt: bot.CreatedAt,
@@ -101,7 +100,7 @@ func (s *Store) ListBots(ctx context.Context, ownerID string) ([]domain.Bot, err
 	return out, nil
 }
 
-// UpdateBot replaces a bot's definition: name, color, objective and settings.
+// UpdateBot replaces a bot's definition: name, color and settings.
 // It reports whether the bot existed, and domain.ErrBotNameExists when a
 // rename collides with another live bot of the same owner.
 func (s *Store) UpdateBot(ctx context.Context, bot domain.Bot) (bool, error) {
@@ -114,7 +113,6 @@ func (s *Store) UpdateBot(ctx context.Context, bot domain.Bot) (bool, error) {
 	affected, err := s.qw.UpdateBotDefinition(ctx, gen.UpdateBotDefinitionParams{
 		Name:      bot.Name,
 		Color:     bot.Color,
-		Objective: bot.Objective,
 		Settings:  settings,
 		UpdatedAt: bot.UpdatedAt,
 		ID:        bot.ID,
@@ -185,23 +183,6 @@ func (s *Store) ListBotRepos(ctx context.Context, botID domain.BotID) ([]domain.
 		return nil, fmt.Errorf("list repos for bot %s: %w", botID, err)
 	}
 	return botReposFromGen(rows)
-}
-
-// GetBotRepoByName resolves the repo `ao spawn --repo <name>` names. Only a
-// repo the bot owns is found, which is the spawn allow-list.
-func (s *Store) GetBotRepoByName(ctx context.Context, botID domain.BotID, name string) (domain.BotRepo, bool, error) {
-	row, err := s.qr.GetBotRepoByName(ctx, gen.GetBotRepoByNameParams{BotID: botID, Name: name})
-	if errors.Is(err, sql.ErrNoRows) {
-		return domain.BotRepo{}, false, nil
-	}
-	if err != nil {
-		return domain.BotRepo{}, false, fmt.Errorf("select repo %s of bot %s: %w", name, botID, err)
-	}
-	repo, err := botRepoFromGen(row)
-	if err != nil {
-		return domain.BotRepo{}, false, err
-	}
-	return repo, true, nil
 }
 
 // ReplaceBotRepos makes repos the bot's whole repo list. A repo whose name
@@ -379,7 +360,6 @@ func botFromGen(row gen.Bot) (domain.Bot, error) {
 		OwnerID:       row.OwnerID,
 		Name:          row.Name,
 		Color:         row.Color,
-		Objective:     row.Objective,
 		Settings:      settings,
 		Runtime:       row.Runtime,
 		HomeSessionID: idValue(row.HomeSessionID),
