@@ -17,7 +17,7 @@ import { ToolImageThumbsRow } from "./ToolImageThumbs";
 import { useSentAttachmentPreview } from "../../lib/sent-attachment-previews";
 import { CloudMessageAttachments } from "./CloudMessageAttachments";
 import { splitCloudAttachmentReferences } from "../../lib/cloud-attachments";
-import { createContext, Fragment, memo, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ClipboardEvent, type ReactNode } from "react";
+import { createContext, Fragment, memo, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ClipboardEvent, type CSSProperties, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
@@ -2467,6 +2467,9 @@ function GenericActivityRow({
 						? "group/activity"
 						: "group/activity border-t border-border first:border-t-0",
 			)}
+			// Where this row's icon is centred, for the line its opened details hang on: the
+			// bordered row's icon sits after 11px of padding (11 + 15 / 2), a compact one at 7px.
+			style={{ "--step-icon-x": compactSummary || notice ? "7px" : "18.5px" } as CSSProperties}
 		>
 			{/* A row titled with its command is its button, then the chevron and the rest
 			    of the line, which toggle it too. */}

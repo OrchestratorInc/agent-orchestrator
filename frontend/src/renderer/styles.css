@@ -3343,7 +3343,8 @@ html:not([data-new-desktop-ui]) {
 	   stroke and colour, with its details where the step's text starts (22px). */
 	.activity-step-line {
 		position: relative;
-		margin-left: calc(7px - var(--thread-stroke) / 2);
+		/* Under the opened row's icon: its row sets --step-icon-x (7px for a compact row). */
+		margin-left: calc(var(--step-icon-x, 7px) - var(--thread-stroke) / 2);
 		border-left: var(--thread-stroke) solid var(--thread-line);
 		padding-left: calc(15px - var(--thread-stroke) / 2);
 	}
@@ -3366,7 +3367,7 @@ html:not([data-new-desktop-ui]) {
 	.activity-row-toggle[data-step-open]::after {
 		content: "";
 		position: absolute;
-		left: calc(7px - var(--thread-stroke) / 2);
+		left: calc(var(--step-icon-x, 7px) - var(--thread-stroke) / 2);
 		top: calc(50% + 10px);
 		bottom: 0;
 		border-left: var(--thread-stroke) solid var(--thread-line);

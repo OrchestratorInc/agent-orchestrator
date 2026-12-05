@@ -28,6 +28,15 @@ function activity(overrides: Partial<ConversationActivity>): ConversationActivit
 }
 
 describe("step rows and their threads", () => {
+	it("hangs a row's opened details under its own icon, wherever the row puts it", () => {
+		// A bordered row's icon sits after 11px of padding; a compact one at 7px.
+		const bordered = render(<ActivityRow activity={activity({ activityKind: "system", summary: "Sync", detail: { reason: "Synced." } })} />);
+		expect(bordered.container.querySelector<HTMLElement>("[data-chat-activity-id]")!.style.getPropertyValue("--step-icon-x")).toBe("18.5px");
+		bordered.unmount();
+		const compact = render(<ActivityRow activity={activity({ summary: "npm", detail: { command: "npm test", output: "ok", exitCode: 0 } })} />);
+		expect(compact.container.querySelector<HTMLElement>("[data-chat-activity-id]")!.style.getPropertyValue("--step-icon-x")).toBe("7px");
+	});
+
 	it("opens a folded row when an earlier call in it has output, even if the last has none", () => {
 		const first = activity({ id: "a1", summary: "npm test", detail: { command: "npm test", output: "2 passed", exitCode: 0 } });
 		const last = activity({ id: "a2", sequence: 2, summary: "npm test", detail: { command: "npm test", exitCode: 0 } });
