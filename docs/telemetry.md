@@ -497,28 +497,35 @@ the last one seen for that session; the first sighting after a daemon start
 is not a change, and a session that leaves the live list counts as entering
 `terminated`. The open window is kept in the daemon's SQLite database
 (`telemetry_session_state_rollup`), so a crash or force quit keeps it: the
-next start sends it, closed at the last minute sample or status change that
-run saved. Time after that point, up to the crash, is not counted.
+next start sends it, closed at the last minute sample that run saved. Time
+after that point, up to the crash, is not counted. Reads only update the
+window in memory; the minute sample saves it.
 
 | Property | Meaning |
 | --- | --- |
-| `trigger` | `hourly`, `quit` (desktop quit call), `shutdown` (daemon stop, including CLI-only use), or `recovered` (a window left unsent by a previous run, sent at the next start and closed at the last minute that run was seen alive) |
-| `quit_method` | On `quit` only: the `method` of `ao.app.quit_requested` |
+| `trigger` | `hourly`, `quit` (desktop quit), `hidden` (desktop window closed to the menu bar; the app keeps running), `shutdown` (daemon stop, including CLI-only use), or `recovered` (a window left unsent by a previous run, sent at the next start and closed at the last minute that run was seen alive) |
+| `quit_method` | On `quit` and `hidden`: the `method` of `ao.app.quit_requested` |
 | `window_start`, `window_ms` | Window start (RFC 3339) and length |
 | `{status}_entered` | Transitions into each status in the window |
 | `{status}_ms` | Time sessions spent in each status in the window |
 | `transitions_total`, `sessions_seen` | Totals |
 | `worker_transitions`, `orchestrator_transitions`, `worker_sessions_seen`, `orchestrator_sessions_seen` | Split by session kind (bot sessions count as workers) |
 
-A window with no transitions is not sent. A window collected while export is
-opted out is discarded, never sent after an opt-in.
+A window with no transitions is not sent and not closed: it stays open, across
+hours, quits and daemon restarts, until a transition happens, and is then sent
+with all the time spent in it. So a session waiting all night reports its full
+`needs_input_ms`, and `window_ms` can be longer than an hour (time while the
+daemon was not running is in `window_ms` but in no `{status}_ms`). A window
+collected while export is opted out is discarded, never sent after an opt-in;
+the opt-out is checked once a minute, so an opt-out and opt-in within the same
+minute with no sample in between is not noticed.
 `ao.sessions.input_wait_started` and `ao.sessions.input_wait_ended` are still
 sent and can be retired once this event is established.
 
 ### `ao.sessions.state_snapshot` (daemon)
 
-Sent with `trigger: app_quit` on the desktop's quit call, alongside the
-rollup. `sessions_{status}` counts live sessions in each status (every status
+Sent with `trigger: app_quit` when the desktop quits, or `app_hidden` when
+its window is closed to the menu bar, alongside the rollup. `sessions_{status}` counts live sessions in each status (every status
 but `terminated`), plus `workers_live`, `orchestrators_live` and
 `oldest_needs_input_age_ms` (how long the longest-waiting session has needed
 input, as seen by this daemon run). The same count properties ride the daily
@@ -539,8 +546,10 @@ One event per quit attempt, built and posted by the desktop's main process
 | `confirm_answer` | When shown: `quit`, `cancel`, or `second_cmd_q` |
 | `open_ms` | Time since this launch |
 
-Every attempt, including `hidden_to_tray`, also asks the daemon (waiting at
-most 1 s) to send the snapshot and the rollup with `trigger: quit`. On macOS
+A quit asks the daemon (waiting at most 1 s) to send the snapshot and the
+rollup with quit triggers, and `hidden_to_tray` with the hidden triggers, so
+the two never mix. A cancelled attempt does not ask (the app was never left),
+and neither does an opted-out desktop. On macOS
 without the menu bar icon, closing the window keeps the app running and is not
 a quit attempt.
 
@@ -574,7 +583,8 @@ add `type`, `channel` (`in_app` for the notification list, `desktop_os` for a
 clicked OS notification, `mobile_push`), `notification_id_hash` (the same hash
 as `ao.notifications.sent`, so the two join) and `ms_since_sent` (desktop: from
 the notification's creation; phone: from the push's arrival on the device).
-Cloud notifications keep their existing properties.
+Notifications from Cloud or from another paired machine keep their existing
+properties: their IDs can never match a sent event from this install.
 
 ### `daemon_version` (desktop)
 
