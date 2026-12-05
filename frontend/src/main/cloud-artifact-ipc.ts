@@ -7,6 +7,7 @@
  * route is read.
  */
 
+import { AoError } from "../../../packages/shared/telemetry/ao-error";
 import { createWriteStream } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -57,6 +58,43 @@ export async function fetchCloudArtifact(session: Pick<Session, "fetch">, url: s
 	const response = await requestCloudArtifact(session, url);
 	const bytes = new Uint8Array(await response.arrayBuffer());
 	if (bytes.byteLength > MAX_CLOUD_ARTIFACT_BYTES) throw new Error("Artifact is too large");
+	return bytes;
+}
+
+/**
+ * The URL a shared link's file is read from as uploaded: the `contentUrl` the
+ * control plane answered for it (its root, with a view token for a private
+ * link) at `/raw`. Anything else is refused, so the renderer cannot use this
+ * to read another URL past the browser's cross-origin rule.
+ */
+export function sharedArtifactRawUrl(contentUrl: string): string {
+	let parsed: URL;
+	try {
+		parsed = new URL(contentUrl);
+	} catch {
+		throw new AoError("SHARED_ARTIFACT_URL_INVALID", "Invalid shared artifact URL");
+	}
+	const params = [...parsed.searchParams.keys()];
+	if (
+		(parsed.protocol !== "https:" && parsed.protocol !== "http:")
+		|| parsed.username !== "" || parsed.password !== ""
+		|| parsed.pathname !== "/" || parsed.hash !== ""
+		|| params.some((name) => name !== "vt") || params.length > 1
+	) {
+		throw new AoError("SHARED_ARTIFACT_URL_REFUSED", "Not a shared artifact URL");
+	}
+	parsed.pathname = "/raw";
+	return parsed.toString();
+}
+
+/** Fetch a shared link's file as uploaded through `session`, from the `contentUrl` the control plane gave for it. */
+export async function fetchSharedArtifact(session: Pick<Session, "fetch">, contentUrl: string): Promise<Uint8Array> {
+	const response = await session.fetch(sharedArtifactRawUrl(contentUrl));
+	if (!response.ok) throw new AoError("SHARED_ARTIFACT_READ_FAILED", `Artifact request failed (${response.status})`);
+	const declared = Number(response.headers.get("content-length"));
+	if (Number.isFinite(declared) && declared > MAX_CLOUD_ARTIFACT_BYTES) throw new AoError("SHARED_ARTIFACT_TOO_LARGE", "Artifact is too large");
+	const bytes = new Uint8Array(await response.arrayBuffer());
+	if (bytes.byteLength > MAX_CLOUD_ARTIFACT_BYTES) throw new AoError("SHARED_ARTIFACT_TOO_LARGE", "Artifact is too large");
 	return bytes;
 }
 
@@ -229,6 +267,7 @@ export function registerCloudArtifactIpc(deps: {
 	openInBrowser?: (target: string) => Promise<void> | void;
 }): void {
 	deps.ipcMain.handle("cloudArtifact:fetch", (event, url: string) => fetchCloudArtifact(event.sender.session, String(url)));
+	deps.ipcMain.handle("cloudArtifact:fetchShared", (event, contentUrl: string) => fetchSharedArtifact(event.sender.session, String(contentUrl)));
 	deps.ipcMain.handle("cloudArtifact:openFolder", async (event, input: { sessionId: string; files: CloudArtifactFolderFile[]; reveal?: string; open?: "browser" }) => {
 		// A browser opens only the copied file named by reveal, and only one it renders itself.
 		const browser = input.open === "browser";

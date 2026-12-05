@@ -190,6 +190,9 @@ export const aoBridge: AoBridge =
 				if (!response.ok) throw new Error(`Artifact request failed (${response.status})`);
 				return new Uint8Array(await response.arrayBuffer());
 			},
+			fetchShared: async () => {
+				throw new AoError("SHARED_ARTIFACT_NEEDS_DESKTOP", "Reading a shared artifact needs the desktop app");
+			},
 			openFolder: async () => {
 				throw new Error("Opening a folder needs the desktop app");
 			},
