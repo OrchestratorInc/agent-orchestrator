@@ -194,3 +194,28 @@ test("a reader held by the reserve stays put when the stack grows again @T0", as
 	await page.waitForTimeout(150);
 	expect(await log.evaluate((node) => node.scrollTop)).toBe(before);
 });
+
+test("a following reader who scrolls up after a fold stops following the end @T0", async ({ page }) => {
+	await openChat(page, { queued: 6, viewport: { width: 1100, height: 640 } });
+	const log = page.getByRole("log", { name: "Conversation" });
+	await setQueue(page, true);
+	await scrollToEnd(page);
+	// Up and back down to 30px from the end: within the band the transcript follows.
+	await log.evaluate((node) => { node.scrollTop -= 200; });
+	await page.waitForTimeout(100);
+	await log.evaluate((node) => { node.scrollTop = node.scrollHeight - node.clientHeight - 30; });
+	await page.waitForTimeout(100);
+	await setQueue(page, false);
+	await page.waitForTimeout(150);
+	// A small scroll up is the reader leaving the end, reserve or not.
+	await log.evaluate((node) => { node.scrollTop -= 20; });
+	await page.waitForTimeout(150);
+	const before = await log.evaluate((node) => node.scrollTop);
+	await page.locator('[data-chat-column="messages"]').evaluate((column) => {
+		const row = document.createElement("div");
+		row.style.height = "200px";
+		column.append(row);
+	});
+	await page.waitForTimeout(300);
+	expect(await log.evaluate((node) => node.scrollTop)).toBe(before);
+});

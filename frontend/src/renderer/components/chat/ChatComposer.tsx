@@ -2801,10 +2801,18 @@ export const ChatComposer = memo(function ChatComposer({
 			if (h > 0) placement.style.setProperty("--composer-float-height", `${h}px`);
 			else placement.style.removeProperty("--composer-float-height");
 		};
+		// After the transcript's own scroll handler: handing the reserve back closes
+		// the gap the reader just opened, and it must read that gap to release follow.
+		let releaseFrame = 0;
 		const release = () => {
-			if (reserve > 0) setReserve(reserve - fromEnd());
+			if (reserve === 0 || releaseFrame) return;
+			releaseFrame = requestAnimationFrame(() => {
+				releaseFrame = 0;
+				if (reserve > 0) setReserve(reserve - fromEnd());
+			});
 		};
 		const clear = () => {
+			cancelAnimationFrame(releaseFrame);
 			placement.removeEventListener("scroll", release, true);
 			placement.style.removeProperty("--composer-float-height");
 			placement.style.removeProperty("--composer-float-reserve");
