@@ -13,6 +13,8 @@ import (
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 const (
@@ -163,6 +165,7 @@ func (s *server) requireFullAccess(ctx context.Context) error {
 		return errors.New("this tool must run inside an Orchestrator session, or with an agent token in " + agentTokenEnv)
 	}
 	var conversation struct {
+		Harness  string `json:"harness"`
 		Settings struct {
 			ApprovalMode string `json:"approvalMode"`
 			PlanMode     bool   `json:"planMode"`
@@ -171,7 +174,8 @@ func (s *server) requireFullAccess(ctx context.Context) error {
 	if err := s.daemon.DoJSON(ctx, http.MethodGet, "sessions/"+url.PathEscape(caller)+"/conversation?limit=1", nil, &conversation); err != nil {
 		return fmt.Errorf("could not read this session's permission mode: %w", err)
 	}
-	if mode := conversation.Settings.ApprovalMode; mode != fullAccessMode {
+	// Codex's default is full access, and the mode picker shows it as such.
+	if mode := conversation.Settings.ApprovalMode; string(domain.PortablePermissionMode(domain.AgentHarness(conversation.Harness), domain.PermissionMode(mode))) != fullAccessMode {
 		if mode == "" {
 			mode = "not set"
 		}
@@ -450,7 +454,8 @@ var catalog = []catalogTool{
 		desc: "Starts a new session with its own worktree and sends it the prompt. It returns as soon as the session exists; " +
 			"call session_wait, then session_read, to get the result. The new session knows only the prompt: write a complete brief. " +
 			"Pass requestId, so that a retry of this call does not start a second session. " +
-			"The project, agent and model default to this session's project and that project's settings.",
+			"The project, agent and model default to this session's project and that project's settings. " +
+			"Inside a bot's session, which has no project, it starts one of the bot's workers; leave projectId out there.",
 		props: map[string]any{
 			"prompt":      stringProp("The task, as a complete brief."),
 			"projectId":   stringProp("Project id. Defaults to this session's project."),

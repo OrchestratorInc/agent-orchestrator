@@ -3440,6 +3440,28 @@ func (m *Manager) RequestKill(ctx context.Context, id domain.SessionID) (KillRes
 	return m.kill(ctx, id, true)
 }
 
+// stopSessionController tears down a session's one controller for a kill,
+// project and bot sessions alike. A chat session has no runtime handle; its
+// controller owns an app-server child process, and closing it also settles any
+// turn left in flight so a later read does not show work that is no longer
+// running. A Terminal UI session's runtime is destroyed. Any Destroy error
+// stops the kill. Every runtime's Destroy already returns nil when it confirms
+// the session is absent, so an error means the runtime may still be live.
+// Re-probing cannot settle it: conpty's IsAlive dials the host's listener,
+// which Destroy's graceful shutdown closes before the PID exits, so a hung host
+// reads as gone. Terminating then would leave a possibly-live agent with no row
+// pointing at it.
+func (m *Manager) stopSessionController(ctx context.Context, rec domain.SessionRecord) error {
+	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
+		m.stopChatBestEffort(ctx, rec.ID)
+		return nil
+	}
+	if handle := runtimeHandle(rec.Metadata); handle.ID != "" {
+		return m.destroySessionRuntime(ctx, handle)
+	}
+	return nil
+}
+
 func (m *Manager) kill(ctx context.Context, id domain.SessionID, backgroundCleanup bool) (KillResult, error) {
 	// Teardown deliberately stops riding the caller's context. Kill runs a
 	// sequence (stop the agent, tear the controller down, mark the row
@@ -3490,7 +3512,6 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, backgroundClean
 	}
 	m.stopPreviewBestEffort(ctx, id)
 	m.destroyBrowserBestEffort(ctx, id)
-	handle := runtimeHandle(rec.Metadata)
 	ws := workspaceInfo(rec)
 
 	var workspaceProjectRows []ports.WorkspaceRepoInfo
@@ -3511,22 +3532,8 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, backgroundClean
 		return KillResult{}, errors.Errorf("kill %s: preserve attachments: %w", id, err)
 	}
 
-	// Exactly one controller exists, so exactly one gets torn down. A chat
-	// session has no runtime handle; its controller owns an app-server child
-	// process, and closing it also settles any turn left in flight so a later
-	// read does not show work that is no longer running.
-	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
-		m.stopChatBestEffort(ctx, id)
-	} else if handle.ID != "" {
-		// Any Destroy error stops the kill. Every runtime's Destroy already
-		// returns nil when it confirms the session is absent, so an error means
-		// the runtime may still be live. Re-probing cannot settle it: conpty's
-		// IsAlive dials the host's listener, which Destroy's graceful shutdown
-		// closes before the PID exits, so a hung host reads as gone. Terminating
-		// then would leave a possibly-live agent with no row pointing at it.
-		if err := m.destroySessionRuntime(ctx, handle); err != nil {
-			return KillResult{}, errors.Errorf("kill %s: runtime: %w", id, err)
-		}
+	if err := m.stopSessionController(ctx, rec); err != nil {
+		return KillResult{}, errors.Errorf("kill %s: runtime: %w", id, err)
 	}
 	if err := m.terminateReviewer(ctx, id, "cancelled by worker session termination"); err != nil {
 		return KillResult{}, errors.Errorf("kill %s: reviewer: %w", id, err)
@@ -4563,9 +4570,26 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 		} else if strings.TrimSpace(rec.Metadata.ProviderConversationID) == "" {
 			return RestoreResult{}, errors.Errorf("%s %s: %w", operation, rec.ID, ErrIncompleteHandle)
 		}
+		if m.isBotSession(rec) {
+			// A bot worker back in Chat from Terminal UI (or a bot session
+			// restored by a shared path) starts on the bot path's own Chat.
+			src, err := m.sessionSource(ctx, rec)
+			if err != nil {
+				return RestoreResult{}, relaunchFailed("workspace", errors.Errorf("%s %s: %w", operation, rec.ID, err))
+			}
+			return m.resumeBot(ctx, operation, rec, src, botResume{
+				requireNativeHistory: requireNativeHistory,
+				generation:           reservedGeneration,
+				historyPolicy:        historyPolicy,
+			})
+		}
 		return m.resumeChatController(
 			ctx, operation, rec, project, ws, requireNativeHistory, false, reservedGeneration, historyPolicy,
 		)
+	}
+	launch, err := m.launchSourceFor(ctx, rec, project)
+	if err != nil {
+		return RestoreResult{}, relaunchFailed("launch source", errors.Errorf("%s %s: %w", operation, rec.ID, err))
 	}
 	preparedImportEnv := rec.Metadata.ImportSource != nil && rec.NeedsImportResume()
 	if preparedImportEnv && forceFresh {
@@ -4582,7 +4606,8 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 			return RestoreResult{}, relaunchFailed("agent adapter", errors.Errorf("%s %s: no agent adapter for harness %q", operation, rec.ID, rec.Harness))
 		}
 		var prepareErr error
-		rec, env, prepareErr = m.prepareWorkerLaunchEnv(ctx, rec, project.Config.Env)
+		rec, env, prepareErr = m.prepareWorkerLaunchEnv(ctx, rec, launch.env)
+		launch.tag(env)
 		if prepareErr != nil {
 			return RestoreResult{}, relaunchFailed("browser capability", errors.Errorf("%s %s: browser capability: %w", operation, rec.ID, prepareErr))
 		}
@@ -4599,7 +4624,7 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 	if !ok {
 		return RestoreResult{}, relaunchFailed("agent adapter", errors.Errorf("%s %s: no agent adapter for harness %q", operation, rec.ID, rec.Harness))
 	}
-	systemPrompt, err := m.buildSystemPrompt(ctx, rec.Kind, rec.ProjectID, rec.ID, rec.RequestedOutput, false)
+	systemPrompt, err := m.launchSystemPrompt(ctx, rec, launch, false)
 	if err != nil {
 		return RestoreResult{}, relaunchFailed("system prompt", errors.Errorf("%s %s: system prompt: %w", operation, rec.ID, err))
 	}
@@ -4623,7 +4648,8 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 	}
 	agentConfig.Launch.HandoffNote = ""
 	if !preparedImportEnv {
-		rec, env, err = m.prepareWorkerLaunchEnv(ctx, rec, project.Config.Env)
+		rec, env, err = m.prepareWorkerLaunchEnv(ctx, rec, launch.env)
+		launch.tag(env)
 		if err != nil {
 			return RestoreResult{}, relaunchFailed("browser capability", errors.Errorf("%s %s: browser capability: %w", operation, rec.ID, err))
 		}
@@ -4651,7 +4677,9 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 			return RestoreResult{}, errors.Errorf("%s %s: %w", operation, rec.ID, ports.ErrAgentAuthRequired)
 		}
 	}
-	if err := m.prepareWorkspace(ctx, agent, rec.ID, launchPath, systemPrompt, systemPromptFile, agentConfig, env, restoredWorkspaceContext(rec, forceFresh)); err != nil {
+	if err := m.trackLaunchFiles(launch, func() error {
+		return m.prepareWorkspace(ctx, agent, rec.ID, launchPath, systemPrompt, systemPromptFile, agentConfig, env, restoredWorkspaceContext(rec, forceFresh))
+	}); err != nil {
 		return RestoreResult{}, relaunchFailed("agent hooks", errors.Errorf("%s %s: %w", operation, rec.ID, err))
 	}
 	if requireNativeHistory && !forceFresh {
@@ -4751,7 +4779,9 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 		m.cleanupSystemPromptDir(rec.ID)
 		return RestoreResult{}, relaunchFailed("supervisor", errors.Errorf("%s %s: supervisor: %w", operation, rec.ID, err))
 	}
-	if err := m.prepareRuntimeLaunch(ctx, agent, rec.ID, launchPath, systemPrompt, systemPromptFile, agentConfig, env, restoredWorkspaceContext(rec, mode != RestoreModeNative)); err != nil {
+	if err := m.trackLaunchFiles(launch, func() error {
+		return m.prepareRuntimeLaunch(ctx, agent, rec.ID, launchPath, systemPrompt, systemPromptFile, agentConfig, env, restoredWorkspaceContext(rec, mode != RestoreModeNative))
+	}); err != nil {
 		m.cleanupSystemPromptDir(rec.ID)
 		return RestoreResult{}, relaunchFailed("runtime preparation", errors.Errorf("%s %s: runtime preparation: %w", operation, rec.ID, err))
 	}
@@ -4786,7 +4816,7 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 	if err != nil {
 		m.cleanupSystemPromptDir(rec.ID)
 		return RestoreResult{}, relaunchFailed("runtime", errors.Errorf("%s %s: runtime: %w", operation, rec.ID,
-			errors.Join(agentlaunch.RedactError(err, project.Config.Env), m.recoverFailedVersionMoveStart(ctx, rec, handle, launchID))))
+			errors.Join(agentlaunch.RedactError(err, launch.env), m.recoverFailedVersionMoveStart(ctx, rec, handle, launchID))))
 	}
 	verifiedNativeIdentity := false
 	if verifier, requiresProof := agent.(ports.NativeRestoreVerifier); requiresProof && mode == RestoreModeNative {
@@ -5134,22 +5164,8 @@ func (m *Manager) reconcileLive(ctx context.Context, rec domain.SessionRecord) e
 	isChat := domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat
 
 	if !isChat {
-		handle := runtimeHandle(rec.Metadata)
-		if handle.ID != "" {
-			alive, err := m.runtime.IsAlive(ctx, handle)
-			switch {
-			case err == nil:
-			case errors.Is(err, ports.ErrRuntimeUnavailable):
-				// Normal after a machine reboot: the runtime is conclusively gone,
-				// so proceed to the in-place relaunch below.
-				alive = false
-			default:
-				// A failed probe is not proof of death: leave the session as-is.
-				return errors.Errorf("reconcile %s: probe: %w", rec.ID, err)
-			}
-			if alive {
-				return nil // adopt: the session survived the crash.
-			}
+		if survived, err := m.terminalSurvived(ctx, rec); err != nil || survived {
+			return err // adopt a survivor; a failed probe leaves the session as-is
 		}
 	}
 	// Legacy Scratch sessions were intentionally one-shot. Standalone sessions
@@ -5191,6 +5207,27 @@ func (m *Manager) reconcileLive(ctx context.Context, rec domain.SessionRecord) e
 		return nil
 	}
 	return errors.Errorf("reconcile %s: relaunch controller: %w", rec.ID, restoreErr)
+}
+
+// terminalSurvived reports whether a Terminal UI session's runtime outlived
+// the daemon, so reconcile adopts it instead of relaunching. A failed probe is
+// not proof of death: it is returned, and the session is left as it is.
+func (m *Manager) terminalSurvived(ctx context.Context, rec domain.SessionRecord) (bool, error) {
+	handle := runtimeHandle(rec.Metadata)
+	if handle.ID == "" {
+		return false, nil
+	}
+	alive, err := m.runtime.IsAlive(ctx, handle)
+	switch {
+	case err == nil:
+		return alive, nil
+	case errors.Is(err, ports.ErrRuntimeUnavailable):
+		// Normal after a machine reboot: the runtime is conclusively gone,
+		// so the caller relaunches in place.
+		return false, nil
+	default:
+		return false, errors.Errorf("reconcile %s: probe: %w", rec.ID, err)
+	}
 }
 
 func (m *Manager) relaunchCommitted(before, after domain.SessionRecord) bool {
