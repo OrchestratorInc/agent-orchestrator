@@ -121,6 +121,15 @@ describe("render theme", () => {
 	});
 });
 
+describe("withRenderTheme", () => {
+	it("applies the app theme and mobile reflow rules to inlined artifact pages", () => {
+		const html = '<style id="ao-theme">:root{}</style><style id="ao-wrap"></style>';
+		const themed = withRenderTheme(html, renderTheme(darkTheme, "dark"));
+		expect(themed).toContain("color-scheme:dark");
+		expect(themed).toContain('id="ao-wrap">html,body,body *{min-width:0!important;');
+	});
+});
+
 describe("readRenderBridgeMessage", () => {
 	it("reads heights and web links", () => {
 		expect(readRenderBridgeMessage(JSON.stringify({ type: "height", height: 612 }))).toEqual({ type: "height", height: 612 });
