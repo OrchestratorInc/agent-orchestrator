@@ -112,7 +112,8 @@ this machine.
   `AO_TOKEN is not an agent token`. It is never treated as no token.
 - A revoked or expired token is refused with exit `5` and `AGENT_TOKEN_INVALID`.
 - The `ao task` commands exit `5` too, and print the task as `failed` with the
-  error in `reason`; see [Exit codes](#exit-codes-and---json).
+  error in `reason`, except a refused `--dry-run`, which prints its `Refused.`
+  verdict; see [Exit codes](#exit-codes-and---json).
 - Inside an Orchestrator session the CLI does not send `AO_TOKEN`, so a token
   in a shell profile cannot limit the app's own sessions. `ao whoami` warns
   when it is set there.
@@ -262,6 +263,8 @@ failed task, with `GRANT_REFUSED`, `AGENT_TOKEN_INVALID` or
 `AO_TOKEN is not an agent token` in `reason`, and exit `5`. When the output has
 a `taskId` (always for `status` and `wait`; for `start` when the refusal came
 after the task was submitted), the task was submitted and may still be running.
+A refused `ao task start --dry-run` prints the `Refused.` verdict shown in
+[`--dry-run`](#check-before-you-act---dry-run) instead, also with exit `5`.
 
 These commands print JSON with `--json`: `ao task start|status|wait`,
 `ao spawn`, `ao send`, `ao session get|ls|wait|history|kill|interrupt|restore|rename|delete|cleanup|fork`,
