@@ -2,12 +2,14 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -86,7 +88,7 @@ func (c *commandContext) runSupervisedProcess(ctx context.Context, sessionID, re
 
 	if err := child.Start(); err != nil {
 		_, _ = fmt.Fprintf(c.deps.Err, "ao: start managed agent: %v\n", err)
-		c.reportSupervisedExit(sessionID, reviewID, launchID, false)
+		c.reportSupervisedExit(sessionID, reviewID, launchID, true)
 		return
 	}
 
@@ -95,10 +97,21 @@ func (c *commandContext) runSupervisedProcess(ctx context.Context, sessionID, re
 	// alive long enough to reap the child and publish the exit observation.
 	interrupts := make(chan os.Signal, 1)
 	signal.Notify(interrupts, os.Interrupt)
-	failed := child.Wait() != nil
+	failed := crashed(child.Wait())
 	signal.Stop(interrupts)
 
 	c.reportSupervisedExit(sessionID, reviewID, launchID, failed)
+}
+
+func crashed(err error) bool {
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) {
+		return err != nil
+	}
+	if status, ok := exit.Sys().(syscall.WaitStatus); ok && status.Signaled() && status.Signal() == syscall.SIGINT {
+		return false
+	}
+	return exit.ExitCode() != 130
 }
 
 func (c *commandContext) reportSupervisedExit(sessionID, reviewID, launchID string, failed bool) {

@@ -5,13 +5,20 @@ package cli
 import (
 	"encoding/json"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"testing"
 )
 
 func TestAgentProcessSuperviseReportsExitAndPreservesOutput(t *testing.T) {
-	for _, tc := range []struct{ code, event string }{{"0", "process-exited"}, {"23", "process-failed"}} {
-		t.Run(tc.event, func(t *testing.T) {
+	for _, tc := range []struct{ exit, event string }{
+		{"exit 0", "process-exited"},
+		{"exit 23", "process-failed"},
+		{"exit 130", "process-exited"},
+		{"kill -INT $$", "process-exited"},
+		{"kill -KILL $$", "process-failed"},
+	} {
+		t.Run(tc.exit, func(t *testing.T) {
 			cfg := setConfigEnv(t)
 			srv, capture := activityServer(t, http.StatusOK, `{"ok":true}`)
 			writeRunFileFor(t, cfg, srv)
@@ -19,7 +26,7 @@ func TestAgentProcessSuperviseReportsExitAndPreservesOutput(t *testing.T) {
 			out, errOut, err := executeCLI(t, Deps{
 				In:           strings.NewReader(""),
 				ProcessAlive: func(int) bool { return true },
-			}, "agent-process", "supervise", "--session", "ao-7", "--launch", "launch-3", "--", "sh", "-c", "printf supervised; exit "+tc.code)
+			}, "agent-process", "supervise", "--session", "ao-7", "--launch", "launch-3", "--", "sh", "-c", "printf supervised; "+tc.exit)
 			if err != nil {
 				t.Fatalf("supervise returned child exit as command failure: %v\nstderr=%s", err, errOut)
 			}
@@ -38,6 +45,24 @@ func TestAgentProcessSuperviseReportsExitAndPreservesOutput(t *testing.T) {
 				t.Fatalf("exit report = %+v, want %+v", req, want)
 			}
 		})
+	}
+}
+
+func TestAgentProcessSuperviseReportsAFailedStartAsFailed(t *testing.T) {
+	cfg := setConfigEnv(t)
+	srv, capture := activityServer(t, http.StatusOK, `{"ok":true}`)
+	writeRunFileFor(t, cfg, srv)
+
+	if _, errOut, err := executeCLI(t, Deps{In: strings.NewReader(""), ProcessAlive: func(int) bool { return true }},
+		"agent-process", "supervise", "--session", "ao-7", "--launch", "launch-3", "--", filepath.Join(t.TempDir(), "missing-agent")); err != nil {
+		t.Fatalf("supervise: %v\nstderr=%s", err, errOut)
+	}
+	var req setActivityAPIRequest
+	if err := json.Unmarshal([]byte(capture.body), &req); err != nil {
+		t.Fatal(err)
+	}
+	if req.Event != "process-failed" {
+		t.Fatalf("exit report = %+v, want process-failed", req)
 	}
 }
 
