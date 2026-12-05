@@ -2,13 +2,14 @@ package systeminstall
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -299,7 +300,7 @@ func (s *Service) runOfficialManagedInstall(ctx context.Context, plan Plan, reci
 	// The private HOME must exist: installers such as Codex's and fx's append
 	// their PATH line to a profile in it under set -e, and fail without it.
 	if err := os.MkdirAll(filepath.Join(dir, ".install-home"), 0o700); err != nil {
-		return fmt.Errorf("create installer home: %w", err)
+		return errors.Errorf("create installer home: %w", err)
 	}
 	recipeEnv := recipe.env(dir, pin)
 	if recipe.command != nil {
@@ -365,7 +366,7 @@ func droidDownloadCommand(dir, pin, goos, goarch string) ([]string, error) {
 	case "amd64":
 		arch = "x64-baseline"
 	default:
-		return nil, fmt.Errorf("no Droid build is published for %s", goarch)
+		return nil, errors.Errorf("no Droid build is published for %s", goarch)
 	}
 	base := fmt.Sprintf("https://downloads.factory.ai/factory-cli/releases/%s/%s/%s/droid", version, goos, arch)
 	return []string{"/bin/sh", "-c", droidDownloadScript, "droid-install", base, base + ".sha256", filepath.Join(dir, "bin", "droid")}, nil

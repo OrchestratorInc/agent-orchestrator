@@ -3,9 +3,9 @@ package chat
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -61,7 +61,7 @@ func (s *Service) queueWithoutController(
 	if len(msg.Content) > 0 {
 		encoded, marshalErr := json.Marshal(msg.Content)
 		if marshalErr != nil {
-			return domain.ConversationTurn{}, fmt.Errorf("encode chat delivery content: %w", marshalErr)
+			return domain.ConversationTurn{}, errors.Errorf("encode chat delivery content: %w", marshalErr)
 		}
 		deliveryContent = string(encoded)
 	}
@@ -81,7 +81,7 @@ func (s *Service) queueWithoutController(
 		}
 		encoded, marshalErr := json.Marshal(queuedContent)
 		if marshalErr != nil {
-			return domain.ConversationTurn{}, fmt.Errorf("encode queued excerpts: %w", marshalErr)
+			return domain.ConversationTurn{}, errors.Errorf("encode queued excerpts: %w", marshalErr)
 		}
 		deliveryContent = string(encoded)
 	}
@@ -116,7 +116,7 @@ func (s *Service) queueWithoutController(
 		}
 	}
 	if err != nil {
-		return domain.ConversationTurn{}, fmt.Errorf("queue message for %s: %w", record.ID, err)
+		return domain.ConversationTurn{}, errors.Errorf("queue message for %s: %w", record.ID, err)
 	}
 	if !created {
 		// Same client message id as an earlier delivery: already queued.
@@ -155,12 +155,12 @@ func (s *Service) ensureConversation(
 		return conversation, nil
 	}
 	if !errors.Is(err, domain.ErrNoConversation) {
-		return domain.ConversationRecord{}, fmt.Errorf("read conversation for %s: %w", record.ID, err)
+		return domain.ConversationRecord{}, errors.Errorf("read conversation for %s: %w", record.ID, err)
 	}
 	conversation, err = s.store.CreateConversation(
 		ctx, s.newID(), domain.ConversationScopeSession, record.ProjectID, record.ID, s.now())
 	if err != nil {
-		return domain.ConversationRecord{}, fmt.Errorf("open conversation for %s: %w", record.ID, err)
+		return domain.ConversationRecord{}, errors.Errorf("open conversation for %s: %w", record.ID, err)
 	}
 	return conversation, nil
 }

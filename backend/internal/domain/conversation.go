@@ -2,6 +2,7 @@ package domain
 
 import (
 	"errors"
+	"regexp"
 	"time"
 )
 
@@ -609,6 +610,12 @@ type ConversationTurn struct {
 	// RetryOfTurnID is the failed source whose durable prompt created this turn.
 	// It remains present after rollback so the source cannot offer a dead action.
 	RetryOfTurnID string `json:"retryOfTurnId,omitempty"`
+	// ReleasedAfterSequence is the provider switch row this turn was released after:
+	// it waited in a held queue (a usage limit), so its prompt was recorded before
+	// that row, but it ran on the new agent. Zero for every other turn.
+	ReleasedAfterSequence int64 `json:"releasedAfterSequence,omitempty"`
+	// ReleasedRank is the turn's place in that released queue, 1 for the first to run.
+	ReleasedRank int64 `json:"releasedRank,omitempty"`
 	// HasRetryAttempt is a snapshot-only fact derived from every durable retry
 	// relation, including attempts outside the active provider branch.
 	HasRetryAttempt bool `json:"hasRetryAttempt,omitempty"`
@@ -755,6 +762,15 @@ type RetryPrompt struct {
 	AuthoredByUser      bool
 	DeliveryContentJSON string
 	ActiveLineage       bool
+}
+
+// RelayHeader matches the "[via <name>]" header on text an access token or an
+// outside tool sent.
+var RelayHeader = regexp.MustCompile(`^\[via [^\]#\n]{1,60}?( #[^\]\n]*)?\]\s*`)
+
+// WithoutRelayHeader returns text without its RelayHeader.
+func WithoutRelayHeader(text string) string {
+	return text[len(RelayHeader.FindString(text)):]
 }
 
 // UserSentMessage reports whether a message is the user's own send rather than an agent's.

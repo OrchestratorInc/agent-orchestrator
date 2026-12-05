@@ -119,9 +119,13 @@ func newTokenCommand(ctx *commandContext) *cobra.Command {
 
 An agent that sets AO_TOKEN to a token is held to the token's grant: a level,
 limited to projects when you name them. read looks. operate also runs work:
-it starts, messages and stops sessions, answers their questions and merges
-PRs. manage also changes setup and deletes. With remote access on, the same
-token works from another machine as a bearer token.
+it starts, messages, forks, restores and stops sessions, answers their
+questions, adds projects, runs reviews, creates and edits automations, and
+claims and merges PRs. manage also changes setup and deletes. A token limited
+to projects is refused every action that reaches all projects at once, such
+as listing or adding projects, search, automations and PR merges.
+ao actions ls lists every action and the level it needs. With remote access
+on, the same token works from another machine as a bearer token.
 
 Only read is a hard limit. A token that can start or message a session can
 have that session run any command as you, so give operate or manage only to
@@ -247,7 +251,8 @@ func newTokenListCommand(ctx *commandContext) *cobra.Command {
 }
 
 func newTokenRevokeCommand(ctx *commandContext) *cobra.Command {
-	return &cobra.Command{
+	var asJSON bool
+	cmd := &cobra.Command{
 		Use:   "revoke <id-or-name>",
 		Short: "Revoke a token",
 		Args:  usageArgs(cobra.ExactArgs(1)),
@@ -255,10 +260,17 @@ func newTokenRevokeCommand(ctx *commandContext) *cobra.Command {
 			if err := ctx.deleteJSON(cmd.Context(), "access/tokens/"+url.PathEscape(args[0]), nil); err != nil {
 				return err
 			}
+			if asJSON {
+				return writeJSON(cmd.OutOrStdout(), struct {
+					Revoked string `json:"revoked"`
+				}{args[0]})
+			}
 			_, err := fmt.Fprintf(cmd.OutOrStdout(), "Revoked %s.\n", args[0])
 			return err
 		},
 	}
+	cmd.Flags().BoolVar(&asJSON, "json", false, "Output as JSON")
+	return cmd
 }
 
 func newActionsCommand(ctx *commandContext) *cobra.Command {
@@ -350,7 +362,7 @@ func actionRequest(action accessActionDTO, input map[string]any) (path string, b
 
 func callTimeout(action string) time.Duration {
 	switch action {
-	case "session.spawn", "orchestrator.spawn", "session.restore":
+	case "session.spawn", "orchestrator.spawn", "orchestrator.delegate", "session.restore":
 		return 0
 	}
 	return commandTimeout

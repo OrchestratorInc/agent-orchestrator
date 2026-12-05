@@ -2874,7 +2874,6 @@ export function toSnapshot(wire: WireSnapshot): ConversationSnapshot {
 		// Absent means the provider has not reported, which the meter renders as
 		// nothing rather than as an empty bar.
 		usage: wire.usage ? { ...wire.usage } : undefined,
-		rateLimits: wire.rateLimits ? { ...wire.rateLimits } : undefined,
 		compactedAt: wire.compactedAt ?? undefined,
 		title: wire.title || undefined,
 		// What actually answered, as opposed to what was asked for. Kept separate from
@@ -2950,6 +2949,8 @@ export function toSnapshot(wire: WireSnapshot): ConversationSnapshot {
 			state: turn.state as TurnState,
 			providerTurnId: turn.providerTurnId,
 			retryOfTurnId: turn.retryOfTurnId,
+			// A message released from a held queue by a provider switch sorts after its "Switched" row.
+			anchorSequence: turn.anchorSequence ?? undefined,
 			hasRetryAttempt: turn.hasRetryAttempt,
 			hasHumanPrompt: turn.hasHumanPrompt,
 			hasEventPrompt: turn.hasEventPrompt,

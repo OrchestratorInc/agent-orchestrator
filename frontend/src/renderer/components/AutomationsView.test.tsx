@@ -534,6 +534,34 @@ describe("AutomationsView", () => {
 		expect(mocks.update).toHaveBeenCalledWith({ id: "automation-1", body: { displayName: "Review renamed", prompt: "Review" } });
 	});
 
+	it("starts each local run fresh unless it is set to continue the last run", async () => {
+		const user = userEvent.setup();
+		renderView();
+		await openBlankCreate(user);
+		let dialog = screen.getByRole("dialog", { name: "New automation" });
+		expect(within(dialog).getByRole("combobox", { name: "Each run" })).toHaveTextContent("Starts fresh");
+		await user.click(within(dialog).getByRole("button", { name: /^Project:/ }));
+		await user.click(screen.getByRole("menuitem", { name: "Demo" }));
+		await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "Triage");
+		await user.type(within(dialog).getByRole("textbox", { name: "Prompt" }), "Triage new issues");
+		await user.click(within(dialog).getByRole("combobox", { name: "Each run" }));
+		await user.click(screen.getByRole("option", { name: "Continues the last run" }));
+		await user.click(within(dialog).getByRole("button", { name: "Create automation" }));
+		expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ continueSession: true }));
+
+		mocks.automations = [{ id: "automation-1", projectId: "demo", displayName: "Triage", prompt: "Triage new issues", kind: "worker", harness: "codex", rrule: "FREQ=DAILY;BYHOUR=9;BYMINUTE=30;BYSECOND=0", timezone: "UTC", enabled: true, continueSession: true, nextRunAt: "2026-08-27T09:00:00Z", createdAt: "2026-08-26T09:00:00Z", updatedAt: "2026-08-26T09:00:00Z" }];
+		cleanup();
+		renderView();
+		await openDetails(user, "Triage");
+		expect(screen.getByRole("complementary", { name: "Triage" })).toHaveTextContent("Continues the last run");
+		await user.click(screen.getByRole("button", { name: "Edit Triage" }));
+		dialog = screen.getByRole("dialog", { name: "Edit automation" });
+		await user.click(within(dialog).getByRole("combobox", { name: "Each run" }));
+		await user.click(screen.getByRole("option", { name: "Starts fresh" }));
+		await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
+		expect(mocks.update).toHaveBeenCalledWith({ id: "automation-1", body: { displayName: "Triage", prompt: "Triage new issues", continueSession: false } });
+	});
+
 	it("creates a weekly automation on the chosen weekday", async () => {
 		const user = userEvent.setup();
 		renderView();
@@ -1260,17 +1288,17 @@ describe("automation starters", () => {
 		expect(screen.getByText("Morning triage")).toBeInTheDocument();
 	});
 
-	it("validates prompt byte length before creating", async () => {
+	it("sends a long prompt as written", async () => {
 		const user = userEvent.setup();
 		renderView();
 		await user.click(screen.getByRole("button", { name: "PR review inbox" }));
 		const dialog = screen.getByRole("dialog");
 		await user.click(within(dialog).getByRole("button", { name: /^Project:/ }));
 		await user.click(screen.getByRole("menuitem", { name: "Demo" }));
-		fireEvent.change(within(dialog).getByRole("textbox", { name: "Prompt" }), { target: { value: "界".repeat(1366) } });
+		const prompt = "界".repeat(20000);
+		fireEvent.change(within(dialog).getByRole("textbox", { name: "Prompt" }), { target: { value: prompt } });
 		await user.click(within(dialog).getByRole("button", { name: "Create automation" }));
-		expect(mocks.create).not.toHaveBeenCalled();
-		expect(within(dialog).getByText("Keep the prompt within 4,096 UTF-8 bytes.")).toBeInTheDocument();
+		expect(mocks.create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ prompt }));
 	});
 });
 
@@ -1293,7 +1321,7 @@ describe("AO Cloud automations", () => {
 	/** Picks Runs on: AO Cloud in an open create form. */
 	async function runOnCloud(user: User, dialog: HTMLElement) {
 		await user.click(within(dialog).getByRole("combobox", { name: "Runs on" }));
-		await user.click(await screen.findByRole("option", { name: "AO Cloud" }));
+		await user.click(await screen.findByRole("option", { name: "Orchestrator Cloud" }));
 	}
 
 	/** Picks a project from the form's project picker. */
@@ -1339,7 +1367,7 @@ describe("AO Cloud automations", () => {
 		const runsOn = within(screen.getByRole("dialog")).getByRole("combobox", { name: "Runs on" });
 		expect(runsOn).toHaveTextContent("This computer");
 		await user.click(runsOn);
-		expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual(["This computer", "AO Cloud"]);
+		expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual(["This computer", "Orchestrator Cloud"]);
 	});
 
 	it("creates a cloud automation in a cloud project with its rule and timezone", async () => {
@@ -1350,7 +1378,7 @@ describe("AO Cloud automations", () => {
 		await openBlankCreate(user);
 		const dialog = screen.getByRole("dialog", { name: "New automation" });
 		await runOnCloud(user, dialog);
-		expect(within(dialog).getByText("Runs in AO Cloud with your agent account, whether or not this computer is on. Everyone in your workspace can see it.")).toBeInTheDocument();
+		expect(within(dialog).getByText("Runs in Orchestrator Cloud with your agent account, whether or not this computer is on. Everyone in your workspace can see it.")).toBeInTheDocument();
 		await user.click(within(dialog).getByRole("button", { name: /^Project:/ }));
 		// Only the organization's cloud projects run in AO Cloud: no local project, and no Sessions (the Scratchpad is this computer's).
 		expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Cloud app"]);
@@ -1364,8 +1392,7 @@ describe("AO Cloud automations", () => {
 		expect(mocks.createCloud.mock.calls[0][0]).toMatchObject({
 			projectId: "cloud-1", displayName: "Nightly debt", prompt: "List the top 10 debt items.", harness: "claude-code",
 			rrule: "FREQ=DAILY;BYHOUR=7;BYMINUTE=0;BYSECOND=0", timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-			// Off by default: the session stays, paused, for the next run.
-			deleteSessionOnComplete: false,
+			deleteSessionOnComplete: true,
 		});
 	});
 
@@ -1466,51 +1493,47 @@ describe("AO Cloud automations", () => {
 		expect(mocks.removeCloud).toHaveBeenCalledWith("c1", expect.anything());
 	});
 
-	it("offers deleting the session after each run, explained, and saves only that change", async () => {
+	it("starts each Cloud run fresh by default, shows the stored choice, and saves it as deleting the session", async () => {
 		const user = userEvent.setup();
 		mocks.cloudAvailable = true;
 		mocks.createCloud.mockResolvedValue({});
 		renderView();
 		await openBlankCreate(user);
 		let dialog = screen.getByRole("dialog", { name: "New automation" });
-		// This computer's automations have no such setting.
-		expect(within(dialog).queryByRole("switch", { name: "Delete each run's session when it finishes" })).toBeNull();
 		await runOnCloud(user, dialog);
-		const toggle = within(dialog).getByRole("switch", { name: "Delete each run's session when it finishes" });
-		expect(toggle).not.toBeChecked();
-		// What it does is visible help the switch is described by, not a tooltip paragraph (DESIGN.md).
-		expect(toggle).toHaveAccessibleDescription(/Off: the session pauses when idle, and the next run continues in it\. On: each run starts a new session/);
-		expect(within(dialog).queryByRole("button", { name: "About deleting the session" })).toBeNull();
-		await user.click(toggle);
+		expect(within(dialog).getByRole("combobox", { name: "Each run" })).toHaveTextContent("Starts fresh");
+		expect(within(dialog).getByText("A new session with only the prompt.")).toBeInTheDocument();
 		await fillCloudForm(user, dialog, "Cloud app", "Nightly debt", "List the top 10 debt items.");
 		await waitFor(() => expect(mocks.createCloud).toHaveBeenCalled());
 		expect(mocks.createCloud.mock.calls[0][0]).toMatchObject({ deleteSessionOnComplete: true });
 		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 
-		// An edit that flips only the toggle saves only the toggle.
 		mocks.cloudAutomations = [{ ...cloudAutomation, canEdit: true, runAs: { userId: "u1", displayName: "Me" } }];
 		mocks.updateCloud.mockResolvedValue({});
 		cleanup();
 		renderView();
 		let details = await openCloudDetails(user, "Nightly debt");
+		expect(within(details).getByText("Continues the last run")).toBeInTheDocument();
 		await user.click(within(details).getByRole("button", { name: "Edit Nightly debt" }));
 		dialog = screen.getByRole("dialog", { name: "Edit automation" });
-		await user.click(within(dialog).getByRole("switch", { name: "Delete each run's session when it finishes" }));
+		expect(within(dialog).getByRole("combobox", { name: "Each run" })).toHaveTextContent("Continues the last run");
+		await user.click(within(dialog).getByRole("combobox", { name: "Each run" }));
+		await user.click(screen.getByRole("option", { name: "Starts fresh" }));
 		await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
 		await waitFor(() => expect(mocks.updateCloud).toHaveBeenCalledTimes(1));
 		expect(mocks.updateCloud).toHaveBeenCalledWith({ id: "c1", body: { deleteSessionOnComplete: true } });
 
-		// One that deletes its sessions opens with the switch on, and turning it off saves only that.
 		mocks.cloudAutomations = [{ ...cloudAutomation, canEdit: true, deleteSessionOnComplete: true, runAs: { userId: "u1", displayName: "Me" } }];
 		mocks.updateCloud.mockClear();
 		cleanup();
 		renderView();
 		details = await openCloudDetails(user, "Nightly debt");
+		expect(within(details).getByText("Starts fresh")).toBeInTheDocument();
 		await user.click(within(details).getByRole("button", { name: "Edit Nightly debt" }));
 		dialog = screen.getByRole("dialog", { name: "Edit automation" });
-		const on = within(dialog).getByRole("switch", { name: "Delete each run's session when it finishes" });
-		expect(on).toBeChecked();
-		await user.click(on);
+		await user.click(within(dialog).getByRole("combobox", { name: "Each run" }));
+		await user.click(screen.getByRole("option", { name: "Continues the last run" }));
+		expect(within(dialog).getByText("The prompt goes into the previous run's chat, so it remembers what it found and what you told it.")).toBeInTheDocument();
 		await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
 		await waitFor(() => expect(mocks.updateCloud).toHaveBeenCalledTimes(1));
 		expect(mocks.updateCloud).toHaveBeenCalledWith({ id: "c1", body: { deleteSessionOnComplete: false } });
@@ -1524,7 +1547,7 @@ describe("AO Cloud automations", () => {
 		mocks.createCloudVariables = { harness: "claude-code" };
 		renderView();
 		await openBlankCreate(user);
-		expect(within(screen.getByRole("dialog")).getByText("Log in to Claude Code in AO Cloud first: the automation runs with that login.")).toHaveAttribute("role", "alert");
+		expect(within(screen.getByRole("dialog")).getByText("Log in to Claude Code in Orchestrator Cloud first: the automation runs with that login.")).toHaveAttribute("role", "alert");
 	});
 
 	it("says a full plan means a zero limit when saving, and full right now on Run now", async () => {
@@ -1703,7 +1726,7 @@ describe("AO Cloud automations", () => {
 		const dialog = screen.getByRole("dialog", { name: "New automation" });
 		await runOnCloud(user, dialog);
 		expect(within(dialog).getByRole("button", { name: /^Agent:/ })).toHaveTextContent("Log in to an agent first");
-		expect(within(dialog).getByText("An automation runs with your agent login in AO Cloud. Log in to an agent first.")).toBeInTheDocument();
+		expect(within(dialog).getByText("An automation runs with your agent login in Orchestrator Cloud. Log in to an agent first.")).toBeInTheDocument();
 	});
 
 	it("does not send a cloud automation without an agent, and opens the cloud agent logins", async () => {
@@ -1729,7 +1752,7 @@ describe("AO Cloud automations", () => {
 		mocks.cloudAutomations = [cloudAutomation];
 		mocks.runNow.mockResolvedValue({});
 		renderView();
-		expect(within(automationRow("Nightly debt")).getByText("AO Cloud")).toBeInTheDocument();
+		expect(within(automationRow("Nightly debt")).getByText("Orchestrator Cloud")).toBeInTheDocument();
 		const details = await openCloudDetails(user, "Nightly debt");
 		expect(within(details).getByText("Runs as Priya")).toBeInTheDocument();
 		expect(within(details).getByRole("alert")).toHaveTextContent("Skipped: your workspace is at its session limit.");
@@ -1788,7 +1811,7 @@ describe("AO Cloud automations", () => {
 		renderView();
 		expect(within(await openCloudDetails(user, "Nightly debt")).getByRole("alert")).toHaveTextContent("Skipped: your plan's limit was reached.");
 		expect(within(await openCloudDetails(user, "Docs drift")).getByRole("alert")).toHaveTextContent("Skipped: the automation was turned off before this run started.");
-		expect(within(await openCloudDetails(user, "Security scan")).getByRole("alert")).toHaveTextContent("Failed: the person it runs as has no valid agent login in AO Cloud.");
+		expect(within(await openCloudDetails(user, "Security scan")).getByRole("alert")).toHaveTextContent("Failed: the person it runs as has no valid agent login in Orchestrator Cloud.");
 		// A failed run marks its row, as a local one's does.
 		expect(automationRow("Security scan")).toHaveAccessibleName(/Failed/);
 	});
@@ -1892,7 +1915,7 @@ describe("AO Cloud automations", () => {
 		const details = await openCloudDetails(user, "Nightly debt");
 		await user.click(within(details).getByRole("button", { name: "Edit Nightly debt" }));
 		const dialog = screen.getByRole("dialog", { name: "Edit automation" });
-		expect(within(dialog).getByRole("switch", { name: "Delete each run's session when it finishes" })).not.toBeChecked();
+		expect(within(dialog).getByRole("combobox", { name: "Each run" })).toHaveTextContent("Continues the last run");
 		await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
 		await waitFor(() => expect(screen.queryByRole("dialog", { name: "Edit automation" })).not.toBeInTheDocument());
 		expect(mocks.updateCloud).not.toHaveBeenCalled();
@@ -1907,10 +1930,10 @@ describe("AO Cloud automations", () => {
 		const details = await openCloudDetails(user, "Nightly debt");
 		const toggle = within(details).getByRole("switch", { name: "Enable Nightly debt" });
 		await user.hover(toggle);
-		expect(await screen.findByRole("tooltip")).toHaveTextContent("Turning it on makes it run as you, with your Codex login in AO Cloud.");
+		expect(await screen.findByRole("tooltip")).toHaveTextContent("Turning it on makes it run as you, with your Codex login in Orchestrator Cloud.");
 		await user.click(toggle);
 		expect(mocks.updateCloud).toHaveBeenCalledWith({ id: "c1", body: { enabled: true } });
-		expect(await screen.findByText("Turning it on makes it run as you. Log in to Codex in AO Cloud first.")).toBeInTheDocument();
+		expect(await screen.findByText("Turning it on makes it run as you. Log in to Codex in Orchestrator Cloud first.")).toBeInTheDocument();
 	});
 
 	it("tells an editor who is not its run-as person that saving makes it run as them", async () => {
@@ -1921,7 +1944,7 @@ describe("AO Cloud automations", () => {
 		const details = await openCloudDetails(user, "Nightly debt");
 		await user.click(within(details).getByRole("button", { name: "Edit Nightly debt" }));
 		const dialog = screen.getByRole("dialog", { name: "Edit automation" });
-		expect(within(dialog).getByText("Saving makes it run as you, with your Codex login in AO Cloud.")).toBeInTheDocument();
+		expect(within(dialog).getByText("Saving makes it run as you, with your Codex login in Orchestrator Cloud.")).toBeInTheDocument();
 	});
 
 	it("tells the person it runs as nothing about it running as them", async () => {
@@ -1937,7 +1960,7 @@ describe("AO Cloud automations", () => {
 		expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
 		await user.click(toggle);
 		// The refusal names the agent whose login is missing.
-		expect(await screen.findByText("Log in to Codex in AO Cloud first: the automation runs with that login.")).toBeInTheDocument();
+		expect(await screen.findByText("Log in to Codex in Orchestrator Cloud first: the automation runs with that login.")).toBeInTheDocument();
 		await user.click(within(details).getByRole("button", { name: "Edit Nightly debt" }));
 		const dialog = screen.getByRole("dialog", { name: "Edit automation" });
 		expect(within(dialog).queryByText(/Saving makes it run as you/)).not.toBeInTheDocument();
