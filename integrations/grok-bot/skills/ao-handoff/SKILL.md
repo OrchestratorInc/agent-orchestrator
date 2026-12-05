@@ -36,6 +36,6 @@ f(){ export PATH="/workspace/ao-bot/bin:$PATH"; F=/workspace/ao-bot/out/$(date +
 EOF
   ao task start "$(cat "$F")" --project '<cloud project>' --host cloud --wait --json; }; f
 ```
-3. `started`: report `cloud/<session id>` from `sessionIds`. Tell the machine session's orchestrator, in one line, that the work moved to Cloud, so it doesn't continue in parallel (ao-orchestrator). `failed`: relay `reason`.
+3. Read `status` as ao-orchestrator "Start" does. `starting`, `queued`, `running` or `done`: report `cloud/<session id>` from `sessionIds`, and tell the machine session's orchestrator, in one line, that the work moved to Cloud, so it doesn't continue in parallel (ao-orchestrator). `failed`: relay `reason` and follow `fix`; never start the handoff again before the Cloud session's history shows the brief didn't arrive.
 
 Follow the Cloud session like any other: ao-status, ao-watch, ao-answer (its questions are answered in Orchestrator, ao-rules). Never merge.

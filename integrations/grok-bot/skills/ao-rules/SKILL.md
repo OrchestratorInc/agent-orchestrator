@@ -32,7 +32,7 @@ Read JSON with `python3 -c 'import json,sys; ...'`. Build JSON input with `pytho
 | Last turns | `ao session history <id> --json --limit 1` | `turns[]`: `userRequest`, `agentResponse`, `at` |
 | Orchestrators | `ao orchestrator ls --json` | `data[]` as for sessions |
 | Projects | `ao project ls --json`; one: `ao project get <p> --json` | `projects[]`: `id`, `name`; one adds `repo`, `defaultBranch` |
-| Give a project work | `ao task start "<brief>" --project <p> --wait --json` (`--worker` for one worker) | `status`, `taskId`, `sessionIds`, `reason` |
+| Give a project work | `ao task start "<brief>" --project <p> --wait --json` (`--worker` for one worker) | `status` (`starting`, `queued`, `running`, `done`, `needs_input`, `failed`), `taskId`, `sessionIds`, `reason`, `fix` |
 | Message a session | `ao send --session <id> --message "$(cat <file>)"` (`--wait --json` waits for its reply; `--steer` changes the running turn) | |
 | Wait | `ao session wait <id> --json --timeout 10m` | `state`, `timedOut` |
 | Waiting requests | `ao call session.conversation --input '{"sessionId":"<id>"}'` | `activities[]` |

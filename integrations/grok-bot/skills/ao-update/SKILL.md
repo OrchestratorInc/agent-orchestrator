@@ -218,7 +218,7 @@ One memory note says how updates happen: "Orchestrator Bot updates: auto", "noti
 The routine's prompt is: "Orchestrator Bot weekly update. Follow ao-update "Weekly update run" and ao-rules. Send nothing when nothing changed."
 1. Save the fetcher if it differs (step 1), then run the check. Nothing new, changed, both or unknown: do the "After an update" checks if the memory note "Orchestrator Bot checks done for <version>" is missing or older, and otherwise send nothing.
 2. **notify**: one message, once per version (note "update offered: <version> <commit>" in memory): the latest version, the new and changed skills, and any skill waiting for the user's choice. Ask "Update to <latest>?". Stop.
-3. **auto**: run step 4.1 with this check's commit, then 4.2, 4.4 and 4.6. Leave `ask_the_user` skills as they are and list them with their three choices, for the main chat. Never delete a skill from a routine run.
+3. **auto**: if the check says `live: false`, this run can't see the user's copies, so it can't keep their edits: do step 2 (notify) instead, and add "Updating replaces every changed skill, including ones you edited." Otherwise run step 4.1 with this check's commit, then 4.2, 4.4 and 4.6. Leave `ask_the_user` skills as they are and list them with their three choices, for the main chat. Never delete a skill from a routine run.
 4. One short message: the old and new version, what was updated, and what waits for the user.
 5. `HASH_MISMATCH` or a failed step: say what was and wasn't updated, once per version and error, and note it in memory so later runs stay quiet until the version or the error changes.
 
