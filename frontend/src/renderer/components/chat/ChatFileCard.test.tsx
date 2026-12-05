@@ -27,8 +27,8 @@ function activity(overrides: Partial<ConversationActivity>): ConversationActivit
 }
 
 describe("readFileLines", () => {
-	it("takes Read's and cat -n's numbers and drops a reminder", () => {
-		expect(readFileLines("1\tone\n2\t\n     3\tthree\n<system-reminder>x</system-reminder>\n", { numbered: true })?.lines).toEqual([
+	it("takes Read's and cat -n's numbers", () => {
+		expect(readFileLines("1\tone\n2\t\n     3\tthree\n", { numbered: true })?.lines).toEqual([
 			{ no: 1, text: "one" },
 			{ no: 2, text: "" },
 			{ no: 3, text: "three" },
@@ -142,6 +142,51 @@ describe("file cards in the timeline", () => {
 		expect(open({ locations: [{ path: `${root}/a.ts` }, { path: `${root}/b.ts` }] })).toBeNull();
 	});
 
+	it("reads a tool read's path from Hermes's arguments", () => {
+		render(
+			<ActivityRow
+				activity={activity({
+					activityKind: "mcp_tool",
+					summary: "read_file",
+					detail: { protocol: "acp", toolKind: "read", arguments: { file_path: `${root}/src/a.ts` }, output: "one\ntwo" },
+				} as Partial<ConversationActivity>)}
+			/>,
+		);
+		fireEvent.click(screen.getByRole("button", { expanded: false }));
+		expect(document.querySelector('[data-chat-file-card="read"]')).toHaveTextContent("src/a.ts");
+	});
+
+	it("takes off only a read's own notes and envelope, and its numbers only when it numbers lines", () => {
+		const card = (detail: Record<string, unknown>) => {
+			const view = render(
+				<ActivityRow
+					activity={activity({
+						activityKind: "mcp_tool",
+						summary: "ReadFile",
+						detail: { protocol: "acp", toolKind: "read", input: { path: `${root}/a.ts` }, ...detail },
+					} as Partial<ConversationActivity>)}
+				/>,
+			);
+			fireEvent.click(screen.getByRole("button", { expanded: false }));
+			const text = document.querySelector('[data-chat-file-card="read"]')?.textContent;
+			view.unmount();
+			return text;
+		};
+		// Claude's Read: its reminder goes.
+		const claude = card({ providerToolName: "Read", output: "1\tone\n<system-reminder>note</system-reminder>\n" });
+		expect(claude).toContain("one");
+		expect(claude).not.toContain("note");
+		// OpenCode's envelope: numbered lines, a closing note after it, a </file> inside it.
+		const enveloped = card({ output: "<file>\n00001| const end = \"</file>\";\n00002| done();\n</file>\n(End of file)" });
+		expect(enveloped).toContain('const end = "</file>";');
+		expect(enveloped).toContain("done();");
+		expect(enveloped).not.toContain("End of file");
+		// Any other read is the file as it is: a literal </file> and a TSV's numbers stay.
+		const plain = card({ output: 'const end = "</file>";\nmore();' });
+		expect(plain).toContain("more();");
+		expect(card({ output: "1\talice\n2\tbob" })).toContain("1\talice");
+	});
+
 	it("gives a command's read a card only when its harness reported a clean exit", () => {
 		const read = (exitCode?: number) => activity({
 			activityKind: "command",
@@ -155,6 +200,26 @@ describe("file cards in the timeline", () => {
 		render(<ActivityRow activity={read(0)} />);
 		fireEvent.click(screen.getByRole("button", { expanded: false }));
 		expect(document.querySelector('[data-chat-file-card="read"]')).not.toBeNull();
+	});
+
+	it("keeps the Shell card for output that may be partial, a glob or a brace", () => {
+		const card = (command: string, extra: Record<string, unknown> = {}) => {
+			const view = render(<ActivityRow activity={activity({ summary: "cat", detail: { command, output: "one\n", exitCode: 0, ...extra } })} />);
+			fireEvent.click(screen.getAllByRole("button")[0]!);
+			const found = document.querySelector('[data-chat-file-card="read"]');
+			view.unmount();
+			return found;
+		};
+		expect(card("cat src/a.ts")).not.toBeNull();
+		expect(card("cat src/a.ts", { outputMayBePartial: true })).toBeNull();
+		expect(card("cat src/*.ts")).toBeNull();
+		expect(card("cat src/a.{ts,js}")).toBeNull();
+	});
+
+	it("keeps a literal system-reminder a command printed", () => {
+		render(<ActivityRow activity={activity({ summary: "cat", detail: { command: "cat docs/example.md", output: "<system-reminder>example</system-reminder>\n", exitCode: 0 } })} />);
+		fireEvent.click(screen.getAllByRole("button")[0]!);
+		expect(document.querySelector('[data-chat-file-card="read"]')).toHaveTextContent("<system-reminder>example</system-reminder>");
 	});
 
 	it("leaves a range's lines unnumbered when the output came back short of the range", () => {

@@ -90,7 +90,6 @@ function gutterWidth(largest: number): string {
 export type FileLines = { lines: { no?: number; text: string }[] };
 
 const NUMBERED_LINE = /^\s*(\d+)(?:\t|→|\| )(.*)$/;
-const SYSTEM_REMINDER = /<system-reminder>[\s\S]*?<\/system-reminder>/g;
 
 /**
  * The lines of a read. A source that numbers its own lines (`cat -n`, `nl`, a read
@@ -99,7 +98,7 @@ const SYSTEM_REMINDER = /<system-reminder>[\s\S]*?<\/system-reminder>/g;
  * begin with a number and a tab keeps that column. Undefined when there is no text.
  */
 export function readFileLines(output: string, { numbered = false, start }: { numbered?: boolean; start?: number } = {}): FileLines | undefined {
-	const text = output.replace(/\r\n?/g, "\n").replace(SYSTEM_REMINDER, "").replace(/\n+$/, "");
+	const text = output.replace(/\r\n?/g, "\n").replace(/\n+$/, "");
 	if (!text.trim()) return undefined;
 	const raw = text.split("\n");
 	if (numbered

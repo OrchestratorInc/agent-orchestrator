@@ -2788,15 +2788,16 @@ const commandFileRead = cachedRead((activity) => {
 	if (activity.status !== "completed" || typeof detail?.output !== "string") return undefined;
 	// Only an exit the harness reported as clean: one that reports none may have
 	// failed, and its error message must not read as the file.
-	if (detail.exitCode !== 0 || detail.outputTruncated || detail.outputBytes !== undefined || detail.terminalInput) return undefined;
+	if (detail.exitCode !== 0 || detail.outputTruncated || detail.outputMayBePartial || detail.outputBytes !== undefined || detail.terminalInput) return undefined;
 	const command = ranCommand(detail);
 	if (!command) return undefined;
 	if (/[|;&<>$`\n]/.test(command)) return undefined;
 	const words = command.split(/\s+/).map((word) => word.replace(/^(['"])(.*)\1$/, "$2"));
 	const [binary, ...args] = words;
 	const file = args.at(-1);
-	// A quoted name with a space in it split above; it is not this word.
-	if (!file || file.startsWith("-") || /['"]/.test(file)) return undefined;
+	// A quoted name with a space in it split above; it is not this word. A glob or a
+	// brace (`src/*.ts`, `a.{ts,js}`) may name several files.
+	if (!file || file.startsWith("-") || /['"*?[\]{}]/.test(file)) return undefined;
 	const flags = args.slice(0, -1).join(" ");
 	let start: number | undefined;
 	// Only `cat -n` and `nl` number their own lines; a plain copy's leading numbers are its text.
@@ -2839,7 +2840,9 @@ const toolFileRead = cachedRead((activity) => {
 	// Another ACP agent names no tool; its read says so by kind.
 	const agentRead = !detail.providerToolName && detail.toolKind === "read";
 	if (!claudeRead && !agentRead) return undefined;
-	const input = detail.input && typeof detail.input === "object" ? (detail.input as Record<string, unknown>) : {};
+	// Hermes's input arrives as `arguments`.
+	const args = mcpToolArguments(activity);
+	const input = args && typeof args === "object" ? (args as Record<string, unknown>) : {};
 	const locations = (detail as { locations?: unknown }).locations;
 	// One card is one file: a read that names several paths keeps its own card.
 	if (Array.isArray(input.paths) || (Array.isArray(locations) && locations.length > 1)) return undefined;
@@ -2849,10 +2852,16 @@ const toolFileRead = cachedRead((activity) => {
 	// An image read keeps its card: there is no text to show.
 	if (Array.isArray(detail.content) && JSON.stringify(detail.content).includes('"type":"image"')) return undefined;
 	let raw = typeof detail.output === "string" && detail.output ? detail.output : normalizeToolCode(toolContentText(detail.content));
-	// OpenCode wraps a read in <file>…</file> with a closing note after it.
-	if (agentRead) raw = raw.replace(/^<file>\n/, "").replace(/\n?<\/file>[\s\S]*$/, "");
-	// Read tools number their lines (Claude's `N→`, OpenCode's `0000N| `).
-	const lines = readFileLines(raw, { numbered: true });
+	// Claude Code appends its own notes to a read; they are not the file.
+	if (claudeRead) raw = raw.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, "");
+	// OpenCode wraps a read in <file>…</file> with a closing note after it. Only that
+	// outer envelope is taken off, up to its last closing tag: a `</file>` inside the
+	// file is text.
+	const envelope = agentRead && raw.startsWith("<file>\n") && raw.lastIndexOf("</file>") > 0;
+	if (envelope) raw = raw.slice("<file>\n".length, raw.lastIndexOf("</file>")).replace(/\n$/, "");
+	// Claude's Read (`N→`) and OpenCode's envelope (`0000N| `) number their lines; any
+	// other agent's read is the file as it is, so a TSV's leading numbers stay.
+	const lines = readFileLines(raw, { numbered: claudeRead || envelope });
 	if (!lines) return undefined;
 	// Claude's Read numbers every line it returns; anything else from it (a notice) keeps its card.
 	if (claudeRead && lines.lines.every((line) => line.no === undefined)) return undefined;
