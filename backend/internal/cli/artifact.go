@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/url"
 	"os"
-	"path"
 	"path/filepath"
 	"strings"
 	"text/tabwriter"
@@ -118,7 +117,7 @@ func (c *commandContext) artifactGet(ctx context.Context, out io.Writer, session
 		return usageError{errors.New("usage: ao artifact get <session> <path>")}
 	}
 	if output == "" {
-		output = path.Base(artifactPath)
+		output = filepath.Base(artifactPath)
 		if _, err := os.Lstat(output); err == nil {
 			return fmt.Errorf("%s already exists here; pass -o to choose where to save it", output)
 		}

@@ -790,7 +790,7 @@ func (c *commandContext) cloudArtifactFile(ctx context.Context, id, path string)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, account.root+access.FilesPrefix+(&url.URL{Path: path}).EscapedPath(), http.NoBody)
 	if err != nil {
-		return nil, errors.New("Orchestrator Cloud gave an unusable artifact address")
+		return nil, errors.New("the artifact address from Orchestrator Cloud is unusable")
 	}
 	resp, err := c.cloudClient().Do(req) // #nosec G704 -- the files address Orchestrator Cloud issued for this session.
 	if err != nil {
