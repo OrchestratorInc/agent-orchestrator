@@ -35,7 +35,8 @@ const DEFAULT_BRANCH_AUTO = "auto";
 
 const projectQueryKey = (id: string, hostId?: string) => hostId ? ["project", hostId, id] as const : ["project", id] as const;
 
-export type ProjectSettingsSection = "general" | "agents";
+/** "sandbox" exists only for Cloud projects. */
+export type ProjectSettingsSection = "general" | "agents" | "sandbox";
 export type ProjectSettingsSaveState = {
 	phase: "idle" | "pending" | "saving" | "saved" | "failed";
 	dirty?: boolean;
@@ -165,6 +166,7 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 		intakeEnabled: intake.enabled ?? false,
 		intakeRepo: intake.repo ?? "",
 		intakeAssignee: intake.assignee ?? "",
+		intakeLabel: intake.label ?? "",
 	};
 	const activeOrchestrator = newestActiveOrchestrator(workspace?.sessions ?? []);
 	const agentsQuery = useAgentReadinessQuery(true, hostId);
@@ -241,6 +243,7 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 							enabled: values.intakeEnabled,
 							repo: values.intakeRepo,
 							assignee: values.intakeAssignee,
+							label: values.intakeLabel,
 						},
 						config.trackerIntake,
 					),

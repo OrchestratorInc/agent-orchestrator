@@ -2,7 +2,6 @@ package session
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -12,6 +11,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 )
 
@@ -199,7 +199,7 @@ func sortWorkspaceTreeEntries(entries []WorkspaceTreeEntry) {
 func (s *Service) listWorkspaceProjectTree(ctx context.Context, rec domain.SessionRecord, project domain.ProjectRecord, dir string) (WorkspaceTree, error) {
 	rows, err := s.store.ListSessionWorktrees(ctx, rec.ID)
 	if err != nil {
-		return WorkspaceTree{}, fmt.Errorf("list workspace project rows: %w", err)
+		return WorkspaceTree{}, errors.Errorf("list workspace project rows: %w", err)
 	}
 	if len(rows) == 0 {
 		prs, err := s.workspaceComparePRs(ctx, rec.ID)

@@ -57,12 +57,41 @@ export interface CommandStep {
 const GENERIC_STEP: CommandStep = { done: "Ran command", live: "Running command", icon: "run" };
 
 /**
+ * Parsed once per activity: the timeline re-renders about once a second during a
+ * turn, and a run's rows, its header mark and its folding all ask for the same step.
+ * A new revision of an activity is a new object, so a cached step never goes stale.
+ */
+const commandSteps = new WeakMap<ConversationActivity, CommandStep>();
+
+export function activityCommandStep(activity: ConversationActivity): CommandStep {
+	let step = commandSteps.get(activity);
+	if (!step) {
+		step = describeActivityCommandStep(activity);
+		commandSteps.set(activity, step);
+	}
+	return step;
+}
+
+/**
  * The step a command activity shows. Codex reports a web search as a command with
  * no command line, only a summary, so that case is read from the summary.
  */
-export function activityCommandStep(activity: ConversationActivity): CommandStep {
+function describeActivityCommandStep(activity: ConversationActivity): CommandStep {
 	const command = ranCommand(activity.detail);
-	if (command) return withCommandTitle(describeCommandStep(command), command);
+	if (command) {
+		const step = namedCommandStep(command);
+		// `for s in 1 2; do ao session get app-$s; done` names "app-$s", which no
+		// step acted on. Claude Code sends its own description of the call; that
+		// says what happened, so it names the row instead.
+		// What expands is read from the command as written: unwrapping `bash -lc "…"` also
+		// drops the outer quotes that expand `$s` before the script's own quotes apply.
+		const written = activity.detail?.rawCommand?.trim() || activity.detail?.command?.trim() || command;
+		if (!isUnexpanded(step.target, written)) return withCommandTitle(step, command);
+		const input = activity.detail?.input;
+		const description = isRecord(input) && typeof input.description === "string" ? input.description.trim() : "";
+		const named = description ? { done: description, live: description, icon: step.icon } : withoutUnexpandedTarget(step, written);
+		return withCommandTitle(named, command);
+	}
 
 	const title = activity.summary.trim();
 	const summary = title.replace(/^`+|`+$/g, "");
@@ -127,7 +156,7 @@ export function unwrapShellCommand(command: string): string {
 }
 
 /** Programs that only steer or narrate a file step: they neither make one nor stop one. */
-const FILE_STEP_NOISE = new Set(["cd", "pushd", "popd", "export", "set", "unset", "true", ":", "echo", "printf", "pwd", "wc", "sort", "uniq", "cut", "tr", "xargs", "sleep"]);
+const FILE_STEP_NOISE = new Set(["cd", "pushd", "popd", "export", "set", "unset", "true", ":", "echo", "printf", "pwd", "wc", "sort", "uniq", "cut", "tr", "sleep"]);
 const FILE_STEP_READERS = new Set(["cat", "bat", "batcat", "nl", "less", "more", "tac", "head", "tail"]);
 const FILE_STEP_SEARCHERS = new Set(["grep", "egrep", "fgrep", "rgrep", "rg", "ag", "ack", "fd", "fdfind"]);
 /** Flags whose next word is a value, not the file or folder a reader or lister names. */
@@ -172,6 +201,8 @@ export function isFileStepCommand(command: string): boolean {
 				continue;
 			}
 			if (FILE_STEP_SEARCHERS.has(binary) || binary === "tee") {
+				// `fd -x rm` runs a command on each match: that is the step, not the search.
+				if ((binary === "fd" || binary === "fdfind") && args.some((arg) => /^(?:-x|-X|--exec|--exec-batch)(?:=|$)/.test(arg))) return false;
 				fileStep = true;
 				continue;
 			}
@@ -279,6 +310,94 @@ export function pastTenseHoldsOnFailure(step: Pick<CommandStep, "done">): boolea
 
 /** Name one shell command line. Anything unrecognized becomes "Ran <program>". */
 export function describeCommandStep(command: string): CommandStep {
+	return withoutUnexpandedTarget(namedCommandStep(command), command);
+}
+
+/**
+ * `ao session get app-$s` in a loop checks app-13, app-14 and so on, never a
+ * session called "app-$s", so the row does not name one. The command is named
+ * again with every word the shell would expand left empty, which gives each
+ * step its own label for no target: "Checked session", "Read file", "Previewed
+ * the page".
+ */
+function withoutUnexpandedTarget(step: CommandStep, command: string): CommandStep {
+	if (!isUnexpanded(step.target, command)) return step;
+	// `bash -lc 'grep "$PATTERN" src'`: the variable is in the script, so that is what is named again.
+	const inline = inlineScript(command);
+	if (inline !== undefined && !expandsInShell(command)) return withoutUnexpandedTarget(step, inline);
+	// `FOO=$BAR grep …` keeps `FOO=` so the assignment is still skipped, not read as the program.
+	const blankWord = (word: string) => /^[A-Za-z_][A-Za-z0-9_]*=/.exec(word)?.[0].concat('""') ?? '""';
+	const blank = namedCommandStep(command.replace(SHELL_TOKENS, (word) => (OPERATORS.has(word) || !expandsInShell(word) ? word : blankWord(word))));
+	// The same step, now naming nothing the shell had yet to expand. Every git step
+	// shares an icon, so the verb is compared: `git checkout -b ""` reads as a switch.
+	const verb = (each: CommandStep) => each.done.split(" ")[0];
+	if (verb(blank) === verb(step) && blank.icon === step.icon && !isUnexpanded(blank.target, command)) {
+		// `cp "$a" "$b"` leaves " → " and `rm "$a" b.txt` ", b.txt": a target with an empty side names nothing whole.
+		const whole = (text: string | undefined) => !text || text.split(/ → |, /).every((part) => part.trim() !== "");
+		return blank.target && whole(blank.target) && whole(blank.targetTitle) ? blank : untargeted(blank);
+	}
+	return untargeted(step);
+}
+
+/** A step with its target dropped, worded so it does not end waiting for one. */
+function untargeted(step: CommandStep): CommandStep {
+	const { target: _target, targetTitle: _title, ...rest } = step;
+	const label = NO_TARGET_LABELS[rest.done];
+	return label ? { ...rest, done: label[0], live: label[1] } : rest;
+}
+
+/** Labels that name a target ("Appended to", "Read") and their wording without one. */
+const NO_TARGET_LABELS: Partial<Record<string, [done: string, live: string]>> = {
+	"Appended to": ["Appended to file", "Appending to file"],
+	Wrote: ["Wrote file", "Writing file"],
+	Edited: ["Edited file", "Editing file"],
+	Read: ["Read file", "Reading file"],
+	Listed: ["Listed files", "Listing files"],
+	"Searched for": ["Searched files", "Searching files"],
+	"Searched the web for": ["Searched the web", "Searching the web"],
+	"Looked for": ["Looked for a file", "Looking for a file"],
+	"Checked for": ["Checked for a command", "Checking for a command"],
+	"Changed permissions on": ["Changed permissions", "Changing permissions"],
+	"Switched to": ["Switched branch", "Switching branch"],
+	Previewed: ["Previewed the page", "Previewing the page"],
+	Opened: ["Opened a page", "Opening a page"],
+	Started: ["Started a session", "Starting a session"],
+	Ran: ["Ran command", "Running command"],
+};
+
+/** Whether the shell expands something in this text: not inside single quotes, not escaped. */
+function expandsInShell(text: string): boolean {
+	const unquoted = text.replace(/"(?:\\.|[^"\\])*"|'[^']*'/g, (quoted) => (quoted.startsWith("'") ? "" : quoted));
+	return hasShellExpansion(unquoted.replace(/\\./g, ""));
+}
+
+/**
+ * Whether a step's target is text the shell expands when the command runs. Inside
+ * single quotes `$s` is literal, so `ao session get 'app-$s'` names its session.
+ */
+function isUnexpanded(target: string | undefined, command: string): boolean {
+	if (!target || !hasShellExpansion(target)) return false;
+	// The outer shell expands first: `bash -lc "ao session get 'app-$s'"` expands `$s`
+	// before the inner quotes are read, while `\$s` and single-quoted text stay literal.
+	if (expandsInShell(command)) return true;
+	// `bash -c 'ao session get app-$s'` runs its quoted script as shell code, where `$s` expands.
+	const inline = inlineScript(command);
+	return inline !== undefined && isUnexpanded(target, inline);
+}
+
+/** The script of a `bash -c` / `-lc` / `-ic` command, when it is not the command itself. */
+function inlineScript(command: string): string | undefined {
+	const segment = mainSegment(command);
+	const inline = segment && SHELLS.has(segment.binary) ? flagValue(segment.args, ["-c", "-lc", "-ic"]) : undefined;
+	return inline !== command ? inline : undefined;
+}
+
+/** A word the shell would still expand: `$s`, `${name}`, `$(cmd)`, `$1`, `$$`, a backtick. */
+function hasShellExpansion(value: string): boolean {
+	return /\$[A-Za-z_{(0-9@*#?!$-]|`/.test(value);
+}
+
+function namedCommandStep(command: string): CommandStep {
 	const lookup = conditionalFileLookup(command);
 	if (lookup) return { done: "Looked for", live: "Looking for", target: lookup, icon: "search" };
 	const step = describeKnownCommand(command);
@@ -1261,13 +1380,14 @@ function scanLine(text: string, open: string | undefined): { text: string; quote
 type Word = { text: string; operator?: boolean; quoted?: boolean };
 
 const OPERATORS = new Set(["&&", "||", "|", ";", "&", "(", ")"]);
+// A word runs until whitespace or an operator; quoted text and `$(...)` stay in one
+// word, and `2>&1` and `&>` stay whole so their `&` is not read as "run in the
+// background".
+const SHELL_TOKENS = /&&|\|\||&>>?|[|;&()]|(?:"(?:\\.|[^"\\])*"|'[^']*'|\$\((?:[^()]|\([^()]*\))*\)|>&\d*|[^\s|;&()"'])+/g;
 
 function tokenize(line: string): Word[] {
 	const words: Word[] = [];
-	// A word runs until whitespace or an operator; quoted text and `$(...)` stay in one
-	// word, and `2>&1` and `&>` stay whole so their `&` is not read as "run in the
-	// background".
-	for (const raw of line.match(/&&|\|\||&>>?|[|;&()]|(?:"(?:\\.|[^"\\])*"|'[^']*'|\$\((?:[^()]|\([^()]*\))*\)|>&\d*|[^\s|;&()"'])+/g) ?? []) {
+	for (const raw of line.match(SHELL_TOKENS) ?? []) {
 		if (OPERATORS.has(raw)) words.push({ text: raw, operator: true });
 		// A word that opens with a quote is literal text: `">"` is a pattern, not a redirect.
 		else words.push({ text: unquote(raw), quoted: /^["']/.test(raw) });

@@ -2,6 +2,7 @@ package automation
 
 import (
 	"context"
+	"log/slog"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -11,11 +12,12 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 )
 
 const (
 	maxDisplayNameRunes = 120
-	maxPromptBytes      = 4096
+	maxPromptBytes      = 100 << 10
 )
 
 // Store is the persistence surface needed for definition management.
@@ -38,6 +40,7 @@ type Deps struct {
 	// Spawner is the existing daemon session service; automations do not add a
 	// second launch path.
 	Spawner SessionSpawner
+	Logger  *slog.Logger
 	Clock   func() time.Time
 	NewID   func() string
 }
@@ -47,6 +50,7 @@ type Service struct {
 	store     Store
 	telemetry ports.EventSink
 	spawner   SessionSpawner
+	logger    *slog.Logger
 	clock     func() time.Time
 	newID     func() string
 	kick      chan struct{}
@@ -60,7 +64,10 @@ func New(deps Deps) *Service {
 	if deps.NewID == nil {
 		deps.NewID = uuid.NewString
 	}
-	return &Service{store: deps.Store, telemetry: deps.Telemetry, spawner: deps.Spawner, clock: deps.Clock, newID: deps.NewID, kick: make(chan struct{}, 1)}
+	if deps.Logger == nil {
+		deps.Logger = slog.Default()
+	}
+	return &Service{store: deps.Store, telemetry: deps.Telemetry, spawner: deps.Spawner, logger: deps.Logger, clock: deps.Clock, newID: deps.NewID, kick: make(chan struct{}, 1)}
 }
 
 // CreateInput is the validated user intent for one recurring definition.
@@ -85,6 +92,7 @@ type CreateInput struct {
 	HookSignatureHeader string
 	HookFilters         []string
 	HookDedupeKey       string
+	ContinueSession     *bool
 }
 
 // UpdateInput distinguishes omitted fields from explicit false/empty values.
@@ -107,6 +115,7 @@ type UpdateInput struct {
 	HookSignatureHeader *string
 	HookFilters         *[]string
 	HookDedupeKey       *string
+	ContinueSession     *bool
 }
 
 // Create validates, canonicalizes, and persists an automation definition.
@@ -145,13 +154,16 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Automat
 	}
 	prompt := strings.TrimSpace(input.Prompt)
 	if prompt == "" || len(prompt) > maxPromptBytes {
-		return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_PROMPT", "Automation prompt must be between 1 and 4096 bytes", nil)
+		return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_PROMPT", "Automation prompt must be between 1 byte and 100 KiB", nil)
 	}
 	if input.Kind != domain.KindWorker && input.Kind != domain.KindOrchestrator {
 		return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_KIND", "Automation kind must be worker or orchestrator", nil)
 	}
 	if input.Harness != "" && !input.Harness.IsKnown() {
 		return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_HARNESS", "Unknown automation harness", nil)
+	}
+	if err := checkEffort(input.Harness, input.Effort); err != nil {
+		return domain.Automation{}, err
 	}
 	now := s.clock().UTC()
 	schedule := Schedule{NextRunAt: now}
@@ -175,6 +187,9 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Automat
 		input.HookSignatureHeader = strings.TrimSpace(input.HookSignatureHeader)
 		if err := validateHook(input.HookSecret, input.HookSignatureHeader, input.HookFilters, input.HookDedupeKey); err != nil {
 			return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_HOOK", err.Error(), nil)
+		}
+		if len(prompt) > maxHookPromptBytes {
+			return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_PROMPT", "A prompt for an automation that runs when called must be 64 KiB or fewer", nil)
 		}
 		hookKey = newHookKey()
 	default:
@@ -209,6 +224,7 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Automat
 		HookSignatureHeader: input.HookSignatureHeader,
 		HookFilters:         input.HookFilters,
 		HookDedupeKey:       input.HookDedupeKey,
+		ContinueSession:     input.ContinueSession != nil && *input.ContinueSession,
 	}
 	created, err := s.store.CreateAutomation(ctx, rec)
 	if err != nil {
@@ -325,7 +341,7 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 	if input.Prompt != nil {
 		rec.Prompt = strings.TrimSpace(*input.Prompt)
 		if rec.Prompt == "" || len(rec.Prompt) > maxPromptBytes {
-			return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_PROMPT", "Automation prompt must be between 1 and 4096 bytes", nil)
+			return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_PROMPT", "Automation prompt must be between 1 byte and 100 KiB", nil)
 		}
 	}
 	if input.Kind != nil {
@@ -357,11 +373,20 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 	}
 	if input.Effort != nil {
 		rec.Effort = strings.TrimSpace(*input.Effort)
+		// Check against the harness the update leaves. A harness change without
+		// an effort clears it above, and an update that leaves effort alone
+		// keeps a stored value as it is, so renaming never starts failing.
+		if err := checkEffort(rec.Harness, rec.Effort); err != nil {
+			return domain.Automation{}, err
+		}
 	}
 	now := s.clock().UTC()
 	scheduleChanged := input.RRule != nil || input.Cron != nil || input.Timezone != nil
 	hookChanged := input.HookSecret != nil || input.HookSignatureHeader != nil || input.HookFilters != nil || input.HookDedupeKey != nil
 	called := rec.Trigger == domain.AutomationTriggerCall
+	if called && len(rec.Prompt) > maxHookPromptBytes {
+		return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_PROMPT", "A prompt for an automation that runs when called must be 64 KiB or fewer", nil)
+	}
 	if called && scheduleChanged {
 		return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_SCHEDULE", "An automation that runs when called has no schedule", nil)
 	}
@@ -406,6 +431,9 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 		}
 		rec.RRuleText, rec.Timezone, rec.NextRunAt = schedule.RRuleText, schedule.Timezone, schedule.NextRunAt
 	}
+	if input.ContinueSession != nil {
+		rec.ContinueSession = *input.ContinueSession
+	}
 	if input.Enabled != nil {
 		wasEnabled := rec.Enabled
 		rec.Enabled = *input.Enabled
@@ -426,6 +454,18 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 		return domain.Automation{}, apierr.NotFound("AUTOMATION_NOT_FOUND", "Unknown automation")
 	}
 	return s.Get(ctx, id)
+}
+
+// checkEffort refuses, before it is saved, an effort that every run would fail
+// to launch with, using the spawn's own offline checks and error code. Levels
+// only the model catalog or the agent's CLI can judge, an effort with no
+// harness set (the project default decides at run time), and the model id are
+// left for the run to check.
+func checkEffort(harness domain.AgentHarness, effort string) error {
+	if err := sessionmanager.CheckEffortOffline(harness, effort); err != nil {
+		return apierr.Invalid("UNSUPPORTED_EFFORT", err.Error(), nil)
+	}
+	return nil
 }
 
 // validateScratchpad holds a Scratchpad automation, one with no project, to the

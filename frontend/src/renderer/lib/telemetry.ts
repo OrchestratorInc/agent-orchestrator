@@ -2,9 +2,14 @@ import type posthogModule from "posthog-js/dist/module.full.no-external";
 import { setAnalyticsOptedOut } from "./analytics-opt-out";
 import { aoBridge } from "./bridge";
 import {
+	ARTIFACT_LINK_ACCESSES,
 	ARTIFACT_LINK_COPY_SURFACES,
 	ARTIFACT_PUBLISH_BLOCKS,
 	ARTIFACT_PUBLISH_FAILURES,
+	ARTIFACT_RECENT_OPEN_FAILURES,
+	ARTIFACT_RECENT_OWNERS,
+	ARTIFACT_RECENT_REMOVE_ACTIONS,
+	ARTIFACT_RECENT_SOURCES,
 	ARTIFACT_SESSION_SCOPES,
 	ARTIFACT_SIGN_IN_PROMPT_REASONS,
 } from "./artifact-telemetry";
@@ -418,12 +423,17 @@ export async function identifyCloudUser(user: { id: string; email: string }): Pr
 	// Switching accounts without a sign-out: never layer B onto A's person.
 	if (identifiedId !== null && identifiedId !== user.id) posthog.reset();
 	registerBaseProperties();
-	posthog.identify(user.id, {
+	const personProperties = {
 		email: user.email,
 		ao_cloud_user_id: user.id,
 		...(githubLogin ? { github_login: githubLogin } : {}),
 		...cloudPlanPersonProperties(),
-	});
+	};
+	const firstAppVersion = telemetryContext.first_app_version;
+	// Set once and never overwritten, so the person keeps the release the
+	// install started on even after it updates.
+	if (typeof firstAppVersion === "string") posthog.identify(user.id, personProperties, { first_app_version: firstAppVersion });
+	else posthog.identify(user.id, personProperties);
 	identifiedId = user.id;
 	identifyCalledFor = user.id;
 	linkPendingWebVisitor(user.id);
@@ -851,8 +861,8 @@ const AUTOMATION_PROMPT_LENGTH_BUCKET_SET = new Set(["xs", "s", "m", "l", "xl"])
 
 /**
  * Coarse size of an automation prompt, never the prompt itself. Measured in
- * bytes because that is what the daemon's 4096 cap counts; counting UTF-16
- * units instead would compress the bands for non-Latin prompts.
+ * bytes: counting UTF-16 units instead would compress the bands for
+ * non-Latin prompts.
  */
 export function automationPromptLengthBucket(prompt: string): string {
 	const length = new TextEncoder().encode(prompt).length;
@@ -1099,6 +1109,27 @@ function sanitizeArtifactProperties(event: string, properties?: TelemetryPropert
 		case "ao.artifacts.link_copied":
 			candidates = { surface: oneOf(properties?.surface, ARTIFACT_LINK_COPY_SURFACES) };
 			break;
+		case "ao.artifacts.recent_recorded":
+			candidates = {
+				source: oneOf(properties?.source, ARTIFACT_RECENT_SOURCES),
+				access: oneOf(properties?.access, ARTIFACT_LINK_ACCESSES),
+				evicted: flag(properties?.evicted),
+			};
+			break;
+		case "ao.artifacts.recent_opened":
+			candidates = { owner: oneOf(properties?.owner, ARTIFACT_RECENT_OWNERS) };
+			break;
+		case "ao.artifacts.recent_open_failed":
+			candidates = { reason: oneOf(properties?.reason, ARTIFACT_RECENT_OPEN_FAILURES) };
+			break;
+		case "ao.artifacts.recent_removed": {
+			const count = properties?.count;
+			candidates = {
+				action: oneOf(properties?.action, ARTIFACT_RECENT_REMOVE_ACTIONS),
+				count: typeof count === "number" && Number.isInteger(count) && count >= 0 && count <= 100 ? count : undefined,
+			};
+			break;
+		}
 		// sign_in_clicked and unpublished carry no properties.
 	}
 	const safe: TelemetryProperties = {};
@@ -1229,6 +1260,10 @@ export async function sanitizeRendererProperties(
 		case "ao.artifacts.publish_blocked":
 		case "ao.artifacts.link_copied":
 		case "ao.artifacts.unpublished":
+		case "ao.artifacts.recent_recorded":
+		case "ao.artifacts.recent_opened":
+		case "ao.artifacts.recent_open_failed":
+		case "ao.artifacts.recent_removed":
 			Object.assign(safe, sanitizeArtifactProperties(event, properties));
 			break;
 		case "ao.session_imports.offer_shown":
@@ -1580,6 +1615,9 @@ export async function initTelemetry(): Promise<boolean> {
 		installTimestampMs = bootstrap.installTimestampMs;
 		if (bootstrap.daysSinceInstall !== undefined) telemetryContext.days_since_install = bootstrap.daysSinceInstall;
 		if (bootstrap.lifetimeSessions !== undefined) telemetryContext.lifetime_sessions = bootstrap.lifetimeSessions;
+		// The release this install started on; unlike app_version it does not
+		// move on update. Same property and value the daemon stamps.
+		if (bootstrap.firstAppVersion) telemetryContext.first_app_version = bootstrap.firstAppVersion;
 		posthog = await loadPostHog();
 		// Loading the SDK is asynchronous; an opt-out in that gap must prevent
 		// both SDK initialization and the unconditional opt-in below.
