@@ -1,0 +1,51 @@
+[
+  {
+    "event": "ao.cli.invoked",
+    "properties": {
+      "command": "open",
+      "command_path": "ao browser open",
+      "actor_type": "user"
+    }
+  },
+  {
+    "event": "ao.cli.active",
+    "properties": {
+      "command": "open",
+      "command_path": "ao browser open",
+      "actor_type": "user",
+      "channel": "cli"
+    }
+  },
+  {
+    "event": "ao.cli.invoked",
+    "properties": {
+      "command": "snapshot",
+      "command_path": "ao browser snapshot",
+      "actor_type": "user"
+    }
+  },
+  {
+    "event": "ao.cli.invoked",
+    "properties": {
+      "command": "click",
+      "command_path": "ao browser click",
+      "actor_type": "user"
+    }
+  },
+  {
+    "event": "ao.cli.invoked",
+    "properties": {
+      "command": "tabs",
+      "command_path": "ao browser tabs",
+      "actor_type": "user"
+    }
+  },
+  {
+    "event": "ao.cli.invoked",
+    "properties": {
+      "command": "sha256:e99f7ff1ebb40a91",
+      "command_path": "sha256:e4739c98c1df73f5",
+      "actor_type": "user"
+    }
+  }
+]

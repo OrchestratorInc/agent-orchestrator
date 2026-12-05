@@ -1,0 +1,39 @@
+[
+  {
+    "event": "ao.usage.browser_tool_switch",
+    "properties": {
+      "active_days": 1,
+      "after_ao_browser": true,
+      "ao_version": "0.15.3",
+      "app_version": "0.15.3",
+      "arch": "arm64",
+      "client": "cli",
+      "count": 1,
+      "days_since_install": 0,
+      "default_agent": "claude-code",
+      "experiment_cohort": 40,
+      "family": "playwright_script",
+      "first_app_version": "0.15.3",
+      "github_actor": "<redacted>",
+      "harness": "claude-code",
+      "install_age_days": 0,
+      "install_id": "<redacted>",
+      "install_source": "dev",
+      "installed_at": "2026-12-05",
+      "is_ci": false,
+      "is_container": false,
+      "is_signed_in": false,
+      "kind": "worker",
+      "level": "info",
+      "lifetime_sessions": 2,
+      "platform": "darwin",
+      "project_telemetry_id": "<redacted>",
+      "release_channel": "stable",
+      "session_telemetry_id": "<redacted>",
+      "source": "daemon",
+      "telemetry_schema_version": 3,
+      "tenure": "d0",
+      "version_channel": "stable"
+    }
+  }
+]

@@ -1,0 +1,166 @@
+[
+  {
+    "event": "ao.ui.usage_summary",
+    "properties": {
+      "distinct_id": "<redacted>",
+      "experiment_cohort": 40,
+      "arch": "arm64",
+      "install_source": "dev",
+      "installed_at": "2026-12-05",
+      "is_ci": false,
+      "is_container": false,
+      "client": "desktop",
+      "app_version": "0.15.3",
+      "ao_version": "0.15.3",
+      "platform": "darwin",
+      "release_channel": "stable",
+      "version_channel": "stable",
+      "build_mode": "dev",
+      "telemetry_schema_version": 3,
+      "days_since_install": 0,
+      "first_app_version": "0.15.3",
+      "surface": "renderer",
+      "lifetime_sessions": 1,
+      "github_actor": "<redacted>",
+      "cloud_plan": "none",
+      "cloud_paid": false,
+      "cloud_trial": false,
+      "measurement_schema_version": 2,
+      "window_duration_seconds": 2946,
+      "active_seconds": 267,
+      "click_count": 8,
+      "browser_user_navigation_addressbar_count": 2,
+      "browser_user_navigation_link_count": 1,
+      "browser_agent_navigation_count": 2,
+      "browser_user_tab_new_count": 1,
+      "browser_devtools_open_count": 1,
+      "window_id": "<redacted>",
+      "flush_reason": "interval",
+      "surfaces": [
+        {
+          "surface": "topbar",
+          "visible_seconds": 1,
+          "open_count": 4
+        },
+        {
+          "surface": "sidebar",
+          "visible_seconds": 262,
+          "open_count": 3
+        },
+        {
+          "surface": "chat",
+          "open_count": 1
+        },
+        {
+          "surface": "composer",
+          "open_count": 1
+        },
+        {
+          "surface": "inspector_summary",
+          "open_count": 1
+        },
+        {
+          "surface": "inspector_browser",
+          "open_count": 1
+        }
+      ],
+      "controls": [
+        {
+          "control_id": "sidebar.project_toggle",
+          "click_count": 1
+        },
+        {
+          "control_id": "sidebar.session_row",
+          "click_count": 1
+        },
+        {
+          "control_id": "topbar.inspector",
+          "click_count": 1
+        },
+        {
+          "control_id": "inspector.tab_browser",
+          "click_count": 1
+        },
+        {
+          "control_id": "tab.select",
+          "click_count": 1
+        }
+      ],
+      "is_signed_in": false,
+      "install_id": "<redacted>",
+      "token": "phc_local_e2e_stub"
+    }
+  },
+  {
+    "event": "ao.ui.usage_summary",
+    "properties": {
+      "distinct_id": "<redacted>",
+      "experiment_cohort": 40,
+      "arch": "arm64",
+      "install_source": "dev",
+      "installed_at": "2026-12-05",
+      "is_ci": false,
+      "is_container": false,
+      "client": "desktop",
+      "app_version": "0.15.3",
+      "ao_version": "0.15.3",
+      "platform": "darwin",
+      "release_channel": "stable",
+      "version_channel": "stable",
+      "build_mode": "dev",
+      "telemetry_schema_version": 3,
+      "days_since_install": 0,
+      "lifetime_sessions": 3,
+      "first_app_version": "0.15.3",
+      "surface": "renderer",
+      "github_actor": "<redacted>",
+      "cloud_plan": "none",
+      "cloud_paid": false,
+      "cloud_trial": false,
+      "measurement_schema_version": 2,
+      "window_duration_seconds": 2447,
+      "active_seconds": 55,
+      "click_count": 4,
+      "browser_user_navigation_addressbar_count": 2,
+      "browser_user_navigation_link_count": 1,
+      "browser_agent_navigation_count": 1,
+      "browser_device_preset_change_count": 1,
+      "window_id": "<redacted>",
+      "flush_reason": "interval",
+      "surfaces": [
+        {
+          "surface": "sidebar",
+          "visible_seconds": 53,
+          "open_count": 1
+        },
+        {
+          "surface": "topbar",
+          "visible_seconds": 53,
+          "open_count": 1
+        },
+        {
+          "surface": "chat",
+          "visible_seconds": 53
+        },
+        {
+          "surface": "composer",
+          "visible_seconds": 53
+        },
+        {
+          "surface": "inspector_browser",
+          "visible_seconds": 53,
+          "focused_seconds": 27
+        }
+      ],
+      "controls": [
+        {
+          "control_id": "tab.select",
+          "click_count": 1
+        }
+      ],
+      "is_signed_in": false,
+      "install_id": "<redacted>",
+      "token": "phc_local_e2e_stub"
+    }
+  }
+]
