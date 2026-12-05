@@ -840,6 +840,10 @@ func (c *conversation) processUpdate(params acpsdk.SessionNotification) error {
 		c.completeProviderFailure(turnID, emit)
 		c.settleFinishedCompaction(emit)
 	}
+	// History replay ends nothing early, so replayed event identities stay the same.
+	inTurn := turnID != "" && cycle == nil && !replaying
+	var ended []endedText
+	var reopened []ports.ChatEvent
 	switch {
 	case update.AgentMessageChunk != nil:
 		if c.steerAcknowledgement(turnID, contentText(update.AgentMessageChunk.Content)) {
@@ -873,6 +877,12 @@ func (c *conversation) processUpdate(params acpsdk.SessionNotification) error {
 			// A steer goes to the parent turn, so a subagent's reply stays one
 			// message.
 			id := c.providerItemID(segmentedMessageID(update.AgentMessageChunk.MessageId, "assistant", itemTurn, 0))
+			follows, opensAgain := c.followTextItem(inTurn, parentToolUseID(update.AgentMessageChunk.Meta),
+				textItem{itemNested, id}, agentNamedItem(update.AgentMessageChunk.MessageId))
+			ended = append(ended, follows...)
+			if opensAgain {
+				reopened = append(reopened, nestedMessageStartedEvent(turnID, id, parentID))
+			}
 			existed, late := c.appendItemText(cycle, itemNested, id, parentID, delta)
 			defer c.emitSettledCycle(late)
 			detail, _ := json.Marshal(map[string]any{"parentProviderItemId": parentID, "nestedAgent": true})
@@ -887,6 +897,9 @@ func (c *conversation) processUpdate(params acpsdk.SessionNotification) error {
 		}
 		c.sealUnnamed(cycle, turnID, false, true, emit)
 		id := c.resolveStreamItemID(cycle, turnID, itemTurn, itemMessage, update.AgentMessageChunk.MessageId, emit)
+		// A reopened message needs no start event: the store re-streams it on the delta.
+		follows, _ := c.followTextItem(inTurn, "", textItem{itemMessage, id}, agentNamedItem(update.AgentMessageChunk.MessageId))
+		ended = append(ended, follows...)
 		_, late := c.appendItemText(cycle, itemMessage, id, "", delta)
 		defer c.emitSettledCycle(late)
 		emit(ports.ChatEvent{Kind: ports.ChatEventMessageDelta, ProviderTurnID: turnID, ProviderItemID: id, Delta: delta})
@@ -903,6 +916,13 @@ func (c *conversation) processUpdate(params acpsdk.SessionNotification) error {
 		}
 		c.sealUnnamed(cycle, turnID, true, false, emit)
 		id := c.resolveStreamItemID(cycle, turnID, itemTurn, itemThought, update.AgentThoughtChunk.MessageId, emit)
+		// A subagent's reasoning is a top-level row but belongs to the subagent's stream.
+		follows, opensAgain := c.followTextItem(inTurn, parentToolUseID(update.AgentThoughtChunk.Meta),
+			textItem{itemThought, id}, agentNamedItem(update.AgentThoughtChunk.MessageId))
+		ended = append(ended, follows...)
+		if opensAgain {
+			reopened = append(reopened, reasoningStartedEvent(turnID, id))
+		}
 		existed, late := c.appendItemText(cycle, itemThought, id, "", delta)
 		defer c.emitSettledCycle(late)
 		if !existed {
@@ -920,6 +940,11 @@ func (c *conversation) processUpdate(params acpsdk.SessionNotification) error {
 		c.tools[tool.id] = tool
 		c.mu.Unlock()
 		c.observeBackgroundTool(tool)
+		ended = append(ended, c.endTextItem(inTurn, parentToolUseID(update.ToolCall.Meta))...)
+		if toolTerminal(tool.status) {
+			// A subagent's output ends with the tool call it runs under.
+			ended = append(ended, c.endTextItem(inTurn, tool.id)...)
+		}
 		emit(c.toolEvent(turnID, tool, toolTerminal(tool.status)))
 		c.emitDiffs(turnID, tool.id, tool.content, emit)
 		c.observeRecordedLaunch(tool)
@@ -938,6 +963,9 @@ func (c *conversation) processUpdate(params acpsdk.SessionNotification) error {
 				ProviderItemID: c.providerItemID(tool.id), Delta: delta})
 		}
 		c.observeBackgroundTool(tool)
+		if toolTerminal(tool.status) {
+			ended = append(ended, c.endTextItem(inTurn, tool.id)...)
+		}
 		emit(c.toolEvent(turnID, tool, toolTerminal(tool.status)))
 		c.emitDiffs(turnID, tool.id, tool.content, emit)
 		c.observeRecordedLaunch(tool)
@@ -945,6 +973,7 @@ func (c *conversation) processUpdate(params acpsdk.SessionNotification) error {
 		c.noteAnnouncedLaunch(tool, turnID)
 	case update.Plan != nil:
 		plan := normalizePlan(update.Plan.Entries)
+		ended = append(ended, c.endTextItem(inTurn, parentToolUseID(update.Plan.Meta))...)
 		plan.SpansTurns = c.plansSpanTurns
 		emit(ports.ChatEvent{Kind: ports.ChatEventPlanUpdated, ProviderTurnID: turnID, Plan: plan})
 	case update.SessionInfoUpdate != nil:
@@ -996,6 +1025,11 @@ func (c *conversation) processUpdate(params acpsdk.SessionNotification) error {
 		}
 		c.trackClaudeRateLimit(update.UsageUpdate.Meta, time.Now())
 	}
+	// After this update's own events, so a replayed frame keeps its journaled event indices.
+	for _, event := range reopened {
+		emit(event)
+	}
+	c.completeEndedText(turnID, ended, emit)
 	return nil
 }
 
@@ -1034,6 +1068,7 @@ func (c *conversation) resetTurnItemsLocked() {
 	c.openUnnamedThought = ""
 	c.thoughts = make(map[string]string)
 	c.nestedMessages = make(map[string]nestedMessageState)
+	c.textStreams, c.settledText = nil, nil
 	c.tools = make(map[string]*toolState)
 }
 
