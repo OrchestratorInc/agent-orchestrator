@@ -4787,6 +4787,24 @@ describe("agent browser runtime", () => {
 
 		expect(addChildView).toHaveBeenCalledWith(views[2], 0);
 		expect(views[2].setBounds).not.toHaveBeenCalledWith({ x: 10, y: 20, width: 320, height: 240 });
+		// Must park offscreen BEFORE moving back above the shell, so the primed
+		// (0, 0, 1280x720) view never flashes on top of the app window.
+		const primeUnderOrder = addChildView.mock.invocationCallOrder[
+			addChildView.mock.calls.findIndex(([v, idx]) => v === views[2] && idx === 0)
+		]!;
+		const raiseCallIdx = addChildView.mock.calls.findIndex(
+			([v, idx], i) => v === views[2] && idx === undefined && addChildView.mock.invocationCallOrder[i]! > primeUnderOrder,
+		);
+		expect(raiseCallIdx).toBeGreaterThan(-1);
+		const raiseOrder = addChildView.mock.invocationCallOrder[raiseCallIdx]!;
+		const parkCallIdx = views[2].setBounds.mock.calls.findIndex(
+			([rect], i) =>
+				(rect as { x: number; y: number }).x <= -10_000 &&
+				(rect as { x: number; y: number }).y <= -10_000 &&
+				views[2].setBounds.mock.invocationCallOrder[i]! > primeUnderOrder,
+		);
+		expect(parkCallIdx).toBeGreaterThan(-1);
+		expect(views[2].setBounds.mock.invocationCallOrder[parkCallIdx]!).toBeLessThan(raiseOrder);
 	});
 
 	it("parks a priming agent tab at once when the person picks another tab", async () => {

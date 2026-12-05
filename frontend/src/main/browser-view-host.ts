@@ -1485,6 +1485,12 @@ export function createBrowserViewHost(
       }
       entry.painted = true;
       const open = session.tabs.get(entry.tabId) === entry;
+      const onScreen = open && isTabOnScreen(session, entry);
+      // Park offscreen before re-adding above the shell so a backgrounded tab
+      // never flashes at (0, 0) on top of the window for a frame.
+      if (open && !onScreen) {
+        entry.view.setBounds(parked);
+      }
       // Back above the shell, where every tab's view lives, also when the
       // person brought it forward meanwhile.
       if (underShell && open) {
@@ -1492,7 +1498,9 @@ export function createBrowserViewHost(
         options.onNativeViewAdded?.();
       }
       // The person may have brought it forward, or closed it, meanwhile.
-      if (!open || isTabOnScreen(session, entry)) return;
+      if (!open || onScreen) return;
+      startKeepalive(entry);
+      return;
     }
     entry.view.setBounds(parked);
     startKeepalive(entry);
