@@ -13,6 +13,7 @@ import {
 	QUICK_DETAILS_RESERVE_PX,
 	SessionQuickDetailsFloatingPanel,
 	SessionQuickDetailsPanel,
+	quickChecksRingArcs,
 	SessionQuickDetailsTrigger,
 } from "./SessionQuickDetails";
 import { TooltipProvider } from "./ui/tooltip";
@@ -359,11 +360,36 @@ describe("SessionQuickDetailsPanel", () => {
 		expect(titled.querySelector("[data-quick-row-label] .session-title .session-title-track")).toHaveTextContent("Fix sidebar shortcuts");
 		expect(titled.querySelector("[data-quick-row-label]")).not.toHaveClass("line-clamp-2");
 		expect(titled.querySelector('[data-quick-row-meta] [data-checks-state="failed"]')).not.toBeNull();
-		expect(within(titled).getByText("1/3 checks failing")).toHaveClass("sr-only");
+		expect(within(titled).getByText("1/3 checks failing, 1 failing · 1 running · 1 passed")).toHaveClass("sr-only");
 		expect(titled.querySelector('[data-checks-state="failed"]')).toHaveTextContent("1/3");
+		// On hover the glyph gives way to a ring cut by where every check stands, spelled out in the hover text.
+		expect(titled.querySelector('[data-checks-state="failed"]')).toHaveAttribute("title", "1/3 checks failing\n1 failing · 1 running · 1 passed");
+		expect([...titled.querySelectorAll("[data-checks-breakdown] [data-checks-arc]")].map((arc) => arc.getAttribute("data-checks-arc"))).toEqual(["passed", "failed", "running"]);
 		const untitled = rows.find((row) => row.textContent?.includes("#142"))!;
 		expect(untitled).toHaveTextContent("2/3 checks passed");
 		expect(untitled.querySelector('[data-checks-state="running"]')).not.toBeNull();
+		// While checks run, the hover trades the count for how many still run, shimmering; a finished run keeps its count.
+		expect(untitled.querySelector("[data-checks-running]")).toHaveTextContent("1 running");
+		expect(untitled.querySelector("[data-checks-running]")).toHaveClass("chat-working-shimmer", "hidden", "group-hover:inline");
+		expect(within(untitled).getByText("2/3")).toHaveClass("group-hover:hidden");
+		// A skipped check is part of the ring, in grey, though not of the count.
+		expect([...untitled.querySelectorAll("[data-checks-arc]")].map((arc) => arc.getAttribute("data-checks-arc"))).toEqual(["passed", "running", "skipped"]);
+	});
+
+	it("cuts the checks ring into one arc per state, gaps between, sized by count", () => {
+		const arcs = quickChecksRingArcs({ passed: 7, failed: 1, running: 4, skipped: 1 });
+		expect(arcs.map((arc) => arc.state)).toEqual(["passed", "failed", "running", "skipped"]);
+		const circumference = 2 * Math.PI * 4.5;
+		const drawn = arcs.reduce((sum, arc) => sum + arc.length, 0);
+		// Four gaps of 1.4 share the ring with the arcs.
+		expect(drawn).toBeCloseTo(circumference - 4 * 1.4, 5);
+		expect(arcs[1].start).toBeCloseTo(arcs[0].length + 1.4, 5);
+		expect(arcs[0].length / arcs[2].length).toBeCloseTo(7 / 4, 5);
+		// One state alone is a whole ring, with no gap.
+		expect(quickChecksRingArcs({ passed: 3, failed: 0, running: 0, skipped: 0 })).toEqual([
+			{ state: "passed", color: "var(--color-github-success)", start: 0, length: circumference },
+		]);
+		expect(quickChecksRingArcs({ passed: 0, failed: 0, running: 0, skipped: 0 })).toEqual([]);
 	});
 
 	it("shows the avatars of people who reviewed or commented on a PR, not those only asked to", () => {
@@ -406,13 +432,50 @@ describe("SessionQuickDetailsPanel", () => {
 		const rows = screen.getAllByTestId("quick-details-pr-row");
 		const reviewed = rows.find((row) => row.textContent?.includes("#141"))!;
 		// The author's own comments and an unanswered request don't count.
-		expect(within(reviewed).getByTestId("quick-details-pr-reviewers")).toHaveAttribute("aria-label", "Reviewed by alice, bob, rabbit[bot]");
-		const avatars = within(reviewed).getByTestId("quick-details-pr-reviewers").querySelectorAll("img");
+		const facepile = within(reviewed).getByTestId("quick-details-pr-reviewers");
+		expect(facepile).toHaveAttribute("aria-label", "Reviewed by alice, bob, rabbit[bot]. alice: Approved, bob: Review pending, rabbit[bot]: Review pending");
+		expect(facepile).toHaveAttribute("title", "Reviewed by alice, bob, rabbit[bot]\nalice: Approved\nbob: Review pending\nrabbit[bot]: Review pending");
+		// Each avatar wears its reviewer's verdict as a dot in GitHub's colour: approved green, asked to look again amber.
+		const badges = [...facepile.querySelectorAll<HTMLElement>("[data-review-badge]")];
+		expect(badges.map((badge) => badge.dataset.reviewBadge)).toEqual(["approved", "pending", "pending"]);
+		expect(badges[0]).toHaveClass("bg-(--color-github-success)");
+		expect(badges[1]).toHaveClass("bg-(--color-github-attention)");
+		const avatars = facepile.querySelectorAll("img");
 		expect(avatars).toHaveLength(3);
 		// A re-requested bot keeps its square avatar.
 		expect(avatars[2]).toHaveClass("rounded-sm");
 		const unreviewed = rows.find((row) => row.textContent?.includes("#142"))!;
 		expect(within(unreviewed).queryByTestId("quick-details-pr-reviewers")).toBeNull();
+	});
+
+	it("badges a reviewer who asked for changes red and leaves a comment alone unmarked", () => {
+		const queryClient = makeQueryClient();
+		queryClient.setQueryData(sessionScmSummaryQueryKey("sess-1", undefined), {
+			prs: [{
+				url: "https://github.com/org/repo/pull/141",
+				number: 141,
+				author: "me",
+				ci: { state: "passing", autoInjectCI: false, failingChecks: [], checks: [] },
+				review: { reviews: [
+					{ reviewerId: "dave", verdict: "changes_requested", submittedAt: "2026-11-23T08:00:00Z", isBot: false },
+					{ reviewerId: "erin", verdict: "commented", submittedAt: "2026-11-23T09:00:00Z", isBot: false },
+				] },
+			}] as unknown as SessionPRSummary[],
+			linkedPrs: [],
+		});
+		renderWithProviders(
+			<SessionQuickDetailsPanel
+				onOpenInspectorView={vi.fn()}
+				orchestrator={false}
+				session={makeSession({ prs: [{ url: "https://github.com/org/repo/pull/141", number: 141, state: "open", ci: "passing", review: "changes_requested", mergeability: "unknown", reviewComments: false, updatedAt: "2026-11-23T08:15:00Z" }] })}
+				subagentsAvailable={false}
+			/>,
+			queryClient,
+		);
+		const avatars = [...screen.getByTestId("quick-details-pr-reviewers").querySelectorAll<HTMLElement>("[data-review-status]")];
+		expect(avatars.map((avatar) => avatar.dataset.reviewStatus)).toEqual(["changes_requested", "commented"]);
+		expect(avatars[0].querySelector("[data-review-badge]")).toHaveClass("bg-(--color-github-danger)");
+		expect(avatars[1].querySelector("[data-review-badge]")).toBeNull();
 	});
 
 	it("opens a PR in the browser on Cmd/Ctrl-click instead of the sidebar", () => {

@@ -1307,8 +1307,33 @@ export type PRQuickStatus = {
 	label: string;
 	className: string;
 	dotClassName?: string;
-	checks?: { state: "failed" | "running" | "passed"; count: number; total: number };
+	checks?: { state: "failed" | "running" | "passed"; count: number; total: number; breakdown: PRChecksBreakdown };
 };
+
+/**
+ * Every listed check by where it stands, the way GitHub colours them: queued and
+ * unread checks wait with the running ones, cancelled ones sit with the skipped.
+ */
+export type PRChecksBreakdown = { passed: number; failed: number; running: number; skipped: number };
+
+export function prChecksBreakdown(checks: readonly Pick<SessionPRSummary["ci"]["checks"][number], "status">[]): PRChecksBreakdown {
+	const breakdown: PRChecksBreakdown = { passed: 0, failed: 0, running: 0, skipped: 0 };
+	for (const check of checks) {
+		if (check.status === "passed") breakdown.passed++;
+		else if (check.status === "failed") breakdown.failed++;
+		else if (check.status === "skipped" || check.status === "cancelled") breakdown.skipped++;
+		else breakdown.running++;
+	}
+	return breakdown;
+}
+
+/** The breakdown in words, worst first, for the hover and screen readers: "1 failing · 4 running · 7 passed". */
+export function prChecksBreakdownLabel(breakdown: PRChecksBreakdown): string {
+	return (["failed", "running", "passed", "skipped"] as const)
+		.filter((state) => breakdown[state] > 0)
+		.map((state) => appI18n.t(`pr.checks.count.${state}`, { count: breakdown[state] }))
+		.join(" · ");
+}
 
 /**
  * A PR's one-line status, as Quick Details and the sidebar's PR tabs show it:
@@ -1344,16 +1369,16 @@ export function prQuickStatus(
 	if (ci === "cancelled") return { label: appI18n.t("pr.card.checksCancelled"), className: "text-muted-foreground" };
 	if (ci === "failing") {
 		if (failed === 0) return { label: appI18n.t("pr.card.checksFailing"), className: "text-error", dotClassName: "bg-error" };
-		return { label: appI18n.t("pr.card.checksFailingCount", { failed, total }), className: "text-error", dotClassName: "bg-error", checks: { state: "failed", count: failed, total } };
+		return { label: appI18n.t("pr.card.checksFailingCount", { failed, total }), className: "text-error", dotClassName: "bg-error", checks: { state: "failed", count: failed, total, breakdown: prChecksBreakdown(listed) } };
 	}
 	if (pr.review === "changes_requested") return { label: appI18n.t("pr.review.changesRequested"), className: "text-warning", dotClassName: "bg-warning" };
 	if (ci === "pending") {
 		if (total === 0 || failed > 0) return { label: appI18n.t("pr.card.checksPending"), className: "text-muted-foreground" };
-		return { label: appI18n.t("pr.card.checksPassedCount", { passed, total }), className: "text-muted-foreground", checks: { state: "running", count: passed, total } };
+		return { label: appI18n.t("pr.card.checksPassedCount", { passed, total }), className: "text-muted-foreground", checks: { state: "running", count: passed, total, breakdown: prChecksBreakdown(listed) } };
 	}
 	if (pr.mergeability === "mergeable") return { label: appI18n.t("pr.card.readyToMerge"), className: "text-success", dotClassName: "bg-success" };
 	if (ci === "passing" && total > 0 && passed === total) {
-		return { label: appI18n.t("pr.card.checksPassedCount", { passed, total }), className: "text-success", checks: { state: "passed", count: passed, total } };
+		return { label: appI18n.t("pr.card.checksPassedCount", { passed, total }), className: "text-success", checks: { state: "passed", count: passed, total, breakdown: prChecksBreakdown(listed) } };
 	}
 	return { label: appI18n.t("pr.tab.state.open"), className: "text-passive" };
 }
