@@ -283,7 +283,7 @@ export const MOBILE_REFLOW_CSS = "html,body,body *{min-width:0!important;max-wid
 
 /** Injects the mobile reflow rules before an HTML artifact's first layout. */
 export function mobileReflowScript(): string {
-	return `(function(){var css=${JSON.stringify(MOBILE_REFLOW_CSS)};function apply(){var root=document.head||document.documentElement;if(!root)return false;var style=document.getElementById("ao-mobile-reflow");if(!style){style=document.createElement("style");style.id="ao-mobile-reflow";root.appendChild(style);}style.textContent=css;return true;}if(!apply())document.addEventListener("DOMContentLoaded",apply,{once:true});})(); true;`;
+	return `(function(){var css=${JSON.stringify(MOBILE_REFLOW_CSS)};function apply(){var root=document.head||document.documentElement;if(!root)return false;var viewport=document.querySelector('meta[name="viewport"]');if(!viewport){viewport=document.createElement("meta");viewport.name="viewport";viewport.content="width=device-width, initial-scale=1";root.appendChild(viewport);}var style=document.getElementById("ao-mobile-reflow");if(!style){style=document.createElement("style");style.id="ao-mobile-reflow";root.appendChild(style);}style.textContent=css;return true;}if(!apply())document.addEventListener("DOMContentLoaded",apply,{once:true});})(); true;`;
 }
 
 /**
