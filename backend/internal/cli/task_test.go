@@ -412,6 +412,30 @@ func TestTaskStartOrchestratorSignInConflictNamesLogin(t *testing.T) {
 	}
 }
 
+func TestTaskRefusedByTheTokenExitsFive(t *testing.T) {
+	refused := `{"error":"forbidden","code":"GRANT_REFUSED","message":"this token is read; this needs operate"}`
+	start := []string{"task", "start", "fix calc", "--project", "repo", "--json"}
+	for _, tc := range []struct {
+		name, route string
+		args        []string
+	}{
+		{"start below the token level", "POST /api/v1/agents/claude-code/probe", start},
+		{"start outside the token's projects", "GET /api/v1/projects/repo", start},
+		{"orchestrator start refused", "POST /api/v1/orchestrators", start},
+		{"dry run outside the token's projects", "GET /api/v1/projects/repo", []string{"task", "start", "fix calc", "--project", "repo", "--dry-run"}},
+		{"status outside the token's projects", "GET /api/v1/sessions/repo-1", []string{"task", "status", "repo-1", "--json"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := newTaskDaemon(t)
+			d.set(tc.route, http.StatusForbidden, refused)
+			_, _, err := executeCLI(t, fakeClockDeps(), tc.args...)
+			if got := ExitCode(err); got != exitRefused {
+				t.Fatalf("exit = %d (%v), want %d", got, err, exitRefused)
+			}
+		})
+	}
+}
+
 func TestTaskStartOrchestratorWaitsForTheTurnToRun(t *testing.T) {
 	d := newTaskDaemon(t)
 	d.set("POST /api/v1/orchestrators", 201, `{"orchestrator":{"id":"repo-orchestrator","projectId":"repo"}}`)
