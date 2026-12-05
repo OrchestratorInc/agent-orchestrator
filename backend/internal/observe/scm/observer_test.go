@@ -40,7 +40,9 @@ type fakeStore struct {
 	// detailsUpdatedAt is the provider updatedAt of each PR's stored details,
 	// by PR URL; a PR missing from it has none stored.
 	detailsUpdatedAt map[string]time.Time
-	writeErr         error
+	// threads is each PR's stored review threads, by PR URL.
+	threads  map[string][]domain.PullRequestReviewThread
+	writeErr error
 
 	writes  []fakeWrite
 	renames []domain.RepositoryRename
@@ -118,6 +120,12 @@ func (s *fakeStore) PRDetailsUpdatedAt(_ context.Context, prURL string) (time.Ti
 	defer s.mu.Unlock()
 	updatedAt, ok := s.detailsUpdatedAt[prURL]
 	return updatedAt, ok, nil
+}
+
+func (s *fakeStore) ListPRReviewThreads(_ context.Context, prURL string) ([]domain.PullRequestReviewThread, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]domain.PullRequestReviewThread(nil), s.threads[prURL]...), nil
 }
 
 func (s *fakeStore) WriteSCMObservation(_ context.Context, pr domain.PullRequest, checks []domain.PullRequestCheck, reviews []domain.PullRequestReview, threads []domain.PullRequestReviewThread, comments []domain.PullRequestComment, reviewMode ports.ReviewWriteMode) error {
