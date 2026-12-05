@@ -373,6 +373,14 @@ describe("picking a suggestion with the caret inside a word", () => {
 		await waitFor(() => expect(onSend).toHaveBeenCalled());
 		expect(onSend.mock.calls[0]![0]).toBe(sent);
 	});
+
+	it("does not complete an exact skill name on its own while the word goes on past the caret", async () => {
+		const { field } = renderComposer({ skills: [{ name: "review", displayName: "review", description: "Look it over", source: "repo" }] });
+		await typeInLexicalEditor(field, "/reviewer");
+		await placeLexicalCaret(field, 7);
+		expect(field.querySelector('[data-composer-token="skill"]')).toBeNull();
+		expect(lexicalEditorText(field)).toBe("/reviewer");
+	});
 });
 
 describe("a refused send with chips", () => {

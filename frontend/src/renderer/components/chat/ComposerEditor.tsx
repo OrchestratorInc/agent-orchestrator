@@ -89,6 +89,7 @@ export type ComposerTrigger = {
 	nodeKey: string;
 	start: number;
 	end: number;
+	wordEnd: number;
 	query: string;
 };
 
@@ -915,6 +916,7 @@ function editorSnapshot(): ComposerEditorSnapshot {
 			key: `${node.getKey()}:${active.start}`,
 			nodeKey: node.getKey(),
 			end: anchor.offset,
+			wordEnd: triggerWordEnd(node.getTextContent(), anchor.offset),
 		},
 	};
 }
