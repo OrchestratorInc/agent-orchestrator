@@ -206,10 +206,13 @@ function useAppLinkNavigation(remoteSource: SessionLinkSource, remoteHostId: str
 	}, [navigate, openGlobalSettings, openProjectSettings, projects, remoteHostId, router, showGlobalToast]);
 
 	useEffect(() => {
-		if (!pending || !(projects.ready || projects.isError)) return;
+		if (!pending) return;
+		// Its project listed opens it at once; an unlisted one waits for every list to settle.
+		const listed = "projectId" in pending && projects.workspaces.some((workspace) => workspace.id === pending.projectId);
+		if (!listed && !projects.ready && !projects.isError) return;
 		setPending(null);
 		open(pending);
-	}, [open, pending, projects.isError, projects.ready]);
+	}, [open, pending, projects.isError, projects.ready, projects.workspaces]);
 
 	return useCallback((target: AppLinkTarget) => {
 		const needsProject = target.kind === "project" || target.kind === "projectSettings";
