@@ -137,6 +137,8 @@ describe("reading AO's automation messages", () => {
 			kind: "gitAction", action: "resolveConflicts", base: "main", files: ["src/a.tsx", "src/a.test.tsx"],
 		});
 		expect(readAutomation(gitActionMessage("resolveConflicts", undefined, undefined))).toEqual({ kind: "gitAction", action: "resolveConflicts" });
+		expect(readAutomation(gitActionMessage("syncRemote", "main", 12, [], "upstream/feat/x"))).toEqual({ kind: "gitAction", action: "syncRemote", base: "upstream/feat/x", prNumber: 12 });
+		expect(readAutomation(gitActionMessage("syncRemote", undefined, undefined))).toEqual({ kind: "gitAction", action: "syncRemote", base: undefined, prNumber: undefined });
 		expect(readAutomation(otherPRConflict({ number: 8, sourceBranch: "ao/feature", targetBranch: "main", mergeability: { state: "conflicting", conflictFiles: [{ path: "src/a.tsx" }] } }))).toEqual({
 			kind: "gitAction", action: "resolveConflicts", base: "main", prNumber: 8, files: ["src/a.tsx"],
 		});
