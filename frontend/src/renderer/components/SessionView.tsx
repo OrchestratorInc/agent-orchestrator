@@ -84,9 +84,11 @@ import { ReviewerChatSurface } from "./chat/ReviewerChatSurface";
 import { CloudReviewerChatSurface } from "./chat/CloudReviewerChatSurface";
 import { SessionInspectorRail, initialInspectorSize, inspectorSizing, sizingGeometryEqual, INSPECTOR_SPRING_MS, INSPECTOR_SPRING_EASING, type InspectorSizing } from "./SessionInspectorRail";
 import { SessionFileExplorer } from "./SessionFileExplorer";
+import { CloudSuggestionSessionBanner } from "./cloud-suggestions/CloudSuggestionSessionBanner";
 import { FilesTopbarHostContext } from "./files-topbar-host";
 import { CloudFileContentPane, CloudWorkspaceDiff } from "./CloudWorkspaceDiff";
 import { CloudSessionStartupError } from "./CloudSessionStartupError";
+import { FreeCloudUsedDock, useFreeCloudUsedSession } from "./FreeCloud";
 import { CloudSessionStartupLoader } from "./CloudSessionStartupLoader";
 import { DirtyFileCloseDialog } from "./DirtyFileCloseDialog";
 import { setUnsavedFileQuitGuard } from "../lib/unsaved-file-guard";
@@ -1132,7 +1134,10 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	if (freestyleChat && (isCloudPausedStage(cloudStage) || cloudStage === "resuming_workspace")) chatWakingRef.current = sessionId;
 	else if (!chatStartingInPlace) chatWakingRef.current = "";
 	const chatWaking = chatWakingRef.current === sessionId && chatStartingInPlace;
-	const showLifecycleLoader = !startupFailure && !chatStartingInPlace && ((!session && cloudSessionResolving) || (hasConnectedOnce
+	// Paused because the free hour is used, or its wake was refused for it: the
+	// free-hour-used card says so under the topbar, and nothing is starting.
+	const freeCloudReason = useFreeCloudUsedSession(session, hostId);
+	const showLifecycleLoader = !freeCloudReason && !startupFailure && !chatStartingInPlace && ((!session && cloudSessionResolving) || (hasConnectedOnce
 		? (cloudReconnecting || workspaceRestarting)
 		: (cloudReconnecting || (cloudStage != null && !isCloudPausedStage(cloudStage) && !sessionReady))));
 	const loaderVisibleLongEnoughRef = useRef("");
@@ -3511,7 +3516,11 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 							className="relative z-chrome flex h-toolbar w-full shrink-0 overflow-hidden"
 							data-testid="session-topbar-host"
 						/>
+						{/* Offers Orchestrator Cloud to a long local task on a low battery, and, in the
+						    terminal, to an orchestrator's worker plan (Chat draws that card in the chat). */}
+						{session && !session.cloud && !hostId ? <CloudSuggestionSessionBanner sessionId={session.id} terminal={session.mode !== "chat"} /> : null}
 						{!session?.cloud && !chatShowsApprovals ? <SessionApprovalDock sessionId={sessionId} hostId={hostId} /> : null}
+						{session && freeCloudReason ? <FreeCloudUsedDock session={session} reason={freeCloudReason} /> : null}
 						<div
 							className="relative flex min-h-0 flex-1 overflow-hidden"
 							data-slot="session-content"
@@ -3532,7 +3541,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 								ref={splitScreenRef}
 								style={shownLayout?.vars as CSSProperties | undefined}
 							>
-							{isCloudPausedStage(cloudStage) ? <CloudPausedStatus stage={cloudStage} /> : chatStartingInPlace && waitingOnProvider ? <CloudPausedStatus stage="waiting_on_provider" /> : chatWaking ? <CloudPausedStatus stage="paused" /> : null}
+							{freeCloudReason ? null : isCloudPausedStage(cloudStage) ? <CloudPausedStatus stage={cloudStage} /> : chatStartingInPlace && waitingOnProvider ? <CloudPausedStatus stage="waiting_on_provider" /> : chatWaking ? <CloudPausedStatus stage="paused" /> : null}
 							{/* In Chat, a failed checkout or Setup shows in the conversation, as a failed local start does. */}
 							{startupFailure && session?.cloud && !(showChatSurface && isWorkspaceFailure(startupFailure)) ? (
 								<CloudSessionStartupError coderWorkspaceUrl={session.cloud.coderWorkspaceUrl} compute={session.cloud.compute} startupError={session.cloud.startupError} ended={terminated} orgId={session.cloud.orgId} problem={startupFailure} sessionId={session.id} />

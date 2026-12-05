@@ -109,16 +109,24 @@ describe("DefaultCloudSandboxRow", () => {
 			expect(screen.getByRole("button", { name: "Default cloud sandbox" })).toBeEnabled();
 		});
 
-		it.each([
-			["cloud is off", () => { mocks.cloudEnabled = false; }],
-			["the org has no cloud sandbox", () => { Object.assign(mocks.offering, { providers: [], offersProviderChoice: false }); }],
-			["the org runs on a single provider", () => { Object.assign(mocks.offering, { providers: ["coder"], offersProviderChoice: false }); }],
-			["the user is not signed in to an org", () => { mocks.offering.org = undefined; }],
-		])("leaves the whole section out when %s", (_case, arrange) => {
-			arrange();
+		it("leaves the whole section out when cloud is off", () => {
+			mocks.cloudEnabled = false;
 			renderRow(DefaultCloudSandboxSection);
 			expect(screen.queryByRole("heading", { name: "Cloud" })).not.toBeInTheDocument();
 			expect(screen.queryByRole("button", { name: "Default cloud sandbox" })).not.toBeInTheDocument();
+			expect(screen.queryByRole("switch", { name: "Suggest Orchestrator Cloud when this computer is busy" })).not.toBeInTheDocument();
+		});
+
+		it.each([
+			["the org has no cloud sandbox", () => { Object.assign(mocks.offering, { providers: [], offersProviderChoice: false }); }],
+			["the org runs on a single provider", () => { Object.assign(mocks.offering, { providers: ["coder"], offersProviderChoice: false }); }],
+			["the user is not signed in to an org", () => { mocks.offering.org = undefined; }],
+		])("keeps only the cloud suggestions switch when %s", (_case, arrange) => {
+			arrange();
+			renderRow(DefaultCloudSandboxSection);
+			expect(screen.getByRole("heading", { name: "Cloud" })).toBeInTheDocument();
+			expect(screen.queryByRole("button", { name: "Default cloud sandbox" })).not.toBeInTheDocument();
+			expect(screen.getByRole("switch", { name: "Suggest Orchestrator Cloud when this computer is busy" })).toBeChecked();
 		});
 	});
 
@@ -218,7 +226,8 @@ describe("DefaultCloudSandboxRow", () => {
 		it("lists no connection from a control plane that cannot make one the default", async () => {
 			Object.assign(mocks.offering, { providers: ["freestyle"], defaultProvider: "freestyle", offersProviderChoice: false, defaultComputeConnectionId: undefined });
 			renderRow(DefaultCloudSandboxSection);
-			expect(screen.queryByRole("heading", { name: "Cloud" })).not.toBeInTheDocument();
+			expect(screen.getByRole("heading", { name: "Cloud" })).toBeInTheDocument();
+			expect(screen.queryByRole("button", { name: "Default cloud sandbox" })).not.toBeInTheDocument();
 		});
 	});
 });

@@ -22,6 +22,7 @@ import { Dot } from "./ui";
 import { MachineIdentity } from "./MachineIdentity";
 import { freshnessAccessibilityLabel, type MachineFreshness } from "./machineFreshness";
 import { machineAppearance } from "./machineAppearance";
+import { AppSymbol } from "./AppSymbol";
 
 /** The trailing button's side. */
 const PILL_SIZE = 40;
@@ -50,9 +51,18 @@ export function ProjectCard({
 	freshness,
 	onOpenProject,
 	onOrchestrator,
+	shared,
 }: {
 	row: HostedProjectRow;
 	busy: boolean;
+	/**
+	 * Set on a project someone in another organization shared with this
+	 * person: who shared it and through which teams. Marked as the desktop
+	 * marks it, a quiet people glyph after the name, and the lines in place
+	 * of the machine. A guest opens a running orchestrator but never starts
+	 * one, so the button shows only while one runs.
+	 */
+	shared?: { lines: string[] };
 	/** Off when one machine is paired: it would repeat the same name on every row. */
 	showMachine?: boolean;
 	/** The project's machine's freshness, for the dot beside its name. */
@@ -72,15 +82,16 @@ export function ProjectCard({
 			bodyStyle={styles.body}
 			accessibilityLabel={[
 				row.project.name,
-				showMachine ? [`${row.project.hostName} machine`, freshnessAccessibilityLabel(freshness)].filter(Boolean).join(", ") : null,
+				...(shared?.lines ?? []),
+				showMachine && !shared ? [`${row.project.hostName} machine`, freshnessAccessibilityLabel(freshness)].filter(Boolean).join(", ") : null,
 				`orchestrator ${status.label}`,
 				summary.workers,
 				blocker ? `${blocker.reason}: ${blocker.worker}` : null,
 			].filter(Boolean).join(", ")}
 			accessibilityHint="Opens the project"
 			onPress={() => onOpenProject(row)}
-			trailingAction={{ label: orchestratorButtonCopy(row, busy).label, onPress: () => onOrchestrator(row) }}
-			trailing={<OrchestratorPill row={row} busy={busy} onPress={onOrchestrator} />}
+			trailingAction={shared && row.action !== "open" ? undefined : { label: orchestratorButtonCopy(row, busy).label, onPress: () => onOrchestrator(row) }}
+			trailing={shared && row.action !== "open" ? undefined : <OrchestratorPill row={row} busy={busy} onPress={onOrchestrator} />}
 			footer={blocker ? (
 				// Under the pill rather than beside it, so the worker's name has the
 				// row's width. The reason comes first, in the colour the worker's own
@@ -100,9 +111,12 @@ export function ProjectCard({
 				</View>
 			) : undefined}
 		>
-			<Text style={styles.project} numberOfLines={1}>
-				{row.project.name}
-			</Text>
+			<View style={styles.nameRow}>
+				<Text style={[styles.project, styles.nameText]} numberOfLines={1}>
+					{row.project.name}
+				</Text>
+				{shared ? <AppSymbol testID="shared-project-mark" name="shared" size={13} color={t.textFaint} /> : null}
+			</View>
 
 			{/* The orchestrator's state, the fleet's size, and where it runs. */}
 			<View style={styles.summaryRow}>
@@ -113,7 +127,11 @@ export function ProjectCard({
 				<Text style={styles.summary} numberOfLines={1}>
 					{` · ${summary.workers}`}
 				</Text>
-				{showMachine ? (
+				{shared ? (
+					<Text testID="shared-project-by" style={[styles.summary, styles.sharedBy]} numberOfLines={1}>
+						{shared.lines[0]}
+					</Text>
+				) : showMachine ? (
 					<MachineIdentity
 						name={row.project.hostName}
 						appearance={machineAppearance({ id: row.project.hostId, name: row.project.hostName, appearance: row.project.hostAppearance })}
@@ -180,7 +198,7 @@ function TrailingActionRow({
 			style={({ pressed }) => [style, pressed && feedback.pressed]}
 		>
 			<View style={styles.trailingRow}>
-				<View style={[styles.trailingBody, bodyStyle, footer ? styles.bodyAboveFooter : null]}>{children}</View>
+				<View testID="trailing-row-body" style={[styles.trailingBody, bodyStyle, trailing ? null : styles.bodyAlone, footer ? styles.bodyAboveFooter : null]}>{children}</View>
 				{/* Moved down by what the body gave up, so the button stays level with
 				    the same two lines on every row. */}
 				{trailing ? <View style={[styles.trailingSlot, footer ? styles.slotAboveFooter : null]}>{trailing}</View> : null}
@@ -276,11 +294,18 @@ export function ProjectPageHeader({
 	stats,
 	busy,
 	onPress,
+	shared,
 }: {
 	row: OrchestratorProjectRow;
 	stats: ProjectPageStats;
 	busy: boolean;
 	onPress: (row: OrchestratorProjectRow) => void;
+	/**
+	 * A project shared with this person: who shared it, said over the stats as
+	 * the desktop's people mark says it. A guest opens a running orchestrator
+	 * but never starts one, so its card shows only while one runs.
+	 */
+	shared?: { lines: string[] };
 }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
@@ -292,8 +317,15 @@ export function ProjectPageHeader({
 		{ label: "Archived", value: stats.archived },
 	// A strip of zeros says nothing: past the worker count, only what is there.
 	].filter((tile, index) => index === 0 || tile.value > 0);
+	const orchestratorShown = !shared || row.action === "open";
 	return (
 		<View>
+			{shared ? (
+				<View testID="shared-project-header" style={styles.sharedHeader} accessible accessibilityLabel={shared.lines.join(". ")}>
+					<AppSymbol name="shared" size={14} color={t.textTertiary} />
+					<Text style={styles.sharedHeaderText} numberOfLines={2}>{shared.lines.join(" · ")}</Text>
+				</View>
+			) : null}
 			<View style={styles.stats} accessible accessibilityLabel={tiles.map((tile) => `${tile.value} ${tile.label}`).join(", ")}>
 				{tiles.map((tile) => (
 					<View key={tile.label} style={styles.stat}>
@@ -308,7 +340,7 @@ export function ProjectPageHeader({
 			</View>
 
 			{/* The whole card opens the orchestrator; the pill starts or resumes one. */}
-			<TrailingActionRow
+			{orchestratorShown ? <TrailingActionRow
 				style={styles.orchestratorCard}
 				bodyStyle={styles.orchestratorBody}
 				accessibilityLabel={`${orchestratorButtonCopy(row, busy).label}, ${status.label}, ${row.detail}`}
@@ -336,7 +368,7 @@ export function ProjectPageHeader({
 						{` · ${row.detail}`}
 					</Text>
 				</View>
-			</TrailingActionRow>
+			</TrailingActionRow> : null}
 		</View>
 	);
 }
@@ -351,11 +383,19 @@ const makeStyles = (t: Theme) =>
 		footer: { paddingHorizontal: space.lg, paddingBottom: space.md },
 		trailingRow: { flexDirection: "row", alignItems: "stretch" },
 		trailingBody: { flex: 1, minWidth: 0, justifyContent: "center" },
+		// With no control at the end, the body keeps the inset the slot would give it.
+		bodyAlone: { paddingRight: space.lg },
 		// Centred on the row whatever its height, and never narrower than its pill.
 		trailingSlot: { flexShrink: 0, justifyContent: "center", paddingLeft: space.md, paddingRight: space.lg },
 		divider: { marginLeft: space.lg, height: rowDividerWidth, backgroundColor: t.borderSubtle },
 
 		project: { fontFamily: "DMSans_600SemiBold", color: t.textPrimary, fontSize: 16, lineHeight: 21, fontWeight: "600", letterSpacing: -0.15 },
+		nameRow: { flexDirection: "row", alignItems: "center", gap: 6, minWidth: 0 },
+		sharedHeader: { flexDirection: "row", alignItems: "center", gap: space.xs, paddingHorizontal: space.lg, paddingTop: space.sm },
+		sharedHeaderText: { fontFamily: "DMSans_400Regular", flexShrink: 1, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+		nameText: { flexShrink: 1 },
+		// Where the machine sits on an own project's row.
+		sharedBy: { marginLeft: "auto", paddingLeft: space.sm, maxWidth: "55%", textAlign: "right" },
 		// Pushed to the line's end, as on a worker row, and the first thing to
 		// give way when the line runs out.
 		machineIdentity: { marginLeft: "auto", paddingLeft: space.sm, maxWidth: "50%", flexShrink: 1 },

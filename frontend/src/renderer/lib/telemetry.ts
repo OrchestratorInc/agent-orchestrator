@@ -19,6 +19,8 @@ import { ORCHESTRATOR_SPAWN_SOURCES } from "./orchestrator-spawn-sources";
 import { IMPORTABLE_AGENTS } from "./session-import-agents";
 import { TOPBAR_ACTIONS, TOPBAR_VIEWS } from "./topbar-actions";
 import { isUiUsageEvent, sanitizeUiUsageProperties } from "./ui-usage-registry";
+import { isCloudSuggestionEvent, sanitizeCloudSuggestionProperties } from "./cloud-suggestions/telemetry";
+import { isNudgeEvent, sanitizeNudgeProperties } from "./nudges/telemetry-schema";
 import { isWebDistinctId } from "../../shared/cloud-account";
 import { DEFAULT_POSTHOG_HOST, DEFAULT_POSTHOG_PROJECT_KEY } from "../../shared/posthog-config";
 import { EDITOR_IDS } from "../../shared/editor-handoff";
@@ -1021,10 +1023,17 @@ async function sanitizeRendererContextProperties(properties?: TelemetryPropertie
 // reported as "other" so a free-form string can never leak through.
 const CLOUD_PROVIDERS = new Set(["coder", "freestyle", "docker", "nodeops", "ecs", "daytona", "default"]);
 const CLOUD_SIGN_IN_METHODS = new Set(["workos", "local"]);
-const CLOUD_SIGN_IN_SOURCES = new Set(["artifact_publish", "onboarding", "other"]);
+const CLOUD_SIGN_IN_SOURCES = new Set(["artifact_publish", "onboarding", "cloud_suggestion", "nudge", "move", "other"]);
 const CLOUD_SESSION_KINDS = new Set(["worker", "orchestrator"]);
 const CLOUD_FAILURE_STAGES = new Set(["create", "startup"]);
-const CLOUD_UPGRADE_SOURCES = new Set(["settings", "plan_refusal", "banner", "other"]);
+const CLOUD_UPGRADE_SOURCES = new Set([
+	"settings", "plan_refusal", "limit_refusal", "limit_notice", "artifact_limit", "free_cloud_used", "checkout_return", "banner", "nudge", "other",
+]);
+const CLOUD_CHECKOUT_SOURCES = new Set(["settings", "free_cloud_used"]);
+const CLOUD_FREE_CARD_REASONS = new Set(["paused", "refused", "create_refused"]);
+const PROJECT_PLACEMENT_VARIANTS = new Set(["control", "benefit"]);
+const PROJECT_PLACEMENT_BADGES = new Set(["free", "starter", "none"]);
+const PROJECT_PLACEMENTS = new Set(["local", "cloud"]);
 const CLOUD_CODE_PATTERN = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
 const CLOUD_PLAN_PATTERN = /^[a-z][a-z0-9_-]{0,31}$/;
 const PLAN_CHANGE_DIRECTIONS = new Set(["upgrade", "downgrade", "cancel", "same_tier"]);
@@ -1093,10 +1102,33 @@ async function sanitizeCloudFunnelProperties(event: string, properties?: Telemet
 			safe.plan = cloudPlan(properties?.plan);
 			if (typeof properties?.trial === "boolean") safe.trial = properties.trial;
 			if (properties?.interval === "month" || properties?.interval === "year") safe.interval = properties.interval;
+			// Where the Checkout started: Plans, or the free-hour-used card. Absent on events sent before it was recorded.
+			if (properties?.source !== undefined) safe.source = enumValue(properties.source, CLOUD_CHECKOUT_SOURCES, "other");
 			const duration = nonNegativeNumber(properties?.duration_ms);
 			if (duration !== undefined && event === "ao.renderer.cloud_checkout_completed") safe.duration_ms = duration;
 			break;
 		}
+		case "ao.renderer.cloud_trial_started_from_free": {
+			safe.plan = cloudPlan(properties?.plan);
+			if (properties?.interval === "month" || properties?.interval === "year") safe.interval = properties.interval;
+			const duration = nonNegativeNumber(properties?.duration_ms);
+			if (duration !== undefined) safe.duration_ms = duration;
+			break;
+		}
+		case "ao.renderer.cloud_free_card_shown":
+			safe.reason = enumValue(properties?.reason, CLOUD_FREE_CARD_REASONS, "other");
+			for (const key of ["manager", "move_here"]) {
+				if (typeof properties?.[key] === "boolean") safe[key] = properties[key];
+			}
+			break;
+		case "ao.renderer.project_placement_shown":
+		case "ao.renderer.project_placement_chosen":
+		case "ao.renderer.project_placement_backed_out":
+			safe.variant = enumValue(properties?.variant, PROJECT_PLACEMENT_VARIANTS, "other");
+			safe.badge = enumValue(properties?.badge, PROJECT_PLACEMENT_BADGES, "other");
+			if (typeof properties?.signed_in === "boolean") safe.signed_in = properties.signed_in;
+			if (event === "ao.renderer.project_placement_chosen") safe.placement = enumValue(properties?.placement, PROJECT_PLACEMENTS, "other");
+			break;
 		case "ao.billing.plan_changed":
 			safe.from_plan = cloudPlanValue(properties?.from_plan);
 			safe.to_plan = cloudPlanValue(properties?.to_plan);
@@ -1156,6 +1188,11 @@ const CLOUD_FUNNEL_EVENTS = new Set([
 	"ao.billing.plan_changed",
 	"ao.renderer.cloud_plan_refusal_shown",
 	"ao.renderer.cloud_limit_reached",
+	"ao.renderer.cloud_free_card_shown",
+	"ao.renderer.cloud_trial_started_from_free",
+	"ao.renderer.project_placement_shown",
+	"ao.renderer.project_placement_chosen",
+	"ao.renderer.project_placement_backed_out",
 ]);
 
 const ORCHESTRATOR_SPAWN_SOURCE_SET = new Set<string>(ORCHESTRATOR_SPAWN_SOURCES);
@@ -1261,6 +1298,8 @@ export async function sanitizeRendererProperties(
 	properties?: TelemetryProperties,
 ): Promise<TelemetryProperties> {
 	if (CLOUD_FUNNEL_EVENTS.has(event)) return sanitizeCloudFunnelProperties(event, properties);
+	if (isCloudSuggestionEvent(event)) return sanitizeCloudSuggestionProperties(event, properties);
+	if (isNudgeEvent(event)) return sanitizeNudgeProperties(event, properties);
 	if (COMPUTE_EVENTS.has(event)) return sanitizeComputeProperties(event, properties);
 	if (ONBOARDING_EVENTS.has(event)) return sanitizeOnboardingProperties(event, properties);
 	if (PERFORMANCE_EVENTS.has(event)) return sanitizePerformanceProperties(event, properties);
