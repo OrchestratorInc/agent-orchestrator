@@ -384,7 +384,15 @@ describe("SessionQuickDetailsPanel", () => {
 		// Four gaps of 1.4 share the ring with the arcs.
 		expect(drawn).toBeCloseTo(circumference - 4 * 1.4, 5);
 		expect(arcs[1].start).toBeCloseTo(arcs[0].length + 1.4, 5);
-		expect(arcs[0].length / arcs[2].length).toBeCloseTo(7 / 4, 5);
+		// Each arc is the minimum plus its share of the rest, by count.
+		const spare = circumference - 4 * 1.4 - 4 * 0.9;
+		expect(arcs[0].length).toBeCloseTo(0.9 + (spare * 7) / 13, 5);
+		expect(arcs[2].length).toBeCloseTo(0.9 + (spare * 4) / 13, 5);
+		// However lopsided, the last arc ends inside the ring and the small ones keep the minimum.
+		const lopsided = quickChecksRingArcs({ passed: 100, failed: 1, running: 1, skipped: 1 });
+		const last = lopsided[lopsided.length - 1];
+		expect(last.start + last.length).toBeLessThanOrEqual(circumference + 1e-9);
+		expect(Math.min(...lopsided.map((arc) => arc.length))).toBeGreaterThanOrEqual(0.9);
 		// One state alone is a whole ring, with no gap.
 		expect(quickChecksRingArcs({ passed: 3, failed: 0, running: 0, skipped: 0 })).toEqual([
 			{ state: "passed", color: "var(--color-github-success)", start: 0, length: circumference },

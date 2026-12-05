@@ -596,9 +596,12 @@ export function quickChecksRingArcs(breakdown: PRChecksBreakdown): { state: keyo
 	if (total === 0) return [];
 	const gap = shown.length > 1 ? RING_GAP : 0;
 	const room = RING_CIRCUMFERENCE - gap * shown.length;
+	// Every arc gets the minimum first and the rest is shared by count, so the arcs
+	// always fit the ring however lopsided the split.
+	const spare = room - RING_MIN_ARC * shown.length;
 	let start = 0;
 	return shown.map((segment) => {
-		const length = Math.max(RING_MIN_ARC, (room * breakdown[segment.state]) / total);
+		const length = RING_MIN_ARC + (spare * breakdown[segment.state]) / total;
 		const arc = { ...segment, start, length };
 		start += length + gap;
 		return arc;
