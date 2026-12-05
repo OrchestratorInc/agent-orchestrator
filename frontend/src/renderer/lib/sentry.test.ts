@@ -172,3 +172,27 @@ it("forwards a cause code and drops overlong text at the IPC boundary", () => {
 		tags: expect.objectContaining({ error_code: "WORKSPACE_NO_READY_REPOS", code: "WINDOW_ERROR" }),
 	}));
 });
+
+it("forwards every app frame and bounds cyclic and deep causes", () => {
+ const error = new Error("private");
+ error.stack = "Error\n" + Array.from({length: 20}, (_, i) => ` at app://renderer/assets/app-abcdefgh.js:${i+1}:1`).join("\n");
+ const cause = new TypeError("private cause");
+ Object.assign(error, { cause });
+ captureExceptionToSentry(error, { unhandled: true });
+ expect(capture.mock.calls.at(-1)?.[0].exception.frames).toHaveLength(20);
+ expect(capture.mock.calls.at(-1)?.[0].exception.causes).toHaveLength(1);
+ Object.assign(cause, { cause: error });
+ captureExceptionToSentry(error, { unhandled: true });
+ expect(capture.mock.calls.at(-1)?.[0].exception.causes.length).toBeLessThanOrEqual(5);
+ let deep = new Error("root");
+ for (let i = 0; i < 10; i++) deep = Object.assign(new Error("outer"), { cause: deep });
+ captureExceptionToSentry(deep, { unhandled: true });
+ expect(capture.mock.calls.at(-1)?.[0].exception.causes).toHaveLength(5);
+});
+
+it.each(["no_error_object", "no_stack", "no_app_frames"])("records frame loss: %s", (reason) => {
+ const error = reason === "no_error_object" ? "private" : new Error("private");
+ if (error instanceof Error) error.stack = reason === "no_stack" ? "" : "Error\n at chrome-extension://private/x.js:1:1";
+ captureExceptionToSentry(error, { unhandled: true });
+ expect(capture.mock.calls.at(-1)?.[0].tags.frame_loss).toBe(reason);
+});

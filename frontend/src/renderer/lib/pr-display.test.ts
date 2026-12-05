@@ -9,7 +9,10 @@ import {
 	prCanMerge,
 	prCardPresentation,
 	prChecksTally,
+	prCommitCount,
 	prCheckedOut,
+	prDetailsStatus,
+	prDetailsStatusMessage,
 	prDiffSummary,
 	prHasNoChecks,
 	prMergeRoute,
@@ -188,6 +191,25 @@ describe("sessionPRDisplaySummaries", () => {
 		const result = sessionPRDisplaySummaries(session, summaries);
 
 		expect(result.map((r) => r.number).sort((a, b) => a - b)).toEqual([7, 8]);
+	});
+});
+
+describe("prCommitCount", () => {
+	const details = { detailsObservedAt: "2026-06-15T00:00:00Z" };
+	it("is the provider's count once the PR's details are read", () => {
+		expect(prCommitCount({ commitCount: 3, ...details })).toBe(3);
+		expect(prCommitCount({ commitCount: 1, ...details })).toBe(1);
+	});
+	it("is unknown until the details are read, whatever the summary's default says", () => {
+		expect(prCommitCount({ commitCount: 0, detailsObservedAt: undefined })).toBeUndefined();
+		expect(prCommitCount({ commitCount: 5, detailsObservedAt: null })).toBeUndefined();
+		expect(prCommitCount({ commitCount: 5, detailsObservedAt: "" })).toBeUndefined();
+		expect(prCommitCount({ ...noPRDetails(), detailsObservedAt: undefined })).toBeUndefined();
+	});
+	it("is unknown rather than zero or nonsense: a PR always has a commit", () => {
+		expect(prCommitCount({ commitCount: 0, ...details })).toBeUndefined();
+		expect(prCommitCount({ commitCount: -2, ...details })).toBeUndefined();
+		expect(prCommitCount({ commitCount: Number.NaN, ...details })).toBeUndefined();
 	});
 });
 
@@ -571,6 +593,20 @@ describe("merge readiness rows", () => {
 		expect(labels(pr)).toEqual(["Conflicts unknown", "Checks unknown", "Review required"]);
 		// The row opens to the checks, each with its own link, so it has none of its own.
 		expect(prCardPresentation(pr).readinessRows?.[1]?.href).toBeUndefined();
+	});
+
+	it("keeps listed checks on the checks row when CI is unknown (#9597)", () => {
+		const ciRow = (pr: SessionPRSummary) => prCardPresentation(pr).readinessRows?.find((row) => row.key === "ci");
+		// An older daemon reports an all-skipped head as unknown while listing its check.
+		const unknownSkipped = summary({ ci: { autoInjectCI: true, state: "unknown", failingChecks: [], checks: [{ name: "rerun", status: "skipped" }] } });
+		expect(ciRow(unknownSkipped)).toMatchObject({ label: "Checks unknown", tone: "passive" });
+		expect(ciRow(unknownSkipped)?.checks).toEqual({ title: "Checks", counts: [{ state: "skipped", count: 1, label: "1 skipped" }] });
+		// Nothing listed: no tally to open.
+		expect(ciRow(summary({ ci: { autoInjectCI: true, state: "unknown", failingChecks: [], checks: [] } }))?.checks).toBeUndefined();
+		// What the daemon now reports for the same head: passing, with the check still listed.
+		const passingSkipped = summary({ ci: { autoInjectCI: true, state: "passing", failingChecks: [], checks: [{ name: "rerun", status: "skipped" }] } });
+		expect(ciRow(passingSkipped)).toMatchObject({ label: "Checks passing", tone: "success" });
+		expect(ciRow(passingSkipped)?.checks?.counts.map((count) => count.label)).toEqual(["1 skipped"]);
 	});
 
 	it("says the checks row as one figure: the failures, else how many of the checks have passed", () => {
@@ -1455,5 +1491,30 @@ describe("prDisplayTitle", () => {
 		expect(prDisplayTitle("fix!: stop the crash")).toBe("Stop the crash");
 		expect(prDisplayTitle("  Add floating quick details panel ")).toBe("Add floating quick details panel");
 		expect(prDisplayTitle("feature: not a conventional type")).toBe("feature: not a conventional type");
+	});
+});
+
+describe("prDetailsStatus", () => {
+	it("says nothing once details are stored", () => {
+		expect(prDetailsStatus(summary({ detailsObservedAt: "2026-06-16T00:00:00Z" }), { cloud: true, failed: true })).toBeUndefined();
+	});
+
+	it("waits for a local GitHub PR's details, and says so once their reads failed", () => {
+		expect(prDetailsStatus(summary(), { cloud: false })).toBe("pending");
+		expect(prDetailsStatus(summary(), { cloud: false, failed: true })).toBe("unavailable");
+	});
+
+	// Only the local daemon reads details, and only from GitHub: elsewhere they never come.
+	it("doesn't wait for details that never come to an AO Cloud session or another provider", () => {
+		expect(prDetailsStatus(summary(), { cloud: true })).toBe("unsupported");
+		expect(prDetailsStatus(summary({ provider: "gitlab" }), { cloud: false })).toBe("unsupported");
+	});
+
+	it("names a sentence for every status", () => {
+		expect(prDetailsStatusMessage).toEqual({
+			pending: "pr.description.pending",
+			unavailable: "pr.description.unavailable",
+			unsupported: "pr.description.unsupported",
+		});
 	});
 });

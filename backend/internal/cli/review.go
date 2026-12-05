@@ -141,6 +141,7 @@ type reviewTriggerOptions struct {
 	effort   string
 	rerun    bool
 	noInject bool
+	json     bool
 }
 
 // envReviewSessionID is set only inside reviewer panes (see
@@ -443,6 +444,7 @@ GitHub approval and does not authorize merging.`,
 	f.StringVar(&opts.effort, "effort", "", "Reviewer reasoning effort for this pass only")
 	f.BoolVar(&opts.rerun, "rerun", false, "Review heads that already have a review again, or add another reviewer alongside a running one")
 	f.BoolVar(&opts.noInject, "no-inject", false, "Leave the session's review auto-inject setting unchanged")
+	f.BoolVar(&opts.json, "json", false, "Output as JSON")
 	return cmd
 }
 
@@ -476,6 +478,9 @@ func (c *commandContext) triggerReview(cmd *cobra.Command, args []string, opts r
 		return err
 	}
 	out := cmd.OutOrStdout()
+	if opts.json {
+		return writeJSON(out, res)
+	}
 	if !res.Created {
 		// Only reachable from an older daemon that ignores the same-commit
 		// policy; a current daemon answers 409 instead.
@@ -565,6 +570,19 @@ func writeReviewList(cmd *cobra.Command, session string, res listReviewsResponse
 	}
 	if err := tw.Flush(); err != nil {
 		return err
+	}
+	// Surface underlying failure details for failed review passes that ended without submitting.
+	for _, review := range res.Reviews {
+		run := review.LatestRun
+		if run == nil || run.Status != "failed" || run.Body == "" {
+			continue
+		}
+		detail := domain.SanitizeControlChars(strings.TrimSpace(run.Body))
+		if detail != "" {
+			if _, err := fmt.Fprintf(out, "#%d: review run %s failed: %s\n", review.PRNumber, run.ID, detail); err != nil {
+				return err
+			}
+		}
 	}
 	// A "review done" message the worker has not received yet is easy to
 	// miss; name the run and why its last delivery failed.
