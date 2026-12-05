@@ -65,6 +65,8 @@ import { useDictation } from "./useDictation";
 import { DictationMeter } from "./DictationMeter";
 import { OptionMenu, OptionMenuContent, OptionMenuLabel, OptionMenuTrigger } from "../ui/option-menu";
 import { ComposerMenuRow } from "./TurnSettingsBar";
+import { ArtifactBrowseDialog, ArtifactMenuEntry, ArtifactMenuPanel, type ArtifactFileReader } from "./ComposerArtifactPicker";
+import type { ArtifactRow } from "../../lib/artifacts";
 import { Button, GHOST_PILL_CLASS } from "../ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { formatCapturedFileReferences, type ChatFileReference } from "../../../shared/chat-file-reference";
@@ -327,6 +329,7 @@ export const ChatComposer = memo(function ChatComposer({
 	attachmentsRefusal,
 	settings,
 	addMenuItems,
+	artifactPicker,
 	approval,
 	elicitation,
 	skills = [],
@@ -416,6 +419,12 @@ export const ChatComposer = memo(function ChatComposer({
 	settings?: ReactNode;
 	/** Mode rows for the add menu. With them the plus button opens a menu instead of the file picker. */
 	addMenuItems?: ReactNode;
+	/**
+	 * Offers the person's artifacts in the add menu (an Artifacts submenu and
+	 * Browse all), so the plus button opens a menu even without mode rows. A
+	 * picked artifact is read and attached like a file from disk.
+	 */
+	artifactPicker?: boolean;
 	/** A provider decision that temporarily replaces ordinary message entry. */
 	approval?: ReactNode;
 	/** A provider question, docked above the composer until it is answered. */
@@ -716,6 +725,14 @@ export const ChatComposer = memo(function ChatComposer({
 	const filePicker = useRef<HTMLInputElement>(null);
 	const addMenuTrigger = useRef<HTMLButtonElement>(null);
 	const [addMenuBox, setAddMenuBox] = useState<{ lift: number; shift: number; width: number }>();
+	const [addMenuOpen, setAddMenuOpen] = useState(false);
+	// The + menu shows its own rows, or the artifact list in their place.
+	const [addMenuView, setAddMenuView] = useState<"root" | "artifacts">("root");
+	const [artifactBrowseOpen, setArtifactBrowseOpen] = useState(false);
+	// Artifacts being read before they attach, and why the last one could not be.
+	const [artifactReads, setArtifactReads] = useState(0);
+	const [artifactReadError, setArtifactReadError] = useState<string | null>(null);
+	const artifactSessionId = assetSessionId ?? draftSessionId;
 	const submitInFlight = useRef<Promise<void> | null>(null);
 	/**
 	 * Messages sent in quick succession go out one after another, in order.
@@ -2724,6 +2741,24 @@ export const ChatComposer = memo(function ChatComposer({
 		return canAttach && !attachBlocked && (takesNextFiles || !submitInFlight.current);
 	}
 
+	/** Reads picked artifacts and attaches them as files; one that can't be read says why and the rest still attach. */
+	function attachArtifacts(rows: ArtifactRow[], read: ArtifactFileReader) {
+		if (rows.length === 0 || disabled || !acceptsFiles()) return;
+		uiUsage.attachmentAdded("picker");
+		setArtifactReadError(null);
+		setArtifactReads((count) => count + rows.length);
+		void Promise.allSettled(rows.map((row) => read(row))).then((results) => {
+			setArtifactReads((count) => Math.max(0, count - rows.length));
+			const files = results.flatMap((result) => result.status === "fulfilled" ? [result.value] : []);
+			const failed = results.findIndex((result) => result.status === "rejected");
+			if (failed >= 0) {
+				const reason = (results[failed] as PromiseRejectedResult).reason;
+				setArtifactReadError(t("artifactPicker.readFailed", { name: rows[failed]?.name ?? "", error: reason instanceof Error ? reason.message : String(reason) }));
+			}
+			if (files.length > 0 && acceptsFiles()) void attachFiles(files);
+		});
+	}
+
 	function onPaste(event: ClipboardEvent<HTMLDivElement>) {
 		const asText = plainPasteShortcut.current;
 		plainPasteShortcut.current = false;
@@ -2807,6 +2842,7 @@ export const ChatComposer = memo(function ChatComposer({
 
 	const attachmentError =
 		(sendError?.code === "SESSION_RESTORE_FAILED" ? null : fileAttachments.error) ??
+		artifactReadError ??
 		draftPersistenceError ??
 		(optimisticSend ? null : deliveryRecoveryNotice) ??
 		(attachmentsRefusal && fileAttachments.attachments.length > 0 && !durableDelivery ? attachmentsRefusal : null) ??
@@ -3122,6 +3158,11 @@ export const ChatComposer = memo(function ChatComposer({
 				{/* One alert at a time: commandError is the last fallback of attachmentError,
 				    and its raw details fold under it only while it is the one shown. */}
 				{commandError && attachmentError === commandError ? <CloudErrorDetails className="px-1.5" detail={commandErrorDetail} /> : null}
+				{artifactReads > 0 ? (
+					<p role="status" className="px-1.5 text-xs leading-snug text-muted-foreground">
+						{t("artifactPicker.reading", { count: artifactReads })}
+					</p>
+				) : null}
 				{canAbandonUncertainSteer ? (
 					<div className="px-1.5">
 						<Button
@@ -3168,9 +3209,21 @@ export const ChatComposer = memo(function ChatComposer({
 										event.target.value = "";
 									}}
 								/>
-								{addMenuItems ? (
+								{artifactPicker ? (
+									<ArtifactBrowseDialog
+										open={artifactBrowseOpen}
+										onOpenChange={setArtifactBrowseOpen}
+										sessionId={artifactSessionId}
+										room={Math.max(0, MAX_ATTACHMENTS - visibleRetainedAttachments.length - fileAttachments.attachments.length - pendingAttachments.length - artifactReads)}
+										onAdd={attachArtifacts}
+									/>
+								) : null}
+								{addMenuItems || artifactPicker ? (
 									<OptionMenu
+										open={addMenuOpen}
 										onOpenChange={(open) => {
+											setAddMenuOpen(open);
+											if (!open) setAddMenuView("root");
 											// Measured on open: the panel sits on the chat box, as wide as it.
 											const button = addMenuTrigger.current;
 											const box = button?.closest("form")?.getBoundingClientRect();
@@ -3197,15 +3250,33 @@ export const ChatComposer = memo(function ChatComposer({
 											style={addMenuBox ? { width: addMenuBox.width } : undefined}
 											className="chat-settings-menu max-w-none text-label!"
 										>
-											<OptionMenuLabel>Add</OptionMenuLabel>
-											<ComposerMenuRow
-												icon={Paperclip}
-												title="Files"
-												description="Attach files to this message"
-												disabled={queuedEditRecovery || attachBlocked}
-												onSelect={() => filePicker.current?.click()}
-											/>
-											{addMenuItems}
+											{artifactPicker && addMenuView === "artifacts" ? (
+												<ArtifactMenuPanel
+													sessionId={artifactSessionId}
+													onAdd={attachArtifacts}
+													onBrowse={() => setArtifactBrowseOpen(true)}
+													onClose={() => setAddMenuOpen(false)}
+													onBack={() => setAddMenuView("root")}
+												/>
+											) : (
+												<>
+													<OptionMenuLabel>Add</OptionMenuLabel>
+													<ComposerMenuRow
+														icon={Paperclip}
+														title="Files"
+														description="Attach files to this message"
+														disabled={queuedEditRecovery || attachBlocked}
+														onSelect={() => filePicker.current?.click()}
+													/>
+													{artifactPicker ? (
+														<ArtifactMenuEntry
+															disabled={queuedEditRecovery || attachBlocked}
+															onOpen={() => setAddMenuView("artifacts")}
+														/>
+													) : null}
+													{addMenuItems}
+												</>
+											)}
 										</OptionMenuContent>
 									</OptionMenu>
 								) : (
