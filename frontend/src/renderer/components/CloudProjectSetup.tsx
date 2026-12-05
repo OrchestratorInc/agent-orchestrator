@@ -6,6 +6,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useCloudCp } from "../hooks/useCloudCp";
+import { cloudGitHubUserQueryKey } from "../lib/cloud-github-user";
 import { useCloudGitHubAppRepositories } from "../hooks/useCloudGitHubAppRepositories";
 import { useCloudOrg } from "../hooks/useCloudOrg";
 import { useCoderTemplates } from "../hooks/useCoderTemplates";
@@ -186,6 +187,15 @@ export function useCloudGitHubAppConnection(onAuthRequired: () => void) {
 	const [error, setError] = useState<string | null>(null);
 	const connectAbortRef = useRef<AbortController | null>(null);
 	useEffect(() => () => connectAbortRef.current?.abort(), []);
+	// Whether connecting GitHub goes on to the OAuth App's approval for
+	// upstream pull requests: the control plane reports `upstream` only where
+	// it is configured. Read while connecting, to word the hint.
+	const githubUserQuery = useQuery({
+		queryKey: cloudGitHubUserQueryKey(baseUrl),
+		enabled: busy && Boolean(org),
+		queryFn: ({ signal }) => client.getGitHubUser({ signal }),
+	});
+	const upstreamOffered = githubUserQuery.data?.upstream !== undefined;
 
 	const installationsQuery = useQuery({
 		queryKey: ["cloud-github-installations", baseUrl, org?.id],
@@ -339,6 +349,7 @@ export function useCloudGitHubAppConnection(onAuthRequired: () => void) {
 		noRepositoriesShared,
 		repositories,
 		busy,
+		upstreamOffered,
 		error,
 		connect,
 		retrySync,
@@ -368,7 +379,9 @@ export function CloudGitHubConnectCard({ connection, disabled }: { connection: C
 				</span>
 				<span className="mt-0.5 block text-label leading-5 text-muted-foreground">
 					{connection.busy
-						? t("createProject.githubCompleteInBrowser", { defaultValue: "Install the app on your repositories in the browser, then return here." })
+						? connection.upstreamOffered
+							? t("createProject.githubCompleteInBrowserUpstream", { defaultValue: "Install the app on your repositories in the browser. GitHub may then ask to let AO open pull requests on the repositories your forks came from. Return here when it's done." })
+							: t("createProject.githubCompleteInBrowser", { defaultValue: "Install the app on your repositories in the browser, then return here." })
 						: t("createProject.connectRepositoryHint", { defaultValue: "Choose the GitHub repositories Orchestrator can work on" })}
 				</span>
 			</span>
@@ -389,7 +402,9 @@ export function CloudGitHubConnectionStatus({ connection }: { connection: CloudG
 				<div className="flex items-center justify-between gap-3 text-label leading-5 text-muted-foreground">
 					<span>
 						{appConnected
-							? t("createProject.githubCompleteInBrowser", { defaultValue: "Install the app on your repositories in the browser, then return here." })
+							? connection.upstreamOffered
+								? t("createProject.githubCompleteInBrowserUpstream", { defaultValue: "Install the app on your repositories in the browser. GitHub may then ask to let AO open pull requests on the repositories your forks came from. Return here when it's done." })
+								: t("createProject.githubCompleteInBrowser", { defaultValue: "Install the app on your repositories in the browser, then return here." })
 							: null}
 					</span>
 					<Button

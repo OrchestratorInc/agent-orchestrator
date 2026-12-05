@@ -2,6 +2,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { cloudChatEventsKey, cloudChatHistoryKey } from "../lib/cloud-chat-history";
+import { cloudGitHubUserQueryKey } from "../lib/cloud-github-user";
 import { useUiStore } from "../stores/ui-store";
 import { useCloudAccountSwitchReset } from "./useCloudAccountSwitchReset";
 
@@ -63,6 +64,16 @@ describe("useCloudAccountSwitchReset", () => {
 		expect(queryClient.getQueryData(cloudChatEventsKey("org-1", "session-1"))).toBeUndefined();
 		expect(queryClient.getQueryData(cloudChatHistoryKey("org-1", "session-1"))).toBeUndefined();
 		expect(queryClient.getQueryData(["cloud-script-steps", "org-1", "session-1"])).toBeUndefined();
+	});
+
+	it("drops the previous account's GitHub connection when another account signs in", () => {
+		const github = cloudGitHubUserQueryKey("https://cloud.test");
+		queryClient.setQueryData(github, { connected: true, login: "octocat", installations: [], upstream: { connected: true, login: "octocat" } });
+		const { rerender } = render({ userId: "user-a" });
+		rerender({ userId: "user-a", ready: true, onLocalPage: false });
+		expect(queryClient.getQueryData(github)).toBeDefined();
+		rerender({ userId: "user-b", ready: true, onLocalPage: false });
+		expect(queryClient.getQueryData(github)).toBeUndefined();
 	});
 
 	it("keeps a local page when another account signs in", async () => {
