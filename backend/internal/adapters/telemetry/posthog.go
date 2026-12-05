@@ -172,6 +172,7 @@ var remoteCommandTokens = map[string]struct{}{
 	"switch":           {},
 	"tab":              {},
 	"tabs":             {},
+	"target":           {},
 	"task":             {},
 	"test":             {},
 	"token":            {},
