@@ -6457,6 +6457,7 @@
 	"settings.apiKeys.copyDescription": "Он показывается только сейчас. Скрипты передают его как AO_API_KEY.",
 	"settings.apiKeys.secret": "API-ключ",
 	"settings.apiKeys.copy": "Копировать",
+	"settings.apiKeys.copied": "Скопировано",
 	"settings.apiKeys.done": "Готово",
 	"settings.apiKeys.name": "Название",
 	"settings.apiKeys.namePlaceholder": "Деплой из CI",

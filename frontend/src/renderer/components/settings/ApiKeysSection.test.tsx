@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { appI18n } from "../../i18n";
 import type { CloudCpServiceKey } from "../../lib/cloud-cp";
+import { TooltipProvider } from "../ui/tooltip";
 import { ApiKeysSection } from "./ApiKeysSection";
 
 const mocks = vi.hoisted(() => ({
@@ -16,6 +17,8 @@ vi.mock("../../hooks/useCloudCp", () => ({
 	useCloudCp: () => ({
 		client: { listServiceKeys: mocks.listServiceKeys, createServiceKey: mocks.createServiceKey, revokeServiceKey: mocks.revokeServiceKey },
 		ready: true,
+		baseUrl: "https://cp.test",
+		userId: "user-1",
 	}),
 }));
 vi.mock("../../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ org: { id: "org-1" } }) }));
@@ -36,7 +39,9 @@ const key = (over: Partial<CloudCpServiceKey> = {}): CloudCpServiceKey => ({
 function renderSection() {
 	render(
 		<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-			<ApiKeysSection />
+			<TooltipProvider>
+				<ApiKeysSection />
+			</TooltipProvider>
 		</QueryClientProvider>,
 	);
 }

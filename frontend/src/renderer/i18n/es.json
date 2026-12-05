@@ -6337,6 +6337,7 @@
 	"settings.apiKeys.copyDescription": "Solo se muestra esta vez. Los scripts la envían como AO_API_KEY.",
 	"settings.apiKeys.secret": "Clave de API",
 	"settings.apiKeys.copy": "Copiar",
+	"settings.apiKeys.copied": "Copiado",
 	"settings.apiKeys.done": "Listo",
 	"settings.apiKeys.name": "Nombre",
 	"settings.apiKeys.namePlaceholder": "Despliegues de CI",

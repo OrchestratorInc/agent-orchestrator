@@ -6153,6 +6153,7 @@
 	"settings.apiKeys.copyDescription": "表示されるのはこの一度だけです。スクリプトは AO_API_KEY として送信します。",
 	"settings.apiKeys.secret": "API キー",
 	"settings.apiKeys.copy": "コピー",
+	"settings.apiKeys.copied": "コピーしました",
 	"settings.apiKeys.done": "完了",
 	"settings.apiKeys.name": "名前",
 	"settings.apiKeys.namePlaceholder": "CI デプロイ",

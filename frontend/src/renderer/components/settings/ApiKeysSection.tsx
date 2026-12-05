@@ -32,16 +32,16 @@ const EXPIRY = ["30", "90", "365", "Never"] as const;
 
 export function ApiKeysSection({ titleHidden }: { titleHidden?: boolean }) {
 	const { t, i18n } = useTranslation();
-	const { client, ready } = useCloudCp();
+	const { client, ready, baseUrl, userId } = useCloudCp();
 	const orgId = useCloudOrg().org?.id ?? "";
 	const queryClient = useQueryClient();
 	const keys = useQuery({
-		queryKey: [...serviceKeysQueryKey, orgId],
+		queryKey: [...serviceKeysQueryKey, baseUrl, userId, orgId],
 		enabled: ready && orgId !== "",
 		queryFn: () => client.listServiceKeys(orgId),
 	});
 	const [creating, setCreating] = useState(false);
-	const [revoking, setRevoking] = useState<CloudCpServiceKey | null>(null);
+	const [revoking, setRevoking] = useState<{ key: CloudCpServiceKey; orgId: string } | null>(null);
 	const [revokeBusy, setRevokeBusy] = useState(false);
 	const [revokeError, setRevokeError] = useState("");
 	const refresh = () => queryClient.invalidateQueries({ queryKey: serviceKeysQueryKey });
@@ -51,7 +51,7 @@ export function ApiKeysSection({ titleHidden }: { titleHidden?: boolean }) {
 		setRevokeBusy(true);
 		setRevokeError("");
 		try {
-			await client.revokeServiceKey(orgId, revoking.id);
+			await client.revokeServiceKey(revoking.orgId, revoking.key.id);
 			setRevoking(null);
 			await refresh();
 		} catch (caught) {
@@ -104,7 +104,7 @@ export function ApiKeysSection({ titleHidden }: { titleHidden?: boolean }) {
 							<Button
 								aria-label={t("settings.apiKeys.revokeLabel", { name: key.name })}
 								className="size-control-sm"
-								onClick={() => setRevoking(key)}
+								onClick={() => setRevoking({ key, orgId })}
 								size="none"
 								type="button"
 								variant="quiet"
@@ -123,7 +123,7 @@ export function ApiKeysSection({ titleHidden }: { titleHidden?: boolean }) {
 					setRevoking(null);
 					setRevokeError("");
 				}}
-				title={revoking ? t("settings.apiKeys.revokeTitle", { name: revoking.name }) : ""}
+				title={revoking ? t("settings.apiKeys.revokeTitle", { name: revoking.key.name }) : ""}
 				description={t("settings.apiKeys.revokeDescription")}
 				confirmLabel={t("settings.apiKeys.revoke")}
 				destructive
@@ -171,7 +171,7 @@ function NewApiKeyDialog({ orgId, onClose, onCreated }: { orgId: string; onClose
 					<div className={settingsDialogBodyClass}>
 						<div className="flex items-center gap-2">
 							<Input aria-label={t("settings.apiKeys.secret")} className="font-mono" readOnly value={secret} onFocus={(event) => event.currentTarget.select()} />
-							<CopyButton text={secret} label={t("settings.apiKeys.copy")} />
+							<CopyButton text={secret} label={t("settings.apiKeys.copy")} copiedLabel={t("settings.apiKeys.copied")} compact />
 						</div>
 					</div>
 				) : (

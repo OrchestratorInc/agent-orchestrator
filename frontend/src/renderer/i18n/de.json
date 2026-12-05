@@ -6153,6 +6153,7 @@
 	"settings.apiKeys.copyDescription": "Er wird nur dieses eine Mal angezeigt. Skripte senden ihn als AO_API_KEY.",
 	"settings.apiKeys.secret": "API-Schlüssel",
 	"settings.apiKeys.copy": "Kopieren",
+	"settings.apiKeys.copied": "Kopiert",
 	"settings.apiKeys.done": "Fertig",
 	"settings.apiKeys.name": "Name",
 	"settings.apiKeys.namePlaceholder": "CI-Deployments",

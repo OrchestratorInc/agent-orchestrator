@@ -6135,6 +6135,7 @@
 	"settings.apiKeys.copyDescription": "它只显示这一次。脚本以 AO_API_KEY 发送它。",
 	"settings.apiKeys.secret": "API 密钥",
 	"settings.apiKeys.copy": "复制",
+	"settings.apiKeys.copied": "已复制",
 	"settings.apiKeys.done": "完成",
 	"settings.apiKeys.name": "名称",
 	"settings.apiKeys.namePlaceholder": "CI 部署",
