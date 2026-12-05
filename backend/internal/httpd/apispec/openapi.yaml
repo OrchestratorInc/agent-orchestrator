@@ -7252,6 +7252,50 @@ paths:
       summary: Check whether Connect Mobile's LAN bridge is enabled
       tags:
       - mobile
+  /api/v1/mobile/tailscale:
+    post:
+      operationId: setMobileUseTailscale
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetUseTailscaleRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MobileStatusResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+      summary: Reach this computer from phones only through Tailscale HTTPS, or through
+        Orchestrator's tunnel again
+      tags:
+      - mobile
   /api/v1/notifications:
     delete:
       operationId: clearNotifications
@@ -28525,6 +28569,8 @@ components:
           type: string
         tunnel:
           $ref: '#/components/schemas/MobileTunnelStatus'
+        useTailscale:
+          type: boolean
         warning:
           type: string
       required:
@@ -28534,6 +28580,7 @@ components:
       - browserRemoteAccess
       - loopbackOnly
       - noPublicTunnel
+      - useTailscale
       - endpoints
       - hostId
       - tunnel
@@ -32094,6 +32141,15 @@ components:
           type: string
       type: object
     SetTurnAutoResumeRequest:
+      properties:
+        enabled:
+          type:
+          - "null"
+          - boolean
+      required:
+      - enabled
+      type: object
+    SetUseTailscaleRequest:
       properties:
         enabled:
           type:

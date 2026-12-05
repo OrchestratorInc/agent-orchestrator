@@ -204,6 +204,11 @@ func (r *acpRelay) captureSessionUpdate(method string, params json.RawMessage) {
 	if json.Unmarshal(params, &notification) != nil {
 		return
 	}
+	if r.state.SessionID != "" && notification.SessionID != r.state.SessionID {
+		// A loaded child session's catalog and tool calls are not the
+		// conversation's.
+		return
+	}
 	update := notification.Update
 	switch update.SessionUpdate {
 	case "available_commands_update":
@@ -823,6 +828,9 @@ func (r *acpRelay) captureResponse(request acpClientRequest, envelope map[string
 		r.state.InitialPermissions = params.Meta[ACPInitialPermissionsMetaKey]
 		r.state.InitializeResult = append(json.RawMessage(nil), result...)
 	case "session/new", "session/load", "session/resume", "session/fork":
+		if isChildSessionLoad(request.params) {
+			return
+		}
 		var response struct {
 			SessionID string `json:"sessionId"`
 		}
@@ -877,6 +885,19 @@ func keepsTurn(params json.RawMessage) bool {
 	}
 	keeps, _ := prompt.Meta[ACPSteerKeepsTurnMetaKey].(bool)
 	return keeps
+}
+
+// isChildSessionLoad reports whether session/load params carry
+// ACPChildSessionMetaKey.
+func isChildSessionLoad(params json.RawMessage) bool {
+	var load struct {
+		Meta map[string]any `json:"_meta"`
+	}
+	if json.Unmarshal(params, &load) != nil {
+		return false
+	}
+	child, _ := load.Meta[ACPChildSessionMetaKey].(bool)
+	return child
 }
 
 // isSteerPrompt reports whether session/prompt params carry ACPSteerPromptMetaKey.
