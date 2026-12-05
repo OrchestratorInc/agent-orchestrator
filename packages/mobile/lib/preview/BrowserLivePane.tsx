@@ -41,6 +41,7 @@ const subscribeAppState = (listener: (state: string) => void) => {
 	const subscription = AppState.addEventListener("change", listener);
 	return () => subscription.remove();
 };
+const currentAppState = () => AppState.currentState;
 const subscribeNetwork = (listener: (connected: boolean) => void) => {
 	const subscription = addNetworkStateListener((state) => listener(state.isConnected !== false));
 	return () => subscription.remove();
@@ -100,6 +101,8 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 	// The frame on screen may be out of date: the stream went quiet, or it is
 	// reconnecting. It stays up, untouchable, under "Reconnecting…".
 	const [stale, setStale] = useState(false);
+	// The host turned sharing off: no automatic retries, but Check again starts over.
+	const [sharingOff, setSharingOff] = useState(false);
 	const [error, setError] = useState<string>();
 	const [page, setPage] = useState<BrowserViewState | null>(null);
 	const [frameURI, setFrameURI] = useState<string>();
@@ -153,11 +156,13 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 		setStatus("connecting");
 		setError(undefined);
 		setStale(false);
+		setSharingOff(false);
 		const endpoint = localConfig ? `${localConfig.host}:${localConfig.httpPort}` : "transport";
 		const resumed = openedOn.current?.sessionID === sessionID;
 		const supervisor = new BrowserStreamSupervisor({
 			create: () => transport ? transport() : new LocalBrowserTransport(localConfig!, sessionID),
 			subscribeAppState,
+			currentAppState,
 			subscribeNetwork,
 			resumed,
 			disabledIsFinal: !resumed || openedOn.current?.endpoint === endpoint,
@@ -178,7 +183,13 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 				}
 			},
 			onStale: (value) => { if (!disposed) setStale(value); },
-			onDisabled: () => { if (!disposed) onDisabled?.(); },
+			onDisabled: () => {
+				if (disposed) return;
+				setSharingOff(true);
+				setStatus("error");
+				setError("Browser sharing is off. Turn it on in Connect Mobile, then check again.");
+				onDisabled?.();
+			},
 			onState: (state) => {
 				if (disposed) return;
 				pageWidth.current = state.width;
@@ -288,7 +299,7 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 	const markOpacity = useSharedValue(0);
 	const interactive = status === "open" && !stale && Boolean(frameURI) && frameIsLive && !blank;
 	// The last frame stays up while the stream comes back, so the page doesn't blank.
-	const reconnecting = Boolean(frameURI) && !blank && (status === "reconnecting" || (status === "open" && stale));
+	const reconnecting = Boolean(frameURI) && !blank && (status === "reconnecting" || (status === "open" && (stale || !frameIsLive)));
 	// Reconnecting with the last stream's frame on screen: it stays visible under
 	// a loading bar instead of being covered until the new stream draws (it takes
 	// no gestures meanwhile, see frameIsLive). The socket opens before that first
@@ -366,7 +377,9 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 	}, [viewport]);
 
 	const retry = () => {
-		if (client.current) client.current.reconnectNow();
+		// A stopped-for-good supervisor ignores reconnectNow: start a new one.
+		if (sharingOff) setAttempt((value) => value + 1);
+		else if (client.current) client.current.reconnectNow();
 		else setAttempt((value) => value + 1);
 	};
 	// The frame stays clear of the bottom toolbar, and notices sit above it.

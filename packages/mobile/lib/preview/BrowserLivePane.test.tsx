@@ -21,6 +21,7 @@ const fixtures = vi.hoisted(() => ({
 	platform: { OS: "android" },
 	clients: [] as Array<{ handlers: Handlers; sent: unknown[]; closed: boolean }>,
 	appState: null as ((state: string) => void) | null,
+	appStateNow: "active",
 	network: null as ((state: { isConnected: boolean }) => void) | null,
 }));
 
@@ -29,7 +30,7 @@ vi.mock("react-native", async () => {
 	const host = (name: string) => ({ children, ...props }: { children?: React.ReactNode }) => React.createElement(name, props, children);
 	return {
 		Image: host("Image"), View: host("View"), Text: host("Text"),
-		AppState: { addEventListener: (_event: string, listener: (state: string) => void) => { fixtures.appState = listener; return { remove: () => { fixtures.appState = null; } }; } },
+		AppState: { get currentState() { return fixtures.appStateNow; }, addEventListener: (_event: string, listener: (state: string) => void) => { fixtures.appState = listener; return { remove: () => { fixtures.appState = null; } }; } },
 		Platform: fixtures.platform,
 		StyleSheet: { create: (styles: unknown) => styles, absoluteFill: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0 } },
 	};
@@ -192,6 +193,7 @@ beforeEach(() => {
 	fixtures.error = null;
 	fixtures.errorStatus = null;
 	fixtures.clients.length = 0;
+	fixtures.appStateNow = "active";
 	onTitle.mockClear();
 });
 
@@ -492,6 +494,48 @@ describe("live browser gestures", () => {
 		await act(async () => gesture("tap").onEnd({ x: 195 + 97.5, y: 300 }, true));
 		expect(sent()[0]).toEqual({ type: "input", payload: { kind: "wheel", deltaX: 0, deltaY: -30 / (fitted * 2) } });
 		expect(sent()[1]).toEqual({ type: "input", payload: { kind: "pointer", phase: "down", x: 0.625, y: 0.5, button: "left" } });
+	});
+});
+
+describe("live browser recovery", () => {
+	const pill = () => nodes("Text").filter((node) => node.props.children === "Reconnecting…");
+
+	it("keeps the Reconnecting… pill after the retry opens, until the new stream draws a frame", async () => {
+		vi.useFakeTimers();
+		try {
+			await render();
+			await open();
+			await showFrame();
+			await act(async () => { client().handlers.onStatus("closed"); });
+			expect(pill()).toHaveLength(1);
+			await act(async () => { vi.advanceTimersByTime(1_000); });
+			expect(fixtures.clients).toHaveLength(2);
+			await open();
+			expect(pill()).toHaveLength(1);
+			await showFrame();
+			expect(pill()).toHaveLength(0);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("with sharing turned off, offers Check again, which starts a new connection", async () => {
+		const onDisabled = vi.fn();
+		await act(async () => { screen = create(<BrowserLivePane sessionID="session-1" onDisabled={onDisabled} onTitle={onTitle} />); });
+		await act(async () => { client().handlers.onDisabled?.(); });
+		expect(onDisabled).toHaveBeenCalled();
+		const check = nodes("Button").find((node) => node.props.title === "Check again");
+		expect(check).toBeDefined();
+		await act(async () => { check!.props.onPress(); });
+		expect(fixtures.clients).toHaveLength(2);
+	});
+
+	it("mounted while the app is in the background, it opens no stream until the app returns", async () => {
+		fixtures.appStateNow = "background";
+		await render();
+		expect(fixtures.clients).toHaveLength(0);
+		await act(async () => { fixtures.appState?.("active"); });
+		expect(fixtures.clients).toHaveLength(1);
 	});
 });
 
