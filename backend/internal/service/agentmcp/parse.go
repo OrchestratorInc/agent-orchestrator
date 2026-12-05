@@ -48,7 +48,7 @@ func parseClaudeList(out string) []Server {
 		}
 		remote := s.Transport != "stdio"
 		s.CanRemove = s.Source == SourceUser
-		s.CanSignIn = s.Status == StatusNeedsAuth && remote
+		s.CanSignIn = s.Status == StatusNeedsAuth && remote && s.Source != SourceClaudeAI
 		s.CanSignOut = s.Status == StatusConnected && remote && s.Source != SourceClaudeAI
 		servers = append(servers, s)
 	}

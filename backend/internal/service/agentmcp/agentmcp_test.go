@@ -26,7 +26,7 @@ func TestParseClaudeList(t *testing.T) {
 	got := parseClaudeList(claudeList)
 	want := []Server{
 		{Name: "claude.ai Gmail", Source: SourceClaudeAI, Transport: "http", Target: "https://gmailmcp.googleapis.com/mcp/v1", Status: StatusConnected, Detail: "Connected"},
-		{Name: "claude.ai Slack", Source: SourceClaudeAI, Transport: "http", Target: "https://mcp.slack.com/mcp", Status: StatusNeedsAuth, Detail: "Needs authentication", CanSignIn: true},
+		{Name: "claude.ai Slack", Source: SourceClaudeAI, Transport: "http", Target: "https://mcp.slack.com/mcp", Status: StatusNeedsAuth, Detail: "Needs authentication"},
 		{Name: "plugin:context7:context7", Source: SourcePlugin, Plugin: "context7", Transport: "http", Target: "https://mcp.context7.com/mcp?client=claude-code-plugin", Status: StatusNeedsAuth, Detail: "Needs authentication", CanSignIn: true},
 		{Name: "plugin:prisma:Prisma-Local", Source: SourcePlugin, Plugin: "prisma", Transport: "stdio", Target: "npx -y prisma@7.10.1 mcp", Status: StatusConnected, Detail: "Connected"},
 		{Name: "linear", Source: SourceUser, Transport: "http", Target: "https://mcp.linear.app/mcp", Status: StatusConnected, Detail: "Connected", CanSignOut: true, CanRemove: true},
