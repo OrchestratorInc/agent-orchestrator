@@ -7,6 +7,7 @@ import { shouldPoll } from "../appStatePoll";
 import { fetch as expoFetch } from "expo/fetch";
 import { router } from "expo-router";
 import { forgetCloudAccountCaches } from "./accountCaches";
+import { cloudBoardSaver, loadCloudBoard } from "./cloudBoard";
 import { forgetCloudDrafts } from "./drafts";
 import { forgetAccountState } from "../forgetLocalState";
 import { collectPages, createCloudClient, type CloudClient } from "./client";
@@ -148,6 +149,9 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 	// projects for, so one that never lists (a shared session's) costs one read.
 	const projectsRef = useRef<CloudProject[] | null>(null);
 	const projectsReadFor = useRef(new Set<string>());
+	// Whether this launch's reads have answered: the board is saved only from
+	// them, never from the saved board shown while they are out.
+	const live = useRef({ projects: false, sessions: false });
 
 	const client = useMemo(() => createCloudClient({
 		baseUrl: CLOUD_API_BASE_URL,
@@ -170,6 +174,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 		upsertedProjects.current.clear();
 		projectsRef.current = null;
 		projectsReadFor.current.clear();
+		live.current = { projects: false, sessions: false };
 		setMe(null);
 		setOrg(null);
 		setProjects([]);
@@ -218,6 +223,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 				else upsertedProjects.current.delete(id);
 			}
 			projectsRef.current = next;
+			live.current.projects = true;
 			setProjects(next);
 			setProjectsLoaded(true);
 			setProjectsError(null);
@@ -239,6 +245,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 		try {
 			const items = await collectPages((cursor) => client.listSessions(current.id, { cursor }), 5);
 			if (own !== generation.current) return;
+			live.current.sessions = true;
 			setSessions(items);
 			// A session in a project the list doesn't hold (a standalone agent
 			// started elsewhere) reads as its project only once the projects are read.
@@ -305,6 +312,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 				upsertedProjects.current.clear();
 				projectsRef.current = null;
 				projectsReadFor.current.clear();
+				live.current = { projects: false, sessions: false };
 				setProjects([]);
 				setProjectsLoaded(false);
 				setSessions([]);
@@ -330,6 +338,24 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 	}, [client, refreshConnections, refreshNotifications, refreshProjects, refreshSessions]);
 	resolveRef.current = resolve;
 
+	// The account's last board, shown while sign-in and the first reads are
+	// out, so Cloud's rows are there from the first frame rather than arriving
+	// under the person. Only into a workspace still empty: reads that answered
+	// first win, and an organization that resolves to another drops it.
+	const restore = useCallback(async (person: Account) => {
+		const own = generation.current;
+		const board = await loadCloudBoard(person.id);
+		if (!board || own !== generation.current || orgRef.current) return;
+		orgRef.current = board.org;
+		projectsRef.current = board.projects;
+		setMe(board.me);
+		setOrg(board.org);
+		setProjects(board.projects);
+		setProjectsLoaded(true);
+		setSessions(board.sessions);
+		setSessionsLoaded(true);
+	}, []);
+
 	// The account last adopted. Drafts outlive a restart, so they go only when
 	// one account gives way to none or another, never when the app opens.
 	const adopted = useRef<Account | null>(null);
@@ -352,8 +378,19 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 			setStatus("signed-out");
 			return;
 		}
+		void restore(next);
 		void resolve();
-	}, [reset, resolve]);
+	}, [reset, resolve, restore]);
+
+	// What the reads answered is saved for the next launch, and at once when the app leaves the front.
+	useEffect(() => {
+		if (!account || !me || !org || !live.current.projects || !live.current.sessions) return;
+		cloudBoardSaver.schedule({ account: account.id, savedAt: Date.now(), me, org, projects, sessions });
+	}, [account, me, org, projects, sessions]);
+	useEffect(() => {
+		const sub = AppState.addEventListener("change", (next) => { if (next !== "active") void cloudBoardSaver.flush(); });
+		return () => sub.remove();
+	}, []);
 
 	useEffect(() => {
 		let mounted = true;

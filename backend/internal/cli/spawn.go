@@ -197,7 +197,12 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 			}
 			claimRef := ""
 			if opts.claimPR != "" {
-				claimRef, err = ctx.resolvePRRef(cmd.Context(), opts.claimPR, project)
+				if botWorker {
+					// The daemon resolves a number against the worker's repos.
+					claimRef, err = ctx.resolveSessionPRRef(cmd.Context(), opts.claimPR, "")
+				} else {
+					claimRef, err = ctx.resolvePRRef(cmd.Context(), opts.claimPR, project)
+				}
 				if err != nil {
 					return err
 				}
@@ -581,13 +586,15 @@ func botWorkerSpawn(opts spawnOptions) bool {
 }
 
 // checkBotSpawn refuses flags a bot's worker has no use for: the bot picks
-// its branch, and it starts from an issue or a PR only through its prompt.
+// its branch, and it starts from an issue only through its prompt.
 func checkBotSpawn(opts *spawnOptions) error {
 	if opts.kind != "" && opts.kind != "worker" {
 		return usageError{fmt.Errorf("a bot's session starts worker sessions only")}
 	}
-	if strings.TrimSpace(opts.branch) != "" || strings.TrimSpace(opts.issue) != "" || strings.TrimSpace(opts.claimPR) != "" {
-		return usageError{fmt.Errorf("a bot's worker does not support --branch, --issue or --claim-pr")}
+	// --claim-pr passes: the daemon claims the PR on the worker's repos, and
+	// refuses it for a scratch worker, which rolls the worker back.
+	if strings.TrimSpace(opts.branch) != "" || strings.TrimSpace(opts.issue) != "" {
+		return usageError{fmt.Errorf("a bot's worker does not support --branch or --issue")}
 	}
 	opts.kind = "worker"
 	return nil

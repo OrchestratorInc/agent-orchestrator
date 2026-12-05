@@ -277,6 +277,10 @@ func (c *commandContext) steerMessage(
 	if err != nil {
 		var responseErr apiResponseError
 		hasResponseErr := errors.As(err, &responseErr)
+		if recoverOnly && hasResponseErr && responseErr.ErrorBody.Code == "CHAT_MESSAGE_NOT_RECEIVED" {
+			return fmt.Errorf("%w; nothing was delivered under handle %s, so it is safe to send again with --client-message-id %s",
+				err, clientMessageID, clientMessageID)
+		}
 		if hasResponseErr && responseErr.ErrorBody.Code == "CHAT_STEER_UNCERTAIN" {
 			if recoverOnly {
 				return fmt.Errorf("%w; delivery handle %s remains unresolved and was not resent", err, clientMessageID)

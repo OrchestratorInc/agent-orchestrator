@@ -9,7 +9,7 @@ import { appendCloudEvents, cloudConversationSnapshot, cloudSessionModel, mergeC
 import { followCloudSessionEvents } from "./eventStream";
 import { CloudError, cloudErrorMessage, isPlanRefusal, planResetCopy } from "./errors";
 import { agentModelCatalog, cachedAgentCatalog, cachedSessionCatalog, catalogAccount, namedCloudModels, readSessionCatalog, rememberSessionCatalog, sessionCatalogKey } from "./modelCatalog";
-import { cloudLifecycleStage } from "./lifecycle";
+import { cloudLifecycleStage, cloudWakeOnOpen } from "./lifecycle";
 import { checkoutOnOpen, recoverCloudStartup } from "./recovery";
 import { cloudTurnSettings, withSessionEffort } from "./turnEffort";
 import type { CloudApprovalMode, CloudChatModel, CloudChatModels, CloudClientEvent, CloudSession } from "./types";
@@ -21,6 +21,10 @@ import type { CloudApprovalMode, CloudChatModel, CloudChatModels, CloudClientEve
 const EVENT_POLL_MS = 1_000;
 const EVENT_SAFETY_POLL_MS = 10_000;
 const SESSION_POLL_MS = 5_000;
+/** While its agent is on its way, the row is read this often, as the desktop's startup screen does. */
+const SESSION_STARTING_POLL_MS = 2_000;
+/** Events that say a worker (or its agent) just came up: the row is read at once, not at the next poll. */
+const WORKER_UP_EVENTS: ReadonlySet<string> = new Set(["worker.connected", "worker.ready", "agent.ready"]);
 const PRESENCE_MS = 60_000;
 
 type ShownCatalog = { catalog: CloudChatModels; source: "session" | "agent" };
@@ -146,6 +150,7 @@ export function useCloudConversation(input: { client: CloudClient; orgId: string
 	const lastPoll = useRef(0);
 	const [foreground, setForeground] = useState(() => shouldPoll(AppState.currentState));
 	const resumed = useRef(false);
+	const nudged = useRef(false);
 	const checkedOut = useRef(false);
 	// Ends a checkout still waiting for its worker when this chat goes away or changes session.
 	const checkoutAbort = useRef(new AbortController());
@@ -176,6 +181,7 @@ export function useCloudConversation(input: { client: CloudClient; orgId: string
 		setError(null);
 		setWake({ phase: "idle" });
 		resumed.current = false;
+		nudged.current = false;
 		checkedOut.current = false;
 		// Only the identity of the session resets the view.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
@@ -188,16 +194,27 @@ export function useCloudConversation(input: { client: CloudClient; orgId: string
 		return () => { cancelled = true; };
 	}, [orgId, sessionId]);
 
+	// Reads overlap (the polls, a worker-up read, a resume's follow-up) and may
+	// answer out of order: an answer is applied unless one from a read started
+	// after it already was, so an older row never replaces a newer one, and
+	// reads slower than the poll still land.
+	const sessionRead = useRef(0);
+	const sessionApplied = useRef(0);
 	const loadSession = useCallback(async () => {
 		if (!orgId) return;
 		const requested = `${orgId}/${sessionId}`;
+		// A read for a session this view has left (its wake settling late) takes
+		// no ticket, so it can't drop the read for the one shown now.
+		if (sessionKeyRef.current !== requested) return;
+		const ticket = ++sessionRead.current;
 		try {
 			const { session: next } = await client.getSession(orgId, sessionId);
-			if (sessionKeyRef.current !== requested) return;
+			if (sessionKeyRef.current !== requested || ticket < sessionApplied.current) return;
+			sessionApplied.current = ticket;
 			setSession(next);
 			setError(null);
 		} catch (cause) {
-			if (sessionKeyRef.current !== requested) return;
+			if (sessionKeyRef.current !== requested || ticket < sessionApplied.current) return;
 			setError(cloudErrorMessage(cause));
 		}
 	}, [client, orgId, sessionId]);
@@ -328,11 +345,22 @@ export function useCloudConversation(input: { client: CloudClient; orgId: string
 		if (!active || !session || session.isTerminated || checkedOut.current || cloudLifecycleStage(session) === "paused") return;
 		askCheckout(session);
 	}, [active, askCheckout, session]);
-	// Opening a paused session wakes it, once per visit (the desktop does the same).
+	// Opening a session that is not running yet asks for it, once per visit, as
+	// the desktop does (cloudWakeOnOpen). A paused one is woken with its notice;
+	// one already meant to run (still waking, starting, or waiting out a failed
+	// start's backoff) is nudged quietly, so the control plane works on it now.
 	useEffect(() => {
-		if (!active || !orgId || !session || resumed.current || session.isTerminated) return;
+		if (!active || !orgId || !session || session.isTerminated) return;
 		const opened = session;
-		if (cloudLifecycleStage(opened) !== "paused") return;
+		const ask = cloudWakeOnOpen(opened);
+		if (!ask || resumed.current || (ask === "nudge" && nudged.current)) return;
+		if (ask === "nudge") {
+			nudged.current = true;
+			// A refusal (a start that needs its Retry, say) is the session's own
+			// notice to explain; the next read shows it.
+			void client.resumeSession(orgId, sessionId).then(() => loadSession(), () => loadSession());
+			return;
+		}
 		resumed.current = true;
 		setWake({ phase: "waking" });
 		void client.resumeSession(orgId, sessionId).then(() => {
@@ -347,6 +375,35 @@ export function useCloudConversation(input: { client: CloudClient; orgId: string
 		// wakeAttempt re-runs this after an explicit retry.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [active, client, loadSession, orgId, session, sessionId, wakeAttempt]);
+
+	// While the agent is on its way (waking, being created, starting), the row
+	// is read more often, so the chat takes messages as soon as it connects.
+	const startingNow = Boolean(session && !session.isTerminated && !session.runtimeConnected && cloudWakeOnOpen(session) === "nudge");
+	useEffect(() => {
+		if (!active || !orgId || !startingNow) return;
+		const rows = setInterval(() => { if (shouldPoll(AppState.currentState)) void loadSession(); }, SESSION_STARTING_POLL_MS);
+		return () => clearInterval(rows);
+	}, [active, loadSession, orgId, startingNow]);
+
+	// The worker's connect arrives in the chat's events (streamed, or polled
+	// every second) before the row says so: read the row then, as the desktop's
+	// chat does, instead of waiting for its next poll.
+	const seenEvent = useRef<{ key: string; sequence: number } | undefined>(undefined);
+	const sessionConnected = Boolean(session?.runtimeConnected);
+	useEffect(() => {
+		const key = `${orgId}/${sessionId}`;
+		const last = events.at(-1)?.sequence;
+		// A loaded list with no events has no history: its first event is new.
+		if (last === undefined) {
+			if (eventsLoaded && seenEvent.current?.key !== key) seenEvent.current = { key, sequence: 0 };
+			return;
+		}
+		const seen = seenEvent.current?.key === key ? seenEvent.current.sequence : undefined;
+		seenEvent.current = { key, sequence: last };
+		// The first list read is history: a connect in it is an earlier worker's.
+		if (seen === undefined || sessionConnected || !active) return;
+		if (events.some((item) => item.sequence > seen && WORKER_UP_EVENTS.has(item.type))) void loadSession();
+	}, [active, events, eventsLoaded, loadSession, orgId, sessionConnected, sessionId]);
 
 	// A sandbox that came back (the limit lifted, or a wake from elsewhere) clears the notice.
 	const connectedNow = Boolean(session && cloudLifecycleStage(session) === "connected");

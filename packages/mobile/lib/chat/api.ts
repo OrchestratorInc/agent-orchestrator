@@ -241,6 +241,27 @@ export async function recoverSentConversationMessage(cfg: ServerConfig, sessionI
 	if (result.outcome !== "sent") throw new Error("Could not confirm this message was delivered. Check history, then discard and reattach the files before sending again.");
 }
 
+/**
+ * What the machine holds under a send's id: "received" (as a message or a
+ * steer), "missing" when it never arrived, so sending it again cannot deliver
+ * it twice, and "unknown" when the machine cannot say (an older one answers
+ * every miss as uncertain). Never sends anything.
+ */
+export async function conversationMessageStatus(cfg: ServerConfig, sessionId: string, clientMessageId: string): Promise<"received" | "missing" | "unknown"> {
+	try {
+		await apiRequest(cfg, conversationPath(sessionId, "/steer-or-send"), {
+			method: "POST",
+			body: JSON.stringify({ clientMessageId, recoverOnly: true }),
+		});
+		return "received";
+	} catch (cause) {
+		if (!(cause instanceof ApiError)) throw cause;
+		if (cause.code === "CHAT_MESSAGE_NOT_RECEIVED") return "missing";
+		if (cause.code === "CHAT_STEER_UNCERTAIN") return "unknown";
+		throw cause;
+	}
+}
+
 export async function steerConversation(cfg: ServerConfig, sessionId: string, text: string, clientMessageId: string) {
 	const res = await apiRequest(cfg, conversationPath(sessionId, "/steer"), {
 		method: "POST",

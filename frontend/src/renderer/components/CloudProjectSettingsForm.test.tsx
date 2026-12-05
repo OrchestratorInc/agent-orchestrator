@@ -609,7 +609,7 @@ describe("Cloud project orchestrator placement", () => {
 		withOrchestratorChoice();
 		const view = mount("general");
 		const placement = await screen.findByRole("button", { name: "Orchestrator runs on" });
-		expect(placement).toHaveTextContent("Instant VM (default)");
+		expect(placement).toHaveTextContent("Orchestrator VM (default)");
 		expect(screen.getByText("Workers run on Coder either way. Applies to the next orchestrator you start.")).toBeInTheDocument();
 		await choose("Orchestrator runs on", "Coder");
 		await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", { config: { orchestratorSandboxProvider: "coder" } }));
@@ -630,9 +630,9 @@ describe("Cloud project orchestrator placement", () => {
 		expect(await screen.findByRole("button", { name: "Orchestrator runs on" })).toHaveTextContent("Coder");
 		await choose("Orchestrator runs on", "Coder");
 		expect(mocks.patch).not.toHaveBeenCalled();
-		await choose("Orchestrator runs on", "Instant VM (default)");
+		await choose("Orchestrator runs on", "Orchestrator VM (default)");
 		await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", { config: { orchestratorSandboxProvider: "freestyle" } }));
-		await waitFor(() => expect(screen.getByRole("button", { name: "Orchestrator runs on" })).toHaveTextContent("Instant VM (default)"));
+		await waitFor(() => expect(screen.getByRole("button", { name: "Orchestrator runs on" })).toHaveTextContent("Orchestrator VM (default)"));
 	});
 
 	it("keeps the saved choice and says why when the control plane refuses it", async () => {
@@ -642,7 +642,7 @@ describe("Cloud project orchestrator placement", () => {
 		await screen.findByRole("button", { name: "Orchestrator runs on" });
 		await choose("Orchestrator runs on", "Coder");
 		expect(await screen.findByRole("alert")).toHaveTextContent("Your organization is not enabled to run orchestrators on Coder.");
-		expect(screen.getByRole("button", { name: "Orchestrator runs on" })).toHaveTextContent("Instant VM (default)");
+		expect(screen.getByRole("button", { name: "Orchestrator runs on" })).toHaveTextContent("Orchestrator VM (default)");
 		expect(project.config.orchestratorSandboxProvider).toBeUndefined();
 	});
 

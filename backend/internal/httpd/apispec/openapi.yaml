@@ -23112,6 +23112,14 @@ components:
       properties:
         askBeforeSessions:
           type: integer
+        autoInjectCI:
+          type:
+          - "null"
+          - boolean
+        autoInjectReview:
+          type:
+          - "null"
+          - boolean
         autoReview:
           type: boolean
         orchestrator:
@@ -23124,10 +23132,16 @@ components:
           enum:
           - orchestrator
           type: string
+        terminateOnPrMerge:
+          type:
+          - "null"
+          - boolean
         version:
           type: integer
         worker:
           $ref: '#/components/schemas/RoleOverride'
+        workersRequestReview:
+          type: boolean
       required:
       - version
       type: object
@@ -26938,6 +26952,10 @@ components:
       type: object
     ConversationTurnResponse:
       properties:
+        anchorSequence:
+          type:
+          - "null"
+          - number
         artifacts:
           $ref: '#/components/schemas/ControllersConversationTurnArtifactsResponse'
         completedAt:
