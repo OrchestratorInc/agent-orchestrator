@@ -355,6 +355,18 @@ export const SessionInspector = memo(function SessionInspector({
 	const prTabState = usePRTabs(uiSessionId ?? "");
 	const revealSignalKey = `${artifactRequest?.key ?? ""}:${prTabState.sidebar?.key ?? ""}:${launcherDismissSignal ?? 0}`;
 	const lastRevealRef = useRef({ view: viewProp, signal: revealSignalKey });
+	// Uncontrolled, the inspector owns its selection: a PR asked for selects its tab.
+	const sidebarRequestKey = prTabState.sidebar?.key;
+	const lastSidebarRequestRef = useRef(sidebarRequestKey);
+	useEffect(() => {
+		if (lastSidebarRequestRef.current === sidebarRequestKey) return;
+		lastSidebarRequestRef.current = sidebarRequestKey;
+		const url = prTabState.sidebar?.url;
+		if (viewProp !== undefined || !url) return;
+		const next = prSidebarView(url);
+		setInternalOpenTabs((prev) => normalizeInspectorOpenTabs(prev, next));
+		setInternalView(next);
+	}, [prTabState.sidebar?.url, sidebarRequestKey, viewProp]);
 	useEffect(() => {
 		const last = lastRevealRef.current;
 		if (last.view === viewProp && last.signal === revealSignalKey) return;

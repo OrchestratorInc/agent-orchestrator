@@ -7863,6 +7863,16 @@ describe("SessionInspector without the PR view", () => {
     await userEvent.click(screen.getByRole("link", { name: "Open PR #7" }));
 
     expect(useUiStore.getState().inspectorSessions[sessionUiKey("sess-1")]).toMatchObject({ isOpen: true, view: "pr:https://example.com/pr/7" });
+    const prTab = await screen.findByRole("tab", { name: /^Pull request #7,/ });
+    expect(prTab).toHaveAttribute("aria-selected", "true");
+    expect(prTab).toHaveTextContent("#7");
+    expect(await screen.findByTestId("pr-tab-pane")).toBeInTheDocument();
+
+    // Closing it goes back to Summary; the fixed tabs have no close button.
+    await userEvent.click(screen.getByTestId("inspector-close-tab-pr:https://example.com/pr/7"));
+    expect(screen.queryByRole("tab", { name: /^Pull request #7,/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Summary" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByTestId("inspector-close-tab-summary")).not.toBeInTheDocument();
   });
 
   it("merges from the card through the daemon, as before the PR view", async () => {

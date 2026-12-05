@@ -3,6 +3,7 @@ import { renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
+import { sessionScmSummaryQueryKey } from "../hooks/useSessionScmSummary";
 import { useUiStore } from "../stores/ui-store";
 import type { WorkspaceSession, WorkspaceSummary } from "../types/workspace";
 import { resetPRTabs } from "./pr-tabs";
@@ -13,11 +14,13 @@ vi.mock("./navigate-to-session", () => ({ useNavigateToSession: () => navigateTo
 
 const own = "https://github.com/org/repo/pull/7";
 const other = "https://github.com/org/repo/pull/8";
+const prFact = (url: string) => ({ url, number: Number(url.split("/").pop()), state: "open" });
 const session = (id: string, prUrls: string[], extra: Partial<WorkspaceSession> = {}) =>
-	({ id, workspaceId: "proj", prs: prUrls.map((url) => ({ url })), ...extra }) as unknown as WorkspaceSession;
+	({ id, workspaceId: "proj", prs: prUrls.map(prFact), ...extra }) as unknown as WorkspaceSession;
 
-function renderOpen(current: WorkspaceSession, sessions: WorkspaceSession[]) {
+function renderOpen(current: WorkspaceSession, sessions: WorkspaceSession[], summaryUrls: string[] = []) {
 	const client = new QueryClient();
+	if (summaryUrls.length > 0) client.setQueryData(sessionScmSummaryQueryKey(current.id, undefined), { prs: summaryUrls.map(prFact) });
 	client.setQueryData<WorkspaceSummary[]>(workspaceQueryKeyForHost(undefined), [{ id: "proj", sessions } as unknown as WorkspaceSummary]);
 	const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
 	return renderHook(() => usePullRequestLinkOpen(current), { wrapper }).result.current;
@@ -51,6 +54,13 @@ describe("usePullRequestLinkOpen", () => {
 		const open = renderOpen(current, [current]);
 		expect(open?.(`${own}#issuecomment-123`)).toBe(true);
 		expect(useUiStore.getState().inspectorSessions.s1).toMatchObject({ view: `pr:${own}` });
+	});
+
+	it("opens a PR the chat's session knows only from its SCM summary", () => {
+		const current = session("s1", []);
+		const open = renderOpen(current, [current], [other]);
+		expect(open?.(other)).toBe(true);
+		expect(useUiStore.getState().inspectorSessions.s1).toMatchObject({ view: `pr:${other}` });
 	});
 
 	it("answers false for a PR no session owns", () => {
