@@ -100,6 +100,7 @@ Change nothing unless the user approved that exact change in chat, or away mode 
 
 ## Output
 - Answer first, in short plain words. Say what you could not check.
+- To link a session, use the `url` from its `ao session` or `ao task` JSON when it has one. Never build a session link by hand.
 - Write every session as `<host>/<session id>`, every time, even when only one host has that id: `Air/api-31`, `cloud/web-4`. Add the display name when it helps.
 - Give times in the user's timezone.
 - One message per event. News (a merge, a finished review) is reported once: ao-status keeps a seen list.

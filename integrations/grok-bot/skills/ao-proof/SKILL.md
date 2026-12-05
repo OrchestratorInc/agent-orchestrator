@@ -15,10 +15,12 @@ f(){ export PATH="/workspace/ao-bot/bin:$PATH"; python3 - '<host>' '<session id>
 import json,subprocess,sys
 H,S=sys.argv[1],sys.argv[2]
 def hist(o,l): return json.loads(subprocess.run(["ao","session","history",S,"--host",H,"--json","--offset",str(o),"--limit",str(l)],capture_output=True,text=True,check=True).stdout)
-n=hist(0,1).get("total") or 0; turns=[]
-for o in range(0,n,50): turns+=hist(o,min(50,n-o)).get("turns") or []
+while True:
+    n=hist(0,1).get("total") or 0; turns=[]
+    for o in range(0,n,50): turns+=hist(o,min(50,n-o)).get("turns") or []
+    if (hist(0,1).get("total") or 0)==n: break
 turns.reverse()
-for i,t in enumerate(turns): print("first ask:" if i==0 else "later ask:", (t.get("userRequest") or "")[:3000 if i==0 else 400])
+for i,t in enumerate(turns): print("first ask:" if i==0 else "later ask:", t.get("userRequest") or "")
 if turns: print("last reply:", (turns[-1].get("agentResponse") or "")[-1500:])
 PY
 }; f

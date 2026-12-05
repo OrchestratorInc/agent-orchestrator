@@ -82,7 +82,7 @@ Orchestrator can message this bot the moment something happens, instead of the b
 f(){ export PATH="/workspace/ao-bot/bin:$PATH"; ao call webhook.get --host '<NAME>' && ao call webhook.test --host '<NAME>'; }; f
 ```
 `webhook.get` gives `set`, `host` and `hasKey`, never the key. `{"ok":true,"status":200}` means the routine ran. Turn it off: `ao call webhook.delete --host <NAME>`.
-3. Save "Live events: on" in memory. With live events on, the waiting check routine (step 7) is optional.
+3. Save "Live events: on for <the hosts whose webhook.test passed>" in memory. The waiting check routine (step 7) is optional only when every host is on that list: offer it for the others.
 
 ## 7. Mode and routines
 1. Save **Mode: default** in memory (ao-rules "Decisions"). Say in one line that away mode exists: "Say 'I'm away till 6' and I'll keep routine work moving."
