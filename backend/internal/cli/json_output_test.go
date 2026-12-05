@@ -115,3 +115,28 @@ func TestJSONOutputOnSendAndTheSmallCommands(t *testing.T) {
 		t.Errorf("pr resolve-comments --json = %v", got)
 	}
 }
+
+func TestPlainSendIgnoresTheReceiptBody(t *testing.T) {
+	cfg := setConfigEnv(t)
+	clearCallerEnv(t)
+	t.Setenv("AO_SESSION_ID", "")
+	sends := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "POST /api/v1/sessions/api-1/send":
+			sends++
+			_, _ = w.Write([]byte(`{"ok":true,"sessionId":"api-1","url":"https://orch`))
+		default:
+			if strings.HasPrefix(r.URL.Path, "/internal/") {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	writeRunFileFor(t, cfg, server)
+	if _, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "send", "--session", "api-1", "--message", "run the tests"); err != nil || sends != 1 {
+		t.Fatalf("plain send with a cut-off receipt: err %v, sends %d; want success after one send", err, sends)
+	}
+}

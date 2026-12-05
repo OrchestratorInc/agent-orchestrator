@@ -219,8 +219,12 @@ func (c *commandContext) sendMessage(ctx context.Context, opts sendOptions) erro
 		var receipt struct {
 			URL string `json:"url"`
 		}
+		var out any
+		if opts.result != nil {
+			out = &receipt
+		}
 		err := c.retryWhileCode(ctx, []string{"CHAT_INTERFACE_TRANSITION"}, func() error {
-			return c.postJSON(ctx, path+"/send", sendAPIRequest{Message: message, SenderSessionID: sender, SenderName: name, UserAuthored: sender == ""}, &receipt)
+			return c.postJSON(ctx, path+"/send", sendAPIRequest{Message: message, SenderSessionID: sender, SenderName: name, UserAuthored: sender == ""}, out)
 		})
 		if opts.result != nil {
 			opts.result.URL = receipt.URL
