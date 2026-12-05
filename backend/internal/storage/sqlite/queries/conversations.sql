@@ -1313,6 +1313,21 @@ WHERE conversations.id = sqlc.arg(conversation_id)
 UPDATE conversations SET queue_held_turn_id = NULL
 WHERE id = ? AND queue_held_turn_id IS NOT NULL;
 
+-- name: MarkQueuedTurnsReleasedAfter :exec
+-- A provider switch that keeps the queue: the queued turns run on the new agent,
+-- after the switch row at sequence, though their prompts were recorded before it.
+-- Each also gets its place in that queue (1 = first), in the order the queue runs.
+UPDATE conversation_turns SET released_after_sequence = sqlc.arg(sequence),
+    released_rank = (
+        SELECT COUNT(*) FROM conversation_turns AS earlier
+        WHERE earlier.conversation_id = conversation_turns.conversation_id
+          AND earlier.state = 'queued' AND earlier.rolled_back_at IS NULL
+          AND (earlier.requested_at < conversation_turns.requested_at
+               OR (earlier.requested_at = conversation_turns.requested_at AND earlier.rowid <= conversation_turns.rowid))
+    )
+WHERE conversation_turns.conversation_id = sqlc.arg(conversation_id)
+  AND conversation_turns.state = 'queued' AND conversation_turns.rolled_back_at IS NULL;
+
 -- name: ReleaseConversationQueueHeldByTurn :exec
 UPDATE conversations SET queue_held_turn_id = NULL
 WHERE id = sqlc.arg(conversation_id) AND queue_held_turn_id = sqlc.arg(turn_id);
@@ -1548,6 +1563,27 @@ WHERE id = ?
   AND conversation_id = ?
   AND state = 'queued'
   AND promotion_started_at IS NULL;
+
+-- name: RerankReleasedQueuedTurns :exec
+-- After a reorder, renumber the queued turns a provider switch released so they show in
+-- the order they now run: after every sibling that already left the queue (dispatched or
+-- cancelled), then by their new place in it.
+UPDATE conversation_turns SET released_rank = (
+        SELECT COALESCE(MAX(gone.released_rank), 0) FROM conversation_turns AS gone
+        WHERE gone.conversation_id = conversation_turns.conversation_id
+          AND gone.released_after_sequence = conversation_turns.released_after_sequence
+          AND (gone.state <> 'queued' OR gone.rolled_back_at IS NOT NULL)
+    ) + (
+        SELECT COUNT(*) FROM conversation_turns AS earlier
+        WHERE earlier.conversation_id = conversation_turns.conversation_id
+          AND earlier.released_after_sequence = conversation_turns.released_after_sequence
+          AND earlier.state = 'queued' AND earlier.rolled_back_at IS NULL
+          AND (earlier.requested_at < conversation_turns.requested_at
+               OR (earlier.requested_at = conversation_turns.requested_at AND earlier.rowid <= conversation_turns.rowid))
+    )
+WHERE conversation_turns.conversation_id = sqlc.arg(conversation_id)
+  AND conversation_turns.state = 'queued' AND conversation_turns.rolled_back_at IS NULL
+  AND conversation_turns.released_after_sequence IS NOT NULL;
 
 -- name: InsertConversationMessage :exec
 INSERT INTO conversation_messages (

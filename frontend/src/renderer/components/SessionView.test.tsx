@@ -1224,18 +1224,23 @@ describe("SessionView", () => {
 		});
 	});
 
-	it("shows no PR tab while the PR view is off, even one opened before", () => {
+	it("shows a PR tab opened before in the classic layout, and hides it in the modular sidebar's without the PR view", () => {
 		const url = "https://github.com/acme/app/pull/7";
 		const worker = workspaces.flatMap((workspace) => workspace.sessions).find((candidate) => candidate.id === "sess-1")!;
 		worker.prs = [{ number: 7, state: "open", url, title: "Seven" } as unknown as WorkspaceSession["prs"][number]];
 		try {
 			openPRTab("sess-1", url);
 			render(<SessionView sessionId="sess-1" />);
+			// Developer Mode off: the classic layout opens PRs beside the chat.
+			expect(screen.getByTestId("pr-tab-pane")).toBeInTheDocument();
+
+			// The modular sidebar keeps PRs in its own tab instead.
+			act(() => useUiStore.setState({ developerMode: true, modularSidebar: true, prView: false }));
 			expect(screen.queryByTestId("pr-tab-pane")).not.toBeInTheDocument();
 			expect(screen.queryByRole("tab", { name: /^#7 Seven/ })).not.toBeInTheDocument();
 
 			// Turning the PR view on brings the tab back where it was.
-			act(() => useUiStore.setState({ developerMode: true, prView: true }));
+			act(() => useUiStore.setState({ prView: true }));
 			expect(screen.getByTestId("pr-tab-pane")).toBeInTheDocument();
 		} finally {
 			resetPRTabs();
