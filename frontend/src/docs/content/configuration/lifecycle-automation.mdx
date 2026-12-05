@@ -1,6 +1,6 @@
 ---
 title: Automation reference
-description: Built-in event rules, recurring Automations, Cues, and notifications.
+description: Built-in event rules, recurring Automations, and notifications.
 ---
 
 Orchestrator routes CI failures, review feedback, and merge conflicts with built-in rules. Project settings do not accept the retired `reactions:` configuration. See [Migration](/migration) before reusing an old YAML example.
@@ -53,10 +53,9 @@ or permission policy.
 
 Review and edit the name, prompt, agent, and schedule before clicking **Create
 automation**. Selecting a card opens the standard creation dialog and saves
-nothing until you submit it. **New automation** opens a blank custom form. The
-prompt limit is 4,096 UTF-8 bytes. Template origin and its use-case category are
-recorded automatically; there is no purpose selector. Editing a definition keeps
-its original template identity.
+nothing until you submit it. **New automation** opens a blank custom form.
+Template origin and its use-case category are recorded automatically; there is no
+purpose selector. Editing a definition keeps its original template identity.
 
 CLI/API clients can optionally set `templateId` / `useCase` on creation (CLI:
 `--template-id` / `--use-case`). These fields only record intent; they do not load
@@ -67,6 +66,8 @@ updated. See [product telemetry](https://github.com/OrchestratorInc/agent-orches
 for the allowed categories and privacy details.
 
 Automations run in the local daemon, so the computer must be awake and Orchestrator must be running. After a restart, Orchestrator runs only the newest due occurrence. Older queued occurrences are kept in run history as failed with the reason “Superseded by a newer scheduled occurrence”. The same automation will not start another run while its current run is active. A scheduled worker releases its run when it is idle after a successful Chat turn, or after a terminal worker’s `done` report has settled for five minutes, with no queued or running Chat turns and no open pull request. Orchestrator closes that worker session before starting the next run; its history remains available. A worker without that completion evidence ends its run as failed with the reason “Did not finish before the next scheduled run” once the next occurrence is due and its agent is idle or has exited; its session stays open. An idle scheduled orchestrator may still be waiting on its workers, so its run lasts until the next occurrence is due. Then Orchestrator closes an idle or exited orchestrator. Its run completes only if the orchestrator was idle, its last Chat turn had succeeded (in a terminal session, its `done` report had settled), it had no queued or running Chat turns and no open or draft pull request, and its latest report neither needed input nor was stuck. Otherwise the run fails. An exited orchestrator is not idle, so its run fails. A run whose agent is still working, or waiting for input or approval, keeps later occurrences waiting. Deleting an automation also deletes its run history.
+
+An automation set to **Each run: Continues the last run** sends each run's prompt as a new message to the previous run's session, so the agent remembers what it found and what you told it. Orchestrator resumes that session's agent if it was stopped. If the session was deleted or has ended, runs in a terminal, or uses a different agent than the automation, the run starts a new session, which later runs continue. A run in a kept session completes when its turn does, and Orchestrator leaves the session open for the next run.
 
 To try an automation, create one in **Automations** with a short prompt and a schedule a few minutes ahead. Then open its run history and linked session. If it does not run, check the time zone, confirm the automation is enabled, and make sure Orchestrator stayed open and the computer stayed awake. Pause the automation before changing a schedule you are testing.
 
@@ -98,12 +99,6 @@ printf %s "$SECRET" | ao automation create --project my-app --name "Issue triage
 | 429 | 20 runs are already waiting for this automation |
 
 Called runs launch one at a time, but each starts as soon as the previous one has launched, so several sessions can work at once. Pausing the automation drops calls that have not started yet. The computer must be awake with Orchestrator running; a call sent while it sleeps is lost unless the sending service retries.
-
-Project **Cues** save reusable instructions or exact shell commands for manual use. They do not run on a schedule. An agent Cue sends a prompt to an eligible session or starts a worker. A command Cue opens a fresh local terminal. Manage Cues in the project dialog and choose **Run a cue** from a session.
-
-For example, create an agent Cue named **Check tests** with the prompt `Run the focused tests and report failures`, then choose **Run a cue** in a project session. If the session cannot accept a prompt, start a worker from the offered option or wait until the session can accept one.
-
-A command Cue such as `npm test` runs that exact command in a new local shell. An agent does not review or interpret it, so check the command and working directory before running it.
 
 ## Mode-aware delivery
 

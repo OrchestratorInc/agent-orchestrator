@@ -470,15 +470,6 @@ describe("SessionsBoard", () => {
 		expect(await screen.findByTestId("session-memory-stacked")).toBeInTheDocument();
 	});
 
-	it.each(["single_repo", "multi_repo", "cloud", "standalone", undefined] as const)("hides the cue runner for %s projects", (kind) => {
-		workspaceQueryMock.mockReturnValue({
-			data: [{ ...workspaceWithSessions([]), kind }],
-			isError: false,
-		});
-		renderBoard("p1");
-		expect(screen.queryByRole("button", { name: "Run a cue" })).not.toBeInTheDocument();
-	});
-
 	it.each([
 		["acme/demo#42", "https://github.com/acme/demo/issues/42"],
 		["https://github.com/acme/demo/issues/42", "https://github.com/acme/demo/issues/42"],
@@ -604,7 +595,6 @@ describe("SessionsBoard", () => {
 		expect(
 			within(screen.getByRole("button", { name: "New task" })).getByText("Task").hasAttribute("data-compact-label"),
 		).toBe(true);
-		expect(screen.queryByRole("button", { name: "Run a cue" })).not.toBeInTheDocument();
 	});
 
 	it.each([

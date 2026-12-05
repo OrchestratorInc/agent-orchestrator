@@ -6,7 +6,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -17,6 +16,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/nativetransfer"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -879,7 +879,7 @@ func writeImportArchive(ctx context.Context, dir string, harness domain.AgentHar
 	}
 	transcript := filepath.Join(dir, t.AgentSessionID+".jsonl")
 	if filepath.Base(transcript) != t.AgentSessionID+".jsonl" {
-		return "", "", nil, fmt.Errorf("invalid conversation id %q", t.AgentSessionID)
+		return "", "", nil, errors.Errorf("invalid conversation id %q", t.AgentSessionID)
 	}
 	f, err := os.OpenFile(transcript, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
@@ -935,7 +935,7 @@ func writeImportArchive(ctx context.Context, dir string, harness domain.AgentHar
 func (s *Service) openPullRequests(ctx context.Context, id domain.SessionID) ([]string, error) {
 	list, err := s.store.ListPRsBySession(ctx, id)
 	if err != nil {
-		return nil, fmt.Errorf("list pull requests of %s: %w", id, err)
+		return nil, errors.Errorf("list pull requests of %s: %w", id, err)
 	}
 	var prs []string
 	for _, pr := range list {

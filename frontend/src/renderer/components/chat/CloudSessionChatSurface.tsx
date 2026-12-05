@@ -346,7 +346,7 @@ function steerOrigin(payload: ReturnType<typeof eventPayload>): { origin: string
 		const pullRequestEvent = cloudPullRequestAutomation(payload.automation);
 		return {
 			origin: "automation",
-			...(typeof payload.senderLabel === "string" && payload.senderLabel ? { senderDisplayName: payload.senderLabel } : {}),
+			...(typeof payload.senderLabel === "string" && payload.senderLabel ? { senderDisplayName: payload.senderLabel, senderLabel: payload.senderLabel } : {}),
 			...(pullRequestEvent ? { pullRequestEvent } : {}),
 		};
 	}
@@ -671,7 +671,7 @@ function cloudPlan(detail: Record<string, unknown>): ConversationPlan | undefine
 		const step = value as Record<string, unknown>;
 		if (typeof step.text !== "string") return [];
 		const status = step.status === "in_progress" || step.status === "completed" ? step.status : "pending";
-		return [{ text: step.text, status }];
+		return [{ text: step.text, status, ...(step.worked === true ? { worked: true } : {}) }];
 	});
 	return {
 		steps,
