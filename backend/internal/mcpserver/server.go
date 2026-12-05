@@ -231,7 +231,7 @@ const (
 	mcpLayoutGuide = `Layout: the page sits in the reply column with no frame border, over the same background as the thread, starting at the left edge of your text. ` +
 		`Treat it as part of your answer: let it fill the width, and leave out outer padding, a wrapping card or border, and a heading banner. ` +
 		`The same page is also shown in the mobile app at roughly 390-440 CSS pixels wide. Design for both surfaces, and collapse multi-column layouts to a single column when the available width is narrow. ` +
-				`When the reader expands it, it opens in a dialog of up to 1024 px wide sized to its height, and Orchestrator centers a top-level block that sets a max-width. ` +
+		`When the reader expands it, it opens in a dialog of up to 1024 px wide sized to its height, and Orchestrator centers a top-level block that sets a max-width. ` +
 		`Charts need a fixed height in pixels. The frame takes the page's height, so html and body must not be sized from the viewport (100vh, height: 100%), which would make the frame keep growing. ` +
 		`Scripts are sandboxed away from Orchestrator, cookies, and storage, and links open in the user's browser.`
 	mcpThemeGuide = `Theme: these CSS variables on :root hold Orchestrator's current theme and change when the user switches between light and dark: ` +
