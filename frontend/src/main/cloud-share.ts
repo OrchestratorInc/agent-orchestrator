@@ -384,8 +384,7 @@ export async function snapshotHostShareFile(
 	}
 }
 
-/** The largest page whose files are looked for; a larger one is shared alone. */
-export const MAX_SCANNED_PAGE = 32 << 20;
+export { MAX_SCANNED_PAGE } from "../shared/cloud-share";
 
 /**
  * A resolved file's text, read the way a snapshot reads it (see
@@ -788,8 +787,8 @@ export interface PageFilesOutcome {
 	 */
 	unsupported: boolean;
 	/**
-	 * The paths of the videos the control plane refused to include (it does
-	 * not serve videos yet): left out, as a page's missing files are.
+	 * The paths of the videos the control plane refused to include (it serves
+	 * none while its video CDN is off): left out, as a page's missing files are.
 	 */
 	refusedVideos: string[];
 	/** The paths of the videos over the control plane's size limit: left out too. */
@@ -922,7 +921,7 @@ interface UploadedPageFiles {
  * predates included files: it then cannot take a files list either, since it
  * refuses fields it does not know. With no files, one request that is refused
  * either way tells which: an unknown route (404) or a path it checks (400).
- * A video the control plane refuses (415: it serves no videos yet) is left
+ * A video the control plane refuses (415: its video CDN is off) is left
  * out and the page is published without it.
  */
 async function uploadPageFiles(
