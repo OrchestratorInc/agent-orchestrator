@@ -26,6 +26,8 @@ const SESSION_STARTING_POLL_MS = 2_000;
 /** Events that say a worker (or its agent) just came up: the row is read at once, not at the next poll. */
 const WORKER_UP_EVENTS: ReadonlySet<string> = new Set(["worker.connected", "worker.ready", "agent.ready"]);
 const PRESENCE_MS = 60_000;
+/** How soon an owner's settings the server refused to take are offered again. */
+export const SETTINGS_SHARE_RETRY_MS = 5_000;
 
 type ShownCatalog = { catalog: CloudChatModels; source: "session" | "agent" };
 
@@ -110,6 +112,8 @@ export type CloudConversation = {
 	settings: CloudTurnSettings;
 	/** The session's owner set its model and settings, and the reader isn't its owner: they show read-only. */
 	settingsLocked: boolean;
+	/** Why the owner's choice didn't reach the session yet; it is offered again until it does. */
+	settingsShareError?: string;
 	/**
 	 * The session's live state while its stream is open: who has it open, its
 	 * composer lease, its owner's settings. Undefined until the first frame and
@@ -167,6 +171,11 @@ export function useCloudConversation(input: {
 	const modes: string[] = shown?.catalog.modes ?? [];
 	const [modelsLoading, setModelsLoading] = useState(false);
 	const [ownSettings, setSettings] = useState<CloudTurnSettings>({});
+	// The session (`org/session`) whose stored choice `ownSettings` holds, once read.
+	const [settingsRead, setSettingsRead] = useState<string>();
+	// The owner's choice the session should hold, until the server takes it.
+	const [unshared, setUnshared] = useState<{ key: string; settings: CloudSessionChatSettings }>();
+	const [settingsShareError, setSettingsShareError] = useState<string>();
 	const [live, setLive] = useState<CloudSessionLive | undefined>();
 	// An archived session has no one to be present with: its stream asks for no live state.
 	const terminatedNow = Boolean(session?.isTerminated);
@@ -233,6 +242,8 @@ export function useCloudConversation(input: {
 		nudged.current = false;
 		checkedOut.current = false;
 		setLive(undefined);
+		setUnshared(undefined);
+		setSettingsShareError(undefined);
 		// Only the identity of the session resets the view.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [orgId, sessionId]);
@@ -240,7 +251,11 @@ export function useCloudConversation(input: {
 	useEffect(() => {
 		if (!orgId) return;
 		let cancelled = false;
-		void readSettings(orgId, sessionId).then((value) => { if (!cancelled) setSettings(value); });
+		void readSettings(orgId, sessionId).then((value) => {
+			if (cancelled) return;
+			setSettings(value);
+			setSettingsRead(`${orgId}/${sessionId}`);
+		});
 		return () => { cancelled = true; };
 	}, [orgId, sessionId]);
 
@@ -633,26 +648,50 @@ export function useCloudConversation(input: {
 	}, [client, loadEvents, orgId, sessionId]);
 
 	const canConfigure = live?.canConfigure === true;
+	const sessionKey = `${orgId}/${sessionId}`;
 	const chooseSettings = useCallback(async (next: CloudTurnSettings) => {
 		if (!orgId || lockedSettings) return;
 		const merged = { ...ownSettings, ...next };
 		setSettings(merged);
 		await AsyncStorage.setItem(settingsKey(orgId, sessionId), JSON.stringify(merged)).catch(() => {});
 		// The owner's choice becomes the session's, so everyone in it runs with it.
-		if (canConfigure) await client.setSessionChatSettings(orgId, sessionId, toSessionChatSettings(merged)).catch(() => undefined);
-	}, [canConfigure, client, lockedSettings, orgId, ownSettings, sessionId]);
+		if (canConfigure) setUnshared({ key: `${orgId}/${sessionId}`, settings: toSessionChatSettings(merged) });
+	}, [canConfigure, lockedSettings, orgId, ownSettings, sessionId]);
+
+	// Shares the owner's choice until the server takes it: a refused write
+	// leaves everyone else on the old settings, so it is offered again, and the
+	// newest choice replaces one still waiting.
+	useEffect(() => {
+		if (!orgId || !unshared || unshared.key !== sessionKey || !canConfigure) return;
+		const pending = unshared;
+		let cancelled = false;
+		let retry: ReturnType<typeof setTimeout> | undefined;
+		void client.setSessionChatSettings(orgId, sessionId, pending.settings).then(() => {
+			if (cancelled) return;
+			setSettingsShareError(undefined);
+			setUnshared((current) => (current === pending ? undefined : current));
+		}, (cause: unknown) => {
+			if (cancelled) return;
+			setSettingsShareError(cloudErrorMessage(cause));
+			retry = setTimeout(() => setUnshared((current) => (current === pending ? { ...pending } : current)), SETTINGS_SHARE_RETRY_MS);
+		});
+		return () => {
+			cancelled = true;
+			if (retry) clearTimeout(retry);
+		};
+	}, [canConfigure, client, orgId, sessionId, sessionKey, unshared]);
 
 	// The owner opening a shared session whose settings were never set makes
-	// their current choice the session's, once, as the desktop does.
+	// their current choice the session's, once, as the desktop does: once the
+	// phone has read the choice it keeps for this session, not before.
 	const seeded = useRef("");
 	const liveSettingsEmpty = live ? Object.keys(live.chatSettings ?? {}).length === 0 : false;
 	useEffect(() => {
-		const key = `${orgId}/${sessionId}`;
-		if (!orgId || !canConfigure || !liveSettingsEmpty || seeded.current === key) return;
-		seeded.current = key;
+		if (!orgId || !canConfigure || !liveSettingsEmpty || settingsRead !== sessionKey || seeded.current === sessionKey) return;
+		seeded.current = sessionKey;
 		const shared = toSessionChatSettings(ownSettings);
-		if (Object.keys(shared).length) void client.setSessionChatSettings(orgId, sessionId, shared).catch(() => undefined);
-	}, [canConfigure, client, liveSettingsEmpty, orgId, ownSettings, sessionId]);
+		if (Object.keys(shared).length) setUnshared((current) => (current?.key === sessionKey ? current : { key: sessionKey, settings: shared }));
+	}, [canConfigure, liveSettingsEmpty, orgId, ownSettings, sessionKey, settingsRead]);
 
 	const loadOlderPage = useCallback(() => loadOlder(), [loadOlder]);
 
@@ -679,6 +718,7 @@ export function useCloudConversation(input: {
 		modelsLoading,
 		settings,
 		settingsLocked: Boolean(lockedSettings),
+		...(canConfigure && unshared?.key === sessionKey && settingsShareError ? { settingsShareError } : {}),
 		live,
 		planAvailable: harness === "claude-code" && modes.includes("plan"),
 		sending,

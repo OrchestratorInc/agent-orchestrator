@@ -5,9 +5,10 @@ import type { ConversationSnapshot } from "../chat/types";
 import { CLOUD_CHAT_NEWEST, CLOUD_CHAT_READ_BACK_PAGES } from "./chatHistory";
 import type { CloudClient } from "./client";
 import type { CloudChatEventsPage, CloudClientEvent, CloudSession } from "./types";
-import { useCloudConversation, type CloudConversation } from "./useCloudConversation";
+import { SETTINGS_SHARE_RETRY_MS, useCloudConversation, type CloudConversation } from "./useCloudConversation";
 
-vi.mock("@react-native-async-storage/async-storage", () => ({ default: { getItem: async () => null, setItem: async () => undefined } }));
+const storage = vi.hoisted(() => ({ getItem: (async (_key: string) => null) as (key: string) => Promise<string | null> }));
+vi.mock("@react-native-async-storage/async-storage", () => ({ default: { getItem: (key: string) => storage.getItem(key), setItem: async () => undefined } }));
 vi.mock("react-native", () => ({ AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) } }));
 const streams = vi.hoisted(() => ({ onEvents: undefined as undefined | ((events: unknown[]) => void), onLive: undefined as undefined | ((live: unknown) => void) }));
 vi.mock("./eventStream", () => ({
@@ -71,7 +72,7 @@ beforeEach(() => {
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 	forgetCloudAccountCaches();
 });
-afterEach(() => { close(); vi.unstubAllGlobals(); });
+afterEach(() => { close(); vi.unstubAllGlobals(); vi.useRealTimers(); storage.getItem = async () => null; });
 
 // Seen on the desktop: a long Cloud chat showed nothing for seconds while its
 // whole history was read from the start, though each read took milliseconds.
@@ -443,6 +444,40 @@ describe("a shared session's owner-set settings", () => {
 		await act(async () => { await chat.send("hi"); });
 		expect(sendMessage).toHaveBeenCalledTimes(1);
 		expect(sendMessage.mock.calls[0]?.[2]).not.toHaveProperty("reasoningEffort", "default");
+	});
+
+	// Live state that arrived before the phone read its stored choice marked the
+	// session seeded with nothing, and the restored choice never reached anyone.
+	it("seeds the session with the owner's stored choice once it has been read", async () => {
+		let answerRead: (value: string | null) => void = () => {};
+		storage.getItem = () => new Promise((resolve) => { answerRead = resolve; });
+		const client = withSettings();
+		await open(client);
+		await settle();
+		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: {} })));
+		await settle();
+		expect(client.setSessionChatSettings).not.toHaveBeenCalled();
+		await act(async () => { answerRead(JSON.stringify({ model: "sonnet" })); });
+		await settle();
+		expect(client.setSessionChatSettings).toHaveBeenCalledWith("org", "s1", { model: "sonnet" });
+	});
+
+	// A refused write left everyone else on the old settings, with nothing said and no retry.
+	it("says when the owner's choice didn't reach the session, and offers it again", async () => {
+		vi.useFakeTimers();
+		const client = withSettings();
+		client.setSessionChatSettings.mockRejectedValueOnce(new Error("Network request failed"));
+		await open(client);
+		await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: { model: "opus" } })));
+		await act(async () => { await chat.chooseSettings({ model: "sonnet" }); });
+		await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+		expect(chat.settings.model).toBe("sonnet");
+		expect(chat.settingsShareError).toBe("Network request failed");
+		await act(async () => { await vi.advanceTimersByTimeAsync(SETTINGS_SHARE_RETRY_MS); });
+		expect(client.setSessionChatSettings).toHaveBeenCalledTimes(2);
+		expect(client.setSessionChatSettings).toHaveBeenLastCalledWith("org", "s1", { model: "sonnet" });
+		expect(chat.settingsShareError).toBeUndefined();
 	});
 
 	it("makes the owner's choice the session's", async () => {

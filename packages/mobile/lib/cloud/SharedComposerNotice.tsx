@@ -17,7 +17,11 @@ const ACTION_TITLES = { requestTurn: "Request turn", leaveLine: "Leave line", ta
  * reader's place in line with the actions that change it, and the holder's
  * draft as they type it. Nothing shows while nobody else has the session open.
  */
-export function SharedComposerNotice({ live, lease, me }: { live: CloudSessionLive; lease: ComposerLeaseState; me: string }) {
+export function SharedComposerNotice({ live, lease, me, settingsError }: {
+	live: CloudSessionLive; lease: ComposerLeaseState; me: string;
+	/** Why the owner's model and settings haven't reached everyone else yet. */
+	settingsError?: string;
+}) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const model = sharedNoticeModel(live, lease, me);
@@ -30,7 +34,7 @@ export function SharedComposerNotice({ live, lease, me }: { live: CloudSessionLi
 				<Text numberOfLines={2} style={styles.text}>
 					<Text style={styles.status}>{model.status}</Text>
 					{model.detail ? <Text style={styles.detail}> · {model.detail}</Text> : null}
-					{lease.error ? <Text style={styles.error}> · {lease.error}</Text> : null}
+					{lease.error || settingsError ? <Text style={styles.error}> · {lease.error || settingsError}</Text> : null}
 				</Text>
 				{model.actions.map((action) => <NoticeAction key={action} title={ACTION_TITLES[action]} onPress={actions[action]} />)}
 			</View>
