@@ -679,9 +679,13 @@ func newServeResult(st daemonStatus, reused bool) serveResult {
 // analytics" in the desktop app, which leaves a marker in the data dir.
 func telemetryOptedOut(dataDir string) bool {
 	_, err := os.Stat(filepath.Join(dataDir, telemetryadapter.OptOutFile))
-	// Only a marker known to be absent means "not opted out"; a permission or
-	// I/O error fails closed.
-	return !errors.Is(err, fs.ErrNotExist)
+	if !errors.Is(err, fs.ErrNotExist) {
+		return true
+	}
+	// On Windows, a path through a regular file can also look missing.
+	// A missing marker is conclusive only in a valid data directory.
+	info, err := os.Stat(dataDir)
+	return err != nil || !info.IsDir()
 }
 
 // serveEnv builds the daemon's environment from the caller's. It leaves the
