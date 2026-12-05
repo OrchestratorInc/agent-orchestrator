@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -30,6 +31,7 @@ const (
 type linkFixture struct {
 	mu sync.Mutex
 	// Daemon.
+	noDaemon                                                                   bool
 	enabled, loopbackOnly, noPublicTunnel, tunnel, fixed, linked, useTailscale bool
 	// AO Cloud.
 	listed           string // JSON for the account's hosts
@@ -57,9 +59,13 @@ func (f *linkFixture) start(t *testing.T) {
 	cloud := httptest.NewServer(http.HandlerFunc(f.cloud))
 	t.Cleanup(cloud.Close)
 	f.cloudURL = cloud.URL
-	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { f.daemon(w, r, cloud.URL) }))
-	t.Cleanup(daemon.Close)
-	writeRunFileFor(t, cfg, daemon)
+	if f.noDaemon {
+		t.Setenv("AO_CLOUD_CONTROL_PLANE_URL", cloud.URL)
+	} else {
+		daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { f.daemon(w, r, cloud.URL) }))
+		t.Cleanup(daemon.Close)
+		writeRunFileFor(t, cfg, daemon)
+	}
 	workos := httptest.NewServer(http.HandlerFunc(f.workos))
 	t.Cleanup(workos.Close)
 	previous := workOSAPIBase
@@ -303,6 +309,7 @@ func TestLoginOnlySignsIn(t *testing.T) {
 		"not shared": {&linkFixture{}, true},
 		"LAN only":   {&linkFixture{enabled: true, noPublicTunnel: true}, true},
 		"linked":     {&linkFixture{enabled: true, loopbackOnly: true, tunnel: true, linked: true}, false},
+		"no app":     {&linkFixture{noDaemon: true}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := tc.f
@@ -318,8 +325,27 @@ func TestLoginOnlySignsIn(t *testing.T) {
 			if strings.Contains(out, "ao remote on") != tc.remote {
 				t.Fatalf("output %q: want the `ao remote on` hint = %v", out, tc.remote)
 			}
-			if login, err := readCLILogin(); err != nil || login == nil {
-				t.Fatalf("sign-in not saved: %v", err)
+			if login, err := readCLILogin(); err != nil || login == nil || login.CloudURL != f.cloudURL {
+				t.Fatalf("sign-in not saved: %+v, %v", login, err)
+			}
+		})
+	}
+}
+
+func TestLoginWhenTheDaemonDoesNotAnswer(t *testing.T) {
+	for name, alive := range map[string]bool{"stale run file": false, "daemon not answering": true} {
+		t.Run(name, func(t *testing.T) {
+			f := &linkFixture{noDaemon: true}
+			f.start(t)
+			gone := httptest.NewServer(http.NotFoundHandler())
+			gone.Close()
+			writeRunFileFor(t, testConfig{runFile: os.Getenv("AO_RUN_FILE")}, gone)
+			deps := (&fakeClock{}).deps()
+			deps.ProcessAlive = func(int) bool { return alive }
+			_, _, err := executeCLI(t, deps, "login", "--no-qr")
+			login, _ := readCLILogin()
+			if alive != (err != nil) || alive != (login == nil) || errors.Is(err, errDaemonNotRunning) {
+				t.Fatalf("err = %v, signed in = %v; want a sign-in only when the run file is stale", err, login != nil)
 			}
 		})
 	}
