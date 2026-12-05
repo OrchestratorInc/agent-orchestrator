@@ -1,5 +1,6 @@
 import { parseSharedArtifactLink } from "../../packages/shared/artifacts/shared-artifact-link";
 import { openSharedArtifact, SHARED_ARTIFACT_VIEWER_ORIGINS } from "./main/shared-artifact-window";
+import { isConnectorsProvider, openConnectorsWindow } from "./main/connectors-window";
 import { installDevRendererFraming } from "./main/dev-frame-ancestors";
 import type { SideCloseRequest, SideCloseState } from "./shared/side-close";
 import { SideCloseRecovery, type SideSnapshotCoverage } from "./main/side-close";
@@ -3569,6 +3570,26 @@ const dictation = registerDictationIpc(
 );
 ipcMain.handle("app:openExternal", async (_event, url: string) => {
 	await openAllowedAppExternalURL(url, shell);
+});
+// Settings → Connectors: a provider's connector page (claude.ai connectors,
+// ChatGPT apps) in an isolated window with the Browser panel's identity, so
+// Google and other providers accept its sign-in. The window opens only a page
+// on that provider's own site. The opener hears when it closes, to read the
+// connector list again.
+ipcMain.handle("app:openConnectorsWindow", (event, provider: unknown, page: unknown) => {
+	if (!isConnectorsProvider(provider)) return;
+	const opener = event.sender;
+	openConnectorsWindow(provider, {
+		page,
+		prepareSession: (connectorSession) => applyBrowserIdentity(connectorSession, {
+			chromeVersion: process.versions.chrome,
+			platform: process.platform,
+			languages: acceptLanguages(app.getLocale(), app.getPreferredSystemLanguages()),
+		}),
+		onClosed: () => {
+			if (!opener.isDestroyed()) opener.send("app:connectorsWindowClosed", provider);
+		},
+	});
 });
 ipcMain.handle("app:openChromeExtensions", () =>
 	openChromeExtensionsPage(process.platform, (file, args) => promisify(execFile)(file, args)),

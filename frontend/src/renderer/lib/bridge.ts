@@ -33,6 +33,16 @@ export const aoBridge: AoBridge =
 			openExternal: async (url: string) => {
 				window.open(url, "_blank", "noopener,noreferrer");
 			},
+			openConnectorsWindow: async (provider: "claude" | "codex", page?: string) => {
+				const start = provider === "codex" ? "https://chatgpt.com/apps" : "https://claude.ai/settings/connectors";
+				const origin = new URL(start).origin;
+				let url = start;
+				try {
+					if (page && new URL(page).origin === origin) url = page;
+				} catch { /* open the start page */ }
+				window.open(url, "_blank", "noopener,noreferrer");
+			},
+			onConnectorsWindowClosed: () => () => undefined,
 			showPrivacyGuide: async () => undefined,
 			updatePrivacyGuide: async () => false,
 			closePrivacyGuide: async () => undefined,

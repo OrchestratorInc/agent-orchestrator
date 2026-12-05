@@ -502,6 +502,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agents/accounts/{accountId}/connectors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the connectors an account's sessions load, such as its claude.ai connectors */
+        get: operations["listAgentAccountConnectors"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agents/accounts/{accountId}/default": {
         parameters: {
             query?: never;
@@ -6747,6 +6764,29 @@ export interface components {
             longestTurnSeconds?: null | number;
             peakDailyTokens?: null | number;
         };
+        AgentAccountConnector: {
+            /** @description The provider page that connects or manages this connector (Codex: its https://chatgpt.com app page). */
+            connectUrl?: string;
+            name: string;
+            /** @enum {string} */
+            status: "connected" | "needs_auth" | "failed" | "unknown" | "available" | "disabled";
+        };
+        AgentAccountConnectorsResponse: {
+            accountId: string;
+            /** Format: date-time */
+            checkedAt?: null | string;
+            connectors: components["schemas"]["AgentAccountConnector"][];
+            error?: string;
+            /** @description MCP servers the CLI's own configuration adds (Codex). */
+            mcpServers: components["schemas"]["AgentAccountMCPServer"][];
+            /** @description The provider's own connectors the account has not connected (Codex: OpenAI's ChatGPT apps). */
+            suggested: components["schemas"]["AgentAccountConnector"][];
+            /**
+             * @description Why the account cannot load provider connectors: a setup token or API key carries no claude.ai or ChatGPT account, or the provider has none.
+             * @enum {string}
+             */
+            unavailable?: "setup_token" | "api_key" | "unsupported";
+        };
         AgentAccountExtraUsage: {
             currency?: string;
             enabled: boolean;
@@ -6781,6 +6821,12 @@ export interface components {
             fetchedAt: string;
             resetCredits?: null | number;
             windows: components["schemas"]["AgentAccountLimitWindow"][];
+        };
+        AgentAccountMCPServer: {
+            name: string;
+            /** @enum {string} */
+            status: "connected" | "needs_auth" | "failed" | "unknown";
+            tools: number;
         };
         AgentAccountResponse: {
             /** @enum {string} */
@@ -14290,6 +14336,59 @@ export interface operations {
             };
             /** @description Service Unavailable */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    listAgentAccountConnectors: {
+        parameters: {
+            query?: {
+                /** @description Read the list again instead of reusing one younger than ten minutes. */
+                refresh?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description Agent account identifier; device-claude and device-codex are this computer's own logins. */
+                accountId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentAccountConnectorsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -286,6 +286,14 @@ const api = {
 		chooseDirectory: (input?: string | { title?: string; defaultPath?: string }) => ipcRenderer.invoke("app:chooseDirectory", input) as Promise<string | null>,
 		checkGitRepository: (remoteUrl: string) => ipcRenderer.invoke("app:checkGitRepository", remoteUrl) as Promise<boolean>,
 		openExternal: (url: string) => ipcRenderer.invoke("app:openExternal", url) as Promise<void>,
+		openConnectorsWindow: (provider: "claude" | "codex", page?: string) => ipcRenderer.invoke("app:openConnectorsWindow", provider, page) as Promise<void>,
+		onConnectorsWindowClosed: (listener: (provider: "claude" | "codex") => void) => {
+			const handler = (_event: Electron.IpcRendererEvent, provider: "claude" | "codex") => listener(provider);
+			ipcRenderer.on("app:connectorsWindowClosed", handler);
+			return () => {
+				ipcRenderer.removeListener("app:connectorsWindowClosed", handler);
+			};
+		},
 		showPrivacyGuide: (request: PrivacyGuideRequest) => ipcRenderer.invoke("app:showPrivacyGuide", request) as Promise<void>,
 		updatePrivacyGuide: (target: PrivacyGuideTarget, granted: Record<PrivacyPane, boolean>) => ipcRenderer.invoke("app:updatePrivacyGuide", target, granted) as Promise<boolean>,
 		closePrivacyGuide: () => ipcRenderer.invoke("app:closePrivacyGuide") as Promise<void>,
