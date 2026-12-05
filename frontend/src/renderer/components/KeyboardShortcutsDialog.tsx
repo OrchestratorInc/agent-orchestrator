@@ -6,9 +6,8 @@ import {
 	shortcutBindingKeys,
 	type AppShortcutId,
 	type ShortcutCategory,
-	type ShortcutBinding,
 } from "../../shared/shortcuts";
-import { memo, useRef } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { shortcutCategoryLabelKeys, shortcutLabelKeys } from "../i18n/key-maps";
@@ -17,45 +16,35 @@ import { useCommandPaletteEnabled } from "../hooks/useCommandPaletteEnabled";
 import { useRestoreFocusOnClose } from "../hooks/useRestoreFocusOnClose";
 import { useKeybindingsStore } from "../stores/keybindings-store";
 import { useUiStore } from "../stores/ui-store";
-import { cn } from "@/lib/utils";
-import {
-	Dialog,
-	DialogClose,
-	DialogContent,
-	DialogDescription,
-	DialogTitle,
-	settingsDialogBodyClass,
-	settingsDialogContentClass,
-	settingsDialogHeaderClass,
-} from "./ui/dialog";
+import { useSplitPanesEnabled } from "../lib/split-panes";
 import { Button } from "./ui/button";
 import { CloseButton } from "./ui/close-button";
-import { ShortcutKeys, shortcutKeysDescription } from "./ShortcutKeys";
-import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
-import { useSplitPanesEnabled } from "../lib/split-panes";
+import { CommandDialog, CommandEmpty, CommandFooter, CommandGroup, CommandInput, CommandItem, CommandList, CommandShortcut } from "./ui/command";
+import { shortcutKeysDescription } from "./ShortcutKeys";
 
-function shortcutLabel(id: AppShortcutId, t: TFunction): string {
-	return t(shortcutLabelKeys[id]);
-}
+type ShortcutRow = {
+	id: string;
+	label: string;
+	/** Every binding, first the main one; each is a list of keys. */
+	bindings: readonly (readonly string[])[];
+};
 
-function shortcutCategoryLabel(category: ShortcutCategory, t: TFunction): string {
-	return t(shortcutCategoryLabelKeys[category]);
-}
+type ShortcutSection = { id: string; title: string; rows: ShortcutRow[] };
 
 // Fixed, context-sensitive keys that belong to a surface rather than the app:
 // the chat composer, terminal, file editor and Browser panel handle them
 // themselves, so they are listed here for reference and are not customizable.
-function contextualShortcuts(isMac: boolean): readonly { id: string; label: MessageKey; keys: readonly string[] }[] {
+function contextualShortcuts(isMac: boolean): readonly { id: string; label: MessageKey; bindings: readonly (readonly string[])[] }[] {
 	const primary = isMac ? "⌘" : "Ctrl";
 	return [
-		{ id: "send", label: "shortcut.context.send", keys: ["Enter"] },
-		{ id: "steer", label: "shortcut.context.steer", keys: [primary, "Enter"] },
-		{ id: "stop", label: "shortcut.context.stop", keys: ["Esc"] },
-		{ id: "find", label: "shortcut.context.find", keys: [primary, "F"] },
-		{ id: "text-size", label: "shortcut.context.textSize", keys: [primary, "+ / −"] },
-		{ id: "save", label: "shortcut.context.save", keys: [primary, "S"] },
-		{ id: "address-bar", label: "shortcut.context.addressBar", keys: [primary, "L"] },
-		{ id: "reload", label: "shortcut.context.reload", keys: [primary, "R"] },
+		{ id: "send", label: "shortcut.context.send", bindings: [["Enter"]] },
+		{ id: "steer", label: "shortcut.context.steer", bindings: [[primary, "Enter"]] },
+		{ id: "stop", label: "shortcut.context.stop", bindings: [["Esc"]] },
+		{ id: "find", label: "shortcut.context.find", bindings: [[primary, "F"]] },
+		{ id: "text-size", label: "shortcut.context.textSize", bindings: [[primary, "+"], [primary, "−"]] },
+		{ id: "save", label: "shortcut.context.save", bindings: [[primary, "S"]] },
+		{ id: "address-bar", label: "shortcut.context.addressBar", bindings: [[primary, "L"]] },
+		{ id: "reload", label: "shortcut.context.reload", bindings: [[primary, "R"]] },
 	];
 }
 
@@ -73,41 +62,90 @@ function isMacPlatform(): boolean {
 	return platform.toLowerCase().includes("mac");
 }
 
-function BindingSummary({ bindings, isMac }: { bindings: readonly ShortcutBinding[]; isMac: boolean }) {
-	const { t } = useTranslation();
-	const [first, ...alternatives] = bindings;
-	if (!first) return <span className="text-xs text-muted-foreground">{t("shortcut.unassigned")}</span>;
-	return <span className="inline-flex shrink-0 items-center gap-1.5">
-		<ShortcutKeys keys={shortcutBindingKeys(first, isMac)} />
-		{alternatives.length > 0 ? <Tooltip>
-			<TooltipTrigger asChild>
-				<span role="img" tabIndex={0} aria-label={t("shortcut.moreBindings", { count: alternatives.length })} className="inline-flex h-6 min-w-6 items-center justify-center rounded-full border border-(--color-border-settings-input) bg-(--color-bg-settings-input) px-1.5 text-xs font-medium tabular-nums text-settings-label outline-none focus-visible:ring-2 focus-visible:ring-ring">
-					<span aria-hidden="true">+{alternatives.length}</span>
-				</span>
-			</TooltipTrigger>
-			<TooltipContent className="max-w-xs">
-				<p>{t("shortcut.moreBindings", { count: alternatives.length })}</p>
-				{alternatives.map((binding, index) => <p className="mt-1 font-mono" key={`${binding.key}-${index}`}>{shortcutKeysDescription(shortcutBindingKeys(binding, isMac))}</p>)}
-			</TooltipContent>
-		</Tooltip> : null}
-	</span>;
+/**
+ * Spells modifiers one way, so "cmd b", "⌘B" and "command+b" find the same row.
+ * A "+" between keys joins them; a "+" on its own or last ("+", "⌘+", "ctrl++")
+ * is the plus key, found as "plus".
+ */
+function searchText(value: string): string {
+	// The plus key is read before modifiers are spelled out, which adds spaces.
+	return value.toLowerCase()
+		// Spoken chords ("Command + B") join with " + ".
+		.replace(/\s\+\s/g, " ")
+		.replace(/\+\+/g, " plus ")
+		.replace(/^\+|(?<=\s)\+|\+(?=\s|$)/g, " plus ")
+		.replace(/\+/g, " ")
+		.replace(/command|cmd|⌘/g, " meta ").replace(/control|ctrl|⌃/g, " ctrl ")
+		.replace(/option|opt|alt|⌥/g, " alt ").replace(/shift|⇧/g, " shift ")
+		.trim();
 }
 
-function Row({ label, children }: { label: string; children: React.ReactNode }) {
+function rowHaystack(row: ShortcutRow, sectionTitle: string): string {
+	const keys = row.bindings.map((keys) => `${keys.join(" ")} ${shortcutKeysDescription(keys)}`).join(" ");
+	return searchText(`${row.label} ${sectionTitle} ${keys}`);
+}
+
+/** macOS writes a chord as one run of glyphs (⌘1–9, ⌃Tab); elsewhere keys are joined with "+". */
+function chordText(keys: readonly string[], isMac: boolean): string {
+	return keys.map((key) => (key === "1-9" ? "1–9" : key)).join(isMac ? "" : "+");
+}
+
+function buildSections(
+	t: TFunction,
+	isMac: boolean,
+	overrides: Parameters<typeof effectiveShortcutBindings>[2],
+	include: (id: AppShortcutId) => boolean,
+): ShortcutSection[] {
+	const sections: ShortcutSection[] = SHORTCUT_CATEGORIES.map((category: ShortcutCategory) => ({
+		id: category,
+		title: t(shortcutCategoryLabelKeys[category]),
+		rows: APP_SHORTCUTS.filter((shortcut) => shortcut.category === category && include(shortcut.id)).map((shortcut) => ({
+			id: shortcut.id,
+			label: t(shortcutLabelKeys[shortcut.id]),
+			bindings: effectiveShortcutBindings(shortcut.id, isMac, overrides).map((binding) => shortcutBindingKeys(binding, isMac)),
+		})),
+	}));
+	sections.push({
+		id: "context",
+		title: t("shortcut.category.context"),
+		rows: contextualShortcuts(isMac).map((shortcut) => ({ id: `context:${shortcut.id}`, label: t(shortcut.label), bindings: shortcut.bindings })),
+	});
+	return sections.filter((section) => section.rows.length > 0);
+}
+
+/**
+ * One row, drawn like a Cmd+K row: the command on the left and its keys at
+ * the end. Alternative bindings follow the main one, so nothing hides in a
+ * tooltip. The keys are glyphs for the eye and spelled out for screen readers.
+ */
+function ShortcutItem({ row, isMac }: { row: ShortcutRow; isMac: boolean }) {
+	const { t } = useTranslation();
 	return (
-		<li className="flex min-h-8 flex-wrap items-center justify-between gap-x-2 gap-y-1 py-0.5">
-			<span className="min-w-0 flex-1 basis-28 text-control leading-5 text-foreground">{label}</span>
-			<span className="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-x-2 gap-y-1">{children}</span>
-		</li>
+		<CommandItem value={row.id}>
+			<span className="min-w-0 flex-1 truncate">{row.label}</span>
+			{row.bindings.length === 0 ? (
+				<span className="shrink-0 text-caption text-muted-foreground">{t("shortcut.unassigned")}</span>
+			) : (
+				<span className="inline-flex shrink-0 items-center gap-1.5" data-slot="shortcut-bindings">
+					{row.bindings.map((keys, index) => (
+						<span key={`${keys.join("+")}-${index}`} className="inline-flex items-center gap-1.5">
+							{index > 0 ? <span className="text-muted-foreground/60" aria-hidden="true">/</span> : null}
+							<CommandShortcut keys={[chordText(keys, isMac)]} />
+							<span className="sr-only">{shortcutKeysDescription(keys)}</span>
+						</span>
+					))}
+				</span>
+			)}
+		</CommandItem>
 	);
 }
 
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
+function FooterHint({ keys, label }: { keys: readonly string[]; label: string }) {
 	return (
-		<section className="mb-4 break-inside-avoid">
-			<h2 className="mb-1 text-caption font-medium text-passive">{title}</h2>
-			<ul>{children}</ul>
-		</section>
+		<span className="inline-flex shrink-0 items-center gap-1.5">
+			<CommandShortcut keys={keys} variant="caps" />
+			<span>{label}</span>
+		</span>
 	);
 }
 
@@ -120,73 +158,96 @@ export const KeyboardShortcutsDialog = memo(function KeyboardShortcutsDialog({
 	const { t } = useTranslation();
 	const restoreFocusOnClose = useRestoreFocusOnClose(open);
 	const customizingRef = useRef(false);
+	const [query, setQuery] = useState("");
+	// Each opening starts with every shortcut listed, however the list closed
+	// (Esc, the ✕, Customize, or the shortcut pressed again).
+	useEffect(() => { if (!open) setQuery(""); }, [open]);
 	const isCommandPaletteEnabled = useCommandPaletteEnabled();
 	const overrides = useKeybindingsStore((state) => state.overrides);
-	const paletteShortcuts: readonly AppShortcutId[] = ["command-palette", "quick-open-file"];
-	// The dialog's own chord sits in the header, so it is not repeated as a row.
 	// Dictation is in preview behind Developer mode.
 	const developerMode = useUiStore((state) => state.developerMode);
 	const splitPanes = useSplitPanesEnabled();
-	const availableShortcuts = APP_SHORTCUTS.filter(
-		(shortcut) =>
-			shortcut.id !== "keyboard-shortcuts" &&
-			(!paletteShortcuts.includes(shortcut.id) || isCommandPaletteEnabled) &&
-			(shortcut.id !== "dictate" || developerMode) &&
-			(!isSplitPaneShortcut(shortcut.id) || splitPanes),
-	);
 	const helpBindings = effectiveShortcutBindings("keyboard-shortcuts", isMac, overrides);
 
+	const sections = useMemo(() => {
+		const paletteShortcuts: readonly AppShortcutId[] = ["command-palette", "quick-open-file"];
+		return buildSections(t, isMac, overrides, (id) =>
+			// The dialog's own chord sits in the footer, so it is not repeated as a row.
+			id !== "keyboard-shortcuts" &&
+			(!paletteShortcuts.includes(id) || isCommandPaletteEnabled) &&
+			(id !== "dictate" || developerMode) &&
+			(!isSplitPaneShortcut(id) || splitPanes));
+	}, [developerMode, isCommandPaletteEnabled, isMac, overrides, splitPanes, t]);
+
+	const shownSections = useMemo(() => {
+		const needles = searchText(query).split(/\s+/).filter(Boolean);
+		if (needles.length === 0) return sections;
+		return sections
+			.map((section) => ({ ...section, rows: section.rows.filter((row) => {
+				const haystack = rowHaystack(row, section.title);
+				const words = haystack.split(/\s+/);
+				// A lone letter is a key or a word's start: "cmd shift b" finds
+				// ⇧⌘B, not every row with "tab" in it.
+				return needles.every((needle) => needle.length === 1 ? words.some((word) => word.startsWith(needle)) : haystack.includes(needle));
+			}) }))
+			.filter((section) => section.rows.length > 0);
+	}, [query, sections]);
+
 	return (
-		<Dialog open={open} onOpenChange={onOpenChange}>
-			<DialogContent
-				showCloseButton={false}
-				className={cn(settingsDialogContentClass, "w-[min(1040px,calc(100vw-32px))] max-h-[calc(100svh-32px)]")}
-				onCloseAutoFocus={(event) => {
+		<CommandDialog
+			// The same surface as Cmd+K: an overlay and trapped focus without the
+			// body-wide scroll and pointer lock.
+			modal={false}
+			open={open}
+			onOpenChange={onOpenChange}
+			title={t("shortcut.dialogTitle")}
+			description={t("shortcut.dialogDescription")}
+			contentProps={{
+				onCloseAutoFocus: (event) => {
 					if (!customizingRef.current) { restoreFocusOnClose(event); return; }
 					customizingRef.current = false;
 					event.preventDefault();
 					// The settings page has replaced the prior surface by the time
-					// the help dialog finishes closing; focus its command search.
+					// the dialog finishes closing; focus its command search.
 					requestAnimationFrame(() => document.querySelector<HTMLInputElement>('[data-section="keyboard-shortcuts"] input[type="search"]')?.focus());
-				}}
-			>
-				<div className={cn(settingsDialogHeaderClass, "flex-row flex-wrap items-center gap-3 px-4 py-2.5")}>
-					<DialogTitle className="settings-dialog-title">{t("shortcut.dialogTitle")}</DialogTitle>
-					{helpBindings.length > 0 ? <BindingSummary bindings={helpBindings} isMac={isMac} /> : null}
-					{onCustomize ? (
-						<Button className="ml-auto" type="button" variant="ghost" size="default" onClick={() => { customizingRef.current = true; onCustomize(); }}>
-							{t("shortcut.customize")}
-						</Button>
-					) : null}
-					<DialogClose asChild>
-						<CloseButton aria-label={t("common.close")} />
-					</DialogClose>
-				</div>
-				<DialogDescription className="sr-only">{t("shortcut.dialogDescription")}</DialogDescription>
-
-				<div role="region" aria-label={t("shortcut.dialogTitle")} tabIndex={0} className={cn(settingsDialogBodyClass, "block columns-1 gap-x-6 p-4 sm:columns-2 lg:columns-3")}>
-					{SHORTCUT_CATEGORIES.map((category) => {
-						const shortcuts = availableShortcuts.filter((shortcut) => shortcut.category === category);
-						if (shortcuts.length === 0) return null;
-						return (
-							<Section key={category} title={shortcutCategoryLabel(category, t)}>
-								{shortcuts.map((shortcut) => (
-									<Row key={shortcut.id} label={shortcutLabel(shortcut.id, t)}>
-										<BindingSummary bindings={effectiveShortcutBindings(shortcut.id, isMac, overrides)} isMac={isMac} />
-									</Row>
-								))}
-							</Section>
-						);
-					})}
-					<Section title={t("shortcut.category.context")}>
-						{contextualShortcuts(isMac).map((shortcut) => (
-							<Row key={shortcut.id} label={t(shortcut.label)}>
-								<ShortcutKeys keys={shortcut.keys} />
-							</Row>
-						))}
-					</Section>
-				</div>
-			</DialogContent>
-		</Dialog>
+				},
+			}}
+			commandProps={{ shouldFilter: false, loop: true, label: t("shortcut.dialogTitle") }}
+		>
+			<CommandInput
+				value={query}
+				onValueChange={setQuery}
+				placeholder={t("shortcut.searchPlaceholder")}
+				aria-label={t("shortcut.searchPlaceholder")}
+				trailing={
+					<span className="-my-1 -mr-1.5 inline-flex shrink-0 items-center gap-1">
+						{onCustomize ? (
+							<Button type="button" variant="ghost" size="sm" onClick={() => { customizingRef.current = true; onCustomize(); }}>
+								{t("shortcut.customize")}
+							</Button>
+						) : null}
+						<CloseButton aria-label={t("common.close")} size="icon-sm" onClick={() => onOpenChange(false)} />
+					</span>
+				}
+			/>
+			<CommandList>
+				<CommandEmpty>{t("shortcut.noMatching")}</CommandEmpty>
+				{shownSections.map((section) => (
+					<CommandGroup key={section.id} heading={section.title}>
+						{section.rows.map((row) => <ShortcutItem key={row.id} row={row} isMac={isMac} />)}
+					</CommandGroup>
+				))}
+			</CommandList>
+			<CommandFooter aria-hidden="true">
+				<FooterHint keys={["↑", "↓"]} label={t("command.navigate")} />
+				<FooterHint keys={["Esc"]} label={t("command.close")} />
+				{helpBindings[0] ? (
+					<span className="ml-auto inline-flex min-w-0 items-center gap-1.5">
+						<CommandShortcut keys={shortcutBindingKeys(helpBindings[0], isMac)} variant="caps" />
+						<span className="truncate">{t("shortcut.dialogTitle")}</span>
+					</span>
+				) : null}
+			</CommandFooter>
+		</CommandDialog>
 	);
 });

@@ -427,7 +427,7 @@ func (b *BridgeService) lanHosts() []string {
 	if b.PickLANHosts != nil {
 		return b.PickLANHosts()
 	}
-	return mobilebridge.LocalPrivateIPv4s()
+	return mobilebridge.LocalLANHosts()
 }
 
 func (b *BridgeService) tailscaleHosts() []string {
@@ -1332,7 +1332,7 @@ func (b *BridgeService) EnableTunnelOnly() (MobileStatusResponse, error) {
 	}
 	if b.LAN.Running() {
 		if !st.LoopbackOnly {
-			return MobileStatusResponse{}, errors.New("listener already exposed on LAN; run `ao remote-host disable` before tunnel-only setup")
+			return MobileStatusResponse{}, errors.New("listener already exposed on LAN; run `ao remote off` before tunnel-only setup")
 		}
 		if _, err := b.LAN.StartLoopback(b.LAN.BoundPort()); err != nil {
 			return MobileStatusResponse{}, err
@@ -1349,7 +1349,7 @@ func (b *BridgeService) EnableTunnelOnly() (MobileStatusResponse, error) {
 		return b.Status(), nil
 	}
 	if st.ServeCleanupPending || (st.Enabled && st.SecurePairing) {
-		return MobileStatusResponse{}, errors.New("tailscale Serve may still be active; inspect it and run `ao remote-host disable` before tunnel-only setup")
+		return MobileStatusResponse{}, errors.New("tailscale Serve may still be active; inspect it and run `ao remote off` before tunnel-only setup")
 	}
 	if st.SecurePairing {
 		// Disable already cleared AO's route. Forget only the saved preference;

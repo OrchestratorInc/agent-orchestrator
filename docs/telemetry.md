@@ -118,6 +118,10 @@ reported its version and they are all the same. A failed daemon request is named
 `ao.operation`, such as `POST /api/v1/sessions/:id/send`: only the app's fixed
 route words are kept, every other path segment becomes `:id`, and a workspace
 file path becomes `*`, so no session, project, branch or file name is sent.
+It also carries the HTTP status as `ao.http_status` and the kind of route the
+request went over as `ao.transport` (`lan`, `tailscale`, `tunnel` or `relay`,
+never the address). The same route, status, code and desktop is reported at
+most once every 30 seconds, so a poll that keeps failing sends one event.
 The request ID is not sent. The sender excludes request bodies and account identity. Its `user.id` is the authenticated paired
 desktop installation ID only. It is absent before pairing, during repair, and
 after unpairing or a failed identity refresh. The phone retains its separate
@@ -138,13 +142,15 @@ session death or remove worktrees from these read failures.
 ### Published builds only
 
 Sentry initializes only in a published build: the version must be a
-release-stamped stable (`0.14.10`) or nightly (`0.14.11-nightly.202611100625`)
-version, and the build must carry the `AO_PUBLISHED_BUILD=1` marker that only
+release-stamped stable (`0.14.10`), release candidate (`0.15.8-rc.1`) or nightly
+(`0.14.11-nightly.202611100625`) version, and the build must carry the `AO_PUBLISHED_BUILD=1` marker that only
 the release workflow (`build-artifacts.yml`) bakes into Electron main. A
 development run, a fork or self-built copy (for example `0.13.0`,
 `0.14.10+fork.1`, `0.13.0-company.7`), and an edge or PR build send nothing to
 either Sentry project. The daemon applies the same version pattern to the DSN
-it receives.
+it receives. A release candidate reports to Sentry and PostHog as `stable`
+(Sentry environment and `version_channel`) and is told apart only by its
+version.
 
 ### Sampling and daily caps
 
@@ -172,6 +178,14 @@ sampled by install rather than by event:
   `/internal/telemetry/identity` route. An install on `starter`, `pro` or
   `enterprise` sends non-fatal errors outside the sample; the daily caps below
   still apply.
+- A published nightly build sends non-fatal errors from every install, outside
+  the sample, tagged `sample_rate` `1`. It uses separate `ao-electron` and
+  `ao-daemon` client keys (`NIGHTLY_*_SENTRY_DSN` in
+  `frontend/src/shared/sentry-config.ts`), each with a low daily rate limit in
+  Sentry. The limits bound how much of the shared error quota nightly can use;
+  accepted nightly events still count against that quota, so the limits do not
+  reserve capacity for stable. Stable and release candidates keep the sample. The daily
+  caps below still apply.
 - Every event carries a `sample_rate` tag: `0.1` for sampled non-fatal events
   and `1` for always-sent events. Multiply counts of `sample_rate:0.1`
   events by 10 to estimate the real volume.
@@ -286,6 +300,19 @@ Orchestrator.inc sends structured events in a few broad categories:
   `ao.projects.first_added` events (formerly `ao.onboarding.first_*`) are
   deprecated: they fire again whenever the session or project list is empty,
   and are kept only so existing dashboards continue
+- The version an installation first ran, `first_app_version`, on every
+  desktop and daemon event. It is recorded once, on the first run of a new
+  installation, in `~/.ao/data/telemetry_first_version`, and never changes
+  when the app updates, so installations can be grouped by the release they
+  started on. It is only recorded when the installation identifier was
+  created in the last day and no earlier build has run there yet, so
+  installations from before this was added, including ones that updated on
+  their first day, have no value rather than a guess. The installation
+  identifier file's modification time is the anchor, as for
+  `days_since_install`, so copying `~/.ao` without keeping timestamps can make
+  an old installation look new. When you are signed in to AO Cloud it is also
+  set once on your PostHog person profile, from whichever of your
+  installations reports it first
 - A fixed experiment bucket, `experiment_cohort` (a whole number from 0 to
   99), on every desktop and daemon event. It is picked at random on the first
   run that reaches it and stored in `~/.ao/data/telemetry_experiment_cohort`,
@@ -308,14 +335,20 @@ Orchestrator.inc sends structured events in a few broad categories:
   opening a notification, or using a core action. Phone events also carry the
   running OTA update as `update_id` (a UUID, or `embedded` for the bundle in the
   binary) and `update_channel` (`production`, `preview`, `development`, or
-  `other`), and while a desktop is paired its daemon's version as
+  `other`), the phone's RAM as the size it was sold with in
+  `device_memory_gb` (`2`, `3`, `4`, `6`, `8`, `12`, `16`, or `24` for 24 GB
+  or more; the reported amount rounded up, since phones report a little less),
+  and while a desktop is paired its daemon's version as
   `paired_daemon_version` (the desktop named by `paired_install_id`; with
   several connected, the one whose identity the phone adopted).
   `notification_opened` reports its `target` as `session`, `review`, `prs`, or
   `cloud`. `paired` is sent for every pairing finished from Pair a machine, by
   scan or manual entry: a new machine, a re-pair, or an edited connection. A
   manual pairing is reported even if the person left the page while it
-  connected.
+  connected. `account_signed_out` reports its `reason` as `user` (they signed
+  out) or `expired` (Orchestrator's sign-in service ended the session), and
+  `sign_in_result` reports how each sign-in ended as `succeeded`, `cancelled`,
+  `failed`, or `timed_out`. Neither carries the account's ID or email.
   The phone also reports which of its screens are used and how long its
   launches take (see "Mobile app screens and launches" below)
 - Coarse geographic location (country, and where available region and city),
@@ -692,6 +725,10 @@ project name, raw error message, or the people a link is shared with.
 | `ao.artifacts.publish_blocked` | The Publish popover opens on a refusal, before any attempt: the link limit, or a file type that cannot be published yet (once per popover) | `is_republish`, `reason` |
 | `ao.artifacts.link_copied` | You copy a published link | `surface` |
 | `ao.artifacts.unpublished` | Unpublishing succeeds | none |
+| `ao.artifacts.recent_recorded` | Someone else's artifact you opened in the app is added to Recently opened on the Artifacts page, once its link opens for you. Opening one already listed again sends nothing | `source`, `access`, `evicted` |
+| `ao.artifacts.recent_opened` | You open a card under Recently opened | `owner` |
+| `ao.artifacts.recent_open_failed` | A link opened from Recently opened does not open, once per open | `reason` |
+| `ao.artifacts.recent_removed` | You remove a link from Recently opened, or clear the list | `action`, `count` |
 
 - `scope` is `standalone` for the Scratchpad, `project` for a project, and
   `cloud` for an AO Cloud project.
@@ -727,6 +764,19 @@ project name, raw error message, or the people a link is shared with.
 - `reason` on `publish_blocked` is `limit` or `unsupported`.
 - `surface` on `link_copied` is `panel` (the Publish popover) or `menu` (the
   artifact's ⋯ menu).
+- `source` on `recent_recorded` is `link` (opened from the artifact's web
+  page with "Open on orchestrator") or `shared_with_me` (opened from a link
+  listed as shared with you). `access` is `restricted` (only the people it is
+  shared with) or `anyone`. `evicted` is true when the list was full and its
+  oldest link was dropped. Recently opened is kept in the app on this
+  computer, per account; only these values leave it, never the link or its
+  name.
+- `owner` on `recent_opened` is `mine` (your own artifact, listed because it
+  changed lately) or `shared` (someone else's link you opened before).
+- `reason` on `recent_open_failed` is `not_found` (the link is gone or no
+  longer shared with you) or `error`.
+- `action` on `recent_removed` is `remove` (one link) or `clear` (the whole
+  list); `count` is how many links left it.
 
 `ao.renderer.cloud_signed_in` also carries `source`: `artifact_publish` when
 the sign-in finished within 30 minutes of clicking Sign in in the Publish
@@ -784,7 +834,7 @@ heatmap and no session replay.
 - `surface` is one of `sidebar`, `topbar` (the top bar and its tabs), `chat`
   (the transcript), `composer`, `new_chat`, `board`, `pr_tab`,
   `inspector_summary`, `inspector_reviews`, `inspector_browser`,
-  `inspector_device`, `inspector_files`, `inspector_artifacts`, `inspector_side_chat`,
+  `inspector_device`, `inspector_computer_use`, `inspector_files`, `inspector_artifacts`, `inspector_side_chat`,
   `inspector_subagents`, `inspector_background_tasks`, `cmdk`,
   `notifications_panel`, `archive_modal`,
   `model_picker`, `slash_menu`, `mention_menu`, `split_view`, `terminal`,
@@ -803,7 +853,7 @@ heatmap and no session replay.
   `attachment`, `steer`, `queue`, `keyboard_send`, `split_pane`,
   `terminal_tab`, `side_chat`, `board`, `pin_session`, `archive_modal`,
   `dictation`, `swipe_navigation`, `notifications_panel`, `inspector_summary`,
-  `inspector_reviews`, `inspector_browser`, `inspector_device`,
+  `inspector_reviews`, `inspector_browser`, `inspector_device`, `inspector_computer_use`,
   `inspector_files`, `inspector_artifacts`, `inspector_subagents`, or
   `inspector_background_tasks`. Opening a surface counts as
   using its feature only when you opened it (`opened_by` is not `restore` or
@@ -825,7 +875,7 @@ heatmap and no session replay.
   `NETWORK_ERROR`, `TIMED_OUT`, `PROVIDER_SERVER_ERROR`, `AGENT_NOT_INSTALLED`,
   `AGENT_EXITED`, or `CONTENT_REFUSED`. The error text itself is never sent. A
   failed composer send is one of the app's own reasons (`ANNOTATION_LIMIT`,
-  `EXCERPT_TOO_LONG`, `MESSAGE_TOO_LONG`, `FILE_REFERENCES_UNSUPPORTED`,
+  `MENTION_LIMIT`, `EXCERPT_TOO_LONG`, `MESSAGE_TOO_LONG`, `FILE_REFERENCES_UNSUPPORTED`,
   `ATTACHMENTS_UNAVAILABLE`, `ATTACHMENT_UNREADABLE`, `COMPACT_UNAVAILABLE`,
   `COMPACT_FAILED`, `CONTINUE_FAILED`, `QUEUE_SAVE_FAILED`, `SEND_FAILED`,
   `SEND_REJECTED`, `UNSENT_RETRY_FAILED`) or the API code that refused the send,
@@ -836,7 +886,8 @@ heatmap and no session replay.
   `UNSUPPORTED_ATTACHMENT_TYPE`, `INVALID_ATTACHMENT_DATA`,
   `ATTACHMENT_TOO_LARGE`, `TOO_MANY_ATTACHMENTS`, `ATTACHMENTS_TOO_LARGE`,
   `SESSION_NOT_FOUND`, `SESSION_MODE_MISMATCH`, `CHAT_CONTROLLER_NOT_READY`,
-  `CHAT_RESUME_FAILED`, `CHAT_INTERFACE_TRANSITION`, `CHAT_OPEN_ELSEWHERE`,
+  `CHAT_RESUME_FAILED`, `CHAT_USAGE_LIMITED`, `CHAT_INTERFACE_TRANSITION`,
+  `CHAT_OPEN_ELSEWHERE`,
   `COMPOSER_LOCKED`, `COMPOSER_LEASE_LOST`, `CHAT_EXCERPT_INVALID`,
   `CHAT_EXCERPT_STALE`, `CHAT_SIDE_UNAVAILABLE`, `CHAT_SIDE_UNSUPPORTED`,
   `CHAT_SIDE_ANCHOR_UNAVAILABLE`, `CHAT_SIDE_INVALID_REQUEST`,
@@ -928,9 +979,9 @@ label:
   `composer.model_picker`, `composer.dictation`
 - Chat: `chat.retry`
 - Inspector tabs: `inspector.tab_summary`, `inspector.tab_reviews`,
-  `inspector.tab_browser`, `inspector.tab_device`, `inspector.tab_files`, `inspector.tab_artifacts`,
+  `inspector.tab_browser`, `inspector.tab_device`, `inspector.tab_computer_use`, `inspector.tab_files`, `inspector.tab_artifacts`,
   `inspector.tab_side_chat`, `inspector.tab_subagents`,
-  `inspector.tab_background_tasks`
+  `inspector.tab_background_tasks`, `inspector.tab_pr`
 - Board: `board.card`
 - Toasts and banners: `toast.action`, `toast.dismiss`, `daemon_banner.retry`
 
@@ -1040,7 +1091,7 @@ Properties on `ao.launches.timed`:
 
 Properties on `ao.usage.ui_performance`:
 
-- Window: `measurement_schema_version` (3), `flush_reason` (`interval` or
+- Window: `measurement_schema_version` (4), `flush_reason` (`interval` or
   `startup`), `window_seconds` (elapsed time while the app was running, so a
   window kept across a quit leaves out the time the app was closed; never less
   than `active_seconds`),
@@ -1067,10 +1118,16 @@ Properties on `ao.usage.ui_performance`:
   from the browser's Event Timing API, which reports only interactions of
   40 ms or more, so `interaction_p98_ms` is 0 when none reached 40 ms: a
   fallback, not a measured duration.
-- Frozen frames: `long_frame_count` (frames that took over 50 ms),
+- Frozen frames: `long_frame_count` (frames that took over 50 ms and that
+  someone could notice: an input arrived during the frame, or it drew to the
+  screen while the user was active, within five minutes of their last input),
   `long_frame_blocking_ms` (their total blocking time), `long_frame_ms` (their
   total duration), `long_frame_max_ms` (the longest one), and
-  `long_frame_no_script_count` (those the browser listed no script for). Each
+  `long_frame_no_script_count` (those the browser listed no script for). Frames
+  over 50 ms that drew nothing with no input waiting, or that came while the
+  user was away, are only counted in `long_frame_unnoticed_count` and
+  `long_frame_unnoticed_ms` (their total duration), and none of the other
+  frozen-frame properties include them. Each counted
   frame's time is split by phase into causes, and each cause's total is sent
   as `long_frame_<cause>_ms` with dashes as underscores, such as
   `long_frame_frame_callbacks_ms`: before rendering starts, each script the
@@ -1092,8 +1149,10 @@ Properties on `ao.usage.ui_performance`:
   with no ids, attributes or URLs; script loads are not named.
   `long_frame_top_bundle` is the app code bundle whose listed scripts took
   longest, such as `SessionView`, and is left out for code from anywhere else.
-  Version 2 summaries put `unlisted` and `frame-callbacks` time under `other`,
-  and version 1 also put rendering there.
+  Version 3 and earlier summaries counted every frame over 50 ms while the
+  window was visible, including ones no one could notice. Version 2 summaries
+  also put `unlisted` and `frame-callbacks` time under `other`, and version 1
+  also put rendering there.
 - Chat open: `chat_open_count` and `chat_open_p75_ms`, for opening a chat whose
   messages were not in memory, from the click to the frame that shows them.
 - Memory and CPU: `renderer_mb_bucket` (the window's peak memory) and
@@ -1114,8 +1173,8 @@ after it is turned back on.
 ## Mobile app screens and launches
 
 When mobile telemetry is active, the phone records which of its screens and
-sheets people use, the errors it shows them, how long it takes to start, and
-how quickly it responds,
+sheets people use, the errors it shows them, how long it takes to start and to
+reconnect, and how quickly it responds,
 the mobile counterpart of "UI usage" and "UI responsiveness" above. The
 properties specific to these events are fixed screen names, fixed error kinds,
 counts and durations. Like every phone event they also carry the shared
@@ -1130,6 +1189,8 @@ screenshot. There is no session replay.
 | `mobile.ui.error_shown` | A user-visible error shows: a warning toast, a board failure view, or a screen or sheet that failed to draw. The same error on the same screen within 5 minutes is counted in the summary but not sent again | `presentation`, `error_kind`, `surface` |
 | `mobile.usage.ui_performance` | With `mobile.ui.usage_summary`, at the end of the same window. Not sent when nothing was measured | `measurement_schema_version`, `window_seconds`, `active_seconds`, `flush_reason`, and the measurements below |
 | `mobile.launches.timed` | Once per app start: when a paired machine's live data or Orchestrator Cloud's first list shows, when 60 seconds pass without it, or when the app goes to the background first | `launch_kind`, `outcome`, `landing_surface`, `clock_origin`, `to_js_start_ms`, `to_visible_ms`, `to_usable_ms` |
+| `mobile.resumes.timed` | Once per return to the app with a paired machine selected: when its connection is checked and usable again, when that check ends without a usable route, or when the app goes to the background first | `outcome`, `route`, `endpoint_kind`, `duration_ms`, `away_seconds`, `had_previous_route` |
+| `mobile.connection_waits.finished` | A chat action (a message, a steer, or another conversation action) had to wait for the machine's connection to be checked again, when that wait ends. Not sent for an action that went out at once | `action`, `outcome`, `waited_ms` |
 
 - `surface` is one of the app's screens or sheets: `board`, `projects`,
   `project`, `compose`, `spawn`, `prs`, `notifications`, `session` (the session
@@ -1137,15 +1198,16 @@ screenshot. There is no session replay.
   `conversation_actions`, `review`, `review_actions`, `reviewer`, `files`,
   `file_viewer`, `files_review`, `files_branch`, `files_changes`, `artifacts`,
   `artifact`, `artifact_history`, `render`, `preview`, `browser`, `device`,
-  `shell`, `cloud_terminal`, `cloud_new_project`, `cloud_plan`,
+  `shell`, `cloud_terminal`, `cloud_browser`, `cloud_new_project`, `cloud_plan`,
   `conversation_usage`, `model_picker`, `agent_picker`, `account`,
   `machine_name`, `onboarding`, `pair`, `connect`, `settings`,
-  `settings_theme`, `settings_machine`, `settings_cloud`, or `other` for a
-  screen added later.
+  `settings_theme`, `settings_machine`, `settings_cloud`, `not_found` (a link
+  to a route the app does not have), or `other` for a screen added later.
 - `presentation` is `toast`, `screen`, or `sheet`. `error_kind` is
   `render_crash`, `unreachable`, `auth`, `incompatible_host`, `rate_limited`,
-  `server_error`, `phone_offline`, `cloud_unavailable`, or `action_failed` (a
-  warning toast after an action).
+  `server_error`, `phone_offline`, `cloud_unavailable`, `action_failed` (a
+  warning toast after an action), or `route_not_found` (a link to a route the
+  app does not have; the path itself is not sent).
 
 `mobile.ui.usage_summary` properties (a counter that stayed at 0 is left out):
 
@@ -1163,8 +1225,9 @@ screenshot. There is no session replay.
 | `surface_<surface>_opens` | Times it came on screen, including returning to it |
 
 Properties on `mobile.usage.ui_performance` (`measurement_schema_version` is
-`1`; a count that stayed at 0, or a percentile with nothing measured, is left
-out):
+`2`, or `1` from a build before the `js_long_task_*` counts and for a window
+such a build started, so their absence from a version 1 event says nothing; a count that stayed at 0, or a percentile with nothing
+measured, is left out):
 
 - Session opens: `session_open_count`, counted in
   `session_open_lt500_count`, `session_open_lt1000_count`,
@@ -1182,7 +1245,17 @@ out):
   front and telemetry is on reports how late it ran. `stall_count` counts runs 100 ms or more late,
   `stall_long_count` those 500 ms or more, `stall_total_ms` their lateness and
   `stall_max_ms` the worst. A run 10 seconds or more late is the app having been
-  suspended and is not counted.
+  suspended and is not counted. The two platforms count different things here:
+  on iOS the timer runs on the JavaScript thread, so only a busy JavaScript
+  thread delays it; on Android React Native drives timers from the UI thread's
+  frame callback, so a long UI frame delays it too. Compare platforms with the
+  long-task counts below, not these.
+- JavaScript long tasks, the JavaScript thread alone on both platforms: each
+  task of 50 ms or more that React Native's `PerformanceObserver` reports while
+  the app is in front and telemetry is on. `js_long_task_count` counts them,
+  `js_long_task_ge100_count` those of 100 ms or more (the stall threshold) and
+  `js_long_task_ge500_count` those of 500 ms or more, `js_long_task_total_ms`
+  is their total duration and `js_long_task_max_ms` the longest.
 - Requests to paired machines, timed to the answer's headers:
   `request_count` (requests that got an answer), `request_lt300_count`,
   `request_lt1000_count`, `request_lt3000_count`, `request_ge3000_count`,
@@ -1228,6 +1301,32 @@ Properties on `mobile.launches.timed`:
   frame, and `to_usable_ms` the first frame after a paired machine's data or
   Cloud's first list arrives. A time outside 0 to 10 minutes is left out.
 
+Properties on `mobile.resumes.timed`:
+
+- `outcome` is `connected`, `unreachable` (the check ended without a usable
+  route: no address answered as the paired machine, or the machine answered
+  but needs an update), or `backgrounded`.
+- `route` (only when connected) is `previous` when the address in use before
+  leaving the app answered again first, or `raced` when the check of every
+  known address found it. `endpoint_kind` is that address's kind: `lan`,
+  `tailscale`, `tunnel`, or `relay`. Neither the address nor the machine is sent.
+- `duration_ms` is the time from returning to the app to the outcome.
+  `away_seconds` is how long the app was in the background, in whole seconds.
+  `had_previous_route` is whether a checked connection was in use when the app
+  left.
+
+Properties on `mobile.connection_waits.finished`:
+
+- `action` is `send`, `steer`, or `other`.
+- `outcome` is how the wait itself ended: `connected` (a route was found),
+  `unreachable` (no route, or the machine was unpaired meanwhile),
+  `backgrounded` (the app went to the background while it waited, whatever
+  the error; switching telemetry on or off does not count), or `failed` (any other error from the wait, such as a machine
+  that needs an update). `connected` is not a delivery: the action can still be
+  dropped afterwards, for example when another machine was selected while it
+  waited, or fail on its way out; those are not part of this event.
+  `waited_ms` is how long it waited.
+
 Counting happens in memory and is saved in the app's storage when it goes to
 the background, and at most once a minute while screens change. The phone's
 analytics opt-out (which follows the paired desktop's) drops everything
@@ -1272,8 +1371,11 @@ users move through first-run onboarding, so we can see where they stop and
 why. The flow is: the startup dependency dialog (only when git, tmux or a
 coding agent is missing, before onboarding), the welcome page and its three-part story (the last
 part shows CI and code review on GitHub), the optional AO Cloud sign-in, Your
-tools (the GitHub CLI and coding agents), then a guided tour of the real app
-(add a project, open its orchestrator, send the first message).
+tools (the GitHub CLI and coding agents), how agents finish their work
+(defaults for the projects added next), then the real app with Add Project
+open: adding a project lands on its orchestrator's chat, where the person
+sends the first message. There is no guided tour; the last three steps only
+measure whether the app gets people there on its own.
 
 The onboarding properties below are only the closed values listed here,
 counts, buckets and durations: never a path, repository name or URL, project
@@ -1284,16 +1386,25 @@ GitHub CLI is signed in and `ao_cloud_user_id` when signed in to AO Cloud.
 
 ### Steps
 
-The funnel to read is the pages and then the tour: `welcome` → `sign_in` →
-`tools` → `tour_project` → `tour_orchestrator` → `first_task` → `finish`.
+The funnel to read is the pages and then the app: `welcome` → `sign_in` →
+`tools` → `work_defaults` → `tour_project` → `tour_orchestrator` →
+`first_task`. `work_defaults` was added after the others, so its `step_index`
+(10) is out of flow order. The `tour_*`
+names are from the guided tour that used to cover those steps, but the steps
+now complete on different signals (below), so they do not read the same across
+versions: every event the unguided funnel sends for `tour_project`,
+`tour_orchestrator` and `first_task`, and every `activated`, carries
+`funnel_variant: "unguided"`. Compare across the change by that property, not
+by step name alone.
 Three steps are conditional sub-steps, not stages every run passes through,
 so `step_index` is an order, not a dense funnel:
 
 - `dependencies` shows only when git, tmux or a coding agent is missing, and
   before `started`. It counts only while onboarding has not been seen yet; the
   same dialog after onboarding (a tool removed months later) sends nothing.
-- `github_auth` shows inside Your tools, or in the clone dialog opened from
-  the tour, only while the GitHub CLI needs installing or signing in. It has
+- `github_auth` shows inside Your tools, or in the clone dialog opened while
+  the first project is being added, only while the GitHub CLI needs
+  installing or signing in. It has
   no `already_done` skip when Your tools itself is skipped. The clone dialog
   outside onboarding sends nothing.
 - `import_chats` is not reachable today.
@@ -1309,16 +1420,17 @@ Every step is identified by `step` and its position in the flow,
 | 3 | `tools` | Your tools: the GitHub CLI and coding agents |
 | 4 | `github_auth` | Signing the GitHub CLI in, on Your tools |
 | 5 | `import_chats` | Importing earlier chats. Not shown since the first-run prompt on Home was removed; recorded if it returns |
-| 6 | `tour_project` | Tour: open or add a project |
-| 7 | `tour_orchestrator` | Tour: open the project's orchestrator |
-| 8 | `first_task` | Tour: send the first message |
-| 9 | `finish` | Tour: the closing note |
+| 6 | `tour_project` | A project is added (Add Project opens as onboarding closes), or an existing one opened, local or on a remote host. Skipped as `dismissed` when the Add Project that onboarding opened is closed with no project (the step can still complete later) |
+| 7 | `tour_orchestrator` | Any chat is showing, not only the orchestrator's; adding a project lands on its orchestrator's, so this usually completes at once |
+| 8 | `first_task` | The first message is sent from a chat while the funnel is on this step |
+| 9 | `finish` | The guided tour's closing note. Not sent since the tour was removed |
+| 10 | `work_defaults` | What new projects start with: the agent their orchestrator and workers run on, and how agents finish their work: review every PR, fix failing checks and merge conflicts, fix review comments, archive chats on merge, work on assigned issues |
 
 | Event | When it is sent | Onboarding-specific properties |
 | --- | --- | --- |
 | `ao.onboarding.step_viewed` | A step is shown | `step`, `step_index`, `run_kind`, `missing` (dependencies, tools), `agents_ready` (tools), `chats_found_bucket` (import_chats) |
-| `ao.onboarding.step_completed` | A step is done: Continue on a page, the tour moving on, the tool signed in | `step`, `step_index`, `run_kind`, `time_on_step_ms`; `story_points_seen` and `story_completed` (welcome); `agents_ready` and `gh_ready` (tools); `project_source` (tour_project) |
-| `ao.onboarding.step_skipped` | A step is passed over: automatically because there was nothing to do, by the person (Sign in's "do it later", Skip setup, Skip on the import step), or by closing the tour | `step`, `step_index`, `run_kind`, `reason`, `time_on_step_ms` |
+| `ao.onboarding.step_completed` | A step is done: Continue on a page, the app reaching the next step, the tool signed in | `step`, `step_index`, `run_kind`, `time_on_step_ms`; `story_points_seen` and `story_completed` (welcome); `agents_ready` and `gh_ready` (tools); `archive_on_merge`, `auto_review`, `assigned_issues`, `fix_checks` and `fix_review_comments` (work_defaults, booleans); `orchestrator_agent` and `worker_agent` (work_defaults, agent registry ids only; the same agent for both); `project_source` (tour_project) |
+| `ao.onboarding.step_skipped` | A step is passed over: automatically because there was nothing to do, by the person (Skip on Sign in, Skip setup, Skip on the import step), or, in versions with the tour, by closing it | `step`, `step_index`, `run_kind`, `reason`, `time_on_step_ms` |
 | `ao.onboarding.step_abandoned` | The window closes while the step is showing. Sent at once with `sendBeacon` | `step`, `step_index`, `run_kind`, `time_on_step_ms` |
 | `ao.onboarding.back_clicked` | Back is clicked | `step`, `step_index`, `to_step`, `run_kind` |
 
@@ -1339,7 +1451,7 @@ was known. Its `time_on_step_ms` runs from when it opened.
 | `ao.onboarding.started` | Onboarding opens for the first time on this installation, or a replay starts | `step`, `step_index`, `run_kind` |
 | `ao.onboarding.resumed` | Onboarding opens on a later launch after the app was quit mid-flow | `step`, `step_index`, `run_kind`, `away_ms`, `away_bucket`, `launch_count` |
 | `ao.onboarding.abandoned` | The window closes mid-flow. At most once per launch. Sent at once with `sendBeacon` | `step` (the page showing), `step_index`, `run_kind`, `duration_ms`, `duration_bucket`, `launch_count` |
-| `ao.onboarding.completed` | Onboarding ends. Once per run | `step` (the last page shown: `welcome`, `sign_in` or `tools`), `step_index`, `run_kind`, `outcome`, `duration_ms`, `duration_bucket`, `launch_count`, `resumed`, `back_count`, `auto_skipped_count` |
+| `ao.onboarding.completed` | Onboarding ends. Once per run | `step` (the last page shown: `welcome`, `sign_in`, `tools` or `work_defaults`), `step_index`, `run_kind`, `outcome`, `duration_ms`, `duration_bucket`, `launch_count`, `resumed`, `back_count`, `auto_skipped_count` |
 | `ao.onboarding.activated` | The first chat message delivered after a first run finished, within 7 days. Once per installation | `milestone`, `time_since_completed_ms`, `time_bucket`, `during_tour` |
 
 PostHog sends its queue from its own `pagehide` handler before the app's run,
@@ -1351,14 +1463,14 @@ visible: the run has `started` without `completed`, and a later launch sends
 ### Actions
 
 Installs and sign-ins started during onboarding report how each attempt
-ended. The tour's project step sends no action: its add or clone is already
+ended. The `tour_project` step sends no action: its add or clone is already
 `ao.projects.added`, `ao.projects.add_failed` or `ao.projects.clone_failed`,
 and `project_source` on its `step_completed` says which it was.
 
 | Event | When it is sent | Onboarding-specific properties |
 | --- | --- | --- |
 | `ao.onboarding.action_started` | An install or sign-in starts, by a click or (`auto`) by the page, as the GitHub CLI login does once | `action`, `target`, `step`, `step_index`, `attempt`, `auto` |
-| `ao.onboarding.action_finished` | That attempt ends, once, or onboarding ends while it still runs (`left`) | `action`, `target`, `step`, `step_index`, `attempt`, `outcome`, `reason`, `failure_cause`, `error_code`, `duration_ms` |
+| `ao.onboarding.action_finished` | That attempt ends, once, or onboarding ends while it still runs (`left`) | `action`, `target`, `step`, `step_index`, `attempt`, `outcome`, `reason`, `failure_cause`, `install_method`, `error_code`, `duration_ms` |
 
 `attempt` counts from 1 for each action and target in a launch, so a value
 above 1 is a retry. The existing `ao.projects.clone_failed`,
@@ -1390,8 +1502,9 @@ sampling.
   `shared/onboarding-failures.ts` (`gh`, `tmux`, `claude-code`, `codex` and
   the other registry agents), or `other` for any id not on it. An
   `install_failed` issue also carries `cause`, the same closed-list value as
-  PostHog's `failure_cause` (below). Both are tags to filter by, not part of
-  the grouping. Only these
+  PostHog's `failure_cause` (below), and an install issue that knows its
+  method carries `install_method`, the same value as PostHog's. All three
+  are tags to filter by, not part of the grouping. Only these
   reasons are sent: `start_failed`, `install_failed`, `interrupted`,
   `lost_contact`, `cleanup_failed`, `request_failed` and `other`. A login the
   person did not finish (`not_signed_in`), a platform with no installer
@@ -1402,10 +1515,10 @@ sampling.
   `left`), so a later failure is not filed as an onboarding issue. The API
   error code stays in PostHog's `action_finished`.
 - Every other renderer Sentry event (a render crash, a failed query, an API
-  error) sent while the first-run window shows, or a tour step in the launch
-  whose onboarding pages finished, carries `flow:onboarding`. A tour restored
-  on a later launch stays until it is dismissed, so it does not tag those
-  launches' errors. The tag does not change how the event is grouped.
+  error) sent while the first-run window shows, or a `tour_*` or `first_task`
+  step in the launch whose onboarding pages finished, carries
+  `flow:onboarding`. Those steps are restored on later launches until the
+  first message is sent, so they do not tag those launches' errors. The tag does not change how the event is grouped.
   Electron main's own events (process crashes, handled update or IPC
   failures) do not carry it: main does not track which screen the renderer
   shows.
@@ -1432,7 +1545,12 @@ sampling.
   played at least once, CI part included.
 - `project_source` is `clone`, `local_folder`, `existing` (a project that was
   already there) or `other` (such as an AO Cloud project).
-- `reason` on `step_skipped` is `already_done`, `user` or `dismissed`.
+- `reason` on `step_skipped` is `already_done`, `user`, `dismissed`,
+  `activated` (the first message was sent before the funnel reached that step;
+  the run ends and every step not yet completed is skipped) or `expired` (the
+  7-day activation window passed with the run unfinished; same).
+- `funnel_variant` is `unguided` on the post-setup funnel's events and on
+  `activated`; events from versions with the guided tour have none.
 - `outcome` on `completed` is `finished` (the last page's Continue),
   `skipped_setup` (Skip setup on Your tools) or `superseded` (a later launch
   found a project, or an offer to bring over data from an older installation,
@@ -1442,7 +1560,10 @@ sampling.
   the run has spanned. Durations are capped at 30 days.
 - `time_bucket` on `activated` is `lt_5m`, `5m_15m`, `15m_1h`, `1h_1d` or
   `1d_7d`. `milestone` is `first_message`. `during_tour` is true when the
-  message was the tour's task step.
+  message was sent on the `first_task` step. With `funnel_variant: "unguided"`
+  that means the person got there through Add Project, which is most first
+  messages; it meant the tour was showing before, so do not compare it across
+  the change.
 - `action` is `dependency_install`, `gh_install`, `gh_sign_in`,
   `agent_install`, `agent_sign_in` or `cloud_sign_in`. `target` is the install target or agent id from AO's own
   registry, such as `gh`, `tmux` or `claude-code`.
@@ -1450,14 +1571,30 @@ sampling.
   person closed the login or moved on), `timed_out` (a login left open 15
   minutes), `handed_off` (the agent signs in outside AO, so its guide
   opened) or `left` (onboarding ended, or the window closed, while it was
-  still running: Skip setup, onboarding closed for the person, the tour ending
-  or closing, or quitting mid-onboarding). An install or sign-in from the
-  onboarding pages keeps running into the tour, so its `left` comes when the
-  tour ends and its `duration_ms` includes the tour.
+  still running: Skip setup, onboarding closed for the person, the first
+  message being sent, or quitting mid-onboarding). An install or sign-in from
+  the onboarding pages keeps running past them, so its `left` comes with the
+  first message and its `duration_ms` includes the time until then.
 - `reason` on `action_finished` is `start_failed`, `install_failed`,
   `interrupted`, `unsupported`, `lost_contact`, `not_signed_in`,
   `cleanup_failed`, `request_failed`, `documentation` or `other`.
-  `error_code` is the API's error code, never its message.
+  `error_code` is the API's error code, never its message. It comes with
+  `start_failed` for an install (`dependency_install`, `gh_install`,
+  `agent_install`) and for `agent_sign_in`: why the daemon refused to start
+  it.
+- `install_method` on `action_finished` comes when an install's job ends
+  (`dependency_install`, `gh_install`, `agent_install`): `outcome`
+  `succeeded`, or `failed` with `reason` `install_failed`, `interrupted` or
+  `unsupported`. Successes carry it too, so each method's failure rate can be
+  read. It is how the daemon ran the
+  install (`InstallJob.method`): `homebrew`, `npm`, `pnpm`, `yarn`, `bun`,
+  `winget`, `uv`, `pipx`, `official-installer` (the vendor's install script),
+  `download`, `manual`, or `other` for a method this build does not know.
+  System targets (`gh`, `git`, `tmux`) report `homebrew` on macOS and none
+  on Windows, where theirs is always winget. An attempt that ends before its
+  job does carries none: one that never started (`start_failed`,
+  `request_failed`), one the daemon stopped answering for (`lost_contact`),
+  and one still running when onboarding ended (`left`).
 - `failure_cause` on `action_finished` comes only with `reason`
   `install_failed` (`dependency_install`, `gh_install` and `agent_install`).
   The daemon reads it from the failed install job's error and installer
@@ -1644,6 +1781,18 @@ that waitlist as described in the [privacy policy](https://orchestrator.inc/priv
   that are not a known `ao` command are reported as `other`. No raw arguments
   are included. Each event is stamped at the last millisecond of that UTC day.
   The on-disk summary is removed on opt-out and when the install ID is retired.
+- Renderer errors in Sentry carry diagnostic tags beyond their scrubbed title.
+  An API error has `route` (the normalized route above, as `GET
+  /api/v1/sessions/:id`) and `http_status`, and untyped 5xx issues are grouped
+  by route, so a failing endpoint is its own issue instead of one anonymous
+  "Renderer API error (http_5xx)". An uncaught window error or unhandled
+  rejection has `error_class`, a closed-list label chosen from the browser's
+  fixed wording (`null_property`, `chunk_load`, `network`, `no_error_object`
+  and the rest of `shared/renderer-error-class.ts`); the message itself is
+  still never sent. A handled update failure with no recognized kind says
+  `kind:other`, and an HTTP failure from the update server keeps its status.
+  A failed async chat start carries the `agent` harness id. A repository with
+  no resolvable default branch is setup state and is not sent.
 - Renderer API errors (`ao.requests.failed`) are not sampled. They carry the
   normalized route (identifiers replaced by `:id`), HTTP status, a category,
   and the daemon's stable `error_code` when it sent one. The desktop no longer

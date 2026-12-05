@@ -58,23 +58,67 @@ describe("refreshLocalConversationTail", () => {
 		expect(data.pages[0]).toMatchObject({ oldestSequence: 1, hasMoreBefore: true });
 	});
 
+	it("merges a settled turn above the floor without falling back to a full page", async () => {
+		getMock.mockResolvedValueOnce(wire({ controller: "ready", afterSequence: 3, oldestSequence: 4, turns: [wireTurn("t2", "completed")], messages: [wireMessage("m2", "t2", 4), wireMessage("r2", "t2", 6, "done")] }));
+		await expect(refreshLocalConversationTail(client, "s1")).resolves.toBe(true);
+		const data = cached()!;
+		expect(data.pages[0].controller.state).toBe("ready");
+		expect(data.pages[0].turns.map((entry) => `${entry.id}:${entry.state}`)).toEqual(["t1:completed", "t2:completed"]);
+	});
+
 	it("writes nothing when the tail cannot be merged, so the caller refetches", async () => {
 		const before = cached();
-		getMock.mockResolvedValueOnce(wire({ afterSequence: 3, turns: [wireTurn("t2", "completed")], messages: [wireMessage("m2", "t2", 4)] }));
+		getMock.mockResolvedValueOnce(wire({ afterSequence: 3, hasMoreBefore: true, turns: [wireTurn("t2", "completed")], messages: [wireMessage("m2", "t2", 4)] }));
 		await expect(refreshLocalConversationTail(client, "s1")).resolves.toBe(false);
 		expect(cached()).toBe(before);
 	});
 
-	it("leaves a live page that changed during the read alone", async () => {
-		const edited = { ...live, settings: { model: "picked-meanwhile" } } as ConversationSnapshot;
-		getMock.mockImplementationOnce(async () => {
-			client.setQueryData<InfiniteData<ConversationSnapshot>>(key, (current) => current && { ...current, pages: [edited, ...current.pages.slice(1)] });
+	it("drops a tail read that another write overtook, and reads again from the newer page", async () => {
+		// A send's own refresh and the event it caused both read the tail; the first
+		// to land moves the live page on, and the second reads again instead of
+		// re-paging the whole chat.
+		const overtaken = page(
+			[turn("t1", "completed"), turn("t2", "running")],
+			[...live.items.slice(0, 5), message("r2", "t2", 6, "partial and more")],
+			{ hasMoreBefore: true, oldestSequence: 1 },
+		);
+		getMock
+			.mockImplementationOnce(async () => {
+				client.setQueryData<InfiniteData<ConversationSnapshot>>(key, (current) => current && { ...current, pages: [overtaken, ...current.pages.slice(1)] });
+				return wire({ afterSequence: 3, oldestSequence: 4, turns: [wireTurn("t2", "running")], messages: [wireMessage("m2", "t2", 4), wireMessage("r2", "t2", 6, "partial")] });
+			})
+			.mockResolvedValueOnce(wire({ afterSequence: 3, oldestSequence: 4, turns: [wireTurn("t2", "running")], messages: [wireMessage("m2", "t2", 4), wireMessage("r2", "t2", 6, "partial and more, then all")] }));
+		await expect(refreshLocalConversationTail(client, "s1")).resolves.toBe(true);
+		expect(getMock).toHaveBeenCalledTimes(2);
+		// The stale read never landed over the newer page; the second one did.
+		const items = cached()!.pages[0].items;
+		expect(items.map((item) => item.id)).toEqual(["m1", "a1", "r1", "m2", "r2"]);
+		expect((items.at(-1) as { text?: string }).text).toBe("partial and more, then all");
+		expect(cached()!.pages[1]).toBe(older);
+	});
+
+	it("gives up after repeated races, so the caller reloads the chat", async () => {
+		let n = 0;
+		getMock.mockImplementation(async () => {
+			n += 1;
+			client.setQueryData<InfiniteData<ConversationSnapshot>>(key, (current) => current && { ...current, pages: [{ ...live, settings: { n } } as ConversationSnapshot, ...current.pages.slice(1)] });
 			return wire({ afterSequence: 3, oldestSequence: 4, turns: [wireTurn("t2", "running")], messages: [wireMessage("m2", "t2", 4)] });
 		});
 		await expect(refreshLocalConversationTail(client, "s1")).resolves.toBe(false);
-		// The edit stays; the tail read before it is dropped.
-		expect(cached()!.pages[0].settings).toEqual({ model: "picked-meanwhile" });
-		expect(cached()!.pages[0].items.map((item) => item.id)).toEqual(live.items.map((item) => item.id));
+		expect(getMock).toHaveBeenCalledTimes(3);
+		// The last write stays; no tail read lands over it.
+		expect(cached()!.pages[0].settings).toEqual({ n: 3 });
+	});
+
+	it("keeps a settings pick whose write is still pending over the daemon's older settings", async () => {
+		client.setQueryData<InfiniteData<ConversationSnapshot>>(key, { pages: [{ ...live, settings: { model: "picked" } } as ConversationSnapshot, older], pageParams: [undefined, 1] });
+		const pick = client.getMutationCache().build(client, { mutationKey: ["conversation-settings"], mutationFn: () => new Promise<never>(() => {}) });
+		void pick.execute({ targetSessionId: "s1", settings: { model: "picked" } });
+		getMock.mockResolvedValueOnce(wire({ settings: { model: "saved" }, afterSequence: 3, oldestSequence: 4, turns: [wireTurn("t2", "running")], messages: [wireMessage("m2", "t2", 4), wireMessage("r2", "t2", 6, "partial and more")] }));
+		await expect(refreshLocalConversationTail(client, "s1")).resolves.toBe(true);
+		const livePage = cached()!.pages[0];
+		expect(livePage.settings).toEqual({ model: "picked" });
+		expect(livePage.items.find((item) => item.id === "r2")).toMatchObject({ text: "partial and more" });
 	});
 
 	it("reads the whole chat when a running turn or an unsettled row reaches an older loaded page", async () => {

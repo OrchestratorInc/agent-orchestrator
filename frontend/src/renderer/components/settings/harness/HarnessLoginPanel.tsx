@@ -10,6 +10,8 @@ import { disposeAgentLogin, retainAgentLoginDisposal, runAgentLoginTask } from "
 import { aoBridge } from "../../../lib/bridge";
 import { LOCAL_HOST } from "../../../lib/hosts";
 import { Button } from "../../ui/button";
+import type { AgentAccountColor } from "../../../hooks/useAgentAccounts";
+import { AccountColorPicker } from "../AccountColorPicker";
 import { Input } from "../../ui/input";
 import { SettingsOptionMenu } from "../SettingsOptionMenu";
 import type { AgentEndpointStatus } from "../../../hooks/useAgentEndpoint";
@@ -33,9 +35,13 @@ type MenuAction = "previous" | "next" | "select" | "1" | "2" | "3" | "4" | "5" |
 export type AccountLoginMode = {
 	/** Runs method for the account and returns its sign-in. One that finished
 	 * at once (an API key or setup token) has no id: nothing is left to follow. */
-	start: (method: string, secret: string, name: string) => Promise<AgentLoginSnapshot>;
+	start: (method: string, secret: string, name: string, color?: AgentAccountColor) => Promise<AgentLoginSnapshot>;
 	/** A new account takes a name for a key or token; a saved one keeps its own. */
 	named: boolean;
+	/** The method that saves a key account, which can also be given a color. */
+	colorMethod?: string;
+	/** The colors the provider's accounts already use, which a new one cannot take. */
+	takenColors?: ReadonlyMap<AgentAccountColor, string>;
 };
 
 /** The harness's custom base URL, offered as one more option beside its API keys. */
@@ -79,6 +85,7 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 	const [secret, setSecret] = useState("");
 	// The label of a new account added with a key or token.
 	const [accountName, setAccountName] = useState("");
+	const [accountColor, setAccountColor] = useState<AgentAccountColor | undefined>();
 	const [model, setModel] = useState("");
 	const [device, setDevice] = useState(false);
 	const [models, setModels] = useState<string[]>([]);
@@ -281,7 +288,7 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 				// The device choice is sent only where it is shown; otherwise the
 				// key keeps its current setting.
 				const next = account
-					? await account.start(target.id, credential, accountName.trim())
+					? await account.start(target.id, credential, accountName.trim(), account.colorMethod === target.id ? accountColor : undefined)
 					: targetCatalog
 					? await startCatalogKeyLogin(agentId, catalogProvider, credential, hostId)
 					: targetKey?.deviceAvailable
@@ -621,7 +628,12 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 						</>}
 						{account?.named && <>
 							<label htmlFor={titleId + "-name"} className={fieldLabelClass}>{t("settings.agentAccounts.apiKeyName")}</label>
-							<Input id={titleId + "-name"} className={cn(KEY_FIELD_CLASS, "font-sans placeholder:font-sans")} value={accountName} disabled={locked} autoComplete="off" maxLength={80} placeholder={t("settings.agentAccounts.apiKeyNamePlaceholder")} onChange={(event) => setAccountName(event.target.value)} />
+							<Input id={titleId + "-name"} className={cn(KEY_FIELD_CLASS, "font-sans placeholder:font-sans")} value={accountName} disabled={locked} autoComplete="off" maxLength={80} placeholder={t("settings.agentAccounts.apiKeyNamePlaceholder")} onChange={(event) => { setAccountName(event.target.value); setError(""); }} />
+						</>}
+						{/* Editing the name or color clears an error such as a name or color another account took meanwhile. */}
+							{account?.named && account.colorMethod === item.id && <>
+							<span id={titleId + "-color"} className={fieldLabelClass}>{t("settings.agentAccounts.colorLabel")}</span>
+							<AccountColorPicker value={accountColor} onChange={(color) => { setAccountColor(color); setError(""); }} taken={account.takenColors} disabled={locked} labelledBy={titleId + "-color"} />
 						</>}
 						<>
 							<label htmlFor={titleId + "-secret"} className={fieldLabelClass}>{secretLabel(item.id)}</label>
@@ -674,7 +686,7 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 		{(running || verifying || connected) && <div className="space-y-3">
 			{!operation?.deviceCode && <p className="text-xs leading-4 text-settings-muted">{methodLabel}</p>}
 			<div className="space-y-1">
-				<p role="status" aria-live="polite" className={connected ? "flex items-center gap-2.5 text-[15px] leading-5 font-medium text-settings-label" : "flex items-center gap-2 text-[13px] leading-5 text-settings-label"}>
+				<p role="status" aria-live="polite" className={connected ? "flex items-center gap-2.5 text-subtitle leading-5 font-medium text-settings-label" : "flex items-center gap-2 text-control leading-5 text-settings-label"}>
 					{connected ? <span className={`flex size-6 shrink-0 items-center justify-center rounded-full ${configured ? "bg-(--color-bg-tertiary) text-settings-muted" : "bg-success/10 text-success"}`}>{configured ? <KeyRound className="size-4" aria-hidden="true" /> : <Check className="size-4" aria-hidden="true" />}</span> : needsTerminal ? <Terminal className="size-3.5 shrink-0 text-settings-muted" aria-hidden="true" />
 						: <LoaderCircle className="size-3.5 shrink-0 animate-spin text-settings-muted" aria-hidden="true" />}
 					{status}
@@ -685,7 +697,7 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 				{operation?.withdrawFailed && <KeyWarning className="pl-8.5">{t("settings.apiKeys.savedWithdrawFailed")}</KeyWarning>}
 			</div>
 			{operation?.deviceCode && running && <div className="inline-flex max-w-full items-center gap-1 rounded-md border border-border bg-(--color-bg-secondary) py-1 pr-1 pl-3">
-				<code className="break-all font-mono text-[15px] leading-6 font-medium tracking-wide text-settings-label" aria-label={t("settings.harness.loginUi.deviceCode")}>{operation.deviceCode}</code>
+				<code className="break-all font-mono text-subtitle leading-6 font-medium tracking-wide text-settings-label" aria-label={t("settings.harness.loginUi.deviceCode")}>{operation.deviceCode}</code>
 				<Button size="sm" variant="ghost" onClick={() => act(async () => { await aoBridge.clipboard.writeText(operation.deviceCode!); setCopied(true); })}>{copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}{t(copied ? "settings.harness.loginUi.copied" : "settings.harness.loginUi.copyCode")}</Button>
 			</div>}
 			{running && operation?.nativePrompt === "menu" && nativeOptions.length > 0 && <div className="space-y-2 rounded-md bg-(--color-bg-secondary) p-3">
@@ -718,8 +730,8 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 			<p className="text-xs leading-4 text-settings-muted">{t("settings.harness.loginUi.codeHint")}</p>
 			<Button type="submit" size="sm" disabled={busy || !loginCode.trim()}>{busy && <LoaderCircle className="animate-spin" aria-hidden="true" />}{t("settings.harness.loginUi.submitCode")}</Button>
 		</form>}
-		{status && !running && !verifying && !connected && <p role="status" className="text-[13px] leading-5 text-settings-muted">{status}</p>}
-		{error && !errorInForm && <p role="alert" className="text-[13px] leading-5 text-error">{error}</p>}
+		{status && !running && !verifying && !connected && <p role="status" className="text-control leading-5 text-settings-muted">{status}</p>}
+		{error && !errorInForm && <p role="alert" className="text-control leading-5 text-error">{error}</p>}
 		{/* The panel's own actions sit together at the trailing edge, as outline
 		    buttons like Log in again and Log out on the Account card. */}
 		<div className="flex flex-wrap items-center justify-end gap-2">

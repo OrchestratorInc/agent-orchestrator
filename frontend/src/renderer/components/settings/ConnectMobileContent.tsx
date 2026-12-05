@@ -944,7 +944,7 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 
 				{unreachable && (
 					<p className="mt-5 flex items-start gap-1.5 text-control leading-5 text-warning">
-						<TriangleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+						<TriangleAlert className="mt-0.75 size-3.5 shrink-0" aria-hidden="true" />
 						{mode === "tailscale" ? t("mobile.noTailscaleHost") : t("mobile.noPairingHost")}
 					</p>
 				)}
@@ -1096,7 +1096,7 @@ function KeepAwakeRow({
 						<TooltipTrigger asChild>
 							<Pressable
 								aria-label={t("mobile.keepAwake.details")}
-								className="ml-1 inline-flex align-[-0.125em] text-settings-muted hover:text-foreground"
+								className="ml-1 inline-flex align-[calc(0.35em-7px)] text-settings-muted hover:text-foreground"
 							>
 								<Info className="size-3.5" aria-hidden="true" />
 							</Pressable>

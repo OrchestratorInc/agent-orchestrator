@@ -106,7 +106,13 @@ func officialSourceFor(target Target, goos, goarch string) (officialSource, bool
 		// minutes after each release's standalone assets, at the same version.
 		return officialSource{kind: officialNPM, ref: "@qwen-code/qwen-code", match: stableRelease}, true
 	case TargetGoose:
-		return officialSource{kind: officialGitHub, ref: "aaif-goose/goose"}, true
+		// download_cli.sh installs from the rolling stable release, which
+		// Goose's release workflow moves only once a release's CLI archives
+		// are published. GitHub's Latest release can be a version whose CLI
+		// archives are missing (v1.62.0 shipped only goose-acp archives), so
+		// pinning it fails the download. This stable-release document carries
+		// the version the stable release holds.
+		return officialSource{kind: officialJSON, ref: "https://github.com/aaif-goose/goose/releases/download/stable/mac-update-requirements.json", field: "version"}, true
 	case TargetKimchi:
 		return officialSource{kind: officialGitHub, ref: "getkimchi/kimchi"}, true
 	case TargetAutohand:

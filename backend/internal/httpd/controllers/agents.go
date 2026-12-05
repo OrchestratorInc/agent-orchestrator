@@ -26,6 +26,7 @@ type AgentCatalog interface {
 	Probe(ctx context.Context, agentID string) (agentsvc.ProbeResult, error)
 	Models(ctx context.Context, agentID, projectID string, refresh bool) (ports.AgentModelCatalog, error)
 	ModelCatalog(ctx context.Context, agentID, projectID string, refresh bool) (ports.AgentModelCatalog, error)
+	RefreshModels(ctx context.Context, agentID, projectID string, catalogOnly, revalidate bool) (ports.AgentModelCatalog, error)
 	RevalidateModels(ctx context.Context, agentID, projectID string) (ports.AgentModelCatalog, error)
 }
 
@@ -126,10 +127,11 @@ func (c *AgentsController) writeModels(w http.ResponseWriter, r *http.Request, r
 	projectID := strings.TrimSpace(r.URL.Query().Get("projectId"))
 	var catalog ports.AgentModelCatalog
 	var err error
-	if r.URL.Query().Get("catalogOnly") == "true" {
+	catalogOnly := r.URL.Query().Get("catalogOnly") == "true"
+	if refresh {
+		catalog, err = c.Catalog.RefreshModels(r.Context(), agentID, projectID, catalogOnly, revalidate)
+	} else if catalogOnly {
 		catalog, err = c.Catalog.ModelCatalog(r.Context(), agentID, projectID, refresh)
-	} else if revalidate {
-		catalog, err = c.Catalog.RevalidateModels(r.Context(), agentID, projectID)
 	} else {
 		catalog, err = c.Catalog.Models(r.Context(), agentID, projectID, refresh)
 	}

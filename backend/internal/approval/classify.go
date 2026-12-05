@@ -46,9 +46,13 @@ const (
 	CategorySubmit     = "submit"
 	CategoryCredential = "credential"
 	// CategoryScript covers commands whose effect on the page cannot be read
-	// in advance: page scripts, coordinate clicks, unrecognized commands, and
-	// targets the runtime could not describe.
+	// in advance: page scripts, coordinate clicks, and unrecognized commands.
+	// It is never remembered per site.
 	CategoryScript = "script"
+	// CategoryUnidentified covers an ordinary click, key or drag whose target
+	// (or its form) the runtime could not read. Unlike a script it can only do
+	// what that element does, so the user may allow it per site.
+	CategoryUnidentified = "unidentified"
 )
 
 var categoryNouns = map[string]string{

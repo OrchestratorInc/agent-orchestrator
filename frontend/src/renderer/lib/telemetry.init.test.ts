@@ -507,6 +507,16 @@ describe("PostHog identity and opt-out", () => {
 		expect(withTelemetryContext({})).toHaveProperty("is_signed_in", false);
 	});
 
+	it("stamps first_app_version on events and sets it once on the identified person", async () => {
+		mockBridge(async () => ({ ...bootstrap, firstAppVersion: "0.15.2" }));
+		const { identifyCloudUser, captureRendererEvent } = await import("./telemetry");
+		await identifyCloudUser({ id: "user_01H", email: "dev@example.com" });
+		expect(posthogStub.identify).toHaveBeenCalledWith("user_01H", expect.objectContaining({ ao_cloud_user_id: "user_01H" }), { first_app_version: "0.15.2" });
+		await captureRendererEvent("ao.support.opened");
+		const captured = posthogStub.capture.mock.calls.at(-1) as unknown as [string, Record<string, unknown>];
+		expect(captured[1].first_app_version).toBe("0.15.2");
+	});
+
 	it("identifies the WorkOS user once with email as a person property, never as a super property", async () => {
 		const captureToMain = mockBridge(async () => bootstrap);
 		const { identifyCloudUser, captureRendererEvent, captureRendererException } = await import("./telemetry");
