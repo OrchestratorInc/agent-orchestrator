@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -14,6 +15,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 )
 
@@ -29,7 +31,18 @@ var histClock = time.Date(2026, 8, 2, 10, 0, 0, 0, time.UTC)
 // conversationFixture seeds a project, a chat session and a conversation.
 func conversationFixture(t *testing.T) (*sqlite.Store, domain.SessionID, string) {
 	t.Helper()
-	s := newTestStore(t)
+	s, session, conversation, _ := guardedConversationFixture(t)
+	return s, session, conversation
+}
+
+// guardedConversationFixture is conversationFixture plus its database path. The database
+// refuses any conversation row change that keeps the row's revision (installRowRevisionGuard).
+func guardedConversationFixture(t *testing.T) (*sqlite.Store, domain.SessionID, string, string) {
+	t.Helper()
+	dir := t.TempDir()
+	s := sqlitetest.MustOpenAt(t, dir)
+	dbPath := filepath.Join(dir, "ao.db")
+	installRowRevisionGuard(t, dbPath)
 	ctx := context.Background()
 	seedProject(t, s, "hist")
 
@@ -46,7 +59,7 @@ func conversationFixture(t *testing.T) (*sqlite.Store, domain.SessionID, string)
 	if err := s.ClaimChatControllerGeneration(ctx, session.ID, "gen-1"); err != nil {
 		t.Fatalf("claim controller generation: %v", err)
 	}
-	return s, session.ID, conversation.ID
+	return s, session.ID, conversation.ID, dbPath
 }
 
 func TestQueuedBatchReservationIsRecoverableAfterReconnect(t *testing.T) {

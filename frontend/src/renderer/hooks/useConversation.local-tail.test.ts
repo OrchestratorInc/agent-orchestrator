@@ -49,7 +49,7 @@ describe("refreshLocalConversationTail", () => {
 		await expect(refreshLocalConversationTail(client, "s1")).resolves.toBe(true);
 		expect(getMock).toHaveBeenCalledOnce();
 		// A local tail keeps whole outputs and asks for at most a live page.
-		expect(getMock.mock.calls[0][1].params.query).toEqual({ afterSequence: 3, limit: 30 });
+		expect(getMock.mock.calls[0][1].params.query).toEqual({ afterSequence: 3, limit: 30, settledThrough: 4, settledDigest: "1-2c1758eba2aef93a" });
 		const data = cached()!;
 		expect(data.pages).toHaveLength(2);
 		expect(data.pages[1]).toBe(older);
