@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -141,8 +142,11 @@ func TestSaveKeepsTheKeyPrivateAndRefusesPlainHTTPElsewhere(t *testing.T) {
 		t.Fatal(err)
 	}
 	info, err := os.Stat(path(d.dataDir))
-	if err != nil || info.Mode().Perm() != 0o600 {
-		t.Fatalf("mode = %v, %v", info.Mode().Perm(), err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+		t.Fatalf("mode = %v", info.Mode().Perm())
 	}
 	c, ok, err := d.Config()
 	if err != nil || !ok || c.URL != "https://x.example/routine/secret" || c.Key != "k" || c.Host() != "x.example" {
