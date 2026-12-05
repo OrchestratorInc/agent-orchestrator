@@ -6734,6 +6734,86 @@ describe("SessionInspector Cloud reviews", () => {
       }),
     );
   });
+  it("does not offer the default cloud reviewer when its owner is not signed in to it", async () => {
+    cloudCpMock.listSessionPullRequests.mockResolvedValue({ sessionId: "sess-1", pullRequests: [] });
+    // The worker runs Claude Code, but only Codex has a credential.
+    cloudCpMock.getSessionReviewState.mockResolvedValue({
+      sessionId: "sess-1",
+      reviewerHarness: "codex",
+      availableReviewerHarnesses: ["codex"],
+      reviews: [],
+      runs: [],
+    });
+
+    renderWithQuery(<SessionInspector session={session([], { cloud: { orgId: "org-1" }, reviewerHarness: "codex" })} />);
+    await userEvent.click(screen.getByRole("tab", { name: "Reviews" }));
+    await openReviewerMenu("Agent");
+
+    expect(await screen.findByRole("menuitemradio", { name: /^Claude Code/ })).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByRole("menuitemradio", { name: /^Codex/ })).toHaveAttribute("aria-checked", "true");
+  });
+  it("hides a cloud reviewer's model rows after an agent switch until its review state arrives", async () => {
+    cloudCpMock.listSessionPullRequests.mockResolvedValue({ sessionId: "sess-1", pullRequests: [] });
+    cloudCpMock.getSessionReviewState.mockResolvedValueOnce({
+      sessionId: "sess-1",
+      reviewerHarness: "claude-code",
+      inheritedReviewerModel: "claude-sonnet-4-5",
+      inheritedReviewerEffort: "max",
+      availableReviewerHarnesses: ["claude-code", "codex"],
+      reviews: [],
+      runs: [],
+    });
+    // The new agent's state never arrives in this test.
+    cloudCpMock.getSessionReviewState.mockImplementation(() => new Promise(() => {}));
+    cloudCpMock.listUserProviderConnections.mockResolvedValue({ providerConnections: [] });
+    cloudCpMock.listUserAgentModels.mockResolvedValue({
+      source: "worker",
+      models: [{ id: "claude-sonnet-4-5", displayName: "Sonnet 4.5", default: true, efforts: ["high", "max"], defaultEffort: "high" }],
+    });
+    cloudCpMock.updateSessionPreferences.mockResolvedValue({ session: { harness: "claude-code", reviewerHarness: "codex" } });
+
+    renderWithQuery(<SessionInspector session={session([], { cloud: { orgId: "org-1" } })} />);
+    await userEvent.click(screen.getByRole("tab", { name: "Reviews" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: /Select reviewer agent/ })).toHaveTextContent("Sonnet 4.5"));
+    await openReviewerMenu("Agent");
+    await userEvent.click(await screen.findByRole("menuitemradio", { name: /^Codex/ }));
+    await waitFor(() => expect(cloudCpMock.updateSessionPreferences).toHaveBeenCalledWith("org-1", "sess-1", { reviewerHarness: "codex" }));
+
+    // Claude's inherited Sonnet and Max never show under Codex.
+    const picker = screen.getByRole("button", { name: /Select reviewer agent/ });
+    await waitFor(() => expect(picker).toHaveAccessibleName("Select reviewer agent: Codex"));
+    await closeReviewerMenu();
+    await openReviewerMenu();
+    expect(screen.queryByRole("menuitem", { name: /^Model/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: /^Effort/ })).not.toBeInTheDocument();
+  });
+  it("clears a saved cloud reviewer model when the model list does not load", async () => {
+    cloudCpMock.listSessionPullRequests.mockResolvedValue({ sessionId: "sess-1", pullRequests: [] });
+    cloudCpMock.getSessionReviewState.mockResolvedValue({
+      sessionId: "sess-1",
+      reviewerHarness: "claude-code",
+      reviewerModel: "claude-opus-4-1",
+      reviewerEffort: "",
+      inheritedReviewerModel: "",
+      inheritedReviewerEffort: "",
+      availableReviewerHarnesses: ["claude-code"],
+      reviews: [],
+      runs: [],
+    });
+    cloudCpMock.listUserProviderConnections.mockResolvedValue({ providerConnections: [] });
+    cloudCpMock.listUserAgentModels.mockRejectedValue(new Error("catalog unavailable"));
+    cloudCpMock.updateSessionPreferences.mockResolvedValue({ session: { harness: "claude-code", reviewerHarness: "claude-code" } });
+
+    renderWithQuery(<SessionInspector session={session([], { cloud: { orgId: "org-1" } })} />);
+    await userEvent.click(screen.getByRole("tab", { name: "Reviews" }));
+    await waitFor(() => expect(cloudCpMock.listUserAgentModels).toHaveBeenCalled());
+    await openReviewerMenu("Model");
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Use agent model" }));
+
+    await waitFor(() =>
+      expect(cloudCpMock.updateSessionPreferences).toHaveBeenLastCalledWith("org-1", "sess-1", { reviewerModel: "", reviewerEffort: "" }),
+    );
+  });
   it("lists only agents on a control plane that cannot save a cloud reviewer's model", async () => {
     cloudCpMock.listSessionPullRequests.mockResolvedValue({ sessionId: "sess-1", pullRequests: [] });
     cloudCpMock.getSessionReviewState.mockResolvedValue({

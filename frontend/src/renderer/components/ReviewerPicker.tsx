@@ -96,6 +96,9 @@ export function ReviewerPicker({
 		fallbackAgents,
 	});
 	const selectable = isSelectable ?? (hostId ? isLaunchableAgent : isReadyAgent);
+	// A caller's own rule also applies to the default agent (a Cloud owner may not be signed in to it).
+	const defaultAgent = ranked.find((agent) => agent.id === defaultHarness);
+	const defaultBlocked = Boolean(isSelectable && agents !== undefined && (!defaultAgent || !isSelectable(defaultAgent)));
 	const otherAgents = ranked.filter((agent) => agent.id !== defaultHarness && (agents === undefined || selectable(agent)));
 	const needsSetup = agents !== undefined && !ranked.some((agent) => agent.id === harness && selectable(agent));
 	const management = useAgentManagementMenu(needsSetup ? harness : undefined, hostId, cloudOrgId ? "cloud" : undefined);
@@ -106,7 +109,8 @@ export function ReviewerPicker({
 		...((cloudCatalogOptions(harness) ?? agentModelsQueryOptions(harness, projectId, hostId)) as ReturnType<typeof agentModelsQueryOptions>),
 		enabled: !agentOnly,
 	});
-	const catalog = catalogQuery.data;
+	// An agent-only picker offers no models, even with a list another picker cached under the same key.
+	const catalog = agentOnly ? undefined : catalogQuery.data;
 	const { models: offered } = useOfferedModels(harness, catalog?.models, { hostId, keep: [model, mode] });
 	const isMode = catalog?.selectionMode === "mode";
 	const rows = offered
@@ -171,7 +175,7 @@ export function ReviewerPicker({
 		if (disabled) setOpen(false);
 	}, [disabled]);
 
-	const defaultHarnessLabel = ranked.find((agent) => agent.id === defaultHarness)?.label || agentLabel(defaultHarness);
+	const defaultHarnessLabel = defaultAgent?.label || agentLabel(defaultHarness);
 	const modelRow = (row: { id: string; label: string; unavailableReason?: string }, optionId?: string, searchActive?: boolean) => (
 		<OptionMenuItem
 			key={row.id}
@@ -228,7 +232,7 @@ export function ReviewerPicker({
 								<OptionMenuSubContent scrollable className={CHAT_PICKER_SUB_CLASS}>
 									<div className="model-menu-scroll max-h-[calc(var(--size-select-menu-max)-var(--space-2)*2)] overflow-y-auto overscroll-contain">
 										{/* The project default comes first: picking it follows the project. */}
-										<OptionMenuItem active={value === ""} radio onSelect={() => pickAgent("")} className="text-xs text-foreground">
+										<OptionMenuItem active={value === ""} radio disabled={defaultBlocked} onSelect={() => pickAgent("")} className="text-xs text-foreground">
 											<ProviderMark provider={defaultHarness} className="mr-2 size-3.5" />
 											<span className="min-w-0 truncate">{defaultHarnessLabel}</span>
 											<span className="ml-auto shrink-0 pl-3 text-muted-foreground">{t("agentSwitch.defaultModel")}</span>
@@ -261,7 +265,8 @@ export function ReviewerPicker({
 									</OptionMenuItem>
 								</OptionMenuSubContent>
 							</OptionMenuSub>
-							{rows.length > 0 ? (
+							{/* A saved model can be cleared even when the list did not load. */}
+							{rows.length > 0 || model || mode ? (
 								<OptionMenuSub closeOnSelect>
 									<OptionMenuSubTrigger label={t(isMode ? "settings.cloudProject.mode" : "agentSwitch.model")} value={runsWithLabel} />
 									<OptionMenuSubContent scrollable className={CHAT_PICKER_SUB_CLASS}>
