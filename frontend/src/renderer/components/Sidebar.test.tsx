@@ -3799,9 +3799,8 @@ describe("Sidebar", () => {
 		await waitFor(() => expect(screen.queryByTestId("board-session-card")).not.toBeInTheDocument());
 	});
 
-	it("opens a PR from the preview card in the session's PR view, not the browser", async () => {
+	it("opens a PR from the preview card in the session's PR view, not the browser, with no Developer Mode flags", async () => {
 		const user = userEvent.setup();
-		useUiStore.setState({ developerMode: true, prView: true });
 		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
 		renderSidebar({
 			workspaces: [
@@ -3823,7 +3822,6 @@ describe("Sidebar", () => {
 
 	it("still opens a PR from the preview card in the browser on a modified click", async () => {
 		const user = userEvent.setup();
-		useUiStore.setState({ developerMode: true, prView: true });
 		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
 		renderSidebar({
 			workspaces: [
