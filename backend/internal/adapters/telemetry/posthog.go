@@ -529,6 +529,14 @@ func NewPostHogSink(dataDir, apiKey, host, appVersion, defaultAgent string, clie
 	return s, nil
 }
 
+// SetLauncherCI replaces the CI verdict read from the daemon's environment
+// with the supervisor's. The supervisor checks the environment the desktop
+// app was launched with; the daemon's own environment also holds the user's
+// login-shell exports, where a stray CI=1 would mark a real person as CI.
+func (s *PostHogSink) SetLauncherCI(isCI bool) {
+	s.env.isCI = isCI
+}
+
 // SetInstallStateDir points the sink at the directory holding the desktop
 // app's app-state.json and update-settings.json (dirname of running.json).
 // Unset, install_source and release_channel report "unknown".

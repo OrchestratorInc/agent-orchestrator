@@ -185,11 +185,35 @@ func TestPostHogPropertiesCarrySegmentation(t *testing.T) {
 	}
 }
 
+func TestLauncherCIVerdictReplacesDaemonEnvironment(t *testing.T) {
+	// The daemon env merges the user's login shell, where CI=1 can be a stray
+	// export; the supervisor's verdict wins in both directions.
+	t.Setenv("CI", "1")
+	sink, err := NewPostHogSink(t.TempDir(), "phc_test", "https://us.i.posthog.com", "0.20.0", "", roundTripClient(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+	}), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sink.Close(context.Background()) }()
+	if props := sink.properties(ports.TelemetryEvent{Name: "ao.daemon.started", Source: "daemon"}); props["is_ci"] != true {
+		t.Fatalf("without a verdict the daemon env decides: is_ci = %#v", props["is_ci"])
+	}
+	sink.SetLauncherCI(false)
+	if props := sink.properties(ports.TelemetryEvent{Name: "ao.daemon.started", Source: "daemon"}); props["is_ci"] != false {
+		t.Fatalf("supervisor said not CI: is_ci = %#v", props["is_ci"])
+	}
+	sink.SetLauncherCI(true)
+	if props := sink.properties(ports.TelemetryEvent{Name: "ao.daemon.started", Source: "daemon"}); props["is_ci"] != true {
+		t.Fatalf("supervisor said CI: is_ci = %#v", props["is_ci"])
+	}
+}
+
 func TestPayloadCannotOverrideSegmentation(t *testing.T) {
 	// Common properties are not in any per-event allowlist, so an event payload
 	// cannot smuggle a different install_source or is_ci past the sanitizer.
 	for name, allowed := range remotePayloadAllowlist {
-		for _, key := range []string{"install_source", "installed_at", "is_ci", "is_container", "ci_signal", "arch", "platform", "$os", "$os_version", "release_channel", "experiment_cohort"} {
+		for _, key := range []string{"install_source", "installed_at", "is_ci", "is_container", "ci_signal", "machine_id_hash", "arch", "platform", "$os", "$os_version", "release_channel", "experiment_cohort"} {
 			if _, ok := allowed[key]; ok {
 				t.Errorf("%s allowlists common property %s", name, key)
 			}

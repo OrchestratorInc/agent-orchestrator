@@ -18,6 +18,8 @@ export type TelemetryInstallContext = {
 	installedAt?: string;
 	isCi: boolean;
 	isContainer: boolean;
+	/** Salted hash of the OS machine ID (main/machine-id.ts); groups install IDs minted on one machine. */
+	machineIdHash?: string;
 };
 
 export type TelemetryBootstrap = {
@@ -63,6 +65,7 @@ export async function readTelemetryInstallContext(input: {
 	osVersion: string;
 	env: Record<string, string | undefined>;
 	exists: (file: string) => boolean;
+	machineIdHash?: string;
 }): Promise<TelemetryInstallContext> {
 	let state: { installSource?: unknown; installedAt?: unknown } = {};
 	if (input.stateDir) {
@@ -83,6 +86,7 @@ export async function readTelemetryInstallContext(input: {
 		...(installedAt ? { installedAt } : {}),
 		isCi: ci.isCi,
 		isContainer: ci.isContainer,
+		...(input.machineIdHash ? { machineIdHash: input.machineIdHash } : {}),
 	};
 }
 
