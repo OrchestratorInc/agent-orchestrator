@@ -110,7 +110,9 @@ func TestQueuedNudgeStaleRevalidatesAgainstStoredPRFacts(t *testing.T) {
 		{name: "conflict resolved", key: conflictKey, pr: open(func(pr *domain.PullRequest) { pr.Mergeability = domain.MergeMergeable }), wantStale: true, wantReason: "no longer has merge conflicts"},
 		{name: "changes still requested", key: reviewKey, pr: open(nil), reviews: []domain.PullRequestReview{ann}},
 		{name: "another reviewer's newer review does not replace it", key: reviewKey, pr: open(nil), reviews: []domain.PullRequestReview{ann, bob}},
-		{name: "named review dismissed while another still requests changes", key: reviewKey, pr: open(nil), reviews: []domain.PullRequestReview{bob}, wantStale: true, wantReason: "review is no longer on the PR"},
+		// The stored list holds only the latest reviews, so a missing review may
+		// have been pushed out by later comments rather than dismissed.
+		{name: "named review missing from a possibly truncated list is delivered", key: reviewKey, pr: open(nil), reviews: []domain.PullRequestReview{bob}},
 		{name: "named review no longer requests changes", key: reviewKey, pr: open(nil), reviews: []domain.PullRequestReview{{ID: "r1", Author: "ann", State: domain.ReviewNone, SubmittedAt: t0}, bob}, wantStale: true, wantReason: "no longer requests changes"},
 		{name: "reviewer later approved while another still requests changes", key: reviewKey, pr: open(nil), reviews: []domain.PullRequestReview{ann, bob, {ID: "r3", Author: "@Ann", State: domain.ReviewApproved, SubmittedAt: t0.Add(2 * time.Hour)}}, wantStale: true, wantReason: "newer review"},
 		{name: "reviewer's later comment does not replace the change request", key: reviewKey, pr: open(nil), reviews: []domain.PullRequestReview{ann, {ID: "r4", Author: "ann", State: domain.ReviewNone, SubmittedAt: t0.Add(2 * time.Hour)}}},

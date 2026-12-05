@@ -238,10 +238,14 @@ func (m *Manager) QueuedNudgeStale(ctx context.Context, id domain.SessionID, cli
 }
 
 // queuedReviewStale reports a changes-requested nudge stale once the review it
-// names no longer asks for changes: it is gone from the stored reviews (a
-// dismissed review is not returned, and a complete re-read prunes it), its
-// state changed, or its author has since submitted a newer approval or change
-// request that replaces it.
+// names no longer asks for changes: its state changed, or its author has since
+// submitted a newer approval or change request that replaces it.
+//
+// A review missing from the stored list is not proof it was dismissed: the
+// provider returns only the latest reviews (20 on GitHub), and a complete
+// re-read prunes older rows, so a burst of later COMMENTED reviews can push an
+// active change request out of the list. Absence is delivered as before; the
+// caller's aggregate check still drops the nudge once no change request remains.
 func (m *Manager) queuedReviewStale(ctx context.Context, target nudgeTarget) (bool, string, error) {
 	reviews, err := m.store.ListPRReviews(ctx, target.prURL)
 	if err != nil {
@@ -255,7 +259,7 @@ func (m *Manager) queuedReviewStale(ctx context.Context, target nudgeTarget) (bo
 		}
 	}
 	if named == nil {
-		return true, "the review is no longer on the PR", nil
+		return false, "", nil
 	}
 	if named.State != domain.ReviewChangesRequest {
 		return true, "the review no longer requests changes", nil
