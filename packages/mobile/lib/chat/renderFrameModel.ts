@@ -279,6 +279,8 @@ export function renderThemeRule(theme: RenderTheme): string {
 }
 
 const THEME_STYLE = /(<style id="ao-theme">)[\s\S]*?(<\/style>)/;
+const WRAP_STYLE = /(<style id="ao-wrap">)[\s\S]*?(<\/style>)/;
+export const MOBILE_REFLOW_CSS = "html,body,body *{min-width:0!important;max-width:100%!important;box-sizing:border-box!important;overflow-wrap:anywhere!important;text-wrap-mode:wrap!important}table{width:100%!important;table-layout:fixed!important}colgroup,col,th,td{width:auto!important}img,video{height:auto!important}";
 
 /**
  * A page served with AO's bootstrap, with the app's theme written into it. A
@@ -287,7 +289,9 @@ const THEME_STYLE = /(<style id="ao-theme">)[\s\S]*?(<\/style>)/;
  * posted on load. A page without the bootstrap is returned as it is.
  */
 export function withRenderTheme(html: string, theme: RenderTheme): string {
-	return html.replace(THEME_STYLE, (_match, open: string, close: string) => `${open}${renderThemeRule(theme)}${close}`);
+	return html
+		.replace(THEME_STYLE, (_match, open: string, close: string) => `${open}${renderThemeRule(theme)}${close}`)
+		.replace(WRAP_STYLE, (_match, open: string, close: string) => `${open}${MOBILE_REFLOW_CSS}${close}`);
 }
 
 /**
