@@ -65,14 +65,14 @@
   {
    "id": "ao-rules",
    "path": "skills/ao-rules/SKILL.md",
-   "bytes": 9542,
-   "sha256": "d773587e1ff71ba599665457a0a3cf77ea4f181af56110ac338323a32dfd73e2"
+   "bytes": 9597,
+   "sha256": "d39976adae78c6aab878e2e0568f69d9a1310adbcef1c538217d010fde3c4da1"
   },
   {
    "id": "ao-setup",
    "path": "skills/ao-setup/SKILL.md",
-   "bytes": 7945,
-   "sha256": "9233604ee30b7edaf2528ac5d6c4ccc1c1d5caef49cbd2dd1f658477c92b2e0b"
+   "bytes": 8151,
+   "sha256": "facee6fc56266b88b60b52be1f78060ddb5da5b8e754abe01450a52ef84fd9db"
   },
   {
    "id": "ao-status",

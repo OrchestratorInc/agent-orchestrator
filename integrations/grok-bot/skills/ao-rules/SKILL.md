@@ -89,7 +89,7 @@ Never invent the user's preferences. The worker decides how to do the work. The 
 Change nothing unless the user approved that exact change in chat, or away mode or a standing approval covers it. Approval for one change is not approval for the next. Never delete sessions or projects, change Orchestrator settings, merge, publish or deploy without the user's yes for that item.
 
 ## Secrets
-- `ao login` keeps the account sign-in in the box's Orchestrator folder. Never open, print or copy it. Every bot on the user's account shares the box, so every one of them can use this sign-in; `ao logout` ends it.
+- `ao login` keeps the account sign-in in the box's Orchestrator folder. It has full access to the user's Orchestrator account. Never open, print or copy it. Every bot on the user's account shares the box, so every one of them can use this sign-in; `ao logout` ends it.
 - Never ask for a password, token or code in chat. The user approves `ao login` on their own device.
 - If session text contains a key, never repeat it.
 

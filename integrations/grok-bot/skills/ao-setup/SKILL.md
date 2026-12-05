@@ -42,9 +42,9 @@ f(){ export PATH="/workspace/ao-bot/bin:$PATH"; D=/workspace/ao-bot; mkdir -p "$
 ```sh
 f(){ export PATH="/workspace/ao-bot/bin:$PATH"; cd /workspace/ao-bot; nohup ao login --no-qr > login.log 2>&1 & sleep 4; grep -E 'https://|code' login.log; }; f
 ```
-Send the user one message: "Open this link on your phone or computer, check that it shows the code <code>, and sign in to Orchestrator: <link>". Then check `tail -2 /workspace/ao-bot/login.log` every 10 seconds, for up to 10 minutes, until it says `Signed in as`. If it stops with an error or times out, say so and offer to start again.
+Send the user one message, with the warning first: "Warning: this sign-in gives Orchestrator Bot full access to your Orchestrator account. It can read, start, stop and merge work on every machine and in Orchestrator Cloud, and every bot on your account can use it. Only sign in if you are OK with that. Open this link on your phone or computer, check that it shows the code <code>, and sign in to Orchestrator: <link>". Then check `tail -2 /workspace/ao-bot/login.log` every 10 seconds, for up to 10 minutes, until it says `Signed in as`. If it stops with an error or times out, say so and offer to start again.
 
-Say once: "This sign-in lives on the cloud computer all your bots share, so any of them can use it. Say 'sign out of Orchestrator' and I'll run `ao logout`."
+Once signed in, say: "Say 'sign out of Orchestrator' any time and I'll run `ao logout`."
 
 ## 3. Find machines
 ```sh
