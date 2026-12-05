@@ -436,7 +436,7 @@ func mountTelemetry(r chi.Router, cfg config.Config, sink ports.EventSink, sessi
 		}
 
 		var body mcpToolCalledRequest
-		dec := json.NewDecoder(req.Body)
+		dec := json.NewDecoder(http.MaxBytesReader(w, req.Body, 1024))
 		dec.DisallowUnknownFields()
 		if err := dec.Decode(&body); err != nil {
 			envelope.WriteAPIError(w, req, http.StatusBadRequest, "bad_request", "INVALID_JSON", "request body must be valid JSON", nil)

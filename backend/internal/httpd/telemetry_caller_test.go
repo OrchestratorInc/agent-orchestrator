@@ -125,7 +125,7 @@ func TestMCPToolCalledRouteCapsAndClosesItsValues(t *testing.T) {
 		}
 	}
 
-	for _, body := range []string{`{"tool":"session_read","outcome":"maybe"}`, `{"tool":"session_read"}`, `{"tool":"session_read","outcome":"ok","args":{}}`} {
+	for _, body := range []string{`{"tool":"session_read","outcome":"maybe"}`, `{"tool":"session_read"}`, `{"tool":"session_read","outcome":"ok","args":{}}`, `{"tool":"` + strings.Repeat("x", 2048) + `","outcome":"ok"}`} {
 		if code := post(body); code != http.StatusBadRequest {
 			t.Fatalf("%s: status = %d, want 400", body, code)
 		}
