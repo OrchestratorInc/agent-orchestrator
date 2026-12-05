@@ -146,6 +146,8 @@ describe("session list banner", () => {
 	it("Not now snoozes", async () => {
 		show(banner);
 		renderWithApp(<CloudSuggestionSidebarBanner />);
+		// A filled surface, not muted text at rest that reads as plain text.
+		expect(screen.getByRole("button", { name: "Not now" })).toHaveClass("button-raised");
 		await userEvent.click(screen.getByRole("button", { name: "Not now" }));
 		expect(useCloudSuggestionsStore.getState().history.snoozedUntil).toBeGreaterThan(Date.now());
 		expect(screen.queryByTestId("cloud-suggestion-sidebar")).not.toBeInTheDocument();
@@ -173,6 +175,8 @@ describe("session banner", () => {
 		show(longTask);
 		renderWithApp(<CloudSuggestionSessionBanner sessionId="w1" />, [workerSession("w1")]);
 		expect(screen.getByText("Battery at 18% and this task has run 42 min. Continue it in Orchestrator Cloud so it isn't cut off.")).toBeInTheDocument();
+		// Both buttons look like buttons: Not now has a filled surface, not muted text at rest.
+		expect(screen.getByRole("button", { name: "Not now" })).toHaveClass("button-raised");
 		await userEvent.click(screen.getByRole("button", { name: "Continue in cloud" }));
 		expect(useUiStore.getState().moveSessionTarget?.id).toBe("w1");
 		expect(useCloudSuggestionsStore.getState().pendingMove).toMatchObject({ sessionIds: ["w1"], surface: "session_banner" });

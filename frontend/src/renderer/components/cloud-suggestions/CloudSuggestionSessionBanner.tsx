@@ -56,7 +56,8 @@ function SessionBanner({ suggestion }: { suggestion: CloudSuggestion }) {
 							{t("cloudSuggest.signingIn")}
 						</span>
 					) : null}
-					<Button type="button" variant={plan ? "secondary" : "quiet"} size="sm" onClick={dismiss} data-testid="cloud-suggestion-dismiss">
+					{/* A filled surface for Not now too: muted text at rest would read as plain text. */}
+					<Button type="button" variant="secondary" size="sm" onClick={dismiss} data-testid="cloud-suggestion-dismiss">
 						{copy.dismiss}
 					</Button>
 					<Button type="button" variant="primary" size="sm" onClick={accept} disabled={signingIn} data-testid="cloud-suggestion-accept">

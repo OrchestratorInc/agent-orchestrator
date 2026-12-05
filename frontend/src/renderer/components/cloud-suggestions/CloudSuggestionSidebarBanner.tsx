@@ -31,7 +31,8 @@ function SidebarBanner({ suggestion, tabIndex }: { suggestion: CloudSuggestion; 
 			<p className="text-[length:var(--font-size-base)] font-medium tracking-tight text-foreground">{copy.title}</p>
 			<p className="text-xs leading-snug text-muted-foreground">{copy.reason}</p>
 			<div className="flex items-center justify-end gap-1">
-				<Button type="button" variant="quiet" size="xs" tabIndex={tabIndex} onClick={copy.snooze ? snooze : dismiss} data-testid="cloud-suggestion-snooze">
+				{/* A filled surface, as the chat card's dismiss: muted text at rest would read as plain text. */}
+				<Button type="button" variant="secondary" size="xs" tabIndex={tabIndex} onClick={copy.snooze ? snooze : dismiss} data-testid="cloud-suggestion-snooze">
 					{t("cloudSuggest.notNow")}
 				</Button>
 				<Button type="button" variant="primary" size="xs" tabIndex={tabIndex} onClick={accept} disabled={signingIn} data-testid="cloud-suggestion-accept">

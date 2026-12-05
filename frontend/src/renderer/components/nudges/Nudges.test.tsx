@@ -125,6 +125,8 @@ describe("in-app nudges", () => {
 			expect(band).toHaveAttribute("data-nudge", "warn");
 			expect(band).toHaveTextContent("91% of this 6-hour window used");
 			expect(band).toHaveTextContent("About 30 minutes of cloud time left.");
+			// See usage is an underlined link, as on the 75% strip, never muted text that reads as plain text.
+			expect(screen.getByRole("button", { name: "See usage" })).toHaveClass("underline");
 			fireEvent.click(screen.getByRole("button", { name: "Upgrade plan" }));
 			expect(events("ao.renderer.nudge_clicked")).toEqual([expect.objectContaining({ action: "upgrade", level: "urgent" })]);
 			expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global", section: "billing" });

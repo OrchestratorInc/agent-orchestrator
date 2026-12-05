@@ -210,7 +210,8 @@ function NearLimitActions({ shown }: { shown: ShownNudge<NearLimitNudge> }) {
 			>
 				{t("nudges.upgradePlan")}
 			</Button>
-			<Button type="button" size="xs" variant="quiet" onClick={seeUsage}>{t("nudges.seeUsage")}</Button>
+			{/* An underlined link, as on the 75% strip: muted text at rest would read as plain text. */}
+			<Button type="button" size="xs" variant="link" className="h-auto p-0 text-xs" onClick={seeUsage}>{t("nudges.seeUsage")}</Button>
 			{credits?.error ? <span role="alert" className="text-destructive">{credits.error}</span> : null}
 		</>
 	);
