@@ -457,6 +457,10 @@ var aoCommandHint = regexp.MustCompile("`ao [^`]+`")
 func (c *commandContext) onHost(hint string) string {
 	c.hostMu.Lock()
 	id := cmp.Or(c.hostID, c.host)
+	flags := " --host " + id
+	if c.onCloud() {
+		flags = c.hostFlags()
+	}
 	c.hostMu.Unlock()
 	if id == "" {
 		return hint
@@ -466,7 +470,7 @@ func (c *commandContext) onHost(hint string) string {
 		if name, _, _ := strings.Cut(strings.TrimPrefix(cmd, "`ao "), " "); !hostCommands[name] {
 			return cmd + "` on that machine"
 		}
-		return cmd + " --host " + id + "`"
+		return cmd + flags + "`"
 	})
 }
 

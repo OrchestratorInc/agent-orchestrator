@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -38,6 +39,7 @@ var (
 		"project_setup_failed": true, "agent_start_failed": true, "conversation_restore_failed": true,
 	}
 	cloudHarnessPriority = []string{"codex", "claude-code", "cursor", "opencode"}
+	cloudActivityKinds   = map[string]bool{"command": true, "file_change": true, "reasoning": true, "plan": true, "mcp_tool": true}
 )
 
 type cloudAccount struct {
@@ -361,6 +363,14 @@ type cloudEventPayload struct {
 	RequestID         string  `json:"requestId"`
 	Summary           string  `json:"summary"`
 	Error             string  `json:"error"`
+	QueuedTurnID      string  `json:"queuedTurnId"`
+	Activity          *struct {
+		ID      string         `json:"id"`
+		Kind    string         `json:"kind"`
+		Status  string         `json:"status"`
+		Summary string         `json:"summary"`
+		Detail  map[string]any `json:"detail"`
+	} `json:"activity"`
 }
 
 func (e cloudEvent) payload() cloudEventPayload {
@@ -392,22 +402,23 @@ func (c *commandContext) cloudEvents(ctx context.Context, id string, query url.V
 }
 
 type cloudEntry struct {
-	Kind              string    `json:"kind"`
-	ID                string    `json:"id"`
-	TurnID            string    `json:"turnId,omitempty"`
-	Sequence          int64     `json:"sequence"`
-	Revision          int64     `json:"revision"`
-	Role              string    `json:"role,omitempty"`
-	Origin            string    `json:"origin,omitempty"`
-	Text              string    `json:"text,omitempty"`
-	SenderSessionID   string    `json:"senderSessionId,omitempty"`
-	SenderDisplayName string    `json:"senderDisplayName,omitempty"`
-	Streaming         bool      `json:"streaming,omitempty"`
-	ActivityKind      string    `json:"activityKind,omitempty"`
-	Status            string    `json:"status,omitempty"`
-	Summary           string    `json:"summary,omitempty"`
-	RequestID         string    `json:"requestId,omitempty"`
-	CreatedAt         time.Time `json:"createdAt"`
+	Kind              string         `json:"kind"`
+	ID                string         `json:"id"`
+	TurnID            string         `json:"turnId,omitempty"`
+	Sequence          int64          `json:"sequence"`
+	Revision          int64          `json:"revision"`
+	Role              string         `json:"role,omitempty"`
+	Origin            string         `json:"origin,omitempty"`
+	Text              string         `json:"text,omitempty"`
+	SenderSessionID   string         `json:"senderSessionId,omitempty"`
+	SenderDisplayName string         `json:"senderDisplayName,omitempty"`
+	Streaming         bool           `json:"streaming,omitempty"`
+	ActivityKind      string         `json:"activityKind,omitempty"`
+	Status            string         `json:"status,omitempty"`
+	Summary           string         `json:"summary,omitempty"`
+	RequestID         string         `json:"requestId,omitempty"`
+	Detail            map[string]any `json:"detail,omitempty"`
+	CreatedAt         time.Time      `json:"createdAt"`
 }
 
 type cloudTurn struct {
@@ -419,12 +430,14 @@ type cloudTurn struct {
 	CompletedAt  *time.Time `json:"completedAt,omitempty"`
 }
 
-func cloudConversationOf(events []cloudEvent) ([]*cloudEntry, []*cloudTurn) {
+func cloudConversationOf(events []cloudEvent) ([]*cloudEntry, []*cloudTurn, []taskBatchedDelivery) {
 	var entries []*cloudEntry
 	var turns []*cloudTurn
+	var batched []taskBatchedDelivery
 	byTurn := map[string]*cloudTurn{}
 	approvals := map[string]*cloudEntry{}
 	replies := map[string]*cloudEntry{}
+	activities := map[string]*cloudEntry{}
 	for _, e := range events {
 		p := e.payload()
 		turn := byTurn[p.TurnID]
@@ -446,6 +459,39 @@ func cloudConversationOf(events []cloudEvent) ([]*cloudEntry, []*cloudTurn) {
 			if turn != nil {
 				turn.State, turn.CompletedAt, turn.ErrorMessage = cloudTurnEnds[e.Type], &at, p.Error
 			}
+		case "chat.turn_steered":
+			if p.QueuedTurnID != "" && p.TurnID != "" {
+				batched = append(batched, taskBatchedDelivery{TurnID: p.QueuedTurnID, DeliveredWithTurnID: p.TurnID})
+			}
+		case "chat.activity":
+			a := p.Activity
+			if a == nil || a.ID == "" || p.TurnID == "" || !cloudActivityKinds[a.Kind] {
+				continue
+			}
+			key := p.TurnID + ":" + a.ID
+			entry := activities[key]
+			if entry == nil {
+				entry = &cloudEntry{Kind: "activity", ID: "cloud-activity-" + key, TurnID: p.TurnID, ActivityKind: a.Kind, Summary: a.Kind, Detail: map[string]any{}, CreatedAt: at}
+				activities[key] = entry
+				entries = append(entries, entry)
+			}
+			text, _ := entry.Detail["text"].(string)
+			output, _ := entry.Detail["output"].(string)
+			maps.Copy(entry.Detail, a.Detail)
+			if delta, ok := a.Detail["textDelta"].(string); ok {
+				entry.Detail["text"] = text + delta
+			}
+			if delta, ok := a.Detail["outputDelta"].(string); ok {
+				entry.Detail["output"] = output + delta
+			}
+			delete(entry.Detail, "textDelta")
+			delete(entry.Detail, "outputDelta")
+			entry.Status = "running"
+			if a.Status == "completed" || a.Status == "failed" {
+				entry.Status = a.Status
+			}
+			entry.Sequence, entry.Summary = e.Sequence, cmp.Or(a.Summary, entry.Summary)
+			entry.Revision++
 		case "chat.approval_requested":
 			if p.RequestID == "" {
 				continue
@@ -492,7 +538,7 @@ func cloudConversationOf(events []cloudEvent) ([]*cloudEntry, []*cloudTurn) {
 			approval.Revision++
 		}
 	}
-	return entries, turns
+	return entries, turns, batched
 }
 
 func cloudTurnEnded(state string) bool {
@@ -507,14 +553,14 @@ func (c *commandContext) cloudConversation(ctx context.Context, id string, query
 	page, err := c.cloudEvents(ctx, id, url.Values{
 		"before": {cmp.Or(query.Get("beforeSequence"), cloudMaxSequence)},
 		"types": {"chat.user_message,chat.assistant_delta,chat.turn_started,chat.turn_completed,chat.turn_interrupted," +
-			"chat.turn_aborted,chat.approval_requested,chat.approval_decided"},
+			"chat.turn_aborted,chat.approval_requested,chat.approval_decided,chat.activity,chat.turn_steered"},
 	})
 	if err != nil {
 		return nil, err
 	}
 	events := page.Events
 	if n := len(events); n > 0 && query.Get("beforeSequence") != "" {
-		later, err := c.cloudEvents(ctx, id, url.Values{"after": {strconv.FormatInt(events[n-1].Sequence, 10)}, "types": {"chat.turn_completed,chat.turn_interrupted,chat.turn_aborted"}})
+		later, err := c.cloudEvents(ctx, id, url.Values{"after": {strconv.FormatInt(events[n-1].Sequence, 10)}, "types": {"chat.turn_completed,chat.turn_interrupted,chat.turn_aborted,chat.approval_decided"}})
 		if err != nil {
 			return nil, err
 		}
@@ -528,7 +574,7 @@ func (c *commandContext) cloudConversation(ctx context.Context, id string, query
 			}
 		}
 	}
-	entries, turns := cloudConversationOf(events)
+	entries, turns, batched := cloudConversationOf(events)
 	slices.SortStableFunc(entries, func(a, b *cloudEntry) int { return cmp.Compare(a.Sequence, b.Sequence) })
 	hasMore, oldest := page.HasOlder, page.NextBefore
 	if len(entries) > limit {
@@ -549,14 +595,15 @@ func (c *commandContext) cloudConversation(ctx context.Context, id string, query
 		}
 	}
 	return struct {
-		ConversationID string        `json:"conversationId"`
-		LatestSequence int64         `json:"latestSequence"`
-		OldestSequence int64         `json:"oldestSequence"`
-		HasMoreBefore  bool          `json:"hasMoreBefore"`
-		Turns          []*cloudTurn  `json:"turns"`
-		Messages       []*cloudEntry `json:"messages"`
-		Activities     []*cloudEntry `json:"activities"`
-	}{id, latest, oldest, hasMore, turns, messages, activities}, nil
+		ConversationID    string                `json:"conversationId"`
+		LatestSequence    int64                 `json:"latestSequence"`
+		OldestSequence    int64                 `json:"oldestSequence"`
+		HasMoreBefore     bool                  `json:"hasMoreBefore"`
+		Turns             []*cloudTurn          `json:"turns"`
+		BatchedDeliveries []taskBatchedDelivery `json:"batchedDeliveries"`
+		Messages          []*cloudEntry         `json:"messages"`
+		Activities        []*cloudEntry         `json:"activities"`
+	}{id, latest, oldest, hasMore, turns, batched, messages, activities}, nil
 }
 
 func (c *commandContext) cloudHistory(ctx context.Context, id string, query url.Values) (sessionHistoryResponse, error) {

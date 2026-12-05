@@ -930,6 +930,14 @@ func (conv *taskConversation) findTurn(turnID string) int {
 	return -1
 }
 
+func (conv *taskConversation) turnEnded(turnID string) bool {
+	if conv == nil || turnID == "" {
+		return false
+	}
+	i := conv.findTurn(turnID)
+	return i >= 0 && slices.Contains([]string{"completed", "recovered", "failed", "interrupted", "cancelled"}, conv.Turns[i].State)
+}
+
 // prepend merges an older page in front of the loaded one.
 func (conv *taskConversation) prepend(older taskConversation) {
 	seenTurns := map[string]bool{}
@@ -1292,6 +1300,10 @@ func evaluateTaskTurn(sess taskSession, conv *taskConversation, turnID string, l
 
 // evaluateLiveTask evaluates a session that has not been archived.
 func evaluateLiveTask(sess taskSession, conv *taskConversation, turnID string, latest bool) taskEvaluation {
+	eval := evaluateLiveTurn(sess, conv, turnID, latest)
+	if conv.turnEnded(eval.turnID) {
+		return eval
+	}
 	switch sess.ProvisionState {
 	case "failed":
 		reason := strings.TrimSpace(sess.ProvisionError)
@@ -1302,6 +1314,10 @@ func evaluateLiveTask(sess taskSession, conv *taskConversation, turnID string, l
 	case "provisioning":
 		return taskEvaluation{status: taskStatusStarting, reason: "preparing the workspace", phase: taskPhaseProvisioning}
 	}
+	return eval
+}
+
+func evaluateLiveTurn(sess taskSession, conv *taskConversation, turnID string, latest bool) taskEvaluation {
 	if conv == nil {
 		return evaluateTerminalTask(sess)
 	}

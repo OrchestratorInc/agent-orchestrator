@@ -496,6 +496,83 @@ func TestCloudHistoryCountsEveryTurnAndPagesBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantOutput(t, out, "## Turn 1 of 3", "ask t1")
+	if out, err = f.run(t, "session", "history", "s1", "--limit", "1", "--org", "org_team"); err != nil {
+		t.Fatal(err)
+	}
+	wantOutput(t, out, "`ao session history s1 --offset 1 --limit 1 --host cloud --org org_team`")
+}
+
+func TestCloudTranscriptShowsActivitiesAndLateDecisions(t *testing.T) {
+	f := newCloudFake(t)
+	f.sessions["s1"] = cloudSessionJSON("s1", "p1", "worker", nil)
+	f.events["s1"] = []cloudFakeEvent{
+		{1, "chat.user_message", map[string]any{"turnId": "t1", "text": "test it"}, "2026-12-05T09:00:00Z"},
+		{2, "chat.turn_started", map[string]any{"turnId": "t1"}, "2026-12-05T09:00:01Z"},
+		{3, "chat.approval_requested", map[string]any{"turnId": "t1", "requestId": "r1", "summary": "Run npm test"}, "2026-12-05T09:00:02Z"},
+		{4, "chat.activity", map[string]any{"turnId": "t1", "activity": map[string]any{"id": "c1", "kind": "command", "status": "running",
+			"detail": map[string]any{"command": "npm test", "outputDelta": "FAIL a\n"}}}, "2026-12-05T09:00:03Z"},
+		{5, "chat.activity", map[string]any{"turnId": "t1", "activity": map[string]any{"id": "c1", "kind": "command", "status": "failed",
+			"summary": "npm test", "detail": map[string]any{"outputDelta": "FAIL b", "exitCode": 1}}}, "2026-12-05T09:00:04Z"},
+		{6, "chat.activity", map[string]any{"turnId": "t1", "activity": map[string]any{"id": "u1", "kind": "usage", "detail": map[string]any{}}}, "2026-12-05T09:00:05Z"},
+		{7, "chat.approval_decided", map[string]any{"turnId": "t1", "requestId": "r1", "decision": "allow"}, "2026-12-05T09:00:06Z"},
+	}
+	out, err := f.run(t, "session", "get", "s1", "--transcript", "1", "--cap", "0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantOutput(t, out, "#5 ", "command failed exit 1 turn t1", "$ npm test", "| FAIL a", "| FAIL b")
+	if out, err = f.run(t, "session", "get", "s1", "--transcript", "1", "--before", "4", "--json"); err != nil {
+		t.Fatal(err)
+	}
+	var doc sessionTranscriptResponse
+	if err := json.Unmarshal([]byte(out), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Transcript.Entries) != 1 || doc.Transcript.Entries[0].(map[string]any)["status"] != "completed" {
+		t.Fatalf("an approval answered on a newer page reads as pending: %+v", doc.Transcript.Entries)
+	}
+}
+
+func TestCloudTaskFollowsASteeredTurn(t *testing.T) {
+	f := newCloudFake(t)
+	f.sessions["s1"] = cloudSessionJSON("s1", "p1", "worker", nil)
+	f.events["s1"] = []cloudFakeEvent{
+		{1, "chat.user_message", map[string]any{"turnId": "t1", "text": "first"}, "2026-12-05T09:00:00Z"},
+		{2, "chat.turn_started", map[string]any{"turnId": "t1"}, "2026-12-05T09:00:01Z"},
+		{3, "chat.user_message", map[string]any{"turnId": "t2", "text": "the brief"}, "2026-12-05T09:00:02Z"},
+		{4, "chat.turn_steered", map[string]any{"turnId": "t1", "queuedTurnId": "t2", "text": "the brief"}, "2026-12-05T09:00:03Z"},
+		{5, "chat.turn_interrupted", map[string]any{"turnId": "t2", "reason": "steered"}, "2026-12-05T09:00:03Z"},
+		{6, "chat.turn_completed", map[string]any{"turnId": "t1"}, "2026-12-05T09:00:04Z"},
+	}
+	out, err := f.run(t, "task", "status", "s1:t2", "--json")
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	wantOutput(t, out, `"status": "done"`)
+}
+
+func TestCloudFinishedTaskOutlivesALaterStartupError(t *testing.T) {
+	f := newCloudFake(t)
+	for _, id := range []string{"s1", "s2"} {
+		f.sessions[id] = cloudSessionJSON(id, "p1", "worker", map[string]any{"runtimeConnected": false,
+			"startupError": map[string]any{"code": "conversation_restore_failed", "message": "could not restore the conversation"}})
+	}
+	f.events["s1"] = []cloudFakeEvent{
+		{1, "chat.user_message", map[string]any{"turnId": "t1", "text": "go"}, "2026-12-05T09:00:00Z"},
+		{2, "chat.turn_started", map[string]any{"turnId": "t1"}, "2026-12-05T09:00:01Z"},
+		{3, "chat.turn_completed", map[string]any{"turnId": "t1"}, "2026-12-05T09:00:02Z"},
+	}
+	for _, id := range []string{"s1", "s1:t1"} {
+		out, err := f.run(t, "task", "status", id, "--json")
+		if err != nil {
+			t.Fatalf("%s: %v: %s", id, err, out)
+		}
+		wantOutput(t, out, `"status": "done"`)
+	}
+	f.events["s2"] = f.events["s1"][:2]
+	if out, err := f.run(t, "task", "status", "s2", "--json"); err == nil || !strings.Contains(out, "could not restore the conversation") {
+		t.Fatalf("a turn that has not ended must show the startup error: %v %s", err, out)
+	}
 }
 
 func TestCloudTaskStartAndStatus(t *testing.T) {
@@ -633,6 +710,10 @@ func TestCloudRefusesWhatItCannotRun(t *testing.T) {
 	if _, err := f.run(t, "session", "ls", "--dry-run"); ExitCode(err) != 2 || !strings.Contains(err.Error(), "--dry-run is not available on Orchestrator Cloud") {
 		t.Fatalf("dry run: %v", err)
 	}
+	t.Setenv("AO_TOKEN", "aoa_x")
+	if _, err := f.run(t, "session", "ls", "--dry-run"); ExitCode(err) != exitRefused || !strings.Contains(err.Error(), "--host is refused while AO_TOKEN is set") {
+		t.Fatalf("token: %v", err)
+	}
 	if len(f.requests) != 0 {
 		t.Fatalf("refused commands reached Cloud: %+v", f.requests)
 	}
@@ -694,6 +775,11 @@ func TestArtifactLsAndGetOnThisMachine(t *testing.T) {
 			_, _ = io.WriteString(w, `{"action":"session.artifact-file","level":"read","target":{"session":"w1"},"allowed":true}`)
 		case "/api/v1/sessions/w1/artifact-files/-":
 			_, _ = io.WriteString(w, "dash")
+		case "/api/v1/sessions/w1/artifact-files/late.html":
+			if err := os.WriteFile("late.html", []byte("other"), 0o600); err != nil {
+				t.Error(err)
+			}
+			_, _ = io.WriteString(w, "mine")
 		case "/api/v1/sessions/w1/artifact-files/report.html":
 			if r.URL.Query().Get("source") != "1" {
 				http.Error(w, "want source=1", http.StatusBadRequest)
@@ -736,5 +822,17 @@ func TestArtifactLsAndGetOnThisMachine(t *testing.T) {
 	}
 	if _, _, err = executeCLI(t, deps, "artifact", "get", "w1", "report.html", "-o", filepath.Join("sub", "x.html")); err == nil {
 		t.Fatal("writing into a missing folder should fail")
+	}
+	if _, _, err = executeCLI(t, deps, "artifact", "get", "w1", "late.html"); err == nil {
+		t.Fatal("a file created during the download was overwritten")
+	}
+	if data, _ := os.ReadFile("late.html"); string(data) != "other" {
+		t.Fatalf("late.html = %q", data)
+	}
+	if _, _, err = executeCLI(t, deps, "artifact", "get", "w1", "late.html", "-o", "late.html"); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile("late.html"); string(data) != "mine" {
+		t.Fatalf("-o did not replace late.html: %q", data)
 	}
 }

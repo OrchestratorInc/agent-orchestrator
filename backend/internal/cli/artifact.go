@@ -121,8 +121,8 @@ func (c *commandContext) artifactGet(ctx context.Context, out io.Writer, session
 	if c.dryRun {
 		return c.checkAccess(ctx, http.MethodGet, "/api/v1/"+filePath, nil, nil)
 	}
-	toStdout := output == "-"
-	if output == "" {
+	toStdout, implicit := output == "-", output == ""
+	if implicit {
 		output = filepath.Base(artifactPath)
 		if _, err := os.Lstat(output); err == nil {
 			return fmt.Errorf("%s already exists here; pass -o to choose where to save it", output)
@@ -136,10 +136,22 @@ func (c *commandContext) artifactGet(ctx context.Context, out io.Writer, session
 		_, err := out.Write(raw.body)
 		return err
 	}
-	if err := os.WriteFile(output, raw.body, 0o600); err != nil {
+	flags := os.O_WRONLY | os.O_CREATE | os.O_TRUNC
+	if implicit {
+		flags = os.O_WRONLY | os.O_CREATE | os.O_EXCL
+	}
+	file, err := os.OpenFile(output, flags, 0o600)
+	if err != nil {
 		return err
 	}
-	_, err := fmt.Fprintf(out, "Saved %s (%d bytes)\n", output, len(raw.body))
+	if _, err := file.Write(raw.body); err != nil {
+		_ = file.Close()
+		return err
+	}
+	if err := file.Close(); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(out, "Saved %s (%d bytes)\n", output, len(raw.body))
 	return err
 }
 
