@@ -122,6 +122,7 @@ import { createUserBrowser } from "./main/user-browser";
 import { openChromeExtensionsPage } from "./main/chrome-extensions-page";
 import { appShortcutDelivery, attachAppShortcuts, attachShellReloadGuard } from "./main/app-shortcuts";
 import { relayScrollPhases } from "./main/scroll-phase";
+import { showSpellingSuggestions } from "./main/spelling-menu";
 import {
 	KEYBOARD_SHORTCUTS_HELP_CHANNEL,
 	OPEN_SETTINGS_SHORTCUT_CHANNEL,
@@ -1347,6 +1348,7 @@ async function createWindowInternal(): Promise<void> {
 		if (++shellDocuments > 1) shellLaunchStarts.delete(shellWebContents.id);
 	});
 	relayScrollPhases(shellWebContents);
+	showSpellingSuggestions(shellWebContents);
 	shellWebContents.once("destroyed", () => {
 		trustedShellWebContents.delete(shellWebContents.id);
 		shellLaunchStarts.delete(shellWebContents.id);
