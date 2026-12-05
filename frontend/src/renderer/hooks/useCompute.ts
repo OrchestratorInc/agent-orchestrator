@@ -20,6 +20,19 @@ export const computeConnectionsQueryKey = ["cloud-compute-connections"] as const
 /** How often the list is read while an account is being prepared. */
 export const COMPUTE_PREPARE_POLL_MS = 3_000;
 
+/**
+ * How often the connection list is read again: every few seconds while an
+ * account that cannot run sessions yet is being prepared, so its progress
+ * shows. A connection that can run sessions already (usable) is not waited
+ * on: the control plane prepares such accounts again on its own whenever a
+ * new worker image is published, for up to its 45-minute job limit, and
+ * every window with the list mounted (New Task, a session's badge) would
+ * otherwise poll all that time.
+ */
+export function computeConnectionsPollInterval(connections: readonly Pick<CloudCpComputeConnection, "prepare" | "usable">[] | undefined): number | false {
+	return connections?.some((connection) => connection.prepare.state === "running" && connection.usable !== true) ? COMPUTE_PREPARE_POLL_MS : false;
+}
+
 function useComputeScope(enabled: boolean) {
 	const { client, ready, baseUrl } = useCloudCp(enabled);
 	const { org } = useCloudOrg(enabled);
@@ -47,8 +60,7 @@ export function useComputeConnections(enabled = true) {
 		enabled: scope.enabled,
 		staleTime: 30_000,
 		retry: 1,
-		refetchInterval: (query) =>
-			query.state.data?.some((connection) => connection.prepare.state === "running") ? COMPUTE_PREPARE_POLL_MS : false,
+		refetchInterval: (query) => computeConnectionsPollInterval(query.state.data),
 		// An admin often waits on a prepare in the provider's console, with the app behind it.
 		refetchIntervalInBackground: true,
 		queryFn: async ({ signal }): Promise<CloudCpComputeConnection[]> =>
