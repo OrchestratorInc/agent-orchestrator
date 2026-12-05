@@ -66,8 +66,8 @@ func leasesPath(dataDir string) string { return filepath.Join(dataDir, "devices"
 // loadLeases reads the record a previous daemon left. A missing or unreadable
 // file is an empty one: the worst case is the old behaviour. Parked devices
 // count as parked since now: how long they waited before is not recorded.
-func loadLeases(dataDir string, now time.Time) (map[domain.SessionID]Lease, map[string]bool, map[string]string, map[string]parkedDevice) {
-	leases, owned, ownedBoot, parked := map[domain.SessionID]Lease{}, map[string]bool{}, map[string]string{}, map[string]parkedDevice{}
+func loadLeases(dataDir string, now time.Time) (map[slot]Lease, map[string]bool, map[string]string, map[string]parkedDevice) {
+	leases, owned, ownedBoot, parked := map[slot]Lease{}, map[string]bool{}, map[string]string{}, map[string]parkedDevice{}
 	raw, err := os.ReadFile(leasesPath(dataDir))
 	if err != nil {
 		return leases, owned, ownedBoot, parked
@@ -80,10 +80,13 @@ func loadLeases(dataDir string, now time.Time) (map[domain.SessionID]Lease, map[
 		if l.SessionID == "" || l.Device.ID == "" {
 			continue
 		}
-		leases[domain.SessionID(l.SessionID)] = Lease{
+		// One per session and platform: a file from before a session could
+		// hold two has one lease per session, which loads the same way.
+		device := fromStored(l.Device)
+		leases[slot{session: domain.SessionID(l.SessionID), platform: device.Platform}] = Lease{
 			SessionID:    domain.SessionID(l.SessionID),
 			Provider:     l.Provider,
-			Device:       fromStored(l.Device),
+			Device:       device,
 			Reason:       l.Reason,
 			AgentControl: ports.DeviceAgentControl{Command: l.Command, Args: l.Args},
 			OpenedAt:     l.OpenedAt,

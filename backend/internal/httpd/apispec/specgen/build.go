@@ -1581,8 +1581,9 @@ func deviceOperations() []operation {
 	return []operation{
 		{
 			method: http.MethodGet, path: "/api/v1/devices", id: "getDeviceStatus", tag: "devices",
-			summary: "Report device support: opt-in, platform availability, simulators and emulators, and leases",
-			resps:   []respUnit{{http.StatusOK, controllers.DeviceStatusResponse{}}, {http.StatusNotImplemented, envelope.APIError{}}},
+			summary:    "Report device support: opt-in, platform availability, simulators and emulators, and leases",
+			pathParams: []any{controllers.DeviceStatusQuery{}},
+			resps:      []respUnit{{http.StatusOK, controllers.DeviceStatusResponse{}}, {http.StatusNotImplemented, envelope.APIError{}}},
 		},
 		{
 			method: http.MethodPut, path: "/api/v1/devices/availability", id: "setDeviceAvailability", tag: "devices",
@@ -1601,8 +1602,8 @@ func deviceOperations() []operation {
 		},
 		{
 			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/device", id: "getSessionDevice", tag: "devices",
-			summary:    "Get the device a session holds",
-			pathParams: []any{controllers.SessionIDParam{}},
+			summary:    "Get the devices a session holds (one per platform at most)",
+			pathParams: []any{controllers.SessionIDParam{}, controllers.DevicePlatformQuery{}},
 			resps:      withOK(controllers.SessionDeviceResponse{}),
 		},
 		{
@@ -1652,14 +1653,14 @@ func deviceOperations() []operation {
 		{
 			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/device/screenshot", id: "getSessionDeviceScreenshot", tag: "devices",
 			summary:      "Capture the session's device screen as a PNG",
-			pathParams:   []any{controllers.SessionIDParam{}},
+			pathParams:   []any{controllers.SessionIDParam{}, controllers.DevicePlatformQuery{}},
 			resps:        withOK(""),
 			contentTypes: map[int]string{http.StatusOK: "image/png"},
 		},
 		{
 			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/device/hub/*", id: "getSessionDeviceHub", tag: "devices",
 			summary:      "Proxy the leased device's stream, input socket and screenshots from the device hub",
-			pathParams:   []any{controllers.SessionIDParam{}},
+			pathParams:   []any{controllers.SessionIDParam{}, controllers.DevicePlatformQuery{}},
 			resps:        []respUnit{{http.StatusOK, ""}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusServiceUnavailable, envelope.APIError{}}, {http.StatusBadGateway, ""}},
 			contentTypes: map[int]string{http.StatusBadGateway: "text/plain"},
 		},

@@ -6800,6 +6800,8 @@
 	"device.shutdown": "Выключить устройство",
 	"device.start": "Запустить",
 	"device.options": "Параметры устройства",
+	"device.switcher": "Устройства сеанса",
+	"device.addPlatform": "Добавить устройство {{platform}}",
 	"device.screenAlt": "Экран {{name}}",
 	"device.connecting": "Подключение…",
 	"device.reconnecting": "Повторное подключение…",

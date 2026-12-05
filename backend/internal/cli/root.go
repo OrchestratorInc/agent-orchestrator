@@ -305,6 +305,9 @@ func NewRootCommand(deps Deps) *cobra.Command {
 			if cmd.Flags().Changed("host") && strings.TrimSpace(ctx.host) == "" {
 				return usageError{errors.New("--host is empty; pass a machine name or ID from `ao hosts`")}
 			}
+			if ctx.host != "" && os.Getenv(agentTokenEnv) != "" {
+				return exitError{code: exitRefused, err: errors.New("--host is refused while " + agentTokenEnv + " is set: it would run as your signed-in account, not as the token")}
+			}
 			if ctx.host != "" {
 				return os.Unsetenv("AO_SESSION_ID")
 			}

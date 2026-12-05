@@ -3888,6 +3888,44 @@ describe("SessionInspector tabs", () => {
     expect(screen.getAllByRole("tab").map((el) => el.textContent?.trim())).toEqual(["Summary", "Files", "Reviews", "Browser", "Device"]);
   });
 
+  it("keeps the Device tab's dot while a device the session holds is on", async () => {
+    const lease = (platform: "ios" | "android", booted: boolean, suspended?: boolean) => ({
+      sessionId: "ao-1", provider: "local", reason: "", openedAt: platform === "ios" ? "2026-12-03T00:00:00Z" : "2026-12-03T00:05:00Z",
+      agentDevice: { command: "/ao/agent-device", args: [] },
+      device: platform === "ios"
+        ? { id: "UDID-1", name: "iPhone 17 Pro", platform, version: "iOS 26.5", booted }
+        : { id: "emulator-5554", name: "Pixel 9", platform, version: "Android 16", booted },
+      ...(suspended ? { suspended } : {}),
+    });
+    let held = [lease("ios", true)];
+    const common = commonGetsResponder([], "", [reviewState(1, "needs_review")]);
+    getMock.mockImplementation(async (path: string, ...rest: unknown[]) => {
+      if (path === "/api/v1/devices") return { data: { available: true, enabled: true, state: "ready", devices: [], platforms: [] } };
+      if (path === "/api/v1/sessions/{sessionId}/device") return { data: { lease: held.at(-1) ?? null, leases: held } };
+      return (common as (path: string, ...rest: unknown[]) => unknown)(path, ...rest);
+    });
+    act(() => useUiStore.setState({ developerMode: true }));
+    let client!: QueryClient;
+    renderWithQuery(<SessionInspector session={session([pr(1, "open")])} />, undefined, (c) => {
+      client = c;
+    });
+    const dot = () => within(screen.getByRole("tab", { name: "Device" })).queryByTestId("browser-unseen-indicator");
+    // Each step flips the dot, so every check sees the new lease arrive.
+    const hold = async (next: typeof held, on: boolean) => {
+      held = next;
+      await act(() => client.invalidateQueries({ queryKey: ["session-device"] }));
+      await waitFor(() => (on ? expect(dot()).toBeInTheDocument() : expect(dot()).not.toBeInTheDocument()));
+    };
+    await waitFor(() => expect(dot()).toBeInTheDocument());
+
+    // Asleep, even while still listed as booted (shutting down): no dot.
+    await hold([lease("ios", true, true)], false);
+    // One device running beside one asleep: the dot is back.
+    await hold([lease("ios", false, true), lease("android", true)], true);
+    // Off without being put to sleep (shut down outside AO): no dot.
+    await hold([lease("ios", false)], false);
+  });
+
   it("offers a Subagents tab after Side chat while the chat passes its panel", async () => {
     mockCommonGets([], "", [reviewState(1, "needs_review")]);
     renderWithQuery(
