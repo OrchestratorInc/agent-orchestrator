@@ -3,9 +3,10 @@
 package agent
 
 import (
-	"errors"
 	"os"
 	"time"
+
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 
 	"golang.org/x/sys/windows"
 )

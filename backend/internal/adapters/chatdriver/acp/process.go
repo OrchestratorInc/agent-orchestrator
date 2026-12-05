@@ -67,7 +67,14 @@ func CommandProbeCleanup(launch Launch, workdir string, args func(sessionID stri
 		cmd := aoprocess.CommandContext(ctx, launch.Command, argv...)
 		cmd.Dir = workdir
 		cmd.Env = processenv.Merge(launch.Env)
+		// A child the CLI leaves behind can hold its output pipes open; without
+		// a bound, the wait outlives probeCommandTimeout.
+		cmd.WaitDelay = time.Second
 		if out, err := cmd.CombinedOutput(); err != nil {
+			if errors.Is(err, exec.ErrWaitDelay) && ctx.Err() == nil {
+				// The CLI itself exited 0; only a leftover child kept the pipes open.
+				return nil
+			}
 			return fmt.Errorf("%s %s: %w: %s", launch.Command, strings.Join(argv, " "), err, bytes.TrimSpace(out))
 		}
 		return nil

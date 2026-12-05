@@ -2,12 +2,12 @@ package bot
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/gitdefault"
 	aoprocess "github.com/OrchestratorInc/agent-orchestrator/backend/internal/process"
@@ -39,10 +39,10 @@ func (GitRepos) InspectRepo(ctx context.Context, path string) (RepoFacts, error)
 
 	top, err := gitOutput(ctx, path, "rev-parse", "--show-toplevel")
 	if err != nil {
-		return RepoFacts{}, fmt.Errorf("not a git repo: %w", err)
+		return RepoFacts{}, errors.Errorf("not a git repo: %w", err)
 	}
 	if !samePath(top, path) {
-		return RepoFacts{}, fmt.Errorf("not the top of a git repo (the repo starts at %s)", top)
+		return RepoFacts{}, errors.Errorf("not the top of a git repo (the repo starts at %s)", top)
 	}
 	facts := RepoFacts{Path: path}
 	// A repo without an origin is still a repo; it just has no remote identity.
@@ -60,7 +60,7 @@ func ghOutput(ctx context.Context, dir string, args ...string) (string, error) {
 	cmd.Dir = dir
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return "", fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
+		return "", errors.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
 	}
 	return strings.TrimSpace(string(out)), nil
 }

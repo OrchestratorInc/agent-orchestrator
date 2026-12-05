@@ -2,9 +2,10 @@ package systeminstall
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
+
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/mobilebridge"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"

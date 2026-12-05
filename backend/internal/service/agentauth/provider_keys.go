@@ -2,10 +2,11 @@ package agentauth
 
 import (
 	"context"
-	"errors"
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/providerkeys"

@@ -14,11 +14,12 @@ package terminaltitle
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"log/slog"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/cdc"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"

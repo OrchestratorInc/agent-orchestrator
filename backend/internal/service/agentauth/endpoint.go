@@ -2,10 +2,11 @@ package agentauth
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/harnessendpoint"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/httpd/apierr"

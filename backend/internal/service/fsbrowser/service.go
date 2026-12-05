@@ -3,10 +3,11 @@ package fsbrowser
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/httpd/apierr"
 )

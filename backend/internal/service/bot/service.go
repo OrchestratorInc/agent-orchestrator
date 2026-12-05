@@ -7,7 +7,6 @@ package bot
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"path/filepath"
@@ -16,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 
 	"github.com/google/uuid"
 
@@ -234,7 +235,7 @@ func (s *Service) abandon(ctx context.Context, id domain.BotID, cause error) err
 		s.logger.Warn("bot create: delete after failure", "bot", id, "error", err)
 		return &IncompleteBotError{BotID: id, Cause: cause, Cleanup: err}
 	}
-	return fmt.Errorf("%w: %w", ErrHomeSession, cause)
+	return errors.Errorf("%w: %w", ErrHomeSession, cause)
 }
 
 // Get returns one bot.
@@ -356,7 +357,7 @@ func (s *Service) remove(ctx context.Context, id domain.BotID) error {
 	}
 	if s.folders != nil {
 		if err := s.folders.RemoveBotFolders(ctx, id); err != nil {
-			return fmt.Errorf("remove folder of bot %s: %w", id, err)
+			return errors.Errorf("remove folder of bot %s: %w", id, err)
 		}
 	}
 	_, err := s.store.DeleteBot(ctx, id)
@@ -370,7 +371,7 @@ func (s *Service) syncHome(ctx context.Context, bot domain.Bot) error {
 		return nil
 	}
 	if err := s.folders.SyncBotHome(ctx, bot.HomeSessionID); err != nil {
-		return fmt.Errorf("sync the repo copies of bot %s: %w", bot.ID, err)
+		return errors.Errorf("sync the repo copies of bot %s: %w", bot.ID, err)
 	}
 	return nil
 }
@@ -403,7 +404,7 @@ func (s *Service) killSessions(ctx context.Context, id domain.BotID) error {
 				defer wg.Done()
 				if _, err := s.sessions.Kill(ctx, sid); err != nil {
 					mu.Lock()
-					errs = append(errs, fmt.Errorf("kill session %s of bot %s: %w", sid, id, err))
+					errs = append(errs, errors.Errorf("kill session %s of bot %s: %w", sid, id, err))
 					mu.Unlock()
 				}
 			}(rec.ID)
@@ -512,14 +513,14 @@ func (s *Service) resolveRepos(ctx context.Context, botID domain.BotID, existing
 		}
 		facts, err := s.repos.InspectRepo(ctx, input.Path)
 		if err != nil {
-			return nil, fmt.Errorf("%w: %s: %w", domain.ErrInvalidBotRepo, input.Path, err)
+			return nil, errors.Errorf("%w: %s: %w", domain.ErrInvalidBotRepo, input.Path, err)
 		}
 		name := strings.TrimSpace(input.Name)
 		if name == "" {
 			name = uniqueRepoName(repoNameFromPath(facts.Path), taken)
 		}
 		if taken[name] {
-			return nil, fmt.Errorf("%w: %q", domain.ErrBotRepoNameExists, name)
+			return nil, errors.Errorf("%w: %q", domain.ErrBotRepoNameExists, name)
 		}
 		taken[name] = true
 		repo := domain.BotRepo{
@@ -560,7 +561,7 @@ func (s *Service) checkReady(ctx context.Context, path string, held map[string]b
 	}
 	gaps, err := readiness.RepoGaps(ctx, path)
 	if err != nil {
-		return fmt.Errorf("%w: %s: %w", domain.ErrInvalidBotRepo, path, err)
+		return errors.Errorf("%w: %s: %w", domain.ErrInvalidBotRepo, path, err)
 	}
 	if len(gaps) > 0 {
 		return &RepoNotReadyError{Path: filepath.Clean(strings.TrimSpace(path)), Gaps: gaps}

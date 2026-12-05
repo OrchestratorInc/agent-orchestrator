@@ -3,12 +3,13 @@ package systeminstall
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 )
 
 // Detached provider hubs can outlive the AO launch that created them. Durable

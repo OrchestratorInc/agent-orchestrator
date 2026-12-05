@@ -279,3 +279,71 @@ func TestACPExplicitMessageIDPreservedAndUnseenToolUpdateSealsUnnamed(t *testing
 		t.Fatalf("expected explicit MessageId 'provider-msg-42', got %q", byText["Explicit reply."])
 	}
 }
+
+// A named chunk is its own timeline item, so it seals an open unnamed item of
+// the same kind: the unnamed text after it must not reopen the one before it.
+func TestACPNamedChunkSealsOpenUnnamedItem(t *testing.T) {
+	agent := &fakeAgent{}
+	agent.customPrompt = func(ctx context.Context, params acpsdk.PromptRequest) (acpsdk.PromptResponse, error) {
+		send := func(update acpsdk.SessionUpdate) {
+			_ = agent.conn.SessionUpdate(ctx, acpsdk.SessionNotification{SessionId: params.SessionId, Update: update})
+		}
+		thoughtID, messageID := "named-thought", "named-message"
+		send(acpsdk.UpdateAgentThoughtText("Think before"))
+		send(acpsdk.SessionUpdate{AgentThoughtChunk: &acpsdk.SessionUpdateAgentThoughtChunk{
+			SessionUpdate: "agent_thought_chunk", MessageId: &thoughtID, Content: acpsdk.TextBlock("Think named"),
+		}})
+		send(acpsdk.UpdateAgentThoughtText("Think after"))
+		send(acpsdk.UpdateAgentMessageText("Before"))
+		send(acpsdk.SessionUpdate{AgentMessageChunk: &acpsdk.SessionUpdateAgentMessageChunk{
+			SessionUpdate: "agent_message_chunk", MessageId: &messageID, Content: acpsdk.TextBlock("Middle"),
+		}})
+		send(acpsdk.UpdateAgentMessageText("After"))
+		return acpsdk.PromptResponse{StopReason: acpsdk.StopReasonEndTurn}, nil
+	}
+
+	driver := New(Config{
+		Harness:      domain.HarnessAgy,
+		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true, ports.ChatCapabilityTools: true},
+		Probe:        func(context.Context) error { return nil },
+		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeSpawn(agent))
+
+	opened, err := driver.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer opened.Close()
+
+	turn := startTurn(t, opened, "mix named and unnamed chunks")
+	seen := collectUntil(t, opened.Events(), func(e ports.ChatEvent) bool {
+		return e.Kind == ports.ChatEventTurnCompleted && e.ProviderTurnID == turn
+	})
+
+	messages, thoughts := map[string]string{}, map[string]string{}
+	for _, e := range seen {
+		switch {
+		case e.Kind == ports.ChatEventMessageCompleted:
+			messages[e.Text] = e.ProviderItemID
+		case e.Kind == ports.ChatEventActivityCompleted && e.ActivityKind == domain.ActivityKindReasoning:
+			thoughts[e.Text] = e.ProviderItemID
+		}
+	}
+	for _, want := range []struct {
+		kind  string
+		items map[string]string
+		texts [3]string
+	}{
+		{"message", messages, [3]string{"Before", "Middle", "After"}},
+		{"thought", thoughts, [3]string{"Think before", "Think named", "Think after"}},
+	} {
+		if len(want.items) != 3 {
+			t.Fatalf("%s items = %v, want %q as three separate items", want.kind, want.items, want.texts)
+		}
+		before, after := want.items[want.texts[0]], want.items[want.texts[2]]
+		if before == "" || after == "" || before == after {
+			t.Fatalf("%s items = %v, want the unnamed text before and after the named one apart", want.kind, want.items)
+		}
+	}
+}

@@ -3,11 +3,12 @@
 package agent
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"unsafe"
+
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 
 	"golang.org/x/sys/windows"
 )
