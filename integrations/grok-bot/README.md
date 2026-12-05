@@ -40,7 +40,7 @@ To build the bot yourself instead, create a bot and save each `skills/<id>/SKILL
 
 ## Publishing and updates
 
-After changing any skill, run `python3 make-manifest.py <version>` to rewrite `manifest.json` (version plus sha256 per skill). Installed bots run `ao-update`: it reads the newest commit on `main`, downloads the manifest and the changed skills from that exact commit, checks every sha256, and rewrites the skills only if all match. A skill the user edited is offered as a merge or kept, never overwritten silently.
+After changing any skill, run `python3 make-manifest.py <version>` to rewrite `manifest.json` (version plus sha256 per skill). Installed bots run `ao-update`: it reads the newest commit on `main`, downloads the manifest and the changed skills from that exact commit, checks every sha256, and rewrites the skills only if all match. A skill the user edited is offered as a merge or kept, never overwritten silently. The one exception is the first update from the 7-skill version: it still runs that version's updater, which replaces every changed skill, as each of its updates does today, so edits to those 7 skills are lost on that update. Save a copy of any you edited first.
 
 **Not published yet.** `manifest.json` still lists the earlier 7-skill version, and its paths point at `published/`, which holds that version's exact files. Installed bots keep their working skills, and a bot behind that version still updates to it. Publish this version only after an Orchestrator release has `ao login` and `--host` on `ao call`: in its own PR, run `python3 make-manifest.py <version>` and delete `published/`.
 
