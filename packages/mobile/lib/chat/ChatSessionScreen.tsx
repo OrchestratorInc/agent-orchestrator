@@ -267,9 +267,14 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 		if (config && pendingHarness) void prewarmChatAgent(config, pendingHarness).catch(() => {});
 	}, [config, pendingHarness]);
 	const agentBusy = sendWaitsInQueue(conversation.snapshot);
+	const turns = conversation.snapshot?.turns ?? [];
+	const queueHeldByFailure = conversation.snapshot?.controller.state !== "busy" &&
+		!turns.some((turn) => turn.state === "running") && turns.some((turn) => turn.state === "queued") &&
+		turns.findLast((turn) => !turn.rolledBack && turn.state !== "queued" && turn.state !== "cancelled")?.state === "failed";
+	const switchBlocked = agentBusy && !queueHeldByFailure;
 	const otherAgents = useMemo(
-		() => (agentSwitchMenu ? { ...agentSwitchMenu, pending: pendingSwitch, disabled: agentBusy, onPick: setChosenSwitch } : undefined),
-		[agentBusy, agentSwitchMenu, pendingSwitch],
+		() => (agentSwitchMenu ? { ...agentSwitchMenu, pending: pendingSwitch, disabled: switchBlocked, onPick: setChosenSwitch } : undefined),
+		[switchBlocked, agentSwitchMenu, pendingSwitch],
 	);
 	const agentSwitchSending = conversation.pendingSends.some((item) => item.state === "sending" && Boolean(item.providerSwitch));
 	const sendConversation = conversation.send;

@@ -371,6 +371,18 @@ describe("Switching the chat's agent", () => {
 		expect(composer().props.otherAgents).toMatchObject({ agents: menu.agents, disabled: false });
 	});
 
+	it("offers them while messages wait behind a turn that failed, as desktop does", async () => {
+		fixtures.agentSwitchMenu.mockReturnValue(menu);
+		fixtures.conversation.snapshot.controller = { state: "ready" };
+		fixtures.conversation.snapshot.turns = [{ id: "turn-1", state: "failed", errorMessage: "You've hit your weekly limit" }, { id: "turn-2", state: "queued" }];
+		await mount();
+		expect(composer().props.otherAgents).toMatchObject({ disabled: false });
+
+		fixtures.conversation.snapshot = { ...fixtures.conversation.snapshot, controller: { state: "busy" }, turns: [{ id: "turn-1", state: "running" }, { id: "turn-2", state: "queued" }] };
+		await rerender();
+		expect(composer().props.otherAgents).toMatchObject({ disabled: true });
+	});
+
 	it("offers none to a terminated orchestrator, which must be restarted first", async () => {
 		await mount({ ...(orchestrator as object), isTerminal: true } as never);
 		expect(lastEnabled()).toBe(false);
