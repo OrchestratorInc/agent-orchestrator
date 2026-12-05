@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { handleContentRequest } from "./content";
+import { handleContentRequest, inputEvents } from "./content";
 import { RefRegistry } from "./snapshot";
 
 function request(op: string, extra: Record<string, unknown> = {}) {
@@ -173,7 +173,15 @@ describe("content operations", () => {
 			Object.defineProperty(root, "elementsFromPoint", { configurable: true, value: () => elements });
 			Object.defineProperty(root, "elementFromPoint", { configurable: true, value: () => elements[0] ?? null });
 		};
+		// jsdom marks no event trusted: here every event stands for browser
+		// input, except those a test marks as the page's own.
+		const fromPage = new WeakSet<Event>();
+		const trusted = inputEvents.trusted;
+		beforeEach(() => {
+			inputEvents.trusted = (event) => !fromPage.has(event);
+		});
 		afterEach(() => {
+			inputEvents.trusted = trusted;
 			delete (document as { elementsFromPoint?: unknown }).elementsFromPoint;
 			delete (document as { elementFromPoint?: unknown }).elementFromPoint;
 		});
@@ -189,6 +197,48 @@ describe("content operations", () => {
 			target.dispatchEvent(event);
 			return event.defaultPrevented;
 		};
+
+		it("lets a click the page forwards from the approved button through", () => {
+			const save = document.getElementById("save")!;
+			const hidden = document.createElement("input");
+			hidden.type = "file";
+			document.body.append(hidden);
+			let forwarded = 0;
+			hidden.addEventListener("click", () => forwarded++);
+			// A styled button whose handler clicks a hidden input (hiddenInput.click()).
+			save.addEventListener("click", () => {
+				const click = new MouseEvent("click", { bubbles: true, cancelable: true, composed: true });
+				fromPage.add(click);
+				hidden.dispatchEvent(click);
+			});
+			const token = arm(refFor("Save"), { presses: true });
+			stack(document, [save, document.body]);
+			expect(release(save, "pointerdown")).toBe(false);
+			expect(release(save, "pointerup")).toBe(false);
+			expect(release(save, "click")).toBe(false);
+			expect(forwarded).toBe(1);
+			expect(disarm(token)).toEqual({ mismatch: false, released: true });
+		});
+
+		it("lets a frame's own scripted clicks through in a document that encloses the approved frame", () => {
+			const save = document.getElementById("save")!;
+			const token = (handleContentRequest(document, registry, request("arm-release", { outside: true, presses: true })) as { token: string }).token;
+			const click = new MouseEvent("click", { bubbles: true, cancelable: true, composed: true });
+			fromPage.add(click);
+			save.dispatchEvent(click);
+			expect(click.defaultPrevented).toBe(false);
+			expect(disarm(token)).toMatchObject({ mismatch: false });
+		});
+
+		it("does not count the page's own synthetic release as the release arriving", () => {
+			const save = document.getElementById("save")!;
+			const token = arm(refFor("Save"));
+			stack(document, [save, document.body]);
+			const fake = new MouseEvent("mouseup", { bubbles: true, cancelable: true, composed: true, clientX: 5, clientY: 5 });
+			fromPage.add(fake);
+			save.dispatchEvent(fake);
+			expect(disarm(token)).toEqual({ mismatch: false, released: false });
+		});
 
 		it("holds back a release that an overlay covering the approved target would receive", () => {
 			const save = document.getElementById("save")!;
