@@ -30,6 +30,8 @@ export type SupervisorDeps = {
 	create(): BrowserTransport;
 	/** React Native AppState changes: "active", "background", "inactive". */
 	subscribeAppState?(listener: (state: string) => void): () => void;
+	/** The app state now. A pane mounted while the app goes to the background must not connect. */
+	currentAppState?(): string;
 	/** Whether the phone has a network, on every change. */
 	subscribeNetwork?(listener: (connected: boolean) => void): () => void;
 	/**
@@ -93,6 +95,11 @@ export class BrowserStreamSupervisor {
 			if (connected && !this.away && (wasOffline || !this.healthy)) this.reconnectNow();
 		});
 		this.unsubscribes = [app, net].filter((fn): fn is () => void => Boolean(fn));
+		// A background event before the listener above existed would be missed.
+		if (this.deps.currentAppState?.() === "background") {
+			this.away = true;
+			return;
+		}
 		this.connect();
 	}
 
@@ -181,7 +188,14 @@ export class BrowserStreamSupervisor {
 				}
 			},
 			onState: (state) => { if (live()) { this.markAlive(false); this.events.onState(state); } },
-			onFrame: (frame) => { if (live()) { this.markAlive(false); this.events.onFrame(frame); } },
+			onFrame: (frame) => {
+				if (!live()) return;
+				// A frame, not just a heartbeat, proves the failed stream is back:
+				// a retry now would replace a working stream.
+				if (this.failed) this.recover();
+				this.markAlive(false);
+				this.events.onFrame(frame);
+			},
 			onDialog: (dialog) => { if (live()) this.events.onDialog?.(dialog); },
 			// Sharing being off is the host's answer, not one socket's: it counts
 			// even from a connection a retry has replaced.
@@ -198,6 +212,13 @@ export class BrowserStreamSupervisor {
 			},
 			onAlive: ({ heartbeat }) => { if (live()) this.markAlive(heartbeat); },
 		});
+	}
+
+	private recover(): void {
+		this.failed = false;
+		this.clearRetry();
+		this.startWatchdog();
+		this.events.onStatus("open");
 	}
 
 	private markAlive(heartbeat: boolean): void {

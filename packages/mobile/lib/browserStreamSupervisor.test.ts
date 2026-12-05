@@ -12,9 +12,10 @@ class FakeTransport implements BrowserTransport {
 	open() { this.handlers?.onStatus("open"); }
 	fail() { this.handlers?.onStatus("error", "gone"); }
 	alive(heartbeat = true) { this.handlers?.onAlive?.({ heartbeat }); }
+	frame() { this.handlers?.onFrame({ seq: 1, timestamp: 0, width: 1, height: 1, jpeg: new Uint8Array() } as never); }
 }
 
-function setup(extra: { disabledIsFinal?: boolean; resumed?: boolean } = {}) {
+function setup(extra: { disabledIsFinal?: boolean; resumed?: boolean; currentAppState?: () => string } = {}) {
 	const made: FakeTransport[] = [];
 	let appState: ((state: string) => void) | null = null;
 	let network: ((connected: boolean) => void) | null = null;
@@ -103,6 +104,37 @@ describe("network and app state", () => {
 		s.foreground();
 		expect(s.made).toHaveLength(2);
 		expect(s.made[1].closed).toBe(false);
+	});
+
+	it("started while the app is in the background, it opens nothing until the app returns", () => {
+		const s = setup({ currentAppState: () => "background" });
+		s.supervisor.start();
+		vi.advanceTimersByTime(60_000);
+		expect(s.made).toHaveLength(0);
+		s.foreground();
+		expect(s.made).toHaveLength(1);
+	});
+
+	it("a frame from the failed stream itself recovers it: the pending retry is cancelled", () => {
+		const s = setup();
+		s.supervisor.start();
+		s.last().open();
+		s.last().fail();
+		s.last().frame();
+		expect(s.events.onStatus).toHaveBeenLastCalledWith("open");
+		vi.advanceTimersByTime(60_000);
+		expect(s.made).toHaveLength(1);
+		expect(s.made[0].closed).toBe(false);
+	});
+
+	it("a heartbeat alone does not cancel the retry of a failed stream", () => {
+		const s = setup();
+		s.supervisor.start();
+		s.last().open();
+		s.last().fail();
+		s.last().alive();
+		vi.advanceTimersByTime(1_000);
+		expect(s.made).toHaveLength(2);
 	});
 
 	it("stop closes the stream and every subscription", () => {
