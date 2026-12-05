@@ -229,6 +229,16 @@ function originReportPreview(text: string): string {
 }
 
 /**
+ * The start of a long markdown message, cut at a fixed length. A code fence the cut
+ * leaves open is closed, so the rest of the preview is not read as code.
+ */
+export function markdownPreview(text: string): string {
+	const cut = `${text.slice(0, ORIGIN_REPORT_PREVIEW_LENGTH).trimEnd()}…`;
+	const fences = cut.match(/^ {0,3}(?:```|~~~)/gm)?.length ?? 0;
+	return fences % 2 === 1 ? `${cut}\n\`\`\`` : cut;
+}
+
+/**
  * Each update reveals the share of the backlog that decays over the settle time, so
  * bursts of provider text spread across the gap before the next one instead of landing
  * at once. The settle time follows how far apart the bursts arrive: a stream that
@@ -2672,7 +2682,7 @@ function GenericActivityBody({ activity, commandTitled = false }: {
 			) : null}
 			{!isFileChange && (detail?.reason || detail?.text) ? (
 				<div className="px-1" style={{ "--chat-readable-font-size": "var(--text-caption)" } as CSSProperties}>
-					<ChatMarkdown text={detail.reason ?? detail.text ?? ""} muted className="text-caption leading-relaxed" />
+					<ChatMarkdown text={detail.reason ?? detail.text ?? ""} muted className="whitespace-pre-wrap text-caption leading-relaxed" />
 				</div>
 			) : null}
 			{!isFileChange && detail?.terminalInput ? (
@@ -3068,16 +3078,29 @@ function ActivityState({
  */
 export function FileChangeList({ files }: { files: FileChangeFile[] }) {
 	if (!files.length) return null;
+	// Two files with one name (`src/a/index.ts`, `src/b/index.ts`) show their folder too.
+	const names = new Map<string, number>();
+	for (const file of files) names.set(fileBasename(file.path), (names.get(fileBasename(file.path)) ?? 0) + 1);
 	return (
 		<ul className="flex flex-col">
 			{files.map((file) => (
-				<FileChangeRow key={`${file.oldPath ?? ""}→${file.path}`} file={file} />
+				<FileChangeRow
+					key={`${file.oldPath ?? ""}→${file.path}`}
+					file={file}
+					name={(names.get(fileBasename(file.path)) ?? 0) > 1 ? parentAndName(file.path) : undefined}
+				/>
 			))}
 		</ul>
 	);
 }
 
-function FileChangeRow({ file }: { file: FileChangeFile }) {
+/** A path's last folder and its name: `b/index.ts`. */
+function parentAndName(path: string): string {
+	const parts = path.replace(/\\/g, "/").split("/").filter(Boolean);
+	return parts.slice(-2).join("/");
+}
+
+function FileChangeRow({ file, name }: { file: FileChangeFile; /** Shown in place of the base name, when two files share it. */ name?: string }) {
 	const [open, setOpen] = useState(false);
 	const status = diffStatusMark[file.status ?? "modified"] ?? diffStatusMark.modified;
 	const hasPatch = Boolean(file.patch);
@@ -3089,7 +3112,7 @@ function FileChangeRow({ file }: { file: FileChangeFile }) {
 			<span className="activity-row-label shrink-0 text-control text-muted-foreground">
 				{fileChangeVerb(file.status ?? "modified")}
 			</span>
-			<FileLocationLabel path={file.path} oldPath={file.oldPath} chip />
+			<FileLocationLabel path={file.path} oldPath={file.oldPath} name={name} chip />
 			<span className="shrink-0 font-mono text-xs tabular-nums text-success">
 				+{file.additions}
 			</span>
@@ -3800,7 +3823,7 @@ function AutoReviewRow({ activity }: { activity: ConversationActivity }) {
 											<dt className="text-muted-foreground/70">files</dt>
 											<dd className="flex min-w-0 flex-wrap gap-1 font-sans">
 												{paths.map((path) => {
-													const named = namedPath(path);
+													const named = namedPath(path, undefined, { known: true });
 													return named ? (
 														<StepChipView key={path} chip={{ kind: named.kind, path, text: shortenPaths(path) }} />
 													) : (
@@ -4163,7 +4186,7 @@ export function SteerMessage({
 	const aside = asideShown && !senderSessionId ? activity.detail?.asideId : undefined;
 	const longReport = body.length > ORIGIN_REPORT_COLLAPSE_AT;
 	const preview = longReport
-		? `${body.slice(0, ORIGIN_REPORT_PREVIEW_LENGTH).trimEnd()}…`
+		? markdownPreview(body)
 		: body;
 	let stagedImagesToMatch = attachments.filter((path) => IMAGE_ATTACHMENT_PATH.test(path)).length;
 	// Composer images are recorded twice: once as durable staged paths and once as
@@ -4947,11 +4970,14 @@ function FileLocationLabel({
 	locationOldPath,
 	showFullPath,
 	chip,
+	name,
 	className,
 	focusable = false,
 }: {
 	path: string;
 	oldPath?: string;
+	/** The chip's text in place of the base name (`b/index.ts` beside another `index.ts`). */
+	name?: string;
 	/** Drawn as a step's file chip, with the file's icon. */
 	chip?: boolean;
 	/** Absolute/worktree path for the tooltip when `path` is only a basename. */
@@ -4966,21 +4992,29 @@ function FileLocationLabel({
 	focusable?: boolean;
 }) {
 	const location = fileLocationLabel(locationPath ?? path, locationOldPath ?? oldPath);
-	// A row's chip is there to scan, so it gets no tooltip. A rename chips both names.
+	// A rename chips both names. The tooltip holds the whole path, so two files of one
+	// name can be told apart.
 	if (chip) {
 		const newChip = (
 			<span className={cn(STEP_FILE_CHIP_CLASS, !oldPath && className)} data-step-file-chip="file" title="">
 				<ChatFileIcon path={path} />
-				<span className="min-w-0 truncate">{fileBasename(path)}</span>
+				<span className="min-w-0 truncate">{name ?? fileBasename(path)}</span>
 			</span>
 		);
-		if (!oldPath || oldPath === path) return newChip;
-		return (
+		const chips = !oldPath || oldPath === path ? newChip : (
 			<span className={cn("inline-flex min-w-0 items-center gap-1", className)}>
 				<StepChipView chip={{ kind: "file", path: oldPath, text: fileBasename(oldPath) }} />
 				<span className="shrink-0 text-muted-foreground">→</span>
 				{newChip}
 			</span>
+		);
+		return (
+			<Tooltip>
+				<TooltipTrigger asChild>{chips}</TooltipTrigger>
+				<TooltipContent side="top" className="max-w-[min(28rem,90vw)] font-mono text-caption font-normal">
+					{location}
+				</TooltipContent>
+			</Tooltip>
 		);
 	}
 
@@ -5083,11 +5117,19 @@ function stepTargetParts(icon: StepIcon | undefined, target: string | undefined,
 		const paths = full?.split(separator);
 		return shown.map((piece, index) => ({ text: piece, path: paths?.length === shown.length ? paths[index]! : piece }));
 	};
+	// A step's target is a real path, so a bare name is never taken for code. A name
+	// that says neither file nor folder (`rm Makefile`, `ls src/*.ts`) stays text.
+	const named = (path: string) => (/[*?[\]{}]/.test(path) ? undefined : namedPath(path, undefined, { known: true }));
 	const fileChip = ({ text, path }: { text: string; path: string }): StepChip | undefined =>
-		namedPath(path)?.kind === "file" ? { kind: "file", path, text } : undefined;
+		named(path)?.kind === "file" ? { kind: "file", path, text } : undefined;
 	const anyChip = ({ text, path }: { text: string; path: string }): StepChip | undefined => {
-		const named = namedPath(path.endsWith("/") ? path : path.includes(".") ? path : `${path}/`);
-		return named ? { kind: named.kind, path, text } : undefined;
+		const kind = named(path)?.kind;
+		return kind ? { kind, path, text } : undefined;
+	};
+	// A listed or created target is a folder unless it reads as a file (`ls package.json`).
+	const listedChip = ({ text, path }: { text: string; path: string }): StepChip | undefined => {
+		if (/[*?[\]{}]/.test(path)) return undefined;
+		return { kind: named(path)?.kind === "file" ? "file" : "dir", path, text };
 	};
 	const join = (chips: (StepChip | undefined)[], separator: string): StepTargetPart[] | undefined => {
 		if (chips.some((chip) => !chip)) return undefined;
@@ -5100,7 +5142,7 @@ function stepTargetParts(icon: StepIcon | undefined, target: string | undefined,
 		return join(pieces(target, title, ", ").map(icon === "delete" ? anyChip : fileChip), ", ");
 	}
 	if (DIR_STEP_ICONS.has(icon)) {
-		return join(pieces(target, title, ", ").map(({ text, path }): StepChip => ({ kind: "dir", path, text })), ", ");
+		return join(pieces(target, title, ", ").map(listedChip), ", ");
 	}
 	return undefined;
 }

@@ -233,6 +233,23 @@ describe("step rows", () => {
 		expect(chips("ls src/components")).toEqual(["dir:src/components"]);
 		expect(chips("echo done > notes.md")).toEqual(["file:notes.md"]);
 		expect(chips("git status")).toEqual([]);
+		// A listed file is a file; a glob or a name with no folder or extension stays text.
+		expect(chips("ls package.json")).toEqual(["file:package.json"]);
+		expect(chips("ls src/*.ts")).toEqual([]);
+	});
+
+	it("shows two edited files of one name with their folders", () => {
+		const { container } = render(
+			<FileChangeList
+				files={[
+					{ path: "src/a/index.ts", status: "modified", additions: 1, deletions: 0, patch: "@@ -1 +1 @@\n-a\n+b" },
+					{ path: "src/b/index.ts", status: "modified", additions: 1, deletions: 0, patch: "@@ -1 +1 @@\n-a\n+b" },
+					{ path: "src/c/app.ts", status: "modified", additions: 1, deletions: 0, patch: "@@ -1 +1 @@\n-a\n+b" },
+				]}
+			/>,
+		);
+		const chips = [...container.querySelectorAll("[data-step-file-chip]")].map((chip) => chip.textContent);
+		expect(chips).toEqual(["a/index.ts", "b/index.ts", "app.ts"]);
 	});
 
 });

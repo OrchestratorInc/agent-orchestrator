@@ -30,6 +30,15 @@ function question(overrides: Partial<ConversationActivity> = {}): ConversationAc
 }
 
 describe("ElicitationHistory", () => {
+	it("keeps the line breaks in a question's text", () => {
+		const { container } = render(<ElicitationHistory activity={question({
+			detail: { inputMode: "url", message: "Pick one:\nA) keep\nB) delete", url: "https://example.com" },
+			inputResponse: { action: "accept" },
+		})} />);
+		const text = [...container.querySelectorAll(".whitespace-pre-wrap")].find((node) => node.textContent?.includes("A) keep"));
+		expect(text?.textContent).toContain("Pick one:\nA) keep\nB) delete");
+	});
+
 	it("retains the full prompt, selected option labels, and verbatim feedback", () => {
 		render(<ElicitationHistory activity={question()} />);
 		expect(screen.getByText("Which worktrees should I delete?")).toBeVisible();

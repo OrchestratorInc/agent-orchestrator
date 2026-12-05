@@ -229,4 +229,30 @@ describe("namedPath", () => {
 			expect(namedPath(code, isDir)).toBeUndefined();
 		}
 	});
+
+	it("leaves member access alone even when it ends in a file extension", () => {
+		for (const code of ["console.log", "Math.log", "res.json", "mu.Lock", "node.js", "foo.c", ".then", ".length"]) {
+			expect(namedPath(code, isDir), code).toBeUndefined();
+		}
+	});
+
+	it("still names bare files that read as file names", () => {
+		for (const name of ["package.json", "yarn.lock", "server-2.log", "cart_page.js", "app.config.json", "README.md", "cart.ts"]) {
+			expect(namedPath(name)?.kind, name).toBe("file");
+		}
+		// A step's target is a real path, so a short name counts there.
+		expect(namedPath("cart.js", undefined, { known: true })).toEqual({ kind: "file", iconPath: "cart.js" });
+	});
+
+	it("names a bare file with a line number", () => {
+		expect(namedPath("cart-page.js:42")).toEqual({ kind: "file", iconPath: "cart-page.js" });
+		expect(namedPath("package.json:7:3")).toEqual({ kind: "file", iconPath: "package.json" });
+	});
+
+	it("names dot-folders as folders and dotfiles as files", () => {
+		expect(namedPath(".github")).toEqual({ kind: "dir", name: ".github" });
+		expect(namedPath(".vscode")).toEqual({ kind: "dir", name: ".vscode" });
+		expect(namedPath(".gitignore")).toEqual({ kind: "file", iconPath: ".gitignore" });
+		expect(namedPath(".eslintrc")).toEqual({ kind: "file", iconPath: ".eslintrc" });
+	});
 });

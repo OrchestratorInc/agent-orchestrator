@@ -240,6 +240,33 @@ const FILE_EXTENSIONS = new Set([
 	"woff", "woff2", "ttf", "otf", "lock", "log", "csv", "tsv", "tf", "wasm", "zip", "tar", "gz",
 ]);
 
+/**
+ * Extensions that are also common member names in code: `console.log`, `res.json`,
+ * `node.js`, `mu.Lock`. A bare name ending in one is a file only when it reads as a
+ * file name, not a property access.
+ */
+const CODE_MEMBER_EXTENSIONS = new Set(["log", "json", "js", "lock", "c", "h", "map", "env", "next"]);
+/** Bare names with one of those extensions that are files whatever their shape. */
+const KNOWN_BARE_FILES = new Set([
+	"package.json", "package-lock.json", "tsconfig.json", "jsconfig.json", "composer.json", "manifest.json",
+	"deno.json", "vercel.json", "renovate.json", "turbo.json", "nx.json", "lerna.json", "app.json",
+	"yarn.lock", "pnpm-lock.yaml", "bun.lock", "cargo.lock", "composer.lock", "gemfile.lock", "poetry.lock", "flake.lock",
+	"index.js", "main.js", "app.js", "server.js", "main.c", "main.h",
+]);
+const DOT_FOLDERS = new Set([".github", ".vscode", ".idea", ".git", ".ao", ".claude", ".cursor", ".husky", ".changeset", ".devcontainer", ".storybook", ".next", ".turbo", ".cache", ".venv"]);
+const DOT_FILES = new Set([".gitignore", ".gitattributes", ".gitmodules", ".npmrc", ".nvmrc", ".editorconfig", ".dockerignore", ".prettierignore", ".eslintignore", ".env", ".DS_Store", ".htaccess", ".mailmap"]);
+
+/** Whether a name with no folder in it reads as a file name rather than code. */
+function isBareFileName(base: string, extension: string): boolean {
+	// `mu.Lock`: an extension is all one case.
+	if (extension !== extension.toLowerCase() && extension !== extension.toUpperCase()) return false;
+	if (!CODE_MEMBER_EXTENSIONS.has(extension.toLowerCase())) return true;
+	if (KNOWN_BARE_FILES.has(base.toLowerCase())) return true;
+	const stem = base.slice(0, base.length - extension.length - 1);
+	// `cart-page.js`, `server_2.log`, `app.config.json`: a name an identifier can't be.
+	return /[-_\d]/.test(stem) || stem.includes(".");
+}
+
 export type NamedPath = { kind: "file"; iconPath: string } | { kind: "dir"; name: string };
 
 /**
@@ -248,11 +275,20 @@ export type NamedPath = { kind: "file"; iconPath: string } | { kind: "dir"; name
  * extension (`public/catalog`). A name an agent cut short keeps its extension
  * after the ellipsis (`photo-1416…jpg`), so its icon still matches.
  */
-export function namedPath(text: string, isDir: (reference: string) => boolean = () => false): NamedPath | undefined {
+export function namedPath(
+	text: string,
+	isDir: (reference: string) => boolean = () => false,
+	{ known = false }: {
+		/** The text is known to be a path (a step's target), so a bare name is never read as code. */
+		known?: boolean;
+	} = {},
+): NamedPath | undefined {
 	const raw = text.trim();
-	if (!raw || raw.length > 260 || /\s/.test(raw) || raw.startsWith("-") || hasNonFileScheme(raw)) return undefined;
+	if (!raw || raw.length > 260 || /\s/.test(raw) || raw.startsWith("-")) return undefined;
 	if (/[(){}[\]<>=,;'"`*?|$&!^+]/.test(raw)) return undefined;
 	const reference = raw.replace(/#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?$/i, "").replace(/:\d+(?::\d+)?$/, "");
+	// After the position is gone, so `cart.js:42` is not read as a `cart.js:` scheme.
+	if (hasNonFileScheme(reference)) return undefined;
 	if (/\/$/.test(reference)) {
 		const name = fileBasename(reference.replace(/\/+$/, ""));
 		return name && name !== "." && name !== ".." ? { kind: "dir", name } : undefined;
@@ -261,8 +297,17 @@ export function namedPath(text: string, isDir: (reference: string) => boolean = 
 	if (!base) return undefined;
 	const extension = /(?:\.|…)([A-Za-z0-9]{1,10})$/.exec(base)?.[1];
 	const iconPath = base.replace(/…(?=[A-Za-z0-9]+$)/, "….");
-	if (/^\.(?=[\w.-]*[A-Za-z])[\w.-]+$/.test(base)) return { kind: "file", iconPath };
-	if (extension && FILE_EXTENSIONS.has(extension.toLowerCase())) return { kind: "file", iconPath };
+	if (/^\.(?=[\w.-]*[A-Za-z])[\w.-]+$/.test(base)) {
+		// A dot-name: a folder when the workspace or the name says so (`.github`), a file
+		// when it reads as one (`.env`, `.eslintrc.json`), else code (`.then`, `.length`).
+		if (isDir(reference) || DOT_FOLDERS.has(base)) return { kind: "dir", name: base };
+		if (known || DOT_FILES.has(base) || /^\.env(?:\.|$)/.test(base) || /rc$/.test(base) || /^\.[\w-]+\.[\w.-]+$/.test(base)) return { kind: "file", iconPath };
+		return undefined;
+	}
+	if (extension && FILE_EXTENSIONS.has(extension.toLowerCase())) {
+		if (!known && !reference.includes("/") && !isBareFileName(base, extension)) return undefined;
+		return { kind: "file", iconPath };
+	}
 	if (!reference.includes("/")) return undefined;
 	if (isDir(reference)) return { kind: "dir", name: base };
 	return extension && /[A-Za-z]/.test(extension) ? { kind: "file", iconPath } : undefined;

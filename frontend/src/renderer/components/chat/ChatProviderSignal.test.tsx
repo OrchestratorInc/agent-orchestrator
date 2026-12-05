@@ -787,13 +787,12 @@ describe("file changes", () => {
 		expect(screen.getByText("modified")).toBeInTheDocument();
 	});
 
-	it("keeps an edited file's chip free of a hover tooltip", async () => {
+	it("shows an edited file's whole path in a tooltip on its chip", async () => {
 		const user = userEvent.setup();
 		render(<ActivityRow activity={edit} />);
 		await user.click(screen.getByRole("button", { name: /Edited 2 files/ }));
 		await user.hover(screen.getByText("a.ts"));
-		// A row is there to scan; its text opens no tooltip.
-		await new Promise((resolve) => setTimeout(resolve, 600));
-		expect(screen.queryByRole("tooltip")).toBeNull();
+		// The chip shows the base name; the tooltip tells same-named files apart.
+		expect(await screen.findByRole("tooltip")).toHaveTextContent("src/a.ts");
 	});
 });

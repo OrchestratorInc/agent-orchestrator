@@ -2094,7 +2094,7 @@ export function useIndependentSideChats(
 		const input = activity.input!;
 		return (
 			<div key={activity.id} className="space-y-2 rounded-lg border border-border px-3 py-2 text-sm">
-				<ChatMarkdown text={input.message} />
+				<ChatMarkdown safeOrigin text={input.message} className="whitespace-pre-wrap" />
 				{input.url && /^https?:\/\//i.test(input.url) ? (
 					<a className="underline" href={input.url} target="_blank" rel="noreferrer">
 						{t("sideChat.openRequestedUrl")}

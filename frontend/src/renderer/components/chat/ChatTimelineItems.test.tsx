@@ -10,6 +10,7 @@ import {
 	HumanMessage,
 	LiveResponseStatus,
 	liveTaskLabel,
+	markdownPreview,
 	ProviderSwitchMarker,
 	TurnOutcome,
 } from "./ChatTimelineItems";
@@ -1140,5 +1141,18 @@ describe("MCP tool rows", () => {
 	it("says what a running AO call is doing on the live line", () => {
 		expect(liveTaskLabel({ ...base, id: "p", status: "running", summary: "mcp__ao__html_preview", detail: { providerToolName: "mcp__ao__html_preview" } })).toBe("Previewing the page");
 		expect(liveTaskLabel({ ...base, id: "g", status: "running", summary: "Called linear/create_issue" })).toBe("create_issue");
+	});
+});
+
+describe("markdownPreview", () => {
+	it("closes a code fence the cut leaves open, so the rest is not read as code", () => {
+		const text = `Ran it:\n\n\`\`\`\n${"x".repeat(400)}\n\`\`\`\nAll done.`;
+		const preview = markdownPreview(text);
+		expect(preview.match(/^\`\`\`/gm)).toHaveLength(2);
+		expect(preview.endsWith("\n\`\`\`")).toBe(true);
+	});
+
+	it("leaves a preview with no open fence as it was cut", () => {
+		expect(markdownPreview("a".repeat(500))).toBe(`${"a".repeat(240)}…`);
 	});
 });

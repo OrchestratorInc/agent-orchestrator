@@ -955,7 +955,9 @@ function humanize(value: string): string {
 function DockText({ text, className, size = "var(--text-xs)" }: { text: string; className?: string; size?: string }) {
 	return (
 		<div style={{ "--chat-readable-font-size": size } as CSSProperties}>
-			<ChatMarkdown text={text} className={cn("text-xs leading-relaxed text-inherit break-words", size !== "var(--text-sm)" && "chat-md-small", className)} />
+			{/* Pre-wrap: the agent's own line breaks ("Pick one:\nA) keep\nB) delete") stay.
+			    Safe origin: a question can come from an MCP server, not just the agent. */}
+			<ChatMarkdown safeOrigin text={text} className={cn("whitespace-pre-wrap text-xs leading-relaxed text-inherit break-words", size !== "var(--text-sm)" && "chat-md-small", className)} />
 		</div>
 	);
 }
