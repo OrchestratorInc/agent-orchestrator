@@ -3,9 +3,11 @@ import type { TelemetryBootstrap } from "../shared/telemetry";
 // ao.app.quit_requested: one event per quit attempt, built and posted by main
 // (the window may already be gone: a tray quit, an OS shutdown). Main holds a
 // user quit until the event is delivered or QUIT_EVENT_HOLD_MS pass; an update
-// restart and an OS shutdown are never held. Every attempt also asks the
-// daemon to send ao.sessions.state_snapshot and ao.sessions.state_rollup,
-// waiting at most DAEMON_FLUSH_WAIT_MS. See docs/telemetry.md.
+// restart and an OS shutdown are never held. A quit, and a close to the menu
+// bar, also ask the daemon to send ao.sessions.state_snapshot and
+// ao.sessions.state_rollup (with triggers that tell the two apart), waiting at
+// most DAEMON_FLUSH_WAIT_MS; a cancelled attempt does not, since the app was
+// never left. See docs/telemetry.md.
 
 export const QUIT_EVENT = "ao.app.quit_requested";
 export const QUIT_EVENT_HOLD_MS = 2_000;
@@ -98,8 +100,8 @@ export function createQuitTelemetry(deps: {
 	now(): number;
 	/** Posts the event; resolves when delivered or failed. */
 	send(properties: QuitProperties): Promise<void>;
-	/** Asks the daemon for its quit snapshot and rollup. */
-	flushDaemon(method: QuitMethod): Promise<void>;
+	/** Asks the daemon for its quit (or hide) snapshot and rollup. */
+	flushDaemon(method: QuitMethod, result: Exclude<QuitResult, "cancelled">): Promise<void>;
 }) {
 	let attempt: { method: QuitMethod; confirmShown: boolean; confirmAnswer?: ConfirmAnswer } | null = null;
 	return {
@@ -131,7 +133,8 @@ export function createQuitTelemetry(deps: {
 				...(done.confirmAnswer ? { confirm_answer: done.confirmAnswer } : {}),
 				open_ms: Math.max(0, Math.round(deps.now() - deps.launchedAtMs)),
 			};
-			return capped(Promise.allSettled([deps.send(properties), capped(deps.flushDaemon(done.method), DAEMON_FLUSH_WAIT_MS)]), QUIT_EVENT_HOLD_MS);
+			const flushed = result === "cancelled" ? Promise.resolve() : capped(deps.flushDaemon(done.method, result), DAEMON_FLUSH_WAIT_MS);
+			return capped(Promise.allSettled([deps.send(properties), flushed]), QUIT_EVENT_HOLD_MS);
 		},
 	};
 }

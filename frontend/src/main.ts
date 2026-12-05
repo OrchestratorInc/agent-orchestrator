@@ -4025,12 +4025,13 @@ async function sendQuitEvent(properties: QuitProperties): Promise<void> {
 	} catch (error) { console.warn("AO: quit telemetry send failed", error); }
 }
 /** Asks the daemon to send ao.sessions.state_snapshot and ao.sessions.state_rollup. */
-async function flushDaemonSessionStates(method: QuitMethod): Promise<void> {
-	if (daemonStatus.state !== "ready" || !daemonStatus.port) return;
+async function flushDaemonSessionStates(method: QuitMethod, result: "quit" | "hidden_to_tray"): Promise<void> {
+	// Opted out: the daemon would send nothing, so do not make the quit wait on it.
+	if (!exitFeedbackAnalyticsOn() || daemonStatus.state !== "ready" || !daemonStatus.port) return;
 	try {
 		await fetch(`http://127.0.0.1:${daemonStatus.port}/internal/telemetry/session-states/quit`, {
 			method: "POST", headers: { "content-type": "application/json" },
-			body: JSON.stringify({ method }), signal: AbortSignal.timeout(DAEMON_FLUSH_WAIT_MS),
+			body: JSON.stringify({ method, result }), signal: AbortSignal.timeout(DAEMON_FLUSH_WAIT_MS),
 		});
 	} catch { /* Best effort: never delay a quit for this. */ }
 }

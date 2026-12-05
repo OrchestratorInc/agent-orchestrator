@@ -33,7 +33,7 @@ describe("quit telemetry", () => {
 		await t.finish("quit");
 		expect(send).toHaveBeenCalledTimes(1);
 		expect(send).toHaveBeenCalledWith({ method: "cmd_q", result: "quit", confirm_shown: true, confirm_answer: "second_cmd_q", open_ms: 1_000 });
-		expect(flushDaemon).toHaveBeenCalledWith("cmd_q");
+		expect(flushDaemon).toHaveBeenCalledWith("cmd_q", "quit");
 	});
 
 	it("records no answer when no dialog was shown", async () => {
@@ -58,6 +58,19 @@ describe("quit telemetry", () => {
 		} finally {
 			vi.useRealTimers();
 		}
+	});
+
+	it("tells the daemon about a hide, and nothing about a cancelled attempt", async () => {
+		const { t, send, flushDaemon } = tracker();
+		t.begin("window_close");
+		await t.finish("hidden_to_tray");
+		expect(flushDaemon).toHaveBeenCalledWith("window_close", "hidden_to_tray");
+		t.begin("cmd_q");
+		t.confirmShown();
+		t.confirmAnswer("cancel");
+		await t.finish("cancelled");
+		expect(flushDaemon).toHaveBeenCalledTimes(1);
+		expect(send).toHaveBeenCalledTimes(2);
 	});
 
 	it("finish without an attempt sends nothing", async () => {
