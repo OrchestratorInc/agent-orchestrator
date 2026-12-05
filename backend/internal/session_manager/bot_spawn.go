@@ -109,8 +109,8 @@ func (m *Manager) spawnBot(ctx context.Context, cfg ports.SpawnConfig) (domain.S
 		// A worker takes the bot's PR settings, as a project worker takes its
 		// project's: review on, CI and review feedback sent unless turned off.
 		AutoReviewEnabled: cfg.Kind == domain.KindWorker && bot.Settings.AutoReview,
-		AutoInjectReview:  boolOrDefault(bot.Settings.AutoInjectReview, true),
-		AutoInjectCI:      boolOrDefault(bot.Settings.AutoInjectCI, true),
+		AutoInjectReview:  boolOrTrue(bot.Settings.AutoInjectReview),
+		AutoInjectCI:      boolOrTrue(bot.Settings.AutoInjectCI),
 		BotID:             bot.ID,
 		ParentSessionID:   cfg.ParentSessionID,
 	}

@@ -7206,17 +7206,14 @@ func seedRecordWithDefault(cfg ports.SpawnConfig, projectConfig domain.ProjectCo
 		OutputType:         domain.SessionOutputNone,
 		TerminateOnPRMerge: resolveTerminateOnPRMerge(cfg, projectConfig, defaultPolicy),
 		AutoReviewEnabled:  projectConfig.AutoReview,
-		AutoInjectReview:   boolOrDefault(projectConfig.AutoInjectReview, true),
-		AutoInjectCI:       boolOrDefault(projectConfig.AutoInjectCI, true),
+		AutoInjectReview:   boolOrTrue(projectConfig.AutoInjectReview),
+		AutoInjectCI:       boolOrTrue(projectConfig.AutoInjectCI),
 	}
 }
 
-// boolOrDefault reads an optional project setting, falling back when unset.
-func boolOrDefault(value *bool, fallback bool) bool {
-	if value == nil {
-		return fallback
-	}
-	return *value
+// boolOrTrue reads an optional on-by-default setting: unset means on.
+func boolOrTrue(value *bool) bool {
+	return value == nil || *value
 }
 
 func seedRecord(cfg ports.SpawnConfig, projectConfig domain.ProjectConfig, now time.Time) domain.SessionRecord {
