@@ -202,6 +202,19 @@ func TestAResultOverTheCapIsAnErrorWithoutStructuredContent(t *testing.T) {
 	}
 }
 
+func TestAWriteOverTheCapStillReportsSuccess(t *testing.T) {
+	startFakeDaemon(t, map[string]func() (int, string){
+		"GET /api/v1/sessions/ao-1/conversation": fixed(200, bypassConversation),
+		"POST /api/v1/automations":               fixed(201, `{"automation":{"id":"auto-1","prompt":"`+strings.Repeat("p", 60_000)+`"}}`),
+	})
+	text, isError := callTool(t, "automation_create", map[string]any{
+		"projectId": "p1", "displayName": "Nightly", "prompt": strings.Repeat("p", 60_000), "kind": "worker", "timezone": "UTC",
+	})
+	if isError || len(text) > maxToolResultChars || !strings.Contains(text, `"id":"auto-1"`) || !strings.Contains(text, "[cut: ") {
+		t.Fatalf("isError = %v, len = %d, text head = %q", isError, len(text), text[:min(len(text), 120)])
+	}
+}
+
 func TestCatalogToolsAreListedWithValidSchemas(t *testing.T) {
 	setConfigEnv(t)
 	replies := runMCP(t, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)

@@ -145,6 +145,9 @@ func (s *server) callCatalog(ctx context.Context, t catalogTool, raw json.RawMes
 	if err != nil {
 		return mcpToolError(err)
 	}
+	if len(encoded) > maxToolResultChars && t.act {
+		encoded = clipLongStrings(encoded)
+	}
 	if len(encoded) > maxToolResultChars {
 		text := strings.ToValidUTF8(string(encoded[:maxToolResultChars]), "") + fmt.Sprintf("\n[cut: %d of %d bytes shown, so this is not complete JSON; narrow the request]", maxToolResultChars, len(encoded))
 		return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{mcpText(text)}}
@@ -298,6 +301,41 @@ func clip(text string, limit int) string {
 		return text
 	}
 	return strings.ToValidUTF8(text[:limit], "") + fmt.Sprintf(" [cut: %d more bytes]", len(text)-limit)
+}
+
+func clipLongStrings(encoded []byte) []byte {
+	decoder := json.NewDecoder(bytes.NewReader(encoded))
+	decoder.UseNumber()
+	var value any
+	if decoder.Decode(&value) != nil {
+		return encoded
+	}
+	for limit := maxTurnTextChars; limit >= 64 && len(encoded) > maxToolResultChars; limit /= 2 {
+		if clipped, err := encodeResult(clipStrings(value, limit)); err == nil {
+			encoded = clipped
+		}
+	}
+	return encoded
+}
+
+func clipStrings(value any, limit int) any {
+	switch v := value.(type) {
+	case string:
+		return clip(v, limit)
+	case []any:
+		out := make([]any, len(v))
+		for i, item := range v {
+			out[i] = clipStrings(item, limit)
+		}
+		return out
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for key, item := range v {
+			out[key] = clipStrings(item, limit)
+		}
+		return out
+	}
+	return value
 }
 
 func stringProp(desc string) map[string]any {
