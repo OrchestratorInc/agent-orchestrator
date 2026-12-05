@@ -48,8 +48,10 @@ func newBrowserRunCommand(ctx *commandContext, jsonOutput *bool) *cobra.Command 
 			"Orchestrator desktop Browser panel. Top-level variables (`const`, `let`, `var`,\n" +
 			"`function`) persist across `ao browser run` calls until `--reset` or session end.\n\n" +
 			"Pass code via `--code <js>`, a script file path, or piped stdin / `-` (a terminal\n" +
-			"with no input is refused). Consequential clicks, dialogs, page scripts, non-GET\n" +
-			"fetches, and saved-credential fills pause cleanly for Orchestrator's approval prompt.\n\n" +
+			"with no input is refused). Consequential clicks, confirm/prompt dialogs, file\n" +
+			"uploads, non-GET fetches, and saved-credential fills pause cleanly for\n" +
+			"Orchestrator's approval prompt. Page scripts (`page.evaluate`, `locator.evaluate`,\n" +
+			"`waitForFunction`) run without prompting.\n\n" +
 			"Supports the Orchestrator Browser panel; use `ao browser batch` or single commands\n" +
 			"in Chrome mode (`--target chrome`) or on remote browser hosts.",
 		Example: "  # Multi-step flow with persistent bindings and auto-diffing snapshot:\n" +

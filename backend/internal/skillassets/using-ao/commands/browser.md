@@ -106,8 +106,10 @@ Follow this workflow discipline inside `browser_run` / `ao browser run`:
 4. **Verification & safety:** Treat any action as unconfirmed until a fresh
    snapshot proves the expected state. Use `vault.login()` / `vault.fillSecret()`
    for saved credentials (never hardcode or echo secrets). Consequential clicks,
-   dialogs, page scripts, non-GET `fetch()`, and saved-credential fills pause
-   for Orchestrator's approval prompt. Never bypass CAPTCHAs or anti-bot
+   confirm/prompt dialogs, file uploads, non-GET `fetch()`, and saved-credential
+   fills pause for Orchestrator's approval prompt. Page scripts
+   (`page.evaluate`, `locator.evaluate`, `waitForFunction`) run without
+   prompting. Never bypass CAPTCHAs or anti-bot
    challenges — stop and ask the user to complete them in the Browser panel.
 
 ### Declarative batching (`ao browser batch`)
