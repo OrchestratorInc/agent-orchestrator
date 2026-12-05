@@ -134,11 +134,15 @@ gh auth status
 
 ## 5. Add your Linux project
 
-In the Windows desktop app, click **Projects +**, select your **WSL2 host**,
-and add or clone your repository using its **absolute Linux path** (for example
-`/home/you/ros2_ws/src/my_robot` or `/home/you/projects/my-app` — the remote
-directory picker does not expand `~`, or you can leave the path empty to start
-in your WSL2 home directory).
+In the Windows desktop app, click **Projects +** and select your **WSL2 host**.
+Use **absolute Linux paths**: the remote directory picker does not expand `~`,
+but you can leave the path empty to start in your WSL2 home directory.
+
+- **Add an existing repository:** select the repository directory itself (for
+  example `/home/you/ros2_ws/src/my_robot` or `/home/you/projects/my-app`).
+- **Clone a repository:** in **Clone into**, select the parent directory (for
+  example `/home/you/projects`). Orchestrator appends the repository name, so
+  cloning `my-app` there creates `/home/you/projects/my-app`.
 
 Sessions started in that project now execute inside WSL2, while projects on
 **This computer** continue running natively on Windows.
