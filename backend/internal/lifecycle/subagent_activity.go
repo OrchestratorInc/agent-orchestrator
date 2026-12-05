@@ -159,12 +159,13 @@ func reduceSubagentActivity(
 			}
 		}
 		if s.Event != "notification" || (!childRunning && facts.ParentAt >= facts.LastChildAt) {
-			facts.ParentState = s.State
-			facts.ParentAt = at
-			facts.PendingTurnEnd = ""
-			if s.State == domain.ActivityIdle {
+			if s.State != domain.ActivityIdle {
+				facts.PendingTurnEnd = ""
+			} else if facts.ParentState != domain.ActivityIdle || facts.PendingTurnEnd == "" {
 				facts.PendingTurnEnd = s.Event
 			}
+			facts.ParentState = s.State
+			facts.ParentAt = at
 		}
 	}
 	if newerSnapshot {

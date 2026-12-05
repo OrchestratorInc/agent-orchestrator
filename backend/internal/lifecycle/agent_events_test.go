@@ -106,6 +106,7 @@ func TestAParentTurnEndWaitsForItsChildren(t *testing.T) {
 	type step struct {
 		event, child string
 		state        domain.ActivityState
+		after        time.Duration
 	}
 	for _, tc := range []struct {
 		name    string
@@ -118,6 +119,12 @@ func TestAParentTurnEndWaitsForItsChildren(t *testing.T) {
 			{event: "subagent-start", child: "child-1"},
 			{event: "stop-failure", state: domain.ActivityIdle},
 			{event: "subagent-stop", child: "child-1"},
+		}},
+		{name: "an expired child releases the failed parent", harness: domain.HarnessCodex, want: "s-1:true", steps: []step{
+			{event: "user-prompt-submit", state: domain.ActivityActive},
+			{event: "subagent-start", child: "child-1"},
+			{event: "stop-failure", state: domain.ActivityIdle},
+			{event: "terminal-idle", state: domain.ActivityIdle, after: subagentFactTTL},
 		}},
 		{name: "a child-only turn is not a parent turn", harness: domain.HarnessCodex, want: "s-1:false", steps: []step{
 			{event: "user-prompt-submit", state: domain.ActivityActive},
@@ -140,7 +147,7 @@ func TestAParentTurnEndWaitsForItsChildren(t *testing.T) {
 			m := New(st, nil, WithAgentEvents(events))
 			for i, step := range tc.steps {
 				if err := m.ApplyActivitySignal(ctx, "s-1", ports.ActivitySignal{Valid: step.state != "", State: step.state, Event: step.event, SubagentID: step.child,
-					LaunchID: "launch", AgentSessionID: "native-root", Timestamp: start.Add(time.Duration(i+1) * time.Second)}); err != nil {
+					LaunchID: "launch", AgentSessionID: "native-root", Timestamp: start.Add(time.Duration(i+1)*time.Second + step.after)}); err != nil {
 					t.Fatal(err)
 				}
 			}
