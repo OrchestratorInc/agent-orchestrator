@@ -938,14 +938,28 @@ func (c *conversation) processUpdateFrom(params acpsdk.SessionNotification, even
 		if delta == "" {
 			break
 		}
-		c.sealUnnamed(cycle, turnID, true, false, emit)
-		id := c.resolveStreamItemID(cycle, turnID, itemTurn, itemThought, update.AgentThoughtChunk.MessageId, emit)
-		existed, late := c.appendItemText(cycle, itemThought, id, "", delta)
+		parent := parentToolUseID(update.AgentThoughtChunk.Meta)
+		var id string
+		if parent != "" {
+			// A child's reasoning is its own, apart from the parent's steers and
+			// its open thought.
+			id = c.providerItemID(segmentedMessageID(update.AgentThoughtChunk.MessageId, childScoped("thought", parent), itemTurn, 0))
+		} else {
+			c.sealUnnamed(cycle, turnID, true, false, emit)
+			id = c.resolveStreamItemID(cycle, turnID, itemTurn, itemThought, update.AgentThoughtChunk.MessageId, emit)
+		}
+		parentID := c.providerItemID(parent)
+		// A child's reasoning files under its launch, also once settled.
+		existed, late := c.appendItemText(cycle, itemThought, id, parentID, delta)
 		defer c.emitSettledCycle(late)
 		if !existed {
-			emit(ports.ChatEvent{Kind: ports.ChatEventActivityStarted, ProviderTurnID: turnID,
+			started := ports.ChatEvent{Kind: ports.ChatEventActivityStarted, ProviderTurnID: turnID,
 				ProviderItemID: id, ActivityKind: domain.ActivityKindReasoning,
-				ActivityStatus: domain.ActivityStatusRunning, Summary: "Reasoning"})
+				ActivityStatus: domain.ActivityStatusRunning, Summary: "Reasoning"}
+			if parentID != "" {
+				started.Detail = reasoningDetail(parentID)
+			}
+			emit(started)
 		}
 		emit(ports.ChatEvent{Kind: ports.ChatEventReasoningDelta, ProviderTurnID: turnID, ProviderItemID: id, Delta: delta})
 	case update.ToolCall != nil:
@@ -1069,6 +1083,16 @@ func contentText(content acpsdk.ContentBlock) string {
 	return content.Text.Text
 }
 
+// childScoped is a fallback item prefix for a child's message or reasoning,
+// named by the launch it files under, so each child's text is its own and not
+// the parent's or another child's in the same turn. A parent's is unchanged.
+func childScoped(prefix, parent string) string {
+	if parent == "" {
+		return prefix
+	}
+	return prefix + "-" + lengthPrefixedTuple("child", parent)
+}
+
 func (c *conversation) resetTurnItemsLocked() {
 	c.messages = make(map[string]string)
 	c.steerSegment = 0
@@ -1077,6 +1101,7 @@ func (c *conversation) resetTurnItemsLocked() {
 	c.openUnnamedMessage = ""
 	c.openUnnamedThought = ""
 	c.thoughts = make(map[string]string)
+	c.thoughtParents = make(map[string]string)
 	c.nestedMessages = make(map[string]nestedMessageState)
 	c.tools = make(map[string]*toolState)
 }

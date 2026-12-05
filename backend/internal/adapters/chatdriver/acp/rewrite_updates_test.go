@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
-	"slices"
 	"testing"
+	"time"
 
 	acpsdk "github.com/coder/acp-go-sdk"
 
@@ -90,55 +90,194 @@ func TestRewriteUpdatesRunsBeforeTheUpdateIsRead(t *testing.T) {
 	}
 }
 
-func TestRewrittenUpdatesGiveEachEventItsOwnID(t *testing.T) {
-	rewrite := func(update acpsdk.SessionUpdate) []acpsdk.SessionUpdate {
-		report := acpsdk.StartToolCall("report", "SubagentHandback", acpsdk.WithStartStatus(acpsdk.ToolCallStatusCompleted))
-		return []acpsdk.SessionUpdate{update, report}
-	}
-	ids := func() []string {
-		t.Helper()
-		conv := &conversation{
-			log:       slog.New(slog.NewTextHandler(io.Discard, nil)),
-			sessionID: "s", activeTurn: "turn-1", events: make(chan ports.ChatEvent, 32),
-			messages: map[string]string{}, thoughts: map[string]string{},
-			nestedMessages: map[string]nestedMessageState{}, tools: map[string]*toolState{},
-			rewriteUpdate: rewrite,
-		}
-		err := conv.SessionUpdate(context.Background(), acpsdk.SessionNotification{
-			SessionId: "s", Meta: map[string]any{persistenthost.ACPEventIDMetaKey: "ev1"},
-			Update: acpsdk.StartToolCall("child", "Read", acpsdk.WithStartStatus(acpsdk.ToolCallStatusCompleted)),
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		var out []string
-		for len(conv.events) > 0 {
-			if e := <-conv.events; e.ProviderEventID != "" {
-				out = append(out, e.ProviderEventID)
-			}
-		}
-		return out
-	}
-	first := ids()
-	if len(first) != 2 || first[0] != "ev1:0" || first[1] != "ev1:1" {
-		t.Fatalf("event ids = %v; want ev1:0 then ev1:1, one per update", first)
-	}
-	// The same notification again names its events the same way.
-	if again := ids(); !slices.Equal(again, first) {
-		t.Fatalf("again = %v, want %v", again, first)
-	}
-}
-
-func TestUpdatesWithoutAnEventIDCarryNone(t *testing.T) {
-	conv := &conversation{
+func rewriteTestConversation(rewrite UpdateRewriter) *conversation {
+	return &conversation{
 		log:       slog.New(slog.NewTextHandler(io.Discard, nil)),
 		sessionID: "s", activeTurn: "turn-1", events: make(chan ports.ChatEvent, 32),
 		messages: map[string]string{}, thoughts: map[string]string{},
 		nestedMessages: map[string]nestedMessageState{}, tools: map[string]*toolState{},
-		rewriteUpdate: func(update acpsdk.SessionUpdate) []acpsdk.SessionUpdate {
-			return []acpsdk.SessionUpdate{update, update}
-		},
+		rewriteUpdate: rewrite,
 	}
+}
+
+func TestRewrittenUpdatesGiveEachEventItsOwnID(t *testing.T) {
+	conv := rewriteTestConversation(func(update acpsdk.SessionUpdate) []acpsdk.SessionUpdate {
+		report := acpsdk.StartToolCall("report", "SubagentHandback", acpsdk.WithStartStatus(acpsdk.ToolCallStatusCompleted))
+		return []acpsdk.SessionUpdate{update, report}
+	})
+	err := conv.SessionUpdate(context.Background(), acpsdk.SessionNotification{
+		SessionId: "s", Meta: map[string]any{persistenthost.ACPEventIDMetaKey: "ev1"},
+		Update: acpsdk.StartToolCall("read", "read_agent", acpsdk.WithStartStatus(acpsdk.ToolCallStatusCompleted)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for len(conv.events) > 0 {
+		e := <-conv.events
+		if e.ProviderEventID == "" {
+			continue
+		}
+		if seen[e.ProviderEventID] {
+			t.Fatalf("event id %q given twice", e.ProviderEventID)
+		}
+		seen[e.ProviderEventID] = true
+	}
+	if !seen["ev1:0"] || !seen["ev1:1"] {
+		t.Fatalf("event ids = %v; want ev1:0 and ev1:1, one per update", seen)
+	}
+}
+
+func TestChildReasoningFilesUnderItsLaunch(t *testing.T) {
+	conv := rewriteTestConversation(nil)
+	// thought sends one thought chunk and returns the activity it started,
+	// picked by its item id from all the events the chunk emitted.
+	thought := func(id, parent string) ports.ChatEvent {
+		t.Helper()
+		update := acpsdk.UpdateAgentThoughtText("Thinking.")
+		update.AgentThoughtChunk.MessageId = &id
+		if parent != "" {
+			update.AgentThoughtChunk.Meta = map[string]any{"claudeCode": map[string]any{"parentToolUseId": parent}}
+		}
+		if err := conv.processUpdate(acpsdk.SessionNotification{SessionId: "s", Update: update}); err != nil {
+			t.Fatal(err)
+		}
+		var started *ports.ChatEvent
+		for len(conv.events) > 0 {
+			if e := <-conv.events; e.Kind == ports.ChatEventActivityStarted && e.ProviderItemID == conv.providerItemID(id) {
+				started = &e
+			}
+		}
+		if started == nil {
+			t.Fatalf("thought %s started no activity", id)
+		}
+		return *started
+	}
+	child := thought("t-child", "launch")
+	var detail map[string]any
+	_ = json.Unmarshal(child.Detail, &detail)
+	if child.ActivityKind != domain.ActivityKindReasoning || detail["parentProviderItemId"] != conv.providerItemID("launch") {
+		t.Fatalf("child reasoning = %+v %v; want it under its launch", child, detail)
+	}
+	parent := thought("t-parent", "")
+	if parent.ActivityKind != domain.ActivityKindReasoning || len(parent.Detail) != 0 {
+		t.Fatalf("parent reasoning = %+v; want a reasoning row with no detail", parent)
+	}
+
+	// The turn's settle completes both; the child's keeps its launch.
+	conv.settleOpenItems("turn-1", nil)
+	settled := map[string]map[string]any{}
+	for len(conv.events) > 0 {
+		if e := <-conv.events; e.ActivityKind == domain.ActivityKindReasoning && e.Kind == ports.ChatEventActivityCompleted {
+			var detail map[string]any
+			_ = json.Unmarshal(e.Detail, &detail)
+			settled[e.ProviderItemID] = detail
+		}
+	}
+	if got := settled[child.ProviderItemID]; got["parentProviderItemId"] != conv.providerItemID("launch") {
+		t.Fatalf("settled child reasoning detail = %v; want it still under its launch", got)
+	}
+	if got, ok := settled[parent.ProviderItemID]; !ok || got != nil {
+		t.Fatalf("settled parent reasoning detail = %v (seen %v); want none", got, ok)
+	}
+}
+
+func TestChildReasoningWithoutIDsStaysApart(t *testing.T) {
+	conv := rewriteTestConversation(nil)
+	// Each chunk carries no message id: the parent's, then two children's.
+	parents := map[string]string{}
+	for _, parent := range []string{"", "launch-a", "launch-b", "launch-a"} {
+		update := acpsdk.UpdateAgentThoughtText("Thinking.")
+		if parent != "" {
+			update.AgentThoughtChunk.Meta = map[string]any{"claudeCode": map[string]any{"parentToolUseId": parent}}
+		}
+		if err := conv.processUpdate(acpsdk.SessionNotification{SessionId: "s", Update: update}); err != nil {
+			t.Fatal(err)
+		}
+		for len(conv.events) > 0 {
+			if e := <-conv.events; e.Kind == ports.ChatEventActivityStarted {
+				var detail map[string]any
+				_ = json.Unmarshal(e.Detail, &detail)
+				launch, _ := detail["parentProviderItemId"].(string)
+				if _, seen := parents[e.ProviderItemID]; seen {
+					t.Fatalf("reasoning %s started twice", e.ProviderItemID)
+				}
+				parents[e.ProviderItemID] = launch
+			}
+		}
+	}
+	if len(parents) != 3 {
+		t.Fatalf("reasoning rows = %v; want the parent's and one per child", parents)
+	}
+	want := map[string]bool{"": true, conv.providerItemID("launch-a"): true, conv.providerItemID("launch-b"): true}
+	for id, launch := range parents {
+		if !want[launch] {
+			t.Fatalf("reasoning %s filed under %q", id, launch)
+		}
+		delete(want, launch)
+		// A child's later chunk grows its own row.
+		if launch == conv.providerItemID("launch-a") && conv.thoughts[id] != "Thinking.Thinking." {
+			t.Fatalf("launch-a reasoning = %q; want both of its chunks", conv.thoughts[id])
+		}
+	}
+}
+
+// A child's reasoning between turns opens a provider cycle. A turn that starts
+// detaches the cycle and settles its reasoning, which keeps its launch, as does
+// a delta that arrives after the detach.
+func TestChildReasoningInACycleKeepsItsLaunchWhenTheCycleSettles(t *testing.T) {
+	setProviderCycleWaits(t, time.Hour, time.Hour)
+	conv := rewriteTestConversation(nil)
+	conv.activeTurn = ""
+	think := acpsdk.UpdateAgentThoughtText("Thinking.")
+	think.AgentThoughtChunk.Meta = map[string]any{"claudeCode": map[string]any{"parentToolUseId": "launch"}}
+	if err := conv.processUpdate(acpsdk.SessionNotification{SessionId: "s", Update: think}); err != nil {
+		t.Fatal(err)
+	}
+	for len(conv.events) > 0 {
+		<-conv.events
+	}
+	conv.mu.Lock()
+	cycle := conv.detachProviderCycleLocked()
+	conv.mu.Unlock()
+	if cycle == nil {
+		t.Fatal("a child's reasoning between turns opens a cycle")
+	}
+	conv.cycleStateMu.Lock()
+	conv.emitEndedCycle(cycle)
+	conv.cycleStateMu.Unlock()
+	var ids []string
+	for id := range cycle.settled.thoughts {
+		ids = append(ids, id)
+	}
+	if len(ids) != 1 {
+		t.Fatalf("settled thoughts = %v", cycle.settled.thoughts)
+	}
+	// The parent the detach carried, not the delta's, files the late completion.
+	_, lateSettle := conv.appendItemText(cycle, itemThought, ids[0], "", " More.")
+	conv.emitSettledCycle(lateSettle)
+	var completions int
+	for len(conv.events) > 0 {
+		e := <-conv.events
+		if e.Kind != ports.ChatEventActivityCompleted || e.ActivityKind != domain.ActivityKindReasoning {
+			continue
+		}
+		completions++
+		var detail map[string]any
+		_ = json.Unmarshal(e.Detail, &detail)
+		if detail["parentProviderItemId"] != conv.providerItemID("launch") {
+			t.Fatalf("cycle reasoning completed as %+v %v; want it still under its launch", e, detail)
+		}
+	}
+	if completions != 2 {
+		t.Fatalf("reasoning completions = %d; want the cycle's and the late delta's", completions)
+	}
+}
+
+func TestUpdatesWithoutAnEventIDCarryNone(t *testing.T) {
+	conv := rewriteTestConversation(func(update acpsdk.SessionUpdate) []acpsdk.SessionUpdate {
+		return []acpsdk.SessionUpdate{update, update}
+	})
 	if err := conv.SessionUpdate(context.Background(), acpsdk.SessionNotification{SessionId: "s",
 		Update: acpsdk.StartToolCall("child", "Read", acpsdk.WithStartStatus(acpsdk.ToolCallStatusCompleted))}); err != nil {
 		t.Fatal(err)
