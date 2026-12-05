@@ -4,6 +4,8 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { appI18n } from "../i18n";
 import { GlobalSettingsForm, type GlobalSettingsSection } from "./GlobalSettingsForm";
+import { newChatDraftScope, readChatSessionDraft } from "../lib/chat-drafts";
+import { REPORT_PROBLEM_PROMPT } from "../lib/report-problem";
 import { useLocaleStore } from "../stores/locale-store";
 import { useSoundNotificationsStore } from "../stores/sound-notifications-store";
 import { useTerminalShellStore } from "../stores/terminal-shell-store";
@@ -12,7 +14,10 @@ import { useTelemetryPolicyStore } from "../stores/telemetry-policy-store";
 import { useAnalyticsOptOutStore } from "../stores/analytics-opt-out-store";
 import { TooltipProvider } from "./ui/tooltip";
 
-const { harnessSettingsSectionMock } = vi.hoisted(() => ({ harnessSettingsSectionMock: vi.fn() }));
+const { harnessSettingsSectionMock, triageLaunch } = vi.hoisted(() => ({
+	harnessSettingsSectionMock: vi.fn(), triageLaunch: vi.fn(),
+}));
+vi.mock("../lib/shell-context", () => ({ useShell: () => ({ daemonStatus: { state: "ready" } }) }));
 
 vi.mock("./settings/HarnessSettingsSection", () => ({
 	HarnessSettingsSection: (props: { focusAgentId?: string; hostId?: string; titleHidden?: boolean }) => {
@@ -114,14 +119,15 @@ vi.mock("../lib/platform", async (importOriginal) => {
 vi.mock("../lib/bridge", () => ({
 	aoBridge: {
 		app: { getVersion, openExternal },
+		triage: { launch: triageLaunch },
 		clipboard: { writeText },
 		daemon: { getStatus: getDaemonStatus },
 		remotes: { list: vi.fn(async () => []) },
 		cliLink: {
-			setEnabled: vi.fn(async () => undefined),
 			inspect: vi.fn(async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" })),
 			link: vi.fn(async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" })),
 			unlink: vi.fn(async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" })),
+			addToPath: vi.fn(async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" })),
 		},
 		updateSettings: {
 			get: getUpdate,
@@ -218,6 +224,8 @@ beforeEach(async () => {
 	updOnStatus.mockReturnValue(() => undefined);
 	getVersion.mockResolvedValue("1.4.0");
 	getDaemonStatus.mockResolvedValue({ state: "ready" });
+	triageLaunch.mockResolvedValue({ ok: true });
+	useUiStore.setState({ newTaskRequest: null });
 	writeText.mockResolvedValue(undefined);
 	openExternal.mockResolvedValue(undefined);
 	featListBuilds.mockResolvedValue([]);
@@ -249,7 +257,7 @@ beforeEach(async () => {
 		saving: false,
 		saveError: false,
 	});
-	useUiStore.setState({ developerMode: false, remoteHosts: false, diagnostics: false, sideChats: false, windowTranslucency: false, chatSendKeyMode: "enter", navigationGestures: false });
+	useUiStore.setState({ developerMode: false, remoteHosts: false, diagnostics: false, windowTranslucency: false, chatSendKeyMode: "enter", navigationGestures: false });
 	useTelemetryPolicyStore.setState({ view: { eventsEnabled: false, consentGeneration: "generation-off", updatedAt: "2026-08-28T10:15:30.000Z", acknowledged: true, state: "applied", environmentVeto: false, durabilitySupported: true }, loaded: true, saving: false, saveError: false });
 	useAnalyticsOptOutStore.setState({ optedOut: false, loaded: false, saving: false, loadError: false, saveError: false });
 	document.documentElement.lang = "en";
@@ -290,6 +298,23 @@ describe("GlobalSettingsForm", () => {
 		expect(screen.queryByRole("switch", { name: "Window transparency" })).not.toBeInTheDocument();
 	});
 
+	it("keeps Interface v2 in Appearance when Developer Mode changes", async () => {
+		useUiStore.setState({ newDesktopUi: true });
+		const user = userEvent.setup();
+		renderForm("general");
+		const appearance = screen.getByRole("heading", { name: "Appearance" }).closest("section")!;
+		const interfaceV2 = within(appearance).getByRole("switch", { name: "Interface v2" });
+		expect(interfaceV2).toHaveAttribute("aria-checked", "true");
+		await user.click(interfaceV2);
+		expect(window.localStorage.getItem("ao.newDesktopUi")).toBe("false");
+		expect(useUiStore.getState().newDesktopUi).toBe(false);
+		const developerMode = screen.getByRole("switch", { name: "Developer mode" });
+		await user.click(developerMode);
+		await user.click(developerMode);
+		expect(within(appearance).getByRole("switch", { name: "Interface v2" })).toHaveAttribute("aria-checked", "false");
+		expect(useUiStore.getState().newDesktopUi).toBe(false);
+	});
+
 	it("propagates a Harness focus target through the settings catalog", async () => {
 		renderForm("harness", "cursor");
 
@@ -322,9 +347,8 @@ describe("GlobalSettingsForm", () => {
 		expect(await screen.findByRole("heading", { name: "Version" }, { timeout: 5_000 })).toBeInTheDocument();
 		expect(screen.getByRole("heading", { name: "Preferences" })).toBeInTheDocument();
 		expect(screen.getByText("Advanced")).toBeInTheDocument();
-		expect(screen.getByText("Report a problem")).toBeInTheDocument();
-		// Report form is inline — no dialog, fields directly present.
-		expect(screen.getByLabelText("Title")).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Report a problem" })).toBeInTheDocument();
+		expect(screen.getByRole("link", { name: "GitHub" })).toBeInTheDocument();
 	});
 
 	it("persists developer mode and reveals feature builds", async () => {
@@ -348,19 +372,27 @@ describe("GlobalSettingsForm", () => {
 		expect(screen.getByTestId("default-cloud-sandbox-section")).toBeInTheDocument();
 	});
 
-	it("reveals the Side chats toggle only in Developer mode and persists it", async () => {
+	it("reveals the Orchestrator attribution beta switch only in Developer mode", async () => {
+		const user = userEvent.setup();
+		renderForm("general");
+		await screen.findByRole("switch", { name: "Developer mode" });
+		expect(screen.queryByRole("switch", { name: "Orchestrator attribution (beta)" })).not.toBeInTheDocument();
+
+		await user.click(screen.getByRole("switch", { name: "Developer mode" }));
+		const toggle = await screen.findByRole("switch", { name: "Orchestrator attribution (beta)" });
+		// Off until the daemon reports the setting.
+		expect(toggle).toHaveAttribute("aria-checked", "false");
+	});
+
+	it("has no Side chats switch, in or out of Developer mode", async () => {
 		const user = userEvent.setup();
 		renderForm("general");
 		await screen.findByRole("switch", { name: "Developer mode" });
 		expect(screen.queryByRole("switch", { name: "Side chats" })).not.toBeInTheDocument();
 
 		await user.click(screen.getByRole("switch", { name: "Developer mode" }));
-		const toggle = await screen.findByRole("switch", { name: "Side chats" });
-		expect(toggle).toHaveAttribute("aria-checked", "false");
-
-		await user.click(toggle);
-		expect(window.localStorage.getItem("ao.sideChats")).toBe("true");
-		expect(useUiStore.getState().sideChats).toBe(true);
+		await screen.findByRole("switch", { name: "Split panes" });
+		expect(screen.queryByRole("switch", { name: "Side chats" })).not.toBeInTheDocument();
 	});
 
 	it("offers Chrome mode only in Developer mode, as a link to the Browser settings", async () => {
@@ -614,7 +646,7 @@ describe("GlobalSettingsForm", () => {
 
 		await user.click(toggle);
 
-		expect(await screen.findByRole("alert")).toHaveTextContent("Could not save the sound notifications preference.");
+		expect(await screen.findByText("Could not save the sound notifications preference.")).toHaveAttribute("role", "alert");
 		expect(useSoundNotificationsStore.getState().enabled).toBe(true);
 		expect(toggle).toBeChecked();
 	});
@@ -644,9 +676,9 @@ describe("GlobalSettingsForm", () => {
 		expect(navigateMock).not.toHaveBeenCalled();
 	});
 
-	it("renders the report form inline without a dialog", async () => {
+	it("renders the report action inline without a dialog", async () => {
 		renderForm();
-		expect(await screen.findByLabelText("Title")).toBeInTheDocument();
+		expect(await screen.findByRole("button", { name: "Report a problem" })).toBeInTheDocument();
 		expect(screen.queryByRole("dialog", { name: "Report a problem" })).not.toBeInTheDocument();
 	});
 
@@ -726,9 +758,11 @@ describe("GlobalSettingsForm", () => {
 		getVersion.mockResolvedValue("1.4.0-nightly.202608271030");
 		renderForm();
 		// The channel badge is gone (it repeated the channel picker); an installed
-		// nightly is identified by its full stamp under the base version.
+		// nightly shows its base version, with the full stamp in the label's
+		// tooltip and accessible name.
 		await waitFor(() => expect(screen.getByTestId("app-version")).toHaveTextContent("v1.4.0"));
-		expect(await screen.findByText("1.4.0-nightly.202608271030")).toBeInTheDocument();
+		expect(screen.getByTestId("app-version")).toHaveAttribute("title", "1.4.0-nightly.202608271030");
+		expect(screen.getByTestId("app-version")).toHaveAttribute("aria-label", "Current version - v1.4.0-nightly.202608271030");
 	});
 
 	it("shows a repeated timeout once and keeps manual retry available", async () => {
@@ -785,8 +819,8 @@ describe("GlobalSettingsForm", () => {
 		const statusLine = screen.getByTestId("update-status-line");
 		expect(statusLine).not.toHaveTextContent("Checking for updates…");
 		expect(statusLine.querySelector("svg")).toBeNull();
-		// The slot keeps one description line while the button owns the feedback.
-		expect(statusLine).toHaveClass("min-h-4");
+		// The row keeps the updater's last answer while the button owns the feedback.
+		expect(statusLine).not.toBeEmptyDOMElement();
 
 		act(() => finishCheck());
 		await waitFor(() => expect(button).toBeEnabled(), { timeout: 1_500 });
@@ -811,8 +845,10 @@ describe("GlobalSettingsForm", () => {
 
 		act(() => emit({ state: "not-available", checkedAt: Date.now(), requestId }));
 
-		await waitFor(() => expect(screen.getByTestId("update-status-line")).toHaveTextContent("You're on the latest version."), { timeout: 1_500 });
-		expect(button).toBeEnabled();
+		// The row shows the updater's answer at once; the button is released after
+		// the manual check's minimum visible time.
+		expect(screen.getByTestId("update-status-line")).toHaveTextContent("You're on the latest version.");
+		await waitFor(() => expect(button).toBeEnabled(), { timeout: 1_500 });
 	});
 
 	it("stops manual loading when a completed check is immediately followed by the restored staged update", async () => {
@@ -870,7 +906,9 @@ describe("GlobalSettingsForm", () => {
 		renderForm();
 
 		const formatted = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "medium" }).format(checkedAt);
-		expect(await screen.findByTestId("update-checked-at")).toHaveTextContent(formatted);
+		// The row says how long ago; the exact time is the tooltip.
+		const checked = await screen.findByTestId("update-checked-at");
+		expect(checked.querySelector("[title]")).toHaveAttribute("title", formatted);
 		expect(screen.getByTestId("update-status-line")).toHaveTextContent("You're on the latest version.");
 	});
 
@@ -927,114 +965,26 @@ describe("GlobalSettingsForm", () => {
 		expect(guidance).toBeInTheDocument();
 	});
 
-	it("opens feedback from settings and copies redacted report drafts", async () => {
-		const user = userEvent.setup();
-		const open = vi.spyOn(window, "open").mockReturnValue(null);
-		getVersion.mockResolvedValue("9.9.9-test");
-		getDaemonStatus.mockResolvedValue({
-			state: "ready",
-			message: "Listening at http://127.0.0.1:31001?token=secret",
-		});
+	it("opens a standalone agent with the report prompt filled in", async () => {
 		renderForm();
-
-		await user.type(await screen.findByLabelText("Title"), "Create project fails in /Users/alice/private-repo");
-		await user.type(
-			screen.getByLabelText("What happened?"),
-			"Open http://127.0.0.1:5173/projects/demo?access_token=local-secret and click Create. Show a clear prerequisite error.",
-		);
-		expect(screen.queryByRole("combobox", { name: "Report type" })).not.toBeInTheDocument();
-		expect(screen.queryByLabelText("Include safe diagnostics")).not.toBeInTheDocument();
-		expect(screen.queryByLabelText("Expected behavior")).not.toBeInTheDocument();
-		expect(screen.getByRole("group", { name: "Report destination" })).toBeInTheDocument();
-		expect(screen.queryByRole("radiogroup", { name: "Report destination" })).not.toBeInTheDocument();
-		expect(screen.queryByLabelText("Report preview")).not.toBeInTheDocument();
-
-		expect(screen.getByRole("button", { name: /copy & create github issue/i })).toBeInTheDocument();
-		expect(screen.getByRole("button", { name: /copy & open discord/i })).toBeInTheDocument();
-		expect(screen.getByRole("button", { name: /copy & open email/i })).toBeInTheDocument();
-		expect(screen.getByLabelText("What happened?")).toHaveClass("resize-none");
-		await user.click(screen.getByRole("button", { name: /copy & create github issue/i }));
-
-		await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
-		const copied = writeText.mock.calls[0][0] as string;
-		expect(copied).toContain("Create project fails");
-		expect(copied).toContain("Orchestrator version: 9.9.9-test");
-		expect(copied).toContain("Daemon: ready");
-		expect(copied).toContain("[redacted-local-path]");
-		expect(copied).toContain("[redacted-local-url]");
-		expect(copied).not.toContain("/Users/alice");
-		expect(copied).not.toContain("local-secret");
-		expect(copied).not.toContain("## Type");
-		expect(copied).not.toContain("Generated locally by Orchestrator");
-		expect(openExternal).toHaveBeenCalledWith(
-			expect.stringContaining("https://github.com/Untrivial-ai/agent-orchestrator/issues/new"),
-		);
-		expect(open).not.toHaveBeenCalled();
-		expect(screen.getByLabelText("Title")).toHaveValue("");
-		expect(screen.getByLabelText("What happened?")).toHaveValue("");
+		await userEvent.click(await screen.findByRole("button", { name: "Report a problem" }));
+		expect(useUiStore.getState().newTaskRequest).toEqual(expect.objectContaining({ projectId: "__standalone__" }));
+		expect(readChatSessionDraft(newChatDraftScope()).composer.text).toBe(REPORT_PROBLEM_PROMPT);
+		expect(triageLaunch).not.toHaveBeenCalled();
 	});
 
-	it("opens Discord support and lets Windows users choose an email provider", async () => {
-		const user = userEvent.setup();
-		const open = vi.spyOn(window, "open").mockReturnValue(null);
-		getVersion.mockRejectedValue(new Error("version unavailable"));
-		getDaemonStatus.mockRejectedValue(new Error("daemon unavailable"));
+	it("opens secondary support links without requiring a draft", async () => {
 		renderForm();
-
-		await user.type(await screen.findByLabelText("Title"), "Need help with setup");
-		await user.type(screen.getByLabelText("What happened?"), "The setup flow stalls after the first prompt.");
-
-		expect(screen.getByRole("button", { name: /copy & open discord/i })).toBeInTheDocument();
-		expect(screen.getByRole("button", { name: /copy & open email/i })).toBeInTheDocument();
-		await user.click(screen.getByRole("button", { name: /copy & open discord/i }));
-		await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
-		expect(writeText.mock.calls[0][0]).toContain("**Orchestrator feedback**");
-		expect(screen.getByText("Discord draft copied.")).toBeInTheDocument();
-		expect(screen.getByLabelText("Title")).toHaveValue("");
-		expect(screen.getByLabelText("What happened?")).toHaveValue("");
-
-		expect(screen.getByRole("button", { name: /copy & open email/i })).toBeDisabled();
-		await user.type(screen.getByLabelText("Title"), "Need help with setup");
-		expect(screen.queryByText("Discord draft copied.")).not.toBeInTheDocument();
-		await user.type(screen.getByLabelText("What happened?"), "The setup flow stalls after the first prompt.");
-		await user.click(screen.getByRole("button", { name: /copy & open email/i }));
-		await user.click(await screen.findByRole("menuitem", { name: "Gmail" }));
-
-		await waitFor(() => expect(writeText).toHaveBeenCalledTimes(2));
-		expect(writeText.mock.calls[0][0]).toContain("Daemon: unknown");
-		expect(writeText.mock.calls[1][0]).toContain("To: prasad@untrivial.ai");
-		expect(writeText.mock.calls[1][0]).toContain("Orchestrator feedback");
+		await waitFor(() => expect(screen.getByRole("link", { name: "GitHub" }).getAttribute("href")).toContain("body="));
+		for (const name of ["GitHub", "Discord", "Email"]) {
+			await userEvent.click(await screen.findByRole("link", { name }));
+		}
+		const github = new URL(openExternal.mock.calls[0][0]);
+		expect(`${github.origin}${github.pathname}`).toBe("https://github.com/OrchestratorInc/agent-orchestrator/issues/new");
+		expect(github.searchParams.get("body")).toContain("Safe diagnostics");
 		expect(openExternal).toHaveBeenCalledWith("https://discord.gg/WjKNa7EbB8");
-		expect(openExternal).toHaveBeenCalledWith(expect.stringContaining("https://mail.google.com/mail/"));
-		expect(open).not.toHaveBeenCalled();
-	});
-
-	it("keeps the direct system email handoff outside Windows", async () => {
-		const user = userEvent.setup();
-		isWindowsPlatform.mockReturnValue(false);
-		renderForm();
-
-		await user.type(await screen.findByLabelText("Title"), "Need help with setup");
-		await user.type(screen.getByLabelText("What happened?"), "The setup flow stalls after the first prompt.");
-		await user.click(screen.getByRole("button", { name: /copy & open email/i }));
-
-		await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
-		expect(openExternal).toHaveBeenCalledWith(expect.stringContaining("mailto:prasad@untrivial.ai"));
-		expect(screen.queryByRole("menuitem", { name: "Gmail" })).not.toBeInTheDocument();
-	});
-
-	it("keeps the report form to title and details while tailoring placeholder guidance", async () => {
-		renderForm();
-
-		expect(await screen.findByLabelText("Title")).toHaveAttribute("placeholder", "Brief Title");
-		expect(screen.getByLabelText("What happened?")).toHaveAttribute(
-			"placeholder",
-			"Share what happened, what you expected, and how to reproduce it.",
-		);
-		expect(screen.queryByLabelText("Expected behavior")).not.toBeInTheDocument();
-		expect(screen.queryByRole("combobox", { name: "Report type" })).not.toBeInTheDocument();
-		expect(screen.queryByLabelText("Include safe diagnostics")).not.toBeInTheDocument();
-		expect(screen.queryByLabelText("Report preview")).not.toBeInTheDocument();
+		expect(openExternal).toHaveBeenCalledWith("mailto:prasad@untrivial.ai?cc=prateek@orchestrator.inc");
+		expect(writeText).not.toHaveBeenCalled();
 	});
 
 	it("surfaces a Return action for a persisted feature pin", async () => {

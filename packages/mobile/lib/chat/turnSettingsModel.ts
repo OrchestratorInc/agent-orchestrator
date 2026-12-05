@@ -344,13 +344,19 @@ export function turnSettingsParts(snapshot: ConversationSnapshot, models: ChatMo
 	const effort = rows.find(isEffortRow);
 	const permissions = rows.find(isPermissionRow);
 	return {
-		model: modelLabel(rows, snapshot),
+		model: modelLabel(rows, snapshot, models),
 		effort: named(effort ? effort.value : capitalize(snapshot.settings.reasoningEffort ?? "")),
 		approval: named(permissions?.value ?? approvalLabel(snapshot.settings.approvalMode ?? "default", snapshot.harness)),
 	};
 }
 
-function modelLabel(rows: TurnSettingRow[], snapshot: ConversationSnapshot): string {
+function modelLabel(rows: TurnSettingRow[], snapshot: ConversationSnapshot, models: ChatModel[]): string {
+	// Names the model that answered when the provider swapped in another, as the
+	// desktop's picker does. A reroute recorded against an earlier pick no longer applies.
+	const reroute = snapshot.modelReroute;
+	if (reroute?.toModel && (!reroute.fromModel || reroute.fromModel === snapshot.settings.model)) {
+		return models.find((model) => model.id === reroute.toModel)?.displayName ?? readableModelId(reroute.toModel);
+	}
 	const model = rows.find(isModelRow);
 	return named(model ? model.value : readableModelId(snapshot.settings.model ?? ""));
 }
@@ -380,14 +386,20 @@ function isPermissionRow(row: TurnSettingRow): boolean {
 }
 
 /**
- * `followsAgentModel`: no model was picked in AO (the daemon saves every pick),
- * so a model row ticks its "Use agent model" choice even while the provider
- * reports the model that resolves to. Claude Code reports "opus" for a session
- * nobody pointed at Opus when its own settings name it.
+ * The ticked choice is the one the provider reports, which is also the one the
+ * capsule names. `followsAgentModel`: no model was picked in AO (the daemon
+ * saves every pick), so when the reported model is none of the choices, the
+ * model row ticks the agent's own choice rather than nothing. A reported model
+ * the agent's own choice resolves to was folded into it already (see
+ * `resolveDefaultChoices`). One it does not resolve to keeps its own tick:
+ * Claude Code runs Opus when its own settings name it, whatever the account's
+ * default, and ticking the default then named another model than the capsule
+ * (#9295). Same as desktop.
  */
 function providerRow(option: ChatConfigOption, followsAgentModel: boolean): TurnSettingRow {
 	const model = isModelOption(option);
-	const follows = followsAgentModel && model && option.choices.some((choice) => choice.value === "default");
+	const reported = option.choices.some((choice) => choice.value === option.currentValue);
+	const follows = followsAgentModel && model && !reported && option.choices.some((choice) => choice.value === "default");
 	return {
 		id: `option:${option.id}`,
 		label: option.name,

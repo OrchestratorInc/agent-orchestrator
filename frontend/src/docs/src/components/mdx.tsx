@@ -5,7 +5,9 @@ import type { MDXComponents } from "mdx/types";
 import type { CodeBlockProps } from "fumadocs-ui/components/codeblock";
 import { ArrowUpRight, ChevronDown, CircleAlert, Download, Info, TriangleAlert } from "lucide-react";
 import { LocalizedCodeBlock } from "./code-block";
+import { STATUS_LABEL, type PlatformStatus } from "@/lib/platform-status";
 import { Tab, Tabs } from "./docs-tabs";
+import { DESKTOP_DOWNLOADS, downloadUrl } from "@/lib/downloads";
 
 function textOf(node: ReactNode): string {
   if (typeof node === "string" || typeof node === "number") return String(node);
@@ -209,13 +211,7 @@ export function PluginCard({
   );
 }
 
-type Status = "full" | "partial" | "none";
-
-const STATUS_LABEL: Record<Status, string> = {
-  full: "Supported",
-  partial: "Limited",
-  none: "Not supported",
-};
+type Status = PlatformStatus;
 
 const STATUS_DOT: Record<Status, string> = {
   full: "bg-sky-400",
@@ -263,13 +259,7 @@ export function PlatformSupport({
 }
 
 export function InstallDownloads() {
-  const release = "https://github.com/OrchestratorInc/agent-orchestrator/releases/latest/download";
-  const downloads = [
-    { platform: "macOS Apple silicon", assets: [["Disk image", "Orchestrator-darwin-arm64.dmg"], ["Zip", "agent-orchestrator-darwin-arm64.zip"]] },
-    { platform: "macOS Intel", assets: [["Disk image", "Orchestrator-darwin-x64.dmg"], ["Zip", "agent-orchestrator-darwin-x64.zip"]] },
-    { platform: "Windows x64", assets: [["Installer", "agent-orchestrator-win32-x64.exe"]] },
-    { platform: "Linux x64", assets: [["AppImage", "agent-orchestrator-linux-x64.AppImage"], ["Debian / Ubuntu", "agent-orchestrator-linux-x64.deb"], ["Fedora / RHEL", "agent-orchestrator-linux-x64.rpm"]] },
-  ];
+  const downloads = DESKTOP_DOWNLOADS;
 
   return (
     <div role="group" aria-label="Download the latest Orchestrator desktop release" className="not-prose my-6 grid gap-3 sm:grid-cols-2">
@@ -280,7 +270,7 @@ export function InstallDownloads() {
             {assets.map(([label, asset]) => (
               <a
                 key={asset}
-                href={`${release}/${asset}`}
+                href={downloadUrl(asset)}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-1.5 text-xs font-medium text-foreground/85 no-underline transition-colors hover:bg-white/[0.09] hover:text-foreground"
               >
                 <Download aria-hidden="true" className="size-3.5 text-foreground/50" />

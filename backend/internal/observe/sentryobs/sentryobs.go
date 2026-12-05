@@ -1,8 +1,8 @@
 // Package sentryobs is the daemon-side Sentry integration. It captures genuine
 // server faults (5xx, registered fault codes answered with a 4xx or 503,
 // background failures, and panics) with a stable fingerprint. Recovered panics
-// keep their interrupted frame. Ordinary Go errors have no captured stack;
-// their wrapped causes expose bounded types instead of an opaque count.
+// keep their interrupted stack. Errors retain creation stacks when available,
+// otherwise HTTP faults use the stack recorded at their failure site.
 //
 // It is a no-op until a DSN is configured (AO_SENTRY_DSN), and deny-by-default
 // on privacy: no PII, no server name, no request data, no breadcrumbs, and
@@ -14,11 +14,14 @@ package sentryobs
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"log"
 	"net"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"runtime/debug"
@@ -36,25 +39,113 @@ import (
 
 var enabled atomic.Bool
 var installID atomic.Pointer[string]
+
+// sampled reports whether this install sends non-fatal errors. Panics always
+// send. The same hash picks the same installs in Electron main
+// (frontend/src/shared/sentry-config.ts installInErrorSample).
+var sampled atomic.Bool
+
+// fullRate is set for nightly builds: every install sends non-fatal errors,
+// tagged at rate 1, through the nightly key's daily rate limit
+// (frontend/src/shared/sentry-config.ts NIGHTLY_DAEMON_SENTRY_DSN).
+var fullRate atomic.Bool
+
+// plan is the install's AO Cloud plan, as the desktop last reported it
+// (frontend/src/shared/cloud-plan.ts). Every event is tagged with it, and a
+// paid plan sends non-fatal errors outside the sample; budgets still apply.
+var plan atomic.Pointer[string]
+
+var cloudPlans = map[string]struct{}{"free": {}, "starter": {}, "pro": {}, "enterprise": {}, "none": {}, "unknown": {}}
+
+// SetPlan records the plan; a value outside the vocabulary is "unknown".
+func SetPlan(value string) {
+	if _, ok := cloudPlans[value]; !ok {
+		value = "unknown"
+	}
+	plan.Store(&value)
+}
+
+func currentPlan() string {
+	if p := plan.Load(); p != nil {
+		return *p
+	}
+	return "unknown"
+}
+
+func isPaidPlan(p string) bool {
+	switch p {
+	case "starter", "pro", "enterprise":
+		return true
+	}
+	return false
+}
+
+// admitPlan reads the plan once for a non-fatal event: whether the install
+// sends it, and tags carrying that same plan so admission, the plan tag and
+// sample_rate agree even if the plan changes before the send. tags is never
+// modified.
+func admitPlan(tags map[string]string) (map[string]string, bool) {
+	p := currentPlan()
+	if !sampled.Load() && !isPaidPlan(p) {
+		return tags, false
+	}
+	out := make(map[string]string, len(tags)+1)
+	for k, v := range tags {
+		out[k] = v
+	}
+	out["plan"] = p
+	return out, true
+}
+
 var release atomic.Pointer[string]
 var environment atomic.Pointer[string]
 var approvedRoutes sync.Map
 var errorBudget = struct {
 	sync.Mutex
 	day    int
+	total  int
 	groups map[string]errorBudgetGroup
 }{groups: make(map[string]errorBudgetGroup)}
 
 const (
 	maxErrorsPerFingerprintMinute = 5
-	maxErrorsPerFingerprintDay    = 200
-	maxErrorFingerprintsPerDay    = 1024
+	// The daemon is one per install, so this is the per-install daily cap: one
+	// noisy failure used to spend the project's whole Sentry quota (AO-DAEMON-9).
+	// ponytail: in memory, so a daemon restart refills it; persist under the
+	// data dir if restart loops turn out to matter.
+	maxErrorsPerFingerprintDay = 10
+	maxErrorFingerprintsPerDay = 1024
+	// maxErrorsPerInstallDay bounds one install's non-fatal errors across all
+	// fingerprints, matching the Electron main cap.
+	maxErrorsPerInstallDay = 25
+	// errorSampleBuckets: one install in this many sends non-fatal errors.
+	errorSampleBuckets = 10
 )
+
+// Sample rates tagged on every event so Sentry counts can be scaled back up.
+const (
+	sampledErrorRate = "0.1"
+	fatalErrorRate   = "1"
+)
+
+// InstallInErrorSample reports whether an install sends non-fatal errors:
+// sha256(install_id) read as a big-endian uint32, modulo 10, equals 0. An
+// unknown install is never in the sample.
+func InstallInErrorSample(id string) bool {
+	if id == "" {
+		return false
+	}
+	sum := sha256.Sum256([]byte(id))
+	return binary.BigEndian.Uint32(sum[:4])%errorSampleBuckets == 0
+}
 
 type errorBudgetGroup struct {
 	minute      int64
 	minuteCount int
 	dayCount    int
+	// dropped counts events refused since the last one sent; the next one
+	// sent carries it as dropped_since_last.
+	dropped int
 }
 
 var captureGate = struct {
@@ -101,6 +192,7 @@ var relaunchSteps = map[string]struct{}{
 
 // Only literal codes used for reportable daemon errors belong here. A new
 // error code stays out of Sentry until it is deliberately added to this list.
+// Each is a fixed string in AO's source, never text from a request or an error.
 var safeErrorCodes = map[string]struct{}{
 	"AGENT_RESUME_FAILED":                       {},
 	"AGENT_AUTH_DATA_HOME_UNAVAILABLE":          {},
@@ -117,7 +209,10 @@ var safeErrorCodes = map[string]struct{}{
 	"CODEX_ACCOUNT_MANAGEMENT_UNSUPPORTED":      {},
 	"CODEX_GLOBAL_CREDENTIAL_STORE_UNSUPPORTED": {},
 	"CODEX_RESET_CREDIT_UNSUPPORTED":            {},
+	"COMPUTER_USE_TIMELINE_UNREADABLE":          {},
 	"GITHUB_AUTH_TERMINAL_UNAVAILABLE":          {},
+	"HOOKS_UNAVAILABLE":                         {},
+	"HOOK_CALL_FAILED":                          {},
 	"INTERNAL":                                  {},
 	"INTERNAL_ERROR":                            {},
 	"MEMORY_UNSUPPORTED":                        {},
@@ -154,6 +249,61 @@ var safeErrorCodes = map[string]struct{}{
 	"SPAWN_SYSTEM_PROMPT_FAILED":                {},
 	"TERMINAL_FAILED":                           {},
 	"WORKSPACE_GIT_READ_FAILED":                 {},
+	// Every other code the daemon answers a server fault with. Without these
+	// the issue arrives as an untitled "HTTP server error". The list is checked
+	// against the source by TestServerFaultCodesAreSafeForSentry.
+	"AGENT_AUTH_STORE_UNAVAILABLE":        {},
+	"AGENT_ENDPOINT_STORE_FAILED":         {},
+	"AGENT_ENDPOINT_UNAVAILABLE":          {},
+	"AGENT_SHUTDOWN_UNAVAILABLE":          {},
+	"AGENT_TOKENS_UNREADABLE":             {},
+	"AGENT_TOKEN_NOT_REVOKED":             {},
+	"AGENT_TOKEN_NOT_SAVED":               {},
+	"APPROVAL_AUDIT_UNREADABLE":           {},
+	"APPROVAL_DECISION_FAILED":            {},
+	"APPROVAL_POLICY_UNWRITABLE":          {},
+	"ATTACHMENT_LEASE_FAILED":             {},
+	"AWAKE":                               {},
+	"BOT_CREATE_INCOMPLETE":               {},
+	"BOT_HOME_SESSION_FAILED":             {},
+	"BROWSER_CHROME_REMOVE_FAILED":        {},
+	"BROWSER_COMMAND_FAILED":              {},
+	"BROWSER_COMMAND_TIMEOUT":             {},
+	"CHAT_FIND_UNAVAILABLE":               {},
+	"CHAT_SIDE_STREAM_UNAVAILABLE":        {},
+	"CONNECTOR_SIGNIN_FAILED":             {},
+	"DEVICE_DELETE_FAILED":                {},
+	"DEVICE_PAIRING":                      {},
+	"DEVICE_UNPAIR_FAILED":                {},
+	"EVENT_CURSOR_FAILED":                 {},
+	"HOST_UPDATE_FAILED":                  {},
+	"LINK_PREVIEW_FETCH_FAILED":           {},
+	"MOBILE_BROWSER_CONTROL":              {},
+	"MOBILE_DISABLE":                      {},
+	"MOBILE_ENABLE":                       {},
+	"MOBILE_ENABLE_LAN_ONLY":              {},
+	"MOBILE_KEEP_AWAKE":                   {},
+	"MOBILE_REGEN":                        {},
+	"MOBILE_REMOTE_ACCESS":                {},
+	"MOBILE_REQUIRE_DEVICE_CREDENTIALS":   {},
+	"MOBILE_SECURE_PAIRING":               {},
+	"MOVE_GIT_FAILED":                     {},
+	"MOVE_UNSUPPORTED":                    {},
+	"ORCHESTRATOR_REPLACEMENT_UNVERIFIED": {},
+	"PANE_COMMAND_ENCODE":                 {},
+	"PANE_COMMAND_TIMEOUT":                {},
+	"PANE_LAYOUT_INVALID":                 {},
+	"PR_OPERATION_FAILED":                 {},
+	"PR_PREVIEW_FETCH_FAILED":             {},
+	"PUSH_REGISTER":                       {},
+	"PUSH_UNREGISTER":                     {},
+	"REMOTE_HOST_ACCOUNT_TOKEN":           {},
+	"SCM_UNSUPPORTED":                     {},
+	"SESSION_DELETE_UNSUPPORTED":          {},
+	"SESSION_FORK_FAILED":                 {},
+	"SESSION_IMPORT_RESUME_FAILED":        {},
+	"SSE_UNSUPPORTED":                     {},
+	"TELEMETRY_IDENTITY_NOT_PERSISTED":    {},
 }
 
 // Config configures the daemon Sentry client.
@@ -172,6 +322,7 @@ func Init(cfg Config) error {
 	enabled.Store(false)
 	errorBudget.Lock()
 	errorBudget.day = 0
+	errorBudget.total = 0
 	errorBudget.groups = make(map[string]errorBudgetGroup)
 	errorBudget.Unlock()
 	installID.Store(&cfg.InstallID)
@@ -187,6 +338,8 @@ func Init(cfg Config) error {
 	}
 	release.Store(&version)
 	environment.Store(&channel)
+	fullRate.Store(channel == "nightly")
+	sampled.Store(fullRate.Load() || InstallInErrorSample(cfg.InstallID))
 	if cfg.DSN == "" {
 		return nil
 	}
@@ -344,7 +497,9 @@ func scrubEvent(event *sentry.Event) *sentry.Event {
 		}
 	}
 	for i := range event.Exception {
-		event.Exception[i].Type = label
+		if i == len(event.Exception)-1 || !safeTypeName(event.Exception[i].Type) {
+			event.Exception[i].Type = label
+		}
 		event.Exception[i].Value = ""
 		event.Exception[i].Module = ""
 		event.Exception[i].Mechanism = nil
@@ -353,10 +508,11 @@ func scrubEvent(event *sentry.Event) *sentry.Event {
 				frame := st.Frames[j]
 				st.Frames[j] = sentry.Frame{
 					Function: frame.Function,
+					Filename: safeFrameFilename(frame.Filename),
 					Module:   frame.Module,
 					Lineno:   frame.Lineno,
 					Colno:    frame.Colno,
-					InApp:    frame.InApp,
+					InApp:    strings.HasPrefix(frame.Module, ownModule),
 				}
 			}
 		}
@@ -406,9 +562,22 @@ func safeSentryTag(key, value string) bool {
 		return telemetrymeta.IsPanicKind(value)
 	case "error_code":
 		return safeErrorCode(value)
+	case "sample_rate":
+		return value == sampledErrorRate || value == fatalErrorRate
+	case "plan":
+		_, ok := cloudPlans[value]
+		return ok
 	case "install_id":
 		id := installID.Load()
 		return id != nil && value != "" && value == *id
+	case "dropped_since_last":
+		n, err := strconv.Atoi(value)
+		return err == nil && n > 0
+	case "failed_step":
+		_, ok := spawnFailedSteps[value]
+		return ok
+	case "cause":
+		return telemetrymeta.IsSpawnFailureCause(value)
 	}
 	if ok, handled := safeBackgroundTag(key, value); handled {
 		return ok
@@ -438,34 +607,81 @@ func ShouldCaptureStatus(status int) bool {
 // CaptureError captures a reportable daemon error with safe tags and the
 // caller's stable fingerprint. No-op when disabled or canceled.
 func CaptureError(ctx context.Context, err error, tags map[string]string, fingerprint string, route telemetrymeta.SafeRoute, site telemetrymeta.FailureSite) {
-	captureErrorFor(ctx, err, tags, fingerprint, route, site, tags["operation"])
+	captureErrorFor(ctx, err, withErrorTags(tags, err), fingerprint, route, site, tags["operation"])
+}
+
+// withErrorTags adds the tags an error in err's chain declares through
+// SentryTags (a classified spawn failure's failed_step and cause). They pass
+// the same safeSentryTag filter as every other tag; tags is never modified.
+func withErrorTags(tags map[string]string, err error) map[string]string {
+	var tagged interface{ SentryTags() map[string]string }
+	if err == nil || !errors.As(err, &tagged) {
+		return tags
+	}
+	out := make(map[string]string, len(tags)+2)
+	for k, v := range tags {
+		out[k] = v
+	}
+	for k, v := range tagged.SentryTags() {
+		if _, taken := out[k]; !taken {
+			out[k] = v
+		}
+	}
+	return out
 }
 
 // CaptureErrorAsync reports HTTP faults without waiting for Sentry transport.
 // It shares bounded admission, budgets and consent draining with background captures.
 func CaptureErrorAsync(ctx context.Context, err error, tags map[string]string, fingerprint string, route telemetrymeta.SafeRoute, site telemetrymeta.FailureSite) {
-	if err == nil || errors.Is(err, context.Canceled) {
+	if err == nil || errors.Is(err, context.Canceled) || IsRepeat(err) {
 		return
 	}
-	captureAsync(ctx, tags, fingerprint, route, site, tags["operation"])
+	captureAsync(ctx, err, withErrorTags(tags, err), fingerprint, route, site, tags["operation"])
 }
 
 func captureErrorFor(ctx context.Context, err error, tags map[string]string, fingerprint string, route telemetrymeta.SafeRoute, site telemetrymeta.FailureSite, operation string) {
-	if err == nil || errors.Is(err, context.Canceled) || ctx.Err() != nil || !enterCapture(ctx) {
+	if err == nil || errors.Is(err, context.Canceled) || IsRepeat(err) || ctx.Err() != nil {
+		return
+	}
+	tags, send := admitPlan(tags)
+	if !send || !enterCapture(ctx) {
 		return
 	}
 	defer leaveCapture()
-	if !allowErrorFingerprintFor(fingerprint, operation, time.Now().UTC()) {
+	ok, dropped := admitErrorFingerprint(fingerprint, operation, time.Now().UTC())
+	if !ok {
 		return
 	}
-	capture(sentry.LevelError, tags, fingerprint, route, site, false)
+	capture(sentry.LevelError, err, withDropped(tags, dropped), fingerprint, route, site, false)
 }
 
-// allowErrorFingerprintFor applies the per-fingerprint budget. Once a day has
+// withDropped returns tags carrying how many events of this fingerprint the
+// budget refused since the last one sent. tags is never modified.
+func withDropped(tags map[string]string, dropped int) map[string]string {
+	if dropped <= 0 {
+		return tags
+	}
+	out := make(map[string]string, len(tags)+1)
+	for k, v := range tags {
+		out[k] = v
+	}
+	out["dropped_since_last"] = strconv.Itoa(dropped)
+	return out
+}
+
+// allowErrorFingerprintFor applies the per-fingerprint budget and the
+// per-install daily total (maxErrorsPerInstallDay). Once a day has
 // seen maxErrorFingerprintsPerDay distinct fingerprints, a new one shares an
 // overflow bucket for its operation rather than one bucket for the whole
 // daemon, so a noisy day cannot hide a new failure in a different operation.
 func allowErrorFingerprintFor(fingerprint, operation string, now time.Time) bool {
+	ok, _ := admitErrorFingerprint(fingerprint, operation, now)
+	return ok
+}
+
+// admitErrorFingerprint is allowErrorFingerprintFor that also reports, for an
+// admitted event, how many were refused since the last admitted one.
+func admitErrorFingerprint(fingerprint, operation string, now time.Time) (bool, int) {
 	overflow := "unknown"
 	if _, ok := operationLabels[operation]; ok {
 		overflow = "overflow:" + operation
@@ -477,8 +693,17 @@ func allowErrorFingerprintFor(fingerprint, operation string, now time.Time) bool
 	defer errorBudget.Unlock()
 	day := now.YearDay() + now.Year()*366
 	if errorBudget.day != day {
+		// A new day refills every budget but keeps the refused counts, so the
+		// first event sent tomorrow still reports what today dropped.
+		groups := make(map[string]errorBudgetGroup)
+		for key, group := range errorBudget.groups {
+			if group.dropped > 0 {
+				groups[key] = errorBudgetGroup{dropped: group.dropped}
+			}
+		}
 		errorBudget.day = day
-		errorBudget.groups = make(map[string]errorBudgetGroup)
+		errorBudget.total = 0
+		errorBudget.groups = groups
 	}
 	group, known := errorBudget.groups[fingerprint]
 	if !known && len(errorBudget.groups) >= maxErrorFingerprintsPerDay {
@@ -490,13 +715,18 @@ func allowErrorFingerprintFor(fingerprint, operation string, now time.Time) bool
 		group.minute = minute
 		group.minuteCount = 0
 	}
-	if group.minuteCount >= maxErrorsPerFingerprintMinute || group.dayCount >= maxErrorsPerFingerprintDay {
-		return false
+	if errorBudget.total >= maxErrorsPerInstallDay || group.minuteCount >= maxErrorsPerFingerprintMinute || group.dayCount >= maxErrorsPerFingerprintDay {
+		group.dropped++
+		errorBudget.groups[fingerprint] = group
+		return false, 0
 	}
 	group.minuteCount++
 	group.dayCount++
+	errorBudget.total++
+	dropped := group.dropped
+	group.dropped = 0
 	errorBudget.groups[fingerprint] = group
-	return true
+	return true, dropped
 }
 
 // CapturePanic captures a recovered panic at fatal level. No-op when disabled.
@@ -505,7 +735,7 @@ func CapturePanic(ctx context.Context, tags map[string]string, fingerprint strin
 		return
 	}
 	defer leaveCapture()
-	capture(sentry.LevelFatal, tags, fingerprint, route, site, true)
+	capture(sentry.LevelFatal, nil, tags, fingerprint, route, site, true)
 }
 
 // RecoverBackground reports a panic without sending its value to Sentry, then
@@ -526,26 +756,40 @@ func RecoverBackground() {
 	panic(rec)
 }
 
-func capture(level sentry.Level, tags map[string]string, fingerprint string, route telemetrymeta.SafeRoute, site telemetrymeta.FailureSite, isPanic bool) {
+func capture(level sentry.Level, err error, tags map[string]string, fingerprint string, route telemetrymeta.SafeRoute, site telemetrymeta.FailureSite, isPanic bool) {
 	hub := sentry.CurrentHub().Clone()
 	hub.WithScope(func(scope *sentry.Scope) {
 		scope.SetLevel(level)
-		applyTags(scope, tags, route)
+		applyTags(scope, level, tags, route)
 		if fingerprint != "" {
 			scope.SetFingerprint([]string{fingerprint})
 		}
 		event := sentry.NewEvent()
 		event.Level = level
 		if isPanic {
-			event.Exception = []sentry.Exception{{Stacktrace: stackAtSite(site, tags["operation"])}}
+			event.Exception = []sentry.Exception{{Stacktrace: siteStacktrace(site, tags["operation"])}}
 		} else {
-			event.Exception = []sentry.Exception{{}}
+			event.SetException(err, 10)
+			// SetException adds a reporting-goroutine stack when no error stack exists.
+			if len(event.Exception) > 0 && sentry.ExtractStacktrace(err) == nil {
+				event.Exception[len(event.Exception)-1].Stacktrace = nil
+				if site.String() != "" {
+					event.Exception[len(event.Exception)-1].Stacktrace = siteStacktrace(site, tags["operation"])
+				}
+			}
 		}
 		hub.CaptureEvent(event)
 	})
 }
 
-func stackAtSite(site telemetrymeta.FailureSite, operation string) *sentry.Stacktrace {
+func siteStacktrace(site telemetrymeta.FailureSite, operation string) *sentry.Stacktrace {
+	if frames := site.Frames(); len(frames) > 0 {
+		out := make([]sentry.Frame, 0, len(frames))
+		for i := len(frames) - 1; i >= 0; i-- {
+			out = append(out, sentry.NewFrame(frames[i]))
+		}
+		return &sentry.Stacktrace{Frames: out}
+	}
 	if site.String() != "" {
 		return &sentry.Stacktrace{Frames: []sentry.Frame{{Function: site.String(), Lineno: site.Line(), InApp: true}}}
 	}
@@ -555,10 +799,21 @@ func stackAtSite(site telemetrymeta.FailureSite, operation string) *sentry.Stack
 	return &sentry.Stacktrace{Frames: []sentry.Frame{{Function: "ao.daemon." + operation, InApp: true}}}
 }
 
-func applyTags(scope *sentry.Scope, tags map[string]string, route telemetrymeta.SafeRoute) {
+func applyTags(scope *sentry.Scope, level sentry.Level, tags map[string]string, route telemetrymeta.SafeRoute) {
 	scope.SetTag("platform", "daemon")
+	// Non-fatal events carry the plan admitPlan read; panics read it now.
+	plan := tags["plan"]
+	if plan == "" {
+		plan = currentPlan()
+	}
+	scope.SetTag("plan", plan)
+	if level == sentry.LevelFatal || isPaidPlan(plan) || fullRate.Load() {
+		scope.SetTag("sample_rate", fatalErrorRate)
+	} else {
+		scope.SetTag("sample_rate", sampledErrorRate)
+	}
 	for k, v := range tags {
-		if k == "install_id" || k == "path" || k == "area" {
+		if k == "install_id" || k == "path" || k == "area" || k == "sample_rate" || k == "plan" {
 			continue
 		}
 		if v != "" {
@@ -606,4 +861,16 @@ func Flush(timeout time.Duration) {
 	if enabled.Load() {
 		sentry.Flush(timeout)
 	}
+}
+
+const ownModule = "github.com/aoagents/agent-orchestrator/"
+
+var goTypeName = regexp.MustCompile(`^\*?[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*$`)
+
+func safeTypeName(name string) bool { return len(name) <= 128 && goTypeName.MatchString(name) }
+func safeFrameFilename(name string) string {
+	if filepath.IsAbs(name) || strings.HasPrefix(name, `\`) || (len(name) >= 2 && name[1] == ':') {
+		return ""
+	}
+	return name
 }

@@ -167,7 +167,7 @@ describe("WorkspaceReviewPane", () => {
 		const view=renderWithQuery(<WorkspaceReviewPane annotation={annotation()} target={target} filter="" onBrowseAll={vi.fn()} sessionId="sess-1" split={false}/>);
 		const args=hook.mock.lastCall!;expect(args[2]).toBe(true);
 		const host=document.createElement("div"),header=document.createElement("div");header.setAttribute("data-review-item-id",`${target.key}:src/App.tsx`);host.append(header);
-		act(()=>{args[1]({host,point:{x:0,y:0},dragging:false,range:{start:1,end:1,side:"additions"},rows:[{kind:"add",side:"new",oldNo:null,newNo:1,text:"new code"}]})});
+		act(()=>{args[1]({host,point:{x:0,y:0},dragging:false,range:{start:1,end:1,side:"additions"},rows:[{kind:"add",side:"new",oldNo:null,newNo:1,text:"new code"}],snapshot:{anchor:{column:host,row:host,rowIndex:0,offset:0,text:"new code",rowCount:1},focus:{column:host,row:host,rowIndex:0,offset:0,text:"new code",rowCount:1},rows:[]}})});
 		expect(accept).toHaveBeenCalledWith(expect.objectContaining({commitSha:sha,source:{kind:"workspace"}}));
 		view.unmount();hook.mockRestore();remove();
 	});
@@ -207,6 +207,25 @@ describe("WorkspaceReviewPane", () => {
 		expect(scrollToMock).toHaveBeenCalledTimes(1);
 		view.rerender(pane({ path: "src/App.tsx", key: 2 }));
 		await waitFor(() => expect(scrollToMock).toHaveBeenCalledTimes(2));
+	});
+
+	it("gives the sticky file header a solid fill that a translucent window cannot clear", async () => {
+		const data = workspace([{ path: "src/App.tsx", status: "modified", additions: 1, deletions: 1, size: 20, binary: false, fileFingerprint: "file-1" }]);
+		const target = reviewTarget(data);
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const { container } = render(
+			<QueryClientProvider client={queryClient}>
+				<TooltipProvider>
+					<WorkspaceReviewPane annotation={annotation()} target={target} filter="" onBrowseAll={vi.fn()} sessionId="sess-1" split={false} />
+				</TooltipProvider>
+			</QueryClientProvider>,
+		);
+		await screen.findByTestId("review-patch");
+		const header = container.querySelector(`[data-review-item-id="${target.key}:src/App.tsx"]`);
+		// bg-background resolves to transparent in a translucent dark window, so
+		// the rows scrolling under the sticky header would show through it.
+		expect(header).toHaveClass("bg-[var(--solid-bg-primary,var(--color-bg-primary))]");
+		expect(header).not.toHaveClass("bg-background");
 	});
 
 	it("shows an empty review as an icon, its message and the way to the file tree", async () => {

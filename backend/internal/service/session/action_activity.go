@@ -3,7 +3,6 @@ package session
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/url"
 	"strconv"
 	"strings"
@@ -12,7 +11,9 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/reqid"
@@ -94,9 +95,32 @@ func (s *Service) recordAction(ctx context.Context, audience domain.SessionID, d
 		Detail:         encoded,
 		ProviderItemID: providerItemID,
 	}
-	if err := writer.UpsertActivity(ctx, conversation.ID, "", activity, s.now()); err != nil && s.logger != nil {
+	if err := writer.UpsertActivity(ctx, conversation.ID, s.callerTurn(ctx, audience, conversation.ID), activity, s.now()); err != nil && s.logger != nil {
 		s.logger.Warn("action activity: write failed", "session", audience, "action", detail.Action, "err", err)
 	}
+}
+
+type runningTurnLister interface {
+	ListVisibleRunningTurnProviderIDs(ctx context.Context, conversationID string) ([]string, error)
+}
+
+// callerTurn names the turn an action belongs to: the audience's one running
+// turn, when the audience itself ran the command (its shell sent the caller
+// header). A click in the desktop, another session's command, or an ambiguous
+// set of running turns leaves the action turn-less, shown on its own.
+func (s *Service) callerTurn(ctx context.Context, audience domain.SessionID, conversationID string) string {
+	if caller.From(ctx) != string(audience) {
+		return ""
+	}
+	lister, ok := s.store.(runningTurnLister)
+	if !ok {
+		return ""
+	}
+	turns, err := lister.ListVisibleRunningTurnProviderIDs(ctx, conversationID)
+	if err != nil || len(turns) != 1 {
+		return ""
+	}
+	return turns[0]
 }
 
 func actionSummary(action string) string {
@@ -196,6 +220,23 @@ func (s *Service) recordTerminated(ctx context.Context, id domain.SessionID, sta
 }
 
 func (s *Service) recordRenamed(ctx context.Context, id domain.SessionID, previous, next string, status domain.ActivityStatus, err error) {
+	// Only record renames initiated by the session itself or its spawn parent.
+	// Human renames from the UI, mobile, or shell terminal carry no caller
+	// session, and comparing against resolved sessions upholds caller's
+	// untrusted-header boundary.
+	callerID := domain.SessionID(caller.From(ctx))
+	if callerID == "" {
+		return
+	}
+	ctx = context.WithoutCancel(ctx)
+	audience := id
+	if callerID != id {
+		parent, ok := s.spawnParent(ctx, id)
+		if !ok || callerID != parent {
+			return
+		}
+		audience = parent
+	}
 	if status == domain.ActivityStatusCompleted && previous == next {
 		return
 	}
@@ -211,13 +252,19 @@ func (s *Service) recordRenamed(ctx context.Context, id domain.SessionID, previo
 		}
 		operationID = failed
 	}
-	s.recordAction(ctx, id, actionDetail{
+	// Only include a session link when the caller renamed a different session;
+	// linking to the conversation the reader is already viewing is redundant.
+	href := ""
+	if audience != id {
+		href = sessionActionHref(rec.ProjectID, id)
+	}
+	s.recordAction(ctx, audience, actionDetail{
 		Action:              actionSessionRenamed,
 		OperationID:         operationID,
 		TargetSessionID:     string(id),
 		DisplayName:         next,
 		PreviousDisplayName: previous,
-		Href:                sessionActionHref(rec.ProjectID, id),
+		Href:                href,
 		Error:               actionErrorText(err),
 	}, status)
 }
@@ -290,17 +337,17 @@ type actionCallerKey struct{}
 
 // WithActionCaller records which AO session issued the request, so an action
 // is shown in the chat of the session that asked for it.
-func WithActionCaller(ctx context.Context, caller domain.SessionID) context.Context {
-	caller = domain.SessionID(strings.TrimSpace(string(caller)))
-	if caller == "" {
+func WithActionCaller(ctx context.Context, session domain.SessionID) context.Context {
+	session = domain.SessionID(strings.TrimSpace(string(session)))
+	if session == "" {
 		return ctx
 	}
-	return context.WithValue(ctx, actionCallerKey{}, caller)
+	return context.WithValue(ctx, actionCallerKey{}, session)
 }
 
 func actionCaller(ctx context.Context) domain.SessionID {
-	caller, _ := ctx.Value(actionCallerKey{}).(domain.SessionID)
-	return caller
+	session, _ := ctx.Value(actionCallerKey{}).(domain.SessionID)
+	return session
 }
 
 func (s *Service) lookupActionSession(ctx context.Context, id domain.SessionID) domain.SessionRecord {

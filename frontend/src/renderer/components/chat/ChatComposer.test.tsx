@@ -1,6 +1,9 @@
+import { upgradeExcerpt } from "../../lib/chat-excerpt-snapshot";
+import { claimArtifactFind, registerArtifactFindRoot } from "../../lib/artifact-find-focus";
+import { CLOUD_CHAT_MESSAGE_BYTES } from "../../../shared/chat-excerpt";
 import { appI18n } from "../../i18n/instance";
 import { purgeFileAttachmentsForSession } from "../../hooks/useFileAttachments";
-import { act, fireEvent, render as rtlRender, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render as rtlRender, screen, waitFor, within } from "@testing-library/react";
 import type { ReactElement } from "react";
 import userEvent from "@testing-library/user-event";
 import { Activity, Profiler } from "react";
@@ -36,6 +39,8 @@ import {
 	placeLexicalCaretInLine,
 	typeAndPressInLexicalEditor,
 	typeInLexicalEditor,
+	clearLexicalEditor,
+	drawnComposerPlaceholder as drawnPlaceholder,
 } from "../../test/lexical";
 
 // Every button in the composer relies on the shared styled Tooltip, which needs
@@ -88,6 +93,15 @@ function clipboardData(files: File[]) {
 		files,
 		items: [],
 		getData: () => "",
+		setData: () => undefined,
+	};
+}
+
+function textClipboard(text: string) {
+	return {
+		files: [],
+		items: [],
+		getData: (type: string) => (type === "text/plain" ? text : ""),
 		setData: () => undefined,
 	};
 }
@@ -240,6 +254,17 @@ describe("send keys", () => {
 		await waitFor(() => expect(readChatSessionDraft(sessionId).composer.fileReferences).toEqual([expect.objectContaining({ id: ref.id })]));
 		expect(onSend.mock.calls[0][5]).toBeUndefined();
 	});
+	it("holds a pasted picture's place with a square and any other file's with a card", async () => {
+		const staging = deferred<string[]>();
+		const { field } = renderComposer({ draftSessionId: "pending-tile-shape", onStageAttachments: vi.fn(() => staging.promise) });
+		fireEvent.paste(field, { clipboardData: clipboardData([png("shot.png"), textFile("notes.txt")]) });
+		// The placeholder is already the size its tile will be, so nothing shifts when the file lands.
+		expect(await screen.findByRole("status", { name: "Attaching shot.png" })).toHaveClass("size-14");
+		expect(screen.getByRole("status", { name: "Attaching notes.txt" })).toHaveClass("w-50");
+		staging.resolve([".ao/attachments/shot.png", ".ao/attachments/notes.txt"]);
+		expect((await screen.findByRole("button", { name: "Remove shot.png" })).closest("li")).toHaveClass("size-14");
+		expect(screen.getByRole("button", { name: "Remove notes.txt" }).closest("li")).toHaveClass("w-50");
+	});
 	it("cancels a Cloud upload from its chip, never holds the page for it, and lets the message go", async () => {
 		const sessionId = "composer-cloud-cancel";
 		const signals: AbortSignal[] = [];
@@ -289,6 +314,166 @@ describe("send keys", () => {
 		expect(await screen.findByText("Each file must be under 25 MB.")).toBeInTheDocument();
 		expect(stage).not.toHaveBeenCalled();
 	});
+	it("stages a file far over the old 50 MB cap without reading it", async () => {
+		const stage = vi.fn().mockResolvedValue([".ao/attachments/attachment-x.mov"]);
+		const { field } = renderComposer({ draftSessionId: "composer-large-file", onStageAttachments: stage });
+		const huge = new File([new Uint8Array(1)], "clip.mov", { type: "video/quicktime" });
+		Object.defineProperty(huge, "size", { value: 3 * 1024 * 1024 * 1024 });
+		fireEvent.paste(field, { clipboardData: clipboardData([huge]) });
+		expect(await screen.findByRole("button", { name: "Remove clip.mov" })).toBeInTheDocument();
+		expect(stage).toHaveBeenCalledWith([{ mimeType: "video/quicktime", data: "", file: huge, name: "clip.mov" }], expect.anything());
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+	});
+	it("attaches a long text paste as a text file instead of putting it in the box", async () => {
+		const stage = vi.fn()
+			.mockResolvedValueOnce([".ao/attachments/attachment-a.txt"])
+			.mockResolvedValueOnce([".ao/attachments/attachment-b.txt"]);
+		const { field } = renderComposer({ draftSessionId: "composer-long-paste", onStageAttachments: stage });
+		const log = `\n   \n[12:01]  build\tstarted/ok\n${"line\n".repeat(1000)}`;
+		fireEvent.paste(field, { clipboardData: textClipboard(log) });
+		expect(await screen.findByRole("button", { name: "Remove [12:01] build started ok.txt" })).toBeInTheDocument();
+		expect(stage).toHaveBeenCalledWith([expect.objectContaining({ mimeType: "text/plain", name: "[12:01] build started ok.txt" })], expect.anything());
+		expect(composerWireText(field)).toBe("");
+
+		fireEvent.paste(field, { clipboardData: textClipboard(log) });
+		expect(await screen.findByRole("button", { name: "Remove [12:01] build started ok 2.txt" })).toBeInTheDocument();
+	});
+	it("names a long paste with no words in it pasted-text.txt, and caps a long first line", async () => {
+		const stage = vi.fn()
+			.mockResolvedValueOnce([".ao/attachments/attachment-a.txt"])
+			.mockResolvedValueOnce([".ao/attachments/attachment-b.txt"]);
+		const { field } = renderComposer({ draftSessionId: "composer-paste-names", onStageAttachments: stage });
+		fireEvent.paste(field, { clipboardData: textClipboard(" \n".repeat(3000)) });
+		expect(await screen.findByRole("button", { name: "Remove pasted-text.txt" })).toBeInTheDocument();
+		fireEvent.paste(field, { clipboardData: textClipboard("x".repeat(5000)) });
+		expect(await screen.findByRole("button", { name: `Remove ${"x".repeat(60)}.txt` })).toBeInTheDocument();
+	});
+	it("holds a send made while a long paste stages, and puts the text in the box when that paste fails", async () => {
+		let fail: (error: Error) => void = () => undefined;
+		const stage = vi.fn(() => new Promise<string[]>((_, reject) => { fail = reject; }));
+		const { field, onSend } = renderComposer({ draftSessionId: "composer-paste-fails", onStageAttachments: stage });
+		await typeInComposer(field, "what failed?");
+		fireEvent.paste(field, { clipboardData: textClipboard("line\n".repeat(1000)) });
+		await waitFor(() => expect(stage).toHaveBeenCalled());
+		fireEvent.keyDown(field, { key: "Enter" });
+		const typed = field.querySelector("[data-lexical-text]")?.firstChild;
+		if (!typed) throw new Error("Expected composer text");
+		window.getSelection()?.setBaseAndExtent(typed, 0, typed, 4);
+		fireEvent(document, new Event("selectionchange"));
+		fail(new Error("disk full"));
+		expect(await screen.findByText(/Nothing was attached/)).toBeInTheDocument();
+		await waitFor(() => expect(composerWireText(field)).toBe(`what failed?${"line\n".repeat(1000)}`));
+		expect(onSend).not.toHaveBeenCalled();
+	});
+	it("leaves a long paste out of the box when its upload is cancelled, and sends without it", async () => {
+		let finish: (paths: string[]) => void = () => undefined;
+		const stage = vi.fn(() => new Promise<string[]>((resolve) => { finish = resolve; }));
+		const { field, onSend } = renderComposer({ draftSessionId: "composer-paste-cancel", onStageAttachments: stage });
+		await typeInComposer(field, "go");
+		fireEvent.paste(field, { clipboardData: textClipboard("line\n".repeat(1000)) });
+		await userEvent.click(await screen.findByRole("button", { name: "Cancel attaching line.txt" }));
+		fireEvent.keyDown(field, { key: "Enter" });
+		finish([".ao/attachments/attachment-late.txt"]);
+		await waitFor(() => expect(onSend).toHaveBeenCalledWith("go", undefined, expect.any(String)));
+		expect(composerWireText(field)).not.toContain("line");
+	});
+	it("keeps a cancelled long paste out of the box after another paste takes its name", async () => {
+		const stages: Array<(paths: string[]) => void> = [];
+		const stage = vi.fn(() => new Promise<string[]>((resolve) => { stages.push(resolve); }));
+		const { field } = renderComposer({ draftSessionId: "composer-paste-reuse", onStageAttachments: stage });
+		fireEvent.paste(field, { clipboardData: textClipboard(`log\n${"a".repeat(5000)}`) });
+		await userEvent.click(await screen.findByRole("button", { name: "Cancel attaching log.txt" }));
+		fireEvent.paste(field, { clipboardData: textClipboard(`log\n${"b".repeat(5000)}`) });
+		expect(await screen.findByRole("status", { name: "Attaching log.txt" })).toBeInTheDocument();
+		stages[0]!([".ao/attachments/attachment-a.txt"]);
+		await waitFor(() => expect(stage).toHaveBeenCalledTimes(2));
+		stages[1]!([".ao/attachments/attachment-b.txt"]);
+		expect(await screen.findByRole("button", { name: "Remove log.txt" })).toBeInTheDocument();
+		expect(composerWireText(field)).toBe("");
+	});
+	it("leaves a cancelled long paste out of the box when the image beside it fails", async () => {
+		let fail: (error: Error) => void = () => undefined;
+		const stage = vi.fn(() => new Promise<string[]>((_, reject) => { fail = reject; }));
+		const { field } = renderComposer({ draftSessionId: "composer-sheet-cancel", onStageAttachments: stage });
+		fireEvent.paste(field, { clipboardData: { ...textClipboard("a\tb\n".repeat(2000)), files: [png()] } });
+		await userEvent.click(await screen.findByRole("button", { name: "Cancel attaching a b.txt" }));
+		fail(new Error("disk full"));
+		expect(await screen.findByText(/Nothing was attached/)).toBeInTheDocument();
+		expect(composerWireText(field)).toBe("");
+	});
+	it("puts a long paste over a Cloud chat's file limit in the box", async () => {
+		const stage = vi.fn();
+		const { field } = renderComposer({ draftSessionId: "composer-cloud-cap", onStageAttachments: stage, cloudAttachments: { maxBytes: 6000 } });
+		fireEvent.paste(field, { clipboardData: textClipboard("x".repeat(7000)) });
+		expect(await screen.findByText(/Each file must be under/)).toBeInTheDocument();
+		await waitFor(() => expect(composerWireText(field)).toBe("x".repeat(7000)));
+		expect(stage).not.toHaveBeenCalled();
+	});
+	it("attaches a long text that comes with an image as a file beside the image", async () => {
+		const stage = vi.fn().mockResolvedValue([".ao/attachments/attachment-a.png", ".ao/attachments/attachment-b.txt"]);
+		const { field } = renderComposer({ draftSessionId: "composer-sheet-paste", onStageAttachments: stage });
+		const rows = "a\tb\tc\n".repeat(1000);
+		fireEvent.paste(field, { clipboardData: { ...textClipboard(rows), files: [png()] } });
+		expect(await screen.findByRole("button", { name: "Remove a b c.txt" })).toBeInTheDocument();
+		expect(stage).toHaveBeenCalledWith([
+			expect.objectContaining({ mimeType: "image/png", name: "shot.png" }),
+			expect.objectContaining({ mimeType: "text/plain", name: "a b c.txt" }),
+		], expect.anything());
+		expect(composerWireText(field)).toBe("");
+	});
+	it("leaves a shorter text paste, or one pasted as plain text, to the box", async () => {
+		const stage = vi.fn();
+		const { field } = renderComposer({ draftSessionId: "composer-inline-paste", onStageAttachments: stage });
+		fireEvent.paste(field, { clipboardData: textClipboard("a".repeat(4999)) });
+		await waitFor(() => expect(composerWireText(field)).toBe("a".repeat(4999)));
+		fireEvent.keyDown(field, { key: "◊", code: "KeyV", metaKey: true, altKey: true, shiftKey: true });
+		fireEvent.paste(field, { clipboardData: textClipboard("b".repeat(5000)) });
+		await waitFor(() => expect(composerWireText(field)).toBe("a".repeat(4999) + "b".repeat(5000)));
+		fireEvent.keyDown(field, { key: "V", code: "KeyV", ctrlKey: true, shiftKey: true });
+		fireEvent.paste(field, { clipboardData: textClipboard("c".repeat(5000)) });
+		await waitFor(() => expect(composerWireText(field)).toBe("a".repeat(4999) + "b".repeat(5000) + "c".repeat(5000)));
+		expect(stage).not.toHaveBeenCalled();
+	});
+	it("keeps a long pasted brief in a new task's box", async () => {
+		const { field } = renderComposer({ draftSessionId: "composer-held-paste", holdAttachments: true });
+		fireEvent.paste(field, { clipboardData: textClipboard("e".repeat(5000)) });
+		await waitFor(() => expect(composerWireText(field)).toBe("e".repeat(5000)));
+		expect(screen.queryByRole("button", { name: /^Remove / })).not.toBeInTheDocument();
+	});
+	it("puts a long text paste in the box while a send waits, so that send doesn't take it", async () => {
+		const onSend = vi.fn().mockResolvedValue(undefined);
+		const stage = vi.fn().mockResolvedValue([".ao/attachments/attachment-x.txt"]);
+		const view = render(<ChatComposer busy onSend={onSend} onStageAttachments={stage} willQueue />);
+		const field = screen.getByLabelText("Message the agent");
+		await typeInComposer(field, "follow up");
+		await userEvent.keyboard("{Enter}");
+		await waitFor(() => expect(field).toHaveAttribute("contenteditable", "true"));
+
+		fireEvent.paste(field, { clipboardData: textClipboard("d".repeat(5000)) });
+		await waitFor(() => expect(composerWireText(field)).toContain("d".repeat(5000)));
+		view.rerender(<ChatComposer onSend={onSend} onStageAttachments={stage} willQueue />);
+		await act(async () => {});
+
+		expect(stage).not.toHaveBeenCalled();
+		expect(onSend).not.toHaveBeenCalled();
+	});
+	it("puts a long text paste in the box when no attachment slot is left", async () => {
+		const names = Array.from({ length: 8 }, (_, index) => `f${index}.txt`);
+		const stage = vi.fn().mockResolvedValue(names.map((name) => `.ao/attachments/${name}`));
+		const { field } = renderComposer({ draftSessionId: "composer-full-paste", onStageAttachments: stage });
+		fireEvent.paste(field, { clipboardData: clipboardData(names.map((name) => textFile(name))) });
+		expect(await screen.findByRole("button", { name: "Remove f7.txt" })).toBeInTheDocument();
+		fireEvent.paste(field, { clipboardData: textClipboard("d".repeat(5000)) });
+		await waitFor(() => expect(composerWireText(field)).toBe("d".repeat(5000)));
+		expect(stage).toHaveBeenCalledTimes(1);
+	});
+	it("clears the notice about a refused file once the user types on", async () => {
+		const { field } = renderComposer({ draftSessionId: "composer-notice-clears", onStageAttachments: vi.fn() });
+		fireEvent.paste(field, { clipboardData: clipboardData([new File(["<svg/>"], "logo.svg", { type: "image/svg+xml" })]) });
+		expect(await screen.findByText("SVG files are not supported for security reasons.")).toBeInTheDocument();
+		fireEvent.keyDown(field, { key: "a" });
+		await waitFor(() => expect(screen.queryByText("SVG files are not supported for security reasons.")).not.toBeInTheDocument());
+	});
 	it("lays attachments beside annotations and clears only annotation references", async () => {
 		const sessionId = "composer-shared-attachment-row";
 		writeChatExcerptReferences(sessionId, EXCERPTS);
@@ -297,7 +482,10 @@ describe("send keys", () => {
 		fireEvent.paste(field, { clipboardData: clipboardData([png()]) });
 		const removeImage = await screen.findByRole("button", { name: "Remove shot.png" });
 		const row = screen.getByTestId("composer-attachments-and-annotations");
-		expect(row).toHaveClass("flex", "flex-wrap", "items-center");
+		// One row that scrolls sideways and fades at an edge with more past it, never wraps.
+		expect(row).toHaveClass("edge-fade", "edge-fade-x", "overflow-x-auto");
+		expect(row.firstElementChild).toHaveClass("flex", "w-max", "items-start");
+		expect(row.firstElementChild).not.toHaveClass("flex-wrap");
 		expect(row).toContainElement(removeImage);
 		expect(row).toContainElement(screen.getByRole("button", { name: "1 annotation" }));
 		await userEvent.click(screen.getByRole("button", { name: "Remove all annotations" }));
@@ -335,7 +523,7 @@ describe("send keys", () => {
 			undefined,
 			expect.any(String),
 			undefined,
-			excerpts,
+			excerpts.map(upgradeExcerpt),
 		));
 	});
 
@@ -377,6 +565,45 @@ describe("send keys", () => {
 
 		expect(document.activeElement).toBe(field);
 	});
+	describe("window focus next to an artifact reader", () => {
+		function reader() {
+			const element = document.createElement("div"); element.dataset.artifactFindScope = "";
+			element.getClientRects = () => [{}] as unknown as DOMRectList;
+			document.body.append(element);
+			const unregister = registerArtifactFindRoot(element);
+			return { element, dispose: () => { unregister(); element.remove(); } };
+		}
+		it("does not recover composer focus during an artifact frame's Find handoff", () => {
+			const { field } = renderComposer({ autoFocusKey: "session-1" });
+			const { element, dispose } = reader();
+			try {
+				const frame = document.createElement("iframe"); element.append(frame);
+				frame.focus(); claimArtifactFind(element);
+				expect(document.activeElement).toBe(frame);
+				act(() => window.dispatchEvent(new Event("focus")));
+				expect(document.activeElement).not.toBe(field);
+			} finally { dispose(); }
+		});
+		it("does not recover composer focus while the artifact Find bar is open", () => {
+			const { field } = renderComposer({ autoFocusKey: "session-1" });
+			const { element, dispose } = reader();
+			try {
+				const bar = document.createElement("div"); bar.setAttribute("role", "search"); element.append(bar);
+				field.blur(); claimArtifactFind(element);
+				act(() => window.dispatchEvent(new Event("focus")));
+				expect(document.activeElement).not.toBe(field);
+			} finally { dispose(); }
+		});
+		it("recovers composer focus after the reader was only clicked", () => {
+			const { field } = renderComposer({ autoFocusKey: "session-1" });
+			const { element, dispose } = reader();
+			try {
+				field.blur(); claimArtifactFind(element);
+				act(() => window.dispatchEvent(new Event("focus")));
+				expect(document.activeElement).toBe(field);
+			} finally { dispose(); }
+		});
+	});
 
  it("does not steal selection when the same composer becomes enabled", () => {
   const view=render(<ChatComposer onSend={vi.fn()} autoFocusKey="same-session" disabled />);
@@ -403,6 +630,45 @@ describe("send keys", () => {
   expect(document.activeElement).not.toBe(field);expect(window.getSelection()!.toString()).toBe("selected transcript");
   window.getSelection()!.removeAllRanges();text.remove();
  });
+
+	it.each([
+		["the Browser address bar", () => Object.assign(document.createElement("input"), { type: "text" })],
+		["a terminal", () => document.createElement("textarea")],
+		["a rich text field", () => {
+			const div = Object.assign(document.createElement("div"), { tabIndex: 0 });
+			div.setAttribute("contenteditable", "true");
+			return div;
+		}],
+	])("leaves focus in %s when the window regains focus", (_, makeField) => {
+		const { field } = renderComposer({ autoFocusKey: "session-1" });
+		const other = makeField();
+		document.body.append(other);
+		other.focus();
+		expect(document.activeElement).toBe(other);
+
+		act(() => {
+			window.dispatchEvent(new Event("focus"));
+			document.dispatchEvent(new Event("visibilitychange"));
+		});
+
+		expect(document.activeElement).toBe(other);
+		expect(document.activeElement).not.toBe(field);
+		other.remove();
+	});
+
+	it("still refocuses the message field when a button held focus", () => {
+		const { field } = renderComposer({ autoFocusKey: "session-1" });
+		const button = document.createElement("button");
+		document.body.append(button);
+		button.focus();
+
+		act(() => {
+			window.dispatchEvent(new Event("focus"));
+		});
+
+		expect(document.activeElement).toBe(field);
+		button.remove();
+	});
 
 	it("does not focus the hidden or inactive chat composer", () => {
 		const { field } = renderComposer({ autoFocus: false, autoFocusKey: "session-1" });
@@ -448,6 +714,18 @@ describe("send keys", () => {
 		expect(field).toHaveClass("min-h-[4.5rem]");
 	});
 
+	it("insets the draft and the toolbar's ends the same from both sides", () => {
+		const { field } = renderComposer();
+		// Equal padding on both sides, and any classic scrollbar's gutter reserved on both edges.
+		expect(field).toHaveClass("px-[7px]", "[scrollbar-gutter:stable_both-edges]");
+		expect(field.className).not.toMatch(/(^|\s)(pl|pr|ps|pe)-/);
+		// The placeholder reserves the same gutter, so typing starts where it began.
+		const placeholder = field.parentElement?.querySelector<HTMLElement>(".pointer-events-none.text-muted-foreground");
+		expect(placeholder).toHaveClass("px-[7px]", "overflow-hidden", "chat-composer-scrollbar", "[scrollbar-gutter:stable_both-edges]");
+		// The send circle sits on the form padding like the + does, so its right and bottom insets match.
+		expect(screen.getByRole("group", { name: "Send message controls" }).className).not.toMatch(/(^|\s)(me|mr|pe|pr)-/);
+	});
+
 	it("uses a circular primary send control that enables when armed", async () => {
 		const { field } = renderComposer();
 		const send = screen.getByRole("button", { name: "Send message" });
@@ -489,6 +767,21 @@ describe("send keys", () => {
 		await typeInComposer(field, "queue this next");
 		expect(screen.queryByRole("button", { name: "Stop turn" })).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Send message" })).not.toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Queue message" })).toBeEnabled();
+	});
+
+	// Stop already landed and the agent is winding the turn down. Another press
+	// would only repeat the request, so the button shows progress instead.
+	it("shows Stop in progress without firing again, and still takes a draft", async () => {
+		const onInterrupt = vi.fn();
+		const { field } = renderComposer({ willQueue: true, onInterrupt, stopping: true });
+
+		const stopping = screen.getByRole("button", { name: "Stopping turn" });
+		expect(stopping).toBeDisabled();
+		expect(onInterrupt).not.toHaveBeenCalled();
+
+		await typeInComposer(field, "next question");
+		expect(field.textContent).toBe("next question");
 		expect(screen.getByRole("button", { name: "Queue message" })).toBeEnabled();
 	});
 
@@ -834,7 +1127,7 @@ describe("send keys", () => {
 		await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("reselect it"));
 		const draft = readChatSessionDraft(sessionId).composer;
 		expect(draft.delivery).toBeUndefined();
-		expect(draft.excerpts).toEqual(excerpts);
+		expect(draft.excerpts).toEqual(excerpts.map(upgradeExcerpt));
 		expect(screen.queryByRole("button", { name: "Retry message safely" })).not.toBeInTheDocument();
 	});
 
@@ -850,17 +1143,18 @@ describe("send keys", () => {
 		fireEvent.keyDown(field, { key: "Enter", ctrlKey: true });
 		await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
 		expect(onSteer).not.toHaveBeenCalled();
-		expect(onSend.mock.calls[0]?.[4]).toEqual(excerpts);
+		expect(onSend.mock.calls[0]?.[4]).toEqual(excerpts.map(upgradeExcerpt));
 	});
 
-	it.each([
+	it.each<[string, string, string?]>([
 		["CHAT_CONTROLLER_NOT_READY", "Request was rejected"],
 		["validation_error", "Request was rejected"],
 		["CHAT_RESUME_FAILED", "The provider could not reopen the saved conversation"],
 		// A refused /btw or /side launch must not lock the main draft.
 		["CHAT_SIDE_UNSUPPORTED", "side chats support Codex, Claude Code, and OpenCode"],
 		["CHAT_SIDE_UNAVAILABLE", "side chats are unavailable"],
-	])("unlocks a definitively rejected first send (%s) and gives the edited send a new identity", async (code, message) => {
+		["CHAT_OPEN_ELSEWHERE", "open in another process", "This chat is open in another Claude Code session, such as a terminal or an IDE. Quit it there, then send your message again."],
+	])("unlocks a definitively rejected first send (%s) and gives the edited send a new identity", async (code, message, shown = message) => {
 		const sessionId = `composer-first-send-refused-${code}`;
 		const onSend = vi.fn()
 			.mockRejectedValueOnce({ code, message })
@@ -871,7 +1165,7 @@ describe("send keys", () => {
 		fireEvent.keyDown(field, { key: "Enter" });
 		await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
 		await waitFor(() => expect(field).toHaveAttribute("contenteditable", "true"));
-		expect(screen.getByRole("alert")).toHaveTextContent(message);
+		expect(screen.getByRole("alert")).toHaveTextContent(shown);
 		expect(readChatSessionDraft(sessionId).composer.delivery).toBeUndefined();
 		first.unmount();
 		render(<ChatComposer draftSessionId={sessionId} onSend={onSend} />);
@@ -1063,6 +1357,30 @@ describe("send keys", () => {
 			"Message delivery wasn’t confirmed before Chat restarted",
 		);
 		await waitFor(() => expect(getChatDraftBoundaries(sessionId)).toEqual([]));
+	});
+
+	// Signed out, nothing can be sent: a restored delivery waits for the login
+	// rather than offering a retry whose send would be dropped.
+	it.each([
+		["the send button", false, "Retry message safely"],
+		["the unsent strip", true, "Retry"],
+	])("holds a restored delivery's retry on %s while typing is locked", async (_where, parkUnsentSends, name) => {
+		const sessionId = `composer-restored-delivery-locked-${parkUnsentSends}`;
+		prepareChatComposerDelivery(sessionId, {
+			kind: "send",
+			composerText: "wait for the login",
+			attachments: [],
+			requestText: "wait for the login",
+			clientMessageId: `composer-restored-delivery-locked-${parkUnsentSends}-id`,
+		});
+		const onSend = vi.fn(async () => undefined);
+		const view = render(<ChatComposer parkUnsentSends={parkUnsentSends} onSend={onSend} draftSessionId={sessionId} typingLocked />);
+
+		expect(await screen.findByRole("button", { name })).toBeDisabled();
+		expect(onSend).not.toHaveBeenCalled();
+
+		view.rerender(<ChatComposer parkUnsentSends={parkUnsentSends} onSend={onSend} draftSessionId={sessionId} />);
+		await waitFor(() => expect(screen.getByRole("button", { name })).toBeEnabled());
 	});
 
 	it.each([false, true])("preserves a newer draft when an old surface accepts before replacement mount: %s", async (acceptBeforeMount) => {
@@ -1338,6 +1656,19 @@ describe("sent message recall", () => {
 		expect(press(field, "ArrowDown")).toBe(true);
 		expect(composerWireText(field)).toBe("my draft");
 		expect(screen.getByRole("button", { name: "Send message" })).toBeEnabled();
+	});
+
+	it("pastes a long text into a recalled message, which then becomes the draft", async () => {
+		const stage = vi.fn();
+		const { field } = renderComposer({ sentMessages: SENT, draftSessionId: "composer-recall-paste", onStageAttachments: stage });
+		await typeInComposer(field, "my draft");
+		await placeLexicalCaret(field, 0);
+		expect(press(field, "ArrowUp")).toBe(true);
+		fireEvent.paste(field, { clipboardData: textClipboard("x".repeat(5000)) });
+		await waitFor(() => expect(composerWireText(field)).toBe("x".repeat(5000) + "latest question"));
+		expect(stage).not.toHaveBeenCalled();
+		await placeLexicalCaret(field, 0);
+		expect(press(field, "ArrowDown")).toBe(false);
 	});
 
 	it("leaves the arrows to a text selection, even one starting at the very start", async () => {
@@ -1991,7 +2322,7 @@ describe("slash commands", () => {
 		const options = screen.getAllByRole("option");
 		expect(options).toHaveLength(2);
 		// The prefix match leads; the mid-name match follows.
-		expect(options[0]?.textContent).toContain("/review");
+		expect(options[0]?.textContent).toMatch(/^Review/);
 	});
 
 	// The whole point of gating on the provider's answer: with nothing to offer,
@@ -2006,11 +2337,45 @@ describe("slash commands", () => {
 		expect(onSend).toHaveBeenCalledWith("/rev");
 	});
 
+	// While the agent's list is still on its way, `/` says so instead of looking broken.
+	it("says the skills are loading, without taking Enter, while they are on their way", async () => {
+		const { onSend, field } = renderComposer({ skills: [], skillsLoading: true });
+		await typeInComposer(field, "/rev");
+		expect(screen.getByText("Loading skills…")).toBeInTheDocument();
+		// A note, not a row: nothing to pick, so Enter still sends.
+		expect(screen.queryByRole("option")).toBeNull();
+		await userEvent.keyboard("{Enter}");
+		expect(onSend).toHaveBeenCalledWith("/rev");
+	});
+
+	it("shows the loading note under the commands that already match", async () => {
+		const { field } = renderComposer({ skills: SKILLS, skillsLoading: true });
+		await typeInComposer(field, "/");
+		expect(screen.getAllByRole("option")).toHaveLength(3);
+		expect(screen.getByText("Loading skills…")).toBeInTheDocument();
+	});
+
+	it("closes the loading note with Escape", async () => {
+		const { field } = renderComposer({ skills: [], skillsLoading: true });
+		await typeInComposer(field, "/");
+		expect(screen.getByText("Loading skills…")).toBeInTheDocument();
+		await userEvent.keyboard("{Escape}");
+		expect(screen.queryByText("Loading skills…")).toBeNull();
+	});
+
+	it("says the files are loading on the first @, and closes with Escape", async () => {
+		const { field } = renderComposer({ filePaths: [], filePathsLoading: true });
+		await typeInComposer(field, "@src");
+		expect(screen.getByText("Loading files…")).toBeInTheDocument();
+		await userEvent.keyboard("{Escape}");
+		expect(screen.queryByText("Loading files…")).toBeNull();
+	});
+
 	it("opens on a slash after existing text", async () => {
 		const { field } = renderComposer({ skills: SKILLS });
 		await typeInComposer(field, "look here /rev");
 		expect(screen.getByRole("listbox")).toBeInTheDocument();
-		expect(screen.getByRole("option", { name: /\/review/ })).toBeInTheDocument();
+		expect(screen.getByRole("option", { name: /^Review/ })).toBeInTheDocument();
 	});
 
 	it("moves the highlight with the arrow keys and wraps", async () => {
@@ -2064,8 +2429,8 @@ describe("slash commands", () => {
 	it.each(["Enter", "Tab"])("finds /btw through /side and completes with %s before sending the prompt", async key => {
 		const {onSend,field}=renderComposer({skills:[{name:"btw",displayName:"btw",description:"Open a new side chat",source:"AO"}]});
 		await typeInComposer(field,"/side");
-		expect(screen.getByRole("option",{name:/\/btw/})).toBeInTheDocument();
-		expect(screen.queryByRole("option",{name:/^\/side\b/})).not.toBeInTheDocument();
+		expect(screen.getByRole("option",{name: /^BTW/})).toBeInTheDocument();
+		expect(screen.queryByRole("option",{name: /^Side/})).not.toBeInTheDocument();
 		await userEvent.keyboard(`{${key}}`);
 		expect(composerWireText(field)).toBe("/btw ");
 		expect(onSend).not.toHaveBeenCalled();
@@ -2081,7 +2446,7 @@ describe("slash commands", () => {
 		expect(onSend).not.toHaveBeenCalled();
 		const token = field.querySelector('[data-composer-token="skill"]');
 		expect(token).toHaveTextContent("/review");
-		expect(token).toHaveClass("text-logo-accent");
+		expect(token).toHaveClass("text-logo-accent-text");
 		expect(token).not.toHaveClass("text-accent");
 		expect(field.textContent).toBe("/review ");
 		// The trigger is finished, so the menu closes rather than re-filtering what was
@@ -2208,8 +2573,117 @@ describe("slash commands", () => {
 	it("selects with the mouse", async () => {
 		const { field } = renderComposer({ skills: SKILLS });
 		await typeInComposer(field, "/");
-		await userEvent.click(screen.getByText("/ship"));
+		await userEvent.click(screen.getByText("Ship"));
 		expect(field.querySelector('[data-composer-token="skill"]')).toHaveTextContent("/ship");
+	});
+
+	describe("/model", () => {
+		// Stands in for the settings row's model menu: openComposerModelPicker
+		// opens it with an Enter keydown, which a Radix trigger answers.
+		function renderWithModelMenu(props: Partial<Parameters<typeof ChatComposer>[0]> = {}) {
+			const opened = vi.fn();
+			const rendered = renderComposer({
+				skills: SKILLS,
+				settings: (
+					<button type="button" data-shortcut-target="model-picker" onKeyDown={(event) => { if (event.key === "Enter") opened(); }}>
+						Opus 5.5
+					</button>
+				),
+				...props,
+			});
+			return { ...rendered, opened };
+		}
+
+		it("opens the model menu on Enter instead of sending", async () => {
+			const { field, onSend, opened } = renderWithModelMenu();
+			await typeInComposer(field, "/model");
+			// Typing the name only selects it; the menu waits for Enter.
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			expect(opened).not.toHaveBeenCalled();
+
+			await userEvent.keyboard("{Enter}");
+			await waitFor(() => expect(opened).toHaveBeenCalledOnce());
+			expect(onSend).not.toHaveBeenCalled();
+			expect(composerWireText(field)).toBe("");
+		});
+
+		it("still opens the menu when /model is sent with the suggestions dismissed", async () => {
+			const sessionId = "model-command-dismissed";
+			const { field, onSend, opened } = renderWithModelMenu({ draftSessionId: sessionId });
+			await typeInComposer(field, "/model");
+			await waitFor(() => expect(readChatSessionDraft(sessionId).composer.text).toBe("/model"));
+			await userEvent.keyboard("{Escape}");
+			await userEvent.keyboard("{Enter}");
+			await waitFor(() => expect(opened).toHaveBeenCalledOnce());
+			expect(onSend).not.toHaveBeenCalled();
+			expect(composerWireText(field)).toBe("");
+			// The saved draft is cleared too, so /model does not return on remount.
+			await waitFor(() => expect(readChatSessionDraft(sessionId).composer.text).toBe(""));
+		});
+
+		it("leaves /model as text in a queued message being edited", async () => {
+			const onSend = vi.fn();
+			const opened = vi.fn();
+			render(
+				<ChatComposer
+					onSend={onSend}
+					skills={SKILLS}
+					editingQueuedTurnId="queued-model"
+					draftSeed={{ id: "queued-model", text: "/model" }}
+					settings={<button type="button" data-shortcut-target="model-picker" onKeyDown={(event) => { if (event.key === "Enter") opened(); }}>Opus 5.5</button>}
+				/>,
+			);
+			fireEvent.submit(screen.getByLabelText("Message the agent").closest("form")!);
+			await waitFor(() => expect(onSend).toHaveBeenCalledWith("/model", undefined, undefined, []));
+			expect(opened).not.toHaveBeenCalled();
+		});
+
+		it.each(["Enter", "Tab"])("is not AO's while a queued message is edited (%s)", async (key) => {
+			const { field, onSend, opened } = renderWithModelMenu({
+				editingQueuedTurnId: "queued-model-key",
+				draftSeed: { id: "queued-model-key", text: "" },
+			});
+			await typeInComposer(field, "/mod");
+			expect(screen.queryAllByRole("option").some((option) => /^Model/.test(option.textContent ?? ""))).toBe(false);
+			await typeInComposer(field, "el");
+			await userEvent.keyboard(`{${key}}`);
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			expect(opened).not.toHaveBeenCalled();
+			if (key === "Enter") await waitFor(() => expect(onSend).toHaveBeenCalledWith("/model", undefined, undefined, []));
+			else expect(composerWireText(field)).toBe("/model");
+		});
+
+		const unusableMenus = {
+			"a settings row with no model menu": <span>Context 12%</span>,
+			"a disabled model menu": <button type="button" disabled data-shortcut-target="model-picker">Opus 5.5</button>,
+		};
+		it.each(Object.entries(unusableMenus))("keeps /model in the box with %s", async (_, settings) => {
+			const { field, onSend } = renderComposer({ skills: SKILLS, settings });
+			await typeInComposer(field, "/mod");
+			expect(screen.queryAllByRole("option").some((option) => /^Model/.test(option.textContent ?? ""))).toBe(false);
+			await typeInComposer(field, "el");
+			await userEvent.keyboard("{Escape}");
+			await userEvent.keyboard("{Enter}");
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			expect(onSend).not.toHaveBeenCalled();
+			expect(composerWireText(field)).toBe("/model");
+		});
+
+		it("replaces an agent's own /model with AO's", async () => {
+			const { field } = renderWithModelMenu({
+				skills: [...SKILLS, { name: "model", displayName: "model", description: "Set the AI model", source: "agent" }],
+			});
+			await typeInComposer(field, "/mode");
+			const options = screen.getAllByRole("option").filter((option) => /^Model/.test(option.textContent ?? ""));
+			expect(options).toHaveLength(1);
+			expect(options[0]?.textContent).toContain("Choose the agent, model and effort");
+		});
+
+		it("is not offered where the composer has no model menu", async () => {
+			const { field } = renderComposer({ skills: SKILLS });
+			await typeInComposer(field, "/");
+			expect(screen.getAllByRole("option").some((option) => /^Model/.test(option.textContent ?? ""))).toBe(false);
+		});
 	});
 });
 
@@ -2328,6 +2802,56 @@ describe("attachments", () => {
 			{ mimeType: "image/png", data: expect.any(String), name: "a.png" },
 			{ mimeType: "text/plain", data: btoa("hello"), name: "notes.txt" },
 		]);
+	});
+
+	// A draft keeps its files when it moves to a chat that cannot take them (a
+	// new task's Cloud standalone agent): they stay as chips with that chat's
+	// reason, and nothing is sent until they are removed.
+	it("keeps files a chat cannot take as chips with its reason, sending nothing until they are removed", async () => {
+		const reason = "Files can't start a standalone agent. Remove them to continue.";
+		const held = renderComposer({ draftSessionId: "composer-files-refused", holdAttachments: true });
+		fireEvent.paste(held.field, { clipboardData: clipboardData([textFile()]) });
+		await screen.findByLabelText("Remove notes.txt");
+		cleanup();
+		const { onSend, field } = renderComposer({ draftSessionId: "composer-files-refused", attachmentsRefusal: reason });
+		await screen.findByLabelText("Remove notes.txt");
+		expect(screen.getByText(reason)).toBeTruthy();
+		await typeInComposer(field, "start without the file");
+		await userEvent.click(field);
+		await userEvent.keyboard("{Enter}");
+		expect(onSend).not.toHaveBeenCalled();
+		expect(screen.queryByText("The files are not durably available. Nothing was sent.")).toBeNull();
+		await userEvent.click(screen.getByLabelText("Remove notes.txt"));
+		await waitFor(() => expect(screen.queryByText(reason)).toBeNull());
+		await userEvent.click(field);
+		await userEvent.keyboard("{Enter}");
+		await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+		expect(onSend.mock.calls[0]?.[0]).toBe("start without the file");
+	});
+
+	// A send whose answer was lost keeps its identity and its files until its
+	// outcome is known: a chat that takes no new files does not hold back its
+	// retry, which goes with the same id and the same files, and says nothing
+	// about files while that send is pending.
+	it("retries a pending send with its files even where new files are refused", async () => {
+		const reason = "Files can't start a standalone agent. Remove them to continue.";
+		const sessionId = "composer-files-pending-retry";
+		const onSend = vi.fn().mockRejectedValueOnce(new Error("response lost")).mockResolvedValue(undefined);
+		const first = render(<ChatComposer parkUnsentSends={false} draftSessionId={sessionId} holdAttachments onSend={onSend} />);
+		const field = screen.getByLabelText("Message the agent");
+		await typeInComposer(field, "read this file");
+		fireEvent.paste(field, { clipboardData: clipboardData([textFile()]) });
+		await screen.findByLabelText("Remove notes.txt");
+		fireEvent.keyDown(field, { key: "Enter" });
+		await waitFor(() => expect(screen.getByRole("button", { name: "Retry message safely" })).toBeEnabled());
+		first.unmount();
+		render(<ChatComposer parkUnsentSends={false} draftSessionId={sessionId} holdAttachments attachmentsRefusal={reason} onSend={onSend} />);
+		await screen.findByLabelText("Remove notes.txt");
+		expect(screen.queryByText(reason)).toBeNull();
+		await userEvent.click(screen.getByRole("button", { name: "Retry message safely" }));
+		await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
+		expect(onSend.mock.calls[1]).toEqual(onSend.mock.calls[0]);
+		expect(onSend.mock.calls[1]?.[1]).toEqual([{ mimeType: "text/plain", data: btoa("hello"), name: "notes.txt" }]);
 	});
 
 	it("keeps held file bytes available after a definitive send rejection", async () => {
@@ -2619,6 +3143,26 @@ describe("attachments", () => {
 		expect(stage).toHaveBeenCalledTimes(1);
 		await waitFor(() => expect(screen.queryByRole("listitem")).not.toBeInTheDocument());
 		expect(field.textContent).toBe("");
+	});
+
+	it("opens an attached image at full size from the strip", async () => {
+		const { field } = renderComposer({
+			draftSessionId: "composer-strip-image",
+			onStageAttachments: vi.fn().mockResolvedValue([".ao/attachments/shot.png"]),
+		});
+		fireEvent.paste(field, { clipboardData: clipboardData([png()]) });
+		await userEvent.click(await screen.findByRole("button", { name: "Open image: shot.png" }));
+		expect(within(await screen.findByRole("dialog")).getByRole("img", { name: "shot.png" })).toBeInTheDocument();
+	});
+
+	it("labels an attached file in the strip with its type and size", async () => {
+		const { field } = renderComposer({
+			draftSessionId: "composer-strip-file",
+			onStageAttachments: vi.fn().mockResolvedValue([".ao/attachments/notes.txt"]),
+		});
+		fireEvent.paste(field, { clipboardData: clipboardData([textFile()]) });
+		expect(await screen.findByText("TXT · 5 B")).toBeInTheDocument();
+		expect(screen.getByText("notes.txt")).toBeInTheDocument();
 	});
 
 	it("retains retry attachments while the next draft is typed and removes them after acceptance", async () => {
@@ -2980,7 +3524,8 @@ describe("unavailable states", () => {
 		render(<ChatComposer onSend={vi.fn()} disabled notice={<div data-composer-notice>Another writer</div>} queuedDock={<div>Queued message</div>} approval={<button onClick={approve}>Approve command</button>} />);
 		const notice = screen.getByText("Another writer");
 		expect(notice.previousElementSibling).toHaveAttribute("data-testid", "queued-composer-dock");
-		expect(notice.nextElementSibling?.tagName).toBe("FORM");
+		expect(notice.parentElement).toHaveClass("chat-composer-floating-stack");
+		expect(notice.parentElement?.nextElementSibling?.tagName).toBe("FORM");
 		await userEvent.click(screen.getByRole("button", { name: "Approve command" }));
 		expect(approve).toHaveBeenCalledOnce();
 	});
@@ -3040,21 +3585,94 @@ describe("unavailable states", () => {
 		expect(onInterrupt).not.toHaveBeenCalled();
 	});
 
-	it("explains when a send is blocked by the previous in-flight message", async () => {
-		const onSend = vi.fn().mockImplementation(
-			() => new Promise<void>(() => {
-				/* keep pending */
-			}),
-		);
-		render(<ChatComposer busy onSend={onSend} willQueue />);
+	it("sends a message entered while the previous one is in flight as soon as that one lands", async () => {
+		const onSend = vi.fn().mockResolvedValue(undefined);
+		const view = render(<ChatComposer busy onSend={onSend} willQueue />);
 		const field = screen.getByLabelText("Message the agent");
 
 		await typeInComposer(field, "follow up");
 		await userEvent.keyboard("{Enter}");
 
 		expect(onSend).not.toHaveBeenCalled();
-		expect(screen.getByRole("alert")).toHaveTextContent(/still sending the previous message/i);
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+		expect(field).toHaveTextContent("follow up");
+
+		view.rerender(<ChatComposer onSend={onSend} willQueue />);
+
+		await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
+		expect(onSend).toHaveBeenCalledWith("follow up");
+		await waitFor(() => expect(field.textContent).toBe(""));
 	});
+
+	it("keeps a held message in the box when the previous send is parked as unsent", async () => {
+		const sessionId = "composer-held-behind-parked-send";
+		const onSend = vi.fn().mockResolvedValue(undefined);
+		const view = render(<ChatComposer busy onSend={onSend} willQueue draftSessionId={sessionId} />);
+		const field = screen.getByLabelText("Message the agent");
+
+		await typeInComposer(field, "follow up");
+		await userEvent.keyboard("{Enter}");
+		await waitFor(() => expect(field).toHaveAttribute("contenteditable", "true"));
+		expect(onSend).not.toHaveBeenCalled();
+
+		// Another surface's send gets no answer and moves to the unsent strip.
+		await act(async () => {
+			const lost = prepareChatComposerDelivery(sessionId, {
+				kind: "send",
+				optimistic: true,
+				composerText: "follow up",
+				attachments: [],
+				requestText: "the message that got no answer",
+				clientMessageId: "lost-before-held",
+			});
+			if (!lost.ok) throw new Error("Failed to prepare test delivery");
+			expect(parkChatComposerDelivery(sessionId, "lost-before-held").ok).toBe(true);
+		});
+		view.rerender(<ChatComposer onSend={onSend} willQueue draftSessionId={sessionId} />);
+		await act(async () => {});
+
+		expect(onSend).not.toHaveBeenCalled();
+		expect(field).toHaveTextContent("follow up");
+	});
+
+	it("does not send a held message that was edited before the previous one landed", async () => {
+		const onSend = vi.fn().mockResolvedValue(undefined);
+		const view = render(<ChatComposer busy onSend={onSend} willQueue />);
+		const field = screen.getByLabelText("Message the agent");
+
+		await typeInComposer(field, "follow up");
+		await userEvent.keyboard("{Enter}");
+		await waitFor(() => expect(field).toHaveAttribute("contenteditable", "true"));
+		await typeInComposer(field, " and more");
+
+		view.rerender(<ChatComposer onSend={onSend} willQueue />);
+		await act(async () => {});
+
+		expect(onSend).not.toHaveBeenCalled();
+		expect(field).toHaveTextContent("follow up and more");
+	});
+});
+
+it("keeps oversized excerpt sends in the draft and translates the error", async () => {
+	const sessionId = "composer-excerpt-size-localized";
+	const refs = [{ id: "large", conversationId: "c", messageId: "m", revision: 1, text: "文".repeat(8200), role: "assistant" as const }];
+	writeChatExcerptReferences(sessionId, refs);
+	const onSend = vi.fn();
+	const view = render(<ChatComposer draftSessionId={sessionId} onSend={onSend} />);
+	try {
+		const field = screen.getByLabelText("Message the agent");
+		await typeInComposer(field, "explain this");
+		fireEvent.keyDown(field, { key: "Enter" });
+		expect(await screen.findByRole("alert")).toHaveTextContent("Selected text exceeds 24 KiB");
+		await act(async () => { await appI18n.changeLanguage("fr"); });
+		expect(screen.getByRole("alert")).toHaveTextContent("Le texte sélectionné dépasse 24 Kio");
+		expect(onSend).not.toHaveBeenCalled();
+		expect(readChatSessionDraft(sessionId).composer).toMatchObject({ text: "explain this", excerpts: refs });
+		expect(readChatSessionDraft(sessionId).composer.delivery).toBeUndefined();
+	} finally {
+		view.unmount();
+		await appI18n.changeLanguage("en");
+	}
 });
 
 it("shows restored composer recovery notices and actions in the selected language", async () => {
@@ -3248,6 +3866,46 @@ it.each([
 	expect(screen.getByRole("list", { name: "Attached files" }).querySelector("img"))
 		.toHaveAttribute("src", attachmentURL(assetBaseUrl ?? getApiBaseUrl(), assetSessionId ?? draftSessionId, path));
 	expect(props.onStageAttachments).toHaveBeenCalledOnce();
+});
+
+it.each([
+	{ destination: "local", messageByteLimit: undefined, accepts: true },
+	{ destination: "cloud", messageByteLimit: CLOUD_CHAT_MESSAGE_BYTES, accepts: false },
+].flatMap(destination => ["excerpt", "file"].map(annotation => ({ ...destination, annotation }))))(
+	"uses the $destination budget for a 70 KiB question with a captured $annotation", async ({ destination, messageByteLimit, accepts, annotation }) => {
+		const sessionId = `budget-${destination}-${annotation}`;
+		const text = "q".repeat(70 * 1024);
+		writeChatComposerText(sessionId, text);
+		if (annotation === "excerpt") writeChatExcerptReferences(sessionId, EXCERPTS);
+		else writeChatFileReferences(sessionId, [captureFileReference({ path: "code.ts", side: "file", line: 1, endLine: 1, lines: [{ kind: "context", oldNo: 1, newNo: 1, text: "code();" }] }, sessionId)]);
+		const onSend = vi.fn().mockResolvedValue(undefined);
+		render(<ChatComposer draftSessionId={sessionId} onSend={onSend} messageByteLimit={messageByteLimit} fileReferencesEnabled />);
+		fireEvent.keyDown(screen.getByLabelText("Message the agent"), { key: "Enter" });
+		if (accepts) {
+			await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
+			expect(onSend.mock.calls[0][0]).toBe(text);
+		} else {
+			await screen.findByText(appI18n.t("chat.draft.excerptMessageLimit"));
+			expect(onSend).not.toHaveBeenCalled();
+			expect(readChatSessionDraft(sessionId).composer.text).toBe(text);
+		}
+	},
+);
+
+it("keeps a frozen retry unchanged after the destination budget is lowered", async () => {
+	const sessionId = "budget-frozen-retry";
+	const text = "q".repeat(70 * 1024);
+	writeChatComposerText(sessionId, text);
+	writeChatExcerptReferences(sessionId, EXCERPTS);
+	prepareChatComposerDelivery(sessionId, { kind: "send", composerText: text, requestText: text, attachments: [], excerpts: EXCERPTS, clientMessageId: "frozen-budget-receipt" });
+	const onSend = vi.fn().mockResolvedValue(undefined);
+	const frozen = structuredClone(readChatSessionDraft(sessionId).composer.delivery);
+	render(<ChatComposer parkUnsentSends={false} draftSessionId={sessionId} onSend={onSend} messageByteLimit={CLOUD_CHAT_MESSAGE_BYTES} />);
+	await userEvent.click(await screen.findByRole("button", { name: "Retry message safely" }));
+	await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
+	expect(onSend.mock.calls[0][0]).toBe(frozen!.requestText);
+	expect(onSend.mock.calls[0][2]).toBe(frozen!.clientMessageId);
+	expect(onSend.mock.calls[0][4]).toEqual(frozen!.excerpts);
 });
 
 it("keeps cloud captures in shared drafts through reload and retries with the same delivery", async () => {
@@ -3528,5 +4186,212 @@ describe("unsent message strip", () => {
 		await waitFor(() => expect(screen.queryByTestId("unsent-message-strip")).not.toBeInTheDocument());
 		expect(readChatSessionDraft("unsent-observed").unsent).toBeUndefined();
 		expect(onSend).not.toHaveBeenCalled();
+	});
+});
+
+describe("queue hint while a send waits for its turn", () => {
+	const QUEUED = "Next message you send will be queued";
+
+	/** Every distinct placeholder state the box draws from now on, in order. */
+	function watchPlaceholder(field: HTMLElement) {
+		const drawn: (string | null)[] = [drawnPlaceholder(field)];
+		const note = () => {
+			const now = drawnPlaceholder(field);
+			if (drawn.at(-1) !== now) drawn.push(now);
+		};
+		const observer = new MutationObserver(note);
+		observer.observe(field.parentElement!, { subtree: true, childList: true, characterData: true, attributes: true });
+		return () => {
+			note();
+			observer.disconnect();
+			return drawn;
+		};
+	}
+
+	it("draws the queue hint from the frame a send clears the box until its turn ends, never the old suggestion or the idle hint", async () => {
+		const sessionId = "composer-queue-hint-through-send";
+		const pending = deferred<void>();
+		const onSend = vi.fn(() => pending.promise);
+		const props = { draftSessionId: sessionId, onSend };
+		const view = render(<ChatComposer {...props} promptSuggestion={{ id: "before", text: "Run the tests" }} />);
+		const field = screen.getByLabelText("Message the agent") as HTMLElement;
+		expect(drawnPlaceholder(field)).toBe("suggestion: Run the tests");
+		await typeInComposer(field, "Ship it");
+		expect(drawnPlaceholder(field)).toBeNull();
+
+		const stop = watchPlaceholder(field);
+		fireEvent.keyDown(field, { key: "Enter" });
+		await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
+		// The surface has not heard of the send yet: it still offers the suggestion
+		// and has no turn to queue behind.
+		await waitFor(() => expect(drawnPlaceholder(field)).toBe(QUEUED));
+		expect(field.textContent).toBe("");
+		expect(field).toHaveAttribute("aria-placeholder", QUEUED);
+
+		// A task later the surface is busy with the send and has its echo.
+		view.rerender(<ChatComposer {...props} busy sendPending willQueue />);
+		expect(drawnPlaceholder(field)).toBe(QUEUED);
+
+		// The daemon accepts before the snapshot holds the turn.
+		await act(async () => pending.resolve());
+		await waitFor(() => expect(readChatSessionDraft(sessionId).composer.delivery).toBeUndefined());
+		// The surface's echo (and then the running turn) still says a next message queues.
+		view.rerender(<ChatComposer {...props} willQueue />);
+		await waitFor(() => expect(field).toHaveAttribute("contenteditable", "true"));
+		expect(drawnPlaceholder(field)).toBe(QUEUED);
+		expect(stop()).toEqual([null, QUEUED]);
+
+		// The turn finished: idle again, with the suggestion for the new turn.
+		view.rerender(<ChatComposer {...props} promptSuggestion={{ id: "after", text: "Open a PR" }} />);
+		await waitFor(() => expect(drawnPlaceholder(field)).toBe("suggestion: Open a PR"));
+		view.rerender(<ChatComposer {...props} />);
+		await waitFor(() => expect(drawnPlaceholder(field)).toBe("Ask anything, / for skills, @ for context"));
+		expect(field).toHaveAttribute("aria-placeholder", "Ask anything, / for skills, @ for context");
+	});
+
+	it("draws the queue hint from the frame a memory-only send clears the box", async () => {
+		const pending = deferred<void>();
+		const onSend = vi.fn(() => pending.promise);
+		render(<ChatComposer onSend={onSend} promptSuggestion={{ id: "before", text: "Run the tests" }} />);
+		const field = screen.getByLabelText("Message the agent") as HTMLElement;
+		await typeInComposer(field, "Ship it");
+
+		const stop = watchPlaceholder(field);
+		fireEvent.keyDown(field, { key: "Enter" });
+		await waitFor(() => expect(onSend).toHaveBeenCalledWith("Ship it"));
+		await waitFor(() => expect(drawnPlaceholder(field)).toBe(QUEUED));
+		expect(stop()).toEqual([null, QUEUED]);
+		// With no surface here to report the echo or withdraw the suggestion, the box
+		// offers it again once the send is answered: the hint does not stick.
+		await act(async () => pending.resolve());
+		await waitFor(() => expect(drawnPlaceholder(field)).toBe("suggestion: Run the tests"));
+	});
+
+	it("drops the queue hint when the send fails, with the draft back and nothing held over", async () => {
+		const sessionId = "composer-queue-hint-failed-send";
+		let rejectSend!: (error: unknown) => void;
+		const pending = new Promise<void>((_resolve, reject) => { rejectSend = reject; });
+		const onSend = vi.fn().mockReturnValueOnce(pending);
+		const suggestion = { id: "before", text: "Run the tests" };
+		render(<ChatComposer draftSessionId={sessionId} onSend={onSend} promptSuggestion={suggestion} />);
+		const field = screen.getByLabelText("Message the agent") as HTMLElement;
+		await typeInComposer(field, "Ship it");
+
+		const stop = watchPlaceholder(field);
+		fireEvent.keyDown(field, { key: "Enter" });
+		await waitFor(() => expect(drawnPlaceholder(field)).toBe(QUEUED));
+		await act(async () => rejectSend({ code: "CHAT_RESUME_FAILED", message: "Could not resume" }));
+
+		await waitFor(() => expect(field).toHaveTextContent("Ship it"));
+		expect(stop()).toEqual([null, QUEUED, null]);
+		expect(field).toHaveAttribute("aria-placeholder", "Ask anything, / for skills, @ for context");
+		// Nothing was sent, so emptying the box offers the earlier suggestion again.
+		act(() => clearLexicalEditor(field));
+		await waitFor(() => expect(drawnPlaceholder(field)).toBe("suggestion: Run the tests"));
+	});
+
+	it("returns to idle as soon as nothing is left to queue behind", async () => {
+		const sessionId = "composer-queue-hint-fast-finish";
+		const onSend = vi.fn().mockResolvedValue(undefined);
+		const props = { draftSessionId: sessionId, onSend };
+		const view = render(<ChatComposer {...props} promptSuggestion={{ id: "before", text: "Run the tests" }} />);
+		const field = screen.getByLabelText("Message the agent") as HTMLElement;
+		await typeInComposer(field, "Ship it");
+		fireEvent.keyDown(field, { key: "Enter" });
+		await waitFor(() => expect(readChatSessionDraft(sessionId).composer.delivery).toBeUndefined());
+		// Accepted and finished before the composer saw a running turn: the
+		// surface reports nothing to queue behind, so the box is idle at once.
+		view.rerender(<ChatComposer {...props} />);
+		await waitFor(() => expect(drawnPlaceholder(field)).toBe("Ask anything, / for skills, @ for context"));
+	});
+
+	it("previews restored staged images from assetSessionId and skips bogus URLs when assetSessionId is empty", () => {
+		const draftId = "new-chat:local";
+		writeChatAttachments(draftId, [{
+			id: "att-1",
+			path: ".ao/attachments/attachment-1.png",
+			name: "attachment-1.png",
+			mimeType: "image/png",
+			bytes: 123,
+		}]);
+
+		const view = render(
+			<ChatComposer
+				draftSessionId={draftId}
+				assetSessionId=""
+				assetBaseUrl="http://127.0.0.1:4000"
+				onSend={vi.fn()}
+			/>,
+		);
+		expect(view.container.querySelector("img")).toBeNull();
+
+		view.rerender(
+			<ChatComposer
+				draftSessionId={draftId}
+				assetSessionId="proj-1-42"
+				assetBaseUrl="http://127.0.0.1:4000"
+				onSend={vi.fn()}
+			/>,
+		);
+		const img = view.container.querySelector("img");
+		expect(img).not.toBeNull();
+		expect(img?.getAttribute("src")).toBe(
+			"http://127.0.0.1:4000/api/v1/sessions/proj-1-42/preview/files/.ao/attachments/attachment-1.png",
+		);
+	});
+
+	it("syncs --composer-float-height on [data-composer-placement] via ResizeObserver and clears it on unmount", () => {
+		const originalResizeObserver = window.ResizeObserver;
+		const observers: Array<{ target?: Element; callback: ResizeObserverCallback; disconnected: boolean }> = [];
+		class StubResizeObserver {
+			record: { target?: Element; callback: ResizeObserverCallback; disconnected: boolean };
+			constructor(callback: ResizeObserverCallback) {
+				this.record = { callback, disconnected: false };
+				observers.push(this.record);
+			}
+			observe(target: Element) { this.record.target = target; }
+			unobserve() {}
+			disconnect() { this.record.disconnected = true; }
+		}
+		window.ResizeObserver = StubResizeObserver as unknown as typeof ResizeObserver;
+		let stackHeight = 31.2;
+		const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+			if (this.classList.contains("chat-composer-floating-stack")) {
+				return { width: 600, height: stackHeight, top: 0, left: 0, right: 600, bottom: stackHeight, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+			}
+			return { width: 0, height: 0, top: 0, left: 0, right: 0, bottom: 0, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+		});
+
+		try {
+			const view = render(
+				<div data-composer-placement="dock">
+					<ChatComposer onSend={vi.fn()} notice={<div className="chat-composer-tasks">Running</div>} />
+				</div>,
+			);
+			const placement = view.container.querySelector<HTMLElement>("[data-composer-placement='dock']")!;
+			const stack = view.container.querySelector<HTMLElement>(".chat-composer-floating-stack")!;
+			const observer = observers.find((entry) => entry.target === stack);
+			expect(observer).toBeDefined();
+			expect(placement.style.getPropertyValue("--composer-float-height")).toBe("32px");
+
+			stackHeight = 84;
+			act(() => { observer!.callback([], {} as ResizeObserver); });
+			expect(placement.style.getPropertyValue("--composer-float-height")).toBe("84px");
+
+			stackHeight = 0;
+			act(() => { observer!.callback([], {} as ResizeObserver); });
+			expect(placement.style.getPropertyValue("--composer-float-height")).toBe("");
+
+			stackHeight = 48;
+			act(() => { observer!.callback([], {} as ResizeObserver); });
+			expect(placement.style.getPropertyValue("--composer-float-height")).toBe("48px");
+
+			view.rerender(<div data-composer-placement="dock" />);
+			expect(observer!.disconnected).toBe(true);
+			expect(placement.style.getPropertyValue("--composer-float-height")).toBe("");
+		} finally {
+			rectSpy.mockRestore();
+			window.ResizeObserver = originalResizeObserver;
+		}
 	});
 });

@@ -104,11 +104,21 @@ describe("macOS differential update policy", () => {
   afterEach(() => { restorePlatform(); vi.restoreAllMocks(); });
   const nightly: UpdateSettings = { enabled: true, channel: "nightly", nightlyAck: true, feature: null, macDifferentialUpdates: true };
 
+  it.each([["win32", false], ["linux", true]] as const)("starts %s with differential download disabled=%s", async (platform, disabled) => {
+    const restore = stubProcess(platform, process.execPath);
+    try {
+      const { autoUpdater } = await importAutoUpdater(nightly);
+      // Linux feeds never carry blockMapSize (scripts/feed.mjs), so the
+      // AppImage differential path can only fail; Windows uses its sidecar.
+      expect(autoUpdater.disableDifferentialDownload).toBe(disabled);
+    } finally { restore(); }
+  });
+
   it.each(["win32", "linux"] as const)("preserves %s differential policy across updater operations", async platform => {
     const restore = stubProcess(platform, process.execPath);
     try {
       const { module, autoUpdater } = await importAutoUpdater(nightly);
-      expect(autoUpdater.disableDifferentialDownload).toBe(false);
+      expect(autoUpdater.disableDifferentialDownload).toBe(platform === "linux");
       for (const disabled of [false, true]) {
         autoUpdater.disableDifferentialDownload = disabled;
         await module.setMacDifferentialUpdates(stateDir, true);
@@ -258,7 +268,7 @@ describe("macOS differential update policy", () => {
       ]),
     );
     expect(telemetryMessages().at(-1)?.payload).toMatchObject({
-      event: "ao.renderer.update_downloaded",
+      event: "ao.updates.downloaded",
       transfer_mode: "differential",
       fallback: true,
       transferred_bytes: 250,
@@ -715,6 +725,40 @@ describe("startAutoUpdates", () => {
     expect(autoUpdater.checkForUpdates).toHaveBeenCalledTimes(2);
   });
 
+  it.each(["manual", "automatic"])("uses exact-tag stable notes for %s checks", async (trigger) => {
+    const original = Object.getOwnPropertyDescriptor(process, "resourcesPath");
+    const resourcesPath = mkdtempSync(nodePath.join(os.tmpdir(), "ao-stable-feed-"));
+    writeFileSync(nodePath.join(resourcesPath, "app-update.yml"),
+      "provider: github\nowner: OrchestratorInc\nrepo: agent-orchestrator\n");
+    Object.defineProperty(process, "resourcesPath", { configurable: true, value: resourcesPath });
+    try {
+      const { module, autoUpdater } = await importAutoUpdater();
+      if (trigger === "manual") await module.checkForUpdatesNow(stateDir);
+      else await module.startAutoUpdates(stateDir);
+      expect(autoUpdater.setFeedURL).toHaveBeenNthCalledWith(1, {
+        provider: "custom", updateProvider: expect.any(Function),
+        owner: "OrchestratorInc", repo: "agent-orchestrator",
+      });
+      expect(autoUpdater.setFeedURL).toHaveBeenCalledTimes(1);
+      expect(autoUpdater.allowPrerelease).toBe(false);
+      expect(autoUpdater.checkForUpdates).toHaveBeenCalledTimes(1);
+      for (const settings of [
+        { channel: "nightly", feature: null },
+        { channel: "latest", feature: { pr: 123 } },
+      ] satisfies Pick<UpdateSettings, "channel" | "feature">[]) {
+        module.configureFeed(settings);
+        expect(autoUpdater.setFeedURL).toHaveBeenLastCalledWith({
+          provider: "github", owner: "OrchestratorInc", repo: "agent-orchestrator",
+        });
+        expect(autoUpdater.allowPrerelease).toBe(true);
+      }
+    } finally {
+      if (original) Object.defineProperty(process, "resourcesPath", original);
+      else Reflect.deleteProperty(process, "resourcesPath");
+      rmSync(resourcesPath, { recursive: true, force: true });
+    }
+  });
+
   it("manual nightly checks resolve the newest completed release without the Atom feed", async () => {
     const platformManifest =
       process.platform === "darwin"
@@ -778,14 +822,14 @@ describe("startAutoUpdates", () => {
         "https://api.github.com/repos/Untrivial-ai/agent-orchestrator/releases?per_page=100",
         expect.objectContaining({ signal: expect.any(AbortSignal) }),
       );
-      expect(autoUpdater.setFeedURL).toHaveBeenNthCalledWith(1, {
+      expect(autoUpdater.setFeedURL).toHaveBeenNthCalledWith(2, {
         provider: "generic",
         url: "https://github.com/Untrivial-ai/agent-orchestrator/releases/download/v1.0.1-nightly.202608231517",
         channel: "nightly",
         useMultipleRangeRequest: false,
       });
       expect(autoUpdater.checkForUpdates).toHaveBeenCalledTimes(1);
-      expect(autoUpdater.setFeedURL).toHaveBeenNthCalledWith(2, {
+      expect(autoUpdater.setFeedURL).toHaveBeenNthCalledWith(3, {
         provider: "github",
         owner: "Untrivial-ai",
         repo: "agent-orchestrator",
@@ -855,7 +899,7 @@ describe("startAutoUpdates", () => {
       // The user still learns an update exists, from what discovery already found.
       expect(statusMessages().at(-1)?.payload).toMatchObject({
         state: "available",
-        version: "v1.0.1-nightly.202608231517",
+        version: "1.0.1-nightly.202608231517",
       });
     } finally {
       if (originalResourcesPath) {
@@ -930,7 +974,7 @@ describe("startAutoUpdates", () => {
         "https://api.github.com/repos/Untrivial-ai/agent-orchestrator/releases?per_page=100",
         expect.objectContaining({ signal: expect.any(AbortSignal) }),
       );
-      expect(autoUpdater.setFeedURL).toHaveBeenNthCalledWith(1, {
+      expect(autoUpdater.setFeedURL).toHaveBeenNthCalledWith(2, {
         provider: "generic",
         url: "https://github.com/Untrivial-ai/agent-orchestrator/releases/download/v1.0.1-nightly.202608231517",
         channel: "nightly",
@@ -942,7 +986,7 @@ describe("startAutoUpdates", () => {
         expect.any(String),
         expect.objectContaining({ headers: expect.objectContaining({ "If-None-Match": '"release-v1"' }) }),
       );
-      expect(autoUpdater.setFeedURL).toHaveBeenNthCalledWith(3, expect.objectContaining({
+      expect(autoUpdater.setFeedURL).toHaveBeenNthCalledWith(5, expect.objectContaining({
         url: "https://github.com/Untrivial-ai/agent-orchestrator/releases/download/v1.0.1-nightly.202608231517",
       }));
       fetchMock.mockResolvedValueOnce(new Response(JSON.stringify([{
@@ -950,11 +994,11 @@ describe("startAutoUpdates", () => {
         assets: [{ name: platformManifest }],
       }]), { status: 200, headers: { etag: '"release-v2"' } }));
       await module.checkForUpdatesNow(stateDir);
-      expect(autoUpdater.setFeedURL).toHaveBeenNthCalledWith(5, expect.objectContaining({
+      expect(autoUpdater.setFeedURL).toHaveBeenNthCalledWith(8, expect.objectContaining({
         url: "https://github.com/Untrivial-ai/agent-orchestrator/releases/download/v1.0.2-nightly.202608241000",
       }));
       expect(autoUpdater.checkForUpdates).toHaveBeenCalledTimes(3);
-      expect(autoUpdater.setFeedURL).toHaveBeenNthCalledWith(2, {
+      expect(autoUpdater.setFeedURL).toHaveBeenNthCalledWith(3, {
         provider: "github",
         owner: "Untrivial-ai",
         repo: "agent-orchestrator",
@@ -1006,7 +1050,7 @@ describe("startAutoUpdates", () => {
     );
 
     try {
-      const { module, updaterEvents, statusMessages } = await importAutoUpdater({
+      const { module, autoUpdater, updaterEvents, statusMessages } = await importAutoUpdater({
         enabled: false,
         channel: "nightly",
         nightlyAck: true,
@@ -1021,6 +1065,26 @@ describe("startAutoUpdates", () => {
         state: "available",
         releaseNotes: "- Stopped the re-stage loop\n- Rebuilt the Updates page",
       });
+
+      // No nightly was staged. A stable lookup with no verified notes must not
+      // reuse the direct prerelease provider's cached notes.
+      autoUpdater.checkForUpdates.mockImplementationOnce(async () => {
+        updaterEvents.get("update-available")?.({ version: "1.0.1" });
+        return { isUpdateAvailable: true, updateInfo: { version: "1.0.1" } };
+      });
+      await module.checkForUpdatesNow(stateDir, { settings: {
+        enabled: false, channel: "latest", nightlyAck: false, feature: null,
+      } });
+      expect(module.getUpdateStatus()).toMatchObject({ state: "available", version: "1.0.1" });
+      expect(module.getUpdateStatus()).not.toHaveProperty("releaseNotes");
+
+      // Background stable checks must also forget the old nightly offer.
+      autoUpdater.checkForUpdates.mockImplementationOnce(async () => {
+        updaterEvents.get("checking-for-update")?.();
+        return { isUpdateAvailable: false, updateInfo: { version: "1.0.0" } };
+      });
+      await module.startAutoUpdates(stateDir);
+      expect(module.getUpdateStatus()).toMatchObject({ state: "not-available" });
     } finally {
       if (originalResourcesPath) {
         Object.defineProperty(process, "resourcesPath", originalResourcesPath);
@@ -1087,7 +1151,7 @@ describe("startAutoUpdates", () => {
 
       await module.startAutoUpdates(stateDir);
 
-      expect(autoUpdater.setFeedURL).toHaveBeenNthCalledWith(1, {
+      expect(autoUpdater.setFeedURL).toHaveBeenNthCalledWith(2, {
         provider: "generic",
         url: "https://github.com/Untrivial-ai/agent-orchestrator/releases/download/v1.0.1-nightly.202608231517",
         channel: "nightly",
@@ -1095,7 +1159,7 @@ describe("startAutoUpdates", () => {
       });
       expect(autoUpdater.checkForUpdates).toHaveBeenCalledTimes(1);
       // Later background checks start from the normal provider again.
-      expect(autoUpdater.setFeedURL).toHaveBeenNthCalledWith(2, {
+      expect(autoUpdater.setFeedURL).toHaveBeenNthCalledWith(3, {
         provider: "github",
         owner: "Untrivial-ai",
         repo: "agent-orchestrator",
@@ -1169,14 +1233,14 @@ describe("startAutoUpdates", () => {
 
       await module.startAutoUpdates(stateDir);
 
-      expect(autoUpdater.setFeedURL).toHaveBeenNthCalledWith(1, {
+      expect(autoUpdater.setFeedURL).toHaveBeenNthCalledWith(2, {
         provider: "generic",
         url: "https://github.com/Untrivial-ai/agent-orchestrator/releases/download/v1.0.0-pr4473.202608271542",
         channel: "pr4473",
         useMultipleRangeRequest: false,
       });
       expect(autoUpdater.checkForUpdates).toHaveBeenCalledTimes(1);
-      expect(autoUpdater.setFeedURL).toHaveBeenNthCalledWith(2, {
+      expect(autoUpdater.setFeedURL).toHaveBeenNthCalledWith(3, {
         provider: "github",
         owner: "Untrivial-ai",
         repo: "agent-orchestrator",
@@ -1356,7 +1420,7 @@ describe("startAutoUpdates", () => {
     // the signal.
     expect(telemetryMessages().map((m) => m.payload)).toEqual([
       {
-        event: "ao.renderer.update_failed",
+        event: "ao.updates.failed",
         phase: "check",
         trigger: "automatic",
         error_category: "unknown",
@@ -1765,7 +1829,7 @@ describe("startAutoUpdates", () => {
     expect(statusMessages()).toEqual([]);
     expect(telemetryMessages().map((m) => m.payload)).toEqual([
       {
-        event: "ao.renderer.update_failed",
+        event: "ao.updates.failed",
         phase: "check",
         trigger: "automatic",
         error_category: "unknown",
@@ -2877,6 +2941,62 @@ describe("startAutoUpdates", () => {
     expect(h.autoUpdater.httpExecutor.request).toBe(originalRequest);
     expect(h.autoUpdater.checkForUpdates).toHaveBeenCalledTimes(2);
     expect(h.module.getUpdateStatus()).toMatchObject({ state: "not-available", requestId: "retry" });
+  });
+
+  it.each([true, false])("reports the updater's own error for a check only when it did not hit the deadline (deadline: %s)", async (deadline) => {
+    vi.useFakeTimers();
+    const h = await importAutoUpdater();
+    const { setMainErrorSink, resetMainErrorCaptureForTests } = await import("./main-error-capture");
+    const sink = vi.fn(); setMainErrorSink(sink);
+    try {
+      const feedError = () => Object.assign(new Error("Cannot parse releases feed"), { code: "ERR_UPDATER_INVALID_RELEASE_FEED" });
+      h.autoUpdater.httpExecutor.request.mockImplementation(async (_options, token) => token!.createPromise<string>(() => {}));
+      h.autoUpdater.checkForUpdates.mockImplementationOnce(async () => {
+        h.updaterEvents.get("checking-for-update")?.();
+        try {
+          if (!deadline) throw feedError();
+          await h.autoUpdater.httpExecutor.request({});
+        } catch {
+          // electron-updater emits its wrapped error, then rejects the check.
+          h.updaterEvents.get("error")?.(feedError());
+          throw feedError();
+        }
+      });
+      const checking = h.module.startAutoUpdates(stateDir);
+      await vi.advanceTimersByTimeAsync(60_000);
+      await checking;
+      const reported = sink.mock.calls.filter(([capture]) => capture.category === "update");
+      if (deadline) expect(reported).toHaveLength(0);
+      else expect(reported.length).toBeGreaterThan(0);
+    } finally { resetMainErrorCaptureForTests(); }
+  });
+
+  it("still reports install and staging failures while a timed-out check settles", async () => {
+    vi.useFakeTimers();
+    const h = await importAutoUpdater();
+    const { setMainErrorSink, resetMainErrorCaptureForTests } = await import("./main-error-capture");
+    const sink = vi.fn(); setMainErrorSink(sink);
+    try {
+      h.autoUpdater.httpExecutor.request.mockImplementation(async (_options, token) => token!.createPromise<string>(() => {}));
+      h.autoUpdater.checkForUpdates.mockImplementationOnce(async () => {
+        h.updaterEvents.get("checking-for-update")?.();
+        try {
+          await h.autoUpdater.httpExecutor.request({});
+        } catch (err) {
+          // Unrelated install and staging errors land inside the settle window.
+          h.module.reportUpdateFailure(new Error("native staging failed"), "install", "stage");
+          h.module.reportUpdateFailure(new Error("install failed"), "install");
+          h.module.reportUpdateFailure(new Error("cancelled check"), "check");
+          h.module.reportUpdateFailure(new Error("cancelled return check"), "return");
+          throw err;
+        }
+      });
+      const checking = h.module.startAutoUpdates(stateDir);
+      await vi.advanceTimersByTimeAsync(60_000);
+      await checking;
+      const reported = sink.mock.calls.filter(([capture]) => capture.category === "update");
+      expect(reported.map(([capture]) => capture.reason)).toEqual(["stage", "install"]);
+    } finally { resetMainErrorCaptureForTests(); }
   });
 
   it("clears the check deadline before an automatic download continues", async () => {
@@ -4556,21 +4676,17 @@ describe("channel downgrade safety", () => {
     expect(h.module.getUpdateStatus().state).toBe("not-available");
   });
 
-  it("keeps first-run nightly on nightly when automatic downloads are declined", async () => {
-    const h = await importAutoUpdater(stable, { version: running });
-    h.dialog.showMessageBox.mockResolvedValue({ response: 1 });
+  it("silently saves Stable with automatic downloads on for a first-run stable install", async () => {
+    const h = await importAutoUpdater(stable, { version: "0.13.0" });
     await h.module.ensureUpdatePrefs(stateDir);
-    expect(h.writeUpdateSettings).toHaveBeenCalledWith(stateDir, nightly);
+    expect(h.dialog.showMessageBox).not.toHaveBeenCalled();
+    expect(h.writeUpdateSettings).toHaveBeenCalledWith(stateDir, { ...stable, enabled: true });
   });
 
-  it("preselects nightly for the first-run channel choice on a nightly install", async () => {
+  it("silently keeps a first-run nightly install on Nightly with automatic downloads on", async () => {
     const h = await importAutoUpdater(stable, { version: running });
-    h.dialog.showMessageBox
-      .mockResolvedValueOnce({ response: 0 })
-      .mockResolvedValueOnce({ response: 1 })
-      .mockResolvedValueOnce({ response: 0 });
     await h.module.ensureUpdatePrefs(stateDir);
-    expect(h.dialog.showMessageBox.mock.calls[1]?.[0]).toMatchObject({ defaultId: 1, cancelId: 1 });
+    expect(h.dialog.showMessageBox).not.toHaveBeenCalled();
     expect(h.writeUpdateSettings).toHaveBeenCalledWith(stateDir, { ...nightly, enabled: true });
   });
 
@@ -5445,7 +5561,7 @@ describe("disk preflight refusal (#6607)", () => {
       expect(module.getUpdateStatus()).toMatchObject({
         state: "error",
         message: DISK_MESSAGE,
-        version: "v1.0.1-nightly.202608231517",
+        version: "1.0.1-nightly.202608231517",
       });
     } finally {
       if (originalResourcesPath) Object.defineProperty(process, "resourcesPath", originalResourcesPath);
@@ -5527,5 +5643,11 @@ it("keeps expected update outages out of handled captures and reports genuine fa
     expect(sink).toHaveBeenCalledWith(expect.objectContaining({ category: "update", reason: "stage", detail: "kind:invalid-signature" }));
     module.reportUpdateFailure(new Error("unexpected staging failure"), "install");
     expect(sink).toHaveBeenCalledTimes(2);
+    expect(sink).toHaveBeenLastCalledWith(expect.objectContaining({ detail: "kind:other" }));
+    module.reportUpdateFailure(Object.assign(new Error("updater request failed"), { statusCode: 403 }), "check");
+    expect(sink).toHaveBeenLastCalledWith(expect.objectContaining({ category: "update", reason: "check", detail: "code:403:http_error" }));
+    // The deadline error rethrown after a timed-out check is a timeout.
+    module.reportUpdateFailure(new Error("Update check timed out. The update service did not respond in time. Try again."), "check");
+    expect(sink).toHaveBeenCalledTimes(3);
   } finally { resetMainErrorCaptureForTests(); }
 });

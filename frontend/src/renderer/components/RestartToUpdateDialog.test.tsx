@@ -2,13 +2,15 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
 import { RestartToUpdateDialog } from "./RestartToUpdateDialog";
+import { AppBrowserLinkContext } from "./AppLink";
 import { useUiStore } from "../stores/ui-store";
 import { TooltipProvider } from "./ui/tooltip";
 import type { UpdateStatus } from "../../main/update-settings";
 import { appI18n } from "../i18n";
 
-const { updInstall, updRelaunch, updGetStatus, updOnStatus, workspaceData } = vi.hoisted(() => ({
+const { updInstall, updRelaunch, updGetStatus, updOnStatus, openExternal, workspaceData } = vi.hoisted(() => ({
 	updInstall: vi.fn(),
+	openExternal: vi.fn(),
 	updRelaunch: vi.fn(),
 	updGetStatus: vi.fn(),
 	updOnStatus: vi.fn(),
@@ -16,7 +18,10 @@ const { updInstall, updRelaunch, updGetStatus, updOnStatus, workspaceData } = vi
 }));
 
 vi.mock("../lib/bridge", () => ({
-	aoBridge: { updates: { getStatus: updGetStatus, install: updInstall, relaunch: updRelaunch, onStatus: updOnStatus } },
+	aoBridge: {
+		app: { openExternal },
+		updates: { getStatus: updGetStatus, install: updInstall, relaunch: updRelaunch, onStatus: updOnStatus },
+	},
 }));
 vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useWorkspaceQuery: () => ({ data: workspaceData.current }),
@@ -44,7 +49,8 @@ function renderDialog(status: UpdateStatus) {
 }
 
 beforeEach(() => {
-	for (const m of [updInstall, updRelaunch, updGetStatus, updOnStatus]) m.mockReset();
+	for (const m of [updInstall, updRelaunch, updGetStatus, updOnStatus, openExternal]) m.mockReset();
+	openExternal.mockResolvedValue(undefined);
 	updOnStatus.mockReturnValue(() => undefined);
 	workspaceData.current = [];
 	useUiStore.setState({ updateInstallPromptOpen: false });
@@ -69,7 +75,7 @@ it("shows what the build changes", async () => {
 	const expected = new Intl.DateTimeFormat("en", { month: "short", day: "numeric" }).format(
 		new Date(Date.UTC(2026, 8, 2, 17, 13)),
 	);
-	expect(screen.getByText(`Nightly 0.12.11 · ${expected}`)).toBeVisible();
+	expect(screen.getByText(`Nightly 0.12.11 · ${expected} is ready. It also installs when you quit.`)).toBeVisible();
 	expect(screen.queryByText(/Leave Orchestrator closed until it reopens/)).toBeNull();
 });
 
@@ -166,6 +172,43 @@ it("links the generated nightly comparison without allowing arbitrary compare UR
 	expect(screen.queryByRole("link", { name: "another comparison" })).toBeNull();
 });
 
+it("opens release-note links in the system browser, never the Orchestrator Browser", async () => {
+	useUiStore.setState({ updateInstallPromptOpen: true });
+	const comparisonUrl = "https://github.com/Untrivial-ai/agent-orchestrator/compare/v0.14.10...v0.14.11-nightly.202611120300";
+	const commitUrl = "https://github.com/Untrivial-ai/agent-orchestrator/commit/4d7c9cf";
+	const openInAo = vi.fn();
+	updGetStatus.mockResolvedValue({
+		state: "downloaded",
+		version: "0.14.11-nightly.202611120300",
+		releaseNotes: [
+			"**Changes in this nightly**",
+			"",
+			`- 2 more linked changes are included in the [full comparison](${comparisonUrl}).`,
+			"",
+			"**Build details**",
+			"",
+			`- Commit: [4d7c9cf](${commitUrl})`,
+		].join("\n"),
+	});
+	render(
+		<TooltipProvider>
+			<AppBrowserLinkContext.Provider value={openInAo}>
+				<RestartToUpdateDialog />
+			</AppBrowserLinkContext.Provider>
+		</TooltipProvider>,
+	);
+
+	const comparison = await screen.findByRole("link", { name: "full comparison" });
+	expect(fireEvent.click(comparison)).toBe(false);
+	expect(fireEvent.click(screen.getByRole("link", { name: "4d7c9cf" }), { metaKey: true })).toBe(false);
+	const middle = new MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 });
+	fireEvent(comparison, middle);
+	expect(middle.defaultPrevented).toBe(true);
+
+	expect(openExternal.mock.calls).toEqual([[comparisonUrl], [commitUrl], [comparisonUrl]]);
+	expect(openInAo).not.toHaveBeenCalled();
+});
+
 it("renders the nightly build date from the UTC instant", async () => {
 	// The stamp 202609070300 encodes 03:00 UTC. Near the UTC day boundary the
 	// date-only dialog label must show the device-local calendar day of the
@@ -177,7 +220,7 @@ it("renders the nightly build date from the UTC instant", async () => {
 	const expected = new Intl.DateTimeFormat("en", { month: "short", day: "numeric" }).format(
 		new Date(Date.UTC(2026, 8, 7, 3, 0)),
 	);
-	expect(await screen.findByText(`Nightly 0.12.11 · ${expected}`)).toBeVisible();
+	expect(await screen.findByText(`Nightly 0.12.11 · ${expected} is ready. It also installs when you quit.`)).toBeVisible();
 });
 
 it("names the sessions that would lose a turn and waits for confirmation", async () => {
@@ -188,13 +231,13 @@ it("names the sessions that would lose a turn and waits for confirmation", async
 	renderDialog({ state: "downloaded", version: "1.2.3" });
 
 	const warning = await screen.findByTestId("restart-sessions-warning");
-	expect(warning).toHaveTextContent("1 chat session will lose its current turn");
+	expect(warning).toHaveTextContent("1 chat will stop mid-turn");
 	expect(warning).toHaveTextContent("agent-orchestrator · Fix the updater");
 	// The TUI session survives a quit, so naming it would be crying wolf.
 	expect(warning).not.toHaveTextContent("Terminal one");
 
 	expect(updInstall).not.toHaveBeenCalled();
-	await userEvent.click(screen.getByRole("button", { name: "Restart & install" }));
+	await userEvent.click(screen.getByRole("button", { name: "Restart" }));
 	expect(updInstall).toHaveBeenCalledTimes(1);
 });
 
@@ -223,7 +266,7 @@ it.each([false, undefined])(
 		renderDialog({ state: "downloaded", version: "1.2.3" });
 
 		const warning = await screen.findByTestId("restart-sessions-warning");
-		expect(warning).toHaveTextContent("1 chat session will lose its current turn");
+		expect(warning).toHaveTextContent("1 chat will stop mid-turn");
 		expect(warning).toHaveTextContent("agent-orchestrator · Fix the updater");
 		expect(updInstall).not.toHaveBeenCalled();
 	},
@@ -252,12 +295,12 @@ it("keeps notes and session risks visible, blocks duplicate submits and dismissa
 	useUiStore.setState({ updateInstallPromptOpen: true });
 	renderDialog({ state: "downloaded", version: "1.2.3", releaseNotes: "Safer updates" });
 	await screen.findByText("Safer updates");
-	const confirm = screen.getByRole("button", { name: "Restart & install" });
+	const confirm = screen.getByRole("button", { name: "Restart" });
 	act(() => { fireEvent.click(confirm); fireEvent.click(confirm); });
 	expect(updInstall).toHaveBeenCalledTimes(1);
 	// Minimal working state: the button relabels and disables; no progress bar.
 	expect(confirm).toBeDisabled();
-	expect(confirm).toHaveTextContent("Preparing update…");
+	expect(confirm).toHaveTextContent("Preparing…");
 	expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
 	expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
 	expect(screen.queryByRole("progressbar")).toBeNull();
@@ -272,7 +315,7 @@ it("keeps notes and session risks visible, blocks duplicate submits and dismissa
 	act(() => updOnStatus.mock.calls[0][0]({ state: "downloading", percent: 42.5 }));
 	expect(screen.queryByRole("progressbar")).toBeNull();
 	expect(screen.getByText("Safer updates")).toBeVisible();
-	expect(screen.getByText("v1.2.3")).toBeVisible();
+	expect(screen.getByText("v1.2.3 is ready. It also installs when you quit.")).toBeVisible();
 	await act(async () => install.resolve());
 	expect(screen.queryByTestId("restart-to-update-dialog")).toBeNull();
 });
@@ -283,18 +326,18 @@ it("shows an inline failure and retries by relaunching AO", async () => {
 	useUiStore.setState({ updateInstallPromptOpen: true });
 	renderDialog({ state: "downloaded", version: "1.2.3", releaseNotes: "Safer updates" });
 	await screen.findByText("Safer updates");
-	await userEvent.click(screen.getByRole("button", { name: "Restart & install" }));
+	await userEvent.click(screen.getByRole("button", { name: "Restart" }));
 	await act(async () => install.reject(new Error("Error invoking remote method 'updates:install': Error: Couldn't finish preparing the update. Retry to try again.")));
-	expect(screen.getByRole("alert")).toHaveTextContent("Orchestrator could not prepare the update. Please try again.");
+	expect(screen.getByRole("alert")).toHaveTextContent("Couldn't prepare the update. Try again.");
 	expect(screen.getByRole("alert")).toHaveTextContent("Couldn't finish preparing the update. Retry to try again.");
 	expect(screen.getByRole("alert")).not.toHaveTextContent("Error invoking remote method");
 	expect(screen.getByText("Safer updates")).toBeVisible();
 	expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
-	expect(screen.getByRole("button", { name: "Close" })).toBeEnabled();
+	expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
 	expect(screen.queryByRole("progressbar")).toBeNull();
 	// The primary action becomes Relaunch AO, and retry restarts AO rather than
 	// re-invoking install() against a Squirrel that cannot be reset in-process.
-	await userEvent.click(screen.getByRole("button", { name: "Relaunch Orchestrator" }));
+	await userEvent.click(screen.getByRole("button", { name: "Relaunch" }));
 	expect(updRelaunch).toHaveBeenCalledTimes(1);
 	expect(updInstall).toHaveBeenCalledTimes(1);
 });
@@ -305,13 +348,13 @@ it("hides the install-on-quit line once preparation fails", async () => {
 	renderDialog({ state: "downloaded", version: "1.2.3", releaseNotes: "Safer updates" });
 	await screen.findByText("Safer updates");
 	// Shown while nothing has failed: install-on-quit is still armed.
-	expect(screen.getByText(/installs on its own the next time you quit/)).toBeVisible();
-	await userEvent.click(screen.getByRole("button", { name: "Restart & install" }));
+	expect(screen.getByText(/also installs when you quit/)).toBeVisible();
+	await userEvent.click(screen.getByRole("button", { name: "Restart" }));
 	await act(async () => install.reject(new Error("Couldn't finish preparing the update. AO stayed open, so nothing changed. Retry to try again.")));
 	// The main process turned off install-on-quit on failure, so the promise is
 	// gone rather than contradicting the error.
 	expect(screen.getByRole("alert")).toBeVisible();
-	expect(screen.queryByText(/installs on its own the next time you quit/)).toBeNull();
+	expect(screen.queryByText(/also installs when you quit/)).toBeNull();
 });
 
 it.each(["before", "after"])("restores install confirmation when native readiness arrives %s the failed IPC reply", async (order) => {
@@ -319,20 +362,20 @@ it.each(["before", "after"])("restores install confirmation when native readines
 	useUiStore.setState({ updateInstallPromptOpen: true });
 	renderDialog({ state: "downloaded", version: "1.2.3", releaseNotes: "Safer updates" });
 	await screen.findByText("Safer updates");
-	await userEvent.click(screen.getByRole("button", { name: "Restart & install" }));
+	await userEvent.click(screen.getByRole("button", { name: "Restart" }));
 	const ready = () => act(() => updOnStatus.mock.calls[0][0]({ state: "downloaded", version: "1.2.3", staged: { version: "1.2.3", stagedAt: 1, escalated: false } }));
 	if (order === "before") ready();
 	await act(async () => install.reject(new Error("Couldn't finish preparing the update. Relaunch AO to try again.")));
 	if (order === "after") {
-		expect(screen.getByRole("button", { name: "Relaunch Orchestrator" })).toBeVisible();
+		expect(screen.getByRole("button", { name: "Relaunch" })).toBeVisible();
 		ready();
 	}
 	expect(screen.queryByRole("alert")).toBeNull();
-	expect(screen.getByRole("button", { name: "Restart & install" })).toBeEnabled();
+	expect(screen.getByRole("button", { name: "Restart" })).toBeEnabled();
 	expect(updInstall).toHaveBeenCalledTimes(1);
 	expect(updRelaunch).not.toHaveBeenCalled();
 	updInstall.mockResolvedValue(undefined);
-	await userEvent.click(screen.getByRole("button", { name: "Restart & install" }));
+	await userEvent.click(screen.getByRole("button", { name: "Restart" }));
 	expect(updInstall).toHaveBeenCalledTimes(2);
 });
 
@@ -340,8 +383,8 @@ it("allows cancelling after preparation fails", async () => {
 	updInstall.mockRejectedValue(new Error("Preparation failed"));
 	useUiStore.setState({ updateInstallPromptOpen: true });
 	renderDialog({ state: "downloaded", version: "1.2.3" });
-	await screen.findByText("v1.2.3");
-	await userEvent.click(screen.getByRole("button", { name: "Restart & install" }));
+	await screen.findByText(/^v1\.2\.3/);
+	await userEvent.click(screen.getByRole("button", { name: "Restart" }));
 	await screen.findByRole("alert");
 	await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
 	expect(useUiStore.getState().updateInstallPromptOpen).toBe(false);
@@ -351,8 +394,8 @@ it.each(["resolve", "reject"] as const)("ignores an install %s after unmount", a
 	const install = deferredInstall();
 	useUiStore.setState({ updateInstallPromptOpen: true });
 	const view = renderDialog({ state: "downloaded", version: "1.2.3" });
-	await screen.findByText("v1.2.3");
-	await userEvent.click(screen.getByRole("button", { name: "Restart & install" }));
+	await screen.findByText(/^v1\.2\.3/);
+	await userEvent.click(screen.getByRole("button", { name: "Restart" }));
 	view.unmount();
 	// A subsequent dialog must not be closed by the previous mount's promise.
 	renderDialog({ state: "downloaded", version: "1.2.3" });
@@ -362,7 +405,7 @@ it.each(["resolve", "reject"] as const)("ignores an install %s after unmount", a
 	});
 	expect(useUiStore.getState().updateInstallPromptOpen).toBe(true);
 	expect(screen.queryByRole("alert")).toBeNull();
-	expect(screen.getByRole("button", { name: "Restart & install" })).toBeEnabled();
+	expect(screen.getByRole("button", { name: "Restart" })).toBeEnabled();
 });
 
 it("renders recovery details as plain text", async () => {
@@ -370,8 +413,8 @@ it("renders recovery details as plain text", async () => {
 	updInstall.mockRejectedValue(new Error(message));
 	useUiStore.setState({ updateInstallPromptOpen: true });
 	renderDialog({ state: "downloaded", version: "1.2.3" });
-	await screen.findByText("v1.2.3");
-	await userEvent.click(screen.getByRole("button", { name: "Restart & install" }));
+	await screen.findByText(/^v1\.2\.3/);
+	await userEvent.click(screen.getByRole("button", { name: "Restart" }));
 	const alert = await screen.findByRole("alert");
 	expect(alert).toHaveTextContent(message);
 	expect(alert.querySelector("strong")).toBeNull();
@@ -384,10 +427,10 @@ it("keeps only the heading for overlong recovery details (#5755)", async () => {
 	updInstall.mockRejectedValue(new Error("Fix folder permissions " + "x".repeat(1500)));
 	useUiStore.setState({ updateInstallPromptOpen: true });
 	renderDialog({ state: "downloaded", version: "1.2.3" });
-	await screen.findByText("v1.2.3");
-	await userEvent.click(screen.getByRole("button", { name: "Restart & install" }));
+	await screen.findByText(/^v1\.2\.3/);
+	await userEvent.click(screen.getByRole("button", { name: "Restart" }));
 	const alert = await screen.findByRole("alert");
-	expect(alert).toHaveTextContent("Orchestrator could not prepare the update. Please try again.");
+	expect(alert).toHaveTextContent("Couldn't prepare the update. Try again.");
 	expect(alert).not.toHaveTextContent(/Fix folder permissions/);
 	expect(alert.children).toHaveLength(1);
 });
@@ -398,10 +441,10 @@ it("keeps only the heading when the install rejects with an updater dump (#5755)
 	));
 	useUiStore.setState({ updateInstallPromptOpen: true });
 	renderDialog({ state: "downloaded", version: "1.2.3" });
-	await screen.findByText("v1.2.3");
-	await userEvent.click(screen.getByRole("button", { name: "Restart & install" }));
+	await screen.findByText(/^v1\.2\.3/);
+	await userEvent.click(screen.getByRole("button", { name: "Restart" }));
 	const alert = await screen.findByRole("alert");
-	expect(alert).toHaveTextContent("Orchestrator could not prepare the update. Please try again.");
+	expect(alert).toHaveTextContent("Couldn't prepare the update. Try again.");
 	expect(alert).not.toHaveTextContent(/HttpError|set-cookie/);
 	expect(alert.children).toHaveLength(1);
 });
@@ -439,14 +482,14 @@ it("shows the replacement build and requires another explicit confirmation", asy
 	updInstall.mockResolvedValueOnce({ state: "confirmation-required", version: "2.2.0", releaseNotes: "New release B" });
 	renderDialog({ state: "downloaded", version: "2.1.0", releaseNotes: "Old release A" });
 	await screen.findByText("Old release A");
-	await userEvent.click(screen.getByRole("button", { name: "Restart & install" }));
+	await userEvent.click(screen.getByRole("button", { name: "Restart" }));
 	expect(updInstall).toHaveBeenCalledWith("2.1.0");
 	expect(await screen.findByText("New release B")).toBeVisible();
-	expect(screen.getByText("v2.2.0")).toBeVisible();
+	expect(screen.getByText("v2.2.0 is ready. It also installs when you quit.")).toBeVisible();
 	expect(screen.queryByText("Old release A")).toBeNull();
 	expect(useUiStore.getState().updateInstallPromptOpen).toBe(true);
 	expect(updInstall).toHaveBeenCalledTimes(1);
-	await userEvent.click(screen.getByRole("button", { name: "Restart & install" }));
+	await userEvent.click(screen.getByRole("button", { name: "Restart" }));
 	expect(updInstall).toHaveBeenLastCalledWith("2.2.0");
 	expect(useUiStore.getState().updateInstallPromptOpen).toBe(false);
 });
@@ -456,10 +499,10 @@ it("does not reuse old release notes when a replacement has none and allows canc
 	updInstall.mockResolvedValueOnce({ state: "confirmation-required", version: "2.2.0" });
 	renderDialog({ state: "downloaded", version: "2.1.0", releaseNotes: "Old release A" });
 	await screen.findByText("Old release A");
-	await userEvent.click(screen.getByRole("button", { name: "Restart & install" }));
-	expect(await screen.findByText("v2.2.0")).toBeVisible();
+	await userEvent.click(screen.getByRole("button", { name: "Restart" }));
+	expect(await screen.findByText("v2.2.0 is ready. It also installs when you quit.")).toBeVisible();
 	expect(screen.queryByText("Old release A")).toBeNull();
-	expect(screen.getByRole("status")).toHaveTextContent("confirm again");
+	expect(screen.getByRole("status")).toHaveTextContent("restart again");
 	await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
 	expect(updInstall).toHaveBeenCalledTimes(1);
 	expect(useUiStore.getState().updateInstallPromptOpen).toBe(false);
@@ -476,4 +519,35 @@ it("pairs the staged build with its own notes while a newer build downloads (#66
 	});
 	expect(await screen.findByText(/Staged build notes/)).toBeVisible();
 	expect(screen.queryByText(/Newer build notes/)).toBeNull();
+});
+
+it("signals scrollable release notes with edge fades and a visible thin scrollbar", async () => {
+	useUiStore.setState({ updateInstallPromptOpen: true });
+	renderDialog({
+		state: "downloaded",
+		version: "0.15.10-nightly.202612041020",
+		releaseNotes: "**Changes in this nightly**\n\n- First change\n- Second change\n- Third change",
+	});
+
+	const heading = await screen.findByText("Changes in this nightly");
+	const scroller = heading.closest<HTMLElement>(".edge-fade");
+	expect(scroller).not.toBeNull();
+	expect(scroller).toHaveClass("edge-fade", "harness-list-scrollbar");
+
+	Object.defineProperty(scroller!, "scrollHeight", { configurable: true, value: 600 });
+	Object.defineProperty(scroller!, "clientHeight", { configurable: true, value: 300 });
+	Object.defineProperty(scroller!, "scrollTop", { configurable: true, writable: true, value: 0 });
+	fireEvent.scroll(scroller!);
+	expect(scroller).not.toHaveAttribute("data-fade-start");
+	expect(scroller).toHaveAttribute("data-fade-end");
+
+	scroller!.scrollTop = 120;
+	fireEvent.scroll(scroller!);
+	expect(scroller).toHaveAttribute("data-fade-start");
+	expect(scroller).toHaveAttribute("data-fade-end");
+
+	scroller!.scrollTop = 300;
+	fireEvent.scroll(scroller!);
+	expect(scroller).toHaveAttribute("data-fade-start");
+	expect(scroller).not.toHaveAttribute("data-fade-end");
 });

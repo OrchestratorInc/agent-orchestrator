@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -20,7 +21,7 @@ import (
 func (s *Store) CreateSession(ctx context.Context, rec domain.SessionRecord) (domain.SessionRecord, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	created, _, err := s.createSessionLocked(ctx, rec)
+	created, _, err := s.createSessionLocked(ctx, s.qw, rec)
 	return created, err
 }
 
@@ -32,7 +33,7 @@ func (s *Store) CreateClientRequestSession(ctx context.Context, rec domain.Sessi
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	return s.createSessionLocked(ctx, rec)
+	return s.createSessionLocked(ctx, s.qw, rec)
 }
 
 // GetSessionByClientRequestID finds the session created for a retryable request.
@@ -82,18 +83,18 @@ func (s *Store) CreateAutomationSession(ctx context.Context, rec domain.SessionR
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	return s.createSessionLocked(ctx, rec)
+	return s.createSessionLocked(ctx, s.qw, rec)
 }
 
-func (s *Store) createSessionLocked(ctx context.Context, rec domain.SessionRecord) (domain.SessionRecord, bool, error) {
+func (s *Store) createSessionLocked(ctx context.Context, q *gen.Queries, rec domain.SessionRecord) (domain.SessionRecord, bool, error) {
 	if rec.ClientRequestID != "" {
-		existing, found, err := s.getSessionByClientRequestID(ctx, s.qw, rec.ClientRequestID)
+		existing, found, err := s.getSessionByClientRequestID(ctx, q, rec.ClientRequestID)
 		if err != nil || found {
 			return existing, false, err
 		}
 	}
 	if rec.AutomationRunID != nil {
-		existing, err := s.qw.GetSessionByAutomationRunID(ctx, rec.AutomationRunID)
+		existing, err := q.GetSessionByAutomationRunID(ctx, rec.AutomationRunID)
 		if err == nil {
 			return rowToRecord(gen.GetSessionRow(existing)), false, nil
 		}
@@ -102,21 +103,34 @@ func (s *Store) createSessionLocked(ctx context.Context, rec domain.SessionRecor
 		}
 	}
 
+	if rec.BotRepoID != "" {
+		owner, err := q.GetBotRepoOwner(ctx, rec.BotRepoID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return domain.SessionRecord{}, false, fmt.Errorf("create session with bot repo %s: %w", rec.BotRepoID, domain.ErrInvalidBotRepo)
+		}
+		if err != nil {
+			return domain.SessionRecord{}, false, fmt.Errorf("create session with bot repo %s: %w", rec.BotRepoID, err)
+		}
+		if owner != rec.BotID {
+			return domain.SessionRecord{}, false, fmt.Errorf("create session with bot repo %s: %w", rec.BotRepoID, domain.ErrBotRepoNotOwned)
+		}
+	}
+
 	var num int64
 	var err error
 	prefix := string(rec.ProjectID)
 	if rec.ProjectID == "" {
-		num, err = s.qw.NextStandaloneSessionNum(ctx)
+		num, err = q.NextStandaloneSessionNum(ctx)
 		prefix = standaloneSessionIDPrefix
 	} else {
-		num, err = s.qw.NextSessionNum(ctx, optionalProjectID(rec.ProjectID))
+		num, err = q.NextSessionNum(ctx, optionalProjectID(rec.ProjectID))
 	}
 	if err != nil {
 		return domain.SessionRecord{}, false, fmt.Errorf("next session num for %s: %w", rec.ProjectID, err)
 	}
 	// A deleted session's number is never handed out again.
-	floor, err := s.sessionNumFloor(ctx, prefix)
-	if err != nil {
+	floor, err := q.GetSessionNumFloor(ctx, prefix)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return domain.SessionRecord{}, false, fmt.Errorf("session num floor for %s: %w", rec.ProjectID, err)
 	}
 	if num <= floor {
@@ -124,7 +138,7 @@ func (s *Store) createSessionLocked(ctx context.Context, rec domain.SessionRecor
 	}
 	for {
 		rec.ID = domain.SessionID(fmt.Sprintf("%s-%d", prefix, num))
-		exists, err := s.qw.SessionIDExists(ctx, rec.ID)
+		exists, err := q.SessionIDExists(ctx, rec.ID)
 		if err != nil {
 			return domain.SessionRecord{}, false, fmt.Errorf("check session id %s: %w", rec.ID, err)
 		}
@@ -133,15 +147,15 @@ func (s *Store) createSessionLocked(ctx context.Context, rec domain.SessionRecor
 		}
 		num++
 	}
-	if err := s.qw.InsertSession(ctx, recordToInsert(rec, num)); err != nil {
+	if err := q.InsertSession(ctx, recordToInsert(rec, num)); err != nil {
 		if rec.ClientRequestID != "" {
-			existing, found, reloadErr := s.getSessionByClientRequestID(ctx, s.qw, rec.ClientRequestID)
+			existing, found, reloadErr := s.getSessionByClientRequestID(ctx, q, rec.ClientRequestID)
 			if reloadErr == nil && found {
 				return existing, false, nil
 			}
 		}
 		if rec.AutomationRunID != nil {
-			existing, reloadErr := s.qw.GetSessionByAutomationRunID(ctx, rec.AutomationRunID)
+			existing, reloadErr := q.GetSessionByAutomationRunID(ctx, rec.AutomationRunID)
 			if reloadErr == nil {
 				return rowToRecord(gen.GetSessionRow(existing)), false, nil
 			}
@@ -307,26 +321,28 @@ func (s *Store) PromoteTaskPreparation(ctx context.Context, id domain.SessionID,
 	defer s.writeMu.Unlock()
 	activity := normalActivity(rec.Activity, rec.UpdatedAt)
 	rows, err := s.qw.PromoteTaskPreparation(ctx, gen.PromoteTaskPreparationParams{
-		IssueID:            rec.IssueID,
-		Kind:               rec.Kind,
-		Harness:            rec.Harness,
-		AutoReviewEnabled:  rec.AutoReviewEnabled,
-		DisplayName:        rec.DisplayName,
-		ActivityState:      activity.State,
-		ActivityLastAt:     activity.LastActivityAt,
-		SessionMode:        domain.NormalizeSessionMode(rec.Mode),
-		Model:              rec.Metadata.Model,
-		Effort:             rec.Metadata.Effort,
-		SessionPermissions: string(rec.Metadata.Permissions),
-		RequestedOutput:    string(rec.RequestedOutput),
-		CreatedAt:          rec.CreatedAt,
-		UpdatedAt:          rec.UpdatedAt,
-		AutoInjectReview:   rec.AutoInjectReview,
-		AutoInjectCI:       rec.AutoInjectCI,
-		ProvisionState:     rec.ProvisionState.WithDefault(),
-		ClientRequestID:    rec.ClientRequestID,
-		ClientRequestHash:  rec.ClientRequestHash,
-		ID:                 id,
+		IssueID:             rec.IssueID,
+		Kind:                rec.Kind,
+		Harness:             rec.Harness,
+		AutoReviewEnabled:   rec.AutoReviewEnabled,
+		DisplayName:         rec.DisplayName,
+		DisplayNameExplicit: rec.DisplayNameExplicit,
+		ActivityState:       activity.State,
+		ActivityLastAt:      activity.LastActivityAt,
+		SessionMode:         domain.NormalizeSessionMode(rec.Mode),
+		Model:               rec.Metadata.Model,
+		Effort:              rec.Metadata.Effort,
+		SessionPermissions:  string(rec.Metadata.Permissions),
+		RequestedOutput:     string(rec.RequestedOutput),
+		CreatedAt:           rec.CreatedAt,
+		UpdatedAt:           rec.UpdatedAt,
+		AutoInjectReview:    rec.AutoInjectReview,
+		AutoInjectCI:        rec.AutoInjectCI,
+		TerminateOnPRMerge:  rec.TerminateOnPRMerge,
+		ProvisionState:      rec.ProvisionState.WithDefault(),
+		ClientRequestID:     rec.ClientRequestID,
+		ClientRequestHash:   rec.ClientRequestHash,
+		ID:                  id,
 	})
 	if err != nil {
 		return false, fmt.Errorf("promote task preparation %s: %w", id, err)
@@ -369,7 +385,22 @@ WHERE session_id = ?
 func (s *Store) UpdateSession(ctx context.Context, rec domain.SessionRecord) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	return s.qw.UpdateSession(ctx, recordToUpdate(rec))
+	if source := rec.Metadata.ImportSource; source == nil || !source.Adopted {
+		return s.qw.UpdateSession(ctx, recordToUpdate(rec))
+	}
+	return s.inTx(ctx, "update session", func(q *gen.Queries) error { return updateSessionRow(ctx, q, rec) })
+}
+
+// updateSessionRow writes the general session state plus, once, an import's
+// adoption. Other import facts change only through SetSessionImportWorkspace.
+func updateSessionRow(ctx context.Context, q *gen.Queries, rec domain.SessionRecord) error {
+	if err := q.UpdateSession(ctx, recordToUpdate(rec)); err != nil {
+		return err
+	}
+	if source := rec.Metadata.ImportSource; source != nil && source.Adopted {
+		return q.AdoptSessionImport(ctx, gen.AdoptSessionImportParams{ID: rec.ID, ImportSource: marshalImportSource(source)})
+	}
+	return nil
 }
 
 // SetSessionHibernated changes only the durable sleep marker if the caller's
@@ -476,6 +507,35 @@ func (s *Store) UpdateSessionModel(ctx context.Context, id domain.SessionID, mod
 	return rows > 0, nil
 }
 
+// UpdateSessionEffort changes only the selected effort, leaving concurrent
+// lifecycle and controller ownership updates intact.
+func (s *Store) UpdateSessionEffort(ctx context.Context, id domain.SessionID, effort string) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	rows, err := s.qw.UpdateSessionEffort(ctx, gen.UpdateSessionEffortParams{
+		ID: id, Effort: effort,
+	})
+	if err != nil {
+		return false, fmt.Errorf("update session effort for %s: %w", id, err)
+	}
+	return rows > 0, nil
+}
+
+// SetSessionRoleAgent records the agent the project named for the session's
+// role when the session's agent was chosen. Only this and the insert write it.
+func (s *Store) SetSessionRoleAgent(ctx context.Context, id domain.SessionID, agent domain.AgentHarness) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	rows, err := s.qw.SetSessionRoleAgent(ctx, gen.SetSessionRoleAgentParams{
+		ID:        id,
+		RoleAgent: string(agent),
+	})
+	if err != nil {
+		return false, fmt.Errorf("set session role agent for %s: %w", id, err)
+	}
+	return rows > 0, nil
+}
+
 // UpdateSessionArtifactOutput changes only artifact_dir and
 // session_output_type, leaving concurrent lifecycle/controller/activity
 // writes intact. lifecycle.Manager.ReconcileSessionOutputType uses this
@@ -533,10 +593,56 @@ func (s *Store) UpdateSessionFromActivitySignal(
 	rec domain.SessionRecord,
 	expectedRevision int64,
 ) (bool, error) {
-	activity := normalActivity(rec.Activity, rec.UpdatedAt)
+	return s.updateSessionFromActivitySignal(ctx, rec.ID, activitySignalProjectionParams(rec, expectedRevision))
+}
+
+// UpdateSessionFromActivitySignalAndAcceptSemanticDelivery is
+// UpdateSessionFromActivitySignal that also records deliveryID as accepted by
+// the session's runtime launch. It is one fenced write, so acceptance lands
+// only with a projection that still owns that launch.
+func (s *Store) UpdateSessionFromActivitySignalAndAcceptSemanticDelivery(
+	ctx context.Context,
+	rec domain.SessionRecord,
+	expectedRevision int64,
+	deliveryID string,
+) (bool, error) {
+	if deliveryID == "" || strings.ContainsRune(deliveryID, ' ') {
+		return false, fmt.Errorf("semantic delivery id %q is invalid", deliveryID)
+	}
+	params := activitySignalProjectionParams(rec, expectedRevision)
+	params.AcceptedDeliveryID = deliveryID
+	return s.updateSessionFromActivitySignal(ctx, rec.ID, params)
+}
+
+func (s *Store) updateSessionFromActivitySignal(ctx context.Context, id domain.SessionID, params gen.UpdateSessionFromActivitySignalParams) (bool, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	rows, err := s.qw.UpdateSessionFromActivitySignal(ctx, gen.UpdateSessionFromActivitySignalParams{
+	rows, err := s.qw.UpdateSessionFromActivitySignal(ctx, params)
+	if err != nil {
+		return false, fmt.Errorf("update session %s from activity signal: %w", id, err)
+	}
+	return rows > 0, nil
+}
+
+// SemanticDeliveryAccepted reports whether runtimeLaunchID of session id
+// accepted deliveryID, even if later prompts replaced the conversation
+// checkpoint.
+func (s *Store) SemanticDeliveryAccepted(ctx context.Context, id domain.SessionID, runtimeLaunchID, deliveryID string) (bool, error) {
+	if runtimeLaunchID == "" || deliveryID == "" || strings.ContainsRune(deliveryID, ' ') {
+		return false, nil
+	}
+	accepted, err := s.qr.SessionAcceptedDelivery(ctx, gen.SessionAcceptedDeliveryParams{
+		ID: id, DeliveryID: deliveryID, RuntimeLaunchID: runtimeLaunchID,
+	})
+	if err != nil {
+		return false, fmt.Errorf("read accepted delivery %s for session %s: %w", deliveryID, id, err)
+	}
+	return accepted, nil
+}
+
+func activitySignalProjectionParams(rec domain.SessionRecord, expectedRevision int64) gen.UpdateSessionFromActivitySignalParams {
+	activity := normalActivity(rec.Activity, rec.UpdatedAt)
+	return gen.UpdateSessionFromActivitySignalParams{
 		ActivityState:                    activity.State,
 		ActivityLastAt:                   activity.LastActivityAt,
 		FirstSignalAt:                    timeToNullTime(rec.FirstSignalAt),
@@ -563,11 +669,7 @@ func (s *Store) UpdateSessionFromActivitySignal(
 		ExpectedSessionMode:              domain.NormalizeSessionMode(rec.Mode),
 		ExpectedRuntimeLaunchID:          rec.Metadata.RuntimeLaunchID,
 		ExpectedControllerGeneration:     rec.Metadata.ControllerGeneration,
-	})
-	if err != nil {
-		return false, fmt.Errorf("update session %s from activity signal: %w", rec.ID, err)
 	}
-	return rows > 0, nil
 }
 
 // RecordSessionLatestUserPrompt persists pane-delivered user direction without
@@ -578,10 +680,14 @@ func (s *Store) UpdateSessionFromActivitySignal(
 func (s *Store) RecordSessionLatestUserPrompt(ctx context.Context, id domain.SessionID, prompt string, updatedAt time.Time) (bool, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	rows, err := s.qw.RecordSessionLatestUserPrompt(ctx, gen.RecordSessionLatestUserPromptParams{
-		LatestUserPrompt: prompt,
-		UpdatedAt:        timeToNullTime(updatedAt),
-		ID:               id,
+	var rows int64
+	err := s.inTxDB(ctx, "record latest user prompt", func(q *gen.Queries, db gen.DBTX) error {
+		if err := normalizeSessionGuardTimes(ctx, db, id); err != nil {
+			return err
+		}
+		var err error
+		rows, err = q.RecordSessionLatestUserPrompt(ctx, gen.RecordSessionLatestUserPromptParams{LatestUserPrompt: prompt, UpdatedAt: timeToNullTime(updatedAt), ID: id})
+		return err
 	})
 	if err != nil {
 		return false, fmt.Errorf("record latest user prompt for session %s: %w", id, err)
@@ -666,6 +772,86 @@ func (s *Store) SetSessionPinned(ctx context.Context, id domain.SessionID, isPin
 		return false, fmt.Errorf("set session pinned %s: %w", id, err)
 	}
 	return rows > 0, nil
+}
+
+// MarkSessionMoved records the AO Cloud session a session moved to and ends
+// its move in progress, in one write that holds only while move_started still
+// names move.MoveID and the agent is stopped. It returns ok=false otherwise,
+// such as for a session the user resumed here after the move pushed it.
+func (s *Store) MarkSessionMoved(ctx context.Context, id domain.SessionID, move domain.SessionMove, updatedAt time.Time) (bool, error) {
+	data, err := json.Marshal(move)
+	if err != nil {
+		return false, fmt.Errorf("encode session move %s: %w", id, err)
+	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	rows, err := s.qw.MarkSessionMoved(ctx, gen.MarkSessionMovedParams{ID: id, MovedTo: string(data), UpdatedAt: updatedAt, MoveStarted: move.MoveID})
+	if err != nil {
+		return false, fmt.Errorf("mark session %s moved: %w", id, err)
+	}
+	return rows > 0, nil
+}
+
+// EndSessionMoveStarted clears a session's move in progress unless it has
+// been marked moved. It returns ok=false when it was, or the id does not exist.
+func (s *Store) EndSessionMoveStarted(ctx context.Context, id domain.SessionID, updatedAt time.Time) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	rows, err := s.qw.EndSessionMoveStarted(ctx, gen.EndSessionMoveStartedParams{UpdatedAt: updatedAt, ID: id})
+	if err != nil {
+		return false, fmt.Errorf("end session move %s: %w", id, err)
+	}
+	return rows > 0, nil
+}
+
+// EndSessionMoveStartedFor clears a session's move in progress in one
+// conditional write that holds only while move_started still names moveID
+// and the session is not marked moved. It returns ok=false otherwise, such as
+// when a later move has since been recorded.
+func (s *Store) EndSessionMoveStartedFor(ctx context.Context, id domain.SessionID, moveID string, updatedAt time.Time) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	rows, err := s.qw.EndSessionMoveStartedFor(ctx, gen.EndSessionMoveStartedForParams{UpdatedAt: updatedAt, ID: id, MoveStarted: moveID})
+	if err != nil {
+		return false, fmt.Errorf("end session move %s: %w", id, err)
+	}
+	return rows > 0, nil
+}
+
+// SetSessionMoveConversationPlaced records that a session moved here placed
+// its whole conversation. It returns ok=false when the session id does not exist.
+func (s *Store) SetSessionMoveConversationPlaced(ctx context.Context, id domain.SessionID, updatedAt time.Time) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	rows, err := s.qw.SetSessionMoveConversationPlaced(ctx, gen.SetSessionMoveConversationPlacedParams{UpdatedAt: updatedAt, ID: id})
+	if err != nil {
+		return false, fmt.Errorf("set session move conversation placed %s: %w", id, err)
+	}
+	return rows > 0, nil
+}
+
+// SetSessionMoveStarted records, or with an empty moveID clears, a move to AO
+// Cloud in progress. It returns ok=false when the session id does not exist.
+func (s *Store) SetSessionMoveStarted(ctx context.Context, id domain.SessionID, moveID string, updatedAt time.Time) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	rows, err := s.qw.SetSessionMoveStarted(ctx, gen.SetSessionMoveStartedParams{MoveStarted: moveID, UpdatedAt: updatedAt, ID: id})
+	if err != nil {
+		return false, fmt.Errorf("set session move started %s: %w", id, err)
+	}
+	return rows > 0, nil
+}
+
+// sessionMoveFromJSON reads the moved_to column. An empty or unreadable value is no move.
+func sessionMoveFromJSON(raw string) *domain.SessionMove {
+	if raw == "" {
+		return nil
+	}
+	var move domain.SessionMove
+	if err := json.Unmarshal([]byte(raw), &move); err != nil {
+		return nil
+	}
+	return &move
 }
 
 // SetSessionPreviewURL updates only the browser preview URL for an existing
@@ -819,7 +1005,7 @@ func (s *Store) DeleteSession(ctx context.Context, id domain.SessionID) (bool, e
 		return false, fmt.Errorf("begin delete seed session: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	q := s.qw.WithTx(tx)
+	q := s.txQueries(tx)
 
 	isSeed, err := q.SessionIsSeed(ctx, id)
 	if err != nil {
@@ -874,6 +1060,13 @@ WHERE id = ?
 const standaloneSessionIDPrefix = "standalone"
 
 const sessionDeleteBatch = 1000
+
+// sessionCascadedConversations selects the conversations that cascade away
+// with session ?1: its own and its reviewers'. A reviewer's turns name the
+// worker session, though its conversation has no session_id, so only turns and
+// heads in any other conversation are shared history.
+const sessionCascadedConversations = `SELECT id FROM conversations WHERE session_id = ?1
+UNION SELECT c.id FROM conversations c JOIN review r ON r.id = c.review_id WHERE r.session_id = ?1`
 
 var sessionDeleteDrains = []string{
 	`DELETE FROM conversation_provider_events WHERE id IN (
@@ -935,19 +1128,24 @@ INSERT INTO session_num_floors (id_prefix, max_num) VALUES (?, ?)
 ON CONFLICT (id_prefix) DO UPDATE SET max_num = MAX(max_num, excluded.max_num)`, prefix, num); err != nil {
 		return false, fmt.Errorf("delete session %s: record number floor: %w", id, err)
 	}
-	if err := foldDeletedSessionAccountUsage(ctx, s.qw.WithTx(tx), id); err != nil {
+	if err := foldDeletedSessionAccountUsage(ctx, s.txQueries(tx), id); err != nil {
 		return false, fmt.Errorf("delete session %s: keep account usage: %w", id, err)
 	}
+	// Retries and branches point at earlier turns and branches with ON DELETE
+	// RESTRICT, which SQLite enforces even when the cascade below removes the
+	// pointing row too. Those links stay inside one conversation, and the
+	// session's own conversations and its reviewers' all go with it, so unlink
+	// them first.
 	if _, err := tx.ExecContext(ctx, `
 UPDATE conversation_branches
 SET parent_branch_id = NULL, fork_after_turn_id = NULL, replaced_turn_id = NULL
-WHERE conversation_id IN (SELECT id FROM conversations WHERE session_id = ?1)
+WHERE conversation_id IN (`+sessionCascadedConversations+`)
   AND (parent_branch_id IS NOT NULL OR fork_after_turn_id IS NOT NULL OR replaced_turn_id IS NOT NULL)`, id); err != nil {
 		return false, fmt.Errorf("delete session %s: unlink branches: %w", id, err)
 	}
 	if _, err := tx.ExecContext(ctx, `
 UPDATE conversation_turns SET retry_of_turn_id = NULL
-WHERE conversation_id IN (SELECT id FROM conversations WHERE session_id = ?1)
+WHERE conversation_id IN (`+sessionCascadedConversations+`)
   AND retry_of_turn_id IS NOT NULL`, id); err != nil {
 		return false, fmt.Errorf("delete session %s: unlink retries: %w", id, err)
 	}
@@ -987,14 +1185,11 @@ func deletableTerminatedSession(ctx context.Context, q rowQueryer, id domain.Ses
 	var shared bool
 	if err := q.QueryRowContext(ctx, `
 SELECT EXISTS (
-    SELECT 1 FROM conversation_turns t
-    JOIN conversations c ON c.id = t.conversation_id
-    WHERE t.handled_by_session_id = ?1
-      AND (c.session_id IS NULL OR c.session_id <> ?1)
+    SELECT 1 FROM conversation_turns
+    WHERE handled_by_session_id = ?1 AND conversation_id NOT IN (`+sessionCascadedConversations+`)
 ) OR EXISTS (
     SELECT 1 FROM conversations
-    WHERE current_session_id = ?1
-      AND (session_id IS NULL OR session_id <> ?1)
+    WHERE current_session_id = ?1 AND id NOT IN (`+sessionCascadedConversations+`)
 )`, id).Scan(&shared); err != nil {
 		return projectID, 0, false, fmt.Errorf("delete session %s: check shared history: %w", id, err)
 	}
@@ -1019,16 +1214,6 @@ func (s *Store) drainSessionRows(ctx context.Context, query string, id domain.Se
 			return err
 		}
 	}
-}
-
-// sessionNumFloor is the highest number a deleted session under prefix held.
-func (s *Store) sessionNumFloor(ctx context.Context, prefix string) (int64, error) {
-	var floor int64
-	err := s.writeDB.QueryRowContext(ctx, `SELECT max_num FROM session_num_floors WHERE id_prefix = ?`, prefix).Scan(&floor)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, nil
-	}
-	return floor, err
 }
 
 // GetSession returns the full record for a session, or ok=false if absent.
@@ -1072,6 +1257,25 @@ func (s *Store) ListAllSessions(ctx context.Context) ([]domain.SessionRecord, er
 		return nil, fmt.Errorf("list all sessions: %w", err)
 	}
 	return mapListAllSessionsRows(rows), nil
+}
+
+// ListPreviewSessions returns live workers with only ID, Kind, WorkspacePath,
+// PreviewURL and PreviewRevision set. The preview poller calls it 4 times a
+// second, so it skips the columns ListAllSessions decodes.
+func (s *Store) ListPreviewSessions(ctx context.Context) ([]domain.SessionRecord, error) {
+	rows, err := s.qr.ListPreviewSessions(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list preview sessions: %w", err)
+	}
+	out := make([]domain.SessionRecord, 0, len(rows))
+	for _, r := range rows {
+		rec := domain.SessionRecord{ID: r.ID, Kind: domain.KindWorker}
+		rec.Metadata.WorkspacePath = r.WorkspacePath
+		rec.Metadata.PreviewURL = r.PreviewURL
+		rec.Metadata.PreviewRevision = r.PreviewRevision
+		out = append(out, rec)
+	}
+	return out, nil
 }
 
 // ListChatHibernationCandidates avoids decoding inactive sessions and activity JSON.
@@ -1149,6 +1353,9 @@ func rowToRecord(row gen.GetSessionRow) domain.SessionRecord {
 		ClientRequestCommitted:    row.ClientRequestCommitted,
 		ProjectID:                 projectIDValue(row.ProjectID),
 		AutomationRunID:           row.AutomationRunID,
+		BotID:                     idValue(row.BotID),
+		BotRepoID:                 idValue(row.BotRepoID),
+		ParentSessionID:           idValue(row.ParentSessionID),
 		AutomationLaunchCompleted: row.AutomationLaunchCompleted,
 		IssueID:                   row.IssueID,
 		Kind:                      row.Kind,
@@ -1157,22 +1364,27 @@ func rowToRecord(row gen.GetSessionRow) domain.SessionRecord {
 		ReviewerConfig:            unmarshalAgentConfig(row.ReviewerAgentConfig),
 		AutoReviewEnabled:         row.AutoReviewEnabled,
 		DisplayName:               row.DisplayName,
+		DisplayNameExplicit:       row.DisplayNameExplicit,
 		Mode:                      domain.NormalizeSessionMode(row.SessionMode),
 		Activity: domain.Activity{
 			State:          row.ActivityState,
 			LastActivityAt: row.ActivityLastAt,
 		},
-		FirstSignalAt:      nullTimeToTime(row.FirstSignalAt),
-		IsTerminated:       row.IsTerminated,
-		HibernatedAt:       nullTimeToTimePtr(row.HibernatedAt),
-		StaleBinary:        staleBinaryFromRow(row),
-		IsPinned:           row.IsPinned,
-		PinnedAt:           nullTimeToTimePtr(row.PinnedAt),
-		TerminateOnPRMerge: row.TerminateOnPRMerge,
-		AutoInjectReview:   row.AutoInjectReview,
-		AutoInjectCI:       row.AutoInjectCI,
-		OutputType:         normalizeSessionOutputType(domain.SessionOutputType(row.SessionOutputType)),
+		FirstSignalAt:          nullTimeToTime(row.FirstSignalAt),
+		IsTerminated:           row.IsTerminated,
+		HibernatedAt:           nullTimeToTimePtr(row.HibernatedAt),
+		MovedTo:                sessionMoveFromJSON(row.MovedTo),
+		MoveConversationPlaced: row.MoveConversationPlaced != 0,
+		MoveStarted:            row.MoveStarted,
+		StaleBinary:            staleBinaryFromRow(row),
+		IsPinned:               row.IsPinned,
+		PinnedAt:               nullTimeToTimePtr(row.PinnedAt),
+		TerminateOnPRMerge:     row.TerminateOnPRMerge,
+		AutoInjectReview:       row.AutoInjectReview,
+		AutoInjectCI:           row.AutoInjectCI,
+		OutputType:             normalizeSessionOutputType(domain.SessionOutputType(row.SessionOutputType)),
 		Metadata: domain.SessionMetadata{
+			ImportSource:                     unmarshalImportSource(row.ImportSource),
 			Branch:                           row.Branch,
 			WorkspacePath:                    row.WorkspacePath,
 			WorkspaceRepoPath:                row.WorkspaceRepoPath,
@@ -1208,6 +1420,7 @@ func rowToRecord(row gen.GetSessionRow) domain.SessionRecord {
 			Model:                            row.Model,
 			Effort:                           row.Effort,
 			Permissions:                      domain.PermissionMode(row.SessionPermissions),
+			RoleAgent:                        domain.AgentHarness(row.RoleAgent),
 		},
 		RequestedOutput:   domain.RequestedOutput(row.RequestedOutput),
 		CleanupGeneration: row.CleanupGeneration,
@@ -1285,6 +1498,7 @@ func listAllSessionsRowToRecord(row gen.ListAllSessionsRow) domain.SessionRecord
 func recordToInsert(rec domain.SessionRecord, num int64) gen.InsertSessionParams {
 	activity := normalActivity(rec.Activity, rec.CreatedAt)
 	return gen.InsertSessionParams{
+		ImportSource:                     marshalImportSource(rec.Metadata.ImportSource),
 		ID:                               rec.ID,
 		ProjectID:                        optionalProjectID(rec.ProjectID),
 		Num:                              num,
@@ -1295,6 +1509,7 @@ func recordToInsert(rec domain.SessionRecord, num int64) gen.InsertSessionParams
 		ReviewerAgentConfig:              mustMarshalAgentConfig(rec.ReviewerConfig),
 		AutoReviewEnabled:                rec.AutoReviewEnabled,
 		DisplayName:                      rec.DisplayName,
+		DisplayNameExplicit:              rec.DisplayNameExplicit,
 		ActivityState:                    activity.State,
 		ActivityLastAt:                   activity.LastActivityAt,
 		FirstSignalAt:                    timeToNullTime(rec.FirstSignalAt),
@@ -1345,9 +1560,13 @@ func recordToInsert(rec domain.SessionRecord, num int64) gen.InsertSessionParams
 		ProvisionError:                   rec.ProvisionError,
 		IsTaskPreparation:                rec.IsTaskPreparation,
 		AutomationRunID:                  rec.AutomationRunID,
+		BotID:                            optionalID(rec.BotID),
+		BotRepoID:                        optionalID(rec.BotRepoID),
+		ParentSessionID:                  optionalID(rec.ParentSessionID),
 		AutomationLaunchCompleted:        rec.AutomationLaunchCompleted,
 		ClientRequestID:                  rec.ClientRequestID,
 		ClientRequestHash:                rec.ClientRequestHash,
+		RoleAgent:                        string(rec.Metadata.RoleAgent),
 	}
 }
 
@@ -1468,7 +1687,8 @@ func timeToNullTime(t time.Time) sql.NullTime {
 	if t.IsZero() {
 		return sql.NullTime{}
 	}
-	return sql.NullTime{Time: t, Valid: true}
+	// Also used by handwritten SQL that does not go through utcTimes.
+	return sql.NullTime{Time: t.UTC(), Valid: true}
 }
 
 func nullTimeToTimePtr(t sql.NullTime) *time.Time {
@@ -1504,4 +1724,23 @@ func normalActivity(a domain.Activity, fallback time.Time) domain.Activity {
 	// rather than trusting each caller's clock.
 	a.LastActivityAt = a.LastActivityAt.UTC()
 	return a
+}
+
+func marshalImportSource(source *domain.SessionImportSource) string {
+	if source == nil {
+		return ""
+	}
+	b, _ := json.Marshal(source)
+	return string(b)
+}
+
+func unmarshalImportSource(raw string) *domain.SessionImportSource {
+	if raw == "" {
+		return nil
+	}
+	var source domain.SessionImportSource
+	if json.Unmarshal([]byte(raw), &source) != nil {
+		return nil
+	}
+	return &source
 }

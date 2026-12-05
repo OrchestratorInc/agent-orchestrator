@@ -1,0 +1,514 @@
+import { describe, expect, it } from "vitest";
+import type { ConversationActivity, ConversationItem } from "../../types/conversation";
+import {
+	isSubagentLaunch,
+	latestSubagentLine,
+	partitionSubagentSteps,
+	readSubagent,
+	stepSections,
+} from "./subagent-team";
+
+const at = (seconds: number) => new Date(Date.UTC(2026, 9, 24, 10, 0, seconds)).toISOString();
+
+// The shape Claude's ACP adapter records: the launch is filed as reasoning, and its
+// background result is a note to the model, never a report.
+function launch(
+	id: string,
+	options: { status?: ConversationActivity["status"]; output?: string; sequence?: number; createdAt?: string } = {},
+): ConversationActivity {
+	return {
+		kind: "activity",
+		id,
+		providerItemId: `tool-${id}`,
+		sequence: options.sequence ?? 1,
+		revision: 0,
+		activityKind: "reasoning",
+		status: options.status ?? "completed",
+		summary: `Audit ${id}`,
+		detail: {
+			providerToolName: "Agent",
+			nestedAgent: true,
+			input: { description: `Audit ${id}`, prompt: `Read-only. Audit ${id}.`, subagent_type: "Explore" },
+			output: options.output ?? JSON.stringify([{ text: "Async agent launched successfully.\nagentId: a1 (internal ID - do not mention to user.)", type: "text" }]),
+		} as ConversationActivity["detail"],
+		createdAt: options.createdAt ?? at(0),
+	};
+}
+
+function step(
+	id: string,
+	parent: string,
+	options: Partial<Pick<ConversationActivity, "activityKind" | "status" | "summary" | "sequence" | "createdAt">> & {
+		detail?: Record<string, unknown>;
+	} = {},
+): ConversationActivity {
+	return {
+		kind: "activity",
+		id,
+		providerItemId: `tool-${id}`,
+		sequence: options.sequence ?? 2,
+		revision: 0,
+		activityKind: options.activityKind ?? "command",
+		status: options.status ?? "completed",
+		summary: options.summary ?? "ls",
+		detail: { parentProviderItemId: parent, ...(options.detail ?? {}) } as ConversationActivity["detail"],
+		createdAt: options.createdAt ?? at(2),
+	};
+}
+
+function handback(id: string, parent: string, message: string, createdAt = at(9)): ConversationActivity {
+	return step(id, parent, {
+		activityKind: "mcp_tool",
+		summary: "SubagentHandback",
+		createdAt,
+		detail: { providerToolName: "SubagentHandback", input: { message } },
+	});
+}
+
+// An ACP approval keeps the tool it asks about, launch input included.
+function agentApproval(id: string, status: "pending" | "resolved"): ConversationActivity {
+	return {
+		...launch(id),
+		activityKind: "approval",
+		status,
+		detail: {
+			protocol: "acp",
+			subjectKind: "reasoning",
+			providerToolName: "Agent",
+			input: { description: `Audit ${id}`, prompt: `Read-only. Audit ${id}.`, subagent_type: "Explore" },
+			...(status === "resolved" ? { decision: "reject" } : {}),
+		} as ConversationActivity["detail"],
+	};
+}
+
+function message(id: string, sequence: number): ConversationItem {
+	return {
+		kind: "message",
+		id,
+		sequence,
+		revision: 0,
+		role: "assistant",
+		origin: "provider",
+		text: "Launching agents.",
+		streaming: false,
+		createdAt: at(0),
+	};
+}
+
+describe("isSubagentLaunch", () => {
+	it("recognizes Claude's Agent tool and its older Task name", () => {
+		expect(isSubagentLaunch(launch("a"))).toBe(true);
+		const task = launch("t");
+		task.detail = { ...task.detail, providerToolName: "Task" };
+		expect(isSubagentLaunch(task)).toBe(true);
+	});
+
+	it("does not treat an ordinary reasoning row or a child step as a launch", () => {
+		expect(isSubagentLaunch({ ...launch("r"), detail: { text: "Thinking" } })).toBe(false);
+		expect(isSubagentLaunch(step("s", "tool-a"))).toBe(false);
+		expect(isSubagentLaunch(message("m", 1))).toBe(false);
+	});
+
+	it("does not treat an approval or a question for an Agent call as a launch", () => {
+		const pending = agentApproval("p", "pending");
+		const rejected = agentApproval("r", "resolved");
+		expect(isSubagentLaunch(pending)).toBe(false);
+		expect(isSubagentLaunch(rejected)).toBe(false);
+		expect(isSubagentLaunch({ ...pending, activityKind: "user_input" })).toBe(false);
+		// Neither leaves the turn, so the approval history still draws it.
+		expect(partitionSubagentSteps([pending, rejected]).items).toEqual([pending, rejected]);
+	});
+});
+
+// The shape the ACP driver records for OpenCode 2: ACP carries no tool name, so the
+// driver names the launch `subagent`, and OpenCode calls the agent type `agent`.
+describe("OpenCode 2 subagents", () => {
+	const openCodeLaunch: ConversationActivity = {
+		...launch("oc"),
+		summary: "subagent",
+		detail: {
+			providerToolName: "subagent",
+			background: true,
+			subagentType: "explore",
+			input: { agent: "explore", description: "Find tests", prompt: "Find the Go tests" },
+			output: "The subagent is working in the background (sessionID: ses_child).",
+		} as ConversationActivity["detail"],
+	};
+
+	it("groups the child's steps and hand-back under the launch", () => {
+		const read = step("read", "tool-oc", { activityKind: "mcp_tool", summary: "read" });
+		const report = handback("hb", "tool-oc", "Found 3 tests.");
+		const { items, steps } = partitionSubagentSteps([openCodeLaunch, read, report]);
+
+		expect(isSubagentLaunch(openCodeLaunch)).toBe(true);
+		expect(items).toEqual([openCodeLaunch]);
+		expect(readSubagent(openCodeLaunch, steps.get("oc") ?? [], false)).toMatchObject({
+			title: "Find tests",
+			agentType: "explore",
+			prompt: "Find the Go tests",
+			state: "done",
+			report: "Found 3 tests.",
+			steps: [read],
+		});
+	});
+
+	const handbackWith = (id: string, status: ConversationActivity["status"], message: string, sequence: number) => ({
+		...handback(id, "tool-oc", message),
+		status,
+		sequence,
+	});
+	const run = (id: string, status: ConversationActivity["status"], sequence: number) =>
+		step(id, "tool-oc", { activityKind: "mcp_tool", summary: "SubagentRun", status, sequence, detail: { providerToolName: "SubagentRun" } });
+
+	it("reads a failed or interrupted child as Failed or Stopped, not Done with the launch note", () => {
+		const failed = readSubagent(openCodeLaunch, [handbackWith("hb", "failed", "rate limited", 3)], false);
+		expect(failed).toMatchObject({ state: "failed", error: "rate limited", steps: [] });
+		expect(failed.report).toBeUndefined();
+
+		const stopped = readSubagent(openCodeLaunch, [handbackWith("hb", "cancelled", "", 3)], false);
+		expect(stopped).toMatchObject({ state: "stopped", steps: [] });
+		expect(stopped.report).toBeUndefined();
+	});
+
+	it("reads a child as working while its run is open, with no step running", () => {
+		const thinking = readSubagent(openCodeLaunch, [run("run-1", "running", 2)], false);
+		expect(thinking).toMatchObject({ state: "working", steps: [] });
+		expect(readSubagent(openCodeLaunch, [run("run-1", "running", 2)], false, true).state).not.toBe("working");
+	});
+
+	it("takes the latest run's report, and reads a run after it as working", () => {
+		const first = [run("run-1", "completed", 2), handbackWith("hb-1", "cancelled", "", 3)];
+		const second = [...first, run("run-2", "running", 4), step("ls", "tool-oc", { sequence: 5 })];
+		expect(readSubagent(openCodeLaunch, second, false)).toMatchObject({ state: "working" });
+
+		const reported = [...first, run("run-2", "completed", 4), handbackWith("hb-2", "completed", "Found 3 tests.", 6)];
+		const done = readSubagent(openCodeLaunch, reported, false);
+		expect(done).toMatchObject({ state: "done", report: "Found 3 tests." });
+		// An earlier run's report stays readable as a step, as a Codex follow-up's does.
+		expect(done.steps.map((item) => item.id)).toEqual(["hb-1"]);
+	});
+
+	it("does not keep an earlier report once a later run ended without one", () => {
+		const lost = [run("run-1", "completed", 2), handbackWith("hb-1", "completed", "Found 3 tests.", 3), run("run-2", "failed", 4)];
+		expect(readSubagent(openCodeLaunch, lost, false).state).toBe("unknown");
+	});
+});
+
+describe("partitionSubagentSteps", () => {
+	it("moves each child's steps under its launch and keeps everything else in order", () => {
+		const a = launch("a", { sequence: 2 });
+		const b = launch("b", { sequence: 3 });
+		const items: ConversationItem[] = [
+			message("before", 1),
+			a,
+			b,
+			step("a1", "tool-a", { sequence: 4 }),
+			message("between", 5),
+			step("b1", "tool-b", { sequence: 6 }),
+			step("a2", "tool-a", { sequence: 7 }),
+		];
+
+		const { items: flow, steps } = partitionSubagentSteps(items);
+
+		expect(flow.map((item) => item.id)).toEqual(["before", "a", "b", "between"]);
+		expect(steps.get("a")?.map((item) => item.id)).toEqual(["a1", "a2"]);
+		expect(steps.get("b")?.map((item) => item.id)).toEqual(["b1"]);
+	});
+
+	it("keeps a step whose launch is not in the list where it was", () => {
+		const orphan = step("o", "tool-elsewhere");
+		const { items, steps } = partitionSubagentSteps([message("m", 1), orphan]);
+		expect(items).toEqual([message("m", 1), orphan]);
+		expect(steps.size).toBe(0);
+	});
+
+	it("keeps a grandchild with the outermost launch instead of stranding it", () => {
+		const outer = launch("outer");
+		const inner = { ...launch("inner"), detail: { ...launch("inner").detail, parentProviderItemId: "tool-outer" } };
+		const grandchild = step("g", "tool-inner");
+		const { items, steps } = partitionSubagentSteps([outer, inner, grandchild]);
+		expect(items.map((item) => item.id)).toEqual(["outer"]);
+		expect(steps.get("outer")?.map((item) => item.id)).toEqual(["inner", "g"]);
+	});
+
+	it("survives a malformed parent cycle", () => {
+		const a = launch("a");
+		const x = step("x", "tool-y");
+		const y = step("y", "tool-x");
+		const { items } = partitionSubagentSteps([a, x, y]);
+		expect(items.map((item) => item.id)).toEqual(["a", "x", "y"]);
+	});
+});
+
+describe("readSubagent", () => {
+	it("reads the title, type and prompt the parent gave the child", () => {
+		const agent = readSubagent(launch("a"), [], true);
+		expect(agent).toMatchObject({
+			title: "Audit a",
+			agentType: "Explore",
+			prompt: "Read-only. Audit a.",
+		});
+	});
+
+	it("keeps a background child working while the turn waits on it", () => {
+		expect(readSubagent(launch("a"), [step("a1", "tool-a")], true).state).toBe("working");
+	});
+
+	it("never presents the provider's launch note as a report", () => {
+		const agent = readSubagent(launch("a"), [], true);
+		expect(agent.report).toBeUndefined();
+		expect(JSON.stringify(agent)).not.toMatch(/report":"Async agent/);
+	});
+
+	it("is done once the child hands its report back", () => {
+		const agent = readSubagent(
+			launch("a"),
+			[step("a1", "tool-a"), handback("h", "tool-a", "No placeholder text found.")],
+			true,
+		);
+		expect(agent.state).toBe("done");
+		expect(agent.report).toBe("No placeholder text found.");
+		expect(agent.steps.map((item) => item.id)).toEqual(["a1"]);
+		expect(agent.endedAt! - agent.startedAt).toBe(9_000);
+	});
+
+	it("is working while any step still runs, even after the launch call returned", () => {
+		const agent = readSubagent(launch("a"), [step("a1", "tool-a", { status: "running" })], false);
+		expect(agent.state).toBe("working");
+		expect(agent.endedAt).toBeUndefined();
+	});
+
+	it("settles as unknown, not working, once the controller has stopped", () => {
+		// A background child with a step left running, after the controller died mid-step.
+		const background = readSubagent(launch("a"), [step("a1", "tool-a", { status: "running" })], false, true);
+		expect(background.state).toBe("unknown");
+		expect(background.endedAt).toBeDefined();
+		expect(readSubagent(launch("b", { status: "running" }), [], false, true).state).toBe("unknown");
+	});
+
+	it("reports a failed launch with the provider's reason, not its trailing noise", () => {
+		const failed = launch("a", {
+			status: "failed",
+			output: "Concurrent subagent limit reached. You can run 20 subagents at once.\n\nThis is a Next.js storefront…",
+		});
+		const agent = readSubagent(failed, [], true);
+		expect(agent.state).toBe("failed");
+		expect(agent.error).toBe("Concurrent subagent limit reached. You can run 20 subagents at once.");
+	});
+
+	it("reads the reason out of the code fence Claude wraps a launch error in", () => {
+		const failed = launch("a", { status: "failed" });
+		// ACP's own block shape, which the renderer's detail type does not declare.
+		failed.detail = {
+			...failed.detail,
+			content: [{
+				type: "content",
+				content: { type: "text", text: "```\nConcurrent subagent limit reached. Do not retry.\n```" },
+			}],
+		} as ConversationActivity["detail"];
+		expect(readSubagent(failed, [], true).error).toBe("Concurrent subagent limit reached. Do not retry.");
+	});
+
+	it("treats a foreground launch that completed as done, with its result as the report", () => {
+		const sync = launch("a", { output: "Found three routes." });
+		expect(readSubagent(sync, [], false)).toMatchObject({ state: "done", report: "Found three routes." });
+	});
+
+	it("does not repeat a pointer to a hand-back as the report", () => {
+		const sync = launch("a", {
+			output: JSON.stringify([{ text: "  This agent's report was delivered to you as a message. Read it there.", type: "text" }]),
+		});
+		expect(readSubagent(sync, [], false)).toMatchObject({ state: "done", report: undefined });
+	});
+
+	it("says unknown, not done, when a background child never reported back", () => {
+		expect(readSubagent(launch("a"), [step("a1", "tool-a")], false).state).toBe("unknown");
+	});
+
+	it("marks a cancelled launch as stopped", () => {
+		expect(readSubagent(launch("a", { status: "cancelled" }), [], true).state).toBe("stopped");
+	});
+
+	it("takes only its own hand-back when a child started a child of its own", () => {
+		const outer = launch("outer");
+		const inner = { ...launch("inner"), detail: { ...launch("inner").detail, parentProviderItemId: "tool-outer" } };
+		const innerReport = handback("hi", "tool-inner", "Inner report.", at(5));
+		const outerReport = handback("ho", "tool-outer", "Outer report.", at(9));
+		const readOuter = (items: ConversationItem[]) =>
+			readSubagent(outer, partitionSubagentSteps(items).steps.get("outer") ?? [], true);
+
+		// The inner child finishing says nothing about the outer one.
+		const midway = readOuter([outer, inner, innerReport]);
+		expect(midway.state).toBe("working");
+		expect(midway.report).toBeUndefined();
+
+		const finished = readOuter([outer, inner, innerReport, outerReport]);
+		expect(finished).toMatchObject({ state: "done", report: "Outer report." });
+		// The inner hand-back stays readable among the outer child's steps.
+		expect(finished.steps.map((item) => item.id)).toEqual(["inner", "hi"]);
+	});
+});
+
+// The shape the Codex driver records: a spawnAgent call that settles as soon as the
+// child starts, so only the hand-back the driver writes at the child's turn end says
+// it finished.
+function codexLaunch(id: string, status: ConversationActivity["status"] = "completed"): ConversationActivity {
+	return {
+		kind: "activity",
+		id,
+		providerItemId: `call-${id}`,
+		sequence: 1,
+		revision: 0,
+		activityKind: "mcp_tool",
+		status,
+		summary: "Check the build",
+		detail: {
+			providerToolName: "spawnAgent",
+			background: true,
+			input: { prompt: "Check the build\nThen report back." },
+		} as ConversationActivity["detail"],
+		createdAt: at(0),
+	};
+}
+
+describe("Codex subagents", () => {
+	it("recognizes a spawnAgent call as a launch", () => {
+		expect(isSubagentLaunch(codexLaunch("c"))).toBe(true);
+	});
+
+	it("reads the task line as the title and the whole task as the prompt", () => {
+		expect(readSubagent(codexLaunch("c"), [], true)).toMatchObject({
+			title: "Check the build",
+			prompt: "Check the build\nThen report back.",
+		});
+	});
+
+	it("keeps a child working after its launch settled, and never calls it done without a report", () => {
+		expect(readSubagent(codexLaunch("c"), [], true).state).toBe("working");
+		const settled = readSubagent(codexLaunch("c"), [], false);
+		expect(settled.state).toBe("unknown");
+		expect(settled.report).toBeUndefined();
+	});
+
+	it("is done with the child's last message once it hands back", () => {
+		const agent = readSubagent(codexLaunch("c"), [step("c1", "call-c"), handback("h", "call-c", "Build passes.")], false);
+		expect(agent).toMatchObject({ state: "done", report: "Build passes." });
+		expect(agent.steps.map((item) => item.id)).toEqual(["c1"]);
+	});
+
+	it("reads the latest hand-back when the child took another turn", () => {
+		const first = handback("h1", "call-c", "Build passes.", at(5));
+		const failed = { ...handback("h2", "call-c", "tests timed out", at(9)), status: "failed" as const };
+		const agent = readSubagent(codexLaunch("c"), [first, step("c2", "call-c", { createdAt: at(7) }), failed], false);
+		expect(agent).toMatchObject({ state: "failed", error: "tests timed out" });
+		expect(agent.steps.map((item) => item.id)).toEqual(["h1", "c2"]);
+	});
+
+	it("is working again once the child starts another turn after reporting", () => {
+		const agent = readSubagent(
+			codexLaunch("c"),
+			[handback("h1", "call-c", "Build passes.", at(5)), step("c2", "call-c", { status: "running", createdAt: at(7) })],
+			false,
+		);
+		expect(agent.state).toBe("working");
+		expect(agent.report).toBeUndefined();
+	});
+
+	it("is working again while the turn after its latest report runs", () => {
+		const agent = readSubagent(
+			codexLaunch("c"),
+			[handback("h1", "call-c", "Build passes.", at(5)), step("c2", "call-c", { createdAt: at(7) })],
+			true,
+		);
+		expect(agent.state).toBe("working");
+	});
+
+	it("is working again while its own step after the report still runs", () => {
+		const agent = readSubagent(
+			codexLaunch("c"),
+			[handback("h1", "call-c", "Build passes.", at(5)), step("c2", "call-c", { status: "running", createdAt: at(7) })],
+			false,
+		);
+		expect(agent.state).toBe("working");
+	});
+
+	it("is unknown, not done, when the turn after its report ended with no report", () => {
+		const agent = readSubagent(
+			codexLaunch("c"),
+			[handback("h1", "call-c", "Build passes.", at(5)), step("c2", "call-c", { createdAt: at(7) })],
+			false,
+		);
+		expect(agent.state).toBe("unknown");
+		expect(agent.report).toBeUndefined();
+	});
+
+	it("stays done while only a nested child keeps working after the report", () => {
+		const agent = readSubagent(
+			codexLaunch("c"),
+			[handback("h1", "call-c", "Build passes.", at(5)), step("n1", "call-inner", { status: "running", createdAt: at(7) })],
+			false,
+		);
+		expect(agent).toMatchObject({ state: "done", report: "Build passes." });
+	});
+
+	it("reports a child whose turn failed or was stopped", () => {
+		const failed = { ...handback("h", "call-c", "context window exceeded"), status: "failed" as const };
+		expect(readSubagent(codexLaunch("c"), [failed], true)).toMatchObject({ state: "failed", error: "context window exceeded" });
+		const stopped = { ...handback("h", "call-c", ""), status: "cancelled" as const };
+		expect(readSubagent(codexLaunch("c"), [stopped], true).state).toBe("stopped");
+	});
+});
+
+describe("stepSections", () => {
+	const said = (id: string, text: string) =>
+		step(id, "tool-a", { activityKind: "mcp_tool", summary: "Subagent response", detail: { nestedAgent: true, progress: text } });
+	const shape = (sections: ReturnType<typeof stepSections>) =>
+		sections.map((section) => (section.kind === "run" ? section.steps.map((item) => item.id) : section.text));
+
+	it("breaks the child's tool calls into runs at what it wrote", () => {
+		const sections = stepSections([step("c1", "tool-a"), step("c2", "tool-a"), said("m1", "Found the FAQ."), step("c3", "tool-a")]);
+		expect(shape(sections)).toEqual([["c1", "c2"], "Found the FAQ.", ["c3"]]);
+	});
+
+	it("does not split a run on a message with nothing in it", () => {
+		expect(shape(stepSections([step("c1", "tool-a"), said("m1", "  "), step("c2", "tool-a")]))).toEqual([["c1", "c2"]]);
+	});
+});
+
+describe("latestSubagentLine", () => {
+	it("says the child is starting before it has done anything", () => {
+		expect(latestSubagentLine([])).toEqual({ kind: "starting" });
+	});
+
+	it("shows the latest command without the worktree cd prefix", () => {
+		const running = step("a1", "tool-a", {
+			status: "running",
+			summary: "cd /Users/me/repo; grep -rn shipping src/app",
+			detail: { command: "cd /Users/me/repo; grep -rn shipping src/app" },
+		});
+		expect(latestSubagentLine([running])).toEqual({
+			kind: "command",
+			running: true,
+			command: "grep -rn shipping src/app",
+		});
+		const chained = step("a2", "tool-a", { detail: { command: "cd '/a b/c' && ls" } });
+		expect(latestSubagentLine([chained])).toMatchObject({ command: "ls", running: false });
+	});
+
+	it("shows the last thing the child said", () => {
+		const said = step("a1", "tool-a", {
+			activityKind: "mcp_tool",
+			summary: "Subagent response",
+			detail: { nestedAgent: true, progress: "Looking at the pages.\nWishlist has no auth check." },
+		});
+		expect(latestSubagentLine([said])).toEqual({ kind: "said", text: "Wishlist has no auth check." });
+	});
+
+	it("names the file of an edit", () => {
+		const edit = step("a1", "tool-a", {
+			activityKind: "file_change",
+			detail: { files: [{ path: "src/app/cart/page.tsx", additions: 1, deletions: 0 }] },
+		});
+		expect(latestSubagentLine([edit])).toEqual({ kind: "edit", running: false, path: "page.tsx" });
+	});
+});

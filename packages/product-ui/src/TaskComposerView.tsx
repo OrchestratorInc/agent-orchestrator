@@ -344,7 +344,7 @@ export function TaskComposerView({
 												<span className="truncate font-semibold leading-tight" title={attachment.name}>
 													{attachment.name}
 												</span>
-												<span className="text-[10px] text-muted-foreground leading-normal mt-0.5 truncate">
+												<span className="text-micro text-muted-foreground leading-normal mt-0.5 truncate">
 													File
 												</span>
 											</div>

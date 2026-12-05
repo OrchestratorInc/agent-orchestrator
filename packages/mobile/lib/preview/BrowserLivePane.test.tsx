@@ -1,6 +1,7 @@
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BrowserLiveState } from "../browserLive";
+import type { BrowserCapabilities, BrowserTransport } from "../browserTransport";
 
 type Handlers = {
 	onStatus(status: "connecting" | "open" | "closed" | "error", message?: string): void;
@@ -10,7 +11,13 @@ type Handlers = {
 };
 
 const fixtures = vi.hoisted(() => ({
-	config: { host: "desktop.local", httpPort: "3011", muxPort: "3011", password: "test" },
+	config: { host: "desktop.local", httpPort: "3011", muxPort: "3011", password: "test" } as { host: string; httpPort: string; muxPort: string; password: string } | null,
+	paired: true as boolean | null,
+	unreachable: false,
+	// The board poll: closed with no failure is what an app switch leaves behind.
+	connection: "closed",
+	error: null as string | null,
+	errorStatus: null as number | null,
 	platform: { OS: "android" },
 	clients: [] as Array<{ handlers: Handlers; sent: unknown[]; closed: boolean }>,
 }));
@@ -66,18 +73,19 @@ vi.mock("expo-router", async () => {
 	};
 });
 vi.mock("../browserLive", () => ({
-	BrowserLiveClient: class {
-		readonly record: { handlers: Handlers; sent: unknown[]; closed: boolean };
-		constructor(_config: unknown, _sessionID: string, handlers: Handlers) {
+	LocalBrowserTransport: class {
+		readonly capabilities = { text: true, keys: true, viewport: false, quality: false, control: false, dialogs: false };
+		record: { handlers: Handlers; sent: unknown[]; closed: boolean } | null = null;
+		connect(handlers: Handlers) {
 			this.record = { handlers, sent: [], closed: false };
 			fixtures.clients.push(this.record);
+			handlers.onStatus("connecting");
 		}
-		connect() { this.record.handlers.onStatus("connecting"); }
-		send(command: unknown) { this.record.sent.push(command); }
-		close() { this.record.closed = true; }
+		send(command: unknown) { this.record?.sent.push(command); }
+		close() { if (this.record) this.record.closed = true; }
 	},
 }));
-vi.mock("../store", () => ({ useApp: () => ({ config: fixtures.config }) }));
+vi.mock("../store", () => ({ useApp: () => ({ config: fixtures.config, paired: fixtures.paired, unreachable: fixtures.unreachable, connection: fixtures.connection, error: fixtures.error, errorStatus: fixtures.errorStatus }) }));
 vi.mock("../ThemeProvider", () => {
 	const theme = new Proxy({}, { get: (_target, name) => `theme.${String(name)}` });
 	return { useTheme: () => theme, useThemedStyles: (factory: (value: unknown) => unknown) => factory(theme) };
@@ -172,6 +180,11 @@ async function showFrame() {
 beforeEach(() => {
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 	fixtures.platform.OS = "android";
+	fixtures.config = { host: "desktop.local", httpPort: "3011", muxPort: "3011", password: "test" };
+	fixtures.paired = true;
+	fixtures.unreachable = false;
+	fixtures.error = null;
+	fixtures.errorStatus = null;
 	fixtures.clients.length = 0;
 	onTitle.mockClear();
 });
@@ -310,6 +323,97 @@ describe("live browser states", () => {
 	});
 });
 
+describe("live browser without a verified connection", () => {
+	const alerts = () => screen.root.findAll((node) => node.props.accessibilityRole === "alert");
+	const alert = () => screen.root.find((node) => node.props.accessibilityRole === "alert");
+	const rerender = () => act(async () => { screen.update(<BrowserLivePane sessionID="session-1" onTitle={onTitle} headerItem={headerItem} />); });
+
+	// Preview keeps this pane on screen through an app switch when the session
+	// has an app preview. The app drops its verified connection every time it
+	// goes to the background, which this pane read as never paired: the error
+	// flashed on every return, into the app-switcher snapshot too.
+	it("waits for the connection after an app switch instead of saying the phone isn't paired", async () => {
+		await render();
+		await open();
+		fixtures.config = null;
+		await rerender();
+		expect(alerts()).toHaveLength(0);
+		expect(nodes("EmptyState").map((node) => node.props.title)).toContain("Connecting to browser…");
+		expect(fixtures.clients).toHaveLength(1);
+		expect(fixtures.clients[0].closed).toBe(true);
+		// Back on a verified connection: the stream opens again by itself.
+		fixtures.config = { host: "desktop.local", httpPort: "3011", muxPort: "3011", password: "test" };
+		await rerender();
+		expect(fixtures.clients).toHaveLength(2);
+		expect(alerts()).toHaveLength(0);
+	});
+
+	// The last frame is kept through a reconnect so the page doesn't blank; the
+	// "Connecting to browser…" cover hid it anyway until the new stream drew.
+	it("keeps the last frame visible under a loading bar while the app reconnects", async () => {
+		await render();
+		await open();
+		await showFrame();
+		fixtures.config = null;
+		await rerender();
+		expect(nodes("Image")).toHaveLength(1);
+		expect(nodes("EmptyState").map((node) => node.props.title)).not.toContain("Connecting to browser…");
+		expect(nodes("LoadingBar")[0].props).toMatchObject({ loading: true, accessibilityLabel: "Reconnecting to the browser" });
+		fixtures.config = { host: "desktop.local", httpPort: "3011", muxPort: "3011", password: "test" };
+		await rerender();
+		// The new stream is connecting: still the old frame, still no cover.
+		expect(nodes("EmptyState").map((node) => node.props.title)).not.toContain("Connecting to browser…");
+		// Its socket opens before it draws: the bar stays until the first frame.
+		await open();
+		expect(nodes("LoadingBar")[0].props).toMatchObject({ loading: true, accessibilityLabel: "Reconnecting to the browser" });
+		await showFrame();
+		expect(nodes("LoadingBar")[0].props).toMatchObject({ loading: false, accessibilityLabel: "Loading page" });
+	});
+
+	it("does not show another session's last frame while the next session connects", async () => {
+		await render();
+		await open();
+		await showFrame();
+		await act(async () => { screen.update(<BrowserLivePane sessionID="session-2" onTitle={onTitle} headerItem={headerItem} />); });
+		expect(nodes("Image")).toHaveLength(0);
+		expect(nodes("EmptyState").map((node) => node.props.title)).toContain("Connecting to browser…");
+	});
+
+	it("says the machine is offline once it really is", async () => {
+		fixtures.config = null;
+		fixtures.unreachable = true;
+		await render();
+		expect(alert().findByType("EmptyState" as never).props.message).toBe("This machine is offline. The browser connects once the app reconnects.");
+		expect(fixtures.clients).toHaveLength(0);
+	});
+
+	// A password change or a removed device: the poll stopped on the refusal,
+	// so waiting for the connection spun "Connecting to browser…" forever.
+	it("says the machine rejected this phone in the board's words, without connecting", async () => {
+		await render();
+		await open();
+		fixtures.config = null;
+		fixtures.error = "Your machine rejected this phone's password.";
+		fixtures.errorStatus = 401;
+		await rerender();
+		expect(nodes("EmptyState").map((node) => node.props.title)).not.toContain("Connecting to browser…");
+		expect(alert().findByType("EmptyState" as never).props.message).toBe("Your machine rejected this phone. It was removed from that machine, or the password changed. Scan a new code there.");
+		expect(fixtures.clients).toHaveLength(1);
+		expect(fixtures.clients[0].closed).toBe(true);
+		// Checking again asks nothing of the machine: no attempt toward its lockout.
+		await act(async () => { alert().findByType("Button" as never).props.onPress(); });
+		expect(fixtures.clients).toHaveLength(1);
+	});
+
+	it("still asks to pair a phone with no machine", async () => {
+		fixtures.config = null;
+		fixtures.paired = false;
+		await render();
+		expect(alert().findByType("EmptyState" as never).props.message).toBe("Pair this phone with the desktop app first.");
+		expect(fixtures.clients).toHaveLength(0);
+	});
+});
+
 describe("live browser gestures", () => {
 	it("stays still until there is a frame to touch, and ignores a screen reader's activation", async () => {
 		await render();
@@ -322,6 +426,29 @@ describe("live browser gestures", () => {
 		// VoiceOver's double-tap is taken, so it isn't sent on as a click in the page's middle.
 		await act(async () => frame.props.onAccessibilityTap());
 		expect(sent()).toEqual([]);
+	});
+
+	// The pane stays on screen through an app switch, and so does the last
+	// stream's frame. The desktop page may have moved meanwhile, so a tap on
+	// that frame could click another control: it waits for the new stream's own.
+	it("takes no taps on the last stream's frame until the new stream draws one", async () => {
+		await render();
+		await open();
+		await showFrame();
+		expect(gesture("tap").enabled).toBe(true);
+		fixtures.config = null;
+		await act(async () => { screen.update(<BrowserLivePane sessionID="session-1" onTitle={onTitle} headerItem={headerItem} />); });
+		fixtures.config = { host: "desktop.local", httpPort: "3011", muxPort: "3011", password: "test" };
+		await act(async () => { screen.update(<BrowserLivePane sessionID="session-1" onTitle={onTitle} headerItem={headerItem} />); });
+		expect(fixtures.clients).toHaveLength(2);
+		await open();
+		// The old frame still shows, but neither tap nor drag reaches the page.
+		expect(nodes("Image")).toHaveLength(1);
+		expect(gesture("tap").enabled).toBe(false);
+		expect(gesture("pan").enabled).toBe(false);
+		await showFrame();
+		expect(gesture("tap").enabled).toBe(true);
+		expect(gesture("pan").enabled).toBe(true);
 	});
 
 	it("clicks the page where a tap lands, and ignores the letterbox", async () => {
@@ -356,5 +483,84 @@ describe("live browser gestures", () => {
 		await act(async () => gesture("tap").onEnd({ x: 195 + 97.5, y: 300 }, true));
 		expect(sent()[0]).toEqual({ type: "input", payload: { kind: "wheel", deltaX: 0, deltaY: -30 / (fitted * 2) } });
 		expect(sent()[1]).toEqual({ type: "input", payload: { kind: "pointer", phase: "down", x: 0.625, y: 0.5, button: "left" } });
+	});
+});
+
+describe("transport contract", () => {
+	function fakeTransport(capabilities: Partial<BrowserCapabilities> = {}) {
+		const record = { handlers: null as Handlers | null, sent: [] as unknown[], closed: false };
+		const transport: BrowserTransport = {
+			capabilities: { text: false, keys: false, viewport: false, quality: false, control: false, dialogs: false, ...capabilities },
+			connect(handlers) { record.handlers = handlers as Handlers; handlers.onStatus("connecting"); },
+			send(command) { record.sent.push(command); },
+			close() { record.closed = true; },
+		};
+		return { record, transport, factory: () => transport };
+	}
+
+	it("a fake transport drives the pane without a paired machine", async () => {
+		fixtures.config = null;
+		fixtures.paired = false;
+		const fake = fakeTransport();
+		await act(async () => { screen = create(<BrowserLivePane sessionID="cloud-1" transport={fake.factory} onTitle={onTitle} />); });
+		// The local socket is never opened for a supplied transport.
+		expect(fixtures.clients).toHaveLength(0);
+		await act(async () => {
+			fake.record.handlers!.onStatus("open");
+			fake.record.handlers!.onState(page);
+		});
+		expect(onTitle).toHaveBeenLastCalledWith("Todo app");
+		await act(async () => { toolbarButton("Reload").props.onPress(); });
+		expect(fake.record.sent).toEqual([{ type: "navigate", payload: { action: "reload" } }]);
+		act(() => { screen.unmount(); });
+		expect(fake.record.closed).toBe(true);
+	});
+
+	it("names the agent's browser in its copy for a Cloud stream", async () => {
+		const fake = fakeTransport();
+		await act(async () => { screen = create(<BrowserLivePane sessionID="cloud-1" transport={fake.factory} browserName="agent browser" />); });
+		await act(async () => {
+			fake.record.handlers!.onStatus("open");
+			fake.record.handlers!.onState(page);
+		});
+		expect(nodes("EmptyState").map((node) => node.props.title)).toContain("Waiting for the agent browser…");
+		expect(nodes("View").some((node) => node.props.accessibilityLabel === "Agent browser, Todo app")).toBe(true);
+		expect(nodes("OpenURLPrompt")[0].props.browserName).toBe("agent browser");
+	});
+
+	it("draws only a fullscreen frame's page part, so taps land where it shows", async () => {
+		const fake = fakeTransport();
+		await act(async () => { screen = create(<BrowserLivePane sessionID="cloud-1" transport={fake.factory} />); });
+		await act(async () => {
+			fake.record.handlers!.onStatus("open");
+			fake.record.handlers!.onState(page);
+			nodes("View").find((node) => typeof node.props.onLayout === "function")!.props.onLayout({ nativeEvent: { layout: { width: 400, height: 225 } } });
+			fake.record.handlers!.onFrame({ sequence: 1n, capturedAtMs: 1n, width: 1280, height: 720, jpeg: new ArrayBuffer(3), crop: { width: 1280, height: 720, imageWidth: 1920, imageHeight: 1080 } } as never);
+		});
+		const [image] = nodes("Image");
+		// The 400×225 frame shows the 1280×720 crop; the 1920×1080 image overflows it, clipped.
+		expect(image.props.style).toEqual({ position: "absolute", left: 0, top: 0, width: 600, height: 337.5 });
+		await act(async () => { gesture("tap").onEnd({ x: 400, y: 225 }, true); });
+		expect(fake.record.sent.at(-1)).toMatchObject({ payload: { kind: "pointer", x: 1, y: 1 } });
+	});
+
+	it("shows an error when an active transport reports it closed", async () => {
+		const fake = fakeTransport();
+		await act(async () => { screen = create(<BrowserLivePane sessionID="cloud-1" transport={fake.factory} />); });
+		await act(async () => {
+			fake.record.handlers!.onStatus("open");
+			fake.record.handlers!.onState(page);
+		});
+		await act(async () => { fake.record.handlers!.onStatus("closed"); });
+		expect(nodes("EmptyState").map((node) => node.props.title)).toContain("Couldn't connect to the browser");
+	});
+
+	it("the pane keeps the local transport's capabilities: pointer input always reaches it", async () => {
+		await render();
+		await open();
+		await showFrame();
+		const tap = gesture("tap");
+		await act(async () => { tap.onEnd({ x: 195, y: 300 }, true); });
+		expect(sent().map((command) => (command as { payload: { kind: string } }).payload.kind)).toEqual(["pointer", "pointer"]);
 	});
 });

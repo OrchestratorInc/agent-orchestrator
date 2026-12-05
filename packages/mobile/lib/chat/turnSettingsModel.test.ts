@@ -119,6 +119,15 @@ describe("turnSettingsRows", () => {
 		)).toBe("Opus · Ask when unsure");
 	});
 
+	it("names the model that answered when the provider rerouted the pick", () => {
+		const models: ChatModel[] = [{ id: "opus", displayName: "Opus", default: true }, { id: "claude-sonnet-5-5", displayName: "Sonnet 5.5", default: false }];
+		const modelReroute = { fromModel: "opus", toModel: "claude-sonnet-5-5", at: "" };
+		expect(turnSettingsModelLabel(snapshot({ harness: "claude-code", capabilities: [], settings: { model: "opus" }, modelReroute }), models, [])).toBe("Sonnet 5.5");
+		// Picking another model leaves the old reroute behind.
+		models.push({ id: "haiku", displayName: "Haiku", default: false });
+		expect(turnSettingsModelLabel(snapshot({ harness: "claude-code", capabilities: [], settings: { model: "haiku" }, modelReroute }), models, [])).toBe("Haiku");
+	});
+
 	it("uses a provider permission control in the turn-settings summary", () => {
 		const options: ChatConfigOption[] = [
 			{ id: "model", name: "Model", category: "model", type: "select", currentValue: "sonnet", choices: [{ value: "sonnet", name: "Sonnet" }] },
@@ -262,6 +271,40 @@ describe("default labels", () => {
 		expect(model?.choices.filter((choice) => choice.selected).map((choice) => choice.label)).toEqual(["Opus 5.5 · Default"]);
 		expect(model?.value).toBe("Opus 5.5");
 		expect(turnSettingsModelLabel(claudeChat, [], options)).toBe("Opus 5.5");
+	});
+
+	// #9295: the account's default (the "default" choice's description) is
+	// Sonnet, while Claude's own settings run Opus and AO picked nothing. The
+	// menu ticked "Sonnet 5.5 · Default" under an "Opus 5.5" capsule. Both name
+	// the model that runs, as on desktop.
+	describe("when the agent runs another model than its default names (#9295)", () => {
+		const withDefault = (named: string, current: string): ChatConfigOption[] => claude({ model: current }).map((option) => option.id === "model"
+			? { ...option, choices: option.choices.map((choice) => choice.value === "default" ? { ...choice, description: named } : choice) }
+			: option);
+		const ticked = (options: ChatConfigOption[]) => {
+			const model = turnSettingsRows(claudeChat, [], options).find((row) => row.id === "option:model");
+			return splitModelChoices(model?.choices ?? []).latest.filter((choice) => choice.selected).map((choice) => choice.label);
+		};
+
+		it("ticks the running Opus under the Opus capsule when the default is Sonnet", () => {
+			const options = resolveDefaultChoices(withDefault("Sonnet 5.5", "opus"));
+			expect(ticked(options)).toEqual(["Opus 5.5"]);
+			expect(turnSettingsModelLabel(claudeChat, [], options)).toBe("Opus 5.5");
+			// The account's default stays one pick away, tagged as such.
+			const model = turnSettingsRows(claudeChat, [], options).find((row) => row.id === "option:model");
+			expect(model?.choices.find((choice) => choice.value === "default")).toMatchObject({ label: "Sonnet 5.5 · Default", selected: false });
+		});
+
+		it("ticks the running Sonnet under the Sonnet capsule when the default is Opus", () => {
+			const options = resolveDefaultChoices(withDefault("Opus 5.5", "sonnet"));
+			expect(ticked(options)).toEqual(["Sonnet 5.5"]);
+			expect(turnSettingsModelLabel(claudeChat, [], options)).toBe("Sonnet 5.5");
+		});
+
+		it("still follows the agent when the reported model is none of the choices", () => {
+			const options = resolveDefaultChoices(withDefault("Opus 5.5", "claude-opus-9-9"));
+			expect(ticked(options)).toEqual(["Opus 5.5 · Default"]);
+		});
 	});
 
 	// AO hands Claude Code its catalog's full ids on top of the aliases Claude

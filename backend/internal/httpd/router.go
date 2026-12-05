@@ -17,10 +17,12 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/daemonmeta"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
+	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
 	"github.com/aoagents/agent-orchestrator/backend/internal/terminal"
@@ -46,6 +48,7 @@ type ControlDeps struct {
 //	RequestID     → attach a request id for correlation
 //	requestLogger → slog-backed access log + 5xx telemetry, carries the request id
 //	recoverer     → turn a handler panic into 500 instead of crashing the daemon
+//	accessGate    → resolve the caller; hold a caller with a grant to the action catalog
 //	rendererOrigin → exact renderer-origin boundary for Codex account management
 //	                 and computer use
 //	cors          → CORS allowlist for the Electron renderer / dev origins
@@ -60,8 +63,12 @@ func NewRouterWithControl(cfg config.Config, log *slog.Logger, termMgr *terminal
 	api := newAPIWithLogger(cfg, deps, log)
 
 	r.Use(middleware.RequestID)
+	r.Use(caller.Middleware)
 	r.Use(requestLogger(log, deps.Telemetry))
 	r.Use(recoverTelemetry(log, deps.Telemetry))
+	gate := newAccessGate(deps.Access, r, deps.Sessions)
+	api.access.Check = gate.check
+	r.Use(gate.middleware)
 	// Account-management and computer-use routes retain their exact
 	// renderer-only boundary, even for authenticated LAN callers, and so do
 	// mobile controls. Check before CORS can answer a preflight.
@@ -86,7 +93,7 @@ func NewRouterWithControl(cfg config.Config, log *slog.Logger, termMgr *terminal
 	mountMobile(r, deps.Mobile)
 	mountBrowserLive(r, deps.BrowserLive)
 	mountAwake(r, &controllers.AwakeController{Svc: deps.Awake})
-	mountMobileDevices(r, &controllers.MobileDevicesController{Registry: deps.DeviceRoster, Presence: deps.DeviceLive})
+	mountMobileDevices(r, &controllers.MobileDevicesController{Registry: deps.DeviceRoster, Presence: deps.DeviceLive, Access: deps.DeviceAccess})
 	api.Register(r)
 
 	return r
@@ -206,6 +213,9 @@ func mountMobile(r chi.Router, c *controllers.MobileController) {
 	r.Post("/api/v1/mobile/secure-pairing", c.SecurePairing)
 	r.Post("/api/v1/mobile/keep-awake", c.KeepAwake)
 	r.Post("/api/v1/remote-host/account-token", c.IssueAccountToken)
+	r.Post("/api/v1/remote-host/devices", c.PairDevice)
+	r.Post("/api/v1/mobile/pairing-code", c.NewPairingCode)
+	r.Post("/api/v1/mobile/require-device-credentials", c.RequireDeviceCredentials)
 	r.Post("/api/v1/mobile/browser-control", c.BrowserRemoteAccess)
 }
 
@@ -226,7 +236,7 @@ func mountMobileDevices(r chi.Router, c *controllers.MobileDevicesController) {
 		return
 	}
 	r.Get("/api/v1/mobile/devices", c.List)
-	r.Delete("/api/v1/mobile/devices/{installId}", c.Remove)
+	r.Delete("/api/v1/mobile/devices/{id}", c.Remove)
 }
 
 type cliInvokedRequest struct {
@@ -245,7 +255,7 @@ func mountTelemetry(r chi.Router, cfg config.Config, sink ports.EventSink) {
 	if sink == nil {
 		return
 	}
-	// CLI telemetry is capped to bounded uniques: ao.app.active once per UTC day
+	// CLI telemetry is capped to bounded uniques: ao.cli.active once per UTC day
 	// for user-context CLI activity (matching the renderer
 	// heartbeat) and ao.cli.invoked once per actor type + command path per UTC
 	// day. Scripts and agent sessions invoke read-only commands (status, ls,
@@ -302,7 +312,7 @@ func mountTelemetry(r chi.Router, cfg config.Config, sink ports.EventSink) {
 		if actorType == "user" {
 			if now := time.Now(); cliTelemetry.reserveActive(now) {
 				sink.Emit(req.Context(), ports.TelemetryEvent{
-					Name:       "ao.app.active",
+					Name:       "ao.cli.active",
 					Source:     "cli",
 					OccurredAt: now.UTC(),
 					Level:      ports.TelemetryLevelInfo,
@@ -340,7 +350,7 @@ func mountTelemetry(r chi.Router, cfg config.Config, sink ports.EventSink) {
 		}
 
 		sink.Emit(req.Context(), ports.TelemetryEvent{
-			Name:       "ao.cli.usage_errors",
+			Name:       "ao.usage.cli_usage_errors",
 			Source:     "cli",
 			OccurredAt: time.Now().UTC(),
 			Level:      ports.TelemetryLevelWarn,
@@ -359,7 +369,12 @@ func mountTelemetry(r chi.Router, cfg config.Config, sink ports.EventSink) {
 }
 
 type telemetryIdentityRequest struct {
-	CloudUserID string `json:"cloudUserId"`
+	// Absent leaves the identity alone only when Plan is set; a body with
+	// neither keeps the old meaning, a sign-out.
+	CloudUserID *string `json:"cloudUserId"`
+	// Plan is the install's AO Cloud plan from a fixed vocabulary
+	// (sentryobs.SetPlan), kept in memory for Sentry tags and sampling.
+	Plan *string `json:"plan,omitempty"`
 	// Sequence orders hand-offs from one desktop. A request cannot be recalled
 	// once sent (a client timeout leaves it in flight), so the daemon, not the
 	// client, rejects one older than what it already applied. Zero means unordered.
@@ -377,6 +392,9 @@ func mountTelemetryIdentity(r chi.Router, ident ports.TelemetryIdentityStore) {
 	var (
 		seqMu   sync.Mutex
 		lastSeq int64
+		// Plan-only bodies are ordered on their own counter, so they never
+		// advance or reject the identity sequence.
+		lastPlanSeq int64
 	)
 	r.Post("/internal/telemetry/identity", func(w http.ResponseWriter, req *http.Request) {
 		if !localControlRequest(req) {
@@ -390,6 +408,29 @@ func mountTelemetryIdentity(r chi.Router, ident ports.TelemetryIdentityStore) {
 			envelope.WriteAPIError(w, req, http.StatusBadRequest, "bad_request", "INVALID_JSON", "request body must be valid JSON", nil)
 			return
 		}
+		if body.Plan != nil && body.CloudUserID == nil {
+			// Check-and-apply in one critical section, like the identity below: a
+			// plan POST delayed in transit cannot replace a newer one.
+			seqMu.Lock()
+			defer seqMu.Unlock()
+			if body.Sequence > 0 {
+				if body.Sequence < lastPlanSeq {
+					envelope.WriteAPIError(w, req, http.StatusConflict, "conflict", "STALE_TELEMETRY_PLAN", "a newer telemetry plan was already applied", map[string]any{"lastSequence": lastPlanSeq})
+					return
+				}
+				lastPlanSeq = body.Sequence
+			}
+			sentryobs.SetPlan(*body.Plan)
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if body.Plan != nil {
+			sentryobs.SetPlan(*body.Plan)
+		}
+		cloudUserID := ""
+		if body.CloudUserID != nil {
+			cloudUserID = *body.CloudUserID
+		}
 		// Check-and-apply is one critical section so a late older request cannot
 		// slip in after a newer one has committed. The newest sequence is recorded
 		// before applying: it is the user's latest intent even if saving fails.
@@ -402,7 +443,7 @@ func mountTelemetryIdentity(r chi.Router, ident ports.TelemetryIdentityStore) {
 			}
 			lastSeq = body.Sequence
 		}
-		if err := ident.SetCloudUserID(req.Context(), body.CloudUserID); err != nil {
+		if err := ident.SetCloudUserID(req.Context(), cloudUserID); err != nil {
 			if errors.Is(err, ports.ErrInvalidCloudUserID) {
 				envelope.WriteAPIError(w, req, http.StatusBadRequest, "bad_request", "INVALID_CLOUD_USER_ID", "cloudUserId is not a valid user id", nil)
 				return

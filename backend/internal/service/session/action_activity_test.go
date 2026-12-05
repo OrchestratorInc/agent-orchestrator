@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-chi/chi/v5/middleware"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
@@ -201,10 +202,11 @@ func TestTerminateRenameRestoreAndClaim(t *testing.T) {
 		t.Fatalf("cancel activities = %+v", st.activities)
 	}
 
-	if err := svc.Rename(ctx, "mer-1", "Ship"); err != nil {
+	agentCtx := caller.With(ctx, "mer-1")
+	if err := svc.Rename(agentCtx, "mer-1", "Ship"); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.Rename(ctx, "mer-1", "Ship"); err != nil {
+	if err := svc.Rename(agentCtx, "mer-1", "Ship"); err != nil {
 		t.Fatal(err)
 	}
 	renames := actionsNamed(st.activities, actionSessionRenamed)
@@ -212,7 +214,7 @@ func TestTerminateRenameRestoreAndClaim(t *testing.T) {
 		t.Fatalf("renames = %+v", renames)
 	}
 	renamed := decodeAction(t, renames[0])
-	if renamed.PreviousDisplayName != "Reviewer" || renamed.DisplayName != "Ship" {
+	if renamed.PreviousDisplayName != "Reviewer" || renamed.DisplayName != "Ship" || renamed.Href != "" {
 		t.Fatalf("rename detail = %+v", renamed)
 	}
 
@@ -297,7 +299,7 @@ func TestClaimAdmissionRejectionsWriteNoAction(t *testing.T) {
 
 func TestRenameCycleKeepsEachMutation(t *testing.T) {
 	svc, st, _ := actionFixture(t)
-	ctx := context.Background()
+	ctx := caller.With(context.Background(), "mer-1")
 	for _, name := range []string{"Ship", "Reviewer", "Ship"} {
 		if err := svc.Rename(ctx, "mer-1", name); err != nil {
 			t.Fatal(err)
@@ -316,6 +318,50 @@ func TestRenameCycleKeepsEachMutation(t *testing.T) {
 	}
 	if len(actionsNamed(st.activities, actionSessionRenamed)) != 3 {
 		t.Fatal("unchanged rename created another activity")
+	}
+}
+
+func TestHumanRenameWritesNoAction(t *testing.T) {
+	svc, st, _ := actionFixture(t)
+	ctx := context.WithValue(context.Background(), middleware.RequestIDKey, "req-human-rename")
+	if err := svc.Rename(ctx, "mer-1", "Rules implementation"); err != nil {
+		t.Fatal(err)
+	}
+	if got := actionsNamed(st.activities, actionSessionRenamed); len(got) != 0 {
+		t.Fatalf("human rename wrote activities: %+v", got)
+	}
+}
+
+func TestAgentRenameOfSpawnedChildRecordsOnParentWithLink(t *testing.T) {
+	svc, st, fc := actionFixture(t)
+	fc.spawnRecord = domain.SessionRecord{ID: "child", ProjectID: "mer", DisplayName: "Reviewer", Harness: "codex"}
+	cfg := ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, ParentSessionID: "parent", ClientRequestID: "req-spawn"}
+	if _, _, _, err := svc.Spawn(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	st.sessions["child"] = domain.SessionRecord{ID: "child", ProjectID: "mer", DisplayName: "Reviewer"}
+
+	// An unrelated caller cannot inject a rename activity into another session.
+	if err := svc.Rename(caller.With(context.Background(), "mer-1"), "child", "Temp"); err != nil {
+		t.Fatal(err)
+	}
+	if got := actionsNamed(st.activities, actionSessionRenamed); len(got) != 0 {
+		t.Fatalf("unrelated caller wrote rename activities: %+v", got)
+	}
+
+	if err := svc.Rename(caller.With(context.Background(), "parent"), "child", "Rules implementation"); err != nil {
+		t.Fatal(err)
+	}
+	renames := actionsNamed(st.activities, actionSessionRenamed)
+	if len(renames) != 1 {
+		t.Fatalf("renames = %+v, want 1", renames)
+	}
+	if renames[0].ConversationID != "conv-parent" {
+		t.Fatalf("conversation = %s, want conv-parent", renames[0].ConversationID)
+	}
+	detail := decodeAction(t, renames[0])
+	if detail.SourceSessionID != "parent" || detail.TargetSessionID != "child" || detail.Href != "ao://sessions/mer/child" {
+		t.Fatalf("detail = %+v", detail)
 	}
 }
 
@@ -359,4 +405,37 @@ func actionsNamed(activities []domain.ConversationActivity, action string) []dom
 		}
 	}
 	return matched
+}
+
+func TestActionJoinsTheCallersRunningTurn(t *testing.T) {
+	spawn := func(t *testing.T, ctx context.Context, running []string) domain.ConversationActivity {
+		t.Helper()
+		svc, st, fc := actionFixture(t)
+		st.runningTurns = map[string][]string{"conv-parent": running}
+		fc.spawnRecord = domain.SessionRecord{ID: "child", ProjectID: "mer", Harness: "codex"}
+		cfg := ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, ParentSessionID: "parent", ClientRequestID: "req"}
+		if _, _, _, err := svc.Spawn(ctx, cfg); err != nil {
+			t.Fatal(err)
+		}
+		if len(st.activities) != 1 {
+			t.Fatalf("activities = %+v", st.activities)
+		}
+		return st.activities[0]
+	}
+	if got := spawn(t, caller.With(context.Background(), "parent"), []string{"turn-1"}).TurnID; got != "turn-1" {
+		t.Fatalf("own command: turn = %q, want turn-1", got)
+	}
+	// A desktop click, another session's command, or overlapping turns stay on their own.
+	if got := spawn(t, context.Background(), []string{"turn-1"}).TurnID; got != "" {
+		t.Fatalf("no caller: turn = %q", got)
+	}
+	if got := spawn(t, caller.With(context.Background(), "mer-1"), []string{"turn-1"}).TurnID; got != "" {
+		t.Fatalf("other caller: turn = %q", got)
+	}
+	if got := spawn(t, caller.With(context.Background(), "parent"), []string{"turn-1", "turn-2"}).TurnID; got != "" {
+		t.Fatalf("two running turns: turn = %q", got)
+	}
+	if got := spawn(t, caller.With(context.Background(), "parent"), nil).TurnID; got != "" {
+		t.Fatalf("idle: turn = %q", got)
+	}
 }

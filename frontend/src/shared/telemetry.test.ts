@@ -3,12 +3,15 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, expect, test } from "vitest";
 import {
+	boundCloudUserId,
 	bootstrapDistinctId,
 	buildTelemetryBootstrap,
+	claimFirstOpen,
 	defaultDataDir,
 	EXPERIMENT_COHORT_BUCKETS,
 	loadOrAssignExperimentCohort,
 	loadOrCreateTelemetryInstallId,
+	loadOrRecordFirstAppVersion,
 	parseDisabledEvents,
 	readTelemetryInstallContext,
 	rendererTelemetryEnabled,
@@ -256,4 +259,110 @@ test("buildTelemetryBootstrap carries the experiment cohort", async () => {
 	await writeFile(path.join(dir, "telemetry_experiment_cohort"), "13\n");
 	const bootstrap = await buildTelemetryBootstrap({ AO_DATA_DIR: dir }, "1.0.0", "darwin", "/home/test", true, enabledPolicy);
 	expect(bootstrap?.experimentCohort).toBe(13);
+});
+
+test("loadOrRecordFirstAppVersion records the first version once, for a new install only", async () => {
+	const dir = await mkdtemp(path.join(os.tmpdir(), "ao-first-version-"));
+	tempDirs.push(dir);
+	// No install ID yet: nothing to anchor the install to.
+	expect(await loadOrRecordFirstAppVersion(dir, "0.15.8")).toBeUndefined();
+	await loadOrCreateTelemetryInstallId(dir);
+	const concurrent = await Promise.all(["0.15.8", "0.15.8", "0.15.8"].map((v) => loadOrRecordFirstAppVersion(dir, v)));
+	expect(new Set(concurrent)).toEqual(new Set(["0.15.8"]));
+	// An update keeps the version the install started on.
+	expect(await loadOrRecordFirstAppVersion(dir, "0.16.0")).toBe("0.15.8");
+	// Same file and format the daemon reads (backend/internal/adapters/telemetry/firstversion.go).
+	expect(await readFile(path.join(dir, "telemetry_first_version"), "utf8")).toBe("0.15.8\n");
+});
+
+test("loadOrRecordFirstAppVersion does not guess for an existing install or an invalid value", async () => {
+	const dir = await mkdtemp(path.join(os.tmpdir(), "ao-first-version-"));
+	tempDirs.push(dir);
+	await loadOrCreateTelemetryInstallId(dir);
+	const twoDaysAgo = new Date(Date.now() - 2 * 86_400_000);
+	await utimes(path.join(dir, "telemetry_install_id"), twoDaysAgo, twoDaysAgo);
+	expect(await loadOrRecordFirstAppVersion(dir, "0.16.0")).toBeUndefined();
+	await expect(access(path.join(dir, "telemetry_first_version"))).rejects.toThrow();
+	const inAnHour = new Date(Date.now() + 3_600_000);
+	await utimes(path.join(dir, "telemetry_install_id"), inAnHour, inAnHour);
+	expect(await loadOrRecordFirstAppVersion(dir, "0.16.0")).toBeUndefined();
+
+	const fresh = await mkdtemp(path.join(os.tmpdir(), "ao-first-version-"));
+	tempDirs.push(fresh);
+	await loadOrCreateTelemetryInstallId(fresh);
+	expect(await loadOrRecordFirstAppVersion(fresh, "unknown")).toBeUndefined();
+	await writeFile(path.join(fresh, "telemetry_first_version"), "not a version\n");
+	expect(await loadOrRecordFirstAppVersion(fresh, "0.16.0")).toBeUndefined();
+	expect(await readFile(path.join(fresh, "telemetry_first_version"), "utf8")).toBe("not a version\n");
+});
+
+test("loadOrRecordFirstAppVersion skips an install an older build already ran", async () => {
+	for (const marker of ["telemetry_tenure.json", "telemetry_installed_emitted", "telemetry_first_open_emitted"]) {
+		const dir = await mkdtemp(path.join(os.tmpdir(), "ao-first-version-"));
+		tempDirs.push(dir);
+		await loadOrCreateTelemetryInstallId(dir);
+		await writeFile(path.join(dir, marker), "");
+		expect(await loadOrRecordFirstAppVersion(dir, "0.16.0"), marker).toBeUndefined();
+	}
+});
+
+test("loadOrRecordFirstAppVersion replaces an empty file only while the install is new", async () => {
+	const dir = await mkdtemp(path.join(os.tmpdir(), "ao-first-version-"));
+	tempDirs.push(dir);
+	await loadOrCreateTelemetryInstallId(dir);
+	await writeFile(path.join(dir, "telemetry_first_version"), "");
+	expect(await loadOrRecordFirstAppVersion(dir, "0.16.0")).toBe("0.16.0");
+	expect(await readFile(path.join(dir, "telemetry_first_version"), "utf8")).toBe("0.16.0\n");
+
+	const old = await mkdtemp(path.join(os.tmpdir(), "ao-first-version-"));
+	tempDirs.push(old);
+	await loadOrCreateTelemetryInstallId(old);
+	const twoDaysAgo = new Date(Date.now() - 2 * 86_400_000);
+	await utimes(path.join(old, "telemetry_install_id"), twoDaysAgo, twoDaysAgo);
+	await writeFile(path.join(old, "telemetry_first_version"), "");
+	expect(await loadOrRecordFirstAppVersion(old, "0.16.0")).toBeUndefined();
+});
+
+test("buildTelemetryBootstrap carries the first app version", async () => {
+	const dir = await mkdtemp(path.join(os.tmpdir(), "ao-telemetry-"));
+	tempDirs.push(dir);
+	await writeFile(path.join(dir, "telemetry_first_version"), "0.15.2\n");
+	const bootstrap = await buildTelemetryBootstrap({ AO_DATA_DIR: dir }, "0.16.0", "darwin", "/home/test", true, enabledPolicy);
+	expect(bootstrap?.firstAppVersion).toBe("0.15.2");
+	expect(bootstrap?.appVersion).toBe("0.16.0");
+});
+
+test("claimFirstOpen claims once, for a fresh install only", async () => {
+	const dir = await mkdtemp(path.join(os.tmpdir(), "ao-first-open-"));
+	tempDirs.push(dir);
+	expect(await claimFirstOpen(dir, { daysSinceInstall: 1, lifetimeSessions: 0 })).toBe("ineligible");
+	expect(await claimFirstOpen(dir, { daysSinceInstall: 0, lifetimeSessions: 3 })).toBe("ineligible");
+	// An unreadable count is not "no sessions": the CLI may already have started one.
+	expect(await claimFirstOpen(dir, { daysSinceInstall: 0 })).toBe("unknown");
+	expect(await claimFirstOpen(dir, {})).toBe("ineligible");
+	expect(await claimFirstOpen(dir, { daysSinceInstall: 0, lifetimeSessions: 0 })).toBe("claimed");
+	expect(await claimFirstOpen(dir, { daysSinceInstall: 0, lifetimeSessions: 0 })).toBe("ineligible");
+});
+
+test("claimFirstOpen never claims on an upgrade that already recorded the old install event", async () => {
+	const dir = await mkdtemp(path.join(os.tmpdir(), "ao-first-open-"));
+	tempDirs.push(dir);
+	// Builds that sent ao.install.created wrote the install ID here.
+	await writeFile(path.join(dir, "telemetry_first_open_emitted"), "ins_existing\n");
+	expect(await claimFirstOpen(dir, { daysSinceInstall: 0, lifetimeSessions: 0 })).toBe("ineligible");
+});
+
+test("boundCloudUserId reads only a plain, well-formed binding file", async () => {
+	const dir = await mkdtemp(path.join(os.tmpdir(), "ao-bound-"));
+	tempDirs.push(dir);
+	const file = path.join(dir, "telemetry_bound_user");
+	expect(await boundCloudUserId(dir)).toBeNull();
+	await writeFile(file, "user_01H\n");
+	expect(await boundCloudUserId(dir)).toBe("user_01H");
+	await writeFile(file, "../../etc/passwd\n");
+	expect(await boundCloudUserId(dir)).toBeNull();
+	await rm(file);
+	await writeFile(path.join(dir, "target"), "user_01H\n");
+	await symlink(path.join(dir, "target"), file);
+	expect(await boundCloudUserId(dir)).toBeNull();
 });
