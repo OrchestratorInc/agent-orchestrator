@@ -146,6 +146,14 @@ func TestAParentTurnEndWaitsForItsChildren(t *testing.T) {
 			{event: "stop", state: domain.ActivityIdle},
 			{event: "subagent-stop", child: "child-1"},
 		}},
+		{name: "a late newer parent completion after its child stopped is kept", harness: domain.HarnessCodex, want: "s-1:true,s-1:false", steps: []step{
+			{event: "user-prompt-submit", state: domain.ActivityActive},
+			{event: "subagent-start", child: "child-1"},
+			{event: "stop-failure", state: domain.ActivityIdle},
+			{event: "subagent-stop", child: "child-1"},
+			{event: "stop", state: domain.ActivityIdle, after: -1500 * time.Millisecond},
+			{event: "stop", state: domain.ActivityIdle, after: -2500 * time.Millisecond},
+		}},
 		{name: "an expired child releases the failed parent", harness: domain.HarnessCodex, want: "s-1:true", steps: []step{
 			{event: "user-prompt-submit", state: domain.ActivityActive},
 			{event: "subagent-start", child: "child-1"},

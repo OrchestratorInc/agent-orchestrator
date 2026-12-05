@@ -1056,6 +1056,11 @@ retryProjection:
 				ended.Activity.LastActivityAt = parentEnd.heldAt
 				m.reportTurnEnd(ended, parentEnd.held, false)
 			}
+			if lateSignal && parentEnd.event != "" {
+				ended := next
+				ended.Activity.LastActivityAt = timeOr(s.Timestamp, now)
+				m.reportTurnEnd(ended, parentEnd.event, false)
+			}
 			return applied, false, err
 		}
 		m.restoreToolFlightLocked(id, toolFlightBeforeProjection)
@@ -1191,6 +1196,8 @@ retryProjection:
 	// that pinged them has nothing left to resolve.
 	resolutions := needsInputResolutions(rec, next, now)
 	waitingEvents := m.waitingInputEvents(next, prevState, prevAt, now)
+	died := (s.Event == "process-failed" || s.Event == "chat.controller.failed") && prevState != domain.ActivityExited &&
+		next.Activity.State == domain.ActivityExited && m.agentEvents != nil && !m.sessionMutationInProgress(id)
 	m.mu.Unlock()
 	if nativeSessionChanged {
 		reactivateSessionUsage(ctx, id, next.Metadata.RuntimeLaunchID, usageReactivator)
@@ -1213,8 +1220,7 @@ retryProjection:
 			m.reportTurnEnd(next, parentEnd.event, false)
 		}
 	}
-	if (s.Event == "process-failed" || s.Event == "chat.controller.failed") && prevState != domain.ActivityExited && next.Activity.State == domain.ActivityExited &&
-		m.agentEvents != nil && !m.sessionMutationInProgress(id) {
+	if died {
 		m.agentEvents.SessionDied(next)
 	}
 	for _, ev := range waitingEvents {

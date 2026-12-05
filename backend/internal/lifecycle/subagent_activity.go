@@ -186,7 +186,7 @@ func reduceSubagentActivity(
 				release()
 			case facts.ParentState != domain.ActivityIdle:
 				facts.PendingTurnEnd, facts.PendingEndAt = s.Event, at
-			case at > facts.PendingEndAt && (s.Event == "stop" || s.Event == "stop-failure" || s.Event == "post-agent"):
+			case at > facts.ParentAt && (s.Event == "stop" || s.Event == "stop-failure" || s.Event == "post-agent"):
 				release()
 				facts.PendingTurnEnd, facts.PendingEndAt = s.Event, at
 			}
