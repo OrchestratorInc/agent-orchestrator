@@ -21,7 +21,9 @@ for s in json.load(sys.stdin)["data"]:
     if a in ("waiting_input","blocked"): print("W", s["id"], t)
     elif a=="idle" and t and now-datetime.datetime.fromisoformat(t.replace("Z","+00:00")).timestamp()<86400: print("I", s["id"], t)' |
   while read -r k id at; do
-    if [ "$k" = W ]; then
+    if [ "$k" = W ] && [ "$H" = cloud ]; then
+      echo "{\"session\":\"$id\",\"kind\":\"cloud\",\"at\":\"$at\"}"
+    elif [ "$k" = W ]; then
       ao call session.conversation --host "$H" --input "{\"sessionId\":\"$id\"}" | python3 -c '
 import json,sys
 found=False
@@ -44,9 +46,10 @@ Each line is one thing waiting:
 |---|---|
 | `approval` | Permission to run a command or change files. `summary` and `detail.input` say what; `decisions` are the options `[{id, kind, label}]` |
 | `user_input` | A question. `detail.message` asks it; `detail.schema.properties` are the fields, with choices in `enum` or `oneOf` |
+| `cloud` | A Cloud session waits on an approval or question. Cloud can't show or answer it from here yet: tell the user `cloud/<session>` waits on them, and to answer it in Orchestrator Cloud at https://orchestrator.inc |
 | `reply` | The agent asked in plain text: a session that waits with no request, or an idle session from the last 24 hours whose last reply ends with a question (`asked` holds its end) |
 
-In the **AO waiting check** routine: keep what you already showed in `/workspace/ao-bot/shown.txt`, one line per item (`<host> <session> <requestId>`, or `<host> <session> reply <at>`), and message only about new items. Send nothing when nothing new is waiting.
+In the **AO waiting check** routine: keep what you already showed in `/workspace/ao-bot/shown.txt`, one line per item (`<host> <session> <requestId>`, `<host> <session> reply <at>`, or `cloud <session> cloud <at>`), and message only about new items. Send nothing when nothing new is waiting.
 
 ## 2. Show it
 Per session, one short briefing first: `<host>/<session>` and its name, what it is doing, and what it asks, in one or two sentences. Don't recommend anything. Then:

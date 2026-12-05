@@ -14,6 +14,7 @@ With the event webhook on for that host (ao-setup "Event webhook"), questions, f
 It prints only what changed since the last run:
 ```sh
 f(){ export PATH="/workspace/ao-bot/bin:$PATH"; H='<host>'; S='<session id>'; W=/workspace/ao-bot/watch-<name>.json
+  T=$(ao session history "$S" --host "$H" --json --limit 1 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("total") or 0)' 2>/dev/null || echo 0)
   ao session ls -a --include-terminated --host "$H" --json | python3 -c '
 import json,sys,os,time,datetime
 s=next((x for x in json.load(sys.stdin)["data"] if x["id"]==sys.argv[1]), None)
@@ -21,15 +22,17 @@ if s is None: print("gone"); sys.exit()
 t=s.get("lastActivityAt"); age=time.time()-datetime.datetime.fromisoformat(t.replace("Z","+00:00")).timestamp() if t else 0
 a=s.get("activity") or ""
 now={"state":"ended" if s.get("isTerminated") else "stalled" if a=="active" and age>1800 else a,
-     "prs":sorted("#%s ci=%s review=%s" % (p.get("number"),p.get("ci"),p.get("review")) for p in s.get("prs") or [])}
-w=sys.argv[2]; old=json.load(open(w)) if os.path.exists(w) else None; json.dump(now,open(w,"w"))
+     "turns":int(sys.argv[3]),"prs":sorted("#%s ci=%s review=%s" % (p.get("number"),p.get("ci"),p.get("review")) for p in s.get("prs") or [])}
+w=sys.argv[2]; old=json.load(open(w)) if os.path.exists(w) else None; json.dump(now,open(w+".new","w"))
 if old is None: print("first", json.dumps(now))
-elif old!=now: print("changed", json.dumps(old), "->", json.dumps(now))' "$S" "$W"; }; f
+elif old!=now: print("changed", json.dumps(old), "->", json.dumps(now))' "$S" "$W" "$T"; }; f
 ```
+The check writes the new state to `<state file>.new`. Once you sent what it found, or there was nothing to send, `mv <state file>.new <state file>`. If sending failed, leave it, so the next run reports the same change again.
+
 A PR by URL: find the session that owns it (ao-status "Sessions" lists PR numbers per session) and watch that session.
 
 ## Start a watch
-1. Find the session (`<host>/<id>`) and run the check once now with the same state file. Tell the user the current state in one line.
+1. Find the session (`<host>/<id>`) and run the check once now with the same state file, then move the `.new` file into place. Tell the user the current state in one line.
 2. Create a routine every 10 minutes (5 if they say "soon") with the prompt below filled in. Give each watch its own name and state file.
 3. Reply in one line: what you watch, how often, and the state now.
 
@@ -41,11 +44,12 @@ Watch <host>/<session id> (<name>). Follow ao-rules and ao-watch.
 Mode: <report | away until <end>>.
 Run ao-watch "The check" for <host>, <session id>, <name>.
 - No output, or first: send nothing.
-- changed to idle: "<session> finished", two lines from its last reply (ao-status "One session in detail"), offer its files (ao-actions) and to stop this watch. Skip it if an event already reported this finish.
+- changed to idle, or `turns` went up while idle (a turn started and ended between checks): "<session> finished", two lines from its last reply (ao-status "One session in detail"), offer its files (ao-actions) and to stop this watch. Skip it if an event already reported this finish.
 - changed to waiting_input or blocked: run ao-answer for that session.
 - changed to stalled: one line with the end of its last reply. Don't interrupt it.
 - changed to exited, ended or gone, or a PR's ci or review changed: one line each. ci=failing: offer to ask the session's orchestrator to fix it.
 - Host can't be reached: tell the user once, then check quietly until it is back.
+- Then move `<state file>.new` into place, as ao-watch "The check" says.
 ```
 
 ## Away mode

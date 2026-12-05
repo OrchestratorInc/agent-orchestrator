@@ -11,7 +11,7 @@ Follow the ao-rules skill. Start the Cloud work only after the user confirms the
 ## 1. Gather
 1. Find the session (`<host>/<id>`). Read its last 20 turns (`ao session history <id> --host <host> --json --limit 20`) and its PRs (`ao call session.prs --host <host> --input '{"sessionId":"<id>"}'`).
 2. `ao session get <id> --host <host> --json` gives `session.projectId`, `session.branch` and `session.branchState` (`remoteBranch`, `unpushed`). `ao project get <project> --host <host> --json` gives `project.repo` and `project.defaultBranch`.
-3. Cloud sees only what is pushed. `unpushed` above 0 or no `remoteBranch`: ask the session to push first (`ao send`, after the user's yes), or hand off from the default branch and say what is left behind.
+3. Cloud sees only what is committed and pushed, and Orchestrator doesn't show uncommitted edits. After the user's yes, ask the session to commit and push all its work (`ao send`), then check again that `unpushed` is 0 and `remoteBranch` is set. If the user says no, hand off from what is pushed, or the default branch, and say that uncommitted and unpushed work stays on the machine.
 4. Find the Cloud project for the same repo: `ao project ls --host cloud --json`, then `ao project get <id> --host cloud --json` and match `project.repo`. None: stop and tell the user to add the repo in Orchestrator Cloud first.
 
 ## 2. Brief
@@ -30,8 +30,8 @@ Leave out keys, tokens, personal paths and personal data.
 1. Show the brief and ask "Start this in Orchestrator Cloud?".
 2. On yes, write it to a file and start it in the Cloud project:
 ```sh
-f(){ export PATH="/workspace/ao-bot/bin:$PATH"; F=/workspace/ao-bot/out/$(date +%F)-handoff-<short name>.md
-  cat > "$F" <<'EOF'
+f(){ export PATH="/workspace/ao-bot/bin:$PATH"; F=$(mktemp /workspace/ao-bot/out/$(date +%F)-handoff-<short name>-XXXXXX) || return 1
+  cat > "$F" <<'EOF' || return 1
 <brief>
 EOF
   ao task start "$(cat "$F")" --project '<cloud project>' --host cloud --wait --json; }; f

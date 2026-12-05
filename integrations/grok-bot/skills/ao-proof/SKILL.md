@@ -11,22 +11,24 @@ Follow the ao-rules skill. Run it when the user asks, when they say yes to it be
 
 ## 1. The ask
 ```sh
-f(){ export PATH="/workspace/ao-bot/bin:$PATH"; H='<host>'; S='<session id>'
-  N=$(ao session history "$S" --host "$H" --json --limit 1 | python3 -c 'import json,sys; print(json.load(sys.stdin).get("total") or 0)')
-  [ "$N" -gt 0 ] && ao session history "$S" --host "$H" --json --offset $((N-1)) --limit 1 | python3 -c '
-import json,sys; print("first ask:", (json.load(sys.stdin)["turns"][0].get("userRequest") or "")[:3000])'
-  ao session history "$S" --host "$H" --json --limit 10 | python3 -c '
-import json,sys
-t=json.load(sys.stdin).get("turns") or []
-for x in reversed(t): print("later ask:", (x.get("userRequest") or "")[:400])
-if t: print("last reply:", (t[0].get("agentResponse") or "")[-1500:])'; }; f
+f(){ export PATH="/workspace/ao-bot/bin:$PATH"; python3 - '<host>' '<session id>' <<'PY'
+import json,subprocess,sys
+H,S=sys.argv[1],sys.argv[2]
+def hist(o,l): return json.loads(subprocess.run(["ao","session","history",S,"--host",H,"--json","--offset",str(o),"--limit",str(l)],capture_output=True,text=True,check=True).stdout)
+n=hist(0,1).get("total") or 0; turns=[]
+for o in range(0,n,50): turns+=hist(o,min(50,n-o)).get("turns") or []
+turns.reverse()
+for i,t in enumerate(turns): print("first ask:" if i==0 else "later ask:", (t.get("userRequest") or "")[:3000 if i==0 else 400])
+if turns: print("last reply:", (turns[-1].get("agentResponse") or "")[-1500:])
+PY
+}; f
 ```
 The first ask is what the session was started for. Later asks may change it: the user's own later words win. Write the ask as one to three things a person could check ("the Save button shows a spinner", "`ao foo` prints the host").
 
 ## 2. The proof
 **PR**: `ao call session.prs --host '<host>' --input '{"sessionId":"<session id>"}'` gives `prs[]` with `url`, `htmlUrl`, `number`, `repo`, `headSha`, `state`. No PR: say so and stop.
 
-**Description**: Orchestrator doesn't return it. For a public repo read it from GitHub:
+**Description**: Orchestrator doesn't return it. For a PR on github.com (`htmlUrl` starts with `https://github.com/`) in a public repo, read it from GitHub; any other host (GitLab, GitHub Enterprise): say you checked without the description:
 ```sh
 curl -fsS "https://api.github.com/repos/<repo>/pulls/<number>" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("body") or "")'
 ```

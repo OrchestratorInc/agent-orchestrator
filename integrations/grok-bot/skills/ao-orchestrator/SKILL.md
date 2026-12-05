@@ -14,10 +14,10 @@ Match the user's words against project ids on every host (`ao project ls --host 
 
 ## 2. Find the orchestrator
 ```sh
-f(){ export PATH="/workspace/ao-bot/bin:$PATH"; ao orchestrator ls --host '<host>' --json | python3 -c '
+f(){ export PATH="/workspace/ao-bot/bin:$PATH"; ao session ls -a --host '<host>' --json | python3 -c '
 import json,sys
 for s in json.load(sys.stdin)["data"]:
-    if s.get("projectId")==sys.argv[1]: print(s["id"], s.get("activity") or "", s.get("provisionState") or "")' '<project>'; }; f
+    if s.get("role")=="orchestrator" and s.get("projectId")==sys.argv[1] and not s.get("isTerminated"): print(s["id"], s.get("activity") or "", s.get("provisionState") or "")' '<project>'; }; f
 ```
 - One line: that is the orchestrator. `active` means it is busy.
 - `exited`: resume it first with `ao session resume-agent <id> --host <host>`, then go on.
@@ -29,35 +29,36 @@ Write the message to a file on the box first: the user's request in their words,
 
 **Start** (no orchestrator yet): `ao task start` hands the project the request and starts its orchestrator:
 ```sh
-f(){ export PATH="/workspace/ao-bot/bin:$PATH"; F=/workspace/ao-bot/out/$(date +%F)-<short name>.md
-  cat > "$F" <<'EOF'
+f(){ export PATH="/workspace/ao-bot/bin:$PATH"; F=$(mktemp /workspace/ao-bot/out/$(date +%F)-<short name>-XXXXXX) || return 1
+  cat > "$F" <<'EOF' || return 1
 <message>
 EOF
   ao task start "$(cat "$F")" --project '<project>' --host '<host>' --wait --json; }; f
 ```
 `sessionIds` has the orchestrator's id. `failed`, or any result with `fix`: the request may have arrived, or may wait in the orchestrator's terminal for the user to submit it. Relay `reason` and `fix` to the user, and stop. Never start or send it again on your own; only when the user checked the session in Orchestrator and asks you to. Otherwise, by `status`:
 - `starting`, `queued`, `running`: it has the request. Go to step 4 as for a send that timed out, with boundary 0.
-- `done`: read and relay its reply (step 4).
+- `done`: find its reply as step 4's routine does, with boundary 0, and relay it.
 - `needs_input`: run ao-answer for that session.
 
 **Send** (orchestrator exists). If step 2 said it is `active`, leave out `--wait --timeout 5m`: a waiting send refuses a busy session and sends nothing. The plain send queues the message for after its current turn.
 ```sh
-f(){ export PATH="/workspace/ao-bot/bin:$PATH"; F=/workspace/ao-bot/out/$(date +%F)-<short name>.md
-  cat > "$F" <<'EOF'
+f(){ export PATH="/workspace/ao-bot/bin:$PATH"; F=$(mktemp /workspace/ao-bot/out/$(date +%F)-<short name>-XXXXXX) || return 1
+  cat > "$F" <<'EOF' || return 1
 <message>
 EOF
   ao session history '<orchestrator id>' --host '<host>' --json --limit 1 | python3 -c 'import json,sys; print("boundary:", json.load(sys.stdin)["total"])'
   ao send --host '<host>' --session '<orchestrator id>' --message "$(cat "$F")" --wait --timeout 5m --json; }; f
 ```
-Keep the `boundary` number: the reply is in a turn after it. After a plain send to a busy orchestrator succeeds, tell the user: "The orchestrator is busy with <what its last turn is about>. Your question is queued and runs next." Then go to step 4 as for a send that timed out.
+Keep the `boundary` number: the reply is in a turn after it. `wait.state` `needs_input`: the message arrived and the orchestrator asks something: run ao-answer for it, and never send the message again. After a plain send to a busy orchestrator succeeds, tell the user: "The orchestrator is busy with <what its last turn is about>. Your question is queued and runs next." Then go to step 4 as for a send that timed out.
 
 To change what it is doing right now ("stop that", "use X instead"), add `--steer`.
 
 ## 4. The reply
 - The send printed the reply: relay it. Keep it faithful; shorten only for a phone, and send a long reply as a file.
-- It timed out: tell the user the orchestrator is still on it, and offer "I'll message you when it replies." On yes, create a routine that runs every 5 minutes: `ao session wait <id> --host <host> --json --timeout 1m`, and once it is no longer `active`, reads the turns after the boundary (`ao session history <id> --host <host> --json --limit <total now minus boundary>`, newest first), takes the oldest one whose `userRequest` contains your message's first line, reports its `agentResponse`, then deletes itself. No such turn yet: wait for the next run.
+- It timed out: tell the user the orchestrator is still on it, and offer "I'll message you when it replies." On yes, create a routine that runs every 5 minutes: `ao session wait <id> --host <host> --json --timeout 1m`, and once it is no longer `active`, reads the turns after the boundary (`ao session history <id> --host <host> --json --limit <total now minus boundary>`, newest first, at most 50 a page: page with `--offset`), takes the oldest one whose `userRequest` ends with your message (spaces at the ends removed; Orchestrator puts a `[via ...]` tag in front), reports its `agentResponse`, then deletes itself. No such turn yet: wait for the next run. After a `--steer`, take the oldest turn after the boundary: a steer joins the turn that was running, which keeps its own `userRequest`.
 - The orchestrator asks the user something back: show it as a card if it gives clear options, and send the pick as a new message.
 - An error that says the message was sent (only the wait failed): never send it again. Tell the user it was delivered and read the reply later with `ao session history`.
+- A `--steer` error that names a delivery handle: run only the command it gives (with that `--client-message-id`), never a new send.
 - The send failed: resume the agent once (`ao session resume-agent`) and try again. Still failing: tell the user the orchestrator isn't accepting messages and to open it in Orchestrator.
 
 ## 5. After

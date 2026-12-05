@@ -131,7 +131,7 @@ elif cmd == "fetch":
     for i in rel:
         jsave(os.path.join(PENDING, i + ".new.json"), rel[i])
         if bases[i]: jsave(os.path.join(PENDING, i + ".base.json"), bases[i])
-        if st[i] in ("changed", "both", "unknown") and has_live:
+        if st[i] in ("changed", "both", "unknown", "yours", "kept") and has_live:
             os.makedirs(back, exist_ok=True); shutil.copy(os.path.join(LIVE, i, "SKILL.md"), os.path.join(back, i + ".md"))
         if st[i] in ("both", "unknown"):
             e = {"id": i, "status": st[i]}

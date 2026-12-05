@@ -77,7 +77,7 @@ One message, at most 6 lines: per host, its projects and how many sessions are l
 Orchestrator can message this bot the moment something happens, instead of the bot checking on a schedule.
 
 1. Ask the user to create a routine named **AO events to chat** with a webhook trigger and this prompt: `AO events to chat. Follow ao-event.` Its URL and key let anyone run that routine: tell the user not to paste them in chat.
-2. Ask the user to run `ao call webhook.set --input -` in a terminal on each machine, then paste `{"url":"<routine URL>","key":"<routine key>"}` with the routine's URL and key, press Enter, then Ctrl-D. Read from the paste, the key stays out of the shell's history. `INVALID_WEBHOOK` means the URL must be https. When they say it's done, check it from here:
+2. Ask the user to run `ao call webhook.set --input -` in a terminal on each machine, then paste `{"url":"<routine URL>","key":"<routine key>"}` with the routine's URL and key, press Enter, then Ctrl-D. Read from the paste, the key stays out of the shell's history. `INVALID_WEBHOOK` means the URL must be https. `unknown action "webhook.set"` means that machine's Orchestrator is too old for live events: skip this step there and say so. When they say it's done, check it from here:
 ```sh
 f(){ export PATH="/workspace/ao-bot/bin:$PATH"; ao call webhook.get --host '<NAME>' && ao call webhook.test --host '<NAME>'; }; f
 ```
