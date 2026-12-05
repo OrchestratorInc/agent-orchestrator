@@ -224,7 +224,7 @@ func TestCLIInvokedRouteRequiresLoopback(t *testing.T) {
 func TestCLIUsageErrorRouteEmitsTelemetry(t *testing.T) {
 	sink := &captureSink{}
 	r := chi.NewRouter()
-	mountTelemetry(r, config.Config{DataDir: t.TempDir()}, sink)
+	mountTelemetry(r, config.Config{DataDir: t.TempDir()}, sink, nil)
 
 	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/internal/telemetry/cli-usage-error", strings.NewReader(`{"command":"status","commandPath":"ao status","error":"too many args"}`))
 	rec := httptest.NewRecorder()
@@ -285,7 +285,7 @@ func TestCLIUsageErrorRouteHashesInvalidCommandsBeforeRemoteExport(t *testing.T)
 	}
 
 	r := chi.NewRouter()
-	mountTelemetry(r, config.Config{DataDir: t.TempDir()}, sink)
+	mountTelemetry(r, config.Config{DataDir: t.TempDir()}, sink, nil)
 
 	const rawCommand = "Review https://example.com/private; ping @security"
 	req := httptest.NewRequest(
@@ -414,5 +414,59 @@ func TestRecoverTelemetryEmitsPanicEvent(t *testing.T) {
 	}
 	if got := fiveXXPayload["status_family"]; got != "5xx" {
 		t.Fatalf("5xx payload.status_family = %#v, want 5xx", got)
+	}
+}
+
+func TestCLIActiveCarriesSessionStateCounts(t *testing.T) {
+	sink := &captureSink{}
+	r := chi.NewRouter()
+	mountTelemetry(r, config.Config{DataDir: t.TempDir()}, sink, func(context.Context) map[string]any {
+		return map[string]any{"sessions_needs_input": 2, "workers_live": 3}
+	})
+	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/internal/telemetry/cli-invoked", strings.NewReader(`{"command":"spawn","commandPath":"ao spawn"}`))
+	r.ServeHTTP(httptest.NewRecorder(), req)
+	for _, ev := range sink.events {
+		if ev.Name == "ao.cli.active" {
+			if ev.Payload["sessions_needs_input"] != 2 || ev.Payload["workers_live"] != 3 || ev.Payload["channel"] != "cli" {
+				t.Fatalf("payload = %+v", ev.Payload)
+			}
+			return
+		}
+	}
+	t.Fatalf("no ao.cli.active in %+v", sink.events)
+}
+
+func TestSessionStatesRoutes(t *testing.T) {
+	var quitMethod string
+	var quitHidden bool
+	r := chi.NewRouter()
+	mountSessionStates(r, func(context.Context) map[string]any { return map[string]any{"workers_live": 1} }, func(_ context.Context, method string, hidden bool) {
+		quitMethod, quitHidden = method, hidden
+	})
+
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://127.0.0.1/internal/telemetry/session-states", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"workers_live":1`) {
+		t.Fatalf("counts = %d %s", rec.Code, rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "http://127.0.0.1/internal/telemetry/session-states/quit", strings.NewReader(`{"method":"cmd_q"}`)))
+	if rec.Code != http.StatusNoContent || quitMethod != "cmd_q" || quitHidden {
+		t.Fatalf("quit = %d method %q hidden %v", rec.Code, quitMethod, quitHidden)
+	}
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "http://127.0.0.1/internal/telemetry/session-states/quit", strings.NewReader(`{"method":"window_close","result":"hidden_to_tray"}`)))
+	if rec.Code != http.StatusNoContent || quitMethod != "window_close" || !quitHidden {
+		t.Fatalf("hide = %d method %q hidden %v", rec.Code, quitMethod, quitHidden)
+	}
+
+	// A browser page (Origin set) is refused.
+	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/internal/telemetry/session-states/quit", strings.NewReader(`{}`))
+	req.Header.Set("Origin", "https://evil.example")
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("cross-origin quit = %d", rec.Code)
 	}
 }

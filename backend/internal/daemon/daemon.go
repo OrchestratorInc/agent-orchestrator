@@ -40,6 +40,7 @@ import (
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/reviewer"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/runtime/runtimeselect"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/systemexec"
+	telemetryadapter "github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/telemetry"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/telemetry/policyauthority"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/approval"
@@ -64,6 +65,7 @@ import (
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/lifecyclelog"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/mobilebridge"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/notify"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/notifytelemetry"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/observe/sentryobs"
 	usagepipeline "github.com/OrchestratorInc/agent-orchestrator/backend/internal/observe/usage"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
@@ -412,7 +414,9 @@ func Run(buildVersion string) (retErr error) {
 	notifier := notificationsvc.New(notificationsvc.Deps{
 		Store: store, Publisher: notificationHub, Barrier: notificationBarrier, Logger: log,
 	})
-	notificationWriter := notify.New(notify.Deps{Store: store, Publisher: notificationHub, Barrier: notificationBarrier})
+	cohort, hasCohort := telemetryadapter.ReadExperimentCohort(cfg.DataDir)
+	notificationTelemetry := notifytelemetry.New(telemetrySink, cohort, hasCohort)
+	notificationWriter := notify.New(notify.Deps{Store: store, Publisher: notificationHub, Barrier: notificationBarrier, Telemetry: notificationTelemetry})
 	// Resolution transitions that happened while the daemon was down never
 	// reached lifecycle, so re-check open notifications against the durable
 	// session/PR facts before serving. Best-effort: a failure here only leaves
@@ -734,6 +738,10 @@ func Run(buildVersion string) (retErr error) {
 		sessionSvc.SetUsageArchiveFlush(func(context.Context) { usage.requestArchiveFlush() })
 	}
 	sessionSvc.SetChatProviderPreserver(chatSvc.PreservesProviderOnRestart)
+	// Deferred after the sink's Close was registered, so the shutdown rollup is
+	// queued before the exporter drains.
+	sessionStates := startSessionStateTelemetry(ctx, store, telemetrySink, telemetryIdentity, sessionSvc, remoteTelemetryActive, log)
+	defer flushSessionStatesOnShutdown(sessionStates)
 	memoryReader := usagesvc.NewMemoryReader(usagesvc.MemoryReaderDeps{
 		Store: store, Runtime: runtimeAdapter, Reviewers: store, CacheTTL: 2 * time.Second,
 		ChatHostPID: func(id domain.SessionID) (int, bool) {
@@ -1409,6 +1417,7 @@ func Run(buildVersion string) (retErr error) {
 	// same-numbered sessions on another machine. No identity means no push.
 	if pushDevices != nil && hostIdentity.HostID != "" {
 		dispatcher := push.NewDispatcher(notificationHub, pushDevices, push.NewExpoClient(os.Getenv("EXPO_ACCESS_TOKEN")), hostIdentity.HostID, log)
+		dispatcher.SetTelemetry(notificationTelemetry)
 		go func() {
 			defer sentryobs.RecoverBackground()
 			dispatcher.Run(ctx)
@@ -1515,6 +1524,11 @@ func Run(buildVersion string) (retErr error) {
 			if usage != nil {
 				usage.flush(ctx, false)
 			}
+		},
+		SessionStateCounts: sessionStates.Counts,
+		SessionStatesQuit: func(ctx context.Context, method string, hidden bool) {
+			// The desktop stops waiting after 1 s; finish the send regardless.
+			sessionStates.Quit(context.WithoutCancel(ctx), method, hidden)
 		},
 		Mobile:      mc,
 		BrowserLive: browserLive,

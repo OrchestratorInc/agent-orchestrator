@@ -22,6 +22,7 @@ import (
 
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/sessionstates"
 )
 
 const postHogBufferSize = 128
@@ -403,6 +404,32 @@ var remotePayloadAllowlist = map[string]map[string]struct{}{
 		"exited_to": {},
 		"state":     {},
 	},
+	// One per notification per channel (in_app, mobile_push; the desktop sends
+	// desktop_os). notification_id_hash is sha256 of the notification ID, so it
+	// joins the desktop and mobile opened events; held_out marks a holdout
+	// suppression. experiment_cohort rides every event as a common property.
+	"ao.notifications.sent": {
+		"type":                 {},
+		"channel":              {},
+		"notification_id_hash": {},
+		"held_out":             {},
+	},
+}
+
+// The session state keys come from the recorder's closed status vocabulary
+// (internal/sessionstates), so the allowlist cannot drift from what it sends.
+func init() {
+	allow := func(name string, keys []string) {
+		if remotePayloadAllowlist[name] == nil {
+			remotePayloadAllowlist[name] = map[string]struct{}{}
+		}
+		for _, k := range keys {
+			remotePayloadAllowlist[name][k] = struct{}{}
+		}
+	}
+	allow(sessionstates.RollupEvent, sessionstates.RollupKeys())
+	allow(sessionstates.SnapshotEvent, append(sessionstates.CountKeys(), "trigger"))
+	allow("ao.cli.active", sessionstates.CountKeys())
 }
 
 type postHogClient interface {
