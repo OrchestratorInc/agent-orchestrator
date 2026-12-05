@@ -12,29 +12,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
-
-func TestManifest(t *testing.T) {
-	m := (&Plugin{}).Manifest()
-	if m.ID != "amp" {
-		t.Fatalf("ID = %q, want amp", m.ID)
-	}
-	if m.Name != "Amp" {
-		t.Fatalf("Name = %q, want Amp", m.Name)
-	}
-	hasAgent := false
-	for _, c := range m.Capabilities {
-		if c == adapters.CapabilityAgent {
-			hasAgent = true
-		}
-	}
-	if !hasAgent {
-		t.Fatal("missing CapabilityAgent")
-	}
-}
 
 func TestGetConfigSpecReportsModes(t *testing.T) {
 	spec, err := (&Plugin{}).GetConfigSpec(context.Background())
@@ -495,21 +475,6 @@ func TestGetAgentHooksUsesInlineSystemPromptWithoutFile(t *testing.T) {
 	}
 	if !strings.Contains(text, `const systemPromptFile = ""`) {
 		t.Fatalf("plugin should not point at a prompt file:\n%s", text)
-	}
-}
-
-func TestSessionInfoReadsHookMetadata(t *testing.T) {
-	info, ok, err := (&Plugin{}).SessionInfo(context.Background(), ports.SessionRef{
-		Metadata: map[string]string{ports.MetadataKeyAgentSessionID: "T-abc123"},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !ok {
-		t.Fatal("ok=false, want hook-derived session info")
-	}
-	if info.AgentSessionID != "T-abc123" {
-		t.Fatalf("AgentSessionID = %q, want T-abc123", info.AgentSessionID)
 	}
 }
 

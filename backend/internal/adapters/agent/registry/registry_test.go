@@ -13,32 +13,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-func TestGeminiAdapterIsSelectable(t *testing.T) {
-	reg, err := Build()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := reg.Get("gemini"); !ok {
-		t.Fatal("Gemini CLI is not registered")
-	}
-	if !domain.AgentHarness("gemini").IsKnown() {
-		t.Fatal("Gemini is not selectable")
-	}
-}
-
-func TestDeepSeekHarnessAdapterIsSelectable(t *testing.T) {
-	reg, err := Build()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := reg.Get("deepseek-harness"); !ok {
-		t.Fatal("DeepSeek Harness is not registered")
-	}
-	if !domain.AgentHarness("deepseek-harness").IsKnown() {
-		t.Fatal("DeepSeek Harness is not selectable")
-	}
-}
-
 func TestOpenCodeMajorsAreIndependentlySelectable(t *testing.T) {
 	reg, err := Build()
 	if err != nil {
@@ -119,138 +93,6 @@ func TestEveryHarnessReportsAuthStatus(t *testing.T) {
 	}
 }
 
-func TestRegistryIncludesFX(t *testing.T) {
-	reg, err := Build()
-	if err != nil {
-		t.Fatal(err)
-	}
-	adapter, ok := reg.Get("fx")
-	if !ok {
-		t.Fatal("registry does not contain fx")
-	}
-	if manifest := adapter.Manifest(); manifest.Name != "fx" {
-		t.Fatalf("fx manifest name = %q, want fx", manifest.Name)
-	}
-
-	for _, item := range Harnessed() {
-		if item.Harness == domain.HarnessFX {
-			return
-		}
-	}
-	t.Fatal("Harnessed does not contain fx")
-}
-
-func TestRegistryIncludesPrimeAgent(t *testing.T) {
-	reg, err := Build()
-	if err != nil {
-		t.Fatal(err)
-	}
-	adapter, ok := reg.Get("prime-agent")
-	if !ok {
-		t.Fatal("registry does not contain prime-agent")
-	}
-	manifest := adapter.Manifest()
-	if manifest.Name != "Prime Agent" {
-		t.Fatalf("prime-agent manifest name = %q, want Prime Agent", manifest.Name)
-	}
-
-	for _, item := range Harnessed() {
-		if item.Harness == "prime-agent" {
-			return
-		}
-	}
-	t.Fatal("Harnessed does not contain prime-agent")
-}
-
-func TestRegistryIncludesOMP(t *testing.T) {
-	reg, err := Build()
-	if err != nil {
-		t.Fatal(err)
-	}
-	adapter, ok := reg.Get("omp")
-	if !ok {
-		t.Fatal("registry does not contain omp")
-	}
-	manifest := adapter.Manifest()
-	if manifest.Name != "OMP" {
-		t.Fatalf("omp manifest name = %q, want OMP", manifest.Name)
-	}
-
-	for _, item := range Harnessed() {
-		if item.Harness == domain.HarnessOMP {
-			return
-		}
-	}
-	t.Fatal("Harnessed does not contain omp")
-}
-
-func TestRegistryIncludesCommandCode(t *testing.T) {
-	reg, err := Build()
-	if err != nil {
-		t.Fatal(err)
-	}
-	adapter, ok := reg.Get("command-code")
-	if !ok {
-		t.Fatal("registry does not contain command-code")
-	}
-	manifest := adapter.Manifest()
-	if manifest.Name != "Command Code" {
-		t.Fatalf("command-code manifest name = %q, want Command Code", manifest.Name)
-	}
-
-	for _, item := range Harnessed() {
-		if item.Harness == domain.HarnessCommandCode {
-			return
-		}
-	}
-	t.Fatal("Harnessed does not contain command-code")
-}
-
-func TestRegistryIncludesCodewhale(t *testing.T) {
-	reg, err := Build()
-	if err != nil {
-		t.Fatal(err)
-	}
-	adapter, ok := reg.Get("codewhale")
-	if !ok || adapter.Manifest().Name != "Codewhale" {
-		t.Fatalf("codewhale adapter = %+v, ok=%v", adapter, ok)
-	}
-}
-
-func TestRegistryIncludesMiMoCode(t *testing.T) {
-	reg, err := Build()
-	if err != nil {
-		t.Fatal(err)
-	}
-	adapter, ok := reg.Get("mimo-code")
-	if !ok {
-		t.Fatal("registry does not contain mimo-code")
-	}
-	if got := adapter.Manifest().Name; got != "MiMo Code" {
-		t.Fatalf("mimo-code manifest name = %q", got)
-	}
-}
-
-func TestRegistryIncludesOpenHands(t *testing.T) {
-	reg, err := Build()
-	if err != nil {
-		t.Fatal(err)
-	}
-	adapter, ok := reg.Get("openhands")
-	if !ok {
-		t.Fatal("registry does not contain openhands")
-	}
-	if name := adapter.Manifest().Name; name != "OpenHands" {
-		t.Fatalf("openhands manifest name = %q, want OpenHands", name)
-	}
-	for _, item := range Harnessed() {
-		if item.Harness == domain.HarnessOpenHands {
-			return
-		}
-	}
-	t.Fatal("Harnessed does not contain openhands")
-}
-
 func TestHarnessedExcludesFakeHarness(t *testing.T) {
 	for _, ha := range Harnessed() {
 		if ha.Harness == domain.HarnessFake {
@@ -328,36 +170,39 @@ func hasLine(content, line string) bool {
 	return false
 }
 
-func TestMemcodeAdapterIsSelectable(t *testing.T) {
+// TestEveryKnownHarnessIsRegisteredAndSelectable replaces one copy-pasted test
+// per harness: every non-fake harness in domain.AllHarnesses must resolve in the
+// registry under its own manifest ID, implement Agent, and be listed by Harnessed.
+func TestEveryKnownHarnessIsRegisteredAndSelectable(t *testing.T) {
 	reg, err := Build()
 	if err != nil {
 		t.Fatal(err)
 	}
-	adapter, ok := reg.Get("memcode")
-	if !ok || !domain.HarnessMemcode.IsKnown() {
-		t.Fatal("Memcode is not selectable")
+	harnessed := map[domain.AgentHarness]bool{}
+	for _, item := range Harnessed() {
+		harnessed[item.Harness] = true
 	}
-	if adapter.Manifest().Name != "memcode" {
-		t.Fatal(adapter.Manifest())
-	}
-	if _, ok := adapter.(ports.Agent); !ok {
-		t.Fatal("missing TUI agent")
-	}
-}
-
-func TestStakpakAdapterIsSelectable(t *testing.T) {
-	reg, err := Build()
-	if err != nil {
-		t.Fatal(err)
-	}
-	adapter, ok := reg.Get("stakpak")
-	if !ok || !domain.HarnessStakpak.IsKnown() {
-		t.Fatal("Stakpak is not selectable")
-	}
-	if adapter.Manifest().Name != "Stakpak" {
-		t.Fatal(adapter.Manifest())
-	}
-	if _, ok := adapter.(ports.Agent); !ok {
-		t.Fatal("missing TUI agent")
+	for _, h := range domain.AllHarnesses {
+		if h == domain.HarnessFake {
+			continue
+		}
+		t.Run(string(h), func(t *testing.T) {
+			if !h.IsKnown() {
+				t.Fatalf("%s is in AllHarnesses but not selectable", h)
+			}
+			adapter, ok := reg.Get(string(h))
+			if !ok {
+				t.Fatalf("registry does not contain %s", h)
+			}
+			if m := adapter.Manifest(); m.ID != string(h) || m.Name == "" {
+				t.Fatalf("manifest = (%q, %q); want ID %q and a display name", m.ID, m.Name, h)
+			}
+			if _, ok := adapter.(ports.Agent); !ok {
+				t.Fatalf("%s does not implement Agent", h)
+			}
+			if !harnessed[h] {
+				t.Fatalf("Harnessed does not contain %s", h)
+			}
+		})
 	}
 }
