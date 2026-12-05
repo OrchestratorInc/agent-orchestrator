@@ -661,9 +661,10 @@ func (c *conversation) handleNotification(method string, params json.RawMessage)
 const claudeAdapterToolServer = "claude_agent_acp"
 
 type claudeToolServer struct {
-	Name   string `json:"name"`
-	Status string `json:"status"`
-	Error  string `json:"error"`
+	Name          string `json:"name"`
+	Status        string `json:"status"`
+	Error         string `json:"error"`
+	FailureReason string `json:"failureReason"`
 }
 
 func (c *conversation) reportClaudeToolServers(reported []claudeToolServer) {
@@ -683,7 +684,7 @@ func (c *conversation) reportClaudeToolServers(reported []claudeToolServer) {
 		if _, twice := now[server.Name]; !twice {
 			order = append(order, server.Name)
 		}
-		now[server.Name] = claudeToolServerReport(server.Name, status, server.Error)
+		now[server.Name] = claudeToolServerReport(server.Name, status, server.Error, server.FailureReason)
 	}
 	c.mu.Lock()
 	before := c.reportedServers
@@ -709,12 +710,16 @@ const (
 	claudeMCPServersMethod = "_ao/session/mcp_servers"
 	claudeAIServerPrefix   = "claude.ai "
 	mcpSignInElsewhere     = "signInElsewhere"
+	mcpSignInFailed        = "signInFailed"
 )
 
-func claudeToolServerReport(name, status, cause string) ports.ChatMCPServer {
+func claudeToolServerReport(name, status, cause, reason string) ports.ChatMCPServer {
 	report := ports.ChatMCPServer{Name: name, Status: status, Error: cause}
-	if status == "needs-auth" && strings.HasPrefix(name, claudeAIServerPrefix) {
+	switch {
+	case status == "needs-auth" && strings.HasPrefix(name, claudeAIServerPrefix):
 		report.FailureReason = mcpSignInElsewhere
+	case status == "needs-auth" && reason == mcpSignInFailed:
+		report.FailureReason = mcpSignInFailed
 	}
 	return report
 }

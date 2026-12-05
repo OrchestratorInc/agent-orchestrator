@@ -570,6 +570,13 @@ describe("patchClaudeMcpServers", () => {
 		await expect(signIn({ params: { sessionId: "native", server: "tracker" } })).resolves.toEqual({ authorizationUrl: "" });
 		await vi.advanceTimersByTimeAsync(1000);
 		expect(notifications).toHaveLength(2);
+		status = "needs-auth";
+		await signIn({ params: { sessionId: "native", server: "tracker" } });
+		await vi.advanceTimersByTimeAsync(600000);
+		expect(notifications.at(-1)).toEqual({ method: "_ao/session/mcp_servers", params: { sessionId: "native", mcp_servers: [
+			{ name: "tracker", status: "needs-auth", error: "The sign-in timed out. Start again.", failureReason: "signInFailed" },
+		] } });
+		expect(notifications).toHaveLength(3);
 		for (const sessionId of [undefined, "missing", "__proto__"]) {
 			await expect(signIn({ params: { sessionId, server: "tracker" } })).rejects.toThrow("Live Claude session unavailable.");
 		}
