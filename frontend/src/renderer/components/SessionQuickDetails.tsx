@@ -540,19 +540,37 @@ function QuickReviewers({ reviewers }: { reviewers: readonly Pick<PRReviewer, "l
 const QUICK_REVIEWERS_SHOWN = 3;
 
 /**
- * A PR's checks in little width: a glyph and "2/32", the full wording ("2/32
- * checks failing") read out and shown on hover. A running run's ring fills as
+ * A PR's checks in little width: a glyph and "12/32", the full wording ("12/32
+ * checks passed") read out and shown on hover. A running run's ring fills as
  * its checks pass. Hovering or focusing the row turns the glyph into a ring cut
  * by where every check stands, in GitHub's colours, and the hover spells it out.
+ * A failing run reads "2 failing · 5 running" instead and holds still on hover.
  */
 function QuickChecksMeta({ checks, label }: { checks: NonNullable<PRQuickStatus["checks"]>; label: string }) {
 	const { t } = useTranslation();
 	const { state, count, total, breakdown } = checks;
-	const glyph =
-		state === "failed" ? <CircleX aria-hidden="true" className="size-3" />
-			: state === "passed" ? <CircleCheck aria-hidden="true" className="size-3" />
-				: <QuickChecksRing fraction={total > 0 ? count / total : 0} />;
 	const detail = prChecksBreakdownLabel(breakdown);
+	if (state === "failed") {
+		// A failing run says so in words, as GitHub does: "1 failing · 5 running",
+		// its ring filling as checks finish, then a cross. The words already say
+		// what the hover would, so it holds still.
+		const finished = total - breakdown.running;
+		return (
+			<span className="inline-flex items-center gap-1" data-checks-state={state} title={detail ? `${label}\n${detail}` : label}>
+				<span aria-hidden="true" className="inline-flex size-3 shrink-0">
+					{breakdown.running > 0 ? <QuickChecksRing fraction={total > 0 ? finished / total : 0} /> : <CircleX aria-hidden="true" className="size-3" />}
+				</span>
+				<span aria-hidden="true" className="whitespace-nowrap tabular-nums">{t("pr.checks.count.failed", { count })}</span>
+				{breakdown.running > 0 ? (
+					<span aria-hidden="true" className="whitespace-nowrap tabular-nums text-muted-foreground" data-checks-running="">
+						· {t("pr.checks.count.running", { count: breakdown.running })}
+					</span>
+				) : null}
+				<span className="sr-only">{detail ? `${label}, ${detail}` : label}</span>
+			</span>
+		);
+	}
+	const glyph = state === "passed" ? <CircleCheck aria-hidden="true" className="size-3" /> : <QuickChecksRing fraction={total > 0 ? count / total : 0} />;
 	const fade = "transition-opacity duration-150 ease-out motion-reduce:transition-none";
 	return (
 		<span className="inline-flex items-center gap-1" data-checks-state={state} title={detail ? `${label}\n${detail}` : label}>

@@ -360,11 +360,16 @@ describe("SessionQuickDetailsPanel", () => {
 		expect(titled.querySelector("[data-quick-row-label] .session-title .session-title-track")).toHaveTextContent("Fix sidebar shortcuts");
 		expect(titled.querySelector("[data-quick-row-label]")).not.toHaveClass("line-clamp-2");
 		expect(titled.querySelector('[data-quick-row-meta] [data-checks-state="failed"]')).not.toBeNull();
-		expect(within(titled).getByText("1/3 checks failing, 1 failing · 1 running · 1 passed")).toHaveClass("sr-only");
-		expect(titled.querySelector('[data-checks-state="failed"]')).toHaveTextContent("1/3");
-		// On hover the glyph gives way to a ring cut by where every check stands, spelled out in the hover text.
-		expect(titled.querySelector('[data-checks-state="failed"]')).toHaveAttribute("title", "1/3 checks failing\n1 failing · 1 running · 1 passed");
-		expect([...titled.querySelectorAll("[data-checks-breakdown] [data-checks-arc]")].map((arc) => arc.getAttribute("data-checks-arc"))).toEqual(["passed", "failed", "running"]);
+		expect(within(titled).getByText("1 failing · 1 running, 1 failing · 1 running · 1 passed")).toHaveClass("sr-only");
+		// A failing run that still has checks going says both in words, as GitHub does, never a finished-looking n/m.
+		const failing = titled.querySelector('[data-checks-state="failed"]')!;
+		expect(failing).toHaveTextContent("1 failing· 1 running");
+		expect(failing).not.toHaveTextContent("1/3");
+		expect(failing.querySelector("[data-checks-running]")).toHaveClass("text-muted-foreground");
+		expect(failing).toHaveAttribute("title", "1 failing · 1 running\n1 failing · 1 running · 1 passed");
+		// The words already say what the hover would, so a failing row holds still on hover.
+		expect(failing.querySelector("[data-checks-breakdown]")).toBeNull();
+		expect(failing.innerHTML).not.toContain("group-hover");
 		const untitled = rows.find((row) => row.textContent?.includes("#142"))!;
 		expect(untitled).toHaveTextContent("2/3 checks passed");
 		expect(untitled.querySelector('[data-checks-state="running"]')).not.toBeNull();

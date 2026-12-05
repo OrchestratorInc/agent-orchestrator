@@ -1673,7 +1673,6 @@
 	"pr.botSuffix": "{{name}} bot",
 	"pr.card.changesRequested": "変更がリクエストされました",
 	"pr.card.checksFailing": "チェックに失敗",
-	"pr.card.checksFailingCount": "{{failed}}/{{total}} 件のチェックが失敗",
 	"pr.card.checksPassedCount": "{{passed}}/{{total}} 件のチェックが成功",
 	"pr.card.checksLoading": "マージ可否を確認中",
 	"pr.card.checksPassing": "チェック成功",

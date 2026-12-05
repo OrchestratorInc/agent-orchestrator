@@ -1695,7 +1695,6 @@
 	"pr.botSuffix": "bot {{name}}",
 	"pr.card.changesRequested": "Cambios solicitados",
 	"pr.card.checksFailing": "Comprobaciones fallidas",
-	"pr.card.checksFailingCount": "{{failed}}/{{total}} comprobaciones fallan",
 	"pr.card.checksPassedCount": "{{passed}}/{{total}} comprobaciones superadas",
 	"pr.card.checksLoading": "Comprobando si se puede fusionar",
 	"pr.card.checksPassing": "Comprobaciones correctas",

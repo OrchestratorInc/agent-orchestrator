@@ -1341,7 +1341,7 @@ export function prChecksBreakdownLabel(breakdown: PRChecksBreakdown): string {
  * conflict, failing checks, requested changes), else where it stands. A status
  * that asks for attention or says it can land also gets a dot colour.
  *
- * Given its checks, it says how many: "2/40 checks failing", "12/40 checks
+ * Given its checks, it says how many: "2 failing · 5 running", "12/40 checks
  * passed". Skipped and cancelled checks never count, so a run whose only red
  * marks are cancellations reads as passed, in green, and one where every check
  * was cancelled reads as cancelled rather than failing.
@@ -1367,13 +1367,18 @@ export function prQuickStatus(
 	if (pr.state === "draft") return { label: appI18n.t("pr.tab.state.draft"), className: "text-passive" };
 	if (pr.mergeability === "conflicting") return { label: appI18n.t("pr.card.mergeConflict"), className: "text-error", dotClassName: "bg-error" };
 	if (ci === "cancelled") return { label: appI18n.t("pr.card.checksCancelled"), className: "text-muted-foreground" };
-	if (ci === "failing") {
+	// A failed check fails the run even while others still go, as GitHub's merge
+	// box says "1 failing, 5 pending" for a run it still calls pending.
+	if (ci === "failing" || (ci === "pending" && failed > 0)) {
 		if (failed === 0) return { label: appI18n.t("pr.card.checksFailing"), className: "text-error", dotClassName: "bg-error" };
-		return { label: appI18n.t("pr.card.checksFailingCount", { failed, total }), className: "text-error", dotClassName: "bg-error", checks: { state: "failed", count: failed, total, breakdown: prChecksBreakdown(listed) } };
+		const breakdown = prChecksBreakdown(listed);
+		const failing = appI18n.t("pr.checks.count.failed", { count: failed });
+		const label = breakdown.running > 0 ? `${failing} · ${appI18n.t("pr.checks.count.running", { count: breakdown.running })}` : failing;
+		return { label, className: "text-error", dotClassName: "bg-error", checks: { state: "failed", count: failed, total, breakdown } };
 	}
 	if (pr.review === "changes_requested") return { label: appI18n.t("pr.review.changesRequested"), className: "text-warning", dotClassName: "bg-warning" };
 	if (ci === "pending") {
-		if (total === 0 || failed > 0) return { label: appI18n.t("pr.card.checksPending"), className: "text-muted-foreground" };
+		if (total === 0) return { label: appI18n.t("pr.card.checksPending"), className: "text-muted-foreground" };
 		return { label: appI18n.t("pr.card.checksPassedCount", { passed, total }), className: "text-muted-foreground", checks: { state: "running", count: passed, total, breakdown: prChecksBreakdown(listed) } };
 	}
 	if (pr.mergeability === "mergeable") return { label: appI18n.t("pr.card.readyToMerge"), className: "text-success", dotClassName: "bg-success" };
