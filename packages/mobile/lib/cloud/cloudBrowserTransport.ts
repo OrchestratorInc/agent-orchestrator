@@ -1,5 +1,6 @@
 import { AoError } from "../../../shared/telemetry/ao-error";
 import { toViewState, type BrowserCapabilities, type BrowserCommand, type BrowserControl, type BrowserDialog, type BrowserFrame, type BrowserPickedFile, type BrowserTransport, type BrowserTransportHandlers, type BrowserViewState, type FocusedEditable } from "../browserTransport";
+import { request } from "../request";
 import { CLOUD_API_PREFIX, cloudWebSocketBase } from "./config";
 
 /**
@@ -40,10 +41,20 @@ async function nativeRandomBytes(count: number): Promise<Uint8Array> {
 	return Crypto.getRandomBytes(count);
 }
 
-// Streamed from the file's own URI, so its size never sits in JS memory.
+/** A picked file's upload: long, but never forever on a stalled network. */
+const UPLOAD_TIMEOUT_MS = 5 * 60_000;
+
+// Through the request layer, like every network call: React Native's Android
+// networking has no timeout of its own. The phone's own file is read first.
 async function uploadFile(url: string, headers: Record<string, string>, file: BrowserPickedFile): Promise<void> {
-	const body = await (await fetch(file.uri)).blob();
-	const response = await fetch(url, { method: "POST", headers: { ...headers, ...(file.type ? { "Content-Type": file.type } : {}) }, body });
+	const body = await request(file.uri, { lanes: false, timeoutMs: UPLOAD_TIMEOUT_MS }, (response) => response.blob());
+	const response = await request(url, {
+		method: "POST",
+		headers: { ...headers, ...(file.type ? { "Content-Type": file.type } : {}) },
+		body,
+		lanePriority: "upload",
+		timeoutMs: UPLOAD_TIMEOUT_MS,
+	});
 	if (!response.ok) throw new TypeError(`The upload was refused (${response.status}).`);
 }
 
@@ -69,6 +80,8 @@ const DIALOG_KINDS = new Set(["alert", "confirm", "prompt", "beforeunload"]);
 // The page writes these: shown as plain text, never longer than this.
 const PAGE_TEXT_MAX = 1000;
 const OPTION_TEXT_MAX = 200;
+/** Far past any real origin; only the shown title is cut to OPTION_TEXT_MAX. */
+const ORIGIN_MAX = 4096;
 /**
  * How long the stream stays open in the background while the page's file
  * chooser waits: a system picker sends the app there, and the host keeps the
@@ -166,6 +179,9 @@ export class CloudBrowserTransport implements BrowserTransport {
 	private unsubscribe: (() => void) | null = null;
 	// The page's file chooser waits for the person's files.
 	private chooserWaiting = false;
+	// Bumped by every file chooser the page opens: files picked for one it has
+	// since replaced must not answer the new one.
+	private chooserGeneration = 0;
 	private holdTimer: ReturnType<typeof setTimeout> | null = null;
 	private pinger: ReturnType<typeof setInterval> | null = null;
 	private handlers: BrowserTransportHandlers = { onStatus() {}, onState() {}, onFrame() {} };
@@ -258,7 +274,7 @@ export class CloudBrowserTransport implements BrowserTransport {
 	send(command: BrowserCommand): void {
 		if (command.type === "files") {
 			this.chooserWaiting = false;
-			void this.sendFiles(command.payload.files, command.payload.folder);
+			void this.sendFiles(command.payload.files, command.payload.folder, this.chooserGeneration);
 			return;
 		}
 		const message = this.encode(command);
@@ -334,7 +350,7 @@ export class CloudBrowserTransport implements BrowserTransport {
 
 	// Each file reaches the host over HTTP (any size), then the page's input
 	// gets them all at once. One that fails leaves the input as it was.
-	private async sendFiles(files: BrowserPickedFile[], folder: boolean): Promise<void> {
+	private async sendFiles(files: BrowserPickedFile[], folder: boolean, chooser: number): Promise<void> {
 		if (!files.length) return;
 		const socket = this.socket;
 		// Every step, getting ready included, reports a failure: send() doesn't wait for this.
@@ -351,6 +367,8 @@ export class CloudBrowserTransport implements BrowserTransport {
 				current = file;
 				await upload(`${base}/upload?dir=${dir}&name=${encodeURIComponent(names[index]!)}`, { Authorization: `Bearer ${token}` }, file);
 			}
+			// The page may have opened another chooser while these uploaded.
+			if (this.chooserGeneration !== chooser) return;
 			if (this.socket === socket && socket?.readyState === OPEN) socket.send(JSON.stringify({ t: "upload", dir, names, folder }));
 		} catch {
 			if (this.socket === socket) this.handlers.onStatus("open", `Couldn't send ${current.name} to the page.`);
@@ -461,7 +479,8 @@ export class CloudBrowserTransport implements BrowserTransport {
 				if (typeof message.origin !== "string" || !message.origin) return;
 				this.handlers.onDialog?.({
 					kind: "auth",
-					origin: pageText(message.origin, OPTION_TEXT_MAX),
+					// Sent back as is: the host pairs the answer with the sign-in by origin.
+					origin: message.origin.slice(0, ORIGIN_MAX),
 					...(message.realm ? { realm: pageText(message.realm, OPTION_TEXT_MAX) } : {}),
 					failed: Boolean(message.failed),
 				});
@@ -487,6 +506,7 @@ export class CloudBrowserTransport implements BrowserTransport {
 					return;
 				}
 				this.chooserWaiting = true;
+				this.chooserGeneration++;
 				this.handlers.onDialog?.({ kind: "filechooser", multiple: message.mode === "selectMultiple", accept: pageText(message.accept, OPTION_TEXT_MAX), folder: Boolean(message.folder) });
 				return;
 			case "download":

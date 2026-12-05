@@ -132,7 +132,9 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 		pendingRef.current = null;
 	}
 	streamReady.current = status === "open" && page !== null;
-	const [downloads, setDownloads] = useState<BrowserDownload[]>([]);
+	const [downloadList, setDownloads] = useState<{ sessionID: string; items: BrowserDownload[] }>({ sessionID, items: [] });
+	// Another session's downloads are never listed, nor fetched from this one.
+	const downloads = downloadList.sessionID === sessionID ? downloadList.items : [];
 
 	// The last frame is kept only for the session that drew it.
 	const frameSession = useRef(sessionID);
@@ -187,6 +189,8 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 				if (disposed) return;
 				pickingRef.current = dialog.kind === "filechooser" ? dialog : null;
 				pendingRef.current = null;
+				// Now, not on the next render: an answer finishing first must see it.
+				askRef.current = dialog;
 				setAsk(dialog);
 			},
 			// The page moved on (or the host answered it): the sheet goes, and a late tap on it sends nothing.
@@ -194,11 +198,15 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 				if (disposed) return;
 				pickingRef.current = null;
 				pendingRef.current = null;
+				askRef.current = null;
 				setAsk(null);
 			},
 			onDownload: (download) => {
 				if (disposed) return;
-				setDownloads((list) => [download, ...list.filter((item) => item.id !== download.id)].slice(0, DOWNLOADS_KEPT));
+				setDownloads((list) => {
+					const items = list.sessionID === sessionRef.current ? list.items : [];
+					return { sessionID: sessionRef.current, items: [download, ...items.filter((item) => item.id !== download.id)].slice(0, DOWNLOADS_KEPT) };
+				});
 				showNotice(`Downloaded ${download.name}. Save it from the browser menu.`);
 			},
 			onFrame: (frame) => {
@@ -263,6 +271,11 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 			return;
 		}
 		if (!commandSupported(live.capabilities, pending.command)) return;
+		// The agent has the page now: the person's held answer is not theirs to give.
+		if (page.control === "agent") {
+			pendingRef.current = null;
+			return;
+		}
 		pendingRef.current = null;
 		send(pending.command);
 	}, [page, send, sessionID, status]);

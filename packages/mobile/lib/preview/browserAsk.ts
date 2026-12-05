@@ -41,7 +41,7 @@ export function askTitle(dialog: BrowserDialog): string {
 		case "confirm": return "The page asks";
 		case "prompt": return "The page asks";
 		case "beforeunload": return "Leave this page?";
-		case "auth": return `Sign in to ${hostOf(dialog.origin)}`;
+		case "auth": return `Sign in to ${hostOf(dialog.origin).slice(0, 200)}`;
 		case "select": return "Choose an option";
 		case "filechooser": return dialog.multiple ? "The page asks for files" : "The page asks for a file";
 	}
@@ -77,9 +77,13 @@ export type PickerOptions = { photos: boolean; mediaTypes: Array<"images" | "vid
 /** The phone's pickers for the page's `accept`: Photos only when it takes images or video. */
 export function pickerFor(accept: string): PickerOptions {
 	const parts = accept.split(",").map((part) => part.trim().toLowerCase()).filter(Boolean);
-	if (!parts.length) return { photos: true, mediaTypes: ["images", "videos"], documentTypes: "*/*" };
-	const types = parts.map((part) => (part.startsWith(".") ? EXTENSION_TYPES[part] : part)).filter((type): type is string => Boolean(type));
-	if (!types.length) return { photos: true, mediaTypes: ["images", "videos"], documentTypes: "*/*" };
+	const any: PickerOptions = { photos: true, mediaTypes: ["images", "videos"], documentTypes: "*/*" };
+	// Anything goes, or a type the phone can't name: no filter is better than
+	// one that hides a file the page takes.
+	if (!parts.length || parts.includes("*/*")) return any;
+	const mapped = parts.map((part) => (part.startsWith(".") ? EXTENSION_TYPES[part] : part));
+	if (mapped.some((type) => !type)) return any;
+	const types = mapped as string[];
 	const mediaTypes: Array<"images" | "videos"> = [];
 	if (types.some((type) => type.startsWith("image/"))) mediaTypes.push("images");
 	if (types.some((type) => type.startsWith("video/"))) mediaTypes.push("videos");
@@ -118,7 +122,7 @@ export async function pickFiles(source: "photos" | "files", dialog: FileChooserD
 /** The page names the file: only its last part, with no way out of the folder. */
 function safeName(name: string): string {
 	const last = name.split(/[\\/]/).pop() ?? "";
-	const clean = Array.from(last).filter((char) => char.charCodeAt(0) >= 0x20 && char !== "\u007f").join("").replace(/^\.+/, "").trim();
+	const clean = Array.from(last).filter((char) => char.charCodeAt(0) >= 0x20 && char !== "\u007f").join("").trim().replace(/^\.+/, "").trim();
 	return clean.slice(0, 200) || "download";
 }
 

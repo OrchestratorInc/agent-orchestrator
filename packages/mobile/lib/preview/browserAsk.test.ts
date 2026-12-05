@@ -46,6 +46,9 @@ describe("file pickers", () => {
 		expect(pickerFor("")).toEqual({ photos: true, mediaTypes: ["images", "videos"], documentTypes: "*/*" });
 		expect(pickerFor("image/*")).toEqual({ photos: true, mediaTypes: ["images"], documentTypes: ["image/*"] });
 		expect(pickerFor("image/png,.jpg")).toEqual({ photos: true, mediaTypes: ["images"], documentTypes: ["image/png", "image/jpeg"] });
+		// Anything goes, or a type the phone can't name: never a filter that hides a file the page takes.
+		expect(pickerFor("*/*")).toEqual({ photos: true, mediaTypes: ["images", "videos"], documentTypes: "*/*" });
+		expect(pickerFor(".pdf,.xlsm")).toEqual({ photos: true, mediaTypes: ["images", "videos"], documentTypes: "*/*" });
 		expect(pickerFor("application/pdf")).toEqual({ photos: false, mediaTypes: [], documentTypes: ["application/pdf"] });
 		expect(pickerFor(".csv, text/plain")).toEqual({ photos: false, mediaTypes: [], documentTypes: ["text/csv", "text/plain"] });
 		expect(pickerFor("video/mp4")).toEqual({ photos: true, mediaTypes: ["videos"], documentTypes: ["video/mp4"] });
@@ -73,6 +76,12 @@ describe("saving a download", () => {
 		await saveDownload({ id: "g1", name: "a.pdf", size: 1 }, async () => ({ url: "https://x/download/g1", headers: { Authorization: "Bearer t" } }), { download, keep });
 		expect(download).toHaveBeenCalledWith("https://x/download/g1", { Authorization: "Bearer t" }, "a.pdf", expect.any(String), expect.objectContaining({ signal: expect.anything() }));
 		expect(keep).toHaveBeenCalledWith("file:///cache/a.pdf", "a.pdf");
+	});
+
+	it("never saves a dot-only name as the folder above", async () => {
+		const download = vi.fn(async () => ({ uri: "file:///cache/x", size: 1 }));
+		await saveDownload({ id: "g9", name: " .. ", size: 1 }, async () => ({ url: "u", headers: {} }), { download, keep: vi.fn(async () => undefined) });
+		expect(download).toHaveBeenCalledWith("u", {}, "download", expect.any(String), expect.anything());
 	});
 
 	it("never saves under a name that leaves the folder", async () => {
