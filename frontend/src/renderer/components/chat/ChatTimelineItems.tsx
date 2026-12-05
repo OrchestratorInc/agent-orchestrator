@@ -3924,7 +3924,14 @@ function AutoReviewRow({ activity }: { activity: ConversationActivity }) {
 												{paths.map((path) => {
 													const named = namedPath(path, undefined, { known: true });
 													return named ? (
-														<StepChipView key={path} chip={{ kind: named.kind, path, text: shortenPaths(path) }} />
+														<Tooltip key={path}>
+															<TooltipTrigger asChild>
+																<StepChipView chip={{ kind: named.kind, path, text: shortenPaths(path) }} />
+															</TooltipTrigger>
+															<TooltipContent side="top" className="max-w-[min(28rem,90vw)] font-mono text-caption font-normal">
+																{shortenPaths(path)}
+															</TooltipContent>
+														</Tooltip>
 													) : (
 														<span key={path} className="break-all font-mono">{shortenPaths(path)}</span>
 													);
@@ -5226,10 +5233,11 @@ function stepTargetParts(icon: StepIcon | undefined, target: string | undefined,
 		const kind = named(path)?.kind;
 		return kind ? { kind, path, text } : undefined;
 	};
-	// A listed or created target is a folder unless it reads as a file (`ls package.json`).
+	// A listed target is a folder unless it reads as a file (`ls package.json`); a
+	// created one is always a folder, whatever its name (`mkdir src/cache.js`).
 	const listedChip = ({ text, path }: { text: string; path: string }): StepChip | undefined => {
 		if (/[*?[\]{}]/.test(path)) return undefined;
-		return { kind: named(path)?.kind === "file" ? "file" : "dir", path, text };
+		return { kind: icon === "list" && named(path)?.kind === "file" ? "file" : "dir", path, text };
 	};
 	const join = (chips: (StepChip | undefined)[], separator: string): StepTargetPart[] | undefined => {
 		if (chips.some((chip) => !chip)) return undefined;

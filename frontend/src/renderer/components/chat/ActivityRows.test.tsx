@@ -357,6 +357,10 @@ describe("step rows and their threads", () => {
 		await new Promise((resolve) => setTimeout(resolve, 50));
 		const chips = [...container.querySelectorAll("[data-step-file-chip]")].map((chip) => `${chip.getAttribute("data-step-file-chip")}:${chip.textContent}`);
 		expect(chips).toEqual(["file:/w/src/a.ts", "dir:/w/docs/"]);
+		// A chip cut short still shows its whole path, in a tooltip.
+		for (const chip of container.querySelectorAll("[data-step-file-chip]")) {
+			expect(chip.getAttribute("data-slot")).toBe("tooltip-trigger");
+		}
 	});
 
 	it("chips every file and folder a step names", () => {
