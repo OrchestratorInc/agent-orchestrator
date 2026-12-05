@@ -1,7 +1,6 @@
 package mcpserver
 
 import (
-	"context"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -83,12 +82,15 @@ func TestConnectorProposeGivesTheDaemonsRefusal(t *testing.T) {
 }
 
 func TestAWaitForTheUsersAnswerDoesNotHoldTheOtherCalls(t *testing.T) {
-	srv := &server{}
-	state := &mcpState{}
-	for _, name := range []string{"session_wait", "connector_propose", "connector_list"} {
-		resp, id, asyncCall := srv.dispatchMCP(context.Background(), state, []byte(`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"`+name+`"}}`), nil)
-		if resp != nil || asyncCall == nil || string(id) != "4" {
-			t.Errorf("%s = resp:%v id:%q async:%v, want async dispatch with id 4", name, resp, id, asyncCall != nil)
-		}
+	startFakeDaemon(t, map[string]func() (int, string){
+		"POST /api/v1/connectors/proposals":   fixed(http.StatusCreated, `{"proposal":{"id":"p1","key":"sentry","state":"pending"}}`),
+		"GET /api/v1/connectors/proposals/p1": fixed(http.StatusOK, `{"proposal":{"id":"p1","key":"sentry","state":"pending"}}`),
+	})
+	replies := runMCPOpen(t, 1,
+		mcpCall("connector_propose", map[string]any{"key": "sentry", "url": "https://mcp.sentry.dev/mcp", "reason": "x"}),
+		`{"jsonrpc":"2.0","id":8,"method":"ping"}`,
+	)
+	if len(replies) != 1 || string(replies[0].ID) != "8" {
+		t.Fatalf("replies = %+v; a pending proposal must not hold a ping back", replies)
 	}
 }

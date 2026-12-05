@@ -2,17 +2,16 @@ package mcpserver
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
-	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 type mcpReply struct {
@@ -21,15 +20,8 @@ type mcpReply struct {
 		ProtocolVersion string                     `json:"protocolVersion"`
 		Capabilities    map[string]json.RawMessage `json:"capabilities"`
 		ServerInfo      struct{ Name string }      `json:"serverInfo"`
-		Tools           []struct {
-			Name        string
-			InputSchema struct {
-				Properties map[string]map[string]any
-				Required   []string
-			}
-			Annotations map[string]any
-		} `json:"tools"`
-		Content []struct {
+		Tools           []mcpListedTool            `json:"tools"`
+		Content         []struct {
 			Type, Text, MimeType, Data string
 		} `json:"content"`
 		IsError bool `json:"isError"`
@@ -37,23 +29,73 @@ type mcpReply struct {
 	Error *mcpError `json:"error"`
 }
 
-// runMCP feeds lines to the server and returns its replies.
+const mcpInitialize = `{"jsonrpc":"2.0","id":"init","method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test"}}}`
+
+// runMCP initializes a session the way a harness does, then sends each line
+// and waits for its reply before sending the next. Notifications from the
+// server (no id) are skipped.
 func runMCP(t *testing.T, lines ...string) []mcpReply {
 	t.Helper()
-	var stdout bytes.Buffer
-	in := strings.NewReader(strings.Join(lines, "\n") + "\n")
-	if err := Serve(context.Background(), in, &stdout, NewDaemonClient(), "test"); err != nil {
+	return serveMCPLines(t, append([]string{mcpInitialize, `{"jsonrpc":"2.0","method":"notifications/initialized"}`}, lines...))[1:]
+}
+
+// serveMCPLines runs Serve over pipes and returns one reply per line that
+// carries an id, in order.
+func serveMCPLines(t *testing.T, lines []string) []mcpReply {
+	t.Helper()
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	done := make(chan error, 1)
+	go func() {
+		done <- Serve(context.Background(), inR, outW, NewDaemonClient(), "test")
+		_ = outW.Close()
+	}()
+	scanner := bufio.NewScanner(outR)
+	scanner.Buffer(make([]byte, 0, 1<<20), 16<<20)
+	var replies []mcpReply
+	for _, line := range lines {
+		if _, err := io.WriteString(inW, line+"\n"); err != nil {
+			t.Fatalf("write %q: %v", line, err)
+		}
+		var probe map[string]json.RawMessage
+		if json.Unmarshal([]byte(line), &probe) == nil && probe["id"] == nil && probe["method"] != nil {
+			continue // a notification gets no reply
+		}
+		for {
+			if !scanner.Scan() {
+				t.Fatalf("no reply to %q: %v", line, scanner.Err())
+			}
+			var reply mcpReply
+			if err := json.Unmarshal(scanner.Bytes(), &reply); err != nil {
+				t.Fatalf("reply %q: %v", scanner.Text(), err)
+			}
+			if reply.ID == nil {
+				continue // a server notification, such as tools/list_changed
+			}
+			replies = append(replies, reply)
+			break
+		}
+	}
+	_ = inW.Close()
+	go func() { _, _ = io.Copy(io.Discard, outR) }()
+	if err := <-done; err != nil {
 		t.Fatalf("Serve: %v", err)
 	}
-	var replies []mcpReply
-	for _, line := range strings.Split(strings.TrimSpace(stdout.String()), "\n") {
-		var reply mcpReply
-		if err := json.Unmarshal([]byte(line), &reply); err != nil {
-			t.Fatalf("reply %q: %v", line, err)
-		}
-		replies = append(replies, reply)
-	}
 	return replies
+}
+
+type mcpListedTool struct {
+	Name        string
+	InputSchema struct {
+		Properties map[string]map[string]any
+		Required   []string
+	}
+	Annotations map[string]any
+}
+
+// withoutCatalog drops the catalog tools from a tools/list answer.
+func withoutCatalog(tools []mcpListedTool) []mcpListedTool {
+	return slices.DeleteFunc(slices.Clone(tools), func(tool mcpListedTool) bool { return isCatalogTool(tool.Name) })
 }
 
 func mcpCall(tool string, args map[string]any) string {
@@ -62,35 +104,44 @@ func mcpCall(tool string, args map[string]any) string {
 }
 
 func TestMCPInitializeNegotiatesTheProtocolVersion(t *testing.T) {
+	// An unknown version gets one the SDK supports; "" accepts any of them.
 	for client, want := range map[string]string{
+		"2025-11-25": "2025-11-25",
 		"2025-06-18": "2025-06-18",
 		"2025-03-26": "2025-03-26",
 		"2024-11-05": "2024-11-05",
-		"2099-01-01": "2025-06-18",
+		"2099-01-01": "",
 	} {
-		replies := runMCP(t,
-			`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"`+client+`","capabilities":{},"clientInfo":{"name":"codex"}}}`,
+		replies := serveMCPLines(t, []string{
+			`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"` + client + `","capabilities":{},"clientInfo":{"name":"codex"}}}`,
 			`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
-			`{"jsonrpc":"2.0","id":2,"method":"ping"}`)
+			`{"jsonrpc":"2.0","id":2,"method":"ping"}`,
+		})
 		// The notification gets no reply.
 		if len(replies) != 2 || string(replies[0].ID) != "1" || string(replies[1].ID) != "2" || replies[1].Error != nil {
 			t.Fatalf("client %s: replies = %+v", client, replies)
 		}
 		got := replies[0].Result
+		if want == "" && slices.Contains(mcp.SupportedProtocolVersions(), got.ProtocolVersion) {
+			want = got.ProtocolVersion
+		}
 		if got.ProtocolVersion != want || got.ServerInfo.Name != "ao" || got.Capabilities["tools"] == nil {
 			t.Fatalf("client %s: initialize = %+v", client, got)
+		}
+		// Only tools: no logging, prompts, or resources.
+		if len(got.Capabilities) != 1 {
+			t.Fatalf("client %s: capabilities = %v, want only tools", client, got.Capabilities)
 		}
 	}
 }
 
 func TestMCPListsBothTools(t *testing.T) {
 	t.Setenv("AO_BROWSER_CAPABILITY", "")
-	t.Setenv("AO_AGENT_BROWSER_URL", "")
-	tools := runMCP(t, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)[0].Result.Tools
-	if len(tools) != 2+len(catalog) || tools[0].Name != "html_preview" || tools[1].Name != "html_render" {
-		t.Fatalf("tools = %+v", tools)
+	all := runMCP(t, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)[0].Result.Tools
+	tools := withoutCatalog(all)
+	if len(all) != 2+len(catalog) || len(tools) != 2 || tools[0].Name != "html_preview" || tools[1].Name != "html_render" {
+		t.Fatalf("tools = %+v", all)
 	}
-	tools = tools[:2]
 	for _, tool := range tools {
 		// html_render can write an artifact file, so only html_preview is read-only.
 		preview := tool.Name == "html_preview"
@@ -257,219 +308,25 @@ func TestMCPToolFailuresAreToolResults(t *testing.T) {
 
 func TestMCPProtocolErrors(t *testing.T) {
 	replies := runMCP(t,
-		`{"jsonrpc":"2.0","id":1,"method":"resources/list"}`,
-		`{"jsonrpc":"2.0","id":2,"method":`,
-		mcpCall("rm_rf", nil),
-		`[1]`,
-		`{"jsonrpc":"2.0","id":3,"method":5}`)
-	if len(replies) != 5 {
-		t.Fatalf("replies = %+v", replies)
-	}
+		`{"jsonrpc":"2.0","id":1,"method":"rm/rf"}`,
+		mcpCall("rm_rf", nil))
 	for i, want := range []struct {
 		id   string
 		code int
-	}{{"1", -32601}, {"null", -32700}, {"7", -32602}, {"null", -32600}, {"3", -32600}} {
+	}{{"1", -32601}, {"7", -32602}} {
 		if got := replies[i]; string(got.ID) != want.id || got.Error == nil || got.Error.Code != want.code {
 			t.Errorf("reply %d = id %s error %+v, want id %s code %d", i, got.ID, got.Error, want.id, want.code)
 		}
 	}
 }
 
-func TestMCPNotificationsCancelledAbortsInFlightBrowserRunAndSuppressesReply(t *testing.T) {
-	cfg := setConfigEnv(t)
-	t.Setenv("AO_SESSION_ID", "aa-47")
-	t.Setenv("AO_BROWSER_CAPABILITY", "cap-cancel-test")
-	t.Setenv("AO_AGENT_BROWSER_URL", "")
-
-	call1Started := make(chan struct{})
-	call1Canceled := make(chan struct{})
-	call2Started := make(chan struct{})
-	call2Canceled := make(chan struct{})
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/v1/browser/commands" {
-			http.NotFound(w, r)
-			return
+// A frame that is not a JSON-RPC message ends the session with an error, as
+// the MCP SDK does for every stdio server; the harness restarts it.
+func TestMCPMalformedFrameEndsTheSession(t *testing.T) {
+	for _, frame := range []string{`{"jsonrpc":"2.0","id":2,"method":`, `[1]`, `{"jsonrpc":"2.0","id":3,"method":5}`} {
+		in := strings.NewReader(mcpInitialize + "\n" + frame + "\n")
+		if err := Serve(context.Background(), in, io.Discard, NewDaemonClient(), "test"); err == nil {
+			t.Errorf("Serve(%s) = nil, want an error", frame)
 		}
-		var req browserCommandRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		code, _ := req.Args["code"].(string)
-		switch code {
-		case "block-numeric":
-			close(call1Started)
-			<-r.Context().Done()
-			close(call1Canceled)
-			return
-		case "block-string":
-			close(call2Started)
-			<-r.Context().Done()
-			close(call2Canceled)
-			return
-		default:
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = io.WriteString(w, `{"requestId":"r-ok","sessionId":"aa-47","action":"run","result":{"ok":true,"output":"recovered-ok","durationMs":3}}`)
-		}
-	}))
-	t.Cleanup(srv.Close)
-	writeRunFileFor(t, cfg, srv)
-
-	inR, inW := io.Pipe()
-	outR, outW := io.Pipe()
-	serveCtx, serveCancel := context.WithCancel(context.Background())
-	defer serveCancel()
-
-	serveDone := make(chan error, 1)
-	go func() {
-		err := Serve(serveCtx, inR, outW, NewDaemonClient(), "test")
-		_ = outW.Close()
-		serveDone <- err
-	}()
-
-	repliesCh := make(chan mcpReply, 16)
-	go func() {
-		scanner := bufio.NewScanner(outR)
-		for scanner.Scan() {
-			var r mcpReply
-			if err := json.Unmarshal(scanner.Bytes(), &r); err == nil {
-				repliesCh <- r
-			}
-		}
-		close(repliesCh)
-	}()
-
-	writeLine := func(line string) {
-		t.Helper()
-		if _, err := io.WriteString(inW, line+"\n"); err != nil {
-			t.Fatalf("write stdin: %v", err)
-		}
-	}
-	readReply := func() mcpReply {
-		t.Helper()
-		select {
-		case r, ok := <-repliesCh:
-			if !ok {
-				t.Fatal("stdout closed unexpectedly")
-			}
-			return r
-		case <-time.After(5 * time.Second):
-			t.Fatal("timed out waiting for MCP reply")
-			return mcpReply{}
-		}
-	}
-
-	// Start a blocking browser_run call (numeric id 11).
-	writeLine(`{"jsonrpc":"2.0","id": 11 ,"method":"tools/call","params":{"name":"browser_run","arguments":{"code":"block-numeric"}}}`)
-	select {
-	case <-call1Started:
-	case <-time.After(5 * time.Second):
-		t.Fatal("call 1 did not reach daemon")
-	}
-
-	// Synchronous ping must answer immediately while call 1 is still blocked.
-	writeLine(`{"jsonrpc":"2.0","id":12,"method":"ping"}`)
-	if got := readReply(); string(got.ID) != "12" || got.Error != nil {
-		t.Fatalf("ping reply while tools/call in flight = %+v", got)
-	}
-
-	// Cancel id 11 via notifications/cancelled: HTTP POST context aborts immediately.
-	writeLine(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":11,"reason":"user stop"}}`)
-	select {
-	case <-call1Canceled:
-	case <-time.After(5 * time.Second):
-		t.Fatal("notifications/cancelled did not abort in-flight HTTP request for id 11")
-	}
-
-	// Start a second blocking call with a string ID, then cancel it with the same string ID.
-	writeLine(`{"jsonrpc":"2.0","id":"req-str","method":"tools/call","params":{"name":"browser_run","arguments":{"code":"block-string"}}}`)
-	select {
-	case <-call2Started:
-	case <-time.After(5 * time.Second):
-		t.Fatal("call 2 did not reach daemon")
-	}
-	writeLine(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"req-str"}}`)
-	select {
-	case <-call2Canceled:
-	case <-time.After(5 * time.Second):
-		t.Fatal("notifications/cancelled did not abort in-flight HTTP request for string id")
-	}
-
-	// Next browser_run succeeds immediately, and neither canceled request emitted a reply.
-	writeLine(`{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"browser_run","arguments":{"code":"console.log('ok')"}}}`)
-	got := readReply()
-	if string(got.ID) != "13" || got.Error != nil || got.Result.IsError || !strings.Contains(got.Result.Content[0].Text, "recovered-ok") {
-		t.Fatalf("recovery reply = %+v, want id 13 with recovered-ok (no canceled reply)", got)
-	}
-
-	_ = inW.Close()
-	select {
-	case err := <-serveDone:
-		if err != nil {
-			t.Fatalf("Serve returned error: %v", err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("Serve did not exit cleanly on EOF")
-	}
-	for extra := range repliesCh {
-		t.Fatalf("unexpected extra reply after cancelled calls: %+v", extra)
-	}
-}
-
-func TestMCPShutdownCancelsActiveCallsAndWaitsCleanly(t *testing.T) {
-	cfg := setConfigEnv(t)
-	t.Setenv("AO_SESSION_ID", "aa-47")
-	t.Setenv("AO_BROWSER_CAPABILITY", "cap-shutdown-test")
-	t.Setenv("AO_AGENT_BROWSER_URL", "")
-
-	started := make(chan struct{})
-	canceled := make(chan struct{})
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.Copy(io.Discard, r.Body)
-		close(started)
-		<-r.Context().Done()
-		close(canceled)
-	}))
-	t.Cleanup(srv.Close)
-	writeRunFileFor(t, cfg, srv)
-
-	inR, inW := io.Pipe()
-	var stdout bytes.Buffer
-	serveCtx, serveCancel := context.WithCancel(context.Background())
-
-	serveDone := make(chan error, 1)
-	go func() {
-		serveDone <- Serve(serveCtx, inR, &stdout, NewDaemonClient(), "test")
-	}()
-
-	if _, err := io.WriteString(inW, `{"jsonrpc":"2.0","id":99,"method":"tools/call","params":{"name":"browser_run","arguments":{"code":"await sleep(60000)"}}}`+"\n"); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case <-started:
-	case <-time.After(5 * time.Second):
-		t.Fatal("call did not reach daemon")
-	}
-
-	// Cancel server context (shutdown) and close stdin.
-	serveCancel()
-	_ = inW.Close()
-
-	select {
-	case <-canceled:
-	case <-time.After(5 * time.Second):
-		t.Fatal("shutdown did not cancel active tools/call HTTP context")
-	}
-	select {
-	case err := <-serveDone:
-		if err != nil {
-			t.Fatalf("Serve returned error on shutdown: %v", err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("Serve did not finish after shutdown")
-	}
-	if strings.TrimSpace(stdout.String()) != "" {
-		t.Fatalf("expected no reply written after shutdown cancel, got %q", stdout.String())
 	}
 }

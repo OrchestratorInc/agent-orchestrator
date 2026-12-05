@@ -1,4 +1,5 @@
 import { apiErrorException } from "../lib/api-error-exception";
+import { clearQuickDetailsEntry, quickDetailsEntryPending } from "../lib/quick-details-entry";
 import { SessionApprovalDock } from "./approvals/ApprovalHost";
 import { DeviceRevealWatcher } from "./DeviceRevealWatcher";
 import { useDevicesEnabled } from "../lib/devices-enabled";
@@ -3137,7 +3138,43 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		return () => observer.disconnect();
 	}, [hasInspector]);
 	const modularSidebar = useModularSidebarEnabled();
-	const isQuickDetailsVisible = quickDetailsShown;
+	// A new chat hands over to this view with Quick Details already on, and the
+	// card (in the rail, which waits for the session's record) would appear all at
+	// once. For a session the new chat page marked, or one whose record arrives
+	// while this view is open, the card is held closed for its first frames, so it
+	// slides in as a toggle does, with the chat making room in step. A switch to a
+	// loaded session still shows it in place.
+	const quickDetailsEntryWanted = !session || quickDetailsEntryPending(uiSessionId);
+	const [quickDetailsEntry, setQuickDetailsEntry] = useState<{ id: string; arrived: boolean } | null>(() =>
+		quickDetailsEntryWanted ? { id: uiSessionId, arrived: Boolean(session) } : null);
+	if (quickDetailsEntryWanted && quickDetailsEntry?.id !== uiSessionId) setQuickDetailsEntry({ id: uiSessionId, arrived: Boolean(session) });
+	if (session && quickDetailsEntry?.id === uiSessionId && !quickDetailsEntry.arrived) setQuickDetailsEntry({ id: uiSessionId, arrived: true });
+	if (!quickDetailsEntryWanted && quickDetailsEntry && quickDetailsEntry.id !== uiSessionId) setQuickDetailsEntry(null);
+	useEffect(() => {
+		if (!quickDetailsEntry?.arrived) return;
+		// The closed card paints first, so the slide has a start. The session's first
+		// render keeps the main thread busy for a few hundred ms, and a slide begun
+		// in it froze halfway with the chat's padding jumping after; so it opens once
+		// that work settles, or after half a second at most.
+		const { id } = quickDetailsEntry;
+		let idle = 0;
+		let frame = requestAnimationFrame(() => {
+			const open = () => {
+				frame = requestAnimationFrame(() => {
+					clearQuickDetailsEntry(id);
+					setQuickDetailsEntry(null);
+				});
+			};
+			if (typeof requestIdleCallback === "function") idle = requestIdleCallback(open, { timeout: 500 });
+			else open();
+		});
+		return () => {
+			cancelAnimationFrame(frame);
+			if (idle && typeof cancelIdleCallback === "function") cancelIdleCallback(idle);
+		};
+	}, [quickDetailsEntry]);
+	const quickDetailsEntering = quickDetailsEntry?.id === uiSessionId;
+	const isQuickDetailsVisible = quickDetailsShown && Boolean(session) && !quickDetailsEntering;
 
 	const handleToggleQuickDetails = useCallback(() => {
 		toggleQuickDetails(uiSessionId, { closeInspector: true });

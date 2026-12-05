@@ -149,8 +149,6 @@ surface (`npm run sqlc`, `npm run api`).
 
 - Recurring automation CRUD/run history and daemon scheduler, with IANA
   timezone validation, restricted cron or RRULE input, and bounded catch-up.
-- Project Cues store reusable prompts or direct shell commands. The CLI exposes
-  create/list; desktop handles edit/delete/invoke. Direct commands require loopback.
 - Projectless standalone workers; controller exit/resume separate from session
   kill/restore; worker reports with attention state and artifact/PR outputs.
 - Project `autoReview` defaults copied into sessions, with per-session controls
@@ -283,7 +281,8 @@ surface (`npm run sqlc`, `npm run api`).
   tool call or detached background process for adoption by another controller.
 
 - **Tracker mirroring**: GitHub/GitLab intake is wired and can spawn workers
-  when both `AO_TRACKER_INTAKE=on` and a project assignee rule enable it.
+  when both `AO_TRACKER_INTAKE=on` and a project assignee rule enable it;
+  an optional label rule narrows it further.
   It remains read-only toward issues: lifecycle-to-issue comments/transitions
   are not implemented.
 - **Full raw PR/tracker fact surfacing**: the SCM observer writes facts and the

@@ -96,12 +96,6 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 	},
 }));
 
-vi.mock("./CuesDialog", () => ({
-	CuesSettings: ({ projectId, onBusyChange }: { projectId: string; onBusyChange?: (busy: boolean) => void }) => (
-		<div data-testid="project-cues-settings">{projectId}<button onClick={() => onBusyChange?.(true)} type="button">Make cues busy</button></div>
-	),
-}));
-
 // Project settings › Sharing shows the whole project's sharing panel on the
 // page; the panel has its own suites.
 vi.mock("./ShareSessionDialog", () => ({
@@ -323,27 +317,6 @@ describe("SettingsDialog", () => {
 		expect(await screen.findByRole("alert")).toHaveTextContent("Display name must be 100 characters or fewer");
 	});
 
-	it("keeps cue management in project settings without the project save action", async () => {
-		useUiStore.getState().openProjectSettings("proj-1");
-		renderSettingsDialog();
-
-		const cuesSection = await screen.findByRole("button", { name: "Cues" });
-		expect(cuesSection.querySelector(".icon-play")).not.toBeNull();
-		await userEvent.click(cuesSection);
-
-		expect(screen.getByTestId("project-cues-settings")).toHaveTextContent("proj-1");
-		expect(cuesSection).toHaveAttribute("data-active", "true");
-		expect(screen.queryByRole("button", { name: "Save changes" })).not.toBeInTheDocument();
-	});
-
-	it("opens project settings on the cues page when the caller asks for it", async () => {
-		useUiStore.getState().openProjectSettings("proj-1", { section: "cues" });
-		renderSettingsDialog();
-
-		expect(await screen.findByTestId("project-cues-settings")).toHaveTextContent("proj-1");
-		expect(screen.getByRole("button", { name: "Cues" })).toHaveAttribute("data-active", "true");
-	});
-
 	it("loads a cloud project's settings from the control plane, not the local daemon", async () => {
 		cloudProjectsState.data = [{ id: "cloud-1", orgId: "org-1", displayName: "ao-landing" }];
 		useUiStore.getState().openProjectSettings("cloud-1");
@@ -353,8 +326,8 @@ describe("SettingsDialog", () => {
 		expect(await screen.findByTestId("cloud-project-settings")).toHaveTextContent("org-1");
 		expect(screen.getByRole("button", { name: "General" })).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Agents" })).toBeInTheDocument();
-		// Scripts, environment and cues are project settings on Cloud projects too.
-		for (const section of ["Scripts", "Environment", "Cues"]) {
+		// Scripts and environment are project settings on Cloud projects too.
+		for (const section of ["Scripts", "Environment"]) {
 			expect(screen.getByRole("button", { name: section })).toBeInTheDocument();
 		}
 		expect(screen.queryByTestId("project-scripts-settings")).not.toBeInTheDocument();
