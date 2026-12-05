@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
-	"sync"
 	"testing"
 
 	acpsdk "github.com/coder/acp-go-sdk"
@@ -20,53 +19,6 @@ import (
 // parent's session, subagent_spawned and subagent_state_update naming the
 // child's session and the launch's tool call under _meta.cursor, and the
 // child's own work under the child's session id.
-
-type lockedWriter struct {
-	mu sync.Mutex
-	w  io.Writer
-}
-
-func (l *lockedWriter) Write(b []byte) (int, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.w.Write(b)
-}
-
-// rawSpawn is fakeSpawn with a way to write a frame the SDK cannot encode,
-// such as an update type it does not know.
-func rawSpawn(agent *fakeAgent) (spawnFunc, func(t *testing.T, frame any)) {
-	var writer *lockedWriter
-	spawn := func(Launch, string) (*process, error) {
-		clientToAgentR, clientToAgentW := io.Pipe()
-		agentToClientR, agentToClientW := io.Pipe()
-		writer = &lockedWriter{w: agentToClientW}
-		agent.conn = acpsdk.NewAgentSideConnection(agent, writer, clientToAgentR)
-		var once sync.Once
-		return &process{
-			stdin: clientToAgentW, stdout: agentToClientR,
-			stop: func() error {
-				once.Do(func() {
-					_ = clientToAgentW.Close()
-					_ = clientToAgentR.Close()
-					_ = agentToClientW.Close()
-					_ = agentToClientR.Close()
-				})
-				return nil
-			},
-		}, nil
-	}
-	raw := func(t *testing.T, frame any) {
-		t.Helper()
-		encoded, err := json.Marshal(frame)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := writer.Write(append(encoded, '\n')); err != nil {
-			t.Fatalf("write raw frame: %v", err)
-		}
-	}
-	return spawn, raw
-}
 
 func cursorLikeLaunch(call RecordedCall) (RecordedLaunch, bool) {
 	input, _ := call.RawInput.(map[string]any)

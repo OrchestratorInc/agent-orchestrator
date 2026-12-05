@@ -11,7 +11,7 @@ vi.mock("motion/react", async (importOriginal) => {
 		AnimatePresence: ({ children }: { children: React.ReactNode }) => children,
 	};
 });
-import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, createEvent, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useSyncExternalStore } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -44,6 +44,7 @@ import { useRemoteWorkspaces } from "../hooks/useWorkspaceQuery";
 import { clearOptimisticSessionKill, trackOptimisticSessionKill } from "../hooks/optimistic-session-kills";
 import { useRemoteUnpinStore } from "../stores/remote-unpin-store";
 import { sessionUiKey } from "../lib/hosts";
+import { resetPRTabs, usePRTabs } from "../lib/pr-tabs";
 
 type DragOverTestEvent = {
 	active: {
@@ -573,6 +574,7 @@ beforeEach(() => {
 	useUiStore.setState({
 		developerMode: false,
 		newDesktopUi: false,
+		prView: false,
 		isCommandPaletteOpen: false,
 		newTaskRequest: null,
 		settingsModal: null,
@@ -580,6 +582,7 @@ beforeEach(() => {
 		restartingProjectIds: new Set(),
 		updateInstallPromptOpen: false,
 	});
+	resetPRTabs();
 	getMock.mockReset();
 	getMock.mockResolvedValue({
 		data: {
@@ -2136,7 +2139,7 @@ describe("Sidebar", () => {
 		renderSidebar({ onCloneProject, onCreateProject });
 
 		await openLocalProjectSources(user);
-		await user.click(screen.getByRole("button", { name: "Clone a repo" }));
+		await user.click(screen.getByRole("button", { name: "Import a repo" }));
 		expect(await screen.findByRole("dialog", { name: "Clone a Git repository" })).toBeInTheDocument();
 
 		await user.type(
@@ -2184,7 +2187,7 @@ describe("Sidebar", () => {
 		renderSidebar({ onCloneProject, onCreateProject });
 
 		await openLocalProjectSources(user);
-		await user.click(screen.getByRole("button", { name: "Clone a repo" }));
+		await user.click(screen.getByRole("button", { name: "Import a repo" }));
 		await user.type(
 			await screen.findByRole("textbox", { name: "Repository URL" }),
 			"git@github.com:acme/web-app.git",
@@ -2928,6 +2931,7 @@ describe("Sidebar", () => {
 			["Pin session", "P"],
 			["Fork session", "F"],
 			["Move to Orchestrator Cloud…", null],
+			["Copy session link", null],
 			["Archive session", "A"],
 		]);
 		expect(label(renameItem)).toBe("Rename");
@@ -3093,6 +3097,44 @@ describe("Sidebar", () => {
 		expect(actionCluster).toHaveClass("right-1", "gap-0.5");
 		expect(within(actionCluster as HTMLElement).getAllByRole("button")).toHaveLength(2);
 		expect(screen.getByLabelText("Project actions for Project One")).not.toHaveClass("opacity-0");
+	});
+
+	it("reserves right padding only for the actions a shared project row actually shows", () => {
+		const sharedWithoutOrchestrator: WorkspaceSummary = {
+			...workspace,
+			id: "shared-no-orc",
+			name: "Shared Agent",
+			kind: "cloud",
+			cloudOrgId: "org-elsewhere",
+			standaloneAgent: true,
+			shared: { byName: "Alice" },
+			sessions: [{ ...session, id: "shared-sess", workspaceId: "shared-no-orc", cloud: { orgId: "org-elsewhere", shared: true } }],
+		};
+		const sharedWithOrchestrator: WorkspaceSummary = {
+			...workspace,
+			id: "shared-with-orc",
+			name: "Shared Project",
+			kind: "cloud",
+			cloudOrgId: "org-elsewhere",
+			shared: { byName: "Alice" },
+			sessions: [{ ...session, id: "shared-orc", workspaceId: "shared-with-orc", kind: "orchestrator", title: "Orchestrator" }],
+		};
+		renderSidebar({ workspaces: [sharedWithoutOrchestrator, sharedWithOrchestrator] });
+
+		const noActionItem = document.querySelector('li[data-project-id="shared-no-orc"]') as HTMLElement;
+		const noActionRow = within(noActionItem).getByText("Shared Agent").closest('button, [role="button"]');
+		expect(noActionRow).not.toHaveClass("pr-sidebar-project-actions");
+		expect(noActionRow).not.toHaveClass("pr-sidebar-project-actions-single");
+		expect(noActionRow).not.toHaveClass("pr-sidebar-project-actions-pinned");
+		expect(noActionItem.querySelector("[data-project-actions]")).toBeNull();
+
+		const oneActionItem = document.querySelector('li[data-project-id="shared-with-orc"]') as HTMLElement;
+		const oneActionRow = within(oneActionItem).getByText("Shared Project").closest('button, [role="button"]');
+		expect(oneActionRow).toHaveClass("pr-sidebar-project-actions-single");
+		expect(oneActionRow).not.toHaveClass("pr-sidebar-project-actions");
+		const actionCluster = oneActionItem.querySelector("[data-project-actions]") as HTMLElement;
+		expect(actionCluster).not.toBeNull();
+		expect(within(actionCluster).getAllByRole("button")).toHaveLength(1);
 	});
 
 	it("optically aligns the project folder and label with its action icons", () => {
@@ -3755,6 +3797,48 @@ describe("Sidebar", () => {
 
 		await user.unhover(card);
 		await waitFor(() => expect(screen.queryByTestId("board-session-card")).not.toBeInTheDocument());
+	});
+
+	it("opens a PR from the preview card in the session's PR view, not the browser", async () => {
+		const user = userEvent.setup();
+		useUiStore.setState({ developerMode: true, prView: true });
+		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
+		renderSidebar({
+			workspaces: [
+				{ ...workspace, sessions: [{ ...session, id: "proj-1-pr", title: "pr task", status: "working", prs: [sidebarPR()] }] },
+			],
+		});
+
+		resetSessionPreviewWarmth();
+		await user.hover(screen.getByLabelText("Open pr task"));
+		const card = await screen.findByTestId("board-session-card");
+		const tabs = renderHook(() => usePRTabs("proj-1-pr"));
+		await user.click(within(card).getByRole("link", { name: /PR #7/ }));
+
+		expect(tabs.result.current).toMatchObject({ active: sidebarPR().url, open: [sidebarPR().url] });
+		expect(navigateMock).toHaveBeenCalledWith(expect.objectContaining({ params: expect.objectContaining({ sessionId: "proj-1-pr" }) }));
+		expect(openExternal).not.toHaveBeenCalled();
+		await waitFor(() => expect(screen.queryByTestId("board-session-card")).not.toBeInTheDocument());
+	});
+
+	it("still opens a PR from the preview card in the browser on a modified click", async () => {
+		const user = userEvent.setup();
+		useUiStore.setState({ developerMode: true, prView: true });
+		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
+		renderSidebar({
+			workspaces: [
+				{ ...workspace, sessions: [{ ...session, id: "proj-1-pr", title: "pr task", status: "working", prs: [sidebarPR()] }] },
+			],
+		});
+
+		resetSessionPreviewWarmth();
+		await user.hover(screen.getByLabelText("Open pr task"));
+		const card = await screen.findByTestId("board-session-card");
+		const tabs = renderHook(() => usePRTabs("proj-1-pr"));
+		fireEvent.click(within(card).getByRole("link", { name: /PR #7/ }), { metaKey: true });
+
+		await waitFor(() => expect(openExternal).toHaveBeenCalledWith(sidebarPR().url));
+		expect(tabs.result.current.open).toEqual([]);
 	});
 
 	it("shows only the last row's preview after a quick sweep across cold rows", async () => {

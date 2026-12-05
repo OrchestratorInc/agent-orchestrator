@@ -5,14 +5,13 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"net/http"
 	"os"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
@@ -952,7 +951,7 @@ func (b *BridgeService) enableWithPasswordLocked(pw string, noPublicTunnel, loop
 	// bridge stays up in plaintext mode and Status reports serve_failed.
 	b.startConnectorsLocked(port, nextSt)
 	if revokeErr != nil {
-		return MobileStatusResponse{}, fmt.Errorf("the password changed, but device tokens were not revoked: %w", revokeErr)
+		return MobileStatusResponse{}, errors.Errorf("the password changed, but device tokens were not revoked: %w", revokeErr)
 	}
 	return b.Status(), nil
 }
@@ -1332,7 +1331,7 @@ func (b *BridgeService) EnableTunnelOnly() (MobileStatusResponse, error) {
 	}
 	if b.LAN.Running() {
 		if !st.LoopbackOnly {
-			return MobileStatusResponse{}, errors.New("listener already exposed on LAN; run `ao remote-host disable` before tunnel-only setup")
+			return MobileStatusResponse{}, errors.New("listener already exposed on LAN; run `ao remote off` before tunnel-only setup")
 		}
 		if _, err := b.LAN.StartLoopback(b.LAN.BoundPort()); err != nil {
 			return MobileStatusResponse{}, err
@@ -1349,7 +1348,7 @@ func (b *BridgeService) EnableTunnelOnly() (MobileStatusResponse, error) {
 		return b.Status(), nil
 	}
 	if st.ServeCleanupPending || (st.Enabled && st.SecurePairing) {
-		return MobileStatusResponse{}, errors.New("tailscale Serve may still be active; inspect it and run `ao remote-host disable` before tunnel-only setup")
+		return MobileStatusResponse{}, errors.New("tailscale Serve may still be active; inspect it and run `ao remote off` before tunnel-only setup")
 	}
 	if st.SecurePairing {
 		// Disable already cleared AO's route. Forget only the saved preference;

@@ -41,6 +41,7 @@ linters:
     - usestdlibvars # use stdlib consts (http.MethodGet, etc.)
     - predeclared # shadowing predeclared identifiers
     - nakedret # naked returns in long funcs
+    - depguard # migrated packages use stack-recording errors
     - forbidigo # keep daemon subprocesses on the centralized hidden-process path
     # --- security ---
     - gosec
@@ -83,8 +84,34 @@ linters:
         - sprintfQuotedString # the backticks in reviewer prompts are markdown, not Go quoting
     dupl:
       threshold: 140
+    depguard:
+      rules:
+        stack-errors:
+          files:
+            - "**/internal/service/*/*.go"
+            - "**/internal/session_manager/*.go"
+            - "**/internal/httpd/*.go"
+            - "**/internal/httpd/apierr/*.go"
+            - "**/internal/httpd/apispec/*.go"
+            - "**/internal/httpd/controllers/*.go"
+            - "**/internal/httpd/envelope/*.go"
+            - "**/internal/httpd/requestscope/*.go"
+            - "**/internal/daemon/*.go"
+            - "**/internal/daemon/supervisor/*.go"
+            - "**/internal/lifecycle/*.go"
+            - "**/internal/lifecyclelog/*.go"
+            - "**/internal/autoreview/*.go"
+            - "**/internal/review/*.go"
+            - "**/internal/reviewgateway/*.go"
+            - "!$test"
+          deny:
+            - pkg: errors
+              desc: use internal/errors to record stacks
     forbidigo:
+      analyze-types: true
       forbid:
+        - pattern: '^fmt\.Errorf$'
+          msg: use internal/errors Errorf to record stacks
         - pattern: '^exec\.Command(Context)?$'
           msg: use internal/process Command or CommandContext for daemon subprocesses
     gosec:
@@ -97,6 +124,9 @@ linters:
   exclusions:
     generated: lax # skip sqlc/codegen ("Code generated ... DO NOT EDIT")
     rules:
+      - path-except: internal/((service/[\w.-]+|session_manager)/|(httpd(/apierr|/apispec|/controllers|/envelope|/requestscope)?|daemon(/supervisor)?|lifecycle|lifecyclelog|autoreview|review|reviewgateway)/[\w.-]+$)
+        linters: [forbidigo]
+        text: "use internal/errors Errorf"
       # Tests: relax the noisiest checks (deliberate error-drops, repeated setup,
       # preallocation, and upgrade-response bodies that don't need closing).
       - path: _test\.go

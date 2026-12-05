@@ -120,6 +120,80 @@ describe("isSubagentLaunch", () => {
 	});
 });
 
+// The shape the ACP driver records for OpenCode 2: ACP carries no tool name, so the
+// driver names the launch `subagent`, and OpenCode calls the agent type `agent`.
+describe("OpenCode 2 subagents", () => {
+	const openCodeLaunch: ConversationActivity = {
+		...launch("oc"),
+		summary: "subagent",
+		detail: {
+			providerToolName: "subagent",
+			background: true,
+			subagentType: "explore",
+			input: { agent: "explore", description: "Find tests", prompt: "Find the Go tests" },
+			output: "The subagent is working in the background (sessionID: ses_child).",
+		} as ConversationActivity["detail"],
+	};
+
+	it("groups the child's steps and hand-back under the launch", () => {
+		const read = step("read", "tool-oc", { activityKind: "mcp_tool", summary: "read" });
+		const report = handback("hb", "tool-oc", "Found 3 tests.");
+		const { items, steps } = partitionSubagentSteps([openCodeLaunch, read, report]);
+
+		expect(isSubagentLaunch(openCodeLaunch)).toBe(true);
+		expect(items).toEqual([openCodeLaunch]);
+		expect(readSubagent(openCodeLaunch, steps.get("oc") ?? [], false)).toMatchObject({
+			title: "Find tests",
+			agentType: "explore",
+			prompt: "Find the Go tests",
+			state: "done",
+			report: "Found 3 tests.",
+			steps: [read],
+		});
+	});
+
+	const handbackWith = (id: string, status: ConversationActivity["status"], message: string, sequence: number) => ({
+		...handback(id, "tool-oc", message),
+		status,
+		sequence,
+	});
+	const run = (id: string, status: ConversationActivity["status"], sequence: number) =>
+		step(id, "tool-oc", { activityKind: "mcp_tool", summary: "SubagentRun", status, sequence, detail: { providerToolName: "SubagentRun" } });
+
+	it("reads a failed or interrupted child as Failed or Stopped, not Done with the launch note", () => {
+		const failed = readSubagent(openCodeLaunch, [handbackWith("hb", "failed", "rate limited", 3)], false);
+		expect(failed).toMatchObject({ state: "failed", error: "rate limited", steps: [] });
+		expect(failed.report).toBeUndefined();
+
+		const stopped = readSubagent(openCodeLaunch, [handbackWith("hb", "cancelled", "", 3)], false);
+		expect(stopped).toMatchObject({ state: "stopped", steps: [] });
+		expect(stopped.report).toBeUndefined();
+	});
+
+	it("reads a child as working while its run is open, with no step running", () => {
+		const thinking = readSubagent(openCodeLaunch, [run("run-1", "running", 2)], false);
+		expect(thinking).toMatchObject({ state: "working", steps: [] });
+		expect(readSubagent(openCodeLaunch, [run("run-1", "running", 2)], false, true).state).not.toBe("working");
+	});
+
+	it("takes the latest run's report, and reads a run after it as working", () => {
+		const first = [run("run-1", "completed", 2), handbackWith("hb-1", "cancelled", "", 3)];
+		const second = [...first, run("run-2", "running", 4), step("ls", "tool-oc", { sequence: 5 })];
+		expect(readSubagent(openCodeLaunch, second, false)).toMatchObject({ state: "working" });
+
+		const reported = [...first, run("run-2", "completed", 4), handbackWith("hb-2", "completed", "Found 3 tests.", 6)];
+		const done = readSubagent(openCodeLaunch, reported, false);
+		expect(done).toMatchObject({ state: "done", report: "Found 3 tests." });
+		// An earlier run's report stays readable as a step, as a Codex follow-up's does.
+		expect(done.steps.map((item) => item.id)).toEqual(["hb-1"]);
+	});
+
+	it("does not keep an earlier report once a later run ended without one", () => {
+		const lost = [run("run-1", "completed", 2), handbackWith("hb-1", "completed", "Found 3 tests.", 3), run("run-2", "failed", 4)];
+		expect(readSubagent(openCodeLaunch, lost, false).state).toBe("unknown");
+	});
+});
+
 describe("partitionSubagentSteps", () => {
 	it("moves each child's steps under its launch and keeps everything else in order", () => {
 		const a = launch("a", { sequence: 2 });
@@ -198,6 +272,19 @@ describe("readSubagent", () => {
 		expect(agent.endedAt! - agent.startedAt).toBe(9_000);
 	});
 
+	it("keeps working when only a grandchild filed under it has handed back", () => {
+		const inner = step("h", "tool-a", {
+			activityKind: "mcp_tool",
+			summary: "SubagentHandback",
+			status: "completed",
+			detail: { providerToolName: "SubagentHandback", nestedChild: true, input: { message: "Inner done." } },
+		});
+		const agent = readSubagent({ ...launch("a"), detail: { ...launch("a").detail, background: true } }, [step("a1", "tool-a"), inner], true);
+		expect(agent.state).toBe("working");
+		expect(agent.report).toBeUndefined();
+		expect(agent.steps.map((item) => item.id)).toEqual(["a1", "h"]);
+	});
+
 	it("is working while any step still runs, even after the launch call returned", () => {
 		const agent = readSubagent(launch("a"), [step("a1", "tool-a", { status: "running" })], false);
 		expect(agent.state).toBe("working");
@@ -253,6 +340,88 @@ describe("readSubagent", () => {
 
 	it("marks a cancelled launch as stopped", () => {
 		expect(readSubagent(launch("a", { status: "cancelled" }), [], true).state).toBe("stopped");
+	});
+
+	// Grok's driver files the child's work itself: its background launch completes at
+	// once, with a plain note, and says it is background in the detail.
+	function grokLaunch(id: string): ConversationActivity {
+		const base = launch(id, {
+			output: JSON.stringify([{ text: "Subagent started in background.\nsubagent_id: s1", type: "text" }]),
+		});
+		return {
+			...base,
+			activityKind: "mcp_tool",
+			detail: { ...base.detail, providerToolName: "Task", nestedAgent: undefined, background: true },
+		};
+	}
+
+	it("keeps a background launch working until its child reports, and done after", () => {
+		expect(readSubagent(grokLaunch("a"), [], true).state).toBe("working");
+		const agent = readSubagent(grokLaunch("a"), [step("a1", "tool-a"), handback("h", "tool-a", "Only README.md.")], false);
+		expect(agent.state).toBe("done");
+		expect(agent.report).toBe("Only README.md.");
+	});
+
+	it("says unknown, not done, when a background launch's child never reported and no run is open", () => {
+		const agent = readSubagent(grokLaunch("a"), [step("a1", "tool-a")], false);
+		expect(agent.state).toBe("unknown");
+		expect(agent.report).toBeUndefined();
+	});
+
+	const run = (id: string, status: ConversationActivity["status"], createdAt: string) =>
+		step(id, "tool-a", { activityKind: "mcp_tool", summary: "SubagentRun", status, createdAt, detail: { providerToolName: "SubagentRun" } });
+
+	it("keeps a background child working between its tool calls while its run is open", () => {
+		const thinking = readSubagent(grokLaunch("a"), [run("r1", "running", at(1)), step("a1", "tool-a")], false);
+		expect(thinking).toMatchObject({ state: "working" });
+		expect(thinking.endedAt).toBeUndefined();
+		expect(thinking.steps.map((item) => item.id)).toEqual(["a1"]);
+		// A stopped controller leaves nothing working on the child.
+		expect(readSubagent(grokLaunch("a"), [run("r1", "running", at(1))], false, true).state).toBe("unknown");
+	});
+
+	it("is done once its run ended with a report", () => {
+		const agent = readSubagent(
+			grokLaunch("a"),
+			[run("r1", "completed", at(1)), step("a1", "tool-a"), handback("h", "tool-a", "Only README.md.")],
+			false,
+		);
+		expect(agent).toMatchObject({ state: "done", report: "Only README.md." });
+		expect(agent.steps.map((item) => item.id)).toEqual(["a1"]);
+	});
+
+	it("reads a run after the latest report as working, and as unknown once it ended without one", () => {
+		const first = [run("r1", "completed", at(1)), handback("h1", "tool-a", "Only README.md.", at(5))];
+		expect(readSubagent(grokLaunch("a"), [...first, run("r2", "running", at(7))], false).state).toBe("working");
+		const lost = readSubagent(grokLaunch("a"), [...first, run("r2", "failed", at(7))], false);
+		expect(lost.state).toBe("unknown");
+		expect(lost.report).toBeUndefined();
+		// Its time runs at least to the start of the run that never reported.
+		expect(lost.endedAt! - lost.startedAt).toBe(7_000);
+	});
+
+	it("stays done while a grandchild it started keeps working after its report", () => {
+		const nested = { nestedChild: true };
+		const reported = [run("r1", "completed", at(1)), handback("h1", "tool-a", "Only README.md.", at(5))];
+		const grandchild = [
+			step("g1", "tool-a", { status: "running", createdAt: at(6), detail: nested }),
+			step("g2", "tool-a", { activityKind: "mcp_tool", summary: "Subagent response", createdAt: at(7), detail: { ...nested, nestedAgent: true, progress: "Looking." } }),
+			step("g3", "tool-a", { activityKind: "mcp_tool", summary: "SubagentHandback", createdAt: at(8), detail: { ...nested, providerToolName: "SubagentHandback", input: { message: "Inner done." } } }),
+		];
+		for (const live of [false, true]) {
+			const agent = readSubagent(grokLaunch("a"), [...reported, ...grandchild], live);
+			expect(agent).toMatchObject({ state: "done", report: "Only README.md." });
+			expect(agent.steps.map((item) => item.id)).toEqual(["g1", "g2", "g3"]);
+		}
+	});
+
+	it("reads a failed or cancelled hand-back as failed or stopped", () => {
+		const failed = { ...handback("h", "tool-a", "The subagent failed.\n\nDetails."), status: "failed" as const };
+		const agent = readSubagent(grokLaunch("a"), [failed], false);
+		expect(agent.state).toBe("failed");
+		expect(agent.error).toBe("The subagent failed.");
+		const cancelled = { ...handback("h", "tool-a", "The subagent cancelled."), status: "cancelled" as const };
+		expect(readSubagent(grokLaunch("a"), [cancelled], false).state).toBe("stopped");
 	});
 
 	it("takes only its own hand-back when a child started a child of its own", () => {
@@ -507,10 +676,10 @@ describe("DeepSeek Harness subagents", () => {
 	});
 
 	it("reads a failed run as failed with its reason, and a cancelled one as stopped", () => {
-		const failedEnd = { ...handback("h1", "tool-a", "Background subagent agent-1 failed.\n\nrate limited"), status: "failed" as const };
+		const failedEnd = { ...handback("h1", "tool-a", "rate limited\n\nBackground subagent agent-1 failed before it finished."), status: "failed" as const };
 		expect(readSubagent(deepseekLaunch("a"), [failedEnd], true)).toMatchObject({
 			state: "failed",
-			error: "Background subagent agent-1 failed.\n\nrate limited",
+			error: "rate limited",
 		});
 		const stoppedEnd = { ...handback("h1", "tool-a", "Background subagent agent-1 was stopped."), status: "cancelled" as const };
 		expect(readSubagent(deepseekLaunch("a"), [stoppedEnd], true).state).toBe("stopped");

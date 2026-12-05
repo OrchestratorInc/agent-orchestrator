@@ -1377,6 +1377,61 @@ describe("messages an outside tool relayed", () => {
 		expect(screen.getByTestId("agent-message")).toHaveTextContent("Grok BotStop that.");
 	});
 
+	it("keeps the image on a steer it sent", () => {
+		renderOrchestrator([
+			{ ...automation("t1", 0, "List the open PRs."), origin: "human" },
+			{
+				kind: "activity", id: "t1-steer", turnId: "t1", sequence: 12, revision: 0, activityKind: "system", status: "completed", summary: "Look at this.", createdAt: at(1),
+				detail: { event: "steer", text: "Look at this.", origin: "human", senderDisplayName: "Grok Bot", content: [{ type: "image", mimeType: "image/png", data: "eA==" }] },
+			},
+			reply("t1", 2, "Looked."),
+		]);
+
+		expect(screen.getByTestId("agent-message")).toHaveTextContent("Grok BotLook at this.");
+		expect(screen.getByAltText("Steered attachment 1")).toBeInTheDocument();
+	});
+
+	it("names the sender of a steered command that has no text prefix", () => {
+		renderOrchestrator([
+			{ ...automation("t1", 0, "List the open PRs."), origin: "human" },
+			{
+				kind: "activity", id: "t1-steer", turnId: "t1", sequence: 12, revision: 0, activityKind: "system", status: "completed", summary: "/compact", createdAt: at(1),
+				detail: { event: "steer", text: "/compact", origin: "automation", senderDisplayName: "Grok Bot" },
+			},
+			reply("t1", 2, "Compacted."),
+		]);
+
+		expect(screen.getByTestId("agent-message")).toHaveTextContent("Grok Bot/compact");
+	});
+
+	it("names an agent ao send noted by its harness id, with that agent's logo", () => {
+		renderOrchestrator([automation("t1", 1, "[via codex on Air] Ship it."), reply("t1", 2, "Shipped.")]);
+
+		const message = screen.getByTestId("agent-message");
+		expect(message).toHaveTextContent("Codex on AirShip it.");
+		expect(message.querySelector("img")).not.toBeNull();
+	});
+
+	it("reads the sender name AO stored, with or without the prefix", () => {
+		renderOrchestrator([
+			{ ...automation("t1", 1, "[via ao send on mac-pro] Ship it."), senderDisplayName: "claude-code on mac-pro" },
+			reply("t1", 2, "Shipped."),
+			{ ...automation("t2", 3, "/compact"), origin: "human", senderDisplayName: "ao send on mac-pro" },
+			reply("t2", 4, "Compacted."),
+		]);
+
+		const [named, slash] = screen.getAllByTestId("agent-message");
+		expect(named).toHaveTextContent("Claude Code on mac-proShip it.");
+		expect(slash).toHaveTextContent("Terminal on mac-pro/compact");
+		expect(slash!.querySelector("img")).toBeNull();
+	});
+
+	it("leaves a named AO Cloud automation to its own row", () => {
+		renderOrchestrator([{ ...automation("t1", 1, ask), senderLabel: "Orchestrator", senderDisplayName: "Orchestrator" }, reply("t1", 2, "Ok.")], vi.fn(), [], "worker");
+
+		expect(screen.queryByTestId("agent-message")).not.toBeInTheDocument();
+	});
+
 	it("keeps a message an AO session sent as that session's, whatever its text says", () => {
 		renderOrchestrator([{ ...automation("t1", 1, `[via Grok Bot] ${ask}`), senderSessionId: "proj-404" }, reply("t1", 2, "Ok.")], vi.fn(), [], "worker");
 

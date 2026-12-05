@@ -1,7 +1,8 @@
 import { useTranslation } from "react-i18next";
-import { MessageSquare, X } from "@/components/app-icons";
+import { X } from "@/components/app-icons";
 import { formatArtifactCommentsWithMessage } from "../../../shared/artifact-comment-batch";
 import { CLOUD_CHAT_MESSAGE_BYTES } from "../../../shared/chat-excerpt";
+import { ArtifactCommentIcon } from "../artifact-comments/ArtifactCommentIcon";
 import {
 	artifactCommentsSessionKey,
 	useArtifactCommentsStore,
@@ -78,7 +79,7 @@ export function ArtifactCommentsChip({ artifact, count }: { artifact: FocusedArt
 				onClick={() => setReviewOpen(artifact.key)}
 				title={t("artifactComments.local.withMessage")}
 			>
-				<MessageSquare aria-hidden="true" className="size-3.5 shrink-0" />
+				<ArtifactCommentIcon />
 				<span className="shrink-0 font-medium text-foreground">{label}</span>
 				<span className="min-w-0 truncate">· {artifact.name}</span>
 			</Pressable>

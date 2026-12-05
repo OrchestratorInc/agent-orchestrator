@@ -120,7 +120,6 @@ const (
 const (
 	subagentRecordPollEvery  = 300 * time.Millisecond
 	subagentRecordDrainEvery = 100 * time.Millisecond
-	subagentHandbackTool     = "SubagentHandback"
 	subagentResponseSummary  = "Subagent response"
 )
 

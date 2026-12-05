@@ -194,7 +194,7 @@ function ComposerImageChip({ path }: { path: string }) {
 				<ImageIcon aria-hidden="true" className="size-3 shrink-0" />
 			)}
 			{/* Numbered like the sent message will be; the file name stays in the tooltip. */}
-			<span className="truncate">
+			<span className="-my-[0.15em] truncate py-[0.15em]">
 				{image ? t("chat.image.numbered", { index: index + 1 }) : t("chat.image.untitled")}
 			</span>
 		</span>

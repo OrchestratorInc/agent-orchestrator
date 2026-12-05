@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io/fs"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -353,6 +354,12 @@ func settledRun(stopReason string, texts []string) (acpdriver.RecordedEndStatus,
 	case "aborted":
 		return acpdriver.RecordedCancelled, strings.Join(texts, "\n\n")
 	default:
+		// The harness's own words ("failed before it finished", "It left no
+		// closing message.") come first and the reason last. The chat shows a
+		// failure's first paragraph, so the reason leads.
+		if len(texts) > 2 {
+			return acpdriver.RecordedFailed, strings.Join(append(slices.Clone(texts[2:]), texts[:2]...), "\n\n")
+		}
 		return acpdriver.RecordedFailed, strings.Join(texts, "\n\n")
 	}
 }

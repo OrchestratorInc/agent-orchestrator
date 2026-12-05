@@ -270,7 +270,7 @@ func TestReaderEndsARunWhoseCloseNeverLands(t *testing.T) {
 	}
 	now = now.Add(endWaitFor)
 	expectLines(t, read(t, r),
-		`call-launch end failed "Background subagent agent-1 failed before it finished.\n\nIt left no closing message.\n\nrate limited"`)
+		`call-launch end failed "rate limited\n\nBackground subagent agent-1 failed before it finished.\n\nIt left no closing message."`)
 	// The run the child's log still shows open is left open: releasing an end
 	// on a timeout must not close whatever run is open now.
 	if !r.Busy() {
