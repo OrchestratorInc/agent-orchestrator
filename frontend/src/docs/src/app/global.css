@@ -267,6 +267,12 @@ body,
   background-color: var(--color-interactive-active);
 }
 
+/* The highlight wins over the current item's fill, so the pointer and the
+   keyboard focus always show on the current row too. */
+.docs-menu-item[aria-current="true"]:is(:hover, :focus-visible) {
+  background-color: var(--docs-highlight);
+}
+
 /* Fumadocs' own popovers and the search dialog join the same family. */
 [data-radix-popper-content-wrapper] > div:not(.docs-menu) {
   border-color: var(--docs-overlay-edge);
@@ -504,7 +510,7 @@ button[data-search-full] kbd {
   text-decoration-color: currentColor;
 }
 
-.docs-callout-body code {
+.docs-callout-body code:not(pre code) {
   padding: 0.1em 0.35em;
   border: 1px solid var(--docs-line);
   border-radius: 0.3rem;
