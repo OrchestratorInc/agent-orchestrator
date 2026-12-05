@@ -526,8 +526,8 @@ func TestSteerOrSendIsRefusedWhileAnotherProcessHasTheChatOpenAndReloadsAfterIt(
 	h.svc.SetOtherWriterCheck(otherWriter(&open, &wrote))
 	woke := wakeOnNewRelease(t, h, old, nil)
 
-	if _, err := h.svc.SteerOrSend(ctx, testSession, ports.ChatUserMessage{ClientMessageID: "elsewhere-15"}, true); !errors.Is(err, chatsvc.ErrSteerDeliveryUncertain) || old.calls.Load() != 0 {
-		t.Fatalf("recovery = %v after %d stops; want an uncertain receipt and no stop", err, old.calls.Load())
+	if _, err := h.svc.SteerOrSend(ctx, testSession, ports.ChatUserMessage{ClientMessageID: "elsewhere-15"}, true); !errors.Is(err, chatsvc.ErrMessageNotReceived) || old.calls.Load() != 0 {
+		t.Fatalf("recovery = %v after %d stops; want not received and no stop", err, old.calls.Load())
 	}
 	msg := ports.ChatUserMessage{Text: "steered", ClientMessageID: "elsewhere-16"}
 	_, err := h.svc.SteerOrSend(ctx, testSession, msg, false)

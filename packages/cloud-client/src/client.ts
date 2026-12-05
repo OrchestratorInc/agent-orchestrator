@@ -2,6 +2,11 @@ import type {
   AgentProfile,
   ClientEvent,
   ClientEventPage,
+  ComputeConnection,
+  ComputeConnectionList,
+  ComputeProviderList,
+  CreateComputeConnectionInput,
+  UpdateComputeConnectionInput,
   ChatMessageInput,
   ChatApprovalDecisionInput,
   ChatModelsResponse,
@@ -1183,6 +1188,108 @@ export class CloudClient {
     await this.throwIfError(response);
   }
 
+  /** The compute providers the organization may connect its own account of (bring-your-own compute). */
+  async listComputeProviders(
+    orgId: string,
+    options: RequestOptions = {},
+  ): Promise<ComputeProviderList["providers"]> {
+    const response = await this.request<ComputeProviderList>(
+      this.orgPath(orgId, "/compute/providers"),
+      options,
+    );
+    return response.providers;
+  }
+
+  /** The organization's own compute connections, without their secrets. */
+  async listComputeConnections(
+    orgId: string,
+    options: RequestOptions = {},
+  ): Promise<ComputeConnection[]> {
+    const response = await this.request<ComputeConnectionList>(
+      this.orgPath(orgId, "/compute/connections"),
+      options,
+    );
+    return response.connections;
+  }
+
+  /** One of the organization's compute connections, without its secrets. */
+  getComputeConnection(
+    orgId: string,
+    connectionId: string,
+    options: RequestOptions = {},
+  ): Promise<ComputeConnection> {
+    return this.request(
+      this.orgPath(orgId, `/compute/connections/${encodeURIComponent(connectionId)}`),
+      options,
+    );
+  }
+
+  /** Connects a compute account. The secrets are sent once and never returned. */
+  createComputeConnection(
+    orgId: string,
+    input: CreateComputeConnectionInput,
+    options: RequestOptions = {},
+  ): Promise<ComputeConnection> {
+    return this.request(this.orgPath(orgId, "/compute/connections"), {
+      method: "POST",
+      body: input,
+      cache: "no-store",
+      signal: options.signal,
+    });
+  }
+
+  /** Renames a connection, changes its config or rotates its secrets. */
+  updateComputeConnection(
+    orgId: string,
+    connectionId: string,
+    input: UpdateComputeConnectionInput,
+    options: RequestOptions = {},
+  ): Promise<ComputeConnection> {
+    return this.request(
+      this.orgPath(orgId, `/compute/connections/${encodeURIComponent(connectionId)}`),
+      { method: "PATCH", body: input, cache: "no-store", signal: options.signal },
+    );
+  }
+
+  /** Removes a connection; refused (connection_in_use) while sessions run on it. */
+  async deleteComputeConnection(
+    orgId: string,
+    connectionId: string,
+    options: RequestOptions & { force?: boolean } = {},
+  ): Promise<void> {
+    await this.request<unknown>(
+      this.withQuery(
+        this.orgPath(orgId, `/compute/connections/${encodeURIComponent(connectionId)}`),
+        { force: options.force ? "true" : undefined },
+      ),
+      { method: "DELETE", signal: options.signal },
+    );
+  }
+
+  /** Checks the connection with one read-only provider call. */
+  validateComputeConnection(
+    orgId: string,
+    connectionId: string,
+    options: RequestOptions = {},
+  ): Promise<ComputeConnection> {
+    return this.request(
+      this.orgPath(orgId, `/compute/connections/${encodeURIComponent(connectionId)}/validate`),
+      { method: "POST", signal: options.signal },
+    );
+  }
+
+  /** Starts preparing the account (AO's base image in it); runs in the background. */
+  prepareComputeConnection(
+    orgId: string,
+    connectionId: string,
+    options: RequestOptions = {},
+  ): Promise<ComputeConnection> {
+    return this.request(
+      this.orgPath(orgId, `/compute/connections/${encodeURIComponent(connectionId)}/prepare`),
+      { method: "POST", signal: options.signal },
+    );
+  }
+
   private orgPath(orgId: string, path: string): string {
     return `/api/cloud/v1/orgs/${encodeURIComponent(orgId)}${path}`;
   }
@@ -1219,6 +1326,7 @@ export class CloudClient {
       headers,
       body:
         options.body === undefined ? undefined : JSON.stringify(options.body),
+      ...(options.cache === undefined ? {} : { cache: options.cache }),
       signal: options.signal,
     });
     await this.throwIfError(response);

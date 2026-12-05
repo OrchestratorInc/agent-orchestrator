@@ -51,6 +51,10 @@ var (
 	// prove whether the provider accepted it. Reusing the handle is safe and must
 	// never contact the provider again; inventing a fresh handle is not.
 	ErrSteerDeliveryUncertain = errors.New("steer delivery is uncertain")
+	// ErrMessageNotReceived answers a recovery that found neither a message nor a
+	// steer under its handle. It is checked under the send lock, so nothing under
+	// that handle is in progress either: sending it again cannot deliver it twice.
+	ErrMessageNotReceived = errors.New("no message was received under this delivery handle")
 	// ErrSteerIdempotencyConflict refuses reuse of one handle for different
 	// guidance. Dispatching either request would make the handle lie about identity.
 	ErrSteerIdempotencyConflict = errors.New("steer idempotency handle belongs to different guidance")
@@ -721,7 +725,7 @@ func steerOrSendReceipt(
 		}
 	}
 	if recoverOnly {
-		return SteerOrSendResult{}, true, ErrSteerDeliveryUncertain
+		return SteerOrSendResult{}, true, ErrMessageNotReceived
 	}
 	return SteerOrSendResult{}, false, nil
 }

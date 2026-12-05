@@ -33,7 +33,7 @@ vi.mock("../ThemeProvider", () => ({ useTheme: () => ({}), useThemedStyles: (fac
 vi.mock("../voice/MicKey", () => ({ MicKey: "MicKey" }));
 vi.mock("../voice/useVoiceInput", () => ({ useVoiceInput: () => ({}) }));
 vi.mock("./chatSheetRegistry", () => ({ chatSheetRoute: vi.fn() }));
-vi.mock("./ChatAttachmentMenu", () => ({ ChatAttachmentMenu: "ChatAttachmentMenu" }));
+vi.mock("./ChatAttachmentMenu", () => ({ ChatAttachmentMenu: "ChatAttachmentMenu", ComposerMenuAnchor: ({ children }: { children?: unknown }) => children }));
 vi.mock("../ImageViewer", () => ({ ImageViewer: "ImageViewer" }));
 vi.mock("./useImagePaste", () => ({ useImagePaste: (handler: typeof paste.handler) => { paste.handler = handler; return () => {}; } }));
 vi.mock("./composer-glass", () => ({ ComposerGlass: "ComposerGlass", composerGlassSupported: false }));
@@ -83,4 +83,13 @@ it("prefers the queue placeholder over the start-up one", async () => {
 	expect(field().props.placeholder).toBe("Queued until Claude Code is ready");
 	await act(async () => { renderer.update(<ChatComposer {...props("completed")} startingAgentName="Claude Code" />); });
 	expect(field().props.placeholder).toBe("Claude Code is starting…");
+});
+
+// An orchestrator's own placeholder is for a ready agent: while it gets ready,
+// the field says the message waits, and the orchestrator wording returns after.
+it("prefers the queue placeholder over an orchestrator's idle one", async () => {
+	await act(async () => { renderer = create(<ChatComposer {...props("completed")} starting queuePlaceholder="Queued until Claude Code is ready" idlePlaceholder="Describe a task, or several at once" />); });
+	expect(field().props.placeholder).toBe("Queued until Claude Code is ready");
+	await act(async () => { renderer.update(<ChatComposer {...props("completed")} idlePlaceholder="Describe a task, or several at once" />); });
+	expect(field().props.placeholder).toBe("Describe a task, or several at once");
 });

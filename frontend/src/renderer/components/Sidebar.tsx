@@ -21,11 +21,7 @@ import {
 	Archive,
 	CalendarClock,
 	ChevronRight,
-	CircleAlert,
 	Copy,
-	GitMerge,
-	GitPullRequest,
-	LoaderCircle,
 	LayoutGrid,
 	Package,
 	Gauge,
@@ -36,7 +32,6 @@ import {
 	Pin,
 	PinOff,
 	Plus,
-	QuestionMark,
 	Search,
 	Settings,
 	Smartphone,
@@ -83,7 +78,6 @@ import {
 import {
 	getSessionRowIndicator,
 	sessionNeedsInput,
-	type SessionRowMarker,
 } from "../lib/session-presentation";
 import { SessionContextMenuItems, useCopyToClipboard } from "./SessionContextMenuItems";
 import { prefetchEditorHandoffState } from "../hooks/useEditorHandoff";
@@ -159,6 +153,7 @@ import { AwakeMenuItem, awakeNeedsAttention, useFooterStayAwake } from "./AwakeC
 import { FOOTER_RAIL_BUTTON_CLASS, SidebarUpdateRail, SidebarUpdateRow } from "./SidebarUpdate";
 import { SettingsSaveStatus, useSettingsPage } from "./SettingsDialog";
 import { useUiStore } from "../stores/ui-store";
+import { useLeaveShareSupported } from "../lib/leave-share";
 import { newDesktopUiEnabled } from "../lib/new-desktop-ui";
 import { useSidebarOrderStore } from "../stores/sidebar-order-store";
 import { useSessionImportStore } from "../stores/session-import-store";
@@ -171,6 +166,7 @@ import { SessionArchiveDialog, type SessionArchiveChoice } from "./SessionArchiv
 import { CreateProjectFlow, type CloneProjectInput, type CreateProjectInput } from "./CreateProjectFlow";
 import { ResizeHandle } from "./ResizeHandle";
 import { NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "./NavRowHighlight";
+import { SessionActivityGlyph, SessionMarkerIcon } from "./SessionMarkerGlyph";
 import { BotsSidebarSection } from "./bots/BotsSidebarSection";
 import { isBotSession } from "../lib/bots";
 import { isLinuxPlatform, isMacPlatform } from "../lib/platform";
@@ -179,8 +175,6 @@ import type { RemoteHost } from "../hooks/useRemoteHosts";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
 import { sessionUiKey } from "../lib/hosts";
 import { openPR } from "../lib/pr-tabs";
-import { modularSidebarEnabled } from "../lib/modular-sidebar";
-import { prViewEnabled } from "../lib/pr-view";
 import { RemoteHostsSection } from "./RemoteHostsSection";
 
 // macOS paints framed chrome: the fixed TitlebarNav cluster carries the
@@ -637,67 +631,6 @@ function floatAttention(sessions: WorkspaceSession[], hasManualOrder: boolean): 
 	const flagged = sessions.filter((session) => isUrgentMarker(getSessionRowIndicator(session)));
 	if (flagged.length === 0 || flagged.length === sessions.length) return sessions;
 	return [...flagged, ...sessions.filter((session) => !flagged.includes(session))];
-}
-
-// The icons a row or a collapsed project can show, plus the working
-// spinner. 12px with a -2px side margin, so the slot is the 8px the old dot used.
-// Each state has its own glyph, so colour is never the only difference: an
-// amber question mark is the agent asking you something, a red alert is
-// something to fix (CI, conflicts, changes requested), an amber alert (the
-// same amber, a different shape) is a person's review next, a green pull
-// request is ready to merge. A question is not an error, so it never takes the
-// red. A row's blue spinner (working) and its dot are drawn by
-// SessionActivityGlyph.
-const SESSION_MARKER_ICONS = {
-	input: { Icon: QuestionMark, tone: "text-status-in-review" },
-	attention: { Icon: CircleAlert, tone: "text-destructive" },
-	ready: { Icon: GitPullRequest, tone: "text-status-ready" },
-	review: { Icon: CircleAlert, tone: "text-status-in-review" },
-	// Done, so it sits a step below the colours that ask something of you.
-	merged: { Icon: GitMerge, tone: "text-status-merged opacity-70" },
-} as const satisfies Record<SessionRowMarker, { Icon: unknown; tone: string }>;
-
-function SessionMarkerIcon({ marker, popped, onPopEnd, ...rest }: {
-	marker: SessionRowMarker;
-	popped?: boolean;
-	onPopEnd?: () => void;
-} & Record<`data-${string}`, string | undefined>) {
-	const { Icon, tone } = SESSION_MARKER_ICONS[marker];
-	return (
-		<Icon
-			className={cn("-mx-0.5 size-3", tone, popped && "session-marker-pop")}
-			data-session-marker={marker}
-			onAnimationEnd={onPopEnd}
-			{...rest}
-		/>
-	);
-}
-
-// The spinner and the dot: a blue spinner while the agent works, a filled grey
-// dot for a session that changed since the user last opened it, a hollow grey
-// ring otherwise.
-function SessionActivityGlyph({ state, ...rest }: {
-	state: "working" | "unread" | "read";
-} & Record<`data-${string}`, string | undefined>) {
-	if (state === "working") {
-		return (
-			<LoaderCircle
-				className="-mx-0.5 size-3 animate-spin text-status-working motion-reduce:animate-none"
-				{...rest}
-			/>
-		);
-	}
-	return (
-		<span className="-mx-0.5 inline-flex size-3 items-center justify-center" {...rest}>
-			<span
-				className={cn(
-					"size-2 rounded-full",
-					state === "unread" ? "bg-muted-foreground/60" : "border border-muted-foreground/60",
-				)}
-				data-session-unread={state === "unread" ? "" : undefined}
-			/>
-		</span>
-	);
 }
 
 // A row flags only what the user has something to do about, a spinner while
@@ -1157,6 +1090,8 @@ export const Sidebar = memo(function Sidebar({
 		// Pinned sidebars start below shell chrome.
 		<SessionRowMutationsContext.Provider value={sessionRowMutations}>
 		<SidebarRoot
+			role="complementary"
+			aria-label={t("common.sidebar")}
 			collapsible={collapsible}
 			resizeScopeRef={resizeScopeRef}
 			data-telemetry-surface="sidebar"
@@ -1966,6 +1901,10 @@ const ProjectItem = memo(function ProjectItem({
 
 	const removeProject = () => setConfirmOpen(true);
 	const isCloudProject = !workspace.hostId && workspace.kind === CLOUD_PROJECT_KIND;
+	// A project another organization shared as a whole can be left; sessions
+	// shared on their own are left one at a time from their own menus.
+	const leaveSupported = useLeaveShareSupported();
+	const leaveOrgId = workspace.shared?.wholeProject && leaveSupported ? workspace.cloudOrgId : undefined;
 	const copyToClipboard = useCopyToClipboard();
 	// Pins are a local list preference; remote host rows and the Scratchpad
 	// have their own sections and are not pinnable.
@@ -2081,6 +2020,19 @@ const ProjectItem = memo(function ProjectItem({
 					}]),
 				]
 				: []),
+			// Like removing a project, leaving one takes no menu letter.
+			...(leaveOrgId
+				? [{
+					kind: "item" as const,
+					id: "leave",
+					icon: <LogOut aria-hidden="true" />,
+					label: t("share.leaveProject"),
+					destructive: true,
+					onSelect: () => useUiStore.getState().openLeaveShare({
+						kind: "project", orgId: leaveOrgId, projectId: workspace.id, name: workspace.name,
+					}),
+				}]
+				: []),
 		];
 	};
 
@@ -2096,7 +2048,9 @@ const ProjectItem = memo(function ProjectItem({
 	// A guest may open a shared orchestrator but never start one, and the
 	// project's own actions belong to its organization.
 	const showOrchestratorAction = !isStandalone && !isAgent && (!workspace.shared || Boolean(orchestrator));
-	const showMenuAction = !workspace.shared && !isStandalone;
+	// A shared project shows its ⋯ menu (the same rows as its right-click
+	// menu) only when it can be left.
+	const showMenuAction = (!workspace.shared || Boolean(leaveOrgId)) && !isStandalone;
 	const actionCount =
 		Number(showPinAction) +
 		Number(showNewAgentAction) +
@@ -2939,8 +2893,6 @@ const SessionRow = memo(function SessionRow({
 	// the shimmer.
 	const indicator = getSessionRowIndicator(session);
 	const working = indicator === "working";
-	// The hover card's PRs open in the app only where a PR view will show them.
-	const prsOpenInApp = useUiStore((state) => prViewEnabled(state) || modularSidebarEnabled(state));
 	// Having the session open reads it, including anything that lands while it is open.
 	const markRead = useSessionReadStore((state) => state.markRead);
 	useEffect(() => {
@@ -3234,9 +3186,9 @@ const SessionRow = memo(function SessionRow({
 					{...preview.contentProps}
 				>
 					<SessionPreviewCardAdapter
-						// A cloud session's PRs open on the web, as in its quick details, and so
-						// does every PR while no PR view (tab or right-sidebar tab) is on.
-						onOpenPR={session.cloud || !prsOpenInApp ? undefined : (url, section) => {
+						// A local session's PRs open in the app, as in its quick details; a cloud
+						// session's on the web.
+						onOpenPR={session.cloud ? undefined : (url, section) => {
 							openPR(sessionUiKey(session.id, session.hostId), url, section);
 							preview.hide();
 							onOpen();
@@ -4015,7 +3967,7 @@ function SidebarTopNavRow({
 	/** Says what the trailing number counts, for assistive tech. */
 	trailingLabel?: string;
 	/** "unread": a count of things the person hasn't read, in the working blue. */
-	trailingTone?: "unread";
+	trailingTone?: "unread" | "shortcut";
 }) {
 	return (
 		<SidebarMenuButton
@@ -4042,7 +3994,7 @@ function SidebarTopNavRow({
 				<span
 					className={cn(
 						"sidebar-expanded-chrome relative z-[1] ml-auto shrink-0 font-sans text-caption group-data-[collapsible=icon]:hidden",
-						trailingTone === "unread" ? "font-medium text-status-working" : "text-passive",
+						trailingTone === "unread" ? "font-medium text-status-working" : trailingTone === "shortcut" ? "text-muted-foreground" : "text-passive",
 					)}
 					data-trailing-tone={trailingTone}
 				>
@@ -4097,6 +4049,7 @@ function SidebarSearchButton({ onOpen }: { onOpen: () => void }) {
 				}}
 				tooltip={isCollapsed ? t("shell.search") : undefined}
 				trailing={commandPaletteShortcutLabel}
+				trailingTone="shortcut"
 			/>
 		</SidebarMenuItem>
 	);

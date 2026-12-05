@@ -93,5 +93,8 @@ func callAction(ctx context.Context, s *server, args map[string]any) (any, error
 	if len(out) == 0 {
 		return map[string]any{"ok": true}, nil
 	}
+	if action.Level == access.LevelRead {
+		return readOnly{out}, nil
+	}
 	return out, nil
 }
