@@ -15,8 +15,6 @@ import { AGENT_OPTIONS, agentLabel } from "../lib/agent-options";
 import { chatSwitchTargets } from "../lib/agent-switch-targets";
 import type { components } from "../../api/schema";
 import { apiClient, apiErrorCode, apiErrorMessage } from "../lib/api-client";
-import { errorIdOf, type ErrorId } from "../../../../packages/shared/telemetry/error-id";
-import { ErrorIdNote } from "./ErrorIdNote";
 import { clientForHost } from "../lib/host-clients";
 import { agentAccountProviderFor, type AgentAccountProvider } from "../hooks/useAgentAccounts";
 import { useConnectedHosts } from "../hooks/useHostConnection";
@@ -72,7 +70,7 @@ import { sessionNameFromBrief } from "../lib/report-problem";
 import { useUiStore } from "../stores/ui-store";
 import { ModelCatalogNotice } from "./ModelCatalogNotice";
 import { CLOUD_STANDALONE_WORKSPACE_ID, STANDALONE_WORKSPACE_ID, toAgentProvider } from "../types/workspace";
-import { CODER_PROVIDER, projectSandboxProvider } from "../lib/cloud-offering";
+import { CODER_PROVIDER, NAME_FROM_PROMPT_FEATURE, projectSandboxProvider } from "../lib/cloud-offering";
 import { type EffortAvailability } from "./settings/EffortPicker";
 import { COMPOSER_MENU_WIDTH, TaskEffortPicker, TaskModelPicker } from "./TaskModelControls";
 import { useModelTuning } from "./settings/ModelTuningControls";
@@ -188,8 +186,6 @@ class TaskCreateError extends Error {
 		readonly details?: components["schemas"]["APIError"]["details"],
 		/** The control plane's HTTP status for a Cloud create: a 5xx says nothing about whether it went through. */
 		readonly status?: number,
-		/** The daemon's error ID for this refusal, kept when the error is rebuilt with a new message. */
-		readonly errorId?: ErrorId,
 	) {
 		super(message);
 		this.name = "TaskCreateError";
@@ -269,9 +265,6 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const [autoCompactWindow, setAutoCompactWindow] = useState<TurnSettings["autoCompactWindow"]>();
 	const [isSubmitting, setIsSubmitting] = useState(false);
 	const [error, setError] = useState<string | undefined>();
-	// The daemon's error ID for the refusal `error` describes. Read only while
-	// `error` is set, so it needs no clearing of its own.
-	const [errorId, setErrorId] = useState<ErrorId | undefined>();
 	const [status, setStatus] = useState<string | undefined>();
 	const [errorAction, setErrorAction] = useState<"install-agent" | "choose-branch" | undefined>();
 	const [branchOverride, setBranchOverride] = useState("");
@@ -388,6 +381,12 @@ export function useTaskLaunch({ projectId, hostId }: {
 					...(input.approvalMode ? { approvalMode: input.approvalMode } : {}),
 				};
 				const createOptions = input.clientRequestId ? { idempotencyKey: input.clientRequestId } : undefined;
+				// The name above is cut from the brief; a control plane that offers it
+				// titles the session from the brief instead, as a local task is named.
+				// A standalone agent's create does not take the field.
+				const naming = cloudOffering.features.includes(NAME_FROM_PROMPT_FEATURE) && input.brief.trim()
+					? { nameFromPrompt: true }
+					: {};
 				const orgId = cloudOrg.id;
 				let session;
 				if (isCloudStandalone) {
@@ -404,11 +403,11 @@ export function useTaskLaunch({ projectId, hostId }: {
 					session = created.session;
 				} else if (files.length > 0) {
 					({ session } = await createCloudChatSessionWithFiles(cloudClient, orgId,
-						{ projectId: input.projectId, kind: "worker", ...body, interfaceMode: "chat" }, cloudFiles,
+						{ projectId: input.projectId, kind: "worker", ...body, ...naming, interfaceMode: "chat" }, cloudFiles,
 						(sessionId, file, signal) => uploadCloudAttachment(cloudBaseUrl, orgId, sessionId, { name: file.name || "attachment", data: file.data }, { signal }),
 						{ idempotencyKey: input.clientRequestId }));
 				} else {
-					({ session } = await createCloudSession(cloudClient, orgId, { projectId: input.projectId, kind: "worker", ...body }, createOptions));
+					({ session } = await createCloudSession(cloudClient, orgId, { projectId: input.projectId, kind: "worker", ...body, ...naming }, createOptions));
 				}
 				// The session's Chat composer shows, and its turns keep, what the task
 				// was started with, as a local task's chat does.
@@ -474,8 +473,6 @@ export function useTaskLaunch({ projectId, hostId }: {
 						apiErrorMessage(error, t("newTask.unableToStart")),
 						apiErrorCode(error),
 						error.details,
-						undefined,
-						errorIdOf(error),
 					);
 				}
 				if (!data?.workerId) throw new Error(t("newTask.noSession"));
@@ -526,7 +523,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 				},
 			});
 			if (error) {
-				throw new TaskCreateError(apiErrorMessage(error, t("newTask.unableToStart")), apiErrorCode(error), error.details, undefined, errorIdOf(error));
+				throw new TaskCreateError(apiErrorMessage(error, t("newTask.unableToStart")), apiErrorCode(error), error.details);
 			}
 			if (!data?.session.id) throw new Error(t("newTask.noSession"));
 			void captureRendererEvent("ao.tasks.created", { scope: "standalone" });
@@ -1078,7 +1075,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		!(chatHarnesses ?? []).includes(selectedAgent);
 	const usesChatPermissions = !isCloudProject && !requiresTuiFallback && settings?.defaultSessionMode === "chat";
 	const permissionDiscovery = useChatPermissionModesQuery(hostId, usesChatPermissions ? selectedAgent : undefined);
-	const chatPermissionModes = permissionDiscovery.data?.get(selectedAgent);
+	const chatPermissionModes = permissionDiscovery.data?.modes.get(selectedAgent);
 	const projectPermissions = projectConfig?.worker?.agentConfig?.permissions ?? projectConfig?.agentConfig?.permissions;
 	const wantedApproval = approvalMode ?? (isCloudProject ? "bypass-permissions" : APPROVAL_MODES.includes(projectPermissions as ApprovalMode) ? projectPermissions as ApprovalMode : "auto");
 	// An inherited or stale choice cannot invent an ACP mode. Use the agent's
@@ -1107,7 +1104,9 @@ export function useTaskLaunch({ projectId, hostId }: {
 		setModel(pickModelVariant(cursorChoice.family, { ...cursorChoice.variant, ...want }).id);
 		setModelTouched(true);
 	};
-	const requestedEffort = isCloudProject
+	const requestedEffort = listsModelVariants(selectedAgent)
+		? undefined
+		: isCloudProject
 		? effectiveEffort || undefined
 		: isStandalone
 		// Standalone sessions have no project role to inherit from. Send the
@@ -1362,7 +1361,6 @@ export function useTaskLaunch({ projectId, hostId }: {
 						retryErr.code,
 						undefined,
 						retryErr.status,
-						retryErr.errorId,
 					);
 				}
 			}
@@ -1426,10 +1424,9 @@ export function useTaskLaunch({ projectId, hostId }: {
 					} else message = t("newTask.branchInUseElsewhere", { defaultValue: "That branch is open elsewhere. Choose another project or try again later." });
 				}
 			}
-			setErrorId(err instanceof TaskCreateError ? err.errorId : undefined);
 			setError(message);
 			throw err instanceof TaskCreateError
-				? new TaskCreateError(message, err.code, err.details, err.status, err.errorId)
+				? new TaskCreateError(message, err.code, err.details, err.status)
 				: err instanceof Error ? err : new Error(message);
 		} finally {
 			launchingPreparationRef.current = "";
@@ -1504,7 +1501,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 			}
 			setModelTouched(true);
 		}
-		if (pick.effort) {
+		if (pick.effort && !listsModelVariants(harness)) {
 			setEffort(pick.effort);
 			setEffortTouched(true);
 		}
@@ -1536,7 +1533,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 	], [catalogModels, catalogUsesModes, isCloudProject, orchestratorModelHint?.id, orchestratorModelHint?.label, pinnedNote, t, unlistedProjectModel]);
 	const turnSettings: TurnSettings = {
 		model: (selectedModel || selectedMode) || undefined,
-		reasoningEffort: showEffort ? effectiveEffort || undefined : undefined,
+		reasoningEffort: showEffort && !listsModelVariants(selectedAgent) ? effectiveEffort || undefined : undefined,
 		// Display the inherited policy even when the daemon applies it at launch.
 		approvalMode: effectiveApproval,
 		...(requestedFast ? { fastMode: true } : {}),
@@ -1592,7 +1589,6 @@ export function useTaskLaunch({ projectId, hostId }: {
 		isSubmitting,
 		isDirty: modelTouched || effortTouched || attachments.length > 0,
 		error,
-		errorId: error ? errorId : undefined,
 		status,
 		errorAction: errorAction === "install-agent" ? {
 			label: t("newTask.openHarnessSettings", { defaultValue: "Open Agents settings" }),
@@ -1799,7 +1795,6 @@ export function TaskComposer({
 			submission={{
 				showFallbackAction: task.fallbackAction !== undefined,
 				error: task.error ?? task.remoteLoadError ?? undefined,
-				errorNote: task.error ? <ErrorIdNote errorId={task.errorId} className="mt-1" /> : undefined,
 				status: task.status,
 				errorAction: task.error ? task.errorAction : task.remoteLoadErrorAction,
 				isSubmitting: task.isSubmitting,

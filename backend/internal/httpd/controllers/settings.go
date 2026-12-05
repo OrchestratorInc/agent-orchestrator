@@ -2,12 +2,12 @@ package controllers
 
 import (
 	"context"
-	"errors"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	settingssvc "github.com/aoagents/agent-orchestrator/backend/internal/service/settings"
@@ -20,6 +20,7 @@ type SettingsService interface {
 	SetHarnessDefault(ctx context.Context, agent domain.AgentHarness, value domain.HarnessDefault) (settingssvc.Snapshot, error)
 	SetChatHibernationEnabled(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
 	SetSkillSharing(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
+	SetCanvas(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
 	SetVersionRefresh(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
 	SetComputerUse(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
 	SetCommitAttribution(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
@@ -44,6 +45,8 @@ func (c *SettingsController) Register(r chi.Router) {
 	r.Patch("/settings/session-interface", c.setSessionInterface)
 	r.Patch("/settings/chat-hibernation", c.setChatHibernation)
 	r.Patch("/settings/skill-sharing", c.setSkillSharing)
+	r.Patch("/settings/canvas", c.setCanvas)
+	r.Patch("/settings/bots-experience", c.setBotsExperience)
 	r.Patch("/settings/version-refresh", c.setVersionRefresh)
 	r.Patch("/settings/computer-use", c.setComputerUse)
 	r.Patch("/settings/commit-attribution", c.setCommitAttribution)
@@ -129,6 +132,64 @@ func (c *SettingsController) setSkillSharing(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	snapshot, err := c.Svc.SetSkillSharing(r.Context(), *req.Enabled)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, c.response(snapshot))
+}
+
+func (c *SettingsController) setCanvas(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "PATCH", "/api/v1/settings/canvas")
+		return
+	}
+	var req UpdateCanvasRequest
+	if !decodeConversationBody(w, r, &req) {
+		return
+	}
+	if req.Enabled == nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation",
+			"CANVAS_INVALID", "enabled must be true or false", nil)
+		return
+	}
+	snapshot, err := c.Svc.SetCanvas(r.Context(), *req.Enabled)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, c.response(snapshot))
+}
+
+// BotsExperienceSettings switches the Bots Experience setting. It is separate
+// from SettingsService so services that predate bots need not implement it.
+type BotsExperienceSettings interface {
+	SetBotsExperience(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
+}
+
+// setBotsExperience switches whether the app shows the bot UI. Nothing in the
+// daemon is gated on it: the bot routes and the CLI work either way.
+func (c *SettingsController) setBotsExperience(w http.ResponseWriter, r *http.Request) {
+	svc, ok := c.Svc.(BotsExperienceSettings)
+	if c.Svc == nil || !ok {
+		apispec.NotImplemented(w, r, "PATCH", "/api/v1/settings/bots-experience")
+		return
+	}
+	var req UpdateBotsExperienceRequest
+	if !decodeConversationBody(w, r, &req) {
+		return
+	}
+	if req.Enabled == nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation",
+			"BOTS_EXPERIENCE_INVALID", "enabled must be true or false", nil)
+		return
+	}
+	snapshot, err := svc.SetBotsExperience(r.Context(), *req.Enabled)
+	if errors.Is(err, settingssvc.ErrBotsExperienceUnsupported) {
+		// The service has the setter but its store cannot save it.
+		apispec.NotImplemented(w, r, "PATCH", "/api/v1/settings/bots-experience")
+		return
+	}
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
@@ -244,6 +305,8 @@ func (c *SettingsController) response(snapshot settingssvc.Snapshot) SettingsRes
 		ComputerUse:            snapshot.ComputerUse,
 		CommitAttribution:      snapshot.CommitAttribution,
 		SkillSharing:           snapshot.SkillSharing,
+		Canvas:                 snapshot.Canvas,
+		BotsExperience:         snapshot.BotsExperience,
 		SessionRetentionDays:   snapshot.SessionRetentionDays,
 		CloudEnabled:           offering.CloudEnabled(),
 		AccountHandoff:         snapshot.AccountHandoff,

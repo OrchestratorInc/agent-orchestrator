@@ -73,12 +73,11 @@ function SidebarProvider({
 
 	const [isReady, setIsReady] = React.useState(false);
 	React.useEffect(() => {
-		// Only arm animations after the sidebar has been open at least once.
-		// This keeps the startup open (from isStartupLoading=false) instant
-		// while subsequent open/close transitions use the spring.
-		if (!open) return;
+		// Arm animations once mounted, open or not: the mount itself is instant
+		// (Motion's initial={false}), and a sidebar that launches collapsed must
+		// spring on its first expand like every later one.
 		setIsReady(true);
-	}, [open]);
+	}, []);
 	const setOpen = React.useCallback(
 		(value: boolean | ((value: boolean) => boolean)) => {
 			const openState = typeof value === "function" ? value(open) : value;
@@ -187,6 +186,14 @@ function Sidebar({
 	const releaseRailClip = React.useCallback(() => {
 		containerRef.current?.style.removeProperty("clip-path");
 	}, []);
+	const animatesToggle = isReady && !prefersReducedMotion;
+	// Only a spring needs the clip to follow the gap. An instant toggle reports
+	// the gap's old width, which pinned an open sidebar to the rail's clip, so
+	// it leaves the settled clip to styles.css and drops any inline one.
+	const followsRailClip = collapsible === "rail" && animatesToggle;
+	React.useLayoutEffect(() => {
+		if (!animatesToggle) releaseRailClip();
+	}, [animatesToggle, state, releaseRailClip]);
 
 	if (collapsible === "none") {
 		return (
@@ -232,8 +239,9 @@ function Sidebar({
 	const isRailCollapsed = state === "collapsed" && collapsible === "rail";
 	const containerX = isOffcanvasCollapsed ? (side === "left" ? "-100%" : "100%") : "0%";
 	// Only Interface v2 collapses to a rail, so the rail takes v2's drawer ease.
-	const activeTransition: ReturnType<typeof shellPanelTransition> | { duration: number } =
-		!isReady || prefersReducedMotion ? { duration: 0 } : shellPanelTransition(collapsible === "rail");
+	const activeTransition: ReturnType<typeof shellPanelTransition> | { duration: number } = animatesToggle
+		? shellPanelTransition(collapsible === "rail")
+		: { duration: 0 };
 
 	// Target width for the gap placeholder. Animating the actual width lets the
 	// flex sibling <main> follow in real time instead of snapping separately.
@@ -274,8 +282,8 @@ function Sidebar({
 				initial={false}
 				animate={{ width: gapTargetWidth }}
 				transition={activeTransition}
-				onUpdate={collapsible === "rail" ? followRailClip : undefined}
-				onAnimationComplete={collapsible === "rail" ? releaseRailClip : undefined}
+				onUpdate={followsRailClip ? followRailClip : undefined}
+				onAnimationComplete={followsRailClip ? releaseRailClip : undefined}
 				className="relative shrink-0 bg-transparent"
 			/>
 			{/* Offcanvas open/close rides a Motion x-transform so the whole shell

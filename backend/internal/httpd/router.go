@@ -5,7 +5,6 @@ package httpd
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -20,6 +19,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/daemonmeta"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
@@ -48,6 +48,7 @@ type ControlDeps struct {
 //	RequestID     → attach a request id for correlation
 //	requestLogger → slog-backed access log + 5xx telemetry, carries the request id
 //	recoverer     → turn a handler panic into 500 instead of crashing the daemon
+//	accessGate    → resolve the caller; hold a caller with a grant to the action catalog
 //	rendererOrigin → exact renderer-origin boundary for Codex account management
 //	                 and computer use
 //	cors          → CORS allowlist for the Electron renderer / dev origins
@@ -65,6 +66,9 @@ func NewRouterWithControl(cfg config.Config, log *slog.Logger, termMgr *terminal
 	r.Use(caller.Middleware)
 	r.Use(requestLogger(log, deps.Telemetry))
 	r.Use(recoverTelemetry(log, deps.Telemetry))
+	gate := newAccessGate(deps.Access, r, deps.Sessions)
+	api.access.Check = gate.check
+	r.Use(gate.middleware)
 	// Account-management and computer-use routes retain their exact
 	// renderer-only boundary, even for authenticated LAN callers, and so do
 	// mobile controls. Check before CORS can answer a preflight.
@@ -83,7 +87,8 @@ func NewRouterWithControl(cfg config.Config, log *slog.Logger, termMgr *terminal
 	mountHealth(r, cfg, control.IPv6Loopback)
 	mountTerminalMux(r, termMgr, log, cfg.AllowedOrigins)
 	mountControl(r, control)
-	mountTelemetry(r, cfg, deps.Telemetry)
+	mountTelemetry(r, cfg, deps.Telemetry, deps.SessionStateCounts)
+	mountSessionStates(r, deps.SessionStateCounts, deps.SessionStatesQuit)
 	mountUsageFlush(r, deps.UsageFlush)
 	mountTelemetryIdentity(r, deps.TelemetryIdentity)
 	mountMobile(r, deps.Mobile)
@@ -107,6 +112,49 @@ func mountUsageFlush(r chi.Router, flush func(context.Context)) {
 			return
 		}
 		flush(req.Context())
+		w.WriteHeader(http.StatusNoContent)
+	})
+}
+
+// mountSessionStates serves the desktop main process (loopback, no Origin):
+// the live-session status counts for the ao.app.active heartbeat, and the
+// quit call that sends ao.sessions.state_snapshot and the open
+// ao.sessions.state_rollup. Counts only: no session IDs or names.
+func mountSessionStates(r chi.Router, counts func(context.Context) map[string]any, quit func(context.Context, string, bool)) {
+	forbidden := func(w http.ResponseWriter) {
+		envelope.WriteJSON(w, http.StatusForbidden, map[string]any{"status": "forbidden", "service": daemonmeta.ServiceName})
+	}
+	r.Get("/internal/telemetry/session-states", func(w http.ResponseWriter, req *http.Request) {
+		if !localControlRequest(req) {
+			forbidden(w)
+			return
+		}
+		out := map[string]any{}
+		if counts != nil {
+			if c := counts(req.Context()); c != nil {
+				out = c
+			}
+		}
+		envelope.WriteJSON(w, http.StatusOK, out)
+	})
+	r.Post("/internal/telemetry/session-states/quit", func(w http.ResponseWriter, req *http.Request) {
+		if !localControlRequest(req) {
+			forbidden(w)
+			return
+		}
+		var in struct {
+			Method string `json:"method"`
+			// Result is the desktop's quit result: "hidden_to_tray" is a close
+			// to the menu bar; anything else (or none) is a quit.
+			Result string `json:"result"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, req.Body, 1024)).Decode(&in); err != nil && !errors.Is(err, io.EOF) {
+			envelope.WriteAPIError(w, req, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid quit telemetry request", nil)
+			return
+		}
+		if quit != nil {
+			quit(req.Context(), in.Method, in.Result == "hidden_to_tray")
+		}
 		w.WriteHeader(http.StatusNoContent)
 	})
 }
@@ -213,6 +261,7 @@ func mountMobile(r chi.Router, c *controllers.MobileController) {
 	r.Post("/api/v1/mobile/pairing-code", c.NewPairingCode)
 	r.Post("/api/v1/mobile/require-device-credentials", c.RequireDeviceCredentials)
 	r.Post("/api/v1/mobile/browser-control", c.BrowserRemoteAccess)
+	r.Post("/api/v1/mobile/tailscale", c.Tailscale)
 }
 
 // mountMobileDevices registers the desktop-only mobile device roster. These sit
@@ -247,7 +296,7 @@ type cliUsageErrorRequest struct {
 	Error       string `json:"error"`
 }
 
-func mountTelemetry(r chi.Router, cfg config.Config, sink ports.EventSink) {
+func mountTelemetry(r chi.Router, cfg config.Config, sink ports.EventSink, sessionCounts func(context.Context) map[string]any) {
 	if sink == nil {
 		return
 	}
@@ -307,18 +356,24 @@ func mountTelemetry(r chi.Router, cfg config.Config, sink ports.EventSink) {
 		}
 		if actorType == "user" {
 			if now := time.Now(); cliTelemetry.reserveActive(now) {
+				payload := map[string]any{
+					"channel":      "cli",
+					"command":      body.Command,
+					"command_path": commandPath,
+					"actor_type":   actorType,
+				}
+				if sessionCounts != nil {
+					for k, v := range sessionCounts(req.Context()) {
+						payload[k] = v
+					}
+				}
 				sink.Emit(req.Context(), ports.TelemetryEvent{
 					Name:       "ao.cli.active",
 					Source:     "cli",
 					OccurredAt: now.UTC(),
 					Level:      ports.TelemetryLevelInfo,
 					RequestID:  middleware.GetReqID(req.Context()),
-					Payload: map[string]any{
-						"channel":      "cli",
-						"command":      body.Command,
-						"command_path": commandPath,
-						"actor_type":   actorType,
-					},
+					Payload:    payload,
 				})
 			}
 		}

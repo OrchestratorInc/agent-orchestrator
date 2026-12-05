@@ -124,7 +124,7 @@ function StagedAttachmentItem({
 }) {
 	const { t } = useTranslation();
 	// A local copy that fails to draw hands the tile to the daemon's copy.
-	const local = useSentAttachmentPreview(path);
+	const local = useSentAttachmentPreview(path, sessionId);
 	const url = local.url ?? (apiBaseUrl === null ? undefined : attachmentURL(apiBaseUrl, sessionId, path));
 	const image = imageIndex >= 0;
 	// An image with no preview URL shows as a file chip, but it still can't go.

@@ -42,7 +42,7 @@ func (q *Queries) DeleteBotRepo(ctx context.Context, arg DeleteBotRepoParams) (i
 }
 
 const getBot = `-- name: GetBot :one
-SELECT id, owner_id, name, color, objective, settings, runtime, home_session_id, created_at, updated_at FROM bots WHERE id = ?
+SELECT id, owner_id, name, color, settings, runtime, home_session_id, created_at, updated_at FROM bots WHERE id = ?
 `
 
 func (q *Queries) GetBot(ctx context.Context, id domain.BotID) (Bot, error) {
@@ -53,37 +53,11 @@ func (q *Queries) GetBot(ctx context.Context, id domain.BotID) (Bot, error) {
 		&i.OwnerID,
 		&i.Name,
 		&i.Color,
-		&i.Objective,
 		&i.Settings,
 		&i.Runtime,
 		&i.HomeSessionID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
-	)
-	return i, err
-}
-
-const getBotRepoByName = `-- name: GetBotRepoByName :one
-SELECT id, bot_id, name, path, origin_url, default_branch, setup, added_at FROM bot_repos WHERE bot_id = ? AND name = ?
-`
-
-type GetBotRepoByNameParams struct {
-	BotID domain.BotID
-	Name  string
-}
-
-func (q *Queries) GetBotRepoByName(ctx context.Context, arg GetBotRepoByNameParams) (BotRepo, error) {
-	row := q.db.QueryRowContext(ctx, getBotRepoByName, arg.BotID, arg.Name)
-	var i BotRepo
-	err := row.Scan(
-		&i.ID,
-		&i.BotID,
-		&i.Name,
-		&i.Path,
-		&i.OriginURL,
-		&i.DefaultBranch,
-		&i.Setup,
-		&i.AddedAt,
 	)
 	return i, err
 }
@@ -113,9 +87,9 @@ func (q *Queries) GetSessionBot(ctx context.Context, id domain.SessionID) (*doma
 const insertBot = `-- name: InsertBot :exec
 
 INSERT INTO bots (
-    id, owner_id, name, color, objective, settings, runtime,
+    id, owner_id, name, color, settings, runtime,
     created_at, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type InsertBotParams struct {
@@ -123,7 +97,6 @@ type InsertBotParams struct {
 	OwnerID   string
 	Name      string
 	Color     string
-	Objective string
 	Settings  string
 	Runtime   domain.BotRuntime
 	CreatedAt time.Time
@@ -141,7 +114,6 @@ func (q *Queries) InsertBot(ctx context.Context, arg InsertBotParams) error {
 		arg.OwnerID,
 		arg.Name,
 		arg.Color,
-		arg.Objective,
 		arg.Settings,
 		arg.Runtime,
 		arg.CreatedAt,
@@ -178,6 +150,21 @@ func (q *Queries) InsertBotRepo(ctx context.Context, arg InsertBotRepoParams) er
 		arg.Setup,
 		arg.AddedAt,
 	)
+	return err
+}
+
+const insertSessionBotRepo = `-- name: InsertSessionBotRepo :exec
+INSERT INTO session_bot_repos (session_id, bot_repo_id, position) VALUES (?, ?, ?)
+`
+
+type InsertSessionBotRepoParams struct {
+	SessionID domain.SessionID
+	BotRepoID domain.BotRepoID
+	Position  int64
+}
+
+func (q *Queries) InsertSessionBotRepo(ctx context.Context, arg InsertSessionBotRepoParams) error {
+	_, err := q.db.ExecContext(ctx, insertSessionBotRepo, arg.SessionID, arg.BotRepoID, arg.Position)
 	return err
 }
 
@@ -218,7 +205,7 @@ func (q *Queries) ListBotRepos(ctx context.Context, botID domain.BotID) ([]BotRe
 }
 
 const listBotsByOwner = `-- name: ListBotsByOwner :many
-SELECT id, owner_id, name, color, objective, settings, runtime, home_session_id, created_at, updated_at FROM bots
+SELECT id, owner_id, name, color, settings, runtime, home_session_id, created_at, updated_at FROM bots
 WHERE owner_id = ?
 ORDER BY created_at, id
 `
@@ -237,7 +224,6 @@ func (q *Queries) ListBotsByOwner(ctx context.Context, ownerID string) ([]Bot, e
 			&i.OwnerID,
 			&i.Name,
 			&i.Color,
-			&i.Objective,
 			&i.Settings,
 			&i.Runtime,
 			&i.HomeSessionID,
@@ -247,6 +233,33 @@ func (q *Queries) ListBotsByOwner(ctx context.Context, ownerID string) ([]Bot, e
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSessionBotRepoIDs = `-- name: ListSessionBotRepoIDs :many
+SELECT bot_repo_id FROM session_bot_repos WHERE session_id = ? ORDER BY position
+`
+
+func (q *Queries) ListSessionBotRepoIDs(ctx context.Context, sessionID domain.SessionID) ([]domain.BotRepoID, error) {
+	rows, err := q.db.QueryContext(ctx, listSessionBotRepoIDs, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []domain.BotRepoID{}
+	for rows.Next() {
+		var bot_repo_id domain.BotRepoID
+		if err := rows.Scan(&bot_repo_id); err != nil {
+			return nil, err
+		}
+		items = append(items, bot_repo_id)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -277,14 +290,13 @@ func (q *Queries) SetBotHomeSession(ctx context.Context, arg SetBotHomeSessionPa
 
 const updateBotDefinition = `-- name: UpdateBotDefinition :execrows
 UPDATE bots
-SET name = ?, color = ?, objective = ?, settings = ?, updated_at = ?
+SET name = ?, color = ?, settings = ?, updated_at = ?
 WHERE id = ?
 `
 
 type UpdateBotDefinitionParams struct {
 	Name      string
 	Color     string
-	Objective string
 	Settings  string
 	UpdatedAt time.Time
 	ID        domain.BotID
@@ -294,7 +306,6 @@ func (q *Queries) UpdateBotDefinition(ctx context.Context, arg UpdateBotDefiniti
 	result, err := q.db.ExecContext(ctx, updateBotDefinition,
 		arg.Name,
 		arg.Color,
-		arg.Objective,
 		arg.Settings,
 		arg.UpdatedAt,
 		arg.ID,

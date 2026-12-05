@@ -111,7 +111,7 @@ export interface ApprovalModeLimits {
 }
 
 export const TRIGGER_CLASS = cn(
-	"h-7 gap-1 bg-transparent rounded-lg px-3 text-[length:var(--font-size-base)]! leading-none text-muted-foreground hover:text-foreground data-[state=open]:text-foreground",
+	"h-7 gap-1 bg-transparent rounded-lg px-3 text-[length:var(--font-size-base)]! leading-4 text-muted-foreground hover:text-foreground data-[state=open]:text-foreground",
 	GHOST_PILL_CLASS,
 );
 export const CHAT_MENU_CLASS = "chat-settings-menu text-xs!";
@@ -570,7 +570,7 @@ export function TurnSettingsBar({
 							>
 								{startsInNote ? (
 									<p role="note" className="flex items-start gap-2 px-3 py-2 text-caption leading-snug text-destructive">
-										<TriangleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+										<TriangleAlert aria-hidden="true" className="mt-[0.8px] size-3.5 shrink-0" />
 										<span>{startsInNote}</span>
 									</p>
 								) : null}
@@ -1454,7 +1454,7 @@ function PermissionRow({
 	const unrestricted = mode === "bypass-permissions";
 	return (
 		<OptionMenuItem active={active} radio disabled={disabled} onSelect={onSelect} className="items-start gap-3 whitespace-normal">
-			<Icon aria-hidden="true" className={cn("mt-0.5 size-4 shrink-0", unrestricted ? "text-warning" : "text-muted-foreground")} />
+			<Icon aria-hidden="true" className={cn("size-4 shrink-0", unrestricted ? "text-warning" : "text-muted-foreground")} />
 			<span className="flex min-w-0 flex-1 flex-col gap-0.5">
 				<span className={cn("text-xs", unrestricted ? "text-warning" : "text-foreground")}>{title}</span>
 				{description ? (

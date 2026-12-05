@@ -178,6 +178,14 @@ sampled by install rather than by event:
   `/internal/telemetry/identity` route. An install on `starter`, `pro` or
   `enterprise` sends non-fatal errors outside the sample; the daily caps below
   still apply.
+- A published nightly build sends non-fatal errors from every install, outside
+  the sample, tagged `sample_rate` `1`. It uses separate `ao-electron` and
+  `ao-daemon` client keys (`NIGHTLY_*_SENTRY_DSN` in
+  `frontend/src/shared/sentry-config.ts`), each with a low daily rate limit in
+  Sentry. The limits bound how much of the shared error quota nightly can use;
+  accepted nightly events still count against that quota, so the limits do not
+  reserve capacity for stable. Stable and release candidates keep the sample. The daily
+  caps below still apply.
 - Every event carries a `sample_rate` tag: `0.1` for sampled non-fatal events
   and `1` for always-sent events. Multiply counts of `sample_rate:0.1`
   events by 10 to estimate the real volume.
@@ -292,6 +300,21 @@ Orchestrator.inc sends structured events in a few broad categories:
   `ao.projects.first_added` events (formerly `ao.onboarding.first_*`) are
   deprecated: they fire again whenever the session or project list is empty,
   and are kept only so existing dashboards continue
+- The version an installation first ran, `first_app_version`, on every
+  desktop, daemon and mobile event. On the phone it is recorded on the launch
+  that created the phone's install ID and kept in the app's storage; a phone
+  that ran an earlier build has no value. It is recorded once, on the first run of a new
+  installation, in `~/.ao/data/telemetry_first_version`, and never changes
+  when the app updates, so installations can be grouped by the release they
+  started on. It is only recorded when the installation identifier was
+  created in the last day and no earlier build has run there yet, so
+  installations from before this was added, including ones that updated on
+  their first day, have no value rather than a guess. The installation
+  identifier file's modification time is the anchor, as for
+  `days_since_install`, so copying `~/.ao` without keeping timestamps can make
+  an old installation look new. When you are signed in to AO Cloud it is also
+  set once on your PostHog person profile, from whichever of your
+  installations reports it first
 - A fixed experiment bucket, `experiment_cohort` (a whole number from 0 to
   99), on every desktop and daemon event. It is picked at random on the first
   run that reaches it and stored in `~/.ao/data/telemetry_experiment_cohort`,
@@ -321,7 +344,9 @@ Orchestrator.inc sends structured events in a few broad categories:
   `paired_daemon_version` (the desktop named by `paired_install_id`; with
   several connected, the one whose identity the phone adopted).
   `notification_opened` reports its `target` as `session`, `review`, `prs`, or
-  `cloud`. `paired` is sent for every pairing finished from Pair a machine, by
+  `cloud`, and for a push from a paired machine its `type`, `channel`
+  (`mobile_push`), `notification_id_hash` and `ms_since_sent` (see "Session
+  states, quits and notifications"). `paired` is sent for every pairing finished from Pair a machine, by
   scan or manual entry: a new machine, a re-pair, or an edited connection. A
   manual pairing is reported even if the person left the page while it
   connected. `account_signed_out` reports its `reason` as `user` (they signed
@@ -330,6 +355,23 @@ Orchestrator.inc sends structured events in a few broad categories:
   `failed`, or `timed_out`. Neither carries the account's ID or email.
   The phone also reports which of its screens are used and how long its
   launches take (see "Mobile app screens and launches" below)
+- What state your sessions are in, as counts and durations only: how many
+  times sessions entered each display status and how long they spent there
+  (sent hourly, and when you quit), how many live sessions are in each status
+  when you quit, and the same counts on the daily active heartbeat. Never a
+  session name, prompt, branch, repository or path. See "Session states,
+  quits and notifications" below
+- How you leave the app: each quit attempt's method (window close, ⌘Q, menu,
+  tray, update restart, OS shutdown), whether it quit, hid to the menu bar or
+  was cancelled, whether the "Quit AO?" dialog showed and its answer, and how
+  long the app had been open
+- Which notifications are sent and opened: the notification type, the channel
+  (in app, desktop OS notification, mobile push), a one-way hash of the
+  notification ID so a send and an open can be matched, and the time from
+  send to open. Never the notification's title or text
+- The version of the daemon the desktop app is connected to
+  (`daemon_version`) on every desktop event, which can differ from the app's
+  own version when the app reuses a daemon that was already running
 - Coarse geographic location (country, and where available region and city),
   derived by PostHog from the connection's IP address when it receives each
   event. Orchestrator.inc does not resolve or send precise coordinates, and does not store
@@ -435,6 +477,127 @@ changes. No paths, version strings or usernames are included.
 The per-launch agent inventory and the AO Cloud offering summary are written to
 the desktop app's log instead of PostHog.
 
+## Session states, quits and notifications
+
+These events answer how people leave the app and what brings them back. They
+carry closed vocabularies, counts and durations only. Session and notification
+IDs appear only as SHA-256 hashes; titles, prompts, notification text, paths,
+repository and branch names are never sent. All respect the telemetry
+switches, the kill switch (`AO_TELEMETRY_DISABLED_EVENTS`) and the daemon's
+rate limits.
+
+### `ao.sessions.state_rollup` (daemon)
+
+The display status (`working`, `needs_input`, `idle`, `no_signal`, `exited`,
+`terminated`, `pr_open`, `draft`, `ci_failed`, `review_pending`,
+`changes_requested`, `commented`, `approved`, `mergeable`, `merged`) is derived
+on every read and sampled once a minute, so a change is seen even with no
+window open. A change is recorded only when the derived status differs from
+the last one seen for that session; the first sighting after a daemon start
+is not a change, and a session that leaves the live list counts as entering
+`terminated`. The open window is kept in the daemon's SQLite database
+(`telemetry_session_state_rollup`), so a crash or force quit keeps it: the
+next start sends it, closed at the last minute sample that run saved. Time
+after that point, up to the crash, is not counted. Reads only update the
+window in memory; the minute sample saves it.
+
+| Property | Meaning |
+| --- | --- |
+| `trigger` | `hourly`, `quit` (desktop quit), `hidden` (desktop window closed to the menu bar; the app keeps running), `shutdown` (daemon stop, including CLI-only use), or `recovered` (a window left unsent by a previous run, sent at the next start and closed at the last minute that run was seen alive) |
+| `quit_method` | On `quit` and `hidden`: the `method` of `ao.app.quit_requested` |
+| `window_start`, `window_ms` | Window start (RFC 3339) and length |
+| `{status}_entered` | Transitions into each status in the window |
+| `{status}_ms` | Time sessions spent in each status in the window |
+| `transitions_total`, `sessions_seen` | Totals |
+| `worker_transitions`, `orchestrator_transitions`, `worker_sessions_seen`, `orchestrator_sessions_seen` | Split by session kind (bot sessions count as workers) |
+
+A window with no transitions is not sent and not closed: it stays open, across
+hours, quits and daemon restarts, until a transition happens, and is then sent
+with all the time spent in it. So a session waiting all night reports its full
+`needs_input_ms`, and `window_ms` can be longer than an hour (time while the
+daemon was not running is in `window_ms` but in no `{status}_ms`). A window
+collected while export is opted out is discarded, never sent after an opt-in;
+the opt-out is checked once a minute, so an opt-out and opt-in within the same
+minute with no sample in between is not noticed.
+`ao.sessions.input_wait_started` and `ao.sessions.input_wait_ended` are still
+sent and can be retired once this event is established.
+
+### `ao.sessions.state_snapshot` (daemon)
+
+Sent with `trigger: app_quit` when the desktop quits, or `app_hidden` when
+its window is closed to the menu bar, alongside the rollup. `sessions_{status}` counts live sessions in each status (every status
+but `terminated`), plus `workers_live`, `orchestrators_live` and
+`oldest_needs_input_age_ms` (how long the longest-waiting session has needed
+input, as seen by this daemon run). The same count properties ride the daily
+`ao.app.active` (desktop; main waits up to 5 s for the daemon) and
+`ao.cli.active` heartbeats.
+
+### `ao.app.quit_requested` (desktop)
+
+One event per quit attempt, built and posted by the desktop's main process
+(the window may already be gone). A user quit is held until it is delivered or
+2 s pass; an update restart and an OS shutdown are never held.
+
+| Property | Values |
+| --- | --- |
+| `method` | `window_close`, `cmd_q`, `app_menu_quit`, `tray_quit_completely` (the tray's Quit item), `update_restart`, `os_shutdown`, `other`. `tray_quit` is reserved: the tray has a single quit item today |
+| `result` | `quit`, `hidden_to_tray` (macOS with the menu bar icon: ⌘Q or the close button hides the app), `cancelled` (the "Quit AO?" dialog declined, or the unsaved-draft guard kept the window) |
+| `confirm_shown` | Whether "Quit AO?" was shown |
+| `confirm_answer` | When shown: `quit`, `cancel`, or `second_cmd_q` |
+| `open_ms` | Time since this launch |
+
+A quit asks the daemon (waiting at most 1 s) to send the snapshot and the
+rollup with quit triggers, and `hidden_to_tray` with the hidden triggers, so
+the two never mix. A cancelled attempt does not ask (the app was never left),
+and neither does an opted-out desktop. On macOS
+without the menu bar icon, closing the window keeps the app running and is not
+a quit attempt.
+
+### `ao.notifications.sent`
+
+One per notification per channel. The daemon sends `in_app` when a
+notification is stored and `mobile_push` when Expo accepts a push ticket for
+at least one paired phone (acceptance does not confirm delivery); the desktop
+sends `desktop_os` when it shows the OS
+notification (local machine notifications only).
+
+| Property | Values |
+| --- | --- |
+| `type` | `needs_input`, `ready_to_merge`, `pr_merged`, `pr_closed_unmerged`, `review_completed`, `review_changes_requested`, `browser_approval` |
+| `channel` | `in_app`, `desktop_os`, `mobile_push` |
+| `notification_id_hash` | Hex SHA-256 of the notification ID |
+| `held_out` | True when a holdout withheld the OS notification or push |
+
+Unlike other events, `ao.notifications.sent` has no per-minute cap and a
+100,000 per day ceiling (daemon and desktop alike), so a burst of
+notifications never leaves an open without its send.
+
+`experiment_cohort` rides every desktop and daemon event. Holdout: each type
+has a holdout switch, off for every type. When one is on, installs with
+`experiment_cohort` 0 to 9 get no OS notification (toast, sound or bounce) or
+push for that type, and the event still fires with `held_out: true`. In-app
+notifications are never held out. The switches live in
+`backend/internal/notifytelemetry` and `frontend/src/shared/notification-holdout.ts`
+and change together.
+
+### Notification opens
+
+Desktop `ao.notifications.opened` and mobile `mobile.app.notification_opened`
+add `type`, `channel` (`in_app` for the notification list, `desktop_os` for a
+clicked OS notification, `mobile_push`), `notification_id_hash` (the same hash
+as `ao.notifications.sent`, so the two join) and `ms_since_sent` (desktop: from
+the notification's creation; phone: from the push's arrival on the device).
+Notifications from Cloud or from another paired machine keep their existing
+properties: their IDs can never match a sent event from this install.
+
+### `daemon_version` (desktop)
+
+Desktop events carry the version of the daemon the desktop is connected to,
+read from the daemon's telemetry identity route at launch (waiting at most
+1 s) and again each time the desktop reconnects to a daemon. Events captured
+before the first successful read, for example while the daemon is still
+starting, omit `daemon_version`.
+
 ## Usage counts by project
 
 The daemon sends four usage summaries when remote product telemetry is enabled:
@@ -537,7 +700,7 @@ New (`historical: false`) PR outcomes add:
 | Event | When it is sent | Properties |
 | --- | --- | --- |
 | `ao.sessions.spawned` | A session becomes usable: a synchronous start returns, or an asynchronous Chat start finishes its worktree, Setup, controller start and opening prompt | `kind`, `harness`, `spawn_duration_ms`, `duration_ms`, `created_by`, `mode`, `async`, `model`, the step timings below and, for sessions a request started, `surface` |
-| `ao.sessions.spawn_failed` | A start attempt fails, including an asynchronous Chat start that fails in the background | `kind`, `harness`, `spawn_duration_ms`, `duration_ms`, `error_kind`, `error_code`, `error_id`, `failed_step`, `cause`, `created_by`, `surface`, `mode`, `async`, `model` and the step timings below |
+| `ao.sessions.spawn_failed` | A start attempt fails, including an asynchronous Chat start that fails in the background | `kind`, `harness`, `spawn_duration_ms`, `duration_ms`, `error_kind`, `error_code`, `failed_step`, `cause`, `created_by`, `surface`, `mode`, `async`, `model` and the step timings below |
 | `ao.sessions.spawn_cancelled` | A start attempt is cancelled on purpose (`SPAWN_CANCELLED`: the client left, the session was killed while starting, or the daemon shut down) | The same properties as `ao.sessions.spawn_failed` |
 | `ao.sessions.ended` | A session is killed, replaced, torn down after its pull requests merged or its issue closed, or its runtime dies | `kind` (`standalone`, `worker`, or `orchestrator`), `harness`, `outcome`, `duration_ms`, `had_pr`, `waiting_input_count`, `created_by`, `session_telemetry_id`, and for project sessions `project_telemetry_id`. Project sessions use the same grouping IDs as the usage counts; a standalone session's `session_telemetry_id` is a one-way hash of its session ID salted with the installation identifier |
 
@@ -596,10 +759,6 @@ New (`historical: false`) PR outcomes add:
     `exited` (the agent process exited or disconnected while starting),
     `no_response` (the agent did not answer in time) and `incompatible` (the
     agent's version does not speak the protocol AO expects).
-- `error_id` is the failure's error ID: ten digits naming the place in the
-  code and the cause (see `contracts/errors/ids.json`), never text. It is sent
-  only when the failure carries one, and also on `ao.session.relaunch_failed`.
-  Values that are not ten digits are dropped.
 - `mode` is `chat` or `terminal` (absent when the start failed before a mode
   was chosen), `async` is whether the start went on in the background after
   the request was answered, and `model` is a fixed Claude family alias
@@ -708,6 +867,10 @@ project name, raw error message, or the people a link is shared with.
 | `ao.artifacts.publish_blocked` | The Publish popover opens on a refusal, before any attempt: the link limit, or a file type that cannot be published yet (once per popover) | `is_republish`, `reason` |
 | `ao.artifacts.link_copied` | You copy a published link | `surface` |
 | `ao.artifacts.unpublished` | Unpublishing succeeds | none |
+| `ao.artifacts.recent_recorded` | Someone else's artifact you opened in the app is added to Recently opened on the Artifacts page, once its link opens for you. Opening one already listed again sends nothing | `source`, `access`, `evicted` |
+| `ao.artifacts.recent_opened` | You open a card under Recently opened | `owner` |
+| `ao.artifacts.recent_open_failed` | A link opened from Recently opened does not open, once per open | `reason` |
+| `ao.artifacts.recent_removed` | You remove a link from Recently opened, or clear the list | `action`, `count` |
 
 - `scope` is `standalone` for the Scratchpad, `project` for a project, and
   `cloud` for an AO Cloud project.
@@ -743,6 +906,19 @@ project name, raw error message, or the people a link is shared with.
 - `reason` on `publish_blocked` is `limit` or `unsupported`.
 - `surface` on `link_copied` is `panel` (the Publish popover) or `menu` (the
   artifact's ⋯ menu).
+- `source` on `recent_recorded` is `link` (opened from the artifact's web
+  page with "Open on orchestrator") or `shared_with_me` (opened from a link
+  listed as shared with you). `access` is `restricted` (only the people it is
+  shared with) or `anyone`. `evicted` is true when the list was full and its
+  oldest link was dropped. Recently opened is kept in the app on this
+  computer, per account; only these values leave it, never the link or its
+  name.
+- `owner` on `recent_opened` is `mine` (your own artifact, listed because it
+  changed lately) or `shared` (someone else's link you opened before).
+- `reason` on `recent_open_failed` is `not_found` (the link is gone or no
+  longer shared with you) or `error`.
+- `action` on `recent_removed` is `remove` (one link) or `clear` (the whole
+  list); `count` is how many links left it.
 
 `ao.renderer.cloud_signed_in` also carries `source`: `artifact_publish` when
 the sign-in finished within 30 minutes of clicking Sign in in the Publish
@@ -800,7 +976,7 @@ heatmap and no session replay.
 - `surface` is one of `sidebar`, `topbar` (the top bar and its tabs), `chat`
   (the transcript), `composer`, `new_chat`, `board`, `pr_tab`,
   `inspector_summary`, `inspector_reviews`, `inspector_browser`,
-  `inspector_device`, `inspector_files`, `inspector_artifacts`, `inspector_side_chat`,
+  `inspector_device`, `inspector_computer_use`, `inspector_files`, `inspector_artifacts`, `inspector_canvas`, `inspector_side_chat`,
   `inspector_subagents`, `inspector_background_tasks`, `cmdk`,
   `notifications_panel`, `archive_modal`,
   `model_picker`, `slash_menu`, `mention_menu`, `split_view`, `terminal`,
@@ -819,8 +995,8 @@ heatmap and no session replay.
   `attachment`, `steer`, `queue`, `keyboard_send`, `split_pane`,
   `terminal_tab`, `side_chat`, `board`, `pin_session`, `archive_modal`,
   `dictation`, `swipe_navigation`, `notifications_panel`, `inspector_summary`,
-  `inspector_reviews`, `inspector_browser`, `inspector_device`,
-  `inspector_files`, `inspector_artifacts`, `inspector_subagents`, or
+  `inspector_reviews`, `inspector_browser`, `inspector_device`, `inspector_computer_use`,
+  `inspector_files`, `inspector_artifacts`, `inspector_canvas`, `inspector_subagents`, or
   `inspector_background_tasks`. Opening a surface counts as
   using its feature only when you opened it (`opened_by` is not `restore` or
   `auto`). The marker is kept in the app's local storage, so an install that
@@ -945,7 +1121,7 @@ label:
   `composer.model_picker`, `composer.dictation`
 - Chat: `chat.retry`
 - Inspector tabs: `inspector.tab_summary`, `inspector.tab_reviews`,
-  `inspector.tab_browser`, `inspector.tab_device`, `inspector.tab_files`, `inspector.tab_artifacts`,
+  `inspector.tab_browser`, `inspector.tab_device`, `inspector.tab_computer_use`, `inspector.tab_files`, `inspector.tab_artifacts`, `inspector.tab_canvas`,
   `inspector.tab_side_chat`, `inspector.tab_subagents`,
   `inspector.tab_background_tasks`, `inspector.tab_pr`
 - Board: `board.card`
@@ -1164,7 +1340,7 @@ screenshot. There is no session replay.
   `conversation_actions`, `review`, `review_actions`, `reviewer`, `files`,
   `file_viewer`, `files_review`, `files_branch`, `files_changes`, `artifacts`,
   `artifact`, `artifact_history`, `render`, `preview`, `browser`, `device`,
-  `shell`, `cloud_terminal`, `cloud_new_project`, `cloud_plan`,
+  `shell`, `cloud_terminal`, `cloud_browser`, `cloud_new_project`, `cloud_plan`,
   `conversation_usage`, `model_picker`, `agent_picker`, `account`,
   `machine_name`, `onboarding`, `pair`, `connect`, `settings`,
   `settings_theme`, `settings_machine`, `settings_cloud`, `not_found` (a link
@@ -1938,11 +2114,6 @@ code, or by a bounded cause type when no code exists. Ordinary Go errors carry
 no synthetic throw stack. Recovered panics retain the interrupted AO function.
 Agent relaunches group by operation and failure step, with a fixed step tag
 and no HTTP route tag.
-A daemon error that carries an error ID also has an `error_id` tag (ten digits,
-anything else is dropped) and adds the ID to its existing grouping key (the
-method, route and error code of an HTTP fault; the operation and step of a
-relaunch). Different IDs never share an issue, but one ID can appear in several
-issues when it fails on different routes or operations.
 An event may include a bounded `git`, `db`, `agent`, or `network` area when the
 error provides evidence. Panic events keep function and line information, but
 remove stack paths, request data, project, session, repository and branch
