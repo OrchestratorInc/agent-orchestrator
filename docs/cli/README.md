@@ -111,8 +111,8 @@ this machine.
 - A value that does not start with `aoa_` is refused with exit `5` and
   `AO_TOKEN is not an agent token`. It is never treated as no token.
 - A revoked or expired token is refused with exit `5` and `AGENT_TOKEN_INVALID`.
-- The `ao task` commands report both as a failed task instead; see
-  [Exit codes](#exit-codes-and---json).
+- The `ao task` commands exit `5` too, and print the task as `failed` with the
+  error in `reason`; see [Exit codes](#exit-codes-and---json).
 - Inside an Orchestrator session the CLI does not send `AO_TOKEN`, so a token
   in a shell profile cannot limit the app's own sessions. `ao whoami` warns
   when it is set there.
@@ -257,10 +257,10 @@ this grant is read, and session.send needs operate
 | `4` | Still going when the wait ended. Do not start it again. |
 | `5` | Refused by the grant or the token. Do not retry; tell the person what was refused. |
 
-`ao task start`, `status` and `wait` report a refused call or a bad token as a
-failed task: exit `1`, with `GRANT_REFUSED`, `AGENT_TOKEN_INVALID` or
-`AO_TOKEN is not an agent token` in `reason`. For `status` and `wait` the task
-itself may still be running.
+`ao task start`, `status` and `wait` print a refused call or a bad token as a
+failed task, with `GRANT_REFUSED`, `AGENT_TOKEN_INVALID` or
+`AO_TOKEN is not an agent token` in `reason`, and exit `5`. For `status` and
+`wait` the task itself may still be running.
 
 These commands print JSON with `--json`: `ao task start|status|wait`,
 `ao spawn`, `ao send`, `ao session get|ls|wait|history|kill|interrupt|restore|rename|delete|cleanup|fork`,
@@ -582,7 +582,7 @@ the report. Re-running skips rows that already exist.
 | `ao session switch <id> [agent]` / `--from <agent> [agent]` `[--model <m>] [--effort <e>] [--permission <p>] [--force] [-m <text>]` | `--from` lists via `GET /api/v1/sessions?active=true`; each switch is `POST /api/v1/sessions/{id}/provider-switch`, then `POST /api/v1/sessions/{id}/send` for `-m` |
 | `ao orchestrator ls`                | `GET /api/v1/orchestrators`                    |
 | `ao send`                           | `POST /api/v1/sessions/{id}/send`; `--wait` then polls `GET /api/v1/sessions/{id}`. `--json` prints one object; with `--wait` it also holds the wait outcome and the agent's reply from `GET /api/v1/sessions/{id}/history?limit=1`. |
-| `ao task start "<brief>"`           | `POST /api/v1/agents/{id}/probe`, then `POST /api/v1/orchestrators` and `POST /api/v1/sessions/{id}/conversation/messages` (or `/send` for a TUI orchestrator); `--worker` uses `POST /api/v1/orchestrators/delegate`. The text output's agent, model and effort lines come from `GET /api/v1/sessions/{id}`. Exit 0 started, 1 failed or timed out, 2 usage error, 3 waiting on the user, 4 `--wait` ran out while still queued (do not resend). |
+| `ao task start "<brief>"`           | `POST /api/v1/agents/{id}/probe`, then `POST /api/v1/orchestrators` and `POST /api/v1/sessions/{id}/conversation/messages` (or `/send` for a TUI orchestrator); `--worker` uses `POST /api/v1/orchestrators/delegate`. The text output's agent, model and effort lines come from `GET /api/v1/sessions/{id}`. Exit 0 started, 1 failed or timed out, 2 usage error, 3 waiting on the user, 4 `--wait` ran out while still queued (do not resend), 5 refused by the grant or the token. |
 | `ao task status/wait <task-id>`     | `GET /api/v1/sessions/{id}` and `GET /api/v1/sessions/{id}/conversation` (paged with `beforeSequence`); a sign-in fix comes from `GET /api/v1/agents/auth-plans`. |
 | `ao report ...`                     | `POST /api/v1/reports`                         |
 | `ao preview [url]`                  | `POST /api/v1/sessions/{id}/preview`           |
