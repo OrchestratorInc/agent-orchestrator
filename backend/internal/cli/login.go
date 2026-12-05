@@ -148,14 +148,15 @@ func (c *commandContext) runLogin(ctx context.Context, out io.Writer, showQR boo
 		return err
 	}
 	var status remoteHostStatus
-	if err := c.doJSON(ctx, http.MethodGet, "mobile/status", nil, &status); err != nil {
+	err := c.doJSON(ctx, http.MethodGet, "mobile/status", nil, &status)
+	if err != nil && !errors.Is(err, errDaemonNotRunning) {
 		return remoteHostDaemonError(err)
 	}
 	hint := "Run `ao hosts` to list your machines."
-	if !status.Enabled || !status.AccountLinked || status.AccountLinkRefused {
+	if err == nil && (!status.Enabled || !status.AccountLinked || status.AccountLinkRefused) {
 		hint += " To reach this machine from your other devices too, run `ao remote on`."
 	}
-	_, err := fmt.Fprintln(out, hint)
+	_, err = fmt.Fprintln(out, hint)
 	return err
 }
 
@@ -165,7 +166,14 @@ func (c *commandContext) signIn(ctx context.Context, out io.Writer, showQR bool)
 	var settings struct {
 		CloudControlPlaneURL string `json:"cloudControlPlaneUrl"`
 	}
-	if err := c.doJSON(ctx, http.MethodGet, "settings", nil, &settings); err != nil {
+	switch err := c.doJSON(ctx, http.MethodGet, "settings", nil, &settings); {
+	case errors.Is(err, errDaemonNotRunning):
+		cfg, err := config.Load()
+		if err != nil {
+			return accountLink{}, err
+		}
+		settings.CloudControlPlaneURL = cfg.CloudControlPlaneURL
+	case err != nil:
 		return accountLink{}, remoteHostDaemonError(err)
 	}
 	cloudBase := strings.TrimRight(settings.CloudControlPlaneURL, "/")
@@ -245,7 +253,7 @@ func (c *commandContext) linkThisMachine(ctx context.Context, out io.Writer, acc
 	if directory.HostKeys && issued.HostKey != "" {
 		registration["hostKey"] = issued.HostKey
 	}
-	if !directory.FixedAddresses {
+	if !directory.FixedAddresses || status.UseTailscale {
 		address, err := c.waitForTunnelAddress(ctx, false)
 		if err != nil {
 			return "", err
@@ -460,9 +468,13 @@ func (c *commandContext) waitForTunnelAddress(ctx context.Context, fixed bool) (
 		if err := c.doJSON(ctx, http.MethodGet, "mobile/status", nil, &status); err != nil {
 			return "", remoteHostDaemonError(err)
 		}
+		kind := "tunnel"
+		if status.UseTailscale {
+			kind, fixed = "tailscale", false
+		}
 		if !fixed || status.Tunnel.Fixed {
 			for _, endpoint := range status.Endpoints {
-				if endpoint.Kind == "tunnel" && endpoint.Secure {
+				if endpoint.Kind == kind && endpoint.Secure {
 					origin := "https://" + endpoint.Host
 					if endpoint.Port != 443 && endpoint.Port != 0 {
 						origin += ":" + strconv.Itoa(endpoint.Port)
@@ -471,7 +483,7 @@ func (c *commandContext) waitForTunnelAddress(ctx context.Context, fixed bool) (
 				}
 			}
 		}
-		if !status.Tunnel.Supported && !status.Tunnel.Installing {
+		if !status.UseTailscale && !status.Tunnel.Supported && !status.Tunnel.Installing {
 			return "", errors.New("tunnel unavailable: install cloudflared, then rerun `ao remote on`")
 		}
 		if !c.deps.Now().Before(deadline) {
