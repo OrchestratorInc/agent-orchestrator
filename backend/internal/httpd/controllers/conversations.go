@@ -837,7 +837,8 @@ type chatPermissionModesLister interface {
 }
 
 // chatPermissionModes lists the modes each asked agent runs a chat in, so a
-// picker can show the one a switch starts it in. Agents with no chat are left out.
+// picker can show the one a switch starts it in. Agents with no chat are left
+// out; one whose Chat check failed is named in Unavailable with the reason.
 func (c *ConversationsController) chatPermissionModes(w http.ResponseWriter, r *http.Request) {
 	lister, ok := c.Svc.(chatPermissionModesLister)
 	if c.Svc == nil || !ok {
@@ -847,6 +848,9 @@ func (c *ConversationsController) chatPermissionModes(w http.ResponseWriter, r *
 	response := ChatPermissionModesResponse{Agents: []ChatAgentPermissionModes{}}
 	for _, harness := range queryHarnesses(r) {
 		modes, err := lister.PermissionModes(r.Context(), harness)
+		if err != nil && !errors.Is(err, ports.ErrChatUnsupported) && r.Context().Err() == nil {
+			response.Unavailable = append(response.Unavailable, UnavailableChatAgent{Agent: string(harness), Reason: err.Error()})
+		}
 		if err != nil || len(modes) == 0 {
 			continue
 		}
