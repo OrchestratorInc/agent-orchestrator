@@ -146,10 +146,12 @@ function useAppLinkNavigation(remoteSource: SessionLinkSource, remoteHostId: str
 	const cloudProjects = useCloudProjectsQuery({ enabled: !remoteHostId });
 	const cloudOrg = useCloudOrg();
 	// Signed out there are no Cloud projects; signed in, wait for the org, then its projects.
-	const cloudSettled = !cloudOrg.ready || (!cloudOrg.isLoading && (!cloudOrg.org?.id || cloudProjects.isSuccess));
+	// A failed org lookup or project list is not "no Cloud projects": the link is then trusted.
+	const cloudFailed = cloudOrg.ready && (Boolean(cloudOrg.error) || Boolean(cloudOrg.org?.id && cloudProjects.isError));
+	const cloudSettled = !cloudOrg.ready || (!cloudOrg.isLoading && !cloudOrg.error && (!cloudOrg.org?.id || cloudProjects.isSuccess));
 	const projects: Pick<SessionLinkSource, "ready" | "isError" | "workspaces"> = remoteHostId
 		? remoteSource
-		: { ready: allProjects.isSuccess && cloudSettled, isError: allProjects.isError || Boolean(cloudOrg.org?.id && cloudProjects.isError), workspaces: allProjects.data ?? [] };
+		: { ready: allProjects.isSuccess && cloudSettled, isError: allProjects.isError || cloudFailed, workspaces: allProjects.data ?? [] };
 	// A project link clicked before projects are known waits for them, so a deleted one still lands on Home with its notice.
 	const [pending, setPending] = useState<AppLinkTarget | null>(null);
 	// Only the latest link's anchor may report that it was not found.
