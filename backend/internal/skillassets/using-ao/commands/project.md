@@ -164,6 +164,7 @@ ao project set-config <id> [flags]
 | `--session-prefix string` | Displayed session-id prefix | - |
 | `--symlink stringArray` | Repo-relative path to symlink into workspaces (repeatable) | - |
 | `--tracker-assignee string` | Issue assignee required for tracker intake eligibility | - |
+| `--tracker-label string` | Issue label also required for tracker intake eligibility; empty means any label | - |
 | `--tracker-intake` | Opt this project into GitHub or GitLab issue intake; inert unless the daemon also has `AO_TRACKER_INTAKE=on` | Disabled |
 | `--tracker-repo string` | Provider-native issue repository (`owner/repo` or `group/subgroup/repo`); defaults to the Git origin | - |
 | `--reviewer stringArray` | Reviewer harness for worker PRs (repeatable) | - |
@@ -212,4 +213,8 @@ ao project set-config agent-orchestrator --agent-rules-file docs/ao-worker-rules
 # Enable assignee-scoped issue intake (requires AO_TRACKER_INTAKE=on)
 ao project set-config agent-orchestrator --tracker-intake \
   --tracker-repo owner/repo --tracker-assignee alice
+
+# Take only assigned open issues that carry one label
+ao project set-config agent-orchestrator --tracker-intake \
+  --tracker-assignee '*' --tracker-label self-merge-candidate
 ```

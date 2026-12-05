@@ -42,6 +42,8 @@ Product commands use daemon HTTP routes. The offline `ao triage` and `ao import`
 | `ao login` / `ao logout` | Sign in to your Orchestrator account from this machine, or forget that sign-in. |
 | `ao hosts` | List your account's machines and whether each is online; `--host NAME` runs `task`, `session`, `project`, `send`, `orchestrator`, `pr`, `review`, `automation` or `search` on one of them. |
 | `ao remote`, `ao remote on\|off` | Show, turn on, or turn off this machine's authenticated remote access through the local daemon. |
+| `ao mcp` | Serve Orchestrator's tools over stdio MCP to an agent you start outside the app. The agent's MCP client starts it. |
+| `ao skills install` | Install the `using-ao` skill, the guide to these commands, for an agent you start outside the app. |
 
 For a self-hosted machine, use the [host setup command](../self-hosted-remote.md)
 to install the daemon with its Claude Chat runtime and start the OS user
@@ -121,6 +123,7 @@ the report. Re-running skips rows that already exist.
 | `ao token create/ls/revoke`         | `POST/GET/DELETE /api/v1/access/tokens` (loopback only) |
 | `ao actions ls` / `ao actions show <action>` | `GET /api/v1/access/actions[/{id}]`   |
 | `ao call <action> [--input <json>]` | The catalog action's own route, after `GET /api/v1/access/actions/{id}` |
+| `--dry-run` on a `--host` command   | `POST /api/v1/access/check` in place of the command's first changing call |
 | `ao session wait <id>...`           | Polls `GET /api/v1/sessions/{id}` until a session stops working |
 | `ao spawn`                          | Targeted launch ensure, then `POST /api/v1/sessions` |
 | `ao spawn --repo <name>...`         | Inside a bot's session: `POST /api/v1/sessions` with `repos` and the calling session as parent; no project |
@@ -141,7 +144,7 @@ the report. Re-running skips rows that already exist.
 | `ao session fork <id> [--check]` | `POST /api/v1/sessions/{id}/fork`             |
 | `ao session switch <id> [agent]` / `--from <agent> [agent]` `[--model <m>] [--effort <e>] [--permission <p>] [--force] [-m <text>]` | `--from` lists via `GET /api/v1/sessions?active=true`; each switch is `POST /api/v1/sessions/{id}/provider-switch`, then `POST /api/v1/sessions/{id}/send` for `-m` |
 | `ao orchestrator ls`                | `GET /api/v1/orchestrators`                    |
-| `ao send`                           | `POST /api/v1/sessions/{id}/send`; `--wait` then polls `GET /api/v1/sessions/{id}` |
+| `ao send`                           | `POST /api/v1/sessions/{id}/send`; `--wait` then polls `GET /api/v1/sessions/{id}`. `--json` prints one object; with `--wait` it also holds the wait outcome and the agent's reply from `GET /api/v1/sessions/{id}/history?limit=1`. |
 | `ao task start "<brief>"`           | `POST /api/v1/agents/{id}/probe`, then `POST /api/v1/orchestrators` and `POST /api/v1/sessions/{id}/conversation/messages` (or `/send` for a TUI orchestrator); `--worker` uses `POST /api/v1/orchestrators/delegate`. The text output's agent, model and effort lines come from `GET /api/v1/sessions/{id}`. Exit 0 started, 1 failed or timed out, 2 usage error, 3 waiting on the user, 4 `--wait` ran out while still queued (do not resend). |
 | `ao task status/wait <task-id>`     | `GET /api/v1/sessions/{id}` and `GET /api/v1/sessions/{id}/conversation` (paged with `beforeSequence`); a sign-in fix comes from `GET /api/v1/agents/auth-plans`. |
 | `ao report ...`                     | `POST /api/v1/reports`                         |
@@ -345,23 +348,37 @@ AO_TOKEN=aoa_... ao spawn --project api --agent claude-code --name "Fix login te
 AO_TOKEN=aoa_... ao session wait api-12 --timeout 20m     # exit 0 done, 3 needs an answer, 4 still working
 AO_TOKEN=aoa_... ao send --session api-12 --message "Also update the changelog." --wait
 AO_TOKEN=aoa_... ao call chat.input.resolve --input '{"sessionId":"api-12","requestId":"...","action":"accept","content":{}}'
+AO_TOKEN=aoa_... ao session kill api-12 --dry-run        # exit 0 allowed, 5 refused; nothing is changed
 ```
 
-- `read` looks. `operate` also runs work: it starts, messages and stops sessions, answers their questions and approvals, merges PRs and runs reviews. `manage` also changes setup and deletes: projects, automations, settings, accounts, deleting sessions.
+- `read` looks. `operate` also runs work: it starts, messages and stops sessions, answers their questions and approvals, merges PRs and runs reviews, adds a project, and creates and edits automations. `manage` also changes setup and deletes: project settings, removing projects, deleting automations, settings, accounts, deleting sessions.
 - Only `read` is a hard limit. A token that can start or message a session can have that session run any command as the user, so `operate` and `manage` are for an agent the user trusts with the machine; they differ in what the agent can do by mistake. A grant limits calls to the daemon. It does not confine a process that runs as the same OS user. The provider's permission mode is separate.
 - A session has no limit, whoever started it, and it keeps running when the token that started it is revoked.
 - What a token sends (a message, a steer, the prompt of a session it starts) is marked `[via <token name>]` by the daemon, which the app shows under that name. A token cannot name a session as its sender or as the parent of a session it starts.
 - With remote access on, the same token is accepted by the authenticated listener as a bearer token, held to the same catalog and grant. Token management answers only on the loopback listener.
 - The loopback listener stays open: a caller that presents no token has no limit, as before.
 - Inside a session the caller is always the session: the CLI does not send `AO_TOKEN` there, so a token exported in a shell profile cannot limit or break the sessions the app starts. Outside a session, an `AO_TOKEN` that does not start with `aoa_` is refused with exit 5, never treated as no token.
-- A token limited to projects cannot run an action that reaches every project, such as machine-wide settings, the default account or automations.
+- A token limited to projects cannot run an action that reaches every project, such as adding a project, machine-wide settings, the default account or automations.
+- `--dry-run` asks whether this caller may run a command, and changes nothing. Reads still run, so a command that only reads prints its usual output. It works on the commands that take `--host` (and with `--host`, the machine named there answers). In place of the command's first changing call, the daemon says which action that call is, the level it needs, the level the caller has, and the session and project it targets; the command prints that and stops, with exit `0` when allowed and `5` when refused. It checks permission only: not the message text and not the agent's state. A session that does not exist is not reported as missing: a caller with no project limit is allowed, and a caller limited to projects gets the project refusal. A command that asks for confirmation still asks first. `ao task start` does not run its agent sign-in check: it reports the call that starts the work, or the refusal of that check when the caller may not run it. A machine too old to answer says so and nothing is changed. `ao call` and the commands with their own `--dry-run` (`ao session cleanup`, `ao import`, `ao setup`) are not part of this.
 - Exit codes mean the same in every command: `0` done, `1` failed, `2` wrong usage (also an unknown catalog action), `3` a person must act (a session waits for an answer), `4` still going when the wait ended (do not start it again), `5` refused by the grant or the token. `ao session wait` and `ao send --wait` exit `1` for a session that was terminated. A new command uses this table, and a new number needs a new meaning.
+- The commands an agent runs to act print their result as one JSON object with `--json`: `ao spawn`, `ao send`, `ao session kill|interrupt|restore|rename|delete|cleanup|fork|history`, `ao pr merge`, `ao pr resolve-comments`, `ao report`, `ao artifact add`, `ao review trigger` and `ao token revoke`. `ao send --wait --json` includes the agent's reply, and prints the object also when the wait ends with exit `3` or `4`. `ao session delete` and `ao session cleanup` ask a question, so `--json` needs `--yes` (or `--dry-run` for cleanup).
 
-An agent outside the app can use the same token over MCP. Its MCP client starts `ao mcp` with the token in the environment:
+An agent that you start outside the app can use the same token over MCP. Its MCP client starts `ao mcp` with the token in the environment. Add it with the agent's own command:
+
+```sh
+claude mcp add orchestrator -e AO_TOKEN=aoa_... -- ao mcp
+codex mcp add orchestrator --env AO_TOKEN=aoa_... -- ao mcp
+```
+
+For an agent that reads a JSON config, the entry is:
 
 ```json
 { "mcpServers": { "orchestrator": { "command": "ao", "args": ["mcp"], "env": { "AO_TOKEN": "aoa_..." } } } }
 ```
+
+Without `AO_TOKEN` the agent acts as you, with no limit, the same as the `ao` command in your terminal. The tools reach the Orchestrator on this machine, which must be running.
+
+`ao skills install` gives the same agent the `using-ao` skill, the guide to the `ao` commands that sessions started by the app already have. It writes `~/.agents/skills/using-ao`, which Codex and other agents read, and `~/.claude/skills/using-ao` when `~/.claude` exists. `--dir <skills folder>` installs into that folder only. Run it again after an update to refresh the copy; it never replaces a `using-ao` folder that it did not write.
 
 The named tools (`session_spawn`, `session_wait`, `session_read` and the others) and the two generic tools, `actions` and `call`, go through the same catalog and the same grant check as `ao call`. A tool whose route is not in the catalog answers `GRANT_REFUSED` to a token.
 
@@ -376,6 +393,7 @@ The CLI and daemon share the same environment-driven config:
 | `AO_PORT`             | `3001`               | Loopback daemon port.                                                                          |
 | `AO_RUN_FILE`         | `~/.ao/running.json` | PID/port handshake.                                                                            |
 | `AO_DATA_DIR`         | `~/.ao/data`         | SQLite data directory.                                                                         |
+| `AO_LOG_LEVEL`        | `debug`              | Daemon log level: `trace`, `debug`, `info`, `warn` or `error`. Unknown values fall back to `debug`. `trace` adds the desktop app's routine reads (fast, successful GET, HEAD and OPTIONS requests). The desktop app run from source (`npm run dev`) defaults to `trace` unless the shell sets it. |
 | `AO_REQUEST_TIMEOUT`  | `60s`                | REST request timeout.                                                                          |
 | `AO_SHUTDOWN_TIMEOUT` | `10s`                | Graceful shutdown cap. Also scales how long a new daemon waits for the data dir (8x + 18s, plus the installer wait). |
 | `AO_INSTALLER_SHUTDOWN_TIMEOUT` | about `285s` | How long the daemon waits at shutdown for an agent CLI install or update it started to stop and clean up. Never less than `AO_SHUTDOWN_TIMEOUT`. A new daemon on the same data directory waits for this too. Tests set it low. |
