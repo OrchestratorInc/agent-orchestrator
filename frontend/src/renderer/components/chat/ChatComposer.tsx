@@ -231,6 +231,9 @@ type HeldSubmit = {
  */
 const STEER_NEXT_AFTER_SEND_MS = 1000;
 
+/** The idle composer teaches its two shortcuts: `/` opens skills, `@` adds context. */
+const DEFAULT_CHAT_PLACEHOLDER = "Ask anything, / for skills, @ for context";
+
 /** How long a discarded unsent message can be brought back. */
 const UNSENT_UNDO_MS = 5000;
 
@@ -2983,7 +2986,7 @@ export const ChatComposer = memo(function ChatComposer({
 							? "The controller is not connected"
 							: nextMessageQueues
 								? (queuePlaceholder ?? "Next message you send will be queued")
-								: emptyPlaceholder ?? "Message the agent")
+								: emptyPlaceholder ?? DEFAULT_CHAT_PLACEHOLDER)
 					}
 					menuOpen={menuOpen}
 					menuId={menuId}
