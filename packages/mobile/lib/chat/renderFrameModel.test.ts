@@ -24,6 +24,8 @@ import {
 	readRenderRef,
 	renderTheme,
 	renderThemeFragment,
+	mobileReflowScript,
+	MOBILE_REFLOW_CSS,
 	renderThemeRule,
 	renderThemeScript,
 	withRenderTheme,
@@ -106,9 +108,11 @@ describe("render theme", () => {
 		const theme = renderTheme(darkTheme, "dark");
 		const fragment = renderThemeFragment(theme);
 		expect(fragment.startsWith("#ao-theme=")).toBe(true);
-		expect(JSON.parse(decodeURIComponent(fragment.slice("#ao-theme=".length)))).toEqual({ ...theme, displayMode: "inline", wrapContent: false });
+		expect(JSON.parse(decodeURIComponent(fragment.slice("#ao-theme=".length)))).toEqual({ ...theme, displayMode: "inline", wrapContent: true });
 		const expanded = renderThemeFragment(theme, "fullscreen");
-		expect(JSON.parse(decodeURIComponent(expanded.slice("#ao-theme=".length))).displayMode).toBe("fullscreen");
+		const expandedContext = JSON.parse(decodeURIComponent(expanded.slice("#ao-theme=".length)));
+		expect(expandedContext.displayMode).toBe("fullscreen");
+		expect(expandedContext.wrapContent).toBe(true);
 	});
 
 	it("posts later changes as the host-context message the bootstrap listens for", () => {
@@ -116,6 +120,41 @@ describe("render theme", () => {
 		const posted: unknown[] = [];
 		new Function("window", renderThemeScript(theme))({ postMessage: (message: unknown) => posted.push(message) });
 		expect(posted).toEqual([{ jsonrpc: "2.0", method: "ui/notifications/host-context-changed", params: { theme: "light", styles: { variables: theme.variables } } }]);
+	});
+});
+
+describe("mobileReflowScript", () => {
+	it("adds a viewport and the mobile reflow stylesheet before an artifact page lays out", () => {
+		const appended: Array<{ name?: string; content?: string; id?: string; textContent?: string }> = [];
+		const document = {
+			head: { appendChild: (node: { name?: string; content?: string; id?: string; textContent?: string }) => appended.push(node) },
+			documentElement: null,
+			querySelector: () => null,
+			getElementById: () => null,
+			createElement: () => ({}),
+			addEventListener: vi.fn(),
+		};
+		new Function("document", mobileReflowScript())(document);
+		expect(appended).toEqual([
+			{ name: "viewport", content: "width=device-width, initial-scale=1" },
+			{ id: "ao-mobile-reflow", textContent: MOBILE_REFLOW_CSS },
+		]);
+	});
+
+	it("preserves a viewport already supplied by the artifact", () => {
+		const appended: Array<{ name?: string; content?: string; id?: string; textContent?: string }> = [];
+		const existingViewport = { name: "viewport", content: "width=900" };
+		const document = {
+			head: { appendChild: (node: { name?: string; content?: string; id?: string; textContent?: string }) => appended.push(node) },
+			documentElement: null,
+			querySelector: () => existingViewport,
+			getElementById: () => null,
+			createElement: () => ({}),
+			addEventListener: vi.fn(),
+		};
+		new Function("document", mobileReflowScript())(document);
+		expect(existingViewport.content).toBe("width=900");
+		expect(appended).toEqual([{ id: "ao-mobile-reflow", textContent: MOBILE_REFLOW_CSS }]);
 	});
 });
 
