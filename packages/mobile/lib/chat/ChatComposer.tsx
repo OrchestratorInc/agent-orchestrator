@@ -856,6 +856,9 @@ function Composer({
 	// Dictation here is hands-free (tap, speak, tap again), and it drops the
 	// keyboard: the card stays open while the mic is.
 	const primary = listening ? "stopDictation" : transcribing ? "transcribing" : primaryAction === "stop" ? "stopTurn" : nothingToSend && canDictate ? "dictate" : "send";
+	// A lock that lands mid-dictation still lets the mic be stopped, so what was
+	// said is kept in the draft; it only keeps a new dictation from starting.
+	const micBlocked = (locked && primary !== "stopDictation") || stopped || submitting;
 	const roundButton = primary === "stopTurn"
 		? <Pressable accessibilityRole="button" accessibilityLabel="Stop turn" accessibilityState={{ busy: interrupting, disabled: disabled || interrupting }} disabled={disabled || interrupting} android_ripple={buttonFeedback.android_ripple} onPress={() => { haptics.tap(); onInterrupt?.(); }} style={({ pressed }) => [styles.roundTarget, pressed && buttonFeedback.pressed, (disabled || interrupting) && styles.inactive]}><View style={[styles.roundDisc, styles.roundStop]}>{interrupting ? <ActivityIndicator size="small" color={t.textPrimary} /> : <AppSymbol name="stop" size={iconSize.xs} weight="bold" color={t.textPrimary} />}</View></Pressable>
 		: primary === "send"
@@ -863,11 +866,11 @@ function Composer({
 			: <Pressable
 				accessibilityRole="button"
 				accessibilityLabel={primary === "stopDictation" ? "Stop dictating" : primary === "transcribing" ? "Transcribing" : micDenied ? "Turn on microphone access in Settings" : "Dictate a message"}
-				accessibilityState={{ disabled: locked || stopped || submitting || transcribing, busy: transcribing }}
-				disabled={locked || stopped || submitting || transcribing}
+				accessibilityState={{ disabled: micBlocked || transcribing, busy: transcribing }}
+				disabled={micBlocked || transcribing}
 				android_ripple={sendFeedback.android_ripple}
 				onPress={() => { if (primary === "dictate") Keyboard.dismiss(); voice.toggleLatched(); }}
-				style={({ pressed }) => [styles.roundTarget, pressed && sendFeedback.pressed, (locked || stopped || submitting) && styles.inactive]}
+				style={({ pressed }) => [styles.roundTarget, pressed && sendFeedback.pressed, micBlocked && styles.inactive]}
 			>
 				<View style={[styles.roundDisc, primary === "stopDictation" ? styles.dictating : styles.roundAccent]}>
 					{transcribing ? <ActivityIndicator size="small" color={t.onAccent} /> : <AppSymbol name={primary === "stopDictation" ? "stop" : micDenied ? "micOff" : dictateGlyph} size={iconSize.sm} weight="bold" color={primary === "stopDictation" ? t.onDestructive : t.onAccent} />}
