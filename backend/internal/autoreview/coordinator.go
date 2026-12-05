@@ -4,11 +4,11 @@ package autoreview
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	reviewcore "github.com/aoagents/agent-orchestrator/backend/internal/review"
 )
 
@@ -149,7 +149,7 @@ func (c *Coordinator) EvaluateSession(ctx context.Context, id domain.SessionID) 
 	}
 	result, err := c.reviews.TriggerAuto(ctx, id, harness)
 	if err != nil {
-		return Result{}, fmt.Errorf("trigger auto review for %s: %w", id, err)
+		return Result{}, errors.Errorf("trigger auto review for %s: %w", id, err)
 	}
 	if result.SkipReason != "" {
 		return Result{Reason: result.SkipReason}, nil

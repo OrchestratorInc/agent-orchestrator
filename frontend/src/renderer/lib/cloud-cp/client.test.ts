@@ -981,6 +981,12 @@ describe("Cloud control-plane artifact share comments", () => {
 		await expect(client.markArtifactShareThreadSent("link", "t")).rejects.toMatchObject({ status: 403 });
 		expect(onForbidden).not.toHaveBeenCalled();
 	});
+
+	it("does not treat a link that is not shared with this person (403) as a stale organization", async () => {
+		const { client, onForbidden } = commentsClient(() => json({ code: "artifact_access_denied", message: "Not shared with you" }, 403));
+		await expect(client.viewArtifactShare("link")).rejects.toMatchObject({ status: 403, code: "artifact_access_denied" });
+		expect(onForbidden).not.toHaveBeenCalled();
+	});
 });
 
 describe("move export", () => {

@@ -47,6 +47,8 @@ describe("initTelemetry recovery", () => {
 		}));
 		const { captureRendererEvent, initTelemetry } = await import("./telemetry");
 		expect(await initTelemetry()).toBe(true);
+		// Let the launch heartbeat (which reads session counts first) land.
+		await new Promise((resolve) => setTimeout(resolve, 0));
 		posthogStub.capture.mockClear();
 		return captureRendererEvent;
 	}
@@ -61,6 +63,15 @@ describe("initTelemetry recovery", () => {
 		}
 		const legacy = new Set(Object.values(LEGACY_EVENT_NAMES).flat());
 		expect(posthogStub.capture.mock.calls.some(([event]) => legacy.has(String(event)))).toBe(false);
+	});
+
+	it("never drops a notification send to the minute cap, while other names stay capped", async () => {
+		const captureRendererEvent = await initializedUpdateCapture();
+		const sends = await Promise.all(Array.from({ length: 20 }, (_, i) =>
+			captureRendererEvent("ao.notifications.sent", { type: "needs_input", channel: "desktop_os", notification_id: `ntf_${i}`, held_out: false })));
+		expect(sends.every(Boolean)).toBe(true);
+		const reads = await Promise.all(Array.from({ length: 20 }, () => captureRendererEvent("ao.notifications.read", { scope: "single" })));
+		expect(reads.filter(Boolean).length).toBeLessThan(20);
 	});
 
 	it("sends an onboarding event from a closing window at once by sendBeacon, sanitized", async () => {
@@ -482,6 +493,32 @@ describe("PostHog identity and opt-out", () => {
 		}
 	});
 
+	it("stamps the connected daemon's version and rereads it when the daemon reconnects", async () => {
+		localStorage.clear();
+		vi.useFakeTimers();
+		try {
+			mockPosthog();
+			let onStatus: ((status: { state: string }) => void) | undefined;
+			const getDaemonVersion = vi.fn().mockResolvedValueOnce("0.11.0").mockResolvedValue("0.12.0-nightly.4");
+			vi.doMock("./bridge", () => ({
+				aoBridge: {
+					telemetry: { getBootstrap: vi.fn(async () => bootstrap), getGithubLogin: vi.fn(async () => null), getLifetimeSessions: vi.fn(async () => 1), getDaemonVersion },
+					daemon: { onStatus: (listener: (status: { state: string }) => void) => { onStatus = listener; return () => undefined; } },
+					updateSettings: { get: vi.fn(async () => ({})) },
+				},
+			}));
+			const { initTelemetry, withTelemetryContext } = await import("./telemetry");
+			await initTelemetry();
+			await vi.advanceTimersByTimeAsync(40_000);
+			expect(withTelemetryContext({})).toHaveProperty("daemon_version", "0.11.0");
+			onStatus?.({ state: "ready" });
+			await vi.advanceTimersByTimeAsync(0);
+			expect(withTelemetryContext({})).toHaveProperty("daemon_version", "0.12.0-nightly.4");
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("pauses feature flag reloads on an in-session analytics opt-out and resumes on opt-in", async () => {
 		localStorage.clear();
 		mockBridge(async () => bootstrap);
@@ -505,6 +542,16 @@ describe("PostHog identity and opt-out", () => {
 		expect(withTelemetryContext({})).toHaveProperty("is_signed_in", true);
 		clearCloudUser();
 		expect(withTelemetryContext({})).toHaveProperty("is_signed_in", false);
+	});
+
+	it("stamps first_app_version on events and sets it once on the identified person", async () => {
+		mockBridge(async () => ({ ...bootstrap, firstAppVersion: "0.15.2" }));
+		const { identifyCloudUser, captureRendererEvent } = await import("./telemetry");
+		await identifyCloudUser({ id: "user_01H", email: "dev@example.com" });
+		expect(posthogStub.identify).toHaveBeenCalledWith("user_01H", expect.objectContaining({ ao_cloud_user_id: "user_01H" }), { first_app_version: "0.15.2" });
+		await captureRendererEvent("ao.support.opened");
+		const captured = posthogStub.capture.mock.calls.at(-1) as unknown as [string, Record<string, unknown>];
+		expect(captured[1].first_app_version).toBe("0.15.2");
 	});
 
 	it("identifies the WorkOS user once with email as a person property, never as a super property", async () => {

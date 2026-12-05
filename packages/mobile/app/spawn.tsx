@@ -13,7 +13,6 @@ import { defaultAgent, rankAgents } from "../lib/agentPicker";
 import { ApiError, getAgentModels, getAgents, getProject, getSettings, type AgentCatalog, type AgentModelCatalog, type AgentModelInfo, type ProjectDetail, type SessionMode } from "../lib/api";
 import type { ServerConfig } from "../lib/config";
 import { userFacingError } from "../lib/connectionError";
-import { withErrorId } from "../lib/session/sessionStartup";
 import { chatErrorCopy, isChatPreflightError } from "../lib/chatError";
 import { haptics } from "../lib/haptics";
 import { autoSpawnHostId, connectedSpawnHosts, selectSpawnHost, spawnHostNeedsRetry, spawnHostRequestIsCurrent } from "../lib/hostRoute";
@@ -1227,13 +1226,8 @@ function SpawnPage() {
 }
 
 // Human copy for a failed spawn, matching every other screen. Never the wire
-// string ("401 Unauthorized - missing or invalid connection password"). The
-// daemon's error ID, when the refusal has one, goes on its own line under it.
+// string ("401 Unauthorized - missing or invalid connection password").
 function spawnErrorCopy(e: unknown): string {
-	return withErrorId(spawnReasonCopy(e), e);
-}
-
-function spawnReasonCopy(e: unknown): string {
 	if (isChatPreflightError(e)) return chatErrorCopy(e);
 	if (e instanceof ApiError && e.code === "PROMPT_TOO_LONG") {
 		return "Task prompt is too long. Keep it to 100 KiB or fewer (emoji and other non-English characters use more than one byte). Shorten it and try again.";

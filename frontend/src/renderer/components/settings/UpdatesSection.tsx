@@ -647,7 +647,7 @@ function UpdateActions({
 					<p className="text-sm font-medium text-settings-label">{t("update.restart.whatsNew")}</p>
 					<DesktopReleaseNotes
 						notes={status.releaseNotes}
-						textClassName="settings-thin-scrollbar max-h-40 overflow-y-auto overscroll-contain text-pretty text-sm leading-5 text-settings-label"
+						textClassName="harness-list-scrollbar max-h-40 overflow-y-auto overscroll-contain pr-2 pb-1 text-pretty text-sm leading-5 text-settings-label"
 					/>
 				</div>
 			) : null}
@@ -659,7 +659,7 @@ function UpdateActions({
 function UpdateNotice({ tone, text }: { tone: "warning" | "error"; text: string }) {
 	return (
 		<p className={cn("flex items-start gap-1.5 text-xs leading-4", tone === "warning" ? "text-warning" : "text-error")}>
-			<AlertTriangle className="mt-px size-icon-sm shrink-0" aria-hidden="true" />
+			<AlertTriangle className="mt-[1.5px] size-icon-sm shrink-0" aria-hidden="true" />
 			<span className="min-w-0">{text}</span>
 		</p>
 	);

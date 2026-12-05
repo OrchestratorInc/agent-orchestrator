@@ -18,6 +18,8 @@ export interface McpToolName {
 
 const CLAUDE_MCP_NAME = /^mcp__(.+?)__(.+)$/;
 const CODEX_MCP_SUMMARY = /^Called (\S+?)\/(\S+)$/;
+/** Antigravity titles an MCP call `Run mcp_<server>_<tool>` and sends no tool name. */
+const AGY_MCP_SUMMARY = /^Run mcp_([A-Za-z0-9-]+)_(\S+)$/;
 
 export function mcpToolName(activity: ConversationActivity): McpToolName {
 	const detail = activity.detail;
@@ -27,7 +29,7 @@ export function mcpToolName(activity: ConversationActivity): McpToolName {
 		const match = name ? CLAUDE_MCP_NAME.exec(name.trim()) : null;
 		if (match) return { server: match[1], tool: match[2] };
 	}
-	const called = CODEX_MCP_SUMMARY.exec(activity.summary.trim());
+	const called = CODEX_MCP_SUMMARY.exec(activity.summary.trim()) ?? AGY_MCP_SUMMARY.exec(activity.summary.trim());
 	if (called) return { server: called[1], tool: called[2] };
 	return { tool: detail?.toolName ?? activity.summary, server };
 }
@@ -285,6 +287,17 @@ function pageShowView(state: AOToolState, texts: string[], error: string | undef
 /** Whether a call is a page AO already shows as its own row. */
 export function isShownAORender(activity: ConversationActivity): boolean {
 	return aoToolView(activity)?.hidden === true;
+}
+
+/**
+ * One step of the Computer Use timeline, in the words the chat uses for the
+ * same call. A tool the chat has no words for reads as its name.
+ */
+export function computerUseStep(tool: string, args: unknown, failed: boolean, error?: string): { label: string; error?: string } {
+	const copy = computerUseCopy(tool, asRecord(args));
+	const name = tool.replace(/_/g, " ");
+	const label = copy ? (failed ? copy.failed : copy.done) : name.charAt(0).toUpperCase() + name.slice(1);
+	return { label, error: failed ? readableError(error) : undefined };
 }
 
 function computerUseCopy(tool: string, args: Record<string, unknown>): Copy | undefined {
