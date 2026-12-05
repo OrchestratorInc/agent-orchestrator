@@ -3,7 +3,6 @@ package agentmcp
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/url"
 	"regexp"
 	"strings"
@@ -86,7 +85,7 @@ func (s *Service) StartSignIn(ctx context.Context, h domain.AgentHarness, name s
 			result := ""
 			switch {
 			case !linked:
-			case errors.Is(stopped, context.DeadlineExceeded):
+			case aoerrors.Is(stopped, context.DeadlineExceeded):
 				result = "The sign-in timed out. Start again."
 			case stopped != nil:
 				result = "The sign-in was stopped."
