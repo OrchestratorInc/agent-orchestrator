@@ -73,7 +73,8 @@ import { SessionArtifactsView, type ArtifactOpenRequest } from "./SessionArtifac
 import { OrchestratorChildrenSection } from "./OrchestratorChildrenSection";
 import { SessionForksSection } from "./SessionForksSection";
 import { ProductExternalLink } from "./ProductExternalLink";
-import { openPR, prSidebarUrl, prSidebarView, usePRTabs } from "../lib/pr-tabs";
+import { CardPRLinkContext, SessionCardLink } from "./PRCardLink";
+import { openPR, prSidebarUrl, prSidebarView, usePRTabs, type PRTabSection } from "../lib/pr-tabs";
 import { PRTabPane } from "./PRTabPane";
 import { usePRViewEnabled } from "../lib/pr-view";
 import { ClassicSessionBranchSummary } from "./ClassicSessionBranchSummary";
@@ -367,6 +368,18 @@ export const SessionInspector = memo(function SessionInspector({
 	const prTabState = usePRTabs(uiSessionId ?? "");
 	const revealSignalKey = `${artifactRequest?.key ?? ""}:${prTabState.sidebar?.key ?? ""}:${launcherDismissSignal ?? 0}`;
 	const lastRevealRef = useRef({ view: viewProp, signal: revealSignalKey });
+	// Uncontrolled, the inspector owns its selection: a PR asked for selects its tab.
+	const sidebarRequestKey = prTabState.sidebar?.key;
+	const lastSidebarRequestRef = useRef(sidebarRequestKey);
+	useEffect(() => {
+		if (lastSidebarRequestRef.current === sidebarRequestKey) return;
+		lastSidebarRequestRef.current = sidebarRequestKey;
+		const url = prTabState.sidebar?.url;
+		if (viewProp !== undefined || !url) return;
+		const next = prSidebarView(url);
+		setInternalOpenTabs((prev) => normalizeInspectorOpenTabs(prev, next));
+		setInternalView(next);
+	}, [prTabState.sidebar?.url, sidebarRequestKey, viewProp]);
 	useEffect(() => {
 		const last = lastRevealRef.current;
 		if (last.view === viewProp && last.signal === revealSignalKey) return;
@@ -1860,11 +1873,18 @@ function ClassicPRSummaryCard({
 			</Button>
 		) : undefined,
 	};
+	// A local PR's card links open it in its own tab beside the chat; a modified
+	// click, AO Cloud and a guest still leave for the provider.
+	const opensInApp = !cloudOrgId && !guest && Boolean(pr.url);
+	const openPRFor = (href: string) => opensInApp && href === viewModel.href
+		? (section?: PRTabSection) => openPR(sessionUiKey(sessionId, hostId), pr.url, section)
+		: undefined;
 	return (
+		<CardPRLinkContext.Provider value={openPRFor}>
 		<InspectorPullRequestCardView
 			countNounLabel={(count, noun) => `${count} ${t(prNounKeys[noun], { count })}`}
 			externalIcon={<ArrowUpRight aria-hidden="true" className="size-icon-2xs shrink-0" strokeWidth={2} />}
-			externalLink={ProductExternalLink}
+			externalLink={opensInApp ? SessionCardLink : ProductExternalLink}
 			mergeAction={
 				mergeOutsideAO ? mergeOutsideAO : canMerge && asksToMerge ? (
 					<Button
@@ -1909,6 +1929,7 @@ function ClassicPRSummaryCard({
 			pr={viewModel}
 			pullRequestIcon={<GitPullRequest className="size-icon-sm shrink-0" aria-hidden="true" />}
 		/>
+		</CardPRLinkContext.Provider>
 	);
 }
 

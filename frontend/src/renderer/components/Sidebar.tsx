@@ -179,8 +179,6 @@ import type { RemoteHost } from "../hooks/useRemoteHosts";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
 import { sessionUiKey } from "../lib/hosts";
 import { openPR } from "../lib/pr-tabs";
-import { modularSidebarEnabled } from "../lib/modular-sidebar";
-import { prViewEnabled } from "../lib/pr-view";
 import { RemoteHostsSection } from "./RemoteHostsSection";
 
 // macOS paints framed chrome: the fixed TitlebarNav cluster carries the
@@ -1694,6 +1692,7 @@ const ProjectItem = memo(function ProjectItem({
 	const isProjectRestarting = useUiStore((state) => state.restartingProjectIds.has(projectKey));
 	// The session tree rail is part of Interface v2; off, the list keeps its indent.
 	const tree = useUiStore(newDesktopUiEnabled);
+	const openOrchestratorOnProjectClick = useUiStore((state) => state.openOrchestratorOnProjectClick);
 	const requestNewTask = useUiStore((state) => state.requestNewTask);
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const projectIsDragging = isDragged;
@@ -1905,10 +1904,19 @@ const ProjectItem = memo(function ProjectItem({
 		}
 	};
 
-	// Expanded + already on the project board → collapse. Expanded + on a
-	// session (orchestrator or worker) → board. Collapsed → expand + board.
-	// Do not treat orchestratorActive like the board: the project row is the
-	// one-click path back from the orchestrator button.
+	const clickOpensOrchestrator =
+		openOrchestratorOnProjectClick && !isStandalone && !isAgent && (!workspace.shared || Boolean(orchestrator));
+	const collapsedReply = !expanded && (projectActivity === "working" || projectActivity === "unread") ? projectActivity : null;
+	const rowOrchestratorReply = clickOpensOrchestrator ? orchestratorReply : null;
+	const folderReply = collapsedReply === "unread" || rowOrchestratorReply === "unread"
+		? "unread"
+		: collapsedReply ?? rowOrchestratorReply;
+
+	// When "Open orchestrator on project click" is on: expanded + already on
+	// the orchestrator → collapse; expanded + elsewhere → orchestrator;
+	// collapsed → expand + orchestrator.
+	// When off: expanded + already on the project board → collapse; expanded +
+	// on a session (orchestrator or worker) → board; collapsed → expand + board.
 	const onProjectClick = () => {
 		if (consumeDragClick(workspace.id)) return;
 		if (isStandalone) {
@@ -1921,6 +1929,17 @@ const ProjectItem = memo(function ProjectItem({
 			if (!expanded) toggleDisclosure();
 			const agentSession = workerSessions(workspace.sessions)[0];
 			if (agentSession) selection.goSession(workspace.id, agentSession.id);
+			return;
+		}
+		if (clickOpensOrchestrator) {
+			if (!expanded) {
+				toggleDisclosure();
+				void openOrchestrator();
+			} else if (orchestratorActive) {
+				toggleDisclosure();
+			} else {
+				void openOrchestrator();
+			}
 			return;
 		}
 		if (!expanded) {
@@ -2074,7 +2093,7 @@ const ProjectItem = memo(function ProjectItem({
 	const showNewAgentAction = isStandalone;
 	// A guest may open a shared orchestrator but never start one, and the
 	// project's own actions belong to its organization.
-	const showOrchestratorAction = !isStandalone && (!workspace.shared || Boolean(orchestrator));
+	const showOrchestratorAction = !isStandalone && !isAgent && (!workspace.shared || Boolean(orchestrator));
 	const showMenuAction = !workspace.shared && !isStandalone;
 	const actionCount =
 		Number(showPinAction) +
@@ -2125,8 +2144,18 @@ const ProjectItem = memo(function ProjectItem({
 								{/* project-sidebar__proj-row */}
 								<SidebarMenuButton
 									data-telemetry-id="sidebar.project_row"
-									aria-label={hostLabel ? t(isStandalone ? "shell.toggleProject" : "shell.openProjectDashboard", { name: nameWithHost }) : undefined}
-									aria-current={dashboardActive ? "page" : undefined}
+									aria-label={isStandalone
+										? hostLabel ? t("shell.toggleProject", { name: nameWithHost }) : undefined
+										: clickOpensOrchestrator
+											? orchestratorReplyLabel(
+												orchestrator
+													? t("shell.openProjectOrchestrator", { name: nameWithHost })
+													: t("shell.spawnProjectOrchestrator", { name: nameWithHost }),
+												orchestratorReply,
+												t,
+											)
+											: hostLabel ? t("shell.openProjectDashboard", { name: nameWithHost }) : undefined}
+									aria-current={(clickOpensOrchestrator ? orchestratorActive : dashboardActive) ? "page" : undefined}
 									aria-expanded={expanded}
 									isActive={projectActive}
 									tooltip={nameWithHost}
@@ -2164,8 +2193,13 @@ const ProjectItem = memo(function ProjectItem({
 											{!expanded && projectActivity === "input" ? (
 												<SessionMarkerIcon data-project-marker="input" marker="input" />
 											) : <ProjectIcon avatarUrl={avatarUrl} expanded={expanded} name={workspace.name} seed={workspace.path || workspace.id} />}
-											{!expanded && (projectActivity === "working" || projectActivity === "unread") ? (
-												<ReplyBadge data-project-marker={projectActivity} reply={projectActivity} surface="sidebar" />
+											{!(!expanded && projectActivity === "input") && folderReply ? (
+												<ReplyBadge
+													data-project-marker={collapsedReply ?? undefined}
+													data-orchestrator-reply={rowOrchestratorReply ?? undefined}
+													reply={folderReply}
+													surface="sidebar"
+												/>
 											) : null}
 										</span>
 										<span
@@ -2287,7 +2321,34 @@ const ProjectItem = memo(function ProjectItem({
 											<TooltipContent>{t("shell.openNewAgent")}</TooltipContent>
 										</Tooltip>
 									) : null}
-									{showOrchestratorAction ? (
+									{/* When clicking the project row opens the orchestrator, the inline
+									    action button swaps to the Kanban board so both stay one click away.
+									    Otherwise it stays the Orchestrator button (for guests, only when an
+									    orchestrator already exists). */}
+									{clickOpensOrchestrator ? (
+										<Tooltip>
+											<TooltipTrigger asChild>
+												<span className="inline-flex">
+													<Button
+														size="icon-xs"
+														variant="quiet"
+														data-telemetry-id="sidebar.project_board"
+														aria-current={dashboardActive ? "page" : undefined}
+														aria-label={t("shell.openProjectDashboard", { name: nameWithHost })}
+														className={cn(HOVER_ACTION_CLASS, dashboardActive && "text-foreground")}
+														onClick={() => selection.goProject(workspace.id)}
+														type="button"
+													>
+														<LayoutGrid
+															aria-hidden="true"
+															strokeWidth={dashboardActive ? 2.5 : 2}
+														/>
+													</Button>
+												</span>
+											</TooltipTrigger>
+											<TooltipContent>{t("shell.board")}</TooltipContent>
+										</Tooltip>
+									) : showOrchestratorAction ? (
 										<>
 											<Tooltip>
 												<TooltipTrigger asChild>
@@ -2876,8 +2937,6 @@ const SessionRow = memo(function SessionRow({
 	// the shimmer.
 	const indicator = getSessionRowIndicator(session);
 	const working = indicator === "working";
-	// The hover card's PRs open in the app only where a PR view will show them.
-	const prsOpenInApp = useUiStore((state) => prViewEnabled(state) || modularSidebarEnabled(state));
 	// Having the session open reads it, including anything that lands while it is open.
 	const markRead = useSessionReadStore((state) => state.markRead);
 	useEffect(() => {
@@ -3171,9 +3230,9 @@ const SessionRow = memo(function SessionRow({
 					{...preview.contentProps}
 				>
 					<SessionPreviewCardAdapter
-						// A cloud session's PRs open on the web, as in its quick details, and so
-						// does every PR while no PR view (tab or right-sidebar tab) is on.
-						onOpenPR={session.cloud || !prsOpenInApp ? undefined : (url, section) => {
+						// A local session's PRs open in the app, as in its quick details; a cloud
+						// session's on the web.
+						onOpenPR={session.cloud ? undefined : (url, section) => {
 							openPR(sessionUiKey(session.id, session.hostId), url, section);
 							preview.hide();
 							onOpen();
