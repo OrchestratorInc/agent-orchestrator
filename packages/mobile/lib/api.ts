@@ -174,9 +174,15 @@ export type ProjectInfo = {
 	name: string;
 	kind?: "single_repo" | "workspace" | "scratch";
 	sessionPrefix?: string;
+	/** The checkout's git origin URL (https or ssh). Cloud projects carry it in the list; a machine's only in the detail. */
+	repo?: string;
 };
 
 export type ProjectDetail = ProjectInfo & {
+	/** GitHub's current owner/name for a github.com repo, after any rename or transfer. */
+	canonicalRepo?: string;
+	/** GitHub's id-based picture for the canonical repo's owner. */
+	canonicalOwnerAvatarUrl?: string;
 	agent?: string;
 	config?: {
 		agentConfig?: { model?: string; mode?: string; effort?: string; permissions?: string };

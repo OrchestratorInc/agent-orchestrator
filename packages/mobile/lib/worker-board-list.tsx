@@ -135,6 +135,7 @@ function WorkerBoard({
 	archiveFooter = false,
 	onEmptyChange,
 	onScroll,
+	onScrollEnd,
 }: {
 	sessions: DashboardSession[];
 	/** Non-empty switches the board to a single flat "Search results" section. */
@@ -163,6 +164,11 @@ function WorkerBoard({
 	showMachine?: boolean;
 	/** The list's scroll, for what floats over it (the Android FAB's fold). */
 	onScroll?: ScrollViewProps["onScroll"];
+	/**
+	 * Where a scroll came to rest: a drag let go, its momentum spent, or iOS's
+	 * scroll to top. `onScroll` is throttled and can miss the last frame.
+	 */
+	onScrollEnd?: ScrollViewProps["onScroll"];
 	/**
 	 * Changes when the *set* of workers changes wholesale: another machine or
 	 * project filter. The board starts over on a new value (at its top, in the
@@ -626,11 +632,14 @@ function WorkerBoard({
 	// The header grows to the space left, so the empty state centres in it and
 	// Archive rests at the bottom; opened, its rows follow beneath.
 	const measuredHeader = ListHeaderComponent ? <View onLayout={measureHeader}>{ListHeaderComponent}</View> : ListHeaderComponent;
-	const header = archiveOnly ? (
-		<View style={styles.archiveOnly}>
+	// One container either way: moving the page's header into another parent
+	// when the board turns archive-only rebuilt everything in it (the machine
+	// chips, the orchestrator strip), which blanked and redrew them.
+	const header = ListHeaderComponent || archiveOnly ? (
+		<View style={archiveOnly ? styles.archiveOnly : undefined}>
 			{measuredHeader}
-			{ListEmptyComponent}
-			<ArchiveHeader count={archiveCount} open={archiveOpen} onToggle={toggleArchive} />
+			{archiveOnly ? ListEmptyComponent : null}
+			{archiveOnly ? <ArchiveHeader count={archiveCount} open={archiveOpen} onToggle={toggleArchive} /> : null}
 		</View>
 	) : measuredHeader;
 
@@ -663,6 +672,9 @@ function WorkerBoard({
 					onEndReachedThreshold={1.5}
 					onScroll={handleScroll}
 					scrollEventThrottle={16}
+					onScrollEndDrag={onScrollEnd}
+					onMomentumScrollEnd={onScrollEnd}
+					onScrollToTop={onScrollEnd}
 					viewabilityConfig={BOARD_ROW_VIEWABILITY}
 					onViewableItemsChanged={onViewableItemsChanged}
 				/>
