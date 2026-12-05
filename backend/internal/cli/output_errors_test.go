@@ -69,7 +69,7 @@ func TestJSONErrorForUsageMistakes(t *testing.T) {
 		"missing argument":   {"project", "get", "--json"},
 		"unknown flag":       {"project", "ls", "--json", "--nope"},
 		"flag before error":  {"--json", "project", "ls", "--nope"},
-		"command without it": {"report", "--json", "hello"},
+		"command without it": {"automation", "delete", "--json", "auto-1"},
 		"bare root":          {"--json"},
 		"command group":      {"project", "--json"},
 	} {
@@ -88,8 +88,8 @@ func TestJSONErrorForUsageMistakes(t *testing.T) {
 func TestUnsupportedJSONIsRefusedBeforeRunning(t *testing.T) {
 	setConfigEnv(t)
 	t.Setenv("AO_SESSION_ID", "proj-1")
-	_, err := runCLIForError(t, Deps{}, "report", "--json", "hello")
-	if err == nil || !strings.Contains(err.Error(), "ao report does not support --json yet") {
+	_, err := runCLIForError(t, Deps{}, "automation", "delete", "--json", "auto-1")
+	if err == nil || !strings.Contains(err.Error(), "ao automation delete does not support --json yet") {
 		t.Fatalf("err = %v", err)
 	}
 }
