@@ -312,6 +312,25 @@ describe("a Cloud PR's view", () => {
 			expect(pane.getAllByTestId("pr-tab-side-loading")).toHaveLength(2);
 		});
 
+		it.each([
+			["the summary read failed", () => {
+				cloudMock.listSessionPullRequests.mockImplementationOnce(async () => { throw new Error("control plane down"); });
+				cloudMock.listSessionPullRequests.mockImplementationOnce(async () => { throw new Error("control plane down"); });
+			}],
+			["the control plane doesn't list the PR", () => {
+				cloudMock.listSessionPullRequests.mockImplementationOnce(async () => ({ sessionId: "sess-1", pullRequests: [] }));
+			}],
+		])("says its description and comments are unavailable where the PR view is offered and %s", async (_case, arrange) => {
+			offering.features = ["pull-request.view"];
+			arrange();
+			const pane = renderFromFacts({ ci: "passing" });
+			expect(await within(pane.getByTestId("pr-description")).findByText("Couldn't load this PR's details.", {}, { timeout: 5000 })).toBeInTheDocument();
+			await userEvent.click(pane.getByRole("tab", { name: /Comments/ }));
+			expect(await pane.findAllByText("Couldn't load this PR's details.")).not.toHaveLength(0);
+			expect(pane.queryByText("Details load on the next sync.")).not.toBeInTheDocument();
+			expect(cloudMock.getPullRequestDetails).not.toHaveBeenCalled();
+		});
+
 		it("reads the PR's details once, when the control plane's summary comes, not first on the facts", async () => {
 			offering.features = ["pull-request.view"];
 			let answer: (value: unknown) => void = () => {};

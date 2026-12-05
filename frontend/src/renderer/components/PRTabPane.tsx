@@ -349,7 +349,10 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 	const cloudDetails = useCloudPRDetails(session.cloud ? { orgId: session.cloud.orgId, sessionId: session.id } : undefined, read.pr);
 	const pr = cloudDetails.pr;
 	const localDetailsFailed = usePRDetailsLoad(pr, session.id, hostId, !session.cloud);
-	const detailsFailed = session.cloud ? cloudDetails.failed : localDetailsFailed;
+	// A Cloud PR's details read waits for the control plane's row; a summary read
+	// that settled without one (it failed, or left this PR out) never brings them.
+	const cloudRowMissing = readSettled && read.pr !== undefined && read.pr.checksListed === undefined;
+	const detailsFailed = session.cloud ? cloudDetails.failed || cloudRowMissing : localDetailsFailed;
 	// Details that never come here: a Cloud control plane without the PR view.
 	const detailsUnsupported = Boolean(session.cloud) && !cloudDetails.offered;
 	const guest = session.cloud?.shared === true;
