@@ -440,12 +440,19 @@ describe("a Cloud PR's view where the control plane serves the PR view", () => {
 		expect(await within(pane.getByTestId("pr-description")).findByText("Couldn't load this PR's details.", {}, { timeout: 4000 })).toBeInTheDocument();
 	});
 
-	it("changes its state as its owner, from the state pill", async () => {
+	it("changes its state as its owner, from the state pill, and keeps it until GitHub's webhook says so", async () => {
+		// The control plane's list still has the old state until the webhook lands.
+		cloudMock.listSessionPullRequests.mockReset().mockResolvedValue({ sessionId: "sess-1", pullRequests: [cloudPR()] });
 		const pane = renderCloudPR(cloudPR());
+		await waitFor(() => expect(cloudMock.listSessionPullRequests).toHaveBeenCalled());
+		const reads = cloudMock.listSessionPullRequests.mock.calls.length;
 		await userEvent.click(pane.getByRole("button", { name: "Change the state of PR #7, now Open" }));
 		await userEvent.click(await screen.findByRole("menuitem", { name: "Convert to draft" }));
 		await waitFor(() => expect(cloudMock.changePullRequestState).toHaveBeenCalledWith("org-1", "sess-1", 7, PR_URL, "draft"));
 		await waitFor(() => expect(pane.getByTestId("pr-state")).toHaveTextContent("Draft"));
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(cloudMock.listSessionPullRequests).toHaveBeenCalledTimes(reads);
+		expect(pane.getByTestId("pr-state")).toHaveTextContent("Draft");
 	});
 
 	it("leaves a guest's pill a label: the owner changes it", () => {

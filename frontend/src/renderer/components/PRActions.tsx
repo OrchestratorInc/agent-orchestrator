@@ -276,7 +276,9 @@ function usePRStateChange(pr: SessionPRSummary, sessionId: string, hostId?: stri
 		onSuccess: (result) => {
 			onChanged?.();
 			if (result?.state) showState(result.state, result.stateChangedAt);
-			void refresh();
+			// A Cloud PR's list has the new state only once GitHub's webhook lands, and
+			// its scm.updated event refreshes it then; reading now would show the old one.
+			if (!cloud) void refresh();
 		},
 	});
 	/** Shows the PR's confirmed place in its merge queue, or that it left, before the next sync. */

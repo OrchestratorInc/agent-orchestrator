@@ -391,7 +391,8 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 			scroller.removeEventListener("scroll", clip);
 			resize?.disconnect();
 		};
-	}, [ready]);
+	// The strip and body mount later on a Cloud PR whose offering resolves after it.
+	}, [ready, detailsUnsupported]);
 	// Past the top, the tabs are stuck under the window's edge: the other tab starts at its own top.
 	const show = (next: string) => {
 		setSection(next as PRTabSection);
