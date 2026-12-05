@@ -250,6 +250,7 @@ type Service struct {
 	autoSpawns          autoSpawnBreaker
 	delivery            *deliverytelemetry.Recorder
 	agentEvents         ports.AgentEvents
+	ending              sync.Map
 	logger              *slog.Logger
 	backgroundContext   context.Context
 	agentReadiness      ports.AgentReadinessProvider

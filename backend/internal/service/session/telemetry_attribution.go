@@ -70,13 +70,19 @@ func (s *Service) RecordUserMessage(ctx context.Context, id domain.SessionID, is
 
 // liveSessionBeforeEnd returns the record of a session that is about to be
 // ended, or ok=false when it is unknown or already terminated (so a repeated
-// kill reports nothing).
+// kill reports nothing). One request per session holds the claim until
+// recordKillOutcome, and it is taken before the read, so of two overlapping
+// kills only one can report the end.
 func (s *Service) liveSessionBeforeEnd(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool) {
 	if s.delivery == nil || s.store == nil {
 		return domain.SessionRecord{}, false
 	}
+	if _, busy := s.ending.LoadOrStore(id, struct{}{}); busy {
+		return domain.SessionRecord{}, false
+	}
 	rec, ok, err := s.store.GetSession(ctx, id)
 	if err != nil || !ok || rec.IsTerminated {
+		s.ending.Delete(id)
 		return domain.SessionRecord{}, false
 	}
 	return rec, true
@@ -101,7 +107,11 @@ func (s *Service) recordKilled(ctx context.Context, before domain.SessionRecord,
 // is never reported here. Nor is a request that found another kill running:
 // that kill ends the session and reports it.
 func (s *Service) recordKillOutcome(ctx context.Context, before domain.SessionRecord, live bool, killErr error) {
-	if !live || errors.Is(killErr, sessionmanager.ErrOperationInProgress) {
+	if !live {
+		return
+	}
+	defer s.ending.Delete(before.ID)
+	if errors.Is(killErr, sessionmanager.ErrOperationInProgress) {
 		return
 	}
 	if killErr != nil {
