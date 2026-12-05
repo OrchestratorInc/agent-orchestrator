@@ -1,8 +1,10 @@
 // @vitest-environment node
+import type { ChildProcess } from "node:child_process";
+import { EventEmitter } from "node:events";
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	AGY_OAUTH_CLIENT_ID,
 	agySignInDocument,
@@ -12,6 +14,7 @@ import {
 	findCodexAuthFile,
 	firstExecutable,
 	readClaudeOAuthTokenFromDir,
+	resolveViaLoginShell,
 } from "./provider-auth-flow";
 
 // firstExecutable is the core of the GUI-launched-app PATH fix: it must locate an
@@ -203,5 +206,41 @@ describe("findCodexAuthFile", () => {
 	it("returns null when no auth.json exists", async () => {
 		const home = await tempDir();
 		expect(await findCodexAuthFile(home)).toBeNull();
+	});
+});
+
+describe("resolveViaLoginShell", () => {
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
+	function shellDouble() {
+		const stdout = new EventEmitter();
+		const child = Object.assign(new EventEmitter(), { pid: 4242, stdout, kill: vi.fn() }) as unknown as ChildProcess;
+		return { child, stdout, spawnProcess: vi.fn(() => child), killProcess: vi.fn() };
+	}
+
+	it("runs the interactive shell detached and kills its process group on timeout", async () => {
+		vi.useFakeTimers();
+		const { spawnProcess, killProcess } = shellDouble();
+		const result = resolveViaLoginShell("codex", { spawnProcess, killProcess, platform: "linux" });
+		expect(spawnProcess).toHaveBeenCalledWith(
+			expect.any(String),
+			["-lic", "command -v codex 2>/dev/null"],
+			expect.objectContaining({ detached: true }),
+		);
+		vi.advanceTimersByTime(4000);
+
+		await expect(result).resolves.toBeNull();
+		expect(killProcess).toHaveBeenCalledWith(-4242, "SIGKILL");
+	});
+
+	it("returns the absolute path printed after profile output", async () => {
+		const { child, stdout, spawnProcess } = shellDouble();
+		const result = resolveViaLoginShell("codex", { spawnProcess, platform: "linux" });
+		stdout.emit("data", Buffer.from("Welcome back\n/home/me/.nvm/bin/codex\n"));
+		child.emit("exit", 0, null);
+
+		await expect(result).resolves.toBe("/home/me/.nvm/bin/codex");
 	});
 });
