@@ -19,6 +19,7 @@ const NOTIFICATIONS_ICON = toolbarIcon({ ios: "bell", android: "notifications" }
 // the bar's other items: SF Symbols' arrow.triangle.pull is a merge arrow, not
 // a pull request.
 const PULL_REQUESTS_ICON = PULL_REQUEST_GLYPH;
+const MENU_ICON = toolbarIcon({ ios: "line.3.horizontal", android: "menu" });
 
 export type BoardHeaderItemsProps = {
 	unread: number;
@@ -38,6 +39,16 @@ export type BoardHeaderItemsProps = {
 	onAdd?: () => void;
 	/** What the "+" does, for VoiceOver. */
 	addLabel?: string;
+	/**
+	 * Opens the board's sidebar (BoardSidebar), which holds Pull Requests,
+	 * Notifications and Settings: a menu button leads the bar, and those three
+	 * leave it.
+	 */
+	onMenu?: () => void;
+	/** Unread notifications, dotted on the menu button while Notifications is behind it. */
+	menuBadge?: number;
+	/** Opens the page's search: a search button ends the bar. */
+	onSearch?: () => void;
 };
 
 /**
@@ -54,7 +65,7 @@ export type BoardHeaderItemsProps = {
  * Memoised on what it shows: the tabs re-render on every poll, and each new
  * toolbar element would register the header's options again.
  */
-export function BoardHeaderItems({ unread, notifications = true, filter = null, onAdd, addLabel = "Add" }: BoardHeaderItemsProps) {
+export function BoardHeaderItems({ unread, notifications = true, filter = null, onAdd, addLabel = "Add", onMenu, menuBadge = 0, onSearch }: BoardHeaderItemsProps) {
 	const router = useRouter();
 	const t = useTheme();
 	const ios = Platform.OS === "ios";
@@ -63,16 +74,23 @@ export function BoardHeaderItems({ unread, notifications = true, filter = null, 
 	// Android's top app bar already tints them with the filter.
 	const ink = ios ? t.textPrimary : undefined;
 	const leading = useMemo(() => (
-		ios && filter ? <Stack.Toolbar placement="left">{filter}</Stack.Toolbar> : null
-	), [filter, ios]);
+		onMenu ? (
+			<Stack.Toolbar placement="left">
+				<Stack.Toolbar.Button icon={MENU_ICON} tintColor={ink} hidesSharedBackground accessibilityLabel={menuBadge > 0 ? `Menu, ${menuBadge} unread notifications` : "Menu"} onPress={onMenu}>
+					{menuBadge > 0 ? <Stack.Toolbar.Badge>{menuBadge > MAX_BADGE ? `${MAX_BADGE}+` : String(menuBadge)}</Stack.Toolbar.Badge> : null}
+				</Stack.Toolbar.Button>
+				{ios && filter ? filter : null}
+			</Stack.Toolbar>
+		) : ios && filter ? <Stack.Toolbar placement="left">{filter}</Stack.Toolbar> : null
+	), [filter, ink, ios, menuBadge, onMenu]);
 	const trailing = useMemo(() => (
 		<Stack.Toolbar placement="right">
 			{!ios ? filter : null}
-			<Stack.Toolbar.Button icon={SETTINGS_ICON} tintColor={ink} hidesSharedBackground accessibilityLabel="Settings" onPress={() => router.navigate("/settings")} />
-			{notifications ? (
+			{onMenu ? null : <Stack.Toolbar.Button icon={SETTINGS_ICON} tintColor={ink} hidesSharedBackground accessibilityLabel="Settings" onPress={() => router.navigate("/settings")} />}
+			{notifications && !onMenu ? (
 				<Stack.Toolbar.Button icon={PULL_REQUESTS_ICON} iconRenderingMode="template" tintColor={ink} hidesSharedBackground accessibilityLabel="Pull Requests" onPress={() => router.navigate("/prs")} />
 			) : null}
-			{notifications ? (
+			{notifications && !onMenu ? (
 				<Stack.Toolbar.Button
 					icon={NOTIFICATIONS_ICON}
 					tintColor={ink}
@@ -86,9 +104,10 @@ export function BoardHeaderItems({ unread, notifications = true, filter = null, 
 					{unread > 0 ? <Stack.Toolbar.Badge>{unread > MAX_BADGE ? `${MAX_BADGE}+` : String(unread)}</Stack.Toolbar.Badge> : null}
 				</Stack.Toolbar.Button>
 			) : null}
+			{onSearch ? <Stack.Toolbar.Button icon={toolbarIcon("search")} tintColor={ink} hidesSharedBackground accessibilityLabel="Search" onPress={onSearch} /> : null}
 			{onAdd ? <Stack.Toolbar.Button icon={toolbarIcon("add")} accessibilityLabel={addLabel} onPress={onAdd} /> : null}
 		</Stack.Toolbar>
-	), [addLabel, filter, ink, ios, notifications, onAdd, router, unread]);
+	), [addLabel, filter, ink, ios, notifications, onAdd, onMenu, onSearch, router, unread]);
 	return (
 		<>
 			{leading}

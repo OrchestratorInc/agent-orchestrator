@@ -7,6 +7,9 @@ import type { HostSnapshot } from "./otherHosts";
 const fixtures = vi.hoisted(() => {
 	const push = vi.fn(), navigate = vi.fn();
 	return {
+		/** The screen's header options, as it set them last. */
+		options: {} as Record<string, unknown>,
+		openSidebar: vi.fn(),
 		platform: "ios",
 		headerHeight: 155,
 		hostStates: [] as HostSnapshot[],
@@ -34,6 +37,7 @@ vi.mock("expo-router", async () => {
 	const host = (name: string) => ({ children, ...props }: { children?: React.ReactNode }) => React.createElement(name, props, children);
 	return {
 		useRouter: () => fixtures.router,
+		useNavigation: () => ({ setOptions: (options: Record<string, unknown>) => { fixtures.options = { ...fixtures.options, ...options }; } }),
 		// Focused for the whole of a test: the effect runs once, as on mount.
 		useFocusEffect: (effect: () => void | (() => void)) => React.useEffect(effect, [effect]),
 		Stack: {
@@ -123,13 +127,17 @@ vi.mock("./largeTitle", async () => {
 			: { header: null, edge: null, onScroll, topInset: 0, accessory: options?.accessory ?? null },
 	};
 });
+vi.mock("./BoardSidebar", () => ({ useBoardSidebar: () => ({ open: fixtures.openSidebar, close: () => {} }) }));
+vi.mock("./WorkerSearchField", () => ({ WorkerSearchField: "WorkerSearchField" }));
+vi.mock("./stackScreenOptions", () => ({ SYSTEM_GLASS_HEADER: false }));
+vi.mock("./WorkerProjectTitle", () => ({ WorkerProjectTitle: "WorkerProjectTitle", workerBoardTitle: (_options: unknown, projectId: string) => projectId === "all" ? "All" : projectId }));
 vi.mock("./RouteErrorBoundary", () => ({ RouteErrorBoundary: () => null }));
 
 import { startNewTask } from "./newTaskAction";
 import FleetScreen from "../app/(tabs)/(workers)/index";
 import { WorkerBoardList } from "./worker-board-list";
 import { WorkerEnvironmentFilter } from "./worker-environment-filter";
-import { ALL_WORKER_ENVIRONMENTS } from "./worker-controls";
+import { ALL_WORKER_ENVIRONMENTS, workerProjectOptions } from "./worker-controls";
 
 let renderer: ReactTestRenderer;
 
@@ -200,6 +208,8 @@ function project(id: string, name: string, hostId: string, hostName: string): Ho
 }
 
 beforeEach(() => {
+	fixtures.options = {};
+	fixtures.openSidebar.mockReset();
 	fixtures.platform = "ios";
 	fixtures.configured = true;
 	fixtures.connection = "open";
@@ -222,94 +232,110 @@ beforeEach(() => {
 });
 afterEach(() => { act(() => renderer?.unmount()); vi.unstubAllGlobals(); });
 
-describe("Workers header", () => {
-	function headerButtons() {
-		return toolbar("right")!.findAllByType("StackToolbarButton" as never);
-	}
+/** The menu button leading the bar, which opens the board's sidebar. */
+function menuButton(): ReactTestInstance {
+	return toolbar("left")!.findAllByType("StackToolbarButton" as never).find((node) => String(node.props.accessibilityLabel).startsWith("Menu"))!;
+}
+/** iOS's project filter: the bar's centred title, a menu of projects (WorkerProjectTitle). */
+function projectTitle(): { props: { projects: never; environmentId: string; projectId: string; onSelectProject(id: string): void } } {
+	const title = fixtures.options.headerTitle;
+	if (typeof title !== "function") throw new Error("No title menu in the header");
+	return (title as () => { props: never })() as never;
+}
+/** The project choices and which is on: the title's on iOS, the header menu's on Android. */
+function projectChoices(): [string, boolean][] {
+	if (fixtures.platform === "android") return choices(filterMenu()).map((node) => [node.props.children, Boolean(node.props.isOn)]);
+	const title = projectTitle();
+	return workerProjectOptions(title.props.projects, title.props.environmentId).map((option) => [option.label, option.id === title.props.projectId]);
+}
+function chooseProject(label: string) {
+	if (fixtures.platform === "android") { choose(filterMenu(), label); return; }
+	const title = projectTitle();
+	const option = workerProjectOptions(title.props.projects, title.props.environmentId).find((item) => item.label === label);
+	if (!option) throw new Error(`No "${label}" project`);
+	act(() => title.props.onSelectProject(option.id));
+}
 
-	// The header is the native bar's: its title comes from the tab's stack, and
-	// its actions are bar items the page declares, not a row drawn in the page.
-	it("declares Settings, Pull Requests and Notifications as trailing header items", () => {
+describe("Workers header", () => {
+	// Pull Requests, Notifications and Settings live in the sidebar behind the
+	// menu button, which leads the bar; the bar's trailing side carries none of them.
+	it("leads the bar with the menu button, which opens the sidebar, and ends it with search", () => {
 		act(() => { renderer = create(<FleetScreen />); });
-		const [settings, prs, notifications] = headerButtons();
-		expect([settings, prs, notifications].map((button) => button.props.accessibilityLabel)).toEqual(["Settings", "Pull Requests", "Notifications"]);
-		act(() => prs.props.onPress());
-		expect(fixtures.navigate).toHaveBeenCalledWith("/prs");
-		expect(notifications.findAllByType("StackToolbarBadge" as never)).toHaveLength(0);
-		act(() => settings.props.onPress());
-		expect(fixtures.navigate).toHaveBeenCalledWith("/settings");
-		act(() => notifications.props.onPress());
-		expect(fixtures.navigate).toHaveBeenCalledWith("/notifications");
+		expect(menuButton().props.accessibilityLabel).toBe("Menu");
+		expect(toolbar("right")!.findAllByType("StackToolbarButton" as never).map((node) => node.props.accessibilityLabel)).toEqual(["Search"]);
+		act(() => menuButton().props.onPress());
+		expect(fixtures.openSidebar).toHaveBeenCalledTimes(1);
 	});
 
-	it("badges Notifications with the unread count across machines", () => {
+	// The header's search opens a field over the rows; the board narrows to what is typed.
+	it("searches the board from the header's search button", () => {
+		act(() => { renderer = create(<FleetScreen />); });
+		expect(renderer.root.findAllByType("WorkerSearchField" as never)).toHaveLength(0);
+		const search = toolbar("right")!.findAllByType("StackToolbarButton" as never).find((node) => node.props.accessibilityLabel === "Search")!;
+		act(() => search.props.onPress());
+		const field = () => renderer.root.findByType("WorkerSearchField" as never);
+		act(() => field().props.onQuery("flaky"));
+		expect(renderer.root.findByType(WorkerBoardList).props.query).toBe("flaky");
+		// Open, the bar drops its search button; Cancel clears the query and puts the field away.
+		expect(toolbar("right")!.findAllByType("StackToolbarButton" as never)).toHaveLength(0);
+		act(() => field().props.onCancel());
+		expect(renderer.root.findAllByType("WorkerSearchField" as never)).toHaveLength(0);
+		expect(renderer.root.findByType(WorkerBoardList).props.query).toBe("");
+	});
+
+	it("badges the menu button with the unread count across machines, and hands it to the sidebar", () => {
 		fixtures.hostStates = fixtures.hostStates.map((host) => ({ ...host, notificationsUnread: 2 }));
 		act(() => { renderer = create(<FleetScreen />); });
-		const notifications = headerButtons()[2];
-		expect(notifications.props.accessibilityLabel).toBe("Notifications, 4 unread");
-		expect(notifications.findByType("StackToolbarBadge" as never).props.children).toBe("4");
+		expect(menuButton().props.accessibilityLabel).toBe("Menu, 4 unread notifications");
+		expect(menuButton().findByType("StackToolbarBadge" as never).props.children).toBe("4");
 	});
 
-	// Android's toolbar reads the badge after the label, so the count is said once.
-	it("leaves the count to the badge on Android", () => {
+	it("leads the Android bar with the menu button too", () => {
 		fixtures.platform = "android";
 		fixtures.hostStates = fixtures.hostStates.map((host) => ({ ...host, notificationsUnread: 2 }));
 		act(() => { renderer = create(<FleetScreen />); });
-		const notifications = renderer.root.findAllByType("StackToolbarButton" as never).find((node) => node.props.icon === "bell")!;
-		expect(notifications.props.accessibilityLabel).toBe("Unread notifications");
-		expect(notifications.findByType("StackToolbarBadge" as never).props.children).toBe("4");
+		expect(menuButton().props.icon).toBe("line.3.horizontal");
+		expect(menuButton().findByType("StackToolbarBadge" as never).props.children).toBe("4");
 	});
 
-	// Settings is where pairing starts, so an unpaired board still offers it, and
-	// there is nothing yet to search, filter or spawn.
-	it("keeps Settings alone in the header before a machine is paired", () => {
+	// Settings is where pairing starts, so an unpaired board still offers the
+	// sidebar, which then holds Settings alone; there is nothing yet to filter or spawn.
+	it("keeps the menu, with Settings alone behind it, before a machine is paired", () => {
 		fixtures.configured = false;
 		fixtures.hostStates = [];
 		act(() => { renderer = create(<FleetScreen />); });
 		expect(renderer.root.findByType("UnpairedState" as never)).toBeTruthy();
 		// An account that only used Cloud is unpaired once its session expires: the banner still says so.
 		expect(renderer.root.findAllByType("AccountExpiredBanner" as never)).toHaveLength(1);
-		expect(headerButtons().map((button) => button.props.accessibilityLabel)).toEqual(["Settings"]);
-		expect(toolbar("left")).toBeUndefined();
+		expect(menuButton()).toBeTruthy();
+		expect(toolbar("right")!.findAllByType("StackToolbarButton" as never)).toHaveLength(0);
+		expect(fixtures.options.headerTitle).toBe("Workers");
 		expect(renderer.root.findAllByType("StackSearchBar" as never)).toHaveLength(0);
 	});
-
 });
 
-describe("Workers filter menu", () => {
-	// iOS leads the bar with the filter, across from the actions. It holds the
-	// projects alone: machines are the chip row's.
-	it("leads the iOS bar with the project choices, the current one checked, and no machines", () => {
+describe("Workers project filter", () => {
+	// iOS names the scope in the large title, "All" or a project, and the title
+	// opens the projects alone: machines are the chip row's.
+	it("centres the project filter in the iOS bar as its title, with no filter menu", () => {
 		fixtures.projects = [project("ao", "AO", "mac", "Mac"), project("game", "Game", "windows", "Windows")];
 		act(() => { renderer = create(<FleetScreen />); });
-		expect(filterMenu().props.accessibilityLabel).toBe("Filter workers");
-		expect(filterMenu().findAllByType("StackToolbarMenu" as never).flatMap((node) => node.props.title ? [node.props.title] : [])).toEqual(["Project"]);
-		expect(choices(filterMenu()).map((node) => [node.props.children, node.props.isOn])).toEqual([
-			["All projects", true],
-			["AO · Mac", false],
-			["Game · Windows", false],
-		]);
-		expect(JSON.stringify(choices(filterMenu()).map((node) => node.props.children))).not.toMatch(/All machines/);
+		expect(fixtures.options).toMatchObject({ headerLargeTitleEnabled: false, headerTitleAlign: "center" });
+		expect(projectTitle().props.projectId).toBe("all");
+		expect(renderer.root.findAllByType("StackToolbarMenu" as never)).toHaveLength(0);
+		expect(projectChoices()).toEqual([["All projects", true], ["AO · Mac", false], ["Game · Windows", false]]);
+		expect(JSON.stringify(projectChoices())).not.toMatch(/All machines/);
+		chooseProject("Game · Windows");
+		expect(projectTitle().props.projectId).not.toBe("all");
+		expect(projectChoices().find(([, on]) => on)?.[0]).toBe("Game · Windows");
 	});
 
-	// The state is in the glyph, not in colour alone; a chosen machine is the
-	// chips' to show, not the filter's.
-	it("fills the iOS filter symbol once a project filters the board", () => {
-		fixtures.projects = [project("ao", "AO", "mac", "Mac"), project("game", "Game", "windows", "Windows")];
-		act(() => { renderer = create(<FleetScreen />); });
-		chooseMachine("Windows");
-		expect(filterMenu().props.icon).toBe("line.3.horizontal.decrease.circle");
-		choose(filterMenu(), "Game");
-		expect(filterMenu().props).toMatchObject({ icon: "line.3.horizontal.decrease.circle.fill", accessibilityLabel: "Filter workers, filtered to Game" });
-		expect(filterMenu().findAllByType("StackToolbarBadge" as never)).toHaveLength(0);
-	});
-
-	// Android's top app bar has no leading actions, and badges a filtered board.
-	it("heads the Android bar's trailing actions and badges a project-filtered board", () => {
+	// Android's large title is the bar's own, so the filter stays a header menu
+	// there, trailing, and badges a filtered board.
+	it("keeps the Android filter as the bar's trailing menu and badges a project-filtered board", () => {
 		fixtures.platform = "android";
 		fixtures.projects = [project("ao", "AO", "mac", "Mac"), project("web", "Web", "mac", "Mac")];
 		act(() => { renderer = create(<FleetScreen />); });
-		expect(toolbar("left")).toBeUndefined();
 		expect(toolbar("right")!.props.children[0].props.accessibilityLabel).toBe("Filter workers");
 		expect(filterMenu().findAllByType("StackToolbarBadge" as never)).toHaveLength(0);
 		choose(filterMenu(), "AO");
@@ -323,6 +349,7 @@ describe("Workers filter menu", () => {
 		fixtures.projects = [project("ao", "AO", "mac", "Mac")];
 		act(() => { renderer = create(<FleetScreen />); });
 		expect(renderer.root.findAllByType("StackToolbarMenu" as never)).toHaveLength(0);
+		expect(projectChoices()).toEqual([["All projects", true], ["AO", false]]);
 		expect(renderer.root.findAllByType(WorkerEnvironmentFilter)).toHaveLength(1);
 	});
 
@@ -334,13 +361,11 @@ describe("Workers filter menu", () => {
 		act(() => { renderer = create(<FleetScreen />); });
 		const line = () => renderer.root.findByType("FreshnessLine" as never);
 		expect(line().props.hostId).toBeUndefined();
-		choose(filterMenu(), "Game · Windows");
+		chooseProject("Game · Windows");
 		expect(selectedEnvironment()).toBe("All machines");
 		expect(line().props.hostId).toBe("windows");
 	});
 
-	// Android's title is in the bar, whose frost dimmed a line placed right under
-	// it; the chips draw above the frost, so there the line goes beneath them.
 	// Android's bar frost washed out a line placed in the page whenever nothing
 	// (the machine chips) came first: there it is the title's accessory, pinned
 	// under the bar. On iOS it sits under the large title, above the chips.
@@ -360,8 +385,6 @@ describe("Workers filter menu", () => {
 			act(() => { renderer = create(<FleetScreen />); });
 			expect(pinned()).toHaveLength(1);
 			expect(inList()).toHaveLength(0);
-			// The default (lifted) frost: its tail comes up only once the list moves.
-			expect(renderer.root.findByType("LargeTitleEdge" as never).props.backdrop).toBeUndefined();
 			act(() => renderer.unmount());
 		}
 		act(() => { renderer = create(<FleetScreen />); });
@@ -382,44 +405,42 @@ describe("Workers filter menu", () => {
 	it("scopes the project choices to the chosen machine and drops one it does not have", () => {
 		fixtures.projects = [project("ao", "AO", "mac", "Mac"), project("game", "Game", "windows", "Windows")];
 		act(() => { renderer = create(<FleetScreen />); });
-		choose(filterMenu(), "Game · Windows");
-		expect(choices(filterMenu()).find((node) => node.props.isOn)?.props.children).toBe("Game · Windows");
+		chooseProject("Game · Windows");
+		expect(projectChoices().find(([, on]) => on)?.[0]).toBe("Game · Windows");
 		chooseMachine("Mac");
 		expect(selectedEnvironment()).toBe("Mac");
-		expect(choices(filterMenu()).map((node) => node.props.children)).toEqual(["All projects", "AO"]);
+		expect(projectChoices()).toEqual([["All projects", true], ["AO", false]]);
 	});
 
-	// Rebuilding the menu re-registers the header, which can close it under the
+	// Rebuilding the header re-registers it, which can close a menu under the
 	// finger, so a poll that changes only machine state leaves it alone.
 	it("keeps the header items across polls that change only machine state", () => {
 		fixtures.projects = [project("ao", "AO", "mac", "Mac"), project("game", "Game", "windows", "Windows")];
 		act(() => { renderer = create(<FleetScreen />); });
-		const menu = toolbar("left")!.props.children;
+		const leading = toolbar("left")!.props;
 		const trailing = toolbar("right")!.props;
 		fixtures.hostStates = fixtures.hostStates.map((host) => ({ ...host, lastSyncAt: host.lastSyncAt + 8_000, sessions: [...host.sessions] }));
 		act(() => renderer.update(<FleetScreen />));
-		expect(toolbar("left")!.props.children).toBe(menu);
+		expect(toolbar("left")!.props).toBe(leading);
 		expect(toolbar("right")!.props).toBe(trailing);
 	});
 });
 
 describe("Workers spawn action", () => {
-	// iOS has no floating action button: the create action ends the header.
-	// New task is the tab bar's own round button on iOS; the board keeps
-	// settings and alerts in its header, and hands the button its own filters.
+	// New task is the tab bar's own round button; the board hands it its own filters.
 	it("starts a task from the tab bar's button on the board's own filters", () => {
 		act(() => { renderer = create(<FleetScreen />); });
-		expect(toolbar("right")!.findAllByType("StackToolbarButton" as never).map((node) => node.props.accessibilityLabel)).toEqual(["Settings", "Pull Requests", "Notifications"]);
 		act(() => startNewTask(() => fixtures.push("/spawn")));
 		expect(fixtures.push).toHaveBeenCalledWith({ pathname: "/spawn", params: { hostId: "mac" } });
 	});
 
 	// Android lays its header out as iOS does: New task is the board bar's
-	// round button, and Settings and Pull Requests open from the header.
-	it("keeps Settings and Pull Requests in the Android header, and floats no button", () => {
+	// round button, and the menu button opens the sidebar.
+	it("leads the Android header with the menu, and floats no button", () => {
 		fixtures.platform = "android";
 		act(() => { renderer = create(<FleetScreen />); });
-		expect(toolbar("right")!.findAllByType("StackToolbarButton" as never).map((node) => node.props.accessibilityLabel)).toEqual(["Settings", "Pull Requests", "Notifications"]);
+		expect(menuButton()).toBeTruthy();
+		expect(toolbar("right")!.findAllByType("StackToolbarButton" as never).map((node) => node.props.accessibilityLabel)).toEqual(["Search"]);
 		act(() => startNewTask(() => fixtures.push("/spawn")));
 		expect(fixtures.push).toHaveBeenCalledWith({ pathname: "/spawn", params: { hostId: "mac" } });
 	});
@@ -443,7 +464,7 @@ describe("Workers spawn action", () => {
 	it("carries the project filter into the spawn sheet", () => {
 		fixtures.projects = [project("ao", "AO", "mac", "Mac"), project("game", "Game", "windows", "Windows")];
 		act(() => { renderer = create(<FleetScreen />); });
-		choose(filterMenu(), "Game · Windows");
+		chooseProject("Game · Windows");
 		act(() => startNewTask(() => fixtures.push("/spawn")));
 		expect(fixtures.push).toHaveBeenCalledWith({ pathname: "/spawn", params: { hostId: "windows", projectId: "game" } });
 	});
