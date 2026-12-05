@@ -352,11 +352,11 @@ function TitlebarCluster() {
 			</span>
 			<div className="flex items-center">
 				<div className="overflow-hidden">
-					<span className="inline-flex select-none items-center gap-1.5 translate-y-0.5 whitespace-nowrap text-base font-semibold leading-tight tracking-tight-lg text-foreground">
+					<span className="flex w-max select-none items-center gap-1.5 whitespace-nowrap text-base font-semibold leading-tight tracking-tight-lg text-foreground">
 						<span className="inline-flex min-w-0">
 							<span className="inline-flex min-w-0 items-center gap-1.5">
-								<AOMascot className="h-5.5 w-5.5 shrink-0" />
-								<span className="min-w-0 truncate">Orchestrator</span>
+								<AOMascot className="h-5.5 w-5.5 shrink-0 -translate-y-[1.5px]" />
+								<span className="min-w-0 truncate -translate-y-px">Orchestrator</span>
 							</span>
 						</span>
 					</span>
@@ -643,7 +643,7 @@ function PreviewSessionRow({ session, now, index }: { session: PreviewSidebarSes
 				<div className="relative z-[1] flex min-w-0 flex-1">
 					<button type="button" tabIndex={-1} className="flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-lg py-0 pl-1.5 text-left text-sm pr-[36px]">
 						<span className="relative z-[1] inline-flex shrink-0 items-center justify-center px-1.5">
-							<span className={cn("size-2 rounded-full transition-colors duration-300", dot.className, dot.breathe && "animate-status-pulse")} />
+							<span className={cn("size-2 rounded-full transition-colors duration-slow", dot.className, dot.breathe && "animate-status-pulse")} />
 						</span>
 						<span className="flex min-w-0 flex-1 items-center gap-1.5">
 							<span className={cn("min-w-0 flex-1 truncate", session.active ? "text-foreground" : "text-muted-foreground")}>{session.title}</span>
@@ -1294,7 +1294,7 @@ function AgentPickerMenus({ agents, selectedId }: { agents: Array<{ id: string; 
 								transition={ROW_SPRING}
 							>
 								<div
-									className={cn(MENU_ROW_CLASS, "gap-2.5 transition-opacity duration-300", agent.dimmed && "opacity-50")}
+									className={cn(MENU_ROW_CLASS, "gap-2.5 transition-opacity duration-slow", agent.dimmed && "opacity-50")}
 									data-highlighted={agent.id === selectedId ? "" : undefined}
 								>
 									<AgentAvatar provider={agent.id} decorative className="size-icon-base shrink-0 mr-2 size-3.5" />

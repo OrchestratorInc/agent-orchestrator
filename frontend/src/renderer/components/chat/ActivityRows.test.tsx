@@ -1,4 +1,4 @@
-import { render as rtlRender } from "@testing-library/react";
+import { fireEvent, render as rtlRender } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { ReactElement } from "react";
 import { ActivityRow } from "./ChatTimelineItems";
@@ -26,6 +26,26 @@ function activity(overrides: Partial<ConversationActivity>): ConversationActivit
 }
 
 describe("step rows", () => {
+	it("opens a folded row when an earlier call in it has output, even if the last has none", () => {
+		const first = activity({ id: "a1", summary: "npm test", detail: { command: "npm test", output: "2 passed", exitCode: 0 } });
+		const last = activity({ id: "a2", sequence: 2, summary: "npm test", detail: { command: "npm test", exitCode: 0 } });
+		const { container } = render(<ActivityRow activity={last} repeats={[first]} />);
+		const row = container.querySelector("button[aria-expanded]");
+		expect(row).not.toBeNull();
+		expect(row).not.toBeDisabled();
+	});
+
+	it("opens a command known only from its backticked title onto the whole command", () => {
+		const command = "npm run build -- --filter=@ao/frontend --filter=@ao/shared --verbose --no-cache";
+		const { container } = render(<ActivityRow activity={activity({ summary: `\`${command}\``, detail: {} })} />);
+		const row = container.querySelector("button[aria-expanded]") as HTMLButtonElement | null;
+		expect(row).not.toBeNull();
+		expect(row).not.toBeDisabled();
+		fireEvent.click(row!);
+		expect(row).toHaveAttribute("aria-expanded", "true");
+		expect(container.textContent).toContain(command);
+	});
+
 	it("marks another agent's tool by its kind, and keeps the question mark for questions", () => {
 		const edit = render(<ActivityRow activity={activity({ activityKind: "mcp_tool", summary: "Edit a.ts", detail: { protocol: "acp", toolKind: "edit", input: {} } } as Partial<ConversationActivity>)} />);
 		expect(edit.container.querySelector(".icon-file-pen")).not.toBeNull();

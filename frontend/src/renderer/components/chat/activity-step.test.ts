@@ -487,6 +487,7 @@ describe("isFileStepCommand", () => {
 			"echo hi > notes.md",
 			"sed -i 's/a/b/' a.ts",
 			"/bin/zsh -lc 'cat a.ts'",
+			"fd -e png assets",
 		]) {
 			expect(isFileStepCommand(command), command).toBe(true);
 		}
@@ -494,6 +495,8 @@ describe("isFileStepCommand", () => {
 
 	it("shows anything else as the command", () => {
 		for (const command of [
+			"fd . -x rm -f",
+			"fdfind -e log --exec-batch rm",
 			"npm run typecheck",
 			"node --version",
 			"git status --short",
@@ -503,6 +506,9 @@ describe("isFileStepCommand", () => {
 			"grep TODO src | python3 -c 'print(1)'",
 			"find src -type f | sort",
 			"find . -name '*.log' -delete",
+			// xargs runs a program of its own, which can delete or edit what was found.
+			"find . -name '*.log' | xargs rm -f",
+			"grep -rl foo . | xargs sed -i 's/a/b/'",
 			"for f in a.ts b.ts; do cat -n \"$f\"; done",
 			"cat $(git ls-files)",
 			"echo hi",

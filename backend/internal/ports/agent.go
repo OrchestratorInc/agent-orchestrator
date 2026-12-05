@@ -796,6 +796,10 @@ type PromptReadinessHints struct {
 	// contiguous run in raw output. Runtimes without a rendered view for the
 	// handle fall back to raw output.
 	RenderedScreen bool
+	// MatchRenderedScreen lets a reviewer recognize a structured prompt footer.
+	// It receives the reviewer ID and an ANSI-stripped rendered frame, never raw output or scrollback
+	// alone, and replaces Patterns as the readiness test when set.
+	MatchRenderedScreen func(reviewerID, screen string) bool
 	// BlockingPatterns hold readiness while any of them is visible, for startup
 	// dialogs that also show a ready marker. If one is still visible when
 	// Timeout elapses, delivery is abandoned instead of typed into the dialog.

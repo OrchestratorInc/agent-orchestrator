@@ -57,10 +57,26 @@ export interface CommandStep {
 const GENERIC_STEP: CommandStep = { done: "Ran command", live: "Running command", icon: "run" };
 
 /**
+ * Parsed once per activity: the timeline re-renders about once a second during a
+ * turn, and a run's rows, its header mark and its folding all ask for the same step.
+ * A new revision of an activity is a new object, so a cached step never goes stale.
+ */
+const commandSteps = new WeakMap<ConversationActivity, CommandStep>();
+
+export function activityCommandStep(activity: ConversationActivity): CommandStep {
+	let step = commandSteps.get(activity);
+	if (!step) {
+		step = describeActivityCommandStep(activity);
+		commandSteps.set(activity, step);
+	}
+	return step;
+}
+
+/**
  * The step a command activity shows. Codex reports a web search as a command with
  * no command line, only a summary, so that case is read from the summary.
  */
-export function activityCommandStep(activity: ConversationActivity): CommandStep {
+function describeActivityCommandStep(activity: ConversationActivity): CommandStep {
 	const command = ranCommand(activity.detail);
 	if (command) return withCommandTitle(describeCommandStep(command), command);
 
@@ -127,7 +143,7 @@ export function unwrapShellCommand(command: string): string {
 }
 
 /** Programs that only steer or narrate a file step: they neither make one nor stop one. */
-const FILE_STEP_NOISE = new Set(["cd", "pushd", "popd", "export", "set", "unset", "true", ":", "echo", "printf", "pwd", "wc", "sort", "uniq", "cut", "tr", "xargs", "sleep"]);
+const FILE_STEP_NOISE = new Set(["cd", "pushd", "popd", "export", "set", "unset", "true", ":", "echo", "printf", "pwd", "wc", "sort", "uniq", "cut", "tr", "sleep"]);
 const FILE_STEP_READERS = new Set(["cat", "bat", "batcat", "nl", "less", "more", "tac", "head", "tail"]);
 const FILE_STEP_SEARCHERS = new Set(["grep", "egrep", "fgrep", "rgrep", "rg", "ag", "ack", "fd", "fdfind"]);
 /** Flags whose next word is a value, not the file or folder a reader or lister names. */
@@ -172,6 +188,8 @@ export function isFileStepCommand(command: string): boolean {
 				continue;
 			}
 			if (FILE_STEP_SEARCHERS.has(binary) || binary === "tee") {
+				// `fd -x rm` runs a command on each match: that is the step, not the search.
+				if ((binary === "fd" || binary === "fdfind") && args.some((arg) => /^(?:-x|-X|--exec|--exec-batch)(?:=|$)/.test(arg))) return false;
 				fileStep = true;
 				continue;
 			}

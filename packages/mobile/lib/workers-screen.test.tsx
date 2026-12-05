@@ -53,6 +53,8 @@ vi.mock("react-native", () => ({
 	Keyboard: { dismiss: vi.fn() }, StyleSheet: { create: (styles: object) => styles },
 }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }));
+// The board's expired-session banner is under test in AccountExpiredBanner.test.tsx.
+vi.mock("./AccountExpiredBanner", () => ({ AccountExpiredBanner: "AccountExpiredBanner" }));
 vi.mock("./haptics", () => ({ haptics: { tap: vi.fn(), select: fixtures.select } }));
 vi.mock("./icons", () => ({ Feather: "Feather" }));
 vi.mock("react-native-svg", () => ({ default: "Svg", Path: "Path", Rect: "Rect" }));
@@ -179,10 +181,16 @@ function session(id: string): DashboardSession {
 		createdAt: "2026-10-09T00:00:00Z", lastActivityAt: "2026-10-09T00:00:00Z",
 	};
 }
+// A machine's connection as the store publishes it: the reach the screen reads,
+// with the `connection` and `loading` derived from it.
+const CONNECTED = { reach: { phase: "connected", attempting: false }, connection: "open", loading: false } as const;
+const CONNECTING = { reach: { phase: "connecting", attempting: true }, connection: "connecting", loading: true } as const;
+const OFFLINE = { reach: { phase: "offline", attempting: false }, connection: "closed", loading: false } as const;
+const RETRYING = { reach: { phase: "offline", attempting: true }, connection: "closed", loading: false } as const;
 function snapshot(patch: Partial<HostSnapshot>): HostSnapshot {
 	return {
 		hostId: "windows", name: "Windows", appearance: { symbol: "desktop" },
-		endpoints: [], config: null, connection: "closed", loading: false, error: "Host is unreachable", errorStatus: null,
+		endpoints: [], config: null, ...OFFLINE, error: "Host is unreachable", errorStatus: null,
 		projects: [], projectsKnown: false, sessions: [], orchestrators: [], orchestratorId: null,
 		stats: {}, notificationsUnread: 0, lastSyncAt: 0, ...patch,
 	};
@@ -208,7 +216,7 @@ beforeEach(() => {
 	fixtures.push.mockClear();
 	fixtures.navigate.mockClear();
 	fixtures.hostStates = [
-		snapshot({ hostId: "mac", name: "Mac", connection: "open", error: null, sessions: [session("worker-1")] }),
+		snapshot({ hostId: "mac", name: "Mac", ...CONNECTED, error: null, sessions: [session("worker-1")] }),
 		snapshot({}),
 	];
 });
@@ -259,6 +267,8 @@ describe("Workers header", () => {
 		fixtures.hostStates = [];
 		act(() => { renderer = create(<FleetScreen />); });
 		expect(renderer.root.findByType("UnpairedState" as never)).toBeTruthy();
+		// An account that only used Cloud is unpaired once its session expires: the banner still says so.
+		expect(renderer.root.findAllByType("AccountExpiredBanner" as never)).toHaveLength(1);
 		expect(headerButtons().map((button) => button.props.accessibilityLabel)).toEqual(["Settings"]);
 		expect(toolbar("left")).toBeUndefined();
 		expect(renderer.root.findAllByType("StackSearchBar" as never)).toHaveLength(0);
@@ -360,7 +370,7 @@ describe("Workers filter menu", () => {
 	// An empty board explains itself, but a project or idle empty state would not
 	// say the phone is offline: the line stays, limited to that (no machine).
 	it("keeps only the phone-offline line on an empty board", () => {
-		fixtures.hostStates = [snapshot({ hostId: "mac", name: "Mac", connection: "open" })];
+		fixtures.hostStates = [snapshot({ hostId: "mac", name: "Mac", ...CONNECTED })];
 		act(() => { renderer = create(<FleetScreen />); });
 		const line = () => renderer.root.findAllByType("FreshnessLine" as never);
 		expect(line()[0].props.hostId).toBe("mac");
@@ -418,7 +428,7 @@ describe("Workers spawn action", () => {
 	// opens on Orchestrator Cloud rather than on a machine it cannot reach.
 	it("starts on Orchestrator Cloud when no machine is connected and Cloud is signed in", () => {
 		fixtures.connection = "closed";
-		for (const host of fixtures.hostStates) Object.assign(host, { connection: "closed", loading: false, error: "Host is unreachable" });
+		for (const host of fixtures.hostStates) Object.assign(host, { ...OFFLINE, error: "Host is unreachable" });
 		act(() => { renderer = create(<FleetScreen />); });
 		act(() => startNewTask(() => fixtures.push("/spawn")));
 		expect(fixtures.push).toHaveBeenLastCalledWith({ pathname: "/spawn", params: { hostId: "mac" } });
@@ -490,7 +500,7 @@ describe("Workers machine label", () => {
 	// No heading names the machine: one paired, or one chosen in the filter,
 	// and the rows leave its name off, since it would be the same on every row.
 	it("names no machine over the rows, which leave it off when all share one", () => {
-		fixtures.hostStates[1] = snapshot({ connection: "open", error: null, sessions: [session("worker-2")] });
+		fixtures.hostStates[1] = snapshot({ ...CONNECTED, error: null, sessions: [session("worker-2")] });
 		act(() => { renderer = create(<FleetScreen />); });
 		expect(renderer.root.findAllByProps({ testID: "worker-machine-heading" })).toHaveLength(0);
 		expect(renderer.root.findByType(WorkerBoardList).props.showMachine).toBe(true);
@@ -502,6 +512,48 @@ describe("Workers machine label", () => {
 		act(() => { renderer = create(<FleetScreen />); });
 		expect(renderer.root.findAllByProps({ testID: "worker-machine-heading" })).toHaveLength(0);
 		expect(renderer.root.findByType(WorkerBoardList).props.showMachine).toBe(false);
+	});
+});
+
+// Every machine down, nothing saved: the board used to spin whenever any one
+// of them was being retried, which an offline machine is for 15-35 s of every
+// ~50 s, so the spinner and "No machines connected" took turns forever.
+describe("Workers board with every machine offline", () => {
+	beforeEach(() => {
+		fixtures.connection = "closed";
+		fixtures.hostStates = [
+			snapshot({ hostId: "mac", name: "Mac", ...OFFLINE }),
+			snapshot({ hostId: "windows", name: "Windows", ...OFFLINE }),
+		];
+	});
+	const spinners = () => renderer.root.findAllByType("ActivityIndicator" as never).length;
+
+	it("says no machines are connected while one of them is being retried", () => {
+		Object.assign(fixtures.hostStates[1], RETRYING);
+		act(() => { renderer = create(<FleetScreen />); });
+		expect(spinners()).toBe(0);
+		expect(renderer.root.findByType("EmptyState" as never).props.title).toBe("No machines connected");
+		// Every later retry, of either machine: the board stays put.
+		Object.assign(fixtures.hostStates[0], RETRYING);
+		Object.assign(fixtures.hostStates[1], OFFLINE);
+		act(() => renderer.update(<FleetScreen />));
+		expect(spinners()).toBe(0);
+		expect(renderer.root.findByType("EmptyState" as never).props.title).toBe("No machines connected");
+	});
+
+	it("still waits for a machine that has not been reached yet", () => {
+		Object.assign(fixtures.hostStates[1], CONNECTING);
+		act(() => { renderer = create(<FleetScreen />); });
+		expect(spinners()).toBe(1);
+	});
+
+	// Back from the background, a connected machine's route is checked again
+	// before a credential goes to it. That is not the machine connecting again.
+	it("keeps a connected machine's board while its route is checked again", () => {
+		Object.assign(fixtures.hostStates[1], { ...CONNECTED, connection: "connecting", reach: { phase: "connected", attempting: true }, error: null });
+		selectWindows();
+		expect(renderer.root.findAllByProps({ testID: "worker-machine-status" })).toHaveLength(0);
+		expect(emptyState().props.title).toBe("No workers on Windows");
 	});
 });
 
@@ -518,19 +570,19 @@ describe("Workers selected-machine reachability", () => {
 		expect(emptyState().props.message).toContain("workers");
 	});
 	it("shows connecting instead of an empty board during the selected machine's initial connection", () => {
-		Object.assign(fixtures.hostStates[1], { connection: "connecting", loading: true, error: null });
+		Object.assign(fixtures.hostStates[1], { ...CONNECTING, error: null });
 		selectWindows();
 		expect(emptyState().props.title).toBe("Connecting to Windows");
 	});
 	it("updates the selected-machine message as connection attempts finish", () => {
 		fixtures.hostStates[0].sessions = [];
-		Object.assign(fixtures.hostStates[1], { connection: "connecting", loading: true, error: null });
+		Object.assign(fixtures.hostStates[1], { ...CONNECTING, error: null });
 		selectWindows();
 		expect(emptyState().props.title).toBe("Connecting to Windows");
-		Object.assign(fixtures.hostStates[1], { connection: "closed", loading: false, error: "Host is unreachable" });
+		Object.assign(fixtures.hostStates[1], { ...OFFLINE, error: "Host is unreachable" });
 		act(() => renderer.update(<FleetScreen />));
 		expect(emptyState().props.title).toBe("Can't reach Windows");
-		Object.assign(fixtures.hostStates[1], { connection: "open", error: null });
+		Object.assign(fixtures.hostStates[1], { ...CONNECTED, error: null });
 		act(() => renderer.update(<FleetScreen />));
 		expect(emptyState().props.title).toBe("No workers on Windows");
 	});
@@ -595,7 +647,7 @@ describe("Workers selected-machine reachability", () => {
 		expect(selectedEnvironment()).toBe("Mac");
 	});
 	it("keeps the small connecting indicator beside its status and away from the picker", () => {
-		Object.assign(fixtures.hostStates[1], { connection: "connecting", loading: true, error: null, appearance: { symbol: "laptop" } });
+		Object.assign(fixtures.hostStates[1], { ...CONNECTING, error: null, appearance: { symbol: "laptop" } });
 		selectWindows();
 		const status = renderer.root.findByProps({ testID: "worker-machine-status" });
 		expect(status.findByType("ActivityIndicator" as never).props.size).toBe("small");
@@ -607,7 +659,7 @@ describe("Workers selected-machine reachability", () => {
 	// One unanswered poll on the selected machine is a blip, not a machine that is down.
 	it("says reconnecting, not can't reach, after a single unanswered poll", async () => {
 		const { EMPTY_LINK_TRACKER, recordPoll } = await import("./linkHealth");
-		Object.assign(fixtures.hostStates[1], { connection: "closed", loading: false, linkTracker: recordPoll(EMPTY_LINK_TRACKER, "no-answer", Date.now()) });
+		Object.assign(fixtures.hostStates[1], { ...OFFLINE, linkTracker: recordPoll(EMPTY_LINK_TRACKER, "no-answer", Date.now()) });
 		selectWindows();
 		const status = renderer.root.findByProps({ testID: "worker-machine-status" });
 		expect(status.findByType("Text" as never).props.children).toBe("Reconnecting…");
@@ -615,7 +667,7 @@ describe("Workers selected-machine reachability", () => {
 		expect(renderer.root.findByProps({ testID: "worker-machine-hint" }).props.children).toMatch(/^Still trying to reach/);
 	});
 	it("uses the no-workers state only once the selected machine is connected", () => {
-		Object.assign(fixtures.hostStates[1], { connection: "open", error: null });
+		Object.assign(fixtures.hostStates[1], { ...CONNECTED, error: null });
 		selectWindows();
 		expect(emptyState().props.title).toBe("No workers on Windows");
 	});
