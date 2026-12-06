@@ -38,7 +38,7 @@ import type {
 } from "./agent-browser-cdp-bridge";
 import { trustPreviewCertificate } from "./preview-certificate";
 import { REMOTE_TAB_REPORT, parseRemoteTabReport } from "../shared/remote-tab";
-import { BrowserScreencast } from "./browser-screencast";
+import { BrowserScreencast, type BrowserStreamQuality } from "./browser-screencast";
 import { type BrowserSiteBlock, classifySiteResponse } from "../shared/browser-site-block";
 import type {
   BrowserLiveSink,
@@ -3469,6 +3469,9 @@ export function createBrowserViewHost(
 			}),
 			width: bounds.width,
 			height: bounds.height,
+			// The phone sends quality only to a desktop that says it takes it:
+			// an older daemon closes the stream on a command it does not know.
+			capabilities: { quality: true },
 		};
 	}
 
@@ -3520,6 +3523,7 @@ export function createBrowserViewHost(
 		live.screencast = cast;
 		live.tabId = entry.tabId;
 		await cast.start();
+		if (live.quality && session.live === live && live.screencast === cast) await cast.setQuality(live.quality);
 		if (session.live !== live || live.screencast !== cast) {
 			await cast.stop();
 			return;
@@ -3703,6 +3707,27 @@ export function createBrowserViewHost(
 		});
 	}
 
+	function liveSession(sessionId: string): BrowserSessionEntry | undefined {
+		const viewId = viewIdsBySessionId.get(sessionId);
+		const session = viewId ? entries.get(viewId) : undefined;
+		return session?.live ? session : undefined;
+	}
+
+	// Pacing, not control of the page: allowed while the agent drives it.
+	async function handleRemoteQuality(sessionId: string, input: Partial<BrowserStreamQuality>): Promise<void> {
+		const session = liveSession(sessionId);
+		if (!session?.live) throw browserError("BROWSER_REMOTE_NOT_VIEWED", "Remote browser stream is not active");
+		const quality = { quality: input?.quality, maxFps: input?.maxFps };
+		session.live.quality = quality;
+		await session.live.screencast?.setQuality(quality);
+	}
+
+	function handleFrameWritten(sessionId: string, input: { sequence?: unknown }): void {
+		const sequence = input?.sequence;
+		if (typeof sequence !== "number" || !Number.isSafeInteger(sequence) || sequence < 0) return;
+		liveSession(sessionId)?.live?.screencast?.frameWritten(BigInt(sequence));
+	}
+
 	async function handleRemoteTab(sessionId: string, input: BrowserRemoteTabAction): Promise<void> {
 		const session = await ensureSessionReady(sessionId);
 		assertRemoteWritable(session);
@@ -3764,6 +3789,8 @@ export function createBrowserViewHost(
 		handleRemoteInput,
 		handleRemoteNavigation,
 		handleRemoteTab,
+		handleRemoteQuality,
+		handleFrameWritten,
 		openLivePreview,
     getLastFocusedPanelContents: () => {
       if (lastFocusedViewId === null) return null;

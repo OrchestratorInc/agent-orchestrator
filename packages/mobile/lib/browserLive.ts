@@ -15,6 +15,8 @@ export type BrowserLiveState = {
 	tabs: Array<{ id: string; title: string; url: string; active: boolean }>;
 	width: number;
 	height: number;
+	/** What the desktop takes beyond input, navigation and tabs; absent from older desktops. */
+	capabilities?: { quality?: boolean };
 };
 
 export type BrowserLiveCommand =
@@ -42,7 +44,9 @@ const RECOVERABLE_ERRORS = new Map<string, string | null>([
 /** The desktop's browser, streamed through the daemon's live socket. */
 export class LocalBrowserTransport implements BrowserTransport {
 	// The desktop accepts key and text input; the rest arrive in later releases.
-	readonly capabilities: BrowserCapabilities = { text: true, keys: true, viewport: false, quality: false, control: false, dialogs: false };
+	// Quality only once its state says so: an older daemon closes the stream on
+	// a command it does not know.
+	capabilities: BrowserCapabilities = { text: true, keys: true, viewport: false, quality: false, control: false, dialogs: false };
 	private socket: WebSocket | null = null;
 	private closed = false;
 	private reportedError = false;
@@ -117,7 +121,12 @@ export class LocalBrowserTransport implements BrowserTransport {
 			// Newer daemons say they are there every 2 s, so a still page's
 			// silence can be told apart from a dead stream.
 			this.handlers.onAlive?.({ heartbeat: message.type === "heartbeat" });
-			if (message.type === "state" && message.payload) this.handlers.onState(toViewState(message.payload));
+			if (message.type === "state" && message.payload) {
+				const quality = message.payload.capabilities?.quality === true;
+				// The desktop's screencast paces frames by the same command.
+				this.capabilities = { ...this.capabilities, quality, fps: quality };
+				this.handlers.onState(toViewState(message.payload));
+			}
 			if (message.type === "error") {
 				const detail = message.message ?? message.code ?? "Browser host error";
 				if (message.code && RECOVERABLE_ERRORS.has(message.code)) {

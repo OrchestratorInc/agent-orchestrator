@@ -33,7 +33,7 @@ import type {
   BrowserRemoteNavigation,
   BrowserRemoteTabAction,
 } from "../browser-live-types";
-import type { BrowserScreencast } from "../browser-screencast";
+import type { BrowserScreencast, BrowserStreamQuality } from "../browser-screencast";
 
 export type BrowserRect = Pick<Rectangle, "x" | "y" | "width" | "height">;
 
@@ -447,6 +447,10 @@ export type BrowserViewHost = {
 	handleRemoteInput: (sessionId: string, input: BrowserRemoteInput) => Promise<void>;
 	handleRemoteNavigation: (sessionId: string, input: BrowserRemoteNavigation) => Promise<void>;
 	handleRemoteTab: (sessionId: string, input: BrowserRemoteTabAction) => Promise<void>;
+	/** The phone's stream quality and frame-rate cap. */
+	handleRemoteQuality: (sessionId: string, input: Partial<BrowserStreamQuality>) => Promise<void>;
+	/** The daemon wrote frame `sequence` to the phone: the capture may ack its next frame. */
+	handleFrameWritten: (sessionId: string, input: { sequence?: unknown }) => void;
 	openLivePreview: (sessionId: string, url: string) => Promise<void>;
 };
 
@@ -632,6 +636,8 @@ export type BrowserSessionEntry = {
 		screencast?: BrowserScreencast;
 		tabId?: string;
 		lastStateKey?: string;
+		// What the phone last asked for; a retargeted capture keeps it.
+		quality?: Partial<BrowserStreamQuality>;
 	};
   // Bounded browser diagnostics exposed only through an explicit errors query.
   signals: {

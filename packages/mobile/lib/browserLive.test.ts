@@ -275,6 +275,36 @@ describe("browser live transport", () => {
 		expect(FakeWebSocket.instance.sent).toEqual([JSON.stringify({ type: "navigate", payload: { action: "reload" } })]);
 	});
 
+	it("sends quality only once the desktop's state says it takes it", async () => {
+		class FakeWebSocket {
+			static OPEN = 1;
+			static instance: FakeWebSocket;
+			readyState = 1;
+			binaryType = "";
+			sent: string[] = [];
+			onmessage: ((event: { data: unknown }) => void) | null = null;
+			constructor() { FakeWebSocket.instance = this; }
+			send(data: string) { this.sent.push(data); }
+			close() {}
+		}
+		vi.stubGlobal("WebSocket", FakeWebSocket);
+		const transport = new LocalBrowserTransport({ host: "desktop.local", httpPort: "3011", muxPort: "3011", password: "secret" }, "s1");
+		transport.connect({ onStatus: vi.fn(), onState: vi.fn(), onFrame: vi.fn() });
+		const quality = { type: "quality", payload: { quality: 50, maxFps: 15 } } as const;
+		const state = { url: "", title: "", loading: false, canGoBack: false, canGoForward: false, activeTabId: "t1", tabs: [], width: 1280, height: 800 };
+		// An older desktop: its state lists no capabilities.
+		FakeWebSocket.instance.onmessage?.({ data: JSON.stringify({ type: "state", payload: state }) });
+		await Promise.resolve();
+		transport.send(quality);
+		expect(FakeWebSocket.instance.sent).toEqual([]);
+		FakeWebSocket.instance.onmessage?.({ data: JSON.stringify({ type: "state", payload: { ...state, capabilities: { quality: true } } }) });
+		await Promise.resolve();
+		expect(transport.capabilities.quality).toBe(true);
+		expect(transport.capabilities.fps).toBe(true);
+		transport.send(quality);
+		expect(FakeWebSocket.instance.sent).toEqual([JSON.stringify(quality)]);
+	});
+
 	it("fits the desktop frame without stretching it", () => {
 		expect(containBrowserFrame({ width: 390, height: 600 }, { width: 1280, height: 720 })).toEqual({
 			left: 0,
