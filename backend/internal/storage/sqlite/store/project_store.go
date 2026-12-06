@@ -341,6 +341,19 @@ func unmarshalProjectConfig(s sql.NullString) domain.ProjectConfig {
 	return cfg
 }
 
+// unmarshalProjectConfigStrict decodes stored config for read-modify-write paths
+// that must fail rather than overwrite damaged JSON with a zero config.
+func unmarshalProjectConfigStrict(s sql.NullString) (domain.ProjectConfig, error) {
+	if !s.Valid || s.String == "" {
+		return domain.ProjectConfig{}, nil
+	}
+	var cfg domain.ProjectConfig
+	if err := json.Unmarshal([]byte(s.String), &cfg); err != nil {
+		return domain.ProjectConfig{}, fmt.Errorf("decode stored project config: %w", err)
+	}
+	return cfg, nil
+}
+
 func nullTime(t time.Time) sql.NullTime {
 	if t.IsZero() {
 		return sql.NullTime{}
@@ -419,6 +432,11 @@ func (s *Store) SetProjectInstructions(ctx context.Context, id string, agentRule
 		if !row.ArchivedAt.IsZero() {
 			return nil
 		}
+		cfg, err := unmarshalProjectConfigStrict(stored.Config)
+		if err != nil {
+			return err
+		}
+		row.Config = cfg
 		if agentRules != nil {
 			row.Config.AgentRules = *agentRules
 		}

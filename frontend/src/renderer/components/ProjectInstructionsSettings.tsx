@@ -62,26 +62,34 @@ export function ProjectInstructionsSettings({ projectId, onSaveState }: {
 	}
 	const project = query.data;
 	const refreshError = query.isError ? (query.error instanceof Error ? query.error.message : t("settings.project.loadFailed")) : undefined;
-	const save = async (values: InstructionsDraft) => {
+	const save = async (values: InstructionsDraft, baseline: InstructionsDraft) => {
 		const normalized = normalizeDraft(values);
+		const normalizedBaseline = normalizeDraft(baseline);
+		const body: components["schemas"]["SetProjectInstructionsInput"] = {};
+		if (normalized.agentRules !== normalizedBaseline.agentRules) {
+			body.agentRules = normalized.agentRules;
+		}
+		if (normalized.orchestratorRules !== normalizedBaseline.orchestratorRules) {
+			body.orchestratorRules = normalized.orchestratorRules;
+		}
+		if (body.agentRules === undefined && body.orchestratorRules === undefined) {
+			return normalizedBaseline;
+		}
 		const { data, error } = await apiClient.PATCH("/api/v1/projects/{id}/instructions", {
 			params: { path: { id: project.id } },
-			body: {
-				agentRules: normalized.agentRules,
-				orchestratorRules: normalized.orchestratorRules,
-			},
+			body,
 		});
 		if (error) throw apiErrorException(error);
 		const nextProject: Project = data?.project ?? {
 			...project,
 			config: {
 				...project.config,
-				agentRules: normalized.agentRules || undefined,
-				orchestratorRules: normalized.orchestratorRules || undefined,
+				...(body.agentRules !== undefined ? { agentRules: body.agentRules || undefined } : {}),
+				...(body.orchestratorRules !== undefined ? { orchestratorRules: body.orchestratorRules || undefined } : {}),
 			},
 		};
 		queryClient.setQueryData(["project", projectId], nextProject);
-		return normalized;
+		return draftFromProject(nextProject);
 	};
 	return <InstructionsEditor
 		key={projectId}
@@ -108,7 +116,7 @@ function Field({ label, htmlFor, hint, children }: { label: string; htmlFor: str
 
 function InstructionsEditor({ initial, persist, refreshError, onRetryRefresh, onSaveState, onSaved }: {
 	initial: InstructionsDraft;
-	persist: (values: InstructionsDraft) => Promise<InstructionsDraft>;
+	persist: (values: InstructionsDraft, baseline: InstructionsDraft) => Promise<InstructionsDraft>;
 	refreshError?: string;
 	onRetryRefresh: () => void;
 	onSaveState?: (state: ProjectSettingsSaveState) => void;
@@ -123,11 +131,14 @@ function InstructionsEditor({ initial, persist, refreshError, onRetryRefresh, on
 	const dirty = !draftsEqual(normalizeDraft(draft), normalizeDraft(saved));
 
 	const mutation = useMutation({
-		mutationFn: (values: InstructionsDraft) => persist(values),
-		onSuccess: (normalized, submitted) => {
-			upstream.current = normalized;
-			setSaved(normalized);
-			setDraft((current) => (draftsEqual(current, submitted) ? normalized : current));
+		mutationFn: ({ values, baseline }: { values: InstructionsDraft; baseline: InstructionsDraft }) => persist(values, baseline),
+		onSuccess: (nextSaved, { values: submitted }) => {
+			upstream.current = nextSaved;
+			setSaved(nextSaved);
+			setDraft((current) => ({
+				agentRules: current.agentRules === submitted.agentRules ? nextSaved.agentRules : current.agentRules,
+				orchestratorRules: current.orchestratorRules === submitted.orchestratorRules ? nextSaved.orchestratorRules : current.orchestratorRules,
+			}));
 			setSavedAt(true);
 			onSaved();
 		},
@@ -161,7 +172,7 @@ function InstructionsEditor({ initial, persist, refreshError, onRetryRefresh, on
 
 	const submit = () => {
 		if (mutation.isPending || !dirty) return;
-		mutation.mutate(draft);
+		mutation.mutate({ values: draft, baseline: saved });
 	};
 
 	return <form id="project-settings-form" className="flex min-h-full shrink-0 flex-col gap-6" onSubmit={(event) => { event.preventDefault(); submit(); }}>

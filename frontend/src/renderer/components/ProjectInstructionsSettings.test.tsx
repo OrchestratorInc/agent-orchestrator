@@ -191,4 +191,37 @@ describe("ProjectInstructionsSettings", () => {
 		await userEvent.type(workerRules, "Skip local full builds.");
 		await waitFor(() => expect(workerRules).toHaveValue("Remote update."));
 	});
+
+	it("omits unchanged fields on save so a worker-only edit preserves a concurrent orchestrator update", async () => {
+		renderInstructions("p");
+
+		const workerRules = await screen.findByLabelText("Worker instructions");
+		const orchRules = screen.getByLabelText("Orchestrator instructions");
+		expect(orchRules).toHaveValue("Keep PRs small.");
+
+		// Simulate MCP updating orchestrator rules on the server while the user only edits worker rules.
+		const concurrentProject = {
+			id: "p",
+			name: "Example",
+			kind: "git",
+			config: {
+				agentRules: "Only worker changed.",
+				orchestratorRules: "Updated via MCP.",
+			},
+		};
+		patchMock.mockResolvedValueOnce({ data: { project: concurrentProject } });
+		getMock.mockResolvedValue({ data: { status: "ok", project: concurrentProject } });
+
+		await userEvent.clear(workerRules);
+		await userEvent.type(workerRules, "Only worker changed.");
+		await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+		await waitFor(() => expect(patchMock).toHaveBeenCalledOnce());
+		expect(patchMock).toHaveBeenCalledWith("/api/v1/projects/{id}/instructions", {
+			params: { path: { id: "p" } },
+			body: { agentRules: "Only worker changed." },
+		});
+		await waitFor(() => expect(orchRules).toHaveValue("Updated via MCP."));
+		expect(workerRules).toHaveValue("Only worker changed.");
+	});
 });
