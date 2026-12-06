@@ -12,6 +12,8 @@ import { resolveDaemonFromPort, type DaemonProbe, type DaemonProber } from "../s
 import { daemonExitReason } from "../shared/daemon-exit-reason";
 import { bundledDaemonMissingMessage } from "../shared/daemon-launch";
 import { childStdioDrained } from "./child-stdio-drained";
+import { createDaemonStderrForwarder } from "./daemon-stderr";
+import { StringDecoder } from "node:string_decoder";
 import { browserDaemonOwnershipDecision, browserRuntimeRecoveryDecision, keepAliveForReplacement, portHolderPidToReplace, shouldReplaceDaemonForStartup } from "../shared/daemon-takeover";
 
 const source = ts.createSourceFile("main.ts", readFileSync(new URL("../main.ts", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true);
@@ -110,7 +112,7 @@ function setup(platform: "linux" | "win32" = "linux") {
 		portHolderPidToReplace, readProcessStartMs, processAlive: () => false,
 		existsSync: () => true, ensureBundledTmuxStaged: stage, keepDaemonAlive,
 		waitForFile: async () => true, BUNDLED_DAEMON_WAIT_MS: 10_000, bundledDaemonMissingMessage, daemonExitReason,
-		childStdioDrained, DAEMON_EXIT_DRAIN_MS: 250,
+		childStdioDrained, createDaemonStderrForwarder, StringDecoder, DAEMON_EXIT_DRAIN_MS: 250,
 		spawn, daemonEnv, browserRuntimeToken: "test-only", createListenPortScanner,
 		RUN_FILE_FRESHNESS_SKEW_MS: 1000, RUN_FILE_POLL_MS: 100, PORT_DISCOVERY_TIMEOUT_MS: 5000, DAEMON_PROBE_TIMEOUT_MS: 2000,
 		DAEMON_RESTART_STOP_TIMEOUT_MS: 5000, appendDaemonOutput: vi.fn(), slowDaemonStartupStatus: () => ({ state: "starting" }),
