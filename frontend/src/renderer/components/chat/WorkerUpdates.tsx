@@ -935,6 +935,10 @@ function prState(session: WorkspaceSession): WaitingState | undefined {
 	if (marker === "attention") return { label: session.displayStatus ?? "Needs attention", glyph: "alert" };
 	// A session waiting on its person outranks its PR, as it does in the sidebar.
 	if (marker === "input") return { label: "Needs input", glyph: "alert" };
+	// AO's own review that failed or was cancelled keeps its name.
+	if (marker === "review" && (session.displayStatus === "Review failed" || session.displayStatus === "Review cancelled")) {
+		return { label: session.displayStatus, glyph: "review" };
+	}
 	return marker ? PR_STATES[marker] : undefined;
 }
 
