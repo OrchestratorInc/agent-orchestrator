@@ -1,0 +1,8 @@
+{"check": "baseline", "browser_counters": {}}
+{"check": "1-addressbar-load", "browser_counters": {"browser_user_navigation_addressbar_count": 1}, "contains_url": false}
+{"check": "reset-before-2", "browser_counters": {"browser_user_navigation_addressbar_count": 1}, "contains_url": false}
+{"check": "2-page-link-click", "browser_counters": {"browser_user_navigation_link_count": 1}, "contains_url": false}
+{"check": "3-first-devtools-open", "browser_counters": {"browser_devtools_open_count": 1}, "contains_url": false}
+{"check": "4-agent-ao-browser-open", "browser_counters": {"browser_agent_navigation_count": 1}, "contains_url": false}
+{"check": "5-person-addressbar-during-agent-command", "browser_counters": {"browser_user_navigation_addressbar_count": 1}, "contains_url": false}
+{"check": "6-person-link-in-agent-tab", "browser_counters": {"browser_user_navigation_link_count": 1}, "contains_url": false}
