@@ -475,15 +475,17 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 
 	// Muting or unmuting Orchestrator Cloud in the phone's notification settings
 	// reaches the control plane at once, and is tried again while the control
-	// plane doesn't take it; a connect later follows the choice too.
+	// plane doesn't take it; a connect later follows the choice too. Push
+	// devices belong to the account, so a workspace that didn't load (no
+	// organization) doesn't hold the choice back.
 	const cloudMuted = useNotificationPreferences().mutedHosts.includes(CLOUD_HOST_ID);
 	const cloudMutedSeen = useRef(cloudMuted);
 	useEffect(() => {
 		if (cloudMutedSeen.current === cloudMuted) return;
 		cloudMutedSeen.current = cloudMuted;
-		if (status !== "ready" || signingOut.current) return;
+		if (!account || signingOut.current) return;
 		syncCloudPush();
-	}, [cloudMuted, status, syncCloudPush]);
+	}, [account, cloudMuted, syncCloudPush]);
 
 	// The account last adopted. Drafts outlive a restart, so they go only when
 	// one account gives way to none or another, never when the app opens.
@@ -500,6 +502,9 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 		// So does what the app kept across being closed while it was signed in
 		// (the New task draft, Cloud review comments, the last screen).
 		if (previous && previous.id !== person?.id) draftsCleared.current = Promise.all([forgetCloudDrafts(), forgetAccountState(previous.id)]).then(() => {}, () => {});
+		// A registration still retrying for the last account stops: it must not
+		// register the phone for the next one, or for none.
+		if (pushRun.current && (!next || previous?.id !== next.id)) pushRun.current.cancelled = true;
 		signingOut.current = false;
 		reset();
 		setAccount(next);

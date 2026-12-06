@@ -5,6 +5,7 @@ import type { CloudMe, CloudOrganization, CloudProject } from "./types";
 
 type Fn = Mock<(...args: any[]) => any>;
 const fixtures = vi.hoisted(() => ({
+	retrying: [] as Array<{ cancelled: () => boolean }>,
 	client: {} as Record<string, Fn>,
 	options: undefined as { onForbidden?: () => void } | undefined,
 	unregister: undefined as unknown as Fn,
@@ -43,7 +44,10 @@ vi.mock("./cloudBoard", () => ({
 vi.mock("../forgetLocalState", () => ({ forgetAccountState: (...args: unknown[]) => fixtures.forgetAccountState(...args) }));
 vi.mock("./push", () => ({
 	registerCloudPush: (...args: unknown[]) => fixtures.register(...args),
-	registerCloudPushUntilTaken: (register: () => Promise<unknown>) => register(),
+	registerCloudPushUntilTaken: (register: () => Promise<unknown>, options: { cancelled: () => boolean }) => {
+		fixtures.retrying.push(options);
+		return register();
+	},
 	unregisterCloudPush: (...args: unknown[]) => fixtures.unregister(...args),
 }));
 vi.mock("./client", async (actual) => ({
@@ -75,6 +79,7 @@ async function mount() {
 const reResolve = () => act(async () => { fixtures.options?.onForbidden?.(); await flush(); });
 
 beforeEach(() => {
+	fixtures.retrying = [];
 	fixtures.unregister = vi.fn(async () => true);
 	fixtures.register = vi.fn(async () => ({ ok: true }));
 	fixtures.forgetDrafts = vi.fn(async () => {});
@@ -343,6 +348,41 @@ describe("CloudProvider", () => {
 			await act(async () => { setHostMuted("orchestrator-cloud", true); await flush(); });
 			expect(seen[0]?.cancelled?.()).toBe(true);
 			expect(seen.at(-1)?.cancelled?.()).toBe(false);
+		} finally {
+			resetNotificationPreferencesForTests();
+		}
+	});
+
+	it("stops a Cloud registration still retrying when the account changes or goes, not when it stays", async () => {
+		fixtures.retrying = [];
+		await mount();
+		// Connecting again would start a newer registration of its own; held, only the account change acts.
+		fixtures.client.getMe.mockImplementation(() => new Promise(() => {}));
+		const run = fixtures.retrying.at(-1)!;
+		await act(async () => { fixtures.accountChanged?.({ id: "u1", email: "u@example.com" }); await flush(); });
+		expect(run.cancelled()).toBe(false);
+		await act(async () => { fixtures.accountChanged?.({ id: "u2", email: "v@example.com" }); await flush(); });
+		expect(run.cancelled()).toBe(true);
+	});
+
+	it("stops a Cloud registration still retrying when the account signs out", async () => {
+		await mount();
+		const run = fixtures.retrying.at(-1)!;
+		await act(async () => { fixtures.accountChanged?.(null); await flush(); });
+		expect(run.cancelled()).toBe(true);
+	});
+
+	// Push devices belong to the account: a workspace that didn't load still
+	// sends the Cloud mute.
+	it("sends a Cloud mute while the workspace couldn't load", async () => {
+		const { setHostMuted, resetNotificationPreferencesForTests } = await import("../notificationPreferences");
+		fixtures.client.getMe.mockImplementation(async () => { throw new Error("offline"); });
+		try {
+			await mount();
+			expect(latest!.status).toBe("error");
+			const before = fixtures.register.mock.calls.length;
+			await act(async () => { setHostMuted("orchestrator-cloud", true); await flush(); });
+			expect(fixtures.register.mock.calls.length).toBe(before + 1);
 		} finally {
 			resetNotificationPreferencesForTests();
 		}
