@@ -1,9 +1,10 @@
 import { Host } from "@expo/ui";
-import { Alert, Button, ConfirmationDialog, SecureField, Spacer, Text, TextField, useNativeState } from "@expo/ui/swift-ui";
-import { autocorrectionDisabled, frame, textContentType, textInputAutocapitalization } from "@expo/ui/swift-ui/modifiers";
+import { Alert, Button, ConfirmationDialog, Spacer, Text, TextField, useNativeState } from "@expo/ui/swift-ui";
+import { frame } from "@expo/ui/swift-ui/modifiers";
 import { useRef, useState, type ReactNode } from "react";
-import { StyleSheet } from "react-native";
-import { useThemeState } from "../ThemeProvider";
+import { KeyboardAvoidingView, Modal, Pressable, StyleSheet, Text as RNText, TextInput, View } from "react-native";
+import { useTheme, useThemeState } from "../ThemeProvider";
+import { font } from "../tokens";
 import type { BrowserCommand, BrowserDialog } from "../browserTransport";
 import { answerAuth, answerDialog, answerSelect, askTitle, authMessage } from "./browserAsk";
 import { browserAskCopy as copy, type BrowserAskSheetProps } from "./BrowserAskSheet.types";
@@ -147,24 +148,81 @@ function PromptAlert({ dialog, answer }: { dialog: Extract<BrowserDialog, { kind
 	);
 }
 
+/**
+ * A sign-in card drawn by React Native rather than SwiftUI's alert. SwiftUI
+ * hands an alert's fields to UIAlertController, which drops their modifiers,
+ * so the password went in as a plain password field and iOS offered to save it
+ * to the person's Keychain (found live). UIKit text inputs keep their content
+ * type: marked a one-time code, the password is never offered for saving.
+ */
 function AuthAlert({ dialog, answer }: { dialog: Extract<BrowserDialog, { kind: "auth" }>; answer: Answer }) {
-	const usernameText = useNativeState("");
-	const passwordText = useNativeState("");
-	// Held only until the alert answers: never stored, logged or shown.
+	const t = useTheme();
+	// Held only until the card answers: never stored, logged or shown.
 	const typed = useRef({ username: "", password: "" });
+	const password = useRef<TextInput>(null);
+	const cancel = () => answer(answerAuth(dialog, null));
+	const signIn = () => answer(answerAuth(dialog, typed.current));
+	const message = authMessage(dialog);
+	const field = [styles.field, { color: t.textPrimary, borderColor: t.borderDefault, backgroundColor: t.bgSubtle }];
 	return (
-		<PageAlert title={askTitle(dialog)} message={authMessage(dialog)} onDismiss={() => answer(answerAuth(dialog, null))}>
-			<TextField text={usernameText} placeholder={copy.username} modifiers={[autocorrectionDisabled(true), textInputAutocapitalization("never")]} onTextChange={(next) => { typed.current.username = next; }} />
-			{/* Marked a one-time code, so iOS never offers to save the page's
-			    password to the person's Keychain (found live: it did). */}
-			<SecureField text={passwordText} placeholder={copy.password} modifiers={[textContentType("oneTimeCode")]} onTextChange={(next) => { typed.current.password = next; }} />
-			<Button label={copy.cancel} role="cancel" onPress={() => answer(answerAuth(dialog, null))} />
-			<Button label={copy.signIn} onPress={() => answer(answerAuth(dialog, typed.current))} />
-		</PageAlert>
+		<Modal visible transparent animationType="fade" onRequestClose={cancel}>
+			<KeyboardAvoidingView behavior="padding" style={styles.scrim}>
+				<View accessibilityViewIsModal style={[styles.card, { backgroundColor: t.bgElevated }]}>
+					<RNText accessibilityRole="header" style={[styles.title, { color: t.textPrimary }]}>{askTitle(dialog)}</RNText>
+					{message ? <RNText style={[styles.message, { color: t.textSecondary }]}>{message}</RNText> : null}
+					<TextInput
+						testID="browser-auth-username"
+						autoFocus
+						placeholder={copy.username}
+						placeholderTextColor={t.textTertiary}
+						textContentType="none"
+						autoComplete="off"
+						autoCorrect={false}
+						autoCapitalize="none"
+						returnKeyType="next"
+						onChangeText={(next) => { typed.current.username = next; }}
+						onSubmitEditing={() => password.current?.focus()}
+						style={field}
+					/>
+					<TextInput
+						ref={password}
+						testID="browser-auth-password"
+						placeholder={copy.password}
+						placeholderTextColor={t.textTertiary}
+						secureTextEntry
+						textContentType="oneTimeCode"
+						autoComplete="off"
+						autoCorrect={false}
+						autoCapitalize="none"
+						returnKeyType="done"
+						onChangeText={(next) => { typed.current.password = next; }}
+						onSubmitEditing={signIn}
+						style={field}
+					/>
+					<View style={styles.actions}>
+						<Pressable accessibilityRole="button" testID="browser-auth-cancel" onPress={cancel} style={styles.action}>
+							<RNText style={[styles.actionLabel, { color: t.textPrimary }]}>{copy.cancel}</RNText>
+						</Pressable>
+						<Pressable accessibilityRole="button" testID="browser-auth-sign-in" onPress={signIn} style={styles.action}>
+							<RNText style={[styles.actionLabel, styles.primary, { color: t.textPrimary }]}>{copy.signIn}</RNText>
+						</Pressable>
+					</View>
+				</View>
+			</KeyboardAvoidingView>
+		</Modal>
 	);
 }
 
 const styles = StyleSheet.create({
 	// The alert draws in its own window; the host only anchors it.
 	anchor: { position: "absolute", top: 0, left: 0, width: 1, height: 1 },
+	scrim: { flex: 1, backgroundColor: "rgba(0, 0, 0, 0.4)", alignItems: "center", justifyContent: "center", padding: 24 },
+	card: { width: "100%", maxWidth: 320, borderRadius: 14, padding: 16, gap: 10 },
+	title: { fontFamily: font.semibold, fontSize: 17, textAlign: "center" },
+	message: { fontFamily: font.regular, fontSize: 13, textAlign: "center" },
+	field: { fontFamily: font.regular, fontSize: 15, borderWidth: StyleSheet.hairlineWidth, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8 },
+	actions: { flexDirection: "row", justifyContent: "flex-end", gap: 8, marginTop: 4 },
+	action: { paddingHorizontal: 12, paddingVertical: 8 },
+	actionLabel: { fontFamily: font.regular, fontSize: 17 },
+	primary: { fontFamily: font.semibold },
 });

@@ -5,7 +5,20 @@ import type { BrowserCommand, BrowserDialog } from "../browserTransport";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true, IS_REACT_NATIVE_TEST_ENVIRONMENT: true });
 
-vi.mock("react-native", () => ({ StyleSheet: { create: (styles: unknown) => styles }, Alert: { alert: vi.fn() } }));
+vi.mock("react-native", async () => {
+	const { createElement, forwardRef } = await import("react");
+	const host = (name: string) => forwardRef(({ children, ...props }: { children?: ReactNode }, _ref) => createElement(name, props, children));
+	return {
+		StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 1 },
+		Alert: { alert: vi.fn() },
+		KeyboardAvoidingView: host("KeyboardAvoidingView"),
+		Modal: host("Modal"),
+		Pressable: host("Pressable"),
+		Text: host("RNText"),
+		TextInput: host("TextInput"),
+		View: host("View"),
+	};
+});
 vi.mock("@expo/ui/swift-ui", async () => {
 	const doubles = (await import("../nativeFormTestDoubles")).swiftUIDouble();
 	const host = (name: string) => ({ children, ...props }: { children?: ReactNode }) => createElement(name, props, children);
@@ -25,7 +38,8 @@ vi.mock("@expo/ui", async () => {
 	const { createElement } = await import("react");
 	return { Host: ({ children, ...props }: { children?: ReactNode }) => createElement("Host", props, children) };
 });
-vi.mock("../ThemeProvider", () => ({ useThemeState: () => ({ scheme: "dark" }) }));
+vi.mock("../ThemeProvider", () => ({ useThemeState: () => ({ scheme: "dark" }), useTheme: () => ({}) }));
+vi.mock("../tokens", () => ({ font: { regular: "r", semibold: "s" } }));
 
 import { BrowserAskSheet, resetBrowserAskKeys } from "./BrowserAskSheet";
 
@@ -114,18 +128,26 @@ describe("BrowserAskSheet on iOS", () => {
 		for (const method of ["log", "info", "warn", "error", "debug"] as const) vi.spyOn(console, method).mockImplementation((...args) => { logged.push(...args); });
 		const auth: BrowserDialog = { kind: "auth", origin: "https://intranet.example", realm: "Staff", failed: true };
 		ask(auth);
-		expect(all("Alert")[0]!.props.title).toBe("Sign in to intranet.example");
-		const [username] = all("TextField");
-		const [password] = all("SecureField");
-		expect(password).toBeDefined();
-		// Found on the Simulator: iOS offered to save the page's password to the Keychain.
-		expect(password!.props.modifiers).toEqual([{ $type: "textContentType", args: ["oneTimeCode"] }]);
-		expect(username!.props.modifiers).toEqual(expect.arrayContaining([{ $type: "autocorrectionDisabled", args: [true] }, { $type: "textInputAutocapitalization", args: ["never"] }]));
-		act(() => { username!.props.onTextChange("ada"); password!.props.onTextChange("s3cret-pw"); });
-		await press("Sign in");
+		expect(all("Alert")).toHaveLength(0);
+		expect(all("RNText")[0]!.props.children).toBe("Sign in to intranet.example");
+		// Found on the Simulator: SwiftUI's alert dropped the field's content type
+		// and iOS offered to save the page's password to the Keychain. UIKit
+		// inputs keep it, so neither field is ever offered for saving.
+		const [username, password] = all("TextInput");
+		expect(password!.props).toMatchObject({ secureTextEntry: true, textContentType: "oneTimeCode", autoComplete: "off" });
+		expect(username!.props).toMatchObject({ textContentType: "none", autoComplete: "off", autoCorrect: false, autoCapitalize: "none" });
+		act(() => { username!.props.onChangeText("ada"); password!.props.onChangeText("s3cret-pw"); });
+		await act(async () => all("Pressable").find((node) => node.props.testID === "browser-auth-sign-in")!.props.onPress());
 		expect(answers).toEqual([[auth, { type: "auth", payload: { origin: "https://intranet.example", username: "ada", password: "s3cret-pw" } }]]);
 		expect(JSON.stringify(logged)).not.toContain("s3cret");
-		expect(all("SecureField")).toHaveLength(0);
+		expect(all("TextInput")).toHaveLength(0);
+	});
+
+	it("cancels a sign-in from the card", async () => {
+		const auth: BrowserDialog = { kind: "auth", origin: "https://intranet.example", failed: false };
+		ask(auth);
+		await act(async () => all("Pressable").find((node) => node.props.testID === "browser-auth-cancel")!.props.onPress());
+		expect(answers).toEqual([[auth, { type: "auth", payload: { origin: "https://intranet.example", cancel: true } }]]);
 	});
 
 	it("offers a select's enabled options, marking the current one", async () => {
