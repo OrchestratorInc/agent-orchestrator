@@ -109,6 +109,8 @@ export type SidebarOrderInput = {
 	pinnedProjectIds?: readonly string[];
 	/** Drag order of each project's sessions, keyed by `sessionUiKey(projectId, hostId)`. */
 	sessionOrders?: Readonly<Record<string, readonly string[]>>;
+	/** Each group is shown as a tree, whose published order is the rows' order as they are. */
+	tree?: boolean;
 };
 
 /**
@@ -118,11 +120,15 @@ export type SidebarOrderInput = {
 function listedSessions(
 	workspace: WorkspaceSummary,
 	sessionOrders: SidebarOrderInput["sessionOrders"],
+	tree = false,
 ): WorkspaceSession[] {
 	const visible = sortedWorkerSessions(workspace.sessions).filter((session) => session.isTerminated !== true && !isBotSession(session));
+	const published = sessionOrders?.[sessionUiKey(workspace.id, workspace.hostId)] ?? [];
+	// As a tree, a pinned session follows the session that started it.
+	if (tree) return applyOrder(visible, (session) => session.id, published, "end");
 	// The published order is what the group shows now, so splitting it by each
 	// session's current pin reproduces that list exactly.
-	return orderGroupSessions(visible, splitGroupOrder(sessionOrders?.[sessionUiKey(workspace.id, workspace.hostId)] ?? [], visible));
+	return orderGroupSessions(visible, splitGroupOrder(published, visible));
 }
 
 /**
@@ -138,6 +144,7 @@ export function buildSidebarSessionOrder({
 	projectOrder = [],
 	pinnedProjectIds = [],
 	sessionOrders,
+	tree = false,
 }: SidebarOrderInput): SidebarNavSession[] {
 	const entries: SidebarNavSession[] = [];
 	const seen = new Set<string>();
@@ -163,14 +170,14 @@ export function buildSidebarSessionOrder({
 			{ id: STANDALONE_WORKSPACE_ID, name: "", kind: STANDALONE_PROJECT_KIND, path: "" }),
 		sessions: scratchpads.flatMap((workspace) => workspace.sessions),
 	};
-	for (const session of listedSessions(scratchpad, sessionOrders)) add(session, scratchpadOf.get(session.id) ?? scratchpad);
+	for (const session of listedSessions(scratchpad, sessionOrders, tree)) add(session, scratchpadOf.get(session.id) ?? scratchpad);
 	const projects = workspaces.filter((workspace) => !scratchpads.includes(workspace));
 	const orderedProjects = pinnedFirst(applyOrder(projects, (item) => item.id, projectOrder, "start"), (item) => item.id, pinnedProjectIds);
 	for (const workspace of orderedProjects) {
-		for (const session of listedSessions(workspace, sessionOrders)) add(session, workspace);
+		for (const session of listedSessions(workspace, sessionOrders, tree)) add(session, workspace);
 	}
 	for (const workspace of remoteWorkspaces) {
-		for (const session of listedSessions(workspace, sessionOrders)) add(session, workspace);
+		for (const session of listedSessions(workspace, sessionOrders, tree)) add(session, workspace);
 	}
 	return entries;
 }

@@ -91,6 +91,8 @@ test("asks what happens to the live sessions it started: they move up unless arc
 			session("done", { parentSessionId: "lead", isTerminated: true }),
 			// Live, under the archived child.
 			session("late", { parentSessionId: "done" }),
+			// Another project's: the daemon leaves it alone, so it is not counted.
+			session("elsewhere", { parentSessionId: "lead", workspaceId: "project-2" }),
 		],
 	}]);
 	const lead = session("lead", { parentSessionId: "orchestrator" });

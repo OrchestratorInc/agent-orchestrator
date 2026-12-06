@@ -260,6 +260,10 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 	const boardLabels = sessionsBoardLabels(t);
 	const boardView: BoardView = useViewPreferencesStore((state) => state.boardView);
 	const setBoardView = useViewPreferencesStore((state) => state.setBoardView);
+	// Graph and Gantt show orchestrators and archived parents too, but never a
+	// bot's sessions, which stay in the Bots section as in the lanes.
+	const hierarchySessions = workspaces.flatMap((candidate) => withoutBotSessions(candidate.sessions));
+	const hierarchyEmpty = !hierarchySessions.some((session) => !isArchivedSession(session));
 	const presentation = useBoardPresentation({
 		projectId,
 		isSuccess: localWorkspaceQuery.isSuccess,
@@ -472,17 +476,15 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 					</div>
 				) : hostId && !workspace ? null : showWelcome ? (
 				<BoardWelcome />
-				) : showProjectEmpty ? (
+				) : showProjectEmpty && (boardView === "lanes" || hierarchyEmpty) ? (
 					<ProjectBoardEmpty
 						actions={guest ? null : <ProjectBoardActions actions={projectActions} placement="empty" />}
 						offer={projectId && !hostId ? <ProjectImportOffer className="mt-8 w-full text-left" projectId={projectId} /> : null}
 					/>
 				) : boardView === "graph" ? (
-					// Orchestrators and terminated sessions are nodes here too: they started
-					// the others. A bot's sessions stay in the Bots section, as in the lanes.
-					<SessionsGraph renderSessionCard={renderSessionCard} sessions={workspaces.flatMap((candidate) => withoutBotSessions(candidate.sessions))} />
+					<SessionsGraph renderSessionCard={renderSessionCard} sessions={hierarchySessions} />
 				) : boardView === "gantt" ? (
-					<SessionsGantt renderSessionCard={renderSessionCard} sessions={workspaces.flatMap((candidate) => withoutBotSessions(candidate.sessions))} />
+					<SessionsGantt renderSessionCard={renderSessionCard} sessions={hierarchySessions} />
 				) : searchMissed ? (
 					<div className="flex h-full min-h-0 flex-col items-center justify-center gap-1 px-4 pb-empty-offset-y text-center" data-testid="board-search-empty">
 						<p className="text-control font-medium text-foreground" role="status">
