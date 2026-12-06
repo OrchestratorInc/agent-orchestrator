@@ -1,0 +1,509 @@
+package lifecycle
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionguard"
+)
+
+// The PR observer reacts to a PR only when its facts change, and sendOnce
+// raises each item once. An agent told about a merge conflict, a CI failure or
+// a review thread that then stopped without dealing with it was never reminded:
+// delivered is not resolved. SweepPRFollowUps, run every minute by the daemon,
+// reads the stored facts of each live session's open PRs instead, so the work
+// is picked up again without waiting for the PR to change.
+
+// followUpAfter is how long an item may sit after AO last raised it before
+// AO raises it again. A never-raised item waits as long from when it
+// appeared, which leaves the observer's own reaction time to deliver it first.
+const followUpAfter = 20 * time.Minute
+
+// followUpResumeAttempts bounds how often the sweep starts a stopped agent for
+// the same work: one that will not stay up is left for a person.
+const followUpResumeAttempts = 3
+
+// allSessionsLister is the store capability the sweep reads sessions through.
+type allSessionsLister interface {
+	ListAllSessions(ctx context.Context) ([]domain.SessionRecord, error)
+}
+
+// followUpResumes counts the sweep's resumes per session and work.
+type followUpResumes struct {
+	mu    sync.Mutex
+	tries map[string]int
+}
+
+// take reports whether another resume is allowed for this session's work, and
+// counts it.
+func (c *followUpResumes) take(id domain.SessionID, work string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.tries == nil {
+		c.tries = map[string]int{}
+	}
+	key := string(id) + "\x00" + work
+	if c.tries[key] >= followUpResumeAttempts {
+		return false
+	}
+	c.tries[key]++
+	return true
+}
+
+// followUpItem is one piece of open work on a PR.
+type followUpItem struct {
+	pr       domain.PullRequest
+	key, sig string
+	// text is how the item reads in the reminder.
+	text string
+	// raised reports that AO already told the agent about this item (sig).
+	raised bool
+	// since is when AO last raised the item, or when a never-raised item
+	// appeared; zero when unknown, which counts as long ago.
+	since time.Time
+	// count is how often the item was raised again on the PR's current head.
+	count    int
+	threadID string
+}
+
+// actionable reports an item AO may still raise again on this head.
+func (i followUpItem) actionable() bool {
+	return i.count < domain.PRFollowUpLimit
+}
+
+// due reports an actionable item that has waited long enough.
+func (i followUpItem) due(now time.Time) bool {
+	return i.actionable() && (i.since.IsZero() || now.Sub(i.since) >= followUpAfter)
+}
+
+// conflictToRaise is a merge conflict on a head the agent was never told about.
+type conflictToRaise struct {
+	prURL, key, sig, msg string
+}
+
+// SweepPRFollowUps picks up the open work on each live session's open,
+// non-draft PRs: a merge conflict (bottom of a stack, "Automatically fix CI
+// failures" on), failing CI (same switch) and unresolved review threads the
+// agent has not replied in ("Automatically address review comments" on). A
+// working agent, and one waiting on its person, is left alone. An idle agent is
+// told about a conflict on a new head at once, and is reminded in one message
+// of every item AO raised at least followUpAfter ago with no push since, at
+// most domain.PRFollowUpLimit times per item and head; after that the board
+// asks a person to look. A push starts the count again. A stopped agent with
+// such work, including one whose host a restart lost, is started again with
+// resume first, and is reminded once it is back.
+func (m *Manager) SweepPRFollowUps(ctx context.Context, resume func(context.Context, domain.SessionID) error) error {
+	lister, ok := m.store.(allSessionsLister)
+	if !ok || m.guard == nil {
+		return nil
+	}
+	recs, err := lister.ListAllSessions(ctx)
+	if err != nil {
+		return fmt.Errorf("sweep pr follow-ups: list sessions: %w", err)
+	}
+	var errs []error
+	for _, rec := range recs {
+		if rec.IsTerminated || rec.IsTaskPreparation {
+			continue
+		}
+		if err := m.followUpSession(ctx, rec, resume); err != nil {
+			errs = append(errs, fmt.Errorf("sweep pr follow-ups %s: %w", rec.ID, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord, resume func(context.Context, domain.SessionID) error) error {
+	switch rec.Activity.State {
+	case domain.ActivityActive, domain.ActivityWaitingInput, domain.ActivityBlocked:
+		return nil
+	}
+	listed, err := m.store.ListPRsBySession(ctx, rec.ID)
+	if err != nil {
+		return err
+	}
+	now := m.clock()
+	var conflicts []conflictToRaise
+	var due []followUpItem
+	var heads []string
+	for _, row := range listed {
+		if row.Merged || row.Closed || row.Draft {
+			continue
+		}
+		// The stored row carries the switches, read as the reactions read them.
+		pr, found, err := m.store.GetPR(ctx, row.URL)
+		if err != nil {
+			return err
+		}
+		if !found {
+			continue
+		}
+		conflict, open, err := m.prOpenWork(ctx, rec, pr)
+		if err != nil {
+			return err
+		}
+		if conflict != nil {
+			conflicts = append(conflicts, *conflict)
+		}
+		prDue := false
+		for _, item := range open {
+			if item.due(now) {
+				due = append(due, item)
+				prDue = true
+			}
+		}
+		if conflict != nil || prDue {
+			heads = append(heads, pr.HeadSHA)
+		}
+	}
+	if len(heads) == 0 {
+		return nil
+	}
+	if rec.Activity.State == domain.ActivityExited {
+		sort.Strings(heads)
+		if resume == nil || !m.followUpResumes.take(rec.ID, strings.Join(heads, ",")) {
+			return nil
+		}
+		return resume(ctx, rec.ID)
+	}
+	if rec.Activity.State != domain.ActivityIdle {
+		// Not reported since the agent started: look again next pass.
+		return nil
+	}
+	var errs []error
+	for _, c := range conflicts {
+		if _, err := m.sendOnce(ctx, rec.ID, c.prURL, c.key, c.sig, c.msg, 0, true); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	due = m.withoutResolvedThreads(ctx, due)
+	if len(due) > 0 {
+		errs = append(errs, m.sendFollowUps(ctx, rec.ID, due))
+	}
+	return errors.Join(errs...)
+}
+
+// prOpenWork lists a PR's open work: a merge conflict never raised on its
+// head, and the items AO may remind the agent about.
+func (m *Manager) prOpenWork(ctx context.Context, rec domain.SessionRecord, pr domain.PullRequest) (*conflictToRaise, []followUpItem, error) {
+	if err := m.loadPRNudges(ctx, pr.URL); err != nil {
+		return nil, nil, err
+	}
+	ident := prIdentity(ports.PRObservation{URL: pr.URL, Number: pr.Number, Title: pr.Title, SourceBranch: pr.SourceBranch, TargetBranch: pr.TargetBranch})
+	var conflict *conflictToRaise
+	var items []followUpItem
+	if pr.AutoInjectCI && pr.Mergeability == domain.MergeConflicting {
+		blocked, err := m.prBlockedByOpenParent(ctx, rec.ID, pr.URL)
+		if err != nil {
+			return nil, nil, err
+		}
+		if !blocked {
+			key, sig := mergeConflictKey(pr.URL), mergeConflictSignature(domain.MergeConflicting, pr.HeadSHA)
+			if m.seenSig(key) != sig {
+				conflict = &conflictToRaise{prURL: pr.URL, key: key, sig: sig, msg: mergeConflictMessage(ident, pr.URL)}
+			} else {
+				item, err := m.followUpItemFor(ctx, pr, key, sig, "Merge conflicts with the base branch: rebase onto it and resolve them.", true, time.Time{}, "")
+				if err != nil {
+					return nil, nil, err
+				}
+				items = append(items, item)
+			}
+		}
+	}
+	if pr.AutoInjectCI && pr.CI == domain.CIFailing {
+		key := "ci:" + pr.URL
+		sig := m.seenSig(key)
+		// The CI signature names the head its checks ran on, when they say.
+		raised := sig != "" && (pr.HeadSHA == "" || strings.Contains(sig, pr.HeadSHA)) || pr.HeadSHA != "" && m.sentHead(key) == pr.HeadSHA
+		item, err := m.followUpItemFor(ctx, pr, key, sig, "CI is failing.", raised, pr.CIObservedAt, "")
+		if err != nil {
+			return nil, nil, err
+		}
+		items = append(items, item)
+	}
+	if rec.AutoInjectReview {
+		comments, err := m.store.ListPRComments(ctx, pr.URL)
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, last := range openThreads(comments, pr.Author) {
+			observed := prCommentObservations([]domain.PullRequestComment{last})
+			key := commentNudgeKey(pr.URL, observed[0])
+			sig := reviewCommentsSignature(observed)
+			item, err := m.followUpItemFor(ctx, pr, key, sig, threadFollowUpText(last), m.seenSig(key) == sig, last.CreatedAt, last.ThreadID)
+			if err != nil {
+				return nil, nil, err
+			}
+			items = append(items, item)
+		}
+	}
+	return conflict, items, nil
+}
+
+// followUpItemFor reads an item's follow-up state. appeared is when a
+// never-raised item showed up. A push since AO last raised the item means the
+// agent acted: the count starts again on the new head, and the item waits
+// followUpAfter from now.
+func (m *Manager) followUpItemFor(ctx context.Context, pr domain.PullRequest, key, sig, text string, raised bool, appeared time.Time, threadID string) (followUpItem, error) {
+	m.react.mu.Lock()
+	defer m.react.mu.Unlock()
+	item := followUpItem{pr: pr, key: key, sig: sig, text: text, raised: raised, threadID: threadID}
+	followUp := m.react.followUps[key]
+	if !raised {
+		item.since = latest(appeared, m.react.sentAt[key], followUp.At)
+		return item, nil
+	}
+	lastHead := m.react.sentHead[key]
+	if followUp.Head != "" {
+		lastHead = followUp.Head
+	}
+	if lastHead != "" && pr.HeadSHA != "" && lastHead != pr.HeadSHA {
+		followUp = domain.FollowUp{Head: pr.HeadSHA, At: m.clock().UTC()}
+		m.react.followUps[key] = followUp
+		if err := m.persistPRSignaturesLocked(ctx, pr.URL); err != nil {
+			return item, err
+		}
+	}
+	item.since = latest(m.react.sentAt[key], followUp.At)
+	if followUp.Head == pr.HeadSHA {
+		item.count = followUp.Count
+	}
+	return item, nil
+}
+
+// openThreads returns the last comment of each unresolved review thread whose
+// conversation is waiting on the agent: its last comment is actionable and not
+// the agent's own reply. The agent posts with the PR author's account, so a
+// thread it answered after AO raised it, including one it declined, is left.
+func openThreads(comments []domain.PullRequestComment, prAuthor string) []domain.PullRequestComment {
+	author := normalizeCommentAuthor(prAuthor)
+	last := map[string]domain.PullRequestComment{}
+	var order []string
+	for _, comment := range comments {
+		thread := strings.TrimSpace(comment.ThreadID)
+		if thread == "" || comment.Resolved {
+			continue
+		}
+		current, ok := last[thread]
+		if !ok {
+			order = append(order, thread)
+		}
+		if !ok || !comment.CreatedAt.Before(current.CreatedAt) {
+			last[thread] = comment
+		}
+	}
+	var open []domain.PullRequestComment
+	for _, thread := range order {
+		comment := last[thread]
+		if author != "" && normalizeCommentAuthor(comment.Author) == author {
+			continue
+		}
+		if !comment.AutoInjectReview || !domain.IsActionableReviewComment(comment.Resolved, comment.IsBot, comment.File) {
+			continue
+		}
+		open = append(open, comment)
+	}
+	return open
+}
+
+var htmlComment = regexp.MustCompile(`(?s)<!--.*?-->`)
+
+// threadFollowUpText names a review thread in the reminder: who, where, the
+// start of what they asked, and the link.
+func threadFollowUpText(c domain.PullRequestComment) string {
+	where := domain.SanitizeControlChars(c.File)
+	if c.Line > 0 {
+		where = fmt.Sprintf("%s:%d", where, c.Line)
+	}
+	body := strings.Join(strings.Fields(htmlComment.ReplaceAllString(c.Body, " ")), " ")
+	if runes := []rune(body); len(runes) > 160 {
+		body = string(runes[:160]) + "…"
+	}
+	text := fmt.Sprintf("Review thread from @%s on %s: %s", domain.SanitizeControlChars(c.Author), where, domain.SanitizeControlChars(body))
+	if c.URL != "" {
+		text += "\n  " + domain.SanitizeControlChars(c.URL)
+	}
+	return text
+}
+
+// withoutResolvedThreads re-reads the review threads of the PRs it reminds
+// about and keeps only threads the provider still reports unresolved: stored
+// rows from a partial read can outlive a thread resolved since. A PR whose
+// threads cannot be re-read loses its thread items. A dropped thread waits
+// followUpAfter before it is looked at again, so a stale row does not cost a
+// provider read every pass.
+func (m *Manager) withoutResolvedThreads(ctx context.Context, items []followUpItem) []followUpItem {
+	m.mu.Lock()
+	reader := m.reviewThreads
+	m.mu.Unlock()
+	if reader == nil {
+		return items
+	}
+	open := map[string]map[string]bool{}
+	var kept, dropped []followUpItem
+	for _, item := range items {
+		if item.threadID == "" {
+			kept = append(kept, item)
+			continue
+		}
+		threads, ok := open[item.pr.URL]
+		if !ok {
+			readCtx, cancel := context.WithTimeout(ctx, reviewThreadRereadTimeout)
+			review, err := reader.ReviewThreads(readCtx, ports.SCMObservation{
+				Provider: item.pr.Provider, Host: item.pr.Host, Repo: item.pr.Repo,
+				PR: ports.SCMPRObservation{URL: item.pr.URL, Number: item.pr.Number},
+			})
+			cancel()
+			threads = map[string]bool{}
+			if err == nil {
+				for _, th := range review.Threads {
+					if !th.Resolved {
+						threads[th.ID] = true
+					}
+				}
+			} else {
+				slog.Default().Warn("lifecycle: re-read review threads before a follow-up", "pr", item.pr.URL, "err", err)
+			}
+			open[item.pr.URL] = threads
+		}
+		if threads[item.threadID] {
+			kept = append(kept, item)
+		} else {
+			dropped = append(dropped, item)
+		}
+	}
+	if len(dropped) > 0 {
+		m.deferFollowUps(ctx, dropped)
+	}
+	return kept
+}
+
+// deferFollowUps restarts the wait of items AO chose not to raise now.
+func (m *Manager) deferFollowUps(ctx context.Context, items []followUpItem) {
+	now := m.clock().UTC()
+	m.react.mu.Lock()
+	defer m.react.mu.Unlock()
+	prURLs := map[string]bool{}
+	for _, item := range items {
+		followUp := m.react.followUps[item.key]
+		if followUp.Head != item.pr.HeadSHA {
+			followUp = domain.FollowUp{Head: item.pr.HeadSHA}
+		}
+		followUp.At = now
+		m.react.followUps[item.key] = followUp
+		prURLs[item.pr.URL] = true
+	}
+	for prURL := range prURLs {
+		if err := m.persistPRSignaturesLocked(ctx, prURL); err != nil {
+			slog.Default().Warn("lifecycle: record a deferred follow-up", "pr", prURL, "err", err)
+		}
+	}
+}
+
+// sendFollowUps tells the agent about its due items in one message and
+// records each: a never-raised item as raised, any other as one more
+// follow-up on the PR's head.
+func (m *Manager) sendFollowUps(ctx context.Context, id domain.SessionID, items []followUpItem) error {
+	outcome, err := m.guard.Nudge(ctx, id, followUpMessage(items))
+	if outcome != sessionguard.Sent {
+		return err
+	}
+	now := m.clock().UTC()
+	m.react.mu.Lock()
+	defer m.react.mu.Unlock()
+	prURLs := map[string]bool{}
+	for _, item := range items {
+		head := item.pr.HeadSHA
+		if !item.raised {
+			if item.sig != "" {
+				m.react.seen[item.key] = item.sig
+			}
+			m.react.attempts[item.key]++
+			m.recordSentLocked(item.key, head)
+		} else {
+			followUp := m.react.followUps[item.key]
+			if followUp.Head != head {
+				followUp = domain.FollowUp{Head: head}
+			}
+			followUp.Count++
+			followUp.At = now
+			m.react.followUps[item.key] = followUp
+		}
+		prURLs[item.pr.URL] = true
+	}
+	errs := []error{err}
+	for prURL := range prURLs {
+		errs = append(errs, m.persistPRSignaturesLocked(ctx, prURL))
+	}
+	return errors.Join(errs...)
+}
+
+// followUpMessage lists the outstanding items, PR by PR.
+func followUpMessage(items []followUpItem) string {
+	var b strings.Builder
+	b.WriteString("Still outstanding on your PRs. Work through these, or reply on a review thread to say why you are leaving it.\n")
+	var order []string
+	byPR := map[string][]followUpItem{}
+	for _, item := range items {
+		if _, ok := byPR[item.pr.URL]; !ok {
+			order = append(order, item.pr.URL)
+		}
+		byPR[item.pr.URL] = append(byPR[item.pr.URL], item)
+	}
+	for _, prURL := range order {
+		pr := byPR[prURL][0].pr
+		fmt.Fprintf(&b, "\n%s:\n", prIdentity(ports.PRObservation{URL: pr.URL, Number: pr.Number, Title: pr.Title, SourceBranch: pr.SourceBranch, TargetBranch: pr.TargetBranch}))
+		for _, item := range byPR[prURL] {
+			fmt.Fprintf(&b, "- %s\n", item.text)
+		}
+		if prURL != "" {
+			fmt.Fprintf(&b, "PR: %s\n", domain.SanitizeControlChars(prURL))
+		}
+	}
+	return strings.TrimRight(b.String(), "\n")
+}
+
+// loadPRNudges merges the PR's persisted nudge record into memory once.
+func (m *Manager) loadPRNudges(ctx context.Context, prURL string) error {
+	m.react.mu.Lock()
+	defer m.react.mu.Unlock()
+	if prURL == "" || m.react.loaded[prURL] {
+		return nil
+	}
+	if err := m.loadPRSignaturesLocked(ctx, prURL); err != nil {
+		return err
+	}
+	m.react.loaded[prURL] = true
+	return nil
+}
+
+func (m *Manager) seenSig(key string) string {
+	m.react.mu.Lock()
+	defer m.react.mu.Unlock()
+	return m.react.seen[key]
+}
+
+func (m *Manager) sentHead(key string) string {
+	m.react.mu.Lock()
+	defer m.react.mu.Unlock()
+	return m.react.sentHead[key]
+}
+
+func latest(times ...time.Time) time.Time {
+	var out time.Time
+	for _, t := range times {
+		if t.After(out) {
+			out = t
+		}
+	}
+	return out
+}

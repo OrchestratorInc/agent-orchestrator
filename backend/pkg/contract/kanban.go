@@ -25,7 +25,9 @@ const (
 	// KanbanNeedsAttention is an open PR with failing CI or merge conflicts
 	// that no AO loop is fixing ("Automatically fix CI failures", which covers
 	// both, is off, or its agent was told about the conflict a while ago and
-	// stopped without resolving it), or a session with no live PR whose agent
+	// stopped without resolving it), an open PR whose failing CI, conflict or
+	// review thread the agent left after AO reminded it domain.PRFollowUpLimit
+	// times on the same head, or a session with no live PR whose agent
 	// stopped: idle, waiting on a person, blocked, exited, or silent. A person
 	// has to look.
 	KanbanNeedsAttention KanbanColumn = "needs_attention"
@@ -137,7 +139,11 @@ type KanbanPRFacts struct {
 	// ConflictNudgedAt is when AO told the agent about the merge conflict on
 	// the PR's current head; zero when it has not.
 	ConflictNudgedAt time.Time
-	UpdatedAt        time.Time
+	// FollowUpsExhausted reports work on the PR's current head (a conflict,
+	// failing CI, a review thread) that AO reminded the agent about as often as
+	// it will and the agent still left.
+	FollowUpsExhausted bool
+	UpdatedAt          time.Time
 	// SettledAt is when the PR merged or closed: the time its current
 	// lifecycle state began. Zero while it is open, or when that time is
 	// unknown.
@@ -166,6 +172,9 @@ func derivePRKanbanColumn(session KanbanSessionFacts, pr KanbanPRFacts, now time
 		return KanbanFinished
 	case pr.Draft:
 		return KanbanValidating
+	// AO reminded the agent as often as it will and the work is still there.
+	case followUpsRanOut(pr):
+		return KanbanNeedsAttention
 	case aoOwnsNextStep(session, pr, now):
 		return KanbanValidating
 	// Failing CI or conflicts that no AO loop is fixing: a person's turn.
@@ -636,7 +645,15 @@ func needsAttentionDisplayStatus(session KanbanSessionFacts, pr KanbanPRFacts, n
 	if pr.CI == CIFailing {
 		return DisplayCIFailing
 	}
-	return DisplayMergeConflicts
+	if pr.Mergeability == MergeConflicting || !followUpsRanOut(pr) {
+		return DisplayMergeConflicts
+	}
+	return DisplayCommented
+}
+
+// followUpsRanOut reports open work on the PR that AO stopped following up.
+func followUpsRanOut(pr KanbanPRFacts) bool {
+	return pr.FollowUpsExhausted && (pr.CI == CIFailing || pr.Mergeability == MergeConflicting || pr.UnresolvedThreads)
 }
 
 // changesRequestedOn reports whether anyone asked the worker for changes on the

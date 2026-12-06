@@ -24,6 +24,9 @@ type PRFacts struct {
 	// ConflictNudgedAt is when Lifecycle told the agent about the merge
 	// conflict on the PR's current head; zero when it has not.
 	ConflictNudgedAt time.Time
+	// FollowUpsExhausted reports work on the PR's current head the agent was
+	// reminded about domain.PRFollowUpLimit times and still left.
+	FollowUpsExhausted bool
 	// UnresolvedThreads reports any unresolved review thread, bots' included:
 	// ReviewComments leaves out threads only bots wrote, but those still block
 	// a merge and still need someone's decision.
@@ -261,13 +264,15 @@ type PullRequestComment struct {
 
 // IsActionableReviewComment reports whether a review comment should block
 // ready-to-merge state and be surfaced to the agent. Human comments are always
-// actionable; bot comments need a concrete file and line anchor so status
-// chatter does not become a merge blocker.
-func IsActionableReviewComment(resolved, isBot bool, file string, line int) bool {
+// actionable; bot comments need a file anchor so status chatter does not become
+// a merge blocker. A line is not required: a comment on a whole file has none,
+// and GitHub drops the line of a thread the code has since moved past, which
+// used to keep a bot's still-unresolved thread from ever reaching the agent.
+func IsActionableReviewComment(resolved, isBot bool, file string) bool {
 	if resolved {
 		return false
 	}
-	return !isBot || (strings.TrimSpace(file) != "" && line > 0)
+	return !isBot || strings.TrimSpace(file) != ""
 }
 
 // PullRequestReviewThread is one normalized review thread for a pull request.
