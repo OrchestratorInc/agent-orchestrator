@@ -2332,8 +2332,10 @@ describe("BrowserPanel", () => {
 		expect(tabTwo).not.toBeNull();
 		expect(tabOne).not.toHaveAttribute("data-agent-working");
 		expect(tabOne).not.toHaveClass("browser-panel__tab--agent-working");
+		expect(tabOne?.querySelector(".browser-panel__tab-agent-ring")).toBeNull();
 		expect(tabTwo).toHaveAttribute("data-agent-working", "true");
 		expect(tabTwo).toHaveClass("browser-panel__tab--agent-working");
+		expect(tabTwo?.querySelector(".browser-panel__tab-agent-ring")).toHaveAttribute("aria-hidden", "true");
 		expect(screen.getByTestId("browser-viewport")).not.toHaveAttribute("data-agent-working");
 
 		hookState.agentBrowserActive = false;
@@ -2348,9 +2350,11 @@ describe("BrowserPanel", () => {
 		expect(container.querySelector('[data-browser-tab-id="t1"]')).not.toHaveClass(
 			"browser-panel__tab--agent-working",
 		);
+		expect(container.querySelector('[data-browser-tab-id="t1"] .browser-panel__tab-agent-ring')).toBeNull();
 		expect(container.querySelector('[data-browser-tab-id="t2"]')).not.toHaveAttribute("data-agent-working");
 		expect(container.querySelector('[data-browser-tab-id="t2"]')).not.toHaveClass(
 			"browser-panel__tab--agent-working",
 		);
+		expect(container.querySelector('[data-browser-tab-id="t2"] .browser-panel__tab-agent-ring')).toBeNull();
 	});
 });

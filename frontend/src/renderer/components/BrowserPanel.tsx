@@ -1962,6 +1962,7 @@ const SortableBrowserTopTab = memo(function SortableBrowserTopTab({
 			ref={setNodeRef}
 			style={{ transform: CSS.Transform.toString(transform), transition }}
 		>
+			{agentWorking && <span aria-hidden="true" className="browser-panel__tab-agent-ring" />}
 			<TerminalTabFrame
 				action={
 					showMute ? (
