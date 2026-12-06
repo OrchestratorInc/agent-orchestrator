@@ -452,8 +452,8 @@ func TestMissingListsWhatTheSessionLacksWithoutCopying(t *testing.T) {
 	}
 }
 
-func TestRefreshIndexLegacySkillDoesNotShadowAProjectFolder(t *testing.T) {
-	root, project, data := t.TempDir(), t.TempDir(), t.TempDir()
+func TestRefreshIndexRetainsSkillsWithoutKnownConflicts(t *testing.T) {
+	root, data := t.TempDir(), t.TempDir()
 	target := writeSkill(t, t.TempDir(), "actual", "shared", "")
 	symlink(t, target, filepath.Join(root, "deploy"))
 	ctx := context.Background()
@@ -462,7 +462,7 @@ func TestRefreshIndexLegacySkillDoesNotShadowAProjectFolder(t *testing.T) {
 	if err != nil || len(skills) != 1 || skills[0].SourceFolder != "deploy" || filepath.Base(skills[0].Path) != "actual" {
 		t.Fatalf("initial skills = %+v, %v", skills, err)
 	}
-	skills[0].SourceRoot, skills[0].SourceFolder = "", ""
+	legacy := []Skill{{Name: skills[0].Name, Description: skills[0].Description, Path: skills[0].Path}}
 	if err := os.Chmod(root, 0); err != nil {
 		t.Fatal(err)
 	}
@@ -470,21 +470,30 @@ func TestRefreshIndexLegacySkillDoesNotShadowAProjectFolder(t *testing.T) {
 	if _, err := os.ReadDir(root); !errors.Is(err, fs.ErrPermission) {
 		t.Skipf("directory permissions do not deny reads: %v", err)
 	}
-	if err := WriteIndex(data, "s-1", skills); err != nil {
-		t.Fatal(err)
-	}
-	if err := Scan(ctx, sources, nil).RefreshIndex(data, "s-1"); !errors.Is(err, fs.ErrPermission) {
-		t.Fatalf("refresh without a project skill = %v", err)
-	}
-	if got := ReadIndex(data, "s-1"); !reflect.DeepEqual(got, skills) {
-		t.Fatalf("index without a project skill = %+v, want %+v", got, skills)
-	}
-	writeSkill(t, project, "deploy", "local", "")
-	if err := Scan(ctx, sources, []string{project}).RefreshIndex(data, "s-1"); !errors.Is(err, fs.ErrPermission) {
-		t.Fatalf("refresh with a project skill = %v", err)
-	}
-	if got := ReadIndex(data, "s-1"); len(got) != 0 {
-		t.Fatalf("index with a project skill = %+v, want no conflicting legacy entry", got)
+	for _, test := range []struct {
+		name          string
+		previous      []Skill
+		projectFolder string
+		projectName   string
+		want          []Skill
+	}{
+		{name: "legacy with a matching resolved basename", previous: legacy, projectFolder: "actual", projectName: "local", want: legacy},
+		{name: "legacy with a matching declared name", previous: legacy, projectFolder: "local", projectName: "shared"},
+		{name: "known source folder matches project folder", previous: skills, projectFolder: "deploy", projectName: "local"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			project := t.TempDir()
+			writeSkill(t, project, test.projectFolder, test.projectName, "")
+			if err := WriteIndex(data, "s-1", test.previous); err != nil {
+				t.Fatal(err)
+			}
+			if err := Scan(ctx, sources, []string{project}).RefreshIndex(data, "s-1"); !errors.Is(err, fs.ErrPermission) {
+				t.Fatalf("refresh = %v", err)
+			}
+			if got := ReadIndex(data, "s-1"); !reflect.DeepEqual(got, test.want) {
+				t.Fatalf("index = %+v, want %+v", got, test.want)
+			}
+		})
 	}
 }
 
