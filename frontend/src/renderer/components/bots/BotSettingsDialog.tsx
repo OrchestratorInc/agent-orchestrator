@@ -1,8 +1,8 @@
 import * as Dialog from "@radix-ui/react-dialog";
-import { type AppIcon, Folder, Settings, ShieldCheck } from "@/components/app-icons";
+import { type AppIcon, Folder, GitPullRequest, Settings, ShieldCheck } from "@/components/app-icons";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { type Bot, useUpdateBot } from "../../hooks/useBots";
+import { type Bot, type BotSettings, useUpdateBot } from "../../hooks/useBots";
 import { agentLabel } from "../../lib/agent-options";
 import { apiErrorMessage } from "../../lib/api-client";
 import { cn } from "../../lib/utils";
@@ -15,11 +15,12 @@ import { CloseButton } from "../ui/close-button";
 import { DialogHeader, settingsDialogBodyClass, settingsDialogHeaderClass, settingsDialogSurfaceClass } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Pressable } from "../ui/pressable";
+import { Switch } from "../ui/switch";
 import { BotMascot } from "./BotMascot";
 import { BotReposSection } from "./BotPanel";
 import { DeleteBotDialog } from "./DeleteBotDialog";
 
-type SectionId = "general" | "repos" | "approvals";
+type SectionId = "general" | "repos" | "pullRequests" | "approvals";
 
 function SaveError({ error }: { error: unknown }) {
 	const { t } = useTranslation();
@@ -98,6 +99,48 @@ function GeneralSection({ bot, onDelete }: { bot: Bot; onDelete: () => void }) {
 	);
 }
 
+type PRSwitch = "autoReview" | "workersRequestReview" | "autoInjectCI" | "autoInjectReview";
+
+/**
+ * The PR settings each worker the bot starts takes, as a project's workers
+ * take the project's: review, and CI and review feedback sent to the worker.
+ * A change applies to workers started after it; each worker keeps its own
+ * switches in its session panel.
+ */
+function PullRequestsSection({ bot }: { bot: Bot }) {
+	const { t } = useTranslation();
+	const update = useUpdateBot();
+	const settings = bot.settings;
+	const save = (key: PRSwitch, checked: boolean) => {
+		const next: BotSettings = { ...settings, [key]: checked };
+		update.mutate({ botId: bot.id, settings: next });
+	};
+	const rows: { key: PRSwitch; label: string; description: string; checked: boolean }[] = [
+		{ key: "autoReview", label: t("settings.project.autoReviewToggle"), description: t("settings.project.autoReviewDescription"), checked: settings.autoReview ?? false },
+		{ key: "workersRequestReview", label: t("settings.project.workersRequestReviewToggle"), description: t("settings.project.workersRequestReviewDescription"), checked: settings.workersRequestReview ?? false },
+		{ key: "autoInjectCI", label: t("inspector.ci.autoInject"), description: t("inspector.ci.autoInjectDescription"), checked: settings.autoInjectCI ?? true },
+		{ key: "autoInjectReview", label: t("inspector.review.autoInject"), description: t("inspector.review.autoInjectDescription"), checked: settings.autoInjectReview ?? true },
+	];
+	return (
+		<div className="flex flex-col gap-2">
+			<SettingsSection title={t("settings.project.pullRequests")} titleHidden grouped>
+				{rows.map((row) => (
+					<SettingsRow key={row.key} label={row.label} description={row.description}>
+						<Switch
+							id={`bot-${bot.id}-${row.key}`}
+							aria-label={row.label}
+							checked={row.checked}
+							disabled={update.isPending}
+							onCheckedChange={(checked) => save(row.key, checked)}
+						/>
+					</SettingsRow>
+				))}
+			</SettingsSection>
+			<SaveError error={update.error} />
+		</div>
+	);
+}
+
 /** How many sessions the bot may start for one request before it asks; 0 never asks. */
 function ApprovalsSection({ bot }: { bot: Bot }) {
 	const { t } = useTranslation();
@@ -145,8 +188,8 @@ function ApprovalsSection({ bot }: { bot: Bot }) {
 /**
  * A bot's settings, in the same dialog project settings use: its sections at
  * the left, the open one at the right. It holds what the bots API already
- * saves and the bot already follows: name, its repos, and how many sessions
- * it starts before asking. The bot's look stays
+ * saves and the bot already follows: name, its repos, its workers' PR
+ * settings, and how many sessions it starts before asking. The bot's look stays
  * in its side panel. Every change saves through the bots API.
  */
 export function BotSettingsDialog({ bot, open, onOpenChange }: {
@@ -163,6 +206,7 @@ export function BotSettingsDialog({ bot, open, onOpenChange }: {
 	const nav: { id: SectionId; label: string; icon: AppIcon }[] = [
 		{ id: "general", label: t("bots.settings.general"), icon: Settings },
 		{ id: "repos", label: t("bots.repos.title"), icon: Folder },
+		{ id: "pullRequests", label: t("settings.project.pullRequests"), icon: GitPullRequest },
 		{ id: "approvals", label: t("bots.settings.approvals"), icon: ShieldCheck },
 	];
 	const title = nav.find((item) => item.id === section)?.label ?? "";
@@ -228,6 +272,8 @@ export function BotSettingsDialog({ bot, open, onOpenChange }: {
 										/>
 									) : section === "repos" ? (
 										<BotReposSection bot={bot} hideTitle grouped />
+									) : section === "pullRequests" ? (
+										<PullRequestsSection bot={bot} />
 									) : (
 										<ApprovalsSection bot={bot} />
 									)}

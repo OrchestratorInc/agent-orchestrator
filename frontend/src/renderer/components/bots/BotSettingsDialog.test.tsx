@@ -32,7 +32,7 @@ const bot: Bot = {
 	updatedAt: "2026-12-01T00:00:00Z",
 };
 
-const section = (name: string) => userEvent.click(screen.getByRole("navigation").querySelector(`button:nth-of-type(${["General", "Repos", "Approvals"].indexOf(name) + 1})`) as HTMLElement);
+const section = (name: string) => userEvent.click(screen.getByRole("navigation").querySelector(`button:nth-of-type(${["General", "Repos", "Pull requests", "Approvals"].indexOf(name) + 1})`) as HTMLElement);
 
 describe("BotSettingsDialog", () => {
 	beforeEach(() => update.mockReset());
@@ -43,7 +43,7 @@ describe("BotSettingsDialog", () => {
 		expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Bot 2");
 		expect(screen.getByText("Codex")).toBeInTheDocument();
 		expect(screen.queryByText(/Look|Role/)).not.toBeInTheDocument();
-		expect(screen.getAllByRole("button").filter((button) => button.closest("nav")).map((button) => button.textContent)).toEqual(["General", "Repos", "Approvals"]);
+		expect(screen.getAllByRole("button").filter((button) => button.closest("nav")).map((button) => button.textContent)).toEqual(["General", "Repos", "Pull requests", "Approvals"]);
 	});
 
 	it("renames the bot when the name field is left", async () => {
@@ -114,6 +114,21 @@ describe("BotSettingsDialog", () => {
 		render(<BotSettingsDialog bot={bot} open onOpenChange={vi.fn()} />);
 		await section("Repos");
 		expect(screen.getByText("repos card")).toBeInTheDocument();
+	});
+
+	it("shows the workers' PR settings with project defaults and saves each into the bot's settings", async () => {
+		render(<BotSettingsDialog bot={bot} open onOpenChange={vi.fn()} />);
+		await section("Pull requests");
+		expect(screen.getByRole("heading", { name: "Pull requests" })).toBeInTheDocument();
+		expect(screen.getByRole("switch", { name: "Auto review PRs" })).not.toBeChecked();
+		expect(screen.getByRole("switch", { name: "Workers request a built-in review" })).not.toBeChecked();
+		expect(screen.getByRole("switch", { name: "Automatically fix CI failures" })).toBeChecked();
+		expect(screen.getByRole("switch", { name: "Automatically fix review comments" })).toBeChecked();
+
+		await userEvent.click(screen.getByRole("switch", { name: "Auto review PRs" }));
+		expect(update).toHaveBeenLastCalledWith({ botId: "b1", settings: { ...bot.settings, autoReview: true } });
+		await userEvent.click(screen.getByRole("switch", { name: "Automatically fix CI failures" }));
+		expect(update).toHaveBeenLastCalledWith({ botId: "b1", settings: { ...bot.settings, autoInjectCI: false } });
 	});
 
 	it("closes and asks to confirm before deleting the bot", async () => {

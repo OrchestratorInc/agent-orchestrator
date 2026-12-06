@@ -1,11 +1,10 @@
 import { Plus, X } from "@/components/app-icons";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { type Bot, type BotSettings, botRepoInputs, useBotSessions, useReplaceBotRepos, useUpdateBot } from "../../hooks/useBots";
+import { type Bot, botRepoInputs, useBotSessions, useReplaceBotRepos, useUpdateBot } from "../../hooks/useBots";
 import { apiErrorMessage } from "../../lib/api-client";
 import { BOT_CHARACTER_LABEL_KEYS, parseBotLook } from "../../lib/bot-palette";
 import { cn } from "../../lib/utils";
-import { InspectorPolicyRow } from "../InspectorPolicyRow";
 import { WorkspaceEntryIcon } from "../WorkspaceEntryIcon";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -126,54 +125,11 @@ export function BotReposSection({ bot, hideTitle, grouped }: { bot: Bot; hideTit
 	);
 }
 
-type PRSwitch = "autoReview" | "workersRequestReview" | "autoInjectCI" | "autoInjectReview";
-
-/**
- * The PR settings each worker the bot starts takes, as a project's workers
- * take the project's: review, and CI and review feedback sent to the worker.
- * A change applies to workers started after it; each worker keeps its own
- * switches in its session panel.
- */
-function PRSettingsSection({ bot }: { bot: Bot }) {
-	const { t } = useTranslation();
-	const update = useUpdateBot();
-	const settings = bot.settings;
-	const save = (key: PRSwitch, checked: boolean) => {
-		const next: BotSettings = { ...settings, [key]: checked };
-		update.mutate({ botId: bot.id, settings: next });
-	};
-	const rows: { key: PRSwitch; label: string; description?: string; checked: boolean }[] = [
-		{ key: "autoReview", label: t("settings.project.autoReviewToggle"), description: t("settings.project.autoReviewDescription"), checked: settings.autoReview ?? false },
-		{ key: "workersRequestReview", label: t("settings.project.workersRequestReviewToggle"), description: t("settings.project.workersRequestReviewDescription"), checked: settings.workersRequestReview ?? false },
-		{ key: "autoInjectCI", label: t("inspector.ci.autoInject"), description: t("inspector.ci.autoInjectDescription"), checked: settings.autoInjectCI ?? true },
-		{ key: "autoInjectReview", label: t("inspector.review.autoInject"), description: t("inspector.review.autoInjectDescription"), checked: settings.autoInjectReview ?? true },
-	];
-	return (
-		<Section id="bot-panel-prs" title={t("settings.project.pullRequests")}>
-			<div className="flex flex-col">
-				{rows.map((row) => (
-					<InspectorPolicyRow
-						key={row.key}
-						id={`bot-${bot.id}-${row.key}`}
-						label={row.label}
-						description={row.description}
-						tooltipClassName="max-w-64"
-						checked={row.checked}
-						disabled={update.isPending}
-						onCheckedChange={(checked) => save(row.key, checked)}
-					/>
-				))}
-			</div>
-			<ErrorText error={update.error ? apiErrorMessage(update.error, t("bots.saveFailed")) : undefined} />
-		</Section>
-	);
-}
-
 /**
  * A bot's details, in the same right rail as a session's: its look and name
  * at the top (the look opens the character and colour picker), then the
- * sessions it started and its repos, each in a rounded box, then its workers'
- * PR settings once it has a repo. Every field saves as it changes.
+ * sessions it started and its repos, each in a rounded box. The workers' PR
+ * settings are in bot settings. Every field saves as it changes.
  */
 export function BotPanel({ bot }: { bot: Bot }) {
 	const { t } = useTranslation();
@@ -206,7 +162,6 @@ export function BotPanel({ bot }: { bot: Bot }) {
 				</Section>
 			) : null}
 			<BotReposSection bot={bot} />
-			{bot.repos.length ? <PRSettingsSection bot={bot} /> : null}
 		</div>
 	);
 }
