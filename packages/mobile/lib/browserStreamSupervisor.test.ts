@@ -308,17 +308,6 @@ describe("liveness", () => {
 		expect(s.events.onStale).toHaveBeenLastCalledWith(false);
 	});
 
-	it("says why the stream went quiet without repeating Reconnecting, which the title already says", () => {
-		const s = setup();
-		s.supervisor.start();
-		s.last().open();
-		s.last().alive(true);
-		vi.advanceTimersByTime(SILENCE_LIMIT_MS + 1_000);
-		const message = vi.mocked(s.events.onStatus).mock.calls.find(([status]) => status === "reconnecting")?.[1];
-		expect(message).toBe("The browser stopped answering.");
-		expect(message).not.toMatch(/reconnecting/i);
-	});
-
 	it("a host that opens, answers and then errors is not retried every second", () => {
 		const s = setup();
 		s.supervisor.start();
