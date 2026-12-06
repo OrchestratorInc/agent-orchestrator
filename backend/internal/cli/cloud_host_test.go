@@ -777,6 +777,11 @@ func TestCloudSendAndWait(t *testing.T) {
 		t.Fatalf("a failed turn: exit %d, out %q, err %v", ExitCode(err), out, err)
 	}
 	wantOutput(t, out, "s1: turn_failed")
+	var got sessionResponse
+	if out, err = f.run(t, "session", "get", "s1", "--json"); err != nil || json.Unmarshal([]byte(out), &got) != nil ||
+		got.Session.LastTurnError != "model refused" || got.Session.Activity.LastActivityAt.Format("15:04:05") != "09:00:04" {
+		t.Fatalf("the failure must carry its own time, not the withdrawn turn's: %v %s", err, out)
+	}
 }
 
 func TestCloudRefusesWhatItCannotRun(t *testing.T) {

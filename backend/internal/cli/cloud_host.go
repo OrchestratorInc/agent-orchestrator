@@ -339,16 +339,14 @@ func (c *commandContext) cloudSession(ctx context.Context, id string) (sessionRe
 	dto := res.Session.dto()
 	query := url.Values{"before": {cloudMaxSequence}, "limit": {"20"},
 		"types": {"chat.turn_started,chat.turn_completed,chat.turn_interrupted,chat.turn_aborted,chat.approval_requested"}}
-	for dated := false; ; dated = true {
+	for {
 		var page cloudEventPage
 		if c.cloudCall(ctx, http.MethodGet, rel+"/chat-events?"+query.Encode(), nil, "", &page) != nil || len(page.Events) == 0 {
 			break
 		}
-		if !dated {
-			dto.Activity.LastActivityAt = page.Events[len(page.Events)-1].CreatedAt
-		}
 		for _, e := range slices.Backward(page.Events) {
 			if !e.withdrawn() {
+				dto.Activity.LastActivityAt = e.CreatedAt
 				if e.Type == "chat.turn_aborted" && dto.Mode == "chat" {
 					dto.LastTurnError = cmp.Or(e.payload().Error, "unknown error")
 				}
