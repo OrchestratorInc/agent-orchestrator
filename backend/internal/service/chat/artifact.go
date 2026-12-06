@@ -4,11 +4,11 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"net/url"
 	"path"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -49,7 +49,7 @@ func (s *Service) recordReportedArtifact(ctx context.Context, id domain.SessionI
 		return errors.New("not a regular file the artifact file route serves")
 	}
 	if entry.Size > attachmentstore.MaxFileBytes {
-		return fmt.Errorf("%d bytes; the artifact file route serves up to %d", entry.Size, attachmentstore.MaxFileBytes)
+		return errors.Errorf("%d bytes; the artifact file route serves up to %d", entry.Size, attachmentstore.MaxFileBytes)
 	}
 	controller, err := s.Controller(id)
 	if err != nil {
@@ -80,7 +80,7 @@ func (c *Controller) recordArtifact(ctx context.Context, rel string) error {
 		"artifact": map[string]string{"path": rel, "name": name, "url": fileURL},
 	})
 	if err != nil {
-		return fmt.Errorf("encode artifact detail: %w", err)
+		return errors.Errorf("encode artifact detail: %w", err)
 	}
 	if err := c.store.UpsertActivity(ctx, c.conversation.ID, providerTurnID, domain.ConversationActivity{
 		ID:             c.newID(),
@@ -90,7 +90,7 @@ func (c *Controller) recordArtifact(ctx context.Context, rel string) error {
 		Detail:         detail,
 		ProviderItemID: "artifact:" + providerTurnID + ":" + rel,
 	}, c.now()); err != nil {
-		return fmt.Errorf("record artifact on turn %s: %w", providerTurnID, err)
+		return errors.Errorf("record artifact on turn %s: %w", providerTurnID, err)
 	}
 	c.markArtifactShown(providerTurnID, rel)
 	return nil

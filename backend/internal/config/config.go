@@ -23,6 +23,20 @@ import (
 // the CLI reads it.
 const EnvComputerUse = "AO_COMPUTER_USE"
 
+// EnvCanvas is set to "1" on a chat session's `ao mcp` server when the design
+// canvas (Developer mode) was on as the session started; the server then
+// offers the canvas tools.
+const EnvCanvas = "AO_CANVAS"
+
+// EnvConnectorToken carries a session's connector token to an agent CLI and to the ao-mcp it starts.
+const EnvConnectorToken = "AO_CONNECTOR_TOKEN" // #nosec G101 -- the name of an environment variable, not a credential.
+
+// EnvComputerUseTarget is set beside EnvComputerUse to where the session was
+// told computer use runs: "local" or the remote host ID chosen under "Run
+// computer use on". `ao mcp` sends it with each call, so a session whose
+// target changed is refused instead of acting on another computer.
+const EnvComputerUseTarget = "AO_COMPUTER_USE_TARGET"
+
 // EnvTerminateOnPRMerge sets the daemon-wide default for whether sessions
 // auto-terminate when their PR is merged.
 const EnvTerminateOnPRMerge = "AO_TERMINATE_ON_PR_MERGE"

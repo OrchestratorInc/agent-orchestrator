@@ -13,7 +13,6 @@ import { UnreachableError } from "./connectionError";
 import type { AttentionLevel } from "./theme";
 import type { ApprovalMode } from "./spawnApproval";
 import type { ChatSkill } from "./chat/types";
-import { parseErrorId, type ErrorId } from "../../shared/telemetry/error-id";
 import { isAbortError, isTimeoutError, request } from "./request";
 import type { RequestPriority } from "./requestLanes";
 
@@ -132,8 +131,6 @@ export type DashboardSession = {
 	needsResume?: boolean;
 	provisionState?: "provisioning" | "ready" | "failed";
 	provisionError?: string;
-	/** The error ID of a failed start, when the daemon knows it: ten digits. Absent from older daemons. */
-	provisionErrorId?: string;
 	/** The daemon's start-up stages while a Chat session provisions. Absent from older daemons. */
 	provisionSteps?: SessionProvisionStep[];
 	/** Set while the task's generated branch name is on the way; keep `branch` private meanwhile. */
@@ -152,6 +149,12 @@ export type DashboardSession = {
 	autoInjectCI?: boolean;
 	/** Files in the session's artifact directory, newest first. */
 	artifacts?: SessionArtifact[];
+	/**
+	 * Set on an Orchestrator Cloud session someone in another organization
+	 * shared with this person: the organization it lives in, and what they may
+	 * do in it (once read) and the team it reached them through.
+	 */
+	cloudShare?: { orgId: string; role?: "viewer" | "editor"; via?: string };
 };
 
 export type OrchestratorLink = {
@@ -177,9 +180,15 @@ export type ProjectInfo = {
 	name: string;
 	kind?: "single_repo" | "workspace" | "scratch";
 	sessionPrefix?: string;
+	/** The checkout's git origin URL (https or ssh). Cloud projects carry it in the list; a machine's only in the detail. */
+	repo?: string;
 };
 
 export type ProjectDetail = ProjectInfo & {
+	/** GitHub's current owner/name for a github.com repo, after any rename or transfer. */
+	canonicalRepo?: string;
+	/** GitHub's id-based picture for the canonical repo's owner. */
+	canonicalOwnerAvatarUrl?: string;
 	agent?: string;
 	config?: {
 		agentConfig?: { model?: string; mode?: string; effort?: string; permissions?: string };
@@ -288,8 +297,6 @@ type WireSession = {
 	needsResume?: boolean;
 	provisionState?: "provisioning" | "ready" | "failed";
 	provisionError?: string;
-	/** The error ID of a failed start, when the daemon knows it: ten digits. Absent from older daemons. */
-	provisionErrorId?: string;
 	provisionSteps?: SessionProvisionStep[];
 	branchNaming?: boolean;
 	status?: string | null;
@@ -399,7 +406,6 @@ function mapSession(s: WireSession): DashboardSession {
 		...(s.needsResume === true ? { needsResume: true } : {}),
 		provisionState: s.provisionState,
 		provisionError: s.provisionError,
-		provisionErrorId: s.provisionErrorId,
 		provisionSteps: s.provisionSteps?.length ? s.provisionSteps : undefined,
 		branchNaming: !!s.branchNaming,
 		isPinned: !!s.isPinned,
@@ -534,9 +540,6 @@ export class ApiError extends Error {
 		// The daemon's human-readable message alone, without the status prefix.
 		// Screens render this (via userFacingError), never `message`.
 		readonly detail?: string,
-		// The daemon's error ID: ten digits naming the place and cause of the
-		// failure. Absent when the daemon sent none, as an older daemon does.
-		readonly errorId?: ErrorId,
 	) {
 		super(message);
 		this.name = "ApiError";
@@ -628,13 +631,11 @@ async function req(cfg: ServerConfig, path: string, init?: RequestInit, timeoutM
 		let detail = "";
 		let code: string | undefined;
 		let requestId: string | undefined;
-		let errorId: ErrorId | undefined;
 		try {
 			const body = JSON.parse(bodyText);
 			detail = body?.message ?? body?.error ?? "";
 			code = typeof body?.code === "string" ? body.code : undefined;
 			requestId = typeof body?.requestId === "string" ? body.requestId : undefined;
-			errorId = parseErrorId(body?.errorId);
 		} catch {
 			/* ignore */
 		}
@@ -648,7 +649,6 @@ async function req(cfg: ServerConfig, path: string, init?: RequestInit, timeoutM
 			code,
 			requestId,
 			detail || undefined,
-			errorId,
 		);
 	}
 	// Keep the existing Response interface for callers; the network body is
@@ -846,7 +846,38 @@ export type SessionDeviceLease = {
 	suspended?: boolean;
 	/** AO is booting the device now. */
 	starting?: boolean;
+	/** When the session opened it: of two, the newer is shown first. */
+	openedAt?: string;
 };
+
+/**
+ * The session's devices, at most one per platform: the one a viewer shows first
+ * (the only one, or the most recently opened) and every one, oldest first.
+ */
+export type SessionDevices = { lease: SessionDeviceLease | null; leases: SessionDeviceLease[] };
+
+/**
+ * The session's devices with one just opened in them: in place of the lease of
+ * its platform (a wake keeps its place), or added as the newest, which is the
+ * one the daemon answers as `lease`.
+ */
+export function withOpenedLease(held: SessionDevices | undefined, opened: SessionDeviceLease): SessionDevices {
+	const leases = held?.leases ?? [];
+	const at = leases.findIndex((l) => l.device.platform === opened.device.platform);
+	// A newer device of the platform, read while the open was on its way
+	// (opened elsewhere), stays: this answer is the older one.
+	if (at >= 0 && openedMs(leases[at]) > openedMs(opened)) return { lease: held?.lease ?? null, leases };
+	// Oldest first by when each was opened, as the daemon answers: a wake keeps
+	// its place, and a device opened in place of another is the newest.
+	const next = (at >= 0 ? leases.map((l, i) => (i === at ? opened : l)) : [...leases, opened]).sort((a, b) => openedMs(a) - openedMs(b));
+	return { lease: next.at(-1) ?? null, leases: next };
+}
+
+/** When a lease was opened, in ms; one without a time counts as the oldest. */
+function openedMs(lease: SessionDeviceLease): number {
+	const ms = lease.openedAt ? Date.parse(lease.openedAt) : Number.NaN;
+	return Number.isNaN(ms) ? Number.MIN_SAFE_INTEGER : ms;
+}
 
 export type DeviceSummary = SessionDeviceLease["device"];
 
@@ -867,11 +898,30 @@ export async function getDeviceStatus(cfg: ServerConfig, init?: Pick<RequestInit
 	return (await res.json()) as DeviceStatus;
 }
 
+/**
+ * Whether device support is on, without platforms or the device list: the
+ * daemon answers it without asking the device tools (most of a second). A
+ * daemon from before the summary ignores it and sends the full status.
+ */
+export async function getDeviceSupport(cfg: ServerConfig, init?: Pick<RequestInit, "signal">): Promise<DeviceStatus> {
+	const res = await req(cfg, `${API}/devices?summary=true`, init);
+	return (await res.json()) as DeviceStatus;
+}
+
 /** The simulator or emulator this session holds, or null. */
 export async function getSessionDevice(cfg: ServerConfig, id: string, init?: Pick<RequestInit, "signal">): Promise<SessionDeviceLease | null> {
 	const res = await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/device`, init);
 	const data = await res.json();
 	return (data?.lease ?? null) as SessionDeviceLease | null;
+}
+
+/** Every device the session holds; a daemon from before two per session reports its one. */
+export async function getSessionDevices(cfg: ServerConfig, id: string, init?: Pick<RequestInit, "signal">): Promise<SessionDevices> {
+	const res = await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/device`, init);
+	const data = await res.json();
+	const lease = (data?.lease ?? null) as SessionDeviceLease | null;
+	const leases = Array.isArray(data?.leases) ? (data.leases as SessionDeviceLease[]) : lease ? [lease] : [];
+	return { lease, leases };
 }
 
 /** Leases (and boots, when it is off) a device for the session. */
@@ -881,9 +931,13 @@ export async function openSessionDevice(cfg: ServerConfig, id: string, device: {
 	return (data?.lease ?? null) as SessionDeviceLease | null;
 }
 
-/** Releases the session's device; it keeps running unless `shutdown` powers it off too. */
-export async function closeSessionDevice(cfg: ServerConfig, id: string, options: { shutdown?: boolean } = {}): Promise<void> {
-	await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/device/close`, { method: "POST", body: JSON.stringify({ shutdown: Boolean(options.shutdown) }) });
+/**
+ * Releases the session's device; it keeps running unless `shutdown` powers it
+ * off too. `platform` names which of two; it is sent only then, so a daemon
+ * from before two devices per session never sees it.
+ */
+export async function closeSessionDevice(cfg: ServerConfig, id: string, options: { shutdown?: boolean; platform?: "ios" | "android" } = {}): Promise<void> {
+	await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/device/close`, { method: "POST", body: JSON.stringify({ shutdown: Boolean(options.shutdown), ...(options.platform ? { platform: options.platform } : {}) }) });
 }
 
 /**
@@ -891,9 +945,9 @@ export async function closeSessionDevice(cfg: ServerConfig, id: string, options:
  * provider leaves that button to the input socket (the daemon answers 409
  * DEVICE_BUTTON_UNSUPPORTED), so the caller sends it there instead.
  */
-export async function pressSessionDeviceButton(cfg: ServerConfig, id: string, button: "home" | "back" | "recents"): Promise<boolean> {
+export async function pressSessionDeviceButton(cfg: ServerConfig, id: string, button: "home" | "back" | "recents", platform?: "ios" | "android"): Promise<boolean> {
 	try {
-		await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/device/button`, { method: "POST", body: JSON.stringify({ button }) });
+		await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/device/button`, { method: "POST", body: JSON.stringify(platform ? { button, platform } : { button }) });
 		return true;
 	} catch (cause) {
 		if (cause instanceof ApiError && cause.code === "DEVICE_BUTTON_UNSUPPORTED") return false;
@@ -904,8 +958,8 @@ export async function pressSessionDeviceButton(cfg: ServerConfig, id: string, bu
 export type DeviceStreamQuality = "high" | "balanced" | "low";
 
 /** Sets how much the session's device stream costs the link; the daemon resets it when the lease ends. */
-export async function setSessionDeviceQuality(cfg: ServerConfig, id: string, quality: DeviceStreamQuality): Promise<void> {
-	await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/device/quality`, { method: "POST", body: JSON.stringify({ quality }) });
+export async function setSessionDeviceQuality(cfg: ServerConfig, id: string, quality: DeviceStreamQuality, platform?: "ios" | "android"): Promise<void> {
+	await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/device/quality`, { method: "POST", body: JSON.stringify(platform ? { quality, platform } : { quality }) });
 }
 
 /** The daemon's route for a file in a session's artifact folder, each segment escaped. */
@@ -1826,7 +1880,7 @@ export async function spawnSession(
 			// the phone depend on a desktop preference it cannot see.
 			mode: opts.mode ?? "chat",
 			kind: "worker",
-			attachments: opts.attachments?.length ? opts.attachments : undefined,
+			attachments: daemonAttachments(opts.attachments),
 			clientRequestId: opts.clientRequestId,
 		}),
 	});
@@ -1837,7 +1891,14 @@ export async function spawnSession(
 export type SpawnAttachmentInput = {
 	mimeType: string;
 	data: string;
+	/** The picked file's name. Orchestrator Cloud keeps it; a machine names the file from its type, so it is not sent there. */
+	name?: string;
 };
+
+/** A task's files as a machine takes them: type and bytes only. */
+function daemonAttachments(attachments: readonly SpawnAttachmentInput[] | undefined): { mimeType: string; data: string }[] | undefined {
+	return attachments?.length ? attachments.map(({ mimeType, data }) => ({ mimeType, data })) : undefined;
+}
 
 export async function getSession(cfg: ServerConfig, id: string): Promise<DashboardSession> {
 	const res = await req(cfg, `${API}/sessions/${encodeURIComponent(id)}`);
@@ -1861,7 +1922,7 @@ export async function delegateTask(
 			accountId: opts.accountId || undefined,
 			approvalMode: opts.approvalMode || undefined,
 			mode: opts.mode,
-			attachments: opts.attachments?.length ? opts.attachments : undefined,
+			attachments: daemonAttachments(opts.attachments),
 			clientRequestId: opts.clientRequestId,
 		}),
 	});
