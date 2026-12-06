@@ -496,3 +496,56 @@ func TestReleaseIgnoresPathsTheLimiterNeverWatched(t *testing.T) {
 		t.Fatalf("limiter budget after releasing unwatched paths = %d, want 0", limiter.used)
 	}
 }
+
+func TestWatchRecoversAReplacedRootWithoutReconnecting(t *testing.T) {
+	for _, multi := range []bool{false, true} {
+		t.Run(fmt.Sprintf("multi=%t", multi), func(t *testing.T) {
+			root := filepath.Join(t.TempDir(), "workspace")
+			if err := os.Mkdir(root, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			roots := []string{root}
+			if multi {
+				roots = append(roots, t.TempDir())
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			changes, err := Watch(ctx, roots...)
+			if err != nil {
+				cancel()
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				cancel()
+				for range changes {
+				}
+			})
+			if err := os.Rename(root, root+"-old"); err != nil {
+				t.Fatal(err)
+			}
+			if multi {
+				if err := os.WriteFile(filepath.Join(roots[1], "control.txt"), []byte("still watched"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				waitForChange(t, changes)
+			}
+			// Leave the root absent through at least one recovery attempt.
+			time.Sleep(250 * time.Millisecond)
+			drainChanges(changes)
+			if err := os.Mkdir(root, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case _, ok := <-changes:
+				if !ok {
+					t.Fatal("subscription closed instead of reattaching")
+				}
+			case <-time.After(6 * time.Second):
+				t.Fatal("no refresh after the root returned")
+			}
+			if err := os.WriteFile(filepath.Join(root, "first.txt"), []byte("replacement edit"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			waitForChange(t, changes)
+		})
+	}
+}
