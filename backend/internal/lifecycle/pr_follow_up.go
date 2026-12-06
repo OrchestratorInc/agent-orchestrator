@@ -59,6 +59,32 @@ func (c *followUpResumes) take(id domain.SessionID, work string) bool {
 	return true
 }
 
+// forgetHead drops the resume counts for work on head: the conflict there
+// cleared, so one that comes back is new work with a fresh budget.
+func (c *followUpResumes) forgetHead(head string) {
+	if head == "" {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for key := range c.tries {
+		_, work, _ := strings.Cut(key, "\x00")
+		for _, h := range strings.Split(work, ",") {
+			if h == head {
+				delete(c.tries, key)
+				break
+			}
+		}
+	}
+}
+
+// empty reports whether no resume has been counted.
+func (c *followUpResumes) empty() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.tries) == 0
+}
+
 // followUpItem is one piece of open work on a PR.
 type followUpItem struct {
 	pr       domain.PullRequest

@@ -46,6 +46,8 @@ describe("kanbanColumnOf", () => {
 	// An older daemon's needs_review is a lane the board no longer has.
 	it("places an older daemon's needs_review by status", () => {
 		expect(kanbanColumnOf(session({ status: "ci_failed", kanbanColumn: "needs_review" }))).toBe("needs_attention");
+		// Failing CI on a PR git can merge is still not ready.
+		expect(kanbanColumnOf(session({ status: "ci_failed", kanbanColumn: "needs_review", pr: pr({ ciStatus: "failing", mergeability: { mergeable: true, blockers: [] } }) }))).toBe("needs_attention");
 		expect(kanbanColumnOf(session({ status: "review_pending", kanbanColumn: "needs_review" }))).toBe("validating");
 		expect(kanbanColumnOf(session({ status: "mergeable", kanbanColumn: "needs_review" }))).toBe("ready");
 	});

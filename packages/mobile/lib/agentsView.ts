@@ -51,9 +51,15 @@ export function agentBlocked(session: Pick<DashboardSession, "status" | "display
  * see — whether AO's review pass is mid-run, whether auto-inject is configured.
  * The fallback only covers a daemon too old to send the field.
  */
+/** Desktop's action zone (product-ui attentionZone): statuses a person has to act on. */
+const NEEDS_ACTION = new Set(["needs_input", "exited", "no_signal", "ci_failed", "changes_requested", "commented", "unknown"]);
+
 export function kanbanColumnOf(session: DashboardSession): KanbanColumn {
-	// needs_review is a lane an older daemon sent and the board no longer has:
-	// such a session is placed by its status, like one with no column.
+	// needs_review is a lane an older daemon sent and the board no longer has.
+	// Something a person has to fix needs attention, as on desktop, before the
+	// status fallback below can read a mergeable PR as ready; the rest is placed
+	// by its status, like a session with no column.
+	if (session.kanbanColumn === "needs_review" && NEEDS_ACTION.has(session.status ?? "")) return "needs_attention";
 	// An older daemon left merged PRs in "ready"; they belong in Finished.
 	if (session.kanbanColumn === "ready" && session.status === "merged") return "finished";
 	if (session.kanbanColumn && session.kanbanColumn !== "needs_review") return session.kanbanColumn;
