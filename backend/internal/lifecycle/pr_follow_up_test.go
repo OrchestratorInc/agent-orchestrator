@@ -3,6 +3,7 @@ package lifecycle
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -344,6 +345,94 @@ func TestSweepPRFollowUpsHonoursTheSwitchAndBoundsResumes(t *testing.T) {
 	}
 	if resumes != followUpResumeAttempts {
 		t.Fatalf("resumes = %d, want %d for an agent that never comes back", resumes, followUpResumeAttempts)
+	}
+	// Once AO stops starting it, the board is told a person has to look, and
+	// a restart (a fresh resume budget) does not start it again for this head.
+	if !domain.ParseNudgeLog(st.signatures["pr1"]).FollowUpsExhausted("pr1", "head-1") {
+		t.Fatalf("record does not say AO stopped: %s", st.signatures["pr1"])
+	}
+	m.followUpResumes = followUpResumes{}
+	m.react = newReactionState()
+	if err := m.SweepPRFollowUps(ctx, resume); err != nil {
+		t.Fatal(err)
+	}
+	if resumes != followUpResumeAttempts {
+		t.Fatalf("started again after a restart: %d resumes", resumes)
+	}
+}
+
+// A move to AO Cloud that is still pending is a person's to finish or roll
+// back: the sweep does not start the agent, which would end the move.
+func TestSweepPRFollowUpsLeavesASessionWithAPendingMove(t *testing.T) {
+	m, st, msg := newManager()
+	rec := withActivity(working("mer-1"), domain.ActivityExited)
+	rec.MoveStarted = "move-1"
+	st.sessions["mer-1"] = rec
+	st.prs["mer-1"] = []domain.PullRequest{conflictingPR("head-1")}
+	resumes := 0
+	if err := m.SweepPRFollowUps(ctx, func(context.Context, domain.SessionID) error { resumes++; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if resumes != 0 || len(msg.msgs) != 0 {
+		t.Fatalf("resumes=%d msgs=%v, want the session left alone", resumes, msg.msgs)
+	}
+}
+
+// A PR stacked on an open PR conflicts with it until the parent lands, also
+// when another session owns the parent: its agent is not started for it.
+func TestSweepPRFollowUpsLeavesAPRStackedOnAnotherSessionsOpenPR(t *testing.T) {
+	m, st, msg := newManager()
+	child := conflictingPR("head-1")
+	child.Host, child.Repo, child.SourceBranch, child.TargetBranch = "github.com", "o/r", "feat-child", "feat-parent"
+	st.sessions["mer-1"] = withActivity(working("mer-1"), domain.ActivityExited)
+	st.prs["mer-1"] = []domain.PullRequest{child}
+	parent := domain.PullRequest{URL: "pr2", SessionID: "mer-2", Number: 6, Host: "github.com", Repo: "O/R", HeadSHA: "head-p", SourceBranch: "feat-parent", TargetBranch: "main", Mergeability: domain.MergeMergeable}
+	st.sessions["mer-2"] = withActivity(working("mer-2"), domain.ActivityIdle)
+	st.prs["mer-2"] = []domain.PullRequest{parent}
+	resumes := 0
+	resume := func(context.Context, domain.SessionID) error { resumes++; return nil }
+	if err := m.SweepPRFollowUps(ctx, resume); err != nil {
+		t.Fatal(err)
+	}
+	if resumes != 0 || len(msg.msgs) != 0 {
+		t.Fatalf("resumes=%d msgs=%v, want the stacked child left alone", resumes, msg.msgs)
+	}
+	// Once the parent lands, the child is the bottom of the stack.
+	parent.Merged = true
+	st.prs["mer-2"] = []domain.PullRequest{parent}
+	if err := m.SweepPRFollowUps(ctx, resume); err != nil {
+		t.Fatal(err)
+	}
+	if resumes != 1 {
+		t.Fatalf("resumes = %d, want the child's agent started once its parent merged", resumes)
+	}
+}
+
+// A nudge whose record could not be written is not lost: the next pass writes
+// the record without sending the nudge again, so the board still learns when
+// the conflict was raised.
+func TestSweepPRFollowUpsRetriesARecordItCouldNotWrite(t *testing.T) {
+	m, st, msg := newManager()
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	m.clock = func() time.Time { return now }
+	st.sessions["mer-1"] = withActivity(working("mer-1"), domain.ActivityIdle)
+	st.prs["mer-1"] = []domain.PullRequest{conflictingPR("head-1")}
+	st.signatureWriteErr = errors.New("disk full")
+	if err := m.SweepPRFollowUps(ctx, nil); err == nil {
+		t.Fatal("want the failed write reported")
+	}
+	if len(msg.msgs) != 1 {
+		t.Fatalf("want the conflict raised once, got %v", msg.msgs)
+	}
+	st.signatureWriteErr = nil
+	if err := m.SweepPRFollowUps(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(msg.msgs) != 1 {
+		t.Fatalf("raised again: %v", msg.msgs)
+	}
+	if got := domain.ParseNudgeLog(st.signatures["pr1"]).MergeConflictNudgedAt("pr1", "head-1"); !got.Equal(now) {
+		t.Fatalf("recorded conflict time = %v, want %v", got, now)
 	}
 }
 

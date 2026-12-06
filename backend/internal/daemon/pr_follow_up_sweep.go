@@ -22,7 +22,7 @@ type prFollowUpSweeper interface {
 // lifecycle.SweepPRFollowUps).
 func runPRFollowUpSweep(ctx context.Context, sweeper prFollowUpSweeper, sessions sessionLifecycle, log *slog.Logger) {
 	resume := func(ctx context.Context, id domain.SessionID) error {
-		_, err := sessions.ResumeAgentWithMode(ctx, id)
+		_, err := sessions.ResumeAgentAutomatically(ctx, id)
 		return err
 	}
 	ticker := time.NewTicker(prFollowUpSweepTick)
