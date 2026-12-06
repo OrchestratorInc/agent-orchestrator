@@ -822,8 +822,9 @@ export function useMobileConversation(
 							if (!here()) throw lost;
 							continue;
 						}
-						// The wait for a route can outlast the chat: left meanwhile, it is not sent.
-						if (!here()) throw lost;
+						// The wait for a route can outlast the chat, or the window: left
+						// meanwhile, or found too late, it is not sent.
+						if (!here() || Date.now() - firstTryAt > LOST_SEND_RESEND_WINDOW_MS) throw lost;
 						break;
 					}
 				}

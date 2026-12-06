@@ -539,6 +539,30 @@ it("says the connection dropped once a known-down machine stays away past the wi
 	expect(conversation.pendingSends).toMatchObject([{ state: "failed", error: SEND_CONNECTION_LOST_COPY }]);
 });
 
+it("does not send late when the wait for a route ends past the window", async () => {
+	const backAt = LOST_SEND_RESEND_WINDOW_MS + 15_000;
+	// The route wait started inside the window answers only once the machine is back.
+	const wait = vi.fn(() => new Promise<ServerConfig>((resolve) => { setTimeout(() => resolve(config), Math.max(0, startedAt + backAt - Date.now())); }));
+	await act(async () => { renderer = create(<RouteHarness cfg={config} wait={wait} />); });
+	vi.useFakeTimers();
+	const startedAt = Date.now();
+	request.mockImplementation(async (_cfg, path: string, init?: RequestInit) => {
+		if (init?.method === "POST" && path.endsWith("/messages")) {
+			if (Date.now() - startedAt < backAt) throw new UnreachableError("offline");
+			return { json: async () => ({ turnId: "qa-turn", duplicate: false }) };
+		}
+		return { json: async () => ({ controller: "ready", capabilities: ["images"], messages: [] }) };
+	});
+	let failed: unknown;
+	await act(async () => { void conversation.send("Are you there?").catch((cause) => { failed = cause; }); });
+	await act(async () => renderer!.update(<RouteHarness cfg={null} wait={wait} />));
+	const triedInWindow = posts("/messages").length;
+	await act(async () => { await vi.advanceTimersByTimeAsync(backAt + 5_000); });
+	expect(posts("/messages")).toHaveLength(triedInWindow);
+	expect(failed).toMatchObject({ deliveryUncertain: true });
+	expect(conversation.pendingSends).toMatchObject([{ state: "failed", error: SEND_CONNECTION_LOST_COPY }]);
+});
+
 it("still fails at once when the reconnect finds an incompatible machine", async () => {
 	const wait = vi.fn(async (): Promise<ServerConfig> => { throw Object.assign(new Error("Update Orchestrator on this machine."), { code: "HOST_INCOMPATIBLE" }); });
 	await act(async () => { renderer = create(<RouteHarness cfg={config} wait={wait} />); });
