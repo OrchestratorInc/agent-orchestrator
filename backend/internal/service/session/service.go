@@ -258,10 +258,10 @@ type Service struct {
 	orchestratorLocksMu sync.Mutex
 	// parentMu holds a parent link's ancestry check and its write together, so
 	// two concurrent links cannot each pass the check and store a cycle.
-	parentMu sync.Mutex
-	orchestratorLocks   map[domain.ProjectID]*sync.Mutex
-	workspaceCache      *workspaceCache
-	workspaceManifests  *workspaceManifestIndex
+	parentMu           sync.Mutex
+	orchestratorLocks  map[domain.ProjectID]*sync.Mutex
+	workspaceCache     *workspaceCache
+	workspaceManifests *workspaceManifestIndex
 	// commitSelections caches resolved commit selections. Their keys are
 	// immutable SHAs, so entries never go stale.
 	commitSelections *commitSelectionCache
@@ -1870,7 +1870,8 @@ const (
 
 // SettleChildrenForArchive applies an archive's choice for the live sessions
 // id started, before id itself is archived. An empty choice leaves them linked
-// to id.
+// to id. Only sessions in id's own project are touched: the caller's access was
+// checked for that project alone.
 func (s *Service) SettleChildrenForArchive(ctx context.Context, id domain.SessionID, choice string) error {
 	if choice == "" {
 		return nil
@@ -1878,42 +1879,37 @@ func (s *Service) SettleChildrenForArchive(ctx context.Context, id domain.Sessio
 	if choice != ArchiveChildrenReparent && choice != ArchiveChildrenArchive {
 		return apierr.Invalid("INVALID_ARCHIVE_CHILDREN", "children must be reparent or archive", map[string]any{"children": choice})
 	}
+	if choice == ArchiveChildrenReparent {
+		// Read the links and move them under one lock, as SetParent does.
+		s.parentMu.Lock()
+		defer s.parentMu.Unlock()
+	}
 	all, err := s.store.ListAllSessions(ctx)
 	if err != nil {
 		return fmt.Errorf("list the sessions %s started: %w", id, err)
 	}
-	var grandparent domain.SessionID
+	var self domain.SessionRecord
+	for _, rec := range all {
+		if rec.ID == id {
+			self = rec
+		}
+	}
+	if choice == ArchiveChildrenReparent && self.ParentSessionID == "" {
+		return nil
+	}
 	// Archived sessions stay in the index so the walk below reaches the live
 	// sessions they started.
 	children := map[domain.SessionID][]domain.SessionID{}
 	live := map[domain.SessionID]bool{}
 	for _, rec := range all {
-		if rec.ID == id {
-			grandparent = rec.ParentSessionID
-		}
 		live[rec.ID] = !rec.IsTerminated
-		if rec.ParentSessionID != "" {
+		if rec.ParentSessionID != "" && rec.ProjectID == self.ProjectID {
 			children[rec.ParentSessionID] = append(children[rec.ParentSessionID], rec.ID)
 		}
 	}
-	if choice == ArchiveChildrenReparent {
-		if grandparent == "" {
-			return nil
-		}
-		s.parentMu.Lock()
-		defer s.parentMu.Unlock()
-		for _, child := range children[id] {
-			if !live[child] {
-				continue
-			}
-			if _, err := s.store.SetSessionParent(ctx, child, &grandparent, s.now()); err != nil {
-				return fmt.Errorf("move %s up from %s: %w", child, id, err)
-			}
-		}
-		return nil
-	}
-	// Every live descendant, through archived ones too, so no grandchild stays
-	// live under an archived parent.
+	// Walks through archived sessions. "reparent" moves each live session whose
+	// nearest live ancestor is id; "archive" archives every live descendant, so
+	// no grandchild stays live under an archived parent.
 	seen := map[domain.SessionID]bool{id: true}
 	for queue := children[id]; len(queue) > 0; {
 		child := queue[0]
@@ -1922,10 +1918,17 @@ func (s *Service) SettleChildrenForArchive(ctx context.Context, id domain.Sessio
 			continue
 		}
 		seen[child] = true
-		queue = append(queue, children[child]...)
 		if !live[child] {
+			queue = append(queue, children[child]...)
 			continue
 		}
+		if choice == ArchiveChildrenReparent {
+			if _, err := s.store.SetSessionParent(ctx, child, &self.ParentSessionID, s.now()); err != nil {
+				return fmt.Errorf("move %s up from %s: %w", child, id, err)
+			}
+			continue
+		}
+		queue = append(queue, children[child]...)
 		if _, err := s.RequestKill(ctx, child); err != nil {
 			return fmt.Errorf("archive %s with %s: %w", child, id, err)
 		}
