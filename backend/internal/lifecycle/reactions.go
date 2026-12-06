@@ -30,8 +30,13 @@ type reactionState struct {
 	seen     map[string]string
 	attempts map[string]int
 	// sentAt is when each key's nudge was last sent, so the board can tell a
-	// conflict the agent was told about a while ago from a fresh one.
-	sentAt map[string]time.Time
+	// conflict the agent was told about a while ago from a fresh one, and
+	// sentHead the PR head it was sent on.
+	sentAt   map[string]time.Time
+	sentHead map[string]string
+	// followUps counts the "still outstanding" reminders per key and head
+	// (see SweepPRFollowUps).
+	followUps map[string]domain.FollowUp
 	// loaded tracks PR URLs whose persisted dedup payload has been merged into
 	// seen/attempts during this process. Lazy: we only pay the DB read on the
 	// first reaction touching each PR after startup.
@@ -55,7 +60,7 @@ type reactionState struct {
 }
 
 func newReactionState() reactionState {
-	return reactionState{seen: map[string]string{}, attempts: map[string]int{}, sentAt: map[string]time.Time{}, loaded: map[string]bool{}, pendingRearm: map[string]bool{}, sending: map[string]*sync.Mutex{}, resolvedThreads: map[string]map[string]bool{}}
+	return reactionState{seen: map[string]string{}, attempts: map[string]int{}, sentAt: map[string]time.Time{}, sentHead: map[string]string{}, followUps: map[string]domain.FollowUp{}, loaded: map[string]bool{}, pendingRearm: map[string]bool{}, sending: map[string]*sync.Mutex{}, resolvedThreads: map[string]map[string]bool{}}
 }
 
 // lockKey takes key's send lock and returns its unlock.
@@ -557,6 +562,8 @@ func (m *Manager) rearmMergeConflict(ctx context.Context, prURL string) error {
 	delete(m.react.seen, key)
 	delete(m.react.attempts, key)
 	delete(m.react.sentAt, key)
+	delete(m.react.sentHead, key)
+	delete(m.react.followUps, key)
 	if err := m.persistPRSignaturesLocked(ctx, prURL); err != nil {
 		// The in-memory delete deliberately stands: a conflict returning later
 		// in this process must still nudge. But disk still holds the stale
@@ -709,7 +716,7 @@ func (m *Manager) scmObservationReadyToMerge(ctx context.Context, o ports.SCMObs
 		return false, errors.Errorf("list persisted comments for %s: %w", prURL, err)
 	}
 	for _, comment := range comments {
-		if domain.IsActionableReviewComment(comment.Resolved, comment.IsBot, comment.File, comment.Line) {
+		if domain.IsActionableReviewComment(comment.Resolved, comment.IsBot, comment.File) {
 			return false, nil
 		}
 	}
@@ -719,7 +726,7 @@ func (m *Manager) scmObservationReadyToMerge(ctx context.Context, o ports.SCMObs
 func hasUnresolvedSCMComments(threads []ports.SCMReviewThreadObservation) bool {
 	for _, th := range threads {
 		for _, c := range th.Comments {
-			if domain.IsActionableReviewComment(th.Resolved, c.IsBot, th.Path, th.Line) {
+			if domain.IsActionableReviewComment(th.Resolved, c.IsBot, th.Path) {
 				return true
 			}
 		}
@@ -809,7 +816,7 @@ func normalizeCommentAuthor(login string) string {
 func prCommentObservations(comments []domain.PullRequestComment) []ports.PRCommentObservation {
 	out := make([]ports.PRCommentObservation, 0, len(comments))
 	for _, comment := range comments {
-		if !domain.IsActionableReviewComment(comment.Resolved, comment.IsBot, comment.File, comment.Line) {
+		if !domain.IsActionableReviewComment(comment.Resolved, comment.IsBot, comment.File) {
 			continue
 		}
 		out = append(out, ports.PRCommentObservation{
@@ -1229,11 +1236,12 @@ func (m *Manager) sendOnce(ctx context.Context, id domain.SessionID, prURL, key,
 	// in-memory dedup). A persist failure that survives until a daemon restart
 	// degrades to one extra nudge — preferred over the inverse (persist before
 	// send, then crash mid-call) which would silently lose a real nudge.
+	head := m.prHead(ctx, prURL)
 	m.react.mu.Lock()
 	defer m.react.mu.Unlock()
 	m.react.seen[key] = sig
 	m.react.attempts[key] = attempts + 1
-	m.react.sentAt[key] = m.clock().UTC()
+	m.recordSentLocked(key, head)
 	if prURL != "" {
 		if err := m.persistPRSignaturesLocked(ctx, prURL); err != nil {
 			return sendOnceAccounted, err
@@ -1287,7 +1295,38 @@ func (m *Manager) loadPRSignaturesLocked(ctx context.Context, prURL string) erro
 			m.react.sentAt[k] = v
 		}
 	}
+	for k, v := range p.SentHead {
+		if _, ok := m.react.sentHead[k]; !ok {
+			m.react.sentHead[k] = v
+		}
+	}
+	for k, v := range p.FollowUps {
+		if cur, ok := m.react.followUps[k]; !ok || v.At.After(cur.At) {
+			m.react.followUps[k] = v
+		}
+	}
 	return nil
+}
+
+// recordSentLocked notes when key's nudge went out and on which head. Caller
+// holds m.react.mu.
+func (m *Manager) recordSentLocked(key, head string) {
+	m.react.sentAt[key] = m.clock().UTC()
+	if head != "" {
+		m.react.sentHead[key] = head
+	}
+}
+
+// prHead is the PR's stored head commit, or "" when it cannot be read.
+func (m *Manager) prHead(ctx context.Context, prURL string) string {
+	if prURL == "" {
+		return ""
+	}
+	pr, ok, err := m.store.GetPR(ctx, prURL)
+	if err != nil || !ok {
+		return ""
+	}
+	return pr.HeadSHA
 }
 
 // persistPRSignaturesLocked serialises every reaction-dedup entry whose key
@@ -1295,7 +1334,7 @@ func (m *Manager) loadPRSignaturesLocked(ctx context.Context, prURL string) erro
 // hold m.react.mu. A failed persist surfaces upward so the in-memory mutation
 // (which the messenger already acted on) is not silently divergent from disk.
 func (m *Manager) persistPRSignaturesLocked(ctx context.Context, prURL string) error {
-	payload := reactionPayload{Seen: map[string]string{}, Attempts: map[string]int{}, SentAt: map[string]time.Time{}}
+	payload := reactionPayload{Seen: map[string]string{}, Attempts: map[string]int{}, SentAt: map[string]time.Time{}, SentHead: map[string]string{}, FollowUps: map[string]domain.FollowUp{}}
 	for k, v := range m.react.seen {
 		if reactionKeyTargetsPR(k, prURL) {
 			payload.Seen[k] = v
@@ -1311,6 +1350,16 @@ func (m *Manager) persistPRSignaturesLocked(ctx context.Context, prURL string) e
 			payload.SentAt[k] = v
 		}
 	}
+	for k, v := range m.react.sentHead {
+		if reactionKeyTargetsPR(k, prURL) {
+			payload.SentHead[k] = v
+		}
+	}
+	for k, v := range m.react.followUps {
+		if reactionKeyTargetsPR(k, prURL) {
+			payload.FollowUps[k] = v
+		}
+	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		return err
@@ -1319,16 +1368,5 @@ func (m *Manager) persistPRSignaturesLocked(ctx context.Context, prURL string) e
 }
 
 // reactionKeyTargetsPR matches the "<type>:<url>[:<extra>]" reaction keys used
-// by ApplyPRObservation. Anchoring on the second colon-delimited segment keeps
-// PR-specific keys grouped with the row that survives a restart.
-func reactionKeyTargetsPR(key, prURL string) bool {
-	if prURL == "" {
-		return false
-	}
-	parts := strings.SplitN(key, ":", 2)
-	if len(parts) != 2 {
-		return false
-	}
-	rest := parts[1]
-	return rest == prURL || strings.HasPrefix(rest, prURL+":")
-}
+// by ApplyPRObservation (see domain.NudgeKeyTargetsPR).
+func reactionKeyTargetsPR(key, prURL string) bool { return domain.NudgeKeyTargetsPR(key, prURL) }

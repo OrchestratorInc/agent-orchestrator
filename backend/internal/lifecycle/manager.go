@@ -282,8 +282,8 @@ type Manager struct {
 	window time.Duration
 	clock  func() time.Time
 	react  reactionState
-	// conflictResumes bounds SweepMergeConflicts' restarts of stopped agents.
-	conflictResumes conflictResumes
+	// followUpResumes bounds SweepPRFollowUps' restarts of stopped agents.
+	followUpResumes followUpResumes
 	telemetry       ports.EventSink
 	delivery        *deliverytelemetry.Recorder
 	// flights tracks, per session, the in-flight tool executions and the
