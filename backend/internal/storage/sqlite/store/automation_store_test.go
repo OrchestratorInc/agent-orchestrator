@@ -428,6 +428,35 @@ func TestAutomationDueScanSkipsArchivedProjects(t *testing.T) {
 	}
 }
 
+// A Scratchpad automation has no project, so the archived-project filter must
+// not drop it: a NULL project_id never matches "IN (projects)", and the
+// scheduler would then never run it.
+func TestAutomationDueScanIncludesScratchpadAutomations(t *testing.T) {
+	store := newTestStore(t)
+	seedProject(t, store, "removed")
+	ctx := context.Background()
+	base := time.Date(2026, time.August, 25, 9, 0, 0, 0, time.UTC)
+	for _, rec := range []domain.Automation{
+		{ID: "automation-scratchpad", DisplayName: "Cleanup", Prompt: "Clean up", Kind: domain.KindWorker, Harness: domain.HarnessCodex, RRuleText: "FREQ=DAILY", Timezone: "UTC", Enabled: true, NextRunAt: base, CreatedAt: base, UpdatedAt: base},
+		{ID: "automation-removed", ProjectID: "removed", DisplayName: "Triage", Prompt: "Review", Kind: domain.KindWorker, RRuleText: "FREQ=DAILY", Timezone: "UTC", Enabled: true, NextRunAt: base, CreatedAt: base, UpdatedAt: base},
+	} {
+		if _, err := store.CreateAutomation(ctx, rec); err != nil {
+			t.Fatalf("CreateAutomation(%s): %v", rec.ID, err)
+		}
+	}
+	if archived, err := store.ArchiveProject(ctx, "removed", base); err != nil || !archived {
+		t.Fatalf("ArchiveProject: archived=%v err=%v", archived, err)
+	}
+
+	due, err := store.ListDueAutomations(ctx, base.Add(time.Hour), 10)
+	if err != nil {
+		t.Fatalf("ListDueAutomations: %v", err)
+	}
+	if len(due) != 1 || due[0].ID != "automation-scratchpad" {
+		t.Fatalf("due automations = %#v, want only automation-scratchpad", due)
+	}
+}
+
 // The claim transaction is the non-overlap boundary. Once one occurrence is
 // spawning, later pending work for that definition cannot be leased.
 func TestAutomationClaimSupersedesStalePendingWithoutOverlap(t *testing.T) {
