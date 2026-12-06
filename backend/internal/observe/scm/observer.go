@@ -482,6 +482,21 @@ func (o *Observer) ReviewThreads(ctx context.Context, obs ports.SCMObservation) 
 	return review, err
 }
 
+// ReviewThreadsByID re-reads the review threads ids of obs's PR by id, for
+// the ones a partial ReviewThreads read did not reach. A provider that cannot
+// returns ports.ErrSCMUnsupported.
+func (o *Observer) ReviewThreadsByID(ctx context.Context, obs ports.SCMObservation, ids []string) ([]ports.SCMReviewThreadObservation, error) {
+	reader, ok := o.provider.(ports.SCMReviewThreadsByID)
+	if !ok {
+		return nil, ports.ErrSCMUnsupported
+	}
+	repo := ports.SCMRepo{Provider: obs.Provider, Host: obs.Host, Repo: obs.Repo, Owner: ownerOf(obs.Repo), Name: nameOf(obs.Repo)}
+	started := time.Now()
+	threads, err := reader.FetchReviewThreadsByID(ctx, ports.SCMPRRef{Repo: repo, Number: obs.PR.Number, URL: obs.PR.URL}, ids)
+	o.logProviderRequest("fetch_review_threads_by_id", repoFullName(repo), started, err)
+	return threads, err
+}
+
 // RequestSessionRefresh immediately re-fetches sessionID's non-merged PRs in
 // the background without waiting on the global poll loop or its guards, for a
 // local signal that a command probably changed them (for example `gh pr merge`).
@@ -2252,7 +2267,7 @@ func (o *Observer) refreshReviews(ctx context.Context, subjects map[string]*subj
 			obs.Review.Decision = review.Decision
 		}
 		if reread && review.Partial {
-			review.Threads = append(review.Threads, o.resolvedOutsideWindow(ctx, s, review.Threads)...)
+			review.Threads = append(review.Threads, o.changedOutsideWindow(ctx, s, review.Threads)...)
 		}
 		obs.Review.Reviews = review.Reviews
 		obs.Review.Threads = review.Threads
@@ -2310,11 +2325,11 @@ func (o *Observer) threadRereadDue(ctx context.Context, pkey, prURL string, now 
 	return false
 }
 
-// resolvedOutsideWindow re-reads by id the stored unresolved threads a partial
-// review read did not reach, and returns those the provider now reports
-// resolved, so the merge write records them. One still unresolved changes
-// nothing and is left out, so a quiet PR's review hash stays put.
-func (o *Observer) resolvedOutsideWindow(ctx context.Context, s *subject, window []ports.SCMReviewThreadObservation) []ports.SCMReviewThreadObservation {
+// changedOutsideWindow re-reads by id the stored unresolved threads a partial
+// review read did not reach, and returns those that changed: resolved since,
+// or with a new reply, so the merge write records them. One unchanged is left
+// out, so a quiet PR's review hash stays put.
+func (o *Observer) changedOutsideWindow(ctx context.Context, s *subject, window []ports.SCMReviewThreadObservation) []ports.SCMReviewThreadObservation {
 	reader, ok := o.provider.(ports.SCMReviewThreadsByID)
 	lister, listOK := o.store.(reviewThreadLister)
 	if !ok || !listOK {
@@ -2330,9 +2345,11 @@ func (o *Observer) resolvedOutsideWindow(ctx context.Context, s *subject, window
 		inWindow[th.ID] = true
 	}
 	var ids []string
+	storedHash := map[string]string{}
 	for _, th := range stored {
 		if !th.Resolved && !inWindow[th.ThreadID] {
 			ids = append(ids, th.ThreadID)
+			storedHash[th.ThreadID] = th.SemanticHash
 		}
 	}
 	if len(ids) == 0 {
@@ -2347,13 +2364,13 @@ func (o *Observer) resolvedOutsideWindow(ctx context.Context, s *subject, window
 		}
 		return nil
 	}
-	var resolved []ports.SCMReviewThreadObservation
+	var changed []ports.SCMReviewThreadObservation
 	for _, th := range threads {
-		if th.Resolved {
-			resolved = append(resolved, th)
+		if th.Resolved || threadSemanticHash(th) != storedHash[th.ID] {
+			changed = append(changed, th)
 		}
 	}
-	return resolved
+	return changed
 }
 
 // reviewDecisionPriority returns a numeric priority for a review decision.
