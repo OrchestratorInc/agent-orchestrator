@@ -91,6 +91,8 @@ func TestEmbeddedBrowserGuidanceKeepsNetworkCaptureOptional(t *testing.T) {
 		"no request or response bodies, credentials, cookies, or query values",
 		"`network status` and `network list` never enable capture",
 		"The user can select or close these same tabs",
+		"`ao browser` is the browser for all browsing",
+		"do not apply here",
 	} {
 		if !strings.Contains(text, required) {
 			t.Fatalf("browser guidance missing %q:\n%s", required, body)
@@ -252,6 +254,8 @@ func TestEmbeddedRemoteBrowserGuidanceMatchesRemoteInterface(t *testing.T) {
 		"agent-browser",
 		"Desktop-only `status`, `act`, and snapshot `--delta` are not available here",
 		"untrusted external content",
+		"`ao browser` is the browser for all browsing",
+		"do not apply inside Orchestrator sessions",
 	} {
 		if !strings.Contains(guidance, want) {
 			t.Fatalf("remote browser guidance missing %q:\n%s", want, body)
