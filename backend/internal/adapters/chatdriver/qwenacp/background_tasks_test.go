@@ -157,6 +157,8 @@ func TestQwenStopOfTaskWithNothingToCancel(t *testing.T) {
 		replies    map[string]any
 	}{
 		{name: "already ended", task: "shell-lint", replies: map[string]any{taskListMethod: qwenTaskList, taskCancelMethod: `{"cancelled":true}`}},
+		{name: "foreground agent", task: "agent-fg", replies: map[string]any{taskListMethod: qwenTaskList, taskCancelMethod: `{"cancelled":true}`}},
+		{name: "unlisted kind", task: "wf-1", replies: map[string]any{taskListMethod: qwenTaskList, taskCancelMethod: `{"cancelled":true}`}},
 		{name: "unknown task", task: "gone", replies: map[string]any{taskListMethod: qwenTaskList, taskCancelMethod: `{"cancelled":true}`}},
 		{name: "ended before the cancel", task: "shell-dev", replies: map[string]any{
 			taskListMethod: qwenTaskList, taskCancelMethod: `{"cancelled":false,"reason":"not_running","status":"completed"}`,

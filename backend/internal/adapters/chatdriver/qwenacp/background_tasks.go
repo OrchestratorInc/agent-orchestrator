@@ -51,6 +51,19 @@ type qwenTask struct {
 // be resumed, and cancelling it abandons it.
 func (t qwenTask) live() bool { return t.Status == "running" || t.Status == "paused" }
 
+// listed reports whether AO shows the task: a background agent, a shell or a
+// monitor. A foreground agent is part of the turn, so it is neither listed nor
+// stopped here.
+func (t qwenTask) listed() bool {
+	switch t.Kind {
+	case "agent":
+		return t.Backgrounded
+	case "shell", "monitor":
+		return true
+	}
+	return false
+}
+
 func backgroundTasks(ctx context.Context, conn *acpsdk.ClientSideConnection, id acpsdk.SessionId) ([]ports.ChatBackgroundTask, error) {
 	listed, err := listTasks(ctx, conn, id)
 	if errors.Is(err, errTaskMethodsUnavailable) {
@@ -61,17 +74,12 @@ func backgroundTasks(ctx context.Context, conn *acpsdk.ClientSideConnection, id 
 	}
 	tasks := make([]ports.ChatBackgroundTask, 0, len(listed))
 	for _, task := range listed {
-		kind := task.Kind
-		switch kind {
-		case "agent":
-			if !task.Backgrounded {
-				continue
-			}
-		case "shell":
-		case "monitor":
-			kind = "other"
-		default:
+		if !task.listed() {
 			continue
+		}
+		kind := task.Kind
+		if kind == "monitor" {
+			kind = "other"
 		}
 		description := task.Description
 		if description == "" {
@@ -122,7 +130,7 @@ func stopBackgroundTask(ctx context.Context, conn *acpsdk.ClientSideConnection, 
 	}
 	var kind string
 	for _, task := range listed {
-		if task.ID == taskID && task.live() {
+		if task.ID == taskID && task.listed() && task.live() {
 			kind = task.Kind
 			break
 		}
