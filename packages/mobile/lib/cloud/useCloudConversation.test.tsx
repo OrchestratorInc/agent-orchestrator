@@ -549,6 +549,28 @@ describe("a shared session's owner-set settings", () => {
 		expect(JSON.parse(saved.get("ao.cloud.turnSettings.org.s1") ?? "{}")).toEqual({ model: "opus" });
 	});
 
+	// A choice made while the older one was read, whose save failed, let the move delete the older one too.
+	it("keeps an older choice when a newer one made while it was read failed to save", async () => {
+		const saved = new Map<string, string>([["ao.cloud.turnSettings.org.s1", JSON.stringify({ model: "opus" })]]);
+		let answerLegacy: () => void = () => {};
+		storage.getItem = async (key) => {
+			if (key === "ao.cloud.turnSettings.org.s1" && !saved.has("ao.cloud.turnSettings.org.s1.claimedBy")) await new Promise<void>((resolve) => { answerLegacy = resolve; });
+			return saved.get(key) ?? null;
+		};
+		storage.setItem = async (key, value) => {
+			if (key === "ao.cloud.turnSettings.org.s1.cursor") throw new Error("disk full");
+			saved.set(key, value);
+		};
+		storage.removeItem = async (key) => { saved.delete(key); };
+		await open(cloud());
+		await settle();
+		await act(async () => { await chat.chooseSettings({ model: "sonnet" }); });
+		await act(async () => { answerLegacy(); });
+		await settle();
+		expect(chat.settings).toEqual({ model: "sonnet" });
+		expect(JSON.parse(saved.get("ao.cloud.turnSettings.org.s1") ?? "{}")).toEqual({ model: "opus" });
+	});
+
 	// The old agent's move, still before its claim when the session switched, let the new agent's read copy the same choice.
 	it("never hands an older choice to two agents whose reads overlap", async () => {
 		const saved = new Map<string, string>([["ao.cloud.turnSettings.org.s1", JSON.stringify({ model: "opus" })]]);

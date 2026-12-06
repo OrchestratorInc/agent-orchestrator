@@ -142,8 +142,8 @@ async function readSettingsNow(orgId: string, sessionId: string, harness: string
 	const claimKey = `${legacyKey}.claimedBy`;
 	// Finishes a move cut short after its copy landed. One whose copy failed
 	// keeps the older choice for the agent that claimed it to move again.
-	const dropLegacyOnceCopied = async (claimant: string) => {
-		if (claimant === harness || await AsyncStorage.getItem(settingsKey(orgId, sessionId, claimant)) !== null) await AsyncStorage.removeItem(legacyKey);
+	const dropLegacyOnceCopied = async (claimant: string, check = claimant !== harness) => {
+		if (!check || await AsyncStorage.getItem(settingsKey(orgId, sessionId, claimant)) !== null) await AsyncStorage.removeItem(legacyKey);
 	};
 	try {
 		const own = await AsyncStorage.getItem(key);
@@ -165,7 +165,8 @@ async function readSettingsNow(orgId: string, sessionId: string, harness: string
 		// made after this check still lands last.
 		await AsyncStorage.setItem(claimKey, harness);
 		if ((settingsWrites.get(key) ?? 0) === writesAtRead) await AsyncStorage.setItem(key, legacy);
-		await AsyncStorage.removeItem(legacyKey);
+		// A newer choice whose save failed leaves the older one in place, for the next read to move.
+		await dropLegacyOnceCopied(harness, true);
 		return parseSettings(legacy);
 	} catch {
 		return {};
