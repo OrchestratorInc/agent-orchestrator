@@ -278,7 +278,7 @@ type cloudSessionWire struct {
 	UpdatedAt     time.Time            `json:"updatedAt"`
 }
 
-func (s cloudSessionWire) dto() sessionDTO {
+func (s cloudSessionWire) dto(org string) sessionDTO {
 	activity := s.ActivityState
 	if activity == "idle" && s.ActiveTurn != nil && cloudBusyTurns[s.ActiveTurn.State] {
 		activity = "active"
@@ -289,6 +289,7 @@ func (s cloudSessionWire) dto() sessionDTO {
 	}
 	dto := sessionDTO{
 		ID: s.ID, ProjectID: s.ProjectID, Kind: s.Kind, Harness: s.Harness, Model: model, Effort: s.CurrentReasoningEffort,
+		URL:         "https://orchestrator.inc/open/session/" + url.PathEscape(s.ProjectID) + "/" + url.PathEscape(s.ID) + "?" + url.Values{"host": {"cloud"}, "org": {org}}.Encode(),
 		DisplayName: s.DisplayName, Activity: sessionActivity{State: activity, LastActivityAt: s.UpdatedAt},
 		IsTerminated: s.IsTerminated, CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt, Status: s.Status, Branch: s.Branch,
 		PRs: append([]sessionPRDTO{}, s.PRs...), Mode: s.InterfaceMode, ArtifactFiles: s.ArtifactFiles, ProvisionState: "ready",
@@ -323,7 +324,7 @@ func (c *commandContext) cloudSessions(ctx context.Context, query url.Values) (s
 		if active != "" && (active == "true") == s.IsTerminated {
 			continue
 		}
-		out.Sessions = append(out.Sessions, s.dto())
+		out.Sessions = append(out.Sessions, s.dto(c.cloud.orgID))
 	}
 	return out, nil
 }
@@ -336,7 +337,7 @@ func (c *commandContext) cloudSession(ctx context.Context, id string) (sessionRe
 	if err := c.cloudCall(ctx, http.MethodGet, rel, nil, "", &res); err != nil {
 		return sessionResponse{}, err
 	}
-	dto := res.Session.dto()
+	dto := res.Session.dto(c.cloud.orgID)
 	query := url.Values{"before": {cloudMaxSequence}, "limit": {"20"},
 		"types": {"chat.turn_started,chat.turn_completed,chat.turn_interrupted,chat.turn_aborted,chat.approval_requested"}}
 	for {

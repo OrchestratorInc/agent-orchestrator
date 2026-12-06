@@ -38,6 +38,7 @@ import (
 	chatdriverregistry "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/registry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/cuadriver"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/reviewer"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/runtime/ptyexec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/runtime/runtimeselect"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/systemexec"
 	telemetryadapter "github.com/aoagents/agent-orchestrator/backend/internal/adapters/telemetry"
@@ -79,6 +80,7 @@ import (
 	agentsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/agent"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/agentaccounts"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/agentauth"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/agentmcp"
 	awakesvc "github.com/aoagents/agent-orchestrator/backend/internal/service/awake"
 	browsersvc "github.com/aoagents/agent-orchestrator/backend/internal/service/browser"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
@@ -1505,6 +1507,20 @@ func Run(buildVersion string) (retErr error) {
 		BotFolders:         botSvc,
 		Connectors:         connectorSvc,
 		AgentAuth:          agentAuthSvc,
+		AgentMCP: agentmcp.New(agentmcp.Deps{
+			Binary: func(ctx context.Context, h domain.AgentHarness) (string, error) {
+				if h == domain.HarnessCodex {
+					return codexPlugin.ResolveBinary(ctx)
+				}
+				return claudecodeagent.New().ResolveBinary(ctx)
+			},
+			AccountEnv:   agentAccountSvc.DefaultAccountEnv,
+			CodexHome:    codexHome,
+			ClaudeConfig: func() string { _, config := claudeDeviceConfig(); return config }(),
+			Spawn: func(ctx context.Context, argv, env []string) (ports.Stream, error) {
+				return ptyexec.Spawn(ctx, argv, env, 24, 4000)
+			},
+		}),
 		GitHub:             newGitHubStatusService(githubpat.New(cfg.DataDir), prReader),
 		GitHubRepos:        githubRepos,
 		Conversations:      sessionConversationService{Service: chatSvc, sessions: sessMgr},
@@ -2260,16 +2276,22 @@ func (l accountUILogin) CancelAccountLogin(ctx context.Context, harness domain.A
 	return err
 }
 
+// claudeDeviceConfig is the computer's own Claude Code folder and global config.
+func claudeDeviceConfig() (home, globalConfig string) {
+	if home = strings.TrimSpace(os.Getenv("CLAUDE_CONFIG_DIR")); home != "" {
+		return home, filepath.Join(home, ".claude.json")
+	}
+	if dir, err := os.UserHomeDir(); err == nil {
+		return filepath.Join(dir, ".claude"), filepath.Join(dir, ".claude.json")
+	}
+	return "", ""
+}
+
 // newAgentAccounts builds the Claude Code, Codex and Antigravity account catalog. Each
 // account is a config folder under the state dir; "This computer" is the CLI's
 // own folder, which AO never changes the login of.
 func newAgentAccounts(cfg config.Config, store *sqlite.Store, codexHome string, codexAccounts ports.CodexAccountClientFactory, log *slog.Logger) *agentaccounts.Service {
-	claudeHome, claudeConfig := strings.TrimSpace(os.Getenv("CLAUDE_CONFIG_DIR")), ""
-	if claudeHome != "" {
-		claudeConfig = filepath.Join(claudeHome, ".claude.json")
-	} else if home, err := os.UserHomeDir(); err == nil {
-		claudeHome, claudeConfig = filepath.Join(home, ".claude"), filepath.Join(home, ".claude.json")
-	}
+	claudeHome, claudeConfig := claudeDeviceConfig()
 	claudePlugin := claudecodeagent.New()
 	// A saved agy account shares the computer's own agy folder; without it,
 	// Prepare refuses to set one up.
