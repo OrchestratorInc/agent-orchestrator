@@ -98,6 +98,9 @@ export const CLOUD_STARTUP_ERROR_CODES: Readonly<Record<string, StartupErrorClas
 	project_setup_failed: { reported: "worker", step: "setup", rerunOnOpen: false },
 	agent_start_failed: { reported: "worker", step: "agent", rerunOnOpen: true },
 	conversation_restore_failed: { reported: "worker", step: "worktree", rerunOnOpen: true },
+	// Fork-copy failures are recovered by startup-retry, not a worker checkout.
+	fork_capture_failed: { reported: "control_plane" },
+	fork_seed_apply_failed: { reported: "control_plane" },
 	workspace_not_ready: { reported: "control_plane" },
 	terminal_unavailable: { reported: "control_plane" },
 	unsupported_architecture: { reported: "control_plane" },
