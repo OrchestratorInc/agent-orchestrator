@@ -21,6 +21,7 @@ import { useReducedMotion } from "../useReducedMotion";
 import { useToast } from "../useToast";
 import { bottomToolbarHeight, browserMenu, browserToolbar, hasBottomToolbar, type BrowserControls, type BrowserTab } from "./browserControls";
 import { FRAME_ZOOM_SNAP, pinchZoom, unzoomed, unzoomPoint, type FramePoint, type FrameSize, type FrameZoom } from "./frameZoom";
+import { emptyFrameLayers, frameFailed, frameLoaded, frameReady, isLive, reconnected, withFrame, type FrameLayers } from "../frameLayers";
 import { LoadingBar } from "./LoadingBar";
 import { OpenURLPrompt } from "./OpenURLPrompt";
 import { FrameQueue } from "./frameQueue";
@@ -126,11 +127,24 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 	const [error, setError] = useState<string>();
 	const [page, setPage] = useState<BrowserViewState | null>(null);
 	const [frameURI, setFrameURI] = useState<string>();
+	// Two images take turns showing the frame. Changing one <Image>'s source
+	// blanks it on Android until the new bitmap decodes, and fades it in over
+	// 300 ms: at several frames a second the page cycled grey and black. A new
+	// frame loads behind the one on screen and takes over once it has loaded
+	// (the device viewer's fix, see frameLayers.ts).
+	const [frameLayers, setFrameLayers] = useState<FrameLayers>(emptyFrameLayers);
+	const layersRef = useRef<FrameLayers>(emptyFrameLayers);
+	const showLayers = useCallback((next: FrameLayers) => {
+		layersRef.current = next;
+		setFrameLayers(next);
+	}, []);
 	// Whether the frame on screen came from the stream that is running now. The
 	// last stream's frame stays up through a reconnect so the page doesn't blank,
 	// but the desktop page may have moved meanwhile: a tap on it could land on
 	// another control, so it takes no gestures until this stream draws its own.
-	const [frameIsLive, setFrameIsLive] = useState(false);
+	// Input goes to the page only while the frame in front is from the stream
+	// running now (see frameLayers.ts).
+	const frameIsLive = isLive(frameLayers);
 	const [frameSize, setFrameSize] = useState({ width: 1, height: 1 });
 	// The page part of a padded fullscreen frame; the frame's size is that part's.
 	const [frameCrop, setFrameCrop] = useState<BrowserFrame["crop"]>();
@@ -194,11 +208,12 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 		if (frameSession.current === sessionID) return;
 		frameSession.current = sessionID;
 		setFrameURI(undefined);
-	}, [sessionID]);
+		showLayers(emptyFrameLayers);
+	}, [sessionID, showLayers]);
 
 	useEffect(() => {
 		setPage(null);
-		setFrameIsLive(false);
+		showLayers(reconnected(layersRef.current));
 		if (!localConfig && !transport) {
 			if (away === "reconnecting") {
 				setStatus("connecting");
@@ -239,11 +254,13 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 					// Bounded: sources that never load are forgotten.
 					if (arrivedAt.current.size > 8) arrivedAt.current.delete(arrivedAt.current.keys().next().value!);
 				}
-				// The same source again loads nothing: it is already done.
-				if (uri === shownURI.current) queueMicrotask(() => queue.decoded());
 				shownURI.current = uri;
 				setFrameURI(uri);
-				setFrameIsLive(true);
+				const next = withFrame(layersRef.current, uri);
+				showLayers(next);
+				// Already decoded (the same source again, or A, B, A from the layer
+				// behind): no onLoad will come, so the queue moves on now.
+				if (frameReady(next, uri)) frameDone(uri);
 			} catch {
 				setStatus("error");
 				setError("This mobile build couldn't display the browser frame.");
@@ -274,10 +291,10 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 				}
 				// A new connection's frame is the only one a tap may land on: the
 				// image on screen came from the last one, and the page may have moved.
-				if (next === "connecting" || next === "reconnecting") setFrameIsLive(false);
-				// Each new connection is timed afresh, and the last stream's image
-				// loading is not its first frame.
 				if (next === "connecting" || next === "reconnecting") {
+					showLayers(reconnected(layersRef.current));
+					// Each new connection is timed afresh, and the last stream's image
+					// loading is not its first frame.
 					arrivedAt.current.clear();
 					stats.current?.connecting(performance.now());
 					// Whatever was decoding or waiting belongs to the last stream.
@@ -542,7 +559,21 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 					onLayout={onViewportLayout}
 				>
 					<Animated.View pointerEvents="none" style={[styles.overlay, zoomStyle]}>
-						{frameURI && !blank ? <View style={[styles.frame, frameRect]}><Image source={{ uri: frameURI }} resizeMode={frameCrop ? "stretch" : "contain"} style={frameCrop ? croppedImageStyle(frameRect, frameCrop) : styles.frameImage} onLoad={() => frameDone(frameURI)} onError={() => frameDone(frameURI)} /></View> : null}
+						{frameURI && !blank ? <View style={[styles.frame, frameRect]}>
+							{/* The layer on screen draws last, over the one loading behind it. */}
+							{([frameLayers.front === 0 ? 1 : 0, frameLayers.front] as const).map((layer) => {
+								const uri = frameLayers.uris[layer];
+								return uri ? <Image
+									key={layer}
+									source={{ uri }}
+									fadeDuration={0}
+									onLoad={(event) => { showLayers(frameLoaded(layersRef.current, layer, event?.nativeEvent?.source?.uri ?? uri)); frameDone(uri); }}
+									onError={() => { showLayers(frameFailed(layersRef.current, layer, uri)); frameDone(uri); }}
+									resizeMode={frameCrop ? "stretch" : "contain"}
+									style={frameCrop ? croppedImageStyle(frameRect, frameCrop) : styles.frameImage}
+								/> : null;
+							})}
+						</View> : null}
 					</Animated.View>
 					<Animated.View pointerEvents="none" style={[styles.touchMark, markStyle]} />
 				</View>
@@ -604,8 +635,9 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	// theme instead of drawing black bars in light mode.
 	viewport: { flex: 1, overflow: "hidden", backgroundColor: t.bgBase },
 	frame: { position: "absolute", overflow: "hidden" },
-	frameImage: { width: "100%", height: "100%" },
-	statsHUD: { pointerEvents: "none", position: "absolute", top: 0, left: 0, right: 0, padding: space.xs, backgroundColor: "rgba(0,0,0,0.6)", color: "#8f8", fontSize: 11, fontFamily: "Menlo" },
+	// Absolute: the two frame layers lie on each other, not one under the other.
+	frameImage: { position: "absolute", top: 0, left: 0, width: "100%", height: "100%" },
+	statsHUD: { pointerEvents: "none", position: "absolute", top: 44, left: 0, right: 0, padding: space.xs, backgroundColor: "rgba(0,0,0,0.6)", color: "#8f8", fontSize: 11, fontFamily: "Menlo" },
 	overlay: { ...StyleSheet.absoluteFill },
 	opaque: { backgroundColor: t.bgBase },
 	reconnectingWrap: { ...StyleSheet.absoluteFill, alignItems: "center", paddingTop: space.md },

@@ -479,6 +479,75 @@ describe("live browser gestures", () => {
 		expect(gesture("pan").enabled).toBe(true);
 	});
 
+	it("after a reconnect, takes no taps until the new connection's own frame is on screen", async () => {
+		await render();
+		await open();
+		await act(async () => { client().handlers.onFrame({ sequence: 1n, capturedAtMs: 1n, width: 1280, height: 800, jpeg: Uint8Array.from([0xff, 0xd8, 0x01]).buffer }); });
+		const oldLayer = nodes("Image")[0];
+		await act(async () => { oldLayer.props.onLoad?.({}); });
+		expect(gesture("tap").enabled).toBe(true);
+		fixtures.config = null;
+		await act(async () => { screen.update(<BrowserLivePane sessionID="session-1" onTitle={onTitle} headerItem={headerItem} />); });
+		fixtures.config = { host: "desktop.local", httpPort: "3011", muxPort: "3011", password: "test" };
+		await act(async () => { screen.update(<BrowserLivePane sessionID="session-1" onTitle={onTitle} headerItem={headerItem} />); });
+		await open();
+		// The desktop page moved meanwhile: the new connection's frame differs.
+		await act(async () => { client().handlers.onFrame({ sequence: 1n, capturedAtMs: 1n, width: 1280, height: 800, jpeg: Uint8Array.from([0xff, 0xd8, 0x02]).buffer }); });
+		// Still showing the old image while the new one decodes behind it.
+		expect(gesture("tap").enabled).toBe(false);
+		// A late load of the old connection's layer doesn't count.
+		const stale = nodes("Image").find((image) => image.props.source.uri === oldLayer.props.source.uri)!;
+		await act(async () => { stale.props.onLoad?.({}); });
+		expect(gesture("tap").enabled).toBe(false);
+		const fresh = nodes("Image").find((image) => image.props.source.uri !== oldLayer.props.source.uri)!;
+		await act(async () => { fresh.props.onLoad?.({}); });
+		expect(gesture("tap").enabled).toBe(true);
+	});
+
+	it("after a reconnect, a frame the back layer already shows decoded goes live at once (A, B, then A again)", async () => {
+		await render();
+		await open();
+		const frame = (byte: number) => act(async () => { client().handlers.onFrame({ sequence: 1n, capturedAtMs: 1n, width: 1280, height: 800, jpeg: Uint8Array.from([0xff, 0xd8, byte]).buffer }); });
+		const load = (byte: number) => act(async () => { nodes("Image").find((image) => String(image.props.source.uri).endsWith(btoa(String.fromCharCode(0xff, 0xd8, byte))))!.props.onLoad?.({}); });
+		await frame(1); await load(1);
+		await frame(2); await load(2);
+		fixtures.config = null;
+		await act(async () => { screen.update(<BrowserLivePane sessionID="session-1" onTitle={onTitle} headerItem={headerItem} />); });
+		fixtures.config = { host: "desktop.local", httpPort: "3011", muxPort: "3011", password: "test" };
+		await act(async () => { screen.update(<BrowserLivePane sessionID="session-1" onTitle={onTitle} headerItem={headerItem} />); });
+		await open();
+		// The new connection's first frame is A, already decoded behind B: no onLoad will come.
+		await frame(1);
+		expect(String(nodes("Image").at(-1)!.props.source.uri).endsWith(btoa(String.fromCharCode(0xff, 0xd8, 1)))).toBe(true);
+		expect(gesture("tap").enabled).toBe(true);
+	});
+
+	it("a late load of a frame that a newer one replaced, or of an older connection's frame, doesn't bring it forward", async () => {
+		await render();
+		await open();
+		const data = (byte: number) => `data:image/jpeg;base64,${btoa(String.fromCharCode(0xff, 0xd8, byte))}`;
+		const frame = (byte: number) => act(async () => { client().handlers.onFrame({ sequence: 1n, capturedAtMs: 1n, width: 1280, height: 800, jpeg: Uint8Array.from([0xff, 0xd8, byte]).buffer }); });
+		const layerShowing = (byte: number) => nodes("Image").find((image) => image.props.source.uri === data(byte))!;
+		await frame(1);
+		await act(async () => { layerShowing(1).props.onLoad({ nativeEvent: { source: { uri: data(1) } } }); });
+		// A2 starts loading behind; before it loads, a reconnect brings B, which replaces it there.
+		await frame(2);
+		const backLayer = layerShowing(2);
+		fixtures.config = null;
+		await act(async () => { screen.update(<BrowserLivePane sessionID="session-1" onTitle={onTitle} headerItem={headerItem} />); });
+		fixtures.config = { host: "desktop.local", httpPort: "3011", muxPort: "3011", password: "test" };
+		await act(async () => { screen.update(<BrowserLivePane sessionID="session-1" onTitle={onTitle} headerItem={headerItem} />); });
+		await open();
+		await frame(3);
+		// The old A2's load completes late on that layer: it must not promote B undecoded or enable input.
+		await act(async () => { backLayer.props.onLoad({ nativeEvent: { source: { uri: data(2) } } }); });
+		expect(nodes("Image").at(-1)!.props.source.uri).toBe(data(1));
+		expect(gesture("tap").enabled).toBe(false);
+		await act(async () => { layerShowing(3).props.onLoad({ nativeEvent: { source: { uri: data(3) } } }); });
+		expect(nodes("Image").at(-1)!.props.source.uri).toBe(data(3));
+		expect(gesture("tap").enabled).toBe(true);
+	});
+
 	it("clicks the page where a tap lands, and ignores the letterbox", async () => {
 		await render();
 		await open();
@@ -563,6 +632,28 @@ describe("live browser frames", () => {
 	const jpeg = (marker: number) => Uint8Array.from([0xff, 0xd8, 0xff, marker]).buffer;
 	const source = () => nodes("Image")[0]?.props.source.uri as string | undefined;
 	const encoded = (marker: number) => `data:image/jpeg;base64,${btoa(String.fromCharCode(0xff, 0xd8, 0xff, marker))}`;
+	const sources = () => nodes("Image").map((node) => node.props.source.uri as string);
+	const loadLayer = async (uri: string) => {
+		const image = nodes("Image").find((node) => node.props.source.uri === uri)!;
+		await act(async () => { image.props.onLoad({ nativeEvent: { source: { uri } } }); });
+	};
+
+	it("moves on when a frame is already decoded in the layer behind (A, B, A)", async () => {
+		await render();
+		await open();
+		await showFrame();
+		await loadLayer(sources()[0]!);
+		const frame = async (marker: number) => act(async () => { client().handlers.onFrame({ sequence: BigInt(marker), capturedAtMs: 1n, width: 1280, height: 800, jpeg: jpeg(marker) }); });
+		await frame(1);
+		await loadLayer(encoded(1));
+		await frame(2);
+		await loadLayer(encoded(2));
+		// A again: still decoded behind B, so no onLoad will come for it.
+		await frame(1);
+		await frame(3);
+		expect(sources()).toContain(encoded(3));
+	});
+
 
 	it("shows only the newest frame once the one decoding is done, dropping those between", async () => {
 		await render();
@@ -710,17 +801,19 @@ describe("stream stats HUD", () => {
 			await act(async () => { screen = create(<DebugPane sessionID="session-1" headerItem={headerItem} />); });
 			await open();
 			const frame = (marker: number) => client().handlers.onFrame({ sequence: 1n, capturedAtMs: 1n, width: 1280, height: 800, jpeg: Uint8Array.from([0xff, 0xd8, 0xff, marker]).buffer });
-			// A shows and loads (10 ms), then B (30 ms), then A again: A's second
-			// showing is a new request, timed from its own arrival (20 ms), not from
-			// A's first (80 ms). Medians: 20 if right, 30 if wrong.
+			const uri = (marker: number) => `data:image/jpeg;base64,${btoa(String.fromCharCode(0xff, 0xd8, 0xff, marker))}`;
+			const load = (marker: number) => nodes("Image").find((node) => node.props.source.uri === uri(marker))!.props.onLoad({ nativeEvent: { source: { uri: uri(marker) } } });
+			// A shows and loads (10 ms), then B (30 ms), then A again: A is still
+			// decoded in the layer behind, so it comes forward with nothing to
+			// decode (0 ms), never timed from A's first arrival (80 ms).
+			// Medians: 10 if right, 30 if wrong.
 			await act(async () => { frame(1); });
-			await act(async () => { vi.advanceTimersByTime(10); nodes("Image")[0].props.onLoad(); });
+			await act(async () => { vi.advanceTimersByTime(10); load(1); });
 			await act(async () => { vi.advanceTimersByTime(10); frame(2); });
-			await act(async () => { vi.advanceTimersByTime(30); nodes("Image")[0].props.onLoad(); });
+			await act(async () => { vi.advanceTimersByTime(30); load(2); });
 			await act(async () => { vi.advanceTimersByTime(10); frame(1); });
-			await act(async () => { vi.advanceTimersByTime(20); nodes("Image")[0].props.onLoad(); });
 			await act(async () => { vi.advanceTimersByTime(1_000); });
-			expect(nodes("Text").map((node) => node.props.children).join("")).toMatch(/ · decode 20ms · /);
+			expect(nodes("Text").map((node) => node.props.children).join("")).toMatch(/ · decode 10ms · /);
 			// (With the queue, a B and an A arriving while A still decodes never reach
 			// the Image: the one request is the first A's, timed from its arrival.)
 		} finally {
@@ -866,6 +959,37 @@ describe("live browser recovery", () => {
 		expect(fixtures.clients).toHaveLength(0);
 		await act(async () => { fixtures.appState?.("active"); });
 		expect(fixtures.clients).toHaveLength(1);
+	});
+});
+
+describe("frames on Android", () => {
+	const frameAt = (bytes: number[]) => act(async () => {
+		client().handlers.onFrame({ sequence: 1n, capturedAtMs: 1n, width: 1280, height: 800, jpeg: Uint8Array.from(bytes).buffer });
+	});
+	const shown = () => nodes("Image").at(-1)!.props.source.uri as string;
+
+	it("draws frames with no fade-in, which Android plays on every new source", async () => {
+		await render();
+		await open();
+		await frameAt([0xff, 0xd8, 0x01]);
+		await frameAt([0xff, 0xd8, 0x02]);
+		expect(nodes("Image").length).toBeGreaterThan(0);
+		for (const image of nodes("Image")) expect(image.props.fadeDuration).toBe(0);
+	});
+
+	it("keeps the shown frame up until the next one has decoded, so nothing blanks between frames", async () => {
+		await render();
+		await open();
+		await frameAt([0xff, 0xd8, 0x01]);
+		const first = shown();
+		await act(async () => { nodes("Image")[0].props.onLoad?.({ nativeEvent: { source: { width: 1280, height: 800 } } }); });
+		await frameAt([0xff, 0xd8, 0x02]);
+		// The new frame loads behind the one on screen.
+		expect(nodes("Image")).toHaveLength(2);
+		expect(shown()).toBe(first);
+		const next = nodes("Image").find((image) => image.props.source.uri !== first)!;
+		await act(async () => { next.props.onLoad({ nativeEvent: { source: { width: 1280, height: 800 } } }); });
+		expect(shown()).not.toBe(first);
 	});
 });
 

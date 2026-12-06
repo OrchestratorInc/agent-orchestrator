@@ -273,6 +273,7 @@ if (typeof window !== "undefined") {
 		},
 		cloudArtifact: {
 			fetch: async () => new Uint8Array(),
+			fetchShared: async () => ({ bytes: new Uint8Array(), name: "", contentType: "" }),
 			openFolder: async () => undefined,
 			onFrameNavigated: () => () => undefined,
 		},

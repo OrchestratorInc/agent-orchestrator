@@ -959,3 +959,107 @@ func TestATurnThatGrowsWhenEncodedStillFitsAsValidJSON(t *testing.T) {
 		t.Fatalf("isError = %v, err = %v, turns = %d, bytes = %d", isError, err, len(history.Turns), len(text))
 	}
 }
+
+func TestProjectInstructionsGetDefaultsToCallerProject(t *testing.T) {
+	startFakeDaemon(t, map[string]func() (int, string){
+		"GET /api/v1/sessions/ao-1":   fixed(200, `{"session":{"id":"ao-1","projectId":"proj-1"}}`),
+		"GET /api/v1/projects/proj-1": fixed(200, `{"status":"ok","project":{"id":"proj-1","config":{"agentRules":"Skip local checks.","orchestratorRules":"Keep PRs small."}}}`),
+	})
+	text, isError := callTool(t, "project_instructions_get", nil)
+	if isError {
+		t.Fatalf("unexpected error: %s", text)
+	}
+	var got map[string]string
+	if err := json.Unmarshal([]byte(text), &got); err != nil {
+		t.Fatalf("unmarshal: %v (%s)", err, text)
+	}
+	if got["projectId"] != "proj-1" || got["workerInstructions"] != "Skip local checks." || got["orchestratorInstructions"] != "Keep PRs small." {
+		t.Fatalf("got = %+v", got)
+	}
+}
+
+func TestProjectInstructionsUpdatePatchesAtomicallyAndSupportsClearing(t *testing.T) {
+	daemon := startFakeDaemon(t, map[string]func() (int, string){
+		"GET /api/v1/sessions/ao-1/conversation":     fixed(200, bypassConversation),
+		"GET /api/v1/sessions/ao-1":                  fixed(200, `{"session":{"id":"ao-1","projectId":"proj-1"}}`),
+		"PATCH /api/v1/projects/proj-1/instructions": fixed(200, `{"project":{"id":"proj-1","config":{"agentRules":"Never run local tests.","agentRulesFile":"docs/rules.md","env":{"KEEP":"1"},"autoReview":true}}}`),
+	})
+
+	text, isError := callTool(t, "project_instructions_update", map[string]any{
+		"workerInstructions":       "Never run local tests.",
+		"orchestratorInstructions": "",
+	})
+	if isError {
+		t.Fatalf("unexpected error: %s", text)
+	}
+	patch := daemon.last(t, http.MethodPatch, "/api/v1/projects/proj-1/instructions")
+	var sent map[string]any
+	if err := json.Unmarshal([]byte(patch.body), &sent); err != nil {
+		t.Fatalf("unmarshal patch body: %v (%s)", err, patch.body)
+	}
+	if sent["agentRules"] != "Never run local tests." {
+		t.Errorf("agentRules = %v, want updated text", sent["agentRules"])
+	}
+	if got, exists := sent["orchestratorRules"]; !exists || got != "" {
+		t.Errorf("orchestratorRules = %v (exists=%v), want explicit empty string to clear", got, exists)
+	}
+	for _, call := range daemon.seen() {
+		if call.method == http.MethodPut || (call.method == http.MethodGet && call.path == "/api/v1/projects/proj-1") {
+			t.Errorf("update must patch atomically without read-modify-write: %+v", call)
+		}
+	}
+	if !strings.Contains(text, `"workerInstructions":"Never run local tests."`) || !strings.Contains(text, `"orchestratorInstructions":""`) {
+		t.Fatalf("reply = %s", text)
+	}
+}
+
+func TestProjectInstructionsUpdateOmitsUnprovidedField(t *testing.T) {
+	daemon := startFakeDaemon(t, map[string]func() (int, string){
+		"GET /api/v1/sessions/ao-1/conversation":     fixed(200, bypassConversation),
+		"PATCH /api/v1/projects/proj-1/instructions": fixed(200, `{"project":{"id":"proj-1","config":{"agentRules":"Keep it small.","orchestratorRules":"Existing orch rule."}}}`),
+	})
+
+	text, isError := callTool(t, "project_instructions_update", map[string]any{
+		"projectId":          "proj-1",
+		"workerInstructions": "Keep it small.",
+	})
+	if isError {
+		t.Fatalf("unexpected error: %s", text)
+	}
+	patch := daemon.last(t, http.MethodPatch, "/api/v1/projects/proj-1/instructions")
+	var sent map[string]any
+	if err := json.Unmarshal([]byte(patch.body), &sent); err != nil {
+		t.Fatalf("unmarshal patch body: %v (%s)", err, patch.body)
+	}
+	if sent["agentRules"] != "Keep it small." {
+		t.Errorf("agentRules = %v, want updated text", sent["agentRules"])
+	}
+	if _, exists := sent["orchestratorRules"]; exists {
+		t.Errorf("unprovided orchestratorRules must be omitted from PATCH body: %+v", sent)
+	}
+	if !strings.Contains(text, `"orchestratorInstructions":"Existing orch rule."`) {
+		t.Fatalf("reply = %s", text)
+	}
+}
+
+func TestProjectInstructionsUpdateRequiresAtLeastOneFieldAndFullAccess(t *testing.T) {
+	daemon := startFakeDaemon(t, map[string]func() (int, string){
+		"GET /api/v1/sessions/ao-1/conversation": fixed(200, bypassConversation),
+	})
+	if text, isError := callTool(t, "project_instructions_update", map[string]any{}); !isError || !strings.Contains(text, "workerInstructions") {
+		t.Fatalf("empty update: isError=%v text=%s", isError, text)
+	}
+	daemon.routes["GET /api/v1/sessions/ao-1/conversation"] = fixed(200, `{"settings":{"approvalMode":"auto"}}`)
+	if text, isError := callTool(t, "project_instructions_update", map[string]any{"workerInstructions": "x"}); !isError || !strings.Contains(text, "full access") {
+		t.Fatalf("non-bypass update: isError=%v text=%s", isError, text)
+	}
+}
+
+func TestProjectInstructionsGetRefusesDegradedProject(t *testing.T) {
+	startFakeDaemon(t, map[string]func() (int, string){
+		"GET /api/v1/projects/proj-1": fixed(200, `{"status":"degraded","project":{"id":"proj-1","resolveError":"path missing"}}`),
+	})
+	if text, isError := callTool(t, "project_instructions_get", map[string]any{"projectId": "proj-1"}); !isError || !strings.Contains(text, "degraded") || !strings.Contains(text, "path missing") {
+		t.Fatalf("degraded get: isError=%v text=%s", isError, text)
+	}
+}

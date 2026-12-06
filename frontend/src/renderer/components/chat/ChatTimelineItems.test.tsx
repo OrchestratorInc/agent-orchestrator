@@ -12,6 +12,8 @@ import {
 	liveTaskLabel,
 	markdownPreview,
 	ProviderSwitchMarker,
+	TurnActions,
+	TurnActionsCopyOnly,
 	TurnOutcome,
 } from "./ChatTimelineItems";
 import claudeCodeLogo from "../../assets/agents/claude-code.svg";
@@ -1141,6 +1143,19 @@ describe("MCP tool rows", () => {
 	it("says what a running AO call is doing on the live line", () => {
 		expect(liveTaskLabel({ ...base, id: "p", status: "running", summary: "mcp__ao__html_preview", detail: { providerToolName: "mcp__ao__html_preview" } })).toBe("Previewing the page");
 		expect(liveTaskLabel({ ...base, id: "g", status: "running", summary: "Called linear/create_issue" })).toBe("create_issue");
+	});
+});
+
+describe("TurnActions", () => {
+	it("draws no row in a copy-only chat for a turn that offers only Roll back", () => {
+		const { container } = rtlRender(
+			<TooltipProvider>
+				<TurnActionsCopyOnly.Provider value>
+					<TurnActions onRollback={() => undefined} />
+				</TurnActionsCopyOnly.Provider>
+			</TooltipProvider>,
+		);
+		expect(container.querySelector("[data-turn-actions]")).toBeNull();
 	});
 });
 

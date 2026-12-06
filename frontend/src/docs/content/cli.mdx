@@ -121,7 +121,7 @@ When you open the desktop app while this daemon runs, the app swaps in its own d
 
 With `--foreground`, `ao serve` stays running for as long as a daemon serves the data directory, following the app's swap. It exits 0 after a clean stop such as `ao stop`, and 1 when the daemon crashed or was the desktop app's own and quit with the app, so a service manager starts a new one.
 
-Usage analytics follow the desktop app: on by default, never code, prompts, or conversations. They stay off when you turned off **Share usage analytics** in the app, when `DO_NOT_TRACK=1` or `AO_TELEMETRY_REMOTE=off` is set, and in development builds.
+Usage analytics are on by default for release builds outside CI and containers. Source builds have no default PostHog key. Analytics stay off when you turn off **Share usage analytics** in the app or set `DO_NOT_TRACK=1` or `AO_TELEMETRY_REMOTE=off`. Local daemon events remain available. For deliberate export tests, `AO_TELEMETRY_REMOTE=posthog` requires a PostHog key and respects opt-outs.
 
 ### `ao service`
 
