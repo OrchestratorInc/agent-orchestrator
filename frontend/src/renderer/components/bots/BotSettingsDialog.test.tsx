@@ -1,4 +1,4 @@
-import { render as renderRaw, screen } from "@testing-library/react";
+import { fireEvent, render as renderRaw, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -93,6 +93,18 @@ describe("BotSettingsDialog", () => {
 		await userEvent.type(field, "3");
 		await userEvent.keyboard("{Escape}");
 		expect(update).toHaveBeenCalledWith({ botId: "b1", settings: { version: 1, orchestrator: { agent: "codex" }, askBeforeSessions: 3 } });
+		expect(onOpenChange).toHaveBeenCalledWith(false);
+	});
+
+	it("saves a sessions count typed just before a click outside closes the dialog", async () => {
+		const onOpenChange = vi.fn();
+		render(<BotSettingsDialog bot={bot} open onOpenChange={onOpenChange} />);
+		await section("Approvals");
+		const field = screen.getByRole("textbox", { name: "Ask before starting sessions" });
+		await userEvent.clear(field);
+		await userEvent.type(field, "4");
+		fireEvent.pointerDown(document.querySelector(".dialog-overlay") as Element);
+		expect(update).toHaveBeenCalledWith({ botId: "b1", settings: { version: 1, orchestrator: { agent: "codex" }, askBeforeSessions: 4 } });
 		expect(onOpenChange).toHaveBeenCalledWith(false);
 	});
 

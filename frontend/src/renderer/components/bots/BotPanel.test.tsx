@@ -87,9 +87,11 @@ describe("BotPanel", () => {
 		expect(screen.queryByRole("switch")).not.toBeInTheDocument();
 	});
 
-	it("names the bot's character under its name", () => {
+	it("shows no character name under the bot's name", () => {
 		render(<BotPanel bot={{ ...bot, color: "teal.listener" }} />);
-		expect(screen.getByText("Listener")).toBeInTheDocument();
+		expect(screen.queryByText("Listener")).not.toBeInTheDocument();
+		render(<BotPanel bot={{ ...bot, color: "blue" }} />);
+		expect(screen.queryByText("Conductor")).not.toBeInTheDocument();
 	});
 
 	it("adds and removes repos as a whole list", async () => {

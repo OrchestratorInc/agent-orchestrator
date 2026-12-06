@@ -10,6 +10,7 @@ const { state, navigate, surface, update, leaveBot } = vi.hoisted(() => ({
 		bot: undefined as Bot | undefined,
 		error: null as object | null,
 		home: undefined as object | undefined,
+		homeLoading: false,
 		last: { isSuccess: true, data: { text: "Started 2 sessions.", fromUser: false } } as { isSuccess: boolean; isPending?: boolean; data: object | null },
 		sessions: [] as object[],
 	},
@@ -30,7 +31,7 @@ vi.mock("../../hooks/useBots", async (importOriginal) => ({
 	useBotSessions: () => ({ data: state.sessions }),
 	useUpdateBot: () => ({ mutate: update, isPending: false }),
 }));
-vi.mock("../../hooks/useWorkspaceQuery", () => ({ useWorkspaceSession: () => ({ data: state.home }) }));
+vi.mock("../../hooks/useWorkspaceQuery", () => ({ useWorkspaceSession: () => ({ data: state.home, isLoading: state.homeLoading }) }));
 vi.mock("../chat/SessionChatSurface", async () => {
 	const { useContext } = await import("react");
 	const { HideLiveStartup } = await import("../chat/ChatTimelineItems");
@@ -106,6 +107,7 @@ describe("BotChatView", () => {
 		state.settings = {};
 		state.bot = bot;
 		state.home = { id: "home-1" };
+		state.homeLoading = false;
 		state.last = { isSuccess: true, data: { text: "Started 2 sessions.", fromUser: false } };
 		state.sessions = [];
 		window.localStorage.clear();
@@ -130,6 +132,26 @@ describe("BotChatView", () => {
 		expect(screen.getByTestId("chat")).toContainElement(screen.getByTestId("setup"));
 		expect(lastSurface()).toMatchObject({ openDocked: true, hideComposer: true, timelineStartWithOlder: true });
 		expect(JSON.parse(window.localStorage.getItem("ao.bots.setup.b1") ?? "null")).toEqual({});
+	});
+
+	it("still asks a new bot's setup when its chat can't be read, instead of loading forever", () => {
+		state.bot = { ...bot, repos: [] };
+		state.last = { isSuccess: true, data: null };
+		state.home = undefined;
+		render(<BotChatView botId="b1" panelOpen={false} onPanelOpenChange={vi.fn()} />);
+		expect(screen.getByTestId("setup")).toBeInTheDocument();
+		expect(screen.queryByTestId("chat")).not.toBeInTheDocument();
+		expect(screen.queryByText("Loading bot…")).not.toBeInTheDocument();
+	});
+
+	it("says the chat didn't start when it can't be read after setup, and waits while it is still loading", () => {
+		state.home = undefined;
+		state.homeLoading = true;
+		const { rerender } = render(<BotChatView botId="b1" panelOpen={false} onPanelOpenChange={vi.fn()} />);
+		expect(screen.getByText("Loading bot…")).toBeInTheDocument();
+		state.homeLoading = false;
+		rerender(<BotChatView botId="b1" panelOpen={false} onPanelOpenChange={vi.fn()} />);
+		expect(screen.getByRole("alert")).toHaveTextContent("This bot's chat didn't start.");
 	});
 
 	it("asks at once, without the chat's Setting up session row, while the session is still starting", () => {

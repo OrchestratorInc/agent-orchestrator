@@ -228,6 +228,11 @@ export function BotSettingsDialog({ bot, open, onOpenChange }: {
 							}
 							if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
 						}}
+						// A click on the backdrop closes the dialog too, and can unmount a field before
+						// it loses focus: blur it first here as well, so the value typed is saved.
+						onPointerDownOutside={() => {
+							if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+						}}
 						className={cn(
 							settingsDialogSurfaceClass,
 							"fixed left-1/2 top-1/2 z-overlay h-[min(40rem,calc(100vh-3rem))] w-(--size-settings-dialog-wide) max-h-none -translate-x-1/2 -translate-y-1/2 origin-center overflow-hidden p-0 animate-modal-in motion-reduce:animate-none sm:rounded-lg",

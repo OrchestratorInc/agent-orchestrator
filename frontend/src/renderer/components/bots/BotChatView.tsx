@@ -77,7 +77,10 @@ export function BotChatView({ botId, panelOpen, onPanelOpenChange }: {
 		// eslint-disable-next-line react-hooks/exhaustive-deps -- leave once when the bot turns out to be gone
 	}, [gone]);
 	const homeSessionId = bot?.homeSessionId ?? "";
-	const { data: home } = useWorkspaceSession(homeSessionId, undefined, Boolean(homeSessionId));
+	const homeQuery = useWorkspaceSession(homeSessionId, undefined, Boolean(homeSessionId));
+	const home = homeQuery.data;
+	// The home session's read is done and found nothing (it failed, or the session is gone).
+	const homeMissing = Boolean(homeSessionId) && !home && !homeQuery.isLoading;
 	const lastMessage = useBotLastMessage(enabled && homeSessionId ? homeSessionId : undefined);
 	const update = useUpdateBot();
 	const [setupRecord, setSetupRecord] = useBotSetupRecord(bot?.id);
@@ -182,6 +185,16 @@ export function BotChatView({ botId, panelOpen, onPanelOpenChange }: {
 							</HideLiveStartup.Provider>
 							</TurnActionsCopyOnly.Provider>
 							</LiveWorkingMarkOverride.Provider>
+						) : homeMissing && setupActive && setupRecord ? (
+							// Without its chat the setup still shows on its own, so a new bot can
+							// always pick its repos or choose Add later instead of loading forever.
+							<div className="h-full overflow-y-auto px-6 py-6">
+								<div className="mx-auto w-full max-w-3xl">
+									<BotSetup bot={bot} record={setupRecord} onRecord={setSetupRecord} />
+								</div>
+							</div>
+						) : homeMissing ? (
+							<Notice alert>{t("bots.noHome")}</Notice>
 						) : (
 							<Notice>{t("bots.loading")}</Notice>
 						)}

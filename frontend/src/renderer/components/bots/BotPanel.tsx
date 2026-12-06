@@ -3,7 +3,6 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { type Bot, botRepoInputs, useBotSessions, useReplaceBotRepos, useUpdateBot } from "../../hooks/useBots";
 import { apiErrorMessage } from "../../lib/api-client";
-import { BOT_CHARACTER_LABEL_KEYS, parseBotLook } from "../../lib/bot-palette";
 import { cn } from "../../lib/utils";
 import { WorkspaceEntryIcon } from "../WorkspaceEntryIcon";
 import { Button } from "../ui/button";
@@ -127,7 +126,8 @@ export function BotReposSection({ bot, hideTitle, grouped }: { bot: Bot; hideTit
 
 /**
  * A bot's details, in the same right rail as a session's: its look and name
- * at the top (the look opens the character and colour picker), then the
+ * at the top, with no character name under it (the look opens the character
+ * and colour picker, which names it), then the
  * sessions it started and its repos, each in a rounded box. The workers' PR
  * settings are in bot settings. Every field saves as it changes.
  */
@@ -139,7 +139,6 @@ export function BotPanel({ bot }: { bot: Bot }) {
 	// A retry of a failed first read goes back to pending; still failed until a list arrives, so the
 	// list below (which reads the same query) stays mounted instead of retrying on every mount.
 	const sessionsFailed = sessionsQuery.isError || (sessionsQuery.data === undefined && sessionsQuery.errorUpdateCount > 0);
-	const { character } = parseBotLook(bot.color);
 	return (
 		<div className="flex flex-col gap-6 p-4">
 			<div className="flex flex-col items-center gap-1 text-center">
@@ -153,7 +152,6 @@ export function BotPanel({ bot }: { bot: Bot }) {
 					onChange={(color) => update.mutate({ botId: bot.id, color })}
 				/>
 				<NameField bot={bot} />
-				<span className="text-xs text-muted-foreground">{t(BOT_CHARACTER_LABEL_KEYS[character].name)}</span>
 			</div>
 			{/* Only once the bot has sessions, or to say they couldn't be read. */}
 			{sessions.length || sessionsFailed ? (
