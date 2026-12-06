@@ -6,7 +6,7 @@ import { computeSseRetryDelayMs } from "./sse-backoff";
 import { workspaceQueryKey } from "../hooks/useWorkspaceQuery";
 import { keptArtifactsQueryKey } from "../hooks/useKeptArtifacts";
 import { sessionScmSummaryQueryKey } from "../hooks/useSessionScmSummary";
-import { applyConversationRows, conversationQueryKey, conversationQueryRoot, conversationRowsHave, conversationSettled, forgetRemoteConversationRereads, refreshLocalConversationTail, refreshRemoteConversationOnce, REMOTE_LIVE_PAGE_SIZE, REMOTE_OUTPUT_LIMIT, type ConversationRowsFrame } from "../hooks/useConversation";
+import { applyConversationRows, conversationQueryKey, conversationQueryRoot, conversationRowsHave, conversationSettled, forgetRemoteConversationRereads, provideRemoteChatsKeptCurrent, refreshLocalConversationTail, refreshRemoteConversationOnce, remoteConversationReading, REMOTE_LIVE_PAGE_SIZE, REMOTE_OUTPUT_LIMIT, type ConversationRowsFrame } from "../hooks/useConversation";
 import {
 	reviewerConversationQueryKey,
 	reviewerConversationQueryRoot,
@@ -69,6 +69,10 @@ const REMOTE_EVENT_TYPES = [...CDC_EVENT_TYPES, "cursor", "heartbeat", "chat_row
 const REMOTE_FOLLOWED_CHATS_MAX = 8;
 const REMOTE_FOLLOW_GRACE_MS = 2 * 60_000;
 const REMOTE_FOLLOW_DEBOUNCE_MS = 300;
+// The daemon writes a heartbeat every 10 s, so a remote stream that has
+// delivered nothing for this long may have stalled: the chats it follows are no
+// longer known to be current and read what changed when they open.
+const REMOTE_STREAM_QUIET_MS = 25_000;
 
 /**
  * Wires live server state into the TanStack Query cache. Three sources feed it:
@@ -130,8 +134,21 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 			let disposed = false;
 			// One remote stream: the chats it asked for, whether its first frame has
 			// arrived, and the chats it pushes rows for (set only by a ready first
-			// frame; a chat it stopped following leaves it).
-			type RemoteStream = { requested: string[]; sawFirst: boolean; pushed?: Set<string> };
+			// frame; a chat it stopped following leaves it). `current` holds the
+			// pushed chats whose last frame applied with nothing left to read, and
+			// `lastFrameAt` when the stream last delivered anything. A stream that
+			// replaced a failed one reads the gap again once its first frame arrives
+			// (`catchUp`), except the chats it pushes, which wait for their sync
+			// frames (`awaitingSync`).
+			type RemoteStream = {
+				requested: string[];
+				sawFirst: boolean;
+				pushed?: Set<string>;
+				current: Set<string>;
+				lastFrameAt: number;
+				catchUp?: boolean;
+				awaitingSync?: Set<string>;
+			};
 			type RemoteConnection = {
 				base: string;
 				close?: () => void;
@@ -151,6 +168,18 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				planFollow?: () => void;
 			};
 			const remoteSources = new Map<string, RemoteConnection>();
+			// A followed chat is current while the stream that pushes its rows is
+			// still delivering, with no failure or reopen pending, and applied its
+			// last frame with nothing left to read. Opening one then reads nothing.
+			const stopProvidingKeptCurrent = provideRemoteChatsKeptCurrent(queryClient, (sessionId, hostId) => {
+				const connection = remoteSources.get(hostId);
+				const stream = connection?.stream;
+				return Boolean(
+					!disposed && connection && stream?.pushed?.has(sessionId) && stream.current.has(sessionId) &&
+					connection.pollTimer === undefined && connection.reopenTimer === undefined &&
+					performance.now() - stream.lastFrameAt < REMOTE_STREAM_QUIET_MS,
+				);
+			});
 			const stopRemoteTimers = (connection: RemoteConnection) => {
 				if (connection.planTimer !== undefined) clearTimeout(connection.planTimer);
 				for (const timer of connection.graceTimers) clearTimeout(timer);
@@ -204,10 +233,11 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				if (!queryClient.getQueryCache().find({ queryKey: conversationQueryKey(sessionId, hostId), type: "active" })) return;
 				refreshRemoteConversationOnce(queryClient, sessionId, hostId);
 			};
-			const refreshOpenRemoteChats = (hostId: string) => {
+			// `skip` names chats a new stream brings up to date with its own frames.
+			const refreshOpenRemoteChats = (hostId: string, skip?: ReadonlySet<string>) => {
 				for (const query of queryClient.getQueryCache().findAll({ queryKey: ["remote-conversation", hostId], type: "active" })) {
 					const sessionId = query.queryKey[2];
-					if (typeof sessionId === "string") refreshRemoteConversationOnce(queryClient, sessionId, hostId);
+					if (typeof sessionId === "string" && !skip?.has(sessionId)) refreshRemoteConversationOnce(queryClient, sessionId, hostId);
 				}
 			};
 			// Do not repeatedly cancel a slow fetch under continuous CDC traffic. A
@@ -272,7 +302,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 					})
 					.then(settled, settled);
 			};
-			const refreshRemote = (hostId: string, reconnect = false) => {
+			const refreshRemote = (hostId: string, reconnect = false, pushed?: ReadonlySet<string>) => {
 				const connection = remoteSources.get(hostId);
 				if (connection) connection.lastRefreshAt = Date.now();
 				invalidate(["remote-workspaces", hostId]);
@@ -280,7 +310,14 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				invalidate(["project-config", hostId]);
 				// A reconnect may follow a host restart, which settles stranded rows.
 				if (reconnect) forgetRemoteConversationRereads(queryClient, hostId);
-				if (reconnect) invalidate(["remote-conversation", hostId]);
+				if (reconnect && !pushed?.size) invalidate(["remote-conversation", hostId]);
+				// The chats a new stream pushes catch up from its sync frames instead.
+				else if (reconnect) {
+					for (const query of queryClient.getQueryCache().findAll({ queryKey: ["remote-conversation", hostId] })) {
+						const sessionId = query.queryKey[2];
+						if (typeof sessionId === "string" && !pushed!.has(sessionId)) invalidate(conversationQueryKey(sessionId, hostId));
+					}
+				}
 				if (reconnect) invalidate(["reviewer-conversation", hostId]);
 				invalidate(["session-scm-summary", hostId]);
 				invalidate(["session-reviews", hostId]);
@@ -320,8 +357,20 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				connection.pollTimer = setInterval(() => pollRemote(hostId), 2_000);
 				// A planned reopen follows other chats: it resumes after the last event the
 				// old stream delivered, so it misses nothing and refreshes nothing.
+				// What a stream that replaced a failed one reads again once its first
+				// frame says which chats it pushes. Each of those is read only if its
+				// sync frame does not apply cleanly.
+				const catchUp = (stream: RemoteStream) => {
+					if (!stream.catchUp) return;
+					stream.catchUp = false;
+					refreshRemote(hostId, true, stream.pushed);
+					// Only a live-page read (or an applied frame) clears a failed read's
+					// alert, and an idle chat has no event to prompt one.
+					refreshOpenRemoteChats(hostId, stream.pushed);
+					if (stream.pushed?.size) stream.awaitingSync = new Set(stream.pushed);
+				};
 				const openStream = (planned = false) => {
-					const stream: RemoteStream = { requested: followedRemoteChats(hostId, connection), sawFirst: false };
+					const stream: RemoteStream = { requested: followedRemoteChats(hostId, connection), sawFirst: false, current: new Set(), lastFrameAt: performance.now() };
 					connection.stream = stream;
 					const after = planned && connection.lastEventId ? connection.lastEventId : "latest";
 					connection.close = probeRemoteSse(
@@ -329,6 +378,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 					REMOTE_EVENT_TYPES,
 					(event) => {
 						if (disposed || remoteSources.get(hostId) !== connection || connection.stream !== stream) return;
+						stream.lastFrameAt = performance.now();
 						const lastEventId = (event as MessageEvent).lastEventId;
 						if (lastEventId) connection.lastEventId = lastEventId;
 						const first = !stream.sawFirst;
@@ -340,11 +390,13 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 								const ready = JSON.parse(String((event as MessageEvent).data)) as { sessions?: unknown };
 								stream.pushed = new Set(Array.isArray(ready.sessions) ? ready.sessions.filter((id): id is string => typeof id === "string") : []);
 							} catch {
-								return;
+								// An unreadable ready frame pushes nothing.
 							}
-							connection.planFollow?.();
+							catchUp(stream);
+							if (stream.pushed) connection.planFollow?.();
 							return;
 						}
+						if (first) catchUp(stream);
 						if (event.type === "chat_rows") {
 							let frame: ConversationRowsFrame | undefined;
 							try {
@@ -356,6 +408,16 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 							// A chat the daemon stopped following goes back to notices on this stream.
 							if (frame.mode === "error") stream.pushed.delete(frame.sessionId);
 							applyConversationRows(queryClient, hostId, frame);
+							// A frame that could not be applied reads the chat; until a later
+							// frame applies cleanly, its cache is not known to be current.
+							const clean = queryClient.getQueryData(conversationQueryKey(frame.sessionId, hostId)) !== undefined && !remoteConversationReading(queryClient, frame.sessionId, hostId);
+							if (clean) stream.current.add(frame.sessionId);
+							else stream.current.delete(frame.sessionId);
+							// A chat whose sync after a reconnect did not apply cleanly is read again as before.
+							if (stream.awaitingSync?.delete(frame.sessionId) && !clean) {
+								invalidate(conversationQueryKey(frame.sessionId, hostId));
+								refreshOpenRemoteChat(hostId, frame.sessionId);
+							}
 							return;
 						}
 						if (event.type === "cursor" || event.type === "heartbeat") return;
@@ -401,11 +463,9 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 						connection.failures = 0;
 						if (connection.pollTimer !== undefined) clearInterval(connection.pollTimer);
 						connection.pollTimer = undefined;
-						if (planned) return;
-						refreshRemote(hostId, true);
-						// Only a live-page read clears a failed read's alert, and an idle chat
-						// has no event to prompt one.
-						refreshOpenRemoteChats(hostId);
+						// Events in the gap were lost. The frame that verified the stream is
+						// handled next, and says which chats it brings up to date itself.
+						if (!planned) stream.catchUp = true;
 					},
 					() => {
 						if (remoteSources.get(hostId) !== connection || connection.stream !== stream) return;
@@ -848,6 +908,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				}
 				remoteSources.clear();
 				stopWatchingRemoteChats();
+				stopProvidingKeptCurrent();
 				stopPersistingRemoteCache();
 				stopPersistingLocalChats();
 				setEventsConnectionState("idle");

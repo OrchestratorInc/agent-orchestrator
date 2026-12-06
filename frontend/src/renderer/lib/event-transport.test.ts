@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { InfiniteQueryObserver, QueryClient, QueryObserver } from "@tanstack/react-query";
+import { InfiniteQueryObserver, QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query";
+import { renderHook } from "@testing-library/react";
+import { createElement, type ReactNode } from "react";
 import { computeSseRetryDelayMs } from "./sse-backoff";
 
 const {
@@ -52,7 +54,7 @@ vi.mock("./host-clients", () => ({
 import { createEventTransport, EVENT_STREAM_STALL_MS } from "./event-transport";
 import { interfaceTransitionRefetchInterval } from "../hooks/useSessionInterfaceTransition";
 import { getEventsConnectionState, setEventsConnectionState } from "./events-connection";
-import { conversationQueryOptions } from "../hooks/useConversation";
+import { conversationQueryOptions, useConversation } from "../hooks/useConversation";
 
 class EventSourceStub {
 	static instances: EventSourceStub[] = [];
@@ -1578,11 +1580,14 @@ describe("pushed chat rows", () => {
 			// The loaded chat says what it holds above its floor: one row.
 			expect(query.get("chatHave")).toMatch(/^same~1~1-[0-9a-f]{16}$/);
 
-			// The ready frame proves the stream, which refreshes everything once as before.
-			streams()[0].emit("chat_rows_ready", ready(["same"]));
-			await vi.waitFor(() => expect(remoteGetMock).toHaveBeenCalled());
+			// Connecting the host reads its open chats once, before any stream frame.
 			await settle();
 			remoteGetMock.mockClear();
+			// The ready frame proves the stream, which refreshes the host's lists. The
+			// chat it pushes waits for its sync frame instead of being read again.
+			streams()[0].emit("chat_rows_ready", ready(["same"]));
+			await settle();
+			expect(remoteGetMock).not.toHaveBeenCalled();
 
 			// Notices for the followed chat no longer read it.
 			streams()[0].emit("session_updated", notice("same"), "6");
@@ -1686,5 +1691,178 @@ describe("pushed chat rows", () => {
 			expect(params(streams()[2]).get("after")).toBe("44");
 			disconnect();
 		} finally { vi.useRealTimers(); }
+	});
+
+	describe("opening a followed chat", () => {
+		const sync = (fields: Record<string, unknown> = {}) => JSON.stringify({
+			v: 1, sessionId: "same", mode: "sync", from: 1, set: envelope, messages: [wireMessage("r2", "t2", 2, "partial")], turns: [wireTurn("t2", "running")], ...fields,
+		});
+		const rows = (fields: Record<string, unknown>) => JSON.stringify({ v: 1, sessionId: "same", mode: "rows", from: 1, ...fields });
+		let client: QueryClient;
+		let disconnect: () => void;
+		const wrapper = ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client }, children);
+		// Mounting the chat runs its open; the returned function closes it again.
+		const open = () => renderHook(() => useConversation("same", "box-a"), { wrapper }).unmount;
+		const readOnce = async () => {
+			await vi.waitFor(() => expect(remoteGetMock).toHaveBeenCalledOnce());
+			await settle();
+			remoteGetMock.mockClear();
+		};
+
+		beforeEach(async () => {
+			client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			remoteGetMock.mockResolvedValue(livePage);
+			const close = open();
+			await vi.waitFor(() => expect(client.getQueryData(["remote-conversation", "box-a", "same"])).toBeDefined());
+			// The chat is open while the stream starts, so the stream follows it.
+			disconnect = createEventTransport(client).connect();
+			await settle();
+			streams()[0].emit("chat_rows_ready", ready(["same"]));
+			streams()[0].emit("chat_rows", sync());
+			close();
+			await settle();
+			remoteGetMock.mockClear();
+		});
+		afterEach(() => {
+			disconnect();
+			client.clear();
+			vi.restoreAllMocks();
+		});
+
+		it("reads nothing while the stream keeps it current", async () => {
+			open()();
+			await settle();
+			expect(remoteGetMock).not.toHaveBeenCalled();
+			// Frames keep it current while it is closed.
+			streams()[0].emit("chat_rows", rows({ messages: [wireMessage("r2", "t2", 2, "partial and more", 2)] }));
+			streams()[0].emit("heartbeat", "{}");
+			open()();
+			await settle();
+			expect(remoteGetMock).not.toHaveBeenCalled();
+		});
+
+		it("reads after a frame falls back, until a later frame applies cleanly", async () => {
+			vi.spyOn(console, "warn").mockImplementation(() => undefined);
+			// The rows no longer match the host's digest, so the frame reads the chat.
+			streams()[0].emit("chat_rows", rows({ rowsDigest: "9-0000000000000000" }));
+			await readOnce();
+			open()();
+			await readOnce();
+
+			// A frame that applies cleanly makes it current again.
+			streams()[0].emit("chat_rows", rows({ set: { title: "Renamed" } }));
+			open()();
+			await settle();
+			expect(remoteGetMock).not.toHaveBeenCalled();
+
+			// A sync for another history falls back too.
+			streams()[0].emit("chat_rows", sync({ set: { ...envelope, conversationId: "c2" } }));
+			await readOnce();
+			open()();
+			await readOnce();
+		});
+
+		it("reads once the daemon stops following it", async () => {
+			streams()[0].emit("chat_rows", JSON.stringify({ v: 1, sessionId: "same", mode: "error", code: "CONVERSATION_READ_FAILED" }));
+			await readOnce();
+			open()();
+			await readOnce();
+			// Its frames are no longer applied.
+			streams()[0].emit("chat_rows", rows({ set: { title: "Renamed" } }));
+			open()();
+			await readOnce();
+		});
+
+		it("reads while a failed read's alert is up, until a frame clears it", async () => {
+			client.setQueryData(["remote-conversation-refresh-error", "box-a", "same"], true);
+			remoteGetMock.mockRejectedValueOnce(new Error("host error"));
+			open()();
+			await readOnce();
+			streams()[0].emit("chat_rows", rows({ set: { title: "Renamed" } }));
+			open()();
+			await settle();
+			expect(remoteGetMock).not.toHaveBeenCalled();
+		});
+
+		it("reads once its stream goes quiet past its heartbeats, or fails", async () => {
+			const now = performance.now();
+			const clock = vi.spyOn(performance, "now").mockReturnValue(now + 30_000);
+			open()();
+			await readOnce();
+			// A heartbeat proves the stream again.
+			streams()[0].emit("heartbeat", "{}");
+			open()();
+			await settle();
+			expect(remoteGetMock).not.toHaveBeenCalled();
+			clock.mockRestore();
+
+			streams()[0].onerror?.();
+			open()();
+			await readOnce();
+		});
+	});
+
+	it("after a reconnect, reads again only the chats the new stream does not bring up to date", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		remoteGetMock.mockImplementation((_path: string, init: { params: { path: { sessionId: string } } }) =>
+			Promise.resolve({ data: { ...livePage.data, sessionId: init.params.path.sessionId } }));
+		const observers = ["same", "other"].map((sessionId) => new InfiniteQueryObserver(client, conversationQueryOptions(sessionId, "box-a")));
+		const unsubscribes = observers.map((observer) => observer.subscribe(() => undefined));
+		await vi.waitFor(() => expect(observers.every((observer) => observer.getCurrentResult().data)).toBe(true));
+		const readsOf = (sessionId: string) => remoteGetMock.mock.calls.filter((call) => call[1].params.path.sessionId === sessionId).length;
+		const sync = (sessionId: string, fields: Record<string, unknown> = {}) => JSON.stringify({
+			v: 1, sessionId, mode: "sync", from: 1, set: { ...envelope, sessionId }, messages: [wireMessage("r2", "t2", 2, "partial")], turns: [wireTurn("t2", "running")], ...fields,
+		});
+		vi.useFakeTimers();
+		const disconnect = createEventTransport(client).connect();
+		const reconnect = async () => {
+			streams().at(-1)!.onerror?.();
+			// The stream reopens within the first retry delay; the poll reads open chats meanwhile.
+			await vi.advanceTimersByTimeAsync(5_000);
+			remoteGetMock.mockClear();
+			return streams().at(-1)!;
+		};
+		try {
+			expect(params(streams()[0]).get("chatSessions")).toBe("same,other");
+			// Connecting the host reads its open chats once, before any stream frame.
+			await vi.advanceTimersByTimeAsync(0);
+			remoteGetMock.mockClear();
+			streams()[0].emit("chat_rows_ready", ready(["same", "other"]));
+			streams()[0].emit("chat_rows", sync("same"));
+			streams()[0].emit("chat_rows", sync("other"));
+			await vi.advanceTimersByTimeAsync(0);
+			expect(remoteGetMock).not.toHaveBeenCalled();
+
+			// The new stream follows only one chat: the other is read again at once.
+			const second = await reconnect();
+			expect(streams()).toHaveLength(2);
+			second.emit("chat_rows_ready", ready(["same"]));
+			await vi.advanceTimersByTimeAsync(0);
+			expect(readsOf("other")).toBeGreaterThan(0);
+			expect(readsOf("same")).toBe(0);
+			// Its sync applies cleanly, so the followed chat is never read.
+			second.emit("chat_rows", sync("same"));
+			await vi.advanceTimersByTimeAsync(0);
+			expect(readsOf("same")).toBe(0);
+
+			// A sync that does not apply cleanly is read again, as before.
+			vi.spyOn(console, "warn").mockImplementation(() => undefined);
+			const third = await reconnect();
+			expect(streams()).toHaveLength(3);
+			third.emit("chat_rows_ready", ready(["same", "other"]));
+			await vi.advanceTimersByTimeAsync(0);
+			expect(remoteGetMock).not.toHaveBeenCalled();
+			third.emit("chat_rows", sync("same", { rowsDigest: "1-0000000000000000" }));
+			third.emit("chat_rows", sync("other"));
+			await vi.advanceTimersByTimeAsync(0);
+			expect(readsOf("same")).toBeGreaterThan(0);
+			expect(readsOf("other")).toBe(0);
+		} finally {
+			disconnect();
+			unsubscribes.forEach((unsubscribe) => unsubscribe());
+			client.clear();
+			vi.useRealTimers();
+			vi.restoreAllMocks();
+		}
 	});
 });

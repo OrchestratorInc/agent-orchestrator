@@ -976,6 +976,37 @@ export function refreshRemoteConversationOnce(queryClient: QueryClient, sessionI
 	})();
 }
 
+/** Whether a read of a remote chat started by refreshRemoteConversationOnce is still running. */
+export function remoteConversationReading(queryClient: QueryClient, sessionId: string, hostId: string): boolean {
+	return Boolean(remoteConversationRefreshes.get(queryClient)?.has(`${hostId}\0${sessionId}`));
+}
+
+/**
+ * Whether a remote chat's followed event stream has kept its cache current, as
+ * the event transport answers it: the stream pushes the chat's rows, is still
+ * delivering, and applied the chat's last frame with nothing left to read.
+ */
+const remoteChatsKeptCurrent = new WeakMap<QueryClient, (sessionId: string, hostId: string) => boolean>();
+
+export function provideRemoteChatsKeptCurrent(queryClient: QueryClient, check: (sessionId: string, hostId: string) => boolean): () => void {
+	remoteChatsKeptCurrent.set(queryClient, check);
+	return () => {
+		if (remoteChatsKeptCurrent.get(queryClient) === check) remoteChatsKeptCurrent.delete(queryClient);
+	};
+}
+
+/**
+ * A loaded remote chat that its stream keeps current, with no read or fetch of
+ * its own in flight, has nothing to catch up on when it opens.
+ */
+export function remoteConversationKeptCurrent(queryClient: QueryClient, sessionId: string, hostId: string): boolean {
+	if (!remoteChatsKeptCurrent.get(queryClient)?.(sessionId, hostId) || remoteConversationReading(queryClient, sessionId, hostId)) return false;
+	// A read that failed since the last frame shows an alert that only a read clears.
+	if (queryClient.getQueryData(remoteConversationRefreshErrorKey(sessionId, hostId)) === true) return false;
+	const query = queryClient.getQueryCache().find({ queryKey: conversationQueryKey(sessionId, hostId), exact: true });
+	return query?.state.data !== undefined && query.state.fetchStatus !== "fetching";
+}
+
 /**
  * One chat_rows frame of a remote event stream that pushes a followed chat's
  * changed rows instead of a notice to re-read its tail (the daemon's
@@ -1422,8 +1453,10 @@ export function useConversation(sessionId: string | undefined, hostId?: string):
 		const cached = queryClient.getQueryState(conversationQueryKey(sessionId, hostId));
 		if (cached?.data === undefined) return;
 		// A cached remote page (an earlier visit, a prefetch, or the disk copy) shows
-		// at once; the open reads what changed since.
+		// at once; the open reads what changed since, unless its followed stream's
+		// frames already kept it current.
 		if (hostId) {
+			if (remoteConversationKeptCurrent(queryClient, sessionId, hostId)) return;
 			forgetRemoteConversationRereads(queryClient, hostId, sessionId);
 			refreshRemoteConversationOnce(queryClient, sessionId, hostId);
 		}
