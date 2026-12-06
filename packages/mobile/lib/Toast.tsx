@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { AccessibilityInfo, StyleSheet, Text, View } from "react-native";
+import { AccessibilityInfo, Pressable, StyleSheet, Text, View } from "react-native";
 import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppSymbol } from "./AppSymbol";
@@ -23,7 +23,8 @@ const toneGlyph: Record<ToastTone, AppSymbolName | undefined> = { neutral: undef
  * The iOS transient message: a capsule HUD above the bottom edge. iOS has no
  * system toast, so this is the one custom piece; it fades rather than slides,
  * holds still when Reduce Motion is on, never takes a touch, and is announced
- * to VoiceOver because a HUD is otherwise silent.
+ * to VoiceOver because a HUD is otherwise silent. A persistent message stays
+ * until closed, and its close button is the one part that takes a touch.
  */
 export function ToastHost({ toast, bottomOffset }: ToastHostProps) {
 	const t = useTheme();
@@ -35,6 +36,8 @@ export function ToastHost({ toast, bottomOffset }: ToastHostProps) {
 	useEffect(() => {
 		if (!current) return;
 		AccessibilityInfo.announceForAccessibility(current.text);
+		// A persistent message waits for the person to close it.
+		if (current.persistent) return;
 		const timer = setTimeout(() => hide(current.id), VISIBLE_MS[current.duration]);
 		return () => clearTimeout(timer);
 	}, [current, hide]);
@@ -42,7 +45,8 @@ export function ToastHost({ toast, bottomOffset }: ToastHostProps) {
 	const glyph = current ? toneGlyph[current.tone] : undefined;
 	// The anchor stays mounted so the HUD inside it can run its exit fade.
 	return (
-		<View pointerEvents="none" style={[s.anchor, { bottom: bottomOffset ?? insets.bottom + space.xl }]}>
+		// Untouchable but for a persistent message's close button.
+		<View pointerEvents={current?.persistent ? "box-none" : "none"} style={[s.anchor, { bottom: bottomOffset ?? insets.bottom + space.xl }]}>
 			{current ? (
 				<Animated.View
 					key={current.id}
@@ -53,6 +57,11 @@ export function ToastHost({ toast, bottomOffset }: ToastHostProps) {
 				>
 					{glyph ? <AppSymbol name={glyph} size={iconSize.sm} color={current.tone === "success" ? t.green : t.amber} /> : null}
 					<Text maxFontSizeMultiplier={fontScaleCap.body} style={s.text}>{current.text}</Text>
+					{current.persistent ? (
+						<Pressable accessibilityRole="button" accessibilityLabel="Dismiss" hitSlop={space.md} onPress={() => hide(current.id)} style={s.close}>
+							<AppSymbol name="close" size={iconSize.sm} color={t.textSecondary} />
+						</Pressable>
+					) : null}
 				</Animated.View>
 			) : null}
 		</View>
@@ -75,5 +84,6 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 		borderWidth: rowDividerWidth,
 		borderColor: t.borderDefault,
 	},
+	close: { marginLeft: space.xs },
 	text: { flexShrink: 1, fontFamily: font.medium, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "500", color: t.textPrimary },
 });
