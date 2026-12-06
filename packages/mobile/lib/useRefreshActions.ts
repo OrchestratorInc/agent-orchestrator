@@ -46,8 +46,11 @@ export type RefreshActionsOptions = {
  */
 export function useRefreshActions(refresh: () => Promise<unknown>, options: RefreshActionsOptions = {}) {
 	const scope = options.scope ?? "";
-	// The board whose pull spinner is up, if any.
-	const [pulling, setPulling] = useState<string | null>(null);
+	// The pull whose spinner is up, if any, and the board it is for. Each pull
+	// has its own id, so an earlier pull on the same board ending (or reaching
+	// its hold) cannot take down a later pull's spinner.
+	const [pulling, setPulling] = useState<{ id: number; scope: string } | null>(null);
+	const pulls = useRef(0);
 	// Per board, how many retries are in flight, counting pulls that outlived
 	// their hold.
 	const [pending, setPending] = useState<Readonly<Record<string, number>>>({});
@@ -76,7 +79,8 @@ export function useRefreshActions(refresh: () => Promise<unknown>, options: Refr
 	const onRefresh = useCallback(async () => {
 		const key = latestScope.current;
 		const hold = latestHold.current;
-		setPulling(key);
+		const id = ++pulls.current;
+		setPulling({ id, scope: key });
 		const run = latest.current();
 		let settled = false;
 		const finished = run.then(() => { settled = true; }, () => { settled = true; });
@@ -85,7 +89,7 @@ export function useRefreshActions(refresh: () => Promise<unknown>, options: Refr
 			await Promise.race([run, new Promise<void>((resolve) => { timer = setTimeout(resolve, hold); })]);
 		} finally {
 			clearTimeout(timer);
-			setPulling((current) => (current === key ? null : current));
+			setPulling((current) => (current?.id === id ? null : current));
 		}
 		if (settled) return;
 		track(key, 1);
@@ -104,7 +108,7 @@ export function useRefreshActions(refresh: () => Promise<unknown>, options: Refr
 		}
 	}, [track]);
 	return {
-		refreshing: pulling !== null && pulling === scope,
+		refreshing: pulling?.scope === scope,
 		onRefresh,
 		retrying: (pending[scope] ?? 0) > 0,
 		retry,

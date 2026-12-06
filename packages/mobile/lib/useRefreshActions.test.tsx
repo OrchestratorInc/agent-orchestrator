@@ -118,6 +118,22 @@ it("drops a pull's spinner when the board changes, and does not bring it back", 
 	expect(actions.refreshing).toBe(false);
 });
 
+it("does not let an earlier pull on a board end a later pull's spinner there", async () => {
+	const { refresh, answers } = deferredRefreshes();
+	act(() => { renderer = create(<Probe refresh={refresh} options={{ scope: "macbook" }} />); });
+	let first!: Promise<void>;
+	await act(async () => { first = actions.onRefresh(); });
+	act(() => { renderer!.update(<Probe refresh={refresh} options={{ scope: "mac-mini" }} />); });
+	await act(async () => { void actions.onRefresh(); });
+	act(() => { renderer!.update(<Probe refresh={refresh} options={{ scope: "macbook" }} />); });
+	await act(async () => { void actions.onRefresh(); });
+	expect(actions.refreshing).toBe(true);
+	await act(async () => { answers[0](); await first; });
+	expect(actions.refreshing).toBe(true);
+	await act(async () => answers[2]());
+	expect(actions.refreshing).toBe(false);
+});
+
 it("keeps a retry's loading state on the board it was tapped on", async () => {
 	const { refresh, answers } = deferredRefreshes();
 	act(() => { renderer = create(<Probe refresh={refresh} options={{ scope: "macbook" }} />); });
