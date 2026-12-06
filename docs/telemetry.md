@@ -207,6 +207,15 @@ Orchestrator.inc sends structured events in a few broad categories:
   starting a task or agent session
 - Feature outcomes, such as whether creating a project, starting an agent,
   creating an automation, connecting the mobile app, or installing an update succeeded
+- CLI and agent tool use: `ao.cli.invoked` sends the `ao` command path (only
+  the words of `ao`'s own commands, never arguments; any other word is sent as
+  a hash), `actor_type` (`agent` or `user`) and `caller`: `session` for an
+  agent inside an Orchestrator session, `token` for a caller with an agent
+  token, `none` otherwise. `ao.mcp_tools.called` sends the name of the
+  Orchestrator tool an agent called through `ao mcp` (`other` for a name that
+  is not one of its tools), `outcome` (`ok` or `error`), `actor_type` and
+  `caller`, never the tool's arguments or result. Each is sent at most once per
+  installation per UTC day for each combination of its values
 - The GitHub organization or account that owns a project's configured remote,
   recorded on project-add events. Only the owner segment is sent, never the
   repository name, path, or URL. For a personal repository this owner is the

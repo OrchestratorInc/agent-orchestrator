@@ -226,7 +226,7 @@ export async function moveSession(
 	let projectId = target.projectId;
 	if (!projectId) {
 		const create = input.createProject;
-		if (!create) throw new MoveError("No Orchestrator Cloud project to move the session into", "project", undefined, true);
+		if (!create) throw new MoveError("No cloud project to move the session into", "project", undefined, true);
 		if (create.kind === "token") {
 			const defaultBranch = create.request.defaultBranch?.trim();
 			if (!defaultBranch || defaultBranch === "auto") {
@@ -264,7 +264,7 @@ export async function moveSession(
 	const rollback = async (step: MoveStep, error: unknown, fallback: string, pushed?: MovePushed): Promise<never> => {
 		if (state.createUnsettled) {
 			throw new MoveError(
-				`${apiErrorMessage(error, fallback)} An earlier attempt may already have started the session in Orchestrator Cloud. ${settle}`,
+				`${apiErrorMessage(error, fallback)} An earlier attempt may already have started the session in the cloud. ${settle}`,
 				step,
 				apiErrorCode(error),
 				false,
@@ -323,11 +323,11 @@ export async function moveSession(
 				// then, under a fresh key.
 				state.current = undefined;
 				state.key = crypto.randomUUID();
-				return rollback("import", failure, "Could not start the session in Orchestrator Cloud", pushed);
+				return rollback("import", failure, "Could not start the session in the cloud", pushed);
 			}
 			throw new MoveError(
 				cloudRefused(failure)
-					? `${apiErrorMessage(failure)} An earlier attempt may already have started the session in Orchestrator Cloud. ${settle}`
+					? `${apiErrorMessage(failure)} An earlier attempt may already have started the session in the cloud. ${settle}`
 					: `Orchestrator Cloud did not answer, so the session may already be starting there. ${settle}`,
 				"import",
 				errorCode(failure),

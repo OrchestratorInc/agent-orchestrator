@@ -1318,6 +1318,38 @@ func TestSessionsAPI_ListRejectsBadPagingQuery(t *testing.T) {
 	}
 }
 
+func TestSessionsAPI_URLOpensTheSessionOnThisMachine(t *testing.T) {
+	svc := newFakeSessionService()
+	solo := svc.sessions["ao-1"]
+	solo.ID, solo.ProjectID = "solo 1", ""
+	svc.sessions[solo.ID] = solo
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{Sessions: svc, HostID: "h_1"}, httpd.ControlDeps{}))
+	t.Cleanup(srv.Close)
+
+	for _, tc := range []struct{ method, path, body, want string }{
+		{"GET", "/api/v1/sessions/ao-1", "", "https://orchestrator.inc/open/session/ao/ao-1?host=h_1"},
+		{"GET", "/api/v1/sessions/solo%201", "", "https://orchestrator.inc/open/session/__standalone__/solo%201?host=h_1"},
+		{"POST", "/api/v1/sessions/ao-1/send", `{"message":"go"}`, "https://orchestrator.inc/open/session/ao/ao-1?host=h_1"},
+	} {
+		body, status, _ := doRequest(t, srv, tc.method, tc.path, tc.body)
+		var got struct {
+			URL     string `json:"url"`
+			Session struct {
+				URL string `json:"url"`
+			} `json:"session"`
+		}
+		mustJSON(t, body, &got)
+		link := got.Session.URL
+		if tc.method == "POST" {
+			link = got.URL
+		}
+		if status != http.StatusOK || link != tc.want {
+			t.Fatalf("%s %s = %d url %q, want %q; body=%s", tc.method, tc.path, status, link, tc.want, body)
+		}
+	}
+}
+
 func TestSessionsAPI_ListSpawnGetAndActions(t *testing.T) {
 	svc := newFakeSessionService()
 	s := svc.sessions["ao-1"]

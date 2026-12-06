@@ -968,6 +968,17 @@ const api = {
 			};
 		},
 	},
+	attention: {
+		/** Whether the person is using the app now: focused window, recent input, screen unlocked. */
+		get: () => ipcRenderer.invoke("attention:get") as Promise<boolean>,
+		onChange: (listener: (attended: boolean) => void) => {
+			const wrapped = (_event: Electron.IpcRendererEvent, attended: boolean) => listener(attended);
+			ipcRenderer.on("attention:changed", wrapped);
+			return () => {
+				ipcRenderer.off("attention:changed", wrapped);
+			};
+		},
+	},
 	notifications: {
 		show: (notification: { id: string; title: string; body?: string; type?: string; watched?: boolean; tag?: string; alertWhenFocused?: boolean }) =>
 			ipcRenderer.invoke("notifications:show", notification) as Promise<NotificationShowResult | undefined>,
