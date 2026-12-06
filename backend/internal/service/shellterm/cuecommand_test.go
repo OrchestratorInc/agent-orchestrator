@@ -53,7 +53,8 @@ func TestPowershellSingleQuoteDoublesTypographicQuotes(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer delivery.cleanup()
-	if strings.Count(delivery.input, "O’’Brien") != 2 {
+	escape := strings.NewReplacer("'", "''", "‘", "‘‘", "’", "’’", "‚", "‚‚", "‛", "‛‛")
+	if strings.Count(delivery.input, "'"+escape.Replace(delivery.file)+"'") != 2 {
 		t.Fatalf("cue input does not escape the curly apostrophe: %q", delivery.input)
 	}
 }
