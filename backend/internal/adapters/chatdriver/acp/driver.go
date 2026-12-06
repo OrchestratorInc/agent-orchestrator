@@ -398,7 +398,7 @@ func DiscoverConfigOptionsForHarness(
 		Harness: harness,
 		Launch:  func(context.Context, LaunchConfig) (Launch, error) { return launch, nil },
 	}, log)
-	return driver.discoverConfigOptions(ctx, workingDir, nil)
+	return driver.discoverConfigOptions(ctx, workingDir, nil, ProbeSettle{})
 }
 
 // ProbeSessionCleanup removes a discovery probe session that the agent could
@@ -417,10 +417,25 @@ func DiscoverConfigOptionsWithoutHistory(
 	fallback ProbeSessionCleanup,
 	log *slog.Logger,
 ) ([]ports.ChatConfigOption, error) {
+	return DiscoverSettledConfigOptionsWithoutHistory(ctx, launch, workingDir, fallback, ProbeSettle{}, log)
+}
+
+// DiscoverSettledConfigOptionsWithoutHistory is DiscoverConfigOptionsWithoutHistory
+// for agents that can announce their final catalog in a config_option_update
+// after session/new: the probe waits as settle allows and returns the probe
+// session's latest complete catalog.
+func DiscoverSettledConfigOptionsWithoutHistory(
+	ctx context.Context,
+	launch Launch,
+	workingDir string,
+	fallback ProbeSessionCleanup,
+	settle ProbeSettle,
+	log *slog.Logger,
+) ([]ports.ChatConfigOption, error) {
 	driver := New(Config{
 		Launch: func(context.Context, LaunchConfig) (Launch, error) { return launch, nil },
 	}, log)
-	return driver.discoverConfigOptions(ctx, workingDir, &probeCleanup{fallback: fallback})
+	return driver.discoverConfigOptions(ctx, workingDir, &probeCleanup{fallback: fallback}, settle)
 }
 
 // probeDeleteTimeout bounds the ACP session/delete of a discovery probe.
@@ -460,7 +475,7 @@ func (c *probeCleanup) remove(
 	}
 }
 
-func (d *Driver) discoverConfigOptions(ctx context.Context, workingDir string, cleanup *probeCleanup) ([]ports.ChatConfigOption, error) {
+func (d *Driver) discoverConfigOptions(ctx context.Context, workingDir string, cleanup *probeCleanup, settle ProbeSettle) ([]ports.ChatConfigOption, error) {
 	if !filepath.IsAbs(workingDir) {
 		return nil, errors.Errorf("workspace path must be absolute, got %q", workingDir)
 	}
@@ -479,6 +494,12 @@ func (d *Driver) discoverConfigOptions(ctx context.Context, workingDir string, c
 	}
 	defer func() { _ = conv.Close() }()
 
+	var recorder *probeConfigRecorder
+	if settle.Deadline > 0 {
+		// Listen before session/new: an update can precede its response.
+		recorder = newProbeConfigRecorder()
+		conv.listenForProbeConfigUpdates(recorder)
+	}
 	openCtx, cancel := context.WithTimeout(ctx, handshakeTimeout)
 	defer cancel()
 	resp, err := conv.conn.NewSession(openCtx, acpsdk.NewSessionRequest{
@@ -488,9 +509,23 @@ func (d *Driver) discoverConfigOptions(ctx context.Context, workingDir string, c
 	if err != nil {
 		return nil, normalizeACPError("ACP session/new", err)
 	}
+	configOptions := resp.ConfigOptions
+	if recorder != nil {
+		late, ok, settleErr := recorder.settle(ctx, string(resp.SessionId), settle)
+		if settleErr != nil {
+			// Still remove the probe session so it never shows in history.
+			if cleanup != nil {
+				cleanup.remove(context.WithoutCancel(ctx), conv, init, string(resp.SessionId), d.log)
+			}
+			return nil, settleErr
+		}
+		if ok {
+			configOptions = late
+		}
+	}
 	var options []ports.ChatConfigOption
 	if d.cfg.Harness != domain.HarnessHermes {
-		options = normalizeConfigOptions(resp.ConfigOptions)
+		options = normalizeConfigOptions(configOptions)
 	} else {
 		// Hermes lists its model catalog only in the legacy response field.
 		options = normalizeSessionOptions(d.suppressedModeOptions(resp.ConfigOptions), conv.legacyWire.modelState(), d.sessionModes(resp.Modes))
