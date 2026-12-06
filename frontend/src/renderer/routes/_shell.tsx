@@ -903,7 +903,8 @@ function ShellLayout() {
 	}, [workspaceShown]);
 	// Session shortcuts walk the sidebar's own order (pinned, projects in the
 	// user's drag order, scratchpad), not the daemon's raw list, so "next" always
-	// means the row below the current one on screen.
+	// means the live session below the current one on screen. The archived
+	// parent rows the tree view shows for context are skipped.
 	const sidebarSessionOrder = useCallback((includeCollapsed = false) => {
 		const { projectOrder, pinnedProjectIds, sessionOrders } = useSidebarOrderStore.getState();
 		return buildSidebarSessionOrder({
