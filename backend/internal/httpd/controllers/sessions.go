@@ -20,6 +20,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1821,6 +1822,45 @@ type branchStateReconciler interface {
 	ReconcileSessionBranchState(ctx context.Context, id domain.SessionID) error
 }
 
+// startWorkspaceWatch installs a watch before reconciling the workspace read
+// models so edits made during startup cannot slip past both.
+func (c *SessionsController) startWorkspaceWatch(ctx context.Context, id domain.SessionID) (<-chan struct{}, context.CancelFunc, error) {
+	paths, err := c.Svc.WorkspaceWatchPaths(ctx, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	const maxAttempts = 2
+	for range maxAttempts {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
+		watchCtx, stop := context.WithCancel(ctx)
+		changes, err := workspacewatch.Watch(watchCtx, paths...)
+		if err != nil {
+			stop()
+			return nil, nil, err
+		}
+		if _, err := c.Svc.ReconcileWorkspaceManifest(ctx, id); err != nil {
+			stop()
+			return nil, nil, err
+		}
+		// A missing child worktree can return during the scan. Reconcile can
+		// then see it even though the watcher has never subscribed to it.
+		// Compare the ordered roots and retry before allowing the client to
+		// stop fallback polling.
+		current, err := c.Svc.WorkspaceWatchPaths(ctx, id)
+		if err == nil && slices.Equal(paths, current) {
+			return changes, stop, nil
+		}
+		stop()
+		if err != nil {
+			return nil, nil, err
+		}
+		paths = current
+	}
+	return nil, nil, apierr.Unavailable("WORKSPACE_WATCH_ROOTS_CHANGED", "Workspace folders changed while starting the file watcher; please retry")
+}
+
 func (c *SessionsController) streamWorkspaceChanges(w http.ResponseWriter, r *http.Request) {
 	if c.Svc == nil {
 		apispec.NotImplemented(w, r, "GET", "/api/v1/sessions/{sessionId}/workspace/events")
@@ -1831,23 +1871,12 @@ func (c *SessionsController) streamWorkspaceChanges(w http.ResponseWriter, r *ht
 		envelope.WriteAPIError(w, r, http.StatusInternalServerError, "internal", "SSE_UNSUPPORTED", "Streaming is not supported by this server", nil)
 		return
 	}
-	paths, err := c.Svc.WorkspaceWatchPaths(r.Context(), sessionID(r))
+	changes, stopWatching, err := c.startWorkspaceWatch(r.Context(), sessionID(r))
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
 	}
-	changes, err := workspacewatch.Watch(r.Context(), paths...)
-	if err != nil {
-		envelope.WriteError(w, r, err)
-		return
-	}
-	// The watcher cannot report edits made before it existed. Reconcile both
-	// workspace caches after the watch is installed and before telling the client
-	// it can stop fallback polling.
-	if _, err := c.Svc.ReconcileWorkspaceManifest(r.Context(), sessionID(r)); err != nil {
-		envelope.WriteError(w, r, err)
-		return
-	}
+	defer stopWatching()
 
 	h := w.Header()
 	h.Set("Content-Type", "text/event-stream; charset=utf-8")
