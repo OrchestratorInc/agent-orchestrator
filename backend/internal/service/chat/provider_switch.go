@@ -438,7 +438,12 @@ func (s *Service) switchProviderAgent(ctx context.Context, id domain.SessionID, 
 			}
 			source.AbortHandoff()
 		}
-		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalBusy, Detail: err.Error(), Cause: err}
+		detail := err.Error()
+		if errors.Is(err, ErrTurnRunning) {
+			// ErrTurnRunning's own text names a rollback; this refusal is a switch.
+			detail = "the agent is still working, or has queued messages to run; switch when it is idle"
+		}
+		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalBusy, Detail: detail, Cause: err}
 	}
 	*result = forced
 	result.FailedApprovals = request.Force && pending

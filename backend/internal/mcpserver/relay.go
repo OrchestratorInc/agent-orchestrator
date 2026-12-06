@@ -79,7 +79,12 @@ func Run(ctx context.Context, in io.Reader, out io.Writer, version string) error
 	if target := os.Getenv(EnvRelayURL); target != "" {
 		return Relay(ctx, in, out, target, authorization)
 	}
-	return Serve(ctx, in, out, NewDaemonClient(), version)
+	daemon := NewDaemonClient()
+	s := newServer(daemon, version)
+	var reports sync.WaitGroup
+	s.toolCalled = func(name string, failed bool) { reports.Go(func() { reportToolCall(daemon, name, failed) }) }
+	defer reports.Wait()
+	return s.serve(ctx, in, out)
 }
 
 // Launch asks the daemon at target for the command of a connector and runs it on the given streams.

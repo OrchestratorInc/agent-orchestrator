@@ -1071,9 +1071,9 @@ describe("daily active heartbeat", () => {
 		expect(versionChannelFrom("0.12.0-NIGHTLY.1")).toBe("nightly");
 		// A pinned feature build is not nightly, and an absent version is unknown.
 		expect(versionChannelFrom("0.11.3-feature.42")).toBe("stable");
-		// A release candidate reports as stable; only its version differs.
-		expect(versionChannelFrom("0.15.8-rc.1")).toBe("stable");
-		expect(versionChannelFrom("0.15.8-rc.12")).toBe("stable");
+		// Release candidates have their own PostHog channel.
+		expect(versionChannelFrom("0.15.8-rc.1")).toBe("rc");
+		expect(versionChannelFrom("0.15.8-rc.12")).toBe("rc");
 		expect(versionChannelFrom("")).toBe("unknown");
 		expect(versionChannelFrom("unknown")).toBe("unknown");
 	});
@@ -1279,4 +1279,12 @@ describe("feature flag requests carry no page route", () => {
 			vi.useRealTimers();
 		}
 	});
+});
+
+it("stamps renderer context only for an official build", () => {
+	vi.stubEnv("VITE_AO_OFFICIAL_BUILD", "");
+	expect(buildTelemetryContext("1.2.3", "darwin")).not.toHaveProperty("official_build");
+	vi.stubEnv("VITE_AO_OFFICIAL_BUILD", "true");
+	expect(buildTelemetryContext("1.2.3", "darwin")).toHaveProperty("official_build", true);
+	vi.unstubAllEnvs();
 });

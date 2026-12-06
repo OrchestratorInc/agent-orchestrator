@@ -30,6 +30,7 @@ var grantOpenRoutes = map[string]bool{
 	"GET /readyz":                              true,
 	"POST /internal/telemetry/cli-invoked":     true,
 	"POST /internal/telemetry/cli-usage-error": true,
+	"POST /internal/telemetry/mcp-tool-called": true,
 	"GET /api/v1/access/whoami":                true,
 	"GET /api/v1/access/actions":               true,
 	"GET /api/v1/access/actions/{actionId}":    true,
@@ -217,6 +218,16 @@ func (g *accessGate) resolve(w http.ResponseWriter, r *http.Request) (access.Cal
 		return access.Caller{Kind: access.CallerDevice, ID: credential.DeviceID, Name: string(credential.Kind)}, true
 	}
 	return access.Caller{Kind: access.CallerUser}, true
+}
+
+func telemetryCaller(ctx context.Context, claimedActor string) (kind, actorType string) {
+	switch access.CallerFrom(ctx).Kind {
+	case access.CallerSession:
+		return "session", "agent"
+	case access.CallerToken:
+		return "token", "agent"
+	}
+	return "none", claimedActor
 }
 
 func agentBearer(r *http.Request) string {
