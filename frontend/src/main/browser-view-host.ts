@@ -31,6 +31,16 @@ import {
   type BrowserProfileViewState,
 } from "../shared/browser-profiles";
 import { attachAppShortcuts } from "./app-shortcuts";
+import {
+  agentCommandStarted,
+  navigationCommitted,
+  navigationFailed,
+  navigationStarted,
+  newNavigationUsage,
+  personIntent,
+  remotePageMoved,
+  type NavigationUsageKind,
+} from "./browser-host/navigation-usage";
 import { APP_SHORTCUT_PRESSED_CHANNEL } from "../shared/shortcuts";
 import type {
   AgentBrowserTarget,
@@ -419,9 +429,13 @@ export function createBrowserViewHost(
       0,
       session.agentBrowserCommands + (active ? 1 : -1),
     );
-    // A person's request that never navigated (back with no history) must
-    // not claim the agent's next load.
-    if (active) for (const tab of session.tabs.values()) tab.resetPersonUsage?.();
+    // A person's request on the command's tab that never started (back with
+    // no history) must not claim the agent's next load there. A person's
+    // navigation already under way, or on another tab, keeps its owner.
+    if (active) {
+      const target = session.tabs.get(session.agentTargetTabId ?? session.activeTabId);
+      if (target?.navigationUsage) agentCommandStarted(target.navigationUsage);
+    }
     if (session.agentIdleTimer) clearTimeout(session.agentIdleTimer);
     session.agentIdleTimer = undefined;
     if (!active && session.agentBrowserCommands === 0) {
@@ -684,96 +698,39 @@ export function createBrowserViewHost(
     // the renderer's toggle state in sync with that user action. Programmatic
     // close/reopen cycles used for retargeting or placement changes are marked
     // and ignored so they do not look like a user close.
-    // Usage counts, by who started the navigation rather than whose tab it
-    // is (the agent often drives the person's own tab). While an agent
-    // command runs, navigations are the agent's; otherwise a page-started
-    // one (a link, or the page moving itself) is the person's. A person's own
-    // address-bar loads, back, forward and reload are counted elsewhere or
-    // not at all. A remote viewer tab is skipped: its page moves arrive as
-    // remote reports (onRemoteTabReport). Only the kind is sent, never the
-    // address.
-    const navigationBy = () =>
-      session.agentBrowserCommands > 0 ? "agent_navigation" : "link_navigation";
-    // The page-started navigation in flight, by its first address, so only
-    // its own completion is skipped below. A navigation that is cancelled,
-    // fails, or is replaced by another one clears it.
-    let pageStartedUrl: string | undefined;
-    // The navigation in flight was started by the person from the panel.
-    let personNavigation = false;
-    // Every navigation end (did-navigate, did-navigate-in-page,
-    // did-fail-load) consumes the person markers before any early return, and
-    // a replacing navigation drops them, so a marker can never outlive the
-    // load it belongs to.
-    const takePersonMarkers = (): boolean => {
-      const person = personNavigation || entry.personLoadPending === true;
-      personNavigation = false;
-      // A remote agent tab's pending mark belongs to its next remote report,
-      // not to the viewer page's own events.
-      if (entry.agentTab === undefined) entry.personLoadPending = false;
-      return person && entry.agentTab === undefined;
+    // Usage counts: who started each main-frame navigation, decided when it
+    // starts and counted once when it commits (navigation-usage.ts). Only the
+    // kind is sent, never the address. A remote viewer tab is judged by its
+    // remote reports instead (onRemoteTabReport).
+    const navigationUsage = (entry.navigationUsage ??= newNavigationUsage());
+    const agentActiveHere = () =>
+      session.agentBrowserCommands > 0 &&
+      (entry.agentTab !== undefined || session.agentTargetTabId === entry.tabId);
+    const sendNavigationUsage = (kind: NavigationUsageKind | undefined) => {
+      if (kind && isCurrentEntry()) shellWebContents.send("browser:usage", kind);
     };
-    // An agent command starting drops only a request that has not started
-    // (back with no history); a person's navigation already under way keeps
-    // its owner until it completes, fails or is replaced.
-    entry.resetPersonUsage = () => {
-      entry.personLoadPending = false;
-    };
-    view.webContents.on("will-navigate", (event, url) => {
-      if (!isCurrentEntry() || entry.agentTab !== undefined) return;
-      const kind = navigationBy();
-      pageStartedUrl = url;
-      // Hardening can still cancel it (an unsupported address), so count it
-      // once every handler has run.
-      setImmediate(() => {
-        if (event.defaultPrevented) {
-          if (pageStartedUrl === url) pageStartedUrl = undefined;
-          return;
-        }
-        shellWebContents.send("browser:usage", kind);
+    view.webContents.on("did-start-navigation", (event, _url, _inPlace, legacyMainFrame) => {
+      const details = event as unknown as { isMainFrame?: boolean; initiator?: unknown };
+      if (!(details.isMainFrame ?? legacyMainFrame) || entry.agentTab !== undefined) return;
+      navigationStarted(navigationUsage, {
+        agentActive: agentActiveHere(),
+        frameInitiated: details.initiator != null,
       });
     });
-    view.webContents.on("did-start-navigation", (event, legacyUrl, legacyInPlace, legacyMainFrame) => {
-      const details = event as unknown as { url?: string; isSameDocument?: boolean; isMainFrame?: boolean };
-      const url = details.url ?? legacyUrl;
-      const sameDocument = details.isSameDocument ?? legacyInPlace;
-      const mainFrame = details.isMainFrame ?? legacyMainFrame;
-      if (!mainFrame) return;
-      if (!sameDocument && url !== pageStartedUrl) pageStartedUrl = undefined;
-      // The person's requested load has now started: it owns this navigation.
-      // Any other new document navigation replaces the person's.
-      if (entry.personLoadPending) {
-        entry.personLoadPending = false;
-        personNavigation = true;
-      } else if (!sameDocument) {
-        personNavigation = false;
-      }
+    view.webContents.on("did-navigate", () => {
+      if (entry.agentTab !== undefined) return;
+      sendNavigationUsage(
+        navigationCommitted(navigationUsage, { agentActive: agentActiveHere(), frameInitiated: false }),
+      );
+    });
+    view.webContents.on("did-navigate-in-page", (_event, _url, isMainFrame) => {
+      if (!isMainFrame || entry.agentTab !== undefined) return;
+      sendNavigationUsage(
+        navigationCommitted(navigationUsage, { agentActive: agentActiveHere(), frameInitiated: true }),
+      );
     });
     view.webContents.on("did-fail-load", (_event, _code, _description, _url, isMainFrame) => {
-      if (!isMainFrame) return;
-      pageStartedUrl = undefined;
-      takePersonMarkers();
-    });
-    // A same-document navigation (a #fragment, or a page changing its own
-    // route) fires only did-navigate-in-page. Frames are not counted, nor is
-    // the very address the panel itself is loading.
-    view.webContents.on("did-navigate-in-page", (_event, url, isMainFrame) => {
-      if (!isMainFrame) return;
-      // This ends the navigation: take its markers before anything else.
-      // A person's own load (a hash typed in the address bar, back or forward
-      // within the page) is not a link, nor the agent's.
-      const fromPerson = takePersonMarkers();
-      if (fromPerson || !isCurrentEntry() || entry.agentTab !== undefined) return;
-      if (entry.pendingNavigation?.url === url) return;
-      shellWebContents.send("browser:usage", navigationBy());
-    });
-    // A load with no page-started event is the agent's (open, back, forward,
-    // reload) only while an agent command runs.
-    view.webContents.on("did-navigate", () => {
-      const fromPage = takePersonMarkers() || pageStartedUrl !== undefined;
-      pageStartedUrl = undefined;
-      if (fromPage || !isCurrentEntry() || entry.agentTab !== undefined) return;
-      if (session.agentBrowserCommands > 0)
-        shellWebContents.send("browser:usage", "agent_navigation");
+      if (isMainFrame) navigationFailed(navigationUsage);
     });
     view.webContents.on("devtools-closed", () => {
       const devtools = session.devtools;
@@ -893,13 +850,12 @@ export function createBrowserViewHost(
       // A follow is news once: each report repeats the viewer's last one.
       const followed = report.follow && report.follow !== entry.remote?.follow ? report.follow : "";
       // Usage counts: the remote page moved. The first report is the viewer
-      // catching up, not a navigation. It is the agent's only while an agent
-      // command runs; a load the person asked for from the panel is theirs
-      // (counted as an address-bar load in the renderer). Only the kind is sent.
+      // catching up, not a navigation.
       if (entry.remote && report.url && report.url !== entry.remote.url) {
-        if (entry.personLoadPending) entry.personLoadPending = false;
-        else if (session.agentBrowserCommands > 0)
-          shellWebContents.send("browser:usage", "agent_navigation");
+        const kind = remotePageMoved((entry.navigationUsage ??= newNavigationUsage()), {
+          agentActive: session.agentBrowserCommands > 0,
+        });
+        if (kind) shellWebContents.send("browser:usage", kind);
       }
       entry.remote = report;
       entry.agentTab ||= report.tabId;
@@ -3285,7 +3241,9 @@ export function createBrowserViewHost(
 
   const markPersonLoad = (viewId: string | undefined): void => {
     const session = viewId ? entries.get(viewId) : undefined;
-    if (session?.tabs.size) activeEntry(session).personLoadPending = true;
+    if (!session?.tabs.size) return;
+    const entry = activeEntry(session);
+    personIntent((entry.navigationUsage ??= newNavigationUsage()));
   };
 
   const invokeNav = (

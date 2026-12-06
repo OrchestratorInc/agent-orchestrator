@@ -4529,138 +4529,97 @@ describe("agent browser runtime", () => {
 		});
 	});
 
-	it("attributes navigations in a tab the person and the agent share by who started them, never the address", async () => {
+	// Navigation ownership through the real listeners, one scenario per row.
+	// Steps: "frameStart" (a page link or script), "browserStart" (a load from
+	// the browser side), "commit", "sameDoc" (a same-document commit), "fail";
+	// "person:<steps>" runs steps inside the person's own address-bar load;
+	// "agent:<steps>" runs steps inside an agent command; "blocked" is a page
+	// link hardening cancels; "other:" prefixes a step on a second, human tab.
+	it.each<[string, string[], string[]]>([
+		["a page link with no agent command is the person's link", ["frameStart", "commit"], ["link_navigation"]],
+		["the person's own address-bar load is not counted here", ["person:browserStart,commit"], []],
+		["the agent's open during its command is the agent's", ["agent:browserStart,commit"], ["agent_navigation"]],
+		["the agent's click during its command is the agent's", ["agent:frameStart,commit"], ["agent_navigation"]],
+		[
+			"a person's slow load started before the agent command is still theirs when it commits during it",
+			["person:browserStart", "agent:commit"],
+			[],
+		],
+		[
+			"a person's same-document hash load is theirs and does not swallow the agent's next load",
+			["person:browserStart,sameDoc", "agent:browserStart,commit"],
+			["agent_navigation"],
+		],
+		["a blocked page link counts nothing; the agent's next load counts", ["blocked", "agent:browserStart,commit"], ["agent_navigation"]],
+		["a failed page load counts nothing; the agent's next load counts", ["frameStart", "fail", "agent:browserStart,commit"], ["agent_navigation"]],
+		[
+			"a person's load replaced by the agent's counts as the agent's",
+			["person:browserStart", "agent:browserStart,commit"],
+			["agent_navigation"],
+		],
+		[
+			"a person's link in a human tab while the agent works in another is the person's",
+			["agent:other:frameStart,other:commit,browserStart,commit"],
+			["link_navigation", "agent_navigation"],
+		],
+	])("attributes navigations by who started them: %s", async (_name, steps, expected) => {
 		const { host, invoke, runtime, sent, views } = setupTabHost();
 		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
 		await invoke("browser:navigate", { viewId, url: "https://person.example.test/" });
 		// The agent works in the person's own tab, as after `ao preview` or any command.
 		await host.execute("sess-1", "snapshot");
+		const tabs = () => views.filter((view) => view.listeners.has("did-start-navigation"));
+		const shared = tabs()[0]!;
+		let other: (typeof views)[number] | undefined;
+		if (steps.some((step) => step.includes("other:"))) {
+			await invoke("browser:openTab", { viewId, url: "https://human.example.test/" });
+			other = tabs().find((view) => view !== shared);
+			// The person's tab is in front; the agent keeps targeting the shared tab.
+			await invoke("browser:selectTab", { viewId, tabId: "t2" });
+		}
 		const usage = () => sent.filter(({ channel }) => channel === "browser:usage").map(({ payload }) => payload);
-		const shared = views.filter((view) => view.listeners.has("will-navigate"));
-		expect(shared).toHaveLength(1);
-		const fire = (event: string, ...args: unknown[]) => {
-			const eventObject = { defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
-			(shared[0]!.listeners.get(event) as ((...a: unknown[]) => void) | undefined)?.(eventObject, ...args);
+		const listener = (view: (typeof views)[number], event: string) =>
+			view.listeners.get(event) as ((...args: unknown[]) => void) | undefined;
+		const eventObject = (details: object) => ({ defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, ...details });
+		const step = (raw: string) => {
+			const view = raw.startsWith("other:") ? other! : shared;
+			const name = raw.replace(/^other:/, "");
+			const url = "https://private.example/page";
+			if (name === "frameStart") listener(view, "did-start-navigation")?.(eventObject({ url, isMainFrame: true, isSameDocument: false, initiator: {} }));
+			if (name === "browserStart") listener(view, "did-start-navigation")?.(eventObject({ url, isMainFrame: true, isSameDocument: false, initiator: null }));
+			if (name === "commit") listener(view, "did-navigate")?.(eventObject({}), url);
+			if (name === "sameDoc") listener(view, "did-navigate-in-page")?.(eventObject({}), `${url}#section`, true);
+			if (name === "fail") listener(view, "did-fail-load")?.(eventObject({}), -105, "NAME_NOT_RESOLVED", url, true);
+			if (name === "blocked") listener(view, "will-navigate")?.(eventObject({}), "javascript:void(0)");
 		};
-		// A page-started navigation is counted once every handler has run.
-		const settled = () => new Promise((resolve) => setImmediate(resolve));
-
-		// No agent command running: the person's link, same-page link and own
-		// back/reload (a load with no page event) are theirs or uncounted.
-		let before = usage().length;
-		fire("will-navigate", "https://private.example/next");
-		fire("did-navigate", "https://private.example/next");
-		fire("did-navigate-in-page", "https://private.example/next#a", true);
-		fire("did-navigate-in-page", "https://private.example/frame#a", false);
-		fire("did-navigate", "https://private.example/back");
-		await settled();
-		expect(usage().slice(before)).toEqual(["link_navigation", "link_navigation"]);
-
-		// While an agent command runs, the same events are the agent's, once each.
+		const loadURL = (shared as unknown as { webContents: { loadURL: ReturnType<typeof vi.fn> } }).webContents.loadURL;
+		const realLoad = loadURL.getMockImplementation()! as (url: string) => Promise<void>;
 		const runAction = runtime.runAction as unknown as ReturnType<typeof vi.fn>;
 		const original = runAction.getMockImplementation()! as (...args: unknown[]) => Promise<unknown>;
-		runAction.mockImplementation(async (...call: unknown[]) => {
-			if (call[1] === "snapshot") {
-				fire("will-navigate", "https://private.example/agent-click");
-				fire("did-start-navigation", "https://private.example/agent-click", false, true);
-				fire("did-navigate", "https://private.example/agent-click");
-				fire("did-start-navigation", "https://private.example/agent-open", false, true);
-				fire("did-navigate", "https://private.example/agent-open");
-				fire("did-navigate-in-page", "https://private.example/agent-open#b", true);
+		const before = usage().length;
+		for (const raw of steps) {
+			const [scope, list] = raw.startsWith("person:") || raw.startsWith("agent:") ? [raw.slice(0, raw.indexOf(":")), raw.slice(raw.indexOf(":") + 1)] : ["", raw];
+			const inner = list.split(",");
+			if (scope === "person") {
+				// The person's address-bar load: its events happen inside the panel's load.
+				loadURL.mockImplementationOnce(async (url: string) => {
+					inner.forEach(step);
+					return realLoad(url);
+				});
+				await invoke("browser:navigate", { viewId, url: "https://person.example.test/next" });
+			} else if (scope === "agent") {
+				runAction.mockImplementation(async (...call: unknown[]) => {
+					if (call[1] === "snapshot") inner.forEach(step);
+					return original(...call);
+				});
+				await host.execute("sess-1", "snapshot");
+				runAction.mockImplementation(original);
+			} else {
+				inner.forEach(step);
 			}
-			return original(...call);
-		});
-		before = usage().length;
-		await host.execute("sess-1", "snapshot");
-		await settled();
-		expect(usage().slice(before).sort()).toEqual(["agent_navigation", "agent_navigation", "agent_navigation"]);
-
-		// A page link that hardening cancels, or a page load that fails, must not
-		// swallow the agent's next programmatic load.
-		runAction.mockImplementation(async (...call: unknown[]) => {
-			if (call[1] === "snapshot") {
-				// Hardening cancels a page link to an unsupported address.
-				fire("will-navigate", "javascript:void(0)");
-				fire("did-start-navigation", "https://private.example/agent-open-2", false, true);
-				fire("did-navigate", "https://private.example/agent-open-2");
-				fire("will-navigate", "https://private.example/broken");
-				fire("did-start-navigation", "https://private.example/broken", false, true);
-				fire("did-fail-load", -105, "NAME_NOT_RESOLVED", "https://private.example/broken", true);
-				fire("did-start-navigation", "https://private.example/agent-open-3", false, true);
-				fire("did-navigate", "https://private.example/agent-open-3");
-			}
-			return original(...call);
-		});
-		before = usage().length;
-		await host.execute("sess-1", "snapshot");
-		await settled();
-		// The cancelled link counts nothing; the failed page link and both agent
-		// loads count once each.
-		expect(usage().slice(before)).toEqual(["agent_navigation", "agent_navigation", "agent_navigation"]);
-
-		// The person's own address-bar load and Back while an agent command
-		// runs are theirs, not the agent's; the agent's own load still counts.
-		runAction.mockImplementation(async (...call: unknown[]) => {
-			if (call[1] === "snapshot") {
-				void invoke("browser:navigate", { viewId, url: "https://person.example.test/typed" });
-				fire("did-start-navigation", "https://private.example/typed", false, true);
-				fire("did-navigate", "https://private.example/typed");
-				void invoke("browser:goBack", viewId);
-				fire("did-start-navigation", "https://private.example/typed#back", true, true);
-				fire("did-navigate-in-page", "https://private.example/typed#back", true);
-				fire("did-start-navigation", "https://private.example/agent-open-4", false, true);
-				fire("did-navigate", "https://private.example/agent-open-4");
-			}
-			return original(...call);
-		});
-		before = usage().length;
-		await host.execute("sess-1", "snapshot");
-		await settled();
-		expect(usage().slice(before)).toEqual(["agent_navigation"]);
-
-		// A person's slow load that started before an agent command keeps its
-		// owner: its completion during the command is not the agent's.
-		runAction.mockImplementation(original);
-		const slowLoad = (shared[0] as unknown as { webContents: { loadURL: ReturnType<typeof vi.fn> } }).webContents.loadURL;
-		const realSlow = slowLoad.getMockImplementation()! as (url: string) => Promise<void>;
-		slowLoad.mockImplementationOnce(async (url: string) => {
-			fire("did-start-navigation", url, false, true);
-			return realSlow(url);
-		});
-		await invoke("browser:navigate", { viewId, url: "https://person.example.test/slow" });
-		runAction.mockImplementation(async (...call: unknown[]) => {
-			if (call[1] === "snapshot") fire("did-navigate", "https://person.example.test/slow");
-			return original(...call);
-		});
-		before = usage().length;
-		await host.execute("sess-1", "snapshot");
-		await settled();
-		expect(usage().slice(before)).toEqual([]);
-
-		// A person's same-page hash load from the address bar ends without a
-		// did-navigate; it must not swallow the agent's next load.
-		runAction.mockImplementation(original);
-		const loadURL = (shared[0] as unknown as { webContents: { loadURL: ReturnType<typeof vi.fn> } }).webContents.loadURL;
-		const realLoad = loadURL.getMockImplementation()! as (url: string) => Promise<void>;
-		// Chromium fires the same-page events while the panel's load is in flight.
-		loadURL.mockImplementationOnce(async (url: string) => {
-			fire("did-start-navigation", url, true, true);
-			fire("did-navigate-in-page", url, true);
-			return realLoad(url);
-		});
-		await invoke("browser:navigate", { viewId, url: "https://person.example.test/#section" });
-		expect(loadURL).toHaveBeenLastCalledWith("https://person.example.test/#section");
-		runAction.mockImplementation(async (...call: unknown[]) => {
-			if (call[1] === "snapshot") {
-				fire("did-start-navigation", "https://private.example/agent-open-5", false, true);
-				fire("did-navigate", "https://private.example/agent-open-5");
-			}
-			return original(...call);
-		});
-		before = usage().length;
-		await host.execute("sess-1", "snapshot");
-		await settled();
-		expect(usage().slice(before)).toEqual(["agent_navigation"]);
+			await new Promise((resolve) => setImmediate(resolve));
+		}
+		expect(usage().slice(before)).toEqual(expected);
 		expect(JSON.stringify(usage())).not.toContain("private.example");
 	});
 

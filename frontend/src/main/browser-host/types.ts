@@ -34,6 +34,7 @@ import type {
   BrowserRemoteTabAction,
 } from "../browser-live-types";
 import type { BrowserScreencast } from "../browser-screencast";
+import type { NavigationUsageState } from "./navigation-usage";
 
 export type BrowserRect = Pick<Rectangle, "x" | "y" | "width" | "height">;
 
@@ -514,11 +515,8 @@ export type BrowserEntry = {
   // Compared by identity: an older, aborted load of the same URL must not clear
   // a newer one.
   pendingNavigation?: { url: string };
-  /** A person asked the panel for a load (address bar, back, forward, reload)
-   * that has not started yet; usage counts never give it to the agent. */
-  personLoadPending?: boolean;
-  /** Drops a person's load request that has not started yet. */
-  resetPersonUsage?: () => void;
+  /** Who started this tab's navigations, for usage counts (navigation-usage.ts). */
+  navigationUsage?: NavigationUsageState;
   findState: BrowserFindState & { requestId?: number };
   annotationEnabled: boolean;
   annotationSessions: Map<
