@@ -1,0 +1,8 @@
+go test fuzz v1
+int64(1781999923)
+int64(0)
+byte('D')
+int16(-74)
+int64(1000000050)
+byte('\x00')
+int16(0)
