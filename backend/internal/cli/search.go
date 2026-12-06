@@ -191,7 +191,7 @@ func newSearchCommand(ctx *commandContext) *cobra.Command {
 			return writeSessionSearchTable(cmd, response)
 		},
 	}
-	cmd.Flags().StringVar(&project, "project", "", "Only results from this project id")
+	cmd.Flags().StringVarP(&project, "project", "p", "", "Only results from this project id")
 	cmd.Flags().StringVar(&harness, "harness", "", "Only results from this harness, such as claude-code or codex")
 	cmd.Flags().StringVar(&status, "status", "", "Only sessions in this state: killed, live, or hibernated")
 	cmd.Flags().StringVar(&path, "path", "", "Only sessions that touched a path containing this text")

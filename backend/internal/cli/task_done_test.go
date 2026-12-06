@@ -28,9 +28,13 @@ func decodeTaskDoneResult(t *testing.T, out string) map[string]any {
 	if err := json.Unmarshal([]byte(out), &res); err != nil {
 		t.Fatalf("stdout is not JSON: %v\n%s", err, out)
 	}
+	// Every stable field is always present; url, agent, model and effort
+	// appear only when known.
 	keys := make([]string, 0, len(res))
 	for k := range res {
-		keys = append(keys, k)
+		if !slices.Contains([]string{"url", "agent", "model", "effort"}, k) {
+			keys = append(keys, k)
+		}
 	}
 	sort.Strings(keys)
 	want := []string{"fix", "reason", "reply", "replyTruncated", "sessionIds", "status", "taskId", "workers"}
@@ -362,8 +366,13 @@ func TestTaskStartWaitUntilDoneWorker(t *testing.T) {
 	if err != nil {
 		t.Fatalf("exit = %d: %v\n%s", ExitCode(err), err, out)
 	}
-	if res := decodeTaskDoneResult(t, out); res["status"] != "done" || res["taskId"] != "repo-1" || res["reply"] != "OK" {
+	res := decodeTaskDoneResult(t, out)
+	if res["status"] != "done" || res["taskId"] != "repo-1" || res["reply"] != "OK" {
 		t.Fatalf("result = %v", res)
+	}
+	// The picks `task start --json` prints come with --until done too.
+	if agent, _ := res["agent"].(map[string]any); agent["value"] != "claude-code" {
+		t.Fatalf("agent = %v", res["agent"])
 	}
 }
 

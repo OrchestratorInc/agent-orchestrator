@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { components } from "../../api/schema";
 import { buildRankedAgentOptions, defaultProjectAgents, isLaunchableAgent, preferredAgentList, preferredAgentNeedsChecks } from "./agent-select-options";

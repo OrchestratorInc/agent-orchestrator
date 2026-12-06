@@ -502,7 +502,10 @@ func (c *commandContext) writeTaskDoneResult(cmd *cobra.Command, res taskResult,
 	}
 	doc := taskDoneJSON{
 		Status: res.Status, TaskID: res.TaskID, SessionIDs: res.SessionIDs, Reason: res.Reason, Fix: res.Fix,
-		Workers: []taskWorkerReport{},
+		Agent: res.Agent, Model: res.Model, Effort: res.Effort, Workers: []taskWorkerReport{},
+	}
+	if res.sess != nil {
+		doc.URL = res.sess.URL
 	}
 	if res.Status == taskStatusDone {
 		doc.Reply, doc.ReplyTruncated = capTaskReply(res.reply, taskReplyCap, replyMarkerCommand(res.replyCommand, res.replyByOffset))

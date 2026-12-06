@@ -16,8 +16,60 @@ desktop releases for fresh installs and existing users, unless a user turned
 either choice off or an environment setting disables it. Both can be turned
 off at any time in Settings > General > Privacy. A packaged desktop release
 also enables telemetry for the daemon it starts.
-Development builds and daemons started directly do not send remote telemetry by
-default.
+Source checkouts, locally packaged builds, repo-built Docker images and forks
+have no default PostHog key and send no product telemetry by default. Sentry
+retains its separate policy below.
+
+## Release defaults for product analytics
+
+The stable, nightly and RC release pipeline injects the existing project's
+PostHog key from the `AO_RELEASE_POSTHOG_KEY` repository variable.
+It sets `VITE_AO_POSTHOG_KEY` and `VITE_AO_OFFICIAL_BUILD=true` for Electron
+main and renderer, and links `cli.servePostHogKey` and `cli.officialBuild=true`
+into the bundled daemon and CLI. The arm64 host release uses the same injection.
+Release jobs for refs with release telemetry support require the key and verify
+it in compiled output. Injection requires the same stamped version format as
+Sentry. Other versions build without PostHog injection, and older refs can still
+build their historical artifacts.
+The official stamp records the release build configuration. An artifact can
+carry it before the release is published.
+The legacy npm binary build script supports the same release ldflags; it does
+not publish anything or enable analytics without the supplied key.
+
+For local desktop exporter tests, packaging with `VITE_AO_POSTHOG_KEY` deliberately
+enables automatic export outside CI and containers, subject to the existing
+opt-out. A packaged test build needs neither `AO_TELEMETRY_REMOTE=posthog` nor
+`VITE_AO_OFFICIAL_BUILD=true` for this path. The official marker labels events from
+the release pipeline. When packaging a local test build, set
+`VITE_AO_OFFICIAL_BUILD=false` in the build environment to override any Vite env
+file, and unset `AO_RELEASE_POSTHOG_KEY`. A nonempty daemon release key stamps
+the bundled daemon as official independently of the desktop marker.
+
+Every official PostHog event carries `official_build: true`. Desktop and daemon
+`version_channel` is `stable`, `nightly` or `rc` (`-rc.N`). Mobile store and
+TestFlight binaries use the EAS `production` profile, which selects the production
+EAS environment. Set both `EXPO_PUBLIC_POSTHOG_KEY` and
+`EXPO_PUBLIC_AO_OFFICIAL_BUILD=true` in that environment before building or
+publishing a production update. Development, preview and simulator
+builds do not export. No source fallback key is included.
+
+Official desktop, daemon and CLI builds suppress automatic PostHog export in
+CI and detected containers, including dev containers, toolbox/distrobox,
+Codespaces, and containerized arm64 remote hosts when detected. Local daemon
+event capture remains enabled. The desktop
+passes its own CI classification as `AO_TELEMETRY_CI` so a login shell's CI
+variable does not reclassify the spawned daemon. The launcher sends `1` for CI
+and `0` otherwise. For deliberate exporter tests,
+`AO_TELEMETRY_REMOTE=posthog` overrides the automatic environment gate; supply
+`AO_TELEMETRY_POSTHOG_KEY` for the daemon or `VITE_AO_POSTHOG_KEY` when building
+the desktop. Missing keys still prevent export. Existing opt-outs remain effective.
+An explicitly configured test build does not gain the official stamp.
+
+The existing PostHog project, key, history and dashboards remain in place.
+Keep the current test-account and retention filters until at least 90% of daily
+active installs carry `official_build = true`, then apply that property only to
+dates after the cutover. Historical dates retain the earlier filters.
+PostHog-side filter changes and ingestion drops are separate rollout actions.
 
 ## Sentry projects
 
@@ -148,9 +200,8 @@ the release workflow (`build-artifacts.yml`) bakes into Electron main. A
 development run, a fork or self-built copy (for example `0.13.0`,
 `0.14.10+fork.1`, `0.13.0-company.7`), and an edge or PR build send nothing to
 either Sentry project. The daemon applies the same version pattern to the DSN
-it receives. A release candidate reports to Sentry and PostHog as `stable`
-(Sentry environment and `version_channel`) and is told apart only by its
-version.
+it receives. A release candidate keeps the `stable` Sentry environment.
+PostHog identifies it with `version_channel: rc`.
 
 ### Sampling and daily caps
 
@@ -207,6 +258,15 @@ Orchestrator.inc sends structured events in a few broad categories:
   starting a task or agent session
 - Feature outcomes, such as whether creating a project, starting an agent,
   creating an automation, connecting the mobile app, or installing an update succeeded
+- CLI and agent tool use: `ao.cli.invoked` sends the `ao` command path (only
+  the words of `ao`'s own commands, never arguments; any other word is sent as
+  a hash), `actor_type` (`agent` or `user`) and `caller`: `session` for an
+  agent inside an Orchestrator session, `token` for a caller with an agent
+  token, `none` otherwise. `ao.mcp_tools.called` sends the name of the
+  Orchestrator tool an agent called through `ao mcp` (`other` for a name that
+  is not one of its tools), `outcome` (`ok` or `error`), `actor_type` and
+  `caller`, never the tool's arguments or result. Each is sent at most once per
+  installation per UTC day for each combination of its values
 - The GitHub organization or account that owns a project's configured remote,
   recorded on project-add events. Only the owner segment is sent, never the
   repository name, path, or URL. For a personal repository this owner is the
@@ -260,11 +320,14 @@ Orchestrator.inc sends structured events in a few broad categories:
   `exe`, `appimage`, `deb`, `rpm`, `dev`, `unknown`, or `other`, and
   `installed_at` is the UTC day the app first ran. Both come from
   `~/.ao/app-state.json`; no download path or file name is sent
+- Release provenance: `official_build: true` on official PostHog events.
+  This is trusted build context, not an event payload property
 - Whether the app is running in CI (`is_ci`) or a container (`is_container`),
   detected independently from well-known CI environment variables and
   container marker files. A development container has `is_ci: false` and
   `is_container: true`; CI inside a container has both true. Only the booleans
-  are sent, never the variables themselves
+  are sent, never the variables themselves. Automatic remote export is disabled
+  in either environment; these properties remain useful during explicit testing
 - If you are signed in to AO Cloud: your AO Cloud user ID on every
   desktop and daemon event, and a PostHog person profile holding your email
   address, AO Cloud user ID, and GitHub username. The email is set at sign-in
@@ -600,7 +663,7 @@ starting, omit `daemon_version`.
 
 ## Usage counts by project
 
-The daemon sends four usage summaries when remote product telemetry is enabled:
+The daemon sends five usage summaries when remote product telemetry is enabled:
 
 | Event | What is counted |
 | --- | --- |
@@ -608,6 +671,7 @@ The daemon sends four usage summaries when remote product telemetry is enabled:
 | `ao.usage.worker_pr_associated` | A provider PR first associated with an AO worker session. This is not proof the worker created the PR. |
 | `ao.usage.worker_pr_merged` | An associated worker PR first observed as merged. |
 | `ao.prs.closed` | An associated worker PR first observed as closed without merging. |
+| `ao.usage.browser_tool_switch` | Browser tools an agent used in a project session other than Orchestrator's own browser, by family. |
 
 The project grouping value, `project_telemetry_id`, is a random UUID persisted
 locally for each project and installation. It is not a hash of a repository,
@@ -676,6 +740,30 @@ product telemetry opt-out discards pending associations before export.
   request arrived; `cli` covers any local client without a browser origin.
 - `kind` (`orchestrator` or `worker`) and `harness` of the included project
   session. Standalone message counts are excluded as noted above.
+
+`ao.usage.browser_tool_switch` is one summary per project session and browser
+tool family, with `project_telemetry_id`, `session_telemetry_id`, `kind`,
+`harness`, `family`, `count` (new uses since the last summary) and
+`after_ao_browser` (`true` when the session used `ao browser` before, or in
+the same command as, its first use of this family). The daemon classifies each new chat activity once, from
+the MCP server and tool name (or Claude Code's `mcp__server__tool` title) or
+the shell command, into these families (a shell command that runs several
+tools counts each):
+
+| `family` | What counts |
+| --- | --- |
+| `playwright_mcp` | A Playwright MCP server |
+| `chrome_devtools_mcp` | A Chrome DevTools MCP server |
+| `claude_in_chrome` | Claude in Chrome |
+| `computer_use` | Orchestrator's own computer-use tools, a computer-use MCP server, or Codex's computer use |
+| `playwright_script` | `npx playwright`, `python -m playwright` or the `playwright` CLI in a shell |
+| `headless_chrome` | Chrome or Chromium started with `--headless` in a shell |
+| `other_browser_mcp` | Another MCP server whose name says browser, Puppeteer or Stagehand |
+
+Anything else is not counted. Only the family is stored, never a tool or
+server name, a command or a URL. Terminal-mode sessions have no chat activity
+and are not covered, and agents that report tools by bare name without a
+server (such as OpenCode) are counted only for shell commands.
 
 New (`historical: false`) PR outcomes add:
 
@@ -1080,6 +1168,12 @@ Counters (a counter that stayed at 0 is left out):
 | `dead_click_count` | Dead clicks (below) |
 | `error_shown_count`, `error_toast_count` | User-visible errors, all and toasts only |
 | `retry_click_count` | Clicks on a Retry control after a failure |
+| `browser_user_navigation_addressbar_count` | Addresses a person opened from the Browser panel's address bar or its history suggestions |
+| `browser_user_navigation_link_count` | Navigations a page started (a link the person clicked, including one within the same page, or the page moving itself) in a Browser panel tab where no agent command was running |
+| `browser_agent_navigation_count` | Navigations that started while an agent command was running on that tab (its own tab or one it shares with the person) and that the person did not ask for |
+| `browser_user_tab_new_count` | New tabs a person opened with the Browser panel's new-tab button |
+| `browser_device_preset_change_count` | Times a person switched the Browser panel's device frame to a different preset or custom width |
+| `browser_devtools_open_count` | Times DevTools opened for a Browser panel tab, from the menu or its shortcut |
 
 `surfaces` is a list with one entry per surface that had any activity in the
 window. Each entry has `surface` and any of these that are above 0:
@@ -1924,6 +2018,10 @@ that waitlist as described in the [privacy policy](https://orchestrator.inc/priv
   that are not a known `ao` command are reported as `other`. No raw arguments
   are included. Each event is stamped at the last millisecond of that UTC day.
   The on-disk summary is removed on opt-out and when the install ID is retired.
+  On other events, `command` and `command_path` keep only words from a fixed
+  list of `ao` command names, including `browser` and every `ao browser`
+  subcommand (for example `ao browser run`); any path with another word is sent
+  as a short one-way hash instead.
 - Renderer errors in Sentry carry diagnostic tags beyond their scrubbed title.
   An API error has `route` (the normalized route above, as `GET
   /api/v1/sessions/:id`) and `http_status`, and untyped 5xx issues are grouped

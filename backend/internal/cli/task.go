@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -90,14 +91,19 @@ var taskRunningSettle = 5 * time.Second
 // going idle and its reply reaching the history.
 var taskTerminalNoReplySettle = 20 * time.Second
 
-// taskResult is the stable --json shape. Every field is always present.
+// taskResult is the stable --json shape. Status, TaskID, SessionIDs, Reason
+// and Fix are always present; URL only when known, and Agent, Model and
+// Effort only when `task start` read the session that runs the task.
 type taskResult struct {
-	Status     string   `json:"status"`
-	TaskID     string   `json:"taskId"`
-	SessionIDs []string `json:"sessionIds"`
-	URL        string   `json:"url,omitempty"`
-	Reason     string   `json:"reason"`
-	Fix        string   `json:"fix"`
+	Status     string    `json:"status"`
+	TaskID     string    `json:"taskId"`
+	SessionIDs []string  `json:"sessionIds"`
+	URL        string    `json:"url,omitempty"`
+	Reason     string    `json:"reason"`
+	Fix        string    `json:"fix"`
+	Agent      *taskPick `json:"agent,omitempty"`
+	Model      *taskPick `json:"model,omitempty"`
+	Effort     *taskPick `json:"effort,omitempty"`
 	// phase is the reading behind Status (not printed), so `start --wait`
 	// carries what the start already saw into the wait.
 	phase string
@@ -156,8 +162,9 @@ type taskResult struct {
 	// goneWorkers: the orchestrator finished and the only workers not done
 	// can no longer be read (for example deleted sessions); not printed.
 	goneWorkers []string
-	// picks are the agent, model and effort lines `task start` prints.
-	picks []string
+	// route is the line `task start` prints when a coding agent's run sent
+	// the task to one worker (not printed in --json).
+	route string
 	sess  *taskSession
 	cause error
 }
@@ -182,13 +189,18 @@ type taskWorkerReport struct {
 }
 
 // taskDoneJSON is the --json shape of `--until done`: the stable task fields
-// plus the final reply and the workers. Every field is always present.
+// plus the final reply and the workers. URL, Agent, Model and Effort appear
+// as in taskResult; every other field is always present.
 type taskDoneJSON struct {
 	Status         string             `json:"status"`
 	TaskID         string             `json:"taskId"`
 	SessionIDs     []string           `json:"sessionIds"`
+	URL            string             `json:"url,omitempty"`
 	Reason         string             `json:"reason"`
 	Fix            string             `json:"fix"`
+	Agent          *taskPick          `json:"agent,omitempty"`
+	Model          *taskPick          `json:"model,omitempty"`
+	Effort         *taskPick          `json:"effort,omitempty"`
 	Reply          string             `json:"reply"`
 	ReplyTruncated bool               `json:"replyTruncated"`
 	Workers        []taskWorkerReport `json:"workers"`
@@ -280,8 +292,9 @@ func newTaskCommand(ctx *commandContext) *cobra.Command {
 			"4 still in progress when the wait ended (default 30m); run `ao task wait <id> --until done` again.\n" +
 			"A turn that left a background task running is not done until that task ends.\n" +
 			"With --json, stdout is {status, taskId, sessionIds, reason, fix}; status is one of\n" +
-			"starting, queued, running, done, failed, needs_input. With --until done it also has\n" +
-			"reply (the agent's final reply, \"\" unless done), replyTruncated, and workers\n" +
+			"starting, queued, running, done, failed, needs_input. Once start has read the session, it also prints\n" +
+			"agent, model and effort, each {value, source}; an empty value's source is \"agent default\" or \"pending\".\n" +
+			"With --until done it also has reply (the agent's final reply, \"\" unless done), replyTruncated, and workers\n" +
 			"([{sessionId, status, reason, reply, replyTruncated}] for an orchestrator task, else []).",
 		// Runnable so a mistyped subcommand (`ao task statuz`) is a usage
 		// error, exit 2, instead of help with exit 0. Bare `ao task` shows help.
@@ -360,10 +373,11 @@ func newTaskStartCommand(ctx *commandContext) *cobra.Command {
 			case inProgress:
 				res = ctx.waitTask(runCtx, res, opts.timeout)
 			}
-			if !opts.json && res.sess != nil {
-				res.picks = taskPicks(*res.sess, cfg, opts)
-				if opts.agentRouted != "" {
-					res.picks = append([]string{agentRouteLine(opts.agentRouted)}, res.picks...)
+			if res.sess != nil {
+				agent, model, effort := taskPicks(*res.sess, cfg, opts)
+				res.Agent, res.Model, res.Effort = &agent, &model, &effort
+				if !opts.json && opts.agentRouted != "" {
+					res.route = agentRouteLine(opts.agentRouted)
 				}
 			}
 			if untilDone {
@@ -373,7 +387,7 @@ func newTaskStartCommand(ctx *commandContext) *cobra.Command {
 		},
 	}
 	f := cmd.Flags()
-	f.StringVar(&opts.project, "project", "", "Project id (default: AO_PROJECT_ID or the registered project that contains the current directory)")
+	f.StringVarP(&opts.project, "project", "p", "", "Project id (default: AO_PROJECT_ID or the registered project that contains the current directory)")
 	f.BoolVar(&opts.worker, "worker", false, "Start one worker session on the task instead of sending it to the orchestrator (the default when a coding agent runs this)")
 	f.BoolVar(&opts.orchestrator, "orchestrator", false, "Send the task to the project's orchestrator, which plans it and starts workers (the default when a person runs this)")
 	f.StringVar(&opts.agent, "agent", "", "Agent for the worker (worker tasks only; default: the project's worker agent)")
@@ -606,7 +620,8 @@ func (c *commandContext) writeTaskResult(cmd *cobra.Command, res taskResult, asJ
 	return taskResultExit(res)
 }
 
-// writeTaskLines prints a task result's status, sessions and fix lines.
+// writeTaskLines prints a task result's status, sessions, route, picks and
+// fix lines.
 func writeTaskLines(out io.Writer, res taskResult) error {
 	line := fmt.Sprintf("task %s: %s", res.TaskID, res.Status)
 	if res.TaskID == "" {
@@ -623,8 +638,19 @@ func writeTaskLines(out io.Writer, res taskResult) error {
 			return err
 		}
 	}
-	for _, pick := range res.picks {
-		if _, err := fmt.Fprintf(out, "  %s\n", pick); err != nil {
+	if res.route != "" {
+		if _, err := fmt.Fprintf(out, "  %s\n", res.route); err != nil {
+			return err
+		}
+	}
+	for _, pick := range []struct {
+		what string
+		p    *taskPick
+	}{{"agent", res.Agent}, {"model", res.Model}, {"effort", res.Effort}} {
+		if pick.p == nil {
+			continue
+		}
+		if _, err := fmt.Fprintf(out, "  %s: %s\n", pick.what, pick.p); err != nil {
 			return err
 		}
 	}
@@ -699,6 +725,11 @@ func (r taskResult) withCause(err error) taskResult {
 	return r
 }
 
+func (r taskResult) withSession(known *taskSession) taskResult {
+	r.sess = cmp.Or(r.sess, known)
+	return r
+}
+
 // startTask creates the task and returns its first status. Usage errors
 // (such as an ambiguous project) come back as the error; every other failure
 // is a failed result so --json callers always get the same shape.
@@ -714,40 +745,56 @@ func (c *commandContext) startTask(ctx context.Context, brief string, opts taskS
 	return c.createTask(ctx, project, brief, opts), project.Config, nil
 }
 
-func taskPicks(sess taskSession, cfg *projectConfig, opts taskStartOptions) []string {
+type taskPick struct {
+	Value  string `json:"value"`
+	Source string `json:"source"`
+}
+
+func (p taskPick) String() string {
+	switch {
+	case p.Value == "":
+		return p.Source
+	case p.Source == "":
+		return p.Value
+	}
+	return p.Value + " (" + p.Source + ")"
+}
+
+func taskPicks(sess taskSession, cfg *projectConfig, opts taskStartOptions) (agent, model, effort taskPick) {
 	if cfg == nil {
 		cfg = &projectConfig{}
 	}
 	role := cfg.Worker
-	agent := sess.Harness
+	agent.Value = sess.Harness
 	switch {
 	case !opts.worker:
 	case strings.TrimSpace(opts.agent) != "":
-		agent += " (--agent)"
+		agent.Source = "--agent"
 	case role.Agent == sess.Harness:
-		agent += " (project worker agent)"
+		agent.Source = "project worker agent"
 	}
 	roleApplies := role.Agent == "" || role.Agent == sess.Harness
-	pick := func(what, value, roleValue, projectValue string) string {
+	pick := func(what, value, roleValue, projectValue string) taskPick {
+		p := taskPick{Value: value}
 		switch {
 		case value == "":
-			value = "agent default"
+			p.Source = "agent default"
 		case !opts.worker:
 		case roleApplies && value == roleValue:
-			value += " (project worker " + what + ")"
+			p.Source = "project worker " + what
 		case value == projectValue:
-			value += " (project " + what + ")"
+			p.Source = "project " + what
 		}
-		return what + ": " + value
+		return p
 	}
-	model := pick("model", sess.Model, role.AgentConfig.Model, cfg.AgentConfig.Model)
+	model = pick("model", sess.Model, role.AgentConfig.Model, cfg.AgentConfig.Model)
 	if sess.ModelPending {
-		model = "model: pending"
+		model = taskPick{Source: "pending"}
 	}
-	return []string{"agent: " + agent, model, pick("effort", sess.Effort, role.AgentConfig.Effort, cfg.AgentConfig.Effort)}
+	return agent, model, pick("effort", sess.Effort, role.AgentConfig.Effort, cfg.AgentConfig.Effort)
 }
 
-func (c *commandContext) createTask(ctx context.Context, project projectDetails, brief string, opts taskStartOptions) taskResult {
+func (c *commandContext) createTask(ctx context.Context, project projectDetails, brief string, opts taskStartOptions) (created taskResult) {
 	workerAgent := strings.TrimSpace(opts.agent)
 	if workerAgent == "" && project.Config != nil {
 		workerAgent = strings.TrimSpace(project.Config.Worker.Agent)
@@ -854,6 +901,7 @@ func (c *commandContext) createTask(ctx context.Context, project projectDetails,
 	if err != nil {
 		return failedTask("", sessions, err.Error(), "").withCause(err)
 	}
+	defer func() { created = created.withSession(&sess) }()
 	orchestratorFix := settingFix("--orchestrator-agent") + fmt.Sprintf("; the setting applies to new orchestrators only, so archive the running one (`ao session kill %s`) before starting the task again", orchestratorID)
 	if res := probe(sess.Harness, orchestratorFix); res != nil {
 		res.SessionIDs = sessions
@@ -3034,7 +3082,9 @@ func interruptedTask(id taskID, last taskResult) taskResult {
 // waitTask polls until the task has started, failed, or needs the user. A
 // running turn must stay running for taskRunningSettle, counted from when that
 // same turn was first seen running, and must settle before the deadline.
-func (c *commandContext) waitTask(ctx context.Context, res taskResult, timeout time.Duration) taskResult {
+func (c *commandContext) waitTask(ctx context.Context, res taskResult, timeout time.Duration) (waited taskResult) {
+	newest := res.sess
+	defer func() { waited.sess = cmp.Or(newest, waited.sess) }()
 	id, err := parseTaskID(res.TaskID)
 	if err != nil {
 		return res
@@ -3066,6 +3116,7 @@ func (c *commandContext) waitTask(ctx context.Context, res taskResult, timeout t
 		obs := c.observeTask(readCtx, id)
 		readErr := readCtx.Err()
 		cancel()
+		newest = cmp.Or(obs.result.sess, newest)
 		if err := ctx.Err(); err != nil {
 			return interruptedTask(id, last)
 		}
@@ -3138,6 +3189,7 @@ func (c *commandContext) waitTask(ctx context.Context, res taskResult, timeout t
 		finalCtx, cancel := context.WithTimeout(ctx, taskFinalReadTimeout)
 		final := c.observeTask(finalCtx, id)
 		cancel()
+		newest = cmp.Or(final.result.sess, newest)
 		// A caller that cancelled during the final read gets an interrupted
 		// wait, not exit 4 from the stale observation.
 		if err := ctx.Err(); err != nil {

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { isAgentPageUrl } from "../shared/agent-page-url";
 import { agentPageRequestAllowed } from "./render-frame-network";
