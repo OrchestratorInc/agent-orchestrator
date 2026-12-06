@@ -281,7 +281,7 @@ export function ReviewerPicker({
 }
 
 /** The reviewer agents AO Cloud can run. */
-const CLOUD_REVIEWER_HARNESSES = ["claude-code", "codex", "cursor"];
+const CLOUD_REVIEWER_HARNESSES = ["claude-code", "codex", "cursor", "agy"];
 
 /**
  * A Cloud session's reviewer in the same pill and menu as ReviewerPicker. The
