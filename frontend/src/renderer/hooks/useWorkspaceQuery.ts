@@ -77,6 +77,8 @@ function toPullRequestFacts(pr: components["schemas"]["SessionPRFacts"]): PullRe
 		reviewComments: pr.reviewComments,
 		updatedAt: pr.updatedAt,
 		...(pr.stackParent ? { stackParent: pr.stackParent } : {}),
+		...(pr.additions ? { additions: pr.additions } : {}),
+		...(pr.deletions ? { deletions: pr.deletions } : {}),
 	};
 }
 

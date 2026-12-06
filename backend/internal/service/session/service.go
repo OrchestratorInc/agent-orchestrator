@@ -48,6 +48,7 @@ type Store interface {
 	SetSessionTerminateOnPRMerge(ctx context.Context, id domain.SessionID, terminate bool, updatedAt time.Time) (bool, error)
 	SetSessionAutoInjectReview(ctx context.Context, id domain.SessionID, autoInject bool, updatedAt time.Time) (bool, error)
 	SetSessionAutoInjectCI(ctx context.Context, id domain.SessionID, autoInject bool, updatedAt time.Time) (bool, error)
+	SetSessionParent(ctx context.Context, id domain.SessionID, parent *domain.SessionID, updatedAt time.Time) (bool, error)
 	SetSessionPinned(ctx context.Context, id domain.SessionID, isPinned bool, pinnedAt *time.Time, updatedAt time.Time) (bool, error)
 	SetSessionReviewerConfig(ctx context.Context, id domain.SessionID, harness domain.ReviewerHarness, config domain.AgentConfig, updatedAt time.Time) (bool, error)
 	SetSessionAutoReview(ctx context.Context, id domain.SessionID, enabled bool, updatedAt time.Time) (bool, error)
@@ -254,9 +255,12 @@ type Service struct {
 	agentReadiness      ports.AgentReadinessProvider
 	runBackground       func(func())
 	orchestratorLocksMu sync.Mutex
-	orchestratorLocks   map[domain.ProjectID]*sync.Mutex
-	workspaceCache      *workspaceCache
-	workspaceManifests  *workspaceManifestIndex
+	// parentMu holds a parent link's ancestry check and its write together, so
+	// two concurrent links cannot each pass the check and store a cycle.
+	parentMu           sync.Mutex
+	orchestratorLocks  map[domain.ProjectID]*sync.Mutex
+	workspaceCache     *workspaceCache
+	workspaceManifests *workspaceManifestIndex
 	// commitSelections caches resolved commit selections. Their keys are
 	// immutable SHAs, so entries never go stale.
 	commitSelections *commitSelectionCache
@@ -1759,6 +1763,137 @@ func (s *Service) SetAutoInjectCI(ctx context.Context, id domain.SessionID, auto
 	return s.Get(ctx, id)
 }
 
+// SetParent records which session started id, for a session created before
+// spawns recorded it. An empty parent clears the link. The parent must exist
+// and must not be id or one of the sessions id started. An orchestrator stands
+// for its project, so it neither takes a parent nor is one.
+func (s *Service) SetParent(ctx context.Context, id, parent domain.SessionID) (domain.Session, error) {
+	s.parentMu.Lock()
+	defer s.parentMu.Unlock()
+	var link *domain.SessionID
+	if parent != "" {
+		if rec, ok, err := s.store.GetSession(ctx, id); err != nil {
+			return domain.Session{}, fmt.Errorf("set parent %s: %w", id, err)
+		} else if ok && rec.Kind == domain.KindOrchestrator {
+			return domain.Session{}, apierr.Invalid("ORCHESTRATOR_HAS_NO_PARENT", "An orchestrator is the root of its project and has no parent", map[string]any{"sessionId": id})
+		}
+		seen := map[domain.SessionID]bool{}
+		for ancestor := parent; ancestor != "" && !seen[ancestor]; {
+			if ancestor == id {
+				return domain.Session{}, apierr.Invalid("PARENT_SESSION_CYCLE", "A session cannot be its own ancestor", map[string]any{"sessionId": id, "parentSessionId": parent})
+			}
+			seen[ancestor] = true
+			rec, ok, err := s.store.GetSession(ctx, ancestor)
+			if err != nil {
+				return domain.Session{}, fmt.Errorf("set parent %s: %w", id, err)
+			}
+			if !ok {
+				if ancestor == parent {
+					return domain.Session{}, apierr.NotFound("PARENT_SESSION_NOT_FOUND", "Unknown parent session")
+				}
+				break
+			}
+			if ancestor == parent && rec.Kind == domain.KindOrchestrator {
+				return domain.Session{}, apierr.Invalid("PARENT_IS_ORCHESTRATOR", "An orchestrator stands for its project, so the sessions it starts have no parent", map[string]any{"parentSessionId": parent})
+			}
+			ancestor = rec.ParentSessionID
+		}
+		link = &parent
+	}
+	updated, err := s.store.SetSessionParent(ctx, id, link, s.now())
+	if err != nil {
+		return domain.Session{}, fmt.Errorf("set parent %s: %w", id, err)
+	}
+	if !updated {
+		return domain.Session{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
+	}
+	return s.Get(ctx, id)
+}
+
+// What archiving a session does with the live sessions it started.
+const (
+	// ArchiveChildrenReparent moves each live child up to the archived
+	// session's own parent. A session with no parent keeps its children: there
+	// is nowhere to move them, and unlinking them would lose who started them.
+	ArchiveChildrenReparent = "reparent"
+	// ArchiveChildrenArchive archives every live descendant with it.
+	ArchiveChildrenArchive = "archive"
+)
+
+// CheckArchiveChildren refuses an archive's children choice that is neither
+// empty, "reparent" nor "archive", so it can be checked before anything changes.
+func CheckArchiveChildren(choice string) error {
+	if choice != "" && choice != ArchiveChildrenReparent && choice != ArchiveChildrenArchive {
+		return apierr.Invalid("INVALID_ARCHIVE_CHILDREN", "children must be reparent or archive", map[string]any{"children": choice})
+	}
+	return nil
+}
+
+// SettleChildrenForArchive applies an archive's choice for the live sessions
+// id started, once id itself is archived. An empty choice leaves them linked
+// to id. Only sessions in id's own project are touched: the caller's access was
+// checked for that project alone.
+func (s *Service) SettleChildrenForArchive(ctx context.Context, id domain.SessionID, choice string) error {
+	if err := CheckArchiveChildren(choice); err != nil || choice == "" {
+		return err
+	}
+	if choice == ArchiveChildrenReparent {
+		// Read the links and move them under one lock, as SetParent does.
+		s.parentMu.Lock()
+		defer s.parentMu.Unlock()
+	}
+	all, err := s.store.ListAllSessions(ctx)
+	if err != nil {
+		return fmt.Errorf("list the sessions %s started: %w", id, err)
+	}
+	var self domain.SessionRecord
+	for _, rec := range all {
+		if rec.ID == id {
+			self = rec
+		}
+	}
+	if choice == ArchiveChildrenReparent && self.ParentSessionID == "" {
+		return nil
+	}
+	// Archived sessions stay in the index so the walk below reaches the live
+	// sessions they started.
+	children := map[domain.SessionID][]domain.SessionID{}
+	live := map[domain.SessionID]bool{}
+	for _, rec := range all {
+		live[rec.ID] = !rec.IsTerminated
+		if rec.ParentSessionID != "" && rec.ProjectID == self.ProjectID {
+			children[rec.ParentSessionID] = append(children[rec.ParentSessionID], rec.ID)
+		}
+	}
+	// Walks through archived sessions. "reparent" moves each live session whose
+	// nearest live ancestor is id; "archive" archives every live descendant, so
+	// no grandchild stays live under an archived parent.
+	seen := map[domain.SessionID]bool{id: true}
+	for queue := children[id]; len(queue) > 0; {
+		child := queue[0]
+		queue = queue[1:]
+		if seen[child] {
+			continue
+		}
+		seen[child] = true
+		if !live[child] {
+			queue = append(queue, children[child]...)
+			continue
+		}
+		if choice == ArchiveChildrenReparent {
+			if _, err := s.store.SetSessionParent(ctx, child, &self.ParentSessionID, s.now()); err != nil {
+				return fmt.Errorf("move %s up from %s: %w", child, id, err)
+			}
+			continue
+		}
+		queue = append(queue, children[child]...)
+		if _, err := s.RequestKill(ctx, child); err != nil {
+			return fmt.Errorf("archive %s with %s: %w", child, id, err)
+		}
+	}
+	return nil
+}
+
 // Pin marks a session as pinned and returns the refreshed read model.
 func (s *Service) Pin(ctx context.Context, id domain.SessionID) (domain.Session, error) {
 	now := s.now()
@@ -2390,7 +2525,7 @@ func mapSessionError(err error) error {
 	case errors.As(err, &relaunchErr) && errors.Is(err, ports.ErrChatAuthRequired):
 		return apierr.Conflict("CHAT_AUTH_REQUIRED", "The agent is installed but not authenticated", nil)
 	case errors.As(err, &relaunchErr) && errors.Is(err, ports.ErrAgentAuthRequired):
-		return apierr.Conflict("AGENT_AUTH_REQUIRED", "The agent is installed but the project credential was rejected", nil)
+		return apierr.Conflict("AGENT_AUTH_REQUIRED", "The agent is installed but its credential was rejected", nil)
 	case errors.Is(err, ports.ErrChatRecoveryInconclusive):
 		// Checked before the envelope's transient mapping: a recovery that cannot
 		// safely take over a still-running provider fails the same way on every
@@ -2414,7 +2549,7 @@ func mapSessionError(err error) error {
 		return apierr.Conflict("CHAT_RESUME_FAILED",
 			"The agent could not resume its saved conversation. Your Orchestrator history is still available.", nil)
 	case errors.Is(err, ports.ErrAgentAuthRequired):
-		return apierr.Conflict("AGENT_AUTH_REQUIRED", "The agent is installed but the project credential was rejected", nil)
+		return apierr.Conflict("AGENT_AUTH_REQUIRED", "The agent is installed but its credential was rejected", nil)
 	case errors.Is(err, ports.ErrUnsupportedEffort):
 		return apierr.Invalid("UNSUPPORTED_EFFORT", err.Error(), nil)
 	case errors.Is(err, ports.ErrModelCapabilitiesUnavailable):

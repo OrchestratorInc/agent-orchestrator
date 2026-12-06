@@ -294,6 +294,8 @@ html[data-window-translucent="true"]::view-transition-old(root) {
 	--spacing-sidebar-project-actions-single: var(--size-sidebar-project-actions-single);
 	--spacing-sidebar-project-actions: var(--size-sidebar-project-actions);
 	--spacing-sidebar-project-actions-pinned: var(--size-sidebar-project-actions-pinned);
+	--spacing-sidebar-project-actions-four: var(--size-sidebar-project-actions-four);
+	--spacing-sidebar-project-actions-five: var(--size-sidebar-project-actions-five);
 	--spacing-row-md: var(--size-row-md);
 	--spacing-empty-offset-y: var(--size-empty-offset-y);
 	--spacing-kv-label: var(--size-kv-label);

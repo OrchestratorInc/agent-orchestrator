@@ -180,6 +180,8 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 	if (session && hasLocalWorkspace) {
 		entries.push({ kind: "item", id: "session-copy-link", icon: <Link aria-hidden="true" />, label: t("command.copySessionLink"), onSelect: () => copyToClipboard(sessionLink(session.workspaceId, session.id)) });
 	}
+	// For pasting into an orchestrator chat or an `ao` command.
+	entries.push({ kind: "item", id: "session-copy-id", icon: <Copy aria-hidden="true" />, label: t("command.copySessionId"), onSelect: () => copyToClipboard(session.id), accelerator: "i" });
 	if (onArchive) {
 		entries.push(
 			{ kind: "separator", id: "session-archive-sep" },
