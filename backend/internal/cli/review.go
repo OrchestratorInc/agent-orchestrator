@@ -203,7 +203,7 @@ func newReviewPostGitHubCommand(ctx *commandContext) *cobra.Command {
 			if err := json.Unmarshal(request.Review, &fields); err != nil || string(fields["event"]) != `"COMMENT"` {
 				return errors.New("expected a GitHub COMMENT review")
 			}
-			// Older OpenCode V2 task files still use the endpoint-only form.
+			// OpenCode V2 task prompts still use the endpoint-only form.
 			// Codex must not fall back to that form when it omits the run ID.
 			if request.RunID != "" || os.Getenv("AO_REVIEW_HARNESS") == string(domain.ReviewerCodex) {
 				var commitID string

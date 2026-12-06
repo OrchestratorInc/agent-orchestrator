@@ -869,6 +869,7 @@ func TestCodexReviewPostGitHubChecksRunBeforeProviderCall(t *testing.T) {
 		{"failed old run beside an active retry", "original", "repos/o/r/pulls/1/reviews", "sha1", runs, "is not active; skip this task", 200},
 		{"unknown run", "missing", "repos/o/r/pulls/1/reviews", "sha1", runs, "is not active", 200},
 		{"missing run id", "", "repos/o/r/pulls/1/reviews", "sha1", runs, "runId and commit_id are required", 200},
+		{"missing worker", "retry", "repos/o/r/pulls/1/reviews", "sha1", runs, "review worker, runId and commit_id are required", 200},
 		{"wrong commit", "retry", "repos/o/r/pulls/1/reviews", "sha2", runs, "does not match the PR and commit", 200},
 		{"wrong PR", "retry", "repos/o/r/pulls/2/reviews", "sha1", runs, "does not match the PR and commit", 200},
 		{"run lookup fails", "retry", "repos/o/r/pulls/1/reviews", "sha1", `{"message":"unavailable"}`, "check review run before posting", 503},
@@ -876,6 +877,9 @@ func TestCodexReviewPostGitHubChecksRunBeforeProviderCall(t *testing.T) {
 		{"fast reviewer still launching", "retry", "repos/o/r/pulls/1/reviews", "sha1", strings.Replace(runs, "running", "launching", 1), "", 200},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.name == "missing worker" {
+				t.Setenv("AO_REVIEW_WORKER_SESSION_ID", "")
+			}
 			srv, capture := reviewServer(t, tc.status, tc.response)
 			writeRunFileFor(t, cfg, srv)
 			if err := os.Remove(marker); err != nil && !os.IsNotExist(err) {
