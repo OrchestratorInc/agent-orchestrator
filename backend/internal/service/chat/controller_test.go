@@ -4106,11 +4106,31 @@ func TestControllerStreamClosureReportsSessionExited(t *testing.T) {
 	h.ctrl.Wait()
 
 	for _, signal := range h.activity.snapshot() {
-		if signal.State == domain.ActivityExited && signal.Event == "chat.controller.stopped" {
+		if signal.State == domain.ActivityExited && signal.Event == "chat.controller.failed" {
 			return
 		}
 	}
 	t.Fatalf("controller stream ended without an exited lifecycle signal: %+v", h.activity.snapshot())
+}
+
+func TestControllerTerminateReportsADeliberateStop(t *testing.T) {
+	h := newHarness(t)
+
+	if err := h.ctrl.Terminate(context.Background()); err != nil {
+		t.Fatalf("Terminate: %v", err)
+	}
+	h.ctrl.Wait()
+
+	stopped := false
+	for _, signal := range h.activity.snapshot() {
+		if signal.Event == "chat.controller.failed" {
+			t.Fatalf("a terminated controller was reported as failed: %+v", h.activity.snapshot())
+		}
+		stopped = stopped || (signal.State == domain.ActivityExited && signal.Event == "chat.controller.stopped")
+	}
+	if !stopped {
+		t.Fatalf("terminated controller reported no stop: %+v", h.activity.snapshot())
+	}
 }
 
 func TestControllerReadyRunsBeforeStreamProjection(t *testing.T) {
@@ -4151,7 +4171,7 @@ func TestControllerReadyRunsBeforeStreamProjection(t *testing.T) {
 		t.Fatal("controller-ready callback was not called")
 	}
 	for _, signal := range activity.snapshot() {
-		if signal.State == domain.ActivityExited && signal.Event == "chat.controller.stopped" {
+		if signal.State == domain.ActivityExited && signal.Event == "chat.controller.failed" {
 			return
 		}
 	}
@@ -4745,7 +4765,8 @@ func TestNestedTurnCompletionDoesNotDrainQueueWhilePrimaryTurnRuns(t *testing.T)
 		ProviderConversationID: "thread-1", TurnState: domain.TurnStateCompleted,
 	})
 	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
-		return turnStateByText(t, s)["queued automation"] == domain.TurnStateRunning
+		return turnStateByText(t, s)["queued automation"] == domain.TurnStateRunning &&
+			len(h.conv.sentTexts()) >= 2
 	})
 	if got := h.conv.sentTexts(); len(got) != 2 || got[1] != "queued automation" {
 		t.Fatalf("provider received %v, want automation only after root completion", got)
@@ -5317,6 +5338,37 @@ func TestServiceTerminateAllTerminatesPersistentConversation(t *testing.T) {
 	}
 	if !provider.terminated.Load() {
 		t.Fatal("desktop quit detached the persistent provider instead of terminating it")
+	}
+}
+
+func TestServiceTerminateAllSettlesRunningTurnAsInterrupted(t *testing.T) {
+	provider := &terminatingConversation{fakeConversation: newFakeConversation()}
+	h := newHarnessWithConversation(t, provider)
+	ctx := context.Background()
+	if _, err := h.ctrl.Send(ctx, ports.ChatUserMessage{Text: "still running when app quits"}); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	provider.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-1"})
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return len(s.Turns) == 1 && s.Turns[0].State == domain.TurnStateRunning
+	})
+
+	if err := h.svc.TerminateAll(ctx); err != nil {
+		t.Fatalf("TerminateAll: %v", err)
+	}
+
+	snapshot, err := h.st.LoadConversationSnapshot(ctx, h.ctrl.ConversationID())
+	if err != nil {
+		t.Fatalf("LoadConversationSnapshot: %v", err)
+	}
+	if len(snapshot.Turns) != 1 {
+		t.Fatalf("turns = %d, want 1", len(snapshot.Turns))
+	}
+	if snapshot.Turns[0].State != domain.TurnStateInterrupted {
+		t.Fatalf("turn state = %q, want %q (error=%q)", snapshot.Turns[0].State, domain.TurnStateInterrupted, snapshot.Turns[0].ErrorMessage)
+	}
+	if snapshot.Turns[0].ErrorMessage != "" {
+		t.Fatalf("error message = %q, want empty", snapshot.Turns[0].ErrorMessage)
 	}
 }
 
@@ -5944,14 +5996,26 @@ func TestMessageTypedAfterStopIsStillDelivered(t *testing.T) {
 	})
 
 	snapshot := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
-		return turnStateByText(t, s)["after stop"] == domain.TurnStateRunning
+		// The drain marks the turn running before it sends it to the provider.
+		return turnStateByText(t, s)["after stop"] == domain.TurnStateRunning &&
+			len(h.conv.sentTexts()) >= 2
 	})
 	states := turnStateByText(t, snapshot)
 	if states["before stop"] != domain.TurnStateInterrupted {
 		t.Errorf("pre-stop message = %q, want interrupted", states["before stop"])
 	}
-	if got := h.conv.sentTexts(); len(got) != 2 || got[1] != "after stop" {
-		t.Fatalf("provider received %v, want the post-stop message delivered", got)
+	// The turn reads running once its dispatch starts, a moment before the
+	// provider has the message: wait for the delivery itself.
+	delivered := func() bool {
+		got := h.conv.sentTexts()
+		return len(got) == 2 && got[1] == "after stop"
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for !delivered() && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !delivered() {
+		t.Fatalf("provider received %v, want the post-stop message delivered", h.conv.sentTexts())
 	}
 }
 

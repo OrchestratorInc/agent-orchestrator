@@ -2,9 +2,11 @@ package store_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -14,6 +16,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 )
 
@@ -29,7 +32,11 @@ var histClock = time.Date(2026, 8, 2, 10, 0, 0, 0, time.UTC)
 // conversationFixture seeds a project, a chat session and a conversation.
 func conversationFixture(t *testing.T) (*sqlite.Store, domain.SessionID, string) {
 	t.Helper()
-	s := newTestStore(t)
+	return conversationFixtureIn(t, newTestStore(t))
+}
+
+func conversationFixtureIn(t *testing.T, s *sqlite.Store) (*sqlite.Store, domain.SessionID, string) {
+	t.Helper()
 	ctx := context.Background()
 	seedProject(t, s, "hist")
 
@@ -1216,6 +1223,81 @@ func TestProjectConversationFreshContextRebindWritesResetBoundaryAtomically(t *t
 	}
 }
 
+func TestReplacementOrchestratorDoesNotInheritTheQueueHold(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "project-held")
+
+	firstRecord := sampleRecord("project-held")
+	firstRecord.Kind = domain.KindOrchestrator
+	firstRecord.Mode = domain.SessionModeChat
+	first, err := s.CreateSession(ctx, firstRecord)
+	if err != nil {
+		t.Fatalf("create first orchestrator: %v", err)
+	}
+	conversation, err := s.CreateConversation(ctx, "project-held-conversation", domain.ConversationScopeProject,
+		"project-held", first.ID, histClock)
+	if err != nil {
+		t.Fatalf("create project conversation: %v", err)
+	}
+	if _, err := s.AppendUserMessage(ctx, conversation.ID, first.ID, "gen-1", domain.ConversationMessage{
+		ID: "limited-message", Text: "finish this task", Origin: domain.MessageOriginHuman,
+	}, "limited-turn", histClock.Add(time.Second)); err != nil {
+		t.Fatalf("append limited prompt: %v", err)
+	}
+	if _, err := s.AppendUserMessage(ctx, conversation.ID, first.ID, "gen-1", domain.ConversationMessage{
+		ID: "late-message", Text: "one more thing", Origin: domain.MessageOriginHuman,
+	}, "late-turn", histClock.Add(time.Second)); err != nil {
+		t.Fatalf("append late prompt: %v", err)
+	}
+	if err := s.BindTurnToProvider(ctx, "late-turn", "provider-late", histClock.Add(time.Second)); err != nil {
+		t.Fatalf("start late prompt: %v", err)
+	}
+	const refusal = "You've hit your session limit · resets 12pm (Asia/Calcutta)"
+	if err := s.SettleTurnByID(ctx, "limited-turn", domain.TurnStateFailed, refusal, histClock.Add(2*time.Second)); err != nil {
+		t.Fatalf("settle limited prompt: %v", err)
+	}
+	if held, err := s.ConversationQueueHeld(ctx, conversation.ID, histClock); err != nil || !held {
+		t.Fatalf("queue held = %v, %v after the usage limit", held, err)
+	}
+	if _, err := s.CreateProjectConversationWithContextReset(ctx, "unused-same-owner", "project-held", first.ID,
+		domain.ConversationActivity{
+			ID: "same-owner-reset", Kind: domain.ActivityKindSystem, Status: domain.ActivityStatusCompleted,
+			Summary:        "Agent context reset.",
+			ProviderItemID: domain.ConversationContextResetProviderItemID(first.ID),
+		}, histClock.Add(2*time.Second)); err != nil {
+		t.Fatalf("rebind to the same orchestrator: %v", err)
+	}
+	if held, err := s.ConversationQueueHeld(ctx, conversation.ID, histClock); err != nil || !held {
+		t.Fatalf("queue held = %v, %v after the same orchestrator rebound", held, err)
+	}
+
+	secondRecord := sampleRecord("project-held")
+	secondRecord.Kind = domain.KindOrchestrator
+	secondRecord.Mode = domain.SessionModeChat
+	second, err := s.CreateSession(ctx, secondRecord)
+	if err != nil {
+		t.Fatalf("create replacement orchestrator: %v", err)
+	}
+	if _, err := s.CreateProjectConversationAdoptingQueue(ctx, "unused-held-conversation", "project-held", second.ID,
+		domain.ConversationActivity{
+			ID: "context-reset", Kind: domain.ActivityKindSystem, Status: domain.ActivityStatusCompleted,
+			Summary:        "Agent context reset.",
+			ProviderItemID: domain.ConversationContextResetProviderItemID(second.ID),
+		}, histClock.Add(3*time.Second)); err != nil {
+		t.Fatalf("rebind to replacement: %v", err)
+	}
+	if held, err := s.ConversationQueueHeld(ctx, conversation.ID, histClock); err != nil || held {
+		t.Fatalf("queue held = %v, %v after a replacement orchestrator took over", held, err)
+	}
+	if err := s.SettleTurnByID(ctx, "late-turn", domain.TurnStateFailed, refusal, histClock.Add(4*time.Second)); err != nil {
+		t.Fatalf("settle late prompt: %v", err)
+	}
+	if held, err := s.ConversationQueueHeld(ctx, conversation.ID, histClock); err != nil || held {
+		t.Fatalf("queue held = %v, %v after the replaced orchestrator's late usage limit", held, err)
+	}
+}
+
 func TestQueuedTurnPromotionReservationPreservesTheOtherQueueOrder(t *testing.T) {
 	s, session, conversation := conversationFixture(t)
 	ctx := context.Background()
@@ -1296,6 +1378,61 @@ func TestReorderQueuedTurns(t *testing.T) {
 	}
 	if next.TurnID != "queued-3" || next.Text != "third queued" {
 		t.Fatalf("queue head = %+v, want queued-3", next)
+	}
+}
+
+// A provider switch released done, b and c from a held queue, and done has already left
+// it. Moving c ahead of b, with an ordinary message first, must renumber b and c so the
+// timeline shows them in the order the new agent now answers them, after done.
+func TestReorderQueuedTurnsRenumbersTurnsASwitchReleased(t *testing.T) {
+	dataDir := t.TempDir()
+	s, session, conversation := conversationFixtureIn(t, sqlitetest.MustOpenAt(t, dataDir))
+	ctx := context.Background()
+	for i, turnID := range []string{"done", "b", "c", "ordinary"} {
+		created, err := s.AppendUserMessage(ctx, conversation, session, "gen-1",
+			domain.ConversationMessage{ID: turnID + "-message", Text: turnID, Origin: domain.MessageOriginHuman},
+			turnID, histClock.Add(time.Duration(i)*time.Second))
+		if err != nil || !created {
+			t.Fatalf("append %s: created=%v err=%v", turnID, created, err)
+		}
+	}
+	raw, err := sql.Open("sqlite", "file:"+filepath.Join(dataDir, "ao.db"))
+	if err != nil {
+		t.Fatalf("open raw sqlite: %v", err)
+	}
+	t.Cleanup(func() { _ = raw.Close() })
+	for turnID, rank := range map[string]int{"done": 1, "b": 2, "c": 3} {
+		if _, err := raw.ExecContext(ctx, `UPDATE conversation_turns SET released_after_sequence = 6, released_rank = ? WHERE id = ?`, rank, turnID); err != nil {
+			t.Fatalf("stamp %s: %v", turnID, err)
+		}
+	}
+	if _, err := raw.ExecContext(ctx, `UPDATE conversation_turns SET state = 'completed' WHERE id = 'done'`); err != nil {
+		t.Fatalf("dispatch done: %v", err)
+	}
+
+	if err := s.ReorderQueuedTurns(ctx, conversation, []string{"ordinary", "c", "b"}); err != nil {
+		t.Fatalf("reorder queued turns: %v", err)
+	}
+	ranks := map[string]sql.NullInt64{}
+	rows, err := raw.QueryContext(ctx, `SELECT id, released_rank FROM conversation_turns WHERE conversation_id = ?`, conversation)
+	if err != nil {
+		t.Fatalf("read ranks: %v", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var id string
+		var rank sql.NullInt64
+		if err := rows.Scan(&id, &rank); err != nil {
+			t.Fatalf("scan rank: %v", err)
+		}
+		ranks[id] = rank
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("read ranks: %v", err)
+	}
+	want := map[string]sql.NullInt64{"done": {Int64: 1, Valid: true}, "c": {Int64: 2, Valid: true}, "b": {Int64: 3, Valid: true}, "ordinary": {}}
+	if !reflect.DeepEqual(ranks, want) {
+		t.Fatalf("ranks after reorder = %v, want %v", ranks, want)
 	}
 }
 
@@ -1897,6 +2034,68 @@ func TestCleanupOwnedControllerWorkIsGenerationFenced(t *testing.T) {
 		t.Fatalf("owned CleanupOwnedControllerWork: owned=%v err=%v", owned, err)
 	}
 	assertCleanupState(domain.TurnStateFailed, domain.ActivityStatusFailed)
+}
+
+func TestCleanupOwnedControllerWorkForQuitIsGenerationFenced(t *testing.T) {
+	s, session, conversation := conversationFixture(t)
+	ctx := context.Background()
+	created, err := s.AppendUserMessage(ctx, conversation, session, "gen-1", domain.ConversationMessage{
+		ID: "quit-running-msg", Text: "running on quit", Origin: domain.MessageOriginHuman,
+		ClientMessageID: "quit-running-client",
+	}, "quit-running-turn", histClock)
+	if err != nil || !created {
+		t.Fatalf("AppendUserMessage(running): created=%v err=%v", created, err)
+	}
+	if err := s.BindTurnToProvider(ctx, "quit-running-turn", "quit-provider-turn", histClock); err != nil {
+		t.Fatalf("BindTurnToProvider: %v", err)
+	}
+	created, err = s.AppendUserMessage(ctx, conversation, session, "gen-1", domain.ConversationMessage{
+		ID: "quit-queued-msg", Text: "queued on quit", Origin: domain.MessageOriginHuman,
+		ClientMessageID: "quit-queued-client",
+	}, "quit-queued-turn", histClock.Add(time.Second))
+	if err != nil || !created {
+		t.Fatalf("AppendUserMessage(queued): created=%v err=%v", created, err)
+	}
+	created, err = s.AppendUserMessage(ctx, conversation, session, "gen-1", domain.ConversationMessage{
+		ID: "quit-reserved-msg", Text: "reserved steer on quit", Origin: domain.MessageOriginHuman,
+		ClientMessageID: "quit-reserved-client",
+	}, "quit-reserved-turn", histClock.Add(2*time.Second))
+	if err != nil || !created {
+		t.Fatalf("AppendUserMessage(reserved): created=%v err=%v", created, err)
+	}
+	if _, err := s.ReserveQueuedTurnForPromotion(ctx, conversation, "quit-reserved-turn", histClock.Add(3*time.Second)); err != nil {
+		t.Fatalf("ReserveQueuedTurnForPromotion: %v", err)
+	}
+
+	owned, err := s.CleanupOwnedControllerWorkForQuit(
+		ctx, session, conversation, "stale-generation", histClock.Add(time.Minute))
+	if err != nil || owned {
+		t.Fatalf("stale CleanupOwnedControllerWorkForQuit: owned=%v err=%v", owned, err)
+	}
+
+	owned, err = s.CleanupOwnedControllerWorkForQuit(
+		ctx, session, conversation, "gen-1", histClock.Add(2*time.Minute))
+	if err != nil || !owned {
+		t.Fatalf("owned CleanupOwnedControllerWorkForQuit: owned=%v err=%v", owned, err)
+	}
+
+	snapshot, err := s.LoadConversationSnapshot(ctx, conversation)
+	if err != nil {
+		t.Fatalf("LoadConversationSnapshot: %v", err)
+	}
+	turns := make(map[string]domain.ConversationTurn, len(snapshot.Turns))
+	for _, turn := range snapshot.Turns {
+		turns[turn.ID] = turn
+	}
+	if got := turns["quit-running-turn"]; got.State != domain.TurnStateInterrupted || got.ErrorMessage != "" {
+		t.Errorf("running turn = (%q, %q), want (%q, \"\")", got.State, got.ErrorMessage, domain.TurnStateInterrupted)
+	}
+	if got := turns["quit-queued-turn"]; got.State != domain.TurnStateCancelled || got.ErrorMessage != "" {
+		t.Errorf("queued turn = (%q, %q), want (%q, \"\")", got.State, got.ErrorMessage, domain.TurnStateCancelled)
+	}
+	if got := turns["quit-reserved-turn"]; got.State != domain.TurnStateInterrupted || got.ErrorMessage != "" {
+		t.Errorf("reserved turn = (%q, %q), want (%q, \"\")", got.State, got.ErrorMessage, domain.TurnStateInterrupted)
+	}
 }
 
 func TestSettleOrphanedTurnsFailsTurnlessCompaction(t *testing.T) {

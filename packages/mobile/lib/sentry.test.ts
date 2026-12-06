@@ -310,6 +310,56 @@ describe("mobile Sentry API context", () => {
 		expect(JSON.stringify(event)).not.toMatch(/Acme|Secret/);
 	});
 
+	// A poll that keeps failing must not send an event every tick: AO-MOBILE-6
+	// was one phone sending GET /sessions every 8 seconds. Same window as the
+	// desktop's API_ERROR_DEDUPE_MS.
+	it("sends one event per route, status, code and machine every 30 seconds", async () => {
+		vi.useFakeTimers();
+		try {
+			const sentry = await import("./sentry");
+			sentry.setMobileSentryConsent(true);
+			await sentry.initMobileSentry();
+			for (let tick = 0; tick < 4; tick += 1) {
+				sentry.captureMobileApiError("GET /api/v1/sessions", "http_5xx", 502, undefined, undefined, "host-a", "lan");
+				vi.advanceTimersByTime(8_000);
+			}
+			expect(sdk.captureMessage).toHaveBeenCalledTimes(1);
+			sentry.captureMobileApiError("GET /api/v1/sessions", "http_5xx", 500, undefined, undefined, "host-a", "lan");
+			sentry.captureMobileApiError("GET /api/v1/sessions", "http_5xx", 502, undefined, undefined, "host-b", "lan");
+			sentry.captureMobileApiError("GET /api/v1/sessions", "http_5xx", 502, "INTERNAL_ERROR", undefined, "host-a", "lan");
+			sentry.captureMobileApiError("GET /api/v1/sessions/:id/preview", "http_5xx", 502, undefined, undefined, "host-a", "lan");
+			expect(sdk.captureMessage).toHaveBeenCalledTimes(5);
+			vi.advanceTimersByTime(30_000);
+			sentry.captureMobileApiError("GET /api/v1/sessions", "http_5xx", 502, undefined, undefined, "host-a", "lan");
+			expect(sdk.captureMessage).toHaveBeenCalledTimes(6);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	// A 5xx with no daemon code came from whatever stood in front of the daemon;
+	// the status and route kind say which (Cloudflare 530, a proxy's 502, ...).
+	it("tags the HTTP status and the kind of route the request went over", async () => {
+		const sentry = await import("./sentry");
+		sentry.setMobileSentryConsent(true);
+		await sentry.initMobileSentry();
+		sentry.captureMobileApiError("GET /api/v1/sessions", "http_5xx", 530, undefined, undefined, "host-a", "tunnel");
+		const [message, hint] = sdk.captureMessage.mock.calls.at(-1) ?? [];
+		const event = await sentry.sanitizeMobileSentryEvent({ type: undefined, message, tags: hint?.tags });
+		expect(event?.tags).toMatchObject({ "ao.http_status": "530", "ao.transport": "tunnel" });
+	});
+
+	it("drops a status or route kind outside the known values", async () => {
+		const sentry = await import("./sentry");
+		sentry.setMobileSentryConsent(true);
+		await sentry.initMobileSentry();
+		sentry.captureMobileApiError("GET /api/v1/sessions", "http_5xx", 500, undefined, undefined, "host-a", "lan");
+		const [message, hint] = sdk.captureMessage.mock.calls.at(-1) ?? [];
+		const forged = await sentry.sanitizeMobileSentryEvent({ type: undefined, message, tags: { ...hint?.tags, "ao.http_status": "5000", "ao.transport": "my-home.example" } });
+		expect(forged?.tags).not.toHaveProperty("ao.http_status");
+		expect(forged?.tags).not.toHaveProperty("ao.transport");
+	});
+
 	it("tags the OTA update as dist and the version of the daemon that answered", async () => {
 		const id = "0198a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
 		const event = await apiEvent("GET /api/v1/sessions", (sentry) => {

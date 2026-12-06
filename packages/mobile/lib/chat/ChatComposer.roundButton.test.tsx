@@ -31,15 +31,17 @@ vi.mock("../icons", () => ({ Feather: "Feather" }));
 vi.mock("../haptics", () => ({ haptics: { tap: vi.fn(), select: vi.fn(), success: vi.fn(), error: vi.fn() } }));
 vi.mock("../ThemeProvider", () => ({ useTheme: () => ({}), useThemedStyles: (factory: (theme: object) => unknown) => factory({}) }));
 vi.mock("../voice/MicKey", () => ({ MicKey: "MicKey" }));
-vi.mock("../voice/useVoiceInput", () => ({ useVoiceInput: () => ({}) }));
+const voice = vi.hoisted(() => ({ current: {} as Record<string, unknown> }));
+vi.mock("../voice/useVoiceInput", () => ({ useVoiceInput: () => voice.current }));
 vi.mock("./chatSheetRegistry", () => ({ chatSheetRoute: vi.fn() }));
-vi.mock("./ChatAttachmentMenu", () => ({ ChatAttachmentMenu: "ChatAttachmentMenu" }));
+vi.mock("./ChatAttachmentMenu", () => ({ ChatAttachmentMenu: "ChatAttachmentMenu", ComposerMenuAnchor: ({ children }: { children?: unknown }) => children }));
 vi.mock("../ImageViewer", () => ({ ImageViewer: "ImageViewer" }));
 vi.mock("./useImagePaste", () => ({ useImagePaste: (handler: typeof paste.handler) => { paste.handler = handler; return () => {}; } }));
 vi.mock("./composer-glass", () => ({ ComposerGlass: "ComposerGlass", composerGlassSupported: false }));
 vi.mock("./ChatTurnSettingsControl", () => ({ ChatTurnSettingsControl: "ChatTurnSettingsControl" }));
 vi.mock("./RequestCard", () => ({ RequestCard: "RequestCard" }));
 vi.mock("../effort-slider", () => ({ EffortSliderOverlay: "EffortSliderOverlay" }));
+vi.mock("../pull-request-picker", () => ({ PullRequestPickerOverlay: "PullRequestPickerOverlay" }));
 vi.mock("./PRChip", () => ({ PRChipContent: "PRChipContent", prChipAccessibilityLabel: () => "Pull request" }));
 
 import type { ComponentProps } from "react";
@@ -52,7 +54,7 @@ const props = (turnState: "running" | "completed") => ({
 	onSend: vi.fn(async () => "send-id"), onSteer: vi.fn(), onAcknowledgeSend: vi.fn(async () => {}), onInterrupt: vi.fn(async () => {}),
 } as unknown as ComponentProps<typeof ChatComposer>);
 let renderer: ReactTestRenderer;
-afterEach(() => { if (renderer) act(() => renderer.unmount()); vi.clearAllMocks(); });
+afterEach(() => { if (renderer) act(() => renderer.unmount()); vi.clearAllMocks(); voice.current = {}; });
 
 const flatten = (style: unknown): Record<string, unknown> => Array.isArray(style) ? Object.assign({}, ...style.map(flatten)) : (style && typeof style === "object" ? style as Record<string, unknown> : {});
 const discOf = (label: string) => renderer.root.findByProps({ accessibilityLabel: label }).findByType("View" as never);
@@ -69,4 +71,34 @@ it("keeps the round button's disc unclipped as a turn ends and the stop face bec
 	await act(async () => { renderer.update(<ChatComposer {...props("completed")} />); });
 	expect(() => renderer.root.findByProps({ accessibilityLabel: "Stop turn" })).toThrow();
 	expect(flatten(discOf("Dictate a message").props.style).overflow).not.toBe("hidden");
+});
+
+// A failed send the composer holds (failedSendBanner) has no banner. When the
+// machine can't say whether it arrived, Send stays refused, so the composer's
+// own error line must offer Discard or the chat stays blocked.
+it("offers Discard on the composer's line for a failed send it holds", async () => {
+	const onDiscardHeldSend = vi.fn();
+	await act(async () => { renderer = create(<ChatComposer {...props("completed")} heldSendId="send-1" heldSendError="The connection dropped while sending." onDiscardHeldSend={onDiscardHeldSend} />); });
+	const texts = renderer.root.findAllByType("Text" as never).map((node) => [node.props.children].flat().join(""));
+	expect(texts).toContain("The connection dropped while sending. Send again to retry.");
+	await act(async () => { renderer.root.findByProps({ accessibilityLabel: "Discard the failed message" }).props.onPress(); });
+	expect(onDiscardHeldSend).toHaveBeenCalledWith("send-1");
+	await act(async () => { renderer.update(<ChatComposer {...props("completed")} onDiscardHeldSend={onDiscardHeldSend} />); });
+	expect(() => renderer.root.findByProps({ accessibilityLabel: "Discard the failed message" })).toThrow();
+});
+
+// Someone else took a shared session's composer mid-dictation: the stop button
+// went dead with the mic still open, until the person left the screen.
+it("keeps Stop dictating usable when the composer locks, and keeps a new dictation from starting", async () => {
+	const toggleLatched = vi.fn();
+	voice.current = { state: "recording", toggleLatched, subscribeLevel: () => () => {} };
+	await act(async () => { renderer = create(<ChatComposer {...props("completed")} lockedPlaceholder="Ann is writing…" />); });
+	const stop = renderer.root.findByProps({ accessibilityLabel: "Stop dictating" });
+	expect(stop.props.disabled).toBe(false);
+	act(() => stop.props.onPress());
+	expect(toggleLatched).toHaveBeenCalledTimes(1);
+
+	voice.current = { state: "idle", toggleLatched, subscribeLevel: () => () => {} };
+	await act(async () => { renderer.update(<ChatComposer {...props("completed")} lockedPlaceholder="Ann is writing…" />); });
+	expect(renderer.root.findByProps({ accessibilityLabel: "Dictate a message" }).props.disabled).toBe(true);
 });

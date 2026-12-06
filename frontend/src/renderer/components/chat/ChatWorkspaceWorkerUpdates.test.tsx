@@ -263,7 +263,7 @@ describe("orchestrator worker updates", () => {
 		expect(screen.queryByText("Terminated an agent")).not.toBeInTheDocument();
 	});
 
-	it("shows the termination of a worker that has already answered", async () => {
+	it("shows the kill of a worker that has already answered once, as its call", async () => {
 		const terminated = { ...spawnRecord("proj-288", "t3", 52), id: "ao-action:session.terminated:proj-288", summary: "Terminated an agent", detail: { action: "session.terminated", operationId: "proj-288:generation:0", targetSessionId: "proj-288" } };
 		renderOrchestrator([
 			automation("t1", 1, "Check usage."), spawnRecord(), startedReply,
@@ -273,7 +273,40 @@ describe("orchestrator worker updates", () => {
 		], vi.fn(), worker({ status: "terminated", isTerminated: true }));
 		expect(screen.queryByTestId("spawned-agent")).not.toBeInTheDocument();
 		await userEvent.click(screen.getAllByRole("button", { name: /^Worked for/ }).at(-1)!);
-		expect(await screen.findByRole("button", { name: /Terminated an agent/ })).toBeInTheDocument();
+		expect(await screen.findByText("Terminated")).toBeInTheDocument();
+		// The daemon's record of the same kill would only repeat the call.
+		expect(screen.queryByText("Terminated an agent")).not.toBeInTheDocument();
+	});
+
+	it("drops the record of a kill when a steer splits the turn between them", async () => {
+		const steer: ConversationActivity = {
+			kind: "activity", id: "steer-1", turnId: "t1", sequence: 11, revision: 0, activityKind: "system", status: "completed",
+			summary: "Steer", createdAt: at(1), detail: { event: "steer", text: "Also tidy up." },
+		};
+		const terminated: ConversationActivity = {
+			kind: "activity", id: "ao-action:session.terminated:proj-300", turnId: "t1", sequence: 12, revision: 0, activityKind: "ao_action",
+			status: "completed", summary: "Terminated an agent", createdAt: at(1),
+			detail: { action: "session.terminated", operationId: "proj-300:generation:0", targetSessionId: "proj-300" },
+		};
+		renderOrchestrator([automation("t1", 1, "Stop the audit."), command("t1", 1, "ao session kill proj-300"), steer, terminated, { ...reply("t1", 1, "Stopped it."), sequence: 13 }]);
+		for (const row of screen.getAllByRole("button", { name: /^Worked for/ })) await userEvent.click(row);
+		expect(await screen.findByText("Terminated")).toBeInTheDocument();
+		expect(screen.queryByText("Terminated an agent")).not.toBeInTheDocument();
+	});
+
+	it("shows a termination no call in the turn made as a bare row, with only its session link", async () => {
+		const terminated: ConversationActivity = {
+			kind: "activity", id: "ao-action:session.terminated:proj-300", turnId: "t1", sequence: 12, revision: 0, activityKind: "ao_action",
+			status: "completed", summary: "Terminated an agent", createdAt: at(1),
+			detail: { action: "session.terminated", operationId: "proj-300:generation:0", targetSessionId: "proj-300", displayName: "Audit usage", harness: "claude-code", href: "ao://sessions/proj/proj-300" },
+		};
+		renderOrchestrator([automation("t1", 1, "Stop the audit."), command("t1", 1, "ao session ls"), terminated, { ...reply("t1", 1, "Stopped it."), sequence: 13 }]);
+		await userEvent.click(screen.getByRole("button", { name: /^Worked for/ }));
+		await userEvent.click(await screen.findByRole("button", { name: /^Ran 1 tool call/ }));
+		const row = await screen.findByRole("button", { name: /^Terminated an agent,/ });
+		expect(row).not.toHaveAttribute("aria-expanded");
+		expect(screen.queryByText("claude-code")).not.toBeInTheDocument();
+		expect(screen.getByRole("link", { name: "Open session" })).toBeInTheDocument();
 	});
 
 	it("keeps a termination of a worker this chat did not spawn, and a failed one", () => {
@@ -1375,6 +1408,61 @@ describe("messages an outside tool relayed", () => {
 		]);
 
 		expect(screen.getByTestId("agent-message")).toHaveTextContent("Grok BotStop that.");
+	});
+
+	it("keeps the image on a steer it sent", () => {
+		renderOrchestrator([
+			{ ...automation("t1", 0, "List the open PRs."), origin: "human" },
+			{
+				kind: "activity", id: "t1-steer", turnId: "t1", sequence: 12, revision: 0, activityKind: "system", status: "completed", summary: "Look at this.", createdAt: at(1),
+				detail: { event: "steer", text: "Look at this.", origin: "human", senderDisplayName: "Grok Bot", content: [{ type: "image", mimeType: "image/png", data: "eA==" }] },
+			},
+			reply("t1", 2, "Looked."),
+		]);
+
+		expect(screen.getByTestId("agent-message")).toHaveTextContent("Grok BotLook at this.");
+		expect(screen.getByAltText("Steered attachment 1")).toBeInTheDocument();
+	});
+
+	it("names the sender of a steered command that has no text prefix", () => {
+		renderOrchestrator([
+			{ ...automation("t1", 0, "List the open PRs."), origin: "human" },
+			{
+				kind: "activity", id: "t1-steer", turnId: "t1", sequence: 12, revision: 0, activityKind: "system", status: "completed", summary: "/compact", createdAt: at(1),
+				detail: { event: "steer", text: "/compact", origin: "automation", senderDisplayName: "Grok Bot" },
+			},
+			reply("t1", 2, "Compacted."),
+		]);
+
+		expect(screen.getByTestId("agent-message")).toHaveTextContent("Grok Bot/compact");
+	});
+
+	it("names an agent ao send noted by its harness id, with that agent's logo", () => {
+		renderOrchestrator([automation("t1", 1, "[via codex on Air] Ship it."), reply("t1", 2, "Shipped.")]);
+
+		const message = screen.getByTestId("agent-message");
+		expect(message).toHaveTextContent("Codex on AirShip it.");
+		expect(message.querySelector("img")).not.toBeNull();
+	});
+
+	it("reads the sender name AO stored, with or without the prefix", () => {
+		renderOrchestrator([
+			{ ...automation("t1", 1, "[via ao send on mac-pro] Ship it."), senderDisplayName: "claude-code on mac-pro" },
+			reply("t1", 2, "Shipped."),
+			{ ...automation("t2", 3, "/compact"), origin: "human", senderDisplayName: "ao send on mac-pro" },
+			reply("t2", 4, "Compacted."),
+		]);
+
+		const [named, slash] = screen.getAllByTestId("agent-message");
+		expect(named).toHaveTextContent("Claude Code on mac-proShip it.");
+		expect(slash).toHaveTextContent("Terminal on mac-pro/compact");
+		expect(slash!.querySelector("img")).toBeNull();
+	});
+
+	it("leaves a named AO Cloud automation to its own row", () => {
+		renderOrchestrator([{ ...automation("t1", 1, ask), senderLabel: "Orchestrator", senderDisplayName: "Orchestrator" }, reply("t1", 2, "Ok.")], vi.fn(), [], "worker");
+
+		expect(screen.queryByTestId("agent-message")).not.toBeInTheDocument();
 	});
 
 	it("keeps a message an AO session sent as that session's, whatever its text says", () => {

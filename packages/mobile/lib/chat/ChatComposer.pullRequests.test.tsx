@@ -1,5 +1,5 @@
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ComponentProps } from "react";
 import { Keyboard, TextInput } from "react-native";
 
@@ -37,7 +37,7 @@ vi.mock("../ThemeProvider", () => ({ useTheme: () => ({}), useThemedStyles: (fac
 vi.mock("../voice/MicKey", () => ({ MicKey: "MicKey" }));
 vi.mock("../voice/useVoiceInput", () => ({ useVoiceInput: () => ({}) }));
 vi.mock("./chatSheetRegistry", () => ({ chatSheetRoute: vi.fn() }));
-vi.mock("./ChatAttachmentMenu", () => ({ ChatAttachmentMenu: "ChatAttachmentMenu" }));
+vi.mock("./ChatAttachmentMenu", () => ({ ChatAttachmentMenu: "ChatAttachmentMenu", ComposerMenuAnchor: ({ children }: { children?: unknown }) => children }));
 vi.mock("../ImageViewer", () => ({ ImageViewer: "ImageViewer" }));
 vi.mock("./useImagePaste", () => ({ useImagePaste: (handler: typeof paste.handler) => { paste.handler = handler; return () => {}; } }));
 vi.mock("./composer-glass", () => ({ ComposerGlass: "ComposerGlass", composerGlassSupported: false }));
@@ -177,4 +177,24 @@ it("says the others to a screen reader", async () => {
 it("shows no chip without pull requests", async () => {
 	await render({});
 	expect(renderer.root.findAll((n) => typeof n.props.accessibilityLabel === "string" && n.props.accessibilityLabel.startsWith("Pull request "))).toHaveLength(0);
+});
+
+// A shared session's people sit with the session's other chips, not in the header.
+describe("the people chip", () => {
+	const peopleChip = () => renderer.root.findAll((n) => n.props.accessibilityHint === "Lists who has this session open" && typeof n.props.onPress === "function");
+
+	it("draws who else is here first, before the PR chip, and a tap lists them", async () => {
+		const onPress = vi.fn();
+		await render({ pullRequests: model(pr(9129, "open")), presence: { accessibilityLabel: "People in this session: Ana Patel, Me (you)", onPress, content: "Circles" } });
+		const chips = renderer.root.findAll((n) => typeof n.props.accessibilityHint === "string" && typeof n.props.onPress === "function" && n.props.accessibilityRole === "button");
+		expect(chips.map((n) => n.props.accessibilityHint).slice(0, 2)).toEqual(["Lists who has this session open", "Opens the pull request review"]);
+		expect(peopleChip()[0].props.accessibilityLabel).toBe("People in this session: Ana Patel, Me (you)");
+		act(() => peopleChip()[0].props.onPress());
+		expect(onPress).toHaveBeenCalledTimes(1);
+	});
+
+	it("draws no chip while nobody else is here", async () => {
+		await render({ pullRequests: model(pr(9129, "open")) });
+		expect(peopleChip()).toHaveLength(0);
+	});
 });
