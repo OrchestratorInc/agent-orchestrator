@@ -9,12 +9,12 @@ import { workspaceQueryKey, useWorkspaceQuery } from "../../hooks/useWorkspaceQu
 import { buildRankedAgentOptions, DEFAULT_AGENT_PRIORITY_RANK, isReadyAgent } from "../../lib/agent-select-options";
 import { apiClient, apiErrorCode } from "../../lib/api-client";
 import { writeChatComposerText } from "../../lib/chat-drafts";
-import { closeIntroChat, getIntroChat, noteIntroChatMounted, setIntroChatHighlightHandler, updateIntroChat, useIntroChat } from "../../lib/intro-chat";
+import { closeIntroChat, getIntroChat, INTRO_CHAT_DRAFT_ID as DRAFT_ID, INTRO_CHAT_DRAFT_SCOPE as DRAFT_SCOPE, noteIntroChatMounted, setIntroChatHighlightHandler, updateIntroChat, useIntroChat } from "../../lib/intro-chat";
 import { recordOnboardingProblem } from "../../lib/onboarding-experiment";
 import { typedLengthBucket } from "../../lib/onboarding-telemetry-schema";
 import { reportOnboardingStep } from "../../lib/onboarding-telemetry";
 import { readProjectDefaults } from "../../lib/project-defaults";
-import { spawnOrchestrator } from "../../lib/spawn-orchestrator";
+import { isChatPreflightCode, spawnOrchestrator } from "../../lib/spawn-orchestrator";
 import { captureRendererEvent } from "../../lib/telemetry";
 import { useUiStore } from "../../stores/ui-store";
 import type { ConversationItem, ConversationSnapshot } from "../../types/conversation";
@@ -22,7 +22,7 @@ import { CLOUD_PROJECT_KIND, STANDALONE_PROJECT_KIND } from "../../types/workspa
 import { ChatWorkspace } from "../chat/ChatWorkspace";
 import { startingConversationSnapshot } from "../chat/OrchestratorStartingChat";
 import { SessionChatSurface } from "../chat/SessionChatSurface";
-import { setFunnelEntry } from "./FirstTaskFunnel";
+import { openAddProjectForFunnel, setFunnelEntry } from "./FirstTaskFunnel";
 
 // The chat-first onboarding test's chat (docs/onboarding.md): Home after setup,
 // for installs in the `chat` variant, drawn with the app's own chat. Before
@@ -34,8 +34,6 @@ import { setFunnelEntry } from "./FirstTaskFunnel";
 // (`ao app highlight`) when it suggests starting.
 
 type Harness = components["schemas"]["SpawnSessionRequest"]["harness"];
-const DRAFT_ID = "intro-chat";
-const DRAFT_SCOPE = { sessionId: DRAFT_ID, incarnation: DRAFT_ID };
 
 export function IntroChat() {
 	const { t } = useTranslation();
@@ -57,10 +55,9 @@ export function IntroChat() {
 	// Remounts the chat box so it reads a question put back after a failed start.
 	const [composerKey, setComposerKey] = useState(0);
 
-	// The chat box starts with a question to send, written before it mounts so it reads it.
-	useState(() => {
-		if (getIntroChat().messagesSent === 0) writeChatComposerText(DRAFT_SCOPE, t("introChat.prefill"));
-	});
+	// One request id per question, kept when a start may have reached the daemon
+	// (no answer came back), so sending it again cannot start a second agent.
+	const pendingStart = useRef<{ text: string; id: string } | null>(null);
 	useEffect(() => noteIntroChatMounted(), []);
 	// A click on the add-project button the chat (or its agent) outlined starts the first project from the chat.
 	useEffect(() => {
@@ -124,6 +121,12 @@ export function IntroChat() {
 		// The agent did not start: the message goes back into the chat box to send again.
 		const fail = (errorCode: string) => {
 			void captureRendererEvent("ao.onboarding.chat_reply_failed", { error_code: errorCode, harness: agent, duration_ms: Date.now() - started });
+			// The agent picked in setup cannot run a chat, and would refuse every retry: the old landing.
+			if (isChatPreflightCode(errorCode)) {
+				closeIntroChat();
+				openAddProjectForFunnel();
+				return;
+			}
 			updateIntroChat({ starting: undefined });
 			writeChatComposerText(DRAFT_SCOPE, text);
 			setComposerKey((key) => key + 1);
@@ -131,12 +134,14 @@ export function IntroChat() {
 		};
 		let sessionId: string | undefined;
 		let errorCode: string | undefined;
+		if (pendingStart.current?.text !== text) pendingStart.current = { text, id: crypto.randomUUID() };
 		try {
 			const { data, error } = await apiClient.POST("/api/v1/sessions", {
 				body: {
 					kind: "worker",
 					mode: "chat",
 					requestedOutput: "onboarding",
+					clientRequestId: pendingStart.current.id,
 					displayName: t("introChat.sessionName"),
 					prompt: text,
 					...(agent ? { harness: agent as Harness } : {}),
@@ -144,6 +149,8 @@ export function IntroChat() {
 			});
 			sessionId = data?.session.id;
 			if (error || !sessionId) errorCode = apiErrorCode(error) ?? "SPAWN_FAILED";
+			// The daemon answered: the next send is a new request.
+			pendingStart.current = null;
 		} catch {
 			errorCode = "SPAWN_FAILED";
 		}

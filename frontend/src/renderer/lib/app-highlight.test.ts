@@ -46,9 +46,16 @@ describe("ao app highlight in the renderer", () => {
 		expect(highlight("add-project", "Click here to add a project", "ao-1")).toBe("shown");
 		const layer = document.querySelector("[data-ao-highlight]");
 		expect(layer?.textContent).toBe("Click here to add a project");
-		button.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+		button.dispatchEvent(new Event("click", { bubbles: true }));
 		expect(document.querySelector("[data-ao-highlight]")).toBeNull();
 		expect(capture).toHaveBeenLastCalledWith("ao.app.highlight_shown", { target: "add-project", source: "session", outcome: "clicked" });
+	});
+
+	it("keeps the current outline when the next target is not on screen", () => {
+		mark("add-project");
+		expect(highlight("add-project", "", "ao-1")).toBe("shown");
+		expect(highlight("settings-agents", "", "ao-1")).toBe("not_visible");
+		expect(document.querySelector('[data-ao-highlight="add-project"]')).not.toBeNull();
 	});
 
 	it("times out after 10 seconds, and names the onboarding chat as its source", () => {

@@ -71,7 +71,8 @@ To change what the agent says, edit the Markdown and rebuild the daemon.
 `onboarding_prompt_test.go` checks the guide reaches the prompt.
 
 The agent may run only `ao project add`, `git clone` into `~/code`, and
-`ao app highlight`, after the person confirms the folder. A project it adds
+`ao app highlight`. It runs `ao project add` and `git clone` only after the
+person confirms the folder. A project it adds
 ends the chat, and the app starts that project's orchestrator and opens it.
 
 ## `ao app highlight`

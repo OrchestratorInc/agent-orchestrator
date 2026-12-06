@@ -8,7 +8,8 @@ vi.mock("../../lib/telemetry", async (importOriginal) => ({
 	captureRendererEvent: capture,
 	captureRendererEventOnUnload: vi.fn(() => true),
 }));
-vi.mock("../../lib/api-client", () => ({ apiClient: { POST: vi.fn(), GET: vi.fn() }, apiErrorCode: () => undefined }));
+const errorCode = vi.hoisted(() => ({ value: undefined as string | undefined }));
+vi.mock("../../lib/api-client", () => ({ apiClient: { POST: vi.fn(), GET: vi.fn() }, apiErrorCode: () => errorCode.value }));
 const highlight = vi.hoisted(() => vi.fn((_target: string, _note: string, _session: string, _opts?: unknown) => "shown"));
 vi.mock("../../lib/app-highlight", () => ({ showAppHighlight: highlight }));
 type Project = { id: string; kind: string; name: string; path: string; sessions: Array<{ id: string }> };
@@ -21,7 +22,10 @@ const navigate = vi.hoisted(() => vi.fn(async () => undefined));
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate }));
 vi.mock("@tanstack/react-query", () => ({ useQueryClient: () => ({ invalidateQueries: vi.fn(async () => undefined) }) }));
 vi.mock("../../lib/project-defaults", () => ({ readProjectDefaults: () => ({ workerAgent: "claude-code" }) }));
-vi.mock("../../lib/spawn-orchestrator", () => ({ spawnOrchestrator: vi.fn(async () => "app-orchestrator-1") }));
+vi.mock("../../lib/spawn-orchestrator", () => ({
+	spawnOrchestrator: vi.fn(async () => "app-orchestrator-1"),
+	isChatPreflightCode: (code?: string) => code === "SESSION_MODE_UNSUPPORTED",
+}));
 // The app's own chat surfaces: stubs that draw what the onboarding chat hands them.
 type Item = { role: string; text: string };
 vi.mock("../chat/ChatWorkspace", () => ({
@@ -45,7 +49,7 @@ vi.mock("../chat/OrchestratorStartingChat", () => ({ startingConversationSnapsho
 
 import { apiClient } from "../../lib/api-client";
 import { readChatSessionDraft } from "../../lib/chat-drafts";
-import { closeIntroChat, getIntroChat, noteIntroChatHighlightClicked, openIntroChat } from "../../lib/intro-chat";
+import { closeIntroChat, getIntroChat, noteIntroChatFollowUp, noteIntroChatHighlightClicked, openIntroChat, updateIntroChat } from "../../lib/intro-chat";
 import { resetOnboardingExperimentMemory } from "../../lib/onboarding-experiment";
 import { spawnOrchestrator } from "../../lib/spawn-orchestrator";
 import { useUiStore } from "../../stores/ui-store";
@@ -62,6 +66,7 @@ const pointedAt = async () => {
 
 beforeEach(() => {
 	vi.clearAllMocks();
+	errorCode.value = undefined;
 	window.localStorage.clear();
 	resetOnboardingExperimentMemory();
 	workspaces.data = [];
@@ -122,6 +127,34 @@ describe("IntroChat", () => {
 		expect(getIntroChat().starting).toBeUndefined();
 		expect(await pointedAt()).toEqual([]);
 		expect(apiClient.GET).not.toHaveBeenCalled();
+	});
+
+	it("lands on Add Project when the agent picked in setup cannot run a chat", async () => {
+		errorCode.value = "SESSION_MODE_UNSUPPORTED";
+		vi.mocked(apiClient.POST).mockResolvedValue({ data: undefined, error: { error: {} } } as never);
+		render(<IntroChat />);
+		fireEvent.click(screen.getByRole("button", { name: "Send typed" }));
+		await vi.waitFor(() => expect(getIntroChat().open).toBe(false));
+		expect(useUiStore.getState().createProjectNonce).toBe(1);
+	});
+
+	it("sends the same request id again when a start got no answer", async () => {
+		vi.mocked(apiClient.POST).mockRejectedValueOnce(new Error("network")).mockResolvedValue({ data: { session: { id: "ao-9" } }, error: undefined } as never);
+		render(<IntroChat />);
+		fireEvent.click(screen.getByRole("button", { name: "Send typed" }));
+		await vi.waitFor(() => expect(getIntroChat().starting).toBeUndefined());
+		fireEvent.click(screen.getByRole("button", { name: "Send typed" }));
+		await vi.waitFor(() => expect(getIntroChat().sessionId).toBe("ao-9"));
+		const ids = vi.mocked(apiClient.POST).mock.calls.map((call) => (call[1] as unknown as { body: { clientRequestId: string } }).body.clientRequestId);
+		expect(ids[0]).toBeTruthy();
+		expect(ids[1]).toBe(ids[0]);
+	});
+
+	it("counts a follow-up to the onboarding agent's chat", () => {
+		updateIntroChat({ sessionId: "ao-9", messagesSent: 1 });
+		noteIntroChatFollowUp("other");
+		noteIntroChatFollowUp("ao-9");
+		expect(sent("ao.onboarding.chat_message_sent")).toEqual([{ message_index: 2 }]);
 	});
 
 	it("opens the orchestrator of a project the agent added", async () => {

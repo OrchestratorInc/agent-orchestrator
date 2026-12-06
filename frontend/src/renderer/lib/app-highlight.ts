@@ -45,12 +45,13 @@ function report(target: AppHighlightTarget, chat: boolean, outcome: Outcome) {
 
 export function showAppHighlight(target: AppHighlightTarget, note: string, sessionId: string, { fromChat = false }: { fromChat?: boolean } = {}): AppHighlightReply {
 	const chat = fromIntroChat(sessionId, fromChat);
-	active?.end("timed_out");
 	const element = visibleTarget(target);
+	// A target that is not on screen leaves the current highlight as it is.
 	if (!element) {
 		report(target, chat, "not_visible");
 		return "not_visible";
 	}
+	active?.end("timed_out");
 	const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
 	const layer = document.createElement("div");
 	layer.setAttribute("aria-hidden", "true");
@@ -112,6 +113,7 @@ export function showAppHighlight(target: AppHighlightTarget, note: string, sessi
 	// The pulse is a loop on opacity only (DESIGN.md, Motion), and none under reduced motion.
 	const pulse = reduceMotion ? undefined : ring.animate?.([{ opacity: 1 }, { opacity: 0.35 }, { opacity: 1 }], { duration: 1200, iterations: Infinity });
 
+	// `click`, not `pointerdown`: a keyboard activation is a click too.
 	const onPointer = (event: Event) => {
 		if (event.target instanceof Node && element.contains(event.target)) end("clicked");
 	};
@@ -120,14 +122,14 @@ export function showAppHighlight(target: AppHighlightTarget, note: string, sessi
 		if (active?.end !== end) return;
 		active = null;
 		window.clearTimeout(timer);
-		document.removeEventListener("pointerdown", onPointer, true);
+		document.removeEventListener("click", onPointer, true);
 		window.removeEventListener("scroll", place, { capture: true });
 		window.removeEventListener("resize", place);
 		pulse?.cancel();
 		layer.remove();
 		report(target, chat, outcome);
 	};
-	document.addEventListener("pointerdown", onPointer, true);
+	document.addEventListener("click", onPointer, true);
 	active = { end };
 	return "shown";
 }

@@ -113,6 +113,7 @@ import {
 } from "../../lib/chat-drafts";
 import { purgeFileAttachments, purgeFileAttachmentsForSession } from "../../hooks/useFileAttachments";
 import { setChatDraftBoundary } from "../../lib/chat-draft-boundary";
+import { noteIntroChatFollowUp } from "../../lib/intro-chat";
 import { sameContent, useStableList } from "../../lib/stable-list";
 import { revealSelectedTab, useTabScrollEdges } from "../../hooks/useTabScrollEdges";
 import { useSidebarChromeClearanceRef } from "../../hooks/useSidebarChromeGeometry";
@@ -1827,6 +1828,8 @@ function ChatWorkspaceContent({
 			if (!acceptedClientMessageIds.has(id)) continue;
 			awaited.delete(id);
 			arrived = true;
+			// A follow-up to the onboarding chat's agent is counted by that chat.
+			if (session?.requestedOutput === "onboarding") noteIntroChatFollowUp(session.id);
 		}
 		// The onboarding chat's agent answers questions about Orchestrator; a
 		// message to it is not the person's first task.

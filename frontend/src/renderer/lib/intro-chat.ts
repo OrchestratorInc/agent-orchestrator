@@ -1,4 +1,7 @@
 import { useSyncExternalStore } from "react";
+import { appI18n } from "../i18n/instance";
+import { writeChatComposerText } from "./chat-drafts";
+import { captureRendererEvent } from "./telemetry";
 
 // The chat-first onboarding's chat (components/onboarding/IntroChat.tsx), shown
 // on Home once setup finishes for installs in the `chat` variant. Its
@@ -97,8 +100,22 @@ export function takeEarlierLaunchQuitIntroChat(): boolean {
 	return quit;
 }
 
+/** The draft of the chat box before the agent starts (IntroChat). */
+export const INTRO_CHAT_DRAFT_ID = "intro-chat";
+export const INTRO_CHAT_DRAFT_SCOPE = { sessionId: INTRO_CHAT_DRAFT_ID, incarnation: INTRO_CHAT_DRAFT_ID };
+
+/** A follow-up the onboarding agent's chat accepted (ChatWorkspace). */
+export function noteIntroChatFollowUp(sessionId: string) {
+	if (!state.open || state.sessionId !== sessionId) return;
+	const index = state.messagesSent + 1;
+	updateIntroChat({ messagesSent: index });
+	void captureRendererEvent("ao.onboarding.chat_message_sent", { message_index: index });
+}
+
 export function openIntroChat(now = Date.now()) {
 	state = { ...closed, open: true, openedAt: now };
+	// Once, when the chat opens: an edited question survives Home remounting.
+	writeChatComposerText(INTRO_CHAT_DRAFT_SCOPE, appI18n.t("introChat.prefill"));
 	try {
 		window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ launch: LAUNCH_ID }));
 	} catch {
