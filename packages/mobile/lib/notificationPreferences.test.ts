@@ -54,7 +54,7 @@ describe("notification preferences", () => {
 		expect(next.notificationPreferences()).toEqual({ mutedKinds: ["other"], mutedHosts: ["orchestrator-cloud"] });
 	});
 
-	it("lets a change made while loading stand over the saved choice", async () => {
+	it("adds a change made while loading to the saved choice", async () => {
 		storage.items.set("ao.notificationPreferences", JSON.stringify({ mutedKinds: ["pr_closed"], mutedHosts: [] }));
 		let open!: () => void;
 		storage.gate = new Promise((resolve) => { open = resolve; });
@@ -63,7 +63,22 @@ describe("notification preferences", () => {
 		store.setKindMuted("needs_input", true);
 		open();
 		await loading;
-		expect(store.notificationPreferences().mutedKinds).toEqual(["needs_input"]);
+		expect(store.notificationPreferences().mutedKinds).toEqual(["pr_closed", "needs_input"]);
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(JSON.parse(storage.items.get("ao.notificationPreferences")!)).toEqual({ mutedKinds: ["pr_closed", "needs_input"], mutedHosts: [] });
+	});
+
+	it("lets a change made while loading undo part of the saved choice", async () => {
+		storage.items.set("ao.notificationPreferences", JSON.stringify({ mutedKinds: ["pr_closed"], mutedHosts: ["h_a"] }));
+		let open!: () => void;
+		storage.gate = new Promise((resolve) => { open = resolve; });
+		const store = await freshStore();
+		const loading = store.loadNotificationPreferences();
+		store.setHostMuted("h_a", true);
+		store.setHostMuted("h_a", false);
+		open();
+		await loading;
+		expect(store.notificationPreferences()).toEqual({ mutedKinds: ["pr_closed"], mutedHosts: [] });
 	});
 
 	it("reads anything unreadable as nothing muted", async () => {

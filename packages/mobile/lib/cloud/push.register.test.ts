@@ -71,16 +71,19 @@ it("tries a choice Cloud didn't take again until it does", async () => {
 	expect(waits).toEqual([5, 15]);
 });
 
-it("stops trying once cancelled, or when the delays run out", async () => {
+it("keeps trying at the last delay while Cloud keeps failing, and stops once cancelled", async () => {
 	const failed: CloudPushResult = { ok: false, reason: "failed" };
-	let cancelled = false;
-	const register = vi.fn(async () => failed);
-	await registerCloudPushUntilTaken(register, { cancelled: () => cancelled, delays: [5, 5, 5], wait: async () => { cancelled = true; } });
-	expect(register).toHaveBeenCalledTimes(1);
+	let calls = 0;
+	const waits: number[] = [];
+	const register = vi.fn(async () => { calls++; return failed; });
+	await registerCloudPushUntilTaken(register, { cancelled: () => calls >= 6, delays: [5, 15, 60], wait: async (ms) => { waits.push(ms); } });
+	expect(register).toHaveBeenCalledTimes(6);
+	expect(waits).toEqual([5, 15, 60, 60, 60]);
 
-	const again = vi.fn(async () => failed);
-	await expect(registerCloudPushUntilTaken(again, { cancelled: () => false, delays: [1, 1], wait: async () => {} })).resolves.toEqual(failed);
-	expect(again).toHaveBeenCalledTimes(3);
+	let cancelled = false;
+	const once = vi.fn(async () => failed);
+	await registerCloudPushUntilTaken(once, { cancelled: () => cancelled, delays: [5], wait: async () => { cancelled = true; } });
+	expect(once).toHaveBeenCalledTimes(1);
 });
 
 it("does not retry what can't be fixed by trying again", async () => {

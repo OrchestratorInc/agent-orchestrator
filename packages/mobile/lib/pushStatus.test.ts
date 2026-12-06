@@ -4,6 +4,7 @@ import {
 	describePushToggle,
 	describeRegisterFailure,
 	hasServer,
+	notificationsRowKind,
 	type PushStatus,
 } from "./pushStatus";
 
@@ -167,5 +168,29 @@ describe("describeRegisterFailure", () => {
 			expect(title.length).toBeGreaterThan(0);
 			expect(message.length).toBeGreaterThan(0);
 		}
+	});
+});
+
+describe("notificationsRowKind", () => {
+	const on = { value: true, disabled: false };
+	const off = { value: false, disabled: false };
+	const unavailable = { value: false, disabled: true };
+	const row = (toggle: { value: boolean; disabled: boolean }, extra: Partial<{ pending: boolean | null; cloudOnly: boolean; supported: boolean }> = {}) =>
+		notificationsRowKind({ toggle, pending: null, cloudOnly: false, supported: true, ...extra });
+
+	it("opens what notifications cover while on, and is the switch while off", () => {
+		expect(row(on)).toBe("link");
+		expect(row(off)).toBe("toggle");
+		expect(row(on, { pending: false })).toBe("toggle");
+	});
+
+	it("hides while checking or with nothing paired", () => {
+		expect(row(unavailable)).toBe("hidden");
+		expect(row(unavailable, { supported: false })).toBe("hidden");
+	});
+
+	it("still opens Settings › Notifications for an account signed in to Cloud alone", () => {
+		expect(row(unavailable, { cloudOnly: true })).toBe("link");
+		expect(row(unavailable, { cloudOnly: true, supported: false })).toBe("hidden");
 	});
 });

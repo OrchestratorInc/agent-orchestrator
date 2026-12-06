@@ -369,6 +369,39 @@ describe("CloudProvider", () => {
 		}
 	});
 
+	// Muting Cloud starts another registration behind the one still out; that
+	// one was sent, so sign-out still waits for it before removing the device.
+	it("waits for an earlier sent registration when Cloud was muted after it", async () => {
+		const { setHostMuted, resetNotificationPreferencesForTests } = await import("../notificationPreferences");
+		const order: string[] = [];
+		let calls = 0;
+		fixtures.register.mockImplementation((_client: unknown, options: { sending?: () => void }) => {
+			calls++;
+			if (calls > 1) return Promise.resolve({ ok: false, reason: "unavailable" });
+			return new Promise((resolve) => {
+				options.sending?.();
+				setTimeout(() => { order.push("registered"); resolve({ ok: true }); }, 8_000);
+			});
+		});
+		fixtures.unregister.mockImplementation(async () => { order.push("removed"); return true; });
+		vi.useFakeTimers();
+		try {
+			await mount();
+			await act(async () => { setHostMuted("orchestrator-cloud", true); await flush(); });
+			let done = false;
+			void latest!.signOut().then(() => { done = true; });
+			await act(async () => { await vi.advanceTimersByTimeAsync(6_000); });
+			expect(order).toEqual([]);
+			expect(done).toBe(false);
+			await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
+			expect(order).toEqual(["registered", "removed"]);
+			expect(done).toBe(true);
+		} finally {
+			vi.useRealTimers();
+			resetNotificationPreferencesForTests();
+		}
+	});
+
 	// Unsent Cloud drafts outlive a restart, but not the account that wrote them.
 	it("forgets Cloud drafts when the account signs out or changes, not when the app opens", async () => {
 		await mount();

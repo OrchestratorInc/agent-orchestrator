@@ -156,12 +156,15 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 	const orgRef = useRef<CloudOrganization | null>(null);
 	orgRef.current = org;
 	const resolveRef = useRef<() => Promise<void>>(async () => {});
-	// The push registration a connect started, unawaited. Sign-out starts no
-	// other, stops one still waiting for its token (`cancelled`), and lets one
-	// already sent (`pushSent`) land before removing it, so a late PUT can't
-	// register the phone again after its removal.
-	const pushRegistration = useRef<Promise<unknown>>(Promise.resolve());
-	const pushSent = useRef({ sent: false });
+	// Cloud push registrations run one at a time, in the order they started
+	// (`pushQueue`), so a removal can't overtake an earlier PUT. Sign-out starts
+	// no other, stops one still waiting for its token (`cancelled`), and lets
+	// every one already sent (`pushAttempts` with `sent`) land before removing
+	// the device, so a late PUT can't register the phone again after its removal.
+	const pushQueue = useRef<Promise<unknown>>(Promise.resolve());
+	const pushAttempts = useRef(new Set<{ done: Promise<unknown>; sent: boolean }>());
+	// The registration retrying now; a newer one, an unmount or sign-out stops it.
+	const pushRun = useRef<{ cancelled: boolean } | null>(null);
 	const signingOut = useRef(false);
 	// Projects the phone put in the list itself, by the order they went in: a
 	// read that started before one can't know it, so it keeps those; a read that
@@ -207,6 +210,27 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 			presentPlanRefusal(refusal, (params) => router.push({ pathname: "/sheets/cloud-plan", params }));
 		},
 	}), []);
+
+	// Registers this phone with Orchestrator Cloud as its notification settings
+	// say (muted: removed), and tries again while Cloud doesn't take it.
+	const syncCloudPush = useCallback(() => {
+		if (pushRun.current) pushRun.current.cancelled = true;
+		const run = { cancelled: false };
+		pushRun.current = run;
+		const attempt = () => {
+			const entry = { done: Promise.resolve() as Promise<unknown>, sent: false };
+			const result = pushQueue.current.then(() =>
+				registerCloudPush(client, { ask: false, cancelled: () => signingOut.current, sending: () => { entry.sent = true; } }));
+			entry.done = result.catch(() => {}).finally(() => { pushAttempts.current.delete(entry); });
+			pushAttempts.current.add(entry);
+			pushQueue.current = entry.done;
+			return result;
+		};
+		void registerCloudPushUntilTaken(attempt, { cancelled: () => run.cancelled || signingOut.current }).catch(() => {});
+	}, [client]);
+	useEffect(() => () => {
+		if (pushRun.current) pushRun.current.cancelled = true;
+	}, []);
 
 	const reset = useCallback(() => {
 		generation.current++;
@@ -419,17 +443,13 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 			setStatus("ready");
 			await Promise.all([refreshProjects(), refreshSessions(), refreshConnections(), refreshNotifications(), refreshShared()]);
 			void refreshPeople();
-			if (!signingOut.current) {
-			const sending = { sent: false };
-			pushSent.current = sending;
-			pushRegistration.current = registerCloudPush(client, { ask: false, cancelled: () => signingOut.current, sending: () => { sending.sent = true; } }).catch(() => {});
-		}
+			if (!signingOut.current) syncCloudPush();
 		} catch (cause) {
 			if (own !== generation.current) return;
 			setError(cloudErrorMessage(cause));
 			setStatus("error");
 		}
-	}, [client, refreshConnections, refreshNotifications, refreshPeople, refreshProjects, refreshSessions, refreshShared]);
+	}, [client, refreshConnections, refreshNotifications, refreshPeople, refreshProjects, refreshSessions, refreshShared, syncCloudPush]);
 	resolveRef.current = resolve;
 
 	// The account's last board, shown while sign-in and the first reads are
@@ -452,33 +472,15 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 
 	// Muting or unmuting Orchestrator Cloud in the phone's notification settings
 	// reaches the control plane at once, and is tried again while the control
-	// plane doesn't take it; a sign-in later follows the choice too.
+	// plane doesn't take it; a connect later follows the choice too.
 	const cloudMuted = useNotificationPreferences().mutedHosts.includes(CLOUD_HOST_ID);
 	const cloudMutedSeen = useRef(cloudMuted);
-	const cloudPushRun = useRef<{ cancelled: boolean } | null>(null);
-	useEffect(() => () => {
-		// A new account, or none: its retries are not this one's.
-		if (cloudPushRun.current) cloudPushRun.current.cancelled = true;
-	}, [client]);
 	useEffect(() => {
 		if (cloudMutedSeen.current === cloudMuted) return;
 		cloudMutedSeen.current = cloudMuted;
-		if (cloudPushRun.current) cloudPushRun.current.cancelled = true;
 		if (status !== "ready" || signingOut.current) return;
-		const run = { cancelled: false };
-		cloudPushRun.current = run;
-		// Each attempt joins the registration chain sign-out waits on; the waits
-		// between attempts stay outside it, so sign-out never waits for a retry.
-		const register = () => {
-			const sending = { sent: false };
-			pushSent.current = sending;
-			const attempt = pushRegistration.current.then(() =>
-				registerCloudPush(client, { ask: false, cancelled: () => signingOut.current, sending: () => { sending.sent = true; } }));
-			pushRegistration.current = attempt.catch(() => {});
-			return attempt;
-		};
-		void registerCloudPushUntilTaken(register, { cancelled: () => run.cancelled || signingOut.current }).catch(() => {});
-	}, [client, cloudMuted, status]);
+		syncCloudPush();
+	}, [cloudMuted, status, syncCloudPush]);
 
 	// The account last adopted. Drafts outlive a restart, so they go only when
 	// one account gives way to none or another, never when the app opens.
@@ -589,8 +591,9 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 		// A registration still waiting for its token is stopped by `cancelled`,
 		// so that wait is bounded. One already sent is waited for (its PUT is
 		// bounded by the client's timeout): the DELETE must not overtake it.
-		await withDeadline(pushRegistration.current, PUSH_REGISTRATION_WAIT_MS).catch(() => {});
-		if (pushSent.current.sent) await pushRegistration.current;
+		if (pushRun.current) pushRun.current.cancelled = true;
+		await withDeadline(Promise.all([...pushAttempts.current].map((a) => a.done)), PUSH_REGISTRATION_WAIT_MS).catch(() => {});
+		await Promise.all([...pushAttempts.current].filter((a) => a.sent).map((a) => a.done));
 		// An expired session has no token to remove the registration with, so
 		// signing out would leave the account's notifications coming: the
 		// person signs in again first, or signs out anyway knowing that.

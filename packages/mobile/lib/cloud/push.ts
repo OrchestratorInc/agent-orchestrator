@@ -3,6 +3,7 @@ import { Platform } from "react-native";
 import { getInstallId } from "../installId";
 import { loadNotificationPreferences, notificationPreferences } from "../notificationPreferences";
 import { expoPushToken } from "../push";
+import { retryWhile } from "../pushRetry";
 import type { CloudClient } from "./client";
 import { CloudError } from "./errors";
 import { CLOUD_HOST_ID } from "./mapping";
@@ -65,29 +66,14 @@ export async function unregisterCloudPush(client: Pick<CloudClient, "deletePushD
 	}
 }
 
-/** How long to wait before each retry of a choice Orchestrator Cloud did not take. */
-export const CLOUD_PUSH_RETRY_MS: readonly number[] = [5_000, 15_000, 60_000, 60_000, 60_000];
-
 /**
  * Runs `register` until Orchestrator Cloud takes the phone's choice: a
- * "failed" result is tried again after each delay in turn. Any other result,
- * `cancelled`, or running out of delays ends it; the next sign-in or refresh
- * registers again anyway.
+ * "failed" result is tried again (see retryWhile). Any other result, or
+ * `cancelled` (a newer choice, sign-out, the provider going away), ends it.
  */
-export async function registerCloudPushUntilTaken(
+export function registerCloudPushUntilTaken(
 	register: () => Promise<CloudPushResult>,
-	{ cancelled, delays = CLOUD_PUSH_RETRY_MS, wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)) }: {
-		cancelled: () => boolean;
-		delays?: readonly number[];
-		wait?: (ms: number) => Promise<void>;
-	},
+	options: Parameters<typeof retryWhile>[2],
 ): Promise<CloudPushResult> {
-	let result = await register();
-	for (const delay of delays) {
-		if (result.ok || result.reason !== "failed" || cancelled()) return result;
-		await wait(delay);
-		if (cancelled()) return result;
-		result = await register();
-	}
-	return result;
+	return retryWhile(register, (result) => !result.ok && result.reason === "failed", options);
 }

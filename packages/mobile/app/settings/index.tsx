@@ -29,7 +29,7 @@ import { canRepairWithQr } from "../../lib/machineRecovery";
 import { machineRouteParams } from "../../lib/machineRoute";
 import { openGitHub } from "../../lib/openGitHub";
 import { getPushStatus, openNotificationSettings, registerForPush, unregisterFromPush } from "../../lib/push";
-import { describePushToggle, describeRegisterFailure, type PushStatus } from "../../lib/pushStatus";
+import { describePushToggle, describeRegisterFailure, hasServer, notificationsRowKind, type PushStatus } from "../../lib/pushStatus";
 import {
 	SettingsAccountRow,
 	SettingsButtonRow,
@@ -412,6 +412,10 @@ function ColorThemeRow() {
 function useNotificationsRow(): ReactElement | null {
 	const router = useRouter();
 	const { config, connection } = useApp();
+	const accountState = useAccountState();
+	const cloud = useCloud();
+	// Signed in with no machine paired: Orchestrator Cloud is all this phone hears from.
+	const cloudOnly = !hasServer(config) && (accountState.kind === "signed-in" || accountState.kind === "refreshing") && cloud.status !== "signed-out";
 	const [snapshot, setSnapshot] = useState<{ config: ServerConfig | null; status: PushStatus } | null>(null);
 	const status = snapshot?.config === config ? snapshot.status : null;
 	const refreshId = useRef(0);
@@ -462,12 +466,10 @@ function useNotificationsRow(): ReactElement | null {
 	}
 
 	// Notifications are on by default (PushManager registers as soon as the
-	// system allows it). While they are on, the row opens what they cover, the
-	// machines and kinds; while off, it is the switch that turns them on, and one
-	// just switched stays up until the change lands.
-	// Still being checked, or impossible here (no device, nothing paired): hidden.
-	if (pending === null && toggle.disabled) return null;
-	if (pending === null && toggle.value) {
+	// system allows it).
+	const row = notificationsRowKind({ toggle, pending, cloudOnly, supported: status?.supported === true });
+	if (row === "hidden") return null;
+	if (row === "link") {
 		return <SettingsLinkRow icon="notifications" label="Notifications" onPress={() => router.push("/settings/notifications")} testID="settings-notifications" />;
 	}
 

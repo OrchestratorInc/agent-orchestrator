@@ -27,8 +27,9 @@ const NOTHING_MUTED: NotificationPreferences = Object.freeze({ mutedKinds: [], m
 let preferences: NotificationPreferences = NOTHING_MUTED;
 let loaded = false;
 let pendingLoad: Promise<void> | undefined;
-// Set by the first change, so a read that finishes later cannot undo it.
-let changedSinceLoad = false;
+// Changes made before the saved choice is read, replayed on top of it once it
+// is, so an early switch neither undoes nor is undone by the rest of the choice.
+let earlyEdits: ((prefs: NotificationPreferences) => NotificationPreferences)[] = [];
 const listeners = new Set<() => void>();
 
 const strings = (value: unknown): string[] | null =>
@@ -59,8 +60,12 @@ export function loadNotificationPreferences(): Promise<void> {
 			// Nothing muted.
 		}
 		loaded = true;
-		if (changedSinceLoad || saved === preferences) return;
-		preferences = saved;
+		const edits = earlyEdits;
+		earlyEdits = [];
+		const next = edits.reduce((prefs, edit) => edit(prefs), saved);
+		if (edits.length > 0) persist(next);
+		if (next === preferences) return;
+		preferences = Object.freeze(next);
 		listeners.forEach((listener) => listener());
 	})();
 	return pendingLoad;
@@ -86,23 +91,32 @@ function toggled(list: readonly string[], value: string, include: boolean): stri
 	return include ? [...without, value] : without;
 }
 
-function save(next: NotificationPreferences): void {
-	changedSinceLoad = true;
-	preferences = Object.freeze(next);
-	listeners.forEach((listener) => listener());
+function persist(next: NotificationPreferences): void {
 	AsyncStorage.setItem(NOTIFICATION_PREFERENCES_KEY, JSON.stringify(next)).catch(() => {
 		/* a lost save only means the switch resets next launch */
 	});
 }
 
+function change(edit: (prefs: NotificationPreferences) => NotificationPreferences): void {
+	preferences = Object.freeze(edit(preferences));
+	listeners.forEach((listener) => listener());
+	if (loaded) {
+		persist(preferences);
+		return;
+	}
+	// Saving now would write over the choice not yet read; the load saves instead.
+	earlyEdits.push(edit);
+	void loadNotificationPreferences();
+}
+
 export function setKindMuted(kind: string, muted: boolean): void {
 	if (preferences.mutedKinds.includes(kind) === muted) return;
-	save({ ...preferences, mutedKinds: toggled(preferences.mutedKinds, kind, muted) });
+	change((prefs) => ({ ...prefs, mutedKinds: toggled(prefs.mutedKinds, kind, muted) }));
 }
 
 export function setHostMuted(hostId: string, muted: boolean): void {
 	if (preferences.mutedHosts.includes(hostId) === muted) return;
-	save({ ...preferences, mutedHosts: toggled(preferences.mutedHosts, hostId, muted) });
+	change((prefs) => ({ ...prefs, mutedHosts: toggled(prefs.mutedHosts, hostId, muted) }));
 }
 
 /** What the machine with this host id is told to push to this phone. */
@@ -116,6 +130,6 @@ export function resetNotificationPreferencesForTests(): void {
 	preferences = NOTHING_MUTED;
 	loaded = false;
 	pendingLoad = undefined;
-	changedSinceLoad = false;
+	earlyEdits = [];
 	listeners.clear();
 }

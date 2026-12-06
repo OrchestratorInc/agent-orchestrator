@@ -120,6 +120,32 @@ export type PushRegisterResult =
 	| { ok: false; reason: PushRegisterFailure; status?: number };
 
 /**
+ * What Settings shows for Notifications. Notifications are on by default, so
+ * while on, the row opens what they cover; while off, it is the switch that
+ * turns them on, and one just switched stays up until the change lands. Still
+ * being checked, or impossible here (no device, nothing paired), it is hidden,
+ * except that an account signed in to Orchestrator Cloud alone still opens what
+ * Cloud sends.
+ */
+export function notificationsRowKind({ toggle, pending, cloudOnly, supported }: {
+	toggle: Pick<PushToggle, "value" | "disabled">;
+	/** The position just picked, while it is applied. */
+	pending: boolean | null;
+	cloudOnly: boolean;
+	supported: boolean;
+}): "hidden" | "link" | "toggle" {
+	if (pending !== null) return "toggle";
+	if (cloudOnly && supported) return "link";
+	if (toggle.disabled) return "hidden";
+	return toggle.value ? "link" : "toggle";
+}
+
+/** A failure that may pass on its own, so the same registration is worth trying again. */
+export function isPassingPushFailure(result: PushRegisterResult): boolean {
+	return !result.ok && (result.reason === "server-unreachable" || result.reason === "server-error" || result.reason === "server-rate-limited");
+}
+
+/**
  * Maps a failed register call to a reason. `status` is the HTTP status the
  * daemon answered with, or undefined when the request never got an answer
  * (DNS failure, connection refused, timeout).
