@@ -256,6 +256,23 @@ jobs:
             echo "::error::Bundled REPL worker at $worker contains BROWSER_ENGINE_UNAVAILABLE stub marker." >&2
             exit 1
           fi
+          node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const dir = ".vite/build";
+            const maps = fs.readdirSync(dir).filter((f) => f.endsWith(".js.map"));
+            if (maps.length === 0) {
+              console.error("::error::Expected hidden source maps in .vite/build for published build.");
+              process.exit(1);
+            }
+            for (const file of maps) {
+              const parsed = JSON.parse(fs.readFileSync(path.join(dir, file), "utf8"));
+              if (Array.isArray(parsed.sourcesContent) && parsed.sourcesContent.some((s) => typeof s === "string" && s.length > 0)) {
+                console.error(`::error::Source map ${path.join(dir, file)} embeds sourcesContent while private browser engine is bundled.`);
+                process.exit(1);
+              }
+            }
+          '
       - name: Verify baked release telemetry
         if: steps.release-telemetry.outputs.enabled == 'true'
         run: node scripts/verify-release-telemetry.mjs

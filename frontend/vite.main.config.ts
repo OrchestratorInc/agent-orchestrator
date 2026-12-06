@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 import {
 	buildExternalEngineNodePathBanner,
+	resolveBrowserEngine,
 	resolveBrowserEngineAliases,
 	resolveExternalBrowserEngineNodeModules,
 } from "./scripts/resolve-browser-engine.mjs";
@@ -10,9 +11,18 @@ import { sentrySourceMaps } from "./vite.sentry";
 
 const frontendRoot = path.dirname(fileURLToPath(import.meta.url));
 const sentry = sentrySourceMaps();
+const hasPrivateBrowserEngine = resolveBrowserEngine(frontendRoot) !== null;
 const externalEngineBanner = buildExternalEngineNodePathBanner(
 	resolveExternalBrowserEngineNodeModules(frontendRoot),
 );
+const rollupOutput = {
+	...(externalEngineBanner ? { banner: externalEngineBanner } : {}),
+	// Official release builds upload .vite/build/*.js.map as a public workflow
+	// artifact for Sentry. Strip sourcesContent whenever the private browser
+	// engine resolves so its source is never embedded in the public artifact
+	// while keeping mappings, names, and Sentry debug IDs intact.
+	...(hasPrivateBrowserEngine && sentry.sourcemap ? { sourcemapExcludeSources: true } : {}),
+};
 
 // better-sqlite3 is a native module rebuilt for Electron by Forge, and
 // quickjs-emscripten-core / @jitl/quickjs-wasmfile-release-sync load Emscripten
@@ -39,7 +49,7 @@ export default defineConfig({
 				"quickjs-emscripten-core",
 				/^@jitl\/quickjs-/,
 			],
-			...(externalEngineBanner ? { output: { banner: externalEngineBanner } } : {}),
+			...(Object.keys(rollupOutput).length > 0 ? { output: rollupOutput } : {}),
 		},
 	},
 });

@@ -246,5 +246,6 @@ run: |
     expect(contents).toContain('.vite/build/browser-repl-worker.js');
     expect(contents).toContain("20000");
     expect(contents).toContain("BROWSER_ENGINE_UNAVAILABLE");
+    expect(contents).toContain("sourcesContent");
   });
 });
