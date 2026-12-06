@@ -192,7 +192,7 @@ vi.mock("./UsageLimitNotice", async () => ({ TurnRecoveryContext: { Provider: aw
 vi.mock("./automationMessages", () => ({ sessionLink: () => undefined }));
 vi.mock("./sessionLookup", () => ({ readSession: vi.fn(async () => undefined) }));
 
-import { ChatSessionScreen } from "./ChatSessionScreen";
+import { ChatSessionScreen, UNANSWERED_LOAD_RETRY_MS } from "./ChatSessionScreen";
 import { INTERFACE_HANDOFF_WAIT_MS } from "../session/useInterfaceHandoff";
 
 const session = { id: "worker-1", projectId: "project-1", displayName: "Fix the bug", status: "working", activity: "idle", mode: "chat" } as never;
@@ -665,6 +665,29 @@ describe("Chat never opened on this phone, whose machine does not answer", () =>
 		unanswered();
 		await mount();
 		expect(emptyTitles()).toEqual(["Reconnecting…"]);
+	});
+
+	it("offers Retry, which checks the machine and reads the chat again", async () => {
+		unanswered();
+		await mount();
+		fixtures.conversation.refresh.mockClear();
+		const retry = find("EmptyState")[0].props.action as { props: { onPress: () => Promise<void> } };
+		await act(async () => { await retry.props.onPress(); });
+		expect(fixtures.refreshHost).toHaveBeenCalledWith("host-1");
+		expect(fixtures.conversation.refresh).toHaveBeenCalledTimes(1);
+	});
+
+	// A slow first page or a stalled body times out while the board still
+	// reaches the machine, so no reconnect comes along to retry the read.
+	it("reads the chat again on its own while the app still reaches the machine", async () => {
+		vi.useFakeTimers();
+		unanswered();
+		await mount();
+		fixtures.conversation.refresh.mockClear();
+		await act(async () => { await vi.advanceTimersByTimeAsync(UNANSWERED_LOAD_RETRY_MS); });
+		expect(fixtures.conversation.refresh).toHaveBeenCalledTimes(1);
+		await act(async () => { await vi.advanceTimersByTimeAsync(UNANSWERED_LOAD_RETRY_MS); });
+		expect(fixtures.conversation.refresh).toHaveBeenCalledTimes(2);
 	});
 
 	it("says the machine is offline once the app has found it down", async () => {

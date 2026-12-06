@@ -111,6 +111,9 @@ const HANDOFF_STALLED_COPY = "This screen hasn't switched over yet. Retry, or go
 /** How long the composer's height holds still before the timeline takes it: past its spring. */
 const COMPOSER_SETTLE_MS = 120;
 
+/** How long after an unanswered first load the chat reads again, while the app still reaches the machine. */
+export const UNANSWERED_LOAD_RETRY_MS = 10_000;
+
 /** How long a returned send's early copy is drawn while the conversation does not show it under its key. */
 const OPTIMISTIC_SETTLED_MS = 10_000;
 
@@ -178,7 +181,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	const loadFailed = !conversation.snapshot && Boolean(conversation.error);
 	// The status line's Retry: asks the machine again, then the chat. A machine
 	// that is off (shut down, asleep) fails it, and the line stays to say so.
-	const { retry: retryMachine } = useRefreshActions(async () => {
+	const { retry: retryMachine, retrying: retryingMachine } = useRefreshActions(async () => {
 		if (currentHostId) await refreshHost(currentHostId);
 		await conversation.refresh();
 	});
@@ -186,6 +189,22 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	useEffect(() => {
 		if (connection === "open" && loadFailed) void refreshConversation();
 	}, [connection, loadFailed, refreshConversation]);
+	// A first read can go unanswered while the board still reaches the machine
+	// (a slow first page, a stalled body, a blip the poll never saw): no
+	// reconnect comes along to retry it, so read again until one lands.
+	const loadUnanswered = !conversation.snapshot && conversation.errorUnreachable && !unreachable;
+	useEffect(() => {
+		if (!loadUnanswered) return;
+		let stopped = false;
+		let timer: ReturnType<typeof setTimeout>;
+		const next = () => {
+			timer = setTimeout(() => {
+				void refreshConversation().catch(() => {}).finally(() => { if (!stopped) next(); });
+			}, UNANSWERED_LOAD_RETRY_MS);
+		};
+		next();
+		return () => { stopped = true; clearTimeout(timer); };
+	}, [loadUnanswered, refreshConversation]);
 	const interfaceSwitch = useInterfaceTransition(config, session.id, refreshBoard);
 	const [jumpToSequence, setJumpToSequence] = useState<number>();
 	const clearJumpToSequence = useCallback(() => setJumpToSequence(undefined), []);
@@ -1101,9 +1120,10 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	}
 	// The first read went unanswered before the board's check found the machine
 	// down (a silent machine times out first): it is being reached again, not a
-	// conversation that failed to load.
+	// conversation that failed to load. It reads again on its own; Retry checks
+	// the machine now.
 	if (!conversation.snapshot && conversation.errorUnreachable) {
-		return <Failure><EmptyState icon="refresh" title="Reconnecting…" message="This conversation loads once the app reconnects." /></Failure>;
+		return <Failure><EmptyState icon="refresh" title="Reconnecting…" message="This conversation loads once the app reconnects." action={<Button title="Retry" icon="refresh" loading={retryingMachine} onPress={() => void retryMachine()} />} /></Failure>;
 	}
 	if (!conversation.snapshot) {
 		return <Failure><EmptyState icon="warning" iconColor={t.red} title="Couldn't load the conversation" message={conversation.error || "The machine didn't return this conversation. Try again."} action={<Button title="Retry" icon="refresh" onPress={() => void conversation.refresh()} />} /></Failure>;
