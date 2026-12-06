@@ -99,6 +99,11 @@ const pickerAccept = (value: unknown) => {
 	return accept.length > OPTION_TEXT_MAX ? "" : accept;
 };
 
+/** "a", "a and b", "a, b and c". */
+function listed(names: string[]): string {
+	return names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
 /** Names for one upload folder: a repeated name gets " (2)", " (3)" before its extension. */
 function distinctNames(names: string[]): string[] {
 	const taken = new Set<string>();
@@ -398,10 +403,20 @@ export class CloudBrowserTransport implements BrowserTransport {
 			// The page may have opened another chooser while these uploaded, or the
 			// agent taken the page: neither gets the person's files.
 			if (this.chooserGeneration !== chooser || this.state.control === "agent") return;
+			// Only this socket's connection holds the page's chooser: a new one
+			// can't take these files, so the person is told to pick them again.
 			if (this.socket === socket && socket?.readyState === OPEN) socket.send(JSON.stringify({ t: "upload", dir, names, folder }));
+			else this.notice(`The connection dropped before ${listed(names)} reached the page. Pick ${names.length === 1 ? "it" : "them"} again.`);
 		} catch {
-			if (this.socket === socket) this.handlers.onStatus("open", `Couldn't send ${current.name} to the page.`);
+			this.notice(`Couldn't send ${current.name} to the page.`);
 		}
+	}
+
+	// Told to the person even once this transport is no longer the stream:
+	// about their files, not the stream's health.
+	private notice(text: string): void {
+		if (this.handlers.onNotice) this.handlers.onNotice(text);
+		else this.handlers.onStatus("open", text);
 	}
 
 	private encodeInput(payload: Record<string, unknown>): Record<string, unknown> | null {

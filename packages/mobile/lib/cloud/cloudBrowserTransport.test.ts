@@ -449,6 +449,33 @@ describe("cloud browser transport", () => {
 			expect(transport.holdsInBackground()).toBe(false);
 		});
 
+		// Found in review: an upload that outlived its socket went nowhere, silently.
+		it("says which files didn't reach the page when the connection dropped during their upload", async () => {
+			let finish!: () => void;
+			const gate = new Promise<undefined>((resolve) => { finish = () => resolve(undefined); });
+			const upload = vi.fn(() => gate);
+			const { socket, transport, handlers } = await connected(upload);
+			const onNotice = vi.fn();
+			(handlers as Record<string, unknown>).onNotice = onNotice;
+			socket.message({ t: "filechooser", mode: "selectMultiple", accept: "", folder: false });
+			transport.send({ type: "files", payload: { folder: false, files: [{ uri: "file:///a", name: "a.png" }, { uri: "file:///b", name: "b.png" }] } });
+			await vi.waitFor(() => expect(upload).toHaveBeenCalled());
+			socket.close();
+			finish();
+			await vi.waitFor(() => expect(onNotice).toHaveBeenCalledWith("The connection dropped before a.png and b.png reached the page. Pick them again."));
+		});
+
+		it("says so when an upload fails after the connection dropped", async () => {
+			const upload = vi.fn(async () => { throw new TypeError("network down"); });
+			const { socket, transport, handlers } = await connected(upload);
+			const onNotice = vi.fn();
+			(handlers as Record<string, unknown>).onNotice = onNotice;
+			socket.message({ t: "filechooser", mode: "selectSingle", accept: "", folder: false });
+			socket.close();
+			transport.send({ type: "files", payload: { folder: false, files: [{ uri: "file:///a", name: "a.png" }] } });
+			await vi.waitFor(() => expect(onNotice).toHaveBeenCalledWith("Couldn't send a.png to the page."));
+		});
+
 		it("asks to sign in, and answers or cancels", async () => {
 			const { socket, transport, handlers } = await connected();
 			socket.message({ t: "auth", origin: "https://intranet.example", url: "https://intranet.example/x", realm: "Staff", failed: true });

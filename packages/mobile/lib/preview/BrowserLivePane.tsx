@@ -251,6 +251,7 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 				askRef.current = null;
 				setAsk(null);
 			},
+			onNotice: (text) => { if (!disposed) showNotice(text); },
 			onDownload: (download) => {
 				if (disposed) return;
 				setDownloads((list) => {
