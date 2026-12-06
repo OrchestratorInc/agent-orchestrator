@@ -1,7 +1,7 @@
 import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { settingsSurface, type UiSurface } from "../lib/ui-surfaces";
 import type { AppIcon } from "./icons";
-import { Bot, Box, FolderGit2, KeyRound, Loader2, MonitorCog, Play, ScrollText, Share2, TriangleAlert, Wrench } from "@/components/app-icons";
+import { Bot, Box, FolderGit2, KeyRound, Loader2, MonitorCog, ScrollText, Share2, TriangleAlert, Wrench } from "@/components/app-icons";
 import * as Dialog from "@radix-ui/react-dialog";
 import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -27,7 +27,6 @@ import { useCloudCp } from "../hooks/useCloudCp";
 import { isCloudWorkspaceProject } from "../lib/cloud-project-repos";
 import { CloudProjectEnvironmentSettings, ProjectEnvironmentSettings } from "./ProjectEnvironmentSettings";
 import { useCloudProjectsQuery, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
-import { CuesSettings } from "./CuesDialog";
 import { PageTopbar, PageTopbarTitle } from "./PageTopbar";
 import { useAppShortcut } from "../hooks/useAppShortcut";
 import { type GlobalSettingsSection, type HarnessDiagnosticsRequest, type ProjectSettingsSection, type SettingsModal, useUiStore } from "../stores/ui-store";
@@ -76,6 +75,9 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 	// only when it includes coder, Upgrade only for self-serve billing.
 	const offering = useCloudOffering();
 	const { customCoder, selfServeBilling } = offering;
+	// Compute connections are for the org's owners and admins; a role the
+	// renderer does not know leaves the decision to the control plane.
+	const byoCompute = offering.byoCompute && (offering.org?.role === undefined || offering.canManageBilling);
 	// A build without Teams has no Teams page and never asks for the person's teams.
 	const teamsEnabled = useTeamsEnabled();
 	const teams = useTeamsPage(teamsEnabled && cloudEnabled && settingsModal?.scope === "global", offering.features?.includes(SHARE_FEATURE) === true, offering.org?.id);
@@ -105,7 +107,7 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 	}, [deferSettingsBody, settingsModal]);
 	const isBodyReady = bodySettings === displaySettings;
 
-	const globalSections = visibleGlobalSettings({ cloudEnabled, developerMode, diagnostics, customCoder, selfServeBilling, teams, notifications });
+	const globalSections = visibleGlobalSettings({ cloudEnabled, developerMode, diagnostics, customCoder, byoCompute, selfServeBilling, teams, notifications });
 	const remoteHostId = displaySettings?.scope === "project" ? displaySettings.hostId : undefined;
 	// A cloud project lives only in the control plane; the local daemon has no
 	// record of it. Resolve it here so its settings load from the control plane.
@@ -150,9 +152,9 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 		{ id: "general", label: t("settings.project.general"), icon: MonitorCog },
 		{ id: "agents", label: t("settings.project.agents"), icon: Bot },
 	];
-	// Scripts, environment and cues are project settings on local and Cloud
-	// projects alike (a Cloud session's worker runs and gets them); remote hosts
-	// expose none of these.
+	// Scripts and environment are project settings on local and Cloud projects
+	// alike (a Cloud session's worker runs and gets them); remote hosts expose
+	// neither.
 	// A Cloud project's repositories, where its agent starts, and the
 	// instructions added to its agents' prompts live on the control plane.
 	if (isCloudProjectSettings) {
@@ -163,10 +165,7 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 		projectSections.push({ id: "sandbox", label: t("settings.project.sandbox.title"), icon: Box });
 	}
 	if (!remoteHostId) projectSections.push({ id: "scripts", label: t("settings.project.scripts"), icon: Wrench });
-	if (!remoteHostId) {
-		projectSections.push({ id: "environment", label: t("settings.project.environment"), icon: KeyRound });
-		projectSections.push({ id: "cues", label: t("cues.title"), icon: Play });
-	}
+	if (!remoteHostId) projectSections.push({ id: "environment", label: t("settings.project.environment"), icon: KeyRound });
 	// Sharing the whole project, as a session's Share does: only the project's
 	// own organization shares it, and only once WorkOS enables sharing for it.
 	const canShareProject = isCloudProjectSettings && cloudOrgId === offering.org?.id && offering.features?.includes(SHARE_FEATURE) === true;
@@ -184,7 +183,6 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 	const activeProjectSection = projectHistory.current;
 	const [pendingProjectSection, setPendingProjectSection] = useState<{ navigate: () => void } | null>(null);
 	const [projectSaveState, setProjectSaveState] = useState<ProjectSettingsSaveState>(initialProjectSaveState);
-	const [cueBusy, setCueBusy] = useState(false);
 	useEffect(() => {
 		if (pendingProjectSection && projectSaveState.phase === "saved" && !projectSaveState.dirty) {
 			pendingProjectSection.navigate();
@@ -196,11 +194,10 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 
 	const activeLabel = !settingsModal ? "" : isProjectSettings
 		? (projectSections.find((s) => s.id === activeProjectSection)?.label ?? t("settings.project.general"))
-		: globalSettingsItem(activeSection, { cloudEnabled, developerMode, diagnostics, customCoder, selfServeBilling, teams, notifications }).label(t);
+		: globalSettingsItem(activeSection, { cloudEnabled, developerMode, diagnostics, customCoder, byoCompute, selfServeBilling, teams, notifications }).label(t);
 
 	const closeSettingsDialog = () => {
 		if (!settingsModal) return;
-		if (cueBusy) return;
 		if (isProjectSettings) {
 			if (closeWhenSavedRef.current) return;
 			if (projectSaveState.requestPending) {
@@ -245,12 +242,12 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 	// it once the offering allows it.
 	useEffect(() => {
 		if (settingsModal?.scope === "global") {
-			const section = globalSettingsItem(settingsModal.section ?? "general", { cloudEnabled, developerMode, diagnostics, customCoder, selfServeBilling, teams, notifications }).id;
+			const section = globalSettingsItem(settingsModal.section ?? "general", { cloudEnabled, developerMode, diagnostics, customCoder, byoCompute, selfServeBilling, teams, notifications }).id;
 			if (globalRequestRef.current?.modal !== settingsModal) globalHistory.reset(section);
 			else if (globalRequestRef.current.section !== section) globalHistory.visit(section);
 			globalRequestRef.current = { modal: settingsModal, section };
 		}
-	}, [cloudEnabled, developerMode, diagnostics, customCoder, selfServeBilling, teams, notifications, settingsModal, globalHistory.reset, globalHistory.visit]);
+	}, [cloudEnabled, developerMode, diagnostics, customCoder, byoCompute, selfServeBilling, teams, notifications, settingsModal, globalHistory.reset, globalHistory.visit]);
 	// Project scope resets only when a project is opened, never when a gate
 	// settles, so a reported save state survives the offering loading.
 	useEffect(() => {
@@ -258,7 +255,6 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 			projectHistory.reset(settingsModal.section ?? "general");
 			setPendingProjectSection(null);
 			setProjectSaveState(initialProjectSaveState());
-			setCueBusy(false);
 		}
 	}, [settingsModal, projectHistory.reset]);
 
@@ -316,9 +312,9 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 		setFocusAgentId(undefined);
 	};
 	const navItems: SettingsNavEntry[] = isProjectSettings
-		? projectSections.map(({ id, label, icon }) => ({ id, label, icon, active: activeProjectSection === id, disabled: cueBusy, onSelect: () => selectProjectSection(id) }))
+		? projectSections.map(({ id, label, icon }) => ({ id, label, icon, active: activeProjectSection === id, onSelect: () => selectProjectSection(id) }))
 		: globalSections.map(({ id, label, icon }) => ({ id, label: label(t), icon, active: activeSection === id, onSelect: () => selectGlobalSection(id) }));
-	const navigationBlocked = isProjectSettings && (cueBusy || projectSaveState.requestPending === true || (projectSaveState.phase === "pending" && !projectSaveState.unsaveable) || projectSaveState.phase === "saving");
+	const navigationBlocked = isProjectSettings && (projectSaveState.requestPending === true || (projectSaveState.phase === "pending" && !projectSaveState.unsaveable) || projectSaveState.phase === "saving");
 	const history = isProjectSettings ? projectHistory : globalHistory;
 	const navigation: SwipeNavigationActions = {
 		canGoBack: !navigationBlocked,
@@ -335,7 +331,7 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 			else if (!isProjectSettings) { globalHistory.forward(); setFocusAgentId(undefined); }
 		},
 	};
-	const showSaveStatus = isProjectSettings && activeProjectSection !== "cues" && activeProjectSection !== "sharing" && activeProjectSection !== "sandbox" &&
+	const showSaveStatus = isProjectSettings && activeProjectSection !== "sharing" && activeProjectSection !== "sandbox" &&
 		(projectSaveState.phase === "failed" ||
 			(projectSaveState.phase === "pending" && !projectSaveState.unsaveable) ||
 			projectSaveState.phase === "saving" ||
@@ -351,7 +347,6 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 		projectSaveState,
 		activeProjectSection,
 		remoteHostId,
-		cueBusy,
 		close: closeSettingsDialog,
 		title: activeLabel,
 		isBodyReady,
@@ -367,9 +362,6 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 						<Button className="text-settings-label" onClick={() => void cloudProjects.refetch()} type="button" variant="link">{t("settings.project.retry")}</Button>
 					</div>
 				);
-			}
-			if (displaySettings?.scope === "project" && !remoteHostId && activeProjectSection === "cues") {
-				return <CuesSettings projectId={displaySettings.projectId} cloudOrgId={cloudOrgId} onBusyChange={setCueBusy} />;
 			}
 			if (displaySettings?.scope === "project" && isCloudProjectSettings && cloudOrgId !== undefined && activeProjectSection === "repositories") {
 				return <CloudProjectRepositoriesSettings projectId={displaySettings.projectId} cloudOrgId={cloudOrgId} onSaveState={setProjectSaveState} />;
@@ -393,7 +385,7 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 			if (displaySettings?.scope === "project") {
 				return <ProjectSettingsForm projectId={displaySettings.projectId} hostId={remoteHostId} cloudOrgId={cloudOrgId} section={activeProjectSection as ProjectFormSection} onSaveState={setProjectSaveState} />;
 			}
-			return <GlobalSettingsForm cloudEnabled={cloudEnabled} customCoder={customCoder} selfServeBilling={selfServeBilling} teams={teams} notifications={notifications} focusAgentId={focusAgentId} hostId={displaySettings?.scope === "global" ? displaySettings.hostId : undefined} harnessView={harnessView} onHarnessViewChange={pickHarnessView} startLogin={startLogin} showDiagnostics={showDiagnostics} section={activeSection} />;
+			return <GlobalSettingsForm cloudEnabled={cloudEnabled} customCoder={customCoder} byoCompute={byoCompute} selfServeBilling={selfServeBilling} teams={teams} notifications={notifications} focusAgentId={focusAgentId} hostId={displaySettings?.scope === "global" ? displaySettings.hostId : undefined} harnessView={harnessView} onHarnessViewChange={pickHarnessView} startLogin={startLogin} showDiagnostics={showDiagnostics} section={activeSection} />;
 		},
 	};
 }
@@ -692,7 +684,7 @@ function ProjectSettingsModal({ layer, covered }: { layer: SettingsLayerState; c
 							<DialogHeader className={cn(settingsDialogHeaderClass, "flex h-auto shrink-0 flex-row items-center justify-between border-b-0 py-3 pl-(--size-modal-padding) pr-3")}>
 								<Dialog.Title className="settings-dialog-title">{layer.title}{layer.remoteHostId && <span className="ml-2 text-xs font-normal text-muted-foreground">· {labelForHost(layer.remoteHostId) ?? layer.remoteHostId}</span>}</Dialog.Title>
 								<Dialog.Description className="sr-only">{t("settings.project.dialogDescription")}</Dialog.Description>
-								<CloseButton aria-label={t("settings.close")} disabled={layer.cueBusy} onClick={layer.close} />
+								<CloseButton aria-label={t("settings.close")} onClick={layer.close} />
 							</DialogHeader>
 							<div aria-busy={!layer.isBodyReady} className={cn(settingsDialogBodyClass, "settings-dialog-body flex-1 px-(--size-modal-padding) pt-0")}>
 								<div className="flex min-h-0 flex-1 flex-col" ref={(node) => { if (node && bodyHost.parentElement !== node) node.appendChild(bodyHost); }} />

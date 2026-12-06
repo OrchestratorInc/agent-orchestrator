@@ -299,8 +299,6 @@ func (p *timeoutProbeConnectors) Get(context.Context, string) (connectors.Connec
 
 func (p *timeoutProbeConnectors) CallbackURL() string { return "" }
 
-func (p *timeoutProbeConnectors) Available() bool { return true }
-
 func (p *timeoutProbeConnectors) Test(ctx context.Context, _ string) (connectors.Connector, error) {
 	p.budget <- remainingRequestBudget(ctx)
 	return connectors.Connector{}, nil
@@ -642,33 +640,38 @@ type timeoutProbeDevices struct {
 
 func (d *timeoutProbeDevices) probe(ctx context.Context) { d.budget <- remainingRequestBudget(ctx) }
 
-func (d *timeoutProbeDevices) Install(ctx context.Context, _ domain.SessionID, _ string) (devices.Lease, error) {
+func (d *timeoutProbeDevices) Install(ctx context.Context, _ domain.SessionID, _ ports.DevicePlatform, _ string) (devices.Lease, error) {
 	d.probe(ctx)
 	return devices.Lease{}, nil
 }
 
-func (d *timeoutProbeDevices) Launch(ctx context.Context, _ domain.SessionID, _ string) (devices.Lease, error) {
+func (d *timeoutProbeDevices) Launch(ctx context.Context, _ domain.SessionID, _ ports.DevicePlatform, _ string) (devices.Lease, error) {
 	d.probe(ctx)
 	return devices.Lease{}, nil
 }
 
-func (d *timeoutProbeDevices) Close(ctx context.Context, _ domain.SessionID, _ bool) error {
+func (d *timeoutProbeDevices) Close(ctx context.Context, _ domain.SessionID, _ ports.DevicePlatform, _ bool) error {
 	d.probe(ctx)
 	return nil
 }
 
-func (d *timeoutProbeDevices) PressButton(ctx context.Context, _ domain.SessionID, _ string) error {
+func (d *timeoutProbeDevices) PressButton(ctx context.Context, _ domain.SessionID, _ ports.DevicePlatform, _ string) error {
 	d.probe(ctx)
 	return nil
 }
 
-func (d *timeoutProbeDevices) Lease(domain.SessionID) (devices.Lease, bool) {
+func (d *timeoutProbeDevices) Lease(domain.SessionID, ports.DevicePlatform) (devices.Lease, bool) {
 	return devices.Lease{}, false
 }
 
 func (d *timeoutProbeDevices) SetAvailable(bool) {}
 
 func (d *timeoutProbeDevices) Status(ctx context.Context) devices.Status {
+	d.probe(ctx)
+	return devices.Status{}
+}
+
+func (d *timeoutProbeDevices) Support(ctx context.Context) devices.Status {
 	d.probe(ctx)
 	return devices.Status{}
 }
@@ -689,6 +692,7 @@ func TestDeviceCommandRoutesOutlastTheRESTBudget(t *testing.T) {
 		{http.MethodPost, "/api/v1/sessions/s-1/device/close", `{"shutdown":true}`, true},
 		{http.MethodPost, "/api/v1/sessions/s-1/device/button", `{"button":"home"}`, true},
 		{http.MethodGet, "/api/v1/devices", "", false},
+		{http.MethodGet, "/api/v1/devices?summary=true", "", false},
 	} {
 		req := httptest.NewRequest(tc.method, tc.path, bytes.NewBufferString(tc.body))
 		req.Header.Set("Content-Type", "application/json")

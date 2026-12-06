@@ -2,20 +2,20 @@ package chat
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"net"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 // ErrMCPSignInUnsupported reports a driver whose provider cannot sign in to its own tool servers.
-var ErrMCPSignInUnsupported = errors.New("chat driver cannot sign in to MCP servers")
+var ErrMCPSignInUnsupported = ports.ErrMCPSignInUnsupported
 
 // ErrMCPSignInAddress reports an address that is not the return page of the session's open sign-in.
 var ErrMCPSignInAddress = errors.New("address is not the return page of this sign-in")
@@ -93,7 +93,7 @@ func (c *Controller) FinishMCPSignIn(ctx context.Context, name, address string) 
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode >= http.StatusBadRequest {
-		return fmt.Errorf("%w: the listener answered %d", ErrMCPSignInClosed, resp.StatusCode)
+		return errors.Errorf("%w: the listener answered %d", ErrMCPSignInClosed, resp.StatusCode)
 	}
 	return nil
 }

@@ -251,6 +251,8 @@ sql:
             go_type: "bool"
           - column: "app_settings.skill_sharing"
             go_type: "bool"
+          - column: "app_settings.canvas"
+            go_type: "bool"
           - column: "app_settings.limit_history"
             go_type: "bool"
           - column: "app_settings.account_handoff"
@@ -348,18 +350,6 @@ sql:
               import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
               type: "ProjectID"
               pointer: true
-          - column: "cues.id"
-            go_type:
-              import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
-              type: "CueID"
-          - column: "cues.project_id"
-            go_type:
-              import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
-              type: "ProjectID"
-          - column: "cues.type"
-            go_type:
-              import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
-              type: "CueType"
           - column: "bots.id"
             go_type:
               import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"

@@ -520,3 +520,34 @@ it("pairs the staged build with its own notes while a newer build downloads (#66
 	expect(await screen.findByText(/Staged build notes/)).toBeVisible();
 	expect(screen.queryByText(/Newer build notes/)).toBeNull();
 });
+
+it("signals scrollable release notes with edge fades and a visible thin scrollbar", async () => {
+	useUiStore.setState({ updateInstallPromptOpen: true });
+	renderDialog({
+		state: "downloaded",
+		version: "0.15.10-nightly.202612041020",
+		releaseNotes: "**Changes in this nightly**\n\n- First change\n- Second change\n- Third change",
+	});
+
+	const heading = await screen.findByText("Changes in this nightly");
+	const scroller = heading.closest<HTMLElement>(".edge-fade");
+	expect(scroller).not.toBeNull();
+	expect(scroller).toHaveClass("edge-fade", "harness-list-scrollbar");
+
+	Object.defineProperty(scroller!, "scrollHeight", { configurable: true, value: 600 });
+	Object.defineProperty(scroller!, "clientHeight", { configurable: true, value: 300 });
+	Object.defineProperty(scroller!, "scrollTop", { configurable: true, writable: true, value: 0 });
+	fireEvent.scroll(scroller!);
+	expect(scroller).not.toHaveAttribute("data-fade-start");
+	expect(scroller).toHaveAttribute("data-fade-end");
+
+	scroller!.scrollTop = 120;
+	fireEvent.scroll(scroller!);
+	expect(scroller).toHaveAttribute("data-fade-start");
+	expect(scroller).toHaveAttribute("data-fade-end");
+
+	scroller!.scrollTop = 300;
+	fireEvent.scroll(scroller!);
+	expect(scroller).toHaveAttribute("data-fade-start");
+	expect(scroller).not.toHaveAttribute("data-fade-end");
+});

@@ -31,7 +31,6 @@ func newProxiedService(t *testing.T) (*Service, *httptest.Server) {
 	}))
 	t.Cleanup(daemon.Close)
 	svc = New(t.TempDir(), daemon.URL)
-	svc.SetAvailable(true)
 	return svc, daemon
 }
 
@@ -290,23 +289,8 @@ func TestOnlyTheSessionGetsTheCommandAndValuesOfACommandConnector(t *testing.T) 
 
 func first(status int, _ string) int { return status }
 
-func TestASessionGetsNoConnectorsWhileDeveloperModeIsOff(t *testing.T) {
-	svc := New(t.TempDir(), "http://127.0.0.1:3001")
-	if _, err := svc.Create(context.Background(), Input{Name: "docs", Transport: TransportHTTP, URL: "https://docs.example/mcp"}); err != nil {
-		t.Fatal(err)
-	}
-	if servers := svc.ForSession(context.Background(), SessionInput{SessionID: "ao-1"}); len(servers) != 0 {
-		t.Fatalf("servers while off = %+v", servers)
-	}
-	svc.SetAvailable(true)
-	if servers := svc.ForSession(context.Background(), SessionInput{SessionID: "ao-2"}); len(servers) != 1 {
-		t.Fatalf("servers while on = %+v", servers)
-	}
-}
-
 func TestSessionEntriesAndTheCallbackUseTheAddressTheDaemonBound(t *testing.T) {
 	svc := New(t.TempDir(), "http://127.0.0.1:3001")
-	svc.SetAvailable(true)
 	if _, err := svc.Create(context.Background(), Input{Name: "docs", Transport: TransportHTTP, URL: "https://docs.example/mcp"}); err != nil {
 		t.Fatal(err)
 	}
@@ -363,7 +347,6 @@ func TestARefusedHeaderTellsTheAgentToHaveItEditedNotSignedIn(t *testing.T) {
 
 func TestClosedSessionsAreForgottenWhenManyAreTracked(t *testing.T) {
 	svc := New(t.TempDir(), testBaseURL)
-	svc.SetAvailable(true)
 	ctx := context.Background()
 	svc.SetSessionLookup(func(_ context.Context, id string) (string, bool) { return "demo", id == "ao-0" })
 	for i := range maxTrackedSessions {
@@ -410,7 +393,6 @@ func TestARefusedRequestThatIsNotACallGetsNoMessageBody(t *testing.T) {
 
 func TestTheAgentsOwnConfigurationIsReadOnlyWhenAConnectorCouldClash(t *testing.T) {
 	svc := New(t.TempDir(), testBaseURL)
-	svc.SetAvailable(true)
 	ctx := context.Background()
 	reads := 0
 	native := func() map[string]bool {
@@ -455,7 +437,6 @@ func TestARefusedNotificationGetsNoMessage(t *testing.T) {
 
 func TestAConnectorThatWasRemovedIsNotInAChatsList(t *testing.T) {
 	svc := New(t.TempDir(), testBaseURL)
-	svc.SetAvailable(true)
 	ctx := context.Background()
 	for _, name := range []string{"docs", "wiki"} {
 		if _, err := svc.Create(ctx, Input{Name: name, Transport: TransportHTTP, URL: "https://" + name + ".example.com/mcp"}); err != nil {
