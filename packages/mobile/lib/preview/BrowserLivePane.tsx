@@ -251,7 +251,8 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 				askRef.current = null;
 				setAsk(null);
 			},
-			onNotice: (text) => { if (!disposed) showNotice(text); },
+			// A notice to act on (files to pick again) stays until read, and can be dismissed.
+			onNotice: (text, options) => { if (!disposed) showNotice(text, options?.lasting ? { duration: "long", dismissible: true } : undefined); },
 			onDownload: (download) => {
 				if (disposed) return;
 				setDownloads((list) => {

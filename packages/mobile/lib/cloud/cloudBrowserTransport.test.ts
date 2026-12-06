@@ -521,18 +521,46 @@ describe("cloud browser transport", () => {
 			await vi.waitFor(() => expect(upload).toHaveBeenCalled());
 			socket.close();
 			finish();
-			await vi.waitFor(() => expect(onNotice).toHaveBeenCalledWith("The connection dropped before a.png and b.png reached the page. Pick them again."));
+			await vi.waitFor(() => expect(onNotice).toHaveBeenCalledWith("The connection dropped before a.png and b.png reached the page. Pick them again.", { lasting: true }));
 		});
 
-		it("says so when an upload fails after the connection dropped", async () => {
+		it("says so when an upload fails", async () => {
 			const upload = vi.fn(async () => { throw new TypeError("network down"); });
+			const { socket, transport, handlers } = await connected(upload);
+			const onNotice = vi.fn();
+			(handlers as Record<string, unknown>).onNotice = onNotice;
+			socket.message({ t: "filechooser", mode: "selectSingle", accept: "", folder: false });
+			transport.send({ type: "files", payload: { folder: false, files: [{ uri: "file:///a", name: "a.png" }] } });
+			await vi.waitFor(() => expect(onNotice).toHaveBeenCalledWith("Couldn't send a.png to the page.", { lasting: true }));
+		});
+
+		// Prasad's review: about 5 s in the system picker and the stream was
+		// replaced. The answer then reached a connection with no chooser, which
+		// the host's upload ignores (it uses the fileNode of the viewer that saw
+		// the chooser open), and the file was lost without a word.
+		it("never hands files to a connection the chooser didn't open on: it says to pick them again", async () => {
+			const upload = vi.fn(async () => undefined);
+			// Connection B: a new stream after the picker trip, with no chooser of its own.
+			const { socket, transport, handlers } = await connected(upload);
+			const onNotice = vi.fn();
+			(handlers as Record<string, unknown>).onNotice = onNotice;
+			socket.sent.length = 0;
+			transport.send({ type: "files", payload: { folder: false, files: [{ uri: "file:///a", name: "a.png" }] } });
+			await vi.waitFor(() => expect(onNotice).toHaveBeenCalledWith("The connection dropped before a.png reached the page. Pick it again.", { lasting: true }));
+			expect(upload).not.toHaveBeenCalled();
+			expect(socket.sent.filter((message) => (message as { t?: string }).t === "upload")).toEqual([]);
+		});
+
+		it("never hands files to the chooser's connection once it closed, nor uploads them", async () => {
+			const upload = vi.fn(async () => undefined);
 			const { socket, transport, handlers } = await connected(upload);
 			const onNotice = vi.fn();
 			(handlers as Record<string, unknown>).onNotice = onNotice;
 			socket.message({ t: "filechooser", mode: "selectSingle", accept: "", folder: false });
 			socket.close();
 			transport.send({ type: "files", payload: { folder: false, files: [{ uri: "file:///a", name: "a.png" }] } });
-			await vi.waitFor(() => expect(onNotice).toHaveBeenCalledWith("Couldn't send a.png to the page."));
+			await vi.waitFor(() => expect(onNotice).toHaveBeenCalledWith("The connection dropped before a.png reached the page. Pick it again.", { lasting: true }));
+			expect(upload).not.toHaveBeenCalled();
 		});
 
 		it("asks to sign in, and answers or cancels", async () => {
@@ -607,6 +635,7 @@ describe("cloud browser transport", () => {
 
 		it("says so when an upload can't even start", async () => {
 			const { socket, transport, handlers, upload } = await connected(undefined, () => { throw new TypeError("no random source"); });
+			socket.message({ t: "filechooser", mode: "selectMultiple", accept: "", folder: false });
 			socket.sent.length = 0;
 			transport.send({ type: "files", payload: { folder: false, files: [{ uri: "file:///a", name: "a.png" }] } });
 			await vi.waitFor(() => expect(handlers.onStatus).toHaveBeenLastCalledWith("open", "Couldn't send a.png to the page."));
@@ -625,6 +654,7 @@ describe("cloud browser transport", () => {
 
 		it("keeps both of two picked files that share a name", async () => {
 			const { socket, transport, upload } = await connected();
+			socket.message({ t: "filechooser", mode: "selectMultiple", accept: "", folder: false });
 			socket.sent.length = 0;
 			transport.send({ type: "files", payload: { folder: false, files: [{ uri: "file:///1/a.txt", name: "a.txt" }, { uri: "file:///2/a.txt", name: "a.txt" }, { uri: "file:///3/a", name: "a" }, { uri: "file:///4/a", name: "a" }] } });
 			await vi.waitFor(() => expect(socket.sent).toHaveLength(1));
