@@ -33,8 +33,11 @@ export function ToastHost({ toast, bottomOffset }: ToastHostProps) {
 	const { current, hide } = toast;
 
 	// Compose can't take down a snackbar it shows, so a persistent one the app
-	// cleared (it no longer applies) goes with its host. Its promise never
-	// settles then, so the count of what Compose holds starts again from none.
+	// cleared (it no longer applies) goes with its host, and the count of what
+	// Compose holds starts again from none. The old host's snackbars still
+	// settle ("dismissed", from Expo's view as it is disposed): each carries the
+	// host it was shown on, and an older host's settling counts for nothing.
+	const hostGeneration = useRef(0);
 	const previous = useRef(current);
 	useEffect(() => {
 		const was = previous.current;
@@ -43,6 +46,7 @@ export function ToastHost({ toast, bottomOffset }: ToastHostProps) {
 		// leaves a persistent one the person hasn't closed.
 		if (current || !was || was.id !== persistentOpen.current) return;
 		persistentOpen.current = null;
+		hostGeneration.current++;
 		setPending(0);
 		setHostKey((key) => key + 1);
 	}, [current]);
@@ -55,7 +59,9 @@ export function ToastHost({ toast, bottomOffset }: ToastHostProps) {
 		if (!shown) return;
 		setPending((count) => count + 1);
 		if (current.persistent) persistentOpen.current = current.id;
+		const generation = hostGeneration.current;
 		const done = () => {
+			if (generation !== hostGeneration.current) return;
 			if (persistentOpen.current === current.id) persistentOpen.current = null;
 			hide(current.id);
 			setPending((count) => Math.max(0, count - 1));
