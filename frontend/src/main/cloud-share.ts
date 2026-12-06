@@ -384,8 +384,50 @@ export async function snapshotHostShareFile(
 	}
 }
 
-/** The largest page whose files are looked for; a larger one is shared alone. */
-export const MAX_SCANNED_PAGE = 32 << 20;
+export { MAX_SCANNED_PAGE } from "../shared/cloud-share";
+
+/**
+ * A remote host's file's text, read to find what a page's stylesheet, script
+ * or other page uses, or null when it is larger than limit bytes: the body is
+ * stopped there, never held whole.
+ */
+export async function readHostShareFileText(
+	fetchHost: HostFetch,
+	file: { url: string },
+	limit: number,
+	signal?: AbortSignal,
+): Promise<{ text: string; fingerprint?: string } | null> {
+	const response = await fetchHostWithin(fetchHost, file.url, { method: "GET" }, HOST_SHARE_TIMEOUTS.download, signal);
+	if (!response.ok) {
+		await response.body?.cancel().catch(() => undefined);
+		throw hostFileError(response);
+	}
+	// The version the host names for these bytes, compared with the copy published.
+	const fingerprint = hostShareFingerprint(response.headers)?.fingerprint;
+	const read = (text: string) => ({ text, ...(fingerprint === undefined ? {} : { fingerprint }) });
+	if (!response.body) return read("");
+	const reader = response.body.getReader();
+	const chunks: Uint8Array[] = [];
+	let total = 0;
+	try {
+		for (;;) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			total += value.byteLength;
+			if (total > limit) {
+				await reader.cancel().catch(() => undefined);
+				return null;
+			}
+			chunks.push(value);
+		}
+	} catch (error) {
+		await reader.cancel().catch(() => undefined);
+		// A connection that dropped mid-read reads as the host being away, not as a bug.
+		if (error instanceof CloudShareError || signal?.aborted) throw error;
+		throw new CloudShareError("host_unavailable", "The machine this file is on stopped answering. Check that it is online and try again.");
+	}
+	return read(Buffer.concat(chunks).toString("utf8"));
+}
 
 /**
  * A resolved file's text, read the way a snapshot reads it (see
@@ -396,6 +438,21 @@ export async function readShareFileText(file: ResolvedShareFile, limit: number):
 	try {
 		if ((await handle.stat()).size > limit) return null;
 		return await handle.readFile("utf8");
+	} finally {
+		await handle.close();
+	}
+}
+
+/**
+ * readShareFileText with the version read: a page file's text, read to find
+ * what it uses, and its fingerprint then (see shareFileFingerprint).
+ */
+export async function readShareFileScan(file: ResolvedShareFile, limit: number): Promise<{ text: string; fingerprint: string } | null> {
+	const handle = await openResolved(file);
+	try {
+		const stat = await handle.stat();
+		if (stat.size > limit) return null;
+		return { text: await handle.readFile("utf8"), fingerprint: shareFileFingerprint(stat) };
 	} finally {
 		await handle.close();
 	}
@@ -545,7 +602,23 @@ export function listShareLinks(api: CloudShareApi, baseUrl: string): Promise<Clo
 		...links,
 		unlimited: Boolean(links.unlimited),
 		privateLinks: Boolean(links.privateLinks),
+		pageEntries: Boolean(links.pageEntries),
 	}));
+}
+
+/**
+ * Whether the control plane serves a page at its own path (entryPath), so a
+ * page can include files from outside its folder. One that cannot say, or
+ * predates it, gets the page's folder alone.
+ */
+export async function pageEntriesServed(api: CloudShareApi, baseUrl: string, signal?: AbortSignal): Promise<boolean> {
+	try {
+		const links = await callApi<Partial<CloudShareLinks>>(api, baseUrl, "GET", "/me/artifact-shares", undefined, signal);
+		return links.pageEntries === true;
+	} catch (error) {
+		if (signal?.aborted) throw error;
+		return false;
+	}
 }
 
 function shareLinkPath(shareId: string): string {
@@ -743,7 +816,7 @@ export interface CloudSessionPageFilesResult {
 export function shareCloudSessionArtifact(
 	api: CloudShareApi,
 	baseUrl: string,
-	ref: CloudSessionArtifactRef & ShareAccessInput & { sha256: string; shareId?: string; files?: CloudSessionShareFileRef[] },
+	ref: CloudSessionArtifactRef & ShareAccessInput & { sha256: string; shareId?: string; files?: CloudSessionShareFileRef[]; entryPath?: string },
 	signal?: AbortSignal,
 ): Promise<{ share: CloudShareLink; replaced: boolean; pageFiles?: CloudSessionPageFilesResult }> {
 	return callApi<{ share: CloudShareLink; replaced: boolean; pageFiles?: CloudSessionPageFilesResult }>(api, baseUrl, "POST", `${sessionApiPath(ref)}/artifacts/share`, {
@@ -752,6 +825,7 @@ export function shareCloudSessionArtifact(
 		...(ref.shareId ? { shareId: ref.shareId } : {}),
 		...accessFields(ref),
 		...(ref.files ? { files: ref.files.map(({ path: served, artifactPath, sha256 }) => ({ path: served, artifactPath, sha256 })) } : {}),
+		...(ref.files && ref.entryPath ? { entryPath: ref.entryPath } : {}),
 	}, signal, SHARE_TIMEOUTS.publish);
 }
 
@@ -769,7 +843,7 @@ export interface ShareUploadInput extends ShareAccessInput {
 	 * it, and from now on the only files its link serves beside it (none when
 	 * empty). See cloud-share-page-files.ts.
 	 */
-	page?: { files: PageFileSnapshot[] };
+	page?: { files: PageFileSnapshot[]; entryPath?: string };
 }
 
 /** One file a page uses, as it was copied, and where its link serves it. */
@@ -788,8 +862,8 @@ export interface PageFilesOutcome {
 	 */
 	unsupported: boolean;
 	/**
-	 * The paths of the videos the control plane refused to include (it does
-	 * not serve videos yet): left out, as a page's missing files are.
+	 * The paths of the videos the control plane refused to include (it serves
+	 * none while its video CDN is off): left out, as a page's missing files are.
 	 */
 	refusedVideos: string[];
 	/** The paths of the videos over the control plane's size limit: left out too. */
@@ -922,7 +996,7 @@ interface UploadedPageFiles {
  * predates included files: it then cannot take a files list either, since it
  * refuses fields it does not know. With no files, one request that is refused
  * either way tells which: an unknown route (404) or a path it checks (400).
- * A video the control plane refuses (415: it serves no videos yet) is left
+ * A video the control plane refuses (415: its video CDN is off) is left
  * out and the page is published without it.
  */
 async function uploadPageFiles(
@@ -1009,6 +1083,8 @@ export async function uploadShare(
 			parts,
 			...accessFields(input),
 			...(fileTokens ? { files: fileTokens.map((fileToken) => ({ fileToken })) } : {}),
+			// Where the page is served beside its files: only with them, which it lays out.
+			...(fileTokens && input.page?.entryPath ? { entryPath: input.page.entryPath } : {}),
 		}, signal, SHARE_TIMEOUTS.publish);
 		if (!input.page) return result;
 		return { ...result, pageFiles: { included: fileTokens?.length ?? 0, unsupported: uploaded === null, refusedVideos: uploaded?.refusedVideos ?? [], tooLargeVideos: uploaded?.tooLargeVideos ?? [] } };
