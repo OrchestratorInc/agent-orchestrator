@@ -190,7 +190,7 @@ export function LoginRequestCard({
 							{saveError}
 						</p>
 					) : null}
-					<div className="flex items-center gap-1.5">
+					<div className="flex flex-wrap items-center gap-1.5">
 						<Countdown expiresAt={request.expiresAt} now={now} more={more} />
 						<span className="flex-1" />
 						<Button type="button" variant="secondary" size="sm" shape="pill" disabled={pending} onClick={back}>
@@ -206,7 +206,7 @@ export function LoginRequestCard({
 			{step === "type" ? (
 				<div className="mt-2.5 flex flex-col gap-2">
 					<p className="text-xs text-muted-foreground">{t("approvals.loginRequest.typeHint", { host })}</p>
-					<div className="flex items-center gap-1.5">
+					<div className="flex flex-wrap items-center gap-1.5">
 						<Countdown expiresAt={request.expiresAt} now={now} more={more} />
 						<span className="flex-1" />
 						<Button type="button" variant="secondary" size="sm" shape="pill" disabled={pending} onClick={back}>
@@ -226,23 +226,25 @@ export function LoginRequestCard({
 			) : null}
 
 			{step === "choose" ? (
-				<div className="mt-2 flex items-center gap-1.5">
+				<div className="mt-2 flex flex-wrap items-center gap-1.5">
 					<Countdown expiresAt={request.expiresAt} now={now} more={more} />
-					<span className="flex-1" />
-					<Button type="button" variant="secondary" size="sm" shape="pill" disabled={pending} onClick={() => onDecide("deny")}>
-						{t("approvals.deny")}
-						<kbd className="rounded-full bg-foreground/10 px-1.5 py-0.5 font-sans text-caption leading-none text-muted-foreground">
-							Esc
-						</kbd>
-					</Button>
-					<Button type="button" variant="secondary" size="sm" shape="pill" disabled={pending} onClick={typeInPanel}>
-						{t("approvals.loginRequest.typeIt")}
-					</Button>
-					{canSave ? (
-						<Button type="button" variant="primary" size="sm" shape="pill" disabled={pending} onClick={() => setStep("save")}>
-							{t("approvals.loginRequest.saveLogin")}
+					{/* The buttons wrap as one right-aligned group in a narrow column. */}
+					<div className="ml-auto flex items-center gap-1.5">
+						<Button type="button" variant="secondary" size="sm" shape="pill" disabled={pending} onClick={() => onDecide("deny")}>
+							{t("approvals.deny")}
+							<kbd className="rounded-full bg-foreground/10 px-1.5 py-0.5 font-sans text-caption leading-none text-muted-foreground">
+								Esc
+							</kbd>
 						</Button>
-					) : null}
+						<Button type="button" variant="secondary" size="sm" shape="pill" disabled={pending} onClick={typeInPanel}>
+							{t("approvals.loginRequest.typeIt")}
+						</Button>
+						{canSave ? (
+							<Button type="button" variant="primary" size="sm" shape="pill" disabled={pending} onClick={() => setStep("save")}>
+								{t("approvals.loginRequest.saveLogin")}
+							</Button>
+						) : null}
+					</div>
 				</div>
 			) : null}
 		</div>
@@ -252,7 +254,7 @@ export function LoginRequestCard({
 function Countdown({ expiresAt, now, more }: { expiresAt: string; now: number; more: number }) {
 	const { t } = useTranslation();
 	return (
-		<span className="text-xs tabular-nums text-muted-foreground" data-testid="approval-countdown">
+		<span className="shrink-0 whitespace-nowrap text-xs tabular-nums text-muted-foreground" data-testid="approval-countdown">
 			{t("approvals.loginRequest.expiresIn", { time: approvalTimeLeft(expiresAt, now) })}
 			{more > 0 ? <> · {t("approvals.more", { count: more })}</> : null}
 		</span>
