@@ -236,14 +236,21 @@ describe("ToastHost on Android", () => {
 		expect(fixtures.hostMounts).toBe(mounts);
 	});
 
-	it("leaves the host alone when a persistent snackbar was closed by the person", async () => {
+	// The person tapping the snackbar's X: Expo's SnackbarHost has no dismiss
+	// callback; its showSnackbar promise settles with "dismissed" (the same as a
+	// timeout, which a persistent snackbar never has).
+	it("closes a persistent snackbar from its X: hidden, touches freed, no remount", async () => {
 		let close!: (result: string) => void;
 		fixtures.showSnackbar.mockReturnValueOnce(new Promise((resolve) => { close = resolve; }));
 		render(<Screen android />);
 		const mounts = fixtures.hostMounts;
+		const anchor = () => renderer!.root.findByType("View" as never);
 		act(() => toast.show("Pick it again.", { persistent: true }));
+		expect(fixtures.showSnackbar).toHaveBeenLastCalledWith({ message: "Pick it again.", duration: "indefinite", withDismissAction: true });
+		expect(anchor().props.pointerEvents).toBe("box-none");
 		await act(async () => close("dismissed"));
 		expect(toast.current).toBeUndefined();
+		expect(anchor().props.pointerEvents).toBe("none");
 		expect(fixtures.hostMounts).toBe(mounts);
 	});
 
