@@ -97,6 +97,16 @@ export function ConnectorSignInDialog({ connector, hostId, own, agentId, onClose
 	const agentFinished = Boolean(agentState);
 	const refused = agentId ? (agentState ? agentState.error || undefined : agentSignIn.error?.message) : own ? (ownRefused !== staleRefusal ? ownRefused : undefined) : refusal(live.data);
 	const done = agentId ? !refused && agentFinished : finish.isSuccess || Boolean(own?.ready) || (start.isSuccess && (!page || Boolean(live.data?.signedIn)));
+	const pending = useRef<{ id?: string; done: boolean }>({ done: false });
+	pending.current = { id: start.data?.id, done };
+	useEffect(() => {
+		closed.current = false;
+		return () => {
+			if (closed.current) return;
+			closed.current = true;
+			if (agentId && pending.current.id && !pending.current.done) void agentMcpApi.cancelSignIn(agentId, pending.current.id, hostId).catch(() => undefined);
+		};
+	}, [agentId, hostId]);
 	const close = () => {
 		closed.current = true;
 		if (agentId && start.data?.id && !done) void agentMcpApi.cancelSignIn(agentId, start.data.id, hostId).catch(() => undefined);
@@ -122,13 +132,11 @@ export function ConnectorSignInDialog({ connector, hostId, own, agentId, onClose
 							</p>
 							<Button type="button" variant="primary" className="self-end" onClick={close}>{t("settings.connectors.signInDialog.close")}</Button>
 						</>
-					) : start.isPending || !page ? (
-						start.isPending ? (
-							<p className="flex items-center gap-2 text-sm text-settings-muted" role="status">
-								<Loader2 className="size-4 animate-spin" aria-hidden="true" />
-								{t("settings.connectors.signInDialog.starting")}
-							</p>
-						) : null
+					) : start.isPending ? (
+						<p className="flex items-center gap-2 text-sm text-settings-muted" role="status">
+							<Loader2 className="size-4 animate-spin" aria-hidden="true" />
+							{t("settings.connectors.signInDialog.starting")}
+						</p>
 					) : refused ? (
 						<>
 							<p role="alert" className="text-caption leading-4 text-error">{refused}</p>
@@ -136,7 +144,7 @@ export function ConnectorSignInDialog({ connector, hostId, own, agentId, onClose
 								{t("settings.connectors.signInDialog.again")}
 							</Button>
 						</>
-					) : (
+					) : !page ? null : (
 						<>
 							<p className="flex items-center gap-2 text-sm text-settings-label" role="status">
 								<Loader2 className="size-4 animate-spin text-settings-muted" aria-hidden="true" />

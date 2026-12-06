@@ -95,8 +95,8 @@ func (s *Service) StartSignIn(ctx context.Context, h domain.AgentHarness, name s
 			in.mu.Lock()
 			in.err = result
 			in.mu.Unlock()
-			in.once.Do(func() { close(in.ready) })
 			close(in.done)
+			in.once.Do(func() { close(in.ready) })
 			time.AfterFunc(time.Minute, func() {
 				s.mu.Lock()
 				delete(s.signIns, id)
