@@ -30,7 +30,7 @@ func checkVersion(ctx context.Context, binary string) error {
 	// Readiness builds a fresh adapter for every check; reuse the last answer
 	// while this launcher is the same file, so an unchanged Gemini is not
 	// started again (about 2 CPU-s each time).
-	output, err := binaryutil.RememberProbe("gemini --version", binary, func() (string, error) {
+	output, err := binaryutil.RememberProbe(ctx, "gemini --version", binary, func() (string, error) {
 		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
 		cmd := aoprocess.CommandContext(ctx, binary, "--version")

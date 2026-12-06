@@ -1,6 +1,7 @@
 package binaryutil
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"sync"
@@ -42,16 +43,20 @@ var probeCache = struct {
 // timeout or a failed probe is retried on the next call. name keeps different
 // probes of one file apart.
 //
+// A ctx from WithFreshProbes runs the probe again and replaces the kept result:
+// readiness passes one for an explicit re-check, so "Check again" is never
+// answered from this cache.
+//
 // Callers opt in per probe. Use it only where updating the CLI replaces this
 // file; a launcher that stays the same while the code it runs changes (Hermes'
 // source checkout, for example) needs its own key.
-func RememberProbe[T any](name, path string, probe func() (T, error)) (T, error) {
+func RememberProbe[T any](ctx context.Context, name, path string, probe func() (T, error)) (T, error) {
 	if abs, err := filepath.Abs(path); err == nil {
 		path = abs
 	}
 	key := probeCacheKey{probe: name, path: path}
 	before, statErr := os.Stat(path)
-	if statErr == nil {
+	if statErr == nil && !freshProbes(ctx) {
 		probeCache.Lock()
 		entry, ok := probeCache.entries[key]
 		probeCache.Unlock()
@@ -76,6 +81,19 @@ func RememberProbe[T any](name, path string, probe func() (T, error)) (T, error)
 		delete(probeCache.entries, key)
 	}
 	return value, nil
+}
+
+type freshProbesKey struct{}
+
+// WithFreshProbes returns a ctx under which RememberProbe runs its probe even
+// when it kept a result for the unchanged file, and keeps the new result.
+func WithFreshProbes(ctx context.Context) context.Context {
+	return context.WithValue(ctx, freshProbesKey{}, true)
+}
+
+func freshProbes(ctx context.Context) bool {
+	fresh, _ := ctx.Value(freshProbesKey{}).(bool)
+	return fresh
 }
 
 func sameProbedFile(a, b os.FileInfo) bool {

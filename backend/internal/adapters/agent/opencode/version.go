@@ -135,7 +135,7 @@ func probeBinaryMajor(ctx context.Context, binary string, major int) (string, er
 	// Readiness builds fresh adapters for every check, and OpenCode and OpenCode 2
 	// both probe the same candidates: reuse the output while the file is
 	// unchanged (about 1 CPU-s per run).
-	out, err := binaryutil.RememberProbe("opencode --version", binary, func() (string, error) {
+	out, err := binaryutil.RememberProbe(ctx, "opencode --version", binary, func() (string, error) {
 		cmd := aoprocess.CommandContext(ctx, binary, "--version")
 		// A wrapper may leave descendants holding stdout open after cancellation.
 		cmd.WaitDelay = 100 * time.Millisecond

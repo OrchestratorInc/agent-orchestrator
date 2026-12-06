@@ -1,6 +1,7 @@
 package binaryutil
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -46,7 +47,7 @@ func TestRememberProbeRunsOnceWhileTheFileIsUnchanged(t *testing.T) {
 
 	runs := 0
 	for range 5 {
-		got, err := RememberProbe("agent --version", path, countingProbe(&runs, "1.0.0", nil))
+		got, err := RememberProbe(context.Background(), "agent --version", path, countingProbe(&runs, "1.0.0", nil))
 		if err != nil || got != "1.0.0" {
 			t.Fatalf("RememberProbe = %q, %v", got, err)
 		}
@@ -91,11 +92,11 @@ func TestRememberProbeRunsAgainWhenTheFileChanges(t *testing.T) {
 			resetProbeCache(t)
 			writeProbeFixture(t, path, "#!/bin/sh\necho 1.0.0\n", base)
 			runs := 0
-			if _, err := RememberProbe("agent --version", path, countingProbe(&runs, "1.0.0", nil)); err != nil {
+			if _, err := RememberProbe(context.Background(), "agent --version", path, countingProbe(&runs, "1.0.0", nil)); err != nil {
 				t.Fatal(err)
 			}
 			change(t)
-			if _, err := RememberProbe("agent --version", path, countingProbe(&runs, "2.0.0", nil)); err != nil {
+			if _, err := RememberProbe(context.Background(), "agent --version", path, countingProbe(&runs, "2.0.0", nil)); err != nil {
 				t.Fatal(err)
 			}
 			if runs != 2 {
@@ -121,7 +122,7 @@ func TestRememberProbeFollowsTheSymlinkTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 	runs := 0
-	_, _ = RememberProbe("agent --version", link, countingProbe(&runs, "1.0.0", nil))
+	_, _ = RememberProbe(context.Background(), "agent --version", link, countingProbe(&runs, "1.0.0", nil))
 	// An update that repoints the launcher, as Homebrew and npm do.
 	if err := os.Remove(link); err != nil {
 		t.Fatal(err)
@@ -129,7 +130,7 @@ func TestRememberProbeFollowsTheSymlinkTarget(t *testing.T) {
 	if err := os.Symlink(v2, link); err != nil {
 		t.Fatal(err)
 	}
-	_, _ = RememberProbe("agent --version", link, countingProbe(&runs, "2.0.0", nil))
+	_, _ = RememberProbe(context.Background(), "agent --version", link, countingProbe(&runs, "2.0.0", nil))
 	if runs != 2 {
 		t.Fatalf("probe ran %d times after the symlink moved to another file, want 2", runs)
 	}
@@ -143,7 +144,7 @@ func TestRememberProbeDoesNotRememberFailuresOrMissingFiles(t *testing.T) {
 	runs := 0
 	failure := errors.New("timed out")
 	for range 3 {
-		if _, err := RememberProbe("agent --version", path, countingProbe(&runs, "", failure)); !errors.Is(err, failure) {
+		if _, err := RememberProbe(context.Background(), "agent --version", path, countingProbe(&runs, "", failure)); !errors.Is(err, failure) {
 			t.Fatalf("err = %v, want %v", err, failure)
 		}
 	}
@@ -157,7 +158,7 @@ func TestRememberProbeDoesNotRememberFailuresOrMissingFiles(t *testing.T) {
 	}
 	runs = 0
 	for range 2 {
-		_, _ = RememberProbe("agent --version", path, countingProbe(&runs, "1.0.0", nil))
+		_, _ = RememberProbe(context.Background(), "agent --version", path, countingProbe(&runs, "1.0.0", nil))
 	}
 	if runs != 2 {
 		t.Fatalf("probe of a missing file ran %d times, want 2", runs)
@@ -175,21 +176,39 @@ func TestRememberProbeExpiresAndKeepsProbesApart(t *testing.T) {
 	writeProbeFixture(t, path, "#!/bin/sh\necho 1.0.0\n", time.Unix(1_700_000_000, 0))
 
 	runs := 0
-	_, _ = RememberProbe("agent --version", path, countingProbe(&runs, "1.0.0", nil))
-	_, _ = RememberProbe("agent identity", path, countingProbe(&runs, "official", nil))
+	_, _ = RememberProbe(context.Background(), "agent --version", path, countingProbe(&runs, "1.0.0", nil))
+	_, _ = RememberProbe(context.Background(), "agent identity", path, countingProbe(&runs, "official", nil))
 	if runs != 2 {
 		t.Fatalf("two different probes ran %d times, want 2", runs)
 	}
 
 	now = now.Add(probeCacheMaxAge - time.Second)
-	_, _ = RememberProbe("agent --version", path, countingProbe(&runs, "1.0.0", nil))
+	_, _ = RememberProbe(context.Background(), "agent --version", path, countingProbe(&runs, "1.0.0", nil))
 	if runs != 2 {
 		t.Fatalf("probe ran again before probeCacheMaxAge: %d runs", runs)
 	}
 
 	now = now.Add(time.Second)
-	_, _ = RememberProbe("agent --version", path, countingProbe(&runs, "1.0.0", nil))
+	_, _ = RememberProbe(context.Background(), "agent --version", path, countingProbe(&runs, "1.0.0", nil))
 	if runs != 3 {
 		t.Fatalf("probe did not run again after probeCacheMaxAge: %d runs", runs)
+	}
+}
+
+func TestRememberProbeRunsAgainUnderWithFreshProbes(t *testing.T) {
+	resetProbeCache(t)
+	path := filepath.Join(t.TempDir(), "agent")
+	writeProbeFixture(t, path, "#!/bin/sh\necho 1.0.0\n", time.Unix(1_700_000_000, 0))
+
+	runs := 0
+	_, _ = RememberProbe(context.Background(), "agent --version", path, countingProbe(&runs, "1.0.0", nil))
+	got, err := RememberProbe(WithFreshProbes(context.Background()), "agent --version", path, countingProbe(&runs, "1.0.1", nil))
+	if err != nil || got != "1.0.1" || runs != 2 {
+		t.Fatalf("fresh probe = %q, %v after %d runs, want 1.0.1 from a second run", got, err, runs)
+	}
+	// The fresh result replaces the kept one.
+	got, _ = RememberProbe(context.Background(), "agent --version", path, countingProbe(&runs, "unused", nil))
+	if got != "1.0.1" || runs != 2 {
+		t.Fatalf("after a fresh probe got %q with %d runs, want the kept 1.0.1 and no new run", got, runs)
 	}
 }
