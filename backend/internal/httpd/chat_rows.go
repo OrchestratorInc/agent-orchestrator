@@ -64,6 +64,9 @@ type chatRowsRequest struct {
 	// have is what the client already holds for a chat: its floor and the
 	// digest of its rows above it (chatHave=<id>~<floor>~<digest>).
 	have map[domain.SessionID]chatRowsHave
+	// append is chatAppend=1: changed rows may come as patches
+	// (chat_rows_append.go).
+	append bool
 }
 
 type chatRowsHave struct {
@@ -79,7 +82,7 @@ func parseChatRowsRequest(r *http.Request) *chatRowsRequest {
 	if chatRowsDisabled || query.Get("chatRows") != strconv.Itoa(chatRowsVersion) {
 		return nil
 	}
-	req := &chatRowsRequest{pageSize: chatRowsDefaultPageSize}
+	req := &chatRowsRequest{pageSize: chatRowsDefaultPageSize, append: !chatRowsAppendDisabled && query.Get("chatAppend") == "1"}
 	if raw, err := strconv.ParseInt(query.Get("chatPageSize"), 10, 64); err == nil && raw >= 1 && raw <= chatRowsMaxPageSize {
 		req.pageSize = raw
 	}
@@ -119,6 +122,8 @@ type chatRowsReady struct {
 	Sessions    []string `json:"sessions"`
 	PageSize    int64    `json:"pageSize"`
 	OutputLimit int64    `json:"outputLimit,omitempty"`
+	// Append says changed rows may come as patches.
+	Append bool `json:"append,omitempty"`
 }
 
 // chatRowsFrame is one chat's change. Mode "sync" opens a chat on a stream:
@@ -139,8 +144,11 @@ type chatRowsFrame struct {
 	Unset      []string                   `json:"unset,omitempty"`
 	Messages   []json.RawMessage          `json:"messages,omitempty"`
 	Activities []json.RawMessage          `json:"activities,omitempty"`
-	Turns      []json.RawMessage          `json:"turns,omitempty"`
-	Removed    *chatRowsRemoved           `json:"removed,omitempty"`
+	// Patches are changed rows as edits to the copy last sent, for a stream
+	// that asked for them.
+	Patches []json.RawMessage `json:"patches,omitempty"`
+	Turns   []json.RawMessage `json:"turns,omitempty"`
+	Removed *chatRowsRemoved  `json:"removed,omitempty"`
 	// RowsDigest is the count, then FNV-1a 64 of "id:sequence:revision;" for
 	// every message and activity above from, in sequence order: the settled
 	// tail's digest. A client whose rows above from differ asks again. Sent on
@@ -202,6 +210,9 @@ type chatRowsRow struct {
 	unsettled bool
 	plan      bool
 	hash      uint64
+	// sent is the row as the stream last sent it, for a stream that takes
+	// patches; nil when the stream sends it whole.
+	sent json.RawMessage
 }
 
 type chatRowsTurn struct {
@@ -225,7 +236,7 @@ func (p *chatRowsPusher) ready() chatRowsReady {
 	for _, id := range p.order {
 		sessions = append(sessions, string(id))
 	}
-	return chatRowsReady{V: chatRowsVersion, Sessions: sessions, PageSize: p.req.pageSize, OutputLimit: p.req.outputLimit}
+	return chatRowsReady{V: chatRowsVersion, Sessions: sessions, PageSize: p.req.pageSize, OutputLimit: p.req.outputLimit, Append: p.req.append}
 }
 
 // observe reports whether the stream should leave e out. Any change to a
@@ -334,7 +345,9 @@ func (c *chatRowsChat) next(ctx context.Context, reader chatPageReader, id domai
 		key := row.kind + ":" + row.id
 		seen[key] = true
 		if before, ok := c.rows[key]; !ok || before.hash != row.hash {
-			if row.kind == "message" {
+			if patch, ok := chatRowsPatchFor(before.sent, read.raw[key]); ok {
+				frame.Patches = append(frame.Patches, patch)
+			} else if row.kind == "message" {
 				frame.Messages = append(frame.Messages, read.raw[key])
 			} else {
 				frame.Activities = append(frame.Activities, read.raw[key])
@@ -375,8 +388,12 @@ func (c *chatRowsChat) next(ctx context.Context, reader chatPageReader, id domai
 			settles = true
 		}
 	}
+	prior := c.rows
 	c.adopt(read)
-	if len(frame.Set)+len(frame.Unset)+len(frame.Messages)+len(frame.Activities)+len(frame.Turns) == 0 && frame.Removed == nil {
+	if req.append {
+		c.keepSent(prior, read.raw)
+	}
+	if len(frame.Set)+len(frame.Unset)+len(frame.Messages)+len(frame.Activities)+len(frame.Patches)+len(frame.Turns) == 0 && frame.Removed == nil {
 		c.advanceFloor()
 		return nil, nil
 	}
@@ -450,6 +467,9 @@ func (c *chatRowsChat) sync(ctx context.Context, reader chatPageReader, id domai
 		}
 		frame.Page = raw
 		frame.From = 0
+		if req.append {
+			c.keepSent(nil, read.raw)
+		}
 		return json.Marshal(frame)
 	}
 	frame.Set = read.envelope
@@ -458,6 +478,9 @@ func (c *chatRowsChat) sync(ctx context.Context, reader chatPageReader, id domai
 	// and turns only.
 	have, held := req.have[id]
 	held = held && have.floor == c.floor && have.digest == frame.RowsDigest
+	if req.append && !held {
+		c.keepSent(nil, read.raw)
+	}
 	for _, row := range read.rows {
 		if row.sequence > c.floor && !held {
 			key := row.kind + ":" + row.id
