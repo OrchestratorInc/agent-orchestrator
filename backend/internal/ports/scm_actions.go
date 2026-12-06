@@ -104,6 +104,14 @@ type SCMReviewRequester interface {
 	RequestReview(ctx context.Context, request SCMReviewRequest) error
 }
 
+// SCMReviewThreadsByID re-reads review threads by id, with the fields
+// FetchReviewThreads returns. It reaches the stored threads a windowed read no
+// longer covers on a PR with many threads; a thread that no longer exists is
+// left out.
+type SCMReviewThreadsByID interface {
+	FetchReviewThreadsByID(ctx context.Context, ref SCMPRRef, ids []string) ([]SCMReviewThreadObservation, error)
+}
+
 // SCMReviewResolveRequest asks the provider to resolve one review thread.
 type SCMReviewResolveRequest struct {
 	PR       SCMPRRef

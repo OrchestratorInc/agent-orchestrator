@@ -41,6 +41,8 @@ type fakeStore struct {
 	// by PR URL; a PR missing from it has none stored.
 	detailsUpdatedAt map[string]time.Time
 	writeErr         error
+	// reviewThreads are the stored review threads, by PR URL.
+	reviewThreads map[string][]domain.PullRequestReviewThread
 
 	writes  []fakeWrite
 	renames []domain.RepositoryRename
@@ -130,6 +132,12 @@ func (s *fakeStore) WriteSCMObservation(_ context.Context, pr domain.PullRequest
 	return nil
 }
 
+func (s *fakeStore) ListPRReviewThreads(_ context.Context, prURL string) ([]domain.PullRequestReviewThread, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.reviewThreads[prURL], nil
+}
+
 func (s *fakeStore) RecordRepositoryRename(_ context.Context, r domain.RepositoryRename) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -148,6 +156,9 @@ type fakeProvider struct {
 	logTails     map[string]string
 	fetchErr     error
 	reviewErr    error
+	// threadsByID answers FetchReviewThreadsByID; byIDCalls records its ids.
+	threadsByID map[string]ports.SCMReviewThreadObservation
+	byIDCalls   [][]string
 
 	// fetchObsErrors maps a prKey to a per-observation error that the fake
 	// attaches to the observation it returns for that ref, mimicking the
@@ -279,6 +290,19 @@ func (p *fakeProvider) FetchReviewThreads(_ context.Context, ref ports.SCMPRRef)
 		return ports.SCMReviewObservation{}, p.reviewErr
 	}
 	return p.reviews[prKey(ref.Repo, ref.Number)], nil
+}
+
+func (p *fakeProvider) FetchReviewThreadsByID(_ context.Context, _ ports.SCMPRRef, ids []string) ([]ports.SCMReviewThreadObservation, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.byIDCalls = append(p.byIDCalls, append([]string(nil), ids...))
+	var out []ports.SCMReviewThreadObservation
+	for _, id := range ids {
+		if th, ok := p.threadsByID[id]; ok {
+			out = append(out, th)
+		}
+	}
+	return out, nil
 }
 
 type fakeLifecycle struct {
@@ -4479,5 +4503,88 @@ func TestReviewHashUnchangedForThreadsWithoutASide(t *testing.T) {
 	left.Side = "LEFT"
 	if threadSemanticHash(left) == threadSemanticHash(plain) {
 		t.Fatal("a thread on the old file keeps the hash it had without a side, so its stored row is never corrected")
+	}
+}
+
+// #10027: a thread resolved on the provider changes neither the PR's
+// updatedAt nor its review decision, so the review read never ran again and
+// the stored thread stayed unresolved. A PR with stored unresolved threads is
+// re-read every staleThreadReread, and on a partial read the stored threads
+// outside the window are re-read by id; the resolved ones are written.
+func TestPoll_RereadsStoredUnresolvedThreadsAPartialReadNoLongerReaches(t *testing.T) {
+	store := testStoreWithSession()
+	local := knownPR(1)
+	local.ReviewPartial = true
+	store.prs["p-1"] = []domain.PullRequest{local}
+	store.reviewThreads = map[string][]domain.PullRequestReviewThread{local.URL: {
+		{ThreadID: "old-resolved"}, {ThreadID: "old-open"}, {ThreadID: "t1"}, {ThreadID: "done", Resolved: true},
+	}}
+	comment := func(id string) []ports.SCMReviewCommentObservation {
+		return []ports.SCMReviewCommentObservation{{ID: id, Author: "wopr-review", IsBot: true, Body: "check this"}}
+	}
+	provider := &fakeProvider{
+		repoGuards: map[string]ports.SCMGuardResult{prKey(testRepo, 0): {ETag: "repo", NotModified: true}},
+		reviews: map[string]ports.SCMReviewObservation{prKey(testRepo, 1): {
+			Partial: true,
+			Threads: []ports.SCMReviewThreadObservation{{ID: "t1", Path: "f.go", Line: 2, Comments: comment("c1")}},
+		}},
+		threadsByID: map[string]ports.SCMReviewThreadObservation{
+			"old-resolved": {ID: "old-resolved", Path: "a.go", Resolved: true, IsBot: true, Comments: comment("c-old")},
+			"old-open":     {ID: "old-open", Path: "b.go", IsBot: true, Comments: comment("c-open")},
+		},
+	}
+	now := time.Unix(10_000, 0).UTC()
+	obs := newTestObserver(store, provider, nil, now)
+	obs.Cache.RepoPRListETag[prKey(testRepo, 0)] = "repo"
+	if err := obs.Poll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if provider.reviewCalls != 1 || !reflect.DeepEqual(provider.byIDCalls, [][]string{{"old-resolved", "old-open"}}) {
+		t.Fatalf("review reads = %d, by id = %v; want one read and the two stored threads outside the window", provider.reviewCalls, provider.byIDCalls)
+	}
+	if len(store.writes) != 1 || store.writes[0].reviewMode != ports.ReviewWriteMerge {
+		t.Fatalf("writes = %#v, want one merge write", store.writes)
+	}
+	resolved := map[string]bool{}
+	for _, th := range store.writes[0].threads {
+		resolved[th.ThreadID] = th.Resolved
+	}
+	if !resolved["old-resolved"] {
+		t.Fatalf("written threads = %#v, want old-resolved resolved", store.writes[0].threads)
+	}
+	if _, ok := resolved["old-open"]; ok {
+		t.Fatalf("a thread still unresolved was written: %#v", store.writes[0].threads)
+	}
+
+	obs.clock = func() time.Time { return now.Add(staleThreadReread - time.Minute) }
+	if err := obs.Poll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if provider.reviewCalls != 1 {
+		t.Fatalf("re-read again within %v: %d reads", staleThreadReread, provider.reviewCalls)
+	}
+	obs.clock = func() time.Time { return now.Add(staleThreadReread) }
+	if err := obs.Poll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if provider.reviewCalls != 2 {
+		t.Fatalf("reads = %d, want another after %v", provider.reviewCalls, staleThreadReread)
+	}
+}
+
+// A PR with no stored unresolved thread is left to the usual review cadence.
+func TestPoll_DoesNotRereadAPRWithNoUnresolvedThreads(t *testing.T) {
+	store := testStoreWithSession()
+	local := knownPR(1)
+	store.prs["p-1"] = []domain.PullRequest{local}
+	store.reviewThreads = map[string][]domain.PullRequestReviewThread{local.URL: {{ThreadID: "done", Resolved: true}}}
+	provider := &fakeProvider{repoGuards: map[string]ports.SCMGuardResult{prKey(testRepo, 0): {ETag: "repo", NotModified: true}}}
+	obs := newTestObserver(store, provider, nil, time.Unix(10_000, 0).UTC())
+	obs.Cache.RepoPRListETag[prKey(testRepo, 0)] = "repo"
+	if err := obs.Poll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if provider.reviewCalls != 0 {
+		t.Fatalf("review reads = %d, want none", provider.reviewCalls)
 	}
 }
