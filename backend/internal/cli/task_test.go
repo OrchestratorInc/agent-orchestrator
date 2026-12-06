@@ -2120,22 +2120,37 @@ func TestTaskStartKeepsTheSessionReadBeforeAFailedStatusRead(t *testing.T) {
 }
 
 func TestTaskStartWaitKeepsTheLatestSessionRead(t *testing.T) {
-	d := newTaskDaemon(t)
-	d.set("POST /api/v1/orchestrators/delegate", 202, `{"ok":true,"workerId":"repo-1"}`)
-	reads := 0
-	d.setFunc("GET /api/v1/sessions/repo-1", func() (int, string) {
-		if reads++; reads == 1 {
-			return 200, `{"session":{"id":"repo-1","harness":"memcode","modelPending":true,"mode":"chat","provisionState":"provisioning"}}`
+	pending := `{"session":{"id":"repo-1","harness":"memcode","modelPending":true,"mode":"chat","provisionState":"provisioning"}}`
+	resolved := `{"session":{"id":"repo-1","harness":"memcode","model":"mem-1","mode":"chat","provisionState":"ready"}}`
+	for _, tc := range []struct {
+		name, conv     string
+		convCode, gone int
+		exit           int
+	}{
+		{"conversation reads fail until the deadline", `{"error":"unavailable","code":"TEMPORARY","message":"try again"}`, 503, 0, 4},
+		{"a later session read fails for good", `{"turns":[{"id":"t1","state":"queued"}]}`, 200, 3, 1},
+	} {
+		d := newTaskDaemon(t)
+		d.set("POST /api/v1/orchestrators/delegate", 202, `{"ok":true,"workerId":"repo-1"}`)
+		d.set("GET /api/v1/sessions/repo-1/conversation", tc.convCode, tc.conv)
+		reads := 0
+		d.setFunc("GET /api/v1/sessions/repo-1", func() (int, string) {
+			reads++
+			switch {
+			case reads == 1:
+				return 200, pending
+			case tc.gone > 0 && reads >= tc.gone:
+				return 404, `{"error":"not_found","code":"SESSION_NOT_FOUND","message":"gone"}`
+			}
+			return 200, resolved
+		})
+		out, _, err := executeCLI(t, fakeClockDeps(), "task", "start", "fix calc", "-p", "repo", "--worker", "--wait", "--timeout", "5s", "--json")
+		if got := ExitCode(err); got != tc.exit {
+			t.Fatalf("%s: exit = %d (%v), want %d", tc.name, got, err, tc.exit)
 		}
-		return 200, `{"session":{"id":"repo-1","harness":"memcode","model":"mem-1","mode":"chat","provisionState":"ready"}}`
-	})
-	d.set("GET /api/v1/sessions/repo-1/conversation", 503, `{"error":"unavailable","code":"TEMPORARY","message":"try again"}`)
-	out, _, err := executeCLI(t, fakeClockDeps(), "task", "start", "fix calc", "-p", "repo", "--worker", "--wait", "--timeout", "5s", "--json")
-	if got := ExitCode(err); got != 4 {
-		t.Fatalf("exit = %d (%v), want 4", got, err)
-	}
-	if res := decodeTaskResult(t, out); !reflect.DeepEqual(res["model"], map[string]any{"value": "mem-1", "source": ""}) {
-		t.Fatalf("model = %v, want mem-1 from the last session read", res["model"])
+		if res := decodeTaskResult(t, out); !reflect.DeepEqual(res["model"], map[string]any{"value": "mem-1", "source": ""}) {
+			t.Fatalf("%s: model = %v, want mem-1 from the last session read", tc.name, res["model"])
+		}
 	}
 }
 

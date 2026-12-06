@@ -201,7 +201,7 @@ func newTaskStartCommand(ctx *commandContext) *cobra.Command {
 			// A result already settled as "submitted, not confirmed" (exit 4)
 			// carries its own instructions; a wait would replace them.
 			if opts.wait && !res.waitTimedOut && (res.Status == taskStatusStarting || res.Status == taskStatusQueued || res.Status == taskStatusRunning) {
-				res = ctx.waitTask(runCtx, res, opts.timeout).withSession(res.sess)
+				res = ctx.waitTask(runCtx, res, opts.timeout)
 			}
 			if res.sess != nil {
 				agent, model, effort := taskPicks(*res.sess, cfg, opts)
@@ -1816,7 +1816,9 @@ func interruptedTask(id taskID, last taskResult) taskResult {
 // waitTask polls until the task has started, failed, or needs the user. A
 // running turn must stay running for taskRunningSettle, counted from when that
 // same turn was first seen running, and must settle before the deadline.
-func (c *commandContext) waitTask(ctx context.Context, res taskResult, timeout time.Duration) taskResult {
+func (c *commandContext) waitTask(ctx context.Context, res taskResult, timeout time.Duration) (waited taskResult) {
+	newest := res.sess
+	defer func() { waited.sess = cmp.Or(newest, waited.sess) }()
 	id, err := parseTaskID(res.TaskID)
 	if err != nil {
 		return res
@@ -1848,7 +1850,7 @@ func (c *commandContext) waitTask(ctx context.Context, res taskResult, timeout t
 		obs := c.observeTask(readCtx, id)
 		readErr := readCtx.Err()
 		cancel()
-		last.sess = cmp.Or(obs.result.sess, last.sess)
+		newest = cmp.Or(obs.result.sess, newest)
 		if err := ctx.Err(); err != nil {
 			return interruptedTask(id, last)
 		}
@@ -1921,7 +1923,7 @@ func (c *commandContext) waitTask(ctx context.Context, res taskResult, timeout t
 		finalCtx, cancel := context.WithTimeout(ctx, taskFinalReadTimeout)
 		final := c.observeTask(finalCtx, id)
 		cancel()
-		last.sess = cmp.Or(final.result.sess, last.sess)
+		newest = cmp.Or(final.result.sess, newest)
 		// A caller that cancelled during the final read gets an interrupted
 		// wait, not exit 4 from the stale observation.
 		if err := ctx.Err(); err != nil {
