@@ -3824,25 +3824,37 @@ describe("Sidebar", () => {
 		expect(document.querySelector("[data-project-folder-icon] .icon-folder")).not.toBeInTheDocument();
 	});
 
-	it("fills the dot for a session the user has not opened since it changed, and leaves a hollow ring once read", () => {
+	it("fills the dot and brightens the title for an unread session, and dims both once read or while working", () => {
 		useSessionReadStore.setState({ baseline: 0, readAt: { [sessionReadKey({ id: "proj-1-read" })]: Date.parse("2026-07-01T00:00:00Z") } });
 		const idle = { state: "idle", lastActivityAt: "2026-06-30T00:00:00Z" } as const;
+		const active = { state: "active", lastActivityAt: "2026-06-30T00:00:00Z" } as const;
 		renderSidebar({
 			workspaces: [{
 				...workspace,
 				sessions: [
 					{ ...session, id: "proj-1-unread", title: "unread task", status: "idle", activity: idle },
 					{ ...session, id: "proj-1-read", title: "read task", status: "idle", activity: idle },
+					{ ...session, id: "proj-1-working", title: "working task", status: "working", activity: active },
 				],
 			}],
 		});
 		const dot = (title: string) => screen.getByLabelText(`Open ${title}`).querySelector("[data-session-idle] > span");
+		const name = (title: string) => screen.getByLabelText(`Open ${title}`).querySelector("[data-session-name]");
 
 		expect(dot("unread task")).toHaveAttribute("data-session-unread");
 		expect(dot("unread task")).toHaveClass("bg-muted-foreground/60");
+		expect(name("unread task")).toHaveClass("text-foreground");
+		expect(name("unread task")).not.toHaveClass("text-muted-foreground");
+
 		expect(dot("read task")).not.toHaveAttribute("data-session-unread");
 		expect(dot("read task")).toHaveClass("border");
 		expect(dot("read task")).not.toHaveClass("bg-muted-foreground/60");
+		expect(name("read task")).toHaveClass("text-muted-foreground");
+		expect(name("read task")).not.toHaveClass("text-foreground");
+
+		// Working rows keep muted base text so the shimmer sweep stays visible.
+		expect(name("working task")).toHaveClass("text-muted-foreground");
+		expect(name("working task")).not.toHaveClass("text-foreground");
 	});
 
 	it("badges a collapsed project's icon like the orchestrator button: a question, then working, then an unread finished turn", () => {

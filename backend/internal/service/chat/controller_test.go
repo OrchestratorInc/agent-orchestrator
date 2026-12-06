@@ -4107,6 +4107,9 @@ func TestControllerStreamClosureReportsSessionExited(t *testing.T) {
 
 	for _, signal := range h.activity.snapshot() {
 		if signal.State == domain.ActivityExited && signal.Event == "chat.controller.stopped" {
+			if !signal.PreserveUpdatedAt {
+				t.Fatalf("chat.controller.stopped must preserve UpdatedAt: %+v", signal)
+			}
 			return
 		}
 	}
