@@ -16,8 +16,9 @@ func TestAppHighlightGoesToDesktopRuntimeAndValidates(t *testing.T) {
 	}
 	runtime := &fakeRuntime{}
 	service := New(fakeSessions{session: domain.Session{SessionRecord: domain.SessionRecord{
-		ID:       "s1",
-		Metadata: domain.SessionMetadata{BrowserCapabilityVerifier: verifier},
+		ID:              "s1",
+		RequestedOutput: domain.RequestedOutputOnboarding,
+		Metadata:        domain.SessionMetadata{BrowserCapabilityVerifier: verifier},
 	}}}, runtime, authority)
 
 	if _, action, err := service.Execute(context.Background(), "s1", token, "app-highlight", map[string]interface{}{"target": "add-project", "note": "Click here"}); err != nil || action != "app-highlight" || runtime.action != "app-highlight" {
@@ -33,5 +34,14 @@ func TestAppHighlightGoesToDesktopRuntimeAndValidates(t *testing.T) {
 		if _, _, err := service.Execute(context.Background(), "s1", token, "app-highlight", args); apiErrorCode(err) != "INVALID_ARGUMENT" || runtime.action != "" {
 			t.Fatalf("%s: err=%v runtime=%q", name, err, runtime.action)
 		}
+	}
+
+	runtime.action = ""
+	ordinary := New(fakeSessions{session: domain.Session{SessionRecord: domain.SessionRecord{
+		ID:       "s1",
+		Metadata: domain.SessionMetadata{BrowserCapabilityVerifier: verifier},
+	}}}, runtime, authority)
+	if _, _, err := ordinary.Execute(context.Background(), "s1", token, "app-highlight", map[string]interface{}{"target": "board"}); apiErrorCode(err) != "APP_HIGHLIGHT_FORBIDDEN" || runtime.action != "" {
+		t.Fatalf("ordinary session: err=%v runtime=%q", err, runtime.action)
 	}
 }

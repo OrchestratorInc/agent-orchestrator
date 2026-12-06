@@ -16,7 +16,7 @@ import {
 import { sanitizeSensitiveString } from "../../shared/telemetry-text";
 import { ONBOARDING_EVENTS, onboardingRateLimitKey, sanitizeOnboardingProperties } from "./onboarding-telemetry-schema";
 import { ORCHESTRATOR_SPAWN_SOURCES } from "./orchestrator-spawn-sources";
-import { CHAT_FIRST_KILL_SWITCH_FLAG, onboardingProblem, onboardingVariant } from "./onboarding-experiment";
+import { CHAT_FIRST_KILL_SWITCH_FLAG, onboardingVariant } from "./onboarding-experiment";
 import { APP_HIGHLIGHT_TARGETS } from "../../shared/app-highlight";
 import { IMPORTABLE_AGENTS } from "./session-import-agents";
 import { TOPBAR_ACTIONS, TOPBAR_VIEWS } from "./topbar-actions";
@@ -416,9 +416,7 @@ export function withTelemetryContext(properties: TelemetryProperties): Telemetry
 	// Anonymous until an AO Cloud sign-in identifies this install. Once signed in
 	// the flag is left to the SDK, which processes the identified person.
 	const currentAge = installTimestampMs === undefined ? undefined : Math.floor((Date.now() - installTimestampMs) / 86_400_000);
-	// The chat-first onboarding's first answer, for 30 days (onboarding-experiment.ts).
-	const problem = onboardingProblem();
-	return { ...telemetryContext, ...cloudContext, ...properties, ...(problem ? { onboarding_problem: problem } : {}), ...(currentAge === undefined || currentAge < 0 ? {} : { days_since_install: currentAge }), is_signed_in: cloudUser !== null, ...(cloudUser ? {} : { $process_person_profile: false }), install_id: installId };
+	return { ...telemetryContext, ...cloudContext, ...properties, ...(currentAge === undefined || currentAge < 0 ? {} : { days_since_install: currentAge }), is_signed_in: cloudUser !== null, ...(cloudUser ? {} : { $process_person_profile: false }), install_id: installId };
 }
 
 // Who this install is. The GitHub login and AO Cloud user ID ride every event as
@@ -471,8 +469,6 @@ export async function identifyCloudUser(user: { id: string; email: string }): Pr
 		ao_cloud_user_id: user.id,
 		...(githubLogin ? { github_login: githubLogin } : {}),
 		...cloudPlanPersonProperties(),
-		// Anonymous events drop $set, so the chat's answer reaches the person only at sign-in.
-		...(onboardingProblem() ? { onboarding_problem: onboardingProblem() } : {}),
 	};
 	const firstAppVersion = telemetryContext.first_app_version;
 	// Set once and never overwritten, so the person keeps the release the

@@ -71,7 +71,6 @@ export const ONBOARDING_EVENTS = new Set([
 	"ao.onboarding.chat_problem_picked",
 	"ao.onboarding.chat_message_sent",
 	"ao.onboarding.chat_reply_failed",
-	"ao.onboarding.chat_skipped",
 ]);
 
 const MINUTE = 60_000;
@@ -169,8 +168,6 @@ export function sanitizeOnboardingProperties(event: string, properties?: Propert
 			set(safe, "assigned_by", oneOf(p?.assigned_by, ["cohort", "kill_switch"] as const));
 			return safe;
 		case "ao.onboarding.chat_problem_picked":
-			set(safe, "problem", oneOf(p?.problem, ["parallel", "mobile", "hands_off", "exploring", "typed"] as const));
-			set(safe, "input", oneOf(p?.input, ["tap", "typed"] as const));
 			set(safe, "typed_length_bucket", oneOf(p?.typed_length_bucket, TYPED_LENGTH_BUCKETS));
 			return safe;
 		case "ao.onboarding.chat_message_sent":
@@ -181,11 +178,6 @@ export function sanitizeOnboardingProperties(event: string, properties?: Propert
 			if (typeof p?.error_code === "string" && ERROR_CODE_PATTERN.test(p.error_code)) safe.error_code = p.error_code;
 			if (typeof p?.harness === "string" && TARGET_PATTERN.test(p.harness)) safe.harness = p.harness;
 			set(safe, "duration_ms", duration(p?.duration_ms));
-			return safe;
-		case "ao.onboarding.chat_skipped":
-			set(safe, "messages_sent", boundedInt(p?.messages_sent, 0, 1000));
-			if (typeof p?.answered === "boolean") safe.answered = p.answered;
-			set(safe, "time_on_step_ms", duration(p?.time_on_step_ms));
 			return safe;
 	}
 	stepFields(safe, p);

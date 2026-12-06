@@ -9,7 +9,6 @@ import { isLinuxPlatform, isMacPlatform } from "../lib/platform";
 import { sidebarIsVisible, useUiStore } from "../stores/ui-store";
 import { AOMascot } from "./AOMascot";
 import type { AppShortcutId } from "../../shared/shortcuts";
-import { STANDALONE_WORKSPACE_ID } from "../types/workspace";
 import { BuildInfoTooltip } from "./BuildInfoTooltip";
 import { Button } from "./ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
@@ -60,7 +59,6 @@ export function TitlebarNav({
 }) {
   const { t } = useTranslation();
   const toggleSidebar = useUiStore((state) => state.toggleSidebar);
-  const requestNewTask = useUiStore((state) => state.requestNewTask);
   const isSidebarOpen = useUiStore(sidebarIsVisible);
   const router = useRouter();
   const canGoBack = useCanGoBack();
@@ -185,20 +183,7 @@ export function TitlebarNav({
             style={{ maxWidth: brandMaxWidth }}
           >
             <BuildInfoTooltip>
-              {/* The mascot and name open New session, like the Sessions +. */}
-              <span
-                className="inline-flex min-w-0 cursor-default items-center gap-1.5"
-                data-telemetry-id="titlebar.brand_new_session"
-                role="button"
-                tabIndex={0}
-                aria-label={t("shell.newSession")}
-                onClick={() => requestNewTask(STANDALONE_WORKSPACE_ID)}
-                onKeyDown={(event) => {
-                  if (event.key !== "Enter" && event.key !== " ") return;
-                  event.preventDefault();
-                  requestNewTask(STANDALONE_WORKSPACE_ID);
-                }}
-              >
+              <span className="inline-flex min-w-0 items-center gap-1.5">
                 {/* Optical alignment: the baton pushes Ruto's body below the SVG box centre,
                     and "Orchestrator" has no descenders so its line box sits slightly low. */}
                 <AOMascot className="h-5.5 w-5.5 shrink-0 -translate-y-[1.5px]" />

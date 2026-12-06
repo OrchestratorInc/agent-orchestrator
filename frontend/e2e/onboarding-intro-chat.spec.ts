@@ -30,10 +30,31 @@ test("renderer: the onboarding chat is the app's chat box with a question ready 
 
 test("renderer: the outlined add-project button opens Add Project", async ({ page }) => {
 	await openIntroChat(page);
+	await page.evaluate(async (path) => {
+		const chat = (await import(/* @vite-ignore */ path)) as { updateIntroChat: (patch: { sessionId: string }) => void };
+		chat.updateIntroChat({ sessionId: "onboarding-session" });
+	}, "/src/renderer/lib/intro-chat.ts");
+	const highlight = (sessionId: string) => page.evaluate((id) => (window as unknown as Record<string, (t: string, n: string, s: string) => string>).__aoAppHighlight("add-project", "Add your first project here", id), sessionId);
 	// What `ao app highlight add-project` does through the desktop runtime.
-	await page.evaluate(() => (window as unknown as Record<string, (t: string, n: string, s: string) => string>).__aoAppHighlight("add-project", "Add your first project here", ""));
+	expect(await highlight("another-session")).toBe("not_visible");
+	expect(await highlight("onboarding-session")).toBe("shown");
 	await expect(page.locator('[data-ao-highlight="add-project"]')).toBeAttached();
 	await page.locator('[data-ao-target="add-project"]:visible').first().click();
 	await expect(page.locator('[data-ao-highlight="add-project"]')).toHaveCount(0);
 	await expect(page.getByRole("dialog")).toBeVisible();
+});
+
+test("renderer: Home resumes onboarding on reload and falls back once in a new window @T0", async ({ page }) => {
+	await openIntroChat(page);
+	await page.reload();
+	await expect(page.getByText("Hi. What do you want Orchestrator to help with?")).toBeVisible();
+	await expect(page.getByRole("dialog")).toHaveCount(0);
+	const nextWindow = await page.context().newPage();
+	await nextWindow.goto("/");
+	await expect(nextWindow.getByRole("dialog")).toBeVisible();
+	await expect(nextWindow.getByText("Hi. What do you want Orchestrator to help with?")).toHaveCount(0);
+	const laterWindow = await page.context().newPage();
+	await laterWindow.goto("/");
+	await expect(laterWindow.getByText("Jump back right in")).toBeVisible();
+	await expect(laterWindow.getByRole("dialog")).toHaveCount(0);
 });

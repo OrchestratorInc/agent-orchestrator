@@ -20,6 +20,8 @@ function mark(target: string, rect = { left: 10, top: 10, width: 100, height: 30
 beforeEach(() => {
 	vi.useFakeTimers();
 	capture.mockClear();
+	openIntroChat();
+	updateIntroChat({ sessionId: "ao-1" });
 	installAppHighlight();
 	document.elementFromPoint = vi.fn(() => document.querySelector("[data-ao-target]"));
 });
@@ -30,14 +32,23 @@ afterEach(() => {
 });
 
 describe("ao app highlight in the renderer", () => {
+	it("accepts commands only from the currently open onboarding session", () => {
+		mark("board");
+		expect(highlight("board", "", "other")).toBe("not_visible");
+		closeIntroChat();
+		expect(highlight("board", "", "ao-1")).toBe("not_visible");
+		expect(document.querySelector("[data-ao-highlight]")).toBeNull();
+		expect(capture).not.toHaveBeenCalled();
+	});
+
 	it("reports not_visible for a target that is not on screen", () => {
 		expect(highlight("add-project", "", "ao-1")).toBe("not_visible");
 		mark("board", { left: 0, top: 0, width: 0, height: 0 });
 		expect(highlight("board", "", "ao-1")).toBe("not_visible");
 		expect(highlight("#evil", "", "ao-1")).toBe("not_visible");
 		expect(capture.mock.calls.map(([, props]) => props)).toEqual([
-			{ target: "add-project", source: "session", outcome: "not_visible" },
-			{ target: "board", source: "session", outcome: "not_visible" },
+			{ target: "add-project", source: "onboarding_chat", outcome: "not_visible" },
+			{ target: "board", source: "onboarding_chat", outcome: "not_visible" },
 		]);
 	});
 
@@ -48,7 +59,7 @@ describe("ao app highlight in the renderer", () => {
 		expect(layer?.textContent).toBe("Click here to add a project");
 		button.dispatchEvent(new Event("click", { bubbles: true }));
 		expect(document.querySelector("[data-ao-highlight]")).toBeNull();
-		expect(capture).toHaveBeenLastCalledWith("ao.app.highlight_shown", { target: "add-project", source: "session", outcome: "clicked" });
+		expect(capture).toHaveBeenLastCalledWith("ao.app.highlight_shown", { target: "add-project", source: "onboarding_chat", outcome: "clicked" });
 	});
 
 	it("keeps the current outline when the next target is not on screen", () => {
@@ -59,7 +70,6 @@ describe("ao app highlight in the renderer", () => {
 	});
 
 	it("times out after 10 seconds, and names the onboarding chat as its source", () => {
-		openIntroChat();
 		updateIntroChat({ sessionId: "ao-9" });
 		mark("new-chat");
 		expect(highlight("new-chat", "", "ao-9")).toBe("shown");

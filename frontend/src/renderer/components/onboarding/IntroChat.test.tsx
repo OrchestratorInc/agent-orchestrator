@@ -3,10 +3,11 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const capture = vi.hoisted(() => vi.fn(async (_event: string, _props?: unknown) => true));
+const captureOnUnload = vi.hoisted(() => vi.fn((_event: string, _props?: unknown) => true));
 vi.mock("../../lib/telemetry", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../../lib/telemetry")>()),
 	captureRendererEvent: capture,
-	captureRendererEventOnUnload: vi.fn(() => true),
+	captureRendererEventOnUnload: captureOnUnload,
 }));
 const errorCode = vi.hoisted(() => ({ value: undefined as string | undefined }));
 vi.mock("../../lib/api-client", () => ({ apiClient: { POST: vi.fn(), GET: vi.fn() }, apiErrorCode: () => errorCode.value }));
@@ -24,7 +25,7 @@ vi.mock("@tanstack/react-query", () => ({ useQueryClient: () => ({ invalidateQue
 vi.mock("../../lib/project-defaults", () => ({ readProjectDefaults: () => ({ workerAgent: "claude-code" }) }));
 vi.mock("../../lib/spawn-orchestrator", () => ({
 	spawnOrchestrator: vi.fn(async () => "app-orchestrator-1"),
-	isChatPreflightCode: (code?: string) => code === "SESSION_MODE_UNSUPPORTED",
+	isChatPreflightCode: (code?: string) => ["SESSION_MODE_UNSUPPORTED", "CHAT_DRIVER_UNAVAILABLE", "CHAT_DRIVER_INCOMPATIBLE", "CHAT_AUTH_REQUIRED"].includes(code ?? ""),
 }));
 // The app's own chat surfaces: stubs that draw what the onboarding chat hands them.
 type Item = { role: string; text: string };
@@ -52,12 +53,14 @@ import { setAnalyticsOptedOut } from "../../lib/analytics-opt-out";
 import { readChatSessionDraft } from "../../lib/chat-drafts";
 import { closeIntroChat, getIntroChat, noteIntroChatHighlightClicked, openIntroChat, reconcileIntroChatFollowUps, trackIntroChatFollowUp, updateIntroChat } from "../../lib/intro-chat";
 import { resetOnboardingExperimentMemory } from "../../lib/onboarding-experiment";
+import { resetOnboardingTelemetryForTests } from "../../lib/onboarding-telemetry";
 import { spawnOrchestrator } from "../../lib/spawn-orchestrator";
 import { useUiStore } from "../../stores/ui-store";
 import { startFirstTaskFunnel } from "./FirstTaskFunnel";
 import { IntroChat } from "./IntroChat";
 
 const sent = (name: string) => capture.mock.calls.filter(([event]) => event === name).map(([, props]) => props);
+const abandoned = () => captureOnUnload.mock.calls.filter(([event]) => event === "ao.onboarding.step_abandoned").map(([, props]) => props);
 const EXPLORING = /Orchestrator runs coding agents like Claude Code and Codex/;
 /** What the chat outlined, after the frame it waits for. */
 const pointedAt = async () => {
@@ -70,6 +73,7 @@ beforeEach(() => {
 	errorCode.value = undefined;
 	window.localStorage.clear();
 	resetOnboardingExperimentMemory();
+	resetOnboardingTelemetryForTests();
 	workspaces.data = [];
 	useUiStore.setState({ createProjectNonce: 0, projectCreationPending: false });
 	startFirstTaskFunnel();
@@ -110,7 +114,7 @@ describe("IntroChat", () => {
 			body: { kind: "worker", mode: "chat", requestedOutput: "onboarding", prompt: "what does this do with my repo?", harness: "claude-code" },
 		});
 		expect(seedEcho).toHaveBeenCalledWith(expect.anything(), "ao-9", undefined, expect.objectContaining({ clientMessageId: "c-1", text: "what does this do with my repo?" }));
-		expect(sent("ao.onboarding.chat_problem_picked")).toEqual([{ problem: "typed", input: "typed", typed_length_bucket: "21_80" }]);
+		expect(sent("ao.onboarding.chat_problem_picked")).toEqual([{ typed_length_bucket: "21_80" }]);
 		// Once the session is listed, the page is its real chat.
 		workspaces.data = [{ id: "standalone", kind: "standalone", name: "Scratchpad", path: "", sessions: [{ id: "ao-9" }] }];
 		view.rerender(<IntroChat />);
@@ -131,20 +135,36 @@ describe("IntroChat", () => {
 		expect(apiClient.GET).not.toHaveBeenCalled();
 	});
 
-	it("lands on Add Project when the agent picked in setup cannot run a chat", async () => {
-		errorCode.value = "SESSION_MODE_UNSUPPORTED";
+	it.each(["SESSION_MODE_UNSUPPORTED", "CHAT_DRIVER_UNAVAILABLE", "CHAT_DRIVER_INCOMPATIBLE"])("ends the chat and opens Add Project on %s", async (code) => {
+		errorCode.value = code;
 		vi.mocked(apiClient.POST).mockResolvedValue({ data: undefined, error: { error: {} } } as never);
 		render(<IntroChat />);
 		fireEvent.click(screen.getByRole("button", { name: "Send typed" }));
 		await vi.waitFor(() => expect(getIntroChat().open).toBe(false));
 		expect(useUiStore.getState().createProjectNonce).toBe(1);
+		expect(abandoned()).toEqual([expect.objectContaining({ step: "intro_chat" })]);
 	});
 
-	it("sends the same request id again when a start got no answer", async () => {
-		vi.mocked(apiClient.POST).mockRejectedValueOnce(new Error("network")).mockResolvedValue({ data: { session: { id: "ao-9" } }, error: undefined } as never);
+	it("keeps the chat and question when the agent needs sign-in", async () => {
+		errorCode.value = "CHAT_AUTH_REQUIRED";
+		vi.mocked(apiClient.POST).mockResolvedValue({ data: undefined, error: { error: {} } } as never);
 		render(<IntroChat />);
 		fireEvent.click(screen.getByRole("button", { name: "Send typed" }));
 		await vi.waitFor(() => expect(getIntroChat().starting).toBeUndefined());
+		expect(getIntroChat().open).toBe(true);
+		expect(readChatSessionDraft({ sessionId: "intro-chat", incarnation: "intro-chat" }).composer.text).toBe("what does this do with my repo?");
+		expect(useUiStore.getState().globalToast).toMatchObject({ tone: "error" });
+		expect(useUiStore.getState().createProjectNonce).toBe(0);
+		expect(abandoned()).toEqual([]);
+	});
+
+	it("reuses an unanswered start request id after Home remounts", async () => {
+		vi.mocked(apiClient.POST).mockRejectedValueOnce(new Error("network")).mockResolvedValue({ data: { session: { id: "ao-9" } }, error: undefined } as never);
+		const view = render(<IntroChat />);
+		fireEvent.click(screen.getByRole("button", { name: "Send typed" }));
+		await vi.waitFor(() => expect(getIntroChat().starting).toBeUndefined());
+		view.unmount();
+		render(<IntroChat />);
 		fireEvent.click(screen.getByRole("button", { name: "Send typed" }));
 		await vi.waitFor(() => expect(getIntroChat().sessionId).toBe("ao-9"));
 		const ids = vi.mocked(apiClient.POST).mock.calls.map((call) => (call[1] as unknown as { body: { clientRequestId: string } }).body.clientRequestId);

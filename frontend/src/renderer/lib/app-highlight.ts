@@ -137,7 +137,8 @@ export function showAppHighlight(target: AppHighlightTarget, note: string, sessi
 /** Registers the entry point Electron main calls. Arguments come from main, already validated, and are checked again. */
 export function installAppHighlight(win: Window = window) {
 	(win as unknown as Record<string, unknown>)[APP_HIGHLIGHT_GLOBAL] = (target: unknown, note: unknown, sessionId: unknown): AppHighlightReply => {
-		if (!isAppHighlightTarget(target)) return "not_visible";
-		return showAppHighlight(target, typeof note === "string" ? note : "", typeof sessionId === "string" ? sessionId : "");
+		const chat = getIntroChat();
+		if (!isAppHighlightTarget(target) || !chat.open || typeof sessionId !== "string" || chat.sessionId !== sessionId) return "not_visible";
+		return showAppHighlight(target, typeof note === "string" ? note : "", sessionId);
 	};
 }

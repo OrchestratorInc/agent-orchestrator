@@ -183,13 +183,11 @@ describe("chat-first onboarding events", () => {
 		expect(sanitizeOnboardingProperties("ao.onboarding.experiment_exposed", { experiment: "chat_first", variant: "chat", assigned_by: "cohort", cohort: 12 }))
 			.toEqual({ experiment: "chat_first", variant: "chat", assigned_by: "cohort" });
 		expect(sanitizeOnboardingProperties("ao.onboarding.chat_problem_picked", { problem: "typed", input: "typed", typed_length_bucket: "21_80", text: "my repo at /Users/me/app" }))
-			.toEqual({ problem: "typed", input: "typed", typed_length_bucket: "21_80" });
-		expect(sanitizeOnboardingProperties("ao.onboarding.chat_problem_picked", { problem: "secret", input: "tap" })).toEqual({ input: "tap" });
+			.toEqual({ typed_length_bucket: "21_80" });
+		expect(sanitizeOnboardingProperties("ao.onboarding.chat_problem_picked", { problem: "secret", input: "tap" })).toEqual({});
 		expect(sanitizeOnboardingProperties("ao.onboarding.chat_message_sent", { message_index: 2, typed_length_bucket: "nope" })).toEqual({ message_index: 2 });
 		expect(sanitizeOnboardingProperties("ao.onboarding.chat_reply_failed", { error_code: "REPLY_TIMEOUT", harness: "claude-code", duration_ms: 15_002, message: "boom" }))
 			.toEqual({ error_code: "REPLY_TIMEOUT", harness: "claude-code", duration_ms: 15_002 });
-		expect(sanitizeOnboardingProperties("ao.onboarding.chat_skipped", { messages_sent: 0, answered: false, time_on_step_ms: 4000 }))
-			.toEqual({ messages_sent: 0, answered: false, time_on_step_ms: 4000 });
 	});
 
 	it("puts intro_chat at index 11 and entry on tour_project completion", () => {

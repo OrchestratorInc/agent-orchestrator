@@ -15,6 +15,7 @@ desktop install lands on one of two things:
 
 The chat has no Skip: it ends when a project is added. It shows once per
 install: quitting mid-chat lands the next launch on Home with Add Project.
+Reloading the renderer in the same window resumes the chat.
 Replays (Developer Mode), installs that already have a project, and Skip
 setup are not in the test.
 
@@ -41,8 +42,7 @@ flags not loaded yet, leaves it to the cohort.
 Analytics are recorded the same way at any split, so data stays
 comparable when the split changes: `ao.onboarding.experiment_exposed` (once per
 install, with `variant` and `assigned_by`), `onboarding_variant` on every
-onboarding event and on `ao.projects.added`, and `onboarding_problem` on every
-desktop event for 30 days. Full list: `docs/telemetry.md`, "Chat-first
+onboarding event and on `ao.projects.added`. Full list: `docs/telemetry.md`, "Chat-first
 onboarding test".
 
 ## How the chat answers
@@ -52,9 +52,11 @@ onboarding test".
   `requestedOutput: "onboarding"`. Follow-ups go to the same session, which
   stays in the sidebar like any standalone chat. The app writes no
   replies of its own. After a retryable startup failure, the question goes
-  back into the chat box with an error toast. If startup returns
-  `SESSION_MODE_UNSUPPORTED`, the chat closes and Add Project opens
-  immediately. Both paths emit `ao.onboarding.chat_reply_failed`.
+  back into the chat box with an error toast. For `CHAT_AUTH_REQUIRED`,
+  the toast directs the user to sign in under Agents in Settings. For
+  `SESSION_MODE_UNSUPPORTED`, `CHAT_DRIVER_UNAVAILABLE`, or
+  `CHAT_DRIVER_INCOMPATIBLE`, the chat records an abandoned step and
+  immediately opens Add Project. All failures emit `ao.onboarding.chat_reply_failed`.
 
 ## What the agent reads
 
@@ -80,8 +82,8 @@ ends the chat, and the app starts that project's orchestrator and opens it.
 ## `ao app highlight`
 
 `ao app highlight <target> [--note "..."]` outlines a named part of the app
-for 10 seconds or until clicked, and prints `shown` or `not_visible`. Any
-session can use it. Targets are `data-ao-target` attributes in the renderer:
+for 10 seconds or until clicked, and prints `shown` or `not_visible`. The
+active onboarding chat session can use it. Targets are `data-ao-target` attributes in the renderer:
 `add-project`, `new-session`, `new-chat`, `board`, `settings-agents`, `mobile-pair`,
 `cloud-sign-in`. The path is CLI, `POST /api/v1/browser/commands` (action
 `app-highlight`, validated in `service/browser`), the desktop's browser

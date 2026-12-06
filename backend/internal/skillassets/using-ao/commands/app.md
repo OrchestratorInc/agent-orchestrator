@@ -4,7 +4,7 @@ Point at parts of the Orchestrator desktop app.
 
 ## ao app highlight
 
-Draw a pulsing outline, with an optional one-line note, on a named part of the desktop app. It stays until the user clicks it or 10 seconds pass. It only draws, so it cannot change anything, and it works in every session.
+Draw a pulsing outline, with an optional one-line note, on a named part of the desktop app. It stays until the user clicks it or 10 seconds pass. The active onboarding chat session can use it.
 
 **Syntax:**
 ```

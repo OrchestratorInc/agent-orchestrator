@@ -1643,32 +1643,27 @@ The chat's typed text is never sent: only closed values, counts and buckets.
 | Event | When it is sent | Properties |
 | --- | --- | --- |
 | `ao.onboarding.experiment_exposed` | Setup finishes and the chat or Add Project is about to show. Once per installation | `experiment` (`chat_first`), `variant` (`chat`, `control`), `assigned_by` (`cohort`, `kill_switch`) |
-| `ao.onboarding.chat_problem_picked` | The first answer in the chat, tapped or typed. Once per installation. The chat has no answer chips today, so it is always `typed` | `problem` (`parallel`, `mobile`, `hands_off`, `exploring`, `typed`), `input` (`tap`, `typed`), `typed_length_bucket` (typed only) |
+| `ao.onboarding.chat_problem_picked` | The first question sent in the chat. Once per installation | `typed_length_bucket` |
 | `ao.onboarding.chat_message_sent` | Each retry attempt after a failed chat start, including attempts that fail again, and each follow-up accepted while the onboarding chat is open and analytics is enabled | `message_index` (2 for the second counted send); `typed_length_bucket` only for chat start retries |
-| `ao.onboarding.chat_reply_failed` | The chat's agent did not start; the question goes back into the chat box | `error_code` (an API code, or `REPLY_TIMEOUT`), `harness`, `duration_ms` |
-| `ao.onboarding.chat_skipped` | The chat's Skip link, since removed: not sent by current builds | `messages_sent`, `answered`, `time_on_step_ms` |
+| `ao.onboarding.chat_reply_failed` | The chat's agent could not start | `error_code` (an API code, or `REPLY_TIMEOUT`), `harness`, `duration_ms` |
 
 - `typed_length_bucket` is `1_20`, `21_80`, `81_200` or `201_plus` characters.
 - `onboarding_variant` (`chat`, `control`) is on every `ao.onboarding.*` event
   and on `ao.projects.added` once the installation was exposed.
-- `onboarding_problem` (the first answer, as `problem` above) is on every
-  desktop renderer event for 30 days after it was picked, kept on this
-  machine, and set as a person property at AO Cloud sign-in (anonymous
-  events drop `$set`).
 - `entry` on `tour_project`'s `step_completed`: `chat` (a click on the add project button the chat or its agent outlined),
   `chat_agent` (a project added while the chat was open, not through Add
   Project: the chat's agent ran `ao project add`), `dialog` (the Add Project
-  onboarding opened, or the one Skip opened), or `other`.
+  onboarding opened), or `other`.
 - The chat's own agent session is `ao.sessions.spawned` with
   `requested_output` `onboarding`; exclude it when counting sessions the
   person started. It never takes the install's first-session milestone: it
   carries no `first_for_install`, sends no `ao.sessions.first_spawned`, and the
   person's first session of their own still reports `first_for_install: true`.
 
-`ao app highlight` (any session, including the chat's agent) sends
+`ao app highlight` from the active onboarding chat sends
 `ao.app.highlight_shown` once per highlight: `target` (`add-project`,
 `new-session`, `new-chat`, `board`, `settings-agents`, `mobile-pair`, `cloud-sign-in`),
-`source` (`onboarding_chat` for the chat's agent, otherwise `session`) and
+`source` (`onboarding_chat`) and
 `outcome` (`clicked`, `timed_out`, `not_visible`).
 
 ### Onboarding errors in Sentry

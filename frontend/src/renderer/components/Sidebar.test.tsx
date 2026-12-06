@@ -971,17 +971,14 @@ describe("Sidebar", () => {
 		expect(usage).toHaveAttribute("data-active", "true");
 	});
 
-	it("opens New session from the brand row", async () => {
+	it("navigates home from the brand row", async () => {
 		const user = userEvent.setup();
 		mockParams.projectId = "proj-1";
 		renderSidebar();
-		const before = useUiStore.getState().newTaskRequest?.nonce ?? 0;
 
-		await user.click(screen.getByRole("button", { name: "New session" }));
+		await user.click(screen.getByRole("button", { name: "Go to home" }));
 
-		const request = useUiStore.getState().newTaskRequest;
-		expect(request?.projectId).toBe(STANDALONE_WORKSPACE_ID);
-		expect(request?.nonce ?? 0).toBeGreaterThan(before);
+		expect(navigateMock).toHaveBeenCalledWith({ to: "/" });
 	});
 
 	it("suppresses focus chrome without removing keyboard focusability", () => {

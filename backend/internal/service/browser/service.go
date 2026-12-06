@@ -135,6 +135,9 @@ func (s *Service) Execute(
 		return result, action, err
 	}
 	if action == "app-highlight" {
+		if session.RequestedOutput != domain.RequestedOutputOnboarding {
+			return browserruntime.Result{}, action, apierr.Forbidden("APP_HIGHLIGHT_FORBIDDEN", "Only onboarding chat sessions can highlight the desktop app")
+		}
 		// Outlines part of the desktop app itself, never a page: always the
 		// desktop runtime, whichever browser the session drives, and nothing
 		// to approve since it only draws.

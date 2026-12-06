@@ -5,10 +5,9 @@ import { writeChatComposerText } from "./chat-drafts";
 import { captureRendererEvent } from "./telemetry";
 
 // The chat-first onboarding's chat (components/onboarding/IntroChat.tsx), shown
-// on Home once setup finishes for installs in the `chat` variant. Its
-// conversation lives for this launch only. Storage only remembers that it was
-// open, so a launch after one that quit mid-chat lands on Home with Add
-// Project instead (docs/onboarding.md).
+// on Home after setup for installs in the `chat` variant. Session storage
+// restores it on renderer reload. The durable open marker lets a fresh
+// window fall back to Add Project once (docs/onboarding.md).
 
 export type IntroChatState = {
 	open: boolean;
@@ -20,15 +19,32 @@ export type IntroChatState = {
 	harness?: string;
 	/** The first typed message, while its agent starts. */
 	starting?: string;
+	/** A start whose answer may have been lost. */
+	pendingStart?: { text: string; id: string };
 };
 
 const STORAGE_KEY = "ao.introChat";
-// Tells this launch's record apart from an earlier launch's.
-const LAUNCH_ID = typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : String(Math.random());
 
 const closed: IntroChatState = { open: false, openedAt: 0, messagesSent: 0 };
-let state: IntroChatState = closed;
+let state = (() => {
+	try {
+		const restored = JSON.parse(window.sessionStorage.getItem(STORAGE_KEY) ?? "null") as IntroChatState | null;
+		return restored?.open ? restored : closed;
+	} catch {
+		return closed;
+	}
+})();
 const listeners = new Set<() => void>();
+
+function saveOpenChat() {
+	try {
+		// Session storage survives renderer reloads. Leave the in-flight flag
+		// in memory so a reload can retry an unanswered start with the same ID.
+		window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify({ ...state, starting: undefined }));
+	} catch {
+		// The in-memory chat still works.
+	}
+}
 
 function emit() {
 	for (const listener of listeners) listener();
@@ -77,15 +93,15 @@ export function noteIntroChatHighlightClicked(target: string) {
 export function updateIntroChat(patch: Partial<IntroChatState> | ((current: IntroChatState) => Partial<IntroChatState>)) {
 	if (!state.open) return;
 	state = { ...state, ...(typeof patch === "function" ? patch(state) : patch) };
+	saveOpenChat();
 	emit();
 }
 
 let earlierLaunchQuit = (() => {
 	try {
-		const stored = JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? "null") as { launch?: unknown } | null;
-		if (!stored) return false;
+		if (state.open || window.localStorage.getItem(STORAGE_KEY) === null) return false;
 		window.localStorage.removeItem(STORAGE_KEY);
-		return stored.launch !== LAUNCH_ID;
+		return true;
 	} catch {
 		return false;
 	}
@@ -130,10 +146,11 @@ export function openIntroChat(now = Date.now()) {
 	pendingFollowUps.clear();
 	countedFollowUps.clear();
 	state = { ...closed, open: true, openedAt: now };
+	saveOpenChat();
 	// Once, when the chat opens: an edited question survives Home remounting.
 	writeChatComposerText(INTRO_CHAT_DRAFT_SCOPE, appI18n.t("introChat.prefill"));
 	try {
-		window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ launch: LAUNCH_ID }));
+		window.localStorage.setItem(STORAGE_KEY, "open");
 	} catch {
 		// A quit mid-chat then reads as a finished chat next launch.
 	}
@@ -146,6 +163,7 @@ export function closeIntroChat() {
 	pendingFollowUps.clear();
 	countedFollowUps.clear();
 	try {
+		window.sessionStorage.removeItem(STORAGE_KEY);
 		window.localStorage.removeItem(STORAGE_KEY);
 	} catch {
 		// Nothing to clear.

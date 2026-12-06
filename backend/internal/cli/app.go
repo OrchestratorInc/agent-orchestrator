@@ -28,7 +28,7 @@ func newAppCommand(ctx *commandContext) *cobra.Command {
 	highlight := &cobra.Command{
 		Use:   "highlight <target>",
 		Short: "Outline part of the desktop app until it is clicked or 10 seconds pass",
-		Long: "Outline part of the desktop app, with an optional one-line note, until the\n" +
+		Long: "From the active onboarding chat, outline part of the desktop app with an optional note until the\n" +
 			"user clicks it or 10 seconds pass. It only draws, so it changes nothing.\n\n" +
 			"Targets: " + strings.Join(appHighlightTargets, ", ") + ".\n\n" +
 			"Prints `shown`, or `not_visible` when that part of the app is not on\n" +

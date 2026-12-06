@@ -1112,16 +1112,16 @@ export const Sidebar = memo(function Sidebar({
 		>
 			<SidebarHeader className="gap-0 p-0 px-3 pt-2 group-data-[collapsible=icon]:px-1.5 group-data-[collapsible=icon]:pt-2">
 				{/*
-				 * Brand → New session (as the Sessions +). Design contracts (do not regress):
-				 * - Click opens New session; do NOT add hover/focus *fill* (styles.css
+				 * Brand → home. Design contracts (do not regress):
+				 * - Click navigates home; do NOT add hover/focus *fill* (styles.css
 				 *   opts `[data-sidebar-brand]` out of `.sidebar-focusless` wash).
 				 * - Keyboard focus uses the dedicated outline rule in styles.css —
 				 *   never `focus-visible:outline-none` (global kill would leave it blind).
 				 * - No separate "home" affordance on the mark — the whole brand is the control.
 				 */}
 				<Pressable
-					data-telemetry-id="sidebar.brand_new_session"
-					aria-label={t("shell.newSession")}
+					data-telemetry-id="sidebar.home"
+					aria-label={t("shell.goHome")}
 					className={cn(
 						"group/brand flex w-full shrink-0 items-center gap-1.5 rounded-md px-0.5 text-left",
 						// macOS/Linux show the brand in TitlebarNav instead.
@@ -1130,7 +1130,7 @@ export const Sidebar = memo(function Sidebar({
 						commandPaletteEnabled ? "pb-2" : "pb-3",
 					)}
 					data-sidebar-brand=""
-					onClick={() => useUiStore.getState().requestNewTask(STANDALONE_WORKSPACE_ID)}
+					onClick={() => selection.goHome()}
 					type="button"
 				>
 					<span

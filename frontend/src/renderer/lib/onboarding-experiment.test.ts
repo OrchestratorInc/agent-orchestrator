@@ -1,13 +1,9 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { setAnalyticsOptedOut } from "./analytics-opt-out";
 import {
 	CHAT_FIRST_ONBOARDING_PERCENT,
-	ONBOARDING_PROBLEM_TTL_MS,
 	assignOnboardingVariant,
-	onboardingProblem,
 	onboardingVariant,
 	recordOnboardingExposure,
-	recordOnboardingProblem,
 	resetOnboardingExperimentMemory,
 } from "./onboarding-experiment";
 
@@ -38,7 +34,7 @@ describe("chat-first onboarding assignment", () => {
 	});
 });
 
-describe("stored exposure and problem", () => {
+describe("stored exposure", () => {
 	beforeEach(() => {
 		window.localStorage.clear();
 		resetOnboardingExperimentMemory();
@@ -52,33 +48,8 @@ describe("stored exposure and problem", () => {
 		expect(onboardingVariant()).toBe("chat");
 	});
 
-	it("keeps the first problem for 30 days", () => {
-		const now = 1_000_000;
-		recordOnboardingProblem("mobile", now);
-		recordOnboardingProblem("parallel", now + 1);
-		resetOnboardingExperimentMemory();
-		expect(onboardingProblem(now + ONBOARDING_PROBLEM_TTL_MS)).toBe("mobile");
-		expect(onboardingProblem(now + ONBOARDING_PROBLEM_TTL_MS + 1)).toBeUndefined();
-	});
-
-	it("keeps no answer picked with analytics off, and drops a kept one on opt-out", () => {
-		setAnalyticsOptedOut(true);
-		recordOnboardingProblem("mobile");
-		expect(onboardingProblem()).toBeUndefined();
-		expect(window.localStorage.getItem("ao.onboardingProblem")).toBeNull();
-		setAnalyticsOptedOut(false);
-		recordOnboardingProblem("parallel");
-		expect(onboardingProblem()).toBe("parallel");
-		setAnalyticsOptedOut(true);
-		expect(onboardingProblem()).toBeUndefined();
-		expect(window.localStorage.getItem("ao.onboardingProblem")).toBeNull();
-		setAnalyticsOptedOut(false);
-	});
-
 	it("ignores a tampered stored value", () => {
-		window.localStorage.setItem("ao.onboardingProblem", JSON.stringify({ problem: "/Users/me/secret", at: Date.now() }));
 		window.localStorage.setItem("ao.onboardingExperiment", JSON.stringify({ variant: "x", assigned_by: "cohort" }));
-		expect(onboardingProblem()).toBeUndefined();
 		expect(onboardingVariant()).toBeUndefined();
 	});
 });
