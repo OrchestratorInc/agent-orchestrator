@@ -487,6 +487,24 @@ describe("live browser gestures", () => {
 		expect(gesture("tap").enabled).toBe(true);
 	});
 
+	it("after a reconnect, a frame the back layer already shows decoded goes live at once (A, B, then A again)", async () => {
+		await render();
+		await open();
+		const frame = (byte: number) => act(async () => { client().handlers.onFrame({ sequence: 1n, capturedAtMs: 1n, width: 1280, height: 800, jpeg: Uint8Array.from([0xff, 0xd8, byte]).buffer }); });
+		const load = (byte: number) => act(async () => { nodes("Image").find((image) => String(image.props.source.uri).endsWith(btoa(String.fromCharCode(0xff, 0xd8, byte))))!.props.onLoad?.({}); });
+		await frame(1); await load(1);
+		await frame(2); await load(2);
+		fixtures.config = null;
+		await act(async () => { screen.update(<BrowserLivePane sessionID="session-1" onTitle={onTitle} headerItem={headerItem} />); });
+		fixtures.config = { host: "desktop.local", httpPort: "3011", muxPort: "3011", password: "test" };
+		await act(async () => { screen.update(<BrowserLivePane sessionID="session-1" onTitle={onTitle} headerItem={headerItem} />); });
+		await open();
+		// The new connection's first frame is A, already decoded behind B: no onLoad will come.
+		await frame(1);
+		expect(String(nodes("Image").at(-1)!.props.source.uri).endsWith(btoa(String.fromCharCode(0xff, 0xd8, 1)))).toBe(true);
+		expect(gesture("tap").enabled).toBe(true);
+	});
+
 	it("clicks the page where a tap lands, and ignores the letterbox", async () => {
 		await render();
 		await open();

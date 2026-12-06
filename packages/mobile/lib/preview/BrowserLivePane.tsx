@@ -237,10 +237,11 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 					const layer = next.uris[0] === uri ? 0 : 1;
 					layerConnection.current[layer] = connection.current;
 					showLayers(next);
-					// Nothing else on screen, or this very image already in front:
-					// what shows is this connection's frame. Otherwise it goes live
-					// when its layer has loaded and come to the front.
-					if (current.uris[current.front] === null || current.uris[current.front] === uri) setFrameIsLive(true);
+					// Nothing else on screen, or this very image now in front (already
+					// there, or decoded behind and brought forward): what shows is this
+					// connection's frame. Otherwise it goes live when its layer has
+					// loaded and come to the front.
+					if (current.uris[current.front] === null || next.uris[next.front] === uri) setFrameIsLive(true);
 				} catch {
 					setStatus("error");
 					setError("This mobile build couldn't display the browser frame.");

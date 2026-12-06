@@ -6,22 +6,40 @@
  * that is not showing and takes over once it has loaded; the old frame stays up
  * until then.
  */
-export type FrameLayers = { uris: [string | null, string | null]; front: 0 | 1 };
+export type FrameLayers = {
+	uris: [string | null, string | null];
+	front: 0 | 1;
+	/** Whether each layer's Image has finished loading its frame. */
+	decoded: [boolean, boolean];
+};
 
-export const emptyFrameLayers: FrameLayers = { uris: [null, null], front: 0 };
+export const emptyFrameLayers: FrameLayers = { uris: [null, null], front: 0, decoded: [false, false] };
 
-/** Where a newly fetched frame goes; the same layers when the frame is already showing or loading. */
+/**
+ * Where a newly fetched frame goes. The same layers when it is already
+ * showing, or still loading behind. A frame the back layer has already
+ * decoded comes forward at once: its Image keeps the same source, so no new
+ * load would ever bring it forward.
+ */
 export function withFrame(layers: FrameLayers, uri: string): FrameLayers {
-	const { uris, front } = layers;
-	if (uris[0] === uri || uris[1] === uri) return layers;
+	const { uris, front, decoded } = layers;
+	if (uris[front] === uri) return layers;
+	const back: 0 | 1 = front === 0 ? 1 : 0;
+	if (uris[back] === uri) return decoded[back] ? { ...layers, front: back } : layers;
 	// The first frame fills the front layer; later ones load behind it.
-	const target: 0 | 1 = uris[front] === null ? front : front === 0 ? 1 : 0;
-	const next: [string | null, string | null] = [uris[0], uris[1]];
-	next[target] = uri;
-	return { uris: next, front };
+	const target: 0 | 1 = uris[front] === null ? front : back;
+	const nextURIs: [string | null, string | null] = [uris[0], uris[1]];
+	const nextDecoded: [boolean, boolean] = [decoded[0], decoded[1]];
+	nextURIs[target] = uri;
+	nextDecoded[target] = false;
+	return { uris: nextURIs, front, decoded: nextDecoded };
 }
 
 /** A layer finished loading its frame: it comes to the front. */
 export function frameLoaded(layers: FrameLayers, layer: 0 | 1): FrameLayers {
-	return layers.front === layer || layers.uris[layer] === null ? layers : { ...layers, front: layer };
+	if (layers.uris[layer] === null) return layers;
+	if (layers.front === layer && layers.decoded[layer]) return layers;
+	const decoded: [boolean, boolean] = [layers.decoded[0], layers.decoded[1]];
+	decoded[layer] = true;
+	return { ...layers, front: layer, decoded };
 }

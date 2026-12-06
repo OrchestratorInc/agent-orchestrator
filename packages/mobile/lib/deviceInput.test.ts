@@ -47,17 +47,32 @@ describe("device input", () => {
 describe("frame layers", () => {
 	it("puts the first frame in the front layer", () => {
 		const layers = withFrame(emptyFrameLayers, "a");
-		expect(layers).toEqual({ uris: ["a", null], front: 0 });
+		expect(layers).toEqual({ uris: ["a", null], front: 0, decoded: [false, false] });
 	});
 
 	it("loads the next frame behind and only brings it forward once loaded", () => {
 		let layers = withFrame(emptyFrameLayers, "a");
 		layers = withFrame(layers, "b");
-		expect(layers).toEqual({ uris: ["a", "b"], front: 0 });
+		expect(layers).toEqual({ uris: ["a", "b"], front: 0, decoded: [false, false] });
 		layers = frameLoaded(layers, 1);
 		expect(layers.front).toBe(1);
 		layers = withFrame(layers, "c");
-		expect(layers).toEqual({ uris: ["c", "b"], front: 1 });
+		expect(layers).toEqual({ uris: ["c", "b"], front: 1, decoded: [false, true] });
+	});
+
+	it("a frame already decoded in the back layer comes forward at once: no new load will come for it", () => {
+		// A loads and shows, B loads and shows, then A arrives again (a still
+		// page, or a stream flipping back): the back Image keeps its source, so
+		// it fires no onLoad, and waiting for one would leave B up for good.
+		let layers = frameLoaded(withFrame(emptyFrameLayers, "a"), 0);
+		layers = frameLoaded(withFrame(layers, "b"), 1);
+		layers = withFrame(layers, "a");
+		expect(layers.uris[layers.front]).toBe("a");
+	});
+
+	it("a frame still loading in the back layer waits for its load", () => {
+		const layers = withFrame(frameLoaded(withFrame(emptyFrameLayers, "a"), 0), "b");
+		expect(withFrame(layers, "b").front).toBe(0);
 	});
 
 	it("ignores a frame that is already showing or loading, and a load of an empty layer", () => {
