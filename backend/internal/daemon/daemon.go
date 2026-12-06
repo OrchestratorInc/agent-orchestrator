@@ -47,6 +47,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/approval"
 	"github.com/aoagents/agent-orchestrator/backend/internal/approvalnotify"
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
+	"github.com/aoagents/agent-orchestrator/backend/internal/attention"
 	"github.com/aoagents/agent-orchestrator/backend/internal/autoreview"
 	"github.com/aoagents/agent-orchestrator/backend/internal/browserruntime"
 	"github.com/aoagents/agent-orchestrator/backend/internal/browserstream"
@@ -1420,8 +1421,12 @@ func Run(buildVersion string) (retErr error) {
 	bs.HostID = hostIdentity.HostID
 	// Pushes include the authoritative host identity so a phone can reject
 	// same-numbered sessions on another machine. No identity means no push.
+	// Desktops report while the person is using them, so a phone is not buzzed
+	// for a notification the desktop is already showing.
+	desktopAttention := attention.NewTracker()
 	if pushDevices != nil && hostIdentity.HostID != "" {
-		dispatcher := push.NewDispatcher(notificationHub, pushDevices, push.NewExpoClient(os.Getenv("EXPO_ACCESS_TOKEN")), hostIdentity.HostID, log)
+		dispatcher := push.NewDispatcher(notificationHub, pushDevices, push.NewExpoClient(os.Getenv("EXPO_ACCESS_TOKEN")), hostIdentity.HostID, log).
+			WithAttention(desktopAttention)
 		dispatcher.SetTelemetry(notificationTelemetry)
 		go func() {
 			defer sentryobs.RecoverBackground()
@@ -1485,6 +1490,7 @@ func Run(buildVersion string) (retErr error) {
 		Reports:            reportSvc,
 		NotificationStream: notificationHub,
 		Push:               pushRegistry,
+		Attention:          desktopAttention,
 		Presence:           presenceTracker,
 		ClientTimeZone:     clienttz.NewRecorder(ctx, cfg.DataDir),
 		DeviceRoster:       deviceRoster,
