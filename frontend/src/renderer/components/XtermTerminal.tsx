@@ -2101,20 +2101,11 @@ export function XtermTerminal(props: XtermTerminalProps) {
 					}
 				}
 				//
-				// The caller may pass no callback; a throw on the way in must not
-				// strand either the caller's accounting or this replay counter:
-				// losing the callback strands that count above zero, which queues
-				// every later frame away from xterm and leaves the reveal cover up
-				// for good. Call `done` exactly once — xterm may also invoke it for
-				// a chunk it accepted before throwing.
-				if (!done) {
-					try {
-						term.write(data);
-					} catch {
-						if (source === "replay") pendingReplayWrites--;
-					}
-					return;
-				}
+				// The write is the caller's accounting boundary: the callback fires
+				// exactly once — xterm may also invoke it for a chunk it accepted
+				// before throwing, and a throw on the way in must still settle — so
+				// the replay counter can never strand positive with the reveal cover
+				// stuck over a live pane.
 				const outputResizeGeneration = resizeGeneration;
 				if (source === "replay") pendingReplayWrites++;
 				let settled = false;
