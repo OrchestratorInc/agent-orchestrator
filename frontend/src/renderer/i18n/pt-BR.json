@@ -7003,6 +7003,7 @@
 	"quickDetails.viewAll": "Ver tudo",
 	"quickDetails.design": "Design",
 	"quickDetails.frames_one": "{{count}} quadro",
+	"quickDetails.frames_many": "{{count}} quadros",
 	"quickDetails.frames_other": "{{count}} quadros",
 	"quickDetails.actions": "Ações da sessão",
 	"nudges.dismiss": "Dispensar",

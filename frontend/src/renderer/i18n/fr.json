@@ -7003,6 +7003,7 @@
 	"quickDetails.viewAll": "Tout afficher",
 	"quickDetails.design": "Design",
 	"quickDetails.frames_one": "{{count}} cadre",
+	"quickDetails.frames_many": "{{count}} cadres",
 	"quickDetails.frames_other": "{{count}} cadres",
 	"quickDetails.actions": "Actions de la session",
 	"nudges.dismiss": "Ignorer",
