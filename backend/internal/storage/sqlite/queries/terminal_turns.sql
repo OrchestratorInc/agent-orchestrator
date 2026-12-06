@@ -39,3 +39,25 @@ DELETE FROM session_terminal_turns
 WHERE session_id = sqlc.arg(session_id)
   AND harness = sqlc.arg(harness)
   AND (native_session_id = sqlc.arg(native_session_id) OR native_session_id = '');
+
+-- name: FailTerminalTurn :exec
+-- Closes the session's newest turn unanswered with the provider's error. A
+-- failure with no open turn changes nothing.
+UPDATE session_terminal_turns
+SET agent_response = '', turn_error = sqlc.arg(turn_error), responded_at = sqlc.arg(responded_at)
+WHERE session_terminal_turns.id = (SELECT MAX(t.id) FROM session_terminal_turns AS t WHERE t.session_id = sqlc.arg(session_id))
+  AND session_terminal_turns.responded_at IS NULL;
+
+-- name: LatestTerminalTurnError :one
+-- The error the session's newest turn ended on, '' when it answered or is
+-- still open.
+SELECT CAST(COALESCE((SELECT t.turn_error FROM session_terminal_turns AS t WHERE t.session_id = sqlc.arg(session_id) ORDER BY t.id DESC LIMIT 1), '') AS TEXT) AS turn_error;
+
+-- name: ClearTerminalTurnError :exec
+-- Forgets the error the session's newest turn ended on once a newer turn
+-- starts without a row of its own (AO's own message opened it), so a later
+-- read does not take that old error for the newer turn's.
+UPDATE session_terminal_turns
+SET turn_error = ''
+WHERE session_terminal_turns.id = (SELECT MAX(t.id) FROM session_terminal_turns AS t WHERE t.session_id = sqlc.arg(session_id))
+  AND session_terminal_turns.turn_error <> '';

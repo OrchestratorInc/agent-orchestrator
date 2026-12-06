@@ -141,6 +141,9 @@ type ReportRecord struct {
 	AcknowledgedAt     time.Time
 	LastError          string
 	DeliveryBatchID    string
+	// DeliveredTurnID is the orchestrator Chat turn the report was delivered
+	// into, once acknowledged; empty for a terminal orchestrator or an older row.
+	DeliveredTurnID string
 }
 
 // ErrInvalidReport reports an invalid report or delivery transition input.

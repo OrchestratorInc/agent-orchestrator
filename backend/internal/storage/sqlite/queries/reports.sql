@@ -28,6 +28,11 @@ ORDER BY r.created_at, r.id, o.position;
 -- name: ListReportsByProject :many
 SELECT * FROM reports WHERE project_id = ? ORDER BY created_at, id;
 
+-- name: ListReportsByProjectSince :many
+SELECT * FROM reports
+WHERE project_id = sqlc.arg(project_id) AND created_at >= sqlc.arg(since)
+ORDER BY created_at, id;
+
 -- name: ListPendingReportSchedule :many
 SELECT * FROM reports
 WHERE delivery_state = 'pending'
@@ -64,7 +69,8 @@ RETURNING *;
 
 -- name: AcknowledgeReportBatch :many
 UPDATE reports
-SET delivery_state = 'acknowledged', acknowledged_at = sqlc.arg(acknowledged_at)
+SET delivery_state = 'acknowledged', acknowledged_at = sqlc.arg(acknowledged_at),
+    delivered_turn_id = sqlc.arg(delivered_turn_id)
 WHERE project_id = sqlc.arg(project_id) AND delivery_state = 'claimed'
   AND claim_token = sqlc.arg(claim_token)
 RETURNING *;

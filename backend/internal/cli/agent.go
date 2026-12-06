@@ -58,7 +58,7 @@ func newAgentCommand(ctx *commandContext) *cobra.Command {
 		Use:   "agent",
 		Short: "Inspect agent catalog readiness",
 	}
-	cmd.AddCommand(newAgentListCommand(ctx))
+	cmd.AddCommand(newAgentListCommand(ctx), newAgentModelsCommand(ctx))
 	return cmd
 }
 
