@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -56,5 +57,54 @@ func TestVersionProbeFindsNodeOutsideDaemonPATH(t *testing.T) {
 
 	if err := checkVersion(context.Background(), launcher); err != nil {
 		t.Fatalf("checkVersion = %v, want the npm launcher to find node", err)
+	}
+}
+
+// Readiness builds a fresh adapter for every check. An unchanged Gemini must
+// not be started again for each one; an updated one must be.
+func TestFreshAdaptersReuseTheVersionCheckUntilGeminiChanges(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the counting launcher is a shell script")
+	}
+	dir := t.TempDir()
+	runs := filepath.Join(dir, "runs")
+	binary := filepath.Join(dir, "gemini")
+	writeLauncher := func(version string) {
+		t.Helper()
+		body := "#!/bin/sh\necho run >> '" + runs + "'\necho " + version + "\n"
+		if err := os.WriteFile(binary+".new", []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		// Replace the file the way an npm or Homebrew update does.
+		if err := os.Rename(binary+".new", binary); err != nil {
+			t.Fatal(err)
+		}
+	}
+	countRuns := func() int {
+		data, err := os.ReadFile(runs)
+		if err != nil {
+			return 0
+		}
+		return strings.Count(string(data), "run")
+	}
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("PATH", dir)
+
+	writeLauncher("0.63.0")
+	for range 3 {
+		if _, err := New().ResolveBinary(context.Background()); err != nil {
+			t.Fatalf("ResolveBinary = %v", err)
+		}
+	}
+	if got := countRuns(); got != 1 {
+		t.Fatalf("gemini --version ran %d times for three fresh adapters, want 1", got)
+	}
+
+	writeLauncher("0.59.0")
+	if _, err := New().ResolveBinary(context.Background()); err == nil {
+		t.Fatal("ResolveBinary accepted Gemini 0.59.0 after the update")
+	}
+	if got := countRuns(); got != 2 {
+		t.Fatalf("gemini --version ran %d times after an update, want 2", got)
 	}
 }

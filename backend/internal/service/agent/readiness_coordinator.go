@@ -12,6 +12,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencode"
 	agentregistry "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/registry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -81,6 +82,11 @@ type readinessEntry struct {
 	failures        int
 	nextRetryAt     time.Time
 	retryGeneration uint64
+	// freshProbes makes the next installation check run the agent's version
+	// probes again instead of reusing a result binaryutil.RememberProbe kept
+	// for the unchanged binary. An explicit invalidation ("Check again", an
+	// install) sets it; an expired cache does not.
+	freshProbes bool
 }
 
 type readinessCall struct {
@@ -491,9 +497,14 @@ func (c *readinessCoordinator) runCheck(id string, purpose domain.AgentReadiness
 	installFailed := false
 	authFailed := false
 	previousInstallState := domain.AgentInstallationUnknown
+	freshProbes := false
 	if needed&readinessInvalidateInstallation != 0 {
 		c.mu.Lock()
 		previousInstallState = c.entries[id].snapshot.Installation.State
+		if !presenceOnly {
+			freshProbes = c.entries[id].freshProbes
+			c.entries[id].freshProbes = false
+		}
 		c.mu.Unlock()
 	}
 	if !ok {
@@ -502,7 +513,7 @@ func (c *readinessCoordinator) runCheck(id string, purpose domain.AgentReadiness
 		installFailed = true
 	} else {
 		if needed&readinessInvalidateInstallation != 0 {
-			install, installFailed = c.checkInstallation(item, presenceOnly)
+			install, installFailed = c.checkInstallation(item, presenceOnly, freshProbes)
 			if includeAuthentication && !presenceOnly && !installFailed && install.State == domain.AgentInstallationInstalled && previousInstallState != domain.AgentInstallationInstalled {
 				needed |= readinessInvalidateAuthentication
 			}
@@ -586,7 +597,7 @@ func (c *readinessCoordinator) runCheck(id string, purpose domain.AgentReadiness
 	}
 }
 
-func (c *readinessCoordinator) checkInstallation(item agentregistry.HarnessAgent, presenceOnly bool) (domain.AgentInstallationObservation, bool) {
+func (c *readinessCoordinator) checkInstallation(item agentregistry.HarnessAgent, presenceOnly, freshProbes bool) (domain.AgentInstallationObservation, bool) {
 	attempted := c.now()
 	timeout := c.installTimeout
 	if timeout == defaultInstallCheckTimeout {
@@ -601,6 +612,9 @@ func (c *readinessCoordinator) checkInstallation(item agentregistry.HarnessAgent
 	}
 	ctx, cancel := context.WithTimeout(c.ctx, timeout)
 	defer cancel()
+	if freshProbes {
+		ctx = binaryutil.WithFreshProbes(ctx)
+	}
 	var path string
 	var err error
 	if resolver, ok := item.Agent.(ports.AgentBinaryPresenceResolver); presenceOnly && ok {
@@ -742,6 +756,7 @@ func (c *readinessCoordinator) Invalidate(agentID string, invalidation readiness
 	if invalidation&readinessInvalidateInstallation != 0 {
 		entry.installVersion++
 		entry.snapshot.Installation.Freshness = domain.AgentReadinessStale
+		entry.freshProbes = true
 	}
 	if invalidation&readinessInvalidateAuthentication != 0 {
 		entry.authVersion++

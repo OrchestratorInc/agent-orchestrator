@@ -132,17 +132,26 @@ func probeBinaryMajor(ctx context.Context, binary string, major int) (string, er
 	if err != nil {
 		return "", err
 	}
-	cmd := aoprocess.CommandContext(ctx, binary, "--version")
-	// A wrapper may leave descendants holding stdout open after cancellation.
-	cmd.WaitDelay = 100 * time.Millisecond
-	out, err := cmd.Output()
+	// Readiness builds fresh adapters for every check, and OpenCode and OpenCode 2
+	// both probe the same candidates: reuse the output while the file is
+	// unchanged (about 1 CPU-s per run).
+	out, err := binaryutil.RememberProbe(ctx, "opencode --version", binary, func() (string, error) {
+		cmd := aoprocess.CommandContext(ctx, binary, "--version")
+		// A wrapper may leave descendants holding stdout open after cancellation.
+		cmd.WaitDelay = 100 * time.Millisecond
+		out, err := cmd.Output()
+		if err == nil && ctx.Err() != nil {
+			err = ctx.Err()
+		}
+		return string(out), err
+	})
 	if ctx.Err() != nil {
 		return "", fmt.Errorf("opencode: version probe for %q: %w", binary, ctx.Err())
 	}
 	if err != nil {
 		return "", fmt.Errorf("opencode: version probe for %q failed: %w", binary, err)
 	}
-	version := strings.TrimSpace(string(out))
+	version := strings.TrimSpace(out)
 	match := versionPattern.FindStringSubmatch(version)
 	if match == nil {
 		return "", fmt.Errorf("opencode: cannot determine version of %q", binary)
