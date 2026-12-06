@@ -190,3 +190,28 @@ func TestResolveWorkspacePathAppliesParentAfterFollowingSymlink(t *testing.T) {
 		})
 	}
 }
+
+func TestTrimSlashBeforeDrive(t *testing.T) {
+	cases := []struct {
+		goos, in, want string
+	}{
+		{"windows", "/C:/Users/me/repo/app.ts", "C:/Users/me/repo/app.ts"},
+		{"windows", "/c:/users/me/app.ts", "c:/users/me/app.ts"},
+		{"windows", `/C:\Users\me\app.ts`, `C:\Users\me\app.ts`},
+		{"windows", "C:/Users/me/app.ts", "C:/Users/me/app.ts"},
+		{"windows", "/C:src/app.ts", "/C:src/app.ts"},
+		{"windows", "/C:", "/C:"},
+		{"windows", "//C:/x", "//C:/x"},
+		{"windows", `\\host\share\app.ts`, `\\host\share\app.ts`},
+		{"windows", "//host/share/app.ts", "//host/share/app.ts"},
+		{"windows", "/etc/hosts", "/etc/hosts"},
+		{"windows", "/1:/x", "/1:/x"},
+		{"darwin", "/C:/Users/me/app.ts", "/C:/Users/me/app.ts"},
+		{"linux", "/c:/x", "/c:/x"},
+	}
+	for _, tc := range cases {
+		if got := trimSlashBeforeDrive(tc.goos, tc.in); got != tc.want {
+			t.Errorf("trimSlashBeforeDrive(%q, %q) = %q, want %q", tc.goos, tc.in, got, tc.want)
+		}
+	}
+}

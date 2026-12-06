@@ -51,10 +51,7 @@ func (s *Service) ResolveWorkspacePath(ctx context.Context, id domain.SessionID,
 	if trimmed == "" {
 		return WorkspacePathResolution{}, apierr.Invalid("INVALID_WORKSPACE_PATH", "path is required", nil)
 	}
-	target := expandHomePath(trimmed)
-	if runtime.GOOS == "windows" && slashPrefixedDrivePath.MatchString(target) {
-		target = target[1:]
-	}
+	target := trimSlashBeforeDrive(runtime.GOOS, expandHomePath(trimmed))
 	if !filepath.IsAbs(target) {
 		// A rooted path that is not absolute here (a Unix path on a Windows
 		// daemon, a Windows drive or UNC path on a Unix one, or a drive-relative
@@ -103,6 +100,15 @@ func expandHomePath(raw string) string {
 const absoluteDrivePrefix = `[A-Za-z]:[\\/]`
 
 var slashPrefixedDrivePath = regexp.MustCompile(`^/` + absoluteDrivePrefix)
+
+// trimSlashBeforeDrive drops the slash a URL path puts before a Windows drive
+// (/C:/x). On other hosts /C:/x is an ordinary rooted path and is kept.
+func trimSlashBeforeDrive(goos, p string) string {
+	if goos == "windows" && slashPrefixedDrivePath.MatchString(p) {
+		return p[1:]
+	}
+	return p
+}
 
 // foreignAbsolutePath matches Windows drive (C:\x, C:/x) and UNC (\\host\share)
 // spellings, which filepath does not treat as absolute on other platforms.
