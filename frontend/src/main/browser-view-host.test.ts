@@ -8460,6 +8460,7 @@ describe("browser view host REPL runner (action: run)", () => {
 			state: { url: string; title: string; loading: boolean; destroyed: boolean };
 			emit: (event: string, ...args: unknown[]) => void;
 			emitRaw: (event: string, ...args: unknown[]) => void;
+			emitDebuggerEvent: (method: string, params?: Record<string, unknown>) => void;
 			openWindow: (url: string, frameName?: string) => unknown;
 			debuggerSent: Array<{ method: string; params?: Record<string, unknown> }>;
 			webContents: Record<string, unknown>;
@@ -8492,10 +8493,14 @@ describe("browser view host REPL runner (action: run)", () => {
 			const emitRaw = (event: string, ...args: unknown[]) => {
 				for (const fn of [...(listeners.get(event) ?? [])]) fn(...args);
 			};
+			const emitDebuggerEvent = (method: string, params: Record<string, unknown> = {}) => {
+				for (const fn of [...(dbgListeners.get("message") ?? [])]) fn({}, method, params);
+			};
 			const view: MockReplView = {
 				state,
 				emit,
 				emitRaw,
+				emitDebuggerEvent,
 				debuggerSent,
 				openWindow: (url: string, frameName?: string) => {
 					const res = windowOpenHandler?.({ url, ...(frameName !== undefined ? { frameName } : {}) });
@@ -10823,6 +10828,56 @@ describe("browser view host REPL runner (action: run)", () => {
 				commandId: activity[0]?.commandId,
 			});
 			expect(activity.at(-1)).not.toHaveProperty("tabId");
+		} finally {
+			await host.dispose();
+		}
+	});
+
+	it.runIf(hasBrowserEngine)("emulates focus for unfocused active tabs before and after navigation, and skips while a JS dialog is open", async () => {
+		const { host, handlers, eventHandlers, views } = setupReplHost();
+		const fakeEvent = { sender: { id: 1, getZoomFactor: () => 1, send: vi.fn() } };
+		try {
+			const ensured = (await handlers.get("browser:ensure")!(fakeEvent, "repl-focus-emu")) as {
+				viewId: string;
+			};
+			eventHandlers.get("browser:setBounds")!(fakeEvent, {
+				viewId: ensured.viewId,
+				revision: 1,
+				rect: { x: 0, y: 0, width: 1024, height: 700 },
+				visible: true,
+			});
+			const view = views[0]!;
+			// Simulate an unfocused Electron WebContents (background window or focus in chat pane).
+			(view.webContents as unknown as { isFocused?: () => boolean }).isFocused = () => false;
+
+			const res = (await host.execute("repl-focus-emu", "run", {
+				code: `await page.goto("https://example.test/focus");`,
+			})) as { ok: boolean; error?: unknown };
+			expect(res.ok, JSON.stringify(res.error)).toBe(true);
+
+			const focusCalls = view.debuggerSent.filter(
+				(c) => c.method === "Emulation.setFocusEmulationEnabled" && c.params?.enabled === true,
+			);
+			// Called both on initial entry prep and re-applied after page.goto().
+			expect(focusCalls.length).toBeGreaterThanOrEqual(2);
+
+			// While a JS dialog is pending on the tab, preparation must not send renderer-blocking
+			// CDP commands (DOM.enable / Emulation.setFocusEmulationEnabled) before failing fast.
+			view.debuggerSent.length = 0;
+			view.emitDebuggerEvent("Page.javascriptDialogOpening", {
+				type: "alert",
+				message: "blocked",
+			});
+			const blocked = (await host.execute("repl-focus-emu", "run", {
+				code: `console.log(await page.title());`,
+			})) as { ok: boolean; error?: { code?: string } };
+			expect(blocked.ok).toBe(false);
+			expect(blocked.error?.code).toBe("BROWSER_DIALOG_OPEN");
+			expect(
+				view.debuggerSent.some(
+					(c) => c.method === "Emulation.setFocusEmulationEnabled" || c.method === "DOM.enable",
+				),
+			).toBe(false);
 		} finally {
 			await host.dispose();
 		}

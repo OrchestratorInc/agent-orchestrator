@@ -44,6 +44,7 @@ import type {
 import {
   agentEntry,
   browserError,
+  isTabOnScreen,
   throwIfAborted,
 } from "./utils";
 import {
@@ -1008,15 +1009,41 @@ export function createReplSessionManager(
     for (const tabEntry of session.tabs.values()) releaseAutoDesktopFit(tabEntry);
   };
 
+  const needsAgentFocusEmulation = (
+    session: BrowserSessionEntry,
+    entry: BrowserEntry,
+  ): boolean => {
+    if (!isTabOnScreen(session, entry)) return true;
+    const wc = entry.view.webContents as {
+      isFocused?: () => boolean;
+    };
+    if (wc?.isFocused?.() === false) return true;
+    const win = options.mainWindow as {
+      isVisible?: () => boolean;
+      isMinimized?: () => boolean;
+      isFocused?: () => boolean;
+    };
+    return (
+      win.isVisible?.() === false ||
+      win.isMinimized?.() === true ||
+      win.isFocused?.() === false
+    );
+  };
+
   const prepareEntryForRepl = async (
     session: BrowserSessionEntry,
     entry: BrowserEntry,
+    frameManager: ReturnType<PanelBrowserRuntimeContract["getFrameManager"]>,
   ): Promise<void> => {
     await entry.ready;
+    const hasPendingDialog = Boolean(frameManager.getPendingDialog(entry.tabId));
+    const emulateFocus = needsAgentFocusEmulation(session, entry);
+    if (emulateFocus && !hasPendingDialog) {
+      await ensureDebugger(entry).catch(() => undefined);
+    }
     await keepAgentTabPainted(session, entry);
     syncAutoDesktopFit(session, entry);
-    if (entry.tabId !== session.activeTabId) {
-      await ensureDebugger(entry).catch(() => undefined);
+    if (emulateFocus && !hasPendingDialog) {
       await emulateAgentFocus(entry);
     }
   };
@@ -1390,7 +1417,7 @@ export function createReplSessionManager(
           if (managed.activeRun) managed.activeRun.openedTab = true;
           const entry = liveSession.tabs.get(created.id);
           if (entry) {
-            await prepareEntryForRepl(liveSession, entry);
+            await prepareEntryForRepl(liveSession, entry, frameManager);
           }
           return wrapTargetForDialogGuard(created);
         } finally {
@@ -1406,7 +1433,7 @@ export function createReplSessionManager(
           liveSession.agentTargetTabId = targetId;
           liveSession.nativeActiveTabId = targetId;
           onAgentActivityTabChange?.(liveSession, targetId);
-          await prepareEntryForRepl(liveSession, entry);
+          await prepareEntryForRepl(liveSession, entry, frameManager);
         }
       },
       attachTab: async (targetId) => {
@@ -1421,7 +1448,7 @@ export function createReplSessionManager(
         liveSession.agentTargetTabId = targetId;
         liveSession.nativeActiveTabId = targetId;
         onAgentActivityTabChange?.(liveSession, targetId);
-        await prepareEntryForRepl(liveSession, entry);
+        await prepareEntryForRepl(liveSession, entry, frameManager);
         return wrapTargetForDialogGuard(
           agentBrowserTargets(liveSession)
             .listTargets()
@@ -1438,7 +1465,7 @@ export function createReplSessionManager(
         liveSession.agentTargetTabId = entry.tabId;
         liveSession.nativeActiveTabId = entry.tabId;
         onAgentActivityTabChange?.(liveSession, entry.tabId);
-        await prepareEntryForRepl(liveSession, entry);
+        await prepareEntryForRepl(liveSession, entry, frameManager);
         return (
           wrapTargetForDialogGuard(
             agentBrowserTargets(liveSession)
@@ -1711,7 +1738,7 @@ export function createReplSessionManager(
       const description = await queueNativeOperation(
         liveSession,
         async () => {
-          await prepareEntryForRepl(liveSession, targetEntry);
+          await prepareEntryForRepl(liveSession, targetEntry, frameManager);
           await ensureDebugger(targetEntry);
           return filler.describe(makeFillTarget(activeRun.projectId!), {
             action: isFillSecret ? "fill-secret" : "login",
@@ -1832,12 +1859,21 @@ export function createReplSessionManager(
         const entry = liveSession.tabs.get(targetId);
         if (!entry) return;
         // Re-prime offscreen tabs whose renderer swapped during page.goto()
-        // (e.g. about:blank -> https://...) so an immediate follow-up click
-        // reaches a painted RenderWidgetHostView instead of timing out.
+        // (e.g. about:blank -> https://...) and re-apply focus emulation when
+        // offscreen or when the window is hidden/unfocused so an immediate
+        // follow-up click reaches Chromium's new RenderWidgetHostView.
         await keepAgentTabPainted(liveSession, entry);
         if (isStopped()) return;
         const currentAfterPrime = currentSession();
         if (currentAfterPrime.tabs.get(targetId) !== entry) return;
+        if (
+          needsAgentFocusEmulation(currentAfterPrime, entry) &&
+          !frameManager.getPendingDialog(entry.tabId)
+        ) {
+          await ensureDebugger(entry).catch(() => undefined);
+          await emulateAgentFocus(entry);
+          if (isStopped()) return;
+        }
         const appliedZoom = syncAutoDesktopFit(currentAfterPrime, entry);
         if (appliedZoom === null) return;
         const wc = entry.view.webContents;
@@ -2104,7 +2140,7 @@ export function createReplSessionManager(
           : undefined) ??
         (session.tabs.size > 0 ? agentEntry(session) : undefined);
       if (entry) {
-        await prepareEntryForRepl(session, entry);
+        await prepareEntryForRepl(session, entry, runtime.getFrameManager());
         if (
           session.agentRetargetPending ||
           !currentRuntimeTarget ||
