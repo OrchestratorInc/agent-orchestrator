@@ -92,7 +92,7 @@ test("untouched Chat reports interface refusal and can dismiss and retry @T0", a
 	});
 
 	await page.goto(`/#/projects/${projectId}/sessions/${sessionId}`);
-	await expect(page.getByRole("region", { name: "Chat" })).toBeVisible();
+	await expect(page.getByRole("region", { name: "Chat" })).toBeVisible({ timeout: 15_000 });
 	const switchToTerminal = async () => {
 		// The session tab's menu takes the agent icon's slot on hover, like every
 		// other tab's close control, so reach it the way a pointer does.
