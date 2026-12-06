@@ -114,6 +114,7 @@ import {
 	FileCode2 as LucideFileCode2,
 	FileJson2 as LucideFileJson2,
 	FilePen as LucideFilePen,
+	Frame as LucideFrame,
 	FolderTree as LucideFolderTree,
 	Folders as LucideFolders,
 	GitFork as LucideGitFork,
@@ -136,10 +137,12 @@ import {
 	Route as LucideRoute,
 	ScanSearch as LucideScanSearch,
 	Sheet as LucideSheet,
+	Cpu as LucideCpu,
 	Split as LucideSplit,
 	StickyNote as LucideStickyNote,
 	Strikethrough as LucideStrikethrough,
 	WifiOff as LucideWifiOff,
+	Network as LucideNetwork,
 	Workflow as LucideWorkflow,
 	WrapText as LucideWrapText,
 	Ungroup as LucideUngroup,
@@ -269,6 +272,7 @@ export const CircleArrowUp = fromMyna(MynaArrowUpCircle, "circle-arrow-up");
 export const CircleCheck = fromEditorial(editorialIcons.CircleCheck, "circle-check");
 export const CircleDashed = fromEditorial(editorialIcons.CircleDashed, "circle-dashed");
 export const CircleHelp = fromEditorial(editorialIcons.CircleHelp, "circle-help");
+export const Cpu = fromLucide(LucideCpu, "cpu");
 export const QuestionMark = fromMyna(MynaQuestion, "question-mark");
 export const CircleMinus = fromMyna(MynaMinusCircle, "circle-minus");
 export const CircleStop = fromEditorial(editorialIcons.CircleStop, "circle-stop");
@@ -315,6 +319,7 @@ export const FolderOpen = fromEditorial(editorialIcons.FolderOpen, "folder-open"
 export const FolderPlus = fromEditorial(editorialIcons.FolderPlus, "folder-plus");
 export const FolderTree = fromLucide(LucideFolderTree, "folder-tree");
 export const Folders = fromLucide(LucideFolders, "folders");
+export const Frame = fromLucide(LucideFrame, "frame");
 export const GalleryHorizontal = fromLucide(LucideGalleryHorizontal, "gallery-horizontal");
 export const Gauge = fromEditorial(editorialIcons.Gauge, "gauge");
 export const GitBranch = fromEditorial(editorialIcons.GitBranch, "git-branch");
@@ -409,6 +414,7 @@ export const PinOff = fromEditorial(editorialIcons.PinOff, "pin-off");
 export const Play = fromEditorial(editorialIcons.Play, "play");
 export const Plug = fromEditorial(editorialIcons.Plug, "plug");
 export const WifiOff = fromLucide(LucideWifiOff, "wifi-off");
+export const Network = fromLucide(LucideNetwork, "network");
 export const Plus = fromEditorial(editorialIcons.Plus, "plus");
 export const Presentation = fromMyna(MynaPresentation, "presentation");
 export const QrCode = fromLucide(LucideQrCode, "qr-code");

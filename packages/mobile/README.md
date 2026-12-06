@@ -302,10 +302,14 @@ restarts into a pending update and shows what is running. Dev builds
 
   ```bash
   eas update --channel preview --environment preview -m "fix: ..."
-  eas update --channel production --environment production -m "fix: ..." --rollout-percentage 10
+  npm run update:production -- -m "fix: ..." --rollout-percentage 10
   ```
 
   `--environment` selects the EAS environment variables and is required from SDK 55.
+  Set `EXPO_PUBLIC_POSTHOG_KEY` and `EXPO_PUBLIC_AO_OFFICIAL_BUILD=true` in the
+  production EAS environment as plaintext variables. Keep both out of preview.
+  Use the production npm command so that both values are checked in EAS
+  before publishing. A direct `eas update` bypasses this check.
   Start production at a partial rollout and widen it from the EAS dashboard once it looks healthy.
   Publish from the machine that builds, so the fingerprint is computed with the same
   inputs. `eas update:list --branch production` shows what is live (note `--branch`,
@@ -410,7 +414,7 @@ Play Store** checks on demand.
 
   ```bash
   eas env:create --environment production --name EXPO_PUBLIC_AO_MIN_APP_VERSION --value 1.3.0 --visibility plaintext
-  eas update --channel production --environment production -m "raise the floor to 1.3.0" --rollout-percentage 10
+  npm run update:production -- -m "raise the floor to 1.3.0" --rollout-percentage 10
   ```
 
   Four things to know before you do:

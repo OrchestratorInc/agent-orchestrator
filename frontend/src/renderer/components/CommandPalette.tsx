@@ -470,6 +470,7 @@ export const CommandPalette = memo(function CommandPalette() {
 	const projectAvatars = useUiStore((s) => s.projectAvatars);
 	const renderMath = useUiStore((s) => s.renderMath);
 	const navigationGestures = useUiStore((s) => s.navigationGestures);
+	const openOrchestratorOnProjectClick = useUiStore((s) => s.openOrchestratorOnProjectClick);
 	const terminalCopyOnSelect = useUiStore((s) => s.terminalCopyOnSelect);
 	const soundNotifications = useSoundNotificationsStore((s) => s.enabled);
 	// Stay Awake, as the sidebar's switch: polled only while the palette is open.
@@ -510,13 +511,14 @@ export const CommandPalette = memo(function CommandPalette() {
 			"interface-v2": newDesktopUi,
 			"project-avatars": projectAvatars,
 			"render-math": renderMath,
+			"open-orchestrator-on-project-click": openOrchestratorOnProjectClick,
 			"navigation-gestures": navigationGestures,
 			"copy-on-select": terminalCopyOnSelect,
 			sound: soundNotifications,
 			"developer-mode": developerMode,
 			"split-panes": splitPanes,
 		},
-	}), [themePreference, themeStyle, locale, terminalClickMode, chatSendKeyMode, windowTranslucency, newDesktopUi, projectAvatars, renderMath, navigationGestures, terminalCopyOnSelect, soundNotifications, developerMode, splitPanes]);
+	}), [themePreference, themeStyle, locale, terminalClickMode, chatSendKeyMode, windowTranslucency, newDesktopUi, projectAvatars, renderMath, openOrchestratorOnProjectClick, navigationGestures, terminalCopyOnSelect, soundNotifications, developerMode, splitPanes]);
 
 	const rootItems = useMemo(
 		() => [

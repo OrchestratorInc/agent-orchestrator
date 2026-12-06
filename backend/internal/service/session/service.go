@@ -271,6 +271,13 @@ type Service struct {
 	// each session's last reconciled branch, remote, and base tips.
 	branchStateMu sync.Mutex
 	branchTips    map[domain.SessionID]string
+	// branchRemotes caches each repository's remote URLs for matching a PR to
+	// its remote, keyed by common git dir. Guarded by branchStateMu.
+	branchRemotes map[string]branchRemoteURLs
+	// branchMissingBases holds, per session, a PR base snapshot whose commit
+	// was not local at the last reconcile, so an idle pass rechecks it.
+	// Guarded by branchStateMu.
+	branchMissingBases map[domain.SessionID]string
 	// conflicts remembers the conflicting files of a PR's head against its base.
 	conflicts conflictCache
 	// signalCapable reports whether a harness has a hook pipeline that can
@@ -308,6 +315,14 @@ type Service struct {
 	githubRepos ports.GitHubRepositoryResolver
 	// moveNotes renders the handoff note of a session moved to AO Cloud.
 	moveNotes MoveNoter
+	// statusObserver sees every derived display status (session state
+	// telemetry). Nil disables it.
+	statusObserver func(domain.SessionRecord, domain.SessionStatus, time.Time)
+}
+
+// SetStatusObserver registers a callback for every derived display status.
+func (s *Service) SetStatusObserver(observe func(domain.SessionRecord, domain.SessionStatus, time.Time)) {
+	s.statusObserver = observe
 }
 
 // renewTaskPreparation extends a hidden preparation's expiry when its files
@@ -673,14 +688,14 @@ func (s *Service) spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 }
 
 // isBotSpawn reports a project-less spawn that runs on the bot path: a bot's
-// home session, a worker naming bot repos, or a worker a bot's session starts.
+// home session, or a worker a bot's session starts.
 // The session manager resolves its bot and agent; this only lifts the
 // standalone harness requirement.
 func (s *Service) isBotSpawn(ctx context.Context, cfg ports.SpawnConfig) bool {
 	if cfg.ProjectID != "" {
 		return false
 	}
-	if cfg.BotID != "" || len(cfg.BotRepoNames) > 0 {
+	if cfg.BotID != "" {
 		return true
 	}
 	if cfg.ParentSessionID == "" || s.store == nil {
@@ -1104,7 +1119,7 @@ func (s *Service) SpawnOrchestrator(
 		for _, orch := range existing {
 			before, live := s.liveSessionBeforeEnd(retireCtx, orch.ID)
 			_ = s.sendRetireNotice(retireCtx, orch.ID)
-			retireErr := s.manager.RetireForReplacement(retireCtx, orch.ID)
+			retireErr := s.manager.RetireForReplacement(ports.WithStopReport(retireCtx), orch.ID)
 			// A failed cleanup can follow a successful terminal transition.
 			s.recordKillOutcome(retireCtx, before, live, retireErr)
 			if retireErr != nil {
@@ -1437,7 +1452,7 @@ func restoreModeView(mode sessionmanager.RestoreMode) RestoreModeView {
 func (s *Service) Kill(ctx context.Context, id domain.SessionID) (bool, error) {
 	s.cancelTitleRefinement(id)
 	before, live := s.liveSessionBeforeEnd(ctx, id)
-	freed, err := s.manager.Kill(ctx, id)
+	freed, err := s.manager.Kill(ports.WithStopReport(ctx), id)
 	s.recordKillOutcome(ctx, before, live, err)
 	if err != nil {
 		apiErr := toAPIError(err)
@@ -1455,7 +1470,7 @@ func (s *Service) Kill(ctx context.Context, id domain.SessionID) (bool, error) {
 func (s *Service) RequestKill(ctx context.Context, id domain.SessionID) (sessionmanager.KillResult, error) {
 	s.cancelTitleRefinement(id)
 	before, live := s.liveSessionBeforeEnd(ctx, id)
-	result, err := s.manager.RequestKill(ctx, id)
+	result, err := s.manager.RequestKill(ports.WithStopReport(ctx), id)
 	// Terminal intent is acknowledged even while cleanup still runs: the
 	// session has ended for the user, also when a later step then failed.
 	s.recordKillOutcome(ctx, before, live, err)
@@ -1960,7 +1975,7 @@ func (s *Service) sessionsFromRecords(ctx context.Context, filtered []domain.Ses
 		}
 	}
 	titles := s.storedTerminalTitles(ctx, ids)
-	turnErrors := s.failedLatestTurns(ctx, ids)
+	turnErrors := s.failedLatestTurns(ctx, filtered)
 	out := make([]domain.Session, 0, len(filtered))
 	for _, rec := range filtered {
 		facts, found := cleanupBySession[rec.ID]
@@ -2151,6 +2166,10 @@ func (s *Service) toSessionWithFacts(ctx context.Context, rec domain.SessionReco
 	}); ok {
 		readiness = recovery.SessionStatusReadiness(rec)
 	}
+	status := deriveStatus(rec, prs, now, s.harnessSignals(rec.Harness))
+	if s.statusObserver != nil {
+		s.statusObserver(rec, status, now)
+	}
 	return domain.Session{
 		SessionRecord:              rec,
 		WorkspaceCleanup:           cleanup.WorkspaceDisposition,
@@ -2160,7 +2179,7 @@ func (s *Service) toSessionWithFacts(ctx context.Context, rec domain.SessionReco
 		NeedsResume:                rec.NeedsImportResume(),
 		ChatProviderPreserved: rec.Mode == domain.SessionModeChat && !rec.IsTerminated &&
 			s.chatProviderPreserved != nil && s.chatProviderPreserved(rec.ID),
-		Status:           deriveStatus(rec, prs, now, s.harnessSignals(rec.Harness)),
+		Status:           status,
 		SCMStatus:        deriveSCMStatus(prs),
 		KanbanColumn:     presentation.Column,
 		DisplayStatus:    presentation.DisplayStatus,
@@ -2208,7 +2227,7 @@ func mapSessionError(err error) error {
 		return apierr.Conflict("AGENT_ACCOUNT_UNSHARED",
 			"Orchestrator cannot link this account's folder to this computer's history.", nil)
 	case errors.Is(err, sessionmanager.ErrSessionMoved):
-		return apierr.Conflict("SESSION_MOVED", "This session moved to Orchestrator Cloud. Open it there.", nil)
+		return apierr.Conflict("SESSION_MOVED", "This session moved to the cloud. Open it there.", nil)
 	case errors.Is(err, sessionmanager.ErrNotRestorable):
 		return apierr.Conflict("SESSION_NOT_RESTORABLE", "Session is not restorable", nil)
 	case errors.Is(err, sessionmanager.ErrTerminated):
@@ -2270,13 +2289,11 @@ func mapSessionError(err error) error {
 			"Provider history can be used only after Orchestrator identifies a legacy text-only mismatch", nil)
 	case errors.Is(err, sessionmanager.ErrBotChatOnly):
 		return apierr.Conflict("BOT_CHAT_ONLY",
-			"A bot's sessions run in Chat only; they cannot switch to a terminal", nil)
-	case errors.Is(err, sessionmanager.ErrBotRepoNotAllowed):
-		return apierr.Invalid("BOT_REPO_NOT_ALLOWED", err.Error(), nil)
+			"A bot's sessions start in Chat, and its home session stays there; its workers can switch to a terminal", nil)
+	case errors.Is(err, sessionmanager.ErrBotSessionBotDeleted):
+		return apierr.Conflict("BOT_DELETED", err.Error(), nil)
 	case errors.Is(err, sessionmanager.ErrBotRepoBroken):
 		return apierr.Conflict("BOT_REPO_BROKEN", err.Error(), nil)
-	case errors.Is(err, sessionmanager.ErrBotRepoOutsideBot):
-		return apierr.Invalid("BOT_REPO_OUTSIDE_BOT", err.Error(), nil)
 	case errors.Is(err, sessionmanager.ErrBotSpawnInvalid):
 		return apierr.Invalid("BOT_SPAWN_INVALID", err.Error(), nil)
 	case errors.Is(err, sessionmanager.ErrBotNeedsAgent):
@@ -2561,7 +2578,7 @@ func (s *Service) toSession(ctx context.Context, rec domain.SessionRecord) (doma
 		return domain.Session{}, err
 	}
 	sess.TerminalTitle = presentedTerminalTitle(rec, s.storedTerminalTitles(ctx, []domain.SessionID{rec.ID})[rec.ID])
-	sess.LastTurnError = s.failedLatestTurns(ctx, []domain.SessionID{rec.ID})[rec.ID]
+	sess.LastTurnError = s.failedLatestTurns(ctx, []domain.SessionRecord{rec})[rec.ID]
 	return sess, nil
 }
 
@@ -2573,7 +2590,13 @@ type failedLatestTurnLister interface {
 // failedLatestTurns maps each session whose latest Chat turn failed to that
 // turn's error. Like the terminal title it only annotates the read model, so a
 // failed read leaves the field empty instead of failing the board.
-func (s *Service) failedLatestTurns(ctx context.Context, ids []domain.SessionID) map[domain.SessionID]string {
+func (s *Service) failedLatestTurns(ctx context.Context, records []domain.SessionRecord) map[domain.SessionID]string {
+	ids := make([]domain.SessionID, 0, len(records))
+	for _, rec := range records {
+		if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
+			ids = append(ids, rec.ID)
+		}
+	}
 	lister, ok := s.store.(failedLatestTurnLister)
 	if !ok || len(ids) == 0 {
 		return nil

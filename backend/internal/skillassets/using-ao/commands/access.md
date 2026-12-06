@@ -25,8 +25,8 @@ A grant is a level, optionally limited to project ids, with an expiry.
 | Level | Allows |
 |---|---|
 | `read` | Look at sessions, projects, automations, accounts and settings |
-| `operate` | `read`, and run work: start, message, steer and stop sessions, answer their questions and approvals, merge PRs, run reviews |
-| `manage` | `operate`, and change setup or delete: projects, automations, settings, accounts, deleting sessions |
+| `operate` | `read`, and run work: start, message, steer and stop sessions, answer their questions and approvals, merge PRs, run reviews, add a project, create and edit automations, run an automation now |
+| `manage` | `operate`, and change setup or delete: project settings, removing projects, deleting automations, settings, accounts, deleting sessions |
 
 ## What you may run: ao actions
 
@@ -113,3 +113,23 @@ ao token revoke <id-or-name>
 
 A grant limits calls to the daemon. It does not confine a process that runs as
 the same OS user.
+
+### Orchestrator Cloud API keys: ao token --host cloud
+
+```
+ao token create <name> --host cloud [--org <org>] [--level read|operate|manage] [--expires 30d] [--json]
+ao token ls --host cloud [--json]
+ao token revoke <id-or-name> --host cloud
+```
+
+- Run these only when the user asks for a key. They make, list and revoke the
+  user's own keys in one organization.
+- `--level` defaults to `operate` here. `--expires` takes `1d` to `365d`, or
+  `never`; it defaults to `30d`. `--project` is refused: a key works in its
+  whole organization.
+- A key does what the user who made it may do, capped by its level, and stops
+  working when that user leaves the organization.
+- A program runs `--host cloud` commands with the key in `AO_API_KEY`, with no
+  `ao login`. An empty `AO_API_KEY` is refused, not replaced by `ao login`.
+  A refused call exits `5` with `SERVICE_KEY_FORBIDDEN`, and `ao task`
+  commands also print it as a failed task.

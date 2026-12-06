@@ -102,6 +102,7 @@ import { useBrowserDownloads } from "../hooks/useBrowserDownloads";
 import { BrowserDownloadsList } from "./BrowserDownloadsList";
 import { isWebLink, openLinkInSystemBrowser } from "../lib/external-link-policy";
 import { aoBridge } from "../lib/bridge";
+import { uiUsage } from "../lib/ui-usage-telemetry";
 import { hostLoopbackUrl, isHostLocalWebLink } from "../lib/loopback";
 import { EASE_OUT, MOTION_S } from "@/lib/motion";
 
@@ -445,6 +446,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 		navState,
 		slotRef,
 		navigate,
+		navigateFromAddress = navigate,
 		goBack,
 		goForward,
 		reload,
@@ -498,6 +500,11 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	const canOpenElsewhere = Boolean(viewId) && canOpenInUserBrowser(navState.url, { onHost: onAgentTab || Boolean(session?.hostId) }) && !browserUnavailable;
 	const canRetryAnnotation = status === "error" && queuedCount > 0;
 	const [devicePreset, setDevicePreset] = useState<string | null>(null);
+	// Counts a person picking a different device frame, not re-picking the same one.
+	const chooseDevicePreset = (preset: string | null) => {
+		if (preset !== devicePreset) uiUsage.browserUsed("device_preset_change");
+		setDevicePreset(preset);
+	};
 	const [customDeviceWidth, setCustomDeviceWidth] = useState("390");
 	const customWidthInputRef = useRef<HTMLInputElement>(null);
 	const [controlsView, setControlsView] = useState<"root" | "devices" | "profiles" | "approvals">("root");
@@ -851,7 +858,8 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 		setUrlInput(url);
 		setHistorySuggestions([]);
 		setActiveHistorySuggestion(-1);
-		void navigate(url);
+		uiUsage.browserUsed("addressbar_navigation");
+		void navigateFromAddress(url);
 	};
 
 	const submit = (event: FormEvent<HTMLFormElement>) => {
@@ -951,6 +959,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	// A blank new tab has nowhere to go on its own, so send focus straight to
 	// the URL bar afterward instead of leaving the user to click into it.
 	const handleOpenTab = useCallback(async () => {
+		uiUsage.browserUsed("tab_new");
 		await openTab();
 		urlInputRef.current?.focus();
 		urlInputRef.current?.select();
@@ -1570,7 +1579,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 									{t("browser.devicePreset")}
 								</DropdownMenuItem>
 								<div className="my-1 h-px bg-border" role="separator" />
-						<DropdownMenuItem className="gap-1.5" onSelect={() => setDevicePreset(null)}>
+						<DropdownMenuItem className="gap-1.5" onSelect={() => chooseDevicePreset(null)}>
 							<span className="flex size-4 shrink-0 items-center justify-center">
 								{devicePreset === null ? <Check aria-hidden="true" className="text-accent" /> : null}
 							</span>
@@ -1584,7 +1593,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 									<DropdownMenuItem
 										className="gap-1.5"
 										key={preset.id}
-										onSelect={() => setDevicePreset(preset.id)}
+										onSelect={() => chooseDevicePreset(preset.id)}
 									>
 										<span className="flex size-4 shrink-0 items-center justify-center">
 											{devicePreset === preset.id ? <Check aria-hidden="true" className="text-accent" /> : null}
@@ -1623,7 +1632,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 								min={MIN_DEVICE_FRAME_WIDTH}
 								onChange={(event) => {
 									setCustomDeviceWidth(event.target.value);
-									setDevicePreset(CUSTOM_DEVICE_PRESET_ID);
+									chooseDevicePreset(CUSTOM_DEVICE_PRESET_ID);
 								}}
 								onClick={(event) => event.stopPropagation()}
 								onKeyDown={(event) => {
@@ -1961,7 +1970,7 @@ const SortableBrowserTopTab = memo(function SortableBrowserTopTab({
 							<Pressable
 								aria-label={muteLabel}
 								aria-pressed={muted}
-								className={cn(terminalTabActionClassName, muted && "text-foreground")}
+								className={terminalTabActionClassName}
 								onClick={(event) => {
 									event.stopPropagation();
 									onMute(tab.id, !muted);

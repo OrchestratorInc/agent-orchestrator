@@ -1,8 +1,12 @@
+// @vitest-environment node
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+	AGY_OAUTH_CLIENT_ID,
+	agySignInDocument,
+	buildAgyAuthorizeUrl,
 	buildClaudeAuthorizeUrl,
 	extractClaudeOAuthToken,
 	findCodexAuthFile,
@@ -89,6 +93,58 @@ describe("buildClaudeAuthorizeUrl", () => {
 		expect(url.searchParams.get("code_challenge_method")).toBe("S256");
 		expect(url.searchParams.get("state")).toBe("STATE_xyz");
 		expect(url.searchParams.get("code")).toBe("true");
+	});
+});
+
+// agy's Google sign-in must ask for what agy itself asks for: Cloud Code
+// refuses a token without its scopes, and the control plane needs the refresh
+// token that only offline access with consent returns.
+describe("buildAgyAuthorizeUrl", () => {
+	it("emits the loopback PKCE authorize URL agy's Google client expects", () => {
+		const url = new URL(buildAgyAuthorizeUrl("http://127.0.0.1:54321/oauth-callback", "CHALLENGE_abc", "STATE_xyz"));
+		expect(url.origin + url.pathname).toBe("https://accounts.google.com/o/oauth2/v2/auth");
+		expect(url.searchParams.get("client_id")).toBe(AGY_OAUTH_CLIENT_ID);
+		expect(url.searchParams.get("response_type")).toBe("code");
+		expect(url.searchParams.get("redirect_uri")).toBe("http://127.0.0.1:54321/oauth-callback");
+		expect(url.searchParams.get("scope")?.split(" ")).toEqual(expect.arrayContaining([
+			"https://www.googleapis.com/auth/cloud-platform",
+			"https://www.googleapis.com/auth/userinfo.email",
+			"https://www.googleapis.com/auth/aicode",
+			"openid",
+		]));
+		expect(url.searchParams.get("code_challenge")).toBe("CHALLENGE_abc");
+		expect(url.searchParams.get("code_challenge_method")).toBe("S256");
+		expect(url.searchParams.get("access_type")).toBe("offline");
+		expect(url.searchParams.get("prompt")).toBe("consent");
+		expect(url.searchParams.get("state")).toBe("STATE_xyz");
+	});
+});
+
+describe("agySignInDocument", () => {
+	const now = new Date("2026-12-03T10:00:00Z");
+
+	it("writes the sign-in agy keeps in its token file", () => {
+		const doc = JSON.parse(agySignInDocument(
+			{ access_token: "ya29.access", refresh_token: "1//refresh", expires_in: 3599, token_type: "Bearer", id_token: "ignored" },
+			"person@example.com",
+			now,
+		));
+		expect(doc).toEqual({
+			token: {
+				access_token: "ya29.access",
+				token_type: "Bearer",
+				refresh_token: "1//refresh",
+				expiry: "2026-12-03T10:59:59.000Z",
+				expires_in: 3599,
+			},
+			auth_method: "consumer",
+			id_token_email: "person@example.com",
+		});
+	});
+
+	it("refuses a response the control plane could not keep alive", () => {
+		expect(() => agySignInDocument({ access_token: "ya29.access" }, "", now)).toThrow(/refresh token/);
+		expect(() => agySignInDocument({ refresh_token: "1//refresh" }, "", now)).toThrow(/access token/);
 	});
 });
 

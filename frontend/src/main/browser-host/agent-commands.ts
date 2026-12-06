@@ -264,7 +264,8 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
           }
           let pressGuarded = false;
           if (approvalBinding && APPROVAL_BOUND_ACTIONS.has(nativeAction)) {
-            const ref = typeof nativeArgs.ref === "string" ? nativeArgs.ref.replace(/^@/, "") : undefined;
+            const boundArg = nativeAction === "drag" ? nativeArgs.targetRef : nativeArgs.ref;
+            const ref = typeof boundArg === "string" ? boundArg.replace(/^@/, "") : undefined;
             if (
               approvalBinding.tabId !== targetEntry.tabId ||
               approvalBinding.document !== targetEntry.documentGeneration ||

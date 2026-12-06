@@ -4106,11 +4106,31 @@ func TestControllerStreamClosureReportsSessionExited(t *testing.T) {
 	h.ctrl.Wait()
 
 	for _, signal := range h.activity.snapshot() {
-		if signal.State == domain.ActivityExited && signal.Event == "chat.controller.stopped" {
+		if signal.State == domain.ActivityExited && signal.Event == "chat.controller.failed" {
 			return
 		}
 	}
 	t.Fatalf("controller stream ended without an exited lifecycle signal: %+v", h.activity.snapshot())
+}
+
+func TestControllerTerminateReportsADeliberateStop(t *testing.T) {
+	h := newHarness(t)
+
+	if err := h.ctrl.Terminate(context.Background()); err != nil {
+		t.Fatalf("Terminate: %v", err)
+	}
+	h.ctrl.Wait()
+
+	stopped := false
+	for _, signal := range h.activity.snapshot() {
+		if signal.Event == "chat.controller.failed" {
+			t.Fatalf("a terminated controller was reported as failed: %+v", h.activity.snapshot())
+		}
+		stopped = stopped || (signal.State == domain.ActivityExited && signal.Event == "chat.controller.stopped")
+	}
+	if !stopped {
+		t.Fatalf("terminated controller reported no stop: %+v", h.activity.snapshot())
+	}
 }
 
 func TestControllerReadyRunsBeforeStreamProjection(t *testing.T) {
@@ -4151,7 +4171,7 @@ func TestControllerReadyRunsBeforeStreamProjection(t *testing.T) {
 		t.Fatal("controller-ready callback was not called")
 	}
 	for _, signal := range activity.snapshot() {
-		if signal.State == domain.ActivityExited && signal.Event == "chat.controller.stopped" {
+		if signal.State == domain.ActivityExited && signal.Event == "chat.controller.failed" {
 			return
 		}
 	}
@@ -5984,8 +6004,18 @@ func TestMessageTypedAfterStopIsStillDelivered(t *testing.T) {
 	if states["before stop"] != domain.TurnStateInterrupted {
 		t.Errorf("pre-stop message = %q, want interrupted", states["before stop"])
 	}
-	if got := h.conv.sentTexts(); len(got) != 2 || got[1] != "after stop" {
-		t.Fatalf("provider received %v, want the post-stop message delivered", got)
+	// The turn reads running once its dispatch starts, a moment before the
+	// provider has the message: wait for the delivery itself.
+	delivered := func() bool {
+		got := h.conv.sentTexts()
+		return len(got) == 2 && got[1] == "after stop"
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for !delivered() && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !delivered() {
+		t.Fatalf("provider received %v, want the post-stop message delivered", h.conv.sentTexts())
 	}
 }
 

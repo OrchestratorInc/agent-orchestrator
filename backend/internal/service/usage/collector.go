@@ -5,8 +5,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"math"
@@ -19,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/google/uuid"
 	"github.com/klauspost/compress/zstd"
@@ -98,7 +98,7 @@ func DefaultSourceRoots(ctx context.Context, dataDir string) (SourceRoots, error
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return SourceRoots{}, fmt.Errorf("resolve home directory: %w", err)
+		return SourceRoots{}, errors.Errorf("resolve home directory: %w", err)
 	}
 	codexHome := strings.TrimSpace(os.Getenv("CODEX_HOME"))
 	if codexHome == "" {
@@ -331,7 +331,7 @@ func (c *Collector) qwenUsageRoot(ctx context.Context, sessionID domain.SessionI
 		return "", err
 	}
 	if !ok {
-		return "", fmt.Errorf("%w: %s", ErrUsageSessionNotFound, sessionID)
+		return "", errors.Errorf("%w: %s", ErrUsageSessionNotFound, sessionID)
 	}
 	return c.qwenUsageRootForSession(ctx, session)
 }
@@ -490,7 +490,7 @@ func (c *Collector) reactivateSessionLocked(
 		return err
 	}
 	if !ok {
-		return fmt.Errorf("%w: %s", ErrUsageSessionNotFound, sessionID)
+		return errors.Errorf("%w: %s", ErrUsageSessionNotFound, sessionID)
 	}
 	if session.IsTerminated || session.Metadata.RuntimeLaunchID != expectedRuntimeLaunchID ||
 		!SupportedHarness(session.Harness) {
@@ -665,7 +665,7 @@ func (c *Collector) RecordHook(ctx context.Context, sessionID domain.SessionID, 
 	if mainArtifact != nil {
 		kind, ok := sourceKindForHarness(session.Harness)
 		if !ok {
-			return fmt.Errorf("usage: unsupported harness %q", session.Harness)
+			return errors.Errorf("usage: unsupported harness %q", session.Harness)
 		}
 		changed, err := c.registerHookSource(
 			ctx,
@@ -814,7 +814,7 @@ func claudeProjectDirName(path string) string {
 }
 
 func finalizingEvent(event string) bool {
-	return event == "session-end" || event == "process-exited"
+	return event == "session-end" || event == "process-exited" || event == "process-failed"
 }
 
 func (c *Collector) hookSession(
@@ -828,7 +828,7 @@ func (c *Collector) hookSession(
 		return domain.SessionRecord{}, false, err
 	}
 	if !ok {
-		return domain.SessionRecord{}, false, fmt.Errorf("%w: %s", ErrUsageSessionNotFound, sessionID)
+		return domain.SessionRecord{}, false, errors.Errorf("%w: %s", ErrUsageSessionNotFound, sessionID)
 	}
 	if !SupportedHarness(session.Harness) {
 		return session, false, nil
@@ -840,7 +840,7 @@ func (c *Collector) hookSession(
 		return session, false, nil
 	}
 	if signal.Harness != "" && signal.Harness != session.Harness {
-		return domain.SessionRecord{}, false, fmt.Errorf(
+		return domain.SessionRecord{}, false, errors.Errorf(
 			"usage hook harness %s does not match session harness %s",
 			signal.Harness,
 			session.Harness,
@@ -1033,7 +1033,7 @@ func (c *Collector) backfillSession(ctx context.Context, session domain.SessionR
 
 	kind, ok := sourceKindForHarness(session.Harness)
 	if !ok {
-		return fmt.Errorf("usage: unsupported harness %q", session.Harness)
+		return errors.Errorf("usage: unsupported harness %q", session.Harness)
 	}
 	if _, err := c.registerSource(ctx, binding, kind, nativeID, "", path, now, false); err != nil {
 		return err
@@ -1464,7 +1464,7 @@ func (c *Collector) reconcileBinding(ctx context.Context, binding domain.UsageBi
 
 	kind, ok := sourceKindForHarness(binding.Harness)
 	if !ok {
-		return fmt.Errorf("usage: unsupported harness %q", binding.Harness)
+		return errors.Errorf("usage: unsupported harness %q", binding.Harness)
 	}
 	if _, err := c.registerSource(ctx, binding, kind, binding.NativeRootID, "", path, now, false); err != nil {
 		return err
@@ -1981,7 +1981,7 @@ func initialCodexParserState(nativeSessionID, directParentID string) (string, er
 	state.Codex.DiscoveredChildIDs = []string{}
 	encoded, err := json.Marshal(state)
 	if err != nil {
-		return "", fmt.Errorf("encode Codex parser state: %w", err)
+		return "", errors.Errorf("encode Codex parser state: %w", err)
 	}
 	return string(encoded), nil
 }

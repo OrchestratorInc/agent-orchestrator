@@ -44,23 +44,20 @@ const (
 	MaxBotColorLength = 32
 	// DefaultBotColor is the color a bot gets when none is chosen: the blue
 	// of the bot icon.
-	DefaultBotColor       = "blue"
-	MaxBotObjectiveLength = 4 << 10
-	MaxBotRulesLength     = 16 << 10
-	MaxBotRepoNameLength  = 64
+	DefaultBotColor      = "blue"
+	MaxBotRepoNameLength = 64
 )
 
 // Bot validation and lookup errors.
 var (
-	ErrBotNotFound         = errors.New("bot not found")
-	ErrBotNameExists       = errors.New("bot name already exists")
-	ErrInvalidBotName      = errors.New("invalid bot name")
-	ErrInvalidBotColor     = errors.New("invalid bot color")
-	ErrInvalidBotObjective = errors.New("invalid bot objective")
-	ErrInvalidBotSettings  = errors.New("invalid bot settings")
-	ErrBotRepoNameExists   = errors.New("bot repo name already exists")
-	ErrBotRepoPathExists   = errors.New("bot repo path already exists")
-	ErrInvalidBotRepo      = errors.New("invalid bot repo")
+	ErrBotNotFound        = errors.New("bot not found")
+	ErrBotNameExists      = errors.New("bot name already exists")
+	ErrInvalidBotName     = errors.New("invalid bot name")
+	ErrInvalidBotColor    = errors.New("invalid bot color")
+	ErrInvalidBotSettings = errors.New("invalid bot settings")
+	ErrBotRepoNameExists  = errors.New("bot repo name already exists")
+	ErrBotRepoPathExists  = errors.New("bot repo path already exists")
+	ErrInvalidBotRepo     = errors.New("invalid bot repo")
 	// ErrBotRepoNotOwned reports a session linked to a repo of another bot.
 	ErrBotRepoNotOwned = errors.New("bot repo belongs to another bot")
 	// ErrBotSessionNotOwned reports a home session another bot started.
@@ -72,16 +69,15 @@ var (
 
 // Bot is a standalone, durable identity with settings. It is unrelated to
 // projects: it owns its repos directly (BotRepo) and its sessions have no
-// project. Its definition (name, color, objective, settings) is kept apart from
+// project. Its definition (name, color, settings) is kept apart from
 // its local bindings (HomeSessionID here, repo paths on BotRepo).
 type Bot struct {
-	ID        BotID
-	OwnerID   string
-	Name      string
-	Color     string
-	Objective string
-	Settings  BotSettings
-	Runtime   BotRuntime
+	ID       BotID
+	OwnerID  string
+	Name     string
+	Color    string
+	Settings BotSettings
+	Runtime  BotRuntime
 	// HomeSessionID is the bot's long-lived conversation. Empty until the
 	// daemon has started it, or after that session was deleted.
 	HomeSessionID SessionID
@@ -100,9 +96,14 @@ type BotSettings struct {
 	// Reviewers and AutoReview mirror the project settings of the same name.
 	Reviewers  []ReviewerConfig `json:"reviewers,omitempty"`
 	AutoReview bool             `json:"autoReview,omitempty"`
-	// Rules are the bot's standing instructions. They replace
-	// orchestratorRules for this bot.
-	Rules string `json:"rules,omitempty"`
+	// AutoInjectCI, AutoInjectReview, TerminateOnPRMerge and
+	// WorkersRequestReview mirror the project settings of the same name and
+	// are copied into each worker the bot starts. Nil keeps the default:
+	// on for the two inject switches, the user's global default for merge.
+	AutoInjectCI         *bool `json:"autoInjectCI,omitempty"`
+	AutoInjectReview     *bool `json:"autoInjectReview,omitempty"`
+	TerminateOnPRMerge   *bool `json:"terminateOnPrMerge,omitempty"`
+	WorkersRequestReview bool  `json:"workersRequestReview,omitempty"`
 	// AskBeforeSessions is how many sessions the bot may start before it asks
 	// the user. Zero means the default.
 	AskBeforeSessions int `json:"askBeforeSessions,omitempty"`
@@ -118,6 +119,13 @@ type BotRole string
 // keeps them in step. It is every bot's role.
 const BotRoleOrchestrator BotRole = "orchestrator"
 
+// ReviewerConfig is the reviewer part of the bot's settings in the shape the
+// review engine resolves reviewers from: the bot's reviewers and its worker
+// agent. Nothing else of a project applies to a bot.
+func (s BotSettings) ReviewerConfig() ProjectConfig {
+	return ProjectConfig{Reviewers: s.Reviewers, Worker: s.Worker}
+}
+
 // Valid reports whether r is a role this daemon accepts: orchestrator, or
 // empty for the default.
 func (r BotRole) Valid() bool {
@@ -128,9 +136,6 @@ func (r BotRole) Valid() bool {
 func (s BotSettings) Validate() error {
 	if s.Version < 0 || s.Version > BotSettingsVersion {
 		return fmt.Errorf("%w: unsupported version %d", ErrInvalidBotSettings, s.Version)
-	}
-	if len(s.Rules) > MaxBotRulesLength {
-		return fmt.Errorf("%w: rules exceed %d bytes", ErrInvalidBotSettings, MaxBotRulesLength)
 	}
 	if s.AskBeforeSessions < 0 {
 		return fmt.Errorf("%w: askBeforeSessions must not be negative", ErrInvalidBotSettings)
@@ -171,9 +176,6 @@ func (b Bot) Validate() error {
 	}
 	if err := ValidateBotColor(b.Color); err != nil {
 		return err
-	}
-	if len(b.Objective) > MaxBotObjectiveLength || !utf8.ValidString(b.Objective) {
-		return fmt.Errorf("%w: at most %d bytes of text", ErrInvalidBotObjective, MaxBotObjectiveLength)
 	}
 	return b.Settings.Validate()
 }
@@ -232,10 +234,19 @@ func (r BotRepo) Validate() error {
 	return nil
 }
 
-// ValidateBotRepoName checks the name `ao spawn --repo <name>` uses.
+// BotReposFileName is the file Orchestrator writes in a bot's home session
+// folder listing the bot's repos. No repo may take its name, since each repo
+// is a folder of that name beside it.
+const BotReposFileName = "REPOS.md"
+
+// ValidateBotRepoName checks a repo's name: the folder its worktree takes in
+// a bot session's folder.
 func ValidateBotRepoName(name string) error {
 	if name == "" || len(name) > MaxBotRepoNameLength || !botTokenPattern.MatchString(name) {
 		return fmt.Errorf("%w: name %q must be 1-%d letters, digits, '.', '_' or '-'", ErrInvalidBotRepo, name, MaxBotRepoNameLength)
+	}
+	if strings.EqualFold(name, BotReposFileName) {
+		return fmt.Errorf("%w: name %q is reserved", ErrInvalidBotRepo, name)
 	}
 	return nil
 }

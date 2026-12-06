@@ -203,6 +203,7 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 				},
 				cloudArtifact: {
 					fetch: async () => new Uint8Array(),
+					fetchShared: async () => ({ bytes: new Uint8Array(), name: "", contentType: "" }),
 					openFolder: async () => undefined,
 					onFrameNavigated: () => () => undefined,
 				},
@@ -284,6 +285,8 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					setPlan: async () => false,
 					getGithubLogin: async () => null,
 					getLifetimeSessions: async () => null,
+					getDaemonVersion: async () => null,
+					getSessionStates: async () => null,
 					takeLaunchStart: async () => null,
 					takeResourceSummary: async () => null,
 					launchSteps: async () => null,
@@ -374,6 +377,7 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					},
 					notifyPanelUsed: () => undefined,
 					notifyPanelBlur: () => undefined,
+					onUsage: unsubscribe,
 					onFocusLocation: unsubscribe,
 					onFindOpen: unsubscribe,
 					onReopenClosedTab: unsubscribe,
@@ -536,6 +540,7 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					getSession: async () => null,
 					signIn: async () => undefined,
 					signOut: async () => undefined,
+					providerAuthAvailable: async () => false,
 					cancelProviderAuth: async () => undefined,
 					connectProviderAuth: async () => undefined,
 					localAuthAvailable: async () => false,
@@ -554,6 +559,10 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 						throw new Error("local auth is unavailable in e2e");
 					},
 					onSessionChanged: unsubscribe,
+				},
+				// A calm computer: on AC power with memory to spare, so no cloud suggestion shows unless a spec asks.
+				systemLoad: {
+					read: async () => ({ memory: { usedPct: 40, source: "free" as const }, onBattery: false, readAt: Date.now() }),
 				},
 				cloudCp: {
 					request: async () => ({ status: 401, headers: {}, body: "" }),
@@ -1279,6 +1288,7 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 				},
 				cloudArtifact: {
 					fetch: async () => new Uint8Array(),
+					fetchShared: async () => ({ bytes: new Uint8Array(), name: "", contentType: "" }),
 					openFolder: async () => undefined,
 					onFrameNavigated: () => () => undefined,
 				},
@@ -1360,6 +1370,8 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					setPlan: async () => false,
 					getGithubLogin: async () => null,
 					getLifetimeSessions: async () => null,
+					getDaemonVersion: async () => null,
+					getSessionStates: async () => null,
 					takeLaunchStart: async () => null,
 					takeResourceSummary: async () => null,
 					launchSteps: async () => null,
@@ -1451,6 +1463,7 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					},
 					notifyPanelUsed: () => undefined,
 					notifyPanelBlur: () => undefined,
+					onUsage: unsubscribe,
 					onFocusLocation: unsubscribe,
 					onFindOpen: unsubscribe,
 					onReopenClosedTab: unsubscribe,
@@ -1600,6 +1613,7 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					getSession: async () => null,
 					signIn: async () => undefined,
 					signOut: async () => undefined,
+					providerAuthAvailable: async () => false,
 					cancelProviderAuth: async () => undefined,
 					connectProviderAuth: async () => undefined,
 					localAuthAvailable: async () => false,
@@ -1618,6 +1632,10 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 						throw new Error("local auth is unavailable in e2e");
 					},
 					onSessionChanged: unsubscribe,
+				},
+				// A calm computer: on AC power with memory to spare, so no cloud suggestion shows unless a spec asks.
+				systemLoad: {
+					read: async () => ({ memory: { usedPct: 40, source: "free" as const }, onBattery: false, readAt: Date.now() }),
 				},
 				cloudCp: {
 					request: async () => ({ status: 401, headers: {}, body: "" }),
