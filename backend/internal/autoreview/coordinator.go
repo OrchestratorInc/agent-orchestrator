@@ -106,12 +106,13 @@ func New(store Store, reviews Trigger, cfg Config) *Coordinator {
 }
 
 type policyEvaluation struct {
-	harness     domain.ReviewerHarness
-	prs         []domain.PullRequest
-	eligible    bool
-	hasRunning  bool
-	reasonCode  string
-	fingerprint string
+	harness           domain.ReviewerHarness
+	prs               []domain.PullRequest
+	eligible          bool
+	hasRunning        bool
+	reasonCode        string
+	fingerprint       string
+	nonRunFingerprint string
 }
 
 func (c *Coordinator) evaluatePolicy(ctx context.Context, id domain.SessionID) (policyEvaluation, error) {
@@ -123,18 +124,21 @@ func (c *Coordinator) evaluatePolicy(ctx context.Context, id domain.SessionID) (
 		return policyEvaluation{}, err
 	}
 	if reason := sessionGate(session, c.clock(), c.idleThreshold); reason != "" {
-		return policyEvaluation{reasonCode: reason, fingerprint: policyFingerprint(session, "", nil, nil)}, nil
+		nonRun := nonRunPolicyFingerprint(session, "", nil)
+		return policyEvaluation{reasonCode: reason, fingerprint: nonRun, nonRunFingerprint: nonRun}, nil
 	}
 	config, ok, err := c.reviewerConfig(ctx, session)
 	if err != nil || !ok {
 		if err == nil {
-			return policyEvaluation{reasonCode: "missing_reviewer_harness", fingerprint: policyFingerprint(session, "", nil, nil)}, nil
+			nonRun := nonRunPolicyFingerprint(session, "", nil)
+			return policyEvaluation{reasonCode: "missing_reviewer_harness", fingerprint: nonRun, nonRunFingerprint: nonRun}, nil
 		}
 		return policyEvaluation{}, err
 	}
 	harness := effectiveReviewerHarness(session, config)
 	if harness == "" {
-		return policyEvaluation{reasonCode: "missing_reviewer_harness", fingerprint: policyFingerprint(session, "", nil, nil)}, nil
+		nonRun := nonRunPolicyFingerprint(session, "", nil)
+		return policyEvaluation{reasonCode: "missing_reviewer_harness", fingerprint: nonRun, nonRunFingerprint: nonRun}, nil
 	}
 	prs, err := c.store.ListPRsBySession(ctx, id)
 	if err != nil {
@@ -144,7 +148,8 @@ func (c *Coordinator) evaluatePolicy(ctx context.Context, id domain.SessionID) (
 	if err != nil {
 		return policyEvaluation{}, err
 	}
-	fp := policyFingerprint(session, harness, prs, runs)
+	nonRun := nonRunPolicyFingerprint(session, harness, prs)
+	fp := policyFingerprint(nonRun, runs)
 	harnessRuns := make([]domain.ReviewRun, 0, len(runs))
 	hasRunning := reviewcore.HasRunningRun(runs, harness)
 	for _, run := range runs {
@@ -177,12 +182,13 @@ func (c *Coordinator) evaluatePolicy(ctx context.Context, id domain.SessionID) (
 		}
 	}
 	return policyEvaluation{
-		harness:     harness,
-		prs:         prs,
-		eligible:    eligible,
-		hasRunning:  hasRunning,
-		reasonCode:  reason,
-		fingerprint: fp,
+		harness:           harness,
+		prs:               prs,
+		eligible:          eligible,
+		hasRunning:        hasRunning,
+		reasonCode:        reason,
+		fingerprint:       fp,
+		nonRunFingerprint: nonRun,
 	}, nil
 }
 
@@ -210,7 +216,7 @@ func (c *Coordinator) EvaluateSession(ctx context.Context, id domain.SessionID) 
 	result, err := c.reviews.TriggerAuto(ctx, id, eval.harness)
 	if err != nil {
 		fp := eval.fingerprint
-		if postEval, postErr := c.evaluatePolicy(ctx, id); postErr == nil && postEval.fingerprint != "" {
+		if postEval, postErr := c.evaluatePolicy(ctx, id); postErr == nil && postEval.fingerprint != "" && postEval.nonRunFingerprint == eval.nonRunFingerprint {
 			fp = postEval.fingerprint
 		}
 		c.recordDecision(id, fp, Decision{
@@ -432,7 +438,7 @@ func (c *Coordinator) Sweep(ctx context.Context) error {
 	for _, session := range sessions {
 		if reason := sessionGate(session, c.clock(), c.idleThreshold); reason != "" {
 			if session.Kind == domain.KindWorker {
-				c.recordDecision(session.ID, policyFingerprint(session, "", nil, nil), Decision{
+				c.recordDecision(session.ID, nonRunPolicyFingerprint(session, "", nil), Decision{
 					Code:        reason,
 					Reason:      humanDecisionReason(reason),
 					EvaluatedAt: c.clock(),
@@ -469,7 +475,7 @@ func (c *Coordinator) Start(ctx context.Context) <-chan struct{} {
 	return done
 }
 
-func policyFingerprint(session domain.SessionRecord, harness domain.ReviewerHarness, prs []domain.PullRequest, runs []domain.ReviewRun) string {
+func nonRunPolicyFingerprint(session domain.SessionRecord, harness domain.ReviewerHarness, prs []domain.PullRequest) string {
 	var b strings.Builder
 	b.WriteString(string(harness))
 	b.WriteByte('|')
@@ -497,6 +503,12 @@ func policyFingerprint(session domain.SessionRecord, harness domain.ReviewerHarn
 			b.WriteString(":closed")
 		}
 	}
+	return b.String()
+}
+
+func policyFingerprint(nonRun string, runs []domain.ReviewRun) string {
+	var b strings.Builder
+	b.WriteString(nonRun)
 	for _, run := range runs {
 		b.WriteByte('|')
 		b.WriteString(run.ID)
