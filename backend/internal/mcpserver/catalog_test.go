@@ -957,3 +957,88 @@ func TestATurnThatGrowsWhenEncodedStillFitsAsValidJSON(t *testing.T) {
 		t.Fatalf("isError = %v, err = %v, turns = %d, bytes = %d", isError, err, len(history.Turns), len(text))
 	}
 }
+
+func TestProjectInstructionsGetDefaultsToCallerProject(t *testing.T) {
+	startFakeDaemon(t, map[string]func() (int, string){
+		"GET /api/v1/sessions/ao-1": fixed(200, `{"session":{"id":"ao-1","projectId":"proj-1"}}`),
+		"GET /api/v1/projects/proj-1": fixed(200, `{"status":"ok","project":{"id":"proj-1","config":{"agentRules":"Skip local checks.","orchestratorRules":"Keep PRs small."}}}`),
+	})
+	text, isError := callTool(t, "project_instructions_get", nil)
+	if isError {
+		t.Fatalf("unexpected error: %s", text)
+	}
+	var got map[string]string
+	if err := json.Unmarshal([]byte(text), &got); err != nil {
+		t.Fatalf("unmarshal: %v (%s)", err, text)
+	}
+	if got["projectId"] != "proj-1" || got["workerInstructions"] != "Skip local checks." || got["orchestratorInstructions"] != "Keep PRs small." {
+		t.Fatalf("got = %+v", got)
+	}
+}
+
+func TestProjectInstructionsUpdatePreservesOtherConfigAndSupportsClearing(t *testing.T) {
+	daemon := startFakeDaemon(t, map[string]func() (int, string){
+		"GET /api/v1/sessions/ao-1/conversation": fixed(200, bypassConversation),
+		"GET /api/v1/sessions/ao-1":              fixed(200, `{"session":{"id":"ao-1","projectId":"proj-1"}}`),
+		"GET /api/v1/projects/proj-1": fixed(200, `{"status":"ok","project":{"id":"proj-1","config":{"agentRules":"Old worker rule.","agentRulesFile":"docs/rules.md","orchestratorRules":"Old orch rule.","env":{"KEEP":"1"},"autoReview":true}}}`),
+		"PUT /api/v1/projects/proj-1/config": fixed(200, `{"project":{"id":"proj-1","config":{"agentRules":"Never run local tests.","agentRulesFile":"docs/rules.md","env":{"KEEP":"1"},"autoReview":true}}}`),
+	})
+
+	text, isError := callTool(t, "project_instructions_update", map[string]any{
+		"workerInstructions":       "Never run local tests.",
+		"orchestratorInstructions": "",
+	})
+	if isError {
+		t.Fatalf("unexpected error: %s", text)
+	}
+	put := daemon.last(t, http.MethodPut, "/api/v1/projects/proj-1/config")
+	var sent struct {
+		Config map[string]any `json:"config"`
+	}
+	if err := json.Unmarshal([]byte(put.body), &sent); err != nil {
+		t.Fatalf("unmarshal put body: %v (%s)", err, put.body)
+	}
+	if sent.Config["agentRules"] != "Never run local tests." {
+		t.Errorf("agentRules = %v, want updated text", sent.Config["agentRules"])
+	}
+	if _, exists := sent.Config["orchestratorRules"]; exists {
+		t.Errorf("orchestratorRules should be cleared when empty string passed: %v", sent.Config["orchestratorRules"])
+	}
+	if sent.Config["agentRulesFile"] != "docs/rules.md" || sent.Config["autoReview"] != true {
+		t.Errorf("unrelated config dropped: %+v", sent.Config)
+	}
+	if !strings.Contains(text, `"workerInstructions":"Never run local tests."`) || !strings.Contains(text, `"orchestratorInstructions":""`) {
+		t.Fatalf("reply = %s", text)
+	}
+}
+
+func TestProjectInstructionsUpdateRequiresAtLeastOneFieldAndFullAccess(t *testing.T) {
+	daemon := startFakeDaemon(t, map[string]func() (int, string){
+		"GET /api/v1/sessions/ao-1/conversation": fixed(200, bypassConversation),
+	})
+	if text, isError := callTool(t, "project_instructions_update", map[string]any{}); !isError || !strings.Contains(text, "workerInstructions") {
+		t.Fatalf("empty update: isError=%v text=%s", isError, text)
+	}
+	daemon.routes["GET /api/v1/sessions/ao-1/conversation"] = fixed(200, `{"settings":{"approvalMode":"auto"}}`)
+	if text, isError := callTool(t, "project_instructions_update", map[string]any{"workerInstructions": "x"}); !isError || !strings.Contains(text, "full access") {
+		t.Fatalf("non-bypass update: isError=%v text=%s", isError, text)
+	}
+}
+
+func TestProjectInstructionsRefuseDegradedProject(t *testing.T) {
+	daemon := startFakeDaemon(t, map[string]func() (int, string){
+		"GET /api/v1/sessions/ao-1/conversation": fixed(200, bypassConversation),
+		"GET /api/v1/projects/proj-1":            fixed(200, `{"status":"degraded","project":{"id":"proj-1","resolveError":"path missing"}}`),
+	})
+	if text, isError := callTool(t, "project_instructions_get", map[string]any{"projectId": "proj-1"}); !isError || !strings.Contains(text, "degraded") || !strings.Contains(text, "path missing") {
+		t.Fatalf("degraded get: isError=%v text=%s", isError, text)
+	}
+	if text, isError := callTool(t, "project_instructions_update", map[string]any{"projectId": "proj-1", "workerInstructions": "new"}); !isError || !strings.Contains(text, "degraded") {
+		t.Fatalf("degraded update: isError=%v text=%s", isError, text)
+	}
+	for _, call := range daemon.seen() {
+		if call.method == http.MethodPut {
+			t.Fatalf("degraded update must not PUT config: %+v", call)
+		}
+	}
+}
