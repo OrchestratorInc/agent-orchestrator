@@ -505,6 +505,32 @@ describe("live browser gestures", () => {
 		expect(gesture("tap").enabled).toBe(true);
 	});
 
+	it("a late load of a frame that a newer one replaced, or of an older connection's frame, doesn't bring it forward", async () => {
+		await render();
+		await open();
+		const data = (byte: number) => `data:image/jpeg;base64,${btoa(String.fromCharCode(0xff, 0xd8, byte))}`;
+		const frame = (byte: number) => act(async () => { client().handlers.onFrame({ sequence: 1n, capturedAtMs: 1n, width: 1280, height: 800, jpeg: Uint8Array.from([0xff, 0xd8, byte]).buffer }); });
+		const layerShowing = (byte: number) => nodes("Image").find((image) => image.props.source.uri === data(byte))!;
+		await frame(1);
+		await act(async () => { layerShowing(1).props.onLoad({ nativeEvent: { source: { uri: data(1) } } }); });
+		// A2 starts loading behind; before it loads, a reconnect brings B, which replaces it there.
+		await frame(2);
+		const backLayer = layerShowing(2);
+		fixtures.config = null;
+		await act(async () => { screen.update(<BrowserLivePane sessionID="session-1" onTitle={onTitle} headerItem={headerItem} />); });
+		fixtures.config = { host: "desktop.local", httpPort: "3011", muxPort: "3011", password: "test" };
+		await act(async () => { screen.update(<BrowserLivePane sessionID="session-1" onTitle={onTitle} headerItem={headerItem} />); });
+		await open();
+		await frame(3);
+		// The old A2's load completes late on that layer: it must not promote B undecoded or enable input.
+		await act(async () => { backLayer.props.onLoad({ nativeEvent: { source: { uri: data(2) } } }); });
+		expect(nodes("Image").at(-1)!.props.source.uri).toBe(data(1));
+		expect(gesture("tap").enabled).toBe(false);
+		await act(async () => { layerShowing(3).props.onLoad({ nativeEvent: { source: { uri: data(3) } } }); });
+		expect(nodes("Image").at(-1)!.props.source.uri).toBe(data(3));
+		expect(gesture("tap").enabled).toBe(true);
+	});
+
 	it("clicks the page where a tap lands, and ignores the letterbox", async () => {
 		await render();
 		await open();

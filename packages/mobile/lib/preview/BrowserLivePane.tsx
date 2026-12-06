@@ -455,9 +455,14 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 									key={layer}
 									source={{ uri }}
 									fadeDuration={0}
-									onLoad={() => {
+									onLoad={(event) => {
+										// A load that comes late, for a frame this layer no longer
+										// holds or one an older connection drew, brings nothing forward.
+										const loaded = event?.nativeEvent?.source?.uri;
+										if (loaded !== undefined && loaded !== layersRef.current.uris[layer]) return;
+										if (layerConnection.current[layer] !== connection.current) return;
 										showLayers(frameLoaded(layersRef.current, layer));
-										if (layerConnection.current[layer] === connection.current) setFrameIsLive(true);
+										setFrameIsLive(true);
 									}}
 									resizeMode={frameCrop ? "stretch" : "contain"}
 									style={frameCrop ? croppedImageStyle(frameRect, frameCrop) : styles.frameImage}
