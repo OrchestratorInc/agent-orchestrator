@@ -372,6 +372,34 @@ describe("subscribeWorkspaceFileChanges", () => {
 		unsubscribe();
 	});
 
+	it("keeps an inventory already at the version the stream reconciled as it opens", () => {
+		vi.useFakeTimers();
+		const queryClient = fakeQueryClient();
+		vi.mocked(queryClient.getQueryData).mockReturnValue({ workspaceVersion: "v1" });
+		const unsubscribe = subscribeWorkspaceFileChanges("sess-open", queryClient);
+		const source = EventSourceStub.instances[0];
+
+		source.onopen?.();
+		source.dispatch("ready", JSON.stringify({ workspaceVersion: "v1" }));
+		vi.advanceTimersByTime(INVALIDATE_TEST_WINDOW_MS);
+		// Contents can change without changing the version, so they are read again.
+		expect(queryClient.invalidateQueries).toHaveBeenCalledTimes(7);
+		expect(queryClient.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["session-workspace-diffs", "sess-open"] });
+		expect(queryClient.invalidateQueries).not.toHaveBeenCalledWith({ queryKey: ["session-workspace-files", "sess-open"] });
+		expect(queryClient.invalidateQueries).not.toHaveBeenCalledWith({ queryKey: ["workspace-file-paths", "sess-open"] });
+
+		// Reopening on another version, or on a daemon that names none, reads it all.
+		for (const ready of [JSON.stringify({ workspaceVersion: "v2" }), "{}"]) {
+			vi.mocked(queryClient.invalidateQueries).mockClear();
+			source.onopen?.();
+			source.dispatch("ready", ready);
+			vi.advanceTimersByTime(INVALIDATE_TEST_WINDOW_MS);
+			expect(queryClient.invalidateQueries).toHaveBeenCalledTimes(11);
+			expect(queryClient.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["workspace-file-paths", "sess-open"] });
+		}
+		unsubscribe();
+	});
+
 	it("does not postpone invalidation while workspace events continue", () => {
 		vi.useFakeTimers();
 		const queryClient = fakeQueryClient();

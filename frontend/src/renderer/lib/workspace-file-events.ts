@@ -64,6 +64,16 @@ export function subscribeWorkspaceFileConnectionState(sessionId: string, listene
 	};
 }
 
+function workspaceEventPayload(event: Event): { kind?: string; workspaceVersion?: string } {
+	try {
+		return JSON.parse((event as MessageEvent<string>).data || "{}") as { kind?: string; workspaceVersion?: string };
+	} catch {
+		// Older daemons emitted an untyped invalidation edge. Preserve that
+		// compatibility path instead of dropping the refresh.
+		return {};
+	}
+}
+
 function setWorkspaceFileConnectionState(key: string, next: WorkspaceFileConnectionState): void {
 	if (connectionStates.get(key) === next) return;
 	connectionStates.set(key, next);
@@ -152,6 +162,7 @@ function createWorkspaceStream(sessionId: string, queryClient: QueryClient, host
 		}, INVALIDATE_DEBOUNCE_MS);
 	};
 	const invalidate = () => scheduleInvalidation(ALL_QUERY_NAMES);
+	const cachedManifestVersion = () => queryClient.getQueryData<{ workspaceVersion?: string }>(queryPrefix("session-workspace-files"))?.workspaceVersion;
 	const scheduleRetry = (generation: number) => {
 		if (stream.disposed || stream.retry) return;
 		stream.phase = "waiting";
@@ -267,8 +278,23 @@ function createWorkspaceStream(sessionId: string, queryClient: QueryClient, host
 				stream.failures = 0;
 				stream.retries = 0;
 				setWorkspaceFileConnectionState(key, "connected");
-				invalidate();
+				// The daemon reconciled the worktree before opening. Contents can change
+				// without changing the manifest version, so they are always read again;
+				// the inventory waits for ready, which names the version reconciled.
+				scheduleInvalidation(CONTENT_QUERY_NAMES);
 			};
+			source.addEventListener("ready", (event) => {
+				if (stream.disposed || generation !== stream.generation || stream.source !== source) return;
+				// The views that open this stream read the manifest and the worktree's
+				// path list as they mount. Reading them again once it opens doubled
+				// the slowest requests of a chat switch, for the same answer.
+				const { workspaceVersion } = workspaceEventPayload(event);
+				if (workspaceVersion) {
+					stream.lastVersion = workspaceVersion;
+					if (cachedManifestVersion() === workspaceVersion) return;
+				}
+				scheduleInvalidation(INVENTORY_QUERY_NAMES);
+			});
 			source.onerror = () => {
 				if (stream.disposed || generation !== stream.generation || stream.source !== source) return;
 				if (source.readyState === EVENTSOURCE_CLOSED) {
@@ -280,13 +306,7 @@ function createWorkspaceStream(sessionId: string, queryClient: QueryClient, host
 			};
 			source.addEventListener("workspace_changed", (event) => {
 				if (stream.disposed || generation !== stream.generation || stream.source !== source) return;
-				let payload: { kind?: string; workspaceVersion?: string } = {};
-				try {
-					payload = JSON.parse((event as MessageEvent<string>).data || "{}") as typeof payload;
-				} catch {
-					// Older daemons emitted an untyped invalidation edge. Preserve that
-					// compatibility path instead of dropping the refresh.
-				}
+				const payload = workspaceEventPayload(event);
 				// File contents and parsed diffs can change without changing the
 				// metadata-derived manifest version. Never deduplicate these queries.
 				scheduleInvalidation(CONTENT_QUERY_NAMES);
@@ -294,8 +314,7 @@ function createWorkspaceStream(sessionId: string, queryClient: QueryClient, host
 				if (payload.kind === "version" && payload.workspaceVersion) {
 					if (stream.lastVersion === payload.workspaceVersion) return;
 					stream.lastVersion = payload.workspaceVersion;
-					const cached = queryClient.getQueryData<{ workspaceVersion?: string }>(queryPrefix("session-workspace-files"));
-					if (cached?.workspaceVersion === payload.workspaceVersion) return;
+					if (cachedManifestVersion() === payload.workspaceVersion) return;
 				}
 				scheduleInvalidation(INVENTORY_QUERY_NAMES);
 			});
