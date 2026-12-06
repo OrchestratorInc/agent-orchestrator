@@ -971,6 +971,29 @@ retryProjection:
 		m.mu.Unlock()
 		return nil
 	}
+	// The mirror case: AO delivers a message just as a turn stops, and that
+	// turn's Stop reaches AO after the next turn's prompt. Applied, it reads the
+	// running turn as idle until another hook fires. A turn end that fired
+	// before this launch's newest applied prompt keeps its metadata but cannot
+	// change the state. Only prompt hook times are compared: an observer's
+	// activity is stamped when it looked, not when the agent acted. It is fenced
+	// before the subagent reducer, which would otherwise hold it while a later
+	// turn's child runs and release it when that child stops. Its turn did end,
+	// so the turn end is still reported, at the Stop's own time.
+	staleTurnEnd := false
+	if s.Valid && s.State == domain.ActivityIdle && isTurnEndEvent(s.Event) && s.SubagentID == "" &&
+		!s.Timestamp.IsZero() && rec.Activity.State != domain.ActivityIdle && rec.Activity.State != domain.ActivityExited {
+		if start, ok := m.turnStarts[id]; ok && start.launchID == rec.Metadata.RuntimeLaunchID && s.Timestamp.Before(start.at) {
+			s.Valid, staleTurnEnd = false, true
+		}
+	}
+	reportStaleTurnEnd := func(cur domain.SessionRecord) {
+		if staleTurnEnd {
+			ended := cur
+			ended.Activity.LastActivityAt = s.Timestamp
+			m.reportTurnEnd(ended, s.Event, kimiChild.endsFailedTurn)
+		}
+	}
 	s, subagentFacts, parentEnd, err := reduceSubagentActivity(rec, s, now)
 	if err != nil {
 		m.mu.Unlock()
@@ -1025,18 +1048,6 @@ retryProjection:
 		s.Timestamp.Before(rec.Activity.LastActivityAt) {
 		s.Valid, lateSignal = false, true
 	}
-	// The mirror case: AO delivers a message just as a turn stops, and that
-	// turn's Stop reaches AO after the next turn's prompt. Applied, it reads the
-	// running turn as idle until another hook fires. A turn end that fired
-	// before this launch's newest applied prompt keeps its metadata but cannot
-	// change the state. Only prompt hook times are compared: an observer's
-	// activity is stamped when it looked, not when the agent acted.
-	if s.Valid && s.State == domain.ActivityIdle && isTurnEndEvent(s.Event) && s.SubagentID == "" &&
-		!s.Timestamp.IsZero() && rec.Activity.State != domain.ActivityIdle && rec.Activity.State != domain.ActivityExited {
-		if start, ok := m.turnStarts[id]; ok && start.launchID == rec.Metadata.RuntimeLaunchID && s.Timestamp.Before(start.at) {
-			s.Valid = false
-		}
-	}
 	if s.Valid {
 		s = m.applyToolPrecedenceLocked(id, rec.Harness, rec.Activity.State, s)
 	}
@@ -1051,6 +1062,7 @@ retryProjection:
 		if isToolUseEvent(s.Event) && (!lateSignal || isPostToolUseEvent(s.Event)) {
 			m.recordStepLocked(id, s, now)
 		}
+		reportStaleTurnEnd(rec)
 		m.mu.Unlock()
 		return nil
 	}
@@ -1081,6 +1093,7 @@ retryProjection:
 				ended.Activity.LastActivityAt = timeOr(s.Timestamp, now)
 				m.reportTurnEnd(ended, parentEnd.event, false)
 			}
+			reportStaleTurnEnd(next)
 			return applied, false, err
 		}
 		m.restoreToolFlightLocked(id, toolFlightBeforeProjection)

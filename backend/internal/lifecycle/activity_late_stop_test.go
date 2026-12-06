@@ -200,3 +200,95 @@ func reorderedTurnHooks(base time.Time, data []byte, lastRunning bool) []firedHo
 	sort.SliceStable(hooks, func(a, b int) bool { return hooks[a].arrive < hooks[b].arrive })
 	return hooks
 }
+
+// claudeLateStopFixture is lateStopFixture as a Claude Code terminal session,
+// whose turn ends pass through the subagent reducer, with its webhook events.
+func claudeLateStopFixture(claude bool) (*Manager, *fakeStore, *fakeAgentEvents, domain.SessionID, time.Time) {
+	st := newFakeStore()
+	events := &fakeAgentEvents{}
+	m := New(st, nil, WithAgentEvents(events))
+	rec := working("mer-1")
+	if claude {
+		rec.Harness, rec.Mode = domain.HarnessClaudeCode, domain.SessionModeTUI
+	}
+	rec.Metadata.RuntimeLaunchID = "launch-current"
+	rec.Metadata.AgentSessionID = "native-current"
+	rec.Metadata.AgentSessionIDLaunchID = "launch-current"
+	base := time.Now().UTC().Truncate(time.Second)
+	rec.Activity.LastActivityAt = base
+	rec.FirstSignalAt = base
+	st.sessions[rec.ID] = rec
+	return m, st, events, rec.ID, base
+}
+
+// Turn 1's Stop reaches AO after turn 2's prompt and after turn 2 started a
+// child. The subagent reducer must not hold it while the child runs and then
+// release it when the child stops: turn 2 is still running.
+func TestActivity_LateStopIsNotReleasedWhenALaterTurnsChildStops(t *testing.T) {
+	m, st, _, id, base := claudeLateStopFixture(true)
+	none := []string{}
+	child := func(event string, at time.Duration) ports.ActivitySignal {
+		s := hookAt(base, "", event, at)
+		s.Valid, s.SubagentID = false, "child-1"
+		return s
+	}
+	stop := hookAt(base, domain.ActivityIdle, "stop", 98*time.Millisecond)
+	stop.RunningSubagentIDs = &none
+	for _, step := range []struct {
+		s    ports.ActivitySignal
+		want domain.ActivityState
+	}{
+		{hookAt(base, domain.ActivityActive, "user-prompt-submit", 49*time.Millisecond), domain.ActivityActive},
+		{hookAt(base, domain.ActivityActive, "user-prompt-submit", 147*time.Millisecond), domain.ActivityActive},
+		{child("subagent-start", 160*time.Millisecond), domain.ActivityActive},
+		{stop, domain.ActivityActive},
+		{child("subagent-stop", 170*time.Millisecond), domain.ActivityActive},
+	} {
+		if err := m.ApplyActivitySignal(ctx, id, step.s); err != nil {
+			t.Fatal(err)
+		}
+		if got := st.sessions[id].Activity.State; got != step.want {
+			t.Fatalf("after %s@%v: state = %q, want %q", step.s.Event, step.s.Timestamp.Sub(base), got, step.want)
+		}
+	}
+}
+
+// A late Stop cannot change the state, but its turn did end: the webhook still
+// hears of it once, at the Stop's own time, and turn 2's Stop is reported too.
+func TestActivity_LateStopStillReportsItsTurnEnd(t *testing.T) {
+	for _, claude := range []bool{false, true} {
+		t.Run(map[bool]string{false: "plain", true: "claude with a subagent snapshot"}[claude], func(t *testing.T) {
+			m, st, events, id, base := claudeLateStopFixture(claude)
+			none := []string{}
+			late := hookAt(base, domain.ActivityIdle, "stop", 98*time.Millisecond)
+			own := hookAt(base, domain.ActivityIdle, "stop", 200*time.Millisecond)
+			if claude {
+				late.RunningSubagentIDs, own.RunningSubagentIDs = &none, &none
+			}
+			for _, s := range []ports.ActivitySignal{
+				hookAt(base, domain.ActivityActive, "user-prompt-submit", 49*time.Millisecond),
+				hookAt(base, domain.ActivityActive, "user-prompt-submit", 147*time.Millisecond),
+				late,
+			} {
+				if err := m.ApplyActivitySignal(ctx, id, s); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := st.sessions[id].Activity.State; got != domain.ActivityActive {
+				t.Fatalf("after the late Stop: state = %q, want active", got)
+			}
+			if len(events.at) != 1 || !events.at[0].Equal(late.Timestamp) {
+				t.Fatalf("turn ends after the late Stop = %v at %v, want one at %v", events.ends, events.at, late.Timestamp)
+			}
+			if err := m.ApplyActivitySignal(ctx, id, own); err != nil {
+				t.Fatal(err)
+			}
+			if got := st.sessions[id].Activity.State; got != domain.ActivityIdle {
+				t.Fatalf("after turn 2's Stop: state = %q, want idle", got)
+			}
+			if len(events.at) != 2 || !events.at[1].Equal(own.Timestamp) {
+				t.Fatalf("turn ends = %v at %v, want the late Stop's and then turn 2's at %v", events.ends, events.at, own.Timestamp)
+			}
+		})
+	}
+}
