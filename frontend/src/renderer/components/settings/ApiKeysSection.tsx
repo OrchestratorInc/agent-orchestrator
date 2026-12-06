@@ -2,13 +2,14 @@ import { Plus, Trash2 } from "@/components/app-icons";
 import { useId, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import type { CloudCpServiceKey, CloudCpServiceKeyLevel } from "../../lib/cloud-cp";
+import type { CloudCpServiceKey, CloudCpServiceKeyComputer, CloudCpServiceKeyLevel } from "../../lib/cloud-cp";
 import { formatRelativeTime } from "../../lib/usage-format";
 import { useCloudCp } from "../../hooks/useCloudCp";
 import { useCloudOrg } from "../../hooks/useCloudOrg";
 import { CopyButton } from "../chat/CopyButton";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { Button } from "../ui/button";
+import { Checkbox } from "../ui/checkbox";
 import {
 	Dialog,
 	DialogClose,
@@ -41,6 +42,7 @@ export function ApiKeysSection({ titleHidden }: { titleHidden?: boolean }) {
 		queryFn: () => client.listServiceKeys(orgId),
 	});
 	const identity = `${baseUrl}|${userId}|${orgId}`;
+	const [editing, setEditing] = useState<{ key: CloudCpServiceKey; identity: string; trigger: HTMLButtonElement } | null>(null);
 	const [creatingFor, setCreatingFor] = useState<string | null>(null);
 	const [revoking, setRevoking] = useState<{ key: CloudCpServiceKey; identity: string } | null>(null);
 	const [revokeBusy, setRevokeBusy] = useState(false);
@@ -65,6 +67,8 @@ export function ApiKeysSection({ titleHidden }: { titleHidden?: boolean }) {
 	const now = new Date();
 	const date = new Intl.DateTimeFormat(i18n.language, { day: "numeric", month: "short", year: "numeric" });
 	const live = (keys.data?.keys ?? []).filter((key) => !key.revokedAt);
+	const computers = keys.data?.computers;
+	const listFormat = new Intl.ListFormat(i18n.language, { type: "unit" });
 	const describe = (key: CloudCpServiceKey) => [
 		t(`settings.apiKeys.level.${key.level}`),
 		`…${key.last4}`,
@@ -101,7 +105,28 @@ export function ApiKeysSection({ titleHidden }: { titleHidden?: boolean }) {
 					<div className="settings-row-bar text-sm text-settings-muted">{t("settings.apiKeys.empty")}</div>
 				) : (
 					live.map((key) => (
-						<SettingsRow key={key.id} data-testid="api-key" label={key.name} description={describe(key)}>
+						<SettingsRow key={key.id} data-testid="api-key" label={key.name} description={
+								<>
+									{describe(key)}
+									{computers ? (
+										<div className="mt-1">
+											{t("settings.apiKeys.computers", {
+												names: listFormat.format(computers.filter((computer) => computer.fixedAddress && key.computerIds?.includes(computer.id)).map((computer) => computer.name))
+													|| t("settings.apiKeys.computersNone"),
+											})}
+											{" · "}
+											<Button
+												aria-label={t("settings.apiKeys.editComputersLabel", { name: key.name })}
+												onClick={(event) => setEditing({ key, identity, trigger: event.currentTarget })}
+												type="button"
+												variant="link"
+											>
+												{t("settings.apiKeys.editComputers")}
+											</Button>
+										</div>
+									) : null}
+								</>
+							}>
 							<Button
 								aria-label={t("settings.apiKeys.revokeLabel", { name: key.name })}
 								className="size-control-sm"
@@ -117,6 +142,16 @@ export function ApiKeysSection({ titleHidden }: { titleHidden?: boolean }) {
 					))
 				)}
 			</SettingsSection>
+			{editing?.identity === identity && computers ? (
+				<EditKeyComputersDialog
+					apiKey={editing.key}
+					computers={computers}
+					orgId={orgId}
+					onClose={() => setEditing((current) => current === editing ? null : current)}
+					onSaved={() => void refresh()}
+					trigger={editing.trigger}
+				/>
+			) : null}
 			{creatingFor === identity ? <NewApiKeyDialog orgId={orgId} onClose={() => setCreatingFor(null)} onCreated={() => void refresh()} /> : null}
 			<ConfirmDialog
 				open={revoking?.identity === identity}
@@ -134,6 +169,96 @@ export function ApiKeysSection({ titleHidden }: { titleHidden?: boolean }) {
 				onConfirm={() => void confirmRevoke()}
 			/>
 		</>
+	);
+}
+
+function EditKeyComputersDialog({
+	apiKey, computers, orgId, onClose, onSaved, trigger,
+}: {
+	apiKey: CloudCpServiceKey;
+	computers: CloudCpServiceKeyComputer[];
+	orgId: string;
+	onClose: () => void;
+	onSaved: () => void;
+	trigger: HTMLButtonElement;
+}) {
+	const { t } = useTranslation();
+	const { client } = useCloudCp();
+	const listId = useId();
+	const [selected, setSelected] = useState(() => new Set(apiKey.computerIds));
+	const [busy, setBusy] = useState(false);
+	const [error, setError] = useState("");
+	const save = async () => {
+		setBusy(true);
+		setError("");
+		try {
+			await client.setServiceKeyComputers(orgId, apiKey.id, {
+				computerIds: computers.filter((computer) => computer.fixedAddress && selected.has(computer.id)).map((computer) => computer.id),
+			});
+			onSaved();
+			onClose();
+		} catch (caught) {
+			setError(caught instanceof Error ? caught.message : t("settings.apiKeys.computersSaveFailed"));
+		} finally {
+			setBusy(false);
+		}
+	};
+
+	return (
+		<Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
+			<DialogContent
+				className={settingsDialogContentClass}
+				showCloseButton={false}
+				onCloseAutoFocus={(event) => {
+					if (!trigger.isConnected) return;
+					event.preventDefault();
+					trigger.focus();
+				}}
+			>
+				<div className={settingsDialogHeaderClass}>
+					<DialogTitle className="settings-dialog-title">{t("settings.apiKeys.computersTitle", { name: apiKey.name })}</DialogTitle>
+					<DialogDescription className="text-sm text-settings-muted">{t("settings.apiKeys.computersDescription")}</DialogDescription>
+				</div>
+				<form
+					className={settingsDialogBodyClass}
+					id={listId}
+					onSubmit={(event) => {
+						event.preventDefault();
+						if (!busy) void save();
+					}}
+				>
+					{computers.length === 0 ? <p className="text-sm text-settings-muted">{t("settings.apiKeys.computersEmpty")}</p> : null}
+					{computers.map((computer) => {
+						const id = `${listId}-${computer.id}`;
+						return (
+							<div className="flex min-h-control-sm items-center gap-2" key={computer.id}>
+								<Checkbox
+									aria-describedby={computer.fixedAddress ? undefined : `${id}-hint`}
+									checked={computer.fixedAddress && selected.has(computer.id)}
+									disabled={busy || !computer.fixedAddress}
+									id={id}
+									onCheckedChange={(checked) => setSelected((previous) => {
+										const next = new Set(previous);
+										if (checked === true) next.add(computer.id);
+										else next.delete(computer.id);
+										return next;
+									})}
+								/>
+								<Label className={computer.fixedAddress ? "min-w-0 break-words" : "min-w-0 break-words text-settings-muted"} htmlFor={id}>{computer.name}</Label>
+								{!computer.fixedAddress ? <span className="text-xs text-settings-muted" id={`${id}-hint`}>{t("settings.apiKeys.needsFixedAddress")}</span> : null}
+							</div>
+						);
+					})}
+					{error ? <p className="text-xs text-error" role="alert">{error}</p> : null}
+				</form>
+				<div className={settingsDialogFooterClass}>
+					<DialogClose asChild>
+						<Button disabled={busy} type="button" variant="secondary">{t("confirm.cancel")}</Button>
+					</DialogClose>
+					<Button disabled={busy} form={listId} type="submit" variant="primary">{t("settings.apiKeys.computersSave")}</Button>
+				</div>
+			</DialogContent>
+		</Dialog>
 	);
 }
 

@@ -12,12 +12,13 @@ const mocks = vi.hoisted(() => ({
 	listServiceKeys: vi.fn(),
 	createServiceKey: vi.fn(),
 	revokeServiceKey: vi.fn(),
+	setServiceKeyComputers: vi.fn(),
 	orgId: "org-1",
 }));
 
 vi.mock("../../hooks/useCloudCp", () => ({
 	useCloudCp: () => ({
-		client: { listServiceKeys: mocks.listServiceKeys, createServiceKey: mocks.createServiceKey, revokeServiceKey: mocks.revokeServiceKey },
+		client: { listServiceKeys: mocks.listServiceKeys, createServiceKey: mocks.createServiceKey, revokeServiceKey: mocks.revokeServiceKey, setServiceKeyComputers: mocks.setServiceKeyComputers },
 		ready: true,
 		baseUrl: "https://cp.test",
 		userId: "user-1",
@@ -65,6 +66,30 @@ describe("ApiKeysSection", () => {
 		expect(row).toHaveTextContent("CI deploys");
 		expect(row).toHaveTextContent("Operate · …Ab12 · Never used · Never expires");
 		expect(screen.queryByText("Old")).not.toBeInTheDocument();
+	});
+
+	it("replaces a key’s selected computers from Settings", async () => {
+		const user = userEvent.setup();
+		const computers = [
+			{ id: "h_air", name: "Air", fixedAddress: true },
+			{ id: "h_office", name: "Office VM", fixedAddress: true },
+			{ id: "h_quick", name: "Quick Mac", fixedAddress: false },
+		];
+		mocks.listServiceKeys
+			.mockResolvedValueOnce({ keys: [key({ computerIds: ["h_air"] })], computers })
+			.mockResolvedValue({ keys: [key({ computerIds: ["h_office"] })], computers });
+		mocks.setServiceKeyComputers.mockResolvedValue(undefined);
+		renderSection();
+
+		expect(await screen.findByTestId("api-key")).toHaveTextContent("Computers: Air");
+		await user.click(screen.getByRole("button", { name: "Edit computers for CI deploys" }));
+		expect(screen.getByRole("checkbox", { name: "Air" })).toBeChecked();
+		expect(screen.getByRole("checkbox", { name: "Quick Mac" })).toBeDisabled();
+		await user.click(screen.getByRole("checkbox", { name: "Air" }));
+		await user.click(screen.getByRole("checkbox", { name: "Office VM" }));
+		await user.click(screen.getByRole("button", { name: "Save" }));
+		expect(mocks.setServiceKeyComputers).toHaveBeenCalledWith("org-1", "k1", { computerIds: ["h_office"] });
+		await waitFor(() => expect(screen.getByTestId("api-key")).toHaveTextContent("Computers: Office VM"));
 	});
 
 	it("makes an operate key for 30 days by default and shows its secret once", async () => {
