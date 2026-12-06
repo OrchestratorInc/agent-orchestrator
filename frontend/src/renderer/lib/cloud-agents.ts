@@ -1,13 +1,15 @@
 import { agentLabel } from "./agent-options";
 import type { AgentInfo } from "./agent-select-options";
 import type { CloudCpProviderConnection } from "./cloud-cp";
+import { CLOUD_AGENTS } from "../../../../packages/shared/cloud/agents";
 
 /** The agents AO cloud offers: the ones with a cloud login on the Harness
  * settings page. Each must be accepted by the control plane's
  * validAgentProvider (the control plane's internal/httpapi/provider_handlers.go). Unlike
  * local's full AGENT_OPTIONS list, cloud has no "install" step, so any
- * unlisted agent would just be a dead end. */
-export const CLOUD_AGENT_PROVIDERS = ["claude-code", "codex", "cursor", "opencode"] as const;
+ * unlisted agent would just be a dead end. One list with the phone
+ * (packages/shared/cloud/agents.ts), so an agent added there is offered by both. */
+export const CLOUD_AGENT_PROVIDERS = CLOUD_AGENTS;
 
 /** A cloud session has no local daemon project, yet its opencode model picker
  * must reflect the models the *pushed* credential can run — opencode lists a

@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import type { CLOUD_AGENT_PROVIDERS } from "../../lib/cloud-agents";
+import { CLOUD_BROWSER_SIGN_IN } from "../../../../../packages/shared/cloud/agents";
 import { cn } from "../../lib/utils";
 import { useCloudCp } from "../../hooks/useCloudCp";
 import { cloudAgentAccountsQueryKey } from "../../hooks/useCloudAgentAccounts";
@@ -21,7 +22,8 @@ const SETUP_TOKEN_STEPS = [
 // The cloud harnesses and the ways each can log in. Browser login is the
 // default where the harness has one: the desktop app runs the agent CLI's own
 // login locally and securely sends the resulting credential to the control
-// plane, so no token is pasted or displayed. Pasting a Claude setup token or a
+// plane, so no token is pasted or displayed. Antigravity (agy) has only a
+// Google sign-in. Pasting a Claude setup token or a
 // provider API key remains available as a fallback; each API key links to the
 // page where it is created. OpenCode is multi-provider, so its credential type
 // doubles as the provider the worker injects the key for. Method names and
@@ -29,7 +31,7 @@ const SETUP_TOKEN_STEPS = [
 export type CloudHarness = (typeof CLOUD_AGENT_PROVIDERS)[number];
 
 type LoginMethod =
-	| { value: string; kind: "browser"; provider: "Anthropic" | "ChatGPT" }
+	| { value: string; kind: "browser"; provider: "Anthropic" | "ChatGPT" | "Google" }
 	| { value: string; kind: "setupToken" }
 	| { value: string; kind: "apiKey"; provider: string; help: { site: string; url: string } };
 
@@ -49,6 +51,7 @@ const CLOUD_LOGIN_METHODS: Record<CloudHarness, readonly LoginMethod[]> = {
 	cursor: [
 		{ value: "api_key", kind: "apiKey", provider: "Cursor", help: { site: "cursor.com/dashboard", url: "https://cursor.com/dashboard?tab=integrations" } },
 	],
+	agy: [{ value: BROWSER_LOGIN, kind: "browser", provider: "Google" }],
 	opencode: [
 		{ value: "opencode_api_key", kind: "apiKey", provider: "OpenCode", help: { site: "opencode.ai/auth", url: "https://opencode.ai/auth" } },
 		{ value: "anthropic_api_key", kind: "apiKey", provider: "Anthropic", help: ANTHROPIC_KEY_HELP },
@@ -64,7 +67,10 @@ const CLOUD_LOGIN_METHODS: Record<CloudHarness, readonly LoginMethod[]> = {
 export type CloudHarnessLoginAccount = { id: "new" | string; credentialType?: string };
 
 // The credential a browser login produces, per harness.
-const BROWSER_LOGIN_CREDENTIAL: Partial<Record<CloudHarness, string>> = { "claude-code": "oauth_token", codex: "auth_json" };
+// The same on the phone (packages/shared/cloud/agents.ts).
+const BROWSER_LOGIN_CREDENTIAL: Partial<Record<CloudHarness, string>> = Object.fromEntries(
+	Object.entries(CLOUD_BROWSER_SIGN_IN).map(([agent, signIn]) => [agent, signIn.credentialType]),
+);
 
 // The harness's login methods that produce credentialType, or all of them
 // when none does (a kind the desktop cannot log in with, such as a pasted
@@ -91,15 +97,22 @@ export function CloudHarnessLoginPanel({ agent, account, onClose }: { agent: Clo
 	const [credentialType, setCredentialType] = useState<string>(methods[0].value);
 	const [secret, setSecret] = useState("");
 	const [busy, setBusy] = useState(false);
+	const [agyLoginAvailable, setAgyLoginAvailable] = useState<boolean | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	// Set when the user cancels the browser login, so the resulting rejection is
 	// treated as a cancellation rather than shown as an error.
 	const loginCancelledRef = useRef(false);
 
 	const selectedMethod = methods.find((entry) => entry.value === credentialType) ?? methods[0];
+	const browserLoginLabel = (provider: "Anthropic" | "ChatGPT" | "Google") =>
+		provider === "Anthropic"
+			? t("cloudCredential.loginWithAnthropic")
+			: provider === "Google"
+				? t("cloudCredential.loginWithGoogle")
+				: t("cloudCredential.loginWithChatGPT");
 	const methodLabel = (method: LoginMethod) =>
 		method.kind === "browser"
-			? method.provider === "Anthropic" ? t("cloudCredential.loginWithAnthropic") : t("cloudCredential.loginWithChatGPT")
+			? browserLoginLabel(method.provider)
 			: method.kind === "setupToken" ? t("cloudCredential.method.setupToken") : t("cloudCredential.method.apiKey", { provider: method.provider });
 	const placeholder = selectedMethod.kind === "apiKey"
 		? t("cloudCredential.pasteApiKey", { provider: selectedMethod.provider })
@@ -111,6 +124,17 @@ export function CloudHarnessLoginPanel({ agent, account, onClose }: { agent: Clo
 	useEffect(() => {
 		panelRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
 	}, []);
+
+	useEffect(() => {
+		if (agent !== "agy") return;
+		let current = true;
+		setAgyLoginAvailable(null);
+		void aoBridge.cloud.providerAuthAvailable(agent).then(
+			(available) => { if (current) setAgyLoginAvailable(available === true); },
+			() => { if (current) setAgyLoginAvailable(false); },
+		);
+		return () => { current = false; };
+	}, [agent]);
 
 	const cancelBrowserLogin = () => {
 		loginCancelledRef.current = true;
@@ -158,7 +182,7 @@ export function CloudHarnessLoginPanel({ agent, account, onClose }: { agent: Clo
 	};
 
 	const loginWithBrowser = async () => {
-		if (busy) return;
+		if (busy || (agent === "agy" && agyLoginAvailable !== true)) return;
 		setBusy(true);
 		setError(null);
 		loginCancelledRef.current = false;
@@ -254,17 +278,21 @@ export function CloudHarnessLoginPanel({ agent, account, onClose }: { agent: Clo
 					<p className={hintClass}>
 						{agent === "claude-code"
 							? t("cloudCredential.anthropicLoginDescription")
-							: t("cloudCredential.chatgptLoginDescription")}
+							: agent === "agy"
+								? t(agyLoginAvailable === false ? "cloudCredential.googleLoginUnavailable" : "cloudCredential.googleLoginDescription")
+								: t("cloudCredential.chatgptLoginDescription")}
 					</p>
 					<div className="flex shrink-0 items-center gap-2">
 						{cancelButton}
-						<Button type="button" size="sm" disabled={busy} onClick={() => void loginWithBrowser()}>
-							{busy
-								? t("cloudCredential.waitingForBrowser")
-								: agent === "claude-code"
-									? t("cloudCredential.loginWithAnthropic")
-									: t("cloudCredential.loginWithChatGPT")}
-						</Button>
+						{agent !== "agy" || agyLoginAvailable === true ? (
+							<Button type="button" size="sm" disabled={busy} onClick={() => void loginWithBrowser()}>
+								{busy
+									? t("cloudCredential.waitingForBrowser")
+									: selectedMethod.kind === "browser"
+										? browserLoginLabel(selectedMethod.provider)
+										: t("cloudCredential.loginWithChatGPT")}
+							</Button>
+						) : null}
 					</div>
 				</div>
 			)}

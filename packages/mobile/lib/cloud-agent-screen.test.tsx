@@ -5,6 +5,7 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 const fixtures = vi.hoisted(() => ({
 	platform: { OS: "android", Version: 36 },
+	agent: "codex",
 	prepare: vi.fn(),
 	cancelled: vi.fn(),
 	theme: new Proxy({}, { get: () => "#000000" }),
@@ -25,7 +26,7 @@ vi.mock("expo-router", async () => {
 			Screen: host("StackScreen"),
 			Toolbar: Object.assign(host("StackToolbar"), { Button: host("StackToolbarButton"), View: host("StackToolbarView") }),
 		}),
-		useLocalSearchParams: () => ({ agent: "codex" }),
+		useLocalSearchParams: () => ({ agent: fixtures.agent }),
 		useNavigation: () => ({ isFocused: () => true }),
 		useRouter: () => ({ back: vi.fn(), canGoBack: () => true }),
 	};
@@ -65,6 +66,10 @@ vi.mock("./cloud/browserSignIn", () => ({
 	prepareBrowserSignIn: fixtures.prepare,
 }));
 vi.mock("./cloud/agentLogin", () => ({
+	AGY_LOOPBACK_PATH: "/oauth-callback",
+	agyLoopbackRedirect: (port: number) => `http://127.0.0.1:${port}/oauth-callback`,
+	finishAgyLogin: vi.fn(),
+	startAgyLogin: vi.fn(async () => ({ state: "state", authorizeUrl: "https://accounts.google.com/o/oauth2/v2/auth" })),
 	CLAUDE_LOOPBACK_PATH: "/callback",
 	CODEX_LOOPBACK_PATH: "/auth/callback",
 	CODEX_LOOPBACK_PORT: 1455,
@@ -173,5 +178,39 @@ describe("Cloud coding agent: browser sign-in", () => {
 		const pill = () => tree.root.findByType("HeaderPillButton" as never);
 		expect(pill().props).toMatchObject({ icon: "checkmark", label: "Save Codex credential", disabled: true });
 		expect(tree.root.findAllByType("StackToolbarButton" as never)).toHaveLength(0);
+	});
+});
+
+describe("Cloud coding agent: AGY", () => {
+	let tree: ReactTestRenderer;
+
+	beforeEach(() => {
+		fixtures.agent = "agy";
+		fixtures.prepare.mockReset();
+		fixtures.prepare.mockImplementation(async () => browserSession());
+	});
+	afterEach(() => {
+		act(() => tree?.unmount());
+		fixtures.agent = "codex";
+		vi.unstubAllEnvs();
+	});
+
+	it("signs in with Google on the loopback, with no code to fall back to", async () => {
+		vi.stubEnv("EXPO_PUBLIC_AO_AGY_OAUTH_CLIENT_SECRET", "s3cret");
+		await act(async () => { tree = create(<CloudAgentScreen />); });
+		expect(row(tree, "cloud-agent-method-agy-login").props.label).toBe("Sign in with Google");
+		await act(async () => { row(tree, "cloud-agent-method-agy-login").props.onPress(); });
+		await settle();
+		expect(fixtures.prepare).toHaveBeenCalledWith(0, "/oauth-callback");
+		expect(row(tree, "cloud-agent-waiting").props.label).toBe("Waiting for the browser");
+		expect(tree.root.findAll((node) => node.props.testID === "cloud-agent-use-code")).toEqual([]);
+	});
+
+	it("sends a build without agy's Google client to the desktop", async () => {
+		vi.stubEnv("EXPO_PUBLIC_AO_AGY_OAUTH_CLIENT_SECRET", "");
+		await act(async () => { tree = create(<CloudAgentScreen />); });
+		expect(tree.root.findAll((node) => String(node.props.testID ?? "").startsWith("cloud-agent-method-"))).toEqual([]);
+		const status = row(tree, "cloud-agent-status");
+		expect(status.parent?.props.footer).toBe("Connect AGY from Orchestrator on your computer. Cloud sessions here can run it once it's connected.");
 	});
 });
