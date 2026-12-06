@@ -2608,6 +2608,7 @@ function LocalReviewsSection({
 				hostId={hostId}
 				onCancel={() => cancelReview.mutate()}
 				onAutoReviewChange={(enabled) => saveAutoReview.mutate(enabled)}
+				autoReviewDecision={reviewsQuery.data?.autoReviewDecision}
 				onKill={() => killReview.mutate()}
 				onTrigger={reviewNow}
 				reviewerHandleId={reviewsQuery.data?.reviewerHandleId ?? ""}
@@ -3094,6 +3095,7 @@ function ReviewPanel({
 	onCloudReviewerHarnessChange,
 	onCloudInstallHarness,
 	autoReviewEnabled,
+	autoReviewDecision,
 	session,
 	hostId,
 	config,
@@ -3123,6 +3125,7 @@ function ReviewPanel({
 	onKill,
 }: {
 	autoReviewEnabled: boolean;
+	autoReviewDecision?: components["schemas"]["AutoReviewDecision"];
 	session: WorkspaceSession;
 	hostId?: string;
 	config?: ProjectConfig;
@@ -3287,6 +3290,27 @@ function ReviewPanel({
 							onCheckedChange={onAutoReviewChange}
 							tooltipClassName="max-w-64"
 						/>
+						{autoReviewDecision && (autoReviewEnabled || autoReviewDecision.code !== "disabled" || autoReviewDecision.isError) ? (
+							<p
+								className={cn(
+									"m-0 flex min-w-0 items-baseline gap-1.5 pb-1 text-xs leading-normal",
+									autoReviewDecision.isError ? "text-error" : "text-muted-foreground",
+								)}
+								data-auto-review-decision={autoReviewDecision.code}
+								role="status"
+							>
+								<span className="min-w-0 truncate">{autoReviewDecision.reason}</span>
+								{autoReviewDecision.evaluatedAt ? (
+									<time
+										className="shrink-0 tabular-nums text-passive"
+										dateTime={autoReviewDecision.evaluatedAt}
+										title={new Date(autoReviewDecision.evaluatedAt).toLocaleString()}
+									>
+										· {formatTimeCompact(autoReviewDecision.evaluatedAt)}
+									</time>
+								) : null}
+							</p>
+						) : null}
 						<div className="mt-2 flex min-w-0 items-center gap-1.5">
 							{reviewRunning ? (
 								<Button
