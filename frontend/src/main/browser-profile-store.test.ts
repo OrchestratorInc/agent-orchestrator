@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+	BROWSER_PROFILE_MAX_BINDINGS,
 	BROWSER_PROFILE_MAX_COUNT,
 	BROWSER_PROFILE_REGISTRY_VERSION,
 	browserProfilePartition,
@@ -144,6 +145,46 @@ describe("BrowserProfileStore", () => {
 		expect(reloaded.getSessionProfileId("worker-1")).toBeNull();
 		expect(reloaded.getSessionProfileId("worker-2")).toBe(defaultProfile.id);
 		expect(reloaded.getSessionProfileId("unbound")).toBeUndefined();
+	});
+
+	it("keeps sessions of a deleted default profile on Temporary instead of the promoted default", async () => {
+		const stateDir = await makeStateDir();
+		const store = new BrowserProfileStore({ stateDir });
+		const deletedDefault = await store.createProfile("Personal");
+		const promoted = await store.createProfile("Work");
+		await store.bindSession("worker-1", deletedDefault.id);
+		expect(store.getDefaultProfileId()).toBe(deletedDefault.id);
+
+		await store.deleteProfile(deletedDefault.id);
+
+		const reloaded = new BrowserProfileStore({ stateDir });
+		await reloaded.load();
+		expect(reloaded.getDefaultProfileId()).toBe(promoted.id);
+		expect(reloaded.getSessionProfileId("worker-1")).toBeNull();
+		expect(reloaded.getSessionProfileId("unbound")).toBeUndefined();
+	});
+
+	it("deletes a profile at the binding limit and reloads the retained Temporary bindings", async () => {
+		const stateDir = await makeStateDir();
+		const store = new BrowserProfileStore({ stateDir });
+		const kept = await store.createProfile("Personal");
+		const deleted = await store.createProfile("Work");
+		for (let index = 0; index < BROWSER_PROFILE_MAX_BINDINGS; index += 1) {
+			await store.bindSession(`worker-${index}`, index % 2 === 0 ? deleted.id : kept.id);
+		}
+
+		await store.deleteProfile(deleted.id);
+
+		const reloaded = new BrowserProfileStore({ stateDir });
+		expect((await reloaded.load()).error).toBeUndefined();
+		expect(reloaded.getSessionProfileId("worker-0")).toBeNull();
+		expect(reloaded.getSessionProfileId("worker-1")).toBe(kept.id);
+		expect(reloaded.getSessionProfileId(`worker-${BROWSER_PROFILE_MAX_BINDINGS - 2}`)).toBeNull();
+		await expect(reloaded.bindSession("worker-new", kept.id)).rejects.toMatchObject({
+			code: "BROWSER_PROFILE_BINDING_LIMIT",
+		});
+		await reloaded.bindSession("worker-0", kept.id);
+		expect(reloaded.getSessionProfileId("worker-0")).toBe(kept.id);
 	});
 
 	it.each([
