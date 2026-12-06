@@ -109,14 +109,25 @@ function parseSettings(raw: string | null): CloudTurnSettings {
 	return typeof parsed === "object" && parsed ? parsed : {};
 }
 
+/** Choices written to each agent's key this app run, so moving an older choice never replaces a newer one. */
+const settingsWrites = new Map<string, number>();
+function writeSettings(key: string, settings: CloudTurnSettings): Promise<void> {
+	settingsWrites.set(key, (settingsWrites.get(key) ?? 0) + 1);
+	return AsyncStorage.setItem(key, JSON.stringify(settings));
+}
+
 async function readSettings(orgId: string, sessionId: string, harness: string): Promise<CloudTurnSettings> {
+	const key = settingsKey(orgId, sessionId, harness);
+	const writesAtRead = settingsWrites.get(key) ?? 0;
 	try {
-		const own = await AsyncStorage.getItem(settingsKey(orgId, sessionId, harness));
+		const own = await AsyncStorage.getItem(key);
 		if (own !== null) return parseSettings(own);
-		// A choice saved before choices were the agent's goes to the agent the session runs now, once.
+		// A choice saved before choices were the agent's goes to the agent the session runs now, once,
+		// unless the person chose while it was read: AsyncStorage keeps writes in order, so a choice
+		// made after this check still lands last.
 		const legacy = await AsyncStorage.getItem(legacySettingsKey(orgId, sessionId));
 		if (legacy === null) return {};
-		await AsyncStorage.setItem(settingsKey(orgId, sessionId, harness), legacy);
+		if ((settingsWrites.get(key) ?? 0) === writesAtRead) await AsyncStorage.setItem(key, legacy);
 		await AsyncStorage.removeItem(legacySettingsKey(orgId, sessionId));
 		return parseSettings(legacy);
 	} catch {
@@ -691,7 +702,7 @@ export function useCloudConversation(input: {
 		choices.current++;
 		setSettings(merged);
 		const harness = settingsHarness.current ?? harnessNow;
-		if (harness) await AsyncStorage.setItem(settingsKey(orgId, sessionId, harness), JSON.stringify(merged)).catch(() => {});
+		if (harness) await writeSettings(settingsKey(orgId, sessionId, harness), merged).catch(() => {});
 		// The owner's choice becomes the session's, so everyone in it runs with it.
 		if (canConfigure) setUnshared({ key: `${orgId}/${sessionId}`, settings: toSessionChatSettings(merged) });
 	}, [canConfigure, harnessNow, lockedSettings, orgId, ownSettings, sessionId]);

@@ -501,6 +501,26 @@ describe("a shared session's owner-set settings", () => {
 		expect(JSON.parse(saved.get("ao.cloud.turnSettings.org.s1.cursor") ?? "{}")).toEqual({ model: "opus", reasoningEffort: "high" });
 	});
 
+	// Moving the older choice across wrote it over one made while it was being read.
+	it("never moves an older choice over one made while it was read", async () => {
+		const saved = new Map<string, string>([["ao.cloud.turnSettings.org.s1", JSON.stringify({ model: "opus" })]]);
+		let answerLegacy: () => void = () => {};
+		storage.getItem = async (key) => {
+			if (key === "ao.cloud.turnSettings.org.s1") await new Promise<void>((resolve) => { answerLegacy = resolve; });
+			return saved.get(key) ?? null;
+		};
+		storage.setItem = async (key, value) => { saved.set(key, value); };
+		storage.removeItem = async (key) => { saved.delete(key); };
+		await open(cloud());
+		await settle();
+		await act(async () => { await chat.chooseSettings({ model: "sonnet" }); });
+		await act(async () => { answerLegacy(); });
+		await settle();
+		expect(chat.settings).toEqual({ model: "sonnet" });
+		expect(JSON.parse(saved.get("ao.cloud.turnSettings.org.s1.cursor") ?? "{}")).toEqual({ model: "sonnet" });
+		expect(saved.has("ao.cloud.turnSettings.org.s1")).toBe(false);
+	});
+
 	// Live state that arrived before the phone read its stored choice marked the
 	// session seeded with nothing, and the restored choice never reached anyone.
 	it("seeds the session with the owner's stored choice once it has been read", async () => {
