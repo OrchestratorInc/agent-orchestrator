@@ -6,6 +6,7 @@ import { appI18n } from "../../i18n";
 import { CloudHarnessLoginPanel, type CloudHarness, type CloudHarnessLoginAccount } from "./CloudHarnessLoginPanel";
 
 const bridgeMocks = vi.hoisted(() => ({
+	providerAuthAvailable: vi.fn(),
 	connectProviderAuth: vi.fn(),
 	cancelProviderAuth: vi.fn(),
 	openExternal: vi.fn(),
@@ -21,6 +22,7 @@ vi.mock("../../lib/bridge", () => ({
 	aoBridge: {
 		app: { openExternal: bridgeMocks.openExternal },
 		cloud: {
+			providerAuthAvailable: bridgeMocks.providerAuthAvailable,
 			connectProviderAuth: bridgeMocks.connectProviderAuth,
 			cancelProviderAuth: bridgeMocks.cancelProviderAuth,
 		},
@@ -67,12 +69,40 @@ function renderPanel(agent: CloudHarness = "claude-code", account?: CloudHarness
 describe("CloudHarnessLoginPanel", () => {
 	beforeEach(async () => {
 		await appI18n.changeLanguage("en");
+		bridgeMocks.providerAuthAvailable.mockReset().mockResolvedValue(false);
 		bridgeMocks.connectProviderAuth.mockReset();
 		bridgeMocks.cancelProviderAuth.mockReset();
 		cloudMocks.putUserAgentConnection.mockReset();
 		cloudMocks.addAgentAccount.mockReset();
 		cloudMocks.replaceAgentAccountCredential.mockReset();
 		bridgeMocks.openExternal.mockReset();
+	});
+
+	it("does not offer Google login in an unconfigured build", async () => {
+		renderPanel("agy");
+		expect(await screen.findByText("Antigravity sign-in is not available in this build.")).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Log in with Google" })).toBeNull();
+		expect(bridgeMocks.connectProviderAuth).not.toHaveBeenCalled();
+	});
+
+	it("does not offer Google login when the availability check fails", async () => {
+		bridgeMocks.providerAuthAvailable.mockRejectedValue(new Error("Availability unavailable"));
+		renderPanel("agy");
+		expect(await screen.findByText("Antigravity sign-in is not available in this build.")).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Log in with Google" })).toBeNull();
+	});
+
+	it("offers Google login only after main confirms configuration", async () => {
+		bridgeMocks.providerAuthAvailable.mockResolvedValue(true);
+		bridgeMocks.connectProviderAuth.mockResolvedValue(undefined);
+		const user = userEvent.setup();
+		const { onClose } = renderPanel("agy");
+		expect(screen.queryByRole("button", { name: "Log in with Google" })).toBeNull();
+		await user.click(await screen.findByRole("button", { name: "Log in with Google" }));
+		expect(bridgeMocks.connectProviderAuth).toHaveBeenCalledWith({
+			baseUrl: "https://cloud.example.test", provider: "agy", persistLocalClaudeToken: false,
+		});
+		await waitFor(() => expect(onClose).toHaveBeenCalled());
 	});
 
 	it("defaults Claude Code to logging in with Anthropic and offers the fallbacks", () => {

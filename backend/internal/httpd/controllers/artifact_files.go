@@ -247,7 +247,7 @@ func (c *SessionsController) deleteArtifactFile(w http.ResponseWriter, r *http.R
 		envelope.WriteError(w, r, err)
 		return
 	}
-	envelope.WriteJSON(w, http.StatusOK, SessionResponse{Session: sessionView(r, updated)})
+	envelope.WriteJSON(w, http.StatusOK, SessionResponse{Session: sessionView(r, c.HostID, updated)})
 }
 
 // registerArtifacts registers files in the session's artifact directory as its
@@ -464,5 +464,5 @@ func (c *SessionsController) forgetKeptArtifact(w http.ResponseWriter, r *http.R
 		updated = sess
 		updated.ArtifactFiles = nil
 	}
-	envelope.WriteJSON(w, http.StatusOK, SessionResponse{Session: sessionView(r, updated)})
+	envelope.WriteJSON(w, http.StatusOK, SessionResponse{Session: sessionView(r, c.HostID, updated)})
 }

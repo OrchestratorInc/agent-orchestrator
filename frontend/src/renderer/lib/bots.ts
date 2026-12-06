@@ -1,5 +1,4 @@
 import type { Bot } from "../hooks/useBots";
-import { nextBotColor } from "./bot-palette";
 
 /** "Bot N" for the first N, from the bot count up, that no bot is named. */
 export function nextBotName(bots: readonly Pick<Bot, "name">[], prefix = "Bot"): string {
@@ -8,35 +7,6 @@ export function nextBotName(bots: readonly Pick<Bot, "name">[], prefix = "Bot"):
 		const name = `${prefix} ${n}`;
 		if (!taken.has(name.toLowerCase())) return name;
 	}
-}
-
-/**
- * Quick create's defaults: the next name and the next unused colour. Repos
- * are asked on the bot's page, with the last-used repo offered first.
- */
-export function quickBotDefaults(bots: readonly Pick<Bot, "name" | "color">[]) {
-	return {
-		name: nextBotName(bots),
-		color: nextBotColor(bots.map((bot) => bot.color)),
-		repos: [],
-	};
-}
-
-/**
- * A bot row's compact timestamp: the time for today, the weekday within the
- * past week, the day and month before that.
- */
-export function formatBotRowTime(iso: string, now: Date, locale: string): string {
-	const at = new Date(iso);
-	if (Number.isNaN(at.getTime())) return "";
-	const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-	if (at.getTime() >= startOfToday) {
-		return new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" }).format(at);
-	}
-	if (at.getTime() >= startOfToday - 6 * 86_400_000) {
-		return new Intl.DateTimeFormat(locale, { weekday: "short" }).format(at);
-	}
-	return new Intl.DateTimeFormat(locale, { day: "numeric", month: "short" }).format(at);
 }
 
 type BotSessionFields = { botId?: string; botHome?: boolean; botWorker?: boolean };

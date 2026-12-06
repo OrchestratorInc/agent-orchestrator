@@ -14,6 +14,7 @@ import (
 
 type sessionWaitResult struct {
 	SessionID     string `json:"sessionId"`
+	URL           string `json:"url,omitempty"`
 	State         string `json:"state"`
 	Status        string `json:"status,omitempty"`
 	WaitedSeconds int    `json:"waitedSeconds"`
@@ -51,6 +52,8 @@ func settledState(session sessionDTO) string {
 		return ""
 	case session.Activity.State == "waiting_input" || session.Activity.State == "blocked":
 		return "needs_input"
+	case session.Activity.State == "idle" && session.LastTurnError != "" && session.Mode != "tui":
+		return "turn_failed"
 	default:
 		return session.Activity.State
 	}
@@ -76,9 +79,9 @@ idle state from before the message.
 
 Exit codes: 0 the agent finished its turn or exited; 3 the session waits for
 an answer or an approval; 4 no session settled before --timeout; 5 refused by
-the grant; 1 the session was terminated or failed to start, its agent reports
-no activity, the daemon could not verify it after a restart, or any other
-failure.`,
+the grant; 1 the agent's turn failed, the session was terminated or failed to
+start, its agent reports no activity, the daemon could not verify it after a
+restart, or any other failure.`,
 		Args: usageArgs(cobra.MinimumNArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return ctx.waitForSessions(cmd, args, opts)
@@ -105,6 +108,7 @@ func (c *commandContext) waitForSessions(cmd *cobra.Command, ids []string, opts 
 	started := c.deps.Now()
 	idleSince, failingSince := map[string]time.Time{}, map[string]time.Time{}
 	worked, polled := map[string]bool{}, map[string]bool{}
+	var link string
 	waitCtx, cancel := context.WithTimeout(cmd.Context(), opts.timeout)
 	defer cancel()
 	emit := func(result sessionWaitResult) error {
@@ -124,7 +128,7 @@ func (c *commandContext) waitForSessions(cmd *cobra.Command, ids []string, opts 
 		return err
 	}
 	timedOut := func() error {
-		if err := emit(sessionWaitResult{SessionID: strings.Join(ids, ", "), State: "active", TimedOut: true}); err != nil {
+		if err := emit(sessionWaitResult{SessionID: strings.Join(ids, ", "), URL: link, State: "active", TimedOut: true}); err != nil {
 			return err
 		}
 		return exitError{code: exitTimedOut, err: fmt.Errorf("no session settled within %s", opts.timeout)}
@@ -161,6 +165,9 @@ func (c *commandContext) waitForSessions(cmd *cobra.Command, ids []string, opts 
 			}
 			polled[id] = true
 			delete(failingSince, id)
+			if len(ids) == 1 {
+				link = res.Session.URL
+			}
 			state := settledState(res.Session)
 			before, sent := opts.after[id]
 			moved := sent && res.Session.Activity.LastActivityAt.After(before)
@@ -182,18 +189,20 @@ func (c *commandContext) waitForSessions(cmd *cobra.Command, ids []string, opts 
 					state = ""
 				}
 			}
-			if sent && !moved && (state == "idle" || state == "needs_input" || state == "unverified") {
+			if sent && !moved && (state == "idle" || state == "turn_failed" || state == "needs_input" || state == "unverified") {
 				state = ""
 			}
 			if state == "" {
 				continue
 			}
-			if err := emit(sessionWaitResult{SessionID: id, State: state, Status: res.Session.Status}); err != nil {
+			if err := emit(sessionWaitResult{SessionID: id, URL: res.Session.URL, State: state, Status: res.Session.Status}); err != nil {
 				return err
 			}
 			switch state {
 			case "needs_input":
 				return exitError{code: exitNeedsInput, err: fmt.Errorf("%s waits for an answer", id)}
+			case "turn_failed":
+				return exitError{code: 1, err: fmt.Errorf("the agent's turn in %s failed: %s", id, readableTurnError(res.Session.LastTurnError))}
 			case "terminated":
 				return fmt.Errorf("%s was terminated", id)
 			case "failed":

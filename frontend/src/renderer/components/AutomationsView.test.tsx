@@ -1363,7 +1363,7 @@ describe("AO Cloud automations", () => {
 	/** Picks Runs on: AO Cloud in an open create form. */
 	async function runOnCloud(user: User, dialog: HTMLElement) {
 		await user.click(within(dialog).getByRole("combobox", { name: "Runs on" }));
-		await user.click(await screen.findByRole("option", { name: "Orchestrator Cloud" }));
+		await user.click(await screen.findByRole("option", { name: "Cloud" }));
 	}
 
 	/** Picks a project from the form's project picker. */
@@ -1409,7 +1409,7 @@ describe("AO Cloud automations", () => {
 		const runsOn = within(screen.getByRole("dialog")).getByRole("combobox", { name: "Runs on" });
 		expect(runsOn).toHaveTextContent("This computer");
 		await user.click(runsOn);
-		expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual(["This computer", "Orchestrator Cloud"]);
+		expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual(["This computer", "Cloud"]);
 	});
 
 	it("creates a cloud automation in a cloud project with its rule and timezone", async () => {
@@ -1420,7 +1420,7 @@ describe("AO Cloud automations", () => {
 		await openBlankCreate(user);
 		const dialog = screen.getByRole("dialog", { name: "New automation" });
 		await runOnCloud(user, dialog);
-		expect(within(dialog).getByText("Runs in Orchestrator Cloud with your agent account, whether or not this computer is on. Everyone in your workspace can see it.")).toBeInTheDocument();
+		expect(within(dialog).getByText("Runs in the cloud with your agent account, whether or not this computer is on. Everyone in your workspace can see it.")).toBeInTheDocument();
 		await user.click(within(dialog).getByRole("button", { name: /^Project:/ }));
 		// Only the organization's cloud projects run in AO Cloud: no local project, and no Sessions (the Scratchpad is this computer's).
 		expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Cloud app"]);
@@ -1794,7 +1794,7 @@ describe("AO Cloud automations", () => {
 		mocks.cloudAutomations = [cloudAutomation];
 		mocks.runNow.mockResolvedValue({});
 		renderView();
-		expect(within(automationRow("Nightly debt")).getByText("Orchestrator Cloud")).toBeInTheDocument();
+		expect(within(automationRow("Nightly debt")).getByText("Cloud")).toBeInTheDocument();
 		const details = await openCloudDetails(user, "Nightly debt");
 		expect(within(details).getByText("Runs as Priya")).toBeInTheDocument();
 		expect(within(details).getByRole("alert")).toHaveTextContent("Skipped: your workspace is at its session limit.");
