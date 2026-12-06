@@ -934,6 +934,104 @@ func TestPromoteSelectedQueuedTurnIntoTheRunningTurn(t *testing.T) {
 	}
 }
 
+// failSteerHarnessTurn ends the harness's running turn as failed, which holds
+// whatever is queued behind it with no turn running.
+func failSteerHarnessTurn(t *testing.T, h *harness, provider *steerRecorder) {
+	t.Helper()
+	provider.emit(ports.ChatEvent{
+		Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1",
+		TurnState: domain.TurnStateFailed,
+	})
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return turnStateByText(t, s)["do the long thing"] == domain.TurnStateFailed
+	})
+}
+
+// With no turn running there is nothing to steer into, and a failed turn holds
+// the queue. Sending the queued message now starts it as the next turn.
+func TestPromoteQueuedTurnWithNothingRunningSendsItAsTheNextTurn(t *testing.T) {
+	h, provider := steerHarness(t)
+	ctx := context.Background()
+	queued, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "update all four workers", ClientMessageID: "queued-idle", Origin: domain.MessageOriginHuman,
+	})
+	if err != nil {
+		t.Fatalf("queue: %v", err)
+	}
+	failSteerHarnessTurn(t, h, provider)
+	assertTurnStaysQueued(t, h, "update all four workers")
+
+	result, err := h.svc.PromoteQueuedTurn(ctx, testSession, queued.ID)
+	if err != nil {
+		t.Fatalf("PromoteQueuedTurn: %v", err)
+	}
+	if result.SourceTurnID != queued.ID || result.ActivityID != "" {
+		t.Fatalf("result = %+v, want the queued turn sent as a turn of its own", result)
+	}
+	if calls := provider.steers(); len(calls) != 0 {
+		t.Fatalf("provider steers = %+v, want none", calls)
+	}
+	if got := provider.sentTexts(); len(got) != 2 || got[1] != "update all four workers" {
+		t.Fatalf("provider received %v, want the queued message as the next turn", got)
+	}
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return turnStateByText(t, s)["update all four workers"] == domain.TurnStateRunning
+	})
+}
+
+// Starting the queue sends its earliest message, so a later one cannot jump it.
+func TestPromoteQueuedTurnWithNothingRunningRefusesALaterMessage(t *testing.T) {
+	h, provider := steerHarness(t)
+	ctx := context.Background()
+	for _, id := range []string{"queued-first", "queued-later"} {
+		if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+			Text: id, ClientMessageID: id, Origin: domain.MessageOriginHuman,
+		}); err != nil {
+			t.Fatalf("queue %s: %v", id, err)
+		}
+	}
+	failSteerHarnessTurn(t, h, provider)
+	snapshot, err := h.st.LoadConversationSnapshot(ctx, h.ctrl.ConversationID())
+	if err != nil {
+		t.Fatalf("load snapshot: %v", err)
+	}
+	var later string
+	for _, msg := range snapshot.Messages {
+		if msg.Role == domain.MessageRoleUser && msg.Text == "queued-later" {
+			later = msg.TurnID
+		}
+	}
+
+	_, err = h.svc.PromoteQueuedTurn(ctx, testSession, later)
+	if !errors.Is(err, chatsvc.ErrTurnNotNextQueued) {
+		t.Fatalf("promotion error = %v, want ErrTurnNotNextQueued", err)
+	}
+	if got := provider.sentTexts(); len(got) != 1 {
+		t.Fatalf("provider received %v, want only the failed turn", got)
+	}
+	assertTurnStaysQueued(t, h, "queued-first")
+	assertTurnStaysQueued(t, h, "queued-later")
+}
+
+// The user can send their own words now, not an automation item they did not write.
+func TestPromoteQueuedTurnWithNothingRunningRefusesAnAutomationItem(t *testing.T) {
+	h, provider := steerHarness(t)
+	ctx := context.Background()
+	queued, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "ci failed", ClientMessageID: "queued-ci", Origin: domain.MessageOriginAutomation,
+	})
+	if err != nil {
+		t.Fatalf("queue: %v", err)
+	}
+	failSteerHarnessTurn(t, h, provider)
+
+	_, err = h.svc.PromoteQueuedTurn(ctx, testSession, queued.ID)
+	if !errors.Is(err, chatsvc.ErrTurnNotQueued) {
+		t.Fatalf("promotion error = %v, want ErrTurnNotQueued", err)
+	}
+	assertTurnStaysQueued(t, h, "ci failed")
+}
+
 // A provider refusal has not delivered anything, so the exact selected message
 // must return to its original queue position instead of being lost or failed.
 func TestPromoteQueuedTurnRefusalRestoresItsQueuePosition(t *testing.T) {
