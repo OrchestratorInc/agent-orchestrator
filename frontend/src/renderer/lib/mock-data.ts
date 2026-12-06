@@ -92,7 +92,6 @@ export const mockWorkspaces: WorkspaceSummary[] = [
 			{
 				id: "demo-needs-input",
 				terminalHandleId: "demo-needs-input/terminal_0",
-				parentSessionId: "ao-demo-orchestrator",
 				workspaceId: "ao-demo",
 				workspaceName: "ao-demo",
 				title: "Resolve reviewer feedback on terminal polish",
@@ -143,7 +142,6 @@ export const mockWorkspaces: WorkspaceSummary[] = [
 			{
 				id: "demo-in-review",
 				terminalHandleId: "demo-in-review/terminal_0",
-				parentSessionId: "ao-demo-orchestrator",
 				workspaceId: "ao-demo",
 				workspaceName: "ao-demo",
 				title: "Wait for CI on project settings copy",
