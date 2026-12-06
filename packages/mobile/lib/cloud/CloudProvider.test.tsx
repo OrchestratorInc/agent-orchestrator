@@ -330,6 +330,24 @@ describe("CloudProvider", () => {
 		expect(fixtures.register.mock.calls.length).toBe(before);
 	});
 
+	it("stops a registration not yet sent once Cloud is muted", async () => {
+		const { setHostMuted, resetNotificationPreferencesForTests } = await import("../notificationPreferences");
+		const seen: Array<{ cancelled?: () => boolean }> = [];
+		fixtures.register.mockImplementation(async (_client: unknown, options: { cancelled?: () => boolean }) => {
+			seen.push(options);
+			return { ok: true };
+		});
+		try {
+			await mount();
+			expect(seen[0]?.cancelled?.()).toBe(false);
+			await act(async () => { setHostMuted("orchestrator-cloud", true); await flush(); });
+			expect(seen[0]?.cancelled?.()).toBe(true);
+			expect(seen.at(-1)?.cancelled?.()).toBe(false);
+		} finally {
+			resetNotificationPreferencesForTests();
+		}
+	});
+
 	// Sign-out stopped the Cloud sync; staying signed in, it starts again, so a
 	// mute the removal didn't land is still tried until Cloud takes it.
 	it("starts the Cloud sync again when sign-out couldn't remove the registration", async () => {

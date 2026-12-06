@@ -219,8 +219,10 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 		pushRun.current = run;
 		const attempt = () => {
 			const entry = { done: Promise.resolve() as Promise<unknown>, sent: false };
+			// A newer choice, like sign-out, stops an attempt not yet sent (still
+			// waiting for its token), so a stale PUT can't land before the mute.
 			const result = pushQueue.current.then(() =>
-				registerCloudPush(client, { ask: false, cancelled: () => signingOut.current, sending: () => { entry.sent = true; } }));
+				registerCloudPush(client, { ask: false, cancelled: () => run.cancelled || signingOut.current, sending: () => { entry.sent = true; } }));
 			entry.done = result.catch(() => {}).finally(() => { pushAttempts.current.delete(entry); });
 			pushAttempts.current.add(entry);
 			pushQueue.current = entry.done;
