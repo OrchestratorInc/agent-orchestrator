@@ -308,7 +308,7 @@ const CONTEXT_KEYS = new Set([
 	"release_channel", "version_channel", "first_app_version", "build_mode", "telemetry_schema_version", "experiment_cohort",
 	"arch", "install_source", "installed_at", "is_ci", "is_container", "days_since_install",
 	"lifetime_sessions", "is_signed_in", "github_actor", "ao_cloud_user_id", "cloud_org_kind",
-	"cloud_billing_mode", "cloud_org_id_hash", "daemon_version",
+	"cloud_billing_mode", "cloud_org_id_hash", "daemon_version", "onboarding_problem",
 ]);
 const MAX_CONTEXT_STRING = 256;
 

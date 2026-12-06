@@ -17,6 +17,8 @@
  * - work_defaults: what new projects start with (their agent, and how agents
  *   finish their work), the last page
  *   (appended, so its index comes after the steps that follow it in the flow)
+ * - intro_chat: the chat-first onboarding test's chat, between the last page
+ *   and the first project (docs/onboarding.md; appended, index 11)
  */
 export const ONBOARDING_STEPS = [
 	"dependencies",
@@ -30,6 +32,7 @@ export const ONBOARDING_STEPS = [
 	"first_task",
 	"finish",
 	"work_defaults",
+	"intro_chat",
 ] as const;
 export type OnboardingStep = (typeof ONBOARDING_STEPS)[number];
 
