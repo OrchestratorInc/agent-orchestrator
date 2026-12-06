@@ -206,7 +206,7 @@ describe("CloudSessionChatSurface", () => {
 			it("asks to stop a working agent before moving from the composer", async () => {
 				const user = userEvent.setup();
 				const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-				render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={{ ...cloudSession, activity: { state: "active" } }} /></QueryClientProvider>);
+				render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={{ ...cloudSession, activity: { state: "active", lastActivityAt: session.updatedAt } }} /></QueryClientProvider>);
 				await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].agentSwitch.account?.value).toBe("a-1"));
 				act(() => cloudMocks.chatProps.mock.lastCall?.[0].agentSwitch.account.onPick("a-2"));
 				expect(cloudMocks.switchSessionAgentAccount).not.toHaveBeenCalled();
