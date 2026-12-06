@@ -383,6 +383,40 @@ describe("telemetry sanitizers", () => {
 		expect(JSON.stringify(send({ event: "$autocapture", properties: props }))).not.toContain("private-");
 	});
 
+	it("labels an autocaptured click with the control's data-telemetry-id and nothing else from it", () => {
+		const button = document.createElement("button");
+		button.setAttribute("data-telemetry-id", "sidebar.home");
+		button.setAttribute("title", "private-project-name");
+		button.textContent = "private-label";
+		const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+		button.append(icon);
+		const unknown = document.createElement("button");
+		unknown.setAttribute("data-telemetry-id", "private-made-up-id");
+		document.body.append(button, unknown);
+		const config = buildPostHogConfig("ins_test");
+		const send = config.before_send as (event: unknown) => { properties: Record<string, unknown> };
+		const captured: { properties: Record<string, unknown> }[] = [];
+		// before_send runs inside the click, as it does under the SDK's autocapture.
+		const onClick = (e: Event) => {
+			const { props } = autocapturePropertiesForElement(e.target as Element, {
+				e, maskAllElementAttributes: config.mask_all_element_attributes!, maskAllText: config.mask_all_text!, elementsChainAsString: true, disableCaptureUrlHashes: true,
+			});
+			captured.push(send({ event: "$autocapture", properties: props }));
+		};
+		document.addEventListener("click", onClick, true);
+		try {
+			icon.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+			unknown.click();
+		} finally {
+			document.removeEventListener("click", onClick, true);
+			button.remove();
+			unknown.remove();
+		}
+		expect(captured[0].properties.control_id).toBe("sidebar.home");
+		expect(captured[1].properties.control_id).toBeUndefined();
+		expect(JSON.stringify(captured)).not.toContain("private-");
+	});
+
 	it("drops SDK-generated events silenced by the kill switch", () => {
 		const { before_send } = buildPostHogConfig("ins_stable-install-id");
 		const send = before_send as (event: unknown) => unknown;

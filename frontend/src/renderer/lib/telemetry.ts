@@ -19,7 +19,7 @@ import { ONBOARDING_EVENTS, onboardingRateLimitKey, sanitizeOnboardingProperties
 import { ORCHESTRATOR_SPAWN_SOURCES } from "./orchestrator-spawn-sources";
 import { IMPORTABLE_AGENTS } from "./session-import-agents";
 import { TOPBAR_ACTIONS, TOPBAR_VIEWS } from "./topbar-actions";
-import { isUiUsageEvent, sanitizeUiUsageProperties } from "./ui-usage-registry";
+import { isUiControl, isUiUsageEvent, sanitizeUiUsageProperties } from "./ui-usage-registry";
 import { isCloudSuggestionEvent, sanitizeCloudSuggestionProperties } from "./cloud-suggestions/telemetry";
 import { isNudgeEvent, sanitizeNudgeProperties } from "./nudges/telemetry-schema";
 import { isWebDistinctId } from "../../shared/cloud-account";
@@ -1678,8 +1678,8 @@ export function buildPostHogConfig(distinctId: string, identified = false): Post
 	return {
 		api_host: POSTHOG_HOST,
 		defaults: RELEASE_TAG,
-		// UI content stays masked. Named actions use the existing data-telemetry-id
-		// click-summary pipeline; autocapture does not add a second label system.
+		// UI content stays masked. before_send adds the clicked control's existing
+		// data-telemetry-id as control_id; there is no second label system.
 		autocapture: {
 			dom_event_allowlist: ["click", "submit", "change"],
 			capture_copied_text: false,
@@ -1742,6 +1742,13 @@ export function buildPostHogConfig(distinctId: string, identified = false): Post
 				if (Array.isArray(elements)) for (const element of elements) if (element && typeof element === "object") delete (element as Record<string, unknown>).attr__href;
 				const chain = event.properties.$elements_chain;
 				if (typeof chain === "string") event.properties.$elements_chain = chain.replace(/(?:attr__)?href="(?:[^"\\]|\\.)*"/g, "");
+				// Attribute masking hides data-telemetry-id too. Autocapture runs
+				// inside the DOM event, so the event being dispatched is the click.
+				// ponytail: window.event is undefined inside shadow DOM, which AO
+				// does not use; switch to a capture listener if that changes.
+				const target = globalThis.event?.target;
+				const id = target instanceof Element ? target.closest("[data-telemetry-id]")?.getAttribute("data-telemetry-id") : undefined;
+				if (isUiControl(id)) event.properties.control_id = id;
 			}
 			const safe = sanitizePostHogCaptureResult(event);
 			return handOffExitFeedbackEvent(safe as unknown as Record<string, unknown>) ? null : safe;

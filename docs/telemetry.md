@@ -50,7 +50,10 @@ Turning off Share usage analytics immediately disables and stops the recorder,
 as well as ordinary event capture and feature-flag requests. The `$snapshot`
 remote kill switch also prevents replay upload. Named clicks continue to use
 the existing `data-telemetry-id` click summaries; replay adds no `ao_action`
-identifier system. Masked autocapture events strip clicked link URLs.
+identifier system. Masked autocapture events strip clicked link URLs. When
+the clicked element is a registered control, the event carries that control's
+fixed `data-telemetry-id` as `control_id`, from the same closed list as
+`ao.ui.usage_summary`.
 
 Privacy-policy disclosure for the policy owner to publish before rollout:
 
