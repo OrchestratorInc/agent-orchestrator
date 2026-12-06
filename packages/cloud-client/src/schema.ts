@@ -59,7 +59,7 @@ export interface paths {
             query?: never;
             header?: never;
             path: {
-                agent: "claude-code" | "codex" | "cursor" | "opencode";
+                agent: "claude-code" | "codex" | "cursor" | "opencode" | "agy";
             };
             cookie?: never;
         };
@@ -79,7 +79,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description The authenticated user's coding-agent accounts: every login or key they saved for Claude Code, Codex, Cursor and opencode. Present only on a control plane whose CurrentAccount reports agentAccounts. */
+        /** @description The authenticated user's coding-agent accounts: every login or key they saved for Claude Code, Codex, Cursor, opencode and agy. Present only on a control plane whose CurrentAccount reports agentAccounts. */
         get: operations["listAgentAccounts"];
         put?: never;
         /** @description Validates, encrypts and saves another account for an agent. The first account of an agent becomes its default. 409 AGENT_ACCOUNT_DUPLICATE when the user already saved the same login. */
@@ -518,7 +518,7 @@ export interface paths {
             header?: never;
             path: {
                 orgId: components["parameters"]["OrgId"];
-                agent: "claude-code" | "codex" | "cursor" | "opencode";
+                agent: "claude-code" | "codex" | "cursor" | "opencode" | "agy";
             };
             cookie?: never;
         };
@@ -651,7 +651,9 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** @description Merge supplied settings only. Omitted fields are preserved, nested role objects merge, and reviewers replace the array. Null is rejected. */
+        /** @description Merge supplied settings only. Omitted fields are preserved, nested role objects merge, and reviewers normally replace the array. A null request body is rejected.
+         *     X-AO-Client-Agents declares the agents a client supports. Omitting it declares only claude-code, codex, cursor and opencode. For a client that does not declare agy support, an empty reviewers array preserves an existing agy reviewer instead of removing it.
+         *     For the same client, if a stored worker or orchestrator uses agy and the patch sends that role as claude-code with its stored model unchanged, the server preserves the agy agent while applying the remaining agentConfig fields and other settings. Changing the model together with that fallback agent is rejected with HTTP 422 validation_error. Choices of agents other than claude-code, null worker or orchestrator roles, and a nonempty reviewers array apply as supplied. Projects without agy roles and clients that declare agy support follow the normal merge rules. */
         patch: operations["updateProjectSettings"];
         trace?: never;
     };
@@ -2669,7 +2671,7 @@ export interface paths {
             header?: never;
             path: {
                 orgId: components["parameters"]["OrgId"];
-                provider: "claude-code" | "codex" | "cursor" | "opencode";
+                provider: "claude-code" | "codex" | "cursor" | "opencode" | "agy";
             };
             cookie?: never;
         };
@@ -4802,7 +4804,7 @@ export interface components {
             nextCursor?: string;
         };
         /** @enum {string} */
-        CloudAgentHarness: "claude-code" | "codex" | "cursor" | "opencode";
+        CloudAgentHarness: "claude-code" | "codex" | "cursor" | "opencode" | "agy";
         ProjectAgentConfig: {
             model?: string;
             /**
@@ -8512,14 +8514,14 @@ export interface components {
             };
         };
         /** @enum {string} */
-        ProviderName: "daytona" | "claude-code" | "codex" | "cursor" | "opencode" | "github" | "coder" | "nodeops";
+        ProviderName: "daytona" | "claude-code" | "codex" | "cursor" | "opencode" | "agy" | "github" | "coder" | "nodeops";
         ProviderPublicConfig: {
             /** Format: uri */
             apiUrl?: string;
             /** @enum {string} */
             target?: "us" | "eu";
             /** @enum {string} */
-            credentialType?: "oauth_token" | "api_key" | "access_token" | "auth_json" | "personal_access_token" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key";
+            credentialType?: "oauth_token" | "api_key" | "access_token" | "auth_json" | "personal_access_token" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key" | "google_oauth";
             /** Format: uri */
             baseUrl?: string;
             owner?: string;
@@ -8535,7 +8537,7 @@ export interface components {
         };
         PutAgentProviderConnectionInput: {
             /** @enum {string} */
-            credentialType: "oauth_token" | "api_key" | "access_token" | "auth_json" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key";
+            credentialType: "oauth_token" | "api_key" | "access_token" | "auth_json" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key" | "google_oauth";
             secret: string;
         };
         WorkerCredentialResponse: {
@@ -8567,7 +8569,7 @@ export interface components {
             /** @description The name the user gave the account; empty when they gave none. */
             name: string;
             /** @enum {string} */
-            credentialType: "oauth_token" | "api_key" | "access_token" | "auth_json" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key";
+            credentialType: "oauth_token" | "api_key" | "access_token" | "auth_json" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key" | "google_oauth";
             /** @description New sessions of the agent run on it. */
             isDefault: boolean;
             /** @enum {string} */
@@ -8589,7 +8591,7 @@ export interface components {
             agent: components["schemas"]["CloudAgentHarness"];
             name?: string;
             /** @enum {string} */
-            credentialType: "oauth_token" | "api_key" | "access_token" | "auth_json" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key";
+            credentialType: "oauth_token" | "api_key" | "access_token" | "auth_json" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key" | "google_oauth";
             secret: string;
         };
         RenameAgentAccountInput: {
@@ -8922,7 +8924,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                agent: "claude-code" | "codex" | "cursor" | "opencode";
+                agent: "claude-code" | "codex" | "cursor" | "opencode" | "agy";
             };
             cookie?: never;
         };
@@ -8951,7 +8953,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                agent: "claude-code" | "codex" | "cursor" | "opencode";
+                agent: "claude-code" | "codex" | "cursor" | "opencode" | "agy";
             };
             cookie?: never;
         };
@@ -9752,7 +9754,7 @@ export interface operations {
             header?: never;
             path: {
                 orgId: components["parameters"]["OrgId"];
-                agent: "claude-code" | "codex" | "cursor" | "opencode";
+                agent: "claude-code" | "codex" | "cursor" | "opencode" | "agy";
             };
             cookie?: never;
         };
@@ -10032,7 +10034,10 @@ export interface operations {
     updateProjectSettings: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Comma-separated agents this client supports. If omitted, the server assumes claude-code, codex, cursor and opencode and protects stored roles using agents unknown to that client. */
+                "X-AO-Client-Agents"?: string;
+            };
             path: {
                 orgId: components["parameters"]["OrgId"];
                 projectId: components["parameters"]["ProjectId"];
@@ -13829,7 +13834,7 @@ export interface operations {
             header?: never;
             path: {
                 orgId: components["parameters"]["OrgId"];
-                provider: "claude-code" | "codex" | "cursor" | "opencode";
+                provider: "claude-code" | "codex" | "cursor" | "opencode" | "agy";
             };
             cookie?: never;
         };
@@ -13859,7 +13864,7 @@ export interface operations {
             header?: never;
             path: {
                 orgId: components["parameters"]["OrgId"];
-                provider: "claude-code" | "codex" | "cursor" | "opencode";
+                provider: "claude-code" | "codex" | "cursor" | "opencode" | "agy";
             };
             cookie?: never;
         };

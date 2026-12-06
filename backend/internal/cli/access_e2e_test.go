@@ -436,6 +436,68 @@ func TestSendWaitIgnoresTheStateFromBeforeTheMessage(t *testing.T) {
 	}
 }
 
+func TestSendWaitExitsOneWhenTheTurnFails(t *testing.T) {
+	cfg := setConfigEnv(t)
+	t.Setenv("AO_SESSION_ID", "")
+	created := time.Date(2026, 11, 23, 9, 0, 0, 0, time.UTC)
+	before, picksUp, fails := created.Add(time.Hour), created.Add(time.Hour+time.Minute), created.Add(time.Hour+2*time.Minute)
+	type observed struct {
+		state, turnError string
+		at               time.Time
+	}
+	afterSend := []observed{{"idle", "old failure", before}, {"active", "", picksUp}, {"idle", "Insufficient balance", fails}}
+	sent, polls := false, 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "POST /api/v1/sessions/api-1/send":
+			sent, polls = true, 0
+			w.WriteHeader(http.StatusNoContent)
+		case "GET /api/v1/sessions/api-1/history":
+			_ = json.NewEncoder(w).Encode(map[string]any{"total": 1, "turns": []any{map[string]any{
+				"userRequest": "run the tests", "agentResponse": "(turn failed: Insufficient balance)", "unfinished": true}}})
+		case "GET /api/v1/sessions/api-1":
+			now := observed{"idle", "old failure", before}
+			if sent {
+				now = afterSend[min(polls, len(afterSend)-1)]
+				polls++
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"session": map[string]any{
+				"id": "api-1", "status": "idle", "createdAt": created, "lastTurnError": now.turnError,
+				"activity": map[string]any{"state": now.state, "lastActivityAt": now.at},
+			}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	writeRunFileFor(t, cfg, server)
+	clock := created.Add(2 * time.Hour)
+	deps := Deps{
+		ProcessAlive: func(int) bool { return true },
+		Now:          func() time.Time { return clock },
+		Sleep:        func(d time.Duration) { clock = clock.Add(d) },
+	}
+
+	out, _, err := executeCLI(t, deps, "send", "--session", "api-1", "--message", "run the tests", "--wait", "--json")
+	var result sendResult
+	if ExitCode(err) != 1 || json.Unmarshal([]byte(out), &result) != nil || result.Wait == nil || result.Wait.State != "turn_failed" || result.Reply != "" {
+		t.Fatalf("send --wait --json on a failed turn: exit %d, out %s", ExitCode(err), out)
+	}
+	if polls != len(afterSend) || !strings.Contains(err.Error(), "the agent's turn in api-1 failed: Insufficient balance") || strings.Contains(err.Error(), "old failure") {
+		t.Errorf("the failure from before the message must not count, and the error must carry the new one: polls %d, err %v", polls, err)
+	}
+	sent = false
+	if out, _, err = executeCLI(t, deps, "send", "--session", "api-1", "--message", "run the tests", "--wait"); ExitCode(err) != 1 || !strings.Contains(out, "api-1: turn_failed after") {
+		t.Errorf("send --wait on a failed turn: exit %d, out %q", ExitCode(err), out)
+	}
+	if out, _, err = executeCLI(t, deps, "session", "wait", "api-1"); ExitCode(err) != 1 || !strings.Contains(out, "api-1: turn_failed after 0s") {
+		t.Errorf("session wait on a session whose latest turn failed: exit %d, out %q", ExitCode(err), out)
+	}
+	if got := settledState(sessionDTO{Mode: "tui", LastTurnError: "a Chat turn from before the switch", Activity: sessionActivity{State: "idle"}}); got != "idle" {
+		t.Errorf("a Terminal session must settle idle even when an older daemon still reports a Chat failure: %q", got)
+	}
+}
+
 func TestTokenIsNotPresentedFromInsideASession(t *testing.T) {
 	cfg := setConfigEnv(t)
 	var authorization, session string

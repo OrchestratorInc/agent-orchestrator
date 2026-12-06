@@ -276,6 +276,98 @@ func callPendingRespond(ctx context.Context, s *server, args map[string]any) (an
 	return map[string]any{"ok": err == nil}, err
 }
 
+func resolveProjectID(ctx context.Context, s *server, args map[string]any) (string, error) {
+	if id := strings.TrimSpace(stringArg(args, "projectId")); id != "" {
+		return id, nil
+	}
+	caller := callerSession()
+	if caller == "" {
+		return "", errors.New("projectId is required outside an Orchestrator session")
+	}
+	var own struct {
+		Session struct {
+			ProjectID string `json:"projectId"`
+		} `json:"session"`
+	}
+	if err := s.daemon.DoJSON(ctx, http.MethodGet, sessionPath(caller, ""), nil, &own); err != nil {
+		return "", fmt.Errorf("could not resolve this session's project; pass projectId: %w", err)
+	}
+	if own.Session.ProjectID == "" {
+		return "", errors.New("this session has no project; pass projectId")
+	}
+	return own.Session.ProjectID, nil
+}
+
+func projectInstructionsPayload(projectID string, cfg map[string]any) map[string]any {
+	worker, _ := cfg["agentRules"].(string)
+	orchestrator, _ := cfg["orchestratorRules"].(string)
+	return map[string]any{
+		"projectId":                projectID,
+		"workerInstructions":       worker,
+		"orchestratorInstructions": orchestrator,
+	}
+}
+
+func fetchProjectConfig(ctx context.Context, s *server, projectID string) (map[string]any, error) {
+	var resp struct {
+		Status  string `json:"status"`
+		Project struct {
+			Config       map[string]any `json:"config"`
+			ResolveError string         `json:"resolveError"`
+		} `json:"project"`
+	}
+	if err := s.daemon.DoJSON(ctx, http.MethodGet, "projects/"+url.PathEscape(projectID), nil, &resp); err != nil {
+		return nil, err
+	}
+	if resp.Status != "ok" {
+		if msg := strings.TrimSpace(resp.Project.ResolveError); msg != "" {
+			return nil, fmt.Errorf("project %q is %s: %s", projectID, resp.Status, msg)
+		}
+		return nil, fmt.Errorf("project %q is %s; cannot read its instructions", projectID, resp.Status)
+	}
+	return resp.Project.Config, nil
+}
+
+func callProjectInstructionsGet(ctx context.Context, s *server, args map[string]any) (any, error) {
+	projectID, err := resolveProjectID(ctx, s, args)
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := fetchProjectConfig(ctx, s, projectID)
+	if err != nil {
+		return nil, err
+	}
+	return projectInstructionsPayload(projectID, cfg), nil
+}
+
+func callProjectInstructionsUpdate(ctx context.Context, s *server, args map[string]any) (any, error) {
+	workerText, hasWorker := args["workerInstructions"].(string)
+	orchText, hasOrch := args["orchestratorInstructions"].(string)
+	if !hasWorker && !hasOrch {
+		return nil, errors.New("provide workerInstructions and/or orchestratorInstructions")
+	}
+	projectID, err := resolveProjectID(ctx, s, args)
+	if err != nil {
+		return nil, err
+	}
+	body := map[string]any{}
+	if hasWorker {
+		body["agentRules"] = workerText
+	}
+	if hasOrch {
+		body["orchestratorRules"] = orchText
+	}
+	var updated struct {
+		Project struct {
+			Config map[string]any `json:"config"`
+		} `json:"project"`
+	}
+	if err := s.daemon.DoJSON(ctx, http.MethodPatch, "projects/"+url.PathEscape(projectID)+"/instructions", body, &updated); err != nil {
+		return nil, err
+	}
+	return projectInstructionsPayload(projectID, updated.Project.Config), nil
+}
+
 func callSessionSpawn(ctx context.Context, s *server, args map[string]any) (any, error) {
 	caller := callerSession()
 	body := map[string]any{"parentSessionId": caller, "async": true}
@@ -293,18 +385,11 @@ func callSessionSpawn(ctx context.Context, s *server, args map[string]any) (any,
 	// A bot's session has no project: like `ao spawn` there, the daemon starts
 	// the bot's worker from the calling session.
 	if body["projectId"] == nil && os.Getenv(sessionenv.EnvBotID) == "" {
-		var own struct {
-			Session struct {
-				ProjectID string `json:"projectId"`
-			} `json:"session"`
+		projectID, err := resolveProjectID(ctx, s, args)
+		if err != nil {
+			return nil, err
 		}
-		if err := s.daemon.DoJSON(ctx, http.MethodGet, sessionPath(caller, ""), nil, &own); err != nil {
-			return nil, fmt.Errorf("could not resolve this session's project; pass projectId: %w", err)
-		}
-		if own.Session.ProjectID == "" {
-			return nil, errors.New("this session has no project; pass projectId")
-		}
-		body["projectId"] = own.Session.ProjectID
+		body["projectId"] = projectID
 	}
 	var response struct {
 		Session map[string]any `json:"session"`

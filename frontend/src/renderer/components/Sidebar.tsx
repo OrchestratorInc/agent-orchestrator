@@ -168,7 +168,8 @@ import { CreateProjectFlow, type CloneProjectInput, type CreateProjectInput } fr
 import { ResizeHandle } from "./ResizeHandle";
 import { NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "./NavRowHighlight";
 import { SessionActivityGlyph, SessionMarkerIcon } from "./SessionMarkerGlyph";
-import { BotsSidebarSection } from "./bots/BotsSidebarSection";
+import { BotMascot } from "./bots/BotMascot";
+import { BotsSidebarRail, BotsSidebarSection } from "./bots/BotsSidebarSection";
 import { isBotSession } from "../lib/bots";
 import { isLinuxPlatform, isMacPlatform } from "../lib/platform";
 import { useCloudSession } from "../lib/cloud-session";
@@ -1210,6 +1211,21 @@ export const Sidebar = memo(function Sidebar({
 						</SidebarMenuItem>
 					) : null}
 				</SidebarMenu>
+				{/* At the collapsed rail the bots list fades out with the sections, so
+				    each bot stays reachable here as its face. */}
+				{/* Bounded and scrolling, so many bots never push the rail past the window. */}
+				{isCollapsed && collapsible === "rail" ? (
+					<SidebarMenu className="scrollbar-none mb-3 max-h-[40vh] min-h-0 gap-0.5 overflow-y-auto" data-sidebar-bots-rail="">
+						<BotsSidebarRail
+							renderBot={({ bot, active, open }) => (
+								<SidebarMenuItem key={bot.id}>
+									{/* 18px: the face is wider than tall, so it draws as wide as the 16px icons. */}
+									<SidebarTopNavRow active={active} icon={<BotMascot color={bot.color} size="xs" className="!size-[18px]" />} label={bot.name} onClick={open} tooltip={bot.name} />
+								</SidebarMenuItem>
+							)}
+						/>
+					</SidebarMenu>
+				) : null}
 			</div>
 
 			<SidebarContent

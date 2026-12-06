@@ -126,3 +126,11 @@ type SetPermissionsInput struct {
 	SourceHarness domain.AgentHarness   `json:"sourceHarness,omitempty"`
 	Permissions   domain.PermissionMode `json:"permissions" enum:"default,accept-edits,auto,bypass-permissions"`
 }
+
+// SetInstructionsInput updates one or both per-project instruction fields
+// without overwriting unrelated project configuration. Nil fields keep their
+// current stored values; an empty or whitespace-only string clears that field.
+type SetInstructionsInput struct {
+	AgentRules        *string `json:"agentRules,omitempty"`
+	OrchestratorRules *string `json:"orchestratorRules,omitempty"`
+}

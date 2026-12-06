@@ -65,8 +65,8 @@ describe("connectedCredentialType", () => {
 });
 
 describe("cloudAgentInfos", () => {
-	it("offers Claude Code, Codex, Cursor, and OpenCode on cloud", () => {
-		expect(cloudAgentInfos([]).map((agent) => agent.id)).toEqual(["claude-code", "codex", "cursor", "opencode"]);
+	it("offers Claude Code, Codex, Cursor, OpenCode, and Antigravity on cloud", () => {
+		expect(cloudAgentInfos([]).map((agent) => agent.id)).toEqual(["claude-code", "codex", "cursor", "opencode", "agy"]);
 	});
 
 	it("marks an agent ready only when its connection is valid", () => {
@@ -80,6 +80,7 @@ describe("cloudAgentInfos", () => {
 			["codex", "not_ready"],
 			["cursor", "not_ready"],
 			["opencode", "not_ready"],
+			["agy", "not_ready"],
 		]);
 	});
 });
