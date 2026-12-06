@@ -3,28 +3,19 @@ import { ApiError, ATTACHMENT_REQUEST_TIMEOUT_MS, apiRequest, type RequestLaneOp
 import { authHeaders, httpBase, type ServerConfig } from "../config";
 import { resolveDefaultChoices } from "./turnSettingsModel";
 import type {
-	ActivityDetail,
-	ActivityKind,
-	ActivityStatus,
-	ApprovalMode,
 	ChatConfigOption,
 	ChatExcerpt,
 	ChatImage,
 	ChatModel,
 	ChatResource,
 	ChatSkill,
-	ControllerState,
-	ConversationActivity,
 	ConversationItem,
-	ConversationMessage,
-	ConversationSnapshot,
-	ConversationTurn,
-	DecisionOption,
 	TurnSettings,
 } from "./types";
-import type { TurnArtifactChange } from "../../../shared/artifacts/turn-artifacts";
-import { parseSseFrame, readSseFrameSeq, takeSseFrames, type ConversationEvent } from "./sse";
+import { parseSseFrame, readSseFrameData, readSseFrameHead, takeSseFrames, type ConversationEvent } from "./sse";
+import type { ChatRowsReady, ConversationRowsFrame } from "./chatRows";
 import { mergeConversationPages, type ConversationPage } from "./snapshot";
+import { toSnapshot, type WireSnapshot } from "./wire";
 
 export { parseSseFrame } from "./sse";
 export type { ConversationEvent } from "./sse";
@@ -116,16 +107,6 @@ export async function acknowledgeSessionInterfaceTransitionNotice(
 	const body = (await res.json()) as { transition: SessionInterfaceTransition };
 	return body.transition;
 }
-
-/** The daemon sends a turn's artifacts wrapped as `{ files }`. */
-type WireTurn = Omit<ConversationTurn, "artifacts"> & { artifacts?: { files?: TurnArtifactChange[] } };
-
-type WireSnapshot = Omit<ConversationSnapshot, "items" | "controller" | "turns"> & {
-	controller: ControllerState;
-	turns?: WireTurn[];
-	messages?: ConversationMessage[];
-	activities?: Array<Omit<ConversationActivity, "detail" | "decisions"> & { detail?: Record<string, unknown> }>;
-};
 
 export type SendMessageInput = { text: string; clientMessageId: string; attachments?: ChatImage[]; resources?: ChatResource[]; excerpts?: ChatExcerpt[] };
 export type SendMessageResult = { turnId?: string; providerTurnId?: string; state?: string; duplicate: boolean };
@@ -501,8 +482,26 @@ export type ConversationStreamOptions = {
 	yieldEvery?: number;
 	/** When this returns false, frames advance the cursor without being parsed. */
 	wantsPayload?: () => boolean;
-	/** A frame that advanced the cursor without being parsed. */
+	/** A frame that advanced the cursor without being delivered to `onEvent`. */
 	onCursorAdvance?: (seq: number) => void;
+	/** Opts the stream in to pushed chat rows (see chatRows.ts). */
+	chatRows?: ConversationRowsStreamOptions;
+};
+
+/**
+ * What a stream that asks for pushed chat rows follows, and where its frames go.
+ * A daemon that pushes rows says so in the stream's first frame; one that does
+ * not ignores the request, and its notices keep every chat current as before.
+ */
+export type ConversationRowsStreamOptions = {
+	/** The chats to follow. The stream opts in even with none, to learn whether the daemon pushes rows. */
+	sessions: readonly string[];
+	/** The page the daemon reads a chat with: the app's own live page, so its pages match a read. */
+	pageSize: number;
+	/** The daemon pushes rows, for the chats it accepted. */
+	onReady(sessions: string[]): void;
+	/** A frame for an accepted chat. After an `error` one the chat is back on notices. */
+	onFrame(frame: ConversationRowsFrame): void;
 };
 
 /**
@@ -526,7 +525,15 @@ export async function streamGlobalConversationEvents(
 	onCursorReset?: (cursor: number) => void,
 	options?: ConversationStreamOptions,
 ): Promise<number> {
-	const res = await expoFetch(`${httpBase(cfg)}${API}/events?after=${Math.max(0, after)}`, {
+	const rows = options?.chatRows;
+	const query = new URLSearchParams({ after: String(Math.max(0, after)) });
+	if (rows) {
+		// No outputLimit: the app reads its live page with whole outputs.
+		query.set("chatRows", "1");
+		query.set("chatPageSize", String(rows.pageSize));
+		if (rows.sessions.length) query.set("chatSessions", rows.sessions.join(","));
+	}
+	const res = await expoFetch(`${httpBase(cfg)}${API}/events?${query.toString()}`, {
 		headers: { ...authHeaders(cfg), Accept: "text/event-stream" },
 		signal,
 	});
@@ -546,6 +553,15 @@ export async function streamGlobalConversationEvents(
 	const yieldEvery = Math.max(1, options?.yieldEvery ?? STREAM_YIELD_EVERY);
 	const wantsPayload = options?.wantsPayload;
 	let sinceYield = 0;
+	const advance = (seq: number | undefined) => {
+		if (seq === undefined || seq <= cursor) return;
+		cursor = seq;
+		options?.onCursorAdvance?.(seq);
+	};
+	// Only the stream's first frame can say the daemon pushes rows, and only the
+	// chats it lists are pushed: anything else is a notice stream as before.
+	let sawFirst = false;
+	let pushed: Set<string> | undefined;
 	try {
 		while (!signal.aborted) {
 			const { done, value } = await reader.read();
@@ -554,19 +570,37 @@ export async function streamGlobalConversationEvents(
 			const split = takeSseFrames(buffer);
 			buffer = split.remainder;
 			for (const frame of split.frames) {
-				if (wantsPayload && !wantsPayload()) {
+				if (!frame.trim()) continue;
+				const first = !sawFirst;
+				sawFirst = true;
+				const head = readSseFrameHead(frame);
+				if (head.event === "chat_rows_ready" || head.event === "chat_rows") {
+					advance(head.seq);
+					if (rows && head.event === "chat_rows_ready" && first) {
+						const ready = readSseFrameData(frame) as Partial<ChatRowsReady> | undefined;
+						if (ready && Array.isArray(ready.sessions)) {
+							pushed = new Set(ready.sessions.filter((id): id is string => typeof id === "string"));
+							rows.onReady([...pushed]);
+						}
+					} else if (rows && head.event === "chat_rows" && pushed) {
+						const pushedFrame = readSseFrameData(frame) as ConversationRowsFrame | undefined;
+						if (pushedFrame && typeof pushedFrame.sessionId === "string" && pushed.has(pushedFrame.sessionId)) {
+							if (pushedFrame.mode === "error") pushed.delete(pushedFrame.sessionId);
+							rows.onFrame(pushedFrame);
+						}
+					}
+				} else if (wantsPayload && !wantsPayload()) {
 					// Nothing is subscribed, so the payload has no reader. Take the
 					// sequence and skip the parse entirely.
-					const seq = readSseFrameSeq(frame);
-					if (seq !== undefined && seq > cursor) {
-						cursor = seq;
-						options?.onCursorAdvance?.(seq);
-					}
+					advance(head.seq);
 				} else {
 					const parsed = parseSseFrame(frame);
 					if (parsed) {
 						cursor = Math.max(cursor, parsed.seq);
 						onEvent(parsed);
+					} else {
+						// An id with no data: notices the daemon left out still move the cursor.
+						advance(head.seq);
 					}
 				}
 				if (++sinceYield >= yieldEvery) {
@@ -604,52 +638,6 @@ function conversationPath(sessionId: string, suffix = ""): string {
 
 function reviewConversationPath(reviewId: string, suffix = ""): string {
 	return `${API}/reviews/${encodeURIComponent(reviewId)}/conversation${suffix}`;
-}
-
-function toSnapshot(wire: WireSnapshot): ConversationSnapshot {
-	// The wire's rows become `items`; carried along as well, every page held each
-	// row twice, and every read compared and saved both copies.
-	const { messages: wireMessages, activities: wireActivities, ...page } = wire;
-	const messages = (wireMessages ?? []).map((message) => ({ ...message, kind: "message" as const }));
-	const activities = (wireActivities ?? []).map((activity): ConversationActivity => {
-		const detail = (activity.detail ?? {}) as ActivityDetail;
-		return {
-			...activity,
-			kind: "activity",
-			activityKind: activity.activityKind as ActivityKind,
-			status: activity.status as ActivityStatus,
-			detail,
-			decisions: readDecisions(detail),
-		};
-	});
-	return {
-		...page,
-		controller: { state: wire.controller },
-		oldestSequence: wire.oldestSequence ?? wire.latestSequence + 1,
-		hasMoreBefore: Boolean(wire.hasMoreBefore),
-		settings: {
-			model: wire.settings?.model || undefined,
-			reasoningEffort: wire.settings?.reasoningEffort || undefined,
-			approvalMode: (wire.settings?.approvalMode as ApprovalMode | undefined) || undefined,
-		},
-		turns: (wire.turns ?? []).map(toTurn),
-		items: [...messages, ...activities].sort((a, b) => a.sequence - b.sequence),
-	};
-}
-
-function toTurn({ artifacts, ...turn }: WireTurn): ConversationTurn {
-	const files = artifacts?.files?.filter((file) => file && typeof file.path === "string" && (file.status === "added" || file.status === "modified"));
-	return files?.length ? { ...turn, artifacts: files.map(({ path, status }) => ({ path, status })) } : turn;
-}
-
-function readDecisions(detail: ActivityDetail): DecisionOption[] | undefined {
-	if (!Array.isArray(detail.decisions)) return undefined;
-	const decisions = detail.decisions.flatMap((option): DecisionOption[] => {
-		if (!option || typeof option !== "object" || typeof option.id !== "string" || !option.id) return [];
-		const label = typeof option.label === "string" && option.label ? option.label : option.id;
-		return [typeof option.kind === "string" && option.kind ? { id: option.id, label, kind: option.kind } : { id: option.id, label }];
-	});
-	return decisions.length > 0 ? decisions : undefined;
 }
 
 async function streamError(res: Response): Promise<ApiError> {

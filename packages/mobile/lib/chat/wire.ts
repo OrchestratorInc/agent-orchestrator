@@ -1,0 +1,69 @@
+import type { TurnArtifactChange } from "../../../shared/artifacts/turn-artifacts";
+import type {
+	ActivityDetail,
+	ActivityKind,
+	ActivityStatus,
+	ApprovalMode,
+	ControllerState,
+	ConversationActivity,
+	ConversationMessage,
+	ConversationSnapshot,
+	ConversationTurn,
+	DecisionOption,
+} from "./types";
+
+/** The daemon sends a turn's artifacts wrapped as `{ files }`. */
+export type WireTurn = Omit<ConversationTurn, "artifacts"> & { artifacts?: { files?: TurnArtifactChange[] } };
+
+export type WireSnapshot = Omit<ConversationSnapshot, "items" | "controller" | "turns"> & {
+	controller: ControllerState;
+	turns?: WireTurn[];
+	messages?: ConversationMessage[];
+	activities?: Array<Omit<ConversationActivity, "detail" | "decisions"> & { detail?: Record<string, unknown> }>;
+};
+
+export function toSnapshot(wire: WireSnapshot): ConversationSnapshot {
+	// The wire's rows become `items`; carried along as well, every page held each
+	// row twice, and every read compared and saved both copies.
+	const { messages: wireMessages, activities: wireActivities, ...page } = wire;
+	const messages = (wireMessages ?? []).map((message) => ({ ...message, kind: "message" as const }));
+	const activities = (wireActivities ?? []).map((activity): ConversationActivity => {
+		const detail = (activity.detail ?? {}) as ActivityDetail;
+		return {
+			...activity,
+			kind: "activity",
+			activityKind: activity.activityKind as ActivityKind,
+			status: activity.status as ActivityStatus,
+			detail,
+			decisions: readDecisions(detail),
+		};
+	});
+	return {
+		...page,
+		controller: { state: wire.controller },
+		oldestSequence: wire.oldestSequence ?? wire.latestSequence + 1,
+		hasMoreBefore: Boolean(wire.hasMoreBefore),
+		settings: {
+			model: wire.settings?.model || undefined,
+			reasoningEffort: wire.settings?.reasoningEffort || undefined,
+			approvalMode: (wire.settings?.approvalMode as ApprovalMode | undefined) || undefined,
+		},
+		turns: (wire.turns ?? []).map(toTurn),
+		items: [...messages, ...activities].sort((a, b) => a.sequence - b.sequence),
+	};
+}
+
+function toTurn({ artifacts, ...turn }: WireTurn): ConversationTurn {
+	const files = artifacts?.files?.filter((file) => file && typeof file.path === "string" && (file.status === "added" || file.status === "modified"));
+	return files?.length ? { ...turn, artifacts: files.map(({ path, status }) => ({ path, status })) } : turn;
+}
+
+function readDecisions(detail: ActivityDetail): DecisionOption[] | undefined {
+	if (!Array.isArray(detail.decisions)) return undefined;
+	const decisions = detail.decisions.flatMap((option): DecisionOption[] => {
+		if (!option || typeof option !== "object" || typeof option.id !== "string" || !option.id) return [];
+		const label = typeof option.label === "string" && option.label ? option.label : option.id;
+		return [typeof option.kind === "string" && option.kind ? { id: option.id, label, kind: option.kind } : { id: option.id, label }];
+	});
+	return decisions.length > 0 ? decisions : undefined;
+}
