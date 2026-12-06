@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math/rand"
 	"net/http"
 	"net/http/httptest"
@@ -317,6 +318,10 @@ type chatRowsClient struct {
 	messages   map[string]json.RawMessage
 	activities map[string]json.RawMessage
 	turns      map[string]json.RawMessage
+	// sent is every row the stream sent, by kind:id, which patches edit: the
+	// renderer's own copy of what the daemon last sent.
+	sent    map[string]json.RawMessage
+	patches int
 }
 
 func newChatRowsClient(t *testing.T, page controllers.ConversationSnapshotResponse) *chatRowsClient {
@@ -350,6 +355,114 @@ func (c *chatRowsClient) reset(t *testing.T, raw json.RawMessage) {
 	c.upsert(t, c.messages, fields["messages"])
 	c.upsert(t, c.activities, fields["activities"])
 	c.upsert(t, c.turns, fields["turns"])
+	c.sent = map[string]json.RawMessage{}
+	c.keep(t, "message", fields["messages"])
+	c.keep(t, "activity", fields["activities"])
+}
+
+// keep records rows the stream sent whole.
+func (c *chatRowsClient) keep(t *testing.T, kind string, list json.RawMessage) {
+	t.Helper()
+	if len(list) == 0 || string(list) == "null" {
+		return
+	}
+	var items []json.RawMessage
+	if err := json.Unmarshal(list, &items); err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range items {
+		var ref chatRowsTestRef
+		if err := json.Unmarshal(item, &ref); err != nil {
+			t.Fatal(err)
+		}
+		c.sent[kind+":"+ref.ID] = item
+	}
+}
+
+func (c *chatRowsClient) clone() *chatRowsClient {
+	return &chatRowsClient{
+		envelope: maps.Clone(c.envelope), messages: maps.Clone(c.messages), activities: maps.Clone(c.activities),
+		turns: maps.Clone(c.turns), sent: maps.Clone(c.sent), patches: c.patches,
+	}
+}
+
+type chatRowsTestPatch struct {
+	Kind   string                     `json:"kind"`
+	ID     string                     `json:"id"`
+	Append map[string][2]any          `json:"append"`
+	Set    map[string]json.RawMessage `json:"set"`
+}
+
+// applyChatRowsTestPatch edits the row the stream last sent the way the
+// renderer does, refusing a patch that does not fit it.
+func applyChatRowsTestPatch(held json.RawMessage, patch chatRowsTestPatch) (json.RawMessage, error) {
+	row, err := decodeChatRowsValue(held)
+	if err != nil {
+		return nil, err
+	}
+	edit := func(path string, change func(value any) (any, error)) error {
+		segments := strings.Split(path, ".")
+		node := row
+		for i, segment := range segments {
+			last := i == len(segments)-1
+			switch container := node.(type) {
+			case map[string]any:
+				if !last {
+					node = container[segment]
+					continue
+				}
+				next, err := change(container[segment])
+				if err != nil {
+					return fmt.Errorf("%s: %w", path, err)
+				}
+				container[segment] = next
+			case []any:
+				index, err := strconv.Atoi(segment)
+				if err != nil || index < 0 || index >= len(container) {
+					return fmt.Errorf("%s: no index %s", path, segment)
+				}
+				if !last {
+					node = container[index]
+					continue
+				}
+				next, err := change(container[index])
+				if err != nil {
+					return fmt.Errorf("%s: %w", path, err)
+				}
+				container[index] = next
+			default:
+				return fmt.Errorf("%s: %s is not in a container", path, segment)
+			}
+		}
+		return nil
+	}
+	for path, op := range patch.Append {
+		at, okAt := op[0].(float64)
+		suffix, okSuffix := op[1].(string)
+		if !okAt || !okSuffix {
+			return nil, fmt.Errorf("%s: append %v", path, op)
+		}
+		err := edit(path, func(value any) (any, error) {
+			text, ok := value.(string)
+			if !ok || float64(utf16Len(text)) != at {
+				return nil, fmt.Errorf("append at %v to %d code units", at, utf16Len(text))
+			}
+			return text + suffix, nil
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	for path, raw := range patch.Set {
+		value, err := decodeChatRowsValue(raw)
+		if err != nil {
+			return nil, err
+		}
+		if err := edit(path, func(any) (any, error) { return value, nil }); err != nil {
+			return nil, err
+		}
+	}
+	return json.Marshal(row)
 }
 
 func (c *chatRowsClient) upsert(t *testing.T, into map[string]json.RawMessage, list json.RawMessage) {
@@ -410,6 +523,15 @@ func (c *chatRowsClient) digestAbove(t *testing.T, from int64) string {
 
 func (c *chatRowsClient) apply(t *testing.T, data string) string {
 	t.Helper()
+	mode, err := c.applyFrame(t, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return mode
+}
+
+func (c *chatRowsClient) applyFrame(t *testing.T, data string) (string, error) {
+	t.Helper()
 	var frame struct {
 		Mode       string                     `json:"mode"`
 		From       int64                      `json:"from"`
@@ -421,13 +543,27 @@ func (c *chatRowsClient) apply(t *testing.T, data string) string {
 		Removed    *chatRowsRemoved           `json:"removed"`
 		RowsDigest string                     `json:"rowsDigest"`
 		Page       json.RawMessage            `json:"page"`
+		Patches    []chatRowsTestPatch        `json:"patches"`
 	}
 	if err := json.Unmarshal([]byte(data), &frame); err != nil {
 		t.Fatal(err)
 	}
 	if frame.Mode == "page" {
 		c.reset(t, frame.Page)
-		return frame.Mode
+		return frame.Mode, nil
+	}
+	if frame.Mode == "sync" {
+		c.sent = map[string]json.RawMessage{}
+	}
+	// The daemon stops following a row once it falls to the floor.
+	for key, raw := range c.sent {
+		var ref chatRowsTestRef
+		if err := json.Unmarshal(raw, &ref); err != nil {
+			t.Fatal(err)
+		}
+		if ref.Sequence <= frame.From {
+			delete(c.sent, key)
+		}
 	}
 	for key, value := range frame.Set {
 		c.envelope[key] = value
@@ -446,15 +582,43 @@ func (c *chatRowsClient) apply(t *testing.T, data string) string {
 			delete(c.turns, id)
 		}
 	}
+	if frame.Removed != nil {
+		for _, id := range frame.Removed.Messages {
+			delete(c.sent, "message:"+id)
+		}
+		for _, id := range frame.Removed.Activities {
+			delete(c.sent, "activity:"+id)
+		}
+	}
 	c.upsert(t, c.messages, frame.Messages)
 	c.upsert(t, c.activities, frame.Activities)
 	c.upsert(t, c.turns, frame.Turns)
+	c.keep(t, "message", frame.Messages)
+	c.keep(t, "activity", frame.Activities)
+	for _, patch := range frame.Patches {
+		key := patch.Kind + ":" + patch.ID
+		held, ok := c.sent[key]
+		if !ok {
+			return "", fmt.Errorf("a patch for %s, which the stream never sent", key)
+		}
+		row, err := applyChatRowsTestPatch(held, patch)
+		if err != nil {
+			return "", fmt.Errorf("patch for %s: %w", key, err)
+		}
+		c.sent[key] = row
+		if patch.Kind == "message" {
+			c.messages[patch.ID] = row
+		} else {
+			c.activities[patch.ID] = row
+		}
+		c.patches++
+	}
 	if frame.RowsDigest != "" {
 		if got := c.digestAbove(t, frame.From); got != frame.RowsDigest {
 			t.Fatalf("after a %s frame the client's rows above %d digest to %s, the daemon's to %s", frame.Mode, frame.From, got, frame.RowsDigest)
 		}
 	}
-	return frame.Mode
+	return frame.Mode, nil
 }
 
 // view is what a reader sees from the oldest row the client holds: each row's
@@ -483,7 +647,12 @@ func chatRowsView(t *testing.T, envelope, messages, activities, turns map[string
 			if ref.Sequence < from {
 				continue
 			}
-			rows[ref.Sequence] = fmt.Sprintf("%s turn=%s", raw, turnState[ref.TurnID])
+			// A patched row is spelled with its keys in another order.
+			value, err := decodeChatRowsValue(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rows[ref.Sequence] = fmt.Sprintf("%s turn=%s", mustJSON(t, value), turnState[ref.TurnID])
 			seqs = append(seqs, ref.Sequence)
 		}
 	}
@@ -549,17 +718,27 @@ func TestChatRowsFramesKeepTheClientEqualToAFreshRead(t *testing.T) {
 		name        string
 		outputLimit int64
 	}{{"remote", 512}, {"local", 0}} {
-		t.Run(shape.name, func(t *testing.T) {
-			for seed := int64(1); seed <= 40; seed++ {
-				t.Run(fmt.Sprintf("seed-%d", seed), func(t *testing.T) {
-					checkChatRowsAgainstFreshReads(t, seed, shape.outputLimit)
-				})
+		for _, mode := range []string{"whole", "append"} {
+			patches := 0
+			t.Run(shape.name+"/"+mode, func(t *testing.T) {
+				for seed := int64(1); seed <= 40; seed++ {
+					t.Run(fmt.Sprintf("seed-%d", seed), func(t *testing.T) {
+						patches += checkChatRowsAgainstFreshReads(t, seed, shape.outputLimit, mode == "append")
+					})
+				}
+			})
+			if mode == "append" && patches == 0 {
+				t.Fatalf("%s: no frame carried a patch", shape.name)
 			}
-		})
+			if mode == "whole" && patches != 0 {
+				t.Fatalf("%s: a stream that did not ask for patches got %d", shape.name, patches)
+			}
+			t.Logf("%s/%s: %d patches", shape.name, mode, patches)
+		}
 	}
 }
 
-func checkChatRowsAgainstFreshReads(t *testing.T, seed, outputLimit int64) {
+func checkChatRowsAgainstFreshReads(t *testing.T, seed, outputLimit int64, appendPatches bool) int {
 	t.Helper()
 	rng := rand.New(rand.NewSource(seed))
 	model := newChatRowsModel()
@@ -576,6 +755,9 @@ func checkChatRowsAgainstFreshReads(t *testing.T, seed, outputLimit int64) {
 	if outputLimit > 0 {
 		query += fmt.Sprintf("&outputLimit=%d", outputLimit)
 	}
+	if appendPatches {
+		query += "&chatAppend=1"
+	}
 	frames, stop := openChatRowsStream(t, ts, query)
 	defer stop()
 	// At head the ready frame stands in for the cursor frame, and names the
@@ -590,6 +772,9 @@ func checkChatRowsAgainstFreshReads(t *testing.T, seed, outputLimit int64) {
 	}
 	if shape.PageSize != 6 || shape.OutputLimit != outputLimit {
 		t.Fatalf("ready frame %s, want page size 6 and output limit %d", ready.data, outputLimit)
+	}
+	if got := strings.Contains(ready.data, `"append":true`); got != appendPatches {
+		t.Fatalf("ready frame %s for a stream that asked for patches: %v", ready.data, appendPatches)
 	}
 	if mode := client.apply(t, nextChatRowsFrame(t, frames).data); mode != "sync" {
 		t.Fatalf("first chat frame %q, want sync", mode)
@@ -622,7 +807,8 @@ func checkChatRowsAgainstFreshReads(t *testing.T, seed, outputLimit int64) {
 			t.Fatalf("step %d (%s): client differs from a fresh read\nclient:\n%s\nfresh:\n%s", i, op, got, want)
 		}
 	}
-	t.Logf("%d whole pages", pages)
+	t.Logf("%d whole pages, %d patches", pages, client.patches)
+	return client.patches
 }
 
 func TestChatRowsNeedTheirParameterAndAReader(t *testing.T) {

@@ -11,8 +11,10 @@ import {
 	conversationRowsDigest,
 	conversationRowsHave,
 	fnv1a64Hex,
+	patchWireRow,
 	remoteConversationFloor,
 	toSnapshot,
+	type ConversationRowPatch,
 	type ConversationRowsFrame,
 } from "./useConversation";
 
@@ -223,6 +225,61 @@ describe("applyConversationRows", () => {
 		} finally {
 			warn.mockRestore();
 		}
+	});
+
+	it("builds patched rows on the copies the stream sent, whether or not the chat was loaded", () => {
+		client.clear();
+		applyConversationRows(client, "box", sync());
+		applyConversationRows(client, "box", frame({ from: 13, patches: [{ kind: "message", id: "r2", append: { text: [7, " and more"] }, set: { revision: 2 } }] }));
+		expect(client.getQueryData(key)).toBeUndefined();
+		client.setQueryData<InfiniteData<ConversationSnapshot>>(key, { pages: [livePage], pageParams: [undefined] });
+		applyConversationRows(client, "box", frame({
+			from: 13, set: { latestSequence: 17 },
+			patches: [
+				{ kind: "message", id: "r2", append: { text: [16, " still"] }, set: { revision: 3 } },
+				{ kind: "activity", id: "a2", set: { status: "completed", revision: 2 } },
+			],
+		}));
+		expect(item("r2")).toMatchObject({ text: "partial and more still", revision: 3 });
+		expect(item("a2")).toMatchObject({ status: "completed", revision: 2 });
+		expect(ids(pages()[0])).toEqual(["m1", "a1", "r1", "m2", "a2", "r2"]);
+		expect(pages()[0].items[3]).toBe(livePage.items[3]);
+		expect(fellBack()).toBe(false);
+	});
+
+	it("reads the chat when a patch does not fit the row the stream sent", () => {
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+		try {
+			applyConversationRows(client, "box", sync());
+			applyConversationRows(client, "box", frame({ from: 13, patches: [{ kind: "message", id: "r2", append: { text: [8, "x"] } }] }));
+			expect(item("r2")).toMatchObject({ text: "partial" });
+			expect(fellBack()).toBe(true);
+			expect(warn).toHaveBeenCalledOnce();
+			// A row the daemon no longer follows (at or below the floor) is not patched either.
+			getMock.mockClear();
+			const fresh = new QueryClient();
+			fresh.setQueryData<InfiniteData<ConversationSnapshot>>(key, { pages: [livePage], pageParams: [undefined] });
+			applyConversationRows(fresh, "box", sync());
+			applyConversationRows(fresh, "box", frame({ from: 14, patches: [{ kind: "message", id: "m2", set: { revision: 2 } }] }));
+			expect(fellBack()).toBe(true);
+		} finally {
+			warn.mockRestore();
+		}
+	});
+
+	it("patches nested paths on a copy, and refuses paths the row does not have", () => {
+		const row = { id: "a", detail: { output: "ab😀", files: [{ path: "x", patch: "+1" }] }, revision: 1 };
+		const patched = patchWireRow(row, { kind: "activity", id: "a", append: { "detail.output": [4, "c"], "detail.files.0.patch": [2, "\n+2"] }, set: { revision: 2, "detail.exitCode": 0 } });
+		expect(patched).toEqual({ id: "a", detail: { output: "ab😀c", files: [{ path: "x", patch: "+1\n+2" }], exitCode: 0 }, revision: 2 });
+		expect(row).toEqual({ id: "a", detail: { output: "ab😀", files: [{ path: "x", patch: "+1" }] }, revision: 1 });
+		const misfits: Array<Pick<ConversationRowPatch, "append" | "set">> = [
+			{ append: { "detail.output": [3, "c"] } },
+			{ append: { "detail.missing": [0, "c"] } },
+			{ set: { "detail.files.1.path": "y" } },
+			{ set: { "revision.inner": 1 } },
+			{ set: { "__proto__.polluted": true } },
+		];
+		for (const patch of misfits) expect(patchWireRow(row, { kind: "activity", id: "a", ...patch })).toBeUndefined();
 	});
 
 	it("reads the chat itself once the daemon stops following it, and builds nothing on the old fields", () => {

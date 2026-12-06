@@ -157,8 +157,8 @@ describe("createEventTransport", () => {
 			baseUrlForHostMock.mockImplementation((hostId) => `http://127.0.0.1:4000/${hostId}`);
 			const client = fakeQueryClient([["tunnel", "open-chat"]]);
 			const disconnect = createEventTransport(client).connect();
-			expect(EventSourceStub.instances.map((source) => source.url)).toContain("http://127.0.0.1:4000/tunnel/api/v1/events?after=latest&chatRows=1&chatPageSize=30&outputLimit=512&chatSessions=open-chat");
-			expect(EventSourceStub.instances.map((source) => source.url)).toContain("http://127.0.0.1:4000/direct/api/v1/events?after=latest&chatRows=1&chatPageSize=30&outputLimit=512");
+			expect(EventSourceStub.instances.map((source) => source.url)).toContain("http://127.0.0.1:4000/tunnel/api/v1/events?after=latest&chatRows=1&chatAppend=1&outputLimit=512&chatSessions=open-chat");
+			expect(EventSourceStub.instances.map((source) => source.url)).toContain("http://127.0.0.1:4000/direct/api/v1/events?after=latest&chatRows=1&chatAppend=1&outputLimit=512");
 			vi.mocked(client.invalidateQueries).mockClear();
 			await vi.advanceTimersByTimeAsync(2_000);
 			expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["remote-workspaces", "tunnel"] }, { cancelRefetch: false });
@@ -187,8 +187,8 @@ describe("createEventTransport", () => {
 		const disconnect = createEventTransport(client).connect();
 		const remoteA = EventSourceStub.instances.find((source) => source.url.includes("/box-a/"))!;
 		const remoteB = EventSourceStub.instances.find((source) => source.url.includes("/box-b/"))!;
-		expect(remoteA.url).toBe("http://127.0.0.1:4000/box-a/api/v1/events?after=latest&chatRows=1&chatPageSize=30&outputLimit=512&chatSessions=same");
-		expect(remoteB.url).toBe("http://127.0.0.1:4000/box-b/api/v1/events?after=latest&chatRows=1&chatPageSize=30&outputLimit=512");
+		expect(remoteA.url).toBe("http://127.0.0.1:4000/box-a/api/v1/events?after=latest&chatRows=1&chatAppend=1&outputLimit=512&chatSessions=same");
+		expect(remoteB.url).toBe("http://127.0.0.1:4000/box-b/api/v1/events?after=latest&chatRows=1&chatAppend=1&outputLimit=512");
 		await Promise.resolve();
 		// The first frame proves the stream is live, which refreshes everything once.
 		remoteA.emit("cursor", "0");
@@ -362,7 +362,7 @@ describe("createEventTransport", () => {
 		hostsChanged();
 		const newSource = EventSourceStub.instances.find((source) => source.url.includes("/new/"))!;
 		expect(oldSource.closed).toBe(true);
-		expect(newSource.url).toBe("http://127.0.0.1:5000/new/api/v1/events?after=latest&chatRows=1&chatPageSize=30&outputLimit=512");
+		expect(newSource.url).toBe("http://127.0.0.1:5000/new/api/v1/events?after=latest&chatRows=1&chatAppend=1&outputLimit=512");
 		await Promise.resolve();
 		vi.mocked(client.invalidateQueries).mockClear();
 
@@ -426,7 +426,7 @@ describe("createEventTransport", () => {
 
 		expect(EventSourceStub.instances).toHaveLength(1);
 		expect(cdcSources()).toHaveLength(1);
-		expect(cdcSources()[0].url).toBe("http://127.0.0.1:3001/api/v1/events?after=latest&chatRows=1&chatPageSize=30");
+		expect(cdcSources()[0].url).toBe("http://127.0.0.1:3001/api/v1/events?after=latest&chatRows=1&chatAppend=1");
 		// All CDC event types plus onmessage are wired up.
 		expect(cdcSources()[0].listeners).toContain("session_updated");
 		expect(cdcSources()[0].listeners).toContain("review_run_created");
@@ -535,7 +535,7 @@ describe("createEventTransport", () => {
 		pushStatus({ state: "ready", port: 3001, pid: 10 });
 
 		expect(cdcSources()).toHaveLength(2);
-		expect(cdcSources()[1].url).toBe("http://127.0.0.1:3001/api/v1/events?after=latest&chatRows=1&chatPageSize=30");
+		expect(cdcSources()[1].url).toBe("http://127.0.0.1:3001/api/v1/events?after=latest&chatRows=1&chatAppend=1");
 	});
 
 	it("leaves a scheduled retry's backoff alone on a status echo", () => {
@@ -588,7 +588,7 @@ describe("createEventTransport", () => {
 
 		expect(first.closed).toBe(true);
 		expect(cdcSources()).toHaveLength(2);
-		expect(cdcSources()[1].url).toBe("http://127.0.0.1:3099/api/v1/events?after=latest&chatRows=1&chatPageSize=30");
+		expect(cdcSources()[1].url).toBe("http://127.0.0.1:3099/api/v1/events?after=latest&chatRows=1&chatAppend=1");
 	});
 
 	it("does not make a new daemon port serve the dead port's backoff delay", () => {
@@ -1025,7 +1025,7 @@ describe("createEventTransport", () => {
 			expect(cdcSources()).toHaveLength(1);
 			vi.advanceTimersByTime(5_000);
 			expect(cdcSources()).toHaveLength(2);
-			expect(cdcSources()[1].url).toBe("http://127.0.0.1:3001/api/v1/events?after=latest&chatRows=1&chatPageSize=30");
+			expect(cdcSources()[1].url).toBe("http://127.0.0.1:3001/api/v1/events?after=latest&chatRows=1&chatAppend=1");
 		} finally {
 			vi.useRealTimers();
 			vi.unstubAllGlobals();
@@ -1082,7 +1082,7 @@ describe("createEventTransport", () => {
 
 		expect(first.closed).toBe(true);
 		expect(cdcSources()).toHaveLength(2);
-		expect(cdcSources()[1].url).toBe("http://127.0.0.1:4555/api/v1/events?after=latest&chatRows=1&chatPageSize=30");
+		expect(cdcSources()[1].url).toBe("http://127.0.0.1:4555/api/v1/events?after=latest&chatRows=1&chatAppend=1");
 	});
 
 	it("resets the connection state and unsubscribes on disconnect", () => {
@@ -1579,7 +1579,7 @@ describe("pushed chat rows", () => {
 		const disconnect = createEventTransport(client).connect();
 		try {
 			const query = params(streams()[0]);
-			expect(Object.fromEntries([...query].filter(([name]) => name !== "chatHave"))).toEqual({ after: "latest", chatRows: "1", chatPageSize: "30", outputLimit: "512", chatSessions: "same" });
+			expect(Object.fromEntries([...query].filter(([name]) => name !== "chatHave"))).toEqual({ after: "latest", chatRows: "1", chatAppend: "1", outputLimit: "512", chatSessions: "same" });
 			// The loaded chat says what it holds above its floor: one row.
 			expect(query.get("chatHave")).toMatch(/^same~1~1-[0-9a-f]{16}$/);
 
@@ -1898,7 +1898,7 @@ describe("pushed local chat rows", () => {
 		try {
 			const query = params(local()[0]);
 			// The local live page's shape: its page size and no output cap.
-			expect(Object.fromEntries([...query].filter(([name]) => name !== "chatHave"))).toEqual({ after: "latest", chatRows: "1", chatPageSize: "30", chatSessions: "local-chat" });
+			expect(Object.fromEntries([...query].filter(([name]) => name !== "chatHave"))).toEqual({ after: "latest", chatRows: "1", chatAppend: "1", chatSessions: "local-chat" });
 			expect(query.get("chatHave")).toMatch(/^local-chat~1~1-[0-9a-f]{16}$/);
 
 			local()[0].emit("chat_rows_ready", ready(["local-chat"]), "5");

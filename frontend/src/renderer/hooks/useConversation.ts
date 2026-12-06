@@ -1037,13 +1037,37 @@ export type ConversationRowsFrame = {
 	page?: WireSnapshot;
 	reason?: string;
 	code?: string;
+	/** Changed rows as edits to the copy the stream last sent, for a stream that asked with chatAppend=1. */
+	patches?: ConversationRowPatch[];
 };
+
+/**
+ * A changed row as edits to the copy the stream last sent it. Paths are keys
+ * and array indexes joined by dots, from the row. `append` gives each string
+ * that grew as [its length in UTF-16 code units before, the text added];
+ * `set` gives every other changed value whole.
+ */
+export type ConversationRowPatch = {
+	kind: "message" | "activity";
+	id: string;
+	append?: Record<string, [at: number, suffix: string]>;
+	set?: Record<string, unknown>;
+};
+
+type WireRow = WireMessage | WireActivity;
 
 /** Fields that describe which rows a read covered, not the chat: each page keeps its own. */
 const ROWS_PAGE_SHAPE = new Set(["messages", "activities", "turns", "oldestSequence", "hasMoreBefore", "afterSequence"]);
 
 /** The last page fields each followed chat's frames described, as the wire spells them. */
 const conversationRowEnvelopes = new WeakMap<QueryClient, Map<string, Record<string, unknown>>>();
+/**
+ * Every row each followed chat's stream sent, by `kind:id`, as the wire spells
+ * it: the daemon patches exactly these copies, so they follow the frames alone,
+ * never a read over HTTP.
+ */
+const conversationRowsSent = new WeakMap<QueryClient, Map<string, Map<string, WireRow>>>();
+let rowPatchMisfitWarned = false;
 let rowsDigestMismatchWarned = false;
 let utf8: TextEncoder | undefined;
 
@@ -1138,6 +1162,108 @@ function patchConversationRows(
 	return { ...page, items: itemsChanged ? items : page.items, turns: turnsChanged ? keptTurns : page.turns };
 }
 
+/** Applies a patch to a copy of `row`, or answers undefined when it does not fit. */
+export function patchWireRow<T extends object>(row: T, patch: ConversationRowPatch): T | undefined {
+	const copied = new WeakSet<object>();
+	const copy = <V extends object>(value: V): V => {
+		const next = (Array.isArray(value) ? [...value] : { ...value }) as V;
+		copied.add(next);
+		return next;
+	};
+	const root = copy(row) as unknown as Record<string, unknown>;
+	const edit = (path: string, change: (held: unknown) => { value: unknown } | undefined): boolean => {
+		const segments = path.split(".");
+		let container: Record<string, unknown> | unknown[] = root;
+		for (let index = 0; ; index += 1) {
+			const segment = segments[index]!;
+			if (segment === "__proto__") return false;
+			const isArray = Array.isArray(container);
+			const at = isArray ? Number(segment) : -1;
+			if (isArray && !(/^\d+$/.test(segment) && at < (container as unknown[]).length)) return false;
+			const held = isArray ? (container as unknown[])[at] : Object.hasOwn(container, segment) ? (container as Record<string, unknown>)[segment] : undefined;
+			const last = index === segments.length - 1;
+			let next: unknown;
+			if (last) {
+				const changed = change(held);
+				if (!changed) return false;
+				next = changed.value;
+			} else {
+				if (typeof held !== "object" || held === null) return false;
+				next = copied.has(held) ? held : copy(held);
+			}
+			if (isArray) (container as unknown[])[at] = next;
+			else (container as Record<string, unknown>)[segment] = next;
+			if (last) return true;
+			container = next as Record<string, unknown> | unknown[];
+		}
+	};
+	for (const [path, op] of Object.entries(patch.append ?? {})) {
+		const [at, suffix] = Array.isArray(op) ? op : [];
+		const fits = edit(path, (held) => (typeof held === "string" && held.length === at && typeof suffix === "string" ? { value: held + suffix } : undefined));
+		if (!fits) return undefined;
+	}
+	for (const [path, value] of Object.entries(patch.set ?? {})) {
+		if (!edit(path, () => ({ value }))) return undefined;
+	}
+	return root as unknown as T;
+}
+
+/**
+ * Keeps the copies of what the stream sent in step with a frame, and turns its
+ * patches into whole rows. Answers the frame with them in place, and whether a
+ * patch did not fit what the stream sent (the chat is then read over HTTP).
+ */
+function resolveConversationRowPatches(queryClient: QueryClient, chat: string, frame: ConversationRowsFrame): { frame: ConversationRowsFrame; misfit: boolean } {
+	let chats = conversationRowsSent.get(queryClient);
+	if (!chats) conversationRowsSent.set(queryClient, (chats = new Map()));
+	if (frame.mode === "error") {
+		chats.delete(chat);
+		return { frame, misfit: false };
+	}
+	const keep = (sent: Map<string, WireRow>, rows: readonly WireRow[] | undefined) => {
+		for (const row of rows ?? []) sent.set(`${row.kind}:${row.id}`, row);
+	};
+	if (frame.mode === "page" || frame.mode === "sync") {
+		const sent = new Map<string, WireRow>();
+		keep(sent, frame.mode === "page" ? frame.page?.messages : frame.messages);
+		keep(sent, frame.mode === "page" ? frame.page?.activities : frame.activities);
+		chats.set(chat, sent);
+		return { frame, misfit: false };
+	}
+	let sent = chats.get(chat);
+	if (!sent) chats.set(chat, (sent = new Map()));
+	// The daemon stops following a row once it falls to the floor.
+	const from = frame.from ?? 0;
+	for (const [key, row] of sent) if (row.sequence <= from) sent.delete(key);
+	for (const id of frame.removed?.messages ?? []) sent.delete(`message:${id}`);
+	for (const id of frame.removed?.activities ?? []) sent.delete(`activity:${id}`);
+	keep(sent, frame.messages);
+	keep(sent, frame.activities);
+	if (!frame.patches?.length) return { frame, misfit: false };
+	const messages = [...(frame.messages ?? [])];
+	const activities = [...(frame.activities ?? [])];
+	let misfit = false;
+	for (const patch of frame.patches) {
+		const key = `${patch.kind}:${patch.id}`;
+		const held = sent.get(key);
+		const row = held && patchWireRow(held, patch);
+		if (!row) {
+			// Nothing later can build on this row; the read that follows replaces it.
+			sent.delete(key);
+			misfit = true;
+			continue;
+		}
+		sent.set(key, row);
+		if (patch.kind === "message") messages.push(row as WireMessage);
+		else activities.push(row as WireActivity);
+	}
+	if (misfit && !rowPatchMisfitWarned) {
+		rowPatchMisfitWarned = true;
+		console.warn(`A pushed row patch for ${frame.sessionId} does not fit the row the host sent; reading the chat instead.`);
+	}
+	return { frame: { ...frame, messages, activities, patches: undefined }, misfit };
+}
+
 /**
  * Applies a chat_rows frame to a chat's cache: a remote chat's (hostId set) or a
  * local one's. Anything it cannot apply safely (no page fields to build on, a
@@ -1147,8 +1273,8 @@ function patchConversationRows(
  * start: by default a remote chat's tail read, or a local chat's reload. A chat
  * not loaded yet only records the page fields; its open read loads it.
  */
-export function applyConversationRows(queryClient: QueryClient, hostId: string | undefined, frame: ConversationRowsFrame, refresh?: () => void): void {
-	const { sessionId } = frame;
+export function applyConversationRows(queryClient: QueryClient, hostId: string | undefined, received: ConversationRowsFrame, refresh?: () => void): void {
+	const { sessionId } = received;
 	const key = conversationQueryKey(sessionId, hostId);
 	const reread = refresh ?? (hostId
 		? () => refreshRemoteConversationOnce(queryClient, sessionId, hostId)
@@ -1156,6 +1282,9 @@ export function applyConversationRows(queryClient: QueryClient, hostId: string |
 	let envelopes = conversationRowEnvelopes.get(queryClient);
 	if (!envelopes) conversationRowEnvelopes.set(queryClient, (envelopes = new Map()));
 	const chat = rereadChatKey(hostId ?? "", sessionId);
+	// Patches build on what the stream sent, whether or not the chat is loaded.
+	const { frame, misfit } = resolveConversationRowPatches(queryClient, chat, received);
+	if (misfit) reread();
 	const current = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(key);
 	const live = current?.pages[0];
 	if (frame.mode === "error" || (frame.mode === "page" && !frame.page)) {

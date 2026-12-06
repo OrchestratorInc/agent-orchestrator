@@ -75,6 +75,8 @@ const CDC_EVENT_TYPES = [
 	"review_run_created",
 	"review_run_updated",
 ] as const;
+// The live page size a stream that names none gets (chat_rows.go), so the URL can leave it out.
+const CHAT_ROWS_DEFAULT_PAGE_SIZE = 30;
 // A remote stream also routes its own frames: the first one says whether the
 // host pushes chat rows (backend/internal/httpd/chat_rows.go), and every one
 // carries the event id a planned reopen resumes from.
@@ -219,7 +221,9 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 			};
 			const followedRemoteChats = (hostId: string, connection: RemoteConnection): string[] => followedChats(["remote-conversation", hostId], connection.closedAt);
 			const remoteEventsUrl = (hostId: string, base: string, after: string, chats: string[]) => {
-				const query = new URLSearchParams({ after, chatRows: "1", chatPageSize: String(REMOTE_LIVE_PAGE_SIZE), outputLimit: String(REMOTE_OUTPUT_LIMIT) });
+				// chatAppend: a changed row may come as a patch of the copy the stream last sent.
+				const query = new URLSearchParams({ after, chatRows: "1", chatAppend: "1", outputLimit: String(REMOTE_OUTPUT_LIMIT) });
+				if (REMOTE_LIVE_PAGE_SIZE !== CHAT_ROWS_DEFAULT_PAGE_SIZE) query.set("chatPageSize", String(REMOTE_LIVE_PAGE_SIZE));
 				if (chats.length) query.set("chatSessions", chats.join(","));
 				const have = chats.flatMap((sessionId) => conversationRowsHave(queryClient, sessionId, hostId) ?? []);
 				if (have.length) query.set("chatHave", have.join(","));
@@ -255,7 +259,9 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 			let localPlanTimer: ReturnType<typeof setTimeout> | undefined;
 			const followedLocalChats = () => followedChats(conversationQueryRoot, localClosedAt);
 			const localEventsUrl = (streamUrl: string, after: string, chats: string[]) => {
-				const query = new URLSearchParams({ after, chatRows: "1", chatPageSize: String(LOCAL_INITIAL_PAGE_SIZE) });
+				// chatAppend: a changed row may come as a patch of the copy the stream last sent.
+				const query = new URLSearchParams({ after, chatRows: "1", chatAppend: "1" });
+				if (LOCAL_INITIAL_PAGE_SIZE !== CHAT_ROWS_DEFAULT_PAGE_SIZE) query.set("chatPageSize", String(LOCAL_INITIAL_PAGE_SIZE));
 				if (chats.length) query.set("chatSessions", chats.join(","));
 				const have = chats.flatMap((sessionId) => conversationRowsHave(queryClient, sessionId) ?? []);
 				if (have.length) query.set("chatHave", have.join(","));
