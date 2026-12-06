@@ -195,9 +195,8 @@ func TestClaudeRemoveOnlyForTheComputersOwnDefinition(t *testing.T) {
 
 type fakePTY struct {
 	io.Reader
-	out    *io.PipeWriter
-	typed  chan string
-	closed chan struct{}
+	out   *io.PipeWriter
+	typed chan string
 }
 
 func (f *fakePTY) Write(b []byte) (int, error) { f.typed <- string(b); return len(b), nil }
