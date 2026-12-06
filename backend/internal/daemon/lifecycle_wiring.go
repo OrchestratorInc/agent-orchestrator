@@ -308,6 +308,9 @@ type sessionLifecycle interface {
 	// follow-up sweep uses it so a reminder about left PR work has an agent to
 	// reach.
 	ResumeAgentWithMode(ctx context.Context, id domain.SessionID) (sessionmanager.RestoreResult, error)
+	// ResumeAgentAutomatically is the PR follow-up sweep's resume: it leaves a
+	// session whose move to AO Cloud is pending alone.
+	ResumeAgentAutomatically(ctx context.Context, id domain.SessionID) (sessionmanager.RestoreResult, error)
 	StopTUITurn(ctx context.Context, id domain.SessionID) error
 	Send(ctx context.Context, id domain.SessionID, message string, attachment *ports.SpawnAttachment) error
 	SendWithClientMessageID(ctx context.Context, id domain.SessionID, message, clientMessageID string) error

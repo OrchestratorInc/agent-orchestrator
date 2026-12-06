@@ -37,6 +37,9 @@ type reactionState struct {
 	// followUps counts the "still outstanding" reminders per key and head
 	// (see SweepPRFollowUps).
 	followUps map[string]domain.FollowUp
+	// unpersisted marks PR URLs whose last nudge-record write failed; the PR
+	// follow-up sweep writes them again (see retryUnpersistedNudges).
+	unpersisted map[string]bool
 	// loaded tracks PR URLs whose persisted dedup payload has been merged into
 	// seen/attempts during this process. Lazy: we only pay the DB read on the
 	// first reaction touching each PR after startup.
@@ -60,7 +63,7 @@ type reactionState struct {
 }
 
 func newReactionState() reactionState {
-	return reactionState{seen: map[string]string{}, attempts: map[string]int{}, sentAt: map[string]time.Time{}, sentHead: map[string]string{}, followUps: map[string]domain.FollowUp{}, loaded: map[string]bool{}, pendingRearm: map[string]bool{}, sending: map[string]*sync.Mutex{}, resolvedThreads: map[string]map[string]bool{}}
+	return reactionState{seen: map[string]string{}, attempts: map[string]int{}, sentAt: map[string]time.Time{}, sentHead: map[string]string{}, followUps: map[string]domain.FollowUp{}, unpersisted: map[string]bool{}, loaded: map[string]bool{}, pendingRearm: map[string]bool{}, sending: map[string]*sync.Mutex{}, resolvedThreads: map[string]map[string]bool{}}
 }
 
 // lockKey takes key's send lock and returns its unlock.
@@ -1364,7 +1367,12 @@ func (m *Manager) persistPRSignaturesLocked(ctx context.Context, prURL string) e
 	if err != nil {
 		return err
 	}
-	return m.store.UpdatePRLastNudgeSignature(ctx, prURL, string(raw))
+	if err := m.store.UpdatePRLastNudgeSignature(ctx, prURL, string(raw)); err != nil {
+		m.react.unpersisted[prURL] = true
+		return err
+	}
+	delete(m.react.unpersisted, prURL)
+	return nil
 }
 
 // reactionKeyTargetsPR matches the "<type>:<url>[:<extra>]" reaction keys used

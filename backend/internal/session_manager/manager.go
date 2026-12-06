@@ -50,7 +50,10 @@ var (
 	ErrTerminated                    = errors.New("session: terminated")
 	ErrAgentExited                   = errors.New("session: agent exited")
 	// ErrSessionMoved refuses to run a session that moved to AO Cloud.
-	ErrSessionMoved        = errors.New("session: moved to AO Cloud")
+	ErrSessionMoved = errors.New("session: moved to AO Cloud")
+	// ErrMovePending is an automatic resume refusing a session whose move to
+	// AO Cloud is still pending: only a person may roll that move back.
+	ErrMovePending         = errors.New("session: a move to AO Cloud is pending")
 	ErrAgentNotExited      = errors.New("session: agent has not exited")
 	ErrAgentExitInProgress = errors.New("session: agent exit is already in progress")
 	ErrIncompleteHandle    = errors.New("session: incomplete teardown handle")
@@ -4291,6 +4294,19 @@ func (m *Manager) ResumeAgentWithMode(ctx context.Context, id domain.SessionID) 
 	return RestoreResult{Session: rec, Mode: RestoreModeNative}, err
 }
 
+type automaticResumeKey struct{}
+
+// ResumeAgentAutomatically is ResumeAgentWithMode for AO's own sweeps. Unlike
+// a person's resume it never ends a pending move to AO Cloud: the session is
+// read again at the resume, so a move started after the sweep looked is safe
+// too, and the resume refuses with ErrMovePending. It resumes only from the
+// agent's own conversation: with none it fails (ErrNotResumable or
+// ports.ErrNativeHistoryUnavailable) rather than start the task over from its
+// first prompt, which nobody asked for.
+func (m *Manager) ResumeAgentAutomatically(ctx context.Context, id domain.SessionID) (RestoreResult, error) {
+	return m.resumeAgentWithMode(context.WithValue(ctx, automaticResumeKey{}, true), id, true, nil)
+}
+
 // ChatUsageLimitMover starts an account move for a usage-limited Chat session.
 type ChatUsageLimitMover interface {
 	HasChatView(id domain.SessionID) bool
@@ -4336,6 +4352,9 @@ func (m *Manager) resumeAgentWithMode(ctx context.Context, id domain.SessionID, 
 	}
 	if rec.MovedTo != nil {
 		return RestoreResult{}, errors.Errorf("resume agent %s: %w", id, ErrSessionMoved)
+	}
+	if rec.MoveStarted != "" && ctx.Value(automaticResumeKey{}) != nil {
+		return RestoreResult{}, errors.Errorf("resume agent %s: %w", id, ErrMovePending)
 	}
 	if err := m.endMoveHere(ctx, rec); err != nil {
 		return RestoreResult{}, errors.Errorf("resume agent %s: %w", id, err)
