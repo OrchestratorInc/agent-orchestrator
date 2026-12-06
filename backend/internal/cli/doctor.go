@@ -23,6 +23,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/registry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/tau"
+	scmgitlab "github.com/aoagents/agent-orchestrator/backend/internal/adapters/scm/gitlab"
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/tmuxbin"
@@ -69,6 +70,13 @@ const (
 	defaultDoctorGitHubRESTBase = "https://api.github.com"
 	defaultDoctorGitLabRESTBase = "https://gitlab.com/api/v4"
 )
+
+// defaultDoctorGitLabHostRESTBase derives a self-managed instance's API base
+// exactly as the SCM provider's clientForHost does, preserving any port in the
+// configured host (e.g. "gitlab.internal:8443").
+func defaultDoctorGitLabHostRESTBase(host string) string {
+	return "https://" + host + "/api/v4"
+}
 
 type harnessProbe struct {
 	Name                  string
@@ -333,7 +341,8 @@ func (c *commandContext) runDoctor(ctx context.Context) []doctorCheck {
 		check.pathOnly = check.notInstalled && !inventoryRead
 		checks = append(checks, check)
 	}
-	checks = append(checks, c.checkCodexLaunchFlags(ctx), c.checkGitHubToken(ctx), c.checkGitLabToken(ctx))
+	checks = append(checks, c.checkCodexLaunchFlags(ctx), c.checkGitHubToken(ctx))
+	checks = append(checks, c.checkGitLabTokens(ctx, cfg.GitLab)...)
 	return checks
 }
 
@@ -802,24 +811,121 @@ func (c *commandContext) githubToken(ctx context.Context) (token, source string,
 	return token, "gh", nil
 }
 
-func (c *commandContext) checkGitLabToken(ctx context.Context) doctorCheck {
-	token, source, err := c.gitlabToken(ctx)
-	if err != nil {
-		return doctorCheck{Level: doctorWarn, Section: doctorSectionGitLab, Name: "gitlab-token", Message: err.Error()}
+// gitlabProbe describes one GitLab instance doctor validates a token against.
+type gitlabProbe struct {
+	// name is the doctor check name: "gitlab-token" for the default instance,
+	// "gitlab-token:<host>" for an allowlisted self-managed host.
+	name string
+	// host is the self-managed host, empty for the default instance. It makes
+	// an unreachable self-managed instance a warning (it may simply be off-VPN)
+	// rather than a credential failure.
+	host string
+	// restBase is the API base the /user probe is issued against.
+	restBase string
+}
+
+// checkGitLabTokens probes every GitLab instance AO is configured to talk to,
+// not just gitlab.com. A self-managed deployment (AO_GITLAB_ALLOWED_HOSTS)
+// never reaches gitlab.com, so a gitlab.com-only probe reports a token verdict
+// about a host AO will never call.
+//
+// The default instance keeps its existing probe and token chain. Each
+// allowlisted host gets its own check, probing https://<host>/api/v4/user with
+// the AO_GITLAB_HOST_TOKENS override when present and the default token
+// otherwise. gitlab.com and www.gitlab.com collapse into the default check.
+func (c *commandContext) checkGitLabTokens(ctx context.Context, gitlabCfg config.GitLabConfig) []doctorCheck {
+	hosts := gitlabDoctorHosts(gitlabCfg.AllowedHosts)
+	hostTokens := gitlabDoctorHostTokens(gitlabCfg.HostTokens)
+
+	token, source, tokenErr := c.gitlabToken(ctx)
+
+	checks := make([]doctorCheck, 0, len(hosts)+1)
+	defaultProbe := gitlabProbe{name: "gitlab-token", restBase: c.deps.DoctorGitLabRESTBase}
+	if tokenErr != nil {
+		checks = append(checks, doctorCheck{Level: doctorWarn, Section: doctorSectionGitLab, Name: defaultProbe.name, Message: tokenErr.Error()})
+	} else {
+		checks = append(checks, c.checkGitLabToken(ctx, defaultProbe, token, source))
 	}
 
+	for _, host := range hosts {
+		probe := gitlabProbe{
+			name:     "gitlab-token:" + host,
+			host:     host,
+			restBase: c.deps.DoctorGitLabHostRESTBase(host),
+		}
+		if hostToken := strings.TrimSpace(hostTokens[host]); hostToken != "" {
+			checks = append(checks, c.checkGitLabToken(ctx, probe, hostToken, "AO_GITLAB_HOST_TOKENS"))
+			continue
+		}
+		if tokenErr != nil {
+			checks = append(checks, doctorCheck{Level: doctorWarn, Section: doctorSectionGitLab, Name: probe.name, Message: tokenErr.Error()})
+			continue
+		}
+		checks = append(checks, c.checkGitLabToken(ctx, probe, token, source))
+	}
+	return checks
+}
+
+// gitlabDoctorHosts normalizes and de-duplicates the configured allowlist,
+// preserving configuration order so doctor output is stable. The default
+// instance is dropped: it is always allowed and is covered by the default
+// check.
+func gitlabDoctorHosts(allowed []string) []string {
+	hosts := make([]string, 0, len(allowed))
+	seen := make(map[string]bool, len(allowed))
+	for _, raw := range allowed {
+		host := scmgitlab.NormalizeHost(raw)
+		if host == "" || seen[host] || scmgitlab.IsGitLabDotCom(host) {
+			continue
+		}
+		seen[host] = true
+		hosts = append(hosts, host)
+	}
+	return hosts
+}
+
+// gitlabDoctorHostTokens re-keys the configured per-host token overrides by
+// normalized host. config.Load stores the keys exactly as written in
+// AO_GITLAB_HOST_TOKENS, while the provider normalizes them before lookup;
+// doctor must match the provider or it validates a different credential than
+// the daemon uses. Entries with an empty token are dropped: doctor treats them
+// as "no override" and falls back to the default token.
+func gitlabDoctorHostTokens(hostTokens map[string]string) map[string]string {
+	normalized := make(map[string]string, len(hostTokens))
+	for host, token := range hostTokens {
+		host = scmgitlab.NormalizeHost(host)
+		if host == "" || strings.TrimSpace(token) == "" {
+			continue
+		}
+		normalized[host] = token
+	}
+	return normalized
+}
+
+// checkGitLabToken probes one GitLab instance described by probe, using the
+// already-selected token and its source.
+func (c *commandContext) checkGitLabToken(ctx context.Context, probe gitlabProbe, token, source string) doctorCheck {
+	name, restBase := probe.name, probe.restBase
 	reqCtx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, strings.TrimRight(c.deps.DoctorGitLabRESTBase, "/")+"/user", http.NoBody)
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, strings.TrimRight(restBase, "/")+"/user", http.NoBody)
 	if err != nil {
-		return doctorCheck{Level: doctorFail, Section: doctorSectionGitLab, Name: "gitlab-token", Message: err.Error()}
+		return doctorCheck{Level: doctorFail, Section: doctorSectionGitLab, Name: name, Message: err.Error()}
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", gitlabDoctorUserAgent)
-	req.Header.Set("PRIVATE-TOKEN", token)
+	// Bearer works for both OAuth2 tokens and personal access tokens, matching
+	// the SCM provider. PRIVATE-TOKEN only accepts personal access tokens.
+	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err := c.deps.HTTPClient.Do(req)
 	if err != nil {
-		return doctorCheck{Level: doctorFail, Section: doctorSectionGitLab, Name: "gitlab-token", Message: fmt.Sprintf("%s token validation failed: %v", source, err)}
+		// A self-managed instance is routinely unreachable from wherever the
+		// user happens to be (VPN down, split DNS). That says nothing about the
+		// credential, so it must not fail `ao doctor`.
+		if probe.host != "" {
+			return doctorCheck{Level: doctorWarn, Section: doctorSectionGitLab, Name: name, Message: fmt.Sprintf("%s token not validated: %s is unreachable from this machine (%v)", source, probe.host, err)}
+		}
+		return doctorCheck{Level: doctorFail, Section: doctorSectionGitLab, Name: name, Message: fmt.Sprintf("%s token validation failed: %v", source, err)}
 	}
 	defer func() {
 		_, _ = io.Copy(io.Discard, resp.Body)
@@ -827,23 +933,23 @@ func (c *commandContext) checkGitLabToken(ctx context.Context) doctorCheck {
 	}()
 
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		return doctorCheck{Level: doctorFail, Section: doctorSectionGitLab, Name: "gitlab-token", Message: fmt.Sprintf("%s token rejected by GitLab (HTTP %d)", source, resp.StatusCode)}
+		return doctorCheck{Level: doctorFail, Section: doctorSectionGitLab, Name: name, Message: fmt.Sprintf("%s token rejected by GitLab (HTTP %d)", source, resp.StatusCode)}
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return doctorCheck{Level: doctorWarn, Section: doctorSectionGitLab, Name: "gitlab-token", Message: fmt.Sprintf("%s token probe returned HTTP %d", source, resp.StatusCode)}
+		return doctorCheck{Level: doctorWarn, Section: doctorSectionGitLab, Name: name, Message: fmt.Sprintf("%s token probe returned HTTP %d", source, resp.StatusCode)}
 	}
 
 	var user struct {
 		Username string `json:"username"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&user); err != nil {
-		return doctorCheck{Level: doctorFail, Section: doctorSectionGitLab, Name: "gitlab-token", Message: fmt.Sprintf("%s token probe decode failed: %v", source, err)}
+		return doctorCheck{Level: doctorFail, Section: doctorSectionGitLab, Name: name, Message: fmt.Sprintf("%s token probe decode failed: %v", source, err)}
 	}
 	login := user.Username
 	if login == "" {
 		login = "unknown user"
 	}
-	return doctorCheck{Level: doctorPass, Section: doctorSectionGitLab, Name: "gitlab-token", Message: fmt.Sprintf("%s token valid for %s", source, login)}
+	return doctorCheck{Level: doctorPass, Section: doctorSectionGitLab, Name: name, Message: fmt.Sprintf("%s token valid for %s", source, login)}
 }
 
 func (c *commandContext) gitlabToken(ctx context.Context) (token, source string, err error) {
