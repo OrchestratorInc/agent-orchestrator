@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { CHAT_FAILURE_REASONS, chatFailureReason } from "./chat-failure-reason";
 import { ERROR_CODES } from "./ui-usage-registry";
