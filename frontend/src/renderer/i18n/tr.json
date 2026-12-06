@@ -918,6 +918,7 @@
 	"browser.verb.using": "tarayıcıyı kullanıyor",
 	"browser.verb.wait": "bekliyor",
 	"cloudCredential.anthropicLoginDescription": "Tarayıcıda Claude hesabınızla oturum açın. Bu bilgisayarda Claude Code oturumu açık değilse yerel oturumlar da bu girişi kullanır.",
+	"cloudCredential.apiKeyHelp": "<link/> adresinde bir anahtar oluşturun, ardından buraya yapıştırın.",
 	"cloudCredential.chatgptLoginDescription": "Tarayıcıda Codex aboneliğinizin bulunduğu ChatGPT hesabıyla oturum açın.",
 	"cloudCredential.googleLoginDescription": "Tarayıcıda Antigravity ile kullandığınız Google hesabıyla oturum açın.",
 	"cloudCredential.googleLoginUnavailable": "Bu sürümde Antigravity ile oturum açma kullanılamıyor.",

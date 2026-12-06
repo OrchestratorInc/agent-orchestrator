@@ -112,8 +112,8 @@ function CloudAccountRow({ account, busy, onMakeDefault, onSignInAgain, onRemove
 				{meta ? <p className="mt-0.5 truncate text-xs text-muted-foreground">{meta}</p> : null}
 			</div>
 			<div className="flex shrink-0 items-center gap-2">
-				{/* Any login can be signed in again, as the local CLI login row offers. */}
-				<Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onSignInAgain}>{t("settings.agentAccounts.signInAgain")}</Button>
+				{/* A signed-out login, or a subscription login that can be redone in the browser; a working key has nothing to sign in again. */}
+				{invalid || isCloudSubscriptionAccount(account) ? <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onSignInAgain}>{t("settings.agentAccounts.signInAgain")}</Button> : null}
 				{account.isDefault
 					? <span className="text-xs text-muted-foreground">{t("settings.agentAccounts.default")}</span>
 					: invalid ? null : <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onMakeDefault}>{t("settings.agentAccounts.makeDefault")}</Button>}

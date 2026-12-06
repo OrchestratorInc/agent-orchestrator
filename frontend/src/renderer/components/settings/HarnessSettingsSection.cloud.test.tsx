@@ -378,6 +378,17 @@ describe("Cloud harness tab", () => {
 		expect(within(opencode).queryByRole("heading", { name: "Installation" })).toBeNull();
 	});
 
+	it("says Cloud's version is being checked, not unavailable, while the versions load", async () => {
+		cloud.value = cloudHarnessVersions(undefined);
+		const { CloudHarnessContent } = await import("./harness/CloudHarnessContent");
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(<QueryClientProvider client={client}><TooltipProvider><CloudHarnessContent search="" /></TooltipProvider></QueryClientProvider>);
+
+		const codex = await openHarness("codex");
+		expect(within(codex).getByText("Checking…")).toBeInTheDocument();
+		expect(within(codex).queryByText("Version unavailable")).toBeNull();
+	});
+
 	it("labels the account row as the local tab does: a dot, how it is logged in, and Log in again", async () => {
 		providerConnections.value = [
 			{ id: "cl-1", provider: "claude-code", label: "default", validationState: "valid", config: { credentialType: "oauth_token" } },

@@ -561,6 +561,7 @@
 	"activity.waiting_input": "입력 필요",
 	"home.never": "없음",
 	"cloudCredential.anthropicLoginDescription": "브라우저에서 Claude 계정으로 로그인합니다. 이 기기에서 Claude Code에 로그인하지 않았다면 로컬 세션도 이 로그인을 사용합니다.",
+	"cloudCredential.apiKeyHelp": "<link/>에서 키를 만든 다음 여기에 붙여 넣으세요.",
 	"cloudCredential.chatgptLoginDescription": "Codex 구독이 있는 ChatGPT 계정으로 브라우저에서 로그인합니다.",
 	"cloudCredential.googleLoginDescription": "Antigravity에서 사용하는 Google 계정으로 브라우저에서 로그인합니다.",
 	"cloudCredential.googleLoginUnavailable": "이 빌드에서는 Antigravity 로그인을 사용할 수 없습니다.",

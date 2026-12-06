@@ -561,6 +561,7 @@
 	"activity.waiting_input": "Eingabe erforderlich",
 	"home.never": "Nie",
 	"cloudCredential.anthropicLoginDescription": "Melde dich im Browser mit deinem Claude-Konto an. Ist Claude Code auf diesem Rechner nicht angemeldet, nutzen lokale Sitzungen diese Anmeldung ebenfalls.",
+	"cloudCredential.apiKeyHelp": "Erstelle einen Schlüssel unter <link/> und füge ihn hier ein.",
 	"cloudCredential.chatgptLoginDescription": "Melde dich im Browser mit dem ChatGPT-Konto an, das dein Codex-Abo hat.",
 	"cloudCredential.googleLoginDescription": "Melde dich im Browser mit dem Google-Konto an, das du mit Antigravity nutzt.",
 	"cloudCredential.googleLoginUnavailable": "Die Antigravity-Anmeldung ist in dieser Version nicht verfügbar.",

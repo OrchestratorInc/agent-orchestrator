@@ -572,6 +572,7 @@
 	"activity.waiting_input": "Se necesita entrada",
 	"home.never": "Nunca",
 	"cloudCredential.anthropicLoginDescription": "Inicia sesión con tu cuenta de Claude en el navegador. Si Claude Code no tiene sesión iniciada en este equipo, las sesiones locales también usarán este inicio de sesión.",
+	"cloudCredential.apiKeyHelp": "Crea una clave en <link/> y pégala aquí.",
 	"cloudCredential.chatgptLoginDescription": "Inicia sesión en el navegador con la cuenta de ChatGPT que tiene tu suscripción a Codex.",
 	"cloudCredential.googleLoginDescription": "Inicia sesión en el navegador con la cuenta de Google que usas con Antigravity.",
 	"cloudCredential.googleLoginUnavailable": "El inicio de sesión de Antigravity no está disponible en esta versión.",

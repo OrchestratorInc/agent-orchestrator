@@ -51,12 +51,14 @@ describe("CloudAgentAccountsPanel", () => {
 		] });
 	});
 
-	it("heads the card Accounts, with refresh and add, and lets any account sign in again", async () => {
+	it("heads the card Accounts, with refresh and add, and offers signing in again only where it applies", async () => {
 		const user = userEvent.setup();
 		renderPanel();
 		await screen.findByText("work@example.com");
 		expect(screen.getByRole("heading", { name: "Accounts" })).toBeInTheDocument();
+		// A subscription login can be redone in the browser; a working key has nothing to sign in again.
 		expect(within(row("a-1")).getByRole("button", { name: "Sign in again" })).toBeInTheDocument();
+		expect(within(row("a-3")).queryByRole("button", { name: "Sign in again" })).toBeNull();
 		await user.click(screen.getByRole("button", { name: "Refresh" }));
 		await waitFor(() => expect(cloud.listAgentAccounts).toHaveBeenCalledTimes(2));
 	});

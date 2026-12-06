@@ -572,6 +572,7 @@
 	"activity.waiting_input": "Saisie requise",
 	"home.never": "Jamais",
 	"cloudCredential.anthropicLoginDescription": "Connectez-vous avec votre compte Claude dans le navigateur. Si Claude Code n'est pas connecté sur cette machine, les sessions locales utiliseront aussi cette connexion.",
+	"cloudCredential.apiKeyHelp": "Créez une clé sur <link/>, puis collez-la ici.",
 	"cloudCredential.chatgptLoginDescription": "Connectez-vous dans le navigateur avec le compte ChatGPT qui a votre abonnement Codex.",
 	"cloudCredential.googleLoginDescription": "Connectez-vous dans le navigateur avec le compte Google que vous utilisez avec Antigravity.",
 	"cloudCredential.googleLoginUnavailable": "La connexion à Antigravity n’est pas disponible dans cette version.",

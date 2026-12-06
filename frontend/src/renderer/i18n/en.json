@@ -918,6 +918,7 @@
 	"browser.verb.using": "using browser",
 	"browser.verb.wait": "waiting",
 	"cloudCredential.anthropicLoginDescription": "Sign in with your Claude account in the browser. If Claude Code isn't signed in on this machine, local sessions use this login too.",
+	"cloudCredential.apiKeyHelp": "Create a key at <link/>, then paste it here.",
 	"cloudCredential.chatgptLoginDescription": "Sign in in the browser with the ChatGPT account that has your Codex subscription.",
 	"cloudCredential.googleLoginDescription": "Sign in in the browser with the Google account you use with Antigravity.",
 	"cloudCredential.googleLoginUnavailable": "Antigravity sign-in is not available in this build.",

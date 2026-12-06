@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { ChevronDown, ExternalLink, KeyRound, LoaderCircle, UserRound } from "@/components/app-icons";
-import { useTranslation } from "react-i18next";
+import { Trans, useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -31,27 +31,31 @@ export type CloudHarness = (typeof CLOUD_AGENT_PROVIDERS)[number];
 type LoginMethod =
 	| { value: string; kind: "browser"; provider: "Anthropic" | "ChatGPT" | "Google" }
 	| { value: string; kind: "setupToken" }
-	| { value: string; kind: "apiKey"; provider: string };
+	| { value: string; kind: "apiKey"; provider: string; help: { site: string; url: string } };
+
+// Where each provider's API key is made, linked under its key field.
+const ANTHROPIC_KEY_HELP = { site: "console.anthropic.com", url: "https://console.anthropic.com/settings/keys" };
+const OPENAI_KEY_HELP = { site: "platform.openai.com", url: "https://platform.openai.com/api-keys" };
 
 const CLOUD_LOGIN_METHODS: Record<CloudHarness, readonly LoginMethod[]> = {
 	"claude-code": [
 		{ value: BROWSER_LOGIN, kind: "browser", provider: "Anthropic" },
 		{ value: "oauth_token", kind: "setupToken" },
-		{ value: "api_key", kind: "apiKey", provider: "Anthropic" },
+		{ value: "api_key", kind: "apiKey", provider: "Anthropic", help: ANTHROPIC_KEY_HELP },
 	],
 	codex: [
 		{ value: BROWSER_LOGIN, kind: "browser", provider: "ChatGPT" },
-		{ value: "api_key", kind: "apiKey", provider: "OpenAI" },
+		{ value: "api_key", kind: "apiKey", provider: "OpenAI", help: OPENAI_KEY_HELP },
 	],
 	cursor: [
-		{ value: "api_key", kind: "apiKey", provider: "Cursor" },
+		{ value: "api_key", kind: "apiKey", provider: "Cursor", help: { site: "cursor.com/dashboard", url: "https://cursor.com/dashboard?tab=integrations" } },
 	],
 	agy: [{ value: BROWSER_LOGIN, kind: "browser", provider: "Google" }],
 	opencode: [
-		{ value: "opencode_api_key", kind: "apiKey", provider: "OpenCode" },
-		{ value: "anthropic_api_key", kind: "apiKey", provider: "Anthropic" },
-		{ value: "openai_api_key", kind: "apiKey", provider: "OpenAI" },
-		{ value: "openrouter_api_key", kind: "apiKey", provider: "OpenRouter" },
+		{ value: "opencode_api_key", kind: "apiKey", provider: "OpenCode", help: { site: "opencode.ai/auth", url: "https://opencode.ai/auth" } },
+		{ value: "anthropic_api_key", kind: "apiKey", provider: "Anthropic", help: ANTHROPIC_KEY_HELP },
+		{ value: "openai_api_key", kind: "apiKey", provider: "OpenAI", help: OPENAI_KEY_HELP },
+		{ value: "openrouter_api_key", kind: "apiKey", provider: "OpenRouter", help: { site: "openrouter.ai/keys", url: "https://openrouter.ai/keys" } },
 	],
 };
 
@@ -267,6 +271,11 @@ export function CloudHarnessLoginPanel({ agent, account, onClose, onPendingChang
 			<p className={cn(hintClass, "pl-5.5")}>{browserHint}</p>
 		</div> : <form className="space-y-3" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
 			{agent === "agy" && agyLoginAvailable === false ? <p className={hintClass}>{t("cloudCredential.googleLoginUnavailable")}</p> : null}
+			{/* Antigravity offers its sign-in only once this build says it has one. */}
+			{agent === "agy" && agyLoginAvailable === null ? <p role="status" className={cn(hintClass, "flex items-center gap-2")}>
+				<LoaderCircle className="size-3.5 shrink-0 animate-spin" aria-hidden="true" />
+				{t("settings.harness.cloud.loading")}
+			</p> : null}
 			<fieldset disabled={busy} className="space-y-3">
 				<legend className="sr-only">{t("settings.harness.loginUi.method")}</legend>
 				{methodGroups.map((group) => <div key={group.id} className="space-y-1.5">
@@ -295,6 +304,14 @@ export function CloudHarnessLoginPanel({ agent, account, onClose, onPendingChang
 											{t("settings.harness.loginUi.save")}
 										</Button>
 									</div>
+									{/* How to get one: the local panel's setup-token hint, or the page where the key is made. */}
+									{method.kind === "setupToken" ? <p className={cn(hintClass, "col-start-2")}>{t("settings.harness.loginUi.hints.setup_token")}</p> : null}
+									{method.kind === "apiKey" ? <p className={cn(hintClass, "col-start-2")}>
+										<Trans
+											i18nKey="cloudCredential.apiKeyHelp"
+											components={{ link: <Button type="button" variant="link" className="text-settings-label" onClick={() => void aoBridge.app.openExternal(method.help.url)}>{method.help.site}</Button> }}
+										/>
+									</p> : null}
 									{/* As the local key form: a Claude API key bills the API account, not the subscription. */}
 									{agent === "claude-code" && method.kind === "apiKey" ? <KeyWarning className="col-start-2">{t("settings.agentAccounts.apiKeyBilling")}</KeyWarning> : null}
 									{error ? <p role="alert" className="col-start-2 text-xs leading-4 text-error">{error}</p> : null}

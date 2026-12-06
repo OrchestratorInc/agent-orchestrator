@@ -942,6 +942,7 @@
 	"browser.verb.using": "использует браузер",
 	"browser.verb.wait": "ожидает",
 	"cloudCredential.anthropicLoginDescription": "Войдите в аккаунт Claude через браузер. Если вход в Claude Code на этом компьютере не выполнен, локальные сессии тоже будут использовать этот аккаунт.",
+	"cloudCredential.apiKeyHelp": "Создайте ключ на <link/>, затем вставьте его здесь.",
 	"cloudCredential.chatgptLoginDescription": "Войдите через браузер в аккаунт ChatGPT с подпиской Codex.",
 	"cloudCredential.googleLoginDescription": "Войдите через браузер в аккаунт Google, который вы используете в Antigravity.",
 	"cloudCredential.googleLoginUnavailable": "В этой сборке вход в Antigravity недоступен.",

@@ -131,7 +131,7 @@ function CloudHarnessPages({ connections, focusAgentId, onDetailChange, orgId, s
 	const accountTab = (agentId: CloudHarness) => <div className="flex flex-col gap-6">
 		{selectedVersioned ? <HarnessDetailGroup title={t("settings.harness.installation")}>
 			<HarnessDetailRow label={t("settings.harness.installedVersion")}>
-				<span className="break-all font-mono text-xs text-settings-label">{selectedVersion ? versionLabel(selectedVersion) : t("settings.harness.versionUnavailable")}</span>
+				<span className="break-all font-mono text-xs text-settings-label">{selectedVersion ? versionLabel(selectedVersion) : versions.isPending ? t("settings.harness.cloud.loading") : t("settings.harness.versionUnavailable")}</span>
 			</HarnessDetailRow>
 		</HarnessDetailGroup> : null}
 		{/* With accounts the list logs in: it opens on adding one while there is none. */}

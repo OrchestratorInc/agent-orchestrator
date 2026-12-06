@@ -97,8 +97,11 @@ describe("CloudHarnessLoginPanel", () => {
 		bridgeMocks.connectProviderAuth.mockResolvedValue(undefined);
 		const user = userEvent.setup();
 		const { onClose } = renderPanel("agy");
+		// While the build is asked, the panel says it is checking instead of standing empty.
+		expect(screen.getByRole("status")).toHaveTextContent("Checking…");
 		expect(screen.queryByRole("button", { name: "Log in with Google" })).toBeNull();
 		await user.click(await screen.findByRole("button", { name: "Log in with Google" }));
+		expect(screen.queryByText("Checking…")).toBeNull();
 		expect(bridgeMocks.connectProviderAuth).toHaveBeenCalledWith({
 			baseUrl: "https://cloud.example.test", provider: "agy", persistLocalClaudeToken: false,
 		});
@@ -191,25 +194,25 @@ describe("CloudHarnessLoginPanel", () => {
 		expect(await screen.findByRole("alert")).toHaveTextContent("Claude sign-in did not complete.");
 	});
 
-	it("takes a setup token as the local key form does, with no steps to follow", async () => {
+	it("takes a setup token as the local key form does, with the local hint for getting one", async () => {
 		const user = userEvent.setup();
 		renderPanel();
 		await user.click(screen.getByRole("button", { name: "Setup token" }));
 
 		expect(screen.getByLabelText("Setup token")).toHaveAttribute("placeholder", "sk-ant-oat01-…");
-		expect(screen.queryByText("claude setup-token")).toBeNull();
-		expect(screen.queryByRole("list")).toBeNull();
+		expect(screen.getByText("Paste a token from claude setup-token.")).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Log in with Anthropic" })).toBeInTheDocument();
 	});
 
-	it("takes an API key as the local key form does: the key's shape, no link, and the billing note for Claude", async () => {
+	it("takes an API key as the local key form does, linking the page where the key is made", async () => {
 		const user = userEvent.setup();
 		renderPanel("codex");
 		await user.click(screen.getByRole("button", { name: "OpenAI API key" }));
 		expect(screen.getByLabelText("API key")).toHaveAttribute("placeholder", "sk-…");
-		expect(screen.queryByText(/then paste it here/)).toBeNull();
-		expect(screen.queryByRole("button", { name: "platform.openai.com" })).toBeNull();
+		expect(screen.getByText(/then paste it here/)).toBeInTheDocument();
 		expect(screen.queryByText(/billed per token/)).toBeNull();
+		await user.click(screen.getByRole("button", { name: "platform.openai.com" }));
+		expect(bridgeMocks.openExternal).toHaveBeenCalledWith("https://platform.openai.com/api-keys");
 	});
 
 	it("warns that a Claude API key bills the API account", async () => {
