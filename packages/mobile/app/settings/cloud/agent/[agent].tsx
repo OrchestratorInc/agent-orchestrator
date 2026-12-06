@@ -55,6 +55,7 @@ import { Button, EmptyState } from "../../../../lib/ui";
 import { useGlassBarInset } from "../../../../lib/useHeaderOverlap";
 import { useToast } from "../../../../lib/useToast";
 import { requestBuffered } from "../../../../lib/request";
+import { AoError } from "../../../../../shared/telemetry/ao-error";
 
 export { RouteErrorBoundary as ErrorBoundary } from "../../../../lib/RouteErrorBoundary";
 
@@ -352,7 +353,7 @@ export default function CloudAgentScreen() {
 					secretValue = await exchangeClaudeCode(login, code, loginDeps);
 				} else if (agent === "agy") {
 					const clientSecret = agyClientSecret();
-					if (!clientSecret) throw new Error("This build can't sign in with Google. Connect AGY from Orchestrator on your computer.");
+					if (!clientSecret) throw new AoError("AGY_SIGNIN_UNAVAILABLE", "This build can't sign in with Google. Connect AGY from Orchestrator on your computer.");
 					const login = await startAgyLogin(loginDeps, agyLoopbackRedirect(session.port));
 					stillWanted();
 					const code = await (session as BrowserSignIn<AgyLogin>).run(login, { onReturnWithoutCallback: offerCode(login.authorizeUrl) });
