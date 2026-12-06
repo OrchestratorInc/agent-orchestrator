@@ -87,7 +87,37 @@ func (i followUpItem) due(now time.Time) bool {
 
 // conflictToRaise is a merge conflict on a head the agent was never told about.
 type conflictToRaise struct {
-	prURL, key, sig, msg string
+	prURL, head, key, sig, msg string
+}
+
+// stackParents holds, per repository, the source branches of the open PRs
+// live sessions own: a PR that targets one is stacked on an open parent,
+// whoever owns it, and reports conflicts against it until the parent lands.
+type stackParents map[string]map[string]bool
+
+func repoKey(host, repo string) string {
+	return strings.ToLower(host) + "|" + strings.ToLower(repo)
+}
+
+func newStackParents(prs map[domain.SessionID][]domain.PullRequest) stackParents {
+	parents := stackParents{}
+	for _, list := range prs {
+		for _, pr := range list {
+			if pr.Merged || pr.Closed || pr.SourceBranch == "" || pr.SourceBranch == pr.TargetBranch || pr.HeadFromFork || pr.HeadIsDefaultBranch {
+				continue
+			}
+			key := repoKey(pr.Host, pr.Repo)
+			if parents[key] == nil {
+				parents[key] = map[string]bool{}
+			}
+			parents[key][pr.SourceBranch] = true
+		}
+	}
+	return parents
+}
+
+func (p stackParents) stacked(pr domain.PullRequest) bool {
+	return pr.TargetBranch != "" && p[repoKey(pr.Host, pr.Repo)][pr.TargetBranch]
 }
 
 // SweepPRFollowUps picks up the open work on each live session's open,
@@ -111,25 +141,33 @@ func (m *Manager) SweepPRFollowUps(ctx context.Context, resume func(context.Cont
 		return fmt.Errorf("sweep pr follow-ups: list sessions: %w", err)
 	}
 	var errs []error
+	live := make([]domain.SessionRecord, 0, len(recs))
+	prs := map[domain.SessionID][]domain.PullRequest{}
 	for _, rec := range recs {
 		if rec.IsTerminated || rec.IsTaskPreparation {
 			continue
 		}
-		if err := m.followUpSession(ctx, rec, resume); err != nil {
+		listed, err := m.store.ListPRsBySession(ctx, rec.ID)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("sweep pr follow-ups %s: %w", rec.ID, err))
+			continue
+		}
+		live = append(live, rec)
+		prs[rec.ID] = listed
+	}
+	parents := newStackParents(prs)
+	for _, rec := range live {
+		if err := m.followUpSession(ctx, rec, prs[rec.ID], parents, resume); err != nil {
 			errs = append(errs, fmt.Errorf("sweep pr follow-ups %s: %w", rec.ID, err))
 		}
 	}
 	return errors.Join(errs...)
 }
 
-func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord, resume func(context.Context, domain.SessionID) error) error {
+func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord, listed []domain.PullRequest, parents stackParents, resume func(context.Context, domain.SessionID) error) error {
 	switch rec.Activity.State {
 	case domain.ActivityActive, domain.ActivityWaitingInput, domain.ActivityBlocked:
 		return nil
-	}
-	listed, err := m.store.ListPRsBySession(ctx, rec.ID)
-	if err != nil {
-		return err
 	}
 	now := m.clock()
 	var conflicts []conflictToRaise
@@ -147,7 +185,7 @@ func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord,
 		if !found {
 			continue
 		}
-		conflict, open, err := m.prOpenWork(ctx, rec, pr)
+		conflict, open, err := m.prOpenWork(ctx, rec, pr, parents)
 		if err != nil {
 			return err
 		}
@@ -169,9 +207,16 @@ func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord,
 		return nil
 	}
 	if rec.Activity.State == domain.ActivityExited {
-		sort.Strings(heads)
-		if resume == nil || !m.followUpResumes.take(rec.ID, strings.Join(heads, ",")) {
+		// A move to AO Cloud that is still pending is a person's to finish or
+		// roll back; starting the agent here would end it.
+		if resume == nil || rec.MoveStarted != "" {
 			return nil
+		}
+		sort.Strings(heads)
+		if !m.followUpResumes.take(rec.ID, strings.Join(heads, ",")) {
+			// The agent does not stay up, so a person has to look: recorded as
+			// follow-ups that ran out, which puts the card in Needs attention.
+			return m.exhaustFollowUps(ctx, conflicts, due)
 		}
 		return resume(ctx, rec.ID)
 	}
@@ -194,29 +239,31 @@ func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord,
 
 // prOpenWork lists a PR's open work: a merge conflict never raised on its
 // head, and the items AO may remind the agent about.
-func (m *Manager) prOpenWork(ctx context.Context, rec domain.SessionRecord, pr domain.PullRequest) (*conflictToRaise, []followUpItem, error) {
+func (m *Manager) prOpenWork(ctx context.Context, rec domain.SessionRecord, pr domain.PullRequest, parents stackParents) (*conflictToRaise, []followUpItem, error) {
 	if err := m.loadPRNudges(ctx, pr.URL); err != nil {
+		return nil, nil, err
+	}
+	if err := m.retryUnpersistedNudges(ctx, pr.URL); err != nil {
 		return nil, nil, err
 	}
 	ident := prIdentity(ports.PRObservation{URL: pr.URL, Number: pr.Number, Title: pr.Title, SourceBranch: pr.SourceBranch, TargetBranch: pr.TargetBranch})
 	var conflict *conflictToRaise
 	var items []followUpItem
-	if pr.AutoInjectCI && pr.Mergeability == domain.MergeConflicting {
-		blocked, err := m.prBlockedByOpenParent(ctx, rec.ID, pr.URL)
-		if err != nil {
-			return nil, nil, err
-		}
-		if !blocked {
-			key, sig := mergeConflictKey(pr.URL), mergeConflictSignature(domain.MergeConflicting, pr.HeadSHA)
-			if m.seenSig(key) != sig {
-				conflict = &conflictToRaise{prURL: pr.URL, key: key, sig: sig, msg: mergeConflictMessage(ident, pr.URL)}
-			} else {
-				item, err := m.followUpItemFor(ctx, pr, key, sig, "Merge conflicts with the base branch: rebase onto it and resolve them.", true, time.Time{}, "")
-				if err != nil {
-					return nil, nil, err
-				}
-				items = append(items, item)
+	// Only the bottom of a stack: a PR stacked on an open parent, whichever
+	// session owns that parent, conflicts with it until the parent lands.
+	if pr.AutoInjectCI && pr.Mergeability == domain.MergeConflicting && !parents.stacked(pr) {
+		key, sig := mergeConflictKey(pr.URL), mergeConflictSignature(domain.MergeConflicting, pr.HeadSHA)
+		switch {
+		case m.followUpsRanOut(key, pr.HeadSHA):
+			// Left to a person on this head.
+		case m.seenSig(key) != sig:
+			conflict = &conflictToRaise{prURL: pr.URL, head: pr.HeadSHA, key: key, sig: sig, msg: mergeConflictMessage(ident, pr.URL)}
+		default:
+			item, err := m.followUpItemFor(ctx, pr, key, sig, "Merge conflicts with the base branch: rebase onto it and resolve them.", true, time.Time{}, "")
+			if err != nil {
+				return nil, nil, err
 			}
+			items = append(items, item)
 		}
 	}
 	if pr.AutoInjectCI && pr.CI == domain.CIFailing {
@@ -484,6 +531,55 @@ func (m *Manager) loadPRNudges(ctx context.Context, prURL string) error {
 	}
 	m.react.loaded[prURL] = true
 	return nil
+}
+
+// retryUnpersistedNudges writes again a PR's nudge record whose last write
+// failed. The nudge itself was sent and is not sent again; without this the
+// record (when a conflict was raised, follow-up counts) would stay missing on
+// disk until some other nudge on the PR happened to write it.
+func (m *Manager) retryUnpersistedNudges(ctx context.Context, prURL string) error {
+	m.react.mu.Lock()
+	defer m.react.mu.Unlock()
+	if !m.react.unpersisted[prURL] {
+		return nil
+	}
+	return m.persistPRSignaturesLocked(ctx, prURL)
+}
+
+// followUpsRanOut reports an item AO stopped following up on head.
+func (m *Manager) followUpsRanOut(key, head string) bool {
+	m.react.mu.Lock()
+	defer m.react.mu.Unlock()
+	followUp := m.react.followUps[key]
+	return head != "" && followUp.Head == head && followUp.Count >= domain.PRFollowUpLimit
+}
+
+// exhaustFollowUps records the work of an agent that does not stay up as
+// followed up as often as AO will on its current heads, so the board asks a
+// person to look and the sweep stops starting the agent for it.
+func (m *Manager) exhaustFollowUps(ctx context.Context, conflicts []conflictToRaise, due []followUpItem) error {
+	now := m.clock().UTC()
+	m.react.mu.Lock()
+	defer m.react.mu.Unlock()
+	prURLs := map[string]bool{}
+	mark := func(prURL, key, head string) {
+		if followUp := m.react.followUps[key]; followUp.Head == head && followUp.Count >= domain.PRFollowUpLimit {
+			return
+		}
+		m.react.followUps[key] = domain.FollowUp{Head: head, Count: domain.PRFollowUpLimit, At: now}
+		prURLs[prURL] = true
+	}
+	for _, c := range conflicts {
+		mark(c.prURL, c.key, c.head)
+	}
+	for _, item := range due {
+		mark(item.pr.URL, item.key, item.pr.HeadSHA)
+	}
+	var errs []error
+	for prURL := range prURLs {
+		errs = append(errs, m.persistPRSignaturesLocked(ctx, prURL))
+	}
+	return errors.Join(errs...)
 }
 
 func (m *Manager) seenSig(key string) string {
