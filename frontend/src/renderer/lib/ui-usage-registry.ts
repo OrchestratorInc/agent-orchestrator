@@ -22,7 +22,7 @@ export const UI_CONTROLS = [
 	"sidebar.project_row",
 	"sidebar.project_toggle",
 	"sidebar.project_new_session",
-	"sidebar.project_board",
+	"sidebar.project_graph",
 	"sidebar.project_orchestrator",
 	"sidebar.project_menu",
 	"sidebar.project_unpin",
