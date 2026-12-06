@@ -7,6 +7,7 @@ import { nativeImage, type NativeImage } from "electron";
 const GLYPH_H_2X = 40;
 const ICON_TEXT_GAP_2X = 4; // 2pt spacing between the icon and the count
 const VERTICAL_SHIFT_2X = 2; // 1pt downward shift so digits align optically with the icon
+const QUESTION_MARK_GAP_2X = 4; // 2pt after "?" so it does not sit against the digit
 
 type GlyphData = { width: number; b64: string };
 
@@ -71,12 +72,14 @@ function getGlyph2x(ch: string): { width: number; alpha: Uint8Array } | null {
 }
 
 function renderLabel2x(label: string, height2x: number): { width: number; alpha: Uint8Array } {
-	const glyphs = [...label].map(getGlyph2x).filter((g): g is { width: number; alpha: Uint8Array } => g !== null);
+	const glyphs = [...label]
+		.map((ch) => ({ ch, glyph: getGlyph2x(ch) }))
+		.filter((entry): entry is { ch: string; glyph: { width: number; alpha: Uint8Array } } => entry.glyph !== null);
 	if (glyphs.length === 0) return { width: 0, alpha: new Uint8Array(0) };
-	const width = glyphs.reduce((sum, g) => sum + g.width, 0);
+	const width = glyphs.reduce((sum, { ch, glyph }) => sum + glyph.width + (ch === "?" ? QUESTION_MARK_GAP_2X : 0), 0);
 	const alpha = new Uint8Array(width * height2x);
 	let cursorX = 0;
-	for (const glyph of glyphs) {
+	for (const { ch, glyph } of glyphs) {
 		for (let gy = 0; gy < GLYPH_H_2X; gy++) {
 			const dy = gy + VERTICAL_SHIFT_2X;
 			if (dy < 0 || dy >= height2x) continue;
@@ -85,22 +88,20 @@ function renderLabel2x(label: string, height2x: number): { width: number; alpha:
 				if (a > 0) alpha[dy * width + cursorX + gx] = a;
 			}
 		}
-		cursorX += glyph.width;
+		cursorX += glyph.width + (ch === "?" ? QUESTION_MARK_GAP_2X : 0);
 	}
 	return { width, alpha };
 }
 
 function downsampleAlpha2xTo1x(alpha2x: Uint8Array, w2: number, w1: number, h1: number): Uint8Array {
+	const h2 = h1 * 2;
+	const at = (y: number, x: number): number => (y < h2 && x < w2 ? (alpha2x[y * w2 + x] ?? 0) : 0);
 	const out = new Uint8Array(w1 * h1);
 	for (let y = 0; y < h1; y++) {
 		const y2 = y * 2;
 		for (let x = 0; x < w1; x++) {
 			const x2 = x * 2;
-			const sum =
-				(alpha2x[y2 * w2 + x2] ?? 0) +
-				(alpha2x[y2 * w2 + x2 + 1] ?? 0) +
-				(alpha2x[(y2 + 1) * w2 + x2] ?? 0) +
-				(alpha2x[(y2 + 1) * w2 + x2 + 1] ?? 0);
+			const sum = at(y2, x2) + at(y2, x2 + 1) + at(y2 + 1, x2) + at(y2 + 1, x2 + 1);
 			out[y * w1 + x] = Math.round(sum / 4);
 		}
 	}

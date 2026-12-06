@@ -89,12 +89,15 @@ export function createTrayController(options: TrayControllerOptions): TrayContro
 
 	const render = () => {
 		const count = sessions.length;
-		// A compact drawn cup stays legible without relying on font glyph sizing.
 		const baseIcon = lastAwake ? awakeIcon : icon;
-		const badgeLabel = [lastAwake && awake === null ? "?" : "", count > 0 ? String(count) : ""].filter(Boolean).join("");
-		const renderedIcon = buildTrayIconWithLabel(baseIcon, badgeLabel);
+		const badgeLabel = [lastAwake && awake === null ? "?" : "", count > 0 ? String(count) : ""].filter(Boolean).join(" ");
+		// The drawn badge uses pre-rasterized SF Pro glyphs so it aligns with the
+		// icon; keep the text title when a screen reader is active, because that
+		// title is what VoiceOver reads.
+		const accessibleText = app.isAccessibilitySupportEnabled?.() === true;
+		const renderedIcon = accessibleText ? baseIcon : buildTrayIconWithLabel(baseIcon, badgeLabel);
 		tray.setImage(renderedIcon);
-		tray.setTitle(renderedIcon === baseIcon ? badgeLabel : "");
+		tray.setTitle(accessibleText || renderedIcon === baseIcon ? badgeLabel : "");
 		const awakeLabel = awake === true ? t("tray.awakeActive") : awake === null && lastAwake ? t("tray.awakeUnknown") : "";
 		tray.setToolTip([count > 0 ? tPlural("tray.attentionTooltip", count) : "Orchestrator", awakeLabel].filter(Boolean).join(" — "));
 
