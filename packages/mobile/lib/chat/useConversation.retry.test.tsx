@@ -412,11 +412,27 @@ it("clears the error it raised for unanswered reads once the board loses the mac
 	await act(async () => { await conversation.refresh(); });
 	await act(async () => { await vi.advanceTimersByTimeAsync(QUIET_READ_RETRY_MS * (QUIET_READ_FAILURES_BEFORE_ERROR - 1)); });
 	expect(conversation.error).toBeTruthy();
+	const readsBefore = request.mock.calls.length;
 	boardHearsMachine = false;
 	await act(async () => renderer!.update(<QuietHarness />));
-	await act(async () => { await vi.advanceTimersByTimeAsync(QUIET_READ_RETRY_MS); });
+	// At the change itself, not at the next read up to QUIET_READ_RETRY_MS later.
+	expect(request.mock.calls.length).toBe(readsBefore);
 	expect(conversation.error).toBeUndefined();
 	expect(conversation.errorUnreachable).toBe(false);
+});
+
+// With nothing shown the error drives the full-screen offline states: the
+// board losing the machine must not clear it.
+it("keeps a first load the machine did not answer marked when the board loses the machine", async () => {
+	request.mockImplementation(async () => { throw new UnreachableError("offline"); });
+	let answering = true;
+	function Fresh() { conversation = useMobileConversation(config, "qa-host", "never-shown-quiet", { quietUnanswered: { machineAnswering: answering } }); return null; }
+	await act(async () => { renderer = create(<Fresh />); });
+	expect(conversation.errorUnreachable).toBe(true);
+	answering = false;
+	await act(async () => renderer!.update(<Fresh />));
+	expect(conversation.error).toBeTruthy();
+	expect(conversation.errorUnreachable).toBe(true);
 });
 
 it("stays quiet through any number of unanswered reads while the board has lost the machine too", async () => {

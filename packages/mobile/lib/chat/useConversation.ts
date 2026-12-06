@@ -464,6 +464,17 @@ export function useMobileConversation(
 	}, [cacheKey, cfg, options?.reviewId, refreshQueue, scheduleQuietRetry, sessionId]);
 	refreshRef.current = refresh;
 
+	// The board loses the machine after unanswered reads raised the error: its
+	// status line says so from then, so the error goes at once, not at the next
+	// read. With nothing shown it stays: the full-screen offline states need it.
+	const machineAnswering = options?.quietUnanswered?.machineAnswering;
+	useEffect(() => {
+		if (machineAnswering !== false || !errorUnreachableRef.current) return;
+		if (newestPages.current.length === 0 && savedPage.current === undefined) return;
+		setError(undefined);
+		setErrorUnreachable(false);
+	}, [machineAnswering, setErrorUnreachable]);
+
 	// A read that changed the pages is on screen once this runs: what it took
 	// from the read's answer to here paces the reads after it.
 	useEffect(() => {
