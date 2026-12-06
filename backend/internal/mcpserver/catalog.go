@@ -302,18 +302,20 @@ func sessionSummary(session map[string]any) map[string]any {
 
 func fitTurnErrors(page map[string]any) {
 	sessions, _ := page["sessions"].([]any)
-	full := map[int]string{}
-	for i, session := range sessions {
-		if text, ok := session.(map[string]any)["lastTurnError"].(string); ok {
-			full[i] = text
+	var failed []map[string]any
+	var full []string
+	for _, item := range sessions {
+		session, _ := item.(map[string]any)
+		if text, ok := session["lastTurnError"].(string); ok {
+			failed, full = append(failed, session), append(full, text)
 		}
 	}
-	for limit := 512; len(full) > 0 && limit >= 32; limit /= 2 {
+	for limit := 512; len(failed) > 0 && limit >= 32; limit /= 2 {
 		if encoded, err := encodeResult(page); err != nil || len(encoded) <= maxToolResultChars {
 			return
 		}
-		for i, text := range full {
-			sessions[i].(map[string]any)["lastTurnError"] = clip(text, limit)
+		for i, session := range failed {
+			session["lastTurnError"] = clip(full[i], limit)
 		}
 	}
 }
