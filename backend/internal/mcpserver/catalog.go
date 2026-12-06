@@ -300,32 +300,6 @@ func sessionSummary(session map[string]any) map[string]any {
 	return out
 }
 
-func fitTurnErrors(page map[string]any) {
-	sessions, _ := page["sessions"].([]any)
-	var failed []map[string]any
-	var full []string
-	for _, item := range sessions {
-		session, _ := item.(map[string]any)
-		if text, ok := session["lastTurnError"].(string); ok {
-			failed, full = append(failed, session), append(full, text)
-		}
-	}
-	fits := func() bool {
-		encoded, err := encodeResult(page)
-		return err != nil || len(encoded) <= maxToolResultChars
-	}
-	for limit := 512; len(failed) > 0 && limit >= 32 && !fits(); limit /= 2 {
-		for i, session := range failed {
-			session["lastTurnError"] = clip(full[i], limit)
-		}
-	}
-	if len(failed) > 0 && !fits() {
-		for _, session := range failed {
-			delete(session, "lastTurnError")
-		}
-	}
-}
-
 func clip(text string, limit int) string {
 	if len(text) <= limit {
 		return text
@@ -496,7 +470,6 @@ var catalog = []catalogTool{
 			pick: func(m map[string]any) any {
 				out := keep(m, "nextCursor", "total")
 				out["sessions"] = each(m["sessions"], sessionSummary)
-				fitTurnErrors(out)
 				return out
 			}}),
 	routed("session_get", "Get a session", "Returns one session's status, activity, agent, model and branch.", false,
