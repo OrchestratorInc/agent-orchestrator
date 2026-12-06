@@ -60,6 +60,11 @@ describe("login field finder", () => {
     expect(runFind()).toEqual({ username: 0 });
   });
 
+  it("takes no username from a newsletter form with no sign-in evidence", () => {
+    document.body.innerHTML = `<form><input type="email" name="news"><button>Subscribe</button></form>`;
+    expect(runFind()).toEqual({});
+  });
+
   it("takes no username from a page with only a search box or an ambiguous pair", () => {
     document.body.innerHTML = `<input type="search" name="q"><input type="text" name="city">`;
     expect(runFind()).toEqual({});
@@ -85,7 +90,7 @@ describe("login field finder", () => {
     });
 
     it("submits through the form's own submit button, keeping it as the submitter", () => {
-      document.body.innerHTML = `<form><input type="email" name="e"><button name="step" value="identifier">Weiter</button></form>`;
+      document.body.innerHTML = `<form><input type="email" name="e" autocomplete="username"><button name="step" value="identifier">Weiter</button></form>`;
       let submitter: Element | null = null;
       let step: FormDataEntryValue | null = null;
       const form = document.querySelector("form")!;
@@ -99,6 +104,15 @@ describe("login field finder", () => {
       expect(step).toBe("identifier");
     });
 
+    it("never submits a form that may not be a sign-in through its only button", () => {
+      // Found via a Next button elsewhere on the page; this form is a newsletter.
+      document.body.innerHTML = `<form><input type="email" name="news"><button>Subscribe</button></form><button type="button">Next</button>`;
+      const submitted = vi.fn((e: Event) => e.preventDefault());
+      document.querySelector("form")!.addEventListener("submit", submitted);
+      expect(advance()).toBe(false);
+      expect(submitted).not.toHaveBeenCalled();
+    });
+
     it("refuses a form with two Next buttons or only unrelated buttons", () => {
       const submitted = vi.fn((e: Event) => e.preventDefault());
       document.body.innerHTML = `<form><input type="email" name="e"><button>Next</button><button type="button">Next</button></form>`;
@@ -110,8 +124,8 @@ describe("login field finder", () => {
       expect(submitted).not.toHaveBeenCalled();
     });
 
-    it("submits a form with no buttons at all", () => {
-      document.body.innerHTML = `<form><input type="email" name="e"></form>`;
+    it("submits a sign-in form with no buttons at all", () => {
+      document.body.innerHTML = `<form><input type="email" name="e" autocomplete="username"></form>`;
       const submitted = vi.fn((e: Event) => e.preventDefault());
       document.querySelector("form")!.addEventListener("submit", submitted);
       expect(advance()).toBe(true);

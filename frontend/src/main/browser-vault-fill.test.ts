@@ -39,6 +39,10 @@ type FakeFrame = {
   throwsIn?: string;
   // What the page becomes once login submits a username-only first step.
   afterAdvance?: Partial<FakeFrame>;
+  // How many times login pressed this page's Next.
+  advances?: number;
+  // Runs when text goes in (a page that reveals the password as you type).
+  onInsert?: (frame: FakeFrame) => void;
 };
 
 function fakeCdp(frames: FakeFrame[]) {
@@ -98,6 +102,7 @@ function fakeCdp(frames: FakeFrame[]) {
           return { result: { value: roles } };
         }
         if (expression.includes("ao-vault:advance")) {
+          frame.advances = (frame.advances ?? 0) + 1;
           if (frame.afterAdvance) Object.assign(frame, frame.afterAdvance, { afterAdvance: undefined, focused: undefined });
           return { result: { value: true } };
         }
@@ -111,6 +116,7 @@ function fakeCdp(frames: FakeFrame[]) {
       }
       if (method === "Input.insertText") {
         inserted.push(String(params.text));
+        frames[0].onInsert?.(frames[0]);
         return {};
       }
       return {};
@@ -497,7 +503,14 @@ describe("credential filler", () => {
       afterAdvance,
     });
     const passwordStep = { fields: [{ tag: "INPUT", type: "password", role: "password" as const }] };
-    const filler = () => createCredentialFiller({ store, sleep: async () => undefined });
+    // A fake clock: each poll's sleep moves time on, so the 10 s wait ends.
+    let clock = 0;
+    let sleeps = 0;
+    const filler = () => {
+      clock = 0;
+      sleeps = 0;
+      return createCredentialFiller({ store, now: () => clock, sleep: async (ms) => void ((clock += ms), sleeps++) });
+    };
 
     it("fills the username, advances, and fills the password that appears without navigation", async () => {
       const t = target([step1(passwordStep)]);
@@ -520,11 +533,35 @@ describe("credential filler", () => {
       expect(t.inserted).toEqual(["alice"]);
     });
 
-    it("reports the username step when no password field appears", async () => {
+    it("reports the username step when no password field appears, within the wait", async () => {
       const t = target([step1(undefined)]);
       const result = await filler().login(t, {});
       expect(t.inserted).toEqual(["alice"]);
       expect(result).toMatchObject({ filled: ["username"], advanced: true, awaiting: "password" });
+      expect(clock).toBe(10_000);
+      expect(sleeps).toBe(40);
+    });
+
+    it("fills a password that typing the username revealed, without pressing the page's button", async () => {
+      const frame = step1(passwordStep);
+      frame.onInsert = (f) => {
+        if (f.fields!.length === 1) f.fields = [{ tag: "INPUT", type: "email" }, { tag: "INPUT", type: "password", role: "password" }];
+      };
+      const t = target([frame]);
+      const result = await filler().login(t, {});
+      expect(t.inserted).toEqual(["alice", PASSWORD]);
+      expect(result).toMatchObject({ filled: ["username", "password"], advanced: false });
+      expect(frame.advances).toBeUndefined();
+    });
+
+    it("does not press Next once the command is cancelled", async () => {
+      const controller = new AbortController();
+      const frame = step1(passwordStep);
+      frame.onInsert = () => controller.abort();
+      const t = { ...target([frame]), signal: controller.signal };
+      await expect(filler().login(t, {})).rejects.toThrow(/cancelled/);
+      expect(t.inserted).toEqual(["alice"]);
+      expect(frame.advances).toBeUndefined();
     });
 
     it("is accepted by describe before the approval prompt", async () => {
