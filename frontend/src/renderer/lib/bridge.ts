@@ -430,6 +430,10 @@ export const aoBridge: AoBridge =
 			import: async () => ({ sourceName: "", entries: [] }),
 			onImportProgress: () => () => undefined,
 		},
+		attention: {
+			get: async () => false,
+			onChange: () => () => undefined,
+		},
 		notifications: {
 			show: async () => undefined,
 			setBadge: async () => undefined,
@@ -466,6 +470,12 @@ export const aoBridge: AoBridge =
 			get: async () => ({ enabled: false, channel: "latest", nightlyAck: false, feature: null, macDifferentialUpdates: false }),
 			set: async () => undefined,
 			setMacDifferentialUpdates: async () => undefined,
+		},
+		systemLoad: {
+			// The browser preview has no main process; cloud suggestions then read no load.
+			read: async () => {
+				throw new AoError("SYSTEM_LOAD_UNAVAILABLE", "System load requires the desktop app.");
+			},
 		},
 		uiSettings: {
 			get: async () => ({ ...DEFAULT_UI_SETTINGS }),

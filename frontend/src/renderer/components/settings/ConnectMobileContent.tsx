@@ -1,3 +1,4 @@
+import { CloudSuggestionLidRow } from "../cloud-suggestions/CloudSuggestionLidRow";
 import { apiErrorException } from "../../lib/api-error-exception";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -1110,7 +1111,7 @@ function KeepAwakeRow({
 		: keepAwake.lidReason || lidUnavailable
 			? t(`mobile.keepAwake.lidReason.${keepAwake.lidReason || "unsupported"}`, "Closed-lid keep awake is unavailable. Update or restart the Orchestrator desktop app to retry.")
 			: t("mobile.keepAwake.lidIdle", "Closed-lid wake is starting.");
-	return (
+	const row = (
 		<SettingsRow
 			data-testid="mobile-keep-awake"
 			icon={Coffee}
@@ -1145,6 +1146,15 @@ function KeepAwakeRow({
 				onCheckedChange={onCheckedChange}
 			/>
 		</SettingsRow>
+	);
+	// The alternative to keeping this Mac awake: run the agents in Orchestrator Cloud.
+	return keepAwake.enabled && keepAwake.lidClosed === true ? (
+		<>
+			{row}
+			<CloudSuggestionLidRow />
+		</>
+	) : (
+		row
 	);
 }
 
