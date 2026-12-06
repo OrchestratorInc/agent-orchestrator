@@ -8,12 +8,13 @@ export type LoginShellRunnerOptions = {
 	spawnProcess?: SpawnProcess;
 	killProcess?: KillProcess;
 	platform?: NodeJS.Platform;
+	acceptNonZeroExit?: boolean;
 };
 
 // Run the user's login shell to dump its env. stdin is ignored so an rc that
 // reads input hits EOF instead of hanging; stderr is ignored to drop banner
-// noise. Never rejects: resolves null on spawn error, non-zero exit, or timeout
-// (SIGKILLed), so the caller degrades to the static PATH floor.
+// noise. The runner resolves null on spawn errors and timeouts. Callers can opt
+// in to stdout from a nonzero exit when they validate the output themselves.
 //
 // On POSIX the probe runs detached, which puts it in its own session with no
 // controlling terminal. Otherwise an interactive shell (`-i`) started from a
@@ -68,7 +69,8 @@ export function createLoginShellRunner(timeoutMs: number, options: LoginShellRun
 			});
 			child.once("exit", (code) => {
 				clearTimeout(timer);
-				finish(code === 0 ? stdout : null);
+				const acceptOutput = code === 0 || (code !== null && options.acceptNonZeroExit);
+				finish(acceptOutput ? stdout : null);
 			});
 		});
 }

@@ -222,24 +222,25 @@ describe.skipIf(process.platform === "win32")("resolveViaLoginShell", () => {
 
 	it("runs the interactive shell detached and kills its process group on timeout", async () => {
 		vi.useFakeTimers();
-		const { spawnProcess, killProcess } = shellDouble();
+		const { stdout, spawnProcess, killProcess } = shellDouble();
 		const result = resolveViaLoginShell("codex", { spawnProcess, killProcess, platform: "linux" });
 		expect(spawnProcess).toHaveBeenCalledWith(
 			expect.any(String),
 			["-lic", "command -v codex 2>/dev/null"],
 			expect.objectContaining({ detached: true }),
 		);
+		stdout.emit("data", Buffer.from("/home/me/.nvm/bin/codex\n"));
 		vi.advanceTimersByTime(4000);
 
 		await expect(result).resolves.toBeNull();
 		expect(killProcess).toHaveBeenCalledWith(-4242, "SIGKILL");
 	});
 
-	it("returns the absolute path printed after profile output", async () => {
+	it.each([0, 1])("returns the absolute path printed after profile output (exit %i)", async (exitCode) => {
 		const { child, stdout, spawnProcess } = shellDouble();
 		const result = resolveViaLoginShell("codex", { spawnProcess, platform: "linux" });
 		stdout.emit("data", Buffer.from("Welcome back\n/home/me/.nvm/bin/codex\n"));
-		child.emit("exit", 0, null);
+		child.emit("exit", exitCode, null);
 
 		await expect(result).resolves.toBe("/home/me/.nvm/bin/codex");
 	});

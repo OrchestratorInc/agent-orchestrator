@@ -127,7 +127,9 @@ export async function resolveViaLoginShell(
 ): Promise<string | null> {
 	if (process.platform === "win32") return null;
 	const shell = process.env.SHELL || "/bin/zsh";
-	const out = await createLoginShellRunner(4000, runnerOptions)(shell, ["-lic", `command -v ${name} 2>/dev/null`]);
+	// An exit trap can change the shell's status after command -v prints the path.
+	const runShell = createLoginShellRunner(4000, { ...runnerOptions, acceptNonZeroExit: true });
+	const out = await runShell(shell, ["-lic", `command -v ${name} 2>/dev/null`]);
 	const resolved = out
 		?.split("\n")
 		.map((line) => line.trim())
