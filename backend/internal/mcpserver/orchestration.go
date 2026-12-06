@@ -323,7 +323,7 @@ func fetchProjectConfig(ctx context.Context, s *server, projectID string) (map[s
 		if msg := strings.TrimSpace(resp.Project.ResolveError); msg != "" {
 			return nil, fmt.Errorf("project %q is %s: %s", projectID, resp.Status, msg)
 		}
-		return nil, fmt.Errorf("project %q is %s; cannot read or update its instructions", projectID, resp.Status)
+		return nil, fmt.Errorf("project %q is %s; cannot read its instructions", projectID, resp.Status)
 	}
 	return resp.Project.Config, nil
 }
@@ -350,40 +350,22 @@ func callProjectInstructionsUpdate(ctx context.Context, s *server, args map[stri
 	if err != nil {
 		return nil, err
 	}
-	cfg, err := fetchProjectConfig(ctx, s, projectID)
-	if err != nil {
-		return nil, err
-	}
-	if cfg == nil {
-		cfg = map[string]any{}
-	}
+	body := map[string]any{}
 	if hasWorker {
-		if strings.TrimSpace(workerText) == "" {
-			delete(cfg, "agentRules")
-		} else {
-			cfg["agentRules"] = workerText
-		}
+		body["agentRules"] = workerText
 	}
 	if hasOrch {
-		if strings.TrimSpace(orchText) == "" {
-			delete(cfg, "orchestratorRules")
-		} else {
-			cfg["orchestratorRules"] = orchText
-		}
+		body["orchestratorRules"] = orchText
 	}
-	path := "projects/" + url.PathEscape(projectID)
 	var updated struct {
 		Project struct {
 			Config map[string]any `json:"config"`
 		} `json:"project"`
 	}
-	if err := s.daemon.DoJSON(ctx, http.MethodPut, path+"/config", map[string]any{"config": cfg}, &updated); err != nil {
+	if err := s.daemon.DoJSON(ctx, http.MethodPatch, "projects/"+url.PathEscape(projectID)+"/instructions", body, &updated); err != nil {
 		return nil, err
 	}
-	if updated.Project.Config != nil {
-		return projectInstructionsPayload(projectID, updated.Project.Config), nil
-	}
-	return projectInstructionsPayload(projectID, cfg), nil
+	return projectInstructionsPayload(projectID, updated.Project.Config), nil
 }
 
 func callSessionSpawn(ctx context.Context, s *server, args map[string]any) (any, error) {

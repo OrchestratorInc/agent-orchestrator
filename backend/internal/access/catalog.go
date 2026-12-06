@@ -104,6 +104,7 @@ var catalog = []Action{
 	everyProject("project.add", LevelOperate, http.MethodPost, "/api/v1/projects"),
 	onProject("project.update", LevelManage, http.MethodPut, ""),
 	onProject("project.configure", LevelManage, http.MethodPut, "/config"),
+	onProject("project.instructions", LevelManage, http.MethodPatch, "/instructions"),
 	onProject("project.remove", LevelManage, http.MethodDelete, ""),
 
 	everyProject("pr.merge", LevelOperate, http.MethodPost, "/api/v1/prs/{id}/merge"),

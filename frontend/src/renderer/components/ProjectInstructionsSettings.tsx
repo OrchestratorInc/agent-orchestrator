@@ -63,20 +63,11 @@ export function ProjectInstructionsSettings({ projectId, onSaveState }: {
 	const project = query.data;
 	const save = async (values: InstructionsDraft) => {
 		const normalized = normalizeDraft(values);
-		// Refresh before the whole-config PUT so this page cannot erase changes made elsewhere.
-		const current = await apiClient.GET("/api/v1/projects/{id}", { params: { path: { id: project.id } } });
-		if (current.error) throw apiErrorException(current.error);
-		if (current.data?.status !== "ok" || !current.data.project) throw new Error(t("settings.project.degraded"));
-		const latest = current.data.project as Project;
-		const { data, error } = await apiClient.PUT("/api/v1/projects/{id}", {
+		const { data, error } = await apiClient.PATCH("/api/v1/projects/{id}/instructions", {
 			params: { path: { id: project.id } },
 			body: {
-				displayName: latest.name,
-				config: {
-					...latest.config,
-					agentRules: normalized.agentRules || undefined,
-					orchestratorRules: normalized.orchestratorRules || undefined,
-				},
+				agentRules: normalized.agentRules,
+				orchestratorRules: normalized.orchestratorRules,
 			},
 		});
 		if (error) throw apiErrorException(error);

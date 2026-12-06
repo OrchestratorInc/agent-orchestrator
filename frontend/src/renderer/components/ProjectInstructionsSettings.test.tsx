@@ -5,10 +5,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProjectSettingsSaveState } from "./ProjectSettingsForm";
 import { ProjectInstructionsSettings } from "./ProjectInstructionsSettings";
 
-const { getMock, putMock } = vi.hoisted(() => ({ getMock: vi.fn(), putMock: vi.fn() }));
+const { getMock, patchMock } = vi.hoisted(() => ({ getMock: vi.fn(), patchMock: vi.fn() }));
 vi.mock("../lib/api-client", async (importOriginal) => ({
 	...await importOriginal<typeof import("../lib/api-client")>(),
-	apiClient: { GET: getMock, PUT: putMock },
+	apiClient: { GET: getMock, PATCH: patchMock },
 }));
 
 function renderInstructions(projectId = "p", onSaveState?: (state: ProjectSettingsSaveState) => void) {
@@ -22,27 +22,37 @@ function renderInstructions(projectId = "p", onSaveState?: (state: ProjectSettin
 
 describe("ProjectInstructionsSettings", () => {
 	beforeEach(() => {
-		getMock.mockReset().mockResolvedValue({
-			data: {
-				status: "ok",
-				project: {
-					id: "p",
-					name: "Example",
-					kind: "git",
-					config: {
-						agentRules: "Skip local full builds.",
-						agentRulesFile: "docs/worker.md",
-						orchestratorRules: "Keep PRs small.",
-						autoReview: true,
-						env: { KEEP: "1" },
-					},
-				},
-			},
+		let storedProject = {
+			id: "p",
+			name: "Example",
+			kind: "git",
+			config: {
+				agentRules: "Skip local full builds.",
+				agentRulesFile: "docs/worker.md",
+				orchestratorRules: "Keep PRs small.",
+				autoReview: true,
+				env: { KEEP: "1" },
+			} as Record<string, unknown>,
+		};
+		getMock.mockReset().mockImplementation(async () => ({
+			data: { status: "ok", project: storedProject },
+		}));
+		patchMock.mockReset().mockImplementation(async (_path: unknown, init?: { body?: { agentRules?: string; orchestratorRules?: string } }) => {
+			const nextConfig = { ...storedProject.config };
+			if (init?.body?.agentRules !== undefined) {
+				if (init.body.agentRules === "") delete nextConfig.agentRules;
+				else nextConfig.agentRules = init.body.agentRules;
+			}
+			if (init?.body?.orchestratorRules !== undefined) {
+				if (init.body.orchestratorRules === "") delete nextConfig.orchestratorRules;
+				else nextConfig.orchestratorRules = init.body.orchestratorRules;
+			}
+			storedProject = { ...storedProject, config: nextConfig };
+			return { data: { project: storedProject } };
 		});
-		putMock.mockReset().mockResolvedValue({ data: { status: "ok" } });
 	});
 
-	it("loads worker and orchestrator instructions and saves updates without dropping unrelated config", async () => {
+	it("loads worker and orchestrator instructions and patches updates atomically", async () => {
 		const onSaveState = vi.fn();
 		renderInstructions("p", onSaveState);
 
@@ -61,15 +71,12 @@ describe("ProjectInstructionsSettings", () => {
 		expect(saveButton).toBeEnabled();
 		await userEvent.click(saveButton);
 
-		await waitFor(() => expect(putMock).toHaveBeenCalledOnce());
-		expect(putMock.mock.calls[0][1].body).toEqual({
-			displayName: "Example",
-			config: {
+		await waitFor(() => expect(patchMock).toHaveBeenCalledOnce());
+		expect(patchMock).toHaveBeenCalledWith("/api/v1/projects/{id}/instructions", {
+			params: { path: { id: "p" } },
+			body: {
 				agentRules: "Do not run local CI checks.",
-				agentRulesFile: "docs/worker.md",
-				orchestratorRules: undefined,
-				autoReview: true,
-				env: { KEEP: "1" },
+				orchestratorRules: "",
 			},
 		});
 		await waitFor(() => expect(workerRules).toHaveValue("Do not run local CI checks."));
@@ -77,14 +84,14 @@ describe("ProjectInstructionsSettings", () => {
 	});
 
 	it("shows an error alert when saving fails", async () => {
-		putMock.mockResolvedValue({ error: { error: { code: "INVALID_PROJECT_CONFIG", message: "invalid project config" } } });
+		patchMock.mockResolvedValue({ error: { error: { code: "INVALID_PROJECT_INSTRUCTIONS", message: "invalid project instructions" } } });
 		renderInstructions("p");
 
 		const workerRules = await screen.findByLabelText("Worker instructions");
 		await userEvent.type(workerRules, " Extra.");
 		await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
 
-		expect(await screen.findByRole("alert")).toHaveTextContent("invalid project config");
+		expect(await screen.findByRole("alert")).toHaveTextContent("invalid project instructions");
 	});
 
 	it("ignores whitespace-only changes on empty rules and resets save state on unmount", async () => {
