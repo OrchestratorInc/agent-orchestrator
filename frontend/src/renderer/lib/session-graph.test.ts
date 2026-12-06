@@ -38,6 +38,16 @@ describe("sessionForest sibling order", () => {
 		]);
 		expect(roots.map(shape)).toEqual([["p", [["earlier", []], ["later", []]]]]);
 	});
+
+	it("puts a sibling with no start time after the ones that have one", () => {
+		const { roots } = sessionForest([
+			session("p", "2026-01-01T00:00:00Z"),
+			session("a", "2026-01-02T00:00:00Z", { parentSessionId: "p" }),
+			session("m", "", { parentSessionId: "p" }),
+			session("z", "2026-01-01T00:00:00Z", { parentSessionId: "p" }),
+		]);
+		expect(roots.map(shape)).toEqual([["p", [["z", []], ["a", []], ["m", []]]]]);
+	});
 });
 
 describe("a loop of parent links", () => {
