@@ -17,12 +17,10 @@ either choice off or an environment setting disables it. Both can be turned
 off at any time in Settings > General > Privacy. A packaged desktop release
 also enables telemetry for the daemon it starts.
 Source checkouts, locally packaged builds, repo-built Docker images and forks
-have no default PostHog key and send no product telemetry by default. Supplying
-`VITE_AO_POSTHOG_KEY` when packaging desktop enables automatic export outside CI
-and containers, subject to the existing opt-out. A version number alone does not
-make a release build. Sentry retains its separate policy below.
+have no default PostHog key and send no product telemetry by default. Sentry
+retains its separate policy below.
 
-## Release-only product analytics
+## Release defaults for product analytics
 
 The stable, nightly and RC release pipeline injects the existing project's
 PostHog key from the `AO_RELEASE_POSTHOG_KEY` repository variable.
@@ -33,6 +31,12 @@ Release jobs for refs with release telemetry support require the key and verify
 it in compiled output. Older refs can still build their historical artifacts.
 The legacy npm binary build script supports the same release ldflags; it does
 not publish anything or enable analytics without the supplied key.
+
+For local desktop exporter tests, packaging with `VITE_AO_POSTHOG_KEY` deliberately
+enables automatic export outside CI and containers, subject to the existing
+opt-out. A packaged test build needs neither `AO_TELEMETRY_REMOTE=posthog` nor
+`VITE_AO_OFFICIAL_BUILD=true` for this path. The official marker labels events from
+the release pipeline. Leave it unset in local test builds.
 
 Every official PostHog event carries `official_build: true`. Desktop and daemon
 `version_channel` is `stable`, `nightly` or `rc` (`-rc.N`). Mobile store and
