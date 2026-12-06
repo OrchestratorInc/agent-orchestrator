@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/registry"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 type sendOptions struct {
@@ -313,6 +314,12 @@ func (c *commandContext) steerMessage(
 	}
 	if result.Duplicate {
 		_, _ = fmt.Fprintln(c.deps.Out, "Message was already accepted; delivery state is unchanged.")
+		return nil
+	}
+	if result.State == string(domain.TurnStateQueued) {
+		_, _ = fmt.Fprintf(c.deps.Out,
+			"Message queued as the agent's next turn with delivery handle %s; it is delivered when the agent can take it.\n",
+			clientMessageID)
 		return nil
 	}
 	_, _ = fmt.Fprintf(c.deps.Out,
