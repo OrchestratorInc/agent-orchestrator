@@ -5162,6 +5162,7 @@ describe("agent browser runtime", () => {
 			const { host, invoke, views } = setupTabHost(undefined, false, undefined, undefined, undefined, { agentDevTools });
 			const { viewId } = await invoke("browser:ensure", "sess-1") as BrowserNavState;
 			await invoke("browser:openTab", { viewId, url: viewer });
+			await vi.waitFor(() => expect(views[1].webContents.getURL()).toBe(viewer));
 			views[1].webContents.emitConsoleMessage(0, report());
 			await invoke("browser:selectTab", { viewId, tabId: "a1" });
 			if (openInspector) {
