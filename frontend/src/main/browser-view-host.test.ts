@@ -5287,16 +5287,34 @@ describe("agent browser runtime", () => {
 			});
 		};
 
-		it("counts the remote agent page moving, not the viewer loading", async () => {
-			const { agent, sent, views } = await openAgent();
+		it("counts the remote agent page moving during an agent command, not the viewer loading or the person's own loads", async () => {
+			const { agent, sent, views, host, invoke, runtime, viewId } = await openAgent();
 			const usage = () => sent.filter(({ channel }) => channel === "browser:usage").map(({ payload }) => payload);
 			agent.emitConsoleMessage(0, report());
 			(views[1].listeners.get("did-navigate") as ((...args: unknown[]) => void) | undefined)?.({}, "viewer");
 			agent.emitConsoleMessage(0, report({ shown: true }));
 			expect(usage()).toEqual([]);
+
+			// No agent command running: the remote page moving is not the agent's.
 			agent.emitConsoleMessage(0, report({ url: "https://github.com/" }));
+			expect(usage()).toEqual([]);
+
+			// The person types an address into the remote tab while an agent command runs.
+			const runAction = runtime.runAction as unknown as ReturnType<typeof vi.fn>;
+			const original = runAction.getMockImplementation()! as (...args: unknown[]) => Promise<unknown>;
+			runAction.mockImplementation(async (...call: unknown[]) => {
+				if (call[1] === "snapshot") {
+					await invoke("browser:selectTab", { viewId, tabId: "a1" });
+					void invoke("browser:navigate", { viewId, url: "https://example.org/" });
+					agent.emitConsoleMessage(0, report({ url: "https://example.org/" }));
+					agent.emitConsoleMessage(0, report({ url: "https://example.com/agent" }));
+				}
+				return original(...call);
+			});
+			await host.execute("sess-1", "snapshot");
+			// The person's load is theirs; the agent's own move counts once.
 			expect(usage()).toEqual(["agent_navigation"]);
-			expect(JSON.stringify(usage())).not.toContain("github.com");
+			expect(JSON.stringify(usage())).not.toMatch(/github|example/);
 		});
 
 		it("shows and drives the agent browser page its viewer reports, like any tab", async () => {

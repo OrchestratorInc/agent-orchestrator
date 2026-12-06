@@ -875,9 +875,14 @@ export function createBrowserViewHost(
       // A follow is news once: each report repeats the viewer's last one.
       const followed = report.follow && report.follow !== entry.remote?.follow ? report.follow : "";
       // Usage counts: the remote page moved. The first report is the viewer
-      // catching up, not a navigation. Only the kind is sent.
-      if (entry.remote && report.url && report.url !== entry.remote.url)
-        shellWebContents.send("browser:usage", "agent_navigation");
+      // catching up, not a navigation. It is the agent's only while an agent
+      // command runs; a load the person asked for from the panel is theirs
+      // (counted as an address-bar load in the renderer). Only the kind is sent.
+      if (entry.remote && report.url && report.url !== entry.remote.url) {
+        if (entry.personLoadPending) entry.personLoadPending = false;
+        else if (session.agentBrowserCommands > 0)
+          shellWebContents.send("browser:usage", "agent_navigation");
+      }
       entry.remote = report;
       entry.agentTab ||= report.tabId;
       entry.driver().show(session.activeTabId === entry.tabId);
