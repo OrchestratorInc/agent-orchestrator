@@ -309,6 +309,13 @@ describe("createExitFeedbackSender", () => {
 		...overrides,
 	});
 
+	it("makes no network call without an injected project key", () => {
+		const fetch = vi.fn();
+		const sender = createExitFeedbackSender({ host: "https://ph.test", projectKey: "", fetch });
+		expect(sender.send(event())).toBe(false);
+		expect(fetch).not.toHaveBeenCalled();
+	});
+
 	it("accepts only the three exit feedback events for this project", () => {
 		expect(validateExitFeedbackEvent(event(), KEY)).not.toBeNull();
 		expect(validateExitFeedbackEvent(event({ event: "ao.app.loaded" }), KEY)).toBeNull();

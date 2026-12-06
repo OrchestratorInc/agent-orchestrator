@@ -4,11 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/approval"
 )
@@ -53,18 +53,18 @@ func (h *HTTPRemoteBrowser) Forward(ctx context.Context, args []string, files ma
 	req.Header.Set("Authorization", "Bearer "+h.token)
 	resp, err := h.client.Do(req) // #nosec G704 -- the host's configured loopback agent browser.
 	if err != nil {
-		return RemoteResponse{}, fmt.Errorf("agent browser service is unreachable: %w", err)
+		return RemoteResponse{}, errors.Errorf("agent browser service is unreachable: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode == http.StatusUnauthorized {
 		return RemoteResponse{}, errors.New("agent browser service rejected the daemon's token")
 	}
 	if resp.StatusCode != http.StatusOK {
-		return RemoteResponse{}, fmt.Errorf("agent browser service answered %s", resp.Status)
+		return RemoteResponse{}, errors.Errorf("agent browser service answered %s", resp.Status)
 	}
 	var out RemoteResponse
 	if err := json.NewDecoder(io.LimitReader(resp.Body, remoteMaxResponseBytes)).Decode(&out); err != nil {
-		return RemoteResponse{}, fmt.Errorf("decode agent browser response: %w", err)
+		return RemoteResponse{}, errors.Errorf("decode agent browser response: %w", err)
 	}
 	return out, nil
 }

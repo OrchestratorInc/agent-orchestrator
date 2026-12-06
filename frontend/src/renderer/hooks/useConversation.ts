@@ -91,6 +91,13 @@ export interface ConversationSendInput {
 	switchDisplay?: ConversationSwitchDisplay;
 }
 
+type ConversationSendResponse = components["schemas"]["SendConversationMessageResponse"] & {
+	providerSwitchState?: components["schemas"]["ProviderSwitchState"];
+	providerSwitchReadback?: Promise<components["schemas"]["ProviderSwitchState"] | undefined>;
+	/** Reads the chat again after `providerSwitchReadback` found nothing. */
+	retryProviderSwitchReadback?: () => Promise<components["schemas"]["ProviderSwitchState"] | undefined>;
+};
+
 /** The two sides of a switch as the transcript names them, known before the daemon answers. */
 export interface ConversationSwitchDisplay {
 	sourceHarness: string;
@@ -239,6 +246,7 @@ function addConversationLocalEcho(
 	targetSessionId: string,
 	echo: ConversationLocalEcho,
 ): void {
+	settleAcceptedSendsWithDroppedConversation(queryClient);
 	// An echo shown while an agent switch ran is replaced by its send's own.
 	queryClient.setQueryData<ConversationLocalEchosBySession>(conversationLocalEchosQueryKey, (current = {}) => ({
 		...current,
@@ -247,6 +255,38 @@ function addConversationLocalEcho(
 			echo,
 		],
 	}));
+}
+
+const settlingClients = new WeakSet<QueryClient>();
+
+function settleAcceptedSendsWithDroppedConversation(queryClient: QueryClient): void {
+	if (settlingClients.has(queryClient)) return;
+	settlingClients.add(queryClient);
+	queryClient.getQueryCache().subscribe((event) => {
+		if (event.type !== "removed") return;
+		const [root, first, second] = event.query.queryKey as readonly unknown[];
+		const key = root === conversationQueryRoot[0] && typeof first === "string"
+			? first
+			: root === "remote-conversation" && typeof first === "string" && typeof second === "string"
+				? sessionUiKey(second, first)
+				: undefined;
+		if (!key) return;
+		queryClient.setQueryData<ConversationLocalEchosBySession>(conversationLocalEchosQueryKey, (current = {}) => {
+			const echoes = current[key];
+			const pending = echoes?.filter((echo) => !echo.turnId);
+			if (!echoes || pending?.length === echoes.length) return current;
+			const next = { ...current };
+			if (pending?.length) next[key] = pending;
+			else delete next[key];
+			return next;
+		});
+		queryClient.setQueryData<ConversationDispatchTrackingBySession>(conversationDispatchTrackingQueryKey, (current = {}) => {
+			if (current[key]?.state !== "accepted") return current;
+			const next = { ...current };
+			delete next[key];
+			return next;
+		});
+	});
 }
 
 /** Shows a new session's brief before its first conversation read lands. */
@@ -307,6 +347,7 @@ function claimConversationDispatch(
 	operation: ConversationDispatchOperation,
 	sourceTurnId?: string,
 ): boolean {
+	settleAcceptedSendsWithDroppedConversation(queryClient);
 	const current =
 		queryClient.getQueryData<ConversationDispatchTrackingBySession>(
 			conversationDispatchTrackingQueryKey,
@@ -451,9 +492,10 @@ export interface ConversationQueryResult {
 
 type ConversationPageQuery = { beforeSequence?: number; afterSequence?: number; limit: number; outputLimit?: number };
 
-async function fetchConversationWire(sessionId: string, hostId: string | undefined, query: ConversationPageQuery): Promise<WireSnapshot> {
+async function fetchConversationWire(sessionId: string, hostId: string | undefined, query: ConversationPageQuery, signal?: AbortSignal): Promise<WireSnapshot> {
 	const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/sessions/{sessionId}/conversation", {
 		params: { path: { sessionId }, query },
+		...(signal ? { signal } : {}),
 	});
 	if (error) throw error;
 	return data as WireSnapshot;
@@ -485,6 +527,7 @@ export async function fetchActivityOutput(sessionId: string, hostId: string | un
  * or cancelled turn stays last in turns with no rows, so turns cannot name it.
  */
 export function remoteConversationFloor(page: ConversationSnapshot): number {
+	if (page.items.length === 0) return 0;
 	const live = new Set(page.turns.filter((turn) => turn.state === "queued" || turn.state === "running").map((turn) => turn.id));
 	const newest = page.items.findLast((item) => item.turnId)?.turnId;
 	if (newest) live.add(newest);
@@ -496,37 +539,207 @@ export function remoteConversationFloor(page: ConversationSnapshot): number {
 	return floor;
 }
 
+function deepEqualValue(a: unknown, b: unknown): boolean {
+	if (Object.is(a, b)) return true;
+	if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+	if (Array.isArray(a)) {
+		if (!Array.isArray(b) || a.length !== b.length) return false;
+		for (let i = 0; i < a.length; i++) {
+			if (!deepEqualValue(a[i], b[i])) return false;
+		}
+		return true;
+	}
+	if (Array.isArray(b)) return false;
+	const aObj = a as Record<string, unknown>;
+	const bObj = b as Record<string, unknown>;
+	const aKeys = Object.keys(aObj);
+	const bKeys = Object.keys(bObj);
+	if (aKeys.length !== bKeys.length) return false;
+	for (const key of aKeys) {
+		if (!Object.prototype.hasOwnProperty.call(bObj, key) || !deepEqualValue(aObj[key], bObj[key])) return false;
+	}
+	return true;
+}
+
+function shallowEqualRecord(
+	a: Record<string, unknown> | undefined,
+	b: Record<string, unknown> | undefined,
+): boolean {
+	return deepEqualValue(a, b);
+}
+
+function sameDecisions(a: DecisionOption[] | undefined, b: DecisionOption[] | undefined): boolean {
+	if (a === b) return true;
+	if (!a || !b || a.length !== b.length) return false;
+	for (let i = 0; i < a.length; i++) {
+		if (a[i]!.id !== b[i]!.id || a[i]!.label !== b[i]!.label || a[i]!.kind !== b[i]!.kind) return false;
+	}
+	return true;
+}
+
+function sameConversationItem(a: ConversationItem, b: ConversationItem): boolean {
+	if (a === b) return true;
+	if (
+		a.kind !== b.kind ||
+		a.id !== b.id ||
+		a.sequence !== b.sequence ||
+		a.revision !== b.revision ||
+		a.turnId !== b.turnId ||
+		a.createdAt !== b.createdAt
+	) {
+		return false;
+	}
+	if (a.kind === "message" && b.kind === "message") {
+		const aContent = a.content ?? [];
+		const bContent = b.content ?? [];
+		if (
+			a.role !== b.role ||
+			a.origin !== b.origin ||
+			a.text !== b.text ||
+			a.streaming !== b.streaming ||
+			a.editAvailable !== b.editAvailable ||
+			a.continuation !== b.continuation ||
+			a.authoredByUser !== b.authoredByUser ||
+			a.senderSessionId !== b.senderSessionId ||
+			a.senderProjectId !== b.senderProjectId ||
+			a.senderDisplayName !== b.senderDisplayName ||
+			a.clientMessageId !== b.clientMessageId ||
+			aContent.length !== bContent.length
+		) {
+			return false;
+		}
+		if (aContent.length === 0) return true;
+		for (let i = 0; i < aContent.length; i++) {
+			if (!shallowEqualRecord(aContent[i] as unknown as Record<string, unknown>, bContent[i] as unknown as Record<string, unknown>)) {
+				return false;
+			}
+		}
+		return true;
+	}
+	if (a.kind === "activity" && b.kind === "activity") {
+		if (
+			a.activityKind !== b.activityKind ||
+			a.status !== b.status ||
+			a.summary !== b.summary ||
+			a.requestId !== b.requestId ||
+			a.providerItemId !== b.providerItemId ||
+			!sameDecisions(a.decisions, b.decisions) ||
+			!shallowEqualRecord(a.detail as Record<string, unknown> | undefined, b.detail as Record<string, unknown> | undefined)
+		) {
+			return false;
+		}
+		if (a.inputResponse === b.inputResponse) return true;
+		if (!a.inputResponse || !b.inputResponse) return false;
+		return (
+			a.inputResponse.action === b.inputResponse.action &&
+			shallowEqualRecord(a.inputResponse.content, b.inputResponse.content)
+		);
+	}
+	return false;
+}
+
+function sameConversationTurn(
+	a: ConversationSnapshot["turns"][number],
+	b: ConversationSnapshot["turns"][number],
+): boolean {
+	return shallowEqualRecord(
+		a as unknown as Record<string, unknown>,
+		b as unknown as Record<string, unknown>,
+	);
+}
+
 /**
  * A tail holds every row that can still change, so it replaces the rows above its
- * floor. A turn that starts, settles or is taken back, a branch switch, compaction,
- * a new copy of a list kept across turns, which supersedes the older copy, or a tail
+ * floor — including turns above the floor that started or settled. A rollback, a
+ * kept turn below the floor changing state, a branch switch, compaction, a new
+ * copy of a list kept across turns (which supersedes the older copy), or a tail
  * that did not reach its floor can change rows below it, so those cases read the
  * whole live page instead.
  */
 export function mergeRemoteConversationTail(prior: ConversationSnapshot, tail: ConversationSnapshot, floor: number): ConversationSnapshot | undefined {
 	if (tail.conversationId !== prior.conversationId || tail.activeBranchId !== prior.activeBranchId || tail.hasMoreBefore) return undefined;
 	if (tail.compactedAt !== prior.compactedAt || tail.nativeForkAvailableAfterSequence !== prior.nativeForkAvailableAfterSequence) return undefined;
+	if (tail.latestSequence < prior.latestSequence) return undefined;
+	const kept: ConversationItem[] = [];
+	const priorAboveFloor = new Map<string, ConversationItem>();
+	const priorIds = new Set<string>();
+	const keptTurnIds = new Set<string | undefined>();
+	let keptSorted = true;
+	let lastKeptSeq = -Infinity;
+	for (const item of prior.items) {
+		priorIds.add(item.id);
+		if (item.sequence <= floor) {
+			kept.push(item);
+			keptTurnIds.add(item.turnId);
+			if (item.sequence < lastKeptSeq) keptSorted = false;
+			lastKeptSeq = item.sequence;
+		} else {
+			priorAboveFloor.set(`${item.kind}:${item.id}`, item);
+		}
+	}
 	const priorTurns = new Map(prior.turns.map((turn) => [turn.id, turn]));
-	const turnsUnchanged = tail.turns.every((turn) => {
+	const reusedTailTurns = tail.turns.map((turn) => {
 		const before = priorTurns.get(turn.id);
-		return before?.state === turn.state && Boolean(before.rolledBack) === Boolean(turn.rolledBack);
+		return before && sameConversationTurn(before, turn) ? before : turn;
 	});
-	if (!turnsUnchanged) return undefined;
-	const priorIds = new Set(prior.items.map((item) => item.id));
-	if (tail.items.some((item) => item.kind === "activity" && item.activityKind === "plan" && item.detail?.spansTurns && !priorIds.has(item.id))) return undefined;
-	const kept = prior.items.filter((item) => item.sequence <= floor);
-	const keptTurnIds = new Set(kept.map((item) => item.turnId));
-	return mergeConversationPages([tail, { ...prior, items: kept, turns: prior.turns.filter((turn) => keptTurnIds.has(turn.id)) }]);
+	const turnsCompatible = reusedTailTurns.every((turn) => {
+		const before = priorTurns.get(turn.id);
+		if (Boolean(before?.rolledBack) !== Boolean(turn.rolledBack)) return false;
+		if (keptTurnIds.has(turn.id) && before?.state !== turn.state) return false;
+		return true;
+	});
+	if (!turnsCompatible) return undefined;
+	let tailSortedAfterFloor = keptSorted;
+	let lastTailSeq = lastKeptSeq;
+	const reusedTailItems: ConversationItem[] = [];
+	for (const item of tail.items) {
+		if (item.kind === "activity" && item.activityKind === "plan" && item.detail?.spansTurns && !priorIds.has(item.id)) return undefined;
+		const prev = priorAboveFloor.get(`${item.kind}:${item.id}`);
+		const resolved = prev && sameConversationItem(prev, item) ? prev : item;
+		if (resolved.sequence <= lastTailSeq) tailSortedAfterFloor = false;
+		lastTailSeq = resolved.sequence;
+		reusedTailItems.push(resolved);
+	}
+	// Fast path: kept items (<= floor) and tail items (> floor) are disjoint and already
+	// sorted by sequence, avoiding a full Map rebuild and O(N log N) re-sort on every tick.
+	if (tailSortedAfterFloor && !prior.batchedDeliveries?.length && !tail.batchedDeliveries?.length) {
+		const tailTurnIds = new Set(reusedTailTurns.map((t) => t.id));
+		const mergedTurns: ConversationSnapshot["turns"] = [];
+		for (const turn of prior.turns) {
+			if (keptTurnIds.has(turn.id) && !tailTurnIds.has(turn.id)) mergedTurns.push(turn);
+		}
+		for (const turn of reusedTailTurns) mergedTurns.push(turn);
+		// Ensure turns remain ordered by requestedAt (only sort if out of order).
+		let turnsSorted = true;
+		for (let i = 1; i < mergedTurns.length; i++) {
+			if (mergedTurns[i - 1]!.requestedAt.localeCompare(mergedTurns[i]!.requestedAt) > 0) {
+				turnsSorted = false;
+				break;
+			}
+		}
+		if (!turnsSorted) mergedTurns.sort((a, b) => a.requestedAt.localeCompare(b.requestedAt));
+		return {
+			...tail,
+			oldestSequence: prior.oldestSequence,
+			hasMoreBefore: prior.hasMoreBefore,
+			items: [...kept, ...reusedTailItems],
+			turns: mergedTurns,
+			batchedDeliveries: undefined,
+		};
+	}
+	return mergeConversationPages([
+		{ ...tail, items: reusedTailItems, turns: reusedTailTurns },
+		{ ...prior, items: kept, turns: prior.turns.filter((turn) => keptTurnIds.has(turn.id)) },
+	]);
 }
 
 /** Refresh only the live page; refetching an infinite query downloads all older history. */
 export async function refreshRemoteConversation(queryClient: QueryClient, sessionId: string, hostId: string): Promise<void> {
 	const key = conversationQueryKey(sessionId, hostId);
+	const prior = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(key)?.pages[0];
 	let latest: ConversationSnapshot;
-	let priorControllerState: string | undefined;
+	const priorControllerState = prior?.controller.state;
 	try {
-		const prior = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(key)?.pages[0];
-		priorControllerState = prior?.controller.state;
 		const floor = prior ? remoteConversationFloor(prior) : 0;
 		if (prior && floor >= 1) {
 			const wire = await fetchConversationWire(sessionId, hostId, { afterSequence: floor, limit: REMOTE_LIVE_PAGE_SIZE, outputLimit: REMOTE_OUTPUT_LIMIT });
@@ -555,6 +768,8 @@ export async function refreshRemoteConversation(queryClient: QueryClient, sessio
 		throw error;
 	}
 	queryClient.setQueryData(remoteConversationRefreshErrorKey(sessionId, hostId), false);
+	const currentLive = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(key)?.pages[0];
+	if (prior && (currentLive?.conversationId !== prior.conversationId || currentLive?.activeBranchId !== prior.activeBranchId)) return;
 	applyLiveConversationPage(queryClient, key, latest);
 	forgetRereadsOnControllerChange(queryClient, sessionId, hostId, priorControllerState, latest.controller.state);
 	// Rows that slid out of the new page stay in the live page uncovered.
@@ -672,10 +887,25 @@ function applyLiveConversationPage(queryClient: QueryClient, key: QueryKey, late
  * above its floor and merge them into the live page, instead of refetching every
  * loaded page on each event of a streaming turn. Answers false, having written
  * nothing, when the tail cannot replace those rows (a turn started or settled, an
- * undo, a branch switch, compaction, a read that failed) or when anything wrote
- * the live page during the read; the caller then refetches the chat as before.
+ * undo, a branch switch, compaction, a read that failed) or when a full reload
+ * wrote the live page during the read; the caller then refetches the chat as before.
  */
 export async function refreshLocalConversationTail(queryClient: QueryClient, sessionId: string): Promise<boolean> {
+	// Another tail merged during the read (a send's own refresh racing the event it
+	// caused) leaves a newer live page with its own floor: read again from there.
+	// Falling back to a full reload instead re-pages the chat, dropping and
+	// remounting its oldest turn while the prompt glides up.
+	for (let attempt = 0; attempt < LOCAL_TAIL_ATTEMPTS; attempt += 1) {
+		const outcome = await readLocalConversationTail(queryClient, sessionId);
+		if (outcome !== "raced") return outcome;
+	}
+	return false;
+}
+
+const LOCAL_TAIL_ATTEMPTS = 3;
+const CONVERSATION_SETTINGS_MUTATION_KEY = ["conversation-settings"];
+
+async function readLocalConversationTail(queryClient: QueryClient, sessionId: string): Promise<boolean | "raced"> {
 	// The open read of a chat that changed while it was closed writes a whole live
 	// page when it lands, possibly one read before this event. A tail merged first
 	// would be overwritten by it, while a full reload started now lands after it.
@@ -698,15 +928,21 @@ export async function refreshLocalConversationTail(queryClient: QueryClient, ses
 		return false;
 	}
 	const current = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(key);
+	// A chat marked stale during the read (it closed and an event arrived) keeps the
+	// mark: writing data would clear it, and its next open would skip the read that
+	// catches it up.
+	if (wire.afterSequence !== floor || !current || queryClient.getQueryState(key)?.isInvalidated) return false;
 	// A refetch or an optimistic edit that landed during the read is newer than
-	// this tail's view of the page, so the tail must not overwrite it. A chat
-	// marked stale during the read (it closed and an event arrived) keeps the
-	// mark: writing data would clear it, and its next open would skip the read
-	// that catches it up.
-	if (wire.afterSequence !== floor || current?.pages[0] !== prior || queryClient.getQueryState(key)?.isInvalidated) return false;
+	// this tail's view of the page, so the tail must not overwrite it. A full reload
+	// still running owns the page; anything else is read again.
+	if (current.pages[0] !== prior) return queryClient.isFetching({ queryKey: key }) > 0 ? false : "raced";
 	const merged = mergeRemoteConversationTail(prior, toSnapshot(wire), floor);
 	if (!merged) return false;
-	queryClient.setQueryData<InfiniteData<ConversationSnapshot>>(key, { ...current, pages: [merged, ...current.pages.slice(1)] });
+	// A settings pick whose write is still pending is newer than the daemon's answer.
+	const picking = queryClient.getMutationCache().findAll({ mutationKey: CONVERSATION_SETTINGS_MUTATION_KEY, status: "pending" })
+		.some((mutation) => (mutation.state.variables as { targetSessionId?: string } | undefined)?.targetSessionId === sessionId);
+	const live = picking ? { ...merged, settings: current.pages[0].settings } : merged;
+	queryClient.setQueryData<InfiniteData<ConversationSnapshot>>(key, { ...current, pages: [live, ...current.pages.slice(1)] });
 	return true;
 }
 
@@ -743,6 +979,26 @@ function cachedLivePage(queryClient: QueryClient, key: QueryKey): ConversationSn
 
 /** Each local chat's open read in flight, with the older-page load waiting on it. */
 const localConversationRefreshes = new WeakMap<QueryClient, Map<string, { afterRead?: () => void }>>();
+const localConversationRefreshListeners = new WeakMap<QueryClient, Set<() => void>>();
+
+function notifyLocalConversationRefreshes(queryClient: QueryClient): void {
+	const listeners = localConversationRefreshListeners.get(queryClient);
+	if (!listeners) return;
+	for (const listener of [...listeners]) listener();
+}
+
+export function isLocalConversationRefreshing(queryClient: QueryClient, sessionId: string): boolean {
+	return Boolean(localConversationRefreshes.get(queryClient)?.has(sessionId));
+}
+
+export function subscribeLocalConversationRefresh(queryClient: QueryClient, onChange: () => void): () => void {
+	let listeners = localConversationRefreshListeners.get(queryClient);
+	if (!listeners) localConversationRefreshListeners.set(queryClient, (listeners = new Set()));
+	listeners.add(onChange);
+	return () => {
+		listeners.delete(onChange);
+	};
+}
 
 /** Runs `then` once the chat's open read lands; false when no read is in flight. */
 function deferUntilLocalRefresh(queryClient: QueryClient, sessionId: string, then: () => void): boolean {
@@ -757,14 +1013,17 @@ function deferUntilLocalRefresh(queryClient: QueryClient, sessionId: string, the
  * Events only mark a closed chat stale, and refetching it as an infinite query
  * reads every page it holds, one after another, before showing any of them, so
  * the chat sat on its old copy (a finished turn still "Thinking") until the
- * oldest page arrived. Reading the live page alone shows what changed at once.
+ * oldest page arrived. Reading only the tail after its floor catches up in a
+ * few kilobytes when possible, falling back to the live page when the tail
+ * cannot be merged.
  */
-function refreshLocalConversationOnce(queryClient: QueryClient, sessionId: string): void {
+export function refreshLocalConversationOnce(queryClient: QueryClient, sessionId: string): void {
 	let running = localConversationRefreshes.get(queryClient);
 	if (!running) localConversationRefreshes.set(queryClient, (running = new Map()));
 	if (running.has(sessionId)) return;
 	const read: { afterRead?: () => void } = {};
 	running.set(sessionId, read);
+	notifyLocalConversationRefreshes(queryClient);
 	const key = conversationQueryKey(sessionId);
 	const hash = hashKey(key);
 	// An event while the chat is closed again mid-read may describe rows the read
@@ -785,8 +1044,30 @@ function refreshLocalConversationOnce(queryClient: QueryClient, sessionId: strin
 				// A full reload still running from before the chat closed (closing does not
 				// cancel it) read its pages before this read and would write them over it.
 				const earlierReload = query?.state.fetchStatus === "fetching" && !query.state.fetchMeta?.fetchMore ? query.promise : undefined;
-				const before = cachedLivePage(queryClient, key);
-				const latest = await fetchConversationPage(sessionId);
+				const loaded = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(key)?.pages;
+				const before = loaded?.[0];
+				const floor = before ? remoteConversationFloor(before) : 0;
+				const tailCovered = Boolean(
+					before &&
+					floor >= 1 &&
+					(loaded.length === 1 || remoteConversationFloor(mergeConversationPages(loaded) ?? before) >= before.oldestSequence - 1),
+				);
+				let latest: ConversationSnapshot | undefined;
+				let mergedTail: { tail: ConversationSnapshot; floor: number } | undefined;
+				if (tailCovered && before) {
+					const wire = await fetchConversationWire(sessionId, undefined, { afterSequence: floor, limit: LOCAL_INITIAL_PAGE_SIZE });
+					const tail = toSnapshot(wire);
+					if (wire.afterSequence === floor) {
+						const merged = mergeRemoteConversationTail(before, tail, floor);
+						if (merged) {
+							latest = merged;
+							mergedTail = { tail, floor };
+						}
+					} else if (!wire.afterSequence) {
+						latest = tail;
+					}
+				}
+				latest ??= await fetchConversationPage(sessionId);
 				const loading = queryClient.getQueryCache().find({ queryKey: key, exact: true });
 				if (loading?.state.fetchStatus === "fetching") {
 					// An older page that was already loading copied the previous live page when
@@ -801,6 +1082,17 @@ function refreshLocalConversationOnce(queryClient: QueryClient, sessionId: strin
 				// chat on its new branch; this page shows the one it left.
 				const now = cachedLivePage(queryClient, key);
 				if (now?.conversationId !== before?.conversationId || now?.activeBranchId !== before?.activeBranchId) continue;
+				if (mergedTail && now && now !== before) {
+					if (mergedTail.tail.latestSequence < now.latestSequence) continue;
+					const remerged = mergeRemoteConversationTail(now, mergedTail.tail, mergedTail.floor);
+					if (remerged) {
+						latest = remerged;
+					} else {
+						latest = await fetchConversationPage(sessionId);
+						const afterFallback = cachedLivePage(queryClient, key);
+						if (afterFallback?.conversationId !== now.conversationId || afterFallback?.activeBranchId !== now.activeBranchId) continue;
+					}
+				}
 				applyLiveConversationPage(queryClient, key, latest);
 			} while (missed && queryClient.getQueryCache().find({ queryKey: key, exact: true, type: "active" }));
 			// Still closed: the next open reads what changed.
@@ -811,6 +1103,7 @@ function refreshLocalConversationOnce(queryClient: QueryClient, sessionId: strin
 		} finally {
 			stopWatching();
 			running.delete(sessionId);
+			notifyLocalConversationRefreshes(queryClient);
 			read.afterRead?.();
 		}
 	})();
@@ -938,6 +1231,27 @@ export function useConversation(sessionId: string | undefined, hostId?: string):
 	};
 }
 
+/**
+ * Reads the chat's live page now and answers what it runs. A branch that lands
+ * in the cache during the read is kept, and the answer describes it.
+ */
+async function readProviderSwitchState(queryClient: QueryClient, sessionId: string, hostId?: string, cancelEarlier = false) {
+	const key = conversationQueryKey(sessionId, hostId);
+	// An already-running query could have started before the daemon accepted the switch.
+	if (cancelEarlier) await queryClient.cancelQueries({ queryKey: key, exact: true });
+	const before = cachedLivePage(queryClient, key);
+	const page = toSnapshot(await fetchConversationWire(sessionId, hostId, conversationPageQuery(hostId), AbortSignal.timeout(SEND_ANSWER_TIMEOUT_MS)));
+	// A branch switch, edit or rollback during the read already put its newer
+	// branch in the cache; this page shows the one it left.
+	const during = cachedLivePage(queryClient, key);
+	if (during?.conversationId === before?.conversationId && during?.activeBranchId === before?.activeBranchId) {
+		applyLiveConversationPage(queryClient, key, page);
+	}
+	// The answer describes the page the chat keeps, which can be newer than this read.
+	const kept = cachedLivePage(queryClient, key) ?? page;
+	return { harness: kept.harness, conversationId: kept.conversationId, activeBranchId: kept.activeBranchId, latestSequence: kept.latestSequence };
+}
+
 // Model and agent choices can update the active orchestrator's project defaults.
 function refreshOrchestratorDefaults(queryClient: QueryClient, hostId?: string) {
 	void queryClient.invalidateQueries({ queryKey: hostId ? ["project", hostId] : ["project"] });
@@ -945,13 +1259,22 @@ function refreshOrchestratorDefaults(queryClient: QueryClient, hostId?: string) 
 }
 
 /** Drops what was cached from a session's outgoing agent once it switched. */
-async function refreshAfterProviderSwitch(queryClient: QueryClient, sessionId: string, hostId?: string) {
+async function refreshAfterProviderSwitch(queryClient: QueryClient, sessionId: string, hostId?: string, readLivePage = false) {
 	// Catalogs are keyed by AO session id, so the outgoing agent's go before the new one can show them.
 	clearConversationProviderCatalogs(queryClient, sessionId, hostId);
 	refreshOrchestratorDefaults(queryClient, hostId);
-	await queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) });
-	await queryClient.invalidateQueries({ queryKey: conversationQueryKey(sessionId, hostId) });
-	invalidateConversationProviderCatalogs(queryClient, sessionId, hostId);
+	const workspace = queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) });
+	try {
+		if (readLivePage) {
+			void workspace.catch(() => {});
+			return await readProviderSwitchState(queryClient, sessionId, hostId, true);
+		}
+		await workspace;
+		await queryClient.invalidateQueries({ queryKey: conversationQueryKey(sessionId, hostId) });
+	} finally {
+		invalidateConversationProviderCatalogs(queryClient, sessionId, hostId);
+	}
+	return undefined;
 }
 
 /** Switches the session's agent, then drops what was cached from the outgoing one. */
@@ -1022,9 +1345,21 @@ export function useConversationCommands(
 	const trackedDispatch = stateSessionId ? trackedDispatches[stateSessionId] : undefined;
 	const hasActiveTurn = turnActive || trackedDispatch !== undefined;
 	const invalidateSession = useCallback(
-		async (targetSessionId: string) => {
-			if (hostId) await refreshRemoteConversation(queryClient, targetSessionId, hostId);
-			else await queryClient.invalidateQueries({ queryKey: conversationQueryKey(targetSessionId) });
+		async (targetSessionId: string, { tail = false }: { tail?: boolean } = {}) => {
+			if (hostId) {
+				await refreshRemoteConversation(queryClient, targetSessionId, hostId);
+				return;
+			}
+			// After a send, read only the rows that can still change, as a conversation
+			// event does: a full refetch re-pages the live page, dropping its oldest turn
+			// and remounting it while the prompt glides up. Other commands can change
+			// rows below the tail's floor (an older turn's auto-resume), so they reload.
+			// A fetch in flight before or during the tail read (an older page the user
+			// scrolled to) copied the pages before the merge and writes them back when it
+			// lands, so it is replaced by a full reload, as before.
+			const queryKey = conversationQueryKey(targetSessionId);
+			if (tail && queryClient.isFetching({ queryKey }) === 0 && (await refreshLocalConversationTail(queryClient, targetSessionId)) && queryClient.isFetching({ queryKey }) === 0) return;
+			await queryClient.invalidateQueries({ queryKey });
 		},
 		[hostId, queryClient],
 	);
@@ -1037,8 +1372,8 @@ export function useConversationCommands(
 		}
 	}, [invalidateSession, sessionId]);
 	const refreshSessionInBackground = useCallback(
-		(targetSessionId: string) => {
-			void invalidateSession(targetSessionId).catch(() => {});
+		(targetSessionId: string, options?: { tail?: boolean }) => {
+			void invalidateSession(targetSessionId, options).catch(() => {});
 		},
 		[invalidateSession],
 	);
@@ -1048,10 +1383,12 @@ export function useConversationCommands(
 			const current = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(
 				conversationQueryKey(variables.targetSessionId, hostId),
 			);
-			const backgroundWake = current?.pages.some((page) => page.controller.state === "hibernated") ?? false;
-			const turnActive = current?.pages.some((page) =>
-				page.turns.some((turn) => turn.state === "running" || turn.state === "queued"),
-			) ?? false;
+			// Only the live page is read again: older pages keep the controller and
+			// turn states from when the reader scrolled up, so a turn running then
+			// would mark every later send to an idle agent as queued.
+			const live = current?.pages[0];
+			const backgroundWake = live?.controller.state === "hibernated";
+			const turnActive = live?.turns.some((turn) => turn.state === "running" || turn.state === "queued") ?? false;
 			addConversationLocalEcho(queryClient, stateKey(variables.targetSessionId), {
 				...sendLocalEcho(variables.clientMessageId, variables.input),
 				backgroundWake,
@@ -1078,7 +1415,7 @@ export function useConversationCommands(
 			targetSessionId,
 			clientMessageId,
 			input,
-		}: ConversationSendMutationInput) => {
+		}: ConversationSendMutationInput): Promise<ConversationSendResponse> => {
 			const { providerSwitch, switchDisplay: _switchDisplay, ...message } = input;
 			if (providerSwitch) {
 				// One request: the daemon switches, then sends, without waiting on a refetch here.
@@ -1094,10 +1431,20 @@ export function useConversationCommands(
 				});
 				const switched = !error || response.headers.get("X-AO-Provider-Switched") === "1";
 				const refused = Boolean(error) && !switched && !switchOutcomeUnknown(response.status, error);
-				if (!refused) refresh();
-				if (error) throw refused ? new ProviderSwitchFailed(error) : error;
-				const accepted: components["schemas"]["SendConversationMessageResponse"] = data.message ?? { duplicate: true };
-				return accepted;
+				if (error) {
+					if (!refused) refresh();
+					throw refused ? new ProviderSwitchFailed(error) : error;
+				}
+				const accepted = data.message ?? { duplicate: true };
+				if (data.state) {
+					refresh();
+					return { ...accepted, providerSwitchState: data.state };
+				}
+				const providerSwitchReadback = refreshAfterProviderSwitch(queryClient, targetSessionId, hostId, true)
+					.catch(() => { refresh(); return undefined; });
+				// A failed read says nothing about the switch; the caller reads again.
+				const retryProviderSwitchReadback = () => readProviderSwitchState(queryClient, targetSessionId, hostId).catch(() => undefined);
+				return { ...accepted, providerSwitchReadback, retryProviderSwitchReadback };
 			}
 			const { data, error } = await clientForSessionHost(hostId).POST(
 				"/api/v1/sessions/{sessionId}/conversation/messages",
@@ -1162,7 +1509,7 @@ export function useConversationCommands(
 			// background so a slow conversation refetch cannot keep send.isPending
 			// true and leave the composer disabled or spinning after the daemon
 			// accepted the message.
-			void refreshSessionInBackground(variables.targetSessionId);
+			if (!data?.providerSwitchReadback) void refreshSessionInBackground(variables.targetSessionId, { tail: true });
 		},
 		onError: (_error, variables) => {
 			releaseConversationDispatch(
@@ -1283,6 +1630,14 @@ export function useConversationCommands(
 			void queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) });
 		},
 	});
+	const restartAgent = async () => {
+		const { error } = await clientForSessionHost(hostId).POST(
+			"/api/v1/sessions/{sessionId}/exit-agent",
+			{ params: { path: { sessionId: sessionId as string } } },
+		);
+		if (error && apiErrorCode(error) !== "AGENT_EXITED") throw apiErrorException(error);
+		await resume.mutateAsync();
+	};
 
 	/**
 	 * Summarize earlier history to reclaim context.
@@ -1323,6 +1678,8 @@ export function useConversationCommands(
 			} : current,
 		);
 	const chooseSettings = useMutation({
+		// A tail refresh keeps a pick on screen while its write is pending (refreshLocalConversationTail).
+		mutationKey: CONVERSATION_SETTINGS_MUTATION_KEY,
 		// Shown at once, so the next pick builds on this one rather than on the saved settings.
 		onMutate: async ({ targetSessionId, settings }: { targetSessionId: string; settings: TurnSettings }) => {
 			await queryClient.cancelQueries({ queryKey: conversationQueryKey(targetSessionId, hostId) });
@@ -1773,13 +2130,9 @@ export function useConversationCommands(
 		/** Saves settings the agent only reads when it starts, then restarts it. The conversation is resumed, not replaced. */
 		chooseStartSettings: async (settings: TurnSettings) => {
 			await chooseSettings.mutateAsync({ targetSessionId: sessionId as string, settings });
-			const { error } = await clientForSessionHost(hostId).POST(
-				"/api/v1/sessions/{sessionId}/exit-agent",
-				{ params: { path: { sessionId: sessionId as string } } },
-			);
-			if (error) throw apiErrorException(error);
-			await resume.mutateAsync();
+			await restartAgent();
 		},
+		restartAgent,
 		/** A compaction is in flight provider-side and takes seconds, so it reads as
 		 *  its own state rather than folding into the generic busy flag, which also
 		 *  gates the composer. */
@@ -2521,7 +2874,6 @@ export function toSnapshot(wire: WireSnapshot): ConversationSnapshot {
 		// Absent means the provider has not reported, which the meter renders as
 		// nothing rather than as an empty bar.
 		usage: wire.usage ? { ...wire.usage } : undefined,
-		rateLimits: wire.rateLimits ? { ...wire.rateLimits } : undefined,
 		compactedAt: wire.compactedAt ?? undefined,
 		title: wire.title || undefined,
 		// What actually answered, as opposed to what was asked for. Kept separate from
@@ -2597,6 +2949,8 @@ export function toSnapshot(wire: WireSnapshot): ConversationSnapshot {
 			state: turn.state as TurnState,
 			providerTurnId: turn.providerTurnId,
 			retryOfTurnId: turn.retryOfTurnId,
+			// A message released from a held queue by a provider switch sorts after its "Switched" row.
+			anchorSequence: turn.anchorSequence ?? undefined,
 			hasRetryAttempt: turn.hasRetryAttempt,
 			hasHumanPrompt: turn.hasHumanPrompt,
 			hasEventPrompt: turn.hasEventPrompt,
@@ -2620,6 +2974,7 @@ export function toSnapshot(wire: WireSnapshot): ConversationSnapshot {
 							deletions: file.deletions,
 							status: file.status as DiffStatus,
 							oldPath: file.oldPath || undefined,
+							outsideWorkspace: file.outsideWorkspace || undefined,
 						})),
 						truncated: turn.diff.truncated,
 					}
@@ -2637,6 +2992,7 @@ export function toSnapshot(wire: WireSnapshot): ConversationSnapshot {
 							(step): PlanStep => ({
 								text: step.text,
 								status: step.status as PlanStepStatus,
+								...(step.worked ? { worked: true } : {}),
 							}),
 						),
 						spansTurns: turn.plan.spansTurns || undefined,
@@ -2691,24 +3047,20 @@ function applyQueuedTurnOrderToPages(
 	};
 }
 
-/** Merge the newest live page with any older pages loaded on demand. */
-export function mergeConversationPages(pages: ConversationSnapshot[]): ConversationSnapshot | undefined {
-	const live = pages[0];
-	if (!live) return undefined;
-	if (pages.length === 1) return live;
+const olderAggregateCache = new WeakMap<ConversationSnapshot, { tailPages: ConversationSnapshot[]; merged: ConversationSnapshot }>();
 
+function mergePagesList(pages: ConversationSnapshot[]): ConversationSnapshot {
+	const live = pages[0]!;
+	if (pages.length === 1) return live;
 	const items = new Map<string, ConversationItem>();
 	const turns = new Map<string, ConversationSnapshot["turns"][number]>();
-	// Each page carries only its own batches' deliveries.
 	const deliveries = new Map<string, NonNullable<ConversationSnapshot["batchedDeliveries"]>[number]>();
-	// Walk oldest to newest so the live page wins when a row changed after an older
-	// page was fetched (for example, a streamed message settling).
-	for (const page of [...pages].reverse()) {
+	for (let i = pages.length - 1; i >= 0; i--) {
+		const page = pages[i]!;
 		for (const item of page.items) items.set(`${item.kind}:${item.id}`, item);
 		for (const turn of page.turns) turns.set(turn.id, turn);
 		for (const delivery of page.batchedDeliveries ?? []) deliveries.set(delivery.turnId, delivery);
 	}
-
 	const oldest = pages[pages.length - 1] ?? live;
 	return {
 		...live,
@@ -2718,6 +3070,59 @@ export function mergeConversationPages(pages: ConversationSnapshot[]): Conversat
 		turns: [...turns.values()].sort((a, b) => a.requestedAt.localeCompare(b.requestedAt)),
 		batchedDeliveries: deliveries.size > 0 ? [...deliveries.values()] : undefined,
 	};
+}
+
+function getOlderPagesAggregate(olderPages: ConversationSnapshot[]): ConversationSnapshot {
+	if (olderPages.length === 1) return olderPages[0]!;
+	const newestOlder = olderPages[0]!;
+	const cached = olderAggregateCache.get(newestOlder);
+	if (
+		cached &&
+		cached.tailPages.length === olderPages.length &&
+		cached.tailPages.every((page, idx) => page === olderPages[idx])
+	) {
+		return cached.merged;
+	}
+	const merged = mergePagesList(olderPages);
+	olderAggregateCache.set(newestOlder, { tailPages: olderPages, merged });
+	return merged;
+}
+
+/** Merge the newest live page with any older pages loaded on demand. */
+export function mergeConversationPages(pages: ConversationSnapshot[]): ConversationSnapshot | undefined {
+	const live = pages[0];
+	if (!live) return undefined;
+	if (pages.length === 1) return live;
+
+	const older = getOlderPagesAggregate(pages.slice(1));
+	// Fast path: older aggregate ends strictly before live page starts and neither carries batched deliveries.
+	const olderLast = older.items.length > 0 ? older.items[older.items.length - 1]!.sequence : -Infinity;
+	const liveFirst = live.items.length > 0 ? live.items[0]!.sequence : Infinity;
+	if (olderLast < liveFirst && !older.batchedDeliveries?.length && !live.batchedDeliveries?.length) {
+		const liveTurnIds = new Set(live.turns.map((t) => t.id));
+		const mergedTurns: ConversationSnapshot["turns"] = [];
+		for (const turn of older.turns) {
+			if (!liveTurnIds.has(turn.id)) mergedTurns.push(turn);
+		}
+		for (const turn of live.turns) mergedTurns.push(turn);
+		let turnsSorted = true;
+		for (let i = 1; i < mergedTurns.length; i++) {
+			if (mergedTurns[i - 1]!.requestedAt.localeCompare(mergedTurns[i]!.requestedAt) > 0) {
+				turnsSorted = false;
+				break;
+			}
+		}
+		if (!turnsSorted) mergedTurns.sort((a, b) => a.requestedAt.localeCompare(b.requestedAt));
+		return {
+			...live,
+			oldestSequence: older.oldestSequence,
+			hasMoreBefore: older.hasMoreBefore,
+			items: [...older.items, ...live.items],
+			turns: mergedTurns,
+			batchedDeliveries: undefined,
+		};
+	}
+	return mergePagesList([live, older]);
 }
 
 function toMessage(wire: WireMessage): ConversationMessage {

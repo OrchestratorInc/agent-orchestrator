@@ -10,7 +10,10 @@ import {
 	HumanMessage,
 	LiveResponseStatus,
 	liveTaskLabel,
+	markdownPreview,
 	ProviderSwitchMarker,
+	TurnActions,
+	TurnActionsCopyOnly,
 	TurnOutcome,
 } from "./ChatTimelineItems";
 import claudeCodeLogo from "../../assets/agents/claude-code.svg";
@@ -311,6 +314,44 @@ describe("TurnOutcome", () => {
 		render(<TurnOutcome state="interrupted" />);
 		expect(screen.getByText("The agent was interrupted by you")).toBeInTheDocument();
 		expect(screen.queryByRole("button")).not.toBeInTheDocument();
+	});
+
+	it("presents a cancelled ACP request as a calm stop instead of a raw JSON error", () => {
+		const onRetry = vi.fn();
+		const raw = 'ACP session/prompt: {"code":-32800,"message":"Request cancelled","data":{"error":"context canceled"}}';
+		render(<TurnOutcome state="failed" error={raw} retry={{ onRetry }} />);
+
+		expect(screen.getByText("Stopped before finishing")).toBeInTheDocument();
+		expect(screen.queryByText("The agent ran into a problem")).not.toBeInTheDocument();
+		expect(screen.queryByText(raw)).not.toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "Retry this turn" }));
+		expect(onRetry).toHaveBeenCalledOnce();
+	});
+
+	it("presents a controller-ended turn as a calm stop instead of internal jargon", () => {
+		render(<TurnOutcome state="failed" error="controller ended before the turn completed" />);
+
+		expect(screen.getByText("The agent stopped before this turn finished")).toBeInTheDocument();
+		expect(screen.queryByText("The agent ran into a problem")).not.toBeInTheDocument();
+		expect(screen.queryByText(/controller ended/)).not.toBeInTheDocument();
+	});
+
+	it("extracts a readable summary from ACP JSON-RPC errors and tucks raw details behind a disclosure", () => {
+		const raw = 'ACP session/prompt: {"code":-32603,"message":"Internal error: Model is temporarily overloaded","data":{"error":"overloaded"}}';
+		render(<TurnOutcome state="failed" error={raw} />);
+
+		expect(screen.getByText("The agent ran into a problem")).toBeInTheDocument();
+		expect(screen.getByText("Model is temporarily overloaded")).toBeInTheDocument();
+		expect(screen.getByText(raw).closest("details")).toBeInTheDocument();
+	});
+
+	it("keeps non-SDK -32603 errors with extra data fields as failed even if data.error mentions context canceled", () => {
+		const raw = 'ACP session/prompt: {"code":-32603,"message":"Upstream call failed","data":{"error":"context canceled","details":"proxy timeout"}}';
+		render(<TurnOutcome state="failed" error={raw} />);
+
+		expect(screen.getByText("The agent ran into a problem")).toBeInTheDocument();
+		expect(screen.getByText("Upstream call failed")).toBeInTheDocument();
+		expect(screen.getByText(raw).closest("details")).toBeInTheDocument();
 	});
 });
 
@@ -1102,5 +1143,45 @@ describe("MCP tool rows", () => {
 	it("says what a running AO call is doing on the live line", () => {
 		expect(liveTaskLabel({ ...base, id: "p", status: "running", summary: "mcp__ao__html_preview", detail: { providerToolName: "mcp__ao__html_preview" } })).toBe("Previewing the page");
 		expect(liveTaskLabel({ ...base, id: "g", status: "running", summary: "Called linear/create_issue" })).toBe("create_issue");
+	});
+});
+
+describe("TurnActions", () => {
+	it("draws no row in a copy-only chat for a turn that offers only Roll back", () => {
+		const { container } = rtlRender(
+			<TooltipProvider>
+				<TurnActionsCopyOnly.Provider value>
+					<TurnActions onRollback={() => undefined} />
+				</TurnActionsCopyOnly.Provider>
+			</TooltipProvider>,
+		);
+		expect(container.querySelector("[data-turn-actions]")).toBeNull();
+	});
+});
+
+describe("markdownPreview", () => {
+	it("closes a code fence the cut leaves open, so the rest is not read as code", () => {
+		const text = `Ran it:\n\n\`\`\`\n${"x".repeat(400)}\n\`\`\`\nAll done.`;
+		const preview = markdownPreview(text);
+		expect(preview.match(/^\`\`\`/gm)).toHaveLength(2);
+		expect(preview.endsWith("\n\`\`\`")).toBe(true);
+	});
+
+	it("leaves a preview with no open fence as it was cut", () => {
+		expect(markdownPreview("a".repeat(500))).toBe(`${"a".repeat(240)}…`);
+	});
+
+	it("closes only on a matching fence, and with the opener's own marker", () => {
+		const text = `~~~~\n\`\`\`\n~~~ not a closer\n${"x".repeat(400)}`;
+		expect(markdownPreview(text).endsWith("\n~~~~")).toBe(true);
+		expect(markdownPreview("```js\na\n```\n``` ok\n" + "y".repeat(400)).endsWith("\n```")).toBe(true);
+		expect(markdownPreview("```inline``` code\n" + "z".repeat(400))).toBe(`${"```inline``` code\n" + "z".repeat(240 - 18)}…`);
+	});
+
+	it("keeps the ellipsis off a fence the cut ends on", () => {
+		// The first 240 characters end on the block's closing fence.
+		const head = `Ran it:\n\`\`\`\n${"x".repeat(223)}\n\`\`\`\n`;
+		expect(head).toHaveLength(240);
+		expect(markdownPreview(`${head}${"y".repeat(400)}`)).toBe(`${head}…`);
 	});
 });

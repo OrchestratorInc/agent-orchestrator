@@ -38,6 +38,16 @@ func TestProjectEnvMergeAndRedaction(t *testing.T) {
 	}
 }
 
+// Spawn telemetry treats any FailureCause it finds as real, so a redacted
+// error must not grow the method when the original never had one.
+func TestRedactErrorAddsNoFailureCauseWhenOriginalHadNone(t *testing.T) {
+	redacted := RedactError(errors.New("failed with long-secret"), map[string]string{"TOKEN": "long-secret"})
+	var adapter interface{ FailureCause() string }
+	if errors.As(redacted, &adapter) {
+		t.Fatalf("redacted error %v has FailureCause %q, want none", redacted, adapter.FailureCause())
+	}
+}
+
 func TestMergeEnvReservesAONamespace(t *testing.T) {
 	merged := MergeEnv(
 		map[string]string{"AO_SESSION_ID": "spoof", "ao_worktree_path": "spoof", "PROJECT_TOKEN": "safe"},

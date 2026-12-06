@@ -170,6 +170,7 @@ func capabilities() ports.ChatCapabilities {
 		// config/mcpServer/reload plus the status inventory read after it, both
 		// exercised against a live app-server.
 		ports.ChatCapabilityMCPReload: true,
+		ports.ChatCapabilityMCPSignIn: true,
 		// Guidance into a turn already in flight, over turn/steer. Advertised only
 		// after being driven against a live app-server (TestLiveSteerKeepsTheTurnAndItsWork
 		// on codex-cli 0.146.0): the steered turn kept its id, emitted one
@@ -612,8 +613,8 @@ const aoToolTimeoutSec = 150
 // threadConfig is the config override sent with thread/start and
 // thread/resume. Codex layers it above config.toml for this thread only.
 //
-// AO's own "ao" server (html_preview, html_render) is pre-approved. AO answers
-// no mcpServer/elicitation/request, so a prompt could only fail the call.
+// AO's own "ao" server (html_preview, html_render) is pre-approved, so its
+// tools raise no mcpServer/elicitation/request.
 // Verified live on codex-cli 0.160.1: a tool not marked read-only raised that
 // request under on-request and was refused under never/read-only, and
 // default_tools_approval_mode "approve" removed both.
@@ -865,9 +866,14 @@ func launchApprovalSettings(mode ports.PermissionMode, readOnly bool) (policy, s
 }
 
 // appServerArgs are the arguments that start `codex app-server` for env,
-// including the overrides for a custom endpoint the env carries.
+// including overrides for a custom endpoint or an AO reviewer. env is the
+// launch overlay, before it is merged with the daemon's environment.
 func appServerArgs(env map[string]string) []string {
-	return append(codexagent.EndpointArgs(env), "app-server")
+	args := codexagent.EndpointArgs(env)
+	if env["AO_REVIEW_SESSION_ID"] != "" && env["AO_REVIEW_HARNESS"] == string(domain.ReviewerCodex) {
+		args = append(args, codexagent.ReviewerShellArgs(env)...)
+	}
+	return append(args, "app-server")
 }
 
 // envFromSlice reads a KEY=VALUE environment list back into a map.
@@ -883,7 +889,9 @@ func envFromSlice(env []string) map[string]string {
 
 // spawnAppServer is the real launcher.
 func spawnAppServer(ctx context.Context, bin, workdir string, env []string) (*process, error) {
-	args := appServerArgs(envFromSlice(env))
+	// Non-persistent probes get a merged process environment and are not
+	// reviewer hosts. Do not treat inherited reviewer markers as an overlay.
+	args := append(codexagent.EndpointArgs(envFromSlice(env)), "app-server")
 	cmd := aoprocess.Command(bin, args...)
 	cmd.Dir = workdir
 	if len(env) > 0 {

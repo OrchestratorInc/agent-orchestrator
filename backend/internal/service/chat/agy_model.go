@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -26,7 +28,7 @@ func (s *Service) prepareAgyOpeningModel(ctx context.Context, controller *Contro
 	}
 	options, err := configurer.ListConfigOptions(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("read Agy opening model: %w", err)
+		return nil, errors.Errorf("read Agy opening model: %w", err)
 	}
 	for _, option := range options {
 		if option.ID != "model" && option.Category != "model" {
@@ -59,7 +61,7 @@ func (s *Service) prepareAgyOpeningModel(ctx context.Context, controller *Contro
 		controller.conversation.Settings = next
 		return func(commitCtx context.Context) error {
 			if err := s.store.UpsertActivity(commitCtx, controller.conversation.ID, "", notice, s.now()); err != nil {
-				return fmt.Errorf("record Agy model fallback notice: %w", err)
+				return errors.Errorf("record Agy model fallback notice: %w", err)
 			}
 			return controller.SetSettings(commitCtx, next)
 		}, nil

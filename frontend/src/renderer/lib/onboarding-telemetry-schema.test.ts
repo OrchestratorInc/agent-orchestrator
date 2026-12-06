@@ -138,6 +138,19 @@ describe("onboarding telemetry allowlist", () => {
 			.toEqual({ ...finished, reason: "start_failed" });
 	});
 
+	it("keeps an install method only from the closed list, and only for an install", () => {
+		const finished = { action: "agent_install", target: "codex", attempt: 1, outcome: "failed", reason: "install_failed" };
+		expect(sanitizeOnboardingProperties("ao.onboarding.action_finished", { ...finished, install_method: "official-installer" }))
+			.toEqual({ ...finished, install_method: "official-installer" });
+		// Successes carry it too, so each method's failure rate can be read.
+		expect(sanitizeOnboardingProperties("ao.onboarding.action_finished", { action: "gh_install", target: "gh", attempt: 1, outcome: "succeeded", install_method: "winget" }))
+			.toEqual({ action: "gh_install", target: "gh", attempt: 1, outcome: "succeeded", install_method: "winget" });
+		expect(sanitizeOnboardingProperties("ao.onboarding.action_finished", { ...finished, install_method: "npm install -g @openai/codex" }))
+			.toEqual(finished);
+		const signIn = { action: "agent_sign_in", target: "codex", attempt: 1, outcome: "failed", reason: "start_failed" };
+		expect(sanitizeOnboardingProperties("ao.onboarding.action_finished", { ...signIn, install_method: "npm" })).toEqual(signIn);
+	});
+
 	it("buckets activation time", () => {
 		expect(sanitizeOnboardingProperties("ao.onboarding.activated", { milestone: "first_message", time_since_completed_ms: 90_000, during_tour: true, run_kind: "first_run" }))
 			.toEqual({ milestone: "first_message", time_since_completed_ms: 90_000, time_bucket: "lt_5m", during_tour: true });
