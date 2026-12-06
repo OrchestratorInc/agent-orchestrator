@@ -3854,3 +3854,35 @@ func TestLoadReviewGuidanceRejectsEscapingPaths(t *testing.T) {
 		t.Fatal("expected a guidance path outside the project root to fail")
 	}
 }
+
+func TestLoadReviewGuidanceRejectsExternalSymlink(t *testing.T) {
+	dir, outside := t.TempDir(), t.TempDir()
+	target := filepath.Join(outside, "external.md")
+	if err := os.WriteFile(target, []byte("external rules"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(dir, "standards.md")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if _, err := loadReviewGuidance(dir, domain.ProjectConfig{CodingStandardsFile: "standards.md"}); err == nil {
+		t.Fatal("expected a guidance path that symlinks outside the project root to fail")
+	}
+}
+
+func TestLoadReviewGuidanceAllowsInternalSymlink(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "rules.md")
+	if err := os.WriteFile(target, []byte("internal rules"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(dir, "standards.md")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	got, err := loadReviewGuidance(dir, domain.ProjectConfig{CodingStandardsFile: "standards.md"})
+	if err != nil {
+		t.Fatalf("internal symlink rejected: %v", err)
+	}
+	if !strings.Contains(got.CodingStandards, "internal rules") {
+		t.Fatalf("coding standards = %q, want the linked file contents", got.CodingStandards)
+	}
+}

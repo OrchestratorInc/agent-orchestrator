@@ -55,7 +55,8 @@ func reviewGuidancePart(projectPath, inline, rel, field string) (string, error) 
 }
 
 // projectGuidanceFile resolves a repo-relative guidance path against the
-// project checkout and refuses anything that would escape it.
+// project checkout and refuses anything that would escape it, including through
+// a symlink.
 func projectGuidanceFile(projectPath, rel string) (string, error) {
 	if strings.TrimSpace(projectPath) == "" {
 		return "", fmt.Errorf("project path is required")
@@ -67,5 +68,17 @@ func projectGuidanceFile(projectPath, rel string) (string, error) {
 	if clean == "." || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
 		return "", fmt.Errorf("path must be repo-relative and must not escape the project root")
 	}
-	return filepath.Join(projectPath, clean), nil
+	root, err := filepath.EvalSymlinks(projectPath)
+	if err != nil {
+		return "", fmt.Errorf("resolve project root: %w", err)
+	}
+	resolved, err := filepath.EvalSymlinks(filepath.Join(projectPath, clean))
+	if err != nil {
+		return "", err
+	}
+	within, err := filepath.Rel(root, resolved)
+	if err != nil || within == ".." || strings.HasPrefix(within, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("path must be repo-relative and must not escape the project root")
+	}
+	return resolved, nil
 }
