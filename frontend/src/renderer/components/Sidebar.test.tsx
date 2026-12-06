@@ -3106,6 +3106,10 @@ describe("Sidebar", () => {
 	it("renames a session inline by double-clicking its name", async () => {
 		const user = userEvent.setup();
 		const workspaceWithSession = { ...workspace, sessions: [session] };
+		navigateMock.mockImplementationOnce(() => {
+			mockParams.sessionId = session.id;
+			notifyRouteChange();
+		});
 		renderSidebar({ workspaces: [workspaceWithSession] });
 
 		await user.dblClick(screen.getByRole("button", { name: "Open fix login" }));
@@ -3125,6 +3129,19 @@ describe("Sidebar", () => {
 		expect(navigateMock).toHaveBeenCalledWith({
 			to: "/projects/$projectId/sessions/$sessionId",
 			params: { projectId: "proj-1", sessionId: "proj-1-1" },
+		});
+	});
+
+	it("opens an inactive session when its click has a count of two", () => {
+		const secondSession = { ...session, id: "proj-1-2", title: "fix signup" };
+		mockParams.sessionId = session.id;
+		renderSidebar({ workspaces: [{ ...workspace, sessions: [session, secondSession] }] });
+
+		fireEvent.click(screen.getByRole("button", { name: "Open fix signup" }), { detail: 2 });
+
+		expect(navigateMock).toHaveBeenCalledWith({
+			to: "/projects/$projectId/sessions/$sessionId",
+			params: { projectId: "proj-1", sessionId: secondSession.id },
 		});
 	});
 
