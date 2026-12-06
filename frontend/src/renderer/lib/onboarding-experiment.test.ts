@@ -12,10 +12,15 @@ import {
 } from "./onboarding-experiment";
 
 describe("chat-first onboarding assignment", () => {
-	it("sends every install to the chat today", () => {
-		expect(CHAT_FIRST_ONBOARDING_PERCENT).toBe(100);
+	it("is a 50/50 split today", () => {
+		expect(CHAT_FIRST_ONBOARDING_PERCENT).toBe(50);
+		expect(assignOnboardingVariant(49, false)).toEqual({ variant: "chat", assigned_by: "cohort" });
+		expect(assignOnboardingVariant(50, false)).toEqual({ variant: "control", assigned_by: "cohort" });
+	});
+
+	it("sends every install to the chat at 100", () => {
 		for (const cohort of [0, 49, 50, 99, undefined]) {
-			expect(assignOnboardingVariant(cohort, false)).toEqual({ variant: "chat", assigned_by: "cohort" });
+			expect(assignOnboardingVariant(cohort, false, 100)).toEqual({ variant: "chat", assigned_by: "cohort" });
 		}
 	});
 

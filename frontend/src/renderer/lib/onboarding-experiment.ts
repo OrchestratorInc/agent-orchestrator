@@ -8,10 +8,10 @@ import { isAnalyticsOptedOut, onAnalyticsOptedOut } from "./analytics-opt-out";
 /**
  * THE SPLIT. Share of new installs, by `experiment_cohort` (0-99), that get
  * the chat-first onboarding: cohorts below this number get `chat`, the rest
- * `control` (today's Add Project dialog). 100 sends everyone to the chat; set
- * 50 for the 50/50 test. Nothing else needs to change.
+ * `control` (today's Add Project dialog). 50 is the 50/50 test; 100 sends
+ * everyone to the chat. Nothing else needs to change.
  */
-export const CHAT_FIRST_ONBOARDING_PERCENT = 100;
+export const CHAT_FIRST_ONBOARDING_PERCENT = 50;
 
 export const CHAT_FIRST_EXPERIMENT = "chat_first";
 /** PostHog flag that turns the chat off for everyone when it loads as off. */

@@ -1634,8 +1634,8 @@ not both:
 After setup, installs in the `chat` variant land on a short chat on Home
 instead of Add Project (`docs/onboarding.md`). The variant comes from the
 install's `experiment_cohort`: cohorts below `CHAT_FIRST_ONBOARDING_PERCENT`
-(`frontend/src/renderer/lib/onboarding-experiment.ts`, 100 today, so every
-new install gets the chat) are `chat`, the rest `control`. The PostHog flag
+(`frontend/src/renderer/lib/onboarding-experiment.ts`, 50 today: a 50/50
+split) are `chat`, the rest `control`. The PostHog flag
 `onboarding-chat-first` is an off switch: loaded as off, everyone gets
 control. Replays and installs that already have a project are not in the test.
 The chat's typed text is never sent: only closed values, counts and buckets.

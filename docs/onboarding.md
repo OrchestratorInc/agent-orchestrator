@@ -24,13 +24,13 @@ The split is one constant, `CHAT_FIRST_ONBOARDING_PERCENT` in
 `frontend/src/renderer/lib/onboarding-experiment.ts`:
 
 ```ts
-export const CHAT_FIRST_ONBOARDING_PERCENT = 100;
+export const CHAT_FIRST_ONBOARDING_PERCENT = 50;
 ```
 
 Installs whose `experiment_cohort` (0 to 99, fixed per install, stored in
 `~/.ao/data/telemetry_experiment_cohort`) is below it get `chat`; the rest get
-`control`. **100 today: every new install gets the chat.** Set `50` for the
-50/50 test (cohorts 0 to 49 chat, 50 to 99 control); nothing else changes.
+`control`. **50 today: a 50/50 test** (cohorts 0 to 49 chat, 50 to 99 control). Set
+`100` to send every new install to the chat; nothing else changes.
 At 100 an install with no cohort (telemetry never started) also gets the
 chat; below 100 it gets control.
 
@@ -38,8 +38,8 @@ The PostHog flag `onboarding-chat-first` is an off switch: when it loads as
 off, everyone gets control (`assigned_by: kill_switch`). A missing flag, or
 flags not loaded yet, leaves it to the cohort.
 
-Analytics are recorded the same way at any split, so data collected at 100
-stays comparable after a split: `ao.onboarding.experiment_exposed` (once per
+Analytics are recorded the same way at any split, so data stays
+comparable when the split changes: `ao.onboarding.experiment_exposed` (once per
 install, with `variant` and `assigned_by`), `onboarding_variant` on every
 onboarding event and on `ao.projects.added`, and `onboarding_problem` on every
 desktop event for 30 days. Full list: `docs/telemetry.md`, "Chat-first

@@ -243,12 +243,12 @@ describe("landAfterSetup", () => {
 		resetOnboardingExperimentMemory();
 		closeIntroChat();
 		capture.mockClear();
-		experiment.cohort = 73;
+		experiment.cohort = 23;
 		experiment.killSwitchOff = false;
 		useUiStore.setState({ createProjectNonce: 0, projectCreationPending: false });
 	});
 
-	it("lands every new install in the chat while the split is 100, and exposes it once", async () => {
+	it("lands an install in the chat half of the split in the chat, and exposes it once", async () => {
 		const navigateHome = vi.fn(async () => undefined);
 		await landAfterSetup(navigateHome, { skipped: false, replay: false });
 		expect(navigateHome).toHaveBeenCalledOnce();
