@@ -58,6 +58,7 @@ import { AgentAvatar } from "../AgentAvatar";
 import { PRAvatar } from "../PRComments";
 import { Pressable } from "../ui/pressable";
 import type { ConversationActivity, ConversationItem, ConversationMessage } from "../../types/conversation";
+import { FileChip } from "./ChatFileIcon";
 import { ChatMarkdown, FileReference, SessionLabelLink, useChatBrowserOpen, useWorkspaceFile } from "./ChatMarkdown";
 import { formatMessageTimestamp, humanBubbleClass, MessageTimestamp, QueuedNote } from "./ChatTimelineItems";
 import { cachedBy, Folded } from "./WorkerUpdates";
@@ -604,7 +605,7 @@ function UserActionBody({ action }: { action: UserAction }) {
 		case "diffSelection":
 			return (
 				<>
-					<FileChip path={action.path} line={action.start} end={action.end} />
+					<FileRefChip path={action.path} line={action.start} end={action.end} />
 					{action.instruction ? <p className="mt-1.5 whitespace-pre-wrap">{action.instruction}</p> : null}
 				</>
 			);
@@ -615,15 +616,15 @@ function UserActionBody({ action }: { action: UserAction }) {
 	}
 }
 
-const chip = "inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-md bg-foreground/[0.06] px-1.5 py-0.5 text-xs text-muted-foreground transition-colors enabled:hover:text-foreground";
-
-function FileChip({ path, line, end }: { path: string; line?: number; end?: number }) {
+// The chat's file chip: the file's tint only when it opens, the plain chip when the
+// file is not in this workspace.
+function FileRefChip({ path, line, end }: { path: string; line?: number; end?: number }) {
+	const openable = Boolean(useWorkspaceFile(path));
 	const name = path.slice(path.lastIndexOf("/") + 1);
 	const at = line ? (end && end !== line ? `:${line}–${end}` : `:${line}`) : "";
 	return (
-		<FileReference path={path} line={line} className={chip}>
-			<FileText aria-hidden="true" className="size-3 shrink-0" />
-			<span className="truncate font-mono">{name}{at}</span>
+		<FileReference path={path} line={line} className="group inline-block max-w-full truncate rounded align-bottom">
+			<FileChip path={path} plain={!openable}>{name}{at}</FileChip>
 		</FileReference>
 	);
 }
@@ -634,7 +635,7 @@ function FileFeedbackBody({ comments }: { comments: readonly FileFeedback[] }) {
 		<div className="flex min-w-0 flex-col gap-3">
 			{comments.map((comment, index) => (
 				<div key={index} className="min-w-0">
-					<FileChip path={comment.path} line={comment.line} />
+					<FileRefChip path={comment.path} line={comment.line} />
 					{comment.code || comment.quote ? (
 						<p className="mt-1 truncate font-mono text-xs text-muted-foreground" title={comment.code ?? comment.quote}>
 							{comment.code ?? comment.quote}
@@ -678,18 +679,21 @@ function GitActionBody({ action, base, prNumber, files }: { action: SessionGitAc
 			</span>
 			{files?.length ? (
 				<div className="mt-1.5 flex min-w-0 flex-col items-start gap-1">
-					{files.map((path) => <FileChip key={path} path={path} />)}
+					{files.map((path) => <FileRefChip key={path} path={path} />)}
 				</div>
 			) : null}
 		</>
 	);
 }
 
+// The page browser feedback was left on: a neutral chip, as it opens nothing.
+const PAGE_CHIP = "inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-md bg-foreground/[0.06] px-1.5 py-0.5 text-xs text-muted-foreground";
+
 function BrowserFeedbackBody({ annotations }: { annotations: ParsedBrowserAnnotationMessage }) {
 	const { t } = useTranslation();
 	return (
 		<>
-			<span className={chip} title={annotations.pageUrl || annotations.pageTitle}>
+			<span className={PAGE_CHIP} title={annotations.pageUrl || annotations.pageTitle}>
 				<MousePointer2 aria-hidden="true" className="size-3 shrink-0" />
 				<span className="truncate">{annotations.pageTitle}</span>
 			</span>
@@ -994,7 +998,7 @@ function PullRequestFeedbackLine({ messages, queued }: { messages: readonly Conv
 				)}
 				<ChevronRight
 					aria-hidden="true"
-					className={cn("size-3 shrink-0 transition-transform duration-normal group-hover/pr-feedback:text-foreground motion-reduce:transition-none", open && "rotate-90")}
+					className={cn("pointer-events-none size-3 shrink-0 transition-transform duration-normal group-hover/pr-feedback:text-foreground motion-reduce:transition-none", open && "rotate-90")}
 				/>
 			</div>
 			{/* Grid rows 0fr to 1fr: the line never moves and nothing is measured. */}
@@ -1088,7 +1092,7 @@ function PullRequestEvent({ automation, createdAt }: { automation: PullRequestAu
 						<div className="mb-1 flex min-w-0 items-center gap-2">
 							{/* Several reviewers: each comment says whose it is. */}
 							{authors.length > 1 ? <span className="shrink-0 text-xs font-medium text-foreground">{`@${comment.author}`}</span> : null}
-							{comment.path ? <FileChip path={comment.path} line={comment.line} /> : null}
+							{comment.path ? <FileRefChip path={comment.path} line={comment.line} /> : null}
 						</div>
 					) : null}
 					<Folded watch={comment.body}>
@@ -1140,7 +1144,7 @@ function PullRequestEvent({ automation, createdAt }: { automation: PullRequestAu
 				{collapsible ? (
 					<ChevronRight
 						aria-hidden="true"
-						className={cn("size-3 shrink-0 transition-[color,transform] duration-normal group-hover/pr-event:text-foreground motion-reduce:transition-none", open && "rotate-90")}
+						className={cn("pointer-events-none size-3 shrink-0 transition-[color,transform] duration-normal group-hover/pr-event:text-foreground motion-reduce:transition-none", open && "rotate-90")}
 					/>
 				) : null}
 				<time className="ml-auto shrink-0 tabular-nums" dateTime={at}>{formatMessageTimestamp(at)}</time>
@@ -1255,7 +1259,7 @@ export function ArtifactCommentsLine({ batch, createdAt, queued }: { batch: Arti
 				)}
 				<ChevronRight
 					aria-hidden="true"
-					className={cn("size-3 shrink-0 transition-transform duration-normal group-hover/artifact-comments:text-foreground motion-reduce:transition-none", open && "rotate-90")}
+					className={cn("pointer-events-none size-3 shrink-0 transition-transform duration-normal group-hover/artifact-comments:text-foreground motion-reduce:transition-none", open && "rotate-90")}
 				/>
 			</div>
 			<div
@@ -1441,7 +1445,7 @@ function ReviewDoneEvent({ automation, createdAt, queued }: { automation: Review
 				{hasDetails ? (
 					<ChevronRight
 						aria-hidden="true"
-						className={cn("size-3 shrink-0 transition-[color,transform] duration-normal group-hover/review-done:text-foreground motion-reduce:transition-none", open && "rotate-90")}
+						className={cn("pointer-events-none size-3 shrink-0 transition-[color,transform] duration-normal group-hover/review-done:text-foreground motion-reduce:transition-none", open && "rotate-90")}
 					/>
 				) : null}
 			</div>

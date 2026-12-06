@@ -30,6 +30,15 @@ function question(overrides: Partial<ConversationActivity> = {}): ConversationAc
 }
 
 describe("ElicitationHistory", () => {
+	it("keeps the line breaks in a question's text", () => {
+		const { container } = render(<ElicitationHistory activity={question({
+			detail: { inputMode: "url", message: "Pick one:\nA) keep\nB) delete", url: "https://example.com" },
+			inputResponse: { action: "accept" },
+		})} />);
+		const text = [...container.querySelectorAll(".whitespace-pre-wrap")].find((node) => node.textContent?.includes("A) keep"));
+		expect(text?.textContent).toContain("Pick one:\nA) keep\nB) delete");
+	});
+
 	it("retains the full prompt, selected option labels, and verbatim feedback", () => {
 		render(<ElicitationHistory activity={question()} />);
 		expect(screen.getByText("Which worktrees should I delete?")).toBeVisible();
@@ -65,8 +74,8 @@ describe("ElicitationHistory", () => {
 			} } },
 			inputResponse: { action: "accept", content: { question_0: "fix/login", question_1: "fix/settings" } },
 		})} />);
-		expect(screen.getByText("Which worktrees should I delete?").parentElement).toHaveTextContent("fix/login");
-		expect(screen.getByText("Which worktrees should I keep?").parentElement).toHaveTextContent("fix/settings");
+		expect(screen.getByText("Which worktrees should I delete?").closest("[data-history-question]")).toHaveTextContent("fix/login");
+		expect(screen.getByText("Which worktrees should I keep?").closest("[data-history-question]")).toHaveTextContent("fix/settings");
 	});
 
 	it("pairs each Antigravity answer with the prompt from its field title", () => {
@@ -77,7 +86,7 @@ describe("ElicitationHistory", () => {
 			} } },
 			inputResponse: { action: "accept", content: { q1: "2" } },
 		})} harness="agy" />);
-		expect(screen.getByText("Which color?").parentElement).toHaveTextContent("Blue");
+		expect(screen.getByText("Which color?").closest("[data-history-question]")).toHaveTextContent("Blue");
 		expect(screen.queryByText("The agent has a question.")).not.toBeInTheDocument();
 	});
 

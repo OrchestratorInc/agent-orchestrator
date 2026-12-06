@@ -362,7 +362,7 @@ func TestSessionSpawnMirrorsTheCLIRequest(t *testing.T) {
 	daemon := startFakeDaemon(t, map[string]func() (int, string){
 		"GET /api/v1/sessions/ao-1/conversation": fixed(200, bypassConversation),
 		"GET /api/v1/sessions/ao-1":              fixed(200, `{"session":{"id":"ao-1","projectId":"proj"}}`),
-		"POST /api/v1/sessions":                  fixed(200, `{"session":{"id":"ao-9","status":"working","provisionState":"provisioning","prs":[]}}`),
+		"POST /api/v1/sessions":                  fixed(200, `{"session":{"id":"ao-9","url":"https://orchestrator.inc/open/session/proj/ao-9?host=h_1","status":"working","provisionState":"provisioning","prs":[]}}`),
 	})
 	text, isError := callTool(t, "session_spawn", map[string]any{"prompt": "fix the flaky test", "displayName": "Flaky test", "requestId": "req-1"})
 	if isError {
@@ -384,7 +384,7 @@ func TestSessionSpawnMirrorsTheCLIRequest(t *testing.T) {
 	if _, ok := body["approvalMode"]; ok {
 		t.Errorf("spawn sent an approval mode: %v", body)
 	}
-	if !strings.Contains(text, `"id":"ao-9"`) || strings.Contains(text, "prs") {
+	if !strings.Contains(text, `"id":"ao-9"`) || !strings.Contains(text, `"url":"https://orchestrator.inc/open/session/proj/ao-9?host=h_1"`) || strings.Contains(text, "prs") {
 		t.Errorf("answer = %s", text)
 	}
 }

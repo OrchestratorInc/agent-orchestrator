@@ -14,6 +14,7 @@ import (
 
 type sessionWaitResult struct {
 	SessionID     string `json:"sessionId"`
+	URL           string `json:"url,omitempty"`
 	State         string `json:"state"`
 	Status        string `json:"status,omitempty"`
 	WaitedSeconds int    `json:"waitedSeconds"`
@@ -107,6 +108,7 @@ func (c *commandContext) waitForSessions(cmd *cobra.Command, ids []string, opts 
 	started := c.deps.Now()
 	idleSince, failingSince := map[string]time.Time{}, map[string]time.Time{}
 	worked, polled := map[string]bool{}, map[string]bool{}
+	var link string
 	waitCtx, cancel := context.WithTimeout(cmd.Context(), opts.timeout)
 	defer cancel()
 	emit := func(result sessionWaitResult) error {
@@ -126,7 +128,7 @@ func (c *commandContext) waitForSessions(cmd *cobra.Command, ids []string, opts 
 		return err
 	}
 	timedOut := func() error {
-		if err := emit(sessionWaitResult{SessionID: strings.Join(ids, ", "), State: "active", TimedOut: true}); err != nil {
+		if err := emit(sessionWaitResult{SessionID: strings.Join(ids, ", "), URL: link, State: "active", TimedOut: true}); err != nil {
 			return err
 		}
 		return exitError{code: exitTimedOut, err: fmt.Errorf("no session settled within %s", opts.timeout)}
@@ -163,6 +165,9 @@ func (c *commandContext) waitForSessions(cmd *cobra.Command, ids []string, opts 
 			}
 			polled[id] = true
 			delete(failingSince, id)
+			if len(ids) == 1 {
+				link = res.Session.URL
+			}
 			state := settledState(res.Session)
 			before, sent := opts.after[id]
 			moved := sent && res.Session.Activity.LastActivityAt.After(before)
@@ -190,7 +195,7 @@ func (c *commandContext) waitForSessions(cmd *cobra.Command, ids []string, opts 
 			if state == "" {
 				continue
 			}
-			if err := emit(sessionWaitResult{SessionID: id, State: state, Status: res.Session.Status}); err != nil {
+			if err := emit(sessionWaitResult{SessionID: id, URL: res.Session.URL, State: state, Status: res.Session.Status}); err != nil {
 				return err
 			}
 			switch state {

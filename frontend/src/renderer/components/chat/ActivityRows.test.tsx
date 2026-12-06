@@ -88,6 +88,19 @@ describe("step rows and their threads", () => {
 		expect(question.container.querySelector(".icon-tool-question")).not.toBeNull();
 	});
 
+	it("names one read file in a chip with its icon, and leaves other targets plain", () => {
+		const { unmount } = render(
+			<ActivityRow activity={activity({ summary: "cat", detail: { command: "cat -n src/app.ts", output: "     1\ta", exitCode: 0 } })} />,
+		);
+		const chip = document.querySelector("[data-step-file-chip]");
+		expect(chip).toHaveTextContent("app.ts");
+		expect(chip?.querySelector("[data-file-icon]")).not.toBeNull();
+		unmount();
+
+		render(<ActivityRow activity={activity({ summary: "rg", detail: { command: "rg TODO src", output: "", exitCode: 1 } })} />);
+		expect(document.querySelector("[data-step-file-chip]")).toBeNull();
+	});
+
 	it("hangs a run's steps on one thread and an opened step's box under its icon, with no line of its own", () => {
 		const { container } = render(
 			<ActivityRun
@@ -316,6 +329,70 @@ describe("step rows and their threads", () => {
 		expect(styles).toContain(".activity-summary-button:hover .activity-summary-label");
 		expect(styles).toContain(".activity-summary-button:hover :is(.activity-row-target, .activity-row-icon)");
 		expect(styles).toContain(".group\\/cmdrow:hover :is(.activity-summary-label, .activity-row-label, .activity-row-target, .activity-row-icon)");
+	});
+
+	it("keeps a row's file chip neutral: it opens nothing, so it takes no file tint", () => {
+		const { container } = render(
+			<ActivityRow activity={activity({ summary: "cat", detail: { command: "cat -n src/app.ts", output: "     1\ta", exitCode: 0 } })} />,
+		);
+		const chip = container.querySelector("[data-step-file-chip]")!;
+		expect(chip.className).not.toMatch(/chat-file/);
+	});
+
+	it("chips both names of a renamed file", () => {
+		const { container } = render(
+			<ActivityRow
+				activity={activity({ activityKind: "file_change", summary: "Rename", detail: { files: [{ path: "/w/src/new.ts", oldPath: "/w/src/old.ts", status: "renamed", additions: 0, deletions: 0 }] } } as Partial<ConversationActivity>)}
+			/>,
+		);
+		const chips = [...container.querySelectorAll("[data-step-file-chip]")].map((chip) => chip.textContent);
+		expect(chips).toEqual(["old.ts", "new.ts"]);
+	});
+
+	it("chips the files an auto-approval allowed", async () => {
+		const { container, getByRole } = render(
+			<ActivityRow activity={activity({ activityKind: "auto_review", summary: "Edit files", detail: { status: "approved", files: ["/w/src/a.ts", "/w/docs/"] } } as Partial<ConversationActivity>)} />,
+		);
+		getByRole("button", { name: /Auto-approved/ }).click();
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		const chips = [...container.querySelectorAll("[data-step-file-chip]")].map((chip) => `${chip.getAttribute("data-step-file-chip")}:${chip.textContent}`);
+		expect(chips).toEqual(["file:/w/src/a.ts", "dir:/w/docs/"]);
+		// A chip cut short still shows its whole path, in a tooltip.
+		for (const chip of container.querySelectorAll("[data-step-file-chip]")) {
+			expect(chip.getAttribute("data-slot")).toBe("tooltip-trigger");
+		}
+	});
+
+	it("chips every file and folder a step names", () => {
+		const chips = (command: string) => {
+			const view = render(<ActivityRow activity={activity({ summary: "run", detail: { command, output: "", exitCode: 0 } })} />);
+			const found = [...document.querySelectorAll("[data-step-file-chip]")].map((chip) => `${chip.getAttribute("data-step-file-chip")}:${chip.textContent}`);
+			view.unmount();
+			return found;
+		};
+		expect(chips("cat src/a.ts src/b.ts")).toEqual(["file:a.ts", "file:b.ts"]);
+		expect(chips("ls src/components")).toEqual(["dir:src/components"]);
+		expect(chips("echo done > notes.md")).toEqual(["file:notes.md"]);
+		expect(chips("git status")).toEqual([]);
+		// A listed file is a file; a glob or a name with no folder or extension stays text.
+		expect(chips("ls package.json")).toEqual(["file:package.json"]);
+		expect(chips("ls src/*.ts")).toEqual([]);
+		// A listing names one folder, ", " and all.
+		expect(chips("ls 'notes, old'")).toEqual(["dir:notes, old"]);
+	});
+
+	it("shows two edited files of one name with their folders", () => {
+		const { container } = render(
+			<FileChangeList
+				files={[
+					{ path: "src/a/index.ts", status: "modified", additions: 1, deletions: 0, patch: "@@ -1 +1 @@\n-a\n+b" },
+					{ path: "src/b/index.ts", status: "modified", additions: 1, deletions: 0, patch: "@@ -1 +1 @@\n-a\n+b" },
+					{ path: "src/c/app.ts", status: "modified", additions: 1, deletions: 0, patch: "@@ -1 +1 @@\n-a\n+b" },
+				]}
+			/>,
+		);
+		const chips = [...container.querySelectorAll("[data-step-file-chip]")].map((chip) => chip.textContent);
+		expect(chips).toEqual(["a/index.ts", "b/index.ts", "app.ts"]);
 	});
 
 });

@@ -552,12 +552,37 @@ func remoteDaemon(t *testing.T, token string, calls *[]hostCall) *httptest.Serve
 		case r.Method+" "+r.URL.Path == "POST /api/v1/sessions/rd-1/send":
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, `{}`)
+		case r.Method+" "+r.URL.Path == "GET /api/v1/access/actions/chat.approval.resolve":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"action":{"id":"chat.approval.resolve","level":"operate","method":"POST","allowed":true,`+
+				`"path":"/api/v1/sessions/{sessionId}/conversation/approvals/{requestId}/resolve",`+
+				`"parameters":[{"name":"sessionId","in":"path"},{"name":"requestId","in":"path"}],"body":{"type":"object"}}}`)
+		case r.Method+" "+r.URL.Path == "POST /api/v1/sessions/rd-1/conversation/approvals/req-1/resolve":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"resolved":true}`)
 		default:
 			http.NotFound(w, r)
 		}
 	}))
 	t.Cleanup(srv.Close)
 	return srv
+}
+
+func TestHostFlagRunsCatalogActionsOnTheAccountsMachine(t *testing.T) {
+	var calls []hostCall
+	remote := remoteDaemon(t, "tok-b", &calls)
+	f := &linkFixture{listed: `[{"hostId":"h_b","label":"box","url":"` + remote.URL + `","token":"tok-b"}]`}
+	f.start(t)
+	f.signIn(t, accountHost{HostID: "h_b", Label: "box", URL: remote.URL, Token: "tok-b"})
+	out, err := f.exec(t, "call", "chat.approval.resolve", "--host", "box", "--input", `{"sessionId":"rd-1","requestId":"req-1","decisionId":"d1"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantOutput(t, out, `"resolved":true`)
+	last := calls[len(calls)-1]
+	if last.auth != "Bearer tok-b" || last.expectedHost != "h_b" || !strings.Contains(last.body, `"decisionId":"d1"`) {
+		t.Fatalf("remote call = %+v, want the account token, the expected host and the decision", last)
+	}
 }
 
 func TestHostFlagRunsTheCommandOnTheAccountsMachine(t *testing.T) {

@@ -43,7 +43,7 @@ describe("suggestionCopy", () => {
 	it("words the worker card from what strains this Mac", () => {
 		const copy = suggestionCopy(suggestion({ targetSessionIds: ["w1", "w2", "w3", "w4", "w5", "w6"], workers: 6, reason: { memoryUsedPct: 86, onBattery: true } }), base);
 		expect(copy).toEqual({
-			title: "Run these 6 workers in Orchestrator Cloud?",
+			title: "Run these 6 workers in the cloud?",
 			reason: "This Mac is at 86% memory and on battery. In the cloud they keep working when you close the lid.",
 			price: "",
 			accept: "Run in cloud",
@@ -57,12 +57,12 @@ describe("suggestionCopy", () => {
 	it("leads with the agent's own reason", () => {
 		const copy = suggestionCopy(suggestion({ ruleId: "agent_requested", workers: 4, targetSessionIds: ["a", "b", "c", "d"], reason: { agentText: "Four heavy builds at once." } }), base);
 		expect(copy.reason).toBe("Four heavy builds at once. In the cloud they keep working when you close the lid.");
-		expect(copy.title).toBe("Run these 4 workers in Orchestrator Cloud?");
+		expect(copy.title).toBe("Run these 4 workers in the cloud?");
 	});
 
 	it("words a single task the agent asked to continue", () => {
 		const copy = suggestionCopy(suggestion({ ruleId: "agent_requested", subjectSessionId: "w1", targetSessionIds: ["w1"], workers: 1, reason: {} }), base);
-		expect(copy.title).toBe("Continue this task in Orchestrator Cloud?");
+		expect(copy.title).toBe("Continue this task in the cloud?");
 		expect(copy.reason).toBe("In the cloud it keeps working when you close the lid.");
 		expect(copy.accept).toBe("Continue in cloud");
 	});
@@ -70,14 +70,14 @@ describe("suggestionCopy", () => {
 	it("words the session list banner", () => {
 		const copy = suggestionCopy(suggestion({ ruleId: "parallel_sessions", surface: "session_list", subjectSessionId: undefined, targetSessionIds: ["a", "b", "c"], workers: undefined, reason: { runningSessions: 6 } }), base);
 		expect(copy.title).toBe("6 agents running on this Mac");
-		expect(copy.reason).toBe("Move 3 to Orchestrator Cloud so they keep working when you close the lid.");
+		expect(copy.reason).toBe("Move 3 to the cloud so they keep working when you close the lid.");
 		expect(copy.accept).toBe("Move");
 		expect(copy.snooze).toBe("Not now");
 	});
 
 	it("words the long task banner", () => {
 		const copy = suggestionCopy(suggestion({ ruleId: "long_task_low_battery", surface: "session_banner", subjectSessionId: "w1", targetSessionIds: ["w1"], reason: { batteryPct: 18, runMinutes: 42 } }), base);
-		expect(copy.reason).toBe("Battery at 18% and this task has run 42 min. Continue it in Orchestrator Cloud so it isn't cut off.");
+		expect(copy.reason).toBe("Battery at 18% and this task has run 42 min. Continue it in the cloud so it isn't cut off.");
 		expect(copy.accept).toBe("Continue in cloud");
 		expect(copy.dismiss).toBe("Not now");
 	});
@@ -94,7 +94,7 @@ describe("suggestionCopy", () => {
 
 	it("words the lid-closed row", () => {
 		const copy = suggestionCopy(suggestion({ ruleId: "lid_closed", surface: "lid_setting", subjectSessionId: undefined }), base);
-		expect(copy.title).toBe("Or move running agents to Orchestrator Cloud");
+		expect(copy.title).toBe("Or move running agents to the cloud");
 		expect(copy.accept).toBe("Move to cloud");
 		expect(copy.price).toBe("");
 	});

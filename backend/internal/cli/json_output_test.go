@@ -19,7 +19,7 @@ func TestJSONOutputOnSendAndTheSmallCommands(t *testing.T) {
 		switch r.Method + " " + r.URL.Path {
 		case "POST /api/v1/sessions/api-1/send":
 			sent = true
-			w.WriteHeader(http.StatusNoContent)
+			_, _ = w.Write([]byte(`{"ok":true,"sessionId":"api-1","url":"https://orchestrator.inc/open/session/p/api-1"}`))
 		case "POST /api/v1/sessions/api-1/conversation/steer-or-send":
 			_, _ = w.Write([]byte(`{"outcome":"steered","activityId":"activity-1"}`))
 		case "GET /api/v1/sessions/api-1/history":
@@ -74,7 +74,8 @@ func TestJSONOutputOnSendAndTheSmallCommands(t *testing.T) {
 		return got
 	}
 
-	if got := run(0, "send", "--session", "api-1", "--message", "run the tests", "--json"); got["sessionId"] != "api-1" || got["wait"] != nil {
+	if got := run(0, "send", "--session", "api-1", "--message", "run the tests", "--json"); got["sessionId"] != "api-1" || got["wait"] != nil ||
+		got["url"] != "https://orchestrator.inc/open/session/p/api-1" {
 		t.Errorf("send --json = %v", got)
 	}
 	sent = false
@@ -112,5 +113,35 @@ func TestJSONOutputOnSendAndTheSmallCommands(t *testing.T) {
 	}
 	if got := run(0, "pr", "resolve-comments", "12", "c1", "c2", "--json"); got["resolved"] != float64(2) {
 		t.Errorf("pr resolve-comments --json = %v", got)
+	}
+}
+
+func TestSendSurvivesACutOffReceipt(t *testing.T) {
+	cfg := setConfigEnv(t)
+	clearCallerEnv(t)
+	t.Setenv("AO_SESSION_ID", "")
+	sends := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "POST /api/v1/sessions/api-1/send":
+			sends++
+			_, _ = w.Write([]byte(`{"ok":true,"sessionId":"api-1","url":"https://orch`))
+		default:
+			if strings.HasPrefix(r.URL.Path, "/internal/") {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	writeRunFileFor(t, cfg, server)
+	deps := Deps{ProcessAlive: func(int) bool { return true }}
+	if _, _, err := executeCLI(t, deps, "send", "--session", "api-1", "--message", "run the tests"); err != nil || sends != 1 {
+		t.Fatalf("plain send with a cut-off receipt: err %v, sends %d; want success after one send", err, sends)
+	}
+	out, _, err := executeCLI(t, deps, "send", "--session", "api-1", "--message", "run the tests", "--json")
+	if err != nil || sends != 2 || !strings.Contains(out, `"sessionId": "api-1"`) {
+		t.Fatalf("send --json with a cut-off receipt: err %v, sends %d, out %s; want success after one more send", err, sends, out)
 	}
 }
