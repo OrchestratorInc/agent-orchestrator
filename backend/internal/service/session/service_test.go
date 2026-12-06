@@ -6447,6 +6447,8 @@ func TestSettleChildrenForArchive(t *testing.T) {
 			rec.ProjectID = "mer"
 			st.sessions[rec.ID] = rec
 		}
+		// Linked from another project, which the archive's access check did not cover.
+		st.sessions["other"] = domain.SessionRecord{ID: "other", ProjectID: "elsewhere", Kind: domain.KindWorker, ParentSessionID: "lead"}
 		return st
 	}
 	parentOf := func(st *fakeStore, id domain.SessionID) domain.SessionID { return st.sessions[id].ParentSessionID }
@@ -6455,9 +6457,11 @@ func TestSettleChildrenForArchive(t *testing.T) {
 	if err := NewWithDeps(Deps{Manager: &fakeCommander{}, Store: st}).SettleChildrenForArchive(ctx, "lead", ArchiveChildrenReparent); err != nil {
 		t.Fatal(err)
 	}
-	if parentOf(st, "w1") != "orch" || parentOf(st, "w1a") != "w1" || parentOf(st, "done") != "lead" || parentOf(st, "late") != "done" {
-		t.Fatalf("after reparent: w1=%q w1a=%q done=%q late=%q, want only the live child moved up to orch",
-			parentOf(st, "w1"), parentOf(st, "w1a"), parentOf(st, "done"), parentOf(st, "late"))
+	// The live sessions whose nearest live ancestor was lead move up, the one
+	// under the archived child too; the other project's session is left alone.
+	if parentOf(st, "w1") != "orch" || parentOf(st, "w1a") != "w1" || parentOf(st, "done") != "lead" || parentOf(st, "late") != "orch" || parentOf(st, "other") != "lead" {
+		t.Fatalf("after reparent: w1=%q w1a=%q done=%q late=%q other=%q, want w1 and late moved up to orch",
+			parentOf(st, "w1"), parentOf(st, "w1a"), parentOf(st, "done"), parentOf(st, "late"), parentOf(st, "other"))
 	}
 
 	// A root has nowhere to move its children to: they keep their link rather
@@ -6473,7 +6477,7 @@ func TestSettleChildrenForArchive(t *testing.T) {
 	}
 	slices.Sort(cmd.killed)
 	if want := []domain.SessionID{"late", "w1", "w1a"}; !slices.Equal(cmd.killed, want) {
-		t.Fatalf("archived = %v, want every live descendant, through the archived one, %v", cmd.killed, want)
+		t.Fatalf("archived = %v, want every live descendant in the project, through the archived one, %v", cmd.killed, want)
 	}
 
 	cmd = &fakeCommander{}
