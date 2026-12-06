@@ -6147,3 +6147,29 @@ func TestSessionsAPI_SessionCarriesBotAndParent(t *testing.T) {
 		t.Fatalf("session body exposes the bot repo id: %s", body)
 	}
 }
+
+// `notes.txt ` and `notes.txt` are different files. A trimmed read handed the
+// editor the sibling's content and fingerprint, so the next save was stale.
+func TestSessionsAPI_FileReadsKeepBoundarySpacesInPath(t *testing.T) {
+	srv := newSessionTestServer(t, newFakeSessionService())
+	for _, route := range []string{"workspace/file", "memory/file"} {
+		for _, name := range []string{"notes.txt ", " notes.txt"} {
+			body, status, _ := doRequest(t, srv, http.MethodGet, "/api/v1/sessions/ao-1/"+route+"?path="+url.QueryEscape(name), "")
+			if status != http.StatusOK {
+				t.Fatalf("GET %s %q = %d; body=%s", route, name, status, body)
+			}
+			var got struct {
+				Path string `json:"path"`
+			}
+			if err := json.Unmarshal([]byte(body), &got); err != nil {
+				t.Fatal(err)
+			}
+			if got.Path != name {
+				t.Fatalf("GET %s read %q, want %q", route, got.Path, name)
+			}
+		}
+		if _, status, _ := doRequest(t, srv, http.MethodGet, "/api/v1/sessions/ao-1/"+route+"?path="+url.QueryEscape("  "), ""); status != http.StatusBadRequest {
+			t.Fatalf("GET %s with a blank path = %d, want 400", route, status)
+		}
+	}
+}
