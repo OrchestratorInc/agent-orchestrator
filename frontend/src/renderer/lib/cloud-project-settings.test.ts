@@ -18,10 +18,22 @@ describe("cloud project settings draft", () => {
 
 	it("sends workers-request-review and the whole issue intake rule when they change", () => {
 		const before = cloudProjectSettingsDraft(project({ trackerIntake: { enabled: false, assignee: "octo" } }));
-		expect(before.intake).toEqual({ enabled: false, repo: "", assignee: "octo" });
+		expect(before.intake).toEqual({ enabled: false, repo: "", assignee: "octo", label: "" });
 		const after = { ...before, workersRequestReview: true, intake: { ...before.intake, enabled: true, repo: " acme/app " } };
 		expect(cloudProjectSettingsPatch(before, after)).toEqual({
 			config: { workersRequestReview: true, trackerIntake: { enabled: true, repo: "acme/app", assignee: "octo" } },
+		});
+	});
+
+	it("sends the intake label only when it is set or cleared", () => {
+		const before = cloudProjectSettingsDraft(project({ trackerIntake: { enabled: true, assignee: "*" } }));
+		const labelled = { ...before, intake: { ...before.intake, label: " self-merge-candidate " } };
+		expect(cloudProjectSettingsPatch(before, labelled)).toEqual({
+			config: { trackerIntake: { enabled: true, repo: "", assignee: "*", label: "self-merge-candidate" } },
+		});
+		const saved = cloudProjectSettingsDraft(project({ trackerIntake: { enabled: true, assignee: "*", label: "self-merge-candidate" } }));
+		expect(cloudProjectSettingsPatch(saved, { ...saved, intake: { ...saved.intake, label: "" } })).toEqual({
+			config: { trackerIntake: { enabled: true, repo: "", assignee: "*", label: "" } },
 		});
 	});
 

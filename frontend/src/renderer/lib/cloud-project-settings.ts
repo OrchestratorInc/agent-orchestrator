@@ -17,7 +17,7 @@ export type CloudProjectSettingsDraft = {
 	workersRequestReview: boolean;
 	/** Agent commits name the AO GitHub App as a co-author; on unless turned off. */
 	coAuthorCommits: boolean;
-	intake: { enabled: boolean; repo: string; assignee: string };
+	intake: { enabled: boolean; repo: string; assignee: string; label: string };
 };
 
 // A role without an agent runs the agent its session was started with, and an
@@ -54,7 +54,7 @@ export function cloudProjectSettingsDraft(project: CloudCpProject): CloudProject
 		autoReview: config.autoReview ?? false,
 		workersRequestReview: config.workersRequestReview ?? false,
 		coAuthorCommits: config.coAuthorCommits ?? true,
-		intake: { enabled: intake.enabled ?? false, repo: intake.repo ?? "", assignee: intake.assignee ?? "" },
+		intake: { enabled: intake.enabled ?? false, repo: intake.repo ?? "", assignee: intake.assignee ?? "", label: intake.label ?? "" },
 	};
 }
 
@@ -78,7 +78,8 @@ export function cloudProjectSettingsPatch(before: CloudProjectSettingsDraft, aft
 	if (before.coAuthorCommits !== after.coAuthorCommits) config.coAuthorCommits = after.coAuthorCommits;
 	// The rule is sent whole, so the control plane stores exactly what the page shows.
 	if (JSON.stringify(before.intake) !== JSON.stringify(after.intake)) {
-		config.trackerIntake = { enabled: after.intake.enabled, repo: after.intake.repo.trim(), assignee: after.intake.assignee.trim() };
+		const label = after.intake.label.trim();
+		config.trackerIntake = { enabled: after.intake.enabled, repo: after.intake.repo.trim(), assignee: after.intake.assignee.trim(), ...(label || before.intake.label ? { label } : {}) };
 	}
 	if (Object.keys(config).length > 0) patch.config = config;
 	return patch;
