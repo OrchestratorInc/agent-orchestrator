@@ -148,9 +148,34 @@ export const FIND = `/*ao-vault:find*/(() => {
     if (user >= 0) roles.username = user;
   } else if (totp >= 0) {
     roles.totp = totp;
+  } else {
+    // A username-first step (email, then Next, then the password): only one
+    // field that clearly names an account, so a search box never counts.
+    const named = inputs.filter((el) => ["text", "email", ""].includes(el.type) && (el.autocomplete === "username" || el.autocomplete === "email" || el.type === "email"));
+    if (named.length === 1) roles.username = inputs.indexOf(named[0]);
   }
   window.__aoVaultFields = inputs;
   return roles;
+})()`;
+
+// Submits a username-first step the way the user would: the field's form
+// (running the page's own submit handlers), or else the one visible
+// Next/Continue button on the page. False when there is nothing clear to press.
+const advanceFrom = (index: number) => `/*ao-vault:advance:${index}*/(() => {
+  const el = (window.__aoVaultFields || [])[${index}];
+  if (!el || !el.isConnected) return false;
+  if (el.form) {
+    el.form.requestSubmit();
+    return true;
+  }
+  const label = /^(next|continue|sign in|log in)$/i;
+  const buttons = [...document.querySelectorAll("button, input[type=submit], [role=button]")].filter((b) => {
+    const r = b.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && !b.disabled && label.test((b.innerText || b.value || "").trim());
+  });
+  if (buttons.length !== 1) return false;
+  buttons[0].click();
+  return true;
 })()`;
 
 const focusField = (index: number) => `/*ao-vault:focus:${index}*/(() => {
@@ -179,8 +204,13 @@ const CODE_ON_SCREEN_MS = 90_000;
 // The frames of one document that received a password or code.
 type FilledDocument = { frames: Set<string>; codeUntil?: number; hasPassword: boolean };
 
-export function createCredentialFiller(options: { store: VaultStore; now?: () => number }) {
+// How long login waits for the password step after submitting a username.
+const PASSWORD_STEP_TIMEOUT_MS = 10_000;
+const PASSWORD_STEP_POLL_MS = 250;
+
+export function createCredentialFiller(options: { store: VaultStore; now?: () => number; sleep?: (ms: number) => Promise<void> }) {
   const now = options.now ?? Date.now;
+  const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const redactors = new Map<string, Redactor>();
   // Text redaction cannot reach pixels. For each document a secret was typed
   // into, agent screenshots first check that no filled field is visible
@@ -399,6 +429,42 @@ export function createCredentialFiller(options: { store: VaultStore; now?: () =>
     return { topFrame, roles: roles!, planned };
   };
 
+  /**
+   * After a username-only step: submit it, wait for a password field on the
+   * approved origin (a new page or the same one), and fill it. A step that
+   * never shows a password (a captcha, a passkey choice) is left to the agent.
+   */
+  const passwordStep = async (target: FillTarget, item: VaultItemSummary, frameId: string, username: number) => {
+    const filled: VaultField[] = ["username"];
+    if (!(await evaluate<boolean>(target.cdp, frameId, advanceFrom(username)))) {
+      return { filled, advanced: false, awaiting: "password" };
+    }
+    for (let waited = 0; waited <= PASSWORD_STEP_TIMEOUT_MS; waited += PASSWORD_STEP_POLL_MS) {
+      if (target.signal?.aborted) throw new FillRefused("The command was cancelled before the password step", "cancelled");
+      const origin = originOf(target.pageURL());
+      if (origin !== target.approvedOrigin || !item.origins.includes(origin)) {
+        throw new FillRefused(`The sign-in moved to ${origin}, not the approved ${target.approvedOrigin}; the password was not filled`, "origin changed");
+      }
+      let roles: Partial<Record<VaultField, number>> | undefined;
+      let top: Frame | undefined;
+      try {
+        top = (await frames(target.cdp))[0];
+        roles = await evaluate<Partial<Record<VaultField, number>>>(target.cdp, top.id, FIND);
+      } catch {
+        // The next page is still loading.
+      }
+      if (top && roles?.password !== undefined && originOf(top.url) === origin) {
+        if (!(await evaluate<boolean>(target.cdp, top.id, focusField(roles.password)))) {
+          throw new FillRefused("Could not focus the password field", "focus failed");
+        }
+        await fillFocused(target, item, "password");
+        return { filled: [...filled, "password" as const], advanced: true };
+      }
+      await sleep(PASSWORD_STEP_POLL_MS);
+    }
+    return { filled, advanced: true, awaiting: "password" };
+  };
+
   /** Refuses when `login <origin>` was asked for and the page is elsewhere. */
   const checkRequestedOrigin = (target: FillTarget) => {
     if (!target.requestedOrigin) return;
@@ -485,6 +551,9 @@ export function createCredentialFiller(options: { store: VaultStore; now?: () =>
           }
           await fillFocused(target, item, role);
           filled.push(role);
+        }
+        if (planned.length === 1 && planned[0] === "username") {
+          return { ...(await passwordStep(target, item, topFrame.id, roles.username!)), itemId: item.id, origin: originOf(target.pageURL()), value: SECRET_MASK };
         }
         return { filled, itemId: item.id, origin: originOf(target.pageURL()), value: SECRET_MASK };
       });

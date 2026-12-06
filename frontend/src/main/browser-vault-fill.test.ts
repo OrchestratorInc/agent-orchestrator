@@ -37,6 +37,8 @@ type FakeFrame = {
   focusMovesAfterTyping?: boolean;
   // In-page scripts whose marker appears here throw instead of answering.
   throwsIn?: string;
+  // What the page becomes once login submits a username-only first step.
+  afterAdvance?: Partial<FakeFrame>;
 };
 
 function fakeCdp(frames: FakeFrame[]) {
@@ -95,6 +97,10 @@ function fakeCdp(frames: FakeFrame[]) {
           });
           return { result: { value: roles } };
         }
+        if (expression.includes("ao-vault:advance")) {
+          if (frame.afterAdvance) Object.assign(frame, frame.afterAdvance, { afterAdvance: undefined, focused: undefined });
+          return { result: { value: true } };
+        }
         const focusMatch = /ao-vault:focus:(\d+)/.exec(expression);
         if (focusMatch) {
           for (const other of frames) other.focused = undefined;
@@ -132,9 +138,9 @@ describe("credential filler", () => {
     ).id;
   });
 
-  const target = (frames: FakeFrame[], pageURL = frames[0].url): FillTarget & ReturnType<typeof fakeCdp> => {
+  const target = (frames: FakeFrame[], pageURL?: string): FillTarget & ReturnType<typeof fakeCdp> => {
     const fake = fakeCdp(frames);
-    return { ...fake, sessionId: "s1", projectId: "proj", pageURL: () => pageURL, documentKey: () => "tab1:0", approvedOrigin: ORIGIN };
+    return { ...fake, sessionId: "s1", projectId: "proj", pageURL: () => pageURL ?? frames[0].url, documentKey: () => "tab1:0", approvedOrigin: ORIGIN };
   };
 
   it("types the password into the focused field and returns only a mask", async () => {
@@ -481,6 +487,49 @@ describe("credential filler", () => {
     expect(t.inserted).toEqual(["alice", PASSWORD]);
     expect(result).toMatchObject({ filled: ["username", "password"], itemId, origin: ORIGIN });
     expect(JSON.stringify(result)).not.toContain(PASSWORD);
+  });
+
+  describe("username-first sign-in", () => {
+    const step1 = (afterAdvance: Partial<FakeFrame> | undefined): FakeFrame => ({
+      id: "top",
+      url: `${ORIGIN}/signin`,
+      fields: [{ tag: "INPUT", type: "email", role: "username" }],
+      afterAdvance,
+    });
+    const passwordStep = { fields: [{ tag: "INPUT", type: "password", role: "password" as const }] };
+    const filler = () => createCredentialFiller({ store, sleep: async () => undefined });
+
+    it("fills the username, advances, and fills the password that appears without navigation", async () => {
+      const t = target([step1(passwordStep)]);
+      const result = await filler().login(t, {});
+      expect(t.inserted).toEqual(["alice", PASSWORD]);
+      expect(result).toMatchObject({ filled: ["username", "password"], advanced: true, origin: ORIGIN });
+      expect(JSON.stringify(result)).not.toContain(PASSWORD);
+    });
+
+    it("fills the password on a second page of the same origin", async () => {
+      const t = target([step1({ ...passwordStep, url: `${ORIGIN}/signin/password` })]);
+      const result = await filler().login(t, {});
+      expect(t.inserted).toEqual(["alice", PASSWORD]);
+      expect(result).toMatchObject({ filled: ["username", "password"], advanced: true });
+    });
+
+    it("never types the password when the next step is on another origin", async () => {
+      const t = target([step1({ ...passwordStep, url: "https://evil.test/password" })]);
+      await expect(filler().login(t, {})).rejects.toThrow(/not the approved/);
+      expect(t.inserted).toEqual(["alice"]);
+    });
+
+    it("reports the username step when no password field appears", async () => {
+      const t = target([step1(undefined)]);
+      const result = await filler().login(t, {});
+      expect(t.inserted).toEqual(["alice"]);
+      expect(result).toMatchObject({ filled: ["username"], advanced: true, awaiting: "password" });
+    });
+
+    it("is accepted by describe before the approval prompt", async () => {
+      await expect(filler().describe(target([step1(passwordStep)]), { action: "login" })).resolves.toMatchObject({ item: { username: "alice" } });
+    });
   });
 
   it("login fills a TOTP code on a second-factor page", async () => {

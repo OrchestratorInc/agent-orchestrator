@@ -44,6 +44,29 @@ describe("login field finder", () => {
     expect(fields().map((el) => el.name)).toEqual(["u", "p"]);
   });
 
+  it("finds the username on a username-first step whose password input is hidden", () => {
+    document.body.innerHTML = `<form><input type="search" name="q"><input autocomplete="username" name="identifier"><input type="password" name="p" style="display:none"><button>Next</button></form>`;
+    const roles = runFind();
+    expect(roles).toEqual({ username: 1 });
+    expect(fields()[roles.username].name).toBe("identifier");
+  });
+
+  it.each([
+    [`<input type="email" name="e">`],
+    [`<input autocomplete="email" name="e">`],
+    [`<input type="text" name="e" autocomplete="username">`],
+  ])("finds a lone username step from %s", (html) => {
+    document.body.innerHTML = `<form>${html}<button>Next</button></form>`;
+    expect(runFind()).toEqual({ username: 0 });
+  });
+
+  it("takes no username from a page with only a search box or an ambiguous pair", () => {
+    document.body.innerHTML = `<input type="search" name="q"><input type="text" name="city">`;
+    expect(runFind()).toEqual({});
+    document.body.innerHTML = `<input type="email" name="a"><input type="email" name="b">`;
+    expect(runFind()).toEqual({});
+  });
+
   it("ignores a new-password field", () => {
     document.body.innerHTML = `<input type="password" autocomplete="new-password">`;
     expect(runFind()).toEqual({});
