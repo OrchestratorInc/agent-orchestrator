@@ -407,6 +407,8 @@ export type UiState = {
 	// Bumps to ask the sidebar's create-project flow to open (the ⌘N fallback
 	// when no project is in scope).
 	createProjectNonce: number;
+	/** Bumped by requestCreateCloudProject; the sidebar's Add Project flow starts on Cloud. */
+	createCloudProjectNonce: number;
 	// Transient "a folder was dropped onto the app window — open the
 	// create-project flow for this path" signal, mirroring newTaskRequest: the
 	// nonce always bumps so dropping the same folder twice in a row still
@@ -548,6 +550,8 @@ export type UiState = {
 	requestChatMessageFocus: (sessionId: string, messageId: string, text: string, reviewId?: string) => void;
 	clearChatMessageFocusRequest: (nonce: number) => void;
 	requestCreateProject: () => void;
+	/** Opens Add Project on its Cloud step (Try Cloud): sign-in and the first Cloud project are part of that flow. */
+	requestCreateCloudProject: () => void;
 	requestCreateProjectFromPath: (path: string) => void;
 	requestNewShellTerminal: () => void;
 	setActiveShellTerminal: (handleId: string | null) => void;
@@ -807,6 +811,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 	workspaceFileOpenRequest: null,
 	chatMessageFocusRequest: null,
 	createProjectNonce: 0,
+	createCloudProjectNonce: 0,
 	folderDropRequest: null,
 	newShellTerminalNonce: 0,
 	activeShellTerminalHandleId: null,
@@ -1584,6 +1589,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 			? { chatMessageFocusRequest: null }
 			: state),
 	requestCreateProject: () => set((state) => ({ createProjectNonce: state.createProjectNonce + 1 })),
+	requestCreateCloudProject: () => set((state) => ({ createCloudProjectNonce: state.createCloudProjectNonce + 1 })),
 	requestCreateProjectFromPath: (path) =>
 		set((state) => ({ folderDropRequest: { path, nonce: (state.folderDropRequest?.nonce ?? 0) + 1 } })),
 	requestNewShellTerminal: () => set((state) => ({ newShellTerminalNonce: state.newShellTerminalNonce + 1 })),

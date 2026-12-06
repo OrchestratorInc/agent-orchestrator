@@ -230,11 +230,10 @@ export default function CloudSettingsScreen() {
 
 				{agentsOffered ? githubSection(github) : null}
 
-				{agentsOffered ? (
-					<SettingsSection>
-						<SettingsButtonRow icon="add" label="New cloud project" onPress={() => router.push("/cloud/new-project")} testID="cloud-settings-new-project" />
-					</SettingsSection>
-				) : null}
+				<SettingsSection>
+					{agentsOffered ? <SettingsButtonRow icon="add" label="New cloud project" onPress={() => router.push("/cloud/new-project")} testID="cloud-settings-new-project" /> : null}
+					<SettingsButtonRow icon="shared" label="Open a shared session" onPress={() => router.push("/cloud/share")} testID="cloud-settings-open-share-link" />
+				</SettingsSection>
 			</SettingsForm>
 		</View>
 	);

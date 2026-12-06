@@ -227,6 +227,16 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersSettingsResponse":                          "SettingsResponse",
 	"ControllersDesktopWorkspaceLocationResponse":          "DesktopWorkspaceLocationResponse",
 	"ControllersDesktopArtifactLocationResponse":           "DesktopArtifactLocationResponse",
+	"ControllersCloudSuggestionSignals":                    "CloudSuggestionSignals",
+	"ControllersCloudSuggestionConfig":                     "CloudSuggestionConfig",
+	"ControllersCloudSuggestionSessionState":               "CloudSuggestionSessionState",
+	"ControllersCloudSuggestionStateRequest":               "CloudSuggestionStateRequest",
+	"ControllersCloudSuggestionRequest":                    "CloudSuggestionRequest",
+	"ControllersCloudSuggestionRequestView":                "CloudSuggestionRequestView",
+	"ControllersCloudSuggestionSubmitResponse":             "CloudSuggestionSubmitResponse",
+	"ControllersCloudAdviceResponse":                       "CloudAdviceResponse",
+	"ControllersCloudSuggestionRequestsResponse":           "CloudSuggestionRequestsResponse",
+	"ControllersCloudSuggestionOutcomeRequest":             "CloudSuggestionOutcomeRequest",
 	"ControllersUpdateSessionInterfaceRequest":             "UpdateSessionInterfaceRequest",
 	"ControllersUpdateChatHibernationRequest":              "UpdateChatHibernationRequest",
 	"ControllersUpdateVersionRefreshRequest":               "UpdateVersionRefreshRequest",
@@ -364,6 +374,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersListAutomationsResponse":                   "ListAutomationsResponse",
 	"ControllersAutomationRunResponse":                     "AutomationRunResponse",
 	"ControllersListAutomationRunsResponse":                "ListAutomationRunsResponse",
+	"ControllersAutomationRunEnvelope":                     "AutomationRunEnvelope",
 	// httpd/envelope
 	"EnvelopeAPIError": "APIError",
 	// observe/ownership
@@ -1032,6 +1043,7 @@ func operations() []operation {
 	ops = append(ops, approvalOperations()...)
 	ops = append(ops, deviceOperations()...)
 	ops = append(ops, paneOperations()...)
+	ops = append(ops, cloudSuggestionOperations()...)
 	ops = append(ops, shellTerminalOperations()...)
 	ops = append(ops, botOperations()...)
 	ops = append(ops, botFolderOperations()...)
@@ -1083,6 +1095,7 @@ func automationOperations() []operation {
 		{method: http.MethodGet, path: "/api/v1/automations/{automationId}", id: "getAutomation", tag: "automations", summary: "Get one recurring automation", pathParams: id, resps: append([]respUnit{{http.StatusOK, controllers.AutomationEnvelope{}}}, commonErrors...)},
 		{method: http.MethodPatch, path: "/api/v1/automations/{automationId}", id: "updateAutomation", tag: "automations", summary: "Update a recurring automation", pathParams: id, reqBody: controllers.UpdateAutomationRequest{}, resps: append([]respUnit{{http.StatusOK, controllers.AutomationEnvelope{}}}, commonErrors...)},
 		{method: http.MethodDelete, path: "/api/v1/automations/{automationId}", id: "deleteAutomation", tag: "automations", summary: "Delete an automation and its run history", pathParams: id, resps: append([]respUnit{{http.StatusNoContent, nil}}, commonErrors...)},
+		{method: http.MethodPost, path: "/api/v1/automations/{automationId}/run", id: "runAutomation", tag: "automations", summary: "Queue one manual run of an automation now", pathParams: id, resps: append([]respUnit{{http.StatusAccepted, controllers.AutomationRunEnvelope{}}, {http.StatusForbidden, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}}, commonErrors...)},
 		{method: http.MethodGet, path: "/api/v1/automations/{automationId}/runs", id: "listAutomationRuns", tag: "automations", summary: "List durable automation run history", pathParams: []any{controllers.AutomationIDParam{}, controllers.ListAutomationRunsQuery{}}, resps: append([]respUnit{{http.StatusOK, controllers.ListAutomationRunsResponse{}}}, commonErrors...)},
 	}
 }
@@ -1577,6 +1590,65 @@ func paneOperations() []operation {
 	}
 }
 
+// cloudSuggestionOperations serve `ao cloud advise` and `ao cloud suggest`
+// to agents and the matching state and request routes to the desktop app.
+// They sit under /api/v1/desktop, which the mobile LAN listener never serves.
+func cloudSuggestionOperations() []operation {
+	agentErrors := []respUnit{
+		{http.StatusBadRequest, envelope.APIError{}},
+		{http.StatusForbidden, envelope.APIError{}},
+		{http.StatusNotFound, envelope.APIError{}},
+		{http.StatusConflict, envelope.APIError{}},
+		{http.StatusInternalServerError, envelope.APIError{}},
+		{http.StatusNotImplemented, envelope.APIError{}},
+	}
+	return []operation{
+		{
+			method: http.MethodGet, path: "/api/v1/desktop/cloud-suggestions/sessions/{sessionId}/advice", id: "getCloudSuggestionAdvice", tag: "sessions",
+			summary:    "Whether moving this session's work to Orchestrator Cloud would help, from the desktop app's latest view of this computer",
+			pathParams: []any{controllers.SessionIDParam{}, controllers.CloudAdviceQuery{}, controllers.BrowserCapabilityHeader{}},
+			resps:      append([]respUnit{{http.StatusOK, controllers.CloudAdviceResponse{}}}, agentErrors...),
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/desktop/cloud-suggestions/sessions/{sessionId}/requests", id: "requestCloudSuggestion", tag: "sessions",
+			summary:    "Ask the desktop app to suggest Orchestrator Cloud; it still applies every gate and cap",
+			pathParams: []any{controllers.SessionIDParam{}, controllers.BrowserCapabilityHeader{}},
+			reqBody:    controllers.CloudSuggestionRequest{},
+			resps:      append([]respUnit{{http.StatusAccepted, controllers.CloudSuggestionSubmitResponse{}}}, agentErrors...),
+		},
+		{
+			method: http.MethodPut, path: "/api/v1/desktop/cloud-suggestions/state", id: "reportCloudSuggestionState", tag: "sessions",
+			summary: "Report the desktop app's view of this computer and its suggestion verdicts",
+			reqBody: controllers.CloudSuggestionStateRequest{},
+			resps: []respUnit{
+				{http.StatusNoContent, nil},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/desktop/cloud-suggestions/requests", id: "listCloudSuggestionRequests", tag: "sessions",
+			summary: "List the cloud suggestion requests waiting for the desktop app",
+			resps: []respUnit{
+				{http.StatusOK, controllers.CloudSuggestionRequestsResponse{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/desktop/cloud-suggestions/requests/{requestId}/outcome", id: "resolveCloudSuggestionRequest", tag: "sessions",
+			summary:    "Record what became of a cloud suggestion request",
+			pathParams: []any{controllers.CloudSuggestionRequestIDParam{}},
+			reqBody:    controllers.CloudSuggestionOutcomeRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.CloudSuggestionRequestView{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+	}
+}
+
 func deviceOperations() []operation {
 	sessionErrors := []respUnit{
 		{http.StatusBadRequest, envelope.APIError{}},
@@ -1590,8 +1662,9 @@ func deviceOperations() []operation {
 	return []operation{
 		{
 			method: http.MethodGet, path: "/api/v1/devices", id: "getDeviceStatus", tag: "devices",
-			summary: "Report device support: opt-in, platform availability, simulators and emulators, and leases",
-			resps:   []respUnit{{http.StatusOK, controllers.DeviceStatusResponse{}}, {http.StatusNotImplemented, envelope.APIError{}}},
+			summary:    "Report device support: opt-in, platform availability, simulators and emulators, and leases",
+			pathParams: []any{controllers.DeviceStatusQuery{}},
+			resps:      []respUnit{{http.StatusOK, controllers.DeviceStatusResponse{}}, {http.StatusNotImplemented, envelope.APIError{}}},
 		},
 		{
 			method: http.MethodPut, path: "/api/v1/devices/availability", id: "setDeviceAvailability", tag: "devices",
@@ -1610,8 +1683,8 @@ func deviceOperations() []operation {
 		},
 		{
 			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/device", id: "getSessionDevice", tag: "devices",
-			summary:    "Get the device a session holds",
-			pathParams: []any{controllers.SessionIDParam{}},
+			summary:    "Get the devices a session holds (one per platform at most)",
+			pathParams: []any{controllers.SessionIDParam{}, controllers.DevicePlatformQuery{}},
 			resps:      withOK(controllers.SessionDeviceResponse{}),
 		},
 		{
@@ -1661,14 +1734,14 @@ func deviceOperations() []operation {
 		{
 			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/device/screenshot", id: "getSessionDeviceScreenshot", tag: "devices",
 			summary:      "Capture the session's device screen as a PNG",
-			pathParams:   []any{controllers.SessionIDParam{}},
+			pathParams:   []any{controllers.SessionIDParam{}, controllers.DevicePlatformQuery{}},
 			resps:        withOK(""),
 			contentTypes: map[int]string{http.StatusOK: "image/png"},
 		},
 		{
 			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/device/hub/*", id: "getSessionDeviceHub", tag: "devices",
 			summary:      "Proxy the leased device's stream, input socket and screenshots from the device hub",
-			pathParams:   []any{controllers.SessionIDParam{}},
+			pathParams:   []any{controllers.SessionIDParam{}, controllers.DevicePlatformQuery{}},
 			resps:        []respUnit{{http.StatusOK, ""}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusServiceUnavailable, envelope.APIError{}}, {http.StatusBadGateway, ""}},
 			contentTypes: map[int]string{http.StatusBadGateway: "text/plain"},
 		},

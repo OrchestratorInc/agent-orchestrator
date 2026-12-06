@@ -2582,7 +2582,7 @@ func (c *conversation) promptContent(message ports.ChatUserMessage) ([]acpsdk.Co
 			if item.Data == "" || item.MIMEType == "" {
 				return nil, errors.New("image content requires data and MIME type")
 			}
-			prompt = append(prompt, acpsdk.ImageBlock(item.Data, item.MIMEType))
+			prompt = append(prompt, acpsdk.ImageBlock(item.Data, imageMIMEType(item.Data, item.MIMEType)))
 		case "resource_link":
 			if item.URI == "" || item.Name == "" {
 				return nil, errors.New("resource link requires a URI and name")

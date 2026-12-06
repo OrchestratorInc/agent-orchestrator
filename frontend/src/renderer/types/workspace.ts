@@ -335,6 +335,8 @@ export type WorkspaceSession = {
 		/** The epoch of the session's latest worker connection; absent until a worker has ever connected. */
 		workerEpoch?: number;
 		runtimeError?: string;
+		/** Why the control plane paused the sandbox other than idling ("free_cloud_used"); absent otherwise. */
+		pausedReason?: string;
 		/**
 		 * Why the worker has not started; cleared once it connects. failureOwner
 		 * says whose failure it was (the compute provider, AO's worker or AO
