@@ -1,6 +1,5 @@
 import { LocalSessionApprovals } from "../approvals/LocalSessionApprovals";
 import { deliverableArtifacts } from "../../../shared/artifacts/deliverables";
-import { XtermJsWebView, type XtermWebViewHandle } from "@fressh/react-native-xtermjs-webview";
 import { Stack, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Alert, Keyboard, LayoutAnimation, Platform, StyleSheet, Text, View } from "react-native";
@@ -62,6 +61,7 @@ import { InterfaceSwitchCard } from "./InterfaceSwitchCard";
 import { createPaintDetector, TERMINAL_PAINT_WAIT_MS } from "./terminalPaint";
 import { useInterfaceHandoff } from "./useInterfaceHandoff";
 import { useSessionContentShown } from "../telemetry/useSessionSurface";
+import { XtermJsWebView, type XtermWebViewHandle } from "../terminal/XtermWebView";
 
 const FONT_SIZE = 12;
 
@@ -375,6 +375,8 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 	// Android killed the WebView's renderer: the grid is black for good. Held as
 	// state, not a notice, because a snackbar would leave before the problem does.
 	const [viewGone, setViewGone] = useState(false);
+	// The terminal's own xterm.js could not be read: as dead as a crashed renderer.
+	const onTerminalUnavailable = useCallback(() => setViewGone(true), []);
 	// A terminal that really is blank (a cleared shell, an empty alt screen)
 	// must not hide behind the loader for good, so it gives up after a while.
 	useEffect(() => {
@@ -416,9 +418,9 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 		[terminalHandleId, projectId],
 	);
 
-	// fressh routes WebView {type:'debug'} messages to logger.log(prefix, message).
+	// The terminal page's {type:'debug'} messages reach logger.log(prefix, message).
 	// We piggyback on it for the FRESSH_DIMS and AO_SCROLLTOP reports (using a
-	// custom onMessage would clobber fressh's own bridge).
+	// custom onMessage would clobber the terminal page's own bridge).
 	const logger = useMemo(
 		() => ({
 			log: (...args: unknown[]) => {
@@ -943,6 +945,7 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 					webViewOptions={webViewOptions}
 					logger={logger}
 					onInitialized={onInitialized}
+					onUnavailable={onTerminalUnavailable}
 					onData={onData}
 					style={{ flex: 1, backgroundColor: t.bgBase }}
 				/>

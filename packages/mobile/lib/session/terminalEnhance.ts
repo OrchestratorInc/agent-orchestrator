@@ -26,7 +26,7 @@ export const TERMINAL_ENHANCE_JS = `
   document.head.appendChild(s);
 
   // Report xterm's REAL grid size (measured by the FitAddon from the actual
-  // rendered cell) back to RN through fressh's own debug channel, so RN can tell
+  // rendered cell) back to RN through the page's debug channel, so RN can tell
   // the PTY the exact cols/rows xterm is using — no font/DPR guessing.
   // Report the phone's NATURAL fit (what would fill the screen at the current
   // font) WITHOUT resizing the terminal. The render grid is driven by the daemon
@@ -84,6 +84,9 @@ export const TERMINAL_ENHANCE_JS = `
   function applyTransform(b) {
     b.root.style.transformOrigin = 'top left';
     b.root.style.transform = 'translate(' + Z.tx + 'px,' + Z.ty + 'px) scale(' + Z.s + ')';
+    // The page swaps the GPU renderer out past 1:1, where the transform would
+    // stretch its canvas (see lib/terminal/xtermPage).
+    try { if (window.__aoTerminalScale) window.__aoTerminalScale(Z.s); } catch (_) {}
   }
   // Fit-to-width baseline, re-run on grid/container changes. followFit records
   // an explicit overview choice; otherwise authoritative grid resizes preserve
@@ -404,7 +407,7 @@ export const TERMINAL_ENHANCE_JS = `
       try { var b = term().buffer.active; return !b || b.viewportY <= 0; }
       catch (_) { return true; }
     }
-    // Reported through fressh's debug channel like FRESSH_DIMS, and only when
+    // Reported through the page's debug channel like FRESSH_DIMS, and only when
     // the answer changes, so a stream of output costs a comparison per write.
     var shown = null;
     function update() {
