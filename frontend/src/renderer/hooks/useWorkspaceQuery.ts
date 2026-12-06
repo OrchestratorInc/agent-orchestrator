@@ -847,7 +847,7 @@ export function useCloudSessionsQuery(options: WorkspaceSubscriptionOptions = {}
 		// renameVersion is read outside React by applyOptimisticCloudSessionTitles.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [list.data, fileData, renameVersion]);
-	return { ...list, data };
+	return withQueryFields(list, { data });
 }
 
 /** Who shared a project and its sessions, how, and through which team. */

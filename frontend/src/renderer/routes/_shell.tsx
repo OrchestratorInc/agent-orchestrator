@@ -225,7 +225,7 @@ function ShellLayoutWithSettings() {
 	const routedProjectIsCloud = useRoutedProjectIsCloud();
 	return (
 		<SettingsProvider routedProjectIsCloud={routedProjectIsCloud}>
-			<ShellLayout />
+			<MemoShellLayout />
 			{/* Outside ShellLayout, so an open prompt survives the startup readiness swap. */}
 			<ExitFeedbackPrompt />
 			{/* Outside ShellLayout, so links it holds survive every route and the
@@ -1966,6 +1966,11 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		</ShellProvider>
 	);
 }
+
+// The shell takes no props. Without the memo, every render of its parent (which
+// reads the Cloud project and session lists to place the route) re-rendered the
+// whole app beneath it.
+const MemoShellLayout = memo(ShellLayout);
 
 /** Retries the last step of moves that failed after their session started elsewhere. */
 function UnfinishedMoves() {

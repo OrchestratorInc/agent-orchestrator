@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { isPaidBillingSummary } from "../../shared/cloud-plan";
 import { noteBillingEntitlement } from "../lib/cloud-free";
+import { withQueryFields } from "../lib/query-result";
 import type { CloudCpBillingSummary } from "../lib/cloud-cp/types";
 import { useCloudSession } from "../lib/cloud-session";
 import { useCloudCp } from "./useCloudCp";
@@ -48,7 +49,7 @@ export function useCloudBilling(options: { pollUntil?: number; refreshMs?: numbe
 		if (!summary || orgId === "") return;
 		noteBillingEntitlement(orgId, summary, () => void refreshCloudSessionLifecycle(queryClient));
 	}, [orgId, queryClient, summary]);
-	return { ...query, orgId, offering };
+	return withQueryFields(query, { orgId, offering });
 }
 
 /** The paid plan to show beside the user's name, or null for none. */

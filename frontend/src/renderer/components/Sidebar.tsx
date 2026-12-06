@@ -782,6 +782,35 @@ export const Sidebar = memo(function Sidebar({
 	// An empty/missing store intentionally means all projects start collapsed.
 	const [expandedIds, setExpandedIds] = useState<ReadonlySet<string>>(() => readExpandedProjectIds());
 	const [collapsedRemoteProjects, setCollapsedRemoteProjects] = useState<ReadonlySet<string>>(() => new Set());
+	// Remote rows get handlers with a permanent identity, so a row redraws only
+	// when its own project, host label or slice of the route changes. Built
+	// inline, they made every remote row and its sessions redraw on each sidebar
+	// render, which an offline machine's retries caused every few seconds.
+	const openRemoteProject = useLatestCallback(onOpenRemoteProject);
+	const openRemoteOrchestrator = useLatestCallback(onOpenRemoteOrchestrator);
+	const configureRemoteProject = useLatestCallback(onConfigureRemoteProject);
+	const removeRemoteProject = useLatestCallback(onRemoveRemoteProject);
+	const toggleRemoteProject = useCallback((projectKey: string) => setCollapsedRemoteProjects((previous) => {
+		const next = new Set(previous);
+		next.has(projectKey) ? next.delete(projectKey) : next.add(projectKey);
+		return next;
+	}), []);
+	const renderRemoteProject = useCallback((host: RemoteHost, workspace: WorkspaceSummary) => (
+		<RemoteProjectItem
+			key={sessionUiKey(workspace.id, host.hostId)}
+			hostId={host.hostId}
+			hostLabel={host.label}
+			workspace={workspace}
+			selection={selection}
+			expanded={!collapsedRemoteProjects.has(sessionUiKey(workspace.id, host.hostId))}
+			navigate={remoteNavigate}
+			onOpenProject={openRemoteProject}
+			onOpenOrchestrator={openRemoteOrchestrator}
+			onConfigureProject={configureRemoteProject}
+			onRemoveProject={removeRemoteProject}
+			onToggle={toggleRemoteProject}
+		/>
+	), [collapsedRemoteProjects, configureRemoteProject, openRemoteOrchestrator, openRemoteProject, remoteNavigate, removeRemoteProject, selection, toggleRemoteProject]);
 	const [dismissedInitialActiveProjectIds, setDismissedInitialActiveProjectIds] = useState<ReadonlySet<string>>(
 		() => new Set(),
 	);
@@ -1293,39 +1322,7 @@ export const Sidebar = memo(function Sidebar({
 											hosts={remoteHosts}
 											workspaces={remoteWorkspaces}
 											failedHostIds={remoteFailedHostIds}
-											renderProject={(host, workspace) => {
-												const hostId = host.hostId;
-												const projectKey = sessionUiKey(workspace.id, hostId);
-												const scopedSelection: Selection = {
-													...selection,
-													activeProjectId: selection.activeRemoteHostId === hostId ? selection.activeRemoteProjectId : undefined,
-													activeSessionId: selection.activeRemoteHostId === hostId ? selection.activeRemoteSessionId : undefined,
-												goProject: (projectId) => { onOpenRemoteProject(hostId, projectId); return undefined; },
-													goSession: (projectId, sessionId) => { void remoteNavigate(sessionNavigateTarget(projectId, sessionId, hostId)); },
-													goSettings: (projectId) => onConfigureRemoteProject(hostId, projectId),
-												};
-												return <ProjectItem
-													key={projectKey}
-													workspace={workspace}
-													hostLabel={host.label}
-													expanded={!collapsedRemoteProjects.has(projectKey)}
-													selection={scopedSelection}
-													isDragged={false}
-													projectDragInProgress={false}
-													consumeDragClick={() => false}
-													onToggle={() => setCollapsedRemoteProjects((previous) => {
-														const next = new Set(previous);
-														next.has(projectKey) ? next.delete(projectKey) : next.add(projectKey);
-														return next;
-													})}
-													onRemoveProject={(projectId) => onRemoveRemoteProject(hostId, projectId)}
-													onOpenOrchestrator={() => onOpenRemoteOrchestrator(hostId, workspace.id)}
-													onProjectDragStart={() => undefined}
-													onProjectDragEnd={() => undefined}
-													onProjectDragOver={() => undefined}
-													onProjectDrop={() => undefined}
-												/>;
-											}}
+											renderProject={renderRemoteProject}
 											onRetry={onRetryRemoteHosts}
 										/>
 										{isIconRail && <CreateProjectListItem />}
@@ -2460,6 +2457,82 @@ const ProjectItem = memo(function ProjectItem({
 		</ContextMenu>
 	);
 }, projectItemPropsEqual);
+
+const noDragClick = () => false;
+const noProjectDrag = () => undefined;
+
+type RemoteProjectItemProps = {
+	hostId: string;
+	hostLabel: string;
+	workspace: WorkspaceSummary;
+	selection: Selection;
+	expanded: boolean;
+	navigate: ReturnType<typeof useNavigate>;
+	onOpenProject: (hostId: string, projectId: string) => void;
+	onOpenOrchestrator: (hostId: string, projectId: string) => void;
+	onConfigureProject: (hostId: string, projectId: string) => void;
+	onRemoveProject: (hostId: string, projectId: string) => void;
+	onToggle: (projectKey: string) => void;
+};
+
+/** A remote host's project row: the shared row, scoped to that host. */
+const RemoteProjectItem = memo(function RemoteProjectItem({
+	hostId,
+	hostLabel,
+	workspace,
+	selection,
+	expanded,
+	navigate,
+	onOpenProject,
+	onOpenOrchestrator,
+	onConfigureProject,
+	onRemoveProject,
+	onToggle,
+}: RemoteProjectItemProps) {
+	const projectKey = sessionUiKey(workspace.id, hostId);
+	const workspaceId = workspace.id;
+	const goProject = useCallback((projectId: string) => { onOpenProject(hostId, projectId); return undefined; }, [hostId, onOpenProject]);
+	const goSession = useCallback((projectId: string, sessionId: string) => { void navigate(sessionNavigateTarget(projectId, sessionId, hostId)); }, [hostId, navigate]);
+	const goSettings = useCallback((projectId: string) => onConfigureProject(hostId, projectId), [hostId, onConfigureProject]);
+	const scopedSelection = useMemo((): Selection => ({
+		...selection,
+		activeProjectId: selection.activeRemoteHostId === hostId ? selection.activeRemoteProjectId : undefined,
+		activeSessionId: selection.activeRemoteHostId === hostId ? selection.activeRemoteSessionId : undefined,
+		goProject,
+		goSession,
+		goSettings,
+	}), [goProject, goSession, goSettings, hostId, selection]);
+	const toggle = useCallback(() => onToggle(projectKey), [onToggle, projectKey]);
+	const removeProject = useCallback((projectId: string) => onRemoveProject(hostId, projectId), [hostId, onRemoveProject]);
+	const openOrchestrator = useCallback(() => onOpenOrchestrator(hostId, workspaceId), [hostId, onOpenOrchestrator, workspaceId]);
+	return <ProjectItem
+		workspace={workspace}
+		hostLabel={hostLabel}
+		expanded={expanded}
+		selection={scopedSelection}
+		isDragged={false}
+		projectDragInProgress={false}
+		consumeDragClick={noDragClick}
+		onToggle={toggle}
+		onRemoveProject={removeProject}
+		onOpenOrchestrator={openOrchestrator}
+		onProjectDragStart={noProjectDrag}
+		onProjectDragEnd={noProjectDrag}
+		onProjectDragOver={noProjectDrag}
+		onProjectDrop={noProjectDrag}
+	/>;
+}, (previous, next) => {
+	// The route selection object changes on every navigation; this row only
+	// needs to redraw when its own host's slice of it does.
+	for (const key of Object.keys(next) as (keyof RemoteProjectItemProps)[]) {
+		if (key !== "selection" && !Object.is(previous[key], next[key])) return false;
+	}
+	const a = previous.selection;
+	const b = next.selection;
+	const scoped = (selection: Selection) => selection.activeRemoteHostId === next.hostId
+		? `${selection.activeRemoteProjectId ?? ""}\u0000${selection.activeRemoteSessionId ?? ""}` : "";
+	return a.goHome === b.goHome && scoped(a) === scoped(b);
+});
 
 /** Whether the Scratchpad section lists the session: a worker that is not archived. */
 function scratchpadListsSession(session: WorkspaceSession): boolean {

@@ -17,10 +17,14 @@ import { workspaceQueryKeyForHost } from "./useWorkspaceQuery";
  * `onUnownedFile` receives an absolute file reference the daemon places outside
  * the session workspace, so the caller can say so instead of showing nothing.
  */
+// A default `[]` would be a new array each render, and with it a new callback:
+// the shell provides this callback to every chat link, so each one re-rendered.
+const NO_WORKSPACE_PATHS: string[] = [];
+
 export function useSessionBrowserLink(
 	session?: WorkspaceSession,
 	openInBrowser?: (uri: string) => Promise<void>,
-	workspacePaths: string[] = [],
+	workspacePaths: string[] = NO_WORKSPACE_PATHS,
 	onUnownedFile?: (reference: string) => void,
 ): (uri: string) => void {
 	const queryClient = useQueryClient();
