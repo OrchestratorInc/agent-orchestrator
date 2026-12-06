@@ -21,9 +21,8 @@ import (
 // message) linked into a tree by id/parentId. Only user and assistant message
 // text is a display message; thinking, tool calls, and tool results are noise.
 //
-// OMP and Kimchi are Pi forks with the same layout and tree. OMP adds title
-// records and Kimchi adds session_info names and context_edit records; each
-// fork simply never writes the others' records.
+// OMP and Kimchi are Pi forks with the same layout and tree. Pi and Kimchi
+// write session_info names, OMP adds title records, and Kimchi adds context_edit records.
 //
 // The file is a tree, not a list: rewinding or branching appends new records
 // under an earlier parent, so the abandoned turns remain in the file. Only the
@@ -103,6 +102,8 @@ func readPiFamilyTranscript(ctx context.Context, harness domain.AgentHarness, ro
 		held      int // bytes of held node text
 		firstText = -1
 		drop      int // the oldest node whose text may still be held
+
+		latestPiName *string
 	)
 	now := time.Now()
 	handle := func(line []byte) error {
@@ -131,6 +132,11 @@ func readPiFamilyTranscript(ctx context.Context, harness domain.AgentHarness, ro
 			if title := strings.TrimSpace(r.Title); title != "" {
 				t.title = title
 			}
+		case "session_info":
+			if harness == domain.HarnessPi {
+				name := strings.TrimSpace(r.Name)
+				latestPiName = &name
+			}
 		}
 		if r.ID == "" {
 			return nil // Without an id a record cannot take its place in the tree.
@@ -142,7 +148,9 @@ func readPiFamilyTranscript(ctx context.Context, harness domain.AgentHarness, ro
 				node.role, node.text, node.dropped = r.Message.Role, string(r.Message.Content), r.Omitted
 			}
 		case "session_info":
-			node.name = strings.TrimSpace(r.Name)
+			if harness != domain.HarnessPi {
+				node.name = strings.TrimSpace(r.Name)
+			}
 		case "context_edit":
 			node.editTarget = r.TargetID
 			if r.Replacement != nil {
@@ -220,7 +228,9 @@ func readPiFamilyTranscript(ctx context.Context, harness domain.AgentHarness, ro
 	if !nativeIDPattern.MatchString(t.nativeID) || !slices.ContainsFunc(t.messages, func(m Message) bool { return m.Role == domain.MessageRoleUser }) {
 		return t, errNoReadableConversation
 	}
-	if name != "" {
+	if latestPiName != nil {
+		t.title = *latestPiName
+	} else if name != "" {
 		t.title = name
 	}
 	finishErr := finishTranscript(&t)
