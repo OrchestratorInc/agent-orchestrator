@@ -43,6 +43,7 @@ vi.mock("./cloudBoard", () => ({
 vi.mock("../forgetLocalState", () => ({ forgetAccountState: (...args: unknown[]) => fixtures.forgetAccountState(...args) }));
 vi.mock("./push", () => ({
 	registerCloudPush: (...args: unknown[]) => fixtures.register(...args),
+	registerCloudPushUntilTaken: (register: () => Promise<unknown>) => register(),
 	unregisterCloudPush: (...args: unknown[]) => fixtures.unregister(...args),
 }));
 vi.mock("./client", async (actual) => ({

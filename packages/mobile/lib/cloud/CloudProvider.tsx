@@ -16,7 +16,7 @@ import { CloudAuthError, cloudErrorMessage } from "./errors";
 import { resolveOrganization } from "./org";
 import { mergeCloudProjectLists, upsertCloudProject } from "./standaloneAgents";
 import { presentPlanRefusal } from "./planRefusal";
-import { registerCloudPush, unregisterCloudPush } from "./push";
+import { registerCloudPush, registerCloudPushUntilTaken, unregisterCloudPush } from "./push";
 import { loadSharedProjects, type SharedCloudProject, type SharedRead, type SharedSessionAccess } from "./shared";
 import { clearSessionPeople, readSessionPeople, setPeopleViewer } from "./peopleStore";
 import { CLOUD_HOST_ID } from "./mapping";
@@ -451,18 +451,33 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 	}, []);
 
 	// Muting or unmuting Orchestrator Cloud in the phone's notification settings
-	// reaches the control plane at once; a sign-in later follows the choice too.
+	// reaches the control plane at once, and is tried again while the control
+	// plane doesn't take it; a sign-in later follows the choice too.
 	const cloudMuted = useNotificationPreferences().mutedHosts.includes(CLOUD_HOST_ID);
 	const cloudMutedSeen = useRef(cloudMuted);
+	const cloudPushRun = useRef<{ cancelled: boolean } | null>(null);
+	useEffect(() => () => {
+		// A new account, or none: its retries are not this one's.
+		if (cloudPushRun.current) cloudPushRun.current.cancelled = true;
+	}, [client]);
 	useEffect(() => {
 		if (cloudMutedSeen.current === cloudMuted) return;
 		cloudMutedSeen.current = cloudMuted;
+		if (cloudPushRun.current) cloudPushRun.current.cancelled = true;
 		if (status !== "ready" || signingOut.current) return;
-		const sending = { sent: false };
-		pushSent.current = sending;
-		pushRegistration.current = pushRegistration.current
-			.then(() => registerCloudPush(client, { ask: false, cancelled: () => signingOut.current, sending: () => { sending.sent = true; } }))
-			.catch(() => {});
+		const run = { cancelled: false };
+		cloudPushRun.current = run;
+		// Each attempt joins the registration chain sign-out waits on; the waits
+		// between attempts stay outside it, so sign-out never waits for a retry.
+		const register = () => {
+			const sending = { sent: false };
+			pushSent.current = sending;
+			const attempt = pushRegistration.current.then(() =>
+				registerCloudPush(client, { ask: false, cancelled: () => signingOut.current, sending: () => { sending.sent = true; } }));
+			pushRegistration.current = attempt.catch(() => {});
+			return attempt;
+		};
+		void registerCloudPushUntilTaken(register, { cancelled: () => run.cancelled || signingOut.current }).catch(() => {});
 	}, [client, cloudMuted, status]);
 
 	// The account last adopted. Drafts outlive a restart, so they go only when

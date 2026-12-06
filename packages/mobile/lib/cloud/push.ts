@@ -29,8 +29,8 @@ export async function registerCloudPush(client: Pick<CloudClient, "putPushDevice
 	if (notificationPreferences().mutedHosts.includes(CLOUD_HOST_ID)) {
 		if (cancelled?.()) return { ok: false, reason: "unavailable" };
 		sending?.();
-		await unregisterCloudPush(client);
-		return { ok: false, reason: "muted" };
+		// A removal that failed leaves Cloud pushing: "failed", so it is retried.
+		return (await unregisterCloudPush(client)) ? { ok: false, reason: "muted" } : { ok: false, reason: "failed" };
 	}
 	const token = await expoPushToken({ ask });
 	if (!token) return { ok: false, reason: "unavailable" };
@@ -63,4 +63,31 @@ export async function unregisterCloudPush(client: Pick<CloudClient, "deletePushD
 	} catch (error) {
 		return error instanceof CloudError && (error.status === 404 || error.status === 405);
 	}
+}
+
+/** How long to wait before each retry of a choice Orchestrator Cloud did not take. */
+export const CLOUD_PUSH_RETRY_MS: readonly number[] = [5_000, 15_000, 60_000, 60_000, 60_000];
+
+/**
+ * Runs `register` until Orchestrator Cloud takes the phone's choice: a
+ * "failed" result is tried again after each delay in turn. Any other result,
+ * `cancelled`, or running out of delays ends it; the next sign-in or refresh
+ * registers again anyway.
+ */
+export async function registerCloudPushUntilTaken(
+	register: () => Promise<CloudPushResult>,
+	{ cancelled, delays = CLOUD_PUSH_RETRY_MS, wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)) }: {
+		cancelled: () => boolean;
+		delays?: readonly number[];
+		wait?: (ms: number) => Promise<void>;
+	},
+): Promise<CloudPushResult> {
+	let result = await register();
+	for (const delay of delays) {
+		if (result.ok || result.reason !== "failed" || cancelled()) return result;
+		await wait(delay);
+		if (cancelled()) return result;
+		result = await register();
+	}
+	return result;
 }
