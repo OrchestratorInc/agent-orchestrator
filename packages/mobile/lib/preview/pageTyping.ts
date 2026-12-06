@@ -36,7 +36,10 @@ export function keyboardTraits(kind: EditableKind): KeyboardTraits {
 			autoComplete: "off",
 			autoCorrect: false,
 			spellCheck: false,
-			textContentType: "none",
+			// Not "none": iOS treats a secure field of no type as a password and
+			// offers to save it to the person's Keychain (found live, #8967). A
+			// one-time code is never saved.
+			textContentType: "oneTimeCode",
 			importantForAutofill: "no",
 		};
 	}
@@ -55,9 +58,19 @@ export function keyboardTraits(kind: EditableKind): KeyboardTraits {
 	};
 }
 
-/** The phone types only into a focused field, and only while the person holds control. */
+/**
+ * Whether the person may type: no one else holds the page. The desktop reports
+ * "human" while the phone has it; the Cloud host reports only "agent" or
+ * "none", because a person's input takes the page there (ao-control-plane
+ * host control.owner), so "none" is the person's too.
+ */
+export function personHolds(control: BrowserControl): boolean {
+	return control === "human" || control === "none";
+}
+
+/** The phone types only into a focused field, and only while no one else holds the page. */
 export function canType(focused: FocusedEditable, control: BrowserControl): boolean {
-	return focused !== null && control === "human";
+	return focused !== null && personHolds(control);
 }
 
 /**
@@ -104,7 +117,7 @@ export class PageTyping {
 			// Only an older desktop, which names no field, needs a tap to tell
 			// that focus moved; with a field, a same-field echo is never a reset.
 			(this.tapPending && focused?.field === undefined && reported !== this.reported) ||
-			(control === "human" && this.control !== "human");
+			(personHolds(control) && !personHolds(this.control));
 		if ((reset && reported !== this.reported) || focused?.field !== undefined) this.tapPending = false;
 		this.connection = connection;
 		this.connected = true;
