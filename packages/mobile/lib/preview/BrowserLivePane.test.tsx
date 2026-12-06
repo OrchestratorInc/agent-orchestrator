@@ -334,6 +334,16 @@ describe("live browser states", () => {
 	});
 });
 
+describe("an about:blank page", () => {
+	it("is shown as nothing open, with Open URL, not as a white page", async () => {
+		await render();
+		await open({ ...page, url: "about:blank", title: "", tabs: [{ id: "t1", title: "", url: "about:blank", active: true }] });
+		await showFrame();
+		expect(nodes("EmptyState")[0]?.props.title).toBe("Nothing is open in the desktop browser yet");
+		expect(nodes("Image")).toHaveLength(0);
+	});
+});
+
 describe("live browser without a verified connection", () => {
 	const alerts = () => screen.root.findAll((node) => node.props.accessibilityRole === "alert");
 	const alert = () => screen.root.find((node) => node.props.accessibilityRole === "alert");

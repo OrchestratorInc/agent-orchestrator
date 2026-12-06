@@ -128,7 +128,8 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 	const pageWidth = useRef(0);
 	const frameWidth = useRef(1);
 	frameWidth.current = frameSize.width;
-	const blank = page !== null && !page.url;
+	// A new tab (about:blank) is nothing open, not a white page to look at.
+	const blank = page !== null && (!page.url || page.url === "about:blank");
 
 	// The last frame is kept only for the session that drew it.
 	const frameSession = useRef(sessionID);
