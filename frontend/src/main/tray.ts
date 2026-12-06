@@ -134,6 +134,10 @@ export function createTrayController(options: TrayControllerOptions): TrayContro
 		tray.setContextMenu(Menu.buildFromTemplate(items));
 	};
 
+	// Re-render when a screen reader comes or goes so the title reflects the
+	// accessible-text mode immediately instead of waiting for the next update.
+	const onAccessibilityChange = () => render();
+	app.on("accessibility-support-changed", onAccessibilityChange);
 	render();
 
 	return {
@@ -157,6 +161,7 @@ export function createTrayController(options: TrayControllerOptions): TrayContro
 			render();
 		},
 		dispose() {
+			app.removeListener("accessibility-support-changed", onAccessibilityChange);
 			tray.destroy();
 		},
 	};

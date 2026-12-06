@@ -41,10 +41,16 @@ const { FakeTray, trayInstances } = vi.hoisted(() => {
 });
 
 const setTemplateImage = vi.hoisted(() => vi.fn());
-const accessibility = vi.hoisted(() => ({ enabled: false }));
+const accessibility = vi.hoisted(() => ({ enabled: false, listeners: new Map<string, () => void>() }));
 
 vi.mock("electron", () => ({
-	app: { isPackaged: false, getVersion: () => "0.0.0-test", isAccessibilitySupportEnabled: () => accessibility.enabled },
+	app: {
+		isPackaged: false,
+		getVersion: () => "0.0.0-test",
+		isAccessibilitySupportEnabled: () => accessibility.enabled,
+		on: (event: string, listener: () => void) => accessibility.listeners.set(event, listener),
+		removeListener: (event: string) => accessibility.listeners.delete(event),
+	},
 	nativeImage: {
 		createFromPath: (path: string) => ({
 			path,
@@ -98,6 +104,7 @@ const sessionItems = (tray: { template: MenuItem[] }) =>
 afterEach(() => {
 	trayInstances.length = 0;
 	accessibility.enabled = false;
+	accessibility.listeners.clear();
 	vi.clearAllMocks();
 });
 
@@ -207,6 +214,18 @@ describe("createTrayController", () => {
 		controller.setState({ sessions: [entry({ sessionId: "s1" })] });
 		expect(tray.title).toBe("? 1");
 		expect(tray.icon).toMatchObject({ path: expect.stringContaining("trayAwakeIconTemplate.png") });
+
+		accessibility.enabled = false;
+		accessibility.listeners.get("accessibility-support-changed")?.();
+		expect(tray.title).toBe("");
+		expect(tray.icon).toMatchObject({ reps: expect.any(Array) });
+	});
+
+	it("stops listening for accessibility changes when disposed", () => {
+		const { controller } = setup();
+		expect(accessibility.listeners.has("accessibility-support-changed")).toBe(true);
+		controller.dispose();
+		expect(accessibility.listeners.has("accessibility-support-changed")).toBe(false);
 	});
 
 	it("destroys the tray on dispose", () => {

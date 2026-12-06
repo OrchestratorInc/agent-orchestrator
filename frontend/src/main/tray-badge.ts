@@ -76,10 +76,13 @@ function renderLabel2x(label: string, height2x: number): { width: number; alpha:
 		.map((ch) => ({ ch, glyph: getGlyph2x(ch) }))
 		.filter((entry): entry is { ch: string; glyph: { width: number; alpha: Uint8Array } } => entry.glyph !== null);
 	if (glyphs.length === 0) return { width: 0, alpha: new Uint8Array(0) };
-	const width = glyphs.reduce((sum, { ch, glyph }) => sum + glyph.width + (ch === "?" ? QUESTION_MARK_GAP_2X : 0), 0);
+	const width = glyphs.reduce(
+		(sum, { ch, glyph }, index) => sum + glyph.width + (ch === "?" && index < glyphs.length - 1 ? QUESTION_MARK_GAP_2X : 0),
+		0,
+	);
 	const alpha = new Uint8Array(width * height2x);
 	let cursorX = 0;
-	for (const { ch, glyph } of glyphs) {
+	for (const [index, { ch, glyph }] of glyphs.entries()) {
 		for (let gy = 0; gy < GLYPH_H_2X; gy++) {
 			const dy = gy + VERTICAL_SHIFT_2X;
 			if (dy < 0 || dy >= height2x) continue;
@@ -88,7 +91,7 @@ function renderLabel2x(label: string, height2x: number): { width: number; alpha:
 				if (a > 0) alpha[dy * width + cursorX + gx] = a;
 			}
 		}
-		cursorX += glyph.width + (ch === "?" ? QUESTION_MARK_GAP_2X : 0);
+		cursorX += glyph.width + (ch === "?" && index < glyphs.length - 1 ? QUESTION_MARK_GAP_2X : 0);
 	}
 	return { width, alpha };
 }
