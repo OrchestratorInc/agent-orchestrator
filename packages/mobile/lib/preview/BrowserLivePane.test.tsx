@@ -252,6 +252,12 @@ describe("live browser controls", () => {
 		// A new blank tab is not a page loading.
 		await open({ ...page, tabs: [...tab2("https://example.com/"), { id: "t3", title: "", url: "about:blank", active: false }] });
 		expect(toast()).toBe(first);
+		// A new tab opening straight onto a page is.
+		await open({ ...page, tabs: [...tab2("https://example.com/"), { id: "t3", title: "", url: "about:blank", active: false }, { id: "t4", title: "", url: "https://wikipedia.org/", active: false }] });
+		expect(toast()).not.toBe(first);
+		const second = toast();
+		await open({ ...page, tabs: [...tab2("https://example.com/"), { id: "t3", title: "", url: "about:blank", active: false }, { id: "t4", title: "", url: "https://wikipedia.org/", active: false }] });
+		expect(toast()).toBe(second);
 	});
 
 	it("lists the tabs with the showing one checked, and opens, switches and closes them", async () => {

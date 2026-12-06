@@ -257,7 +257,8 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 		const last = otherTabURLs.current;
 		otherTabURLs.current = { activeTabId, urls };
 		if (!activeTabId || last.activeTabId !== activeTabId) return;
-		const moved = tabs.some((tab) => tab.id !== activeTabId && tab.url && !tab.url.startsWith("about:") && last.urls.has(tab.id) && last.urls.get(tab.id) !== tab.url);
+		// A known tab moving, or a new one opening straight onto a page.
+		const moved = tabs.some((tab) => tab.id !== activeTabId && tab.url && !tab.url.startsWith("about:") && last.urls.get(tab.id) !== tab.url);
 		if (moved) showNotice("A page is loading in another tab. Switch to it from the tab menu.", { duration: "long" });
 	}, [activeTabId, showNotice, tabs]);
 	const canGoBack = Boolean(page?.canGoBack);
