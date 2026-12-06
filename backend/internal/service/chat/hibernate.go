@@ -610,6 +610,15 @@ func (s *Service) admitController(ctx context.Context, id domain.SessionID, wake
 	}
 }
 
+// ErrChatWakeTimedOut reports a wake that ran out of time on every attempt.
+var ErrChatWakeTimedOut = errors.New("the agent did not start in time")
+
+// chatWakeAttempts is how many times a wake that ran out of time is tried.
+const chatWakeAttempts = 2
+
+// chatWakeLimit bounds one wake attempt. Tests shorten it.
+var chatWakeLimit = ports.ChatStartLimit
+
 func (s *Service) wakeHibernated(ctx context.Context, id domain.SessionID) error {
 	if s.wakeChat == nil {
 		return ErrNoController
@@ -703,15 +712,38 @@ func (s *Service) wakeHibernated(ctx context.Context, id domain.SessionID) error
 		s.wakeMu.Unlock()
 		return resultErr
 	}
-	wakeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ports.ChatStartLimit)
-	defer cancel()
-	if err := s.wakeChat(wakeCtx, id); err != nil {
+	if err := s.wakeWithRetry(ctx, id); err != nil {
 		return finish(err)
 	}
 	if !s.HasLiveChatController(id) {
 		return finish(ErrNoController)
 	}
 	return finish(nil)
+}
+
+// wakeWithRetry tries the wake once more when the first attempt ran out of
+// time, since a slow agent can still start. Any other failure, such as a
+// history load the agent refused, is returned at once. The provider may report
+// AO's own deadline as its error, so the attempt's context decides, not the
+// error. Each attempt resumes the stopped agent: a failed wake has already
+// cleared the hibernation marker.
+func (s *Service) wakeWithRetry(ctx context.Context, id domain.SessionID) error {
+	for attempt := 1; ; attempt++ {
+		wakeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), chatWakeLimit)
+		err := s.wakeChat(wakeCtx, id)
+		timedOut := err != nil && wakeCtx.Err() != nil
+		cancel()
+		if !timedOut {
+			return err
+		}
+		if s.HasLiveChatController(id) {
+			return nil
+		}
+		if attempt == chatWakeAttempts || s.stoppedForUpdate(id) {
+			return errors.Errorf("%w: tried %d times, %s each: %w", ErrChatWakeTimedOut, attempt, chatWakeLimit, err)
+		}
+		s.log.Warn("chat wake timed out; trying again", "session", id, "attempt", attempt, "err", err)
+	}
 }
 
 // startBackgroundWake accepts a hibernated send before provider startup. The
