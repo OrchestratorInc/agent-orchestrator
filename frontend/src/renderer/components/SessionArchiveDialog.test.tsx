@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { expect, test, vi } from "vitest";
@@ -121,4 +121,8 @@ test("keeps a session's children under it when it has no parent to move them to"
 	client.setQueryData(["workspaces"], [{ id: "project-1", name: "Project", path: "/p", kind: "single_repo", sessions: [session("root"), session("child", { parentSessionId: "root" })] }]);
 	render(<QueryClientProvider client={client}><SessionArchiveDialog open onOpenChange={vi.fn()} onConfirm={vi.fn()} session={session("root")} trigger={<span />} /></QueryClientProvider>);
 	expect(screen.getByText("Otherwise they stay under it.")).toBeInTheDocument();
+
+	// A session that arrives while the confirm is open is counted.
+	act(() => client.setQueryData(["workspaces"], [{ id: "project-1", name: "Project", path: "/p", kind: "single_repo", sessions: [session("root"), session("child", { parentSessionId: "root" }), session("newer", { parentSessionId: "root" })] }]));
+	expect(screen.getByRole("checkbox", { name: "Also archive the sessions it started (2)" })).toBeInTheDocument();
 });

@@ -1,4 +1,4 @@
-import { type ReactElement, useContext, useEffect, useId, useState } from "react";
+import { type ReactElement, useCallback, useContext, useEffect, useId, useState, useSyncExternalStore } from "react";
 import { QueryClientContext } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { sessionArtifacts, sessionDeliverables, sessionsArchivedWith, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
@@ -24,8 +24,12 @@ export type SessionArchiveChoice = {
  */
 function useLiveDescendants(session?: WorkspaceSession): { count: number; parentTitle?: string } {
 	const queryClient = useContext(QueryClientContext);
+	// Followed while the confirm is open, so a session that arrives meanwhile is
+	// counted; this re-renders only when the sessions themselves change.
+	const subscribe = useCallback((notify: () => void) => queryClient?.getQueryCache().subscribe(notify) ?? (() => {}), [queryClient]);
+	const workspaces = useSyncExternalStore(subscribe, () => queryClient?.getQueryData<WorkspaceSummary[]>(workspaceQueryKey));
 	if (!session || session.hostId || session.cloud || !queryClient) return { count: 0 };
-	const all = (queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKey) ?? []).flatMap((workspace) => workspace.sessions);
+	const all = (workspaces ?? []).flatMap((workspace) => workspace.sessions);
 	const project = all.filter((candidate) => candidate.workspaceId === session.workspaceId);
 	// Archived sessions are walked through but not counted, so a live session
 	// under one is still offered the choice.

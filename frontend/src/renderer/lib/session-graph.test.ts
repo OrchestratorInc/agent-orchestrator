@@ -40,6 +40,23 @@ describe("sessionForest sibling order", () => {
 	});
 });
 
+describe("a loop of parent links", () => {
+	// The daemon refuses one, but older data may hold one: it still shows, cut once.
+	const loop = [
+		session("a", "2026-01-01T00:01:00Z", { parentSessionId: "b" }),
+		session("b", "2026-01-01T00:02:00Z", { parentSessionId: "a" }),
+		session("c", "2026-01-01T00:03:00Z", { parentSessionId: "b" }),
+	];
+	it("shows in the graph, cut at its first member", () => {
+		const { roots, links } = sessionForest(loop);
+		expect(roots.map(shape)).toEqual([["a", [["b", [["c", []]]]]]]);
+		expect(links).toBe(2);
+	});
+	it("shows in the sidebar tree, cut at its first member", () => {
+		expect(nestInOrder(loop).map(({ session, depth }) => [session.id, depth])).toEqual([["a", 0], ["b", 1], ["c", 2]]);
+	});
+});
+
 describe("nestInOrder", () => {
 	it("puts each child after its parent and keeps the given order among siblings", () => {
 		const rows = nestInOrder([
