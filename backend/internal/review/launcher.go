@@ -98,6 +98,10 @@ type LaunchSpec struct {
 	AgentConfig     domain.AgentConfig
 	WorkspacePath   string
 	AgentSessionID  string
+	// CodingStandards and ReviewGuidance are the project's configured review
+	// criteria, already read from the project config and checkout.
+	CodingStandards string
+	ReviewGuidance  string
 	// ProviderConversationID is the typed Chat driver's stable conversation id.
 	// Terminal reviewers continue to use AgentSessionID.
 	ProviderConversationID string

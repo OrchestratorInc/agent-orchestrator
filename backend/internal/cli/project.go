@@ -132,6 +132,10 @@ type projectConfig struct {
 	AgentRulesFile        string               `json:"agentRulesFile,omitempty"`
 	OrchestratorRules     string               `json:"orchestratorRules,omitempty"`
 	OrchestratorRulesFile string               `json:"orchestratorRulesFile,omitempty"`
+	CodingStandards       string               `json:"codingStandards,omitempty"`
+	CodingStandardsFile   string               `json:"codingStandardsFile,omitempty"`
+	ReviewGuidance        string               `json:"reviewGuidance,omitempty"`
+	ReviewGuidanceFile    string               `json:"reviewGuidanceFile,omitempty"`
 	AgentConfig           agentConfig          `json:"agentConfig,omitempty"`
 	Worker                roleOverride         `json:"worker,omitempty"`
 	Orchestrator          roleOverride         `json:"orchestrator,omitempty"`
@@ -169,6 +173,10 @@ type projectSetConfigOptions struct {
 	agentRulesFile        string
 	orchestratorRules     string
 	orchestratorRulesFile string
+	codingStandards       string
+	codingStandardsFile   string
+	reviewGuidance        string
+	reviewGuidanceFile    string
 	env                   []string
 	symlink               []string
 	postCreate            []string
@@ -391,6 +399,10 @@ func newProjectSetConfigCommand(ctx *commandContext) *cobra.Command {
 	f.StringVar(&opts.agentRulesFile, "agent-rules-file", "", "Repo-relative file containing worker standing instructions")
 	f.StringVar(&opts.orchestratorRules, "orchestrator-rules", "", "Project-specific standing instructions for orchestrator sessions")
 	f.StringVar(&opts.orchestratorRulesFile, "orchestrator-rules-file", "", "Repo-relative file containing orchestrator standing instructions")
+	f.StringVar(&opts.codingStandards, "coding-standards", "", "Coding standards the native reviewer applies to worker PRs")
+	f.StringVar(&opts.codingStandardsFile, "coding-standards-file", "", "Repo-relative file containing coding standards for the native reviewer")
+	f.StringVar(&opts.reviewGuidance, "review-guidance", "", "Review instructions for the native reviewer")
+	f.StringVar(&opts.reviewGuidanceFile, "review-guidance-file", "", "Repo-relative file containing review instructions for the native reviewer")
 	f.StringArrayVar(&opts.env, "env", nil, "Env var KEY=VALUE forwarded into sessions (repeatable)")
 	f.StringArrayVar(&opts.symlink, "symlink", nil, "Repo-relative path to symlink into workspaces (repeatable)")
 	f.StringArrayVar(&opts.postCreate, "post-create", nil, "Command to run after workspace creation (repeatable)")
@@ -410,8 +422,10 @@ func newProjectSetConfigCommand(ctx *commandContext) *cobra.Command {
 var projectConfigFlags = []string{
 	"canonical-repo-url", "default-branch", "session-prefix", "model", "permission",
 	"worker-agent", "orchestrator-agent", "agent-rules", "agent-rules-file",
-	"orchestrator-rules", "orchestrator-rules-file", "env", "symlink", "post-create",
-	"pre-remove", "tracker-intake", "tracker-repo", "tracker-assignee", "tracker-label", "reviewer",
+	"orchestrator-rules", "orchestrator-rules-file", "coding-standards",
+	"coding-standards-file", "review-guidance", "review-guidance-file", "env",
+	"symlink", "post-create", "pre-remove", "tracker-intake", "tracker-repo",
+	"tracker-assignee", "tracker-label", "reviewer",
 }
 
 // buildProjectConfig turns the set-config flags into the typed config sent to
@@ -458,6 +472,10 @@ func buildProjectConfig(opts projectSetConfigOptions, changed func(name string) 
 	setIfChanged("agent-rules-file", &cfg.AgentRulesFile, opts.agentRulesFile)
 	setIfChanged("orchestrator-rules", &cfg.OrchestratorRules, opts.orchestratorRules)
 	setIfChanged("orchestrator-rules-file", &cfg.OrchestratorRulesFile, opts.orchestratorRulesFile)
+	setIfChanged("coding-standards", &cfg.CodingStandards, opts.codingStandards)
+	setIfChanged("coding-standards-file", &cfg.CodingStandardsFile, opts.codingStandardsFile)
+	setIfChanged("review-guidance", &cfg.ReviewGuidance, opts.reviewGuidance)
+	setIfChanged("review-guidance-file", &cfg.ReviewGuidanceFile, opts.reviewGuidanceFile)
 	setIfChanged("tracker-repo", &cfg.TrackerIntake.Repo, opts.trackerRepo)
 	setIfChanged("tracker-assignee", &cfg.TrackerIntake.Assignee, opts.trackerAssignee)
 	setIfChanged("tracker-label", &cfg.TrackerIntake.Label, opts.trackerLabel)

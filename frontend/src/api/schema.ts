@@ -11018,6 +11018,8 @@ export interface components {
             autoReview?: boolean;
             browserTemporary?: boolean;
             canonicalRepoURL?: string;
+            codingStandards?: string;
+            codingStandardsFile?: string;
             containerReap?: components["schemas"]["ContainerReapConfig"];
             defaultBranch?: string;
             env?: {
@@ -11028,6 +11030,8 @@ export interface components {
             orchestratorRulesFile?: string;
             postCreate?: string[];
             preRemove?: string[];
+            reviewGuidance?: string;
+            reviewGuidanceFile?: string;
             reviewers?: components["schemas"]["DomainReviewerConfig"][];
             sessionPrefix?: string;
             symlinks?: string[];
