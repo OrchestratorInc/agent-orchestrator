@@ -21,6 +21,7 @@ import { useReducedMotion } from "../useReducedMotion";
 import { useToast } from "../useToast";
 import { bottomToolbarHeight, browserMenu, browserToolbar, hasBottomToolbar, type BrowserControls, type BrowserTab } from "./browserControls";
 import { FRAME_ZOOM_SNAP, pinchZoom, unzoomed, unzoomPoint, type FramePoint, type FrameSize, type FrameZoom } from "./frameZoom";
+import { emptyFrameLayers, frameLoaded, withFrame, type FrameLayers } from "../frameLayers";
 import { LoadingBar } from "./LoadingBar";
 import { OpenURLPrompt } from "./OpenURLPrompt";
 
@@ -110,6 +111,12 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 	const [error, setError] = useState<string>();
 	const [page, setPage] = useState<BrowserViewState | null>(null);
 	const [frameURI, setFrameURI] = useState<string>();
+	// Two images take turns showing the frame. Changing one <Image>'s source
+	// blanks it on Android until the new bitmap decodes, and fades it in over
+	// 300 ms: at several frames a second the page cycled grey and black. A new
+	// frame loads behind the one on screen and takes over once it has loaded
+	// (the device viewer's fix, see frameLayers.ts).
+	const [frameLayers, setFrameLayers] = useState<FrameLayers>(emptyFrameLayers);
 	// Whether the frame on screen came from the stream that is running now. The
 	// last stream's frame stays up through a reconnect so the page doesn't blank,
 	// but the desktop page may have moved meanwhile: a tap on it could land on
@@ -136,6 +143,7 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 		if (frameSession.current === sessionID) return;
 		frameSession.current = sessionID;
 		setFrameURI(undefined);
+		setFrameLayers(emptyFrameLayers);
 	}, [sessionID]);
 
 	useEffect(() => {
@@ -208,7 +216,9 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 				try {
 					setFrameSize({ width: frame.width, height: frame.height });
 					setFrameCrop(frame.crop);
-					setFrameURI(browserJPEGDataURI(frame.jpeg));
+					const uri = browserJPEGDataURI(frame.jpeg);
+					setFrameURI(uri);
+					setFrameLayers((current) => withFrame(current, uri));
 					setFrameIsLive(true);
 				} catch {
 					setStatus("error");
@@ -415,7 +425,20 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 					onLayout={onViewportLayout}
 				>
 					<Animated.View pointerEvents="none" style={[styles.overlay, zoomStyle]}>
-						{frameURI && !blank ? <View style={[styles.frame, frameRect]}><Image source={{ uri: frameURI }} resizeMode={frameCrop ? "stretch" : "contain"} style={frameCrop ? croppedImageStyle(frameRect, frameCrop) : styles.frameImage} /></View> : null}
+						{frameURI && !blank ? <View style={[styles.frame, frameRect]}>
+							{/* The layer on screen draws last, over the one loading behind it. */}
+							{([frameLayers.front === 0 ? 1 : 0, frameLayers.front] as const).map((layer) => {
+								const uri = frameLayers.uris[layer];
+								return uri ? <Image
+									key={layer}
+									source={{ uri }}
+									fadeDuration={0}
+									onLoad={() => setFrameLayers((current) => frameLoaded(current, layer))}
+									resizeMode={frameCrop ? "stretch" : "contain"}
+									style={frameCrop ? croppedImageStyle(frameRect, frameCrop) : styles.frameImage}
+								/> : null;
+							})}
+						</View> : null}
 					</Animated.View>
 					<Animated.View pointerEvents="none" style={[styles.touchMark, markStyle]} />
 				</View>
@@ -476,7 +499,8 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	// theme instead of drawing black bars in light mode.
 	viewport: { flex: 1, overflow: "hidden", backgroundColor: t.bgBase },
 	frame: { position: "absolute", overflow: "hidden" },
-	frameImage: { width: "100%", height: "100%" },
+	// Absolute: the two frame layers lie on each other, not one under the other.
+	frameImage: { position: "absolute", top: 0, left: 0, width: "100%", height: "100%" },
 	overlay: { ...StyleSheet.absoluteFill },
 	opaque: { backgroundColor: t.bgBase },
 	reconnectingWrap: { ...StyleSheet.absoluteFill, alignItems: "center", paddingTop: space.md },

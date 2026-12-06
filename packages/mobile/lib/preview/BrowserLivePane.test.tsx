@@ -571,6 +571,37 @@ describe("live browser recovery", () => {
 	});
 });
 
+describe("frames on Android", () => {
+	const frameAt = (bytes: number[]) => act(async () => {
+		client().handlers.onFrame({ sequence: 1n, capturedAtMs: 1n, width: 1280, height: 800, jpeg: Uint8Array.from(bytes).buffer });
+	});
+	const shown = () => nodes("Image").at(-1)!.props.source.uri as string;
+
+	it("draws frames with no fade-in, which Android plays on every new source", async () => {
+		await render();
+		await open();
+		await frameAt([0xff, 0xd8, 0x01]);
+		await frameAt([0xff, 0xd8, 0x02]);
+		expect(nodes("Image").length).toBeGreaterThan(0);
+		for (const image of nodes("Image")) expect(image.props.fadeDuration).toBe(0);
+	});
+
+	it("keeps the shown frame up until the next one has decoded, so nothing blanks between frames", async () => {
+		await render();
+		await open();
+		await frameAt([0xff, 0xd8, 0x01]);
+		const first = shown();
+		await act(async () => { nodes("Image")[0].props.onLoad?.({ nativeEvent: { source: { width: 1280, height: 800 } } }); });
+		await frameAt([0xff, 0xd8, 0x02]);
+		// The new frame loads behind the one on screen.
+		expect(nodes("Image")).toHaveLength(2);
+		expect(shown()).toBe(first);
+		const next = nodes("Image").find((image) => image.props.source.uri !== first)!;
+		await act(async () => { next.props.onLoad({ nativeEvent: { source: { width: 1280, height: 800 } } }); });
+		expect(shown()).not.toBe(first);
+	});
+});
+
 describe("transport contract", () => {
 	function fakeTransport(capabilities: Partial<BrowserCapabilities> = {}) {
 		const record = { handlers: null as Handlers | null, sent: [] as unknown[], closed: false };
