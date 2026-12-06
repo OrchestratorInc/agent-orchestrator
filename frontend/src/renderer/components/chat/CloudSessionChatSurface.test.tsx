@@ -55,7 +55,7 @@ vi.mock("../../hooks/useCloudBilling", () => ({
 	useCloudBilling: () => ({ data: { plan: billing.plan, limits: { maxRunningSandboxes: billing.limit } }, offering: billing.offering }),
 }));
 // The control plane's base URL and attachment limit, for the tests that attach files.
-const cloudSetup = vi.hoisted(() => ({ baseUrl: "", maxAttachmentBytes: undefined as number | undefined, features: [] as string[], agentSwitchHarnesses: [] as string[], meUserId: "user-1", fillTimeline: false }));
+const cloudSetup = vi.hoisted(() => ({ baseUrl: "", maxAttachmentBytes: undefined as number | undefined, features: [] as string[], agentSwitchHarnesses: [] as string[], chatHarnesses: ["claude-code", "codex", "cursor"] as string[], meUserId: "user-1", fillTimeline: false }));
 vi.mock("../../hooks/useCloudCp", () => ({
 	useCloudCp: () => ({ ready: true, client: cloudMocks, baseUrl: cloudSetup.baseUrl, userId: "user-1" }),
 }));
@@ -67,7 +67,7 @@ vi.mock("../../hooks/useCloudOffering", () => ({
 		features: [...(cloudSetup.maxAttachmentBytes === undefined ? [] : ["attachments"]), ...cloudSetup.features],
 		maxAttachmentBytes: cloudSetup.maxAttachmentBytes,
 		agentSwitchHarnesses: cloudSetup.agentSwitchHarnesses,
-		chatHarnesses: ["claude-code", "codex", "cursor"],
+		chatHarnesses: cloudSetup.chatHarnesses,
 	}),
 }));
 vi.mock("./ChatWorkspace", async () => {
@@ -148,6 +148,7 @@ describe("CloudSessionChatSurface", () => {
 		cloudSetup.maxAttachmentBytes = undefined;
 		cloudSetup.features = [];
 		cloudSetup.agentSwitchHarnesses = [];
+		cloudSetup.chatHarnesses = ["claude-code", "codex", "cursor"];
 		cloudSetup.meUserId = "user-1";
 		cloudSetup.fillTimeline = false;
 	});
@@ -184,6 +185,29 @@ describe("CloudSessionChatSurface", () => {
 			await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].agentSwitch.agents.map((agent: { id: string }) => agent.id))
 				.toEqual(["claude-code", "codex", "cursor"]));
 			expect(cloudMocks.chatProps.mock.lastCall?.[0].agentSwitch).toMatchObject({ disabled: false, cloudOrgId: "org-1", harnessView: "cloud" });
+		});
+
+		it.each([
+			{ source: "codex", target: "agy", model: "gemini-3-pro" },
+			{ source: "agy", target: "claude-code", model: "sonnet" },
+		] as const)("switches the Cloud composer from $source to $target with the next message", async ({ source, target, model }) => {
+			cloudSetup.agentSwitchHarnesses = ["claude-code", "codex", "agy"];
+			cloudSetup.chatHarnesses = ["claude-code", "codex", "agy"];
+			cloudMocks.listUserProviderConnections.mockResolvedValue({ providerConnections: [
+				{ provider: "claude-code", label: "default", validationState: "valid" },
+				{ provider: "agy", label: "default", validationState: "valid" },
+			] });
+			const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+			render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={{ ...cloudSession, provider: source }} /></QueryClientProvider>);
+			await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].agentSwitch.agents.map((agent: { id: string }) => agent.id)).toContain(target));
+			act(() => cloudMocks.chatProps.mock.lastCall?.[0].agentSwitch.onPendingChange({ harness: target, model, effort: "high" }));
+			await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].agentSwitch.pending).toMatchObject({ harness: target }));
+			await act(async () => { await cloudMocks.chatProps.mock.lastCall?.[0].onSend("Continue the task", undefined, "agy-switch"); });
+			expect(cloudMocks.startInterfaceTransition).toHaveBeenCalledWith("org-1", session.id,
+				{ targetMode: "chat", policy: "drain", targetHarness: target, model, reasoningEffort: "high" });
+			expect(cloudMocks.startInterfaceTransition.mock.invocationCallOrder[0]).toBeLessThan(cloudMocks.sendSessionMessage.mock.invocationCallOrder[0]);
+			expect(cloudMocks.sendSessionMessage.mock.calls[0][2]).toMatchObject({ text: "Continue the task" });
+			expect(cloudMocks.sendSessionMessage.mock.calls[0][2]).not.toHaveProperty("model");
 		});
 
 		it("keeps the session's agent where the control plane cannot switch it", async () => {

@@ -11445,7 +11445,7 @@ components:
           description: Why the last poll failed; absent when it did not.
     AutomationHarness:
       type: string
-      enum: [claude-code, codex, cursor]
+      enum: [claude-code, codex, cursor, agy]
       description: >-
         Harnesses an automation can run: those with a Chat controller, whose
         opening turn tells the control plane the run finished.
@@ -16633,7 +16633,7 @@ components:
           type: boolean
     CloudReviewerHarness:
       type: string
-      enum: [claude-code, codex, cursor]
+      enum: [claude-code, codex, cursor, agy]
     HarnessStatus:
       type: object
       additionalProperties: false
