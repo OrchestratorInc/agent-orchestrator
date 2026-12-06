@@ -293,6 +293,9 @@ type Config struct {
 	// BackgroundTaskOutput reads one native background task's recent output.
 	// Nil when the provider keeps none; reads then report it unavailable.
 	BackgroundTaskOutput func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId, string) (ports.ChatBackgroundTaskOutput, error)
+	// MCPSignIn starts the provider's sign-in for one of its own tool servers
+	// and returns the page to open. Nil when the provider has none.
+	MCPSignIn func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId, string) (string, error)
 	// EncodeProviderConversationID and DecodeProviderConversationID let a binding
 	// persist ownership metadata around an opaque provider ID while keeping the
 	// raw value on the ACP wire.
@@ -1112,6 +1115,7 @@ func (d *Driver) initialize(
 	}
 	conv.stopBackgroundTask = d.cfg.StopBackgroundTask
 	conv.backgroundTaskOutput = d.cfg.BackgroundTaskOutput
+	conv.mcpSignIn = d.cfg.MCPSignIn
 	conv.decodeConversationID = d.cfg.DecodeProviderConversationID
 	conv.historyNotice = d.cfg.HistoryNotice
 	conv.compactionMessage = d.cfg.CompactionMessage

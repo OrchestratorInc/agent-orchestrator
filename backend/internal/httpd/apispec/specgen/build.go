@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
@@ -51,6 +52,7 @@ func Build() ([]byte, error) {
 	r.DefaultOptions = append(r.DefaultOptions,
 		func(rc *jsonschema.ReflectContext) { rc.EnvelopNullability = true },
 		jsonschema.InterceptProp(requiredFromJSONTag),
+		jsonschema.InterceptProp(itemLengthFromTags),
 		jsonschema.InterceptNullability(nonNullableSlices),
 		jsonschema.InterceptNullability(validNullableReferenceUnions),
 		// Clean component schema names (which become the generated TS type names):
@@ -877,6 +879,8 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"DevimportConflict": "DevImportProjectsConflict",
 	// httpd/controllers: push-device wire envelopes
 	"ControllersRegisterPushDeviceRequest":    "RegisterPushDeviceRequest",
+	"ControllersReportAttentionRequest":       "ReportAttentionRequest",
+	"ControllersAttentionNotifications":       "AttentionNotifications",
 	"ControllersPushDeviceEnvelope":           "PushDeviceEnvelope",
 	"ControllersPushDeviceResponse":           "PushDeviceResponse",
 	"ControllersUnregisterPushDeviceResponse": "UnregisterPushDeviceResponse",
@@ -992,6 +996,40 @@ func requiredFromJSONTag(p jsonschema.InterceptPropParams) error {
 	return nil
 }
 
+// itemLengthFromTags publishes the length limits on each string of a []string
+// field from its itemMinLength and itemMaxLength tags. swaggest's own
+// minLength/maxLength tags describe the field itself, which for a slice is the
+// array, so they cannot say this.
+func itemLengthFromTags(p jsonschema.InterceptPropParams) error {
+	if !p.Processed || p.PropertySchema == nil {
+		return nil
+	}
+	minTag, maxTag := p.Field.Tag.Get("itemMinLength"), p.Field.Tag.Get("itemMaxLength")
+	if minTag == "" && maxTag == "" {
+		return nil
+	}
+	items := p.PropertySchema.Items
+	if items == nil || items.SchemaOrBool == nil || items.SchemaOrBool.TypeObject == nil {
+		return fmt.Errorf("%s: itemMinLength and itemMaxLength need a slice of strings", p.Name)
+	}
+	item := items.SchemaOrBool.TypeObject
+	if minTag != "" {
+		n, err := strconv.ParseInt(minTag, 10, 64)
+		if err != nil {
+			return fmt.Errorf("%s: itemMinLength: %w", p.Name, err)
+		}
+		item.WithMinLength(n)
+	}
+	if maxTag != "" {
+		n, err := strconv.ParseInt(maxTag, 10, 64)
+		if err != nil {
+			return fmt.Errorf("%s: itemMaxLength: %w", p.Name, err)
+		}
+		item.WithMaxLength(n)
+	}
+	return nil
+}
+
 // --- operation registry -----------------------------------------------------
 
 type respUnit struct {
@@ -1024,6 +1062,7 @@ func operations() []operation {
 	ops = append(ops, reportOperations()...)
 	ops = append(ops, usageOperations()...)
 	ops = append(ops, pushOperations()...)
+	ops = append(ops, attentionOperations()...)
 	ops = append(ops, importOperations()...)
 	ops = append(ops, fsOperations()...)
 	ops = append(ops, devOperations()...)
@@ -3818,6 +3857,36 @@ func notificationOperations() []operation {
 			resps: []respUnit{
 				{http.StatusOK, controllers.ClearNotificationsResponse{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+	}
+}
+
+// attentionOperations declares the /attention operations. Must stay 1:1 with
+// the routes AttentionController.Register mounts (enforced by the parity test).
+func attentionOperations() []operation {
+	return []operation{
+		{
+			method: http.MethodPut, path: "/api/v1/attention/{clientId}", id: "reportAttention", tag: "push",
+			summary:    "Report whether the person is using this desktop app, holding back phone pushes while they are",
+			pathParams: []any{controllers.AttentionClientIDParam{}},
+			reqBody:    controllers.ReportAttentionRequest{},
+			resps: []respUnit{
+				{http.StatusNoContent, nil},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusForbidden, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodDelete, path: "/api/v1/attention/{clientId}", id: "forgetAttention", tag: "push",
+			summary:    "End this desktop app's attention lease, as when it quits",
+			pathParams: []any{controllers.AttentionClientIDParam{}},
+			resps: []respUnit{
+				{http.StatusNoContent, nil},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusForbidden, envelope.APIError{}},
 				{http.StatusNotImplemented, envelope.APIError{}},
 			},
 		},
