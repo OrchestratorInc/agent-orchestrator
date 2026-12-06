@@ -1058,7 +1058,7 @@ func TestBrowserLoginOutput(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, "Filled username on http://localhost:4173 and moved to the next step, but no password field appeared.") {
+	if !strings.Contains(out, "Filled username on http://localhost:4173 and tried to advance, but no password field appeared.") {
 		t.Fatalf("username-first output = %q", out)
 	}
 	capture.loginAwaitingPassword = false

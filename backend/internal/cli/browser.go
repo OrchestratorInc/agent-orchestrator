@@ -1308,7 +1308,7 @@ func writeBrowserCredentialResult(cmd *cobra.Command, action string, result map[
 			_, err := fmt.Fprintf(cmd.OutOrStdout(), "Filled username on %s. Press the page's Next button, then run `ao browser login` again for the password.\n", origin)
 			return err
 		}
-		_, err := fmt.Fprintf(cmd.OutOrStdout(), "Filled username on %s and moved to the next step, but no password field appeared. Take a snapshot; run `ao browser login` again once the password field shows.\n", origin)
+		_, err := fmt.Fprintf(cmd.OutOrStdout(), "Filled username on %s and tried to advance, but no password field appeared. Take a snapshot; run `ao browser login` again once the password field shows.\n", origin)
 		return err
 	}
 	_, err := fmt.Fprintf(cmd.OutOrStdout(), "Signed in fields %s on %s (••••). Submit the form to continue.\n", strings.Join(fields, ", "), origin)
