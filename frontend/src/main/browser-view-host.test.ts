@@ -5290,7 +5290,7 @@ describe("agent browser runtime", () => {
 			});
 		};
 
-		it("counts the remote agent page moving during an agent command, not the viewer loading or the person's own loads", async () => {
+		it("never counts the remote agent page moving for a command on a native tab, the viewer loading, or the person's own loads", async () => {
 			const { agent, sent, views, host, invoke, runtime, viewId } = await openAgent();
 			const usage = () => sent.filter(({ channel }) => channel === "browser:usage").map(({ payload }) => payload);
 			agent.emitConsoleMessage(0, report());
@@ -5315,8 +5315,9 @@ describe("agent browser runtime", () => {
 				return original(...call);
 			});
 			await host.execute("sess-1", "snapshot");
-			// The person's load is theirs; the agent's own move counts once.
-			expect(usage()).toEqual(["agent_navigation"]);
+			// The command ran on the native tab, not the remote one, so the remote
+			// moves are not the agent's; the person's load is theirs.
+			expect(usage()).toEqual([]);
 			expect(JSON.stringify(usage())).not.toMatch(/github|example/);
 		});
 

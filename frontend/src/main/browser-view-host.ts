@@ -41,6 +41,7 @@ import {
   remotePageMoved,
   type NavigationUsageKind,
 } from "./browser-host/navigation-usage";
+import { agentCommandOnTab, liveAgentTargetTab } from "./browser-host/utils";
 import { APP_SHORTCUT_PRESSED_CHANNEL } from "../shared/shortcuts";
 import type {
   AgentBrowserTarget,
@@ -433,7 +434,7 @@ export function createBrowserViewHost(
     // no history) must not claim the agent's next load there. A person's
     // navigation already under way, or on another tab, keeps its owner.
     if (active) {
-      const target = session.tabs.get(session.agentTargetTabId ?? session.activeTabId);
+      const target = liveAgentTargetTab(session);
       if (target?.navigationUsage) agentCommandStarted(target.navigationUsage);
     }
     if (session.agentIdleTimer) clearTimeout(session.agentIdleTimer);
@@ -703,9 +704,7 @@ export function createBrowserViewHost(
     // kind is sent, never the address. A remote viewer tab is judged by its
     // remote reports instead (onRemoteTabReport).
     const navigationUsage = (entry.navigationUsage ??= newNavigationUsage());
-    const agentActiveHere = () =>
-      session.agentBrowserCommands > 0 &&
-      (entry.agentTab !== undefined || session.agentTargetTabId === entry.tabId);
+    const agentActiveHere = () => agentCommandOnTab(session, entry);
     const sendNavigationUsage = (kind: NavigationUsageKind | undefined) => {
       if (kind && isCurrentEntry()) shellWebContents.send("browser:usage", kind);
     };
@@ -853,7 +852,7 @@ export function createBrowserViewHost(
       // catching up, not a navigation.
       if (entry.remote && report.url && report.url !== entry.remote.url) {
         const kind = remotePageMoved((entry.navigationUsage ??= newNavigationUsage()), {
-          agentActive: session.agentBrowserCommands > 0,
+          agentActive: agentCommandOnTab(session, entry),
         });
         if (kind) shellWebContents.send("browser:usage", kind);
       }
@@ -2135,10 +2134,12 @@ export function createBrowserViewHost(
       }
       if (action === "reload") {
         // An agent tab reloads the agent's page, as its toolbar Reload does.
+        markPersonLoad(session.viewId);
         activeEntry(session).driver().nav("reload");
         return;
       }
       if (action === "back" || action === "forward") {
+        markPersonLoad(session.viewId);
         invokeNav(session.viewId, action, true);
         return;
       }
@@ -3865,8 +3866,14 @@ export function createBrowserViewHost(
     reloadAgentTab: (contents) => {
       const entry = tabsByWebContentsId.get(contents.id);
       if (entry?.agentTab === undefined) return false;
+      personIntent((entry.navigationUsage ??= newNavigationUsage()));
       entry.driver().nav("reload");
       return true;
+    },
+    // A person's load that the app menu dispatches itself (Reload).
+    markPersonLoad: (contents) => {
+      const entry = tabsByWebContentsId.get(contents.id);
+      if (entry) personIntent((entry.navigationUsage ??= newNavigationUsage()));
     },
     toggleDevToolsForLastFocused: async () => {
       if (lastFocusedViewId === null) return null;
