@@ -417,8 +417,9 @@ function useNotificationsRow(): ReactElement | null {
 	const { config, connection } = useApp();
 	const accountState = useAccountState();
 	const cloud = useCloud();
+	const signedInToCloud = (accountState.kind === "signed-in" || accountState.kind === "refreshing") && cloud.status !== "signed-out";
 	// Signed in with no machine paired: Orchestrator Cloud is all this phone hears from.
-	const cloudOnly = !hasServer(config) && (accountState.kind === "signed-in" || accountState.kind === "refreshing") && cloud.status !== "signed-out";
+	const cloudOnly = signedInToCloud && !hasServer(config);
 	const [snapshot, setSnapshot] = useState<{ config: ServerConfig | null; status: PushStatus } | null>(null);
 	const status = snapshot?.config === config ? snapshot.status : null;
 	const refreshId = useRef(0);
@@ -463,6 +464,8 @@ function useNotificationsRow(): ReactElement | null {
 			} else if (config) {
 				const result = await registerForPush(config, { ask: true });
 				registered = result.ok;
+				// Allowed just now: Cloud registers the phone too, machine or not.
+				if (signedInToCloud) void cloud.refresh();
 				if (result.ok) haptics.success();
 				else {
 					haptics.error();
@@ -481,7 +484,7 @@ function useNotificationsRow(): ReactElement | null {
 
 	// Notifications are on by default (PushManager registers as soon as the
 	// system allows it).
-	const row = notificationsRowKind({ toggle, pending, cloudOnly, status });
+	const row = notificationsRowKind({ toggle, pending, cloud: signedInToCloud, status });
 	if (row === "hidden") return null;
 	if (row === "link") {
 		return <SettingsLinkRow icon="notifications" label="Notifications" onPress={() => router.push("/settings/notifications")} testID="settings-notifications" />;

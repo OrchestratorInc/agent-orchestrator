@@ -124,19 +124,22 @@ export type PushRegisterResult =
  * while on, the row opens what they cover; while off, it is the switch that
  * turns them on (or, permission blocked, says how), and one just switched
  * stays up until the change lands. Still being checked, or impossible here (no
- * device, nothing paired), it is hidden. An account signed in to Orchestrator
- * Cloud alone has no machine to register with: with permission it opens what
- * Cloud sends, and without it the row is the switch.
+ * device, nothing paired), it is hidden. Signed in to Orchestrator Cloud, the
+ * phone hears from Cloud whatever its machines do: with permission the row
+ * opens what Cloud and the machines send, even while no machine has the phone
+ * registered (one unreachable, or none paired), and without it the row is
+ * the switch.
  */
-export function notificationsRowKind({ toggle, pending, cloudOnly, status }: {
+export function notificationsRowKind({ toggle, pending, cloud, status }: {
 	toggle: Pick<PushToggle, "value" | "disabled">;
 	/** The position just picked, while it is applied. */
 	pending: boolean | null;
-	cloudOnly: boolean;
+	/** Signed in to Orchestrator Cloud. */
+	cloud: boolean;
 	status: Pick<PushStatus, "supported" | "granted"> | null;
 }): "hidden" | "link" | "toggle" {
 	if (pending !== null) return "toggle";
-	if (cloudOnly && status?.supported) return status.granted ? "link" : "toggle";
+	if (cloud && status?.supported) return status.granted ? "link" : "toggle";
 	if (toggle.disabled) return "hidden";
 	return toggle.value ? "link" : "toggle";
 }

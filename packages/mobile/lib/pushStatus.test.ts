@@ -177,7 +177,7 @@ describe("notificationsRowKind", () => {
 	const unavailable = { value: false, disabled: true };
 	const granted = { supported: true, granted: true };
 	const row = (toggle: { value: boolean; disabled: boolean }, extra: Partial<Parameters<typeof notificationsRowKind>[0]> = {}) =>
-		notificationsRowKind({ toggle, pending: null, cloudOnly: false, status: granted, ...extra });
+		notificationsRowKind({ toggle, pending: null, cloud: false, status: granted, ...extra });
 
 	it("opens what notifications cover while on, and is the switch while off", () => {
 		expect(row(on)).toBe("link");
@@ -190,15 +190,21 @@ describe("notificationsRowKind", () => {
 		expect(row(unavailable)).toBe("hidden");
 	});
 
-	it("opens Settings › Notifications for an account signed in to Cloud alone, once notifications are allowed", () => {
-		expect(row(unavailable, { cloudOnly: true })).toBe("link");
-		expect(row(unavailable, { cloudOnly: true, status: { supported: false, granted: false } })).toBe("hidden");
-		expect(row(unavailable, { cloudOnly: true, status: null })).toBe("hidden");
+	it("opens Settings › Notifications for an account signed in to Cloud, once notifications are allowed", () => {
+		expect(row(unavailable, { cloud: true })).toBe("link");
+		expect(row(unavailable, { cloud: true, status: { supported: false, granted: false } })).toBe("hidden");
+		expect(row(unavailable, { cloud: true, status: null })).toBe("hidden");
+	});
+
+	// Registered with Cloud but not with the paired machine (it is unreachable):
+	// the row still opens the page, where Cloud can be muted.
+	it("opens Settings › Notifications while signed in to Cloud though no machine has the phone", () => {
+		expect(row(off, { cloud: true })).toBe("link");
 	});
 
 	// Without permission, the page's switches can't help: the row is the
 	// switch, which asks, or opens system settings once permission is blocked.
 	it("is the switch for an account signed in to Cloud alone while notifications aren't allowed", () => {
-		expect(row(off, { cloudOnly: true, status: { supported: true, granted: false } })).toBe("toggle");
+		expect(row(off, { cloud: true, status: { supported: true, granted: false } })).toBe("toggle");
 	});
 });

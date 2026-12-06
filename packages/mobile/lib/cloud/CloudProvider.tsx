@@ -443,7 +443,8 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 			setStatus("ready");
 			await Promise.all([refreshProjects(), refreshSessions(), refreshConnections(), refreshNotifications(), refreshShared()]);
 			void refreshPeople();
-			if (!signingOut.current) syncCloudPush();
+			// Signed out or another account meanwhile: not this account's to register.
+			if (own === generation.current && !signingOut.current) syncCloudPush();
 		} catch (cause) {
 			if (own !== generation.current) return;
 			setError(cloudErrorMessage(cause));
@@ -622,11 +623,13 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 			await resolve();
 			return;
 		}
+		const own = generation.current;
 		await Promise.all([refreshProjects(), refreshSessions(), refreshConnections(), refreshNotifications(), refreshShared()]);
 		void refreshPeople();
 		// So does the push registration: notifications just allowed, or a
-		// choice Cloud didn't take, goes again.
-		if (!signingOut.current) syncCloudPush();
+		// choice Cloud didn't take, goes again. Signed out or another account
+		// meanwhile (adopting one clears `signingOut`): not this account's to register.
+		if (own === generation.current && !signingOut.current) syncCloudPush();
 	}, [refreshConnections, refreshNotifications, refreshPeople, refreshProjects, refreshSessions, refreshShared, resolve, syncCloudPush]);
 
 	const upsertSession = useCallback((session: CloudSession) => {

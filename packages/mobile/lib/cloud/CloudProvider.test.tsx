@@ -317,6 +317,19 @@ describe("CloudProvider", () => {
 		expect(fixtures.register.mock.calls.length).toBe(before + 1);
 	});
 
+	it("doesn't register with Cloud for a refresh that finishes after sign-out", async () => {
+		await mount();
+		let release!: () => void;
+		fixtures.client.listSessions.mockImplementation(() => new Promise((resolve) => { release = () => resolve(page([])); }));
+		const before = fixtures.register.mock.calls.length;
+		let refreshed!: Promise<void>;
+		await act(async () => { refreshed = latest!.refresh(); await flush(); });
+		await act(async () => { await latest!.signOut(); await flush(); });
+		await act(async () => { fixtures.accountChanged?.(null); await flush(); });
+		await act(async () => { release(); await refreshed; await flush(); });
+		expect(fixtures.register.mock.calls.length).toBe(before);
+	});
+
 	// Sign-out stopped the Cloud sync; staying signed in, it starts again, so a
 	// mute the removal didn't land is still tried until Cloud takes it.
 	it("starts the Cloud sync again when sign-out couldn't remove the registration", async () => {
