@@ -4538,8 +4538,12 @@ describe("agent browser runtime", () => {
 		const usage = () => sent.filter(({ channel }) => channel === "browser:usage").map(({ payload }) => payload);
 		const shared = views.filter((view) => view.listeners.has("will-navigate"));
 		expect(shared).toHaveLength(1);
-		const fire = (event: string, ...args: unknown[]) =>
-			(shared[0]!.listeners.get(event) as ((...a: unknown[]) => void) | undefined)?.({}, ...args);
+		const fire = (event: string, ...args: unknown[]) => {
+			const eventObject = { defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
+			(shared[0]!.listeners.get(event) as ((...a: unknown[]) => void) | undefined)?.(eventObject, ...args);
+		};
+		// A page-started navigation is counted once every handler has run.
+		const settled = () => new Promise((resolve) => setImmediate(resolve));
 
 		// No agent command running: the person's link, same-page link and own
 		// back/reload (a load with no page event) are theirs or uncounted.
@@ -4549,6 +4553,7 @@ describe("agent browser runtime", () => {
 		fire("did-navigate-in-page", "https://private.example/next#a", true);
 		fire("did-navigate-in-page", "https://private.example/frame#a", false);
 		fire("did-navigate", "https://private.example/back");
+		await settled();
 		expect(usage().slice(before)).toEqual(["link_navigation", "link_navigation"]);
 
 		// While an agent command runs, the same events are the agent's, once each.
@@ -4557,7 +4562,9 @@ describe("agent browser runtime", () => {
 		runAction.mockImplementation(async (...call: unknown[]) => {
 			if (call[1] === "snapshot") {
 				fire("will-navigate", "https://private.example/agent-click");
+				fire("did-start-navigation", "https://private.example/agent-click", false, true);
 				fire("did-navigate", "https://private.example/agent-click");
+				fire("did-start-navigation", "https://private.example/agent-open", false, true);
 				fire("did-navigate", "https://private.example/agent-open");
 				fire("did-navigate-in-page", "https://private.example/agent-open#b", true);
 			}
@@ -4565,6 +4572,30 @@ describe("agent browser runtime", () => {
 		});
 		before = usage().length;
 		await host.execute("sess-1", "snapshot");
+		await settled();
+		expect(usage().slice(before).sort()).toEqual(["agent_navigation", "agent_navigation", "agent_navigation"]);
+
+		// A page link that hardening cancels, or a page load that fails, must not
+		// swallow the agent's next programmatic load.
+		runAction.mockImplementation(async (...call: unknown[]) => {
+			if (call[1] === "snapshot") {
+				// Hardening cancels a page link to an unsupported address.
+				fire("will-navigate", "javascript:void(0)");
+				fire("did-start-navigation", "https://private.example/agent-open-2", false, true);
+				fire("did-navigate", "https://private.example/agent-open-2");
+				fire("will-navigate", "https://private.example/broken");
+				fire("did-start-navigation", "https://private.example/broken", false, true);
+				fire("did-fail-load", -105, "NAME_NOT_RESOLVED", "https://private.example/broken", true);
+				fire("did-start-navigation", "https://private.example/agent-open-3", false, true);
+				fire("did-navigate", "https://private.example/agent-open-3");
+			}
+			return original(...call);
+		});
+		before = usage().length;
+		await host.execute("sess-1", "snapshot");
+		await settled();
+		// The cancelled link counts nothing; the failed page link and both agent
+		// loads count once each.
 		expect(usage().slice(before)).toEqual(["agent_navigation", "agent_navigation", "agent_navigation"]);
 		expect(JSON.stringify(usage())).not.toContain("private.example");
 	});

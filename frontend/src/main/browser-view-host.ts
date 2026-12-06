@@ -691,11 +691,33 @@ export function createBrowserViewHost(
     // address.
     const navigationBy = () =>
       session.agentBrowserCommands > 0 ? "agent_navigation" : "link_navigation";
-    let pageStartedNavigation = false;
-    view.webContents.on("will-navigate", () => {
+    // The page-started navigation in flight, by its first address, so only
+    // its own completion is skipped below. A navigation that is cancelled,
+    // fails, or is replaced by another one clears it.
+    let pageStartedUrl: string | undefined;
+    view.webContents.on("will-navigate", (event, url) => {
       if (!isCurrentEntry() || entry.agentTab !== undefined) return;
-      pageStartedNavigation = true;
-      shellWebContents.send("browser:usage", navigationBy());
+      const kind = navigationBy();
+      pageStartedUrl = url;
+      // Hardening can still cancel it (an unsupported address), so count it
+      // once every handler has run.
+      setImmediate(() => {
+        if (event.defaultPrevented) {
+          if (pageStartedUrl === url) pageStartedUrl = undefined;
+          return;
+        }
+        shellWebContents.send("browser:usage", kind);
+      });
+    });
+    view.webContents.on("did-start-navigation", (event, legacyUrl, legacyInPlace, legacyMainFrame) => {
+      const details = event as unknown as { url?: string; isSameDocument?: boolean; isMainFrame?: boolean };
+      const url = details.url ?? legacyUrl;
+      const sameDocument = details.isSameDocument ?? legacyInPlace;
+      const mainFrame = details.isMainFrame ?? legacyMainFrame;
+      if (mainFrame && !sameDocument && url !== pageStartedUrl) pageStartedUrl = undefined;
+    });
+    view.webContents.on("did-fail-load", (_event, _code, _description, _url, isMainFrame) => {
+      if (isMainFrame) pageStartedUrl = undefined;
     });
     // A same-document navigation (a #fragment, or a page changing its own
     // route) fires only did-navigate-in-page. Frames are not counted, nor is
@@ -708,8 +730,8 @@ export function createBrowserViewHost(
     // A load with no page-started event is the agent's (open, back, forward,
     // reload) only while an agent command runs.
     view.webContents.on("did-navigate", () => {
-      const fromPage = pageStartedNavigation;
-      pageStartedNavigation = false;
+      const fromPage = pageStartedUrl !== undefined;
+      pageStartedUrl = undefined;
       if (fromPage || !isCurrentEntry() || entry.agentTab !== undefined) return;
       if (session.agentBrowserCommands > 0)
         shellWebContents.send("browser:usage", "agent_navigation");
