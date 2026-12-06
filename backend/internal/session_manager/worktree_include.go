@@ -8,7 +8,9 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -54,6 +56,27 @@ func copyWorktreeInclude(ctx context.Context, project domain.ProjectRecord, work
 		}
 		missing = append(missing, rel)
 	}
+	if len(missing) == 0 {
+		return nil
+	}
+	index, err := worktreeIncludeGit(ctx, workspacePath, nil, "ls-files", "--stage", "-z")
+	if err != nil {
+		return err
+	}
+	gitlinks := make(map[string]bool)
+	for entry := range strings.SplitSeq(string(index), "\x00") {
+		if meta, name, ok := strings.Cut(entry, "\t"); ok && strings.HasPrefix(meta, "160000 ") {
+			gitlinks[name] = true
+		}
+	}
+	missing = slices.DeleteFunc(missing, func(rel string) bool {
+		for prefix := rel; prefix != "."; prefix = path.Dir(prefix) {
+			if gitlinks[prefix] {
+				return true
+			}
+		}
+		return false
+	})
 	if len(missing) == 0 {
 		return nil
 	}
