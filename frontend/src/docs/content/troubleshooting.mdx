@@ -49,7 +49,7 @@ for p in $(pgrep -x agent-orchestra); do grep "realtime timeout" /proc/$p/limits
 
 If both values are `0` and the symptoms match, this is the likely cause. With a limit of 0, the Linux kernel kills a process as soon as one of its threads uses realtime scheduling or a CPU-time timer, and logs nothing unless fatal-signal logging is turned on. Orchestrator does not set this limit; it inherits it from the program that launched it, so other apps started the same way can disappear too.
 
-The usual source is a desktop without rtkit. The desktop portal then reports a realtime budget of 0, PipeWire applies that budget to your session's shell, and every app you launch inherits it. Omarchy 4.5.0 and earlier ship without rtkit on x86; Omarchy's own fix is [omacom/omarchy#16824](https://github.com/omacom/omarchy/pull/16824). To confirm on Arch-based systems, including Omarchy:
+The usual source is a desktop without rtkit. The desktop portal then reports a realtime budget of 0, PipeWire applies that budget to your session's shell, and every app you launch inherits it. Omarchy 4.5.0 and earlier ship without rtkit on x86; Omarchy 4.6.0 fixes this ([omacom/omarchy#16824](https://github.com/omacom/omarchy/pull/16824)). To confirm on Arch-based systems, including Omarchy:
 
 ```bash
 pacman -Q rtkit
@@ -57,6 +57,8 @@ busctl --user get-property org.freedesktop.portal.Desktop /org/freedesktop/porta
 ```
 
 `package 'rtkit' was not found` and `x 0` confirm it.
+
+On Omarchy, the simplest fix is to update to 4.6.0 or later with `omarchy-update`. It installs rtkit and repairs your running session. The steps below are for other distributions, and for Omarchy users who cannot update yet.
 
 Fix it in this order. Installing rtkit before raising the limits makes the kills more frequent, because rtkit can then give realtime priority to processes that still hold a limit of 0. These steps repair only your own processes, so if other users are logged in to this machine, have them log out first.
 
@@ -99,7 +101,7 @@ Fix it in this order. Installing rtkit before raising the limits makes the kills
    systemctl --user restart pipewire pipewire-pulse wireplumber
    ```
 
-To verify, relaunch Orchestrator from your usual launcher and run the first check again. It should print at least one row, and no row should show `0`. An empty result means no Orchestrator process was found, so it does not confirm the fix. New sessions start with the correct limit once rtkit is installed. On Omarchy, updating to a release that includes its fix does all of this for you.
+To verify, relaunch Orchestrator from your usual launcher and run the first check again. It should print at least one row, and no row should show `0`. An empty result means no Orchestrator process was found, so it does not confirm the fix. New sessions start with the correct limit once rtkit is installed.
 
 ## Agents and sessions
 
