@@ -70,6 +70,7 @@ import { useWindowFullScreen } from "../hooks/useWindowFullScreen";
 import { useCloudProjectsQuery, useCloudSessionsQuery, useRemoteWorkspaces, useWorkspacePolling, useWorkspaceQuery, useWorkspaceScope, workspaceQueryKey, toWorkspaceSession, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudOrg } from "../hooks/useCloudOrg";
+import { useCloudGate } from "../hooks/useCloudGate";
 import { apiClient, apiErrorCode, apiErrorDetails, apiErrorMessage, apiErrorRequestId, hasTrustedApiBaseUrl } from "../lib/api-client";
 import { cachedCloudBillingMode } from "../lib/cloud-offering";
 import { resolveCssColorToHex } from "../lib/css-color";
@@ -428,7 +429,8 @@ function ShellLayout() {
 	});
 	const queryClient = useQueryClient();
 	const { client: cloudClient } = useCloudCp();
-	const { org: cloudOrg } = useCloudOrg();
+	const { org: cloudOrg, isLoading: cloudOrgLoading } = useCloudOrg();
+	const { loading: cloudGateLoading } = useCloudGate();
 	// The shell is on screen (even if only its startup loader), so a pending
 	// macOS update restart is done. Waiting for the workspace to load let a slow
 	// startup run past the update helper's budget and surface its window.
@@ -1602,7 +1604,8 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		&& (!remoteHostsListed || remoteHostIds.every((hostId) => remoteHosts.some((host) => host.hostId === hostId && host.status === "offline")
 			|| (remoteLoadedProjectHostIds.includes(hostId) && remoteLoadedSessionHostIds.includes(hostId))
 			|| remoteFailedHostIds.includes(hostId)));
-	const sessionDeepLinksReady = workspaceQuery.isSuccess && workspaceStartupState === "ready" && remoteWorkspaceLoadSettled;
+	const sessionDeepLinksReady = workspaceQuery.isSuccess && workspaceStartupState === "ready" && remoteWorkspaceLoadSettled
+		&& !cloudGateLoading && accountStatus !== "loading" && !cloudOrgLoading;
 	const pendingSessionDeepLinkRef = useRef<string | null>(null);
 	const handleSessionDeepLink = useCallback(
 		(rawUrl: string) => {
@@ -1628,27 +1631,35 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			const workspace = resolvedLocal
 				? workspaces.find((entry) => entry.id === resolvedLocal.projectId)
 				: remoteWorkspace;
+			const open = (projectId: string, sessionId: string, isTerminated: boolean, hostId?: string) => {
+				// Same refusal as in-app ao:// links; a terminated session's
+				// artifact files are still served.
+				if (isTerminated && !artifact) {
+					useUiStore.getState().showGlobalToast(t("deepLink.sessionTerminated", { sessionId }));
+					return;
+				}
+				// Global settings hides the routed page; close it (its manual close path) so the session shows.
+				if (useUiStore.getState().settingsModal?.scope === "global") useUiStore.getState().closeSettings();
+				if (artifact) useUiStore.getState().requestWorkspaceFileOpen(sessionId, artifact.path, hostId, "artifact");
+				void navigate(sessionNavigateTarget(projectId, sessionId, hostId));
+			};
 			if (!resolved || !workspace) {
 				// A failed host query settles the gate with that host's projects
 				// holding empty session lists, so a miss on such a project is
 				// "could not load", not "does not exist" (CodeRabbit round 4).
 				const missOnFailedHost = target !== undefined && remoteFailedHostIds.some((hostId) =>
 					remoteWorkspacesRef.current.some((entry) => entry.hostId === hostId && entry.id === target.projectId));
-				useUiStore.getState().showGlobalToast(t(missOnFailedHost ? "deepLink.sessionHostUnavailable" : "deepLink.sessionNotFound"));
+				const notFound = () => useUiStore.getState().showGlobalToast(t(missOnFailedHost ? "deepLink.sessionHostUnavailable" : "deepLink.sessionNotFound"));
+				if (!target || !cloudOrg) return notFound();
+				void cloudClient.getSession(cloudOrg.id, target.sessionId).then(({ session }) => {
+					if (session.projectId === target.projectId) open(session.projectId, session.id, session.isTerminated);
+					else notFound();
+				}, notFound);
 				return;
 			}
-			// Same refusal as in-app ao:// links; a terminated session's
-			// artifact files are still served.
-			if (resolved.isTerminated && !artifact) {
-				useUiStore.getState().showGlobalToast(t("deepLink.sessionTerminated", { sessionId: resolved.sessionId }));
-				return;
-			}
-			// Global settings hides the routed page; close it (its manual close path) so the session shows.
-			if (useUiStore.getState().settingsModal?.scope === "global") useUiStore.getState().closeSettings();
-			if (artifact) useUiStore.getState().requestWorkspaceFileOpen(resolved.sessionId, artifact.path, workspace.hostId, "artifact");
-			void navigate(sessionNavigateTarget(resolved.projectId, resolved.sessionId, workspace.hostId));
+			open(resolved.projectId, resolved.sessionId, resolved.isTerminated, workspace.hostId);
 		},
-		[navigate, remoteFailedHostIds, t],
+		[cloudClient, cloudOrg, navigate, remoteFailedHostIds, t],
 	);
 	useEffect(() => {
 		return aoBridge.app.onOpenSessionDeepLink((rawUrl) => {
