@@ -325,7 +325,7 @@ describe("telemetry sanitizers", () => {
 		expect(config.disable_scroll_properties).toBe(true);
 	});
 
-	it("autocaptures clicks and records replay with text, inputs and payloads masked", () => {
+	it("autocaptures masked clicks and configures replay safely while defaulting it off", () => {
 		const config = buildPostHogConfig("ins_stable-install-id");
 
 		expect(config.autocapture).toEqual({
@@ -335,9 +335,10 @@ describe("telemetry sanitizers", () => {
 		expect(config.mask_all_text).toBe(true);
 		expect(config.mask_all_element_attributes).toBe(true);
 
-		expect(config.disable_session_recording).toBe(false);
+		expect(config.disable_session_recording).toBe(true);
 		expect(config.enable_recording_console_log).toBe(false);
 		expect(config.session_recording).toMatchObject({
+			sampleRate: 0.1,
 			maskAllInputs: true,
 			maskTextSelector: "*",
 			maskAllElementAttributes: true,
@@ -351,7 +352,6 @@ describe("telemetry sanitizers", () => {
 	it.each([true, false])("never sends a clicked link's URL through autocapture (chain as string: %s)", (elementsChainAsString) => {
 		const link = document.createElement("a");
 		link.href = "https://github.com/acme/private-roadmap/pull/42";
-		link.setAttribute("data-ph-capture-attribute-ao_action", "open_pr");
 		link.textContent = "private-pr-title";
 		document.body.append(link);
 		const config = buildPostHogConfig("ins_test");
@@ -364,7 +364,6 @@ describe("telemetry sanitizers", () => {
 		link.remove();
 		const send = config.before_send as (event: unknown) => { properties: Record<string, unknown> };
 		const captured = send({ event: "$autocapture", properties: props });
-		expect(captured.properties.ao_action).toBe("open_pr");
 		expect(JSON.stringify(captured)).not.toContain("private-");
 		expect(JSON.stringify(captured)).not.toContain("acme");
 	});
@@ -382,58 +381,6 @@ describe("telemetry sanitizers", () => {
 		});
 		const send = config.before_send as (event: unknown) => unknown;
 		expect(JSON.stringify(send({ event: "$autocapture", properties: props }))).not.toContain("private-");
-	});
-
-	it.each(["new_task", "start_task", "open_orchestrator", "open_worker_session", "open_pr", "open_artifact"])("keeps the fixed %s action readable while masking UI content", (action) => {
-		const card = document.createElement("div");
-		card.setAttribute("data-ph-capture-attribute-ao_card_action", "open_worker_session");
-		card.setAttribute("data-session-id", "private-session-id");
-		const button = document.createElement("button");
-		button.setAttribute("data-ph-capture-attribute-ao_action", action);
-		button.setAttribute("title", "private-project-name");
-		button.textContent = "private-session-title";
-		const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-		button.append(icon);
-		card.append(button);
-		const config = buildPostHogConfig("ins_test");
-		const { props } = autocapturePropertiesForElement(icon, {
-			e: new MouseEvent("click"),
-			maskAllElementAttributes: config.mask_all_element_attributes!,
-			maskAllText: config.mask_all_text!,
-			elementsChainAsString: true, disableCaptureUrlHashes: true,
-		});
-		const send = config.before_send as (event: unknown) => { properties: Record<string, unknown> };
-		const captured = send({ event: "$autocapture", properties: props });
-		expect(captured.properties.ao_action).toBe(action);
-		expect(captured.properties.$event_type).toBe("click");
-		expect(JSON.stringify(captured)).not.toContain("private-");
-	});
-
-	it("uses the session card action only when no nested control has its own action", () => {
-		const card = document.createElement("div");
-		card.setAttribute("data-ph-capture-attribute-ao_card_action", "open_worker_session");
-		const title = document.createElement("span");
-		title.textContent = "private-session-title";
-		card.append(title);
-		const { props } = autocapturePropertiesForElement(title, {
-			e: new MouseEvent("click"), maskAllElementAttributes: true, maskAllText: true, elementsChainAsString: true, disableCaptureUrlHashes: true,
-		});
-		const send = buildPostHogConfig("ins_test").before_send as (event: unknown) => { properties: Record<string, unknown> };
-		expect(send({ event: "$autocapture", properties: props }).properties.ao_action).toBe("open_worker_session");
-	});
-
-	it("does not mistake an unlabelled secondary card button for opening the session", () => {
-		const card = document.createElement("div");
-		card.setAttribute("data-ph-capture-attribute-ao_card_action", "open_worker_session");
-		const button = document.createElement("button");
-		const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-		button.append(icon);
-		card.append(button);
-		const { props } = autocapturePropertiesForElement(icon, {
-			e: new MouseEvent("click"), maskAllElementAttributes: true, maskAllText: true, elementsChainAsString: true, disableCaptureUrlHashes: true,
-		});
-		const send = buildPostHogConfig("ins_test").before_send as (event: unknown) => { properties: Record<string, unknown> };
-		expect(send({ event: "$autocapture", properties: props }).properties.ao_action).toBeUndefined();
 	});
 
 	it("drops SDK-generated events silenced by the kill switch", () => {

@@ -1,4 +1,5 @@
 import type posthogModule from "posthog-js/dist/module.full.no-external";
+import { bindSessionReplay, stopSessionReplay, sanitizeReplaySnapshot } from "./session-replay";
 import { setAnalyticsOptedOut } from "./analytics-opt-out";
 import { aoBridge } from "./bridge";
 import {
@@ -512,7 +513,7 @@ export function clearCloudUser(): void {
  * the next launch chooses an install ID or a fresh anonymous ID from the
  * durable binding state.
  */
-type PostHogFlagControls = Pick<PostHogClient, "set_config" | "opt_out_capturing" | "opt_in_capturing" | "reset" | "reloadFeatureFlags">;
+type PostHogFlagControls = Pick<PostHogClient, "set_config" | "opt_out_capturing" | "opt_in_capturing" | "reset" | "reloadFeatureFlags" | "stopSessionRecording">;
 
 /**
  * Stops capture and flag requests for an in-session opt-out. reset() reloads
@@ -520,6 +521,7 @@ type PostHogFlagControls = Pick<PostHogClient, "set_config" | "opt_out_capturing
  * disabled through configuration first.
  */
 export function stopPostHogForOptOut(client: PostHogFlagControls): void {
+	stopSessionReplay(client);
 	client.set_config({ advanced_disable_flags: true });
 	client.opt_out_capturing();
 	client.reset();
@@ -1676,11 +1678,8 @@ export function buildPostHogConfig(distinctId: string, identified = false): Post
 	return {
 		api_host: POSTHOG_HOST,
 		defaults: RELEASE_TAG,
-		// Autocapture clicks, form submits and changes so we can see how people
-		// actually move through the app. Element text and attributes are masked:
-		// AO's UI shows repo names, branches, prompts and file paths, so only the
-		// tag and classes survive. Fixed data-ph-capture-attribute-ao_action
-		// labels identify controls without capturing their text or project data.
+		// UI content stays masked. Named actions use the existing data-telemetry-id
+		// click-summary pipeline; autocapture does not add a second label system.
 		autocapture: {
 			dom_event_allowlist: ["click", "submit", "change"],
 			capture_copied_text: false,
@@ -1697,14 +1696,9 @@ export function buildPostHogConfig(distinctId: string, identified = false): Post
 		// window that reads the document's scroll size on every scroll of every
 		// list in the app (chat, sidebar, menus).
 		disable_scroll_properties: true,
-		// Session replay, fully masked: every input and every text node is
-		// replaced before it leaves the app, and no headers, bodies or console
-		// output are recorded. Replay is billed per recording, so keep the
-		// sample rate and minimum duration in the PostHog project settings.
-		// Only runs when analytics consent is on (initTelemetry never creates the
-		// client otherwise), and "$autocapture" / "$snapshot" can be silenced
-		// remotely through the disabled-events kill switch.
-		disable_session_recording: false,
+		// Default off, including while flags load. Only the explicit replay flag
+		// can start the recorder in a production renderer with analytics enabled.
+		disable_session_recording: true,
 		enable_recording_console_log: false,
 		// Feature flags load (the SDK default) so experiments can target
 		// installs. advanced_disable_flags is deliberately left out: an explicit
@@ -1738,6 +1732,7 @@ export function buildPostHogConfig(distinctId: string, identified = false): Post
 			// The kill switch also covers SDK-generated events ($autocapture,
 			// $rageclick, $snapshot), not just the ones AO captures by hand.
 			if (typeof event.event === "string" && isDeniedEvent(event.event)) return null;
+			if (event.event === "$snapshot") return analyticsOptedOut ? null : sanitizeReplaySnapshot(event);
 			if (event.event === "$autocapture" || event.event === "$rageclick") {
 				// The SDK keeps a link's href even with attribute masking on, and a
 				// PR or artifact link names private repos and paths. Drop it.
@@ -1748,18 +1743,11 @@ export function buildPostHogConfig(distinctId: string, identified = false): Post
 				const chain = event.properties.$elements_chain;
 				if (typeof chain === "string") event.properties.$elements_chain = chain.replace(/(?:attr__)?href="(?:[^"\\]|\\.)*"/g, "");
 			}
-			// A card contains independent PR/artifact controls. Its fallback label
-			// must never overwrite the specific action on a nested control.
-			if ((event.event === "$autocapture" || event.event === "$rageclick") && !event.properties.ao_action && event.properties.ao_card_action) {
-				// Unknown secondary controls must not look like opening the card.
-				const chain = event.properties.$elements_chain;
-				const nestedControl = typeof chain === "string" && /(^|;)(button|a|input|select|textarea)(?=[:.#\s;]|$)/.test(chain);
-				if (!nestedControl) event.properties.ao_action = event.properties.ao_card_action;
-			}
 			const safe = sanitizePostHogCaptureResult(event);
 			return handOffExitFeedbackEvent(safe as unknown as Record<string, unknown>) ? null : safe;
 		},
 		session_recording: {
+			sampleRate: 0.1,
 			maskAllInputs: true,
 			maskTextSelector: "*",
 			// Replay has its own attribute policy, separate from autocapture.
@@ -1859,6 +1847,7 @@ export async function initTelemetry(): Promise<boolean> {
 		// source of truth and the bootstrap is only handed out when it is absent.
 		posthog.opt_in_capturing({ captureEventName: false });
 		posthogReady = true;
+		bindSessionReplay(posthog, import.meta.env.PROD, () => !analyticsOptedOut && !isDeniedEvent("$snapshot"));
 		registerBaseProperties();
 		void syncGithubLogin();
 		if (bootstrap.lifetimeSessions === undefined) void syncLifetimeSessions();
