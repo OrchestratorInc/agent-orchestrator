@@ -367,13 +367,10 @@ export const boardKanbanColumnOrder: KanbanColumn[] = [
  * needs_review, no longer a lane, splits the same way.
  */
 export function toKanbanColumn(column: string | undefined, status: SessionStatus): KanbanColumn {
-	// An older daemon's needs_review was a person's turn: something to fix, or
-	// a review to give. Its status says which current lane that is; a draft is
-	// still the author's.
-	if (column === "needs_review") {
-		if (attentionZone(status) === "action") return "needs_attention";
-		return status === "draft" ? "validating" : "ready";
-	}
+	// An older daemon's needs_review is no longer a lane. Something a person
+	// has to fix needs attention; otherwise its status places it like a
+	// session with no column (pending work validates, a working agent works).
+	if (column === "needs_review") return attentionZone(status) === "action" ? "needs_attention" : toKanbanColumn(undefined, status);
 	// An older daemon left merged PRs in "ready"; they belong in Finished.
 	if (column === "ready" && status === "merged") return "finished";
 	if (column && isKanbanColumn(column)) return column;

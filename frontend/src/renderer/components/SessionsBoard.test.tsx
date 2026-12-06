@@ -1014,14 +1014,16 @@ describe("SessionsBoard", () => {
 		);
 	});
 
-	it("places a no-signal card in Needs attention whatever column it was sent", () => {
+	// The daemon places a silent session: with no live PR it needs attention,
+	// but one whose PR an AO loop is still fixing stays in that loop's lane.
+	it("keeps a no-signal card in the column the daemon sent", () => {
 		workspaceQueryMock.mockReturnValue({
 			data: [workspaceWithSessions([
 				boardSession({
-					id: "no-signal-review",
-					title: "silent reviewer",
-					status: "review_pending",
-					kanbanColumn: "ready",
+					id: "no-signal-ci",
+					title: "silent fixer",
+					status: "ci_failed",
+					kanbanColumn: "validating",
 					displayStatus: "No signal",
 				}),
 			])],
@@ -1029,11 +1031,10 @@ describe("SessionsBoard", () => {
 		});
 
 		renderBoard("p1");
-		const card = screen.getByText("silent reviewer").closest('[data-testid="board-session-card"]') as HTMLElement;
-		expect(within(card).getByText("No signal").parentElement).toHaveAttribute("data-kanban-column", "needs_attention");
-		const attention = screen.getAllByTestId("board-column").find((column) => column.dataset.column === "needs_attention");
-		expect(attention).toBeDefined();
-		expect(within(attention!).getByText("silent reviewer")).toBeInTheDocument();
+		const card = screen.getByText("silent fixer").closest('[data-testid="board-session-card"]') as HTMLElement;
+		expect(within(card).getByText("No signal").parentElement).toHaveAttribute("data-kanban-column", "validating");
+		const validating = screen.getAllByTestId("board-column").find((column) => column.dataset.column === "validating");
+		expect(within(validating!).getByText("silent fixer")).toBeInTheDocument();
 	});
 
 	it("keeps a PR-less exited session in Needs attention with an Exited badge", () => {
