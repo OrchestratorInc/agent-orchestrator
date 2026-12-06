@@ -53,3 +53,41 @@ func openHostFile(path string) (*os.File, error) {
 
 // hostFileBusy is a Windows sharing conflict, which Unix does not have.
 func hostFileBusy(error) bool { return false }
+
+// listHostProcesses lists the live chat hosts serving dataDir.
+func listHostProcesses(dataDir string) ([]hostProcess, error) {
+	procs, err := processes()
+	if err != nil {
+		return nil, err
+	}
+	return hostProcesses(procs, dataDir, os.Getpid(), processArgs), nil
+}
+
+// stopHostTree stops a host that cannot be asked to stop, and the providers it
+// started, each of which leads its own process group.
+func stopHostTree(pid int) error {
+	if pid <= 1 {
+		return nil
+	}
+	procs, err := processes()
+	if err != nil {
+		return err
+	}
+	var providers []int
+	for _, p := range procs {
+		if p.ppid == pid && p.pid > 1 {
+			providers = append(providers, p.pid)
+		}
+	}
+	// Kill the host before its provider: a host whose provider exits removes
+	// the session's descriptor and lock by name, and those now belong to the
+	// session's live host.
+	if err := syscall.Kill(pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+		return err
+	}
+	var errs []error
+	for _, provider := range providers {
+		errs = append(errs, aoprocess.TerminateGroup(provider, 2*time.Second))
+	}
+	return errors.Join(errs...)
+}
