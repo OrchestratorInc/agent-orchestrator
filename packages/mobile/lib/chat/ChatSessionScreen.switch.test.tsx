@@ -204,6 +204,7 @@ beforeEach(() => {
 	fixtures.conversation = fixtures.freshConversation();
 	fixtures.link = { unreachable: false, health: "ok" };
 	fixtures.refreshBoard.mockReset().mockResolvedValue(undefined);
+	fixtures.refreshHost.mockReset().mockResolvedValue(undefined);
 	fixtures.agentSwitchMenu.mockReset().mockReturnValue(undefined);
 	const error = console.error;
 	vi.spyOn(console, "error").mockImplementation((...args) => {
