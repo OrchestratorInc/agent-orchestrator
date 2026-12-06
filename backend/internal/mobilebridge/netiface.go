@@ -95,23 +95,6 @@ func PrivateIPv4Candidates(ifaces []net.Interface, addrsOf func(net.Interface) (
 	)
 }
 
-// AutopickLANIP returns the first private IPv4 address of a suitable local
-// interface, or "" if none is found. It is a best-effort convenience for
-// surfacing the LAN address the phone should connect to.
-func AutopickLANIP() string {
-	ifaces, err := net.Interfaces()
-	if err != nil {
-		return ""
-	}
-	c := PrivateIPv4Candidates(ifaces, func(i net.Interface) ([]net.Addr, error) {
-		return i.Addrs()
-	})
-	if len(c) == 0 {
-		return ""
-	}
-	return c[0]
-}
-
 // TailscaleIPv4Candidates returns the Tailscale IPv4 addresses (100.64.0.0/10
 // on a tunnel interface) of the given interfaces. Both filters are required:
 // the range check is the real discriminator, since a machine may have several
@@ -122,26 +105,9 @@ func TailscaleIPv4Candidates(ifaces []net.Interface, addrsOf func(net.Interface)
 	return ipv4Candidates(ifaces, addrsOf, isTunnelInterface, tailscaleCGNAT.Contains)
 }
 
-// AutopickTailscaleIP returns this machine's Tailscale IPv4 address, or "" when
-// Tailscale is not installed, not running, or logged out. Best-effort, and the
-// caller must treat "" as "no Tailscale address to advertise" rather than an error.
-func AutopickTailscaleIP() string {
-	ifaces, err := net.Interfaces()
-	if err != nil {
-		return ""
-	}
-	c := TailscaleIPv4Candidates(ifaces, func(i net.Interface) ([]net.Addr, error) {
-		return i.Addrs()
-	})
-	if len(c) == 0 {
-		return ""
-	}
-	return c[0]
-}
-
 // LocalPrivateIPv4s returns every private IPv4 address of this machine's
-// suitable interfaces. Unlike AutopickLANIP it keeps them all: the phone races
-// every advertised endpoint, so a machine on both Wi-Fi and Ethernet must
+// suitable interfaces. It keeps them all rather than picking one: the phone
+// races every advertised endpoint, so a machine on both Wi-Fi and Ethernet must
 // advertise both.
 func LocalPrivateIPv4s() []string {
 	ifaces, err := net.Interfaces()

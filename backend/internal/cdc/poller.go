@@ -160,6 +160,3 @@ func (p *Poller) poll(ctx context.Context) (int, error) {
 	}
 	return len(evs), nil
 }
-
-// LastSeq returns the poller's current cursor (the highest seq broadcast).
-func (p *Poller) LastSeq() int64 { return p.lastSeq }

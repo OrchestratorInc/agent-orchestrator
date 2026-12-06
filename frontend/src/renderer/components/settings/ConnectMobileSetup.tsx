@@ -52,10 +52,10 @@ interface ConnectMobileSetupProps {
 
 // ConnectMobileSetup tells the user what to do with the pairing QR above it and
 // which address that QR carries. The mode is owned by the Mobile settings page so the
-// QR can re-encode: LAN mode encodes the private IPv4 from AutopickLANIP, and
-// Tailscale mode encodes the 100.64.0.0/10 address from AutopickTailscaleIP
-// (backend/internal/mobilebridge/netiface.go), or the MagicDNS host over 443
-// when secure pairing is active.
+// QR can re-encode: LAN mode encodes this machine's private IPv4 addresses from
+// LocalLANHosts, and Tailscale mode its 100.64.0.0/10 addresses from
+// LocalTailscaleIPv4s (backend/internal/mobilebridge), or the MagicDNS host over
+// 443 when secure pairing is active.
 export function ConnectMobileSetup({ mode, onModeChange, enabled, busy = false, secure, onSecureChange }: ConnectMobileSetupProps) {
 	const { t } = useTranslation();
 	const reasonText = reasonMessage(secure.reason, t);
