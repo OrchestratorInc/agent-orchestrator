@@ -19,6 +19,9 @@ import type { CloudCpCreditLedger,
 	CloudCpArtifactReplyRequest,
 	CloudCpArtifactThreadCreateRequest,
 	CloudCpSharedArtifact,
+	CloudCpBrowserApprovalDecision,
+	CloudCpBrowserApprovalDecisionInput,
+	CloudCpBrowserApprovalList,
 	CloudCpOffering,
 	CloudCpAgentProvider,
 	CloudCpAddAgentAccountRequest,
@@ -807,6 +810,17 @@ export interface CloudCpClient {
 	listMyCommentThreads(query?: CloudCpCommentThreadQuery, options?: CloudCpRequestOptions): Promise<CloudCpCommentThreadPage>;
 	/** How many open threads are unread for the caller, for the Threads badge. */
 	countMyUnreadCommentThreads(options?: CloudCpRequestOptions): Promise<{ count: number }>;
+
+	/** The session's agent browser actions waiting for approval, oldest first. */
+	listBrowserApprovals(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<CloudCpBrowserApprovalList>;
+	/** 409: already decided otherwise, or expired. 403: anyone but the session's creator or the person it was started for (BrowserApproval.canDecide). */
+	decideBrowserApproval(
+		orgId: string,
+		sessionId: string,
+		approvalId: string,
+		body: CloudCpBrowserApprovalDecisionInput,
+		options?: CloudCpRequestOptions,
+	): Promise<CloudCpBrowserApprovalDecision>;
 
 	createTerminalTicket(
 		orgId: string,
@@ -1724,6 +1738,14 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 				signal: o?.signal,
 			}),
 		countMyUnreadCommentThreads: (o) => requestJson("GET", "/me/comment-threads/unread-count", { signal: o?.signal }),
+
+		listBrowserApprovals: (orgId, sessionId, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/browser-approvals`, { signal: o?.signal }),
+		decideBrowserApproval: (orgId, sessionId, approvalId, body, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/browser-approvals/${seg(approvalId)}/decide`, {
+				body,
+				signal: o?.signal,
+			}),
 
 		createTerminalTicket: (orgId, sessionId, body, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/terminal-ticket`, {
