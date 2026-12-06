@@ -2825,6 +2825,7 @@
 	"shell.openCoderWorkspaceNamed": "Coder에서 {{name}} 열기",
 	"shell.openProjectDashboard": "{{name}} 보드 열기",
 	"shell.openProjectOrchestrator": "{{name}} 오케스트레이터 열기",
+	"shell.openProjectGraph": "{{name}} 그래프 열기",
 	"shell.toggleProject": "{{name}} 세션 전환",
 	"shell.openSession": "{{title}} 열기",
 	"shell.openOrchestrator": "오케스트레이터 열기",

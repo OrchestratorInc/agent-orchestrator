@@ -2825,6 +2825,7 @@
 	"shell.openCoderWorkspaceNamed": "{{name}} を Coder で開く",
 	"shell.openProjectDashboard": "{{name}} のボードを開く",
 	"shell.openProjectOrchestrator": "{{name}} のオーケストレーターを開く",
+	"shell.openProjectGraph": "{{name}} のグラフを開く",
 	"shell.toggleProject": "{{name}} のセッションを切り替え",
 	"shell.openSession": "{{title}} を開く",
 	"shell.openOrchestrator": "オーケストレーターを開く",

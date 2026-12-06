@@ -1714,18 +1714,20 @@ describe("Sidebar", () => {
 		expect(await screen.findByRole("dialog", { name: "New project" })).toBeInTheDocument();
 	});
 
-	it("reveals board and kebab buttons on the project row by default (no orchestrator button)", async () => {
+	it("reveals graph and kebab buttons on the project row by default (no orchestrator button)", async () => {
 		const user = userEvent.setup();
 		renderSidebar();
 
-		const boardButton = screen.getByLabelText("Open Project One board");
-		expect(boardButton).toBeInTheDocument();
+		const graphButton = screen.getByLabelText("Open the Project One graph");
+		expect(graphButton).toBeInTheDocument();
 		expect(document.querySelector('[data-telemetry-id="sidebar.project_orchestrator"]')).toBeNull();
 		expect(screen.getByText("Project One").closest("button")).toHaveAttribute("aria-label", "Spawn Project One orchestrator");
 		expect(screen.getByLabelText("Project actions for Project One")).toBeInTheDocument();
 
-		await user.click(boardButton);
+		await user.click(graphButton);
 		expect(navigateMock).toHaveBeenCalledWith({ to: "/projects/$projectId", params: { projectId: "proj-1" } });
+		expect(useViewPreferencesStore.getState().boardView).toBe("graph");
+		act(() => useViewPreferencesStore.getState().setBoardView("lanes"));
 	});
 
 	it("exposes orchestrator reply state in local project row aria-label when project click opens orchestrator", () => {
@@ -1745,13 +1747,14 @@ describe("Sidebar", () => {
 		);
 	});
 
-	it("marks the inline board button aria-current when on the board and the project row when on the orchestrator", () => {
+	it("marks the inline graph button aria-current when on the graph and the project row when on the orchestrator", () => {
 		const orchestrator: WorkspaceSession = { ...session, id: "proj-1-orc", kind: "orchestrator", title: "Orchestrator" };
+		act(() => useViewPreferencesStore.getState().setBoardView("graph"));
 		mockParams.projectId = "proj-1";
 		mockParams.sessionId = undefined;
 		renderSidebar({ workspaces: [{ ...workspace, sessions: [orchestrator, session] }] });
 
-		expect(screen.getByRole("button", { name: "Open Project One board" })).toHaveAttribute("aria-current", "page");
+		expect(screen.getByRole("button", { name: "Open the Project One graph" })).toHaveAttribute("aria-current", "page");
 		expect(screen.getByText("Project One").closest("button")).not.toHaveAttribute("aria-current");
 
 		cleanup();
@@ -1760,7 +1763,8 @@ describe("Sidebar", () => {
 		renderSidebar({ workspaces: [{ ...workspace, sessions: [orchestrator, session] }] });
 
 		expect(screen.getByText("Project One").closest("button")).toHaveAttribute("aria-current", "page");
-		expect(screen.getByRole("button", { name: "Open Project One board" })).not.toHaveAttribute("aria-current");
+		expect(screen.getByRole("button", { name: "Open the Project One graph" })).not.toHaveAttribute("aria-current");
+		act(() => useViewPreferencesStore.getState().setBoardView("lanes"));
 	});
 
 	it("reveals orchestrator and kebab buttons on the project row when openOrchestratorOnProjectClick is off", () => {
@@ -1779,7 +1783,7 @@ describe("Sidebar", () => {
 		expect(disclosure.tagName).toBe("BUTTON");
 		// The overlay folder button duplicates the project row's tab stop.
 		expect(disclosure).toHaveProperty("tabIndex", -1);
-		expect(screen.getByLabelText("Open Project One board")).toHaveProperty("tabIndex", 0);
+		expect(screen.getByLabelText("Open the Project One graph")).toHaveProperty("tabIndex", 0);
 		expect(screen.getByLabelText("Project actions for Project One")).toHaveProperty("tabIndex", 0);
 		expect(screen.getByLabelText("Pin session")).toHaveProperty("tabIndex", 0);
 		expect(screen.queryByRole("button", { name: "Rename fix login" })).not.toBeInTheDocument();
@@ -2075,9 +2079,10 @@ describe("Sidebar", () => {
 			params: { projectId: "proj-1", sessionId: "shared-orc" },
 		});
 		expect(screen.queryByRole("button", { name: "Project actions for Project One" })).toBeNull();
-		await userEvent.click(screen.getByRole("button", { name: "Open Project One board" }));
+		await userEvent.click(screen.getByRole("button", { name: "Open the Project One graph" }));
 		expect(navigateMock).toHaveBeenLastCalledWith({ to: "/projects/$projectId", params: { projectId: "proj-1" } });
 		expect(spawnMock).not.toHaveBeenCalled();
+		act(() => useViewPreferencesStore.getState().setBoardView("lanes"));
 	});
 
 	it("never offers a guest to start an orchestrator in a shared project", () => {
@@ -2210,7 +2215,7 @@ describe("Sidebar", () => {
 	it("keeps the owner's project actions on a project of their own", () => {
 		renderSidebar({ workspaces: [{ ...workspace, kind: "cloud", cloudOrgId: "org-mine", sessions: [session] }], expandedProjectIds: ["proj-1"] });
 		expect(screen.getByRole("button", { name: "Project actions for Project One" })).toBeTruthy();
-		expect(screen.getByRole("button", { name: "Open Project One board" })).toBeTruthy();
+		expect(screen.getByRole("button", { name: "Open the Project One graph" })).toBeTruthy();
 	});
 
 	it("returns to the project board from an orchestrator session without collapsing", async () => {
@@ -5819,7 +5824,7 @@ describe("Sidebar pins in their home group", () => {
 		expect(useViewPreferencesStore.getState().sessionTree).toBe(false);
 	});
 
-	it("shows a tree under the project row, which stands for its orchestrators, with archived worker parents dimmed", () => {
+	it("shows a tree under the project row, which stands for its live orchestrator, with archived parents dimmed", () => {
 		act(() => useViewPreferencesStore.getState().setSessionTree(true));
 		renderSidebar({
 			workspaces: [{
@@ -5836,9 +5841,11 @@ describe("Sidebar pins in their home group", () => {
 		});
 		const list = screen.getByTestId("session-list-proj-1");
 		const rowNames = within(list).getAllByRole("button", { name: /^Open / }).map((row) => row.getAttribute("aria-label"));
-		// No orchestrator row: their sessions sit directly under the project.
-		expect(rowNames).toEqual(["Open orchestrator task", "Open older generation task", "Open archived lead", "Open lead's task"]);
+		// No row for the live orchestrator: its sessions sit directly under the
+		// project. An archived orchestrator is a parent row like any archived session.
+		expect(rowNames).toEqual(["Open orchestrator task", "Open old orchestrator", "Open older generation task", "Open archived lead", "Open lead's task"]);
 		expect(screen.getByRole("button", { name: "Open orchestrator task" }).closest("li")!.style.paddingInlineStart).toBe("");
+		expect(screen.getByRole("button", { name: "Open older generation task" }).closest("li")!.style.paddingInlineStart).toContain("12px");
 		expect(screen.getByRole("button", { name: "Open lead's task" }).closest("li")!.style.paddingInlineStart).toContain("12px");
 		// The archived parent is shown for its live child, with nothing to pin or archive.
 		const leadRow = screen.getByRole("button", { name: "Open archived lead" }).closest("li")!;

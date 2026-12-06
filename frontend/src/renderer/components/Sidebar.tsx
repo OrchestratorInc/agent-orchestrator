@@ -25,6 +25,7 @@ import {
 	CalendarClock,
 	ChevronRight,
 	Copy,
+	GitFork,
 	LayoutGrid,
 	List,
 	ListTree,
@@ -1859,12 +1860,15 @@ const ProjectItem = memo(function ProjectItem({
 	// Pinned sessions lead the project's own list; the rest float attention
 	// until the user drags an order of their own.
 	// As a tree, each session follows the session that started it, an archived
-	// one included. The project row stands for its orchestrators, so a session
-	// an orchestrator started sits directly under it.
+	// one included. The project row stands for its live orchestrator, so a
+	// session that one started sits directly under it; an archived orchestrator
+	// is a dimmed parent row like any archived session.
 	const sessionTree = useViewPreferencesStore((state) => state.sessionTree);
 	const { sessions, sessionDepths } = useMemo(() => {
 		const ordered = orderGroupSessions(visibleSessions, sessionOrder, (rest) => floatAttention(rest, sessionOrder.pinned.length + sessionOrder.rest.length > 0));
-		return sessionTree ? treeRows(ordered, workspace.sessions) : { sessions: ordered, sessionDepths: undefined };
+		return sessionTree
+			? treeRows(ordered, workspace.sessions, newestActiveOrchestrator(workspace.sessions)?.id)
+			: { sessions: ordered, sessionDepths: undefined };
 	}, [sessionOrder, sessionTree, visibleSessions, workspace.sessions]);
 	const pinnedCount = leadingPinnedCount(sessions);
 	// Publish the order shown here so keyboard navigation follows it.
@@ -2067,6 +2071,12 @@ const ProjectItem = memo(function ProjectItem({
 		} else {
 			selection.goProject(workspace.id);
 		}
+	};
+	// The row's graph button opens the board on its Graph view.
+	const graphActive = useViewPreferencesStore((state) => state.boardView === "graph") && dashboardActive;
+	const openGraph = () => {
+		useViewPreferencesStore.getState().setBoardView("graph");
+		selection.goProject(workspace.id);
 	};
 
 	// Folder icon always toggles disclosure, even when another project is
@@ -2448,7 +2458,7 @@ const ProjectItem = memo(function ProjectItem({
 										</Tooltip>
 									) : null}
 									{/* When clicking the project row opens the orchestrator, the inline
-									    action button swaps to the Kanban board so both stay one click away.
+									    action button swaps to the board's graph so both stay one click away.
 									    Otherwise it stays the Orchestrator button (for guests, only when an
 									    orchestrator already exists). */}
 									{clickOpensOrchestrator ? (
@@ -2458,21 +2468,21 @@ const ProjectItem = memo(function ProjectItem({
 													<Button
 														size="icon-xs"
 														variant="quiet"
-														data-telemetry-id="sidebar.project_board"
-														aria-current={dashboardActive ? "page" : undefined}
-														aria-label={t("shell.openProjectDashboard", { name: nameWithHost })}
-														className={cn(HOVER_ACTION_CLASS, dashboardActive && "text-foreground")}
-														onClick={() => selection.goProject(workspace.id)}
+														data-telemetry-id="sidebar.project_graph"
+														aria-current={graphActive ? "page" : undefined}
+														aria-label={t("shell.openProjectGraph", { name: nameWithHost })}
+														className={cn(HOVER_ACTION_CLASS, graphActive && "text-foreground")}
+														onClick={openGraph}
 														type="button"
 													>
-														<LayoutGrid
+														<GitFork
 															aria-hidden="true"
-															strokeWidth={dashboardActive ? 2.5 : 2}
+															strokeWidth={graphActive ? 2.5 : 2}
 														/>
 													</Button>
 												</span>
 											</TooltipTrigger>
-											<TooltipContent>{t("shell.board")}</TooltipContent>
+											<TooltipContent>{t("board.view.graph")}</TooltipContent>
 										</Tooltip>
 									) : showOrchestratorAction ? (
 										<>
@@ -4219,11 +4229,11 @@ function ShowMoreRow({
 
 /**
  * A list's rows as a tree, with each row's depth for its indent. Unlisted
- * ancestors come from `context`, except orchestrators: the project row already
- * stands for them.
+ * ancestors come from `context`, except `represented`, the live orchestrator
+ * the project row already stands for.
  */
-function treeRows(ordered: WorkspaceSession[], context: WorkspaceSession[]) {
-	const rows = nestInOrder(ordered, context.filter((session) => !isOrchestratorSession(session)));
+function treeRows(ordered: WorkspaceSession[], context: WorkspaceSession[], represented?: string) {
+	const rows = nestInOrder(ordered, context.filter((session) => session.id !== represented));
 	return { sessions: rows.map((row) => row.session), sessionDepths: new Map(rows.map((row) => [row.session.id, row.depth])) };
 }
 

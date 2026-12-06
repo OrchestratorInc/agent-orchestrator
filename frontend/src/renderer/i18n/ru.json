@@ -3345,6 +3345,7 @@
 	"shell.openCoderWorkspaceNamed": "Открыть {{name}} в Coder",
 	"shell.openProjectDashboard": "Открыть доску проекта {{name}}",
 	"shell.openProjectOrchestrator": "Открыть оркестратор {{name}}",
+	"shell.openProjectGraph": "Открыть граф {{name}}",
 	"shell.toggleProject": "Переключить сессии {{name}}",
 	"shell.openSession": "Открыть {{title}}",
 	"shell.openOrchestrator": "Открыть оркестратор",

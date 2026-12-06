@@ -3317,6 +3317,7 @@
 	"shell.openCoderWorkspaceNamed": "Open {{name}} in Coder",
 	"shell.openProjectDashboard": "Open {{name}} board",
 	"shell.openProjectOrchestrator": "Open {{name}} orchestrator",
+	"shell.openProjectGraph": "Open the {{name}} graph",
 	"shell.toggleProject": "Toggle {{name}} sessions",
 	"shell.openSession": "Open {{title}}",
 	"shell.openOrchestrator": "Open orchestrator",

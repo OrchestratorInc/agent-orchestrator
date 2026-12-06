@@ -2881,6 +2881,7 @@
 	"shell.openCoderWorkspaceNamed": "Ouvrir {{name}} dans Coder",
 	"shell.openProjectDashboard": "Ouvrir le tableau de {{name}}",
 	"shell.openProjectOrchestrator": "Ouvrir l'orchestrateur de {{name}}",
+	"shell.openProjectGraph": "Ouvrir le graphe de {{name}}",
 	"shell.toggleProject": "Basculer les sessions {{name}}",
 	"shell.openSession": "Ouvrir {{title}}",
 	"shell.openOrchestrator": "Ouvrir l'orchestrateur",
