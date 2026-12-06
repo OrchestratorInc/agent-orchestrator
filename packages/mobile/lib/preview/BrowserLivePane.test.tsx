@@ -572,6 +572,28 @@ describe("reading a desktop page on the phone", () => {
 		expect((sent()[0] as { payload: { x: number } }).payload.x).toBeLessThan(0.05);
 	});
 
+	it("the keyboard for this app's own Open URL prompt, or with no recent tap on the page, scrolls nothing", async () => {
+		vi.useFakeTimers();
+		try {
+			await render();
+			await open();
+			await showFrame();
+			await act(async () => gesture("tap").onEnd({ x: 195, y: 560 }, true));
+			// Open URL: the prompt's own field brings the keyboard up.
+			await act(async () => menuAction(tabsMenu(), "Open URL…").props.onPress());
+			client().sent.length = 0;
+			await act(async () => fixtures.keyboard.keyboardDidShow?.({ endCoordinates: { height: 300 } }));
+			expect(sent()).toEqual([]);
+			await act(async () => nodes("OpenURLPrompt")[0].props.onDismiss());
+			// Long after the last tap on the page: not the page's field.
+			await act(async () => { vi.advanceTimersByTime(5_000); });
+			await act(async () => fixtures.keyboard.keyboardDidShow?.({ endCoordinates: { height: 300 } }));
+			expect(sent()).toEqual([]);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("when the keyboard opens for a tapped field, a zoomed view moves it above the keyboard", async () => {
 		await render();
 		await open();

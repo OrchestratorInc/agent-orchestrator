@@ -36,6 +36,8 @@ const TOUCH_MARK = 36;
 const ignoreActivation = () => {};
 const BROWSER_UNPAIRED_COPY = "Pair this phone with the desktop app first.";
 const RECONNECTING_COPY = "Reconnecting…";
+/** How soon after a tap on the page a keyboard counts as that field's. */
+const FIELD_TAP_MS = 1_500;
 const BROWSER_OFFLINE_COPY = "This machine is offline. The browser connects once the app reconnects.";
 
 const subscribeAppState = (listener: (state: string) => void) => {
@@ -282,7 +284,10 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 	) : null, [headerItem, headerMenu]);
 
 	// Gestures arrive in viewport points with any zoom already undone.
+	// When the page last took a tap: the keyboard that follows is that field's.
+	const lastPageTapAt = useRef(0);
 	const tapAt = useCallback((x: number, y: number) => {
+		lastPageTapAt.current = Date.now();
 		const point = normalizedFramePoint(frameRectRef.current, { x, y });
 		if (!point) return;
 		send({ type: "input", payload: { kind: "pointer", phase: "down", ...point, button: "left" } });
@@ -315,6 +320,9 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 	const markScale = useSharedValue(1);
 	const markOpacity = useSharedValue(0);
 	const interactive = status === "open" && !stale && Boolean(frameURI) && frameIsLive && !blank;
+	// Read by the keyboard listener, which outlives renders.
+	const keyboardGuard = useRef({ prompting: false, interactive: false });
+	keyboardGuard.current = { prompting, interactive };
 	// The last frame stays up while the stream comes back, so the page doesn't blank.
 	const reconnecting = Boolean(frameURI) && !blank && (status === "reconnecting" || (status === "connecting" && !frameIsLive) || (status === "open" && (stale || !frameIsLive)));
 	// Reconnecting with the last stream's frame on screen: it stays visible under
@@ -356,6 +364,9 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 	// that spot stays in sight above it.
 	useEffect(() => {
 		const subscription = Keyboard.addListener("keyboardDidShow", (event) => {
+			// Only the page's own field: not this app's Open URL prompt, not while
+			// the stream can't take input, not long after the last tap on the page.
+			if (keyboardGuard.current.prompting || !keyboardGuard.current.interactive || Date.now() - lastPageTapAt.current > FIELD_TAP_MS) return;
 			const lifted = liftAboveKeyboard({ scale: zoomScale.value, x: zoomX.value, y: zoomY.value }, lastTap.value, viewport.value, event.endCoordinates.height, space.lg, frameBox.value);
 			zoomY.value = lifted.zoom.y;
 			// What the view can't move without leaving the image, the page scrolls.
