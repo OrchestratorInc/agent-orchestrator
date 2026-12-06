@@ -41,6 +41,7 @@ func newRateLimitedRemote(remote ports.EventSink) *telemetryadapter.RateLimitedS
 	// CLI usage is already one event per command path and error kind. The
 	// minute cap would drop most of that daily burst. The day cap stays.
 	rateLimited.SkipMinuteWindow("ao.usage.cli_usage_errors")
+	rateLimited.SkipMinuteWindow("ao.mcp_tools.called")
 	rateLimited.SkipMinuteWindow("ao.usage.messages_sent", "ao.usage.worker_pr_associated", "ao.usage.worker_pr_merged", "ao.prs.closed")
 	rateLimited.UseUsageDailyWindow("ao.usage.messages_sent", "ao.usage.worker_pr_associated", "ao.usage.worker_pr_merged", "ao.prs.closed")
 	// One event per notification per channel, joined to its opens by a hashed
@@ -68,6 +69,7 @@ func newTelemetrySink(cfg config.Config, store *sqlite.Store, log *slog.Logger) 
 		log.Warn("telemetry remote sink disabled", "remote", cfg.Telemetry.Remote, "error", err)
 		return local, standaloneIdentity(cfg, log), false
 	}
+	remote.SetExecutionEnvironment(cfg.Telemetry.IsCI, cfg.Telemetry.IsContainer)
 	// app-state.json and update-settings.json live beside running.json.
 	if cfg.RunFilePath != "" {
 		remote.SetInstallStateDir(filepath.Dir(cfg.RunFilePath))

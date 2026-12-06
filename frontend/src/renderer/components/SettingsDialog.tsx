@@ -20,6 +20,7 @@ import { SwipeNavigation, type SwipeNavigationActions } from "./SwipeNavigation"
 import { GlobalSettingsForm } from "./GlobalSettingsForm";
 import { ProjectSettingsForm, type ProjectSettingsSaveState, type ProjectSettingsSection as ProjectFormSection } from "./ProjectSettingsForm";
 import { CloudProjectScriptsSettings, ProjectScriptsSettings } from "./ProjectScriptsSettings";
+import { ProjectInstructionsSettings } from "./ProjectInstructionsSettings";
 import { CloudProjectInstructionsSettings, CloudProjectRepositoriesSettings } from "./CloudProjectLayoutSettings";
 import { CloudProjectSharingSettings } from "./CloudProjectSharingSettings";
 import { cloudProjectSettingsQueryKey } from "./CloudProjectSettingsForm";
@@ -68,6 +69,7 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 	const closeSettings = useUiStore((state) => state.closeSettings);
 	// Diagnostics (memory and CPU) is listed only with its toggle on in Developer mode.
 	const diagnostics = useUiStore((state) => state.developerMode && state.diagnostics);
+	const localProjectInstructions = useUiStore((state) => state.developerMode && state.projectInstructions);
 	const developerMode = useUiStore((state) => state.developerMode);
 	// Reads the daemon settings the dialog tree already queries; no extra fetch.
 	const { cloudEnabled } = useCloudGate();
@@ -145,6 +147,23 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 		retry: false,
 		queryFn: ({ signal }) => cloudCp.client.getProject(cloudOrgId ?? "", projectId, { signal }).then((response) => response.project),
 	});
+	const isProjectSettings = displaySettings?.scope === "project";
+	const globalHistory = useSectionHistory<GlobalSettingsSection>("general");
+	const activeSection = globalHistory.current;
+	const globalRequestRef = useRef<{ modal: SettingsModal; section: GlobalSettingsSection } | null>(null);
+	const [focusAgentId, setFocusAgentId] = useState<string>();
+	const [harnessView, setHarnessView] = useState<"local" | "cloud">();
+	const [startLogin, setStartLogin] = useState(false);
+	const [showDiagnostics, setShowDiagnostics] = useState<HarnessDiagnosticsRequest | undefined>();
+	const projectHistory = useSectionHistory<ProjectSettingsSection>("general");
+	const [pendingProjectSection, setPendingProjectSection] = useState<{ navigate: () => void } | null>(null);
+	const [projectSaveState, setProjectSaveState] = useState<ProjectSettingsSaveState>(initialProjectSaveState);
+	const keepDirtyInstructions = !remoteHostId && projectHistory.current === "instructions" &&
+		(projectSaveState.dirty === true || projectSaveState.requestPending === true || projectSaveState.phase === "saving");
+	const canShowInstructions = isCloudProjectSettings || (!remoteHostId && localProjectInstructions) || keepDirtyInstructions;
+	const activeProjectSection: ProjectSettingsSection =
+		projectHistory.current === "instructions" && !canShowInstructions ? "general" : projectHistory.current;
+
 	const projectSections: Array<{
 		id: ProjectSettingsSection;
 		label: string;
@@ -164,6 +183,8 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 		projectSections.push({ id: "repositories", label: workspace ? t("settings.cloudProject.workspaceRepositories", { defaultValue: "Workspace repositories" }) : t("settings.project.repositories", { defaultValue: "Repositories" }), icon: FolderGit2 });
 		projectSections.push({ id: "instructions", label: t("settings.project.instructions", { defaultValue: "Instructions" }), icon: ScrollText });
 		projectSections.push({ id: "sandbox", label: t("settings.project.sandbox.title"), icon: Box });
+	} else if (canShowInstructions) {
+		projectSections.push({ id: "instructions", label: t("settings.project.instructions", { defaultValue: "Instructions" }), icon: ScrollText });
 	}
 	if (!remoteHostId) projectSections.push({ id: "scripts", label: t("settings.project.scripts"), icon: Wrench });
 	if (!remoteHostId) projectSections.push({ id: "environment", label: t("settings.project.environment"), icon: KeyRound });
@@ -171,19 +192,6 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 	// own organization shares it, and only once WorkOS enables sharing for it.
 	const canShareProject = isCloudProjectSettings && cloudOrgId === offering.org?.id && offering.features?.includes(SHARE_FEATURE) === true;
 	if (canShareProject) projectSections.push({ id: "sharing", label: t("settings.project.sharing"), icon: Share2 });
-
-	const isProjectSettings = displaySettings?.scope === "project";
-	const globalHistory = useSectionHistory<GlobalSettingsSection>("general");
-	const activeSection = globalHistory.current;
-	const globalRequestRef = useRef<{ modal: SettingsModal; section: GlobalSettingsSection } | null>(null);
-	const [focusAgentId, setFocusAgentId] = useState<string>();
-	const [harnessView, setHarnessView] = useState<"local" | "cloud">();
-	const [startLogin, setStartLogin] = useState(false);
-	const [showDiagnostics, setShowDiagnostics] = useState<HarnessDiagnosticsRequest | undefined>();
-	const projectHistory = useSectionHistory<ProjectSettingsSection>("general");
-	const activeProjectSection = projectHistory.current;
-	const [pendingProjectSection, setPendingProjectSection] = useState<{ navigate: () => void } | null>(null);
-	const [projectSaveState, setProjectSaveState] = useState<ProjectSettingsSaveState>(initialProjectSaveState);
 	useEffect(() => {
 		if (pendingProjectSection && projectSaveState.phase === "saved" && !projectSaveState.dirty) {
 			pendingProjectSection.navigate();
@@ -370,8 +378,10 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 			if (displaySettings?.scope === "project" && canShareProject && cloudOrgId !== undefined && activeProjectSection === "sharing") {
 				return <CloudProjectSharingSettings projectId={displaySettings.projectId} cloudOrgId={cloudOrgId} />;
 			}
-			if (displaySettings?.scope === "project" && isCloudProjectSettings && cloudOrgId !== undefined && activeProjectSection === "instructions") {
-				return <CloudProjectInstructionsSettings projectId={displaySettings.projectId} cloudOrgId={cloudOrgId} onSaveState={setProjectSaveState} />;
+			if (displaySettings?.scope === "project" && !remoteHostId && activeProjectSection === "instructions" && canShowInstructions) {
+				return isCloudProjectSettings && cloudOrgId !== undefined
+					? <CloudProjectInstructionsSettings projectId={displaySettings.projectId} cloudOrgId={cloudOrgId} onSaveState={setProjectSaveState} />
+					: <ProjectInstructionsSettings projectId={displaySettings.projectId} onSaveState={setProjectSaveState} />;
 			}
 			if (displaySettings?.scope === "project" && !remoteHostId && activeProjectSection === "scripts") {
 				return isCloudProjectSettings && cloudOrgId !== undefined
@@ -384,7 +394,8 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 					: <ProjectEnvironmentSettings projectId={displaySettings.projectId} onSaveState={setProjectSaveState} />;
 			}
 			if (displaySettings?.scope === "project") {
-				return <ProjectSettingsForm projectId={displaySettings.projectId} hostId={remoteHostId} cloudOrgId={cloudOrgId} section={activeProjectSection as ProjectFormSection} onSaveState={setProjectSaveState} />;
+				const formSection: ProjectFormSection = activeProjectSection === "agents" || activeProjectSection === "sandbox" ? activeProjectSection : "general";
+				return <ProjectSettingsForm projectId={displaySettings.projectId} hostId={remoteHostId} cloudOrgId={cloudOrgId} section={formSection} onSaveState={setProjectSaveState} />;
 			}
 			return <GlobalSettingsForm cloudEnabled={cloudEnabled} customCoder={customCoder} byoCompute={byoCompute} selfServeBilling={selfServeBilling} teams={teams} notifications={notifications} apiKeys={apiKeys} focusAgentId={focusAgentId} hostId={displaySettings?.scope === "global" ? displaySettings.hostId : undefined} harnessView={harnessView} onHarnessViewChange={pickHarnessView} startLogin={startLogin} showDiagnostics={showDiagnostics} section={activeSection} />;
 		},

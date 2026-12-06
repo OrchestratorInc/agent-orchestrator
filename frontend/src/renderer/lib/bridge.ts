@@ -190,6 +190,9 @@ export const aoBridge: AoBridge =
 				if (!response.ok) throw new Error(`Artifact request failed (${response.status})`);
 				return new Uint8Array(await response.arrayBuffer());
 			},
+			fetchShared: async () => {
+				throw new AoError("SHARED_ARTIFACT_NEEDS_DESKTOP", "Reading a shared artifact needs the desktop app");
+			},
 			openFolder: async () => {
 				throw new Error("Opening a folder needs the desktop app");
 			},
@@ -374,6 +377,7 @@ export const aoBridge: AoBridge =
 			selectProfile: async () => undefined,
 			notifyPanelUsed: () => undefined,
 			notifyPanelBlur: () => undefined,
+			onUsage: () => () => undefined,
 			onFocusLocation: () => () => undefined,
 			onFindOpen: () => () => undefined,
 			onReopenClosedTab: () => () => undefined,
@@ -429,6 +433,10 @@ export const aoBridge: AoBridge =
 			discoverImportSources: async () => ({ sources: [] }),
 			import: async () => ({ sourceName: "", entries: [] }),
 			onImportProgress: () => () => undefined,
+		},
+		attention: {
+			get: async () => false,
+			onChange: () => () => undefined,
 		},
 		notifications: {
 			show: async () => undefined,
@@ -525,6 +533,7 @@ export const aoBridge: AoBridge =
 			getSession: async () => null,
 			signIn: async () => undefined,
 			signOut: async () => undefined,
+			providerAuthAvailable: async () => false,
 			cancelProviderAuth: async () => undefined,
 			connectProviderAuth: async () => {
 				throw new Error("Cloud provider sign-in requires the desktop app.");

@@ -20,24 +20,28 @@ ao task wait <task-id> [--timeout <duration>] [--json]
 
 | Flag | Meaning | Default / Required |
 |---|---|---|
-| `--project string` | Project id | `AO_PROJECT_ID`, then the registered project that contains the current directory |
+| `-p, --project string` | Project id | `AO_PROJECT_ID`, then the registered project that contains the current directory |
 | `--worker` | Give the task to one worker instead of the orchestrator | Off |
 | `--agent string` | Agent for the worker (only with `--worker`) | The project's worker agent |
 | `--base string` | Base branch for the worker (only with `--worker`) | The project's default branch |
 | `--wait` | Wait until the task has started, failed, or needs the user | Off |
 | `--timeout duration` | How long `--wait` waits | `120s` |
-| `--json` | Print `{status, taskId, sessionIds, reason, fix}` | Off |
+| `--json` | Print `{status, taskId, sessionIds, reason, fix}`, plus `agent`, `model` and `effort` once the session is read | Off |
 
 Without `--worker`, `--agent` and `--base` are a usage error (exit `2`): the
 orchestrator chooses agents and branches for the workers it starts. Set the
 project's defaults with `ao project set-config <id> --worker-agent <agent>
 --default-branch <branch>` instead.
 
-Without `--json`, `start` also prints the agent, model and effort the session
-got, and the setting each one came from when it matches one, for example
+`start` also prints the agent, model and effort the session got, and the
+setting each one came from when it matches one, for example
 `model: opus (project worker model)`. `agent default` means none is set, so the
 agent uses its own. Without `--worker` the values come with no setting: the
-project's orchestrator may have been running before the settings changed.
+project's orchestrator may have been running before the settings changed. With
+`--json` each is `{value, source}`, for example
+`"model": {"value": "opus", "source": "project worker model"}`; `source` is
+empty when no setting matches, and an empty `value` has the source
+`agent default` or `pending` (the model is not known yet).
 
 ## Exit codes
 

@@ -617,6 +617,8 @@ const api = {
 	},
 	cloudArtifact: {
 		fetch: (url: string) => ipcRenderer.invoke("cloudArtifact:fetch", url) as Promise<Uint8Array>,
+		/** The file of a link shared with the signed-in person, read by the main process from the link's own view. */
+		fetchShared: (linkId: string) => ipcRenderer.invoke("cloudArtifact:fetchShared", linkId) as Promise<{ bytes: Uint8Array; name: string; contentType: string }>,
 		/**
 		 * Copies the given artifacts of a cloud session to its folder under ~/.ao, replacing an earlier copy, and opens it,
 		 * or shows `reveal` in it; with `open: "browser"`, opens the copied `reveal` file in the default browser instead.
@@ -785,6 +787,15 @@ const api = {
 			ipcRenderer.invoke("browser:profile:select", input) as Promise<void>,
 		notifyPanelUsed: (viewId: string) => ipcRenderer.send("browser:panelUsed", viewId),
 		notifyPanelBlur: (viewId: string) => ipcRenderer.send("browser:panelBlur", viewId),
+		// Navigations inside Browser panel tabs, for the usage counts: a closed
+		// kind only, never an address.
+		onUsage: (listener: (kind: "link_navigation" | "agent_navigation" | "devtools_open") => void) => {
+			const wrapped = (_event: Electron.IpcRendererEvent, kind: "link_navigation" | "agent_navigation" | "devtools_open") => listener(kind);
+			ipcRenderer.on("browser:usage", wrapped);
+			return () => {
+				ipcRenderer.off("browser:usage", wrapped);
+			};
+		},
 		onFocusLocation: (listener: (viewId: string) => void) => {
 			const wrapped = (_event: Electron.IpcRendererEvent, viewId: string) => listener(viewId);
 			ipcRenderer.on("browser:focusLocation", wrapped);
@@ -968,6 +979,17 @@ const api = {
 			};
 		},
 	},
+	attention: {
+		/** Whether the person is using the app now: focused window, recent input, screen unlocked. */
+		get: () => ipcRenderer.invoke("attention:get") as Promise<boolean>,
+		onChange: (listener: (attended: boolean) => void) => {
+			const wrapped = (_event: Electron.IpcRendererEvent, attended: boolean) => listener(attended);
+			ipcRenderer.on("attention:changed", wrapped);
+			return () => {
+				ipcRenderer.off("attention:changed", wrapped);
+			};
+		},
+	},
 	notifications: {
 		show: (notification: { id: string; title: string; body?: string; type?: string; watched?: boolean; tag?: string; alertWhenFocused?: boolean }) =>
 			ipcRenderer.invoke("notifications:show", notification) as Promise<NotificationShowResult | undefined>,
@@ -1135,6 +1157,7 @@ const api = {
 		getSession: () => ipcRenderer.invoke("cloud:getSession") as Promise<CloudAccount | null>,
 		signIn: () => ipcRenderer.invoke("cloud:signIn") as Promise<void>,
 		signOut: () => ipcRenderer.invoke("cloud:signOut") as Promise<void>,
+		providerAuthAvailable: (provider: string) => ipcRenderer.invoke("cloud:providerAuthAvailable", provider) as Promise<boolean>,
 		cancelProviderAuth: () => ipcRenderer.invoke("cloud:cancelProviderAuth") as Promise<void>,
 		connectProviderAuth: (input: { baseUrl: string; provider: string; persistLocalClaudeToken?: boolean; account?: "new" | string }) =>
 			ipcRenderer.invoke("cloud:connectProviderAuth", input) as Promise<

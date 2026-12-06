@@ -343,6 +343,8 @@ export type UiState = {
 	prView: boolean;
 	/** Compact Quick Details panel, left chat scroll scrubber, and modular right-sidebar tabs. Only takes effect in Developer mode. Default off. */
 	modularSidebar: boolean;
+	/** Local Project Settings → Instructions page for editing worker and orchestrator rules. Only takes effect in Developer mode. Default off. */
+	projectInstructions: boolean;
 	/** Developer Mode, macOS only: blur the desktop behind a translucent window. */
 	windowTranslucency: boolean;
 	/** Copy the terminal selection to the clipboard on mouse-up, like native terminals. Default on. */
@@ -445,6 +447,7 @@ export type UiState = {
 	setNewDesktopUi: (enabled: boolean) => void;
 	setPRView: (enabled: boolean) => void;
 	setModularSidebar: (enabled: boolean) => void;
+	setProjectInstructions: (enabled: boolean) => void;
 	setWindowTranslucency: (enabled: boolean) => void;
 	setTerminalCopyOnSelect: (enabled: boolean) => void;
 	setTerminalClickMode: (mode: TerminalClickMode) => void;
@@ -575,6 +578,7 @@ const diagnosticsStorageKey = "ao.diagnostics";
 const splitPanesStorageKey = "ao.splitPanes";
 const prViewStorageKey = "ao.prView";
 const modularSidebarStorageKey = "ao.modularSidebar";
+const projectInstructionsStorageKey = "ao.projectInstructions";
 const terminalCopyOnSelectStorageKey = "ao.terminalCopyOnSelect";
 const terminalClickModeStorageKey = "ao.terminalClickMode";
 const terminalSelectHintShownStorageKey = "ao.terminalSelectHintShown";
@@ -781,6 +785,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 	newDesktopUi: getLocalStorage()?.getItem(newDesktopUiStorageKey) !== "false",
 	prView: getLocalStorage()?.getItem(prViewStorageKey) === "true",
 	modularSidebar: getLocalStorage()?.getItem(modularSidebarStorageKey) === "true",
+	projectInstructions: getLocalStorage()?.getItem(projectInstructionsStorageKey) === "true",
 	windowTranslucency: readStoredWindowTranslucency(),
 	terminalCopyOnSelect: initialTerminalCopyOnSelect(),
 	terminalClickMode: initialTerminalClickMode(),
@@ -937,6 +942,10 @@ export const useUiStore = create<UiState>((set, get) => ({
 	setModularSidebar: (modularSidebar) => {
 		getLocalStorage()?.setItem(modularSidebarStorageKey, String(modularSidebar));
 		set({ modularSidebar });
+	},
+	setProjectInstructions: (projectInstructions) => {
+		getLocalStorage()?.setItem(projectInstructionsStorageKey, String(projectInstructions));
+		set({ projectInstructions });
 	},
 	setWindowTranslucency: (windowTranslucency) => {
 		getLocalStorage()?.setItem(windowTranslucencyStorageKey, String(windowTranslucency));

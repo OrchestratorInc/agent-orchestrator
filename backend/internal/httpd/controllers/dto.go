@@ -609,6 +609,7 @@ type WorkspaceTreeEntry struct {
 // fields are json:"-"; these curated fields are what serialize.
 type SessionView struct {
 	domain.Session
+	URL    string `json:"url,omitempty" description:"Web address that opens this session in the Orchestrator app on a computer or phone, or offers to install it."`
 	Branch string `json:"branch,omitempty"`
 	// TerminalGeneration is an opaque renderer fence. A restarted controller
 	// may deliberately reuse its terminal handle; clients must still discard the
@@ -1595,6 +1596,7 @@ type SendSessionMessageRequest struct {
 type SendSessionMessageResponse struct {
 	OK        bool             `json:"ok"`
 	SessionID domain.SessionID `json:"sessionId"`
+	URL       string           `json:"url,omitempty" description:"Web address that opens this session in the Orchestrator app on a computer or phone, or offers to install it."`
 	Message   string           `json:"message"`
 }
 
@@ -2505,6 +2507,30 @@ type UsageLimitWindowsResponse struct {
 	Until          time.Time                `json:"until"`
 	FirstReadingAt *time.Time               `json:"firstReadingAt,omitempty"`
 	Logins         []domain.UsageLimitLogin `json:"logins"`
+}
+
+// UsageCloudReportRequest is Cloud usage read from the control plane, to price and bucket like local usage.
+type UsageCloudReportRequest struct {
+	Days     int              `json:"days" minimum:"1" maximum:"90" description:"Days to read, today included. 1 reads the last 24 hours by hour. Defaults to 7."`
+	Offset   int              `json:"offset,omitempty" minimum:"0" description:"Whole windows to step back. Defaults to 0."`
+	TimeZone string           `json:"timeZone,omitempty" description:"IANA time zone that days and hours are bucketed in. Defaults to UTC."`
+	Hours    []UsageCloudHour `json:"hours" required:"true" description:"The control plane's hourly rows (GET /me/token-usage/hours). Rows outside the window are left out."`
+}
+
+// UsageCloudHour is one hour of one Cloud session's usage of one model, as the control plane counts it.
+type UsageCloudHour struct {
+	Hour                     time.Time `json:"hour" required:"true"`
+	SessionID                string    `json:"sessionId" required:"true"`
+	SessionTitle             string    `json:"sessionTitle,omitempty"`
+	Harness                  string    `json:"harness,omitempty"`
+	ProjectID                string    `json:"projectId,omitempty"`
+	Upstream                 string    `json:"upstream" required:"true" description:"The model API: anthropic, openai, chatgpt, openrouter or opencode."`
+	Model                    string    `json:"model" required:"true"`
+	Requests                 int64     `json:"requests" minimum:"0"`
+	InputTokens              int64     `json:"inputTokens" minimum:"0" description:"Uncached input."`
+	CacheCreationInputTokens int64     `json:"cacheCreationInputTokens" minimum:"0"`
+	CacheReadInputTokens     int64     `json:"cacheReadInputTokens" minimum:"0"`
+	OutputTokens             int64     `json:"outputTokens" minimum:"0"`
 }
 
 // UsageReportResponse is token and estimated-cost usage over a window, by day or by hour in the requested time zone.
@@ -4656,6 +4682,12 @@ type ConversationMCPSignInRequest struct {
 	Server string `json:"server" maxLength:"128"`
 }
 
+// SetConversationMCPServerEnabledRequest turns one of the agent's own tool servers on or off.
+type SetConversationMCPServerEnabledRequest struct {
+	Server  string `json:"server" maxLength:"128"`
+	Enabled bool   `json:"enabled"`
+}
+
 // ConversationMCPSignInResponse is the page to open and the address that page returns to.
 type ConversationMCPSignInResponse struct {
 	AuthorizationURL string `json:"authorizationUrl"`
@@ -5390,6 +5422,7 @@ type ForkSessionRequest struct {
 // ForkSessionResponse is the body of POST /sessions/{sessionId}/fork.
 type ForkSessionResponse struct {
 	SessionID   domain.SessionID `json:"sessionId"`
+	URL         string           `json:"url,omitempty" description:"Web address that opens the new session in the Orchestrator app on a computer or phone, or offers to install it."`
 	DisplayName string           `json:"displayName"`
 }
 
@@ -6048,4 +6081,80 @@ type BotEnvelope struct {
 // ListBotsResponse is the body of GET /api/v1/bots.
 type ListBotsResponse struct {
 	Bots []BotResponse `json:"bots"`
+}
+
+// PutWebhookRequest saves the webhook that receives every new notification.
+type PutWebhookRequest struct {
+	URL string `json:"url" description:"https URL, or http to this computer, that receives one POST per new notification." required:"true"`
+	Key string `json:"key,omitempty" description:"Sent as Authorization: Bearer <key>. Never returned."`
+}
+
+// WebhookResponse describes the saved webhook without its path or key.
+type WebhookResponse struct {
+	Set    bool   `json:"set" description:"Whether a webhook is saved." required:"true"`
+	Host   string `json:"host,omitempty" description:"The webhook URL's host."`
+	HasKey bool   `json:"hasKey" description:"Whether a key is saved." required:"true"`
+}
+
+// WebhookTestResponse is the receiver's answer to one test event.
+type WebhookTestResponse struct {
+	OK     bool   `json:"ok" description:"The receiver answered 2xx." required:"true"`
+	Status int    `json:"status" description:"The receiver's HTTP status, or 0 when it could not be reached." required:"true"`
+	Error  string `json:"error,omitempty" description:"Why the request failed, without the URL."`
+}
+
+// AttentionClientIDParam is the {clientId} path parameter for /attention routes.
+type AttentionClientIDParam struct {
+	ClientID string `path:"clientId" description:"Random id the desktop app picks per launch, 1 to 128 characters."`
+}
+
+// ReportAttentionRequest is the body of PUT /api/v1/attention/{clientId}.
+type ReportAttentionRequest struct {
+	Attended      bool                    `json:"attended" description:"True while the person is using the desktop app: its window is focused and the computer has had recent input. False ends the lease at once."`
+	TTLSeconds    int                     `json:"ttlSeconds,omitempty" description:"How long an attended lease lasts without renewal. Defaults to 75 and is capped at 120."`
+	Notifications *AttentionNotifications `json:"notifications,omitempty" description:"Which of this daemon's notifications the desktop shows, following its notification settings. Phone pushes are held back only for those. Omitted: it shows every one."`
+
+	attendedPresent bool
+}
+
+// AttentionNotifications is which of a daemon's notifications a desktop shows.
+type AttentionNotifications struct {
+	Enabled    bool     `json:"enabled" description:"False when the desktop shows none of this daemon's notifications: its notifications are off, or this machine is muted there."`
+	MutedKinds []string `json:"mutedKinds,omitempty" maxItems:"32" itemMinLength:"1" itemMaxLength:"64" description:"Notification kinds the desktop does not show, such as pr_merged or other. Unknown kinds are ignored. At most 32, each at most 64 characters."`
+
+	enabledPresent bool
+}
+
+// UnmarshalJSON tells an omitted or null attended from an explicit false, which
+// ends the lease, while keeping the generated API schema non-nullable.
+func (r *ReportAttentionRequest) UnmarshalJSON(data []byte) error {
+	var wire struct {
+		Attended      *bool                   `json:"attended"`
+		TTLSeconds    int                     `json:"ttlSeconds"`
+		Notifications *AttentionNotifications `json:"notifications"`
+	}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	r.Attended = wire.Attended != nil && *wire.Attended
+	r.attendedPresent = wire.Attended != nil
+	r.TTLSeconds = wire.TTLSeconds
+	r.Notifications = wire.Notifications
+	return nil
+}
+
+// UnmarshalJSON tells an omitted or null enabled from an explicit false, which
+// releases every phone push.
+func (n *AttentionNotifications) UnmarshalJSON(data []byte) error {
+	var wire struct {
+		Enabled    *bool    `json:"enabled"`
+		MutedKinds []string `json:"mutedKinds"`
+	}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	n.Enabled = wire.Enabled != nil && *wire.Enabled
+	n.enabledPresent = wire.Enabled != nil
+	n.MutedKinds = wire.MutedKinds
+	return nil
 }

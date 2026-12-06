@@ -59,7 +59,7 @@ export interface paths {
             query?: never;
             header?: never;
             path: {
-                agent: "claude-code" | "codex" | "cursor" | "opencode";
+                agent: "claude-code" | "codex" | "cursor" | "opencode" | "agy";
             };
             cookie?: never;
         };
@@ -79,11 +79,45 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description The authenticated user's coding-agent accounts: every login or key they saved for Claude Code, Codex, Cursor and opencode. Present only on a control plane whose CurrentAccount reports agentAccounts. */
+        /** @description The authenticated user's coding-agent accounts: every login or key they saved for Claude Code, Codex, Cursor, opencode and agy. Present only on a control plane whose CurrentAccount reports agentAccounts. */
         get: operations["listAgentAccounts"];
         put?: never;
         /** @description Validates, encrypts and saves another account for an agent. The first account of an agent becomes its default. 409 AGENT_ACCOUNT_DUPLICATE when the user already saved the same login. */
         post: operations["addAgentAccount"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/me/agent-accounts/token-usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The model tokens each of the authenticated user's coding-agent accounts used in a time window, across the organizations its sessions ran in, in total and by model. The control plane counts the usage each model response reports as it forwards it, so an account appears once a session has used it, and an account removed since is still listed. Counting is by the hour: since is rounded down and until up to the hour. Cursor accounts never appear: Cursor's model traffic does not pass through the control plane. Present only on a control plane whose CurrentAccount reports agentAccounts. The window is validated, not clamped: since must be before until (after rounding), and a time that is not RFC 3339, or a window over 400 days, is refused with 400 invalid_request. Usage is kept for 400 days. */
+        get: operations["listAgentAccountTokenUsage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/me/token-usage/hours": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Every hourly row of the model tokens the authenticated user's coding-agent accounts used in a time window, per session, account, model API and model, oldest first, with each session's title, harness and project, so a client can chart, price and break down the usage by period and session. The window is read as listAgentAccountTokenUsage reads it: since is rounded down and until up to the hour, 30 days by default, at most 400, and an invalid window is refused with 400 invalid_request. Cursor sessions never appear. Unlike listAgentAccountTokenUsage, it needs no agentAccounts. */
+        get: operations["listTokenUsageHours"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -140,6 +174,23 @@ export interface paths {
         get?: never;
         /** @description Signs an account in again. The credential must be the same kind (subscription login or key) and, where the login names one, the same account: 409 AGENT_ACCOUNT_MISMATCH otherwise, since sessions running on the account were set up for it. Save a different login with addAgentAccount. */
         put: operations["replaceAgentAccountCredential"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/me/agent-accounts/limits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The latest reading of each of the authenticated user's subscription accounts' limits: its usage windows (such as the five-hour session and the weekly limit) and whether the vendor is refusing it. The control plane reads them from the responses of the sessions running on an account, so an account appears once it has been used, and a reading can be as old as that use. Accounts without plan limits (API keys) never appear. Present only on a control plane whose CurrentAccount reports agentAccounts. */
+        get: operations["listAgentAccountLimits"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -518,7 +569,7 @@ export interface paths {
             header?: never;
             path: {
                 orgId: components["parameters"]["OrgId"];
-                agent: "claude-code" | "codex" | "cursor" | "opencode";
+                agent: "claude-code" | "codex" | "cursor" | "opencode" | "agy";
             };
             cookie?: never;
         };
@@ -651,7 +702,9 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** @description Merge supplied settings only. Omitted fields are preserved, nested role objects merge, and reviewers replace the array. Null is rejected. */
+        /** @description Merge supplied settings only. Omitted fields are preserved, nested role objects merge, and reviewers normally replace the array. A null request body is rejected.
+         *     X-AO-Client-Agents declares the agents a client supports. Omitting it declares only claude-code, codex, cursor and opencode. For a client that does not declare agy support, an empty reviewers array preserves an existing agy reviewer instead of removing it.
+         *     For the same client, if a stored worker or orchestrator uses agy and the patch sends that role as claude-code with its stored model unchanged, the server preserves the agy agent while applying the remaining agentConfig fields and other settings. Changing the model together with that fallback agent is rejected with HTTP 422 validation_error. Choices of agents other than claude-code, null worker or orchestrator roles, and a nonempty reviewers array apply as supplied. Projects without agy roles and clients that declare agy support follow the normal merge rules. */
         patch: operations["updateProjectSettings"];
         trace?: never;
     };
@@ -1435,6 +1488,26 @@ export interface paths {
         };
         /** @description Lists the sessions this orchestrator spawned, newest first, with each child's pull requests. Terminated children are included; a session that spawned nothing returns an empty page. */
         get: operations["listSessionChildren"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/token-usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        /** @description The model tokens the session's coding agent used, in total and by model, its reviews included. The control plane counts the usage each model response reports as it forwards it; metered is false for a coding agent whose model traffic does not pass through it (Cursor), whose usage is then not counted. Available to anyone who can see the session. An older control plane answers 404. */
+        get: operations["getSessionTokenUsage"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2709,7 +2782,7 @@ export interface paths {
             header?: never;
             path: {
                 orgId: components["parameters"]["OrgId"];
-                provider: "claude-code" | "codex" | "cursor" | "opencode";
+                provider: "claude-code" | "codex" | "cursor" | "opencode" | "agy";
             };
             cookie?: never;
         };
@@ -3533,6 +3606,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/billing/usage/daily": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The organization's session hours on each of the last `days` local
+         *     days in `timeZone`, today included, oldest first, with zero for a day
+         *     nothing ran, for any member. Session hours count every minute a
+         *     billed session ran, as plan usage does, so two sessions running for
+         *     an hour are two session hours; unlike the billing summary's usage,
+         *     time run before a subscription or a manual reset is counted too.
+         *     404 BILLING_DISABLED where the deployment has no billing.
+         *      */
+        get: operations["getOrgDailyBillingUsage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/public/free-cloud": {
         parameters: {
             query?: never;
@@ -4147,6 +4244,24 @@ export interface components {
             activeWorkers: number;
             runningOrchestrators: number;
             runningWorkers: number;
+        };
+        DailyBillingUsage: {
+            /** @description The time zone the days are in. */
+            timeZone: string;
+            /** @description One entry per local day, oldest first, today last. */
+            days: components["schemas"]["DailySessionHours"][];
+        };
+        DailySessionHours: {
+            /**
+             * Format: date
+             * @description The local day, YYYY-MM-DD.
+             */
+            date: string;
+            /**
+             * Format: double
+             * @description The session hours run that day.
+             */
+            sessionHours: number;
         };
         /** @description A plan the organization can choose. The price fields are zero or empty when Stripe could not be read. */
         PlanOffer: {
@@ -4901,8 +5016,88 @@ export interface components {
             hasMore: boolean;
             nextCursor?: string;
         };
+        /** @description Model token usage. The token counts do not overlap: inputTokens is uncached input, so inputTokens, cacheCreationInputTokens, cacheReadInputTokens and outputTokens add up to totalTokens. */
+        CloudTokenCounts: {
+            /** @description Model responses that reported their usage. */
+            requests: number;
+            /** @description Model responses that did not, such as a stream that ended before its usage was sent. Their tokens are not counted. */
+            requestsWithoutUsage: number;
+            /** @description Input tokens read without a cache. */
+            inputTokens: number;
+            /** @description Output tokens, reasoning included. */
+            outputTokens: number;
+            /** @description Input tokens written to the prompt cache (Anthropic models). */
+            cacheCreationInputTokens: number;
+            /** @description Input tokens read from the prompt cache. */
+            cacheReadInputTokens: number;
+            /** @description The part of outputTokens spent reasoning, where the vendor reports it. */
+            reasoningTokens: number;
+            totalTokens: number;
+        };
+        /** @description CloudTokenCounts for one model on one model API. */
+        CloudTokenUsageByModel: {
+            /** @description The model API the requests went to, such as anthropic, openai, chatgpt, openrouter or opencode. */
+            upstream: string;
+            /** @description The model as the vendor named it; empty when it did not. */
+            model: string;
+            requests: number;
+            requestsWithoutUsage: number;
+            inputTokens: number;
+            outputTokens: number;
+            cacheCreationInputTokens: number;
+            cacheReadInputTokens: number;
+            reasoningTokens: number;
+            totalTokens: number;
+        };
+        CloudSessionTokenUsage: {
+            /** Format: uuid */
+            sessionId: string;
+            /** @description False when the session's coding agent sends its model traffic straight to its vendor (Cursor), so its usage is not counted. */
+            metered: boolean;
+            total: components["schemas"]["CloudTokenCounts"];
+            byModel: components["schemas"]["CloudTokenUsageByModel"][];
+        };
+        CloudAgentAccountTokenUsage: {
+            /** Format: uuid */
+            accountId: string;
+            agent: components["schemas"]["CloudAgentHarness"];
+            total: components["schemas"]["CloudTokenCounts"];
+            byModel: components["schemas"]["CloudTokenUsageByModel"][];
+        };
+        /** @description CloudTokenCounts for one hour of one session's use of one model, through one agent account. sessionId is always set: an hour goes with its session. sessionTitle, harness, projectId and projectName are empty strings when the caller can no longer see the session (they left its organization, say), and the project fields are empty for a session without a project. */
+        CloudTokenUsageHour: {
+            /**
+             * Format: date-time
+             * @description The start of the hour, in UTC.
+             */
+            hour: string;
+            /** Format: uuid */
+            orgId: string;
+            /** Format: uuid */
+            sessionId: string;
+            sessionTitle: string;
+            /** @description The session's coding agent now. */
+            harness: string;
+            projectId: string;
+            projectName: string;
+            /** Format: uuid */
+            accountId: string;
+            agent: components["schemas"]["CloudAgentHarness"];
+            /** @description The model API the requests went to, such as anthropic, openai, chatgpt, openrouter or opencode. */
+            upstream: string;
+            /** @description The model as the vendor named it; empty when it did not. */
+            model: string;
+            requests: number;
+            requestsWithoutUsage: number;
+            inputTokens: number;
+            outputTokens: number;
+            cacheCreationInputTokens: number;
+            cacheReadInputTokens: number;
+            reasoningTokens: number;
+            totalTokens: number;
+        };
         /** @enum {string} */
-        CloudAgentHarness: "claude-code" | "codex" | "cursor" | "opencode";
+        CloudAgentHarness: "claude-code" | "codex" | "cursor" | "opencode" | "agy";
         ProjectAgentConfig: {
             model?: string;
             /**
@@ -8612,14 +8807,14 @@ export interface components {
             };
         };
         /** @enum {string} */
-        ProviderName: "daytona" | "claude-code" | "codex" | "cursor" | "opencode" | "github" | "coder" | "nodeops";
+        ProviderName: "daytona" | "claude-code" | "codex" | "cursor" | "opencode" | "agy" | "github" | "coder" | "nodeops";
         ProviderPublicConfig: {
             /** Format: uri */
             apiUrl?: string;
             /** @enum {string} */
             target?: "us" | "eu";
             /** @enum {string} */
-            credentialType?: "oauth_token" | "api_key" | "access_token" | "auth_json" | "personal_access_token" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key";
+            credentialType?: "oauth_token" | "api_key" | "access_token" | "auth_json" | "personal_access_token" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key" | "google_oauth";
             /** Format: uri */
             baseUrl?: string;
             owner?: string;
@@ -8635,7 +8830,7 @@ export interface components {
         };
         PutAgentProviderConnectionInput: {
             /** @enum {string} */
-            credentialType: "oauth_token" | "api_key" | "access_token" | "auth_json" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key";
+            credentialType: "oauth_token" | "api_key" | "access_token" | "auth_json" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key" | "google_oauth";
             secret: string;
         };
         WorkerCredentialResponse: {
@@ -8667,7 +8862,7 @@ export interface components {
             /** @description The name the user gave the account; empty when they gave none. */
             name: string;
             /** @enum {string} */
-            credentialType: "oauth_token" | "api_key" | "access_token" | "auth_json" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key";
+            credentialType: "oauth_token" | "api_key" | "access_token" | "auth_json" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key" | "google_oauth";
             /** @description New sessions of the agent run on it. */
             isDefault: boolean;
             /** @enum {string} */
@@ -8685,11 +8880,50 @@ export interface components {
             /** Format: date-time */
             updatedAt: string;
         };
+        /** @description One reading of a subscription account's limits, from a response the account's session got or from the vendor's usage endpoint. */
+        CloudAgentAccountLimits: {
+            /** Format: uuid */
+            accountId: string;
+            agent: components["schemas"]["CloudAgentHarness"];
+            /**
+             * @description allowed, allowed_warning (close to a limit) or rejected (the vendor refuses the account's requests until limitedUntil); absent when the reading does not say.
+             * @enum {string}
+             */
+            status?: "allowed" | "allowed_warning" | "rejected";
+            /** @description The account's usage windows; empty when the reading named none. */
+            windows: components["schemas"]["CloudAgentAccountLimitWindow"][];
+            /**
+             * Format: date-time
+             * @description When a rejected account can be used again, when the vendor said.
+             */
+            limitedUntil?: string;
+            /**
+             * @description response_headers for a reading from a response one of the account's sessions got, usage_endpoint for one the control plane asked the vendor for.
+             * @enum {string}
+             */
+            source: "response_headers" | "usage_endpoint";
+            /**
+             * Format: date-time
+             * @description When the reading was taken.
+             */
+            observedAt: string;
+        };
+        CloudAgentAccountLimitWindow: {
+            /** @description Stable for the window across readings, such as five_hour or seven_day. */
+            id: string;
+            /** @description The window's display name, such as "Session (5h)" or "Weekly". */
+            label: string;
+            usedPercent: number;
+            /** Format: date-time */
+            resetsAt?: string;
+            /** @description The window's length, 300 for the five-hour session and 10080 for a weekly limit; absent when the vendor does not say. */
+            durationMinutes?: number;
+        };
         AddAgentAccountInput: {
             agent: components["schemas"]["CloudAgentHarness"];
             name?: string;
             /** @enum {string} */
-            credentialType: "oauth_token" | "api_key" | "access_token" | "auth_json" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key";
+            credentialType: "oauth_token" | "api_key" | "access_token" | "auth_json" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key" | "google_oauth";
             secret: string;
         };
         RenameAgentAccountInput: {
@@ -9023,7 +9257,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                agent: "claude-code" | "codex" | "cursor" | "opencode";
+                agent: "claude-code" | "codex" | "cursor" | "opencode" | "agy";
             };
             cookie?: never;
         };
@@ -9052,7 +9286,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                agent: "claude-code" | "codex" | "cursor" | "opencode";
+                agent: "claude-code" | "codex" | "cursor" | "opencode" | "agy";
             };
             cookie?: never;
         };
@@ -9112,6 +9346,82 @@ export interface operations {
                 content: {
                     "application/json": {
                         agentAccount: components["schemas"]["CloudAgentAccount"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listAgentAccountTokenUsage: {
+        parameters: {
+            query?: {
+                /** @description Start of the window; 30 days before until when absent. */
+                since?: string;
+                /** @description End of the window; now when absent. The window can be at most 400 days. */
+                until?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Each account's usage in the window; accounts without any are omitted. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                         * Format: date-time
+                         * @description The window's start, rounded down to the hour.
+                         */
+                        since: string;
+                        /**
+                         * Format: date-time
+                         * @description The window's end, rounded up to the hour.
+                         */
+                        until: string;
+                        agentAccountTokenUsage: components["schemas"]["CloudAgentAccountTokenUsage"][];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listTokenUsageHours: {
+        parameters: {
+            query?: {
+                /** @description Start of the window; 30 days before until when absent. */
+                since?: string;
+                /** @description End of the window; now when absent. The window can be at most 400 days. */
+                until?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The window's hourly rows, oldest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                         * Format: date-time
+                         * @description The window's start, rounded down to the hour.
+                         */
+                        since: string;
+                        /**
+                         * Format: date-time
+                         * @description The window's end, rounded up to the hour.
+                         */
+                        until: string;
+                        tokenUsageHours: components["schemas"]["CloudTokenUsageHour"][];
                     };
                 };
             };
@@ -9216,6 +9526,32 @@ export interface operations {
                 content: {
                     "application/json": {
                         agentAccount: components["schemas"]["CloudAgentAccount"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listAgentAccountLimits: {
+        parameters: {
+            query?: {
+                /** @description Ask the vendor first for every account it can answer for (a Codex ChatGPT login), at most once a minute per account. A request the vendor fails, or one asked too soon, leaves the account's last reading. A Claude login is never asked: its readings come only from its sessions. */
+                refresh?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The latest limits reading of each account that has one. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        agentAccountLimits: components["schemas"]["CloudAgentAccountLimits"][];
                     };
                 };
             };
@@ -9853,7 +10189,7 @@ export interface operations {
             header?: never;
             path: {
                 orgId: components["parameters"]["OrgId"];
-                agent: "claude-code" | "codex" | "cursor" | "opencode";
+                agent: "claude-code" | "codex" | "cursor" | "opencode" | "agy";
             };
             cookie?: never;
         };
@@ -10133,7 +10469,10 @@ export interface operations {
     updateProjectSettings: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Comma-separated agents this client supports. If omitted, the server assumes claude-code, codex, cursor and opencode and protects stored roles using agents unknown to that client. */
+                "X-AO-Client-Agents"?: string;
+            };
             path: {
                 orgId: components["parameters"]["OrgId"];
                 projectId: components["parameters"]["ProjectId"];
@@ -11889,6 +12228,30 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SessionChildrenPage"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getSessionTokenUsage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The session's token usage. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudSessionTokenUsage"];
                 };
             };
             default: components["responses"]["Error"];
@@ -14004,7 +14367,7 @@ export interface operations {
             header?: never;
             path: {
                 orgId: components["parameters"]["OrgId"];
-                provider: "claude-code" | "codex" | "cursor" | "opencode";
+                provider: "claude-code" | "codex" | "cursor" | "opencode" | "agy";
             };
             cookie?: never;
         };
@@ -14034,7 +14397,7 @@ export interface operations {
             header?: never;
             path: {
                 orgId: components["parameters"]["OrgId"];
-                provider: "claude-code" | "codex" | "cursor" | "opencode";
+                provider: "claude-code" | "codex" | "cursor" | "opencode" | "agy";
             };
             cookie?: never;
         };
@@ -15472,6 +15835,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BillingSummary"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getOrgDailyBillingUsage: {
+        parameters: {
+            query?: {
+                /** @description How many local days to list, today included. Defaults to 7. */
+                days?: number;
+                /** @description The IANA time zone whose days to list, such as Europe/Berlin. Defaults to UTC. */
+                timeZone?: string;
+            };
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The organization's daily session hours. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DailyBillingUsage"];
                 };
             };
             400: components["responses"]["BadRequest"];
