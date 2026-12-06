@@ -36,6 +36,13 @@ describe("kanbanColumnOf", () => {
 		expect(kanbanColumnOf(session({ status: "ci_failed", kanbanColumn: "needs_attention" }))).toBe("needs_attention");
 	});
 
+	// An older daemon left merged PRs in Ready to merge, or sent no column at all.
+	it("places an older daemon's merged session in Finished", () => {
+		expect(kanbanColumnOf(session({ status: "merged", kanbanColumn: "ready" }))).toBe("finished");
+		expect(kanbanColumnOf(session({ status: "merged" }))).toBe("finished");
+		expect(kanbanColumnOf(session({ status: "mergeable", kanbanColumn: "ready" }))).toBe("ready");
+	});
+
 	// An older daemon's needs_review is a lane the board no longer has.
 	it("places an older daemon's needs_review by status", () => {
 		expect(kanbanColumnOf(session({ status: "ci_failed", kanbanColumn: "needs_review" }))).toBe("needs_attention");
