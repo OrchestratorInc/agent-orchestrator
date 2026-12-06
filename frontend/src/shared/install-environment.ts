@@ -108,7 +108,7 @@ export function detectCiEnvironment(
 	env: Record<string, string | undefined>,
 	exists: (file: string) => boolean,
 ): { isCi: boolean; isContainer: boolean } {
-	const isContainer = Boolean(env.KUBERNETES_SERVICE_HOST || env.container || exists("/.dockerenv") || exists("/run/.containerenv"));
+	const isContainer = Boolean(env.KUBERNETES_SERVICE_HOST || env.container || exists("/.dockerenv") || exists("/run/.containerenv") || exists("/run/systemd/container"));
 	const ci = env.CI?.trim().toLowerCase();
 	return { isCi: Boolean((ci && ci !== "false" && ci !== "0") || CI_ENV_VARS.some((name) => env[name]?.trim())), isContainer };
 }
