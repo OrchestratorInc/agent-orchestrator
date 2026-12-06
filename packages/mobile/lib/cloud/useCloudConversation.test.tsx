@@ -571,6 +571,32 @@ describe("a shared session's owner-set settings", () => {
 		expect(JSON.parse(saved.get("ao.cloud.turnSettings.org.s1") ?? "{}")).toEqual({ model: "opus" });
 	});
 
+	// The picker kept Claude's models after a switch (catalogs were the session's,
+	// not its agent's), so an Opus pick went out with the new agent's messages.
+	it("offers only the running agent's models across a switch", async () => {
+		const model = (id: string) => ({ id, displayName: id, default: true });
+		const catalogs: Record<string, string[]> = { "claude-code": ["opus"], codex: ["gpt-5.5"] };
+		let running = "claude-code";
+		const client = Object.assign(cloud(), {
+			listChatModels: vi.fn(async () => ({ models: (catalogs[running] ?? []).map(model) })),
+			listAgentModels: vi.fn(async (_org: string, agent: string) => ({ models: (catalogs[agent] ?? []).map(model) })),
+		});
+		const switchTo = async (harness: string) => {
+			running = harness;
+			vi.mocked(client.getSession).mockResolvedValue({ session: { ...SESSION, harness, workerEpoch: 1 } } as never);
+			await act(async () => { await chat.refresh(); });
+			await settle();
+		};
+		vi.mocked(client.getSession).mockResolvedValue({ session: { ...SESSION, harness: "claude-code", workerEpoch: 1 } } as never);
+		await open(client);
+		await settle();
+		expect(chat.models.map((item) => item.id)).toEqual(["opus"]);
+		await switchTo("codex");
+		expect(chat.models.map((item) => item.id)).toEqual(["gpt-5.5"]);
+		await switchTo("opencode");
+		expect(chat.models).toEqual([]);
+	});
+
 	// The old agent's move, still before its claim when the session switched, let the new agent's read copy the same choice.
 	it("never hands an older choice to two agents whose reads overlap", async () => {
 		const saved = new Map<string, string>([["ao.cloud.turnSettings.org.s1", JSON.stringify({ model: "opus" })]]);

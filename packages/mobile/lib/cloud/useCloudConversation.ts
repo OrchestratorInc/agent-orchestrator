@@ -29,7 +29,8 @@ const PRESENCE_MS = 60_000;
 /** How soon an owner's settings the server refused to take are offered again. */
 export const SETTINGS_SHARE_RETRY_MS = 5_000;
 
-type ShownCatalog = { catalog: CloudChatModels; source: "session" | "agent" };
+/** A catalog is its agent's: after a switch, the old agent's never shows. */
+type ShownCatalog = { catalog: CloudChatModels; source: "session" | "agent"; harness: string };
 
 /** Agents whose worker lists chat models. */
 function listsModels(harness: string | undefined): harness is "claude-code" | "codex" {
@@ -39,10 +40,10 @@ function listsModels(harness: string | undefined): harness is "claude-code" | "c
 /** What the picker can show before asking anyone: this worker's last answer, else the agent's catalog. */
 function knownCatalog(orgId: string | undefined, sessionId: string, session: CloudSession | null | undefined): ShownCatalog | undefined {
 	if (!orgId || !session || !listsModels(session.harness)) return undefined;
-	const worker = cachedSessionCatalog(sessionCatalogKey(orgId, sessionId, session.workerEpoch));
-	if (worker) return { catalog: worker, source: "session" };
+	const worker = cachedSessionCatalog(sessionCatalogKey(orgId, sessionId, session.workerEpoch, session.harness));
+	if (worker) return { catalog: worker, source: "session", harness: session.harness };
 	const agent = session.isTerminated ? undefined : cachedAgentCatalog(orgId, session.harness);
-	return agent ? { catalog: agent, source: "agent" } : undefined;
+	return agent ? { catalog: agent, source: "agent", harness: session.harness } : undefined;
 }
 
 export type CloudTurnSettings = { model?: string; reasoningEffort?: string; approvalMode?: CloudApprovalMode; plan?: boolean };
@@ -239,7 +240,9 @@ export function useCloudConversation(input: {
 	const [eventsLoaded, setEventsLoaded] = useState(() => Boolean(chatKey && retainedCloudChat(chatKey)));
 	const [loadingOlder, setLoadingOlder] = useState(false);
 	const [error, setError] = useState<string | null>(null);
-	const [shown, setShown] = useState<ShownCatalog | undefined>(() => knownCatalog(orgId, sessionId, initial));
+	const [heldCatalog, setShown] = useState<ShownCatalog | undefined>(() => knownCatalog(orgId, sessionId, initial));
+	// Only the running agent's: a session switched to another agent never offers the old one's models.
+	const shown = heldCatalog && heldCatalog.harness === session?.harness ? heldCatalog : undefined;
 	// Named as New task names them ("Opus 5.5", not Claude's bare "Opus"), as the desktop's chat does.
 	const listedModels: CloudChatModel[] = useMemo(() => namedCloudModels(session?.harness, shown?.catalog.models ?? []), [session?.harness, shown]);
 	const modes: string[] = shown?.catalog.modes ?? [];
@@ -581,25 +584,25 @@ export function useCloudConversation(input: {
 	const harness = session?.harness;
 	const connected = Boolean(session?.runtimeConnected);
 	const terminated = Boolean(session?.isTerminated);
-	const catalogKey = orgId && session && listsModels(harness) ? sessionCatalogKey(orgId, sessionId, session.workerEpoch) : undefined;
+	const catalogKey = orgId && session && listsModels(harness) ? sessionCatalogKey(orgId, sessionId, session.workerEpoch, harness) : undefined;
 	const shownSource = useRef(shown?.source);
 	shownSource.current = shown?.source;
 	useEffect(() => {
 		if (!orgId || !catalogKey || !listsModels(harness)) return;
 		const worker = cachedSessionCatalog(catalogKey);
-		if (worker) { setShown({ catalog: worker, source: "session" }); return; }
+		if (worker) { setShown({ catalog: worker, source: "session", harness }); return; }
 		// A new worker's catalog is asked again; until then, the agent's.
 		if (shownSource.current === "session") setShown(undefined);
 		if (terminated) return;
 		let cancelled = false;
 		void agentModelCatalog(client, orgId, harness)
-			.then((catalog) => { if (!cancelled && shownSource.current !== "session") setShown({ catalog, source: "agent" }); })
+			.then((catalog) => { if (!cancelled && shownSource.current !== "session") setShown({ catalog, source: "agent", harness }); })
 			.catch(() => {});
 		return () => { cancelled = true; };
 	}, [catalogKey, client, harness, orgId, terminated]);
 
 	useEffect(() => {
-		if (!active || !orgId || !catalogKey || !connected || terminated) return;
+		if (!active || !orgId || !catalogKey || !harness || !connected || terminated) return;
 		// Ends the reads, and any wait between them, when the chat goes away.
 		const controller = new AbortController();
 		setModelsLoading(true);
@@ -612,13 +615,13 @@ export function useCloudConversation(input: {
 		}, controller.signal).then((answer) => {
 			if (!answer || controller.signal.aborted) return;
 			rememberSessionCatalog(catalogKey, answer.catalog, answer.account);
-			setShown({ catalog: answer.catalog, source: "session" });
+			setShown({ catalog: answer.catalog, source: "session", harness });
 		}).finally(() => { if (!controller.signal.aborted) setModelsLoading(false); });
 		return () => {
 			controller.abort();
 			setModelsLoading(false);
 		};
-	}, [active, catalogKey, client, connected, orgId, sessionId, terminated]);
+	}, [active, catalogKey, client, connected, harness, orgId, sessionId, terminated]);
 
 	const conversation = useMemo(() => {
 		if (!session || !eventsLoaded) return null;
