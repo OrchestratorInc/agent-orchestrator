@@ -155,7 +155,12 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	const session = useStartupSession(config, boardSession);
 	// Actions taken while the machine's route is checked again (after a return
 	// to the app, or a re-race) wait for it rather than failing.
-	const conversation = useMobileConversation(config, machine, session.id, { waitForConnection });
+	// This screen shows the machine's status line, so a read the machine does
+	// not answer stays quiet here (see quietUnanswered).
+	const conversation = useMobileConversation(config, machine, session.id, {
+		waitForConnection,
+		quietUnanswered: { machineAnswering: linkHealth === "ok" || linkHealth === "slow" },
+	});
 	// When the conversation may draw during the push: an uncached one is held
 	// until the slide settles (see `awaitingConversation`), a small cached one
 	// mounts its timeline a frame after the push starts, a large cached one once
