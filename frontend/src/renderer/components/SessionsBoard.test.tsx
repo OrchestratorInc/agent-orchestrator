@@ -2550,6 +2550,18 @@ function terminatedSession(overrides: Partial<WorkspaceSession> = {}): Workspace
 }
 
 describe("SessionsBoard graph view", () => {
+	it("shows a project whose only live session is its orchestrator, not the empty board", async () => {
+		act(() => useViewPreferencesStore.getState().setBoardView("graph"));
+		workspaceQueryMock.mockReturnValue({
+			data: [workspaceWithSessions([boardSession({ id: "p1-orchestrator", title: "the orchestrator", status: "working", kind: "orchestrator" })])],
+			isError: false,
+			isSuccess: true,
+		});
+		renderBoard("p1");
+		expect(within(await screen.findByTestId("session-graph")).getByText("the orchestrator")).toBeInTheDocument();
+		act(() => useViewPreferencesStore.getState().setBoardView("lanes"));
+	});
+
 	it("shows each session's board card under the session that started it, and opens a session from its card", async () => {
 		workspaceQueryMock.mockReturnValue({
 			data: [workspaceWithSessions([

@@ -77,6 +77,7 @@ import {
 	sortedWorkerSessions,
 	isOrchestratorSession,
 	resolveNextNavigationAfterSessionKill,
+	sessionsArchivedWith,
 	workerSessions,
 	CLOUD_PROJECT_KIND,
 	ownScratchpadWorkspaces,
@@ -1927,7 +1928,9 @@ const ProjectItem = memo(function ProjectItem({
 		selection.goSession(workspace.id, sessionId);
 	});
 	const handleSessionKilled = useLatestCallback((killedSession: WorkspaceSession & Partial<SessionArchiveChoice>) => {
-		if (selection.activeSessionId !== killedSession.id) return;
+		// The open session may be one archived with it.
+		const active = selection.activeSessionId;
+		if (!active || !sessionsArchivedWith(workspace.sessions, killedSession.id, killedSession.children === "archive").has(active)) return;
 		const nextRoute = resolveNextNavigationAfterSessionKill(workspace, killedSession.id, sessions, killedSession.children === "archive");
 		if (nextRoute.target === "session") {
 			selection.goSession(workspace.id, nextRoute.sessionId);
@@ -2815,7 +2818,9 @@ function ScratchpadSection({
 		selection.goSession(scratchpadRouteOf(sessionId), sessionId);
 	});
 	const handleSessionKilled = useLatestCallback((killedSession: WorkspaceSession & Partial<SessionArchiveChoice>) => {
-		if (selection.activeSessionId !== killedSession.id) return;
+		// The open session may be one archived with it.
+		const active = selection.activeSessionId;
+		if (!active || !sessionsArchivedWith(workspace.sessions, killedSession.id, killedSession.children === "archive").has(active)) return;
 		const nextRoute = resolveNextNavigationAfterSessionKill(workspace, killedSession.id, sessions, killedSession.children === "archive");
 		// An ad hoc agent has no project board to fall back to.
 		if (nextRoute.target === "session") {
@@ -4235,7 +4240,8 @@ function ShowMoreRow({
  * the project row already stands for.
  */
 function treeRows(ordered: WorkspaceSession[], context: WorkspaceSession[], represented?: string) {
-	const rows = nestInOrder(ordered, context.filter((session) => session.id !== represented));
+	// A bot's session stays in the Bots section, even as another's ancestor.
+	const rows = nestInOrder(ordered, context.filter((session) => session.id !== represented && !isBotSession(session)));
 	return { sessions: rows.map((row) => row.session), sessionDepths: new Map(rows.map((row) => [row.session.id, row.depth])) };
 }
 

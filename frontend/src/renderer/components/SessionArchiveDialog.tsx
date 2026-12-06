@@ -1,7 +1,7 @@
 import { type ReactElement, useContext, useEffect, useId, useState } from "react";
 import { QueryClientContext } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { sessionArtifacts, sessionDeliverables, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
+import { sessionArtifacts, sessionDeliverables, sessionsArchivedWith, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
 import { workspaceQueryKey } from "../hooks/useWorkspaceQuery";
 import { isArchivedSession } from "../lib/standalone-archive";
 import { sessionPublishedCheck, type PublishedCheck } from "../lib/unpublish-artifacts";
@@ -18,25 +18,19 @@ export type SessionArchiveChoice = {
 };
 
 /**
- * How many live sessions descend from `session`, and its parent's title, from
- * this computer's cached sessions. A remote or cloud session offers no choice.
+ * How many live sessions descend from `session` in its own project (the only
+ * ones the daemon settles), and its parent's title, from this computer's
+ * cached sessions. A remote or cloud session offers no choice.
  */
 function useLiveDescendants(session?: WorkspaceSession): { count: number; parentTitle?: string } {
 	const queryClient = useContext(QueryClientContext);
 	if (!session || session.hostId || session.cloud || !queryClient) return { count: 0 };
 	const all = (queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKey) ?? []).flatMap((workspace) => workspace.sessions);
+	const project = all.filter((candidate) => candidate.workspaceId === session.workspaceId);
 	// Archived sessions are walked through but not counted, so a live session
 	// under one is still offered the choice.
-	const seen = new Set([session.id]);
-	let count = 0;
-	for (let frontier = [session.id]; frontier.length > 0;) {
-		const next = all.filter((candidate) => candidate.parentSessionId !== undefined && frontier.includes(candidate.parentSessionId) && !seen.has(candidate.id));
-		for (const candidate of next) {
-			seen.add(candidate.id);
-			if (!isArchivedSession(candidate)) count++;
-		}
-		frontier = next.map((candidate) => candidate.id);
-	}
+	const gone = sessionsArchivedWith(project, session.id, true);
+	const count = project.filter((candidate) => candidate.id !== session.id && gone.has(candidate.id) && !isArchivedSession(candidate)).length;
 	const parentTitle = session.parentSessionId ? all.find((candidate) => candidate.id === session.parentSessionId)?.title : undefined;
 	return { count, parentTitle };
 }

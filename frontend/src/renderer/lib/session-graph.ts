@@ -3,8 +3,10 @@ import { isArchivedSession } from "./standalone-archive";
 
 export type SessionTreeNode = { session: WorkspaceSession; children: SessionTreeNode[] };
 
+// Parsed, not compared as text: the daemon trims trailing zeros from the
+// fraction, so ".1Z" would sort after ".12Z". A missing time ties to the id.
 const byCreated = (a: SessionTreeNode, b: SessionTreeNode) =>
-	(a.session.createdAt ?? "").localeCompare(b.session.createdAt ?? "") || a.session.id.localeCompare(b.session.id);
+	(Date.parse(a.session.createdAt ?? "") - Date.parse(b.session.createdAt ?? "") || 0) || a.session.id.localeCompare(b.session.id);
 
 /**
  * Which session started which, as trees. Every live session is included; a

@@ -29,6 +29,17 @@ describe("sessionForest", () => {
 	});
 });
 
+describe("sessionForest sibling order", () => {
+	it("orders siblings by when they started, whatever the length of the fraction", () => {
+		const { roots } = sessionForest([
+			session("p", "2026-01-01T00:00:00Z"),
+			session("later", "2026-01-01T00:00:00.12Z", { parentSessionId: "p" }),
+			session("earlier", "2026-01-01T00:00:00.1Z", { parentSessionId: "p" }),
+		]);
+		expect(roots.map(shape)).toEqual([["p", [["earlier", []], ["later", []]]]]);
+	});
+});
+
 describe("nestInOrder", () => {
 	it("puts each child after its parent and keeps the given order among siblings", () => {
 		const rows = nestInOrder([

@@ -791,6 +791,26 @@ export type NextSessionNavigation =
 	| { target: "project" };
 
 /**
+ * The sessions an archive takes: the session itself, and with
+ * `archivesDescendants` every session under it, through archived ones too, as
+ * the daemon walks them. `sessions` is one project's: the daemon settles only
+ * the archived session's own project.
+ */
+export function sessionsArchivedWith(sessions: readonly WorkspaceSession[], id: string, archivesDescendants: boolean): Set<string> {
+	const gone = new Set([id]);
+	for (let grew = archivesDescendants; grew;) {
+		grew = false;
+		for (const s of sessions) {
+			if (s.parentSessionId && gone.has(s.parentSessionId) && !gone.has(s.id)) {
+				gone.add(s.id);
+				grew = true;
+			}
+		}
+	}
+	return gone;
+}
+
+/**
  * Resolves where to navigate after an active session is killed.
  * Prioritizes:
  * 1. Adjacent remaining worker session (previous if available, else first remaining).
@@ -807,17 +827,7 @@ export function resolveNextNavigationAfterSessionKill(
 ): NextSessionNavigation {
 	if (!workspace) return { target: "project" };
 
-	const gone = new Set([killedSessionId]);
-	// Through archived sessions too, as the daemon archives them.
-	for (let grew = archivesDescendants; grew;) {
-		grew = false;
-		for (const s of workspace.sessions) {
-			if (s.parentSessionId && gone.has(s.parentSessionId) && !gone.has(s.id)) {
-				gone.add(s.id);
-				grew = true;
-			}
-		}
-	}
+	const gone = sessionsArchivedWith(workspace.sessions, killedSessionId, archivesDescendants);
 	const workerList = (sessionsInDisplayOrder ?? sortedWorkerSessions(workspace.sessions)).filter(
 		(s) => s.isTerminated !== true,
 	);
