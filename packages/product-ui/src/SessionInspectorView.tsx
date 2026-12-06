@@ -1,5 +1,17 @@
-import { type KeyboardEvent, type ReactNode, type RefObject, useEffect, useId, useRef, useState } from "react";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import {
+	type KeyboardEvent,
+	type PointerEvent as ReactPointerEvent,
+	type ReactNode,
+	type Ref,
+	type RefObject,
+	useCallback,
+	useEffect,
+	useId,
+	useLayoutEffect,
+	useRef,
+	useState,
+} from "react";
+import { AnimatePresence, motion, Reorder, useDragControls, useMotionValue, useReducedMotion } from "motion/react";
 import type { ExternalLinkComponent } from "./external-link";
 import {
 	ArrowUpRightIcon,
@@ -7,7 +19,10 @@ import {
 	CheckIcon,
 	ChevronIcon,
 	GitPullRequestIcon,
+	LayoutGridIcon,
 	MoreHorizontalIcon,
+	PlusIcon,
+	XIcon,
 } from "./icons";
 import {
 	PRCardStatusSummary,
@@ -26,7 +41,7 @@ import { UserAvatar } from "./UserAvatar";
 
 // Usage telemetry names for each inspector view: the desktop's
 // `inspector_<name>` surfaces and `inspector.tab_<name>` controls.
-const INSPECTOR_TELEMETRY_NAMES: Record<InspectorView, string> = {
+const INSPECTOR_TELEMETRY_NAMES: Record<InspectorPanel, string> = {
 	summary: "summary",
 	reviews: "reviews",
 	browser: "browser",
@@ -35,25 +50,150 @@ const INSPECTOR_TELEMETRY_NAMES: Record<InspectorView, string> = {
 	subagents: "subagents",
 	files: "files",
 	artifacts: "artifacts",
+	canvas: "canvas",
 	task: "background_tasks",
+	computerUse: "computer_use",
+	pr: "pr",
 };
 
-export type InspectorView = "summary" | "reviews" | "browser" | "device" | "sideChat" | "subagents" | "files" | "artifacts" | "task";
+/** The kinds of panel the inspector can show. */
+export type InspectorPanel = "summary" | "reviews" | "browser" | "device" | "sideChat" | "subagents" | "files" | "artifacts" | "canvas" | "task" | "computerUse" | "pr";
+/** A tab's id: a panel, or one pull request's own tab (`pr:<url>`), so several can be open at once. */
+export type InspectorView = InspectorPanel | `pr:${string}`;
+
+/** The panel a tab shows: every `pr:<url>` tab is a "pr" panel. */
+export function inspectorViewKind(view: InspectorView): InspectorPanel {
+	return view.startsWith("pr:") ? "pr" : view as InspectorPanel;
+}
 
 export type InspectorTab = {
 	badge?: boolean;
+	/** Modular tabs opened via `+` can be closed; pinned tabs (Summary) cannot. */
+	closable?: boolean;
 	/** Corner badge count, e.g. changed files; hidden at zero. */
 	count?: number;
 	displayLabel?: string;
 	icon: ReactNode;
 	id: InspectorView;
 	label: string;
+	/** A steady status dot on the icon (its colour class), e.g. a PR's failing checks. */
+	statusDotClassName?: string;
+};
+
+export type InspectorLauncherItem = {
+	badge?: boolean;
+	count?: number;
+	icon: ReactNode;
+	id: InspectorView;
+	/** Whether this panel is already open as a tab in the bar. */
+	isOpen?: boolean;
+	label: string;
+	/** Optional display shortcut shown on the right, e.g. `⌥⇧D`. */
+	shortcut?: string;
 };
 
 const inspectorShellClass = "@container/inspector flex h-full min-h-0 flex-col overflow-hidden";
 const inspectorBodyBaseClass = "min-h-0 flex-1";
 const inspectorScrollableBodyClass = "board-scrollbar overflow-x-hidden overflow-y-auto pt-0.5 pb-3";
 export const inspectorEmptyClass = "text-xs text-settings-muted leading-normal";
+const INSPECTOR_TAB_DRAG_IGNORE = "[data-terminal-tab-action],input,a";
+
+/**
+ * Reorderable modular inspector tab matching CenterPane's DraggableWorkspaceTab:
+ * tracks the pointer directly against the strip's live box so horizontal edge
+ * scrolling and neighbor swaps never leave the dragged tab lagging behind.
+ */
+function DraggableInspectorTab({
+	children,
+	onDragStateChange,
+	reducedMotion,
+	stripDragging,
+	value,
+}: {
+	children: ReactNode;
+	onDragStateChange: (dragging: boolean) => void;
+	reducedMotion: boolean;
+	stripDragging: boolean;
+	value: InspectorView;
+}) {
+	const dragControls = useDragControls();
+	const itemRef = useRef<HTMLDivElement>(null);
+	const x = useMotionValue(0);
+	const [dragging, setDragging] = useState(false);
+	const dragRef = useRef<{ pointerX: number; grabOffset: number; scroller: HTMLElement | null } | null>(null);
+	const onDragStateChangeRef = useRef(onDragStateChange);
+	onDragStateChangeRef.current = onDragStateChange;
+
+	const followPointer = useCallback(() => {
+		const drag = dragRef.current;
+		const item = itemRef.current;
+		const group = item?.parentElement;
+		if (!drag || !item || !group) return;
+		const offset = item.offsetLeft - group.offsetLeft;
+		const layoutLeft = group.getBoundingClientRect().left + offset;
+		const max = group.offsetWidth - item.offsetWidth - offset;
+		const next = Math.min(max, Math.max(-offset, drag.pointerX - drag.grabOffset - layoutLeft));
+		if (Math.abs(x.get() - next) > 0.01) x.set(next);
+	}, [x]);
+
+	useEffect(() => x.on("change", followPointer), [x, followPointer]);
+	useEffect(
+		() => () => {
+			dragRef.current?.scroller?.removeEventListener("scroll", followPointer);
+			if (dragRef.current) {
+				dragRef.current = null;
+				onDragStateChangeRef.current(false);
+			}
+		},
+		[followPointer],
+	);
+	useLayoutEffect(followPointer);
+
+	const startDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
+		if (event.button !== 0 || (event.target as HTMLElement).closest(INSPECTOR_TAB_DRAG_IGNORE)) return;
+		dragControls.start(event);
+	};
+
+	return (
+		<Reorder.Item
+			as="div"
+			className="flex h-full shrink-0 self-stretch touch-pan-y bg-background"
+			data-dragging={dragging || undefined}
+			data-terminal-tab-key={value}
+			drag="x"
+			dragControls={dragControls}
+			dragListener={false}
+			onDrag={(event) => {
+				if (!dragRef.current) return;
+				dragRef.current.pointerX = (event as globalThis.PointerEvent).clientX;
+				followPointer();
+			}}
+			onDragEnd={() => {
+				dragRef.current?.scroller?.removeEventListener("scroll", followPointer);
+				dragRef.current = null;
+				setDragging(false);
+				onDragStateChange(false);
+			}}
+			onDragStart={(event) => {
+				const item = itemRef.current;
+				if (!item) return;
+				const pointerX = (event as globalThis.PointerEvent).clientX;
+				const scroller = item.closest<HTMLElement>("[data-tab-scroll-region]");
+				dragRef.current = { pointerX, grabOffset: pointerX - item.getBoundingClientRect().left, scroller };
+				scroller?.addEventListener("scroll", followPointer);
+				setDragging(true);
+				onDragStateChange(true);
+			}}
+			onPointerDown={startDrag}
+			ref={itemRef}
+			style={{ x }}
+			transition={stripDragging && !reducedMotion ? { layout: { duration: 0.16, ease: "easeOut" } } : { layout: { duration: 0 } }}
+			value={value}
+		>
+			{children}
+		</Reorder.Item>
+	);
+}
 
 export function SessionInspectorShellView({
 	activeView,
@@ -61,38 +201,137 @@ export function SessionInspectorShellView({
 	artifactsView,
 	browserPoppedOut,
 	browserView,
+	closeTabLabel,
+	canvasView,
 	deviceView,
+	computerUseView,
 	sideChatView,
 	subagentsView,
 	filesView,
 	headerActions,
 	isVisible = true,
+	launcherAriaLabel,
+	launcherOpen: launcherOpenProp,
+	launcherTabs,
 	loadingText,
+	newTabIcon,
+	newTabLabel,
+	newTabOpen: newTabOpenProp,
+	onCloseTab,
+	onLauncherOpenChange,
+	onNewTabOpenChange,
+	onOpenLauncherTab,
+	onReorderTabs,
 	onViewChange,
+	prView,
 	reviewsView,
 	summaryView,
+	tabStripRef,
 	tabs,
 	taskView,
+	toolbar,
 }: {
 	activeView: InspectorView;
 	ariaLabel: string;
 	artifactsView?: ReactNode;
 	browserPoppedOut: boolean;
 	browserView?: ReactNode;
+	closeTabLabel?: (label: string) => string;
+	/** The design canvas an agent draws frames on. */
+	canvasView?: ReactNode;
 	deviceView?: ReactNode;
+	computerUseView?: ReactNode;
 	sideChatView?: ReactNode;
 	subagentsView?: ReactNode;
 	filesView?: ReactNode;
 	headerActions?: ReactNode;
 	isVisible?: boolean;
+	launcherAriaLabel?: string;
+	launcherOpen?: boolean;
+	/** Modular panels offered when clicking the `+` new-tab button. */
+	launcherTabs?: InspectorLauncherItem[];
 	loadingText?: string;
+	/** Optional leading icon for the temporary "New tab" tab (defaults to a grid icon). */
+	newTabIcon?: ReactNode;
+	newTabLabel?: string;
+	/** Whether the temporary "New tab" tab is present in the modular tab strip. */
+	newTabOpen?: boolean;
+	onCloseTab?: (view: InspectorView) => void;
+	onLauncherOpenChange?: (open: boolean) => void;
+	onNewTabOpenChange?: (open: boolean) => void;
+	onOpenLauncherTab?: (view: InspectorView) => void;
+	/** Reorders open modular tabs when dragged horizontally in the tab strip. */
+	onReorderTabs?: (orderedIds: InspectorView[]) => void;
 	onViewChange: (view: InspectorView) => void;
+	/** A pull request's own view (description, comments, checks), opened from its card. */
+	prView?: ReactNode;
 	reviewsView?: ReactNode;
 	summaryView?: ReactNode;
+	/** Optional ref to the horizontally scrolling modular tab strip (e.g. for edge fades & wheel scroll). */
+	tabStripRef?: Ref<HTMLDivElement>;
 	tabs: InspectorTab[];
 	/** The Background tasks tab: its list, or the task it has open. */
 	taskView?: ReactNode;
+	/** Optional second-row toolbar (Browser address bar, Files filter/actions) beneath modular tabs. */
+	toolbar?: ReactNode;
 }) {
+	const [internalLauncherOpen, setInternalLauncherOpen] = useState(false);
+	const [internalNewTabOpen, setInternalNewTabOpen] = useState(false);
+	const [draggingTab, setDraggingTab] = useState(false);
+	const prefersReducedMotion = Boolean(useReducedMotion());
+	const modular = launcherTabs !== undefined;
+	const activeKind = inspectorViewKind(activeView);
+	const launcherOpen = modular && (launcherOpenProp ?? internalLauncherOpen);
+	const newTabOpen = modular && ((newTabOpenProp ?? internalNewTabOpen) || launcherOpen);
+	const setLauncherOpen = (next: boolean) => {
+		setInternalLauncherOpen(next);
+		onLauncherOpenChange?.(next);
+	};
+	const setNewTabOpen = (next: boolean) => {
+		setInternalNewTabOpen(next);
+		onNewTabOpenChange?.(next);
+	};
+	const openNewTab = () => {
+		setNewTabOpen(true);
+		setLauncherOpen(true);
+	};
+	const shellRef = useRef<HTMLElement>(null);
+	const closeNewTab = () => {
+		// Closing removes the focused New tab control; hand focus to the tab that
+		// becomes selected, unless focus already sits outside the inspector.
+		const shell = shellRef.current;
+		const active = typeof document === "undefined" ? null : document.activeElement;
+		const focusInside = Boolean(shell && active && shell.contains(active));
+		setNewTabOpen(false);
+		setLauncherOpen(false);
+		if (focusInside) {
+			requestAnimationFrame(() => {
+				shell?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
+			});
+		}
+	};
+	const closeNewTabRef = useRef(closeNewTab);
+	closeNewTabRef.current = closeNewTab;
+
+	useEffect(() => {
+		if (!isVisible || !launcherOpen) return;
+		const onKeyDown = (event: globalThis.KeyboardEvent) => {
+			if (event.key !== "Escape" || event.defaultPrevented) return;
+			if (document.querySelector("[role='dialog'], [role='menu'], [data-radix-popper-content-wrapper]")) return;
+			const active = document.activeElement as HTMLElement | null;
+			if (
+				active
+				&& !shellRef.current?.contains(active)
+				&& (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.isContentEditable)
+			) {
+				return;
+			}
+			event.preventDefault();
+			closeNewTabRef.current();
+		};
+		window.addEventListener("keydown", onKeyDown);
+		return () => window.removeEventListener("keydown", onKeyDown);
+	}, [isVisible, launcherOpen]);
 
 	if (loadingText) {
 		return (
@@ -104,42 +343,275 @@ export function SessionInspectorShellView({
 		);
 	}
 
+	const totalTabCount = tabs.length + (modular && newTabOpen ? 1 : 0);
 	const selectAdjacentTab = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
 		let nextIndex: number;
 		switch (event.key) {
 			case "ArrowLeft":
-				nextIndex = (index - 1 + tabs.length) % tabs.length;
+				nextIndex = (index - 1 + totalTabCount) % totalTabCount;
 				break;
 			case "ArrowRight":
-				nextIndex = (index + 1) % tabs.length;
+				nextIndex = (index + 1) % totalTabCount;
 				break;
 			case "Home":
 				nextIndex = 0;
 				break;
 			case "End":
-				nextIndex = tabs.length - 1;
+				nextIndex = totalTabCount - 1;
 				break;
 			default:
 				return;
 		}
 		event.preventDefault();
-		onViewChange(tabs[nextIndex].id);
-		event.currentTarget.parentElement
+		if (modular && newTabOpen && nextIndex === tabs.length) {
+			setLauncherOpen(true);
+		} else {
+			const nextId = tabs[nextIndex].id;
+			if (launcherOpen) {
+				setLauncherOpen(false);
+				if (nextId !== activeView) onViewChange(nextId);
+			} else {
+				onViewChange(nextId);
+			}
+		}
+		event.currentTarget
+			.closest('[role="tablist"]')
 			?.querySelectorAll<HTMLButtonElement>('[role="tab"]')
 			.item(nextIndex)
-			.focus();
+			?.focus();
 	};
 
+	const hasHiddenBadge = modular && launcherTabs.some((item) => item.badge && !item.isOpen);
+	const showToolbar = Boolean(toolbar) && !launcherOpen;
+	const resolvedNewTabLabel = newTabLabel ?? "New tab";
+
 	return (
-		<aside className={inspectorShellClass} aria-label={ariaLabel}>
+		<aside className={inspectorShellClass} aria-label={ariaLabel} ref={shellRef}>
 			<div
 				className={cn(
-					"session-inspector__topbar flex h-inspector-tabs shrink-0 items-center border-b border-border-strong pl-1",
-					activeView === "browser" && "session-inspector__topbar--browser",
+					"session-inspector__topbar flex h-inspector-tabs shrink-0 items-center border-b border-border-strong",
+					modular ? "session-inspector__topbar--modular" : "pl-1",
+					!modular && activeView === "browser" && "session-inspector__topbar--browser",
 				)}
 			>
-				{isVisible && tabs.length === 1 ? (
+				{isVisible && !modular && tabs.length === 1 ? (
 					<span className="min-w-0 flex-1 px-2 text-sm text-passive">{tabs[0].label}</span>
+				) : isVisible && modular ? (
+					<div className="flex h-full min-w-0 flex-1 items-center">
+						<div
+							className="session-inspector__tablist session-inspector__tablist--modular edge-fade edge-fade-x flex h-full min-w-0 items-center overflow-x-auto"
+							data-tab-scroll-region=""
+							data-tab-strip=""
+							ref={tabStripRef}
+							role="tablist"
+						>
+							{(() => {
+								const renderModularTab = (tab: InspectorTab, index: number) => {
+									const selected = !launcherOpen && activeView === tab.id;
+									const closable = Boolean(tab.closable && onCloseTab);
+									return (
+										<span
+											className={cn(
+												"session-inspector__modular-tab group relative inline-flex h-full min-w-0 max-w-shell-tab-max shrink-0 self-stretch items-center border-r border-border",
+												selected
+													? "bg-overlay text-foreground"
+													: "text-passive hover:bg-raised hover:text-foreground has-[:focus-visible]:bg-raised has-[:focus-visible]:text-foreground in-data-dragging:bg-raised in-data-dragging:text-foreground",
+											)}
+											data-active={selected || undefined}
+											data-terminal-tab-frame=""
+											data-testid={`inspector-tab-${tab.id}`}
+											onMouseDown={closable ? (event) => { if (event.button === 1) event.preventDefault(); } : undefined}
+											onAuxClick={closable ? (event) => {
+												if (event.button !== 1) return;
+												event.preventDefault();
+												onCloseTab?.(tab.id);
+											} : undefined}
+										>
+											<button
+												aria-label={tab.label}
+												aria-selected={selected}
+												data-telemetry-id={`inspector.tab_${INSPECTOR_TELEMETRY_NAMES[inspectorViewKind(tab.id)]}`}
+												className={cn(
+													"inline-flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 text-control leading-4 outline-none in-data-dragging:cursor-grabbing!",
+													closable ? "pl-2 pr-1.5" : "px-2",
+												)}
+												onClick={() => {
+													if (launcherOpen) {
+														setLauncherOpen(false);
+														if (tab.id === activeView) return;
+													}
+													onViewChange(tab.id);
+												}}
+												onKeyDown={(event) => selectAdjacentTab(event, index)}
+												role="tab"
+												tabIndex={selected ? 0 : -1}
+												title={tab.label}
+												type="button"
+											>
+												<span className="pointer-events-none relative grid size-icon-base shrink-0 place-items-center [&_svg]:size-3.5">
+													{tab.icon}
+													{tab.badge ? (
+														<span
+															aria-hidden="true"
+															className="absolute -right-0.5 -top-0.5 inline-flex size-dot-sm"
+															data-testid="browser-unseen-indicator"
+														>
+															<span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-primary opacity-75" />
+															<span className="relative inline-flex size-dot-sm rounded-full bg-primary ring-2 ring-background" />
+														</span>
+													) : tab.statusDotClassName ? (
+														<span
+															aria-hidden="true"
+															className={cn("absolute -right-0.5 -top-0.5 inline-flex size-dot-sm rounded-full ring-2 ring-background", tab.statusDotClassName)}
+															data-testid="inspector-tab-status-dot"
+														/>
+													) : null}
+												</span>
+												<span className="truncate">{tab.displayLabel ?? tab.label}</span>
+												{tab.count && tab.displayLabel === tab.label ? (
+													<span
+														aria-hidden="true"
+														className="shrink-0 font-mono text-[11px] tabular-nums text-passive"
+													>
+														{tab.count > 99 ? "99+" : tab.count}
+													</span>
+												) : null}
+											</button>
+											{closable ? (
+												<span className="mr-2 grid size-icon-base shrink-0 place-items-center" data-terminal-tab-action="">
+													<button
+														aria-label={closeTabLabel ? closeTabLabel(tab.label) : tab.label}
+														className={cn(
+															"relative grid size-icon-base cursor-pointer place-items-center text-passive before:absolute before:-inset-1.5 before:content-[''] hover:text-foreground focus-visible:text-foreground",
+															!selected && "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 in-data-dragging:pointer-events-auto in-data-dragging:opacity-100",
+														)}
+														data-testid={`inspector-close-tab-${tab.id}`}
+														onClick={(event) => {
+															event.stopPropagation();
+															onCloseTab?.(tab.id);
+														}}
+														onDoubleClick={(event) => event.stopPropagation()}
+														type="button"
+													>
+														<XIcon className="size-icon-sm" />
+													</button>
+												</span>
+											) : null}
+										</span>
+									);
+								};
+
+								if (onReorderTabs) {
+									return (
+										<Reorder.Group
+											as="div"
+											axis="x"
+											className="flex h-full items-stretch self-stretch [-webkit-app-region:no-drag]"
+											onReorder={onReorderTabs}
+											values={tabs.map((tab) => tab.id)}
+										>
+											{tabs.map((tab, index) => (
+												<DraggableInspectorTab
+													key={tab.id}
+													onDragStateChange={setDraggingTab}
+													reducedMotion={prefersReducedMotion}
+													stripDragging={draggingTab}
+													value={tab.id}
+												>
+													{renderModularTab(tab, index)}
+												</DraggableInspectorTab>
+											))}
+										</Reorder.Group>
+									);
+								}
+
+								return tabs.map((tab, index) => (
+									<div className="inline-flex h-full shrink-0 items-center [-webkit-app-region:no-drag]" data-terminal-tab-key={tab.id} key={tab.id}>
+										{renderModularTab(tab, index)}
+									</div>
+								));
+							})()}
+							{newTabOpen ? (
+								<div className="inline-flex h-full shrink-0 items-center [-webkit-app-region:no-drag]" data-terminal-tab-key="__new-tab__" key="__new-tab__">
+									<span
+										className={cn(
+											"session-inspector__modular-tab group relative inline-flex h-full min-w-0 max-w-shell-tab-max shrink-0 self-stretch items-center border-r border-border",
+											launcherOpen
+												? "bg-overlay text-foreground"
+												: "text-passive hover:bg-raised hover:text-foreground has-[:focus-visible]:bg-raised has-[:focus-visible]:text-foreground",
+										)}
+										data-active={launcherOpen || undefined}
+										data-terminal-tab-frame=""
+										data-testid="inspector-tab-new"
+										onMouseDown={(event) => { if (event.button === 1) event.preventDefault(); }}
+										onAuxClick={(event) => {
+											if (event.button !== 1) return;
+											event.preventDefault();
+											closeNewTab();
+										}}
+									>
+										<button
+											aria-label={resolvedNewTabLabel}
+											aria-selected={launcherOpen}
+											className="inline-flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 pl-2 pr-1.5 text-control leading-4 outline-none"
+											onClick={() => setLauncherOpen(true)}
+											onKeyDown={(event) => selectAdjacentTab(event, tabs.length)}
+											role="tab"
+											tabIndex={launcherOpen ? 0 : -1}
+											title={resolvedNewTabLabel}
+											type="button"
+										>
+											<span className="pointer-events-none relative grid size-icon-base shrink-0 place-items-center [&_svg]:size-3.5">
+												{newTabIcon ?? <LayoutGridIcon />}
+											</span>
+											<span className="truncate">{resolvedNewTabLabel}</span>
+										</button>
+										<span className="mr-2 grid size-icon-base shrink-0 place-items-center" data-terminal-tab-action="">
+											<button
+												aria-label={closeTabLabel ? closeTabLabel(resolvedNewTabLabel) : resolvedNewTabLabel}
+												className={cn(
+													"relative grid size-icon-base cursor-pointer place-items-center text-passive before:absolute before:-inset-1.5 before:content-[''] hover:text-foreground focus-visible:text-foreground",
+													!launcherOpen && "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100",
+												)}
+												data-testid="inspector-close-tab-new"
+												onClick={(event) => {
+													event.stopPropagation();
+													closeNewTab();
+												}}
+												onDoubleClick={(event) => event.stopPropagation()}
+												type="button"
+											>
+												<XIcon className="size-icon-sm" />
+											</button>
+										</span>
+									</span>
+								</div>
+							) : null}
+						</div>
+						{launcherTabs.length > 0 ? (
+							<div className="workspace-topbar-actions flex shrink-0 items-center pl-(--gap-topbar-control)" data-tab-strip-action="">
+								<button
+									aria-label={resolvedNewTabLabel}
+									className="session-inspector__add-tab group/button relative isolate inline-flex size-control-md shrink-0 cursor-pointer items-center justify-center rounded-(--radius-control) border-0 text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground before:pointer-events-none before:absolute before:inset-1 before:-z-10 before:rounded-[inherit] before:bg-interactive-hover before:opacity-0 hover:before:inset-0 hover:before:opacity-100 focus-visible:before:inset-0 focus-visible:before:opacity-100 active:before:inset-0 active:before:opacity-100 active:before:bg-interactive-active"
+									data-testid="inspector-add-tab"
+									onClick={openNewTab}
+									title={resolvedNewTabLabel}
+									type="button"
+								>
+									<PlusIcon className="size-icon-md" />
+									{hasHiddenBadge ? (
+										<span
+											aria-hidden="true"
+											className="absolute right-1 top-1 inline-flex size-dot-sm"
+											data-testid="browser-unseen-indicator"
+										>
+											<span className="relative inline-flex size-dot-sm rounded-full bg-primary ring-2 ring-background" />
+										</span>
+									) : null}
+								</button>
+							</div>
+						) : null}
+					</div>
 				) : isVisible ? (
 					<div
 						className={cn(
@@ -154,7 +626,7 @@ export function SessionInspectorShellView({
 								key={tab.id}
 								type="button"
 								role="tab"
-								data-telemetry-id={`inspector.tab_${INSPECTOR_TELEMETRY_NAMES[tab.id]}`}
+								data-telemetry-id={`inspector.tab_${INSPECTOR_TELEMETRY_NAMES[inspectorViewKind(tab.id)]}`}
 								aria-selected={activeView === tab.id}
 								tabIndex={activeView === tab.id ? 0 : -1}
 								className={cn(
@@ -182,7 +654,7 @@ export function SessionInspectorShellView({
 									// Same corner count as the notification bell (NotificationCenter).
 									<span
 										aria-hidden="true"
-										className="pointer-events-none absolute right-px top-px z-[2] grid h-3 min-w-3 place-items-center rounded-full bg-accent-strong px-0.5 font-mono text-[7px] font-semibold leading-none text-accent-foreground shadow-sm ring-1 ring-background"
+										className="pointer-events-none absolute right-px top-px z-[2] grid h-3 min-w-3 place-items-center rounded-full bg-accent-strong px-0.5 font-mono text-glyph-xs font-semibold leading-none text-accent-foreground shadow-sm ring-1 ring-background"
 									>
 										{tab.count > 99 ? "99+" : tab.count}
 									</span>
@@ -194,35 +666,106 @@ export function SessionInspectorShellView({
 						))}
 					</div>
 				) : null}
-				{isVisible ? headerActions : null}
+				{isVisible && !modular ? headerActions : null}
 			</div>
+
+			{isVisible && showToolbar ? (
+				<div
+					className={cn(
+						"session-inspector__toolbar flex h-inspector-tabs shrink-0 items-center gap-1 border-b border-border-strong px-2",
+						activeView === "browser" && "session-inspector__toolbar--browser",
+					)}
+					data-testid="inspector-toolbar"
+				>
+					{toolbar}
+				</div>
+			) : null}
 
 			<div
 				aria-hidden={!isVisible}
 				className={cn(
 					inspectorBodyBaseClass,
 					!isVisible && "invisible pointer-events-none",
-					activeView !== "browser" && activeView !== "files" && activeView !== "sideChat" && activeView !== "subagents" && activeView !== "artifacts" && activeView !== "task" && activeView !== "device" && inspectorScrollableBodyClass,
+					launcherOpen && "flex flex-col overflow-y-auto p-0",
+					!launcherOpen && activeKind !== "browser" && activeKind !== "files" && activeKind !== "sideChat" && activeKind !== "subagents" && activeKind !== "artifacts" && activeKind !== "canvas" && activeKind !== "task" && activeKind !== "device" && activeKind !== "computerUse" && activeKind !== "pr" && inspectorScrollableBodyClass,
 					// Read-only details opt out of the app-wide `user-select: none` so they can be copied.
-					(activeView === "summary" || activeView === "reviews") && "select-text",
-					(activeView === "sideChat" || activeView === "subagents" || activeView === "artifacts" || activeView === "task" || activeView === "device") && "p-0 overflow-hidden",
-					activeView === "browser" &&
+					!launcherOpen && (activeKind === "summary" || activeKind === "reviews" || activeKind === "pr") && "select-text",
+					// The PR view scrolls itself, under its own sticky tabs.
+					!launcherOpen && (activeKind === "sideChat" || activeKind === "subagents" || activeKind === "artifacts" || activeKind === "canvas" || activeKind === "task" || activeKind === "device" || activeKind === "computerUse" || activeKind === "pr") && "p-0 overflow-hidden",
+					!launcherOpen && activeView === "browser" &&
 						!browserPoppedOut &&
 						"session-inspector__body--browser p-0 overflow-hidden [&>[role=tabpanel]]:border-0 [&>[role=tabpanel]]:rounded-none",
-					activeView === "files" && "p-0 overflow-hidden [&>[role=tabpanel]]:h-full",
+					!launcherOpen && activeView === "files" && "p-0 overflow-hidden [&>[role=tabpanel]]:h-full",
 				)}
 				inert={!isVisible}
-				data-telemetry-surface={`inspector_${INSPECTOR_TELEMETRY_NAMES[activeView]}`}
+				data-telemetry-surface={`inspector_${INSPECTOR_TELEMETRY_NAMES[activeKind]}`}
 			>
-				{activeView === "summary" ? summaryView : null}
-				{activeView === "reviews" ? reviewsView : null}
-				{activeView === "browser" ? browserView : null}
-				{activeView === "device" ? deviceView : null}
-				{activeView === "sideChat" ? sideChatView : null}
-				{activeView === "subagents" ? subagentsView : null}
-				{activeView === "files" ? filesView : null}
-				{activeView === "artifacts" ? artifactsView : null}
-				{activeView === "task" ? taskView : null}
+				{launcherOpen ? (
+					<div
+						aria-label={launcherAriaLabel}
+						className="flex h-full min-h-0 flex-1 flex-col items-center px-6 py-8 select-none"
+						data-testid="inspector-tab-launcher"
+						role="region"
+					>
+						{/* my-auto centers the list when it fits and starts it at the top when it
+						    overflows, so the first entries stay reachable by scrolling. */}
+						<div className="my-auto flex w-full max-w-[232px] flex-col gap-0.5">
+							{launcherTabs.map((item) => (
+								<button
+									className="group/launcher flex w-full cursor-pointer items-center justify-between gap-4 rounded-md px-2.5 py-2 text-left text-sm text-foreground/90 outline-none hover:bg-interactive-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+									data-inspector-launcher-item=""
+									data-testid={`inspector-launcher-item-${item.id}`}
+									key={item.id}
+									onClick={() => {
+										// Open first: closing the New tab when it stands alone closes the sidebar.
+										if (onOpenLauncherTab) onOpenLauncherTab(item.id);
+										else onViewChange(item.id);
+										closeNewTab();
+									}}
+									type="button"
+								>
+									<span className="inline-flex min-w-0 items-center gap-2.5">
+										<span className="inline-flex size-4 shrink-0 items-center justify-center text-muted-foreground group-hover/launcher:text-foreground [&_svg]:size-4">
+											{item.icon}
+										</span>
+										<span className="truncate">{item.label}</span>
+										{item.badge ? (
+											<span
+												aria-hidden="true"
+												className="inline-flex size-dot-sm shrink-0 rounded-full bg-primary"
+											/>
+										) : null}
+									</span>
+									<span className="inline-flex shrink-0 items-center gap-2 text-xs text-passive">
+										{item.count ? (
+											<span className="font-mono tabular-nums">{item.count > 99 ? "99+" : item.count}</span>
+										) : null}
+										{item.shortcut ? (
+											<span className="tracking-wide" data-inspector-launcher-shortcut="">{item.shortcut}</span>
+										) : item.isOpen ? (
+											<CheckIcon className="size-3.5 text-passive" />
+										) : null}
+									</span>
+								</button>
+							))}
+						</div>
+					</div>
+				) : (
+					<>
+						{activeView === "summary" ? summaryView : null}
+						{activeView === "reviews" ? reviewsView : null}
+						{activeView === "browser" ? browserView : null}
+						{activeView === "device" ? deviceView : null}
+						{activeView === "sideChat" ? sideChatView : null}
+						{activeView === "subagents" ? subagentsView : null}
+						{activeView === "files" ? filesView : null}
+						{activeView === "artifacts" ? artifactsView : null}
+						{activeView === "canvas" ? canvasView : null}
+						{activeView === "task" ? taskView : null}
+						{activeView === "computerUse" ? computerUseView : null}
+						{activeKind === "pr" ? prView : null}
+					</>
+				)}
 			</div>
 		</aside>
 	);
@@ -280,7 +823,7 @@ export function InspectorSection({
 						 * `:last-child` makes Chromium restyle the whole document whenever a node is
 						 * added to <body>, which every tooltip and hover card does.
 						 */}
-						<div className="min-w-0 px-3 pt-0.5 pb-3.5 [:last-child>*>&]:pb-0" id={contentId}>
+						<div className="min-w-0 px-3 pt-0.5 pb-3.5 [:last-child>*>&]:pb-0" data-inspector-section-body="" id={contentId}>
 							{surface ? <div className="overflow-hidden bg-settings-row py-1">{children}</div> : children}
 						</div>
 					</motion.div>
@@ -334,8 +877,11 @@ export function SessionInspectorSummaryView({
 }) {
 	return (
 		// An empty footer is still the last child, so the section above it drops
-		// its bottom padding here, as it would if it were last.
-		<div className="[&>section:has(+[data-inspector-footer]:empty:last-child)>*>div]:pb-0" role="tabpanel">
+		// its bottom padding here, as it would if it were last. The padded body is
+		// matched by its attribute, not as `div`: a bare tag after a `:has()` makes
+		// Chromium restyle every div under a changed node, the whole chat on each
+		// streamed row.
+		<div className="[&>section:has(+[data-inspector-footer]:empty:last-child)>*>[data-inspector-section-body]]:pb-0" role="tabpanel">
 			{workers}
 			{context}
 			{branch}
@@ -463,7 +1009,7 @@ export function InspectorPullRequestCardView({
 					className={cn(
 						"inline-flex h-5 shrink-0 items-center justify-center gap-1 overflow-hidden whitespace-nowrap rounded-full border border-transparent px-2 py-0.5 text-xs font-medium transition-[background-color,border-color,color,box-shadow] focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 [&>svg]:pointer-events-none [&>svg]:size-3",
 						"border-border text-foreground hover:bg-muted",
-						"h-5 px-1.5 text-[9px] leading-none font-medium",
+						"h-5 px-1.5 text-glyph leading-none font-medium",
 						prStateTone[pr.state],
 					)}
 					data-slot="badge"
@@ -808,7 +1354,7 @@ function ReviewSourceLabel({
 					className={cn(
 						"inline-flex h-5 shrink-0 items-center justify-center gap-1 overflow-hidden whitespace-nowrap rounded-full border border-transparent px-2 py-0.5 text-xs font-medium transition-[background-color,border-color,color,box-shadow] focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 [&>svg]:pointer-events-none [&>svg]:size-3",
 						"border-border text-foreground hover:bg-muted",
-						"h-4 px-1.5 text-[9px] leading-none text-passive",
+						"h-4 px-1.5 text-glyph leading-none text-passive",
 					)}
 					data-slot="badge"
 				>
@@ -869,7 +1415,7 @@ function ReviewDisclosure({
 				onClick={() => setOpen((current) => !current)}
 				type="button"
 			>
-				<ChevronIcon className="size-icon-sm shrink-0 text-passive" direction={open ? "down" : "right"} />
+				<ChevronIcon className="mt-[1.65px] size-icon-sm shrink-0 text-passive" direction={open ? "down" : "right"} />
 					<span className="flex min-w-0 flex-1 flex-col gap-0.5">
 					<span className="whitespace-normal break-words text-sm-md font-semibold leading-snug text-foreground" title={title}>
 						{title}
@@ -1023,7 +1569,7 @@ function ReviewHistoryPager({
 		<div className="flex min-w-0 gap-1.5">
 			{onCollapse ? (
 				<button
-					className="flex min-h-8 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-md border border-dashed border-border px-2 py-1.5 text-xs font-medium leading-none text-muted-foreground transition-colors hover:border-border-strong hover:bg-interactive-hover/30 hover:text-foreground"
+					className="flex min-h-8 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-md border border-dashed border-border px-2 py-1.5 text-xs font-medium leading-4 text-muted-foreground transition-colors hover:border-border-strong hover:bg-interactive-hover/30 hover:text-foreground"
 					onClick={onCollapse}
 					type="button"
 				>
@@ -1033,7 +1579,7 @@ function ReviewHistoryPager({
 			) : null}
 			{remaining > 0 && onLoadMore ? (
 				<button
-					className="flex min-h-8 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-md border border-dashed border-border px-2 py-1.5 text-xs font-medium leading-none text-muted-foreground transition-colors hover:border-border-strong hover:bg-interactive-hover/30 hover:text-foreground"
+					className="flex min-h-8 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-md border border-dashed border-border px-2 py-1.5 text-xs font-medium leading-4 text-muted-foreground transition-colors hover:border-border-strong hover:bg-interactive-hover/30 hover:text-foreground"
 					onClick={onLoadMore}
 					type="button"
 				>
@@ -1197,7 +1743,7 @@ function GithubInlineComments({
 	if (comments.length === 0) return null;
 	return (
 		<section className="min-w-0" data-testid="github-inline-comments">
-			<button aria-expanded={open} className="flex min-h-8 w-full min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-left text-xs font-medium leading-none text-muted-foreground transition-colors hover:bg-interactive-hover/20 hover:text-foreground" onClick={() => setOpen((current) => !current)} type="button">
+			<button aria-expanded={open} className="flex min-h-8 w-full min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-left text-xs font-medium leading-4 text-muted-foreground transition-colors hover:bg-interactive-hover/20 hover:text-foreground" onClick={() => setOpen((current) => !current)} type="button">
 				<ChevronIcon className="size-icon-2xs shrink-0" direction={open ? "down" : "right"} />
 				<span>{labels.openComments} · {comments.length}</span>
 			</button>
@@ -1226,7 +1772,7 @@ function ResolvedInlineComments({
 	const [open, setOpen] = useState(false);
 	return (
 		<section className="min-w-0 border-t border-border/60 pt-2" data-testid="github-resolved-comments">
-			<button aria-expanded={open} className="flex min-h-8 w-full min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-left text-xs font-medium leading-none text-muted-foreground transition-colors hover:bg-interactive-hover/20 hover:text-foreground" onClick={() => setOpen((current) => !current)} type="button">
+			<button aria-expanded={open} className="flex min-h-8 w-full min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-left text-xs font-medium leading-4 text-muted-foreground transition-colors hover:bg-interactive-hover/20 hover:text-foreground" onClick={() => setOpen((current) => !current)} type="button">
 				<ChevronIcon className="size-icon-2xs shrink-0" direction={open ? "down" : "right"} />
 				<span>{labels.resolvedComments(comments.length)}</span>
 			</button>

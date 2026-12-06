@@ -152,6 +152,8 @@ export function TaskModelPicker({
 export function TaskModelSelection(props: TaskComposerModelControl & {
 	effort: string;
 	onEffortChange: (value: string) => void;
+	/** The picker clearing an effort its model does not offer, apart from a person's pick; defaults to onEffortChange. */
+	onEffortReset?: (value: string) => void;
 	onValidityChange: (valid: boolean) => void;
 	agentSwitch: AgentSwitchProps;
 	/** Why the agent's models could not be loaded or checked. */
@@ -163,7 +165,7 @@ export function TaskModelSelection(props: TaskComposerModelControl & {
 	const { agentId, catalog, value, mode, effort, onEffortChange, onValidityChange } = props;
 	const models = catalog?.models;
 	const selectedModel = value || models?.find((item) => item.isDefault)?.id || "";
-	const { selected, invalidEffort } = useModelTuning({ models, model: selectedModel, effort, onEffortChange });
+	const { selected, invalidEffort } = useModelTuning({ models, model: selectedModel, effort, onEffortChange, onEffortReset: props.onEffortReset });
 	const problemId = useId();
 	const problem = props.warning ?? (invalidEffort ? t("settings.models.unsupportedTuning", { role: "" }) : undefined);
 	// Only an agent with no models to pick, or a level its model no longer offers, cannot be saved;

@@ -15,6 +15,7 @@ const fixtures = vi.hoisted(() => ({
 	ping: vi.fn(async (_config: unknown) => {}),
 	phoneOffline: false,
 	routeId: "a",
+	routeKey: undefined as string | undefined,
 	forget: vi.fn(),
 	alert: vi.fn(),
 	push: vi.fn(),
@@ -26,7 +27,7 @@ const fixtures = vi.hoisted(() => ({
 	focused: { current: true },
 	copy: vi.fn(async () => true),
 	platform: { OS: "android", Version: 34 },
-	hostStates: [] as { hostId: string; connection: "closed" | "connecting" | "open"; loading: boolean; config: ServerConfig | null }[],
+	hostStates: [] as { hostId: string; reach: { phase: "unknown" | "connecting" | "connected" | "offline"; attempting: boolean }; connection: "closed" | "connecting" | "open"; loading: boolean; config: ServerConfig | null }[],
 	haptics: { select: vi.fn(), error: vi.fn(), warning: vi.fn(), success: vi.fn() },
 	theme: { accent: "accent", bgBase: "base", bgElevated: "card", green: "green", red: "red", textPrimary: "ink", textSecondary: "gray", textTertiary: "dim" },
 }));
@@ -50,7 +51,7 @@ vi.mock("expo-router", async () => {
 			Toolbar: Object.assign(host("StackToolbar"), { Button: host("StackToolbarButton") }),
 		},
 		useFocusEffect: (effect: () => void) => React.useEffect(effect, [effect]),
-		useLocalSearchParams: () => ({ id: fixtures.routeId }),
+		useLocalSearchParams: () => ({ id: fixtures.routeId, key: fixtures.routeKey }),
 		useNavigation: () => navigation,
 		useRouter: () => router,
 	};
@@ -126,6 +127,7 @@ beforeEach(() => {
 	fixtures.focused.current = true;
 	fixtures.phoneOffline = false;
 	fixtures.routeId = "a";
+	fixtures.routeKey = undefined;
 	fixtures.followHostId.mockReset();
 	fixtures.followHostId.mockImplementation((held: { id: string }) => held.id);
 	fixtures.platform.Version = 34;
@@ -138,7 +140,7 @@ beforeEach(() => {
 	fixtures.configForHost.mockReturnValue(null);
 	fixtures.ping.mockResolvedValue(undefined);
 	fixtures.reloadHostMetadata.mockResolvedValue(undefined);
-	fixtures.hostStates = [{ hostId: "a", connection: "open", loading: false, config: onTailscale }];
+	fixtures.hostStates = [{ hostId: "a", reach: { phase: "connected" as const, attempting: false }, connection: "open", loading: false, config: onTailscale }];
 	takeEnvironmentNotice();
 	const error = console.error;
 	vi.spyOn(console, "error").mockImplementation((...args) => {
@@ -321,14 +323,14 @@ describe("a machine's page on iOS", () => {
 		fixtures.routeId = "unidentified";
 		fixtures.loadHosts.mockResolvedValue([{ ...a, id: "" }, b]);
 		fixtures.activeHost.mockResolvedValue({ ...a, id: "" });
-		fixtures.hostStates = [{ hostId: "", connection: "connecting", loading: true, config: null }];
+		fixtures.hostStates = [{ hostId: "", reach: { phase: "connecting" as const, attempting: false }, connection: "connecting", loading: true, config: null }];
 		await open();
 		expect(byTestID("environment-forget-")).toBeTruthy();
 
 		fixtures.loadHosts.mockResolvedValue([a, b]);
 		fixtures.activeHost.mockResolvedValue(a);
 		fixtures.followHostId.mockImplementation((held: { id: string }) => held.id === "" ? "a" : held.id);
-		fixtures.hostStates = [{ hostId: "a", connection: "open", loading: false, config: onTailscale }];
+		fixtures.hostStates = [{ hostId: "a", reach: { phase: "connected" as const, attempting: false }, connection: "open", loading: false, config: onTailscale }];
 		await act(async () => renderer!.update(<MachineDetailScreen />));
 
 		expect(fixtures.setParams).toHaveBeenCalledWith({ id: "a" });
@@ -347,21 +349,34 @@ describe("a machine's page on iOS", () => {
 	it("keeps the machine when an older read lands after a newer one", async () => {
 		fixtures.routeId = "unidentified";
 		fixtures.loadHosts.mockResolvedValue([{ ...a, id: "" }, b]);
-		fixtures.hostStates = [{ hostId: "", connection: "connecting", loading: true, config: null }];
+		fixtures.hostStates = [{ hostId: "", reach: { phase: "connecting" as const, attempting: false }, connection: "connecting", loading: true, config: null }];
 		await open();
 
 		let finishOlder!: (hosts: Host[]) => void;
 		fixtures.loadHosts.mockReturnValueOnce(new Promise((resolve) => { finishOlder = resolve; }));
-		fixtures.hostStates = [{ hostId: "", connection: "open", loading: false, config: null }, { hostId: "b", connection: "closed", loading: false, config: null }];
+		fixtures.hostStates = [{ hostId: "", reach: { phase: "connected" as const, attempting: false }, connection: "open", loading: false, config: null }, { hostId: "b", reach: { phase: "offline" as const, attempting: false }, connection: "closed", loading: false, config: null }];
 		await act(async () => renderer!.update(<MachineDetailScreen />));
 
 		fixtures.loadHosts.mockResolvedValue([a, b]);
 		fixtures.followHostId.mockImplementation((held: { id: string }) => held.id === "" ? "a" : held.id);
-		fixtures.hostStates = [{ hostId: "a", connection: "open", loading: false, config: onTailscale }];
+		fixtures.hostStates = [{ hostId: "a", reach: { phase: "connected" as const, attempting: false }, connection: "open", loading: false, config: onTailscale }];
 		await act(async () => renderer!.update(<MachineDetailScreen />));
 		expect(byTestID("environment-forget-a")).toBeTruthy();
 
 		await act(async () => finishOlder([{ ...a, id: "" }, b]));
+		expect(renderer!.root.findAllByType("EmptyState" as never)).toHaveLength(0);
+		expect(byTestID("environment-forget-a")).toBeTruthy();
+	});
+
+	// Settings was open while the machine adopted an id, so it opened the page
+	// at the stand-in route: the key it sent finds the machine at its new id.
+	it("finds a machine opened by its key after it adopted an id", async () => {
+		fixtures.routeId = "unidentified";
+		fixtures.routeKey = "key-a";
+		fixtures.loadHosts.mockResolvedValue([{ ...a, unidentifiedKey: "key-a" }, b]);
+		fixtures.followHostId.mockImplementation((held: { id: string; unidentifiedKey?: string }) =>
+			held.id !== "" ? held.id : held.unidentifiedKey === "key-a" ? "a" : null);
+		await open();
 		expect(renderer!.root.findAllByType("EmptyState" as never)).toHaveLength(0);
 		expect(byTestID("environment-forget-a")).toBeTruthy();
 	});

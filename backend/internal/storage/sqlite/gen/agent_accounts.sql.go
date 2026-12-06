@@ -55,14 +55,14 @@ SELECT
     CAST(COALESCE(
         (SELECT a.account_id FROM session_agent_accounts a
          WHERE a.session_id = b.session_id
-           AND a.provider = CASE b.harness WHEN 'claude-code' THEN 'claude' ELSE 'codex' END
+           AND a.provider = ?1
            AND a.bound_at <= e.created_at
          ORDER BY a.bound_at DESC LIMIT 1),
         (SELECT a.account_id FROM session_agent_accounts a
          WHERE a.session_id = b.session_id
-           AND a.provider = CASE b.harness WHEN 'claude-code' THEN 'claude' ELSE 'codex' END
+           AND a.provider = ?1
          ORDER BY a.bound_at ASC LIMIT 1),
-        'device-' || CASE b.harness WHEN 'claude-code' THEN 'claude' ELSE 'codex' END
+        'device-' || CAST(?1 AS TEXT)
     ) AS TEXT) AS account_id,
     CAST(substr(e.created_at, 1, 10) AS TEXT) AS day,
     e.model_id,
@@ -72,11 +72,17 @@ SELECT
     CAST(COALESCE(SUM(e.estimated_cost_nanos), 0) AS INTEGER) AS estimated_cost_nanos
 FROM model_usage_events e
 JOIN usage_bindings b ON b.id = e.binding_id
-WHERE e.created_at >= ?1
-  AND b.harness IN ('claude-code', 'codex')
+WHERE e.created_at >= ?2
+  AND b.harness = ?3
 GROUP BY 1, 2, 3
 ORDER BY 2, 1, 3
 `
+
+type AgentAccountUsageSinceParams struct {
+	Provider string
+	Since    sql.NullTime
+	Harness  domain.AgentHarness
+}
 
 type AgentAccountUsageSinceRow struct {
 	AccountID          string
@@ -90,9 +96,10 @@ type AgentAccountUsageSinceRow struct {
 
 // Each usage event counts for the account its session used when the event
 // happened; an event older than the session's first binding counts for that
-// first account. Days are UTC calendar days.
-func (q *Queries) AgentAccountUsageSince(ctx context.Context, since sql.NullTime) ([]AgentAccountUsageSinceRow, error) {
-	rows, err := q.db.QueryContext(ctx, agentAccountUsageSince, since)
+// first account. Days are UTC calendar days. It reads one provider's usage:
+// the events of the harness it signs in (the store asks once per provider).
+func (q *Queries) AgentAccountUsageSince(ctx context.Context, arg AgentAccountUsageSinceParams) ([]AgentAccountUsageSinceRow, error) {
+	rows, err := q.db.QueryContext(ctx, agentAccountUsageSince, arg.Provider, arg.Since, arg.Harness)
 	if err != nil {
 		return nil, err
 	}
@@ -151,18 +158,18 @@ SET usage_limit_auto_resume = 0, usage_limit_resume_error = ''
 WHERE handled_by_session_id = ?1 AND usage_limit_auto_resume = 1
   AND EXISTS (
       SELECT 1 FROM sessions s WHERE s.id = conversation_turns.handled_by_session_id
-        AND CASE s.harness WHEN 'claude-code' THEN 'claude' WHEN 'codex' THEN 'codex' ELSE '' END = CAST(?2 AS TEXT)
+        AND s.harness = ?2
   )
 `
 
 type CancelSessionTurnAutoResumeParams struct {
 	SessionID domain.SessionID
-	Provider  string
+	Harness   domain.AgentHarness
 }
 
 // Account changes invalidate only this session's active provider's pending work.
 func (q *Queries) CancelSessionTurnAutoResume(ctx context.Context, arg CancelSessionTurnAutoResumeParams) error {
-	_, err := q.db.ExecContext(ctx, cancelSessionTurnAutoResume, arg.SessionID, arg.Provider)
+	_, err := q.db.ExecContext(ctx, cancelSessionTurnAutoResume, arg.SessionID, arg.Harness)
 	return err
 }
 
@@ -359,12 +366,12 @@ const sessionAgentAccountChangedSince = `-- name: SessionAgentAccountChangedSinc
 SELECT EXISTS (
     SELECT 1 FROM sessions s
     JOIN session_agent_accounts source ON source.session_id = s.id
-      AND source.provider = CASE s.harness WHEN 'claude-code' THEN 'claude' WHEN 'codex' THEN 'codex' ELSE '' END
-    WHERE s.id = ?1
+      AND source.provider = ?1
+    WHERE s.id = ?2 AND s.harness = ?3
       AND source.bound_at = (
           SELECT MAX(a.bound_at) FROM session_agent_accounts a
           WHERE a.session_id = s.id AND a.provider = source.provider
-            AND a.bound_at <= ?2
+            AND a.bound_at <= ?4
       )
       AND source.account_id <> (
           SELECT a.account_id FROM session_agent_accounts a
@@ -375,13 +382,22 @@ SELECT EXISTS (
 `
 
 type SessionAgentAccountChangedSinceParams struct {
+	Provider    string
 	SessionID   domain.SessionID
+	Harness     domain.AgentHarness
 	RequestedAt time.Time
 }
 
 // Only a known source-time binding can prove that a turn used another account.
+// harness and provider are one account provider and the harness it signs in;
+// the store asks once per provider, so the mapping lives only in Go.
 func (q *Queries) SessionAgentAccountChangedSince(ctx context.Context, arg SessionAgentAccountChangedSinceParams) (bool, error) {
-	row := q.db.QueryRowContext(ctx, sessionAgentAccountChangedSince, arg.SessionID, arg.RequestedAt)
+	row := q.db.QueryRowContext(ctx, sessionAgentAccountChangedSince,
+		arg.Provider,
+		arg.SessionID,
+		arg.Harness,
+		arg.RequestedAt,
+	)
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
@@ -392,14 +408,14 @@ SELECT
     CAST(COALESCE(
         (SELECT a.account_id FROM session_agent_accounts a
          WHERE a.session_id = b.session_id
-           AND a.provider = CASE b.harness WHEN 'claude-code' THEN 'claude' ELSE 'codex' END
+           AND a.provider = ?1
            AND a.bound_at <= e.created_at
          ORDER BY a.bound_at DESC LIMIT 1),
         (SELECT a.account_id FROM session_agent_accounts a
          WHERE a.session_id = b.session_id
-           AND a.provider = CASE b.harness WHEN 'claude-code' THEN 'claude' ELSE 'codex' END
+           AND a.provider = ?1
          ORDER BY a.bound_at ASC LIMIT 1),
-        'device-' || CASE b.harness WHEN 'claude-code' THEN 'claude' ELSE 'codex' END
+        'device-' || CAST(?1 AS TEXT)
     ) AS TEXT) AS account_id,
     CAST(substr(e.created_at, 1, 10) AS TEXT) AS day,
     e.model_id,
@@ -409,16 +425,18 @@ SELECT
     CAST(COALESCE(SUM(e.estimated_cost_nanos), 0) AS INTEGER) AS estimated_cost_nanos
 FROM model_usage_events e
 JOIN usage_bindings b ON b.id = e.binding_id
-WHERE b.session_id = ?1
-  AND e.created_at >= ?2
-  AND b.harness IN ('claude-code', 'codex')
+WHERE b.session_id = ?2
+  AND e.created_at >= ?3
+  AND b.harness = ?4
 GROUP BY 1, 2, 3
 ORDER BY 2, 1, 3
 `
 
 type SessionAgentAccountUsageSinceParams struct {
+	Provider  string
 	SessionID domain.SessionID
 	Since     sql.NullTime
+	Harness   domain.AgentHarness
 }
 
 type SessionAgentAccountUsageSinceRow struct {
@@ -437,7 +455,12 @@ type SessionAgentAccountUsageSinceRow struct {
 // holds the writer, reach the events through the usage_bindings session index
 // instead of reading every usage event.
 func (q *Queries) SessionAgentAccountUsageSince(ctx context.Context, arg SessionAgentAccountUsageSinceParams) ([]SessionAgentAccountUsageSinceRow, error) {
-	rows, err := q.db.QueryContext(ctx, sessionAgentAccountUsageSince, arg.SessionID, arg.Since)
+	rows, err := q.db.QueryContext(ctx, sessionAgentAccountUsageSince,
+		arg.Provider,
+		arg.SessionID,
+		arg.Since,
+		arg.Harness,
+	)
 	if err != nil {
 		return nil, err
 	}

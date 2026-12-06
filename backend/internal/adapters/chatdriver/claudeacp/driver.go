@@ -106,6 +106,7 @@ func New(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) ports.Cha
 		AsyncTasks:            true,
 		StopBackgroundTask:    claudeStopBackgroundTask,
 		BackgroundTaskOutput:  claudeBackgroundTaskOutput,
+		MCPSignIn:             claudeMCPSignIn,
 		HistoryNotice:         claudeTranscriptNotice,
 		// claude-agent-acp keeps one TaskCreate/TaskUpdate list for the session
 		// and re-sends it at the start of every prompt while a task is unfinished.
@@ -121,6 +122,7 @@ func New(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) ports.Cha
 			ports.ChatCapabilityDiffs:        true,
 			ports.ChatCapabilityPlans:        true,
 			ports.ChatCapabilityCompaction:   true,
+			ports.ChatCapabilityMCPSignIn:    true,
 		},
 		Probe: func(ctx context.Context) error {
 			if _, err := resolveRuntime(ctx); err != nil {
@@ -526,7 +528,7 @@ func claudeSessionMeta(cfg acpdriver.LaunchConfig) map[string]any {
 	// a finished background task. AO has no turn for those, so the SDK's own
 	// running/idle report is the only sign that the agent is working.
 	claudeCode := map[string]any{
-		"emitRawSDKMessages": []map[string]string{{"type": "system", "subtype": "session_state_changed"}},
+		"emitRawSDKMessages": []map[string]string{{"type": "system", "subtype": "session_state_changed"}, {"type": "system", "subtype": "init"}},
 	}
 	meta["claudeCode"] = claudeCode
 	// Also per session, so a choice made after the adapter started still applies.
