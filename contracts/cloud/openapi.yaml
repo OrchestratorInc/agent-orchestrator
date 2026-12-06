@@ -635,6 +635,66 @@ paths:
                 $ref: "#/components/schemas/ArtifactShareFileUploaded"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/me/artifact-shares/uploads/files/attach:
+    post:
+      operationId: attachArtifactShareFiles
+      tags: [Artifacts]
+      description: >-
+        Attaches a batch of a page's finished files, by the fileTokens
+        completeArtifactShareFileUpload answered, to the page's upload, to be
+        published together when it is finalized with stagedFiles. A page may
+        use any number of files; one request attaches at most 1,000 (400
+        artifact_share_too_many_files). Attaching a path again replaces the
+        file attached there, so a batch may be sent again. 400
+        artifact_share_upload_invalid for an upload token that is not this
+        user's page upload or has expired, or a fileToken that is not one of
+        this upload's link. Present when ArtifactShareList.pageFileBatches is
+        true; a control plane that predates it answers 404.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ArtifactShareAttachFilesInput"
+      responses:
+        "200":
+          description: The files attached.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ArtifactShareAttachedFiles"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/me/artifact-shares/uploads/files/keep:
+    post:
+      operationId: keepArtifactShareFiles
+      tags: [Artifacts]
+      description: >-
+        Attaches to a republish, as attachArtifactShareFiles does, the files
+        the link already serves unchanged: at the same path, with the same
+        size and SHA-256. They are not uploaded again and do not count
+        against the hourly allowance. Answers the paths kept; the client
+        uploads and attaches the rest. Only an update of an active link
+        (createArtifactShareUpload with shareId) keeps anything. When another
+        publish replaces a kept file before this one is finalized,
+        finalizeArtifactShare answers 409 artifact_share_upload_gone and the
+        client publishes again without keeping. At most 1,000 files per
+        request. Present when ArtifactShareList.pageFileBatches is true.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ArtifactShareKeepFilesInput"
+      responses:
+        "200":
+          description: The files kept.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ArtifactShareKeptFiles"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/me/artifact-shares/finalize:
     post:
       operationId: finalizeArtifactShare
@@ -649,8 +709,10 @@ paths:
         cancelled or expired (start again); 400 artifact_share_upload_invalid
         for a token that is not this user's or has expired, or a fileToken
         that is not one of this upload's link; 400
-        artifact_share_too_many_files for more than 200 files; 409
-        artifact_share_upload_gone when an included file's upload expired.
+        artifact_share_too_many_files for more than 1,000 files listed (attach
+        more with attachArtifactShareFiles and finalize with stagedFiles);
+        409 artifact_share_upload_gone when an included file's upload expired
+        or a kept file was replaced.
       requestBody:
         required: true
         content:
@@ -3161,6 +3223,39 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ArtifactSharePublishResult"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/artifacts/share/files:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+    post:
+      operationId: stageSessionArtifactShareFiles
+      tags: [Artifacts]
+      description: >-
+        Copies a batch of the files the HTML page at path uses, at most 1,000,
+        for the link the page will be shared to, as shareSessionArtifact
+        copies a files list, and stages them. The first batch answers a
+        stageToken naming that link (shareId, or the page's document);
+        every later batch and shareSessionArtifact send it. A file the link
+        already serves at the same path and version is kept, not copied.
+        Copies count against the caller's hourly allowance (429
+        artifact_share_rate_limited with Retry-After); kept files and files
+        left out do not. Errors are shareSessionArtifact's. Present when
+        ArtifactShareList.pageFileBatches is true.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SessionArtifactShareFilesInput"
+      responses:
+        "200":
+          description: The batch staged.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionArtifactShareFilesStaged"
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/pull-requests:
@@ -13098,6 +13193,14 @@ components:
             True when a publish may serve its HTML page at an entryPath under
             the link's root. Absent or false, a publish with entryPath is
             refused.
+        pageFileBatches:
+          type: boolean
+          description: >-
+            True when a link serves any number of files beside its page:
+            they are attached in batches (attachArtifactShareFiles,
+            keepArtifactShareFiles, stageSessionArtifactShareFiles) and
+            published with stagedFiles or stageToken. Absent or false, a
+            publish lists at most 200 files in one request.
     ArtifactShareUploadInput:
       type: object
       additionalProperties: false
@@ -13237,6 +13340,74 @@ components:
           minItems: 1
           items:
             $ref: "#/components/schemas/ArtifactShareCompletedPart"
+    ArtifactShareAttachFilesInput:
+      type: object
+      additionalProperties: false
+      required: [uploadToken, files]
+      properties:
+        uploadToken:
+          type: string
+          description: The page's upload, from createArtifactShareUpload.
+        files:
+          type: array
+          minItems: 1
+          maxItems: 1000
+          items:
+            type: object
+            additionalProperties: false
+            required: [fileToken]
+            properties:
+              fileToken:
+                type: string
+                description: From completeArtifactShareFileUpload; opaque.
+    ArtifactShareAttachedFiles:
+      type: object
+      additionalProperties: false
+      required: [attached]
+      properties:
+        attached:
+          type: integer
+          minimum: 0
+          description: How many files this request attached.
+    ArtifactShareKeepFilesInput:
+      type: object
+      additionalProperties: false
+      required: [uploadToken, files]
+      properties:
+        uploadToken:
+          type: string
+          description: The page's upload, from createArtifactShareUpload with shareId.
+        files:
+          type: array
+          minItems: 1
+          maxItems: 1000
+          items:
+            type: object
+            additionalProperties: false
+            required: [path, size, sha256]
+            properties:
+              path:
+                type: string
+                minLength: 1
+                maxLength: 1024
+                description: Where the link serves the file, as ArtifactShareFileUploadInput.path.
+              size:
+                type: integer
+                format: int64
+                minimum: 0
+              sha256:
+                type: string
+                pattern: "^[0-9a-f]{64}$"
+    ArtifactShareKeptFiles:
+      type: object
+      additionalProperties: false
+      required: [kept]
+      properties:
+        kept:
+          type: array
+          items:
+            type: string
+          description: The paths kept and attached; the rest are uploaded.
     ArtifactShareFinalizeInput:
       type: object
       additionalProperties: false
@@ -13265,7 +13436,7 @@ components:
             addArtifactShareGrants does.
         files:
           type: array
-          maxItems: 200
+          maxItems: 1000
           description: >-
             Every file the link serves beside its own from now on, each from
             completeArtifactShareFileUpload under this upload, at most one per
@@ -13282,12 +13453,19 @@ components:
               fileToken:
                 type: string
                 description: From completeArtifactShareFileUpload; opaque.
+        stagedFiles:
+          type: boolean
+          description: >-
+            In place of files: the link serves exactly the files attached to
+            this upload (attachArtifactShareFiles, keepArtifactShareFiles),
+            any number of them, none when none were. Sent with files, 400
+            invalid_request.
         entryPath:
           type: string
           minLength: 1
           maxLength: 1024
           description: >-
-            With files, where the link serves its HTML page under its root,
+            With files or stagedFiles, where the link serves its HTML page under its root,
             when not at the root: a path as an included file's is, at most
             1,024 bytes of UTF-8, naming an HTML page, at which no included
             file is served. A page that uses files from beside its own folder
@@ -13371,21 +13549,70 @@ components:
             addArtifactShareGrants does.
         files:
           type: array
-          maxItems: 200
+          maxItems: 1000
           description: >-
             The files the HTML page at path uses, to serve beside it. An empty
             list leaves the link no files; absent, an active link keeps the
-            files it has.
+            files it has. A page with more files stages them with
+            stageSessionArtifactShareFiles and sends stageToken instead.
           items:
             $ref: "#/components/schemas/SessionArtifactShareFile"
+        stageToken:
+          type: string
+          description: >-
+            In place of files: the link serves exactly the files staged under
+            this token (stageSessionArtifactShareFiles), any number of them,
+            and is the link the token was staged for. Sent with files, 400
+            invalid_request; a token not this caller's, page's or unexpired,
+            400 artifact_share_upload_invalid.
         entryPath:
           type: string
           minLength: 1
           maxLength: 1024
           description: >-
-            With files, where the link serves its HTML page under its root,
+            With files or stageToken, where the link serves its HTML page under its root,
             as ArtifactShareFinalizeInput.entryPath is, at most 1,024 bytes
             of UTF-8. Refused with 400 artifact_share_entry_invalid otherwise.
+    SessionArtifactShareFilesInput:
+      type: object
+      additionalProperties: false
+      required: [path, sha256, files]
+      properties:
+        path:
+          type: string
+          minLength: 1
+          description: The page's path in the session's artifact directory, as SessionArtifact.path.
+        sha256:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+          description: The page's SessionArtifact.sha256, as shareSessionArtifact takes it.
+        shareId:
+          type: string
+          format: uuid
+          description: On the first batch, the active link the page will be shared to, as shareSessionArtifact takes it.
+        stageToken:
+          type: string
+          description: On every batch but the first, the stageToken the first answered.
+        files:
+          type: array
+          minItems: 1
+          maxItems: 1000
+          items:
+            $ref: "#/components/schemas/SessionArtifactShareFile"
+    SessionArtifactShareFilesStaged:
+      type: object
+      additionalProperties: false
+      required: [stageToken, expiresAt, pageFiles]
+      properties:
+        stageToken:
+          type: string
+          description: Sent with every later batch and with shareSessionArtifact; opaque.
+        expiresAt:
+          type: string
+          format: date-time
+          description: When the staged files can no longer be shared.
+        pageFiles:
+          $ref: "#/components/schemas/SessionArtifactSharePageFiles"
     SessionArtifactShareFile:
       type: object
       additionalProperties: false
