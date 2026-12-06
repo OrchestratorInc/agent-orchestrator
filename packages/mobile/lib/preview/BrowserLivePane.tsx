@@ -117,6 +117,16 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 	// frame loads behind the one on screen and takes over once it has loaded
 	// (the device viewer's fix, see frameLayers.ts).
 	const [frameLayers, setFrameLayers] = useState<FrameLayers>(emptyFrameLayers);
+	const layersRef = useRef<FrameLayers>(emptyFrameLayers);
+	const showLayers = useCallback((next: FrameLayers) => {
+		layersRef.current = next;
+		setFrameLayers(next);
+	}, []);
+	// Which connection drew each layer's frame. Taps only go to the page once a
+	// frame from the connection running now is on screen: until then the image
+	// is the last connection's, and the page under it may have moved.
+	const connection = useRef(0);
+	const layerConnection = useRef<[number, number]>([-1, -1]);
 	// Whether the frame on screen came from the stream that is running now. The
 	// last stream's frame stays up through a reconnect so the page doesn't blank,
 	// but the desktop page may have moved meanwhile: a tap on it could land on
@@ -143,12 +153,13 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 		if (frameSession.current === sessionID) return;
 		frameSession.current = sessionID;
 		setFrameURI(undefined);
-		setFrameLayers(emptyFrameLayers);
-	}, [sessionID]);
+		showLayers(emptyFrameLayers);
+	}, [sessionID, showLayers]);
 
 	useEffect(() => {
 		setPage(null);
 		setFrameIsLive(false);
+		connection.current++;
 		if (!localConfig && !transport) {
 			if (away === "reconnecting") {
 				setStatus("connecting");
@@ -189,7 +200,10 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 				}
 				// A new connection's frame is the only one a tap may land on: the
 				// image on screen came from the last one, and the page may have moved.
-				if (next === "connecting" || next === "reconnecting") setFrameIsLive(false);
+				if (next === "connecting" || next === "reconnecting") {
+					setFrameIsLive(false);
+					connection.current++;
+				}
 				if (next === "open") {
 					setError(undefined);
 					// A refused command leaves the stream open: say why, and keep the page up.
@@ -218,8 +232,15 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 					setFrameCrop(frame.crop);
 					const uri = browserJPEGDataURI(frame.jpeg);
 					setFrameURI(uri);
-					setFrameLayers((current) => withFrame(current, uri));
-					setFrameIsLive(true);
+					const current = layersRef.current;
+					const next = withFrame(current, uri);
+					const layer = next.uris[0] === uri ? 0 : 1;
+					layerConnection.current[layer] = connection.current;
+					showLayers(next);
+					// Nothing else on screen, or this very image already in front:
+					// what shows is this connection's frame. Otherwise it goes live
+					// when its layer has loaded and come to the front.
+					if (current.uris[current.front] === null || current.uris[current.front] === uri) setFrameIsLive(true);
 				} catch {
 					setStatus("error");
 					setError("This mobile build couldn't display the browser frame.");
@@ -433,7 +454,10 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 									key={layer}
 									source={{ uri }}
 									fadeDuration={0}
-									onLoad={() => setFrameLayers((current) => frameLoaded(current, layer))}
+									onLoad={() => {
+										showLayers(frameLoaded(layersRef.current, layer));
+										if (layerConnection.current[layer] === connection.current) setFrameIsLive(true);
+									}}
 									resizeMode={frameCrop ? "stretch" : "contain"}
 									style={frameCrop ? croppedImageStyle(frameRect, frameCrop) : styles.frameImage}
 								/> : null;

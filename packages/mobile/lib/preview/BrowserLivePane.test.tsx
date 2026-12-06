@@ -462,6 +462,31 @@ describe("live browser gestures", () => {
 		expect(gesture("pan").enabled).toBe(true);
 	});
 
+	it("after a reconnect, takes no taps until the new connection's own frame is on screen", async () => {
+		await render();
+		await open();
+		await act(async () => { client().handlers.onFrame({ sequence: 1n, capturedAtMs: 1n, width: 1280, height: 800, jpeg: Uint8Array.from([0xff, 0xd8, 0x01]).buffer }); });
+		const oldLayer = nodes("Image")[0];
+		await act(async () => { oldLayer.props.onLoad?.({}); });
+		expect(gesture("tap").enabled).toBe(true);
+		fixtures.config = null;
+		await act(async () => { screen.update(<BrowserLivePane sessionID="session-1" onTitle={onTitle} headerItem={headerItem} />); });
+		fixtures.config = { host: "desktop.local", httpPort: "3011", muxPort: "3011", password: "test" };
+		await act(async () => { screen.update(<BrowserLivePane sessionID="session-1" onTitle={onTitle} headerItem={headerItem} />); });
+		await open();
+		// The desktop page moved meanwhile: the new connection's frame differs.
+		await act(async () => { client().handlers.onFrame({ sequence: 1n, capturedAtMs: 1n, width: 1280, height: 800, jpeg: Uint8Array.from([0xff, 0xd8, 0x02]).buffer }); });
+		// Still showing the old image while the new one decodes behind it.
+		expect(gesture("tap").enabled).toBe(false);
+		// A late load of the old connection's layer doesn't count.
+		const stale = nodes("Image").find((image) => image.props.source.uri === oldLayer.props.source.uri)!;
+		await act(async () => { stale.props.onLoad?.({}); });
+		expect(gesture("tap").enabled).toBe(false);
+		const fresh = nodes("Image").find((image) => image.props.source.uri !== oldLayer.props.source.uri)!;
+		await act(async () => { fresh.props.onLoad?.({}); });
+		expect(gesture("tap").enabled).toBe(true);
+	});
+
 	it("clicks the page where a tap lands, and ignores the letterbox", async () => {
 		await render();
 		await open();
