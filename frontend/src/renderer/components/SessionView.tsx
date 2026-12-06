@@ -82,6 +82,7 @@ import { CHAT_EVENTS_SAFETY_POLL_MS, CloudSessionChatSurface } from "./chat/Clou
 import { useCloudOpening } from "../lib/cloud-opening";
 import { ReviewerChatSurface } from "./chat/ReviewerChatSurface";
 import { CloudReviewerChatSurface } from "./chat/CloudReviewerChatSurface";
+import { isShellSweeping, onShellSweepEnd } from "../lib/shell-sweep";
 import { SessionInspectorRail, initialInspectorSize, inspectorSizing, sizingGeometryEqual, INSPECTOR_SPRING_MS, INSPECTOR_SPRING_EASING, type InspectorSizing } from "./SessionInspectorRail";
 import { SessionFileExplorer } from "./SessionFileExplorer";
 import { CloudSuggestionSessionBanner } from "./cloud-suggestions/CloudSuggestionSessionBanner";
@@ -327,6 +328,7 @@ function SessionInspectorRailHost({
 	restoreMinWidth,
 	sizing,
 	splitRef,
+	splitWidthRef,
 	startTerminalLiveResize,
 	stopTerminalLiveResize,
 }: {
@@ -339,11 +341,15 @@ function SessionInspectorRailHost({
 	restoreMinWidth?: number;
 	sizing: InspectorSizing;
 	splitRef: RefObject<HTMLDivElement | null>;
+	splitWidthRef?: RefObject<number>;
 	startTerminalLiveResize: (labelMode: "compact" | "expanded", topbarLabelMode: "compact" | "expanded") => void;
 	stopTerminalLiveResize: () => void;
 }) {
 	const isOpen = useUiStore((state) => inspectorIsOpen(state.inspectorSessions, uiSessionId));
 	const [settledClosed, setSettledClosed] = useState(!isOpen);
+	// Clear settledClosed during render on open so SessionInspector un-hides in
+	// the same commit instead of triggering a second render inside useEffect.
+	if (isOpen && settledClosed) setSettledClosed(false);
 	const panelVisible = isOpen || !settledClosed;
 	const motionReadyRef = useRef<string | null>(null);
 	const handleCloseAnimationComplete = useCallback(() => {
@@ -358,7 +364,7 @@ function SessionInspectorRailHost({
 	}, [isOpen, uiSessionId, stopTerminalLiveResize, onRestoreSessionLayout]);
 	useEffect(() => {
 		if (motionReadyRef.current !== uiSessionId) return;
-		const groupWidth = splitRef.current?.clientWidth || window.innerWidth;
+		const groupWidth = (splitWidthRef?.current || splitRef.current?.clientWidth) || window.innerWidth;
 		if (isOpen) {
 			setSettledClosed(false);
 			const availableWidth = Math.max(0, groupWidth - INSPECTOR_SEPARATOR_RESERVE_PX);
@@ -3212,22 +3218,48 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		setQuickDetailsArchiveOpen(false);
 	}, [uiSessionId]);
 
+	const splitWidthRef = useRef(0);
 	const [canDockQuickDetails, setCanDockQuickDetails] = useState(() =>
 		typeof window !== "undefined" ? window.innerWidth >= QUICK_DETAILS_DOCK_MIN_WIDTH_PX + 240 : true,
 	);
 	useEffect(() => {
 		const split = sessionSplitRef.current;
 		if (!split) return;
-		const update = () => {
-			const width = split.clientWidth;
-			if (width > 0) setCanDockQuickDetails(width >= QUICK_DETAILS_DOCK_MIN_WIDTH_PX);
+		const applyWidth = (width: number) => {
+			if (width > 0) {
+				splitWidthRef.current = width;
+				setCanDockQuickDetails(width >= QUICK_DETAILS_DOCK_MIN_WIDTH_PX);
+			}
 		};
+		const update = () => applyWidth(split.clientWidth);
 		update();
 		if (typeof ResizeObserver === "undefined") return;
-		const observer = new ResizeObserver(update);
+		let cancelSweepEnd: (() => void) | undefined;
+		const observer = new ResizeObserver((entries) => {
+			if (isShellSweeping()) {
+				cancelSweepEnd?.();
+				cancelSweepEnd = onShellSweepEnd(update);
+				return;
+			}
+			const width = entries[0]?.contentRect.width ?? split.clientWidth;
+			applyWidth(width);
+		});
 		observer.observe(split);
-		return () => observer.disconnect();
+		return () => {
+			cancelSweepEnd?.();
+			observer.disconnect();
+		};
 	}, [hasInspector]);
+	// Signal `.center-panel-surface` that this session view clips its own rounded
+	// body below the topbar via GPU `border-radius` + `overflow: clip`, so CSS
+	// can skip the full-viewport 7-gradient `-webkit-mask`. Only while this view
+	// is actually visible (not covered by Settings or a starting chat).
+	useLayoutEffect(() => {
+		const surface = sessionSplitRef.current?.closest(".center-panel-surface");
+		if (!surface || !mainViewVisible) return;
+		surface.setAttribute("data-native-rounded-body", "");
+		return () => surface.removeAttribute("data-native-rounded-body");
+	}, [mainViewVisible]);
 	const modularSidebar = useModularSidebarEnabled();
 	// A new chat hands over to this view with Quick Details already on, and the
 	// card (in the rail, which waits for the session's record) would appear all at
@@ -3581,6 +3613,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 							className="relative z-chrome flex h-toolbar w-full shrink-0 overflow-hidden"
 							data-testid="session-topbar-host"
 						/>
+						<div className="relative flex min-h-0 flex-1 flex-col overflow-hidden" data-slot="session-panel-body">
 						{/* Offers Orchestrator Cloud to a long local task on a low battery, and, in the
 						    terminal, to an orchestrator's worker plan (Chat draws that card in the chat). */}
 						{session && !session.cloud && !hostId ? <CloudSuggestionSessionBanner sessionId={session.id} terminal={session.mode !== "chat"} /> : null}
@@ -3941,6 +3974,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 							{interfaceUi.notice}
 						</div>
 						</div>
+						</div>
 					</div>
 				</div>
 				{hasInspector ? (
@@ -3982,6 +4016,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 						}
 						sizing={sizing}
 						splitRef={sessionSplitRef}
+						splitWidthRef={splitWidthRef}
 						startTerminalLiveResize={startTerminalLiveResize}
 						stopTerminalLiveResize={stopTerminalLiveResize}
 					>

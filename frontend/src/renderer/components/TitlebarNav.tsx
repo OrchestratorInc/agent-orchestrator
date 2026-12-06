@@ -1,9 +1,11 @@
-import { motion, useReducedMotion } from "motion/react";
+import { useReducedMotion } from "motion/react";
 import { useCanGoBack, useRouter } from "@tanstack/react-router";
 import { ArrowLeft, ArrowRight, PanelLeft } from "@/components/app-icons";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { shellPanelTransition } from "@/lib/motion-spring";
+import { SHELL_SPRING, stepSpring, type SpringState } from "../lib/motion";
+import { SHELL_PANEL_SPRING } from "@/lib/motion-spring";
+import { isShellSweeping, onShellSweepEnd } from "../lib/shell-sweep";
 import { newDesktopUiEnabled } from "../lib/new-desktop-ui";
 import { isLinuxPlatform, isMacPlatform } from "../lib/platform";
 import { sidebarIsVisible, useUiStore } from "../stores/ui-store";
@@ -114,7 +116,95 @@ export function TitlebarNav({
   // collapsed, the arrows take its place.
   const arrowsVisible = !showBrand;
   const prefersReducedMotion = useReducedMotion();
-  const transition = prefersReducedMotion ? { duration: 0 } : shellPanelTransition(newDesktopUi);
+
+  const brandSlotRef = useRef<HTMLDivElement>(null);
+  const historySlotRef = useRef<HTMLDivElement>(null);
+  const swapSpringRef = useRef<SpringState | null>(null);
+  const prevShowBrandRef = useRef(showBrand);
+  // Drive the brand <-> history width/opacity swap on the exact same spring as
+  // the sidebar without Framer Motion's per-frame `width: "auto"` measurements.
+  useLayoutEffect(() => {
+    const prev = prevShowBrandRef.current;
+    prevShowBrandRef.current = showBrand;
+    const brandSlot = brandSlotRef.current;
+    const historySlot = historySlotRef.current;
+    if (!brandSlot || !historySlot) return;
+
+    const applySettled = () => {
+      brandSlot.style.width = showBrand ? "auto" : "0px";
+      brandSlot.style.opacity = showBrand ? "1" : "0";
+      historySlot.style.width = arrowsVisible ? "auto" : "0px";
+      historySlot.style.opacity = arrowsVisible ? "1" : "0";
+    };
+
+    if (prefersReducedMotion || prev === showBrand) {
+      swapSpringRef.current = null;
+      applySettled();
+      return;
+    }
+
+    const brandW = brandSlot.scrollWidth;
+    const historyW = historySlot.scrollWidth;
+    if (brandW <= 0 && historyW <= 0) {
+      swapSpringRef.current = null;
+      applySettled();
+      return;
+    }
+
+    const SPAN = 200;
+    const target = showBrand ? SPAN : 0;
+    if (!swapSpringRef.current) {
+      swapSpringRef.current = { x: showBrand ? 0 : SPAN, v: 0 };
+    }
+    const spring = swapSpringRef.current;
+    const springConfig = newDesktopUi ? SHELL_SPRING : SHELL_PANEL_SPRING;
+
+    let lastBrandPx = -1;
+    let lastHistPx = -1;
+    let lastBrandOp = "";
+    let lastHistOp = "";
+    const applyFrame = () => {
+      const frac = Math.max(0, Math.min(1, spring.x / SPAN));
+      const nextBrandPx = Math.round(brandW * frac);
+      const nextHistPx = Math.round(historyW * (1 - frac));
+      const nextBrandOp = (Math.round(frac * 100) / 100).toString();
+      const nextHistOp = (Math.round((1 - frac) * 100) / 100).toString();
+      if (nextBrandPx !== lastBrandPx) {
+        brandSlot.style.width = `${nextBrandPx}px`;
+        lastBrandPx = nextBrandPx;
+      }
+      if (nextBrandOp !== lastBrandOp) {
+        brandSlot.style.opacity = nextBrandOp;
+        lastBrandOp = nextBrandOp;
+      }
+      if (nextHistPx !== lastHistPx) {
+        historySlot.style.width = `${nextHistPx}px`;
+        lastHistPx = nextHistPx;
+      }
+      if (nextHistOp !== lastHistOp) {
+        historySlot.style.opacity = nextHistOp;
+        lastHistOp = nextHistOp;
+      }
+    };
+    applyFrame();
+
+    let frame = 0;
+    let last: number | null = null;
+    const tick = (now: number) => {
+      const dt = last === null ? 1 / 60 : (now - last) / 1000;
+      last = now;
+      const landed = stepSpring(spring, target, dt, springConfig);
+      if (landed) {
+        swapSpringRef.current = null;
+        applySettled();
+        return;
+      }
+      applyFrame();
+      frame = window.requestAnimationFrame(tick);
+    };
+    frame = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(frame);
+  }, [arrowsVisible, newDesktopUi, prefersReducedMotion, showBrand]);
 
   // The brand sits in this fixed row, not inside the sidebar, so it does not
   // shrink when a small window caps the sidebar narrower than the label. Cap it
@@ -134,14 +224,25 @@ export function TitlebarNav({
       setBrandMaxWidth(Math.max(24, Math.floor(available)));
     };
     // Interface v2 lets the observer's report on attach do the first fit, so
-    // there is no forced layout inside the toggle's task.
+    // there is no forced layout inside the toggle's task. Skip mid-sweep ticks
+    // and re-fit once the sweep lands.
     if (!newDesktopUi) fit();
-    const observer = new ResizeObserver(fit);
+    let cancelSweepEnd: (() => void) | undefined;
+    const onResize = () => {
+      if (isShellSweeping()) {
+        cancelSweepEnd?.();
+        cancelSweepEnd = onShellSweepEnd(fit);
+        return;
+      }
+      fit();
+    };
+    const observer = new ResizeObserver(onResize);
     observer.observe(sidebar);
-    window.addEventListener("resize", fit);
+    window.addEventListener("resize", onResize);
     return () => {
+      cancelSweepEnd?.();
       observer.disconnect();
-      window.removeEventListener("resize", fit);
+      window.removeEventListener("resize", onResize);
     };
   }, [showBrand, newDesktopUi]);
 
@@ -165,14 +266,12 @@ export function TitlebarNav({
           The hidden side collapses to width 0 and is inert, so it never leaves an
           invisible no-drag hole in the window-drag region. */}
       <div className="flex items-center">
-        <motion.div
-          animate={{ width: showBrand ? "auto" : 0, opacity: showBrand ? 1 : 0 }}
+        <div
           aria-hidden={showBrand ? undefined : true}
           className="overflow-hidden"
           data-slot="titlebar-brand"
-          initial={false}
           inert={!showBrand}
-          transition={transition}
+          ref={brandSlotRef}
         >
           {/* Not a button on purpose. Only the label opts out of window drag (for
               the build-info tooltip); the rest of the row stays draggable. */}
@@ -191,15 +290,13 @@ export function TitlebarNav({
               </span>
             </BuildInfoTooltip>
           </span>
-        </motion.div>
-        <motion.div
-          animate={{ width: arrowsVisible ? "auto" : 0, opacity: arrowsVisible ? 1 : 0 }}
+        </div>
+        <div
           aria-hidden={arrowsVisible ? undefined : true}
           className="overflow-hidden"
           data-slot="titlebar-history"
-          initial={false}
           inert={!arrowsVisible}
-          transition={transition}
+          ref={historySlotRef}
         >
           <div className="flex items-center gap-1">
             <TitlebarButton
@@ -219,7 +316,7 @@ export function TitlebarNav({
               <ArrowRight className="size-icon-lg" aria-hidden="true" />
             </TitlebarButton>
           </div>
-        </motion.div>
+        </div>
       </div>
     </nav>
   );

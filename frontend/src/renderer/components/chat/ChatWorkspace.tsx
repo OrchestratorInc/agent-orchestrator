@@ -220,6 +220,7 @@ import { HumanMessageEditor } from "./HumanMessageEditor";
 import { ChatLinkProvider } from "./ChatMarkdown";
 import { admitArrivals, ChatEntrance, createChatEntranceGate } from "./chat-entrance";
 import { notRendered, pageHidden } from "../../lib/page-hidden";
+import { isShellSweeping, onShellSweepEnd } from "../../lib/shell-sweep";
 import { ChatImageSourceProvider } from "./chat-image-source";
 import type { AgentSwitchProps } from "./AgentSwitchPicker";
 import type { ComposerPromptSuggestion } from "./ComposerEditor";
@@ -4639,12 +4640,24 @@ export function Timeline({
 		setCrowded(crowdsText());
 		const node = scroller.current;
 		if (!minimapEnabled || !node || typeof ResizeObserver === "undefined") return;
-		const observer = new ResizeObserver(() => {
+		let cancelSweepEnd: (() => void) | undefined;
+		const syncCrowded = () => {
 			const crowded = crowdsText();
 			if (crowded !== minimapCrowdedRef.current) setCrowded(crowded);
+		};
+		const observer = new ResizeObserver(() => {
+			if (isShellSweeping()) {
+				cancelSweepEnd?.();
+				cancelSweepEnd = onShellSweepEnd(syncCrowded);
+				return;
+			}
+			syncCrowded();
 		});
 		observer.observe(node);
-		return () => observer.disconnect();
+		return () => {
+			cancelSweepEnd?.();
+			observer.disconnect();
+		};
 	}, [minimapEnabled, minimapSide]);
 	// The chat works these out once, for its login band too. A page find jumped to
 	// brings turns of its own, and a side chat passes none: then they are worked out here.
@@ -6104,7 +6117,8 @@ export function Timeline({
 		hiddenAway.current = false;
 		syncScrollLayout();
 		if (typeof ResizeObserver === "undefined") return;
-		const observer = new ResizeObserver(() => {
+		let cancelSweepEnd: (() => void) | undefined;
+		const runResize = () => {
 			const node = scroller.current;
 			if (node && notRendered(node)) {
 				hiddenAway.current = true;
@@ -6121,10 +6135,21 @@ export function Timeline({
 			captureViewportResize(virtualizer);
 			onContentResize.current();
 			loadOlderToFill();
+		};
+		const observer = new ResizeObserver(() => {
+			if (isShellSweeping()) {
+				cancelSweepEnd?.();
+				cancelSweepEnd = onShellSweepEnd(runResize);
+				return;
+			}
+			runResize();
 		});
 		if (scroller.current) observer.observe(scroller.current);
 		if (scrollContent.current) observer.observe(scrollContent.current, { box: "border-box" });
-		return () => observer.disconnect();
+		return () => {
+			cancelSweepEnd?.();
+			observer.disconnect();
+		};
 	}, [groups.length, captureViewportResize, virtualizer, loadOlderToFill]);
 
 	// Opening a mention lands on its message, before the first paint when the
@@ -9522,11 +9547,22 @@ function WelcomeStack({ heading, pageHeading, lead, showPrompts = true, promptsO
 			onRoom((leadBox?.offsetHeight ?? 0) + heading.offsetHeight + (Number.parseFloat(getComputedStyle(heading).marginBottom) || 0) + ghostHeight);
 		};
 		measure();
-		const observer = new ResizeObserver(measure);
+		let cancelSweepEnd: (() => void) | undefined;
+		const observer = new ResizeObserver(() => {
+			if (isShellSweeping()) {
+				cancelSweepEnd?.();
+				cancelSweepEnd = onShellSweepEnd(measure);
+				return;
+			}
+			measure();
+		});
 		observer.observe(heading);
 		if (ghost) observer.observe(ghost);
 		if (leadBox) observer.observe(leadBox);
-		return () => observer.disconnect();
+		return () => {
+			cancelSweepEnd?.();
+			observer.disconnect();
+		};
 	}, [hasLead, onRoom, showPrompts]);
 	const chips = (onClick?: (text: string) => void) => prompts.map(({ prompt, chip, icon: Icon }) => (
 		<li key={prompt}>
