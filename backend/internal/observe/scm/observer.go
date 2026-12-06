@@ -13,13 +13,16 @@ import (
 	"fmt"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe"
+	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -41,11 +44,15 @@ const (
 	DefaultPRMaxAge = 5 * time.Minute
 	// BatchSize is the maximum number of PRs in one provider batch fetch.
 	BatchSize = 25
-
-	// fallbackIdentityKey is the map key used when the observer falls back
-	// to the single-provider IdentityResolver path. It represents the
-	// unnamed identity that applies when no ScopedIdentityResolver is wired.
-	fallbackIdentityKey = ""
+	// DefaultLifecycleTimeout bounds a poll's open-PR lifecycle reactions.
+	// Reactions write into agent panes and chat hosts. Poll runs each session's
+	// reactions on its own goroutine and gives them all this one budget, so
+	// wedged sessions cost a poll one budget however many there are. A
+	// timed-out reaction takes the ordinary lifecycle-failure path: its hashes
+	// stay unacknowledged and the next poll retries it. It only cuts work that
+	// honors cancellation; a wake or a teardown runs on its own budget. Merged
+	// and closed PRs are exempt.
+	DefaultLifecycleTimeout = 30 * time.Second
 )
 
 // identityKey builds the cache key for a per-provider, per-host identity.
@@ -85,7 +92,11 @@ type Store interface {
 	ListWorkspaceRepos(ctx context.Context, projectID string) ([]domain.WorkspaceRepoRecord, error)
 	ListPRsBySession(ctx context.Context, sessionID domain.SessionID) ([]domain.PullRequest, error)
 	ListChecks(ctx context.Context, prURL string) ([]domain.PullRequestCheck, error)
+	// PRDetailsUpdatedAt returns the provider updatedAt the PR's stored
+	// details were read at; ok is false when they are due a read.
+	PRDetailsUpdatedAt(ctx context.Context, prURL string) (time.Time, bool, error)
 	WriteSCMObservation(ctx context.Context, pr domain.PullRequest, checks []domain.PullRequestCheck, reviews []domain.PullRequestReview, threads []domain.PullRequestReviewThread, comments []domain.PullRequestComment, reviewMode ports.ReviewWriteMode) error
+	RecordRepositoryRename(ctx context.Context, r domain.RepositoryRename) error
 }
 
 // Lifecycle is the provider-neutral lifecycle notification sink.
@@ -166,13 +177,18 @@ type Config struct {
 	Logger *slog.Logger
 	// CacheMax bounds each in-memory ETag/review cache. Zero uses DefaultCacheMax.
 	CacheMax int
-	// IdentityResolver resolves the active SCM account lazily. Nil preserves branch-based discovery.
-	IdentityResolver ports.SCMIdentityResolver
-	// ScopedIdentityResolver resolves the authenticated identity per provider key.
-	// When set, the observer resolves identities for all providers upfront in
-	// each poll and checks PR authors against the matching provider's identity.
-	// When nil, the observer falls back to IdentityResolver (single-provider).
+	// ScopedIdentityResolver resolves the active human account per provider and
+	// host. Without a matching identity, new automatic attachments are disabled;
+	// existing attachments continue to refresh and explicit claims still work.
 	ScopedIdentityResolver ports.ScopedIdentityResolver
+	// BranchStates refreshes sessions' local commit and push facts on this
+	// tick. Nil skips it.
+	BranchStates BranchStateReconciler
+}
+
+// BranchStateReconciler reads every live session's branch facts from git.
+type BranchStateReconciler interface {
+	ReconcileBranchStates(ctx context.Context) error
 }
 
 // ObserverCache stores provider ETags and review polling timestamps in memory.
@@ -242,10 +258,8 @@ type Observer struct {
 	logger *slog.Logger
 	// credentialsChecked records whether an optional provider credential gate ran.
 	credentialsChecked bool
-	// disabled is set after the credential gate reports unavailable credentials.
+	// disabled is set while the credential gate reports unavailable credentials.
 	disabled bool
-	// identityResolver is the explicitly wired source of the active SCM account.
-	identityResolver ports.SCMIdentityResolver
 	// scopedIdentityResolver resolves the authenticated identity per provider key.
 	scopedIdentityResolver ports.ScopedIdentityResolver
 	// rateLimitUntil records, per provider key, the time until which that
@@ -255,12 +269,35 @@ type Observer struct {
 	rateLimitUntil map[string]time.Time
 	// Cache holds bounded in-memory provider ETags and review poll timestamps.
 	Cache ObserverCache
+	// renames holds the repository renames already recorded, keyed
+	// host/old name. One entry per renamed scan repository.
+	renames map[string]string
+	// branchStates refreshes local branch facts on each tick.
+	branchStates BranchStateReconciler
+	// forceMu guards forcedReviews.
+	forceMu sync.Mutex
+	// forcedReviews holds PR URLs whose metadata and review threads the next
+	// poll fetches regardless of guards and review cadence. Each request is
+	// consumed by exactly one poll, whatever its outcome.
+	forcedReviews map[string]bool
+	// forcedSessions holds sessions whose open PRs the next poll fetches
+	// regardless of guards. Guarded by forceMu.
+	forcedSessions map[domain.SessionID]bool
+	// sessionRefreshArmed is true while a debounce timer is pending. Guarded by
+	// forceMu.
+	sessionRefreshArmed bool
+	// sessionRefreshDebounce coalesces a burst of session refresh requests.
+	sessionRefreshDebounce time.Duration
+	// trigger wakes the poll loop for a forced refresh.
+	trigger chan struct{}
+	// lifecycleTimeout bounds a poll's open-PR lifecycle notifications.
+	lifecycleTimeout time.Duration
 }
 
 // New constructs an Observer with default cadence/cache settings for zero
 // values in cfg.
 func New(provider Provider, store Store, lifecycle Lifecycle, cfg Config) *Observer {
-	o := &Observer{provider: provider, store: store, lifecycle: lifecycle, tick: cfg.Tick, reviewInterval: cfg.ReviewInterval, clock: cfg.Clock, logger: cfg.Logger, identityResolver: cfg.IdentityResolver, scopedIdentityResolver: cfg.ScopedIdentityResolver, Cache: newCache(cfg.CacheMax), rateLimitUntil: map[string]time.Time{}}
+	o := &Observer{provider: provider, store: store, lifecycle: lifecycle, tick: cfg.Tick, reviewInterval: cfg.ReviewInterval, clock: cfg.Clock, logger: cfg.Logger, scopedIdentityResolver: cfg.ScopedIdentityResolver, Cache: newCache(cfg.CacheMax), rateLimitUntil: map[string]time.Time{}, branchStates: cfg.BranchStates, lifecycleTimeout: DefaultLifecycleTimeout, forcedReviews: map[string]bool{}, forcedSessions: map[domain.SessionID]bool{}, sessionRefreshDebounce: 500 * time.Millisecond, trigger: make(chan struct{}, 1)}
 	if o.tick <= 0 {
 		o.tick = DefaultTickInterval
 	}
@@ -283,9 +320,9 @@ func New(provider Provider, store Store, lifecycle Lifecycle, cfg Config) *Obser
 // up front. That way the "scm observer disabled: provider credentials
 // unavailable" warning is emitted on a fresh daemon even if discoverSubjects
 // has no subjects yet (which would otherwise short-circuit Poll before
-// checkCredentials). checkCredentials is guarded by credentialsChecked, so the
-// wrap stays once-per-process; a transient error there simply defers the check
-// to the next tick.
+// checkCredentials). The wrapper runs once per process; a failed credential
+// verdict is retried by Poll when subjects become available, while a successful
+// verdict is cached.
 func (o *Observer) Start(ctx context.Context) <-chan struct{} {
 	var credentialGate sync.Once
 	poll := func(ctx context.Context) error {
@@ -296,7 +333,7 @@ func (o *Observer) Start(ctx context.Context) <-chan struct{} {
 		})
 		return o.Poll(ctx)
 	}
-	return observe.StartPollLoop(ctx, o.tick, poll, o.logger, "scm observer")
+	return observe.StartTriggeredPollLoop(ctx, o.tick, o.trigger, poll, o.logger, "scm observer")
 }
 
 type subject struct {
@@ -307,18 +344,14 @@ type subject struct {
 	hasPR   bool
 }
 
-// sessionRepo pairs a live session with a repo to scan and its branch for
-// per-repo branch-prefix discovery of new (including stacked) pull requests.
-// A session is scanned against its push origin plus every other remote in the
-// project checkout, so repo is the repo whose open-PR list is listed while
-// headRepo is the repo the session's head branch actually lives in (the push
-// origin). For same-repo PRs repo == headRepo; for a cross-fork PR (fork head,
-// upstream base) repo is the upstream base and headRepo is the fork origin.
+// Head names are scoped to repo's provider and host. Each base has a separate
+// set because overlapping workspace checkouts can have different push targets.
 type sessionRepo struct {
-	session  domain.SessionRecord
-	repo     ports.SCMRepo
-	headRepo ports.SCMRepo
-	branch   string
+	session   domain.SessionRecord
+	repo      ports.SCMRepo
+	headNames map[string]struct{}
+	branch    string
+	workspace bool
 }
 
 type repoGuardState struct {
@@ -350,14 +383,118 @@ type persistenceOptions struct {
 	preserveLocalReviewDecision bool
 }
 
+// RequestReviewRefresh asks the poll loop to fetch prURL's metadata and review
+// threads now, for a caller that just changed the PR on the provider (an AO
+// review submission). It does not wait: the refresh is one attempt through the
+// normal poll, its failures are logged there, and the regular cadence remains
+// the fallback.
+func (o *Observer) RequestReviewRefresh(prURL string) {
+	prURL = strings.TrimSpace(prURL)
+	if prURL == "" {
+		return
+	}
+	o.forceMu.Lock()
+	o.forcedReviews[prURL] = true
+	o.forceMu.Unlock()
+	select {
+	case o.trigger <- struct{}{}:
+	default:
+	}
+}
+
+// ReviewThreads re-reads obs's review threads from its provider. Lifecycle
+// calls it right before relaying review feedback, so a thread resolved after
+// the poll's snapshot is not relayed as unresolved.
+func (o *Observer) ReviewThreads(ctx context.Context, obs ports.SCMObservation) (ports.SCMReviewObservation, error) {
+	repo := ports.SCMRepo{Provider: obs.Provider, Host: obs.Host, Repo: obs.Repo, Owner: ownerOf(obs.Repo), Name: nameOf(obs.Repo)}
+	started := time.Now()
+	review, err := o.provider.FetchReviewThreads(ctx, ports.SCMPRRef{Repo: repo, Number: obs.PR.Number, URL: obs.PR.URL})
+	o.logProviderRequest("fetch_review_threads", repoFullName(repo), started, err)
+	return review, err
+}
+
+// RequestSessionRefresh asks the poll loop to re-fetch sessionID's open PRs
+// after a short debounce, for a local signal that they probably just changed
+// on the provider (the agent ran `gh pr merge`). It does not wait; the regular
+// cadence remains the fallback.
+func (o *Observer) RequestSessionRefresh(sessionID domain.SessionID) {
+	if sessionID == "" {
+		return
+	}
+	o.forceMu.Lock()
+	defer o.forceMu.Unlock()
+	o.forcedSessions[sessionID] = true
+	if o.sessionRefreshArmed {
+		return
+	}
+	o.sessionRefreshArmed = true
+	time.AfterFunc(o.sessionRefreshDebounce, func() {
+		o.forceMu.Lock()
+		o.sessionRefreshArmed = false
+		o.forceMu.Unlock()
+		select {
+		case o.trigger <- struct{}{}:
+		default:
+		}
+	})
+}
+
+// takeForcedSessions returns and clears the pending forced sessions.
+func (o *Observer) takeForcedSessions() map[domain.SessionID]bool {
+	o.forceMu.Lock()
+	defer o.forceMu.Unlock()
+	forced := o.forcedSessions
+	o.forcedSessions = map[domain.SessionID]bool{}
+	return forced
+}
+
+// takeForcedReviews returns and clears the pending forced refreshes.
+func (o *Observer) takeForcedReviews() map[string]bool {
+	o.forceMu.Lock()
+	defer o.forceMu.Unlock()
+	forced := o.forcedReviews
+	o.forcedReviews = map[string]bool{}
+	return forced
+}
+
+// forcedFor reports whether a forced refresh names this tracked PR.
+func forcedFor(forced map[string]bool, pr domain.PullRequest) bool {
+	return forced[pr.URL] || (pr.HTMLURL != "" && forced[pr.HTMLURL])
+}
+
 // Poll runs one synchronous SCM observation cycle.
-func (o *Observer) Poll(ctx context.Context) error {
+func (o *Observer) Poll(ctx context.Context) (pollErr error) {
+	pollStarted := time.Now()
+	o.logger.Debug("scm observer: poll started", "started_at", pollStarted.UTC())
+	defer func() {
+		completedAt := time.Now()
+		duration := completedAt.Sub(pollStarted)
+		attrs := []any{
+			"stage", "poll",
+			"started_at", pollStarted.UTC(),
+			"completed_at", completedAt.UTC(),
+			"duration_ms", duration.Milliseconds(),
+		}
+		if pollErr != nil {
+			attrs = append(attrs, "err", pollErr)
+		}
+		if duration >= o.tick {
+			o.logger.Warn("scm observer: slow poll completed", attrs...)
+			return
+		}
+		o.logger.Debug("scm observer: poll completed", attrs...)
+	}()
 	now := o.clock().UTC()
+	forcedSessions := o.takeForcedSessions()
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if o.disabled {
-		return nil
+	// Branch facts are local git reads, so they run before, and never depend
+	// on, the provider credential gate below.
+	if o.branchStates != nil {
+		if err := o.branchStates.ReconcileBranchStates(ctx); err != nil && !errors.Is(err, context.Canceled) {
+			o.logger.Warn("scm observer: branch state reconcile failed", "err", err)
+		}
 	}
 	subjects, sessionRepos, err := o.discoverSubjects(ctx)
 	if err != nil {
@@ -389,8 +526,8 @@ func (o *Observer) Poll(ctx context.Context) error {
 			repoRefreshOK[key] = false
 		}
 	}
-	// markRepoListFailed is called only when the PR listing itself fails
-	// (ListPRsByRepo error in discoverNewPRs). It sets repoListFailed so
+	// markRepoListFailed marks incomplete discovery (a failed listing or missing
+	// human identity). It sets repoListFailed so
 	// markRepoRefreshOK cannot clear it within the same poll, and also
 	// marks the repo refresh-incomplete via markRepoRefreshFailed.
 	markRepoListFailed := func(repo ports.SCMRepo) {
@@ -423,8 +560,8 @@ func (o *Observer) Poll(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-
-	selection := o.selectRefreshCandidates(ctx, subjects, repoGuards, listedPRs, markRepoRefreshFailed, now)
+	forced := o.takeForcedReviews()
+	selection := o.selectRefreshCandidates(ctx, subjects, repoGuards, listedPRs, forced, forcedSessions, markRepoRefreshFailed, now)
 	// Item 2 — terminal-state reconciliation for GitHub: tracked open PRs
 	// not in the current state=open listing may have transitioned to
 	// merged/closed. Run a reconciliation pass that issues a full detail
@@ -475,7 +612,9 @@ func (o *Observer) Poll(ctx context.Context) error {
 		if len(active) == 0 {
 			continue
 		}
+		started := time.Now()
 		batch, err := o.provider.FetchPullRequests(ctx, active)
+		o.logProviderRequest("fetch_pull_requests", repoNames(active), started, err)
 		if err != nil {
 			// If the failure is a rate-limit error, apply a per-provider
 			// cooldown so subsequent polls back off instead of hammering
@@ -545,15 +684,12 @@ func (o *Observer) Poll(ctx context.Context) error {
 	reviewModes := map[string]ports.ReviewWriteMode{}
 	localOnlyObservations := map[string]bool{}
 	reviewStale := map[string]bool{}
-	o.refreshReviews(ctx, subjects, observations, selection.subjectsByPR, reviewModes, localOnlyObservations, reviewStale, now)
+	o.refreshReviews(ctx, subjects, observations, selection.subjectsByPR, forced, reviewModes, localOnlyObservations, reviewStale, now)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 
-	for _, key := range dispatchOrder(observations, selection.subjectsByPR) {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
+	apply := func(lifecycleCtx context.Context, key string, subj *subject) dispatchOutcome {
 		obs := observations[key]
 		// Nil out transient per-observation failure metadata before persistence.
 		// obs.Error is routing-only metadata (review Item 7): it carries a
@@ -561,11 +697,6 @@ func (o *Observer) Poll(ctx context.Context) error {
 		// must never reach the storage layer or lifecycle so durable state is
 		// not corrupted by transient failures (cross-cutting rule, finding 1).
 		obs.Error = nil
-		observations[key] = obs
-		subj, ok := selection.subjectsByPR[key]
-		if !ok {
-			continue
-		}
 		local := subj.known
 		reviewMode := reviewModes[key]
 		opts := persistenceOptions{
@@ -577,8 +708,21 @@ func (o *Observer) Poll(ctx context.Context) error {
 		}
 		prepared := o.prepareForPersistence(obs, local, opts, now)
 		if !prepared.Changed.Metadata && !prepared.Changed.CI && !prepared.Changed.Review {
-			prRefreshOK[key] = true
-			continue
+			// Details are left out of the hashes, and a provider reads them only
+			// when none are stored or the PR's updatedAt moved, so details here
+			// with no other change are ones the store lacks (a PR stored before
+			// details existed, or by a path that writes none). Store them; there
+			// is nothing new for lifecycle.
+			// Details still owed (a failed read or write) keep the refresh
+			// incomplete, so the repository cursor waits and they are retried.
+			if prepared.PR.Details != nil {
+				pr, _, _, _, _ := domainFromObservation(subj.session.ID, subj.session, prepared, local, opts, now)
+				if err := o.store.WriteSCMObservation(ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
+					o.logger.Warn("scm observer: PR details write failed", "session", subj.session.ID, "pr", pr.URL, "err", err)
+					return dispatchIncomplete
+				}
+			}
+			return dispatchUnchanged
 		}
 		finalPR, finalChecks, finalReviews, finalThreads, finalComments := domainFromObservation(subj.session.ID, subj.session, prepared, local, opts, now)
 		pr, checks, reviews, threads, comments := finalPR, finalChecks, finalReviews, finalThreads, finalComments
@@ -602,29 +746,53 @@ func (o *Observer) Poll(ctx context.Context) error {
 		}
 		if err := o.store.WriteSCMObservation(ctx, pr, checks, reviews, threads, comments, reviewMode); err != nil {
 			o.logger.Error("scm observer: DB write failed", "session", subj.session.ID, "pr", pr.URL, "err", err)
-			markRepoRefreshFailed(subj.repo)
-			continue
+			sentryobs.CaptureBackground(ctx, err, "scm", "scm_persist", map[string]string{"reason": "db_write"})
+			return dispatchFailed
 		}
 		if o.lifecycle != nil {
-			if err := o.lifecycle.ApplySCMObservation(ctx, subj.session.ID, prepared); err != nil {
+			// A merged or closed PR is not selected again after a failed
+			// reaction, so its one reaction (teardown, final notifications)
+			// runs unbounded. An open PR is retried on the next poll.
+			reactionCtx := ctx
+			if !prepared.PR.Merged && !prepared.PR.Closed {
+				reactionCtx = lifecycleCtx
+			}
+			if err := o.lifecycle.ApplySCMObservation(reactionCtx, subj.session.ID, prepared); err != nil {
 				o.logger.Error("scm observer: lifecycle notification failed", "session", subj.session.ID, "pr", firstNonEmpty(prepared.PR.URL, prepared.PR.HTMLURL, local.URL), "err", err)
-				markRepoRefreshFailed(subj.repo)
-				continue
+				sentryobs.CaptureBackground(ctx, err, "scm", "scm_persist", map[string]string{"reason": "notify"})
+				return dispatchFailed
 			}
 			if err := o.store.WriteSCMObservation(ctx, finalPR, finalChecks, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
 				o.logger.Error("scm observer: DB lifecycle acknowledgement failed", "session", subj.session.ID, "pr", finalPR.URL, "err", err)
-				markRepoRefreshFailed(subj.repo)
-				continue
+				sentryobs.CaptureBackground(ctx, err, "scm", "scm_persist", map[string]string{"reason": "db_write"})
+				return dispatchFailed
 			}
 		}
-		// If this observation came from terminal reconciliation, a successful
-		// terminal persistence (merged/closed transition observed and
-		// persisted) un-marks the repo refresh-incomplete so the repo
-		// ETag/cursor may advance. A "still open" no-op result never reaches
-		// this branch (it returns at the unchanged-hashes check above), so
-		// its repo stays refresh-incomplete and the ETag/cursor stay pinned.
-		markRepoRefreshOK(subj.repo)
-		prRefreshOK[key] = true
+		return dispatchApplied
+	}
+	keys := dispatchOrder(observations, selection.subjectsByPR)
+	outcomes := o.dispatchObservations(ctx, keys, selection.subjectsByPR, apply)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	for i, key := range keys {
+		switch outcomes[i] {
+		case dispatchUnchanged:
+			prRefreshOK[key] = !observations[key].PR.DetailsPending
+		case dispatchIncomplete:
+			prRefreshOK[key] = false
+		case dispatchFailed:
+			markRepoRefreshFailed(selection.subjectsByPR[key].repo)
+		case dispatchApplied:
+			// If this observation came from terminal reconciliation, a
+			// successful terminal persistence (merged/closed transition
+			// observed and persisted) un-marks the repo refresh-incomplete so
+			// the repo ETag/cursor may advance. A "still open" no-op result
+			// never reaches this branch (it ends dispatchUnchanged), so its
+			// repo stays refresh-incomplete and the ETag/cursor stay pinned.
+			markRepoRefreshOK(selection.subjectsByPR[key].repo)
+			prRefreshOK[key] = !observations[key].PR.DetailsPending
+		}
 	}
 	for key, ok := range prRefreshOK {
 		if !ok {
@@ -636,7 +804,11 @@ func (o *Observer) Poll(ctx context.Context) error {
 		if reviewModes[key] != ports.ReviewWritePreserve {
 			o.cacheSetTime(o.Cache.LastReviewPollAt, &o.Cache.lastReviewPollOrder, key, now)
 		}
-		o.cacheSetTime(o.Cache.LastPRFetchAt, &o.Cache.lastPRFetchOrder, key, now)
+		// A review-only refresh rebuilt the PR from stored data; only a real
+		// metadata fetch restarts the max-age clock, which queued PRs rely on.
+		if !localOnlyObservations[key] {
+			o.cacheSetTime(o.Cache.LastPRFetchAt, &o.Cache.lastPRFetchOrder, key, now)
+		}
 	}
 	// Per-ref monotonicity (finding #1): build a map of repoKey → candidate
 	// PR keys so the final cursor-advance loop can verify that every ref in
@@ -709,6 +881,55 @@ func dispatchOrder(observations map[string]ports.SCMObservation, subjectsByPR ma
 	})
 	return keys
 }
+
+// dispatchOutcome is how one observation left the persist → lifecycle →
+// acknowledge pipeline. The zero value means it never entered: no subject owns
+// the key, or the poll was cancelled first.
+type dispatchOutcome int
+
+const (
+	// dispatchUnchanged: the observation matched the local hashes.
+	dispatchUnchanged dispatchOutcome = iota + 1
+	// dispatchFailed: a write or the lifecycle reaction failed, so the next
+	// poll must fetch and deliver it again.
+	dispatchFailed
+	// dispatchApplied: persisted and, with a lifecycle, delivered and
+	// acknowledged.
+	dispatchApplied
+	// dispatchIncomplete: unchanged, but owed PR details could not be stored,
+	// so the PR's refresh stays incomplete and is retried.
+	dispatchIncomplete
+)
+
+// dispatchObservations runs apply for each key and returns the outcomes
+// aligned with keys. Each session's keys run in order on their own goroutine,
+// so a session wedged in a reaction delays only its own later PRs. All open-PR
+// reactions share one lifecycleCtx budget.
+func (o *Observer) dispatchObservations(ctx context.Context, keys []string, subjectsByPR map[string]*subject, apply func(lifecycleCtx context.Context, key string, subj *subject) dispatchOutcome) []dispatchOutcome {
+	lifecycleCtx, cancel := context.WithTimeout(ctx, o.lifecycleTimeout)
+	defer cancel()
+	bySession := map[domain.SessionID][]int{}
+	for i, key := range keys {
+		if subj, ok := subjectsByPR[key]; ok {
+			bySession[subj.session.ID] = append(bySession[subj.session.ID], i)
+		}
+	}
+	outcomes := make([]dispatchOutcome, len(keys))
+	var wg sync.WaitGroup
+	for _, indexes := range bySession {
+		wg.Go(func() {
+			for _, i := range indexes {
+				if ctx.Err() != nil {
+					return
+				}
+				outcomes[i] = apply(lifecycleCtx, keys[i], subjectsByPR[keys[i]])
+			}
+		})
+	}
+	wg.Wait()
+	return outcomes
+}
+
 func (o *Observer) checkCredentials(ctx context.Context) (bool, error) {
 	var probe observe.CredentialProbe
 	if checker, ok := o.provider.(credentialChecker); ok {
@@ -729,7 +950,6 @@ func (o *Observer) discoverSubjects(ctx context.Context) (map[string]*subject, [
 		return nil, nil, err
 	}
 	projects := map[domain.ProjectID]domain.ProjectRecord{}
-	originRepos := map[domain.ProjectID]ports.SCMRepo{}
 	scanRepos := map[domain.ProjectID][]ports.SCMRepo{}
 	out := map[string]*subject{}
 	var sessionRepos []sessionRepo
@@ -739,6 +959,21 @@ func (o *Observer) discoverSubjects(ctx context.Context) (map[string]*subject, [
 		}
 		branch := strings.TrimSpace(sess.Metadata.Branch)
 		if branch == "" {
+			continue
+		}
+		if sess.ProjectID == "" && sess.BotID != "" {
+			botRepos, err := o.botSCMSessionRepos(ctx, sess, branch)
+			if err != nil {
+				return nil, nil, err
+			}
+			sessionRepos = append(sessionRepos, botRepos...)
+			repos := make([]ports.SCMRepo, 0, len(botRepos))
+			for _, sr := range botRepos {
+				repos = append(repos, sr.repo)
+			}
+			if err := o.addTrackedSubjects(ctx, out, sess, branch, repos); err != nil {
+				return nil, nil, err
+			}
 			continue
 		}
 		proj, ok := projects[sess.ProjectID]
@@ -761,17 +996,11 @@ func (o *Observer) discoverSubjects(ctx context.Context) (map[string]*subject, [
 			projects[sess.ProjectID] = p
 			proj = p
 			if origin, ok := o.provider.ParseRepository(p.RepoOriginURL); ok {
-				originRepos[sess.ProjectID] = origin
-				scanRepos[sess.ProjectID] = o.resolveScanRepos(p, origin)
+				scanRepos[sess.ProjectID] = o.resolveScanRepos(ctx, p, origin)
 			}
 		}
-		repos := make([]ports.SCMRepo, 0, len(scanRepos[sess.ProjectID]))
-		if origin, ok := originRepos[sess.ProjectID]; ok {
-			for _, repo := range scanRepos[sess.ProjectID] {
-				sessionRepos = append(sessionRepos, sessionRepo{session: sess, repo: repo, headRepo: origin, branch: branch})
-				repos = append(repos, repo)
-			}
-		}
+		repos := append([]ports.SCMRepo(nil), scanRepos[sess.ProjectID]...)
+		sessionRepos = append(sessionRepos, checkoutSessionRepos(sess, branch, proj.Kind.WithDefault() == domain.ProjectKindWorkspace, repos)...)
 		childRepos, err := o.workspaceSCMSessionRepos(ctx, proj, sess, branch)
 		if err != nil {
 			return nil, nil, err
@@ -784,52 +1013,103 @@ func (o *Observer) discoverSubjects(ctx context.Context) (map[string]*subject, [
 			o.logger.Debug("scm observer: project has no supported SCM origins", "project", proj.ID)
 			continue
 		}
-		prs, err := o.store.ListPRsBySession(ctx, sess.ID)
-		if err != nil {
+		if err := o.addTrackedSubjects(ctx, out, sess, branch, repos); err != nil {
 			return nil, nil, err
-		}
-		for _, pr := range trackedPRsForSession(sess, prs) {
-			prRepo, ok := repoForTrackedPR(pr, repos)
-			if !ok {
-				o.logger.Warn("scm observer: tracked PR repo no longer belongs to project", "session", sess.ID, "pr", pr.URL, "repo", pr.Repo)
-				continue
-			}
-			// Provider-native identity keeps this subject's key stable across
-			// repository renames; legacy id-less rows retain the name-based key
-			// until their first successful detail fetch stamps an identity.
-			key := keyForTrackedPR(pr, prRepo)
-			if existing, ok := out[key]; ok {
-				o.logger.Warn("scm observer: duplicate tracked PR subject skipped", "pr", key, "kept_session", existing.session.ID, "skipped_session", sess.ID)
-				continue
-			}
-			out[key] = &subject{session: sess, repo: prRepo, branch: branch, known: pr, hasPR: true}
 		}
 	}
 	return out, sessionRepos, nil
 }
 
-// resolveScanRepos returns the deduped set of repos whose open-PR lists should be
-// scanned to attribute PRs to this project's sessions: the push origin plus every
-// other GitHub remote configured in the project checkout (upstreams, mirrors).
-// Attribution still requires a PR's head branch to live in the origin, so scanning
-// extra remotes only surfaces cross-fork PRs (fork head, upstream base) and can
-// never misattribute a stranger's PR.
-//
-// ponytail: remotes are read once per project per process (memoized by the
-// caller); a remote added after the daemon started is picked up on restart. Move
-// to a git-config watch if that latency ever matters.
-func (o *Observer) resolveScanRepos(proj domain.ProjectRecord, origin ports.SCMRepo) []ports.SCMRepo {
+// addTrackedSubjects adds a refresh subject for each open tracked PR of sess
+// whose repo is one of repos.
+func (o *Observer) addTrackedSubjects(ctx context.Context, out map[string]*subject, sess domain.SessionRecord, branch string, repos []ports.SCMRepo) error {
+	if len(repos) == 0 {
+		return nil
+	}
+	prs, err := o.store.ListPRsBySession(ctx, sess.ID)
+	if err != nil {
+		return err
+	}
+	for _, pr := range trackedPRsForSession(sess, prs) {
+		prRepo, ok := repoForTrackedPR(pr, repos)
+		if !ok {
+			o.logger.Warn("scm observer: tracked PR repo no longer belongs to session", "session", sess.ID, "pr", pr.URL, "repo", pr.Repo)
+			continue
+		}
+		// Provider-native identity keeps this subject's key stable across
+		// repository renames; legacy id-less rows retain the name-based key
+		// until their first successful detail fetch stamps an identity.
+		key := keyForTrackedPR(pr, prRepo)
+		if existing, ok := out[key]; ok {
+			o.logger.Warn("scm observer: duplicate tracked PR subject skipped", "pr", key, "kept_session", existing.session.ID, "skipped_session", sess.ID)
+			continue
+		}
+		out[key] = &subject{session: sess, repo: prRepo, branch: branch, known: pr, hasPR: true}
+	}
+	return nil
+}
+
+// botRepoStore is the optional bot read boundary. A store without bot
+// persistence has no bot sessions to observe.
+type botRepoStore interface {
+	ListBotRepos(ctx context.Context, botID domain.BotID) ([]domain.BotRepo, error)
+	ListSessionBotRepoIDs(ctx context.Context, sessionID domain.SessionID) ([]domain.BotRepoID, error)
+}
+
+// botSCMSessionRepos are the repos a bot's worker opens PRs in: the bot repos
+// it was started on, each with its clone's other remotes, so its PRs are
+// found by branch and refreshed like a project worker's. A bot session has
+// no project; its repos come from the bot.
+func (o *Observer) botSCMSessionRepos(ctx context.Context, sess domain.SessionRecord, branch string) ([]sessionRepo, error) {
+	bots, ok := o.store.(botRepoStore)
+	if !ok || sess.Kind == domain.KindBot {
+		return nil, nil
+	}
+	used, err := bots.ListSessionBotRepoIDs(ctx, sess.ID)
+	if err != nil || len(used) == 0 {
+		return nil, err
+	}
+	all, err := bots.ListBotRepos(ctx, sess.BotID)
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[domain.BotRepoID]domain.BotRepo, len(all))
+	for _, repo := range all {
+		byID[repo.ID] = repo
+	}
+	var checkouts [][]ports.SCMRepo
+	for _, id := range used {
+		repo, ok := byID[id]
+		if !ok {
+			continue
+		}
+		originURL := strings.TrimSpace(repo.OriginURL)
+		if originURL == "" && repo.Path != "" {
+			originURL = resolveGitOriginURL(repo.Path)
+		}
+		origin, ok := o.provider.ParseRepository(originURL)
+		if !ok {
+			o.logger.Debug("scm observer: bot repo has no supported SCM origin", "bot", sess.BotID, "repo", repo.Name)
+			continue
+		}
+		checkouts = append(checkouts, o.resolveScanRepos(ctx, domain.ProjectRecord{Path: repo.Path}, origin))
+	}
+	return checkoutSessionRepos(sess, branch, false, checkouts...), nil
+}
+
+// The stored origin remains usable when the checkout is temporarily unavailable.
+func (o *Observer) resolveScanRepos(ctx context.Context, proj domain.ProjectRecord, origin ports.SCMRepo) []ports.SCMRepo {
 	repos := []ports.SCMRepo{origin}
 	if strings.TrimSpace(proj.Path) == "" {
 		return repos
 	}
-	seen := map[string]bool{prKey(origin, 0): true}
-	for _, url := range gitRemoteURLsFunc(proj.Path) {
+	seen := map[string]bool{strings.ToLower(prKey(origin, 0)): true}
+	for _, url := range gitRemoteURLsFunc(ctx, proj.Path) {
 		repo, ok := o.provider.ParseRepository(url)
 		if !ok {
 			continue
 		}
-		key := prKey(repo, 0)
+		key := strings.ToLower(prKey(repo, 0))
 		if seen[key] {
 			continue
 		}
@@ -837,6 +1117,32 @@ func (o *Observer) resolveScanRepos(proj domain.ProjectRecord, origin ports.SCMR
 		repos = append(repos, repo)
 	}
 	return repos
+}
+
+func checkoutSessionRepos(sess domain.SessionRecord, branch string, workspace bool, checkouts ...[]ports.SCMRepo) []sessionRepo {
+	var result []sessionRepo
+	byBase := make(map[string]int)
+	for _, checkout := range checkouts {
+		for _, base := range checkout {
+			key := strings.ToLower(prKey(base, 0))
+			position, exists := byBase[key]
+			if !exists {
+				position = len(result)
+				byBase[key] = position
+				result = append(result, sessionRepo{
+					session: sess, repo: base, branch: branch, workspace: workspace,
+					headNames: make(map[string]struct{}),
+				})
+			}
+			for _, destination := range checkout {
+				if !strings.EqualFold(base.Provider, destination.Provider) || !strings.EqualFold(base.Host, destination.Host) {
+					continue
+				}
+				result[position].headNames[strings.ToLower(repoFullName(destination))] = struct{}{}
+			}
+		}
+	}
+	return result
 }
 
 func (o *Observer) workspaceSCMSessionRepos(ctx context.Context, proj domain.ProjectRecord, sess domain.SessionRecord, branch string) ([]sessionRepo, error) {
@@ -847,8 +1153,7 @@ func (o *Observer) workspaceSCMSessionRepos(ctx context.Context, proj domain.Pro
 	if err != nil {
 		return nil, err
 	}
-	repos := make([]sessionRepo, 0, len(childRepos))
-	seen := map[string]bool{}
+	var checkouts [][]ports.SCMRepo
 	for _, child := range childRepos {
 		if strings.TrimSpace(child.RepoOriginURL) == "" {
 			continue
@@ -859,16 +1164,9 @@ func (o *Observer) workspaceSCMSessionRepos(ctx context.Context, proj domain.Pro
 			continue
 		}
 		childPath := filepath.Join(proj.Path, filepath.FromSlash(child.RelativePath))
-		for _, scanRepo := range o.resolveScanRepos(domain.ProjectRecord{Path: childPath}, repo) {
-			key := prKey(scanRepo, 0)
-			if seen[key] {
-				continue
-			}
-			seen[key] = true
-			repos = append(repos, sessionRepo{session: sess, repo: scanRepo, headRepo: repo, branch: branch})
-		}
+		checkouts = append(checkouts, o.resolveScanRepos(ctx, domain.ProjectRecord{Path: childPath}, repo))
 	}
-	return repos, nil
+	return checkoutSessionRepos(sess, branch, true, checkouts...), nil
 }
 
 func repoForTrackedPR(pr domain.PullRequest, repos []ports.SCMRepo) (ports.SCMRepo, bool) {
@@ -937,6 +1235,39 @@ func trackedPRsForSession(sess domain.SessionRecord, prs []domain.PullRequest) [
 	return out
 }
 
+func (o *Observer) logProviderRequest(stage, repository string, startedAt time.Time, err error) {
+	completedAt := time.Now()
+	duration := completedAt.Sub(startedAt)
+	attrs := []any{
+		"stage", stage,
+		"repository", repository,
+		"started_at", startedAt.UTC(),
+		"completed_at", completedAt.UTC(),
+		"duration_ms", duration.Milliseconds(),
+	}
+	if err != nil {
+		attrs = append(attrs, "err", err)
+	}
+	if duration >= o.tick {
+		o.logger.Warn("scm observer: slow provider request completed", attrs...)
+		return
+	}
+	o.logger.Debug("scm observer: provider request completed", attrs...)
+}
+
+func repoNames(refs []ports.SCMPRRef) string {
+	seen := make(map[string]struct{}, len(refs))
+	for _, ref := range refs {
+		seen[repoFullName(ref.Repo)] = struct{}{}
+	}
+	names := make([]string, 0, len(seen))
+	for name := range seen {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return strings.Join(names, ",")
+}
+
 func (o *Observer) guardRepos(ctx context.Context, sessionRepos []sessionRepo) map[string]repoGuardState {
 	repos := map[string]ports.SCMRepo{}
 	for _, sr := range sessionRepos {
@@ -945,7 +1276,9 @@ func (o *Observer) guardRepos(ctx context.Context, sessionRepos []sessionRepo) m
 	out := map[string]repoGuardState{}
 	for key, repo := range repos {
 		prev, had := o.Cache.RepoPRListETag[key]
+		started := time.Now()
 		res, err := o.provider.RepoPRListGuard(ctx, repo, prev)
+		o.logProviderRequest("repo_pr_list_guard", repoFullName(repo), started, err)
 		if err != nil {
 			o.logger.Error("scm observer: repo PR-list guard failed", "repo", repoFullName(repo), "err", err)
 			out[key] = repoGuardState{hadETag: had, err: err}
@@ -974,11 +1307,7 @@ func pendingRepoRefreshes(guards map[string]repoGuardState) map[string]bool {
 // NotModified against a known ETag are skipped, since nothing new can have
 // appeared since the last poll.
 func (o *Observer) discoverNewPRs(ctx context.Context, sessionRepos []sessionRepo, subjects map[string]*subject, guards map[string]repoGuardState, now time.Time, markRepoFailed func(ports.SCMRepo)) (listedPRs, listedRepos map[string]bool) {
-	// Resolve identities per-provider when a ScopedIdentityResolver is wired.
-	// This ensures GitHub PRs are checked against the GitHub identity and
-	// GitLab PRs against the GitLab identity. Falls back to the single-
-	// provider IdentityResolver path for backward compatibility.
-	identities, identityKnown := o.resolveIdentities(ctx, sessionRepos)
+	identities := o.resolveIdentities(ctx, sessionRepos)
 	byRepo := map[string][]sessionRepo{}
 	repos := map[string]ports.SCMRepo{}
 	for _, sr := range sessionRepos {
@@ -994,6 +1323,17 @@ func (o *Observer) discoverNewPRs(ctx context.Context, sessionRepos []sessionRep
 	listedRepos = map[string]bool{}
 	pullsByRepo := map[string][]ports.SCMPRObservation{}
 	for repoKey, repo := range repos {
+		if _, ok := identities[identityKey(repo.Provider, repo.Host)]; !ok {
+			// Do not acknowledge discoveries we could not attribute. Clear even
+			// an older cursor/ETag so recovery retries a full listing after an
+			// identity outage longer than the incremental overlap window.
+			cacheDelete(o.Cache.RepoPRListETag, &o.Cache.repoOrder, repoKey)
+			delete(o.Cache.LastSyncCursor, repoKey)
+			if markRepoFailed != nil {
+				markRepoFailed(repo)
+			}
+			continue
+		}
 		g := guards[repoKey]
 		if g.err != nil {
 			continue
@@ -1003,14 +1343,17 @@ func (o *Observer) discoverNewPRs(ctx context.Context, sessionRepos []sessionRep
 		}
 		// Incremental discovery: request only MRs updated since the last
 		// successful cursor minus an overlap window. Zero cursor (first poll)
-		// requests a full listing
+		// requests a full listing. GitHub has no such filter and always lists
+		// every open PR, which terminal reconciliation below relies on.
 		repoKey := prKey(repo, 0)
 		cursor := o.Cache.LastSyncCursor[repoKey]
 		updatedAfter := time.Time{}
 		if !cursor.IsZero() {
 			updatedAfter = cursor.Add(-incrementalDiscoveryOverlap)
 		}
+		started := time.Now()
 		pulls, err := o.provider.ListPRsByRepo(ctx, repo, updatedAfter)
+		o.logProviderRequest("list_open_prs", repoFullName(repo), started, err)
 		if err != nil {
 			o.logger.Debug("scm observer: open PR list failed", "repo", repoFullName(repo), "err", err)
 			if markRepoFailed != nil && !errors.Is(err, ports.ErrSCMNotFound) {
@@ -1019,6 +1362,7 @@ func (o *Observer) discoverNewPRs(ctx context.Context, sessionRepos []sessionRep
 			continue
 		}
 		pullsByRepo[repoKey] = pulls
+		o.recordRename(ctx, repo, pulls)
 		// Record the listed PR numbers so selectRefreshCandidates can
 		// restrict refresh to only updated MRs rather than every tracked MR.
 		// Subjects are identity-keyed, so when a listed PR's provider id
@@ -1062,14 +1406,9 @@ func (o *Observer) discoverNewPRs(ctx context.Context, sessionRepos []sessionRep
 			if pr.Number <= 0 || pr.SourceBranch == "" {
 				continue
 			}
-			if identityKnown {
-				id, ok := identities[identityKey(repo.Provider, repo.Host)]
-				if !ok {
-					id, ok = identities[fallbackIdentityKey] // fallback single-identity
-				}
-				if ok && !strings.EqualFold(strings.TrimSpace(pr.Author), id.Login) {
-					continue
-				}
+			id := identities[identityKey(repo.Provider, repo.Host)]
+			if !id.Authored(pr.Author) {
+				continue
 			}
 			if _, ok := subjects[prKey(repo, pr.Number)]; ok {
 				continue
@@ -1087,14 +1426,21 @@ func (o *Observer) discoverNewPRs(ctx context.Context, sessionRepos []sessionRep
 					continue
 				}
 			}
-			// Branch-prefix attribution must only claim PRs whose head branch
-			// lives in a session's push origin. A same-repo PR has head == origin
-			// == this scanned repo; a cross-fork PR (fork head, upstream base) has
-			// head == origin while this scanned repo is the upstream base. A
-			// stranger's fork PR carries a head repo no session owns and is
-			// dropped (as is an empty head repo from a deleted fork), preserving
-			// the no-misattribution guarantee.
-			eligible := candidatesForHeadRepo(byRepo[repoKey], pr.HeadRepo)
+			// Head eligibility includes the registered origin and every configured
+			// fetch and push URL, limited to the scanned base's provider and host.
+			// Reject unconfigured or deleted heads before matching branch ownership.
+			headRepo := pr.HeadRepo
+			// Same-repo PR: the head is the listed repo, even if it was renamed.
+			if pr.BaseRepo != "" && strings.EqualFold(pr.HeadRepo, pr.BaseRepo) {
+				headRepo = repoFullName(repo)
+			}
+			eligible := candidatesForHeadRepo(byRepo[repoKey], headRepo)
+			// Session IDs repeat across installations. GitHub reports whole seconds.
+			if !pr.CreatedAtProvider.IsZero() {
+				eligible = slices.DeleteFunc(eligible, func(sr sessionRepo) bool {
+					return pr.CreatedAtProvider.Before(sr.session.CreatedAt.Truncate(time.Second))
+				})
+			}
 			sr, ok := matchSession(eligible, pr.SourceBranch)
 			if !ok {
 				continue
@@ -1107,6 +1453,7 @@ func (o *Observer) discoverNewPRs(ctx context.Context, sessionRepos []sessionRep
 				SourceBranch: pr.SourceBranch,
 				TargetBranch: pr.TargetBranch,
 				HeadSHA:      pr.HeadSHA,
+				Author:       strings.TrimSpace(pr.Author),
 				Provider:     repo.Provider,
 				Host:         repo.Host,
 				Repo:         repoFullName(repo),
@@ -1121,6 +1468,7 @@ func (o *Observer) discoverNewPRs(ctx context.Context, sessionRepos []sessionRep
 			// durable, and the session could terminate while that PR is still open.
 			if err := o.store.WriteSCMObservation(ctx, known, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
 				o.logger.Error("scm observer: persist discovered PR failed", "session", sr.session.ID, "pr", known.URL, "err", err)
+				sentryobs.CaptureBackground(ctx, err, "scm", "scm_persist", map[string]string{"reason": "persist"})
 				if markRepoFailed != nil {
 					markRepoFailed(repo)
 				}
@@ -1138,114 +1486,114 @@ func (o *Observer) discoverNewPRs(ctx context.Context, sessionRepos []sessionRep
 	return listedPRs, listedRepos
 }
 
-func (o *Observer) authenticatedIdentity(ctx context.Context) (ports.SCMIdentity, bool) {
-	if o.identityResolver == nil {
-		return ports.SCMIdentity{}, false
+// resolveIdentities resolves each provider/host once per poll. Unknown or bot
+// accounts disable discovery only for that scope; other accounts keep working.
+func (o *Observer) resolveIdentities(ctx context.Context, sessionRepos []sessionRepo) map[string]ports.SCMIdentity {
+	if o.scopedIdentityResolver == nil {
+		return nil
 	}
-	identity, err := o.identityResolver.AuthenticatedIdentity(ctx)
-	if err != nil {
-		o.logger.Debug("scm observer: authenticated identity unavailable; preserving branch-based discovery", "err", err)
-		return ports.SCMIdentity{}, false
-	}
-	identity.Login = strings.TrimSpace(identity.Login)
-	if !identity.Human || identity.Login == "" {
-		o.logger.Debug("scm observer: authenticated human identity unavailable; preserving branch-based discovery")
-		return ports.SCMIdentity{}, false
-	}
-	return identity, true
-}
-
-// resolveIdentities resolves the authenticated identity for each provider key
-// present in sessionRepos. When a ScopedIdentityResolver is wired, identities
-// are resolved upfront (one call per unique provider+host pair) and cached in
-// a map keyed by identityKey(provider, host). This ensures a self-managed
-// GitLab host gets its own identity, distinct from gitlab.com. If identity
-// resolution fails for one provider+host, PRs from that provider+host fall
-// back to branch-based discovery while other providers continue normally.
-// When no ScopedIdentityResolver is available, it falls back to the
-// single-provider IdentityResolver path.
-func (o *Observer) resolveIdentities(ctx context.Context, sessionRepos []sessionRepo) (map[string]ports.SCMIdentity, bool) {
-	if o.scopedIdentityResolver != nil {
-		seen := map[string]bool{}
-		identities := make(map[string]ports.SCMIdentity)
-		anyKnown := false
-		for _, sr := range sessionRepos {
-			ik := identityKey(sr.repo.Provider, sr.repo.Host)
-			if seen[ik] {
-				continue
-			}
-			seen[ik] = true
-			id, err := o.scopedIdentityResolver.AuthenticatedIdentityForProvider(ctx, sr.repo.Provider, sr.repo.Host)
-			if err != nil {
-				o.logger.Debug("scm observer: per-provider identity unavailable; preserving branch-based discovery for provider", "provider", sr.repo.Provider, "host", sr.repo.Host, "err", err)
-				continue
-			}
-			id.Login = strings.TrimSpace(id.Login)
-			if !id.Human || id.Login == "" {
-				o.logger.Debug("scm observer: per-provider human identity unavailable; preserving branch-based discovery for provider", "provider", sr.repo.Provider, "host", sr.repo.Host)
-				continue
-			}
-			identities[ik] = id
-			anyKnown = true
+	seen := map[string]bool{}
+	identities := map[string]ports.SCMIdentity{}
+	for _, sr := range sessionRepos {
+		ik := identityKey(sr.repo.Provider, sr.repo.Host)
+		if seen[ik] {
+			continue
 		}
-		return identities, anyKnown
+		seen[ik] = true
+		id, err := o.scopedIdentityResolver.AuthenticatedIdentityForProvider(ctx, sr.repo.Provider, sr.repo.Host)
+		if err != nil {
+			o.logger.Debug("scm observer: identity unavailable; automatic discovery disabled for scope", "provider", sr.repo.Provider, "host", sr.repo.Host, "err", err)
+			continue
+		}
+		id.Login = strings.TrimSpace(id.Login)
+		if !id.Human || id.Login == "" {
+			continue
+		}
+		identities[ik] = id
 	}
-	// Fallback: single-provider IdentityResolver path.
-	identity, ok := o.authenticatedIdentity(ctx)
-	if !ok {
-		return nil, false
-	}
-	return map[string]ports.SCMIdentity{fallbackIdentityKey: identity}, true
+	return identities
 }
 
-// matchSession picks the session that owns sourceBranch. A session owns the
-// branch when it is an exact match or a stacked descendant ("branch/..."). The
-// default worker branch is a leaf named "<namespace>/root"; for that shape the
-// session also owns sibling branches under "<namespace>/..." so Git can create
-// child PR branches without colliding with the root ref. When several session
-// branches are prefixes of the same source branch the longest (most specific)
-// one wins, so a child session claims its own stacked PRs rather than the
-// ancestor session.
-// candidatesForHeadRepo narrows the scanned repo's session candidates to those
-// whose head branch lives in headRepo (the PR's head repository full name). This
-// is the fork guard: a PR is only attributable when its head repo equals a
-// session's push origin, whether the PR was found on the origin itself or on a
-// scanned upstream base repo.
 func candidatesForHeadRepo(candidates []sessionRepo, headRepo string) []sessionRepo {
-	if strings.TrimSpace(headRepo) == "" {
+	name := strings.ToLower(strings.TrimSpace(headRepo))
+	if name == "" {
 		return nil
 	}
 	var out []sessionRepo
 	for _, sr := range candidates {
-		if strings.EqualFold(repoFullName(sr.headRepo), headRepo) {
+		if _, configured := sr.headNames[name]; configured {
 			out = append(out, sr)
 		}
 	}
 	return out
 }
 
+// matchSession prefers exact branches, then the longest owned prefix. Root
+// leaves own slash siblings. Legacy workspace branches are bare refs, so they
+// also own hyphen siblings, but only under the validated AO session branch.
+// Equal specificity across different sessions is ambiguous: leave the PR for
+// explicit claiming rather than assigning it according to store iteration order.
 func matchSession(candidates []sessionRepo, sourceBranch string) (sessionRepo, bool) {
-	for _, sr := range candidates {
-		if sr.branch != "" && sr.branch == sourceBranch {
-			return sr, true
-		}
-	}
 	var best sessionRepo
 	bestLen := -1
+	ambiguous := false
+	consider := func(sr sessionRepo, length int) {
+		if length > bestLen {
+			best, bestLen, ambiguous = sr, length, false
+		} else if length == bestLen && best.session.ID != sr.session.ID {
+			ambiguous = true
+		}
+	}
 	for _, sr := range candidates {
 		if sr.branch == "" {
 			continue
 		}
-		for _, prefix := range sessionBranchPrefixes(sr.branch) {
-			if prefix == sourceBranch || strings.HasPrefix(sourceBranch, prefix+"/") {
-				if len(prefix) > bestLen {
-					best = sr
-					bestLen = len(prefix)
+		// A renamed task keeps owning its temporary branch, which the agent may
+		// have built on. It ranks below any session's current branch, so a later
+		// task given that name still wins its own PRs.
+		for temporary, owned := range []string{sr.branch, sr.session.TemporaryBranch} {
+			if owned == "" {
+				continue
+			}
+			rank := func(length int) int { return 2*length + 1 - temporary }
+			if owned == sourceBranch {
+				consider(sr, rank(len(sourceBranch)+1))
+			}
+			for _, prefix := range sessionBranchPrefixes(owned) {
+				if prefix == sourceBranch || strings.HasPrefix(sourceBranch, prefix+"/") {
+					consider(sr, rank(len(prefix)))
 				}
+			}
+			if workspaceHyphenBranch(sr, owned) && strings.HasPrefix(sourceBranch, owned+"-") && len(sourceBranch) > len(owned)+1 {
+				consider(sr, rank(len(owned)))
 			}
 		}
 	}
-	return best, bestLen >= 0
+	return best, bestLen >= 0 && !ambiguous
+}
+
+func workspaceHyphenBranch(sr sessionRepo, branch string) bool {
+	if !sr.workspace || sr.session.ID == "" {
+		return false
+	}
+	// New sessions use "orchestrator/"; sessions created before the rename
+	// still own their "ao/" branches.
+	for _, prefix := range domain.SessionBranchPrefixes {
+		base := prefix + "/" + string(sr.session.ID)
+		if branch == base {
+			return true
+		}
+		suffix, ok := strings.CutPrefix(branch, base+"-")
+		if !ok {
+			continue
+		}
+		// workspaceProjectBranch appends -2, -3, ... when a ref already exists.
+		// Do not treat arbitrary topics, another session ID, or padded numbers as
+		// a generated branch and broaden their ownership.
+		n, err := strconv.Atoi(suffix)
+		return err == nil && n >= 2 && strconv.Itoa(n) == suffix
+	}
+	return false
 }
 
 func sessionBranchPrefixes(branch string) []string {
@@ -1256,7 +1604,27 @@ func sessionBranchPrefixes(branch string) []string {
 	return prefixes
 }
 
-func (o *Observer) selectRefreshCandidates(ctx context.Context, subjects map[string]*subject, guards map[string]repoGuardState, listedPRs map[string]bool, markRepoFailed func(ports.SCMRepo), now time.Time) refreshSelection {
+// trackedPRRef is the provider ref for a tracked PR. It carries the provider
+// updatedAt the PR's stored details were read at, so the provider reads them
+// again only once the PR has changed. A failed lookup leaves it zero, which
+// costs a details read and never skips one.
+func (o *Observer) trackedPRRef(ctx context.Context, s *subject) ports.SCMPRRef {
+	ref := ports.SCMPRRef{Repo: s.repo, Number: s.known.Number, URL: s.known.URL}
+	if s.known.URL == "" {
+		return ref
+	}
+	updatedAt, ok, err := o.store.PRDetailsUpdatedAt(ctx, s.known.URL)
+	if err != nil {
+		o.logger.Warn("scm observer: read stored PR details updatedAt failed; reading details again", "pr", s.known.URL, "err", err)
+		return ref
+	}
+	if ok {
+		ref.DetailsUpdatedAt = updatedAt
+	}
+	return ref
+}
+
+func (o *Observer) selectRefreshCandidates(ctx context.Context, subjects map[string]*subject, guards map[string]repoGuardState, listedPRs, forced map[string]bool, forcedSessions map[domain.SessionID]bool, markRepoFailed func(ports.SCMRepo), now time.Time) refreshSelection {
 	selection := refreshSelection{
 		subjectsByPR:  map[string]*subject{},
 		commitETags:   map[string]pendingCacheString{},
@@ -1268,7 +1636,9 @@ func (o *Observer) selectRefreshCandidates(ctx context.Context, subjects map[str
 		}
 		key := keyForTrackedPR(s.known, s.repo)
 		selection.subjectsByPR[key] = s
-		candidate := missingLocalState(s.known)
+		// A forced session's terminal PRs stay terminal; only open ones can move.
+		candidate := missingLocalState(s.known) || forcedFor(forced, s.known) ||
+			(forcedSessions[s.session.ID] && !s.known.Merged && !s.known.Closed)
 		repoCursor := o.Cache.LastSyncCursor[prKey(s.repo, 0)]
 		hasCursor := !repoCursor.IsZero()
 		g := guards[prKey(s.repo, 0)]
@@ -1284,10 +1654,15 @@ func (o *Observer) selectRefreshCandidates(ctx context.Context, subjects map[str
 				candidate = true
 			}
 		}
-		if s.known.HeadSHA != "" {
+		// A poll forced by a session's local signal must not wait on one serial
+		// guard request per other tracked PR; the next regular tick checks them.
+		deferChecksGuard := len(forcedSessions) > 0 && !forcedSessions[s.session.ID]
+		if s.known.HeadSHA != "" && !deferChecksGuard {
 			commitKey := commitKey(s.repo, s.known.HeadSHA)
 			prev := o.Cache.CommitChecksETag[commitKey]
+			started := time.Now()
 			res, err := o.provider.CommitChecksGuard(ctx, s.repo, s.known.HeadSHA, prev)
+			o.logProviderRequest("commit_checks_guard", repoFullName(s.repo), started, err)
 			if err != nil {
 				o.logger.Error("scm observer: commit check-runs guard failed", "pr", s.known.URL, "sha", s.known.HeadSHA, "err", err)
 				if markRepoFailed != nil {
@@ -1319,11 +1694,20 @@ func (o *Observer) selectRefreshCandidates(ctx context.Context, subjects map[str
 			// number of tracked PRs. It also fires for every stale PR in the same
 			// tick, so watch secondary-rate-limit burstiness as fleets grow.
 			//
-			// When incremental discovery is active (hasCursor), PRs not in the
-			// updated set are left to the terminal-reconciliation pass — do not
-			// promote them here or reconciliation will skip them (it checks
-			// candidateKeys to avoid double-fetching).
-			if !hasCursor || listedPRs == nil || listedPRs[key] {
+			// A GitHub PR missing from a listing that ran this poll is left to
+			// the terminal-reconciliation pass — do not promote it here or
+			// reconciliation will skip it (it checks candidateKeys to avoid
+			// double-fetching). Every other PR gets the backstop, including
+			// one whose repo listing was skipped on a 304: nothing that only
+			// changes a PR's commit statuses or review threads moves either
+			// guard, so without this read such a PR would never refresh.
+			// A queued PR always gets it: its place moves as other entries
+			// land or leave, which changes neither the PR listing nor its head
+			// checks. A merged or closed PR (still a subject while its
+			// session waits to terminate on merge) has nothing left to move.
+			terminal := s.known.Merged || s.known.Closed
+			queued := s.known.MergeQueue != nil && !terminal
+			if !terminal && (queued || !leftToTerminalReconciliation(s, guards, listedPRs)) {
 				last := o.Cache.LastPRFetchAt[key]
 				if last.IsZero() || now.Sub(last) > DefaultPRMaxAge {
 					candidate = true
@@ -1331,12 +1715,30 @@ func (o *Observer) selectRefreshCandidates(ctx context.Context, subjects map[str
 			}
 		}
 		if candidate {
-			selection.refs = append(selection.refs, ports.SCMPRRef{Repo: s.repo, Number: s.known.Number, URL: s.known.URL})
+			selection.refs = append(selection.refs, o.trackedPRRef(ctx, s))
 			selection.refKeys = append(selection.refKeys, key)
 			selection.candidateKeys[key] = true
 		}
 	}
 	return selection
+}
+
+// leftToTerminalReconciliation reports whether the terminal-reconciliation
+// pass reads s this poll: a GitHub PR whose repository listing ran (its guard
+// was not a 304) and did not include it. GitHub lists every open PR, so such a
+// PR may have merged or closed. GitLab lists state=all, so its terminal MRs
+// never leave the listing and are never reconciled.
+func leftToTerminalReconciliation(s *subject, guards map[string]repoGuardState, listedPRs map[string]bool) bool {
+	if listedPRs == nil || s.repo.Provider != "github" {
+		return false
+	}
+	g := guards[prKey(s.repo, 0)]
+	if g.err != nil || g.result.NotModified {
+		return false
+	}
+	// listedPRs carries the subject key for identity-matched listings and the
+	// name key otherwise; check both so a rename cannot double-fetch.
+	return !listedPRs[keyForTrackedPR(s.known, s.repo)] && !listedPRs[prKey(s.repo, s.known.Number)]
 }
 
 // reconcileTerminalGitHubPRs (Item 2) runs a terminal-state reconciliation
@@ -1389,31 +1791,16 @@ func (o *Observer) reconcileTerminalGitHubPRs(ctx context.Context, subjects map[
 		if !s.hasPR || s.known.Number <= 0 {
 			continue
 		}
-		// Asymmetry: only GitHub needs terminal reconciliation. GitLab uses
-		// state=all so terminal MRs never disappear from the listing.
-		if s.repo.Provider != "github" {
-			continue
-		}
 		// Only tracked open PRs (non-terminal state in durable storage) are
 		// candidates — terminal PRs are not re-fetched since lifecycle already
 		// saw the transition.
 		if s.known.Merged || s.known.Closed {
 			continue
 		}
-		repoKey := prKey(s.repo, 0)
-		g := guards[repoKey]
-		// Reconciliation runs only when the repo-list guard is not a 304.
-		if g.err != nil || g.result.NotModified {
+		if !leftToTerminalReconciliation(s, guards, listedPRs) {
 			continue
 		}
 		key := keyForTrackedPR(s.known, s.repo)
-		// Only reconcile PRs not in the current listing — listed PRs are
-		// already covered by the normal refresh path. listedPRs carries the
-		// subject key for identity-matched listings and the name key
-		// otherwise; check both so a rename cannot double-fetch.
-		if listedPRs[key] || listedPRs[prKey(s.repo, s.known.Number)] {
-			continue
-		}
 		// Skip refs already selected as refresh candidates by the normal
 		// path (e.g. commit-check ETag changed) — they will be fetched
 		// anyway and we must not double-count.
@@ -1421,7 +1808,7 @@ func (o *Observer) reconcileTerminalGitHubPRs(ctx context.Context, subjects map[
 			continue
 		}
 		refs = append(refs, pendingReconcile{
-			ref: ports.SCMPRRef{Repo: s.repo, Number: s.known.Number, URL: s.known.URL},
+			ref: o.trackedPRRef(ctx, s),
 			s:   s,
 		})
 	}
@@ -1454,7 +1841,9 @@ func (o *Observer) reconcileTerminalGitHubPRs(ctx context.Context, subjects map[
 		for i, r := range activePending {
 			active[i] = r.ref
 		}
+		started := time.Now()
 		batch, err := o.provider.FetchPullRequests(ctx, active)
+		o.logProviderRequest("reconcile_terminal_pull_requests", repoNames(active), started, err)
 		if err != nil {
 			if cooldown, ok := rateLimitCooldown(now, err); ok {
 				for _, ref := range active {
@@ -1527,7 +1916,7 @@ func (o *Observer) enrichFailureLogs(ctx context.Context, obs *ports.SCMObservat
 	}
 	if strings.HasPrefix(local.CIHash, obs.CI.FailedFingerprint+":") {
 		checks, err := o.store.ListChecks(ctx, local.URL)
-		if err == nil && applyStoredFailedLogTails(obs, checks) {
+		if err == nil && obs.CI.ApplyStoredLogTails(checks) {
 			return
 		}
 	}
@@ -1539,9 +1928,16 @@ func (o *Observer) enrichFailureLogs(ctx context.Context, obs *ports.SCMObservat
 	}
 	for i := range obs.CI.FailedChecks {
 		tail := obs.CI.FailedChecks[i].LogTail
-		if tail == "" && obs.CI.FailedChecks[i].ProviderID != "" {
+		// A current cancellation is listed for its link, not its log: it is
+		// never sent to the agent, and a job cancelled before it started has
+		// no log, so fetching one only costs a request and a fetch-failed tail.
+		cancelled := obs.CI.FailedChecks[i].Status == string(domain.PRCheckCancelled)
+		if tail == "" && obs.CI.FailedChecks[i].ProviderID != "" && !cancelled {
 			var err error
-			tail, err = o.provider.FetchFailedCheckLogTail(ctx, ports.SCMRepo{Provider: obs.Provider, Host: obs.Host, Repo: obs.Repo, Owner: ownerOf(obs.Repo), Name: nameOf(obs.Repo)}, obs.CI.FailedChecks[i])
+			repo := ports.SCMRepo{Provider: obs.Provider, Host: obs.Host, Repo: obs.Repo, Owner: ownerOf(obs.Repo), Name: nameOf(obs.Repo)}
+			started := time.Now()
+			tail, err = o.provider.FetchFailedCheckLogTail(ctx, repo, obs.CI.FailedChecks[i])
+			o.logProviderRequest("fetch_failed_check_log", repoFullName(repo), started, err)
 			if err != nil {
 				tail = "<log fetch failed: " + scrubLine(err.Error()) + ">"
 			}
@@ -1561,38 +1957,7 @@ func checkProviderKey(ch ports.SCMCheckObservation) string {
 	return ch.Name + "\x00" + ch.ProviderID
 }
 
-func applyStoredFailedLogTails(obs *ports.SCMObservation, checks []domain.PullRequestCheck) bool {
-	tailsByName := map[string]string{}
-	for _, ch := range checks {
-		if obs.CI.HeadSHA != "" && ch.CommitHash != "" && ch.CommitHash != obs.CI.HeadSHA {
-			continue
-		}
-		if ch.LogTail != "" && (ch.Status == domain.PRCheckFailed || ch.Status == domain.PRCheckCancelled) {
-			tailsByName[ch.Name] = ch.LogTail
-		}
-	}
-	if len(tailsByName) == 0 {
-		return false
-	}
-	tails := make([]string, 0, len(obs.CI.FailedChecks))
-	for i := range obs.CI.FailedChecks {
-		tail := tailsByName[obs.CI.FailedChecks[i].Name]
-		if tail == "" {
-			return false
-		}
-		obs.CI.FailedChecks[i].LogTail = tail
-		tails = append(tails, tail)
-	}
-	for i := range obs.CI.Checks {
-		if tail := tailsByName[obs.CI.Checks[i].Name]; tail != "" {
-			obs.CI.Checks[i].LogTail = tail
-		}
-	}
-	obs.CI.FailureLogTail = strings.Join(tails, "\n---\n")
-	return true
-}
-
-func (o *Observer) refreshReviews(ctx context.Context, subjects map[string]*subject, observations map[string]ports.SCMObservation, subjectsByPR map[string]*subject, reviewModes map[string]ports.ReviewWriteMode, localOnlyObservations, reviewStale map[string]bool, now time.Time) {
+func (o *Observer) refreshReviews(ctx context.Context, subjects map[string]*subject, observations map[string]ports.SCMObservation, subjectsByPR map[string]*subject, forced map[string]bool, reviewModes map[string]ports.ReviewWriteMode, localOnlyObservations, reviewStale map[string]bool, now time.Time) {
 	for _, s := range subjects {
 		if !s.hasPR || s.known.Number <= 0 {
 			continue
@@ -1607,10 +1972,17 @@ func (o *Observer) refreshReviews(ctx context.Context, subjects map[string]*subj
 			decision = obs.Review.Decision
 		}
 		updatedAtProvider := obs.PR.UpdatedAtProvider
-		if !o.needsReviewRefresh(pkey, s.known, decision, hasObs, updatedAtProvider, now) {
+		if !forcedFor(forced, s.known) && !o.needsReviewRefresh(pkey, s.known, decision, hasObs, updatedAtProvider, now) {
 			continue
 		}
+		// A rate-limited provider gets no calls until its cooldown ends, a forced
+		// refresh included; the regular poll fetches the threads afterwards.
+		if o.inRateLimitCooldown(now, s.repo.Provider) {
+			continue
+		}
+		started := time.Now()
 		review, err := o.provider.FetchReviewThreads(ctx, ports.SCMPRRef{Repo: s.repo, Number: s.known.Number, URL: s.known.URL})
+		o.logProviderRequest("fetch_review_threads", repoFullName(s.repo), started, err)
 		if err != nil {
 			o.logger.Error("scm observer: review refresh failed", "pr", s.known.URL, "err", err)
 			o.cacheSetBool(o.Cache.ReviewRefreshFailed, &o.Cache.reviewFailedOrder, pkey, true)
@@ -1717,9 +2089,38 @@ func (o *Observer) prepareForPersistence(obs ports.SCMObservation, local domain.
 		CI:       ciHash != local.CIHash,
 		Review:   reviewHash != local.ReviewHash,
 	}
+	// A successful fetch that changes completeness (partial <-> full) must
+	// persist even when the provider content is unchanged: rows upgraded by the
+	// conservative review_partial default start uncertain, and without this a
+	// content-hash match would skip the write and keep the exact count hidden
+	// forever.
+	if opts.reviewFetched && obs.Review.Partial != local.ReviewPartial {
+		obs.Changed.Review = true
+	}
+	// Local queue actions write the queue entry but keep the last provider
+	// metadata hash, so a fresh read that undoes that write (GitHub ejected the
+	// PR, or the position moved back) can match the hash and be skipped.
+	if !opts.preserveLocalMetadataHash && mergeQueueChanged(obs.PR, local) {
+		obs.Changed.Metadata = true
+	}
 	obs.PR.State = firstNonEmpty(obs.PR.State, normalizePRState(obs.PR.Draft, obs.PR.Merged, obs.PR.Closed))
 	obs.ObservedAt = firstTime(obs.ObservedAt, now)
 	return obs
+}
+
+// mergeQueueChanged reports whether an observation's merge queue membership or
+// position differs from the stored PR's. The time estimate is left to the hash.
+func mergeQueueChanged(obs ports.SCMPRObservation, local domain.PullRequest) bool {
+	if obs.MergeQueueRequired != local.MergeQueueRequired {
+		return true
+	}
+	if (obs.MergeQueue == nil) != (local.MergeQueue == nil) {
+		return true
+	}
+	if obs.MergeQueue == nil {
+		return false
+	}
+	return obs.MergeQueue.State != local.MergeQueue.State || obs.MergeQueue.Position != local.MergeQueue.Position
 }
 
 func domainFromObservation(sessionID domain.SessionID, sessionRecord domain.SessionRecord, obs ports.SCMObservation, local domain.PullRequest, opts persistenceOptions, now time.Time) (domain.PullRequest, []domain.PullRequestCheck, []domain.PullRequestReview, []domain.PullRequestReviewThread, []domain.PullRequestComment) {
@@ -1749,9 +2150,20 @@ func domainFromObservation(sessionID domain.SessionID, sessionRecord domain.Sess
 	if obs.Changed.CI || ciObservedAt.IsZero() {
 		ciObservedAt = obs.ObservedAt
 	}
+	// Only a successful review-thread fetch establishes a review observation:
+	// a metadata/CI-only pass (or a failed review fetch in preserve mode) must
+	// not manufacture one, or a never-fetched review storage would look
+	// complete to the summary gate and publish a known-looking zero.
 	reviewObservedAt := local.ReviewObservedAt
-	if opts.reviewFetched || reviewObservedAt.IsZero() {
+	if opts.reviewFetched {
 		reviewObservedAt = obs.ObservedAt
+	}
+	// Partial-ness follows the last fetched review observation; when this pass
+	// did not fetch reviews, keep the local record so the summary layer can
+	// keep treating stored thread rows as a partial view.
+	reviewPartial := local.ReviewPartial
+	if opts.reviewFetched {
+		reviewPartial = obs.Review.Partial
 	}
 	pr := domain.PullRequest{
 		URL:                      firstNonEmpty(obs.PR.URL, obs.PR.HTMLURL),
@@ -1771,6 +2183,8 @@ func domainFromObservation(sessionID domain.SessionID, sessionRecord domain.Sess
 		ProviderID:               obs.PR.ProviderID,
 		SourceBranch:             obs.PR.SourceBranch,
 		TargetBranch:             obs.PR.TargetBranch,
+		HeadFromFork:             obs.PR.HeadFromFork,
+		HeadIsDefaultBranch:      obs.PR.HeadIsDefaultBranch,
 		HeadSHA:                  obs.PR.HeadSHA,
 		Title:                    obs.PR.Title,
 		Additions:                obs.PR.Additions,
@@ -1784,6 +2198,8 @@ func domainFromObservation(sessionID domain.SessionID, sessionRecord domain.Sess
 		ProviderMergeable:        obs.PR.ProviderMergeable,
 		ProviderMergeStateStatus: obs.PR.ProviderMergeStateStatus,
 		HTMLURL:                  obs.PR.HTMLURL,
+		MergeQueueRequired:       obs.PR.MergeQueueRequired,
+		MergeQueue:               obs.PR.MergeQueue,
 		CreatedAtProvider:        obs.PR.CreatedAtProvider,
 		UpdatedAtProvider:        obs.PR.UpdatedAtProvider,
 		MergedAtProvider:         obs.PR.MergedAtProvider,
@@ -1794,6 +2210,12 @@ func domainFromObservation(sessionID domain.SessionID, sessionRecord domain.Sess
 		ObservedAt:               observedAt,
 		CIObservedAt:             ciObservedAt,
 		ReviewObservedAt:         reviewObservedAt,
+		ReviewPartial:            reviewPartial,
+	}
+	if obs.PR.Details != nil {
+		details := *obs.PR.Details
+		details.ObservedAt = obs.ObservedAt
+		pr.Details = &details
 	}
 	checks := make([]domain.PullRequestCheck, 0, len(obs.CI.Checks))
 	for _, ch := range obs.CI.Checks {
@@ -1820,9 +2242,9 @@ func domainFromObservation(sessionID domain.SessionID, sessionRecord domain.Sess
 	}
 	comments := make([]domain.PullRequestComment, 0, commentCount)
 	for _, th := range obs.Review.Threads {
-		threads = append(threads, domain.PullRequestReviewThread{ThreadID: th.ID, Path: th.Path, Line: th.Line, Resolved: th.Resolved, IsBot: th.IsBot, SemanticHash: threadSemanticHash(th), UpdatedAt: now})
+		threads = append(threads, domain.PullRequestReviewThread{ThreadID: th.ID, Path: th.Path, Line: th.Line, Side: th.Side, Resolved: th.Resolved, IsBot: th.IsBot, SemanticHash: threadSemanticHash(th), UpdatedAt: now})
 		for _, c := range th.Comments {
-			comments = append(comments, domain.PullRequestComment{ThreadID: th.ID, ReviewID: c.ReviewID, ID: c.ID, Author: c.Author, File: th.Path, Line: th.Line, Body: c.Body, URL: c.URL, Resolved: th.Resolved, IsBot: c.IsBot || th.IsBot, CreatedAt: now, AutoInjectReview: sessionRecord.AutoInjectReview})
+			comments = append(comments, domain.PullRequestComment{ThreadID: th.ID, ReviewID: c.ReviewID, ID: c.ID, Author: c.Author, File: th.Path, Line: th.Line, Body: c.Body, URL: c.URL, Resolved: th.Resolved, IsBot: c.IsBot, CreatedAt: firstTime(c.CreatedAt, now), AutoInjectReview: sessionRecord.AutoInjectReview})
 		}
 	}
 	return pr, checks, reviews, threads, comments
@@ -1834,7 +2256,7 @@ func observationFromLocal(repo ports.SCMRepo, pr domain.PullRequest, checks []do
 		Provider:     firstNonEmpty(pr.Provider, repo.Provider),
 		Host:         firstNonEmpty(pr.Host, repo.Host),
 		Repo:         firstNonEmpty(pr.Repo, repoFullName(repo)),
-		PR:           ports.SCMPRObservation{URL: pr.URL, Number: pr.Number, State: normalizePRState(pr.Draft, pr.Merged, pr.Closed), Draft: pr.Draft, Merged: pr.Merged, Closed: pr.Closed, SourceBranch: pr.SourceBranch, TargetBranch: pr.TargetBranch, HeadSHA: pr.HeadSHA, Title: pr.Title, Additions: pr.Additions, Deletions: pr.Deletions, ChangedFiles: pr.ChangedFiles, Author: pr.Author, AuthorAvatarURL: pr.AuthorAvatarURL, BaseSHA: pr.BaseSHA, MergeCommitSHA: pr.MergeCommitSHA, ProviderState: pr.ProviderState, ProviderMergeable: pr.ProviderMergeable, ProviderMergeStateStatus: pr.ProviderMergeStateStatus, HTMLURL: pr.HTMLURL, CreatedAtProvider: pr.CreatedAtProvider, UpdatedAtProvider: pr.UpdatedAtProvider, MergedAtProvider: pr.MergedAtProvider, ClosedAtProvider: pr.ClosedAtProvider},
+		PR:           ports.SCMPRObservation{URL: pr.URL, Number: pr.Number, State: normalizePRState(pr.Draft, pr.Merged, pr.Closed), Draft: pr.Draft, Merged: pr.Merged, Closed: pr.Closed, SourceBranch: pr.SourceBranch, TargetBranch: pr.TargetBranch, HeadFromFork: pr.HeadFromFork, HeadIsDefaultBranch: pr.HeadIsDefaultBranch, HeadSHA: pr.HeadSHA, Title: pr.Title, Additions: pr.Additions, Deletions: pr.Deletions, ChangedFiles: pr.ChangedFiles, Author: pr.Author, AuthorAvatarURL: pr.AuthorAvatarURL, BaseSHA: pr.BaseSHA, MergeCommitSHA: pr.MergeCommitSHA, ProviderState: pr.ProviderState, ProviderMergeable: pr.ProviderMergeable, ProviderMergeStateStatus: pr.ProviderMergeStateStatus, HTMLURL: pr.HTMLURL, MergeQueueRequired: pr.MergeQueueRequired, MergeQueue: pr.MergeQueue, CreatedAtProvider: pr.CreatedAtProvider, UpdatedAtProvider: pr.UpdatedAtProvider, MergedAtProvider: pr.MergedAtProvider, ClosedAtProvider: pr.ClosedAtProvider},
 		CI:           ciObservationFromLocal(pr, checks),
 		Review:       ports.SCMReviewObservation{Decision: string(pr.Review)},
 		Mergeability: mergeabilityObservationFromLocal(pr),
@@ -1864,7 +2286,7 @@ func ciObservationFromLocal(pr domain.PullRequest, checks []domain.PullRequestCh
 			ProviderID: ch.Details,
 		}
 		ci.Checks = append(ci.Checks, check)
-		if ch.Status == domain.PRCheckFailed || ch.Status == domain.PRCheckCancelled {
+		if ch.Status == domain.PRCheckFailed {
 			ci.FailedChecks = append(ci.FailedChecks, check)
 			if ch.LogTail != "" {
 				tails = append(tails, ch.LogTail)
@@ -1945,6 +2367,15 @@ func mergeabilityFromProviderFacts(providerMergeable, providerMergeState, ci, re
 		out.State = string(domain.MergeBlocked)
 		addBlocker("blocked_by_provider")
 	}
+	// UNSTABLE outranks draft / CI / review (doc.go rule 3, and the
+	// mergeabilityFromGraphQL sibling): GitHub reports UNSTABLE when the PR
+	// *is* mergeable but a non-required check failed or is pending. Such a PR
+	// also has a FAILURE rollup (-> ci == failing), so leaving this below the
+	// blockers downgraded every genuinely-mergeable UNSTABLE PR to blocked.
+	if state == "UNSTABLE" {
+		out.State = string(domain.MergeUnstable)
+		return out
+	}
 	if draft {
 		out.State = string(domain.MergeBlocked)
 		addBlocker("draft")
@@ -1962,10 +2393,6 @@ func mergeabilityFromProviderFacts(providerMergeable, providerMergeState, ci, re
 		addBlocker("review_required")
 	}
 	if out.State == string(domain.MergeBlocked) {
-		return out
-	}
-	if state == "UNSTABLE" {
-		out.State = string(domain.MergeUnstable)
 		return out
 	}
 	if mergeable == "MERGEABLE" && (state == "CLEAN" || state == "HAS_HOOKS" || state == "") &&
@@ -2071,6 +2498,32 @@ func repoFullName(repo ports.SCMRepo) string {
 	return repo.Owner + "/" + repo.Name
 }
 
+// recordRename stores the provider's current name for repo when its PR
+// listing answers under another name, as a renamed or transferred
+// repository's old name does. Each rename is written once per process.
+func (o *Observer) recordRename(ctx context.Context, repo ports.SCMRepo, pulls []ports.SCMPRObservation) {
+	if len(pulls) == 0 || pulls[0].BaseRepo == "" {
+		return
+	}
+	r := domain.RepositoryRename{
+		Host:    strings.ToLower(repo.Host),
+		OldName: strings.ToLower(repoFullName(repo)),
+		Name:    strings.ToLower(pulls[0].BaseRepo),
+	}
+	key := r.Host + "/" + r.OldName
+	if r.Name == r.OldName || o.renames[key] == r.Name {
+		return
+	}
+	if err := o.store.RecordRepositoryRename(ctx, r); err != nil {
+		o.logger.Warn("scm observer: record repository rename failed", "repo", key, "err", err)
+		return
+	}
+	if o.renames == nil {
+		o.renames = map[string]string{}
+	}
+	o.renames[key] = r.Name
+}
+
 func ownerOf(full string) string {
 	parts := strings.SplitN(full, "/", 2)
 	if len(parts) == 2 {
@@ -2128,22 +2581,28 @@ func resolveGitOriginURL(path string) string {
 	return strings.TrimSpace(string(out))
 }
 
-// gitRemoteURLs lists the fetch URL of every git remote configured at path. It
-// returns nil on any error (missing repo, no git, no remotes). The observer uses
-// it to scan upstream/mirror remotes for cross-fork PRs in addition to origin.
-func gitRemoteURLs(path string) []string {
-	out, err := aoprocess.Command("git", "-C", path, "remote").Output()
+func gitRemoteURLs(ctx context.Context, path string) []string {
+	out, err := aoprocess.CommandContext(ctx, "git", "-C", path, "remote").Output()
 	if err != nil {
 		return nil
 	}
 	var urls []string
+	seen := make(map[string]bool)
 	for _, name := range strings.Fields(string(out)) {
-		u, err := aoprocess.Command("git", "-C", path, "remote", "get-url", name).Output()
-		if err != nil {
-			continue
-		}
-		if s := strings.TrimSpace(string(u)); s != "" {
-			urls = append(urls, s)
+		for _, options := range [][]string{{"--all"}, {"--push", "--all"}} {
+			args := append([]string{"-C", path, "remote", "get-url"}, options...)
+			args = append(args, name)
+			output, err := aoprocess.CommandContext(ctx, "git", args...).Output()
+			if err != nil {
+				continue
+			}
+			for _, line := range strings.Split(string(output), "\n") {
+				address := strings.TrimSpace(line)
+				if address != "" && !seen[address] {
+					seen[address] = true
+					urls = append(urls, address)
+				}
+			}
 		}
 	}
 	return urls

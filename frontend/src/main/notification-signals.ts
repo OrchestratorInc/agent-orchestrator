@@ -27,6 +27,22 @@ export function shouldSignalAttention(type: string | undefined): boolean {
 }
 
 /**
+ * Whether the person is already looking at what a notification is about, so
+ * its visual signals (toast, dock bounce, taskbar flash) are skipped: the
+ * renderer says it is on screen (`watched`), or the window has focus. A
+ * notification that asks to alert while focused (a cloud mention or aside
+ * reply about a session that is not on screen) counts only `watched`, so it
+ * alerts even while AO's window is focused on another session.
+ */
+export function alreadyLooking(
+	windowFocused: boolean,
+	notification: { watched?: boolean; alertWhenFocused?: boolean },
+): boolean {
+	if (notification.watched === true) return true;
+	return windowFocused && notification.alertWhenFocused !== true;
+}
+
+/**
  * Whether a new macOS dock bounce should replace the pending one. A pending
  * "critical" bounce (agent blocked on the user) is never replaced: a later
  * informational notification must not downgrade it to a one-shot bounce, or
@@ -34,6 +50,18 @@ export function shouldSignalAttention(type: string | undefined): boolean {
  */
 export function shouldReplaceBounce(pending: { critical: boolean } | null): boolean {
 	return pending === null || !pending.critical;
+}
+
+/**
+ * Types whose OS toast shows even while the user is looking at Orchestrator.
+ * Another computer's agent using this one may act on apps behind the window,
+ * so the person at this computer is told whatever has focus.
+ */
+const ALWAYS_SHOWN_TYPES: ReadonlySet<string> = new Set(["computer_use_remote"]);
+
+/** Whether this notification shows even while Orchestrator's window has focus. */
+export function showsWhileLooking(type: string | undefined): boolean {
+	return type !== undefined && ALWAYS_SHOWN_TYPES.has(type);
 }
 
 /**
@@ -46,6 +74,39 @@ export function shouldToast(notification: { title?: string }, isSupported: boole
 }
 
 /**
+ * Platforms where Electron's Notification honours `silent`. The macOS
+ * (cocoa_notification.mm) and Windows (windows_toast_notification.cc)
+ * presenters read it; the Linux libnotify presenter never does and sends no
+ * freedesktop `suppress-sound` hint, so on Linux the daemon alone decides
+ * whether a toast chimes (Electron 33.4.11). The "Sound notifications"
+ * preference therefore promises control over AO-owned audio everywhere, and
+ * over the OS chime only where this returns true.
+ */
+export function osToastChimeControllable(platform: NodeJS.Platform): boolean {
+	return platform === "darwin" || platform === "win32";
+}
+
+/**
+ * The `silent` value for the OS toast, or `undefined` where the platform
+ * ignores it (see osToastChimeControllable) so the call site cannot read a
+ * muted toast into a value the presenter drops on the floor.
+ *
+ * Where it is honoured, two reasons mute: the user turned sound notifications
+ * off (the preference has to silence every chime, not just ours), or AO is
+ * about to play its own sound and must not layer the system chime on top of
+ * it. Otherwise (sound on, informational type) the toast keeps its native
+ * chime, which is the only sound that type gets.
+ */
+export function toastSilent(
+	platform: NodeJS.Platform,
+	soundNotificationsEnabled: boolean,
+	playsSound: boolean,
+): boolean | undefined {
+	if (!osToastChimeControllable(platform)) return undefined;
+	return !soundNotificationsEnabled || playsSound;
+}
+
+/**
  * macOS dock bounce style. A blocked agent waiting on the user keeps bouncing
  * until the app is activated ("critical"); anything else bounces once
  * ("informational"). This is where urgency lives, so every notification can
@@ -53,4 +114,31 @@ export function shouldToast(notification: { title?: string }, isSupported: boole
  */
 export function dockBounceType(type: string | undefined): "critical" | "informational" {
 	return type === "needs_input" ? "critical" : "informational";
+}
+
+/**
+ * The OS toasts showing now, one per tag. A toast with a tag replaces the one
+ * already showing under it (a cloud mention tags by session, so a repeated
+ * mention in a session replaces its alert instead of stacking); untagged
+ * toasts stack as they always have. Toasts forget themselves when closed, and
+ * the oldest tag is dropped past `max` so the map cannot grow without bound.
+ */
+export function createTaggedToasts<Toast extends { close(): void }>(max = 64) {
+	const byTag = new Map<string, Toast>();
+	return {
+		show(tag: string | undefined, toast: Toast): void {
+			if (!tag) return;
+			const previous = byTag.get(tag);
+			byTag.delete(tag);
+			if (previous && previous !== toast) previous.close();
+			byTag.set(tag, toast);
+			if (byTag.size > max) byTag.delete(byTag.keys().next().value!);
+		},
+		forget(tag: string | undefined, toast: Toast): void {
+			if (tag && byTag.get(tag) === toast) byTag.delete(tag);
+		},
+		get size(): number {
+			return byTag.size;
+		},
+	};
 }

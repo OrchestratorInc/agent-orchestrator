@@ -2,6 +2,7 @@ package codexappserver
 
 import (
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
@@ -46,6 +47,62 @@ func TestNormalizeTurnLifecycle(t *testing.T) {
 	if done.Kind != ports.ChatEventTurnCompleted || done.TurnState != domain.TurnStateCompleted ||
 		done.ProviderConversationID != "th1" {
 		t.Fatalf("turn/completed -> %+v", done)
+	}
+}
+
+func TestNormalizeCompletedTurnIgnoresEmptyError(t *testing.T) {
+	for _, payload := range []string{`{}`, `{"message":""}`, `{"message":" \t ","additionalDetails":"\n"}`} {
+		event := normalizeOne(t, "turn/completed", `{"threadId":"th1","turn":{"id":"tu1","status":"completed","error":`+payload+`}}`)
+		if event.TurnState != domain.TurnStateCompleted || event.Err != nil {
+			t.Fatalf("empty error %s changed completion: %#v", payload, event)
+		}
+	}
+}
+
+func TestNormalizeCodexFailuresUseSharedProviderCopy(t *testing.T) {
+	for _, tc := range []struct {
+		name, method, params string
+		wantKind             ports.ChatEventKind
+	}{
+		{
+			name:     "terminal turn",
+			method:   "turn/completed",
+			params:   `{"threadId":"th1","turn":{"id":"tu1","status":"failed","items":[],"error":{"message":"Request failed","additionalDetails":"See https://example.com/help","codexErrorInfo":{"responseStreamDisconnected":{"httpStatusCode":500}}}}}`,
+			wantKind: ports.ChatEventTurnCompleted,
+		},
+		{
+			name:     "standalone notification",
+			method:   "error",
+			params:   `{"threadId":"th1","turnId":"tu1","willRetry":false,"error":{"message":"Request failed","additionalDetails":"See https://example.com/help"}}`,
+			wantKind: ports.ChatEventError,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			event := normalizeOne(t, tc.method, tc.params)
+			if event.Kind != tc.wantKind || event.ProviderConversationID != "th1" || event.ProviderTurnID != "tu1" {
+				t.Fatalf("event = %#v", event)
+			}
+			if event.Err == nil || event.Err.Error() != "Request failed\n\nSee https://example.com/help" {
+				t.Fatalf("failure = %#v", event.Err)
+			}
+		})
+	}
+}
+
+func TestCodexAuthRecoveryRequiresNativeSignal(t *testing.T) {
+	for _, tc := range []struct {
+		info string
+		auth bool
+	}{
+		{`"unauthorized"`, true},
+		{`"usageLimitExceeded"`, false},
+		{`{"httpConnectionFailed":{"httpStatusCode":401}}`, false},
+		{`null`, false},
+	} {
+		event := normalizeOne(t, "error", `{"threadId":"th1","turnId":"tu1","error":{"message":"Login expired or credits exhausted","codexErrorInfo":`+tc.info+`}}`)
+		if errors.Is(event.Err, ports.ErrChatAuthRequired) != tc.auth {
+			t.Fatalf("info=%s: auth=%v, want %v", tc.info, errors.Is(event.Err, ports.ErrChatAuthRequired), tc.auth)
+		}
 	}
 }
 
@@ -377,12 +434,17 @@ func TestNormalizeContextCompactionItem(t *testing.T) {
 	}
 }
 
-// The reclaim is unknown until the item settles: the reduced token figure arrives
-// between start and completion. A row emitted on start would have to be rewritten
-// with the real numbers.
-func TestNormalizeContextCompactionStartIsIgnored(t *testing.T) {
-	normalizeNone(t, "item/started",
+// A compaction in flight is reported running, on the item its completion settles,
+// so the timeline can say it is under way.
+func TestNormalizeContextCompactionStartIsRunning(t *testing.T) {
+	ev := normalizeOne(t, "item/started",
 		`{"item":{"type":"contextCompaction","id":"cc-1"},"threadId":"th1","turnId":"t1"}`)
+	if ev.Kind != ports.ChatEventCompacted || ev.ActivityStatus != domain.ActivityStatusRunning {
+		t.Fatalf("event = %q/%q, want a running compaction", ev.Kind, ev.ActivityStatus)
+	}
+	if ev.ProviderItemID != "cc-1" || ev.ProviderTurnID != "t1" {
+		t.Fatalf("ids = %q/%q, want cc-1/t1", ev.ProviderItemID, ev.ProviderTurnID)
+	}
 }
 
 // The deprecated spelling, for a provider old enough to send it. It carries only

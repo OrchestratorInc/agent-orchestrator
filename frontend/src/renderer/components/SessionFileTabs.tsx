@@ -1,8 +1,17 @@
-import { Plus, X } from "lucide-react";
+import { Copy, FolderOpen, Globe, SquareTerminal, X } from "@/components/app-icons";
+import { useContext } from "react";
 import { useTranslation } from "react-i18next";
+import { useOpenSessionArtifacts } from "../hooks/useEditorHandoff";
+import type { FilesSource } from "../hooks/useSessionWorkspaceFiles";
 import type { SessionFileTabState } from "../lib/session-file-tabs";
-import { TerminalTabFrame } from "./TerminalTabFrame";
-import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
+import { useUiStore } from "../stores/ui-store";
+import { fileManagerName, terminalName } from "./ArtifactActionsMenu";
+import { AppBrowserLinkContext } from "./AppLink";
+import { useChatPathMenuEntries } from "./ChatPathMenu";
+import type { MenuEntry } from "./menu-model";
+import { useCopyToClipboard } from "./SessionContextMenuItems";
+import { TerminalTabFrame, terminalTabActionClassName } from "./TerminalTabFrame";
+import { Pressable } from "./ui/pressable";
 import { WorkspaceEntryIcon } from "./WorkspaceEntryIcon";
 
 function basename(path: string): string {
@@ -11,14 +20,14 @@ function basename(path: string): string {
 
 export function SessionFileTabs({
 	state,
-	onAddFeedback,
 	onActivateFile,
 	onCloseFile,
+	dirtyPaths,
 }: {
 	state: SessionFileTabState;
-	onAddFeedback: (path: string) => void;
 	onActivateFile: (path: string) => void;
 	onCloseFile: (path: string) => void;
+	dirtyPaths?: ReadonlySet<string>;
 }) {
 	if (state.openPaths.length === 0) return null;
 	return (
@@ -26,9 +35,9 @@ export function SessionFileTabs({
 			{state.openPaths.map((path) => (
 				<SessionFileTab
 					active={state.activePath === path}
+					dirty={dirtyPaths?.has(path)}
 					key={path}
 					onActivate={() => onActivateFile(path)}
-					onAddFeedback={() => onAddFeedback(path)}
 					onClose={() => onCloseFile(path)}
 					path={path}
 				/>
@@ -38,81 +47,123 @@ export function SessionFileTabs({
 }
 
 export function SessionFileTab({
+ sourceLabel,
 	active,
+	dirty = false,
 	onActivate,
-	onAddFeedback,
 	onClose,
 	path,
 }: {
+ sourceLabel?: string;
 	active: boolean;
+	dirty?: boolean;
 	onActivate: () => void;
-	onAddFeedback: () => void;
 	onClose: () => void;
 	path: string;
 }) {
 	const { t } = useTranslation();
-	const name = basename(path);
+	const name = `${basename(path)}${sourceLabel ? ` · ${sourceLabel}` : ""}`;
+	// The close button sits over the title's end, matching the other tabs. A
+	// dirty file keeps an always-visible dot there; the dot swaps to the cross
+	// on hover.
 	const closeAction = (
-		<Tooltip>
-			<TooltipTrigger asChild>
-				<button
-					aria-label={t("files.closeTab", { name })}
-					className="grid size-icon-sm place-items-center rounded-sm text-passive opacity-0 pointer-events-none hover:bg-interactive-hover hover:text-foreground group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent/50"
-					onClick={(event) => {
-						event.stopPropagation();
-						onClose();
-					}}
-					type="button"
-				>
-					<X className="size-icon-sm" aria-hidden="true" />
-				</button>
-			</TooltipTrigger>
-			<TooltipContent side="bottom">{t("files.closeTab", { name })}</TooltipContent>
-		</Tooltip>
+		<Pressable
+			aria-label={t("files.closeTab", { name })}
+			className={terminalTabActionClassName}
+			onClick={(event) => {
+				event.stopPropagation();
+				onClose();
+			}}
+			type="button"
+		>
+			{dirty ? (
+				<>
+					<span
+						aria-hidden="true"
+						className="size-2 rounded-full bg-foreground group-hover:hidden focus-visible-in-group:hidden"
+						data-testid="unsaved-tab-indicator"
+					/>
+					<X aria-hidden="true" className="hidden size-icon-sm group-hover:block focus-visible-in-group:block" />
+				</>
+			) : <X className="size-icon-sm" aria-hidden="true" />}
+		</Pressable>
 	);
-	const feedbackAction = active ? (
-		<Tooltip>
-			<TooltipTrigger asChild>
-				<button
-					aria-label={t("files.addFileFeedback", { file: path })}
-					className="grid size-5 shrink-0 place-items-center rounded-sm text-passive hover:bg-interactive-hover hover:text-foreground"
-					onClick={(event) => {
-						event.stopPropagation();
-						onAddFeedback();
-					}}
-					type="button"
-				>
-					<Plus className="size-3" aria-hidden="true" />
-				</button>
-			</TooltipTrigger>
-			<TooltipContent side="bottom">{t("files.addFileFeedback", { file: path })}</TooltipContent>
-		</Tooltip>
-	) : undefined;
 	return (
 		<TerminalTabFrame
 			action={closeAction}
-			actionPosition="leading"
+			actionPinned={dirty}
+			onClose={onClose}
 			active={active}
 			buttonProps={{
 				"aria-label": name,
 				"aria-selected": active,
-				className: "pr-9",
 				onClick: onActivate,
 				role: "tab",
 				tabIndex: active ? 0 : -1,
-				title: path,
+				title: sourceLabel ? `${path} · ${sourceLabel}` : path,
 				type: "button",
 			}}
-			className="max-w-shell-tab-max"
-			contentClassName="font-medium"
-			trailingAction={feedbackAction}
-		>
-			<WorkspaceEntryIcon
-				className="size-icon-base shrink-0 group-hover:opacity-0 group-focus-within:opacity-0"
-				kind="file"
-				name={name}
-			/>
-			<span className="truncate">{name}</span>
-		</TerminalTabFrame>
+			icon={<WorkspaceEntryIcon className="size-icon-sm shrink-0" kind="file" name={name} />}
+			label={name}
+		/>
 	);
+}
+
+/** A file, diff or artifact tab, for its menu. */
+export type FileTabMenuTarget = {
+	path: string;
+	source?: FilesSource;
+	sessionId: string;
+	/** Another host's or a Cloud session: nothing to open on this machine. */
+	remote: boolean;
+};
+
+/**
+ * A file tab's own menu rows: the path actions chat paths have (copy, reveal,
+ * open with an editor), the workspace-relative path, and Open in AO Browser
+ * for an HTML page. An artifact lives outside the workspace, so it gets the
+ * artifact menu's Show in actions instead. Native rows stay listed, disabled,
+ * where this machine has no copy of the file. No file, no entries.
+ */
+export function useFileTabMenuEntries(file: FileTabMenuTarget | undefined): MenuEntry[] {
+	const { t } = useTranslation();
+	const copyToClipboard = useCopyToClipboard();
+	const openInBrowser = useContext(AppBrowserLinkContext);
+	const openArtifacts = useOpenSessionArtifacts();
+	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
+	const artifact = file?.source?.kind === "artifact";
+	const memory = file?.source?.kind === "memory";
+	const copyRelative: MenuEntry[] = file
+		? [{ kind: "item", id: "copy-relative-path", icon: <Copy aria-hidden="true" />, label: t("tabMenu.copyRelativePath"), onSelect: () => copyToClipboard(file.path) }]
+		: [];
+	const pathEntries = useChatPathMenuEntries(file && !artifact && !memory ? file.path : undefined, {
+		scope: file ? { sessionId: file.sessionId, remote: file.remote } : undefined,
+		showUnavailable: true,
+		afterCopy: copyRelative,
+	});
+	if (!file) return [];
+	if (memory) return copyRelative;
+	const { path, source, sessionId, remote } = file;
+	if (artifact) {
+		const showIn = (targetId: "file-manager" | "terminal", name: string) => {
+			// The menu unmounts on select, so report failure from the promise.
+			openArtifacts.mutateAsync({ sessionId, targetId, path }).catch((error: unknown) => {
+				showGlobalToast(t("artifacts.showIn", { name }), error instanceof Error ? error.message : undefined, "error");
+			});
+		};
+		return [
+			{ kind: "item", id: "show-in-file-manager", disabled: remote, icon: <FolderOpen aria-hidden="true" />, label: t("artifacts.showIn", { name: fileManagerName() }), onSelect: () => showIn("file-manager", fileManagerName()) },
+			{ kind: "item", id: "show-in-terminal", disabled: remote, icon: <SquareTerminal aria-hidden="true" />, label: t("artifacts.showIn", { name: terminalName() }), onSelect: () => showIn("terminal", terminalName()) },
+			{ kind: "separator", id: "artifact-sep" },
+			...copyRelative,
+		];
+	}
+	if (!/\.html?$/i.test(path)) return pathEntries;
+	// Same rule as the file viewer's button: the Browser serves the live file.
+	const workspaceFile = !source || source.kind === "workspace";
+	return [
+		...pathEntries,
+		{ kind: "separator", id: "browser-sep" },
+		{ kind: "item", id: "open-in-ao-browser", disabled: !openInBrowser || !workspaceFile, icon: <Globe aria-hidden="true" />, label: t("inspector.openInAOBrowser"), onSelect: () => openInBrowser?.(path) },
+	];
 }

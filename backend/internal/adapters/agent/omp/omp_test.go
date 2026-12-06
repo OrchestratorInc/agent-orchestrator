@@ -178,6 +178,71 @@ func TestGetRestoreCommandWithoutNativeSessionIDReturnsNotOK(t *testing.T) {
 	}
 }
 
+func TestGetLaunchCommandMapsPermissionModeToApprovalMode(t *testing.T) {
+	tests := []struct {
+		name   string
+		mode   ports.PermissionMode
+		effort string
+		want   []string
+	}{
+		{name: "unset defers to OMP settings", mode: "", want: []string{"omp", "fix it"}},
+		{name: "default defers to OMP settings", mode: ports.PermissionModeDefault, want: []string{"omp", "fix it"}},
+		{name: "accept edits uses write", mode: ports.PermissionModeAcceptEdits, want: []string{"omp", "--approval-mode", "write", "fix it"}},
+		{name: "auto uses write", mode: ports.PermissionModeAuto, want: []string{"omp", "--approval-mode", "write", "fix it"}},
+		{name: "bypass uses yolo", mode: ports.PermissionModeBypassPermissions, want: []string{"omp", "--approval-mode", "yolo", "fix it"}},
+		{name: "approval preserves thinking", mode: ports.PermissionModeAuto, effort: "high", want: []string{"omp", "--thinking", "high", "--approval-mode", "write", "fix it"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p := &Plugin{resolvedBinary: "omp"}
+			cmd, err := p.GetLaunchCommand(context.Background(), ports.LaunchConfig{Permissions: tt.mode, Config: domain.AgentConfig{Effort: tt.effort}, Prompt: "fix it"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(cmd, tt.want) {
+				t.Fatalf("cmd = %#v, want %#v", cmd, tt.want)
+			}
+		})
+	}
+}
+
+func TestGetRestoreCommandMapsPermissionModeToApprovalMode(t *testing.T) {
+	tests := []struct {
+		name   string
+		mode   ports.PermissionMode
+		effort string
+		want   []string
+	}{
+		{name: "unset defers to OMP settings", mode: "", want: []string{"omp", "--resume", "native-omp-1"}},
+		{name: "default defers to OMP settings", mode: ports.PermissionModeDefault, want: []string{"omp", "--resume", "native-omp-1"}},
+		{name: "accept edits uses write", mode: ports.PermissionModeAcceptEdits, want: []string{"omp", "--approval-mode", "write", "--resume", "native-omp-1"}},
+		{name: "auto uses write", mode: ports.PermissionModeAuto, want: []string{"omp", "--approval-mode", "write", "--resume", "native-omp-1"}},
+		{name: "bypass uses yolo", mode: ports.PermissionModeBypassPermissions, want: []string{"omp", "--approval-mode", "yolo", "--resume", "native-omp-1"}},
+		{name: "approval preserves thinking", mode: ports.PermissionModeAuto, effort: "high", want: []string{"omp", "--thinking", "high", "--approval-mode", "write", "--resume", "native-omp-1"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p := &Plugin{resolvedBinary: "omp"}
+			cmd, ok, err := p.GetRestoreCommand(context.Background(), ports.RestoreConfig{
+				Permissions: tt.mode,
+				Config:      domain.AgentConfig{Effort: tt.effort},
+				Session: ports.SessionRef{
+					Metadata: map[string]string{ports.MetadataKeyAgentSessionID: "native-omp-1"},
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !ok {
+				t.Fatal("ok=false, want true")
+			}
+			if !reflect.DeepEqual(cmd, tt.want) {
+				t.Fatalf("cmd = %#v, want %#v", cmd, tt.want)
+			}
+		})
+	}
+}
+
 func TestGetAgentHooksInstallsManagedActivityExtension(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("fake OMP version binary uses a Unix shebang")
@@ -307,6 +372,63 @@ func TestGetAgentHooksHonorsContextCancellation(t *testing.T) {
 	}
 }
 
+func TestNativeConversationExistsRequiresPersistedSessionFile(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PI_CODING_AGENT_DIR", dir)
+	id := "01a08c38-8b17-728d-acf2-60c5d9d84851"
+	sessionDir := filepath.Join(dir, "sessions", "-.ao-dev-data-worktrees-scratch-workers-scratch-3")
+	if err := os.MkdirAll(sessionDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sessionDir, "2026-09-10T16-48-30-999Z_"+id+".jsonl"), []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	p := &Plugin{}
+	exists, err := p.NativeConversationExists(context.Background(), ports.SessionRef{}, id, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !exists {
+		t.Fatalf("exists = false for persisted session file, want true")
+	}
+
+	exists, err = p.NativeConversationExists(context.Background(), ports.SessionRef{}, "01a07a5f-dd88-7537-9bbd-7165ecba238f", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if exists {
+		t.Fatal("exists = true for unknown session id, want false")
+	}
+
+	exists, err = p.NativeConversationExists(context.Background(), ports.SessionRef{}, "  ", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if exists {
+		t.Fatal("exists = true for blank session id, want false")
+	}
+}
+
+func TestNativeConversationExistsFalseWithoutSessionsDir(t *testing.T) {
+	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
+	exists, err := (&Plugin{}).NativeConversationExists(context.Background(), ports.SessionRef{}, "01a08c38-8b17-728d-acf2-60c5d9d84851", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if exists {
+		t.Fatal("exists = true with no sessions dir, want false")
+	}
+}
+
+func TestNativeConversationExistsHonorsContextCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := (&Plugin{}).NativeConversationExists(ctx, ports.SessionRef{}, "some-id", nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+}
+
 func fakeOMPVersionBinary(t *testing.T, version string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "omp")
@@ -315,4 +437,44 @@ func fakeOMPVersionBinary(t *testing.T, version string) string {
 		t.Fatal(err)
 	}
 	return path
+}
+
+func TestNativeConversationIDUsesSharedOMPSessionID(t *testing.T) {
+	const id = "01a12fa3-6b72-7061-be3f-02314ae3994c"
+	p := &Plugin{}
+	cases := []struct {
+		name         string
+		mode         domain.SessionMode
+		metadata     map[string]string
+		providerConv string
+		wantID       string
+		wantOK       bool
+	}{
+		{name: "tui uncaptured", mode: domain.SessionModeTUI, metadata: map[string]string{}},
+		{name: "tui whitespace", mode: domain.SessionModeTUI, metadata: map[string]string{ports.MetadataKeyAgentSessionID: "  "}},
+		{name: "tui captured", mode: domain.SessionModeTUI, metadata: map[string]string{ports.MetadataKeyAgentSessionID: " " + id + " "}, wantID: id, wantOK: true},
+		{name: "tui ignores provider id", mode: domain.SessionModeTUI, providerConv: id},
+		{name: "chat empty", mode: domain.SessionModeChat},
+		{name: "chat whitespace", mode: domain.SessionModeChat, providerConv: "  "},
+		{name: "chat captured", mode: domain.SessionModeChat, providerConv: " " + id + " ", wantID: id, wantOK: true},
+		{name: "chat ignores agent session id", mode: domain.SessionModeChat, metadata: map[string]string{ports.MetadataKeyAgentSessionID: id}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok, err := p.NativeConversationID(context.Background(), ports.SessionRef{
+				ID: "ao-session-1", Metadata: tc.metadata,
+			}, tc.mode, tc.providerConv)
+			if err != nil || ok != tc.wantOK || got != tc.wantID {
+				t.Fatalf("NativeConversationID = (%q, %v, %v), want (%q, %v, nil)", got, ok, err, tc.wantID, tc.wantOK)
+			}
+		})
+	}
+}
+
+func TestNativeConversationIDHonorsContextCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, _, err := (&Plugin{}).NativeConversationID(ctx, ports.SessionRef{}, domain.SessionModeChat, "id"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
 }

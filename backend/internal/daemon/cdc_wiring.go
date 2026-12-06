@@ -14,24 +14,50 @@ import (
 // is a client concern; the poller only pushes live events and re-seeks to head
 // on restart.
 type cdcPipeline struct {
-	Broadcaster *cdc.Broadcaster
-	done        <-chan struct{}
+	Broadcaster   *cdc.Broadcaster
+	done          <-chan struct{}
+	retentionDone <-chan struct{}
 }
 
 // startCDC seeks the poller to the current head and starts its loop. It stops
 // when ctx is cancelled; Stop waits for it to drain.
 func startCDC(ctx context.Context, store *sqlite.Store, logger *slog.Logger) (*cdcPipeline, error) {
 	bcast := cdc.NewBroadcaster()
-	poller := cdc.NewPoller(store, bcast, cdc.PollerConfig{Logger: logger})
+	poller := cdc.NewPoller(store, bcast, cdc.PollerConfig{Logger: logger, Wake: store.WriteReleased()})
 	if err := poller.SeekToHead(ctx); err != nil {
 		return nil, err
 	}
-	return &cdcPipeline{Broadcaster: bcast, done: poller.Start(ctx)}, nil
+	janitor := cdc.NewRetentionJanitor(store, cdc.RetentionConfig{Logger: logger})
+	return &cdcPipeline{
+		Broadcaster:   bcast,
+		done:          poller.Start(ctx),
+		retentionDone: janitor.Start(ctx),
+	}, nil
 }
 
 // Stop waits for the poller goroutine to exit (the caller must have cancelled the
 // ctx passed to startCDC).
 func (p *cdcPipeline) Stop() error {
 	<-p.done
+	if p.retentionDone != nil {
+		<-p.retentionDone
+	}
 	return nil
+}
+
+// sessionChanges signals, coalesced, each session created or updated as the
+// poller delivers it. Each call is its own subscription, for a loop that rests
+// while nothing changes and must wake as soon as a session does.
+func (p *cdcPipeline) sessionChanges() <-chan struct{} {
+	signal := make(chan struct{}, 1)
+	p.Broadcaster.Subscribe(func(e cdc.Event) {
+		if e.Type != cdc.EventSessionCreated && e.Type != cdc.EventSessionUpdated {
+			return
+		}
+		select {
+		case signal <- struct{}{}:
+		default:
+		}
+	})
+	return signal
 }

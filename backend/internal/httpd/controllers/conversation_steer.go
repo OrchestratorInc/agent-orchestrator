@@ -1,12 +1,13 @@
 package controllers
 
 import (
-	"errors"
+	"context"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -16,13 +17,72 @@ import (
 // steerPath is the one route this file owns, named once so the not-implemented
 // answer and the spec cannot drift apart.
 const steerPath = "/api/v1/sessions/{sessionId}/conversation/steer"
+const steerOrSendPath = "/api/v1/sessions/{sessionId}/conversation/steer-or-send"
 const queuedTurnSteerPath = "/api/v1/sessions/{sessionId}/conversation/turns/{turnId}/steer"
+
+type steerOrSendService interface {
+	SteerOrSend(context.Context, domain.SessionID, ports.ChatUserMessage, bool) (chatsvc.SteerOrSendResult, error)
+}
 
 // PromoteQueuedTurnResponse reports where one durable queued turn landed.
 type PromoteQueuedTurnResponse struct {
 	SourceTurnID   string `json:"sourceTurnId"`
 	ProviderTurnID string `json:"providerTurnId"`
 	ActivityID     string `json:"activityId"`
+}
+
+func (c *ConversationsController) steerOrSend(w http.ResponseWriter, r *http.Request) {
+	svc, ok := c.Svc.(steerOrSendService)
+	if !ok {
+		apispec.NotImplemented(w, r, "POST", steerOrSendPath)
+		return
+	}
+	var req SteerConversationRequest
+	if !decodeConversationBody(w, r, &req) {
+		return
+	}
+	if text, token := relayed(r, req.Text); token {
+		req.Text, req.SenderSessionID = text, ""
+	}
+	content, attachmentErr := conversationContent(SendConversationMessageRequest{
+		Attachments: req.Attachments,
+	})
+	if attachmentErr != nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation",
+			attachmentErr.code, attachmentErr.message, nil)
+		return
+	}
+	result, err := svc.SteerOrSend(
+		r.Context(),
+		domain.SessionID(chi.URLParam(r, "sessionId")),
+		ports.ChatUserMessage{
+			Text: req.Text, Content: content, ClientMessageID: req.ClientMessageID,
+			SenderSessionID: req.SenderSessionID, Origin: domain.MessageOriginHuman,
+			SenderDisplayName: senderName(r, req.SenderName, req.SenderSessionID),
+		},
+		req.RecoverOnly,
+	)
+	if err != nil {
+		writeSteerError(w, r, err)
+		return
+	}
+	// A send that fell back to a new turn is a Chat message, counted where it is
+	// inserted; only a steer needs counting here.
+	if !req.RecoverOnly && !result.Duplicate && result.Steered {
+		recordUserMessage(r.Context(), c.UserMessages, domain.SessionID(chi.URLParam(r, "sessionId")), req.SenderSessionID, true)
+	}
+	response := SteerOrSendConversationResponse{Duplicate: result.Duplicate}
+	if result.Steered {
+		response.Outcome = "steered"
+		response.ProviderTurnID = result.Steer.ProviderTurnID
+		response.ActivityID = result.Steer.ActivityID
+	} else {
+		response.Outcome = "sent"
+		response.TurnID = result.Turn.ID
+		response.ProviderTurnID = result.Turn.ProviderTurnID
+		response.State = result.Turn.State
+	}
+	envelope.WriteJSON(w, http.StatusAccepted, response)
 }
 
 // steer sends guidance into the in-flight turn.
@@ -45,6 +105,17 @@ func (c *ConversationsController) steer(w http.ResponseWriter, r *http.Request) 
 	if !decodeConversationBody(w, r, &req) {
 		return
 	}
+	if req.RecoverOnly {
+		result, err := c.Svc.RecoverSteer(r.Context(), domain.SessionID(chi.URLParam(r, "sessionId")), req.ClientMessageID)
+		if err != nil {
+			writeSteerError(w, r, err)
+			return
+		}
+		envelope.WriteJSON(w, http.StatusAccepted, SteerConversationResponse{
+			ProviderTurnID: result.ProviderTurnID, ActivityID: result.ActivityID,
+		})
+		return
+	}
 	content, attachmentErr := conversationContent(SendConversationMessageRequest{
 		Attachments: req.Attachments,
 	})
@@ -56,14 +127,20 @@ func (c *ConversationsController) steer(w http.ResponseWriter, r *http.Request) 
 
 	result, err := c.Svc.Steer(r.Context(), domain.SessionID(chi.URLParam(r, "sessionId")),
 		ports.ChatUserMessage{
-			Text:            req.Text,
-			Content:         content,
-			ClientMessageID: req.ClientMessageID,
-			Origin:          domain.MessageOriginHuman,
+			Text:              req.Text,
+			Content:           content,
+			ClientMessageID:   req.ClientMessageID,
+			SenderSessionID:   req.SenderSessionID,
+			Origin:            domain.MessageOriginHuman,
+			SenderDisplayName: senderName(r, req.SenderName, req.SenderSessionID),
 		})
 	if err != nil {
 		writeSteerError(w, r, err)
 		return
+	}
+	// A replay of an accepted client message id is the same steer, not a new one.
+	if !result.Replayed {
+		recordUserMessage(r.Context(), c.UserMessages, domain.SessionID(chi.URLParam(r, "sessionId")), req.SenderSessionID, true)
 	}
 	envelope.WriteJSON(w, http.StatusAccepted, SteerConversationResponse{
 		ProviderTurnID: result.ProviderTurnID,
@@ -139,6 +216,23 @@ func writeSteerError(w http.ResponseWriter, r *http.Request, err error) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation",
 			"CHAT_UNSUPPORTED_STEER_CONTENT",
 			"this agent cannot steer every attachment in that message", nil)
+
+	case errors.Is(err, chatsvc.ErrMessageNotReceived):
+		// Definite, unlike CHAT_STEER_UNCERTAIN: the machine never received this
+		// message, so a client may send it again under the same handle.
+		envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found",
+			"CHAT_MESSAGE_NOT_RECEIVED",
+			"this message never reached the machine; it is safe to send again", nil)
+
+	case errors.Is(err, chatsvc.ErrSteerDeliveryUncertain):
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
+			"CHAT_STEER_UNCERTAIN",
+			"the provider may have received this guidance; retry only with the same recovery action", nil)
+
+	case errors.Is(err, chatsvc.ErrSteerIdempotencyConflict):
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
+			"CHAT_STEER_IDEMPOTENCY_CONFLICT",
+			"this delivery handle belongs to different guidance", nil)
 
 	case errors.Is(err, chatsvc.ErrNoActiveTurn):
 		// Ordinary: the turn finished while the user was typing. Steering has nothing

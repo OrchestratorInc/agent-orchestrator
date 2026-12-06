@@ -68,7 +68,9 @@ func (rr *recordingReaper) reap(_ context.Context, pids []int, grace time.Durati
 
 func newTestRuntime(chunkSize int) (*Runtime, *fakeRunner) {
 	fr := &fakeRunner{}
-	r := New(Options{Binary: "tmux-test", Timeout: time.Second, Shell: "/bin/sh", ChunkSize: chunkSize})
+	// Launch environment files go to a scratch directory, never ~/.ao: the
+	// fake runner starts no shell to read and delete them.
+	r := New(Options{Binary: "tmux-test", Timeout: time.Second, Shell: "/bin/sh", ChunkSize: chunkSize, EnvDir: filepath.Join(os.TempDir(), "ao-tmux-test-env")})
 	r.runner = fr
 	r.enterDelay = 0                           // tests must not pay the real 300ms pre-Enter pause
 	r.reapSessions = (&recordingReaper{}).reap // never signal real processes from unit tests
@@ -252,6 +254,16 @@ func TestCommandBuilders(t *testing.T) {
 	if got, want := setMouseOnArgs("sess-1"), []string{"set-option", "-t", "sess-1", "mouse", "on"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("setMouseOnArgs = %#v, want %#v", got, want)
 	}
+	// set-option uses the exact-match target `=<id>:`, unlike the plain targets
+	// above: this call can run long after creation, when the session may
+	// already be gone, and a plain target then risks silently re-targeting an
+	// unrelated session sharing the name prefix (see setDetachOnDestroyOnArgs).
+	if got, want := setDetachOnDestroyOnArgs("sess-1"), []string{"set-option", "-t", "=sess-1:", "detach-on-destroy", "on"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("setDetachOnDestroyOnArgs = %#v, want %#v", got, want)
+	}
+	if got, want := showDetachOnDestroyArgs("sess-1"), []string{"show-options", "-t", "=sess-1:", "-v", "detach-on-destroy"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("showDetachOnDestroyArgs = %#v, want %#v", got, want)
+	}
 	// kill-session and has-session use exact-match prefix =.
 	if got, want := killSessionArgs("sess-1"), []string{"kill-session", "-t", "=sess-1"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("killSessionArgs = %#v, want %#v", got, want)
@@ -321,6 +333,111 @@ func TestSessionNameMatchesCreateNaming(t *testing.T) {
 	}
 }
 
+func TestDottedReviewerHandleResolvesToCreateName(t *testing.T) {
+	raw := "review-memron.ai-2"
+	// The reviewer launcher destroys a stale pane with the raw derived handle
+	// before Create returns a tmux handle. Exercise that actual lookup path.
+	r, fr := newTestRuntime(0)
+	if err := r.Destroy(context.Background(), ports.RuntimeHandle{ID: raw}); err != nil {
+		t.Fatalf("Destroy raw reviewer handle: %v", err)
+	}
+	for _, call := range fr.calls {
+		for _, arg := range call.args {
+			if arg == raw {
+				t.Fatalf("tmux received raw dotted reviewer handle: %v", call.args)
+			}
+		}
+	}
+	if countCalls(fr, "kill-session") != 1 {
+		t.Fatalf("kill-session calls = %d, want one for sanitized reviewer handle", countCalls(fr, "kill-session"))
+	}
+	got, err := handleID(ports.RuntimeHandle{ID: raw})
+	if err != nil || got != SessionName(raw) {
+		t.Fatalf("handleID(%q) = %q, %v; want Create name %q", raw, got, err, SessionName(raw))
+	}
+	other, err := handleID(ports.RuntimeHandle{ID: "review-memron-ai-2"})
+	if err != nil || other == got {
+		t.Fatalf("distinct reviewer handle = %q, %v; dotted handle = %q", other, err, got)
+	}
+	if _, err := handleID(ports.RuntimeHandle{ID: "review-memron..ai-2"}); err == nil {
+		t.Fatal("dot path segment was accepted")
+	}
+}
+
+func TestLongReviewerHandleResolvesToCreateName(t *testing.T) {
+	raw := "review-" + strings.Repeat("a", 60)
+	want := SessionName(raw)
+	r, fr := newTestRuntime(0)
+	fr.outputs = [][]byte{[]byte("can't find session: " + raw)}
+	fr.hook = func(_ context.Context, call int) error {
+		if call == 1 {
+			return &exec.ExitError{}
+		}
+		return nil
+	}
+	if err := r.Destroy(context.Background(), ports.RuntimeHandle{ID: raw}); err != nil {
+		t.Fatalf("Destroy raw long reviewer handle: %v", err)
+	}
+	if countCalls(fr, "kill-session") != 1 {
+		t.Fatalf("kill-session calls = %d, want one", countCalls(fr, "kill-session"))
+	}
+	for _, call := range fr.calls {
+		if len(call.args) > 0 && call.args[0] == "kill-session" && !reflect.DeepEqual(call.args, killSessionArgs(want)) {
+			t.Fatalf("kill-session args = %v, want %v", call.args, killSessionArgs(want))
+		}
+	}
+	if got, err := handleID(ports.RuntimeHandle{ID: want}); err != nil || got != want {
+		t.Fatalf("stored handle = %q, %v; want %q", got, err, want)
+	}
+	if len(fr.calls) == 0 || !reflect.DeepEqual(fr.calls[0].args, hasSessionArgs(raw)) {
+		t.Fatalf("first call = %v, want exact raw probe", fr.calls)
+	}
+}
+
+func TestLongLegacyReviewerHandleDestroysOriginalSession(t *testing.T) {
+	raw := "review-" + strings.Repeat("a", 60)
+	r := New(Options{Binary: "bundled-tmux-test", LegacyBinary: "system-tmux-test", SocketName: "ao", Timeout: time.Second})
+	fr := &fakeRunnerSequence{results: []fakeRunnerResult{
+		{out: []byte("can't find session: " + raw), err: &exec.ExitError{}}, // private socket
+		{},                  // legacy default socket has the raw session
+		{},                  // enforce detach-on-destroy
+		{out: []byte("on")}, // verify detach-on-destroy
+	}}
+	r.runner = fr
+	r.reapSessions = (&recordingReaper{}).reap
+	if err := r.Destroy(context.Background(), ports.RuntimeHandle{ID: raw}); err != nil {
+		t.Fatalf("Destroy long legacy reviewer handle: %v", err)
+	}
+	kills := 0
+	for _, call := range fr.calls {
+		if len(call.args) >= 3 && call.args[2] == "kill-session" {
+			kills++
+			if call.name != "system-tmux-test" || !reflect.DeepEqual(call.args, append([]string{"-L", "default"}, killSessionArgs(raw)...)) {
+				t.Fatalf("kill-session call = %+v, want raw name on legacy socket", call)
+			}
+		}
+	}
+	if kills != 1 {
+		t.Fatalf("kill-session calls = %d, want one", kills)
+	}
+}
+
+func TestLongLegacyHandlePreservesRawName(t *testing.T) {
+	raw := "TestRuntimeIntegrationLegacyDefaultSocket" + strings.Repeat("a", 30)
+	r, fr := newTestRuntime(0)
+	if err := r.Destroy(context.Background(), ports.RuntimeHandle{ID: raw}); err != nil {
+		t.Fatalf("Destroy long legacy handle: %v", err)
+	}
+	if countCalls(fr, "kill-session") != 1 {
+		t.Fatalf("kill-session calls = %d, want one", countCalls(fr, "kill-session"))
+	}
+	for _, call := range fr.calls {
+		if len(call.args) > 0 && call.args[0] == "kill-session" && !reflect.DeepEqual(call.args, killSessionArgs(raw)) {
+			t.Fatalf("kill-session args = %v, want %v", call.args, killSessionArgs(raw))
+		}
+	}
+}
+
 // -- env key validation --
 
 func TestCreateRejectsInvalidEnvKeys(t *testing.T) {
@@ -343,7 +460,7 @@ func TestCreateIssuesNewSessionAndStatusOff(t *testing.T) {
 	// new-session, display-message cwd verification, set-option status,
 	// set-option mouse, set-option window-size, has-session (exit 0 = alive)
 	r, fr := newTestRuntime(0)
-	fr.outputs = [][]byte{nil, []byte("/tmp/ws\n"), nil, nil, nil, nil}
+	fr.outputs = [][]byte{nil, []byte("/tmp/ws\n"), nil, nil, nil, nil, nil}
 
 	h, err := r.Create(context.Background(), ports.RuntimeConfig{
 		SessionID:     "sess-1",
@@ -357,10 +474,11 @@ func TestCreateIssuesNewSessionAndStatusOff(t *testing.T) {
 	if h.ID != "sess-1" {
 		t.Fatalf("handle ID = %q, want sess-1", h.ID)
 	}
-	// Expect 6 calls: new-session, display-message cwd verification,
-	// set-option status, set-option mouse, set-option window-size, has-session.
-	if len(fr.calls) != 6 {
-		t.Fatalf("calls = %d, want 6", len(fr.calls))
+	// Expect 7 calls: new-session, display-message cwd verification,
+	// set-option status, set-option mouse, set-option window-size,
+	// set-option detach-on-destroy, has-session.
+	if len(fr.calls) != 7 {
+		t.Fatalf("calls = %d, want 7", len(fr.calls))
 	}
 
 	// Call 0: new-session
@@ -401,15 +519,21 @@ func TestCreateIssuesNewSessionAndStatusOff(t *testing.T) {
 		t.Fatalf("call[4] = %#v, want %#v", got, want)
 	}
 
-	// Call 5: has-session (IsAlive, uses exact-match target =sess-1).
-	if got, want := fr.calls[5].args, hasSessionArgs("sess-1"); !reflect.DeepEqual(got, want) {
+	// Call 5: set-option detach-on-destroy on (attach client exits on destroy
+	// even under a user `detach-on-destroy off`, see setDetachOnDestroyOnArgs).
+	if got, want := fr.calls[5].args, setDetachOnDestroyOnArgs("sess-1"); !reflect.DeepEqual(got, want) {
 		t.Fatalf("call[5] = %#v, want %#v", got, want)
+	}
+
+	// Call 6: has-session (IsAlive, uses exact-match target =sess-1).
+	if got, want := fr.calls[6].args, hasSessionArgs("sess-1"); !reflect.DeepEqual(got, want) {
+		t.Fatalf("call[6] = %#v, want %#v", got, want)
 	}
 }
 
 func TestCreateLaunchCommandContainsKeepAliveShell(t *testing.T) {
 	r, fr := newTestRuntime(0)
-	fr.outputs = [][]byte{nil, []byte("/tmp/ws\n"), nil, nil, nil, nil}
+	fr.outputs = [][]byte{nil, []byte("/tmp/ws\n"), nil, nil, nil, nil, nil}
 
 	_, err := r.Create(context.Background(), ports.RuntimeConfig{
 		SessionID:     "sess-1",
@@ -422,7 +546,7 @@ func TestCreateLaunchCommandContainsKeepAliveShell(t *testing.T) {
 	// The launch command is the last argument to new-session (after shellPath -c).
 	args := fr.calls[0].args
 	launchCmd := args[len(args)-1]
-	if !strings.Contains(launchCmd, `exec "${SHELL:-/bin/sh}" -i`) {
+	if !strings.Contains(launchCmd, `exec "$SHELL" -i; else exec '/bin/sh' -i`) {
 		t.Fatalf("launch command missing keep-alive shell: %q", launchCmd)
 	}
 	if !strings.HasPrefix(launchCmd, "cd '/tmp/ws' || exit; ") {
@@ -433,9 +557,42 @@ func TestCreateLaunchCommandContainsKeepAliveShell(t *testing.T) {
 	}
 }
 
+func TestLaunchPreludeUsesPOSIXShellWithNonPOSIXUserShell(t *testing.T) {
+	for _, userShell := range []string{"/usr/bin/fish", "/bin/zsh", "/bin/bash"} {
+		t.Run(filepath.Base(userShell), func(t *testing.T) {
+			r, fr := newTestRuntime(0)
+			r.shell = userShell
+			fr.outputs = [][]byte{nil, []byte("/tmp/ws\n"), nil, nil, nil, nil, nil}
+			cfg := ports.RuntimeConfig{SessionID: "sess-1", WorkspacePath: "/tmp/ws", Argv: []string{"myagent"}}
+			if _, err := r.Create(context.Background(), cfg); err != nil {
+				t.Fatalf("Create: %v", err)
+			}
+			args := fr.calls[0].args
+			if got := args[len(args)-3]; got != "/bin/sh" {
+				t.Fatalf("Create prelude shell = %q, want /bin/sh", got)
+			}
+			if !strings.Contains(args[len(args)-1], `exec "$SHELL" -i; else exec '`+userShell+`' -i`) {
+				t.Fatalf("Create lost interactive shell preference: %q", args[len(args)-1])
+			}
+			if _, err := r.Restart(context.Background(), ports.RuntimeHandle{ID: "sess-1"}, cfg); err != nil {
+				t.Fatalf("Restart: %v", err)
+			}
+			for _, call := range fr.calls {
+				if len(call.args) > 0 && call.args[0] == "respawn-pane" {
+					if got := call.args[len(call.args)-3]; got != "/bin/sh" {
+						t.Fatalf("Restart prelude shell = %q, want /bin/sh", got)
+					}
+					return
+				}
+			}
+			t.Fatal("Restart did not respawn pane")
+		})
+	}
+}
+
 func TestCreateCommandTerminalExitsWhenCommandCompletes(t *testing.T) {
 	r, fr := newTestRuntime(0)
-	fr.outputs = [][]byte{nil, []byte("/tmp/ws\n"), nil, nil, nil, nil}
+	fr.outputs = [][]byte{nil, []byte("/tmp/ws\n"), nil, nil, nil, nil, nil}
 
 	_, err := r.Create(context.Background(), ports.RuntimeConfig{
 		SessionID:               "command-1",
@@ -451,7 +608,7 @@ func TestCreateCommandTerminalExitsWhenCommandCompletes(t *testing.T) {
 	if !strings.HasSuffix(launchCmd, "; exit $?") {
 		t.Fatalf("command terminal launch = %q, want command exit propagation", launchCmd)
 	}
-	if strings.Contains(launchCmd, `exec "${SHELL:-/bin/sh}" -i`) || strings.Contains(launchCmd, `exec cat >/dev/null`) {
+	if strings.Contains(launchCmd, `exec "$SHELL" -i`) || strings.Contains(launchCmd, `exec cat >/dev/null`) {
 		t.Fatalf("command terminal launch unexpectedly keeps the pane alive: %q", launchCmd)
 	}
 }
@@ -467,7 +624,7 @@ func TestCreateLaunchCommandExportsEnvVars(t *testing.T) {
 	defer func() { getenv = oldGetenv }()
 
 	r, fr := newTestRuntime(0)
-	fr.outputs = [][]byte{nil, []byte("/tmp/ws\n"), nil, nil, nil, nil}
+	fr.outputs = [][]byte{nil, []byte("/tmp/ws\n"), nil, nil, nil, nil, nil}
 
 	_, err := r.Create(context.Background(), ports.RuntimeConfig{
 		SessionID:     "sess-1",
@@ -485,34 +642,139 @@ func TestCreateLaunchCommandExportsEnvVars(t *testing.T) {
 	}
 	args := fr.calls[0].args
 	launchCmd := args[len(args)-1]
+	if !strings.Contains(launchCmd, "unset NO_COLOR;") {
+		t.Fatalf("launch command missing NO_COLOR reset: %q", launchCmd)
+	}
+	script := readLaunchEnv(t, launchCmd)
 	for _, want := range []string{
-		"unset NO_COLOR;",
-		"export AO_SESSION_ID='sess-1';",
-		"export COLORTERM='truecolor';",
-		"export ODD='can'\\''t';",
-		"export PATH='/custom/bin:/usr/bin';",
+		"export AO_SESSION_ID='sess-1'\n",
+		"export COLORTERM='truecolor'\n",
+		"export ODD='can'\\''t'\n",
+		"export PATH='/custom/bin:/usr/bin'\n",
 	} {
-		if !strings.Contains(launchCmd, want) {
-			t.Fatalf("launch command missing %q in: %q", want, launchCmd)
+		if !strings.Contains(script, want) {
+			t.Fatalf("launch environment missing %q in: %q", want, script)
 		}
+	}
+	// PATH is exported last so an explicit override takes effect.
+	if !strings.HasSuffix(script, "export PATH='/custom/bin:/usr/bin'\n") {
+		t.Fatalf("PATH is not exported last: %q", script)
 	}
 }
 
+// launchEnvPath returns the environment file a launch command sources.
+func launchEnvPath(t *testing.T, launchCmd string) string {
+	t.Helper()
+	_, rest, ok := strings.Cut(launchCmd, "; . '")
+	if !ok {
+		t.Fatalf("launch command sources no environment file: %q", launchCmd)
+	}
+	path, _, ok := strings.Cut(rest, "'")
+	if !ok {
+		t.Fatalf("unterminated environment file path: %q", launchCmd)
+	}
+	return path
+}
+
+// readLaunchEnv reads the environment file a launch command sources, checks
+// only its owner can read it, and removes it as the pane's shell would.
+func readLaunchEnv(t *testing.T, launchCmd string) string {
+	t.Helper()
+	path := launchEnvPath(t, launchCmd)
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("launch environment file: %v", err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("launch environment file mode = %v, want 0600", info.Mode().Perm())
+	}
+	if dir, err := os.Stat(filepath.Dir(path)); err != nil || dir.Mode().Perm() != 0o700 {
+		t.Fatalf("launch environment directory mode = %v, err = %v; want 0700", dir.Mode().Perm(), err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(path)
+	return string(data)
+}
+
+func TestLaunchKeepsEnvironmentValuesOutOfTmuxArgv(t *testing.T) {
+	const secret = "sk-proj-saved-provider-key"
+	cfg := ports.RuntimeConfig{
+		SessionID:     "sess-1",
+		WorkspacePath: "/tmp/ws",
+		Argv:          []string{"myagent"},
+		Env:           map[string]string{"AO_SESSION_ID": "sess-1", "OPENAI_API_KEY": secret},
+	}
+	assertNoSecret := func(t *testing.T, fr *fakeRunner) string {
+		t.Helper()
+		var launchCmd string
+		for _, call := range fr.calls {
+			if joined := strings.Join(call.args, " "); strings.Contains(joined, secret) {
+				t.Fatalf("saved key appears in tmux argv: %q", joined)
+			}
+			if len(call.args) > 0 && (call.args[0] == "new-session" || call.args[0] == "respawn-pane") {
+				launchCmd = call.args[len(call.args)-1]
+			}
+		}
+		if strings.Contains(launchCmd, "export ") {
+			t.Fatalf("launch command still inlines exports: %q", launchCmd)
+		}
+		if script := readLaunchEnv(t, launchCmd); !strings.Contains(script, "export OPENAI_API_KEY='"+secret+"'\n") {
+			t.Fatalf("launch environment lost the key: %q", script)
+		}
+		return launchCmd
+	}
+
+	t.Run("create", func(t *testing.T) {
+		r, fr := newTestRuntime(0)
+		fr.outputs = [][]byte{nil, []byte("/tmp/ws\n"), nil, nil, nil, nil, nil}
+		if _, err := r.Create(context.Background(), cfg); err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+		assertNoSecret(t, fr)
+	})
+	t.Run("restart", func(t *testing.T) {
+		r, fr := newTestRuntime(0)
+		if _, err := r.Restart(context.Background(), ports.RuntimeHandle{ID: "sess-1"}, cfg); err != nil {
+			t.Fatalf("Restart: %v", err)
+		}
+		assertNoSecret(t, fr)
+	})
+	t.Run("failed create removes the file", func(t *testing.T) {
+		r, fr := newTestRuntime(0)
+		fr.err = errors.New("tmux unavailable")
+		if _, err := r.Create(context.Background(), cfg); err == nil {
+			t.Fatal("Create succeeded although tmux failed")
+		}
+		path := launchEnvPath(t, fr.calls[0].args[len(fr.calls[0].args)-1])
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("launch environment left behind after a failed create: %v", err)
+		}
+	})
+}
+
 func TestBuildLaunchCommandPreservesExplicitNoColor(t *testing.T) {
-	launchCmd := buildLaunchCommand(ports.RuntimeConfig{
+	cfg := ports.RuntimeConfig{
 		WorkspacePath: "/tmp/ws",
 		Argv:          []string{"myagent"},
 		Env:           map[string]string{"NO_COLOR": "1"},
-	})
+	}
+	launchCmd := buildLaunchCommand(cfg, "/tmp/env", "/bin/sh")
+	script := launchEnvScript(cfg)
 
-	if !strings.Contains(launchCmd, "export NO_COLOR='1';") {
-		t.Fatalf("launch command does not preserve configured NO_COLOR: %q", launchCmd)
+	if !strings.Contains(script, "export NO_COLOR='1'\n") {
+		t.Fatalf("launch environment does not preserve configured NO_COLOR: %q", script)
 	}
 	if strings.Contains(launchCmd, "unset NO_COLOR;") {
 		t.Fatalf("launch command unsets configured NO_COLOR: %q", launchCmd)
 	}
-	if !strings.Contains(launchCmd, "export COLORTERM='truecolor';") {
-		t.Fatalf("launch command does not advertise true color: %q", launchCmd)
+	if !strings.Contains(script, "export COLORTERM='truecolor'\n") {
+		t.Fatalf("launch environment does not advertise true color: %q", script)
+	}
+	if !strings.Contains(launchCmd, ". '/tmp/env' || { rm -f '/tmp/env'; exit 1; }; rm -f '/tmp/env'; 'myagent'") {
+		t.Fatalf("launch command does not source and delete its environment before argv: %q", launchCmd)
 	}
 }
 
@@ -579,7 +841,7 @@ func TestVerifyPaneWorkingDirectoryKeepsMismatchErrorAfterLaterProbeFailure(t *t
 func TestVerifyPaneWorkingDirectoryRetriesUntilMatch(t *testing.T) {
 	r, fr := newTestRuntime(0)
 	// new-session, then a stale sample, then a matching sample.
-	fr.outputs = [][]byte{nil, []byte("/deleted/shipit\n"), []byte("/tmp/ws\n"), nil, nil, nil}
+	fr.outputs = [][]byte{nil, []byte("/deleted/shipit\n"), []byte("/tmp/ws\n"), nil, nil, nil, nil}
 
 	h, err := r.Create(context.Background(), ports.RuntimeConfig{
 		SessionID:     "sess-1",
@@ -765,9 +1027,11 @@ func TestIsAliveAdoptsSessionFromLegacyDefaultSocket(t *testing.T) {
 	})
 	fr := &fakeRunnerSequence{results: []fakeRunnerResult{
 		{out: []byte("can't find session: sess-1"), err: &exec.ExitError{}},
-		{}, // legacy default-socket discovery
-		{}, // first has-session call after discovery
-		{}, // cached second has-session call
+		{},                    // legacy default-socket discovery
+		{},                    // enforceDetachOnDestroy: set-option
+		{out: []byte("on\n")}, // enforceDetachOnDestroy: show-options verify
+		{},                    // first has-session call after discovery
+		{},                    // cached second has-session call
 	}}
 	r.runner = fr
 	handle := ports.RuntimeHandle{ID: "sess-1"}
@@ -781,11 +1045,15 @@ func TestIsAliveAdoptsSessionFromLegacyDefaultSocket(t *testing.T) {
 	want := [][]string{
 		append([]string{"-L", "ao"}, hasSessionArgs("sess-1")...),
 		append([]string{"-L", "default"}, hasSessionArgs("sess-1")...),
+		append([]string{"-L", "default"}, setDetachOnDestroyOnArgs("sess-1")...),
+		append([]string{"-L", "default"}, showDetachOnDestroyArgs("sess-1")...),
 		append([]string{"-L", "default"}, hasSessionArgs("sess-1")...),
 		append([]string{"-L", "default"}, hasSessionArgs("sess-1")...),
 	}
 	wantBinaries := []string{
 		"bundled-tmux-test",
+		"system-tmux-test",
+		"system-tmux-test",
 		"system-tmux-test",
 		"system-tmux-test",
 		"system-tmux-test",
@@ -815,8 +1083,10 @@ func TestIsAliveAdoptsLegacyDefaultSessionWhenNamedSocketDoesNotExist(t *testing
 			out: []byte("error connecting to /private/tmp/tmux-501/ao (No such file or directory)"),
 			err: &exec.ExitError{},
 		},
-		{}, // legacy default-socket discovery
-		{}, // has-session on the adopted legacy socket
+		{},                    // legacy default-socket discovery
+		{},                    // enforceDetachOnDestroy: set-option
+		{out: []byte("on\n")}, // enforceDetachOnDestroy: show-options verify
+		{},                    // has-session on the adopted legacy socket
 	}}
 	r.runner = fr
 
@@ -827,9 +1097,11 @@ func TestIsAliveAdoptsLegacyDefaultSessionWhenNamedSocketDoesNotExist(t *testing
 	want := [][]string{
 		append([]string{"-L", "ao"}, hasSessionArgs("sess-1")...),
 		append([]string{"-L", "default"}, hasSessionArgs("sess-1")...),
+		append([]string{"-L", "default"}, setDetachOnDestroyOnArgs("sess-1")...),
+		append([]string{"-L", "default"}, showDetachOnDestroyArgs("sess-1")...),
 		append([]string{"-L", "default"}, hasSessionArgs("sess-1")...),
 	}
-	wantBinaries := []string{"bundled-tmux-test", "system-tmux-test", "system-tmux-test"}
+	wantBinaries := []string{"bundled-tmux-test", "system-tmux-test", "system-tmux-test", "system-tmux-test", "system-tmux-test"}
 	if len(fr.calls) != len(want) {
 		t.Fatalf("calls = %d, want %d: %+v", len(fr.calls), len(want), fr.calls)
 	}
@@ -954,22 +1226,24 @@ func TestIsAliveReportsTransientLegacyConnectionAsProbeInconclusive(t *testing.T
 
 func TestDestroyIsIdempotentWhenSessionMissing(t *testing.T) {
 	r, fr := newTestRuntime(0)
-	// First output feeds list-panes (which also errors here → no sids); the
-	// missing-session marker must land on the kill-session call.
-	fr.outputs = [][]byte{nil, []byte("can't find session: sess-1")}
+	// First output feeds list-panes (which also errors here → no sids); fr.err
+	// applies to every call, so the missing-session marker must also cover the
+	// detach-on-destroy set-option, not just kill-session (both must be
+	// tolerated as idempotent, see the fail-closed change in Destroy).
+	fr.outputs = [][]byte{nil, []byte("can't find session: sess-1"), []byte("can't find session: sess-1")}
 	fr.err = &exec.ExitError{}
 
 	if err := r.Destroy(context.Background(), ports.RuntimeHandle{ID: "sess-1"}); err != nil {
 		t.Fatalf("Destroy: %v", err)
 	}
-	if len(fr.calls) != 2 || fr.calls[0].args[0] != "list-panes" || fr.calls[1].args[0] != "kill-session" {
-		t.Fatalf("calls = %#v, want list-panes then kill-session", fr.calls)
+	if len(fr.calls) != 3 || fr.calls[0].args[0] != "list-panes" || fr.calls[1].args[0] != "set-option" || fr.calls[2].args[0] != "kill-session" {
+		t.Fatalf("calls = %#v, want list-panes, set-option, then kill-session", fr.calls)
 	}
 }
 
 func TestDestroyIsIdempotentWhenNoServer(t *testing.T) {
 	r, fr := newTestRuntime(0)
-	fr.outputs = [][]byte{nil, []byte("no server running on /tmp/tmux-1000/default")}
+	fr.outputs = [][]byte{nil, []byte("no server running on /tmp/tmux-1000/default"), []byte("no server running on /tmp/tmux-1000/default")}
 	fr.err = &exec.ExitError{}
 
 	if err := r.Destroy(context.Background(), ports.RuntimeHandle{ID: "sess-1"}); err != nil {
@@ -977,9 +1251,59 @@ func TestDestroyIsIdempotentWhenNoServer(t *testing.T) {
 	}
 }
 
+// Same teardown generosity for the tmux ≥ 3.4 absent-server wording.
+func TestDestroyIsIdempotentWhenSocketAbsent(t *testing.T) {
+	r, fr := newTestRuntime(0)
+	fr.outputs = [][]byte{
+		nil,
+		[]byte("error connecting to /tmp/tmux-1000/default (No such file or directory)"),
+		[]byte("error connecting to /tmp/tmux-1000/default (No such file or directory)"),
+	}
+	fr.err = &exec.ExitError{}
+
+	if err := r.Destroy(context.Background(), ports.RuntimeHandle{ID: "sess-1"}); err != nil {
+		t.Fatalf("Destroy socket-absent: %v", err)
+	}
+}
+
+// The migration-deployment reboot case: every probe on both sockets hits the
+// absent-socket text, and kill-session still resolves to "nothing to kill"
+// instead of surfacing the probe failure.
+func TestDestroyIsIdempotentWhenBothMigrationSocketsAbsent(t *testing.T) {
+	r := New(Options{
+		Binary:       "bundled-tmux-test",
+		LegacyBinary: "system-tmux-test",
+		SocketName:   "ao",
+		Timeout:      time.Second,
+	})
+	absent := fakeRunnerResult{
+		out: []byte("error connecting to /tmp/tmux-1000/missing (No such file or directory)"),
+		err: &exec.ExitError{},
+	}
+	fr := &fakeRunnerSequence{results: []fakeRunnerResult{absent}} // repeated for every call
+	r.runner = fr
+
+	if err := r.Destroy(context.Background(), ports.RuntimeHandle{ID: "sess-1"}); err != nil {
+		t.Fatalf("Destroy: %v", err)
+	}
+	sawKill := false
+	for _, c := range fr.calls {
+		// Socket-qualified argv carries the "-L <name>" prefix, so scan for the
+		// subcommand instead of expecting it at args[0].
+		for _, a := range c.args {
+			if a == "kill-session" {
+				sawKill = true
+			}
+		}
+	}
+	if !sawKill {
+		t.Fatal("Destroy never reached kill-session")
+	}
+}
+
 func TestDestroyReportsUnexpectedFailures(t *testing.T) {
 	r, fr := newTestRuntime(0)
-	fr.outputs = [][]byte{nil, []byte("permission denied")}
+	fr.outputs = [][]byte{nil, nil, []byte("permission denied")}
 	fr.err = &exec.ExitError{}
 
 	if err := r.Destroy(context.Background(), ports.RuntimeHandle{ID: "sess-1"}); err == nil {
@@ -989,18 +1313,289 @@ func TestDestroyReportsUnexpectedFailures(t *testing.T) {
 
 func TestDestroyArgs(t *testing.T) {
 	r, fr := newTestRuntime(0)
-	fr.outputs = [][]byte{nil, nil}
+	fr.outputs = [][]byte{nil, nil, nil}
 
 	if err := r.Destroy(context.Background(), ports.RuntimeHandle{ID: "sess-1"}); err != nil {
 		t.Fatalf("Destroy: %v", err)
 	}
-	// list-panes discovers pane sessions; kill-session (exact-match target
-	// =<id>) tears the session down.
+	// list-panes discovers pane sessions; set-option re-asserts detach-on-destroy
+	// (see setDetachOnDestroyOnArgs) for handles Create never ran on; kill-session
+	// (exact-match target =<id>) tears the session down.
 	if got, want := fr.calls[0].args, listPanePIDsArgs("sess-1"); !reflect.DeepEqual(got, want) {
 		t.Fatalf("list-panes args = %#v, want %#v", got, want)
 	}
-	if got, want := fr.calls[1].args, killSessionArgs("sess-1"); !reflect.DeepEqual(got, want) {
+	if got, want := fr.calls[1].args, setDetachOnDestroyOnArgs("sess-1"); !reflect.DeepEqual(got, want) {
+		t.Fatalf("set-option args = %#v, want %#v", got, want)
+	}
+	if got, want := fr.calls[2].args, killSessionArgs("sess-1"); !reflect.DeepEqual(got, want) {
 		t.Fatalf("destroy args = %#v, want %#v", got, want)
+	}
+}
+
+// TestDestroyPreservesErrorAndRetryPathOnTransientKillSessionFailure pins
+// "treat only confirmed absence as idempotent" for kill-session's own result,
+// not just the pre-kill guard. A transient kill-session failure (connection
+// refused here) does not prove the session actually died — the kill may not
+// have run at all. Destroy must return that error rather than swallow it,
+// because a caller reading nil as success could mark the session terminated
+// and delete its worktree while the session, and its detach-on-destroy
+// guard's target, might still be alive. It must also leave the cached socket
+// mapping alone: this test runs Destroy on a legacy-adopted handle (so the
+// socket is cached after the first call, see socketForSession) and confirms
+// a second Destroy call goes straight back through the cached socket instead
+// of re-running discovery from scratch, proving the retry path survived.
+func TestDestroyPreservesErrorAndRetryPathOnTransientKillSessionFailure(t *testing.T) {
+	r := New(Options{
+		Binary:       "bundled-tmux-test",
+		LegacyBinary: "system-tmux-test",
+		SocketName:   "ao",
+		Timeout:      time.Second,
+	})
+	fr := &fakeRunnerSequence{results: []fakeRunnerResult{
+		{out: []byte("can't find session: sess-1"), err: &exec.ExitError{}}, // private probe: missing
+		{},                    // legacy discovery: found
+		{},                    // enforceDetachOnDestroy: set-option
+		{out: []byte("on\n")}, // enforceDetachOnDestroy: verify
+		{},                    // list-panes (first Destroy call)
+		{},                    // pre-kill set-option (first Destroy call)
+		{out: []byte("error connecting to /tmp/tmux-1000/default (Connection refused)"), err: &exec.ExitError{}}, // kill-session: transient
+		{}, // list-panes (second Destroy call)
+		{}, // pre-kill set-option (second Destroy call)
+		{}, // kill-session (second Destroy call): succeeds
+	}}
+	r.runner = fr
+	handle := ports.RuntimeHandle{ID: "sess-1"}
+
+	err := r.Destroy(context.Background(), handle)
+	if err == nil {
+		t.Fatal("Destroy: got nil, want error on a transient kill-session failure")
+	}
+	if !strings.Contains(err.Error(), "sess-1") {
+		t.Fatalf("Destroy err = %v, want it to name the session", err)
+	}
+
+	if err := r.Destroy(context.Background(), handle); err != nil {
+		t.Fatalf("retry Destroy: %v, want nil (socket mapping must have survived the first failure)", err)
+	}
+
+	if len(fr.calls) != 10 {
+		t.Fatalf("calls = %d, want 10 (4 discovery/enforcement calls once, plus 3 Destroy calls per attempt): %+v", len(fr.calls), fr.calls)
+	}
+	// The retry's three calls (list-panes, set-option, kill-session) must be
+	// exactly that — no interleaved has-session probe, which would mean the
+	// socket mapping was forgotten and adoption ran again from scratch.
+	// Legacy-socket calls carry a "-L default" prefix (see runOnSocket), so the
+	// subcommand is the third arg, not the first.
+	retrySubcommands := []string{fr.calls[7].args[2], fr.calls[8].args[2], fr.calls[9].args[2]}
+	want := []string{"list-panes", "set-option", "kill-session"}
+	if !reflect.DeepEqual(retrySubcommands, want) {
+		t.Fatalf("retry call subcommands = %#v, want %#v (socket mapping was not preserved)", retrySubcommands, want)
+	}
+}
+
+// TestDestroyFailsClosedWhenDetachOnDestroySettingFails pins the fail-closed
+// requirement: if the detach-on-destroy guard cannot be confirmed for an
+// unexpected reason (anything other than the session/server already being
+// gone), Destroy must not reach kill-session. A session that dies with the
+// guard still off can hand AO's terminal, and its input, to one of the user's
+// own tmux sessions (issue #4223) — proceeding on an unconfirmed guard would
+// reopen exactly that gap. kill-session is configured here to succeed if
+// called, so the assertion only passes if Destroy actually stopped short of
+// it.
+func TestDestroyFailsClosedWhenDetachOnDestroySettingFails(t *testing.T) {
+	r, _ := newTestRuntime(0)
+	fr := &fakeRunnerSelectiveErr{exitErrOn: "set-option", errOutput: []byte("permission denied")}
+	r.runner = fr
+
+	err := r.Destroy(context.Background(), ports.RuntimeHandle{ID: "sess-1"})
+	if err == nil {
+		t.Fatal("Destroy: got nil, want error when the detach-on-destroy set-option fails unexpectedly")
+	}
+	for _, c := range fr.calls {
+		if len(c.args) > 0 && c.args[0] == "kill-session" {
+			t.Fatal("Destroy reached kill-session despite an unconfirmed detach-on-destroy guard")
+		}
+	}
+}
+
+// TestDestroyFailsClosedWhenDetachOnDestroySettingConnectionRefused pins the
+// narrower half of the fail-closed guard: "connection refused" (and the other
+// transient wording in transientServerFailureOutput's protocol-mismatch /
+// unexpected-exit cases) means the probe was inconclusive, not that the
+// session or server is confirmed gone (see confirmedAbsentOutput). Treating
+// it as safe would let a merely flaky set-option wave kill-session through
+// with the guard unconfirmed, reopening the same terminal/input transfer
+// risk.
+func TestDestroyFailsClosedWhenDetachOnDestroySettingConnectionRefused(t *testing.T) {
+	r, _ := newTestRuntime(0)
+	fr := &fakeRunnerSelectiveErr{
+		exitErrOn: "set-option",
+		errOutput: []byte("error connecting to /tmp/tmux-1000/default (Connection refused)"),
+	}
+	r.runner = fr
+
+	err := r.Destroy(context.Background(), ports.RuntimeHandle{ID: "sess-1"})
+	if err == nil {
+		t.Fatal("Destroy: got nil, want error when the detach-on-destroy set-option hits a transient connection failure")
+	}
+	for _, c := range fr.calls {
+		if len(c.args) > 0 && c.args[0] == "kill-session" {
+			t.Fatal("Destroy reached kill-session despite an unconfirmed detach-on-destroy guard (connection refused is not confirmed absence)")
+		}
+	}
+}
+
+// TestDestroyIsIdempotentWhenDetachOnDestroySettingReportsSessionMissing
+// covers the other half of the fail-closed change: a set-option failure that
+// definitively means the session is already gone (the same idempotent case
+// kill-session itself tolerates) must not block teardown.
+func TestDestroyIsIdempotentWhenDetachOnDestroySettingReportsSessionMissing(t *testing.T) {
+	r, fr := newTestRuntime(0)
+	// list-panes: no session, no panes. set-option: session missing. kill-session:
+	// session missing too (the ordinary double-kill case).
+	fr.outputs = [][]byte{nil, []byte("can't find session: sess-1"), []byte("can't find session: sess-1")}
+	fr.err = &exec.ExitError{}
+
+	if err := r.Destroy(context.Background(), ports.RuntimeHandle{ID: "sess-1"}); err != nil {
+		t.Fatalf("Destroy: %v", err)
+	}
+	if len(fr.calls) != 3 || fr.calls[2].args[0] != "kill-session" {
+		t.Fatalf("calls = %#v, want kill-session still attempted after a missing-session set-option", fr.calls)
+	}
+}
+
+// tmux >= 3.5 words a missing session "no such session: <target>" (with the
+// "=" exact-match prefix echoed back) instead of "can't find session" (issue
+// #6099). It must read as confirmed absence, while transient server failures
+// stay unconfirmed so the #4223 fail-closed guard holds.
+func TestSessionMissingOutputRecognizesTmux35Wording(t *testing.T) {
+	tests := []struct {
+		output      string
+		wantMissing bool
+		wantAbsent  bool
+	}{
+		{output: "no such session: =review-x:", wantMissing: true, wantAbsent: true},
+		{output: "can't find session: sess-1", wantMissing: true, wantAbsent: true},
+		{output: "session not found: sess-1", wantMissing: true, wantAbsent: true},
+		{output: "no server running on /tmp/tmux-1000/default", wantAbsent: true},
+		{output: "error connecting to /tmp/tmux-1000/default (No such file or directory)", wantAbsent: true},
+		{output: "error connecting to /tmp/tmux-1000/default (Connection refused)"},
+		{output: "protocol version mismatch (client 8, server 7)"},
+		{output: "server exited unexpectedly"},
+	}
+	for _, tt := range tests {
+		if got := sessionMissingOutput(tt.output); got != tt.wantMissing {
+			t.Errorf("sessionMissingOutput(%q) = %v, want %v", tt.output, got, tt.wantMissing)
+		}
+		if got := confirmedAbsentOutput(&exec.ExitError{}, tt.output); got != tt.wantAbsent {
+			t.Errorf("confirmedAbsentOutput(%q) = %v, want %v", tt.output, got, tt.wantAbsent)
+		}
+	}
+}
+
+// The reviewer launcher destroys any stale pane before every launch, so a
+// missing session on tmux >= 3.5 must be a no-op success rather than failing
+// the pre-kill detach-on-destroy reassertion (issue #6099).
+func TestDestroyIsIdempotentWhenSessionMissingTmux35Wording(t *testing.T) {
+	r, fr := newTestRuntime(0)
+	fr.outputs = [][]byte{nil, []byte("no such session: =review-x:"), []byte("no such session: =review-x:")}
+	fr.err = &exec.ExitError{}
+
+	if err := r.Destroy(context.Background(), ports.RuntimeHandle{ID: "review-x"}); err != nil {
+		t.Fatalf("Destroy: %v", err)
+	}
+	if len(fr.calls) != 3 || fr.calls[0].args[0] != "list-panes" || fr.calls[1].args[0] != "set-option" || fr.calls[2].args[0] != "kill-session" {
+		t.Fatalf("calls = %#v, want list-panes, set-option, then kill-session", fr.calls)
+	}
+}
+
+// Recognizing the tmux >= 3.5 wording must not widen confirmed absence:
+// transient failures at either Destroy step still fail closed (issue #4223).
+func TestDestroyFailsClosedOnTransientFailuresAlongsideTmux35Wording(t *testing.T) {
+	transient := []string{
+		"error connecting to /tmp/tmux-1000/default (Connection refused)",
+		"protocol version mismatch (client 8, server 7)",
+		"server exited unexpectedly",
+	}
+	for _, output := range transient {
+		t.Run("set-option/"+output, func(t *testing.T) {
+			r, _ := newTestRuntime(0)
+			fr := &fakeRunnerSelectiveErr{exitErrOn: "set-option", errOutput: []byte(output)}
+			r.runner = fr
+
+			if err := r.Destroy(context.Background(), ports.RuntimeHandle{ID: "review-x"}); err == nil {
+				t.Fatal("Destroy: got nil, want error on a transient set-option failure")
+			}
+			for _, c := range fr.calls {
+				if len(c.args) > 0 && c.args[0] == "kill-session" {
+					t.Fatal("Destroy reached kill-session despite an unconfirmed detach-on-destroy guard")
+				}
+			}
+		})
+		t.Run("kill-session/"+output, func(t *testing.T) {
+			r, _ := newTestRuntime(0)
+			r.runner = &fakeRunnerSelectiveErr{exitErrOn: "kill-session", errOutput: []byte(output)}
+
+			if err := r.Destroy(context.Background(), ports.RuntimeHandle{ID: "review-x"}); err == nil {
+				t.Fatal("Destroy: got nil, want error on a transient kill-session failure")
+			}
+		})
+	}
+}
+
+func TestIsAliveReturnsFalseNilOnTmux35NoSuchSession(t *testing.T) {
+	r, fr := newTestRuntime(0)
+	fr.outputs = [][]byte{[]byte("no such session: =sess-1:")}
+	fr.err = &exec.ExitError{}
+
+	alive, err := r.IsAlive(context.Background(), ports.RuntimeHandle{ID: "sess-1"})
+	if err != nil {
+		t.Fatalf("IsAlive: %v", err)
+	}
+	if alive {
+		t.Fatal("alive = true, want false")
+	}
+}
+
+func TestProcessRootPIDsTreatsTmux35NoSuchSessionAsNoPIDs(t *testing.T) {
+	r, fr := newTestRuntime(0)
+	fr.outputs = [][]byte{[]byte("no such session: =sess-1:")}
+	fr.err = &exec.ExitError{}
+
+	pids, err := r.ProcessRootPIDs(context.Background(), ports.RuntimeHandle{ID: "sess-1"})
+	if err != nil || len(pids) != 0 {
+		t.Fatalf("ProcessRootPIDs = (%v, %v), want (nil, nil)", pids, err)
+	}
+}
+
+// The legacy-socket migration probe must cross to the system socket when the
+// private server reports the session missing in tmux >= 3.5 wording, exactly as
+// it does for "can't find session".
+func TestIsAliveAdoptsLegacySessionWhenPrivateSocketReportsTmux35NoSuchSession(t *testing.T) {
+	r := New(Options{
+		Binary:       "bundled-tmux-test",
+		LegacyBinary: "system-tmux-test",
+		SocketName:   "ao",
+		Timeout:      time.Second,
+	})
+	fr := &fakeRunnerSequence{results: []fakeRunnerResult{
+		{out: []byte("no such session: =sess-1:"), err: &exec.ExitError{}}, // private probe: missing
+		{},                    // legacy default-socket discovery
+		{},                    // enforceDetachOnDestroy: set-option
+		{out: []byte("on\n")}, // enforceDetachOnDestroy: show-options verify
+		{},                    // has-session on the adopted legacy socket
+	}}
+	r.runner = fr
+
+	alive, err := r.IsAlive(context.Background(), ports.RuntimeHandle{ID: "sess-1"})
+	if err != nil || !alive {
+		t.Fatalf("IsAlive = (%v, %v), want (true, nil)", alive, err)
+	}
+	if len(fr.calls) != 5 {
+		t.Fatalf("calls = %d, want 5: %+v", len(fr.calls), fr.calls)
+	}
+	if got, want := fr.calls[1].args, append([]string{"-L", "default"}, hasSessionArgs("sess-1")...); !reflect.DeepEqual(got, want) {
+		t.Fatalf("legacy discovery args = %#v, want %#v", got, want)
 	}
 }
 
@@ -1023,6 +1618,18 @@ func TestIsSupervisedProcessAliveFindsExactDescendant(t *testing.T) {
 	}
 }
 
+func TestIsExactSupervisedProcessAliveTreatsMissingSessionAsDead(t *testing.T) {
+	r, fr := newTestRuntime(0)
+	fr.outputs = [][]byte{[]byte("can't find session: sess-1")}
+	fr.err = &exec.ExitError{}
+	alive, err := r.IsExactSupervisedProcessAlive(context.Background(), ports.RuntimeHandle{ID: "sess-1"}, ports.SupervisedProcessRef{
+		SessionID: "sess-1", LaunchID: "launch-1",
+	})
+	if err != nil || alive {
+		t.Fatalf("IsExactSupervisedProcessAlive = (%v, %v), want missing/dead", alive, err)
+	}
+}
+
 func TestIsSupervisedProcessAliveRejectsStaleAndUnrelatedProcesses(t *testing.T) {
 	entries, err := parseProcessTable("100 1 /bin/sh\n101 100 /opt/ao agent-process supervise --session sess-1 --launch launch-old -- codex\n102 101 codex\n200 1 /opt/ao agent-process supervise --session sess-1 --launch launch-new -- codex\n201 200 codex\n")
 	if err != nil {
@@ -1036,6 +1643,70 @@ func TestIsSupervisedProcessAliveRejectsStaleAndUnrelatedProcesses(t *testing.T)
 	}
 	if !containsExactSupervisedWorkload(entries, 100, "sess-1", "launch-old") {
 		t.Fatal("exact supervised descendant was not found")
+	}
+}
+
+func TestExactSupervisedWorkloadFindsReviewerSupervisorWithHandleIdentity(t *testing.T) {
+	entries, err := parseProcessTable("100 1 /bin/zsh -i\n101 100 /opt/ao agent-process supervise --session review-worker-7 --activity-review review-7 --launch launch-3 -- codex\n102 101 codex\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !containsExactSupervisedWorkload(entries, 100, "review-worker-7", "launch-3") {
+		t.Fatal("exact supervised reviewer descendant was not found")
+	}
+	if containsExactSupervisedWorkload(entries, 100, "review-worker-8", "launch-3") {
+		t.Fatal("reviewer supervisor with a different handle was accepted")
+	}
+	if containsExactSupervisedWorkload(entries, 100, "review-worker-7", "launch-old") {
+		t.Fatal("reviewer supervisor with a different launch was accepted")
+	}
+}
+
+func TestContainsUnsupervisedReviewerWorkloadDistinguishesExitedProcesses(t *testing.T) {
+	tests := []struct {
+		name  string
+		table string
+		want  bool
+	}{
+		{
+			name:  "live legacy reviewer",
+			table: "100 1 /bin/zsh -c reviewer\n101 100 codex review --pr 7\n",
+			want:  true,
+		},
+		{
+			name:  "preserved interactive shell",
+			table: "100 1 /bin/zsh -i\n",
+			want:  false,
+		},
+		{
+			name:  "supervised exit sink",
+			table: "100 1 /bin/zsh -c launch\n101 100 cat\n",
+			want:  false,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			entries, err := parseProcessTable(tt.table)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := containsUnsupervisedReviewerWorkload(entries, 100); got != tt.want {
+				t.Fatalf("containsUnsupervisedReviewerWorkload = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestIsUnsupervisedReviewerAliveRejectsSupervisedExitSink(t *testing.T) {
+	r, fr := newTestRuntime(0)
+	fr.outputs = [][]byte{
+		nil,
+		[]byte("100\n"),
+		[]byte("100 1 /bin/zsh -c launch\n101 100 cat\n"),
+	}
+	alive, err := r.IsUnsupervisedReviewerAlive(context.Background(), ports.RuntimeHandle{ID: "review-worker-7"})
+	if err != nil || alive {
+		t.Fatalf("IsUnsupervisedReviewerAlive = (%v, %v), want (false, nil)", alive, err)
 	}
 }
 
@@ -1065,6 +1736,7 @@ func TestIsSupervisedProcessAliveFindsManualRelaunchFromPreservedShell(t *testin
 func TestIsExactSupervisedProcessAliveRejectsManualRelaunchFromPreservedShell(t *testing.T) {
 	r, fr := newTestRuntime(0)
 	fr.outputs = [][]byte{
+		nil,
 		[]byte("100\n"),
 		[]byte("100 1 /bin/zsh -i\n101 100 codex resume native-1\n102 101 codex worker\n"),
 	}
@@ -1074,6 +1746,45 @@ func TestIsExactSupervisedProcessAliveRejectsManualRelaunchFromPreservedShell(t 
 	})
 	if err != nil || alive {
 		t.Fatalf("IsExactSupervisedProcessAlive = (%v, %v), want (false, nil)", alive, err)
+	}
+}
+
+func TestHasSupervisedProcessRecordDistinguishesLegacyPane(t *testing.T) {
+	r, fr := newTestRuntime(0)
+	fr.outputs = [][]byte{
+		nil,
+		[]byte("100\n"),
+		[]byte("100 1 /bin/zsh -i\n101 100 codex resume native-1\n"),
+	}
+	tracked, err := r.HasSupervisedProcessRecord(context.Background(), ports.RuntimeHandle{ID: "sess-1"})
+	if err != nil || tracked {
+		t.Fatalf("HasSupervisedProcessRecord = (%v, %v), want legacy/untracked", tracked, err)
+	}
+}
+
+func TestHasSupervisedProcessRecordFindsAOReviewerSupervisor(t *testing.T) {
+	r, fr := newTestRuntime(0)
+	fr.outputs = [][]byte{
+		nil,
+		[]byte("100\n"),
+		[]byte("100 1 /bin/zsh -i\n101 100 /opt/ao agent-process supervise --review review-1 --launch launch-2 -- codex\n102 101 codex\n"),
+	}
+	tracked, err := r.HasSupervisedProcessRecord(context.Background(), ports.RuntimeHandle{ID: "review-pane"})
+	if err != nil || !tracked {
+		t.Fatalf("HasSupervisedProcessRecord = (%v, %v), want supervised", tracked, err)
+	}
+}
+
+func TestHasSupervisedProcessRecordTreatsMissingSessionAsUntracked(t *testing.T) {
+	r, fr := newTestRuntime(0)
+	fr.outputs = [][]byte{[]byte("can't find session: sess-1")}
+	fr.err = &exec.ExitError{}
+	tracked, err := r.HasSupervisedProcessRecord(context.Background(), ports.RuntimeHandle{ID: "sess-1"})
+	if err != nil || tracked {
+		t.Fatalf("HasSupervisedProcessRecord = (%v, %v), want missing/untracked", tracked, err)
+	}
+	if len(fr.calls) != 1 || fr.calls[0].args[0] != "has-session" {
+		t.Fatalf("calls = %#v, want missing-session probe only", fr.calls)
 	}
 }
 
@@ -1241,8 +1952,8 @@ func TestIsSupervisedProcessAliveRejectsInvalidPanePID(t *testing.T) {
 func TestDestroyReapsDiscoveredPaneSessions(t *testing.T) {
 	r, fr := newTestRuntime(0)
 	// list-panes lists two pane pids (one per line, plus noise the parser must
-	// drop); kill-session then succeeds.
-	fr.outputs = [][]byte{[]byte("4242\n4243\n\n1\n"), nil}
+	// drop); the best-effort set-option and kill-session then succeed.
+	fr.outputs = [][]byte{[]byte("4242\n4243\n\n1\n"), nil, nil}
 	reaper := &recordingReaper{}
 	r.reapSessions = reaper.reap
 
@@ -1311,17 +2022,60 @@ func TestIsAliveReportsNoServerAsRuntimeUnavailable(t *testing.T) {
 	}
 }
 
-func TestIsAliveReportsErrorConnectingAsProbeInconclusive(t *testing.T) {
+// tmux ≥ 3.4 words an absent server "error connecting … (No such file or
+// directory)" instead of "no server running". The socket file does not exist,
+// so no server can be listening: this is the same conclusive server absence,
+// and the recovery paths (boot reconcile, restore, restart) key off
+// ErrRuntimeUnavailable.
+func TestIsAliveReportsAbsentSocketAsRuntimeUnavailable(t *testing.T) {
 	r, fr := newTestRuntime(0)
 	fr.outputs = [][]byte{[]byte("error connecting to /tmp/tmux-1000/default (No such file or directory)")}
 	fr.err = &exec.ExitError{}
 
 	alive, err := r.IsAlive(context.Background(), ports.RuntimeHandle{ID: "sess-1"})
-	if !errors.Is(err, ports.ErrRuntimeProbeInconclusive) {
-		t.Fatalf("IsAlive err = %v, want ports.ErrRuntimeProbeInconclusive", err)
+	if !errors.Is(err, ports.ErrRuntimeUnavailable) {
+		t.Fatalf("IsAlive err = %v, want ports.ErrRuntimeUnavailable", err)
 	}
 	if alive {
 		t.Fatal("alive = true, want false")
+	}
+}
+
+// After a reboot both the private and the legacy server are gone. The session
+// must come back as ErrRuntimeUnavailable, not ErrRuntimeProbeInconclusive:
+// an inconclusive probe dead-ends boot reconciliation ("a failed probe is not
+// proof of death: leave the session as-is") and leaves the session live-looking
+// but unrecoverable — kill 500s, restore refuses. Connection refused (socket
+// exists, no listener yet) stays inconclusive; see
+// TestIsAliveKeepsAmbiguousNamedSocketFailureInNamedNamespace.
+func TestIsAliveReportsUnavailableWhenBothSocketsAbsent(t *testing.T) {
+	r := New(Options{
+		Binary:       "bundled-tmux-test",
+		LegacyBinary: "system-tmux-test",
+		SocketName:   "ao",
+		Timeout:      time.Second,
+	})
+	absent := fakeRunnerResult{
+		out: []byte("error connecting to /tmp/tmux-1000/missing (No such file or directory)"),
+		err: &exec.ExitError{},
+	}
+	fr := &fakeRunnerSequence{results: []fakeRunnerResult{absent, absent, absent}}
+	r.runner = fr
+
+	alive, err := r.IsAlive(context.Background(), ports.RuntimeHandle{ID: "sess-1"})
+	if !errors.Is(err, ports.ErrRuntimeUnavailable) {
+		t.Fatalf("IsAlive err = %v, want ports.ErrRuntimeUnavailable", err)
+	}
+	if alive {
+		t.Fatal("alive = true, want false")
+	}
+	if len(fr.calls) != 3 {
+		t.Fatalf("calls = %d, want private probe, legacy probe, resolved private probe", len(fr.calls))
+	}
+	for i, wantBinary := range []string{"bundled-tmux-test", "system-tmux-test", "bundled-tmux-test"} {
+		if fr.calls[i].name != wantBinary {
+			t.Fatalf("call %d binary = %q, want %q", i, fr.calls[i].name, wantBinary)
+		}
 	}
 }
 
@@ -1338,6 +2092,74 @@ func TestIsAliveReportsOtherExitFailuresAsProbeErrors(t *testing.T) {
 	}
 	if alive {
 		t.Fatal("alive = true on probe failure")
+	}
+}
+
+func TestIsChildAliveServerAbsence(t *testing.T) {
+	for _, tc := range []struct {
+		name, output string
+		wantErr      bool
+	}{
+		{name: "absent server", output: "no server running on /tmp/tmux-1000/default"},
+		{name: "missing socket is conclusive absence", output: "error connecting to /tmp/tmux-1000/default (No such file or directory)"},
+		{name: "connection refused", output: "error connecting to /tmp/tmux-1000/default (Connection refused)", wantErr: true},
+		{name: "protocol failure", output: "protocol version mismatch", wantErr: true},
+		{name: "unexpected exit", output: "server exited unexpectedly", wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, fr := newTestRuntime(0)
+			fr.outputs = [][]byte{[]byte(tc.output)}
+			fr.err = &exec.ExitError{}
+			alive, err := r.IsChildAlive(context.Background(), ports.RuntimeHandle{ID: "shell"})
+			if alive || (err != nil) != tc.wantErr {
+				t.Fatalf("IsChildAlive = %v, %v; want false, error=%v", alive, err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestIsChildAliveUsesPaneStatus(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		status  string
+		alive   bool
+		wantErr bool
+	}{
+		{name: "running", status: "0\n", alive: true},
+		{name: "retained exit", status: "1\n"},
+		{name: "another pane running", status: "1\n0\n", alive: true},
+		{name: "all panes exited", status: "1\n1\n"},
+		{name: "missing status", wantErr: true},
+		{name: "invalid status", status: "unknown", wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, fr := newTestRuntime(0)
+			fr.outputs = [][]byte{nil, []byte(tc.status)}
+			alive, err := r.IsChildAlive(context.Background(), ports.RuntimeHandle{ID: "shell"})
+			if alive != tc.alive || (err != nil) != tc.wantErr {
+				t.Fatalf("child status %q = %v, %v; want alive %v, error %v", tc.status, alive, err, tc.alive, tc.wantErr)
+			}
+			if len(fr.calls) != 2 || !reflect.DeepEqual(fr.calls[1].args, []string{"list-panes", "-s", "-t", "=shell", "-F", "#{pane_dead}"}) {
+				t.Fatalf("child probe calls = %v", fr.calls)
+			}
+		})
+	}
+}
+
+func TestIsChildAlivePreservesProbeFailures(t *testing.T) {
+	for _, failedCall := range []int{1, 2} {
+		r, fr := newTestRuntime(0)
+		probeErr := errors.New("runtime probe failed")
+		fr.hook = func(_ context.Context, call int) error {
+			if call == failedCall {
+				return probeErr
+			}
+			return nil
+		}
+		alive, err := r.IsChildAlive(context.Background(), ports.RuntimeHandle{ID: "shell"})
+		if alive || !errors.Is(err, probeErr) {
+			t.Fatalf("probe failure at call %d = %v, %v; want original error", failedCall, alive, err)
+		}
 	}
 }
 
@@ -1612,6 +2434,18 @@ func TestGetStyledOutputPreservesCaptureMode(t *testing.T) {
 	}
 }
 
+func TestGetStyledViewportDoesNotCaptureScrollback(t *testing.T) {
+	r, fr := newTestRuntime(0)
+	fr.outputs = [][]byte{[]byte("old row\n\x1b[2mcurrent row\x1b[0m\n")}
+	out, err := r.GetStyledViewport(context.Background(), ports.RuntimeHandle{ID: "sess-1"}, 1)
+	if err != nil || !strings.Contains(out, "\x1b[2mcurrent row") || strings.Contains(out, "old row") {
+		t.Fatalf("bounded rendered viewport = %q, %v", out, err)
+	}
+	if got, want := fr.calls[0].args, []string{"capture-pane", "-e", "-t", "sess-1", "-p"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("capture-pane args = %#v, want %#v", got, want)
+	}
+}
+
 // -- AttachCommand tests --
 
 func TestAttachCommandReturnsExpectedArgv(t *testing.T) {
@@ -1620,7 +2454,7 @@ func TestAttachCommandReturnsExpectedArgv(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AttachCommand: %v", err)
 	}
-	want := []string{"/usr/bin/tmux", "-u", "-T", "RGB", "attach-session", "-t", "sess-1"}
+	want := []string{"/usr/bin/tmux", "-u", "-T", "RGB", "attach-session", "-t", "=sess-1"}
 	if !reflect.DeepEqual(argv, want) {
 		t.Fatalf("argv = %#v, want %#v", argv, want)
 	}
@@ -1632,7 +2466,7 @@ func TestAttachCommandUsesAppOwnedSocket(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AttachCommand: %v", err)
 	}
-	want := []string{"/opt/ao/resources/tmux/bin/tmux", "-L", "ao", "-u", "-T", "RGB", "attach-session", "-t", "sess-1"}
+	want := []string{"/opt/ao/resources/tmux/bin/tmux", "-L", "ao", "-u", "-T", "RGB", "attach-session", "-t", "=sess-1"}
 	if !reflect.DeepEqual(argv, want) {
 		t.Fatalf("argv = %#v, want %#v", argv, want)
 	}
@@ -1646,7 +2480,7 @@ func TestAttachCommandUsesSystemTmuxForLegacyDefaultSocket(t *testing.T) {
 		Timeout:      time.Second,
 	})
 	argv := r.attachCommandForSocket("sess-1", "")
-	want := []string{"/opt/homebrew/bin/tmux", "-L", "default", "-u", "-T", "RGB", "attach-session", "-t", "sess-1"}
+	want := []string{"/opt/homebrew/bin/tmux", "-L", "default", "-u", "-T", "RGB", "attach-session", "-t", "=sess-1"}
 	if !reflect.DeepEqual(argv, want) {
 		t.Fatalf("argv = %#v, want %#v", argv, want)
 	}
@@ -1836,4 +2670,50 @@ func exitCodeErr(t *testing.T, code int) error {
 		t.Fatalf("sh -c 'exit %d' should fail", code)
 	}
 	return err
+}
+
+func TestRuntime_ServerPID(t *testing.T) {
+	t.Run("parses the server pid tmux reports", func(t *testing.T) {
+		r, fr := newTestRuntime(0)
+		r.socketName = "ao"
+		fr.outputs = [][]byte{[]byte("54321\n")}
+		pid, ok := r.ServerPID(context.Background())
+		if !ok || pid != 54321 {
+			t.Fatalf("ServerPID() = %d, %v, want 54321, true", pid, ok)
+		}
+	})
+
+	t.Run("false on a runner error", func(t *testing.T) {
+		r, fr := newTestRuntime(0)
+		fr.err = errors.New("no server running")
+		pid, ok := r.ServerPID(context.Background())
+		if ok || pid != 0 {
+			t.Fatalf("ServerPID() = %d, %v, want 0, false", pid, ok)
+		}
+	})
+
+	t.Run("false on unparseable output", func(t *testing.T) {
+		r, fr := newTestRuntime(0)
+		r.socketName = "ao"
+		fr.outputs = [][]byte{[]byte("not-a-pid\n")}
+		pid, ok := r.ServerPID(context.Background())
+		if ok || pid != 0 {
+			t.Fatalf("ServerPID() = %d, %v, want 0, false", pid, ok)
+		}
+	})
+
+	// Without a private socket tmux answers from the machine default server,
+	// which is the user's own tmux: claiming it bills their shells, editors
+	// and anything else they run there as AO memory.
+	t.Run("false without a private socket, never asking tmux", func(t *testing.T) {
+		r, fr := newTestRuntime(0)
+		fr.outputs = [][]byte{[]byte("54321\n")}
+		pid, ok := r.ServerPID(context.Background())
+		if ok || pid != 0 {
+			t.Fatalf("ServerPID() = %d, %v, want 0, false", pid, ok)
+		}
+		if n := countCalls(fr, "display-message"); n != 0 {
+			t.Fatalf("display-message calls = %d, want 0", n)
+		}
+	})
 }

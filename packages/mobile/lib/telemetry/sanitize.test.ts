@@ -9,6 +9,14 @@ describe("sanitizeMobileProperties", () => {
 		).toEqual({ method: "qr", from_onboarding: true });
 	});
 
+	it("keeps a notification ID only as a 64-character hex digest", () => {
+		const hash = "70a8ef0b19bf42bbf38c366410f5effd688c1b7af484a54ea55e1d5bbf2aefad";
+		expect(sanitizeMobileProperties(MOBILE_EVENTS.notificationOpened, {
+			target: "session", type: "needs_input", channel: "mobile_push", notification_id_hash: hash, ms_since_sent: 1200,
+		})).toEqual({ target: "session", type: "needs_input", channel: "mobile_push", notification_id_hash: hash, ms_since_sent: 1200 });
+		expect(sanitizeMobileProperties(MOBILE_EVENTS.notificationOpened, { notification_id_hash: "ntf_1", type: "secret" })).toEqual({});
+	});
+
 	it("drops an enum value outside the closed set", () => {
 		expect(sanitizeMobileProperties(MOBILE_EVENTS.paired, { method: "nfc" })).toEqual({});
 	});
@@ -25,6 +33,33 @@ describe("sanitizeMobileProperties", () => {
 				project: "acme/secret-repo",
 				password: "hunter2",
 				terminal_tail: "$ cat .env",
+			}),
+		).toEqual({ feature: "spawn", outcome: "succeeded" });
+	});
+
+	it("keeps mode on a spawn feature event and accepts the handoff feature", () => {
+		expect(
+			sanitizeMobileProperties(MOBILE_EVENTS.featureUsed, {
+				feature: "spawn",
+				outcome: "succeeded",
+				mode: "tui",
+			}),
+		).toEqual({ feature: "spawn", outcome: "succeeded", mode: "tui" });
+		expect(
+			sanitizeMobileProperties(MOBILE_EVENTS.featureUsed, {
+				feature: "handoff",
+				outcome: "succeeded",
+				mode: "chat",
+			}),
+		).toEqual({ feature: "handoff", outcome: "succeeded", mode: "chat" });
+	});
+
+	it("drops a mode value outside the chat/tui set", () => {
+		expect(
+			sanitizeMobileProperties(MOBILE_EVENTS.featureUsed, {
+				feature: "spawn",
+				outcome: "succeeded",
+				mode: "gui",
 			}),
 		).toEqual({ feature: "spawn", outcome: "succeeded" });
 	});

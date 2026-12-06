@@ -12,10 +12,20 @@ import (
 const composerLookbackLines = 8
 
 type styledRune struct {
-	value rune
-	dim   bool
-	bold  bool
+	value   rune
+	dim     bool
+	bold    bool
+	reverse bool
 }
+
+// placeholder reports a glyph a provider draws over an empty composer: dim
+// suggestion text, or the reverse-video cell of the agent's own cursor. Claude
+// Code puts that cursor on the first letter of a dim suggestion while it
+// believes its terminal has focus (#7523), so the letter under it is not typed
+// text either. A typed draft still reads as one: its other letters are normal,
+// and styledTerminalLines keeps a reversed letter only when dim text follows
+// it, so the cursor on a one-letter draft is still that draft.
+func (r styledRune) placeholder() bool { return r.dim || r.reverse }
 
 // PlainTerminalText removes terminal control sequences while preserving the
 // visible text and line structure of a rendered capture. Provider adapters use
@@ -51,15 +61,33 @@ const (
 // either whitespace or rendered with SGR dim styling. Interactive agents use
 // dim text for placeholder suggestions; normal text is a human-authored draft.
 // Plain captures that lose styling therefore fail closed for non-empty text.
-func LastPromptIsEmptyOrDimPlaceholder(output, marker string) bool {
-	return LastPromptComposerState(output, marker) == ComposerEmpty
+// Provider-owned chrome labels are ignored when given.
+func LastPromptIsEmptyOrDimPlaceholder(output, marker string, chromeLabels ...string) bool {
+	return LastPromptComposerState(output, marker, chromeLabels...) == ComposerEmpty
+}
+
+// isPromptChromeLabel reports whether the visible prompt-line text is
+// provider-owned chrome. Some providers paint product labels (their own name,
+// a mode indicator) into the current composer row with default styling, which
+// otherwise is indistinguishable from a human draft.
+func isPromptChromeLabel(text string, chromeLabels []string) bool {
+	if len(chromeLabels) == 0 || text == "" {
+		return false
+	}
+	for _, label := range chromeLabels {
+		if text == strings.TrimSpace(label) {
+			return true
+		}
+	}
+	return false
 }
 
 // LastPromptComposerState classifies a footer-free prompt composer. Normal
 // visible text after the prompt is a draft; whitespace and dim provider
 // placeholder text are empty. Missing or incomplete prompt evidence is
-// unknown.
-func LastPromptComposerState(output, marker string) ComposerState {
+// unknown. chromeLabels names provider-owned text that may be painted into
+// the current prompt row and must never read as a human draft.
+func LastPromptComposerState(output, marker string, chromeLabels ...string) ComposerState {
 	marker = strings.TrimSpace(marker)
 	if marker == "" {
 		return ComposerUnknown
@@ -75,12 +103,14 @@ func LastPromptComposerState(output, marker string) ComposerState {
 		if len(line) < len(markerRunes) || styledString(line[:len(markerRunes)]) != marker {
 			continue
 		}
-		for _, r := range line[len(markerRunes):] {
-			if unicode.IsSpace(r.value) {
-				continue
-			}
-			if !r.dim {
-				return ComposerDraft
+		if !isPromptChromeLabel(strings.TrimSpace(styledString(line[len(markerRunes):])), chromeLabels) {
+			for _, r := range line[len(markerRunes):] {
+				if unicode.IsSpace(r.value) {
+					continue
+				}
+				if !r.placeholder() {
+					return ComposerDraft
+				}
 			}
 		}
 		// Wrapped composer content is rendered on following rows without
@@ -91,11 +121,22 @@ func LastPromptComposerState(output, marker string) ComposerState {
 		// leading-newline human draft as chrome would be destructive.
 		for j := i + 1; j < len(lines); j++ {
 			continuation := lines[j]
+			// A full-width horizontal rule below the prompt ends the composer's
+			// content region: provider status chrome lives below that rule, and
+			// any real draft row above it already returned ComposerDraft. Labeled
+			// or width-drifted rules are why this footer-free fallback runs at
+			// all, so they close the region instead of reading as input.
+			if horizontalRuleWidth(continuation) > 0 {
+				return ComposerEmpty
+			}
+			if isPromptChromeLabel(strings.TrimSpace(styledString(continuation)), chromeLabels) {
+				continue
+			}
 			for _, r := range continuation {
 				if unicode.IsSpace(r.value) {
 					continue
 				}
-				if !r.dim {
+				if !r.placeholder() {
 					return ComposerDraft
 				}
 			}
@@ -140,14 +181,17 @@ func LastPromptHasBoldMarker(output, marker string) bool {
 // non-dim status chrome below the lower rule. Only rows inside the bordered
 // composer are considered input. Requiring both matching rules keeps the check
 // fail-closed when a capture is partial or the provider changes its layout.
-func LastBorderedPromptIsEmptyOrDimPlaceholder(output, marker string) bool {
-	return LastBorderedPromptComposerState(output, marker) == ComposerEmpty
+// Provider-owned chrome labels are ignored when given.
+func LastBorderedPromptIsEmptyOrDimPlaceholder(output, marker string, chromeLabels ...string) bool {
+	return LastBorderedPromptComposerState(output, marker, chromeLabels...) == ComposerEmpty
 }
 
 // LastBorderedPromptComposerState classifies only the content between a pair
 // of matching composer rules. Provider status chrome below the lower rule is
-// excluded. An incomplete border is unknown rather than empty.
-func LastBorderedPromptComposerState(output, marker string) ComposerState {
+// excluded. An incomplete border is unknown rather than empty. chromeLabels
+// names provider-owned text that may be painted into the current prompt row
+// and must never read as a human draft.
+func LastBorderedPromptComposerState(output, marker string, chromeLabels ...string) ComposerState {
 	marker = strings.TrimSpace(marker)
 	if marker == "" {
 		return ComposerUnknown
@@ -177,14 +221,19 @@ func LastBorderedPromptComposerState(output, marker string) ComposerState {
 		if upperWidth == 0 || lowerIndex < 0 || upperWidth != lowerWidth {
 			return ComposerUnknown
 		}
-		for _, r := range line[len(markerRunes):] {
-			if !unicode.IsSpace(r.value) && !r.dim {
-				return ComposerDraft
+		if !isPromptChromeLabel(strings.TrimSpace(styledString(line[len(markerRunes):])), chromeLabels) {
+			for _, r := range line[len(markerRunes):] {
+				if !unicode.IsSpace(r.value) && !r.placeholder() {
+					return ComposerDraft
+				}
 			}
 		}
 		for _, continuation := range lines[i+1 : lowerIndex] {
+			if isPromptChromeLabel(strings.TrimSpace(styledString(continuation)), chromeLabels) {
+				continue
+			}
 			for _, r := range continuation {
-				if !unicode.IsSpace(r.value) && !r.dim {
+				if !unicode.IsSpace(r.value) && !r.placeholder() {
 					return ComposerDraft
 				}
 			}
@@ -218,12 +267,12 @@ func styledTerminalLines(output string) [][]styledRune {
 	lines = append(lines, nil)
 	dim := false
 	bold := false
+	reverse := false
 	for i := 0; i < len(output); {
 		if output[i] == '\x1b' {
 			if next, params, sgr := consumeEscape(output, i); next > i {
 				if sgr {
-					dim = applySGRDim(dim, params)
-					bold = applySGRBold(bold, params)
+					dim, bold, reverse = applySGR(dim, bold, reverse, params)
 				}
 				i = next
 				continue
@@ -238,9 +287,31 @@ func styledTerminalLines(output string) [][]styledRune {
 		if unicode.IsControl(r) {
 			continue
 		}
-		lines[len(lines)-1] = append(lines[len(lines)-1], styledRune{value: r, dim: dim, bold: bold})
+		lines[len(lines)-1] = append(lines[len(lines)-1], styledRune{value: r, dim: dim, bold: bold, reverse: reverse})
+	}
+	for _, line := range lines {
+		keepSuggestionCursor(line)
 	}
 	return lines
+}
+
+// keepSuggestionCursor clears reverse video from a letter unless dim
+// suggestion text follows it. Claude's cursor on a suggestion is the reversed
+// first letter of dim text; a reversed letter with no dim text after it is
+// typed text under the cursor. A reversed space stays a bare cursor.
+func keepSuggestionCursor(line []styledRune) {
+	for i := range line {
+		if !line[i].reverse || unicode.IsSpace(line[i].value) {
+			continue
+		}
+		j := i + 1
+		for j < len(line) && line[j].reverse {
+			j++
+		}
+		if j == len(line) || !line[j].dim {
+			line[i].reverse = false
+		}
+	}
 }
 
 func consumeEscape(output string, start int) (next int, params string, sgr bool) {
@@ -272,28 +343,9 @@ func consumeEscape(output string, start int) (next int, params string, sgr bool)
 	}
 }
 
-func applySGRDim(current bool, params string) bool {
+func applySGR(dim, bold, reverse bool, params string) (bool, bool, bool) {
 	if params == "" {
-		return false
-	}
-	for _, raw := range strings.FieldsFunc(params, func(r rune) bool { return r == ';' || r == ':' }) {
-		code, err := strconv.Atoi(raw)
-		if err != nil {
-			continue
-		}
-		switch code {
-		case 0, 22:
-			current = false
-		case 2:
-			current = true
-		}
-	}
-	return current
-}
-
-func applySGRBold(current bool, params string) bool {
-	if params == "" {
-		return false
+		return false, false, false
 	}
 	fields := strings.Split(params, ";")
 	for i := 0; i < len(fields); i++ {
@@ -307,8 +359,9 @@ func applySGRBold(current bool, params string) bool {
 		}
 		// Extended foreground, background, and underline colors use either
 		// 38:2:... / 38:5:... or semicolon-separated payloads. Their color values
-		// are data, not independent SGR attributes (a palette index of 1 is not
-		// bold). Skip the whole payload before examining later attributes.
+		// are data, not independent SGR attributes (the 2 in 38;2;R;G;B is not
+		// dim, a palette index of 1 is not bold). Skip the whole payload before
+		// examining later attributes.
 		if code == 38 || code == 48 || code == 58 {
 			if strings.Contains(fields[i], ":") || i+1 >= len(fields) {
 				continue
@@ -322,13 +375,21 @@ func applySGRBold(current bool, params string) bool {
 			continue
 		}
 		switch code {
-		case 0, 22:
-			current = false
+		case 0:
+			dim, bold, reverse = false, false, false
+		case 22:
+			dim, bold = false, false
 		case 1:
-			current = true
+			bold = true
+		case 2:
+			dim = true
+		case 7:
+			reverse = true
+		case 27:
+			reverse = false
 		}
 	}
-	return current
+	return dim, bold, reverse
 }
 
 func trimLeftStyledSpace(line []styledRune) []styledRune {

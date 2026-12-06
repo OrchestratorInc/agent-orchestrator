@@ -4,9 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"mime"
+	"mime/multipart"
 	"net/http"
+	"net/textproto"
 	"net/url"
 	"strconv"
 	"strings"
@@ -166,7 +170,10 @@ func (c *Client) doRESTWithETag(ctx context.Context, path string, q url.Values, 
 		return RESTResponse{}, err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	body, _ := io.ReadAll(resp.Body)
+	body, err := readResponseBody(resp, path)
+	if err != nil {
+		return RESTResponse{StatusCode: resp.StatusCode}, err
+	}
 	if resp.StatusCode == http.StatusNotModified {
 		return RESTResponse{StatusCode: 304, NotModified: true, ETag: etag}, nil
 	}
@@ -185,6 +192,16 @@ func (c *Client) doRESTWithETag(ctx context.Context, path string, q url.Values, 
 // methods must not replay cached responses). The response body and status code
 // are returned for caller-side interpretation.
 func (c *Client) doMERGE(ctx context.Context, path string, q url.Values, body any) (RESTResponse, error) {
+	return c.doWrite(ctx, http.MethodPut, path, q, body)
+}
+
+// doPOST performs a POST request with an optional JSON body. Like doMERGE it
+// bypasses the ETag cache.
+func (c *Client) doPOST(ctx context.Context, path string, q url.Values, body any) (RESTResponse, error) {
+	return c.doWrite(ctx, http.MethodPost, path, q, body)
+}
+
+func (c *Client) doWrite(ctx context.Context, method, path string, q url.Values, body any) (RESTResponse, error) {
 	var rdr io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
@@ -195,7 +212,7 @@ func (c *Client) doMERGE(ctx context.Context, path string, q url.Values, body an
 	}
 
 	u := c.restURL(path, q)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, u, rdr)
+	req, err := http.NewRequestWithContext(ctx, method, u, rdr)
 	if err != nil {
 		return RESTResponse{}, fmt.Errorf("gitlab scm: build %s request: %w", path, err)
 	}
@@ -209,10 +226,60 @@ func (c *Client) doMERGE(ctx context.Context, path string, q url.Values, body an
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return RESTResponse{}, fmt.Errorf("gitlab scm: PUT %s: %w", path, err)
+		return RESTResponse{}, fmt.Errorf("gitlab scm: %s %s: %w", method, path, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	b, _ := io.ReadAll(resp.Body)
+	b, err := readResponseBody(resp, path)
+	if err != nil {
+		return RESTResponse{StatusCode: resp.StatusCode}, err
+	}
+	if resp.StatusCode >= 400 {
+		return RESTResponse{StatusCode: resp.StatusCode, Body: b}, classifyError(resp, b)
+	}
+	return RESTResponse{StatusCode: resp.StatusCode, Body: b}, nil
+}
+
+// doPOSTFile performs a multipart/form-data POST carrying one file in the
+// form field "file", as GitLab's upload endpoints expect. Like doPOST it
+// bypasses the ETag cache.
+func (c *Client) doPOSTFile(ctx context.Context, path, fileName, contentType string, data []byte) (RESTResponse, error) {
+	var buf bytes.Buffer
+	form := multipart.NewWriter(&buf)
+	header := make(textproto.MIMEHeader)
+	header.Set("Content-Disposition", mime.FormatMediaType("form-data", map[string]string{"name": "file", "filename": fileName}))
+	if contentType == "" {
+		contentType = "application/octet-stream"
+	}
+	header.Set("Content-Type", contentType)
+	part, err := form.CreatePart(header)
+	if err != nil {
+		return RESTResponse{}, fmt.Errorf("gitlab scm: build %s form: %w", path, err)
+	}
+	if _, err := part.Write(data); err != nil {
+		return RESTResponse{}, fmt.Errorf("gitlab scm: build %s form: %w", path, err)
+	}
+	if err := form.Close(); err != nil {
+		return RESTResponse{}, fmt.Errorf("gitlab scm: build %s form: %w", path, err)
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.restURL(path, nil), &buf)
+	if err != nil {
+		return RESTResponse{}, fmt.Errorf("gitlab scm: build %s request: %w", path, err)
+	}
+	req.Header.Set("Content-Type", form.FormDataContentType())
+	req.Header.Set("User-Agent", c.userAgent)
+	if err := c.authorize(ctx, req); err != nil {
+		return RESTResponse{}, err
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return RESTResponse{}, fmt.Errorf("gitlab scm: POST %s: %w", path, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	b, err := readResponseBody(resp, path)
+	if err != nil {
+		return RESTResponse{StatusCode: resp.StatusCode}, err
+	}
 	if resp.StatusCode >= 400 {
 		return RESTResponse{StatusCode: resp.StatusCode, Body: b}, classifyError(resp, b)
 	}
@@ -233,23 +300,34 @@ func (c *Client) doGET(ctx context.Context, path string, q url.Values) (RESTResp
 	req.Header.Set("User-Agent", c.userAgent)
 
 	c.mu.Lock()
-	if etag, ok := c.etagOut[cacheKey]; ok {
-		req.Header.Set("If-None-Match", etag)
-	}
+	prevETag := c.etagOut[cacheKey]
+	prevBody := c.bodyOut[cacheKey]
 	c.mu.Unlock()
+	if prevETag != "" && prevBody != nil {
+		req.Header.Set("If-None-Match", prevETag)
+	}
 
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return RESTResponse{}, err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	body, _ := io.ReadAll(resp.Body)
+	body, err := readResponseBody(resp, path)
+	if err != nil {
+		return RESTResponse{StatusCode: resp.StatusCode}, err
+	}
 
 	if resp.StatusCode == http.StatusNotModified {
-		c.mu.Lock()
-		cached := c.bodyOut[cacheKey]
-		c.mu.Unlock()
-		return RESTResponse{StatusCode: 200, NotModified: true, ETag: resp.Header.Get("ETag"), Body: cached}, nil
+		if prevETag == "" || prevBody == nil {
+			return RESTResponse{StatusCode: resp.StatusCode}, fmt.Errorf("gitlab scm: GET %s returned 304 without a cached body", path)
+		}
+		// Another request may have replaced or evicted the cache entry while
+		// this request was in flight. Replay only the body we revalidated.
+		etag := resp.Header.Get("ETag")
+		if etag == "" {
+			etag = prevETag
+		}
+		return RESTResponse{StatusCode: 200, NotModified: true, ETag: etag, Body: bytes.Clone(prevBody)}, nil
 	}
 	if resp.StatusCode >= 400 {
 		return RESTResponse{StatusCode: resp.StatusCode}, classifyError(resp, body)
@@ -357,8 +435,11 @@ func (c *Client) doGETPaginated(ctx context.Context, path string, q url.Values, 
 		if err != nil {
 			return false, err
 		}
-		body, _ := io.ReadAll(resp.Body)
+		body, err := readResponseBody(resp, path)
 		_ = resp.Body.Close()
+		if err != nil {
+			return false, err
+		}
 		if resp.StatusCode == http.StatusNotModified {
 			// 304 on the first page means nothing changed; stop.
 			return false, nil
@@ -474,7 +555,8 @@ func (c *Client) storeCacheEntry(cacheKey, etag string, body []byte) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.etagOut[cacheKey] = etag
-	c.bodyOut[cacheKey] = body
+	// Cached bytes remain immutable even if a caller modifies its response.
+	c.bodyOut[cacheKey] = bytes.Clone(body)
 	c.cacheLRU = append(c.cacheLRU, cacheKey)
 	for len(c.cacheLRU) > cacheMaxEntries {
 		evict := c.cacheLRU[0]
@@ -482,6 +564,21 @@ func (c *Client) storeCacheEntry(cacheKey, etag string, body []byte) {
 		delete(c.etagOut, evict)
 		delete(c.bodyOut, evict)
 	}
+}
+
+// readResponseBody rejects incomplete reads before callers can publish validators
+// or consume a page. Callers own closing the body. Preserve status-derived errors
+// as well, including rate-limit retry hints from the response headers.
+func readResponseBody(resp *http.Response, path string) ([]byte, error) {
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		err = fmt.Errorf("gitlab scm: read %s body: %w", path, err)
+		if resp.StatusCode >= 400 {
+			err = errors.Join(err, classifyError(resp, body))
+		}
+		return nil, err
+	}
+	return body, nil
 }
 
 func (c *Client) authorize(ctx context.Context, req *http.Request) error {

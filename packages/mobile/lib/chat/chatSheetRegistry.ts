@@ -1,11 +1,43 @@
-import type { ComposerPickerCatalog } from "./composerSuggestions";
-import type { ConversationMarker } from "./timelineModel";
-import type { ChatConfigOption, ChatModel, ConversationSnapshot, TurnSettings } from "./types";
+import type { ConversationMenuAction, ConversationMenuGroup } from "./conversationMenuModel";
+import type { PickerOption } from "../NativePickerList";
+import type { ConversationSnapshot } from "./types";
+
+/** The conversation's context window, token counts and account limits, kept current while the sheet is up. */
+export type ConversationUsageEntry = {
+	kind: "conversation-usage";
+	sessionTitle: string;
+	snapshot: ConversationSnapshot;
+	/** Calls back at once with the latest snapshot, then on every change. */
+	subscribeSnapshot(listener: (snapshot: ConversationSnapshot) => void): () => void;
+};
+
+/** The conversation's actions sheet, kept current while it is up: a running action says so, and one that can run again comes back. */
+export type ConversationActionsEntry = {
+	kind: "conversation-actions";
+	title: string;
+	groups: readonly ConversationMenuGroup[];
+	/** Calls back at once with the latest groups, then on every change. */
+	subscribeGroups(listener: (groups: readonly ConversationMenuGroup[]) => void): () => void;
+	onSelect(action: ConversationMenuAction): void;
+};
+
+/** The machine's accounts for the agent, to move a session to or start a task on. */
+export type AccountPickerEntry = {
+	kind: "account-picker";
+	subtitle: string;
+	options: PickerOption[];
+	selected: string;
+	/** Calls back at once with the latest rows and pick, then on every change (usage read again, an account signed out). */
+	subscribe?(listener: (state: AccountPickerState) => void): () => void;
+	onSelect(accountId: string): void;
+};
+
+export type AccountPickerState = { options: PickerOption[]; selected: string };
 
 export type ChatSheetEntry =
-	| { kind: "turn-settings"; snapshot: ConversationSnapshot; models: ChatModel[]; options: ChatConfigOption[]; disabled?: boolean; error?: string; onSettings(settings: TurnSettings): Promise<void>; onOption(id: string, value: { value: string } | { enabled: boolean }): Promise<ChatConfigOption[]>; onRefresh(): Promise<{ models: ChatModel[]; configOptions: ChatConfigOption[] }> }
-	| { kind: "conversation-map"; markers: ConversationMarker[]; onSelect(sequence: number): void }
-	| { kind: "composer-picker"; catalog: ComposerPickerCatalog; initialQuery?: string; truncated?: boolean; onSelect(value: string): void };
+	| ConversationActionsEntry
+	| AccountPickerEntry
+	| ConversationUsageEntry;
 
 const entries = new Map<string, ChatSheetEntry>();
 let sequence = 0;
@@ -22,6 +54,11 @@ export function resetChatSheets(): void { entries.clear(); sequence = 0; }
 
 export function chatSheetRoute(entry: ChatSheetEntry) {
 	const sheetKey = parkChatSheet(entry);
-	const pathname = entry.kind === "turn-settings" ? "/sheets/chat-settings" : entry.kind === "conversation-map" ? "/sheets/conversation-map" : "/sheets/composer-picker";
+	const pathname = {
+		"conversation-usage": "/sheets/conversation-usage",
+		"account-picker": "/sheets/account",
+		// Outside sheets/ for its own options: iOS bars it, the other sheets do not.
+		"conversation-actions": "/conversation-actions",
+	}[entry.kind];
 	return { pathname, params: { sheetKey } } as const;
 }

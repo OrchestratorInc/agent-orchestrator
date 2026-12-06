@@ -3,6 +3,7 @@ package controllers_test
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
@@ -16,16 +17,21 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
+	"github.com/aoagents/agent-orchestrator/backend/internal/notify"
 	notificationsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/notification"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
 
 type fakeNotificationService struct {
 	gotFilter     notificationsvc.ListFilter
 	gotMarkID     string
 	gotMarkAllIDs []string
+	gotDeleteID   string
 	items         []notificationsvc.Notification
 	markItem      notificationsvc.Notification
 	markAllCount  int64
+	deleteItem    notificationsvc.Notification
+	clearResult   notificationsvc.ClearResult
 	err           error
 }
 
@@ -47,6 +53,15 @@ func (f *fakeNotificationService) MarkRead(_ context.Context, id string) (notifi
 func (f *fakeNotificationService) MarkAllRead(_ context.Context, ids []string) (int64, error) {
 	f.gotMarkAllIDs = ids
 	return f.markAllCount, f.err
+}
+
+func (f *fakeNotificationService) Delete(_ context.Context, id string) (notificationsvc.Notification, error) {
+	f.gotDeleteID = id
+	return f.deleteItem, f.err
+}
+
+func (f *fakeNotificationService) ClearAll(context.Context) (notificationsvc.ClearResult, error) {
+	return f.clearResult, f.err
 }
 
 func (f *fakeNotificationStream) Subscribe(projectID domain.ProjectID) (<-chan domain.NotificationEvent, func()) {
@@ -239,6 +254,44 @@ func TestNotificationsAPI_MarkAllReadRejectsInvalidBody(t *testing.T) {
 	assertErrorCode(t, body, status, http.StatusBadRequest, "INVALID_JSON")
 }
 
+func TestNotificationsAPI_ClearAll(t *testing.T) {
+	svc := &fakeNotificationService{clearResult: notificationsvc.ClearResult{
+		ClearedCount: 3, ClearID: "clear-1", ClearEpoch: "epoch-1", ClearSequence: 7,
+	}}
+	srv := newNotificationTestServer(t, svc)
+
+	body, status, _ := doRequest(t, srv, "DELETE", "/api/v1/notifications", "")
+	if status != http.StatusOK || !strings.Contains(string(body), `"clearedCount":3`) ||
+		!strings.Contains(string(body), `"clearId":"clear-1"`) ||
+		!strings.Contains(string(body), `"clearEpoch":"epoch-1"`) ||
+		!strings.Contains(string(body), `"clearSequence":7`) {
+		t.Fatalf("status=%d body=%s", status, body)
+	}
+}
+
+func TestNotificationsAPI_Delete(t *testing.T) {
+	now := time.Date(2026, 6, 11, 10, 0, 0, 0, time.UTC)
+	svc := &fakeNotificationService{deleteItem: notificationsvc.Notification{
+		NotificationRecord: domain.NotificationRecord{
+			ID: "ntf_1", SessionID: "mer-1", ProjectID: "mer", Type: domain.NotificationNeedsInput,
+			Title: "needs input", Status: domain.NotificationUnread, CreatedAt: now,
+		},
+		Target: notificationsvc.Target{Kind: notificationsvc.TargetSession, SessionID: "mer-1"},
+	}}
+	srv := newNotificationTestServer(t, svc)
+
+	body, status, _ := doRequest(t, srv, "DELETE", "/api/v1/notifications/ntf_1", "")
+	if status != http.StatusOK || svc.gotDeleteID != "ntf_1" || !strings.Contains(string(body), `"id":"ntf_1"`) {
+		t.Fatalf("status=%d id=%q body=%s", status, svc.gotDeleteID, body)
+	}
+}
+
+func TestNotificationsAPI_DeleteUnknownNotification(t *testing.T) {
+	srv := newNotificationTestServer(t, &fakeNotificationService{err: notificationsvcNotFound()})
+	body, status, _ := doRequest(t, srv, "DELETE", "/api/v1/notifications/missing", "")
+	assertErrorCode(t, body, status, http.StatusNotFound, "NOTIFICATION_NOT_FOUND")
+}
+
 func TestNotificationsAPI_WithoutServiceIs501(t *testing.T) {
 	srv := newNotificationTestServer(t, nil)
 
@@ -280,6 +333,12 @@ func TestNotificationsAPI_StreamCreatedNotifications(t *testing.T) {
 		}
 		return strings.TrimSpace(eventLine), dataLine
 	}
+	if eventLine, _ := readSSE(); eventLine != "event: ready" {
+		t.Fatalf("first event = %q, want ready", eventLine)
+	}
+	if _, err := reader.ReadString('\n'); err != nil { // blank separator line
+		t.Fatal(err)
+	}
 	if eventLine, dataLine := readSSE(); eventLine != "event: notification_created" || !strings.Contains(dataLine, `"id":"ntf_1"`) {
 		t.Fatalf("eventLine=%q dataLine=%q", eventLine, dataLine)
 	}
@@ -294,10 +353,109 @@ func TestNotificationsAPI_StreamCreatedNotifications(t *testing.T) {
 	if eventLine, dataLine := readSSE(); eventLine != "event: notification_resolved" || !strings.Contains(dataLine, `"resolvedAt"`) {
 		t.Fatalf("eventLine=%q dataLine=%q", eventLine, dataLine)
 	}
+	if _, err := reader.ReadString('\n'); err != nil {
+		t.Fatal(err)
+	}
+	stream.ch <- domain.NotificationEvent{Kind: domain.NotificationDeleted, Record: rec}
+	if eventLine, dataLine := readSSE(); eventLine != "event: notification_deleted" || !strings.Contains(dataLine, `"id":"ntf_1"`) {
+		t.Fatalf("eventLine=%q dataLine=%q", eventLine, dataLine)
+	}
+	if _, err := reader.ReadString('\n'); err != nil {
+		t.Fatal(err)
+	}
+	stream.ch <- domain.NotificationEvent{
+		Kind: domain.NotificationCleared, ClearID: "clear-1", ClearEpoch: "epoch-1", ClearSequence: 7,
+	}
+	if eventLine, dataLine := readSSE(); eventLine != "event: notification_cleared" ||
+		!strings.Contains(dataLine, `"clearId":"clear-1"`) ||
+		!strings.Contains(dataLine, `"clearEpoch":"epoch-1"`) ||
+		!strings.Contains(dataLine, `"clearSequence":7`) {
+		t.Fatalf("eventLine=%q dataLine=%q", eventLine, dataLine)
+	}
 }
 
 func TestNotificationsAPI_StreamWithoutPublisherIs501(t *testing.T) {
 	srv := newNotificationStreamTestServer(t, &fakeNotificationService{}, nil)
 	body, status, _ := doRequest(t, srv, "GET", "/api/v1/notifications/stream", "")
 	assertErrorCode(t, body, status, http.StatusNotImplemented, "NOT_IMPLEMENTED")
+}
+
+func TestNotificationsAPI_ReadChangesReachLiveClients(t *testing.T) {
+	for _, tc := range []struct{ name, method, path, body string }{
+		{"single", "PATCH", "/api/v1/notifications/n1", `{"status":"read"}`},
+		{"ids", "POST", "/api/v1/notifications/read-all", `{"ids":["n1"]}`},
+		{"all", "POST", "/api/v1/notifications/read-all", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			st := sqlitetest.MustOpen(t)
+			now := time.Now().UTC()
+			if err := st.UpsertProject(ctx, domain.ProjectRecord{ID: "mer", Path: t.TempDir(), RegisteredAt: now}); err != nil {
+				t.Fatal(err)
+			}
+			sess, err := st.CreateSession(ctx, domain.SessionRecord{
+				ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode,
+				Activity:  domain.Activity{State: domain.ActivityWaitingInput, LastActivityAt: now},
+				CreatedAt: now, UpdatedAt: now,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _, err = st.CreateNotification(ctx, domain.NotificationRecord{
+				ID: "n1", SessionID: sess.ID, ProjectID: "mer", Type: domain.NotificationNeedsInput,
+				Title: "Needs input", Status: domain.NotificationUnread, CreatedAt: now,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			hub := notify.NewHub()
+			svc := notificationsvc.New(notificationsvc.Deps{Store: st, Publisher: hub})
+			srv := newNotificationStreamTestServer(t, svc, hub)
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/api/v1/notifications/stream?projectId=mer", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := srv.Client().Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			reader := bufio.NewReader(resp.Body)
+			readEvent := func() string {
+				t.Helper()
+				line, err := reader.ReadString('\n')
+				if err != nil {
+					t.Fatalf("read stream: %v", err)
+				}
+				for {
+					separator, err := reader.ReadString('\n')
+					if err != nil {
+						t.Fatal(err)
+					}
+					if separator == "\n" {
+						return strings.TrimSpace(line)
+					}
+				}
+			}
+			if got := readEvent(); got != "event: ready" {
+				t.Fatalf("first event = %q", got)
+			}
+			body, status, _ := doRequest(t, srv, tc.method, tc.path, tc.body)
+			if status != http.StatusOK {
+				t.Fatalf("read request: status=%d body=%s", status, body)
+			}
+			if got := readEvent(); got != "event: notification_read_changed" {
+				t.Fatalf("read event = %q", got)
+			}
+			body, status, _ = doRequest(t, srv, "GET", "/api/v1/notifications?status=all", "")
+			var page controllers.ListNotificationsResponse
+			if err := json.Unmarshal(body, &page); err != nil {
+				t.Fatal(err)
+			}
+			if status != http.StatusOK || page.UnreadCount != 0 || page.UnresolvedCount != 1 || len(page.Notifications) != 1 || page.Notifications[0].Status != "read" {
+				t.Fatalf("committed page: status=%d page=%+v", status, page)
+			}
+		})
+	}
 }

@@ -13,13 +13,14 @@ import {
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { BUNDLED_TMUX_SHA256, BUNDLED_TMUX_VERSION } from "./tmux-version.mjs";
 
 const TMUX = {
 	name: "tmux",
-	version: "3.5a",
-	url: "https://github.com/tmux/tmux/releases/download/3.5a/tmux-3.5a.tar.gz",
-	sha256: "16216bd0877170dfcc64157085ba9013610b12b082548c7c9542cc0103198951",
-	directory: "tmux-3.5a",
+	version: BUNDLED_TMUX_VERSION,
+	url: `https://github.com/tmux/tmux/releases/download/${BUNDLED_TMUX_VERSION}/tmux-${BUNDLED_TMUX_VERSION}.tar.gz`,
+	sha256: BUNDLED_TMUX_SHA256,
+	directory: `tmux-${BUNDLED_TMUX_VERSION}`,
 	license: "COPYING",
 };
 const LIBEVENT = {
@@ -33,7 +34,10 @@ const LIBEVENT = {
 const NCURSES = {
 	name: "ncurses",
 	version: "6.5",
-	url: "https://invisible-mirror.net/archives/ncurses/ncurses-6.5.tar.gz",
+	// invisible-mirror.net has served GitHub runners a bad archive (sha256
+	// mismatch) while working elsewhere, so GNU is primary and it is a fallback.
+	url: "https://ftp.gnu.org/gnu/ncurses/ncurses-6.5.tar.gz",
+	mirrors: ["https://invisible-mirror.net/archives/ncurses/ncurses-6.5.tar.gz"],
 	sha256: "136d91bc269a9a5785e5f9e980bc76ab57428f604ce3e5a5a90cebc767971cc6",
 	directory: "ncurses-6.5",
 	license: "COPYING",
@@ -47,7 +51,10 @@ const UTF8PROC = {
 	license: "LICENSE.md",
 };
 const SOURCES = [TMUX, LIBEVENT, NCURSES, UTF8PROC];
-const BUILD_REVISION = 4;
+// Linux intentionally links glibc dynamically. A fully static glibc tmux can
+// enter __libc_early_init with an unset page size and SIGFPE on new-session
+// even though `tmux -V` succeeds (#4616).
+const BUILD_REVISION = 5;
 
 const scriptsDir = dirname(fileURLToPath(import.meta.url));
 const frontendRoot = resolve(scriptsDir, "..");
@@ -203,7 +210,6 @@ async function build() {
 
 	const tmuxDir = join(sourceRoot, TMUX.directory);
 	const tmuxConfigureArgs = ["--enable-utf8proc"];
-	if (process.platform === "linux") tmuxConfigureArgs.push("--enable-static");
 	const tmuxEnv = {
 		...commonEnv,
 		LIBTINFO_CFLAGS: `-I${join(prefix, "include", "ncursesw")} -I${join(prefix, "include")}`,
@@ -227,23 +233,29 @@ async function download(source) {
 	rmSync(archive, { force: true });
 	const part = `${archive}.part-${process.pid}`;
 	console.log(`Downloading ${source.name} ${source.version}...`);
-	let lastError;
-	for (let attempt = 1; attempt <= 3; attempt += 1) {
-		rmSync(part, { force: true });
-		try {
-			const response = await fetch(source.url, { redirect: "follow" });
-			if (!response.ok) throw new Error(`HTTP ${response.status}`);
-			writeFileSync(part, Buffer.from(await response.arrayBuffer()));
-			if (sha256(part) !== source.sha256) throw new Error("sha256 mismatch");
-			renameSync(part, archive);
-			return;
-		} catch (error) {
-			lastError = error;
-			if (attempt < 3) await new Promise((resolveDelay) => setTimeout(resolveDelay, attempt * 1000));
+	const errors = [];
+	for (const url of [source.url, ...(source.mirrors ?? [])]) {
+		let lastError;
+		for (let attempt = 1; attempt <= 3; attempt += 1) {
+			rmSync(part, { force: true });
+			try {
+				const response = await fetch(url, { redirect: "follow" });
+				if (!response.ok) throw new Error(`HTTP ${response.status}`);
+				writeFileSync(part, Buffer.from(await response.arrayBuffer()));
+				if (sha256(part) !== source.sha256) throw new Error("sha256 mismatch");
+				renameSync(part, archive);
+				return;
+			} catch (error) {
+				lastError = error;
+				if (attempt < 3) await new Promise((resolveDelay) => setTimeout(resolveDelay, attempt * 1000));
+			}
 		}
+		const message = lastError instanceof Error ? lastError.message : String(lastError);
+		console.warn(`Download from ${url} failed: ${message}`);
+		errors.push(`${url}: ${message}`);
 	}
 	rmSync(part, { force: true });
-	fail(`failed to download ${source.url}: ${lastError instanceof Error ? lastError.message : String(lastError)}`);
+	fail(`failed to download ${source.name} ${source.version}: ${errors.join("; ")}`);
 }
 
 function archivePath(source) {

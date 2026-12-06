@@ -1,0 +1,167 @@
+---
+title: Use Orchestrator from your coding agent
+description: Instructions a coding agent can follow to install Orchestrator, set it up with ao setup, and hand it a task with ao task.
+---
+
+This page is for a coding agent asked to "set up Orchestrator" or "install orchestrator.inc", and for the person working with it. Start with the four commands below. Stop at a step only a human can do.
+
+If the desktop app is already installed, [Set up with your coding agent](/guides/agent-setup) also shows how to ask an agent inside Orchestrator to do the setup.
+
+## Start here
+
+1. Install Orchestrator. On macOS with Homebrew, the one-line installer runs the official cask. Everywhere else it prints the download links and steps:
+
+   ```bash
+   curl -fsSL https://orchestrator.inc/cli/install.sh | sh
+   ```
+
+2. Set up the repository in one command. `ao setup` starts or reuses the daemon, picks a ready coding agent (the one you are running in, when it can tell), checks GitHub access, and registers the repository that contains the current directory:
+
+   ```bash
+   ao setup --json
+   ```
+
+   Exit code `0` means ready. Exit code `10` means a person must act first: run or relay each command in `next_actions`, such as `gh auth login`, then run `ao setup --json` again. `1` means it failed; each entry in `steps` has a `detail` and a `fix`.
+
+3. Hand over the work and confirm it started. The project's orchestrator receives the brief, plans it, and starts workers. Add `--worker` to give it to a single worker instead:
+
+   ```bash
+   ao task start "Add tests for ops.py and open a pull request" --wait --json
+   ```
+
+   `--wait` returns once the task is running, has failed, or needs the user. The JSON has `status`, `taskId`, `sessionIds`, `reason` and `fix`. Exit code `4` means the task was submitted but not yet confirmed: don't start it again; wait for it instead.
+
+4. Follow it with the `taskId` from step 3:
+
+   ```bash
+   ao task status <task-id> --json
+   ao task wait <task-id> --json
+   ```
+
+   `ao task status` reports once (`starting`, `queued`, `running`, `done`, `failed` or `needs_input`). `ao task wait` blocks until the task has started, failed, or needs the user. Poll `ao task status` for completion.
+
+`ao setup --start "<brief>"` does steps 2 and 3 in one call. Every command accepts `--help` for its full flags. If `ao setup` isn't in your `ao` yet, or you need to do one part by hand, use the steps below. The same steps are at [orchestrator.inc/install.md](https://orchestrator.inc/install.md).
+
+## Step by step
+
+## 1. Install the desktop app
+
+The desktop app runs the local daemon that the `ao` CLI talks to, and it bundles `ao`.
+
+The one-line installer does this step for you. On macOS with Homebrew it runs the cask below; everywhere else it prints the download links and these steps. It never prompts and never downloads anything itself:
+
+```bash
+curl -fsSL https://orchestrator.inc/cli/install.sh | sh
+```
+
+On macOS, use the official Homebrew cask. It installs the app and puts `ao` on your `PATH`:
+
+```bash
+brew install --cask agent-orchestrator
+```
+
+On Windows, use winget:
+
+```powershell
+winget install --id OrchestratorInc.AgentOrchestrator -e
+```
+
+On Linux, or without a package manager, download a package from [Installation](/installation) and install it. On Linux, prefer the `.deb` or `.rpm` package (it needs `sudo`), because an AppImage doesn't give you a usable `ao`.
+
+## 2. Find `ao`
+
+If `ao` isn't on your `PATH`, call the bundled copy by its full path:
+
+| Platform | Bundled `ao` |
+| --- | --- |
+| macOS | `/Applications/Agent Orchestrator.app/Contents/Resources/daemon/ao` |
+| Windows | `resources\daemon\ao.exe` inside the app's install folder |
+| Linux `.deb` / `.rpm` | `resources/daemon/ao` inside the app's install folder |
+
+Use the bundled `ao`, not the legacy npm package `@aoagents/ao`, which is frozen at `0.10.3`. To put the bundled `ao` on the `PATH` on macOS, or on Linux with a `.deb` or `.rpm` install, a person can open **Settings → General** and choose **Install** beside **ao command**. See [Run the CLI](/cli#run-the-cli).
+
+An AppImage install can't be linked, and its bundled `ao` isn't at a fixed path. On Linux, install the `.deb` or `.rpm` package instead when an agent needs `ao`.
+
+## 3. Start the app and check the daemon
+
+Open the desktop app. On macOS you can do it from a terminal by its path:
+
+```bash
+open "/Applications/Agent Orchestrator.app"
+```
+
+If the app was installed for one user only, it is in `~/Applications/Agent Orchestrator.app` instead. Don't use `open -a "Orchestrator"`: that name also matches a helper app inside the bundle, which doesn't start the daemon.
+
+Once `ao` works, `ao start` also opens the installed app. It looks for the app in this order, and downloads and installs the latest release only if it finds none:
+
+- **macOS:** `/Applications`, then the path the app recorded on its last launch, then `~/Applications`.
+- **Windows:** the path the app recorded on its last launch, then the default per-user (`%LOCALAPPDATA%\Programs`) and all-users (`%ProgramFiles%`) install folders.
+- **Linux:** the path the app recorded on its last launch, then the AppImage locations `ao start` uses itself. A `.deb` or `.rpm` install that has never been opened isn't found, so open it once from the desktop's app menu instead.
+
+Then check that its daemon is ready:
+
+```bash
+ao status --json
+```
+
+Continue when `state` is `ready`. `stopped` means the app isn't running yet; the daemon can take a few seconds to start, so check again before you give up. `ao doctor --json` lists any failing checks, including Git, agent harnesses, and GitHub.
+
+## 4. Pick a coding agent
+
+List the agents Orchestrator supports, with fresh install and sign-in checks:
+
+```bash
+ao agent ls --refresh
+```
+
+Each row shows the agent `ID`, whether it is installed, and whether it is signed in. Add `--json` for machine-readable output. Pick an agent that shows `installed` and either `authorized` or `configured (unverified)`. `configured (unverified)` means a credential exists but hasn't been checked yet, and agents in that state usually work. In `--json` output, that is an `authStatus` of `authorized` or `configured`. The agent you're running in is a good choice if it's listed. If none is ready, see [steps only a human can do](#steps-only-a-human-can-do).
+
+## 5. Add the repository
+
+Register a local Git repository as a project, and set which agent runs its workers and its orchestrator:
+
+```bash
+ao project add --path /absolute/path/to/repo --worker-agent <agent-id> --orchestrator-agent <agent-id>
+```
+
+The command prints the project ID. Run `ao project ls --json` to list projects again later.
+
+A repository with no `origin` remote has no default branch Orchestrator can find. Set one, or sessions can't start:
+
+```bash
+ao project set-config <project-id> --default-branch main
+```
+
+## 6. Start the orchestrator or a worker
+
+Start the project's orchestrator, as the app does when a person adds a project there. It plans the work and starts workers:
+
+```bash
+ao spawn --project <project-id> --kind orchestrator --name "Orchestrator"
+```
+
+Or start a single worker session with a task:
+
+```bash
+ao spawn --project <project-id> --name "Fix flaky login test" --agent <agent-id> --prompt "Fix the flaky login test and open a pull request."
+```
+
+`--name` is required and is what the sidebar shows. Each worker gets its own worktree and branch. Follow the sessions in the desktop app, or with `ao session ls`.
+
+## Steps only a human can do
+
+Some steps need a browser or a person's account. Ask the person to do them, then run the check again.
+
+| Step | Ask the person to | Check with |
+| --- | --- | --- |
+| Sign in to a coding agent | Open **Settings → Agents** in the app, select the agent, and choose **Login** (or **Install** first). Or run the agent's own login command in a terminal, for example `codex login`, or `claude` and then `/login`. | `ao agent ls --refresh` |
+| Sign in to GitHub | Run `gh auth login` in a terminal and finish the browser sign-in. | `gh auth status` |
+| Approve the macOS first launch | If macOS blocks the app, right-click it in Finder, choose **Open**, and confirm. | `ao status --json` |
+
+## Next
+
+<Cards>
+	<Card title="CLI reference" description="Every ao command and flag." href="/cli" />
+	<Card title="Installation" description="Downloads, package managers, and where ao is." href="/installation" />
+	<Card title="Troubleshooting" description="Diagnose daemon, agent, and session problems." href="/troubleshooting" />
+</Cards>

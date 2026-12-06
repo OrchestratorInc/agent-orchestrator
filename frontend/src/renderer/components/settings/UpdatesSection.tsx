@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { AlertTriangle, CheckCircle2, Clock3, Download, Info, Loader2, RefreshCw } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { AlertTriangle, Loader2 } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 import { aoBridge } from "../../lib/bridge";
 import { cn } from "../../lib/utils";
 import { parseNightlyVersion } from "../../lib/build-channel";
@@ -9,10 +10,11 @@ import { useUiStore } from "../../stores/ui-store";
 import { useRequestUpdateInstall } from "../../hooks/useRequestUpdateInstall";
 import { useUpdateStatus, requestUpdateDownload } from "../../hooks/useUpdateStatus";
 import type { UpdateChannel, UpdateSettings, UpdateState, UpdateStatus } from "../../../main/update-settings";
-import { Badge } from "../ui/badge";
+import { localizedUpdateError } from "../../lib/update-error-copy";
 import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
 import { ConfirmDialog } from "../ConfirmDialog";
+import { DesktopReleaseNotes } from "../DesktopReleaseNotes";
 import { SettingsOptionMenu } from "./SettingsOptionMenu";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
@@ -253,9 +255,9 @@ export function UpdatesSection({ titleHidden }: { titleHidden?: boolean } = {}) 
 
 	return (
 		<>
-			<SettingsSection title={t("settings.updates")} sectionId="updates" titleHidden={titleHidden} grouped>
+			<SettingsSection title={t("settings.updates.versionSection")} sectionId="updates" titleHidden={titleHidden} grouped groupClassName="settings-even-rows">
 				<UpdateActions
-					status={manualCheckFailure ? { ...status, state: "error", message: manualCheckFailure } : status}
+					status={manualCheckFailure ? { ...status, state: "error", message: manualCheckFailure, errorInfo: undefined } : status}
 					manualCheckRequestId={manualCheckRequestId}
 					startManualCheck={startManualCheck}
 					finishManualCheck={finishManualCheck}
@@ -263,24 +265,20 @@ export function UpdatesSection({ titleHidden }: { titleHidden?: boolean } = {}) 
 				/>
 
 				{featurePr != null && (
-					<div className="settings-row-bar h-auto min-h-(--size-settings-row) items-start gap-3 py-3">
-						<Badge className="mt-0.5" variant="accent">PR #{featurePr}</Badge>
-						<div className="min-w-0 flex-1">
-							<p className="text-sm leading-5 text-settings-label">
-								{activeBuild
-									? t("settings.updates.onFeatureBuild", { pr: featurePr })
-									: t("settings.updates.featurePinned", { pr: featurePr })}
-							</p>
-							<p className="mt-1 text-xs leading-4 text-settings-muted">
-								{t("settings.updates.featureTracking", { pr: featurePr })}
-							</p>
-						</div>
-						<Button type="button" variant="outline" size="sm" onClick={() => void handleReturnToHome()}>
+					<SettingsRow
+						label={activeBuild
+							? t("settings.updates.onFeatureBuild", { pr: featurePr })
+							: t("settings.updates.featurePinned", { pr: featurePr })}
+						description={t("settings.updates.featureTracking", { pr: featurePr })}
+					>
+						<Button type="button" variant="quiet" size="sm" onClick={() => void handleReturnToHome()}>
 							{form.channel === "nightly" ? t("settings.updates.returnToNightly") : t("settings.updates.returnToStable")}
 						</Button>
-					</div>
+					</SettingsRow>
 				)}
+			</SettingsSection>
 
+			<SettingsSection title={t("settings.updates.preferencesSection")} grouped groupClassName="settings-even-rows">
 				<SettingsRow
 					label={t("settings.updates.automatic")}
 					description={t("settings.updates.automaticHelp")}
@@ -295,7 +293,18 @@ export function UpdatesSection({ titleHidden }: { titleHidden?: boolean } = {}) 
 
 				<SettingsRow
 					label={t("settings.updates.channel")}
-					description={t("settings.updates.channelHelp")}
+					description={
+						primaryValue === "nightly" ? (
+							// A standing property of the chosen channel, not an alert:
+							// --color-warning is one step from --destructive, and a
+							// permanent note in it read as a permanent failure. Red is
+							// kept for states that are actually broken and actionable.
+							// It stands in for the generic help so the row keeps one line.
+							<span className="nightly-warning">{t("settings.updates.nightlyWarning")}</span>
+						) : (
+							t("settings.updates.channelHelp")
+						)
+					}
 				>
 					<SettingsOptionMenu
 						aria-label={t("settings.updates.channel")}
@@ -313,21 +322,8 @@ export function UpdatesSection({ titleHidden }: { titleHidden?: boolean } = {}) 
 					/>
 				)}
 
-				{primaryValue === "nightly" && (
-					// Helper copy for the row above, not an alert. This is a standing
-					// property of the channel the user chose, not something wrong right
-					// now, and --color-warning is a red-orange one step from
-					// --destructive: rendered in it, a permanent note read as a permanent
-					// failure. Red is kept for states that are actually broken and
-					// actionable — failing checks, a stale network stack, update errors.
-					<p className="nightly-warning -mt-1 flex items-start gap-2 px-(--size-settings-row-padding) pb-(--size-settings-row-padding) text-xs leading-4 text-settings-muted">
-						<Info className="mt-px size-icon-sm shrink-0" aria-hidden="true" />
-						<span className="min-w-0">{t("settings.updates.nightlyWarning")}</span>
-					</p>
-				)}
-
 				{save.isError && (
-					<p className="mt-2 px-(--size-settings-row-padding) text-xs text-error">
+					<p role="alert" className="settings-content-row text-xs text-error">
 						{save.error instanceof Error ? save.error.message : t("settings.updates.saveFailed")}
 					</p>
 				)}
@@ -356,7 +352,7 @@ function FeatureBuildsSelect({
 	const builds = buildsQuery.data ?? [];
 
 	if (!buildsQuery.isLoading && builds.length === 0) {
-		return <p className="px-3 text-xs text-settings-muted">{t("settings.updates.noFeatureReleases")}</p>;
+		return <div className="settings-row-bar text-sm text-settings-muted">{t("settings.updates.noFeatureReleases")}</div>;
 	}
 
 	return (
@@ -393,12 +389,39 @@ function UpdateActions({
 	const locale = i18n.resolvedLanguage ?? i18n.language;
 	const version = useQuery({ queryKey: ["app-version"], queryFn: () => aoBridge.app.getVersion() });
 	const requestUpdateInstall = useRequestUpdateInstall();
-	const installedChannel = installedUpdateChannel(version.data);
 	const installed = parseNightlyVersion(version.data);
+	const downloadButtonRef = useRef<HTMLButtonElement | null>(null);
+	const restartButtonRef = useRef<HTMLButtonElement | null>(null);
+	const checkButtonRef = useRef<HTMLButtonElement | null>(null);
+	const restoreActionFocusRef = useRef(false);
+	const setCheckButtonRef = useCallback((node: HTMLButtonElement | null) => {
+		// Check steps aside while an update is available or downloading; keep focus
+		// on the page when it leaves under the keyboard.
+		if (!node && checkButtonRef.current && checkButtonRef.current === document.activeElement) restoreActionFocusRef.current = true;
+		checkButtonRef.current = node;
+	}, []);
+	const statusLineRef = useRef<HTMLDivElement | null>(null);
+	const setDownloadButtonRef = useCallback((node: HTMLButtonElement | null) => {
+		// Capture focus before React removes the download action from the DOM.
+		if (!node && downloadButtonRef.current && downloadButtonRef.current === document.activeElement) restoreActionFocusRef.current = true;
+		downloadButtonRef.current = node;
+	}, []);
+	useLayoutEffect(() => {
+		if (!restoreActionFocusRef.current) return;
+		restoreActionFocusRef.current = false;
+		if (document.activeElement !== document.body) return;
+		const nextAction = restartButtonRef.current ?? downloadButtonRef.current ?? checkButtonRef.current;
+		// A fast failure can arrive inside the manual-check minimum busy window.
+		if (nextAction?.disabled) statusLineRef.current?.focus();
+		else nextAction?.focus();
+	});
 
 	const manualCheckPending = manualCheckRequestId !== null;
 	const checking = status.state === "checking" || manualCheckPending;
 	const downloading = status.state === "downloading" || status.state === "preparing";
+	const downloadLabel = downloading ? t("settings.updates.updating") : t("settings.updates.update");
+	const updateTargetLabel = status.version ? t("settings.updates.updateTo", { version: `v${status.version}` }) : t("settings.updates.updateToLatest");
+	const downloadAccessibleLabel = downloading ? `${downloadLabel} ${updateTargetLabel}` : updateTargetLabel;
 	// Only the user's OWN in-flight check blocks the button. A background check
 	// also reports "checking", and gating on that swallowed the first click
 	// whenever Settings was opened during one — every 15 minutes on nightly.
@@ -406,9 +429,10 @@ function UpdateActions({
 	// updater operations, so the manual check simply queues behind it.
 	const busy = manualCheckPending || downloading;
 	// The minimum-spinner window keeps "checking" on screen briefly after the
-	// updater has already answered, so the status line and the primary action
-	// read from the live state and only the button's own label follows `checking`.
+	// updater has already answered. Only the Check button shows checking feedback;
+	// the status row resumes with the updater's terminal result.
 	const displayState: UpdateState = checking && !downloading && status.state !== "error" && status.state !== "downloaded" ? "checking" : status.state;
+	const showStatusState = displayState !== "checking";
 
 	const [now, setNow] = useState(Date.now());
 	useEffect(() => {
@@ -447,259 +471,250 @@ function UpdateActions({
 		}
 	};
 
-	// Deliberately no border or accent fill on this block. --primary is
-	// oklch(0.92 0.004 286.32) in dark and near-black in light: both are
-	// effectively neutral, so tinting drew a grey frame that carried no meaning
-	// and competed with the row backgrounds around it. The primary button and
-	// the status line already carry the emphasis.
-	return (
-		<div className="settings-row-bar update-status-row h-auto flex-col items-stretch gap-4 py-4">
-			<div className="flex min-w-0 flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-				{/* Identity. The nightly stamp lives on its own monospace line: as one
-				    heading it wrapped mid-token and swallowed the row. */}
-				<div className="min-w-0 flex-1">
-					<p className="text-caption font-medium uppercase tracking-wide text-settings-muted">
-						{t("settings.updates.installedVersion")}
-					</p>
-					<div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-						<span
-							aria-label={t("settings.updates.currentVersion", { version: version.data ? `v${version.data}` : "…" })}
-							className="text-2xl font-semibold leading-none tracking-tight tabular-nums text-settings-label"
-							data-testid="app-version"
-						>
-							{version.data ? `v${installed?.base ?? version.data}` : "…"}
-						</span>
-						<Badge data-testid="installed-update-channel" variant="neutral">
-							{installedChannel === "nightly" ? t("settings.updates.channel.nightlyShort") : t("settings.updates.channel.stable")}
-						</Badge>
-					</div>
-					{installed && (
-						// Two spans, not one string: the version needs break-all so a long
-						// nightly stamp can never overflow, but break-all applied to the
-						// whole line also snapped the date mid-word ("20/26, 5:21 PM").
-						<p className="mt-1.5 flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-caption leading-4 text-settings-muted">
-							<span className="min-w-0 break-all font-mono">{version.data}</span>
-							<span className="whitespace-nowrap">
-								{t("settings.updates.nightlyBuiltAt", {
-									date: new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(installed.builtAt),
-								})}
-							</span>
-						</p>
-					)}
-				</div>
+	// While the person's own check runs, the button owns the "checking" feedback
+	// and the status row keeps the updater's last answer, so the row never
+	// empties and refills. It reads "Checking…" only when the updater itself is.
+	const rowState: UpdateState = showStatusState ? displayState : status.state;
+	const statusCopy = updateStatusCopy(rowState, status, t);
+	const bytes = status.transferred !== undefined && status.total !== undefined
+		? t("settings.updates.bytes", { downloaded: (status.transferred / 1_000_000).toFixed(1), total: (status.total / 1_000_000).toFixed(1) })
+		: null;
+	// Channel-switch guidance joins the detail line rather than adding a third
+	// line; the target version goes last, so it is the part that truncates.
+	const detailParts = [bytes, channelSwitchMessage, statusCopy.detail].filter((part): part is string => part !== null);
+	const showCheck = status.state !== "available" && !downloading;
+	const fillPercent = status.state === "preparing" ? 100 : Math.min(100, Math.max(0, status.percent ?? 0));
 
-				{/* Actions. Fixed to the right and never widened by a version string:
-				    the primary label used to carry the full nightly stamp and grew
-				    across the heading. The target build is named in the status line. */}
-				<div className="flex w-full shrink-0 flex-wrap items-center gap-2 sm:w-auto sm:justify-end [&>button]:flex-1 sm:[&>button]:flex-none">
-					{status.state === "available" && (
+	// Two rows with one shape. The version row carries the build and the Check
+	// action (hidden only while an update is available or downloading); the
+	// status row carries one title line, one
+	// muted detail line and the primary action (Update, Updating…, Restart).
+	// Actions share one size, and download progress fills the Updating button
+	// itself, so moving between states does not reflow the card.
+	return (
+		<>
+			<SettingsRow
+				label={
+					<span
+						aria-label={t("settings.updates.currentVersion", { version: version.data ? `v${version.data}` : "…" })}
+						title={version.data}
+						className="tabular-nums"
+						data-testid="app-version"
+					>
+						{version.data ? `v${installed?.base ?? version.data}` : "…"}
+					</span>
+				}
+				description={installed ? (
+					<span className="flex min-w-0 items-baseline gap-1.5">
+						<span className="shrink-0">{t("settings.updates.channel.nightlyShort")}</span>
+						<span aria-hidden="true">·</span>
+						<span className="min-w-0 truncate tabular-nums">
+							{t("settings.updates.nightlyBuiltAt", {
+								date: new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(installed.builtAt),
+							})}
+						</span>
+					</span>
+				) : undefined}
+			>
+				{/* Hidden only while an update is available or downloading, when the
+				    status row's own action is the next step and a re-check finds
+				    nothing new. It stays beside Restart: hiding it once something was
+				    staged left a user whose build would not install with a single
+				    dead button and no way to re-check. */}
+				{showCheck ? (
+					<Button
+						ref={setCheckButtonRef}
+						type="button"
+						aria-label={checking ? t("settings.updates.checking") : t("settings.updates.check")}
+						aria-describedby={showStatusState ? "update-status-line" : undefined}
+						variant="secondary"
+						size="sm"
+						className="min-w-30"
+						onClick={() => void checkNow()}
+						disabled={busy}
+					>
+						{checking ? <Loader2 className="size-icon-sm animate-spin motion-reduce:animate-none" aria-hidden="true" /> : null}
+						{checking ? t("settings.updates.checking") : t("settings.updates.check")}
+					</Button>
+				) : (
+					// Holds the button's height so the row never shrinks when Check
+					// steps aside (a stable build has no second line to hold it).
+					<span aria-hidden="true" className="block h-control-md" />
+				)}
+			</SettingsRow>
+
+			<div className="settings-row-bar">
+				<div
+					ref={statusLineRef}
+					id="update-status-line"
+					data-testid="update-status-line"
+					role="status"
+					aria-live="polite"
+					aria-atomic="true"
+					aria-busy={checking || downloading}
+					tabIndex={-1}
+					// Two lines tall (20px title + 2px gap + 16px detail) even when a
+					// state has no detail line, so the row keeps its height when an
+					// update arrives; a wrapped error can still grow it.
+					className="flex min-h-[calc(1.25rem+0.125rem+1rem)] min-w-0 flex-1 flex-col justify-center outline-none"
+				>
+					<p
+						className={cn(
+							"text-sm leading-5",
+							// A failure is a sentence to read in full; every other state is a
+							// short label that stays on one line.
+							statusCopy.tone === "error" ? "text-pretty text-error" : "truncate text-settings-label",
+							rowState === "downloading" && "tabular-nums",
+						)}
+						// A truncated label stays readable on hover.
+						title={statusCopy.tone === "error" ? undefined : statusCopy.label}
+					>
+						{statusCopy.label}
+					</p>
+					{detailParts.length > 0 ? (
+						<p className="mt-0.5 flex min-w-0 gap-1.5 text-control leading-4 text-settings-muted tabular-nums">
+							{detailParts.map((part, index) => (
+								<span key={part} className={cn("flex gap-1.5", index === detailParts.length - 1 ? "min-w-0" : "shrink-0")}>
+									{index > 0 ? <span aria-hidden="true">·</span> : null}
+									<span className="truncate" title={part}>{part}</span>
+								</span>
+							))}
+						</p>
+					) : checkedAt ? (
+						<p className="mt-0.5 truncate text-control leading-4 text-settings-muted tabular-nums" data-testid="update-checked-at">
+							<span title={checkedAt}>{now - status.checkedAt! < 60_000 ? t("settings.updates.checkedJustNow", { defaultValue: "Checked just now" }) : t("settings.updates.checkedMinutesAgo", { defaultValue: "Checked {{count}} minutes ago", count: Math.floor((now - status.checkedAt!) / 60_000) })}</span>
+						</p>
+					) : null}
+					{/* The visible progress is the Updating button's fill; this keeps the
+					    value for assistive tech. */}
+					{status.state === "downloading" && status.percent !== undefined && (
+						<progress aria-label={t("settings.updates.progress")} max={100} value={status.percent} className="sr-only" />
+					)}
+					{/* The primary error already explains the failed check. Keep a separate
+					    notice only when it adds information (for example beside a staged build). */}
+					{status.checkError && !(displayState === "error" && status.message === status.checkError) && (
+						<UpdateNotice tone="error" text={localizedUpdateError(status.checkError, status.checkErrorInfo, t("settings.updates.updateFailed"), t)} />
+					)}
+					{!status.checkError && !status.staleCheckNudge && status.checksFailing && (
+						<UpdateNotice tone="warning" text={t("settings.updates.checksFailing")} />
+					)}
+					{status.staleCheckNudge && <UpdateNotice tone="warning" text={t("settings.updates.networkStale")} />}
+				</div>
+				<div className="flex shrink-0 items-center justify-end gap-2 self-center">
+					{/* Reflect every download, including automatic and channel-switch work. */}
+					{(status.state === "available" || downloading) && (
 						<Button
+							ref={setDownloadButtonRef}
 							type="button"
-							variant="primary"
+							variant={downloading ? "secondary" : "primary"}
 							size="sm"
-							aria-label={status.version ? t("settings.updates.updateTo", { version: `v${status.version}` }) : t("settings.updates.updateToLatest")}
-							onClick={() => void requestUpdateDownload()}
+							aria-label={downloadAccessibleLabel}
+							aria-describedby="update-status-line"
+							aria-disabled={downloading}
+							className="relative isolate min-w-30 aria-disabled:cursor-wait"
+							onClick={() => {
+								if (!downloading) void requestUpdateDownload();
+							}}
 						>
-							<Download className="size-icon-sm" aria-hidden="true" />
-							{t("settings.updates.update")}
+							{downloading ? (
+								<span
+									aria-hidden="true"
+									data-testid="update-progress-fill"
+									className="pointer-events-none absolute inset-y-0 left-0 -z-10 rounded-[inherit] bg-current/15 transition-[width] duration-moderate ease-out motion-reduce:transition-none"
+									style={{ width: `${fillPercent}%` }}
+								/>
+							) : null}
+							{downloadLabel}
 						</Button>
 					)}
 					{(!downloading && (status.state === "downloaded" || (status.staged && status.staged.ready !== false))) && (
 						// Opens the restart confirmation rather than installing outright:
 						// installing quits the app, which costs a turn on any chat session
 						// running a daemon-owned driver.
-						<Button type="button" variant="primary" size="sm" onClick={requestUpdateInstall}>
-							<RefreshCw className="size-icon-sm" aria-hidden="true" />
+						<Button ref={restartButtonRef} type="button" variant="primary" size="sm" className="min-w-30" onClick={requestUpdateInstall}>
 							{t("settings.updates.restartInstall")}
 						</Button>
 					)}
-					{/* Always rendered. Hiding it whenever something was available or
-					    staged left no way to re-check at all: a user sitting on a build
-					    that will not install had a single dead Restart button and no
-					    other action on the page. */}
-					<Button
-						type="button"
-						aria-label={checking ? t("settings.updates.checking") : t("settings.updates.check")}
-						aria-describedby="update-status-line"
-						variant="outline"
-						size="sm"
-						onClick={() => void checkNow()}
-						disabled={busy}
-					>
-						{checking ? (
-							<Loader2 className="size-icon-sm animate-spin motion-reduce:animate-none" aria-hidden="true" />
-						) : (
-							<RefreshCw className="size-icon-sm" aria-hidden="true" />
-						)}
-						{checking ? t("settings.updates.checking") : t("settings.updates.check")}
-					</Button>
 				</div>
-			</div>
-
-			{/* One status block, in normal flow. It used to be an absolutely
-			    positioned h-5 strip, so a two-line message overlapped the
-			    last-checked line and the cross-fade left it looking half-rendered. */}
-			<div
-				id="update-status-line"
-				data-testid="update-status-line"
-				role="status"
-				aria-live="polite"
-				aria-atomic="true"
-				aria-busy={checking}
-				className="flex min-w-0 flex-col gap-1"
-			>
-				<UpdateStatusLine
-					state={displayState}
-					status={status}
-				/>
-				{status.state === "downloading" && status.percent !== undefined && <progress aria-label={t("settings.updates.progress")} max={100} value={status.percent} className="h-1 w-full" />}
-				{status.transferred !== undefined && status.total !== undefined && <p className="text-xs tabular-nums text-settings-muted">{t("settings.updates.bytes", { downloaded: (status.transferred / 1_000_000).toFixed(1), total: (status.total / 1_000_000).toFixed(1) })}</p>}
-				{channelSwitchMessage && <p className="text-xs leading-4 text-settings-muted">{channelSwitchMessage}</p>}
-				{checkedAt ? (
-					<p className="flex min-w-0 items-start gap-2 text-xs leading-4 tabular-nums text-settings-muted" data-testid="update-checked-at">
-						<span className="flex h-4 shrink-0 items-center">
-							<Clock3 className="size-icon-sm shrink-0" aria-hidden="true" />
-						</span>
-						<span title={new Date(status.checkedAt!).toISOString()}>{now - status.checkedAt! < 60_000 ? t("settings.updates.checkedJustNow", { defaultValue: "Checked just now" }) : t("settings.updates.checkedMinutesAgo", { defaultValue: "Checked {{count}} minutes ago", count: Math.floor((now - status.checkedAt!) / 60_000) })} · {checkedAt}</span>
-					</p>
-				) : null}
 			</div>
 
 			{/* Release notes used to live only in the restart confirmation, so
 			    skipping that dialog when nothing is at risk would have hidden them
-			    entirely. The panel has room the dialog never did. Plain text on
-			    purpose: these are the remote release body, sanitized in the main
-			    process, and nothing here injects markup. */}
+			    entirely. The shared renderer keeps contributor handles out while
+			    preserving linked PR numbers. */}
 			{(status.state === "downloaded" || status.staged) && status.releaseNotes ? (
-				<div className="mt-3" data-testid="update-release-notes">
-					<p className="text-caption font-medium uppercase tracking-wide text-settings-muted">
-						{t("update.restart.whatsNew")}
-					</p>
-					<p className="mt-1.5 max-h-40 overflow-y-auto whitespace-pre-line text-pretty text-sm leading-5 text-settings-label">
-						{status.releaseNotes}
-					</p>
+				<div className="settings-content-row flex flex-col gap-1.5" data-testid="update-release-notes">
+					<p className="text-sm font-medium text-settings-label">{t("update.restart.whatsNew")}</p>
+					<DesktopReleaseNotes
+						notes={status.releaseNotes}
+						textClassName="harness-list-scrollbar max-h-40 overflow-y-auto overscroll-contain pr-2 pb-1 text-pretty text-sm leading-5 text-settings-label"
+					/>
 				</div>
 			) : null}
-
-			{status.checkError && <UpdateNotice tone="error" text={status.checkError} />}
-
-			{!status.checkError && !status.staleCheckNudge && status.checksFailing && (
-				<UpdateNotice tone="warning" text={t("settings.updates.checksFailing")} />
-			)}
-
-			{status.staleCheckNudge && <UpdateNotice tone="warning" text={t("settings.updates.networkStale")} />}
-		</div>
+		</>
 	);
 }
 
-/** Contained caution/failure note. A bare coloured paragraph read as body copy. */
+/** Inline caution/failure note under the status line: tone and icon, no box. */
 function UpdateNotice({ tone, text }: { tone: "warning" | "error"; text: string }) {
 	return (
-		<p
-			className={cn(
-				"flex items-start gap-2 rounded-md border px-3 py-2 text-xs leading-5",
-				tone === "warning" ? "border-warning/30 bg-warning/8 text-warning" : "border-error/30 bg-error/8 text-error",
-			)}
-		>
-			<AlertTriangle className="mt-0.5 size-icon-sm shrink-0" aria-hidden="true" />
+		<p className={cn("flex items-start gap-1.5 text-xs leading-4", tone === "warning" ? "text-warning" : "text-error")}>
+			<AlertTriangle className="mt-[1.5px] size-icon-sm shrink-0" aria-hidden="true" />
 			<span className="min-w-0">{text}</span>
 		</p>
 	);
 }
 
-function DownloadProgressIcon({ percent }: { percent: number }) {
-	const clamped = Math.min(100, Math.max(0, percent));
-	return (
-		<span className="relative grid size-icon-sm shrink-0 place-items-center" aria-hidden="true">
-			<svg className="absolute inset-0 size-full -rotate-90" viewBox="0 0 24 24" fill="none">
-				<circle cx="12" cy="12" r="9" className="stroke-current/20" strokeWidth="2.5" />
-				<circle cx="12" cy="12" r="9" className="stroke-current" strokeWidth="2.5" strokeLinecap="round" strokeDasharray={`${clamped * 0.5655} 56.55`} />
-			</svg>
-		</span>
-	);
-}
-
-function installedUpdateChannel(version: string | undefined): UpdateChannel {
-	return /-nightly(?:[.+]|$)/.test(version ?? "") ? "nightly" : "latest";
-}
-
 /**
- * The single status line for the section. Every state gets a visible line with
- * a leading state icon: `available` used to be suppressed entirely (the button
- * was the only clue) and `checking` was rendered `sr-only`, which meant a
- * check in progress and a wedged check looked identical — an empty panel.
+ * Title and detail for the status row. Every state gets a visible title:
+ * `available` used to be suppressed entirely (the button was the only clue)
+ * and `checking` was rendered `sr-only`, which meant a check in progress and a
+ * wedged check looked identical — an empty panel.
  */
-function UpdateStatusLine({
-	state,
-	status,
-}: {
-	state: UpdateState;
-	status: UpdateStatus;
-}) {
-	const { t } = useTranslation();
-	let className = "text-settings-muted";
-	let icon: ReactNode = null;
-	let label: string;
-	let detail: string | null = null;
-
-
+function updateStatusCopy(
+	state: UpdateState,
+	status: UpdateStatus,
+	t: TFunction,
+): { label: string; detail: string | null; tone: "default" | "error" } {
 	switch (state) {
 		case "checking":
-			icon = <Loader2 className="size-icon-sm shrink-0 animate-spin motion-reduce:animate-none" aria-hidden="true" />;
-			label = t("settings.updates.checking");
-			break;
+			return { label: t("settings.updates.checking"), detail: null, tone: "default" };
 		case "available":
-			className = "text-settings-label";
-			icon = <Download className="size-icon-sm shrink-0" aria-hidden="true" />;
-			label = t("settings.updates.availableNow");
-			detail = status.version ? t("settings.updates.targetVersion", { version: status.version }) : null;
-			break;
+			return { label: t("settings.updates.availableNow"), detail: targetDetail(status, t), tone: "default" };
 		case "downloading":
-			className = "text-settings-label tabular-nums";
-			icon = <DownloadProgressIcon percent={status.percent ?? 0} />;
-			label = status.percent === undefined ? t("settings.updates.startingDownload", { defaultValue: "Starting download…" }) : t("settings.updates.downloading", { percent: status.percent });
-			detail = status.version ? t("settings.updates.targetVersion", { version: status.version }) : null;
-			break;
+			return {
+				label: status.percent === undefined
+					? t("settings.updates.startingDownload", { defaultValue: "Starting download…" })
+					: t("settings.updates.downloading", { percent: status.percent }),
+				detail: targetDetail(status, t),
+				tone: "default",
+			};
 		case "preparing":
-			icon = <Loader2 className="size-icon-sm animate-spin" aria-hidden="true" />;
-			label = t("settings.updates.preparing", { defaultValue: "Preparing update…" });
-			detail = status.version ? t("settings.updates.targetVersion", { version: status.version }) : null;
-			break;
+			return { label: t("settings.updates.preparing", { defaultValue: "Preparing update…" }), detail: targetDetail(status, t), tone: "default" };
 		case "downloaded":
-			className = "text-success";
-			icon = <CheckCircle2 className="size-icon-sm shrink-0" aria-hidden="true" />;
-			label = t("settings.updates.downloaded");
-			detail = status.version ? t("settings.updates.targetVersion", { version: status.version }) : null;
-			break;
+			return { label: t("settings.updates.downloaded"), detail: targetDetail(status, t), tone: "default" };
 		case "not-available":
-			className = "text-success";
-			icon = <CheckCircle2 className="size-icon-sm shrink-0" aria-hidden="true" />;
-			label = t("settings.updates.latest");
-			break;
+			return { label: t("settings.updates.latest"), detail: null, tone: "default" };
 		case "unsupported":
-			icon = <Info className="size-icon-sm shrink-0" aria-hidden="true" />;
-			label = status.message ?? t("settings.updates.needInstalledApp");
-			break;
+			return { label: status.message ?? t("settings.updates.needInstalledApp"), detail: null, tone: "default" };
 		case "error":
-			className = "text-error";
-			icon = <AlertTriangle className="size-icon-sm shrink-0" aria-hidden="true" />;
-			label = status.netError
-				? t("settings.updates.netErrorRestartGuidance")
-				: status.message ?? t("settings.updates.updateFailed");
-			break;
+			return {
+				// The main process already rewrites updater failures and says what they
+				// mean, so the sentence is localized here; the English fallback still
+				// keeps a dump it has not learned yet out of Settings (#5755).
+				label: status.netError
+					? t("settings.updates.netErrorRestartGuidance")
+					: localizedUpdateError(status.message, status.errorInfo, t("settings.updates.updateFailed"), t),
+				// Name the build being held back (a full disk refuses staging, a
+				// download failed) so the user still learns what they are missing.
+				detail: status.version ? t("settings.updates.availableVersion", { version: status.version }) : null,
+				tone: "error",
+			};
 		default:
-			label = t("settings.updates.notChecked");
+			return { label: t("settings.updates.notChecked"), detail: null, tone: "default" };
 	}
+}
 
-	return (
-		<div className={cn("flex min-w-0 items-start gap-2", className)}>
-			{icon !== null && <span className="flex h-5 shrink-0 items-center">{icon}</span>}
-			<div className="min-w-0">
-				<p className="text-pretty text-sm font-medium leading-5">{label}</p>
-				{detail !== null && (
-					<p className="mt-0.5 truncate text-xs leading-4 font-normal text-settings-muted">{detail}</p>
-				)}
-			</div>
-		</div>
-	);
+function targetDetail(status: UpdateStatus, t: TFunction): string | null {
+	return status.version ? t("settings.updates.targetVersion", { version: status.version }) : null;
 }

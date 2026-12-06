@@ -1,9 +1,12 @@
-import { TriangleAlert } from "lucide-react";
+import { AppLink } from "./AppLink";
+import { Pencil, Plus, TriangleAlert } from "@/components/app-icons";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import type { components } from "../../api/schema";
 import { cn } from "../lib/utils";
 import { Label } from "./ui/label";
-import { SettingsInlineInput, SettingsRow } from "./settings/SettingsRow";
+import { SettingsRow } from "./settings/SettingsRow";
+import { Button } from "./ui/button";
 import { Switch } from "./ui/switch";
 
 type TrackerIntakeConfig = components["schemas"]["TrackerIntakeConfig"];
@@ -16,6 +19,7 @@ export type IntakeForm = {
 	enabled: boolean;
 	repo: string;
 	assignee: string;
+	label?: string;
 };
 
 // The provider is not set here — the daemon infers it from the project's repo
@@ -34,12 +38,16 @@ export function intakeNeedsRule(form: IntakeForm): boolean {
 // buildIntake produces the payload field, scrubbing empties so a disabled or
 // blank intake serializes to `undefined` (omit) rather than an empty object the
 // daemon would persist.
-export function buildIntake(form: IntakeForm): TrackerIntakeConfig | undefined {
+export function buildIntake(
+	form: IntakeForm,
+	existing?: TrackerIntakeConfig,
+): TrackerIntakeConfig | undefined {
 	const next: TrackerIntakeConfig = {
+		...existing,
 		enabled: form.enabled || undefined,
-		provider: undefined,
 		repo: form.repo.trim() || undefined,
 		assignee: form.assignee.trim() || undefined,
+		label: form.label?.trim() || undefined,
 	};
 	return Object.values(next).some((v) => v !== undefined) ? next : undefined;
 }
@@ -89,6 +97,9 @@ export function deriveRepoHost(remote?: string): string | undefined {
 	}
 }
 
+const INTAKE_INPUT_CLASS =
+	"h-control-form w-full rounded-md border border-input bg-transparent px-2.5 text-control text-foreground placeholder:text-passive focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-weak";
+
 // IntakeFields renders the shared "Tracker intake" controls: an enable checkbox
 // that reveals the eligibility inputs. It is deliberately card-agnostic (no
 // <Card> wrapper) so the create sheet and the settings form can frame it
@@ -106,6 +117,7 @@ export function IntakeFields({
 	controlClassName,
 	labelClassName,
 	variant = "default",
+	description,
 }: {
 	form: IntakeForm;
 	onChange: (patch: Partial<IntakeForm>) => void;
@@ -116,52 +128,14 @@ export function IntakeFields({
 	controlClassName?: string;
 	labelClassName?: string;
 	variant?: "default" | "settings";
+	/** Replaces the settings row's description, for an intake with rules of its own (a Cloud project's). */
+	description?: string;
 }) {
 	const { t } = useTranslation();
 	const needsRule = intakeNeedsRule(form);
 	if (variant === "settings") {
 		return (
-			<div className="flex flex-col gap-1.5">
-				<SettingsRow label={t("settings.project.enableIssueIntake")}>
-					<Switch
-						aria-label={t("settings.project.enableIssueIntake")}
-						checked={form.enabled}
-						onCheckedChange={(enabled) => onChange({ enabled })}
-					/>
-				</SettingsRow>
-				{form.enabled && (
-					<>
-						{repoPreview && (
-							<SettingsRow label={t("settings.project.repository")}>
-								{repoPreview.value ? (
-									<a
-										href={`https://${repoPreview.host ?? "github.com"}/${repoPreview.value}`}
-										target="_blank"
-										rel="noopener noreferrer"
-										className="settings-row-value text-settings-accent hover:underline"
-									>
-										{repoPreview.value}
-									</a>
-								) : (
-									<span className="settings-row-value">
-										{t("settings.project.repoNotDetected")}
-									</span>
-								)}
-							</SettingsRow>
-						)}
-						<SettingsRow label={t("settings.project.assignee")}>
-							<SettingsInlineInput
-								id="intakeAssignee"
-								label={t("settings.project.assignee")}
-								value={form.assignee}
-								onChange={(assignee) => onChange({ assignee })}
-								placeholder={t("settings.project.intakeAssigneePlaceholder")}
-							/>
-						</SettingsRow>
-						{needsRule && <IntakeAssigneeError />}
-					</>
-				)}
-			</div>
+			<IntakeSettingsFields form={form} onChange={onChange} repoPreview={repoPreview} description={description} />
 		);
 	}
 	return (
@@ -201,14 +175,14 @@ export function IntakeFields({
 					{repoPreview && (
 						<IntakeField label={t("settings.project.repository")} labelClassName={labelClassName}>
 							{repoPreview.value ? (
-								<a
+								<AppLink
 									href={`https://${repoPreview.host ?? "github.com"}/${repoPreview.value}`}
 									target="_blank"
 									rel="noopener noreferrer"
 									className="text-control text-accent hover:underline"
 								>
 									{repoPreview.value}
-								</a>
+								</AppLink>
 							) : (
 								<span className="text-control text-muted-foreground">
 									{t("settings.project.repoNotDetected")}
@@ -219,19 +193,198 @@ export function IntakeFields({
 					<IntakeField label={t("settings.project.assignee")} htmlFor="intakeAssignee" labelClassName={labelClassName}>
 						<input
 							id="intakeAssignee"
-							className={cn(
-								"h-control-form w-full rounded-md border border-input bg-transparent px-2.5 text-control text-foreground placeholder:text-passive focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-weak",
-								controlClassName,
-							)}
+							data-field="field"
+							className={cn(INTAKE_INPUT_CLASS, controlClassName)}
 							value={form.assignee}
 							onChange={(e) => onChange({ assignee: e.target.value })}
 							placeholder={t("settings.project.intakeAssigneePlaceholder")}
 						/>
 					</IntakeField>
 					{!compact && needsRule && <IntakeAssigneeError />}
+					{form.label !== undefined && (
+						<IntakeField label={t("settings.project.intakeLabel")} htmlFor="intakeLabel" labelClassName={labelClassName}>
+							<input
+								id="intakeLabel"
+								data-field="field"
+								className={cn(INTAKE_INPUT_CLASS, controlClassName)}
+								value={form.label}
+								onChange={(e) => onChange({ label: e.target.value })}
+								placeholder={t("settings.project.intakeLabelPlaceholder")}
+							/>
+						</IntakeField>
+					)}
 				</>
 			)}
 		</div>
+	);
+}
+
+function IntakeSettingsFields({
+	form,
+	onChange,
+	repoPreview,
+	description,
+}: {
+	form: IntakeForm;
+	onChange: (patch: Partial<IntakeForm>) => void;
+	repoPreview?: { value?: string; host?: string };
+	description?: string;
+}) {
+	const { t } = useTranslation();
+	const [assigneeEditing, setAssigneeEditing] = useState(false);
+
+	return (
+		<div className="flex flex-col gap-1.5">
+			<SettingsRow
+				description={description ?? t("settings.project.intakeDescription")}
+				label={t("settings.project.enableIssueIntake")}
+			>
+				<Switch
+					aria-label={t("settings.project.enableIssueIntake")}
+					checked={form.enabled}
+					onCheckedChange={(enabled) => {
+						onChange({ enabled });
+						if (!enabled) setAssigneeEditing(false);
+					}}
+				/>
+			</SettingsRow>
+			{form.enabled && (
+				<>
+					{repoPreview && (
+						<SettingsRow label={t("settings.project.repository")}>
+							{repoPreview.value ? (
+								<AppLink
+									href={`https://${repoPreview.host ?? "github.com"}/${repoPreview.value}`}
+									target="_blank"
+									rel="noopener noreferrer"
+									className="settings-row-value text-settings-accent hover:underline"
+								>
+									{repoPreview.value}
+								</AppLink>
+							) : (
+								<span className="settings-row-value">{t("settings.project.repoNotDetected")}</span>
+							)}
+						</SettingsRow>
+					)}
+					<IntakeInlineEditRow
+						id="intakeAssignee"
+						label={t("settings.project.assignee")}
+						addLabel={t("settings.project.addAssignee")}
+						placeholder={t("settings.project.intakeAssigneePlaceholder")}
+						value={form.assignee}
+						onChange={(assignee) => onChange({ assignee })}
+						onEditingChange={setAssigneeEditing}
+					/>
+					{!form.assignee.trim() && !assigneeEditing && (
+						<p className="px-1 text-pretty text-xs leading-4 text-settings-muted">{t("settings.project.intakeAssigneeHint")}</p>
+					)}
+					{form.label !== undefined && (
+						<IntakeInlineEditRow
+							id="intakeLabel"
+							label={t("settings.project.intakeLabel")}
+							addLabel={t("settings.project.addIntakeLabel")}
+							placeholder={t("settings.project.intakeLabelPlaceholder")}
+							value={form.label}
+							onChange={(label) => onChange({ label })}
+						/>
+					)}
+				</>
+			)}
+		</div>
+	);
+}
+
+function IntakeInlineEditRow({
+	id,
+	label,
+	addLabel,
+	placeholder,
+	value,
+	onChange,
+	onEditingChange,
+}: {
+	id: string;
+	label: string;
+	addLabel: string;
+	placeholder: string;
+	value: string;
+	onChange: (value: string) => void;
+	onEditingChange?: (editing: boolean) => void;
+}) {
+	const { t } = useTranslation();
+	const [editing, setEditingState] = useState(false);
+	const inputRef = useRef<HTMLInputElement>(null);
+	const trimmed = value.trim();
+	const setEditing = (next: boolean) => {
+		setEditingState(next);
+		onEditingChange?.(next);
+	};
+
+	useEffect(() => {
+		if (!editing) return;
+		const input = inputRef.current;
+		if (!input) return;
+		input.focus();
+		input.select();
+	}, [editing]);
+
+	const commit = (next: string) => {
+		if (next !== value) onChange(next);
+		setEditing(false);
+	};
+
+	const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+		if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+		if (event.key === "Enter") {
+			event.preventDefault();
+			commit(event.currentTarget.value);
+			return;
+		}
+		if (event.key === "Escape") {
+			event.preventDefault();
+			event.stopPropagation();
+			event.currentTarget.value = value;
+			setEditing(false);
+		}
+	};
+
+	return (
+		<SettingsRow label={label}>
+			{editing ? (
+				<input
+					ref={inputRef}
+					id={id}
+					aria-label={label}
+					className="settings-inline-edit-input w-80 max-w-full"
+					defaultValue={value}
+					onBlur={(event) => commit(event.currentTarget.value)}
+					onKeyDown={onKeyDown}
+					placeholder={placeholder}
+				/>
+			) : trimmed ? (
+				<div className="flex min-w-0 flex-1 items-center justify-end gap-2">
+					<span className="settings-row-value truncate" title={trimmed}>
+						{trimmed}
+					</span>
+					<Button
+						type="button"
+						size="sm"
+						variant="quiet"
+						className="shrink-0"
+						aria-label={t("settings.field.edit", { label })}
+						onClick={() => setEditing(true)}
+					>
+						<Pencil className="size-3.5" aria-hidden="true" />
+						{t("settings.project.editAssignee")}
+					</Button>
+				</div>
+			) : (
+				<Button type="button" variant="quiet" size="sm" onClick={() => setEditing(true)}>
+					<Plus className="size-3.5" aria-hidden="true" />
+					{addLabel}
+				</Button>
+			)}
+		</SettingsRow>
 	);
 }
 

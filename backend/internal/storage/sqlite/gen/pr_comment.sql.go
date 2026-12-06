@@ -113,17 +113,19 @@ func (q *Queries) ListPRComments(ctx context.Context, prUrl string) ([]PRComment
 	return items, nil
 }
 
-const markPRCommentResolved = `-- name: MarkPRCommentResolved :execrows
-UPDATE pr_comment SET resolved = TRUE WHERE pr_url = ? AND comment_id = ?
+const markPRCommentsResolvedForThread = `-- name: MarkPRCommentsResolvedForThread :execrows
+UPDATE pr_comment
+SET resolved = TRUE
+WHERE pr_url = ? AND thread_id = ? AND resolved = FALSE
 `
 
-type MarkPRCommentResolvedParams struct {
-	PRURL     string
-	CommentID string
+type MarkPRCommentsResolvedForThreadParams struct {
+	PRURL    string
+	ThreadID string
 }
 
-func (q *Queries) MarkPRCommentResolved(ctx context.Context, arg MarkPRCommentResolvedParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, markPRCommentResolved, arg.PRURL, arg.CommentID)
+func (q *Queries) MarkPRCommentsResolvedForThread(ctx context.Context, arg MarkPRCommentsResolvedForThreadParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, markPRCommentsResolvedForThread, arg.PRURL, arg.ThreadID)
 	if err != nil {
 		return 0, err
 	}

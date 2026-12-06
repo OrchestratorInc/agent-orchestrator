@@ -5,13 +5,16 @@ package omp
 
 import (
 	"context"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -30,10 +33,17 @@ func New() *Plugin {
 	return &Plugin{}
 }
 
+// EmitsSemanticMessageAcceptance reports that AO's OMP plugin includes the
+// accepted prompt text in its user-prompt-submit callback.
+func (p *Plugin) EmitsSemanticMessageAcceptance() bool { return true }
+
 var _ adapters.Adapter = (*Plugin)(nil)
 var _ ports.Agent = (*Plugin)(nil)
+var _ ports.SemanticMessageAcceptanceSignaler = (*Plugin)(nil)
 var _ ports.AgentAuthChecker = (*Plugin)(nil)
 var _ ports.AgentBinaryResolver = (*Plugin)(nil)
+var _ ports.AgentInterfaceHandoff = (*Plugin)(nil)
+var _ ports.AgentInterfaceHandoffHistoryProbe = (*Plugin)(nil)
 
 // Manifest returns the adapter's static self-description.
 func (p *Plugin) Manifest() adapters.Manifest {
@@ -55,7 +65,7 @@ func (p *Plugin) GetConfigSpec(ctx context.Context) (ports.ConfigSpec, error) {
 
 // GetLaunchCommand builds the argv to start a fresh interactive OMP session:
 //
-//	omp [--append-system-prompt <system prompt>] [--model <model>] [<prompt>]
+//	omp [--append-system-prompt <system prompt>] [--model <model>] [--approval-mode <write|yolo>] [<prompt>]
 func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) ([]string, error) {
 	binary, err := p.ompBinary(ctx)
 	if err != nil {
@@ -69,6 +79,10 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 		return nil, err
 	}
 	agentbase.AppendModelFlag(&cmd, cfg.Config, "--model")
+	if effort := strings.TrimSpace(cfg.Config.Effort); effort != "" {
+		cmd = append(cmd, "--thinking", effort)
+	}
+	AppendApprovalModeFlag(&cmd, cfg.Permissions)
 	if prompt := strings.TrimSpace(cfg.Prompt); prompt != "" {
 		cmd = append(cmd, prompt)
 	}
@@ -98,6 +112,10 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 		return nil, false, err
 	}
 	agentbase.AppendModelFlag(&cmd, cfg.Config, "--model")
+	if effort := strings.TrimSpace(cfg.Config.Effort); effort != "" {
+		cmd = append(cmd, "--thinking", effort)
+	}
+	AppendApprovalModeFlag(&cmd, cfg.Permissions)
 	cmd = append(cmd, "--resume", agentSessionID)
 	return cmd, true, nil
 }
@@ -109,6 +127,77 @@ func (p *Plugin) SessionInfo(ctx context.Context, session ports.SessionRef) (por
 	}
 	info, ok := agentbase.StandardSessionInfo(session)
 	return info, ok, nil
+}
+
+// NativeConversationID bridges OMP's terminal and ACP session ids: the ACP
+// session/new id and the id `omp --resume` accepts are the same session UUID
+// that names ~/.omp/agent/sessions/<cwd slug>/<timestamp>_<id>.jsonl.
+func (p *Plugin) NativeConversationID(
+	ctx context.Context,
+	session ports.SessionRef,
+	currentMode domain.SessionMode,
+	providerConversationID string,
+) (string, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return "", false, err
+	}
+	if currentMode == domain.SessionModeChat {
+		id := strings.TrimSpace(providerConversationID)
+		return id, id != "", nil
+	}
+	id := strings.TrimSpace(session.Metadata[ports.MetadataKeyAgentSessionID])
+	return id, id != "", nil
+}
+
+// NativeConversationExists reports whether OMP has a persisted session file for id.
+func (p *Plugin) NativeConversationExists(ctx context.Context, _ ports.SessionRef, nativeConversationID string, env map[string]string) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	id := strings.TrimSpace(nativeConversationID)
+	if id == "" {
+		return false, nil
+	}
+	configDir := strings.TrimSpace(env["PI_CODING_AGENT_DIR"])
+	if configDir == "" {
+		configDir = strings.TrimSpace(os.Getenv("PI_CODING_AGENT_DIR"))
+	}
+	if configDir == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return false, err
+		}
+		configDir = filepath.Join(home, ".omp", "agent")
+	}
+	found := false
+	sessionsDir := filepath.Join(configDir, "sessions")
+	err := filepath.WalkDir(sessionsDir, func(_ string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), "_"+id+".jsonl") {
+			return nil
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		if info.Mode().IsRegular() {
+			found = true
+			return fs.SkipAll
+		}
+		return nil
+	})
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return found, nil
 }
 
 func appendSystemPrompt(cmd *[]string, inline, file string) error {
@@ -125,6 +214,29 @@ func appendSystemPrompt(cmd *[]string, inline, file string) error {
 	}
 	*cmd = append(*cmd, "--append-system-prompt", string(data))
 	return nil
+}
+
+// ApprovalMode maps AO's permission modes onto OMP's `--approval-mode` values.
+// Empty or unknown modes normalize to default, which defers to the user's own
+// OMP settings.
+func ApprovalMode(mode ports.PermissionMode) string {
+	switch ports.NormalizePermissionMode(mode) {
+	case ports.PermissionModeAcceptEdits, ports.PermissionModeAuto:
+		return "write"
+	case ports.PermissionModeBypassPermissions:
+		return "yolo"
+	default:
+		return "default"
+	}
+}
+
+// AppendApprovalModeFlag appends `--approval-mode <mode>` unless the mode is
+// default. The TUI adapter and the ompacp Chat driver share it so both
+// interfaces launch OMP with the same approval policy.
+func AppendApprovalModeFlag(cmd *[]string, mode ports.PermissionMode) {
+	if approval := ApprovalMode(mode); approval != "default" {
+		*cmd = append(*cmd, "--approval-mode", approval)
+	}
 }
 
 var ompBinarySpec = binaryutil.BinarySpec{
@@ -160,4 +272,12 @@ func (p *Plugin) ompBinary(ctx context.Context) (string, error) {
 	}
 	p.resolvedBinary = binary
 	return binary, nil
+}
+
+// InvalidateBinaryResolution forgets the cached executable path, so the next
+// launch resolves it again: after AO installs a managed copy, for example.
+func (p *Plugin) InvalidateBinaryResolution() {
+	p.binaryMu.Lock()
+	p.resolvedBinary = ""
+	p.binaryMu.Unlock()
 }

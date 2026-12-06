@@ -23,7 +23,7 @@ func (f telemetryRoundTripper) Do(req *http.Request) (*http.Response, error) {
 
 func TestCLIInvokedRouteEmitsTelemetryForUserCommands(t *testing.T) {
 	sink := &captureSink{}
-	r := NewRouterWithControl(config.Config{DataDir: t.TempDir()}, discardLogger(), nil, APIDeps{Telemetry: sink}, ControlDeps{})
+	r := NewRouterWithControl(config.Config{DataDir: t.TempDir(), Telemetry: config.TelemetryConfig{Events: true}}, discardLogger(), nil, APIDeps{Telemetry: sink}, ControlDeps{})
 
 	postInvoked := func(command, commandPath string) {
 		t.Helper()
@@ -51,8 +51,8 @@ func TestCLIInvokedRouteEmitsTelemetryForUserCommands(t *testing.T) {
 	if got := sink.events[0].Payload["actor_type"]; got != "user" {
 		t.Fatalf("actor_type = %#v, want user", got)
 	}
-	if sink.events[1].Name != "ao.app.active" {
-		t.Fatalf("second event name = %q, want ao.app.active", sink.events[1].Name)
+	if sink.events[1].Name != "ao.cli.active" {
+		t.Fatalf("second event name = %q, want ao.cli.active", sink.events[1].Name)
 	}
 	if got := sink.events[1].Payload["channel"]; got != "cli" {
 		t.Fatalf("channel = %#v, want cli", got)
@@ -82,7 +82,7 @@ func TestCLIInvokedRouteEmitsTelemetryForUserCommands(t *testing.T) {
 
 func TestCLIInvokedRouteDropsRoutineInternalSuccessTelemetry(t *testing.T) {
 	sink := &captureSink{}
-	r := NewRouterWithControl(config.Config{DataDir: t.TempDir()}, discardLogger(), nil, APIDeps{Telemetry: sink}, ControlDeps{})
+	r := NewRouterWithControl(config.Config{DataDir: t.TempDir(), Telemetry: config.TelemetryConfig{Events: true}}, discardLogger(), nil, APIDeps{Telemetry: sink}, ControlDeps{})
 
 	for _, body := range []string{
 		`{"command":"status","commandPath":"ao status","actorType":"user"}`,
@@ -114,7 +114,7 @@ func TestCLIInvokedRouteDropsRoutineInternalSuccessTelemetry(t *testing.T) {
 
 func TestCLIInvokedRouteDropsUnknownLegacyCommandPaths(t *testing.T) {
 	sink := &captureSink{}
-	r := NewRouterWithControl(config.Config{DataDir: t.TempDir()}, discardLogger(), nil, APIDeps{Telemetry: sink}, ControlDeps{})
+	r := NewRouterWithControl(config.Config{DataDir: t.TempDir(), Telemetry: config.TelemetryConfig{Events: true}}, discardLogger(), nil, APIDeps{Telemetry: sink}, ControlDeps{})
 
 	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/internal/telemetry/cli-invoked", strings.NewReader(`{"command":"surprise","commandPath":"ao surprise"}`))
 	req.Host = "127.0.0.1:3001"
@@ -131,7 +131,7 @@ func TestCLIInvokedRouteDropsUnknownLegacyCommandPaths(t *testing.T) {
 
 func TestCLIInvokedRouteSeparatesAgentAndSystemInvocationsFromActiveUsers(t *testing.T) {
 	sink := &captureSink{}
-	r := NewRouterWithControl(config.Config{DataDir: t.TempDir()}, discardLogger(), nil, APIDeps{Telemetry: sink}, ControlDeps{})
+	r := NewRouterWithControl(config.Config{DataDir: t.TempDir(), Telemetry: config.TelemetryConfig{Events: true}}, discardLogger(), nil, APIDeps{Telemetry: sink}, ControlDeps{})
 
 	postInvoked := func(body string) {
 		t.Helper()
@@ -172,7 +172,7 @@ func TestCLIInvokedRouteSeparatesAgentAndSystemInvocationsFromActiveUsers(t *tes
 
 func TestCLIInvokedRouteDedupeIncludesActorType(t *testing.T) {
 	sink := &captureSink{}
-	r := NewRouterWithControl(config.Config{DataDir: t.TempDir()}, discardLogger(), nil, APIDeps{Telemetry: sink}, ControlDeps{})
+	r := NewRouterWithControl(config.Config{DataDir: t.TempDir(), Telemetry: config.TelemetryConfig{Events: true}}, discardLogger(), nil, APIDeps{Telemetry: sink}, ControlDeps{})
 
 	postInvoked := func(body string) {
 		t.Helper()
@@ -199,14 +199,14 @@ func TestCLIInvokedRouteDedupeIncludesActorType(t *testing.T) {
 	if sink.events[1].Name != "ao.cli.invoked" || sink.events[1].Payload["actor_type"] != "user" {
 		t.Fatalf("second emitted event = %#v, want user ao.cli.invoked", sink.events[1])
 	}
-	if sink.events[2].Name != "ao.app.active" {
-		t.Fatalf("third emitted event = %#v, want ao.app.active", sink.events[2])
+	if sink.events[2].Name != "ao.cli.active" {
+		t.Fatalf("third emitted event = %#v, want ao.cli.active", sink.events[2])
 	}
 }
 
 func TestCLIInvokedRouteRequiresLoopback(t *testing.T) {
 	sink := &captureSink{}
-	r := NewRouterWithControl(config.Config{DataDir: t.TempDir()}, discardLogger(), nil, APIDeps{Telemetry: sink}, ControlDeps{})
+	r := NewRouterWithControl(config.Config{DataDir: t.TempDir(), Telemetry: config.TelemetryConfig{Events: true}}, discardLogger(), nil, APIDeps{Telemetry: sink}, ControlDeps{})
 
 	req := httptest.NewRequest(http.MethodPost, "http://evil.example/internal/telemetry/cli-invoked", strings.NewReader(`{"command":"status","commandPath":"ao status"}`))
 	req.Host = "evil.example"
@@ -224,7 +224,7 @@ func TestCLIInvokedRouteRequiresLoopback(t *testing.T) {
 func TestCLIUsageErrorRouteEmitsTelemetry(t *testing.T) {
 	sink := &captureSink{}
 	r := chi.NewRouter()
-	mountTelemetry(r, config.Config{DataDir: t.TempDir()}, sink)
+	mountTelemetry(r, config.Config{DataDir: t.TempDir(), Telemetry: config.TelemetryConfig{Events: true}}, sink, nil)
 
 	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/internal/telemetry/cli-usage-error", strings.NewReader(`{"command":"status","commandPath":"ao status","error":"too many args"}`))
 	rec := httptest.NewRecorder()
@@ -233,8 +233,8 @@ func TestCLIUsageErrorRouteEmitsTelemetry(t *testing.T) {
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("status = %d, want 202", rec.Code)
 	}
-	if len(sink.events) != 1 || sink.events[0].Name != "ao.cli.usage_errors" {
-		t.Fatalf("events = %#v, want one ao.cli.usage_errors event", sink.events)
+	if len(sink.events) != 1 || sink.events[0].Name != "ao.usage.cli_usage_errors" {
+		t.Fatalf("events = %#v, want one ao.usage.cli_usage_errors event", sink.events)
 	}
 	payload := sink.events[0].Payload
 	if got := payload["component"]; got != "cli" {
@@ -285,7 +285,7 @@ func TestCLIUsageErrorRouteHashesInvalidCommandsBeforeRemoteExport(t *testing.T)
 	}
 
 	r := chi.NewRouter()
-	mountTelemetry(r, config.Config{DataDir: t.TempDir()}, sink)
+	mountTelemetry(r, config.Config{DataDir: t.TempDir(), Telemetry: config.TelemetryConfig{Events: true}}, sink, nil)
 
 	const rawCommand = "Review https://example.com/private; ping @security"
 	req := httptest.NewRequest(
@@ -325,7 +325,7 @@ func TestCLIUsageErrorRouteHashesInvalidCommandsBeforeRemoteExport(t *testing.T)
 func TestCLIInvokedRoutePersistsDailyReservationsAcrossRouterRestart(t *testing.T) {
 	dataDir := t.TempDir()
 	sink := &captureSink{}
-	cfg := config.Config{DataDir: dataDir}
+	cfg := config.Config{DataDir: dataDir, Telemetry: config.TelemetryConfig{Events: true}}
 
 	postInvoked := func(r http.Handler, command, commandPath string) {
 		t.Helper()
@@ -363,7 +363,7 @@ func TestCLIInvokedRoutePersistsDailyReservationsAcrossRouterRestart(t *testing.
 
 func TestRecoverTelemetryEmitsPanicEvent(t *testing.T) {
 	sink := &captureSink{}
-	r := NewRouterWithControl(config.Config{}, discardLogger(), nil, APIDeps{Telemetry: sink}, ControlDeps{})
+	r := NewRouterWithControl(config.Config{Telemetry: config.TelemetryConfig{Events: true}}, discardLogger(), nil, APIDeps{Telemetry: sink}, ControlDeps{})
 	r.Get("/panic", func(http.ResponseWriter, *http.Request) {
 		panic("boom")
 	})
@@ -414,5 +414,59 @@ func TestRecoverTelemetryEmitsPanicEvent(t *testing.T) {
 	}
 	if got := fiveXXPayload["status_family"]; got != "5xx" {
 		t.Fatalf("5xx payload.status_family = %#v, want 5xx", got)
+	}
+}
+
+func TestCLIActiveCarriesSessionStateCounts(t *testing.T) {
+	sink := &captureSink{}
+	r := chi.NewRouter()
+	mountTelemetry(r, config.Config{DataDir: t.TempDir(), Telemetry: config.TelemetryConfig{Events: true}}, sink, func(context.Context) map[string]any {
+		return map[string]any{"sessions_needs_input": 2, "workers_live": 3}
+	})
+	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/internal/telemetry/cli-invoked", strings.NewReader(`{"command":"spawn","commandPath":"ao spawn"}`))
+	r.ServeHTTP(httptest.NewRecorder(), req)
+	for _, ev := range sink.events {
+		if ev.Name == "ao.cli.active" {
+			if ev.Payload["sessions_needs_input"] != 2 || ev.Payload["workers_live"] != 3 || ev.Payload["channel"] != "cli" {
+				t.Fatalf("payload = %+v", ev.Payload)
+			}
+			return
+		}
+	}
+	t.Fatalf("no ao.cli.active in %+v", sink.events)
+}
+
+func TestSessionStatesRoutes(t *testing.T) {
+	var quitMethod string
+	var quitHidden bool
+	r := chi.NewRouter()
+	mountSessionStates(r, func(context.Context) map[string]any { return map[string]any{"workers_live": 1} }, func(_ context.Context, method string, hidden bool) {
+		quitMethod, quitHidden = method, hidden
+	})
+
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://127.0.0.1/internal/telemetry/session-states", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"workers_live":1`) {
+		t.Fatalf("counts = %d %s", rec.Code, rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "http://127.0.0.1/internal/telemetry/session-states/quit", strings.NewReader(`{"method":"cmd_q"}`)))
+	if rec.Code != http.StatusNoContent || quitMethod != "cmd_q" || quitHidden {
+		t.Fatalf("quit = %d method %q hidden %v", rec.Code, quitMethod, quitHidden)
+	}
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "http://127.0.0.1/internal/telemetry/session-states/quit", strings.NewReader(`{"method":"window_close","result":"hidden_to_tray"}`)))
+	if rec.Code != http.StatusNoContent || quitMethod != "window_close" || !quitHidden {
+		t.Fatalf("hide = %d method %q hidden %v", rec.Code, quitMethod, quitHidden)
+	}
+
+	// A browser page (Origin set) is refused.
+	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/internal/telemetry/session-states/quit", strings.NewReader(`{}`))
+	req.Header.Set("Origin", "https://evil.example")
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("cross-origin quit = %d", rec.Code)
 	}
 }

@@ -49,8 +49,9 @@ export function resolveDesktopDataDir(
 }
 
 export class TelemetryPolicyAuthority {
-	readonly durabilitySupported: boolean;
+	readonly durabilitySupported = true;
 	private readonly policyPath: string;
+	private record: TelemetryPolicyDiskRecord;
 	private current: TelemetryPolicySnapshot;
 	private loaded = false;
 	private writable = false;
@@ -64,8 +65,8 @@ export class TelemetryPolicyAuthority {
 		newGeneration?: () => string;
 	}) {
 		this.policyPath = path.join(options.dataDir, TELEMETRY_POLICY_FILE);
-		this.durabilitySupported = (options.platform ?? process.platform) !== "win32";
-		this.current = telemetryPolicySnapshot(this.newRecord(false), false);
+		this.record = this.newRecord(false);
+		this.current = this.snapshotOf(this.record, false);
 	}
 
 	snapshot(): TelemetryPolicySnapshot { return { ...this.current }; }
@@ -73,7 +74,6 @@ export class TelemetryPolicyAuthority {
 	async load(): Promise<TelemetryPolicySnapshot> {
 		if (this.loaded) return this.snapshot();
 		this.loaded = true;
-		if (!this.durabilitySupported) return this.snapshot();
 		const fs = this.options.fs ?? nodeTelemetryPolicyFileSystem;
 		await fs.mkdir(this.options.dataDir);
 		let stat: PolicyStat;
@@ -82,30 +82,29 @@ export class TelemetryPolicyAuthority {
 		} catch (error) {
 			if (!isNotFound(error)) throw error;
 			const record = this.newRecord(this.options.packagedDefault);
-			this.current = telemetryPolicySnapshot(record, false);
+			this.record = record;
+			this.current = this.snapshotOf(record, false);
 			this.writable = true;
 			await this.replace(record);
 			return this.snapshot();
 		}
-		if (stat.isSymbolicLink() || !stat.isFile() || (stat.mode & 0o077) !== 0) return this.snapshot();
+		if (stat.isSymbolicLink() || !stat.isFile() || ((this.options.platform ?? process.platform) !== "win32" && (stat.mode & 0o077) !== 0)) return this.snapshot();
 		let raw: string;
 		try { raw = await fs.readFile(this.policyPath); } catch { return this.snapshot(); }
 		const parsed = parseTelemetryPolicyDiskRecord(raw);
 		if (!parsed.ok) return this.snapshot();
 		this.writable = true;
-		this.current = telemetryPolicySnapshot(parsed.record, true);
+		this.record = parsed.record;
+		this.current = this.snapshotOf(parsed.record, true);
 		return this.snapshot();
 	}
 
 	async setEventsEnabled(eventsEnabled: boolean): Promise<TelemetryPolicySnapshot> {
 		if (!this.loaded) await this.load();
-		if (!this.durabilitySupported) {
-			this.current = { ...this.current, eventsEnabled: false, acknowledged: false };
-			throw new Error("telemetry policy durable replacement is unsupported on Windows");
-		}
 		if (!this.writable) throw new Error("telemetry policy authority is unsafe and cannot be replaced");
 		const record = this.newRecord(eventsEnabled);
-		this.current = telemetryPolicySnapshot(record, false);
+		this.record = record;
+		this.current = this.snapshotOf(record, false);
 		await this.replace(record);
 		return this.snapshot();
 	}
@@ -113,16 +112,8 @@ export class TelemetryPolicyAuthority {
 	async retryPendingReplacement(): Promise<TelemetryPolicySnapshot> {
 		if (!this.loaded) await this.load();
 		if (this.current.acknowledged) return this.snapshot();
-		if (!this.durabilitySupported) {
-			throw new Error("telemetry policy durable replacement is unsupported on Windows");
-		}
 		if (!this.writable) throw new Error("telemetry policy authority is unsafe and cannot be replaced");
-		await this.replace({
-			schema_version: 1,
-			events_enabled: this.current.eventsEnabled,
-			consent_generation: this.current.consentGeneration,
-			updated_at: this.current.updatedAt,
-		});
+		await this.replace(this.record);
 		return this.snapshot();
 	}
 
@@ -135,6 +126,10 @@ export class TelemetryPolicyAuthority {
 		};
 	}
 
+	private snapshotOf(record: TelemetryPolicyDiskRecord, acknowledged: boolean): TelemetryPolicySnapshot {
+		return telemetryPolicySnapshot(record, acknowledged);
+	}
+
 	private async replace(record: TelemetryPolicyDiskRecord): Promise<void> {
 		const fs = this.options.fs ?? nodeTelemetryPolicyFileSystem;
 		const temporary = path.join(this.options.dataDir, `.${TELEMETRY_POLICY_FILE}.${process.pid}.${randomUUID()}.tmp`);
@@ -145,9 +140,15 @@ export class TelemetryPolicyAuthority {
 			await handle.sync();
 			await handle.close();
 			handle = undefined;
-			await fs.rename(temporary, this.policyPath);
-			await fs.syncDirectory(this.options.dataDir);
-			this.current = telemetryPolicySnapshot(record, true);
+			for (let attempt = 0; ; attempt++) {
+				try { await fs.rename(temporary, this.policyPath); break; }
+				catch (error) {
+					if ((this.options.platform ?? process.platform) !== "win32" || attempt >= 5 || !isWindowsFileLock(error)) throw error;
+					await new Promise((resolve) => setTimeout(resolve, 20 * 2 ** attempt));
+				}
+			}
+			if ((this.options.platform ?? process.platform) !== "win32") await fs.syncDirectory(this.options.dataDir);
+			this.current = this.snapshotOf(record, true);
 		} finally {
 			if (handle) await handle.close().catch(() => undefined);
 			await fs.remove(temporary).catch(() => undefined);
@@ -157,4 +158,9 @@ export class TelemetryPolicyAuthority {
 
 function isNotFound(error: unknown): boolean {
 	return typeof error === "object" && error !== null && "code" in error && (error as { code?: string }).code === "ENOENT";
+}
+
+function isWindowsFileLock(error: unknown): boolean {
+	return typeof error === "object" && error !== null && "code" in error &&
+		((error as { code?: string }).code === "EPERM" || (error as { code?: string }).code === "EBUSY");
 }

@@ -10,6 +10,8 @@ export type WindowComposition = {
 	shellView: WebContentsView;
 	shellWebContents: WebContents;
 	setOverlayOpen: (open: boolean) => void;
+	/** Re-raise the shell after another native view was added above it. */
+	restackShell: () => void;
 	resize: () => void;
 	dispose: () => void;
 };
@@ -27,9 +29,17 @@ export function createWindowComposition(options: {
 	WebContentsView: WebContentsViewConstructor;
 	preload: string;
 	platform: NodeJS.Platform;
+	allowShellDebugging?: boolean;
+	/**
+	 * Whether a native page is showing under the shell. The repaint nudge only
+	 * guards that page, and it resizes the whole UI by a pixel, so an overlay
+	 * opened with nothing beneath skips it. Defaults to true.
+	 */
+	hasLivePageBelow?: () => boolean;
 }): WindowComposition {
 	const shellView = new options.WebContentsView({
 		webPreferences: {
+			devTools: options.allowShellDebugging === true,
 			preload: options.preload,
 			contextIsolation: true,
 			nodeIntegration: false,
@@ -49,9 +59,9 @@ export function createWindowComposition(options: {
 	};
 	options.mainWindow.contentView.on("bounds-changed", resize);
 
-	// Forces the compositor to rebuild the shell's surface. Identical bounds are
-	// ignored, so shrink by a pixel and restore on the next tick — the two calls
-	// would otherwise coalesce into a single no-op resize.
+	// Force Chromium to rebuild the shell surface after reordering it. Identical
+	// bounds are ignored, so nudge by one pixel and restore on the next tick.
+	// The shell stays visible throughout; hiding either native view causes a flash.
 	const forceSurfaceRefresh = (): void => {
 		if (options.mainWindow.isDestroyed?.()) return;
 		const bounds = options.mainWindow.contentView.getBounds();
@@ -64,9 +74,7 @@ export function createWindowComposition(options: {
 		}, 0);
 	};
 
-	const setOverlayOpen = (open: boolean): void => {
-		if (overlayOpen === open) return;
-		overlayOpen = open;
+	const placeShell = (open: boolean, refresh = true): void => {
 		if (open) {
 			// Re-adding an existing child raises it above all page/DevTools views.
 			options.mainWindow.contentView.addChildView(shellView);
@@ -80,11 +88,27 @@ export function createWindowComposition(options: {
 		// geometry change rebuilds it. (Symptom: blank on a fresh launch, but
 		// correct at every size once the window has been resized or fullscreened
 		// even once.) Re-applying identical bounds is a no-op, so nudge the height
-		// by a pixel and restore it on the next tick to force a real resize. Keep
-		// that workaround macOS-only: on Windows, resizing the transparent shell while a
-		// maximized native browser view is underneath can invalidate that shell
-		// to opaque black for the lifetime of the overlay.
-		if (open && options.platform === "darwin") forceSurfaceRefresh();
+		// by a pixel and restore it. Keep that repaint macOS-only: the stale
+		// compositor surface has only been observed there.
+		if (open && refresh && options.platform === "darwin") forceSurfaceRefresh();
+	};
+
+	const setOverlayOpen = (open: boolean): void => {
+		if (overlayOpen === open) return;
+		overlayOpen = open;
+		// Every menu and dialog lands here. Without a live page below there is no
+		// stale surface to fix, and the nudge would visibly jolt the bottom-pinned
+		// composer by a pixel on each open.
+		placeShell(open, options.hasLivePageBelow?.() ?? true);
+	};
+
+	// `addChildView` without an index appends on top, so a browser tab created
+	// while an overlay is open (a long-lived update notice, a dialog during an
+	// agent-driven `ao browser` action) would cover the raised shell until the
+	// overlay toggled again. Put the shell back on top whenever that happens.
+	const restackShell = (): void => {
+		if (!overlayOpen || options.mainWindow.isDestroyed?.()) return;
+		placeShell(true);
 	};
 
 	resize();
@@ -93,10 +117,16 @@ export function createWindowComposition(options: {
 		shellView,
 		shellWebContents: shellView.webContents,
 		setOverlayOpen,
+		restackShell,
 		resize,
 		dispose: () => {
-			options.mainWindow.contentView.removeListener("bounds-changed", resize);
 			try {
+				// Reading `contentView` on an already-destroyed BaseWindow throws
+				// "Object has been destroyed". On window close the `closed` event
+				// fires after the native window is gone, so both calls here can
+				// throw — keep them together and out of the way of the shell
+				// WebContents teardown below, which must always run.
+				options.mainWindow.contentView.removeListener("bounds-changed", resize);
 				options.mainWindow.contentView.removeChildView(shellView);
 			} catch {
 				// The BaseWindow may already have destroyed its content hierarchy.

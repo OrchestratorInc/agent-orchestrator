@@ -2,17 +2,96 @@ package agentlaunch
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 )
 
 const aoBinaryName = "ao"
+
+// MergeEnv overlays child-specific values on project values. The AO_ namespace
+// belongs to AO, including when a child has no value for a particular key.
+// A new process receives its own map so a launch cannot mutate saved config.
+func MergeEnv(project, child map[string]string) map[string]string {
+	env := make(map[string]string, len(project)+len(child))
+	for i, source := range []map[string]string{project, child} {
+		for key, value := range source {
+			if i == 0 && strings.HasPrefix(strings.ToUpper(key), "AO_") {
+				continue
+			}
+			if runtime.GOOS == "windows" {
+				for existing := range env {
+					if strings.EqualFold(existing, key) {
+						delete(env, existing)
+					}
+				}
+			}
+			env[key] = value
+		}
+	}
+	return env
+}
+
+// RedactValues removes configured values before command output reaches a
+// user-visible error or log. Longer values go first to cover shared prefixes.
+func RedactValues(output string, configured map[string]string) string {
+	values := make([]string, 0, len(configured))
+	for _, value := range configured {
+		if value != "" {
+			values = append(values, value)
+		}
+	}
+	slices.SortFunc(values, func(a, b string) int { return len(b) - len(a) })
+	for _, value := range values {
+		output = strings.ReplaceAll(output, value, "[REDACTED]")
+	}
+	return output
+}
+
+// RedactError hides the original error when it contains a sensitive value so
+// unwrapping and telemetry cannot expose that value; errors.Is still matches it.
+func RedactError(err error, configured map[string]string) error {
+	if err == nil {
+		return nil
+	}
+	message := RedactValues(err.Error(), configured)
+	if message == err.Error() {
+		return err
+	}
+	redacted := redactedError{message: message, cause: err}
+	// A failure cause is a fixed name chosen by AO, never user text, so it is
+	// copied across for spawn telemetry. Only an error that had one gets the
+	// method: callers treat any FailureCause they find as real.
+	var adapter interface{ FailureCause() string }
+	if errors.As(err, &adapter) {
+		return redactedCausedError{redactedError: redacted, failureCause: adapter.FailureCause()}
+	}
+	return redacted
+}
+
+// redactedError deliberately has no Unwrap so the original cannot be reached.
+type redactedError struct {
+	message string
+	cause   error
+}
+
+func (e redactedError) Error() string { return e.message }
+
+func (e redactedError) Is(target error) bool { return errors.Is(e.cause, target) }
+
+type redactedCausedError struct {
+	redactedError
+	failureCause string
+}
+
+func (e redactedCausedError) FailureCause() string { return e.failureCause }
 
 // PinnedPATH prepends an AO-only directory to the supplied
 // PATH. It rejects executables not named ao because their directory cannot
@@ -106,6 +185,24 @@ func AugmentRuntimePATHForLaunchBinary(ctx context.Context, env map[string]strin
 	env["PATH"] = strings.Join(parts, string(os.PathListSeparator))
 }
 
+// ProcessEnvForLaunchBinary returns this process's environment with PATH
+// augmented for bin exactly as session launches are, for direct children such
+// as native login flows and auth-status probes. Without it an npm launcher
+// resolved outside PATH fails with `env: node: No such file or directory`.
+func ProcessEnvForLaunchBinary(ctx context.Context, bin string) []string {
+	overlay := map[string]string{"PATH": os.Getenv("PATH")}
+	AugmentRuntimePATHForLaunchBinary(ctx, overlay, []string{bin}, exec.LookPath, "")
+	env := make([]string, 0, len(os.Environ())+1)
+	for _, entry := range os.Environ() {
+		key, _, _ := strings.Cut(entry, "=")
+		if key == "PATH" || (runtime.GOOS == "windows" && strings.EqualFold(key, "PATH")) {
+			continue
+		}
+		env = append(env, entry)
+	}
+	return append(env, "PATH="+overlay["PATH"])
+}
+
 func restorePinnedDir(parts []string, dir string) []string {
 	if dir == "" || len(parts) == 0 || parts[0] == dir {
 		return parts
@@ -122,7 +219,53 @@ func restorePinnedDir(parts []string, dir string) []string {
 	return parts
 }
 
+// ProviderEnvMarker is the $0 of the POSIX wrapper that reapplies explicit
+// provider env after login-shell startup: sh -c <script> ao-provider-env <argv>.
+const ProviderEnvMarker = "ao-provider-env"
+
+// UnwrapProviderEnv returns the agent argv inside a provider-env wrapper, so
+// binary validation and PATH augmentation see the agent rather than sh.
+func UnwrapProviderEnv(argv []string) []string {
+	if len(argv) >= 5 && filepath.Base(argv[0]) == "sh" && argv[1] == "-c" && argv[3] == ProviderEnvMarker {
+		return argv[4:]
+	}
+	return argv
+}
+
+// WrapCommand runs argv under wrapper, keeping a leading `env NAME=VALUE ...`
+// prefix in front of the wrapper: env WRAPPER... COMMAND... rather than
+// WRAPPER... env COMMAND.... The wrapper inherits the assignments and passes
+// them to the command, so POSIX launches behave the same. Windows has no env
+// binary, and the ConPTY runtime applies the prefix itself only when it leads
+// the argv; behind a wrapper the wrapper would exec `env`, which fails or, with
+// Git's env.exe on PATH, prints the environment instead of starting the agent.
+func WrapCommand(wrapper, argv []string) []string {
+	prefix, command := splitEnvPrefix(argv)
+	wrapped := make([]string, 0, len(prefix)+len(wrapper)+len(command))
+	wrapped = append(wrapped, prefix...)
+	wrapped = append(wrapped, wrapper...)
+	return append(wrapped, command...)
+}
+
+// splitEnvPrefix splits a leading `env NAME=VALUE ...` prefix from the command
+// it runs, by the rule the ConPTY runtime uses to apply it. A prefix with no
+// command after it is not split.
+func splitEnvPrefix(argv []string) (prefix, command []string) {
+	if len(argv) == 0 || filepath.Base(argv[0]) != "env" {
+		return nil, argv
+	}
+	i := 1
+	for i < len(argv) && strings.Contains(argv[i], "=") {
+		i++
+	}
+	if i >= len(argv) {
+		return nil, argv
+	}
+	return argv[:i], argv[i:]
+}
+
 func launchBinary(argv []string) (string, bool) {
+	argv = UnwrapProviderEnv(argv)
 	if len(argv) == 0 {
 		return "", false
 	}

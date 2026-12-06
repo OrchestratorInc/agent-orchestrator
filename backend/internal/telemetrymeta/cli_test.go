@@ -15,10 +15,9 @@ func TestIsRoutineInternalCLICommandNormalizesLegacyShapes(t *testing.T) {
 		"AO HOOKS",
 		"ao hooks claude-code post-tool-use",
 		"ao session get sess-123",
-		"ao session agent-switch ls sess-123",
-		"ao session handoff submit --switch switch-1",
 		"ao project ls",
 		"ao pty-host session-1",
+		"ao unreal-provider /tmp/config.json",
 	} {
 		if !IsRoutineInternalCLICommand(commandPath) {
 			t.Errorf("IsRoutineInternalCLICommand(%q) = false, want true", commandPath)
@@ -30,9 +29,7 @@ func TestCLIActorTypeKeepsKnownLegacyUserCommands(t *testing.T) {
 	for _, commandPath := range []string{
 		"ao agent ls",
 		"ao session claim-pr",
-		"ao session switch-agent",
-		"ao session agent-switch",
-		"ao session agent-switch ls",
+		"ao session interrupt",
 		"ao dev import-projects",
 		"ao project orchestration get",
 		"ao project orchestration set",
@@ -87,6 +84,15 @@ func TestCLIActorTypeKeepsConservativeFallback(t *testing.T) {
 	} {
 		if got := CLIActorType(tc.actorType, tc.commandPath); got != tc.want {
 			t.Errorf("CLIActorType(%q, %q) = %q, want %q", tc.actorType, tc.commandPath, got, tc.want)
+		}
+	}
+}
+
+func TestCLIActorTypeTreatsCloudAdviceAsAgentByDefault(t *testing.T) {
+	// Orchestrator agents run these (the orchestrator prompt), as they run ao report.
+	for _, commandPath := range []string{"ao cloud advise", "ao cloud suggest"} {
+		if got := CLIActorType("", commandPath); got != "agent" {
+			t.Errorf("CLIActorType(%q) = %q, want agent", commandPath, got)
 		}
 	}
 }

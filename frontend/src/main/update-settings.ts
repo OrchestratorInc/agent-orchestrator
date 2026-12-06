@@ -1,5 +1,13 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
+import type { UpdateErrorInfo } from "../shared/update-error-message";
+
+/** A refreshed target must be shown and explicitly confirmed before installation. */
+export type UpdateInstallResult = void | {
+	state: "confirmation-required";
+	version: string;
+	releaseNotes?: string;
+};
 
 export type UpdateChannel = "latest" | "nightly";
 
@@ -15,6 +23,8 @@ export interface UpdateSettings {
 	nightlyAck: boolean;
 	/** When set, the updater tracks the pr<N> prerelease channel instead of `channel`. Null = not pinned. */
 	feature: FeaturePin | null;
+	/** Internal fail-closed mirror of Developer Mode for macOS Nightly updates. */
+	macDifferentialUpdates?: boolean;
 }
 
 // Live state of an automatic or manual update check/download, streamed to the
@@ -29,6 +39,7 @@ export interface UpdateStatus {
 	percent?: number;
 	transferred?: number;
 	total?: number;
+	bytesPerSecond?: number;
 	message?: string;
 	/** Epoch ms when the updater most recently successfully checked the feed. */
 	checkedAt?: number;
@@ -56,7 +67,8 @@ export interface UpdateStatus {
 	 * "there is something to install" should read this instead of `state`.
 	 */
 	/** ready=false means native preparation is outstanding, including restored provenance. */
-	staged?: { version?: string; stagedAt: number; escalated: boolean; ready?: boolean };
+	/** releaseNotes are the staged build's own; the top-level field follows `version`. */
+	staged?: { version?: string; stagedAt: number; escalated: boolean; ready?: boolean; releaseNotes?: string };
 	// Present when automatic update checks have failed several times in a row
 	// with Chromium network-stack errors (net::ERR_*) — the app's network stack
 	// is wedged and restarting the app usually fixes it (#3526).
@@ -68,6 +80,11 @@ export interface UpdateStatus {
 	// rendering nothing at all.
 	checksFailing?: boolean;
 	checkError?: string;
+	// What `message` (on an error status) and `checkError` say, when the main
+	// process rewrote an updater failure. The renderer shows that sentence in the
+	// person's language and falls back to the English text (#5755).
+	errorInfo?: UpdateErrorInfo;
+	checkErrorInfo?: UpdateErrorInfo;
 	// Present only when state === "error" and the failure is a Chromium
 	// network-stack error (net::ERR_*). The renderer localizes restart guidance
 	// from this flag instead of receiving pre-built English prose (#3526).
@@ -77,7 +94,13 @@ export interface UpdateStatus {
 /** File holding the user's auto-update preferences under the ~/.ao state dir. */
 export const UPDATE_SETTINGS_FILE_NAME = "update-settings.json";
 
-const DEFAULTS: UpdateSettings = { enabled: false, channel: "latest", nightlyAck: false, feature: null };
+const DEFAULTS: UpdateSettings = {
+	enabled: false,
+	channel: "latest",
+	nightlyAck: false,
+	feature: null,
+	macDifferentialUpdates: false,
+};
 let settingsOperationQueue: Promise<void> = Promise.resolve();
 
 function coerceFeature(raw: unknown): FeaturePin | null {
@@ -96,7 +119,21 @@ function coerce(raw: unknown): UpdateSettings {
 		nightlyAck: o.nightlyAck === true,
 		// Legacy files with no `feature` key default to null (migration-safe).
 		feature: coerceFeature(o.feature),
+		macDifferentialUpdates: o.macDifferentialUpdates === true && (o.feature === null || coerceFeature(o.feature) !== null),
 	};
+}
+
+/** Enables differential transfer only inside the approved guarded rollout. */
+export function macDifferentialUpdatesEnabled(input: {
+	platform: NodeJS.Platform;
+	settings: Pick<UpdateSettings, "channel" | "feature" | "macDifferentialUpdates">;
+}): boolean {
+	return (
+		input.platform === "darwin" &&
+		input.settings.channel === "nightly" &&
+		input.settings.feature === null &&
+		input.settings.macDifferentialUpdates === true
+	);
 }
 
 async function readUpdateSettingsUnlocked(stateDir: string): Promise<UpdateSettings> {

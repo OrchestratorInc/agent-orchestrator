@@ -57,4 +57,30 @@ describe("launchCommand", () => {
 			expect.objectContaining({ windowsVerbatimArguments: true }),
 		);
 	});
+	it.each(["cmd.exe", "C:\\Windows\\System32\\CMD.EXE"])("preserves prequoted command strings for %s", async (command) => {
+		const child = childProcessDouble();
+		const spawnProcess = vi.fn(() => child);
+		const workspace = "C:\\work trees\\feature & fix";
+		const args = ["/d", "/s", "/v:off", "/k", `""C:\\Program Files\\Neovim\\bin\\nvim.exe" "${workspace}""`];
+		const result = launchCommand(command, args, workspace, {
+			spawnProcess,
+			platform: "win32",
+			settleMs: 0,
+		});
+		child.emit("spawn");
+		await result;
+		expect(spawnProcess).toHaveBeenCalledWith(
+			command,
+			args,
+			expect.objectContaining({ windowsVerbatimArguments: true }),
+		);
+	});
+});
+
+it("passes an explicit recovered shell environment to the terminal process", async () => {
+ const env = { PATH: "/login/bin", GH_TOKEN: "shell-test-token" };
+ const child = Object.assign(new EventEmitter(), { unref: vi.fn() });
+ const spawnProcess = vi.fn(() => { queueMicrotask(() => child.emit("exit", 0)); return child; });
+ await launchCommand("terminal", [], "/home/test", { env, spawnProcess: spawnProcess as unknown as typeof import("node:child_process").spawn });
+ expect(spawnProcess).toHaveBeenCalledWith("terminal", [], expect.objectContaining({ env }));
 });

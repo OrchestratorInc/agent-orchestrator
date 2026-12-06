@@ -1,4 +1,5 @@
 import { authHeaders, muxUrl, type ServerConfig } from "./config";
+import { space } from "./tokens";
 
 // Mirrors AO's mux-protocol.ts (the bits we use).
 export type SessionPatch = {
@@ -51,34 +52,37 @@ function utf8Encode(str: string): Uint8Array {
 
 // The Go daemon carries terminal payloads as base64 (Go base64.StdEncoding),
 // because raw PTY bytes aren't valid UTF-8 and can't ride in a JSON string.
-// These helpers avoid depending on atob/btoa (not guaranteed in Hermes).
+//
+// Decoding runs once per PTY frame, so it uses atob and a pre-sized Uint8Array -
+// the shape the desktop renderer already uses (frontend/src/renderer/lib/terminal-mux.ts).
+// The "atob isn't guaranteed in Hermes" caution this replaced was already moot:
+// pairingCode.ts calls atob on the live pair path. Encoding keeps the table below,
+// since it runs once per input event rather than once per frame. See #4876.
 const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-const B64_LOOKUP = (() => {
-	const t = new Int16Array(256).fill(-1);
-	for (let i = 0; i < B64.length; i++) t[B64.charCodeAt(i)] = i;
-	return t;
-})();
 
-function base64ToBytes(b64: string): Uint8Array {
-	let clean = "";
-	for (let i = 0; i < b64.length; i++) {
-		const ch = b64.charCodeAt(i);
-		if (ch < 256 && B64_LOOKUP[ch] !== -1) clean += b64[i];
+/**
+ * Decodes one base64 payload from the daemon.
+ *
+ * Returns empty instead of throwing: `handle` is called outside the JSON.parse
+ * guard in ws.onmessage, so a throw here would escape the socket callback. An
+ * unreadable frame is dropped, which is what that guard already does one level
+ * up. The daemon cannot send one - base64.StdEncoding is the only encode site
+ * for terminal output, and it cannot emit whitespace.
+ */
+export function base64ToBytes(b64: string): Uint8Array {
+	let binary: string;
+	try {
+		binary = atob(b64);
+	} catch {
+		return new Uint8Array(0);
 	}
-	const out: number[] = [];
-	for (let i = 0; i < clean.length; i += 4) {
-		const a = B64_LOOKUP[clean.charCodeAt(i)] ?? 0;
-		const b = B64_LOOKUP[clean.charCodeAt(i + 1)] ?? 0;
-		const c = i + 2 < clean.length ? (B64_LOOKUP[clean.charCodeAt(i + 2)] ?? 0) : -1;
-		const d = i + 3 < clean.length ? (B64_LOOKUP[clean.charCodeAt(i + 3)] ?? 0) : -1;
-		out.push((a << 2) | (b >> 4));
-		if (c !== -1) out.push(((b & 15) << 4) | (c >> 2));
-		if (d !== -1) out.push(((c & 3) << 6) | d);
-	}
-	return new Uint8Array(out);
+	const bytes = new Uint8Array(binary.length);
+	for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+	return bytes;
 }
 
-function bytesToBase64(bytes: Uint8Array): string {
+/** Encodes one input event for the daemon, which decodes it with Go's StdEncoding. */
+export function bytesToBase64(bytes: Uint8Array): string {
 	let out = "";
 	for (let i = 0; i < bytes.length; i += 3) {
 		const a = bytes[i];
@@ -104,10 +108,12 @@ export class MuxClient {
 	private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 	private pingTimer: ReturnType<typeof setInterval> | null = null;
 	private backoff = 1000;
-	// Terminals we want open, so we can re-open them after a reconnect. Maps the
-	// session id -> its projectId so the re-open carries projectId too (the server
-	// may need it to locate the right session across projects).
-	private openTerminals = new Map<string, string | undefined>();
+	// Terminals we want open, so we can re-open them after a reconnect. Keeps the
+	// projectId (the server may need it to locate the right session across
+	// projects) and the last grid this client asked for: the daemon sizes a
+	// fresh attach from the open frame, and anything sent before the socket is
+	// open is dropped, so a resize sent meanwhile would never arrive.
+	private openTerminals = new Map<string, { projectId?: string; cols?: number; rows?: number }>();
 	private subscribed = false;
 
 	constructor(cfg: ServerConfig, handlers: Handlers) {
@@ -145,10 +151,9 @@ export class MuxClient {
 			this.backoff = 1000;
 			this.handlers.onStatus?.("open");
 			if (this.subscribed) this.send({ ch: "subscribe", topics: ["sessions", "notifications"] });
-			// Re-open any terminals that were active before a reconnect (with projectId).
-			for (const [id, projectId] of this.openTerminals) {
-				this.send({ ch: "terminal", id, type: "open", projectId, role: "secondary" });
-			}
+			// Open every terminal wanted on this socket: ones asked for while it
+			// was still connecting, and ones active before a reconnect.
+			for (const [id, wanted] of this.openTerminals) this.sendOpen(id, wanted);
 			this.pingTimer = setInterval(() => {
 				this.send({ ch: "system", type: "ping" });
 			}, 20000);
@@ -254,13 +259,19 @@ export class MuxClient {
 		this.send({ ch: "subscribe", topics: ["sessions", "notifications"] });
 	}
 
-	openTerminal(id: string, projectId?: string) {
-		this.openTerminals.set(id, projectId);
+	/** Opens a terminal, now or as soon as the socket is open, at `size` when known. */
+	openTerminal(id: string, projectId?: string, size?: { cols: number; rows: number }) {
+		const wanted = { projectId, cols: size?.cols, rows: size?.rows };
+		this.openTerminals.set(id, wanted);
+		this.sendOpen(id, wanted);
+	}
+
+	private sendOpen(id: string, { projectId, cols, rows }: { projectId?: string; cols?: number; rows?: number }) {
 		// The phone is always a follower: it announces role "secondary" so a
 		// co-attached desktop drives the shared PTY grid (and the phone renders that
 		// grid scaled). When the phone is the only client the daemon falls back to
-		// its size, so "secondary" is safe even solo.
-		this.send({ ch: "terminal", id, type: "open", projectId, role: "secondary" });
+		// its size, so "secondary" is safe even solo, given the size travels here.
+		this.send({ ch: "terminal", id, type: "open", projectId, role: "secondary", cols, rows });
 	}
 
 	sendInput(id: string, data: string, projectId?: string) {
@@ -269,6 +280,9 @@ export class MuxClient {
 	}
 
 	resize(id: string, cols: number, rows: number, projectId?: string) {
+		// Remembered for the next open: a reconnect re-attaches at this size.
+		const wanted = this.openTerminals.get(id);
+		if (wanted) this.openTerminals.set(id, { ...wanted, cols, rows });
 		this.send({ ch: "terminal", id, type: "resize", cols, rows, projectId });
 	}
 

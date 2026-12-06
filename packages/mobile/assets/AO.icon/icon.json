@@ -1,68 +1,78 @@
 {
-  "fill": {
-    "solid": "extended-srgb:0.03922,0.04314,0.05098,1.00000"
+  "fill" : {
+    "linear-gradient" : [
+      "srgb:0.10000,0.09800,0.09800,1.00000",
+      "srgb:0.01000,0.01000,0.01000,1.00000"
+    ],
+    "orientation" : {
+      "start" : {
+        "x" : 0.3,
+        "y" : 0
+      },
+      "stop" : {
+        "x" : 0.6,
+        "y" : 1
+      }
+    }
   },
-  "groups": [
+  "groups" : [
     {
-      "layers": [
+      "layers" : [
         {
-          "image-name": "creature.png",
-          "name": "Creature"
+          "glass" : true,
+          "image-name" : "ruto.svg",
+          "name" : "Ruto",
+          "position" : {
+            "scale" : 1.258,
+            "translation-in-points" : [
+              1,
+              1
+            ]
+          }
         }
       ],
-      "shadow": {
-        "kind": "neutral",
-        "opacity": 0.5
+      "name" : "Ruto",
+      "shadow" : {
+        "kind" : "layer-color",
+        "opacity" : 0.5
       },
-      "specular": true,
-      "translucency": {
-        "enabled": false,
-        "value": 0.5
+      "specular" : true,
+      "translucency" : {
+        "enabled" : false,
+        "value" : 0.5
       }
     },
     {
-      "layers": [
+      "layers" : [
         {
-          "image-name": "wand.png",
-          "name": "Wand"
+          "glass" : true,
+          "image-name" : "baton.svg",
+          "name" : "Baton",
+          "position" : {
+            "scale" : 1.258,
+            "translation-in-points" : [
+              1,
+              1
+            ]
+          }
         }
       ],
-      "shadow": {
-        "kind": "neutral",
-        "opacity": 0.35
+      "name" : "Baton",
+      "shadow" : {
+        "kind" : "neutral",
+        "opacity" : 0.5
       },
-      "specular": true,
-      "translucency": {
-        "enabled": true,
-        "value": 0.5
-      }
-    },
-    {
-      "blend-mode": "plus-lighter",
-      "layers": [
-        {
-          "image-name": "tip-glow.png",
-          "name": "Wand tip glow"
-        }
-      ],
-      "shadow": {
-        "kind": "none",
-        "opacity": 0.0
-      },
-      "specular": false,
-      "translucency": {
-        "enabled": false,
-        "value": 0.5
+      "specular" : true,
+      "translucency" : {
+        "enabled" : false,
+        "value" : 0.5
       }
     }
   ],
-  "supported-platforms": {
-    "circles": [
+  "supported-platforms" : {
+    "circles" : [
       "watchOS"
     ],
-    "squares": [
-      "iOS",
-      "macOS"
-    ]
+    "squares" : "shared"
   }
 }

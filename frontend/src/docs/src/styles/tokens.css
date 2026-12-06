@@ -1,0 +1,151 @@
+/* The desktop app's default dark palette (Orchestrate), copied from
+   frontend/src/styles/tokens.css so the docs read as part of the app. When
+   the app's palette changes, copy the new values here. */
+:root {
+  color-scheme: dark;
+
+  --background: oklch(0.222 0.002 75);
+  --foreground: oklch(0.970 0.002 85);
+  --card: oklch(0.260 0.002 75);
+  --card-foreground: oklch(0.970 0.002 85);
+  --popover: oklch(0.308 0.002 75);
+  --popover-foreground: oklch(0.970 0.002 85);
+  --primary: oklch(0.905 0.002 85);
+  --primary-foreground: oklch(0.222 0.002 75);
+  --secondary: oklch(0.303 0.002 75);
+  --secondary-foreground: oklch(0.970 0.002 85);
+  --muted: oklch(0.303 0.002 75);
+  --muted-foreground: oklch(0.730 0.003 80);
+  --accent: oklch(0.303 0.002 75);
+  --accent-foreground: oklch(0.970 0.002 85);
+  --destructive: #fb4934;
+  --destructive-foreground: #ffffff;
+  --border: oklch(1 0 0 / 7%);
+  --input: oklch(1 0 0 / 4%);
+  --ring: oklch(0.620 0.002 75);
+  --chart-1: oklch(0.84 0 0);
+  --chart-2: oklch(0.6 0 0);
+  --chart-3: oklch(0.48 0 0);
+  --chart-4: oklch(0.4 0 0);
+  --chart-5: oklch(0.29 0 0);
+  --sidebar: oklch(0.192 0.002 75);
+  --sidebar-background: var(--sidebar);
+  --sidebar-foreground: oklch(0.970 0.002 85);
+  --sidebar-primary: oklch(0.905 0.002 85);
+  --sidebar-primary-foreground: oklch(0.222 0.002 75);
+  --sidebar-accent: oklch(0.303 0.002 75);
+  --sidebar-accent-foreground: oklch(0.970 0.002 85);
+  --sidebar-border: var(--border);
+  --sidebar-ring: oklch(0.62 0 0);
+
+  /* Brand blue and its text shade, and the status colors. */
+  --color-brand-logo: #338ad3;
+  --color-brand-logo-text: #66a4de;
+  --color-text-markdown-link: var(--color-brand-logo-text);
+  --color-text-markdown-link-hover: #88b8e5;
+  --color-status-working: #60a5fa;
+  --color-status-in-review: #f59e0b;
+  --color-status-ready: #4ade80;
+
+  /* Interactive overlays. */
+  --color-interactive-hover: color-mix(in oklch, var(--foreground) 4%, transparent);
+  --color-interactive-active: color-mix(in oklch, var(--foreground) 7%, transparent);
+
+  /* Corners and control heights (Interface v2 on macOS). */
+  --radius: 0.625rem;
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-control: 10px;
+  --radius-overlay-row: var(--radius-md);
+  --radius-overlay: calc(var(--radius-overlay-row) + 5px);
+  --radius-dialog: 14px;
+  --size-control-md: 28px;
+  --size-control-form: 32px;
+  --shadow-popover: 0 4px 12px -4px oklch(0 0 0 / 14%);
+}
+
+@theme {
+  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-serif: Georgia, "Times New Roman", Times, serif;
+  --font-mono: ui-monospace, monospace;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-background: var(--sidebar-background);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+}
+
+@layer base {
+  html,
+  body {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+
+  html::-webkit-scrollbar,
+  body::-webkit-scrollbar {
+    display: none;
+  }
+
+  body {
+    font-family: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    letter-spacing: -0.5px;
+    background: var(--background);
+    color: var(--foreground);
+  }
+
+  code,
+  pre,
+  kbd,
+  samp,
+  .font-mono,
+  .font-serif {
+    letter-spacing: normal;
+  }
+
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]) {
+    cursor: pointer;
+  }
+
+  button,
+  [role="button"] {
+    user-select: none;
+    -webkit-user-select: none;
+  }
+}
+
+@utility scrollbar-hide {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}

@@ -1,31 +1,62 @@
 import type { ProjectSource } from "@aoagents/product-ui";
 import { useNavigate } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
-import { AlertTriangle, Folder, Folders, FolderOpen, GitFork, Smartphone, Star } from "lucide-react";
+import { AlertTriangle, Cloud, Folder, Folders, FolderOpen, GitFork, MessageSquarePlus, Star } from "@/components/app-icons";
 import { useMemo, useState, type ReactNode } from "react";
+import { useCloudGate } from "../hooks/useCloudGate";
 import { useSystemRequirementsGate } from "../hooks/useSystemRequirementsGate";
 import { useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
 import { aoBridge } from "../lib/bridge";
+import { formatTimeCompact } from "../lib/format-time";
 import { getProjectLastOpenedAt } from "../lib/project-history";
+import { recordManualWorkerOpen } from "../lib/session-management-telemetry";
 import { usesPreviewWorkspaceData } from "../lib/preview-mode";
 import { useShell } from "../lib/shell-context";
+import { cn } from "../lib/utils";
 import { useUiStore } from "../stores/ui-store";
-import type { WorkspaceSummary } from "../types/workspace";
-import { BoardWelcome } from "./BoardEmptyStates";
+import {
+	STANDALONE_PROJECT_KIND,
+	STANDALONE_WORKSPACE_ID,
+	type WorkspaceSummary,
+} from "../types/workspace";
 import { CreateProjectFlow } from "./CreateProjectFlow";
 import { DaemonStartupLoader } from "./DaemonStartupLoader";
-import { GitHubOnboardingNotice } from "./GitHubOnboardingNotice";
-import { TopbarButton } from "./TopbarButton";
+import { NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "./NavRowHighlight";
+import { dragStyle } from "./PageTopbar";
 import { Badge } from "./ui/badge";
+import { Button } from "./ui/button";
+import { Pressable } from "./ui/pressable";
+import { useEdgeFadeRef } from "../hooks/useEdgeFade";
+import { ReengageNudge } from "./nudges/Nudges";
 
+/**
+ * Home landing layout contracts (do not regress without explicit design sign-off):
+ * - One centered column (`max-w-[640px]`); no upward translate hack.
+ * - "Star us" is a quiet text link with dashed underline on hover — NOT a
+ *   filled button / accent pill / bordered card.
+ * - Primary actions are always a 2×2 grid. The fourth cell is the
+ *   standalone-agent action, or New cloud project when Developer Mode and
+ *   Cloud are both enabled (standalone stays reachable from the sidebar's
+ *   Scratchpad "+"). Never add a fifth row. Connect Mobile is settings-only.
+ * - Recent rows use shared {@link NavRowHighlight} (same as sidebar), not a
+ *   flat `hover:bg-interactive-hover` wash.
+ * - One heading ({@link HOME_SECTION_TITLE_CLASS}) above the grid: Get started
+ *   with no projects, otherwise Jump back right in. Recent-project rows sit
+ *   under the grid with no heading of their own; each is one compact line
+ *   (name and time, no path). The Scratchpad (standalone agents) is not a
+ *   project: it never appears in the recent rows or counts toward the
+ *   heading — the grid's standalone action and the sidebar own it.
+ */
 const GITHUB_REPOSITORY_URL = "https://github.com/Untrivial-ai/agent-orchestrator";
 const RECENT_PROJECT_LIMIT = 3;
 const HOME_BUTTON_CLASS =
-	"flex w-full items-center gap-3 rounded-welcome-panel bg-[var(--color-bg-import-card)] px-4 py-3 text-left hover:bg-interactive-hover hover:text-foreground active:bg-interactive-hover active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60";
+	"flex w-full items-center gap-3 rounded-lg bg-card px-4 py-3 transition-[background-color] duration-fast ease-out hover:bg-accent hover:text-foreground";
 const HOME_ICON_SLOT_CLASS =
-	"grid size-8 shrink-0 place-items-center text-[var(--color-text-import-muted)] [&_svg]:size-4";
+	"grid size-8 shrink-0 place-items-center text-muted-foreground [&_svg]:size-4";
 const HOME_PROJECT_ICON_CLASS =
-	"grid size-8 shrink-0 place-items-center rounded-lg text-foreground/65 [&_svg]:size-4";
+	"grid size-8 shrink-0 place-items-center rounded-lg text-muted-foreground [&_svg]:size-4";
+const HOME_SECTION_TITLE_CLASS =
+	"text-base font-medium tracking-tight text-foreground";
 
 function latestProjectTimestamp(project: WorkspaceSummary): string {
 	return [
@@ -37,13 +68,11 @@ function latestProjectTimestamp(project: WorkspaceSummary): string {
 		.at(-1) ?? "";
 }
 
-function relativeProjectTime(timestamp: string | undefined, emptyLabel: string, justNowLabel: string): string {
+// Relative times must follow the app language (i18n catalogs), not the OS locale —
+// formatTimeCompact routes through appI18n like every other time surface.
+function relativeProjectTime(timestamp: string | undefined, emptyLabel: string): string {
 	if (!timestamp) return emptyLabel;
-	const elapsedMinutes = Math.floor((Date.now() - new Date(timestamp).getTime()) / 60_000);
-	if (!Number.isFinite(elapsedMinutes) || elapsedMinutes < 1) return justNowLabel;
-	const unit: Intl.RelativeTimeFormatUnit = elapsedMinutes < 60 ? "minute" : elapsedMinutes < 1_440 ? "hour" : "day";
-	const amount = unit === "minute" ? elapsedMinutes : unit === "hour" ? Math.floor(elapsedMinutes / 60) : Math.floor(elapsedMinutes / 1_440);
-	return new Intl.RelativeTimeFormat(undefined, { numeric: "always" }).format(-amount, unit);
+	return formatTimeCompact(timestamp);
 }
 
 function sortProjectsByActivity(projects: WorkspaceSummary[]): WorkspaceSummary[] {
@@ -52,76 +81,95 @@ function sortProjectsByActivity(projects: WorkspaceSummary[]): WorkspaceSummary[
 		.sort((left, right) => latestProjectTimestamp(right).localeCompare(latestProjectTimestamp(left)));
 }
 
-function ProjectRow({ project, onClick, emptyTimeLabel, justNowLabel }: { project: WorkspaceSummary; onClick: () => void; emptyTimeLabel: string; justNowLabel: string }) {
+function ProjectRow({ project, onClick, emptyTimeLabel }: { project: WorkspaceSummary; onClick: () => void; emptyTimeLabel: string }) {
 	const { t } = useTranslation();
 	const lastOpenedAt = getProjectLastOpenedAt(project.id);
 	const latestProjectFact = latestProjectTimestamp(project) || lastOpenedAt;
 
 	return (
-		<button
-			className="group flex w-full items-center gap-3 rounded-welcome-panel px-4 py-3 text-left text-foreground/75 hover:bg-interactive-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+		<Pressable
+			// Host must use NAV_ROW_HIGHLIGHT_HOST_CLASS — pill owns the fill.
+			className={cn(
+				"flex w-full items-center gap-3 rounded-lg px-4 py-1 text-muted-foreground",
+				NAV_ROW_HIGHLIGHT_HOST_CLASS,
+			)}
 			onClick={onClick}
-			type="button"
 		>
-			<span className={HOME_PROJECT_ICON_CLASS} aria-hidden="true">
-				{project.folderMissing ? <AlertTriangle strokeWidth={1.8} className="text-warning" /> : <Folder strokeWidth={1.8} />}
+			<NavRowHighlight className="bg-card" />
+			<span className={cn(HOME_PROJECT_ICON_CLASS, "relative z-[1]")} aria-hidden="true">
+				{project.folderMissing ? <AlertTriangle className="text-warning" /> : <Folder />}
 			</span>
-			<span className="min-w-0 text-[14px] leading-5">
+			<span className="relative z-[1] min-w-0 text-sm leading-5">
 				<span className="flex items-center gap-1.5">
-					<span className="block truncate font-medium text-[var(--color-text-import-title)]">{project.name}</span>
+					<span className="block truncate font-medium text-foreground">{project.name}</span>
 					{project.folderMissing ? (
 						<Badge variant="warning" className="h-4 shrink-0 px-1.5 text-2xs">{t("home.folderMissing")}</Badge>
 					) : null}
 				</span>
-				<span className="block truncate text-[13px] text-muted-foreground">{project.path}</span>
 			</span>
-			<span className="ml-auto shrink-0 text-right text-[13px] text-muted-foreground">
-				{relativeProjectTime(latestProjectFact, emptyTimeLabel, justNowLabel)}
+			<span className="relative z-[1] ml-auto shrink-0 text-right text-caption tabular-nums text-muted-foreground">
+				{relativeProjectTime(latestProjectFact, emptyTimeLabel)}
 			</span>
-		</button>
+		</Pressable>
 	);
 }
 
 function HomeActionCard({
-	ariaLabel,
 	disabled,
 	icon,
 	label,
 	onClick,
 }: {
-	ariaLabel: string;
 	disabled?: boolean;
 	icon: ReactNode;
 	label: string;
 	onClick?: () => void;
 }) {
 	return (
-		<button
-			aria-label={ariaLabel}
-			className={`${HOME_BUTTON_CLASS} disabled:pointer-events-none disabled:opacity-50`}
+		<Pressable
+			className={cn(HOME_BUTTON_CLASS, "disabled:pointer-events-none disabled:opacity-50")}
 			disabled={disabled}
 			onClick={onClick}
-			type="button"
 		>
-			<span className={HOME_ICON_SLOT_CLASS}>
+			<span className={HOME_ICON_SLOT_CLASS} aria-hidden="true">
 				{icon}
 			</span>
-			<span className="min-w-0 text-[14px] font-medium leading-5 text-[var(--color-text-import-title)]">{label}</span>
-		</button>
+			<span className="min-w-0 text-sm font-medium leading-5 text-foreground">{label}</span>
+		</Pressable>
 	);
 }
 
 export function HomePage() {
+	return (
+		<div className="relative flex h-full min-h-0 flex-col">
+			{/* The welcome page has no header. On macOS an invisible strip keeps
+			    the top edge draggable without moving the content. */}
+			{dragStyle ? <div aria-hidden="true" className="absolute inset-x-0 top-0 z-chrome h-toolbar" style={dragStyle} /> : null}
+			<HomePageContent />
+		</div>
+	);
+}
+
+function HomePageContent() {
+	const fadeRef = useEdgeFadeRef<HTMLDivElement>();
 	const navigate = useNavigate();
 	const { t } = useTranslation();
-	const openGlobalSettings = useUiStore((state) => state.openGlobalSettings);
+	const requestNewTask = useUiStore((state) => state.requestNewTask);
 	const { cloneProject, createProject, daemonStatus, initializeProjectRepository, workspaceStartupState } =
 		useShell();
 	const { blocked: requirementsBlocked } = useSystemRequirementsGate();
+	const { cloudEnabled } = useCloudGate();
 	const workspaceQuery = useWorkspaceQuery();
-	const [sourceSignal, setSourceSignal] = useState<{ source: ProjectSource; nonce: number } | null>(null);
+	const [sourceSignal, setSourceSignal] = useState<{ source: ProjectSource | "cloud"; nonce: number } | null>(null);
 	const projects = workspaceQuery.data ?? [];
-	const recentProjects = useMemo(() => sortProjectsByActivity(projects).slice(0, RECENT_PROJECT_LIMIT), [projects]);
+	const recentProjects = useMemo(
+		() =>
+			sortProjectsByActivity(projects.filter((project) => project.kind !== STANDALONE_PROJECT_KIND && !project.standaloneAgent)).slice(
+				0,
+				RECENT_PROJECT_LIMIT,
+			),
+		[projects],
+	);
 
 	const isDaemonReady = usesPreviewWorkspaceData || daemonStatus.state === "ready";
 	const daemonHasFailed = Boolean(daemonStatus.code);
@@ -131,10 +179,9 @@ export function HomePage() {
 			workspaceStartupState === "loading" ||
 			(!workspaceQuery.isSuccess && !workspaceQuery.isError) ||
 			requirementsBlocked);
-
 	if (showStartup) return <DaemonStartupLoader />;
 
-	const requestSource = (source: ProjectSource) => {
+	const requestSource = (source: ProjectSource | "cloud") => {
 		setSourceSignal({ source, nonce: Date.now() });
 	};
 
@@ -148,73 +195,89 @@ export function HomePage() {
 
 	if (workspaceStartupState === "error" || workspaceQuery.isError) {
 		return (
-			<div className="flex min-h-full items-center justify-center px-6 py-16">
+			<div className="flex min-h-0 flex-1 items-center justify-center px-6 py-16">
 				<p className="text-center text-xs text-passive">{t("shell.couldNotLoadProjects")}</p>
 			</div>
 		);
 	}
 
-	if (projects.length === 0) return <BoardWelcome />;
-
 	return (
-		<div className="flex min-h-full items-center justify-center px-6 py-16">
-			<div className="w-full max-w-[640px] -translate-y-3">
+		<div ref={fadeRef} className="edge-fade [--edge-fade-end-size:0px] relative flex min-h-0 flex-1 items-center justify-center overflow-y-auto px-6 py-16">
+			<div className="w-full max-w-[640px]">
 				<div className="space-y-6">
-					<div className="flex items-center justify-between gap-4 px-3">
-						<h1 className="text-[17px] font-medium tracking-[-0.01em] text-foreground/80">{t("home.jumpBack")}</h1>
-						<TopbarButton
+					<section className="space-y-3 px-3">
+						<div className="flex items-baseline justify-between gap-4">
+							<h1 className={HOME_SECTION_TITLE_CLASS}>{recentProjects.length === 0 ? t("home.getStarted") : t("home.jumpBack")}</h1>
+							{/* Quiet text link — not filled button / accent. Dashed underline only on hover. */}
+							<Button
+								className="gap-1.5 rounded-none border-0 border-b border-dashed border-transparent pb-px text-sm text-muted-foreground no-underline hover:border-current"
+								onClick={() => void aoBridge.app.openExternal(GITHUB_REPOSITORY_URL)}
+								type="button"
+								variant="link"
+							>
+								<Star className="size-3.5" aria-hidden="true" />
+								{t("home.starUs")}
+							</Button>
+						</div>
 
-							className="shrink-0 font-mono text-[15px] tracking-[0.03em] transition-[transform,filter,background,color,border-color] duration-150 ease-out active:scale-[0.96] motion-reduce:transform-none"
-							onClick={() => void aoBridge.app.openExternal(GITHUB_REPOSITORY_URL)}
-
-							variant="accent"
-						>
-							<Star className="size-4" strokeWidth={1.8} aria-hidden="true" />
-							{t("home.starUs")}
-						</TopbarButton>
-					</div>
-
-					<div className="grid grid-cols-2 gap-3 px-3">
-						<HomeActionCard
-							ariaLabel={t("createProject.cloneFromGit")}
-							icon={<GitFork className="size-4" aria-hidden="true" />}
-							label={t("createProject.cloneFromGit")}
-							onClick={() => requestSource("clone")}
-						/>
-						<HomeActionCard
-							ariaLabel={t("createProject.openLocal")}
-							icon={<FolderOpen className="size-4" aria-hidden="true" />}
-							label={t("createProject.openLocal")}
-							onClick={() => requestSource("local")}
-						/>
-						<HomeActionCard
-							ariaLabel={t("createProject.addWorkspace")}
-							icon={<Folders className="size-4" aria-hidden="true" />}
-							label={t("createProject.addWorkspace")}
-							onClick={() => requestSource("workspace")}
-						/>
-						<HomeActionCard
-							ariaLabel={t("settings.connectMobile")}
-							icon={<Smartphone aria-hidden="true" />}
-							label={t("settings.connectMobile")}
-							onClick={() => openGlobalSettings("mobile")}
-						/>
-					</div>
-
-					<div className="-mt-3 space-y-1 px-3">
-						<h2 className="text-[17px] font-medium tracking-[-0.01em] text-foreground/80">{t("home.recentProjects")}</h2>
-						{recentProjects.map((project) => (
-							<ProjectRow
-								key={project.id}
-								project={project}
-								onClick={() => openProject(project.id)}
-								emptyTimeLabel={t("home.never")}
-								justNowLabel={t("time.justNow")}
+						<div className="grid grid-cols-2 gap-3">
+							<HomeActionCard
+								icon={<GitFork />}
+								label={t("createProject.cloneFromGit")}
+								onClick={() => requestSource("clone")}
 							/>
-						))}
-					</div>
+							<HomeActionCard
+								icon={<FolderOpen />}
+								label={t("createProject.openLocal")}
+								onClick={() => requestSource("local")}
+							/>
+							<HomeActionCard
+								icon={<Folders />}
+								label={t("createProject.addWorkspace")}
+								onClick={() => requestSource("workspace")}
+							/>
+							{/* Cloud is on for everyone a control plane is configured for. */}
+							{cloudEnabled ? (
+								<HomeActionCard
+									icon={<Cloud />}
+									label={t("createProject.cloudTitle")}
+									onClick={() => requestSource("cloud")}
+								/>
+							) : (
+								<HomeActionCard
+									icon={<MessageSquarePlus />}
+									label={t("home.newStandaloneAgent")}
+									onClick={() => requestNewTask(STANDALONE_WORKSPACE_ID)}
+								/>
+							)}
+						</div>
 
-					<GitHubOnboardingNotice />
+						<ReengageNudge />
+
+						{/* Same section as the grid so the gap matches the grid's gap-3. */}
+						{recentProjects.length > 0 && (
+							<div>
+								{recentProjects.map((project) => (
+									<ProjectRow
+										key={project.id}
+										project={project}
+										onClick={() => {
+										if (project.kind === STANDALONE_PROJECT_KIND) {
+											const session = project.sessions.find((candidate) => candidate.kind === "worker");
+											if (session) recordManualWorkerOpen(session.id);
+											session
+												? void navigate({ to: "/sessions/$sessionId", params: { sessionId: session.id } })
+												: requestNewTask(STANDALONE_WORKSPACE_ID);
+											return;
+										}
+										openProject(project.id);
+									}}
+										emptyTimeLabel={t("home.never")}
+									/>
+								))}
+							</div>
+						)}
+					</section>
 				</div>
 
 				<CreateProjectFlow
@@ -223,6 +286,7 @@ export function HomePage() {
 					mode="choose"
 					onCloneProject={cloneProject}
 					onCreateProject={createProject}
+					onCreateStandaloneAgent={() => requestNewTask(STANDALONE_WORKSPACE_ID)}
 					onInitializeProject={initializeProjectRepository}
 					onOpenExistingProject={openExistingProject}
 					sourceSignal={sourceSignal}

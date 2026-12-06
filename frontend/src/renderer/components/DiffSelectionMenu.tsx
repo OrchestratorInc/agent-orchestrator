@@ -11,6 +11,7 @@ import {
 	DropdownMenuTrigger,
 } from "./ui/dropdown-menu";
 import { Input } from "./ui/input";
+import { Pressable } from "./ui/pressable";
 
 export type DiffSelectionMenuProps = {
 	sessionId: string;
@@ -23,6 +24,9 @@ export type DiffSelectionMenuProps = {
 	/** Viewport coordinates for the fixed, cursor-positioned trigger. */
 	position: { x: number; y: number };
 	onOpenChange: (open: boolean) => void;
+	scope?: string;
+	workspaceVersion?: string;
+	fileFingerprint?: string;
 };
 
 type Mode = "actions" | "input";
@@ -39,6 +43,9 @@ export function DiffSelectionMenu({
 	open,
 	position,
 	onOpenChange,
+	scope,
+	workspaceVersion,
+	fileFingerprint,
 }: DiffSelectionMenuProps) {
 	const { t } = useTranslation();
 	const [mode, setMode] = useState<Mode>("actions");
@@ -94,11 +101,11 @@ export function DiffSelectionMenu({
 			clearSentTimer();
 			setStatus("sending");
 			setErrorMessage("");
-			const message = formatDiffSelectionMessage({ instruction, filePath, lines });
+			const message = formatDiffSelectionMessage({ instruction, filePath, lines, scope, workspaceVersion, fileFingerprint });
 			try {
 				const { error } = await apiClient.POST("/api/v1/sessions/{sessionId}/send", {
 					params: { path: { sessionId } },
-					body: { message },
+					body: { message, userAuthored: true },
 				});
 				if (openGeneration !== openGenerationRef.current) return;
 				if (error) {
@@ -117,7 +124,7 @@ export function DiffSelectionMenu({
 				setErrorMessage(apiErrorMessage(thrown, t("diffSelection.error.send")));
 			}
 		},
-		[clearSentTimer, filePath, lines, onOpenChange, sessionId, t],
+		[clearSentTimer, fileFingerprint, filePath, lines, onOpenChange, scope, sessionId, t, workspaceVersion],
 	);
 
 	const handleCopy = useCallback(() => {
@@ -164,7 +171,7 @@ export function DiffSelectionMenu({
 	return (
 		<DropdownMenu modal={false} open={open} onOpenChange={onOpenChange}>
 			<DropdownMenuTrigger asChild>
-				<button
+				<Pressable
 					aria-hidden="true"
 					style={{
 						border: 0,
@@ -178,7 +185,6 @@ export function DiffSelectionMenu({
 						width: 0,
 					}}
 					tabIndex={-1}
-					type="button"
 				/>
 			</DropdownMenuTrigger>
 			<DropdownMenuContent

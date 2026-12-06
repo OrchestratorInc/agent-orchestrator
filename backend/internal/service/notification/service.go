@@ -3,9 +3,14 @@ package notification
 import (
 	"context"
 	"encoding/base64"
-	"errors"
+	"log/slog"
 	"strings"
+	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
+	"github.com/google/uuid"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
@@ -20,17 +25,57 @@ const (
 
 // Manager reads stored notifications for REST controllers.
 type Manager struct {
-	store Store
+	store         Store
+	publisher     Publisher
+	barrier       sync.Locker
+	logger        *slog.Logger
+	newClearID    func() string
+	clearEpoch    string
+	clearSequence int64
+}
+
+// Publisher sends notification changes to live dashboard subscribers.
+type Publisher interface {
+	Publish(ctx context.Context, event domain.NotificationEvent) error
+}
+
+// ClearResult describes one completed notification-history clear.
+type ClearResult struct {
+	ClearedCount  int64
+	ClearID       string
+	ClearEpoch    string
+	ClearSequence int64
 }
 
 // Deps configures a Manager.
 type Deps struct {
-	Store Store
+	Store      Store
+	Publisher  Publisher
+	Barrier    sync.Locker
+	Logger     *slog.Logger
+	NewClearID func() string
+	ClearEpoch string
 }
 
-// New constructs a read-only notification Manager.
+// New constructs a notification Manager.
 func New(d Deps) *Manager {
-	return &Manager{store: d.Store}
+	m := &Manager{
+		store: d.Store, publisher: d.Publisher, barrier: d.Barrier,
+		logger: d.Logger, newClearID: d.NewClearID, clearEpoch: d.ClearEpoch,
+	}
+	if m.barrier == nil {
+		m.barrier = &sync.Mutex{}
+	}
+	if m.logger == nil {
+		m.logger = slog.New(slog.DiscardHandler)
+	}
+	if m.newClearID == nil {
+		m.newClearID = func() string { return "ntf_clear_" + uuid.NewString() }
+	}
+	if m.clearEpoch == "" {
+		m.clearEpoch = "ntf_clear_epoch_" + uuid.NewString()
+	}
+	return m
 }
 
 // List returns one stable newest-first page of notification history.
@@ -88,6 +133,8 @@ func (m *Manager) MarkRead(ctx context.Context, id string) (Notification, bool, 
 	if id == "" {
 		return Notification{}, false, apierr.Invalid("INVALID_NOTIFICATION_ID", "Notification id is required", nil)
 	}
+	m.barrier.Lock()
+	defer m.barrier.Unlock()
 	row, ok, err := m.store.MarkNotificationRead(ctx, id)
 	if err != nil {
 		return Notification{}, false, err
@@ -95,6 +142,7 @@ func (m *Manager) MarkRead(ctx context.Context, id string) (Notification, bool, 
 	if !ok {
 		return Notification{}, false, apierr.NotFound("NOTIFICATION_NOT_FOUND", "Unknown unread notification")
 	}
+	m.publishReadChanged(ctx)
 	return notificationFromRecord(row), true, nil
 }
 
@@ -107,10 +155,87 @@ func (m *Manager) MarkAllRead(ctx context.Context, ids []string) (int64, error) 
 	if m == nil || m.store == nil {
 		return 0, errors.New("notification: store is required")
 	}
+	m.barrier.Lock()
+	defer m.barrier.Unlock()
+	var updated int64
+	var err error
 	if len(ids) == 0 {
-		return m.store.MarkAllNotificationsRead(ctx)
+		updated, err = m.store.MarkAllNotificationsRead(ctx)
+	} else {
+		updated, err = m.store.MarkNotificationsRead(ctx, ids)
 	}
-	return m.store.MarkNotificationsRead(ctx, ids)
+	// Selected-ID writes can commit a prefix before returning an error.
+	if updated > 0 {
+		m.publishReadChanged(ctx)
+	}
+	return updated, err
+}
+
+func (m *Manager) publishReadChanged(ctx context.Context) {
+	if m.publisher != nil {
+		if err := m.publisher.Publish(ctx, domain.NotificationEvent{Kind: domain.NotificationReadChanged}); err != nil {
+			m.logger.WarnContext(ctx, "notification read event publish failed", "error", err)
+		}
+	}
+}
+
+// Delete removes one notification without changing its session or PR state.
+func (m *Manager) Delete(ctx context.Context, id string) (Notification, error) {
+	if m == nil || m.store == nil {
+		return Notification{}, errors.New("notification: store is required")
+	}
+	if id == "" {
+		return Notification{}, apierr.Invalid("INVALID_NOTIFICATION_ID", "Notification id is required", nil)
+	}
+	m.barrier.Lock()
+	defer m.barrier.Unlock()
+	row, ok, err := m.store.DeleteNotification(ctx, id)
+	if err != nil {
+		return Notification{}, err
+	}
+	if !ok {
+		return Notification{}, apierr.NotFound("NOTIFICATION_NOT_FOUND", "Unknown notification")
+	}
+	if m.publisher != nil {
+		if err := m.publisher.Publish(ctx, domain.NotificationEvent{Kind: domain.NotificationDeleted, Record: row}); err != nil {
+			m.logger.WarnContext(ctx, "notification delete event publish failed", "error", err)
+		}
+	}
+	return notificationFromRecord(row), nil
+}
+
+// ClearAll deletes notification history and publishes the same ordered clear
+// generation that the HTTP response returns. Clients use the epoch and sequence
+// to reject a stale response when concurrent clears complete out of order.
+func (m *Manager) ClearAll(ctx context.Context) (ClearResult, error) {
+	if m == nil || m.store == nil {
+		return ClearResult{}, errors.New("notification: store is required")
+	}
+	m.barrier.Lock()
+	defer m.barrier.Unlock()
+	cleared, err := m.store.ClearAllNotifications(ctx)
+	if err != nil {
+		return ClearResult{}, err
+	}
+	m.clearSequence++
+	result := ClearResult{
+		ClearedCount:  cleared,
+		ClearID:       m.newClearID(),
+		ClearEpoch:    m.clearEpoch,
+		ClearSequence: m.clearSequence,
+	}
+	if m.publisher != nil {
+		event := domain.NotificationEvent{
+			Kind:          domain.NotificationCleared,
+			ClearID:       result.ClearID,
+			ClearEpoch:    result.ClearEpoch,
+			ClearSequence: result.ClearSequence,
+		}
+		if err := m.publisher.Publish(ctx, event); err != nil {
+			m.logger.WarnContext(ctx, "notification clear event publish failed", "error", err)
+		}
+	}
+	return result, nil
 }
 
 func normalizeLimit(limit int) int {

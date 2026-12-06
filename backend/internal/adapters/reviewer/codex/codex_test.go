@@ -2,6 +2,8 @@ package codex
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -40,16 +42,19 @@ func TestReviewCommandUsesReadOnlySandbox(t *testing.T) {
 	t.Setenv("AO_PORT", "3103")
 	t.Setenv("AO_DATA_DIR", "/wrong/data")
 	t.Setenv("AO_RUN_FILE", "/wrong/running.json")
+	t.Setenv("AO_REVIEW_WORKER_SESSION_ID", "wrong-worker")
+	t.Setenv("AO_REVIEW_HARNESS", "opencode-v2")
 	agent := &captureAgent{}
 	r := &Reviewer{agent: agent}
 
 	got, err := r.ReviewCommand(context.Background(), ports.ReviewInvocation{
-		ReviewerID:    "review-w1",
-		WorkspacePath: "/ws/w1",
-		DataDir:       "/tmp/ao data",
-		RunFilePath:   "/tmp/ao data/running.json",
-		Prompt:        "review it",
-		SystemPrompt:  "review only",
+		ReviewerID:      "review-w1",
+		WorkerSessionID: "w1",
+		WorkspacePath:   "/ws/w1",
+		DataDir:         "/tmp/ao data",
+		RunFilePath:     "/tmp/ao data/running.json",
+		Prompt:          "review it",
+		SystemPrompt:    "review only",
 	})
 	if err != nil {
 		t.Fatalf("ReviewCommand: %v", err)
@@ -61,6 +66,8 @@ func TestReviewCommandUsesReadOnlySandbox(t *testing.T) {
 		"-c", `shell_environment_policy.set.AO_PORT="3103"`,
 		"-c", `shell_environment_policy.set.AO_DATA_DIR="/tmp/ao data"`,
 		"-c", `shell_environment_policy.set.AO_RUN_FILE="/tmp/ao data/running.json"`,
+		"-c", `shell_environment_policy.set.AO_REVIEW_WORKER_SESSION_ID="w1"`,
+		"-c", `shell_environment_policy.set.AO_REVIEW_HARNESS="codex"`,
 		"--", "review it",
 	}
 	if !slices.Equal(got.Argv, want) {
@@ -71,6 +78,25 @@ func TestReviewCommandUsesReadOnlySandbox(t *testing.T) {
 	}
 	if agent.got.SystemPrompt != "review only" {
 		t.Fatalf("system prompt = %q", agent.got.SystemPrompt)
+	}
+}
+
+func TestReviewCommandEmitsConfiguredCodexEffort(t *testing.T) {
+	binDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(binDir, "codex"), []byte("#!/bin/sh\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir)
+
+	got, err := New().ReviewCommand(context.Background(), ports.ReviewInvocation{
+		Config: ports.AgentConfig{Effort: "high"},
+		Prompt: "review it",
+	})
+	if err != nil {
+		t.Fatalf("ReviewCommand: %v", err)
+	}
+	if !slices.Contains(got.Argv, "model_reasoning_effort='high'") {
+		t.Fatalf("review command %#v missing configured Codex effort", got.Argv)
 	}
 }
 
@@ -116,11 +142,14 @@ func TestReviewRestoreCommandUsesNativeSessionIDAndReadOnlySandbox(t *testing.T)
 	t.Setenv("AO_PORT", "3103")
 	t.Setenv("AO_DATA_DIR", "/wrong/data")
 	t.Setenv("AO_RUN_FILE", "/wrong/running.json")
+	t.Setenv("AO_REVIEW_WORKER_SESSION_ID", "wrong-worker")
+	t.Setenv("AO_REVIEW_HARNESS", "opencode-v2")
 	agent := &captureAgent{}
 	r := &Reviewer{agent: agent}
 
 	got, ok, err := r.ReviewRestoreCommand(context.Background(), ports.ReviewInvocation{
 		ReviewerID:       "review-w1",
+		WorkerSessionID:  "w1",
 		AgentSessionID:   "codex-native-1",
 		WorkspacePath:    "/ws/w1",
 		DataDir:          "/tmp/ao data",
@@ -133,12 +162,17 @@ func TestReviewRestoreCommandUsesNativeSessionIDAndReadOnlySandbox(t *testing.T)
 	if !ok {
 		t.Fatal("ReviewRestoreCommand ok = false, want true")
 	}
+	if !got.NativeResumed {
+		t.Fatal("ReviewRestoreCommand did not report native resume")
+	}
 	want := []string{
 		"agent", "resume",
 		"--sandbox", "read-only",
 		"-c", `shell_environment_policy.set.AO_PORT="3103"`,
 		"-c", `shell_environment_policy.set.AO_DATA_DIR="/tmp/ao data"`,
 		"-c", `shell_environment_policy.set.AO_RUN_FILE="/tmp/ao data/running.json"`,
+		"-c", `shell_environment_policy.set.AO_REVIEW_WORKER_SESSION_ID="w1"`,
+		"-c", `shell_environment_policy.set.AO_REVIEW_HARNESS="codex"`,
 		"codex-native-1",
 	}
 	if !slices.Equal(got.Argv, want) {
@@ -152,5 +186,17 @@ func TestReviewRestoreCommandUsesNativeSessionIDAndReadOnlySandbox(t *testing.T)
 	}
 	if agent.gotRestore.Permissions != ports.PermissionModeAuto {
 		t.Fatalf("restore permissions = %q, want auto", agent.gotRestore.Permissions)
+	}
+}
+
+func TestReviewCommandClearsAmbientWorkerWhenInvocationHasNone(t *testing.T) {
+	t.Setenv("AO_REVIEW_WORKER_SESSION_ID", "wrong-worker")
+	r := &Reviewer{agent: &captureAgent{}}
+	got, err := r.ReviewCommand(context.Background(), ports.ReviewInvocation{Prompt: "preflight"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(got.Argv, `shell_environment_policy.set.AO_REVIEW_WORKER_SESSION_ID=""`) {
+		t.Fatalf("review command did not clear ambient reviewer identity: %v", got.Argv)
 	}
 }
