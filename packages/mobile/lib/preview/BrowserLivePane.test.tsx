@@ -337,7 +337,13 @@ describe("live browser states", () => {
 		// A new file chooser or another page means it no longer applies.
 		await act(async () => client().handlers.onDialog!({ kind: "filechooser", multiple: false, accept: "", folder: false } as BrowserDialog));
 		expect(nodes("ToastHost")[0].props.toast.current).toBeUndefined();
+		// A reconnect back to the same page keeps it (267: it cleared itself 2-4 s
+		// after the stream came back, as the page went blank in between).
 		await act(async () => client().handlers.onNotice!("Pick it again.", { lasting: true }));
+		await act(async () => client().handlers.onStatus("connecting"));
+		await act(async () => client().handlers.onState({ ...page, url: "" }));
+		await open();
+		expect(nodes("ToastHost")[0].props.toast.current?.text).toBe("Pick it again.");
 		await open({ ...page, url: "http://localhost:3000/next" });
 		expect(nodes("ToastHost")[0].props.toast.current).toBeUndefined();
 		await act(async () => client().handlers.onNotice!("Saved."));
