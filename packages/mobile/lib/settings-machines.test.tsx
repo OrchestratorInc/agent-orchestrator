@@ -25,7 +25,7 @@ const fixtures = vi.hoisted(() => ({
 	reloadConfig: vi.fn(async (): Promise<unknown> => null),
 	hostStates: [] as { hostId: string; reach: { phase: "unknown" | "connecting" | "connected" | "offline"; attempting: boolean }; connection: "closed" | "connecting" | "open"; loading: boolean }[],
 	platform: { OS: "android" },
-	hosts: [] as { id: string; name: string; endpoints: never[]; token: string; platform: string; lastConnected: number }[],
+	hosts: [] as { id: string; name: string; endpoints: never[]; token: string; platform: string; lastConnected: number; unidentifiedKey?: string }[],
 	theme: new Proxy({}, { get: () => "#000000" }),
 	config: null as { host: string; httpPort: string } | null,
 	pushStatus: { supported: true, granted: false, canAskAgain: true, registered: false },
@@ -268,6 +268,15 @@ describe("Settings", () => {
 		const root = await renderSettings();
 		act(() => row(root, "Dev").props.onPress());
 		expect(fixtures.push).toHaveBeenCalledWith({ pathname: "/settings/machine/[id]", params: { id: "unidentified" } });
+	});
+
+	// It may adopt an id while Settings stays open with the list read before:
+	// the key tells its page which saved machine the stand-in route means.
+	it("sends the key of a machine that has no id yet with its page", async () => {
+		fixtures.hosts = [{ ...DEV, id: "", unidentifiedKey: "key-dev" }];
+		const root = await renderSettings();
+		act(() => row(root, "Dev").props.onPress());
+		expect(fixtures.push).toHaveBeenCalledWith({ pathname: "/settings/machine/[id]", params: { id: "unidentified", key: "key-dev" } });
 	});
 
 	it("marks the default only beside another machine, and names it on its repair row", async () => {

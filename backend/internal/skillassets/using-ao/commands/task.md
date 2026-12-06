@@ -20,24 +20,28 @@ ao task wait <task-id> [--timeout <duration>] [--json]
 
 | Flag | Meaning | Default / Required |
 |---|---|---|
-| `--project string` | Project id | `AO_PROJECT_ID`, then the registered project that contains the current directory |
+| `-p, --project string` | Project id | `AO_PROJECT_ID`, then the registered project that contains the current directory |
 | `--worker` | Give the task to one worker instead of the orchestrator | Off |
 | `--agent string` | Agent for the worker (only with `--worker`) | The project's worker agent |
 | `--base string` | Base branch for the worker (only with `--worker`) | The project's default branch |
 | `--wait` | Wait until the task has started, failed, or needs the user | Off |
 | `--timeout duration` | How long `--wait` waits | `120s` |
-| `--json` | Print `{status, taskId, sessionIds, reason, fix}` | Off |
+| `--json` | Print `{status, taskId, sessionIds, reason, fix}`, plus `agent`, `model` and `effort` once the session is read | Off |
 
 Without `--worker`, `--agent` and `--base` are a usage error (exit `2`): the
 orchestrator chooses agents and branches for the workers it starts. Set the
 project's defaults with `ao project set-config <id> --worker-agent <agent>
 --default-branch <branch>` instead.
 
-Without `--json`, `start` also prints the agent, model and effort the session
-got, and the setting each one came from when it matches one, for example
+`start` also prints the agent, model and effort the session got, and the
+setting each one came from when it matches one, for example
 `model: opus (project worker model)`. `agent default` means none is set, so the
 agent uses its own. Without `--worker` the values come with no setting: the
-project's orchestrator may have been running before the settings changed.
+project's orchestrator may have been running before the settings changed. With
+`--json` each is `{value, source}`, for example
+`"model": {"value": "opus", "source": "project worker model"}`; `source` is
+empty when no setting matches, and an empty `value` has the source
+`agent default` or `pending` (the model is not known yet).
 
 ## Exit codes
 
@@ -48,6 +52,7 @@ project's orchestrator may have been running before the settings changed.
 | `2` | Usage error: fix the command (for example pass `--project`). Prints no JSON. |
 | `3` | The task is waiting on the user, such as for an approval, or a terminal agent stopped without replying (its turn likely ended on an error such as a usage limit). Ask the user; do not start the task again. |
 | `4` | The task was submitted but the wait ended before it was confirmed: `--timeout` ran out (still queued, still starting, workspace setup unfinished, or running for under 5 seconds), or the wait was interrupted (Ctrl-C, SIGTERM, a calling agent's tool timeout). The JSON still has the `taskId`. Do not start it again; follow it with `ao task wait <task-id>`. If `fix` says the brief was typed into a terminal orchestrator but not submitted, submit it in that session first: waiting does not submit it. |
+| `5` | Refused by the grant or the agent token: `reason` has `GRANT_REFUSED`, `AGENT_TOKEN_INVALID` or `AO_TOKEN is not an agent token`. Do not retry; tell the user what was refused (`ao whoami` shows the grant). When the JSON has a `taskId` (always for `status` and `wait`; for `start` when the refusal came after the task was submitted), the task was submitted and may still be running. A refused `--dry-run` prints its `Refused.` verdict instead of a task. |
 
 `status` in the JSON is `starting`, `queued` (accepted; the agent runs it after
 its current turn), `running`, `done`, `failed`, or `needs_input`. A task counts

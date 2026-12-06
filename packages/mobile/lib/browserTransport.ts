@@ -56,8 +56,17 @@ export type BrowserTransportHandlers = {
 	/** The host closed the page's dialog itself, as when the page navigated. */
 	onDialogClosed?(): void;
 	onDownload?(download: BrowserDownload): void;
+	/** What made the transport ask to be held in the background is over (holdsInBackground). */
+	onHoldEnded?(): void;
 	// Also used when an older desktop does not support browser streaming.
-	onDisabled?(): void;
+	/** The host stopped the stream for good; `reason` says why when it isn't "sharing is off". */
+	onDisabled?(reason?: string): void;
+	/**
+	 * Any message arrived. `heartbeat` is true for a host that sends one on a
+	 * schedule (a Cloud pong, the daemon's heartbeat): only then does silence
+	 * mean the stream is gone, since a still page sends nothing.
+	 */
+	onAlive?(info: { heartbeat: boolean }): void;
 };
 
 export interface BrowserTransport {
@@ -65,6 +74,8 @@ export interface BrowserTransport {
 	connect(handlers: BrowserTransportHandlers): void;
 	send(command: BrowserCommand): void;
 	close(): void;
+	/** The stream is needed through a trip to the background, as while the page's file chooser waits. */
+	holdsInBackground?(): boolean;
 	/** Where to fetch a download the host listed, with whatever sign-in it needs. */
 	downloadRequest?(id: string): Promise<{ url: string; headers: Record<string, string> }>;
 }

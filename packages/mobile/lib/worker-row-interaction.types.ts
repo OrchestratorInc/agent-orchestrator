@@ -10,6 +10,11 @@ export type WorkerRowInteractionProps = {
 	children: ReactNode;
 	/** The swipe rail's controls. Built only while the row is off its resting position. */
 	rightActions: ReactNode;
+	/**
+	 * False for a row with nothing to swipe to (a session shared with this
+	 * person, which they don't pin or archive); it still opens and long-presses.
+	 */
+	swipeable?: boolean;
 	shellStyle: StyleProp<ViewStyle>;
 	foregroundStyle: StyleProp<ViewStyle>;
 	rowStyle: StyleProp<ViewStyle>;

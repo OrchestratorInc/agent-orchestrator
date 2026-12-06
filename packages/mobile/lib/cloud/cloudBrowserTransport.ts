@@ -1,5 +1,6 @@
 import { AoError } from "../../../shared/telemetry/ao-error";
 import { toViewState, type BrowserCapabilities, type BrowserCommand, type BrowserControl, type BrowserDialog, type BrowserFrame, type BrowserPickedFile, type BrowserTransport, type BrowserTransportHandlers, type BrowserViewState, type FocusedEditable } from "../browserTransport";
+import { HEARTBEAT_INTERVAL_MS } from "../browserStreamSupervisor";
 import { request } from "../request";
 import { CLOUD_API_PREFIX, cloudWebSocketBase } from "./config";
 
@@ -28,8 +29,6 @@ export type CloudBrowserTransportOptions = {
 	getToken(): Promise<string | null>;
 	/** Defaults to React Native's WebSocket, which takes headers as a third argument. */
 	createSocket?(url: string, headers: Record<string, string>): SocketLike;
-	/** App foreground/background changes; the stream closes in the background so the sandbox's browser can idle out. */
-	subscribeAppState?(listener: (state: string) => void): () => void;
 	/** Sends one picked file's bytes to the host; defaults to a streamed HTTP POST of the file. */
 	upload?(url: string, headers: Record<string, string>, file: BrowserPickedFile): Promise<void>;
 	/** Random bytes for an upload's folder name; defaults to expo-crypto (Hermes has no Web Crypto). */
@@ -59,9 +58,12 @@ async function uploadFile(url: string, headers: Record<string, string>, file: Br
 }
 
 const OPEN = 1;
-// The host's own viewer pings every 2 s. Without traffic a still page sends
-// nothing after its first frame, and a proxy on the way closes the socket as idle.
-const PING_MS = 5_000;
+// The host's own viewer pings every 2 s, and so does this one. Without
+// traffic a still page sends nothing after its first frame, and a proxy on the
+// way closes the socket as idle; the host's pong also tells the phone the
+// stream is alive (see BrowserStreamSupervisor). The pings stop with the
+// socket, which closes in the background.
+const PING_MS = HEARTBEAT_INTERVAL_MS;
 // The host's own defaults: the phone shows the desktop layout and doesn't
 // resize the agent's page to its own screen (phone layout is a later option).
 const HELLO = { t: "hello", w: 1280, h: 800, dpr: 1, quality: 60, maxInFlight: 0 };
@@ -82,14 +84,6 @@ const PAGE_TEXT_MAX = 1000;
 const OPTION_TEXT_MAX = 200;
 /** Far past any real origin; only the shown title is cut to OPTION_TEXT_MAX. */
 const ORIGIN_MAX = 4096;
-/**
- * How long the stream stays open in the background while the page's file
- * chooser waits: a system picker sends the app there, and the host keeps the
- * chooser only for this connection.
- */
-export const CHOOSER_HOLD_MS = 5 * 60_000;
-/** After the app comes back, a dial that fails is tried again after these waits. */
-const RESUME_RETRY_MS = [500, 1_000, 2_000];
 const OPTIONS_MAX = 1000;
 const pageText = (value: unknown, max = PAGE_TEXT_MAX) => String(value ?? "").slice(0, max);
 /** The picker's filter: whole, or none at all. A cut list would hide a file the page takes. */
@@ -183,22 +177,15 @@ export class CloudBrowserTransport implements BrowserTransport {
 	// was waiting for the token gives up if its generation has passed.
 	private generation = 0;
 	private inputSeq = 0;
-	private unsubscribe: (() => void) | null = null;
 	// The page's file chooser waits for the person's files.
 	private chooserWaiting = false;
 	// Bumped by every file chooser the page opens: files picked for one it has
 	// since replaced must not answer the new one.
 	private chooserGeneration = 0;
-	private holdTimer: ReturnType<typeof setTimeout> | null = null;
-	// Closes the stream for the trip to the background a chooser's hold delayed.
-	private pauseHeld: (() => void) | null = null;
 	private pinger: ReturnType<typeof setInterval> | null = null;
 	// A stream opened here before: a failed dial is then a dropped connection,
 	// never a browser that hasn't started.
 	private everOpened = false;
-	// Dials still to try after the app came back, and the wait before the next.
-	private resumeRetries = 0;
-	private retryTimer: ReturnType<typeof setTimeout> | null = null;
 	private handlers: BrowserTransportHandlers = { onStatus() {}, onState() {}, onFrame() {} };
 	private tabs: HostTab[] = [];
 	private state = {
@@ -213,47 +200,16 @@ export class CloudBrowserTransport implements BrowserTransport {
 		this.closed = false;
 		const generation = ++this.generation;
 		handlers.onStatus("connecting");
-		this.unsubscribe?.();
-		this.unsubscribe = this.options.subscribeAppState?.((next) => {
-			if (next !== "background") {
-				this.stopHolding();
-				// Back from Home or a system picker: the stream it paused, or that
-				// the phone dropped meanwhile, comes back by itself.
-				if (next === "active" && !this.closed && !this.socket) this.redial(RESUME_RETRY_MS.length);
-				return;
-			}
-			if (this.closed) return;
-			const pause = () => {
-				this.generation++;
-				this.drop();
-				handlers.onStatus("error", "The browser stream paused while the app was in the background.");
-			};
-			if (!this.chooserWaiting) pause();
-			else {
-				this.pauseHeld = pause;
-				this.holdTimer ??= setTimeout(pause, CHOOSER_HOLD_MS);
-			}
-		}) ?? null;
 		void this.dial(generation);
 	}
 
-	// Dials again, keeping the pane on "connecting" (and its last frame up).
-	private redial(retries: number): void {
-		if (this.retryTimer) clearTimeout(this.retryTimer);
-		this.retryTimer = null;
-		this.resumeRetries = retries;
-		const generation = ++this.generation;
-		this.handlers.onStatus("connecting");
-		void this.dial(generation);
-	}
-
-	// A dial after coming back failed: tries again shortly, if any tries are left.
-	private retryAfterResume(): boolean {
-		if (this.closed || this.resumeRetries <= 0) return false;
-		const wait = RESUME_RETRY_MS[RESUME_RETRY_MS.length - this.resumeRetries] ?? RESUME_RETRY_MS[RESUME_RETRY_MS.length - 1]!;
-		const left = this.resumeRetries - 1;
-		this.retryTimer = setTimeout(() => this.redial(left), wait);
-		return true;
+	/**
+	 * While the page's file chooser waits for its files, or they upload, this
+	 * stream is needed: the supervisor keeps it through a trip to the
+	 * background (the system picker's) and closes it once onHoldEnded says so.
+	 */
+	holdsInBackground(): boolean {
+		return this.chooserWaiting;
 	}
 
 	private async dial(generation: number): Promise<void> {
@@ -265,7 +221,6 @@ export class CloudBrowserTransport implements BrowserTransport {
 		}
 		if (this.closed || generation !== this.generation) return;
 		if (!token) {
-			if (this.retryAfterResume()) return;
 			this.handlers.onStatus("error", "Sign in to Orchestrator Cloud first.");
 			return;
 		}
@@ -277,7 +232,6 @@ export class CloudBrowserTransport implements BrowserTransport {
 				? this.options.createSocket(url, headers)
 				: new (WebSocket as unknown as new (url: string, protocols: undefined, options: { headers: Record<string, string> }) => SocketLike)(url, undefined, { headers });
 		} catch (error) {
-			if (this.retryAfterResume()) return;
 			this.handlers.onStatus("error", error instanceof Error ? error.message : "The browser stream could not connect.");
 			return;
 		}
@@ -287,7 +241,6 @@ export class CloudBrowserTransport implements BrowserTransport {
 			if (this.socket !== socket) return;
 			opened = true;
 			this.everOpened = true;
-			this.resumeRetries = 0;
 			socket.send(JSON.stringify(HELLO));
 			this.stopPinging();
 			this.pinger = setInterval(() => {
@@ -301,10 +254,6 @@ export class CloudBrowserTransport implements BrowserTransport {
 		socket.onerror = () => {
 			if (this.socket !== socket) return;
 			failed = true;
-			if (!opened && this.retryAfterResume()) {
-				this.socket = null;
-				return;
-			}
 			this.handlers.onStatus("error", opened || this.everOpened
 				? "The connection to this session's browser dropped. Try reconnecting."
 				: "Couldn't reach this session's browser. It starts when the agent first uses it.");
@@ -333,11 +282,7 @@ export class CloudBrowserTransport implements BrowserTransport {
 
 	close(): void {
 		this.closed = true;
-		if (this.retryTimer) clearTimeout(this.retryTimer);
-		this.retryTimer = null;
 		this.generation++;
-		this.unsubscribe?.();
-		this.unsubscribe = null;
 		this.drop();
 	}
 
@@ -346,25 +291,16 @@ export class CloudBrowserTransport implements BrowserTransport {
 		this.pinger = null;
 	}
 
-	private stopHolding(): void {
-		if (this.holdTimer) clearTimeout(this.holdTimer);
-		this.holdTimer = null;
-		this.pauseHeld = null;
-	}
-
 	// The chooser has its answer: the hold ends, and a trip to the background it
-	// delayed closes the stream now.
+	// delayed may close the stream now.
 	private chooserAnswered(chooser: number): void {
-		if (this.chooserGeneration !== chooser) return;
+		if (this.chooserGeneration !== chooser || !this.chooserWaiting) return;
 		this.chooserWaiting = false;
-		const pause = this.holdTimer ? this.pauseHeld : null;
-		this.stopHolding();
-		pause?.();
+		this.handlers.onHoldEnded?.();
 	}
 
 	private drop(): void {
 		this.stopPinging();
-		this.stopHolding();
 		this.chooserWaiting = false;
 		const socket = this.socket;
 		this.socket = null;
@@ -473,6 +409,9 @@ export class CloudBrowserTransport implements BrowserTransport {
 
 	private async receive(socket: SocketLike, data: unknown): Promise<void> {
 		if (this.socket !== socket) return;
+		// Every message counts: the host answers each ping, so silence means
+		// the stream is gone even on a still page.
+		this.handlers.onAlive?.({ heartbeat: true });
 		if (typeof data === "string") {
 			let message: Record<string, unknown>;
 			try { message = JSON.parse(data) as Record<string, unknown>; } catch { return; }
@@ -568,7 +507,10 @@ export class CloudBrowserTransport implements BrowserTransport {
 				// Either way it replaces any chooser before it, and that one's files.
 				this.chooserGeneration++;
 				if (message.folder) {
-					this.chooserWaiting = false;
+					if (this.chooserWaiting) {
+						this.chooserWaiting = false;
+						this.handlers.onHoldEnded?.();
+					}
 					this.handlers.onDialogClosed?.();
 					this.handlers.onStatus("open", "This page asks for a folder, which the phone can't send.");
 					return;
