@@ -90,7 +90,7 @@ vi.mock("./haptics", () => ({ haptics: { tap: vi.fn(), success: vi.fn() } }));
 vi.mock("./openGitHub", () => ({ openGitHub: vi.fn() }));
 vi.mock("./pageNavigation", () => ({ useOpenPage: () => vi.fn() }));
 vi.mock("./RouteErrorBoundary", () => ({ RouteErrorBoundary: () => null }));
-const cloudState = vi.hoisted(() => ({ client: {} as unknown, org: null as null | { id: string }, status: "signed-out" }));
+const cloudState = vi.hoisted(() => ({ client: {} as unknown, org: null as null | { id: string }, status: "signed-out", shared: [], sharedAccess: {} }));
 vi.mock("./cloud/CloudProvider", () => ({ useCloud: () => cloudState }));
 
 import ReviewDetailScreen from "../app/review/[sessionId]";

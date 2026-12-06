@@ -1777,7 +1777,13 @@ export function createBrowserViewHost(
     if (priming && priming !== next && priming !== previous)
       applyBrowserViewBounds(priming.view, OFFSCREEN_BOUNDS);
     session.activeTabId = tabId;
-    if (previous && previous !== next) previous.driver().show(false);
+    if (previous && previous !== next) {
+      previous.driver().show(false);
+      // A hidden tab's composer cannot be seen, so its dictation finishes, as
+      // leaving the app does; the final wording still reaches the page.
+      if (previous.annotationEnabled && previous.annotationDictation)
+        previous.view.webContents.send("browser:annotation:stopDictation");
+    }
     next.driver().show(true);
     if (session.devtools && isBlankBrowserEntry(next)) destroyDevTools(session);
     applySessionBounds(session, next);
@@ -2452,6 +2458,24 @@ export function createBrowserViewHost(
     }
   }
 
+  // A hidden panel's composer cannot be seen, so its dictation finishes, as
+  // leaving the app does. Re-layouts hide and re-show the view within a frame
+  // or two (a slot handoff, the 280ms settle re-measure), so only a hide that
+  // lasts ends it.
+  const ANNOTATION_DICTATION_HIDE_GRACE_MS = 500;
+  const dictationHideTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  const stopDictationIfStillHidden = (viewId: string): void => {
+    if (dictationHideTimers.has(viewId)) return;
+    dictationHideTimers.set(viewId, setTimeout(() => {
+      dictationHideTimers.delete(viewId);
+      const session = entries.get(viewId);
+      if (!session || session.visible || !session.tabs.size) return;
+      const entry = activeEntry(session);
+      if (entry.annotationEnabled && entry.annotationDictation)
+        entry.view.webContents.send("browser:annotation:stopDictation");
+    }, ANNOTATION_DICTATION_HIDE_GRACE_MS));
+  };
+
   const setBounds = (
     { viewId, revision, rect, visible }: BrowserBoundsInput,
     zoomFactor = 1,
@@ -2476,8 +2500,11 @@ export function createBrowserViewHost(
       // Hiding the native surface (blank tab, transient measure) must not drop
       // the browser shortcut target — the panel chrome is still the context.
       forgetNativeFocus(viewId);
+      stopDictationIfStillHidden(viewId);
       return { viewId, revision, rect: session.bounds, visible: false };
     }
+    clearTimeout(dictationHideTimers.get(viewId));
+    dictationHideTimers.delete(viewId);
     // The renderer measures the slot in page-zoomed CSS pixels, while
     // WebContentsView bounds are window coordinates. Convert before clamping so
     // Cmd+/Cmd- page zoom does not detach the native view from its React slot.
@@ -3199,11 +3226,13 @@ export function createBrowserViewHost(
     }
     entry.annotationEnabled = input.enabled;
     if (input.theme) entry.annotationTheme = input.theme;
+    if (input.dictation !== undefined) entry.annotationDictation = input.dictation === true;
     const annotationSession = annotationSessionFor(entry);
     entry.view.webContents.send("browser:annotation:setMode", {
       enabled: input.enabled,
       ...(annotationSession ? { session: annotationSession } : {}),
       ...(entry.annotationTheme ? { theme: entry.annotationTheme } : {}),
+      ...(entry.annotationDictation ? { dictation: true } : {}),
     });
     if (input.enabled) entry.view.webContents.focus();
   };
@@ -3305,6 +3334,7 @@ export function createBrowserViewHost(
     entry.view.webContents.send("browser:annotation:setMode", {
       enabled: entry.annotationEnabled,
       ...(entry.annotationTheme ? { theme: entry.annotationTheme } : {}),
+      ...(entry.annotationDictation ? { dictation: true } : {}),
     });
     pushAnnotationState(options, entry);
   };
@@ -3338,6 +3368,7 @@ export function createBrowserViewHost(
       enabled: false,
       ...(pageSession ? { session: pageSession } : {}),
       ...(entry.annotationTheme ? { theme: entry.annotationTheme } : {}),
+      ...(entry.annotationDictation ? { dictation: true } : {}),
     });
     if (active) pushAnnotationState(options, entry);
   };
@@ -3862,6 +3893,15 @@ export function createBrowserViewHost(
     clearProfileData,
     isLastUsedBrowser: () =>
       lastUsedViewId !== null && entries.has(lastUsedViewId),
+    isAnnotationDictationSender: (contents) => {
+      const entry = tabsByWebContentsId.get(contents.id);
+      if (!entry?.annotationEnabled || !entry.annotationDictation) return false;
+      // Only the tab on screen, in a panel on screen, whose composer the user
+      // can see and finish.
+      const viewId = viewIdsBySessionId.get(entry.sessionId);
+      const session = viewId ? entries.get(viewId) : undefined;
+      return Boolean(session?.visible) && session?.activeTabId === entry.tabId;
+    },
     hasVisiblePanel: () =>
       [...entries.values()].some((session) => session.visible && session.tabs.size > 0),
     // Reordering the transparent shell above a live page can leave either

@@ -1,18 +1,21 @@
 import { Stack } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
-import { Image, StyleSheet, View, type LayoutChangeEvent } from "react-native";
+import { addNetworkStateListener } from "expo-network";
+import { AppState, Image, StyleSheet, Text, View, type LayoutChangeEvent } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { scheduleOnRN } from "react-native-worklets";
-import { BrowserLiveClient, type BrowserLiveCommand, type BrowserLiveState } from "../browserLive";
+import { LocalBrowserTransport } from "../browserLive";
+import { BrowserStreamSupervisor } from "../browserStreamSupervisor";
+import { commandSupported, type BrowserCommand, type BrowserFrame, type BrowserTransport, type BrowserViewState } from "../browserTransport";
 import { browserJPEGDataURI, browserWheelDeltaFromDrag, containBrowserFrame, normalizedFramePoint, type BrowserFrameRect } from "../browserLiveProtocol";
 import { machineState, rejectedMachineLine } from "../hostRoute";
 import { useApp } from "../store";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
 import type { Theme } from "../theme";
 import { ToastHost } from "../Toast";
-import { duration, radius, space } from "../tokens";
+import { duration, radius, space, type } from "../tokens";
 import { Button, EmptyState } from "../ui";
 import { useReducedMotion } from "../useReducedMotion";
 import { useToast } from "../useToast";
@@ -23,7 +26,7 @@ import { OpenURLPrompt } from "./OpenURLPrompt";
 import { PageKeyboard } from "./PageKeyboard";
 import { PageTyping } from "./pageTyping";
 
-type BrowserStatus = "connecting" | "open" | "error";
+type BrowserStatus = "connecting" | "open" | "reconnecting" | "error";
 type NavigateAction = "back" | "forward" | "reload" | "stop";
 
 /** How far a finger may wander before a tap becomes a scroll. */
@@ -34,7 +37,18 @@ const TAP_MAX_MS = 10_000;
 const TOUCH_MARK = 36;
 const ignoreActivation = () => {};
 const BROWSER_UNPAIRED_COPY = "Pair this phone with the desktop app first.";
+const RECONNECTING_COPY = "Reconnecting…";
 const BROWSER_OFFLINE_COPY = "This machine is offline. The browser connects once the app reconnects.";
+
+const subscribeAppState = (listener: (state: string) => void) => {
+	const subscription = AppState.addEventListener("change", listener);
+	return () => subscription.remove();
+};
+const currentAppState = () => AppState.currentState;
+const subscribeNetwork = (listener: (connected: boolean) => void) => {
+	const subscription = addNetworkStateListener((state) => listener(state.isConnected !== false));
+	return () => subscription.remove();
+};
 
 export type BrowserLivePaneProps = {
 	sessionID: string;
@@ -47,11 +61,22 @@ export type BrowserLivePaneProps = {
 	 * browser's controls go there too, so the page hands its item over.
 	 */
 	headerItem?: ReactElement | null;
+	/**
+	 * Makes the stream to show, memoised: a new one is made on every
+	 * (re)connect. Without it the pane streams this machine's desktop browser,
+	 * and waits for the paired connection to do so.
+	 */
+	transport?: () => BrowserTransport;
+	/** What the pane calls the browser it shows, in its own copy. */
+	browserName?: "desktop browser" | "agent browser";
 };
 
-export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = null }: BrowserLivePaneProps) {
+export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = null, transport, browserName = "desktop browser" }: BrowserLivePaneProps) {
 	const app = useApp();
 	const { config } = app;
+	// A supplied stream doesn't go through the paired machine, so that
+	// machine's reconnects don't restart it.
+	const localConfig = transport ? null : config;
 	// Why there is no verified connection to stream over, while there is none.
 	// The app drops it every time it goes to the background, and Preview keeps
 	// this pane on screen through that when it holds an app preview, so a
@@ -60,7 +85,7 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 	// machineState) or none is paired. Null with a connection, so nothing here
 	// restarts the stream.
 	const state = config ? "ok" : machineState(app);
-	const away = config ? null : app.paired === false ? "unpaired" : state === "ok" ? "reconnecting" : state;
+	const away = localConfig || transport ? null : app.paired === false ? "unpaired" : state === "ok" ? "reconnecting" : state;
 	// The board's words for the refusal, as one line.
 	const rejection = away === "rejected" ? rejectedMachineLine(app.errorStatus) : undefined;
 	const t = useTheme();
@@ -69,16 +94,31 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 	const reduceMotion = useReducedMotion();
 	const toast = useToast();
 	const showNotice = toast.show;
-	const client = useRef<BrowserLiveClient | null>(null);
-	// Typing goes to whichever stream is open; until M1's transport it sends only input.
-	const typing = useMemo(() => new PageTyping((command) => client.current?.send(command as BrowserLiveCommand)), []);
+	const client = useRef<BrowserStreamSupervisor | null>(null);
+	// Typing goes to whichever stream is open now.
+	const typing = useMemo(() => new PageTyping((command) => {
+		const live = client.current?.current;
+		if (live && commandSupported(live.capabilities, command)) live.send(command);
+	}), []);
 	// Counts streams, so the keyboard starts again from the page on each one.
 	const [connection, setConnection] = useState(0);
 	const [openRequest, setOpenRequest] = useState(0);
+	// Where this session's stream last opened. After the app moves to another
+	// of the host's addresses, that address saying "sharing is off" is not the
+	// host's answer: the stream keeps retrying until the primary is back.
+	const openedOn = useRef<{ sessionID: string; endpoint: string } | null>(null);
 	const [attempt, setAttempt] = useState(0);
 	const [status, setStatus] = useState<BrowserStatus>("connecting");
+	// The frame on screen may be out of date: the stream went quiet, or it is
+	// reconnecting. It stays up, untouchable, under "Reconnecting…".
+	const [stale, setStale] = useState(false);
+	// The host turned sharing off: no automatic retries, but Check again starts over.
+	const [sharingOff, setSharingOff] = useState(false);
+	// The stream now starting is the person's own Check again after the host
+	// stopped it: until it opens, a failure waits for them instead of retrying.
+	const byHand = useRef(false);
 	const [error, setError] = useState<string>();
-	const [page, setPage] = useState<BrowserLiveState | null>(null);
+	const [page, setPage] = useState<BrowserViewState | null>(null);
 	const [frameURI, setFrameURI] = useState<string>();
 	// Whether the frame on screen came from the stream that is running now. The
 	// last stream's frame stays up through a reconnect so the page doesn't blank,
@@ -86,6 +126,8 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 	// another control, so it takes no gestures until this stream draws its own.
 	const [frameIsLive, setFrameIsLive] = useState(false);
 	const [frameSize, setFrameSize] = useState({ width: 1, height: 1 });
+	// The page part of a padded fullscreen frame; the frame's size is that part's.
+	const [frameCrop, setFrameCrop] = useState<BrowserFrame["crop"]>();
 	const [viewportSize, setViewportSize] = useState({ width: 1, height: 1 });
 	const frameRect = useMemo(() => containBrowserFrame(viewportSize, frameSize), [frameSize, viewportSize]);
 	const frameRectRef = useRef<BrowserFrameRect>(frameRect);
@@ -110,7 +152,7 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 		setPage(null);
 		setFrameIsLive(false);
 		typing.disconnect();
-		if (!config) {
+		if (!localConfig && !transport) {
 			if (away === "reconnecting") {
 				setStatus("connecting");
 				setError(undefined);
@@ -128,12 +170,39 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 		let disposed = false;
 		setStatus("connecting");
 		setError(undefined);
-		const live = new BrowserLiveClient(config, sessionID, {
+		setStale(false);
+		setSharingOff(false);
+		const endpoint = localConfig ? `${localConfig.host}:${localConfig.httpPort}` : "transport";
+		const resumed = openedOn.current?.sessionID === sessionID;
+		let streamOpen = false;
+		const supervisor = new BrowserStreamSupervisor({
+			create: () => transport ? transport() : new LocalBrowserTransport(localConfig!, sessionID),
+			subscribeAppState,
+			currentAppState,
+			subscribeNetwork,
+			resumed,
+			retryBeforeOpen: !byHand.current,
+			disabledIsFinal: !resumed || openedOn.current?.endpoint === endpoint,
+		}, {
 			onStatus: (next, message) => {
-				if (disposed || next === "closed") return;
-				// Keystrokes go nowhere until the next stream reports the page again.
-				if (next !== "open") typing.disconnect();
-				setStatus(next === "open" ? "open" : next === "connecting" ? "connecting" : "error");
+				if (disposed) return;
+				// Keystrokes go nowhere until an open stream reports the page again;
+				// each new stream starts the keyboard again from the page.
+				if (next !== "open") {
+					typing.disconnect();
+					streamOpen = false;
+				} else if (!streamOpen) {
+					streamOpen = true;
+					setConnection((value) => value + 1);
+				}
+				setStatus(next);
+				if (next === "open") {
+					openedOn.current = { sessionID, endpoint };
+					byHand.current = false;
+				}
+				// A new connection's frame is the only one a tap may land on: the
+				// image on screen came from the last one, and the page may have moved.
+				if (next === "connecting" || next === "reconnecting") setFrameIsLive(false);
 				if (next === "open") {
 					setError(undefined);
 					// A refused command leaves the stream open: say why, and keep the page up.
@@ -142,7 +211,14 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 					setError(message);
 				}
 			},
-			onDisabled: () => { if (!disposed) onDisabled?.(); },
+			onStale: (value) => { if (!disposed) setStale(value); },
+			onDisabled: (reason) => {
+				if (disposed) return;
+				setSharingOff(true);
+				setStatus("error");
+				setError(reason ?? "Browser sharing is off. Turn it on in Connect Mobile, then check again.");
+				onDisabled?.();
+			},
 			onState: (state) => {
 				if (disposed) return;
 				pageWidth.current = state.width;
@@ -152,6 +228,7 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 				if (disposed) return;
 				try {
 					setFrameSize({ width: frame.width, height: frame.height });
+					setFrameCrop(frame.crop);
 					setFrameURI(browserJPEGDataURI(frame.jpeg));
 					setFrameIsLive(true);
 				} catch {
@@ -160,17 +237,16 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 				}
 			},
 		});
-		client.current = live;
-		setConnection((value) => value + 1);
-		live.connect();
+		client.current = supervisor;
+		supervisor.start();
 
 		return () => {
 			disposed = true;
 			typing.disconnect();
-			live?.close();
-			if (client.current === live) client.current = null;
+			supervisor.stop();
+			if (client.current === supervisor) client.current = null;
 		};
-	}, [attempt, away, config, onDisabled, rejection, sessionID, showNotice, typing]);
+	}, [attempt, away, localConfig, onDisabled, rejection, sessionID, showNotice, transport, typing]);
 
 	// The bar is titled with the desktop's page while one is showing.
 	const pageTitle = status === "open" && page?.url ? page.title.trim() || undefined : undefined;
@@ -179,7 +255,11 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 	}, [onTitle, pageTitle]);
 	useEffect(() => () => onTitle?.(undefined), [onTitle]);
 
-	const send = useCallback((command: BrowserLiveCommand) => client.current?.send(command), []);
+	// A command the stream can't carry is dropped here, so no transport has to.
+	const send = useCallback((command: BrowserCommand) => {
+		const live = client.current?.current;
+		if (live && commandSupported(live.capabilities, command)) live.send(command);
+	}, []);
 	const navigate = useCallback((action: NavigateAction) => send({ type: "navigate", payload: { action } }), [send]);
 	const [prompting, setPrompting] = useState(false);
 	const openURL = useCallback((url: string) => send({ type: "navigate", payload: { action: "open", url } }), [send]);
@@ -227,11 +307,11 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 	const tapAt = useCallback((x: number, y: number) => {
 		const point = normalizedFramePoint(frameRectRef.current, { x, y });
 		if (!point) return;
+		send({ type: "input", payload: { kind: "pointer", phase: "down", ...point, button: "left" } });
+		send({ type: "input", payload: { kind: "pointer", phase: "up", ...point, button: "left" } });
 		// The tap may focus a field: the keyboard opens, from that field's text.
 		typing.tapped();
 		setOpenRequest((value) => value + 1);
-		send({ type: "input", payload: { kind: "pointer", phase: "down", ...point, button: "left" } });
-		send({ type: "input", payload: { kind: "pointer", phase: "up", ...point, button: "left" } });
 	}, [send, typing]);
 	const scrollBy = useCallback((deltaX: number, deltaY: number, zoom: number) => {
 		// A magnified frame shows fewer desktop pixels per point, so the drag is
@@ -250,12 +330,14 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 	const markY = useSharedValue(0);
 	const markScale = useSharedValue(1);
 	const markOpacity = useSharedValue(0);
-	const interactive = status === "open" && Boolean(frameURI) && frameIsLive && !blank;
+	const interactive = status === "open" && !stale && Boolean(frameURI) && frameIsLive && !blank;
+	// The last frame stays up while the stream comes back, so the page doesn't blank.
+	const reconnecting = Boolean(frameURI) && !blank && (status === "reconnecting" || (status === "connecting" && !frameIsLive) || (status === "open" && (stale || !frameIsLive)));
 	// Reconnecting with the last stream's frame on screen: it stays visible under
 	// a loading bar instead of being covered until the new stream draws (it takes
 	// no gestures meanwhile, see frameIsLive). The socket opens before that first
 	// frame, so the bar stays through "open" too.
-	const holdingFrame = (status === "connecting" || status === "open") && Boolean(frameURI) && !frameIsLive && !blank;
+	const holdingFrame = (status === "connecting" || status === "open" || status === "reconnecting") && Boolean(frameURI) && !frameIsLive && !blank;
 	// Another session's page starts at its fitted size.
 	useEffect(() => {
 		zoomScale.value = 1;
@@ -327,7 +409,15 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 		viewport.value = { width, height };
 	}, [viewport]);
 
-	const retry = () => setAttempt((value) => value + 1);
+	const retry = () => {
+		// A stopped-for-good supervisor ignores reconnectNow: start a new one.
+		if (sharingOff || byHand.current) {
+			byHand.current = true;
+			setAttempt((value) => value + 1);
+		}
+		else if (client.current) client.current.reconnectNow();
+		else setAttempt((value) => value + 1);
+	};
 	// The frame stays clear of the bottom toolbar, and notices sit above it.
 	const toolbarClearance = toolbarShown ? insets.bottom + bottomToolbarHeight() : 0;
 
@@ -341,7 +431,7 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 					// hear which page it shows.
 					accessible={interactive}
 					accessibilityRole="image"
-					accessibilityLabel={pageTitle ? `Desktop browser, ${pageTitle}` : "Desktop browser"}
+					accessibilityLabel={pageTitle ? `${capitalized(browserName)}, ${pageTitle}` : capitalized(browserName)}
 					// Unhandled, VoiceOver's double-tap lands as a touch on the
 					// frame's middle and clicks whatever the page has there. Its
 					// pass-through gesture still reaches the page by touch.
@@ -350,16 +440,20 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 					onLayout={onViewportLayout}
 				>
 					<Animated.View pointerEvents="none" style={[styles.overlay, zoomStyle]}>
-						{frameURI && !blank ? <View style={[styles.frame, frameRect]}><Image source={{ uri: frameURI }} resizeMode="contain" style={styles.frameImage} /></View> : null}
+						{frameURI && !blank ? <View style={[styles.frame, frameRect]}><Image source={{ uri: frameURI }} resizeMode={frameCrop ? "stretch" : "contain"} style={frameCrop ? croppedImageStyle(frameRect, frameCrop) : styles.frameImage} /></View> : null}
 					</Animated.View>
 					<Animated.View pointerEvents="none" style={[styles.touchMark, markStyle]} />
 				</View>
 			</GestureDetector>
 			{status === "open" && blank ? <View style={styles.overlay}>
-				<EmptyState icon="desktop" title="Nothing is open in the desktop browser yet" action={<Button title="Open URL…" icon="globe" onPress={controls.onOpenURL} />} />
+				<EmptyState icon="desktop" title={`Nothing is open in the ${browserName} yet`} action={<Button title="Open URL…" icon="globe" onPress={controls.onOpenURL} />} />
 			</View> : null}
-			{status === "open" && !blank && !frameURI ? <View pointerEvents="none" style={styles.overlay}><EmptyState busy title="Waiting for the desktop browser…" /></View> : null}
-			{status !== "open" && !holdingFrame ? <BrowserState status={status} error={error} retry={retry} /> : null}
+			{status === "open" && !blank && !frameURI ? <View pointerEvents="none" style={styles.overlay}><EmptyState busy title={`Waiting for the ${browserName}…`} /></View> : null}
+			{reconnecting ? <View pointerEvents="none" style={styles.reconnectingWrap}>
+				<View accessibilityLiveRegion="polite" style={styles.reconnecting}>
+					<Text style={styles.reconnectingText}>{RECONNECTING_COPY}</Text>
+				</View>
+			</View> : status !== "open" && !holdingFrame ? <BrowserState status={status} error={error} retry={retry} /> : null}
 			<LoadingBar loading={(status === "open" && loading) || holdingFrame} accessibilityLabel={holdingFrame ? "Reconnecting to the browser" : "Loading page"} />
 		</View>
 		{bottomBar}
@@ -369,17 +463,33 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 			control={page.control ?? "none"}
 			connection={connection}
 			openRequest={openRequest}
+			onNotice={showNotice}
 		/> : null}
-		<OpenURLPrompt visible={prompting} onSubmit={openURL} onDismiss={closePrompt} />
+		<OpenURLPrompt visible={prompting} onSubmit={openURL} onDismiss={closePrompt} browserName={browserName} />
 		<ToastHost toast={toast} bottomOffset={toolbarShown ? toolbarClearance + space.md : undefined} />
 	</View>;
+}
+
+/** The whole image, scaled so its cropped top-left part fills the frame; the frame clips the rest. */
+function croppedImageStyle(rect: BrowserFrameRect, crop: NonNullable<BrowserFrame["crop"]>) {
+	return {
+		position: "absolute" as const,
+		left: 0,
+		top: 0,
+		width: rect.width * crop.imageWidth / crop.width,
+		height: rect.height * crop.imageHeight / crop.height,
+	};
+}
+
+function capitalized(text: string): string {
+	return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
 function BrowserState({ status, error, retry }: { status: BrowserStatus; error?: string; retry(): void }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
-	if (status === "connecting") {
-		return <View style={[styles.overlay, styles.opaque]}><EmptyState busy title="Connecting to browser…" /></View>;
+	if (status === "connecting" || status === "reconnecting") {
+		return <View style={[styles.overlay, styles.opaque]}><EmptyState busy title={status === "reconnecting" ? RECONNECTING_COPY : "Connecting to browser…"} message={status === "reconnecting" ? error : undefined} /></View>;
 	}
 	return <View accessibilityRole="alert" style={[styles.overlay, styles.opaque]}>
 		<EmptyState
@@ -398,10 +508,13 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	// The letterbox around the fitted frame is the page itself, so it follows the
 	// theme instead of drawing black bars in light mode.
 	viewport: { flex: 1, overflow: "hidden", backgroundColor: t.bgBase },
-	frame: { position: "absolute" },
+	frame: { position: "absolute", overflow: "hidden" },
 	frameImage: { width: "100%", height: "100%" },
 	overlay: { ...StyleSheet.absoluteFill },
 	opaque: { backgroundColor: t.bgBase },
+	reconnectingWrap: { ...StyleSheet.absoluteFill, alignItems: "center", paddingTop: space.md },
+	reconnecting: { borderRadius: radius.pill, backgroundColor: t.bgElevated, paddingHorizontal: space.md, paddingVertical: space.xs },
+	reconnectingText: { ...type.footnote, color: t.textSecondary },
 	touchMark: {
 		position: "absolute",
 		top: 0,
