@@ -82,16 +82,29 @@ Follow this workflow discipline inside `browser_run` / `ao browser run`:
    overrides explicitly when needed. Avoid `page.content()` or
    `page.evaluate()` unless you already know the exact selector you want to
    extract.
-2. **Pack vs. split:** Pack predictable multi-step flows into a single call —
+2. **Targeting priority (avoid `STRICT_MODE_VIOLATION`):** After `snapshot(page)`,
+   act on its refs (`await page.ref('e14').click()`) — refs point to one exact
+   element and never trigger strict mode. Otherwise use semantic locators
+   (`page.getByRole('button', { name: '...', exact: true })`, `getByLabel`,
+   `getByText`, or scoped chains like
+   `page.getByRole('dialog').getByRole('button', { name: 'Save' })`). Do not
+   guess raw CSS or comma-separated selectors (e.g.
+   `'button[aria-label="Play"], .ytp-play-button'`): they often match several
+   elements and throw `STRICT_MODE_VIOLATION`. Note that `page.url()`,
+   `page.viewportSize()`, and locator builders (`getByRole`, `locator`, `ref`,
+   `first`, `nth`) are synchronous and return plain values, not Promises:
+   ```js
+   const s = await snapshot(page, { interactive: true });
+   console.log(s);
+   await page.ref('e14').click(); // or: await page.getByRole('button', { name: 'Play', exact: true }).click();
+   ```
+3. **Pack vs. split:** Pack predictable multi-step flows into a single call —
    navigation + snapshot, form fill + submit + snapshot, and conditional
    intermediate screens (T&C, cookie banners, or skip-add-on modals) — using
-   durable locators (`page.getByRole(...)`, `page.getByLabel(...)`,
-   `page.getByText(...)`, scoped chains like
-   `page.getByRole('dialog').getByRole('button', { name: 'Save' })`, and
-   `selectOption` with a string, `{ value }`, `{ label }`, `{ index }`, or an
-   array). Once a flow works on one item, loop over the rest in one call and
-   snapshot once at the end.
-3. **Snapshot & wait hygiene:** Top-level bindings persist across calls and can
+   refs or semantic locators and `selectOption` (string, `{ value }`,
+   `{ label }`, `{ index }`, or an array). Once a flow works on one item, loop
+   over the rest in one call and snapshot once at the end.
+4. **Snapshot & wait hygiene:** Top-level bindings persist across calls and can
    be safely redeclared (`const s = await snapshot(page)`), or save sequential
    reads in `const s1`, `const s2`. Always print `console.log(s)` — it prints
    the full tree on the first read of a scope and only the diff on repeated
@@ -103,7 +116,7 @@ Follow this workflow discipline inside `browser_run` / `ao browser run`:
    settling is built in, so manual `sleep()` only adds dead latency (use
    `sleep()` only inside an explicit polling loop waiting for an asynchronous
    backend condition).
-4. **Verification & safety:** Treat any action as unconfirmed until a fresh
+5. **Verification & safety:** Treat any action as unconfirmed until a fresh
    snapshot proves the expected state. Use `vault.login()` / `vault.fillSecret()`
    for saved credentials (never hardcode or echo secrets). Consequential clicks,
    confirm/prompt dialogs, file uploads, sandbox non-GET `fetch()` calls, and

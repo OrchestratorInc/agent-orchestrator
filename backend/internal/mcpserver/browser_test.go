@@ -168,6 +168,10 @@ func TestMCPBrowserRunDynamicAdvertisement(t *testing.T) {
 			"s.tree always holds the full tree (or pass { full: true })",
 			"const s1, const s2",
 			"NEVER truncate or filter snapshots with .split(), .slice(), or .substring()",
+			"page.ref('e14').click()",
+			"comma-separated selectors",
+			"STRICT_MODE_VIOLATION",
+			"page.url(), page.viewportSize(), and locator builders (getByRole, locator, ref, first, nth) are synchronous",
 		} {
 			if !strings.Contains(browserRunToolDescription, want) {
 				t.Fatalf("browser_run description missing %q", want)

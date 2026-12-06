@@ -129,6 +129,10 @@ func TestEmbeddedBrowserGuidanceDocumentsRunWorkflow(t *testing.T) {
 		"`s.tree` always holds the full tree (or pass `{ full: true }`)",
 		"`const s1`, `const s2`",
 		"NEVER truncate or filter snapshots with `.split()`, `.slice()`, or `.substring()`",
+		"page.ref('e14').click()",
+		"comma-separated selectors",
+		"STRICT_MODE_VIOLATION",
+		"are synchronous and return plain values, not Promises",
 	} {
 		if !strings.Contains(text, required) {
 			t.Fatalf("browser run guidance missing %q:\n%s", required, body)

@@ -620,7 +620,7 @@ export function prepareStagedDownloadPath(
   try {
     const existing = lstatSync(downloadsRoot);
     if (existing.isSymbolicLink() || !existing.isDirectory()) {
-      throw new Error(".downloads is not a real directory");
+      throw browserError("INVALID_ARGUMENT", ".downloads is not a real directory");
     }
   } catch (error) {
     if (!isErrnoCode(error, "ENOENT")) throw error;
@@ -628,27 +628,27 @@ export function prepareStagedDownloadPath(
   }
   const realDownloadsRoot = realpathSync(downloadsRoot);
   if (!isStrictlyInsideDir(realRoot, realDownloadsRoot)) {
-    throw new Error(".downloads escapes the session artifact directory");
+    throw browserError("INVALID_ARGUMENT", ".downloads escapes the session artifact directory");
   }
 
   const rawStageDir = path.join(realDownloadsRoot, guid);
   mkdirSync(rawStageDir, { recursive: true });
   const stageStat = lstatSync(rawStageDir);
   if (stageStat.isSymbolicLink() || !stageStat.isDirectory()) {
-    throw new Error("download staging directory is not a real directory");
+    throw browserError("INVALID_ARGUMENT", "download staging directory is not a real directory");
   }
   const realStageDir = realpathSync(rawStageDir);
   if (!isStrictlyInsideDir(realDownloadsRoot, realStageDir)) {
-    throw new Error("download staging directory escapes the session artifact directory");
+    throw browserError("INVALID_ARGUMENT", "download staging directory escapes the session artifact directory");
   }
 
   const stagePath = path.join(realStageDir, suggestedFilename);
   if (!isStrictlyInsideDir(realStageDir, stagePath)) {
-    throw new Error("download staging file escapes its staging directory");
+    throw browserError("INVALID_ARGUMENT", "download staging file escapes its staging directory");
   }
   try {
     if (lstatSync(stagePath).isSymbolicLink()) {
-      throw new Error("download staging file is a symlink");
+      throw browserError("INVALID_ARGUMENT", "download staging file is a symlink");
     }
   } catch (error) {
     if (!isErrnoCode(error, "ENOENT")) throw error;
