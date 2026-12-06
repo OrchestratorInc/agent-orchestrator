@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -200,7 +201,7 @@ func newTaskStartCommand(ctx *commandContext) *cobra.Command {
 			// A result already settled as "submitted, not confirmed" (exit 4)
 			// carries its own instructions; a wait would replace them.
 			if opts.wait && !res.waitTimedOut && (res.Status == taskStatusStarting || res.Status == taskStatusQueued || res.Status == taskStatusRunning) {
-				res = ctx.waitTask(runCtx, res, opts.timeout)
+				res = ctx.waitTask(runCtx, res, opts.timeout).withSession(res.sess)
 			}
 			if res.sess != nil {
 				agent, model, effort := taskPicks(*res.sess, cfg, opts)
@@ -485,6 +486,11 @@ func (r taskResult) withCause(err error) taskResult {
 	return r
 }
 
+func (r taskResult) withSession(known *taskSession) taskResult {
+	r.sess = cmp.Or(r.sess, known)
+	return r
+}
+
 // startTask creates the task and returns its first status. Usage errors
 // (such as an ambiguous project) come back as the error; every other failure
 // is a failed result so --json callers always get the same shape.
@@ -724,7 +730,7 @@ func (c *commandContext) createTask(ctx context.Context, project projectDetails,
 			return c.taskAPIFailure(ctx, sessions, sess.Harness, "send task to orchestrator", err)
 		}
 		// The task is the first turn the terminal session records from now on.
-		return c.createdTaskStatus(ctx, id)
+		return c.createdTaskStatus(ctx, id).withSession(&sess)
 	}
 	switch {
 	case errors.As(sendErr, &apiErr) && !lostReply:
@@ -739,7 +745,7 @@ func (c *commandContext) createTask(ctx context.Context, project projectDetails,
 		return failedTask("", sessions, fmt.Sprintf("orchestrator %s accepted the task but the daemon returned no turn id, so no task id can be reported; the task may still run (client message id %s)", orchestratorID, clientMessageID),
 			fmt.Sprintf("check `ao session history %s` before starting the task again, so it does not run twice", orchestratorID))
 	}
-	return c.createdTaskStatus(ctx, taskID{session: orchestratorID, turn: strings.TrimSpace(sent.TurnID)})
+	return c.createdTaskStatus(ctx, taskID{session: orchestratorID, turn: strings.TrimSpace(sent.TurnID)}).withSession(&sess)
 }
 
 // spawnOrchestratorAPIRequest mirrors the daemon's SpawnOrchestratorRequest

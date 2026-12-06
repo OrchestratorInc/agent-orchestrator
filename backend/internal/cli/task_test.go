@@ -2100,6 +2100,25 @@ func TestTaskStartWaitAllReadsFailedSaysUnknown(t *testing.T) {
 	}
 }
 
+func TestTaskStartKeepsTheSessionReadBeforeAFailedStatusRead(t *testing.T) {
+	d := newTaskDaemon(t)
+	d.set("POST /api/v1/orchestrators", 201, `{"orchestrator":{"id":"repo-1","projectId":"repo"}}`)
+	d.set("POST /api/v1/sessions/repo-1/conversation/messages", 202, `{"turnId":"t1","state":"queued"}`)
+	for _, args := range [][]string{{"--json"}, {"--wait", "--timeout", "5s", "--json"}} {
+		reads := 0
+		d.setFunc("GET /api/v1/sessions/repo-1", func() (int, string) {
+			if reads++; reads == 1 {
+				return 200, `{"session":{"id":"repo-1","harness":"claude-code","mode":"chat","provisionState":"ready"}}`
+			}
+			return 503, `{"error":"unavailable","code":"TEMPORARY","message":"try again"}`
+		})
+		out, _, _ := executeCLI(t, fakeClockDeps(), append([]string{"task", "start", "fix calc", "-p", "repo"}, args...)...)
+		if res := decodeTaskResult(t, out); res["taskId"] != "repo-1:t1" || !reflect.DeepEqual(res["agent"], map[string]any{"value": "claude-code", "source": ""}) {
+			t.Fatalf("%v: result = %v", args, res)
+		}
+	}
+}
+
 // A terminal brief matches only the complete recorded request: a request that
 // merely contains or extends the brief is other work.
 func TestTurnCarriesBriefMatchesTheCompleteBrief(t *testing.T) {
