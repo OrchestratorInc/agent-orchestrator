@@ -147,7 +147,7 @@ const SETTINGS_ENTRIES: SettingsEntry[] = [
 	{ id: "updates", section: "updates", label: "settings.updates", keywords: [] },
 	{ id: "auto-updates", section: "updates", label: "settings.updates.automatic", keywords: ["auto update"] },
 	{ id: "updates-channel", section: "updates", label: "settings.updates.channel", keywords: ["nightly", "beta", "stable", "release channel"] },
-	{ id: "feature-build", section: "updates", label: "settings.updates.featureBuild", keywords: ["preview build", "branch build"] },
+	{ id: "feature-build", section: "updates", label: "settings.updates.featureBuild", keywords: ["preview build", "branch build"], when: "developerMode" },
 	{ id: "version", section: "updates", label: "settings.updates.versionSection", keywords: ["about", "build number"] },
 	{ id: "shortcuts", section: "shortcuts", label: "settings.keyboardShortcuts", keywords: [] },
 	{ id: "help", section: "help", label: "settings.help", keywords: [] },

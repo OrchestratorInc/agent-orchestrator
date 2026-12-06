@@ -4018,7 +4018,7 @@ function SidebarTopNavRow({
 export function SettingsSidebarNav({ layer }: { layer: NonNullable<ReturnType<typeof useSettingsPage>> }) {
 	const { t } = useTranslation();
 	const { state, setOpen } = useSidebar();
-	const [query, setQuery] = useState("");
+	const { searchQuery: query, setSearchQuery: setQuery } = layer;
 	const [selected, setSelected] = useState(0);
 	const inputRef = useRef<HTMLInputElement>(null);
 	const listId = useId();
@@ -4034,10 +4034,8 @@ export function SettingsSidebarNav({ layer }: { layer: NonNullable<ReturnType<ty
 	};
 	const onKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
 		if (event.nativeEvent.isComposing) return;
-		if (event.key === "Escape" && query) {
-			event.preventDefault();
-			setQuery("");
-		} else if ((event.key === "ArrowDown" || event.key === "ArrowUp") && results.length > 0) {
+		// Escape is Settings' own: it clears a query first, wherever focus is.
+		if ((event.key === "ArrowDown" || event.key === "ArrowUp") && results.length > 0) {
 			event.preventDefault();
 			setSelected((selectedIndex + (event.key === "ArrowDown" ? 1 : -1) + results.length) % results.length);
 		} else if (event.key === "Enter" && results.length > 0) {
@@ -4077,8 +4075,6 @@ export function SettingsSidebarNav({ layer }: { layer: NonNullable<ReturnType<ty
 							aria-label={t("settings.searchPlaceholder")}
 							className="h-control-md pl-7 [&::-webkit-search-cancel-button]:hidden"
 							data-field="search"
-							// While it holds a query, Escape clears the field instead of closing Settings.
-							data-settings-inline-edit={query ? "" : undefined}
 							onChange={(event) => {
 								setQuery(event.target.value);
 								setSelected(0);

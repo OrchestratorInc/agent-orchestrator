@@ -183,6 +183,8 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 	const [showDiagnostics, setShowDiagnostics] = useState<HarnessDiagnosticsRequest | undefined>();
 	// The row to scroll to and mark once its page shows: a deep link's or a search hit's.
 	const [focusRequest, setFocusRequest] = useState<{ section?: GlobalSettingsSection; label: string } | null>(null);
+	// The rail's search query. It lives here so Settings' Escape can clear it wherever focus is.
+	const [searchQuery, setSearchQuery] = useState("");
 	const projectHistory = useSectionHistory<ProjectSettingsSection>("general");
 	const activeProjectSection = projectHistory.current;
 	const [pendingProjectSection, setPendingProjectSection] = useState<{ navigate: () => void } | null>(null);
@@ -267,6 +269,7 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 		setStartLogin(settingsModal?.scope === "global" && settingsModal.startLogin === true);
 		setShowDiagnostics(settingsModal?.scope === "global" ? settingsModal.showDiagnostics : undefined);
 		setFocusRequest(settingsModal?.scope === "global" && settingsModal.focusSetting ? { section: settingsModal.section, label: settingsModal.focusSetting } : null);
+		setSearchQuery("");
 	}, [settingsModal]);
 	// An opener that names no view gets the one for where it was opened from:
 	// the Cloud agents from a Cloud project, this computer's otherwise. That
@@ -362,6 +365,8 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 		navigation,
 		navItems,
 		search,
+		searchQuery,
+		setSearchQuery,
 		reveal,
 		focusRequest,
 		showSaveStatus,
@@ -502,6 +507,12 @@ export function SettingsProvider({ children, routedProjectIsCloud = false }: { c
 			const focused = document.activeElement instanceof Element ? document.activeElement : null;
 			const popup = '[role="menu"], [role="listbox"], [role="dialog"], [data-radix-popper-content-wrapper]';
 			if ([target, focused].some((element) => element?.closest(popup))) return;
+			// A rail search query goes first, wherever focus is; the next Escape closes Settings.
+			if (activeRef.current?.searchQuery) {
+				event.preventDefault();
+				activeRef.current.setSearchQuery("");
+				return;
+			}
 			activeRef.current?.close();
 		};
 		// Capture phase so a field that handles its own Escape cannot swallow the close.

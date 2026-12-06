@@ -81,7 +81,7 @@ vi.mock("./GlobalSettingsForm", () => ({
 		<>
 			<div data-focus-agent={focusAgentId} data-host={hostId} data-harness-view={harnessView} data-testid="global-settings-section">{section}</div>
 			{section === "harness" ? <button onClick={() => onHarnessViewChange?.("local")} type="button">Pick local agents</button> : null}
-			{section === "general" ? <div className="settings-row-bar" data-testid="copy-on-select-row"><span>Copy on select</span></div> : null}
+			{section === "general" ? <div className="settings-row-bar" data-testid="copy-on-select-row"><span>Copy on select</span><button type="button">Toggle copy on select</button></div> : null}
 		</>
 	),
 }));
@@ -474,6 +474,23 @@ describe("SettingsDialog", () => {
 
 		await userEvent.type(field, "zzzz");
 		expect(screen.getByRole("status")).toHaveTextContent("No matching settings");
+	});
+
+	it("clears a rail search query on Escape from a page control before closing Settings", async () => {
+		useUiStore.getState().openGlobalSettings("general");
+		renderSettingsDialog();
+		await screen.findByTestId("global-settings-section");
+
+		const field = screen.getByRole("combobox", { name: "Search settings" });
+		await userEvent.type(field, "copy on sel{Enter}");
+		screen.getByRole("button", { name: "Toggle copy on select" }).focus();
+
+		await userEvent.keyboard("{Escape}");
+		expect(field).toHaveValue("");
+		expect(useUiStore.getState().settingsModal).not.toBeNull();
+
+		await userEvent.keyboard("{Escape}");
+		expect(useUiStore.getState().settingsModal).toBeNull();
 	});
 
 	it("shows Remote hosts without Developer mode even while the connection switch is off", async () => {

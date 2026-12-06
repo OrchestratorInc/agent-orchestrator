@@ -158,6 +158,10 @@ describe("palette registry", () => {
 			expect(searchSettings(t, "diagnostics", [general, diagnostics], developer)[0]).toMatchObject({ section: "diagnostics", focus: undefined });
 			expect(searchSettings(t, "split panes", [general], regular)).toEqual([]);
 			expect(searchSettings(t, "split panes", [general], developer)[0]).toMatchObject({ section: "general", focus: "Split panes" });
+			// Updates shows the Feature build row only in Developer mode.
+			const updates = { id: "updates" as const, label: "Updates" };
+			expect(searchSettings(t, "preview build", [updates], regular)).toEqual([]);
+			expect(searchSettings(t, "preview build", [updates], developer)[0]).toMatchObject({ section: "updates", focus: "Feature build" });
 		});
 
 		it("finds a page the index does not name by its rail label", () => {
