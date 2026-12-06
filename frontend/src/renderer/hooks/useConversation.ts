@@ -37,6 +37,7 @@ import { workspaceQueryKeyForHost } from "./useWorkspaceQuery";
 import { resumeAgentError, resumeOpenElsewhere } from "./useCanResumeAgent";
 import { useRestoreSession } from "./useRestoreSession";
 import { recordDirectWorkerInteraction } from "../lib/session-management-telemetry";
+import { chatControllerSettled } from "../../../../packages/shared/chat/conversation-refresh";
 import type { ChatDraftExcerptReference } from "../lib/chat-drafts";
 import type {
 	ActivityKind,
@@ -1109,13 +1110,17 @@ export function refreshLocalConversationOnce(queryClient: QueryClient, sessionId
 	})();
 }
 
+/** The cached chat's controller state, if the chat is cached (see sessionUpdateRefreshesChat). */
+export function conversationControllerState(queryClient: QueryClient, sessionId: string, hostId?: string): string | undefined {
+	return queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(conversationQueryKey(sessionId, hostId))?.pages[0]?.controller.state;
+}
+
 /**
  * A cached local chat whose controller is ready or working. Such a chat learns
  * every change through events; one still starting up or waking does not.
  */
 export function conversationSettled(queryClient: QueryClient, sessionId: string, hostId?: string): boolean {
-	const state = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(conversationQueryKey(sessionId, hostId))?.pages[0]?.controller.state;
-	return state === "ready" || state === "busy";
+	return chatControllerSettled(conversationControllerState(queryClient, sessionId, hostId));
 }
 
 export function conversationQueryOptions(sessionId: string, hostId?: string) {
