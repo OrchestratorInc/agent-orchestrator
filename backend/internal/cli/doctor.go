@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"maps"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -836,33 +838,60 @@ type gitlabProbe struct {
 func (c *commandContext) checkGitLabTokens(ctx context.Context, gitlabCfg config.GitLabConfig) []doctorCheck {
 	hosts := gitlabDoctorHosts(gitlabCfg.AllowedHosts)
 	hostTokens := gitlabDoctorHostTokens(gitlabCfg.HostTokens)
+	allowlistConfigured := len(hosts) > 0
 
 	token, source, tokenErr := c.gitlabToken(ctx)
 
-	checks := make([]doctorCheck, 0, len(hosts)+1)
+	var (
+		wg           sync.WaitGroup
+		defaultCheck doctorCheck
+		hostChecks   = make([]doctorCheck, len(hosts))
+	)
 	defaultProbe := gitlabProbe{name: "gitlab-token", restBase: c.deps.DoctorGitLabRESTBase}
-	if tokenErr != nil {
-		checks = append(checks, doctorCheck{Level: doctorWarn, Section: doctorSectionGitLab, Name: defaultProbe.name, Message: tokenErr.Error()})
-	} else {
-		checks = append(checks, c.checkGitLabToken(ctx, defaultProbe, token, source))
-	}
-
-	for _, host := range hosts {
-		probe := gitlabProbe{
-			name:     "gitlab-token:" + host,
-			host:     host,
-			restBase: c.deps.DoctorGitLabHostRESTBase(host),
-		}
-		if hostToken := strings.TrimSpace(hostTokens[host]); hostToken != "" {
-			checks = append(checks, c.checkGitLabToken(ctx, probe, hostToken, "AO_GITLAB_HOST_TOKENS"))
-			continue
-		}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
 		if tokenErr != nil {
-			checks = append(checks, doctorCheck{Level: doctorWarn, Section: doctorSectionGitLab, Name: probe.name, Message: tokenErr.Error()})
-			continue
+			defaultCheck = doctorCheck{Level: doctorWarn, Section: doctorSectionGitLab, Name: defaultProbe.name, Message: tokenErr.Error()}
+			return
 		}
-		checks = append(checks, c.checkGitLabToken(ctx, probe, token, source))
+		defaultCheck = c.checkGitLabToken(ctx, defaultProbe, token, source, allowlistConfigured)
+	}()
+
+	for i, host := range hosts {
+		wg.Add(1)
+		go func(idx int, host string) {
+			defer wg.Done()
+			probe := gitlabProbe{
+				name:     "gitlab-token:" + host,
+				host:     host,
+				restBase: c.deps.DoctorGitLabHostRESTBase(host),
+			}
+			if hostToken, hasOverride := hostTokens[host]; hasOverride {
+				if hostToken == "" {
+					hostChecks[idx] = doctorCheck{
+						Level:   doctorWarn,
+						Section: doctorSectionGitLab,
+						Name:    probe.name,
+						Message: fmt.Sprintf("AO_GITLAB_HOST_TOKENS override for %s is empty", host),
+					}
+					return
+				}
+				hostChecks[idx] = c.checkGitLabToken(ctx, probe, hostToken, "AO_GITLAB_HOST_TOKENS", allowlistConfigured)
+				return
+			}
+			if tokenErr != nil {
+				hostChecks[idx] = doctorCheck{Level: doctorWarn, Section: doctorSectionGitLab, Name: probe.name, Message: tokenErr.Error()}
+				return
+			}
+			hostChecks[idx] = c.checkGitLabToken(ctx, probe, token, source, allowlistConfigured)
+		}(i, host)
 	}
+	wg.Wait()
+
+	checks := make([]doctorCheck, 0, len(hosts)+1)
+	checks = append(checks, defaultCheck)
+	checks = append(checks, hostChecks...)
 	return checks
 }
 
@@ -888,23 +917,39 @@ func gitlabDoctorHosts(allowed []string) []string {
 // normalized host. config.Load stores the keys exactly as written in
 // AO_GITLAB_HOST_TOKENS, while the provider normalizes them before lookup;
 // doctor must match the provider or it validates a different credential than
-// the daemon uses. Entries with an empty token are dropped: doctor treats them
-// as "no override" and falls back to the default token.
+// the daemon uses. Blank values are preserved as empty strings so doctor warns
+// instead of falling back to the default token (the daemon returns ErrNoToken).
 func gitlabDoctorHostTokens(hostTokens map[string]string) map[string]string {
 	normalized := make(map[string]string, len(hostTokens))
-	for host, token := range hostTokens {
-		host = scmgitlab.NormalizeHost(host)
-		if host == "" || strings.TrimSpace(token) == "" {
+	for _, rawHost := range slices.Sorted(maps.Keys(hostTokens)) {
+		host := scmgitlab.NormalizeHost(rawHost)
+		if host == "" {
 			continue
 		}
-		normalized[host] = token
+		normalized[host] = strings.TrimSpace(hostTokens[rawHost])
 	}
 	return normalized
 }
 
+func isUnreachableHostError(err error) bool {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		return true
+	}
+	var opErr *net.OpError
+	if errors.As(err, &opErr) && opErr.Op == "dial" {
+		return true
+	}
+	var netErr net.Error
+	return errors.As(err, &netErr) && netErr.Timeout()
+}
+
 // checkGitLabToken probes one GitLab instance described by probe, using the
 // already-selected token and its source.
-func (c *commandContext) checkGitLabToken(ctx context.Context, probe gitlabProbe, token, source string) doctorCheck {
+func (c *commandContext) checkGitLabToken(ctx context.Context, probe gitlabProbe, token, source string, allowlistConfigured bool) doctorCheck {
 	name, restBase := probe.name, probe.restBase
 	reqCtx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
@@ -920,9 +965,9 @@ func (c *commandContext) checkGitLabToken(ctx context.Context, probe gitlabProbe
 	resp, err := c.deps.HTTPClient.Do(req)
 	if err != nil {
 		// A self-managed instance is routinely unreachable from wherever the
-		// user happens to be (VPN down, split DNS). That says nothing about the
-		// credential, so it must not fail `ao doctor`.
-		if probe.host != "" {
+		// user happens to be (VPN down, split DNS). Downgrade only DNS, dial,
+		// and timeout failures; TLS and other transport errors still fail.
+		if probe.host != "" && isUnreachableHostError(err) {
 			return doctorCheck{Level: doctorWarn, Section: doctorSectionGitLab, Name: name, Message: fmt.Sprintf("%s token not validated: %s is unreachable from this machine (%v)", source, probe.host, err)}
 		}
 		return doctorCheck{Level: doctorFail, Section: doctorSectionGitLab, Name: name, Message: fmt.Sprintf("%s token validation failed: %v", source, err)}
@@ -933,6 +978,9 @@ func (c *commandContext) checkGitLabToken(ctx context.Context, probe gitlabProbe
 	}()
 
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		if probe.host == "" && allowlistConfigured {
+			return doctorCheck{Level: doctorWarn, Section: doctorSectionGitLab, Name: name, Message: fmt.Sprintf("%s token rejected by GitLab (HTTP %d)", source, resp.StatusCode)}
+		}
 		return doctorCheck{Level: doctorFail, Section: doctorSectionGitLab, Name: name, Message: fmt.Sprintf("%s token rejected by GitLab (HTTP %d)", source, resp.StatusCode)}
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -630,27 +631,108 @@ func TestDoctorProbesEveryAllowedGitLabHost(t *testing.T) {
 	}
 }
 
+type roundTripperFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripperFunc) RoundTrip(r *http.Request) (*http.Response, error) {
+	return f(r)
+}
+
 // TestDoctorWarnsWhenSelfManagedHostUnreachable covers the off-VPN case: a
-// transport failure against an internal instance must not fail `ao doctor`.
+// dial/DNS/timeout failure against an internal instance must not fail `ao doctor`.
 func TestDoctorWarnsWhenSelfManagedHostUnreachable(t *testing.T) {
 	setConfigEnv(t)
 	dotCom := gitlabDoctorServer(t, http.StatusOK, `{"username":"dotcom-user"}`)
-	unreachable := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
-	unreachableURL := unreachable.URL
-	unreachable.Close()
 	c := doctorContext(t, map[string]string{"git": "/bin/git"}, func(context.Context, string, ...string) ([]byte, error) {
 		return []byte("git version 2.43.0\n"), nil
 	})
 	t.Setenv("AO_GITLAB_TOKEN", "env-token")
 	t.Setenv("AO_GITLAB_ALLOWED_HOSTS", "gitlab.internal")
 	t.Setenv("AO_GITLAB_HOST_TOKENS", "gitlab.internal=host-pat")
-	c.deps.HTTPClient = dotCom.Client()
+	c.deps.HTTPClient = &http.Client{
+		Transport: roundTripperFunc(func(r *http.Request) (*http.Response, error) {
+			if strings.HasPrefix(r.URL.String(), dotCom.URL) {
+				return dotCom.Client().Transport.RoundTrip(r)
+			}
+			return nil, &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")}
+		}),
+	}
 	c.deps.DoctorGitLabRESTBase = dotCom.URL
-	c.deps.DoctorGitLabHostRESTBase = func(string) string { return unreachableURL }
+	c.deps.DoctorGitLabHostRESTBase = func(string) string { return "https://gitlab.internal/api/v4" }
 
 	check := findDoctorCheck(t, c.runDoctor(context.Background()), "gitlab-token:gitlab.internal")
 	if check.Level != doctorWarn || !strings.Contains(check.Message, "unreachable") {
 		t.Fatalf("host check = %+v, want WARN for an unreachable host", check)
+	}
+}
+
+func TestDoctorFailsWhenSelfManagedHostHasTLSError(t *testing.T) {
+	setConfigEnv(t)
+	dotCom := gitlabDoctorServer(t, http.StatusOK, `{"username":"dotcom-user"}`)
+	c := doctorContext(t, map[string]string{"git": "/bin/git"}, func(context.Context, string, ...string) ([]byte, error) {
+		return []byte("git version 2.43.0\n"), nil
+	})
+	t.Setenv("AO_GITLAB_TOKEN", "env-token")
+	t.Setenv("AO_GITLAB_ALLOWED_HOSTS", "gitlab.internal")
+	t.Setenv("AO_GITLAB_HOST_TOKENS", "gitlab.internal=host-pat")
+	c.deps.HTTPClient = &http.Client{
+		Transport: roundTripperFunc(func(r *http.Request) (*http.Response, error) {
+			if strings.HasPrefix(r.URL.String(), dotCom.URL) {
+				return dotCom.Client().Transport.RoundTrip(r)
+			}
+			return nil, errors.New("tls: failed to verify certificate: x509: certificate signed by unknown authority")
+		}),
+	}
+	c.deps.DoctorGitLabRESTBase = dotCom.URL
+	c.deps.DoctorGitLabHostRESTBase = func(string) string { return "https://gitlab.internal/api/v4" }
+
+	check := findDoctorCheck(t, c.runDoctor(context.Background()), "gitlab-token:gitlab.internal")
+	if check.Level != doctorFail || !strings.Contains(check.Message, "x509") {
+		t.Fatalf("host check = %+v, want FAIL for TLS error", check)
+	}
+}
+
+func TestDoctorWarnsOnBlankHostTokenOverrideWithoutFallback(t *testing.T) {
+	setConfigEnv(t)
+	dotCom := gitlabDoctorServer(t, http.StatusOK, `{"username":"dotcom-user"}`)
+	selfHosted, hostTokens := gitlabDoctorHostServer(t, http.StatusOK, `{"username":"self-hosted-user"}`)
+	c := doctorContext(t, map[string]string{"git": "/bin/git"}, func(context.Context, string, ...string) ([]byte, error) {
+		return []byte("git version 2.43.0\n"), nil
+	})
+	t.Setenv("AO_GITLAB_TOKEN", "default-token")
+	t.Setenv("AO_GITLAB_ALLOWED_HOSTS", "gitlab.internal")
+	t.Setenv("AO_GITLAB_HOST_TOKENS", "gitlab.internal=")
+	c.deps.HTTPClient = dotCom.Client()
+	c.deps.DoctorGitLabRESTBase = dotCom.URL
+	c.deps.DoctorGitLabHostRESTBase = func(string) string { return selfHosted.URL }
+
+	check := findDoctorCheck(t, c.runDoctor(context.Background()), "gitlab-token:gitlab.internal")
+	if check.Level != doctorWarn || !strings.Contains(check.Message, "empty") {
+		t.Fatalf("host check = %+v, want WARN for blank host token override", check)
+	}
+	if got := hostTokens(); len(got) != 0 {
+		t.Fatalf("host probe should not fall back to default token, got %v", got)
+	}
+}
+
+func TestDoctorWarnsOnDefault401WhenAllowlistConfigured(t *testing.T) {
+	setConfigEnv(t)
+	dotCom := gitlabDoctorServer(t, http.StatusUnauthorized, `{"message":"401 Unauthorized"}`)
+	selfHosted, _ := gitlabDoctorHostServer(t, http.StatusOK, `{"username":"corp-user"}`)
+	c := doctorContext(t, map[string]string{"git": "/bin/git"}, func(context.Context, string, ...string) ([]byte, error) {
+		return []byte("git version 2.43.0\n"), nil
+	})
+	t.Setenv("AO_GITLAB_TOKEN", "corp-pat")
+	t.Setenv("AO_GITLAB_ALLOWED_HOSTS", "gitlab.corp")
+	c.deps.HTTPClient = dotCom.Client()
+	c.deps.DoctorGitLabRESTBase = dotCom.URL
+	c.deps.DoctorGitLabHostRESTBase = func(string) string { return selfHosted.URL }
+
+	checks := c.runDoctor(context.Background())
+	if check := findDoctorCheck(t, checks, "gitlab-token"); check.Level != doctorWarn {
+		t.Fatalf("default check = %+v, want WARN when allowlist is configured", check)
+	}
+	if check := findDoctorCheck(t, checks, "gitlab-token:gitlab.corp"); check.Level != doctorPass {
+		t.Fatalf("host check = %+v, want PASS", check)
 	}
 }
 
@@ -685,10 +767,14 @@ func gitlabDoctorServer(t *testing.T, status int, body string) *httptest.Server 
 	t.Helper()
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || r.URL.Path != "/user" {
-			t.Fatalf("unexpected gitlab probe: %s %s", r.Method, r.URL.Path)
+			t.Errorf("unexpected gitlab probe: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusBadRequest)
+			return
 		}
 		if got := r.Header.Get("Authorization"); !strings.HasPrefix(got, "Bearer ") {
-			t.Fatalf("missing bearer auth header: %q", got)
+			t.Errorf("missing bearer auth header: %q", got)
+			w.WriteHeader(http.StatusBadRequest)
+			return
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(status)
