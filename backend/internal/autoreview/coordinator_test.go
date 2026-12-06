@@ -2,6 +2,8 @@ package autoreview
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -36,11 +38,15 @@ type fakeTrigger struct {
 	calls   int
 	harness domain.ReviewerHarness
 	result  reviewcore.TriggerResult
+	err     error
 }
 
 func (f *fakeTrigger) TriggerAuto(_ context.Context, _ domain.SessionID, harness domain.ReviewerHarness) (reviewcore.TriggerResult, error) {
 	f.calls++
 	f.harness = harness
+	if f.err != nil {
+		return reviewcore.TriggerResult{}, f.err
+	}
 	if f.result.Reviews != nil || f.result.Runs != nil || f.result.SkipReason != "" {
 		return f.result, nil
 	}
@@ -371,4 +377,145 @@ func TestCoordinatorPeriodicallyEvaluatesPersistedFacts(t *testing.T) {
 
 	cancel()
 	<-done
+}
+
+func TestInspectSessionTracksAndSanitizesDecisions(t *testing.T) {
+	now := time.Date(2026, 8, 5, 12, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return now }
+	store := &fakeStore{
+		session: domain.SessionRecord{
+			ID:                "s1",
+			ProjectID:         "p1",
+			Kind:              domain.KindWorker,
+			Harness:           domain.HarnessCodex,
+			AutoReviewEnabled: true,
+			Activity:          domain.Activity{State: domain.ActivityActive, LastActivityAt: now},
+		},
+		project: domain.ProjectRecord{ID: "p1"},
+		prs:     []domain.PullRequest{{URL: "pr1", Number: 1, HeadSHA: "sha1"}},
+	}
+	trigger := &fakeTrigger{err: errors.New("https://user:secret@example.com failed with Bearer topsecret123 and ghp_abcdefghijklmnopqrstuvwxyz123456\nTOKEN=\"abc\"\nprompt=ignore")}
+	coord := New(store, trigger, Config{Clock: clock, IdleThreshold: time.Minute})
+
+	// 1. not_idle
+	d, ok, err := coord.InspectSession(context.Background(), "s1")
+	if err != nil || !ok || d.Code != "not_idle" || d.IsError || !d.EvaluatedAt.Equal(now) {
+		t.Fatalf("not_idle decision = (%+v, %v, %v)", d, ok, err)
+	}
+
+	// 2. idle_threshold_not_met after activity transitions to idle
+	now = now.Add(10 * time.Second)
+	store.session.Activity = domain.Activity{State: domain.ActivityIdle, LastActivityAt: now.Add(-15 * time.Second)}
+	d, ok, err = coord.InspectSession(context.Background(), "s1")
+	if err != nil || !ok || d.Code != "idle_threshold_not_met" || d.IsError || !d.EvaluatedAt.Equal(now) {
+		t.Fatalf("idle_threshold_not_met decision = (%+v, %v, %v)", d, ok, err)
+	}
+
+	// 3. trigger_failed recorded by EvaluateSession, with credentials sanitized
+	now = now.Add(time.Minute)
+	if _, err := coord.EvaluateSession(context.Background(), "s1"); err == nil {
+		t.Fatal("expected trigger error")
+	}
+	d, ok, err = coord.InspectSession(context.Background(), "s1")
+	if err != nil || !ok || d.Code != "trigger_failed" || !d.IsError || !d.EvaluatedAt.Equal(now) {
+		t.Fatalf("trigger_failed decision = (%+v, %v, %v)", d, ok, err)
+	}
+	for _, secret := range []string{"user:secret", "topsecret123", "ghp_", "TOKEN=\"abc\"", "\n"} {
+		if strings.Contains(d.Reason, secret) {
+			t.Fatalf("sanitized reason leaked %q: %q", secret, d.Reason)
+		}
+	}
+
+	// 4. already_approved updates immediately after review run completes
+	now = now.Add(5 * time.Second)
+	store.runs = []domain.ReviewRun{{
+		PRURL: "pr1", TargetSHA: "sha1", Harness: domain.ReviewerCodex,
+		Status: domain.ReviewRunCompleted, Verdict: domain.VerdictApproved, TriggerSource: domain.ReviewTriggerAuto,
+	}}
+	d, ok, err = coord.InspectSession(context.Background(), "s1")
+	if err != nil || !ok || d.Code != "already_approved" || d.IsError || !d.EvaluatedAt.Equal(now) {
+		t.Fatalf("already_approved decision = (%+v, %v, %v)", d, ok, err)
+	}
+
+	// 5. no_pr updates immediately after PR list clears
+	now = now.Add(5 * time.Second)
+	store.prs = nil
+	d, ok, err = coord.InspectSession(context.Background(), "s1")
+	if err != nil || !ok || d.Code != "no_pr" || d.IsError || !d.EvaluatedAt.Equal(now) {
+		t.Fatalf("no_pr decision = (%+v, %v, %v)", d, ok, err)
+	}
+
+	// 6. disabled updates immediately after configuration change
+	now = now.Add(5 * time.Second)
+	store.session.AutoReviewEnabled = false
+	d, ok, err = coord.InspectSession(context.Background(), "s1")
+	if err != nil || !ok || d.Code != "disabled" || d.IsError || !d.EvaluatedAt.Equal(now) {
+		t.Fatalf("disabled decision = (%+v, %v, %v)", d, ok, err)
+	}
+
+	// 7. trigger_failed stays visible even if TriggerAuto recorded a non-retryable failed run
+	now = now.Add(5 * time.Second)
+	store.session.AutoReviewEnabled = true
+	store.prs = []domain.PullRequest{{URL: "pr1", Number: 1, HeadSHA: "sha2"}}
+	store.runs = nil
+	preflightTrigger := &runInsertingTrigger{store: store, err: errors.New("preflight failed")}
+	coord2 := New(store, preflightTrigger, Config{Clock: clock, IdleThreshold: time.Minute})
+	if _, err := coord2.EvaluateSession(context.Background(), "s1"); err == nil {
+		t.Fatal("expected preflight trigger error")
+	}
+	d, ok, err = coord2.InspectSession(context.Background(), "s1")
+	if err != nil || !ok || d.Code != "trigger_failed" || !d.IsError {
+		t.Fatalf("post-preflight decision = (%+v, %v, %v), want trigger_failed", d, ok, err)
+	}
+
+	// 8. mixed approved + pending PRs reports eligible_pending_sweep (not already_approved)
+	now = now.Add(5 * time.Second)
+	store.prs = []domain.PullRequest{
+		{URL: "pr1", Number: 1, HeadSHA: "sha2"},
+		{URL: "pr2", Number: 2, HeadSHA: "sha3"},
+	}
+	store.runs = []domain.ReviewRun{{
+		PRURL: "pr1", TargetSHA: "sha2", Harness: domain.ReviewerCodex,
+		Status: domain.ReviewRunCompleted, Verdict: domain.VerdictApproved, TriggerSource: domain.ReviewTriggerAuto,
+	}}
+	d, ok, err = coord2.InspectSession(context.Background(), "s1")
+	if err != nil || !ok || d.Code != "eligible_pending_sweep" || d.IsError {
+		t.Fatalf("mixed PR decision = (%+v, %v, %v), want eligible_pending_sweep", d, ok, err)
+	}
+
+	// 9. new approved commit refreshes EvaluatedAt even though Code stays already_approved
+	t1 := now.Add(5 * time.Second)
+	now = t1
+	store.prs = []domain.PullRequest{{URL: "pr1", Number: 1, HeadSHA: "sha2"}}
+	d, ok, err = coord2.InspectSession(context.Background(), "s1")
+	if err != nil || !ok || d.Code != "already_approved" || !d.EvaluatedAt.Equal(t1) {
+		t.Fatalf("sha2 approved decision = (%+v, %v, %v)", d, ok, err)
+	}
+	t2 := t1.Add(10 * time.Second)
+	now = t2
+	store.prs = []domain.PullRequest{{URL: "pr1", Number: 1, HeadSHA: "sha4"}}
+	store.runs = []domain.ReviewRun{{
+		PRURL: "pr1", TargetSHA: "sha4", Harness: domain.ReviewerCodex,
+		Status: domain.ReviewRunCompleted, Verdict: domain.VerdictApproved, TriggerSource: domain.ReviewTriggerAuto,
+	}}
+	d, ok, err = coord2.InspectSession(context.Background(), "s1")
+	if err != nil || !ok || d.Code != "already_approved" || !d.EvaluatedAt.Equal(t2) {
+		t.Fatalf("sha4 approved decision = (%+v, %v, %v), want EvaluatedAt=%v", d, ok, err, t2)
+	}
+}
+
+type runInsertingTrigger struct {
+	store *fakeStore
+	err   error
+}
+
+func (r *runInsertingTrigger) TriggerAuto(_ context.Context, _ domain.SessionID, harness domain.ReviewerHarness) (reviewcore.TriggerResult, error) {
+	for _, pr := range r.store.prs {
+		r.store.runs = append(r.store.runs, domain.ReviewRun{
+			PRURL: pr.URL, TargetSHA: pr.HeadSHA, Harness: harness,
+			Status: domain.ReviewRunFailed, FailureReason: domain.ReviewFailurePreflightFailed,
+			TriggerSource: domain.ReviewTriggerAuto,
+		})
+	}
+	return reviewcore.TriggerResult{}, r.err
 }
