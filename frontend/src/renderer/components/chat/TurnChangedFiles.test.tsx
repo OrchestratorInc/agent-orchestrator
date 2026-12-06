@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { aoBridge } from "../../lib/bridge";
 import { ActivityRow, TurnChangedFiles, TurnResults } from "./ChatTimelineItems";
 import { ChatImageSourceProvider } from "./chat-image-source";
 import { ActivityRun } from "./ActivityRun";
@@ -641,7 +642,7 @@ describe("ActivityRow command labels", () => {
 
 	it.each(["", "-- "])("shows and copies the script from a shell wrapper (%j)", async (terminator) => {
 		const user = userEvent.setup();
-		const clipboard = vi.spyOn(window.ao.clipboard, "writeText");
+		const clipboard = vi.spyOn(aoBridge.clipboard, "writeText");
 		const { container } = render(
 			<ActivityRow
 				activity={commandActivity({ command: `/bin/zsh -lc ${terminator}'go test ./...'`, output: "ok" }, "completed")}

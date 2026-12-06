@@ -147,6 +147,7 @@ import { HighlightedCode } from "./HighlightedCode";
 import { ProviderMark } from "./ProviderMark";
 import { CopyButton } from "./CopyButton";
 import { CHAT_BOX_CLASS, ChatBoxHeader } from "./ChatBox";
+import { FileReadCard, fileCardPath, readFileLines } from "./ChatFileCard";
 import { ChatFileIcon } from "./ChatFileIcon";
 import { CollapsibleHumanBody } from "./CollapsibleHumanBody";
 import { MentionedText, MentionTintContext } from "./MentionChip";
@@ -1147,7 +1148,9 @@ export function TurnActions({
 	timestamp,
 	className,
 }: TurnActionsProps & { className?: string }) {
-	if (!retry && copyText === undefined && !onRollback) return null;
+	const copyOnly = useContext(TurnActionsCopyOnly);
+	// Copy-only hides Roll back, so a turn with only that has no row at all.
+	if (!retry && copyText === undefined && (!onRollback || copyOnly)) return null;
 	const time = timestamp ? formatMessageTimestamp(timestamp) : "";
 	return (
 		<div className={cn("flex min-w-0 flex-col gap-1", className)}>
@@ -1162,7 +1165,7 @@ export function TurnActions({
 						/>
 					</div>
 				) : null}
-				{onRollback ? (
+				{onRollback && !copyOnly ? (
 					<Tooltip>
 						<TooltipTrigger asChild>
 							<Button
@@ -1179,7 +1182,7 @@ export function TurnActions({
 						<TooltipContent side="bottom">Roll back to here</TooltipContent>
 					</Tooltip>
 				) : null}
-				<TurnForkButton />
+				{copyOnly ? null : <TurnForkButton />}
 				{time ? (
 					<span
 						className="w-auto shrink-0 px-1 text-caption tabular-nums text-muted-foreground/75 opacity-0 transition-opacity duration-normal ease-out group-hover/message:opacity-100 group-focus-within/message:opacity-100 motion-reduce:transition-none"
@@ -1345,6 +1348,18 @@ export function ResponseSpinner() {
 export function LiveWorkingMark() {
 	return <ResponseSpinner />;
 }
+
+/**
+ * Stands in for the live row's loader in a chat with a face of its own (a bot's
+ * chat: its mascot). The label and its shimmer stay as they are.
+ */
+export const LiveWorkingMarkOverride = createContext<ReactNode>(undefined);
+
+/** On in a chat whose turns offer Copy only, with no Roll back or Fork (a bot's chat). */
+export const TurnActionsCopyOnly = createContext(false);
+
+/** On while a chat keeps its "Setting up session" row out of view (a bot nobody has written to yet); a failed start still shows. */
+export const HideLiveStartup = createContext(false);
 
 export function formatTime(iso: string): string {
 	const parsed = new Date(iso);
@@ -2015,6 +2030,8 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 	const { t } = useTranslation();
 	const reducedMotion = useReducedMotion();
 	const labelId = useId();
+	const markOverride = useContext(LiveWorkingMarkOverride);
+	const hideStartup = useContext(HideLiveStartup);
 	// Setup and a provider retry still say so first; a compaction is the work.
 	const compacting = Boolean(compaction && !startupLabel && !reconnect);
 	// Per step: the row stays one line, even while the step prints, until the reader
@@ -2058,8 +2075,8 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 	const rowClass = "-mx-1 flex h-7 select-none items-center gap-2 px-1 py-0";
 	const row = (
 		<>
-			<span aria-hidden="true" className={STEP_MARK_SLOT_CLASS}>
-				{failed ? <X className="size-3 text-destructive" /> : <LiveWorkingMark />}
+			<span aria-hidden="true" className={markOverride && !failed ? "flex shrink-0 items-center" : STEP_MARK_SLOT_CLASS}>
+				{failed ? <X className="size-3 text-destructive" /> : markOverride ?? <LiveWorkingMark />}
 			</span>
 			<span
 				id={labelId}
@@ -2108,7 +2125,7 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 		</>
 	);
 	return (
-		<div className="min-w-0">
+		<div className="min-w-0" hidden={hideStartup && Boolean(startupLabel) && !failed}>
 			{/* The row is the same element whether or not it opens, so the loader's beat,
 			    the label's entrance and the status region are not remounted each time a
 			    step with details takes over from Thinking and hands back. When there is
@@ -2776,6 +2793,8 @@ function GenericActivityBody({ activity, commandTitled = false, filesThreaded = 
 		activity.activityKind === "command" &&
 		(detail?.command || detail?.output || detail?.terminalInput || summaryCommand(activity))
 	) {
+		const read = commandFileRead(activity);
+		if (read) return <FileReadCard path={read.path} label={read.label} file={read.file} />;
 		return <CommandExploreBody activity={activity} showCommand={!commandTitled} />;
 	}
 	// Several edited files: their own list, hung on the row's thread by the caller.
@@ -2816,6 +2835,120 @@ function GenericActivityBody({ activity, commandTitled = false, filesThreaded = 
 		</div>
 	);
 }
+
+type FileRead = { path: string; label: string; file: NonNullable<ReturnType<typeof readFileLines>> };
+
+/**
+ * Parsed once per activity. The live turn re-renders about once a second, and a new
+ * `file` each time would re-run the card's highlight over the whole read. An activity
+ * is replaced, not mutated, when it changes, so its identity is the cache key.
+ */
+function cachedRead(read: (activity: ConversationActivity) => FileRead | undefined) {
+	const cache = new WeakMap<ConversationActivity, FileRead | null>();
+	return (activity: ConversationActivity): FileRead | undefined => {
+		let hit = cache.get(activity);
+		if (hit === undefined) {
+			hit = read(activity) ?? null;
+			cache.set(activity, hit);
+		}
+		return hit ?? undefined;
+	};
+}
+
+/**
+ * A finished command that printed one file and nothing else (`cat`, `cat -n`, `nl -ba`,
+ * `head`, `sed -n 'A,Bp'`), as that file. Anything with a pipe, a redirect, a
+ * second command or a cut output keeps the command card: its output is not the file.
+ */
+const commandFileRead = cachedRead((activity) => {
+	const detail = activity.detail;
+	if (activity.status !== "completed" || typeof detail?.output !== "string") return undefined;
+	// Only an exit the harness reported as clean: one that reports none may have
+	// failed, and its error message must not read as the file.
+	if (detail.exitCode !== 0 || detail.outputTruncated || detail.outputMayBePartial || detail.outputBytes !== undefined || detail.terminalInput) return undefined;
+	const command = ranCommand(detail);
+	if (!command) return undefined;
+	if (/[|;&<>$`\n]/.test(command)) return undefined;
+	const words = command.split(/\s+/).map((word) => word.replace(/^(['"])(.*)\1$/, "$2"));
+	const [binary, ...args] = words;
+	const file = args.at(-1);
+	// A quoted name with a space in it split above; it is not this word. A glob or a
+	// brace (`src/*.ts`, `a.{ts,js}`) may name several files.
+	if (!file || file.startsWith("-") || /['"*?[\]{}]/.test(file)) return undefined;
+	const flags = args.slice(0, -1).join(" ");
+	let start: number | undefined;
+	// Only `cat -n` and `nl -ba` number their own lines; a plain copy's leading numbers are its text.
+	let numbered = false;
+	// How many lines a range asked for (`head -N`, `sed -n 'A,Bp'`), to check its numbers by.
+	let expected: number | undefined;
+	// A plain `cat` stays unnumbered: the harness trims an output's leading blank
+	// lines, so counting from 1 would number every line after them wrong.
+	if (binary === "cat" && (flags === "" || flags === "-n")) numbered = flags === "-n";
+	// `nl -ba` numbers every line, so its numbers are the file's. A bare `nl` skips blank
+	// lines, so its numbers are not: it keeps the Shell card.
+	else if (binary === "nl" && /^(?:-ba|-b a)$/.test(flags)) numbered = true;
+	else if (binary === "head" && /^(?:|-\d+|-n ?\d+)$/.test(flags)) {
+		start = 1;
+		expected = Number(/\d+/.exec(flags)?.[0] ?? 10);
+	} else if (binary === "sed") {
+		const range = /^-n (\d+)(?:,(\d+))?p$/.exec(flags);
+		if (!range) return undefined;
+		start = Number(range[1]);
+		const end = range[2] === undefined ? start : Number(range[2]);
+		expected = end >= start ? end - start + 1 : 1;
+	} else return undefined;
+	let lines = readFileLines(detail.output, { numbered, start });
+	if (!lines) return undefined;
+	// Numbered output is the file only when every row carries the next number. `nl -ba`
+	// restarts at a `\:\:` section delimiter (and drops that line), so a gap or a restart
+	// keeps the Shell card.
+	if (numbered && !lines.lines.every((line, index) => line.no !== undefined && (index === 0 || line.no === lines!.lines[index - 1]!.no! + 1))) return undefined;
+	// A harness trims the blank lines an output starts and ends with, so a range that
+	// came back short may have lost its first lines, and counting from its start would
+	// number every line after them wrong. Without all its lines, it shows unnumbered.
+	if (expected !== undefined && lines.lines.length !== expected) lines = readFileLines(detail.output);
+	if (!lines) return undefined;
+	return { path: file, label: fileCardPath(file, { cwd: detail.cwd }), file: lines };
+});
+
+/** Claude Code's Read tool, finished: the lines it returned, as the file. */
+const toolFileRead = cachedRead((activity) => {
+	const detail = activity.detail;
+	if (activity.status !== "completed" || !detail || detail.error || detail.success === false) return undefined;
+	// A cut output (a remote page's head and tail, or more than Orchestrator stores) is not the whole file.
+	if (detail.outputTruncated || detail.outputBytes !== undefined) return undefined;
+	const claudeRead = detail.providerToolName === "Read";
+	// Another ACP agent names no tool; its read says so by kind.
+	const agentRead = !detail.providerToolName && detail.toolKind === "read";
+	if (!claudeRead && !agentRead) return undefined;
+	// Hermes's input arrives as `arguments`.
+	const args = mcpToolArguments(activity);
+	const input = args && typeof args === "object" ? (args as Record<string, unknown>) : {};
+	const locations = (detail as { locations?: unknown }).locations;
+	// One card is one file: a read that names several paths keeps its own card.
+	if (Array.isArray(input.paths) || (Array.isArray(locations) && locations.length > 1)) return undefined;
+	const located = Array.isArray(locations) ? (locations[0] as { path?: unknown } | undefined)?.path : undefined;
+	const path = [input.file_path, input.path, input.filePath, input.absolute_path, input.absolutePath, located].find((value): value is string => typeof value === "string" && value !== "");
+	if (!path) return undefined;
+	// An image read keeps its card: there is no text to show.
+	if (Array.isArray(detail.content) && JSON.stringify(detail.content).includes('"type":"image"')) return undefined;
+	let raw = typeof detail.output === "string" && detail.output ? detail.output : normalizeToolCode(toolContentText(detail.content));
+	// Claude Code appends its own notes to a read, on unnumbered lines after the file's;
+	// they are not the file. A reminder on a numbered line is the file's own text and stays.
+	if (claudeRead) raw = raw.replace(/^[ \t]*<system-reminder>[\s\S]*?<\/system-reminder>/gm, "");
+	// OpenCode wraps a read in <file>…</file> with a closing note after it. Only that
+	// outer envelope is taken off, up to its last closing tag: a `</file>` inside the
+	// file is text.
+	const envelope = agentRead && raw.startsWith("<file>\n") && raw.lastIndexOf("</file>") > 0;
+	if (envelope) raw = raw.slice("<file>\n".length, raw.lastIndexOf("</file>")).replace(/\n$/, "");
+	// Claude's Read (`N→`) and OpenCode's envelope (`0000N| `) number their lines; any
+	// other agent's read is the file as it is, so a TSV's leading numbers stay.
+	const lines = readFileLines(raw, { numbered: claudeRead || envelope });
+	if (!lines) return undefined;
+	// Claude's Read numbers every line it returns; anything else from it (a notice) keeps its card.
+	if (claudeRead && lines.lines.every((line) => line.no === undefined)) return undefined;
+	return { path, label: fileCardPath(path, { cwd: detail.cwd, summary: activity.summary }), file: lines };
+});
 
 /**
  * The running step the live row names in place of its own row: a command, a file
@@ -3570,6 +3703,14 @@ function mcpToolHasBody(activity: ConversationActivity): boolean {
 function McpToolBody({ activity }: { activity: ConversationActivity }) {
 	const detail = activity.detail;
 	const args = mcpToolArguments(activity);
+	const read = toolFileRead(activity);
+	if (read) {
+		return (
+			<div className="pb-1.5">
+				<FileReadCard path={read.path} label={read.label} file={read.file} />
+			</div>
+		);
+	}
 	return (
 		<div className="flex flex-col gap-2 pb-2.5">
 			{detail?.error ? (

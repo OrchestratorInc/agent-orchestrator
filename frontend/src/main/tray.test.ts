@@ -151,6 +151,12 @@ describe("createTrayController", () => {
 		expect(sessionItems(tray).map((i) => i.label)).toEqual(["ready  ·  note-tauri", "needs you  ·  note-tauri"]);
 	});
 
+	it("keeps a literal ampersand in session titles and project names", () => {
+		const { controller, tray } = setup();
+		controller.setState({ sessions: [entry({ sessionId: "s1", title: "Fix R&D export", projectName: "Q&A" })] });
+		expect(sessionItems(tray).map((i) => i.label)).toEqual(["Fix R&&D export  ·  Q&&A"]);
+	});
+
 	it("hands a session click to the openSession delegate", () => {
 		const { controller, tray, openSession } = setup();
 		controller.setState({ sessions: [entry({ sessionId: "s1", title: "one" })] });

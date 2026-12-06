@@ -111,3 +111,11 @@ describe("buildQuitEvent", () => {
 		expect(event?.properties).not.toHaveProperty("$process_person_profile");
 	});
 });
+
+it("stamps official quit events and identifies RC versions", () => {
+	vi.stubEnv("VITE_AO_OFFICIAL_BUILD", "true");
+	try {
+		const event = buildQuitEvent({ ...bootstrap, appVersion: "1.2.3-rc.1" }, "phc_test", { method: "cmd_q", result: "quit", confirm_shown: false, open_ms: 1 }, 0);
+		expect(event?.properties).toMatchObject({ official_build: true, version_channel: "rc" });
+	} finally { vi.unstubAllEnvs(); }
+});
