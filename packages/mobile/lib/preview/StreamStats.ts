@@ -76,12 +76,12 @@ export class StreamStats {
 		count(this.arrivals, now, bytes);
 	}
 
-	/** A frame shown at `now`, decodeMs after it arrived. */
-	shown(now: number, decodeMs: number): void {
+	/** A frame shown at `now`, decodeMs after it arrived (null: nothing to decode, it was already on screen). */
+	shown(now: number, decodeMs: number | null): void {
 		this.frames++;
 		if (this.firstFrameMs === null && this.connectedAt !== null) this.firstFrameMs = now - this.connectedAt;
 		count(this.shownAt, now, 0);
-		push(this.decodes, decodeMs, MAX_SAMPLES);
+		if (decodeMs !== null) push(this.decodes, decodeMs, MAX_SAMPLES);
 		if (this.pendingInput !== null) {
 			push(this.latencies, now - this.pendingInput, MAX_SAMPLES);
 			this.pendingInput = null;

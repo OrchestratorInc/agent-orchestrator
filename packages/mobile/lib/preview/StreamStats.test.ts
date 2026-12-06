@@ -16,6 +16,16 @@ describe("StreamStats", () => {
 		expect(stats.snapshot(1_400).firstFrameMs).toBe(1_240);
 	});
 
+	it("counts a frame already on screen as shown, without a decode sample", () => {
+		const stats = new StreamStats();
+		stats.connecting(100);
+		stats.shown(400, null);
+		const snapshot = stats.snapshot(400);
+		expect(snapshot.firstFrameMs).toBe(300);
+		expect(snapshot.fps).toBe(1);
+		expect(snapshot.decodeMs).toBeNull();
+	});
+
 	it("restarts the first-frame clock on a reconnect", () => {
 		const stats = new StreamStats();
 		stats.connecting(0);
