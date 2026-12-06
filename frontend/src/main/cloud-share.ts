@@ -384,8 +384,50 @@ export async function snapshotHostShareFile(
 	}
 }
 
-/** The largest page whose files are looked for; a larger one is shared alone. */
-export const MAX_SCANNED_PAGE = 32 << 20;
+export { MAX_SCANNED_PAGE } from "../shared/cloud-share";
+
+/**
+ * A remote host's file's text, read to find what a page's stylesheet, script
+ * or other page uses, or null when it is larger than limit bytes: the body is
+ * stopped there, never held whole.
+ */
+export async function readHostShareFileText(
+	fetchHost: HostFetch,
+	file: { url: string },
+	limit: number,
+	signal?: AbortSignal,
+): Promise<{ text: string; fingerprint?: string } | null> {
+	const response = await fetchHostWithin(fetchHost, file.url, { method: "GET" }, HOST_SHARE_TIMEOUTS.download, signal);
+	if (!response.ok) {
+		await response.body?.cancel().catch(() => undefined);
+		throw hostFileError(response);
+	}
+	// The version the host names for these bytes, compared with the copy published.
+	const fingerprint = hostShareFingerprint(response.headers)?.fingerprint;
+	const read = (text: string) => ({ text, ...(fingerprint === undefined ? {} : { fingerprint }) });
+	if (!response.body) return read("");
+	const reader = response.body.getReader();
+	const chunks: Uint8Array[] = [];
+	let total = 0;
+	try {
+		for (;;) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			total += value.byteLength;
+			if (total > limit) {
+				await reader.cancel().catch(() => undefined);
+				return null;
+			}
+			chunks.push(value);
+		}
+	} catch (error) {
+		await reader.cancel().catch(() => undefined);
+		// A connection that dropped mid-read reads as the host being away, not as a bug.
+		if (error instanceof CloudShareError || signal?.aborted) throw error;
+		throw new CloudShareError("host_unavailable", "The machine this file is on stopped answering. Check that it is online and try again.");
+	}
+	return read(Buffer.concat(chunks).toString("utf8"));
+}
 
 /**
  * A resolved file's text, read the way a snapshot reads it (see
@@ -396,6 +438,21 @@ export async function readShareFileText(file: ResolvedShareFile, limit: number):
 	try {
 		if ((await handle.stat()).size > limit) return null;
 		return await handle.readFile("utf8");
+	} finally {
+		await handle.close();
+	}
+}
+
+/**
+ * readShareFileText with the version read: a page file's text, read to find
+ * what it uses, and its fingerprint then (see shareFileFingerprint).
+ */
+export async function readShareFileScan(file: ResolvedShareFile, limit: number): Promise<{ text: string; fingerprint: string } | null> {
+	const handle = await openResolved(file);
+	try {
+		const stat = await handle.stat();
+		if (stat.size > limit) return null;
+		return { text: await handle.readFile("utf8"), fingerprint: shareFileFingerprint(stat) };
 	} finally {
 		await handle.close();
 	}
@@ -788,8 +845,8 @@ export interface PageFilesOutcome {
 	 */
 	unsupported: boolean;
 	/**
-	 * The paths of the videos the control plane refused to include (it does
-	 * not serve videos yet): left out, as a page's missing files are.
+	 * The paths of the videos the control plane refused to include (it serves
+	 * none while its video CDN is off): left out, as a page's missing files are.
 	 */
 	refusedVideos: string[];
 	/** The paths of the videos over the control plane's size limit: left out too. */
@@ -922,7 +979,7 @@ interface UploadedPageFiles {
  * predates included files: it then cannot take a files list either, since it
  * refuses fields it does not know. With no files, one request that is refused
  * either way tells which: an unknown route (404) or a path it checks (400).
- * A video the control plane refuses (415: it serves no videos yet) is left
+ * A video the control plane refuses (415: its video CDN is off) is left
  * out and the page is published without it.
  */
 async function uploadPageFiles(

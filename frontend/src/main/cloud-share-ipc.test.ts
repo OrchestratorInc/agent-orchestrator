@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("electron", () => ({ ipcMain: {} }));
 vi.mock("./cloud-auth", () => ({ getCloudAccessToken: vi.fn(async () => "token-1") }));
 
-import { CLOUD_SHARE_PROGRESS_CHANNEL } from "../shared/cloud-share";
+import { CLOUD_SHARE_PROGRESS_CHANNEL, MAX_LISTED_PAGE_FILE_SKIPS, MAX_SCANNED_PAGE } from "../shared/cloud-share";
 import { registerCloudShareIpc } from "./cloud-share-ipc";
 import { ShareLinkRecords, artifactRecordKey, shareRecordKey } from "./cloud-share-links";
 
@@ -552,6 +552,8 @@ describe("cloudShare IPC", () => {
 		const result = await publish();
 		// The video is refused by a control plane that serves none yet; the page goes without it.
 		expect(result).toMatchObject({ status: "published", pageFiles: { included: 2, skipped: 2, videos: 1, unsupported: false } });
+		// Each is named as the page writes it, with why.
+		expect(result).toMatchObject({ pageFiles: { left: [{ reference: "../clip.mp4", reason: "outside" }, { reference: "clip.webm", reason: "video" }] } });
 		const starts = requests.filter((request) => request.endsWith("/uploads/files"));
 		expect(starts).toHaveLength(3);
 		// Recorded as missing, so the control plane taking videos later offers a republish.
@@ -562,6 +564,28 @@ describe("cloudShare IPC", () => {
 		const pageSize = (await fs.stat(path.join(docs, "report.html"))).size;
 		expect(last).toMatchObject({ sentBytes: (pageSize + 3 + 4 + 5) * 2, totalBytes: (pageSize + 3 + 4 + 5) * 2 });
 		expect(await snapshots()).toEqual([]);
+	});
+
+	it("names at most a hundred of the files a page left out, and counts them all", async () => {
+		const docs = path.join(dataDir, "artifacts", "sess-1", "docs");
+		const missing = Array.from({ length: 150 }, (_, index) => `<img src="gone-${index}.png">`).join("");
+		await fs.writeFile(path.join(docs, "report.html"), missing);
+		const { publish } = setup({ files: true });
+		const result = await publish();
+		expect(result).toMatchObject({ status: "published", pageFiles: { included: 0, skipped: 150 } });
+		const left = (result as { pageFiles?: { left?: unknown[] } }).pageFiles?.left;
+		expect(left).toHaveLength(MAX_LISTED_PAGE_FILE_SKIPS);
+		expect(left?.[0]).toEqual({ reference: "gone-0.png", reason: "missing" });
+	});
+
+	it("says a page too large to look in was published alone, without looking for its files", async () => {
+		const docs = path.join(dataDir, "artifacts", "sess-1", "docs");
+		await fs.writeFile(path.join(docs, "photo.jpg"), "jpeg");
+		await fs.writeFile(path.join(docs, "report.html"), `<img src="photo.jpg">`.padEnd(MAX_SCANNED_PAGE + 1, " "));
+		const { publish, requests, bodies } = setup({ files: true });
+		await expect(publish()).resolves.toMatchObject({ status: "published", pageFiles: { included: 0, skipped: 0, left: [], unscanned: true } });
+		expect(requests.filter((request) => request.endsWith("/uploads/files"))).toHaveLength(0);
+		expect(bodies.get("/api/cloud/v1/me/artifact-shares/finalize")).not.toHaveProperty("files");
 	});
 
 	it("uploads a page's video with it once the control plane serves videos", async () => {
@@ -595,6 +619,31 @@ describe("cloudShare IPC", () => {
 			spy.mockRestore();
 		}
 		expect(bodies.get("/api/cloud/v1/me/artifact-shares/finalize")).toMatchObject({ files: [{ fileToken: "ft:chart.png" }] });
+		expect(await snapshots()).toEqual([]);
+	});
+
+	it("publishes nothing when a stylesheet the page uses is rewritten between being read and being copied", async () => {
+		const docs = path.join(dataDir, "artifacts", "sess-1", "docs");
+		await fs.writeFile(path.join(docs, "site.css"), `body { background: url(old.png) }`);
+		await fs.writeFile(path.join(docs, "old.png"), "png");
+		await fs.writeFile(path.join(docs, "report.html"), `<link rel="stylesheet" href="site.css">`);
+		const { publish, requests } = setup({ files: true });
+		// Rewritten once its uses were found, as the page's copy is written: the copy would use new.png, never looked for.
+		const open = fs.open;
+		let rewritten = false;
+		const spy = vi.spyOn(fs, "open").mockImplementation(async (...args: Parameters<typeof fs.open>) => {
+			if (!rewritten && path.dirname(String(args[0])) === path.join(dataDir, "snapshots")) {
+				rewritten = true;
+				await fs.writeFile(path.join(docs, "site.css"), `body { background: url(new-and-longer.png) }`);
+			}
+			return open(...args);
+		});
+		try {
+			await expect(publish()).resolves.toMatchObject({ status: "changed" });
+		} finally {
+			spy.mockRestore();
+		}
+		expect(requests.filter((request) => request.endsWith("/finalize"))).toEqual([]);
 		expect(await snapshots()).toEqual([]);
 	});
 

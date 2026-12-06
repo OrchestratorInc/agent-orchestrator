@@ -254,7 +254,58 @@ export interface CloudSharePageFiles {
 	hostOutdated?: number;
 	/** The control plane predates included files: the page was published alone. */
 	unsupported: boolean;
+	/**
+	 * The files left out, as the page names them, with why: at most
+	 * MAX_LISTED_PAGE_FILE_SKIPS of them, in the page's order, so skipped may
+	 * count more. Absent from a main process that predates it.
+	 */
+	left?: CloudSharePageFileSkip[];
+	/**
+	 * The page was over the size whose files are looked for, so it was
+	 * published alone and none of its files were looked for.
+	 */
+	unscanned?: true;
 }
+
+/** Why a file a shared page uses was not included. */
+export type CloudSharePageFileSkipReason =
+	/** A video the control plane refused: it serves none while its video CDN is off. */
+	| "video"
+	/** A video in a format browsers do not play (isUnplayableShareVideo). */
+	| "video_format"
+	/** A video over the control plane's size limit. */
+	| "too_large"
+	/** Outside the page's folder, by "..", or an absolute path. */
+	| "outside"
+	/** Not a file in the session's artifacts. */
+	| "missing"
+	/** A path the share host keeps for itself, or that it cannot serve. */
+	| "unservable"
+	/** Past the most files a link serves, or the most a page looks up. */
+	| "limit"
+	/**
+	 * An SVG <use> of another file's symbol: a shared page is sandboxed, so
+	 * its origin is opaque and the browser never loads another file's symbol
+	 * into it.
+	 */
+	| "svg_use"
+	/**
+	 * On a remote host too old to say which file a path resolves to, so it
+	 * cannot be kept to the page's folder. Updating the host includes it.
+	 */
+	| "host_outdated";
+
+/** One file a shared page uses that was left out: the reference as the page writes it, and why. */
+export interface CloudSharePageFileSkip {
+	reference: string;
+	reason: CloudSharePageFileSkipReason;
+}
+
+/** The largest page whose files are looked for; a larger one is shared alone, and says so. */
+export const MAX_SCANNED_PAGE = 32 << 20;
+
+/** The most left-out files a publish result names; the count says how many there were. */
+export const MAX_LISTED_PAGE_FILE_SKIPS = 100;
 
 export type CloudSharePublishResult =
 	| { status: "published"; share: CloudShareLink; replaced: boolean; pageFiles?: CloudSharePageFiles }

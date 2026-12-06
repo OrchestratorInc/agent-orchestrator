@@ -14,6 +14,7 @@ import {
 	artifactShareUrl,
 	CLOUD_SHARE_PROGRESS_CHANNEL,
 	isUnplayableShareVideo,
+	MAX_LISTED_PAGE_FILE_SKIPS,
 	sameShareFingerprint,
 	type CloudShareAccess,
 	type CloudShareFile,
@@ -36,6 +37,7 @@ import {
 	type CloudSessionShareFileRef,
 	listCloudSessionArtifacts,
 	readCloudSessionArtifactText,
+	readHostShareFileText,
 	type HostFetch,
 	hostShareFileUrl,
 	inspectHostShareFile,
@@ -166,8 +168,12 @@ function pageFilesOutcome(page: PageFilesTaken<unknown>, uploaded: PageFilesOutc
 		...(page.skipped.some((skip) => skip.reason === "host_outdated") ? { hostOutdated: page.skipped.filter((skip) => skip.reason === "host_outdated").length } : {}),
 		// Said only when the page had files to include.
 		unsupported: uploaded.unsupported && page.files.length > 0,
+		left: page.skipped.slice(0, MAX_LISTED_PAGE_FILE_SKIPS).map(({ reference, reason }) => ({ reference, reason })),
 	};
 }
+
+/** What publishing a page too large to look in did with its files: none were looked for. */
+const UNSCANNED_PAGE_FILES: CloudSharePageFiles = { included: 0, skipped: 0, videos: 0, unsupported: false, left: [], unscanned: true };
 
 export interface CloudShareIpcDeps extends CloudShareApi {
 	ipcMain: Pick<IpcMain, "handle">;
@@ -185,8 +191,8 @@ export interface CloudShareIpcDeps extends CloudShareApi {
 
 /**
  * Refuses a video browsers cannot play before anything is uploaded. Any other
- * video goes to the control plane, which refuses it (415, shown as coming
- * soon) while it does not serve videos.
+ * video goes to the control plane, which refuses it (415) while its video
+ * CDN is off.
  */
 const UNPLAYABLE_VIDEO_MESSAGE = "This video format can't be played in a browser. Use MP4, MOV or WebM.";
 
@@ -435,6 +441,12 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 			const artifact = byPath.get(relative);
 			if (!artifact) throw new CloudShareError("file_missing", "The file is no longer available.");
 			return { ...artifact, relativePath: relative };
+		}, async (artifact, limit) => {
+			// One larger than allowed is still published, without what it uses: it is not downloaded to be scanned.
+			if (artifact.size > limit) return null;
+			// Read at the listed version only: the copy is bound to that version too.
+			const text = await readCloudSessionArtifactText(deps, file.baseUrl, { ...file, path: artifact.path, sha256: artifact.sha256 }, limit, signal);
+			return text === null ? null : { text };
 		});
 		// Each file's committed version, and "" for one missing, so a later commit shows.
 		const fingerprints: Record<string, string> = {};
@@ -487,7 +499,7 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 				unsupported: !servesFiles,
 				refusedVideos: result.pageFiles?.refusedVideos ?? [],
 				tooLargeVideos: result.pageFiles?.tooLargeVideos ?? [],
-			}, (relativePath) => { pageFiles.fingerprints[relativePath] = ""; }) : undefined;
+			}, (relativePath) => { pageFiles.fingerprints[relativePath] = ""; }) : isSharePage(file.path) ? UNSCANNED_PAGE_FILES : undefined;
 			const key = await cloudRecordKey(deps.records, file.baseUrl, file);
 			// The link serves the page's files only when the control plane took them.
 			await deps.records.set(key, result.share.id, sha256, artifactShareUrl(result.share), shareAccess(result.share), pageFiles && servesFiles ? pageFiles.fingerprints : undefined);
@@ -641,7 +653,21 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 			let pageFiles: (PageFilesTaken & { fingerprints: Record<string, string> }) | undefined;
 			if (page) {
 				const html = await fs.readFile(taken.path, "utf8");
-				const found = await findPageFiles(pageBase, html, (relative) => hostPageFile(file, relative, controller.signal));
+				const found = await findPageFiles(
+					pageBase,
+					html,
+					(relative) => hostPageFile(file, relative, controller.signal),
+					async (used, limit) => {
+						if (used.size > limit) return null;
+						try {
+							return await readHostShareFileText(deps.fetchHost, used, limit, controller.signal);
+						} catch (error) {
+							// One the host refuses now is left out of the scan, as a lookup leaves it out; a host that stopped answering fails the publish.
+							if (hostRefusedFile(error)) throw new CloudShareError("invalid_file", (error as CloudShareError).message, (error as CloudShareError).status);
+							throw error;
+						}
+					},
+				);
 				total = (taken.size + found.files.reduce((sum, used) => sum + used.file.size, 0)) * 2;
 				// What each file was as it downloaded, and what was missing, so a later change shows.
 				pageFiles = { files: [], skipped: [...found.skipped], referenced: new Map(), fingerprints: {} };
@@ -688,6 +714,11 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 				const failure = settled.find((result): result is PromiseRejectedResult => result.status === "rejected");
 				if (failure) throw failure.reason;
 				if (controller.signal.aborted) return { status: "cancelled" };
+				// Rewritten since it was read, a copy may use files that were not looked for: nothing is published, and it is offered again.
+				if (found.files.some((used, index) => {
+					const result = results[index];
+					return used.scannedFingerprint !== undefined && result !== undefined && !("reason" in result) && !sameShareFingerprint(used.scannedFingerprint, result.fingerprint);
+				})) return await changed();
 				// In the page's order, as a local page's are.
 				found.files.forEach((used, index) => {
 					const result = results[index];
@@ -719,7 +750,7 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 				...(pageFiles ? { page: { files: pageFiles.files } } : {}),
 			}, (sentBytes) => progress(copied + sentBytes, total), controller.signal);
 			// A video refused now is offered again once the control plane takes it.
-			const outcome = pageFiles ? pageFilesOutcome(pageFiles, result.pageFiles, (relativePath) => { pageFiles.fingerprints[relativePath] = ""; }) : undefined;
+			const outcome = pageFiles ? pageFilesOutcome(pageFiles, result.pageFiles, (relativePath) => { pageFiles.fingerprints[relativePath] = ""; }) : isSharePage(located.name) ? UNSCANNED_PAGE_FILES : undefined;
 			// The link serves the page's files only when the control plane took them.
 			const served = pageFiles && result.pageFiles && !result.pageFiles.unsupported ? pageFiles.fingerprints : undefined;
 			await deps.records.set(key, result.share.id, taken.fingerprint, artifactShareUrl(result.share), shareAccess(result.share), served);
@@ -915,6 +946,8 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 							onProgress: (bytes) => progress(before + bytes, total),
 						});
 						fileSnapshots.push(copy);
+						// Rewritten since it was read, its copy may use files that were not looked for: nothing is published, and it is offered again.
+						if (used.scannedFingerprint !== undefined && !sameShareFingerprint(used.scannedFingerprint, copy.fingerprint)) return await changed();
 						files.push({ path: used.path, snapshot: copy });
 						referenced.set(used.path, used.referencedPath);
 						fingerprints[used.referencedPath] = pageFileVersion(used.file, copy.fingerprint);
@@ -942,7 +975,7 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 				...(pageFiles ? { page: { files: pageFiles.files } } : {}),
 			}, (sentBytes) => progress(copied + sentBytes, total), controller.signal);
 			// A video refused now is offered again once the control plane takes it.
-			const outcome = pageFiles ? pageFilesOutcome(pageFiles, result.pageFiles, (relativePath) => { pageFiles.fingerprints[relativePath] = ""; }) : undefined;
+			const outcome = pageFiles ? pageFilesOutcome(pageFiles, result.pageFiles, (relativePath) => { pageFiles.fingerprints[relativePath] = ""; }) : isSharePage(resolved.name) ? UNSCANNED_PAGE_FILES : undefined;
 			// The link serves the page's files only when the control plane took them.
 			const served = pageFiles && result.pageFiles && !result.pageFiles.unsupported ? pageFiles.fingerprints : undefined;
 			await deps.records.set(key, result.share.id, taken.fingerprint, artifactShareUrl(result.share), shareAccess(result.share), served);

@@ -16,6 +16,7 @@ import {
 	artifactShareUrl,
 	isPrivateShare,
 	isUnplayableShareVideo,
+	MAX_SCANNED_PAGE,
 	sameShareFingerprint,
 } from "../../shared/cloud-share";
 import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
@@ -39,6 +40,7 @@ import { shareAccessIcon } from "./ArtifactShareMark";
 import { type ArtifactAudience, ArtifactGeneralAccess, accessName, accessSentence } from "./share/artifact/ArtifactGeneralAccess";
 import { type ArtifactPerson, type ArtifactTeam, ArtifactPeopleList, teamRemovingKey } from "./share/artifact/ArtifactPeopleList";
 import { type ArtifactRecipients, ArtifactRecipientField, dialogOverSharePopover } from "./share/artifact/ArtifactRecipientField";
+import { SkippedPageFiles } from "./share/artifact/SkippedPageFiles";
 import { isPersonalWorkspace, workspaceDisplayName } from "./share/linkAccess";
 import { Button } from "./ui/button";
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "./ui/popover";
@@ -78,6 +80,8 @@ type Phase =
 	| { kind: "error"; message: string };
 
 const COPIED_MS = 2_000;
+/** The largest page whose files are looked for, in MiB, as the popover says it. */
+const MAX_SCANNED_PAGE_MIB = MAX_SCANNED_PAGE / (1 << 20);
 
 /**
  * A publish still running. It outlives the popover: closing the popover
@@ -523,7 +527,7 @@ export function ShareArtifactButton({ file, name, className, iconOnly = false, r
 	const available = useShareAvailable();
 	const { baseUrl, signedIn, scope } = useShareAccess();
 	// A video browsers cannot play is never published. Any other video is
-	// offered: a control plane that does not serve videos yet refuses it.
+	// offered: a control plane whose video CDN is off refuses it.
 	const video = isUnplayableShareVideo(file.path);
 	const publishing = usePublishing(pendingKey(baseUrl, file));
 	const { share, outdated, checked } = usePublishedShare(available && signedIn && !video ? { ...file, baseUrl } : null, scope, `${revision}:${checks}:${publishing}`);
@@ -1063,13 +1067,9 @@ function SharePanel({
 	// What a published page left out of the files it uses, if anything.
 	const pageFilesStatus = (files: CloudSharePageFiles | undefined) => {
 		if (files?.unsupported) return status(t("artifacts.share.pageFiles.unsupported"), "status");
+		if (files?.unscanned) return status(t("artifacts.share.pageFiles.unscanned", { size: MAX_SCANNED_PAGE_MIB }), "status");
 		if (!files?.skipped) return null;
-		const left = t("artifacts.share.pageFiles.skipped", { count: files.skipped });
-		const why = [
-			files.videos > 0 ? t("artifacts.share.pageFiles.videos") : "",
-			files.hostOutdated ? t("artifacts.share.pageFiles.hostOutdated") : "",
-		].filter(Boolean);
-		return status([left, ...why].join(" "), "status");
+		return <SkippedPageFiles files={files} />;
 	};
 	const note = (text: string) => (
 		<p role="status" className="rounded-md bg-status-in-review/10 px-2.5 py-2 text-caption leading-4 text-status-in-review" data-share-note="">{text}</p>
@@ -1106,7 +1106,7 @@ function SharePanel({
 				</>
 			);
 		case "unsupported":
-			return <>{titled(t("artifacts.share.title.publish"))}{status(t(isUnplayableShareVideo(name) ? "artifacts.share.videoFormat" : "artifacts.share.videoSoon"))}</>;
+			return <>{titled(t("artifacts.share.title.publish"))}{status(t(isUnplayableShareVideo(name) ? "artifacts.share.videoFormat" : "artifacts.share.videoUnserved"))}</>;
 		case "notOwner":
 			return <>{titled(t("artifacts.share.title.publish"))}{status(t("artifacts.share.notOwner"))}</>;
 		case "limit":
