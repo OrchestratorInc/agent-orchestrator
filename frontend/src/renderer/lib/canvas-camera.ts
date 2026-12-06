@@ -5,6 +5,25 @@ export type Camera = { x: number; y: number; zoom: number };
 export type Rect = { x: number; y: number; width: number; height: number };
 export type Point = { x: number; y: number };
 
+/**
+ * The frame a drawn area lands on, the one it covers most, with the area
+ * clipped to that frame in its own pixels; null when it covers none.
+ */
+export function areaOnFrame<T extends Rect>(frames: readonly T[], area: Rect): { frame: T; rect: Rect } | null {
+	let best: { frame: T; rect: Rect } | null = null;
+	let bestCover = 0;
+	for (const frame of frames) {
+		const x = Math.max(area.x, frame.x);
+		const y = Math.max(area.y, frame.y);
+		const width = Math.min(area.x + area.width, frame.x + frame.width) - x;
+		const height = Math.min(area.y + area.height, frame.y + frame.height) - y;
+		if (width <= 0 || height <= 0 || width * height <= bestCover) continue;
+		bestCover = width * height;
+		best = { frame, rect: { x: x - frame.x, y: y - frame.y, width, height } };
+	}
+	return best;
+}
+
 export const MIN_CANVAS_ZOOM = 0.02;
 export const MAX_CANVAS_ZOOM = 8;
 /** Screen pixels kept clear around content a fit frames. */

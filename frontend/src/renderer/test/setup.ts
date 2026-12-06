@@ -273,6 +273,7 @@ if (typeof window !== "undefined") {
 		},
 		cloudArtifact: {
 			fetch: async () => new Uint8Array(),
+			fetchShared: async () => ({ bytes: new Uint8Array(), name: "", contentType: "" }),
 			openFolder: async () => undefined,
 			onFrameNavigated: () => () => undefined,
 		},
@@ -432,6 +433,7 @@ if (typeof window !== "undefined") {
 			selectProfile: async () => undefined,
 			notifyPanelUsed: () => undefined,
 			notifyPanelBlur: () => undefined,
+			onUsage: () => () => undefined,
 			onFocusLocation: () => () => undefined,
 			onFindOpen: () => () => undefined,
 			onReopenClosedTab: () => () => undefined,
@@ -581,6 +583,7 @@ if (typeof window !== "undefined") {
 			getSession: async () => null,
 			signIn: async () => undefined,
 			signOut: async () => undefined,
+			providerAuthAvailable: async () => false,
 			cancelProviderAuth: async () => undefined,
 			connectProviderAuth: async () => undefined,
 			localAuthAvailable: async () => false,
