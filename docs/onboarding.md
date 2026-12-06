@@ -5,15 +5,15 @@ desktop install lands on one of two things:
 
 - `chat`: a short chat on Home, drawn with the app's own chat. Before
   anything is sent it is the New chat surface: the opening question as its
-  heading, the normal chat box prefilled with "What can Orchestrator do?"
-  (`introChat.prefill`), and "Skip, set up a project myself". There are no
-  answer chips and no buttons of its own. The first message starts the
+  heading and the normal chat box prefilled with "How can Orchestrator help
+  me?" (`introChat.prefill`). There are no answer chips, no Skip link and no
+  buttons of its own. The first message starts the
   onboarding agent and the page becomes that session's real chat; the agent
   outlines the sidebar's add project (+) button with `ao app highlight` when
   it suggests starting.
 - `control`: Home with the Add Project dialog open (the old landing).
 
-Skip in the chat lands exactly where control does. The chat shows once per
+The chat has no Skip: it ends when a project is added. It shows once per
 install: quitting mid-chat lands the next launch on Home with Add Project.
 Replays (Developer Mode), installs that already have a project, and Skip
 setup are not in the test.

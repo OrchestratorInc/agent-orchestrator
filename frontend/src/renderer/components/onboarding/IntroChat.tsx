@@ -13,7 +13,7 @@ import { writeChatComposerText } from "../../lib/chat-drafts";
 import { appendIntroChatMessage, closeIntroChat, getIntroChat, noteIntroChatMounted, setIntroChatHighlightHandler, updateIntroChat, useIntroChat, type IntroChatMessage } from "../../lib/intro-chat";
 import { recordOnboardingProblem } from "../../lib/onboarding-experiment";
 import { typedLengthBucket } from "../../lib/onboarding-telemetry-schema";
-import { reportOnboardingStep, skipOnboardingStep } from "../../lib/onboarding-telemetry";
+import { reportOnboardingStep } from "../../lib/onboarding-telemetry";
 import { readProjectDefaults } from "../../lib/project-defaults";
 import { spawnOrchestrator } from "../../lib/spawn-orchestrator";
 import { captureRendererEvent } from "../../lib/telemetry";
@@ -25,8 +25,7 @@ import { humanBubbleClass } from "../chat/ChatTimelineItems";
 import { ChatWorkspace } from "../chat/ChatWorkspace";
 import { startingConversationSnapshot } from "../chat/OrchestratorStartingChat";
 import { SessionChatSurface } from "../chat/SessionChatSurface";
-import { Button } from "../ui/button";
-import { openAddProjectForFunnel, setFunnelEntry } from "./FirstTaskFunnel";
+import { setFunnelEntry } from "./FirstTaskFunnel";
 
 // The chat-first onboarding test's chat (docs/onboarding.md): Home after setup,
 // for installs in the `chat` variant, drawn with the app's own chat. Before
@@ -205,31 +204,8 @@ export function IntroChat() {
 		}
 	};
 
-	const skip = () => {
-		const current = getIntroChat();
-		void captureRendererEvent("ao.onboarding.chat_skipped", {
-			messages_sent: current.messagesSent,
-			answered: current.messagesSent > 0,
-			time_on_step_ms: Date.now() - current.openedAt,
-		});
-		skipOnboardingStep("intro_chat", "user");
-		closeIntroChat();
-		openAddProjectForFunnel();
-	};
-
-	const answered = chat.messages.length > 0 || Boolean(chat.sessionId);
-	const skipLink = (
-		<Button type="button" variant="link" size="xs" className="ml-auto text-muted-foreground" onClick={skip}>
-			{t("introChat.skip")}
-		</Button>
-	);
-	// Above the chat box once there is a reply: the fixed reply when the agent stayed silent, and Skip.
-	const noticeRow = answered ? (
-		<div className="flex flex-col gap-2 px-1">
-			{chat.fallback ? <ChatMarkdown text={t("introChat.reply.exploring")} /> : null}
-			<div className="flex">{skipLink}</div>
-		</div>
-	) : null;
+	// Above the chat box: the fixed reply when the agent stayed silent.
+	const noticeRow = chat.fallback ? <div className="px-1"><ChatMarkdown text={t("introChat.reply.exploring")} /></div> : null;
 
 	// A message whose agent failed to start, and its fixed reply.
 	const prelude = chat.messages.length > 0 ? (
@@ -271,7 +247,6 @@ export function IntroChat() {
 					parkUnsentSends={false}
 					welcomeHeading={t("introChat.opening")}
 					welcomePrompts={false}
-					composerTray={answered ? undefined : <div className="flex px-1">{skipLink}</div>}
 					composerNotice={noticeRow}
 					busy={Boolean(chat.starting || chat.sessionId)}
 					onSend={(text, _attachments, clientMessageId) => startAgent(text, clientMessageId)}

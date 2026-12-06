@@ -83,24 +83,16 @@ describe("IntroChat", () => {
 		render(<IntroChat />);
 		expect(screen.getByRole("heading", { name: "Hi. What do you want Orchestrator to help with?" })).toBeInTheDocument();
 		expect(screen.queryByText("sample prompts")).toBeNull();
-		expect(readChatSessionDraft({ sessionId: "intro-chat", incarnation: "intro-chat" }).composer.text).toBe("What can Orchestrator do?");
+		expect(readChatSessionDraft({ sessionId: "intro-chat", incarnation: "intro-chat" }).composer.text).toBe("How can Orchestrator help me?");
 		expect(await pointedAt()).toEqual([]);
 		expect(apiClient.POST).not.toHaveBeenCalled();
-		expect(screen.getByRole("button", { name: "Skip, set up a project myself" })).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: /skip/i })).toBeNull();
 	});
 
 	it("counts a click on the outlined add-project button as a project from the chat", () => {
 		render(<IntroChat />);
 		noteIntroChatHighlightClicked("add-project");
 		expect(JSON.parse(window.localStorage.getItem("ao.guidedTour") ?? "null")).toMatchObject({ entry: "chat" });
-	});
-
-	it("skips to Home with today's Add Project dialog", () => {
-		render(<IntroChat />);
-		fireEvent.click(screen.getByRole("button", { name: "Skip, set up a project myself" }));
-		expect(getIntroChat().open).toBe(false);
-		expect(useUiStore.getState().createProjectNonce).toBe(1);
-		expect(sent("ao.onboarding.chat_skipped")).toEqual([expect.objectContaining({ messages_sent: 0, answered: false })]);
 	});
 
 	it("starts an onboarding agent for typed text and shows that session's real chat", async () => {
@@ -114,11 +106,10 @@ describe("IntroChat", () => {
 		});
 		expect(seedEcho).toHaveBeenCalledWith(expect.anything(), "ao-9", undefined, expect.objectContaining({ clientMessageId: "c-1", text: "what does this do with my repo?" }));
 		expect(sent("ao.onboarding.chat_problem_picked")).toEqual([{ problem: "typed", input: "typed", typed_length_bucket: "21_80" }]);
-		// Once the session is listed, the page is its real chat, with the actions above its chat box.
+		// Once the session is listed, the page is its real chat.
 		workspaces.data = [{ id: "standalone", kind: "standalone", name: "Scratchpad", path: "", sessions: [{ id: "ao-9" }] }];
 		view.rerender(<IntroChat />);
 		expect(screen.getByTestId("session-chat").dataset.session).toBe("ao-9");
-		expect(screen.getByRole("button", { name: "Skip, set up a project myself" })).toBeInTheDocument();
 		// The agent points at the app itself when it suggests starting.
 		expect(highlight).not.toHaveBeenCalled();
 	});

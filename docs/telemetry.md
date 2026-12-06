@@ -1568,7 +1568,7 @@ Every step is identified by `step` and its position in the flow,
 | 8 | `first_task` | The first message is sent from a chat while the funnel is on this step |
 | 9 | `finish` | The guided tour's closing note. Not sent since the tour was removed |
 | 10 | `work_defaults` | What new projects start with: the agent their orchestrator and workers run on, and how agents finish their work: review every PR, fix failing checks and merge conflicts, fix review comments, archive chats on merge, work on assigned issues |
-| 11 | `intro_chat` | The chat-first onboarding test's chat, shown on Home in place of Add Project for installs in the `chat` variant (below). Completed when a project is added while it is open, skipped (`user`) by its Skip link, abandoned when the window closes with it open |
+| 11 | `intro_chat` | The chat-first onboarding test's chat, shown on Home in place of Add Project for installs in the `chat` variant (below). Completed when a project is added while it is open, abandoned when the window closes with it open |
 
 | Event | When it is sent | Onboarding-specific properties |
 | --- | --- | --- |
@@ -1646,7 +1646,7 @@ The chat's typed text is never sent: only closed values, counts and buckets.
 | `ao.onboarding.chat_problem_picked` | The first answer in the chat, tapped or typed. Once per installation. The chat has no answer chips today, so it is always `typed` | `problem` (`parallel`, `mobile`, `hands_off`, `exploring`, `typed`), `input` (`tap`, `typed`), `typed_length_bucket` (typed only) |
 | `ao.onboarding.chat_message_sent` | Each later message the person types | `message_index` (2 for the second message), `typed_length_bucket` |
 | `ao.onboarding.chat_reply_failed` | The chat's agent did not start, or sent no reply within 15 seconds; the fixed "Not sure yet" reply shows instead | `error_code` (an API code, or `REPLY_TIMEOUT`), `harness`, `duration_ms` |
-| `ao.onboarding.chat_skipped` | The chat's Skip link: Home with Add Project, as control | `messages_sent`, `answered`, `time_on_step_ms` |
+| `ao.onboarding.chat_skipped` | The chat's Skip link, since removed: not sent by current builds | `messages_sent`, `answered`, `time_on_step_ms` |
 
 - `typed_length_bucket` is `1_20`, `21_80`, `81_200` or `201_plus` characters.
 - `onboarding_variant` (`chat`, `control`) is on every `ao.onboarding.*` event
