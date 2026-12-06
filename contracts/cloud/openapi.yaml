@@ -11284,6 +11284,7 @@ components:
         label:
           type: string
           maxLength: 200
+          pattern: '^[^,]*$'
           description: A GitHub label the issue must carry, without commas; empty takes issues with any labels. With a label, issues an AO agent opened that carry it are taken too.
     ProjectEnvironment:
       type: object

@@ -468,7 +468,7 @@
 	"settings.cloudProject.title": "クラウドプロジェクト",
 	"settings.cloudProject.signIn": "このプロジェクトの設定を読み込むには Orchestrator Cloud にサインインしてください。",
 	"settings.cloudProject.intakeLastError": "Issue の取り込みで Issue を確認できませんでした: {{error}}",
-	"settings.cloudProject.intakeDescription": "リポジトリのオーナー、メンバー、コラボレーターが作成した一致する Issue と、ラベルが付いている場合は Orchestrator エージェントが作成した Issue からワーカーセッションを自動起動します。それ以外の人の Issue はスキップされます。これらのセッションにはプロジェクトの環境変数は渡されません。",
+	"settings.cloudProject.intakeDescription": "リポジトリのオーナー、メンバー、コラボレーターが作成した一致する Issue と、設定したラベルが付いている場合は Orchestrator エージェントが作成した Issue からワーカーセッションを自動起動します。それ以外の人の Issue はスキップされます。これらのセッションにはプロジェクトの環境変数は渡されません。",
 	"settings.cloudProject.environmentReadOnly": "ここで値を表示・変更できるのは組織のオーナーと管理者のみです。",
 	"settings.cloudProject.environmentNote": "このプロジェクトのすべてのセッションがこれらの値を受け取ります。セッションを使うすべての人とエージェントが値を読み取れます。コーディングエージェントのログインには使わないでください。",
 	"settings.cloudProject.environmentDescription": "新しいセッションのエージェント、ターミナル、セットアップコマンド用の変数です。暗号化して保存されます。",
