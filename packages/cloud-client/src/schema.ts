@@ -593,7 +593,7 @@ export interface paths {
         get: operations["getMyBrowserProfile"];
         put?: never;
         post?: never;
-        /** @description Wipes the caller's cloud browser profile in this organization: every saved version and its key. The next session starts signed out. Sessions already running keep the sign-ins they loaded until they end and can no longer save them. Idempotent. */
+        /** @description Wipes the caller's cloud browser profile in this organization: every saved version and its key. The next session starts signed out. Sessions already running keep the sign-ins they loaded until they end and can no longer save them, not even into a profile re-created after the wipe: a session is only ever issued one profile (getWorkerBrowserProfileKey). Idempotent. */
         delete: operations["wipeMyBrowserProfile"];
         options?: never;
         head?: never;
@@ -3270,7 +3270,9 @@ export interface paths {
          *     returns 204, or a snapshot the session's key cannot open, the
          *     profile was wiped: the worker stops saving for the rest of the
          *     session instead of retrying. Content-Length is required. Requires
-         *     `worker:connect`. A PUT when the person has no profile (never
+         *     `worker:connect`. A session can only name the one profile it was
+         *     issued (getWorkerBrowserProfileKey), so after a wipe its saves fail
+         *     with this 409 whatever profile ID it sends. A PUT when the person has no profile (never
          *     created, or wiped) is this 409 too. A temporary session's save is
          *     refused with 404 BROWSER_PROFILE_TEMPORARY.
          *      */
@@ -3296,7 +3298,14 @@ export interface paths {
          *     none in the organization (their first persistent session, or the first
          *     after a wipe), it creates an empty one at generation 0 with a new key
          *     and profileId, which the session's first save extends with base
-         *     generation 0. Concurrent first calls agree on one profile. The control plane keeps it only wrapped by
+         *     generation 0. Concurrent first calls agree on one profile. A session
+         *     is only ever issued one profile: once it has been given a profile's
+         *     key, a later call returns that same profile's key, and when that
+         *     profile has been wiped it answers 409 BROWSER_PROFILE_CONFLICT
+         *     instead of creating or returning a new one. So a session that loaded
+         *     sign-ins before a wipe can never name the re-created profile in a
+         *     save; sessions started after the wipe get the new profile. The
+         *     control plane keeps it only wrapped by
          *     its key-management key and records every unwrap (person, session,
          *     time). POST because each call is audited. The key must never be
          *     logged, persisted, or put in the coding agent's environment.
@@ -15182,6 +15191,15 @@ export interface operations {
             403: components["responses"]["WorkerScopeRequired"];
             /** @description Browser profiles are off, the session has no owner (BROWSER_PROFILE_NO_OWNER), or the session is temporary (BROWSER_PROFILE_TEMPORARY): no key is created or returned. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description BROWSER_PROFILE_CONFLICT: the profile this session was issued has been wiped. The session gets no new key; it keeps a temporary profile and saves nothing. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
