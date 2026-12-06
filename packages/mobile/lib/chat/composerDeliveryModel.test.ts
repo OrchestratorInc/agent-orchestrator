@@ -25,6 +25,12 @@ describe("mobile chat delivery", () => {
 		});
 	});
 
+	it("takes an orchestrator's idle placeholder, but still says a send waits during a turn", () => {
+		const orchestrator = { canSteer: false, hasDraft: false, hasAttachments: false, hasQueued: false, idlePlaceholder: "Message the orchestrator…" };
+		expect(composerDeliveryPresentation({ ...orchestrator, active: false }).placeholder).toBe("Message the orchestrator…");
+		expect(composerDeliveryPresentation({ ...orchestrator, active: true }).placeholder).toBe("Send after this…");
+	});
+
 	it("uses the primary composer control to stop only when there is a turn to stop and nothing to send", () => {
 		expect(composerPrimaryAction({ stoppable: true, hasDraft: false, hasAttachments: false })).toBe("stop");
 		expect(composerPrimaryAction({ stoppable: true, hasDraft: true, hasAttachments: false })).toBe("send");

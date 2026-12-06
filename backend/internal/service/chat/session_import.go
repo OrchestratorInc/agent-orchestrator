@@ -2,7 +2,8 @@ package chat
 
 import (
 	"context"
-	"fmt"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -51,7 +52,7 @@ func (s *Service) importedSnapshot(ctx context.Context, rec domain.SessionRecord
 func (s *Service) requireReadableConversation(ctx context.Context, id domain.SessionID) (domain.SessionRecord, error) {
 	rec, found, err := s.sessions.GetSession(ctx, id)
 	if err != nil {
-		return domain.SessionRecord{}, fmt.Errorf("read session %s: %w", id, err)
+		return domain.SessionRecord{}, errors.Errorf("read session %s: %w", id, err)
 	}
 	if !found {
 		return domain.SessionRecord{}, ports.ErrSessionNotFound

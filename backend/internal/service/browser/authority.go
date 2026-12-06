@@ -5,7 +5,8 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
-	"fmt"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -22,11 +23,11 @@ func NewAuthority() *Authority { return &Authority{} }
 // rotates the token and its persisted verifier.
 func (a *Authority) Issue(sessionID domain.SessionID) (token, verifier string, err error) {
 	if a == nil || sessionID == "" {
-		return "", "", fmt.Errorf("issue browser capability: session id is required")
+		return "", "", errors.Errorf("issue browser capability: session id is required")
 	}
 	raw := make([]byte, sha256.Size)
 	if _, err := rand.Read(raw); err != nil {
-		return "", "", fmt.Errorf("generate browser capability: %w", err)
+		return "", "", errors.Errorf("generate browser capability: %w", err)
 	}
 	token = base64.RawURLEncoding.EncodeToString(raw)
 	return token, capabilityVerifier(sessionID, token), nil

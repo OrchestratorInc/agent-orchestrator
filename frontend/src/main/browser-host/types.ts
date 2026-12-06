@@ -202,7 +202,8 @@ export const APPROVAL_DESCRIBE_WORLD_ID = 1013;
 
 // Input actions the approval binding (tab, document, element) is checked for.
 // type is bound because a typed line break presses Enter in the field.
-export const APPROVAL_BOUND_ACTIONS = new Set(["click", "dblclick", "press", "type"]);
+// drag is bound to its drop target, which decides what the drag does.
+export const APPROVAL_BOUND_ACTIONS = new Set(["click", "dblclick", "press", "type", "drag"]);
 
 export type ApprovalBinding = { tabId: string; document: number; ref?: string; focus?: string };
 

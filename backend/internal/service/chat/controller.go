@@ -19,7 +19,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -27,6 +26,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/filesnapshot"
@@ -961,7 +962,7 @@ func (c *Controller) readNativeHistory(
 	checkpoint nativeHistoryCheckpoint,
 ) ([]ports.ChatEvent, error) {
 	if required && len(checkpoint.hardMismatches) > 0 {
-		return nil, fmt.Errorf("native conversation history cannot satisfy durable checkpoint: %w",
+		return nil, errors.Errorf("native conversation history cannot satisfy durable checkpoint: %w",
 			&ports.ChatHistoryUnsettledError{
 				Dimensions: append([]ports.ChatHistoryMismatchDimension(nil), checkpoint.hardMismatches...),
 			})
@@ -969,7 +970,7 @@ func (c *Controller) readNativeHistory(
 	reader, ok := c.conv.(ports.ChatHistoryReader)
 	if !ok {
 		if required {
-			return nil, fmt.Errorf("%w: provider does not implement typed history replay",
+			return nil, errors.Errorf("%w: provider does not implement typed history replay",
 				ports.ErrChatHistoryUnavailable)
 		}
 		return nil, nil
@@ -999,26 +1000,26 @@ func (c *Controller) readNativeHistory(
 			// the settle budget was still live. Another identical load cannot
 			// settle anything, and this must not read as the settle wait's own
 			// deadline even though the bounded attempt carries a context error.
-			return nil, fmt.Errorf("read native conversation history: %w", err)
+			return nil, errors.Errorf("read native conversation history: %w", err)
 		}
 		if sawUnsettled && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
-			return nil, fmt.Errorf("wait for settled native conversation history: %w: %w",
+			return nil, errors.Errorf("wait for settled native conversation history: %w: %w",
 				lastUnsettled, err)
 		}
 		if !errors.Is(err, ports.ErrChatHistoryUnsettled) {
-			return nil, fmt.Errorf("read native conversation history: %w", err)
+			return nil, errors.Errorf("read native conversation history: %w", err)
 		}
 		sawUnsettled = true
 		lastUnsettled = err
 		if !refreshable {
-			return nil, fmt.Errorf("native conversation history snapshot is incomplete and cannot be refreshed: %w", err)
+			return nil, errors.Errorf("native conversation history snapshot is incomplete and cannot be refreshed: %w", err)
 		}
 
 		timer := time.NewTimer(nativeHistorySettleDelay(refresh))
 		select {
 		case <-historyCtx.Done():
 			timer.Stop()
-			return nil, fmt.Errorf("wait for settled native conversation history: %w: %w",
+			return nil, errors.Errorf("wait for settled native conversation history: %w: %w",
 				lastUnsettled, historyCtx.Err())
 		case <-timer.C:
 		}
@@ -1026,7 +1027,7 @@ func (c *Controller) readNativeHistory(
 	}
 	for _, event := range events {
 		if event.ProviderEventID == "" {
-			return nil, fmt.Errorf("native history event %s has no stable identity", event.Kind)
+			return nil, errors.Errorf("native history event %s has no stable identity", event.Kind)
 		}
 	}
 	return events, nil
@@ -1047,7 +1048,7 @@ func refreshNativeHistoryAttempt(
 	events, err := refresher.RefreshHistory(attemptCtx)
 	if err != nil && parent.Err() == nil &&
 		errors.Is(context.Cause(attemptCtx), errNativeHistoryLoadAttemptTimeout) {
-		return nil, fmt.Errorf("%w: %w after %v: %w",
+		return nil, errors.Errorf("%w: %w after %v: %w",
 			ports.ErrChatHistoryLoadFailed, errNativeHistoryLoadAttemptTimeout,
 			nativeHistoryLoadAttemptLimit, err)
 	}
@@ -1077,7 +1078,7 @@ func nativeHistorySettleDelay(refresh int) time.Duration {
 func (c *Controller) projectNativeHistory(ctx context.Context, events []ports.ChatEvent) error {
 	for _, event := range events {
 		if _, _, err := c.projectEvent(ctx, event); err != nil {
-			return fmt.Errorf("import native history event %s: %w", event.Kind, err)
+			return errors.Errorf("import native history event %s: %w", event.Kind, err)
 		}
 	}
 	return nil
@@ -1773,7 +1774,7 @@ func (c *Controller) sendLocked(
 	if len(msg.Content) > 0 {
 		encoded, err := json.Marshal(msg.Content)
 		if err != nil {
-			return domain.ConversationTurn{}, fmt.Errorf("encode chat delivery content: %w", err)
+			return domain.ConversationTurn{}, errors.Errorf("encode chat delivery content: %w", err)
 		}
 		deliveryContent = string(encoded)
 	}
@@ -1800,7 +1801,7 @@ func (c *Controller) sendLocked(
 		created, err = c.store.AppendReviewUserMessage(ctx, c.conversation.ID, c.sessionID, c.reviewID, c.generation, record, turnID, now)
 	}
 	if err != nil {
-		return domain.ConversationTurn{}, fmt.Errorf("record user message: %w", err)
+		return domain.ConversationTurn{}, errors.Errorf("record user message: %w", err)
 	}
 	if !created {
 		// Already delivered under this client message id. Returning the empty turn
@@ -1872,21 +1873,21 @@ func (c *Controller) retryTurnLocked(ctx context.Context, turnID string, autoRes
 		return domain.ConversationTurn{}, err
 	}
 	if source.ConversationID != c.conversation.ID {
-		return domain.ConversationTurn{}, fmt.Errorf("%w: %s", domain.ErrNoConversationTurn, turnID)
+		return domain.ConversationTurn{}, errors.Errorf("%w: %s", domain.ErrNoConversationTurn, turnID)
 	}
 	if source.State != domain.TurnStateFailed || source.RolledBackAt != nil {
-		return domain.ConversationTurn{}, fmt.Errorf("%w: %s", ErrTurnNotRetryable, turnID)
+		return domain.ConversationTurn{}, errors.Errorf("%w: %s", ErrTurnNotRetryable, turnID)
 	}
 
 	prompt, err := c.store.RetryPrompt(ctx, c.conversation.ID, turnID)
 	if errors.Is(err, domain.ErrNoConversationTurn) {
-		return domain.ConversationTurn{}, fmt.Errorf("%w: %s", ErrTurnNotRetryable, turnID)
+		return domain.ConversationTurn{}, errors.Errorf("%w: %s", ErrTurnNotRetryable, turnID)
 	}
 	if err != nil {
-		return domain.ConversationTurn{}, fmt.Errorf("read retry prompt %s: %w", turnID, err)
+		return domain.ConversationTurn{}, errors.Errorf("read retry prompt %s: %w", turnID, err)
 	}
 	if !prompt.ActiveLineage {
-		return domain.ConversationTurn{}, fmt.Errorf("%w: %s", ErrRetryStaleBranch, turnID)
+		return domain.ConversationTurn{}, errors.Errorf("%w: %s", ErrRetryStaleBranch, turnID)
 	}
 	// An event's prompt (a review comment, a CI failure, an orchestrator message)
 	// is sent again as it was, like a human one: a turn it started that failed on
@@ -1894,7 +1895,7 @@ func (c *Controller) retryTurnLocked(ctx context.Context, turnID string, autoRes
 	// A limited one resumes through its continuation below instead.
 	limitedEvent := prompt.Origin == domain.MessageOriginAutomation && source.UsageLimit != nil
 	if prompt.Origin != domain.MessageOriginHuman && prompt.Origin != domain.MessageOriginAutomation {
-		return domain.ConversationTurn{}, fmt.Errorf("%w: %s", ErrTurnNotRetryable, turnID)
+		return domain.ConversationTurn{}, errors.Errorf("%w: %s", ErrTurnNotRetryable, turnID)
 	}
 
 	// A dispatch the provider never acknowledged may still have been accepted:
@@ -1902,7 +1903,7 @@ func (c *Controller) retryTurnLocked(ctx context.Context, turnID string, autoRes
 	// Re-dispatching such a prompt could run the work twice, which is the one
 	// outcome a retry must never have. Refuse until the caller confirms.
 	if source.ProviderTurnID == "" {
-		return domain.ConversationTurn{}, fmt.Errorf("%w: %s", ErrRetryDeliveryUncertain, turnID)
+		return domain.ConversationTurn{}, errors.Errorf("%w: %s", ErrRetryDeliveryUncertain, turnID)
 	}
 
 	// The replay check comes before the busy check on purpose: returning an
@@ -1960,7 +1961,7 @@ func (c *Controller) retryTurnLocked(ctx context.Context, turnID string, autoRes
 		created, err = c.store.AppendReviewRetryUserMessage(ctx, c.conversation.ID, c.sessionID, c.reviewID, c.generation, retryMessage, newTurnID, turnID, now)
 	}
 	if err != nil {
-		return domain.ConversationTurn{}, fmt.Errorf("record retried message: %w", err)
+		return domain.ConversationTurn{}, errors.Errorf("record retried message: %w", err)
 	}
 	if !created {
 		// Lost a race with a concurrent identical click. Report the turn it
@@ -1992,51 +1993,51 @@ func retryPromptContent(raw string, capabilities ports.ChatCapabilities) ([]port
 	}
 	var content []ports.ChatContent
 	if err := json.Unmarshal([]byte(raw), &content); err != nil {
-		return nil, fmt.Errorf("%w: attachments are not valid JSON", ErrRetryContentInvalid)
+		return nil, errors.Errorf("%w: attachments are not valid JSON", ErrRetryContentInvalid)
 	}
 	if len(content) == 0 {
-		return nil, fmt.Errorf("%w: attachment data contains no content blocks", ErrRetryContentInvalid)
+		return nil, errors.Errorf("%w: attachment data contains no content blocks", ErrRetryContentInvalid)
 	}
 	for _, item := range content {
 		switch item.Type {
 		case "text":
 			if !item.Internal || strings.TrimSpace(item.Text) == "" {
-				return nil, fmt.Errorf("%w: text context must be Orchestrator-owned and nonempty", ErrRetryContentInvalid)
+				return nil, errors.Errorf("%w: text context must be Orchestrator-owned and nonempty", ErrRetryContentInvalid)
 			}
 		case "image":
 			if item.Data == "" || !strings.HasPrefix(strings.ToLower(item.MIMEType), "image/") {
-				return nil, fmt.Errorf("%w: image attachments require data and an image MIME type", ErrRetryContentInvalid)
+				return nil, errors.Errorf("%w: image attachments require data and an image MIME type", ErrRetryContentInvalid)
 			}
 			if !capabilities.Has(ports.ChatCapabilityImages) {
-				return nil, fmt.Errorf("%w: image attachments are unsupported", ErrRetryUnsupported)
+				return nil, errors.Errorf("%w: image attachments are unsupported", ErrRetryUnsupported)
 			}
 		case "file_reference":
 			if item.FileReference == nil {
-				return nil, fmt.Errorf("%w: missing file reference", ErrRetryContentInvalid)
+				return nil, errors.Errorf("%w: missing file reference", ErrRetryContentInvalid)
 			}
 			if err := ValidateFileReference(*item.FileReference); err != nil {
-				return nil, fmt.Errorf("%w: %w", ErrRetryContentInvalid, err)
+				return nil, errors.Errorf("%w: %w", ErrRetryContentInvalid, err)
 			}
 		case "excerpt":
 			if item.Excerpt == nil {
-				return nil, fmt.Errorf("%w: chat excerpts require verified context", ErrRetryContentInvalid)
+				return nil, errors.Errorf("%w: chat excerpts require verified context", ErrRetryContentInvalid)
 			}
 		case "resource":
 			if item.URI == "" {
-				return nil, fmt.Errorf("%w: embedded resources require a URI", ErrRetryContentInvalid)
+				return nil, errors.Errorf("%w: embedded resources require a URI", ErrRetryContentInvalid)
 			}
 			if !capabilities.Has(ports.ChatCapabilityEmbeddedContext) {
-				return nil, fmt.Errorf("%w: embedded resources are unsupported", ErrRetryUnsupported)
+				return nil, errors.Errorf("%w: embedded resources are unsupported", ErrRetryUnsupported)
 			}
 		case "resource_link":
 			if item.URI == "" || item.Name == "" {
-				return nil, fmt.Errorf("%w: resource links require a URI and name", ErrRetryContentInvalid)
+				return nil, errors.Errorf("%w: resource links require a URI and name", ErrRetryContentInvalid)
 			}
 			if !capabilities.Has(ports.ChatCapabilityResourceLinks) {
-				return nil, fmt.Errorf("%w: resource links are unsupported", ErrRetryUnsupported)
+				return nil, errors.Errorf("%w: resource links are unsupported", ErrRetryUnsupported)
 			}
 		default:
-			return nil, fmt.Errorf("%w: unsupported attachment type %q", ErrRetryContentInvalid, item.Type)
+			return nil, errors.Errorf("%w: unsupported attachment type %q", ErrRetryContentInvalid, item.Type)
 		}
 	}
 	return content, nil
@@ -2055,7 +2056,7 @@ func (c *Controller) Settings() domain.ConversationSettings {
 // restart would silently revert a choice the user watched take effect.
 func (c *Controller) SetSettings(ctx context.Context, settings domain.ConversationSettings) error {
 	if err := c.store.SetConversationSettings(ctx, c.conversation.ID, settings, c.now()); err != nil {
-		return fmt.Errorf("record conversation settings: %w", err)
+		return errors.Errorf("record conversation settings: %w", err)
 	}
 	c.mu.Lock()
 	c.settings = settings
@@ -2176,7 +2177,7 @@ func (c *Controller) dispatch(
 			domain.TurnStateFailed, "provider input could not be recorded: "+err.Error(), c.now()); settleErr != nil {
 			c.log.Error("failed to settle unrecorded provider input", "error", settleErr)
 		}
-		return domain.ConversationTurn{}, fmt.Errorf("record provider input: %w", err)
+		return domain.ConversationTurn{}, errors.Errorf("record provider input: %w", err)
 	}
 	providerAccepted := false
 	failFollowers := func(reason string) {
@@ -2193,7 +2194,7 @@ func (c *Controller) dispatch(
 	// deferred start crosses the provider boundary only after binding succeeds.
 	if !hasDeferredStart && !claimed {
 		if err := c.store.MarkTurnDispatching(ctx, turnID); err != nil {
-			return domain.ConversationTurn{}, fmt.Errorf("mark turn dispatching: %w", err)
+			return domain.ConversationTurn{}, errors.Errorf("mark turn dispatching: %w", err)
 		}
 	}
 
@@ -2240,7 +2241,7 @@ func (c *Controller) dispatch(
 			ErrorMessage:       err.Error(),
 			RequestedAt:        requestedAt,
 			CompletedAt:        &completedAt,
-		}, fmt.Errorf("send turn: %w", err)
+		}, errors.Errorf("send turn: %w", err)
 	}
 
 	if !hasDeferredStart {
@@ -2259,7 +2260,7 @@ func (c *Controller) dispatch(
 		if hasDeferredStart {
 			deferred.DiscardDeferredTurn(ref.ProviderTurnID)
 		}
-		return domain.ConversationTurn{}, fmt.Errorf("bind turn: %w", err)
+		return domain.ConversationTurn{}, errors.Errorf("bind turn: %w", err)
 	}
 
 	c.mu.Lock()
@@ -2286,13 +2287,13 @@ func (c *Controller) dispatch(
 				ctx, turnID, domain.TurnStateFailed, err.Error(), c.now()); settleErr != nil {
 				c.log.Error("failed to settle turn after deferred start error", "error", settleErr)
 			}
-			return domain.ConversationTurn{}, fmt.Errorf("start turn: %w", err)
+			return domain.ConversationTurn{}, errors.Errorf("start turn: %w", err)
 		}
 	}
 	if len(followers) > 0 {
 		if err := c.store.CompleteQueuedBatch(context.WithoutCancel(ctx), c.conversation.ID, followers, ref.ProviderTurnID, "", c.now()); err != nil {
 			failFollowers("batch provider acceptance could not be recorded: " + err.Error())
-			return domain.ConversationTurn{}, fmt.Errorf("complete queued batch: %w", err)
+			return domain.ConversationTurn{}, errors.Errorf("complete queued batch: %w", err)
 		}
 	}
 
@@ -2555,7 +2556,7 @@ func (c *Controller) ArmHandoff(
 	policy domain.SessionInterfaceTransitionPolicy,
 ) error {
 	if !policy.Valid() {
-		return fmt.Errorf("invalid interface handoff policy %q", policy)
+		return errors.Errorf("invalid interface handoff policy %q", policy)
 	}
 	want := interfaceHandoff(policy)
 
@@ -2603,7 +2604,7 @@ func (c *Controller) BeginHandoff(
 		c.sendMu.Unlock()
 		if err != nil {
 			c.AbortHandoff()
-			return fmt.Errorf("prepare interrupt handoff: cancel queued turns: %w", err)
+			return errors.Errorf("prepare interrupt handoff: cancel queued turns: %w", err)
 		}
 		if active {
 			if err := c.interruptForHandoff(ctx); err != nil {
@@ -2626,7 +2627,7 @@ func (c *Controller) BeginHandoff(
 		// report quiescent while accepted work is still waiting.
 		if err := c.drain(ctx); err != nil {
 			c.AbortHandoff()
-			return fmt.Errorf("drain queued turns before handoff: %w", err)
+			return errors.Errorf("drain queued turns before handoff: %w", err)
 		}
 	}
 
@@ -2650,7 +2651,7 @@ func (c *Controller) BeginHandoff(
 			case err != nil:
 				c.sendMu.Unlock()
 				c.AbortHandoff()
-				return fmt.Errorf("check queued turns before handoff: %w", err)
+				return errors.Errorf("check queued turns before handoff: %w", err)
 			case policy == domain.SessionInterfaceTransitionDrain:
 				held, err := c.queueHeld(ctx)
 				if err == nil && held {
@@ -2671,7 +2672,7 @@ func (c *Controller) BeginHandoff(
 				if err != nil {
 					c.sendMu.Unlock()
 					c.AbortHandoff()
-					return fmt.Errorf("drain queued turns during handoff: %w", err)
+					return errors.Errorf("drain queued turns during handoff: %w", err)
 				}
 			}
 		}
@@ -2726,7 +2727,7 @@ func (c *Controller) beginIdleBranchHandoff(ctx context.Context, queueHoldMaySta
 		held := false
 		if queueHoldMayStay {
 			if held, err = c.queueHeld(ctx); err != nil {
-				return fmt.Errorf("check queue hold before provider switch: %w", err)
+				return errors.Errorf("check queue hold before provider switch: %w", err)
 			}
 		}
 		if !held {
@@ -2734,7 +2735,7 @@ func (c *Controller) beginIdleBranchHandoff(ctx context.Context, queueHoldMaySta
 		}
 		keepQueued = true
 	} else if !errors.Is(err, domain.ErrNoQueuedTurn) {
-		return fmt.Errorf("check queue before branch handoff: %w", err)
+		return errors.Errorf("check queue before branch handoff: %w", err)
 	}
 	c.keepQueuedThroughHandoff = keepQueued
 	c.handoff = controllerHandoffIdleBranch
@@ -2803,7 +2804,7 @@ func (c *Controller) BeginForcedBranchHandoff(ctx context.Context) (domain.Provi
 	}
 	c.sendMu.Unlock()
 	if err != nil {
-		return fail(fmt.Errorf("stop turns before forced handoff: %w", err))
+		return fail(errors.Errorf("stop turns before forced handoff: %w", err))
 	}
 	if active {
 		result.StoppedTurn = true
@@ -2879,12 +2880,12 @@ func (c *Controller) waitForBranchHandoff() {
 // the decision, AO must not have already recorded the approval as answered.
 func (c *Controller) Resolve(ctx context.Context, requestID string, decision ports.ChatDecision) error {
 	if err := c.conv.ResolveRequest(ctx, requestID, decision); err != nil {
-		return fmt.Errorf("resolve request %s: %w", requestID, err)
+		return errors.Errorf("resolve request %s: %w", requestID, err)
 	}
 	detail, _ := json.Marshal(map[string]string{"decision": decision.ID})
 	if err := c.store.ResolveApproval(
 		ctx, c.conversation.ID, requestID, string(detail), c.now()); err != nil {
-		return fmt.Errorf("record approval %s: %w", requestID, err)
+		return errors.Errorf("record approval %s: %w", requestID, err)
 	}
 	c.reportInteractionResolved(ctx, "chat.approval.resolved", c.now())
 	return nil
@@ -2900,10 +2901,10 @@ func (c *Controller) ResolveInput(
 ) error {
 	responder, ok := c.conv.(ports.ChatInputResponder)
 	if !ok {
-		return fmt.Errorf("%w: structured input", ports.ErrChatUnsupported)
+		return errors.Errorf("%w: structured input", ports.ErrChatUnsupported)
 	}
 	if err := responder.ResolveInput(ctx, requestID, response); err != nil {
-		return fmt.Errorf("resolve input %s: %w", requestID, err)
+		return errors.Errorf("resolve input %s: %w", requestID, err)
 	}
 	detail, _ := json.Marshal(map[string]any{
 		"action":  response.Action,
@@ -2911,7 +2912,7 @@ func (c *Controller) ResolveInput(
 	})
 	if err := c.store.ResolveApproval(
 		ctx, c.conversation.ID, requestID, string(detail), c.now()); err != nil {
-		return fmt.Errorf("record input %s: %w", requestID, err)
+		return errors.Errorf("record input %s: %w", requestID, err)
 	}
 	c.reportInteractionResolved(ctx, "chat.input.resolved", c.now())
 	return nil
@@ -2997,7 +2998,7 @@ func (c *Controller) interruptForHandoff(ctx context.Context) error {
 			// already terminal, so there is no remaining source work to release.
 			return nil
 		}
-		return fmt.Errorf("interrupt turn %s for handoff: %w", turn, err)
+		return errors.Errorf("interrupt turn %s for handoff: %w", turn, err)
 	}
 	c.mu.Lock()
 	c.handoffInterrupted = turn
@@ -3126,7 +3127,7 @@ func (c *Controller) InterruptTurn(ctx context.Context, expectedTurnID string) e
 		if err != nil {
 			c.sendMu.Unlock()
 			restoreSteering()
-			return fmt.Errorf("check running turns: %w", err)
+			return errors.Errorf("check running turns: %w", err)
 		}
 		if len(providerTurnIDs) == 0 {
 			var dropped int64
@@ -3189,7 +3190,7 @@ func (c *Controller) InterruptTurn(ctx context.Context, expectedTurnID string) e
 			}
 			providerTurnIDs, listErr := c.store.ListVisibleRunningTurnProviderIDs(ctx, c.conversation.ID)
 			if listErr != nil {
-				return fmt.Errorf("check running turns after provider refusal: %w", listErr)
+				return errors.Errorf("check running turns after provider refusal: %w", listErr)
 			}
 			return c.reconcileDurableTurnsLocked(ctx, turn, providerTurnIDs, cutoff)
 		}
@@ -3199,7 +3200,7 @@ func (c *Controller) InterruptTurn(ctx context.Context, expectedTurnID string) e
 		c.cancelQueuedAt = time.Time{}
 		c.mu.Unlock()
 		restoreSteering()
-		return fmt.Errorf("interrupt turn %s: %w", turn, err)
+		return errors.Errorf("interrupt turn %s: %w", turn, err)
 	}
 	return nil
 }
@@ -3252,7 +3253,7 @@ func (c *Controller) reconcileDurableTurnsLocked(
 	for _, providerTurnID := range providerTurnIDs {
 		if err := c.store.SettleTurn(ctx, c.conversation.ID, providerTurnID,
 			domain.TurnStateInterrupted, "", now); err != nil {
-			return fmt.Errorf("reconcile durable turn %s: %w", providerTurnID, err)
+			return errors.Errorf("reconcile durable turn %s: %w", providerTurnID, err)
 		}
 	}
 
@@ -3359,19 +3360,19 @@ func (c *Controller) Rollback(ctx context.Context, turnID, filePlanID string) (i
 		return 0, err
 	}
 	if turn.ConversationID != c.conversation.ID {
-		return 0, fmt.Errorf("%w: turn %s is not in this session's conversation",
+		return 0, errors.Errorf("%w: turn %s is not in this session's conversation",
 			ErrTurnNotRollbackable, turnID)
 	}
 	if turn.BranchID != "" {
 		turnBranch, branchErr := c.store.ConversationBranch(
 			ctx, c.conversation.ID, turn.BranchID)
 		if branchErr != nil {
-			return 0, fmt.Errorf("load rollback turn branch: %w", branchErr)
+			return 0, errors.Errorf("load rollback turn branch: %w", branchErr)
 		}
 		activeBranch, branchErr := c.store.ConversationBranch(
 			ctx, c.conversation.ID, c.conversation.ActiveBranchID)
 		if branchErr != nil {
-			return 0, fmt.Errorf("load active rollback branch: %w", branchErr)
+			return 0, errors.Errorf("load active rollback branch: %w", branchErr)
 		}
 		if turnBranch.ProviderScopeID != activeBranch.ProviderScopeID {
 			return 0, ErrTurnProviderMismatch
@@ -3381,7 +3382,7 @@ func (c *Controller) Rollback(ctx context.Context, turnID, filePlanID string) (i
 		// The provider never accepted this turn, so it holds no history to discard.
 		// Hiding AO's rows anyway would leave the agent remembering more than the
 		// timeline shows, which is the failure this whole operation exists to avoid.
-		return 0, fmt.Errorf("%w: %s", ErrTurnNotRollbackable, turnID)
+		return 0, errors.Errorf("%w: %s", ErrTurnNotRollbackable, turnID)
 	}
 
 	var restore filesnapshot.Restore
@@ -3392,14 +3393,14 @@ func (c *Controller) Rollback(ctx context.Context, turnID, filePlanID string) (i
 	}
 
 	if err := rollbacker.Rollback(ctx, turn.ProviderTurnID); err != nil {
-		return 0, c.undoFileRestore(ctx, restore, classify(fmt.Errorf("roll back turn %s: %w", turnID, err)))
+		return 0, c.undoFileRestore(ctx, restore, classify(errors.Errorf("roll back turn %s: %w", turnID, err)))
 	}
 
 	discarded, err := c.store.RollbackTurns(ctx, c.conversation.ID, turnID, c.now())
 	if err != nil {
 		c.log.Error("chat rollback: provider discarded history but AO rows did not follow",
 			"session", c.sessionID, "turn", turnID, "error", err)
-		return 0, fmt.Errorf("record rollback of %s: %w", turnID, err)
+		return 0, errors.Errorf("record rollback of %s: %w", turnID, err)
 	}
 	return discarded, nil
 }
@@ -3725,7 +3726,7 @@ func (c *Controller) archive(ctx context.Context, event ports.ChatEvent, project
 	}
 	payload, err := json.Marshal(record)
 	if err != nil {
-		return false, fmt.Errorf("encode provider event archive: %w", err)
+		return false, errors.Errorf("encode provider event archive: %w", err)
 	}
 	if c.reviewID != "" {
 		return c.store.ProjectReviewProviderEvent(ctx, c.conversation.ID, c.sessionID,
@@ -3798,7 +3799,7 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 			rootConversation := event.ProviderConversationID == "" || event.ProviderConversationID == c.conv.ProviderConversationID()
 			if dispatchingTurnID != "" && rootConversation {
 				if err := c.store.BindTurnToProvider(ctx, dispatchingTurnID, event.ProviderTurnID, now); err != nil {
-					return fmt.Errorf("bind early provider-started turn %s: %w", event.ProviderTurnID, err)
+					return errors.Errorf("bind early provider-started turn %s: %w", event.ProviderTurnID, err)
 				}
 			} else {
 				// A turn AO dispatched already has a row, bound in dispatch. This covers
@@ -3813,7 +3814,7 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 					adoptErr = c.store.AdoptReviewProviderTurn(ctx, c.conversation.ID, c.sessionID, c.reviewID, c.generation, c.newID(), event.ProviderTurnID, now)
 				}
 				if adoptErr != nil {
-					return fmt.Errorf("adopt provider-started turn %s: %w", event.ProviderTurnID, adoptErr)
+					return errors.Errorf("adopt provider-started turn %s: %w", event.ProviderTurnID, adoptErr)
 				}
 				if rootConversation {
 					// AO did not dispatch this turn, so its start is the earliest point to look.

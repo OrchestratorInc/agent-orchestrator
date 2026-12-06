@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -22,6 +23,7 @@ const (
 	linkTestHostKey = "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk"
 	linkFixedHost   = "h-abc.useao.dev"
 	linkQuickHost   = "quick.trycloudflare.com"
+	linkTailnetHost = "build-vm.tail1.ts.net"
 )
 
 // linkFixture fakes the three parties of `ao login` and `ao remote on`: the
@@ -29,7 +31,8 @@ const (
 type linkFixture struct {
 	mu sync.Mutex
 	// Daemon.
-	enabled, loopbackOnly, noPublicTunnel, tunnel, fixed, linked bool
+	noDaemon                                                                   bool
+	enabled, loopbackOnly, noPublicTunnel, tunnel, fixed, linked, useTailscale bool
 	// AO Cloud.
 	listed           string // JSON for the account's hosts
 	fixedAddresses   bool
@@ -56,9 +59,13 @@ func (f *linkFixture) start(t *testing.T) {
 	cloud := httptest.NewServer(http.HandlerFunc(f.cloud))
 	t.Cleanup(cloud.Close)
 	f.cloudURL = cloud.URL
-	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { f.daemon(w, r, cloud.URL) }))
-	t.Cleanup(daemon.Close)
-	writeRunFileFor(t, cfg, daemon)
+	if f.noDaemon {
+		t.Setenv("AO_CLOUD_CONTROL_PLANE_URL", cloud.URL)
+	} else {
+		daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { f.daemon(w, r, cloud.URL) }))
+		t.Cleanup(daemon.Close)
+		writeRunFileFor(t, cfg, daemon)
+	}
 	workos := httptest.NewServer(http.HandlerFunc(f.workos))
 	t.Cleanup(workos.Close)
 	previous := workOSAPIBase
@@ -112,7 +119,7 @@ func (f *linkFixture) daemon(w http.ResponseWriter, r *http.Request, cloudURL st
 	case "POST /api/v1/mobile/enable-lan-only":
 		f.enabled, f.loopbackOnly, f.noPublicTunnel = true, false, true
 	case "POST /api/v1/mobile/remote-access":
-		if f.enabled {
+		if f.enabled && !f.useTailscale {
 			f.tunnel, f.noPublicTunnel = true, false
 		}
 	case "POST /api/v1/mobile/disable":
@@ -142,8 +149,11 @@ func (f *linkFixture) daemon(w http.ResponseWriter, r *http.Request, cloudURL st
 		}
 		endpoints = append(endpoints, map[string]any{"kind": "tunnel", "host": host, "port": 443, "secure": true})
 	}
+	if f.enabled && f.useTailscale {
+		endpoints = append(endpoints, map[string]any{"kind": "tailscale", "host": linkTailnetHost, "port": 443, "secure": true})
+	}
 	_ = json.NewEncoder(w).Encode(map[string]any{
-		"enabled": f.enabled, "loopbackOnly": f.loopbackOnly, "noPublicTunnel": f.noPublicTunnel, "accountLinked": f.linked, "hostId": "h_vm", "password": "pairing-secret",
+		"enabled": f.enabled, "loopbackOnly": f.loopbackOnly, "noPublicTunnel": f.noPublicTunnel, "useTailscale": f.useTailscale, "accountLinked": f.linked, "hostId": "h_vm", "password": "pairing-secret",
 		"tunnel":    map[string]bool{"supported": true, "running": f.tunnel, "fixed": f.fixed},
 		"endpoints": endpoints,
 	})
@@ -277,6 +287,20 @@ func TestRemoteOnUsesTheQuickTunnelWhenAOCloudCannotMakeTheFixedAddress(t *testi
 	}
 }
 
+func TestRemoteOnListsATailscaleMachineAtItsTailnetAddress(t *testing.T) {
+	f := &linkFixture{enabled: true, noPublicTunnel: true, useTailscale: true, fixedAddresses: true}
+	out, err := f.remoteOn(t, "--label", "build-vm")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.tunnel || len(f.registrations) != 1 || f.registrations[0]["url"] != "https://"+linkTailnetHost {
+		t.Fatalf("tunnel = %v, registrations = %v; want one listing at the tailnet address and no tunnel", f.tunnel, f.registrations)
+	}
+	if strings.Contains(out, "not ready") {
+		t.Fatalf("output %q waited for a tunnel address", out)
+	}
+}
+
 func TestLoginOnlySignsIn(t *testing.T) {
 	for name, tc := range map[string]struct {
 		f      *linkFixture
@@ -285,6 +309,7 @@ func TestLoginOnlySignsIn(t *testing.T) {
 		"not shared": {&linkFixture{}, true},
 		"LAN only":   {&linkFixture{enabled: true, noPublicTunnel: true}, true},
 		"linked":     {&linkFixture{enabled: true, loopbackOnly: true, tunnel: true, linked: true}, false},
+		"no app":     {&linkFixture{noDaemon: true}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := tc.f
@@ -300,8 +325,27 @@ func TestLoginOnlySignsIn(t *testing.T) {
 			if strings.Contains(out, "ao remote on") != tc.remote {
 				t.Fatalf("output %q: want the `ao remote on` hint = %v", out, tc.remote)
 			}
-			if login, err := readCLILogin(); err != nil || login == nil {
-				t.Fatalf("sign-in not saved: %v", err)
+			if login, err := readCLILogin(); err != nil || login == nil || login.CloudURL != f.cloudURL {
+				t.Fatalf("sign-in not saved: %+v, %v", login, err)
+			}
+		})
+	}
+}
+
+func TestLoginWhenTheDaemonDoesNotAnswer(t *testing.T) {
+	for name, alive := range map[string]bool{"stale run file": false, "daemon not answering": true} {
+		t.Run(name, func(t *testing.T) {
+			f := &linkFixture{noDaemon: true}
+			f.start(t)
+			gone := httptest.NewServer(http.NotFoundHandler())
+			gone.Close()
+			writeRunFileFor(t, testConfig{runFile: os.Getenv("AO_RUN_FILE")}, gone)
+			deps := (&fakeClock{}).deps()
+			deps.ProcessAlive = func(int) bool { return alive }
+			_, _, err := executeCLI(t, deps, "login", "--no-qr")
+			login, _ := readCLILogin()
+			if alive != (err != nil) || alive != (login == nil) || errors.Is(err, errDaemonNotRunning) {
+				t.Fatalf("err = %v, signed in = %v; want a sign-in only when the run file is stale", err, login != nil)
 			}
 		})
 	}
@@ -508,12 +552,37 @@ func remoteDaemon(t *testing.T, token string, calls *[]hostCall) *httptest.Serve
 		case r.Method+" "+r.URL.Path == "POST /api/v1/sessions/rd-1/send":
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, `{}`)
+		case r.Method+" "+r.URL.Path == "GET /api/v1/access/actions/chat.approval.resolve":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"action":{"id":"chat.approval.resolve","level":"operate","method":"POST","allowed":true,`+
+				`"path":"/api/v1/sessions/{sessionId}/conversation/approvals/{requestId}/resolve",`+
+				`"parameters":[{"name":"sessionId","in":"path"},{"name":"requestId","in":"path"}],"body":{"type":"object"}}}`)
+		case r.Method+" "+r.URL.Path == "POST /api/v1/sessions/rd-1/conversation/approvals/req-1/resolve":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"resolved":true}`)
 		default:
 			http.NotFound(w, r)
 		}
 	}))
 	t.Cleanup(srv.Close)
 	return srv
+}
+
+func TestHostFlagRunsCatalogActionsOnTheAccountsMachine(t *testing.T) {
+	var calls []hostCall
+	remote := remoteDaemon(t, "tok-b", &calls)
+	f := &linkFixture{listed: `[{"hostId":"h_b","label":"box","url":"` + remote.URL + `","token":"tok-b"}]`}
+	f.start(t)
+	f.signIn(t, accountHost{HostID: "h_b", Label: "box", URL: remote.URL, Token: "tok-b"})
+	out, err := f.exec(t, "call", "chat.approval.resolve", "--host", "box", "--input", `{"sessionId":"rd-1","requestId":"req-1","decisionId":"d1"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantOutput(t, out, `"resolved":true`)
+	last := calls[len(calls)-1]
+	if last.auth != "Bearer tok-b" || last.expectedHost != "h_b" || !strings.Contains(last.body, `"decisionId":"d1"`) {
+		t.Fatalf("remote call = %+v, want the account token, the expected host and the decision", last)
+	}
 }
 
 func TestHostFlagRunsTheCommandOnTheAccountsMachine(t *testing.T) {
@@ -597,6 +666,28 @@ func TestHostFlagMustNameAMachine(t *testing.T) {
 	f.signIn(t)
 	if _, err := f.exec(t, "project", "ls", "--host", " "); err == nil || !strings.Contains(err.Error(), "--host is empty") {
 		t.Fatalf("err = %v, want the empty --host usage error", err)
+	}
+}
+
+func TestHostFlagIsRefusedWithAnAgentToken(t *testing.T) {
+	var calls []hostCall
+	remote := remoteDaemon(t, "tok-b", &calls)
+	f := &linkFixture{listed: `[{"hostId":"h_b","label":"box","url":"` + remote.URL + `","token":"tok-b"}]`}
+	f.start(t)
+	f.signIn(t, accountHost{HostID: "h_b", Label: "box", URL: remote.URL, Token: "tok-b"})
+	clearCallerEnv(t)
+	t.Setenv(agentTokenEnv, "aoa_agent")
+	for _, args := range [][]string{
+		{"project", "ls", "--host", "box"},
+		{"task", "start", "fix calc", "--project", "remote-demo", "--host", "box", "--dry-run"},
+	} {
+		_, err := f.exec(t, args...)
+		if ExitCode(err) != exitRefused || !strings.Contains(err.Error(), agentTokenEnv) {
+			t.Fatalf("%v: err = %v (exit %d), want exit %d naming %s", args, err, ExitCode(err), exitRefused, agentTokenEnv)
+		}
+	}
+	if len(calls) != 0 {
+		t.Fatalf("%d calls reached the account's machine with an agent token set: %+v", len(calls), calls)
 	}
 }
 
