@@ -96,6 +96,12 @@ export const symbols = {
 	devices: { ios: "laptopcomputer.and.iphone", android: "devices" },
 	server: { ios: "server.rack", android: "dns" },
 	cloud: { ios: "cloud", android: "cloud" },
+	// Shared with this person from another organization, as the desktop's
+	// people mark (Users), and what the share lets them do: watch (Eye) or
+	// write (PencilLine).
+	shared: { ios: "person.2", android: "group" },
+	canWatch: { ios: "eye", android: "visibility" },
+	canWrite: { ios: "pencil.line", android: "edit_note" },
 	laptop: { ios: "laptopcomputer", android: "laptop" },
 	phone: { ios: "iphone", android: "smartphone" },
 	// A small-form-factor machine. Material has no mini PC, so a board stands in.

@@ -27,6 +27,7 @@ import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { Pressable } from "./ui/pressable";
 import { useEdgeFadeRef } from "../hooks/useEdgeFade";
+import { ReengageNudge } from "./nudges/Nudges";
 
 /**
  * Home landing layout contracts (do not regress without explicit design sign-off):
@@ -34,7 +35,7 @@ import { useEdgeFadeRef } from "../hooks/useEdgeFade";
  * - "Star us" is a quiet text link with dashed underline on hover — NOT a
  *   filled button / accent pill / bordered card.
  * - Primary actions are always a 2×2 grid. The fourth cell is the
- *   standalone-agent action, or Clone to the cloud when Developer Mode and
+ *   standalone-agent action, or New cloud project when Developer Mode and
  *   Cloud are both enabled (standalone stays reachable from the sidebar's
  *   Scratchpad "+"). Never add a fifth row. Connect Mobile is settings-only.
  * - Recent rows use shared {@link NavRowHighlight} (same as sidebar), not a
@@ -250,6 +251,8 @@ function HomePageContent() {
 								/>
 							)}
 						</div>
+
+						<ReengageNudge />
 
 						{/* Same section as the grid so the gap matches the grid's gap-3. */}
 						{recentProjects.length > 0 && (
