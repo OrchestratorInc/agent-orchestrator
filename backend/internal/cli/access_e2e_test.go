@@ -374,7 +374,8 @@ func TestSessionWaitWakesOnASessionChange(t *testing.T) {
 	t.Cleanup(server.Close)
 	writeRunFileFor(t, cfg, server)
 	started := time.Now()
-	out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "session", "wait", "api-1", "--interval", "1h")
+	polled := func(time.Duration) { t.Error("the wait polled instead of reading the change stream") }
+	out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }, Sleep: polled}, "session", "wait", "api-1", "--interval", "1h")
 	mu.Lock()
 	defer mu.Unlock()
 	if err != nil || !strings.Contains(out, "api-1: idle") || time.Since(started) > 5*time.Second || polls != 2 {

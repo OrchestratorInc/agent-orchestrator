@@ -46,9 +46,8 @@ func SessionWakes(stream io.ReadCloser, ids []string) <-chan struct{} {
 		defer close(wake)
 		defer func() { _ = stream.Close() }()
 		type state struct {
-			Activity       *string `json:"activity"`
-			IsTerminated   bool    `json:"isTerminated"`
-			ProvisionState string  `json:"provisionState"`
+			activity, provision string
+			terminated          bool
 		}
 		last := map[string]state{}
 		scanner := bufio.NewScanner(stream)
@@ -57,13 +56,21 @@ func SessionWakes(stream io.ReadCloser, ids []string) <-chan struct{} {
 			data, ok := bytes.CutPrefix(scanner.Bytes(), []byte("data:"))
 			var event struct {
 				SessionID string `json:"sessionId"`
-				Payload   state  `json:"payload"`
+				Payload   struct {
+					Activity       *string `json:"activity"`
+					IsTerminated   bool    `json:"isTerminated"`
+					ProvisionState *string `json:"provisionState"`
+				} `json:"payload"`
 			}
 			if !ok || json.Unmarshal(data, &event) != nil || !slices.Contains(ids, event.SessionID) || event.Payload.Activity == nil {
 				continue
 			}
-			now := event.Payload
-			if before, seen := last[event.SessionID]; seen && *before.Activity == *now.Activity && before.IsTerminated == now.IsTerminated && before.ProvisionState == now.ProvisionState {
+			before, seen := last[event.SessionID]
+			now := state{*event.Payload.Activity, before.provision, event.Payload.IsTerminated}
+			if event.Payload.ProvisionState != nil {
+				now.provision = *event.Payload.ProvisionState
+			}
+			if seen && now == before {
 				continue
 			}
 			last[event.SessionID] = now

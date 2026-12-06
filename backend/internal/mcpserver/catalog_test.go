@@ -1023,3 +1023,43 @@ func TestSessionWaitWakesOnASessionChangeBeforeTheFallback(t *testing.T) {
 		t.Errorf("returned after %s with %d reads (stream query %q); want it woken by the change, not the hour-long fallback", elapsed, reads, query)
 	}
 }
+
+func TestSessionWaitRechecksAnIdleChatWithATurnInFlightAtThePollInterval(t *testing.T) {
+	fastWait(t, 200*time.Millisecond)
+	saved := waitStreamFallback
+	waitStreamFallback = time.Hour
+	t.Cleanup(func() { waitStreamFallback = saved })
+	var mu sync.Mutex
+	turns := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/events":
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+		case "/api/v1/sessions/ao-2":
+			_, _ = io.WriteString(w, `{"session":{"id":"ao-2","mode":"chat","provisionState":"ready","activity":{"state":"idle"}}}`)
+		case "/api/v1/sessions/ao-2/conversation":
+			mu.Lock()
+			turns++
+			state := "cancelled"
+			if turns == 1 {
+				state = "queued"
+			}
+			mu.Unlock()
+			_, _ = io.WriteString(w, `{"turns":[{"state":"`+state+`"}]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, setConfigEnv(t), srv)
+	t.Setenv("AO_SESSION_ID", "ao-1")
+	t.Setenv("AO_TOKEN", "")
+	t.Setenv("AO_SHELL_TERMINAL", "")
+
+	text, isError := callTool(t, "session_wait", map[string]any{"sessionIds": []string{"ao-2"}, "timeoutSec": 5})
+	if isError || !strings.Contains(text, `"timedOut":false`) {
+		t.Fatalf("isError = %v, text = %s: a cancelled queued turn sends no activity change, so the wait must re-check it at the poll interval", isError, text)
+	}
+}

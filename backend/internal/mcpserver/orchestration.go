@@ -220,6 +220,9 @@ func callSessionWait(ctx context.Context, s *server, args map[string]any) (any, 
 				if inFlight {
 					worked[id] = true
 				}
+				if busy {
+					next = min(next, waitPollInterval)
+				}
 			}
 			if busy {
 				delete(quietSince, id)
