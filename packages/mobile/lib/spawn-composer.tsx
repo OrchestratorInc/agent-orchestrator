@@ -145,7 +145,7 @@ export function SpawnComposer({ prompt, onChangePrompt, placeholder, attachments
 	return (
 		<>
 		{overlayHost ? null : skills.panel}
-		<View style={styles.composer} onLayout={(event) => setComposerHeight(event.nativeEvent.layout.height)}>
+		<View style={styles.composer} onLayout={(event) => setComposerHeight(settledHeight(event.nativeEvent.layout.height))}>
 			<ComposerGlass radius={COMPOSER_RADIUS} />
 			<ComposerMenuAnchor>
 			{attachments}
@@ -256,6 +256,12 @@ function useSkillSuggestions({ prompt, onChangePrompt, onLoadSkills, enabled }: 
 		onBlur: () => setFocused(false),
 	};
 }
+
+// The pill's height as the page lifts the "/" list by it. Android measures the
+// pill again after each page render that draws the list, a fraction of a point
+// off each time; each new height went to the page as a new overlay, which drew
+// it again, without end. A change under a point keeps the last height.
+const settledHeight = (height: number) => (previous: number) => Math.abs(height - previous) < 1 ? previous : height;
 
 // The chat composer's own rules for its corners, controls row and round
 // button (see `ChatComposer`), on the pill they share.

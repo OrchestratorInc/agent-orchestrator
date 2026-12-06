@@ -314,6 +314,42 @@ describe("SpawnComposer", () => {
 			expect(pageRenders).toBeLessThan(10);
 		});
 
+		// Android measured the pill again after each page render that drew the
+		// list, a fraction of a point off each time, and each height went to the
+		// page as a new overlay: "Maximum update depth exceeded" at the overlay
+		// effect while typing a task on a Pixel 7.
+		it("settles when the pill's height wobbles by a fraction of a point as the page draws the list", async () => {
+			let hosted = 0;
+			let pill: ReactTestInstance | undefined;
+			function Page({ prompt }: { prompt: string }) {
+				const [overlay, setOverlay] = useState<SpawnSuggestionOverlay | null>(null);
+				const host = useCallback((next: SpawnSuggestionOverlay | null) => {
+					hosted += 1;
+					// A loop past this cap would otherwise hang the test.
+					if (hosted > 40) return;
+					setOverlay(next);
+					if (next && pill) {
+						const height = next.composerHeight === 112 ? 112.3 : 112;
+						void Promise.resolve().then(() => pill!.props.onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: 370, height } } }));
+					}
+				}, []);
+				return <SpawnSuggestionHost.Provider value={host}>
+					<SpawnComposer {...baseProps({ prompt, onLoadSkills: stableLoader })} />
+					{overlay?.panel}
+				</SpawnSuggestionHost.Provider>;
+			}
+			const stableLoader = async () => skills;
+			await act(async () => { renderer = create(<Page prompt="" />); });
+			pill = renderer!.root.findAll((node) => hostType(node) === "View" && typeof node.props.onLayout === "function")[0];
+			await act(async () => pill!.props.onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: 370, height: 112 } } }));
+			await act(async () => renderer!.root.findByType("TextInput" as never).props.onFocus());
+			await act(async () => renderer!.update(<Page prompt="/" />));
+			await act(async () => renderer!.root.findByType("TextInput" as never).props.onSelectionChange({ nativeEvent: { selection: { start: 1, end: 1 } } }));
+			for (let i = 0; i < 10; i += 1) await act(async () => { await Promise.resolve(); });
+			expect(panel(renderer!.root)).toBeDefined();
+			expect(hosted).toBeLessThan(10);
+		});
+
 		it("says when the machine offers none, and closes when the field loses focus", async () => {
 			const props = baseProps({ prompt: "", onLoadSkills: async () => [] });
 			const root = await render(props);
