@@ -110,13 +110,6 @@ type TelemetryConfig struct {
 	// on remote events so failures can be attributed to a release. The
 	// supervisor passes it in; the daemon applies its binary version if absent.
 	AppVersion string
-	// LauncherCI is the supervisor's CI verdict (AO_TELEMETRY_CI), taken from
-	// the desktop app's own launch environment. The daemon's environment also
-	// carries the user's login-shell exports, so a person who exports CI=1 in
-	// their shell profile would otherwise be reported as a CI run. Nil when no
-	// supervisor sent one (a bare `ao serve`), and the daemon checks its own
-	// environment instead.
-	LauncherCI *bool
 	// SentryDSN, when set (AO_SENTRY_DSN), enables daemon-side Sentry capture of
 	// genuine server faults (5xx and panics) with their Go stack. Blank keeps
 	// Sentry a no-op. Kept separate from the PostHog key: the two are different
@@ -297,8 +290,6 @@ func (c Config) Addr() string {
 //	AO_TELEMETRY_REMOTE  remote exporter off|posthog (default off)
 //	AO_TELEMETRY_POSTHOG_KEY   PostHog project key
 //	AO_TELEMETRY_POSTHOG_HOST  PostHog host (default DefaultTelemetryPostHogHost)
-//	AO_TELEMETRY_CI      supervisor's CI verdict off|on for is_ci (default: the
-//	                     daemon checks its own environment)
 //	AO_TELEMETRY_RETENTION     local event retention (Go duration or days, default 30 days, min 1 day)
 //	AO_GITLAB_ALLOWED_HOSTS    comma-separated self-managed GitLab hosts (each may include :port)
 //	AO_GITLAB_HOST_TOKENS      host=token,host=token per-host token overrides
@@ -503,11 +494,6 @@ func Load() (Config, error) {
 	if raw := os.Getenv("AO_TELEMETRY_APP_VERSION"); raw != "" {
 		cfg.Telemetry.AppVersion = strings.TrimSpace(raw)
 	}
-	// A malformed verdict is ignored rather than fatal: it only labels
-	// telemetry, and the daemon falls back to checking its own environment.
-	if v, err := parseToggleEnv("AO_TELEMETRY_CI", os.Getenv("AO_TELEMETRY_CI")); err == nil {
-		cfg.Telemetry.LauncherCI = &v
-	}
 	if raw := os.Getenv("AO_SENTRY_DSN"); raw != "" {
 		cfg.Telemetry.SentryDSN = strings.TrimSpace(raw)
 	}
@@ -629,7 +615,6 @@ var telemetryEnvKeys = []string{
 	"AO_TELEMETRY_POSTHOG_HOST",
 	"AO_TELEMETRY_DISABLED_EVENTS",
 	"AO_TELEMETRY_APP_VERSION",
-	"AO_TELEMETRY_CI",
 	"AO_SENTRY_DSN",
 }
 

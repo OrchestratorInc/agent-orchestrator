@@ -68,9 +68,6 @@ func newTelemetrySink(cfg config.Config, store *sqlite.Store, log *slog.Logger) 
 		log.Warn("telemetry remote sink disabled", "remote", cfg.Telemetry.Remote, "error", err)
 		return local, standaloneIdentity(cfg, log), false
 	}
-	if cfg.Telemetry.LauncherCI != nil {
-		remote.SetLauncherCI(*cfg.Telemetry.LauncherCI)
-	}
 	// app-state.json and update-settings.json live beside running.json.
 	if cfg.RunFilePath != "" {
 		remote.SetInstallStateDir(filepath.Dir(cfg.RunFilePath))

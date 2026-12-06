@@ -45,8 +45,10 @@ const defaultDeps: Deps = {
 async function readMachineId(platform: NodeJS.Platform, deps: Deps): Promise<string | undefined> {
 	if (platform === "darwin") return parseIoregPlatformUuid(await deps.run("/usr/sbin/ioreg", ["-rd1", "-c", "IOPlatformExpertDevice"]));
 	if (platform === "win32") {
-		// /reg:64 reads the 64-bit view, as the daemon does, whatever this process's bitness.
-		return parseRegMachineGuid(await deps.run("reg", ["query", "HKLM\\SOFTWARE\\Microsoft\\Cryptography", "/v", "MachineGuid", "/reg:64"]));
+		// The full path, not a `reg` found on PATH. /reg:64 reads the 64-bit
+		// view, as the daemon does, whatever this process's bitness.
+		const reg = `${process.env.SystemRoot ?? "C:\\Windows"}\\System32\\reg.exe`;
+		return parseRegMachineGuid(await deps.run(reg, ["query", "HKLM\\SOFTWARE\\Microsoft\\Cryptography", "/v", "MachineGuid", "/reg:64"]));
 	}
 	for (const file of ["/etc/machine-id", "/var/lib/dbus/machine-id"]) {
 		try {

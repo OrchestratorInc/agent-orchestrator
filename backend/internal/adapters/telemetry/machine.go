@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"strings"
+	"sync/atomic"
 )
 
 // machineHashSalt prefixes the OS machine identifier before hashing. The
@@ -40,4 +41,31 @@ func parseIOPlatformUUID(out string) string {
 		return strings.Trim(strings.TrimSpace(value), `"`)
 	}
 	return ""
+}
+
+// machineKey holds machine_id_hash for one sink. The OS lookup runs in the
+// background (on macOS it starts ioreg), so a daemon start never waits on it;
+// events sent before it finishes go without the property.
+type machineKey struct {
+	hash atomic.Pointer[string]
+}
+
+// load starts the lookup, unless the process runs in a container: a
+// container's machine ID usually comes baked into a shared image, so every
+// container from one image would report the same machine.
+func (k *machineKey) load(inContainer bool, read func() string) {
+	if inContainer {
+		return
+	}
+	go func() {
+		if h := hashMachineID(read()); h != "" {
+			k.hash.Store(&h)
+		}
+	}()
+}
+
+func (k *machineKey) stamp(props map[string]any) {
+	if h := k.hash.Load(); h != nil {
+		props["machine_id_hash"] = *h
+	}
 }

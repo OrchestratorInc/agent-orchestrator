@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -40,13 +41,37 @@ func TestMachineIDHashRidesEveryEvent(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = sink.Close(context.Background()) }()
-	sink.env.machineIDHash = "0123456789abcdef"
+	h := "0123456789abcdef"
+	sink.machine.hash.Store(&h)
 	props := sink.properties(ports.TelemetryEvent{Name: "ao.daemon.started", Source: "daemon"})
-	if props["machine_id_hash"] != "0123456789abcdef" {
+	if props["machine_id_hash"] != h {
 		t.Fatalf("machine_id_hash = %#v", props["machine_id_hash"])
 	}
-	sink.env.machineIDHash = ""
+	sink.machine.hash.Store(nil)
 	if _, ok := sink.properties(ports.TelemetryEvent{Name: "ao.daemon.started", Source: "daemon"})["machine_id_hash"]; ok {
 		t.Fatal("no hash must leave the property out")
+	}
+}
+
+func TestMachineKeyLoadsInBackgroundAndSkipsContainers(t *testing.T) {
+	var k machineKey
+	k.load(false, func() string { return "abc" })
+	deadline := time.Now().Add(2 * time.Second)
+	for k.hash.Load() == nil && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := k.hash.Load(); got == nil || *got != hashMachineID("abc") {
+		t.Fatalf("hash = %v", got)
+	}
+
+	var c machineKey
+	c.load(true, func() string {
+		t.Error("a container must not read the machine ID")
+		return "abc"
+	})
+	props := map[string]any{}
+	c.stamp(props)
+	if _, ok := props["machine_id_hash"]; ok {
+		t.Fatal("a container must not send machine_id_hash")
 	}
 }

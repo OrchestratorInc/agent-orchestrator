@@ -222,6 +222,20 @@ test("readTelemetryInstallContext reads app-state.json and sends only enum and d
 	expect((await readTelemetryInstallContext(base)).installSource).toBe("other");
 });
 
+test("readTelemetryInstallContext adds the machine hash outside containers only", async () => {
+	let reads = 0;
+	const readMachineIdHash = async () => {
+		reads++;
+		return "0123456789abcdef";
+	};
+	const base = { stateDir: null, arch: "arm64", osVersion: "15.1.2", env: {}, exists: () => false, readMachineIdHash };
+	expect((await readTelemetryInstallContext(base)).machineIdHash).toBe("0123456789abcdef");
+	// A container's machine ID usually comes baked into a shared image.
+	const inContainer = await readTelemetryInstallContext({ ...base, env: { container: "podman" } });
+	expect(inContainer.machineIdHash).toBeUndefined();
+	expect(reads).toBe(1);
+});
+
 test("buildTelemetryBootstrap carries the install context", async () => {
 	const dir = await mkdtemp(path.join(os.tmpdir(), "ao-telemetry-bootstrap-install-"));
 	tempDirs.push(dir);
