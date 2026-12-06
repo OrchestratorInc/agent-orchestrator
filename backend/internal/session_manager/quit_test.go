@@ -2,9 +2,12 @@ package sessionmanager
 
 import (
 	"context"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 func TestStopAgentsForQuitPreservesResumableSession(t *testing.T) {
@@ -41,5 +44,50 @@ func TestStopAgentsForQuitPreservesResumableSession(t *testing.T) {
 				t.Fatal("desktop quit removed a worktree")
 			}
 		})
+	}
+}
+
+func TestStopAgentsForQuitPreservesUpdatedAt(t *testing.T) {
+	before := time.Date(2026, 8, 2, 11, 0, 0, 0, time.UTC)
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: testRoleAgents()}
+	st.sessions["mer-tui"] = domain.SessionRecord{
+		ID: "mer-tui", ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCodex, Mode: domain.SessionModeTUI,
+		Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: before}, UpdatedAt: before,
+		Metadata: domain.SessionMetadata{WorkspacePath: "/ws/mer-tui", Branch: "ao/mer-tui", RuntimeHandleID: "tmux-mer-tui", RuntimeLaunchID: "launch-1"},
+	}
+	st.sessions["mer-chat"] = domain.SessionRecord{
+		ID: "mer-chat", ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCodex, Mode: domain.SessionModeChat,
+		Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: before}, UpdatedAt: before,
+		Metadata: domain.SessionMetadata{WorkspacePath: "/ws/mer-chat", Branch: "ao/mer-chat", ProviderConversationID: "conv-1", ControllerGeneration: "gen-1"},
+	}
+	rt := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-tui": true}}
+	chat := &recordingLauncher{}
+	var mu sync.Mutex
+	seen := make(map[domain.SessionID]ports.ActivitySignal)
+	lcm := &contendedActivityLCM{
+		fakeLCM: &fakeLCM{store: st},
+		before: func(_ int, id domain.SessionID, signal ports.ActivitySignal) {
+			mu.Lock()
+			seen[id] = signal
+			mu.Unlock()
+		},
+	}
+	manager := New(Deps{
+		Runtime: rt, Agents: fakeAgents{}, Workspace: &fakeWorkspace{}, Store: st,
+		Messenger: &fakeMessenger{}, Lifecycle: lcm, Chat: chat,
+		LookPath: func(string) (string, error) { return "/bin/true", nil },
+	})
+	if err := manager.StopAgentsForQuit(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []domain.SessionID{"mer-tui", "mer-chat"} {
+		sig, ok := seen[id]
+		if !ok {
+			t.Fatalf("%s: expected exited activity signal on quit", id)
+		}
+		if sig.State != domain.ActivityExited || !sig.PreserveUpdatedAt {
+			t.Fatalf("%s: signal = %+v, want ActivityExited with PreserveUpdatedAt", id, sig)
+		}
 	}
 }

@@ -5007,6 +5007,7 @@ func (c *Controller) reportActivity(
 		Timestamp:            now,
 		Event:                event,
 		ControllerGeneration: c.generation,
+		PreserveUpdatedAt:    state == domain.ActivityExited,
 	}); err != nil {
 		c.log.Debug("chat activity signal rejected",
 			"session", c.sessionID, "event", event, "error", err)
