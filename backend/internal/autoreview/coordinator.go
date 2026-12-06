@@ -5,6 +5,9 @@ package autoreview
 import (
 	"context"
 	"log/slog"
+	"regexp"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -45,6 +48,20 @@ type Result struct {
 	Reason    string
 }
 
+// Decision describes the most recent per-session auto-review coordinator
+// evaluation for diagnostic display.
+type Decision struct {
+	Code        string
+	Reason      string
+	IsError     bool
+	EvaluatedAt time.Time
+}
+
+type recordedDecision struct {
+	decision    Decision
+	fingerprint string
+}
+
 // Coordinator evaluates auto-review policy and owns the periodic sweep.
 type Coordinator struct {
 	store         Store
@@ -53,6 +70,9 @@ type Coordinator struct {
 	idleThreshold time.Duration
 	sweepInterval time.Duration
 	logger        *slog.Logger
+
+	mu        sync.RWMutex
+	decisions map[domain.SessionID]recordedDecision
 }
 
 // Config customizes coordinator timing and logging.
@@ -65,7 +85,11 @@ type Config struct {
 
 // New constructs an auto-review coordinator.
 func New(store Store, reviews Trigger, cfg Config) *Coordinator {
-	c := &Coordinator{store: store, reviews: reviews, clock: cfg.Clock, idleThreshold: cfg.IdleThreshold, sweepInterval: cfg.SweepInterval, logger: cfg.Logger}
+	c := &Coordinator{
+		store: store, reviews: reviews, clock: cfg.Clock,
+		idleThreshold: cfg.IdleThreshold, sweepInterval: cfg.SweepInterval,
+		logger: cfg.Logger, decisions: make(map[domain.SessionID]recordedDecision),
+	}
 	if c.clock == nil {
 		c.clock = time.Now
 	}
@@ -81,38 +105,46 @@ func New(store Store, reviews Trigger, cfg Config) *Coordinator {
 	return c
 }
 
-// EvaluateSession evaluates one worker against the current project, activity,
-// PR, and review-run facts.
-func (c *Coordinator) EvaluateSession(ctx context.Context, id domain.SessionID) (Result, error) {
+type policyEvaluation struct {
+	harness     domain.ReviewerHarness
+	prs         []domain.PullRequest
+	eligible    bool
+	hasRunning  bool
+	reasonCode  string
+	fingerprint string
+}
+
+func (c *Coordinator) evaluatePolicy(ctx context.Context, id domain.SessionID) (policyEvaluation, error) {
 	session, ok, err := c.store.GetSession(ctx, id)
 	if err != nil || !ok {
 		if err == nil {
-			return Result{Reason: "session_not_found"}, nil
+			return policyEvaluation{reasonCode: "session_not_found"}, nil
 		}
-		return Result{}, err
+		return policyEvaluation{}, err
 	}
 	if reason := sessionGate(session, c.clock(), c.idleThreshold); reason != "" {
-		return Result{Reason: reason}, nil
+		return policyEvaluation{reasonCode: reason, fingerprint: policyFingerprint(session, "", nil, nil)}, nil
 	}
 	config, ok, err := c.reviewerConfig(ctx, session)
 	if err != nil || !ok {
 		if err == nil {
-			return Result{Reason: "missing_reviewer_harness"}, nil
+			return policyEvaluation{reasonCode: "missing_reviewer_harness", fingerprint: policyFingerprint(session, "", nil, nil)}, nil
 		}
-		return Result{}, err
+		return policyEvaluation{}, err
 	}
 	harness := effectiveReviewerHarness(session, config)
 	if harness == "" {
-		return Result{Reason: "missing_reviewer_harness"}, nil
+		return policyEvaluation{reasonCode: "missing_reviewer_harness", fingerprint: policyFingerprint(session, "", nil, nil)}, nil
 	}
 	prs, err := c.store.ListPRsBySession(ctx, id)
 	if err != nil {
-		return Result{}, err
+		return policyEvaluation{}, err
 	}
 	runs, err := c.store.ListReviewRunsBySession(ctx, id)
 	if err != nil {
-		return Result{}, err
+		return policyEvaluation{}, err
 	}
+	fp := policyFingerprint(session, harness, prs, runs)
 	harnessRuns := make([]domain.ReviewRun, 0, len(runs))
 	hasRunning := reviewcore.HasRunningRun(runs, harness)
 	for _, run := range runs {
@@ -122,7 +154,7 @@ func (c *Coordinator) EvaluateSession(ctx context.Context, id domain.SessionID) 
 	}
 	states := reviewcore.PlanAuto(prs, harnessRuns)
 	if len(states) == 0 {
-		return Result{Reason: "no_pr"}, nil
+		return policyEvaluation{harness: harness, prs: prs, reasonCode: "no_pr", fingerprint: fp}, nil
 	}
 	eligible := false
 	reason := "planner_ineligible"
@@ -144,20 +176,114 @@ func (c *Coordinator) EvaluateSession(ctx context.Context, id domain.SessionID) 
 			eligible = true
 		}
 	}
-	if !eligible && !hasRunning {
-		return Result{Reason: reason}, nil
-	}
-	result, err := c.reviews.TriggerAuto(ctx, id, harness)
+	return policyEvaluation{
+		harness:     harness,
+		prs:         prs,
+		eligible:    eligible,
+		hasRunning:  hasRunning,
+		reasonCode:  reason,
+		fingerprint: fp,
+	}, nil
+}
+
+// EvaluateSession evaluates one worker against the current project, activity,
+// PR, and review-run facts.
+func (c *Coordinator) EvaluateSession(ctx context.Context, id domain.SessionID) (Result, error) {
+	eval, err := c.evaluatePolicy(ctx, id)
 	if err != nil {
+		c.recordDecision(id, eval.fingerprint, Decision{
+			Code:        "error",
+			Reason:      sanitizeTriggerError(err),
+			IsError:     true,
+			EvaluatedAt: c.clock(),
+		})
+		return Result{}, err
+	}
+	if !eval.eligible && !eval.hasRunning {
+		c.recordDecision(id, eval.fingerprint, Decision{
+			Code:        eval.reasonCode,
+			Reason:      humanDecisionReason(eval.reasonCode),
+			EvaluatedAt: c.clock(),
+		})
+		return Result{Reason: eval.reasonCode}, nil
+	}
+	result, err := c.reviews.TriggerAuto(ctx, id, eval.harness)
+	if err != nil {
+		c.recordDecision(id, eval.fingerprint, Decision{
+			Code:        "trigger_failed",
+			Reason:      "Automatic review failed to start: " + sanitizeTriggerError(err),
+			IsError:     true,
+			EvaluatedAt: c.clock(),
+		})
 		return Result{}, errors.Errorf("trigger auto review for %s: %w", id, err)
 	}
 	if result.SkipReason != "" {
+		c.recordDecision(id, eval.fingerprint, Decision{
+			Code:        result.SkipReason,
+			Reason:      humanDecisionReason(result.SkipReason),
+			EvaluatedAt: c.clock(),
+		})
 		return Result{Reason: result.SkipReason}, nil
 	}
 	if !result.Created {
-		return Result{Reason: triggerResultReason(prs, result, harness)}, nil
+		reason := triggerResultReason(eval.prs, result, eval.harness)
+		c.recordDecision(id, eval.fingerprint, Decision{
+			Code:        reason,
+			Reason:      humanDecisionReason(reason),
+			EvaluatedAt: c.clock(),
+		})
+		return Result{Reason: reason}, nil
 	}
+	c.recordDecision(id, eval.fingerprint, Decision{
+		Code:        "triggered",
+		Reason:      humanDecisionReason("triggered"),
+		EvaluatedAt: c.clock(),
+	})
 	return Result{Triggered: true, Reason: "triggered"}, nil
+}
+
+// InspectSession returns the most recent diagnostic auto-review decision for a
+// session, re-deriving non-triggering policy reasons if activity, PR,
+// review-run, or configuration facts changed since the last sweep.
+func (c *Coordinator) InspectSession(ctx context.Context, id domain.SessionID) (Decision, bool, error) {
+	eval, err := c.evaluatePolicy(ctx, id)
+	if err != nil {
+		return Decision{}, false, err
+	}
+	if eval.reasonCode == "session_not_found" {
+		return Decision{}, false, nil
+	}
+
+	c.mu.RLock()
+	rec, hasRec := c.decisions[id]
+	c.mu.RUnlock()
+
+	if (eval.eligible || eval.hasRunning) && hasRec && rec.fingerprint == eval.fingerprint && (rec.decision.Code == "trigger_failed" || rec.decision.Code == "triggered") {
+		return rec.decision, true, nil
+	}
+	code := eval.reasonCode
+	if eval.eligible && code == "planner_ineligible" {
+		code = "eligible_pending_sweep"
+	}
+	if hasRec && rec.decision.Code == code && !rec.decision.EvaluatedAt.IsZero() {
+		return rec.decision, true, nil
+	}
+	d := Decision{
+		Code:        code,
+		Reason:      humanDecisionReason(code),
+		EvaluatedAt: c.clock(),
+	}
+	c.recordDecision(id, eval.fingerprint, d)
+	return d, true, nil
+}
+
+func (c *Coordinator) recordDecision(id domain.SessionID, fp string, d Decision) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.decisions == nil {
+		c.decisions = make(map[domain.SessionID]recordedDecision)
+	}
+	c.decisions[id] = recordedDecision{decision: d, fingerprint: fp}
 }
 
 func triggerResultReason(prs []domain.PullRequest, result reviewcore.TriggerResult, harness domain.ReviewerHarness) string {
@@ -298,6 +424,13 @@ func (c *Coordinator) Sweep(ctx context.Context) error {
 	}
 	for _, session := range sessions {
 		if reason := sessionGate(session, c.clock(), c.idleThreshold); reason != "" {
+			if session.Kind == domain.KindWorker {
+				c.recordDecision(session.ID, policyFingerprint(session, "", nil, nil), Decision{
+					Code:        reason,
+					Reason:      humanDecisionReason(reason),
+					EvaluatedAt: c.clock(),
+				})
+			}
 			continue
 		}
 		if _, err := c.EvaluateSession(ctx, session.ID); err != nil {
@@ -327,4 +460,123 @@ func (c *Coordinator) Start(ctx context.Context) <-chan struct{} {
 		}
 	}()
 	return done
+}
+
+func policyFingerprint(session domain.SessionRecord, harness domain.ReviewerHarness, prs []domain.PullRequest, runs []domain.ReviewRun) string {
+	var b strings.Builder
+	b.WriteString(string(harness))
+	b.WriteByte('|')
+	if session.AutoReviewEnabled {
+		b.WriteByte('1')
+	} else {
+		b.WriteByte('0')
+	}
+	b.WriteByte('|')
+	b.WriteString(string(session.Activity.State))
+	b.WriteByte('|')
+	b.WriteString(session.Activity.LastActivityAt.UTC().Format(time.RFC3339Nano))
+	for _, pr := range prs {
+		b.WriteByte('|')
+		b.WriteString(pr.URL)
+		b.WriteByte('@')
+		b.WriteString(pr.HeadSHA)
+		if pr.Draft {
+			b.WriteString(":draft")
+		}
+		if pr.Merged {
+			b.WriteString(":merged")
+		}
+		if pr.Closed {
+			b.WriteString(":closed")
+		}
+	}
+	for _, run := range runs {
+		b.WriteByte('|')
+		b.WriteString(run.ID)
+		b.WriteByte(':')
+		b.WriteString(string(run.Status))
+		b.WriteByte(':')
+		b.WriteString(string(run.Verdict))
+		b.WriteByte(':')
+		b.WriteString(run.TargetSHA)
+	}
+	return b.String()
+}
+
+func humanDecisionReason(code string) string {
+	switch code {
+	case "disabled":
+		return "Auto-review is off"
+	case "not_worker":
+		return "Auto-review applies only to worker sessions"
+	case "terminated":
+		return "Session is terminated"
+	case "not_idle":
+		return "Waiting for worker to become idle"
+	case "idle_threshold_not_met":
+		return "Waiting for idle threshold before starting review"
+	case "session_not_found":
+		return "Session not found"
+	case "missing_reviewer_harness":
+		return "No reviewer agent configured"
+	case "no_pr":
+		return "No open pull request to review"
+	case "review_running":
+		return "A review is already running"
+	case "already_approved":
+		return "Current commit is already approved"
+	case "changes_requested_same_sha":
+		return "Current commit already has changes requested"
+	case "cancelled_same_sha":
+		return "Automatic review was cancelled for the current commit"
+	case "failed_not_retryable":
+		return "Last automatic review failed and requires manual retry"
+	case "failed_same_sha_retry_limit":
+		return "Automatic review retry limit reached for the current commit"
+	case "draft_pr":
+		return "Pull request is a draft"
+	case "merged_pr":
+		return "Pull request is already merged"
+	case "closed_pr":
+		return "Pull request is closed"
+	case "missing_head_sha":
+		return "Pull request head commit is not available yet"
+	case "eligible_pending_sweep":
+		return "Waiting for next auto-review check"
+	case "triggered":
+		return "Automatic review triggered"
+	case "planner_ineligible", "planner_up_to_date":
+		return "No eligible pull request changes to review"
+	default:
+		return "Auto-review skipped (" + code + ")"
+	}
+}
+
+var (
+	urlUserInfoPattern = regexp.MustCompile(`https?://[^/\s:@]+:[^/\s@]+@`)
+	authHeaderPattern  = regexp.MustCompile(`(?i)\b(Bearer|Basic|token)\s+[A-Za-z0-9._~+/=-]+`)
+	prefixedSecret     = regexp.MustCompile(`\b(?:gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+|sk-[A-Za-z0-9_-]{8,})\b`)
+	kvSecretPattern    = regexp.MustCompile(`(?i)\b([A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PWD|CREDENTIAL)[A-Z0-9_]*)\s*=\s*(?:"[^"]*"|'[^']*'|\S+)`)
+)
+
+func sanitizeTriggerError(err error) string {
+	if err == nil {
+		return ""
+	}
+	msg := strings.ReplaceAll(err.Error(), "\r", " ")
+	msg = strings.ReplaceAll(msg, "\n", " ")
+	msg = domain.SanitizeControlChars(msg)
+	msg = urlUserInfoPattern.ReplaceAllString(msg, "https://[redacted]@")
+	msg = authHeaderPattern.ReplaceAllString(msg, "$1 [redacted]")
+	msg = prefixedSecret.ReplaceAllString(msg, "[redacted]")
+	msg = kvSecretPattern.ReplaceAllString(msg, "$1=[redacted]")
+	msg = strings.Join(strings.Fields(msg), " ")
+	const maxLen = 200
+	if runes := []rune(msg); len(runes) > maxLen {
+		msg = string(runes[:maxLen-1]) + "…"
+	}
+	if msg == "" {
+		return "unexpected error"
+	}
+	return msg
 }
