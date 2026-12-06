@@ -213,6 +213,7 @@ function SessionFileExplorerContent({
 	}, [queryClient, sessionId, hostId,source]);
 
 	const handleSelectPath = (node: TreeNode) => {
+		if (isMaximized && node.path === selectedPath) return;
 		setPreviewRequest(null);
 		setSelectedPath(node.path);
 		if (!isMaximized) onOpenFile?.(node.path, { ...(source.kind === "snapshot" ? {source}:{}), mode: isSvgPath(node.path) ? "rendered" : "file" });
