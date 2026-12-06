@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { FIND, advanceFrom } from "./browser-vault-fill";
+import { FIND, advanceFrom, pinUsername } from "./browser-vault-fill";
 
 // Runs the real field finder against real DOM, so its heuristics are tested
 // rather than stubbed. jsdom has no layout: give every element a box.
@@ -75,7 +75,8 @@ describe("login field finder", () => {
   describe("advancing a username-first step", () => {
     const advance = () => {
       const roles = runFind();
-      return (0, eval)(advanceFrom(roles.username)) as boolean;
+      (0, eval)(pinUsername(roles.username));
+      return (0, eval)(advanceFrom) as boolean;
     };
 
     it("clicks a type=button Next instead of submitting the form", () => {
@@ -111,8 +112,41 @@ describe("login field finder", () => {
       const submitted = vi.fn((e: Event) => e.preventDefault());
       document.querySelector("form")!.addEventListener("submit", submitted);
       expect(runFind()).toEqual({});
-      expect((0, eval)(advanceFrom(0)) as boolean).toBe(false);
+      (0, eval)(pinUsername(0));
+      expect((0, eval)(advanceFrom) as boolean).toBe(false);
       expect(submitted).not.toHaveBeenCalled();
+    });
+
+    it("never advances a signup form whose only password is a new password", () => {
+      document.body.innerHTML = `<form><input type="email" name="e"><input type="password" autocomplete="new-password" style="display:none"><button>Create account</button></form>`;
+      const submitted = vi.fn((e: Event) => e.preventDefault());
+      document.querySelector("form")!.addEventListener("submit", submitted);
+      expect(runFind()).toEqual({});
+      (0, eval)(pinUsername(0));
+      expect((0, eval)(advanceFrom) as boolean).toBe(false);
+      expect(submitted).not.toHaveBeenCalled();
+    });
+
+    it("still counts a hidden current-password input as sign-in evidence", () => {
+      document.body.innerHTML = `<form><input type="email" name="e"><input type="password" style="display:none"><button>Weiter</button></form>`;
+      const submitted = vi.fn((e: Event) => e.preventDefault());
+      document.querySelector("form")!.addEventListener("submit", submitted);
+      expect(advance()).toBe(true);
+      expect(submitted).toHaveBeenCalledOnce();
+    });
+
+    it("advances from the pinned username field after the field list is rebuilt", () => {
+      document.body.innerHTML = `<input type="search" name="q"><form><input type="email" name="e" autocomplete="username"><button type="button">Next</button></form>`;
+      const roles = runFind();
+      expect(roles).toEqual({ username: 1 });
+      (0, eval)(pinUsername(roles.username));
+      // Typing the username removed the search box; FIND runs again.
+      document.querySelector("input[type=search]")!.remove();
+      runFind();
+      const clicked = vi.fn();
+      document.querySelector("button")!.addEventListener("click", clicked);
+      expect((0, eval)(advanceFrom) as boolean).toBe(true);
+      expect(clicked).toHaveBeenCalledOnce();
     });
 
     it("refuses a form with two Next buttons or only unrelated buttons", () => {

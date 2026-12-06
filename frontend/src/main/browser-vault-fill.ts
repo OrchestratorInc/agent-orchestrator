@@ -158,7 +158,8 @@ export const FIND = `/*ao-vault:find*/(() => {
     // elsewhere on the page never vouches for a newsletter form.
     const signInButton = (el) => [...document.querySelectorAll("button, input[type=submit], [role=button]")]
       .some((b) => visible(b) && (!el.form || b.form === el.form || el.form.contains(b)) && /^(next|continue|sign in|log in)$/i.test((b.innerText || b.textContent || b.value || "").trim()));
-    const evidence = (el) => el.autocomplete === "username" || signInButton(el) || Boolean(el.form && el.form.querySelector("input[type=password]"));
+    // A password field still to come counts; a new-password one marks signup.
+    const evidence = (el) => el.autocomplete === "username" || signInButton(el) || Boolean(el.form && el.form.querySelector("input[type=password]:not([autocomplete=new-password])"));
     if (named.length === 1 && evidence(named[0])) roles.username = inputs.indexOf(named[0]);
   }
   window.__aoVaultFields = inputs;
@@ -171,9 +172,11 @@ export const FIND = `/*ao-vault:find*/(() => {
 // is clearly a sign-in (a username field, or a password input waiting in it),
 // click its one submit button, or submit it when it has no buttons at all.
 // Without a form, the one such button on the page. False when the choice is
-// ambiguous or the form may be something else (a newsletter signup).
-export const advanceFrom = (index: number) => `/*ao-vault:advance:${index}*/(() => {
-  const el = (window.__aoVaultFields || [])[${index}];
+// ambiguous or the form may be something else (a newsletter or signup form).
+// It starts from the username field pinned by pinUsername, so a later FIND
+// that rebuilds the field list cannot point it at another field.
+export const advanceFrom = `/*ao-vault:advance*/(() => {
+  const el = window.__aoVaultUsername;
   if (!el || !el.isConnected) return false;
   const form = el.form;
   const shown = (b) => {
@@ -190,7 +193,7 @@ export const advanceFrom = (index: number) => `/*ao-vault:advance:${index}*/(() 
     return true;
   }
   if (named.length > 1 || !form) return false;
-  if (el.autocomplete !== "username" && !form.querySelector("input[type=password]")) return false;
+  if (el.autocomplete !== "username" && !form.querySelector("input[type=password]:not([autocomplete=new-password])")) return false;
   const submits = buttons.filter((b) => b.type === "submit");
   if (submits.length === 1) {
     submits[0].click();
@@ -199,6 +202,12 @@ export const advanceFrom = (index: number) => `/*ao-vault:advance:${index}*/(() 
   if (buttons.length) return false;
   form.requestSubmit();
   return true;
+})()`;
+
+/** Remembers the username field by identity, for advanceFrom. */
+export const pinUsername = (index: number) => `/*ao-vault:pin:${index}*/(() => {
+  window.__aoVaultUsername = (window.__aoVaultFields || [])[${index}];
+  return Boolean(window.__aoVaultUsername);
 })()`;
 
 const focusField = (index: number) => `/*ao-vault:focus:${index}*/(() => {
@@ -486,12 +495,16 @@ export function createCredentialFiller(options: { store: VaultStore; now?: () =>
       await fillFocused(target, item, "password");
       return true;
     };
+    // Pin the username field before FIND rebuilds the field list.
+    if (!(await evaluate<boolean>(target.cdp, frameId, pinUsername(username)))) {
+      return { filled, advanced: false, awaiting: "password" };
+    }
     // Typing the username may have revealed the password already; then the
     // button on screen is the final Sign in, which stays with the agent.
     cancelled();
     if (await fillPasswordIfShown()) return { filled: [...filled, "password" as const], advanced: false };
     cancelled();
-    if (!(await evaluate<boolean>(target.cdp, frameId, advanceFrom(username)))) {
+    if (!(await evaluate<boolean>(target.cdp, frameId, advanceFrom))) {
       return { filled, advanced: false, awaiting: "password" };
     }
     const deadline = now() + PASSWORD_STEP_TIMEOUT_MS;
