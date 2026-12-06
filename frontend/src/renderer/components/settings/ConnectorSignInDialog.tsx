@@ -90,6 +90,7 @@ export function ConnectorSignInDialog({ connector, hostId, own, agentId, onClose
 		queryFn: () => agentMcpApi.signInState(agentId ?? "", start.data?.id ?? "", hostId),
 		enabled: Boolean(agentId && start.data?.id),
 		refetchInterval: (query) => (query.state.data?.needsAddress === false ? false : 2000),
+		refetchIntervalInBackground: true,
 		retry: false,
 	});
 	const agentState = [finish.data, agentSignIn.data, start.data].find((state) => state?.needsAddress === false);
