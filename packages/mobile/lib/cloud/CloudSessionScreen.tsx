@@ -59,7 +59,7 @@ import { toolbarIcon } from "../toolbarIcon";
 import { Button, EmptyState } from "../ui";
 import { pendingSwitchFor, requestedSwitchModel, type PendingAgentSwitch } from "../agentSwitch";
 import { cloudAgentLabel } from "./agents";
-import { agentSwitchNotice, agentSwitchTargetOf, cloudAgentSwitchAllowed, cloudAgentSwitchTargets, runningAgentSwitch, withRunningAgentSwitch } from "./agentSwitch";
+import { agentSwitchNotice, agentSwitchSettled, agentSwitchTargetOf, cloudAgentSwitchAllowed, cloudAgentSwitchTargets, runningAgentSwitch, withRunningAgentSwitch } from "./agentSwitch";
 import { useCloudAgentSwitchMenu } from "./useCloudAgentSwitchMenu";
 import { agentModelCatalog } from "./modelCatalog";
 import { cloudModelCatalog } from "./spawnSource";
@@ -387,8 +387,19 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 		if (chosenSwitch && chosenSwitch.harness === harness) setChosenSwitch(undefined);
 	}, [chosenSwitch, harness]);
 	useEffect(() => { setChosenSwitch(undefined); }, [sessionId]);
-	// Refused while the agent works or a switch runs, as on the desktop.
-	const agentSwitchBlocked = Boolean(turnLifecycle?.runningTurnId) || Boolean(agentSwitchRunning) || interfaceSwitch.starting;
+	// The agent a started switch hands the session to, until the session reads
+	// as that agent: Cloud drops a finished switch from its status before then,
+	// and the old agent's settings still show.
+	const [switchedTo, setSwitchedTo] = useState<string>();
+	const runningSwitchTarget = agentSwitchTargetOf(agentSwitchRunning);
+	useEffect(() => { if (runningSwitchTarget) setSwitchedTo(runningSwitchTarget); }, [runningSwitchTarget]);
+	useEffect(() => {
+		if (switchedTo && agentSwitchSettled(switchedTo, harness || undefined, anyTransition)) setSwitchedTo(undefined);
+	}, [anyTransition, harness, switchedTo]);
+	useEffect(() => { setSwitchedTo(undefined); }, [sessionId]);
+	// Refused while the agent works or any switch runs, as on the desktop.
+	const agentSwitchBlocked = Boolean(turnLifecycle?.runningTurnId) || Boolean(agentSwitchRunning) || Boolean(switchedTo)
+		|| interfaceSwitch.starting || launchingSwitch || switchActive || handoff.pending;
 	const otherAgents = useMemo(
 		() => agentSwitchMenu ? { ...agentSwitchMenu, pending: pendingSwitch, disabled: agentSwitchBlocked, onPick: setChosenSwitch } : undefined,
 		[agentSwitchBlocked, agentSwitchMenu, pendingSwitch],
@@ -396,6 +407,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 	const startAgentSwitch = useCallback(async (pick: PendingAgentSwitch) => {
 		try {
 			await interfaceSwitch.start("chat", "drain", { targetHarness: pick.harness, model: requestedSwitchModel(pick.model) });
+			setSwitchedTo(pick.harness);
 		} catch (error) {
 			// Nothing was sent: the composer keeps the draft and says why.
 			throw new AoError("CLOUD_AGENT_SWITCH_FAILED", `Couldn't switch to ${cloudAgentLabel(pick.harness)}. ${cloudErrorMessage(error)}`);
@@ -443,19 +455,23 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 			attachmentIds.push(uploaded.id);
 		}
 		// A picked agent takes over first; the message waits for it. One sent
-		// while a switch still runs (a retry after its first send failed) is the
-		// new agent's too.
-		const afterSwitch = Boolean(pendingSwitch) || Boolean(agentSwitchRunning);
+		// while a switch still runs (a retry after its first send failed), or
+		// before the switched session is read, is the new agent's too.
+		const afterSwitch = Boolean(pendingSwitch) || Boolean(agentSwitchRunning) || Boolean(switchedTo);
 		if (pendingSwitch) await startAgentSwitch(pendingSwitch);
 		await sendMessage(text, attachmentIds, { ...leaseGrant(leaseRef.current), ...(afterSwitch ? { afterSwitch } : {}) });
 		leaseRef.current.sent();
 		return `${Date.now()}`;
-	}, [agentSwitchRunning, attachmentLimit, client, orgId, pendingSwitch, sendMessage, sessionId, startAgentSwitch]);
+	}, [agentSwitchRunning, attachmentLimit, client, orgId, pendingSwitch, sendMessage, sessionId, startAgentSwitch, switchedTo]);
 	const steer = useCallback(async (text: string) => {
-		await steerTurn(text, leaseGrant(leaseRef.current));
+		// A picked agent takes the next message, so it starts the switch as a send does.
+		if (pendingSwitch) return send(text);
+		// A steer with no turn left to join is sent as a message: the new agent's, after a switch.
+		const afterSwitch = Boolean(agentSwitchRunning) || Boolean(switchedTo);
+		await steerTurn(text, { ...leaseGrant(leaseRef.current), ...(afterSwitch ? { afterSwitch } : {}) });
 		leaseRef.current.sent();
 		return `${Date.now()}`;
-	}, [steerTurn]);
+	}, [agentSwitchRunning, pendingSwitch, send, steerTurn, switchedTo]);
 
 	// The worker's Plan mode (Claude Code), as a switch among the composer's settings.
 	const planOn = Boolean(conversation.settings.plan);

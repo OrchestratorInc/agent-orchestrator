@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { SessionInterfaceTransition } from "../chat/api";
 import type { ConversationSnapshot } from "../chat/types";
-import { agentSwitchNotice, agentSwitchTargetOf, cloudAgentSwitchAllowed, cloudAgentSwitchTargets, runningAgentSwitch, withRunningAgentSwitch } from "./agentSwitch";
+import { agentSwitchNotice, agentSwitchSettled, agentSwitchTargetOf, cloudAgentSwitchAllowed, cloudAgentSwitchTargets, runningAgentSwitch, withRunningAgentSwitch } from "./agentSwitch";
 import { cloudConversationSnapshot } from "./conversation";
 import { cloudTransitionInput } from "./interfaceTransition";
 import type { CloudClientEvent, CloudProviderConnection, CloudSession } from "./types";
@@ -69,6 +69,17 @@ describe("a running cloud agent switch", () => {
 		expect(withRunningAgentSwitch(switched, transition())).toBe(switched);
 		const plain = snapshot();
 		expect(withRunningAgentSwitch(plain, undefined)).toBe(plain);
+	});
+
+	// Cloud dropped the finished switch before the session was read again, and a
+	// message sent then carried the old agent's model and effort to the new one.
+	it("holds a started switch until the session reads as the new agent, or the switch ends without it", () => {
+		expect(agentSwitchSettled("codex", "claude-code", undefined)).toBe(false);
+		expect(agentSwitchSettled("codex", "claude-code", transition())).toBe(false);
+		expect(agentSwitchSettled("codex", "claude-code", transition({ phase: "completed" }))).toBe(false);
+		expect(agentSwitchSettled("codex", "codex", undefined)).toBe(true);
+		expect(agentSwitchSettled("codex", "claude-code", transition({ phase: "failed" }))).toBe(true);
+		expect(agentSwitchSettled("codex", "claude-code", transition({ phase: "failed", targetHarness: "opencode" }))).toBe(false);
 	});
 
 	it("words a failed switch by its agents until it is dismissed", () => {

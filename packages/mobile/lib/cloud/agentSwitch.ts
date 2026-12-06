@@ -53,6 +53,18 @@ export function agentSwitchTargetOf(transition: Pick<SessionInterfaceTransition,
 	return transition?.targetHarness?.trim() || undefined;
 }
 
+/**
+ * Whether a started switch to `awaiting` is over for the composer: the session
+ * reads as that agent, or the switch ended without handing it over (failed,
+ * cancelled). Until then a message is the new agent's: Cloud drops a finished
+ * switch from its status before the session is read again, while the old
+ * agent's settings still show.
+ */
+export function agentSwitchSettled(awaiting: string, harness: string | undefined, transition: SessionInterfaceTransition | undefined): boolean {
+	if (awaiting === harness) return true;
+	return Boolean(transition && agentSwitchTargetOf(transition) === awaiting && !mobileInterfaceTransitionIsActive(transition) && transition.phase !== "completed");
+}
+
 /** The agent switch running now, for the transcript's "Switching" line. */
 export function runningAgentSwitch(transition: SessionInterfaceTransition | undefined): SessionInterfaceTransition | undefined {
 	return transition && agentSwitchTargetOf(transition) && mobileInterfaceTransitionIsActive(transition) ? transition : undefined;
