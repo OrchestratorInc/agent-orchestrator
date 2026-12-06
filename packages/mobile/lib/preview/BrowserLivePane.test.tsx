@@ -564,14 +564,14 @@ describe("reading a desktop page on the phone", () => {
 		expect(sent()[0]).toMatchObject({ payload: { kind: "wheel" } });
 	});
 
-	it("a page opens readable, zoomed to its top-left, and so does the next page after navigating", async () => {
+	it("a page opens readable, zoomed to its top, centred across, and so does the next page after navigating", async () => {
 		await render();
 		await open();
 		await showFrame();
-		// No gesture yet: a tap near the pane's top-left lands near the page's top-left.
-		await act(async () => gesture("tap").onEnd({ x: 10, y: 10 }, true));
+		// No gesture yet: a tap near the pane's top-centre lands near the page's top-centre.
+		await act(async () => gesture("tap").onEnd({ x: 195, y: 10 }, true));
 		const first = sent()[0] as { payload: { x: number; y: number } };
-		expect(first.payload.x).toBeLessThan(0.05);
+		expect(first.payload.x).toBeCloseTo(0.5, 2);
 		expect(first.payload.y).toBeLessThan(0.05);
 		// Zoomed in, a sideways drag pans across the page instead of scrolling it.
 		client().sent.length = 0;
@@ -585,8 +585,8 @@ describe("reading a desktop page on the phone", () => {
 		await open({ ...page, url: "http://localhost:3000/other" });
 		await showFrame();
 		client().sent.length = 0;
-		await act(async () => gesture("tap").onEnd({ x: 10, y: 10 }, true));
-		expect((sent()[0] as { payload: { x: number } }).payload.x).toBeLessThan(0.05);
+		await act(async () => gesture("tap").onEnd({ x: 195, y: 10 }, true));
+		expect((sent()[0] as { payload: { x: number } }).payload.x).toBeCloseTo(0.5, 2);
 	});
 
 	it("the keyboard for this app's own Open URL prompt scrolls nothing, even with a page field focused", async () => {

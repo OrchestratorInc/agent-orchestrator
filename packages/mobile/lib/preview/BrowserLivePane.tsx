@@ -20,7 +20,7 @@ import { Button, EmptyState } from "../ui";
 import { useReducedMotion } from "../useReducedMotion";
 import { useToast } from "../useToast";
 import { bottomToolbarHeight, browserMenu, browserToolbar, hasBottomToolbar, type BrowserControls, type BrowserTab } from "./browserControls";
-import { boundToImage, doubleTapTo, FRAME_ZOOM_SNAP, liftAboveKeyboard, panZoom, pinchTo, readingTopLeft, readingZoom, unzoomed, unzoomPoint, type FramePoint, type FrameSize, type FrameZoom } from "./frameZoom";
+import { boundToImage, doubleTapTo, FRAME_ZOOM_SNAP, liftAboveKeyboard, panZoom, pinchTo, readingTopCentre, readingZoom, unzoomed, unzoomPoint, type FramePoint, type FrameSize, type FrameZoom } from "./frameZoom";
 import { LoadingBar } from "./LoadingBar";
 import { OpenURLPrompt } from "./OpenURLPrompt";
 
@@ -352,8 +352,8 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 		zoomY.value = 0;
 		tapPending.current = false;
 	}, [shownURL, sessionID, zoomScale, zoomX, zoomY]);
-	// A page opens readable: at the reading zoom with its top-left (logo,
-	// navigation, a sign-in or search field) in view, once per page, as soon as
+	// A page opens readable: at the reading zoom with its top in view, centred
+	// across (logo, a sign-in or search field), once per page, as soon as
 	// its first frame and the pane's size are known. Fit, the whole page as a
 	// thin strip, is a double-tap or a pinch away.
 	const openedAt = useRef<string | null>(null);
@@ -361,7 +361,7 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 	useEffect(() => {
 		if (!frameURI || viewportSize.width <= 1 || openedAt.current === pageKey) return;
 		openedAt.current = pageKey;
-		const start = readingTopLeft(viewportSize, frameRect, readingZoom(viewportSize, { width: frameRect.width, height: frameRect.height }));
+		const start = readingTopCentre(viewportSize, frameRect, readingZoom(viewportSize, { width: frameRect.width, height: frameRect.height }));
 		zoomScale.value = start.scale;
 		zoomX.value = start.x;
 		zoomY.value = start.y;

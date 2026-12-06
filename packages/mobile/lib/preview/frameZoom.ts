@@ -136,18 +136,19 @@ export function liftAboveKeyboard(zoom: FrameZoom, point: FramePoint, size: Fram
 }
 
 /**
- * Where a page opens: at the reading zoom with its top-left corner (logo,
- * navigation, a sign-in or search field) in the pane's top-left, readable
- * without a gesture. `frame` is the fitted frame in unzoomed pane points.
+ * Where a page opens: at the reading zoom with its top edge at the pane's top
+ * and centred across. Most sign-in and search pages are centred, so their
+ * logo and fields show without a gesture; a pan reaches either side.
+ * `frame` is the fitted frame in unzoomed pane points.
  */
-export function readingTopLeft(size: FrameSize, frame: FrameRect, reading: number): FrameZoom {
+export function readingTopCentre(size: FrameSize, frame: FrameRect, reading: number): FrameZoom {
 	"worklet";
 	if (reading < FRAME_ZOOM_SNAP) return unzoomed;
 	const centreX = size.width / 2;
 	const centreY = size.height / 2;
 	return boundToImage({
 		scale: reading,
-		x: reading * (centreX - frame.left) - centreX,
+		x: -reading * (frame.left + frame.width / 2 - centreX),
 		y: reading * (centreY - frame.top) - centreY,
 	}, size, frame);
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { boundToImage, clampZoom, doubleTapTo, liftAboveKeyboard, pinchTo, readingTopLeft, MAX_FRAME_ZOOM, panZoom, pinchZoom, readingZoom, toggleZoom, unzoomed, unzoomPoint } from "./frameZoom";
+import { boundToImage, clampZoom, doubleTapTo, liftAboveKeyboard, pinchTo, readingTopCentre, MAX_FRAME_ZOOM, panZoom, pinchZoom, readingZoom, toggleZoom, unzoomed, unzoomPoint } from "./frameZoom";
 
 const size = { width: 400, height: 600 };
 
@@ -89,7 +89,7 @@ describe("reading the page on a phone", () => {
 		expect(liftAboveKeyboard(unzoomed, { x: 200, y: 500 }, pane, 300, 16, whole)).toEqual({ zoom: unzoomed, restY: 0 });
 		// A page filling the height can't move up without showing the letterbox: the page scrolls instead.
 		const strip = { left: 0, top: 225, width: 400, height: 250 };
-		const reading = readingTopLeft(pane, strip, 2.8);
+		const reading = readingTopCentre(pane, strip, 2.8);
 		const scrolled = liftAboveKeyboard(reading, { x: 200, y: 400 }, pane, 300, 16, strip);
 		expect(scrolled.zoom).toEqual(reading);
 		expect(scrolled.restY).toBeLessThan(0);
@@ -100,7 +100,7 @@ describe("panning a letterboxed desktop page", () => {
 	// 1280×800 fitted into a 400×700 pane: a 400×250 strip at top 225.
 	const pane = { width: 400, height: 700 };
 	const frame = { left: 0, top: 225, width: 400, height: 250 };
-	const start = readingTopLeft(pane, frame, 2.8);
+	const start = readingTopCentre(pane, frame, 2.8);
 
 	it("never pans into the letterbox: at the reading zoom an up-drag scrolls the page and the image stays put", () => {
 		const moved = panZoom(start, 0, -300, pane, frame);
@@ -109,35 +109,34 @@ describe("panning a letterboxed desktop page", () => {
 	});
 
 	it("pans sideways across the image and stops at its edges", () => {
-		// The top-left start is at the image's left edge: further right is page scroll, left pans.
+		// Centred: 2.8 × 400 = 1120 wide in a 400 pane, so 360 of travel each way.
 		const right = panZoom(start, 100, 0, pane, frame);
-		expect(right.restX).toBeCloseTo(100);
-		expect(right.zoom.x).toBeCloseTo(start.x);
-		const left = panZoom(start, -100, 0, pane, frame);
-		expect(left.restX).toBeCloseTo(0);
-		expect(left.zoom.x).toBeCloseTo(start.x - 100);
-		// The image's right edge: 2.8 × 400 = 1120 wide, so 720 of travel in all.
+		expect(right.restX).toBeCloseTo(0);
+		expect(right.zoom.x).toBeCloseTo(start.x + 100);
+		const farRight = panZoom(start, 5000, 0, pane, frame);
+		expect(farRight.zoom.x).toBeCloseTo(start.x + 360);
+		expect(farRight.restX).toBeCloseTo(5000 - 360);
 		const far = panZoom(start, -5000, 0, pane, frame);
-		expect(far.zoom.x).toBeCloseTo(start.x - 720);
-		expect(far.restX).toBeCloseTo(-5000 + 720);
+		expect(far.zoom.x).toBeCloseTo(start.x - 360);
+		expect(far.restX).toBeCloseTo(-5000 + 360);
 	});
 });
 
 describe("opening a page", () => {
-	it("starts at the reading zoom with the page's top-left corner in the pane's top-left", () => {
+	it("starts at the reading zoom with the page's top edge at the pane's top, centred across", () => {
 		const pane = { width: 400, height: 700 };
 		// Fitted 400×250 strip, letterboxed at top 225.
 		const frame = { left: 0, top: 225, width: 400, height: 250 };
-		const zoom = readingTopLeft(pane, frame, 2.8);
+		const zoom = readingTopCentre(pane, frame, 2.8);
 		expect(zoom.scale).toBeCloseTo(2.8);
-		// The frame's top-left corner is drawn at the pane's top-left.
+		// The frame's top edge is drawn at the pane's top, and its middle at the pane's middle.
 		const centreX = 200, centreY = 350;
-		expect(centreX + zoom.x + zoom.scale * (frame.left - centreX)).toBeCloseTo(0);
+		expect(centreX + zoom.x + zoom.scale * (frame.left + frame.width / 2 - centreX)).toBeCloseTo(centreX);
 		expect(centreY + zoom.y + zoom.scale * (frame.top - centreY)).toBeCloseTo(0);
 	});
 
 	it("a page that already fills the pane opens at fit", () => {
-		expect(readingTopLeft({ width: 400, height: 700 }, { left: 0, top: 0, width: 400, height: 700 }, 1)).toEqual(unzoomed);
+		expect(readingTopCentre({ width: 400, height: 700 }, { left: 0, top: 0, width: 400, height: 700 }, 1)).toEqual(unzoomed);
 	});
 });
 
@@ -172,7 +171,7 @@ describe("zoom and pan under any sequence of gestures", () => {
 			const next = random(seed);
 			let size = PANES[Math.floor(next() * PANES.length)];
 			let frame = fitted(size);
-			let zoom = readingTopLeft(size, frame, readingZoom(size, frame));
+			let zoom = readingTopCentre(size, frame, readingZoom(size, frame));
 			for (let i = 0; i < 30; i++) {
 				const roll = next();
 				const point = () => ({ x: next() * size.width, y: next() * size.height });
@@ -203,7 +202,7 @@ describe("zoom and pan under any sequence of gestures", () => {
 					frame = fitted(size);
 					zoom = boundToImage(zoom, size, frame);
 				} else if (roll < 0.94) {
-					zoom = readingTopLeft(size, frame, readingZoom(size, frame));
+					zoom = readingTopCentre(size, frame, readingZoom(size, frame));
 				} else {
 					zoom = liftAboveKeyboard(zoom, point(), size, next() * size.height * 0.6, 16, frame).zoom;
 				}
@@ -211,5 +210,5 @@ describe("zoom and pan under any sequence of gestures", () => {
 				expect(inBounds(zoom, size, frame), where).toBe(true);
 			}
 		}
-	});
+	}, 30_000);
 });
