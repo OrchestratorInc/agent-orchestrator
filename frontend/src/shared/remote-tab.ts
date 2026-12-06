@@ -23,6 +23,8 @@ export type RemoteTabReport = {
 	loading: boolean;
 	back: boolean;
 	fwd: boolean;
+	/** The viewer answers the annotation overlay (annotate-preload's remote mode). */
+	annotate?: true;
 };
 
 const text = (value: unknown, max: number): string => (typeof value === "string" ? value.slice(0, max) : "");
@@ -72,6 +74,7 @@ export function parseRemoteTabReport(message: string): RemoteTabReport | null {
 		back: r.back === true,
 		fwd: r.fwd === true,
 		shown: r.shown === true,
+		...(r.annotate === true ? { annotate: true as const } : {}),
 		...(follow ? { follow } : {}),
 		...(closed ? { closed } : {}),
 	};

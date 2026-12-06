@@ -1049,3 +1049,116 @@ describe("annotation composer dictation", () => {
 		expect(notice?.textContent).toBe("Microphone access is off.");
 	});
 });
+
+describe("annotation on an agent tab's viewer", () => {
+	const page = { url: "https://agent.example/a", title: "Agent page" };
+	const context = {
+		url: page.url,
+		title: page.title,
+		tag: "button",
+		id: "save",
+		classes: [],
+		selector: "button#save",
+		size: { width: 80, height: 30 },
+		rect: { x: 10, y: 20, width: 80, height: 30 },
+		visibleText: "Save",
+		computedStyle: {},
+	};
+	let requests: Array<Record<string, unknown>> = [];
+	let located: unknown = { x: 110, y: 220, width: 80, height: 30 };
+	const spies: Array<{ mockRestore: () => void }> = [];
+
+	function fromViewer(data: Record<string, unknown>): void {
+		window.dispatchEvent(new MessageEvent("message", { data, source: window }));
+	}
+
+	function setRemoteMode(enabled: boolean): void {
+		const listener = electronMocks.listeners.get("browser:annotation:setMode");
+		if (!listener) throw new Error("annotation mode listener was not registered");
+		listener({}, { enabled, remote: true });
+	}
+
+	beforeEach(() => {
+		document.body.innerHTML = '<canvas id="c"></canvas>';
+		document.documentElement.dataset.aoAnnotate = "1";
+		requests = [];
+		located = { x: 110, y: 220, width: 80, height: 30 };
+		// jsdom lays nothing out: a stand-in's box is where its fixed style puts it.
+		spies.push(vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+			const [x, y, width, height] = [this.style.left, this.style.top, this.style.width, this.style.height].map((v) => Number.parseFloat(v) || 0);
+			return { x, y, left: x, top: y, width, height, right: x + width, bottom: y + height, toJSON: () => ({}) } as DOMRect;
+		}));
+		// The viewer, in the page's world: it answers what the preload posts.
+		spies.push(vi.spyOn(window, "postMessage").mockImplementation(((data: unknown) => {
+			const request = data as Record<string, unknown>;
+			if (typeof request?.aoAnnotate !== "string") return;
+			requests.push(request);
+			const answer =
+				request.aoAnnotate === "inspect"
+					? { context, rect: { x: 100, y: 200, width: 80, height: 30 } }
+					: { rects: (request.selectors as string[]).map(() => located) };
+			queueMicrotask(() => fromViewer({ aoAnnotateReply: request.id, page, ...answer }));
+		}) as typeof window.postMessage));
+		fromViewer({ aoAnnotatePage: page });
+		electronMocks.send.mockClear();
+		setRemoteMode(true);
+	});
+
+	afterEach(() => {
+		setRemoteMode(false);
+		for (const spy of spies.splice(0)) spy.mockRestore();
+		delete document.documentElement.dataset.aoAnnotate;
+		document.body.innerHTML = "";
+	});
+
+	it("picks the agent's element through the viewer and annotates the agent's page", async () => {
+		document.getElementById("c")!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, clientX: 130, clientY: 215 }));
+		await vi.waitFor(() => expect(overlayRoot().querySelector(".composer")).not.toBeNull());
+		expect(requests[0]).toMatchObject({ aoAnnotate: "inspect", x: 130, y: 215 });
+		const session = latestSession();
+		expect(session.page.url).toBe(page.url);
+		expect(session.draft?.target.context).toMatchObject({ selector: "button#save", visibleText: "Save" });
+		// Adjusting would restyle the stand-in, not the agent's page.
+		expect(overlayRoot().querySelector('[data-action="adjust"]')).toBeNull();
+	});
+
+	it("keeps presses from reaching the agent's page while annotating", () => {
+		const canvas = document.getElementById("c")!;
+		const pressed = vi.fn();
+		canvas.addEventListener("mousedown", pressed);
+		canvas.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+		expect(pressed).not.toHaveBeenCalled();
+		setRemoteMode(false);
+		canvas.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+		expect(pressed).toHaveBeenCalledTimes(1);
+	});
+
+	it("moves an annotation's marker with its element as the agent's page scrolls", async () => {
+		document.getElementById("c")!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, clientX: 130, clientY: 215 }));
+		await vi.waitFor(() => expect(overlayRoot().querySelector(".composer-note")).not.toBeNull());
+		const note = overlayRoot().querySelector<HTMLTextAreaElement>(".composer-note")!;
+		note.value = "Make this primary";
+		note.dispatchEvent(new Event("input"));
+		overlayRoot().querySelector<HTMLButtonElement>('[data-action="add"]')!.click();
+		document.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+		await vi.waitFor(() => expect(overlayRoot().querySelector<HTMLElement>(".marker")?.style.top).toBe(`${220 - 9}px`));
+		// Gone from the page: no marker until it is back.
+		located = null;
+		document.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+		await vi.waitFor(() => expect(overlayRoot().querySelector(".marker")).toBeNull());
+	});
+
+	it("ends annotating when the agent's page moves to another address", () => {
+		fromViewer({ aoAnnotatePage: { url: "https://agent.example/b", title: "B" } });
+		expect(electronMocks.send).toHaveBeenCalledWith("browser:annotation:cancel", { reason: "navigation" });
+	});
+
+	it("turns down remote annotating on a viewer that cannot answer it", () => {
+		setRemoteMode(false);
+		delete document.documentElement.dataset.aoAnnotate;
+		electronMocks.send.mockClear();
+		setRemoteMode(true);
+		expect(electronMocks.send).toHaveBeenCalledWith("browser:annotation:cancel", { reason: "cancel" });
+		expect(document.querySelector("[data-ao-annotation-root]")).toBeNull();
+	});
+});

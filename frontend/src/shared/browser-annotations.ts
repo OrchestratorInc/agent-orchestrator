@@ -141,6 +141,8 @@ export type BrowserAnnotationModeInput = {
 };
 export type BrowserAnnotationPageMode = {
 	enabled: boolean;
+	/** The page is an agent tab's viewer: picks go to the agent's page through it. */
+	remote?: boolean;
 	session?: BrowserAnnotationSession;
 	theme?: BrowserAnnotationTheme;
 	dictation?: boolean;
