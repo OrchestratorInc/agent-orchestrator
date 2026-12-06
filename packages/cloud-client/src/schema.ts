@@ -6531,6 +6531,8 @@ export interface components {
             pageEntries?: boolean;
             /** @description True when a link serves any number of files beside its page: they are attached in batches (attachArtifactShareFiles, keepArtifactShareFiles, stageSessionArtifactShareFiles) and published with stagedFiles or stageToken. Absent or false, a publish lists at most 200 files in one request. */
             pageFileBatches?: boolean;
+            /** @description True when a page may include copies of the libraries it loads from a CDN, uploaded with sourceUrl and served under ~lib/<host>/. Absent or false, a file upload with sourceUrl is refused. */
+            pageLibraries?: boolean;
         };
         ArtifactShareUploadInput: {
             /** @description The file name, without a directory. */
@@ -6647,12 +6649,17 @@ export interface components {
         ArtifactShareFileUploadInput: {
             /** @description The page's upload, from createArtifactShareUpload. */
             uploadToken: string;
-            /** @description Where the link serves the file: slash-separated, relative to the page, as a browser asks for it once it resolves the page's relative URL (images/a.png, not ./images/a.png). */
+            /** @description Where the link serves the file: slash-separated, relative to the page, as a browser asks for it once it resolves the page's relative URL (images/a.png, not ./images/a.png). A copy of a library the page loads from a CDN is served at ~lib/<host>/<the URL's path> and names sourceUrl; no other file may be under ~lib/. */
             path: string;
             /** Format: int64 */
             size: number;
             /** @description The whole file's SHA-256, as for the page. */
             sha256: string;
+            /**
+             * Format: uri
+             * @description For a copy of a library the page loads from a CDN: the https URL it was downloaded from, on the host its path names, on the default port, without a user name, password or fragment. Taken only by a control plane that says pageLibraries.
+             */
+            sourceUrl?: string;
         };
         ArtifactShareFileUploaded: {
             /** @description Lists the file in finalizeArtifactShare; opaque. */

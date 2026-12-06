@@ -13201,6 +13201,12 @@ components:
             keepArtifactShareFiles, stageSessionArtifactShareFiles) and
             published with stagedFiles or stageToken. Absent or false, a
             publish lists at most 200 files in one request.
+        pageLibraries:
+          type: boolean
+          description: >-
+            True when a page may include copies of the libraries it loads from
+            a CDN, uploaded with sourceUrl and served under ~lib/<host>/.
+            Absent or false, a file upload with sourceUrl is refused.
     ArtifactShareUploadInput:
       type: object
       additionalProperties: false
@@ -13490,7 +13496,10 @@ components:
           description: >-
             Where the link serves the file: slash-separated, relative to the
             page, as a browser asks for it once it resolves the page's
-            relative URL (images/a.png, not ./images/a.png).
+            relative URL (images/a.png, not ./images/a.png). A copy of a
+            library the page loads from a CDN is served at
+            ~lib/<host>/<the URL's path> and names sourceUrl; no other file
+            may be under ~lib/.
         size:
           type: integer
           format: int64
@@ -13499,6 +13508,15 @@ components:
           type: string
           pattern: "^[0-9a-f]{64}$"
           description: The whole file's SHA-256, as for the page.
+        sourceUrl:
+          type: string
+          format: uri
+          maxLength: 2048
+          description: >-
+            For a copy of a library the page loads from a CDN: the https URL
+            it was downloaded from, on the host its path names, on the default
+            port, without a user name, password or fragment. Taken only by a
+            control plane that says pageLibraries.
     ArtifactShareFileUploaded:
       type: object
       additionalProperties: false
