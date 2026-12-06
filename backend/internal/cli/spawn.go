@@ -302,7 +302,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 		}
 		return pflag.NormalizedName(name)
 	})
-	f.StringVar(&opts.project, "project", "", "Project id to spawn the session in (default: AO_PROJECT_ID or the current registered repo)")
+	f.StringVarP(&opts.project, "project", "p", "", "Project id to spawn the session in (default: AO_PROJECT_ID or the current registered repo)")
 	f.StringArrayVar(&opts.removedRepo, "repo", nil, "Removed: inside a bot's session a worker always gets every one of the bot's repos")
 	_ = f.MarkHidden("repo")
 	f.BoolVar(&opts.standalone, "standalone", false, "Spawn a projectless worker in an Orchestrator-managed plain directory (requires --agent)")

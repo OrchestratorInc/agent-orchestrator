@@ -336,21 +336,15 @@ func decodeTaskResult(t *testing.T, out string) map[string]any {
 	if err := json.Unmarshal([]byte(out), &res); err != nil {
 		t.Fatalf("stdout is not JSON: %v\n%s", err, out)
 	}
-	keys := make([]string, 0, len(res))
-	for k := range res {
-		keys = append(keys, k)
-	}
 	for _, want := range []string{"status", "taskId", "sessionIds", "reason", "fix"} {
 		if _, ok := res[want]; !ok {
 			t.Fatalf("JSON missing %q: %s", want, out)
 		}
 	}
-	want := 5
-	if _, ok := res["url"]; ok {
-		want++
-	}
-	if len(res) != want {
-		t.Fatalf("JSON has extra keys %v: %s", keys, out)
+	for k := range res {
+		if !slices.Contains([]string{"status", "taskId", "sessionIds", "url", "reason", "fix", "agent", "model", "effort"}, k) {
+			t.Fatalf("JSON has extra key %q: %s", k, out)
+		}
 	}
 	return res
 }
@@ -2613,11 +2607,21 @@ func TestTaskStartPrintsWhatItPicked(t *testing.T) {
 	}
 	d.set("GET /api/v1/sessions/repo-1", 200, `{"session":{"id":"repo-1","harness":"claude-code","model":"opus","effort":"high","mode":"chat","provisionState":"provisioning"}}`)
 
-	out, _, err = executeCLI(t, fakeClockDeps(), "task", "start", "fix calc", "--project", "repo", "--worker", "--json")
+	out, _, err = executeCLI(t, fakeClockDeps(), "task", "start", "fix calc", "-p", "repo", "--worker", "--json")
 	if err != nil {
 		t.Fatalf("exit = %d: %v", ExitCode(err), err)
 	}
-	decodeTaskResult(t, out)
+	res := decodeTaskResult(t, out)
+	wantPicks := map[string]any{
+		"agent":  map[string]any{"value": "claude-code", "source": "project worker agent"},
+		"model":  map[string]any{"value": "opus", "source": "project worker model"},
+		"effort": map[string]any{"value": "high", "source": "project effort"},
+	}
+	for k, want := range wantPicks {
+		if !reflect.DeepEqual(res[k], want) {
+			t.Errorf("JSON %s = %v, want %v", k, res[k], want)
+		}
+	}
 
 	cfg := &projectConfig{
 		AgentConfig:  agentConfig{Model: "sonnet"},
@@ -2643,7 +2647,8 @@ func TestTaskStartPrintsWhatItPicked(t *testing.T) {
 			[]string{"agent: memcode", "model: pending", "effort: agent default"}},
 	}
 	for _, tc := range cases {
-		if got := taskPicks(tc.sess, tc.cfg, tc.opts); !reflect.DeepEqual(got, tc.want) {
+		agent, model, effort := taskPicks(tc.sess, tc.cfg, tc.opts)
+		if got := []string{"agent: " + agent.String(), "model: " + model.String(), "effort: " + effort.String()}; !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("%s: picks = %q, want %q", tc.name, got, tc.want)
 		}
 	}

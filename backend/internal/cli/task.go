@@ -80,14 +80,19 @@ var taskRunningSettle = 5 * time.Second
 // going idle and its reply reaching the history.
 var taskTerminalNoReplySettle = 20 * time.Second
 
-// taskResult is the stable --json shape. Every field is always present.
+// taskResult is the stable --json shape. Status, TaskID, SessionIDs, Reason
+// and Fix are always present; URL only when known, and Agent, Model and
+// Effort only when `task start` read the session that runs the task.
 type taskResult struct {
-	Status     string   `json:"status"`
-	TaskID     string   `json:"taskId"`
-	SessionIDs []string `json:"sessionIds"`
-	URL        string   `json:"url,omitempty"`
-	Reason     string   `json:"reason"`
-	Fix        string   `json:"fix"`
+	Status     string    `json:"status"`
+	TaskID     string    `json:"taskId"`
+	SessionIDs []string  `json:"sessionIds"`
+	URL        string    `json:"url,omitempty"`
+	Reason     string    `json:"reason"`
+	Fix        string    `json:"fix"`
+	Agent      *taskPick `json:"agent,omitempty"`
+	Model      *taskPick `json:"model,omitempty"`
+	Effort     *taskPick `json:"effort,omitempty"`
 	// phase is the reading behind Status (not printed), so `start --wait`
 	// carries what the start already saw into the wait.
 	phase string
@@ -97,7 +102,6 @@ type taskResult struct {
 	waitInterrupted bool
 	// unread marks a status synthesized without a successful read (not printed).
 	unread bool
-	picks  []string
 	sess   *taskSession
 	cause  error
 }
@@ -142,7 +146,8 @@ func newTaskCommand(ctx *commandContext) *cobra.Command {
 			"or an invalid token); do not retry.\n" +
 			"--wait and `ao task wait` confirm the task started; poll `ao task status` for completion.\n" +
 			"With --json, stdout is {status, taskId, sessionIds, reason, fix}; status is one of\n" +
-			"starting, queued, running, done, failed, needs_input.",
+			"starting, queued, running, done, failed, needs_input. Once start has read the session, it also prints\n" +
+			"agent, model and effort, each {value, source}; an empty value's source is \"agent default\" or \"pending\".",
 		// Runnable so a mistyped subcommand (`ao task statuz`) is a usage
 		// error, exit 2, instead of help with exit 0. Bare `ao task` shows help.
 		Args: cobra.ArbitraryArgs,
@@ -197,14 +202,15 @@ func newTaskStartCommand(ctx *commandContext) *cobra.Command {
 			if opts.wait && !res.waitTimedOut && (res.Status == taskStatusStarting || res.Status == taskStatusQueued || res.Status == taskStatusRunning) {
 				res = ctx.waitTask(runCtx, res, opts.timeout)
 			}
-			if !opts.json && res.sess != nil {
-				res.picks = taskPicks(*res.sess, cfg, opts)
+			if res.sess != nil {
+				agent, model, effort := taskPicks(*res.sess, cfg, opts)
+				res.Agent, res.Model, res.Effort = &agent, &model, &effort
 			}
 			return ctx.writeTaskResult(cmd, res, opts.json)
 		},
 	}
 	f := cmd.Flags()
-	f.StringVar(&opts.project, "project", "", "Project id (default: AO_PROJECT_ID or the registered project that contains the current directory)")
+	f.StringVarP(&opts.project, "project", "p", "", "Project id (default: AO_PROJECT_ID or the registered project that contains the current directory)")
 	f.BoolVar(&opts.worker, "worker", false, "Start one worker session on the task instead of sending it to the orchestrator")
 	f.StringVar(&opts.agent, "agent", "", "Agent for the worker (requires --worker; default: the project's worker agent)")
 	f.StringVar(&opts.base, "base", "", "Base branch for the worker (requires --worker; default: the project's default branch)")
@@ -431,8 +437,14 @@ func (c *commandContext) writeTaskResult(cmd *cobra.Command, res taskResult, asJ
 				return err
 			}
 		}
-		for _, pick := range res.picks {
-			if _, err := fmt.Fprintf(out, "  %s\n", pick); err != nil {
+		for _, pick := range []struct {
+			what string
+			p    *taskPick
+		}{{"agent", res.Agent}, {"model", res.Model}, {"effort", res.Effort}} {
+			if pick.p == nil {
+				continue
+			}
+			if _, err := fmt.Fprintf(out, "  %s: %s\n", pick.what, pick.p); err != nil {
 				return err
 			}
 		}
@@ -488,37 +500,53 @@ func (c *commandContext) startTask(ctx context.Context, brief string, opts taskS
 	return c.createTask(ctx, project, brief, opts), project.Config, nil
 }
 
-func taskPicks(sess taskSession, cfg *projectConfig, opts taskStartOptions) []string {
+type taskPick struct {
+	Value  string `json:"value"`
+	Source string `json:"source"`
+}
+
+func (p taskPick) String() string {
+	switch {
+	case p.Value == "":
+		return p.Source
+	case p.Source == "":
+		return p.Value
+	}
+	return p.Value + " (" + p.Source + ")"
+}
+
+func taskPicks(sess taskSession, cfg *projectConfig, opts taskStartOptions) (agent, model, effort taskPick) {
 	if cfg == nil {
 		cfg = &projectConfig{}
 	}
 	role := cfg.Worker
-	agent := sess.Harness
+	agent.Value = sess.Harness
 	switch {
 	case !opts.worker:
 	case strings.TrimSpace(opts.agent) != "":
-		agent += " (--agent)"
+		agent.Source = "--agent"
 	case role.Agent == sess.Harness:
-		agent += " (project worker agent)"
+		agent.Source = "project worker agent"
 	}
 	roleApplies := role.Agent == "" || role.Agent == sess.Harness
-	pick := func(what, value, roleValue, projectValue string) string {
+	pick := func(what, value, roleValue, projectValue string) taskPick {
+		p := taskPick{Value: value}
 		switch {
 		case value == "":
-			value = "agent default"
+			p.Source = "agent default"
 		case !opts.worker:
 		case roleApplies && value == roleValue:
-			value += " (project worker " + what + ")"
+			p.Source = "project worker " + what
 		case value == projectValue:
-			value += " (project " + what + ")"
+			p.Source = "project " + what
 		}
-		return what + ": " + value
+		return p
 	}
-	model := pick("model", sess.Model, role.AgentConfig.Model, cfg.AgentConfig.Model)
+	model = pick("model", sess.Model, role.AgentConfig.Model, cfg.AgentConfig.Model)
 	if sess.ModelPending {
-		model = "model: pending"
+		model = taskPick{Source: "pending"}
 	}
-	return []string{"agent: " + agent, model, pick("effort", sess.Effort, role.AgentConfig.Effort, cfg.AgentConfig.Effort)}
+	return agent, model, pick("effort", sess.Effort, role.AgentConfig.Effort, cfg.AgentConfig.Effort)
 }
 
 func (c *commandContext) createTask(ctx context.Context, project projectDetails, brief string, opts taskStartOptions) taskResult {
