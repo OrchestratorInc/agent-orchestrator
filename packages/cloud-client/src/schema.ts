@@ -6385,6 +6385,8 @@ export interface components {
             grantCount?: number;
             /** @description How many files the link serves beside its own, at their paths under contentUrl (see createArtifactShareFileUpload). Absent from a control plane that predates included files. */
             fileCount?: number;
+            /** @description Where the link serves its HTML page under its root, when not at the root (see ArtifactShareFinalizeInput.entryPath). Absent, the page is served at the root. */
+            entryPath?: string;
         };
         /**
          * @description Who a link opens for. restricted: only its owner and the emails it is shared with, once they sign in with that verified email; its file needs a view token (viewArtifactShare), so share viewerUrl, never contentUrl. anyone: everyone with the link, no sign-in. Absent from a control plane that predates private links, where every link is anyone.
@@ -6471,6 +6473,8 @@ export interface components {
             used: number;
             /** @description True when links may be private here: the viewer has sign-in. Absent or false, links are public only, and publishing restricted, inviting, or switching a link to restricted returns 409 artifact_share_private_unavailable. */
             privateLinks?: boolean;
+            /** @description True when a publish may serve its HTML page at an entryPath under the link's root. Absent or false, a publish with entryPath is refused. */
+            pageEntries?: boolean;
         };
         ArtifactShareUploadInput: {
             /** @description The file name, without a directory. */
@@ -6552,6 +6556,8 @@ export interface components {
                 /** @description From completeArtifactShareFileUpload; opaque. */
                 fileToken: string;
             }[];
+            /** @description With files, where the link serves its HTML page under its root, when not at the root: a path as an included file's is, at most 1,024 bytes of UTF-8, naming an HTML page, at which no included file is served. A page that uses files from beside its own folder is served at its path under the folder they share, so its relative references resolve to them; contentUrl stays the root, which redirects there (under /~vt/<token>/ for a private link). It is replaced with files: files without it serve the page at the root again. Refused with 400 artifact_share_entry_invalid otherwise. */
+            entryPath?: string;
         };
         ArtifactShareFileUploadInput: {
             /** @description The page's upload, from createArtifactShareUpload. */
@@ -6589,6 +6595,8 @@ export interface components {
             emails?: string[];
             /** @description The files the HTML page at path uses, to serve beside it. An empty list leaves the link no files; absent, an active link keeps the files it has. */
             files?: components["schemas"]["SessionArtifactShareFile"][];
+            /** @description With files, where the link serves its HTML page under its root, as ArtifactShareFinalizeInput.entryPath is, at most 1,024 bytes of UTF-8. Refused with 400 artifact_share_entry_invalid otherwise. */
+            entryPath?: string;
         };
         SessionArtifactShareFile: {
             /** @description Where the link serves the file, relative to its root, as the page's relative reference resolves: no empty, "." or ".." segment, and not raw, _ao/ or a first segment starting with ~. */
