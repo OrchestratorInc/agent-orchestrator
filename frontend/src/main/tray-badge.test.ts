@@ -70,6 +70,7 @@ describe("buildTrayIconWithLabel", () => {
 				}
 			}
 		}
+		expect(maxY).toBeGreaterThanOrEqual(minY);
 		expect(minY).toBeGreaterThanOrEqual(12);
 		expect(maxY).toBeLessThanOrEqual(32);
 	});
