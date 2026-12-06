@@ -137,4 +137,58 @@ describe("ProjectInstructionsSettings", () => {
 
 		await waitFor(() => expect(screen.getByLabelText("Worker instructions")).toHaveValue("Updated from CLI."));
 	});
+
+	it("keeps the editor mounted and preserves drafts when a background refetch fails", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+		const onSaveState = vi.fn();
+		render(
+			<QueryClientProvider client={client}>
+				<ProjectInstructionsSettings projectId="p" onSaveState={onSaveState} />
+			</QueryClientProvider>,
+		);
+
+		const workerRules = await screen.findByLabelText("Worker instructions");
+		await userEvent.type(workerRules, " Unsaved edit.");
+		expect(workerRules).toHaveValue("Skip local full builds. Unsaved edit.");
+
+		getMock.mockResolvedValue({ error: { error: { code: "DAEMON_UNAVAILABLE", message: "daemon offline" } } });
+		await client.invalidateQueries({ queryKey: ["project", "p"] });
+
+		expect(await screen.findByRole("alert")).toHaveTextContent("daemon offline");
+		expect(screen.getByLabelText("Worker instructions")).toHaveValue("Skip local full builds. Unsaved edit.");
+		expect(onSaveState).toHaveBeenLastCalledWith(expect.objectContaining({ dirty: true }));
+	});
+
+	it("applies a deferred upstream update once the user reverts a dirty edit", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+		render(
+			<QueryClientProvider client={client}>
+				<ProjectInstructionsSettings projectId="p" />
+			</QueryClientProvider>,
+		);
+
+		const workerRules = await screen.findByLabelText("Worker instructions");
+		await userEvent.clear(workerRules);
+		await userEvent.type(workerRules, "Local draft.");
+
+		getMock.mockResolvedValue({
+			data: {
+				status: "ok",
+				project: {
+					id: "p",
+					name: "Example",
+					kind: "git",
+					config: { agentRules: "Remote update.", orchestratorRules: "Keep PRs small." },
+				},
+			},
+		});
+		await client.invalidateQueries({ queryKey: ["project", "p"] });
+		// Dirty edit stays intact while user is still editing.
+		expect(workerRules).toHaveValue("Local draft.");
+
+		// Reverting to the previously saved value makes the form clean, so the deferred remote update now applies.
+		await userEvent.clear(workerRules);
+		await userEvent.type(workerRules, "Skip local full builds.");
+		await waitFor(() => expect(workerRules).toHaveValue("Remote update."));
+	});
 });

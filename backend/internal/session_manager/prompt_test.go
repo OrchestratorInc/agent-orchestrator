@@ -89,6 +89,7 @@ func TestSystemPromptGuardAllowsHighLevelRoleAndBehaviorSummary(t *testing.T) {
 		"orchestrators coordinate work and spawn or redirect workers",
 		"workers complete assigned tasks, issues, features",
 		"PR/MR workflow when applicable",
+		"when the human directly asks to view or edit the project's user-configured instructions (project rules)",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("guard missing %q:\n%s", want, got)

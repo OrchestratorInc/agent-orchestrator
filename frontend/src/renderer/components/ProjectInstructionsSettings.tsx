@@ -53,14 +53,15 @@ export function ProjectInstructionsSettings({ projectId, onSaveState }: {
 			return data.project as Project;
 		},
 	});
-	if (query.isLoading) return <p className="px-(--settings-row-inset) text-sm text-settings-muted">{t("settings.project.loading")}</p>;
-	if (query.isError || !query.data) {
+	if (query.isLoading && !query.data) return <p className="px-(--settings-row-inset) text-sm text-settings-muted">{t("settings.project.loading")}</p>;
+	if (!query.data) {
 		return <div className="flex flex-col items-start gap-3 px-(--settings-row-inset)">
 			<p role="alert" className="text-sm text-error">{query.error instanceof Error ? query.error.message : t("settings.project.loadFailed")}</p>
 			<Button type="button" variant="quiet" size="sm" onClick={() => void query.refetch()}>{t("settings.project.retry")}</Button>
 		</div>;
 	}
 	const project = query.data;
+	const refreshError = query.isError ? (query.error instanceof Error ? query.error.message : t("settings.project.loadFailed")) : undefined;
 	const save = async (values: InstructionsDraft) => {
 		const normalized = normalizeDraft(values);
 		const { data, error } = await apiClient.PATCH("/api/v1/projects/{id}/instructions", {
@@ -71,15 +72,23 @@ export function ProjectInstructionsSettings({ projectId, onSaveState }: {
 			},
 		});
 		if (error) throw apiErrorException(error);
-		if (data?.project) {
-			queryClient.setQueryData(["project", projectId], data.project);
-		}
+		const nextProject: Project = data?.project ?? {
+			...project,
+			config: {
+				...project.config,
+				agentRules: normalized.agentRules || undefined,
+				orchestratorRules: normalized.orchestratorRules || undefined,
+			},
+		};
+		queryClient.setQueryData(["project", projectId], nextProject);
 		return normalized;
 	};
 	return <InstructionsEditor
 		key={projectId}
 		initial={draftFromProject(project)}
 		persist={save}
+		refreshError={refreshError}
+		onRetryRefresh={() => void query.refetch()}
 		onSaveState={onSaveState}
 		onSaved={() => {
 			void queryClient.invalidateQueries({ queryKey: ["project", projectId] });
@@ -97,9 +106,11 @@ function Field({ label, htmlFor, hint, children }: { label: string; htmlFor: str
 	</div>;
 }
 
-function InstructionsEditor({ initial, persist, onSaveState, onSaved }: {
+function InstructionsEditor({ initial, persist, refreshError, onRetryRefresh, onSaveState, onSaved }: {
 	initial: InstructionsDraft;
 	persist: (values: InstructionsDraft) => Promise<InstructionsDraft>;
+	refreshError?: string;
+	onRetryRefresh: () => void;
 	onSaveState?: (state: ProjectSettingsSaveState) => void;
 	onSaved: () => void;
 }) {
@@ -114,6 +125,7 @@ function InstructionsEditor({ initial, persist, onSaveState, onSaved }: {
 	const mutation = useMutation({
 		mutationFn: (values: InstructionsDraft) => persist(values),
 		onSuccess: (normalized, submitted) => {
+			upstream.current = normalized;
 			setSaved(normalized);
 			setDraft((current) => (draftsEqual(current, submitted) ? normalized : current));
 			setSavedAt(true);
@@ -121,11 +133,11 @@ function InstructionsEditor({ initial, persist, onSaveState, onSaved }: {
 		},
 	});
 
-	// Sync fresher server data only when upstream itself changes while the form is untouched.
+	// Sync fresher server data once the form is clean, without consuming deferred updates while editing.
 	useEffect(() => {
+		if (dirty || mutation.isPending) return;
 		if (draftsEqual(upstream.current, initial)) return;
 		upstream.current = initial;
-		if (dirty || mutation.isPending) return;
 		setSaved(initial);
 		setDraft(initial);
 	}, [dirty, initial, mutation.isPending]);
@@ -153,6 +165,12 @@ function InstructionsEditor({ initial, persist, onSaveState, onSaved }: {
 	};
 
 	return <form id="project-settings-form" className="flex min-h-full shrink-0 flex-col gap-6" onSubmit={(event) => { event.preventDefault(); submit(); }}>
+		{refreshError ? (
+			<div className="flex items-center justify-between gap-3 rounded-lg border border-error/30 bg-error/5 px-3 py-2 text-xs text-error" role="alert">
+				<span>{refreshError}</span>
+				<Button type="button" variant="quiet" size="sm" onClick={onRetryRefresh}>{t("settings.project.retry")}</Button>
+			</div>
+		) : null}
 		<Field
 			htmlFor="projectAgentRules"
 			label={t("settings.project.workerInstructions")}
