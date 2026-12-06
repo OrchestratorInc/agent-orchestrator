@@ -124,7 +124,7 @@ export function planAppLink(target: AppLinkTarget, findProject?: (projectId: str
 			const section = globalSettingsSection(target.section);
 			return section
 				? { open: "settings", section, ...anchor }
-				: { open: "settings", notice: `Settings has no "${target.section}" section, so it opened on General.` };
+				: { open: "settings", notice: `Settings has no ${quoted(target.section)} section, so it opened on General.` };
 		}
 		case "artifacts":
 		case "automations":
@@ -132,7 +132,7 @@ export function planAppLink(target: AppLinkTarget, findProject?: (projectId: str
 		case "project":
 		case "projectSettings": {
 			const project = findProject?.(target.projectId);
-			if (findProject && !project) return { open: "/", notice: `Project "${target.projectId}" no longer exists, so Home opened instead.` };
+			if (findProject && !project) return { open: "/", notice: `Project ${quoted(target.projectId)} no longer exists, so Home opened instead.` };
 			if (target.kind === "project") return { open: "project", projectId: target.projectId, ...anchor };
 			if (!target.section) return { open: "projectSettings", projectId: target.projectId, ...anchor };
 			const known = projectSettingsSection(target.section);
@@ -143,14 +143,23 @@ export function planAppLink(target: AppLinkTarget, findProject?: (projectId: str
 				: undefined;
 			return section
 				? { open: "projectSettings", projectId: target.projectId, section, ...anchor }
-				: { open: "projectSettings", projectId: target.projectId, notice: `This project's settings have no "${target.section}" section, so they opened on General.` };
+				: { open: "projectSettings", projectId: target.projectId, notice: `This project's settings have no ${quoted(target.section)} section, so they opened on General.` };
 		}
 	}
 }
 
 /** The notice for a section anchor that never showed up on its page. */
 export function missingAnchorNotice(anchor: string): string {
-	return `Couldn't find "${anchor}" on this page, so it opened at the top.`;
+	return `Couldn't find ${quoted(anchor)} on this page, so it opened at the top.`;
+}
+
+/** Longest piece of a link shown in a notice: a link is agent-written text, never the app's own words. */
+const NOTICE_VALUE_MAX = 40;
+
+/** A link's value quoted for a notice, cut to NOTICE_VALUE_MAX code points. */
+export function quoted(value: string): string {
+	const chars = [...value.replace(/\s+/g, " ").trim()];
+	return `"${chars.length > NOTICE_VALUE_MAX ? `${chars.slice(0, NOTICE_VALUE_MAX - 1).join("")}…` : chars.join("")}"`;
 }
 
 function decode(segment: string): string | undefined {
@@ -200,6 +209,7 @@ export function revealAnchor(anchor: string, getRoot: () => ParentNode | null, l
 			if (target) {
 				target.scrollIntoView({ block: target.tagName === "SECTION" ? "start" : "center" });
 				flashHighlight(target);
+				focusSection(target);
 				resolve(true);
 			} else if (++attempts < ANCHOR_ATTEMPTS) window.setTimeout(attempt, ANCHOR_RETRY_MS);
 			else resolve(false);
@@ -207,6 +217,20 @@ export function revealAnchor(anchor: string, getRoot: () => ParentNode | null, l
 		// The first look waits a beat so a page that is switching is not read before it changes.
 		window.setTimeout(attempt, ANCHOR_RETRY_MS);
 	});
+}
+
+/**
+ * Moves focus to the revealed section, as a fragment link does, so a screen
+ * reader announces where the link went (the ring itself is aria-hidden). An
+ * element that takes no focus gets tabindex -1 until focus leaves it.
+ */
+function focusSection(target: HTMLElement): void {
+	const added = target.tabIndex < 0 && !target.hasAttribute("tabindex");
+	if (added) {
+		target.setAttribute("tabindex", "-1");
+		target.addEventListener("blur", () => target.removeAttribute("tabindex"), { once: true });
+	}
+	target.focus({ preventScroll: true });
 }
 
 /**
