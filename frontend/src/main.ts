@@ -1,3 +1,4 @@
+import { desktopPostHogEnabled } from "./main/posthog-policy";
 import { parseSharedArtifactLink } from "../../packages/shared/artifacts/shared-artifact-link";
 import { openSharedArtifact, SHARED_ARTIFACT_VIEWER_ORIGINS } from "./main/shared-artifact-window";
 import { installDevRendererFraming } from "./main/dev-frame-ancestors";
@@ -227,7 +228,7 @@ import { EXIT_FEEDBACK_EVENT_CHANNEL, EXIT_FEEDBACK_REQUEST_CHANNEL, EXIT_FEEDBA
 import { EXIT_FEEDBACK_MARKER, createExitFeedbackFacts, createExitFeedbackGate, createExitFeedbackSender, decideExitFeedback, parseExitFeedbackOverride } from "./main/exit-feedback";
 import { daemonSentryDsn } from "./shared/sentry-config";
 import { boundCloudUserId, buildTelemetryBootstrap, claimFirstOpen, loadOrAssignExperimentCohort, readTelemetryInstallContext, rendererTelemetryEnabled, type TelemetryBootstrap } from "./shared/telemetry";
-import { detectInstallSource } from "./shared/install-environment";
+import { detectCiEnvironment, detectInstallSource } from "./shared/install-environment";
 import {
 	TELEMETRY_CLEAR_RENDERER_QUEUES_CHANNEL,
 	TELEMETRY_POLICY_CHANGED_CHANNEL,
@@ -638,7 +639,7 @@ function menuQuitWithTelemetry(fromShortcut: boolean): void {
 }
 /** Usage analytics on for the renderer: the same conditions that hand out its PostHog bootstrap. */
 function exitFeedbackAnalyticsOn(): boolean {
-	return telemetryPolicyController !== null && !telemetryIdentity.isOptedOut() && rendererTelemetryEnabled(process.env, app.isPackaged);
+	return telemetryPolicyController !== null && !telemetryIdentity.isOptedOut() && desktopPostHogEnabled(process.env, app.isPackaged, import.meta.env.VITE_AO_POSTHOG_KEY?.trim() || DEFAULT_POSTHOG_PROJECT_KEY, existsSync);
 }
 function decideExitFeedbackNow() {
 	if (systemSessionEnding || isUpdateRestartRequested() || browserQuitRequested) return null;
@@ -1914,10 +1915,13 @@ const configuredLoginShell = process.platform === "darwin" ? (os.userInfo().shel
 // events and inflate install/DAU counts. Set AO_TELEMETRY_REMOTE explicitly to
 // exercise the export path from a dev build.
 function telemetryOverrides(): Record<string, string> {
+	const key = process.env.AO_TELEMETRY_POSTHOG_KEY ?? (import.meta.env.VITE_AO_POSTHOG_KEY?.trim() || DEFAULT_POSTHOG_PROJECT_KEY);
+	const { isCi, isContainer } = detectCiEnvironment(process.env, existsSync);
 	return {
+		AO_TELEMETRY_CI: isCi ? "1" : "0",
 		AO_TELEMETRY_EVENTS: process.env.AO_TELEMETRY_EVENTS ?? "on",
-		AO_TELEMETRY_REMOTE: process.env.AO_TELEMETRY_REMOTE ?? (isDev ? "off" : "posthog"),
-		AO_TELEMETRY_POSTHOG_KEY: process.env.AO_TELEMETRY_POSTHOG_KEY ?? DEFAULT_POSTHOG_PROJECT_KEY,
+		AO_TELEMETRY_REMOTE: process.env.AO_TELEMETRY_REMOTE ?? (isDev || !key.trim() || isCi || isContainer ? "off" : "posthog"),
+		AO_TELEMETRY_POSTHOG_KEY: key,
 		AO_TELEMETRY_POSTHOG_HOST: process.env.AO_TELEMETRY_POSTHOG_HOST ?? DEFAULT_POSTHOG_HOST,
 		// Daemon-side Sentry (5xx + panics with Go stacks). Stamped on the daemon
 		// env so the spawned daemon inherits the DSN; off in dev and in any copy
@@ -4000,7 +4004,7 @@ async function daemonLifetimeSessions(): Promise<number | null> {
 	}
 }
 ipcMain.handle("telemetry:getBootstrap", async () => {
-	if (!telemetryPolicyController) return null;
+	if (!telemetryPolicyController || !desktopPostHogEnabled(process.env, app.isPackaged, import.meta.env.VITE_AO_POSTHOG_KEY?.trim() || DEFAULT_POSTHOG_PROJECT_KEY, existsSync)) return null;
 	// Opted out: no bootstrap, so the renderer never constructs a PostHog client.
 	if (telemetryIdentity.isOptedOut()) return null;
 	const runFile = runFilePath();

@@ -1971,7 +1971,7 @@ const SortableBrowserTopTab = memo(function SortableBrowserTopTab({
 							<Pressable
 								aria-label={muteLabel}
 								aria-pressed={muted}
-								className={cn(terminalTabActionClassName, muted && "text-foreground")}
+								className={terminalTabActionClassName}
 								onClick={(event) => {
 									event.stopPropagation();
 									onMute(tab.id, !muted);
