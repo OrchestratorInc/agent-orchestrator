@@ -195,7 +195,7 @@ describe("cloud browser transport", () => {
 		const { socket, handlers } = await connected();
 		socket.onerror?.();
 		socket.onclose?.();
-		expect(handlers.onStatus).toHaveBeenLastCalledWith("error", "The connection to this session's browser dropped. Check again to reconnect.");
+		expect(handlers.onStatus).toHaveBeenLastCalledWith("error", "The connection to this session's browser dropped.");
 	});
 
 	it("parses viewer frame header", () => {

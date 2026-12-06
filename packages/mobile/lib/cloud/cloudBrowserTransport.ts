@@ -271,7 +271,7 @@ export class CloudBrowserTransport implements BrowserTransport {
 			if (this.socket !== socket) return;
 			failed = true;
 			this.handlers.onStatus("error", opened || this.everOpened
-				? "The connection to this session's browser dropped. Check again to reconnect."
+				? "The connection to this session's browser dropped."
 				: "Couldn't reach this session's browser. Make sure the session is still running, then check again.");
 		};
 		socket.onclose = () => {
@@ -279,7 +279,7 @@ export class CloudBrowserTransport implements BrowserTransport {
 			this.socket = null;
 			this.stopPinging();
 			if (this.closed) this.handlers.onStatus("closed");
-			else if (!failed) this.handlers.onStatus("error", "The connection to this session's browser ended. Check again to reconnect.");
+			else if (!failed) this.handlers.onStatus("error", "The connection to this session's browser ended.");
 		};
 		socket.onmessage = (event) => { void this.receive(socket, event.data); };
 	}
