@@ -88,6 +88,8 @@ func Build() ([]byte, error) {
 			"Token usage telemetry for AO sessions"),
 		*(&openapi31.Tag{Name: "push"}).WithDescription(
 			"Mobile push-device registration for OS push notifications"),
+		*(&openapi31.Tag{Name: "webhook"}).WithDescription(
+			"The webhook that receives every new notification, such as a bot routine's"),
 		*(&openapi31.Tag{Name: "events"}).WithDescription(
 			"Server-sent CDC event stream with durable replay"),
 		*(&openapi31.Tag{Name: "import"}).WithDescription(
@@ -884,6 +886,9 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersPushDeviceEnvelope":           "PushDeviceEnvelope",
 	"ControllersPushDeviceResponse":           "PushDeviceResponse",
 	"ControllersUnregisterPushDeviceResponse": "UnregisterPushDeviceResponse",
+	"ControllersPutWebhookRequest":            "PutWebhookRequest",
+	"ControllersWebhookResponse":              "WebhookResponse",
+	"ControllersWebhookTestResponse":          "WebhookTestResponse",
 	// legacyimport report
 	"LegacyimportReport": "ImportReport",
 	// service/project entities + DTOs
@@ -1062,6 +1067,7 @@ func operations() []operation {
 	ops = append(ops, reportOperations()...)
 	ops = append(ops, usageOperations()...)
 	ops = append(ops, pushOperations()...)
+	ops = append(ops, webhookOperations()...)
 	ops = append(ops, attentionOperations()...)
 	ops = append(ops, importOperations()...)
 	ops = append(ops, fsOperations()...)
@@ -3928,6 +3934,55 @@ func pushOperations() []operation {
 			resps: []respUnit{
 				{http.StatusNoContent, nil},
 				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+	}
+}
+
+// webhookOperations declares the /webhook operations. Must stay 1:1 with the
+// routes WebhookController.Register mounts (enforced by the parity test).
+func webhookOperations() []operation {
+	return []operation{
+		{
+			method: http.MethodGet, path: "/api/v1/webhook", id: "getWebhook", tag: "webhook",
+			summary: "Show whether a notification webhook is set, and its host",
+			resps: []respUnit{
+				{http.StatusOK, controllers.WebhookResponse{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusForbidden, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPut, path: "/api/v1/webhook", id: "putWebhook", tag: "webhook",
+			summary: "Save the webhook that receives one POST per new notification",
+			reqBody: controllers.PutWebhookRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.WebhookResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusForbidden, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodDelete, path: "/api/v1/webhook", id: "deleteWebhook", tag: "webhook",
+			summary: "Remove the notification webhook",
+			resps: []respUnit{
+				{http.StatusNoContent, nil},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusForbidden, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/webhook/test", id: "testWebhook", tag: "webhook",
+			summary: "Send one test event to the webhook and report its answer",
+			resps: []respUnit{
+				{http.StatusOK, controllers.WebhookTestResponse{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusForbidden, envelope.APIError{}},
 				{http.StatusNotImplemented, envelope.APIError{}},
 			},
 		},
