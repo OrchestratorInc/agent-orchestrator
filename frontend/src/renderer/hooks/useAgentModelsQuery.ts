@@ -1,5 +1,5 @@
 import { apiErrorException } from "../lib/api-error-exception";
-import { queryOptions, type QueryClient } from "@tanstack/react-query";
+import { partialMatchKey, queryOptions, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import type { components } from "../../api/schema";
 import { apiClient } from "../lib/api-client";
 import { foldClaudeAliasDefault } from "../lib/agent-model-choices";
@@ -12,6 +12,54 @@ export type AgentModelCatalog = components["schemas"]["AgentModelsResponse"];
 
 const MODEL_CATALOG_VALIDATION_INTERVAL_MS = 10 * 60 * 1_000;
 const MODEL_CATALOG_REFRESH_POLL_MS = 3_000;
+
+// Survive observer teardown during a session open, while keeping hosts and
+// credential scopes separate. Login invalidation drops pending reads too.
+type PendingOpenCodeCatalog = { promise: Promise<AgentModelCatalog>; queryKey: QueryKey; invalidated: boolean };
+const pendingOpenCodeCatalogs = new Map<string, PendingOpenCodeCatalog>();
+// Every unsettled read, including ones evicted from sharing, so a later
+// catalog change still reaches queryFns awaiting them.
+const liveOpenCodeCatalogs = new Set<PendingOpenCodeCatalog>();
+const openCodeRequestPrefix = (agentId: string, hostId?: string) => JSON.stringify([hostId || LOCAL_HOST, agentId]) + ":";
+
+/**
+ * Stop sharing pending OpenCode reads for queries an invalidation covers.
+ * TanStack emits no invalidate event while a query is still invalidated, so
+ * the event transport calls this directly. After an actual catalog change,
+ * `reread` also makes any queryFn still awaiting a covered read, evicted or
+ * not, read again: an observerless prefetch gets no cancellation or catch-up.
+ * Periodic refreshes must not set it, or a read slower than the polling
+ * interval never finishes.
+ */
+export function discardPendingAgentModelReads(queryKey: QueryKey, { reread = false }: { reread?: boolean } = {}): void {
+	for (const [requestKey, pending] of pendingOpenCodeCatalogs) {
+		if (partialMatchKey(pending.queryKey, queryKey)) pendingOpenCodeCatalogs.delete(requestKey);
+	}
+	if (!reread) return;
+	for (const pending of liveOpenCodeCatalogs) {
+		if (partialMatchKey(pending.queryKey, queryKey)) pending.invalidated = true;
+	}
+}
+
+const isOpenCode = (agentId: string) => agentId === "opencode" || agentId === "opencode-v2";
+
+/**
+ * The models an OpenCode picker offers: the ACP choices the catalog names as
+ * runnable, plus its default. The rest is the native provider cache, which ACP
+ * rejects and only Settings browses. The daemon already sends pickers this
+ * list; this also narrows a Settings catalog reused as a picker's first paint,
+ * and responses from daemons that send every model.
+ */
+export function openCodePickerCatalog(catalog: AgentModelCatalog): AgentModelCatalog {
+	if (!catalog.runnableModels?.length) return catalog;
+	const runnable = new Set(catalog.runnableModels);
+	const models = catalog.models.filter((model) => runnable.has(model.id) || model.isDefault);
+	return models.length === catalog.models.length ? catalog : { ...catalog, models };
+}
+
+// OpenCode picker responses lack Settings metadata, so they are saved apart
+// from the full catalog Settings opens on.
+const snapshotVariant = (agentId: string, catalogOnly: boolean) => (!catalogOnly && isOpenCode(agentId) ? "picker" as const : undefined);
 
 /** Whether the daemon is still refreshing this catalog in the background. */
 export function isRefreshingCatalog(catalog: Pick<AgentModelCatalog, "refreshState"> | undefined): boolean {
@@ -36,6 +84,7 @@ async function requestAgentModels(
 	hostId?: string,
 	catalogOnly = false,
 	signal?: AbortSignal,
+	runnableOnly = false,
 ): Promise<AgentModelCatalog> {
 	const client = hostId ? clientForHost(hostId) : apiClient;
 	const path = { agent: agentId };
@@ -43,7 +92,7 @@ async function requestAgentModels(
 	const result =
 		mode === "cached"
 			? await client.GET("/api/v1/agents/{agent}/models", {
-					params: { path, query: { projectId: catalogScope || undefined, ...(catalogOnly ? { catalogOnly: true } : {}) } },
+					params: { path, query: { projectId: catalogScope || undefined, ...(catalogOnly ? { catalogOnly: true } : {}), ...(runnableOnly ? { runnableOnly: true } : {}) } },
 				})
 			: await client.POST("/api/v1/agents/{agent}/models/refresh", {
 					params: {
@@ -54,10 +103,13 @@ async function requestAgentModels(
 	signal?.throwIfAborted();
 	if (result.error) throw apiErrorException(result.error);
 	const catalog = result.data as AgentModelCatalog;
-	const normalized = agentId === "claude-code" ? { ...catalog, models: foldClaudeAliasDefault(catalog.models) } : catalog;
-	if (mode !== "cached" || catalogOnly) {
+	const normalized = agentId === "claude-code"
+		? { ...catalog, models: foldClaudeAliasDefault(catalog.models) }
+		: isOpenCode(agentId) && (!catalogOnly || runnableOnly) ? openCodePickerCatalog(catalog) : catalog;
+	// A first-paint read lacks recency and Settings metadata; the picker read saves its own.
+	if ((mode !== "cached" || catalogOnly) && !runnableOnly) {
 		const snapshot = catalogOnly ? withCachedModelUsage(normalized, readCachedAgentModels(agentId, catalogScope, hostId)) : normalized;
-		cacheAgentModels(snapshot, agentId, catalogScope, hostId);
+		cacheAgentModels(snapshot, agentId, catalogScope, hostId, snapshotVariant(agentId, catalogOnly));
 	}
 	return normalized;
 }
@@ -68,9 +120,72 @@ export function agentModelsQueryOptions(agentId: string, scope: string, hostId?:
 	return queryOptions<AgentModelCatalog>({
 		// Both read the shared daemon catalog; only task responses add recency.
 		queryKey: catalogOnly ? [...key, "catalog"] as const : key,
-		initialData: () => readCachedAgentModels(agentId, catalogScope, hostId),
+		initialData: () => {
+			const variant = snapshotVariant(agentId, catalogOnly);
+			if (!variant) return readCachedAgentModels(agentId, catalogScope, hostId);
+			// Paint at once when only Settings has saved this catalog, rather than
+			// waiting for the picker read and its session-history recency.
+			const browsing = readCachedAgentModels(agentId, catalogScope, hostId);
+			return readCachedAgentModels(agentId, catalogScope, hostId, variant) ?? (browsing && openCodePickerCatalog(browsing));
+		},
 		initialDataUpdatedAt: 0,
 		queryFn: async ({ client, signal }): Promise<AgentModelCatalog> => {
+			if (!catalogOnly && isOpenCode(agentId)) {
+				// One response contains the picker's options and recency. Fetching the
+				// Settings browsing catalog first duplicates the largest catalog.
+				const browsing = client.getQueryData<AgentModelCatalog>([...key, "catalog"]);
+				if (!client.getQueryData(key) && browsing) client.setQueryData(key, openCodePickerCatalog(browsing));
+				const before = client.getQueryData<AgentModelCatalog>(key);
+				const requestKey = openCodeRequestPrefix(agentId, hostId) + catalogScope;
+				let result: AgentModelCatalog;
+				let firstPaint: AgentModelCatalog | undefined;
+				let firstPaintRequested = false;
+				for (;;) {
+					let pending = pendingOpenCodeCatalogs.get(requestKey);
+					if (!pending) {
+						pending = { promise: requestAgentModels(agentId, catalogScope, "cached", hostId), queryKey: key, invalidated: false };
+						pendingOpenCodeCatalogs.set(requestKey, pending);
+						liveOpenCodeCatalogs.add(pending);
+						const active = pending;
+						void active.promise.finally(() => {
+							liveOpenCodeCatalogs.delete(active);
+							if (pendingOpenCodeCatalogs.get(requestKey) === active) pendingOpenCodeCatalogs.delete(requestKey);
+						}).catch(() => {});
+						if (!before && !firstPaintRequested) {
+							// Nothing saved or loaded to show: paint the runnable choices from a
+							// read without session-history recency while this one runs. It never
+							// counts as a newer catalog, so this read still replaces it.
+							firstPaintRequested = true;
+							void requestAgentModels(agentId, catalogScope, "cached", hostId, true, undefined, true).then((catalog) => {
+								if (!signal.aborted && !client.getQueryData(key)) firstPaint = client.setQueryData(key, catalog);
+							}, () => {});
+						}
+					}
+					const active = pending;
+					// CDC also invalidates inactive queries after their last observer
+					// cancels. Do not let a remount reuse that detached pre-event GET.
+					const unsubscribe = client.getQueryCache().subscribe((event) => {
+						if (event.type === "updated" && event.action.type === "invalidate"
+							&& event.query === client.getQueryCache().find({ queryKey: key, exact: true })) {
+							active.invalidated = true;
+							if (pendingOpenCodeCatalogs.get(requestKey) === active) pendingOpenCodeCatalogs.delete(requestKey);
+						}
+					});
+					try {
+						result = await active.promise;
+					} finally {
+						unsubscribe();
+					}
+					signal.throwIfAborted();
+					// An active query can also be invalidated without cancellation.
+					// Guarantee a post-event read before publishing or saving it.
+					if (!active.invalidated) break;
+				}
+				const current = client.getQueryData<AgentModelCatalog>(key);
+				const latest = current && current !== before && current !== firstPaint ? current : result;
+				cacheAgentModels(latest, agentId, catalogScope, hostId, "picker");
+				return latest;
+			}
 			if (catalogOnly) return requestAgentModels(agentId, catalogScope, "cached", hostId, true, signal);
 			const catalogKey = [...key, "catalog"] as const;
 			if (!client.getQueryData<AgentModelCatalog>(key)) {
@@ -136,6 +251,11 @@ export function modelCatalogAuthIssue(catalog: Pick<AgentModelCatalog, "warning"
  * Call after anything that can change what the agent's login allows.
  */
 export async function invalidateAgentModelCatalogs(queryClient: QueryClient, agentId: string, hostId?: string): Promise<unknown> {
+	const prefix = openCodeRequestPrefix(agentId, hostId);
+	for (const key of pendingOpenCodeCatalogs.keys()) {
+		if (key.startsWith(prefix)) pendingOpenCodeCatalogs.delete(key);
+	}
+
 	const queryKey = hostId ? ["agent-models", hostId, agentId] : agentModelsQueryPrefix(agentId);
 	// Cancel inactive catalog reads too, so the next task read cannot dedupe
 	// onto a request made before the login changed.

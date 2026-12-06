@@ -139,7 +139,41 @@ func (c *AgentsController) writeModels(w http.ResponseWriter, r *http.Request, r
 		envelope.WriteError(w, r, err)
 		return
 	}
+	// runnableOnly lets a picker with nothing to show paint before the read
+	// that adds session-history recency returns.
+	runnableOnly := !refresh && catalogOnly && r.URL.Query().Get("runnableOnly") == "true"
+	if (agentID == "opencode" || agentID == "opencode-v2") && (!catalogOnly || runnableOnly) {
+		catalog = openCodePickerCatalog(catalog)
+	}
 	envelope.WriteJSON(w, http.StatusOK, catalog)
+}
+
+// openCodePickerCatalog trims an OpenCode catalog to what task, project and
+// reviewer pickers use. A local catalog names its ACP session choices as
+// runnable; the rest is the native provider cache (thousands of models), which
+// ACP rejects and only Settings browses through catalogOnly=true. A credential
+// scope lists no runnable models and keeps every model. Only Settings reads
+// context windows, inputs and discovery metadata. The shared cache is not mutated.
+func openCodePickerCatalog(catalog ports.AgentModelCatalog) ports.AgentModelCatalog {
+	runnable := make(map[string]bool, len(catalog.RunnableModels))
+	for _, id := range catalog.RunnableModels {
+		runnable[id] = true
+	}
+	models := make([]ports.AgentModelInfo, 0, len(catalog.Models))
+	for _, model := range catalog.Models {
+		if len(runnable) > 0 && !runnable[model.ID] && !model.IsDefault {
+			continue
+		}
+		model.ContextWindow = 0
+		model.Inputs = nil
+		models = append(models, model)
+	}
+	catalog.Models = models
+	catalog.Metadata = nil
+	catalog.Providers = nil
+	catalog.BinaryVersion = ""
+	catalog.InputFingerprint = ""
+	return catalog
 }
 
 func (c *AgentsController) list(w http.ResponseWriter, r *http.Request) {
