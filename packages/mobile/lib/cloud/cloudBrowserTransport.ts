@@ -74,6 +74,13 @@ const HELLO = { t: "hello", w: 1280, h: 800, dpr: 1, quality: 60, maxInFlight: 0
  * page stayed white until Reload.
  */
 export const FRESH_FRAME_WAIT_MS = 1_000;
+/**
+ * When the host is asked again, from the navigation, while still no frame has
+ * come. One ask at a second could land before the new renderer painted, and
+ * the host then sent nothing: a first frame took 15-30 s (267's iOS run).
+ * Until the host captures a still on load (ao-control-plane #328).
+ */
+export const FRESH_FRAME_RETRY_MS = [FRESH_FRAME_WAIT_MS, 3_000, 6_000] as const;
 const KEY_CODES: Record<string, number> = {
 	Backspace: 8, Tab: 9, Enter: 13, Escape: 27, Space: 32, " ": 32,
 	PageUp: 33, PageDown: 34, End: 35, Home: 36, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Delete: 46,
@@ -200,7 +207,10 @@ export class CloudBrowserTransport implements BrowserTransport {
 	private everOpened = false;
 	// The quality the phone asked for: a fresh-frame nudge asks for it again.
 	private quality = HELLO.quality;
-	private freshFrameTimer: ReturnType<typeof setTimeout> | null = null;
+	private freshFrameTimers: Array<ReturnType<typeof setTimeout>> = [];
+	// Whether a frame has come since the page last moved; loading ending
+	// without one asks again.
+	private framedSinceNavigation = false;
 	private handlers: BrowserTransportHandlers = { onStatus() {}, onState() {}, onFrame() {} };
 	private tabs: HostTab[] = [];
 	private state = {
@@ -301,20 +311,20 @@ export class CloudBrowserTransport implements BrowserTransport {
 		this.drop();
 	}
 
-	// The page moved on: if no frame shows it within FRESH_FRAME_WAIT_MS, the
-	// host is asked to restart its screencast ("quality" does), once.
+	// The page moved on: while no frame shows it, the host is asked to restart
+	// its screencast ("quality" does) at each of FRESH_FRAME_RETRY_MS, then not
+	// again. A frame ends the asking.
 	private expectFreshFrame(): void {
 		this.clearFreshFrame();
 		const socket = this.socket;
-		this.freshFrameTimer = setTimeout(() => {
-			this.freshFrameTimer = null;
+		this.freshFrameTimers = FRESH_FRAME_RETRY_MS.map((ms) => setTimeout(() => {
 			if (this.socket === socket && socket?.readyState === OPEN) socket.send(JSON.stringify({ t: "quality", quality: this.quality }));
-		}, FRESH_FRAME_WAIT_MS);
+		}, ms));
 	}
 
 	private clearFreshFrame(): void {
-		if (this.freshFrameTimer) clearTimeout(this.freshFrameTimer);
-		this.freshFrameTimer = null;
+		for (const timer of this.freshFrameTimers) clearTimeout(timer);
+		this.freshFrameTimers = [];
 	}
 
 	private stopPinging(): void {
@@ -474,6 +484,7 @@ export class CloudBrowserTransport implements BrowserTransport {
 		// paces it to what reaches the phone.
 		if (socket.readyState === OPEN) socket.send(JSON.stringify({ t: "ack", seq: parsed.seq }));
 		this.clearFreshFrame();
+		this.framedSinceNavigation = true;
 		this.handlers.onFrame(parsed.frame);
 	}
 
@@ -491,11 +502,12 @@ export class CloudBrowserTransport implements BrowserTransport {
 				break;
 			case "url":
 				s.url = String(message.url ?? "");
+				this.framedSinceNavigation = false;
 				this.expectFreshFrame();
 				break;
 			case "loading":
 				s.loading = Boolean(message.on);
-				if (!s.loading) this.expectFreshFrame();
+				if (!s.loading && !this.framedSinceNavigation) this.expectFreshFrame();
 				break;
 			case "history": s.canGoBack = Boolean(message.back); s.canGoForward = Boolean(message.fwd); break;
 			case "viewport":
