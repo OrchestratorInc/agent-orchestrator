@@ -15,12 +15,13 @@ export const ARTIFACT_SNAPSHOT_HEIGHT = 360;
 /**
  * The shapes a snapshot is rendered in, each the shape of the cards that show it, so none is
  * cropped: 16:9 for the Artifacts page's cards, 5:4 for the chat's and the Summary's tiles, whose
- * HTML page is laid out 1000 by 800. A page's height is its layout height when the shape needs one
- * other than the live preview's own.
+ * HTML page is laid out 1000 by 800, and 16:10 for Quick Details, the live preview's own 1000 by
+ * 625. A page's height is its layout height when the shape needs one other than the live preview's own.
  */
 export const ARTIFACT_SNAPSHOT_SIZES = {
 	"16:9": { width: ARTIFACT_SNAPSHOT_WIDTH, height: ARTIFACT_SNAPSHOT_HEIGHT, pageHeight: undefined },
 	"5:4": { width: 640, height: 512, pageHeight: 800 },
+	"16:10": { width: 640, height: 400, pageHeight: undefined },
 } as const satisfies Record<string, { width: number; height: number; pageHeight: number | undefined }>;
 export type ArtifactSnapshotSize = keyof typeof ARTIFACT_SNAPSHOT_SIZES;
 /** The shape of a job that names none: the Artifacts page's, whose cache files predate the others. */
