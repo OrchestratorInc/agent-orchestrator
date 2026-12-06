@@ -459,10 +459,9 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 			y: Math.min(frame.height, Math.max(0, (clientY - rect.top - camera.y) / camera.zoom - frame.y)),
 		};
 	}, []);
-	const boardPoint = useCallback((clientX: number, clientY: number): Point | null => {
+	const boardPoint = useCallback((clientX: number, clientY: number, camera = cameraRef.current): Point | null => {
 		const rect = viewportRef.current?.getBoundingClientRect();
 		if (!rect) return null;
-		const camera = cameraRef.current;
 		return { x: (clientX - rect.left - camera.x) / camera.zoom, y: (clientY - rect.top - camera.y) / camera.zoom };
 	}, []);
 
@@ -658,7 +657,8 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 		if (current.area) {
 			if (!current.moved && Math.hypot(dx, dy) < DRAG_SLOP_PX) return;
 			current.moved = true;
-			const start = boardPoint(current.startX, current.startY);
+			// The start stays where it was pressed, even if the wheel pans mid-drag.
+			const start = boardPoint(current.startX, current.startY, current.camera);
 			const end = boardPoint(event.clientX, event.clientY);
 			if (start && end) setSketch({ x0: start.x, y0: start.y, x1: end.x, y1: end.y });
 			return;
