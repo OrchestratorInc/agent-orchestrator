@@ -35,7 +35,7 @@ jobs:
           cache: false
 
       - name: CLI E2E (native)
-        run: go test -tags e2e -v ./internal/cli/...
+        run: go test -tags e2e -v -run '^TestE2E_' ./internal/cli/...
 
   # Secondary hardening tier: prove that a freshly installed binary works on a
   # clean machine with no Go toolchain and no developer state. The Dockerfile

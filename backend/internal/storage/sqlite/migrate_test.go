@@ -57,6 +57,26 @@ func TestMigrateDefaultsSessionInterfaceToChat(t *testing.T) {
 	}
 }
 
+// TestMigrateUpgradesOldestSchemaToHead guards the end-to-end upgrade chain from
+// migration 0001 through the embedded head across all shipped migrations.
+func TestMigrateUpgradesOldestSchemaToHead(t *testing.T) {
+	db := openMigratedDatabaseCopy(t, 1)
+	if err := migrate(db); err != nil {
+		t.Fatalf("migrate from 0001 to head: %v", err)
+	}
+	want, err := expectedMigrationVersion()
+	if err != nil {
+		t.Fatalf("expected migration version: %v", err)
+	}
+	var got int64
+	if err := db.QueryRow(`SELECT COALESCE(MAX(version_id), 0) FROM goose_db_version WHERE is_applied = 1`).Scan(&got); err != nil {
+		t.Fatalf("read applied version: %v", err)
+	}
+	if got != want {
+		t.Fatalf("applied version = %d, want %d", got, want)
+	}
+}
+
 func TestMigrateUpdatesExistingSessionInterfaceDefaultToChat(t *testing.T) {
 	db := openMigratedDatabaseCopy(t, 103)
 
