@@ -924,7 +924,8 @@ describe("SessionsBoardView", () => {
 		expect(status?.querySelector(".rounded-full")).toBeNull();
 	});
 
-	it("paints a merged PR purple inside the Ready lane", () => {
+	// An older daemon leaves a merged PR in "ready"; it shows in Finished, purple.
+	it("paints an older daemon's merged Ready card purple, in Finished", () => {
 		const { container } = render(
 			<SessionCardView
 				externalLink={ExternalLink}
@@ -947,7 +948,7 @@ describe("SessionsBoardView", () => {
 			/>,
 		);
 
-		const status = container.querySelector('[data-kanban-column="ready"]');
+		const status = container.querySelector('[data-kanban-column="finished"]');
 		expect(status).toHaveClass("text-status-merged");
 		expect(status).not.toHaveClass("text-status-ready");
 	});

@@ -52,13 +52,16 @@ export function agentBlocked(session: Pick<DashboardSession, "status" | "display
  * The fallback only covers a daemon too old to send the field.
  */
 export function kanbanColumnOf(session: DashboardSession): KanbanColumn {
-	if (session.kanbanColumn) return session.kanbanColumn;
+	// needs_review is a lane an older daemon sent and the board no longer has:
+	// such a session is placed by its status, like one with no column.
+	if (session.kanbanColumn && session.kanbanColumn !== "needs_review") return session.kanbanColumn;
 	switch (attentionOf(session)) {
 		case "merge":
-		case "review":
 			return "ready";
 		case "pending":
 			return "validating";
+		// Failing CI or feedback someone has to act on, as desktop's fallback.
+		case "review":
 		case "respond":
 		case "action":
 			return "needs_attention";
