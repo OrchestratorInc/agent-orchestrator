@@ -67,6 +67,12 @@ describe("Always on <site>", () => {
 		expect(localApprovalCard(local).canAllowSite).toBe(true);
 		expect(cloudApprovalCard(cloud).canAllowSite).toBe(true);
 	});
+
+	it("a login request keeps its kind, takes no site rule, and shows the page's host", () => {
+		const login = localApprovalCard({ ...local, kind: "credential-request", site: "", url: "https://login.example/sign-in", category: "credential" });
+		expect(login).toMatchObject({ loginRequest: true, canAllowSite: false, site: "login.example" });
+		expect(localApprovalCard(local).loginRequest).toBeUndefined();
+	});
 });
 
 describe("cloud approvals", () => {

@@ -54,6 +54,12 @@ export type ApprovalCard = {
 	deciderName?: string;
 	/** "Always on this site" needs a known site. */
 	canAllowSite: boolean;
+	/**
+	 * The agent needs a login the vault does not have. It is answered on the
+	 * computer (save a login, or sign in in the Browser panel); this card can
+	 * only deny it, because the daemon refuses an allow for it.
+	 */
+	loginRequest?: boolean;
 };
 
 /** Longest agent-supplied text a card or banner shows. */
@@ -86,9 +92,13 @@ function siteHost(site: string): string {
 }
 
 export function localApprovalCard(a: LocalApproval): ApprovalCard {
-	const site = siteHost(a.site);
+	const loginRequest = a.kind === "credential-request";
+	// A login request has no site rule key; show the page's host instead.
+	const site = siteHost(a.site || (loginRequest ? a.url ?? "" : ""));
 	return {
 		id: a.id, sessionId: a.sessionId, summary: approvalCardText(a.action), site: approvalCardText(site),
-		reason: approvalCardText(a.reason), expiresAt: a.expiresAt, canDecide: true, canAllowSite: offersSiteRule(site, a.category),
+		reason: approvalCardText(a.reason), expiresAt: a.expiresAt, canDecide: true,
+		canAllowSite: !loginRequest && offersSiteRule(site, a.category),
+		...(loginRequest ? { loginRequest } : {}),
 	};
 }

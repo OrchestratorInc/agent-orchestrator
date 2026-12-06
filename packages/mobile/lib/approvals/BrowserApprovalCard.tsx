@@ -44,7 +44,7 @@ export function BrowserApprovalCard({ card, onDecide }: { card: ApprovalCard; on
 	const meta = [card.site, left].filter(Boolean).join(" · ");
 
 	return <View accessibilityRole="alert" style={s.card}>
-		<Text style={s.eyebrow}>Approval needed</Text>
+		<Text style={s.eyebrow}>{card.loginRequest ? "Login needed" : "Approval needed"}</Text>
 		<Text style={s.summary}>{card.summary}</Text>
 		{card.reason ? <Text style={s.reason}>{card.reason}</Text> : null}
 		{meta ? <Text style={s.meta}>{meta}</Text> : null}
@@ -54,10 +54,13 @@ export function BrowserApprovalCard({ card, onDecide }: { card: ApprovalCard; on
 				? <Text style={s.status}>Already decided</Text>
 				: <>
 					{phase === "failed" ? <Text style={s.error}>Couldn't send your answer. Try again.</Text> : null}
-					<View style={s.row}>
-						<Button title="Deny" variant="danger" disabled={phase === "sending"} onPress={() => void decide("deny")} style={s.grow} />
-						<Button title="Allow once" variant="primary" disabled={phase === "sending"} onPress={() => void decide("allow-once")} style={s.grow} />
-					</View>
+					{card.loginRequest ? <Text style={s.status}>Save a login or sign in from Orchestrator on your computer.</Text> : null}
+					{card.loginRequest
+						? <Button title="Deny" variant="danger" disabled={phase === "sending"} onPress={() => void decide("deny")} />
+						: <View style={s.row}>
+							<Button title="Deny" variant="danger" disabled={phase === "sending"} onPress={() => void decide("deny")} style={s.grow} />
+							<Button title="Allow once" variant="primary" disabled={phase === "sending"} onPress={() => void decide("allow-once")} style={s.grow} />
+						</View>}
 					{card.canAllowSite ? <Button title={`Always on ${card.site}`} variant="ghost" disabled={phase === "sending"} onPress={() => void decide("allow-site")} /> : null}
 				</>}
 	</View>;
