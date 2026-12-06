@@ -20,8 +20,7 @@ const (
 	// has to unblock: a draft; AO's own loops (its review pass scheduled,
 	// running, failed, cancelled, or asking for changes, or AO addressing
 	// feedback, fixing CI, or resolving conflicts); CI still running;
-	// unresolved review threads or a reviewer's changes request; or a clean
-	// PR stacked on another open PR, waiting for it to land.
+	// or unresolved review threads or a reviewer's changes request.
 	KanbanValidating KanbanColumn = "validating"
 	// KanbanNeedsAttention is an open PR with failing CI or merge conflicts
 	// that no AO loop is fixing ("Automatically fix CI failures", which covers
@@ -38,7 +37,8 @@ const (
 	// steps are a person's approval, where the repository still needs one,
 	// and the merge: CI finished green (or nothing checks it), no unresolved
 	// review threads, no changes requested, no merge conflicts, and no AO loop
-	// owns the next step.
+	// owns the next step. A clean PR stacked on another open PR is ready too
+	// and says Waiting on base PR: it merges once its parent lands.
 	KanbanReady KanbanColumn = "ready"
 	// KanbanFinished is a session whose PRs all merged or closed.
 	KanbanFinished KanbanColumn = "finished"
@@ -242,21 +242,22 @@ func mergeBlockedByPR(pr KanbanPRFacts) bool {
 // feedback, or it is fixing failing CI or merge conflicts. The lifecycle's
 // "Automatically fix CI failures" switch drives both of those last nudges; it
 // holds a conflicting PR stacked on an open parent until that parent lands. A
-// conflict the agent was told about and left stops being AO's to fix.
+// conflict the agent was told about and left stops being AO's to fix, failing
+// CI or not, and a person's approval overrides AO's settled feedback.
 func aoOwnsNextStep(session KanbanSessionFacts, pr KanbanPRFacts, now time.Time) bool {
 	if pr.ReviewRun.Running {
 		return true
 	}
-	if session.AutoInjectReview && pr.ReviewRun.ChangesRequested {
+	if session.AutoInjectReview && pr.ReviewRun.ChangesRequested && !externallyApproved(pr) {
 		return true
 	}
 	if !session.AutoInjectCI {
 		return false
 	}
-	if pr.CI == CIFailing {
-		return true
+	if pr.Mergeability == MergeConflicting && conflictLeftByAgent(pr, now) {
+		return false
 	}
-	return pr.Mergeability == MergeConflicting && !conflictLeftByAgent(pr, now)
+	return pr.CI == CIFailing || pr.Mergeability == MergeConflicting
 }
 
 // conflictLeftAfter is how long after AO told the agent about a conflict the
