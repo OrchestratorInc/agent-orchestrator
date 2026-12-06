@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CloudCpError } from "./cloud-cp/errors";
 import {
@@ -8,6 +9,7 @@ import {
 	cloudWorkerStartingWait,
 	cloudWorkerStartingWaits,
 	isCloudWorkerStarting,
+	isCloudWorkerTimeout,
 	MAX_STARTING_TIMEOUTS,
 	MAX_STARTING_WAIT_MS,
 	noteCloudWorkerStarting,
@@ -34,6 +36,17 @@ describe("isCloudWorkerStarting", () => {
 		expect(isCloudWorkerStarting(new CloudCpError("bad", { status: 400, code: "validation_error" }))).toBe(false);
 		expect(isCloudWorkerStarting(new CloudCpError("boom", { status: 500, code: "internal_error" }))).toBe(false);
 		expect(isCloudWorkerStarting(new Error("network"))).toBe(false);
+	});
+
+	it("tells a timeout from the control plane saying the worker is starting", () => {
+		expect(isCloudWorkerTimeout(new CloudCpError("gateway", { status: 504 }))).toBe(true);
+		expect(isCloudWorkerTimeout(new CloudCpError("timeout", { status: 502, code: "WORKER_TIMEOUT" }))).toBe(true);
+		expect(isCloudWorkerTimeout(new CloudCpError("queued", { status: 504, code: "TRANSPORT_TIMEOUT" }))).toBe(true);
+		expect(isCloudWorkerTimeout(starting())).toBe(false);
+		expect(isCloudWorkerTimeout(new CloudCpError("still starting", { status: 504, code: WORKER_STARTING_CODE }))).toBe(false);
+		expect(isCloudWorkerTimeout(new CloudCpError("absent", { status: 409, code: "WORKER_UNAVAILABLE" }))).toBe(false);
+		expect(isCloudWorkerTimeout(new CloudCpError("boom", { status: 500 }))).toBe(false);
+		expect(isCloudWorkerTimeout(new Error("network"))).toBe(false);
 	});
 });
 

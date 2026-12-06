@@ -4,12 +4,12 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -37,6 +37,49 @@ type usageLimitStore interface {
 	AutoResumeTurns(context.Context) ([]domain.ConversationTurn, error)
 	LatestAutoResumeTurn(context.Context, string) (domain.ConversationTurn, error)
 	AppendAutoResumeRetryUserMessage(context.Context, string, domain.SessionID, string, domain.ConversationMessage, string, string, time.Time) (bool, error)
+}
+
+type queueHoldStore interface {
+	ConversationQueueHeld(context.Context, string, time.Time) (bool, error)
+	ReleaseConversationQueue(context.Context, string) error
+	ReleaseConversationQueueHeldBy(ctx context.Context, conversationID, turnID string) error
+	ReleaseConversationQueueAfterTurn(ctx context.Context, conversationID, providerTurnID string) error
+	SettleRefusedBatchLead(ctx context.Context, turnID string, followers []string, errMessage string, now time.Time) error
+}
+
+func (c *Controller) queueHeld(ctx context.Context) (bool, error) {
+	store, ok := c.store.(queueHoldStore)
+	if !ok {
+		return false, nil
+	}
+	return store.ConversationQueueHeld(ctx, c.conversation.ID, c.now())
+}
+
+type failedTurnQueueHoldStore interface {
+	ConversationQueueHeldByFailedTurn(context.Context, string) (bool, error)
+}
+
+// queueHeldByFailedTurn reports, for a provider switch, whether the latest
+// settled turn failed. Only a completed turn releases queued work (see the
+// ChatEventTurnCompleted drain), so a failed turn holds the queue whoever
+// authored its prompt, while the stored hold queueHeld reads is only written when
+// a usage limit fails the user's own prompt. A limit on an automated one (a
+// review nudge) therefore left the switch refused while the desktop picker,
+// which applies this rule (queueHeldByFailure), offered it (#9794).
+func queueHeldByFailedTurn(ctx context.Context, store any, conversationID string) (bool, error) {
+	holds, ok := store.(failedTurnQueueHoldStore)
+	if !ok {
+		return false, nil
+	}
+	return holds.ConversationQueueHeldByFailedTurn(ctx, conversationID)
+}
+
+func releaseHeldQueue(ctx context.Context, store Store, conversationID string) error {
+	holds, ok := store.(queueHoldStore)
+	if !ok {
+		return nil
+	}
+	return holds.ReleaseConversationQueue(ctx, conversationID)
 }
 
 type usageLimitAccountReader interface {
@@ -141,10 +184,10 @@ func validateUsageLimitSession(record domain.SessionRecord) error {
 		return ErrNotChatMode
 	}
 	if record.IsTerminated || record.ProvisionState.WithDefault() != domain.SessionProvisionReady {
-		return fmt.Errorf("%w: this session is no longer ready", ErrUsageLimitAutoResumeInvalid)
+		return errors.Errorf("%w: this session is no longer ready", ErrUsageLimitAutoResumeInvalid)
 	}
 	if record.Activity.State == domain.ActivityBlocked || record.Activity.State == domain.ActivityWaitingInput {
-		return fmt.Errorf("%w: the agent needs input", ErrUsageLimitAutoResumeInvalid)
+		return errors.Errorf("%w: the agent needs input", ErrUsageLimitAutoResumeInvalid)
 	}
 	return nil
 }
@@ -218,7 +261,7 @@ func (s *Service) postponeUsageLimit(ctx context.Context, store usageLimitStore,
 
 func validateUsageLimitSource(ctx context.Context, turns Store, store usageLimitStore, source domain.ConversationTurn, sessionID domain.SessionID) error {
 	if source.State != domain.TurnStateFailed || source.RolledBackAt != nil || source.UsageLimit == nil || source.HandledBySessionID != sessionID {
-		return fmt.Errorf("%w: this turn is not an actionable usage-limit failure", ErrUsageLimitAutoResumeInvalid)
+		return errors.Errorf("%w: this turn is not an actionable usage-limit failure", ErrUsageLimitAutoResumeInvalid)
 	}
 	if source.UsageLimit.ResetsAt == nil {
 		return ErrUsageLimitResetUnknown
@@ -243,7 +286,7 @@ func validateUsageLimitRetry(ctx context.Context, turns Store, store usageLimitS
 	if _, retried, err := turns.RetryTurnIDForSource(ctx, source.ConversationID, source.ID); err != nil {
 		return err
 	} else if retried {
-		return fmt.Errorf("%w: this turn already has a retry", ErrUsageLimitAutoResumeInvalid)
+		return errors.Errorf("%w: this turn already has a retry", ErrUsageLimitAutoResumeInvalid)
 	}
 	latest, err := store.LatestAutoResumeTurn(ctx, source.ConversationID)
 	if err != nil {
@@ -253,7 +296,7 @@ func validateUsageLimitRetry(ctx context.Context, turns Store, store usageLimitS
 		if prompt.Origin == domain.MessageOriginAutomation && latest.State == domain.TurnStateRunning {
 			return ErrTurnRunning
 		}
-		return fmt.Errorf("%w: a newer turn superseded this prompt", ErrUsageLimitAutoResumeInvalid)
+		return errors.Errorf("%w: a newer turn superseded this prompt", ErrUsageLimitAutoResumeInvalid)
 	}
 	return nil
 }
@@ -288,21 +331,21 @@ func (c *Controller) retryUsageLimitTurn(ctx context.Context, turnID string) (do
 func (c *Controller) usageLimitEventContinuation(ctx context.Context, source domain.ConversationTurn) (domain.RetryPrompt, error) {
 	store, ok := c.store.(usageLimitStore)
 	if !ok || c.reviewID != "" {
-		return domain.RetryPrompt{}, fmt.Errorf("%w: %s", ErrTurnNotRetryable, source.ID)
+		return domain.RetryPrompt{}, errors.Errorf("%w: %s", ErrTurnNotRetryable, source.ID)
 	}
 	latest, err := store.LatestAutoResumeTurn(ctx, c.conversation.ID)
 	if err != nil {
 		return domain.RetryPrompt{}, err
 	}
 	if latest.ID != source.ID {
-		return domain.RetryPrompt{}, fmt.Errorf("%w: a newer turn superseded %s", ErrTurnNotRetryable, source.ID)
+		return domain.RetryPrompt{}, errors.Errorf("%w: a newer turn superseded %s", ErrTurnNotRetryable, source.ID)
 	}
 	if c.continuationReader == nil {
 		return domain.RetryPrompt{}, errors.New("prepare continuation: history reader is unavailable")
 	}
 	rows, err := c.continuationReader.LoadConversationSnapshot(ctx, c.conversation.ID)
 	if err != nil {
-		return domain.RetryPrompt{}, fmt.Errorf("read limited conversation: %w", err)
+		return domain.RetryPrompt{}, errors.Errorf("read limited conversation: %w", err)
 	}
 	var requests, seen []string
 	var blocks []ports.ChatContent
@@ -317,7 +360,7 @@ func (c *Controller) usageLimitEventContinuation(ctx context.Context, source dom
 		}
 		refused, err := c.store.RetryPrompt(ctx, c.conversation.ID, turn.ID)
 		if err != nil {
-			return domain.RetryPrompt{}, fmt.Errorf("read refused event %s: %w", turn.ID, err)
+			return domain.RetryPrompt{}, errors.Errorf("read refused event %s: %w", turn.ID, err)
 		}
 		if refused.Continuation && refused.Origin == domain.MessageOriginAutomation {
 			continue
@@ -337,7 +380,7 @@ func (c *Controller) usageLimitEventContinuation(ctx context.Context, source dom
 		if refused.DeliveryContentJSON != "" {
 			var content []ports.ChatContent
 			if err := json.Unmarshal([]byte(refused.DeliveryContentJSON), &content); err != nil {
-				return domain.RetryPrompt{}, fmt.Errorf("%w: attachments are not valid JSON", ErrRetryContentInvalid)
+				return domain.RetryPrompt{}, errors.Errorf("%w: attachments are not valid JSON", ErrRetryContentInvalid)
 			}
 			content = slices.DeleteFunc(content, func(block ports.ChatContent) bool { return block.Internal && block.Type == "text" })
 			blocks = append(content, blocks...)
@@ -353,7 +396,7 @@ func (c *Controller) usageLimitEventContinuation(ctx context.Context, source dom
 	}
 	content, err := json.Marshal(append(blocks, ports.ChatContent{Type: "text", Text: reminder, Internal: true}))
 	if err != nil {
-		return domain.RetryPrompt{}, fmt.Errorf("encode continuation: %w", err)
+		return domain.RetryPrompt{}, errors.Errorf("encode continuation: %w", err)
 	}
 	return domain.RetryPrompt{
 		Text: continuationPrompt, Continuation: true, Origin: domain.MessageOriginAutomation,

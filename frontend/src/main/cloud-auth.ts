@@ -18,7 +18,7 @@ import { isWebDistinctId, type CloudAccount, type CloudSignInContext } from "../
 // functions, so the static ES cycle is safe at module-init time.
 import { authCallbackReturnUrl, renderAuthCallbackPage } from "./auth-callback-page";
 import { revokeLocalSession } from "./cloud-auth-local";
-import { providerAuthFlow } from "./provider-auth-flow";
+import { providerAuthAvailable, providerAuthFlow } from "./provider-auth-flow";
 
 // persistLocalClaudeOAuthToken writes a captured Claude setup-token under the AO
 // data dir so local claude sessions can authenticate with the SAME credential
@@ -1064,6 +1064,9 @@ export function installCloudIPC(
     await onSignedOut().catch(() => undefined);
     notifyRenderers(null);
   });
+  ipcMain.handle("cloud:providerAuthAvailable", (_event, provider: unknown) =>
+    typeof provider === "string" && providerAuthAvailable(provider),
+  );
   ipcMain.handle("cloud:cancelProviderAuth", async () => {
     if (activeProviderAuthAbort) {
       activeProviderAuthAbort.abort();

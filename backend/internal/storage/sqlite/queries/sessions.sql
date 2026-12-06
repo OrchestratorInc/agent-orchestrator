@@ -23,7 +23,8 @@ INSERT INTO sessions (
     requested_output,
     created_at, updated_at, is_pinned, pinned_at, auto_inject_review, auto_inject_ci,
     provision_state, provision_error, is_task_preparation, automation_run_id, automation_launch_completed,
-    client_request_id, client_request_hash, import_source, display_name_explicit, role_agent
+    client_request_id, client_request_hash, import_source, display_name_explicit, role_agent,
+    bot_id, bot_repo_id, parent_session_id
 ) VALUES (
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
@@ -31,11 +32,11 @@ INSERT INTO sessions (
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-    ?, ?, ?, ?, ?, ?
+    ?, ?, ?, ?, ?, ?, ?, ?, ?
 );
 
 -- name: GetClientRequestSession :one
-SELECT id, client_request_hash, client_request_committed FROM sessions WHERE client_request_id = ?;
+SELECT id, client_request_hash, client_request_committed FROM sessions WHERE client_request_id = ? AND client_request_id <> '';
 
 -- name: CommitClientRequestSession :execrows
 UPDATE sessions SET client_request_committed = 1 WHERE id = ? AND client_request_id <> '';
@@ -311,7 +312,8 @@ SELECT id, project_id, num, issue_id, kind, harness,
     claude_activity_facts, codex_activity_facts,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
-    runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started
+    runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
+    bot_id, bot_repo_id, parent_session_id
 FROM sessions WHERE id = ?;
 
 -- name: GetSessionByAutomationRunID :one
@@ -333,7 +335,8 @@ SELECT id, project_id, num, issue_id, kind, harness,
     claude_activity_facts, codex_activity_facts,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
-    runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started
+    runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
+    bot_id, bot_repo_id, parent_session_id
 FROM sessions WHERE automation_run_id = ?;
 
 -- name: ListSessionsByProject :many
@@ -355,7 +358,8 @@ SELECT id, project_id, num, issue_id, kind, harness,
     claude_activity_facts, codex_activity_facts,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
-    runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started
+    runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
+    bot_id, bot_repo_id, parent_session_id
 FROM sessions WHERE project_id IS ? ORDER BY num;
 
 -- name: ListAllSessions :many
@@ -377,8 +381,36 @@ SELECT id, project_id, num, issue_id, kind, harness,
     claude_activity_facts, codex_activity_facts,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
-    runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started
+    runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
+    bot_id, bot_repo_id, parent_session_id
 FROM sessions ORDER BY project_id, num;
+
+-- name: ListSessionsByBot :many
+-- Every session one bot started, including its home session, oldest first.
+-- Hidden task-preparation rows are never a bot's.
+SELECT id, project_id, num, issue_id, kind, harness,
+    activity_state, activity_last_at, is_terminated, branch, workspace_path,
+    runtime_handle_id, agent_session_id, agent_session_id_launch_id, native_identity_observed_at, prompt,
+    created_at, updated_at, revision, display_name, display_name_explicit, first_signal_at, preview_url,
+    preview_revision, cleanup_generation, runtime_launch_id,
+    workspace_repo_path, terminate_on_pr_merge, diff_base_sha, diff_base_ref,
+    reviewer_harness, reviewer_agent_config, is_pinned, pinned_at,
+    session_mode, provider_conversation_id, controller_generation, browser_capability_verifier,
+    artifact_dir, session_output_type,
+    latest_user_prompt, latest_user_prompt_at, latest_interaction_at, latest_assistant_update, latest_assistant_update_at,
+    conversation_checkpoint_state, conversation_checkpoint_generation, conversation_checkpoint_native_id,
+    conversation_checkpoint_unsettled, conversation_checkpoint_turn_id, native_checkpoint_evidence,
+    native_transcript_path, auto_inject_review, auto_inject_ci, auto_review_enabled, model, effort, session_permissions,
+    requested_output,
+    provision_state, provision_error, provision_steps, branch_state, branch_naming, temporary_branch, is_task_preparation, automation_run_id, automation_launch_completed,
+    claude_activity_facts, codex_activity_facts,
+    hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
+    client_request_id, client_request_hash, client_request_committed,
+    runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
+    bot_id, bot_repo_id, parent_session_id
+FROM sessions
+WHERE bot_id = sqlc.arg(bot_id) AND is_task_preparation = 0
+ORDER BY created_at, id;
 
 -- name: ListPreviewSessions :many
 -- Live workers with only the columns the preview poller reads.

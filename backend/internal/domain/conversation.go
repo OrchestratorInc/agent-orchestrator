@@ -2,6 +2,7 @@ package domain
 
 import (
 	"errors"
+	"regexp"
 	"time"
 )
 
@@ -548,6 +549,13 @@ type ConversationPlan struct {
 type ConversationPlanStep struct {
 	Text   string         `json:"text"`
 	Status PlanStepStatus `json:"status"`
+	// Worked marks a step of a list that spans turns which this turn or run saw
+	// unfinished at some revision: it added the step, carried it in unfinished, or
+	// reopened it. A step it only carried along already done is the earlier turn's
+	// work, and a client leaves it to that turn's copy. Final copies cannot tell a
+	// reopened step from an untouched one, so the daemon records it as it sees the
+	// revisions.
+	Worked bool `json:"worked,omitempty"`
 }
 
 // ConversationSettings are the per-turn provider choices AO remembers.
@@ -602,6 +610,12 @@ type ConversationTurn struct {
 	// RetryOfTurnID is the failed source whose durable prompt created this turn.
 	// It remains present after rollback so the source cannot offer a dead action.
 	RetryOfTurnID string `json:"retryOfTurnId,omitempty"`
+	// ReleasedAfterSequence is the provider switch row this turn was released after:
+	// it waited in a held queue (a usage limit), so its prompt was recorded before
+	// that row, but it ran on the new agent. Zero for every other turn.
+	ReleasedAfterSequence int64 `json:"releasedAfterSequence,omitempty"`
+	// ReleasedRank is the turn's place in that released queue, 1 for the first to run.
+	ReleasedRank int64 `json:"releasedRank,omitempty"`
 	// HasRetryAttempt is a snapshot-only fact derived from every durable retry
 	// relation, including attempts outside the active provider branch.
 	HasRetryAttempt bool `json:"hasRetryAttempt,omitempty"`
@@ -701,6 +715,10 @@ type ConversationDiffFile struct {
 	Status string `json:"status"`
 	// OldPath is set only for a rename.
 	OldPath string `json:"oldPath,omitempty"`
+	// OutsideWorkspace marks an absolute path in neither the session worktree
+	// nor its artifact directory, such as an agent's own memory file. It is a
+	// real change the turn made, but not one the Files panel can open.
+	OutsideWorkspace bool `json:"outsideWorkspace,omitempty"`
 	// RolledBackAt is set when a rollback discarded this turn provider-side. The
 	// row survives because AO does not destroy durable facts, but the agent no
 	// longer remembers the exchange, so its messages and activities are left out
@@ -744,6 +762,20 @@ type RetryPrompt struct {
 	AuthoredByUser      bool
 	DeliveryContentJSON string
 	ActiveLineage       bool
+}
+
+// RelayHeader matches the "[via <name>]" header on text an access token or an
+// outside tool sent.
+var RelayHeader = regexp.MustCompile(`^\[via [^\]#\n]{1,60}?( #[^\]\n]*)?\]\s*`)
+
+// WithoutRelayHeader returns text without its RelayHeader.
+func WithoutRelayHeader(text string) string {
+	return text[len(RelayHeader.FindString(text)):]
+}
+
+// UserSentMessage reports whether a message is the user's own send rather than an agent's.
+func UserSentMessage(origin MessageOrigin, senderSessionID string, authoredByUser bool) bool {
+	return authoredByUser || (origin == MessageOriginHuman && senderSessionID == "")
 }
 
 // ConversationMessage is one readable block of text.

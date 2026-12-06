@@ -8,8 +8,9 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
+import { useEffect, useRef } from "react";
 import { agentLabel } from "../lib/agent-options";
-import type { CloudCpAgentAccount } from "../lib/cloud-cp";
+import { CloudCpError, type CloudCpAgentAccount, type CloudCpAgentAccountLimits } from "../lib/cloud-cp";
 import { useCloudCp } from "./useCloudCp";
 import { providerConnectionsQueryKey } from "./useProviderConnections";
 import { sessionInterfaceTransitionQueryKey } from "./useSessionInterfaceTransition";
@@ -24,6 +25,43 @@ export function useCloudAgentAccounts(enabled = true) {
 		enabled: ready && enabled,
 		staleTime: 30_000,
 		queryFn: async (): Promise<CloudCpAgentAccount[]> => (await client.listAgentAccounts()).agentAccounts,
+	});
+}
+
+/**
+ * Under the accounts' key, so anything that refreshes the accounts refreshes
+ * their limits too, and keyed by control plane and person: readings are one
+ * person's, so another sign-in never reads them.
+ */
+export const cloudAgentAccountLimitsQueryKey = (baseUrl: string, userId: string) =>
+	[...cloudAgentAccountsQueryKey, "limits", baseUrl, userId] as const;
+
+/** A control plane that keeps accounts but predates their limits answers without the route. */
+function limitsUnsupported(error: unknown): boolean {
+	return error instanceof CloudCpError && (error.status === 404 || error.status === 405 || error.status === 501);
+}
+
+/**
+ * Each Cloud account's latest plan-usage reading (GET /me/agent-accounts/limits),
+ * or null when the control plane does not report limits. Claude's arrives with
+ * the account's own sessions; Codex's can also be asked for, which
+ * useCloudAgentAccountActions().refreshLimits does.
+ */
+export function useCloudAgentAccountLimits(enabled = true) {
+	const { client, ready, baseUrl, userId } = useCloudCp(enabled);
+	return useQuery({
+		queryKey: cloudAgentAccountLimitsQueryKey(baseUrl, userId),
+		enabled: ready && enabled,
+		staleTime: 30_000,
+		refetchInterval: 60_000,
+		queryFn: async ({ signal }): Promise<CloudCpAgentAccountLimits[] | null> => {
+			try {
+				return (await client.listAgentAccountLimits(undefined, { signal })).agentAccountLimits;
+			} catch (error) {
+				if (limitsUnsupported(error)) return null;
+				throw error;
+			}
+		},
 	});
 }
 
@@ -57,14 +95,36 @@ export function isCloudSubscriptionAccount(account: Pick<CloudCpAgentAccount, "c
 }
 
 export function useCloudAgentAccountActions() {
-	const { client } = useCloudCp();
+	const { client, ready, baseUrl, userId } = useCloudCp();
 	const queryClient = useQueryClient();
+	const refreshIdentity = useRef<{ baseUrl: string; userId: string } | null>(null);
+	useEffect(() => {
+		refreshIdentity.current = ready ? { baseUrl, userId } : null;
+		return () => { refreshIdentity.current = null; };
+	}, [baseUrl, userId, ready]);
 	const refresh = () => Promise.all([
 		queryClient.invalidateQueries({ queryKey: cloudAgentAccountsQueryKey }),
 		queryClient.invalidateQueries({ queryKey: providerConnectionsQueryKey }),
 	]);
 	return {
 		refresh,
+		/** Asks for fresh readings where the vendor answers (Codex), then reloads the accounts. */
+		refreshLimits: async () => {
+			const identity = refreshIdentity.current;
+			if (!identity || identity.baseUrl !== baseUrl || identity.userId !== userId) return;
+			const key = cloudAgentAccountLimitsQueryKey(baseUrl, userId);
+			let readings: CloudCpAgentAccountLimits[] | null;
+			try {
+				readings = (await client.listAgentAccountLimits({ refresh: true })).agentAccountLimits;
+			} catch (error) {
+				if (!limitsUnsupported(error)) throw error;
+				readings = null;
+			}
+			// Sign-out clears these caches; an old request must not recreate them.
+			if (refreshIdentity.current !== identity) return;
+			queryClient.setQueryData(key, readings);
+			await queryClient.invalidateQueries({ queryKey: cloudAgentAccountsQueryKey, exact: true });
+		},
 		makeDefault: async (accountId: string) => {
 			await client.makeAgentAccountDefault(accountId);
 			await refresh();

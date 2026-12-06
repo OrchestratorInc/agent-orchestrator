@@ -30,10 +30,10 @@ describe("render-frame helpers", () => {
 		expect(clampRenderHeight(3)).toBe(80);
 	});
 
-	it("accepts only a relative artifact path with an artifact-files URL", () => {
+	it("accepts only a relative artifact path and a name, and keeps only those", () => {
 		const artifact = { path: "q3/Q3 (final).html", name: "Q3 (final).html", url: "/api/v1/sessions/p-1/artifact-files/q3/Q3%20%28final%29.html" };
 		const read = (fields: Record<string, unknown>) => readArtifactRef({ event: "artifact" as const, artifact: { ...artifact, ...fields } as never });
-		expect(read({})).toEqual(artifact);
+		expect(read({})).toEqual({ path: "q3/Q3 (final).html", name: "Q3 (final).html" });
 		for (const bad of [
 			{ path: "" },
 			{ path: "/etc/report.html" },
@@ -44,12 +44,6 @@ describe("render-frame helpers", () => {
 			{ path: "q3\\..\\report.html" },
 			{ path: 7 },
 			{ name: undefined },
-			{ url: "/api/v1/sessions/p-1/renders/r1" },
-			{ url: "/api/v1/sessions/p-1/artifact-files/" },
-			{ url: "https://evil.example/api/v1/sessions/p-1/artifact-files/x.html" },
-			{ url: "/api/v1/sessions/p-1/artifact-files/../../../config" },
-			{ url: "/api/v1/sessions/p-1/artifact-files/%2e%2e/renders/r1" },
-			{ url: "/api/v1/sessions/../artifact-files/x.html" },
 		]) {
 			expect(read(bad), JSON.stringify(bad)).toBeUndefined();
 		}
@@ -115,6 +109,26 @@ describe("render-frame helpers", () => {
 		expect(readRenderContentHeight({ method: "ui/notifications/size-changed", params: { height: 412 } })).toBeUndefined();
 		expect(readRenderLinkRequest({ jsonrpc: "2.0", id: 1, method: "ui/open-link", params: { url: "https://x.dev/a" } })).toBe("https://x.dev/a");
 		expect(readRenderLinkRequest({ jsonrpc: "2.0", id: 1, method: "ui/open-link", params: { url: "javascript:alert(1)" } })).toBeUndefined();
+		const link = (url: unknown) => readRenderLinkRequest({ jsonrpc: "2.0", method: "ui/open-link", params: { url } });
+		expect(link("HTTPS://Example.com/a b")).toBe("https://example.com/a%20b");
+		for (const url of [
+			" JavaScript:alert(1)",
+			"data:text/html,<script>alert(1)</script>",
+			"file:///etc/passwd",
+			"blob:https://example.com/0b6e7a3c",
+			"ao-app://shared-artifact?url=x",
+			"vscode://file/etc/passwd",
+			"ms-msdt:/id PCWDiagnostic",
+			"https://user:pass@evil.example/",
+			"https://github.com@evil.example/",
+			"/relative",
+			"//evil.example/",
+			"",
+			`https://example.com/${"a".repeat(9000)}`,
+			// Short as sent, over the limit once percent-encoded.
+			`https://example.com/${"é".repeat(3000)}`,
+			{ href: "https://example.com/" },
+		]) expect(link(url), String(url)).toBeUndefined();
 		const selection = (params: unknown) => readRenderSelection({ jsonrpc: "2.0", method: "ao/selection", params });
 		const box = { left: 1, top: 2, width: 3, height: 4 };
 		expect(selection({ text: "" })).toEqual({ text: "" });
@@ -167,14 +181,12 @@ describe("render-frame helpers", () => {
 		});
 	});
 
-	it("carries the wrapping choice in initial and live context for renders and artifacts", () => {
+	it("carries the wrapping choice in initial and live context", () => {
 		const theme = { appearance: "dark" as const, variables: {} };
-		for (const scrollable of [false, true]) {
-			const fragment = renderThemeFragment(theme, "inline", scrollable, true);
-			expect(JSON.parse(decodeURIComponent(fragment.slice("#ao-theme=".length)))).toMatchObject({ wrapContent: true });
-			expect(renderThemeMessage(theme, "fullscreen", scrollable, true).params.wrapContent).toBe(true);
-			expect(renderThemeMessage(theme, "inline", scrollable, false).params.wrapContent).toBe(false);
-		}
+		const fragment = renderThemeFragment(theme, "inline", true);
+		expect(JSON.parse(decodeURIComponent(fragment.slice("#ao-theme=".length)))).toMatchObject({ wrapContent: true });
+		expect(renderThemeMessage(theme, "fullscreen", true).params.wrapContent).toBe(true);
+		expect(renderThemeMessage(theme, "inline", false).params.wrapContent).toBe(false);
 	});
 });
 

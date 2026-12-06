@@ -21,6 +21,7 @@ import {
 	patchClaudeContextWindowProbe,
 	patchClaudeFoldedPromptSettlement,
 	patchClaudeHibernationCheck,
+	patchClaudeMcpServers,
 	patchClaudeBackgroundTasks,
 	patchClaudeCompactionStatus,
 	patchClaudeRetryDetails,
@@ -528,6 +529,105 @@ describe("patchClaudeBackgroundTasks output", () => {
 		execFileSync("mkfifo", [fifo]);
 		launch(h, { taskId: "fifo", toolUseId: "toolu_6", command: "make", file: fifo });
 		await expect(h.output("fifo")).rejects.toThrow("is gone");
+	});
+});
+
+describe("patchClaudeMcpServers", () => {
+	const marker = "connection.onRequest(GOAL_CONTROL_METHOD, { parse: parseGoalRequest }, (ctx) => agent.goal(ctx.params));";
+
+	it("returns Claude's sign-in page and reports the servers once it connects", async () => {
+		vi.useFakeTimers();
+		const adapterPath = join(temporaryDirectory(), "acp-agent.js");
+		writeFileSync(adapterPath, marker);
+		expect(patchClaudeMcpServers(adapterPath)).toBe(true);
+		expect(patchClaudeMcpServers(adapterPath)).toBe(false);
+		const handlers = new Map();
+		const connection = { onRequest: (method, parser, handler) => {
+			handlers.set(method, (ctx) => handler({ params: parser.parse(ctx.params) }));
+			return connection;
+		} };
+		let status = "needs-auth";
+		const query = {
+			mcpAuthenticate: vi.fn(async (server) => ({ requiresUserAction: true, authUrl: `https://auth.example/${server}` })),
+			mcpServerStatus: vi.fn(async () => [{ name: "tracker", status, scope: "user" }]),
+		};
+		const notifications = [];
+		const agent = {
+			sessions: { native: { query } },
+			client: { extNotification: async (method, params) => { notifications.push({ method, params }); } },
+		};
+		new Function("connection", "agent", "GOAL_CONTROL_METHOD", "parseGoalRequest", "RequestError", readFileSync(adapterPath, "utf8"))(
+			connection, agent, "goal", params => params, { invalidParams: (_, message) => new Error(message) },
+		);
+		const signIn = handlers.get("_ao/session/mcp_sign_in");
+		const servers = (...mcp_servers) => ({ method: "_ao/session/mcp_servers", params: { sessionId: "native", mcp_servers } });
+		const pending = servers({ name: "tracker", status: "pending" });
+		const timedOut = servers({ name: "tracker", status: "needs-auth", error: "The sign-in timed out. Start again.", failureReason: "signInFailed" });
+		await expect(signIn({ params: { sessionId: "native", server: "tracker" } })).resolves.toEqual({ authorizationUrl: "https://auth.example/tracker" });
+		await vi.advanceTimersByTimeAsync(1000);
+		expect(notifications).toEqual([pending]);
+		status = "connected";
+		await vi.advanceTimersByTimeAsync(1000);
+		expect(notifications).toEqual([pending, servers({ name: "tracker", status: "connected" })]);
+		query.mcpAuthenticate.mockResolvedValueOnce({ requiresUserAction: false });
+		await expect(signIn({ params: { sessionId: "native", server: "tracker" } })).resolves.toEqual({ authorizationUrl: "" });
+		expect(notifications).toHaveLength(3);
+		expect(notifications.at(-1)).toEqual(servers({ name: "tracker", status: "connected" }));
+		status = "needs-auth";
+		for (let attempt = 0; attempt < 2; attempt++) {
+			await signIn({ params: { sessionId: "native", server: "tracker" } });
+			await vi.advanceTimersByTimeAsync(600000);
+			expect(notifications.slice(-2)).toEqual([pending, timedOut]);
+		}
+		expect(notifications).toHaveLength(7);
+		await signIn({ params: { sessionId: "native", server: "tracker" } });
+		query.mcpServerStatus.mockRejectedValueOnce(new Error("query ended"));
+		await vi.advanceTimersByTimeAsync(1000);
+		expect(notifications.slice(-2)).toEqual([pending,
+			servers({ name: "tracker", status: "needs-auth", error: "Could not check the sign-in. Start again.", failureReason: "signInFailed" })]);
+		for (const sessionId of [undefined, "missing", "__proto__"]) {
+			await expect(signIn({ params: { sessionId, server: "tracker" } })).rejects.toThrow("Live Claude session unavailable.");
+		}
+		await expect(signIn({ params: { sessionId: "native" } })).rejects.toThrow("Name the server");
+		vi.useRealTimers();
+	});
+
+	it("turns a server off through Claude and reports the servers it now has", async () => {
+		const adapterPath = join(temporaryDirectory(), "acp-agent.js");
+		writeFileSync(adapterPath, marker);
+		patchClaudeMcpServers(adapterPath);
+		const handlers = new Map();
+		const connection = { onRequest: (method, parser, handler) => {
+			handlers.set(method, (ctx) => handler({ params: parser.parse(ctx.params) }));
+			return connection;
+		} };
+		const query = {
+			toggleMcpServer: vi.fn(async () => {}),
+			mcpServerStatus: vi.fn(async () => [{ name: "tracker", status: "disabled", scope: "user" }]),
+		};
+		const notifications = [];
+		const agent = {
+			sessions: { native: { query } },
+			client: { extNotification: async (method, params) => { notifications.push({ method, params }); } },
+		};
+		new Function("connection", "agent", "GOAL_CONTROL_METHOD", "parseGoalRequest", "RequestError", readFileSync(adapterPath, "utf8"))(
+			connection, agent, "goal", params => params, { invalidParams: (_, message) => new Error(message) },
+		);
+		const toggle = handlers.get("_ao/session/mcp_toggle");
+		await expect(toggle({ params: { sessionId: "native", server: "tracker", enabled: false } })).resolves.toEqual({});
+		expect(query.toggleMcpServer).toHaveBeenCalledWith("tracker", false);
+		expect(notifications).toEqual([{ method: "_ao/session/mcp_servers", params: { sessionId: "native", mcp_servers: [{ name: "tracker", status: "disabled" }] } }]);
+		query.mcpServerStatus.mockRejectedValueOnce(new Error("status unavailable"));
+		await expect(toggle({ params: { sessionId: "native", server: "tracker", enabled: true } })).resolves.toEqual({});
+		expect(notifications).toHaveLength(1);
+		await expect(toggle({ params: { sessionId: "native", server: "tracker", enabled: "no" } })).rejects.toThrow("Name the server");
+		await expect(toggle({ params: { sessionId: "missing", server: "tracker", enabled: true } })).rejects.toThrow("Live Claude session unavailable.");
+	});
+
+	it("fails packaging if the pinned extension registration changes", () => {
+		const adapterPath = join(temporaryDirectory(), "acp-agent.js");
+		writeFileSync(adapterPath, "connection.connect(stream);");
+		expect(() => patchClaudeMcpServers(adapterPath)).toThrow("MCP server patch");
 	});
 });
 

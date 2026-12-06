@@ -3,7 +3,6 @@ package session
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -24,6 +23,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -256,7 +256,7 @@ func (s *Service) WorkspaceWatchPaths(ctx context.Context, id domain.SessionID) 
 	seen := map[string]struct{}{filepath.Clean(rec.Metadata.WorkspacePath): {}}
 	rows, err := s.store.ListSessionWorktrees(ctx, id)
 	if err != nil {
-		return nil, fmt.Errorf("list workspace project rows: %w", err)
+		return nil, errors.Errorf("list workspace project rows: %w", err)
 	}
 	for _, row := range rows {
 		workspacePath := strings.TrimSpace(row.WorktreePath)
@@ -522,7 +522,7 @@ func (s *Service) UpdateWorkspaceFile(ctx context.Context, id domain.SessionID, 
 		return WorkspaceFileDetail{}, apierr.Conflict("WORKSPACE_FILE_STALE", "File changed while it was being edited", nil)
 	}
 	if err := os.WriteFile(fileName, []byte(input.Content), info.Mode().Perm()); err != nil {
-		return WorkspaceFileDetail{}, fmt.Errorf("write workspace file: %w", err)
+		return WorkspaceFileDetail{}, errors.Errorf("write workspace file: %w", err)
 	}
 	s.InvalidateWorkspaceCache(id)
 	return s.GetWorkspaceFile(ctx, id, input.Path, "")
@@ -688,7 +688,8 @@ var workspaceImageMediaTypes = map[string]string{
 // workspaceImageMediaType reports the image media type for a path, or "" when
 // the extension is not a previewable image.
 func workspaceImageMediaType(rel string) string {
-	return workspaceImageMediaTypes[strings.ToLower(path.Ext(rel))]
+	// The name keeps its spaces; only the extension lookup ignores them.
+	return workspaceImageMediaTypes[strings.ToLower(strings.TrimSpace(path.Ext(rel)))]
 }
 
 // workspaceImageDetailMediaType reports the media type the diff viewer should
@@ -744,7 +745,7 @@ func gitWorkspaceBlob(ctx context.Context, root, rev, rel string, limit int64) (
 func (s *Service) sessionWorkspaceRecord(ctx context.Context, id domain.SessionID) (domain.SessionRecord, error) {
 	rec, ok, err := s.store.GetSession(ctx, id)
 	if err != nil {
-		return domain.SessionRecord{}, fmt.Errorf("get %s: %w", id, err)
+		return domain.SessionRecord{}, errors.Errorf("get %s: %w", id, err)
 	}
 	if !ok {
 		return domain.SessionRecord{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
@@ -768,7 +769,7 @@ func (s *Service) sessionProject(ctx context.Context, rec domain.SessionRecord) 
 	}
 	project, ok, err := s.store.GetProject(ctx, string(rec.ProjectID))
 	if err != nil {
-		return domain.ProjectRecord{}, false, fmt.Errorf("get project %s: %w", rec.ProjectID, err)
+		return domain.ProjectRecord{}, false, errors.Errorf("get project %s: %w", rec.ProjectID, err)
 	}
 	return project, ok, nil
 }
@@ -799,7 +800,7 @@ func (s *Service) workspaceComparePRs(ctx context.Context, id domain.SessionID) 
 	}
 	prs, err := s.store.ListPRsBySession(ctx, id)
 	if err != nil {
-		return nil, fmt.Errorf("list PRs for compare base: %w", err)
+		return nil, errors.Errorf("list PRs for compare base: %w", err)
 	}
 	return prs, nil
 }
@@ -1036,7 +1037,7 @@ func gitRevision(ctx context.Context, root, rev string) (string, bool) {
 func (s *Service) listWorkspaceProjectFiles(ctx context.Context, rec domain.SessionRecord, project domain.ProjectRecord) (WorkspaceFiles, error) {
 	rows, err := s.store.ListSessionWorktrees(ctx, rec.ID)
 	if err != nil {
-		return WorkspaceFiles{}, fmt.Errorf("list workspace project rows: %w", err)
+		return WorkspaceFiles{}, errors.Errorf("list workspace project rows: %w", err)
 	}
 	if len(rows) == 0 {
 		prs, err := s.workspaceComparePRs(ctx, rec.ID)
@@ -1132,7 +1133,7 @@ func (s *Service) listWorkspaceProjectFiles(ctx context.Context, rec domain.Sess
 func (s *Service) resolveWorkspaceProjectFileTarget(ctx context.Context, rec domain.SessionRecord, project domain.ProjectRecord, rel string, withCompare bool) (workspaceFileTarget, error) {
 	rows, err := s.store.ListSessionWorktrees(ctx, rec.ID)
 	if err != nil {
-		return workspaceFileTarget{}, fmt.Errorf("list workspace project rows: %w", err)
+		return workspaceFileTarget{}, errors.Errorf("list workspace project rows: %w", err)
 	}
 	if len(rows) == 0 {
 		if !withCompare {
@@ -1282,7 +1283,7 @@ func (s *Service) resolveWorkspaceChanges(
 	}
 	entry, ok := v.(workspaceCacheEntry)
 	if !ok {
-		return workspaceCompareTarget{}, workspaceChangeSet{}, fmt.Errorf("resolveWorkspaceChanges: unexpected singleflight result type %T", v)
+		return workspaceCompareTarget{}, workspaceChangeSet{}, errors.Errorf("resolveWorkspaceChanges: unexpected singleflight result type %T", v)
 	}
 	return entry.compare, entry.changes, nil
 }
@@ -1579,14 +1580,25 @@ func scratchWorkspaceFiles(root string) ([]WorkspaceFileSummary, bool, error) {
 			truncated = true
 			return filepath.SkipAll
 		}
-		_, binary, _, err := readWorkspaceTextFile(fullPath, 8192)
+		content, binary, sniffTruncated, err := readWorkspaceTextFile(fullPath, 8192)
 		if err != nil {
 			return err
+		}
+		// Every scratch file is new, so its additions are its line count, the
+		// same figure GetWorkspaceFile reports when the file is opened. The
+		// sniff already holds a small file whole; only larger text is reread.
+		additions := 0
+		if !binary {
+			if sniffTruncated {
+				additions, _ = countUntrackedTextLines(rootResolved, rel)
+			} else {
+				additions = textLineCount(content)
+			}
 		}
 		files = append(files, WorkspaceFileSummary{
 			Path:      rel,
 			Status:    WorkspaceFileAdded,
-			Additions: 0,
+			Additions: additions,
 			Deletions: 0,
 			Size:      info.Size(),
 			Binary:    binary,
@@ -2185,7 +2197,7 @@ func gitCommitLogChanges(ctx context.Context, root, revRange string, maxCommits,
 func gitCommitLogChangesArgs(ctx context.Context, root string, revArgs []string, maxCommits, maxBytes int) ([]CommitSummary, map[string]commitChangeSet, map[string]map[string][2]int, bool, error) {
 	// Reading one commit past the cap tells a full list from a truncated one.
 	maxCount := "--max-count=" + strconv.Itoa(maxCommits+1)
-	statusArgs := append([]string{"log", maxCount, "--format=%x1e%H%x1f%s%x1f%an%x1f%aI", "--name-status", "--find-renames", "-z"}, revArgs...)
+	statusArgs := append([]string{"log", maxCount, "--encoding=UTF-8", "--format=%x1e%H%x1f%s%x1f%an%x1f%aI", "--name-status", "--find-renames", "-z"}, revArgs...)
 	numstatArgs := append([]string{"log", maxCount, "--format=%x1e%H", "--numstat", "--find-renames", "-z"}, revArgs...)
 	var statusOutput, numstatOutput string
 	var statusCapped, numstatCapped bool
@@ -2367,7 +2379,7 @@ func workspaceDiffStats(ctx context.Context, root string, revArgs ...string) (ma
 	for index < len(parts) && strings.HasPrefix(parts[index], ":") {
 		fields := strings.Fields(parts[index])
 		if len(fields) != 5 || index+1 >= len(parts) {
-			return nil, nil, nil, fmt.Errorf("invalid Git raw diff record")
+			return nil, nil, nil, errors.Errorf("invalid Git raw diff record")
 		}
 		code := fields[4]
 		oldPath := filepath.ToSlash(parts[index+1])
@@ -2376,7 +2388,7 @@ func workspaceDiffStats(ctx context.Context, root string, revArgs ...string) (ma
 		status := classifyNameStatus(code)
 		if status == WorkspaceFileRenamed {
 			if index >= len(parts) {
-				return nil, nil, nil, fmt.Errorf("invalid Git rename record")
+				return nil, nil, nil, errors.Errorf("invalid Git rename record")
 			}
 			newPath = filepath.ToSlash(parts[index])
 			index++
@@ -2656,11 +2668,13 @@ func cleanWorkspaceRelativePath(raw string) (string, error) {
 	if runtime.GOOS == "windows" {
 		normalized = strings.ReplaceAll(raw, "\\", "/")
 	}
+	// Spaces at either end are part of a real name (`notes.txt ` is not
+	// `notes.txt`), so they are only checked, never trimmed.
 	trimmed := strings.TrimSpace(normalized)
 	if trimmed == "" || path.IsAbs(trimmed) || filepath.IsAbs(raw) || filepath.VolumeName(raw) != "" {
 		return "", apierr.Invalid("INVALID_WORKSPACE_PATH", "workspace path must be relative", nil)
 	}
-	clean := path.Clean(trimmed)
+	clean := path.Clean(normalized)
 	if clean == "." || clean == ".." || strings.HasPrefix(clean, "../") {
 		return "", apierr.Invalid("INVALID_WORKSPACE_PATH", "path escapes session workspace", nil)
 	}
@@ -2784,7 +2798,7 @@ func gitWorkspaceOutputEnv(ctx context.Context, root string, env []string, args 
 		// on. Detect that single condition so the session read surface maps to
 		// a clean 404 (PROJECT_FOLDER_MISSING) instead of a raw 500.
 		if workspaceRepoUnavailable(root) {
-			return "", fmt.Errorf("git -C %s %s: %w", root, strings.Join(args, " "), ports.ErrWorkspaceRepoUnavailable)
+			return "", errors.Errorf("git -C %s %s: %w", root, strings.Join(args, " "), ports.ErrWorkspaceRepoUnavailable)
 		}
 		return "", classifyWorkspaceGitError(ctx, root, strings.Join(args, "\x00"), err, detail)
 	}
@@ -2823,7 +2837,7 @@ func gitWorkspaceOutputCapped(ctx context.Context, root string, limit int, args 
 	cmd.Stderr = stderr
 	if err := cmd.Run(); err != nil {
 		if workspaceRepoUnavailable(root) {
-			return "", false, fmt.Errorf("workspace git command: %w", ports.ErrWorkspaceRepoUnavailable)
+			return "", false, errors.Errorf("workspace git command: %w", ports.ErrWorkspaceRepoUnavailable)
 		}
 		return "", false, classifyWorkspaceGitError(ctx, root, strings.Join(args, "\x00"), err, strings.TrimSpace(stderr.buffer.String()))
 	}

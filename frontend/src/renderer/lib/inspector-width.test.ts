@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import {
 	INSPECTOR_SEPARATOR_RESERVE_PX,
