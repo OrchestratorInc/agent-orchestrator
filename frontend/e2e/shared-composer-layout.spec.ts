@@ -18,7 +18,7 @@ for (const width of [960, 390]) {
 	expect(d!.y).toBeGreaterThanOrEqual(n!.y);
 	expect(d!.y + d!.height).toBeLessThanOrEqual(n!.y + n!.height + 1);
 	await expect(page.getByLabel("Message the agent")).toHaveAttribute("contenteditable", "false");
-	await expect(page.getByLabel("Message the agent")).toHaveAttribute("aria-placeholder", "");
+	await expect(page.getByLabel("Message the agent")).toHaveAttribute("aria-description", "");
 	expect(await form.evaluate(el => getComputedStyle(el).borderTopLeftRadius)).toBe("0px");
 	await page.getByRole("button", { name: "Request turn" }).click();
 	await expect(notice.getByRole("status")).toContainText("You're number 1 in line");

@@ -45,7 +45,7 @@ jobs:
     runs-on: ubuntu-22.04-arm
     timeout-minutes: 30
     env:
-      # build-daemon.mjs bakes it in, so `ao remote-host link` signs in with the
+      # build-daemon.mjs bakes it in, so `ao login` signs in with the
       # desktop's WorkOS client.
       VITE_WORKOS_CLIENT_ID: ${{ vars.VITE_WORKOS_CLIENT_ID }}
     defaults:
@@ -103,7 +103,7 @@ jobs:
             echo "::error::ao version reports $actual, expected $expected" >&2
             exit 1
           fi
-          "$resources/daemon/ao" remote-host --help >/dev/null
+          "$resources/daemon/ao" hosts --help >/dev/null
           "$resources/acp-runtime/node/bin/node" --version
           "$resources/tmux/bin/tmux" -V
       # glibc 2.34, the package's floor. PR runs only: a slow mirror must not hold up a release.

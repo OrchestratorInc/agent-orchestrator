@@ -199,6 +199,21 @@ func (s *Store) ListProjects(ctx context.Context) ([]domain.ProjectRecord, error
 	return out, nil
 }
 
+// ListArchivedProjects returns archived projects ordered by id. A new
+// project's session prefix is checked against them too, because an archived
+// project's branches and worktrees still carry its prefix.
+func (s *Store) ListArchivedProjects(ctx context.Context) ([]domain.ProjectRecord, error) {
+	rows, err := s.qr.ListArchivedProjects(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list archived projects: %w", err)
+	}
+	out := make([]domain.ProjectRecord, 0, len(rows))
+	for _, p := range rows {
+		out = append(out, projectRowFromGen(p))
+	}
+	return out, nil
+}
+
 // UpdateProjectSettings atomically updates the user-facing display name and
 // config for an active project. It returns ok=false when the project is missing
 // or archived.
