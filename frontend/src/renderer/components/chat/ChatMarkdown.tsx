@@ -897,7 +897,7 @@ function InlineCode({ children, className, node }: { children?: ReactNode; class
 		</code>
 	);
 	// A file chip already draws the surface: its code is the name, in the chip's own colour.
-	if (insideFileChip) return <code {...positions} data-excerpt-kind="inline-code" className="font-mono text-inherit">{children}</code>;
+	if (insideFileChip) return <code {...positions} data-excerpt-kind="inline-code" className="font-mono text-inherit [overflow-wrap:anywhere]">{children}</code>;
 	if (insideLink) return code;
 	if (!file) {
 		if (!safeOrigin && openSession && text && /^[^\s/\\]+-\d+$/u.test(text)) return <InlineSessionReference id={text} node={node} fallback={code} />;

@@ -106,6 +106,8 @@ describe("ChatMarkdown", () => {
 		const code = screen.getByRole("link", { name: "cart.ts" }).querySelector("code")!;
 		expect(code).toHaveTextContent("cart.ts");
 		expect(code.className).not.toMatch(/bg-surface|text-markdown-code/);
+		// A long unbroken name still wraps inside the chip.
+		expect(code).toHaveClass("[overflow-wrap:anywhere]");
 	});
 
 	it("keeps a linked image in a file chip to one action", () => {
