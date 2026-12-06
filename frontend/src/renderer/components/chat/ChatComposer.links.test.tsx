@@ -4,6 +4,7 @@ import { $getRoot, $getSelection, $isRangeSelection, $isTextNode, CONTROLLED_TEX
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { writeChatComposerText } from "../../lib/chat-drafts";
+import { aoBridge } from "../../lib/bridge";
 import { useUiStore } from "../../stores/ui-store";
 import { lexicalEditorText, placeLexicalCaret, typeInLexicalEditor } from "../../test/lexical";
 import { AppBrowserLinkContext } from "../AppLink";
@@ -60,8 +61,11 @@ describe("composer inline links", () => {
 		});
 
 		const link = field.querySelector<HTMLAnchorElement>('a[data-composer-token="link"]')!;
+		const external = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
 		fireEvent.click(link);
-		expect(openBrowser).toHaveBeenCalledWith(url);
+		expect(external).toHaveBeenCalledWith(url);
+		expect(openBrowser).not.toHaveBeenCalled();
+		external.mockRestore();
 
 		act(() => field.focus());
 		await userEvent.keyboard("{Enter}");
@@ -82,8 +86,11 @@ describe("composer inline links", () => {
 			expect(link?.textContent).toContain("#42");
 		});
 
+		const external = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
 		fireEvent.click(field.querySelector<HTMLAnchorElement>('a[data-composer-token="link"]')!);
-		expect(openBrowser).toHaveBeenCalledWith(url);
+		expect(external).toHaveBeenCalledWith(url);
+		expect(openBrowser).not.toHaveBeenCalled();
+		external.mockRestore();
 
 		act(() => field.focus());
 		await userEvent.keyboard("{Enter}");
