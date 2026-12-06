@@ -15,6 +15,7 @@ describe("Antigravity authentication lifecycle", () => {
 	let finishUserInfo: (response: Response) => void;
 	let userInfo: Promise<Response>;
 	let browserUrl: Promise<string>;
+	let browserLaunch: Promise<void>;
 	let userInfoRequested: Promise<void>;
 
 	beforeEach(() => {
@@ -32,8 +33,9 @@ describe("Antigravity authentication lifecycle", () => {
 			},
 		});
 		vi.mocked(createServer).mockReturnValue(server as unknown as Server);
+		browserLaunch = Promise.resolve();
 		browserUrl = new Promise<string>((resolve) => {
-			vi.mocked(shell.openExternal).mockImplementationOnce(async (url) => { resolve(url); });
+			vi.mocked(shell.openExternal).mockImplementationOnce((url) => { resolve(url); return browserLaunch; });
 		});
 		userInfo = new Promise<Response>((resolve) => { finishUserInfo = resolve; });
 		fetchMock.mockResolvedValueOnce(Response.json({ access_token: "test-access", refresh_token: "test-refresh", expires_in: 3600 }));
@@ -62,6 +64,48 @@ describe("Antigravity authentication lifecycle", () => {
 		await userInfoRequested;
 		return response;
 	}
+
+	it("rejects immediately and closes the callback server when the browser cannot launch", async () => {
+		let failLaunch!: (error: Error) => void;
+		browserLaunch = new Promise<void>((_resolve, reject) => { failLaunch = reject; });
+		const login = providerAuthFlow("agy").authenticate("unused", cancellation.signal).catch((error: unknown) => error);
+		await browserUrl;
+		const failure = new Error("No application can open the authorize URL");
+		failLaunch(failure);
+		expect(await login).toMatchObject({ code: "AGY_SIGNIN_BROWSER_FAILED", cause: failure });
+		expect(server.close).toHaveBeenCalledTimes(1);
+		expect(fetchMock).not.toHaveBeenCalled();
+		cancellation.abort();
+		expect(server.close).toHaveBeenCalledTimes(1);
+	});
+
+	it("aborts an active exchange after browser launch failure and prevents late success", async () => {
+		let failLaunch!: (error: Error) => void;
+		browserLaunch = new Promise<void>((_resolve, reject) => { failLaunch = reject; });
+		const login = providerAuthFlow("agy").authenticate("unused", cancellation.signal).catch((error: unknown) => error);
+		const response = await callback();
+		failLaunch(new Error("Browser launch failed"));
+		expect(await login).toMatchObject({ code: "AGY_SIGNIN_BROWSER_FAILED" });
+		expect(fetchMock.mock.calls[1][1]?.signal?.aborted).toBe(true);
+		finishUserInfo(Response.json({ email: "person@example.com" }));
+		await response.ended;
+		expect(response.writeHead).toHaveBeenCalledWith(400, expect.any(Object));
+		expect(response.writeHead).not.toHaveBeenCalledWith(200, expect.any(Object));
+	});
+
+	it("ignores browser launch rejection after the login has already completed", async () => {
+		let failLaunch!: (error: Error) => void;
+		browserLaunch = new Promise<void>((_resolve, reject) => { failLaunch = reject; });
+		const login = providerAuthFlow("agy").authenticate("unused", cancellation.signal);
+		const response = await callback();
+		finishUserInfo(Response.json({ email: "person@example.com" }));
+		await login;
+		failLaunch(new Error("Late browser failure"));
+		await Promise.resolve();
+		expect(server.close).toHaveBeenCalledTimes(1);
+		expect(response.writeHead).toHaveBeenCalledWith(200, expect.any(Object));
+		expect(response.writeHead).not.toHaveBeenCalledWith(400, expect.any(Object));
+	});
 
 	it("bases stored expiry on token receipt before a slow user-info response", async () => {
 		const login = providerAuthFlow("agy").authenticate("unused", cancellation.signal);

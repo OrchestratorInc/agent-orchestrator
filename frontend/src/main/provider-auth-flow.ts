@@ -811,7 +811,14 @@ const agyAuthFlow: ProviderAuthFlow = {
 					return;
 				}
 				redirectUri = `http://127.0.0.1:${addr.port}/oauth-callback`;
-				void shell.openExternal(buildAgyAuthorizeUrl(redirectUri, codeChallenge, state));
+				void shell.openExternal(buildAgyAuthorizeUrl(redirectUri, codeChallenge, state)).catch((err: unknown) => {
+					if (finished) return;
+					finished = true;
+					exchange.abort();
+					cleanup();
+					server?.close();
+					reject(new AoError("AGY_SIGNIN_BROWSER_FAILED", "Could not open the browser for Google sign-in.", { cause: err }));
+				});
 			});
 
 			server.on("error", (err) => {
