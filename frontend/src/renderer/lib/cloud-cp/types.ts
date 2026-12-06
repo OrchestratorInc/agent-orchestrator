@@ -619,7 +619,7 @@ export type CloudCpUpdateComputeConnectionRequest = UpdateComputeConnectionInput
 export type CloudCpSessionCompute = SessionCompute;
 /** Whose failure a session's startup error was. */
 export type CloudCpSessionFailureOwner = SessionFailureOwner;
-import type { Project as CloudProjectSchema, ProjectConfig, ProjectAgentConfig, ProjectSettingsInput, ProjectRoleConfig, ProjectReviewer, ProjectEnvironment, ProjectIntakeStatus, ProjectTrackerIntake, Automation, AutomationRun, AutomationList, AutomationRunList, CreateAutomationInput, UpdateAutomationInput } from "../../../../../packages/cloud-client/src/types";
+import type { Project as CloudProjectSchema, ProjectConfig, ProjectAgentConfig, ProjectSettingsInput, ProjectRoleConfig, ProjectReviewer, ProjectEnvironment, ProjectIntakeStatus, ProjectTrackerIntake, Automation, AutomationRun, AutomationList, AutomationRunList, CreateAutomationInput, UpdateAutomationInput, ServiceKey, ServiceKeyLevel, ServiceKeyList, CreateServiceKeyInput, CreatedServiceKey } from "../../../../../packages/cloud-client/src/types";
 
 export type CloudCpProjectAgentConfig = ProjectAgentConfig;
 /** A project's environment variables; `value` only for an owner or admin (`editable`). */
@@ -634,6 +634,12 @@ export type CloudCpAutomationList = AutomationList;
 export type CloudCpAutomationRunList = AutomationRunList;
 export type CloudCpCreateAutomationRequest = CreateAutomationInput;
 export type CloudCpUpdateAutomationRequest = UpdateAutomationInput;
+/** An organization key a script, CI job or bot calls AO Cloud with. */
+export type CloudCpServiceKey = ServiceKey;
+export type CloudCpServiceKeyLevel = ServiceKeyLevel;
+export type CloudCpServiceKeyList = ServiceKeyList;
+export type CloudCpCreateServiceKeyRequest = CreateServiceKeyInput;
+export type CloudCpCreatedServiceKey = CreatedServiceKey;
 export type CloudCpProjectRoleConfig = ProjectRoleConfig;
 /**
  * Where a Coder project's orchestrator runs (config.orchestratorSandboxProvider):
