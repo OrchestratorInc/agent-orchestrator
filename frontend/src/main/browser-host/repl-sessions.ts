@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, realpathSync } from "node:fs";
+import { lstatSync, mkdirSync, realpathSync } from "node:fs";
 import { copyFile, lstat, mkdir, realpath, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { nativeImage } from "electron";
@@ -520,6 +520,141 @@ export async function resolveReplOutputPath(
     path: finalPath,
     ...(warning ? { warning } : {}),
   };
+}
+
+export async function resolveReplInputFilePath(
+  artifactDir: string | undefined,
+  rawPath: string,
+  source = "setInputFiles",
+): Promise<string> {
+  if (typeof rawPath !== "string" || rawPath.trim() === "" || rawPath.includes("\0")) {
+    throw browserError(
+      "INVALID_ARGUMENT",
+      `${source}: path must be a non-empty string`,
+    );
+  }
+  const rootTrimmed = typeof artifactDir === "string" ? artifactDir.trim() : "";
+  if (!rootTrimmed) {
+    throw browserError(
+      "INVALID_ARGUMENT",
+      `${source}: uploading files requires a session artifact directory`,
+    );
+  }
+
+  const resolvedRoot = path.resolve(rootTrimmed);
+  let realRoot: string;
+  try {
+    realRoot = await realpath(resolvedRoot);
+  } catch {
+    throw browserError(
+      "INVALID_ARGUMENT",
+      `${source}: session artifact directory does not exist`,
+    );
+  }
+
+  const normalizedPosix = rawPath.replace(/\\/g, "/");
+  if (normalizedPosix.endsWith("/")) {
+    throw browserError(
+      "INVALID_ARGUMENT",
+      `${source}: path "${rawPath}" must include a filename`,
+    );
+  }
+
+  let candidate: string;
+  const resolvedAbs = path.isAbsolute(rawPath) ? path.resolve(rawPath) : undefined;
+  if (resolvedAbs && isStrictlyInsideDir(resolvedRoot, resolvedAbs)) {
+    candidate = path.resolve(realRoot, path.relative(resolvedRoot, resolvedAbs));
+  } else if (resolvedAbs && isStrictlyInsideDir(realRoot, resolvedAbs)) {
+    candidate = resolvedAbs;
+  } else if (resolvedAbs) {
+    throw browserError(
+      "INVALID_ARGUMENT",
+      `${source}: path "${rawPath}" escapes the session artifact directory`,
+    );
+  } else {
+    candidate = path.resolve(realRoot, rawPath);
+    if (!isStrictlyInsideDir(realRoot, candidate)) {
+      throw browserError(
+        "INVALID_ARGUMENT",
+        `${source}: path "${rawPath}" escapes the session artifact directory`,
+      );
+    }
+  }
+
+  await assertSymlinkSafeTarget(realRoot, candidate, rawPath, source);
+  let realTarget: string;
+  try {
+    realTarget = await realpath(candidate);
+  } catch {
+    throw browserError(
+      "INVALID_ARGUMENT",
+      `${source}: file "${rawPath}" does not exist in the session artifact directory`,
+    );
+  }
+  if (!isStrictlyInsideDir(realRoot, realTarget)) {
+    throw browserError(
+      "INVALID_ARGUMENT",
+      `${source}: path "${rawPath}" escapes the session artifact directory via symlink`,
+    );
+  }
+  const targetStat = await lstat(realTarget);
+  if (!targetStat.isFile()) {
+    throw browserError(
+      "INVALID_ARGUMENT",
+      `${source}: path "${rawPath}" must refer to a regular file`,
+    );
+  }
+  return realTarget;
+}
+
+export function prepareStagedDownloadPath(
+  artifactDir: string,
+  guid: string,
+  suggestedFilename: string,
+): { stageDir: string; stagePath: string } {
+  const resolvedRoot = path.resolve(artifactDir);
+  mkdirSync(resolvedRoot, { recursive: true });
+  const realRoot = realpathSync(resolvedRoot);
+
+  const downloadsRoot = path.join(realRoot, ".downloads");
+  try {
+    const existing = lstatSync(downloadsRoot);
+    if (existing.isSymbolicLink() || !existing.isDirectory()) {
+      throw new Error(".downloads is not a real directory");
+    }
+  } catch (error) {
+    if (!isErrnoCode(error, "ENOENT")) throw error;
+    mkdirSync(downloadsRoot, { recursive: true });
+  }
+  const realDownloadsRoot = realpathSync(downloadsRoot);
+  if (!isStrictlyInsideDir(realRoot, realDownloadsRoot)) {
+    throw new Error(".downloads escapes the session artifact directory");
+  }
+
+  const rawStageDir = path.join(realDownloadsRoot, guid);
+  mkdirSync(rawStageDir, { recursive: true });
+  const stageStat = lstatSync(rawStageDir);
+  if (stageStat.isSymbolicLink() || !stageStat.isDirectory()) {
+    throw new Error("download staging directory is not a real directory");
+  }
+  const realStageDir = realpathSync(rawStageDir);
+  if (!isStrictlyInsideDir(realDownloadsRoot, realStageDir)) {
+    throw new Error("download staging directory escapes the session artifact directory");
+  }
+
+  const stagePath = path.join(realStageDir, suggestedFilename);
+  if (!isStrictlyInsideDir(realStageDir, stagePath)) {
+    throw new Error("download staging file escapes its staging directory");
+  }
+  try {
+    if (lstatSync(stagePath).isSymbolicLink()) {
+      throw new Error("download staging file is a symlink");
+    }
+  } catch (error) {
+    if (!isErrnoCode(error, "ENOENT")) throw error;
+  }
+
+  return { stageDir: realStageDir, stagePath };
 }
 
 export async function writeReplOutputFile(
@@ -1188,15 +1323,15 @@ export function createReplSessionManager(
           if (managed.disposed || !managed.downloadListeners.has(targetId)) {
             return false;
           }
-          // A listener left in the sandbox must not take over downloads the
-          // user starts later. Between runs, only a download that lands in an
-          // agent-opened tab right after a run (its last click) is claimed;
-          // everything else goes to the normal Downloads flow.
+          // Only claim downloads on agent-opened tabs (and popups opened from
+          // them). Borrowed user tabs always keep the normal Downloads approval
+          // flow both during a run and between runs.
+          if (entry.openedByAgent !== true) return false;
           if (!managed.activeRun) {
             const withinGrace =
               managed.lastRunEndedAt > 0 &&
               Date.now() - managed.lastRunEndedAt <= popupGraceMs;
-            if (!withinGrace || entry.openedByAgent !== true) return false;
+            if (!withinGrace) return false;
           }
           const artifactDir = currentArtifactDir();
           if (!artifactDir) return false;
@@ -1207,12 +1342,11 @@ export function createReplSessionManager(
           let stageDir: string;
           let stagePath: string;
           try {
-            const resolvedRoot = path.resolve(artifactDir);
-            mkdirSync(resolvedRoot, { recursive: true });
-            const realRoot = realpathSync(resolvedRoot);
-            stageDir = path.join(realRoot, ".downloads", guid);
-            mkdirSync(stageDir, { recursive: true });
-            stagePath = path.join(stageDir, suggestedFilename);
+            ({ stageDir, stagePath } = prepareStagedDownloadPath(
+              artifactDir,
+              guid,
+              suggestedFilename,
+            ));
             item.setSavePath(stagePath);
           } catch {
             return false;
@@ -1373,12 +1507,8 @@ export function createReplSessionManager(
         }
       : undefined;
 
-    const resolveInputFilePath = (rawPath: string): string => {
-      if (path.isAbsolute(rawPath)) return rawPath;
-      const artifactDir = currentArtifactDir();
-      if (!artifactDir) return rawPath;
-      return path.resolve(artifactDir, rawPath);
-    };
+    const resolveInputFilePath = (rawPath: string): Promise<string> =>
+      resolveReplInputFilePath(currentArtifactDir(), rawPath, "setInputFiles");
 
     const targetProvider: AgentBrowserTargetProvider = {
       listTargets: () =>

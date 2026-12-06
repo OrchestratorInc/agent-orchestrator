@@ -10423,17 +10423,40 @@ describe("browser view host REPL runner (action: run)", () => {
 			expect(downloadManager.list().downloads).toHaveLength(1);
 			expect(downloadManager.list().downloads[0]?.status).toBe("blocked");
 
-			// 2. While tab has an active REPL download listener, will-download is claimed (serialized BEFORE next RPC),
+			// 2. Borrowed user tab (views[0]) MUST NOT claim downloads even during an active run with a download listener.
+			const borrowedEv = { preventDefault: vi.fn() };
+			const borrowedItem = makeFakeDownloadItem("user-tab.txt", "https://files.example.test/user-tab.txt", "user-file");
+			triggerHook = () => {
+				mockElectronSession.emit("will-download", borrowedEv, borrowedItem, views[0]!.webContents);
+			};
+			const borrowedRes = (await host.execute("repl-dl", "run", {
+				_artifactDir: artifactDir,
+				code: `
+					let gotOnBorrowed = false;
+					page.on("download", () => { gotOnBorrowed = true; });
+					await page.evaluate("trigger-hook");
+					await sleep(20);
+					console.log(JSON.stringify({ gotOnBorrowed }));
+				`,
+			})) as { ok: boolean; output: string };
+			expect(borrowedRes.ok).toBe(true);
+			expect(borrowedRes.output).toContain('"gotOnBorrowed":false');
+			expect(borrowedEv.preventDefault).toHaveBeenCalledOnce();
+			expect(downloadManager.list().downloads).toHaveLength(2);
+
+			// 3. On an agent-opened tab with an active REPL download listener, will-download IS claimed,
 			//    staged under .downloads/<guid>/<name>, and saveAs enforces artifactDir confinement.
 			triggerHook = () => {
-				mockElectronSession.emit("will-download", claimedEv, claimedItem, views[0]!.webContents);
+				const agentWc = views.at(-1)!.webContents;
+				mockElectronSession.emit("will-download", claimedEv, claimedItem, agentWc);
 				claimedItem.complete();
 			};
 			const dlRes = (await host.execute("repl-dl", "run", {
 				_artifactDir: artifactDir,
 				code: `
-					const dlP = page.waitForEvent("download", { timeout: 5000 });
-					await page.evaluate("trigger-hook");
+					const agentPage = await openTab("https://files.example.test/agent");
+					const dlP = agentPage.waitForEvent("download", { timeout: 5000 });
+					await agentPage.evaluate("trigger-hook");
 					const dl = await dlP;
 					const stagedPath = await dl.path();
 					const fail = await dl.failure();
@@ -10460,8 +10483,8 @@ describe("browser view host REPL runner (action: run)", () => {
 
 			expect(dlRes.ok).toBe(true);
 			expect(claimedEv.preventDefault).not.toHaveBeenCalled();
-			// Blocked downloads list remained unchanged (still only the initial unclaimed download)
-			expect(downloadManager.list().downloads).toHaveLength(1);
+			// Blocked downloads list remained unchanged (still only the initial unclaimed + borrowed downloads)
+			expect(downloadManager.list().downloads).toHaveLength(2);
 			expect(dlRes.output).toContain("[WARN] Use ");
 			const dlOut = JSON.parse(
 				dlRes.logs.find((l) => l.level === "log" && l.text.startsWith("{"))!.text,
@@ -10480,24 +10503,25 @@ describe("browser view host REPL runner (action: run)", () => {
 			// Staged file was removed by download.delete()
 			expect(existsSync(String(dlOut.stagedPath))).toBe(false);
 
-			// 3. After waitForEvent unsubscribed, subsequent downloads block again.
+			// 4. After waitForEvent unsubscribed, subsequent downloads on the agent tab block again.
 			const afterEv = { preventDefault: vi.fn() };
 			const afterItem = makeFakeDownloadItem("again.txt", "https://files.example.test/again.txt", "blocked-again");
-			mockElectronSession.emit("will-download", afterEv, afterItem, views[0]!.webContents);
+			mockElectronSession.emit("will-download", afterEv, afterItem, views.at(-1)!.webContents);
 			expect(afterEv.preventDefault).toHaveBeenCalledOnce();
-			expect(downloadManager.list().downloads).toHaveLength(2);
+			expect(downloadManager.list().downloads).toHaveLength(3);
 
-			// 4. Electron-native popup (openWindow), crash (render-process-gone), and close (closeTab) events reach REPL listeners.
+			// 5. Electron-native popup (openWindow), crash (render-process-gone), and close (closeTab) events reach REPL listeners.
+			const agentTabView = views.at(-1)!;
 			triggerHook = () => {
-				views[0]!.openWindow("https://files.example.test/oauth", "oauthPopup");
-				views[0]!.emit("render-process-gone", { reason: "crashed" });
+				agentTabView.openWindow("https://files.example.test/oauth", "oauthPopup");
+				agentTabView.emit("render-process-gone", { reason: "crashed" });
 			};
 			const lifecycleRes = (await host.execute("repl-dl", "run", {
 				code: `
 					const events = [];
-					const popupP = page.waitForEvent("popup", { timeout: 5000 });
-					const crashP = page.waitForEvent("crash", { timeout: 5000 });
-					await page.evaluate("trigger-hook");
+					const popupP = agentPage.waitForEvent("popup", { timeout: 5000 });
+					const crashP = agentPage.waitForEvent("crash", { timeout: 5000 });
+					await agentPage.evaluate("trigger-hook");
 					const pop = await popupP;
 					await crashP;
 					events.push("popup:" + pop.url + ":" + pop.windowName);
@@ -10977,6 +11001,54 @@ describe("browser view host REPL runner (action: run)", () => {
 			expect(loadingPopup.webContents.close).not.toHaveBeenCalled();
 		} finally {
 			await host.dispose();
+		}
+	});
+
+	it("confines REPL upload input paths to artifactDir and rejects symlink escapes in .downloads staging", async () => {
+		const { mkdir, mkdtemp, readdir, realpath, rm, symlink, writeFile } = await import("node:fs/promises");
+		const os = await import("node:os");
+		const path = await import("node:path");
+		const { prepareStagedDownloadPath, resolveReplInputFilePath } = await import("./browser-host/repl-sessions");
+
+		const sandbox = await mkdtemp(path.join(os.tmpdir(), "ao-repl-sec-"));
+		const artifactDir = path.join(sandbox, "artifacts");
+		const outsideDir = path.join(sandbox, "outside");
+		try {
+			await mkdir(path.join(artifactDir, "nested"), { recursive: true });
+			await mkdir(outsideDir, { recursive: true });
+			const allowedFile = path.join(artifactDir, "nested", "upload.txt");
+			const secretFile = path.join(outsideDir, "secret.pem");
+			await writeFile(allowedFile, "hello-upload");
+			await writeFile(secretFile, "top-secret");
+			await symlink(secretFile, path.join(artifactDir, "escaped-link.pem"));
+			await symlink(outsideDir, path.join(artifactDir, "escaped-dir"));
+
+			// Allowed relative & absolute paths inside artifactDir resolve to canonical realpath.
+			const realAllowed = await realpath(allowedFile);
+			expect(await resolveReplInputFilePath(artifactDir, "nested/upload.txt")).toBe(realAllowed);
+			expect(await resolveReplInputFilePath(artifactDir, allowedFile)).toBe(realAllowed);
+
+			// Absolute paths outside artifactDir, ../.. traversal, symlinks, directories, and missing artifactDir all fail.
+			await expect(resolveReplInputFilePath(artifactDir, secretFile)).rejects.toThrow(/escapes the session artifact directory/);
+			await expect(resolveReplInputFilePath(artifactDir, "../outside/secret.pem")).rejects.toThrow(/escapes the session artifact directory/);
+			await expect(resolveReplInputFilePath(artifactDir, "escaped-link.pem")).rejects.toThrow(/escapes the session artifact directory via symlink/);
+			await expect(resolveReplInputFilePath(artifactDir, "escaped-dir/secret.pem")).rejects.toThrow(/escapes the session artifact directory via symlink/);
+			await expect(resolveReplInputFilePath(artifactDir, "nested")).rejects.toThrow(/directory/);
+			await expect(resolveReplInputFilePath(undefined, "nested/upload.txt")).rejects.toThrow(/requires a session artifact directory/);
+
+			// Harshit [P2]: pre-existing .downloads symlink pointing outside artifactDir is rejected before mkdir/write.
+			await symlink(outsideDir, path.join(artifactDir, ".downloads"));
+			expect(() => prepareStagedDownloadPath(artifactDir, "guid-1", "evil.txt")).toThrow(/\.downloads/);
+			expect(await readdir(outsideDir)).toEqual(["secret.pem"]);
+
+			// With a real .downloads directory, staging succeeds strictly inside realpath(artifactDir)/.downloads/<guid>.
+			await rm(path.join(artifactDir, ".downloads"));
+			const staged = prepareStagedDownloadPath(artifactDir, "guid-2", "ok.txt");
+			const realArtifacts = await realpath(artifactDir);
+			expect(staged.stageDir).toBe(path.join(realArtifacts, ".downloads", "guid-2"));
+			expect(staged.stagePath).toBe(path.join(realArtifacts, ".downloads", "guid-2", "ok.txt"));
+		} finally {
+			await rm(sandbox, { recursive: true, force: true });
 		}
 	});
 });
