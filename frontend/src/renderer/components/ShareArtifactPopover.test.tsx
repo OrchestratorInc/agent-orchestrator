@@ -125,11 +125,55 @@ describe("ShareArtifactButton on a cloud session's file", () => {
 		expect(await screen.findByRole("button", { name: "Published: report.html" })).toBeTruthy();
 	});
 
-	it("says what a published page left out of the files it uses", async () => {
+	it("says how many files a published page left out when the main process names none", async () => {
 		stub(inspection, links, { status: "published", replaced: false, share, pageFiles: { included: 2, skipped: 3, videos: 1, unsupported: false } });
 		const popover = await openPopover(cloudFile);
 		await within(popover).findByText("Published");
-		expect(popover.textContent).toContain("3 files this page uses weren't included, so the shared page won't show them. Videos can't be shared with a page yet.");
+		expect(popover.textContent).toContain("3 files this page uses weren't included, so the shared page won't show them.");
+		expect(within(popover).queryByRole("button", { name: /weren't included/ })).toBeNull();
+	});
+
+	it("names each file a published page left out and why, once opened", async () => {
+		stub(inspection, links, { status: "published", replaced: false, share, pageFiles: {
+			included: 2, skipped: 4, videos: 1, unsupported: false,
+			left: [{ reference: "clip.webm", reason: "video" }, { reference: "../shared/logo.svg", reason: "cloud_outdated" }, { reference: "gone.png", reason: "missing" }],
+		} });
+		const popover = await openPopover(cloudFile);
+		await within(popover).findByText("Published");
+		const toggle = within(popover).getByRole("button", { name: "4 files this page uses weren't included, so the shared page won't show them." });
+		expect(toggle.getAttribute("aria-expanded")).toBe("false");
+		expect(popover.textContent).not.toContain("../shared/logo.svg");
+		await userEvent.click(toggle);
+		expect(toggle.getAttribute("aria-expanded")).toBe("true");
+		const list = popover.querySelector(`[id="${toggle.getAttribute("aria-controls")}"]`) as HTMLElement;
+		const rows = within(list).getAllByRole("listitem").map((row) => row.textContent);
+		expect(rows).toEqual([
+			"clip.webmVideos not served",
+			"../shared/logo.svgNeeds a newer Orchestrator Cloud",
+			"gone.pngFile not found",
+			"and 1 more",
+		]);
+	});
+
+	it("names the files a published page included from outside its folder, once opened", async () => {
+		stub(inspection, links, { status: "published", replaced: false, share, pageFiles: {
+			included: 3, skipped: 0, videos: 0, unsupported: false, outside: { count: 2, files: ["shared/theme.css"] },
+		} });
+		const popover = await openPopover(cloudFile);
+		await within(popover).findByText("Published");
+		expect(popover.textContent).not.toContain("weren't included");
+		const toggle = within(popover).getByRole("button", { name: "2 files from outside this page's folder were included." });
+		expect(popover.querySelector("[data-share-outside-files]")).toBeTruthy();
+		await userEvent.click(toggle);
+		const list = popover.querySelector(`[id="${toggle.getAttribute("aria-controls")}"]`) as HTMLElement;
+		expect(within(list).getAllByRole("listitem").map((row) => row.textContent)).toEqual(["shared/theme.css", "and 1 more"]);
+	});
+
+	it("says a page too large to look in was published without its files", async () => {
+		stub(inspection, links, { status: "published", replaced: false, share, pageFiles: { included: 0, skipped: 0, videos: 0, unsupported: false, left: [], unscanned: true } });
+		const popover = await openPopover(cloudFile);
+		await within(popover).findByText("Published");
+		expect(popover.textContent).toContain("This page is over 32 MB, so the files it uses weren't looked for or included.");
 	});
 
 	it("says a page's images were not included when Orchestrator Cloud cannot share them yet", async () => {
@@ -1003,11 +1047,11 @@ describe("publish telemetry", () => {
 		expect(publishSpy).not.toHaveBeenCalled();
 	});
 
-	it("says videos are coming soon when the control plane refuses a playable one", async () => {
+	it("says Orchestrator Cloud is not serving videos when it refuses a playable one", async () => {
 		const video = { ...cloudFile, path: "docs/clip.mp4" };
 		stub({ ...inspection, name: "clip.mp4" }, links, { status: "unsupported", message: "Sharing videos is coming soon." });
 		const dialog = await openPopover(video, "clip.mp4");
-		expect(await within(dialog).findByText("Publishing videos is coming soon.")).toBeInTheDocument();
+		expect(await within(dialog).findByText("Orchestrator Cloud isn't serving videos right now.")).toBeInTheDocument();
 	});
 
 	it("says why a video format browsers cannot play is not published", async () => {
