@@ -509,3 +509,26 @@ func TestSendOnceDropsAConflictNudgeForAHeadThePRLeft(t *testing.T) {
 		t.Fatalf("the current head's conflict was not sent: %v", msg.msgs)
 	}
 }
+
+// Follow-ups that ran out on work since done do not count: a thread followed
+// up as often as AO will and then resolved does not make the board read
+// failing CI on the same head as given up on.
+func TestSweepPRFollowUpsForgetsFollowUpsOfWorkThatIsDone(t *testing.T) {
+	f := idleWithDeliveredThread(t)
+	for range domain.PRFollowUpLimit {
+		f.sweep(t)
+		f.now = f.now.Add(followUpAfter)
+	}
+	if !f.log().FollowUpsExhausted("pr1", "head-1") {
+		t.Fatal("setup: the thread's follow-ups did not run out")
+	}
+	f.st.comments["pr1"] = nil // resolved
+	pr := openPR("head-1")
+	pr.CI = domain.CIFailing
+	pr.CIObservedAt = f.now
+	f.st.prs["mer-1"] = []domain.PullRequest{pr}
+	f.sweep(t)
+	if f.log().FollowUpsExhausted("pr1", "head-1") {
+		t.Fatalf("the resolved thread still counts as given up on: %s", f.st.signatures["pr1"])
+	}
+}
