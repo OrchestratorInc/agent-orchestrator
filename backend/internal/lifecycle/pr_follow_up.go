@@ -51,14 +51,13 @@ type resumeTry struct {
 type followUpWork struct{ prURL, key, head string }
 
 // take counts a resume against the budget of each item, and returns the items
-// whose budget had already run out.
-func (c *followUpResumes) take(id domain.SessionID, work []followUpWork) []followUpWork {
+// it counted and those whose budget had already run out.
+func (c *followUpResumes) take(id domain.SessionID, work []followUpWork) (charged, spent []followUpWork) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.tries == nil {
 		c.tries = map[resumeTry]int{}
 	}
-	var spent []followUpWork
 	for _, w := range work {
 		try := resumeTry{id: id, key: w.key, head: w.head}
 		if c.tries[try] >= followUpResumeAttempts {
@@ -66,9 +65,27 @@ func (c *followUpResumes) take(id domain.SessionID, work []followUpWork) []follo
 			continue
 		}
 		c.tries[try]++
+		charged = append(charged, w)
 	}
-	return spent
+	return charged, spent
 }
+
+// refund gives back a resume take counted for work that was not started.
+func (c *followUpResumes) refund(id domain.SessionID, charged []followUpWork) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, w := range charged {
+		try := resumeTry{id: id, key: w.key, head: w.head}
+		if c.tries[try] > 0 {
+			c.tries[try]--
+		}
+	}
+}
+
+// ErrResumeRefused marks a resume the session refused without starting
+// anything (another operation holds the session, a move is pending): the
+// sweep does not count it against the work's budget, and tries again later.
+var ErrResumeRefused = errors.New("lifecycle: resume refused, nothing started")
 
 // forget drops the resume counts of the items drop matches: their work
 // cleared, so work that comes back gets a fresh budget.
@@ -245,13 +262,18 @@ func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord,
 		// any has one left; an item whose budget ran out means the agent does
 		// not stay up for it, so a person has to look: recorded as follow-ups
 		// that ran out, which puts the card in Needs attention.
-		spent := m.followUpResumes.take(rec.ID, work)
+		charged, spent := m.followUpResumes.take(rec.ID, work)
 		var errs []error
 		if len(spent) > 0 {
 			errs = append(errs, m.exhaustFollowUps(ctx, spent))
 		}
-		if len(spent) < len(work) {
-			errs = append(errs, resume(ctx, rec.ID))
+		if len(charged) > 0 {
+			err := resume(ctx, rec.ID)
+			if errors.Is(err, ErrResumeRefused) {
+				m.followUpResumes.refund(rec.ID, charged)
+				err = nil
+			}
+			errs = append(errs, err)
 		}
 		return errors.Join(errs...)
 	}
