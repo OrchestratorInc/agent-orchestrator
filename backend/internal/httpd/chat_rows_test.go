@@ -229,12 +229,16 @@ func (f *chatRowsTestFeed) Subscribe(fn func(cdc.Event)) func() {
 }
 
 func (f *chatRowsTestFeed) publish(session domain.SessionID, conversation bool) int64 {
-	f.mu.Lock()
-	f.seq++
 	payload := fmt.Sprintf(`{"id":%q,"activity":"active"}`, session)
 	if conversation {
 		payload = fmt.Sprintf(`{"id":%q,"sessionId":%q,"conversationId":"conv"}`, session, session)
 	}
+	return f.publishPayload(session, payload)
+}
+
+func (f *chatRowsTestFeed) publishPayload(session domain.SessionID, payload string) int64 {
+	f.mu.Lock()
+	f.seq++
 	e := cdc.Event{Seq: f.seq, ProjectID: "p", SessionID: string(session), Type: cdc.EventSessionUpdated, Payload: json.RawMessage(payload)}
 	subs := slices.Clone(f.subs)
 	f.mu.Unlock()
@@ -710,5 +714,26 @@ func TestChatRowsReadyFrameTakesTheCursorFramesPlace(t *testing.T) {
 	defer stop()
 	if ready := nextChatRowsFrame(t, frames); ready.event != "chat_rows_ready" || ready.id != 0 {
 		t.Fatalf("first frame on resume %q id %d, want chat_rows_ready without an id", ready.event, ready.id)
+	}
+}
+
+// A reviewer chat's notices ride on the reviewed session with a reviewId. They
+// speak for the reviewer's conversation, so following the reviewed chat must
+// neither swallow them nor read the followed chat for them.
+func TestChatRowsLeaveReviewerNoticesAlone(t *testing.T) {
+	feed := &chatRowsTestFeed{}
+	ts := chatRowsServer(feed, newChatRowsModel())
+	defer ts.Close()
+	frames, stop := openChatRowsStream(t, ts, "after=latest&chatRows=1&chatSessions=chat-1")
+	defer stop()
+	if ready := nextChatRowsFrame(t, frames); ready.event != "chat_rows_ready" {
+		t.Fatalf("first frame %q, want chat_rows_ready", ready.event)
+	}
+	if sync := nextChatRowsFrame(t, frames); sync.event != "chat_rows" {
+		t.Fatalf("second frame %q, want the chat's sync", sync.event)
+	}
+	seq := feed.publishPayload("chat-1", `{"id":"chat-1","sessionId":"chat-1","reviewId":"review-1","conversationId":"reviewer-conv"}`)
+	if got := nextChatRowsFrame(t, frames); got.event != "session_updated" || got.id != seq {
+		t.Fatalf("got %s id %d, want the reviewer notice %d passed through", got.event, got.id, seq)
 	}
 }

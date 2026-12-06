@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"hash/fnv"
 	"net/http"
@@ -15,6 +14,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 )
 
@@ -231,17 +231,24 @@ func (p *chatRowsPusher) ready() chatRowsReady {
 // observe reports whether the stream should leave e out. Any change to a
 // followed session may change its page (rows, turns, controller), so it marks
 // the chat; a notice that names the conversation exists only to make a client
-// re-read the chat, so the frame replaces it.
+// re-read the chat, so the frame replaces it. A reviewer chat's notices ride
+// on the reviewed session with a reviewId: they speak for the reviewer's
+// conversation, not the followed chat, so they pass through untouched.
 func (p *chatRowsPusher) observe(e cdc.Event) bool {
 	chat, ok := p.chats[domain.SessionID(e.SessionID)]
 	if !ok || chat.failed || e.SessionID == "" {
 		return false
 	}
-	p.dirty[domain.SessionID(e.SessionID)] = true
 	var payload struct {
 		ConversationID *string `json:"conversationId"`
+		ReviewID       *string `json:"reviewId"`
 	}
-	if e.Type != cdc.EventSessionUpdated || json.Unmarshal(e.Payload, &payload) != nil || payload.ConversationID == nil {
+	decoded := e.Type == cdc.EventSessionUpdated && json.Unmarshal(e.Payload, &payload) == nil
+	if decoded && payload.ReviewID != nil {
+		return false
+	}
+	p.dirty[domain.SessionID(e.SessionID)] = true
+	if !decoded || payload.ConversationID == nil {
 		return false
 	}
 	p.covered = max(p.covered, e.Seq)
