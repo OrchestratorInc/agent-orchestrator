@@ -68,9 +68,11 @@ import { ComposerMenuRow } from "./TurnSettingsBar";
 import { Button, GHOST_PILL_CLASS } from "../ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { formatCapturedFileReferences, type ChatFileReference } from "../../../shared/chat-file-reference";
+import { DAEMON_FAILURE_CODES } from "../../../shared/daemon-status";
 import { chatDraftAnnotations, writeChatFileReferences } from "../../lib/chat-drafts";
 import { ChatAnnotationSummary } from "./ChatAnnotationSummary";
-import { UnsentMessageStrip } from "./UnsentMessageStrip";
+import { UnsentMessageStrip, type UnsentReason } from "./UnsentMessageStrip";
+import { HOST_UNREACHABLE_CODES } from "../../lib/hosts";
 import { cn } from "../../lib/utils";
 import { useUiStore } from "../../stores/ui-store";
 import { apiErrorCode, apiErrorMessage, getApiBaseUrl } from "../../lib/api-client";
@@ -159,6 +161,20 @@ import { EASE_OUT, MOTION_S } from "@/lib/motion";
 const MODEL_COMMAND = "model";
 
 const DEFINITIVE_SEND_REJECTIONS = new Set<string>(SEND_REJECTION_CODES);
+// The app's own answer when its daemon check fails: Orchestrator was never asked.
+const DAEMON_DOWN_CODES = new Set<string>(DAEMON_FAILURE_CODES);
+
+/**
+ * Why an unconfirmed send was not confirmed, for the strip (#9795). Orchestrator
+ * timing out its own read or write is busy; the app failing to reach it, here or
+ * on a remote host, is no answer; any other code is Orchestrator's answer.
+ */
+function unsentReasonFor(error: unknown): UnsentReason {
+	const code = apiErrorCode(error);
+	if (code === "SERVICE_UNAVAILABLE") return "busy";
+	if (!code || DAEMON_DOWN_CODES.has(code) || HOST_UNREACHABLE_CODES.has(code)) return "noAnswer";
+	return "failed";
+}
 
 // Native image blocks are persisted with the chat turn and sent to the provider.
 // Larger attachments still reach the agent through their staged workspace paths.
@@ -658,6 +674,13 @@ export const ChatComposer = memo(function ChatComposer({
 	const [sendError, setSendError] = useState<{ message: string; code: ComposerErrorCode } | null>(null);
 	const [steerOutcomeNotice, setSteerOutcomeNotice] = useState<string | null>(null);
 	const [deliveryRecoveryNotice, setDeliveryRecoveryNotice] = useState<string | null>(null);
+	// Why each unconfirmed send failed, by delivery id, for the strip: a send that
+	// waits for the strip's slot keeps its reason until it is shown. Known only for
+	// failures this window saw.
+	const [unsentReasons, setUnsentReasons] = useState<Record<string, UnsentReason>>({});
+	// The surface's error line for the last send that parked: the strip says why, so
+	// the line under the box does not say it again in other words.
+	const [parkedSendError, setParkedSendError] = useState<string | null>(null);
 	const [deliveryUncertain, setDeliveryUncertain] = useState(
 		() =>
 			draftScope !== undefined &&
@@ -2464,6 +2487,7 @@ export const ChatComposer = memo(function ChatComposer({
     }
 			}
 			acceptAndClearDurableDelivery(delivery, mutationToken);
+			setParkedSendError(null);
 			settleCanvasComments(true);
 			mutationFinished = true;
 			submitAccepted.current = true;
@@ -2511,6 +2535,11 @@ export const ChatComposer = memo(function ChatComposer({
 				return;
 			}
 			console.warn("[chat] send got no answer", { sessionId: draftScope.sessionId, code: apiErrorCode(error) ?? (error instanceof Error ? error.name : "unknown"), retry: prepared.recovered });
+			// None of the reasons proves the message did not arrive, which the strip's
+			// wording respects.
+			const reason = unsentReasonFor(error);
+			setUnsentReasons((reasons) => ({ ...reasons, [delivery.clientMessageId]: reason }));
+			setParkedSendError(parks ? apiErrorMessage(error) : null);
 			if (parks) {
 				if (prepared.recovered) setSendError({ message: "chat.draft.unsentRetryFailed", code: "UNSENT_RETRY_FAILED" });
 				return;
@@ -2813,7 +2842,7 @@ export const ChatComposer = memo(function ChatComposer({
 		sendError?.message ??
 		(fileAttachments.attachments.some((file) => !file.data && !file.stagedPath && !file.file)
 			? "chat.draft.filesUnavailable" : null) ??
-		commandError;
+		(commandError === parkedSendError ? undefined : commandError);
 	// The strip shows the unsent message, the same message while its retry runs, or a short undo after a discard.
 	const retryingDelivery = retryingUnsent && durableDelivery?.clientMessageId === retryingUnsent ? durableDelivery : undefined;
 	const stripDelivery = unsent ?? retryingDelivery;
@@ -2822,6 +2851,7 @@ export const ChatComposer = memo(function ChatComposer({
 			text={stripDelivery.draft.text}
 			attachmentCount={stripDelivery.draft.attachments.length}
 			sending={!unsent}
+			reason={unsentReasons[stripDelivery.clientMessageId]}
 			retryDisabled={Boolean(busy || disabled || typingLocked || sendBlockedReason || durableDelivery || submitting || composerMutation.pending)}
 			onRetry={retryUnsent}
 			onDiscard={discardUnsent}

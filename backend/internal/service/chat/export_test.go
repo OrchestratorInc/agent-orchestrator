@@ -1,6 +1,9 @@
 package chat
 
-import "time"
+import (
+	"context"
+	"time"
+)
 
 // SetNativeHistoryLoadAttemptLimit shortens the per-attempt provider load bound
 // for tests and returns a restore function.
@@ -44,3 +47,25 @@ var (
 	ContinuedRequest = continuedRequest
 	HasAttachments   = hasAttachments
 )
+
+// FileSnapshotCooldown is how long turn snapshots pause after one runs out of time.
+const FileSnapshotCooldown = fileSnapshotCooldown
+
+// SetFileSnapshotBudget shortens the per-turn snapshot budget for tests and
+// returns a restore function.
+func SetFileSnapshotBudget(budget time.Duration) (restore func()) {
+	previous := fileSnapshotBudget
+	fileSnapshotBudget = budget
+	return func() { fileSnapshotBudget = previous }
+}
+
+// SetFileSnapshotCapture replaces the git snapshot capture for tests and returns
+// a restore function.
+func SetFileSnapshotCapture(capture func(ctx context.Context, dir string, refs ...string) error) (restore func()) {
+	previous := captureFileSnapshot
+	captureFileSnapshot = capture
+	return func() { captureFileSnapshot = previous }
+}
+
+// SlowDispatchAttrs exposes what a slow dispatch logs, nil under the threshold.
+var SlowDispatchAttrs = slowDispatchAttrs
