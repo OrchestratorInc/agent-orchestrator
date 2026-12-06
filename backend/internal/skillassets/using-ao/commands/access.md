@@ -25,7 +25,7 @@ A grant is a level, optionally limited to project ids, with an expiry.
 | Level | Allows |
 |---|---|
 | `read` | Look at sessions, projects, automations, accounts and settings |
-| `operate` | `read`, and run work: start, message, steer and stop sessions, answer their questions and approvals, merge PRs, run reviews, add a project, create and edit automations |
+| `operate` | `read`, and run work: start, message, steer and stop sessions, answer their questions and approvals, merge PRs, run reviews, add a project, create and edit automations, run an automation now |
 | `manage` | `operate`, and change setup or delete: project settings, removing projects, deleting automations, settings, accounts, deleting sessions |
 
 ## What you may run: ao actions

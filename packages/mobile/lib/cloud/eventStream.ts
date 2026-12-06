@@ -1,7 +1,7 @@
 import { takeSseFrames } from "../chat/sse";
 import type { CloudClient } from "./client";
 import { CloudError } from "./errors";
-import type { CloudClientEvent } from "./types";
+import type { CloudClientEvent, CloudSessionLive } from "./types";
 
 // A cloud session's chat as its events are committed, over the session's
 // event stream (GET …/sessions/{id}/events), as the desktop reads it
@@ -16,12 +16,7 @@ const RECONNECT_MAX_MS = 15_000;
 /** A stream that stayed open this long was healthy even if the chat was idle. */
 const HEALTHY_OPEN_MS = 10_000;
 
-/**
- * One frame of the stream as a client event; undefined for a keep-alive, a
- * comment, or a `session.live` frame (live viewer state, which carries no
- * sequence). The server names each client event's type in `event:`.
- */
-export function parseCloudSseFrame(frame: string): CloudClientEvent | undefined {
+function frameFields(frame: string): { name: string; data: string[] } {
 	let name = "";
 	const data: string[] = [];
 	for (const raw of frame.split("\n")) {
@@ -34,11 +29,43 @@ export function parseCloudSseFrame(frame: string): CloudClientEvent | undefined 
 		if (field === "event") name = value;
 		else if (field === "data") data.push(value);
 	}
+	return { name, data };
+}
+
+/**
+ * One frame of the stream as a client event; undefined for a keep-alive, a
+ * comment, or a `session.live` frame (live viewer state, which carries no
+ * sequence). The server names each client event's type in `event:`.
+ */
+export function parseCloudSseFrame(frame: string): CloudClientEvent | undefined {
+	const { name, data } = frameFields(frame);
 	if (name === "session.live" || !data.length) return undefined;
 	try {
 		const parsed = JSON.parse(data.join("\n")) as Partial<CloudClientEvent> | null;
 		if (!parsed || typeof parsed !== "object" || typeof parsed.sequence !== "number" || typeof parsed.type !== "string") return undefined;
 		return parsed as CloudClientEvent;
+	} catch {
+		return undefined;
+	}
+}
+
+/** A `session.live` frame's state: who has the session open, its composer lease, its owner's settings. */
+export function parseCloudLiveFrame(frame: string): CloudSessionLive | undefined {
+	const { name, data } = frameFields(frame);
+	if (name !== "session.live" || !data.length) return undefined;
+	try {
+		const parsed = JSON.parse(data.join("\n")) as Partial<CloudSessionLive> | null;
+		if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.viewers) || !parsed.composer || typeof parsed.composer !== "object") return undefined;
+		return {
+			...parsed,
+			type: "session.live",
+			viewers: parsed.viewers,
+			composer: { ...parsed.composer, holder: parsed.composer.holder ?? null, waitlist: Array.isArray(parsed.composer.waitlist) ? parsed.composer.waitlist : [], epoch: Number(parsed.composer.epoch) || 0 },
+			canTakeOver: parsed.canTakeOver === true,
+			you: typeof parsed.you === "string" ? parsed.you : "",
+			chatSettings: parsed.chatSettings && typeof parsed.chatSettings === "object" ? parsed.chatSettings : {},
+			canConfigure: parsed.canConfigure === true,
+		};
 	} catch {
 		return undefined;
 	}
@@ -64,6 +91,12 @@ export type CloudEventStreamOptions = {
 	onEvents(events: CloudClientEvent[]): void;
 	/** The stream opened (true) or dropped (false). */
 	onOpenChange(open: boolean): void;
+	/**
+	 * With it, the stream asks for live state (live=1), which also lists this
+	 * person as present for everyone else, as the desktop's does. Called with
+	 * each frame, and with undefined when the stream drops.
+	 */
+	onLive?(live: CloudSessionLive | undefined): void;
 };
 
 /**
@@ -92,7 +125,7 @@ export function followCloudSessionEvents(options: CloudEventStreamOptions): () =
 			if (events.length && !stopped) options.onEvents(events);
 		};
 		try {
-			const response = await options.client.openEventStream(options.orgId, options.sessionId, { after: options.resumeAfter(), signal });
+			const response = await options.client.openEventStream(options.orgId, options.sessionId, { after: options.resumeAfter(), signal, ...(options.onLive ? { live: true } : {}) });
 			if (!response.body) throw new Error("This stream has no body.");
 			opened = true;
 			options.onOpenChange(true);
@@ -107,6 +140,14 @@ export function followCloudSessionEvents(options: CloudEventStreamOptions): () =
 					const split = takeSseFrames(buffer);
 					buffer = split.remainder;
 					for (const frame of split.frames) {
+						if (options.onLive) {
+							const live = parseCloudLiveFrame(frame);
+							if (live) {
+								received = true;
+								if (!stopped) options.onLive(live);
+								continue;
+							}
+						}
 						const event = parseCloudSseFrame(frame);
 						if (!event || event.sessionId !== options.sessionId) continue;
 						received = true;
@@ -121,6 +162,7 @@ export function followCloudSessionEvents(options: CloudEventStreamOptions): () =
 			if (stopped || signal.aborted) return;
 			if (permanent(error)) {
 				if (opened) options.onOpenChange(false);
+				options.onLive?.(undefined);
 				stopped = true;
 				return;
 			}
@@ -129,6 +171,7 @@ export function followCloudSessionEvents(options: CloudEventStreamOptions): () =
 		}
 		if (stopped) return;
 		if (opened) options.onOpenChange(false);
+		options.onLive?.(undefined);
 		delay = reconnectDelay(delay, received || Date.now() - openedAt >= HEALTHY_OPEN_MS);
 		retry = setTimeout(() => void run(), delay);
 	};

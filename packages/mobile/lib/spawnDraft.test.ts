@@ -38,6 +38,7 @@ vi.mock("expo-file-system", () => {
 vi.mock("./account", () => ({ loadAccount: async () => store.account ? { id: store.account, email: "a@example.com" } : null }));
 vi.mock("./hosts", () => ({ loadHosts: async () => store.hosts.map((id) => ({ id })) }));
 
+import { CloudTaskFilesUncertainError } from "./cloud/actions";
 import { CloudError } from "./cloud/errors";
 import { attachmentsKey, clearSpawnDraft, clearStartedSpawnDraft, createSpawnDraftSaver, forgetSpawnDraftFor, loadSpawnDraft, requestMatches, saveBeforeStart, saveSpawnDraft, SPAWN_DRAFT_KEEP_MS, SPAWN_DRAFT_KEY, startRefused } from "./spawnDraft";
 
@@ -551,6 +552,8 @@ describe("the New task draft", () => {
 		for (const status of [408, 409, 429, 500, 502]) expect(startRefused(apiError(status))).toBe(false);
 		expect(startRefused(new CloudError("unreachable", { status: 0 }))).toBe(false);
 		expect(startRefused(new Error("network request failed"))).toBe(false);
+		// A Cloud start with files that may have left a task behind (a refusal after an unanswered create, say).
+		expect(startRefused(new CloudTaskFilesUncertainError("Sign in again."))).toBe(false);
 		expect(startRefused(undefined)).toBe(false);
 	});
 });
