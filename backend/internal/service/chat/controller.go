@@ -2491,6 +2491,11 @@ func (c *Controller) drainLockedWithLimit(ctx context.Context, allowDispatch boo
 			preview = preview[:drainRun(preview)]
 			take = len(preview)
 		}
+		if cancelled, err := c.cancelDisabledReviewTurnsInPreview(ctx, preview); err != nil {
+			return err
+		} else if cancelled {
+			continue
+		}
 		if _, err := c.queuedBatchInput(ctx, preview, nil); err != nil {
 			if id, ok := invalidBatchTurn(err); ok {
 				if settleErr := c.store.SettleTurnByID(ctx, id, domain.TurnStateFailed, err.Error(), c.now()); settleErr != nil {
@@ -2509,6 +2514,13 @@ func (c *Controller) drainLockedWithLimit(ctx context.Context, allowDispatch boo
 	if err != nil {
 		return err
 	}
+	batch, err = c.cancelDisabledReviewTurnsInClaimedBatch(ctx, batch)
+	if err != nil {
+		return err
+	}
+	if len(batch) == 0 {
+		return nil
+	}
 	msg, err := c.queuedBatchInput(ctx, batch, nil)
 	if err != nil {
 		if failErr := c.store.FailQueuedBatch(context.WithoutCancel(ctx), c.conversation.ID,
@@ -2524,6 +2536,74 @@ func (c *Controller) drainLockedWithLimit(ctx context.Context, allowDispatch boo
 		return err
 	}
 	return nil
+}
+
+type sessionAutoInjectStore interface {
+	GetSession(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error)
+}
+
+func isAutoInjectReviewClientMessage(clientMessageID string) bool {
+	return strings.HasPrefix(clientMessageID, "review-feedback:") || strings.HasPrefix(clientMessageID, "review-done:")
+}
+
+func hasAutoInjectReviewTurn(batch []domain.QueuedTurn) bool {
+	for _, q := range batch {
+		if isAutoInjectReviewClientMessage(q.ClientMessageID) {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *Controller) autoInjectReviewDisabled(ctx context.Context, batch []domain.QueuedTurn) (bool, error) {
+	if !hasAutoInjectReviewTurn(batch) {
+		return false, nil
+	}
+	ps, ok := c.store.(sessionAutoInjectStore)
+	if !ok {
+		return false, nil
+	}
+	rec, found, err := ps.GetSession(ctx, c.sessionID)
+	if err != nil {
+		return false, err
+	}
+	return found && !rec.AutoInjectReview, nil
+}
+
+func (c *Controller) cancelDisabledReviewTurnsInPreview(ctx context.Context, preview []domain.QueuedTurn) (bool, error) {
+	disabled, err := c.autoInjectReviewDisabled(ctx, preview)
+	if err != nil || !disabled {
+		return false, err
+	}
+	cancelled := false
+	for _, q := range preview {
+		if !isAutoInjectReviewClientMessage(q.ClientMessageID) {
+			continue
+		}
+		if err := c.store.CancelQueuedTurnByID(ctx, c.conversation.ID, q.TurnID, c.now()); err != nil {
+			return false, err
+		}
+		cancelled = true
+	}
+	return cancelled, nil
+}
+
+func (c *Controller) cancelDisabledReviewTurnsInClaimedBatch(ctx context.Context, batch []domain.QueuedTurn) ([]domain.QueuedTurn, error) {
+	disabled, err := c.autoInjectReviewDisabled(ctx, batch)
+	if err != nil || !disabled {
+		return batch, err
+	}
+	kept := make([]domain.QueuedTurn, 0, len(batch))
+	for _, q := range batch {
+		if !isAutoInjectReviewClientMessage(q.ClientMessageID) {
+			kept = append(kept, q)
+			continue
+		}
+		if err := c.store.SettleTurnByID(ctx, q.TurnID, domain.TurnStateCancelled, "", c.now()); err != nil {
+			return nil, err
+		}
+	}
+	return kept, nil
 }
 
 // ArmHandoff is the linearization point for an interface transition. It closes

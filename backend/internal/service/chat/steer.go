@@ -507,6 +507,12 @@ func (c *Controller) steerLocked(ctx context.Context, msg ports.ChatUserMessage)
 	} else if err != nil {
 		return SteerResult{}, errors.Errorf("%w: claim pending messages: %w", ErrSteerDeliveryUncertain, err)
 	}
+	if len(batch) > 0 {
+		batch, err = c.cancelDisabledReviewTurnsInClaimedBatch(ctx, batch)
+		if err != nil {
+			return SteerResult{}, errors.Errorf("%w: filter disabled review turns: %w", ErrSteerDeliveryUncertain, err)
+		}
+	}
 	providerMessage := c.withSharedSkillInstructions(ctx, msg)
 	if len(batch) > 0 {
 		providerMessage, err = c.queuedBatchInput(ctx, batch, &msg)
@@ -664,6 +670,12 @@ func (c *Controller) SteerOrSend(
 		batch = nil
 	} else if batchErr != nil {
 		return SteerOrSendResult{}, batchErr
+	}
+	if len(batch) > 0 {
+		batch, batchErr = c.cancelDisabledReviewTurnsInClaimedBatch(ctx, batch)
+		if batchErr != nil {
+			return SteerOrSendResult{}, batchErr
+		}
 	}
 	var override *ports.ChatUserMessage
 	if len(batch) > 0 {
