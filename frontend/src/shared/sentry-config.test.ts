@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_DAEMON_SENTRY_DSN, NIGHTLY_DAEMON_SENTRY_DSN, daemonSentryDsn, isPublishedSentryBuild, safeSentryExceptionType, sentryEnvironment } from "./sentry-config";
 

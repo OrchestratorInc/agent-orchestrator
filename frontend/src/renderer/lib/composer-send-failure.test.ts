@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { COMPOSER_ERROR_CODES, SEND_REJECTION_CODES, sendRejectionCode } from "./composer-send-failure";
 import { isErrorCode } from "./ui-usage-registry";

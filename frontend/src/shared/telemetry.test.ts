@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { access, mkdtemp, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";

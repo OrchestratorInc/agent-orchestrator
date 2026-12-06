@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { appI18n } from "../i18n";
-import { buildChoiceCommands, buildSettingsCommands, buildShortcutCommands, choiceValue, type PalettePreferences } from "./palette-registry";
+import { buildChoiceCommands, buildSettingsCommands, buildShortcutCommands, choiceValue, searchSettings, type PalettePreferences } from "./palette-registry";
 import { filterCommands } from "./command-palette";
 
 const t = appI18n.t.bind(appI18n);
@@ -141,5 +141,31 @@ describe("palette registry", () => {
 		const items = buildSettingsCommands(t, { developerMode: false, diagnostics: false, prefs });
 		expect(filterCommands(items, "nord")[0]?.id).toBe("setting:color-theme");
 		expect(items.some((item) => item.id.startsWith("choice:"))).toBe(false);
+	});
+
+	describe("settings search", () => {
+		const general = { id: "general" as const, label: "General" };
+		const regular = { developerMode: false, diagnostics: false };
+
+		it("finds a row by a synonym and lands on it, on its page", () => {
+			expect(searchSettings(t, "dark mode", [general], regular)[0]).toEqual({ id: "setting:theme", section: "general", title: "Theme", focus: "Theme" });
+		});
+
+		it("searches only the pages the rail shows and the rows those pages show", () => {
+			const diagnostics = { id: "diagnostics" as const, label: "Diagnostics" };
+			const developer = { developerMode: true, diagnostics: true };
+			expect(searchSettings(t, "diagnostics", [general], developer)).toEqual([]);
+			expect(searchSettings(t, "diagnostics", [general, diagnostics], developer)[0]).toMatchObject({ section: "diagnostics", focus: undefined });
+			expect(searchSettings(t, "split panes", [general], regular)).toEqual([]);
+			expect(searchSettings(t, "split panes", [general], developer)[0]).toMatchObject({ section: "general", focus: "Split panes" });
+			// Updates shows the Feature build row only in Developer mode.
+			const updates = { id: "updates" as const, label: "Updates" };
+			expect(searchSettings(t, "preview build", [updates], regular)).toEqual([]);
+			expect(searchSettings(t, "preview build", [updates], developer)[0]).toMatchObject({ section: "updates", focus: "Feature build" });
+		});
+
+		it("finds a page the index does not name by its rail label", () => {
+			expect(searchSettings(t, "upgr", [general, { id: "billing", label: "Upgrade" }], regular)[0]).toEqual({ id: "setting:billing", section: "billing", title: "Upgrade", focus: undefined });
+		});
 	});
 });

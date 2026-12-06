@@ -1199,6 +1199,7 @@ function readFirefoxCookies(file: string, now: Date): { cookies: ImportedCookie[
 		const columns = tableColumns(database, "moz_cookies");
 		const hasOriginAttributes = columns.has("originAttributes");
 		const hasSameSite = columns.has("sameSite");
+		const expiryPerSecond = numberValue(database.pragma("user_version", { simple: true })) >= 16 ? 1_000 : 1;
 		const isolationWhere = hasOriginAttributes ? "WHERE COALESCE(originAttributes, '') = ''" : "";
 		const total = countRows(database, "moz_cookies");
 		const eligible = countRows(database, "moz_cookies", isolationWhere);
@@ -1217,7 +1218,7 @@ function readFirefoxCookies(file: string, now: Date): { cookies: ImportedCookie[
 			name: row.name,
 			value: row.value,
 			path: row.path,
-			expires: numberValue(row.expiry),
+			expires: numberValue(row.expiry) / expiryPerSecond,
 			secure: booleanValue(row.isSecure),
 			httpOnly: booleanValue(row.isHttpOnly),
 			sameSite: firefoxSameSite(numberValue(row.sameSite)),

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { CloudCpProject } from "./cloud-cp";
 import { cloudProjectSettingsDraft, cloudProjectSettingsPatch } from "./cloud-project-settings";

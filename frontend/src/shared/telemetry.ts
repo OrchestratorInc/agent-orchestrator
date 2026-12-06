@@ -110,11 +110,8 @@ export function parseDisabledEvents(raw: string | undefined): string[] {
 }
 
 /**
- * Whether the renderer may export to PostHog.
- *
- * Unpackaged builds are off by default so a developer's ordinary session does
- * not land in the production project as a real install. Setting
- * `AO_TELEMETRY_RENDERER=on` opts a dev build back in for deliberate testing.
+ * Legacy renderer environment gate used by Sentry policy and bootstrap.
+ * Product analytics additionally require the main process PostHog gate and key.
  */
 export function rendererTelemetryEnabled(
 	env: Record<string, string | undefined>,
