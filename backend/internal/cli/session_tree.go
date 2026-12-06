@@ -16,7 +16,7 @@ func newSessionTreeCommand(ctx *commandContext) *cobra.Command {
 	var project string
 	cmd := &cobra.Command{
 		Use:   "tree",
-		Short: "Show which session spawned which, terminated sessions included",
+		Short: "Show sessions nested by their recorded parent links, terminated sessions included",
 		Args:  noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			params := url.Values{}
