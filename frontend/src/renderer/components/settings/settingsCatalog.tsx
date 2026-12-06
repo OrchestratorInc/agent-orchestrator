@@ -148,7 +148,7 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 		id: "apiKeys",
 		icon: KeyRound,
 		label: (t) => t("settings.apiKeys.title"),
-		visible: ({ cloudEnabled, apiKeys }) => cloudEnabled && apiKeys === true,
+		visible: ({ cloudEnabled, apiKeys, developerMode }) => cloudEnabled && apiKeys === true && developerMode === true,
 		render: (_t, titleHidden) => <ApiKeysSection titleHidden={titleHidden} />,
 	},
 	{

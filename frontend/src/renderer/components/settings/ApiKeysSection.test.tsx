@@ -6,6 +6,7 @@ import { appI18n } from "../../i18n";
 import type { CloudCpServiceKey } from "../../lib/cloud-cp";
 import { TooltipProvider } from "../ui/tooltip";
 import { ApiKeysSection } from "./ApiKeysSection";
+import { visibleGlobalSettings } from "./settingsCatalog";
 
 const mocks = vi.hoisted(() => ({
 	listServiceKeys: vi.fn(),
@@ -123,5 +124,15 @@ describe("ApiKeysSection", () => {
 		rerender();
 		await waitFor(() => expect(screen.queryByRole("button", { name: "Revoke" })).not.toBeInTheDocument());
 		expect(mocks.revokeServiceKey).not.toHaveBeenCalled();
+	});
+});
+
+describe("Settings > API keys", () => {
+	it("shows only in Developer mode, with Cloud on and the control plane offering keys", () => {
+		const shows = (developerMode: boolean, apiKeys: boolean) =>
+			visibleGlobalSettings({ cloudEnabled: true, diagnostics: false, customCoder: false, selfServeBilling: false, developerMode, apiKeys }).some((item) => item.id === "apiKeys");
+		expect(shows(true, true)).toBe(true);
+		expect(shows(false, true)).toBe(false);
+		expect(shows(true, false)).toBe(false);
 	});
 });

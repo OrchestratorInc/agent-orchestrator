@@ -132,7 +132,7 @@ $ AO_API_KEY=aok_... ao session ls --host cloud
 - A call the key's level does not allow exits `5` with `SERVICE_KEY_FORBIDDEN`,
   and `ao task` commands also print it as a failed task.
 - What a key sends is marked `[via <key name>]`.
-- Settings › API keys in the desktop app does the same.
+- With Developer mode on, Settings › API keys in the desktop app does the same.
 
 ### Pass the token
 
