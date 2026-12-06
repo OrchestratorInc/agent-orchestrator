@@ -211,6 +211,13 @@ var remotePayloadAllowlist = map[string]map[string]struct{}{
 		"kind":                 {},
 		"harness":              {},
 	},
+	// Browser tools an agent used besides Orchestrator's own browser, per
+	// session and family from a fixed list. Never a tool name, server,
+	// command or URL.
+	"ao.usage.browser_tool_switch": {
+		"project_telemetry_id": {}, "session_telemetry_id": {}, "kind": {}, "harness": {},
+		"family": {}, "count": {}, "after_ao_browser": {},
+	},
 	// Historical backfill is grouped; new outcomes are one per PR with detail.
 	"ao.usage.worker_pr_associated": {
 		"project_telemetry_id": {},
