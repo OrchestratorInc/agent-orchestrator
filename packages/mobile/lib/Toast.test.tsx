@@ -210,6 +210,21 @@ describe("ToastHost on Android", () => {
 		expect(anchor().props.pointerEvents).toBe("none");
 	});
 
+	// Expo's native view resolves a disposed snackbar's promise ("dismissed"):
+	// that late answer from the old host must not count against the new one's.
+	it("ignores a completion from the host it remounted", async () => {
+		let settleOld!: (result: string) => void;
+		fixtures.showSnackbar.mockReturnValueOnce(new Promise((resolve) => { settleOld = resolve; })).mockReturnValueOnce(new Promise(() => {}));
+		render(<Screen android />);
+		const anchor = () => renderer!.root.findByType("View" as never);
+		act(() => toast.show("Pick it again.", { persistent: true }));
+		act(() => toast.hide(toast.current!.id));
+		act(() => toast.show("Pick it again, b.txt.", { persistent: true }));
+		await act(async () => settleOld("dismissed"));
+		expect(anchor().props.pointerEvents).toBe("box-none");
+		expect(toast.current?.text).toBe("Pick it again, b.txt.");
+	});
+
 	it("keeps a persistent snackbar when only a newer message behind it ends", async () => {
 		let finishNewer!: (result: string) => void;
 		fixtures.showSnackbar.mockReturnValueOnce(new Promise(() => {})).mockReturnValueOnce(new Promise((resolve) => { finishNewer = resolve; }));
