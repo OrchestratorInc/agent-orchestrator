@@ -3200,6 +3200,7 @@
 	"shell.openCoderWorkspaceNamed": "Abrir {{name}} en Coder",
 	"shell.openProjectDashboard": "Abrir tablero de {{name}}",
 	"shell.openProjectOrchestrator": "Abrir orquestador de {{name}}",
+	"shell.openProjectGraph": "Abrir el grafo de {{name}}",
 	"shell.toggleProject": "Alternar sesiones de {{name}}",
 	"shell.openSession": "Abrir {{title}}",
 	"shell.earlierTerminalChat": "Chat de terminal anterior",
