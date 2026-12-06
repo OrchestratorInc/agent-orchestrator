@@ -247,7 +247,7 @@ function laneOf(status: PreviewCard["status"] | PhoneWorker["status"]): Lane {
 function useLaneLabel() {
 	const { t } = useTranslation();
 	return (lane: Lane) =>
-		lane === "working" ? t("zone.working") : lane === "action" ? t("zone.action") : lane === "review" ? t("column.needs_review") : t("zone.merge");
+		lane === "working" ? t("zone.working") : lane === "action" ? t("zone.action") : lane === "review" ? t("displayStatus.needsApproval") : t("zone.merge");
 }
 
 /** One glyph per state, all in the line colour: a turning arc while working,

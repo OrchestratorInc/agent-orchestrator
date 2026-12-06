@@ -381,6 +381,22 @@ SELECT
           AND pr_comment.resolved = 0
           AND pr_comment.is_bot = 0
     ) AS review_comments,
+    -- Any unresolved review thread, whoever wrote it: a bot's open thread
+    -- still blocks the merge and still needs a decision.
+    EXISTS (
+        SELECT 1
+        FROM pr_review_threads
+        WHERE pr_review_threads.pr_url = pr.url
+          AND pr_review_threads.resolved = 0
+    ) AS unresolved_threads,
+    -- A check is recorded for the PR. Without one the rollup is empty, which
+    -- is how a repository with no checks reads; a cancelled run still lists
+    -- its checks.
+    EXISTS (
+        SELECT 1
+        FROM pr_checks
+        WHERE pr_checks.pr_url = pr.url
+    ) AS has_checks,
     EXISTS (
         SELECT 1
         FROM external_review
@@ -571,6 +587,22 @@ SELECT
           AND pr_comment.resolved = 0
           AND pr_comment.is_bot = 0
     ) AS review_comments,
+    -- Any unresolved review thread, whoever wrote it: a bot's open thread
+    -- still blocks the merge and still needs a decision.
+    EXISTS (
+        SELECT 1
+        FROM pr_review_threads
+        WHERE pr_review_threads.pr_url = pr.url
+          AND pr_review_threads.resolved = 0
+    ) AS unresolved_threads,
+    -- A check is recorded for the PR. Without one the rollup is empty, which
+    -- is how a repository with no checks reads; a cancelled run still lists
+    -- its checks.
+    EXISTS (
+        SELECT 1
+        FROM pr_checks
+        WHERE pr_checks.pr_url = pr.url
+    ) AS has_checks,
     EXISTS (
         SELECT 1
         FROM external_review
