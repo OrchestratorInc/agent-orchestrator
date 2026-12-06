@@ -73,6 +73,7 @@ import {
 	Keyboard,
 	ListChecks,
 	Loader2,
+	SpinningIcon,
 	MessageSquare,
 	Package,
 	Paintbrush,
@@ -153,6 +154,7 @@ import { MentionedText, MentionTintContext } from "./MentionChip";
 import { asideBoxClass, markdownPreviewLines, NO_MENTION_TINT, useAsideMarker } from "./AsideMarker";
 import { CHAT_BUBBLE_SHAPE } from "./chatBubble";
 import type { TimelineMention } from "../../lib/cloud-mentions";
+import { WorkingSweep } from "./WorkingSweep";
 import { LatticeLoader } from "./LatticeLoader";
 import { ScriptRunPanel } from "../ScriptRunPanel";
 import { HumanMessageEditor } from "./HumanMessageEditor";
@@ -2041,6 +2043,8 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 	}, []);
 	const elapsedMs = Math.max(0, now - started);
 	const label = startupLabel ?? reconnect?.label ?? (compacting ? t("chat.compaction.running") : task);
+	// The label is under way and shimmering (not the reconnect chip, not failed, not settled).
+	const sweeping = !failed && !stepSettled && !(reconnect && !startupLabel) && typeof label === "string" && label !== "";
 	// The provider re-saves its retry on every attempt, and the step label changes
 	// with every tool call. Keyed by its text the label would remount, and replay its
 	// entrance, each time; keyed by kind it updates in place and crossfades only when
@@ -2070,16 +2074,19 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 				{/* Keyed by kind (and by step text during startup), so a new kind or
 				    startup stage fades in cleanly while the live mark stays mounted. */}
 				{label && labelKind ? (
-					<span key={labelKind === "startup" ? `startup:${label}` : labelKind} className={cn(labelEntrance && "chat-live-label", "min-w-0 truncate")} data-testid="live-working-task">
+					<span key={labelKind === "startup" ? `startup:${label}` : labelKind} className={cn(labelEntrance && "chat-live-label", "min-w-0 truncate", sweeping && "chat-working-sweep-host")} data-testid="live-working-task">
 						{reconnect && !startupLabel ? (
 							<span className={LIVE_RECONNECT_CHIP}>
 								<span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-warning" />
 								<span className="truncate">{label}</span>
 							</span>
 						) : (
-							<span className={cn(failed ? "text-destructive" : stepSettled ? "text-muted-foreground" : "chat-working-shimmer", !failed && stepSettled && expandable && "group-hover/live:text-foreground")}>
-								{label}
-							</span>
+							<>
+								<span className={cn(failed ? "text-destructive" : stepSettled ? "text-muted-foreground" : cn("chat-working-shimmer", sweeping && "chat-working-shimmer--swept"), !failed && stepSettled && expandable && "group-hover/live:text-foreground")}>
+									{label}
+								</span>
+								{sweeping ? <WorkingSweep text={label} /> : null}
+							</>
 						)}
 					</span>
 				) : null}
@@ -2360,7 +2367,7 @@ function AOActionRow({ activity }: { activity: ConversationActivity }) {
 						<span className="activity-row-target shrink-0 text-xs text-muted-foreground/70">{t("chat.action.status.cancelled")}</span>
 					) : null}
 					{descriptor?.state === "running" ? (
-						<Loader2 aria-hidden="true" className="size-3 animate-spin text-muted-foreground/60" />
+						<SpinningIcon aria-hidden="true" className="size-3 animate-spin text-muted-foreground/60" icon={Loader2} />
 					) : null}
 					{hasBody ? (
 						<ChevronRight
@@ -3124,9 +3131,10 @@ function ActivityState({
 
 	if (status === "running") {
 		return (
-			<Loader2
+			<SpinningIcon
 				aria-label="running"
 				className="size-3 shrink-0 animate-spin self-center text-muted-foreground/60"
+				icon={Loader2}
 			/>
 		);
 	}
@@ -3348,9 +3356,10 @@ function ReasoningBlock({ activity }: { activity: ConversationActivity }) {
 						{streaming ? "Thinking" : "Thought"}
 					</span>
 					{streaming ? (
-						<Loader2
+						<SpinningIcon
 							aria-label="still thinking"
 							className="size-3 animate-spin text-muted-foreground/50"
+							icon={Loader2}
 						/>
 					) : null}
 				</div>
@@ -3509,9 +3518,10 @@ function GenericMcpToolRow({ activity }: { activity: ConversationActivity }) {
 					</span>
 				) : null}
 				{activity.status === "running" ? (
-					<Loader2
+					<SpinningIcon
 						aria-label="running"
 						className="size-3 shrink-0 animate-spin self-center text-muted-foreground/60"
+						icon={Loader2}
 					/>
 				) : failed ? (
 					<span className="shrink-0 text-xs text-destructive">failed</span>
@@ -3628,7 +3638,7 @@ function AOToolRow({ view }: { view: AOToolView }) {
 					<span className="min-w-0 flex-1 truncate text-xs text-warning">{view.note}</span>
 				) : null}
 				{view.state === "running" ? (
-					<Loader2 aria-label="running" className="size-3 shrink-0 animate-spin text-muted-foreground/60" />
+					<SpinningIcon aria-label="running" className="size-3 shrink-0 animate-spin text-muted-foreground/60" icon={Loader2} />
 				) : hasBody ? (
 					<ChevronRight
 						aria-hidden="true"
@@ -4959,9 +4969,10 @@ export function TurnChangedFiles({
 					{diff.files.length === 1 ? "1 File Changed" : `${diff.files.length} Files Changed`}
 				</span>
 				{live ? (
-					<Loader2
+					<SpinningIcon
 						aria-label="still changing"
 						className="size-3 shrink-0 animate-spin text-muted-foreground/60"
+						icon={Loader2}
 					/>
 				) : null}
 				<span className="flex-1" />

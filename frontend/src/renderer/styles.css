@@ -15,11 +15,13 @@
  * group-has-*: Tailwind compiles that to `:is(:where(.group):has(...) *)`, and a
  * :has() inside :is() makes Chromium restyle the whole app on every DOM change
  * anywhere (about 30 ms per streamed chat line, tooltip or session switch).
- * Same elements, same specificity, written as a plain descendant selector.
+ * Never `X:has(:focus-visible) …` either: lib/focus-visible-within.ts marks the
+ * focused element's ancestors with [data-focus-visible-within], which matches
+ * the same elements without the per-DOM-change :has() re-check.
  */
-@custom-variant focus-visible-in-group (:where(.group):has(:focus-visible) &);
-@custom-variant focus-visible-in-session-row (:where(.group\/session-row):has(:focus-visible) &);
-@custom-variant focus-visible-in-scratchpad (:where(.group\/scratchpad):has(:focus-visible) &);
+@custom-variant focus-visible-in-group (:where(.group)[data-focus-visible-within] &);
+@custom-variant focus-visible-in-session-row (:where(.group\/session-row)[data-focus-visible-within] &);
+@custom-variant focus-visible-in-scratchpad (:where(.group\/scratchpad)[data-focus-visible-within] &);
 
 @custom-media --layout-narrow (width <= 680px); /* --breakpoint-layout-narrow */
 
@@ -2187,6 +2189,74 @@ textarea,
 	will-change: transform;
 }
 
+/* The live chat label's shimmer, on the compositor (WorkingSweep.tsx). The label
+   keeps .chat-working-shimmer for its meaning but paints plain muted text; a masked copy
+   of the words (::before from data-text, so not in the DOM text) carries the band and
+   moves with transforms while its inner span cancels the move, as the sidebar's does.
+   Same geometry as the gradient above: the band box is 2.5 label widths, and
+   background-position -10%..110% of that box moves it from +0.15 to -1.65 widths,
+   i.e. 6% to -66% of its own width. The painted gradient repainted every frame: about
+   15% of a core and a main-thread frame per vsync for as long as an agent works. */
+.chat-working-shimmer.chat-working-shimmer--swept {
+	background: none;
+	color: var(--color-muted-foreground);
+	animation: none;
+	will-change: auto;
+}
+
+.chat-working-sweep-host {
+	position: relative;
+}
+
+.chat-working-sweep {
+	position: absolute;
+	inset-block: 0;
+	left: 0;
+	/* 2.5 label widths, as background-size: 250% was (WorkingSweep measures the label). */
+	width: calc(2.5 * var(--sweep-label-w, 100%));
+	pointer-events: none;
+	user-select: none;
+	color: var(--color-foreground);
+	mask-image: linear-gradient(100deg, transparent 35%, rgb(0 0 0 / calc(var(--working-shimmer) * 100%)) 50%, transparent 65%);
+	mask-repeat: no-repeat;
+	mask-size: 100% 100%;
+	animation: chat-working-sweep 2.4s ease-in-out infinite;
+}
+
+.chat-working-sweep > span {
+	display: block;
+	animation: chat-working-sweep-counter 2.4s ease-in-out infinite;
+}
+
+.chat-working-sweep > span > span {
+	display: block;
+	/* The host's width, so the copy truncates where the label does. */
+	width: var(--sweep-host-w, 40%);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.chat-working-sweep > span > span::before {
+	content: attr(data-text) / "";
+}
+
+@keyframes chat-working-sweep {
+	from { transform: translateX(6%); }
+	to { transform: translateX(-66%); }
+}
+
+@keyframes chat-working-sweep-counter {
+	from { transform: translateX(-6%); }
+	to { transform: translateX(66%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.chat-working-sweep {
+		display: none;
+	}
+}
+
 /* The same sweep for sidebar rows, where several run at once while a chat is typed in.
    A masked copy of the title moves with transforms (the inner span cancels the move), so
    the sweep runs on the compositor instead of repainting each title every frame. The band
@@ -2274,7 +2344,7 @@ textarea,
    fade and never slides. Scroll runs purely on the GPU compositor (`translate`). */
 @media (prefers-reduced-motion: no-preference) {
 	.group\/session-row[data-marquee-ready]:hover .session-title[data-overflow] .session-title-track,
-	.group\/session-row:has(:focus-visible) .session-title[data-overflow] .session-title-track,
+	.group\/session-row[data-focus-visible-within] .session-title[data-overflow] .session-title-track,
 	[data-quick-details-row]:is(:hover, :focus-visible) .session-title[data-overflow] .session-title-track {
 		animation: session-title-scroll var(--marquee-duration) var(--session-title-ease) var(--marquee-delay) infinite alternate both;
 	}
@@ -2283,7 +2353,7 @@ textarea,
 	   gone and the right one clears at the end, so the title's last word reads.
 	   Only the hovered or focused row animates, so the per-frame mask is cheap. */
 	.group\/session-row[data-marquee-ready]:hover .session-title[data-overflow],
-	.group\/session-row:has(:focus-visible) .session-title[data-overflow],
+	.group\/session-row[data-focus-visible-within] .session-title[data-overflow],
 	[data-quick-details-row]:is(:hover, :focus-visible) .session-title[data-overflow] {
 		animation: session-title-fade var(--marquee-duration) var(--session-title-ease) var(--marquee-delay) infinite alternate both;
 	}
@@ -2508,16 +2578,126 @@ html[data-new-desktop-ui] .chat-tree.chat-tree-updates {
 	opacity: 0.1;
 }
 
+/* Each outer dot plays one beat (0.2 → 1 by 12%, holds to 22%, back to 0.2 by 40%),
+   a twelfth of a lap behind the dot before it. The offset lives in each dot's own
+   keyframes, not in a negative animation-delay: twelve out-of-phase composited
+   animations made Chromium run about 80 main-thread style passes a second, while
+   twelve that start together cost the same as one. Generated with the shared beat
+   shifted by step/12 and its eased segments split exactly where they cross 0%, so
+   every frame matches the delayed version. */
 .chat-lattice-dot[data-trail-step] {
 	opacity: 0.2;
-	animation: chat-lattice-trail 1200ms cubic-bezier(0.65, 0, 0.35, 1) infinite;
+	animation: chat-lattice-trail-0 1200ms cubic-bezier(0.65, 0, 0.35, 1) infinite;
 }
 
-@keyframes chat-lattice-trail {
-	0%, 100% { opacity: 0.2; }
-	12%, 22% { opacity: 1; }
+@keyframes chat-lattice-trail-0 {
+	0% { opacity: 0.2; animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
+	12% { opacity: 1; }
+	22% { opacity: 1; animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
 	40% { opacity: 0.2; }
+	100% { opacity: 0.2; }
 }
+.chat-lattice-dot[data-trail-step="0"] { animation-name: chat-lattice-trail-0; }
+@keyframes chat-lattice-trail-1 {
+	0% { opacity: 0.2; }
+	8.3333% { opacity: 0.2; animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
+	20.3333% { opacity: 1; }
+	30.3333% { opacity: 1; animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
+	48.3333% { opacity: 0.2; }
+	100% { opacity: 0.2; }
+}
+.chat-lattice-dot[data-trail-step="1"] { animation-name: chat-lattice-trail-1; }
+@keyframes chat-lattice-trail-2 {
+	0% { opacity: 0.2; }
+	16.6667% { opacity: 0.2; animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
+	28.6667% { opacity: 1; }
+	38.6667% { opacity: 1; animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
+	56.6667% { opacity: 0.2; }
+	100% { opacity: 0.2; }
+}
+.chat-lattice-dot[data-trail-step="2"] { animation-name: chat-lattice-trail-2; }
+@keyframes chat-lattice-trail-3 {
+	0% { opacity: 0.2; }
+	25% { opacity: 0.2; animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
+	37% { opacity: 1; }
+	47% { opacity: 1; animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
+	65% { opacity: 0.2; }
+	100% { opacity: 0.2; }
+}
+.chat-lattice-dot[data-trail-step="3"] { animation-name: chat-lattice-trail-3; }
+@keyframes chat-lattice-trail-4 {
+	0% { opacity: 0.2; }
+	33.3333% { opacity: 0.2; animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
+	45.3333% { opacity: 1; }
+	55.3333% { opacity: 1; animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
+	73.3333% { opacity: 0.2; }
+	100% { opacity: 0.2; }
+}
+.chat-lattice-dot[data-trail-step="4"] { animation-name: chat-lattice-trail-4; }
+@keyframes chat-lattice-trail-5 {
+	0% { opacity: 0.2; }
+	41.6667% { opacity: 0.2; animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
+	53.6667% { opacity: 1; }
+	63.6667% { opacity: 1; animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
+	81.6667% { opacity: 0.2; }
+	100% { opacity: 0.2; }
+}
+.chat-lattice-dot[data-trail-step="5"] { animation-name: chat-lattice-trail-5; }
+@keyframes chat-lattice-trail-6 {
+	0% { opacity: 0.2; }
+	50% { opacity: 0.2; animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
+	62% { opacity: 1; }
+	72% { opacity: 1; animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
+	90% { opacity: 0.2; }
+	100% { opacity: 0.2; }
+}
+.chat-lattice-dot[data-trail-step="6"] { animation-name: chat-lattice-trail-6; }
+@keyframes chat-lattice-trail-7 {
+	0% { opacity: 0.2; }
+	58.3333% { opacity: 0.2; animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
+	70.3333% { opacity: 1; }
+	80.3333% { opacity: 1; animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
+	98.3333% { opacity: 0.2; }
+	100% { opacity: 0.2; }
+}
+.chat-lattice-dot[data-trail-step="7"] { animation-name: chat-lattice-trail-7; }
+@keyframes chat-lattice-trail-8 {
+	0% { opacity: 0.36056; animation-timing-function: cubic-bezier(0.20246, 0.58756, 0.49507, 1); }
+	6.6667% { opacity: 0.2; }
+	66.6667% { opacity: 0.2; animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
+	78.6667% { opacity: 1; }
+	88.6667% { opacity: 1; animation-timing-function: cubic-bezier(0.73533, 0, 0.70516, 0.63475); }
+	100% { opacity: 0.36056; }
+}
+.chat-lattice-dot[data-trail-step="8"] { animation-name: chat-lattice-trail-8; }
+@keyframes chat-lattice-trail-9 {
+	0% { opacity: 0.97812; animation-timing-function: cubic-bezier(0.51999, 0.16499, 0.29706, 1); }
+	15% { opacity: 0.2; }
+	75% { opacity: 0.2; animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
+	87% { opacity: 1; }
+	97% { opacity: 1; animation-timing-function: cubic-bezier(0.3853, 0, 0.71497, 0.35684); }
+	100% { opacity: 0.97812; }
+}
+.chat-lattice-dot[data-trail-step="9"] { animation-name: chat-lattice-trail-9; }
+@keyframes chat-lattice-trail-10 {
+	0% { opacity: 1; }
+	5.3333% { opacity: 1; animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
+	23.3333% { opacity: 0.2; }
+	83.3333% { opacity: 0.2; animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
+	95.3333% { opacity: 1; }
+	100% { opacity: 1; }
+}
+.chat-lattice-dot[data-trail-step="10"] { animation-name: chat-lattice-trail-10; }
+@keyframes chat-lattice-trail-11 {
+	0% { opacity: 0.90565; animation-timing-function: cubic-bezier(0.23146, 0.61115, 0.54443, 1); }
+	3.6667% { opacity: 1; }
+	13.6667% { opacity: 1; animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
+	31.6667% { opacity: 0.2; }
+	91.6667% { opacity: 0.2; animation-timing-function: cubic-bezier(0.73555, 0, 0.62629, 0.70013); }
+	100% { opacity: 0.90565; }
+}
+.chat-lattice-dot[data-trail-step="11"] { animation-name: chat-lattice-trail-11; }
+
 
 @media (prefers-reduced-motion: reduce) {
 	.chat-lattice-dot[data-trail-step] {
@@ -3150,14 +3330,14 @@ body.is-resizing-x .session-split[data-workspace-resizing="true"] [data-slot="in
    Project folder toggle + trailing actions live outside the nav-row host but
    inside data-project-drag-row — light that project's pill from there too. */
 .group\/nav-row:focus-visible [data-nav-row-highlight-idle],
-.group\/nav-row:has(:focus-visible) [data-nav-row-highlight-idle],
-[data-project-drag-row]:has(:focus-visible) [data-nav-row-highlight-idle] {
+.group\/nav-row[data-focus-visible-within] [data-nav-row-highlight-idle],
+[data-project-drag-row][data-focus-visible-within] [data-nav-row-highlight-idle] {
 	opacity: 1;
 }
 
 /* Project label/icon go foreground whenever the project's pill is lit, including
    when the pointer or keyboard focus is on a trailing action outside the nav button. */
-[data-project-drag-row]:has(:focus-visible) :is([data-project-label], [data-project-folder-visual]) {
+[data-project-drag-row][data-focus-visible-within] :is([data-project-label], [data-project-folder-visual]) {
 	color: var(--color-foreground);
 }
 
