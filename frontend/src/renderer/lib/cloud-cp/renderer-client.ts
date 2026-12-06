@@ -1,7 +1,8 @@
 import { useUiStore } from "../../stores/ui-store";
 import { createCloudCpClient, type CloudCpClient } from "./index";
 import { queryClient } from "../query-client";
-import { cachedCloudBillingMode, cloudMeQueryKey } from "../cloud-offering";
+import { cachedCloudBillingMode, cachedCloudOffersFeature, cloudMeQueryKey } from "../cloud-offering";
+import { BROWSER_PREFERENCES_FEATURE, withBrowserPreferences } from "../cloud-browser-preferences";
 import { appI18n } from "../../i18n";
 import { FREE_CLOUD_USED_CODE, noteFreeCloudRefusal, refusalTarget } from "../cloud-free";
 import { instrumentCloudClient, isCloudLimitCode, reportPlanRefusal } from "../cloud-telemetry";
@@ -50,8 +51,10 @@ export const cloudCpFetch: typeof fetch = async (input, init) => {
 
 export function createRendererCloudCpClient(baseUrl: string): CloudCpClient {
 	// Funnel telemetry (cloud-telemetry.ts) wraps the client; it passes results
-	// and errors through unchanged.
-	return instrumentCloudClient(createCloudCpClient({
+	// and errors through unchanged. Creates carry the person's language, time
+	// zone and color scheme for the session's browser where the control plane
+	// takes them.
+	return instrumentCloudClient(withBrowserPreferences(createCloudCpClient({
 		baseUrl,
 		getToken: async () => MAIN_PROCESS_TOKEN,
 		fetchImpl: cloudCpFetch,
@@ -60,7 +63,7 @@ export function createRendererCloudCpClient(baseUrl: string): CloudCpClient {
 			void queryClient.invalidateQueries({ queryKey: cloudMeQueryKey });
 		},
 		onPlanRefused: (code, request) => handlePlanRefusal(code, request),
-	}));
+	}), (orgId) => cachedCloudOffersFeature(queryClient, baseUrl, BROWSER_PREFERENCES_FEATURE, orgId)));
 }
 
 /**
