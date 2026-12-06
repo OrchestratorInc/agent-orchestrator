@@ -6,6 +6,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/approval"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
@@ -77,6 +78,19 @@ func TestEnrichBrowserApproval(t *testing.T) {
 	}
 	if rec.SourceKey != "browser_approval:apr_1" || rec.PRURL != "" {
 		t.Fatalf("record = %+v", rec)
+	}
+
+	// A login request: no login is saved, so it is not "use a saved login".
+	rec, err = enrich(Intent{
+		Type: domain.NotificationBrowserApproval, SessionID: "sess-1", SessionDisplayName: "Checkout flow",
+		SourceKey: "browser_approval:apr_2", ApprovalCategory: approval.KindLoginRequest, ApprovalSite: "https://login.example",
+		CreatedAt: time.Date(2026, 11, 23, 4, 0, 0, 0, time.UTC),
+	})
+	if err != nil {
+		t.Fatalf("enrich login request: %v", err)
+	}
+	if want := "Checkout flow wants to sign in on login.example"; rec.Body != want {
+		t.Fatalf("body = %q, want %q", rec.Body, want)
 	}
 }
 

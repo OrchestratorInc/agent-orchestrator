@@ -152,14 +152,20 @@ func (n *Notifier) flushDue(ctx context.Context, now time.Time) {
 
 func (n *Notifier) notify(ctx context.Context, p approval.Pending) {
 	n.session[p.ID] = p.SessionID
+	category, site := p.Category, p.Site
+	if p.Kind == approval.KindLoginRequest {
+		// No login is saved: the banner says the agent wants to sign in, on the
+		// page's host (a login request has no site rule key).
+		category, site = approval.KindLoginRequest, p.Origin
+	}
 	intent := ports.NotificationIntent{
 		Type:      domain.NotificationBrowserApproval,
 		SessionID: domain.SessionID(p.SessionID),
 		SourceKey: SourceKey(p.ID),
 		CreatedAt: p.CreatedAt.UTC(),
 		// Never p.Action, p.Reason or p.Element: they can carry typed text.
-		ApprovalCategory: p.Category,
-		ApprovalSite:     p.Site,
+		ApprovalCategory: category,
+		ApprovalSite:     site,
 	}
 	if n.lookup != nil {
 		intent.SessionDisplayName, intent.ProjectID = n.lookup(p.SessionID)
