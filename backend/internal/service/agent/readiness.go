@@ -130,18 +130,27 @@ func (s *Service) RecheckAgent(agentID string) {
 // WarmReadiness starts the coordinator's bounded asynchronous warm-up and
 // signals after its installation and authentication passes finish. Model
 // catalog updates wait for the first pass; the saved catalog is served before it.
+// It returns at once: the daemon calls it while starting, and listing the
+// sessions to choose the harnesses to sign-in check reads every record.
 func (s *Service) WarmReadiness() <-chan struct{} {
-	done := s.readiness.Warm()
-	if s.readinessWarm == nil {
-		return done
-	}
 	out := make(chan struct{})
 	go func() {
-		<-done
-		s.readinessWarmOnce.Do(func() { close(s.readinessWarm) })
+		<-s.warmReadiness()
+		if s.readinessWarm != nil {
+			s.readinessWarmOnce.Do(func() { close(s.readinessWarm) })
+		}
 		close(out)
 	}()
 	return out
+}
+
+// warmReadiness checks sign-in at launch only for the harnesses this install
+// has sessions for, or for every harness when the sessions cannot be read.
+func (s *Service) warmReadiness() <-chan struct{} {
+	if used, ok := s.usedHarnesses(s.readiness.ctx); ok {
+		return s.readiness.WarmUsed(used)
+	}
+	return s.readiness.Warm()
 }
 
 func (s *Service) withReadinessUsage(ctx context.Context, snapshots []domain.AgentReadinessSnapshot) (Readiness, error) {
@@ -320,4 +329,28 @@ func readinessInfo(snapshot domain.AgentReadinessSnapshot) Info {
 		ID: snapshot.ID, Label: snapshot.Label, AuthStatus: status,
 		UsageCount: snapshot.UsageCount, LastUsedAt: snapshot.LastUsedAt,
 	}
+}
+
+// usedHarnesses lists the harnesses this install has sessions for. ok is false
+// when there is no session store or it cannot be read, and callers then keep
+// the warm-everything behavior.
+func (s *Service) usedHarnesses(ctx context.Context) ([]string, bool) {
+	if s.sessions == nil {
+		return nil, false
+	}
+	records, err := s.sessions.ListAllSessions(ctx)
+	if err != nil {
+		return nil, false
+	}
+	seen := map[string]bool{}
+	var used []string
+	for _, record := range records {
+		id := string(record.Harness)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		used = append(used, id)
+	}
+	return used, true
 }
