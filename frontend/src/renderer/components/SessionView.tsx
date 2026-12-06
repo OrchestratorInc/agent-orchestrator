@@ -3512,7 +3512,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 					(!session.cloud?.orgId || workspace.cloudOrgId === session.cloud.orgId),
 			);
 			terminateSession.mutate({ ...session, deleteArtifacts, children });
-			const nextRoute = resolveNextNavigationAfterSessionKill(fullWorkspace, session.id);
+			const nextRoute = resolveNextNavigationAfterSessionKill(fullWorkspace, session.id, undefined, children === "archive");
 			if (nextRoute.target === "session") {
 				void navigate(sessionNavigateTarget(session.workspaceId, nextRoute.sessionId, hostId));
 				return;
