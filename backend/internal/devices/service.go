@@ -1986,8 +1986,9 @@ func errAsleep(l Lease) error {
 }
 
 // awake returns the session's lease for device work with its device running:
-// one put to sleep for going unused starts again first.
-func (s *Service) awake(ctx context.Context, id domain.SessionID, platform ports.DevicePlatform) (Lease, error) {
+// one put to sleep for going unused starts again first, once check (when set)
+// accepts the work.
+func (s *Service) awake(ctx context.Context, id domain.SessionID, platform ports.DevicePlatform, check func(Lease) error) (Lease, error) {
 	if !s.Available() {
 		return Lease{}, errUnavailable
 	}
@@ -2007,6 +2008,11 @@ func (s *Service) awake(ctx context.Context, id domain.SessionID, platform ports
 	s.mu.Unlock()
 	if !ok {
 		return Lease{}, errNoLease(platform)
+	}
+	if check != nil {
+		if err := check(l); err != nil {
+			return Lease{}, err
+		}
 	}
 	if !sleeping {
 		return l, nil
@@ -2043,19 +2049,21 @@ func (s *Service) Close(ctx context.Context, id domain.SessionID, platform ports
 
 // Install installs a built app on the session's device.
 func (s *Service) Install(ctx context.Context, id domain.SessionID, platform ports.DevicePlatform, artifactPath string) (Lease, error) {
-	l, err := s.awake(ctx, id, platform)
+	l, err := s.awake(ctx, id, platform, func(l Lease) error {
+		if strings.TrimSpace(artifactPath) == "" || !filepath.IsAbs(artifactPath) {
+			return apierr.Invalid("ARTIFACT_PATH_INVALID", "path must be an absolute path to a .app or .apk", nil)
+		}
+		info, statErr := os.Stat(artifactPath)
+		if statErr != nil {
+			return apierr.Invalid("ARTIFACT_NOT_FOUND", "No build at "+artifactPath, nil)
+		}
+		if msg := artifactMismatch(l.Device, artifactPath, info.IsDir()); msg != "" {
+			return apierr.Invalid("ARTIFACT_WRONG_PLATFORM", msg, nil)
+		}
+		return nil
+	})
 	if err != nil {
 		return Lease{}, err
-	}
-	if strings.TrimSpace(artifactPath) == "" || !filepath.IsAbs(artifactPath) {
-		return Lease{}, apierr.Invalid("ARTIFACT_PATH_INVALID", "path must be an absolute path to a .app or .apk", nil)
-	}
-	info, statErr := os.Stat(artifactPath)
-	if statErr != nil {
-		return Lease{}, apierr.Invalid("ARTIFACT_NOT_FOUND", "No build at "+artifactPath, nil)
-	}
-	if msg := artifactMismatch(l.Device, artifactPath, info.IsDir()); msg != "" {
-		return Lease{}, apierr.Invalid("ARTIFACT_WRONG_PLATFORM", msg, nil)
 	}
 	if err := s.cfg.Provider.Install(ctx, l.Device, artifactPath); err != nil {
 		return Lease{}, apierr.Unavailable("DEVICE_INSTALL_FAILED", err.Error())
@@ -2098,12 +2106,14 @@ func artifactMismatch(device ports.DeviceInfo, path string, isDir bool) string {
 
 // Launch starts an installed app on the session's device.
 func (s *Service) Launch(ctx context.Context, id domain.SessionID, platform ports.DevicePlatform, appID string) (Lease, error) {
-	l, err := s.awake(ctx, id, platform)
+	l, err := s.awake(ctx, id, platform, func(Lease) error {
+		if strings.TrimSpace(appID) == "" {
+			return apierr.Invalid("APP_ID_REQUIRED", "appId is required", nil)
+		}
+		return nil
+	})
 	if err != nil {
 		return Lease{}, err
-	}
-	if strings.TrimSpace(appID) == "" {
-		return Lease{}, apierr.Invalid("APP_ID_REQUIRED", "appId is required", nil)
 	}
 	if err := s.cfg.Provider.Launch(ctx, l.Device, appID); err != nil {
 		return Lease{}, apierr.Unavailable("DEVICE_LAUNCH_FAILED", err.Error())
@@ -2113,7 +2123,7 @@ func (s *Service) Launch(ctx context.Context, id domain.SessionID, platform port
 
 // Screenshot returns a PNG of the session's device.
 func (s *Service) Screenshot(ctx context.Context, id domain.SessionID, platform ports.DevicePlatform) ([]byte, error) {
-	l, err := s.awake(ctx, id, platform)
+	l, err := s.awake(ctx, id, platform, nil)
 	if err != nil {
 		return nil, err
 	}
