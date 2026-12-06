@@ -149,6 +149,9 @@ jobs:
       - name: Test OpenCode Windows npm shim version probe
         run: go test -race -count=1 -run '^TestResolveBinaryForMajorAcceptsSlowShim$' ./internal/adapters/agent/opencode
 
+      - name: Test Qwen Windows standalone shim discovery
+        run: go test -race -count=1 -v -run '^TestResolveQwenBinaryWindowsStandalone$' ./internal/adapters/agent/qwen
+
       - name: Test Goose readiness and inventory
         run: go test -race -count=1 -timeout=10m -run '^Test(FindInstalledBinary|WarmReadinessAndFindInstalled|PresslyGoose|Refresh|Probe|ReadinessCoordinator)' ./internal/service/agent
 
