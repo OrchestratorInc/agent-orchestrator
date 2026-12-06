@@ -116,14 +116,18 @@ export function confirmDiscardChatDrafts(
 }
 
 export function chatDraftBoundaryCopy(kind: ChatDraftBoundaryKind): string {
+	if (kind === "unsaved-files") return appI18n.t("files.unsavedNativeDetail");
 	return appI18n.t(kind === "persistence-failed" ? "chat.draftDiscard.persistenceFailed" : "chat.draftDiscard.pendingAttachments");
 }
 
 export function chatDraftDialogCopy(kinds: Iterable<ChatDraftBoundaryKind>): ChatDraftDialogCopy {
+	const unique = [...new Set(kinds)];
+	// Only edited files at risk: the dialog is about them, not about a chat draft.
+	const filesOnly = unique.length > 0 && unique.every((kind) => kind === "unsaved-files");
 	return {
-		title: appI18n.t("chat.draftDiscard.nativeTitle"),
-		message: appI18n.t("chat.draftDiscard.nativeMessage"),
-		detail: [...new Set(kinds)].map(chatDraftBoundaryCopy).join("\n\n"),
+		title: appI18n.t(filesOnly ? "files.unsavedNativeTitle" : "chat.draftDiscard.nativeTitle"),
+		message: appI18n.t(filesOnly ? "files.unsavedNativeMessage" : "chat.draftDiscard.nativeMessage"),
+		detail: unique.map(chatDraftBoundaryCopy).join("\n\n"),
 		stay: appI18n.t("chat.draftDiscard.stay"),
 		leave: appI18n.t("chat.draftDiscard.leaveAnyway"),
 	};

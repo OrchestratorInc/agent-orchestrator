@@ -85,6 +85,7 @@ import { HighlightedCode } from "./HighlightedCode";
 import { MermaidBlock } from "./MermaidBlock";
 import { formulaHtml, MathFormula, useKatex } from "./MathFormula";
 import { CopyButton } from "./CopyButton";
+import { CHAT_BOX_CLASS, ChatBoxHeader } from "./ChatBox";
 import { FileChip } from "./ChatFileIcon";
 import { ChatImage, ChatImageGallery, ChatImageLinkScope, isImageOnlyParagraph } from "./ChatImage";
 import "./code-theme.css";
@@ -127,6 +128,7 @@ const OpenChatLink = createContext<{
 	sessionLinkHostId?: string;
 	sessionLinkSourceKind?: "cloud";
 	openSession?: (url: string) => void;
+	openPullRequest?: (url: string) => boolean;
 	workspacePaths: string[];
 	findFile: (reference: string) => string | undefined;
 }>({ workspacePaths: [], findFile: () => undefined });
@@ -162,6 +164,7 @@ export function ChatLinkProvider({
 	sessionLinkHostId,
 	sessionLinkSourceKind,
 	onSessionLinkOpen,
+	onPullRequestOpen,
 	workspacePaths = EMPTY_WORKSPACE_PATHS,
 	children,
 }: {
@@ -173,19 +176,22 @@ export function ChatLinkProvider({
 	sessionLinkHostId?: string;
 	sessionLinkSourceKind?: "cloud";
 	onSessionLinkOpen?: (url: string) => void;
+	onPullRequestOpen?: (url: string) => boolean;
 	workspacePaths?: string[];
 	children: ReactNode;
 }) {
 	const openLink = useLatestCallback((url: string) => onLinkOpen?.(url));
 	const openFile = useLatestCallback((path: string, line?: number) => line == null ? onFileOpen?.(path) : onFileOpen?.(path, line));
 	const openSession = useLatestCallback((url: string) => onSessionLinkOpen?.(url));
+	const openPullRequest = useLatestCallback((url: string) => onPullRequestOpen?.(url) ?? false);
 	const findFile = useMemo(() => createWorkspaceFileLookup(workspacePaths), [workspacePaths]);
 	const canOpenLink = Boolean(onLinkOpen);
 	const canOpenFile = Boolean(onFileOpen);
 	const canOpenSession = Boolean(onSessionLinkOpen);
+	const canOpenPullRequest = Boolean(onPullRequestOpen);
 	const value = useMemo(
-		() => ({ sessionId, open: canOpenLink ? openLink : undefined, openFile: canOpenFile ? openFile : undefined, openSession: canOpenSession ? openSession : undefined, remoteHost, hostLocalLinks, sessionLinkHostId, sessionLinkSourceKind, workspacePaths, findFile }),
-		[sessionId, canOpenLink, canOpenFile, canOpenSession, openLink, openFile, openSession, remoteHost, hostLocalLinks, sessionLinkHostId, sessionLinkSourceKind, workspacePaths, findFile],
+		() => ({ sessionId, open: canOpenLink ? openLink : undefined, openFile: canOpenFile ? openFile : undefined, openSession: canOpenSession ? openSession : undefined, openPullRequest: canOpenPullRequest ? openPullRequest : undefined, remoteHost, hostLocalLinks, sessionLinkHostId, sessionLinkSourceKind, workspacePaths, findFile }),
+		[sessionId, canOpenLink, canOpenFile, canOpenSession, canOpenPullRequest, openLink, openFile, openSession, openPullRequest, remoteHost, hostLocalLinks, sessionLinkHostId, sessionLinkSourceKind, workspacePaths, findFile],
 	);
 	const pathMenuValue = useMemo(
 		() => ({ sessionId, remote: Boolean(remoteHost || sessionLinkHostId || sessionLinkSourceKind === "cloud") }),
@@ -308,35 +314,36 @@ function CodeBlock({ code, language, sourceNode }: { code: string; language?: st
 	return (
 		<div
 			{...positions}
-			className="chat-code group/code my-2.5 overflow-hidden rounded-lg border border-border bg-surface"
+			className={cn(CHAT_BOX_CLASS, "group/code my-2.5")}
 			data-wrap={wrap ? "true" : "false"}
 		>
-			<div data-excerpt-exclude="" data-chat-find-exclude="" className="flex items-center gap-2 border-b border-border bg-raised/40 px-2.5 py-1">
-				<span className="text-caption text-muted-foreground">
-					{language || "text"}
-				</span>
-				{/* Hover-revealed, and focus-revealed so the keyboard can reach it. The
-				    timeline's whole point is that prose dominates; a permanent row of
-				    controls on every fence is the opposite. */}
-				<div className="ml-auto flex items-center gap-0.5 opacity-0 transition-opacity duration-normal focus-within:opacity-100 group-hover/code:opacity-100">
-					<Button
-						type="button"
-						variant="quiet"
-						size="icon-sm"
-						onClick={() => {
-							preferredWrap = !wrap;
-							setWrap(!wrap);
-						}}
-						aria-pressed={wrap}
-						aria-label="Wrap long lines"
-						title="Wrap long lines"
-					>
-						<WrapText aria-hidden="true" className="size-3" />
-					</Button>
-					<CopyButton text={code} label="Copy code" />
-				</div>
-			</div>
-			<pre data-no-swipe-nav="" className="scrollbar-none overflow-x-auto px-3 py-2.5">
+			<ChatBoxHeader
+				data-excerpt-exclude=""
+				data-chat-find-exclude=""
+				label={language || "text"}
+				extra={
+					// Always shown, like every box's copy.
+					<div className="flex items-center gap-0.5">
+						<Button
+							type="button"
+							variant="quiet"
+							size="icon-xs"
+							onClick={() => {
+								preferredWrap = !wrap;
+								setWrap(!wrap);
+							}}
+							aria-pressed={wrap}
+							aria-label="Wrap long lines"
+							title="Wrap long lines"
+							className="[&_svg]:size-3.5"
+						>
+							<WrapText aria-hidden="true" />
+						</Button>
+						<CopyButton compact size="icon-xs" text={code} label="Copy code" className="[&_svg]:size-3.5" />
+					</div>
+				}
+			/>
+			<pre data-no-swipe-nav="" className="scrollbar-none overflow-x-auto px-3 pt-1 pb-3">
 				<code {...positions} data-excerpt-kind="block-code" className="font-mono text-xs leading-[1.6] text-foreground">
 					<HighlightedCode code={code} language={grammar} />
 				</code>
@@ -371,7 +378,7 @@ const StreamCode = memo(function StreamCode({ text }: { text: string }) {
 const StreamCopy = memo(function StreamCopy() {
 	const ref = useRef<HTMLSpanElement>(null);
 	const code = () => ref.current?.closest('[data-markdown="code-block"]')?.querySelector("pre code")?.textContent?.replace(/\n$/, "") ?? "";
-	return <span ref={ref}><CopyButton text={code} label="Copy code" /></span>;
+	return <span ref={ref}><CopyButton compact size="icon-xs" text={code} label="Copy code" className="[&_svg]:size-3.5" /></span>;
 });
 
 const STREAM_ISLANDS: ReactiveIslands = {
@@ -574,7 +581,7 @@ export function InlineLinkFavicon({ href }: { href: string }) {
 
 function MarkdownLinkTarget({ href, children, className, menuPath, node, labelText, preview }: MarkdownLinkProps) {
 	const safeOriginContent = useContext(SafeOriginContent);
-	const { sessionId, open: onLinkOpen, openFile: onFileOpen, openSession: onSessionLinkOpen, remoteHost, hostLocalLinks, sessionLinkHostId, sessionLinkSourceKind, workspacePaths, findFile } = useContext(OpenChatLink);
+	const { sessionId, open: onLinkOpen, openFile: onFileOpen, openSession: onSessionLinkOpen, openPullRequest, remoteHost, hostLocalLinks, sessionLinkHostId, sessionLinkSourceKind, workspacePaths, findFile } = useContext(OpenChatLink);
 	const filePath = href && onFileOpen
 		? workspaceFilePath(href, workspacePaths) ?? findFile(href) ?? explicitWorkspaceFilePath(href)
 		: undefined;
@@ -624,6 +631,12 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 				if (href && sessionLink) {
 					event.preventDefault();
 					onSessionLinkOpen?.(href);
+					return;
+				}
+				// A PR a local session owns opens in its PR view; a modified click,
+				// or a PR no session owns, opens like any other link.
+				if (pullRequest && href && openPullRequest && !event.metaKey && !event.ctrlKey && !event.altKey && openPullRequest(href)) {
+					event.preventDefault();
 					return;
 				}
 				if (openInFiles && onFileOpen) {

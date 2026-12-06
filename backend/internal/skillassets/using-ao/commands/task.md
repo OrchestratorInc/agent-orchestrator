@@ -33,6 +33,12 @@ orchestrator chooses agents and branches for the workers it starts. Set the
 project's defaults with `ao project set-config <id> --worker-agent <agent>
 --default-branch <branch>` instead.
 
+Without `--json`, `start` also prints the agent, model and effort the session
+got, and the setting each one came from when it matches one, for example
+`model: opus (project worker model)`. `agent default` means none is set, so the
+agent uses its own. Without `--worker` the values come with no setting: the
+project's orchestrator may have been running before the settings changed.
+
 ## Exit codes
 
 | Code | Meaning |
@@ -42,6 +48,7 @@ project's defaults with `ao project set-config <id> --worker-agent <agent>
 | `2` | Usage error: fix the command (for example pass `--project`). Prints no JSON. |
 | `3` | The task is waiting on the user, such as for an approval, or a terminal agent stopped without replying (its turn likely ended on an error such as a usage limit). Ask the user; do not start the task again. |
 | `4` | The task was submitted but the wait ended before it was confirmed: `--timeout` ran out (still queued, still starting, workspace setup unfinished, or running for under 5 seconds), or the wait was interrupted (Ctrl-C, SIGTERM, a calling agent's tool timeout). The JSON still has the `taskId`. Do not start it again; follow it with `ao task wait <task-id>`. If `fix` says the brief was typed into a terminal orchestrator but not submitted, submit it in that session first: waiting does not submit it. |
+| `5` | Refused by the grant or the agent token: `reason` has `GRANT_REFUSED`, `AGENT_TOKEN_INVALID` or `AO_TOKEN is not an agent token`. Do not retry; tell the user what was refused (`ao whoami` shows the grant). When the JSON has a `taskId` (always for `status` and `wait`; for `start` when the refusal came after the task was submitted), the task was submitted and may still be running. A refused `--dry-run` prints its `Refused.` verdict instead of a task. |
 
 `status` in the JSON is `starting`, `queued` (accepted; the agent runs it after
 its current turn), `running`, `done`, `failed`, or `needs_input`. A task counts

@@ -130,7 +130,7 @@ Use this when Orchestrator runs on a computer that has no Grok Bot desktop app, 
 1. Ask for a short host name (letters, digits, `-`) and which connected computer to use as `via`. Default: the one the user's message came from.
 2. Tell the user, in one message:
    "On the host, open Orchestrator, go to remote access (Connect Mobile) and turn on network access. It shows an address and a pairing code. Send me the **address** here. You'll type the pairing code on <via> in a window I open, so it never passes through this chat."
-   On the host's own terminal, `ao remote-host enable` turns on the same network access, and `ao remote-host pair` shows the address and a pairing code. A code works once, within 10 minutes.
+   On the host's own terminal, `ao remote on --lan-only` turns on the same network access, and `ao remote pair` shows the address and a pairing code. If that Orchestrator has no `ao remote` command (v0.15.9 and older), use `ao remote-host enable` and `ao remote-host pair` instead. A code works once, within 10 minutes.
 3. When the address arrives, check it looks like `http://<ip or name>:<port>`. Then, on `via`, write a one-time pairing window and open it. Replace `<name>` with the host name you checked and `<address>` with the address: run "Pairing window" below.
    Tell the user: "A Terminal window opened on <via>. Type the pairing code there and press Return."
    On Linux, `open` doesn't run `.command` files: write the same lines to `~/.ao-grok/add-<name>.sh` and ask the user to run `zsh ~/.ao-grok/add-<name>.sh` in a terminal on `via`.

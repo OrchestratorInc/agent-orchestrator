@@ -66,14 +66,14 @@ const commit = spawnSync("git", ["rev-parse", "--short=12", "HEAD"], {
 if (commit.status === 0 && commit.stdout.trim()) {
 	ldflags.push(`-X ${cliPackage}.Commit=${commit.stdout.trim()}`);
 }
-// `ao remote-host link` must sign in with the same WorkOS client as this
+// `ao login` must sign in with the same WorkOS client as this
 // desktop build, or the machine lands in a different AO account.
 const workOSClientID = process.env.VITE_WORKOS_CLIENT_ID?.trim();
 if (workOSClientID) {
 	ldflags.push(`-X ${cliPackage}.defaultWorkOSClientID=${workOSClientID}`);
 }
 
-const result = spawnSync("go", ["build", "-ldflags", ldflags.join(" "), "-o", buildOutPath, "./cmd/ao"], {
+const result = spawnSync("go", ["build", "-trimpath", "-ldflags", ldflags.join(" "), "-o", buildOutPath, "./cmd/ao"], {
 	cwd: backendRoot,
 	stdio: "inherit",
 	windowsHide: true,
@@ -88,7 +88,7 @@ if (result.status !== 0) {
 	process.exit(result.status ?? 1);
 }
 
-const host = spawnSync("go", ["build", "-o", join(dirname(buildOutPath), process.platform === "win32" ? "ao-chat-host.exe" : "ao-chat-host"), "./cmd/ao-chat-host"], {
+const host = spawnSync("go", ["build", "-trimpath", "-o", join(dirname(buildOutPath), process.platform === "win32" ? "ao-chat-host.exe" : "ao-chat-host"), "./cmd/ao-chat-host"], {
 	cwd: backendRoot,
 	stdio: "inherit",
 	windowsHide: true,
@@ -100,7 +100,7 @@ if (host.error) {
 if (host.status !== 0) process.exit(host.status ?? 1);
 
 const mcpVersion = `-X github.com/aoagents/agent-orchestrator/backend/internal/mcpserver.Version=${process.argv.includes("--dev") ? `${appVersion}-dev` : appVersion}`;
-const mcp = spawnSync("go", ["build", "-ldflags", mcpVersion, "-o", join(dirname(buildOutPath), process.platform === "win32" ? "ao-mcp.exe" : "ao-mcp"), "./cmd/ao-mcp"], {
+const mcp = spawnSync("go", ["build", "-trimpath", "-ldflags", mcpVersion, "-o", join(dirname(buildOutPath), process.platform === "win32" ? "ao-mcp.exe" : "ao-mcp"), "./cmd/ao-mcp"], {
 	cwd: backendRoot,
 	stdio: "inherit",
 	windowsHide: true,

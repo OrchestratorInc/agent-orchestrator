@@ -2,9 +2,9 @@ package sessionmanager
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -22,7 +22,7 @@ func (m *Manager) ReconnectAwakeAgent(ctx context.Context, target domain.AwakeAg
 		return err
 	}
 	if !found || rec.IsTerminated || rec.HibernatedAt != nil || rec.ProvisionState.WithDefault() != domain.SessionProvisionReady || rec.ControllerOwner() != target.Owner || domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeChat || rec.Metadata.ProviderConversationID == "" || rec.Metadata.ControllerGeneration == "" {
-		return fmt.Errorf("awake reconnect: session ownership changed or is not eligible")
+		return errors.Errorf("awake reconnect: session ownership changed or is not eligible")
 	}
 	if active, err := m.hasActiveInterfaceTransition(ctx, rec.ID); err != nil {
 		return err
@@ -40,6 +40,9 @@ func (m *Manager) ReconnectAwakeAgent(ctx context.Context, target domain.AwakeAg
 		return err
 	}
 	defer release()
+	if m.isBotSession(rec) {
+		return m.reconnectBot(ctx, "awake reconnect", rec, &target)
+	}
 	project, err := m.loadProject(ctx, rec.ProjectID)
 	if err != nil {
 		return err
