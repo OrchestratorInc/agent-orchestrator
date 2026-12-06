@@ -7,12 +7,15 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	codexreview "github.com/aoagents/agent-orchestrator/backend/internal/adapters/reviewer/codex"
+	opencodev2review "github.com/aoagents/agent-orchestrator/backend/internal/adapters/reviewer/opencodev2"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/providerkeys"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 )
 
@@ -20,6 +23,7 @@ type fakeReviewer struct {
 	gotInv           ports.ReviewInvocation
 	workingDirectory string
 	env              map[string]string
+	argv             []string
 }
 
 type recordingReviewChatStop struct {
@@ -68,7 +72,11 @@ func TestCancelReviewerChatPreservesInterruptFailure(t *testing.T) {
 
 func (f *fakeReviewer) ReviewCommand(_ context.Context, inv ports.ReviewInvocation) (ports.ReviewCommandSpec, error) {
 	f.gotInv = inv
-	return ports.ReviewCommandSpec{Argv: []string{"greptile", "review"}, Env: f.env, WorkingDirectory: f.workingDirectory}, nil
+	argv := f.argv
+	if argv == nil {
+		argv = []string{"greptile", "review"}
+	}
+	return ports.ReviewCommandSpec{Argv: argv, Env: f.env, WorkingDirectory: f.workingDirectory}, nil
 }
 func (f *fakeReviewer) ReviewMessage(_ context.Context, inv ports.ReviewInvocation) (string, error) {
 	f.gotInv = inv
@@ -125,6 +133,35 @@ func TestLauncherSpawnEnvCannotOverrideWorkerContext(t *testing.T) {
 	}
 }
 
+func TestLauncherSpawnWithholdsKeysTheReviewerHarnessNeverReceives(t *testing.T) {
+	dataDir := t.TempDir()
+	// The daemon exports AO's stored keys to itself; reviewers inherit that.
+	t.Setenv("ANTHROPIC_API_KEY", "ao-key")
+	if err := providerkeys.Save(context.Background(), dataDir, "ANTHROPIC_API_KEY", "ao-key"); err != nil {
+		t.Fatal(err)
+	}
+	spawn := func() map[string]string {
+		t.Helper()
+		rt := &fakeRuntime{}
+		l := NewLauncher(fakeReviewerResolver{reviewer: &fakeReviewer{}, ok: true}, rt, dataDir)
+		if _, err := l.Spawn(context.Background(), launchSpec()); err != nil {
+			t.Fatalf("Spawn: %v", err)
+		}
+		return rt.createCfg.Env
+	}
+	// Saved from another harness's panel: a Claude Code reviewer must not
+	// bill the API account instead of the subscription.
+	if value, ok := spawn()["ANTHROPIC_API_KEY"]; !ok || value != "" {
+		t.Fatalf("reviewer ANTHROPIC_API_KEY = %q (set %v), want blanked", value, ok)
+	}
+	if err := providerkeys.ClaimForHarness(context.Background(), dataDir, "ANTHROPIC_API_KEY", string(domain.ReviewerClaudeCode)); err != nil {
+		t.Fatal(err)
+	}
+	if value, ok := spawn()["ANTHROPIC_API_KEY"]; ok {
+		t.Fatalf("Claude Code's own key was withheld from its reviewer: %q", value)
+	}
+}
+
 func TestLauncherSpawnPinsPATHToAOExecutable(t *testing.T) {
 	aoDir := t.TempDir()
 	aoExe := filepath.Join(aoDir, "ao")
@@ -144,6 +181,9 @@ func TestLauncherSpawnPinsPATHToAOExecutable(t *testing.T) {
 	parts := strings.Split(rt.createCfg.Env["PATH"], string(os.PathListSeparator))
 	if len(parts) < 2 || parts[0] != aoDir || parts[1] != "/reviewer/bin" {
 		t.Fatalf("reviewer PATH = %q, want AO dir before adapter PATH", rt.createCfg.Env["PATH"])
+	}
+	if env := rt.createCfg.Env; runtime.GOOS != "windows" && (env["AO_PATH_PIN"] != aoDir || env["ZDOTDIR"] == "" || env["BASH_ENV"] == "") {
+		t.Fatalf("reviewer env = %v, want the login-shell re-pin for %s", env, aoDir)
 	}
 }
 
@@ -208,7 +248,7 @@ func TestLauncherSpawnWarnsWhenPATHPinAndShimFail(t *testing.T) {
 		t.Fatalf("PATH = %q, want original reviewer PATH", rt.createCfg.Env["PATH"])
 	}
 	warning := rt.createCfg.Env[EnvAOCommandWarning]
-	if !strings.Contains(warning, "PATH pin failed") || !strings.Contains(warning, "AO shim fallback failed") || !strings.Contains(warning, "executable unavailable") {
+	if !strings.Contains(warning, "PATH pin failed") || !strings.Contains(warning, "Orchestrator shim fallback failed") || !strings.Contains(warning, "executable unavailable") {
 		t.Fatalf("%s = %q, want combined PATH/shim warning", EnvAOCommandWarning, warning)
 	}
 }
@@ -599,6 +639,32 @@ func TestLauncherSpawnReturnsStableHandle(t *testing.T) {
 	}
 }
 
+func TestLauncherDottedWorkerHandleSurvivesSpawnAndRestore(t *testing.T) {
+	spec := launchSpec()
+	spec.WorkerID = "memron.ai-2"
+	spec.ProjectID = "memron.ai"
+	for _, restoring := range []bool{false, true} {
+		rt := &fakeRuntime{}
+		l := newTestLauncher(t, &fakeReviewer{}, rt)
+		var (
+			launch LaunchResult
+			err    error
+		)
+		if restoring {
+			launch, err = l.RestoreTerminal(context.Background(), spec)
+		} else {
+			launch, err = l.Spawn(context.Background(), spec)
+		}
+		if err != nil {
+			t.Fatalf("restoring=%v: %v", restoring, err)
+		}
+		const want = "review-memron.ai-2"
+		if launch.HandleID != want || string(rt.createCfg.SessionID) != want || rt.destroyed != want {
+			t.Fatalf("restoring=%v: handle=%q created=%q destroyed=%q, want %q", restoring, launch.HandleID, rt.createCfg.SessionID, rt.destroyed, want)
+		}
+	}
+}
+
 func TestLauncherUsesReviewerNeutralWorkingDirectory(t *testing.T) {
 	reviewer := &fakeReviewer{workingDirectory: "/ao/reviewer-runtime/review-mer-1/workspace"}
 	rt := &fakeRuntime{}
@@ -642,7 +708,7 @@ func TestLauncherRestoreTerminalStartsIdlePane(t *testing.T) {
 		ID:             "run-1",
 		PRURL:          "https://github.com/o/r/pull/1",
 		TargetSHA:      "sha1",
-		Status:         domain.ReviewRunComplete,
+		Status:         domain.ReviewRunCompleted,
 		Verdict:        domain.VerdictChangesRequested,
 		Body:           "Fix the restore path.",
 		GithubReviewID: "484",
@@ -664,7 +730,7 @@ func TestLauncherRestoreTerminalStartsIdlePane(t *testing.T) {
 		"verdict: changes_requested",
 		"GitHub review: 484",
 		"Fix the restore path.",
-		"Wait for AO to send the next review task",
+		"Wait for Orchestrator to send the next review task",
 	} {
 		if !strings.Contains(reviewer.gotInv.Prompt, want) {
 			t.Fatalf("restore prompt missing %q: %q", want, reviewer.gotInv.Prompt)
@@ -971,6 +1037,27 @@ func TestLauncherSupervisesReviewerLaunch(t *testing.T) {
 	}
 }
 
+// Windows applies an env prefix only when it leads the runtime argv, so the
+// supervisor must not sit in front of it.
+func TestLauncherSupervisorKeepsReviewerEnvPrefixInFront(t *testing.T) {
+	rt := &fakeRuntime{}
+	l := NewLauncher(
+		fakeReviewerResolver{reviewer: &fakeReviewer{argv: []string{"env", "OPENCODE_CONFIG_CONTENT={}", "opencode", "--standalone"}}, ok: true},
+		rt,
+		t.TempDir(),
+		WithExecutable(func() (string, error) { return "/usr/local/bin/ao", nil }),
+	)
+	spec := launchSpec()
+	spec.LaunchID = "launch-1"
+	if _, err := l.Spawn(context.Background(), spec); err != nil {
+		t.Fatalf("Spawn: %v", err)
+	}
+	want := "env OPENCODE_CONFIG_CONTENT={} /usr/local/bin/ao agent-process supervise --session review-mer-1 --activity-review review-1 --launch launch-1 -- opencode --standalone"
+	if got := strings.Join(rt.createCfg.Argv, " "); got != want {
+		t.Fatalf("runtime argv = %q, want %q", got, want)
+	}
+}
+
 func TestLauncherCancelUsesReviewerCancelMode(t *testing.T) {
 	reviewer := &fakeCancellableReviewer{interrupts: 2}
 	rt := &fakeRuntime{}
@@ -1062,6 +1149,643 @@ func TestLauncherWaitsForReviewerPromptMarkerBeforeInitialMessage(t *testing.T) 
 	}
 	if rt.outputReads == 0 || rt.sentMsg != "task ref" {
 		t.Fatalf("output reads = %d, sent = %q", rt.outputReads, rt.sentMsg)
+	}
+}
+
+type fakeStyledRuntime struct {
+	*fakeRuntime
+	styled      string
+	styledErr   error
+	styledReads int
+}
+
+func (f *fakeStyledRuntime) GetStyledOutput(_ context.Context, _ ports.RuntimeHandle, _ int) (string, error) {
+	f.styledReads++
+	return f.styled, f.styledErr
+}
+
+func TestLauncherReadsRenderedScreenForReviewerPromptMarker(t *testing.T) {
+	reviewer := &fakeReviewerWithLaunchSpec{
+		spec: ports.ReviewCommandSpec{Argv: []string{"agent"}, InitialMessage: "task ref"},
+		hints: ports.PromptReadinessHints{
+			Patterns: []string{"Ao-Review-"}, PollInterval: time.Millisecond, Timeout: time.Second, Lines: 20,
+			RenderedScreen: true,
+		},
+	}
+	// The marker is styled per cell on the rendered screen and absent from
+	// the raw completed-line output.
+	rt := &fakeStyledRuntime{fakeRuntime: &fakeRuntime{output: "banner"}, styled: "\x1b[1mAo\x1b[0m\x1b[1m-Review-\x1b[0mMer-1"}
+	l := newTestLauncher(t, reviewer, rt)
+	if _, err := l.Spawn(context.Background(), launchSpec()); err != nil {
+		t.Fatalf("Spawn: %v", err)
+	}
+	if rt.styledReads == 0 || rt.outputReads != 0 || rt.sentMsg != "task ref" {
+		t.Fatalf("styled reads = %d, raw reads = %d, sent = %q", rt.styledReads, rt.outputReads, rt.sentMsg)
+	}
+}
+
+func TestOutputContainsAnyStripsEachEscapeSequence(t *testing.T) {
+	for name, output := range map[string]string{
+		"sgr split":             "\x1b[1mAo\x1b[0m\x1b[1m-Review-\x1b[0mMer-1",
+		"between st-ended osc":  "\x1b]0;title\x1b\\\x1b[1mAo\x1b[0m-Review-Mer-1\x1b]8;;\x1b\\",
+		"between bel-ended osc": "\x1b]0;title\x07\x1b[1mAo\x1b[0m-Review-Mer-1\x1b]8;;\x07",
+	} {
+		if !outputContainsAny(output, []string{"Ao-Review-"}) {
+			t.Errorf("%s: marker in %q not found", name, output)
+		}
+	}
+}
+
+func TestLauncherFallsBackToRawOutputWithoutRenderedScreen(t *testing.T) {
+	reviewer := &fakeReviewerWithLaunchSpec{
+		spec: ports.ReviewCommandSpec{Argv: []string{"agent"}, InitialMessage: "task ref"},
+		hints: ports.PromptReadinessHints{
+			Patterns: []string{"READY>"}, PollInterval: time.Millisecond, Timeout: time.Second, Lines: 20,
+			RenderedScreen: true,
+		},
+	}
+	rt := &fakeStyledRuntime{fakeRuntime: &fakeRuntime{output: "READY>"}, styledErr: ports.ErrStyledTerminalOutputUnavailable}
+	l := newTestLauncher(t, reviewer, rt)
+	if _, err := l.Spawn(context.Background(), launchSpec()); err != nil {
+		t.Fatalf("Spawn: %v", err)
+	}
+	if rt.outputReads == 0 || rt.sentMsg != "task ref" {
+		t.Fatalf("raw reads = %d, sent = %q", rt.outputReads, rt.sentMsg)
+	}
+}
+
+// lateReadyRuntime shows its readiness marker only once ready is set, and
+// records messages under a lock because delivery may run in the background.
+type lateReadyRuntime struct {
+	*fakeRuntime
+	mu      sync.Mutex
+	ready   bool
+	sent    []string
+	sendErr error
+	// blocked shows a footer where the marker is up but Enter does not send.
+	blocked bool
+}
+
+func (f *lateReadyRuntime) GetOutput(context.Context, ports.RuntimeHandle, int) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.ready && f.blocked {
+		return "READY> │ No provider\n selected", nil
+	}
+	if f.ready {
+		return "READY>", nil
+	}
+	return "starting", nil
+}
+
+func (f *lateReadyRuntime) setBlocked(blocked bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.blocked = blocked
+}
+
+func (f *lateReadyRuntime) SendMessage(_ context.Context, _ ports.RuntimeHandle, msg string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.sendErr != nil {
+		return f.sendErr
+	}
+	f.sent = append(f.sent, msg)
+	return nil
+}
+
+func (f *lateReadyRuntime) setReady() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.ready = true
+}
+
+func (f *lateReadyRuntime) messages() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.sent...)
+}
+
+func TestLauncherFinishesReadinessAfterCallerDeadline(t *testing.T) {
+	reviewer := &fakeReviewerWithLaunchSpec{
+		spec: ports.ReviewCommandSpec{Argv: []string{"agent"}, InitialMessage: "task ref"},
+		hints: ports.PromptReadinessHints{
+			Patterns: []string{"READY>"}, PollInterval: time.Millisecond, Timeout: time.Minute, Lines: 20,
+		},
+	}
+	rt := &lateReadyRuntime{fakeRuntime: &fakeRuntime{alive: true}}
+	l := newTestLauncher(t, reviewer, rt)
+	// The caller's deadline leaves no time to wait, as a trigger request does
+	// when the reviewer TUI starts slowly.
+	ctx, cancel := context.WithTimeout(context.Background(), reviewerReadinessDeadlineReserve)
+	defer cancel()
+	if _, err := l.Spawn(ctx, launchSpec()); err != nil {
+		t.Fatalf("Spawn: %v, want the launch to return before the caller's deadline", err)
+	}
+	if sent := rt.messages(); len(sent) != 0 {
+		t.Fatalf("sent %q before the reviewer was ready", sent)
+	}
+	rt.setReady()
+	deadline := time.Now().Add(5 * time.Second)
+	for len(rt.messages()) == 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if sent := rt.messages(); len(sent) != 1 || sent[0] != "task ref" {
+		t.Fatalf("sent = %q, want the task once the reviewer is ready", sent)
+	}
+}
+
+func TestLauncherBoundsInlineReadinessWithoutCallerDeadline(t *testing.T) {
+	budget := reviewerInlineReadinessBudget
+	reviewerInlineReadinessBudget = 20 * time.Millisecond
+	t.Cleanup(func() { reviewerInlineReadinessBudget = budget })
+	reviewer := &fakeReviewerWithLaunchSpec{
+		spec: ports.ReviewCommandSpec{Argv: []string{"agent"}, InitialMessage: "task ref"},
+		hints: ports.PromptReadinessHints{
+			Patterns: []string{"READY>"}, RequireReady: true, PollInterval: time.Millisecond, Timeout: time.Minute, Lines: 20,
+		},
+	}
+	rt := &lateReadyRuntime{fakeRuntime: &fakeRuntime{alive: true, unsupervisedAlive: true}}
+	l := newTestLauncher(t, reviewer, rt)
+	// Auto-review launches with no deadline, under the worker's review lock.
+	started := time.Now()
+	if _, err := l.Spawn(context.Background(), launchSpec()); err != nil {
+		t.Fatalf("Spawn: %v, want the launch to return after the inline budget", err)
+	}
+	if elapsed := time.Since(started); elapsed > 10*time.Second {
+		t.Fatalf("Spawn waited %v inline, want it bounded by the inline budget", elapsed)
+	}
+	if sent := rt.messages(); len(sent) != 0 {
+		t.Fatalf("sent %q before the reviewer was ready", sent)
+	}
+	rt.setReady()
+	deadline := time.Now().Add(5 * time.Second)
+	for len(rt.messages()) == 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if sent := rt.messages(); len(sent) != 1 || sent[0] != "task ref" {
+		t.Fatalf("sent = %q, want the task once the late marker shows", sent)
+	}
+}
+
+func TestLauncherDropsLateTaskForReplacedReviewer(t *testing.T) {
+	reviewer := &fakeReviewerWithLaunchSpec{
+		spec: ports.ReviewCommandSpec{Argv: []string{"agent"}, InitialMessage: "task ref"},
+		hints: ports.PromptReadinessHints{
+			Patterns: []string{"READY>"}, PollInterval: time.Millisecond, Timeout: 200 * time.Millisecond, Lines: 20,
+		},
+	}
+	rt := &lateReadyRuntime{fakeRuntime: &fakeRuntime{alive: false}}
+	l := newTestLauncher(t, reviewer, rt)
+	ctx, cancel := context.WithTimeout(context.Background(), reviewerReadinessDeadlineReserve)
+	defer cancel()
+	if _, err := l.Spawn(ctx, launchSpec()); err != nil {
+		t.Fatalf("Spawn: %v", err)
+	}
+	rt.setReady()
+	time.Sleep(300 * time.Millisecond)
+	if sent := rt.messages(); len(sent) != 0 {
+		t.Fatalf("sent %q to a reviewer that is no longer running", sent)
+	}
+}
+
+type cancellableLaunchSpecReviewer struct {
+	*fakeReviewerWithLaunchSpec
+}
+
+func (f cancellableLaunchSpecReviewer) ReviewCancel(context.Context) (ports.ReviewCancelSpec, error) {
+	return ports.ReviewCancelSpec{Mode: ports.ReviewCancelInput, Inputs: []string{"\x1b"}}, nil
+}
+
+func TestLauncherDropsPendingTaskWhenReviewerWorkChanges(t *testing.T) {
+	for name, change := range map[string]func(context.Context, Launcher, LaunchResult) error{
+		"cancel": func(ctx context.Context, l Launcher, launch LaunchResult) error {
+			return l.Cancel(ctx, launch.HandleID, domain.ReviewerClaudeCode)
+		},
+		"destroy": func(ctx context.Context, l Launcher, launch LaunchResult) error {
+			return l.Destroy(ctx, launch.HandleID)
+		},
+		"relaunch": func(ctx context.Context, l Launcher, _ LaunchResult) error {
+			spec := launchSpec()
+			spec.DeferInitialMessage = true
+			_, err := l.Spawn(ctx, spec)
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			reviewer := cancellableLaunchSpecReviewer{&fakeReviewerWithLaunchSpec{
+				spec: ports.ReviewCommandSpec{Argv: []string{"agent"}, InitialMessage: "task ref"},
+				hints: ports.PromptReadinessHints{
+					Patterns: []string{"READY>"}, PollInterval: time.Millisecond, Timeout: time.Minute, Lines: 20,
+				},
+			}}
+			rt := &lateReadyRuntime{fakeRuntime: &fakeRuntime{alive: true}}
+			l := newTestLauncher(t, reviewer, rt)
+			ctx, cancel := context.WithTimeout(context.Background(), reviewerReadinessDeadlineReserve)
+			defer cancel()
+			launch, err := l.Spawn(ctx, launchSpec())
+			if err != nil {
+				t.Fatalf("Spawn: %v", err)
+			}
+			if err := change(context.Background(), l, launch); err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			rt.setReady()
+			time.Sleep(100 * time.Millisecond)
+			for _, msg := range rt.messages() {
+				if msg == "task ref" {
+					t.Fatalf("typed the superseded task after %s: %q", name, rt.messages())
+				}
+			}
+		})
+	}
+}
+
+func TestLauncherNotifyWaitsForReviewerStillStarting(t *testing.T) {
+	reviewer := &fakeReviewerWithLaunchSpec{
+		spec: ports.ReviewCommandSpec{Argv: []string{"agent"}, InitialMessage: "task ref"},
+		hints: ports.PromptReadinessHints{
+			Patterns: []string{"READY>"}, PollInterval: time.Millisecond, Timeout: time.Minute, Lines: 20,
+		},
+	}
+	rt := &lateReadyRuntime{fakeRuntime: &fakeRuntime{alive: true}}
+	l := newTestLauncher(t, reviewer, rt)
+	ctx, cancel := context.WithTimeout(context.Background(), reviewerReadinessDeadlineReserve)
+	defer cancel()
+	launch, err := l.Spawn(ctx, launchSpec())
+	if err != nil {
+		t.Fatalf("Spawn: %v", err)
+	}
+	next := launchSpec()
+	next.RunID = "run-2"
+	if err := l.Notify(context.Background(), launch.HandleID, next); err != nil {
+		t.Fatalf("Notify: %v", err)
+	}
+	// The reviewer has not loaded its configuration yet, so the new task waits
+	// for readiness instead of running on the default agent.
+	if sent := rt.messages(); len(sent) != 0 {
+		t.Fatalf("sent %q before the reviewer was ready", sent)
+	}
+	rt.setReady()
+	deadline := time.Now().Add(5 * time.Second)
+	for len(rt.messages()) == 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	time.Sleep(50 * time.Millisecond)
+	sent := rt.messages()
+	if len(sent) != 1 || !strings.Contains(sent[0], "run-2") {
+		t.Fatalf("sent = %q, want only the newer task once the reviewer is ready", sent)
+	}
+	// Once the pending task is typed, a later task goes straight to the pane.
+	later := launchSpec()
+	later.RunID = "run-3"
+	if err := l.Notify(context.Background(), launch.HandleID, later); err != nil {
+		t.Fatalf("Notify: %v", err)
+	}
+	if sent := rt.messages(); len(sent) != 2 || !strings.Contains(sent[1], "run-3") {
+		t.Fatalf("sent = %q, want the later task delivered directly", sent)
+	}
+}
+
+// A task for another PR arriving while the first is still pending queues
+// behind it: each run has its own task file, so typing only the newest task
+// would leave the first run running with no task.
+func TestLauncherNotifyQueuesOtherPRBehindPendingTask(t *testing.T) {
+	reviewer := &fakeReviewerWithLaunchSpec{
+		spec: ports.ReviewCommandSpec{Argv: []string{"agent"}, InitialMessage: "task ref"},
+		hints: ports.PromptReadinessHints{
+			Patterns: []string{"READY>"}, PollInterval: time.Millisecond, Timeout: time.Minute, Lines: 20,
+		},
+	}
+	rt := &lateReadyRuntime{fakeRuntime: &fakeRuntime{alive: true}}
+	l := newTestLauncher(t, reviewer, rt)
+	ctx, cancel := context.WithTimeout(context.Background(), reviewerReadinessDeadlineReserve)
+	defer cancel()
+	launch, err := l.Spawn(ctx, launchSpec())
+	if err != nil {
+		t.Fatalf("Spawn: %v", err)
+	}
+	stacked := launchSpec()
+	stacked.RunID = "run-2"
+	stacked.PRURL = "https://github.com/o/r/pull/2"
+	if err := l.Notify(context.Background(), launch.HandleID, stacked); err != nil {
+		t.Fatalf("Notify PR 2: %v", err)
+	}
+	newerHead := launchSpec()
+	newerHead.RunID = "run-3"
+	newerHead.PRURL = "https://github.com/o/r/pull/2"
+	if err := l.Notify(context.Background(), launch.HandleID, newerHead); err != nil {
+		t.Fatalf("Notify PR 2 newer head: %v", err)
+	}
+	if sent := rt.messages(); len(sent) != 0 {
+		t.Fatalf("sent %q before the reviewer was ready", sent)
+	}
+	rt.setReady()
+	deadline := time.Now().Add(5 * time.Second)
+	for len(rt.messages()) < 2 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	time.Sleep(50 * time.Millisecond)
+	sent := rt.messages()
+	if len(sent) != 2 || sent[0] != "task ref" || !strings.Contains(sent[1], "run-3") {
+		t.Fatalf("sent = %q, want PR 1's task, then PR 2's newest task", sent)
+	}
+}
+
+// A pending task covering several PRs is never replaced by a newer head on
+// one of them: that would drop the other PRs' work. The newer task queues
+// behind it instead.
+func TestLauncherNotifyKeepsMultiPRTaskOnSamePRHead(t *testing.T) {
+	reviewer := &fakeReviewerWithLaunchSpec{
+		spec: ports.ReviewCommandSpec{Argv: []string{"agent"}, InitialMessage: "batch task ref"},
+		hints: ports.PromptReadinessHints{
+			Patterns: []string{"READY>"}, PollInterval: time.Millisecond, Timeout: time.Minute, Lines: 20,
+		},
+	}
+	rt := &lateReadyRuntime{fakeRuntime: &fakeRuntime{alive: true}}
+	l := newTestLauncher(t, reviewer, rt)
+	ctx, cancel := context.WithTimeout(context.Background(), reviewerReadinessDeadlineReserve)
+	defer cancel()
+	batch := launchSpec()
+	batch.ReviewQueue = []ports.ReviewTask{
+		{RunID: "run-1", PRURL: "https://github.com/o/r/pull/1", TargetSHA: "sha1"},
+		{RunID: "run-b", PRURL: "https://github.com/o/r/pull/2", TargetSHA: "sha-b"},
+	}
+	launch, err := l.Spawn(ctx, batch)
+	if err != nil {
+		t.Fatalf("Spawn: %v", err)
+	}
+	newerHead := launchSpec()
+	newerHead.RunID = "run-2"
+	newerHead.TargetSHA = "sha2"
+	if err := l.Notify(context.Background(), launch.HandleID, newerHead); err != nil {
+		t.Fatalf("Notify: %v", err)
+	}
+	rt.setReady()
+	deadline := time.Now().Add(5 * time.Second)
+	for len(rt.messages()) < 2 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	time.Sleep(50 * time.Millisecond)
+	sent := rt.messages()
+	if len(sent) != 2 || sent[0] != "batch task ref" || !strings.Contains(sent[1], "run-2") {
+		t.Fatalf("sent = %q, want the two-PR task, then PR 1's newer head", sent)
+	}
+}
+
+// A send failing midway through the queue reports only the runs whose tasks
+// were not typed, so the runs the reviewer already received keep going.
+func TestPendingDeliveryReportsOnlyUnsentRuns(t *testing.T) {
+	var p pendingDeliveries
+	_, delivery := p.start(context.Background(), "review-mer-1", "pr-1", "task 1", []string{"run-1"})
+	p.enqueue("review-mer-1", "pr-2", "task 2", []string{"run-2"})
+	p.enqueue("review-mer-1", "pr-3", "task 3", []string{"run-3"})
+	var typed []string
+	sent, unsent, err := p.deliver("review-mer-1", delivery, func(message string) error {
+		if message == "task 2" {
+			return errors.New("terminal host stopped reading")
+		}
+		typed = append(typed, message)
+		return nil
+	})
+	if !sent || err == nil {
+		t.Fatalf("deliver = %v, %v; want a reported send failure", sent, err)
+	}
+	if len(typed) != 1 || typed[0] != "task 1" {
+		t.Fatalf("typed = %q, want only the first task", typed)
+	}
+	if len(unsent) != 2 || unsent[0] != "run-2" || unsent[1] != "run-3" {
+		t.Fatalf("unsent = %q, want run-2 and run-3", unsent)
+	}
+}
+
+func TestLauncherDeferredReplacementTaskWaitsForReadiness(t *testing.T) {
+	reviewer := &fakeReviewerWithLaunchSpec{
+		spec: ports.ReviewCommandSpec{Argv: []string{"agent"}},
+		hints: ports.PromptReadinessHints{
+			Patterns: []string{"READY>"}, PollInterval: time.Millisecond, Timeout: time.Minute, Lines: 20,
+		},
+	}
+	rt := &lateReadyRuntime{fakeRuntime: &fakeRuntime{alive: true}}
+	l := newTestLauncher(t, reviewer, rt)
+	spec := launchSpec()
+	spec.DeferInitialMessage = true
+	launch, err := l.Spawn(context.Background(), spec)
+	if err != nil {
+		t.Fatalf("Spawn: %v", err)
+	}
+	// The engine stops the previous reviewer, then hands the replacement its
+	// task while the replacement is still starting.
+	if err := l.Notify(context.Background(), launch.HandleID, launchSpec()); err != nil {
+		t.Fatalf("Notify: %v", err)
+	}
+	if sent := rt.messages(); len(sent) != 0 {
+		t.Fatalf("sent %q before the replacement reviewer was ready", sent)
+	}
+	rt.setReady()
+	deadline := time.Now().Add(5 * time.Second)
+	for len(rt.messages()) == 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if sent := rt.messages(); len(sent) != 1 || !strings.Contains(sent[0], "run-1") {
+		t.Fatalf("sent = %q, want the replacement task once the reviewer is ready", sent)
+	}
+}
+
+func TestLauncherDeferredReplacementReadyBeforeTaskSendsDirectly(t *testing.T) {
+	reviewer := &fakeReviewerWithLaunchSpec{
+		spec: ports.ReviewCommandSpec{Argv: []string{"agent"}},
+		hints: ports.PromptReadinessHints{
+			Patterns: []string{"READY>"}, PollInterval: time.Millisecond, Timeout: time.Minute, Lines: 20,
+		},
+	}
+	rt := &lateReadyRuntime{fakeRuntime: &fakeRuntime{alive: true}}
+	rt.setReady()
+	l := newTestLauncher(t, reviewer, rt)
+	spec := launchSpec()
+	spec.DeferInitialMessage = true
+	launch, err := l.Spawn(context.Background(), spec)
+	if err != nil {
+		t.Fatalf("Spawn: %v", err)
+	}
+	// The gate retires once the reviewer is ready and holds no task.
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if !l.(*agentLauncher).pending.enqueue(launch.HandleID, "", "", nil) {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if err := l.Notify(context.Background(), launch.HandleID, launchSpec()); err != nil {
+		t.Fatalf("Notify: %v", err)
+	}
+	if sent := rt.messages(); len(sent) != 1 || !strings.Contains(sent[0], "run-1") {
+		t.Fatalf("sent = %q, want the task delivered directly to a ready reviewer", sent)
+	}
+}
+
+func blockingReviewer(timeout time.Duration) *fakeReviewerWithLaunchSpec {
+	return &fakeReviewerWithLaunchSpec{
+		spec: ports.ReviewCommandSpec{Argv: []string{"agent"}, InitialMessage: "task ref"},
+		hints: ports.PromptReadinessHints{
+			Patterns: []string{"READY>"}, BlockingPatterns: []string{"No provider selected"},
+			PollInterval: time.Millisecond, Timeout: timeout, Lines: 20,
+		},
+	}
+}
+
+func TestLauncherHoldsTaskWhileBlockingPatternShows(t *testing.T) {
+	rt := &lateReadyRuntime{fakeRuntime: &fakeRuntime{alive: true}, ready: true, blocked: true}
+	l := newTestLauncher(t, blockingReviewer(time.Minute), rt)
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		// The marker was up the whole time; only the blocking footer delayed it.
+		if got := rt.messages(); len(got) != 0 {
+			t.Errorf("task typed while the footer still read No provider selected: %q", got)
+		}
+		rt.setBlocked(false)
+	}()
+	if _, err := l.Spawn(context.Background(), launchSpec()); err != nil {
+		t.Fatalf("Spawn: %v", err)
+	}
+	if got := rt.messages(); len(got) != 1 || got[0] != "task ref" {
+		t.Fatalf("messages = %q, want the task once the blocking footer cleared", got)
+	}
+}
+
+func TestLauncherFailsLaunchWhenStillBlockedAtTimeout(t *testing.T) {
+	rt := &lateReadyRuntime{fakeRuntime: &fakeRuntime{alive: true}, ready: true, blocked: true}
+	l := newTestLauncher(t, blockingReviewer(20*time.Millisecond), rt)
+	if _, err := l.Spawn(context.Background(), launchSpec()); err == nil {
+		t.Fatal("Spawn succeeded while the reviewer was still blocked; want a launch failure")
+	}
+	if got := rt.messages(); len(got) != 0 {
+		t.Fatalf("task typed into a blocked terminal: %q", got)
+	}
+}
+
+func TestLauncherReportsBackgroundTaskStillBlocked(t *testing.T) {
+	rt := &lateReadyRuntime{fakeRuntime: &fakeRuntime{alive: true, unsupervisedAlive: true}}
+	l := newTestLauncher(t, blockingReviewer(reviewerReadinessDeadlineReserve+300*time.Millisecond), rt)
+	failures := make(chan string, 1)
+	l.(*agentLauncher).OnDeliveryFailure(func(_ context.Context, _ domain.SessionID, launchID string, _ []string, _ error) {
+		failures <- launchID
+	})
+	spec := launchSpec()
+	spec.LaunchID = "launch-1"
+	ctx, cancel := context.WithTimeout(context.Background(), reviewerReadinessDeadlineReserve)
+	defer cancel()
+	if _, err := l.Spawn(ctx, spec); err != nil {
+		t.Fatalf("Spawn: %v", err)
+	}
+	rt.setBlocked(true)
+	rt.setReady()
+	select {
+	case got := <-failures:
+		if got != "launch-1" {
+			t.Fatalf("failure reported for launch %q, want launch-1", got)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("a background task abandoned in a blocked terminal was not reported")
+	}
+	if got := rt.messages(); len(got) != 0 {
+		t.Fatalf("task typed into a blocked terminal: %q", got)
+	}
+}
+
+func requireReadyReviewer(timeout time.Duration) *fakeReviewerWithLaunchSpec {
+	return &fakeReviewerWithLaunchSpec{
+		spec: ports.ReviewCommandSpec{Argv: []string{"agent"}, InitialMessage: "task ref"},
+		hints: ports.PromptReadinessHints{
+			Patterns: []string{"READY>"}, RequireReady: true,
+			PollInterval: time.Millisecond, Timeout: timeout, Lines: 20,
+		},
+	}
+}
+
+func TestLauncherTypesTaskAfterBestEffortTimeout(t *testing.T) {
+	rt := &lateReadyRuntime{fakeRuntime: &fakeRuntime{alive: true}}
+	reviewer := requireReadyReviewer(20 * time.Millisecond)
+	reviewer.hints.RequireReady = false
+	l := newTestLauncher(t, reviewer, rt)
+	if _, err := l.Spawn(context.Background(), launchSpec()); err != nil {
+		t.Fatalf("Spawn: %v", err)
+	}
+	if got := rt.messages(); len(got) != 1 || got[0] != "task ref" {
+		t.Fatalf("messages = %q, want best-effort readiness to type the task", got)
+	}
+}
+
+func TestLauncherFailsLaunchWhenRequiredMarkerNeverShows(t *testing.T) {
+	rt := &lateReadyRuntime{fakeRuntime: &fakeRuntime{alive: true}}
+	l := newTestLauncher(t, requireReadyReviewer(20*time.Millisecond), rt)
+	if _, err := l.Spawn(context.Background(), launchSpec()); err == nil {
+		t.Fatal("Spawn succeeded without the required readiness marker; want a launch failure")
+	}
+	if got := rt.messages(); len(got) != 0 {
+		t.Fatalf("task typed without the required readiness marker: %q", got)
+	}
+}
+
+func TestLauncherReportsBackgroundTaskNeverReady(t *testing.T) {
+	rt := &lateReadyRuntime{fakeRuntime: &fakeRuntime{alive: true, unsupervisedAlive: true}}
+	l := newTestLauncher(t, requireReadyReviewer(reviewerReadinessDeadlineReserve+300*time.Millisecond), rt)
+	failures := make(chan []string, 1)
+	l.(*agentLauncher).OnDeliveryFailure(func(_ context.Context, _ domain.SessionID, _ string, runIDs []string, _ error) {
+		failures <- runIDs
+	})
+	spec := launchSpec()
+	spec.LaunchID = "launch-1"
+	ctx, cancel := context.WithTimeout(context.Background(), reviewerReadinessDeadlineReserve)
+	defer cancel()
+	if _, err := l.Spawn(ctx, spec); err != nil {
+		t.Fatalf("Spawn: %v", err)
+	}
+	select {
+	case got := <-failures:
+		if len(got) != 1 || got[0] != spec.RunID {
+			t.Fatalf("failed runs = %q, want [%s]", got, spec.RunID)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("a background task abandoned without the readiness marker was not reported")
+	}
+	if got := rt.messages(); len(got) != 0 {
+		t.Fatalf("task typed without the required readiness marker: %q", got)
+	}
+}
+
+func TestLauncherReportsFailedBackgroundDelivery(t *testing.T) {
+	reviewer := &fakeReviewerWithLaunchSpec{
+		spec: ports.ReviewCommandSpec{Argv: []string{"agent"}, InitialMessage: "task ref"},
+		hints: ports.PromptReadinessHints{
+			Patterns: []string{"READY>"}, PollInterval: time.Millisecond, Timeout: time.Minute, Lines: 20,
+		},
+	}
+	rt := &lateReadyRuntime{fakeRuntime: &fakeRuntime{alive: true, unsupervisedAlive: true}, sendErr: errors.New("host gone")}
+	l := newTestLauncher(t, reviewer, rt)
+	type failure struct {
+		worker domain.SessionID
+		launch string
+	}
+	failures := make(chan failure, 1)
+	l.(*agentLauncher).OnDeliveryFailure(func(_ context.Context, workerID domain.SessionID, launchID string, _ []string, _ error) {
+		failures <- failure{workerID, launchID}
+	})
+	spec := launchSpec()
+	spec.LaunchID = "launch-1"
+	ctx, cancel := context.WithTimeout(context.Background(), reviewerReadinessDeadlineReserve)
+	defer cancel()
+	if _, err := l.Spawn(ctx, spec); err != nil {
+		t.Fatalf("Spawn: %v", err)
+	}
+	rt.setReady()
+	select {
+	case got := <-failures:
+		if got.worker != "mer-1" || got.launch != "launch-1" {
+			t.Fatalf("failure reported for %+v, want worker mer-1 launch launch-1", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("a failed background delivery was not reported")
 	}
 }
 
@@ -1276,5 +2000,99 @@ func TestNotifyReviewerChatCarriesItsBatch(t *testing.T) {
 	}
 	if chat.reviewID != "review-1" || chat.batchID != "batch-1" {
 		t.Fatalf("review notification: %+v", chat)
+	}
+}
+
+type testScreenRestoringReviewer struct {
+	*fakeReviewerWithLaunchSpec
+	restored bool
+}
+
+func (f *testScreenRestoringReviewer) ReviewRestoreCommand(context.Context, ports.ReviewInvocation) (ports.ReviewCommandSpec, bool, error) {
+	f.restored = true
+	return f.spec, true, nil
+}
+
+func TestRestoredOpenCodeReviewerRequiresCurrentPromptFooter(t *testing.T) {
+	ctx := context.Background()
+	hints, err := opencodev2review.New().ReviewPromptReadinessHints(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hints.InitialDelay, hints.PollInterval, hints.Timeout = 0, time.Millisecond, 16*time.Millisecond
+	const ready = "  ┃  Ao-Review-Mer-1 · Test model\n  ╹▀▀▀▀▀▀\n  commands"
+	for _, tc := range []struct {
+		name, screen string
+		screenErr    error
+		wantSent     bool
+	}{
+		{name: "stale transcript only", screen: "  Ao-Review-Mer-1 · Test model"},
+		{name: "non-reviewer selected", screen: "  ┃  Build · Test model\n  ╹▀▀▀▀▀▀\n  commands"},
+		{name: "different reviewer selected", screen: "  ┃  Ao-Review-Other · Test model\n  ╹▀▀▀▀▀▀\n  commands"},
+		{name: "no rendered viewport", screenErr: ports.ErrStyledTerminalOutputUnavailable},
+		{name: "active reviewer selected", screen: strings.Replace(ready, "Ao-Review", "\x1b[1mAo\x1b[0m-Review", 1), wantSent: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reviewer := &testScreenRestoringReviewer{fakeReviewerWithLaunchSpec: &fakeReviewerWithLaunchSpec{
+				spec:  ports.ReviewCommandSpec{Argv: []string{"inert-terminal-fixture"}, InitialMessage: "inert-test-message"},
+				hints: hints,
+			}}
+			rt := &fakeStyledRuntime{fakeRuntime: &fakeRuntime{output: ready}, styled: tc.screen, styledErr: tc.screenErr}
+			spec := launchSpec()
+			spec.AgentSessionID = "fixture-native-id"
+			_, err := newTestLauncher(t, reviewer, rt).Spawn(ctx, spec)
+			if !reviewer.restored || rt.styledReads == 0 || rt.outputReads != 0 {
+				t.Fatalf("restored=%v rendered=%d raw=%d", reviewer.restored, rt.styledReads, rt.outputReads)
+			}
+			if tc.wantSent {
+				if err != nil || len(rt.sentMsgs) != 1 || rt.sentMsgs[0] != "inert-test-message" {
+					t.Fatalf("active reviewer: err=%v sent=%q", err, rt.sentMsg)
+				}
+				t.Log("Active reviewer confirmed. Inert message delivered once.")
+			} else {
+				if !errors.Is(err, errReviewerPromptNotReady) || len(rt.sentMsgs) != 0 {
+					t.Fatalf("expected fail-closed: err=%v sent=%q", err, rt.sentMsg)
+				}
+				t.Log("Not ready. Zero messages delivered.")
+			}
+		})
+	}
+}
+
+func TestLauncherDeferredOpenCodeReviewerRechecksAfterEmptyGateExpires(t *testing.T) {
+	ctx := context.Background()
+	hints, err := opencodev2review.New().ReviewPromptReadinessHints(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hints.InitialDelay, hints.PollInterval, hints.Timeout = 0, time.Millisecond, 16*time.Millisecond
+	reviewer := &fakeReviewerWithLaunchSpec{spec: ports.ReviewCommandSpec{Argv: []string{"inert-terminal-fixture"}}, hints: hints}
+	const ready = "  ┃  Ao-Review-Mer-1 · Test model\n  ╹▀▀▀▀▀▀"
+	rt := &fakeStyledRuntime{fakeRuntime: &fakeRuntime{alive: true, output: ready}, styled: "starting"}
+	l := newTestLauncher(t, reviewer, rt)
+	spec := launchSpec()
+	spec.DeferInitialMessage = true
+	launch, err := l.Spawn(ctx, spec)
+	if err != nil {
+		t.Fatalf("Spawn: %v", err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	pending := &l.(*agentLauncher).pending
+	for pending.enqueue(launch.HandleID, "", "", nil) {
+		if time.Now().After(deadline) {
+			t.Fatal("empty readiness gate did not expire")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if err := l.Notify(ctx, launch.HandleID, spec); !errors.Is(err, errReviewerPromptNotReady) || len(rt.sentMsgs) != 0 {
+		t.Fatalf("unready reviewer: err=%v sends=%d, want readiness refusal and no sends", err, len(rt.sentMsgs))
+	}
+	rt.styled = ready + "\nNo provider selected"
+	if err := l.Notify(ctx, launch.HandleID, spec); !errors.Is(err, errReviewerPromptBlocked) || len(rt.sentMsgs) != 0 {
+		t.Fatalf("no provider: err=%v sends=%d, want blocked startup and no sends", err, len(rt.sentMsgs))
+	}
+	rt.styled = ready
+	if err := l.Notify(ctx, launch.HandleID, spec); err != nil || len(rt.sentMsgs) != 1 || rt.outputReads != 0 {
+		t.Fatalf("ready reviewer: err=%v sends=%d raw=%d, want one send and rendered-only evidence", err, len(rt.sentMsgs), rt.outputReads)
 	}
 }

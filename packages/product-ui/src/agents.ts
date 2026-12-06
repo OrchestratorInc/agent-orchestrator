@@ -33,10 +33,18 @@ export const AGENT_OPTIONS = [
 	"codewhale",
 	"fx",
 	"unreal-agent",
-"mimo-code",
+	"mimo-code",
+	"minimax-code",
 	"deepseek-harness",
 	"openhands",
 	"command-code",
+	"mastra-code",
+	"open-interpreter",
+	"docker-agent",
+	"tau",
+	"memcode",
+	"hermes",
+	"stakpak",
 ] as const;
 
 export type AgentId = (typeof AGENT_OPTIONS)[number];
@@ -60,7 +68,7 @@ export const AGENT_LABELS: Record<AgentId, string> = {
 	crush: "Crush",
 	cursor: "Cursor",
 	qwen: "Qwen",
- gemini: "Gemini CLI",
+	gemini: "Gemini CLI",
 	copilot: "GitHub Copilot",
 	goose: "Goose",
 	auggie: "Auggie",
@@ -80,10 +88,18 @@ export const AGENT_LABELS: Record<AgentId, string> = {
 	codewhale: "Codewhale",
 	fx: "fx",
 	"unreal-agent": "Unreal Agent",
-"mimo-code": "MiMo Code",
+	"mimo-code": "MiMo Code",
+	"minimax-code": "MiniMax Code",
 	"deepseek-harness": "DeepSeek",
 	openhands: "OpenHands",
 	"command-code": "Command Code",
+	"mastra-code": "Mastra Code",
+	"open-interpreter": "Open Interpreter",
+	"docker-agent": "Docker Agent",
+	tau: "Tau",
+	memcode: "memcode",
+	"hermes": "Hermes Agent",
+	stakpak: "Stakpak",
 };
 
 export const AGENT_IDENTITIES: ReadonlyMap<AgentId, AgentIdentity> = new Map(

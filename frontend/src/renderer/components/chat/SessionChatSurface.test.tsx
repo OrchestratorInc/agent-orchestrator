@@ -1,14 +1,21 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { ReactNode } from "react";
+import type { ReactElement, ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { agentSwitchesQueryKey } from "../../hooks/useAgentSwitches";
-import type { ChatConfigOption, ConversationMessage, ConversationSnapshot } from "../../types/conversation";
-import type { AgentSwitchSummary, WorkspaceSession } from "../../types/workspace";
+import type { ChatConfigOption, ChatModel, ConversationMessage, ConversationSnapshot } from "../../types/conversation";
+import type { WorkspaceSession } from "../../types/workspace";
 import { useUiStore } from "../../stores/ui-store";
 import { workspaceQueryKey } from "../../hooks/useWorkspaceQuery";
+import { agentReadinessQueryKey } from "../../hooks/useAgentReadinessQuery";
+import type { AgentSwitchProps } from "./AgentSwitchPicker";
+import type { ConnectorRestart } from "./ConnectorProposalDock";
 import { useConversationConfigOptions, useConversationModels, useConversationSkills } from "../../hooks/useConversation";
+
+// Background-task queries have their own hook/component and browser coverage.
+// Keep model-picker API fixtures scoped to the model-picker behavior here.
+vi.mock("../BackgroundTasks", () => ({ SessionBackgroundTasks: () => null }));
 
 const LINK = "http://localhost:5173";
 const REPORT_LINK = "reports/new-report.html";
@@ -39,25 +46,31 @@ const {
 	getMock,
 	invalidateCatalogsMock,
 	postMock,
+	providerSwitchMock,
 	workspacePathsState,
 	conversationState,
 	conversationCommandState,
-	agentSwitchState,
 } = vi.hoisted(() => ({
 	catalogObserverState: { enabled: [] as boolean[] },
 	clearCatalogsMock: vi.fn(),
 	getMock: vi.fn(),
 	invalidateCatalogsMock: vi.fn(),
 	postMock: vi.fn(),
+	providerSwitchMock: vi.fn(),
 	workspacePathsState: { paths: [] as string[] },
-	agentSwitchState: { data: [] as AgentSwitchSummary[] },
 	conversationCommandState: {
 		busy: false,
+		resumingAgent: false,
+		send: vi.fn(),
+		restartAgent: vi.fn(),
 		chooseSettings: vi.fn(),
 		pendingAcceptedTurnId: undefined as string | undefined,
 		acknowledgeAcceptedTurn: vi.fn(),
+		echoBeforeSend: vi.fn(),
+		dropEcho: vi.fn(),
 	},
 	conversationState: {
+		models: [] as ChatModel[],
 		snapshot: { capabilities: [] } as
 			| (Partial<ConversationSnapshot> & { capabilities: string[] })
 			| undefined,
@@ -70,6 +83,14 @@ const {
 	},
 }));
 
+const switchFailure = vi.hoisted(() => ({
+	ProviderSwitchFailed: class ProviderSwitchFailed extends Error {
+		constructor(readonly reason: unknown) {
+			super("switch failed");
+		}
+	},
+}));
+
 const configState = vi.hoisted(() => ({
 	options: [] as ChatConfigOption[], loaded: false, error: undefined as string | undefined,
 }));
@@ -79,28 +100,50 @@ const sideMocks = vi.hoisted(() => ({
 	send: vi.fn(),
 	show: vi.fn(),
 	addReference: vi.fn(),
-	sides: [] as { hasWork: boolean }[],
+	sides: [] as { id: string; hasWork: boolean }[],
+	loaded: false,
+	pending: false,
+	activeId: "existing-side" as string | undefined,
+	attach: undefined as undefined | ((excerpt: ChatDraftExcerptReference) => Promise<void>),
+	agentSwitch: undefined as AgentSwitchProps | undefined,
+	retryControl: undefined as { resumeOnPick?: (turnId: string) => Promise<unknown>; retry: (turnId: string) => unknown } | undefined,
+	stageAttachments: undefined as unknown,
+	settingsReady: undefined as boolean | undefined,
+	connectorRestart: undefined as ConnectorRestart | undefined,
 	workspaceSend: undefined as
 		| undefined
-		| ((text: string, attachments: undefined, clientMessageId: string) => Promise<void>),
+		| ((text: string, attachments: undefined, clientMessageId: string) => Promise<unknown>),
+	sentOutsideTranscript: Symbol("chat.sentOutsideTranscript"),
 }));
+const stageAttachmentsMock = vi.hoisted(() => vi.fn());
+// A plain function, not a vi.fn(): mock resets must not leave the lease
+// renewal without a promise to chain on.
+const updateAttachmentLeasesMock = vi.hoisted(() => async (): Promise<string[]> => []);
 vi.mock("./IndependentSideChats", () => ({
-	useIndependentSideChats: () => ({ ...sideMocks, panel: null, activeId: "existing-side" }),
-}));
-
-const visibilityMocks = vi.hoisted(() => ({
-	presentation: vi.fn(),
-	route: vi.fn(),
+	useIndependentSideChats: () => ({ ...sideMocks, panel: null }),
 }));
 
 vi.mock("../../lib/api-client", () => ({
 	apiClient: { GET: getMock, POST: postMock },
 	getApiBaseUrl: () => "",
+	hasTrustedApiBaseUrl: () => true,
 	subscribeApiBaseUrl: () => () => {},
 	apiErrorMessage: (_error: unknown, fallback: string) => fallback,
+	apiErrorCode: (error: unknown) => (error as { code?: string } | null)?.code,
+}));
+
+// Every agent's permission modes are known, as once the daemon has answered, unless a test says not.
+const permissionModesState = vi.hoisted(() => ({ known: true, failure: undefined as string | undefined }));
+const conversationCommandArgs = vi.hoisted(() => [] as unknown[][]);
+vi.mock("../../hooks/useChatPermissionModes", () => ({
+	useChatPermissionModes: (_hostId: string | undefined, harness: string | undefined) =>
+		!harness ? undefined
+			: permissionModesState.failure ? { modes: new Map(), unavailable: new Map([[harness, permissionModesState.failure]]) }
+			: permissionModesState.known ? { modes: new Map([[harness, ["default", "accept-edits", "bypass-permissions"]]]), unavailable: new Map() } : undefined,
 }));
 
 vi.mock("../../hooks/useConversation", () => ({
+	ProviderSwitchFailed: switchFailure.ProviderSwitchFailed,
 	clearConversationProviderCatalogs: clearCatalogsMock,
 	conversationQueryKey: (sessionId: string) => ["conversation", sessionId],
 	invalidateConversationProviderCatalogs: invalidateCatalogsMock,
@@ -110,39 +153,77 @@ vi.mock("../../hooks/useConversation", () => ({
 			? { ...snapshotFor(sessionId), ...conversationState.snapshot }
 			: undefined,
 	}),
-	useConversationCommands: () => conversationCommandState,
+	useConversationCommands: (...args: unknown[]) => {
+		conversationCommandArgs.push(args);
+		return conversationCommandState;
+	},
+	useProviderSwitchCommand: () => ({
+		mutateAsync: providerSwitchMock,
+		isPending: false,
+		error: null,
+		reset: vi.fn(),
+	}),
 	useConversationConfigOptions: vi.fn((_sessionId: string, enabled: boolean) => {
 		catalogObserverState.enabled.push(enabled);
 		return configState;
 	}),
-	useConversationModels: vi.fn(() => ({ models: [] })),
+	useConversationModels: vi.fn(() => ({ models: conversationState.models, loaded: true })),
 	useConversationSkills: vi.fn(() => ({ skills: [] })),
-	useStageAttachments: () => undefined,
+	useStageAttachments: () => stageAttachmentsMock,
+	useAttachmentLeases: () => updateAttachmentLeasesMock,
 	useWorkspaceFilePaths: () => ({ paths: workspacePathsState.paths, truncated: false }),
-}));
-
-vi.mock("../../hooks/useAgentSwitchVisibility", () => ({
-	useAgentSwitchPresentationVisibility: visibilityMocks.presentation,
-	useAgentSwitchRouteVisibility: visibilityMocks.route,
 }));
 
 vi.mock("./ChatWorkspace", async () => {
 	const { useState } = await vi.importActual<typeof import("react")>("react");
+	const { TurnSettingsBar } = await vi.importActual<typeof import("./TurnSettingsBar")>("./TurnSettingsBar");
 	return {
+		CONTINUE_STOPPED_TURN_PROMPT: "Continue from where you stopped.",
+		SENT_OUTSIDE_TRANSCRIPT: sideMocks.sentOutsideTranscript,
+		continuableTurnId: (snapshot: ConversationSnapshot) => snapshot.continueTurnId ?? "",
 		ChatWorkspace: ({
+			agentSwitch,
+			retryControl,
 			agentInputDisabled,
+			annotationNavigationRequest,
 			headerActions,
 			sessionTabAction,
 			newWorkDisabled,
 			onLinkOpen,
 			onRememberPermissions,
 			onChooseSettings,
+			onContinueTurn,
+			session,
 			configOptionError,
+			configOptions,
+			models,
+			promptSuggestion,
 			snapshot,
 			shellTarget,
+			onAddToSideChat,
 			onSend,
+			onStageAttachments,
+			settingsReady,
+			connectorDock,
+			composerNotice,
+			importBlock,
+			findRequest,
+			onFindRequestHandled,
+			welcomeHeading,
 		}: {
+			connectorDock?: ReactElement<{ restart?: ConnectorRestart }>;
+			welcomeHeading?: string;
+			importBlock?: string;
 			onSend: typeof sideMocks.workspaceSend;
+			onStageAttachments?: unknown;
+			settingsReady?: boolean;
+			onAddToSideChat?: typeof sideMocks.attach;
+			composerNotice?: ReactNode;
+			findRequest?: { id: string; query: string; messageId?: string };
+			onFindRequestHandled?: (id: string) => void;
+			agentSwitch?: AgentSwitchProps;
+			retryControl?: typeof sideMocks.retryControl;
+			annotationNavigationRequest?: { id: string; text: string; messageId?: string };
 			agentInputDisabled?: boolean;
 			headerActions?: ReactNode;
 			sessionTabAction?: ReactNode;
@@ -150,11 +231,22 @@ vi.mock("./ChatWorkspace", async () => {
 			onLinkOpen?: (url: string) => void;
 			onRememberPermissions?: unknown;
 			onChooseSettings?: unknown;
+			onContinueTurn?: () => Promise<unknown> | void;
+			session?: WorkspaceSession;
 			configOptionError?: string;
-			snapshot: { sessionId?: string };
+			configOptions?: ChatConfigOption[];
+			models: ChatModel[];
+			promptSuggestion?: { id: string; text: string };
+			snapshot: Pick<ConversationSnapshot, "conversationId" | "sessionId" | "harness" | "settings">;
 			shellTarget?: { handleId: string };
 		}) => {
 			sideMocks.workspaceSend = onSend;
+			sideMocks.stageAttachments = onStageAttachments;
+			sideMocks.settingsReady = settingsReady;
+			sideMocks.connectorRestart = connectorDock?.props.restart;
+			sideMocks.attach = onAddToSideChat;
+			sideMocks.agentSwitch = agentSwitch;
+			sideMocks.retryControl = retryControl;
 			const [mountedSessionId] = useState(snapshot.sessionId);
 			return (
 				<div>
@@ -168,9 +260,35 @@ vi.mock("./ChatWorkspace", async () => {
 					/>
 					{snapshot.sessionId ? <div>Mounted {mountedSessionId}</div> : null}
 					{snapshot.sessionId ? <div>Rendered {snapshot.sessionId}</div> : null}
+					{composerNotice}
+					{importBlock ? <div>Blocked {importBlock}</div> : null}
 					<div data-testid="remember-available">{String(Boolean(onRememberPermissions))}</div>
 					<div data-testid="turn-settings-available">{String(Boolean(onChooseSettings))}</div>
 					<div data-testid="config-option-error">{configOptionError}</div>
+					{configOptions?.map((option) => (
+						<div key={option.id} data-testid={`config-option-${option.id}`}>
+							{option.choices.map((choice) => choice.value).join(",")}
+						</div>
+					))}
+					{(snapshot.harness === "claude-code" || session?.kind === "orchestrator") && (
+						<TurnSettingsBar
+							agentSwitch={session?.kind === "orchestrator" ? agentSwitch : undefined}
+							models={models}
+							settings={snapshot.settings}
+							harness={snapshot.harness}
+							configOptions={configOptions}
+							onChange={session?.kind === "orchestrator" ? () => {} : undefined}
+							onChangeConfigOption={() => {}}
+						/>
+					)}
+					<div data-testid="prompt-suggestion">{promptSuggestion?.text}</div>
+					<div data-testid="welcome-heading">{welcomeHeading}</div>
+					<div data-testid="conversation-id">{snapshot.conversationId}</div>
+					<div data-testid="find-request" data-request-id={findRequest?.id ?? ""}>{findRequest ? `${findRequest.query}@${findRequest.messageId ?? ""}` : ""}</div>
+					<button type="button" onClick={() => { if (findRequest) onFindRequestHandled?.(findRequest.id); }}>Apply find request</button>
+					<div data-testid="annotation-request">{annotationNavigationRequest?.messageId ?? ""}</div>
+					<div data-testid="annotation-text">{annotationNavigationRequest?.text ?? ""}</div>
+					<button type="button" onClick={() => { void Promise.resolve(onContinueTurn?.()).catch(() => {}); }}>Continue test turn</button>
 					{headerActions}
 					{sessionTabAction}
 					<button type="button" onClick={() => onLinkOpen?.(LINK)}>
@@ -186,7 +304,14 @@ vi.mock("./ChatWorkspace", async () => {
 	};
 });
 
+import { sessionUiKey } from "../../lib/hosts";
 import { SessionChatSurface } from "./SessionChatSurface";
+import { rememberLaunchSettings } from "./LaunchSettingsBar";
+import {
+	peekSessionSearchReveal,
+	requestSessionSearchReveal,
+	resetSessionSearchReveals,
+} from "../../lib/session-search-reveal";
 
 const session = {
 	id: "sess-1",
@@ -206,18 +331,29 @@ function Wrapper({ client, children }: { client: QueryClient; children: ReactNod
 }
 
 beforeEach(() => {
+	resetSessionSearchReveals();
 	workspacePathsState.paths = [];
 	configState.options = [];
 	configState.loaded = false;
 	configState.error = undefined;
+	permissionModesState.known = true;
+	permissionModesState.failure = undefined;
 	getMock.mockReset().mockImplementation(async () => ({
-		data: { switches: agentSwitchState.data },
+		data: {},
 		error: undefined,
 		response: { status: 200 },
 	}));
 	postMock.mockReset().mockResolvedValue({ data: {}, error: undefined });
+	providerSwitchMock.mockReset().mockResolvedValue({});
+	sideMocks.agentSwitch = undefined;
+	sideMocks.retryControl = undefined;
+	sideMocks.activeId = "existing-side";
+	sideMocks.attach = undefined;
+	sideMocks.stageAttachments = undefined;
+	sideMocks.settingsReady = undefined;
 	clearCatalogsMock.mockReset();
 	invalidateCatalogsMock.mockReset();
+	conversationState.models = [];
 	conversationState.snapshot = { capabilities: [] };
 	conversationState.isLoading = false;
 	conversationState.unavailable = undefined;
@@ -225,18 +361,1266 @@ beforeEach(() => {
 	conversationState.hasOlder = false;
 	conversationState.isLoadingOlder = false;
 	conversationState.loadOlder = vi.fn();
+	conversationCommandState.send = vi.fn().mockResolvedValue({});
+	conversationCommandState.restartAgent = vi.fn().mockResolvedValue(undefined);
 	conversationCommandState.busy = false;
+	conversationCommandState.resumingAgent = false;
 	conversationCommandState.pendingAcceptedTurnId = undefined;
 	conversationCommandState.acknowledgeAcceptedTurn.mockReset();
-	agentSwitchState.data = [];
+	conversationCommandState.echoBeforeSend.mockReset();
+	conversationCommandState.dropEcho.mockReset();
+	conversationCommandArgs.length = 0;
 	catalogObserverState.enabled = [];
-	visibilityMocks.presentation.mockReset();
-	visibilityMocks.route.mockReset();
-	useUiStore.setState({ inspectorSessions: {} });
+	useUiStore.setState({ inspectorSessions: {}, developerMode: false });
 });
 
 afterEach(() => {
 	vi.useRealTimers();
+});
+
+// The skills hook also takes the remembered list; these tests are about gating.
+const catalogCall = (hook: unknown) => (hook as ReturnType<typeof vi.fn>).mock.lastCall?.slice(0, 3);
+
+describe("SessionChatSurface recovery", () => {
+	it.each<[string, WorkspaceSession, boolean]>([
+		["a live session", session, false],
+		["a terminated session", { ...session, isTerminated: true }, true],
+		["a session read as terminated", { ...session, status: "terminated" }, true],
+	])("tells the commands whether %s can only be restored", (_name, target, terminated) => {
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={target} /></Wrapper>);
+		expect(conversationCommandArgs.at(-1)).toEqual([target.id, undefined, terminated, false, undefined]);
+	});
+
+	it("takes files in an archived session once the restore its message runs is under way", () => {
+		const client = new QueryClient();
+		const archived = { ...session, isTerminated: true };
+		const view = render(<Wrapper client={client}><SessionChatSurface session={archived} /></Wrapper>);
+		expect(sideMocks.stageAttachments).toBeUndefined();
+		conversationCommandState.resumingAgent = true;
+		view.rerender(<Wrapper client={client}><SessionChatSurface session={{ ...archived }} /></Wrapper>);
+		expect(sideMocks.stageAttachments).toEqual(expect.any(Function));
+		conversationCommandState.resumingAgent = false;
+		view.rerender(<Wrapper client={client}><SessionChatSurface session={session} /></Wrapper>);
+		expect(sideMocks.stageAttachments).toEqual(expect.any(Function));
+	});
+
+	it("shows an archived chat's saved settings before a message restores it", () => {
+		conversationState.snapshot = { ...snapshotFor(session.id), controller: { state: "stopped" }, settings: { model: "gpt-5" } };
+		const client = new QueryClient();
+		const view = render(<Wrapper client={client}><SessionChatSurface session={session} /></Wrapper>);
+		// A live session's stopped agent has no settings to show.
+		expect(sideMocks.settingsReady).toBe(false);
+		view.rerender(<Wrapper client={client}><SessionChatSurface session={{ ...session, isTerminated: true }} /></Wrapper>);
+		expect(sideMocks.settingsReady).toBe(true);
+	});
+
+	it("tells the commands which turn is active", () => {
+		conversationState.snapshot = {
+			capabilities: [],
+			turns: [{ id: "turn-1", state: "running", requestedAt: "2026-11-16T00:00:00Z" }],
+		};
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		expect(conversationCommandArgs.at(-1)).toEqual([session.id, undefined, false, true, "turn-1"]);
+	});
+});
+
+describe("SessionChatSurface connector restart", () => {
+	beforeEach(() => useUiStore.setState({ developerMode: true }));
+
+	it("shows no connector menu or card while Developer mode is off", () => {
+		useUiStore.setState({ developerMode: false });
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		expect(sideMocks.connectorRestart).toBeUndefined();
+	});
+
+	it("restarts the agent, tells it the connector is ready, and drops the notice once the agent has the connector", async () => {
+		const client = new QueryClient();
+		const view = render(<Wrapper client={client}><SessionChatSurface session={session} /></Wrapper>);
+		expect(sideMocks.connectorRestart?.ready).toBeUndefined();
+		act(() => sideMocks.connectorRestart?.offer({ key: "hf", name: "Hugging Face" }));
+		expect(sideMocks.connectorRestart?.ready).toBe("Hugging Face");
+		view.unmount();
+		const again = render(<Wrapper client={client}><SessionChatSurface session={session} /></Wrapper>);
+		expect(sideMocks.connectorRestart?.ready).toBe("Hugging Face");
+		await act(async () => { await sideMocks.connectorRestart?.restart(); });
+		expect(conversationCommandState.send).toHaveBeenCalledWith("The hf connector is ready. Continue.");
+		expect(conversationCommandState.restartAgent.mock.invocationCallOrder[0]).toBeLessThan(conversationCommandState.send.mock.invocationCallOrder[0] as number);
+		expect(sideMocks.connectorRestart?.ready).toBeUndefined();
+		act(() => sideMocks.connectorRestart?.offer({ key: "hf", name: "Hugging Face" }));
+		expect(sideMocks.connectorRestart?.ready).toBe("Hugging Face");
+		conversationState.snapshot = { capabilities: [], mcpServers: [{ name: "hf", status: "ready" }] };
+		again.rerender(<Wrapper client={client}><SessionChatSurface session={{ ...session }} /></Wrapper>);
+		expect(sideMocks.connectorRestart?.ready).toBeUndefined();
+		act(() => sideMocks.connectorRestart?.offer());
+	});
+
+	it("ends the offer after the restart also when the message is refused, so the button cannot restart the agent again", async () => {
+		conversationCommandState.send = vi.fn().mockRejectedValue(new Error("The agent is still starting."));
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		act(() => sideMocks.connectorRestart?.offer({ key: "hf", name: "hf" }));
+		await act(async () => { await sideMocks.connectorRestart?.restart(); });
+		expect(conversationCommandState.restartAgent).toHaveBeenCalledTimes(1);
+		expect(sideMocks.connectorRestart?.ready).toBeUndefined();
+		expect(useUiStore.getState().globalToast).toMatchObject({ title: "The message was not sent after the restart", tone: "error" });
+	});
+
+	it("sends nothing when the restart fails", async () => {
+		conversationCommandState.restartAgent = vi.fn().mockRejectedValue(new Error("Another app still has this chat open."));
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		act(() => sideMocks.connectorRestart?.offer({ key: "hf", name: "hf" }));
+		await expect(sideMocks.connectorRestart?.restart()).rejects.toThrow("Another app still has this chat open.");
+		expect(conversationCommandState.send).not.toHaveBeenCalled();
+		act(() => sideMocks.connectorRestart?.offer());
+	});
+});
+
+describe("SessionChatSurface Ultracode", () => {
+	it("stays on for a task started with it on the new chat page", async () => {
+		conversationState.snapshot = { ...snapshotFor(session.id), harness: "claude-code" };
+		const client = new QueryClient();
+		rememberLaunchSettings(client, session.id, undefined, { harness: "claude-code", projectId: "p", models: [], settings: {}, ultracode: true });
+		render(<Wrapper client={client}><SessionChatSurface session={session} /></Wrapper>);
+		expect(sideMocks.agentSwitch?.ultracode?.on).toBe(true);
+		await act(async () => {
+			await sideMocks.workspaceSend?.("And the tests.", undefined, "next-message");
+		});
+		expect(conversationCommandState.send).toHaveBeenCalledWith(expect.objectContaining({ text: "Ultracode:\nAnd the tests." }));
+	});
+
+	it("starts off otherwise", () => {
+		conversationState.snapshot = { ...snapshotFor(session.id), harness: "claude-code" };
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		expect(sideMocks.agentSwitch?.ultracode?.on).toBe(false);
+	});
+});
+
+describe("SessionChatSurface pending switch effort", () => {
+	it.each([
+		{ harness: "codex", effort: undefined, shownEffort: "low", expected: "low" },
+		{ harness: "codex", effort: "high", shownEffort: "low", expected: "high" },
+		{ harness: "cursor", effort: undefined, shownEffort: "high", expected: undefined },
+	])("sends $harness effort $expected from the pending picker", async ({ harness, effort, shownEffort, expected }) => {
+		conversationState.snapshot = { ...snapshotFor(session.id), harness: "claude-code" };
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness, model: "chosen-model", effort, shownEffort });
+		});
+		await act(async () => {
+			await sideMocks.workspaceSend?.("Recall the code word.", undefined, "switch-message");
+		});
+		// The switch and the message go out in one request.
+		expect(conversationCommandState.send).toHaveBeenCalledWith(expect.objectContaining({
+			text: "Recall the code word.",
+			clientMessageId: "switch-message",
+			providerSwitch: expect.objectContaining({ targetHarness: harness, effort: expected }),
+		}));
+		expect(providerSwitchMock).not.toHaveBeenCalled();
+	});
+
+	it("drops a picked agent when another tab of the session comes to the front", async () => {
+		conversationState.snapshot = { ...snapshotFor(session.id), harness: "claude-code" };
+		const client = new QueryClient();
+		const view = render(<Wrapper client={client}><SessionChatSurface session={session} /></Wrapper>);
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness: "codex" });
+		});
+		expect(sideMocks.agentSwitch?.pending).toEqual({ harness: "codex" });
+		view.rerender(<Wrapper client={client}><SessionChatSurface session={session} shellTarget={{ kind: "shell", handleId: "shell-1", generation: "generation-1", title: "Shell" }} /></Wrapper>);
+		view.rerender(<Wrapper client={client}><SessionChatSurface session={session} /></Wrapper>);
+		expect(sideMocks.agentSwitch?.pending).toBeUndefined();
+	});
+
+	it("keeps a pick when Developer Mode is toggled", async () => {
+		conversationState.snapshot = { ...snapshotFor(session.id), harness: "claude-code" };
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness: "codex" });
+		});
+		expect(sideMocks.agentSwitch?.pending).toEqual({ harness: "codex" });
+		await act(async () => {
+			useUiStore.setState({ developerMode: true });
+		});
+		expect(sideMocks.agentSwitch?.pending).toEqual({ harness: "codex" });
+	});
+
+	it("keeps the sent Sol High selection visible until the orchestrator snapshot catches up", async () => {
+		const orchestrator = { ...session, kind: "orchestrator", provider: "claude-code" } satisfies WorkspaceSession;
+		conversationState.snapshot = {
+			...snapshotFor(orchestrator.id),
+			harness: "claude-code",
+			settings: { model: "claude-opus-5-5" },
+		};
+		configState.options = [{
+			id: "model", name: "Model", category: "model", type: "select", currentValue: "claude-opus-5-5",
+			choices: [{ value: "claude-opus-5-5", name: "Opus 5.5" }],
+		}];
+		configState.loaded = true;
+		const sol: ChatModel = { id: "gpt-6.2-sol", displayName: "GPT-6.2-Sol", default: true, efforts: ["low", "high"] };
+		const client = new QueryClient();
+		const view = render(<Wrapper client={client}><SessionChatSurface session={orchestrator} /></Wrapper>);
+		const modelPicker = () => screen.getByRole("button", { name: "Agent, model and reasoning effort for the next message" });
+		expect(modelPicker()).toHaveTextContent("Opus 5.5");
+		const solPick = { harness: "codex", model: sol.id, modelLabel: sol.displayName, shownEffort: "low" };
+		await act(async () => { sideMocks.agentSwitch?.onPendingChange(solPick); });
+		expect(modelPicker()).toHaveTextContent("Low");
+		await act(async () => { sideMocks.agentSwitch?.onPendingChange({ ...solPick, effort: "high" }); });
+		expect(modelPicker()).toHaveTextContent("High");
+		await act(async () => {
+			await sideMocks.workspaceSend?.("Start the task.", undefined, "switch-message");
+		});
+		expect(conversationCommandState.send).toHaveBeenCalledWith(expect.objectContaining({
+			providerSwitch: expect.objectContaining({ targetHarness: "codex", model: sol.id, effort: "high" }),
+		}));
+		// The send has succeeded, but the conversation still reports the outgoing Claude Code agent.
+		expect(modelPicker()).toHaveTextContent("GPT-6.2-Sol");
+		expect(modelPicker()).toHaveTextContent("High");
+		// The permission chip keeps the modes of the agent being started, not the chat's.
+		expect(sideMocks.agentSwitch?.pendingPermissionModes).toEqual(["default", "accept-edits", "bypass-permissions"]);
+		await act(async () => {
+			await sideMocks.workspaceSend?.("Follow up.", undefined, "follow-up-message");
+		});
+		expect(conversationCommandState.send).toHaveBeenLastCalledWith(expect.objectContaining({ clientMessageId: "follow-up-message" }));
+		expect(conversationCommandState.send.mock.lastCall?.[0]).not.toHaveProperty("providerSwitch");
+
+		configState.options = [];
+		conversationState.models = [sol];
+		conversationState.snapshot = {
+			...snapshotFor(orchestrator.id),
+			harness: "codex",
+			settings: { model: sol.id, reasoningEffort: "high" },
+		};
+		view.rerender(<Wrapper client={client}><SessionChatSurface session={{ ...orchestrator, provider: "codex" }} /></Wrapper>);
+		expect(sideMocks.agentSwitch?.pending).toBeUndefined();
+		expect(modelPicker()).toHaveTextContent("GPT-6.2-Sol");
+		expect(modelPicker()).toHaveTextContent("High");
+	});
+
+	it.each([false, true])("shows the current agent when another window reverses a switch before the snapshot catches up (marker paged out: %s)", async (markerPagedOut) => {
+		const orchestrator = { ...session, kind: "orchestrator", provider: "claude-code" } satisfies WorkspaceSession;
+		const switchMarker = (sequence: number, sourceHarness: string, targetHarness: string): ConversationSnapshot["items"][number] => ({
+			kind: "activity", id: `switch-${sequence}`, sequence, revision: 0, activityKind: "system", status: "completed",
+			createdAt: "2026-11-27T00:00:00Z", summary: "Switched provider",
+			detail: { event: "provider_switch", sourceHarness, targetHarness },
+		});
+		const sourceSnapshot: ConversationSnapshot & { capabilities: string[] } = {
+			...snapshotFor(orchestrator.id), harness: "claude-code", settings: { model: "claude-opus-5-5" },
+			latestSequence: 1, items: [switchMarker(1, "codex", "claude-code")],
+		};
+		conversationCommandState.send.mockResolvedValueOnce({
+			duplicate: false,
+			providerSwitchState: { harness: "codex", conversationId: sourceSnapshot.conversationId, activeBranchId: "codex-branch", latestSequence: 4 },
+		});
+		conversationState.snapshot = sourceSnapshot;
+		configState.options = [{
+			id: "model", name: "Model", category: "model", type: "select", currentValue: "claude-opus-5-5",
+			choices: [{ value: "claude-opus-5-5", name: "Opus 5.5" }],
+		}];
+		configState.loaded = true;
+		const client = new QueryClient();
+		const view = render(<Wrapper client={client}><SessionChatSurface session={orchestrator} /></Wrapper>);
+		const modelPicker = () => screen.getByRole("button", { name: "Agent, model and reasoning effort for the next message" });
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness: "codex", model: "gpt-6.2-sol", modelLabel: "GPT-6.2-Sol", effort: "high" });
+		});
+		await act(async () => {
+			await sideMocks.workspaceSend?.("Start the task.", undefined, "switch-message");
+		});
+		expect(modelPicker()).toHaveTextContent("GPT-6.2-Sol");
+		expect(modelPicker()).toHaveTextContent("High");
+		expect(sideMocks.agentSwitch?.disabled).toBe(true);
+
+		// A newer read that still predates the switch also keeps the Sol selection.
+		conversationState.snapshot = { ...sourceSnapshot, latestSequence: 2 };
+		view.rerender(<Wrapper client={client}><SessionChatSurface session={{ ...orchestrator }} /></Wrapper>);
+		expect(modelPicker()).toHaveTextContent("GPT-6.2-Sol");
+
+		// The first window's next read includes both switches and again reports Claude Code.
+		conversationState.snapshot = {
+			...sourceSnapshot, activeBranchId: "branch-after-reversal", latestSequence: markerPagedOut ? 7 : 6,
+			oldestSequence: markerPagedOut ? 7 : 1, hasMoreBefore: markerPagedOut,
+			items: markerPagedOut ? [] : [...sourceSnapshot.items, switchMarker(3, "claude-code", "codex"), switchMarker(6, "codex", "claude-code")],
+		};
+		view.rerender(<Wrapper client={client}><SessionChatSurface session={{ ...orchestrator }} /></Wrapper>);
+		expect(modelPicker()).toHaveTextContent("Opus 5.5");
+		expect(sideMocks.agentSwitch?.pending).toBeUndefined();
+		expect(sideMocks.agentSwitch?.disabled).toBe(false);
+	});
+
+	it("keeps the current agent unlocked when retrying a delivered switch message after a reversal", async () => {
+		const orchestrator = { ...session, kind: "orchestrator", provider: "claude-code" } satisfies WorkspaceSession;
+		const claude = { ...snapshotFor(orchestrator.id), harness: "claude-code", settings: { model: "claude-opus-5-5" } };
+		conversationState.snapshot = claude;
+		configState.options = [{
+			id: "model", name: "Model", category: "model", type: "select", currentValue: "claude-opus-5-5",
+			choices: [{ value: "claude-opus-5-5", name: "Opus 5.5" }],
+		}];
+		configState.loaded = true;
+		const duplicate = {
+			duplicate: true,
+			providerSwitchState: { harness: "claude-code", conversationId: claude.conversationId, activeBranchId: "branch-after-reversal", latestSequence: 6 },
+		};
+		conversationCommandState.send.mockRejectedValueOnce(new TypeError("Failed to fetch")).mockResolvedValueOnce(duplicate);
+		const client = new QueryClient();
+		rememberLaunchSettings(client, orchestrator.id, undefined, { harness: "claude-code", projectId: "p", models: [], settings: {}, ultracode: true });
+		const view = render(<Wrapper client={client}><SessionChatSurface session={orchestrator} /></Wrapper>);
+		const modelPicker = () => screen.getByRole("button", { name: "Agent, model and reasoning effort for the next message" });
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness: "codex", model: "gpt-6.2-sol", modelLabel: "GPT-6.2-Sol", effort: "high" });
+		});
+		await act(async () => {
+			await expect(sideMocks.workspaceSend?.("Start the task.", undefined, "switch-message")).rejects.toThrow("Failed to fetch");
+		});
+		// Another window switched back after delivery. The delivered message has paged out.
+		const reversed: typeof claude = {
+			...claude, activeBranchId: "branch-after-reversal", oldestSequence: 6, latestSequence: 6, hasMoreBefore: true,
+			items: [{
+				kind: "activity", id: "switch-back", sequence: 6, revision: 0, activityKind: "system", status: "completed",
+				createdAt: "2026-11-29T00:00:00Z", summary: "Switched provider",
+				detail: { event: "provider_switch", sourceHarness: "codex", targetHarness: "claude-code" },
+			}],
+		};
+		conversationState.snapshot = reversed;
+		view.rerender(<Wrapper client={client}><SessionChatSurface session={{ ...orchestrator }} /></Wrapper>);
+		expect(modelPicker()).toHaveTextContent("GPT-6.2-Sol");
+		await act(async () => {
+			await expect(sideMocks.workspaceSend?.("Start the task.", undefined, "switch-message")).resolves.toEqual(duplicate);
+		});
+		expect(conversationCommandState.send).toHaveBeenCalledTimes(2);
+		for (const [request] of conversationCommandState.send.mock.calls) {
+			expect(request).toMatchObject({ clientMessageId: "switch-message", providerSwitch: { targetHarness: "codex" } });
+		}
+
+		conversationState.snapshot = { ...reversed };
+		view.rerender(<Wrapper client={client}><SessionChatSurface session={{ ...orchestrator }} /></Wrapper>);
+		expect(modelPicker()).toHaveTextContent("Opus 5.5");
+		expect(sideMocks.agentSwitch?.pending).toBeUndefined();
+		expect(sideMocks.agentSwitch?.disabled).toBe(false);
+		expect(sideMocks.agentSwitch?.ultracode?.on).toBe(true);
+	});
+
+	it.each([
+		{ earlier: "claude-code", later: "codex" as const },
+		{ earlier: "claude-code", later: "claude-code" as const },
+		{ earlier: "codex", later: "codex" as const },
+		{ earlier: "codex", later: "claude-code" as const },
+	])("keeps an accepted switch visible when its fresh read fails after an older $earlier snapshot, until a read reports $later", async ({ earlier, later }) => {
+		const switchMarker = (sequence: number, sourceHarness: string, targetHarness: string): ConversationSnapshot["items"][number] => ({
+			kind: "activity", id: `switch-${sequence}`, sequence, revision: 0, activityKind: "system", status: "completed",
+			createdAt: "2026-11-29T00:00:00Z", summary: "Switched provider",
+			detail: { event: "provider_switch", sourceHarness, targetHarness },
+		});
+		const orchestrator = { ...session, kind: "orchestrator", provider: "claude-code" } satisfies WorkspaceSession;
+		const claude = { ...snapshotFor(orchestrator.id), harness: "claude-code", settings: { model: "claude-opus-5-5" }, latestSequence: 1 };
+		conversationState.snapshot = claude;
+		configState.options = [{
+			id: "model", name: "Model", category: "model", type: "select", currentValue: "claude-opus-5-5",
+			choices: [{ value: "claude-opus-5-5", name: "Opus 5.5" }],
+		}];
+		configState.loaded = true;
+		// The daemon accepts the switch at sequence 8; the read after the acknowledgement fails, then a retry fails too.
+		const retry = vi.fn()
+			.mockResolvedValueOnce(undefined)
+			.mockResolvedValueOnce(later === "codex"
+				? { harness: "codex", conversationId: claude.conversationId, latestSequence: 8 }
+				: { harness: "claude-code", conversationId: claude.conversationId, latestSequence: 10 });
+		const accepted = { duplicate: false, providerSwitchReadback: Promise.resolve(undefined), retryProviderSwitchReadback: retry };
+		const send = Promise.withResolvers<typeof accepted>();
+		conversationCommandState.send.mockReturnValueOnce(send.promise).mockResolvedValue({});
+		const client = new QueryClient();
+		const view = render(<Wrapper client={client}><SessionChatSurface session={orchestrator} /></Wrapper>);
+		const modelPicker = () => screen.getByRole("button", { name: "Agent, model and reasoning effort for the next message" });
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness: "codex", model: "gpt-6.2-sol", modelLabel: "GPT-6.2-Sol", effort: "high" });
+		});
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		try {
+			let sending: Promise<unknown> | undefined;
+			await act(async () => { sending = sideMocks.workspaceSend?.("Start the task.", undefined, "switch-message"); });
+			// An older read lands during the send: another window's earlier switch at sequence 6, either
+			// back to Claude Code or to Codex on another model and effort.
+			const older = earlier === "codex"
+				? { ...claude, harness: "codex", latestSequence: 6, settings: { model: "gpt-6.1", effort: "low" }, items: [switchMarker(6, "claude-code", "codex")] }
+				: { ...claude, latestSequence: 6, items: [switchMarker(3, "claude-code", "codex"), switchMarker(6, "codex", "claude-code")] };
+			conversationState.snapshot = older;
+			view.rerender(<Wrapper client={client}><SessionChatSurface session={{ ...orchestrator }} /></Wrapper>);
+			await act(async () => { send.resolve(accepted); await sending; });
+			view.rerender(<Wrapper client={client}><SessionChatSurface session={{ ...orchestrator }} /></Wrapper>);
+			expect(modelPicker()).toHaveTextContent("GPT-6.2-Sol");
+			expect(modelPicker()).toHaveTextContent("High");
+			expect(sideMocks.agentSwitch?.pending).toMatchObject({ harness: "codex", effort: "high" });
+
+			await act(async () => { await sideMocks.workspaceSend?.("Follow up.", undefined, "next-message"); });
+			expect(conversationCommandState.send).toHaveBeenCalledTimes(2);
+			expect(conversationCommandState.send.mock.lastCall?.[0]).not.toHaveProperty("providerSwitch");
+
+			// The first retry also fails; the picked agent stays, even over a snapshot naming it.
+			view.rerender(<Wrapper client={client}><SessionChatSurface session={{ ...orchestrator, provider: earlier as "codex" | "claude-code" }} /></Wrapper>);
+			await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+			expect(retry).toHaveBeenCalledTimes(1);
+			expect(modelPicker()).toHaveTextContent("GPT-6.2-Sol");
+			expect(sideMocks.agentSwitch?.pending).toMatchObject({ harness: "codex", effort: "high" });
+
+			// The next read reports where the switch landed, and later snapshots reconcile against it.
+			await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
+			expect(retry).toHaveBeenCalledTimes(2);
+			if (later === "codex") {
+				expect(modelPicker()).toHaveTextContent("GPT-6.2-Sol");
+				conversationState.snapshot = { ...claude, harness: "codex", latestSequence: 8, settings: { model: "gpt-6.2-sol" }, items: [switchMarker(8, "claude-code", "codex")] };
+			} else {
+				conversationState.snapshot = { ...claude, latestSequence: 10, items: [...older.items, switchMarker(8, "claude-code", "codex"), switchMarker(10, "codex", "claude-code")] };
+			}
+			view.rerender(<Wrapper client={client}><SessionChatSurface session={{ ...orchestrator, provider: later }} /></Wrapper>);
+			expect(sideMocks.agentSwitch?.pending).toBeUndefined();
+			expect(sideMocks.agentSwitch?.disabled).toBe(false);
+			if (later === "claude-code") expect(modelPicker()).toHaveTextContent("Opus 5.5");
+			await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+			expect(retry).toHaveBeenCalledTimes(2);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("keeps the picked agent visible when a duplicate retry confirms it still runs", async () => {
+		const orchestrator = { ...session, kind: "orchestrator", provider: "claude-code" } satisfies WorkspaceSession;
+		const claude = { ...snapshotFor(orchestrator.id), harness: "claude-code", settings: { model: "claude-opus-5-5" }, latestSequence: 1 };
+		conversationState.snapshot = claude;
+		configState.options = [{
+			id: "model", name: "Model", category: "model", type: "select", currentValue: "claude-opus-5-5",
+			choices: [{ value: "claude-opus-5-5", name: "Opus 5.5" }],
+		}];
+		configState.loaded = true;
+		const duplicate = {
+			duplicate: true,
+			providerSwitchState: { harness: "codex", conversationId: claude.conversationId, activeBranchId: "codex-branch", latestSequence: 4 },
+		};
+		conversationCommandState.send.mockRejectedValueOnce(new TypeError("Failed to fetch")).mockResolvedValueOnce(duplicate).mockResolvedValue({});
+		const client = new QueryClient();
+		const view = render(<Wrapper client={client}><SessionChatSurface session={orchestrator} /></Wrapper>);
+		const modelPicker = () => screen.getByRole("button", { name: "Agent, model and reasoning effort for the next message" });
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness: "codex", model: "gpt-6.2-sol", modelLabel: "GPT-6.2-Sol", effort: "high" });
+		});
+		await act(async () => {
+			await expect(sideMocks.workspaceSend?.("Start the task.", undefined, "switch-message")).rejects.toThrow("Failed to fetch");
+		});
+		await act(async () => {
+			await expect(sideMocks.workspaceSend?.("Start the task.", undefined, "switch-message")).resolves.toEqual(duplicate);
+		});
+		// The chat still shows the cached Claude snapshot while Codex runs the delivered message.
+		view.rerender(<Wrapper client={client}><SessionChatSurface session={{ ...orchestrator }} /></Wrapper>);
+		expect(modelPicker()).toHaveTextContent("GPT-6.2-Sol");
+		expect(modelPicker()).toHaveTextContent("High");
+		expect(sideMocks.agentSwitch?.pending).toMatchObject({ harness: "codex", effort: "high" });
+
+		await act(async () => { await sideMocks.workspaceSend?.("Follow up.", undefined, "next-message"); });
+		expect(conversationCommandState.send).toHaveBeenCalledTimes(3);
+		expect(conversationCommandState.send.mock.lastCall?.[0]).not.toHaveProperty("providerSwitch");
+		expect(modelPicker()).toHaveTextContent("GPT-6.2-Sol");
+
+		// Once the chat shows Codex, the retained pick is released.
+		conversationState.snapshot = { ...claude, harness: "codex", activeBranchId: "codex-branch", latestSequence: 4, settings: { model: "gpt-6.2-sol" } };
+		view.rerender(<Wrapper client={client}><SessionChatSurface session={{ ...orchestrator, provider: "codex" }} /></Wrapper>);
+		expect(sideMocks.agentSwitch?.pending).toBeUndefined();
+	});
+
+	it.each([
+		{ earlierHarness: "claude-code", receipt: true },
+		{ earlierHarness: "codex", receipt: true },
+		{ earlierHarness: "claude-code", receipt: false },
+	])("keeps an acknowledged switch visible after an earlier $earlierHarness snapshot (receipt: $receipt)", async ({ earlierHarness, receipt }) => {
+		const claude = { ...snapshotFor(session.id), harness: "claude-code", latestSequence: 1 };
+		conversationState.snapshot = claude;
+		const state = { harness: "codex", conversationId: claude.conversationId, latestSequence: 8 };
+		const readback = Promise.withResolvers<typeof state>();
+		const accepted = {
+			duplicate: false,
+			...(receipt ? { providerSwitchState: state } : { providerSwitchReadback: readback.promise }),
+		};
+		const send = Promise.withResolvers<typeof accepted>();
+		conversationCommandState.send.mockReturnValueOnce(send.promise);
+		const client = new QueryClient();
+		const view = render(<Wrapper client={client}><SessionChatSurface session={session} /></Wrapper>);
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness: "codex", model: "gpt-6.2-sol", modelLabel: "GPT-6.2-Sol", effort: "high" });
+		});
+		let sending: Promise<unknown> | undefined;
+		await act(async () => { sending = sideMocks.workspaceSend?.("Start.", undefined, "switch-message"); });
+		conversationState.snapshot = {
+			...claude, harness: earlierHarness, latestSequence: 6,
+			items: [{
+				kind: "activity", id: "earlier-switch-back", sequence: 6, revision: 0, activityKind: "system", status: "completed",
+				createdAt: "2026-11-29T00:00:00Z", summary: "Switched provider",
+				detail: { event: "provider_switch", sourceHarness: earlierHarness === "codex" ? "claude-code" : "codex", targetHarness: earlierHarness },
+			}],
+		};
+		view.rerender(<Wrapper client={client}><SessionChatSurface session={{ ...session }} /></Wrapper>);
+		await act(async () => { send.resolve(accepted); await sending; });
+		expect(sideMocks.agentSwitch?.pending).toMatchObject({ harness: "codex", effort: "high" });
+		expect(sideMocks.agentSwitch?.disabled).toBe(true);
+
+		if (!receipt) {
+			// The first fresh read after the acknowledgement can already include a later reversal.
+			await act(async () => { readback.resolve({ ...state, harness: "claude-code", latestSequence: 10 }); });
+			expect(sideMocks.agentSwitch?.pending).toMatchObject({ harness: "codex" });
+			conversationState.snapshot = { ...claude, latestSequence: 10 };
+			view.rerender(<Wrapper client={client}><SessionChatSurface session={{ ...session }} /></Wrapper>);
+			expect(sideMocks.agentSwitch?.pending).toBeUndefined();
+			expect(sideMocks.agentSwitch?.disabled).toBe(false);
+		}
+	});
+
+	it.each([true, false])("keeps Ultracode for the Claude switch confirmed by a duplicate retry (receipt: %s)", async (receipt) => {
+		const codex = snapshotFor(session.id);
+		conversationState.snapshot = codex;
+		const state = { harness: "claude-code", conversationId: codex.conversationId, latestSequence: 4 };
+		const readback = Promise.withResolvers<typeof state>();
+		conversationCommandState.send.mockRejectedValueOnce(new TypeError("Failed to fetch")).mockResolvedValueOnce({
+			duplicate: true,
+			...(receipt ? { providerSwitchState: state } : { providerSwitchReadback: readback.promise }),
+		});
+		const client = new QueryClient();
+		const view = render(<Wrapper client={client}><SessionChatSurface session={session} /></Wrapper>);
+		await act(async () => { sideMocks.agentSwitch?.onPendingChange({ harness: "claude-code", ultracode: true }); });
+		await act(async () => {
+			await expect(sideMocks.workspaceSend?.("Start.", undefined, "switch-message")).rejects.toThrow("Failed to fetch");
+		});
+		await act(async () => { await sideMocks.workspaceSend?.("Start.", undefined, "switch-message"); });
+		// A receipt naming Claude Code keeps it on screen until the chat shows it.
+		if (receipt) expect(sideMocks.agentSwitch?.pending).toMatchObject({ harness: "claude-code" });
+		else expect(sideMocks.agentSwitch?.pending).toBeUndefined();
+		conversationState.snapshot = { ...codex, harness: "claude-code", latestSequence: 4 };
+		view.rerender(<Wrapper client={client}><SessionChatSurface session={{ ...session, provider: "claude-code" }} /></Wrapper>);
+		expect(sideMocks.agentSwitch?.pending).toBeUndefined();
+		if (!receipt) await act(async () => { readback.resolve(state); });
+		await act(async () => { await sideMocks.workspaceSend?.("Follow up.", undefined, "next-message"); });
+		expect(conversationCommandState.send).toHaveBeenLastCalledWith(expect.objectContaining({ text: "Ultracode:\nFollow up." }));
+		expect(conversationCommandState.send.mock.lastCall?.[0]).not.toHaveProperty("providerSwitch");
+	});
+
+	it("sends nothing with a switch until the agent's permission modes are known", async () => {
+		permissionModesState.known = false;
+		conversationState.snapshot = { ...snapshotFor(session.id), harness: "codex" };
+		conversationCommandState.send = vi.fn().mockResolvedValue({});
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness: "pi" });
+		});
+		let failure: unknown;
+		await act(async () => {
+			await sideMocks.workspaceSend?.("Only edit after approval", undefined, "permission-race").catch((error) => { failure = error; });
+		});
+		// The bar may still show the chat's mode, which Pi does not run in.
+		expect(conversationCommandState.send).not.toHaveBeenCalled();
+		expect(failure).toMatchObject({ code: "AGENT_SWITCH_FAILED" });
+		expect(sideMocks.agentSwitch?.pending).toEqual({ harness: "pi" });
+	});
+
+	it("says why a switch cannot go when the agent's Chat check failed", async () => {
+		permissionModesState.failure = "codex app-server exited during initialize";
+		conversationState.snapshot = { ...snapshotFor(session.id), harness: "claude-code" };
+		conversationCommandState.send = vi.fn().mockResolvedValue({});
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness: "codex" });
+		});
+		let failure: unknown;
+		await act(async () => {
+			await sideMocks.workspaceSend?.("yo", undefined, "failed-check").catch((error) => { failure = error; });
+		});
+		expect(conversationCommandState.send).not.toHaveBeenCalled();
+		// The notice shows this message; apiErrorMessage is stubbed in this file.
+		expect(failure).toMatchObject({
+			code: "AGENT_SWITCH_FAILED",
+			message: "Codex can't start in Chat: codex app-server exited during initialize",
+		});
+		expect(await screen.findByText("Couldn't switch agent")).toBeInTheDocument();
+	});
+
+	it("reports a refused switch as a switch failure, so the draft stays editable", async () => {
+		conversationState.snapshot = { ...snapshotFor(session.id), harness: "claude-code" };
+		conversationCommandState.send = vi.fn().mockRejectedValue(new switchFailure.ProviderSwitchFailed({ code: "PROVIDER_SWITCH_busy" }));
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness: "codex", model: "chosen-model" });
+		});
+		let failure: unknown;
+		await act(async () => {
+			await sideMocks.workspaceSend?.("Recall the code word.", undefined, "switch-message").catch((error) => { failure = error; });
+		});
+		expect(failure).toMatchObject({ code: "AGENT_SWITCH_FAILED" });
+		expect(await screen.findByText("Couldn't switch agent")).toBeInTheDocument();
+		// The previous agent keeps the chat, so the composer shows it again.
+		expect(sideMocks.agentSwitch?.pending).toBeUndefined();
+	});
+
+	it("drops the outgoing agent's cached models when the chat's agent changes elsewhere", () => {
+		conversationState.snapshot = { ...snapshotFor(session.id), harness: "claude-code" };
+		const client = new QueryClient();
+		const view = render(<Wrapper client={client}><SessionChatSurface session={session} /></Wrapper>);
+		expect(clearCatalogsMock).not.toHaveBeenCalled();
+		// Switched from another window: this one only sees the new agent.
+		conversationState.snapshot = { ...snapshotFor(session.id), harness: "codex" };
+		view.rerender(<Wrapper client={client}><SessionChatSurface session={{ ...session }} /></Wrapper>);
+		expect(clearCatalogsMock).toHaveBeenCalledWith(client, session.id, undefined);
+	});
+
+	it("keeps the pick when a switch got no clear answer, until the chat shows its agent", async () => {
+		conversationState.snapshot = { ...snapshotFor(session.id), harness: "claude-code" };
+		conversationCommandState.send = vi.fn().mockRejectedValue(new TypeError("Failed to fetch"));
+		const client = new QueryClient();
+		const view = render(<Wrapper client={client}><SessionChatSurface session={session} /></Wrapper>);
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness: "codex" });
+		});
+		await act(async () => {
+			await sideMocks.workspaceSend?.("Recall the code word.", undefined, "switch-message").catch(() => undefined);
+		});
+		// The daemon may not have switched, so a retry still asks for Codex.
+		expect(sideMocks.agentSwitch?.pending).toEqual({ harness: "codex" });
+		// It had: the chat now runs Codex, and the pick is done.
+		// A new session object re-renders the memoized surface with the new snapshot.
+		conversationState.snapshot = { ...snapshotFor(session.id), harness: "codex" };
+		view.rerender(<Wrapper client={client}><SessionChatSurface session={{ ...session }} /></Wrapper>);
+		conversationState.snapshot = { ...snapshotFor(session.id), harness: "claude-code" };
+		view.rerender(<Wrapper client={client}><SessionChatSurface session={{ ...session }} /></Wrapper>);
+		expect(sideMocks.agentSwitch?.pending).toBeUndefined();
+	});
+
+	it("sends a message with attachments and its switch in one request", async () => {
+		conversationState.snapshot = { ...snapshotFor(session.id), harness: "claude-code" };
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness: "codex", model: "chosen-model" });
+		});
+		const attachments = [{ mimeType: "image/png", data: "AA==" }];
+		await act(async () => {
+			await (sideMocks.workspaceSend as unknown as (text: string, attachments: unknown[], id: string) => Promise<void>)?.(
+				"Inspect this image.", attachments, "switch-message");
+		});
+		// No other switch can come between them and take the image.
+		expect(conversationCommandState.send).toHaveBeenCalledWith(expect.objectContaining({
+			text: "Inspect this image.",
+			attachments,
+			clientMessageId: "switch-message",
+			providerSwitch: expect.objectContaining({ targetHarness: "codex" }),
+		}));
+		expect(providerSwitchMock).not.toHaveBeenCalled();
+		expect(conversationCommandState.echoBeforeSend).not.toHaveBeenCalled();
+	});
+
+	it("omits switchDisplay when switching before any message has been sent", async () => {
+		conversationState.snapshot = { ...snapshotFor(session.id), harness: "claude-code", turns: [], items: [] };
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness: "antigravity", model: "gemini-4-neon", effort: "high" });
+		});
+		await act(async () => {
+			await sideMocks.workspaceSend?.("hello", undefined, "first-message");
+		});
+		expect(conversationCommandState.send).toHaveBeenCalledWith(expect.objectContaining({
+			text: "hello",
+			clientMessageId: "first-message",
+			providerSwitch: expect.objectContaining({ targetHarness: "antigravity", model: "gemini-4-neon", effort: "high" }),
+			switchDisplay: undefined,
+		}));
+	});
+
+	it("includes switchDisplay when switching after prior conversation exists", async () => {
+		conversationState.snapshot = {
+			...snapshotFor(session.id),
+			harness: "claude-code",
+			items: [{
+				kind: "message",
+				id: "msg-1",
+				sequence: 1,
+				revision: 1,
+				role: "user",
+				origin: "human",
+				text: "earlier question",
+				streaming: false,
+				createdAt: "2026-08-08T00:00:00Z",
+			}],
+		};
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness: "antigravity", model: "gemini-4-neon", effort: "high" });
+		});
+		await act(async () => {
+			await sideMocks.workspaceSend?.("follow up", undefined, "second-message");
+		});
+		expect(conversationCommandState.send).toHaveBeenCalledWith(expect.objectContaining({
+			text: "follow up",
+			clientMessageId: "second-message",
+			providerSwitch: expect.objectContaining({ targetHarness: "antigravity" }),
+			switchDisplay: expect.objectContaining({ sourceHarness: "claude-code", targetModel: "gemini-4-neon", targetEffort: "high" }),
+		}));
+	});
+
+	it("includes switchDisplay when earlier history exists on previous pages (hasMoreBefore)", async () => {
+		conversationState.snapshot = {
+			...snapshotFor(session.id),
+			harness: "claude-code",
+			turns: [],
+			items: [],
+			hasMoreBefore: true,
+		};
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness: "antigravity", model: "gemini-4-neon", effort: "high" });
+		});
+		await act(async () => {
+			await sideMocks.workspaceSend?.("follow up", undefined, "paged-message");
+		});
+		expect(conversationCommandState.send).toHaveBeenCalledWith(expect.objectContaining({
+			text: "follow up",
+			clientMessageId: "paged-message",
+			providerSwitch: expect.objectContaining({ targetHarness: "antigravity" }),
+			switchDisplay: expect.objectContaining({ sourceHarness: "claude-code", targetModel: "gemini-4-neon", targetEffort: "high" }),
+		}));
+	});
+});
+
+describe("SessionChatSurface usage-limited chat", () => {
+	const limited = { id: "turn-limited", state: "failed", requestedAt: "2026-08-25T09:00:00Z", usageLimit: { autoResume: false } } as const;
+	const queued = { id: "turn-queued", state: "queued", requestedAt: "2026-08-25T09:00:01Z" } as const;
+	const withTurns = (turns: unknown[]) => {
+		conversationState.snapshot = { ...snapshotFor(session.id), harness: "claude-code", turns } as typeof conversationState.snapshot;
+	};
+
+	it("lets the user pick another agent while messages only wait behind the failed turn", () => {
+		withTurns([limited, queued]);
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		expect(sideMocks.agentSwitch?.disabled).toBe(false);
+	});
+
+	it.each([
+		["a turn is running", [{ id: "turn-running", state: "running", requestedAt: "2026-08-25T09:00:00Z" }, queued]],
+		["the queue follows a completed turn", [{ id: "turn-done", state: "completed", requestedAt: "2026-08-25T09:00:00Z" }, queued]],
+	])("still blocks the picker when %s", (_name, turns) => {
+		withTurns(turns);
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		expect(sideMocks.agentSwitch?.disabled).toBe(true);
+	});
+
+	it("resumes on the picked agent, switching in the same request", async () => {
+		withTurns([limited]);
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		expect(sideMocks.retryControl?.resumeOnPick).toBeUndefined();
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness: "codex", model: "chosen-model" });
+		});
+		await act(async () => {
+			await sideMocks.retryControl?.resumeOnPick?.("turn-limited");
+		});
+		// A plain message: the daemon refuses to continue a task that failed instead of stopping.
+		const sent = conversationCommandState.send.mock.calls[0]![0];
+		expect(sent).toEqual(expect.objectContaining({
+			text: expect.stringContaining("usage limit"),
+			// The limited turn is named, so the daemon hands its request to the new agent: a
+			// failed turn is left out of the handoff, and the message itself only says "carry on".
+			providerSwitch: expect.objectContaining({ targetHarness: "codex", model: "chosen-model", resumeTurnId: "turn-limited" }),
+		}));
+		expect(sent.continuation).toBeUndefined();
+	});
+
+	it("names the limited turn for each Resume, and no turn for an ordinary message with a pick", async () => {
+		withTurns([limited]);
+		const client = new QueryClient();
+		const view = render(<Wrapper client={client}><SessionChatSurface session={session} /></Wrapper>);
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness: "codex" });
+		});
+		await act(async () => {
+			await sideMocks.workspaceSend?.("Use the other agent", undefined, "plain-message");
+		});
+		// The chat now runs the agent the message switched it to; the next pick is another one.
+		conversationState.snapshot = { ...conversationState.snapshot, harness: "codex" } as typeof conversationState.snapshot;
+		view.rerender(<Wrapper client={client}><SessionChatSurface session={{ ...session }} /></Wrapper>);
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness: "opencode" });
+		});
+		await act(async () => {
+			await sideMocks.retryControl?.resumeOnPick?.("turn-limited-2");
+		});
+		const [plain, resumed] = conversationCommandState.send.mock.calls.map(([input]) => input as { providerSwitch?: { resumeTurnId?: string } });
+		expect(plain?.providerSwitch?.resumeTurnId).toBeUndefined();
+		expect(resumed?.providerSwitch?.resumeTurnId).toBe("turn-limited-2");
+	});
+
+	it.each([
+		{ name: "asks for Ultracode when Claude Code is picked with it on", harness: "claude-code", ultracode: true, ultra: true },
+		{ name: "sends the plain prompt when Ultracode is off", harness: "claude-code", ultracode: false, ultra: false },
+		{ name: "sends the plain prompt to another agent even with Ultracode on", harness: "opencode", ultracode: true, ultra: false },
+	])("Resume $name", async ({ harness, ultracode, ultra }) => {
+		conversationState.snapshot = { ...snapshotFor(session.id), harness: "codex", turns: [limited] } as typeof conversationState.snapshot;
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness, ultracode });
+		});
+		await act(async () => {
+			await sideMocks.retryControl?.resumeOnPick?.("turn-limited");
+		});
+		const text = (conversationCommandState.send.mock.calls[0]![0] as { text: string }).text;
+		expect(text.startsWith("Ultracode:\n")).toBe(ultra);
+	});
+
+	it("clears an earlier switch failure when a later Resume goes through", async () => {
+		withTurns([limited]);
+		conversationCommandState.send = vi.fn()
+			.mockRejectedValueOnce(new switchFailure.ProviderSwitchFailed({ message: "the provider is still working" }))
+			.mockResolvedValue(undefined);
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness: "codex" });
+		});
+		await act(async () => {
+			await sideMocks.retryControl?.resumeOnPick?.("turn-limited").catch(() => undefined);
+		});
+		expect(await screen.findByText("Couldn't switch agent")).toBeInTheDocument();
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness: "codex" });
+		});
+		await act(async () => {
+			await sideMocks.retryControl?.resumeOnPick?.("turn-limited");
+		});
+		expect(screen.queryByText("Couldn't switch agent")).toBeNull();
+	});
+
+	it("reuses one message id for a Resume whose request got no answer, and a new one for the next", async () => {
+		withTurns([limited]);
+		conversationCommandState.send = vi.fn().mockRejectedValueOnce(new Error("no answer")).mockResolvedValue(undefined);
+		const client = new QueryClient();
+		const view = render(<Wrapper client={client}><SessionChatSurface session={session} /></Wrapper>);
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness: "codex" });
+		});
+		await act(async () => {
+			await sideMocks.retryControl?.resumeOnPick?.("turn-limited").catch(() => undefined);
+		});
+		await act(async () => {
+			await sideMocks.retryControl?.resumeOnPick?.("turn-limited");
+		});
+		const [first, second] = conversationCommandState.send.mock.calls.map(([input]) => (input as { clientMessageId: string }).clientMessageId);
+		expect(first).toBeTruthy();
+		expect(second).toBe(first);
+		// Resolved: the chat runs the picked agent, and the next Resume, for another turn, is a new message.
+		conversationState.snapshot = { ...conversationState.snapshot, harness: "codex" } as typeof conversationState.snapshot;
+		view.rerender(<Wrapper client={client}><SessionChatSurface session={{ ...session }} /></Wrapper>);
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness: "opencode" });
+		});
+		await act(async () => {
+			await sideMocks.retryControl?.resumeOnPick?.("turn-limited-2");
+		});
+		expect((conversationCommandState.send.mock.calls[2]![0] as { clientMessageId: string }).clientMessageId).not.toBe(first);
+	});
+});
+
+describe("SessionChatSurface startup check", () => {
+	const listed = (client: QueryClient, target: WorkspaceSession) =>
+		client.setQueryData(["workspaces"], [{ id: target.workspaceId, sessions: [target] }]);
+	const checking = { ...session, statusReadiness: "checking" } satisfies WorkspaceSession;
+	function RemoteSessionView({ read }: { read: () => Promise<unknown> }) {
+		useQuery({ queryKey: ["remote-workspaces", "h_air"], queryFn: read, refetchOnMount: false });
+		return <SessionChatSurface session={checking} hostId="h_air" />;
+	}
+	const sendDuringCheck = async (target: WorkspaceSession, cached: WorkspaceSession = target, seed?: (client: QueryClient) => void) => {
+		conversationState.snapshot = { ...snapshotFor(session.id), controller: { state: "stopped" } };
+		conversationCommandState.send = vi.fn().mockResolvedValue({});
+		const client = new QueryClient();
+		listed(client, cached);
+		seed?.(client);
+		const view = render(<Wrapper client={client}><SessionChatSurface session={target} /></Wrapper>);
+		await act(async () => {
+			await sideMocks.workspaceSend?.("go on", undefined, "held-1");
+		});
+		const whenReady = conversationCommandState.send.mock.calls[0]?.[1] as Promise<void> | undefined;
+		let released = false;
+		void whenReady?.then(() => { released = true; }, () => {});
+		await act(async () => {});
+		return { client, view, whenReady, released: () => released };
+	};
+
+	it("holds a message sent during the check until the check is over", async () => {
+		const { client, whenReady, released } = await sendDuringCheck(checking);
+		expect(whenReady).toBeInstanceOf(Promise);
+		expect(released()).toBe(false);
+		await act(async () => { listed(client, { ...session, statusReadiness: "ready" }); });
+		expect(released()).toBe(true);
+	});
+
+	it("keeps holding after the chat view goes away, until that session's check is over", async () => {
+		const { client, view, released } = await sendDuringCheck(checking);
+		view.unmount();
+		await act(async () => {});
+		expect(released()).toBe(false);
+		await act(async () => { listed(client, { ...session, statusReadiness: "ready" }); });
+		expect(released()).toBe(true);
+	});
+
+	it("waits for the resume when the check finds the agent exited", async () => {
+		const { client, released } = await sendDuringCheck(checking);
+		await act(async () => { listed(client, { ...session, statusReadiness: "ready", activity: { state: "exited", lastActivityAt: "2026-08-08T00:00:00Z" } }); });
+		expect(released()).toBe(false);
+		await act(async () => { listed(client, { ...session, statusReadiness: "ready", activity: { state: "idle", lastActivityAt: "2026-08-08T00:00:00Z" } }); });
+		expect(released()).toBe(true);
+	});
+
+	it("waits on the session's own lookup when the list has no row for it", async () => {
+		const { client, released } = await sendDuringCheck(checking, { ...session, id: "another" }, (seeded) => seeded.setQueryData(["session", session.id], checking));
+		expect(released()).toBe(false);
+		await act(async () => { client.setQueryData(["session", session.id], { ...session, statusReadiness: "ready" }); });
+		expect(released()).toBe(true);
+	});
+
+	it("hands the message back when a new chat takes over the session's id", async () => {
+		const held = { ...checking, createdAt: "2026-11-28T00:00:00Z" };
+		const { client, whenReady } = await sendDuringCheck(held);
+		const outcome = whenReady?.catch((error: unknown) => error);
+		await act(async () => { listed(client, { ...session, statusReadiness: "ready", createdAt: "2026-11-28T01:00:00Z" }); });
+		await expect(outcome).resolves.toMatchObject({ code: "SESSION_NOT_FOUND" });
+	});
+
+	it("hands the message back when the session is deleted during the check", async () => {
+		const { client, whenReady } = await sendDuringCheck(checking);
+		const outcome = whenReady?.catch((error: unknown) => error);
+		await act(async () => { client.setQueryData(["workspaces"], [{ id: session.workspaceId, sessions: [] }]); });
+		await expect(outcome).resolves.toMatchObject({ code: "SESSION_NOT_FOUND" });
+	});
+
+	it("hands the message back when the session's own lookup finds it gone while the list is failing", async () => {
+		const { client, whenReady } = await sendDuringCheck(checking, { ...session, id: "another" }, (seeded) => seeded.setQueryData(["session", session.id], checking));
+		const outcome = whenReady?.catch((error: unknown) => error);
+		await act(async () => {
+			await client.prefetchQuery({ queryKey: ["workspaces"], retry: false, queryFn: () => Promise.reject({ code: "PROJECTS_FAILED" }) });
+		});
+		expect(client.getQueryState(["workspaces"])?.status).toBe("error");
+		await act(async () => {
+			await client.prefetchQuery({ queryKey: ["session", session.id], retry: false, queryFn: () => Promise.reject({ code: "SESSION_NOT_FOUND" }) });
+		});
+		await expect(outcome).resolves.toMatchObject({ code: "SESSION_NOT_FOUND" });
+	});
+
+	it("sends at once when the check is already over", async () => {
+		const { released } = await sendDuringCheck(checking, { ...session, statusReadiness: "ready" });
+		expect(released()).toBe(true);
+	});
+
+	it("restores an archived chat instead of holding its message", async () => {
+		const { whenReady } = await sendDuringCheck({ ...session, isTerminated: true, statusReadiness: "checking" });
+		expect(whenReady).toBeUndefined();
+	});
+
+	it("hands /btw back during the check instead of sending it to the main chat", async () => {
+		await sendDuringCheck(checking);
+		conversationCommandState.send.mockClear();
+		sideMocks.create.mockReset();
+		await expect(sideMocks.workspaceSend!("/btw what is this?", undefined, "side-1")).rejects.toMatchObject({ code: "CHAT_SIDE_NOT_READY" });
+		expect(conversationCommandState.send).not.toHaveBeenCalled();
+		expect(sideMocks.create).not.toHaveBeenCalled();
+	});
+
+	it("holds Continue during the check", async () => {
+		await sendDuringCheck(checking);
+		conversationCommandState.send.mockClear();
+		await userEvent.click(screen.getByRole("button", { name: "Continue test turn" }));
+		expect(conversationCommandState.send).toHaveBeenCalledWith(expect.objectContaining({ continuation: true }), expect.any(Promise));
+	});
+
+	it.each(["BAD_PASSWORD", "DEVICE_REVOKED"])("hands the message back when the remote host refuses this device with %s", async (code) => {
+		vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+		try {
+			conversationState.snapshot = { ...snapshotFor(session.id), controller: { state: "stopped" } };
+			conversationCommandState.send = vi.fn().mockResolvedValue({});
+			const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			let refused = false;
+			const read = vi.fn(async () => {
+				if (refused) throw { code, message: "This computer is no longer paired." };
+				return [{ id: session.workspaceId, sessions: [checking] }];
+			});
+			await client.prefetchQuery({ queryKey: ["remote-workspaces", "h_air"], queryFn: read });
+			render(<Wrapper client={client}><RemoteSessionView read={read} /></Wrapper>);
+			await act(async () => {
+				await sideMocks.workspaceSend?.("go on", undefined, "held-1");
+			});
+			const outcome = (conversationCommandState.send.mock.calls[0]?.[1] as Promise<void>).catch((error: unknown) => error);
+			refused = true;
+			await act(async () => { vi.advanceTimersByTime(1_000); });
+			await expect(outcome).resolves.toMatchObject({ code: "CHAT_CONTROLLER_NOT_READY" });
+			await act(async () => { vi.advanceTimersByTime(5_000); });
+			expect(read).toHaveBeenCalledTimes(2);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("refreshes a remote host's sessions only while its check runs", async () => {
+		vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+		try {
+			conversationState.snapshot = { ...snapshotFor(session.id), controller: { state: "stopped" } };
+			conversationCommandState.send = vi.fn().mockResolvedValue({});
+			const client = new QueryClient();
+			let readiness: WorkspaceSession["statusReadiness"] = "checking";
+			const read = vi.fn(async () => [{ id: session.workspaceId, sessions: [{ ...session, statusReadiness: readiness }] }]);
+			await client.prefetchQuery({ queryKey: ["remote-workspaces", "h_air"], queryFn: read });
+			render(<Wrapper client={client}><RemoteSessionView read={read} /></Wrapper>);
+			await act(async () => {
+				await sideMocks.workspaceSend?.("go on", undefined, "held-1");
+			});
+			const whenReady = conversationCommandState.send.mock.calls[0]?.[1] as Promise<void>;
+			await act(async () => { vi.advanceTimersByTime(1_000); });
+			expect(read).toHaveBeenCalledTimes(2);
+			readiness = "ready";
+			await act(async () => {
+				vi.advanceTimersByTime(1_000);
+				await whenReady;
+			});
+			await act(async () => { vi.advanceTimersByTime(5_000); });
+			expect(read).toHaveBeenCalledTimes(3);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+});
+
+describe("SessionChatSurface search reveal", () => {
+	it("forwards a search result's matched message to the timeline", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		// A palette result hands its match over before navigating here.
+		requestSessionSearchReveal("sess-1", {
+			messageId: "msg-1",
+			text: "the flaky login test",
+		});
+		render(
+			<Wrapper client={client}>
+				<SessionChatSurface session={session} />
+			</Wrapper>,
+		);
+		// The timeline is what scrolls to and highlights the match, so the surface
+		// must pass it through rather than only rendering the session.
+		await waitFor(() => expect(screen.getByTestId("annotation-request")).toHaveTextContent("msg-1"));
+		expect(screen.getByTestId("annotation-text")).toHaveTextContent("the flaky login test");
+		// Consumed once: remounting must not jump again.
+		expect(peekSessionSearchReveal("sess-1")).toBeUndefined();
+	});
+
+	// Found in review: a session first opened from a result consumed that target
+	// and never listened for the next, so picking another result in the same
+	// session (navigation keeps the surface mounted) left it pending.
+	it("follows a second result in the session a result opened, without remounting", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		requestSessionSearchReveal("sess-1", { messageId: "msg-1", text: "flaky" });
+		render(
+			<Wrapper client={client}>
+				<SessionChatSurface session={session} />
+			</Wrapper>,
+		);
+		await waitFor(() => expect(screen.getByTestId("annotation-request")).toHaveTextContent("msg-1"));
+
+		act(() => requestSessionSearchReveal("sess-1", { messageId: "msg-2", text: "timeout" }));
+		await waitFor(() => expect(screen.getByTestId("annotation-request")).toHaveTextContent("msg-2"));
+		expect(screen.getByTestId("annotation-text")).toHaveTextContent("timeout");
+		expect(peekSessionSearchReveal("sess-1")).toBeUndefined();
+	});
+
+	// A match on another machine is keyed by host and id. This machine's open
+	// session with the same id must not take it, and that machine's session must.
+	it("takes only its own machine's search target", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const remoteKey = sessionUiKey("sess-1", "h_air");
+		requestSessionSearchReveal(remoteKey, { messageId: "msg-remote", text: "flaky", find: true });
+		const local = render(
+			<Wrapper client={client}>
+				<SessionChatSurface session={session} />
+			</Wrapper>,
+		);
+		expect(screen.getByTestId("annotation-request")).not.toHaveTextContent("msg-remote");
+		expect(peekSessionSearchReveal(remoteKey)).toMatchObject({ messageId: "msg-remote" });
+		local.unmount();
+
+		render(
+			<Wrapper client={client}>
+				<SessionChatSurface session={session} hostId="h_air" />
+			</Wrapper>,
+		);
+		await waitFor(() => expect(screen.getByTestId("annotation-request")).toHaveTextContent("msg-remote"));
+		expect(peekSessionSearchReveal(remoteKey)).toBeUndefined();
+	});
+
+	// Main's find in chat (useChatFind) searches the whole history; a result
+	// opens it on the matched word, anchored at the opened message, so
+	// Enter/Shift+Enter step through that word's other occurrences.
+	it("opens find in chat on the matched word, anchored at the opened message", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		requestSessionSearchReveal("sess-1", { messageId: "msg-1", text: "flaky", find: true });
+		render(
+			<Wrapper client={client}>
+				<SessionChatSurface session={session} />
+			</Wrapper>,
+		);
+		await waitFor(() => expect(screen.getByTestId("find-request")).toHaveTextContent("flaky@msg-1"));
+		expect(screen.getByTestId("annotation-request")).toHaveTextContent("msg-1");
+	});
+
+	it("sends a new find request for every result, even with the same word", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		requestSessionSearchReveal("sess-1", { messageId: "msg-1", text: "flaky", find: true });
+		render(
+			<Wrapper client={client}>
+				<SessionChatSurface session={session} />
+			</Wrapper>,
+		);
+		await waitFor(() => expect(screen.getByTestId("find-request")).toHaveTextContent("flaky@msg-1"));
+		const first = screen.getByTestId("find-request").dataset.requestId;
+
+		act(() => requestSessionSearchReveal("sess-1", { messageId: "msg-2", text: "flaky", find: true }));
+		await waitFor(() => expect(screen.getByTestId("find-request")).toHaveTextContent("flaky@msg-2"));
+		expect(screen.getByTestId("find-request").dataset.requestId).not.toBe(first);
+	});
+
+	// Found in review: an orchestrator with nothing cached first renders a
+	// placeholder conversation whose id is the session's. Find opened on it
+	// closed when the real conversation replaced it, and the unchanged request
+	// never opened it again. The match is held until its conversation is shown.
+	it("holds an orchestrator result's match until its conversation has loaded", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const orchestrator = { ...session, kind: "orchestrator" } satisfies WorkspaceSession;
+		const loaded = conversationState.snapshot;
+		conversationState.snapshot = undefined;
+		conversationState.isLoading = true;
+		try {
+			requestSessionSearchReveal("sess-1", { messageId: "msg-1", text: "flaky", find: true });
+			const tree = () => <Wrapper client={client}><SessionChatSurface session={orchestrator} /></Wrapper>;
+			const view = render(tree());
+			// The placeholder is on screen, and the match is not handed to it.
+			expect(screen.getByTestId("conversation-id")).toHaveTextContent("sess-1");
+			expect(screen.getByTestId("find-request")).toBeEmptyDOMElement();
+			expect(screen.getByTestId("annotation-request")).toBeEmptyDOMElement();
+			// Taken from the hand-off all the same: a later visit must not replay it.
+			expect(peekSessionSearchReveal("sess-1")).toBeUndefined();
+
+			conversationState.snapshot = loaded;
+			conversationState.isLoading = false;
+			view.rerender(tree());
+			await waitFor(() => expect(screen.getByTestId("find-request")).toHaveTextContent("flaky@msg-1"));
+			expect(screen.getByTestId("conversation-id")).toHaveTextContent("conv-sess-1");
+			expect(screen.getByTestId("annotation-request")).toHaveTextContent("msg-1");
+		} finally {
+			conversationState.snapshot = loaded;
+			conversationState.isLoading = false;
+		}
+	});
+
+	it("drops the find request once the chat has applied it", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		requestSessionSearchReveal("sess-1", { messageId: "msg-1", text: "flaky", find: true });
+		render(
+			<Wrapper client={client}>
+				<SessionChatSurface session={session} />
+			</Wrapper>,
+		);
+		await waitFor(() => expect(screen.getByTestId("find-request")).toHaveTextContent("flaky@msg-1"));
+		await userEvent.click(screen.getByRole("button", { name: "Apply find request" }));
+		expect(screen.getByTestId("find-request")).toBeEmptyDOMElement();
+	});
+
+	// Find in chat searches user and assistant text only; a word matched in a
+	// command's output would open it on "No results".
+	it("opens no find for a match outside the message's words", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		requestSessionSearchReveal("sess-1", { messageId: "msg-1", text: "ECONNRESET" });
+		render(
+			<Wrapper client={client}>
+				<SessionChatSurface session={session} />
+			</Wrapper>,
+		);
+		await waitFor(() => expect(screen.getByTestId("annotation-request")).toHaveTextContent("msg-1"));
+		expect(screen.getByTestId("find-request")).toBeEmptyDOMElement();
+	});
+
+	it("opens no find for a match without text", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		requestSessionSearchReveal("sess-1", { messageId: "msg-1", text: "  ", find: true });
+		render(
+			<Wrapper client={client}>
+				<SessionChatSurface session={session} />
+			</Wrapper>,
+		);
+		await waitFor(() => expect(screen.getByTestId("annotation-request")).toHaveTextContent("msg-1"));
+		expect(screen.getByTestId("find-request")).toBeEmptyDOMElement();
+	});
+});
+
+describe("SessionChatSurface prompt suggestions", () => {
+	function settleConversation() {
+		conversationState.snapshot = {
+			...snapshotFor(session.id),
+			turns: [{ id: "turn-1", state: "completed", requestedAt: "2026-10-12T00:00:00Z" }],
+		};
+		postMock.mockResolvedValue({ data: { turnId: "turn-1", prompt: "Explain the fix." } });
+	}
+
+	it("forwards a settled conversation suggestion and hides it while new work is fenced", async () => {
+		settleConversation();
+		const client = new QueryClient();
+		const tree = (newWorkDisabled = false) =>
+			<Wrapper client={client}><SessionChatSurface session={session} newWorkDisabled={newWorkDisabled} /></Wrapper>;
+		const view = render(tree());
+		await waitFor(() => expect(screen.getByTestId("prompt-suggestion")).toHaveTextContent("Explain the fix."));
+		view.rerender(tree(true));
+		expect(screen.getByTestId("prompt-suggestion")).toBeEmptyDOMElement();
+		view.rerender(tree());
+		expect(screen.getByTestId("prompt-suggestion")).toHaveTextContent("Explain the fix.");
+		expect(postMock).toHaveBeenCalledOnce();
+	});
+
+	it("waits for the target controller to become ready even when its last turn is completed", async () => {
+		settleConversation();
+		conversationState.snapshot = { ...conversationState.snapshot, capabilities: [], controller: { state: "connecting" } };
+		const client = new QueryClient();
+		const tree = () => <Wrapper client={client}><SessionChatSurface session={session} /></Wrapper>;
+		const view = render(tree());
+		expect(postMock).not.toHaveBeenCalled();
+		conversationState.snapshot = { ...conversationState.snapshot, capabilities: [], controller: { state: "ready" } };
+		view.rerender(tree());
+		await waitFor(() => expect(postMock).toHaveBeenCalledOnce());
+	});
+
+	it("keeps an in-flight suggestion while a file pane temporarily hides the composer", async () => {
+		settleConversation();
+		let signal: AbortSignal | undefined;
+		let resolve!: (value: unknown) => void;
+		postMock.mockImplementation((_path, options: { signal: AbortSignal }) => {
+			signal = options.signal;
+			return new Promise((complete) => { resolve = complete; });
+		});
+		const client = new QueryClient();
+		const tree = (workspaceFileActive = false) => <Wrapper client={client}><SessionChatSurface session={session} workspaceFileActive={workspaceFileActive} /></Wrapper>;
+		const view = render(tree());
+		await waitFor(() => expect(postMock).toHaveBeenCalledOnce());
+		view.rerender(tree(true));
+		expect(signal?.aborted).toBe(false);
+		expect(screen.getByTestId("prompt-suggestion")).toBeEmptyDOMElement();
+		await act(async () => resolve({ data: { turnId: "turn-1", prompt: "Explain the fix." } }));
+		view.rerender(tree());
+		await waitFor(() => expect(screen.getByTestId("prompt-suggestion")).toHaveTextContent("Explain the fix."));
+		expect(postMock).toHaveBeenCalledOnce();
+	});
+
+	it.each([
+		{ workspaceFileActive: true },
+		{ workspaceActiveTabKey: "file:README.md" },
+		{ reviewerChatSelected: true },
+		{ reviewerTarget: { kind: "reviewer" as const, handleId: "review-1", harness: "codex", sessionId: session.id } },
+		{ shellTarget: { kind: "shell" as const, handleId: "shell-1", generation: "generation-1", title: "Shell" } },
+		{ controllerTransitioning: true },
+		{ agentResuming: true },
+	])("does not generate while the primary chat is inactive or blocked %#", (props) => {
+		settleConversation();
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} {...props} /></Wrapper>);
+		expect(postMock).not.toHaveBeenCalled();
+		expect(screen.getByTestId("prompt-suggestion")).toBeEmptyDOMElement();
+	});
 });
 
 describe("SessionChatSurface link routing", () => {
@@ -262,6 +1646,27 @@ describe("SessionChatSurface link routing", () => {
 		expect(useUiStore.getState().provisioningProjectIds.has(session.workspaceId)).toBe(false);
 	});
 
+	it("asks an orchestrator for the project's first task until the project shows a worker", () => {
+		const orchestrator = { ...session, id: "proj-1-orchestrator", kind: "orchestrator" as const };
+		const project = (sessions: WorkspaceSession[]) => [{ id: session.workspaceId, name: "proj", kind: "single_repo", path: "/tmp/proj", type: "main", sessions }];
+		const headingWith = (projects: ReturnType<typeof project> | undefined, chat: WorkspaceSession = orchestrator) => {
+			const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			if (projects) queryClient.setQueryData(workspaceQueryKey, projects);
+			conversationState.snapshot = snapshotFor(chat.id);
+			const view = render(<Wrapper client={queryClient}><SessionChatSurface session={chat} /></Wrapper>);
+			const text = screen.getByTestId("welcome-heading").textContent;
+			view.unmount();
+			return text;
+		};
+		// The project list hasn't loaded: "first task", so a new project never switches heading.
+		expect(headingWith(undefined)).toBe("Give your orchestrator its first task");
+		expect(headingWith(project([orchestrator]))).toBe("Give your orchestrator its first task");
+		// Once the project has a worker, the chat's usual orchestrator heading.
+		expect(headingWith(project([orchestrator, session]))).toBe("");
+		// A worker's chat keeps the chat's own heading.
+		expect(headingWith(project([orchestrator, session]), session)).toBe("");
+	});
+
 	it("releases project loading to show a failed orchestrator's retry UI", () => {
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		useUiStore.getState().setProjectProvisioning(session.workspaceId, true);
@@ -285,6 +1690,78 @@ describe("SessionChatSurface link routing", () => {
 		render(<Wrapper client={queryClient}><SessionChatSurface session={{ ...session, provider: "opencode" }} /></Wrapper>);
 
 		expect(screen.getByTestId("turn-settings-available")).toHaveTextContent("true");
+	});
+
+	it("leaves switched-off models out of a provider's model option, keeping its current value", async () => {
+		conversationState.snapshot = { capabilities: ["config_options"], harness: "opencode" };
+		configState.loaded = true;
+		configState.options = [
+			{
+				id: "model", name: "Model", category: "model", type: "select", currentValue: "model-c",
+				choices: [{ value: "model-a", name: "A" }, { value: "model-b", name: "B" }, { value: "model-c", name: "C" }],
+			},
+			{
+				id: "mode", name: "Mode", category: "mode", type: "select", currentValue: "build",
+				choices: [{ value: "build", name: "Build" }, { value: "plan", name: "Plan" }],
+			},
+		];
+		getMock.mockImplementation(async (path: string) => path === "/api/v1/settings"
+			? { data: { defaultSessionMode: "chat", chatHarnesses: [], harnessDefaults: { opencode: { disabledModels: ["model-b", "model-c"] } } }, error: undefined, response: { status: 200 } }
+			: { data: {}, error: undefined, response: { status: 200 } });
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+
+		render(<Wrapper client={queryClient}><SessionChatSurface session={{ ...session, provider: "opencode" }} /></Wrapper>);
+
+		await waitFor(() => expect(screen.getByTestId("config-option-model")).toHaveTextContent("model-a,model-c"));
+		expect(screen.getByTestId("config-option-mode")).toHaveTextContent("build,plan");
+	});
+
+	it("matches Claude's family aliases to the catalog models switched off in Settings", async () => {
+		conversationState.snapshot = { capabilities: ["config_options"], harness: "claude-code" };
+		configState.loaded = true;
+		configState.options = [{
+			id: "model", name: "Model", category: "model", type: "select", currentValue: "default",
+			choices: [{ value: "default", name: "Default" }, { value: "opus", name: "Opus" }, { value: "sonnet", name: "Sonnet" }, { value: "haiku", name: "Haiku" }],
+		}];
+		getMock.mockImplementation(async (path: string) => path === "/api/v1/settings"
+			? { data: { defaultSessionMode: "chat", chatHarnesses: [], harnessDefaults: { "claude-code": { disabledModels: ["claude-opus-5-5"] } } }, error: undefined, response: { status: 200 } }
+			: path === "/api/v1/agents/{agent}/models"
+				? { data: { agentId: "claude-code", models: [
+					{ id: "claude-opus-5-5", label: "Claude Opus 5.5" },
+					{ id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5" },
+					{ id: "claude-haiku-5-5", label: "Claude Haiku 5.5" },
+				] }, error: undefined, response: { status: 200 } }
+				: { data: {}, error: undefined, response: { status: 200 } });
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+
+		render(<Wrapper client={queryClient}><SessionChatSurface session={{ ...session, provider: "claude-code" }} /></Wrapper>);
+
+		await waitFor(() => expect(screen.getByTestId("config-option-model")).toHaveTextContent("default,sonnet,haiku"));
+	});
+
+	it.each(["opus", undefined])("keeps the current Claude alias label when its concrete model is disabled (snapshot model %s)", async (snapshotModel) => {
+		conversationState.snapshot = { capabilities: ["config_options"], harness: "claude-code", settings: { model: snapshotModel } };
+		configState.loaded = true;
+		configState.options = [{
+			id: "model", name: "Model", category: "model", type: "select", currentValue: "opus",
+			choices: [{ value: "opus", name: "Opus" }, { value: "sonnet", name: "Sonnet" }],
+		}];
+		getMock.mockImplementation(async (path: string) => path === "/api/v1/settings"
+			? { data: { defaultSessionMode: "chat", chatHarnesses: [], harnessDefaults: { "claude-code": { disabledModels: ["claude-opus-5-5"] } } }, error: undefined, response: { status: 200 } }
+			: path === "/api/v1/agents/{agent}/models"
+				? { data: { agentId: "claude-code", models: [
+					{ id: "claude-opus-5-5", label: "Claude Opus 5.5" },
+					{ id: "claude-opus-4-9", label: "Claude Opus 4.9" },
+					{ id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5" },
+				] }, error: undefined, response: { status: 200 } }
+				: { data: {}, error: undefined, response: { status: 200 } });
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+
+		render(<Wrapper client={queryClient}><SessionChatSurface session={{ ...session, provider: "claude-code" }} /></Wrapper>);
+
+		await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+		await waitFor(() => expect(screen.getByRole("button", { name: "Model" })).toHaveTextContent("Opus 5.5"));
+		expect(screen.getByTestId("config-option-model")).toHaveTextContent("opus,sonnet");
 	});
 
 	it("does not report idle work before the conversation snapshot loads", () => {
@@ -540,150 +2017,44 @@ describe("SessionChatSurface link routing", () => {
 		}
 	});
 
-	it("automatically opens the first link in a newly completed agent response once", async () => {
-		const queryClient = new QueryClient({
-			defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-		});
-		const openInBrowser = vi.fn().mockResolvedValue(undefined);
-		const view = render(
-			<Wrapper client={queryClient}>
-				<SessionChatSurface session={session} onOpenLinkInBrowser={openInBrowser} />
-			</Wrapper>,
-		);
-
-		conversationState.snapshot = {
-			capabilities: [],
-			items: [{
-				kind: "message",
-				id: "assistant-1",
-				sequence: 1,
-				revision: 1,
-				role: "assistant",
-				origin: "provider",
-				text: "Done — see `https://example.com/result`.",
-				streaming: false,
-				createdAt: "2026-08-08T00:00:01Z",
-			}],
-		};
-		view.rerender(
-			<Wrapper client={queryClient}>
-				<SessionChatSurface session={session} onOpenLinkInBrowser={openInBrowser} />
-			</Wrapper>,
-		);
-
-		await waitFor(() => expect(openInBrowser).toHaveBeenCalledWith("https://example.com/result"));
-		expect(openInBrowser).toHaveBeenCalledTimes(1);
-		conversationState.snapshot = {
-			capabilities: [],
-			items: [{
-				kind: "message", id: "assistant-2", sequence: 2, revision: 1,
-				role: "assistant", origin: "provider", text: "Also see https://example.com/second",
-				streaming: false, createdAt: "2026-08-08T00:00:02Z",
-			}],
-		};
-		view.rerender(
-			<Wrapper client={queryClient}>
-				<SessionChatSurface session={session} onOpenLinkInBrowser={openInBrowser} />
-			</Wrapper>,
-		);
-		expect(openInBrowser).toHaveBeenCalledTimes(1);
-	});
-
-	it("does not reopen an old assistant link when an unrelated snapshot field changes", async () => {
-		const localSession = { ...session, id: "session-link-baseline" };
-		const queryClient = new QueryClient({
-			defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-		});
-		const openInBrowser = vi.fn().mockResolvedValue(undefined);
-		const oldAssistant = {
-			kind: "message",
-			id: "assistant-old",
-			sequence: 1,
-			revision: 1,
-			role: "assistant",
-			origin: "provider",
-			text: "Old result: https://example.com/old",
-			streaming: false,
-			createdAt: "2026-08-08T00:00:01Z",
-		} satisfies ConversationMessage;
-		const currentUser = {
-			kind: "message",
-			id: "user-current",
-			sequence: 2,
-			revision: 1,
-			role: "user",
-			origin: "human",
-			text: "Create a new result",
-			streaming: false,
-			createdAt: "2026-08-08T00:00:02Z",
-		} satisfies ConversationMessage;
-		conversationState.snapshot = {
-			capabilities: [],
-			items: [oldAssistant, currentUser],
-			latestSequence: 2,
-		};
-		const view = render(
-			<Wrapper client={queryClient}>
-				<SessionChatSurface session={localSession} onOpenLinkInBrowser={openInBrowser} />
-			</Wrapper>,
-		);
-
-		conversationState.snapshot = {
-			capabilities: ["config_options"],
-			items: [oldAssistant, currentUser],
-			latestSequence: 2,
-		};
-		view.rerender(
-			<Wrapper client={queryClient}>
-				<SessionChatSurface session={localSession} onOpenLinkInBrowser={openInBrowser} />
-			</Wrapper>,
-		);
-		expect(openInBrowser).not.toHaveBeenCalled();
-
-		conversationState.snapshot = {
-			capabilities: ["config_options"],
-			items: [
-				oldAssistant,
-				currentUser,
-				{
-					kind: "message",
-					id: "assistant-current",
-					sequence: 3,
-					revision: 1,
-					role: "assistant",
-					origin: "provider",
-					text: "New result: https://example.com/new",
-					streaming: false,
-					createdAt: "2026-08-08T00:00:03Z",
-				},
-			],
-			latestSequence: 3,
-		};
-		view.rerender(
-			<Wrapper client={queryClient}>
-				<SessionChatSurface session={localSession} onOpenLinkInBrowser={openInBrowser} />
-			</Wrapper>,
-		);
-
-		await waitFor(() => expect(openInBrowser).toHaveBeenCalledWith("https://example.com/new"));
-		expect(openInBrowser).toHaveBeenCalledTimes(1);
-	});
-
-	it("automatically previews a newly completed workspace HTML link", async () => {
+	it("never opens or reveals Browser from a finished agent reply's links, but a click still opens them", async () => {
+		// The app must not guess from reply text: agents open Browser explicitly
+		// with `ao preview` or `ao browser open`.
 		workspacePathsState.paths = ["test-ui.html"];
-		const localSession = { ...session, id: "session-local-html" };
+		const user = userEvent.setup();
+		const localSession = { ...session, id: "session-reply-links" };
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
 		const openInBrowser = vi.fn().mockResolvedValue(undefined);
-		const view = render(<Wrapper client={queryClient}><SessionChatSurface session={localSession} onOpenLinkInBrowser={openInBrowser} /></Wrapper>);
-		conversationState.snapshot = {
-			capabilities: [],
-			items: [{ kind: "message", id: "assistant-html", sequence: 1, revision: 1, role: "assistant", origin: "provider", text: "Done: [`test-ui.html`](/tmp/worktree/test-ui.html)", streaming: false, createdAt: "2026-08-08T00:00:01Z" }],
-		};
-		view.rerender(<Wrapper client={queryClient}><SessionChatSurface session={localSession} onOpenLinkInBrowser={openInBrowser} /></Wrapper>);
-		await waitFor(() => expect(openInBrowser).toHaveBeenCalledWith(
-			expect.stringContaining("/api/v1/sessions/session-local-html/preview/files/test-ui.html"),
-		));
-		expect(postMock).not.toHaveBeenCalled();
+		const userMessage = {
+			kind: "message", id: "user-1", sequence: 1, revision: 1, role: "user", origin: "human",
+			text: "Build the page", streaming: false, createdAt: "2026-08-08T00:00:01Z",
+		} satisfies ConversationMessage;
+		const reply = (streaming: boolean, revision: number) => ({
+			kind: "message", id: "assistant-1", sequence: 2, revision, role: "assistant", origin: "provider",
+			text: "Done: https://example.com/result and [`test-ui.html`](/tmp/worktree/test-ui.html)",
+			streaming, createdAt: "2026-08-08T00:00:02Z",
+		}) satisfies ConversationMessage;
+		const renderSurface = () => (
+			<Wrapper client={queryClient}><SessionChatSurface session={localSession} onOpenLinkInBrowser={openInBrowser} /></Wrapper>
+		);
+
+		// A reply already finished when the chat mounts, then one that finishes while it is open.
+		conversationState.snapshot = { capabilities: [], items: [userMessage, reply(false, 1)], latestSequence: 2 };
+		const view = render(renderSurface());
+		conversationState.snapshot = { capabilities: [], items: [userMessage, reply(true, 2)], latestSequence: 2 };
+		view.rerender(renderSurface());
+		conversationState.snapshot = { capabilities: [], items: [userMessage, reply(false, 3)], latestSequence: 2 };
+		view.rerender(renderSurface());
+		await new Promise((resolve) => setTimeout(resolve, 0));
+
+		expect(openInBrowser).not.toHaveBeenCalled();
+		expect(postMock).not.toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/preview", expect.anything());
+		expect(getMock).not.toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/workspace/resolve", expect.anything());
+		expect(useUiStore.getState().inspectorSessions[localSession.id]).toBeUndefined();
+
+		await user.click(screen.getByRole("button", { name: "Open chat link" }));
+		expect(openInBrowser).toHaveBeenCalledWith(LINK);
+		expect(useUiStore.getState().inspectorSessions[localSession.id]).toMatchObject({ isOpen: true, view: "browser" });
 	});
 
 	it("opens each plain Chat link in a new AO Browser tab", async () => {
@@ -704,8 +2075,6 @@ describe("SessionChatSurface link routing", () => {
 		expect(postMock).not.toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/preview", expect.anything());
 	});
 
-	// SessionView owns the switch-agent control on the primary session tab; the chat
-	// surface forwards it into ChatWorkspace.
 	it("forwards session tab actions into the chat workspace", () => {
 		const queryClient = new QueryClient({
 			defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -736,351 +2105,6 @@ describe("SessionChatSurface link routing", () => {
 		expect(screen.getByTestId("chat-new-work")).toHaveAttribute("data-disabled", "true");
 	});
 
-	it.each([
-		["workspace file", { workspaceFileActive: true }, undefined],
-		["conversation error", {}, "Could not load conversation"],
-	] as const)("does not acknowledge a switch presentation hidden by a %s", (_name, props, error) => {
-		agentSwitchState.data = [{
-			agentHandoffStatus: "not_attempted",
-			fromHarness: "claude-code",
-			id: "switch-hidden",
-			state: "starting_target",
-			targetHarness: "codex",
-			updatedAt: "2026-08-28T00:00:00Z",
-		}];
-		conversationState.error = error;
-		const queryClient = new QueryClient({
-			defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-		});
-
-		render(
-			<Wrapper client={queryClient}>
-				<SessionChatSurface session={session} {...props} />
-			</Wrapper>,
-		);
-
-		expect(visibilityMocks.presentation).toHaveBeenLastCalledWith(expect.objectContaining({ visible: false }));
-	});
-
-	it.each([
-		[
-			"nonterminal progress",
-			{ id: "switch-progress", state: "starting_target" },
-			"in_progress",
-			true,
-		],
-		[
-			"restart recovery",
-			{ id: "switch-recovery", state: "starting_target", errorCode: "target_start_unconfirmed" },
-			"recovery",
-			false,
-		],
-	] as const)("restores durable %s presentation and locks Chat input after reload", async (_name, overrides, outcome, _buttonDisabled) => {
-		agentSwitchState.data = [
-			{
-				agentHandoffStatus: "not_attempted",
-				fromHarness: "claude-code",
-				targetHarness: "codex",
-				...overrides,
-			},
-		];
-		const queryClient = new QueryClient({
-			defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-		});
-		render(
-			<Wrapper client={queryClient}>
-				<SessionChatSurface session={session} />
-			</Wrapper>,
-		);
-
-		await waitFor(() => {
-			expect(screen.getByTestId("chat-agent-switch-status")).toHaveAttribute("data-outcome", outcome);
-		});
-		expect(screen.getByTestId("chat-agent-input")).toHaveAttribute("data-disabled", "true");
-		expect(screen.getByTestId("chat-agent-switch-status")).toHaveAttribute("data-outcome", outcome);
-		if (outcome === "in_progress") {
-			const progress = screen.getByRole("list", { name: "Switching…" });
-			expect(progress.querySelector('[aria-current="step"]')).toHaveTextContent("Starting target agent");
-		} else {
-			expect(screen.queryByRole("list", { name: "Switching…" })).not.toBeInTheDocument();
-		}
-	});
-
-	it("uses a ready Chat controller as the completed takeover proof", async () => {
-		const completedSwitch = {
-			agentHandoffStatus: "not_attempted",
-			fromHarness: "claude-code",
-			id: "switch-completed",
-			state: "completed",
-			targetHarness: "codex",
-		} satisfies AgentSwitchSummary;
-		agentSwitchState.data = [completedSwitch];
-		conversationState.snapshot = {
-			capabilities: [],
-			controller: { state: "ready" },
-			harness: "codex",
-		};
-		const queryClient = new QueryClient({
-			defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-		});
-
-		render(
-			<Wrapper client={queryClient}>
-				<SessionChatSurface
-					session={{
-						...session,
-						activeAgentSwitch: { ...completedSwitch, state: "target_ready" },
-					}}
-				/>
-			</Wrapper>,
-		);
-
-		await waitFor(() => {
-			expect(screen.getByTestId("chat-agent-switch-status")).toHaveAttribute(
-				"data-outcome",
-				"success",
-			);
-		});
-		expect(screen.getByTestId("chat-agent-input")).toHaveAttribute("data-disabled", "false");
-		expect(screen.queryByRole("list", { name: "Switching…" })).not.toBeInTheDocument();
-	});
-
-	it("reconciles catalogs when the first fetched switch state is already completed", async () => {
-		const completedSwitch = {
-			agentHandoffStatus: "received",
-			fromHarness: "claude-code",
-			id: "switch-terminal-first",
-			state: "completed",
-			targetHarness: "codex",
-		} satisfies AgentSwitchSummary;
-		agentSwitchState.data = [completedSwitch];
-		conversationState.snapshot = {
-			capabilities: ["config_options"],
-			controller: { state: "ready" },
-			harness: "codex",
-		};
-		const queryClient = new QueryClient({
-			defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-		});
-
-		render(
-			<Wrapper client={queryClient}>
-				<SessionChatSurface session={session} />
-			</Wrapper>,
-		);
-
-		await waitFor(() => {
-			expect(clearCatalogsMock).toHaveBeenCalledWith(queryClient, session.id, undefined);
-			expect(invalidateCatalogsMock).toHaveBeenCalledWith(queryClient, session.id, undefined);
-		});
-		expect(catalogObserverState.enabled).toContain(false);
-		await waitFor(() => expect(catalogObserverState.enabled.at(-1)).toBe(true));
-		expect(screen.queryByTestId("chat-agent-switch-status")).not.toBeInTheDocument();
-	});
-
-	it("waits for a ready or busy controller owned by the target harness", async () => {
-		const completedSwitch = {
-			agentHandoffStatus: "received",
-			fromHarness: "claude-code",
-			id: "switch-target-controller-proof",
-			state: "completed",
-			targetHarness: "codex",
-		} satisfies AgentSwitchSummary;
-		agentSwitchState.data = [completedSwitch];
-		conversationState.snapshot = {
-			capabilities: ["config_options"],
-			controller: { state: "ready" },
-			harness: "claude-code",
-		};
-		const queryClient = new QueryClient({
-			defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-		});
-		queryClient.setQueryData(agentSwitchesQueryKey(session.id), [completedSwitch]);
-		const targetSession = {
-			...session,
-			activeAgentSwitch: { ...completedSwitch, state: "target_ready" as const },
-		};
-		const view = render(
-			<Wrapper client={queryClient}>
-				<SessionChatSurface session={targetSession} />
-			</Wrapper>,
-		);
-
-		await waitFor(() => {
-			expect(screen.getByTestId("chat-agent-switch-status")).toHaveAttribute(
-				"data-outcome",
-				"in_progress",
-			);
-		});
-		expect(catalogObserverState.enabled.at(-1)).toBe(false);
-
-		conversationState.snapshot = {
-			capabilities: ["config_options"],
-			controller: { state: "busy" },
-			harness: "codex",
-		};
-		// SessionChatSurface is memoized; in the app the controller transition
-		// re-renders it through the useConversation subscription. Mimic that with a
-		// fresh session reference (same id) so the memo boundary re-reads state.
-		view.rerender(
-			<Wrapper client={queryClient}>
-				<SessionChatSurface session={{ ...targetSession }} />
-			</Wrapper>,
-		);
-
-		await waitFor(() => {
-			expect(screen.getByTestId("chat-agent-switch-status")).toHaveAttribute(
-				"data-outcome",
-				"success",
-			);
-		});
-		expect(catalogObserverState.enabled.at(-1)).toBe(true);
-	});
-
-	it("ignores completed switch history when a stopped Chat controller reloads", () => {
-		const historicalSwitch = {
-			agentHandoffStatus: "received",
-			fromHarness: "claude-code",
-			id: "switch-historical-completion",
-			state: "completed",
-			targetHarness: "codex",
-		} satisfies AgentSwitchSummary;
-		agentSwitchState.data = [historicalSwitch];
-		conversationState.snapshot = { capabilities: [], controller: { state: "stopped" } };
-		const queryClient = new QueryClient({
-			defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-		});
-		queryClient.setQueryData(agentSwitchesQueryKey(session.id), [historicalSwitch]);
-
-		render(
-			<Wrapper client={queryClient}>
-				<SessionChatSurface session={session} />
-			</Wrapper>,
-		);
-
-		expect(screen.queryByTestId("chat-agent-switch-status")).not.toBeInTheDocument();
-		expect(screen.getByTestId("chat-agent-input")).toHaveAttribute("data-disabled", "false");
-	});
-
-	it("keeps failure visible until a retry settles, then ignores a later controller stop", async () => {
-		const user = userEvent.setup();
-		const activeSwitch = {
-			agentHandoffStatus: "not_attempted",
-			fromHarness: "claude-code",
-			id: "switch-failed-after-admission",
-			state: "starting_target",
-			targetHarness: "codex",
-		} satisfies AgentSwitchSummary;
-		const failedSwitch = {
-			...activeSwitch,
-			errorCode: "target_binary_missing",
-			state: "failed",
-		} satisfies AgentSwitchSummary;
-		agentSwitchState.data = [activeSwitch];
-		const queryClient = new QueryClient({
-			defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-		});
-		const view = render(
-			<Wrapper client={queryClient}>
-				<SessionChatSurface session={{ ...session, activeAgentSwitch: activeSwitch }} />
-			</Wrapper>,
-		);
-
-		await waitFor(() => {
-			expect(screen.getByTestId("chat-agent-switch-status")).toHaveAttribute(
-				"data-outcome",
-				"in_progress",
-			);
-		});
-
-		agentSwitchState.data = [failedSwitch];
-		act(() => {
-			queryClient.setQueryData(agentSwitchesQueryKey(session.id), [failedSwitch]);
-		});
-		view.rerender(
-			<Wrapper client={queryClient}>
-				<SessionChatSurface session={session} />
-			</Wrapper>,
-		);
-
-		expect(screen.getByTestId("chat-agent-switch-status")).toHaveAttribute(
-			"data-outcome",
-			"failure",
-		);
-		expect(screen.getByTestId("chat-agent-switch-status")).toHaveTextContent(
-			"Target agent is not installed",
-		);
-
-		await user.click(screen.getByRole("button", { name: "Close" }));
-		expect(screen.queryByTestId("chat-agent-switch-status")).not.toBeInTheDocument();
-
-		const retrySwitch = {
-			agentHandoffStatus: "not_attempted",
-			fromHarness: "codex",
-			id: "switch-successful-retry",
-			state: "starting_target",
-			targetHarness: "claude-code",
-		} satisfies AgentSwitchSummary;
-		agentSwitchState.data = [retrySwitch, failedSwitch];
-		act(() => {
-			queryClient.setQueryData(agentSwitchesQueryKey(session.id), [retrySwitch, failedSwitch]);
-		});
-		view.rerender(
-			<Wrapper client={queryClient}>
-				<SessionChatSurface session={{ ...session, activeAgentSwitch: retrySwitch }} />
-			</Wrapper>,
-		);
-		expect(screen.getByTestId("chat-agent-switch-status")).toHaveAttribute(
-			"data-outcome",
-			"in_progress",
-		);
-
-		const completedRetry = {
-			...retrySwitch,
-			state: "completed",
-		} satisfies AgentSwitchSummary;
-		vi.useFakeTimers();
-		conversationState.snapshot = {
-			capabilities: [],
-			controller: { state: "ready" },
-			harness: "claude-code",
-		};
-		agentSwitchState.data = [completedRetry, failedSwitch];
-		act(() => {
-			queryClient.setQueryData(agentSwitchesQueryKey(session.id), [completedRetry, failedSwitch]);
-		});
-		view.rerender(
-			<Wrapper client={queryClient}>
-				<SessionChatSurface
-					session={{ ...session, activeAgentSwitch: completedRetry, provider: "claude-code" }}
-				/>
-			</Wrapper>,
-		);
-
-		expect(screen.getByTestId("chat-agent-switch-status")).toHaveAttribute(
-			"data-outcome",
-			"success",
-		);
-
-		conversationState.snapshot = { capabilities: [], controller: { state: "stopped" } };
-		view.rerender(
-			<Wrapper client={queryClient}>
-				<SessionChatSurface
-					session={{ ...session, activeAgentSwitch: completedRetry, provider: "claude-code" }}
-				/>
-			</Wrapper>,
-		);
-		expect(screen.getByTestId("chat-agent-switch-status")).toHaveAttribute(
-			"data-outcome",
-			"success",
-		);
-		expect(screen.getByTestId("chat-agent-input")).toHaveAttribute("data-disabled", "false");
-
-		act(() => vi.advanceTimersByTime(3_000));
-		expect(screen.queryByTestId("chat-agent-switch-status")).not.toBeInTheDocument();
-		expect(screen.getByTestId("chat-agent-input")).toHaveAttribute("data-disabled", "false");
-	});
-
 	it("keeps a selected shell renderable when the conversation is unavailable", () => {
 		conversationState.snapshot = undefined;
 		conversationState.unavailable = { message: "Controller is unavailable" };
@@ -1105,6 +2129,33 @@ describe("SessionChatSurface link routing", () => {
 
 		expect(screen.getByTestId("shell-target")).toHaveTextContent("shell-1");
 		expect(screen.queryByText("Conversation unavailable")).not.toBeInTheDocument();
+	});
+
+	it("offers the interface switch when the conversation is unavailable", () => {
+		conversationState.snapshot = undefined;
+		conversationState.unavailable = { message: "Controller is unavailable" };
+		const queryClient = new QueryClient({
+			defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+		});
+		render(
+			<Wrapper client={queryClient}>
+				<SessionChatSurface session={session} interfaceSwitch={{ control: <button type="button">Switch to terminal UI</button> }} />
+			</Wrapper>,
+		);
+		expect(screen.getByText("Conversation unavailable")).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Switch to terminal UI" })).toBeInTheDocument();
+	});
+
+	it("offers the interface switch when the conversation cannot be loaded", () => {
+		conversationState.snapshot = undefined;
+		conversationState.error = "Could not load this conversation.";
+		render(
+			<Wrapper client={new QueryClient()}>
+				<SessionChatSurface session={session} interfaceSwitch={{ control: <button type="button">Switch to terminal UI</button> }} />
+			</Wrapper>,
+		);
+		expect(screen.getByText("Could not load this conversation.")).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Switch to terminal UI" })).toBeInTheDocument();
 	});
 
 	it("remounts the chat workspace when switching between chat sessions", () => {
@@ -1151,13 +2202,40 @@ describe("controller catalogs during an interface handoff", () => {
 		const client = new QueryClient();
 		const { rerender } = render(<Wrapper client={client}><SessionChatSurface session={session} controllerTransitioning /></Wrapper>);
 		for (const hook of [useConversationConfigOptions, useConversationModels, useConversationSkills]) {
-			expect(hook).toHaveBeenLastCalledWith(session.id, false, undefined);
+			expect(catalogCall(hook)).toEqual([session.id, false, undefined]);
 		}
 
 		conversationState.snapshot = { capabilities: ["config_options"], controller: { state: "ready" } };
 		rerender(<Wrapper client={client}><SessionChatSurface session={session} /></Wrapper>);
 		for (const hook of [useConversationConfigOptions, useConversationModels, useConversationSkills]) {
-			expect(hook).toHaveBeenLastCalledWith(session.id, true, undefined);
+			expect(catalogCall(hook)).toEqual([session.id, true, undefined]);
+		}
+	});
+
+	it("blocks an imported chat whose agent is signed out", async () => {
+		const client = new QueryClient();
+		client.setQueryData(agentReadinessQueryKey, { agents: [{ id: "codex", installation: { state: "installed" }, authentication: { state: "unauthorized" } }] });
+		render(<Wrapper client={client}><SessionChatSurface session={{ ...session, needsResume: true }} /></Wrapper>);
+		expect(await screen.findByText("Blocked signed_out")).toBeInTheDocument();
+	});
+
+	it("waits for a ready controller during native and imported resumes", () => {
+		conversationState.snapshot = { capabilities: ["config_options"], controller: { state: "connecting" } };
+		const client = new QueryClient();
+		const { rerender } = render(<Wrapper client={client}><SessionChatSurface session={session} agentResuming /></Wrapper>);
+		for (const hook of [useConversationConfigOptions, useConversationModels, useConversationSkills]) {
+			expect(catalogCall(hook)).toEqual([session.id, false, undefined]);
+		}
+
+		rerender(<Wrapper client={client}><SessionChatSurface session={{ ...session, needsResume: true }} agentResuming /></Wrapper>);
+		for (const hook of [useConversationConfigOptions, useConversationModels, useConversationSkills]) {
+			expect(catalogCall(hook)).toEqual([session.id, false, undefined]);
+		}
+
+		conversationState.snapshot = { capabilities: ["config_options"], controller: { state: "ready" } };
+		rerender(<Wrapper client={client}><SessionChatSurface session={{ ...session, needsResume: true }} agentResuming /></Wrapper>);
+		for (const hook of [useConversationConfigOptions, useConversationModels, useConversationSkills]) {
+			expect(catalogCall(hook)).toEqual([session.id, true, undefined]);
 		}
 	});
 
@@ -1165,7 +2243,7 @@ describe("controller catalogs during an interface handoff", () => {
 		conversationState.snapshot = { capabilities: ["config_options"], controller: { state: "stopped" } };
 		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
 		for (const hook of [useConversationConfigOptions, useConversationModels, useConversationSkills]) {
-			expect(hook).toHaveBeenLastCalledWith(session.id, false, undefined);
+			expect(catalogCall(hook)).toEqual([session.id, false, undefined]);
 		}
 	});
 });
@@ -1193,27 +2271,59 @@ describe("project remembering waits for provider permissions", () => {
 	});
 });
 
+
+describe("SessionChatSurface continuation identity", () => {
+	it("starts a fresh intent when undo makes a previously continued stop eligible again", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		conversationState.snapshot = { ...snapshotFor(session.id), continueTurnId: "stopped-1", latestSequence: 1 };
+		const view = render(<Wrapper client={client}><SessionChatSurface session={session} /></Wrapper>);
+		await userEvent.click(screen.getByRole("button", { name: "Continue test turn" }));
+		const originalId = conversationCommandState.send.mock.calls[0]![0].clientMessageId;
+		conversationState.snapshot = { ...snapshotFor(session.id), continueTurnId: "", latestSequence: 2 };
+		view.rerender(<Wrapper client={client}><SessionChatSurface session={{ ...session }} /></Wrapper>);
+		conversationState.snapshot = { ...snapshotFor(session.id), continueTurnId: "stopped-1", latestSequence: 2 };
+		view.rerender(<Wrapper client={client}><SessionChatSurface session={{ ...session }} /></Wrapper>);
+		await userEvent.click(screen.getByRole("button", { name: "Continue test turn" }));
+		expect(conversationCommandState.send.mock.calls[1]![0].clientMessageId).not.toBe(originalId);
+	});
+
+	it("reuses an intent id after an ambiguous failure and changes it for a new stopped turn", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		conversationState.snapshot = { ...snapshotFor(session.id), continueTurnId: "stopped-1" };
+		conversationCommandState.send.mockRejectedValueOnce(new Error("response lost"));
+		const view = render(<Wrapper client={client}><SessionChatSurface session={session} /></Wrapper>);
+		await userEvent.click(screen.getByRole("button", { name: "Continue test turn" }));
+		await userEvent.click(screen.getByRole("button", { name: "Continue test turn" }));
+		const first = conversationCommandState.send.mock.calls[0]![0];
+		const second = conversationCommandState.send.mock.calls[1]![0];
+		expect(first.clientMessageId).toBeTruthy();
+		expect(second.clientMessageId).toBe(first.clientMessageId);
+		expect(first).toMatchObject({ text: "Continue from where you stopped.", continuation: true });
+		conversationState.snapshot = { ...snapshotFor(session.id), continueTurnId: "stopped-2" };
+		view.rerender(<Wrapper client={client}><SessionChatSurface session={{ ...session }} /></Wrapper>);
+		await userEvent.click(screen.getByRole("button", { name: "Continue test turn" }));
+		expect(conversationCommandState.send.mock.calls[2]![0].clientMessageId).not.toBe(first.clientMessageId);
+	});
+});
+
 describe("side command routing", () => {
 	beforeEach(() => {
-		useUiStore.setState({ developerMode: true, sideChats: true });
-	});
-	afterEach(() => {
-		useUiStore.setState({ developerMode: false, sideChats: false });
+		// Developer mode stays off: side chats do not depend on it.
+		useUiStore.setState({ developerMode: false });
+		conversationState.snapshot = { ...conversationState.snapshot, capabilities: ["resume"] };
 	});
 
 	it.each([
-		["side chats are off", { developerMode: true, sideChats: false }, "codex"],
-		["Developer mode is off", { developerMode: false, sideChats: true }, "codex"],
-		["the harness cannot run sides", { developerMode: true, sideChats: true }, "cursor"],
-	] as const)("sends /btw to the main chat when %s", async (_case, flags, provider) => {
-		useUiStore.setState(flags);
+		["the harness cannot resume", [], undefined],
+		["the session is on another machine", ["resume"], "h_air"],
+	] as const)("sends /btw to the main chat when %s", async (_case, capabilities, hostId) => {
+		conversationState.snapshot = { ...conversationState.snapshot, capabilities: [...capabilities] };
 		sideMocks.create.mockReset();
-		const mainSend = vi.fn().mockResolvedValue(undefined);
-		(conversationCommandState as { send?: unknown }).send = mainSend;
+		const mainSend = conversationCommandState.send;
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		render(
 			<Wrapper client={queryClient}>
-				<SessionChatSurface session={{ ...session, provider }} />
+				<SessionChatSurface session={{ ...session, provider: "codex" }} hostId={hostId} />
 			</Wrapper>,
 		);
 		await act(async () => {
@@ -1221,12 +2331,40 @@ describe("side command routing", () => {
 		});
 		expect(sideMocks.create).not.toHaveBeenCalled();
 		expect(mainSend).toHaveBeenCalledWith(expect.objectContaining({ text: "/btw what is this?", clientMessageId: "submission-main" }));
-		delete (conversationCommandState as { send?: unknown }).send;
 	});
 
-	it.each(["btw", "side"])(
-		"/%s creates a new side for every new submission and reuses a retry key",
-		async (command) => {
+	it("reports whether the session has side chats, and is creating one, only once their list has loaded", () => {
+		const onSideChatsChange = vi.fn();
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const surface = () => (
+			<Wrapper client={queryClient}>
+				{/* A fresh session object rerenders the memoized surface. */}
+				<SessionChatSurface session={{ ...session }} onSideChatsChange={onSideChatsChange} />
+			</Wrapper>
+		);
+		try {
+			const view = render(surface());
+			expect(onSideChatsChange).not.toHaveBeenCalled();
+			sideMocks.loaded = true;
+			view.rerender(surface());
+			expect(onSideChatsChange).toHaveBeenLastCalledWith({ present: false, creating: false });
+			sideMocks.pending = true;
+			view.rerender(surface());
+			expect(onSideChatsChange).toHaveBeenLastCalledWith({ present: false, creating: true });
+			sideMocks.pending = false;
+			sideMocks.sides = [{ id: "side-1", hasWork: false }];
+			view.rerender(surface());
+			expect(onSideChatsChange).toHaveBeenLastCalledWith({ present: true, creating: false });
+		} finally {
+			sideMocks.loaded = false;
+			sideMocks.pending = false;
+			sideMocks.sides = [];
+		}
+	});
+
+	it(
+		"/btw creates a new side for every new submission and reuses a retry key",
+		async () => {
 			sideMocks.create.mockReset().mockImplementation(async (_excerpt, _force, key) => ({ id: `side-${key}` }));
 			sideMocks.send.mockReset().mockResolvedValue(undefined);
 			const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -1235,11 +2373,14 @@ describe("side command routing", () => {
 					<SessionChatSurface session={session} />
 				</Wrapper>,
 			);
+			const results: unknown[] = [];
 			await act(async () => {
-				await sideMocks.workspaceSend!(`/${command} first`, undefined, "submission-1");
-				await sideMocks.workspaceSend!(`/${command} second`, undefined, "submission-2");
-				await sideMocks.workspaceSend!(`/${command} second`, undefined, "submission-2");
+				results.push(await sideMocks.workspaceSend!("/btw first", undefined, "submission-1"));
+				results.push(await sideMocks.workspaceSend!("/btw second", undefined, "submission-2"));
+				results.push(await sideMocks.workspaceSend!("/btw second", undefined, "submission-2"));
 			});
+			// None went to the main transcript, so none moves its reader to the end.
+			expect(results).toEqual([sideMocks.sentOutsideTranscript, sideMocks.sentOutsideTranscript, sideMocks.sentOutsideTranscript]);
 			expect(sideMocks.create.mock.calls).toEqual([
 				[undefined, true, "submission-1"],
 				[undefined, true, "submission-2"],
@@ -1265,4 +2406,192 @@ describe("side command routing", () => {
 			);
 		},
 	);
+	it.each(["/side", "/side question"])("sends literal %s to the main agent even when side creation is available", async text => {
+		sideMocks.create.mockReset();
+		const mainSend=vi.fn().mockResolvedValue(undefined);
+		(conversationCommandState as {send?:unknown}).send=mainSend;
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session}/></Wrapper>);
+		let result: unknown;
+		await act(async()=>{result=await sideMocks.workspaceSend!(text,undefined,"literal-side");});
+		expect(result).not.toBe(sideMocks.sentOutsideTranscript);
+		expect(sideMocks.create).not.toHaveBeenCalled();
+		expect(mainSend).toHaveBeenCalledWith(expect.objectContaining({text}));
+		delete (conversationCommandState as {send?:unknown}).send;
+	});
+	it.each(["btw", "side"])("preserves provider /%s when resume is unavailable", async (command) => {
+		conversationState.snapshot = { ...conversationState.snapshot, capabilities: [] };
+		sideMocks.create.mockReset();
+		const mainSend = vi.fn().mockResolvedValue(undefined);
+		(conversationCommandState as { send?: unknown }).send = mainSend;
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		await act(async () => { await sideMocks.workspaceSend!(`/${command} question`, undefined, "provider-command"); });
+		expect(sideMocks.create).not.toHaveBeenCalled();
+		expect(mainSend).toHaveBeenCalledWith(expect.objectContaining({ text: `/${command} question` }));
+		delete (conversationCommandState as { send?: unknown }).send;
+	});
+});
+
+describe("SessionChatSurface startup recovery", () => {
+	function conversationRefreshes(invalidate: { mock: { calls: unknown[][] } }) {
+		return invalidate.mock.calls.filter(([filters]) =>
+			JSON.stringify((filters as { queryKey?: unknown }).queryKey) === JSON.stringify(["conversation", session.id])).length;
+	}
+
+	it("refreshes the controller state when the daemon's recovery check settles", () => {
+		const queryClient = new QueryClient();
+		const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+		const tree = (statusReadiness: "checking" | "unavailable" | "ready") =>
+			<Wrapper client={queryClient}><SessionChatSurface session={{ ...session, statusReadiness }} /></Wrapper>;
+		const view = render(tree("unavailable"));
+		view.rerender(tree("checking"));
+		expect(conversationRefreshes(invalidate)).toBe(0);
+		view.rerender(tree("ready"));
+		expect(conversationRefreshes(invalidate)).toBe(1);
+		view.rerender(tree("ready"));
+		expect(conversationRefreshes(invalidate)).toBe(1);
+	});
+
+	it("leaves a session that was ready from the start alone", () => {
+		const queryClient = new QueryClient();
+		const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+		const view = render(<Wrapper client={queryClient}><SessionChatSurface session={{ ...session, statusReadiness: "ready" }} /></Wrapper>);
+		view.rerender(<Wrapper client={queryClient}><SessionChatSurface session={{ ...session, statusReadiness: "ready" }} /></Wrapper>);
+		expect(conversationRefreshes(invalidate)).toBe(0);
+	});
+});
+
+
+describe("selection side-chat operation ownership", () => {
+	const excerpt: ChatDraftExcerptReference = { id: "selection-operation", conversationId: "conv-sess-1", messageId: "message", revision: 1, text: "selected text", role: "assistant" };
+	function mount() {
+		conversationState.snapshot = { ...snapshotFor(session.id), capabilities:["resume"] };
+		sideMocks.create.mockReset(); sideMocks.addReference.mockReset(); sideMocks.show.mockReset();
+		sideMocks.activeId = undefined; sideMocks.sides = [];
+		const client = new QueryClient({defaultOptions:{queries:{retry:false}}});
+		const view = render(<Wrapper client={client}><SessionChatSurface session={{...session}} /></Wrapper>);
+		return { ...view, advance() {
+			conversationState.snapshot = { ...snapshotFor(session.id), capabilities:["resume"], latestSequence:42 };
+			view.rerender(<Wrapper client={client}><SessionChatSurface session={{...session}} /></Wrapper>);
+		} };
+	}
+	it("follows the current destination on a new click after a lost creation reply", async () => {
+		const view = mount();
+		sideMocks.create.mockRejectedValueOnce(new Error("Reply lost")).mockResolvedValueOnce({id:"original-side"});
+		await act(async()=>{ await expect(sideMocks.attach!(excerpt)).rejects.toThrow("Reply lost"); });
+		sideMocks.activeId = "unrelated-side"; sideMocks.sides = [{id:"unrelated-side",hasWork:false}]; view.advance();
+		await act(async()=>{ await sideMocks.attach!(excerpt); });
+		expect(sideMocks.create).toHaveBeenCalledTimes(1);
+		expect(sideMocks.addReference).toHaveBeenCalledWith("unrelated-side", excerpt);
+		expect(sideMocks.show).toHaveBeenCalledWith("unrelated-side");
+	});
+	it("coalesces reselected text while processing and releases confirmed creation identities", async () => {
+		mount(); let resolve!: (side:{id:string})=>void;
+		sideMocks.create.mockImplementationOnce(()=>new Promise(done=>{resolve=done;})).mockResolvedValue({id:"next"});
+		let first!: Promise<void>; let second!: Promise<void>;
+		act(()=>{ first = sideMocks.attach!(excerpt); second = sideMocks.attach!({...excerpt,id:"reselected"}); });
+		await waitFor(()=>expect(sideMocks.create).toHaveBeenCalledTimes(1));
+		await act(async()=>{ resolve({id:"original"}); await Promise.all([first,second]); });
+		await act(async()=>{ await sideMocks.attach!({...excerpt,id:"next-selection"}); });
+		expect(sideMocks.create.mock.calls[1][2]).not.toBe(sideMocks.create.mock.calls[0][2]);
+	});
+	it("recovers a lost creation reply after the parent advances and text is reselected", async () => {
+		const view = mount();
+		const creations = new Map<string, string>();
+		sideMocks.create.mockImplementation(async (_excerpt, _forceNew, key) => {
+			const existed = creations.has(key);
+			if (!existed) creations.set(key, `side-${creations.size + 1}`);
+			if (!existed) throw new Error("Reply lost");
+			return { id: creations.get(key) };
+		});
+		await act(async()=>{await expect(sideMocks.attach!(excerpt)).rejects.toThrow("Reply lost");});
+		view.advance();
+		await act(async()=>{await sideMocks.attach!({...excerpt,id:"reselected"});});
+		expect(sideMocks.create).toHaveBeenCalledTimes(2);
+		expect(sideMocks.create.mock.calls[1].slice(0,3)).toEqual(sideMocks.create.mock.calls[0].slice(0,3));
+		expect(creations.size).toBe(1);
+	});
+	it("keeps an unanswered creation receipt when a later click attaches to another side", async () => {
+		const view = mount();
+		sideMocks.create.mockRejectedValueOnce(new Error("Reply lost")).mockResolvedValue({id:"recovered"});
+		await act(async()=>{await expect(sideMocks.attach!(excerpt)).rejects.toThrow("Reply lost");});
+		sideMocks.activeId="other";sideMocks.sides=[{id:"other",hasWork:false}];view.advance();
+		await act(async()=>{await sideMocks.attach!({...excerpt,id:"another-range"});});
+		expect(sideMocks.addReference).toHaveBeenCalledWith("other",expect.objectContaining({text:excerpt.text}));
+		sideMocks.activeId=undefined;sideMocks.sides=[];view.advance();
+		await act(async()=>{await sideMocks.attach!(excerpt);});
+		expect(sideMocks.create.mock.calls[1][2]).toBe(sideMocks.create.mock.calls[0][2]);
+	});
+	it.each(["text", "messageId", "revision", "conversationId"] as const)("keeps changed %s selections independent of an unanswered creation", async (field) => {
+		mount();
+		sideMocks.create.mockRejectedValueOnce(new Error("Reply lost")).mockResolvedValue({id:"next"});
+		await act(async()=>{await expect(sideMocks.attach!(excerpt)).rejects.toThrow("Reply lost");});
+		const changed = {...excerpt, [field]:field === "revision" ? 2 : "changed"};
+		await act(async()=>{await sideMocks.attach!(changed);});
+		expect(sideMocks.create.mock.calls[1][2]).not.toBe(sideMocks.create.mock.calls[0][2]);
+	});
+	it("retains rejected creation receipts without leaving processing locked", async () => {
+		mount();
+		sideMocks.create.mockRejectedValueOnce({code:"CHAT_EXCERPT_INVALID"}).mockResolvedValue({id:"next"});
+		await act(async()=>{await expect(sideMocks.attach!(excerpt)).rejects.toEqual({code:"CHAT_EXCERPT_INVALID"});});
+		await act(async()=>{await sideMocks.attach!(excerpt);});
+		expect(sideMocks.create.mock.calls[1][2]).toBe(sideMocks.create.mock.calls[0][2]);
+	});
+	it("retires a definitively closed creation receipt before the next deliberate Add", async () => {
+		const view = mount();
+		const closed = {code:"CHAT_SIDE_CLOSED", message:"Side chat is closed"};
+		sideMocks.create.mockRejectedValueOnce(new Error("Reply lost")).mockRejectedValueOnce(closed).mockResolvedValue({id:"new"});
+		await act(async()=>{await expect(sideMocks.attach!(excerpt)).rejects.toThrow("Reply lost");});
+		const originalKey = sideMocks.create.mock.calls[0][2];
+		// Polling discovers the original destination, which the user then closes.
+		sideMocks.activeId="original";sideMocks.sides=[{id:"original",hasWork:false}];view.advance();
+		sideMocks.activeId=undefined;sideMocks.sides=[];view.advance();
+		await act(async()=>{await expect(sideMocks.attach!({...excerpt,id:"reselected"})).rejects.toEqual(closed);});
+		expect(sideMocks.create).toHaveBeenCalledTimes(2);
+		expect(sideMocks.create.mock.calls[1][2]).toBe(originalKey);
+		await act(async()=>{await sideMocks.attach!(excerpt);});
+		expect(sideMocks.create).toHaveBeenCalledTimes(3);
+		expect(sideMocks.create.mock.calls[2][2]).not.toBe(originalKey);
+	});
+	it("discards an unanswered creation when its session surface is replaced", async () => {
+		const first = mount();
+		sideMocks.create.mockRejectedValueOnce(new Error("Reply lost"));
+		await act(async()=>{await expect(sideMocks.attach!(excerpt)).rejects.toThrow("Reply lost");});
+		const key = sideMocks.create.mock.calls[0][2]; first.unmount();
+		mount(); sideMocks.create.mockResolvedValue({id:"new"});
+		await act(async()=>{await sideMocks.attach!(excerpt);});
+		expect(sideMocks.create.mock.calls[0][2]).not.toBe(key);
+	});
+	it("keeps an in-flight creation scoped to its original activation when the active tab changes", async () => {
+		const view=mount();let resolve!:(side:{id:string})=>void;
+		sideMocks.create.mockImplementationOnce(()=>new Promise(done=>{resolve=done;}));
+		let first!:Promise<void>;act(()=>{first=sideMocks.attach!(excerpt);});
+		await waitFor(()=>expect(sideMocks.create).toHaveBeenCalledTimes(1));
+		sideMocks.activeId="other";sideMocks.sides=[{id:"other",hasWork:false}];view.advance();
+		await act(async()=>{
+			const repeated=sideMocks.attach!(excerpt);
+			expect(sideMocks.create).toHaveBeenCalledTimes(1);
+			expect(sideMocks.addReference).not.toHaveBeenCalled();
+			resolve({id:"original"});await Promise.all([first,repeated]);
+		});
+		await act(async()=>{await sideMocks.attach!(excerpt);});
+		expect(sideMocks.addReference).toHaveBeenCalledWith("other",excerpt);
+	});
+	it("follows the active tab on a new click after attachment fails", async () => {
+		const view = mount();sideMocks.activeId="original";sideMocks.sides=[{id:"original",hasWork:false},{id:"other",hasWork:false}];view.advance();
+		sideMocks.addReference.mockImplementationOnce(()=>{throw new Error("Failed");});
+		await act(async()=>{ await expect(sideMocks.attach!(excerpt)).rejects.toThrow("Failed"); });
+		sideMocks.activeId="other";view.advance();
+		await act(async()=>{await sideMocks.attach!(excerpt);});
+		expect(sideMocks.addReference.mock.calls.map(call=>call[0])).toEqual(["original","other"]);
+		expect(sideMocks.create).not.toHaveBeenCalled();
+	});
+	it("ignores a late creation completion after the source surface is disposed", async () => {
+		const view=mount();let resolve!:(side:{id:string})=>void;
+		sideMocks.create.mockImplementation(()=>new Promise(done=>{resolve=done;}));
+		let request!:Promise<void>;act(()=>{request=sideMocks.attach!(excerpt);});
+		await waitFor(()=>expect(sideMocks.create).toHaveBeenCalledTimes(1));
+		view.unmount();
+		await act(async()=>{resolve({id:"old-side"});await expect(request).rejects.toThrow("no longer active");});
+		expect(sideMocks.show).not.toHaveBeenCalled();
+	});
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { notificationAction, notificationRowsForHost, notificationSections, notificationTarget, notificationVisual, relativeTime } from "./notificationView";
+import { notificationAction, notificationsAcrossHosts, notificationRowsForHost, notificationSections, notificationTarget, notificationVisual, relativeTime } from "./notificationView";
 import { darkTheme } from "./theme";
 
 describe("notificationVisual", () => {
@@ -116,6 +116,23 @@ describe("notificationSections", () => {
 	});
 });
 
+describe("notificationsAcrossHosts", () => {
+	it("adds machine identity and sorts all machines into one recent-first timeline", () => {
+		const oldest = { id: "old", status: "read", createdAt: "2026-10-08T08:00:00Z" };
+		const newest = { id: "new", status: "unread", createdAt: "2026-10-08T10:00:00Z" };
+		const middle = { id: "middle", status: "read", createdAt: "2026-10-08T09:00:00Z" };
+
+		expect(notificationsAcrossHosts([
+			{ hostId: "host-a", hostName: "Laptop", hostAppearance: { symbol: "laptop" }, items: [oldest, newest] },
+			{ hostId: "host-b", hostName: "Desktop", hostAppearance: { symbol: "desktop" }, items: [middle] },
+		])).toEqual([
+			{ ...newest, hostId: "host-a", hostName: "Laptop", hostAppearance: { symbol: "laptop" } },
+			{ ...middle, hostId: "host-b", hostName: "Desktop", hostAppearance: { symbol: "desktop" } },
+			{ ...oldest, hostId: "host-a", hostName: "Laptop", hostAppearance: { symbol: "laptop" } },
+		]);
+	});
+});
+
 describe("relativeTime", () => {
 	const now = Date.parse("2026-07-30T12:00:00Z");
 	const ago = (ms: number) => new Date(now - ms).toISOString();
@@ -159,6 +176,13 @@ describe("notificationAction", () => {
 	it("offers restore instead of opening a terminated session that wants input", () => {
 		expect(notificationAction({ type: "needs_input", sessionId: "s1" }, { terminated: true, sessionsReady: true }))
 			.toEqual({ kind: "restore", sessionId: "s1" });
+	});
+
+	// A session whose spawn failed before it had a workspace is refused on every
+	// restore, so its row opens it instead of offering a Restore that cannot work.
+	it("opens rather than restores a terminated session the daemon cannot restore", () => {
+		expect(notificationAction({ type: "needs_input", sessionId: "s1" }, { terminated: true, sessionsReady: true, restorable: false }))
+			.toEqual({ kind: "open", sessionId: "s1" });
 	});
 
 	// ...but a finished PR is still worth reading, so termination does not gate it.

@@ -1,3 +1,5 @@
+import { AoError } from "../../../packages/shared/telemetry/ao-error";
+import type { Duplex } from "node:stream";
 import type { ActiveProxy } from "./remote-proxy";
 import type { RemoteEntry } from "./remotes-store";
 
@@ -48,16 +50,52 @@ export class RemoteRegistry {
 		});
 	}
 
+	/** The connected host's API base on its loopback proxy, or undefined while it is not connected. */
+	apiBase(hostId: string): string | undefined {
+		return [...this.live.values()].find(({ view }) => view.hostId === hostId)?.view.base;
+	}
+
 	previewUrl(hostId: string, sessionId: string, sourceUrl: string): string {
 		const connected = [...this.live.values()].find(({ view }) => view.hostId === hostId);
 		if (!connected) throw new Error(`Host ${hostId} is not connected`);
 		return connected.proxy.previewUrl(sessionId, sourceUrl);
 	}
 
+	isAgentBrowserUrl(url: string): boolean {
+		return [...this.live.values()].some(({ proxy }) => proxy.isAgentBrowserUrl(url));
+	}
+
+	isRenderUrl(url: string): boolean {
+		return [...this.live.values()].some(({ proxy }) => proxy.isRenderUrl(url));
+	}
+
+	agentBrowserUrl(hostId: string, sessionId: string): Promise<string> {
+		const connected = [...this.live.values()].find(({ view }) => view.hostId === hostId);
+		if (!connected) throw new Error(`Host ${hostId} is not connected`);
+		return connected.proxy.agentBrowserUrl(sessionId);
+	}
+
 	resolvePreviewUrl(hostId: string, sessionId: string, viewedUrl: string): string {
 		const connected = [...this.live.values()].find(({ view }) => view.hostId === hostId);
 		if (!connected) throw new Error(`Host ${hostId} is not connected`);
 		return connected.proxy.resolvePreviewUrl(sessionId, viewedUrl);
+	}
+
+	externalUrl(hostId: string, url: string): string {
+		const connected = [...this.live.values()].find(({ view }) => view.hostId === hostId);
+		if (!connected) throw new Error(`Host ${hostId} is not connected`);
+		return connected.proxy.externalUrl(url);
+	}
+
+	openLoopbackTunnel(hostId: string, port: number, host?: string): Promise<Duplex> {
+		const connected = [...this.live.values()].find(({ view }) => view.hostId === hostId);
+		if (!connected) return Promise.reject(new AoError("LOOPBACK_TUNNEL_CLOSED", `Host ${hostId} is not connected`));
+		return connected.proxy.openLoopbackTunnel(port, host);
+	}
+
+	loopbackReach(hostId: string): Promise<boolean> {
+		const connected = [...this.live.values()].find(({ view }) => view.hostId === hostId);
+		return connected ? connected.proxy.loopbackReach() : Promise.resolve(false);
 	}
 
 	disconnect(url: string): Promise<void> {

@@ -20,6 +20,54 @@ import type {
 
 export const CODER_PROVIDER = "coder";
 export const FREESTYLE_PROVIDER = "freestyle";
+/** Offering feature that lets an organization share sessions (WorkOS metadata feature=share). */
+export const SHARE_FEATURE = "share";
+/** Offering feature of a control plane that starts Cloud standalone agents (POST /orgs/{orgId}/standalone-agents). */
+export const STANDALONE_AGENTS_FEATURE = "standalone_agents";
+/** Offering feature the control plane sends while its session attachment routes are on. */
+export const ATTACHMENTS_FEATURE = "attachments";
+/** Offering feature the control plane sends when a queued chat message can be edited (editQueuedMessage). */
+export const QUEUED_EDIT_FEATURE = "queued-edit";
+/** Offering feature the control plane sends when a queued message can be deleted without stopping a started turn (deleteQueuedMessage). */
+export const QUEUED_DELETE_FEATURE = "queued-delete";
+/**
+ * Offering feature the control plane sends when a queued message can be steered into the
+ * running turn (steerQueuedMessage), with the outcome recorded on the queued turn's events.
+ */
+export const QUEUED_STEER_FEATURE = "queued-steer";
+/** Offering feature of a control plane that schedules cloud automations (/orgs/{orgId}/automations). */
+export const AUTOMATIONS_FEATURE = "automations";
+/** Offering feature of a control plane where members make API keys (/orgs/{orgId}/service-keys). */
+export const SERVICE_KEYS_FEATURE = "service-keys";
+/**
+ * Offering feature of a control plane that takes createSession's nameFromPrompt
+ * and titles such a session from its prompt once it starts. Only then may a
+ * create send the field: an older control plane rejects it.
+ */
+export const NAME_FROM_PROMPT_FEATURE = "session.nameFromPrompt";
+/**
+ * Offering feature the control plane sends when a project whose sessions run on
+ * Coder may run its orchestrator on Coder too (config.orchestratorSandboxProvider
+ * "coder") instead of the instant VM it gets by default: the deployment offers
+ * Coder and Freestyle, and the org may run Coder as its own.
+ */
+export const ORCHESTRATOR_ON_CODER_FEATURE = "orchestrator-on-coder";
+/**
+ * Offering feature the control plane sends while @mentions and comment threads
+ * are on for its deployment: the @ menu's people and teams, comments
+ * on messages and passages, "Also send to agent", the Threads view, and the
+ * mention and thread notifications. Without it none of them show.
+ */
+export const MENTIONS_FEATURE = "mentions";
+/**
+ * Offering feature the control plane sends when the org may run sessions on
+ * its own compute accounts (bring-your-own compute): Settings > Compute, the
+ * compute picker on a new task, a project's default compute and the session's
+ * compute badge. Without it none of them show.
+ */
+export const BYO_COMPUTE_FEATURE = "byo_compute";
+/** The largest Cloud attachment when the control plane takes files but names no limit. */
+export const CLOUD_MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 
 export interface ResolvedCloudOffering {
 	providers: string[];
@@ -29,6 +77,38 @@ export interface ResolvedCloudOffering {
 	/** Undefined while a fallback still waits on the billing summary. */
 	billingMode: CloudCpBillingMode | undefined;
 	features: string[];
+	/**
+	 * The largest file a Cloud session takes as an attachment; undefined when
+	 * the control plane takes none (no attachments feature), so no surface
+	 * offers to attach.
+	 */
+	maxAttachmentBytes: number | undefined;
+	/**
+	 * The org may connect its own Coder deployment (it holds the coder
+	 * capability), which shows the Coder settings page. An older control plane
+	 * that does not send it offered Coder only to such orgs, so the provider
+	 * list stands in.
+	 */
+	customCoder: boolean;
+	/** Cloud sessions keep artifact files; false for a control plane that does not say. */
+	artifacts: boolean;
+	/**
+	 * An ao-worker Coder session checks out in the project's working folder.
+	 * Off when the control plane does not say so (an older one never does):
+	 * a working folder then applies only with the workspace user.
+	 */
+	coderWorkerWorkingFolder: boolean;
+	/**
+	 * The compute provider types the org may connect its own account of; sent
+	 * with the byo_compute feature, empty or absent without it.
+	 */
+	computeProviders?: string[];
+	/**
+	 * The compute connection that is the org's default cloud sandbox, null for
+	 * a built-in provider, undefined when the control plane cannot make a
+	 * connection the default.
+	 */
+	defaultComputeConnectionId?: string | null;
 	/** "server" when `/me` carried an offering, "fallback" when it was derived. */
 	source: "server" | "fallback";
 }
@@ -99,6 +179,14 @@ export function resolveCloudOffering(
 			kind: offering.kind ?? offeringKindFor(providers),
 			billingMode: offering.billingMode ?? billingModeFromSummary(billing) ?? (billingFailed ? "off" : undefined),
 			features: offering.features ?? [],
+			maxAttachmentBytes: offering.features?.includes(ATTACHMENTS_FEATURE)
+				? (offering.maxAttachmentBytes && offering.maxAttachmentBytes > 0 ? offering.maxAttachmentBytes : CLOUD_MAX_ATTACHMENT_BYTES)
+				: undefined,
+			customCoder: offering.customCoder ?? providers.includes(CODER_PROVIDER),
+			artifacts: offering.artifacts ?? false,
+			coderWorkerWorkingFolder: offering.coderWorkerWorkingFolder === true,
+			computeProviders: offering.features?.includes(BYO_COMPUTE_FEATURE) ? offering.computeProviders ?? [] : [],
+			...(offering.defaultComputeConnectionId !== undefined ? { defaultComputeConnectionId: offering.defaultComputeConnectionId } : {}),
 			source: "server",
 		};
 	}
@@ -112,6 +200,10 @@ export function resolveCloudOffering(
 		kind: offeringKindFor(providers),
 		billingMode: billingModeFromSummary(billing) ?? (billingFailed ? "off" : undefined),
 		features: [],
+		maxAttachmentBytes: undefined,
+		customCoder: providers.includes(CODER_PROVIDER),
+		artifacts: false,
+		coderWorkerWorkingFolder: false,
 		source: "fallback",
 	};
 }
@@ -133,20 +225,26 @@ export function canManageBilling(org: Pick<CloudCpOrganization, "role"> | undefi
 
 /**
  * The provider a project's sessions run on: the provider stored on the project
- * (config.sandboxProvider), else the org's default. The control plane applies
- * the same rule when a session is created without a provider.
+ * (config.sandboxProvider), else Coder for a project carrying Coder dev-kit
+ * config (set up before projects recorded their provider), else the org's
+ * default. The control plane applies the same rule when a session is created
+ * without a provider.
  */
 export function projectSandboxProvider(
 	config: object | null | undefined,
 	offering: Pick<ResolvedCloudOffering, "defaultProvider"> | undefined,
 ): string {
-	const stored = (config as { sandboxProvider?: unknown } | null | undefined)?.sandboxProvider;
+	const fields = config as { sandboxProvider?: unknown; coder?: unknown } | null | undefined;
+	const stored = fields?.sandboxProvider;
 	if (typeof stored === "string" && stored.trim() !== "") return stored.trim().toLowerCase();
+	if (fields?.coder !== null && typeof fields?.coder === "object") return CODER_PROVIDER;
 	return offering?.defaultProvider ?? "";
 }
 
 export const cloudMeQueryKey = ["cloud-me"] as const;
-const cloudBillingQueryPrefix = ["cloud-billing"] as const;
+/** The billing summary's query key prefix; the org id follows it. */
+export const cloudBillingQueryKey = ["cloud-billing"] as const;
+const cloudBillingQueryPrefix = cloudBillingQueryKey;
 
 /**
  * The billing mode from the query cache, for code outside React (the plan

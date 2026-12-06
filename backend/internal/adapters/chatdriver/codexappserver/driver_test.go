@@ -138,6 +138,7 @@ func newTestDriver(t *testing.T) (*Driver, *scriptedServer) {
 			"turn/start":     `{"turn":{"id":"turn-1","status":"inProgress","items":[]}}`,
 			"turn/interrupt": `{}`,
 			"thread/resume":  `{"thread":{"id":"thread-1"}}`,
+			"config/read":    `{"config":{}}`,
 		},
 		responseSequences: map[string][]string{},
 		failures:          map[string]string{},
@@ -287,6 +288,7 @@ func TestStartCompletesHandshakeAndOpensThread(t *testing.T) {
 
 func TestReconnectAdoptsInitializedHostWithoutNativeResume(t *testing.T) {
 	d, srv := newTestDriver(t)
+	srv.replyError("initialize", -32600, "Already initialized")
 	prepareCalls := 0
 	proc, err := d.spawn(context.Background(), "codex", "/tmp/ws", nil)
 	if err != nil {
@@ -320,9 +322,11 @@ func TestReconnectAdoptsInitializedHostWithoutNativeResume(t *testing.T) {
 	if prepareCalls != 0 {
 		t.Fatalf("live Codex reconnect prepared launch-only environment %d times", prepareCalls)
 	}
-	if srv.sentMethod("initialize") || srv.sentMethod("thread/resume") {
-		t.Fatalf("reconnect repeated handshake: initialize=%v resume=%v",
-			srv.sentMethod("initialize"), srv.sentMethod("thread/resume"))
+	if srv.sentMethod("thread/resume") || srv.sentMethod("initialized") {
+		t.Fatal("reconnect to an initialized app-server repeated its handshake")
+	}
+	if !conv.(*conversation).ReconnectedLive() {
+		t.Fatal("reconnect to an initialized app-server was not reported live")
 	}
 
 	lister := conv.(ports.ChatModelLister)
@@ -330,8 +334,42 @@ func TestReconnectAdoptsInitializedHostWithoutNativeResume(t *testing.T) {
 		t.Fatalf("ListModels: %v", err)
 	}
 	request := srv.awaitFrame(func(f frame) bool { return f.Method == "model/list" })
-	if request.ID == nil || string(*request.ID) != "42" {
-		t.Fatalf("first request id after reconnect = %v, want 42", request.ID)
+	// 42 went to the initialize the app-server refused.
+	if request.ID == nil || string(*request.ID) != "43" {
+		t.Fatalf("first request id after reconnect = %v, want 43", request.ID)
+	}
+}
+
+// A daemon that stopped before initialize finished leaves a live host whose
+// app-server was never initialized. The reconnect initializes it and opens the
+// stored thread, instead of adopting a host that answers "Not initialized".
+func TestReconnectInitializesAHostThatNeverWas(t *testing.T) {
+	d, srv := newTestDriver(t)
+	proc, err := d.spawn(context.Background(), "codex", "/tmp/ws", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.persistent = true
+	d.connectHost = func(_ context.Context, cfg persistenthost.Config) (*persistenthost.Transport, error) {
+		return &persistenthost.Transport{
+			Stdin: proc.stdin, Stdout: proc.stdout, Reconnected: true, NextRequestID: 41,
+		}, nil
+	}
+
+	conv, err := d.Resume(context.Background(), ports.ChatResumeConfig{
+		SessionID: "ao-uninitialized", ProviderConversationID: "thread-1",
+		DataDir: t.TempDir(), WorkspacePath: "/tmp/ws",
+	})
+	if err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	defer func() { _ = conv.Close() }()
+	if !srv.sentMethod("initialize") || !srv.sentMethod("thread/resume") {
+		t.Fatalf("handshake: initialize=%v resume=%v, want both",
+			srv.sentMethod("initialize"), srv.sentMethod("thread/resume"))
+	}
+	if conv.(*conversation).ReconnectedLive() {
+		t.Fatal("an app-server initialized just now was reported as a live reconnect")
 	}
 }
 
@@ -1138,20 +1176,23 @@ func TestProbeReportsMissingBinary(t *testing.T) {
 // AO's own tools that load agent pages ask this before they use the network.
 func TestSandboxAllowsNetworkFollowsTheCodexSandbox(t *testing.T) {
 	for _, tc := range []struct {
-		name       string
-		readOnly   bool
-		launchMode ports.PermissionMode
-		turnMode   ports.PermissionMode
-		want       bool
+		name           string
+		readOnly       bool
+		disableNetwork bool
+		launchMode     ports.PermissionMode
+		turnMode       ports.PermissionMode
+		want           bool
 	}{
-		{"full access at launch", false, ports.PermissionModeDefault, "", true},
-		{"accept edits at launch", false, ports.PermissionModeAcceptEdits, "", false},
-		{"auto at launch", false, ports.PermissionModeAuto, "", false},
-		{"turn narrows full access", false, ports.PermissionModeDefault, ports.PermissionModeAcceptEdits, false},
-		{"turn widens accept edits", false, ports.PermissionModeAcceptEdits, ports.PermissionModeDefault, true},
-		{"read-only reviewer", true, ports.PermissionModeAcceptEdits, "", true},
+		{"full access at launch", false, false, ports.PermissionModeDefault, "", true},
+		{"accept edits at launch", false, false, ports.PermissionModeAcceptEdits, "", false},
+		{"auto at launch", false, false, ports.PermissionModeAuto, "", false},
+		{"turn narrows full access", false, false, ports.PermissionModeDefault, ports.PermissionModeAcceptEdits, false},
+		{"turn widens accept edits", false, false, ports.PermissionModeAcceptEdits, ports.PermissionModeDefault, true},
+		{"read-only reviewer", true, false, ports.PermissionModeAcceptEdits, "", true},
+		{"read-only background", true, true, ports.PermissionModeAcceptEdits, "", false},
+		{"background cannot widen access", true, true, ports.PermissionModeAcceptEdits, ports.PermissionModeBypassPermissions, false},
 	} {
-		conv := &conversation{readOnly: tc.readOnly, launchMode: tc.launchMode}
+		conv := &conversation{readOnly: tc.readOnly, disableNetwork: tc.disableNetwork, launchMode: tc.launchMode}
 		if got := conv.SandboxAllowsNetwork(tc.turnMode); got != tc.want {
 			t.Errorf("%s: SandboxAllowsNetwork = %v, want %v", tc.name, got, tc.want)
 		}
@@ -1180,10 +1221,61 @@ func TestApprovalSettingsMirrorTUIPosture(t *testing.T) {
 
 func TestReadOnlyTurnCannotOverrideSandbox(t *testing.T) {
 	params := map[string]any{}
-	applyTurnSettings(params, ports.ChatTurnSettings{Approval: ports.PermissionModeAuto}, true)
+	applyTurnSettings(params, ports.ChatTurnSettings{Approval: ports.PermissionModeAuto}, true, false)
 	if params["approvalPolicy"] != "never" || params["approvalsReviewer"] != "user" ||
 		!reflect.DeepEqual(params["sandboxPolicy"], map[string]any{"type": "readOnly", "networkAccess": true}) {
 		t.Fatalf("read-only turn settings = %#v", params)
+	}
+}
+
+func TestBackgroundReadOnlySandboxPersistsAcrossTurnOverrides(t *testing.T) {
+	d, srv := newTestDriver(t)
+	conv, err := d.Start(context.Background(), ports.ChatStartConfig{
+		WorkspacePath: t.TempDir(), Permissions: ports.PermissionModeAuto,
+		ReadOnly: true, DisableNetwork: true, Ephemeral: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conv.Close() }()
+	start := srv.awaitFrame(func(f frame) bool { return f.Method == "thread/start" })
+	var startParams map[string]any
+	if err := json.Unmarshal(start.Params, &startParams); err != nil {
+		t.Fatal(err)
+	}
+	if startParams["sandbox"] != "read-only" || startParams["approvalPolicy"] != "never" || startParams["approvalsReviewer"] != "user" || startParams["ephemeral"] != true {
+		t.Fatalf("background thread settings = %#v", startParams)
+	}
+	if _, err := conv.SendTurn(context.Background(), ports.ChatUserMessage{Text: "Write a title", Settings: ports.ChatTurnSettings{Approval: ports.PermissionModeBypassPermissions}}); err != nil {
+		t.Fatal(err)
+	}
+	turn := srv.awaitFrame(func(f frame) bool { return f.Method == "turn/start" })
+	var turnParams map[string]any
+	if err := json.Unmarshal(turn.Params, &turnParams); err != nil {
+		t.Fatal(err)
+	}
+	if turnParams["approvalPolicy"] != "never" || turnParams["approvalsReviewer"] != "user" || !reflect.DeepEqual(turnParams["sandboxPolicy"], map[string]any{"type": "readOnly", "networkAccess": false}) {
+		t.Fatalf("background turn settings = %#v", turnParams)
+	}
+}
+
+func TestBackgroundRefusesNetworkPermissionAndApprovalRequests(t *testing.T) {
+	for _, method := range []string{
+		"item/permissions/requestApproval",
+		"item/commandExecution/requestApproval",
+		"item/fileChange/requestApproval",
+		"item/tool/requestUserInput",
+	} {
+		t.Run(method, func(t *testing.T) {
+			conv := &conversation{readOnly: true, disableNetwork: true}
+			result, err := conv.handleServerRequest(context.Background(), serverRequest{
+				Method: method, ID: json.RawMessage(`42`),
+				Params: json.RawMessage(`{"threadId":"thread-1","turnId":"turn-1","permissions":{"network":{"enabled":true}},"availableDecisions":["accept","cancel"]}`),
+			})
+			if result != nil || err == nil || !strings.Contains(err.Error(), "does not permit") || len(conv.pending) != 0 {
+				t.Fatalf("background request = %#v, %v, pending = %#v", result, err, conv.pending)
+			}
+		})
 	}
 }
 
@@ -1530,7 +1622,14 @@ func TestCompactionReportsWhatItReclaimed(t *testing.T) {
 	srv.push(`{"method":"thread/tokenUsage/updated","params":{"threadId":"thread-1","turnId":"compact-turn","tokenUsage":{"total":{"totalTokens":15650},"last":{"totalTokens":4632},"modelContextWindow":258400}}}`)
 	srv.push(`{"method":"item/completed","params":{"item":{"type":"contextCompaction","id":"cc-1"},"threadId":"thread-1","turnId":"compact-turn"}}`)
 
+	running := nextEvent(t, conv.Events(), ports.ChatEventCompacted)
+	if running.ActivityStatus != domain.ActivityStatusRunning || running.ProviderItemID != "cc-1" {
+		t.Fatalf("first compaction event = %q on %q, want running on cc-1", running.ActivityStatus, running.ProviderItemID)
+	}
 	ev := nextEvent(t, conv.Events(), ports.ChatEventCompacted)
+	if ev.ActivityStatus == domain.ActivityStatusRunning {
+		t.Fatal("the compaction never settled")
+	}
 	if ev.ProviderItemID != "cc-1" {
 		t.Errorf("provider item id = %q, want cc-1", ev.ProviderItemID)
 	}
@@ -1574,6 +1673,115 @@ func TestCompactionIsReportedOncePerTurn(t *testing.T) {
 	srv.push(`{"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"compact-turn","status":"completed","items":[]}}}`)
 
 	nextEvent(t, conv.Events(), ports.ChatEventCompacted)
+	for {
+		ev, ok := <-conv.Events()
+		if !ok {
+			t.Fatal("stream closed before the marker arrived")
+		}
+		if ev.Kind == ports.ChatEventCompacted {
+			t.Fatal("one compaction was reported twice")
+		}
+		if ev.Kind == ports.ChatEventTurnCompleted {
+			return
+		}
+	}
+}
+
+// A compaction Codex runs inside a long turn reclaims from where the context
+// stood when it started, not from where the turn started.
+func TestMidTurnCompactionReclaimsFromItsOwnStart(t *testing.T) {
+	d, srv := newTestDriver(t)
+	conv, err := d.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: "/tmp/ws"})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer func() { _ = conv.Close() }()
+
+	srv.push(`{"method":"thread/tokenUsage/updated","params":{"threadId":"thread-1","turnId":"turn-1","tokenUsage":{"total":{"totalTokens":50000},"last":{"totalTokens":50000},"modelContextWindow":258400}}}`)
+	srv.push(`{"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-1","status":"inProgress","items":[]}}}`)
+	srv.push(`{"method":"thread/tokenUsage/updated","params":{"threadId":"thread-1","turnId":"turn-1","tokenUsage":{"total":{"totalTokens":240000},"last":{"totalTokens":240000},"modelContextWindow":258400}}}`)
+	srv.push(`{"method":"item/started","params":{"item":{"type":"contextCompaction","id":"cc-1"},"threadId":"thread-1","turnId":"turn-1"}}`)
+	srv.push(`{"method":"thread/tokenUsage/updated","params":{"threadId":"thread-1","turnId":"turn-1","tokenUsage":{"total":{"totalTokens":240000},"last":{"totalTokens":30000},"modelContextWindow":258400}}}`)
+	srv.push(`{"method":"item/completed","params":{"item":{"type":"contextCompaction","id":"cc-1"},"threadId":"thread-1","turnId":"turn-1"}}`)
+
+	nextEvent(t, conv.Events(), ports.ChatEventCompacted) // running
+	ev := nextEvent(t, conv.Events(), ports.ChatEventCompacted)
+	var detail struct {
+		TokensBefore    int64 `json:"tokensBefore"`
+		TokensReclaimed int64 `json:"tokensReclaimed"`
+	}
+	if err := json.Unmarshal(ev.Detail, &detail); err != nil {
+		t.Fatalf("compaction detail: %v", err)
+	}
+	if detail.TokensBefore != 240000 || detail.TokensReclaimed != 210000 {
+		t.Fatalf("detail = %+v, want 240000 before and 210000 reclaimed", detail)
+	}
+}
+
+// A compaction still under way when its turn ends normally never said how it
+// went: its row says so, rather than settling as a finished compaction.
+func TestCompactionTheTurnLeftOpenSaysNoResult(t *testing.T) {
+	d, srv := newTestDriver(t)
+	conv, err := d.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: "/tmp/ws"})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer func() { _ = conv.Close() }()
+
+	srv.push(`{"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-1","status":"inProgress","items":[]}}}`)
+	srv.push(`{"method":"item/started","params":{"item":{"type":"contextCompaction","id":"cc-1"},"threadId":"thread-1","turnId":"turn-1"}}`)
+	srv.push(`{"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"turn-1","status":"completed","items":[]}}}`)
+
+	nextEvent(t, conv.Events(), ports.ChatEventCompacted) // running
+	settled := nextEvent(t, conv.Events(), ports.ChatEventCompacted)
+	if settled.ProviderItemID != "cc-1" || settled.ActivityStatus != domain.ActivityStatusFailed || settled.Summary != "No result reported" {
+		t.Fatalf("settled = %q %q on %q, want cc-1 failed with \"No result reported\"", settled.ActivityStatus, settled.Summary, settled.ProviderItemID)
+	}
+}
+
+// The deprecated notification can arrive after its turn ended and settled the
+// row as unreported. It settles that same row, rather than adding a second.
+func TestLateDeprecatedCompactedNotificationSettlesTheEndedRow(t *testing.T) {
+	d, srv := newTestDriver(t)
+	conv, err := d.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: "/tmp/ws"})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer func() { _ = conv.Close() }()
+
+	srv.push(`{"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-1","status":"inProgress","items":[]}}}`)
+	srv.push(`{"method":"item/started","params":{"item":{"type":"contextCompaction","id":"cc-1"},"threadId":"thread-1","turnId":"turn-1"}}`)
+	srv.push(`{"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"turn-1","status":"completed","items":[]}}}`)
+	srv.push(`{"method":"thread/compacted","params":{"threadId":"thread-1","turnId":"turn-1"}}`)
+
+	nextEvent(t, conv.Events(), ports.ChatEventCompacted) // running
+	nextEvent(t, conv.Events(), ports.ChatEventCompacted) // no result reported
+	late := nextEvent(t, conv.Events(), ports.ChatEventCompacted)
+	if late.ProviderItemID != "cc-1" || late.ActivityStatus == domain.ActivityStatusFailed {
+		t.Fatalf("late notice = %q on %q, want cc-1 settled as compacted", late.ActivityStatus, late.ProviderItemID)
+	}
+}
+
+// The deprecated notification names no item. It settles the compaction under
+// way, so its running row does not stay running beside a second, settled row.
+func TestDeprecatedCompactedNotificationSettlesTheRunningItem(t *testing.T) {
+	d, srv := newTestDriver(t)
+	conv, err := d.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: "/tmp/ws"})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer func() { _ = conv.Close() }()
+
+	srv.push(`{"method":"item/started","params":{"item":{"type":"contextCompaction","id":"cc-1"},"threadId":"thread-1","turnId":"compact-turn"}}`)
+	srv.push(`{"method":"thread/compacted","params":{"threadId":"thread-1","turnId":"compact-turn"}}`)
+	srv.push(`{"method":"item/completed","params":{"item":{"type":"contextCompaction","id":"cc-1"},"threadId":"thread-1","turnId":"compact-turn"}}`)
+	srv.push(`{"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"compact-turn","status":"completed","items":[]}}}`)
+
+	nextEvent(t, conv.Events(), ports.ChatEventCompacted) // running
+	settled := nextEvent(t, conv.Events(), ports.ChatEventCompacted)
+	if settled.ProviderItemID != "cc-1" || settled.ActivityStatus == domain.ActivityStatusRunning {
+		t.Fatalf("settled = %q on %q, want cc-1 settled", settled.ActivityStatus, settled.ProviderItemID)
+	}
 	for {
 		ev, ok := <-conv.Events()
 		if !ok {
@@ -1687,9 +1895,10 @@ func TestStartAndResumePassAOToolServersInThreadConfig(t *testing.T) {
 	}, {
 		Name: "docs", Type: "http", URL: "http://127.0.0.1:9/mcp",
 	}}
-	// Only AO's own server is pre-approved.
+	// Only AO's own server is pre-approved, and given time for a
+	// computer-use batch.
 	want := `{"mcp_servers":{"ao":{"args":["mcp"],"command":"/opt/ao/bin/ao",` +
-		`"default_tools_approval_mode":"approve","env":{"AO_SESSION_ID":"ao-1"}},` +
+		`"default_tools_approval_mode":"approve","env":{"AO_SESSION_ID":"ao-1"},"tool_timeout_sec":150},` +
 		`"docs":{"url":"http://127.0.0.1:9/mcp"}},"model_reasoning_effort":"high"}`
 	for _, method := range []string{"thread/start", "thread/resume"} {
 		t.Run(method, func(t *testing.T) {
@@ -1721,5 +1930,53 @@ func TestStartAndResumePassAOToolServersInThreadConfig(t *testing.T) {
 				t.Fatalf("config = %s\nwant     %s", params.Config, want)
 			}
 		})
+	}
+}
+
+func TestCodexResumedThreadLeavesTheFastTierItMayHaveBeenLeftOn(t *testing.T) {
+	d, srv := newTestDriver(t)
+	srv.respondTo("thread/resume", `{"thread":{"id":"thread-1"},"serviceTier":"priority"}`)
+	resumed, err := d.Resume(context.Background(), ports.ChatResumeConfig{
+		SessionID: "fast-resume", WorkspacePath: t.TempDir(), ProviderConversationID: "thread-1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resumed.Close() }()
+	if _, err := resumed.SendTurn(context.Background(), ports.ChatUserMessage{Text: "not fast"}); err != nil {
+		t.Fatal(err)
+	}
+	request := srv.awaitFrame(func(f frame) bool { return f.Method == "turn/start" })
+	var params map[string]json.RawMessage
+	if err := json.Unmarshal(request.Params, &params); err != nil {
+		t.Fatal(err)
+	}
+	// The tier sticks to the thread, so leaving it has to be said.
+	if tier, ok := params["serviceTier"]; !ok || string(tier) != "null" {
+		t.Fatalf("serviceTier = %s (sent %v), want an explicit null", tier, ok)
+	}
+}
+
+func TestCodexResumedThreadKeepsTheUsersConfiguredServiceTier(t *testing.T) {
+	d, srv := newTestDriver(t)
+	srv.respondTo("thread/resume", `{"thread":{"id":"thread-1"},"serviceTier":"priority"}`)
+	srv.respondTo("config/read", `{"config":{"service_tier":"fast"}}`)
+	resumed, err := d.Resume(context.Background(), ports.ChatResumeConfig{
+		SessionID: "fast-config", WorkspacePath: t.TempDir(), ProviderConversationID: "thread-1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resumed.Close() }()
+	if _, err := resumed.SendTurn(context.Background(), ports.ChatUserMessage{Text: "as configured"}); err != nil {
+		t.Fatal(err)
+	}
+	request := srv.awaitFrame(func(f frame) bool { return f.Method == "turn/start" })
+	var params map[string]json.RawMessage
+	if err := json.Unmarshal(request.Params, &params); err != nil {
+		t.Fatal(err)
+	}
+	if tier, ok := params["serviceTier"]; ok {
+		t.Fatalf("serviceTier = %s, want it left to the user's config", tier)
 	}
 }

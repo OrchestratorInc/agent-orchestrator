@@ -28,14 +28,57 @@ type connectedSideForkDriver struct {
 	sources []string
 	// mainConfig is the main session's start config, kept to prove sides copy
 	// rather than mutate it.
-	mainConfig ports.ChatStartConfig
+	mainConfig    ports.ChatStartConfig
+	onFork        func(context.Context) error
+	beforeFork    func(context.Context) error
+	afterFork     func(context.Context) error
+	configureFork func(*fakeConversation)
 }
 
-func (d *connectedSideForkDriver) ForkIntoHost(_ context.Context, source, anchor string, cfg ports.ChatStartConfig) (ports.ChatConversation, error) {
+func (d *connectedSideForkDriver) ForkIntoHost(ctx context.Context, source, anchor string, cfg ports.ChatStartConfig) (ports.ChatConversation, error) {
+	if d.beforeFork != nil {
+		if err := d.beforeFork(ctx); err != nil {
+			return nil, err
+		}
+	}
+	operationCtx := ctx
+	var release func()
+	if cfg.AcquireForkSource != nil {
+		var err error
+		ctx, release, err = cfg.AcquireForkSource(ctx)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if d.onFork != nil {
+		if err := d.onFork(ctx); err != nil {
+			if release != nil {
+				release()
+			}
+			return nil, err
+		}
+	}
+	if release != nil {
+		release()
+	}
+	ctx = operationCtx
+	if cfg.RecordFork != nil {
+		if err := cfg.RecordFork(ctx, "fork-"+string(cfg.SessionID)); err != nil {
+			return nil, err
+		}
+	}
+	if d.afterFork != nil {
+		if err := d.afterFork(ctx); err != nil {
+			return nil, err
+		}
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	conv := newFakeConversation()
 	conv.providerConversationID = "fork-" + string(cfg.SessionID)
+	if d.configureFork != nil {
+		d.configureFork(conv)
+	}
 	d.hosts = append(d.hosts, cfg.SessionID)
 	d.anchors = append(d.anchors, anchor)
 	d.forks = append(d.forks, conv)
@@ -48,6 +91,9 @@ func TestCodexSideReopenUsesConnectedNativeFork(t *testing.T) {
 	ctx := context.Background()
 	st := openStore(t)
 	main := newFakeConversation()
+	caps := productionCaps()
+	caps[ports.ChatCapabilityFork] = true
+	main.setCapabilities(caps)
 	driver := &connectedSideForkDriver{}
 	driver.start = func(cfg ports.ChatStartConfig) (ports.ChatConversation, error) {
 		if cfg.SessionID != testSession {
@@ -124,7 +170,7 @@ func TestCodexSideReopenUsesConnectedNativeFork(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return awaitSide(side.ID, func(s domain.SideSnapshot) bool { return s.Side.State == "ready" }).Side
+		return side
 	}
 	sendSide := func(side domain.SideConversation, client string) {
 		t.Helper()
@@ -132,6 +178,7 @@ func TestCodexSideReopenUsesConnectedNativeFork(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		awaitSide(side.ID, func(s domain.SideSnapshot) bool { return s.Side.State == "ready" })
 		driver.mu.Lock()
 		conv := driver.forks[len(driver.forks)-1]
 		driver.mu.Unlock()
@@ -175,6 +222,12 @@ func TestCodexSideReopenUsesConnectedNativeFork(t *testing.T) {
 	}
 	if second.Model != "current-model" || second.Effort != "high" || driver.configs[1].Model != second.Model || driver.configs[1].Effort != second.Effort {
 		t.Fatalf("side/provider settings = %+v / %+v", second, driver.configs[1])
+	}
+	// Each side runs in a host of its own but gets its session's shared skills.
+	for i, cfg := range driver.configs {
+		if cfg.SessionID == testSession || cfg.SkillSessionID != testSession {
+			t.Fatalf("side %d host %q takes skills from %q, want a host of its own with %q's skills", i, cfg.SessionID, cfg.SkillSessionID, testSession)
+		}
 	}
 	for _, source := range driver.sources {
 		if source != main.ProviderConversationID() {

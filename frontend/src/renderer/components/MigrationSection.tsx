@@ -1,9 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Loader2 } from "lucide-react";
+import { Loader2 } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import { apiClient, apiErrorMessage } from "../lib/api-client";
 import { aoBridge } from "../lib/bridge";
-import { migrationOfferQueryKey } from "../hooks/useMigrationOffer";
 import { workspaceQueryKey } from "../hooks/useWorkspaceQuery";
 import type { MigrationState, MigrationStatus } from "../../main/app-state";
 import { Button } from "./ui/button";
@@ -18,7 +17,7 @@ interface MigrationView {
 }
 
 // fetchMigrationSettings reads the persisted decision (app marker) and asks the
-// daemon whether legacy data is present. Unlike useMigrationOffer it never
+// daemon whether legacy data is present. It never
 // short-circuits on a terminal status: Settings always shows the full state so a
 // user who declined or already completed can re-run. A 501/unreachable daemon
 // resolves to "not available", never an error.
@@ -90,7 +89,6 @@ export function MigrationSection() {
 		},
 		onSettled: () => {
 			void queryClient.invalidateQueries({ queryKey: migrationSettingsQueryKey });
-			void queryClient.invalidateQueries({ queryKey: migrationOfferQueryKey });
 			void queryClient.invalidateQueries({ queryKey: workspaceQueryKey });
 		},
 	});
