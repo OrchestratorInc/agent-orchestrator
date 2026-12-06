@@ -170,7 +170,8 @@ export function BotChatView({ botId, panelOpen, onPanelOpenChange }: {
 									<div className="flex flex-col gap-3.5">
 										<BotSetupGreeting bot={bot} />
 										<BotSetupRecords bot={bot} record={setupRecord} />
-										{bot.repos.length > 0 ? <BotSetupReady bot={bot} /> : null}
+										{/* Ready once setup is done, even with Add later: a bot with no repo still takes work. */}
+										<BotSetupReady bot={bot} />
 									</div>
 								) : undefined}
 								// An open setup question shows even while older messages are still unread.
