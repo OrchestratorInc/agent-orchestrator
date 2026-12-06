@@ -49,6 +49,24 @@ func TestSeedRecordPreservesAutomationRunIdentity(t *testing.T) {
 	}
 }
 
+func TestSeedRecordAutoInjectFollowsProjectDefaults(t *testing.T) {
+	now := time.Date(2026, time.November, 25, 9, 0, 0, 0, time.UTC)
+	cfg := ports.SpawnConfig{ProjectID: "app", Kind: domain.KindWorker}
+	rec := seedRecord(cfg, domain.ProjectConfig{}, now)
+	if !rec.AutoInjectCI || !rec.AutoInjectReview {
+		t.Fatalf("unset project defaults: autoInjectCI=%v autoInjectReview=%v, want both on", rec.AutoInjectCI, rec.AutoInjectReview)
+	}
+	off, on := false, true
+	rec = seedRecord(cfg, domain.ProjectConfig{AutoInjectCI: &off, AutoInjectReview: &on}, now)
+	if rec.AutoInjectCI || !rec.AutoInjectReview {
+		t.Fatalf("project defaults: autoInjectCI=%v autoInjectReview=%v, want off and on", rec.AutoInjectCI, rec.AutoInjectReview)
+	}
+	rec = seedRecord(cfg, domain.ProjectConfig{AutoInjectReview: &off}, now)
+	if !rec.AutoInjectCI || rec.AutoInjectReview {
+		t.Fatalf("project defaults: autoInjectCI=%v autoInjectReview=%v, want on and off", rec.AutoInjectCI, rec.AutoInjectReview)
+	}
+}
+
 type fakeStore struct {
 	cleanupMu                          sync.Mutex
 	cleanupFacts                       map[domain.SessionID]domain.SessionCleanupRecord
@@ -59,6 +77,12 @@ type fakeStore struct {
 	projects                           map[string]domain.ProjectRecord
 	conversations                      map[domain.SessionID]domain.ConversationRecord
 	workspaceRepo                      map[string][]domain.WorkspaceRepoRecord
+	workspaceRepoErr                   error
+	workspaceRepoErrOnce               bool  // fail only the next lookup
+	commitAttributionErr               error // fails trailer writes
+	commitAttributionMu                sync.Mutex
+	commitAttribution                  map[domain.SessionID]string
+	prFooter                           map[domain.SessionID]bool
 	num                                int
 	deleteErr                          error
 	upsertWTErr                        error
@@ -103,8 +127,47 @@ func (f *fakeStore) GetProject(_ context.Context, id string) (domain.ProjectReco
 	return r, ok, nil
 }
 func (f *fakeStore) ListWorkspaceRepos(_ context.Context, projectID string) ([]domain.WorkspaceRepoRecord, error) {
+	if err := f.workspaceRepoErr; err != nil {
+		if f.workspaceRepoErrOnce {
+			f.workspaceRepoErr = nil
+		}
+		return nil, err
+	}
 	return f.workspaceRepo[projectID], nil
 }
+func (f *fakeStore) SetSessionCommitAttribution(_ context.Context, id domain.SessionID, coAuthor string) error {
+	f.commitAttributionMu.Lock()
+	defer f.commitAttributionMu.Unlock()
+	if f.commitAttributionErr != nil {
+		return f.commitAttributionErr
+	}
+	if f.commitAttribution == nil {
+		f.commitAttribution = map[domain.SessionID]string{}
+	}
+	f.commitAttribution[id] = coAuthor
+	return nil
+}
+func (f *fakeStore) SessionCommitAttribution(_ context.Context, id domain.SessionID) (string, error) {
+	f.commitAttributionMu.Lock()
+	defer f.commitAttributionMu.Unlock()
+	return f.commitAttribution[id], nil
+}
+func (f *fakeStore) SetSessionPRFooter(_ context.Context, id domain.SessionID, footer bool) error {
+	f.commitAttributionMu.Lock()
+	defer f.commitAttributionMu.Unlock()
+	if f.prFooter == nil {
+		f.prFooter = map[domain.SessionID]bool{}
+	}
+	f.prFooter[id] = footer
+	return nil
+}
+func (f *fakeStore) SessionPRFooter(_ context.Context, id domain.SessionID) (footer, recorded bool, err error) {
+	f.commitAttributionMu.Lock()
+	defer f.commitAttributionMu.Unlock()
+	footer, recorded = f.prFooter[id]
+	return footer, recorded, nil
+}
+
 func (f *fakeStore) CreateSession(_ context.Context, rec domain.SessionRecord) (domain.SessionRecord, error) {
 	f.num++
 	prefix := string(rec.ProjectID)
@@ -430,6 +493,7 @@ func (f *fakeStore) ListAllSessions(context.Context) ([]domain.SessionRecord, er
 	for _, r := range f.sessions {
 		out = append(out, r)
 	}
+	slices.SortFunc(out, func(a, b domain.SessionRecord) int { return strings.Compare(string(a.ID), string(b.ID)) })
 	return out, nil
 }
 func (f *fakeStore) ListChatHibernationCandidates(ctx context.Context) ([]domain.SessionID, error) {
@@ -1219,13 +1283,14 @@ func (a envAugmentingAgent) AugmentRuntimeEnv(env map[string]string, dataDir str
 	env[a.key] = filepath.Join(dataDir, a.value)
 }
 
-func blockedDataDir(t *testing.T) string {
+func dataDirWithBlockedPrompts(t *testing.T) string {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "data")
+	dir := t.TempDir()
+	path := filepath.Join(dir, "prompts")
 	if err := os.WriteFile(path, []byte("not a directory"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return path
+	return dir
 }
 
 func requireNoPromptDir(t *testing.T, dataDir string, id domain.SessionID) {
@@ -4240,8 +4305,8 @@ func TestSpawn_WorkspaceProjectRecordsRootAndChildWorktrees(t *testing.T) {
 	if rec.Metadata.WorkspacePath != managedPath {
 		t.Fatalf("workspace path = %q, want root worktree path", rec.Metadata.WorkspacePath)
 	}
-	if rec.Metadata.Branch != "ao/mer-1" {
-		t.Fatalf("workspace branch = %q, want ao/mer-1", rec.Metadata.Branch)
+	if rec.Metadata.Branch != "orchestrator/mer-1" {
+		t.Fatalf("workspace branch = %q, want orchestrator/mer-1", rec.Metadata.Branch)
 	}
 	if got := ws.lastProjectCfg.RootRepoPath; got != projectPath {
 		t.Fatalf("root repo path = %q, want %q", got, projectPath)
@@ -5377,6 +5442,143 @@ func TestRestoreRecreatedWorkspaceRunsSetupOnce(t *testing.T) {
 	}
 }
 
+// A Setup that fails (or is killed when the client hangs up) after the
+// worktree was recreated must run again on the next restore, even though the
+// worktree now exists; otherwise the agent starts in an unprovisioned tree.
+func TestRestoreRerunsSetupThatNeverFinished(t *testing.T) {
+	m, _, _, _ := newManager()
+	m.dataDir = t.TempDir()
+	managed := filepath.Join(t.TempDir(), "workspaces")
+	adapter, err := scratch.New(scratch.Options{ManagedRoot: managed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.workspace = adapter
+	workspace := filepath.Join(managed, "scratch", "workers", "scratch-1")
+	allow := filepath.Join(t.TempDir(), "setup-may-finish")
+	project := domain.ProjectRecord{ID: "scratch", Kind: domain.ProjectKindScratch, Path: t.TempDir(), Config: domain.ProjectConfig{
+		PostCreate: []string{"test -f '" + allow + "' && echo setup >> setup-runs"},
+	}}
+	rec := domain.SessionRecord{ID: "scratch-1", ProjectID: "scratch", Kind: domain.KindWorker, Metadata: domain.SessionMetadata{WorkspacePath: workspace}}
+
+	if _, err := m.restoreSessionWorkspace(context.Background(), project, rec); err == nil {
+		t.Fatal("first restore succeeded, want its Setup to fail")
+	}
+	if _, err := os.Stat(workspace); err != nil {
+		t.Fatalf("recreated worktree is gone after the failed Setup: %v", err)
+	}
+	if err := os.WriteFile(allow, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if _, err := m.restoreSessionWorkspace(context.Background(), project, rec); err != nil {
+			t.Fatalf("retry %d: %v", i+1, err)
+		}
+	}
+	output, err := os.ReadFile(filepath.Join(workspace, "setup-runs"))
+	if err != nil || strings.Count(string(output), "setup") != 1 {
+		t.Fatalf("setup runs = %q, err = %v; want the retry to finish Setup exactly once", output, err)
+	}
+}
+
+// recreateThenFailWorkspace recreates the worktree and then reports a failure
+// once, standing in for a restore cut off after the worktree exists but before
+// Setup starts (a canceled request, an attachment that cannot be copied back).
+type recreateThenFailWorkspace struct {
+	ports.Workspace
+	failed bool
+}
+
+func (w *recreateThenFailWorkspace) Restore(ctx context.Context, cfg ports.WorkspaceConfig) (ports.WorkspaceInfo, error) {
+	info, err := w.Workspace.Restore(ctx, cfg)
+	if err == nil && !w.failed {
+		w.failed = true
+		return ports.WorkspaceInfo{}, errors.New("restore canceled after recreating the worktree")
+	}
+	return info, err
+}
+
+func TestRestoreOwesSetupWhenItFailsBeforeSetupStarts(t *testing.T) {
+	m, _, _, _ := newManager()
+	m.dataDir = t.TempDir()
+	managed := filepath.Join(t.TempDir(), "workspaces")
+	adapter, err := scratch.New(scratch.Options{ManagedRoot: managed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.workspace = &recreateThenFailWorkspace{Workspace: adapter}
+	workspace := filepath.Join(managed, "scratch", "workers", "scratch-1")
+	project := domain.ProjectRecord{ID: "scratch", Kind: domain.ProjectKindScratch, Path: t.TempDir(), Config: domain.ProjectConfig{PostCreate: []string{"echo setup >> setup-runs"}}}
+	rec := domain.SessionRecord{ID: "scratch-1", ProjectID: "scratch", Kind: domain.KindWorker, Metadata: domain.SessionMetadata{WorkspacePath: workspace}}
+
+	if _, err := m.restoreSessionWorkspace(context.Background(), project, rec); err == nil {
+		t.Fatal("first restore succeeded, want it to fail after recreating the worktree")
+	}
+	if _, err := os.Stat(workspace); err != nil {
+		t.Fatalf("worktree was not recreated before the failure: %v", err)
+	}
+	if _, err := m.restoreSessionWorkspace(context.Background(), project, rec); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	output, err := os.ReadFile(filepath.Join(workspace, "setup-runs"))
+	if err != nil || strings.Count(string(output), "setup") != 1 {
+		t.Fatalf("setup runs = %q, err = %v; want the retry to run Setup on the existing worktree", output, err)
+	}
+}
+
+func newOwedSetupRestore(t *testing.T) (*Manager, domain.ProjectRecord, domain.SessionRecord, string) {
+	t.Helper()
+	m, _, _, _ := newManager()
+	m.dataDir = t.TempDir()
+	managed := filepath.Join(t.TempDir(), "workspaces")
+	adapter, err := scratch.New(scratch.Options{ManagedRoot: managed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.workspace = adapter
+	workspace := filepath.Join(managed, "scratch", "workers", "scratch-1")
+	project := domain.ProjectRecord{ID: "scratch", Kind: domain.ProjectKindScratch, Path: t.TempDir(), Config: domain.ProjectConfig{PostCreate: []string{"echo setup >> setup-runs"}}}
+	rec := domain.SessionRecord{ID: "scratch-1", ProjectID: "scratch", Kind: domain.KindWorker, Metadata: domain.SessionMetadata{WorkspacePath: workspace}}
+	return m, project, rec, workspace
+}
+
+// A debt that cannot be recorded must stop the restore before the worktree is
+// recreated: otherwise a failed Setup would leave nothing saying it is owed.
+func TestRestoreDoesNotRecreateWhenOwedSetupCannotBeRecorded(t *testing.T) {
+	m, project, rec, workspace := newOwedSetupRestore(t)
+	if err := os.WriteFile(filepath.Join(m.dataDir, "setup-owed"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.restoreSessionWorkspace(context.Background(), project, rec); err == nil {
+		t.Fatal("restore succeeded, want the unrecordable debt to fail it")
+	}
+	if _, err := os.Stat(workspace); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("worktree stat err = %v, want it never recreated", err)
+	}
+}
+
+// A marker that cannot be inspected is not "nothing owed".
+func TestRestoreFailsWhenOwedSetupCannotBeInspected(t *testing.T) {
+	m, project, rec, _ := newOwedSetupRestore(t)
+	if _, err := m.restoreSessionWorkspace(context.Background(), project, rec); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.noteSetupOwed(rec.ID); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(m.dataDir, "setup-owed")
+	if err := os.Chmod(dir, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o750) })
+	if _, err := os.Stat(filepath.Join(dir, string(rec.ID))); err == nil || errors.Is(err, os.ErrNotExist) {
+		t.Skipf("cannot make the marker uninspectable here (running as root?): %v", err)
+	}
+	if _, err := m.restoreSessionWorkspace(context.Background(), project, rec); err == nil {
+		t.Fatal("restore succeeded, want the uninspectable debt to fail it")
+	}
+}
+
 func TestRestore_WorkspaceProjectRestoresChildrenAndRecordsInventory(t *testing.T) {
 	m, st, rt, ws := newManager()
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Path: "/repo/mer", Kind: domain.ProjectKindWorkspace, Config: testRoleAgents()}
@@ -6179,8 +6381,8 @@ func TestSpawn_DefaultsBranchFromSessionID(t *testing.T) {
 	}
 	// An empty SpawnConfig.Branch defaults to a unique per-session root branch
 	// under a namespace that can also hold sibling PR branches.
-	if got := st.sessions[s.ID].Metadata.Branch; got != "ao/mer-1/root" {
-		t.Fatalf("default branch = %q, want ao/mer-1/root", got)
+	if got := st.sessions[s.ID].Metadata.Branch; got != "orchestrator/mer-1/root" {
+		t.Fatalf("default branch = %q, want orchestrator/mer-1/root", got)
 	}
 	if !st.sessions[s.ID].AutoInjectReview {
 		t.Fatal("automatic review injection must default to enabled")
@@ -6761,8 +6963,8 @@ func TestSpawn_DefaultBranchFetchFailureDoesNotBlockWorkerSpawn(t *testing.T) {
 	if len(ws.fetches) != 1 {
 		t.Fatalf("fetches = %d, want 1", len(ws.fetches))
 	}
-	if ws.lastCfg.Branch != "ao/mer-1/root" {
-		t.Fatalf("created branch = %q, want ao/mer-1/root", ws.lastCfg.Branch)
+	if ws.lastCfg.Branch != "orchestrator/mer-1/root" {
+		t.Fatalf("created branch = %q, want orchestrator/mer-1/root", ws.lastCfg.Branch)
 	}
 }
 
@@ -6776,16 +6978,16 @@ func TestSpawn_DefaultsBranchUnderDevNamespaceForDevDataDir(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := st.sessions[worker.ID].Metadata.Branch; got != "ao/dev/mer-1/root" {
-		t.Fatalf("worker branch = %q, want ao/dev/mer-1/root", got)
+	if got := st.sessions[worker.ID].Metadata.Branch; got != "orchestrator/dev/mer-1/root" {
+		t.Fatalf("worker branch = %q, want orchestrator/dev/mer-1/root", got)
 	}
 
 	orchestrator, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindOrchestrator})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := st.sessions[orchestrator.ID].Metadata.Branch; got != "ao/dev/mer-orchestrator" {
-		t.Fatalf("orchestrator branch = %q, want ao/dev/mer-orchestrator", got)
+	if got := st.sessions[orchestrator.ID].Metadata.Branch; got != "orchestrator/dev/mer-orchestrator" {
+		t.Fatalf("orchestrator branch = %q, want orchestrator/dev/mer-orchestrator", got)
 	}
 }
 
@@ -7041,7 +7243,7 @@ func TestSpawnWorker_WritesSystemPromptFile(t *testing.T) {
 func TestSpawnWorker_FallsBackToInlineWhenPromptFileUnavailable(t *testing.T) {
 	st := newFakeStore()
 	agent := &recordingAgent{}
-	dataDir := blockedDataDir(t)
+	dataDir := dataDirWithBlockedPrompts(t)
 	lookPath := func(string) (string, error) { return "/bin/true", nil }
 	m := New(Deps{
 		Runtime:   &fakeRuntime{},
@@ -7069,7 +7271,7 @@ func TestSpawnWorker_FallsBackToInlineWhenPromptFileUnavailable(t *testing.T) {
 func TestSpawnWorker_PromptFileFailureBlocksFileOnlyHarness(t *testing.T) {
 	st := newFakeStore()
 	agent := &recordingAgent{}
-	dataDir := blockedDataDir(t)
+	dataDir := dataDirWithBlockedPrompts(t)
 	lookPath := func(string) (string, error) { return "/bin/true", nil }
 	m := New(Deps{
 		Runtime:   &fakeRuntime{},
@@ -7097,7 +7299,7 @@ func TestSpawnWorker_PromptFileFailureBlocksFileOnlyHarness(t *testing.T) {
 func TestSpawnWorker_PromptFileFailureBlocksCommandCode(t *testing.T) {
 	st := newFakeStore()
 	agent := &recordingAgent{}
-	dataDir := blockedDataDir(t)
+	dataDir := dataDirWithBlockedPrompts(t)
 	lookPath := func(string) (string, error) { return "/bin/true", nil }
 	m := New(Deps{
 		Runtime:   &fakeRuntime{},
@@ -7431,6 +7633,12 @@ func TestSystemPrompt_AppendsArtifactGuidance(t *testing.T) {
 		"If a file is neither opened on its own nor needed by a deliverable, it is working material.",
 		"does not authorize external publishing",
 		"`ao session get mer-7` lists each artifact with its public link",
+		// A feedback round revises the artifact it already made.
+		"A later round on the same thread or topic is a revision, not a new deliverable",
+		"to retitle it for the latest state, rename it with `mv` to an unused name",
+		// A terminal session has no thread, so a requested before/after goes on the page.
+		"When the user asks to see or keep before/after comparisons, keep one HTML page per thread, register it once, and add each round to it.",
+		"Review visuals nobody asked to see go in the system temp directory, not here.",
 	} {
 		if !strings.Contains(sp, want) {
 			t.Fatalf("system prompt missing artifact boundary %q", want)
@@ -7455,6 +7663,14 @@ func TestSystemPrompt_AppendsArtifactGuidance(t *testing.T) {
 	const keptRender = "`ao render --artifact` or `artifact: true` in `html_render`, so run `ao artifact add` on the path it returns"
 	if !strings.Contains(chatPrompt, keptRender) {
 		t.Fatalf("chat session prompt missing %q", keptRender)
+	}
+	for _, want := range []string{
+		"When the user asks to keep before/after comparisons, keep one HTML page per thread, register it once, and add each round to it.",
+		"Other review visuals go in the thread with `html_render`, or in the system temp directory when nobody asked to see them, not here.",
+	} {
+		if !strings.Contains(chatPrompt, want) {
+			t.Fatalf("chat session prompt missing %q", want)
+		}
 	}
 	if strings.Contains(sp, "ao render --artifact") {
 		t.Fatalf("terminal session prompt names ao render:\n%s", sp)
@@ -7650,7 +7866,7 @@ func TestRestore_FallsBackToInlineWhenPromptFileUnavailable(t *testing.T) {
 		Metadata: domain.SessionMetadata{WorkspacePath: "/ws/mer-1", Branch: "b", AgentSessionID: "agent-x"},
 	}
 	agent := &recordingAgent{}
-	dataDir := blockedDataDir(t)
+	dataDir := dataDirWithBlockedPrompts(t)
 	lookPath := func(string) (string, error) { return "/bin/true", nil }
 	m := New(Deps{
 		Runtime:   &fakeRuntime{},
@@ -7682,7 +7898,7 @@ func TestRestore_PromptFileFailureBlocksFileOnlyHarness(t *testing.T) {
 		Metadata: domain.SessionMetadata{WorkspacePath: "/ws/mer-1", Branch: "b", AgentSessionID: "agent-x", Prompt: "do it"},
 	}
 	agent := &recordingAgent{}
-	dataDir := blockedDataDir(t)
+	dataDir := dataDirWithBlockedPrompts(t)
 	lookPath := func(string) (string, error) { return "/bin/true", nil }
 	m := New(Deps{
 		Runtime:   &fakeRuntime{},
@@ -11789,7 +12005,7 @@ func TestReconcileLive_ScratchChatReattachesPersistentController(t *testing.T) {
 		Messenger: &fakeMessenger{},
 		Lifecycle: lcm,
 		Chat:      launcher,
-		DataDir:   "/ao-test-data",
+		DataDir:   t.TempDir(),
 		LookPath:  func(string) (string, error) { return "/bin/true", nil },
 	})
 	rec := domain.SessionRecord{
@@ -13674,5 +13890,26 @@ func TestLaunchBinaryUnwrapsProviderEnvWrapper(t *testing.T) {
 	argv := []string{"sh", "-c", "exec \"$@\"", agentlaunch.ProviderEnvMarker, "env", "A=b", "/opt/agents/memcode", "--resume", "id"}
 	if got, ok := launchBinary(argv); !ok || got != "/opt/agents/memcode" {
 		t.Fatalf("launchBinary = %q, %v; want the wrapped agent", got, ok)
+	}
+}
+
+func TestAOSkillPointerNamesDeviceGuideOnlyWhenOffered(t *testing.T) {
+	dir := t.TempDir()
+	m := &Manager{dataDir: dir}
+	if pointer := m.aoSkillPointer(false); strings.Contains(pointer, "AO Device panel") {
+		t.Fatalf("device section present with no devices gate:\n%s", pointer)
+	}
+	offered := false
+	m.SetDevicesOffered(func() bool { return offered })
+	if pointer := m.aoSkillPointer(false); strings.Contains(pointer, "AO Device panel") {
+		t.Fatalf("device section present while devices are not offered:\n%s", pointer)
+	}
+	offered = true
+	pointer := m.aoSkillPointer(false)
+	guide := filepath.ToSlash(filepath.Join(dir, "skills", "using-ao", "commands", "device.md"))
+	for _, want := range []string{"## AO Device panel", "`" + guide + "`", "ao device open"} {
+		if !strings.Contains(pointer, want) {
+			t.Fatalf("device section missing %q:\n%s", want, pointer)
+		}
 	}
 }

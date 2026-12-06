@@ -1,6 +1,21 @@
 import { describe, expect, it } from "vitest";
 import type { ConversationActivity } from "../types/conversation";
-import { aoToolView, isShownAORender, mcpResultTexts, mcpToolArguments, mcpToolName } from "./mcp-tool";
+import { aoToolView, computerUseStep, isShownAORender, mcpResultTexts, mcpToolArguments, mcpToolName, summarizeCanvasRun } from "./mcp-tool";
+
+describe("computerUseStep", () => {
+	it("names a timeline step the way the chat names the call", () => {
+		expect(computerUseStep("press_key", { key: "return", modifiers: ["cmd"] }, false)).toEqual({ label: "Pressed ⌘Return" });
+		expect(computerUseStep("run_steps", { app: "Notes", steps: [{}, {}] }, false).label).toBe("Took 2 actions in Notes");
+		expect(computerUseStep("type_text", { text: "x" }, true, "not focused (COMPUTER_USE_CALL_FAILED) [request h/1]")).toEqual({
+			label: "Couldn't type",
+			error: "Not focused",
+		});
+	});
+
+	it("falls back to the tool's name", () => {
+		expect(computerUseStep("get_desktop_state", undefined, false).label).toBe("Get desktop state");
+	});
+});
 
 // The shapes below are copied from rows the two harnesses recorded in a dev app.
 
@@ -206,5 +221,40 @@ describe("aoToolView: computer use", () => {
 	it("leaves an ao tool this build does not know to the generic row", () => {
 		expect(aoToolView(claude("zoom", {}, []))).toBeUndefined();
 		expect(aoToolView(activity({ summary: "Called linear/create_issue" }))).toBeUndefined();
+	});
+});
+
+describe("canvas calls", () => {
+	const canvasJSON = JSON.stringify({ canvas: { revision: 2, frames: [{ id: "hero", title: "Kindred — Hero", x: 0, y: 0, width: 1440, height: 900, revision: 2 }] }, ids: ["hero"] });
+	const draw = claude("canvas_put_frames", { frames: [{ title: "Kindred — Hero", width: 1440, height: 900, html: "<p>x</p>" }] }, ["Written: hero.", canvasJSON]);
+	const edit = claude("canvas_edit_frame", { id: "hero", edits: [{ find: "a", replace: "b" }] }, ["Edited hero: 1 change(s)."]);
+	const check = claude("canvas_screenshot", { id: "hero" }, ['{"id":"hero","title":"Kindred — Hero","width":1440,"frameHeight":900,"contentHeight":900,"consoleMessages":[{"level":"error","text":"x is not defined"}]}']);
+
+	it("says what happened to which frame", () => {
+		expect(aoToolView(draw)?.label).toBe("Drew “Kindred — Hero”");
+		expect(aoToolView(claude("canvas_read", {}, ['{"revision":0,"frames":[]}']))?.label).toBe("Looked at the canvas");
+		expect(aoToolView(edit)?.label).toBe("Edited “hero”");
+		expect(aoToolView(claude("canvas_resolve_comments", { ids: ["c1", "c2"] }, []))?.label).toBe("Resolved 2 comments");
+		expect(aoToolView(claude("canvas_put_frames", { frames: [{ id: "hero", x: 10 }] }, [], "running"))?.label).toBe("Arranging “hero”");
+		// AO keeps no arguments past its cap; the answer still names the frame.
+		expect(aoToolView(claude("canvas_put_frames", { bytes: 14676, truncated: true }, ["Written: hero.", canvasJSON]))?.label).toBe("Drew “Kindred — Hero”");
+		expect(aoToolView(claude("canvas_put_frames", { bytes: 14676, truncated: true }, ["boom"], "failed"))?.label).toBe("Couldn't draw a frame");
+	});
+
+	it("opens only onto errors", () => {
+		const view = aoToolView(check);
+		expect(view).toMatchObject({ label: "Checked “Kindred — Hero”", note: "1 console error" });
+		expect(view?.lines).toEqual([{ tone: "error", text: "x is not defined" }]);
+		const failed = aoToolView(claude("canvas_edit_frame", { id: "hero", edits: [] }, ["edits[0].find is not in the page"], "failed"));
+		expect(failed).toMatchObject({ label: "Couldn't edit “hero”", state: "failed", error: "edits[0].find is not in the page" });
+	});
+
+	it("sums up a run of canvas calls in one line", () => {
+		const load = activity({ summary: "ToolSearch", detail: { toolName: "ToolSearch", input: { query: "select:mcp__ao__canvas_read,mcp__ao__canvas_put_frames" } } as ConversationActivity["detail"] });
+		const read = claude("canvas_read", {}, ['{"revision":0,"frames":[]}']);
+		expect(summarizeCanvasRun([load, read, draw, check])).toBe("Drew and checked “Kindred — Hero”");
+		expect(summarizeCanvasRun([edit, claude("canvas_screenshot", { id: "hero" }, [])])).toBe("Edited and checked “hero”");
+		expect(summarizeCanvasRun([read])).toBe("Looked at the canvas");
+		expect(summarizeCanvasRun([read, claude("html_preview", {}, [])])).toBeUndefined();
 	});
 });

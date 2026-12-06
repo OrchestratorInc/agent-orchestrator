@@ -1,79 +1,65 @@
 # Orchestrator Bot for Grok Bot
 
-Seven skills that let a Grok Bot run Orchestrator from chat: see what every session is doing, answer agents' questions, talk to each project's orchestrator, act on sessions and PRs, and update itself. There is nothing to install on the user's computers. The skills use the `ao` CLI and Orchestrator's local API, which every Orchestrator install already has. macOS and Linux only; Windows isn't supported yet.
+Skills that let a Grok Bot run Orchestrator from chat: see what every session is doing, answer agents' questions, talk to each project's orchestrator, act on sessions and PRs, get events the moment they happen, and update itself.
+
+The bot runs the `ao` command on its own cloud computer (the box). `ao login` signs it in to your Orchestrator account once, and `--host <machine>` or `--host cloud` picks where each command runs. Nothing is installed on your computers: each one only needs Orchestrator with remote access on (`ao remote on`, or remote access in Orchestrator's settings).
 
 | Skill | What it does |
 |---|---|
-| `ao-rules` | Shared rules: hosts, the `aoapi` helper, orchestrator-first routing, who decides, secrets |
-| `ao-setup` | Finds Orchestrator on your computers, adds a remote host, turns on routines |
+| `ao-rules` | Shared rules: where `ao` runs, hosts, commands, orchestrator-first routing, who decides, secrets |
+| `ao-setup` | Installs `ao` on the box, signs in, finds your machines and Cloud, connects the event webhook, turns on routines |
 | `ao-status` | What's running, waiting, ready to merge; the daily digest |
 | `ao-orchestrator` | Sends your request to a project's orchestrator and relays its reply |
 | `ao-answer` | Shows waiting questions and approvals as cards and sends your pick back; away mode |
-| `ao-actions` | Stop, resume, merge, review, screenshot, files, keep awake, automations |
-| `ao-update` | Checks the published skills, verifies their sha256 and rewrites the changed ones |
+| `ao-actions` | Stop, resume, restore, merge, review, files, one worker, automations |
+| `ao-event` | Handles one event from the webhook: questions, PR news, finished, failed or stopped agents |
+| `ao-proof` | Checks that a session's PR shows proof of what was asked, and asks the agent once for what's missing |
+| `ao-watch` | Watches a session and its PRs and messages you on a change |
+| `ao-checkup` | Stuck sessions, failed starts, agents that need a sign-in, session memory |
+| `ao-cleanup` | Removes ended sessions' workspaces after your yes |
+| `ao-usage` | Tokens, estimated cost and limits per coding-agent login |
+| `ao-report` | One project's briefing as an HTML page |
+| `ao-handoff` | Moves a session's work from a machine to Orchestrator Cloud |
+| `ao-learnings` | Turns what a session learned into rules in the project's agent instructions, through a PR |
+| `ao-templates` | Saved prompts with variables |
+| `ao-tracker` | A plan per project: goal, milestones, next steps, decisions |
+| `ao-update` | Checks the published skills, verifies their sha256 and rewrites the changed ones, keeping your edits |
 
-## Computer layouts
+## Needs
 
-| Layout | How the bot reaches Orchestrator |
-|---|---|
-| Grok Bot desktop app on every computer that runs Orchestrator | Each computer is a **local** host. The bot runs commands on each one and labels results by host |
-| Grok Bot desktop app only on your laptop; Orchestrator runs on another Mac (the host) | The host is a **remote** host. The bot calls the host's Orchestrator API over your network from the laptop, with the host's Orchestrator password |
-| Both: your laptop runs Orchestrator too | The laptop is a local host and also the bridge to the remote host |
-
-Each host's Orchestrator keeps its own projects; a repo cloned on two Macs is two separate projects. Orchestrator names a project after its folder, so both can get the same id, and session ids such as `agent-orchestrator-1-12` can then exist on both. The bot names every session `<host>/<session id>`.
-
-A remote host needs Orchestrator's network access turned on (Orchestrator remote access settings, or `ao remote-host enable` on the host). Its password is typed once into a Terminal window on the laptop and kept in `~/.ao-grok/<host>.header` (mode 600). It never passes through chat.
+- An Orchestrator release with `ao login` and `--host` on `ao call`. Setup says `TOO_OLD` until then.
+- Your Orchestrator sign-in on the bot's computer. For now it is your full account sign-in, so the bot gets full access to your account; setup warns you before you sign in. It moves to an operate-level Cloud key before the template is made public.
+- Remote access on each machine the bot should reach.
+- For events: the Grok Bot routine webhook (setup connects it).
 
 ## Install
 
-**Grok Bot:** open the [Orchestrator Bot template](https://x.ai/bot/1WTqU5Ql7Ysftsg4KpWjW) and choose **Add to Grok Bot**. Install the Grok Bot desktop app on the computers that run Orchestrator, then say "set up AO". No Orchestrator.inc yet? Setup offers to install it on a Mac and walks you through your first project. Say "update Orchestrator Bot" later to get skill updates.
+**Grok Bot:** open the [Orchestrator Bot template](https://x.ai/bot/1WTqU5Ql7Ysftsg4KpWjW) and choose **Add to Grok Bot**, then say "set up AO". Setup installs `ao` on the box, sends you a sign-in link and code, and lists your machines. Say "update Orchestrator Bot" later to get skill updates.
 
 To build the bot yourself instead, create a bot and save each `skills/<id>/SKILL.md` as a skill (ask the bot to use UpdateSkill with the frontmatter name and description and the rest of the file as the body).
 
-**Claude Code, Codex, Cursor:** copy the folders under `skills/` into the agent's skills folder (`~/.claude/skills`, `~/.agents/skills`, `~/.cursor/skills`). These agents run on one computer, so they see that computer's Orchestrator as a local host only.
-
 ## Publishing and updates
 
-The skills are meant to live in the Orchestrator repository at `integrations/grok-bot/`. After changing any skill, run `python3 make-manifest.py <version>` to rewrite `manifest.json` (version plus sha256 per skill). Installed bots run `ao-update`: it reads the newest commit on `main`, downloads the manifest and the changed skills from that exact commit, checks every sha256, and rewrites the skills only if all match.
+After changing any skill, run `python3 make-manifest.py <version>` to rewrite `manifest.json` (version plus sha256 per skill). Installed bots run `ao-update`: it reads the newest commit on `main`, downloads the manifest and the changed skills from that exact commit, checks every sha256, and rewrites the skills only if all match. A skill the user edited is offered as a merge or kept, never overwritten silently. The one exception is the first update from the 7-skill version: it still runs that version's updater, which replaces every changed skill, as each of its updates does today, so edits to those 7 skills are lost on that update. Save a copy of any you edited first.
+
+**Not published yet.** `manifest.json` still lists the earlier 7-skill version, and its paths point at `published/`, which holds that version's exact files. Installed bots keep their working skills, and a bot behind that version still updates to it. Publish this version only after an Orchestrator release has `ao login` and `--host` on `ao call`: in its own PR, run `python3 make-manifest.py <version>` and delete `published/`.
 
 ## Tested
 
-Run on 2026-10-27 against a live Orchestrator daemon, in zsh and bash, with throwaway sessions in demo projects (all removed afterwards):
+Run on 2026-12-06 against an isolated lab daemon built from this branch with the `ao login`, `--host` and webhook changes merged in. Each skill's shell blocks ran as written, with `--host` dropped by a test shim (the `--host` transport is covered by the CLI's Go tests):
 
 | Flow | Result |
 |---|---|
-| Question from a worker (AskUserQuestion), answered by option and by typed "Other" | Passed: the worker received both answers |
-| Approval (Claude Code in `accept-edits`), answered Allow Once; answering twice | Passed; the second answer returns `409 CHAT_REQUEST_NOT_PENDING` |
-| Plain-text question detection | Passed; it also found 3 real unanswered questions |
-| Orchestrator: find, start with the request as its prompt, send, wait, steer | Passed (`ROUNDTRIP OK`, `START OK`, `STEER OK`); a real catch-up sent by Grok Bot was matched too |
-| Send to a broken orchestrator | Passed: Orchestrator's error is shown, one resume and retry, no false "sent" |
-| Interrupt, kill, restore (worker), resume | Passed |
-| Merge | PR details read; request body accepted by Orchestrator's validation (fake PR). No real PR merged |
-| Review trigger, screenshot, files | Passed (errors explained where there's no PR or browser page) |
-| Automation create and delete | Passed (created disabled, then deleted) |
-| Keep awake | Refused by Orchestrator's safety stop on this Mac; the skill explains it. Not forced |
-| Remote host through the real password-checked LAN listener | Passed: finder, news, connection test; blocked routes return `ROUTE_NOT_FOUND` |
-| Setup probe and password window (with a piped test password) | Passed: header file mode 600, window script deletes itself |
-| `ao-update`: first install, no change, one change, tampered file, GitHub before publishing | Passed; tampering gives `HASH_MISMATCH` and writes nothing |
+| Status, waiting check, one session, PR news, digest data | Passed on real lab sessions |
+| Orchestrator find, `ao task start --wait`, `ao send --wait` | Passed. A send whose wait fails after delivery is now never sent twice |
+| Interrupt, kill, restore, resume | Passed; errors (`SESSION_NO_ACTIVE_TURN`, `SESSION_TERMINATED`) match the skills |
+| Watch: first run, no change, change | Passed |
+| Checkup, cleanup preview, usage, limits, report export | Passed |
+| Automation create, list, delete | Passed |
+| Event webhook: set, test, get; `agent_stopped` and `agent_failed` events | Passed; events reached a local receiver with the key as a bearer token |
+| `notification.mark-read` | Route reached (`NOTIFICATION_NOT_FOUND` for an unknown id) |
+| Install on Linux arm64 and x86_64 (containers) | Passed: download, extract, `TOO_OLD` on v0.15.9 |
+| `ao-update` from the 7-skill version, with this version's manifest: new, changed, an edited skill, done, tampered file | Passed; the edited skill is asked about, tampering gives `HASH_MISMATCH` |
+| `ao-update` from `main` with the held manifest: nothing installed, on 2026.12.05.1, on 2026.12.01.1 | Installs all 7 published skills; nothing to update; updates `ao-setup` only |
 
-Not tested here: Grok Bot's own side (cards, routines, UpdateSkill) beyond what the user ran by hand, Linux, and a remote host on a second physical computer.
-
-## AO bugs found while testing
-
-| Bug | Effect |
-|---|---|
-| An orchestrator can't be created when an old folder is left at its worktree path that git no longer tracks (`todo-app` here) | `provisionState: failed`; every message to it fails. The skill reports it |
-| `POST /sessions/<id>/send` returns a bare 500 when the agent controller is stopped | `steer-or-send` returns a clear `CHAT_CONTROLLER_NOT_READY` for the same case |
-| `ao pr merge <n>` posts an empty body, but the route requires `prUrl` and `expectedHeadSha` | The CLI merge fails with `INVALID_PR`. The skill sends the full body |
-
-## What AO could add to make this better
-
-| Gap today | Effect | Fix in Orchestrator |
-|---|---|---|
-| No CLI command to list or answer pending requests | Skills read the conversation API with Python | `ao session pending`, `ao session answer` |
-| The orchestrator isn't told when a worker waits on an approval | The bot, not the orchestrator, triages approvals | Send worker waits to the orchestrator as reports |
-| Orchestrator can't push events to the bot | Questions reach chat on the 30-minute check, not instantly (Orchestrator's mobile app is instant) | A webhook sender in the daemon, with finished and failed events |
-| `ao send` doesn't wait for a reply | The orchestrator skill polls history | `ao send --wait` |
-| The `ao` CLI talks only to its own computer | Remote hosts need the REST helper | `ao --host <url>` with a stored credential |
-| No risk level on approvals | The bot judges risk from the command text | A risk hint per approval |
-| Review trigger, screenshots, file listing and keep-awake are local only | A remote host needs its orchestrator for these | REST routes reachable over remote access |
+Not tested here: answering a real approval or question (no signed-in agent in the lab; same routes and JSON as before), the real sign-in, a second physical machine, Orchestrator Cloud, and Grok Bot's own side (cards, routines, UpdateSkill).

@@ -29,7 +29,7 @@ import { useCloseWhenFrameFocused } from "./ui/menu-focus";
 import { publishResultEvent } from "../lib/artifact-telemetry";
 import type { ArtifactRow } from "../lib/artifacts";
 import { useCloudSession } from "../lib/cloud-session";
-import { clearSignInSource, noteSignInSource } from "../lib/cloud-telemetry";
+import { clearSignInSource, noteSignInSource, noteUpgradeSource } from "../lib/cloud-telemetry";
 import { captureRendererEvent } from "../lib/telemetry";
 import { onArtifactLinksUnpublished, trackPublish } from "../lib/unpublish-artifacts";
 import { cn } from "../lib/utils";
@@ -503,7 +503,7 @@ function usePublishedShare(file: CloudShareFile | null, scope: ShareScope, revis
  * click puts the newer version on the same link and opens the popover on it.
  * For a video the button is disabled and says why.
  */
-export function ShareArtifactButton({ file, name, className, iconOnly = false, revision = "", published = false }: {
+export function ShareArtifactButton({ file, name, className, iconOnly = false, revision = "", published = false, onOutdatedChange }: {
 	file: Omit<CloudShareFile, "baseUrl" | "shareId">;
 	name: string;
 	className?: string;
@@ -512,6 +512,8 @@ export function ShareArtifactButton({ file, name, className, iconOnly = false, r
 	revision?: string;
 	/** Whether the artifact list has the file published: the label until the button's own check answers. */
 	published?: boolean;
+	/** Told whether the link serves an older version of the file (the amber dot), as each check answers. */
+	onOutdatedChange?: (outdated: boolean) => void;
 }) {
 	const { t } = useTranslation();
 	const [open, setOpen] = useState(false);
@@ -525,6 +527,7 @@ export function ShareArtifactButton({ file, name, className, iconOnly = false, r
 	const video = isUnplayableShareVideo(file.path);
 	const publishing = usePublishing(pendingKey(baseUrl, file));
 	const { share, outdated, checked } = usePublishedShare(available && signedIn && !video ? { ...file, baseUrl } : null, scope, `${revision}:${checks}:${publishing}`);
+	useEffect(() => onOutdatedChange?.(outdated), [onOutdatedChange, outdated]);
 	// What the panel does on opening is fixed when it opens, so a check that
 	// lands while it is open never starts a second publish.
 	const [republishOnOpen, setRepublishOnOpen] = useState(false);
@@ -1113,7 +1116,7 @@ function SharePanel({
 					{status(t("artifacts.share.limitReached", { limit: phase.limit }))}
 					{footer(
 						null,
-						<Button onClick={() => { onClose(); openSettings("billing"); }} size="sm" type="button" variant="primary">
+						<Button onClick={() => { onClose(); noteUpgradeSource("artifact_limit"); openSettings("billing"); }} size="sm" type="button" variant="primary">
 							{t("artifacts.share.upgrade")}
 						</Button>,
 					)}

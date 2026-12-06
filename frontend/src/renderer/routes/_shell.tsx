@@ -10,7 +10,8 @@ import { lazy, memo, Suspense, type ComponentProps, type CSSProperties, type Rea
 import { FolderPlus } from "@/components/app-icons";
 import { motion, useReducedMotion } from "motion/react";
 import { useTranslation } from "react-i18next";
-import { SHELL_PANEL_SPRING } from "@/lib/motion-spring";
+import { shellPanelTransition } from "@/lib/motion-spring";
+import { MainViewVisibleContext } from "../lib/main-view-visibility";
 import { CommandPalette } from "../components/CommandPalette";
 import { useLatestCallback } from "../hooks/useStable";
 import { isRemoveTarget, useRemoveProject } from "../hooks/useRemoveProject";
@@ -24,23 +25,33 @@ import { TrayRuntime } from "../components/TrayRuntime";
 import { SharedWithYouNotifier } from "../components/teams/SharedWithYouNotifier";
 import { NewTaskNavigator } from "../components/NewTaskNavigator";
 import { FirstRunOnboarding } from "../components/onboarding/FirstRunOnboarding";
-import { GuidedTour } from "../components/onboarding/GuidedTour";
+import { ProjectClickOrchestratorNotice } from "../components/ProjectClickOrchestratorNotice";
+import { BotOnboarding } from "../components/bots/BotOnboarding";
+import { projectDefaultsConfig, readProjectDefaults, remoteProjectDefaults, type ProjectDefaults } from "../lib/project-defaults";
+import { FirstTaskFunnel } from "../components/onboarding/FirstTaskFunnel";
 import { ArchiveModalHost } from "../components/ArchiveModalHost";
 import { GlobalToast } from "../components/GlobalToast";
+import { GlobalApprovalCard } from "../components/approvals/ApprovalHost";
 import { SettingsPane, SettingsProvider, useSettingsPage } from "../components/SettingsDialog";
 import { ShareLinkHost } from "../components/OpenShareLinkDialog";
 import { SharedArtifactLinkHost } from "../components/SharedArtifactLinkHost";
 import { KeyboardShortcutsDialog } from "../components/KeyboardShortcutsDialog";
 import { QuitConfirmDialog } from "../components/QuitConfirmDialog";
+import { unsavedFileQuitGuard } from "../lib/unsaved-file-guard";
 import { ExitFeedbackPrompt } from "../components/ExitFeedbackPrompt";
 import { PageTopbar } from "../components/PageTopbar";
 import { SessionTopbarProvider } from "../components/SessionTopbarPortal";
 import { OrchestratorReplacementDialog } from "../components/OrchestratorReplacementDialog";
 import { RestartToUpdateDialog } from "../components/RestartToUpdateDialog";
 import { SessionImportDialog } from "../components/SessionImportDialog";
+import { MoveSessionDialog } from "../components/MoveSessionDialog";
+import { CloudSuggestionsHost } from "../components/cloud-suggestions/CloudSuggestionsHost";
+import { LeaveShareDialog } from "../components/LeaveShareDialog";
+import { useFinishUnfinishedMoves } from "../lib/move-finish";
 import { Sidebar } from "../components/Sidebar";
 import type { CreateProjectInput } from "../components/CreateProjectFlow";
 import { useRemoteHosts } from "../hooks/useRemoteHosts";
+import { useHostUpdatePolling } from "../hooks/useHostUpdates";
 import { useSettingsPolling } from "../hooks/useSettings";
 import { SidebarProvider } from "../components/ui/sidebar";
 import { TitlebarNav, useCanGoForward } from "../components/TitlebarNav";
@@ -56,9 +67,11 @@ import { useDaemonStatus } from "../hooks/useDaemonStatus";
 import { useOpenShellTerminal } from "../hooks/useShellTerminals";
 import { useDocumentFlag } from "../hooks/useElementFlag";
 import { useWindowFullScreen } from "../hooks/useWindowFullScreen";
-import { useRemoteWorkspaces, useWorkspacePolling, useWorkspaceQuery, workspaceQueryKey, toWorkspaceSession, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
+import { useCloudProjectsQuery, useCloudSessionsQuery, useRemoteWorkspaces, useWorkspacePolling, useWorkspaceQuery, useWorkspaceScope, workspaceQueryKey, toWorkspaceSession, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudOrg } from "../hooks/useCloudOrg";
+import { useCloudGate } from "../hooks/useCloudGate";
+import { CloudCpError } from "../lib/cloud-cp/errors";
 import { apiClient, apiErrorCode, apiErrorDetails, apiErrorMessage, apiErrorRequestId, hasTrustedApiBaseUrl } from "../lib/api-client";
 import { cachedCloudBillingMode } from "../lib/cloud-offering";
 import { resolveCssColorToHex } from "../lib/css-color";
@@ -66,15 +79,18 @@ import { refreshDaemonStatus } from "../lib/daemon-status";
 import { usesPreviewWorkspaceData } from "../lib/preview-mode";
 import { addRendererExceptionStep, captureRendererEvent, captureRendererException } from "../lib/telemetry";
 import { captureProjectAddFailed } from "../lib/project-lifecycle-telemetry";
+import { noteUpgradeSource } from "../lib/cloud-telemetry";
 import { reportOnboardingProjectAdded } from "../lib/onboarding-telemetry";
 import { ShellProvider } from "../lib/shell-context";
 import { restartProjectOrchestrator } from "../lib/restart-orchestrator";
 import { captureOrchestratorReplacementFailure } from "../lib/orchestrator-replacement-telemetry";
 import { applyDocumentTheme, applyDocumentThemeStyle } from "../lib/theme";
+import { applyNewDesktopUi, newDesktopUiEnabled } from "../lib/new-desktop-ui";
 import { applyWindowTranslucency } from "../lib/window-translucency";
 import { aoBridge } from "../lib/bridge";
 import { handleModifierLinkClick } from "../lib/external-link-policy";
 import { recordProjectOpened } from "../lib/project-history";
+import { composerDropTargetFor, type ComposerDropTarget } from "../lib/composer-drop-targets";
 import { cn } from "../lib/utils";
 import {
 	isLinuxPlatform,
@@ -83,7 +99,8 @@ import {
 	hidesShellTopbar,
 } from "../lib/platform";
 import { sidebarIsVisible, sidebarOccupiesLayout, useUiStore } from "../stores/ui-store";
-import { CLOUD_PROJECT_KIND, newestActiveOrchestrator, isScratchpadWorkspace, sessionIsActive, STANDALONE_WORKSPACE_ID, toProjectKind, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
+import { useFollowSystemTheme } from "../hooks/useFollowSystemTheme";
+import { CLOUD_PROJECT_KIND, CLOUD_STANDALONE_WORKSPACE_ID, newestActiveOrchestrator, isScratchpadWorkspace, sessionIsActive, sessionLastMessageTimestamp, STANDALONE_WORKSPACE_ID, toProjectKind, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
 import type { components } from "../../api/schema";
 import { parseArtifactLink, parseSessionLink, resolveSessionLink } from "../lib/session-links";
 import { useAgentInventoryTelemetry, useSetupCheckedTelemetry } from "../hooks/useAgentInventoryTelemetry";
@@ -178,9 +195,36 @@ export const Route = createFileRoute("/_shell")({
 	component: ShellLayoutWithSettings,
 });
 
+/**
+ * Whether the routed project (a project or session page, or New Chat's chosen
+ * project) is a Cloud one, so agent management opened from it lands on the
+ * Cloud agents rather than this computer's.
+ */
+function useRoutedProjectIsCloud(): boolean {
+	const params = useParams({ strict: false }) as { hostId?: string; projectId?: string; sessionId?: string };
+	const search = useRouterState({ select: (state) => state.location.search as { project?: unknown; host?: unknown } });
+	const hostId = params.hostId ?? (typeof search.host === "string" ? search.host : undefined);
+	const projectId = params.projectId ?? (typeof search.project === "string" ? search.project : undefined);
+	const scope = useWorkspaceScope(projectId, params.sessionId, hostId);
+	// The scope shows Cloud records only once the local list has loaded, so a
+	// "Manage agents" opened before then would show Local and flip to Cloud.
+	// The Cloud lists the sidebar already keeps answer sooner, with no fetch of
+	// their own beyond what the scope reads.
+	const cloudProjects = useCloudProjectsQuery({ enabled: !hostId });
+	const cloudSessions = useCloudSessionsQuery({ enabled: !hostId });
+	if (hostId) return false;
+	if (projectId === CLOUD_STANDALONE_WORKSPACE_ID) return true;
+	// A project the scope resolved decides, so a local project keeps its
+	// precedence over a Cloud one that shares its id.
+	if (scope.data?.project) return scope.data.project.kind === CLOUD_PROJECT_KIND;
+	if (projectId && cloudProjects.data?.some((project) => project.id === projectId)) return true;
+	return Boolean(params.sessionId && cloudSessions.data?.some((session) => session.id === params.sessionId));
+}
+
 function ShellLayoutWithSettings() {
+	const routedProjectIsCloud = useRoutedProjectIsCloud();
 	return (
-		<SettingsProvider>
+		<SettingsProvider routedProjectIsCloud={routedProjectIsCloud}>
 			<ShellLayout />
 			{/* Outside ShellLayout, so an open prompt survives the startup readiness swap. */}
 			<ExitFeedbackPrompt />
@@ -200,7 +244,10 @@ function ShellOutlet({ startingChat }: { startingChat: ReactNode }) {
 	return (
 		<>
 			<div className={cn("relative flex min-h-0 flex-1 flex-col", settingsOpen && "hidden")}>
-				<div className={startingChat ? "absolute inset-0 invisible pointer-events-none" : "contents"} inert={startingChat ? true : undefined}><Outlet /><LocalSessionHost /></div>
+				{/* Settings and a starting chat hide the page but keep it mounted; videos in it pause. */}
+				<MainViewVisibleContext.Provider value={!settingsOpen && !startingChat}>
+					<div className={startingChat ? "absolute inset-0 invisible pointer-events-none" : "contents"} inert={startingChat ? true : undefined}><Outlet /><LocalSessionHost /></div>
+				</MainViewVisibleContext.Provider>
 				{startingChat}
 			</div>
 			<SettingsPane />
@@ -273,12 +320,14 @@ type CreateProjectConfigInput = {
 	defaultBranch?: string;
 };
 
-export function createProjectConfig(input: CreateProjectConfigInput): components["schemas"]["ProjectConfig"] {
+/** `defaults`: how agents finish their work, as chosen in onboarding (project-defaults.ts). */
+export function createProjectConfig(input: CreateProjectConfigInput, defaults: ProjectDefaults | null = null): components["schemas"]["ProjectConfig"] {
 	return {
 		...(input.defaultBranch ? { defaultBranch: input.defaultBranch } : {}),
 		worker: { agent: input.workerAgent as components["schemas"]["RoleOverride"]["agent"] },
 		orchestrator: { agent: input.orchestratorAgent as components["schemas"]["RoleOverride"]["agent"] },
 		...(input.reviewerAgent ? { reviewers: [{ harness: input.reviewerAgent }] } : {}),
+		...projectDefaultsConfig(defaults, input.reviewerAgent),
 		...(input.trackerIntake ? { trackerIntake: input.trackerIntake } : {}),
 	};
 }
@@ -370,10 +419,19 @@ function ShellLayout() {
 	const settingsPage = useSettingsPage();
 	// One string, so a session switch (same kind of route) does not re-render the shell
 	// while the router loads; useMatchRoute would on every location and status change.
-	const routeKind = useRouterState({ select: (state) => shellRouteKind((state.resolvedLocation ?? state.location).pathname) });
+	const newDesktopUi = useUiStore(newDesktopUiEnabled);
+	// Interface v2 reads the rendered matches, the ones the Outlet and useParams
+	// show, so the shell's frame changes in the same commit as the page inside it.
+	// The resolved location lands a commit later, which painted a session's tabs
+	// for a frame in the bare, no-top-bar frame of the page it came from.
+	const routeKind = useRouterState({
+		select: (state) =>
+			shellRouteKind(newDesktopUi ? (state.matches.at(-1)?.pathname ?? state.location.pathname) : (state.resolvedLocation ?? state.location).pathname),
+	});
 	const queryClient = useQueryClient();
-	const { client: cloudClient } = useCloudCp();
-	const { org: cloudOrg } = useCloudOrg();
+	const { client: cloudClient, ready: cloudReady } = useCloudCp();
+	const { org: cloudOrg, isLoading: cloudOrgLoading } = useCloudOrg();
+	const { loading: cloudGateLoading } = useCloudGate();
 	// The shell is on screen (even if only its startup loader), so a pending
 	// macOS update restart is done. Waiting for the workspace to load let a slow
 	// startup run past the update helper's budget and surface its window.
@@ -383,6 +441,7 @@ function ShellLayout() {
 	const workspaceQuery = useWorkspaceQuery();
 	const workspaces = workspaceQuery.data ?? [];
 	const { hosts: remoteHosts, listed: remoteHostsListed, settled: remoteHostsSettled, retryNow: retryRemoteHostsNow } = useRemoteHosts();
+	useHostUpdatePolling(remoteHosts);
 	const remoteHostIdsKey = remoteHosts.map((host) => host.hostId).join("\0");
 	const remoteHostIds = useMemo(() => remoteHostIdsKey ? remoteHostIdsKey.split("\0") : [], [remoteHostIdsKey]);
 	// What each host showed last stays only for the hosts still saved, and shows
@@ -439,7 +498,6 @@ function ShellLayout() {
 	const sidebarDragStripRef = useRef<HTMLDivElement>(null);
 	const centerPaneRef = useRef<HTMLDivElement>(null);
 	const prefersReducedMotion = useReducedMotion();
-	const themePreference = useUiStore((state) => state.themePreference);
 	const resolvedTheme = useUiStore((state) => state.resolvedTheme);
 	const themeStyle = useUiStore((state) => state.themeStyle);
 	const windowTranslucency = useUiStore((state) => state.windowTranslucency);
@@ -448,7 +506,13 @@ function ShellLayout() {
 	// While the full-window onboarding shows, the shell behind it takes no
 	// focus or clicks; Settings opened from it lifts that, as it steps aside.
 	const onboardingCoversShell = useUiStore((state) => state.firstRunOnboardingOpen && state.settingsModal?.scope !== "global");
-	const chatHibernationSyncRef = useRef<Promise<void>>(Promise.resolve());
+	// One chain per daemon setting Developer Mode drives: each request waits for
+	// its own previous one, so an older enable cannot finish after a disable.
+	const developerModeSyncRef = useRef<Record<"chatHibernation" | "limitHistory" | "devices", Promise<void>>>({
+		chatHibernation: Promise.resolve(),
+		limitHistory: Promise.resolve(),
+		devices: Promise.resolve(),
+	});
 	const isSidebarOpen = useUiStore(sidebarIsVisible);
 	const toggleSidebar = useUiStore((state) => state.toggleSidebar);
 	const sidebarHasLayout = useUiStore(sidebarOccupiesLayout);
@@ -457,7 +521,6 @@ function ShellLayout() {
 	// sidebar first applies its saved width, so measure the sidebar instead
 	// (see the effect after `isStartupLoading`).
 	const [sidebarWidthPx, setSidebarWidthPx] = useState<number | null>(null);
-	const syncSystemTheme = useUiStore((state) => state.syncSystemTheme);
 	const requestNewTask = useUiStore((state) => state.requestNewTask);
 	const openProjectSettings = useUiStore((state) => state.openProjectSettings);
 	const requestCreateProjectFromPath = useUiStore((state) => state.requestCreateProjectFromPath);
@@ -469,6 +532,7 @@ function ShellLayout() {
 	// Body-level popout portals sit outside #root; they read the platform here.
 	useDocumentFlag("data-shell-windows", isWindows);
 	useDocumentFlag("data-shell-linux", isLinux);
+	useDocumentFlag("data-native-fullscreen", isFullScreen);
 	const windowZoomFactor = useWindowZoomFactor();
 	// Drag is on immediately for a normal windowed launch. After leaving fullscreen,
 	// wait for the pad/height transition so the growing strip cannot steal clicks.
@@ -528,7 +592,8 @@ function ShellLayout() {
 		return () => document.removeEventListener("click", handleModifierLinkClick);
 	}, []);
 	// Drop a folder anywhere in the app window to add it as a project, mirroring
-	// VS Code's "drop a folder to open it". A depth counter (not a relatedTarget
+	// VS Code's "drop a folder to open it". Drop files anywhere to attach them
+	// to the nearest chat composer. A depth counter (not a relatedTarget
 	// check) tracks dragenter/dragleave so the overlay doesn't flicker as the
 	// pointer crosses child-element boundaries. XtermTerminal's own drop handler
 	// only swallows (preventDefault/stopPropagation) a drop that is NOT a
@@ -542,6 +607,16 @@ function ShellLayout() {
 			const item = event.dataTransfer?.items?.[0];
 			return item?.webkitGetAsEntry?.()?.isDirectory ?? false;
 		};
+		// Files (not folders) dropped anywhere go to the nearest chat composer,
+		// unless something under the pointer (a terminal, a PR comment box, the
+		// composer itself) already claimed the drag with preventDefault.
+		let highlighted: ComposerDropTarget | undefined;
+		const highlight = (target: ComposerDropTarget | undefined) => {
+			if (highlighted === target) return;
+			highlighted?.setDragging(false);
+			highlighted = target;
+			target?.setDragging(true);
+		};
 		const handleDragEnter = (event: DragEvent) => {
 			if (!isFileDrag(event)) return;
 			event.preventDefault();
@@ -550,21 +625,38 @@ function ShellLayout() {
 		};
 		const handleDragOver = (event: DragEvent) => {
 			if (!isFileDrag(event)) return;
+			if (event.defaultPrevented) {
+				// Claimed below; a composer under the pointer highlights itself.
+				if (highlighted && !highlighted.element()?.contains(event.target as Node)) highlight(undefined);
+				else highlighted = undefined;
+			} else if (!firstEntryIsDirectory(event)) {
+				const target = composerDropTargetFor(event.target);
+				highlight(target?.accepts() ? target : undefined);
+			}
 			event.preventDefault();
 			if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
 		};
 		const handleDragLeave = (event: DragEvent) => {
 			if (!isFileDrag(event)) return;
 			dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
-			if (dragDepthRef.current === 0) setIsDragActive(false);
+			if (dragDepthRef.current === 0) {
+				setIsDragActive(false);
+				highlight(undefined);
+			}
 		};
 		const handleDrop = (event: DragEvent) => {
 			if (!isFileDrag(event)) return;
+			const claimed = event.defaultPrevented;
 			event.preventDefault();
 			dragDepthRef.current = 0;
 			setIsDragActive(false);
+			highlight(undefined);
+			if (claimed) return;
 			const item = event.dataTransfer?.items?.[0];
-			if (!item?.webkitGetAsEntry?.()?.isDirectory) return;
+			if (!item?.webkitGetAsEntry?.()?.isDirectory) {
+				composerDropTargetFor(event.target)?.attach(Array.from(event.dataTransfer?.files ?? []));
+				return;
+			}
 			const file = item.getAsFile();
 			if (!file) return;
 			// Must be synchronous, on the File taken directly from dataTransfer, in
@@ -922,7 +1014,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 					path: input.path,
 					asWorkspace: input.asWorkspace || undefined,
 					clonePreparationId: input.clonePreparationId,
-					config: createProjectConfig(input),
+					config: createProjectConfig(input, readProjectDefaults()),
 				},
 			}).catch((requestError: unknown) => {
 				reportFailure("REQUEST_FAILED");
@@ -1021,7 +1113,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				body: {
 					remoteUrl: input.remoteUrl,
 					destinationParent: input.destinationParent,
-					config: createProjectConfig(input),
+					config: createProjectConfig(input, readProjectDefaults()),
 				},
 			}).catch((requestError: unknown) => {
 				// A clone the user cancelled is not a failure.
@@ -1072,7 +1164,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			path: input.path,
 			asWorkspace: input.asWorkspace || undefined,
 			clonePreparationId: input.clonePreparationId,
-			config: createProjectConfig(input),
+			config: createProjectConfig(input, remoteProjectDefaults(readProjectDefaults())),
 		} });
 		let projectId = error ? undefined : data?.project.id;
 		if (input.clonePreparationId && apiErrorCode(error) === "PATH_ALREADY_REGISTERED") {
@@ -1222,31 +1314,35 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	}, [themeStyle]);
 
 	// The renderer owns Developer Mode; the daemon must know its value before
-	// either the view-close path or the idle sweep can hibernate a provider.
+	// either the view-close path or the idle sweep can hibernate a provider,
+	// and devices (a Developer mode preview) stay off in the daemon until it does.
+	// Each setting syncs and retries on its own: one failing request must not
+	// leave another, such as devices, stuck at its old value.
 	useEffect(() => {
 		if (usesPreviewWorkspaceData || daemonStatus.state !== "ready" || !daemonStatus.port) return;
 		let cancelled = false;
-		let retry: ReturnType<typeof setTimeout> | undefined;
-		const sync = () => {
-			// Serialize toggles so an older enable request cannot finish after disable.
-			chatHibernationSyncRef.current = chatHibernationSyncRef.current.then(async () => {
+		const retries = new Set<ReturnType<typeof setTimeout>>();
+		const chains = developerModeSyncRef.current;
+		const sync = (key: keyof typeof chains, send: () => Promise<{ error?: unknown }>) => {
+			chains[key] = chains[key].then(async () => {
 				if (cancelled) return;
-				const { error } = await apiClient.PATCH("/api/v1/settings/chat-hibernation", {
-					body: { enabled: developerMode },
-				});
+				const { error } = await send();
 				if (error) throw error;
-				const { error: limitHistoryError } = await apiClient.PUT("/api/v1/usage/limit-history", {
-					body: { enabled: developerMode },
-				});
-				if (limitHistoryError) throw limitHistoryError;
 			}).catch(() => {
-				if (!cancelled) retry = setTimeout(sync, 5_000);
+				if (cancelled) return;
+				const retry = setTimeout(() => {
+					retries.delete(retry);
+					sync(key, send);
+				}, 5_000);
+				retries.add(retry);
 			});
 		};
-		sync();
+		sync("chatHibernation", () => apiClient.PATCH("/api/v1/settings/chat-hibernation", { body: { enabled: developerMode } }));
+		sync("limitHistory", () => apiClient.PUT("/api/v1/usage/limit-history", { body: { enabled: developerMode } }));
+		sync("devices", () => apiClient.PUT("/api/v1/devices/availability", { body: { enabled: developerMode } }));
 		return () => {
 			cancelled = true;
-			clearTimeout(retry);
+			for (const retry of retries) clearTimeout(retry);
 		};
 	}, [daemonStatus.pid, daemonStatus.port, daemonStatus.state, developerMode]);
 
@@ -1333,22 +1429,16 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			if (color) void aoBridge.theme?.setWindowBackground(color);
 		});
 		return () => cancelAnimationFrame(frame);
-	}, [resolvedTheme, themeStyle, windowTranslucent]);
+	}, [resolvedTheme, themeStyle, windowTranslucent, newDesktopUi]);
 	useEffect(() => {
 		if (!isMac) return;
 		applyWindowTranslucency(windowTranslucent);
 	}, [windowTranslucent]);
-
-	// Follow OS appearance while the user keeps Theme on System — updates
-	// resolvedTheme (and thus React consumers) without writing light/dark to storage.
 	useEffect(() => {
-		if (themePreference !== "system") return;
+		applyNewDesktopUi(newDesktopUi);
+	}, [newDesktopUi]);
 
-		const mediaQuery = window.matchMedia("(prefers-color-scheme: light)");
-		const handleChange = () => syncSystemTheme();
-		mediaQuery.addEventListener("change", handleChange);
-		return () => mediaQuery.removeEventListener("change", handleChange);
-	}, [themePreference, syncSystemTheme]);
+	useFollowSystemTheme();
 
 	// These arrive from the main process (see main/app-shortcuts.ts) so they also
 	// fire while xterm or a native Browser view holds focus.
@@ -1418,6 +1508,12 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	useEffect(
 		() =>
 			aoBridge.app.onQuitConfirmRequest(({ keepsRunning }) => {
+				// Edited Cloud files ask Save, Discard or Cancel in place of "Quit AO?".
+				const unsavedFiles = unsavedFileQuitGuard();
+				if (unsavedFiles) {
+					void unsavedFiles().then((proceed) => aoBridge.app.resolveQuitConfirm(proceed), () => aoBridge.app.resolveQuitConfirm(false));
+					return;
+				}
 				setQuitKeepsRunning(keepsRunning);
 				setIsQuitConfirmOpen(true);
 			}),
@@ -1476,10 +1572,11 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	// ao-app://billing (Stripe's return page) opens Upgrade only for a
 	// self-serve org; any other org has no plans and lands on general settings.
 	useEffect(
-		() => aoBridge.app.onOpenSettingsShortcut((section) =>
-			useUiStore.getState().openGlobalSettings(
-				section === "billing" && cachedCloudBillingMode(queryClient) === "self_serve" ? "billing" : undefined,
-			)),
+		() => aoBridge.app.onOpenSettingsShortcut((section) => {
+			const billing = section === "billing" && cachedCloudBillingMode(queryClient) === "self_serve";
+			if (billing) noteUpgradeSource("checkout_return");
+			useUiStore.getState().openGlobalSettings(billing ? "billing" : undefined);
+		}),
 		[queryClient],
 	);
 
@@ -1509,9 +1606,13 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			|| (remoteLoadedProjectHostIds.includes(hostId) && remoteLoadedSessionHostIds.includes(hostId))
 			|| remoteFailedHostIds.includes(hostId)));
 	const sessionDeepLinksReady = workspaceQuery.isSuccess && workspaceStartupState === "ready" && remoteWorkspaceLoadSettled;
+	const cloudLookupPending = cloudGateLoading || accountStatus === "loading" || cloudOrgLoading;
 	const pendingSessionDeepLinkRef = useRef<string | null>(null);
+	const sessionDeepLinkRequestRef = useRef(0);
 	const handleSessionDeepLink = useCallback(
 		(rawUrl: string) => {
+			const request = ++sessionDeepLinkRequestRef.current;
+			pendingSessionDeepLinkRef.current = null;
 			// Main hands over ao-app://sessions/… (ao:// links arrive in that form too).
 			const link = rawUrl.replace(/^ao(?:-app)?:\/\//i, "ao://");
 			const artifact = parseArtifactLink(link);
@@ -1522,48 +1623,61 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			// a local and a remote project can share an id, and the workspace
 			// supplies the hostId for the route and artifact requests.
 			const resolvedLocal = target ? resolveSessionLink(link, workspaces) : undefined;
-			const resolvedRemote = target ? resolveSessionLink(link, remoteWorkspaces) : undefined;
-			if (resolvedLocal && resolvedRemote) {
-				// Session ids are <project>-<n> per daemon, so a paired machine
-				// running the same repo can host a session with the same id. The
-				// URL carries no host, so honoring either side is a guess that
-				// can open the wrong session — refuse instead.
-				useUiStore.getState().showGlobalToast(t("deepLink.sessionAmbiguous"));
-				return;
-			}
+			const remoteHolders = target && !resolvedLocal
+				? remoteWorkspaces.flatMap((entry) => {
+					const session = entry.id === target.projectId ? entry.sessions.find((candidate) => candidate.id === target.sessionId) : undefined;
+					return session ? [{ entry, lastUsed: sessionLastMessageTimestamp(session) }] : [];
+				}).sort((a, b) => b.lastUsed - a.lastUsed)
+				: [];
+			const remoteWorkspace = remoteHolders[0]?.entry;
+			const resolvedRemote = remoteWorkspace ? resolveSessionLink(link, [remoteWorkspace]) : undefined;
 			const resolved = resolvedLocal ?? resolvedRemote;
 			const workspace = resolvedLocal
 				? workspaces.find((entry) => entry.id === resolvedLocal.projectId)
-				: resolvedRemote
-					// Hosts merge into one list and can share an id (standalone), so
-					// the workspace must be the one holding the resolved session.
-					? remoteWorkspaces.find((entry) => entry.id === resolvedRemote.projectId && entry.sessions.some((session) => session.id === resolvedRemote.sessionId))
-					: undefined;
+				: remoteWorkspace;
+			const open = (projectId: string, sessionId: string, isTerminated: boolean, hostId?: string) => {
+				// Same refusal as in-app ao:// links; a terminated session's
+				// artifact files are still served.
+				if (isTerminated && !artifact) {
+					useUiStore.getState().showGlobalToast(t("deepLink.sessionTerminated", { sessionId }));
+					return;
+				}
+				// Global settings hides the routed page; close it (its manual close path) so the session shows.
+				if (useUiStore.getState().settingsModal?.scope === "global") useUiStore.getState().closeSettings();
+				if (artifact) useUiStore.getState().requestWorkspaceFileOpen(sessionId, artifact.path, hostId, "artifact");
+				void navigate(sessionNavigateTarget(projectId, sessionId, hostId));
+			};
 			if (!resolved || !workspace) {
 				// A failed host query settles the gate with that host's projects
 				// holding empty session lists, so a miss on such a project is
 				// "could not load", not "does not exist" (CodeRabbit round 4).
 				const missOnFailedHost = target !== undefined && remoteFailedHostIds.some((hostId) =>
 					remoteWorkspacesRef.current.some((entry) => entry.hostId === hostId && entry.id === target.projectId));
-				useUiStore.getState().showGlobalToast(t(missOnFailedHost ? "deepLink.sessionHostUnavailable" : "deepLink.sessionNotFound"));
+				const showMiss = (unavailable: boolean) => useUiStore.getState().showGlobalToast(t(unavailable ? "deepLink.sessionHostUnavailable" : "deepLink.sessionNotFound"));
+				if (target && cloudLookupPending) {
+					pendingSessionDeepLinkRef.current = rawUrl;
+					return;
+				}
+				if (!target || !cloudReady) return showMiss(missOnFailedHost);
+				if (!cloudOrg) return showMiss(true);
+				void cloudClient.getSession(cloudOrg.id, target.sessionId).then(({ session }) => {
+					if (request !== sessionDeepLinkRequestRef.current) return;
+					if (session.projectId === target.projectId) open(session.projectId, session.id, session.isTerminated);
+					else showMiss(missOnFailedHost);
+				}, (error: unknown) => {
+					if (request !== sessionDeepLinkRequestRef.current) return;
+					showMiss(missOnFailedHost || !(error instanceof CloudCpError && error.status === 404));
+				});
 				return;
 			}
-			// Same refusal as in-app ao:// links; a terminated session's
-			// artifact files are still served.
-			if (resolved.isTerminated && !artifact) {
-				useUiStore.getState().showGlobalToast(t("deepLink.sessionTerminated", { sessionId: resolved.sessionId }));
-				return;
-			}
-			// Global settings hides the routed page; close it (its manual close path) so the session shows.
-			if (useUiStore.getState().settingsModal?.scope === "global") useUiStore.getState().closeSettings();
-			if (artifact) useUiStore.getState().requestWorkspaceFileOpen(resolved.sessionId, artifact.path, workspace.hostId, "artifact");
-			void navigate(sessionNavigateTarget(resolved.projectId, resolved.sessionId, workspace.hostId));
+			open(resolved.projectId, resolved.sessionId, resolved.isTerminated, workspace.hostId);
 		},
-		[navigate, remoteFailedHostIds, t],
+		[cloudClient, cloudLookupPending, cloudOrg, cloudReady, navigate, remoteFailedHostIds, t],
 	);
 	useEffect(() => {
 		return aoBridge.app.onOpenSessionDeepLink((rawUrl) => {
 			if (!sessionDeepLinksReady) {
+				sessionDeepLinkRequestRef.current += 1;
 				pendingSessionDeepLinkRef.current = rawUrl;
 				return;
 			}
@@ -1658,7 +1772,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 							<span className="grid size-11 place-items-center rounded-xl bg-[var(--color-bg-import-chip)] text-[var(--color-text-import-muted)]">
 								<FolderPlus className="size-5" aria-hidden="true" />
 							</span>
-							<p className="text-[15px] font-semibold text-[var(--color-text-import-title)]">
+							<p className="text-subtitle font-semibold text-[var(--color-text-import-title)]">
 								{t("createProject.dropToAdd")}
 							</p>
 						</div>
@@ -1666,11 +1780,18 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				) : null}
 				<NewTaskNavigator />
 				<FirstRunOnboarding />
-				<GuidedTour />
+				<ProjectClickOrchestratorNotice />
+				<BotOnboarding />
+				<FirstTaskFunnel />
 				<ArchiveModalHost />
 				<GlobalToast />
-				<RestartToUpdateDialog />
+				{daemonStatus.state === "ready" ? <GlobalApprovalCard /> : null}
+				{onboardingCoversShell ? null : <RestartToUpdateDialog />}
 				<SessionImportDialog />
+				<MoveSessionDialog />
+				<CloudSuggestionsHost />
+				<LeaveShareDialog />
+				<UnfinishedMoves />
 				{quitConfirmDialog}
 				<KeyboardShortcutsDialog
 					open={isKeyboardShortcutsOpen}
@@ -1782,7 +1903,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 								// opaque fills are the two child layers below. The shell root goes
 								// transparent while a live native browser page shows, so the fills
 								// must stay opaque rather than reveal the darker native window.
-								"fixed top-0 left-0 z-chrome transition-[height] duration-200 ease-out motion-reduce:transition-none",
+								"fixed top-0 left-0 z-chrome transition-[height] duration-moderate ease-out motion-reduce:transition-none",
 								sidebarHasLayout ? "w-(--ao-sidebar-w,var(--size-sidebar-default))" : "w-titlebar-content-offset",
 								isFullScreen ? "pointer-events-none h-0" : sidebarHasLayout ? "h-traffic-light-clearance" : "h-mac-panel-header-bottom",
 							)}
@@ -1801,7 +1922,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 								// so a var fallback wider than the sidebar would cover the panel.
 								style={sidebarWidthPx ? { width: sidebarWidthPx } : undefined}
 								initial={false}
-								transition={prefersReducedMotion ? { duration: 0 } : SHELL_PANEL_SPRING}
+								transition={prefersReducedMotion ? { duration: 0 } : shellPanelTransition(newDesktopUi)}
 							/>
 						</div>
 					) : null}
@@ -1844,4 +1965,10 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			</AppBrowserLinkContext.Provider>
 		</ShellProvider>
 	);
+}
+
+/** Retries the last step of moves that failed after their session started elsewhere. */
+function UnfinishedMoves() {
+	useFinishUnfinishedMoves();
+	return null;
 }

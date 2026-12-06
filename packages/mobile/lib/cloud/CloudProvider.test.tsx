@@ -11,8 +11,11 @@ const fixtures = vi.hoisted(() => ({
 	register: undefined as unknown as Fn,
 	forgetDrafts: undefined as unknown as Fn,
 	forgetAccountState: undefined as unknown as Fn,
-	accountChanged: undefined as undefined | ((account: { id: string; email: string } | null) => void),
+	accountChanged: undefined as undefined | ((account: { id: string; email: string } | null, change?: { expired?: true }) => void),
+	accountState: { kind: "signed-in", account: { id: "u1", email: "u@example.com" } } as { kind: string; account?: { id: string; email: string } },
 	signOutOfAccount: undefined as unknown as Fn,
+	savedBoard: null as unknown,
+	saveBoard: undefined as unknown as Fn,
 }));
 
 vi.mock("react-native", () => ({ AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) } }));
@@ -21,8 +24,9 @@ vi.mock("expo/fetch", () => ({ fetch: () => undefined }));
 vi.mock("expo-router", () => ({ router: { push: () => undefined } }));
 vi.mock("../account", () => ({
 	getAccountAccessToken: async () => "token",
-	loadAccount: async () => ({ id: "u1", email: "u@example.com" }),
-	onAccountChange: (listener: (account: { id: string; email: string } | null) => void) => {
+	loadAccountState: async () => fixtures.accountState,
+	getAccountState: () => fixtures.accountState,
+	onAccountChange: (listener: (account: { id: string; email: string } | null, change?: { expired?: true }) => void) => {
 		fixtures.accountChanged = listener;
 		return () => {};
 	},
@@ -32,6 +36,10 @@ vi.mock("../account", () => ({
 vi.mock("../accountHosts", () => ({ clearAccountHosts: async () => {}, syncAccountHosts: async () => {} }));
 vi.mock("../appStatePoll", () => ({ shouldPoll: () => false }));
 vi.mock("./drafts", () => ({ forgetCloudDrafts: (...args: unknown[]) => fixtures.forgetDrafts(...args) }));
+vi.mock("./cloudBoard", () => ({
+	loadCloudBoard: async () => fixtures.savedBoard,
+	cloudBoardSaver: { schedule: (...args: unknown[]) => fixtures.saveBoard(...args), flush: async () => {} },
+}));
 vi.mock("../forgetLocalState", () => ({ forgetAccountState: (...args: unknown[]) => fixtures.forgetAccountState(...args) }));
 vi.mock("./push", () => ({
 	registerCloudPush: (...args: unknown[]) => fixtures.register(...args),
@@ -71,6 +79,9 @@ beforeEach(() => {
 	fixtures.forgetDrafts = vi.fn(async () => {});
 	fixtures.forgetAccountState = vi.fn(async () => {});
 	fixtures.signOutOfAccount = vi.fn(async () => {});
+	fixtures.savedBoard = null;
+	fixtures.saveBoard = vi.fn();
+	fixtures.accountState = { kind: "signed-in", account: { id: "u1", email: "u@example.com" } };
 	fixtures.client = {
 		getMe: vi.fn(async () => me("a")),
 		listProjects: vi.fn(async (orgId: string) => page([project(`${orgId}-p`, orgId)])),
@@ -88,6 +99,38 @@ afterEach(() => {
 });
 
 describe("CloudProvider", () => {
+	it("draws the account's saved board while sign-in is out, then the reads replace it", async () => {
+		fixtures.savedBoard = { account: "u1", savedAt: 1, me: me("a"), org: org("a"), projects: [project("saved-p", "a")], sessions: [{ id: "s0", projectId: "saved-p" }] };
+		let answerMe!: (value: CloudMe) => void;
+		fixtures.client.getMe.mockImplementationOnce(() => new Promise((resolve) => { answerMe = resolve; }));
+		await mount();
+		expect(latest).toMatchObject({ status: "connecting", org: { id: "a" }, projectsLoaded: true, projects: [{ id: "saved-p" }], sessions: [{ id: "s0" }] });
+		// Nothing is saved from the saved board itself.
+		expect(fixtures.saveBoard).not.toHaveBeenCalled();
+
+		await act(async () => { answerMe(me("a")); await flush(); });
+		expect(latest).toMatchObject({ status: "ready", projects: [{ id: "a-p" }], sessions: [] });
+		expect(fixtures.saveBoard).toHaveBeenLastCalledWith(expect.objectContaining({ account: "u1", org: org("a"), projects: [project("a-p", "a")], sessions: [] }));
+	});
+
+	it("drops a saved board of another organization once sign-in resolves", async () => {
+		fixtures.savedBoard = { account: "u1", savedAt: 1, me: me("old"), org: org("old"), projects: [project("old-p", "old")], sessions: [] };
+		let answerMe!: (value: CloudMe) => void;
+		fixtures.client.getMe.mockImplementationOnce(() => new Promise((resolve) => { answerMe = resolve; }));
+		await mount();
+		expect(latest?.org?.id).toBe("old");
+		await act(async () => { answerMe(me("a")); await flush(); });
+		expect(latest).toMatchObject({ org: { id: "a" }, projects: [{ id: "a-p" }] });
+	});
+
+	it("leaves the live workspace alone when the saved board is read after it", async () => {
+		let readBoard!: (value: unknown) => void;
+		fixtures.savedBoard = new Promise((resolve) => { readBoard = resolve; });
+		await mount();
+		await act(async () => { readBoard({ account: "u1", savedAt: 1, me: me("a"), org: org("a"), projects: [project("saved-p", "a")], sessions: [] }); await flush(); });
+		expect(latest?.projects).toEqual([project("a-p", "a")]);
+	});
+
 	it("drops the old organization's projects, and its loads still out, when it resolves to another", async () => {
 		await mount();
 		expect(latest).toMatchObject({ status: "ready", org: { id: "a" }, projects: [{ id: "a-p" }] });
@@ -282,6 +325,49 @@ describe("CloudProvider", () => {
 		expect(fixtures.signOutOfAccount).toHaveBeenCalledOnce();
 	});
 
+	// The wait for it is bounded, though: a registration that never ends (an
+	// FCM or Expo request nobody answers) must not keep Sign out spinning.
+	it("signs out even when a registration never ends", async () => {
+		fixtures.register.mockImplementation(() => new Promise(() => {}));
+		await mount();
+		vi.useFakeTimers();
+		try {
+			let done = false;
+			void latest!.signOut().then(() => { done = true; });
+			await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+			expect(done).toBe(true);
+			expect(fixtures.unregister).toHaveBeenCalledOnce();
+			expect(fixtures.signOutOfAccount).toHaveBeenCalledOnce();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	// Once a registration is on its way to the control plane, the DELETE must
+	// not overtake it, however long it takes: the wait ends only at its answer.
+	it("waits for a registration already sent before removing it, past the cap", async () => {
+		const order: string[] = [];
+		fixtures.register.mockImplementation((_client: unknown, options: { sending?: () => void }) => new Promise((resolve) => {
+			options.sending?.();
+			setTimeout(() => { order.push("registered"); resolve({ ok: true }); }, 8_000);
+		}));
+		fixtures.unregister.mockImplementation(async () => { order.push("removed"); return true; });
+		vi.useFakeTimers();
+		try {
+			await mount();
+			let done = false;
+			void latest!.signOut().then(() => { done = true; });
+			await act(async () => { await vi.advanceTimersByTimeAsync(6_000); });
+			expect(order).toEqual([]);
+			expect(done).toBe(false);
+			await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
+			expect(order).toEqual(["registered", "removed"]);
+			expect(done).toBe(true);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	// Unsent Cloud drafts outlive a restart, but not the account that wrote them.
 	it("forgets Cloud drafts when the account signs out or changes, not when the app opens", async () => {
 		await mount();
@@ -295,6 +381,55 @@ describe("CloudProvider", () => {
 		await act(async () => { fixtures.accountChanged?.(null); await flush(); });
 		expect(fixtures.forgetDrafts).toHaveBeenCalledTimes(2);
 		expect(fixtures.forgetAccountState).toHaveBeenLastCalledWith("u2");
+	});
+
+	// No token, so the registration can't be removed: signing out would leave
+	// the account's notifications coming. The person decides, knowing that.
+	it("asks before signing an expired session out with its notifications still on", async () => {
+		await mount();
+		fixtures.accountState = { kind: "expired", account: { id: "u1", email: "u@example.com" } };
+		await act(async () => { await expect(latest!.signOut()).rejects.toMatchObject({ name: "CloudPushRemovalError", expired: true }); });
+		expect(fixtures.unregister).not.toHaveBeenCalled();
+		expect(fixtures.signOutOfAccount).not.toHaveBeenCalled();
+		await act(async () => { await latest!.signOut({ keepPush: true }); });
+		expect(fixtures.unregister).not.toHaveBeenCalled();
+		expect(fixtures.signOutOfAccount).toHaveBeenCalledOnce();
+	});
+
+
+	// The removal's own token refresh can find the session ended: that is the
+	// same expired session, and the person is asked the same way.
+	it("says the session expired when it ends during the removal", async () => {
+		await mount();
+		fixtures.unregister.mockImplementation(async () => {
+			fixtures.accountState = { kind: "expired", account: { id: "u1", email: "u@example.com" } };
+			return false;
+		});
+		await act(async () => { await expect(latest!.signOut()).rejects.toMatchObject({ name: "CloudPushRemovalError", expired: true }); });
+		expect(fixtures.signOutOfAccount).not.toHaveBeenCalled();
+	});
+
+	// WorkOS ending the session is not the person leaving: their drafts wait
+	// for them to sign in again, and go only if someone else signs in instead.
+	it("keeps Cloud drafts through an expired session, for the same person only", async () => {
+		await mount();
+		await act(async () => { fixtures.accountChanged?.(null, { expired: true }); await flush(); });
+		expect(latest?.status).toBe("signed-out");
+		expect(fixtures.forgetDrafts).not.toHaveBeenCalled();
+		await act(async () => { fixtures.accountChanged?.({ id: "u1", email: "u@example.com" }); await flush(); });
+		expect(fixtures.forgetDrafts).not.toHaveBeenCalled();
+		await act(async () => { fixtures.accountChanged?.(null, { expired: true }); await flush(); });
+		await act(async () => { fixtures.accountChanged?.({ id: "u2", email: "v@example.com" }); await flush(); });
+		expect(fixtures.forgetDrafts).toHaveBeenCalledOnce();
+		expect(fixtures.forgetAccountState).toHaveBeenLastCalledWith("u1");
+	});
+
+	it("remembers whose session expired across a restart", async () => {
+		fixtures.accountState = { kind: "expired", account: { id: "u1", email: "u@example.com" } };
+		await mount();
+		expect(latest?.status).toBe("signed-out");
+		await act(async () => { fixtures.accountChanged?.({ id: "u2", email: "v@example.com" }); await flush(); });
+		expect(fixtures.forgetAccountState).toHaveBeenLastCalledWith("u1");
 	});
 
 	// The clearing runs in the background: the next account's Cloud screens,

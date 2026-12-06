@@ -86,7 +86,7 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					launch: async () => ({ ok: true }),
 				},
 					dictation: {
-						start: async () => undefined,
+						start: async () => true,
 						stop: async () => undefined,
 						cancel: async () => undefined,
 						onEvent: unsubscribe,
@@ -127,6 +127,7 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					onPreviousTabShortcut: unsubscribe,
 					onNextTabShortcut: unsubscribe,
 					onShortcut: unsubscribe,
+					onShortcutPressed: unsubscribe,
 					reportSessionsShown: () => undefined,
 					setMenuAvailability: () => undefined,
 					onMenuAction: unsubscribe,
@@ -146,6 +147,10 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					setEngaged: () => undefined,
 					onShortcut: () => () => undefined,
 				},
+				artifactEscape: {
+					setArmed: () => undefined,
+					onEscape: () => () => undefined,
+				},
 				window: {
 					getZoomFactor: async () => 1,
 					onZoomFactor: () => () => undefined,
@@ -160,6 +165,7 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					persistTerminal: async () => undefined,
 					setWindowBackground: async () => undefined,
 					setWindowTranslucent: async () => undefined,
+					setInterfaceV2: async () => undefined,
 				},
 				menu: { action: async () => undefined, notifyShellFocus: () => undefined },
 				clipboard: {
@@ -348,6 +354,11 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 						activeTabId: "t1",
 						tabs: [{ id: "t1", url: "", title: "", active: true }],
 					}),
+					muteTab: async ({ viewId }: { viewId: string; tabId: string; muted: boolean }) => ({
+						viewId,
+						activeTabId: "t1",
+						tabs: [{ id: "t1", url: "", title: "", active: true }],
+					}),
 					openTab: async ({ viewId }: { viewId: string; url?: string }) => ({
 						viewId,
 						activeTabId: "t1",
@@ -393,6 +404,15 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					onProfileSwitchFailed: unsubscribe,
 					onPageFocus: unsubscribe,
 				},
+				vault: {
+					list: async () => ({ available: false, items: [] }),
+					save: async () => {
+						throw new Error("Saved passwords need the desktop app");
+					},
+					delete: async () => undefined,
+					audit: async () => [],
+					reset: async () => undefined,
+				},
 				browserProfiles: {
 					list: async () => ({ profiles: [], defaultProfileId: null }),
 					create: async (name: string) => {
@@ -411,6 +431,10 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					import: async () => ({ sourceName: "", entries: [] }),
 					onImportProgress: () => () => undefined,
 				},
+				attention: {
+					get: async () => false,
+					onChange: () => () => undefined,
+				},
 				notifications: {
 					show: async () => undefined,
 					setBadge: async (_count: number) => undefined,
@@ -418,6 +442,7 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					onClick: unsubscribe,
 					onPlaySound: unsubscribe,
 					reportSoundFailure: () => undefined,
+					keepAlertingInBackground: async () => undefined,
 				},
 				tray: {
 					setAttentionState: () => undefined,
@@ -499,6 +524,15 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					resolvePreviewUrl: async (_hostId: string, _sessionId: string, viewedUrl: string) => viewedUrl,
 					agentBrowserUrl: async () => "",
 					externalUrl: async (_hostId: string, url: string) => url,
+					loopbackReach: async () => false,
+					hostUpdate: async () => null,
+					checkHostUpdate: async (url: string) => {
+						throw new Error(`No fake remote for ${url}`);
+					},
+					setComputerUseTarget: async () => undefined,
+					startHostUpdate: async (url: string) => {
+						throw new Error(`No fake remote for ${url}`);
+					},
 				},
 				cloud: {
 					getSession: async () => null,
@@ -522,6 +556,10 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 						throw new Error("local auth is unavailable in e2e");
 					},
 					onSessionChanged: unsubscribe,
+				},
+				// A calm computer: on AC power with memory to spare, so no cloud suggestion shows unless a spec asks.
+				systemLoad: {
+					read: async () => ({ memory: { usedPct: 40, source: "free" as const }, onBattery: false, readAt: Date.now() }),
 				},
 				cloudCp: {
 					request: async () => ({ status: 401, headers: {}, body: "" }),
@@ -621,6 +659,8 @@ export type FakeAgentController = {
 	setSnapshotFailures: (count: number) => void;
 	snapshotCallCount: () => number;
 	notify: (n: { id: string; type: string; title: string; body?: string; sessionId?: string }) => void;
+	/** Pushes the CDC frame a conversation write sends, so an open chat reads its tail. */
+	emitConversationEvent: (sessionId: string, conversationId: string) => void;
 };
 
 /** The current (or last) CDC gap replay: `remaining` frames are still queued,
@@ -1099,6 +1139,16 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					});
 					emit("/api/v1/notifications/stream", "notification_created", payload);
 				},
+				emitConversationEvent: (sessionId, conversationId) => {
+					emit("/api/v1/events", "session_updated", JSON.stringify({
+						seq: (state.cdcSeq += 1),
+						projectId,
+						sessionId,
+						type: "session_updated",
+						payload: { id: sessionId, conversationId },
+						createdAt: new Date().toISOString(),
+					}));
+				},
 			};
 			(window as unknown as { __aoFakeAgent: unknown }).__aoFakeAgent = controller;
 
@@ -1122,7 +1172,7 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					launch: async () => ({ ok: true }),
 				},
 					dictation: {
-						start: async () => undefined,
+						start: async () => true,
 						stop: async () => undefined,
 						cancel: async () => undefined,
 						onEvent: unsubscribe,
@@ -1163,6 +1213,7 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					onPreviousTabShortcut: unsubscribe,
 					onNextTabShortcut: unsubscribe,
 					onShortcut: unsubscribe,
+					onShortcutPressed: unsubscribe,
 					reportSessionsShown: () => undefined,
 					setMenuAvailability: () => undefined,
 					onMenuAction: unsubscribe,
@@ -1182,6 +1233,10 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					setEngaged: () => undefined,
 					onShortcut: () => () => undefined,
 				},
+				artifactEscape: {
+					setArmed: () => undefined,
+					onEscape: () => () => undefined,
+				},
 				window: {
 					getZoomFactor: async () => 1,
 					onZoomFactor: () => () => undefined,
@@ -1196,6 +1251,7 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					persistTerminal: async () => undefined,
 					setWindowBackground: async () => undefined,
 					setWindowTranslucent: async () => undefined,
+					setInterfaceV2: async () => undefined,
 				},
 				menu: { action: async () => undefined, notifyShellFocus: () => undefined },
 				clipboard: { writeText: async () => undefined, readText: async () => "", writeImage: async () => undefined },
@@ -1381,6 +1437,11 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 						activeTabId: "t1",
 						tabs: [{ id: "t1", url: "", title: "", active: true }],
 					}),
+					muteTab: async ({ viewId }: { viewId: string; tabId: string; muted: boolean }) => ({
+						viewId,
+						activeTabId: "t1",
+						tabs: [{ id: "t1", url: "", title: "", active: true }],
+					}),
 					openTab: async ({ viewId }: { viewId: string; url?: string }) => ({
 						viewId,
 						activeTabId: "t1",
@@ -1426,6 +1487,15 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					onProfileSwitchFailed: unsubscribe,
 					onPageFocus: unsubscribe,
 				},
+				vault: {
+					list: async () => ({ available: false, items: [] }),
+					save: async () => {
+						throw new Error("Saved passwords need the desktop app");
+					},
+					delete: async () => undefined,
+					audit: async () => [],
+					reset: async () => undefined,
+				},
 				browserProfiles: {
 					list: async () => ({ profiles: [], defaultProfileId: null }),
 					create: async (name: string) => {
@@ -1444,6 +1514,10 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					import: async () => ({ sourceName: "", entries: [] }),
 					onImportProgress: () => () => undefined,
 				},
+				attention: {
+					get: async () => false,
+					onChange: () => () => undefined,
+				},
 				notifications: {
 					show: async () => undefined,
 					setBadge: async (_count: number) => undefined,
@@ -1451,6 +1525,7 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					onClick: unsubscribe,
 					onPlaySound: unsubscribe,
 					reportSoundFailure: () => undefined,
+					keepAlertingInBackground: async () => undefined,
 				},
 				tray: { setAttentionState: () => undefined, onOpenSession: unsubscribe },
 				appState: { getMigration: async () => ({ status: "completed" }), setMigration: async () => undefined, getExperimentCohort: async () => null, claimFirstRunExperimentExposure: async () => false, getFirstRunProjectPrompt: async () => "seen", markFirstRunProjectPromptSeen: async () => undefined },
@@ -1519,6 +1594,15 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					resolvePreviewUrl: async (_hostId: string, _sessionId: string, viewedUrl: string) => viewedUrl,
 					agentBrowserUrl: async () => "",
 					externalUrl: async (_hostId: string, url: string) => url,
+					loopbackReach: async () => false,
+					hostUpdate: async () => null,
+					checkHostUpdate: async (url: string) => {
+						throw new Error(`No fake remote for ${url}`);
+					},
+					setComputerUseTarget: async () => undefined,
+					startHostUpdate: async (url: string) => {
+						throw new Error(`No fake remote for ${url}`);
+					},
 				},
 				cloud: {
 					getSession: async () => null,
@@ -1542,6 +1626,10 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 						throw new Error("local auth is unavailable in e2e");
 					},
 					onSessionChanged: unsubscribe,
+				},
+				// A calm computer: on AC power with memory to spare, so no cloud suggestion shows unless a spec asks.
+				systemLoad: {
+					read: async () => ({ memory: { usedPct: 40, source: "free" as const }, onBattery: false, readAt: Date.now() }),
 				},
 				cloudCp: {
 					request: async () => ({ status: 401, headers: {}, body: "" }),

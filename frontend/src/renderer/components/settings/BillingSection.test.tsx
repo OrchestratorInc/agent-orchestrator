@@ -105,6 +105,29 @@ describe("BillingSection", () => {
 		expect(mocks.client.createBillingCheckout).toHaveBeenCalledWith("org-1", "starter");
 	});
 
+	it("lists the free minutes on Free while the free hour lasts, and No cloud agents once it is used", async () => {
+		const freeCloud = { enabled: true, eligible: true, minutesTotal: 60, minutesUsed: 19, minutesLeft: 41, exhausted: false, idlePauseMinutes: 5 };
+		mocks.client.getBilling.mockResolvedValue({ enabled: true, exempt: false, plan: "free", entitled: false, plans, freeCloud });
+		const view = render(
+			<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+				<BillingSection />
+			</QueryClientProvider>,
+		);
+		const free = await findCard("free");
+		expect(within(free).getByText("41 free minutes in Orchestrator Cloud, no card")).toBeInTheDocument();
+		expect(within(free).queryByText("No cloud agents")).not.toBeInTheDocument();
+		view.unmount();
+
+		mocks.client.getBilling.mockResolvedValue({
+			enabled: true, exempt: false, plan: "free", entitled: false, plans,
+			freeCloud: { ...freeCloud, eligible: false, exhausted: true, minutesUsed: 60, minutesLeft: 0 },
+		});
+		renderSection();
+		const used = await findCard("free");
+		expect(within(used).getByText("No cloud agents")).toBeInTheDocument();
+		expect(within(used).queryByText(/free minutes in Orchestrator Cloud/)).not.toBeInTheDocument();
+	});
+
 	it("offers the free trial on the plan the control plane marks, and Checkout starts it", async () => {
 		const trialPlans = [{ ...plans[0], trialDays: 7 }, plans[1]];
 		mocks.client.getBilling.mockResolvedValue({ enabled: true, exempt: false, plan: "free", entitled: false, plans: trialPlans });

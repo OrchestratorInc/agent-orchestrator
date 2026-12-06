@@ -6,8 +6,10 @@ import { Alert, Keyboard, Platform, StyleSheet, View, type LayoutChangeEvent } f
 import { KeyboardGestureArea } from "react-native-keyboard-controller";
 import { useSharedValue } from "react-native-reanimated";
 import { mobileReachablePreviewURL, restoreSession, resumeSessionAgent, type DashboardSession, type OrchestratorLink } from "../api";
+import { canRestore } from "../sessionStatus";
 import { haptics } from "../haptics";
 import { openGitHub } from "../openGitHub";
+import { LocalSessionApprovals } from "../approvals/LocalSessionApprovals";
 import { InlineBanner, type InlineBannerProps } from "../InlineBanner";
 import { pendingSwitchFor, requestedSwitchModel, type PendingAgentSwitch } from "../agentSwitch";
 import { useAgentSwitchMenu } from "./useAgentSwitchMenu";
@@ -29,7 +31,8 @@ import { headerBackOptions } from "../headerBack";
 import { HeaderPill, HeaderPillButton, pillBackOptions } from "../headerPill";
 import { stackScreenOptions, SYSTEM_GLASS_HEADER } from "../stackScreenOptions";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
-import { getWorkspacePaths, openSessionShell, forkSession, getForkOptions, resolveWorkspacePath, type ForkOptions } from "./api";
+import { getWorkspacePaths, openSessionShell, forkSession, resolveWorkspacePath } from "./api";
+import { useForkOptions } from "./useForkOptions";
 import { requestDockModel } from "./requestDockModel";
 import type { ResponseQuoteRequest } from "./responseQuotes";
 import { ChatComposer } from "./ChatComposer";
@@ -42,7 +45,9 @@ import { KeyboardFollower } from "./KeyboardFollower";
 import { KeyboardMotionScope } from "./keyboardMotion";
 import { ChatLinkProvider } from "./ChatMarkdown";
 import { ChatTimeline } from "./ChatTimeline";
+import { composerOpening } from "./composerOpening";
 import { useFlag } from "./flag";
+import { useComposerPadding } from "./useComposerPadding";
 import { McpServerNotice } from "./McpServerNotice";
 import { ProviderSwitchLine } from "./ProviderSwitchMarker";
 import { useChatKeyboard } from "./useChatKeyboard";
@@ -55,7 +60,7 @@ import { controllerStoppedBanner, errorBanner, mcpNoticeKey, reauthBanner, rolle
 import { contextReadout } from "./conversationChrome";
 import { conversationActionError, conversationActionUnsupported } from "./conversationErrors";
 import { providerCatalogLive, turnOptionsLoadFor } from "./turnOptionsCatalog";
-import { activeTurn, brokenMcpServers, can, sendWaitsInQueue, type ChatExcerpt, type ChatImage, type ChatResource, type ConversationSnapshot } from "./types";
+import { activeTurn, brokenMcpServers, can, queueHeldByFailure, sendWaitsInQueue, type ChatExcerpt, type ChatImage, type ChatResource, type ConversationSnapshot } from "./types";
 import { clientMessageId, useMobileConversation } from "./useConversation";
 import { useLastVerifiedConfig } from "../useLastVerifiedConfig";
 import { SessionStartupStatus } from "./SessionStartup";
@@ -66,12 +71,16 @@ import { startSerialPoll } from "../session/serialPoll";
 import { STARTUP_POLL_MS } from "../session/startupPoll";
 import { useStartupSession } from "../session/useStartupSession";
 import { useSessionPreview } from "../session/useSessionPreview";
+import { useSessionDevice } from "../useSessionDevice";
+import { useSessionContentShown } from "../telemetry/useSessionSurface";
 import { toolbarIcon } from "../toolbarIcon";
 import { useChatViewLease } from "./useChatViewLease";
 import { ScreenActiveContext } from "../screenActivity";
 import { useOpenPage } from "../pageNavigation";
 import { usePRSummaries } from "../usePRSummaries";
-import { reviewRouteForPR, reviewRouteForSession, sessionPRReadyForReview } from "../reviewView";
+import { reviewRouteForPR } from "../reviewView";
+import { pullRequestMenuAction } from "../sessionPullRequests";
+import { useSessionPullRequests } from "../useSessionPullRequests";
 import { space } from "../tokens";
 import { Button, EmptyState } from "../ui";
 import { backOr } from "../backNavigation";
@@ -89,6 +98,8 @@ import { useChangeSummary } from "../files/useChangeSummary";
 import { sessionLink } from "./automationMessages";
 import { readSession } from "./sessionLookup";
 import { rememberChatSkills } from "./rememberedSkills";
+import { orchestratorEmptyHeading, orchestratorIdlePlaceholder } from "./orchestratorChatCopy";
+import { failedSendBanner } from "./pendingSend";
 
 type MobileChatSession = DashboardSession | OrchestratorLink;
 
@@ -100,6 +111,13 @@ const COMPOSER_SETTLE_MS = 120;
 
 /** How long a returned send's early copy is drawn while the conversation does not show it under its key. */
 const OPTIMISTIC_SETTLED_MS = 10_000;
+
+/**
+ * What Resume sends with the agent picked after a usage limit (desktop's text). The request
+ * that hit the limit is not in it: the daemon puts it in the switch's handoff note, under
+ * "Unfinished request", for the turn the switch names (`resumeTurnId`).
+ */
+const RESUME_ON_PICKED_AGENT_PROMPT = "The previous agent hit its usage limit before it could answer. Carry on with the unfinished request from your handoff note.";
 
 async function dismissKeyboardBeforeSheet(keyboardVisible: boolean): Promise<void> {
 	Keyboard.dismiss();
@@ -196,30 +214,41 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// The composer springs open and closed, and its height changes every frame
 	// of that. The timeline takes the height once it settles, rather than
 	// re-rendering the conversation for each frame.
-	const composerSettle = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-	useEffect(() => () => clearTimeout(composerSettle.current), []);
 	// The conversation is padded for the pill fully open and one line tall;
 	// the pill opening and lines typed move it on the UI thread instead
 	// (ChatTimeline's `composerGrowth`), so neither waits on React.
 	const composerDeficit = useSharedValue(0);
 	const composerFieldGrowth = useSharedValue(0);
+	// Whether the composer has worked out `composerDeficit` (ChatComposer's `openDeficitMeasured`).
+	const composerMeasured = useSharedValue(false);
 	// The composer's height as drawn, lines typed and all: where a drag down the
 	// conversation takes hold of the keyboard (`dragOffset`).
 	const [composerDrawnHeight, setComposerDrawnHeight] = useState(0);
+	const [composerOpens] = useState(() => composerOpening("chat"));
+	// Whether the composer is a request card, read where it lays out (above the card's own state).
+	const composerIsCard = useRef(false);
+	const settleComposer = useComposerPadding(composerDeficit, composerFieldGrowth, composerMeasured, COMPOSER_SETTLE_MS, (padding, drawn, measured) => {
+		setComposerHeight(padding);
+		setComposerDrawnHeight(drawn);
+		// Settled before the composer worked out its pill, the padding is short: not one to open with later.
+		if (measured) composerOpens.settledAt(padding);
+	});
 	const measureComposer = useCallback((event: LayoutChangeEvent) => {
 		const height = event.nativeEvent.layout.height;
-		clearTimeout(composerSettle.current);
-		composerSettle.current = setTimeout(() => {
-			setComposerHeight(Math.round(height + composerDeficit.value - composerFieldGrowth.value));
-			setComposerDrawnHeight(Math.round(height));
-		}, COMPOSER_SETTLE_MS);
-	}, [composerDeficit, composerFieldGrowth]);
+		const known = composerOpens.laidOut(height, composerIsCard.current);
+		if (known !== undefined) setComposerHeight(known);
+		settleComposer(event);
+	}, [composerOpens, settleComposer]);
 	const keyboardVisible = chatKeyboard.keyboardVisible;
 	// A drag down the conversation that reaches the composer pulls the keyboard
 	// down with the finger; a scroll above it leaves the keyboard open.
 	const dragOffset = keyboardDragOffset(composerDrawnHeight, chatKeyboard.restingInset);
 	const turnOptionsRequestedFor = useRef<string | undefined>(undefined);
 	const terminated = "projectName" in session ? Boolean(session.isTerminal) : Boolean(session.isTerminated);
+	// A worker whose spawn failed before it had a workspace is refused on every restore.
+	const restorable = "projectName" in session || canRestore(session);
+	// Retry, Restore and Shell all need a session the daemon can bring back.
+	const recoverable = !terminated || restorable;
 	const failedStart = "projectName" in session || session.provisionState !== "failed"
 		? undefined
 		: session.provisionError || "The session did not finish starting.";
@@ -256,11 +285,15 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 		if (config && pendingHarness) void prewarmChatAgent(config, pendingHarness).catch(() => {});
 	}, [config, pendingHarness]);
 	const agentBusy = sendWaitsInQueue(conversation.snapshot);
-	const otherAgents = useMemo(
-		() => (agentSwitchMenu ? { ...agentSwitchMenu, pending: pendingSwitch, disabled: agentBusy, onPick: setChosenSwitch } : undefined),
-		[agentBusy, agentSwitchMenu, pendingSwitch],
-	);
 	const agentSwitchSending = conversation.pendingSends.some((item) => item.state === "sending" && Boolean(item.providerSwitch));
+	// A failed turn (a usage limit, an outage) holding queued messages is not the
+	// agent working: the user needs to move off the agent that failed, as on
+	// desktop. A switch already on its way holds the picker until it lands.
+	const switchBlocked = (agentBusy && !queueHeldByFailure(conversation.snapshot)) || agentSwitchSending;
+	const otherAgents = useMemo(
+		() => (agentSwitchMenu ? { ...agentSwitchMenu, pending: pendingSwitch, disabled: switchBlocked, onPick: setChosenSwitch } : undefined),
+		[agentSwitchMenu, pendingSwitch, switchBlocked],
+	);
 	const sendConversation = conversation.send;
 	// The send under way, for the timeline to show its message and bring it up
 	// (ChatTimeline's `sendAnchor`). A plain message or steer shows the moment it
@@ -280,7 +313,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// just before calling `send` or `steer` (ChatComposer's `onSendStart`).
 	const sendClosesKeyboard = useRef(false);
 	const noteSendStart = useCallback((closes: boolean) => { sendClosesKeyboard.current = closes; }, []);
-	const anchorSend = (kind: "send" | "steer", text?: string): SendAnchor | undefined => {
+	const anchorSend = (kind: "send" | "steer", text?: string, id?: string): SendAnchor | undefined => {
 		const current = latestSnapshot.current;
 		if (!current) return undefined;
 		const turnId = kind === "steer" ? activeTurn(current)?.id : undefined;
@@ -289,7 +322,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 		const shown = waiting && !resends ? undefined : text;
 		const closesKeyboard = sendClosesKeyboard.current;
 		sendClosesKeyboard.current = false;
-		const anchor = { conversationId: current.conversationId, after: newestSequence(current.items), at: Date.now(), kind, text: shown, turnId, clientMessageId: resends && waiting ? waiting.id : clientMessageId(), closesKeyboard };
+		const anchor = { conversationId: current.conversationId, after: newestSequence(current.items), at: Date.now(), kind, text: shown, turnId, clientMessageId: id ?? (resends && waiting ? waiting.id : clientMessageId()), closesKeyboard };
 		setSendAnchor(anchor);
 		return anchor;
 	};
@@ -305,15 +338,19 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	const dropAnchor = (anchor: SendAnchor | undefined) => {
 		if (anchor) setSendAnchor((shown) => shown?.at === anchor.at ? undefined : shown);
 	};
-	const send = useCallback(
-		async (text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[]) => {
+	// A send carries the picked agent as a switch. A Resume on that agent also names the
+	// usage-limited turn and keeps one id per attempt (`resume`).
+	const sendThroughPick = useCallback(
+		async (text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[], resume?: { turnId: string; id: string }) => {
 			const plain = !attachments?.length && !resources?.length && !excerpts?.length;
-			const anchor = anchorSend("send", plain && !agentBusy ? text : undefined);
+			const anchor = anchorSend("send", plain && !agentBusy ? text : undefined, resume?.id);
 			try {
 				const id = await sendConversation(
 					text, attachments, resources, excerpts,
-					pendingSwitch ? { targetHarness: pendingSwitch.harness, model: requestedSwitchModel(pendingSwitch.model) } : undefined,
-					anchor?.clientMessageId,
+					pendingSwitch
+						? { targetHarness: pendingSwitch.harness, model: requestedSwitchModel(pendingSwitch.model), ...(resume ? { resumeTurnId: resume.turnId } : {}) }
+						: undefined,
+					anchor?.clientMessageId ?? resume?.id,
 				);
 				settleAnchor(anchor, id);
 				return id;
@@ -324,6 +361,10 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 		},
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 		[agentBusy, pendingSwitch, sendConversation],
+	);
+	const send = useCallback(
+		(text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[]) => sendThroughPick(text, attachments, resources, excerpts),
+		[sendThroughPick],
 	);
 	const steerConversation = conversation.steer;
 	const steer = useCallback(async (text: string) => {
@@ -354,6 +395,8 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// stopping. Until then (`draining` lasts as long as the agent's turn) the
 	// conversation stays readable behind a banner, dismissed requests included.
 	const switchCardShown = mobileInterfaceTransitionStoppingSource(interfaceSwitch.transition) || handoff.pending;
+	// Opening the session is timed until its messages are drawn and not covered by the switch card.
+	useSessionContentShown(Boolean(conversation.snapshot) && !holdArrivingSnapshot && timelineMounted && !conversation.unavailable && !switchCardShown);
 	// The usage sheet follows the conversation while it is up: the numbers move
 	// with every turn.
 	const latestSnapshot = useRef<ConversationSnapshot | undefined>(conversation.snapshot);
@@ -467,26 +510,14 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 		rememberChatSkills(currentHostId ?? undefined, skillsHarness, session.projectId || undefined, conversation.skills);
 	}, [conversation.skills, currentHostId, session.projectId, skillsHarness]);
 	const headerState = conversation.snapshot?.controller.state;
-	// The PR ready for review, as a chip over the composer that opens it.
-	const reviewPromptPR = "projectName" in session ? undefined : sessionPRReadyForReview(session);
+	// Every PR the worker raised, as a chip over the composer: one opens its
+	// review, several open a list of them. An orchestrator has none.
+	const workerSession = "projectName" in session ? undefined : session;
+	const hasPullRequests = Boolean(workerSession && (workerSession.prs?.length || workerSession.pr));
+	// The ⋯ menu's "Pull requests" asks the composer for the list by bumping this.
+	const [pullRequestListRequest, setPullRequestListRequest] = useState(0);
 	// Session fork: offered when the daemon supports it.
-	const [forkOptions, setForkOptions] = useState<ForkOptions | null>(null);
-	const forkTurnCount = conversation.snapshot?.turns.length ?? 0;
-	const forkLatestState = conversation.snapshot?.turns.at(-1)?.state;
-	// Keyed on the connection, not the config object, which can be rebuilt on
-	// a render without anything changing; refetching then would never settle.
-	const forkConfigRef = useRef(config);
-	forkConfigRef.current = config;
-	const forkConnection = config ? `${config.secure ? "https" : "http"}://${config.host}:${config.httpPort}` : "";
-	useEffect(() => {
-		const cfg = forkConfigRef.current;
-		if (!cfg) return;
-		let live = true;
-		getForkOptions(cfg, session.id)
-			.then((options) => { if (live) setForkOptions(options); })
-			.catch(() => { if (live) setForkOptions(null); });
-		return () => { live = false; };
-	}, [forkConnection, session.id, forkTurnCount, forkLatestState]);
+	const forkOptions = useForkOptions(config, session.id, conversation.snapshot?.turns.length ?? 0, conversation.snapshot?.turns.at(-1)?.state);
 	const forkTurn = useCallback(async (turnId: string) => {
 		if (!config) return;
 		const fork = await forkSession(config, session.id, turnId, clientMessageId());
@@ -494,9 +525,9 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	}, [config, router, session.id, session.projectId]);
 	// Fetched only over the live connection; read through the last verified one
 	// too, so the card stays put while an app switch has the connection down.
-	const reviewSummaries = usePRSummaries(config && reviewPromptPR ? [{ config, sessionId: session.id }] : []);
+	const reviewSummaries = usePRSummaries(config && hasPullRequests ? [{ config, sessionId: session.id }] : []);
 	const summaryConfig = useLastVerifiedConfig(config, machine);
-	const reviewPromptSummary = summaryConfig && reviewPromptPR ? reviewSummaries.summaryFor(summaryConfig, session.id, reviewPromptPR.number) : undefined;
+	const pullRequests = useSessionPullRequests(workerSession, (number) => summaryConfig ? reviewSummaries.summaryFor(summaryConfig, session.id, number) : undefined, currentHostId);
 
 	// The blocking request. It takes the composer's place until it is answered.
 	// Computed here rather than at render because the back-swipe below is a hook
@@ -518,6 +549,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// composer, so nothing becomes unreachable.
 	const cardShowing = Boolean(request && !requestDismissed);
 	useLayoutEffect(() => {
+		composerIsCard.current = cardShowing;
 		navigation.setOptions({ gestureEnabled: !cardShowing });
 	}, [cardShowing, navigation]);
 	// Android's title pill leads with the way back (see `HeaderPill`).
@@ -677,8 +709,8 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	}, [agentConnecting, awaitingAgent, hasSnapshot, refreshConversation]);
 	const retryStart = useCallback(() => void resume(), [resume]);
 	const timelineStartup = useMemo<TimelineStartup | undefined>(
-		() => (startupView ? { view: startupView, visible: startupShown, onRetry: retryStart, retrying: resuming } : undefined),
-		[resuming, retryStart, startupShown, startupView],
+		() => (startupView ? { view: startupView, visible: startupShown, onRetry: recoverable ? retryStart : undefined, retrying: resuming } : undefined),
+		[recoverable, resuming, retryStart, startupShown, startupView],
 	);
 
 	// The daemon leaves agents stopped after a restart; opening the session here
@@ -746,6 +778,8 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	const menuArtifactCount = "projectName" in session ? undefined : deliverableArtifacts(session.artifacts ?? []).length;
 	const menuHasPullRequest = !("projectName" in session) && Boolean(session.prs?.length || session.pr);
 	const previewReady = useSessionPreview(config, session.id);
+	// Only a local worker can hold a simulator or emulator.
+	const menuDeviceName = useSessionDevice("projectName" in session ? undefined : config, session.id)?.device.name;
 	// Offered only where the agent can carry the conversation on in Terminal UI.
 	const menuCanSwitch = Boolean(interfaceSwitch.status?.supported);
 	const menuSwitching = interfaceSwitch.starting || switchingToTerminal;
@@ -763,18 +797,92 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	const accountPicker = useMemo(() => ({ options: agentAccountOptions(agentAccounts.accounts, agentAccounts.current), selected: agentAccounts.current ?? "" }), [agentAccounts.accounts, agentAccounts.current]);
 	const subscribeAccountPicker = useValueFeed(accountPicker);
 	const limitedTurnId = useMemo(() => conversation.snapshot ? usageLimitedTurn(conversation.snapshot)?.id : undefined, [conversation.snapshot]);
-	const { retryTurn, setTurnAutoResume } = conversation;
+	const { retryTurn, setTurnAutoResume, acknowledgeSend, retrySend, pendingSends } = conversation;
+	// With another agent picked, Resume moves the chat to it, as on desktop: a plain message
+	// sent with the switch, which names the limited turn so the daemon hands that request
+	// over in its note. Not a retry, which would replay it on the agent that hit the limit.
+	// One id serves the same unanswered Resume, so a second tap cannot send it twice.
+	const resumeIntent = useRef<{ key: string; turnId: string; id: string; deliveredId?: string }>(undefined);
+	const resumeConversationId = conversation.snapshot?.conversationId;
+	const resumeBranchId = conversation.snapshot?.activeBranchId;
+	// The limited turn keeps its Resume until the handed-over message starts; only then
+	// is the intent spent.
+	useEffect(() => {
+		if (resumeIntent.current && resumeIntent.current.turnId !== limitedTurnId) resumeIntent.current = undefined;
+	}, [limitedTurnId]);
+	// A delivered Resume whose retry record could not be dropped yet. It outlives the
+	// intent, since the record refuses the next message even once Resume is gone, and is
+	// tried again on each update until it goes.
+	const unacknowledgedResume = useRef<{ id: string; inFlight?: boolean }>(undefined);
+	// Every Resume sent here and not yet acknowledged, kept past the intent: the refresh
+	// that delivers a banner Retry can clear the intent before the retry completes.
+	const sentResumeIds = useRef(new Set<string>());
+	const acknowledgeResume = useCallback(async (id: string) => {
+		unacknowledgedResume.current = { id, inFlight: true };
+		try {
+			await acknowledgeSend(id);
+			sentResumeIds.current.delete(id);
+			if (unacknowledgedResume.current?.id === id) unacknowledgedResume.current = undefined;
+		} catch (cause) {
+			if (unacknowledgedResume.current?.id === id) unacknowledgedResume.current = { id };
+			throw cause;
+		}
+	}, [acknowledgeSend]);
+	useEffect(() => {
+		const pending = unacknowledgedResume.current;
+		if (pending && !pending.inFlight) void acknowledgeResume(pending.id).catch(() => {});
+	}, [acknowledgeResume, conversation.snapshot]);
+	// A Resume the failed-send banner's Retry delivered: a later tap must not replay the
+	// request, and its record is dropped here as well as by the composer, so a failed
+	// attempt is retried like a direct delivery's, whether or not the intent is still there.
+	const completedRetryId = conversation.completedRetry?.id;
+	useEffect(() => {
+		if (!completedRetryId || !sentResumeIds.current.has(completedRetryId)) return;
+		if (resumeIntent.current?.id === completedRetryId) resumeIntent.current.deliveredId = completedRetryId;
+		void acknowledgeResume(completedRetryId).catch(() => {});
+	}, [acknowledgeResume, completedRetryId]);
+	const resumeTurn = useCallback(async (turnId: string) => {
+		// Already handed over and queued on the new agent. The switch has landed, so the
+		// pick is gone, and falling through would replay the prompt there as a retry. Only
+		// an acknowledgement that failed is left to finish.
+		const handedOver = resumeIntent.current;
+		if (handedOver?.deliveredId && handedOver.turnId === turnId) {
+			const pending = unacknowledgedResume.current;
+			if (pending?.id === handedOver.deliveredId && !pending.inFlight) await acknowledgeResume(pending.id);
+			return;
+		}
+		// Sent but unconfirmed, and the switch has landed since: resolve that send under its
+		// id. A retry of the original request could run beside a handoff already queued.
+		const unconfirmed = resumeIntent.current;
+		if (!pendingSwitch && unconfirmed?.turnId === turnId && pendingSends.some((pending) => pending.id === unconfirmed.id)) {
+			await retrySend(unconfirmed.id);
+			unconfirmed.deliveredId = unconfirmed.id;
+			await acknowledgeResume(unconfirmed.id);
+			return;
+		}
+		if (!pendingSwitch) return retryTurn(turnId);
+		const key = `${resumeConversationId}:${resumeBranchId ?? ""}:${turnId}:${pendingSwitch.harness}`;
+		if (resumeIntent.current?.key !== key) resumeIntent.current = { key, turnId, id: clientMessageId() };
+		const intent = resumeIntent.current;
+		sentResumeIds.current.add(intent.id);
+		const id = await sendThroughPick(RESUME_ON_PICKED_AGENT_PROMPT, undefined, undefined, undefined, { turnId, id: intent.id });
+		intent.deliveredId = id;
+		// Delivered: drop its retry record, as the composer does after a send, or the next
+		// message is refused as an unresolved one.
+		await acknowledgeResume(id);
+	}, [acknowledgeResume, pendingSends, pendingSwitch, resumeBranchId, resumeConversationId, retrySend, retryTurn, sendThroughPick]);
 	const turnRecovery = useMemo((): TurnRecovery => ({
 		limitedTurnId,
-		resume: retryTurn,
+		resume: resumeTurn,
 		setAutoResume: setTurnAutoResume,
 		accountLabel: (accountId) => {
 			const account = agentAccounts.accounts.find((candidate) => candidate.id === accountId);
 			return account ? agentAccountLabel(account, accountPeers) : undefined;
 		},
-	}), [accountPeers, agentAccounts.accounts, limitedTurnId, retryTurn, setTurnAutoResume]);
+	}), [accountPeers, agentAccounts.accounts, limitedTurnId, resumeTurn, setTurnAutoResume]);
 	const menuGroups = useMemo(() => menuReady ? conversationMenuGroups({
 		previewReady,
+		deviceName: menuDeviceName,
 		artifactCount: menuArtifactCount,
 		hasPullRequest: menuHasPullRequest,
 		// Orchestrators are not pinned or archived from here; the board owns their lifecycle.
@@ -789,7 +897,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 		turnInFlight: turnActive,
 		contextPercent: menuContextPercent,
 		account: menuAccountName ? { name: menuAccountName, moving: accountMoving, canMove: menuAccountCanMove } : undefined,
-	}) : undefined, [accountMoving, menuAccountCanMove, menuAccountName, isOrchestrator, menuArtifactCount, menuCanCompact, menuCanSwitch, menuCompacting, menuContextPercent, menuHasPullRequest, menuPinned, menuReady, menuSwitching, openingShell, previewReady, turnActive]);
+	}) : undefined, [accountMoving, menuAccountCanMove, menuAccountName, isOrchestrator, menuArtifactCount, menuCanCompact, menuCanSwitch, menuCompacting, menuContextPercent, menuDeviceName, menuHasPullRequest, menuPinned, menuReady, menuSwitching, openingShell, previewReady, turnActive]);
 	// The actions sheet follows what it shows while it is up (see `ConversationActionsEntry`).
 	const latestMenuGroups = useRef(menuGroups);
 	const menuGroupListeners = useRef(new Set<(groups: readonly ConversationMenuGroup[]) => void>());
@@ -808,16 +916,14 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// A local chat's sheet never offers the cloud-only actions (see conversationMenuSections).
 	const menuActions: Record<Exclude<ConversationMenuAction, CloudConversationMenuAction>, () => void> = {
 		preview: () => router.push({ pathname: "/preview/[id]", params: { id: session.id, title, hostId: currentHostId } }),
+		device: () => router.push({ pathname: "/device/[id]", params: { id: session.id, hostId: currentHostId } }),
 		shell: () => void openShell(),
 		artifacts: () => router.push({ pathname: "/artifacts/[sessionId]", params: { sessionId: session.id, title: sessionName, hostId: currentHostId } }),
 		pull_requests: () => {
-			const route = !("projectName" in session) && (session.prs?.length ?? (session.pr ? 1 : 0)) <= 1
-				? reviewRouteForSession(session, currentHostId)
-				: undefined;
-			if (route) openPage(route);
-			// Several PRs open Pull Requests over this page, so closing it
-			// returns here.
-			else openPage("/prs");
+			const action = pullRequestMenuAction(pullRequests?.rows.length ?? 0);
+			if (action === "review" && pullRequests) openPage(reviewRouteForPR(session.id, pullRequests.lead, currentHostId));
+			// Several open the same list the PR chip does, over this chat.
+			else if (action === "list") setPullRequestListRequest((request) => request + 1);
 		},
 		pin: () => {
 			if ("projectName" in session) return;
@@ -893,6 +999,9 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 		});
 		return () => navigation.setOptions({ headerRight: undefined });
 	}, [menuReady, navigation, openActions]);
+	// The device the session holds opens from its chip over the composer and from
+	// the actions sheet, like the PR and the changed files.
+	const openDevice = useCallback(() => router.push({ pathname: "/device/[id]", params: { id: session.id, hostId: currentHostId } }), [currentHostId, router, session.id]);
 	const headerItems = useMemo(() => menuReady && !PILL_HEADER ? (
 		<Stack.Toolbar placement="right">
 			<Stack.Toolbar.Button icon={toolbarIcon("more")} accessibilityLabel="Conversation actions" onPress={openActions} />
@@ -947,7 +1056,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	}, [refreshBoard]);
 
 	if (failedStart && !conversation.snapshot) {
-		return <Failure><EmptyState icon="warning" iconColor={t.red} title="Session failed to start" message={failedStart} action={<Button title="Retry" icon="refresh" loading={resuming} onPress={() => void resume()} />} /></Failure>;
+		return <Failure><EmptyState icon="warning" iconColor={t.red} title="Session failed to start" message={failedStart} action={recoverable ? <Button title="Retry" icon="refresh" loading={resuming} onPress={() => void resume()} /> : undefined} /></Failure>;
 	}
 	// A session that is still starting shows its checklist straight away rather than a bare spinner.
 	// A conversation that arrives while the page is still sliding in waits for
@@ -988,6 +1097,10 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 
 	const snapshot = conversation.snapshot;
 	const active = snapshot.turns.some((turn) => turn.state === "running" || turn.state === "queued");
+	// An orchestrator's chat speaks of the workers it starts, not as a worker's would.
+	// The store lists workers apart from orchestrators, so any session on the project is one.
+	const emptyHeading = orchestratorEmptyHeading(isOrchestrator ? { hasWorkers: sessions.some((worker) => worker.projectId === session.projectId) } : undefined);
+	const idlePlaceholder = orchestratorIdlePlaceholder(isOrchestrator, !snapshot.items.some((item) => item.kind === "message"));
 	const brokenServers = brokenMcpServers(snapshot);
 	// Once per run of the session, like the desktop: a restart starts its tool servers again.
 	const noticeKey = mcpNoticeKey(currentHostId, session.id, "createdAt" in session ? session.createdAt : undefined);
@@ -997,7 +1110,11 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 
 	// Held back while the switch card is up: what they report (a stopped
 	// controller above all) is the handoff itself, not something to act on.
-	const banners = switchCardShown ? null : (
+	// A browser approval is not: it waits on the user either way, and times
+	// out unseen without a push, so it stays.
+	// A failed send the composer still holds has no banner; its Discard is in the composer.
+	const heldFailedSend = conversation.pendingSends.find((item) => item.state === "failed" && !failedSendBanner(item));
+	const statusBanners = switchCardShown ? null : (
 		<>
 			{interfaceTransitionActive ? (
 				<InlineBanner
@@ -1037,6 +1154,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 				resuming={resuming}
 				resumeError={resumeError}
 				terminated={terminated}
+				restorable={restorable}
 				onResume={() => void resume()}
 				onOpenShell={() => void openShell()}
 				dismissed={dismissedBanners}
@@ -1045,7 +1163,13 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 			{conversation.error ? <DismissibleBanner copy={errorBanner("load", conversation.error)} dismissed={dismissedBanners} onDismiss={dismissBanner} tone="danger" icon="offline" action="Retry" onPress={() => void conversation.refresh()} /> : null}
 			{conversation.actionError && conversation.actionError !== conversation.error ? <DismissibleBanner copy={errorBanner("action", conversation.actionError)} dismissed={dismissedBanners} onDismiss={dismissBanner} tone="danger" icon="error" /> : null}
 			{rolledBack ? <DismissibleBanner copy={rolledBackBanner(rolledBack)} dismissed={dismissedBanners} onDismiss={dismissBanner} tone="muted" icon={{ ios: "arrow.uturn.backward", android: "undo" }} /> : null}
-			{conversation.pendingSends.map((pendingSend) => pendingSend.state === "failed" ? <InlineBanner key={pendingSend.id} tone="danger" icon="error" title="Message delivery uncertain" body={pendingSend.error || "Delivery failed"} action="Retry" secondary="Discard" onPress={() => void conversation.retrySend(pendingSend.id).catch(() => {})} onSecondary={() => void conversation.discardSend(pendingSend.id).catch(() => {})} /> : null)}
+			{conversation.pendingSends.map((pendingSend) => failedSendBanner(pendingSend) ? <InlineBanner key={pendingSend.id} tone="danger" icon="error" title="Message delivery uncertain" body={pendingSend.error || "Delivery failed"} action="Retry" secondary="Discard" onPress={() => void conversation.retrySend(pendingSend.id).catch(() => {})} onSecondary={() => void conversation.discardSend(pendingSend.id).catch(() => {})} /> : null)}
+		</>
+	);
+	const banners = (
+		<>
+			<LocalSessionApprovals sessionId={session.id} />
+			{statusBanners}
 		</>
 	);
 
@@ -1111,11 +1235,14 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 					underHeader={headerOverlap}
 					topInset={bannersHeight}
 					bottomInset={composerHeight}
+					insetsPending={composerHeight === 0}
 					keyboardOffset={chatKeyboard.listKeyboardOffset}
 					dragDismissesKeyboard
 					composerGrowth={composerFieldGrowth}
+					composerDeficit={composerDeficit}
 					jumpHidden={composerOpen}
 					sendAnchor={sendAnchor}
+					emptyHeading={emptyHeading}
 				/> : null}
 				</TurnRecoveryContext.Provider>
 				</TurnArtifactsContext.Provider>
@@ -1176,15 +1303,16 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 					key={composerKey}
 					quoteRequest={quoteRequest?.composerKey === composerKey ? quoteRequest : undefined}
 					onQuoteHandled={quoteHandled}
-					reviewPR={reviewPromptPR}
-					reviewPRSummary={reviewPromptSummary}
-					onOpenReview={reviewPromptPR ? () => openPage(reviewRouteForPR(session.id, reviewPromptPR, currentHostId)) : undefined}
+					pullRequests={pullRequests}
+					onOpenPullRequest={(pr) => openPage(reviewRouteForPR(session.id, pr, currentHostId))}
+					pullRequestListRequest={pullRequestListRequest}
 					onExpandedChange={composerOpen.set}
 					sessionId={session.id}
 					config={config}
 					machine={machine}
 					snapshot={composerSnapshot ?? snapshot}
 					changes={composerChanges}
+					device={menuDeviceName ? { name: menuDeviceName, onOpen: openDevice } : undefined}
 					onOpenUsage={openUsage}
 					request={request}
 					requestDismissed={requestDismissed}
@@ -1208,6 +1336,9 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 					onAcknowledgeSend={conversation.acknowledgeSend}
 					completedRetry={conversation.completedRetry}
 					discardedSend={conversation.discardedSend}
+					heldSendId={heldFailedSend?.id}
+					heldSendError={heldFailedSend?.error}
+					onDiscardHeldSend={(id) => void conversation.discardSend(id).catch(() => {})}
 					onSendStart={noteSendStart}
 					onSteer={steer}
 					onPromoteQueuedTurn={conversation.promoteQueuedTurn}
@@ -1218,10 +1349,12 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 					otherAgents={otherAgents}
 					restingInset={chatKeyboard.restingInset}
 					openDeficit={composerDeficit}
+					openDeficitMeasured={composerMeasured}
 					fieldGrowth={composerFieldGrowth}
 					dockRiseOverride={chatKeyboard.dockRiseOverride}
 					openingTurnId={startupView?.openingTurnId}
 					startingAgentName={startupShown && !startupView?.failed ? startupView?.agentName : undefined}
+					idlePlaceholder={idlePlaceholder}
 				/>
 			</View>
 		</KeyboardFollower>
@@ -1242,12 +1375,14 @@ function StableChatComposer(props: ComponentProps<typeof ChatComposer>) {
 	return <MemoChatComposer {...useStableFunctionProps(props)} />;
 }
 
-function ConversationBanners({ snapshot, startFailure, starting, resuming, resumeError, terminated, onResume, onOpenShell, dismissed, onDismiss }: { snapshot: NonNullable<ReturnType<typeof useMobileConversation>["snapshot"]>; startFailure?: string; starting: boolean; resuming: boolean; resumeError?: string; terminated: boolean; onResume(): void; onOpenShell(): void; dismissed: ReadonlySet<string>; onDismiss(key: string): void }) {
+function ConversationBanners({ snapshot, startFailure, starting, resuming, resumeError, terminated, restorable, onResume, onOpenShell, dismissed, onDismiss }: { snapshot: NonNullable<ReturnType<typeof useMobileConversation>["snapshot"]>; startFailure?: string; starting: boolean; resuming: boolean; resumeError?: string; terminated: boolean; restorable: boolean; onResume(): void; onOpenShell(): void; dismissed: ReadonlySet<string>; onDismiss(key: string): void }) {
+	// Nothing to restore and no worktree to open a shell in.
+	const recoverable = !terminated || restorable;
 	const thread = snapshot.threadState;
 	const reauthAt = snapshot.account?.reauthRequiredAt;
 	return <>
 		{reauthAt ? <DismissibleBanner copy={reauthBanner(reauthAt, signInCommand(snapshot.harness))} dismissed={dismissed} onDismiss={onDismiss} tone="danger" icon={{ ios: "key", android: "key" }} action="Open shell" onPress={onOpenShell} /> : null}
-		{startFailure ? <DismissibleBanner copy={{ key: `start:${startFailure}`, title: "Session failed to start", body: startFailure }} dismissed={dismissed} onDismiss={onDismiss} tone="danger" icon="warning" action={resuming ? "Retrying…" : "Retry"} secondary="Shell" onPress={resuming ? undefined : onResume} onSecondary={onOpenShell} /> : !starting && snapshot.controller.state === "stopped" ? <DismissibleBanner copy={controllerStoppedBanner(terminated, resumeError ?? snapshot.controller.error)} dismissed={dismissed} onDismiss={onDismiss} tone="danger" icon={{ ios: "power", android: "power_settings_new" }} action={terminated ? (resuming ? "Restoring…" : "Restore") : (resuming ? "Resuming…" : "Resume")} secondary="Shell" onPress={resuming ? undefined : onResume} onSecondary={onOpenShell} /> : null}
+		{startFailure ? <DismissibleBanner copy={{ key: `start:${startFailure}`, title: "Session failed to start", body: startFailure }} dismissed={dismissed} onDismiss={onDismiss} tone="danger" icon="warning" action={!recoverable ? undefined : resuming ? "Retrying…" : "Retry"} secondary={recoverable ? "Shell" : undefined} onPress={recoverable && !resuming ? onResume : undefined} onSecondary={recoverable ? onOpenShell : undefined} /> : !starting && snapshot.controller.state === "stopped" ? <DismissibleBanner copy={controllerStoppedBanner(terminated, resumeError ?? snapshot.controller.error, restorable)} dismissed={dismissed} onDismiss={onDismiss} tone="danger" icon={{ ios: "power", android: "power_settings_new" }} action={!recoverable ? undefined : terminated ? (resuming ? "Restoring…" : "Restore") : (resuming ? "Resuming…" : "Resume")} secondary={recoverable ? "Shell" : undefined} onPress={recoverable && !resuming ? onResume : undefined} onSecondary={recoverable ? onOpenShell : undefined} /> : null}
 		{/* Passing states clear themselves, so there is nothing to close. */}
 		{!startFailure && !starting && (snapshot.controller.state === "recovering" || snapshot.controller.state === "connecting") ? <InlineBanner tone="warning" icon="busy" title={snapshot.controller.state === "recovering" ? "Reconnecting to the agent…" : "Starting the agent…"} /> : null}
 		{threadBanner(thread?.status) ? <DismissibleBanner copy={threadBanner(thread?.status)!} dismissed={dismissed} onDismiss={onDismiss} tone={thread?.status === "system_error" ? "danger" : "warning"} icon="warning" /> : null}

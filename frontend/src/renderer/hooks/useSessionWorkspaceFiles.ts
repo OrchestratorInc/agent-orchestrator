@@ -1,3 +1,4 @@
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { apiErrorException } from "../lib/api-error-exception";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { QueryClient, UseQueryOptions } from "@tanstack/react-query";
@@ -75,6 +76,8 @@ export type FilesSource =
 	| { kind: "workspace" }
  | { kind: "snapshot"; view?: WorkspaceViewParams; commitShas?: readonly string[]; label: string }
 	| { kind: "pull_request"; number: number; url: string; label: string; snapshot?: string }
+	/** Session or project agent memory file (e.g. Claude Code memory/*.md). */
+	| { kind: "memory"; rootId?: string }
 	/**
 	 * `readOnly` hides the edit action, as for a cloud session's artifacts.
 	 * `cloud` fetches rawUrl through the cloud control-plane bridge;
@@ -539,6 +542,29 @@ export function sessionWorkspaceFileQueryOptions(sessionId: string, path: string
 	};
 }
 
+export function sessionMemoryFileQueryKey(sessionId: string, path: string, hostId?: string, rootId?: string) {
+	return hostId
+		? ["session-memory-file", hostId, sessionId, rootId ?? "", path] as const
+		: ["session-memory-file", sessionId, rootId ?? "", path] as const;
+}
+
+async function fetchSessionMemoryFile(sessionId: string, path: string, errorMessage: string, hostId?: string, rootId?: string): Promise<WorkspaceFileDetail> {
+	const { data, error, response } = await clientForSessionHost(hostId).GET("/api/v1/sessions/{sessionId}/memory/file", {
+		params: { path: { sessionId }, query: rootId ? { path, rootId } : { path } },
+	});
+	if (error) throw workspaceRequestError(error, response, errorMessage);
+	if (!data) throw new Error(errorMessage);
+	return data as WorkspaceFileDetail;
+}
+
+export function sessionMemoryFileQueryOptions(sessionId: string, path: string, errorMessage = "Unable to load workspace file", hostId?: string, rootId?: string): UseQueryOptions<WorkspaceFileDetail> {
+	return {
+		queryKey: sessionMemoryFileQueryKey(sessionId, path, hostId, rootId),
+		queryFn: () => fetchSessionMemoryFile(sessionId, path, errorMessage, hostId, rootId),
+		staleTime: 5_000,
+	};
+}
+
 export function sessionSourceFileQueryOptions(
 	sessionId: string,
 	source: FilesSource,
@@ -566,6 +592,7 @@ export function sessionSourceFileQueryOptions(
 			staleTime: Infinity,
 		};
 	if (source.kind === "workspace") return sessionWorkspaceFileQueryOptions(sessionId, path, errorMessage, scope, commitSha, hostId);
+	if (source.kind === "memory") return sessionMemoryFileQueryOptions(sessionId, path, errorMessage, hostId, source.rootId);
 	if (source.kind === "artifact") return sessionArtifactFileQueryOptions(sessionId, path, source.rawUrl, errorMessage, source.cloud);
 	return {
 		queryKey: hostId
@@ -784,6 +811,30 @@ export async function updateSessionWorkspaceFile({
 	});
 	if (error) throw apiErrorException(error, "Unable to save workspace file");
 	if (!data) throw new Error("Unable to save workspace file");
+	return data as WorkspaceFileDetail;
+}
+
+export async function updateSessionMemoryFile({
+	content,
+	expectedFileFingerprint,
+	path,
+	rootId,
+	sessionId,
+	hostId,
+}: {
+	content: string;
+	expectedFileFingerprint: string;
+	path: string;
+	rootId?: string;
+	sessionId: string;
+	hostId?: string;
+}): Promise<WorkspaceFileDetail> {
+	const { data, error } = await clientForSessionHost(hostId).PUT("/api/v1/sessions/{sessionId}/memory/file", {
+		params: { path: { sessionId } },
+		body: rootId ? { content, expectedFileFingerprint, path, rootId } : { content, expectedFileFingerprint, path },
+	});
+	if (error) throw apiErrorException(error, "Unable to save memory file");
+	if (!data) throw new Error("Unable to save memory file");
 	return data as WorkspaceFileDetail;
 }
 
@@ -1068,7 +1119,7 @@ export async function prefetchDefaultWorkspaceReviewDiffs(queryClient: QueryClie
 						fetchWorkspaceFileRevision({ ...read, side: "before" }),
 						fetchWorkspaceFileRevision({ ...read, side: "after" }),
 					]);
-					if (before.binary || after.binary || before.truncated || after.truncated) throw new Error(appI18n.t("files.error.loadFile"));
+					if (before.binary || after.binary || before.truncated || after.truncated) throw new AoError("FILES_REVIEW_END_OF_FILE_UNREADABLE", appI18n.t("files.error.loadFile"));
 					return {
 						oldFile: { name: file.previousPath || file.path, contents: before.content, cacheKey: before.revision },
 						newFile: { name: file.path, contents: after.content, cacheKey: after.revision },

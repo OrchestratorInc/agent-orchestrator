@@ -50,7 +50,10 @@ func TestBuildSystemPrompt_WorkerIncludesRulesAndOrchestrator(t *testing.T) {
 		"For a workspace project whose recorded session branch",
 		"`<session-branch>-<topic>`",
 		"Keep the full collision suffix",
-		"ao session claim-pr <full-pr-url>",
+		"Right after every `gh pr create` (or other PR/MR creation), run `ao session claim-pr \"$AO_SESSION_ID\" <pr-url> --no-takeover` unless the PR already shows on this session.",
+		"If the claim is refused because another session owns the PR, report it instead of retrying without the flag.",
+		"Branch attribution runs on a poll and can lag, so do not rely on it.",
+		"`ao session claim-pr \"$AO_SESSION_ID\" <full-pr-url> --no-takeover`",
 		"## Docker Containers Started By This Session",
 		"## Worktree Git Isolation",
 		"provider's verified full head commit SHA",
@@ -120,6 +123,46 @@ func TestBuildSystemPrompt_OrchestratorRequiresConfirmationAndAOOnlyDelegation(t
 		if !strings.Contains(got, want) {
 			t.Fatalf("orchestrator prompt missing %q:\n%s", want, got)
 		}
+	}
+}
+
+func TestBuildSystemPrompt_OrchestratorAsksTheAppBeforeSuggestingCloud(t *testing.T) {
+	got := buildSystemPromptText(systemPromptConfig{
+		Role:    sessionPromptRoleOrchestrator,
+		Project: promptProject{ID: "mer", Name: "Mercury"},
+	})
+	for _, want := range []string{
+		"## Orchestrator Cloud",
+		"ao cloud advise --json --workers <N>",
+		"`\"recommend\": true`",
+		"ao cloud suggest --reason",
+		"the human decides",
+		"Never move sessions to the cloud yourself",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("orchestrator prompt missing %q:\n%s", want, got)
+		}
+	}
+	// The advice gates only the suggestion, never the work: an orchestrator
+	// that reads "only when recommend" as covering its plan would hold off on
+	// starting workers whenever the app says no.
+	if !strings.Contains(got, "Start the work as planned whatever advise returns.") {
+		t.Fatalf("orchestrator prompt does not say the work starts whatever advise returns:\n%s", got)
+	}
+	if strings.Contains(got, "start the work as planned and then run") {
+		t.Fatalf("orchestrator prompt still ties starting the work to the recommendation:\n%s", got)
+	}
+	worker := buildSystemPromptText(systemPromptConfig{
+		Role:    sessionPromptRoleWorker,
+		Project: promptProject{ID: "mer", Name: "Mercury"},
+	})
+	if strings.Contains(worker, "ao cloud suggest") {
+		t.Fatal("worker prompt carries the orchestrator's cloud suggestion paragraph")
+	}
+	// A bot's sessions cannot move to Orchestrator Cloud: its orchestrator
+	// has no advise to ask.
+	if bot := botOrchestratorRole(); strings.Contains(bot, "ao cloud advise") {
+		t.Fatal("bot orchestrator prompt carries the cloud suggestion section")
 	}
 }
 

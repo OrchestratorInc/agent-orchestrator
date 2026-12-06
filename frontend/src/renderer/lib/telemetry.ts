@@ -2,9 +2,14 @@ import type posthogModule from "posthog-js/dist/module.full.no-external";
 import { setAnalyticsOptedOut } from "./analytics-opt-out";
 import { aoBridge } from "./bridge";
 import {
+	ARTIFACT_LINK_ACCESSES,
 	ARTIFACT_LINK_COPY_SURFACES,
 	ARTIFACT_PUBLISH_BLOCKS,
 	ARTIFACT_PUBLISH_FAILURES,
+	ARTIFACT_RECENT_OPEN_FAILURES,
+	ARTIFACT_RECENT_OWNERS,
+	ARTIFACT_RECENT_REMOVE_ACTIONS,
+	ARTIFACT_RECENT_SOURCES,
 	ARTIFACT_SESSION_SCOPES,
 	ARTIFACT_SIGN_IN_PROMPT_REASONS,
 } from "./artifact-telemetry";
@@ -14,6 +19,8 @@ import { ORCHESTRATOR_SPAWN_SOURCES } from "./orchestrator-spawn-sources";
 import { IMPORTABLE_AGENTS } from "./session-import-agents";
 import { TOPBAR_ACTIONS, TOPBAR_VIEWS } from "./topbar-actions";
 import { isUiUsageEvent, sanitizeUiUsageProperties } from "./ui-usage-registry";
+import { isCloudSuggestionEvent, sanitizeCloudSuggestionProperties } from "./cloud-suggestions/telemetry";
+import { isNudgeEvent, sanitizeNudgeProperties } from "./nudges/telemetry-schema";
 import { isWebDistinctId } from "../../shared/cloud-account";
 import { DEFAULT_POSTHOG_HOST, DEFAULT_POSTHOG_PROJECT_KEY } from "../../shared/posthog-config";
 import { EDITOR_IDS } from "../../shared/editor-handoff";
@@ -930,8 +937,8 @@ const AUTOMATION_PROMPT_LENGTH_BUCKET_SET = new Set(["xs", "s", "m", "l", "xl"])
 
 /**
  * Coarse size of an automation prompt, never the prompt itself. Measured in
- * bytes because that is what the daemon's 4096 cap counts; counting UTF-16
- * units instead would compress the bands for non-Latin prompts.
+ * bytes: counting UTF-16 units instead would compress the bands for
+ * non-Latin prompts.
  */
 export function automationPromptLengthBucket(prompt: string): string {
 	const length = new TextEncoder().encode(prompt).length;
@@ -1016,10 +1023,17 @@ async function sanitizeRendererContextProperties(properties?: TelemetryPropertie
 // reported as "other" so a free-form string can never leak through.
 const CLOUD_PROVIDERS = new Set(["coder", "freestyle", "docker", "nodeops", "ecs", "daytona", "default"]);
 const CLOUD_SIGN_IN_METHODS = new Set(["workos", "local"]);
-const CLOUD_SIGN_IN_SOURCES = new Set(["artifact_publish", "onboarding", "other"]);
+const CLOUD_SIGN_IN_SOURCES = new Set(["artifact_publish", "onboarding", "cloud_suggestion", "nudge", "move", "other"]);
 const CLOUD_SESSION_KINDS = new Set(["worker", "orchestrator"]);
 const CLOUD_FAILURE_STAGES = new Set(["create", "startup"]);
-const CLOUD_UPGRADE_SOURCES = new Set(["settings", "plan_refusal", "banner", "other"]);
+const CLOUD_UPGRADE_SOURCES = new Set([
+	"settings", "plan_refusal", "limit_refusal", "limit_notice", "artifact_limit", "free_cloud_used", "checkout_return", "banner", "nudge", "other",
+]);
+const CLOUD_CHECKOUT_SOURCES = new Set(["settings", "free_cloud_used"]);
+const CLOUD_FREE_CARD_REASONS = new Set(["paused", "refused", "create_refused"]);
+const PROJECT_PLACEMENT_VARIANTS = new Set(["control", "benefit"]);
+const PROJECT_PLACEMENT_BADGES = new Set(["free", "starter", "none"]);
+const PROJECT_PLACEMENTS = new Set(["local", "cloud"]);
 const CLOUD_CODE_PATTERN = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
 const CLOUD_PLAN_PATTERN = /^[a-z][a-z0-9_-]{0,31}$/;
 const PLAN_CHANGE_DIRECTIONS = new Set(["upgrade", "downgrade", "cancel", "same_tier"]);
@@ -1088,10 +1102,33 @@ async function sanitizeCloudFunnelProperties(event: string, properties?: Telemet
 			safe.plan = cloudPlan(properties?.plan);
 			if (typeof properties?.trial === "boolean") safe.trial = properties.trial;
 			if (properties?.interval === "month" || properties?.interval === "year") safe.interval = properties.interval;
+			// Where the Checkout started: Plans, or the free-hour-used card. Absent on events sent before it was recorded.
+			if (properties?.source !== undefined) safe.source = enumValue(properties.source, CLOUD_CHECKOUT_SOURCES, "other");
 			const duration = nonNegativeNumber(properties?.duration_ms);
 			if (duration !== undefined && event === "ao.renderer.cloud_checkout_completed") safe.duration_ms = duration;
 			break;
 		}
+		case "ao.renderer.cloud_trial_started_from_free": {
+			safe.plan = cloudPlan(properties?.plan);
+			if (properties?.interval === "month" || properties?.interval === "year") safe.interval = properties.interval;
+			const duration = nonNegativeNumber(properties?.duration_ms);
+			if (duration !== undefined) safe.duration_ms = duration;
+			break;
+		}
+		case "ao.renderer.cloud_free_card_shown":
+			safe.reason = enumValue(properties?.reason, CLOUD_FREE_CARD_REASONS, "other");
+			for (const key of ["manager", "move_here"]) {
+				if (typeof properties?.[key] === "boolean") safe[key] = properties[key];
+			}
+			break;
+		case "ao.renderer.project_placement_shown":
+		case "ao.renderer.project_placement_chosen":
+		case "ao.renderer.project_placement_backed_out":
+			safe.variant = enumValue(properties?.variant, PROJECT_PLACEMENT_VARIANTS, "other");
+			safe.badge = enumValue(properties?.badge, PROJECT_PLACEMENT_BADGES, "other");
+			if (typeof properties?.signed_in === "boolean") safe.signed_in = properties.signed_in;
+			if (event === "ao.renderer.project_placement_chosen") safe.placement = enumValue(properties?.placement, PROJECT_PLACEMENTS, "other");
+			break;
 		case "ao.billing.plan_changed":
 			safe.from_plan = cloudPlanValue(properties?.from_plan);
 			safe.to_plan = cloudPlanValue(properties?.to_plan);
@@ -1105,6 +1142,33 @@ async function sanitizeCloudFunnelProperties(event: string, properties?: Telemet
 			safe.code = cloudCode(properties?.code);
 			if (typeof properties?.shown === "boolean") safe.shown = properties.shown;
 			if (properties?.source === "chat") safe.source = "chat";
+			break;
+	}
+	return safe;
+}
+
+// Bring-your-own compute (cloud-telemetry.ts reportCompute*): provider types,
+// closed results and stages, and error codes only.
+const COMPUTE_EVENTS = new Set([
+	"ao.compute_connections.added",
+	"ao.compute_connections.validated",
+	"ao.compute_connections.prepared",
+	"ao.compute_connections.failed",
+]);
+const COMPUTE_PROVIDER_TYPES = new Set(["freestyle", "daytona", "e2b", "boat", "coder"]);
+const COMPUTE_VALIDATION_RESULTS = new Set(["valid", "invalid"]);
+const COMPUTE_FAILURE_STAGES = new Set(["add", "validate", "prepare", "rotate", "delete"]);
+
+function sanitizeComputeProperties(event: string, properties?: TelemetryProperties): TelemetryProperties {
+	const safe: TelemetryProperties = { provider: enumValue(properties?.provider, COMPUTE_PROVIDER_TYPES, "other") };
+	switch (event) {
+		case "ao.compute_connections.validated":
+			safe.result = enumValue(properties?.result, COMPUTE_VALIDATION_RESULTS, "other");
+			if (safe.result === "invalid") safe.code = cloudCode(properties?.code);
+			break;
+		case "ao.compute_connections.failed":
+			safe.stage = enumValue(properties?.stage, COMPUTE_FAILURE_STAGES, "other");
+			safe.code = cloudCode(properties?.code);
 			break;
 	}
 	return safe;
@@ -1124,6 +1188,11 @@ const CLOUD_FUNNEL_EVENTS = new Set([
 	"ao.billing.plan_changed",
 	"ao.renderer.cloud_plan_refusal_shown",
 	"ao.renderer.cloud_limit_reached",
+	"ao.renderer.cloud_free_card_shown",
+	"ao.renderer.cloud_trial_started_from_free",
+	"ao.renderer.project_placement_shown",
+	"ao.renderer.project_placement_chosen",
+	"ao.renderer.project_placement_backed_out",
 ]);
 
 const ORCHESTRATOR_SPAWN_SOURCE_SET = new Set<string>(ORCHESTRATOR_SPAWN_SOURCES);
@@ -1188,6 +1257,27 @@ function sanitizeArtifactProperties(event: string, properties?: TelemetryPropert
 		case "ao.artifacts.link_copied":
 			candidates = { surface: oneOf(properties?.surface, ARTIFACT_LINK_COPY_SURFACES) };
 			break;
+		case "ao.artifacts.recent_recorded":
+			candidates = {
+				source: oneOf(properties?.source, ARTIFACT_RECENT_SOURCES),
+				access: oneOf(properties?.access, ARTIFACT_LINK_ACCESSES),
+				evicted: flag(properties?.evicted),
+			};
+			break;
+		case "ao.artifacts.recent_opened":
+			candidates = { owner: oneOf(properties?.owner, ARTIFACT_RECENT_OWNERS) };
+			break;
+		case "ao.artifacts.recent_open_failed":
+			candidates = { reason: oneOf(properties?.reason, ARTIFACT_RECENT_OPEN_FAILURES) };
+			break;
+		case "ao.artifacts.recent_removed": {
+			const count = properties?.count;
+			candidates = {
+				action: oneOf(properties?.action, ARTIFACT_RECENT_REMOVE_ACTIONS),
+				count: typeof count === "number" && Number.isInteger(count) && count >= 0 && count <= 100 ? count : undefined,
+			};
+			break;
+		}
 		// sign_in_clicked and unpublished carry no properties.
 	}
 	const safe: TelemetryProperties = {};
@@ -1208,6 +1298,9 @@ export async function sanitizeRendererProperties(
 	properties?: TelemetryProperties,
 ): Promise<TelemetryProperties> {
 	if (CLOUD_FUNNEL_EVENTS.has(event)) return sanitizeCloudFunnelProperties(event, properties);
+	if (isCloudSuggestionEvent(event)) return sanitizeCloudSuggestionProperties(event, properties);
+	if (isNudgeEvent(event)) return sanitizeNudgeProperties(event, properties);
+	if (COMPUTE_EVENTS.has(event)) return sanitizeComputeProperties(event, properties);
 	if (ONBOARDING_EVENTS.has(event)) return sanitizeOnboardingProperties(event, properties);
 	if (PERFORMANCE_EVENTS.has(event)) return sanitizePerformanceProperties(event, properties);
 	if (isUiUsageEvent(event)) return sanitizeUiUsageProperties(event, properties);
@@ -1323,6 +1416,10 @@ export async function sanitizeRendererProperties(
 		case "ao.artifacts.publish_blocked":
 		case "ao.artifacts.link_copied":
 		case "ao.artifacts.unpublished":
+		case "ao.artifacts.recent_recorded":
+		case "ao.artifacts.recent_opened":
+		case "ao.artifacts.recent_open_failed":
+		case "ao.artifacts.recent_removed":
 			Object.assign(safe, sanitizeArtifactProperties(event, properties));
 			break;
 		case "ao.session_imports.offer_shown":
@@ -1354,7 +1451,7 @@ export async function sanitizeRendererProperties(
 			break;
 		}
 		case "ao.notifications.opened": {
-			if (properties?.target === "pr" || properties?.target === "session") safe.target = properties.target;
+			if (properties?.target === "pr" || properties?.target === "session" || properties?.target === "threads") safe.target = properties.target;
 			// Joins ao.notifications.sent: same type vocabulary and the same
 			// SHA-256 of the notification ID, never the ID itself.
 			if (typeof properties?.type === "string" && NOTIFICATION_TYPE_SET.has(properties.type)) safe.type = properties.type;

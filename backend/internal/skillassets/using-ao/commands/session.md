@@ -113,7 +113,7 @@ ao session get <id> [flags]
 | `--before SEQ` | Exclusive cursor: entries with sequence less than SEQ. Requires `--transcript`. | - |
 | `--cap CHARS` | Max Unicode characters kept per text field. The middle is omitted. `0` keeps the full field. Requires `--transcript`. | 1000. Otherwise 80 to 1000000. |
 
-`--transcript` reads the local daemon only. A Terminal UI session has no durable transcript: the command exits 1 and tells you to use `ao session get <id>` for status or to open the terminal. It does not read the terminal, and it does not read Cloud or remote-host sessions.
+`--transcript` reads the local daemon, or Orchestrator Cloud with `--host cloud`. A Terminal UI session has no durable transcript: the command exits 1 and tells you to use `ao session get <id>` for status or to open the terminal. It does not read the terminal, and it does not read remote-host sessions.
 
 The lines above the entries (turn state, plan progress, diff size, controller, usage) are state the daemon already stores. They are not part of the N count.
 
@@ -169,6 +169,46 @@ The id defaults to the current session.
 |---|---|---|
 | `--offset` | Number of newest turns to skip | 0 |
 | `--limit` | Turns to print (at most 50) | 10 |
+
+---
+
+### ao session wait
+
+Block until the first of the given sessions stops working, then print which one
+and why. Use it once after `ao spawn` in place of repeated `ao session get`
+checks. A session that is idle when the command starts settles at once, so to
+message a session and wait for its reply use `ao send --wait`, not `ao send`
+followed by this command.
+
+**Syntax:**
+```
+ao session wait <id>... [--timeout 10m] [--interval 2s] [--json]
+```
+
+**Exit codes:**
+
+| Code | Meaning | What to do next |
+|---|---|---|
+| 0 | The agent finished its turn (`idle`) or exited | Read the result with `ao session get <id> --transcript N` |
+| 3 | The session waits for an answer or an approval (`needs_input`) | Read the question in the transcript, then answer it or ask the user |
+| 4 | No session settled before `--timeout` | Wait again, or report that it is still working |
+| 1 | The agent's turn failed (`turn_failed`), the session was terminated (`terminated`) or failed to start (`failed`), its agent reports no activity (`no_signal`), the daemon could not verify it after a restart (`unverified`), or the daemon call failed | Read the error; do not wait again |
+| 5 | Your grant does not allow reading that session | Tell the user; do not retry |
+
+`--json` prints `{"sessionId","state","status","waitedSeconds"}`.
+
+After a daemon restart, a session's activity is not trusted until the daemon
+has verified it; `wait` keeps waiting until then. A check that fails in the
+middle of a wait, such as during a daemon restart, does not end the wait.
+
+A session that was just spawned reads as idle until its agent starts. `wait`
+therefore accepts idle for a session that has not completed a turn only after
+it has seen that session work, or has watched it for two minutes. On a
+timeout, `sessionId` lists every session that was waited on.
+
+`wait` needs the agent to report its activity. Chat sessions always do. A
+Terminal session of an agent that never reports (`no_signal`, about 90 seconds
+after it starts) cannot be waited on: read its transcript instead.
 
 ---
 
@@ -433,6 +473,13 @@ ao session claim-pr <session-id> <pr-ref> [flags]
 ```
 
 With one positional argument, `AO_SESSION_ID` supplies the session. This is the preferred form inside a worker. Pass both arguments from an orchestrator or external shell when targeting another session.
+
+Right after every `gh pr create` (or other PR/MR creation), a worker runs
+`ao session claim-pr "$AO_SESSION_ID" <pr-url> --no-takeover` unless the PR
+already shows on its session. Branch attribution runs on a poll and can lag, so
+do not rely on it. `--no-takeover` keeps a mistyped PR reference from taking a
+PR away from another active session; if the claim is refused, report it
+instead of retrying without the flag.
 
 Claiming changes ownership metadata only; it does not check out the PR branch.
 For implementation, preserve local edits, fetch the PR, and switch the session's
