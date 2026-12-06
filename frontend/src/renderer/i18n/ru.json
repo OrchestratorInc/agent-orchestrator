@@ -676,8 +676,6 @@
 	"introChat.title": "Getting started",
 	"introChat.opening": "Hi. What do you want Orchestrator to help with?",
 	"introChat.prefill": "How can Orchestrator help me?",
-	"introChat.reply.exploring": "Orchestrator runs coding agents like Claude Code and Codex on your code. You say what you want, it splits the work into tasks, and each task gets its own agent and its own copy of the code. You get pull requests back to review.\n\nThe quickest way to see it is to give it a small task on a real project.",
-	"introChat.highlight.addProject": "Add your first project here",
 	"introChat.sessionName": "Getting started",
 	"home.getStarted": "Начать",
 	"firstRun.ariaLabel": "Настройка Orchestrator",

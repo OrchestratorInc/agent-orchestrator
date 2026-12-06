@@ -6,17 +6,9 @@ import { useSyncExternalStore } from "react";
 // open, so a launch after one that quit mid-chat lands on Home with Add
 // Project instead (docs/onboarding.md).
 
-export type IntroChatMessage = {
-	id: string;
-	from: "ao" | "user";
-	text: string;
-};
-
 export type IntroChatState = {
 	open: boolean;
 	openedAt: number;
-	/** Before the agent: a message whose agent failed to start, and its fixed reply. */
-	messages: IntroChatMessage[];
 	/** Messages the person sent, the first one included. */
 	messagesSent: number;
 	/** The standalone chat the first typed message started; the page shows its real chat from then. */
@@ -30,7 +22,7 @@ const STORAGE_KEY = "ao.introChat";
 // Tells this launch's record apart from an earlier launch's.
 const LAUNCH_ID = typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : String(Math.random());
 
-const closed: IntroChatState = { open: false, openedAt: 0, messages: [], messagesSent: 0 };
+const closed: IntroChatState = { open: false, openedAt: 0, messagesSent: 0 };
 let state: IntroChatState = closed;
 const listeners = new Set<() => void>();
 
@@ -82,10 +74,6 @@ export function updateIntroChat(patch: Partial<IntroChatState> | ((current: Intr
 	if (!state.open) return;
 	state = { ...state, ...(typeof patch === "function" ? patch(state) : patch) };
 	emit();
-}
-
-export function appendIntroChatMessage(message: Omit<IntroChatMessage, "id">) {
-	updateIntroChat((current) => ({ messages: [...current.messages, { ...message, id: `${current.messages.length}-${message.from}` }] }));
 }
 
 let earlierLaunchQuit = (() => {

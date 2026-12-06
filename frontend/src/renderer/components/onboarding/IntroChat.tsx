@@ -8,9 +8,8 @@ import { seedOpeningLocalEcho } from "../../hooks/useConversation";
 import { workspaceQueryKey, useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
 import { buildRankedAgentOptions, DEFAULT_AGENT_PRIORITY_RANK, isReadyAgent } from "../../lib/agent-select-options";
 import { apiClient, apiErrorCode } from "../../lib/api-client";
-import { showAppHighlight } from "../../lib/app-highlight";
 import { writeChatComposerText } from "../../lib/chat-drafts";
-import { appendIntroChatMessage, closeIntroChat, getIntroChat, noteIntroChatMounted, setIntroChatHighlightHandler, updateIntroChat, useIntroChat, type IntroChatMessage } from "../../lib/intro-chat";
+import { closeIntroChat, getIntroChat, noteIntroChatMounted, setIntroChatHighlightHandler, updateIntroChat, useIntroChat } from "../../lib/intro-chat";
 import { recordOnboardingProblem } from "../../lib/onboarding-experiment";
 import { typedLengthBucket } from "../../lib/onboarding-telemetry-schema";
 import { reportOnboardingStep } from "../../lib/onboarding-telemetry";
@@ -20,8 +19,6 @@ import { captureRendererEvent } from "../../lib/telemetry";
 import { useUiStore } from "../../stores/ui-store";
 import type { ConversationItem, ConversationSnapshot } from "../../types/conversation";
 import { CLOUD_PROJECT_KIND, STANDALONE_PROJECT_KIND } from "../../types/workspace";
-import { ChatMarkdown } from "../chat/ChatMarkdown";
-import { humanBubbleClass } from "../chat/ChatTimelineItems";
 import { ChatWorkspace } from "../chat/ChatWorkspace";
 import { startingConversationSnapshot } from "../chat/OrchestratorStartingChat";
 import { SessionChatSurface } from "../chat/SessionChatSurface";
@@ -32,29 +29,13 @@ import { setFunnelEntry } from "./FirstTaskFunnel";
 // anything is sent it is the New chat surface: the opening question as its
 // heading and a prefilled question in the chat box. The first message starts a standalone
 // agent on the onboarding guide (backend session_manager/onboarding_guide.md),
-// and from then the page is that session's real chat. Instead of buttons of its
-// own, the chat points at the app: it outlines the sidebar's add-project button
-// (`ao app highlight`), and its agent does the same when it suggests starting.
+// and from then the page is that session's real chat. The app writes no replies
+// of its own; the agent outlines the sidebar's add-project button
+// (`ao app highlight`) when it suggests starting.
 
 type Harness = components["schemas"]["SpawnSessionRequest"]["harness"];
-/** No reply by then shows a fixed reply (the person is never stuck). */
-export const INTRO_CHAT_REPLY_TIMEOUT_MS = 15_000;
-const POLL_MS = 1_200;
 const DRAFT_ID = "intro-chat";
-
-/** The pre-agent exchange as conversation items, so the real timeline draws it. */
-function preludeItems(messages: readonly Pick<IntroChatMessage, "from" | "text">[]): ConversationItem[] {
-	return messages.map((message, index) => ({
-		kind: "message",
-		id: `intro-${index}`,
-		sequence: index + 1,
-		revision: 0,
-		role: message.from === "user" ? "user" : "assistant",
-		origin: message.from === "user" ? "human" : "provider",
-		text: message.text,
-		streaming: false,
-	}) as ConversationItem);
-}
+const DRAFT_SCOPE = { sessionId: DRAFT_ID, incarnation: DRAFT_ID };
 
 export function IntroChat() {
 	const { t } = useTranslation();
@@ -73,10 +54,12 @@ export function IntroChat() {
 		[chat.sessionId, workspaces],
 	);
 	const knownProjects = useRef<Set<string> | null>(null);
+	// Remounts the chat box so it reads a question put back after a failed start.
+	const [composerKey, setComposerKey] = useState(0);
 
 	// The chat box starts with a question to send, written before it mounts so it reads it.
 	useState(() => {
-		if (getIntroChat().messagesSent === 0) writeChatComposerText({ sessionId: DRAFT_ID, incarnation: DRAFT_ID }, t("introChat.prefill"));
+		if (getIntroChat().messagesSent === 0) writeChatComposerText(DRAFT_SCOPE, t("introChat.prefill"));
 	});
 	useEffect(() => noteIntroChatMounted(), []);
 	// A click on the add-project button the chat (or its agent) outlined starts the first project from the chat.
@@ -124,13 +107,6 @@ export function IntroChat() {
 		return buildRankedAgentOptions({ agents, priorityRank: DEFAULT_AGENT_PRIORITY_RANK, fallbackAgents: [] }).find(isReadyAgent)?.id ?? "";
 	};
 
-	// Points at the add-project button once the fallback reply has drawn.
-	const pointAtAddProject = () => {
-		window.requestAnimationFrame(() => {
-			if (getIntroChat().open) showAppHighlight("add-project", t("introChat.highlight.addProject"), "", { fromChat: true });
-		});
-	};
-
 	// The first message starts the agent; later ones go through its own chat box.
 	const startAgent = async (text: string, clientMessageId: string = crypto.randomUUID()) => {
 		const current = getIntroChat();
@@ -145,23 +121,14 @@ export function IntroChat() {
 		updateIntroChat({ messagesSent: index, starting: text });
 		const started = Date.now();
 		const agent = harness();
-		let settled = false;
-		// Once: the fixed reply, and why. Timed from the send itself, so a request
-		// that never answers cannot hold it back.
+		// The agent did not start: the message goes back into the chat box to send again.
 		const fail = (errorCode: string) => {
-			if (settled) return;
-			settled = true;
-			window.clearTimeout(timer);
 			void captureRendererEvent("ao.onboarding.chat_reply_failed", { error_code: errorCode, harness: agent, duration_ms: Date.now() - started });
-			// A started agent is only slow: its real chat shows it working, and its own reply follows.
-			if (getIntroChat().sessionId) return;
-			pointAtAddProject();
-			// No agent: the message stays in this chat with the fixed reply under it.
-			appendIntroChatMessage({ from: "user", text });
-			appendIntroChatMessage({ from: "ao", text: t("introChat.reply.exploring") });
 			updateIntroChat({ starting: undefined });
+			writeChatComposerText(DRAFT_SCOPE, text);
+			setComposerKey((key) => key + 1);
+			useUiStore.getState().showGlobalToast(t("cloud.startupError.title"), undefined, "error");
 		};
-		const timer = window.setTimeout(() => fail("REPLY_TIMEOUT"), INTRO_CHAT_REPLY_TIMEOUT_MS);
 		let sessionId: string | undefined;
 		let errorCode: string | undefined;
 		try {
@@ -180,7 +147,7 @@ export function IntroChat() {
 		} catch {
 			errorCode = "SPAWN_FAILED";
 		}
-		if (settled || !getIntroChat().open) return;
+		if (!getIntroChat().open) return;
 		if (errorCode || !sessionId) {
 			fail(errorCode ?? "SPAWN_FAILED");
 			return;
@@ -189,37 +156,14 @@ export function IntroChat() {
 		seedOpeningLocalEcho(queryClient, sessionId, undefined, { clientMessageId, text, createdAt: new Date().toISOString() });
 		updateIntroChat({ sessionId, harness: agent, starting: undefined });
 		await queryClient.invalidateQueries({ queryKey: workspaceQueryKey });
-		// The real chat draws the reply; this only watches for the first one, for the fallback.
-		while (!settled && getIntroChat().open) {
-			await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-			const { data } = await apiClient
-				.GET("/api/v1/sessions/{sessionId}/conversation", { params: { path: { sessionId }, query: { limit: 20 } } })
-				.catch(() => ({ data: undefined }));
-			if (data?.messages.some((message) => message.role === "assistant" && message.text.trim())) {
-				settled = true;
-				window.clearTimeout(timer);
-			}
-		}
 	};
-
-	// A message whose agent failed to start, and its fixed reply.
-	const prelude = chat.messages.length > 0 ? (
-		<div className="flex flex-col gap-4 pb-4">
-			{chat.messages.map((message, index) =>
-				message.from === "user" ? (
-					<div key={index} className="flex justify-end"><div className={humanBubbleClass()}>{message.text}</div></div>
-				) : (
-					<div key={index} data-chat-message-body=""><ChatMarkdown text={message.text} /></div>
-				),
-			)}
-		</div>
-	) : undefined;
 
 	const agentId = chat.harness || harness() || "claude-code";
 	const snapshot = useMemo<ConversationSnapshot>(() => {
-		const items = preludeItems(chat.starting ? [...chat.messages, { from: "user", text: chat.starting }] : chat.messages);
+		// The first message, while its agent starts.
+		const items = (chat.starting ? [{ kind: "message", id: "intro-0", sequence: 1, revision: 0, role: "user", origin: "human", text: chat.starting, streaming: false }] : []) as ConversationItem[];
 		return { ...startingConversationSnapshot(DRAFT_ID, agentId), controller: { state: "ready" }, items, latestSequence: items.length };
-	}, [agentId, chat.messages, chat.starting]);
+	}, [agentId, chat.starting]);
 
 	return (
 		<div className="flex h-full min-h-0 flex-1 flex-col" data-telemetry-surface="intro_chat">
@@ -228,10 +172,10 @@ export function IntroChat() {
 					key={session.id}
 					session={session}
 					welcomePrompts={false}
-					timelineStart={prelude}
 				/>
 			) : (
 				<ChatWorkspace
+					key={composerKey}
 					snapshot={snapshot}
 					uiSessionId={DRAFT_ID}
 					sessionRole="worker"

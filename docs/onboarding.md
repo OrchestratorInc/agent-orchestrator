@@ -50,12 +50,9 @@ onboarding test".
 - **The first message** (the prefilled question or anything typed) starts a
   standalone chat session on the default agent picked during setup, with
   `requestedOutput: "onboarding"`. Follow-ups go to the same session, which
-  stays in the sidebar like any standalone chat. If the agent fails to
-  start (an error, or no answer to the start request in 15 seconds), a fixed
-  reply (`introChat.reply.exploring` in `frontend/src/renderer/i18n/en.json`)
-  shows and the add project (+) button is outlined. A started agent that is
-  only slow shows nothing extra: its real chat shows it working. Both cases
-  record `ao.onboarding.chat_reply_failed`.
+  stays in the sidebar like any standalone chat. The app writes no
+  replies of its own. If the agent fails to start, the question goes back
+  into the chat box with an error toast (`ao.onboarding.chat_reply_failed`).
 
 ## What the agent reads
 

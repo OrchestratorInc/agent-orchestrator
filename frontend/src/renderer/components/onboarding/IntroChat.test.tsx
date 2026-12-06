@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -22,8 +22,6 @@ vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate }));
 vi.mock("@tanstack/react-query", () => ({ useQueryClient: () => ({ invalidateQueries: vi.fn(async () => undefined) }) }));
 vi.mock("../../lib/project-defaults", () => ({ readProjectDefaults: () => ({ workerAgent: "claude-code" }) }));
 vi.mock("../../lib/spawn-orchestrator", () => ({ spawnOrchestrator: vi.fn(async () => "app-orchestrator-1") }));
-vi.mock("../chat/ChatMarkdown", () => ({ ChatMarkdown: ({ text }: { text: string }) => <div>{text}</div> }));
-vi.mock("../chat/ChatTimelineItems", () => ({ humanBubbleClass: () => "bubble" }));
 // The app's own chat surfaces: stubs that draw what the onboarding chat hands them.
 type Item = { role: string; text: string };
 vi.mock("../chat/ChatWorkspace", () => ({
@@ -52,7 +50,7 @@ import { resetOnboardingExperimentMemory } from "../../lib/onboarding-experiment
 import { spawnOrchestrator } from "../../lib/spawn-orchestrator";
 import { useUiStore } from "../../stores/ui-store";
 import { startFirstTaskFunnel } from "./FirstTaskFunnel";
-import { INTRO_CHAT_REPLY_TIMEOUT_MS, IntroChat } from "./IntroChat";
+import { IntroChat } from "./IntroChat";
 
 const sent = (name: string) => capture.mock.calls.filter(([event]) => event === name).map(([, props]) => props);
 const EXPLORING = /Orchestrator runs coding agents like Claude Code and Codex/;
@@ -114,41 +112,16 @@ describe("IntroChat", () => {
 		expect(highlight).not.toHaveBeenCalled();
 	});
 
-	it("falls back at once when the agent cannot start", async () => {
+	it("writes no reply of its own when the agent cannot start: the question goes back into the chat box", async () => {
 		vi.mocked(apiClient.POST).mockResolvedValue({ data: undefined, error: { error: { code: "AGENT_NOT_READY" } } } as never);
 		render(<IntroChat />);
 		fireEvent.click(screen.getByRole("button", { name: "Send typed" }));
-		expect(await screen.findByText(EXPLORING)).toBeInTheDocument();
-		expect(screen.getByText("what does this do with my repo?").dataset.role).toBe("user");
-		expect(sent("ao.onboarding.chat_reply_failed")).toEqual([expect.objectContaining({ error_code: "SPAWN_FAILED", harness: "claude-code" })]);
-		expect(apiClient.GET).not.toHaveBeenCalled();
-	});
-
-	it("falls back after 15 seconds even when the start request never answers", async () => {
-		vi.useFakeTimers({ shouldAdvanceTime: true });
-		vi.mocked(apiClient.POST).mockReturnValue(new Promise(() => undefined) as never);
-		render(<IntroChat />);
-		fireEvent.click(screen.getByRole("button", { name: "Send typed" }));
-		await act(async () => {
-			await vi.advanceTimersByTimeAsync(INTRO_CHAT_REPLY_TIMEOUT_MS + 100);
-		});
-		expect(screen.getByText(EXPLORING)).toBeInTheDocument();
-		expect(sent("ao.onboarding.chat_reply_failed")).toEqual([expect.objectContaining({ error_code: "REPLY_TIMEOUT" })]);
-	});
-
-	it("shows nothing of its own when a started agent is slow: the real chat stays as it is", async () => {
-		vi.useFakeTimers({ shouldAdvanceTime: true });
-		vi.mocked(apiClient.POST).mockResolvedValue({ data: { session: { id: "ao-9" } }, error: undefined } as never);
-		vi.mocked(apiClient.GET).mockResolvedValue({ data: { messages: [] } } as never);
-		workspaces.data = [{ id: "standalone", kind: "standalone", name: "Scratchpad", path: "", sessions: [{ id: "ao-9" }] }];
-		render(<IntroChat />);
-		fireEvent.click(screen.getByRole("button", { name: "Send typed" }));
-		await act(async () => {
-			await vi.advanceTimersByTimeAsync(INTRO_CHAT_REPLY_TIMEOUT_MS + 2_000);
-		});
-		expect(screen.getByTestId("session-chat")).not.toHaveTextContent(EXPLORING);
-		expect(sent("ao.onboarding.chat_reply_failed")).toEqual([expect.objectContaining({ error_code: "REPLY_TIMEOUT" })]);
+		await vi.waitFor(() => expect(sent("ao.onboarding.chat_reply_failed")).toEqual([expect.objectContaining({ error_code: "SPAWN_FAILED", harness: "claude-code" })]));
+		expect(readChatSessionDraft({ sessionId: "intro-chat", incarnation: "intro-chat" }).composer.text).toBe("what does this do with my repo?");
+		expect(screen.queryByText(EXPLORING)).toBeNull();
+		expect(getIntroChat().starting).toBeUndefined();
 		expect(await pointedAt()).toEqual([]);
+		expect(apiClient.GET).not.toHaveBeenCalled();
 	});
 
 	it("opens the orchestrator of a project the agent added", async () => {
