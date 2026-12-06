@@ -251,6 +251,8 @@ export const aoBridge: AoBridge =
 			setPlan: async () => false,
 			getGithubLogin: async () => null,
 			getLifetimeSessions: async () => null,
+			getDaemonVersion: async () => null,
+			getSessionStates: async () => null,
 			takeLaunchStart: async () => null,
 			takeResourceSummary: async () => null,
 			launchSteps: async () => null,
@@ -468,6 +470,12 @@ export const aoBridge: AoBridge =
 			get: async () => ({ enabled: false, channel: "latest", nightlyAck: false, feature: null, macDifferentialUpdates: false }),
 			set: async () => undefined,
 			setMacDifferentialUpdates: async () => undefined,
+		},
+		systemLoad: {
+			// The browser preview has no main process; cloud suggestions then read no load.
+			read: async () => {
+				throw new AoError("SYSTEM_LOAD_UNAVAILABLE", "System load requires the desktop app.");
+			},
 		},
 		uiSettings: {
 			get: async () => ({ ...DEFAULT_UI_SETTINGS }),

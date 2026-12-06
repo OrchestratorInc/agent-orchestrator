@@ -2,12 +2,12 @@ package controllers
 
 import (
 	"encoding/json"
-	"errors"
 	"sort"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/devimport"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/harnessendpoint"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/legacyimport"
@@ -148,9 +148,11 @@ type UnavailableChatAgent struct {
 }
 
 // ChatPermissionModesResponse lists, for each asked agent that can run a chat,
-// the permission modes it runs in.
+// the permission modes it runs in, and why each asked agent whose Chat check
+// failed is not listed, so a client can say so instead of waiting on it.
 type ChatPermissionModesResponse struct {
-	Agents []ChatAgentPermissionModes `json:"agents"`
+	Agents      []ChatAgentPermissionModes `json:"agents"`
+	Unavailable []UnavailableChatAgent     `json:"unavailable,omitempty" description:"Asked agents whose Chat readiness check failed, with the reason. An agent with no Chat driver is left out of both lists."`
 }
 
 // ChatAgentPermissionModes is one agent's permission modes, strictest first; a
@@ -732,10 +734,7 @@ type SpawnSessionRequest struct {
 	IssueID   domain.IssueID   `json:"issueId,omitempty"`
 	// ParentSessionID is supplied by `ao spawn` inside an AO session. The daemon
 	// validates it before deriving inherited worker settings.
-	ParentSessionID domain.SessionID `json:"parentSessionId,omitempty"`
-	// Repos names the bot repos a bot's worker works in (`ao spawn --repo`).
-	// The bot is the parent session's; every name must be one of its repos.
-	Repos           []string               `json:"repos,omitempty" maxItems:"64" description:"Bot repo names the worker works in. Requires parentSessionId, the bot session that starts the worker."`
+	ParentSessionID domain.SessionID       `json:"parentSessionId,omitempty"`
 	TrackerProvider domain.TrackerProvider `json:"trackerProvider,omitempty" enum:"github,gitlab"`
 	Kind            domain.SessionKind     `json:"kind,omitempty" enum:"worker,orchestrator"`
 	Harness         domain.AgentHarness    `json:"harness,omitempty" enum:"claude-code,codex,aider,opencode,opencode-v2,grok,droid,amp,agy,crush,cursor,qwen,gemini,copilot,goose,auggie,continue,devin,cline,kimi,muse,kiro,kilocode,vibe,pi,kimchi,omp,fx,prime-agent,autohand,unreal-agent,codewhale,mimo-code,minimax-code,deepseek-harness,openhands,command-code,mastra-code,docker-agent,memcode,hermes,stakpak,open-interpreter,tau"`
@@ -1581,6 +1580,7 @@ type CleanupSessionsResponse struct {
 type SendSessionMessageRequest struct {
 	// SenderSessionID is cooperative loopback attribution, not authentication.
 	SenderSessionID string `json:"senderSessionId,omitempty"`
+	SenderName      string `json:"senderName,omitempty" maxLength:"60"`
 	Message         string `json:"message" minLength:"1" maxLength:"4096"`
 	// UserAuthored marks content written directly by the user but delivered via
 	// AO's automation relay, such as inline document feedback.
@@ -2870,6 +2870,7 @@ type CreateAutomationRequest struct {
 	HookSignatureHeader string   `json:"hookSignatureHeader,omitempty"`
 	HookFilters         []string `json:"hookFilters,omitempty"`
 	HookDedupeKey       string   `json:"hookDedupeKey,omitempty"`
+	ContinueSession     *bool    `json:"continueSession,omitempty"`
 }
 
 // UpdateAutomationRequest is the partial body accepted when updating an automation.
@@ -2891,6 +2892,7 @@ type UpdateAutomationRequest struct {
 	HookSignatureHeader *string   `json:"hookSignatureHeader,omitempty"`
 	HookFilters         *[]string `json:"hookFilters,omitempty"`
 	HookDedupeKey       *string   `json:"hookDedupeKey,omitempty"`
+	ContinueSession     *bool     `json:"continueSession,omitempty"`
 }
 
 // AutomationRunSummaryResponse is the latest-run projection attached to a definition.
@@ -2902,6 +2904,8 @@ type AutomationRunSummaryResponse struct {
 	ErrorMessage string     `json:"errorMessage,omitempty"`
 	StartedAt    *time.Time `json:"startedAt,omitempty"`
 	FinishedAt   *time.Time `json:"finishedAt,omitempty"`
+	// Manual is true for a run a person started with Run now.
+	Manual bool `json:"manual,omitempty"`
 }
 
 // AutomationResponse is the API representation of an automation definition.
@@ -2933,6 +2937,7 @@ type AutomationResponse struct {
 	HookSignatureHeader string   `json:"hookSignatureHeader,omitempty"`
 	HookFilters         []string `json:"hookFilters,omitempty"`
 	HookDedupeKey       string   `json:"hookDedupeKey,omitempty"`
+	ContinueSession     bool     `json:"continueSession" description:"Off (the default), each run starts a new session with only the prompt. On, a run sends its prompt as a new message to the previous run's session when that session still exists, has not ended, runs in Chat and is on the automation's agent, resuming a stopped agent first; otherwise it starts a new session, which later runs continue. A run in a kept session completes when its turn does, and the session stays open for the next run."`
 }
 
 // HookCallResponse reports what happened to one call to /hooks/{hookKey}.
@@ -2967,6 +2972,13 @@ type AutomationRunResponse struct {
 	ErrorMessage   string     `json:"errorMessage,omitempty"`
 	CreatedAt      time.Time  `json:"createdAt"`
 	UpdatedAt      time.Time  `json:"updatedAt"`
+	// Manual is true for a run a person started with Run now.
+	Manual bool `json:"manual,omitempty"`
+}
+
+// AutomationRunEnvelope wraps one automation run response.
+type AutomationRunEnvelope struct {
+	Run AutomationRunResponse `json:"run"`
 }
 
 // ListAutomationRunsResponse is one page of automation run history.
@@ -3713,6 +3725,7 @@ type MobileStatusResponse struct {
 	LoopbackOnly bool `json:"loopbackOnly"`
 	// NoPublicTunnel means the user disabled the managed public connector.
 	NoPublicTunnel bool `json:"noPublicTunnel"`
+	UseTailscale   bool `json:"useTailscale"`
 	// Endpoints is every way the phone can reach this daemon, in the client's
 	// preference order. The phone races them; Host/TailscaleHost below are the
 	// head of each kind, kept for the existing renderer.
@@ -3799,10 +3812,16 @@ type SecurePairingStatus struct {
 	Host      string `json:"host"`      // MagicDNS name; "" when unknown
 	Port      int    `json:"port"`      // 443 when active, else 0
 	// Reason is a fixed enum the renderer maps to localized setup steps:
-	// no_cli, no_magicdns, no_certs, serve_failed, port_mismatch, clear_failed.
+	// not_installed, not_running, no_magicdns, no_certs, serve_failed,
+	// port_mismatch, clear_failed, checking, unreachable.
 	// Empty when Available. Never a raw error string — those are untranslated
 	// and can leak paths.
 	Reason string `json:"reason"`
+}
+
+// SetUseTailscaleRequest is the body of POST /api/v1/mobile/tailscale.
+type SetUseTailscaleRequest struct {
+	Enabled *bool `json:"enabled"`
 }
 
 // SetSecurePairingRequest is the body of POST /api/v1/mobile/secure-pairing.
@@ -4029,6 +4048,7 @@ type SteerConversationRequest struct {
 	// SenderSessionID identifies the AO session that authored an automation steer.
 	// It is optional so older callers and in-app human steering remain unchanged.
 	SenderSessionID string `json:"senderSessionId,omitempty"`
+	SenderName      string `json:"senderName,omitempty" maxLength:"60"`
 	// Attachments are native image prompt blocks delivered with the correction.
 	Attachments []ConversationImageContentRequest `json:"attachments,omitempty"`
 	// ClientMessageID makes a retry idempotent at AO's durable daemon boundary. The
@@ -4263,6 +4283,11 @@ type ConversationTurnResponse struct {
 	ProviderTurnID string `json:"providerTurnId,omitempty"`
 	// RetryOfTurnID is the failed source whose durable prompt created this turn.
 	RetryOfTurnID string `json:"retryOfTurnId,omitempty"`
+	// AnchorSequence is where the turn sorts when that is not its first item's
+	// sequence. A message queued behind a usage limit keeps the sequence it was sent
+	// at, before the "Switched" row of the switch that released it, but it ran on the
+	// new agent; it sorts just after that row, turns released together in queue order.
+	AnchorSequence *float64 `json:"anchorSequence,omitempty"`
 	// HasRetryAttempt remains true when the attempt is outside the active branch.
 	HasRetryAttempt bool `json:"hasRetryAttempt,omitempty"`
 	// HasHumanPrompt includes durable human prompts outside this timeline page.
@@ -4856,6 +4881,8 @@ type SettingsResponse struct {
 	CommitAttribution bool `json:"commitAttribution" description:"Beta: new sessions add a Co-authored-by: orchestrator-inc[bot] trailer to commits and an Generated by Orchestrator line to PR bodies, unless the project turns them off."`
 	// SkillSharing gives every agent the user's skills it does not load itself.
 	SkillSharing bool `json:"skillSharing" description:"Sessions get the user's skills from ~/.agents, ~/.claude and ~/.codex that their agent does not load itself, inside Orchestrator only. A running session follows at its next resume."`
+	// Canvas is the design canvas (Developer mode).
+	Canvas bool `json:"canvas" description:"Developer mode: new chat sessions get the design canvas tools and the app shows the Canvas tab."`
 	// BotsExperience shows the bot UI in the app.
 	BotsExperience bool `json:"botsExperience" description:"The app shows bots: creating them, their chats and their sessions. Off by default. The bot API and CLI work either way, and bots are kept while it is off."`
 	// SessionRetentionDays is how long an archived session is kept.
@@ -4926,6 +4953,11 @@ type UpdateBotsExperienceRequest struct {
 
 // UpdateSkillSharingRequest switches skill sharing.
 type UpdateSkillSharingRequest struct {
+	Enabled *bool `json:"enabled"`
+}
+
+// UpdateCanvasRequest switches the design canvas.
+type UpdateCanvasRequest struct {
 	Enabled *bool `json:"enabled"`
 }
 
@@ -5409,6 +5441,30 @@ type AccessActionIDParam struct {
 	ActionID string `path:"actionId" description:"Catalog action id, for example session.spawn."`
 }
 
+// AccessCheckRequest names a call to judge without running it.
+type AccessCheckRequest struct {
+	Method string         `json:"method" description:"HTTP method of the call."`
+	Path   string         `json:"path" description:"Path of the call, with its query string when it has one."`
+	Body   map[string]any `json:"body,omitempty" description:"JSON body of the call. Only the field that names its project or session is read."`
+}
+
+// AccessCheckTarget is what a checked call would act on.
+type AccessCheckTarget struct {
+	Session string `json:"session,omitempty"`
+	Project string `json:"project,omitempty" description:"Left out when the caller's grant does not reach this project."`
+}
+
+// AccessCheckResponse says whether the caller may run a call. Nothing was run.
+type AccessCheckResponse struct {
+	Action  string             `json:"action,omitempty" description:"Catalog action id. Empty for a route outside the catalog."`
+	Level   string             `json:"level,omitempty" enum:"read,operate,manage" description:"Level the action needs."`
+	Grant   string             `json:"grant,omitempty" enum:"read,operate,manage" description:"Level of the caller's grant. Empty when the caller has no limit."`
+	Target  *AccessCheckTarget `json:"target,omitempty"`
+	Allowed bool               `json:"allowed"`
+	Reason  string             `json:"reason,omitempty" enum:"not_in_catalog,level,project" description:"Why the call is refused."`
+	Message string             `json:"message,omitempty"`
+}
+
 // AccessTokenResponse is one agent token. The secret is never returned after creation.
 type AccessTokenResponse struct {
 	ID         string              `json:"id"`
@@ -5734,6 +5790,11 @@ type DeviceStatusResponse struct {
 	Leases    []DeviceLease          `json:"leases"`
 }
 
+// DeviceStatusQuery narrows the device status to what a viewer needs.
+type DeviceStatusQuery struct {
+	Summary bool `query:"summary,omitempty" description:"When true, skip platform availability and the device list (both empty), which take the device tools most of a second to answer: enough to tell whether device support is on."`
+}
+
 // DeviceAvailabilityRequest turns devices on or off; the desktop app sends its
 // Developer mode.
 type DeviceAvailabilityRequest struct {
@@ -5747,11 +5808,22 @@ type DeviceAvailabilityResponse struct {
 
 // SessionDeviceResponse carries a session's lease, null when it has none.
 type SessionDeviceResponse struct {
-	Lease *DeviceLease `json:"lease"`
+	Lease *DeviceLease `json:"lease" description:"The lease asked for: of the platform named, the session's only one, or the most recently opened of two."`
+	// Leases is every device the session holds, at most one per platform,
+	// oldest first. Set by GET; actions answer with the lease they acted on.
+	Leases []DeviceLease `json:"leases,omitempty" description:"Every device the session holds (at most one per platform), oldest first. Set when reading the session's device."`
+}
+
+// DevicePlatformQuery names which of a session's devices a read means. Omitted,
+// it is the session's only device, or the most recently opened of two.
+type DevicePlatformQuery struct {
+	Platform string `query:"platform,omitempty" enum:"ios,android" description:"Which of the session's devices: ios or android."`
 }
 
 // OpenSessionDeviceRequest narrows the device a session wants. Both fields
-// are optional: the resolver picks from the project and this machine.
+// are optional: the resolver picks from the project and this machine. A
+// session holds one device per platform, so opening the other platform adds
+// one; with no platform named it reopens the session's only device.
 type OpenSessionDeviceRequest struct {
 	Platform string `json:"platform,omitempty" enum:"ios,android"`
 	DeviceID string `json:"deviceId,omitempty" description:"Simulator UDID, emulator serial, or device name."`
@@ -5759,27 +5831,154 @@ type OpenSessionDeviceRequest struct {
 
 // InstallSessionDeviceRequest installs a built app on the session's device.
 type InstallSessionDeviceRequest struct {
-	Path string `json:"path" minLength:"1" description:"Absolute path to a .app bundle (iOS) or .apk (Android)."`
+	Platform string `json:"platform,omitempty" enum:"ios,android" description:"Which of the session's devices; required when it holds one of each."`
+	Path     string `json:"path" minLength:"1" description:"Absolute path to a .app bundle (iOS) or .apk (Android)."`
 }
 
 // LaunchSessionDeviceRequest starts an installed app.
 type LaunchSessionDeviceRequest struct {
-	AppID string `json:"appId" minLength:"1" description:"Bundle identifier (iOS) or package name (Android)."`
+	Platform string `json:"platform,omitempty" enum:"ios,android" description:"Which of the session's devices; required when it holds one of each."`
+	AppID    string `json:"appId" minLength:"1" description:"Bundle identifier (iOS) or package name (Android)."`
 }
 
 // SetSessionDeviceQualityRequest sets how much the session's device stream costs the link.
 type SetSessionDeviceQualityRequest struct {
-	Quality string `json:"quality" description:"high, balanced or low."`
+	Platform string `json:"platform,omitempty" enum:"ios,android" description:"Which of the session's devices (default: the only one, or the most recently opened)."`
+	Quality  string `json:"quality" description:"high, balanced or low."`
 }
 
 // PressSessionDeviceButtonRequest presses a hardware button on the session's device.
 type PressSessionDeviceButtonRequest struct {
-	Button string `json:"button" description:"home, back or recents."`
+	Platform string `json:"platform,omitempty" enum:"ios,android" description:"Which of the session's devices (default: the only one, or the most recently opened)."`
+	Button   string `json:"button" description:"home, back or recents."`
 }
 
 // CloseSessionDeviceRequest releases the session's device.
 type CloseSessionDeviceRequest struct {
-	Shutdown bool `json:"shutdown,omitempty" description:"Also power the simulator or emulator off."`
+	Platform string `json:"platform,omitempty" enum:"ios,android" description:"Which of the session's devices; required when it holds one of each."`
+	Shutdown bool   `json:"shutdown,omitempty" description:"Also power the simulator or emulator off."`
+}
+
+// CanvasFrameIDParam names one frame on a session's design canvas.
+type CanvasFrameIDParam struct {
+	FrameID string `path:"frameId" description:"Frame identifier: lowercase letters, digits and hyphens."`
+}
+
+// CanvasFrame is one artboard on a session's design canvas: a self-contained
+// HTML page at a place and size on an infinite board.
+type CanvasFrame struct {
+	ID        string    `json:"id"`
+	Title     string    `json:"title"`
+	X         int       `json:"x" description:"Left edge on the board, in CSS pixels."`
+	Y         int       `json:"y" description:"Top edge on the board, in CSS pixels."`
+	Width     int       `json:"width"`
+	Height    int       `json:"height"`
+	Revision  int       `json:"revision" description:"Counts the frame's writes; a view reloads the page when it changes."`
+	UpdatedAt time.Time `json:"updatedAt"`
+}
+
+// CanvasResponse is a session's design canvas.
+type CanvasResponse struct {
+	Revision int             `json:"revision" description:"Counts every change to the canvas."`
+	Frames   []CanvasFrame   `json:"frames"`
+	Comments []CanvasComment `json:"comments" description:"Open comments the user pinned on frames, oldest first."`
+}
+
+// CanvasElementRef names the element inside a frame's page a comment is
+// about, as the page reported it when the user picked it.
+type CanvasElementRef struct {
+	Selector string `json:"selector" description:"The element's path within the frame's page, from <body>: each tag with its 1-based place among same-tag siblings (body>main:1>h1:1)."`
+	Tag      string `json:"tag"`
+	Text     string `json:"text,omitempty" description:"The element's visible text, shortened."`
+}
+
+// CanvasComment is a note the user pinned on a frame.
+type CanvasComment struct {
+	ID        string            `json:"id"`
+	FrameID   string            `json:"frameId"`
+	X         int               `json:"x" description:"Where on the frame's page, in CSS pixels from its top-left."`
+	Y         int               `json:"y"`
+	Width     int               `json:"width,omitempty" description:"With height, the size of the area the comment marks, from x and y; absent for a spot."`
+	Height    int               `json:"height,omitempty"`
+	Element   *CanvasElementRef `json:"element,omitempty"`
+	Text      string            `json:"text"`
+	CreatedAt time.Time         `json:"createdAt"`
+	Sent      bool              `json:"sent,omitempty" description:"The comment went to the agent in a chat message; until then the composer offers it as an attachment."`
+}
+
+// AddCanvasCommentRequest pins a comment on a frame.
+type AddCanvasCommentRequest struct {
+	FrameID string            `json:"frameId"`
+	X       int               `json:"x"`
+	Y       int               `json:"y"`
+	Width   int               `json:"width,omitempty" description:"With height, marks an area from x and y instead of a spot."`
+	Height  int               `json:"height,omitempty"`
+	Element *CanvasElementRef `json:"element,omitempty"`
+	Text    string            `json:"text" description:"The comment, 1-4000 characters."`
+}
+
+// AddCanvasCommentResponse is the canvas after the change and the new comment.
+type AddCanvasCommentResponse struct {
+	Canvas  CanvasResponse `json:"canvas"`
+	Comment CanvasComment  `json:"comment"`
+}
+
+// ResolveCanvasCommentsRequest removes comments that have been dealt with.
+type ResolveCanvasCommentsRequest struct {
+	IDs []string `json:"ids"`
+}
+
+// CanvasFrameInput creates or updates one frame. Omitted fields keep the
+// frame's value; a new frame needs title, width, height and html.
+type CanvasFrameInput struct {
+	ID     string  `json:"id,omitempty" description:"The frame to update, or the id for a new frame. Omit to create a frame named after its title."`
+	Title  *string `json:"title,omitempty"`
+	X      *int    `json:"x,omitempty" description:"Left edge on the board. A new frame without x and y goes to the right of the others."`
+	Y      *int    `json:"y,omitempty"`
+	Width  *int    `json:"width,omitempty" description:"Width in CSS pixels, 32-4096."`
+	Height *int    `json:"height,omitempty" description:"Height in CSS pixels, 32-16384."`
+	HTML   *string `json:"html,omitempty" description:"The frame's complete, self-contained HTML page, at most 2 MiB."`
+	// BaseRevision guards a change made from a page read earlier.
+	BaseRevision *int `json:"baseRevision,omitempty" description:"The frame revision this change was made from. The write is refused (409 CANVAS_FRAME_CHANGED) if the frame has been written since."`
+}
+
+// PutCanvasFramesRequest creates or updates frames in one change.
+type PutCanvasFramesRequest struct {
+	Frames []CanvasFrameInput `json:"frames"`
+}
+
+// PutCanvasFramesResponse is the canvas after the change and the frames it wrote.
+type PutCanvasFramesResponse struct {
+	Canvas CanvasResponse `json:"canvas"`
+	IDs    []string       `json:"ids" description:"The written frames' ids, in request order."`
+}
+
+// DeleteCanvasFramesRequest removes frames from the canvas.
+type DeleteCanvasFramesRequest struct {
+	IDs []string `json:"ids"`
+}
+
+// CanvasFrameSourceResponse is a frame's page as the agent wrote it.
+type CanvasFrameSourceResponse struct {
+	HTML     string `json:"html"`
+	Revision int    `json:"revision" description:"The frame revision this page belongs to."`
+}
+
+// ExportCanvasFramesRequest keeps frames as session artifacts.
+type ExportCanvasFramesRequest struct {
+	IDs []string `json:"ids"`
+}
+
+// ExportedCanvasFrame is one frame kept as an artifact file.
+type ExportedCanvasFrame struct {
+	FrameID string `json:"frameId"`
+	Path    string `json:"path" description:"The file, relative to the session's artifact directory."`
+	AbsPath string `json:"absPath" description:"The file's absolute path."`
+}
+
+// ExportCanvasFramesResponse lists the artifact files the frames were kept as.
+type ExportCanvasFramesResponse struct {
+	Files []ExportedCanvasFrame `json:"files"`
 }
 
 // BotIDParam is the {botId} path parameter of the /bots/{botId} routes.
@@ -5789,28 +5988,27 @@ type BotIDParam struct {
 
 // BotRepoRequest adds one existing local repo to a bot.
 type BotRepoRequest struct {
-	// Name is what `ao spawn --repo` uses. Empty derives it from the folder.
-	Name  string              `json:"name,omitempty" maxLength:"64" description:"Name workers use with ao spawn --repo. Empty derives it from the folder name."`
+	// Name is the repo's folder in each bot session. Empty derives it from the
+	// folder name.
+	Name  string              `json:"name,omitempty" maxLength:"64" description:"The repo's folder name in each of the bot's sessions, and how REPOS.md names it. Empty derives it from the folder name."`
 	Path  string              `json:"path" maxLength:"4096" description:"Absolute path of a local git repository."`
 	Setup domain.BotRepoSetup `json:"setup,omitempty"`
 }
 
 // CreateBotRequest is the body of POST /api/v1/bots.
 type CreateBotRequest struct {
-	Name      string              `json:"name" maxLength:"64"`
-	Color     string              `json:"color,omitempty" maxLength:"32" description:"Palette token, such as violet. Defaults to blue."`
-	Objective string              `json:"objective,omitempty" maxLength:"4096"`
-	Settings  *domain.BotSettings `json:"settings,omitempty"`
-	Repos     []BotRepoRequest    `json:"repos,omitempty" maxItems:"64"`
+	Name     string              `json:"name" maxLength:"64"`
+	Color    string              `json:"color,omitempty" maxLength:"32" description:"Palette token, such as violet. Defaults to blue."`
+	Settings *domain.BotSettings `json:"settings,omitempty"`
+	Repos    []BotRepoRequest    `json:"repos,omitempty" maxItems:"64"`
 }
 
 // UpdateBotRequest is the body of PATCH /api/v1/bots/{botId}. Omitted fields
 // are left as they are; settings replace the bot's settings as a whole.
 type UpdateBotRequest struct {
-	Name      *string             `json:"name,omitempty" maxLength:"64"`
-	Color     *string             `json:"color,omitempty" maxLength:"32"`
-	Objective *string             `json:"objective,omitempty" maxLength:"4096"`
-	Settings  *domain.BotSettings `json:"settings,omitempty"`
+	Name     *string             `json:"name,omitempty" maxLength:"64"`
+	Color    *string             `json:"color,omitempty" maxLength:"32"`
+	Settings *domain.BotSettings `json:"settings,omitempty"`
 }
 
 // ReplaceBotReposRequest is the body of PUT /api/v1/bots/{botId}/repos.
@@ -5834,7 +6032,6 @@ type BotResponse struct {
 	ID            string             `json:"id"`
 	Name          string             `json:"name"`
 	Color         string             `json:"color"`
-	Objective     string             `json:"objective,omitempty"`
 	Settings      domain.BotSettings `json:"settings"`
 	Runtime       string             `json:"runtime"`
 	HomeSessionID string             `json:"homeSessionId,omitempty"`

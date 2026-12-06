@@ -552,6 +552,44 @@ describe("ChatMarkdown", () => {
 		expect(onSessionLinkOpen).toHaveBeenCalledWith("ao://sessions/project/session");
 	});
 
+	describe("a pull request link", () => {
+		const prUrl = "https://github.com/org/repo/pull/7";
+		const renderPRLink = (onPullRequestOpen: (url: string) => boolean, onLinkOpen = vi.fn()) => {
+			renderWithQueries(
+				<ChatLinkProvider onLinkOpen={onLinkOpen} onPullRequestOpen={onPullRequestOpen}>
+					<ChatMarkdown text={`[the PR](${prUrl})`} />
+				</ChatLinkProvider>,
+			);
+			return { link: screen.getByRole("link"), onLinkOpen };
+		};
+
+		it("opens in the PR view of the session that owns it", async () => {
+			const onPullRequestOpen = vi.fn(() => true);
+			const { link, onLinkOpen } = renderPRLink(onPullRequestOpen);
+			await userEvent.setup().click(link);
+			expect(onPullRequestOpen).toHaveBeenCalledExactlyOnceWith(prUrl);
+			expect(onLinkOpen).not.toHaveBeenCalled();
+		});
+
+		it("opens in the Browser when no session owns it", async () => {
+			const onPullRequestOpen = vi.fn(() => false);
+			const { link, onLinkOpen } = renderPRLink(onPullRequestOpen);
+			await userEvent.setup().click(link);
+			expect(onPullRequestOpen).toHaveBeenCalledExactlyOnceWith(prUrl);
+			expect(onLinkOpen).toHaveBeenCalledExactlyOnceWith(prUrl);
+		});
+
+		it("leaves a modified click to the system browser", () => {
+			const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
+			const onPullRequestOpen = vi.fn(() => true);
+			const { link, onLinkOpen } = renderPRLink(onPullRequestOpen);
+			fireEvent.click(link, { metaKey: true });
+			expect(onPullRequestOpen).not.toHaveBeenCalled();
+			expect(onLinkOpen).not.toHaveBeenCalled();
+			expect(openExternal).toHaveBeenCalledWith(prUrl);
+		});
+	});
+
 	it("shows the worker name and hover card for an inline session ID", async () => {
 		linkSource.workspaces = [{ id: "project", sessions: [{ id: "worker-94", title: "Trace session sharing" }] }];
 		const open = vi.fn();

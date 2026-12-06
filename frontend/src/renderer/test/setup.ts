@@ -13,10 +13,15 @@ for (const [locale, catalog] of Object.entries(appCatalogs)) {
 }
 import { appShortcutBus } from "./app-shortcut-bus";
 import { resetAgentLoginLifecycle } from "../lib/agent-login-lifecycle";
+import { resetTileCopyBucketForTest } from "../lib/cloud-tile-bucket";
 
 // Login lifecycle state is module-wide; a retained disposal must not leak into
 // the next test.
 beforeEach(() => resetAgentLoginLifecycle());
+
+// The Add Project Cloud tile's copy is a per-install experiment drawn at random:
+// tests see the control copy unless one pins another bucket.
+beforeEach(() => resetTileCopyBucketForTest(99));
 
 // Vitest 4 can load the convenience entry against a different matcher
 // instance. Register the matchers on the active test runtime as well.
@@ -321,6 +326,8 @@ if (typeof window !== "undefined") {
 			setPlan: async () => false,
 			getGithubLogin: async () => null,
 			getLifetimeSessions: async () => null,
+			getDaemonVersion: async () => null,
+			getSessionStates: async () => null,
 			takeLaunchStart: async () => null,
 			takeResourceSummary: async () => null,
 			launchSteps: async () => null,
@@ -521,6 +528,9 @@ if (typeof window !== "undefined") {
 			get: async () => ({ enabled: false, channel: "latest", nightlyAck: false, feature: null, macDifferentialUpdates: false }),
 			set: async () => undefined,
 			setMacDifferentialUpdates: async () => undefined,
+		},
+		systemLoad: {
+			read: async () => ({ memory: { usedPct: 40, source: "free" as const }, onBattery: false, readAt: 0 }),
 		},
 		uiSettings: {
 			get: async () => ({ ...DEFAULT_UI_SETTINGS }),

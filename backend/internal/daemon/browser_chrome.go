@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -10,6 +9,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/browserchrome"
 	"github.com/aoagents/agent-orchestrator/backend/internal/browserruntime"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
 	browsersvc "github.com/aoagents/agent-orchestrator/backend/internal/service/browser"
@@ -69,7 +69,7 @@ func newChromeMode(cfg config.Config, log *slog.Logger) *chromeMode {
 func (m *chromeMode) serve(ctx context.Context, runFilePath string) error {
 	ln, addr, err := browserruntime.ListenNamed(runFilePath, "chrome")
 	if err != nil {
-		return fmt.Errorf("listen: %w", err)
+		return errors.Errorf("listen: %w", err)
 	}
 	endpointPath := m.installer.Paths.Endpoint()
 	if err := browserchrome.WriteEndpoint(endpointPath, browserchrome.Endpoint{
@@ -79,7 +79,7 @@ func (m *chromeMode) serve(ctx context.Context, runFilePath string) error {
 		Protocol: browserruntime.ProtocolVersion,
 	}); err != nil {
 		_ = ln.Close()
-		return fmt.Errorf("publish endpoint: %w", err)
+		return errors.Errorf("publish endpoint: %w", err)
 	}
 	m.log.Info("browser chrome: listening", "addr", addr)
 	go func() {

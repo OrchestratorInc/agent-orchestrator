@@ -9,6 +9,7 @@ import {
 	prCanMerge,
 	prCardPresentation,
 	prChecksTally,
+	prCommitCount,
 	prCheckedOut,
 	prDetailsStatus,
 	prDetailsStatusMessage,
@@ -190,6 +191,25 @@ describe("sessionPRDisplaySummaries", () => {
 		const result = sessionPRDisplaySummaries(session, summaries);
 
 		expect(result.map((r) => r.number).sort((a, b) => a - b)).toEqual([7, 8]);
+	});
+});
+
+describe("prCommitCount", () => {
+	const details = { detailsObservedAt: "2026-06-15T00:00:00Z" };
+	it("is the provider's count once the PR's details are read", () => {
+		expect(prCommitCount({ commitCount: 3, ...details })).toBe(3);
+		expect(prCommitCount({ commitCount: 1, ...details })).toBe(1);
+	});
+	it("is unknown until the details are read, whatever the summary's default says", () => {
+		expect(prCommitCount({ commitCount: 0, detailsObservedAt: undefined })).toBeUndefined();
+		expect(prCommitCount({ commitCount: 5, detailsObservedAt: null })).toBeUndefined();
+		expect(prCommitCount({ commitCount: 5, detailsObservedAt: "" })).toBeUndefined();
+		expect(prCommitCount({ ...noPRDetails(), detailsObservedAt: undefined })).toBeUndefined();
+	});
+	it("is unknown rather than zero or nonsense: a PR always has a commit", () => {
+		expect(prCommitCount({ commitCount: 0, ...details })).toBeUndefined();
+		expect(prCommitCount({ commitCount: -2, ...details })).toBeUndefined();
+		expect(prCommitCount({ commitCount: Number.NaN, ...details })).toBeUndefined();
 	});
 });
 
