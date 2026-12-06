@@ -52,21 +52,113 @@ func TestCoordinatorRoutesAtAttemptAndLeavesPendingWithoutOrchestrator(t *testin
 	store.add(reportAt("need", "worker", now, now, "decision"))
 	delivery := &coordinatorDelivery{}
 	c := NewCoordinator(CoordinatorDeps{Store: store, Delivery: delivery, Now: func() time.Time { return now }, RetryDelay: time.Second})
-	if delay, err := c.RunDue(context.Background()); err == nil || delay != time.Second {
+	if delay, err := c.RunDue(context.Background()); err != nil || delay != time.Second {
 		t.Fatalf("no orchestrator delay = %v, err = %v", delay, err)
 	}
 	if store.reports[0].DeliveryState != domain.ReportPending {
 		t.Fatalf("state = %s, want pending", store.reports[0].DeliveryState)
 	}
+	if store.reports[0].DeliveryAttempts != 1 || !store.reports[0].AvailableAt.Equal(now.Add(time.Second)) {
+		t.Fatalf("backed-off report = %#v, want one attempt and a later deadline", store.reports[0])
+	}
 	store.sessions = []domain.SessionRecord{
 		{ID: "old", ProjectID: "p", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat, IsTerminated: true, CreatedAt: now},
 		{ID: "replacement", ProjectID: "p", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat, CreatedAt: now.Add(time.Second)},
 	}
+	now = now.Add(time.Second)
 	if _, err := c.RunDue(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if len(delivery.submissions) != 1 || delivery.submissions[0].target != "replacement" {
 		t.Fatalf("submissions = %#v", delivery.submissions)
+	}
+}
+
+func TestCoordinatorDeadProjectDoesNotStarveNewerProject(t *testing.T) {
+	now := time.Date(2026, 10, 17, 9, 0, 0, 0, time.UTC)
+	store := newCoordinatorStore(now)
+	dead := reportAt("dead", "zombie", now.Add(-time.Second), now.Add(-time.Second), "done on a dead project")
+	dead.ProjectID = "zombie-project"
+	store.add(dead)
+	store.add(reportAt("live", "worker", now, now, "fresh done"))
+	store.sessions = []domain.SessionRecord{{ID: "orch", ProjectID: "p", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat}}
+	delivery := &coordinatorDelivery{}
+	c := NewCoordinator(CoordinatorDeps{Store: store, Delivery: delivery, Now: func() time.Time { return now }, RetryDelay: time.Second})
+
+	if delay, err := c.RunDue(context.Background()); err != nil || delay != time.Second {
+		t.Fatalf("delay = %v, err = %v, want the dead project's backoff", delay, err)
+	}
+	if len(delivery.submissions) != 1 || !strings.Contains(delivery.submissions[0].message, "fresh done") {
+		t.Fatalf("submissions = %#v, want the newer project delivered", delivery.submissions)
+	}
+	if rec := store.reports[0]; rec.DeliveryState != domain.ReportPending || rec.DeliveryAttempts != 1 || !rec.AvailableAt.Equal(now.Add(time.Second)) {
+		t.Fatalf("dead report = %#v, want pending with one attempt and backoff", rec)
+	}
+	if got := store.reports[0].LastError; got != "project zombie-project has no active orchestrator" {
+		t.Fatalf("last_error = %q", got)
+	}
+}
+
+func TestCoordinatorInterruptFailureDoesNotStarveNewerProject(t *testing.T) {
+	for _, acquireFailure := range []bool{false, true} {
+		t.Run(fmt.Sprintf("acquire_failure=%t", acquireFailure), func(t *testing.T) {
+			now := time.Date(2026, 10, 17, 10, 0, 0, 0, time.UTC)
+			store := newCoordinatorStore(now)
+			store.sessions = []domain.SessionRecord{
+				{ID: "failing", ProjectID: "p", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat},
+				{ID: "healthy", ProjectID: "q", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat},
+			}
+			stuck := reportAt("stuck", "worker", now.Add(-time.Second), now.Add(-time.Second), "cannot continue")
+			stuck.State = domain.ReportStuck
+			done := reportAt("done", "other-worker", now, now, "finished")
+			done.ProjectID = "q"
+			store.add(stuck, done)
+			cause := errors.New("interrupt failed")
+			delivery := &coordinatorDelivery{interruptErr: cause}
+			if acquireFailure {
+				store.interruptErr = cause
+			}
+			c := NewCoordinator(CoordinatorDeps{Store: store, Delivery: delivery, Now: func() time.Time { return now }, RetryDelay: time.Second})
+			if delay, err := c.RunDue(context.Background()); err != nil || delay != time.Second {
+				t.Fatalf("delay = %v, err = %v, want 1s backoff", delay, err)
+			}
+			if len(delivery.submissions) != 1 || delivery.submissions[0].target != "healthy" || store.acked != 1 {
+				t.Fatalf("submissions = %#v, acknowledged = %d, want healthy project delivered", delivery.submissions, store.acked)
+			}
+			if rec := store.reports[0]; rec.DeliveryState != domain.ReportPending || rec.DeliveryAttempts != 1 || rec.LastError != cause.Error() || !rec.AvailableAt.Equal(now.Add(time.Second)) {
+				t.Fatalf("failed report = %#v", rec)
+			}
+		})
+	}
+}
+
+// fencedClaimStore simulates the claim token evaporating between the claim
+// and the defer, as if the batch were fenced out under this token.
+type fencedClaimStore struct {
+	*coordinatorStore
+}
+
+func (s *fencedClaimStore) ClaimPendingReportBatch(ctx context.Context, project domain.ProjectID, token string, at time.Time) ([]domain.ReportRecord, error) {
+	claimed, err := s.coordinatorStore.ClaimPendingReportBatch(ctx, project, token, at)
+	for i := range s.reports {
+		if s.reports[i].ClaimToken == token {
+			s.reports[i].ClaimToken = ""
+		}
+	}
+	return claimed, err
+}
+
+func TestCoordinatorFencedOutDeferSurfacesError(t *testing.T) {
+	now := time.Date(2026, 10, 17, 11, 0, 0, 0, time.UTC)
+	store := &fencedClaimStore{newCoordinatorStore(now)}
+	store.add(reportAt("one", "worker", now, now, "unsupported"))
+	c := NewCoordinator(CoordinatorDeps{Store: store, Delivery: &coordinatorDelivery{}, Now: func() time.Time { return now }, RetryDelay: time.Second})
+
+	if _, err := c.RunDue(context.Background()); err == nil || !strings.Contains(err.Error(), "has no active orchestrator") || !strings.Contains(err.Error(), "matched no claimed batch") {
+		t.Fatalf("err = %v, want the orchestrator cause joined with the fenced-out defer", err)
+	}
+	if rec := store.reports[0]; rec.DeliveryState != domain.ReportClaimed || rec.DeliveryAttempts != 1 {
+		t.Fatalf("report = %#v, want it to stay claimed with one attempt", rec)
 	}
 }
 
@@ -900,6 +992,7 @@ type coordinatorStore struct {
 	interrupts             map[domain.SessionID]time.Time
 	acked                  int
 	failReportErr          error
+	interruptErr           error
 }
 
 func newCoordinatorStore(now time.Time) *coordinatorStore {
@@ -1080,6 +1173,9 @@ func (s *coordinatorStore) DeferReportBatch(ctx context.Context, project domain.
 	return count, nil
 }
 func (s *coordinatorStore) AcquireReportInterrupt(_ context.Context, worker domain.SessionID, at time.Time, window time.Duration) (bool, time.Time, error) {
+	if s.interruptErr != nil {
+		return false, time.Time{}, s.interruptErr
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	last, ok := s.interrupts[worker]
@@ -1107,6 +1203,7 @@ type coordinatorDelivery struct {
 	submissions  []coordinatorSubmission
 	interrupts   []domain.SessionID
 	submitErr    error
+	interruptErr error
 	submitErrFor map[domain.SessionID]error
 	attempts     int
 }
@@ -1131,5 +1228,5 @@ func (d *coordinatorDelivery) submitted() []coordinatorSubmission {
 }
 func (d *coordinatorDelivery) Interrupt(_ context.Context, target domain.SessionID) error {
 	d.interrupts = append(d.interrupts, target)
-	return nil
+	return d.interruptErr
 }
