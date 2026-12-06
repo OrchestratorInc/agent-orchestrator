@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -35,12 +36,13 @@ func TestResolveWorkspacePathClassifiesPaths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cases := []struct {
+	type pathCase struct {
 		name     string
 		path     string
 		wantKind WorkspacePathKind
 		wantPath string
-	}{
+	}
+	cases := []pathCase{
 		{"absolute file in worktree", filepath.Join(workspace, "src", "app.ts"), WorkspacePathKindWorkspace, "src/app.ts"},
 		{"symlink-resolved spelling of the worktree", filepath.Join(resolvedWorkspace, "src", "app.ts"), WorkspacePathKindWorkspace, "src/app.ts"},
 		{"file that does not exist yet", filepath.Join(workspace, ".ao", "attachments", "new.png"), WorkspacePathKindWorkspace, ".ao/attachments/new.png"},
@@ -50,6 +52,13 @@ func TestResolveWorkspacePathClassifiesPaths(t *testing.T) {
 		{"dot-dot escape", filepath.Join(workspace, "..", "s-2", "app.ts"), WorkspacePathKindOutside, ""},
 		{"the worktree root itself", workspace, WorkspacePathKindOutside, ""},
 		{"unrelated absolute path", "/etc/hosts", WorkspacePathKindOutside, ""},
+	}
+	if runtime.GOOS == "windows" && len(filepath.VolumeName(workspace)) == 2 {
+		cases = append(cases,
+			pathCase{"slash-prefixed drive path in worktree", "/" + filepath.ToSlash(filepath.Join(workspace, "src", "app.ts")), WorkspacePathKindWorkspace, "src/app.ts"},
+			pathCase{"slash-prefixed drive path outside worktree", "/" + filepath.ToSlash(workspace) + "-2/app.ts", WorkspacePathKindOutside, ""},
+			pathCase{"slash-prefixed drive-relative path", "/" + filepath.VolumeName(workspace) + "src/app.ts", WorkspacePathKindOutside, ""},
+		)
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
