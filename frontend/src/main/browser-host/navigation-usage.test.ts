@@ -143,4 +143,77 @@ describe("navigation usage ownership", () => {
 			expect(run(sequence), sequence.join(" ")).toEqual(expected);
 		}
 	});
+
+	// Two tabs: each agent command targets one of them; the invariant is
+	// checked per tab, so a command on one tab never claims the other's loads.
+	it("holds the ownership invariant across two tabs over random interleavings", () => {
+		let seed = 27318;
+		const random = () => {
+			seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+			return seed / 0x7fffffff;
+		};
+		type Nav = { person: boolean; agent: boolean; frame: boolean };
+		const judge = (n: Nav): NavigationUsageKind | undefined =>
+			n.person ? undefined : n.agent ? "agent_navigation" : n.frame ? "link_navigation" : undefined;
+		const actions = [
+			"personIntent", "agentStart", "agentEnd", "pageStart", "agentLoad", "replacement",
+			"commit", "sameDocCommit", "fail",
+		] as const;
+		for (let trial = 0; trial < 3000; trial++) {
+			const tabs = [newNavigationUsage(), newNavigationUsage()];
+			let agentTab: number | undefined; // the tab an agent command is running on
+			const model = [0, 1].map(() => ({ intent: false, inFlight: undefined as Nav | undefined }));
+			const actual: string[] = [];
+			const expected: string[] = [];
+			const length = 1 + Math.floor(random() * 20);
+			for (let i = 0; i < length; i++) {
+				const action = actions[Math.floor(random() * actions.length)]!;
+				const tab = Math.floor(random() * 2);
+				const agentHere = agentTab === tab;
+				const m = model[tab]!;
+				const s = tabs[tab]!;
+				switch (action) {
+					case "personIntent":
+						personIntent(s);
+						m.intent = true;
+						break;
+					case "agentStart":
+						// A command targets one tab and clears only that tab's unstarted intent.
+						agentTab = tab;
+						agentCommandStarted(s);
+						m.intent = false;
+						break;
+					case "agentEnd":
+						agentTab = undefined;
+						break;
+					case "pageStart":
+					case "agentLoad":
+					case "replacement": {
+						// A page link/script, a browser-side load (the agent's open, or a
+						// restore), or a new navigation replacing the one in flight.
+						const frame = action === "pageStart";
+						navigationStarted(s, { agentActive: agentHere, frameInitiated: frame });
+						m.inFlight = { person: m.intent, agent: agentHere, frame };
+						m.intent = false;
+						break;
+					}
+					case "commit":
+					case "sameDocCommit": {
+						const frame = action === "sameDocCommit";
+						actual.push(`${tab}:${navigationCommitted(s, { agentActive: agentHere, frameInitiated: frame })}`);
+						const n = m.inFlight ?? { person: m.intent, agent: agentHere, frame };
+						if (!m.inFlight) m.intent = false;
+						m.inFlight = undefined;
+						expected.push(`${tab}:${judge(n)}`);
+						break;
+					}
+					case "fail":
+						navigationFailed(s);
+						m.inFlight = undefined;
+						break;
+				}
+			}
+			expect(actual, `trial ${trial}`).toEqual(expected);
+		}
+	});
 });
