@@ -38,6 +38,8 @@ const (
 	CategorySubmit     = rules.CategorySubmit
 	CategoryCredential = rules.CategoryCredential
 	CategoryScript     = rules.CategoryScript
+	// CategoryUnidentified is a click, key or drag whose target the runtime could not read.
+	CategoryUnidentified = rules.CategoryUnidentified
 )
 
 var (

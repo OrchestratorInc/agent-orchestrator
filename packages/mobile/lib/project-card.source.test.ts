@@ -18,7 +18,8 @@ describe("project row", () => {
 	// and the orchestrator's mark to open a running one: a chevron there read as
 	// "open this row", and the row itself opens the project.
 	it("ends in the orchestrator's round button, with no bar under it", () => {
-		expect(card).toContain("trailing={<OrchestratorPill row={row} busy={busy} onPress={onOrchestrator} />}");
+		// A shared project offers only a running orchestrator: a guest can't start one.
+		expect(card).toContain("trailing={shared && row.action !== \"open\" ? undefined : <OrchestratorPill row={row} busy={busy} onPress={onOrchestrator} />}");
 		expect(card).not.toContain("ProjectCardActions");
 		expect(card).not.toContain(">Expand</Text>");
 		expect(card).toContain("if (live) return <OrchestratorIcon size={GLYPH_SIZE} color={color} />;");

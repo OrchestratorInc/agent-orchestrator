@@ -5173,7 +5173,8 @@ describe("agent browser runtime", () => {
 		};
 
 		it("shows and drives the agent browser page its viewer reports, like any tab", async () => {
-			const { invoke, agent, viewId, tabs } = await openAgent();
+			const { emit, invoke, agent, viewId, tabs } = await openAgent();
+			emit("browser:setBounds", { viewId, revision: 1, rect: { x: 0, y: 0, width: 800, height: 600 }, visible: true });
 			agent.emitConsoleMessage(0, report());
 			expect(agent.executeJavaScript).not.toHaveBeenCalledWith("window.__rbHost && window.__rbHost.show(true)");
 			// Only the tab in front streams: Chrome paints only the agent's front page.
@@ -5188,6 +5189,54 @@ describe("agent browser runtime", () => {
 			expect(agent.loadURL).not.toHaveBeenCalledWith("https://example.com/");
 			await invoke("browser:selectTab", { viewId, tabId: "t1" });
 			expect(agent.executeJavaScript).toHaveBeenCalledWith("window.__rbHost && window.__rbHost.show(false)");
+		});
+
+		// The viewer streams only while its page is visible, and Chromium reports a
+		// throttled page as hidden: a throttled viewer stays empty. Whether it
+		// streams is main's call, through show().
+		it("throttles agent viewers in a hidden idle panel, and lifts it before the front one streams again", async () => {
+			const { emit, invoke, agent, viewId, views } = await openAgent();
+			agent.emitConsoleMessage(0, report());
+			await invoke("browser:selectTab", { viewId, tabId: "a1" });
+			emit("browser:setBounds", { viewId, revision: 101, rect: { x: 0, y: 0, width: 0, height: 0 }, visible: false });
+			// Hidden and idle: no viewer streams, so none needs to run at full speed.
+			expect(views[1].webContents.setBackgroundThrottling).toHaveBeenLastCalledWith(true);
+			expect(views[0].webContents.setBackgroundThrottling).toHaveBeenLastCalledWith(true);
+			// Shown again: the viewer runs at full speed before it is told to stream
+			// (a throttled page reads hidden, and the viewer would not stream).
+			const order: string[] = [];
+			views[1].webContents.setBackgroundThrottling.mockImplementation((allowed: boolean) => { order.push(`throttle:${allowed}`); });
+			agent.executeJavaScript.mockImplementation(async (script: string) => { if (script.includes("__rbHost.show(")) order.push(script.includes("show(true)") ? "show:true" : "show:false"); });
+			emit("browser:setBounds", { viewId, revision: 102, rect: { x: 0, y: 0, width: 800, height: 600 }, visible: true });
+			expect(order).toEqual(["throttle:false", "show:true"]);
+		});
+
+		it("streams the agent tab in front only while its panel is on screen", async () => {
+			const { emit, invoke, agent, viewId } = await openAgent();
+			const shows = () => agent.executeJavaScript.mock.calls.map((call: unknown[]) => String(call[0])).filter((script) => script.includes("__rbHost.show("));
+			agent.emitConsoleMessage(0, report());
+			await invoke("browser:selectTab", { viewId, tabId: "a1" });
+			// In front of a panel nobody has laid out yet: nothing to stream to.
+			expect(shows()).not.toContain("window.__rbHost && window.__rbHost.show(true)");
+			emit("browser:setBounds", { viewId, revision: 101, rect: { x: 0, y: 0, width: 800, height: 600 }, visible: true });
+			expect(shows().at(-1)).toBe("window.__rbHost && window.__rbHost.show(true)");
+			agent.emitConsoleMessage(0, report({ shown: true }));
+			emit("browser:setBounds", { viewId, revision: 102, rect: { x: 0, y: 0, width: 0, height: 0 }, visible: false });
+			expect(shows().at(-1)).toBe("window.__rbHost && window.__rbHost.show(false)");
+			// Shown again before the viewer reports the hide: its last report still
+			// says shown, so only main's own record of what it sent can tell.
+			emit("browser:setBounds", { viewId, revision: 103, rect: { x: 0, y: 0, width: 800, height: 600 }, visible: true });
+			expect(shows().slice(-2)).toEqual(["window.__rbHost && window.__rbHost.show(false)", "window.__rbHost && window.__rbHost.show(true)"]);
+		});
+
+		it("keeps going when a torn-down viewer throws while its panel is shown or hidden", async () => {
+			const { emit, invoke, agent, viewId, views } = await openAgent();
+			agent.emitConsoleMessage(0, report());
+			await invoke("browser:selectTab", { viewId, tabId: "a1" });
+			agent.executeJavaScript.mockImplementation(() => { throw new TypeError("Object has been destroyed"); });
+			expect(() => emit("browser:setBounds", { viewId, revision: 101, rect: { x: 0, y: 0, width: 800, height: 600 }, visible: true })).not.toThrow();
+			// The throttling sync still finished: the person's tab is unthrottled.
+			expect(views[0].webContents.setBackgroundThrottling).toHaveBeenLastCalledWith(false);
 		});
 
 		it("believes reports only from AO's agent-browser viewer", async () => {
@@ -6053,6 +6102,66 @@ describe("agent browser screenshot", () => {
 			code: "AGENT_BROWSER_COMMAND_FAILED",
 		});
 		expect(webContents.capturePage).not.toHaveBeenCalled();
+	});
+});
+
+describe("annotation dictation", () => {
+	it("only lets the active annotating tab dictate, and stops a tab's dictation when it is hidden", async () => {
+		const { emit, host, invoke, views } = setupTabHost();
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as BrowserNavState;
+		await invoke("browser:annotation:setMode", { viewId, enabled: true, dictation: true });
+		emit("browser:setBounds", { viewId, revision: 1, rect: { x: 20, y: 30, width: 700, height: 500 }, visible: true });
+		const first = views[0].webContents;
+		expect(host.isAnnotationDictationSender(first)).toBe(true);
+
+		await invoke("browser:openTab", { viewId });
+
+		expect(first.send).toHaveBeenCalledWith("browser:annotation:stopDictation");
+		expect(host.isAnnotationDictationSender(first)).toBe(false);
+	});
+
+	it("stops dictation when the panel stays hidden, not when a re-layout briefly hides it", async () => {
+		vi.useFakeTimers();
+		try {
+			const { emit, invoke, views } = setupTabHost();
+			const { viewId } = (await invoke("browser:ensure", "sess-1")) as BrowserNavState;
+			await invoke("browser:annotation:setMode", { viewId, enabled: true, dictation: true });
+			const page = views[0].webContents;
+			const shown = { x: 20, y: 30, width: 700, height: 500 };
+			const hidden = { x: 0, y: 0, width: 0, height: 0 };
+			emit("browser:setBounds", { viewId, revision: 1, rect: shown, visible: true });
+
+			// A slot handoff: hidden, then shown again straight away.
+			emit("browser:setBounds", { viewId, revision: 2, rect: hidden, visible: false });
+			await vi.advanceTimersByTimeAsync(100);
+			emit("browser:setBounds", { viewId, revision: 3, rect: shown, visible: true });
+			await vi.advanceTimersByTimeAsync(1_000);
+			expect(page.send).not.toHaveBeenCalledWith("browser:annotation:stopDictation");
+
+			// The panel closes.
+			emit("browser:setBounds", { viewId, revision: 4, rect: hidden, visible: false });
+			await vi.advanceTimersByTimeAsync(1_000);
+			expect(page.send).toHaveBeenCalledWith("browser:annotation:stopDictation");
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("does not start dictation in a tab whose panel is hidden", async () => {
+		const { emit, host, invoke, views } = setupTabHost();
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as BrowserNavState;
+		await invoke("browser:annotation:setMode", { viewId, enabled: true, dictation: true });
+		emit("browser:setBounds", { viewId, revision: 1, rect: { x: 20, y: 30, width: 700, height: 500 }, visible: true });
+		emit("browser:setBounds", { viewId, revision: 2, rect: { x: 0, y: 0, width: 0, height: 0 }, visible: false });
+
+		expect(host.isAnnotationDictationSender(views[0].webContents)).toBe(false);
+	});
+
+	it("does not offer dictation while annotation is off", async () => {
+		const { host, invoke, views } = setupTabHost();
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as BrowserNavState;
+		await invoke("browser:annotation:setMode", { viewId, enabled: false, dictation: true });
+		expect(host.isAnnotationDictationSender(views[0].webContents)).toBe(false);
 	});
 });
 
@@ -7467,6 +7576,29 @@ describe("browser human pointer and annotated screenshots", () => {
 		// Focus stayed put: the press goes through.
 		mismatch = false;
 		await expect(host.execute("sess-1", "press", { key: "Enter", approvalBinding: binding })).resolves.toBeDefined();
+	});
+
+	it("dispatches an approved drag only onto the drop target approved", async () => {
+		const { host, runtime, invoke, emit } = setupPointerHost();
+		const ensure = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
+		emit("browser:setBounds", 1, { viewId: ensure.viewId, revision: 1, rect: { x: 0, y: 0, width: 10, height: 10 }, visible: true });
+		const drags = () =>
+			(runtime.runAction as unknown as ReturnType<typeof vi.fn>).mock.calls.filter((call: unknown[]) => call[1] === "drag").length;
+		const tabs = (await host.execute("sess-1", "tabs")) as { activeTabId: string };
+		const tabId = tabs.activeTabId;
+		// The binding names the drop target (e2); the source is e1.
+		for (const binding of [
+			{ tabId, document: 99, ref: "e2" },
+			{ tabId: "t-other", document: 0, ref: "e2" },
+			{ tabId, document: 0, ref: "e7" },
+		]) {
+			await expect(host.execute("sess-1", "drag", { ref: "e1", targetRef: "e2", approvalBinding: binding })).rejects.toMatchObject({
+				code: "BROWSER_TARGET_CHANGED",
+			});
+		}
+		expect(drags()).toBe(0);
+		await host.execute("sess-1", "drag", { ref: "e1", targetRef: "e2", approvalBinding: { tabId, document: 0, ref: "e2" } });
+		expect(drags()).toBe(1);
 	});
 
 	it("answers an approved dialog only on the tab the user approved", async () => {

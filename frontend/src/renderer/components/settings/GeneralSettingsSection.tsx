@@ -28,9 +28,10 @@ import { IS_DEV } from "../../lib/is-dev";
 import { freshMachineSimActive, setFreshMachineSim } from "../../lib/fresh-machine-sim";
 import { agentReadinessQueryKey } from "../../hooks/useAgentReadinessQuery";
 import { githubAuthRequirementQueryOptions, systemRequirementsQueryKey } from "../../hooks/useSystemRequirementsGate";
-import { useSettings, useUpdateCommitAttribution, useUpdateSessionInterface, useUpdateSessionRetention, useUpdateSkillSharing, useUpdateVersionRefresh } from "../../hooks/useSettings";
+import { BotsExperienceRow } from "./BotsExperienceRow";
+import { useSettings, useUpdateCommitAttribution, useUpdateSessionInterface, useUpdateSessionRetention, useUpdateCanvas, useUpdateSkillSharing, useUpdateVersionRefresh } from "../../hooks/useSettings";
 import { useEditorPreference, useSetPreferredEditor } from "../../hooks/useEditorHandoff";
-import { TargetIcon } from "../TopbarOpenEditorButton";
+import { OpenTargetIcon } from "../OpenTargetIcon";
 import type { EditorId } from "../../../shared/editor-handoff";
 import type { SessionMode } from "../../types/workspace";
 import type { TerminalShellKind } from "../../../shared/ui-locale";
@@ -75,9 +76,8 @@ function SessionInterfaceRow() {
 }
 
 /**
- * The editor that "Open in editor" uses from the session top bar and session
- * menus. Electron main stores it; opening a session in another editor from the
- * top bar changes it too.
+ * The editor that "Open in editor" uses from session menus and ⌘O. Electron
+ * main stores it; opening a session in another editor updates it too.
  */
 function DefaultEditorRow() {
 	const { t } = useTranslation();
@@ -88,7 +88,7 @@ function DefaultEditorRow() {
 	const options: SettingsOption<string>[] = editors.map((editor) => ({
 		value: editor.id,
 		label: editor.name,
-		icon: <TargetIcon target={editor} className="size-icon-sm shrink-0" />,
+		icon: <OpenTargetIcon target={editor} className="size-icon-sm shrink-0" />,
 	}));
 	const failed = setPreferredEditor.isError || preference.isError;
 	const note = setPreferredEditor.isError
@@ -379,6 +379,8 @@ export function GeneralSettingsSection({
 	const setDeveloperMode = useUiStore((state) => state.setDeveloperMode);
 	const navigationGestures = useUiStore((state) => state.navigationGestures);
 	const setNavigationGestures = useUiStore((state) => state.setNavigationGestures);
+	const openOrchestratorOnProjectClick = useUiStore((state) => state.openOrchestratorOnProjectClick);
+	const setOpenOrchestratorOnProjectClick = useUiStore((state) => state.setOpenOrchestratorOnProjectClick);
 	const renderMath = useUiStore((state) => state.renderMath);
 	const setRenderMath = useUiStore((state) => state.setRenderMath);
 	const terminalCopyOnSelect = useUiStore((state) => state.terminalCopyOnSelect);
@@ -451,6 +453,7 @@ export function GeneralSettingsSection({
 					</div>
 				</SettingsRow>
 				{isMacPlatform() && <WindowTranslucencyRow />}
+				<NewDesktopUiRow />
 				<SettingsRow label={t("settings.projectAvatars")} description={t("settings.projectAvatars.description")}>
 					<Switch aria-label={t("settings.projectAvatars")} checked={projectAvatars} onCheckedChange={setProjectAvatars} />
 				</SettingsRow>
@@ -474,6 +477,13 @@ export function GeneralSettingsSection({
 			</SettingsSection>
 
 			<SettingsSection title={t("settings.navigation")} grouped>
+				<SettingsRow label={t("settings.openOrchestratorOnProjectClick")} description={t("settings.openOrchestratorOnProjectClickHint")}>
+					<Switch
+						aria-label={t("settings.openOrchestratorOnProjectClick")}
+						checked={openOrchestratorOnProjectClick}
+						onCheckedChange={setOpenOrchestratorOnProjectClick}
+					/>
+				</SettingsRow>
 				<SettingsRow label={t("settings.navigationGestures")} description={t("settings.navigationGesturesHint")}>
 					<Switch
 						aria-label={t("settings.navigationGestures")}
@@ -551,13 +561,15 @@ export function GeneralSettingsSection({
 					/>
 				</SettingsRow>
 				{developerMode && <DiagnosticsRow />}
-				<CliLinkSettings enabled={developerMode} />
+				<CliLinkSettings />
 				<CliShadowSettingsRow />
 				{developerMode && <SplitPanesRow />}
-				{developerMode && <NewDesktopUiRow />}
+				{developerMode && <CanvasRow />}
 				{developerMode && <PRViewRow />}
+				{developerMode && <ModularSidebarRow />}
 				{developerMode && <ChromeAgentsRow />}
 				{developerMode && <CommitAttributionRow />}
+				{developerMode && <BotsExperienceRow />}
 				{/* Dev builds only: IS_DEV folds to false in production, stripping the row. */}
 				{IS_DEV && developerMode && <SimulateNewMachineRow />}
 				{IS_DEV && developerMode && <ReplayOnboardingRow />}
@@ -676,7 +688,7 @@ function CommitAttributionRow() {
 	);
 }
 
-/** Developer Mode preview, off by default: Interface v2. Off is the current UI. */
+/** Appearance toggle, on by default: Interface v2. Off is the classic UI. */
 function NewDesktopUiRow() {
 	const { t } = useTranslation();
 	const newDesktopUi = useUiStore((state) => state.newDesktopUi);
@@ -684,6 +696,29 @@ function NewDesktopUiRow() {
 	return (
 		<SettingsRow label={t("settings.newDesktopUi")} description={t("settings.newDesktopUiHint")}>
 			<Switch aria-label={t("settings.newDesktopUi")} checked={newDesktopUi} onCheckedChange={setNewDesktopUi} />
+		</SettingsRow>
+	);
+}
+
+/**
+ * Developer Mode-only: the design canvas. Daemon-owned, because the daemon
+ * gives new chat sessions the canvas tools. Hidden on a daemon that predates it.
+ */
+function CanvasRow() {
+	const { t } = useTranslation();
+	const { settings } = useSettings();
+	const { update, saving, error } = useUpdateCanvas();
+	if (settings?.canvas === undefined) return null;
+	return (
+		<SettingsRow
+			label={t("settings.canvas")}
+			description={
+				<span className={cn(error && "text-error")} role={error ? "alert" : undefined}>
+					{error ? t("settings.canvasSaveFailed") : t("settings.canvasHint")}
+				</span>
+			}
+		>
+			<Switch aria-label={t("settings.canvas")} checked={settings.canvas} disabled={saving} onCheckedChange={update} />
 		</SettingsRow>
 	);
 }
@@ -708,6 +743,18 @@ function PRViewRow() {
 	return (
 		<SettingsRow label={t("settings.prView")} description={t("settings.prViewHint")}>
 			<Switch aria-label={t("settings.prView")} checked={prView} onCheckedChange={setPRView} />
+		</SettingsRow>
+	);
+}
+
+/** Developer Mode-only switch for the modular sidebar: Quick Details panel and modular inspector tabs. Off by default. */
+function ModularSidebarRow() {
+	const { t } = useTranslation();
+	const modularSidebar = useUiStore((state) => state.modularSidebar);
+	const setModularSidebar = useUiStore((state) => state.setModularSidebar);
+	return (
+		<SettingsRow label={t("settings.modularSidebar")} description={t("settings.modularSidebarHint")}>
+			<Switch aria-label={t("settings.modularSidebar")} checked={modularSidebar} onCheckedChange={setModularSidebar} />
 		</SettingsRow>
 	);
 }

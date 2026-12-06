@@ -2,20 +2,13 @@ import { CircleAlert } from "@/components/app-icons";
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import type { ApprovalDecision, PendingApproval } from "../../lib/approvals";
-import { offersSiteRule } from "../../lib/approval-site-rule";
 import { AgentAvatar, type AgentAvatarProps } from "../AgentAvatar";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { approvalTimeLeft, useNow } from "./ApprovalPrompt";
+import { offersSiteRule } from "../../lib/approval-site-rule";
+import { ApprovalAllowButton, allowSiteLabel, siteHost } from "./ApprovalAllowButton";
 
-/** "shop.example" for "https://shop.example"; the value itself when it is not a URL. */
-function siteHost(site: string): string {
-	try {
-		return new URL(site).host || site;
-	} catch {
-		return site;
-	}
-}
 
 /**
  * A request from a session the user is not looking at, in the app's notice
@@ -142,7 +135,7 @@ export function ApprovalNoticeCard({
 			{offersSiteRule(request) && !waitingFor ? (
 				<label className="mt-2.5 flex items-center gap-2 text-caption leading-4 text-muted-foreground">
 					<Checkbox checked={always} disabled={busy} onCheckedChange={(value) => setAlways(value === true)} />
-					{t("approvals.allowSite", { site: host })}
+					{allowSiteLabel(t, request.category, host)}
 				</label>
 			) : null}
 
@@ -168,16 +161,9 @@ export function ApprovalNoticeCard({
 						{t("approvals.preview")}
 					</Button>
 				) : null}
-				{waitingFor ? null : <Button
-					type="button"
-					size="sm"
-					className="min-w-20"
-					disabled={busy}
-					data-approval-allow=""
-					onClick={() => onDecide(always ? "allow-site" : "allow-once")}
-				>
-					{always ? t("approvals.allow") : t("approvals.allowOnce")}
-				</Button>}
+				{waitingFor ? null : (
+					<ApprovalAllowButton request={request} onDecide={onDecide} busy={busy} variant="primary" siteRuleInMenu={false} always={always} className="min-w-20" />
+				)}
 			</div>
 		</div>
 	);

@@ -73,12 +73,11 @@ function SidebarProvider({
 
 	const [isReady, setIsReady] = React.useState(false);
 	React.useEffect(() => {
-		// Only arm animations after the sidebar has been open at least once.
-		// This keeps the startup open (from isStartupLoading=false) instant
-		// while subsequent open/close transitions use the spring.
-		if (!open) return;
+		// Arm animations once mounted, open or not: the mount itself is instant
+		// (Motion's initial={false}), and a sidebar that launches collapsed must
+		// spring on its first expand like every later one.
 		setIsReady(true);
-	}, [open]);
+	}, []);
 	const setOpen = React.useCallback(
 		(value: boolean | ((value: boolean) => boolean)) => {
 			const openState = typeof value === "function" ? value(open) : value;
@@ -171,6 +170,30 @@ function Sidebar({
 	const gapRef = React.useRef<HTMLDivElement>(null);
 	const containerRef = React.useRef<HTMLDivElement>(null);
 	useSidebarChromeGeometry(!isMobile && side === "left" && collapsible !== "none", gapRef, containerRef, collapsible === "rail");
+	// A rail's clip rides the gap's spring in the same frame, so a toggle that
+	// reverses mid-flight turns both together; a CSS clip transition would
+	// replay its reversal in a fraction of its duration and snap ahead.
+	const followRailClip = React.useCallback((latest: { width?: string | number }) => {
+		const container = containerRef.current;
+		if (!container) return;
+		let width = Number.parseFloat(String(latest.width));
+		if (!Number.isFinite(width)) width = gapRef.current?.getBoundingClientRect().width ?? Number.NaN;
+		if (!Number.isFinite(width)) return;
+		const covered = container.offsetWidth - width;
+		if (covered > 0.5) container.style.clipPath = `inset(0 ${covered}px 0 0)`;
+		else container.style.removeProperty("clip-path");
+	}, []);
+	const releaseRailClip = React.useCallback(() => {
+		containerRef.current?.style.removeProperty("clip-path");
+	}, []);
+	const animatesToggle = isReady && !prefersReducedMotion;
+	// Only a spring needs the clip to follow the gap. An instant toggle reports
+	// the gap's old width, which pinned an open sidebar to the rail's clip, so
+	// it leaves the settled clip to styles.css and drops any inline one.
+	const followsRailClip = collapsible === "rail" && animatesToggle;
+	React.useLayoutEffect(() => {
+		if (!animatesToggle) releaseRailClip();
+	}, [animatesToggle, state, releaseRailClip]);
 
 	if (collapsible === "none") {
 		return (
@@ -216,8 +239,9 @@ function Sidebar({
 	const isRailCollapsed = state === "collapsed" && collapsible === "rail";
 	const containerX = isOffcanvasCollapsed ? (side === "left" ? "-100%" : "100%") : "0%";
 	// Only Interface v2 collapses to a rail, so the rail takes v2's drawer ease.
-	const activeTransition: ReturnType<typeof shellPanelTransition> | { duration: number } =
-		!isReady || prefersReducedMotion ? { duration: 0 } : shellPanelTransition(collapsible === "rail");
+	const activeTransition: ReturnType<typeof shellPanelTransition> | { duration: number } = animatesToggle
+		? shellPanelTransition(collapsible === "rail")
+		: { duration: 0 };
 
 	// Target width for the gap placeholder. Animating the actual width lets the
 	// flex sibling <main> follow in real time instead of snapping separately.
@@ -258,6 +282,8 @@ function Sidebar({
 				initial={false}
 				animate={{ width: gapTargetWidth }}
 				transition={activeTransition}
+				onUpdate={followsRailClip ? followRailClip : undefined}
+				onAnimationComplete={followsRailClip ? releaseRailClip : undefined}
 				className="relative shrink-0 bg-transparent"
 			/>
 			{/* Offcanvas open/close rides a Motion x-transform so the whole shell
@@ -444,7 +470,7 @@ function SidebarGroupLabel({
 			data-slot="sidebar-group-label"
 			data-sidebar="group-label"
 			className={cn(
-				"flex h-control-form shrink-0 items-center rounded-md px-2 text-xs font-medium text-sidebar-foreground/70 outline-hidden transition-[margin,opacity] duration-200 ease-linear [&>svg]:size-icon-base [&>svg]:shrink-0",
+				"flex h-control-form shrink-0 items-center rounded-md px-2 text-xs font-medium text-sidebar-foreground/70 outline-hidden transition-[margin,opacity] duration-moderate ease-linear [&>svg]:size-icon-base [&>svg]:shrink-0",
 				"group-data-[collapsible=icon]:-mt-8 group-data-[collapsible=icon]:opacity-0",
 				className,
 			)}
