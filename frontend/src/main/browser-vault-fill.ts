@@ -174,7 +174,10 @@ export const FIND = `/*ao-vault:find*/(() => {
 // Without a form, the one such button on the page. False when the choice is
 // ambiguous or the form may be something else (a newsletter or signup form).
 // It starts from the username field pinned by pinUsername, so a later FIND
-// that rebuilds the field list cannot point it at another field.
+// that rebuilds the field list cannot point it at another field. If a current
+// password field is visible by the time it runs, any button may now be the
+// final Sign in, which stays with the agent: it presses nothing and returns
+// "password", checked in the same evaluation as the click.
 export const advanceFrom = `/*ao-vault:advance*/(() => {
   const el = window.__aoVaultUsername;
   if (!el || !el.isConnected) return false;
@@ -184,6 +187,9 @@ export const advanceFrom = `/*ao-vault:advance*/(() => {
     const s = getComputedStyle(b);
     return r.width > 0 && r.height > 0 && s.visibility !== "hidden" && s.display !== "none" && !b.disabled;
   };
+  const passwordShown = [...document.querySelectorAll("input[type=password]")]
+    .some((p) => p.autocomplete !== "new-password" && shown(p) && !p.readOnly);
+  if (passwordShown) return "password";
   const buttons = [...document.querySelectorAll("button, input[type=submit], [role=button]")]
     .filter((b) => shown(b) && (!form || b.form === form || form.contains(b)));
   const label = /^(next|continue|sign in|log in)$/i;
@@ -508,9 +514,13 @@ export function createCredentialFiller(options: { store: VaultStore; now?: () =>
     cancelled();
     if (await fillPasswordIfShown()) return { filled: [...filled, "password" as const], advanced: false };
     cancelled();
-    if (!(await evaluate<boolean>(target.cdp, frameId, advanceFrom))) {
-      return { filled, advanced: false, awaiting: "password" };
+    const advanced = await evaluate<boolean | "password">(target.cdp, frameId, advanceFrom);
+    if (advanced === "password") {
+      // The password showed up after the check above; fill it, press nothing.
+      cancelled();
+      if (await fillPasswordIfShown()) return { filled: [...filled, "password" as const], advanced: false };
     }
+    if (advanced !== true) return { filled, advanced: false, awaiting: "password" };
     const deadline = now() + PASSWORD_STEP_TIMEOUT_MS;
     for (;;) {
       cancelled();

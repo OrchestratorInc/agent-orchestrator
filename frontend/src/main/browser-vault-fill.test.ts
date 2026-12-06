@@ -41,6 +41,8 @@ type FakeFrame = {
   afterAdvance?: Partial<FakeFrame>;
   // How many times login pressed this page's Next.
   advances?: number;
+  // The password showed up between login's check and its press of Next.
+  revealsBeforeAdvance?: boolean;
   // The username field is gone (its document was replaced), so it cannot be pinned.
   pinFails?: boolean;
   // Runs when text goes in (a page that reveals the password as you type).
@@ -105,6 +107,10 @@ function fakeCdp(frames: FakeFrame[]) {
         }
         if (expression.includes("ao-vault:pin")) {
           return { result: { value: !frame.pinFails } };
+        }
+        if (expression.includes("ao-vault:advance") && frame.revealsBeforeAdvance) {
+          frame.fields = [{ tag: "INPUT", type: "email" }, { tag: "INPUT", type: "password", role: "password" }];
+          return { result: { value: "password" } };
         }
         if (expression.includes("ao-vault:advance")) {
           frame.advances = (frame.advances ?? 0) + 1;
@@ -564,6 +570,15 @@ describe("credential filler", () => {
       frame.onInsert = (f) => {
         if (f.pinFails === undefined) Object.assign(f, { pinFails: true, url: `${ORIGIN}/signin/password`, fields: passwordStep.fields });
       };
+      const t = target([frame]);
+      const result = await filler().login(t, {});
+      expect(t.inserted).toEqual(["alice", PASSWORD]);
+      expect(result).toMatchObject({ filled: ["username", "password"], advanced: false });
+      expect(frame.advances).toBeUndefined();
+    });
+
+    it("fills a password revealed just before Next, without pressing anything", async () => {
+      const frame = { ...step1(passwordStep), revealsBeforeAdvance: true };
       const t = target([frame]);
       const result = await filler().login(t, {});
       expect(t.inserted).toEqual(["alice", PASSWORD]);

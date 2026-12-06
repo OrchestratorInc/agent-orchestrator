@@ -149,6 +149,19 @@ describe("login field finder", () => {
       expect(clicked).toHaveBeenCalledOnce();
     });
 
+    it("presses nothing once a password field is visible, even a Next button", () => {
+      document.body.innerHTML = `<form><input type="email" name="e" autocomplete="username"><button type="button">Next</button></form>`;
+      const roles = runFind();
+      (0, eval)(pinUsername(roles.username));
+      // The page reveals the password and relabels its button after the check.
+      document.querySelector("form")!.insertAdjacentHTML("beforeend", `<input type="password" name="p">`);
+      document.querySelector("button")!.textContent = "Sign in";
+      const clicked = vi.fn();
+      document.querySelector("button")!.addEventListener("click", clicked);
+      expect((0, eval)(advanceFrom)).toBe("password");
+      expect(clicked).not.toHaveBeenCalled();
+    });
+
     it("refuses a form with two Next buttons or only unrelated buttons", () => {
       const submitted = vi.fn((e: Event) => e.preventDefault());
       document.body.innerHTML = `<form><input type="email" name="e"><button>Next</button><button type="button">Next</button></form>`;
