@@ -129,7 +129,10 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 	const frameWidth = useRef(1);
 	frameWidth.current = frameSize.width;
 	// A new tab (about:blank) is nothing open, not a white page to look at.
-	const blank = page !== null && (!page.url || page.url === "about:blank");
+	// While its first page loads it waits, rather than offering Open URL again.
+	const blankURL = page !== null && isBlankPageURL(page.url);
+	const blank = blankURL && !page.loading;
+	const firstLoad = blankURL && page.loading;
 
 	// The last frame is kept only for the session that drew it.
 	const frameSession = useRef(sessionID);
@@ -228,7 +231,7 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 	}, [attempt, away, localConfig, onDisabled, rejection, sessionID, showNotice, transport]);
 
 	// The bar is titled with the desktop's page while one is showing.
-	const pageTitle = status === "open" && page?.url && !blank ? page.title.trim() || undefined : undefined;
+	const pageTitle = status === "open" && page && !blankURL ? page.title.trim() || undefined : undefined;
 	useEffect(() => {
 		onTitle?.(pageTitle);
 	}, [onTitle, pageTitle]);
@@ -306,14 +309,14 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 	const markY = useSharedValue(0);
 	const markScale = useSharedValue(1);
 	const markOpacity = useSharedValue(0);
-	const interactive = status === "open" && !stale && Boolean(frameURI) && frameIsLive && !blank;
+	const interactive = status === "open" && !stale && Boolean(frameURI) && frameIsLive && !blankURL;
 	// The last frame stays up while the stream comes back, so the page doesn't blank.
-	const reconnecting = Boolean(frameURI) && !blank && (status === "reconnecting" || (status === "connecting" && !frameIsLive) || (status === "open" && (stale || !frameIsLive)));
+	const reconnecting = Boolean(frameURI) && !blankURL && (status === "reconnecting" || (status === "connecting" && !frameIsLive) || (status === "open" && (stale || !frameIsLive)));
 	// Reconnecting with the last stream's frame on screen: it stays visible under
 	// a loading bar instead of being covered until the new stream draws (it takes
 	// no gestures meanwhile, see frameIsLive). The socket opens before that first
 	// frame, so the bar stays through "open" too.
-	const holdingFrame = (status === "connecting" || status === "open" || status === "reconnecting") && Boolean(frameURI) && !frameIsLive && !blank;
+	const holdingFrame = (status === "connecting" || status === "open" || status === "reconnecting") && Boolean(frameURI) && !frameIsLive && !blankURL;
 	// Another session's page starts at its fitted size.
 	useEffect(() => {
 		zoomScale.value = 1;
@@ -416,7 +419,7 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 					onLayout={onViewportLayout}
 				>
 					<Animated.View pointerEvents="none" style={[styles.overlay, zoomStyle]}>
-						{frameURI && !blank ? <View style={[styles.frame, frameRect]}><Image source={{ uri: frameURI }} resizeMode={frameCrop ? "stretch" : "contain"} style={frameCrop ? croppedImageStyle(frameRect, frameCrop) : styles.frameImage} /></View> : null}
+						{frameURI && !blankURL ? <View style={[styles.frame, frameRect]}><Image source={{ uri: frameURI }} resizeMode={frameCrop ? "stretch" : "contain"} style={frameCrop ? croppedImageStyle(frameRect, frameCrop) : styles.frameImage} /></View> : null}
 					</Animated.View>
 					<Animated.View pointerEvents="none" style={[styles.touchMark, markStyle]} />
 				</View>
@@ -424,7 +427,7 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 			{status === "open" && blank ? <View style={styles.overlay}>
 				<EmptyState icon="desktop" title={`Nothing is open in the ${browserName} yet`} action={<Button title="Open URL…" icon="globe" onPress={controls.onOpenURL} />} />
 			</View> : null}
-			{status === "open" && !blank && !frameURI ? <View pointerEvents="none" style={styles.overlay}><EmptyState busy title={`Waiting for the ${browserName}…`} /></View> : null}
+			{status === "open" && (firstLoad || (!blankURL && !frameURI)) ? <View pointerEvents="none" style={styles.overlay}><EmptyState busy title={`Waiting for the ${browserName}…`} /></View> : null}
 			{reconnecting ? <View pointerEvents="none" style={styles.reconnectingWrap}>
 				<View accessibilityLiveRegion="polite" style={styles.reconnecting}>
 					<Text style={styles.reconnectingText}>{RECONNECTING_COPY}</Text>
@@ -495,3 +498,9 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 		backgroundColor: t.accentPressed,
 	},
 });
+
+// The URLs of a page with nothing in it, as the desktop extension counts them
+// (executor.ts): none, about:blank with any query or fragment, and about:srcdoc.
+export function isBlankPageURL(url: string): boolean {
+	return !url || /^about:blank(?:[?#]|$)/.test(url) || url === "about:srcdoc";
+}

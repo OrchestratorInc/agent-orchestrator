@@ -118,7 +118,7 @@ vi.mock("./OpenURLPrompt", async () => {
 	return { OpenURLPrompt: (props: object) => React.createElement("OpenURLPrompt", props) };
 });
 
-import { BrowserLivePane } from "./BrowserLivePane";
+import { BrowserLivePane, isBlankPageURL } from "./BrowserLivePane";
 
 const page: BrowserLiveState = {
 	url: "http://localhost:3000/",
@@ -349,6 +349,21 @@ describe("an about:blank page", () => {
 		expect(onTitle).toHaveBeenLastCalledWith("Todo app");
 		await open({ ...page, url: "about:blank" });
 		expect(onTitle).toHaveBeenLastCalledWith(undefined);
+	});
+
+	// Until the first navigation commits, a new tab still reports about:blank.
+	it("waits, rather than offering Open URL again, while a new tab's first page loads", async () => {
+		await render();
+		await open({ ...page, url: "about:blank", title: "", loading: true });
+		await showFrame();
+		expect(nodes("EmptyState")[0]?.props).toMatchObject({ busy: true, title: "Waiting for the desktop browser…" });
+		expect(nodes("Button").filter((node) => node.props.title === "Open URL…")).toHaveLength(0);
+		expect(nodes("Image")).toHaveLength(0);
+	});
+
+	it("counts the blank URLs the desktop extension does", () => {
+		for (const url of ["", "about:blank", "about:blank#top", "about:blank?x=1", "about:srcdoc"]) expect(isBlankPageURL(url)).toBe(true);
+		for (const url of ["about:blankx", "about:blank.html", "https://example.com/about:blank", "about:config"]) expect(isBlankPageURL(url)).toBe(false);
 	});
 });
 
