@@ -179,6 +179,9 @@ func (c *commandContext) waitForSessions(cmd *cobra.Command, ids []string, opts 
 			}
 			before, sent := opts.after[id]
 			moved := sent && res.Session.Activity.LastActivityAt.After(before)
+			if sent && !moved {
+				pause = min(pause, opts.interval)
+			}
 			if res.Session.Activity.State == "active" {
 				worked[id] = true
 			}

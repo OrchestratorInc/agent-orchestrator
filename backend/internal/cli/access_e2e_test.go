@@ -450,6 +450,51 @@ func TestSessionWaitRechecksWhatTheStreamDoesNotReportAtTheInterval(t *testing.T
 	}
 }
 
+func TestSendWaitRechecksATurnThatEndsWithoutAnActivityChange(t *testing.T) {
+	cfg := setConfigEnv(t)
+	t.Setenv("AO_SESSION_ID", "")
+	var mu sync.Mutex
+	sent, reads := false, 0
+	idleSince := time.Now().Add(-time.Hour).UTC()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "GET /api/v1/events":
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+		case "POST /api/v1/sessions/api-1/send":
+			mu.Lock()
+			sent = true
+			mu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
+		case "GET /api/v1/sessions/api-1/history":
+			_ = json.NewEncoder(w).Encode(map[string]any{"total": 1})
+		case "GET /api/v1/sessions/api-1":
+			mu.Lock()
+			at := idleSince
+			if sent {
+				if reads++; reads > 1 {
+					at = time.Now().UTC()
+				}
+			}
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]any{"session": map[string]any{
+				"id": "api-1", "status": "idle", "statusReadiness": "ready",
+				"activity": map[string]any{"state": "idle", "lastActivityAt": at},
+			}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	writeRunFileFor(t, cfg, server)
+	polled := func(time.Duration) { t.Error("the wait polled instead of reading the change stream") }
+	out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }, Sleep: polled}, "send", "--session", "api-1", "--message", "run the tests", "--wait", "--timeout", "5s")
+	if err != nil || !strings.Contains(out, "api-1: idle") {
+		t.Errorf("out %q, err %v: a turn that only moves the activity time sends no stream event, so send --wait must re-check it at the interval", out, err)
+	}
+}
+
 func TestSendWaitIgnoresTheStateFromBeforeTheMessage(t *testing.T) {
 	cfg := setConfigEnv(t)
 	t.Setenv("AO_SESSION_ID", "")
