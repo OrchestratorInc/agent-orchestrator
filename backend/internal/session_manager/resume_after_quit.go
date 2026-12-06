@@ -18,7 +18,9 @@ import (
 // then wait for someone to ask it to carry on. The quit records those
 // sessions here, outside the database like an owed Setup, and the daemon's
 // periodic sweep (ResumeAfterQuit) starts each agent again and, on a later
-// pass once it is back and idle, asks it to continue.
+// pass once it is back and idle, asks it to continue. The marker then holds
+// when the sweep started the agent: the ask is owed only for that launch, and
+// only until a person prompts the session.
 
 // resumeAfterQuitMessage is what an agent the quit cut off is told once it is
 // running again.
@@ -61,6 +63,29 @@ func (m *Manager) noteResumeAfterQuit(id domain.SessionID) error {
 		return fmt.Errorf("record resume after quit: %w", err)
 	}
 	return nil
+}
+
+// noteResumedAfterQuit records in the marker when the sweep started the agent.
+func (m *Manager) noteResumedAfterQuit(id domain.SessionID) error {
+	path := m.resumeAfterQuitPath(id)
+	if path == "" {
+		return nil
+	}
+	return os.WriteFile(path, []byte(m.clock().UTC().Format(time.RFC3339Nano)), 0o600)
+}
+
+// resumedAfterQuitAt is when the sweep started the session's agent, if it did.
+func (m *Manager) resumedAfterQuitAt(id domain.SessionID) (time.Time, bool) {
+	path := m.resumeAfterQuitPath(id)
+	if path == "" {
+		return time.Time{}, false
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return time.Time{}, false
+	}
+	at, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(string(raw)))
+	return at, err == nil
 }
 
 func (m *Manager) clearResumeAfterQuit(id domain.SessionID) {
@@ -123,11 +148,18 @@ func (m *Manager) resumeAfterQuitSession(ctx context.Context, id domain.SessionI
 	case domain.ActivityExited:
 		// Start it now; the nudge waits for a later sweep, so a terminal
 		// agent is up before anything is typed into it.
-		_, err := m.ResumeAgentWithMode(ctx, id)
-		return err
-	case domain.ActivityIdle:
-		if err := m.Send(ctx, id, resumeAfterQuitMessage, nil); err != nil {
+		if _, err := m.ResumeAgentWithMode(ctx, id); err != nil {
 			return err
+		}
+		return m.noteResumedAfterQuit(id)
+	case domain.ActivityIdle:
+		// Only the launch this sweep started is owed the ask. A person who
+		// started the agent, or prompted it since, has taken it over.
+		resumedAt, ok := m.resumedAfterQuitAt(id)
+		if ok && !rec.Metadata.LatestUserPromptAt.After(resumedAt) {
+			if err := m.Send(ctx, id, resumeAfterQuitMessage, nil); err != nil {
+				return err
+			}
 		}
 		m.clearResumeAfterQuit(id)
 		return nil
