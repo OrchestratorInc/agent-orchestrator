@@ -706,6 +706,7 @@ describe("unwrapShellCommand", () => {
 
 	it("keeps a wrapper it cannot read whole", () => {
 		expect(unwrapShellCommand("bash -lc 'a' && b")).toBe("bash -lc 'a' && b");
+		expect(unwrapShellCommand('bash -c -- "printf \\"ok\\"')).toBe('bash -c -- "printf \\"ok\\"');
 		expect(unwrapShellCommand("npm test")).toBe("npm test");
 	});
 });
@@ -719,5 +720,17 @@ describe("ranCommand", () => {
 		expect(ranCommand({ command: "npm test" })).toBe("npm test");
 		expect(ranCommand({ command: "npm test", rawCommand: "npm test" })).toBe("npm test");
 		expect(ranCommand({})).toBeUndefined();
+	});
+
+	it("unwraps a complete script after the shell option terminator", () => {
+		expect(ranCommand({ command: '-- "printf ok"', rawCommand: 'bash -c -- "printf ok"' })).toBe("printf ok");
+		expect(ranCommand({ command: "/bin/sh -lc -- 'printf ok'" })).toBe("printf ok");
+	});
+
+	it("keeps the original invocation when -- is the script or the script has arguments", () => {
+		for (const rawCommand of ['fish -c -- "printf ok"', 'bash -c -- "printf ok" "arg0"']) {
+			const command = rawCommand.slice(rawCommand.indexOf("--"));
+			expect(ranCommand({ command, rawCommand })).toBe(rawCommand);
+		}
 	});
 });
