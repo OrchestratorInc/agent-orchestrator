@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -529,7 +530,33 @@ func (m *Manager) DeleteSession(ctx context.Context, id domain.SessionID, cleanu
 	}
 	m.cleanupSystemPromptDir(id)
 	m.cleanupAttachments(ctx, id)
+	m.cleanupChatHost(ctx, id)
 	return nil
+}
+
+// cleanupChatHost shuts down and removes a deleted session's persistent chat
+// host directory, including its background-task start times. The session record
+// is already gone, so nothing can resume the host or read the file again.
+func (m *Manager) cleanupChatHost(ctx context.Context, id domain.SessionID) {
+	if m.dataDir == "" || id == "" {
+		return
+	}
+	dir := filepath.Join(m.dataDir, "chat-hosts", string(id))
+	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
+		return
+	}
+	if err := persistenthost.Shutdown(ctx, m.dataDir, string(id)); err != nil {
+		m.logger.Warn("chat host shutdown failed", "sessionID", id, "error", err)
+		// Retain host.json / host.lock while the host may still be running so AO
+		// can still track and stop it; only drop the persisted task records.
+		if rmErr := os.Remove(filepath.Join(dir, "background-tasks.json")); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+			m.logger.Warn("background task file cleanup failed", "sessionID", id, "error", rmErr)
+		}
+		return
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		m.logger.Warn("chat host cleanup failed", "sessionID", id, "path", dir, "error", err)
+	}
 }
 
 // cleanupBeforeDelete releases a terminated session's worktree the way Cleanup
