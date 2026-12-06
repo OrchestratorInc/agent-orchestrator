@@ -326,13 +326,13 @@ describe("live browser states", () => {
 
 	// Prasad's review: "pick it again" vanished in a short toast after a long
 	// picker trip. A notice the person must act on stays until read.
-	it("keeps a notice to act on until it's read, and lets it be dismissed", async () => {
+	it("keeps a notice to act on until the person closes it", async () => {
 		await render();
 		await open();
 		await act(async () => client().handlers.onNotice!("The connection dropped before a.png reached the page. Pick it again.", { lasting: true }));
-		expect(nodes("ToastHost")[0].props.toast.current).toMatchObject({ text: "The connection dropped before a.png reached the page. Pick it again.", duration: "long", dismissible: true });
+		expect(nodes("ToastHost")[0].props.toast.current).toMatchObject({ text: "The connection dropped before a.png reached the page. Pick it again.", persistent: true, tone: "warning" });
 		await act(async () => client().handlers.onNotice!("Saved."));
-		expect(nodes("ToastHost")[0].props.toast.current).toMatchObject({ text: "Saved.", duration: "short", dismissible: false });
+		expect(nodes("ToastHost")[0].props.toast.current).toMatchObject({ text: "Saved.", duration: "short", persistent: false });
 	});
 
 	it("announces a failed connection with a retry that reconnects", async () => {

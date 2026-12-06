@@ -29,7 +29,9 @@ export function ToastHost({ toast, bottomOffset }: ToastHostProps) {
 
 	useEffect(() => {
 		if (!current) return;
-		const shown = snackbar.current?.showSnackbar({ message: current.text, duration: current.duration, withDismissAction: current.dismissible });
+		const shown = snackbar.current?.showSnackbar(current.persistent
+			? { message: current.text, duration: "indefinite", withDismissAction: true }
+			: { message: current.text, duration: current.duration, withDismissAction: current.dismissible });
 		if (!shown) return;
 		setPending((count) => count + 1);
 		const done = () => {
