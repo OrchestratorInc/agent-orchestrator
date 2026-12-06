@@ -16,8 +16,60 @@ desktop releases for fresh installs and existing users, unless a user turned
 either choice off or an environment setting disables it. Both can be turned
 off at any time in Settings > General > Privacy. A packaged desktop release
 also enables telemetry for the daemon it starts.
-Development builds and daemons started directly do not send remote telemetry by
-default.
+Source checkouts, locally packaged builds, repo-built Docker images and forks
+have no default PostHog key and send no product telemetry by default. Sentry
+retains its separate policy below.
+
+## Release defaults for product analytics
+
+The stable, nightly and RC release pipeline injects the existing project's
+PostHog key from the `AO_RELEASE_POSTHOG_KEY` repository variable.
+It sets `VITE_AO_POSTHOG_KEY` and `VITE_AO_OFFICIAL_BUILD=true` for Electron
+main and renderer, and links `cli.servePostHogKey` and `cli.officialBuild=true`
+into the bundled daemon and CLI. The arm64 host release uses the same injection.
+Release jobs for refs with release telemetry support require the key and verify
+it in compiled output. Injection requires the same stamped version format as
+Sentry. Other versions build without PostHog injection, and older refs can still
+build their historical artifacts.
+The official stamp records the release build configuration. An artifact can
+carry it before the release is published.
+The legacy npm binary build script supports the same release ldflags; it does
+not publish anything or enable analytics without the supplied key.
+
+For local desktop exporter tests, packaging with `VITE_AO_POSTHOG_KEY` deliberately
+enables automatic export outside CI and containers, subject to the existing
+opt-out. A packaged test build needs neither `AO_TELEMETRY_REMOTE=posthog` nor
+`VITE_AO_OFFICIAL_BUILD=true` for this path. The official marker labels events from
+the release pipeline. When packaging a local test build, set
+`VITE_AO_OFFICIAL_BUILD=false` in the build environment to override any Vite env
+file, and unset `AO_RELEASE_POSTHOG_KEY`. A nonempty daemon release key stamps
+the bundled daemon as official independently of the desktop marker.
+
+Every official PostHog event carries `official_build: true`. Desktop and daemon
+`version_channel` is `stable`, `nightly` or `rc` (`-rc.N`). Mobile store and
+TestFlight binaries use the EAS `production` profile, which selects the production
+EAS environment. Set both `EXPO_PUBLIC_POSTHOG_KEY` and
+`EXPO_PUBLIC_AO_OFFICIAL_BUILD=true` in that environment before building or
+publishing a production update. Development, preview and simulator
+builds do not export. No source fallback key is included.
+
+Official desktop, daemon and CLI builds suppress automatic PostHog export in
+CI and detected containers, including dev containers, toolbox/distrobox,
+Codespaces, and containerized arm64 remote hosts when detected. Local daemon
+event capture remains enabled. The desktop
+passes its own CI classification as `AO_TELEMETRY_CI` so a login shell's CI
+variable does not reclassify the spawned daemon. The launcher sends `1` for CI
+and `0` otherwise. For deliberate exporter tests,
+`AO_TELEMETRY_REMOTE=posthog` overrides the automatic environment gate; supply
+`AO_TELEMETRY_POSTHOG_KEY` for the daemon or `VITE_AO_POSTHOG_KEY` when building
+the desktop. Missing keys still prevent export. Existing opt-outs remain effective.
+An explicitly configured test build does not gain the official stamp.
+
+The existing PostHog project, key, history and dashboards remain in place.
+Keep the current test-account and retention filters until at least 90% of daily
+active installs carry `official_build = true`, then apply that property only to
+dates after the cutover. Historical dates retain the earlier filters.
+PostHog-side filter changes and ingestion drops are separate rollout actions.
 
 ## Sentry projects
 
@@ -148,9 +200,8 @@ the release workflow (`build-artifacts.yml`) bakes into Electron main. A
 development run, a fork or self-built copy (for example `0.13.0`,
 `0.14.10+fork.1`, `0.13.0-company.7`), and an edge or PR build send nothing to
 either Sentry project. The daemon applies the same version pattern to the DSN
-it receives. A release candidate reports to Sentry and PostHog as `stable`
-(Sentry environment and `version_channel`) and is told apart only by its
-version.
+it receives. A release candidate keeps the `stable` Sentry environment.
+PostHog identifies it with `version_channel: rc`.
 
 ### Sampling and daily caps
 
@@ -269,11 +320,14 @@ Orchestrator.inc sends structured events in a few broad categories:
   `exe`, `appimage`, `deb`, `rpm`, `dev`, `unknown`, or `other`, and
   `installed_at` is the UTC day the app first ran. Both come from
   `~/.ao/app-state.json`; no download path or file name is sent
+- Release provenance: `official_build: true` on official PostHog events.
+  This is trusted build context, not an event payload property
 - Whether the app is running in CI (`is_ci`) or a container (`is_container`),
   detected independently from well-known CI environment variables and
   container marker files. A development container has `is_ci: false` and
   `is_container: true`; CI inside a container has both true. Only the booleans
-  are sent, never the variables themselves
+  are sent, never the variables themselves. Automatic remote export is disabled
+  in either environment; these properties remain useful during explicit testing
 - If you are signed in to AO Cloud: your AO Cloud user ID on every
   desktop and daemon event, and a PostHog person profile holding your email
   address, AO Cloud user ID, and GitHub username. The email is set at sign-in
