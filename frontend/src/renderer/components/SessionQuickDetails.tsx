@@ -32,7 +32,7 @@ import { prChecksBreakdownLabel, prDisplayTitle, prQuickStatus, prReviewers, sam
 import { useSessionScmSummary } from "../hooks/useSessionScmSummary";
 import { useTitleMarquee } from "../hooks/useTitleMarquee";
 import { openPR as openPRInSession } from "../lib/pr-tabs";
-import { sessionUiKey } from "../lib/hosts";
+import { LOCAL_HOST, sessionUiKey } from "../lib/hosts";
 import { isMacPlatform } from "../lib/platform";
 import { sessionBranchPresentation } from "../lib/session-branch";
 import { cn } from "../lib/utils";
@@ -48,6 +48,7 @@ import {
 } from "../types/workspace";
 import { PRAvatar } from "./PRComments";
 import { ArtifactThumbnail } from "./ArtifactThumbnail";
+import { ArtifactSnapshotThumbnail } from "./ArtifactSnapshotThumbnail";
 import { SubagentIcon } from "./icons";
 import { MenuKitContext, dropdownMenuKit } from "./menu-model";
 import { SessionContextMenuItems, useCopyToClipboard } from "./SessionContextMenuItems";
@@ -474,11 +475,12 @@ function QuickArtifactPreviewTile({
 			type="button"
 		>
 			<span className="relative block aspect-[16/10] w-full overflow-hidden rounded-md bg-background ring-1 ring-border group-hover:ring-foreground/25" data-quick-details-preview="">
-				<ArtifactThumbnail
-					key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`}
-					previewLive={previewLive}
-					row={row}
-				/>
+				{/* A local page shows its cached snapshot, like the gallery's cards: a live
+				    preview here kept the page running, about 10% CPU and a frame drawn
+				    every vsync for a card 129 px wide. */}
+				{row.kind === "html" && !row.cloud && (!row.hostId || row.hostId === LOCAL_HOST)
+					? <ArtifactSnapshotThumbnail key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} previewLive={previewLive} row={row} size="16:10" />
+					: <ArtifactThumbnail key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} previewLive={previewLive} row={row} />}
 			</span>
 			<span className="truncate text-caption text-muted-foreground group-hover:text-foreground">
 				{artifact.name}

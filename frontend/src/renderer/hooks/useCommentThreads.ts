@@ -1,5 +1,6 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { cloudCommentThreadsKey, cloudUnreadThreadsKey } from "../lib/cloud-asides";
+import { withQueryFields } from "../lib/query-result";
 import { CloudCpError } from "../lib/cloud-cp/errors";
 import type { CloudCpCommentThread, CloudCpCommentThreadPage } from "../lib/cloud-cp/types";
 import { useCloudCp } from "./useCloudCp";
@@ -56,7 +57,7 @@ export function useCommentThreadList(status: "open" | "resolved", unread: boolea
 		queryFn: ({ pageParam, signal }) => client.listMyCommentThreads({ status, ...(unread ? { unread: true } : {}), ...(pageParam ? { cursor: pageParam } : {}), limit: COMMENT_THREADS_PAGE }, { signal }),
 		getNextPageParam: (page: CloudCpCommentThreadPage) => (page.hasMore && page.nextCursor ? page.nextCursor : undefined),
 	});
-	return { ...query, rows: uniqueThreadRows(query.data?.pages) };
+	return withQueryFields(query, { rows: uniqueThreadRows(query.data?.pages) });
 }
 
 /** Every page's rows once each, in the order the control plane gave them. */

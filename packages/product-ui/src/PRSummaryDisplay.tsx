@@ -559,9 +559,19 @@ const glyphSizeClass = { xs: "size-icon-xs", sm: "size-icon-sm" };
  * as classes.
  */
 export function CheckStateGlyph({ className, size = "xs", state }: { className?: string; size?: keyof typeof glyphSizeClass; state: PRCheckState }) {
+	if (state === "running") {
+		// Spin a span in the icon's box, not the SVG: Chromium cannot composite an
+		// animation on an SVG element, so a spinning <svg> repaints on the main thread
+		// every frame for the whole CI run. `block align-middle` is preflight's <svg>.
+		return (
+			<span className={cn("block align-middle", glyphSizeClass[size], "shrink-0", checkStateClass[state], "motion-safe:animate-spin", className)} data-spin-host="">
+				<CheckStateIcon className="size-full" state={state} />
+			</span>
+		);
+	}
 	return (
 		<CheckStateIcon
-			className={cn(glyphSizeClass[size], "shrink-0", checkStateClass[state], state === "running" && "motion-safe:animate-spin", className)}
+			className={cn(glyphSizeClass[size], "shrink-0", checkStateClass[state], className)}
 			state={state}
 		/>
 	);

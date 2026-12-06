@@ -30,6 +30,14 @@ vi.mock("./ArtifactThumbnail", () => ({
 	),
 }));
 
+vi.mock("./ArtifactSnapshotThumbnail", () => ({
+	ArtifactSnapshotThumbnail: ({ row, size }: { row: { name: string }; size?: string }) => (
+		<span data-size={size} data-testid="mock-artifact-snapshot">
+			{row.name}
+		</span>
+	),
+}));
+
 const openExternalMock = vi.fn().mockResolvedValue(undefined);
 
 vi.mock("../lib/bridge", () => ({
@@ -601,6 +609,21 @@ describe("SessionQuickDetailsPanel", () => {
 		);
 
 		expect(screen.getByTestId("mock-artifact-thumb")).toHaveAttribute("data-host-id", "remote-host-1");
+	});
+
+	it("shows a local HTML artifact as its cached 16:10 snapshot instead of a live page", () => {
+		const html = { id: "art-html", kind: "html" as const, name: "proto.html", path: "proto.html", size: 120, updatedAt: "2026-11-23T08:00:00Z", registered: true };
+		renderWithProviders(
+			<SessionQuickDetailsPanel
+				onOpenInspectorView={vi.fn()}
+				orchestrator={false}
+				session={makeSession({ hostId: undefined, artifactFiles: [html] })}
+				subagentsAvailable={false}
+			/>,
+		);
+
+		expect(screen.getByTestId("mock-artifact-snapshot")).toHaveAttribute("data-size", "16:10");
+		expect(screen.queryByTestId("mock-artifact-thumb")).not.toBeInTheDocument();
 	});
 });
 

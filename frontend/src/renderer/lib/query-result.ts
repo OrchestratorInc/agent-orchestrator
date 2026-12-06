@@ -1,7 +1,7 @@
 type WithFields<Result, Fields> = Result extends unknown ? Omit<Result, keyof Fields> & Fields : never;
 
 /**
- * A TanStack Query result with some fields replaced, as `{ ...result, ...fields }`
+ * A TanStack Query result with some fields replaced or added, as `{ ...result, ...fields }`
  * would give, without reading the fields the caller does not use.
  *
  * useQuery re-renders a component only when a field the component read
@@ -10,7 +10,7 @@ type WithFields<Result, Fields> = Result extends unknown ? Omit<Result, keyof Fi
  * when the data comes back the same. This reads each field from the result only
  * when the caller does.
  */
-export function withQueryFields<Result extends object, Fields extends { [Key in keyof Result]?: unknown }>(
+export function withQueryFields<Result extends object, Fields extends object>(
 	result: Result,
 	fields: Fields,
 ): WithFields<Result, Fields> {
