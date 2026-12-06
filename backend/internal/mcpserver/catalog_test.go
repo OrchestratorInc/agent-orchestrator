@@ -960,7 +960,7 @@ func TestATurnThatGrowsWhenEncodedStillFitsAsValidJSON(t *testing.T) {
 
 func TestProjectInstructionsGetDefaultsToCallerProject(t *testing.T) {
 	startFakeDaemon(t, map[string]func() (int, string){
-		"GET /api/v1/sessions/ao-1": fixed(200, `{"session":{"id":"ao-1","projectId":"proj-1"}}`),
+		"GET /api/v1/sessions/ao-1":   fixed(200, `{"session":{"id":"ao-1","projectId":"proj-1"}}`),
 		"GET /api/v1/projects/proj-1": fixed(200, `{"status":"ok","project":{"id":"proj-1","config":{"agentRules":"Skip local checks.","orchestratorRules":"Keep PRs small."}}}`),
 	})
 	text, isError := callTool(t, "project_instructions_get", nil)
@@ -980,8 +980,8 @@ func TestProjectInstructionsUpdatePreservesOtherConfigAndSupportsClearing(t *tes
 	daemon := startFakeDaemon(t, map[string]func() (int, string){
 		"GET /api/v1/sessions/ao-1/conversation": fixed(200, bypassConversation),
 		"GET /api/v1/sessions/ao-1":              fixed(200, `{"session":{"id":"ao-1","projectId":"proj-1"}}`),
-		"GET /api/v1/projects/proj-1": fixed(200, `{"status":"ok","project":{"id":"proj-1","config":{"agentRules":"Old worker rule.","agentRulesFile":"docs/rules.md","orchestratorRules":"Old orch rule.","env":{"KEEP":"1"},"autoReview":true}}}`),
-		"PUT /api/v1/projects/proj-1/config": fixed(200, `{"project":{"id":"proj-1","config":{"agentRules":"Never run local tests.","agentRulesFile":"docs/rules.md","env":{"KEEP":"1"},"autoReview":true}}}`),
+		"GET /api/v1/projects/proj-1":            fixed(200, `{"status":"ok","project":{"id":"proj-1","config":{"agentRules":"Old worker rule.","agentRulesFile":"docs/rules.md","orchestratorRules":"Old orch rule.","env":{"KEEP":"1"},"autoReview":true}}}`),
+		"PUT /api/v1/projects/proj-1/config":     fixed(200, `{"project":{"id":"proj-1","config":{"agentRules":"Never run local tests.","agentRulesFile":"docs/rules.md","env":{"KEEP":"1"},"autoReview":true}}}`),
 	})
 
 	text, isError := callTool(t, "project_instructions_update", map[string]any{
