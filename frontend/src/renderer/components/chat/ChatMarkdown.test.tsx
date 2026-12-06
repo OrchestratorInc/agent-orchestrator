@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render as rtlRender, screen, waitFor, type RenderOptions } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactElement, ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -10,6 +10,16 @@ import { findBlocks, findRange, findTextOccurrences, renderedFindBlocks } from "
 import { setApiBaseUrl } from "../../lib/api-client";
 import { renderMermaidDiagram } from "../../lib/mermaid-diagram";
 import { useUiStore } from "../../stores/ui-store";
+import { TooltipProvider } from "../ui/tooltip";
+
+/** Code blocks carry icon buttons, whose tooltips need the app's provider. */
+function render(ui: ReactElement, options?: RenderOptions) {
+	const Outer = options?.wrapper;
+	return rtlRender(ui, {
+		...options,
+		wrapper: ({ children }) => <TooltipProvider>{Outer ? <Outer>{children}</Outer> : children}</TooltipProvider>,
+	});
+}
 import { ActivityTitle, ArtifactPathCode, ChatLinkProvider, ChatMarkdown } from "./ChatMarkdown";
 import { ChatEntrance, createChatEntranceGate, STREAM_OPEN_QUIET_MS } from "./chat-entrance";
 import { WorkerUpdateRows } from "./WorkerUpdates";
@@ -540,6 +550,44 @@ describe("ChatMarkdown", () => {
 		expect(link).toHaveAttribute("href", "ao://sessions/project/session");
 		await userEvent.setup().click(link);
 		expect(onSessionLinkOpen).toHaveBeenCalledWith("ao://sessions/project/session");
+	});
+
+	describe("a pull request link", () => {
+		const prUrl = "https://github.com/org/repo/pull/7";
+		const renderPRLink = (onPullRequestOpen: (url: string) => boolean, onLinkOpen = vi.fn()) => {
+			renderWithQueries(
+				<ChatLinkProvider onLinkOpen={onLinkOpen} onPullRequestOpen={onPullRequestOpen}>
+					<ChatMarkdown text={`[the PR](${prUrl})`} />
+				</ChatLinkProvider>,
+			);
+			return { link: screen.getByRole("link"), onLinkOpen };
+		};
+
+		it("opens in the PR view of the session that owns it", async () => {
+			const onPullRequestOpen = vi.fn(() => true);
+			const { link, onLinkOpen } = renderPRLink(onPullRequestOpen);
+			await userEvent.setup().click(link);
+			expect(onPullRequestOpen).toHaveBeenCalledExactlyOnceWith(prUrl);
+			expect(onLinkOpen).not.toHaveBeenCalled();
+		});
+
+		it("opens in the Browser when no session owns it", async () => {
+			const onPullRequestOpen = vi.fn(() => false);
+			const { link, onLinkOpen } = renderPRLink(onPullRequestOpen);
+			await userEvent.setup().click(link);
+			expect(onPullRequestOpen).toHaveBeenCalledExactlyOnceWith(prUrl);
+			expect(onLinkOpen).toHaveBeenCalledExactlyOnceWith(prUrl);
+		});
+
+		it("leaves a modified click to the system browser", () => {
+			const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
+			const onPullRequestOpen = vi.fn(() => true);
+			const { link, onLinkOpen } = renderPRLink(onPullRequestOpen);
+			fireEvent.click(link, { metaKey: true });
+			expect(onPullRequestOpen).not.toHaveBeenCalled();
+			expect(onLinkOpen).not.toHaveBeenCalled();
+			expect(openExternal).toHaveBeenCalledWith(prUrl);
+		});
 	});
 
 	it("shows the worker name and hover card for an inline session ID", async () => {

@@ -232,6 +232,7 @@
 	--duration-moderate: 200ms; /* entries: toasts, rows, accordions */
 	--duration-slow: 250ms; /* larger entries and fades, docks */
 	--duration-panel: 280ms; /* sidebar and shell layout settling */
+	--duration-shell: 200ms; /* Interface v2 sidebars' spring (SHELL_SPRING) and the chrome following it */
 
 	/* State opacity */
 	--opacity-control-disabled: 0.35;
@@ -464,6 +465,8 @@
 	--size-branch-chip: 13rem;
 	--size-inspector-min: 280px;
 	--size-textarea-min: 112px;
+	/* One 24px action + 4px right inset + 4px label clearance. */
+	--size-sidebar-project-actions-single: 32px;
 	/* Two 24px actions + one 6px gap + 4px right inset + 4px label clearance. */
 	--size-sidebar-project-actions: 58px;
 	/* A pinned row adds a third 24px action and its 2px gap. */

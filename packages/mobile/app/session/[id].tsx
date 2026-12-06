@@ -32,7 +32,7 @@ import { Button, EmptyState } from "../../lib/ui";
  * `sessionRouteView`, and when the route asks is `sessionLookupDue`.
  */
 export default function MobileSessionRoute() {
-	const { id, hostId } = useLocalSearchParams<{ id: string; hostId?: string }>();
+	const { id, hostId, orgId } = useLocalSearchParams<{ id: string; hostId?: string; orgId?: string }>();
 	// A page a link or a notification opens before the app's first frame is
 	// under the launch, though its chat mounts only after that frame (see
 	// launchFrame). Noted on the first render, which is before that frame.
@@ -42,7 +42,8 @@ export default function MobileSessionRoute() {
 	useSessionSurface(isCloudHost(hostId) ? "cloud" : null, `${hostId ?? ""}|${id ?? ""}`);
 	// Orchestrator Cloud sessions open the same route with the cloud host: their chat and
 	// terminal come from the control plane rather than a paired daemon.
-	if (isCloudHost(hostId)) return <CloudSessionScreen key={String(id ?? "")} sessionId={String(id ?? "")} />;
+	// A session shared from another organization names it (`orgId`).
+	if (isCloudHost(hostId)) return <CloudSessionScreen key={String(id ?? "")} sessionId={String(id ?? "")} orgId={typeof orgId === "string" && orgId ? orgId : undefined} />;
 	return hostId ? <HostScope key={hostId} hostId={hostId}><SessionRouteContent /></HostScope> : <SessionRouteContent />;
 }
 

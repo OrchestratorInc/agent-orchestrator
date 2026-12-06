@@ -11,8 +11,10 @@
 import { useQuery } from "@tanstack/react-query";
 import type { CloudCpBillingSummary, CloudCpMeResponse, CloudCpOrganization } from "../lib/cloud-cp/types";
 import {
+	BYO_COMPUTE_FEATURE,
 	CODER_PROVIDER,
 	canManageBilling,
+	cloudBillingQueryKey,
 	cloudMeQueryKey,
 	offersProviderChoice,
 	resolveCloudOffering,
@@ -21,7 +23,7 @@ import {
 import { useCloudCp } from "./useCloudCp";
 import { useCloudOrg } from "./useCloudOrg";
 
-export const cloudBillingQueryKey = ["cloud-billing"] as const;
+export { cloudBillingQueryKey };
 
 export interface UseCloudOfferingResult extends Omit<ResolvedCloudOffering, "source"> {
 	source: ResolvedCloudOffering["source"] | undefined;
@@ -39,6 +41,10 @@ export interface UseCloudOfferingResult extends Omit<ResolvedCloudOffering, "sou
 	agentSwitchHarnesses: string[];
 	/** Each agent can hold several accounts and a session can move between them (`/me` agentAccounts). */
 	agentAccounts: boolean;
+	/** The org may run sessions on its own compute accounts (offering feature byo_compute). */
+	byoCompute: boolean;
+	/** The compute provider types the org may connect; empty without byoCompute. */
+	computeProviders: string[];
 	org: CloudCpOrganization | undefined;
 	/** Mirrors useCloudCp().ready so callers can gate on one hook. */
 	ready: boolean;
@@ -102,6 +108,8 @@ export function useCloudOffering(enabled = true, forOrgId?: string): UseCloudOff
 		chatHarnesses: me.data?.chatHarnesses ?? [],
 		agentSwitchHarnesses: me.data?.agentSwitchHarnesses ?? [],
 		agentAccounts: me.data?.agentAccounts === true,
+		byoCompute: resolved.features.includes(BYO_COMPUTE_FEATURE),
+		computeProviders: resolved.features.includes(BYO_COMPUTE_FEATURE) ? resolved.computeProviders ?? [] : [],
 		org,
 		ready,
 		loaded,

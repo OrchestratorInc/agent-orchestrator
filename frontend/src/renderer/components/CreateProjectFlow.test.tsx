@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import { useState, type ComponentProps, type ReactNode } from "react";
@@ -9,6 +9,7 @@ import { useSidebarOrderStore } from "../stores/sidebar-order-store";
 import { ShellProvider, type ShellContextValue } from "../lib/shell-context";
 import { TooltipProvider } from "./ui/tooltip";
 import { CloudCpError } from "../lib/cloud-cp";
+import { resetTileCopyBucketForTest } from "../lib/cloud-tile-bucket";
 
 // Import preparation assumes GitHub is ready. The setup panel's real auth and
 // terminal lifecycle are covered in the board empty states integration suite.
@@ -124,6 +125,7 @@ const cloudMocks = vi.hoisted(() => ({
 	createStandaloneProject: vi.fn(),
 	getCoderTemplateParameters: vi.fn(),
 	listProjects: vi.fn(),
+	getPublicFreeCloud: vi.fn(),
 	signIn: vi.fn(),
 }));
 
@@ -141,6 +143,14 @@ vi.mock("../hooks/useCloudOffering", () => ({
 			isLoading: false,
 		};
 	},
+}));
+
+const placementEvents = vi.hoisted(() => ({ shown: vi.fn(), chosen: vi.fn(), backedOut: vi.fn() }));
+vi.mock("../lib/cloud-telemetry", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../lib/cloud-telemetry")>()),
+	reportProjectPlacementShown: placementEvents.shown,
+	reportProjectPlacementChosen: placementEvents.chosen,
+	reportProjectPlacementBackedOut: placementEvents.backedOut,
 }));
 
 vi.mock("../hooks/useOrgCoderConfig", () => ({
@@ -182,6 +192,7 @@ vi.mock("../hooks/useCloudCp", () => ({
 			evaluateCoderTemplateParameters: (orgId: string, templateId: string, _values: unknown, options: unknown) =>
 				cloudMocks.getCoderTemplateParameters(orgId, templateId, options),
 			listProjects: cloudMocks.listProjects,
+			getPublicFreeCloud: cloudMocks.getPublicFreeCloud,
 		},
 		ready: cloudMocks.cloudEnabled && cloudMocks.sessionStatus === "authenticated",
 		baseUrl: "https://cp.example.com",
@@ -421,6 +432,12 @@ beforeEach(() => {
 	hostMocks.aGet.mockReset(); hostMocks.aPost.mockReset();
 	hostMocks.bGet.mockReset(); hostMocks.bPost.mockReset();
 	apiMocks.apiErrorMessage.mockClear();
+	placementEvents.shown.mockReset();
+	placementEvents.chosen.mockReset();
+	placementEvents.backedOut.mockReset();
+	window.localStorage.removeItem("ao.cloudFree.public");
+	// The deployment's public free-hour read: unreachable unless a test answers it.
+	cloudMocks.getPublicFreeCloud.mockReset().mockRejectedValue(new TypeError("fetch failed"));
 	cloudMocks.cloudEnabled = false;
 	cloudMocks.gateLoading = false;
 	cloudMocks.coderAvailable = false;
@@ -560,7 +577,7 @@ describe("CreateProjectFlow remote host", () => {
 		}));
 		renderChooseFlow({ hostId: "host-a", hostLabel: "Host A", connected: true });
 
-		await openSource(user, "Clone a repo");
+		await openSource(user, "Import a repo");
 		fireEvent.click(await screen.findByText("Continue clone"));
 
 		await waitFor(() => expect(useUiStore.getState().globalToast?.body).toBe(
@@ -576,7 +593,7 @@ describe("CreateProjectFlow remote host", () => {
 		}));
 		renderChooseFlow({ hostId: "host-a", hostLabel: "Host A", connected: true });
 
-		await openSource(user, "Clone a repo");
+		await openSource(user, "Import a repo");
 		fireEvent.click(await screen.findByText("Continue clone"));
 
 		await waitFor(() => expect(useUiStore.getState().globalToast?.body).toBe(
@@ -621,7 +638,7 @@ describe("CreateProjectFlow remote host", () => {
 			onCreateProject={onCreateProject} onInitializeProject={noop.onInitializeProject}
 		/></QueryClientProvider>);
 		expect(screen.getByText("Pick up a project you already have on Host B")).toBeInTheDocument();
-		await user.click(screen.getByRole("button", { name: "Clone a repo" }));
+		await user.click(screen.getByRole("button", { name: "Import a repo" }));
 		await user.click(await screen.findByRole("button", { name: "Continue clone" }));
 		expect(await screen.findByTestId("agent-sheet")).toHaveAttribute("data-path", "/repo/empty-repository");
 		await user.click(screen.getByRole("button", { name: "Submit setup" }));
@@ -748,7 +765,7 @@ describe("CreateProjectFlow droppedPath", () => {
 		const user = userEvent.setup();
 		const { rerender } = render(<CreateProjectFlow mode="choose" {...noop} openSignal={0} />);
 		rerender(<CreateProjectFlow mode="choose" {...noop} openSignal={1} />);
-		await user.click(await screen.findByRole("button", { name: "Clone a repo" }));
+		await user.click(await screen.findByRole("button", { name: "Import a repo" }));
 			expect(await screen.findByTestId("clone-dialog")).toHaveAttribute("data-destination", saved ?? "~/ao/projects");
 		window.localStorage.removeItem("ao.clone.lastDestinationParent");
 	});
@@ -761,7 +778,7 @@ describe("CreateProjectFlow droppedPath", () => {
 
 		// Open the mode picker manually and switch to the clone flow.
 		rerender(<CreateProjectFlow mode="choose" {...noop} droppedPath={null} openSignal={1} />);
-		await user.click(await screen.findByRole("button", { name: "Clone a repo" }));
+		await user.click(await screen.findByRole("button", { name: "Import a repo" }));
 		expect(await screen.findByTestId("clone-dialog")).toBeInTheDocument();
 
 		// A folder is dropped while the clone dialog is on screen.
@@ -786,7 +803,7 @@ describe("CreateProjectFlow droppedPath", () => {
 			});
 
 		renderChooseFlow();
-		await openSource(user, "Clone a repo");
+		await openSource(user, "Import a repo");
 		fireEvent.click(await screen.findByText("Continue clone"));
 
 		expect(await screen.findByText("Prepare project")).toBeInTheDocument();
@@ -812,7 +829,7 @@ describe("CreateProjectFlow droppedPath", () => {
 			: { data: projectValidation("/repo/empty-repository", { nextStep: "prepare_git" }) });
 
 		renderChooseFlow();
-		await openSource(user, "Clone a repo");
+		await openSource(user, "Import a repo");
 		fireEvent.click(await screen.findByText("Continue clone"));
 		send({ progress: { phase: "receiving_objects", attempt: 1 } });
 		await waitFor(() => expect(screen.getByTestId("clone-dialog")).toHaveAttribute("data-progress", "receiving_objects"));
@@ -840,7 +857,7 @@ describe("CreateProjectFlow droppedPath", () => {
 		});
 
 		renderChooseFlow();
-		await openSource(user, "Clone a repo");
+		await openSource(user, "Import a repo");
 		fireEvent.click(await screen.findByText("Continue clone"));
 		expect(screen.getByTestId("clone-dialog")).toBeInTheDocument();
 
@@ -858,7 +875,7 @@ describe("CreateProjectFlow droppedPath", () => {
 		apiMocks.POST.mockImplementationOnce(() => new Promise((resolve) => { resolveValidation = resolve; }))
 			.mockResolvedValueOnce({ data: projectValidation("/repo/existing") });
 		renderChooseFlow();
-		await openSource(user, "Clone a repo");
+		await openSource(user, "Import a repo");
 		await screen.findByTestId("clone-dialog");
 		fireEvent.change(screen.getByLabelText("Clone URL"), { target: { value: "file:///source/existing.git" } });
 		const destination = screen.getByTestId("clone-dialog").getAttribute("data-destination");
@@ -884,7 +901,7 @@ describe("CreateProjectFlow droppedPath", () => {
 			root: nextStep === "error" ? { blockingErrors: ["UNSUPPORTED_GIT_METADATA"] } : { requiredActions: ["git_commit"], hasCommit: false },
 		}) });
 		renderChooseFlow();
-		await openSource(user, "Clone a repo");
+		await openSource(user, "Import a repo");
 		fireEvent.click(await screen.findByText("Use existing checkout"));
 		expect(await screen.findByRole("dialog", { name: nextStep === "prepare_git" ? "Prepare project" : "Import project" })).toBeInTheDocument();
 		expect(screen.queryByTestId("clone-dialog")).not.toBeInTheDocument();
@@ -899,7 +916,7 @@ describe("CreateProjectFlow droppedPath", () => {
 			return {};
 		});
 		renderChooseFlow();
-		await openSource(user, "Clone a repo");
+		await openSource(user, "Import a repo");
 		fireEvent.click(await screen.findByText("Continue clone"));
 		await waitFor(() => expect(useUiStore.getState().globalToast?.body).toContain("Retry to check this checkout again without cloning"));
 		expect(useUiStore.getState().globalToast?.body).not.toContain("request_id");
@@ -916,7 +933,7 @@ describe("CreateProjectFlow droppedPath", () => {
 			? { data: { path: "/repo/empty-repository", remoteUrl: "file:///source/empty-repository.git", preparationId: "prep-kept" } }
 			: { data: projectValidation("/repo/empty-repository") });
 		renderChooseFlow({ onCreateProject: create });
-		await openSource(user, "Clone a repo");
+		await openSource(user, "Import a repo");
 		fireEvent.click(await screen.findByText("Continue clone"));
 		fireEvent.click(await screen.findByText("Submit setup"));
 		expect(await screen.findByText(/Project setup failed. Your checkout is safe/)).toHaveTextContent("Choose another project name.");
@@ -937,7 +954,7 @@ describe("CreateProjectFlow droppedPath", () => {
 			? { data: { path: "/repo/empty-repository", remoteUrl: "file:///source/empty-repository.git", preparationId: "prep-retry" } }
 			: { data: projectValidation("/repo/empty-repository") });
 		renderChooseFlow({ onCreateProject: create });
-		await openSource(user, "Clone a repo");
+		await openSource(user, "Import a repo");
 		fireEvent.click(await screen.findByText("Continue clone"));
 		fireEvent.click(await screen.findByText("Submit setup"));
 		await waitFor(() => expect(create).toHaveBeenCalledTimes(2), { timeout: 5000 });
@@ -960,7 +977,7 @@ describe("CreateProjectFlow droppedPath", () => {
 		});
 
 		renderChooseFlow();
-		await openSource(user, "Clone a repo");
+		await openSource(user, "Import a repo");
 		fireEvent.click(await screen.findByText("Continue clone"));
 
 		await waitFor(() => expect(useUiStore.getState().globalToast?.body).toContain("Retry to check this checkout again without cloning"));
@@ -973,17 +990,17 @@ describe("CreateProjectFlow droppedPath", () => {
 
 		fireEvent.click(screen.getByText("Back clone"));
 		await waitFor(() => expect(cleanupAttempts).toBe(2));
-		expect(await screen.findByRole("button", { name: "Clone a repo" })).toBeInTheDocument();
+		expect(await screen.findByRole("button", { name: "Import a repo" })).toBeInTheDocument();
 		expect(screen.queryByTestId("clone-dialog")).not.toBeInTheDocument();
 	});
 
 	it("starts clone details fresh each time it opens", async () => {
 		const user = userEvent.setup();
 		renderChooseFlow();
-		await openSource(user, "Clone a repo");
+		await openSource(user, "Import a repo");
 		fireEvent.change(await screen.findByLabelText("Clone URL"), { target: { value: "https://example.com/old.git" } });
 		fireEvent.click(screen.getByText("Back clone"));
-		fireEvent.click(await screen.findByRole("button", { name: "Clone a repo" }));
+		fireEvent.click(await screen.findByRole("button", { name: "Import a repo" }));
 
 		expect(await screen.findByLabelText("Clone URL")).toHaveValue("");
 	});
@@ -992,7 +1009,7 @@ describe("CreateProjectFlow droppedPath", () => {
 		const user = userEvent.setup();
 		onTestFinished(() => useUiStore.setState({ settingsModal: null }));
 		renderChooseFlow();
-		await openSource(user, "Clone a repo");
+		await openSource(user, "Import a repo");
 		fireEvent.change(await screen.findByLabelText("Clone URL"), { target: { value: "https://example.com/kept.git" } });
 
 		act(() => useUiStore.getState().openGlobalSettings("harness"));
@@ -1013,7 +1030,7 @@ describe("CreateProjectFlow droppedPath", () => {
 			.mockResolvedValueOnce({ data: projectValidation("/repo/cloned") });
 
 		renderChooseFlow({ onCreateProject });
-		await openSource(user, "Clone a repo");
+		await openSource(user, "Import a repo");
 		fireEvent.click(await screen.findByText("Continue clone"));
 		await user.click(await screen.findByRole("button", { name: "Submit setup" }));
 		expect(onCreateProject).toHaveBeenCalledWith(expect.objectContaining({
@@ -2118,8 +2135,8 @@ describe("CreateProjectFlow project import validation", () => {
 		render(<CreateProjectFlow embedded mode="choose" {...noop} />, { wrapper: CloudTestProviders });
 
 		await user.click(screen.getByRole("button", { name: "Cloud" }));
-		expect(screen.getByText(/sign in to Cloud to give each agent its own hosted sandbox/i)).toBeInTheDocument();
-		await user.click(screen.getByRole("button", { name: "Sign in to cloud" }));
+		expect(screen.getByText(/sign in to Orchestrator Cloud to give each agent its own hosted sandbox/i)).toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Sign in to Orchestrator Cloud" }));
 		expect(cloudMocks.signIn).toHaveBeenCalledOnce();
 	});
 
@@ -2129,7 +2146,7 @@ describe("CreateProjectFlow project import validation", () => {
 
 		view.rerender(<CreateProjectFlow mode="choose" sourceSignal={{ source: "cloud", nonce: 1 }} {...noop} />);
 
-		expect(await screen.findByText(/sign in to Cloud to give each agent its own hosted sandbox/i)).toBeInTheDocument();
+		expect(await screen.findByText(/sign in to Orchestrator Cloud to give each agent its own hosted sandbox/i)).toBeInTheDocument();
 	});
 
 	it("asks Local or Cloud before showing any project sources", async () => {
@@ -2142,12 +2159,12 @@ describe("CreateProjectFlow project import validation", () => {
 		expect(screen.getByRole("button", { name: "On this computer" })).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Cloud" })).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Open a local folder" })).not.toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: "Clone a repo" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Import a repo" })).not.toBeInTheDocument();
 
 		await user.click(screen.getByRole("button", { name: "On this computer" }));
 
 		expect(screen.getByRole("button", { name: "Open a local folder" })).toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "Clone a repo" })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Import a repo" })).toBeInTheDocument();
 		// The outgoing step stays mounted while it fades out.
 		await waitFor(() => expect(screen.queryByRole("button", { name: "Cloud" })).not.toBeInTheDocument());
 
@@ -2157,12 +2174,65 @@ describe("CreateProjectFlow project import validation", () => {
 		await waitFor(() => expect(screen.queryByRole("button", { name: "Open a local folder" })).not.toBeInTheDocument());
 	});
 
+	it("shows the Orchestrator Cloud copy and its price badge on the experiment's new side", async () => {
+		resetTileCopyBucketForTest(0);
+		cloudMocks.cloudEnabled = true;
+		const user = userEvent.setup();
+		render(<CreateProjectFlow embedded mode="choose" {...noop} />, { wrapper: CloudTestProviders });
+
+		const tile = screen.getByTestId("placement-cloud");
+		expect(tile).toHaveAttribute("data-cloud-tile-variant", "benefit");
+		// Signed out, with the public free-hour read unreachable: the plan cloud starts on; never Pro.
+		expect(tile).toHaveAccessibleName("Orchestrator Cloud, Starter");
+		expect(tile).toHaveTextContent("Run agents in sandboxes");
+		expect(within(tile).getByTestId("cloud-offer-badge")).toHaveTextContent("Starter");
+		await waitFor(() => expect(placementEvents.shown).toHaveBeenCalledWith({ variant: "benefit", badge: "starter", signedIn: false }));
+
+		await user.click(tile);
+		expect(placementEvents.chosen).toHaveBeenCalledWith({ variant: "benefit", badge: "starter", signedIn: false }, "cloud");
+		expect(placementEvents.backedOut).not.toHaveBeenCalled();
+	});
+
+	it("names the free hour on the badge when the deployment offers it, read signed out", async () => {
+		resetTileCopyBucketForTest(0);
+		cloudMocks.getPublicFreeCloud.mockResolvedValue({ enabled: true, minutesTotal: 60 });
+		cloudMocks.cloudEnabled = true;
+		render(<CreateProjectFlow embedded mode="choose" {...noop} />, { wrapper: CloudTestProviders });
+
+		await waitFor(() => expect(screen.getByTestId("placement-cloud")).toHaveAccessibleName("Orchestrator Cloud, 1 hour free"));
+		expect(placementEvents.shown).toHaveBeenCalledTimes(1);
+		expect(placementEvents.shown).toHaveBeenCalledWith({ variant: "benefit", badge: "free", signedIn: false });
+	});
+
+	it("keeps the earlier copy on the control side and counts leaving the step without a choice", async () => {
+		cloudMocks.cloudEnabled = true;
+		cloudMocks.sessionStatus = "authenticated";
+		const user = userEvent.setup();
+		const view = render(<CreateProjectFlow embedded mode="choose" {...noop} />, { wrapper: CloudTestProviders });
+
+		const tile = screen.getByTestId("placement-cloud");
+		expect(tile).toHaveAttribute("data-cloud-tile-variant", "control");
+		expect(tile).toHaveAccessibleName("Cloud");
+		expect(within(tile).queryByTestId("cloud-offer-badge")).not.toBeInTheDocument();
+		await waitFor(() => expect(placementEvents.shown).toHaveBeenCalledWith({ variant: "control", badge: "none", signedIn: true }));
+
+		// Choosing this computer is a choice, not backing out; Back shows the step again.
+		await user.click(screen.getByRole("button", { name: "On this computer" }));
+		expect(placementEvents.chosen).toHaveBeenCalledWith({ variant: "control", badge: "none", signedIn: true }, "local");
+		await user.click(screen.getByRole("button", { name: "Back" }));
+		await waitFor(() => expect(placementEvents.shown).toHaveBeenCalledTimes(2));
+
+		view.unmount();
+		expect(placementEvents.backedOut).toHaveBeenCalledTimes(1);
+		expect(placementEvents.backedOut).toHaveBeenCalledWith({ variant: "control", badge: "none", signedIn: true });
+	});
+
 	it("waits for the cloud gate instead of flashing the local sources", () => {
 		cloudMocks.gateLoading = true;
 		cloudMocks.sessionStatus = "authenticated";
 		const view = render(<CreateProjectFlow embedded mode="choose" {...noop} />, { wrapper: CloudTestProviders });
 
-		expect(screen.queryByRole("button", { name: "Clone a repo" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Import a repo" })).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "On this computer" })).not.toBeInTheDocument();
 
 		cloudMocks.gateLoading = false;
@@ -2170,7 +2240,7 @@ describe("CreateProjectFlow project import validation", () => {
 		view.rerender(<CreateProjectFlow embedded mode="choose" {...noop} />);
 
 		expect(screen.getByRole("button", { name: "On this computer" })).toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: "Clone a repo" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Import a repo" })).not.toBeInTheDocument();
 	});
 
 	it("moves keyboard focus into the next step and back", async () => {
@@ -2181,7 +2251,7 @@ describe("CreateProjectFlow project import validation", () => {
 
 		screen.getByRole("button", { name: "On this computer" }).focus();
 		await user.keyboard("{Enter}");
-		await waitFor(() => expect(screen.getByRole("button", { name: "Clone a repo" })).toHaveFocus());
+		await waitFor(() => expect(screen.getByRole("button", { name: "Import a repo" })).toHaveFocus());
 
 		screen.getByRole("button", { name: "Back" }).focus();
 		await user.keyboard("{Enter}");
@@ -2440,13 +2510,59 @@ describe("CreateProjectFlow project import validation", () => {
 		await user.click(await screen.findByRole("button", { name: "Create" }));
 
 		// Rather than surface the conflict as an error, the flow opens the project
-		// that already backs this repository.
+		// that already backs this repository, and says that is what happened.
 		await waitFor(() =>
 			expect(cloudMocks.listProjects).toHaveBeenCalledWith("org-1", expect.objectContaining({ limit: 100 })),
 		);
 		await waitFor(() => expect(openProject).toHaveBeenCalledWith("cp-existing"));
+		expect(useUiStore.getState().globalToast).toMatchObject({
+			title: "Project already added",
+			body: "This repository already has a cloud project, so it was opened instead.",
+		});
 		expect(screen.queryByText(/already exists/i)).not.toBeInTheDocument();
 		expect(screen.queryByText(/conflicts with an existing record/i)).not.toBeInTheDocument();
+	});
+
+	it("says where the existing cloud project is when the conflicting project cannot be found", async () => {
+		cloudMocks.cloudEnabled = true;
+		cloudMocks.sessionStatus = "authenticated";
+		cloudMocks.listGitHubInstallations.mockResolvedValue({
+			installations: [{
+				id: "inst-1", githubInstallationId: "100", accountLogin: "acme", accountType: "Organization",
+				status: "active", repositorySelection: "all", syncStatus: "ready", createdAt: "", updatedAt: "",
+			}],
+		});
+		cloudMocks.listGitHubRepositories.mockResolvedValue({
+			items: [{
+				githubRepositoryId: "555", name: "private-repo", fullName: "acme/private-repo",
+				htmlUrl: "https://github.com/acme/private-repo", defaultBranch: "main", visibility: "private",
+				isPrivate: true, isArchived: false, access: "write", grantedAt: "",
+			}],
+			page: { hasMore: false },
+		});
+		cloudMocks.createGitHubProject.mockRejectedValue(
+			new CloudCpError("a project already exists for this repository in this organization", {
+				status: 409,
+				code: "project_repository_exists",
+			}),
+		);
+		cloudMocks.listProjects.mockResolvedValue({ items: [], page: { hasMore: false } });
+		const user = userEvent.setup();
+		const openProject = vi.fn();
+		render(
+			<ShellProvider value={{ openProject } as unknown as ShellContextValue}>
+				<CreateProjectFlow embedded mode="choose" {...noop} />
+			</ShellProvider>,
+			{ wrapper: CloudTestProviders },
+		);
+
+		await user.click(screen.getByRole("button", { name: "Cloud" }));
+		await user.click(await screen.findByRole("combobox", { name: "Select a repository" }));
+		await user.click(await screen.findByRole("option", { name: /acme\/private-repo/ }));
+		await user.click(await screen.findByRole("button", { name: "Create" }));
+
+		expect(await screen.findByText("This repository already has a cloud project. Open it from the sidebar.")).toBeInTheDocument();
+		expect(openProject).not.toHaveBeenCalled();
 	});
 
 	it("resolves the conflicting project by exact repo path, not a substring of a sibling", async () => {
