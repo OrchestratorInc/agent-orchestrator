@@ -95,6 +95,8 @@ describe("buildSidebarSessionOrder with pins", () => {
 		};
 		expect(buildSidebarSessionOrder({ ...input, tree: true }).map((entry) => entry.sessionId)).toEqual(["parent", "child-pin"]);
 		expect(buildSidebarSessionOrder(input).map((entry) => entry.sessionId)).toEqual(["child-pin", "parent"]);
+		// Before the group has published its rows, pins lead.
+		expect(buildSidebarSessionOrder({ ...input, sessionOrders: {}, tree: true }).map((entry) => entry.sessionId)).toEqual(["child-pin", "parent"]);
 	});
 });
 
