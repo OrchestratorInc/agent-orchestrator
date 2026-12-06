@@ -10,6 +10,7 @@ import { FreshnessLine } from "../../lib/FreshnessLine";
 import { useMachineFreshness } from "../../lib/useMachineFreshness";
 import { rememberLastProject } from "../../lib/lastProject";
 import { HostScope, useApp } from "../../lib/store";
+import { useBoardBackgroundTasks } from "../../lib/backgroundTasks/board";
 import { useCloud } from "../../lib/cloud/CloudProvider";
 import { CLOUD_HOST_ID, isCloudHost } from "../../lib/cloud/mapping";
 import { useSharedProjects } from "../../lib/cloud/useSharedProjects";
@@ -123,6 +124,9 @@ function ProjectScreenContent() {
 	const { id, hostId: routeHostId } = useLocalSearchParams<{ id: string; hostId?: string }>();
 	const { config, currentHostId, hostStates: machineStates, cloud, connection, loading, refresh, projects, sessions, orchestrators, archive, linkHealth } = useApp();
 	const hostMatches = hostRouteMatches(routeHostId, currentHostId);
+	// The rows' "2 shells still running", read for this page's machine while it is on screen.
+	const taskHostIds = useMemo(() => (hostMatches && currentHostId && connection === "open" ? [currentHostId] : []), [connection, currentHostId, hostMatches]);
+	useBoardBackgroundTasks(taskHostIds, useCallback(() => config, [config]));
 	const { busyProjects, openOrchestrator } = useOrchestratorLauncher();
 
 	const row = useMemo(
