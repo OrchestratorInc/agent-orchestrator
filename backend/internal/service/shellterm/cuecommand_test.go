@@ -43,3 +43,17 @@ func cueEvaluationSuffix(argv []string, command string) string {
 		return "eval " + shellSingleQuote("unset AO_CUE_COMMAND; "+command) + "\n"
 	}
 }
+
+func TestPowershellSingleQuoteDoublesTypographicQuotes(t *testing.T) {
+	if got, want := powershellSingleQuote(`C:\Users\O’Brien\‘a‚b‛'c`), `'C:\Users\O’’Brien\‘‘a‚‚b‛‛''c'`; got != want {
+		t.Fatalf("powershellSingleQuote = %q, want %q", got, want)
+	}
+	delivery, err := prepareCueCommand(filepath.Join(t.TempDir(), "O’Brien"), []string{"pwsh.exe"}, "echo hi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer delivery.cleanup()
+	if strings.Count(delivery.input, "O’’Brien") != 2 || strings.Count(delivery.input, "’") != 4 {
+		t.Fatalf("cue input does not escape the curly apostrophe: %q", delivery.input)
+	}
+}
