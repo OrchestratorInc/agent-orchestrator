@@ -1495,7 +1495,7 @@ function SessionControls({ session, hostId, policies, scratchpad, stopTurn }: { 
 	const confirmTermination = ({ deleteArtifacts, children }: SessionArchiveChoice) => {
 		const workspaces = queryClient.getQueryData<WorkspaceSummary[]>(workspaceKey) ?? [];
 		const workspace = workspaces.find((w) => w.id === session.workspaceId);
-		const nextNav = resolveNextNavigationAfterSessionKill(workspace, session.id);
+		const nextNav = resolveNextNavigationAfterSessionKill(workspace, session.id, undefined, children === "archive");
 		
 		setConfirmOpen(false);
 		terminate.mutate(hostId ? { ...session, hostId, deleteArtifacts, children } : { ...session, deleteArtifacts, children });

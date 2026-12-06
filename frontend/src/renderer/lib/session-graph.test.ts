@@ -41,6 +41,18 @@ describe("nestInOrder", () => {
 		expect(rows.map(({ session, depth }) => [session.id, depth])).toEqual([["a", 0], ["c", 1], ["b", 1], ["d", 2], ["e", 0]]);
 	});
 
+	it("puts a tree where its first listed member is, even when its root is listed last", () => {
+		// A pinned session leads the list; the session that started it comes last.
+		const rows = nestInOrder([
+			session("pinned", "2026-01-01T00:06:00Z", { parentSessionId: "u" }),
+			...["a", "b", "c", "d", "e"].map((id, index) => session(id, `2026-01-01T00:0${index}:00Z`)),
+			session("u", "2026-01-01T00:00:30Z"),
+		]);
+		expect(rows.map(({ session, depth }) => [session.id, depth])).toEqual([
+			["u", 0], ["pinned", 1], ["a", 0], ["b", 0], ["c", 0], ["d", 0], ["e", 0],
+		]);
+	});
+
 	it("nests listed sessions under ancestors only the context holds, each tree where its first member was", () => {
 		const orchestrator = session("orch", "2026-01-01T00:00:00Z", { kind: "orchestrator" });
 		const oldOrchestrator = session("old-orch", "2026-01-01T00:00:00Z", { kind: "orchestrator", isTerminated: true });

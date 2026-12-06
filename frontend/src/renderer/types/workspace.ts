@@ -796,25 +796,35 @@ export type NextSessionNavigation =
  * 1. Adjacent remaining worker session (previous if available, else first remaining).
  * 2. Active non-terminated orchestrator if no worker sessions remain.
  * 3. Project board if no alive sessions remain.
+ * With `archivesDescendants`, the sessions it started go with it and are
+ * skipped too.
  */
 export function resolveNextNavigationAfterSessionKill(
 	workspace: WorkspaceSummary | undefined,
 	killedSessionId: string,
 	sessionsInDisplayOrder?: WorkspaceSession[],
+	archivesDescendants = false,
 ): NextSessionNavigation {
 	if (!workspace) return { target: "project" };
 
+	const gone = new Set([killedSessionId]);
+	// Through archived sessions too, as the daemon archives them.
+	for (let grew = archivesDescendants; grew;) {
+		grew = false;
+		for (const s of workspace.sessions) {
+			if (s.parentSessionId && gone.has(s.parentSessionId) && !gone.has(s.id)) {
+				gone.add(s.id);
+				grew = true;
+			}
+		}
+	}
 	const workerList = (sessionsInDisplayOrder ?? sortedWorkerSessions(workspace.sessions)).filter(
 		(s) => s.isTerminated !== true,
 	);
 	const currentIndex = workerList.findIndex((s) => s.id === killedSessionId);
-	const remaining = workerList.filter((s) => s.id !== killedSessionId);
-
-	if (remaining.length > 0) {
-		const nextIndex = currentIndex > 0 ? currentIndex - 1 : 0;
-		const nextSession = remaining[nextIndex] ?? remaining[0];
-		return { target: "session", sessionId: nextSession.id };
-	}
+	const previous = workerList.slice(0, Math.max(currentIndex, 0)).findLast((s) => !gone.has(s.id));
+	const nextSession = previous ?? workerList.find((s) => !gone.has(s.id));
+	if (nextSession) return { target: "session", sessionId: nextSession.id };
 
 	const orchestrator = newestActiveOrchestrator(workspace.sessions);
 	if (orchestrator && orchestrator.id !== killedSessionId && orchestrator.isTerminated !== true) {

@@ -89,6 +89,8 @@ test("asks what happens to the live sessions it started: they move up unless arc
 			session("w1", { parentSessionId: "lead" }),
 			session("w1a", { parentSessionId: "w1" }),
 			session("done", { parentSessionId: "lead", isTerminated: true }),
+			// Live, under the archived child.
+			session("late", { parentSessionId: "done" }),
 		],
 	}]);
 	const lead = session("lead", { parentSessionId: "orchestrator" });
@@ -104,8 +106,8 @@ test("asks what happens to the live sessions it started: they move up unless arc
 
 	rerender(<QueryClientProvider client={client}><SessionArchiveDialog open={false} onOpenChange={vi.fn()} onConfirm={onConfirm} session={lead} trigger={<span />} /></QueryClientProvider>);
 	rerender(<QueryClientProvider client={client}><SessionArchiveDialog open onOpenChange={vi.fn()} onConfirm={onConfirm} session={lead} trigger={<span />} /></QueryClientProvider>);
-	// Two live descendants; the terminated child is not counted.
-	await userEvent.click(screen.getByRole("checkbox", { name: "Also archive the sessions it started (2)" }));
+	// Three live descendants, one of them under the archived child, which is not counted.
+	await userEvent.click(screen.getByRole("checkbox", { name: "Also archive the sessions it started (3)" }));
 	await userEvent.click(screen.getByRole("button", { name: "Confirm, archive session" }));
 	expect(onConfirm).toHaveBeenLastCalledWith({ deleteArtifacts: false, children: "archive" });
 });

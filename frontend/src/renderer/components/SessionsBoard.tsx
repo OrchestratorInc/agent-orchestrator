@@ -343,11 +343,11 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 	// The graph and Gantt views show every session's links, so the board's
 	// search, which narrows the lanes, steps aside while either is open.
 	const viewSwitch = (
-		<div aria-label={t("board.view.label")} className="flex items-center gap-0.5" role="tablist">
+		<div aria-label={t("board.view.label")} className="flex items-center gap-0.5" role="group">
 			{([["lanes", Columns2, t("board.view.lanes")], ["graph", GitFork, t("board.view.graph")], ["gantt", ChartGantt, t("board.view.gantt")]] as const).map(([value, Icon, label]) => (
 				<Tooltip key={value}>
 					<TooltipTrigger asChild>
-						<Button aria-label={label} aria-selected={boardView === value} data-active={boardView === value} onClick={() => setBoardView(value)} role="tab" size="icon-sm" type="button" variant="ghost">
+						<Button aria-label={label} aria-pressed={boardView === value} data-active={boardView === value} onClick={() => setBoardView(value)} size="icon-sm" type="button" variant="ghost">
 							<Icon aria-hidden="true" className="size-icon-sm" />
 						</Button>
 					</TooltipTrigger>
