@@ -2462,7 +2462,7 @@ function LocalReviewsSection({
 	const reviewsKey = sessionReviewsQueryKey(session.id, hostId);
 	const [rerunConfirmation, setRerunConfirmation] = useState<{ ownerKey: string; heads: string } | null>(null);
 	const reviewsQuery = useQuery({
-		...sessionReviewsQueryOptions(session, hasPr, undefined, hostId),
+		...sessionReviewsQueryOptions(session, hasPr || session.autoReviewEnabled === true, undefined, hostId),
 		refetchInterval: (query) => {
 			const reviews = query.state.data?.reviews ?? [];
 			if (reviews.some((review) => review.status === "running")) return 2500;
@@ -3440,13 +3440,13 @@ function ReviewPanel({
 						{autoReviewDecision && (autoReviewEnabled || autoReviewDecision.code !== "disabled" || autoReviewDecision.isError) ? (
 							<p
 								className={cn(
-									"m-0 flex min-w-0 items-baseline gap-1.5 pb-1 text-xs leading-normal",
+									"m-0 flex min-w-0 flex-wrap items-baseline gap-x-1.5 pb-1 text-xs leading-normal",
 									autoReviewDecision.isError ? "text-error" : "text-muted-foreground",
 								)}
 								data-auto-review-decision={autoReviewDecision.code}
 								role="status"
 							>
-								<span className="min-w-0 truncate">{autoReviewDecision.reason}</span>
+								<span className="min-w-0 break-words">{autoReviewDecision.reason}</span>
 								{autoReviewDecision.evaluatedAt ? (
 									<time
 										className="shrink-0 tabular-nums text-passive"

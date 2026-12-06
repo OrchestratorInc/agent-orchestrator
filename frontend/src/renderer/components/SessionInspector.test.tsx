@@ -6130,7 +6130,7 @@ describe("SessionInspector summary reviews", () => {
     expect(approvedEl.closest("[data-auto-review-decision]")).toHaveAttribute("data-auto-review-decision", "already_approved");
     expect(approvedEl.closest("[data-auto-review-decision]")).toHaveClass("text-muted-foreground");
 
-    // 3. Trigger failure is visually distinct (text-error)
+    // 3. Trigger failure is visually distinct (text-error) and wraps instead of truncating
     currentDecision = {
       code: "trigger_failed",
       reason: "Automatic review failed to start: reviewer agent binary not found",
@@ -6139,6 +6139,7 @@ describe("SessionInspector summary reviews", () => {
     };
     await queryClient.invalidateQueries({ queryKey: ["session-reviews"] });
     const errorEl = await screen.findByText("Automatic review failed to start: reviewer agent binary not found");
+    expect(errorEl).not.toHaveClass("truncate");
     expect(errorEl.closest("[data-auto-review-decision]")).toHaveAttribute("data-auto-review-decision", "trigger_failed");
     expect(errorEl.closest("[data-auto-review-decision]")).toHaveClass("text-error");
 
@@ -6148,6 +6149,36 @@ describe("SessionInspector summary reviews", () => {
     await waitFor(() => {
       expect(document.querySelector("[data-auto-review-decision]")).toBeNull();
     });
+  });
+
+  it("fetches and displays no_pr auto-review decision when auto-review is enabled without a PR", async () => {
+    const evaluatedAt = new Date(Date.now() - 60_000).toISOString();
+    getMock.mockImplementation(async (path: string) => {
+      if (path === "/api/v1/sessions/{sessionId}/reviews") {
+        return {
+          data: {
+            reviewerHandleId: "",
+            reviews: [],
+            runs: [],
+            activeReviewers: [],
+            autoReviewDecision: {
+              code: "no_pr",
+              reason: "No open pull request to review",
+              isError: false,
+              evaluatedAt,
+            },
+          },
+        };
+      }
+      return { data: {} };
+    });
+
+    const session = { ...sessionWithProvider([], "codex"), autoReviewEnabled: true };
+    renderWithQuery(<SessionInspector session={session} />);
+    await openReviewsSection();
+
+    const noPrEl = await screen.findByText("No open pull request to review");
+    expect(noPrEl.closest("[data-auto-review-decision]")).toHaveAttribute("data-auto-review-decision", "no_pr");
   });
 
   it("keeps an explicit reviewer visible and lets it return to the resolved default", async () => {

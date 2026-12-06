@@ -209,7 +209,11 @@ func (c *Coordinator) EvaluateSession(ctx context.Context, id domain.SessionID) 
 	}
 	result, err := c.reviews.TriggerAuto(ctx, id, eval.harness)
 	if err != nil {
-		c.recordDecision(id, eval.fingerprint, Decision{
+		fp := eval.fingerprint
+		if postEval, postErr := c.evaluatePolicy(ctx, id); postErr == nil && postEval.fingerprint != "" {
+			fp = postEval.fingerprint
+		}
+		c.recordDecision(id, fp, Decision{
 			Code:        "trigger_failed",
 			Reason:      "Automatic review failed to start: " + sanitizeTriggerError(err),
 			IsError:     true,
@@ -254,18 +258,21 @@ func (c *Coordinator) InspectSession(ctx context.Context, id domain.SessionID) (
 		return Decision{}, false, nil
 	}
 
-	c.mu.RLock()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.decisions == nil {
+		c.decisions = make(map[domain.SessionID]recordedDecision)
+	}
 	rec, hasRec := c.decisions[id]
-	c.mu.RUnlock()
 
-	if (eval.eligible || eval.hasRunning) && hasRec && rec.fingerprint == eval.fingerprint && (rec.decision.Code == "trigger_failed" || rec.decision.Code == "triggered") {
+	if hasRec && rec.fingerprint == eval.fingerprint && (rec.decision.Code == "trigger_failed" || ((eval.eligible || eval.hasRunning) && rec.decision.Code == "triggered")) {
 		return rec.decision, true, nil
 	}
 	code := eval.reasonCode
-	if eval.eligible && code == "planner_ineligible" {
+	if eval.eligible {
 		code = "eligible_pending_sweep"
 	}
-	if hasRec && rec.decision.Code == code && !rec.decision.EvaluatedAt.IsZero() {
+	if hasRec && rec.fingerprint == eval.fingerprint && rec.decision.Code == code && !rec.decision.EvaluatedAt.IsZero() {
 		return rec.decision, true, nil
 	}
 	d := Decision{
@@ -273,7 +280,7 @@ func (c *Coordinator) InspectSession(ctx context.Context, id domain.SessionID) (
 		Reason:      humanDecisionReason(code),
 		EvaluatedAt: c.clock(),
 	}
-	c.recordDecision(id, eval.fingerprint, d)
+	c.decisions[id] = recordedDecision{decision: d, fingerprint: eval.fingerprint}
 	return d, true, nil
 }
 
