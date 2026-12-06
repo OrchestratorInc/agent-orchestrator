@@ -4,13 +4,20 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/google/jsonschema-go/jsonschema"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionenv"
 )
 
 type daemonCall struct{ method, path, query, body, bearer, caller string }
@@ -123,7 +130,122 @@ func callTool(t *testing.T, tool string, args map[string]any) (string, bool) {
 	if len(replies) != 1 || replies[0].Error != nil || len(replies[0].Result.Content) != 1 {
 		t.Fatalf("reply = %+v", replies)
 	}
-	return replies[0].Result.Content[0].Text, replies[0].Result.IsError
+	result := replies[0].Result
+	checkStructuredContent(t, tool, result.Content[0].Text, result.IsError, result.StructuredContent)
+	return result.Content[0].Text, result.IsError
+}
+
+func checkStructuredContent(t *testing.T, tool, text string, isError bool, structured json.RawMessage) {
+	t.Helper()
+	if isError || !strings.HasPrefix(text, "{") {
+		if len(structured) > 0 {
+			t.Errorf("%s: structuredContent on an error or non-object result: %s", tool, structured)
+		}
+		return
+	}
+	var fromText, fromStructured any
+	if err := json.Unmarshal([]byte(text), &fromText); err != nil {
+		t.Fatalf("%s text is not JSON: %v", tool, err)
+	}
+	if err := json.Unmarshal(structured, &fromStructured); err != nil || !reflect.DeepEqual(fromText, fromStructured) {
+		t.Fatalf("%s: structuredContent %s does not match the text %s", tool, structured, text)
+	}
+	output, typed := toolOutputs[tool]
+	if !typed {
+		return
+	}
+	raw, _ := json.Marshal(output)
+	var schema jsonschema.Schema
+	if err := json.Unmarshal(raw, &schema); err != nil {
+		t.Fatalf("%s output schema: %v", tool, err)
+	}
+	resolved, err := schema.Resolve(nil)
+	if err != nil {
+		t.Fatalf("%s output schema: %v", tool, err)
+	}
+	if err := resolved.Validate(fromStructured); err != nil {
+		t.Errorf("%s result does not match its output schema: %v\n%s", tool, err, text)
+	}
+}
+
+func TestCatalogToolsListTheShapeOfTheirResult(t *testing.T) {
+	setConfigEnv(t)
+	replies := runMCP(t, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
+	outputs := map[string]map[string]any{}
+	for _, tool := range replies[0].Result.Tools {
+		outputs[tool.Name] = tool.OutputSchema
+	}
+	for _, tool := range catalog {
+		output := outputs[tool.name]
+		if tool.name == "call" {
+			if output != nil {
+				t.Errorf("call returns any action's answer, so it must not list an output schema: %v", output)
+			}
+			continue
+		}
+		if output["type"] != "object" {
+			t.Errorf("%s output schema = %v", tool.name, output)
+		}
+	}
+	for name := range toolOutputs {
+		if _, ok := outputs[name]; !ok {
+			t.Errorf("toolOutputs names %q, which is not a listed tool", name)
+		}
+	}
+}
+
+func TestAResultOverTheCapIsAnErrorWithoutStructuredContent(t *testing.T) {
+	startFakeDaemon(t, map[string]func() (int, string){
+		"GET /api/v1/sessions/ao-2": fixed(200, `{"session":{"id":"ao-2","displayName":"`+strings.Repeat("n", maxToolResultChars)+`"}}`),
+	})
+	text, isError := callTool(t, "session_get", map[string]any{"sessionId": "ao-2"})
+	if !isError || !strings.Contains(text, "[cut: ") || !strings.Contains(text, "narrow the request") {
+		t.Fatalf("isError = %v, text tail = %q", isError, text[max(0, len(text)-120):])
+	}
+}
+
+func TestAWriteOverTheCapStillReportsSuccess(t *testing.T) {
+	filters, _ := json.Marshal(slices.Repeat([]string{"label:ready"}, 6_000))
+	env := map[string]any{}
+	for i := range 1_000 {
+		env[fmt.Sprintf("VAR_%04d", i)] = strings.Repeat("v", 64)
+	}
+	envJSON, _ := json.Marshal(env)
+	env["automation"] = map[string]any{"id": "auto-1"}
+	topLevel, _ := json.Marshal(env)
+	longID := strings.Repeat("a", 120)
+	notes, _ := json.Marshal(slices.Repeat([]string{strings.Repeat("n", 400)}, 300))
+	for name, c := range map[string]struct{ response, want string }{
+		"one long prompt":       {`{"automation":{"id":"auto-1","prompt":"` + strings.Repeat("p", 60_000) + `"}}`, `"id":"auto-1"`},
+		"many short filters":    {`{"automation":{"id":"auto-1","hookFilters":` + string(filters) + `}}`, `"automation":{"id":"auto-1"}`},
+		"many long notes":       {`{"automation":{"id":"` + longID + `","notes":` + string(notes) + `}}`, `"id":"` + longID + `"`},
+		"many short map values": {`{"automation":{"id":"` + longID + `","env":` + string(envJSON) + `}}`, `"automation":{"id":"` + longID + `"}`},
+		"many top-level fields": {string(topLevel), `{"cut":"The action completed.`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			startFakeDaemon(t, map[string]func() (int, string){
+				"GET /api/v1/sessions/ao-1/conversation": fixed(200, bypassConversation),
+				"POST /api/v1/automations":               fixed(201, c.response),
+			})
+			text, isError := callTool(t, "automation_create", map[string]any{
+				"projectId": "p1", "displayName": "Nightly", "prompt": "Triage", "kind": "worker", "timezone": "UTC",
+			})
+			if isError || len(text) > maxToolResultChars || !strings.Contains(text, c.want) || !strings.Contains(text, `"cut":"The action completed.`) {
+				t.Fatalf("isError = %v, len = %d, text head = %q", isError, len(text), text[:min(len(text), 160)])
+			}
+		})
+	}
+}
+
+func TestAReadActionOverTheCapThroughCallIsAnError(t *testing.T) {
+	startFakeDaemon(t, map[string]func() (int, string){
+		"GET /api/v1/access/actions/session.list": fixed(200, listAction),
+		"GET /api/v1/sessions":                    fixed(200, `{"sessions":[{"id":"ao-2","displayName":"`+strings.Repeat("n", maxToolResultChars)+`"}]}`),
+	})
+	text, isError := callTool(t, "call", map[string]any{"action": "session.list"})
+	if !isError || !strings.Contains(text, "narrow the request") {
+		t.Fatalf("isError = %v, text tail = %q", isError, text[max(0, len(text)-120):])
+	}
 }
 
 func TestCatalogToolsAreListedWithValidSchemas(t *testing.T) {
@@ -179,6 +301,10 @@ func TestActToolNeedsFullAccess(t *testing.T) {
 		wantSend           bool
 	}{
 		{"default mode is refused", `{"settings":{"approvalMode":"default"}}`, false},
+		// Codex runs its default with no approvals or sandbox and shows it as Full access.
+		{"Codex default mode is full access", `{"harness":"codex","settings":{"approvalMode":"default"}}`, true},
+		{"Codex approve-for-me is refused", `{"harness":"codex","settings":{"approvalMode":"auto"}}`, false},
+		{"Claude default mode is refused", `{"harness":"claude-code","settings":{"approvalMode":"default"}}`, false},
 		{"unset mode is refused", `{"settings":{}}`, false},
 		{"full access runs", bypassConversation, true},
 	} {
@@ -258,6 +384,32 @@ func TestSessionSpawnMirrorsTheCLIRequest(t *testing.T) {
 	}
 	if !strings.Contains(text, `"id":"ao-9"`) || strings.Contains(text, "prs") {
 		t.Errorf("answer = %s", text)
+	}
+}
+
+// A bot's session has no project: session_spawn starts the bot's worker the
+// way `ao spawn` does there, with no project lookup and no projectId.
+func TestSpawnInABotSessionStartsTheBotsWorker(t *testing.T) {
+	t.Setenv(sessionenv.EnvBotID, "bot-1")
+	daemon := startFakeDaemon(t, map[string]func() (int, string){
+		"GET /api/v1/sessions/ao-1/conversation": fixed(200, bypassConversation),
+		"POST /api/v1/sessions":                  fixed(201, `{"session":{"id":"bot-w-2","kind":"worker","status":"working"}}`),
+	})
+	text, isError := callTool(t, "session_spawn", map[string]any{"prompt": "fix the login crash"})
+	if isError {
+		t.Fatalf("session_spawn in a bot session failed: %s", text)
+	}
+	for _, call := range daemon.seen() {
+		if call.method == http.MethodGet && call.path == "/api/v1/sessions/ao-1" {
+			t.Fatal("a bot session's spawn looked up a project")
+		}
+	}
+	var body map[string]any
+	if err := json.Unmarshal([]byte(daemon.last(t, "POST", "/api/v1/sessions").body), &body); err != nil {
+		t.Fatal(err)
+	}
+	if _, has := body["projectId"]; has || body["parentSessionId"] != "ao-1" || body["prompt"] != "fix the login crash" {
+		t.Fatalf("bot spawn body = %v", body)
 	}
 }
 

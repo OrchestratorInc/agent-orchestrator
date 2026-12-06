@@ -113,7 +113,7 @@ ao session get <id> [flags]
 | `--before SEQ` | Exclusive cursor: entries with sequence less than SEQ. Requires `--transcript`. | - |
 | `--cap CHARS` | Max Unicode characters kept per text field. The middle is omitted. `0` keeps the full field. Requires `--transcript`. | 1000. Otherwise 80 to 1000000. |
 
-`--transcript` reads the local daemon only. A Terminal UI session has no durable transcript: the command exits 1 and tells you to use `ao session get <id>` for status or to open the terminal. It does not read the terminal, and it does not read Cloud or remote-host sessions.
+`--transcript` reads the local daemon, or Orchestrator Cloud with `--host cloud`. A Terminal UI session has no durable transcript: the command exits 1 and tells you to use `ao session get <id>` for status or to open the terminal. It does not read the terminal, and it does not read remote-host sessions.
 
 The lines above the entries (turn state, plan progress, diff size, controller, usage) are state the daemon already stores. They are not part of the N count.
 

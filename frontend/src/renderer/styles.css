@@ -2566,6 +2566,13 @@ html[data-new-desktop-ui] .chat-tree.chat-tree-updates {
 .chat-md-stream [data-animated="true"] { animation: stream-char-in var(--duration-slow) var(--ease-out) backwards; }
 .chat-md-stream :is(pre, [data-markdown="code"]) [data-animated="true"] { animation: none; }
 
+/* Markdown set in small text (a plan's explanation, the question dock's notes): its code
+   shrinks with it. As specific as the timeline's own code size, which it must win over. */
+.chat-md.chat-md-small :is(code, .font-mono, .chat-code pre span),
+.cursor-chat-timeline .chat-md.chat-md-small :is(code, .font-mono, .chat-code pre span) {
+	font-size: var(--font-size-caption);
+}
+
 @keyframes chat-working-shimmer {
 	from { background-position: -10% center, 0 0; }
 	to { background-position: 110% center, 0 0; }
@@ -6759,6 +6766,25 @@ html[data-shell-linux] body > .files-popout-overlay {
 	pointer-events: auto;
 }
 
+/* The revealed actions float over the field. Reserve their width on that
+   side so a long URL ellipsizes before the buttons instead of running
+   underneath them. */
+.browser-panel__url-input {
+	text-overflow: ellipsis;
+}
+
+.browser-panel__url-wrap:hover:not(:has(.browser-panel__url-input:focus)):has(.browser-panel__url-copy) > .browser-panel__url-input,
+.browser-panel__url-wrap:has(.browser-panel__url-copy):has(.browser-panel__url-external:focus-visible) > .browser-panel__url-input,
+.browser-panel__url-wrap:has(.browser-panel__url-copy):has(.browser-panel__url-copy:focus-visible) > .browser-panel__url-input {
+	padding-inline-end: 29px;
+}
+
+.browser-panel__url-wrap:hover:not(:has(.browser-panel__url-input:focus)):has(.browser-panel__url-external) > .browser-panel__url-input,
+.browser-panel__url-wrap:has(.browser-panel__url-external):has(.browser-panel__url-external:focus-visible) > .browser-panel__url-input,
+.browser-panel__url-wrap:has(.browser-panel__url-external):has(.browser-panel__url-copy:focus-visible) > .browser-panel__url-input {
+	padding-inline-end: 56px;
+}
+
 .browser-panel__content {
 	position: relative;
 	flex: 1;
@@ -9332,4 +9358,40 @@ html[data-new-desktop-ui] [data-testid="inspector-tab-launcher"] [data-inspector
 html[data-new-desktop-ui] [data-testid="inspector-tab-launcher"] [data-inspector-launcher-shortcut] {
 	letter-spacing: normal;
 	color: var(--muted-foreground);
+}
+
+/* The design canvas while it zooms (SessionCanvasView): the parts drawn at
+ * screen size (titles, pins, outlines) hide until the zoom they are drawn for
+ * catches up, then fade back. */
+.session-canvas__board[data-zooming] [data-canvas-overlay] {
+	opacity: 0;
+}
+.session-canvas__board:not([data-zooming]) [data-canvas-overlay] {
+	transition: opacity 120ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+	.session-canvas__board [data-canvas-overlay] {
+		transition: none;
+	}
+}
+
+/* Canvas controls nest concentrically: a control's radius is the radius
+ * around it less the gap between them, so its corners run parallel. */
+.session-canvas__pane {
+	--canvas-pane-radius: 0px;
+	--canvas-tool-inset: 4px;
+	--canvas-tool-radius: max(5px, calc(var(--canvas-pane-radius) - var(--canvas-tool-inset)));
+}
+
+/* The design canvas fills the rail panel, whose top edge runs just under the
+ * tab bar: inside its 1px edge on every side, with corners at the panel's
+ * radius less that edge, so the two run parallel and the board clips to it. */
+html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspector-container"][data-state="expanded"] .session-canvas {
+	/* The inspector body already starts below the panel's top edge. */
+	padding: 0 1px 1px;
+}
+
+html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspector-container"][data-state="expanded"] .session-canvas__pane {
+	--canvas-pane-radius: calc(var(--floating-panel-radius) - 1px);
+	border-radius: var(--canvas-pane-radius);
 }

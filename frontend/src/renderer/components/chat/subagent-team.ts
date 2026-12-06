@@ -21,6 +21,9 @@ import { fileChangeFiles, type ConversationActivity, type ConversationItem } fro
  */
 const LAUNCH_TOOLS = new Set(["Agent", "Task", "spawnAgent"]);
 
+/** Antigravity's launch, as its ACP driver names it. */
+LAUNCH_TOOLS.add("invoke_subagent");
+
 /** The child's report back to its caller; its payload is the report, not a step. */
 const HANDBACK_TOOL = "SubagentHandback";
 
@@ -30,8 +33,13 @@ const HANDBACK_TOOL = "SubagentHandback";
  */
 const RUN_TOOL = "SubagentRun";
 
-/** OpenCode 2's launch. ACP carries no tool name, so its driver names the call `subagent`. */
+/**
+ * `subagent` is OpenCode 2's launch (ACP carries no tool name, so its driver names
+ * the call that) and DeepSeek Harness's; `subagent_fork` is DeepSeek's child that
+ * starts from its parent's context.
+ */
 LAUNCH_TOOLS.add("subagent");
+LAUNCH_TOOLS.add("subagent_fork");
 
 /**
  * What Claude returns from a launch when the report is not in the result. Both are
@@ -155,10 +163,14 @@ export function readSubagent(
 	const input = launchInput(launch);
 	// The steps carry the whole chain under this launch, so an inner child's hand-back
 	// is among them. Only one addressed to this launch is its report, and a child that
-	// ran again (an OpenCode child a shell woke, a Codex follow-up) reports once per
-	// run, so the latest one stands. The rest are steps the reader can open like any other.
+	// ran again (an OpenCode child a shell woke, a Grok child resumed, a Codex follow-up)
+	// reports once per run, so the latest one stands. The rest are steps the reader can
+	// open like any other. A grandchild that files under this launch marks its rows nested
+	// (Grok): they are this child's steps, never its report or a sign it is working again.
 	const addressed = (step: ConversationActivity) =>
-		launch.providerItemId !== undefined && step.detail?.parentProviderItemId === launch.providerItemId;
+		launch.providerItemId !== undefined &&
+		step.detail?.parentProviderItemId === launch.providerItemId &&
+		step.detail?.nestedChild !== true;
 	const handback = allSteps.filter((step) => isHandback(step) && addressed(step)).at(-1);
 	const runs = allSteps.filter((step) => isRun(step) && addressed(step));
 	const steps = allSteps.filter((step) => step !== handback && !isRun(step));
@@ -171,8 +183,8 @@ export function readSubagent(
 	const sinceReport = handback === undefined ? [] : allSteps.slice(allSteps.indexOf(handback) + 1).filter(addressed);
 	const resumed = sinceReport.length > 0;
 	const result = launchResultText(launch);
-	// A background launch settles as soon as the child starts. The OpenCode and Codex
-	// drivers say so in the detail; Claude says it in the result note.
+	// A background launch settles as soon as the child starts. The OpenCode, Codex,
+	// Copilot and Grok drivers say so in the detail; Claude says it in the result note.
 	const background = launch.detail?.background === true || ASYNC_RESULT.test(result);
 	const startedAt = timeOf(launch.createdAt);
 	const lastStepAt = steps.reduce((latest, step) => Math.max(latest, timeOf(step.createdAt)), startedAt);
@@ -191,7 +203,7 @@ export function readSubagent(
 	if (launch.status === "cancelled") return { ...base, state: "stopped", endedAt: lastStepAt };
 	if (!stopped && runs.some((run) => run.status === "running")) return { ...base, state: "working" };
 	// The latest run ended with no report, such as when its controller went away.
-	if (runAfterReport) return { ...base, state: "unknown", endedAt: lastStepAt };
+	if (runAfterReport) return { ...base, state: "unknown", endedAt: Math.max(lastStepAt, timeOf(lastRun?.createdAt ?? "")) };
 	// That turn is working only while it runs. One that ended with no report, such as
 	// when the app-server exited during it, leaves the earlier report out of date.
 	if (resumed) {
@@ -200,7 +212,8 @@ export function readSubagent(
 		return { ...base, state: "unknown", endedAt: lastStepAt };
 	}
 	if (handback?.status === "failed") {
-		return { ...base, state: "failed", error: stringOf(launchInput(handback).message), endedAt: timeOf(handback.createdAt) };
+		const report = stringOf(launchInput(handback).message);
+		return { ...base, state: "failed", error: report && firstParagraph(report), endedAt: timeOf(handback.createdAt) };
 	}
 	if (handback?.status === "cancelled") return { ...base, state: "stopped", endedAt: timeOf(handback.createdAt) };
 	if (handback && handback.status === "completed") {

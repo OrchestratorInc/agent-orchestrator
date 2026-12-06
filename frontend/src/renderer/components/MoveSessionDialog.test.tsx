@@ -24,6 +24,12 @@ const { daemon, navigate, cloud, uploadCloudTranscript } = vi.hoisted(() => ({
 		// The signed-in organization (null while it loads) and account.
 		orgId: "org-1" as string | null, userId: "user-1",
 		previewSessionMove: vi.fn(), exportSessionMove: vi.fn(), getSessionMoveExport: vi.fn(), restartSessionAgent: vi.fn(), deleteSession: vi.fn(), createProject: vi.fn(),
+		// The organization's GitHub App: its installations and the repositories they grant.
+		installations: [] as unknown[], appRepos: [] as unknown[],
+		listGitHubInstallations: vi.fn(), listGitHubRepositories: vi.fn(), createGitHubProject: vi.fn(), listProjects: vi.fn(),
+		startGitHubInstallation: vi.fn(), syncGitHubInstallation: vi.fn(),
+		// The organization's billing: whether self-serve billing applies, and its summary.
+		selfServeBilling: false, billing: undefined as unknown,
 	},
 }));
 
@@ -51,7 +57,8 @@ vi.mock("../hooks/useCloudCp", () => ({
 }));
 vi.mock("../lib/cloud-attachments", () => ({ uploadCloudTranscript }));
 vi.mock("../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ org: cloud.signedIn && cloud.orgId ? { id: cloud.orgId } : undefined }) }));
-vi.mock("../hooks/useCloudOffering", () => ({ useCloudOffering: () => ({ features: cloud.features, chatHarnesses: ["claude-code"] }) }));
+vi.mock("../hooks/useCloudOffering", () => ({ useCloudOffering: () => ({ features: cloud.features, chatHarnesses: ["claude-code"], selfServeBilling: cloud.selfServeBilling }) }));
+vi.mock("../hooks/useCloudBilling", () => ({ useCloudBilling: () => ({ data: cloud.billing, isPending: cloud.billing === undefined, isError: false }) }));
 vi.mock("../hooks/useProviderConnections", () => ({ useProviderConnections: () => ({ data: cloud.connections, isPending: false }) }));
 vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useCloudProjectsQuery: () => ({ data: cloud.projects, isPending: false }),
@@ -92,6 +99,15 @@ beforeEach(() => {
 	navigate.mockReset();
 	cloud.createSession.mockReset();
 	cloud.createProject.mockReset();
+	for (const fn of [cloud.createGitHubProject, cloud.listProjects, cloud.startGitHubInstallation, cloud.syncGitHubInstallation, cloud.listGitHubInstallations, cloud.listGitHubRepositories]) fn.mockReset();
+	cloud.installations = [];
+	cloud.selfServeBilling = false;
+	cloud.billing = undefined;
+	useUiStore.setState({ settingsModal: null });
+	cloud.appRepos = [];
+	cloud.listGitHubInstallations.mockImplementation(async () => ({ installations: cloud.installations }));
+	cloud.listGitHubRepositories.mockImplementation(async () => ({ items: cloud.appRepos, page: { hasMore: false } }));
+	cloud.listProjects.mockImplementation(async () => ({ items: [], page: { hasMore: false } }));
 	for (const fn of [cloud.previewSessionMove, cloud.exportSessionMove, cloud.getSessionMoveExport, cloud.restartSessionAgent, cloud.deleteSession]) fn.mockReset();
 	daemon.agents = [];
 	daemon.localProjects = [];
@@ -175,7 +191,7 @@ it.each([
 	["a live Cloud session is on the branch", () => { cloud.sessions = [{ id: "cloud-1", projectId: "cloud-proj", branch: "feat/x", isTerminated: false, displayName: "Fix login" }]; }, "The Cloud session Fix login is already on feat/x. Archive it first."],
 	["the agent is not connected in AO Cloud", () => { cloud.connections = []; }, "Claude Code isn't connected in Orchestrator Cloud. Connect it in Settings, then move."],
 	["the session is on the Cloud project's default branch", () => { cloud.projects = [{ id: "cloud-proj", displayName: "app", repositoryUrl: "https://github.com/Acme/App", defaultBranch: "feat/x" }]; }, "feat/x is the Cloud project's default branch. Only a session on its own branch can move."],
-	["the repository's default branch is unknown", () => { daemon.repo = "git@github.com:acme/other.git"; daemon.defaultBranch = "auto"; }, "Orchestrator can't tell the repository's default branch, so it can't create the Cloud project. Set the project's default branch in its settings, then move."],
+	["the repository's default branch is unknown", () => { daemon.repo = "git@github.com:acme/other.git"; daemon.defaultBranch = "auto"; cloud.connections = [...cloud.connections, savedGitHubToken]; }, "Orchestrator can't tell the repository's default branch, so it can't create the Cloud project. Set the project's default branch in its settings, then move."],
 ])("explains and disables Move when %s", async (_, setup, message) => {
 	setup();
 	renderDialog();
@@ -188,6 +204,7 @@ it("creates the Cloud project on the default branch origin names when the projec
 	daemon.repo = "git@github.com:acme/other.git";
 	daemon.defaultBranch = "auto";
 	daemon.preview = { data: { branch: "feat/x", defaultBranch: "trunk", changes: [] } };
+	cloud.connections = [...cloud.connections, savedGitHubToken];
 	cloud.createProject.mockResolvedValue({ project: { id: "cloud-new" } });
 	cloud.createSession.mockResolvedValue({ session: { id: "cloud-9" } });
 	renderDialog();
@@ -247,14 +264,164 @@ it("finishes a move whose Cloud create went unanswered after the dialog was clos
 	expect(useUnsettledMoveStore.getState().moves).toEqual({});
 });
 
-it("creates the Cloud project when Cloud has none for the repository", async () => {
+const savedGitHubToken = { provider: "github", label: "default", validationState: "valid" };
+const appInstallation = { id: "inst-1", status: "active", syncStatus: "ready", updatedAt: "2026-12-01T00:00:00Z" };
+const grantedOther = { githubRepositoryId: "77", name: "other", fullName: "acme/other", htmlUrl: "https://github.com/acme/other", defaultBranch: "main", isArchived: false };
+
+const billingSummary = (over: Record<string, unknown>) => ({ enabled: true, exempt: false, billingMode: "self_serve", plan: "free", entitled: false, ...over });
+
+it("refuses to move without a plan before any step runs, and offers to choose one", async () => {
+	daemon.posts = moveReplies;
+	cloud.selfServeBilling = true;
+	cloud.billing = billingSummary({ subscriptionStatus: "canceled" });
+	renderDialog();
+	const user = userEvent.setup();
+	expect(await screen.findByText("Moving to Orchestrator Cloud needs a plan. Choose one, then move the session. It stays here, unchanged.")).toBeTruthy();
+	expect(screen.getByRole("button", { name: "Move to Orchestrator Cloud" }).hasAttribute("disabled")).toBe(true);
+	await user.click(screen.getByRole("button", { name: "Choose a plan" }));
+	expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global", section: "billing" });
+	expect(useUiStore.getState().moveSessionTarget).toBeNull();
+	expect(daemon.postCalls).toEqual([]);
+	expect(cloud.createSession).not.toHaveBeenCalled();
+	expect(cloud.createProject).not.toHaveBeenCalled();
+	expect(cloud.createGitHubProject).not.toHaveBeenCalled();
+});
+
+it.each([
+	["an active plan", () => billingSummary({ plan: "pro", entitled: true, subscriptionStatus: "active" }), true],
+	["a trial", () => billingSummary({ plan: "pro", entitled: true, subscriptionStatus: "trialing" }), true],
+	["a contract", () => billingSummary({ billingMode: "contract" }), false],
+	["the internal plan (exempt)", () => billingSummary({ exempt: true, plan: "internal" }), true],
+	["billing off", () => billingSummary({ enabled: false }), true],
+])("moves the session for an organization on %s", async (_, summary, selfServe) => {
+	daemon.posts = moveReplies;
+	cloud.selfServeBilling = selfServe;
+	cloud.billing = summary();
+	cloud.createSession.mockResolvedValue({ session: { id: "cloud-9" } });
+	renderDialog();
+	const user = userEvent.setup();
+	expect(await screen.findByText("feat/x")).toBeTruthy();
+	expect(screen.queryByText(/needs a plan/)).toBeNull();
+	await user.click(screen.getByRole("button", { name: "Move to Orchestrator Cloud" }));
+	await waitFor(() => expect(navigate).toHaveBeenCalledWith("cloud-proj", "cloud-9"));
+});
+
+it("says a plan is needed and resumes the agent when Cloud refuses the session mid-move", async () => {
+	daemon.posts = { ...moveReplies, "/api/v1/sessions/{sessionId}/resume-agent": { data: {} } };
+	// The summary said entitled, but the plan ended before the session started.
+	cloud.selfServeBilling = true;
+	cloud.billing = billingSummary({ plan: "pro", entitled: true, subscriptionStatus: "active" });
+	cloud.createSession.mockRejectedValue(new CloudCpError("Choose a plan to use AO Cloud.", { status: 402, code: "PLAN_REQUIRED" }));
+	renderDialog();
+	const user = userEvent.setup();
+	expect(await screen.findByText("feat/x")).toBeTruthy();
+	await user.click(screen.getByRole("button", { name: "Move to Orchestrator Cloud" }));
+	expect(await screen.findByText("Moving to Orchestrator Cloud needs a plan.")).toBeTruthy();
+	expect(screen.getByText("The agent here is running again.")).toBeTruthy();
+	expect(daemon.postCalls.map((call) => call.path)).toContain("/api/v1/sessions/{sessionId}/resume-agent");
+	expect(daemon.postCalls.map((call) => call.path)).not.toContain("/api/v1/sessions/{sessionId}/move/complete");
+	await user.click(screen.getByRole("button", { name: "Choose a plan" }));
+	expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global", section: "billing" });
+});
+
+it("says the plan's sessions are full when Cloud refuses the session for its slots", async () => {
+	daemon.posts = { ...moveReplies, "/api/v1/sessions/{sessionId}/resume-agent": { data: {} } };
+	cloud.createSession.mockRejectedValue(new CloudCpError("All worker slots are in use.", { status: 409, code: "WORKER_SLOTS_FULL" }));
+	renderDialog();
+	const user = userEvent.setup();
+	expect(await screen.findByText("feat/x")).toBeTruthy();
+	await user.click(screen.getByRole("button", { name: "Move to Orchestrator Cloud" }));
+	expect(await screen.findByText("Your plan's Orchestrator Cloud sessions are all in use. End one, or choose a bigger plan, then try again.")).toBeTruthy();
+	expect(daemon.postCalls.map((call) => call.path)).toContain("/api/v1/sessions/{sessionId}/resume-agent");
+});
+
+it("says the move uses the organization's Cloud project for the repository", async () => {
+	renderDialog();
+	expect(await screen.findByText("Use your Cloud project for acme/app")).toBeTruthy();
+	expect(cloud.listGitHubInstallations).not.toHaveBeenCalled();
+});
+
+it("connects a repository the GitHub App grants to Cloud through the App, with no GitHub token", async () => {
 	daemon.posts = moveReplies;
 	daemon.repo = "git@github.com:acme/other.git";
+	cloud.installations = [appInstallation];
+	cloud.appRepos = [grantedOther];
+	cloud.createGitHubProject.mockResolvedValue({ project: { id: "cloud-app" } });
+	cloud.createSession.mockResolvedValue({ session: { id: "cloud-9" } });
+	renderDialog();
+	const user = userEvent.setup();
+	expect(await screen.findByText("New Cloud project for your existing repository")).toBeTruthy();
+	await user.click(screen.getByRole("button", { name: "Move to Orchestrator Cloud" }));
+	await waitFor(() => expect(navigate).toHaveBeenCalledWith("cloud-app", "cloud-9"));
+	expect(cloud.createGitHubProject).toHaveBeenCalledWith("org-1", { githubRepositoryId: "77", displayName: "app" }, { idempotencyKey: expect.stringMatching(/-github-project$/) });
+	expect(cloud.createProject).not.toHaveBeenCalled();
+	expect(cloud.createSession.mock.calls[0][1]).toMatchObject({ projectId: "cloud-app", branch: "feat/x" });
+});
+
+it("moves into the organization's existing Cloud project when Cloud says it has one for the repository", async () => {
+	daemon.posts = moveReplies;
+	daemon.repo = "git@github.com:acme/other.git";
+	cloud.installations = [appInstallation];
+	cloud.appRepos = [grantedOther];
+	cloud.createGitHubProject.mockRejectedValue(new CloudCpError("You already have a project for this repository in this workspace.", { status: 409, code: "project_repository_exists" }));
+	cloud.listProjects.mockResolvedValue({ items: [{ id: "cloud-unlisted", repositoryUrl: "https://github.com/acme/other" }], page: { hasMore: false } });
+	cloud.createSession.mockResolvedValue({ session: { id: "cloud-9" } });
+	renderDialog();
+	const user = userEvent.setup();
+	expect(await screen.findByText("New Cloud project for your existing repository")).toBeTruthy();
+	await user.click(screen.getByRole("button", { name: "Move to Orchestrator Cloud" }));
+	await waitFor(() => expect(navigate).toHaveBeenCalledWith("cloud-unlisted", "cloud-9"));
+	expect(cloud.createSession.mock.calls[0][1]).toMatchObject({ projectId: "cloud-unlisted" });
+});
+
+it("asks to install the GitHub App on a repository it does not reach, and moves nothing", async () => {
+	daemon.repo = "git@github.com:acme/other.git";
+	cloud.installations = [appInstallation];
+	cloud.appRepos = [{ ...grantedOther, githubRepositoryId: "78", fullName: "acme/else", htmlUrl: "https://github.com/acme/else" }];
+	cloud.startGitHubInstallation.mockReturnValue(new Promise(() => undefined));
+	renderDialog();
+	const user = userEvent.setup();
+	expect(await screen.findByText("Orchestrator's GitHub App can't reach acme/other yet. Install the App on acme/other, then move the session. No new repository is created.")).toBeTruthy();
+	expect(screen.getByRole("button", { name: "Move to Orchestrator Cloud" }).hasAttribute("disabled")).toBe(true);
+	await user.click(screen.getByRole("button", { name: "Install the App on acme/other" }));
+	await waitFor(() => expect(cloud.startGitHubInstallation).toHaveBeenCalledWith("org-1", expect.anything()));
+	expect(await screen.findByText("Waiting for GitHub…")).toBeTruthy();
+	expect(cloud.createProject).not.toHaveBeenCalled();
+	expect(cloud.createGitHubProject).not.toHaveBeenCalled();
+	expect(daemon.postCalls).toEqual([]);
+});
+
+it("asks to connect GitHub when the organization has not connected it", async () => {
+	daemon.repo = "git@github.com:acme/other.git";
+	renderDialog();
+	expect(await screen.findByText("Orchestrator Cloud isn't connected to GitHub yet. Connect GitHub so Orchestrator Cloud can reach acme/other. No new repository is created.")).toBeTruthy();
+	expect(screen.getByRole("button", { name: "Connect GitHub" })).toBeTruthy();
+	expect(screen.getByRole("button", { name: "Move to Orchestrator Cloud" }).hasAttribute("disabled")).toBe(true);
+});
+
+it("says what to do when Cloud reaches the repository neither through the App nor a token", async () => {
+	daemon.posts = moveReplies;
+	daemon.repo = "git@github.com:acme/other.git";
+	cloud.connections = [...cloud.connections, savedGitHubToken];
+	cloud.createProject.mockRejectedValue(new CloudCpError("No GitHub personal access token found. Please add one first.", { status: 422, code: "token_missing" }));
+	renderDialog();
+	const user = userEvent.setup();
+	await user.click(await screen.findByRole("button", { name: "Move to Orchestrator Cloud" }));
+	expect(await screen.findByText("Connect acme/other to Orchestrator Cloud")).toBeTruthy();
+	expect(await screen.findByText("Orchestrator Cloud can't reach this repository on GitHub. Install the Orchestrator GitHub App on it, then try again.")).toBeTruthy();
+	expect(screen.getByText("The session continues here, unchanged.")).toBeTruthy();
+	expect(daemon.postCalls).toEqual([]);
+});
+
+it("creates the Cloud project from the repository URL for someone with a GitHub token saved in Cloud and no App grant", async () => {
+	daemon.posts = moveReplies;
+	daemon.repo = "git@github.com:acme/other.git";
+	cloud.connections = [...cloud.connections, savedGitHubToken];
 	cloud.createProject.mockResolvedValue({ project: { id: "cloud-new" } });
 	cloud.createSession.mockResolvedValue({ session: { id: "cloud-9" } });
 	renderDialog();
 	const user = userEvent.setup();
-	expect(await screen.findByText("New Cloud project")).toBeTruthy();
+	expect(await screen.findByText("New Cloud project for your existing repository")).toBeTruthy();
 	await user.click(screen.getByRole("button", { name: "Move to Orchestrator Cloud" }));
 	await waitFor(() => expect(navigate).toHaveBeenCalledWith("cloud-new", "cloud-9"));
 	expect(cloud.createProject).toHaveBeenCalledWith(
@@ -262,6 +429,7 @@ it("creates the Cloud project when Cloud has none for the repository", async () 
 		{ displayName: "app", repositoryUrl: "https://github.com/acme/other", defaultBranch: "main" },
 		{ idempotencyKey: expect.stringMatching(/-project$/) },
 	);
+	expect(cloud.createGitHubProject).not.toHaveBeenCalled();
 	expect(cloud.createSession.mock.calls[0][1]).toMatchObject({ projectId: "cloud-new", branch: "feat/x" });
 });
 
@@ -887,4 +1055,21 @@ describe("moving a Cloud session to this computer", () => {
 		expect(cloud.deleteSession).toHaveBeenCalledWith("org-1", "cloud-1");
 		expect(useUnsettledMoveHereStore.getState().moves).toEqual({});
 	});
+});
+
+it("offers to sign in when signed out of Orchestrator Cloud", async () => {
+	cloud.signedIn = false;
+	renderDialog();
+	expect(await screen.findByText("Sign in to Orchestrator Cloud to move this session.")).toBeTruthy();
+	expect(screen.getByRole("button", { name: "Sign in to Orchestrator Cloud" })).toBeTruthy();
+	expect(screen.getByRole("button", { name: "Move to Orchestrator Cloud" }).hasAttribute("disabled")).toBe(true);
+});
+
+
+
+it("offers no sign-in to someone signed in whose organization could not be read", async () => {
+	cloud.orgId = null;
+	renderDialog();
+	expect(await screen.findByText("Orchestrator Cloud didn't answer. Try again in a moment.")).toBeTruthy();
+	expect(screen.queryByRole("button", { name: "Sign in to Orchestrator Cloud" })).toBeNull();
 });
