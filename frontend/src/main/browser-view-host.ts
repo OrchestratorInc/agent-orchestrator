@@ -465,7 +465,10 @@ export function createBrowserViewHost(
   const agentDevToolsOpen = (session: BrowserSessionEntry): boolean =>
     agentDevToolsOpenFor(session.tabs.get(session.activeTabId));
   const closeAgentDevTools = (entry: BrowserEntry): void => {
-    if (entry.agentTab) options.agentDevTools?.close(agentDevToolsUrl(entry), entry.agentTab);
+    // A destroyed viewer no longer has webContents. Only an inspector we
+    // opened needs closing, using the viewer URL saved when it opened.
+    const viewerUrl = agentDevToolsViewer.get(entry);
+    if (entry.agentTab && viewerUrl) options.agentDevTools?.close(viewerUrl, entry.agentTab);
     agentDevToolsViewer.delete(entry);
   };
   const pushDevToolsState = (
@@ -1877,6 +1880,7 @@ export function createBrowserViewHost(
     session.tabs.delete(tabId);
     tabsByWebContentsId.delete(closedContents?.id ?? tab.view.webContents.id);
     if (closedContents) {
+      closeAgentDevTools(tab);
       options.mainWindow.contentView.removeChildView?.(tab.view);
       if (session.nativeActiveTabId === tabId)
         session.nativeActiveTabId = undefined;
