@@ -768,3 +768,55 @@ func TestReviewDoneChangesRequestedBeforeSCMObservation(t *testing.T) {
 		})
 	}
 }
+
+func TestReviewDoneNotice_RequiresSessionAndRunAutoInjectPolicy(t *testing.T) {
+	t.Run("run captured enabled then session toggle off is not delivered", func(t *testing.T) {
+		m, st, msg := newNoticeManager(t)
+		rec := st.sessions["w-1"]
+		rec.AutoInjectReview = false
+		st.sessions["w-1"] = rec
+		st.runs = []domain.ReviewRun{doneRun("run-1", domain.ReviewRunCompleted, domain.VerdictApproved, "555", "LGTM")}
+		st.reviews[donePR] = []domain.PullRequestReview{observedReview("555")}
+
+		if err := m.DeliverReviewDoneNotices(ctx, "w-1"); err != nil {
+			t.Fatal(err)
+		}
+		if len(msg.msgs) != 0 {
+			t.Fatalf("messages = %v, want zero when session AutoInjectReview is false", msg.msgs)
+		}
+		if got := st.notice("run-1"); got != domain.ReviewWorkerNoticePending {
+			t.Fatalf("notice = %q, want pending", got)
+		}
+	})
+
+	t.Run("run captured disabled then session toggle on is not delivered", func(t *testing.T) {
+		m, st, msg := newNoticeManager(t)
+		run := doneRun("run-1", domain.ReviewRunCompleted, domain.VerdictApproved, "555", "LGTM")
+		run.AutoInjectReview = false
+		st.runs = []domain.ReviewRun{run}
+		st.reviews[donePR] = []domain.PullRequestReview{observedReview("555")}
+
+		if err := m.DeliverReviewDoneNotices(ctx, "w-1"); err != nil {
+			t.Fatal(err)
+		}
+		if len(msg.msgs) != 0 {
+			t.Fatalf("messages = %v, want zero when run AutoInjectReview is false", msg.msgs)
+		}
+	})
+
+	t.Run("run captured enabled and session enabled is delivered", func(t *testing.T) {
+		m, st, msg := newNoticeManager(t)
+		st.runs = []domain.ReviewRun{doneRun("run-1", domain.ReviewRunCompleted, domain.VerdictApproved, "555", "LGTM")}
+		st.reviews[donePR] = []domain.PullRequestReview{observedReview("555")}
+
+		if err := m.DeliverReviewDoneNotices(ctx, "w-1"); err != nil {
+			t.Fatal(err)
+		}
+		if len(msg.msgs) != 1 {
+			t.Fatalf("messages = %d, want 1", len(msg.msgs))
+		}
+		if got := st.notice("run-1"); got != domain.ReviewWorkerNoticeSent {
+			t.Fatalf("notice = %q, want sent", got)
+		}
+	})
+}

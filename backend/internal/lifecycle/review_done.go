@@ -108,7 +108,7 @@ func (m *Manager) DeliverReviewDoneNotices(ctx context.Context, id domain.Sessio
 	if err != nil || !ok {
 		return err
 	}
-	if rec.IsTerminated || rec.Activity.State == domain.ActivityExited {
+	if rec.IsTerminated || rec.Activity.State == domain.ActivityExited || !rec.AutoInjectReview {
 		return nil
 	}
 	runs, err := store.ListPendingReviewRunNotices(ctx, id)
@@ -118,6 +118,9 @@ func (m *Manager) DeliverReviewDoneNotices(ctx context.Context, id domain.Sessio
 	chat, chatOK := m.store.(reviewNoticeChatStore)
 	isChat := chatOK && domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat
 	for _, run := range runs {
+		if !run.AutoInjectReview {
+			continue
+		}
 		// Keep notices in the order the passes were requested: a later pass
 		// waits for earlier deliveries in retry backoff or a sleeping Chat session.
 		if !m.reviewNoticeRetryDue(run) {
@@ -135,6 +138,13 @@ func (m *Manager) DeliverReviewDoneNotices(ctx context.Context, id domain.Sessio
 		msg, ready, err := m.reviewDoneMessage(ctx, run)
 		if err != nil || !ready {
 			return err
+		}
+		latest, latestOK, err := m.store.GetSession(ctx, id)
+		if err != nil {
+			return err
+		}
+		if !latestOK || !latest.AutoInjectReview {
+			return nil
 		}
 		sendCtx := ctx
 		if isChat {
