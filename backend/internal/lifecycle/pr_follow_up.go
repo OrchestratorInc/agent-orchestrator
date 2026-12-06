@@ -284,14 +284,22 @@ func (m *Manager) prOpenWork(ctx context.Context, rec domain.SessionRecord, pr d
 	ident := prIdentity(ports.PRObservation{URL: pr.URL, Number: pr.Number, Title: pr.Title, SourceBranch: pr.SourceBranch, TargetBranch: pr.TargetBranch})
 	var conflict *conflictToRaise
 	var items []followUpItem
-	// open holds the keys of the work still open, so the follow-ups of work
-	// that is done can be forgotten.
+	// open holds the keys of the work not yet done, so the follow-ups of work
+	// that is done can be forgotten. It reads the PR, not the switches: work
+	// AO is not delivering is not done, and a conflict or failing CI that is
+	// being checked again (mergeability recomputing, CI rerunning) is not
+	// gone until the provider says so.
 	open := map[string]bool{}
+	if !mergeabilityClearsConflict(pr.Mergeability) {
+		open[mergeConflictKey(pr.URL)] = true
+	}
+	if pr.CI != domain.CIPassing {
+		open["ci:"+pr.URL] = true
+	}
 	// Only the bottom of a stack: a PR stacked on an open parent, whichever
 	// session owns that parent, conflicts with it until the parent lands.
 	if pr.AutoInjectCI && pr.Mergeability == domain.MergeConflicting && !parents.stacked(pr) {
 		key, sig := mergeConflictKey(pr.URL), mergeConflictSignature(domain.MergeConflicting, pr.HeadSHA)
-		open[key] = true
 		switch {
 		case m.followUpsRanOut(key, pr.HeadSHA):
 			// Left to a person on this head.
@@ -307,7 +315,6 @@ func (m *Manager) prOpenWork(ctx context.Context, rec domain.SessionRecord, pr d
 	}
 	if pr.AutoInjectCI && pr.CI == domain.CIFailing {
 		key := "ci:" + pr.URL
-		open[key] = true
 		sig := m.seenSig(key)
 		// The CI signature names the head its checks ran on, when they say.
 		raised := sig != "" && (pr.HeadSHA == "" || strings.Contains(sig, pr.HeadSHA)) || pr.HeadSHA != "" && m.sentHead(key) == pr.HeadSHA
@@ -317,15 +324,15 @@ func (m *Manager) prOpenWork(ctx context.Context, rec domain.SessionRecord, pr d
 		}
 		items = append(items, item)
 	}
-	if rec.AutoInjectReview {
-		comments, err := m.store.ListPRComments(ctx, pr.URL)
-		if err != nil {
-			return nil, nil, err
-		}
-		for _, last := range openThreads(comments, pr.Author) {
-			observed := prCommentObservations([]domain.PullRequestComment{last})
-			key := commentNudgeKey(pr.URL, observed[0])
-			open[key] = true
+	comments, err := m.store.ListPRComments(ctx, pr.URL)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, last := range openThreads(comments, pr.Author) {
+		observed := prCommentObservations([]domain.PullRequestComment{last})
+		key := commentNudgeKey(pr.URL, observed[0])
+		open[key] = true
+		if rec.AutoInjectReview && last.AutoInjectReview {
 			sig := reviewCommentsSignature(observed)
 			item, err := m.followUpItemFor(ctx, pr, key, sig, threadFollowUpText(last), m.seenSig(key) == sig, last.CreatedAt, last.ThreadID)
 			if err != nil {
@@ -423,7 +430,7 @@ func openThreads(comments []domain.PullRequestComment, prAuthor string) []domain
 		if author != "" && normalizeCommentAuthor(comment.Author) == author {
 			continue
 		}
-		if !comment.AutoInjectReview || !domain.IsActionableReviewComment(comment.Resolved, comment.IsBot, comment.File) {
+		if !domain.IsActionableReviewComment(comment.Resolved, comment.IsBot, comment.File) {
 			continue
 		}
 		open = append(open, comment)
