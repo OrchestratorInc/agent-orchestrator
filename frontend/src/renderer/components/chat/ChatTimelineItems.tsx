@@ -2679,6 +2679,9 @@ function GenericActivityRow({
 							/>
 						) : null}
 					</Pressable>
+					{open && hasBody && commandTitled ? (
+						<CopyButton compact size="icon-xs" text={commandTitle} label="Copy command" />
+					) : null}
 				</>
 			) : null}
 			</div>
@@ -2865,12 +2868,13 @@ function CommandExploreBody({ activity, showCommand = true }: { activity: Conver
 			) : null}
 
 			{command && showCommand ? (
-				<div data-command-line="" className="flex min-w-0 items-center">
+				<div data-command-line="" className="flex min-w-0 items-center gap-2">
 					{/* The whole command, wrapped: seeing what ran is why the row was opened. */}
 					<pre data-no-swipe-nav="" title={command} className="scrollbar-none m-0 max-h-40 min-w-0 overflow-auto whitespace-pre-wrap break-words font-mono text-xs leading-normal text-muted-foreground">
 						<span aria-hidden="true" className="select-none text-passive">$ </span>
 						{command}
 					</pre>
+					<CopyButton compact size="icon-xs" text={command} label="Copy command" className="ml-auto shrink-0" />
 				</div>
 			) : null}
 

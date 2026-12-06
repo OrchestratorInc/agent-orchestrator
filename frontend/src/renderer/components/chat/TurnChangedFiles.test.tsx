@@ -639,11 +639,12 @@ describe("ActivityRow command labels", () => {
 		expect(screen.queryByText(/sed -n/)).not.toBeInTheDocument();
 	});
 
-	it("titles a command that is not a file step with the command itself, and opens onto its output", async () => {
+	it.each(["", "-- "])("shows and copies the script from a shell wrapper (%j)", async (terminator) => {
 		const user = userEvent.setup();
+		const clipboard = vi.spyOn(window.ao.clipboard, "writeText");
 		const { container } = render(
 			<ActivityRow
-				activity={commandActivity({ command: "/bin/zsh -lc 'go test ./...'", output: "ok" }, "completed")}
+				activity={commandActivity({ command: `/bin/zsh -lc ${terminator}'go test ./...'`, output: "ok" }, "completed")}
 			/>,
 		);
 		// The login-shell wrapper goes; no "Ran tests" stands in for what ran.
@@ -652,6 +653,9 @@ describe("ActivityRow command labels", () => {
 
 		await user.click(container.querySelector(".activity-row-toggle")!);
 		expect(screen.getByText("ok")).toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Copy command" }));
+		expect(clipboard).toHaveBeenCalledWith("go test ./...");
+		clipboard.mockRestore();
 	});
 
 	it("does not offer to open a command row that has nothing past its command", () => {
