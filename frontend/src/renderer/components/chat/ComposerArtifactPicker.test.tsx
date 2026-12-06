@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ArtifactGroup, ArtifactRow } from "../../lib/artifacts";
 import { SHARED_WITH_ME_GROUP_ID } from "../../lib/artifacts";
 import { recordArtifactOpened } from "../../lib/opened-artifacts";
@@ -8,7 +8,12 @@ import { artifactKey } from "../../lib/artifacts";
 import { OptionMenu, OptionMenuContent, OptionMenuTrigger } from "../ui/option-menu";
 import { ArtifactBrowseDialog, ArtifactMenuPanel } from "./ComposerArtifactPicker";
 
-const mocks = vi.hoisted(() => ({ groups: [] as ArtifactGroup[] }));
+const mocks = vi.hoisted(() => {
+	// A local midday, so "an hour ago" is always today, whatever time the suite runs.
+	vi.useFakeTimers({ toFake: ["Date"] });
+	vi.setSystemTime(new Date(2026, 11, 5, 12, 0, 0));
+	return { groups: [] as ArtifactGroup[] };
+});
 
 vi.mock("../../hooks/useAllArtifacts", () => ({
 	useAllArtifacts: () => ({ groups: mocks.groups, workspaceQuery: { isLoading: false } }),
@@ -44,6 +49,7 @@ beforeEach(() => {
 });
 
 afterEach(() => vi.restoreAllMocks());
+afterAll(() => vi.useRealTimers());
 
 describe("ArtifactMenuPanel", () => {
 	function renderMenu(onAdd = vi.fn(), onBrowse = vi.fn(), onBack = vi.fn()) {
@@ -87,6 +93,15 @@ describe("ArtifactMenuPanel", () => {
 		expect(onBack).toHaveBeenCalledTimes(2);
 	});
 
+	it("adds nothing when Enter is pressed on a search with no matches", async () => {
+		const { onAdd } = renderMenu();
+		const search = await screen.findByRole("searchbox", { name: "Search artifacts" });
+		fireEvent.change(search, { target: { value: "zzz-nothing" } });
+		await screen.findByText("No matching artifacts");
+		fireEvent.keyDown(search, { key: "Enter" });
+		expect(onAdd).not.toHaveBeenCalled();
+	});
+
 	it("opens Browse all", async () => {
 		const { onBrowse } = renderMenu();
 		await userEvent.click(await screen.findByRole("menuitem", { name: "Browse all artifacts…" }));
@@ -118,6 +133,24 @@ describe("ArtifactBrowseDialog", () => {
 		fireEvent.change(screen.getByRole("searchbox"), { target: { value: "deck" } });
 		expect(within(list).getAllByRole("option").map((option) => option.textContent)).toEqual([expect.stringContaining("board-deck.pdf")]);
 		expect(within(list).queryByText("Today")).not.toBeInTheDocument();
+	});
+
+	it("leaves Enter to a focused button", async () => {
+		const onOpenChange = vi.fn();
+		const onAdd = vi.fn();
+		render(<ArtifactBrowseDialog open onOpenChange={onOpenChange} sessionId="s1" room={8} onAdd={onAdd} />);
+		const cancel = await screen.findByRole("button", { name: "Cancel" });
+		cancel.focus();
+		const event = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+		cancel.dispatchEvent(event);
+		expect(event.defaultPrevented).toBe(false);
+		expect(within(screen.getByRole("listbox")).getAllByRole("option").some((option) => option.getAttribute("aria-selected") === "true")).toBe(false);
+	});
+
+	it("offers This project from the session's project even when the session has no artifacts", async () => {
+		render(<ArtifactBrowseDialog open onOpenChange={vi.fn()} sessionId="no-artifacts" projectId="p2" room={8} onAdd={vi.fn()} />);
+		await userEvent.click(await screen.findByRole("radio", { name: "This project" }));
+		expect(within(screen.getByRole("listbox")).getAllByRole("option").map((option) => option.textContent)).toEqual([expect.stringContaining("board-deck.pdf")]);
 	});
 
 	it("refuses more artifacts than the message has room for", async () => {

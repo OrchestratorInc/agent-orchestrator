@@ -46,21 +46,24 @@ function useArtifactFileReader(): ArtifactFileReader {
 	return useCallback((row: ArtifactRow) => readArtifactAsFile(row, {
 		fetch: (url, init) => fetch(url, init),
 		fetchCloudFile: (url) => aoBridge.cloudArtifact.fetch(url),
-		fetchSharedFile: (contentUrl) => aoBridge.cloudArtifact.fetchShared(contentUrl),
+		fetchSharedFile: (linkId) => aoBridge.cloudArtifact.fetchShared(linkId),
 		cloudBaseUrl: ready ? baseUrl : "",
 		...(ready ? {
 			createSessionArtifactAccess: (orgId: string, sessionId: string, options?: { signal?: AbortSignal }) => client.createSessionArtifactAccess(orgId, sessionId, options),
-			viewArtifactShare: (linkId: string, options?: { signal?: AbortSignal }) => client.viewArtifactShare(linkId, options),
 		} : {}),
 	}), [client, ready, baseUrl]);
 }
 
-/** Every artifact, ranked for a picker opened from `sessionId`'s composer. Opens are read once per mount. */
-function useRankedArtifacts(sessionId: string | undefined) {
+/**
+ * Every artifact, ranked for a picker opened from `sessionId`'s composer in
+ * project `knownProjectId` (read off the session's artifacts when not given).
+ * Opens are read once per mount.
+ */
+function useRankedArtifacts(sessionId: string | undefined, knownProjectId?: string) {
 	const { groups, workspaceQuery } = useAllArtifacts();
 	const opened = useMemo(() => readOpenedArtifacts(), []);
 	const items = useMemo(() => pickerArtifacts(groups, opened), [groups, opened]);
-	const projectId = useMemo(() => contextProjectId(items, sessionId), [items, sessionId]);
+	const projectId = useMemo(() => knownProjectId ?? contextProjectId(items, sessionId), [knownProjectId, items, sessionId]);
 	const ranked = useMemo(() => rankArtifacts(items, { sessionId, projectId }), [items, sessionId, projectId]);
 	return { ranked, projectId, loading: workspaceQuery.isLoading && items.length === 0 };
 }
@@ -123,8 +126,10 @@ export function ArtifactMenuEntry({ disabled, onOpen }: { disabled?: boolean; on
  * with this person, and Browse all. It mounts only while shown, so a composer
  * that never opens it reads nothing.
  */
-export function ArtifactMenuPanel({ sessionId, onAdd, onBrowse, onClose, onBack }: {
+export function ArtifactMenuPanel({ sessionId, projectId, onAdd, onBrowse, onClose, onBack }: {
 	sessionId?: string;
+	/** The session's project; undefined for a Scratchpad session. */
+	projectId?: string;
 	onAdd: AddArtifacts;
 	onBrowse: () => void;
 	/** Closes the whole + menu, after a pick made from the search field. */
@@ -145,14 +150,14 @@ export function ArtifactMenuPanel({ sessionId, onAdd, onBrowse, onClose, onBack 
 				<ChevronLeft aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
 				<span className="text-foreground">{t("artifactPicker.title")}</span>
 			</OptionMenuItem>
-			<ArtifactMenuList sessionId={sessionId} onAdd={onAdd} onBrowse={onBrowse} onClose={onClose} onBack={onBack} />
+			<ArtifactMenuList sessionId={sessionId} projectId={projectId} onAdd={onAdd} onBrowse={onBrowse} onClose={onClose} onBack={onBack} />
 		</>
 	);
 }
 
-function ArtifactMenuList({ sessionId, onAdd, onBrowse, onClose, onBack }: { sessionId?: string; onAdd: AddArtifacts; onBrowse: () => void; onClose: () => void; onBack: () => void }) {
+function ArtifactMenuList({ sessionId, projectId, onAdd, onBrowse, onClose, onBack }: { sessionId?: string; projectId?: string; onAdd: AddArtifacts; onBrowse: () => void; onClose: () => void; onBack: () => void }) {
 	const { t } = useTranslation();
-	const { ranked, loading } = useRankedArtifacts(sessionId);
+	const { ranked, loading } = useRankedArtifacts(sessionId, projectId);
 	const read = useArtifactFileReader();
 	const [query, setQuery] = useState("");
 	const searchRef = useRef<HTMLInputElement>(null);
@@ -182,7 +187,8 @@ function ArtifactMenuList({ sessionId, onAdd, onBrowse, onClose, onBack }: { ses
 		event.stopPropagation();
 		if (event.key === "Enter") {
 			event.preventDefault();
-			const first = results?.[0] ?? sections.recent[0];
+			// With a search, only its own first match; no match picks nothing.
+			const first = results ? results[0] : sections.recent[0];
 			if (!first) return;
 			pick(first);
 			// Picking from the field closes the menu as a selected row does.
@@ -268,10 +274,12 @@ const BUCKET_LABEL: Record<ArtifactDateBucket, "artifactPicker.today" | "artifac
  * searching. Only the rows in view are drawn, so thousands cost no more than
  * a few. `room` is how many more files the message can carry.
  */
-export function ArtifactBrowseDialog({ open, onOpenChange, sessionId, room, onAdd }: {
+export function ArtifactBrowseDialog({ open, onOpenChange, sessionId, projectId, room, onAdd }: {
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
 	sessionId?: string;
+	/** The session's project; undefined for a Scratchpad session. */
+	projectId?: string;
 	room: number;
 	onAdd: AddArtifacts;
 }) {
@@ -281,15 +289,15 @@ export function ArtifactBrowseDialog({ open, onOpenChange, sessionId, room, onAd
 			<DialogContent showCloseButton={false} className="flex h-[min(34rem,calc(100svh-var(--space-8)))] w-[min(36rem,calc(100vw-var(--space-8)))] max-w-none flex-col gap-0 overflow-hidden p-0">
 				<DialogTitle className="shrink-0 px-4 pt-4 text-sm">{t("artifactPicker.browseTitle")}</DialogTitle>
 				<DialogDescription className="sr-only">{t("artifactPicker.description")}</DialogDescription>
-				{open ? <ArtifactBrowseBody sessionId={sessionId} room={room} onAdd={onAdd} onClose={() => onOpenChange(false)} /> : null}
+				{open ? <ArtifactBrowseBody sessionId={sessionId} knownProjectId={projectId} room={room} onAdd={onAdd} onClose={() => onOpenChange(false)} /> : null}
 			</DialogContent>
 		</Dialog>
 	);
 }
 
-function ArtifactBrowseBody({ sessionId, room, onAdd, onClose }: { sessionId?: string; room: number; onAdd: AddArtifacts; onClose: () => void }) {
+function ArtifactBrowseBody({ sessionId, knownProjectId, room, onAdd, onClose }: { sessionId?: string; knownProjectId?: string; room: number; onAdd: AddArtifacts; onClose: () => void }) {
 	const { t } = useTranslation();
-	const { ranked, projectId, loading } = useRankedArtifacts(sessionId);
+	const { ranked, projectId, loading } = useRankedArtifacts(sessionId, knownProjectId);
 	const read = useArtifactFileReader();
 	const source = useArtifactSource();
 	const [query, setQuery] = useState("");
@@ -344,6 +352,8 @@ function ArtifactBrowseBody({ sessionId, room, onAdd, onClose }: { sessionId?: s
 	const activeItem = activeIndex === undefined ? undefined : (entries[activeIndex] as Extract<BrowseEntry, { kind: "row" }> | undefined)?.item;
 	const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
 		if (event.nativeEvent.isComposing) return;
+		// A focused button (a filter, Cancel, Add) keeps its own keys.
+		if (event.target instanceof HTMLElement && event.target.closest("button")) return;
 		if (event.key === "ArrowDown" || event.key === "ArrowUp") {
 			event.preventDefault();
 			setActive((current) => Math.max(0, Math.min(rowIndexes.length - 1, current + (event.key === "ArrowDown" ? 1 : -1))));

@@ -330,6 +330,7 @@ export const ChatComposer = memo(function ChatComposer({
 	settings,
 	addMenuItems,
 	artifactPicker,
+	artifactProjectId,
 	approval,
 	elicitation,
 	skills = [],
@@ -425,6 +426,8 @@ export const ChatComposer = memo(function ChatComposer({
 	 * picked artifact is read and attached like a file from disk.
 	 */
 	artifactPicker?: boolean;
+	/** The project the artifact picker ranks first and offers as This project; undefined for a Scratchpad session. */
+	artifactProjectId?: string;
 	/** A provider decision that temporarily replaces ordinary message entry. */
 	approval?: ReactNode;
 	/** A provider question, docked above the composer until it is answered. */
@@ -733,6 +736,20 @@ export const ChatComposer = memo(function ChatComposer({
 	const [artifactReads, setArtifactReads] = useState(0);
 	const [artifactReadError, setArtifactReadError] = useState<string | null>(null);
 	const artifactSessionId = assetSessionId ?? draftSessionId;
+	// Reads of picked artifacts a send waits for, and the draft they were picked for.
+	const pendingArtifactReads = useRef(new Set<Promise<void>>());
+	const artifactOwnerKey = useRef("");
+	artifactOwnerKey.current = `${artifactSessionId ?? ""}\n${editingQueuedTurnId ?? ""}`;
+	// The composer's current attachFiles (a hoisted declaration below), so a read that lands later uses it.
+	const attachFilesRef = useRef(attachFiles);
+	attachFilesRef.current = attachFiles;
+	const composerMounted = useRef(true);
+	useEffect(() => {
+		composerMounted.current = true;
+		return () => {
+			composerMounted.current = false;
+		};
+	}, []);
 	const submitInFlight = useRef<Promise<void> | null>(null);
 	/**
 	 * Messages sent in quick succession go out one after another, in order.
@@ -2088,6 +2105,7 @@ export const ChatComposer = memo(function ChatComposer({
 		const sendMentions = recoveringDelivery ? recoveringDelivery.mentions : draftMentions.length > 0 ? draftMentions : undefined;
 		setSendError(null);
 		setSteerOutcomeNotice(null);
+		setArtifactReadError(null);
 
 		if (!recoveringDelivery && !savingQueuedEdit && body === "/compact" && onCompact) {
 			if (fileReferences.length) { setSendError({ message: "chat.draft.fileReferencesCompactUnsupported", code: "FILE_REFERENCES_UNSUPPORTED" }); return; }
@@ -2125,6 +2143,8 @@ export const ChatComposer = memo(function ChatComposer({
 		}
 
 		const textPastes = [...pendingTextPastes.current];
+		// Artifacts still being read attach first, then settle with the other files.
+		await Promise.all([...pendingArtifactReads.current]);
 		await fileAttachments.toSettledPayload();
 		// A replacement hook can still have staging work owned by the old surface.
 		if (fileAttachments.hasPendingReads()) return;
@@ -2631,6 +2651,7 @@ export const ChatComposer = memo(function ChatComposer({
 		// gone; typing on moves past it. A paste (Cmd/Ctrl+V) is not typing, so the
 		// notice a paste raises stays.
 		if (typing && fileAttachments.error) fileAttachments.dismissError();
+		if (typing) setArtifactReadError(null);
 		// Enter is handled in Lexical before a newline is inserted; this handler is
 		// only for menu navigation and escape while a completion menu is open.
 		const liveSnapshot = editor.current?.getSnapshot();
@@ -2723,6 +2744,7 @@ export const ChatComposer = memo(function ChatComposer({
 	// Images get an inline chip only beside prose that can refer to them.
 	// Image-only drafts already show every image in the attachment strip.
 	function attachFiles(files: File[], ids?: ReadonlyMap<File, string>) {
+		setArtifactReadError(null);
 		// Reserve the spot now: staging can take a while, and the user keeps typing.
 		const reservation = proseBesideImages(textRef.current.trim(), composerImages.map((image) => image.path)) &&
 			files.some((file) => file.type.startsWith("image/"))
@@ -2742,21 +2764,34 @@ export const ChatComposer = memo(function ChatComposer({
 	}
 
 	/** Reads picked artifacts and attaches them as files; one that can't be read says why and the rest still attach. */
+	/**
+	 * Reads picked artifacts and attaches them as files; one that can't be read
+	 * says why and the rest still attach. A send waits for the reads
+	 * (pendingArtifactReads). A read that finishes after its draft changed (the
+	 * composer moved to another session, or a queued edit opened or closed) is
+	 * dropped, so it never lands in, or overwrites, another draft's files.
+	 */
 	function attachArtifacts(rows: ArtifactRow[], read: ArtifactFileReader) {
 		if (rows.length === 0 || disabled || !acceptsFiles()) return;
 		uiUsage.attachmentAdded("picker");
 		setArtifactReadError(null);
 		setArtifactReads((count) => count + rows.length);
-		void Promise.allSettled(rows.map((row) => read(row))).then((results) => {
+		const owner = artifactOwnerKey.current;
+		const landed = Promise.allSettled(rows.map((row) => read(row))).then(async (results) => {
+			if (!composerMounted.current) return;
 			setArtifactReads((count) => Math.max(0, count - rows.length));
+			if (artifactOwnerKey.current !== owner) return;
 			const files = results.flatMap((result) => result.status === "fulfilled" ? [result.value] : []);
 			const failed = results.findIndex((result) => result.status === "rejected");
 			if (failed >= 0) {
 				const reason = (results[failed] as PromiseRejectedResult).reason;
 				setArtifactReadError(t("artifactPicker.readFailed", { name: rows[failed]?.name ?? "", error: reason instanceof Error ? reason.message : String(reason) }));
 			}
-			if (files.length > 0 && acceptsFiles()) void attachFiles(files);
+			// The composer's current attach, not this render's: its hook may have been replaced meanwhile.
+			if (files.length > 0) await attachFilesRef.current(files);
 		});
+		pendingArtifactReads.current.add(landed);
+		void landed.finally(() => pendingArtifactReads.current.delete(landed));
 	}
 
 	function onPaste(event: ClipboardEvent<HTMLDivElement>) {
@@ -3214,6 +3249,7 @@ export const ChatComposer = memo(function ChatComposer({
 										open={artifactBrowseOpen}
 										onOpenChange={setArtifactBrowseOpen}
 										sessionId={artifactSessionId}
+										projectId={artifactProjectId}
 										room={Math.max(0, MAX_ATTACHMENTS - visibleRetainedAttachments.length - fileAttachments.attachments.length - pendingAttachments.length - artifactReads)}
 										onAdd={attachArtifacts}
 									/>
@@ -3253,9 +3289,13 @@ export const ChatComposer = memo(function ChatComposer({
 											{artifactPicker && addMenuView === "artifacts" ? (
 												<ArtifactMenuPanel
 													sessionId={artifactSessionId}
+													projectId={artifactProjectId}
 													onAdd={attachArtifacts}
 													onBrowse={() => setArtifactBrowseOpen(true)}
-													onClose={() => setAddMenuOpen(false)}
+													onClose={() => {
+														setAddMenuOpen(false);
+														setAddMenuView("root");
+													}}
 													onBack={() => setAddMenuView("root")}
 												/>
 											) : (

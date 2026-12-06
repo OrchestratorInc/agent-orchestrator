@@ -617,8 +617,8 @@ const api = {
 	},
 	cloudArtifact: {
 		fetch: (url: string) => ipcRenderer.invoke("cloudArtifact:fetch", url) as Promise<Uint8Array>,
-		/** A shared link's file as uploaded, from the contentUrl viewArtifactShare answered for it. */
-		fetchShared: (contentUrl: string) => ipcRenderer.invoke("cloudArtifact:fetchShared", contentUrl) as Promise<Uint8Array>,
+		/** The file of a link shared with the signed-in person, read by the main process from the link's own view. */
+		fetchShared: (linkId: string) => ipcRenderer.invoke("cloudArtifact:fetchShared", linkId) as Promise<{ bytes: Uint8Array; name: string; contentType: string }>,
 		/**
 		 * Copies the given artifacts of a cloud session to its folder under ~/.ao, replacing an earlier copy, and opens it,
 		 * or shows `reveal` in it; with `open: "browser"`, opens the copied `reveal` file in the default browser instead.

@@ -6,10 +6,9 @@ function deps(overrides: Partial<ArtifactReadDeps> = {}): ArtifactReadDeps {
 	return {
 		fetch: vi.fn(async () => new Response("local", { headers: { "content-type": "text/csv; charset=utf-8" } })),
 		fetchCloudFile: vi.fn(async () => new TextEncoder().encode("cloud")),
-		fetchSharedFile: vi.fn(async () => new TextEncoder().encode("shared")),
+		fetchSharedFile: vi.fn(async () => ({ bytes: new TextEncoder().encode("shared"), name: "q4-roadmap.html", contentType: "text/html" })),
 		cloudBaseUrl: "https://cp.example.com/",
 		createSessionArtifactAccess: vi.fn(async () => ({ filesPrefix: "/api/cloud/v1/artifact-files/tok/", expiresAt: "2026-12-05T00:00:00Z" })),
-		viewArtifactShare: vi.fn(async () => ({ linkId: "l1", name: "q4-roadmap.html", contentType: "text/html", size: 6, updatedAt: "", contentUrl: "https://abc.share.example.com/?vt=t" })),
 		...overrides,
 	};
 }
@@ -38,18 +37,16 @@ describe("readArtifactAsFile", () => {
 		expect(await file.text()).toBe("cloud");
 	});
 
-	it("reads a shared link through a fresh view, under the link's name", async () => {
+	it("reads a shared link by its id, under the link's name", async () => {
 		const reader = deps();
-		const file = await readArtifactAsFile({ ...base, name: "q4-roadmap.html", shared: { linkId: "l1", access: "restricted" } }, reader);
-		expect(reader.viewArtifactShare).toHaveBeenCalledWith("l1", expect.anything());
-		expect(reader.fetchSharedFile).toHaveBeenCalledWith("https://abc.share.example.com/?vt=t");
+		const file = await readArtifactAsFile({ ...base, name: "old-name.html", shared: { linkId: "l1", access: "restricted" } }, reader);
+		expect(reader.fetchSharedFile).toHaveBeenCalledWith("l1");
 		expect(file.name).toBe("q4-roadmap.html");
 		expect(file.type).toBe("text/html");
 	});
 
-	it("refuses a shared or cloud artifact while signed out of Cloud", async () => {
-		const signedOut = deps({ viewArtifactShare: undefined, createSessionArtifactAccess: undefined, cloudBaseUrl: "" });
-		await expect(readArtifactAsFile({ ...base, shared: { linkId: "l1", access: "anyone" } }, signedOut)).rejects.toThrow();
+	it("refuses a cloud artifact while signed out of Cloud", async () => {
+		const signedOut = deps({ createSessionArtifactAccess: undefined, cloudBaseUrl: "" });
 		await expect(readArtifactAsFile({ ...base, cloud: { orgId: "org1" } as ArtifactRow["cloud"] }, signedOut)).rejects.toThrow();
 	});
 });

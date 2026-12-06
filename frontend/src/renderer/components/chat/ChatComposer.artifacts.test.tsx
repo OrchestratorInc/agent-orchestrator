@@ -56,5 +56,38 @@ describe("ChatComposer artifact picker", () => {
 		await userEvent.click(await screen.findByRole("menuitem", { name: /Artifacts/ }));
 		await userEvent.click(await screen.findByRole("menuitem", { name: /notes\.md/ }));
 		expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't add notes.md");
+		// Typing clears the stale error.
+		await userEvent.click(screen.getByLabelText("Message the agent"));
+		await userEvent.keyboard("x");
+		await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+	});
+
+	it("waits for an artifact still being read before sending", async () => {
+		let finish!: (response: Response) => void;
+		vi.mocked(globalThis.fetch).mockImplementation(() => new Promise<Response>((resolve) => { finish = resolve; }));
+		const onSend = vi.fn();
+		render(<ChatComposer draftSessionId="composer-artifact-slow" onSend={onSend} holdAttachments artifactPicker />, { wrapper: TooltipProvider });
+		await userEvent.click(screen.getByRole("button", { name: "Add" }));
+		await userEvent.click(await screen.findByRole("menuitem", { name: /Artifacts/ }));
+		await userEvent.click(await screen.findByRole("menuitem", { name: /notes\.md/ }));
+		expect(await screen.findByRole("status")).toHaveTextContent("Adding artifacts (1)");
+
+		await userEvent.click(screen.getByLabelText("Message the agent"));
+		await userEvent.keyboard("summarise{Enter}");
+		expect(onSend).not.toHaveBeenCalled();
+		finish(new Response("# hello", { headers: { "content-type": "text/markdown" } }));
+		await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+		expect(onSend.mock.calls[0]?.[1]).toEqual([{ mimeType: "text/markdown", data: btoa("# hello"), name: "notes.md" }]);
+	});
+
+	it("reopens the + menu on its own rows after an artifact was added", async () => {
+		render(<ChatComposer draftSessionId="composer-artifact-reopen" onSend={vi.fn()} holdAttachments artifactPicker />, { wrapper: TooltipProvider });
+		await userEvent.click(screen.getByRole("button", { name: "Add" }));
+		await userEvent.click(await screen.findByRole("menuitem", { name: /Artifacts/ }));
+		const search = await screen.findByRole("searchbox", { name: "Search artifacts" });
+		await userEvent.type(search, "notes{Enter}");
+		await screen.findByLabelText("Remove notes.md");
+		await userEvent.click(screen.getByRole("button", { name: "Add" }));
+		expect(await screen.findByRole("menuitem", { name: /Files/ })).toBeInTheDocument();
 	});
 });

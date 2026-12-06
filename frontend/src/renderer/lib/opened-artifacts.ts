@@ -21,9 +21,10 @@ function storage(): Storage | undefined {
 
 /** Each artifact's last open, as epoch milliseconds, by artifactKey. */
 export function readOpenedArtifacts(): ReadonlyMap<string, number> {
-	const raw = storage()?.getItem(STORAGE_KEY);
-	if (!raw) return new Map();
 	try {
+		// A refused or broken storage only loses the ordering hint.
+		const raw = storage()?.getItem(STORAGE_KEY);
+		if (!raw) return new Map();
 		const parsed: unknown = JSON.parse(raw);
 		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return new Map();
 		const opened = new Map<string, number>();

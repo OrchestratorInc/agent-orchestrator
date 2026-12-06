@@ -1,7 +1,6 @@
 import { artifactContentUrl } from "./artifact-content-url";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import type { ArtifactRow } from "./artifacts";
-import type { CloudCpArtifactShareView } from "./cloud-cp";
 import type { CloudCpArtifactAccessResponse } from "./cloud-cp/types";
 
 /** What reading an artifact's bytes needs, injected so it is testable without the bridge or a control plane. */
@@ -10,12 +9,11 @@ export type ArtifactReadDeps = {
 	fetch: (url: string, init?: RequestInit) => Promise<Response>;
 	/** Reads a cloud session's artifact file through the main process (aoBridge.cloudArtifact.fetch). */
 	fetchCloudFile: (url: string) => Promise<Uint8Array>;
-	/** Reads a shared link's file through the main process (aoBridge.cloudArtifact.fetchShared). */
-	fetchSharedFile: (contentUrl: string) => Promise<Uint8Array>;
+	/** Reads the file of a link shared with this person, by link, through the main process (aoBridge.cloudArtifact.fetchShared). */
+	fetchSharedFile: (linkId: string) => Promise<{ bytes: Uint8Array; name: string; contentType: string }>;
 	/** The control plane's base URL, for a cloud session's file root. */
 	cloudBaseUrl: string;
 	createSessionArtifactAccess?: (orgId: string, sessionId: string, options?: { signal?: AbortSignal }) => Promise<CloudCpArtifactAccessResponse>;
-	viewArtifactShare?: (linkId: string, options?: { signal?: AbortSignal }) => Promise<CloudCpArtifactShareView>;
 	signal?: AbortSignal;
 };
 
@@ -64,16 +62,16 @@ function attachmentName(row: Pick<ArtifactRow, "name" | "path">): string {
  * Reads an artifact's current bytes as a File, to attach like a file picked
  * from disk. A local or remote-host session's file comes from its daemon; a
  * cloud session's through a fresh file root; a link shared with this person
- * through a fresh view of the link, so one no longer shared with them is
- * refused here rather than sent.
+ * through the main process, which views the link afresh, so one no longer
+ * shared with them is refused rather than sent.
  */
 export async function readArtifactAsFile(row: ArtifactRow, deps: ArtifactReadDeps): Promise<File> {
 	const name = attachmentName(row);
 	if (row.shared) {
-		if (!deps.viewArtifactShare) throw new AoError("ARTIFACT_ATTACH_CLOUD_SIGNED_OUT", "Sign in to Cloud to add a shared artifact.");
-		const view = await deps.viewArtifactShare(row.shared.linkId, { signal: deps.signal });
-		const bytes = await deps.fetchSharedFile(view.contentUrl);
-		return new File([bytes as BlobPart], view.name.trim() || name, { type: artifactMimeType(view.name || name, view.contentType) });
+		// The main process views the link afresh, so one no longer shared with this person is refused.
+		const shared = await deps.fetchSharedFile(row.shared.linkId);
+		const sharedName = shared.name.trim() || name;
+		return new File([shared.bytes as BlobPart], sharedName, { type: artifactMimeType(sharedName, shared.contentType) });
 	}
 	if (row.cloud) {
 		const orgId = row.cloud.orgId;

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MAX_OPENED_ARTIFACTS, readOpenedArtifacts, recordArtifactOpened } from "./opened-artifacts";
 
 describe("opened artifacts", () => {
@@ -19,6 +19,15 @@ describe("opened artifacts", () => {
 		expect(opened.size).toBe(MAX_OPENED_ARTIFACTS);
 		expect(opened.has("k0")).toBe(false);
 		expect(opened.has(`k${MAX_OPENED_ARTIFACTS}`)).toBe(true);
+	});
+
+	it("reads nothing, and records nothing, when storage refuses", () => {
+		const getItem = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+			throw new Error("denied");
+		});
+		expect(readOpenedArtifacts().size).toBe(0);
+		expect(() => recordArtifactOpened("a")).not.toThrow();
+		getItem.mockRestore();
 	});
 
 	it("reads nothing from a damaged store", () => {
