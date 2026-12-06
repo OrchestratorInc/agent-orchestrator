@@ -29,6 +29,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/artifactsnapshot"
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/canvas"
@@ -2407,12 +2408,34 @@ func (c *SessionsController) setParent(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "PARENT_SESSION_ID_REQUIRED", "parentSessionId is required; send \"\" to clear it", nil)
 		return
 	}
-	sess, err := c.Svc.SetParent(r.Context(), sessionID(r), domain.SessionID(strings.TrimSpace(string(*in.ParentSessionID))))
+	parent := domain.SessionID(strings.TrimSpace(string(*in.ParentSessionID)))
+	if parentOutOfReach(r.Context(), parent, c.Svc.GetRecord) {
+		envelope.WriteError(w, r, apierr.NotFound("PARENT_SESSION_NOT_FOUND", "Unknown parent session"))
+		return
+	}
+	sess, err := c.Svc.SetParent(r.Context(), sessionID(r), parent)
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, SessionResponse{Session: sessionView(r, c.HostID, sess)})
+}
+
+// parentOutOfReach reports whether a caller with a grant names a parent in a
+// project the grant does not reach. The access gate checked only the session
+// in the path, so the parent is checked here, before SetParent's own checks
+// could tell a missing session from an orchestrator or a session elsewhere.
+// An unknown parent answers the same, so the refusal reveals nothing about
+// sessions out of reach. Clearing the parent, and callers without a grant,
+// are never refused here.
+func parentOutOfReach(ctx context.Context, parent domain.SessionID, record func(context.Context, domain.SessionID) (domain.SessionRecord, error)) bool {
+	grant := access.CallerFrom(ctx).Grant
+	if grant == nil || parent == "" {
+		return false
+	}
+	action, _ := access.ActionByID("session.set-parent")
+	rec, err := record(ctx, parent)
+	return err != nil || grant.Check(action, string(rec.ProjectID), true) != nil
 }
 
 func (c *SessionsController) setReviewer(w http.ResponseWriter, r *http.Request) {
