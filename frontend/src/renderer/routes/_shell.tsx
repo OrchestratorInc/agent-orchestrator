@@ -147,6 +147,7 @@ import { watchRemoteUnpins } from "../lib/remote-session-unpins";
 import { useRemoteUnpinStore } from "../stores/remote-unpin-store";
 import { buildSidebarSessionOrder, orderedSidebarProjects, sessionWantsAttention, stepSessionNav, type SidebarNavSession } from "../lib/sidebar-order";
 import { useSidebarOrderStore } from "../stores/sidebar-order-store";
+import { useViewPreferencesStore } from "../stores/view-preferences-store";
 import { useAppMenuAvailable } from "../hooks/useAppMenuCommand";
 import { isSettingsPageOpen, onDedicatedShortcut, useAppShortcut } from "../hooks/useAppShortcut";
 import { recordManualWorkerOpen, recordSessionSurface } from "../lib/session-management-telemetry";
@@ -912,6 +913,7 @@ function ShellLayout() {
 			projectOrder,
 			pinnedProjectIds,
 			sessionOrders,
+			tree: useViewPreferencesStore.getState().sessionTree,
 		});
 	}, []);
 	const openNavSession = useCallback(
