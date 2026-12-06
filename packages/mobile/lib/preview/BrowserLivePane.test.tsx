@@ -538,6 +538,23 @@ describe("reading a desktop page on the phone", () => {
 		expect(sent()[0]).toMatchObject({ payload: { kind: "wheel" } });
 	});
 
+	it("a reconnect keeps the zoom the person chose: the same page doesn't reopen at the reading zoom", async () => {
+		await render();
+		await open();
+		await showFrame();
+		await toFit();
+		fixtures.config = null;
+		await act(async () => { screen.update(<BrowserLivePane sessionID="session-1" onTitle={onTitle} headerItem={headerItem} />); });
+		fixtures.config = { host: "desktop.local", httpPort: "3011", muxPort: "3011", password: "test" };
+		await act(async () => { screen.update(<BrowserLivePane sessionID="session-1" onTitle={onTitle} headerItem={headerItem} />); });
+		await open();
+		await showFrame();
+		// Still at fit: a sideways drag scrolls the page (at the reading zoom it would pan).
+		client().sent.length = 0;
+		await act(async () => gesture("pan").onChange({ changeX: -10, changeY: 0 }));
+		expect(sent()[0]).toMatchObject({ payload: { kind: "wheel" } });
+	});
+
 	it("a drag past the zoomed view's edge scrolls the page with what is left", async () => {
 		await render();
 		await open();

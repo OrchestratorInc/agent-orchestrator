@@ -338,20 +338,26 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 		zoomX.value = held.x;
 		zoomY.value = held.y;
 	}, [frameBox, frameRect.height, frameRect.left, frameRect.top, frameRect.width, readingScale, viewportSize, zoomScale, zoomX, zoomY]);
-	// Another session's page, or a new page in this one, starts whole.
+	// The page the person is on: the last URL the host reported. A reconnect
+	// clears the page state for a moment; that is not a new page, and must not
+	// undo the zoom they chose.
+	const [shownURL, setShownURL] = useState<string>();
 	const pageURL = page?.url;
+	useEffect(() => { if (pageURL) setShownURL(pageURL); }, [pageURL]);
+	useEffect(() => { setShownURL(undefined); }, [sessionID]);
+	// Another session's page, or a new page in this one, starts whole.
 	useEffect(() => {
 		zoomScale.value = 1;
 		zoomX.value = 0;
 		zoomY.value = 0;
 		tapPending.current = false;
-	}, [pageURL, sessionID, zoomScale, zoomX, zoomY]);
+	}, [shownURL, sessionID, zoomScale, zoomX, zoomY]);
 	// A page opens readable: at the reading zoom with its top-left (logo,
 	// navigation, a sign-in or search field) in view, once per page, as soon as
 	// its first frame and the pane's size are known. Fit, the whole page as a
 	// thin strip, is a double-tap or a pinch away.
 	const openedAt = useRef<string | null>(null);
-	const pageKey = `${sessionID}|${pageURL ?? ""}`;
+	const pageKey = `${sessionID}|${shownURL ?? ""}`;
 	useEffect(() => {
 		if (!frameURI || viewportSize.width <= 1 || openedAt.current === pageKey) return;
 		openedAt.current = pageKey;
