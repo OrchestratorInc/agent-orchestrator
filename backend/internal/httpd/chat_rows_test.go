@@ -495,9 +495,9 @@ func chatRowsView(t *testing.T, envelope, messages, activities, turns map[string
 	return b.String()
 }
 
-func freshChatRowsView(t *testing.T, model *modelChat, from int64) string {
+func freshChatRowsView(t *testing.T, model *modelChat, from, outputLimit int64) string {
 	t.Helper()
-	page, err := model.ReadPage(context.Background(), chatRowsTestSession, 0, 0, 100000, 512)
+	page, err := model.ReadPage(context.Background(), chatRowsTestSession, 0, 0, 100000, outputLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -541,61 +541,88 @@ func chatRowsServer(feed *chatRowsTestFeed, pages chatPageReader) *httptest.Serv
 }
 
 // After every change, the client's chat built only from frames equals a fresh
-// read of the conversation over the rows it holds.
+// read of the conversation over the rows it holds, in either page shape: a
+// remote page cuts each output to outputLimit, a local page (no outputLimit)
+// keeps it whole.
 func TestChatRowsFramesKeepTheClientEqualToAFreshRead(t *testing.T) {
-	for seed := int64(1); seed <= 40; seed++ {
-		t.Run(fmt.Sprintf("seed-%d", seed), func(t *testing.T) {
-			rng := rand.New(rand.NewSource(seed))
-			model := newChatRowsModel()
-			feed := &chatRowsTestFeed{}
-			ts := chatRowsServer(feed, model)
-			defer ts.Close()
-
-			page, err := model.ReadPage(context.Background(), chatRowsTestSession, 0, 0, 6, 512)
-			if err != nil {
-				t.Fatal(err)
+	for _, shape := range []struct {
+		name        string
+		outputLimit int64
+	}{{"remote", 512}, {"local", 0}} {
+		t.Run(shape.name, func(t *testing.T) {
+			for seed := int64(1); seed <= 40; seed++ {
+				t.Run(fmt.Sprintf("seed-%d", seed), func(t *testing.T) {
+					checkChatRowsAgainstFreshReads(t, seed, shape.outputLimit)
+				})
 			}
-			client := newChatRowsClient(t, page)
-			frames, stop := openChatRowsStream(t, ts, "after=latest&chatRows=1&chatSessions=chat-1&chatPageSize=6&outputLimit=512")
-			defer stop()
-			// At head the ready frame stands in for the cursor frame.
-			if ready := nextChatRowsFrame(t, frames); ready.event != "chat_rows_ready" {
-				t.Fatalf("first frame %q, want chat_rows_ready", ready.event)
-			}
-			if mode := client.apply(t, nextChatRowsFrame(t, frames).data); mode != "sync" {
-				t.Fatalf("first chat frame %q, want sync", mode)
-			}
-			pages := 0
-			for i := 0; i < 120; i++ {
-				op, conversation := model.step(rng)
-				if op == "" {
-					continue
-				}
-				seq := feed.publish(chatRowsTestSession, conversation)
-				// Read until the frame or notice that carries seq.
-				for last := int64(0); last < seq; {
-					frame := nextChatRowsFrame(t, frames)
-					if frame.id > 0 {
-						last = frame.id
-					}
-					switch frame.event {
-					case "chat_rows":
-						if client.apply(t, frame.data) == "page" {
-							pages++
-						}
-					case "session_updated":
-						if conversation {
-							t.Fatalf("step %d (%s): the conversation notice the frame replaces was sent", i, op)
-						}
-					}
-				}
-				if got, want := client.view(t), freshChatRowsView(t, model, client.oldest(t)); got != want {
-					t.Fatalf("step %d (%s): client differs from a fresh read\nclient:\n%s\nfresh:\n%s", i, op, got, want)
-				}
-			}
-			t.Logf("%d whole pages", pages)
 		})
 	}
+}
+
+func checkChatRowsAgainstFreshReads(t *testing.T, seed, outputLimit int64) {
+	t.Helper()
+	rng := rand.New(rand.NewSource(seed))
+	model := newChatRowsModel()
+	feed := &chatRowsTestFeed{}
+	ts := chatRowsServer(feed, model)
+	defer ts.Close()
+
+	page, err := model.ReadPage(context.Background(), chatRowsTestSession, 0, 0, 6, outputLimit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := newChatRowsClient(t, page)
+	query := "after=latest&chatRows=1&chatSessions=chat-1&chatPageSize=6"
+	if outputLimit > 0 {
+		query += fmt.Sprintf("&outputLimit=%d", outputLimit)
+	}
+	frames, stop := openChatRowsStream(t, ts, query)
+	defer stop()
+	// At head the ready frame stands in for the cursor frame, and names the
+	// page shape the stream pushes.
+	ready := nextChatRowsFrame(t, frames)
+	if ready.event != "chat_rows_ready" {
+		t.Fatalf("first frame %q, want chat_rows_ready", ready.event)
+	}
+	var shape chatRowsReady
+	if err := json.Unmarshal([]byte(ready.data), &shape); err != nil {
+		t.Fatal(err)
+	}
+	if shape.PageSize != 6 || shape.OutputLimit != outputLimit {
+		t.Fatalf("ready frame %s, want page size 6 and output limit %d", ready.data, outputLimit)
+	}
+	if mode := client.apply(t, nextChatRowsFrame(t, frames).data); mode != "sync" {
+		t.Fatalf("first chat frame %q, want sync", mode)
+	}
+	pages := 0
+	for i := 0; i < 120; i++ {
+		op, conversation := model.step(rng)
+		if op == "" {
+			continue
+		}
+		seq := feed.publish(chatRowsTestSession, conversation)
+		// Read until the frame or notice that carries seq.
+		for last := int64(0); last < seq; {
+			frame := nextChatRowsFrame(t, frames)
+			if frame.id > 0 {
+				last = frame.id
+			}
+			switch frame.event {
+			case "chat_rows":
+				if client.apply(t, frame.data) == "page" {
+					pages++
+				}
+			case "session_updated":
+				if conversation {
+					t.Fatalf("step %d (%s): the conversation notice the frame replaces was sent", i, op)
+				}
+			}
+		}
+		if got, want := client.view(t), freshChatRowsView(t, model, client.oldest(t), outputLimit); got != want {
+			t.Fatalf("step %d (%s): client differs from a fresh read\nclient:\n%s\nfresh:\n%s", i, op, got, want)
+		}
+	}
+	t.Logf("%d whole pages", pages)
 }
 
 func TestChatRowsNeedTheirParameterAndAReader(t *testing.T) {

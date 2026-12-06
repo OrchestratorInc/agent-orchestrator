@@ -231,3 +231,74 @@ describe("applyConversationRows", () => {
 		expect(getMock).toHaveBeenCalledOnce();
 	});
 });
+
+describe("applyConversationRows for a local chat", () => {
+	let client: QueryClient;
+	const key = conversationQueryKey("s1");
+	const pages = () => client.getQueryData<InfiniteData<ConversationSnapshot>>(key)!.pages;
+	const ids = (page: ConversationSnapshot) => page.items.map((item) => item.id);
+	// The older page still holds a running tool at 6, below every frame's floor.
+	const olderRunning = snapshot({ latestSequence: 6, oldestSequence: 5, turns: [wireTurn("t0", "completed", 1)], messages: [wireMessage("m0", "t0", 5)], activities: [wireTool("a0", "t0", 6, "running")] });
+
+	beforeEach(() => {
+		getMock.mockReset().mockReturnValue(new Promise(() => undefined));
+		baseUrlMock.mockReset().mockReturnValue(undefined);
+		client = new QueryClient();
+		client.setQueryData<InfiniteData<ConversationSnapshot>>(key, { pages: [livePage, olderPage], pageParams: [undefined, 11] });
+	});
+	afterEach(() => client.clear());
+
+	it("names what a loaded local chat holds by the same floor rule as a remote one", () => {
+		expect(conversationRowsHave(client, "s1")).toBe(`s1~13~${referenceDigest([["m2", 14, 1], ["a2", 15, 1], ["r2", 16, 1]])}`);
+		expect(conversationRowsHave(client, "s1", "box")).toBeUndefined();
+	});
+
+	it("applies sync and rows frames to the local chat only, with whole outputs", () => {
+		const remoteKey = conversationQueryKey("s1", "box");
+		client.setQueryData<InfiniteData<ConversationSnapshot>>(remoteKey, { pages: [livePage], pageParams: [undefined] });
+		const refresh = vi.fn();
+		applyConversationRows(client, undefined, sync(), refresh);
+		const output = "x".repeat(4096);
+		applyConversationRows(client, undefined, frame({ from: 13, activities: [{ ...wireTool("a2", "t2", 15, "running", 2), detail: { output } }] as never, set: { latestSequence: 17 } }), refresh);
+		expect(ids(pages()[0])).toEqual(["m1", "a1", "r1", "m2", "a2", "r2"]);
+		expect(pages()[0].items.find((item) => item.id === "a2")).toMatchObject({ revision: 2, detail: { output } });
+		expect(pages()[0].latestSequence).toBe(17);
+		expect(pages()[1]).toBe(olderPage);
+		expect(client.getQueryData<InfiniteData<ConversationSnapshot>>(remoteKey)!.pages[0]).toBe(livePage);
+		expect(refresh).not.toHaveBeenCalled();
+		expect(getMock).not.toHaveBeenCalled();
+	});
+
+	it("falls back to the refresh it is given, or reloads the chat when given none", async () => {
+		const refresh = vi.fn();
+		applyConversationRows(client, undefined, sync({ set: { ...envelope, conversationId: "c2" } }), refresh);
+		expect(refresh).toHaveBeenCalledOnce();
+		applyConversationRows(client, undefined, frame({ mode: "error", code: "CONVERSATION_READ_FAILED" }), refresh);
+		expect(refresh).toHaveBeenCalledTimes(2);
+		expect(getMock).not.toHaveBeenCalled();
+
+		const invalidate = vi.spyOn(client, "invalidateQueries");
+		applyConversationRows(client, undefined, frame({ mode: "error", code: "CONVERSATION_READ_FAILED" }));
+		expect(invalidate).toHaveBeenCalledWith({ queryKey: key }, { cancelRefetch: false });
+	});
+
+	it("rereads a running row an older page holds, without an output cap", async () => {
+		client.setQueryData<InfiniteData<ConversationSnapshot>>(key, { pages: [livePage, olderRunning], pageParams: [undefined, 11] });
+		getMock.mockResolvedValue({ data: { ...envelope, latestSequence: 6, afterSequence: 5, messages: [], activities: [wireTool("a0", "t0", 6, "completed", 2)], turns: [wireTurn("t0", "completed", 1)] } });
+		applyConversationRows(client, undefined, sync(), vi.fn());
+		await vi.waitFor(() => expect(pages()[1].items.find((item) => item.id === "a0")).toMatchObject({ status: "completed", revision: 2 }));
+		expect(getMock).toHaveBeenCalledOnce();
+		expect(getMock.mock.calls[0]![1].params.query).toEqual({ beforeSequence: 7, afterSequence: 5, limit: 1 });
+	});
+
+	it("keeps a settings pick on screen while its write is pending", () => {
+		applyConversationRows(client, undefined, sync(), vi.fn());
+		const picked = { model: "picked" };
+		client.setQueryData<InfiniteData<ConversationSnapshot>>(key, (current) => current && { ...current, pages: [{ ...current.pages[0]!, settings: picked as never }, ...current.pages.slice(1)] });
+		const mutation = client.getMutationCache().build(client, { mutationKey: ["conversation-settings"], mutationFn: () => new Promise(() => undefined) });
+		void mutation.execute({ targetSessionId: "s1" });
+		applyConversationRows(client, undefined, frame({ from: 13, set: { settings: { model: "gpt" }, controller: "ready" } }), vi.fn());
+		expect(pages()[0].settings).toEqual(picked);
+		expect(pages()[0].controller.state).toBe("ready");
+	});
+});
