@@ -228,7 +228,7 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 	}, [attempt, away, localConfig, onDisabled, rejection, sessionID, showNotice, transport]);
 
 	// The bar is titled with the desktop's page while one is showing.
-	const pageTitle = status === "open" && page?.url ? page.title.trim() || undefined : undefined;
+	const pageTitle = status === "open" && page?.url && !blank ? page.title.trim() || undefined : undefined;
 	useEffect(() => {
 		onTitle?.(pageTitle);
 	}, [onTitle, pageTitle]);

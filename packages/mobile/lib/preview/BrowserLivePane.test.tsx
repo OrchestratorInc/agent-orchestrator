@@ -342,6 +342,14 @@ describe("an about:blank page", () => {
 		expect(nodes("EmptyState")[0]?.props.title).toBe("Nothing is open in the desktop browser yet");
 		expect(nodes("Image")).toHaveLength(0);
 	});
+
+	it("drops the last page's title while about:blank shows, even if the tab list still names it", async () => {
+		await render();
+		await open();
+		expect(onTitle).toHaveBeenLastCalledWith("Todo app");
+		await open({ ...page, url: "about:blank" });
+		expect(onTitle).toHaveBeenLastCalledWith(undefined);
+	});
 });
 
 describe("live browser without a verified connection", () => {
