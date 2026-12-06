@@ -40,6 +40,8 @@ import { Pressable } from "./ui/pressable";
 import { labelForHost } from "../lib/host-clients";
 import { LOCAL_HOST, refKey } from "../lib/hosts";
 import { globalSettingsItem, teamsPageFor, type TeamsPage, visibleGlobalSettings } from "./settings/settingsCatalog";
+import { searchSettings, type SettingsSearchHit } from "../lib/palette-registry";
+import { isMacPlatform, isWindowsPlatform } from "../lib/platform";
 import { fetchMobileStatus, mobileStatusQueryKey } from "./settings/ConnectMobileContent";
 import { fetchDevices, mobileDevicesQueryKey } from "./settings/MobileDevicesSection";
 import { fetchPairingCode, mobilePairingCodeQueryKey, PAIRING_CODE_REFRESH_MS } from "../lib/mobile-pairing-code";
@@ -155,6 +157,10 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 	const [harnessView, setHarnessView] = useState<"local" | "cloud">();
 	const [startLogin, setStartLogin] = useState(false);
 	const [showDiagnostics, setShowDiagnostics] = useState<HarnessDiagnosticsRequest | undefined>();
+	// The row to scroll to and mark once its page shows: a deep link's or a search hit's.
+	const [focusRequest, setFocusRequest] = useState<{ section?: GlobalSettingsSection; label: string } | null>(null);
+	// The rail's search query. It lives here so Settings' Escape can clear it wherever focus is.
+	const [searchQuery, setSearchQuery] = useState("");
 	const projectHistory = useSectionHistory<ProjectSettingsSection>("general");
 	const [pendingProjectSection, setPendingProjectSection] = useState<{ navigate: () => void } | null>(null);
 	const [projectSaveState, setProjectSaveState] = useState<ProjectSettingsSaveState>(initialProjectSaveState);
@@ -271,6 +277,8 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 		setFocusAgentId(settingsModal?.scope === "global" ? settingsModal.focusAgentId : undefined);
 		setStartLogin(settingsModal?.scope === "global" && settingsModal.startLogin === true);
 		setShowDiagnostics(settingsModal?.scope === "global" ? settingsModal.showDiagnostics : undefined);
+		setFocusRequest(settingsModal?.scope === "global" && settingsModal.focusSetting ? { section: settingsModal.section, label: settingsModal.focusSetting } : null);
+		setSearchQuery("");
 	}, [settingsModal]);
 	// An opener that names no view gets the one for where it was opened from:
 	// the Cloud agents from a Cloud project, this computer's otherwise. That
@@ -320,6 +328,19 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 		globalHistory.visit(id);
 		setFocusAgentId(undefined);
 	};
+	const search = (query: string): SettingsSearchResult[] => {
+		const pages = globalSections.map(({ id, label, icon }) => ({ id, label: label(t), icon }));
+		return searchSettings(t, query, pages, { developerMode, diagnostics, mac: isMacPlatform(), windows: isWindowsPlatform() }).flatMap((hit) => {
+			const page = pages.find((entry) => entry.id === hit.section);
+			return page ? [{ ...hit, pageLabel: page.label, icon: page.icon }] : [];
+		});
+	};
+	// Visits the page through the history, so Back returns from it, and sets a
+	// fresh request each time, so picking the same hit again marks it again.
+	const reveal = (hit: SettingsSearchHit) => {
+		selectGlobalSection(hit.section);
+		setFocusRequest(hit.focus ? { section: hit.section, label: hit.focus } : null);
+	};
 	const navItems: SettingsNavEntry[] = isProjectSettings
 		? projectSections.map(({ id, label, icon }) => ({ id, label, icon, active: activeProjectSection === id, onSelect: () => selectProjectSection(id) }))
 		: globalSections.map(({ id, label, icon }) => ({ id, label: label(t), icon, active: activeSection === id, onSelect: () => selectGlobalSection(id) }));
@@ -352,6 +373,11 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 		isCloudProject: isCloudProjectSettings,
 		navigation,
 		navItems,
+		search,
+		searchQuery,
+		setSearchQuery,
+		reveal,
+		focusRequest,
 		showSaveStatus,
 		projectSaveState,
 		activeProjectSection,
@@ -401,6 +427,8 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 		},
 	};
 }
+
+export type SettingsSearchResult = SettingsSearchHit & { pageLabel: string; icon: AppIcon };
 
 export type SettingsNavEntry = {
 	id: string;
@@ -491,6 +519,12 @@ export function SettingsProvider({ children, routedProjectIsCloud = false }: { c
 			const focused = document.activeElement instanceof Element ? document.activeElement : null;
 			const popup = '[role="menu"], [role="listbox"], [role="dialog"], [data-radix-popper-content-wrapper]';
 			if ([target, focused].some((element) => element?.closest(popup))) return;
+			// A rail search query goes first, wherever focus is; the next Escape closes Settings.
+			if (activeRef.current?.searchQuery) {
+				event.preventDefault();
+				activeRef.current.setSearchQuery("");
+				return;
+			}
 			activeRef.current?.close();
 		};
 		// Capture phase so a field that handles its own Escape cannot swallow the close.
@@ -716,16 +750,15 @@ const SETTINGS_FOCUS_RETRY_MS = 100;
 const SETTINGS_FOCUS_ATTEMPTS = 40;
 
 /**
- * Scrolls to and briefly highlights the setting a global settings request names
- * (`focusSetting`, its visible label), once the requested page is showing.
+ * Scrolls to and briefly highlights the setting the layer's focus request names
+ * by its visible label, once the requested page is showing.
  */
 function useSettingsRowFocus(scrollerRef: RefObject<HTMLDivElement | null>, layer: SettingsLayer | null) {
-	const settingsModal = useUiStore((state) => state.settingsModal);
-	const request = settingsModal?.scope === "global" && settingsModal.focusSetting ? settingsModal : null;
+	const request = layer?.focusRequest ?? null;
 	const layerRef = useRef(layer);
 	layerRef.current = layer;
 	useEffect(() => {
-		const label = request?.focusSetting;
+		const label = request?.label;
 		if (!label) return;
 		let attempts = 0;
 		let timer: number | undefined;
