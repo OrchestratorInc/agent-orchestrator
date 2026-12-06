@@ -3196,3 +3196,44 @@ func TestListOpenPRsByBranchEmptyWithoutATransfer(t *testing.T) {
 		})
 	}
 }
+
+// Stored threads a windowed read no longer reaches are re-read by id, in
+// batches of githubNodesBatch, with the fields the windowed read returns. A
+// deleted thread comes back null and is left out.
+func TestFetchReviewThreadsByIDBatchesAndSkipsDeletedThreads(t *testing.T) {
+	ids := make([]string, githubNodesBatch+1)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("PRRT_%d", i)
+	}
+	fake := newFakeGH(t)
+	fake.on(http.MethodPost, "/graphql", func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if !strings.Contains(string(body), "nodes(ids:[") || !strings.Contains(string(body), "... on PullRequestReviewThread") || !strings.Contains(string(body), "comments(first:5)") {
+			t.Fatalf("by-id query = %s", body)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if fake.callsTo(http.MethodPost, "/graphql") == 1 {
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"nodes": []any{
+				map[string]any{"id": "PRRT_0", "path": "a.go", "isResolved": true, "comments": map[string]any{"nodes": []any{
+					map[string]any{"id": "c1", "body": "done", "author": map[string]any{"login": "wopr-review", "__typename": "Bot"}},
+				}}},
+				nil,
+			}}})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"nodes": []any{
+			map[string]any{"id": "PRRT_100", "path": "b.go", "isResolved": false, "comments": map[string]any{"nodes": []any{}}},
+		}}})
+	})
+	p := newProviderForTest(t, fake)
+	threads, err := p.FetchReviewThreadsByID(ctx(), ports.SCMPRRef{Repo: ports.SCMRepo{Provider: "github", Host: "github.com", Owner: "o", Name: "r", Repo: "o/r"}, Number: 1}, ids)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fake.callsTo(http.MethodPost, "/graphql"); got != 2 {
+		t.Fatalf("graphql calls = %d, want 2 batches", got)
+	}
+	if len(threads) != 2 || threads[0].ID != "PRRT_0" || !threads[0].Resolved || len(threads[0].Comments) != 1 || !threads[0].IsBot || threads[1].ID != "PRRT_100" || threads[1].Resolved {
+		t.Fatalf("threads = %#v", threads)
+	}
+}

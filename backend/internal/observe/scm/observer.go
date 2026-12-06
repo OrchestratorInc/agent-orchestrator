@@ -219,6 +219,11 @@ type ObserverCache struct {
 	// ReviewRefreshFailed marks PRs whose review-thread refresh failed; the
 	// next poll retries regardless of the normal review cadence/status rules.
 	ReviewRefreshFailed map[string]bool
+	// LastThreadRereadAt maps PR keys to when the observer last re-read the
+	// threads of a PR it stores unresolved threads for (see staleThreadReread).
+	LastThreadRereadAt map[string]time.Time
+	// threadRereadOrder tracks FIFO eviction order for LastThreadRereadAt.
+	threadRereadOrder []string
 	// LastPRFetchAt maps PR keys to the last time the PR was successfully fetched from the provider.
 	LastPRFetchAt map[string]time.Time
 	// lastPRFetchOrder tracks FIFO eviction order for LastPRFetchAt.
@@ -249,6 +254,7 @@ func newCache(maxEntries int) ObserverCache {
 		CommitChecksETag:    map[string]string{},
 		LastReviewPollAt:    map[string]time.Time{},
 		ReviewRefreshFailed: map[string]bool{},
+		LastThreadRereadAt:  map[string]time.Time{},
 		LastPRFetchAt:       map[string]time.Time{},
 		LastSyncCursor:      map[string]time.Time{},
 		max:                 maxEntries,
@@ -2203,13 +2209,17 @@ func (o *Observer) refreshReviews(ctx context.Context, subjects map[string]*subj
 			decision = obs.Review.Decision
 		}
 		updatedAtProvider := obs.PR.UpdatedAtProvider
-		if !forcedFor(forced, s.known) && !o.needsReviewRefresh(pkey, s.known, decision, hasObs, updatedAtProvider, now) {
+		reread := o.threadRereadDue(ctx, pkey, s.known.URL, now)
+		if !forcedFor(forced, s.known) && !reread && !o.needsReviewRefresh(pkey, s.known, decision, hasObs, updatedAtProvider, now) {
 			continue
 		}
 		// A rate-limited provider gets no calls until its cooldown ends, a forced
 		// refresh included; the regular poll fetches the threads afterwards.
 		if o.inRateLimitCooldown(now, s.repo.Provider) {
 			continue
+		}
+		if reread {
+			o.cacheSetTime(o.Cache.LastThreadRereadAt, &o.Cache.threadRereadOrder, pkey, now)
 		}
 		started := time.Now()
 		review, err := o.provider.FetchReviewThreads(ctx, ports.SCMPRRef{Repo: s.repo, Number: s.known.Number, URL: s.known.URL})
@@ -2241,6 +2251,9 @@ func (o *Observer) refreshReviews(ctx context.Context, subjects map[string]*subj
 		if review.Decision != "" && reviewDecisionPriority(domain.ReviewDecision(review.Decision)) >= reviewDecisionPriority(domain.ReviewDecision(obs.Review.Decision)) {
 			obs.Review.Decision = review.Decision
 		}
+		if reread && review.Partial {
+			review.Threads = append(review.Threads, o.resolvedOutsideWindow(ctx, s, review.Threads)...)
+		}
 		obs.Review.Reviews = review.Reviews
 		obs.Review.Threads = review.Threads
 		obs.Review.Partial = review.Partial
@@ -2254,6 +2267,93 @@ func (o *Observer) refreshReviews(ctx context.Context, subjects map[string]*subj
 		}
 		cacheDelete(o.Cache.ReviewRefreshFailed, &o.Cache.reviewFailedOrder, pkey)
 	}
+}
+
+// staleThreadReread is how often the observer re-reads the review threads of
+// an open PR it stores unresolved threads for. Resolving a thread changes
+// neither the PR's updatedAt nor its review decision, the signals
+// needsReviewRefresh watches, so without this a thread resolved on the
+// provider stays unresolved here, and keeps the PR out of Ready to merge and in
+// the agent's follow-ups. On a PR with more threads than one review read
+// covers, the stored threads outside it are re-read by id. A thread that is
+// outdated but unresolved still counts as open: the provider keeps it
+// unresolved, and it still blocks a merge that needs conversations resolved.
+const staleThreadReread = 15 * time.Minute
+
+// reviewThreadLister is the optional store capability the re-read needs.
+type reviewThreadLister interface {
+	ListPRReviewThreads(ctx context.Context, prURL string) ([]domain.PullRequestReviewThread, error)
+}
+
+// threadRereadDue reports a PR whose review threads are due a re-read: it has
+// stored unresolved threads and was not re-read in the last staleThreadReread.
+func (o *Observer) threadRereadDue(ctx context.Context, pkey, prURL string, now time.Time) bool {
+	if last, ok := o.Cache.LastThreadRereadAt[pkey]; ok && now.Sub(last) < staleThreadReread {
+		return false
+	}
+	lister, ok := o.store.(reviewThreadLister)
+	if !ok {
+		return false
+	}
+	threads, err := lister.ListPRReviewThreads(ctx, prURL)
+	if err != nil {
+		o.logger.Warn("scm observer: list stored review threads failed", "pr", prURL, "err", err)
+		return false
+	}
+	for _, th := range threads {
+		if !th.Resolved {
+			return true
+		}
+	}
+	// Nothing to re-read; look again after the interval.
+	o.cacheSetTime(o.Cache.LastThreadRereadAt, &o.Cache.threadRereadOrder, pkey, now)
+	return false
+}
+
+// resolvedOutsideWindow re-reads by id the stored unresolved threads a partial
+// review read did not reach, and returns those the provider now reports
+// resolved, so the merge write records them. One still unresolved changes
+// nothing and is left out, so a quiet PR's review hash stays put.
+func (o *Observer) resolvedOutsideWindow(ctx context.Context, s *subject, window []ports.SCMReviewThreadObservation) []ports.SCMReviewThreadObservation {
+	reader, ok := o.provider.(ports.SCMReviewThreadsByID)
+	lister, listOK := o.store.(reviewThreadLister)
+	if !ok || !listOK {
+		return nil
+	}
+	stored, err := lister.ListPRReviewThreads(ctx, s.known.URL)
+	if err != nil {
+		o.logger.Warn("scm observer: list stored review threads failed", "pr", s.known.URL, "err", err)
+		return nil
+	}
+	inWindow := make(map[string]bool, len(window))
+	for _, th := range window {
+		inWindow[th.ID] = true
+	}
+	var ids []string
+	for _, th := range stored {
+		if !th.Resolved && !inWindow[th.ThreadID] {
+			ids = append(ids, th.ThreadID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	started := time.Now()
+	threads, err := reader.FetchReviewThreadsByID(ctx, ports.SCMPRRef{Repo: s.repo, Number: s.known.Number, URL: s.known.URL}, ids)
+	o.logProviderRequest("fetch_review_threads_by_id", repoFullName(s.repo), started, err)
+	if err != nil {
+		if !errors.Is(err, ports.ErrSCMUnsupported) {
+			o.logger.Warn("scm observer: re-read stored review threads failed", "pr", s.known.URL, "err", err)
+		}
+		return nil
+	}
+	var resolved []ports.SCMReviewThreadObservation
+	for _, th := range threads {
+		if th.Resolved {
+			resolved = append(resolved, th)
+		}
+	}
+	return resolved
 }
 
 // reviewDecisionPriority returns a numeric priority for a review decision.
