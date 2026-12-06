@@ -3943,7 +3943,7 @@
 	"artifacts.share.pageFiles.skipped_one": "1 Datei, die diese Seite verwendet, wurde nicht mitgeteilt, daher fehlt sie auf der geteilten Seite.",
 	"artifacts.share.pageFiles.skipped_other": "{{count}} Dateien, die diese Seite verwendet, wurden nicht mitgeteilt, daher fehlen sie auf der geteilten Seite.",
 	"artifacts.share.pageFiles.unsupported": "Die Bilder dieser Seite wurden nicht mitgeteilt: Orchestrator Cloud kann sie noch nicht mit einer Seite teilen.",
-	"artifacts.share.pageFiles.unscanned": "Diese Seite ist größer als {{size}} MB, daher wurden die von ihr verwendeten Dateien weder gesucht noch mitgeteilt.",
+	"artifacts.share.pageFiles.unscanned": "Diese Seite ist größer als {{size}} MB, daher wurden die von ihr verwendeten Dateien weder gesucht noch in die Veröffentlichung aufgenommen.",
 	"artifacts.share.pageFiles.more_one": "und 1 weitere",
 	"artifacts.share.pageFiles.more_other": "und {{count}} weitere",
 	"artifacts.share.pageFiles.reason.video": "Videos werden nicht bereitgestellt",
