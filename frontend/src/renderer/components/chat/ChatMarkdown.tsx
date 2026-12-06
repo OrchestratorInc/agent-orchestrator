@@ -119,6 +119,8 @@ const MATH_SYNTAX = /\$|\\[([]/;
 const MATH_SVG = /^<svg[^>]*data-markdown="math(-display)?"[^>]*aria-label="([^"]*)"/;
 
 const InsideMarkdownLink = createContext(false);
+/** Inside a file chip, code takes the chip's surface and colour, not its own. */
+const InsideFileChip = createContext(false);
 /** Inside a link to an artifact: its name reads in the UI font, as everywhere else artifacts are named. */
 const InsideArtifactLink = createContext(false);
 const SafeOriginContent = createContext(false);
@@ -674,7 +676,12 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 		>
 			{chip && href ? <PullRequestChipContent href={href} repo={chip.repo} number={chip.number} /> : fileChip ? (
 				<FileChip path={filePath ?? openInFiles!}>
-					<InsideMarkdownLink.Provider value>{children}</InsideMarkdownLink.Provider>
+					{/* The image scope keeps a linked image to one action: opening the file. */}
+					<ChatImageLinkScope>
+						<InsideMarkdownLink.Provider value>
+							<InsideFileChip.Provider value>{children}</InsideFileChip.Provider>
+						</InsideMarkdownLink.Provider>
+					</ChatImageLinkScope>
 				</FileChip>
 			) : (
 				<>
@@ -875,6 +882,7 @@ function InlineCode({ children, className, node }: { children?: ReactNode; class
 	const { openSession, findDir } = useContext(OpenChatLink);
 	const safeOrigin = useContext(SafeOriginContent);
 	const insideLink = useContext(InsideMarkdownLink);
+	const insideFileChip = useContext(InsideFileChip);
 	const insideArtifactLink = useContext(InsideArtifactLink);
 	const text = typeof children === "string" ? children : undefined;
 	const file = useWorkspaceFile(text);
@@ -888,6 +896,8 @@ function InlineCode({ children, className, node }: { children?: ReactNode; class
 			{children}
 		</code>
 	);
+	// A file chip already draws the surface: its code is the name, in the chip's own colour.
+	if (insideFileChip) return <code {...positions} data-excerpt-kind="inline-code" className="font-mono text-inherit">{children}</code>;
 	if (insideLink) return code;
 	if (!file) {
 		if (!safeOrigin && openSession && text && /^[^\s/\\]+-\d+$/u.test(text)) return <InlineSessionReference id={text} node={node} fallback={code} />;

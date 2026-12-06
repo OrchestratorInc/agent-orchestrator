@@ -101,6 +101,21 @@ describe("ChatMarkdown", () => {
 		expect(onFileOpen).toHaveBeenCalledWith("src/app.ts");
 	});
 
+	it("draws inline code in a file chip on the chip's own surface", () => {
+		renderWithLinkHandler("See [`cart.ts`](src/cart.ts).", vi.fn(), ["src/cart.ts"], vi.fn());
+		const code = screen.getByRole("link", { name: "cart.ts" }).querySelector("code")!;
+		expect(code).toHaveTextContent("cart.ts");
+		expect(code.className).not.toMatch(/bg-surface|text-markdown-code/);
+	});
+
+	it("keeps a linked image in a file chip to one action", () => {
+		const { container } = renderWithLinkHandler("[**![preview](https://example.com/preview.png)**](src/app.ts)", vi.fn(), ["src/app.ts"], vi.fn());
+		const link = container.querySelector("a[data-chat-chip]");
+		expect(link).not.toBeNull();
+		// The image is not a second button inside the file's link.
+		expect(link!.querySelector("button")).toBeNull();
+	});
+
 	for (const streaming of [false, true]) {
 		it.each(["hello  \nneedle", "hello\\\nneedle", "hello  \n**needle**", "hello  \n\\\nneedle", "hello\nneedle", "😀  \nneedle", "```text\n  hello\n\n  needle\n```"])(`keeps find offsets across hard breaks (streaming=${streaming}): %s`, (source) => {
 			const { container } = render(<ChatMarkdown text={source} streaming={streaming} />);
