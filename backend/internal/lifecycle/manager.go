@@ -1106,7 +1106,7 @@ retryProjection:
 	// A Claude Stop is the same proof: recording a later turn end on an already
 	// idle row is what lets the ordering fence above reject that turn's
 	// late-arriving prompt.
-	turnEnd := s.Event == "post-agent" || s.Event == "stop" || s.Event == "stop-failure"
+	turnEnd := s.Event == "post-agent" || s.Event == "stop" || s.Event == "stop-failure" || s.Event == "continuation-stop"
 	completedIdleTurn := s.State == domain.ActivityIdle && turnEnd &&
 		s.LaunchID != "" && s.LaunchID == rec.Metadata.RuntimeLaunchID &&
 		s.AgentSessionID != "" && s.AgentSessionID == rec.Metadata.AgentSessionID &&
@@ -1329,7 +1329,7 @@ func cursorResolvedExecutionKey(s ports.ActivitySignal) (string, bool) {
 // session. Generic active/tool events remain insufficient to clear blocked.
 func isTurnBoundaryEvent(event string) bool {
 	return event == "user-prompt-submit" || event == "stop" || event == "stop-failure" || event == "interrupt" || event == "session-end" ||
-		event == "process-exited" || event == "chat.controller.stopped" || event == "permission-resolved" ||
+		event == "continuation-stop" || event == "process-exited" || event == "chat.controller.stopped" || event == "permission-resolved" ||
 		event == "liveness-probe"
 }
 
