@@ -4342,6 +4342,14 @@ func (s *Store) ApplyProviderTitle(
 
 	var applied bool
 	err = s.inTx(ctx, "apply provider title", func(q *gen.Queries) error {
+		if conversation.AppliedTitle == title {
+			if row, getErr := q.GetSession(ctx, session); getErr == nil && row.DisplayName == title {
+				// Re-announcing the unchanged title (for example on provider resume)
+				// must not bump sessions.updated_at and mark a read chat unread.
+				applied = true
+				return nil
+			}
+		}
 		rows, updateErr := q.ApplyConversationTitleToSession(ctx,
 			gen.ApplyConversationTitleToSessionParams{
 				DisplayName: title,

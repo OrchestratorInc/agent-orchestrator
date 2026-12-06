@@ -4156,9 +4156,10 @@ func (m *Manager) stopSourceRuntime(ctx context.Context, ref ports.FencedRuntime
 
 func (m *Manager) recordAgentExited(ctx context.Context, rec domain.SessionRecord) error {
 	signal := ports.ActivitySignal{
-		Valid:     true,
-		State:     domain.ActivityExited,
-		Timestamp: m.clock(),
+		Valid:             true,
+		State:             domain.ActivityExited,
+		Timestamp:         m.clock(),
+		PreserveUpdatedAt: true,
 	}
 	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
 		signal.Event = "chat.controller.stopped"
@@ -5281,9 +5282,10 @@ func (m *Manager) preserveFailedReconcileRelaunch(ctx context.Context, before do
 		}
 
 		signal := ports.ActivitySignal{
-			Valid:            true,
-			State:            domain.ActivityExited,
-			ExpectedRevision: &current.Revision,
+			Valid:             true,
+			State:             domain.ActivityExited,
+			ExpectedRevision:  &current.Revision,
+			PreserveUpdatedAt: true,
 		}
 		if domain.NormalizeSessionMode(current.Mode) == domain.SessionModeChat {
 			signal.ControllerGeneration = current.Metadata.ControllerGeneration
