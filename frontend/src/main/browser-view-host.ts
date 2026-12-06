@@ -213,9 +213,10 @@ export function createBrowserViewHost(
   const viewIdsBySessionId = new Map<string, string>();
   const rendererOwnersByViewId = new Map<string, Set<number>>();
   const tabsByWebContentsId = new Map<number, BrowserEntry>();
+  type BrowserZoomMode = "default" | "isolated" | "manual" | "disabled";
   const autoFitEntries = new Map<
     BrowserEntry,
-    { priorZoom: number; appliedZoom: number }
+    { priorZoom: number; priorZoomMode?: BrowserZoomMode; appliedZoom: number }
   >();
   const explicitViewportEntries = new WeakSet<BrowserEntry>();
   // Desktop-fit only applies to tabs a browser_run has driven; tabs the user
@@ -228,6 +229,13 @@ export function createBrowserViewHost(
   // read as a user zoom.
   const navigationZoomResetEntries = new WeakSet<BrowserEntry>();
   const pendingTemporaryPartitionClears = new Set<Promise<void>>();
+  const pendingReplDisposes = new Set<Promise<void>>();
+  const trackReplDispose = (pending: Promise<void>): Promise<void> => {
+    const tracked = pending.catch(() => undefined);
+    pendingReplDisposes.add(tracked);
+    void tracked.finally(() => pendingReplDisposes.delete(tracked));
+    return tracked;
+  };
 
   function restoreAutoDesktopFitForEntry(entry: BrowserEntry): void {
     navigationZoomResetEntries.delete(entry);
@@ -235,7 +243,18 @@ export function createBrowserViewHost(
     if (!rec) return;
     autoFitEntries.delete(entry);
     const wc = entry.view.webContents;
-    if (wc && !wc.isDestroyed?.() && typeof wc.setZoomFactor === "function") {
+    if (!wc || wc.isDestroyed?.()) return;
+    if (rec.priorZoomMode !== undefined && typeof wc.setZoomMode === "function") {
+      // Restore priorZoom while still isolated so we never write to Chromium's
+      // shared per-origin zoom map, then return to priorZoomMode so Chromium
+      // resumes the real per-origin zoom for whichever site is currently loaded.
+      if (typeof wc.setZoomFactor === "function") {
+        wc.setZoomFactor(rec.priorZoom);
+      }
+      wc.setZoomMode(rec.priorZoomMode);
+      return;
+    }
+    if (typeof wc.setZoomFactor === "function") {
       wc.setZoomFactor(rec.priorZoom);
     }
   }
@@ -276,7 +295,20 @@ export function createBrowserViewHost(
         typeof wc.getZoomFactor === "function" ? wc.getZoomFactor() : 1;
       const priorZoom =
         Number.isFinite(rawPrior) && rawPrior > 0 ? rawPrior : 1;
-      autoFitEntries.set(entry, { priorZoom, appliedZoom: targetZoom });
+      const priorZoomMode: BrowserZoomMode | undefined =
+        typeof wc.setZoomMode === "function"
+          ? typeof wc.getZoomMode === "function"
+            ? wc.getZoomMode()
+            : "default"
+          : undefined;
+      autoFitEntries.set(entry, {
+        priorZoom,
+        ...(priorZoomMode !== undefined ? { priorZoomMode } : {}),
+        appliedZoom: targetZoom,
+      });
+      if (priorZoomMode !== undefined && priorZoomMode !== "isolated") {
+        wc.setZoomMode!("isolated");
+      }
       wc.setZoomFactor(targetZoom);
     } else {
       const rawCurrent =
@@ -3047,8 +3079,15 @@ export function createBrowserViewHost(
     if (!session) return;
     if (session.agentIdleTimer) clearTimeout(session.agentIdleTimer);
     session.agentIdleTimer = undefined;
+    // Synchronously mark any REPL session disposed and start worker/download teardown
+    // before removing the browser session so an in-flight run cannot open orphan tabs.
+    void trackReplDispose(replSessions.dispose(session.sessionId));
     // Every teardown path below, including a window that already closed.
-    for (const entry of session.tabs.values()) clearSiteChallenge(entry);
+    for (const entry of session.tabs.values()) {
+      clearSiteChallenge(entry);
+      navigationZoomResetEntries.delete(entry);
+      autoFitEntries.delete(entry);
+    }
 		const live = session.live;
 		live?.sink.error("BROWSER_SESSION_CLOSED", "The desktop browser session was closed");
 		session.live = undefined;
@@ -4071,6 +4110,9 @@ export function createBrowserViewHost(
           await options.browserHistoryStore.drain();
         while (pendingTemporaryPartitionClears.size > 0) {
           await Promise.all([...pendingTemporaryPartitionClears]);
+        }
+        while (pendingReplDisposes.size > 0) {
+          await Promise.all([...pendingReplDisposes]);
         }
         await options.agentBrowserRuntime?.dispose();
       })();

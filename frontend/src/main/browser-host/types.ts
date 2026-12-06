@@ -265,7 +265,9 @@ export type BrowserWebContents = Pick<
     | "setCertificateVerifyProc"
     | "webRequest"
   >;
-} & Partial<Pick<WebContents, "off" | "removeListener" | "setZoomFactor">>;
+} & Partial<
+  Pick<WebContents, "off" | "removeListener" | "setZoomFactor" | "getZoomMode" | "setZoomMode">
+>;
 
 export type BrowserElectronSession = NonNullable<BrowserWebContents["session"]>;
 

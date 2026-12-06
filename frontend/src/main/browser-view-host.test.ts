@@ -10882,4 +10882,63 @@ describe("browser view host REPL runner (action: run)", () => {
 			await host.dispose();
 		}
 	});
+
+	it.runIf(hasBrowserEngine)("isolates desktop-fit zoom mode per WebContents and disposes REPL session on destroy(viewId)", async () => {
+		const { host, handlers, eventHandlers, views } = setupReplHost();
+		const fakeEvent = { sender: { id: 1, getZoomFactor: () => 1, send: vi.fn() } };
+		try {
+			const ensured = (await handlers.get("browser:ensure")!(fakeEvent, "repl-group1")) as {
+				viewId: string;
+			};
+			eventHandlers.get("browser:setBounds")!(fakeEvent, {
+				viewId: ensured.viewId,
+				revision: 1,
+				rect: { x: 0, y: 0, width: 500, height: 600 },
+				visible: true,
+			});
+			const view = views[0]!;
+			let zoomMode: "default" | "isolated" | "manual" | "disabled" = "default";
+			const zoomModeCalls: Array<{ mode: string; zoomAtCall: number }> = [];
+			const wc = view.webContents as unknown as {
+				getZoomFactor: () => number;
+				getZoomMode?: () => "default" | "isolated" | "manual" | "disabled";
+				setZoomMode?: (mode: "default" | "isolated" | "manual" | "disabled") => void;
+			};
+			wc.getZoomMode = () => zoomMode;
+			wc.setZoomMode = (mode) => {
+				zoomModeCalls.push({ mode, zoomAtCall: wc.getZoomFactor() });
+				zoomMode = mode;
+			};
+
+			const r1 = (await host.execute("repl-group1", "run", {
+				code: "const leakSentinel = 42; console.log(leakSentinel);",
+			})) as { ok: boolean; output: string };
+			expect(r1.ok).toBe(true);
+			expect(r1.output).toBe("42");
+			// Desktop-fit switched to isolated BEFORE changing zoom factor (zoomAtCall was still 1).
+			expect(zoomMode).toBe("isolated");
+			expect(zoomModeCalls[0]).toEqual({ mode: "isolated", zoomAtCall: 1 });
+			expect(wc.getZoomFactor()).toBeCloseTo(500 / 1280, 5);
+
+			// Widening >= 960 restores zoom factor to 1 while still isolated, then restores default mode.
+			eventHandlers.get("browser:setBounds")!(fakeEvent, {
+				viewId: ensured.viewId,
+				revision: 2,
+				rect: { x: 0, y: 0, width: 1024, height: 600 },
+				visible: true,
+			});
+			expect(zoomMode).toBe("default");
+			expect(zoomModeCalls.at(-1)).toEqual({ mode: "default", zoomAtCall: 1 });
+
+			// Closing the panel via destroy(viewId) must dispose the REPL session so a later run starts fresh.
+			host.destroy(ensured.viewId);
+			const r2 = (await host.execute("repl-group1", "run", {
+				code: "console.log(typeof leakSentinel);",
+			})) as { ok: boolean; output: string };
+			expect(r2.ok).toBe(true);
+			expect(r2.output).toBe("undefined");
+		} finally {
+			await host.dispose();
+		}
+	});
 });

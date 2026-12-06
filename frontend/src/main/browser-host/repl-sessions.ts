@@ -1405,6 +1405,9 @@ export function createReplSessionManager(
         return out;
       },
       createTarget: async (url) => {
+        if (managed.disposed) {
+          throw browserError("BROWSER_SESSION_CLOSED", "The desktop browser session was closed");
+        }
         const liveSession = currentSession();
         const base = agentBrowserTargets(liveSession);
         liveSession.agentOpeningTab = true;
@@ -1425,6 +1428,9 @@ export function createReplSessionManager(
         }
       },
       activateTarget: async (targetId) => {
+        if (managed.disposed) {
+          throw browserError("BROWSER_SESSION_CLOSED", "The desktop browser session was closed");
+        }
         const liveSession = currentSession();
         const base = agentBrowserTargets(liveSession);
         await base.activateTarget(targetId);
@@ -1437,6 +1443,9 @@ export function createReplSessionManager(
         }
       },
       attachTab: async (targetId) => {
+        if (managed.disposed) {
+          throw browserError("BROWSER_SESSION_CLOSED", "The desktop browser session was closed");
+        }
         const liveSession = currentSession();
         const entry = liveSession.tabs.get(targetId);
         if (!entry || entry.agentTab !== undefined) {

@@ -1086,19 +1086,52 @@ async function run(): Promise<void> {
 				refitWidth >= 1270 && refitWidth <= 1290,
 				`Expected ~1280px desktop-fit innerWidth after the next run on narrow panel, got ${refitWidth}`,
 			);
+			const fittedWc = activeWebContents();
+			assert.equal(fittedWc.getZoomMode(), "isolated", "Desktop-fit must isolate zoom per WebContents");
+			// A sibling tab on the exact same origin + partition must keep zoom 1.0 (no same-site zoom leak).
+			const sameOriginSibling = new WebContentsView({
+				webPreferences: { session: fittedWc.session, contextIsolation: true, sandbox: true },
+			});
+			try {
+				await sameOriginSibling.webContents.loadURL(`http://127.0.0.1:${address.port}/destination`);
+				assert.equal(
+					sameOriginSibling.webContents.getZoomFactor(),
+					1,
+					"Same-origin sibling tab in the same partition must not inherit desktop-fit zoom",
+				);
+				// Navigating the fitted tab A -> B (127.0.0.1 -> localhost) then widening must not leave A stuck at ~0.39.
+				const fitNavB = (await liveHost.execute(fitSession, "run", {
+					code: `await page.goto(${JSON.stringify(`http://localhost:${address.port}/destination`)});`,
+				})) as { ok: boolean; error?: unknown };
+				assert.equal(fitNavB.ok, true, `Auto-fit nav A->B failed: ${JSON.stringify(fitNavB.error)}`);
+				assert.equal(
+					sameOriginSibling.webContents.getZoomFactor(),
+					1,
+					"Same-origin sibling tab must remain at 1.0 after fitted tab navigates A->B",
+				);
 
-			windowContentBounds = { x: 0, y: 0, width: 1024, height: 700 };
-			window.setContentSize(1024, 700);
-			setBounds(
-				{ sender: shellWebContents },
-				{
-					viewId: fitViewId,
-					revision: 2,
-					rect: { x: 0, y: 0, width: 1024, height: 700 },
-					visible: true,
-				},
-			);
-			assert.equal(activeWebContents().getZoomFactor(), 1);
+				windowContentBounds = { x: 0, y: 0, width: 1024, height: 700 };
+				window.setContentSize(1024, 700);
+				setBounds(
+					{ sender: shellWebContents },
+					{
+						viewId: fitViewId,
+						revision: 2,
+						rect: { x: 0, y: 0, width: 1024, height: 700 },
+						visible: true,
+					},
+				);
+				assert.equal(fittedWc.getZoomMode(), "default", "Restoring desktop-fit must restore default zoom mode");
+				assert.equal(fittedWc.getZoomFactor(), 1);
+				await fittedWc.loadURL(fitURL);
+				assert.equal(
+					fittedWc.getZoomFactor(),
+					1,
+					"Origin A must not remain stuck at desktop-fit zoom after restoring on origin B",
+				);
+			} finally {
+				sameOriginSibling.webContents.close();
+			}
 			let widenedWidth = 0;
 			const widenDeadline = Date.now() + 1_000;
 			for (;;) {
