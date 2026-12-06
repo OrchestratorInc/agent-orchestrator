@@ -44,6 +44,9 @@ var (
 	// ErrTurnNotQueued reports a selected source that has already dispatched,
 	// settled, or been claimed by another promotion.
 	ErrTurnNotQueued = errors.New("turn is not queued")
+	// ErrTurnNotNextQueued refuses to send a queued turn now while an earlier one
+	// still waits: starting the queue sends the earliest first.
+	ErrTurnNotNextQueued = errors.New("an earlier queued turn goes first")
 	// ErrPromotionUncertain prevents automatic redelivery after the provider may
 	// have accepted guidance but AO could not durably record the result.
 	ErrPromotionUncertain = errors.New("queued turn promotion delivery is uncertain")
@@ -267,6 +270,7 @@ func (c *Controller) steerer() (ports.ChatSteerer, bool) {
 
 // PromoteQueuedTurn reserves a durable queue item, asks the provider to absorb
 // it, then records the destination and retires the source as one store operation.
+// With no turn running it sends the item as the next turn instead.
 func (c *Controller) PromoteQueuedTurn(
 	ctx context.Context,
 	turnID string,
@@ -292,6 +296,9 @@ func (c *Controller) PromoteQueuedTurn(
 		return PromoteQueuedTurnResult{}, errors.Errorf("%w: %s", ErrTurnNotQueued, turnID)
 	}
 
+	if !c.busy() {
+		return c.startQueueLocked(ctx, turnID)
+	}
 	target, ok := c.awaitAcknowledgedTurn(ctx)
 	if !ok {
 		return PromoteQueuedTurnResult{}, ErrNoActiveTurn
@@ -377,6 +384,45 @@ func (c *Controller) PromoteQueuedTurn(
 	return PromoteQueuedTurnResult{
 		SourceTurnID: turnID, ProviderTurnID: landed, ActivityID: activityID,
 	}, nil
+}
+
+// startQueueLocked sends the next queued turn when no turn is running, so there
+// is nothing to steer into. The queue then waits only because nothing started it:
+// a failed turn holds it, or nothing has been sent since. It starts the queue the
+// way sending a new message would, by releasing that hold and draining.
+func (c *Controller) startQueueLocked(ctx context.Context, turnID string) (PromoteQueuedTurnResult, error) {
+	next, err := c.store.NextQueuedTurn(ctx, c.conversation.ID)
+	if errors.Is(err, domain.ErrNoQueuedTurn) {
+		return PromoteQueuedTurnResult{}, errors.Errorf("%w: %s", ErrTurnNotQueued, turnID)
+	}
+	if err != nil {
+		return PromoteQueuedTurnResult{}, err
+	}
+	if next.TurnID != turnID {
+		return PromoteQueuedTurnResult{}, errors.Errorf("%w: %s", ErrTurnNotNextQueued, turnID)
+	}
+	if next.Origin != domain.MessageOriginHuman && !next.AuthoredByUser {
+		return PromoteQueuedTurnResult{}, errors.Errorf("%w: %s", ErrTurnNotQueued, turnID)
+	}
+	if err := releaseHeldQueue(ctx, c.store, c.conversation.ID); err != nil {
+		return PromoteQueuedTurnResult{}, errors.Errorf("release held queue: %w", err)
+	}
+	if err := c.drainLocked(ctx, true); err != nil {
+		return PromoteQueuedTurnResult{}, err
+	}
+	sent, err := c.store.TurnByID(ctx, turnID)
+	if err != nil {
+		return PromoteQueuedTurnResult{}, err
+	}
+	switch sent.State {
+	case domain.TurnStateQueued:
+		return PromoteQueuedTurnResult{}, ErrNoActiveTurn
+	case domain.TurnStateFailed, domain.TurnStateCancelled:
+		// The drain settled this message instead of sending it, for example
+		// because its excerpt went stale, and may have sent the next one.
+		return PromoteQueuedTurnResult{}, errors.Errorf("%w: %s %s", ErrTurnNotQueued, turnID, sent.State)
+	}
+	return PromoteQueuedTurnResult{SourceTurnID: turnID, ProviderTurnID: sent.ProviderTurnID}, nil
 }
 
 type durableSteerRefusal struct {
