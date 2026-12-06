@@ -353,7 +353,7 @@ export default function CloudAgentScreen() {
 					secretValue = await exchangeClaudeCode(login, code, loginDeps);
 				} else if (agent === "agy") {
 					const clientSecret = agyClientSecret();
-					if (!clientSecret) throw new AoError("AGY_SIGNIN_UNAVAILABLE", "This build can't sign in with Google. Connect AGY from Orchestrator on your computer.");
+					if (!clientSecret) throw new AoError("AGY_SIGNIN_UNAVAILABLE", "AGY sign-in isn't available in this build.");
 					const login = await startAgyLogin(loginDeps, agyLoopbackRedirect(session.port));
 					stillWanted();
 					const code = await (session as BrowserSignIn<AgyLogin>).run(login, { onReturnWithoutCallback: offerCode(login.authorizeUrl) });
@@ -393,7 +393,7 @@ export default function CloudAgentScreen() {
 			setFlow({ kind: "choose" });
 			setBusy(false);
 			haptics.error();
-			setError(`This phone can't finish ${provider} sign-in. Connect ${label} from Orchestrator on your computer.`);
+			setError(`${provider} sign-in couldn't start on this phone. Try again.`);
 			return;
 		}
 		if (agent === "claude-code") {
@@ -618,16 +618,17 @@ export default function CloudAgentScreen() {
 	} else {
 		const described = describeState(state);
 		const connected = state !== null && state !== "none";
-		// An agent the phone can't connect itself: its desktop credential serves
-		// the phone too, so a missing or stopped one is connected there.
-		const connectOnDesktop = methods.length > 0
+		// Only agy can have no way to connect: a build without its Google client
+		// secret. The desktop's release builds have none either, so the page says
+		// sign-in isn't available, as the desktop does, instead of pointing there.
+		const noSignIn = methods.length > 0
 			? undefined
 			: state === "invalid"
-				? `The saved credential stopped working. Connect ${label} again from Orchestrator on your computer.`
-				: !connected ? `Connect ${label} from Orchestrator on your computer. Cloud sessions here can run it once it's connected.` : undefined;
+				? `The saved credential stopped working, and ${label} sign-in isn't available in this build.`
+				: !connected ? `${label} sign-in isn't available in this build.` : undefined;
 		form = (
 			<SettingsForm testID="cloud-agent-form">
-				<SettingsSection footer={error ?? connectOnDesktop ?? described.note}>
+				<SettingsSection footer={error ?? noSignIn ?? described.note}>
 					<SettingsValueRow icon="status" label="Status" value={described.value} tone={described.tone} testID="cloud-agent-status" />
 					{connected && how ? <SettingsValueRow icon="credential" label="Credential" value={how} testID="cloud-agent-credential" /> : null}
 				</SettingsSection>

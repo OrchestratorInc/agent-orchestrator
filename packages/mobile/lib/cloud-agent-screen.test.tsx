@@ -220,18 +220,19 @@ describe("Cloud coding agent: AGY", () => {
 		const signIn = row(tree, "cloud-agent-method-agy-login");
 		expect(signIn.props.disabled).toBe(false);
 		expect(signIn.props.loading).toBe(false);
-		expect(row(tree, "cloud-agent-status").parent?.props.footer).toBe("This phone can't finish Google sign-in. Connect AGY from Orchestrator on your computer.");
+		expect(row(tree, "cloud-agent-status").parent?.props.footer).toBe("Google sign-in couldn't start on this phone. Try again.");
 	});
 
 	// A saved Google sign-in stopped working, on a build that can't sign in
-	// again: nothing below to connect with, so the page points to the desktop.
-	it("sends an AGY sign-in that stopped working to the desktop when this build can't sign in", async () => {
+	// again: nothing below to connect with, so the page says so, as the
+	// desktop does (its release builds can't sign in either).
+	it("says an AGY sign-in that stopped working can't be renewed in a build without Google sign-in", async () => {
 		const invalid = { id: "c1", provider: "agy", label: "default", config: { credentialType: "google_oauth" }, validationState: "invalid", createdAt: "", updatedAt: "" };
 		fixtures.connections = [invalid];
 		vi.stubEnv("EXPO_PUBLIC_AO_AGY_OAUTH_CLIENT_SECRET", "");
 		await act(async () => { tree = create(<CloudAgentScreen />); });
 		expect(row(tree, "cloud-agent-status").props.value).toBe("Sign in again");
-		expect(row(tree, "cloud-agent-status").parent?.props.footer).toBe("The saved credential stopped working. Connect AGY again from Orchestrator on your computer.");
+		expect(row(tree, "cloud-agent-status").parent?.props.footer).toBe("The saved credential stopped working, and AGY sign-in isn't available in this build.");
 		act(() => tree.unmount());
 
 		// A build that can sign in keeps the usual note, with the way to connect below it.
@@ -241,11 +242,11 @@ describe("Cloud coding agent: AGY", () => {
 		expect(row(tree, "cloud-agent-method-agy-login").props.label).toBe("Sign in with Google");
 	});
 
-	it("sends a build without agy's Google client to the desktop", async () => {
+	it("says AGY sign-in isn't available in a build without agy's Google client, as the desktop does", async () => {
 		vi.stubEnv("EXPO_PUBLIC_AO_AGY_OAUTH_CLIENT_SECRET", "");
 		await act(async () => { tree = create(<CloudAgentScreen />); });
 		expect(tree.root.findAll((node) => String(node.props.testID ?? "").startsWith("cloud-agent-method-"))).toEqual([]);
 		const status = row(tree, "cloud-agent-status");
-		expect(status.parent?.props.footer).toBe("Connect AGY from Orchestrator on your computer. Cloud sessions here can run it once it's connected.");
+		expect(status.parent?.props.footer).toBe("AGY sign-in isn't available in this build.");
 	});
 });

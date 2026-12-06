@@ -32,8 +32,8 @@ export type CloudCredentialMethod = {
 };
 
 /**
- * The ways the phone connects each agent. An agent with none here is connected
- * from the desktop; its credential then serves the phone too.
+ * The ways the phone connects each agent. A credential saved from the desktop
+ * serves the phone too.
  */
 export const CLOUD_CREDENTIAL_METHODS: Readonly<Partial<Record<CloudAgent, readonly CloudCredentialMethod[]>>> = {
 	"claude-code": [
@@ -64,7 +64,7 @@ export const CLOUD_CREDENTIAL_METHODS: Readonly<Partial<Record<CloudAgent, reado
  * Google's token exchange needs agy's client secret, which is not in this
  * repository: a build gets it as EXPO_PUBLIC_AO_AGY_OAUTH_CLIENT_SECRET, as
  * the desktop reads AO_AGY_OAUTH_CLIENT_SECRET. Without it the phone offers no
- * Google sign-in, and agy is connected from the desktop.
+ * Google sign-in and says it isn't available, as the desktop does.
  */
 export function agyClientSecret(): string | undefined {
 	return process.env.EXPO_PUBLIC_AO_AGY_OAUTH_CLIENT_SECRET?.trim() || undefined;
