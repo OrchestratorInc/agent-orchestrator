@@ -1005,6 +1005,13 @@ func (c *conversation) processUpdateFrom(params acpsdk.SessionNotification, even
 		c.noteLaunchTurn(tool, turnID)
 		c.observeJournalLaunch(tool)
 	case update.Plan != nil:
+		if cycle == nil {
+			// A plan after the reply is the turn's latest item, so the reply is
+			// no longer what the turn ended on.
+			c.mu.Lock()
+			c.lastMessage = ""
+			c.mu.Unlock()
+		}
 		plan := normalizePlan(update.Plan.Entries)
 		plan.SpansTurns = c.plansSpanTurns
 		emit(ports.ChatEvent{Kind: ports.ChatEventPlanUpdated, ProviderTurnID: turnID, Plan: plan})

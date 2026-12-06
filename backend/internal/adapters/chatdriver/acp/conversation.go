@@ -248,7 +248,7 @@ type conversation struct {
 	openUnnamedMessage string
 	openUnnamedThought string
 	// lastMessage is the turn's latest top-level assistant message, cleared
-	// when a tool call, reasoning or another item comes after it.
+	// when a tool call, reasoning, a plan or another item comes after it.
 	lastMessage string
 	// turnCtx is the running turn's context. A SteerPrompt steer runs its prompt
 	// under it, so cancelling the turn reaches every prompt in it.

@@ -211,7 +211,7 @@ type Config struct {
 	// normally on a notice the agent streamed as reply text instead of
 	// reporting an error, such as a network or billing notice. message is the
 	// turn's last top-level assistant message, or "" when something else (a
-	// tool call or reasoning) came after it. A nil result keeps the turn
+	// tool call, reasoning or a plan) came after it. A nil result keeps the turn
 	// completed.
 	FinalMessageFailure func(message string) error
 	// PromptErrorFailure lets a provider binding restate a session/prompt the

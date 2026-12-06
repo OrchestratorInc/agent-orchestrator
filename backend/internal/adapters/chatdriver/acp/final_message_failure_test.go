@@ -23,6 +23,9 @@ func TestFinalMessageFailureReadsTheTurnsLastMessage(t *testing.T) {
 		return acpsdk.StartToolCall(acpsdk.ToolCallId(id), "read file",
 			acpsdk.WithStartKind(acpsdk.ToolKindRead), acpsdk.WithStartStatus(acpsdk.ToolCallStatusCompleted))
 	}
+	plan := func() acpsdk.SessionUpdate {
+		return acpsdk.UpdatePlan(acpsdk.PlanEntry{Content: "step", Priority: acpsdk.PlanEntryPriorityMedium, Status: acpsdk.PlanEntryStatusPending})
+	}
 	named := func(id, text string) acpsdk.SessionUpdate {
 		update := acpsdk.UpdateAgentMessageText(text)
 		update.AgentMessageChunk.MessageId = acpsdk.Ptr(id)
@@ -62,6 +65,16 @@ func TestFinalMessageFailureReadsTheTurnsLastMessage(t *testing.T) {
 		{
 			name:    "named message last",
 			updates: []acpsdk.SessionUpdate{tool("call-1"), named("m1", "\nNOTICE\n")},
+			want:    "\nNOTICE\n",
+			failed:  true,
+		},
+		{
+			name:    "plan last",
+			updates: []acpsdk.SessionUpdate{acpsdk.UpdateAgentMessageText("\nNOTICE\n"), plan()},
+		},
+		{
+			name:    "notice after a plan",
+			updates: []acpsdk.SessionUpdate{plan(), acpsdk.UpdateAgentMessageText("\nNOTICE\n")},
 			want:    "\nNOTICE\n",
 			failed:  true,
 		},
