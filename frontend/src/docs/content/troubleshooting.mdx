@@ -58,7 +58,7 @@ busctl --user get-property org.freedesktop.portal.Desktop /org/freedesktop/porta
 
 `package 'rtkit' was not found` and `x 0` confirm it.
 
-On Omarchy, the simplest fix is to update to 4.6.0 or later with `omarchy-update`. It installs rtkit and repairs your running session. The steps below are for other distributions, and for Omarchy users who cannot update yet.
+On Omarchy, the simplest fix is to update to 4.6.0 or later with `omarchy-update`. It installs rtkit and repairs your running session. The steps below are for other distributions, for Omarchy users who cannot update yet, and for anyone whose check still shows `0` after updating.
 
 Fix it in this order. Installing rtkit before raising the limits makes the kills more frequent, because rtkit can then give realtime priority to processes that still hold a limit of 0. These steps repair only your own processes, so if other users are logged in to this machine, have them log out first.
 
