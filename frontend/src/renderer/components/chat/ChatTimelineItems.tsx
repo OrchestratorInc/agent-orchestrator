@@ -4530,9 +4530,8 @@ export function ApprovalCard({
 			}}
 		>
 			<div className="flex flex-col">
-				<p className="whitespace-pre-wrap text-sm leading-[1.4] text-foreground/90">
-					{detail?.reason ?? approvalPrompt(subjectKind)}
-				</p>
+				{/* Markdown like the reply, so its code, paths and links read as they do there. */}
+				<ChatMarkdown text={detail?.reason ?? approvalPrompt(subjectKind)} className="text-sm leading-[1.4] text-foreground/90" />
 
 				<div className={cn(CHAT_BOX_CLASS, "mt-2 mb-0")}>
 					<ChatBoxHeader label="Command" copyText={detail?.rawCommand ?? command} copyLabel="Copy command" />
