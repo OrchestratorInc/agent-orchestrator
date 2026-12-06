@@ -13,12 +13,15 @@ export const cloudBrowserProfileQueryKey = ["cloud", "browser-profile"] as const
  */
 export function useCloudBrowserProfile() {
 	const { status } = useCloudSession();
-	const { client, ready } = useCloudCp();
+	const { client, ready, baseUrl, userId } = useCloudCp();
 	const offering = useCloudOffering();
 	const orgId = offering.org?.id ?? "";
 	const available = ready && status === "authenticated" && orgId !== "" && offering.browserProfiles;
 	const queryClient = useQueryClient();
-	const key = [...cloudBrowserProfileQueryKey, orgId];
+	// The profile is the caller's own: per control plane and signed-in person,
+	// so another account in the same org never reads this one's (or its stale
+	// "nothing saved" and the wipe it hides).
+	const key = [...cloudBrowserProfileQueryKey, baseUrl.replace(/\/+$/, ""), userId, orgId];
 	const profile = useQuery<CloudCpBrowserProfileStatus>({
 		queryKey: key,
 		enabled: available,

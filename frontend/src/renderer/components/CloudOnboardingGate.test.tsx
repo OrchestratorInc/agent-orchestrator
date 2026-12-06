@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { cloudChatEventsKey, cloudChatHistoryKey } from "../lib/cloud-chat-history";
+import { cloudBrowserProfileQueryKey } from "../hooks/useCloudBrowserProfile";
 import { CloudOnboardingGate } from "./CloudOnboardingGate";
 
 const state = vi.hoisted(() => ({ status: "authenticated" as "authenticated" | "unauthenticated" | "loading" }));
@@ -33,5 +34,16 @@ describe("CloudOnboardingGate", () => {
 		expect(queryClient.getQueryData(cloudChatEventsKey("org-1", "session-1"))).toBeUndefined();
 		expect(queryClient.getQueryData(cloudChatHistoryKey("org-1", "session-1"))).toBeUndefined();
 		expect(queryClient.getQueryData(stepsKey)).toBeUndefined();
+	});
+
+	it("drops the signed-in person's saved browser sign-ins status on sign-out", () => {
+		const queryClient = new QueryClient();
+		const key = [...cloudBrowserProfileQueryKey, "https://cp.test", "user-a", "org-1"];
+		queryClient.setQueryData(key, { saved: true, updatedAt: "2026-12-01T10:00:00Z" });
+		const view = render(<QueryClientProvider client={queryClient}><CloudOnboardingGate /></QueryClientProvider>);
+		expect(queryClient.getQueryData(key)).toBeDefined();
+		state.status = "unauthenticated";
+		view.rerender(<QueryClientProvider client={queryClient}><CloudOnboardingGate /></QueryClientProvider>);
+		expect(queryClient.getQueryData(key)).toBeUndefined();
 	});
 });
