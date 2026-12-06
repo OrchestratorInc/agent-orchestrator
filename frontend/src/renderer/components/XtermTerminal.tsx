@@ -38,6 +38,7 @@ import { TERMINAL_FONT_SIZE_DEFAULT } from "../lib/design-tokens";
 import { isWebLink, openLinkInSystemBrowser } from "../lib/external-link-policy";
 import { findSessionLinks } from "../lib/session-links";
 import { droppedPathsText } from "../lib/terminal-drop";
+import { terminalUrlRegex } from "../lib/terminal-web-link";
 import {
 	forcesTerminalSelection,
 	isForwardableMouseReport,
@@ -62,6 +63,7 @@ import {
 import { buildTerminalThemes } from "../lib/terminal-themes";
 import { leaseWebglRenderer, type WebglLease } from "../lib/terminal-webgl-pool";
 import { useUiStore, type Theme, type ThemeStyle } from "../stores/ui-store";
+import { applyNewDesktopUi, newDesktopUiEnabled } from "../lib/new-desktop-ui";
 import { TerminalSearch } from "./TerminalSearch";
 import { useLinkPreview } from "../hooks/useLinkPreview";
 import { LinkPreviewHoverCard } from "./LinkPreviewCard";
@@ -557,6 +559,8 @@ export function XtermTerminal(props: XtermTerminalProps) {
 	const { t } = useTranslation();
 	const themeStyle = useUiStore((state) => state.themeStyle);
 	const windowTranslucency = useUiStore((state) => state.windowTranslucency);
+	// Interface v2 sets the terminal plate (the centre panel's colour in opaque dark).
+	const newDesktopUi = useUiStore(newDesktopUiEnabled);
 	const macPlatform = isMacPlatform();
 	const translucent = macPlatform && windowTranslucency;
 	const shellRef = useRef<HTMLDivElement | null>(null);
@@ -778,6 +782,7 @@ export function XtermTerminal(props: XtermTerminalProps) {
 		// A theme preview owns data-style-theme while it lasts: re-applying the
 		// saved theme here would end it, so the palette is rebuilt once it ends.
 		applyDocumentTheme(props.theme);
+		applyNewDesktopUi(newDesktopUi);
 		const previewing = isThemeStylePreviewActive();
 		if (!previewing) applyDocumentThemeStyle(themeStyle);
 		const syncPalette = () => {
@@ -792,13 +797,14 @@ export function XtermTerminal(props: XtermTerminalProps) {
 			colorSchemeReporterRef.current?.(props.theme, themeStyle);
 		}
 		return previewing ? onThemeStylePreviewEnd(syncPalette) : undefined;
-	}, [props.theme, themeStyle, translucent]);
+	}, [props.theme, themeStyle, translucent, newDesktopUi]);
 
 	useEffect(() => {
 		if (!termRef.current || !props.supportsCursorColorScheme) return;
 		announcedCursorSchemeRef.current = null;
 		notifyCursorSchemeRef.current(props.theme, true, true);
-	}, [props.theme, props.supportsCursorColorScheme]);
+		// Interface v2 changes the plate, so Cursor hears the new background too.
+	}, [props.theme, props.supportsCursorColorScheme, newDesktopUi]);
 
 	useEffect(() => {
 		const term = termRef.current;
@@ -941,7 +947,7 @@ export function XtermTerminal(props: XtermTerminalProps) {
 		// passed to it (main.ts setWindowOpenHandler), so the default handlers'
 		// empty open is dropped and clicks silently no-op. Pass the matched URL to
 		// window.open directly so the main process routes it to shell.openExternal.
-		term.loadAddon(new WebLinksAddon(activateLink, { hover: trackHover, leave: clearHover }));
+		term.loadAddon(new WebLinksAddon(activateLink, { hover: trackHover, leave: clearHover, urlRegex: terminalUrlRegex }));
 		term.registerLinkProvider(
 			sessionLinkProvider(term, activateLink, {
 				hover: () => {
@@ -2355,7 +2361,7 @@ export function XtermTerminal(props: XtermTerminalProps) {
 							className="absolute left-1/2 top-3 z-10 flex w-max max-w-[min(36rem,calc(100%-1.5rem))] -translate-x-1/2 items-start gap-2 rounded-md border border-(--color-border-overlay) bg-[var(--color-bg-import-modal)] py-1.5 pl-3 pr-1.5 text-xs text-[var(--color-text-import-title)] shadow-[var(--shadow-import-modal)]"
 							role="alert"
 						>
-							<TriangleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-error" />
+							<TriangleAlert aria-hidden="true" className="mt-px size-3.5 shrink-0 text-error" />
 							<ul className="min-w-0 space-y-0.5">
 								{dropNotice.failures.map((failure, index) => (
 									<li key={`${failure.name}-${index}`} className="break-words">

@@ -23,7 +23,7 @@ vi.mock("@expo/ui", async () => {
 vi.mock("@expo/ui/swift-ui", async () => {
 	const React = await import("react");
 	const host = (name: string) => ({ children, ...props }: { children?: React.ReactNode }) => React.createElement(name, props, children);
-	return Object.fromEntries(["Button", "HStack", "Image", "Label", "LabeledContent", "Picker", "ProgressView", "Spacer", "Text", "Toggle", "VStack"].map((name) => [name, host(name)]));
+	return Object.fromEntries(["Button", "HStack", "Image", "Label", "LabeledContent", "Picker", "ProgressView", "RNHostView", "Spacer", "Text", "Toggle", "VStack"].map((name) => [name, host(name)]));
 });
 vi.mock("@expo/ui/swift-ui/modifiers", () => {
 	const modifier = (type: string) => (...args: unknown[]) => ({ $type: type, args });
@@ -32,7 +32,7 @@ vi.mock("@expo/ui/swift-ui/modifiers", () => {
 	);
 });
 
-import { SettingsButtonRow, SettingsChoiceSection, SettingsForm, SettingsLinkRow, SettingsPickerRow, SettingsSection, SettingsStatusRow, SettingsToggleRow, SettingsValueRow } from "./SettingsForm";
+import { SettingsAccountRow, SettingsButtonRow, SettingsChoiceSection, SettingsForm, SettingsLinkRow, SettingsPickerRow, SettingsSection, SettingsStatusRow, SettingsToggleRow, SettingsValueRow } from "./SettingsForm";
 
 let renderers: ReactTestRenderer[] = [];
 
@@ -123,6 +123,30 @@ describe("the iOS settings form", () => {
 		const root = render(<SettingsValueRow icon="account" label="Signed in as" value="me@example.com" loading />);
 		expect(root.findAllByType("ProgressView" as never)).toHaveLength(1);
 		expect(root.findByType("LabeledContent" as never).findAllByType("Text" as never)).toHaveLength(0);
+	});
+
+	// An expired session: the person's own row says so in place of the email and
+	// is the button (the whole row, as a list row is on iOS), Sign in at its end.
+	it("makes an account that needs attention the row's own button", () => {
+		const onPress = vi.fn();
+		const item = render(createElement(SettingsAccountRow, { name: "Prasad Ware", email: "me@example.com", avatar: createElement("Avatar"), status: { label: "Session expired", tone: "bad" }, action: "Sign in", onPress })).findByType("ListItem" as never);
+		item.props.onPress();
+		expect(onPress).toHaveBeenCalledOnce();
+		const status = render(item.props.supportingText).findByType("Text" as never);
+		expect(status.props.children).toBe("Session expired");
+		expect(has(status, "foregroundStyle", "#red")).toBe(true);
+		const action = render(item.props.trailing).findByType("Text" as never);
+		expect(action.props.children).toBe("Sign in");
+		expect(has(action, "foregroundStyle", "#accent")).toBe(true);
+	});
+
+	it("keeps a signed-in account a plain row, and holds a working one", () => {
+		const plain = render(createElement(SettingsAccountRow, { name: "Prasad Ware", email: "me@example.com", avatar: createElement("Avatar") })).findByType("ListItem" as never);
+		expect(plain.props.onPress).toBeUndefined();
+		expect(render(plain.props.supportingText).findByType("Text" as never).props.children).toBe("me@example.com");
+		const working = render(createElement(SettingsAccountRow, { name: "Prasad Ware", avatar: createElement("Avatar"), action: "Sign in", onPress: vi.fn(), loading: true })).findByType("ListItem" as never);
+		expect(working.props.onPress).toBeUndefined();
+		expect(render(working.props.trailing).findAllByType("ProgressView" as never)).toHaveLength(1);
 	});
 
 	it("runs an action from a button row, a destructive one carrying the role", () => {

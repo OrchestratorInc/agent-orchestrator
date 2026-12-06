@@ -696,6 +696,18 @@ describe("telemetry sanitizers", () => {
 		expect(await sanitizeRendererProperties("ao.artifacts.unpublished", leaks)).toEqual({});
 	});
 
+	it("keeps only enums, a flag and a count on Recently opened", async () => {
+		const leaks = { link_id: "roadmap", name: "roadmap.md", url: "https://orchestrator.inc/artifact/roadmap", content_url: "https://x.test/?vt=token", title: "Q3 plan" };
+		expect(await sanitizeRendererProperties("ao.artifacts.recent_recorded", { ...leaks, source: "link", access: "restricted", evicted: true }))
+			.toEqual({ source: "link", access: "restricted", evicted: true });
+		expect(await sanitizeRendererProperties("ao.artifacts.recent_recorded", { source: "browser", access: "public", evicted: "yes" })).toEqual({});
+		expect(await sanitizeRendererProperties("ao.artifacts.recent_opened", { ...leaks, owner: "shared" })).toEqual({ owner: "shared" });
+		expect(await sanitizeRendererProperties("ao.artifacts.recent_opened", { owner: "alice" })).toEqual({});
+		expect(await sanitizeRendererProperties("ao.artifacts.recent_open_failed", { ...leaks, reason: "not_found", message: "gone" })).toEqual({ reason: "not_found" });
+		expect(await sanitizeRendererProperties("ao.artifacts.recent_removed", { ...leaks, action: "clear", count: 7 })).toEqual({ action: "clear", count: 7 });
+		expect(await sanitizeRendererProperties("ao.artifacts.recent_removed", { action: "delete", count: 1.5 })).toEqual({});
+	});
+
 	it("drops artifact funnel values outside their vocabulary, and properties on events they do not belong to", async () => {
 		expect(await sanitizeRendererProperties("ao.artifacts.publish_clicked", { already_published: "yes", signed_in: 1 })).toEqual({});
 		expect(await sanitizeRendererProperties("ao.artifacts.sign_in_prompt_shown", { reason: "Token expired for bob@example.com" })).toEqual({});
@@ -759,6 +771,25 @@ describe("telemetry sanitizers", () => {
 		}
 	});
 
+	it("hashes the notification ID on sent and opened, matching the daemon's hash", async () => {
+		// sha256("ntf_1"), the value the daemon's notifytelemetry test pins.
+		const hash = "70a8ef0b19bf42bbf38c366410f5effd688c1b7af484a54ea55e1d5bbf2aefad";
+		expect(await sanitizeRendererProperties("ao.notifications.opened", {
+			target: "session", type: "needs_input", channel: "desktop_os", notification_id: "ntf_1", ms_since_sent: 1234.4, title: "secret",
+		})).toEqual({ target: "session", type: "needs_input", channel: "desktop_os", notification_id_hash: hash, ms_since_sent: 1234 });
+		expect(await sanitizeRendererProperties("ao.notifications.sent", {
+			type: "pr_merged", channel: "desktop_os", notification_id: "ntf_1", held_out: false, body: "secret",
+		})).toEqual({ type: "pr_merged", channel: "desktop_os", notification_id_hash: hash, held_out: false });
+		// The daemon owns in_app and mobile_push; unknown types are dropped.
+		expect(await sanitizeRendererProperties("ao.notifications.sent", { type: "bogus", channel: "in_app" })).toEqual({});
+	});
+
+	it("keeps only live-session counts on the desktop heartbeat", async () => {
+		expect(await sanitizeRendererProperties("ao.app.active", {
+			channel: "renderer", sessions_needs_input: 2, workers_live: 3, oldest_needs_input_age_ms: 90_000, sessions_terminated: 4, repo: "x",
+		})).toEqual({ channel: "renderer", sessions_needs_input: 2, workers_live: 3, oldest_needs_input_age_ms: 90_000 });
+	});
+
 	it("keeps only enum values on notification events", async () => {
 		expect(await sanitizeRendererProperties("ao.notifications.opened", { target: "pr" })).toEqual({
 			target: "pr",
@@ -777,8 +808,8 @@ describe("telemetry sanitizers", () => {
 
 	it("keeps only known action and view values on topbar clicks", async () => {
 		expect(
-			await sanitizeRendererProperties("ao.renderer.topbar_action_clicked", { action: "run_cue", view: "worker" }),
-		).toEqual({ action: "run_cue", view: "worker" });
+			await sanitizeRendererProperties("ao.renderer.topbar_action_clicked", { action: "open_orchestrator", view: "worker" }),
+		).toEqual({ action: "open_orchestrator", view: "worker" });
 		expect(
 			await sanitizeRendererProperties("ao.renderer.topbar_action_clicked", { action: "/Users/me/repo", view: "settings", extra: 1 }),
 		).toEqual({});

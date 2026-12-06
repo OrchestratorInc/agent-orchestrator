@@ -3,10 +3,10 @@ package chat
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -51,6 +51,10 @@ var (
 	// prove whether the provider accepted it. Reusing the handle is safe and must
 	// never contact the provider again; inventing a fresh handle is not.
 	ErrSteerDeliveryUncertain = errors.New("steer delivery is uncertain")
+	// ErrMessageNotReceived answers a recovery that found neither a message nor a
+	// steer under its handle. It is checked under the send lock, so nothing under
+	// that handle is in progress either: sending it again cannot deliver it twice.
+	ErrMessageNotReceived = errors.New("no message was received under this delivery handle")
 	// ErrSteerIdempotencyConflict refuses reuse of one handle for different
 	// guidance. Dispatching either request would make the handle lie about identity.
 	ErrSteerIdempotencyConflict = errors.New("steer idempotency handle belongs to different guidance")
@@ -151,12 +155,12 @@ func (s *Service) steerReceipt(ctx context.Context, id domain.SessionID, msg por
 	}
 	conversation, err := s.store.ConversationForSession(ctx, id)
 	if err != nil {
-		return SteerResult{}, false, fmt.Errorf("%w: load conversation: %w", ErrSteerDeliveryUncertain, err)
+		return SteerResult{}, false, errors.Errorf("%w: load conversation: %w", ErrSteerDeliveryUncertain, err)
 	}
 	delivery, found, err := s.store.SteerDelivery(ctx, conversation.ID, msg.ClientMessageID)
 	if err != nil || !found {
 		if err != nil {
-			err = fmt.Errorf("%w: load prior result: %w", ErrSteerDeliveryUncertain, err)
+			err = errors.Errorf("%w: load prior result: %w", ErrSteerDeliveryUncertain, err)
 		}
 		return SteerResult{}, false, err
 	}
@@ -176,11 +180,11 @@ func (s *Service) RecoverSteer(ctx context.Context, id domain.SessionID, clientM
 	}
 	conversation, err := s.store.ConversationForSession(ctx, id)
 	if err != nil {
-		return SteerResult{}, fmt.Errorf("%w: load conversation: %w", ErrSteerDeliveryUncertain, err)
+		return SteerResult{}, errors.Errorf("%w: load conversation: %w", ErrSteerDeliveryUncertain, err)
 	}
 	delivery, found, err := s.store.SteerDelivery(ctx, conversation.ID, clientMessageID)
 	if err != nil {
-		return SteerResult{}, fmt.Errorf("%w: load receipt: %w", ErrSteerDeliveryUncertain, err)
+		return SteerResult{}, errors.Errorf("%w: load receipt: %w", ErrSteerDeliveryUncertain, err)
 	}
 	if !found {
 		return SteerResult{}, ErrSteerDeliveryUncertain
@@ -217,7 +221,7 @@ func (s *Service) SteerOrSend(
 		if _, writerErr := s.checkOtherWriter(ctx, record); writerErr != nil {
 			conversation, err := s.store.ConversationForSession(ctx, id)
 			if err != nil {
-				return SteerOrSendResult{}, fmt.Errorf("%w: load conversation: %w", ErrSteerDeliveryUncertain, err)
+				return SteerOrSendResult{}, errors.Errorf("%w: load conversation: %w", ErrSteerDeliveryUncertain, err)
 			}
 			if result, done, err := steerOrSendReceipt(ctx, s.store, conversation.ID, msg, false); done {
 				return result, err
@@ -282,10 +286,10 @@ func (c *Controller) PromoteQueuedTurn(
 		return PromoteQueuedTurnResult{}, err
 	}
 	if source.ConversationID != c.conversation.ID {
-		return PromoteQueuedTurnResult{}, fmt.Errorf("%w: %s", domain.ErrNoConversationTurn, turnID)
+		return PromoteQueuedTurnResult{}, errors.Errorf("%w: %s", domain.ErrNoConversationTurn, turnID)
 	}
 	if source.State != domain.TurnStateQueued {
-		return PromoteQueuedTurnResult{}, fmt.Errorf("%w: %s", ErrTurnNotQueued, turnID)
+		return PromoteQueuedTurnResult{}, errors.Errorf("%w: %s", ErrTurnNotQueued, turnID)
 	}
 
 	target, ok := c.awaitAcknowledgedTurn(ctx)
@@ -294,7 +298,7 @@ func (c *Controller) PromoteQueuedTurn(
 	}
 	queued, err := c.store.ReserveQueuedTurnForPromotion(ctx, c.conversation.ID, turnID, c.now())
 	if err != nil {
-		return PromoteQueuedTurnResult{}, fmt.Errorf("%w: %s: %w", ErrTurnNotQueued, turnID, err)
+		return PromoteQueuedTurnResult{}, errors.Errorf("%w: %s: %w", ErrTurnNotQueued, turnID, err)
 	}
 	release := func() {
 		if releaseErr := c.store.ReleaseQueuedTurnPromotion(
@@ -306,7 +310,7 @@ func (c *Controller) PromoteQueuedTurn(
 	// user-authored content AO relayed as automation (Browser annotations).
 	if queued.Origin != domain.MessageOriginHuman && !queued.AuthoredByUser {
 		release()
-		return PromoteQueuedTurnResult{}, fmt.Errorf("%w: %s", ErrTurnNotQueued, turnID)
+		return PromoteQueuedTurnResult{}, errors.Errorf("%w: %s", ErrTurnNotQueued, turnID)
 	}
 	settleUncertain := func(cause error) error {
 		// A transport error commonly cancels the request context after the provider
@@ -318,19 +322,20 @@ func (c *Controller) PromoteQueuedTurn(
 			c.log.Error("failed to settle uncertain queued turn promotion",
 				"turn", turnID, "cause", cause, "error", settleErr)
 		}
-		return fmt.Errorf("%w: %w", ErrPromotionUncertain, cause)
+		return errors.Errorf("%w: %w", ErrPromotionUncertain, cause)
 	}
 
 	var content []ports.ChatContent
 	if queued.DeliveryContentJSON != "" {
 		if err := json.Unmarshal([]byte(queued.DeliveryContentJSON), &content); err != nil {
 			release()
-			return PromoteQueuedTurnResult{}, fmt.Errorf("decode queued chat content: %w", err)
+			return PromoteQueuedTurnResult{}, errors.Errorf("decode queued chat content: %w", err)
 		}
 	}
 	msg := ports.ChatUserMessage{
 		Text: queued.Text, Content: content, Origin: queued.Origin,
 		AuthoredByUser: queued.AuthoredByUser, ClientMessageID: queued.ClientMessageID,
+		SenderDisplayName: queued.SenderDisplayName,
 	}
 	providerMessage := c.withSharedSkillInstructions(ctx, msg)
 	ref, err := steerer.Steer(ctx, target, excerptDeliveryMessage(providerMessage))
@@ -342,16 +347,16 @@ func (c *Controller) PromoteQueuedTurn(
 			return PromoteQueuedTurnResult{}, ErrNoActiveTurn
 		case errors.Is(err, ports.ErrChatTurnNotSteerable):
 			release()
-			return PromoteQueuedTurnResult{}, fmt.Errorf("%w: %w", ErrTurnNotSteerable, err)
+			return PromoteQueuedTurnResult{}, errors.Errorf("%w: %w", ErrTurnNotSteerable, err)
 		case errors.Is(err, ports.ErrChatSteerContentUnsupported):
 			release()
-			return PromoteQueuedTurnResult{}, fmt.Errorf("%w: %w", ErrSteerContentUnsupported, err)
+			return PromoteQueuedTurnResult{}, errors.Errorf("%w: %w", ErrSteerContentUnsupported, err)
 		case errors.Is(classified, ErrProviderRefused):
 			release()
 			return PromoteQueuedTurnResult{}, classified
 		default:
 			return PromoteQueuedTurnResult{}, settleUncertain(
-				fmt.Errorf("steer queued turn %s: %w", turnID, err))
+				errors.Errorf("steer queued turn %s: %w", turnID, err))
 		}
 	}
 	landed := ref.ProviderTurnID
@@ -392,7 +397,7 @@ func (c *Controller) rejectSteerBeforeDispatch(
 	delivery, created, err := c.store.ReserveSteerDelivery(
 		ctx, c.conversation.ID, clientMessageID, requestJSON, c.now())
 	if err != nil {
-		return SteerResult{}, fmt.Errorf("%w: %s: %w",
+		return SteerResult{}, errors.Errorf("%w: %s: %w",
 			ErrSteerDeliveryUncertain, refusal.reserveContext, err)
 	}
 	if !created {
@@ -401,7 +406,7 @@ func (c *Controller) rejectSteerBeforeDispatch(
 	if err := c.store.RejectSteerDelivery(
 		context.WithoutCancel(ctx), c.conversation.ID, clientMessageID,
 		refusal.kind, refusal.cause.Error(), c.now()); err != nil {
-		return SteerResult{}, fmt.Errorf("%w: %s: %w",
+		return SteerResult{}, errors.Errorf("%w: %s: %w",
 			ErrSteerDeliveryUncertain, refusal.persistContext, err)
 	}
 	return SteerResult{}, refusal.cause
@@ -438,7 +443,7 @@ func (c *Controller) steerLocked(ctx context.Context, msg ports.ChatUserMessage)
 		delivery, found, loadErr := c.store.SteerDelivery(
 			ctx, c.conversation.ID, msg.ClientMessageID)
 		if loadErr != nil {
-			return SteerResult{}, fmt.Errorf("%w: load prior result: %w",
+			return SteerResult{}, errors.Errorf("%w: load prior result: %w",
 				ErrSteerDeliveryUncertain, loadErr)
 		}
 		if found {
@@ -482,18 +487,25 @@ func (c *Controller) steerLocked(ctx context.Context, msg ports.ChatUserMessage)
 		delivery, created, reserveErr := c.store.ReserveSteerDelivery(
 			ctx, c.conversation.ID, msg.ClientMessageID, requestJSON, c.now())
 		if reserveErr != nil {
-			return SteerResult{}, fmt.Errorf("%w: reserve delivery: %w",
+			return SteerResult{}, errors.Errorf("%w: reserve delivery: %w",
 				ErrSteerDeliveryUncertain, reserveErr)
 		}
 		if !created {
 			return replaySteerDelivery(delivery, requestJSON)
 		}
 	}
-	batch, err := c.store.ClaimQueuedBatch(ctx, c.conversation.ID, false, 0, c.now())
+	held := false
+	if !domain.UserSentMessage(normalizeOrigin(msg.Origin), msg.SenderSessionID, msg.AuthoredByUser) {
+		held, err = c.queueHeld(ctx)
+	}
+	var batch []domain.QueuedTurn
+	if err == nil && !held {
+		batch, err = c.store.ClaimQueuedBatch(ctx, c.conversation.ID, false, 0, c.now())
+	}
 	if errors.Is(err, domain.ErrNoQueuedTurn) {
 		batch = nil
 	} else if err != nil {
-		return SteerResult{}, fmt.Errorf("%w: claim pending messages: %w", ErrSteerDeliveryUncertain, err)
+		return SteerResult{}, errors.Errorf("%w: claim pending messages: %w", ErrSteerDeliveryUncertain, err)
 	}
 	providerMessage := c.withSharedSkillInstructions(ctx, msg)
 	if len(batch) > 0 {
@@ -505,7 +517,7 @@ func (c *Controller) steerLocked(ctx context.Context, msg ports.ChatUserMessage)
 			if msg.ClientMessageID != "" {
 				if rejectErr := c.store.RejectSteerDelivery(context.WithoutCancel(ctx), c.conversation.ID,
 					msg.ClientMessageID, domain.ConversationSteerRejectedContentUnsupported, err.Error(), c.now()); rejectErr != nil {
-					return SteerResult{}, fmt.Errorf("%w: reject invalid batch: %w", ErrSteerDeliveryUncertain, rejectErr)
+					return SteerResult{}, errors.Errorf("%w: reject invalid batch: %w", ErrSteerDeliveryUncertain, rejectErr)
 				}
 			}
 			return SteerResult{}, err
@@ -518,20 +530,20 @@ func (c *Controller) steerLocked(ctx context.Context, msg ports.ChatUserMessage)
 		if definitive {
 			if len(batch) > 0 {
 				if releaseErr := c.store.ReleaseQueuedBatch(context.WithoutCancel(ctx), c.conversation.ID, queuedBatchIDs(batch)); releaseErr != nil {
-					return SteerResult{}, fmt.Errorf("%w: release refused batch: %w", ErrSteerDeliveryUncertain, releaseErr)
+					return SteerResult{}, errors.Errorf("%w: release refused batch: %w", ErrSteerDeliveryUncertain, releaseErr)
 				}
 			}
 			if msg.ClientMessageID != "" {
 				if rejectErr := c.store.RejectSteerDelivery(
 					context.WithoutCancel(ctx), c.conversation.ID, msg.ClientMessageID,
 					kind, refused.Error(), c.now()); rejectErr != nil {
-					return SteerResult{}, fmt.Errorf("%w: persist provider refusal: %w",
+					return SteerResult{}, errors.Errorf("%w: persist provider refusal: %w",
 						ErrSteerDeliveryUncertain, rejectErr)
 				}
 			}
 			return SteerResult{}, refused
 		}
-		wrapped := classify(fmt.Errorf("steer turn %s: %w", turn, err))
+		wrapped := classify(errors.Errorf("steer turn %s: %w", turn, err))
 		if len(batch) > 0 {
 			if failErr := c.store.FailQueuedBatch(context.WithoutCancel(ctx), c.conversation.ID,
 				queuedBatchIDs(batch), ErrSteerDeliveryUncertain.Error(), c.now(), false); failErr != nil {
@@ -539,7 +551,7 @@ func (c *Controller) steerLocked(ctx context.Context, msg ports.ChatUserMessage)
 			}
 		}
 		if msg.ClientMessageID != "" {
-			return SteerResult{}, fmt.Errorf("%w: %w", ErrSteerDeliveryUncertain, wrapped)
+			return SteerResult{}, errors.Errorf("%w: %w", ErrSteerDeliveryUncertain, wrapped)
 		}
 		return SteerResult{}, wrapped
 	}
@@ -567,7 +579,7 @@ func (c *Controller) steerLocked(ctx context.Context, msg ports.ChatUserMessage)
 				queuedBatchIDs(batch), ErrSteerDeliveryUncertain.Error(), c.now(), true); failErr != nil {
 				c.log.Error("failed to settle steered batch with unrecorded provider input", "error", failErr)
 			}
-			return SteerResult{ProviderTurnID: landed}, fmt.Errorf("%w: record steered batch provider input: %w", ErrSteerDeliveryUncertain, err)
+			return SteerResult{ProviderTurnID: landed}, errors.Errorf("%w: record steered batch provider input: %w", ErrSteerDeliveryUncertain, err)
 		}
 	}
 	if msg.ClientMessageID == "" {
@@ -586,7 +598,7 @@ func (c *Controller) steerLocked(ctx context.Context, msg ports.ChatUserMessage)
 			if err := c.store.CompleteQueuedBatch(context.WithoutCancel(ctx), c.conversation.ID, queuedBatchIDs(batch), landed, activityID, c.now()); err != nil {
 				_ = c.store.FailQueuedBatch(context.WithoutCancel(ctx), c.conversation.ID,
 					queuedBatchIDs(batch), ErrSteerDeliveryUncertain.Error(), c.now(), true)
-				return SteerResult{ProviderTurnID: landed, ActivityID: activityID}, fmt.Errorf("%w: complete pending messages: %w", ErrSteerDeliveryUncertain, err)
+				return SteerResult{ProviderTurnID: landed, ActivityID: activityID}, errors.Errorf("%w: complete pending messages: %w", ErrSteerDeliveryUncertain, err)
 			}
 		}
 		return SteerResult{ProviderTurnID: landed, ActivityID: activityID}, nil
@@ -594,7 +606,7 @@ func (c *Controller) steerLocked(ctx context.Context, msg ports.ChatUserMessage)
 	activityID := c.newID()
 	activity, err := makeSteerActivity(activityID, msg, "", providerInput)
 	if err != nil {
-		return SteerResult{}, fmt.Errorf("%w: %w", ErrSteerDeliveryUncertain, err)
+		return SteerResult{}, errors.Errorf("%w: %w", ErrSteerDeliveryUncertain, err)
 	}
 	var completeErr error
 	if len(batch) == 0 {
@@ -609,7 +621,7 @@ func (c *Controller) steerLocked(ctx context.Context, msg ports.ChatUserMessage)
 			_ = c.store.FailQueuedBatch(context.WithoutCancel(ctx), c.conversation.ID,
 				queuedBatchIDs(batch), ErrSteerDeliveryUncertain.Error(), c.now(), true)
 		}
-		return SteerResult{}, fmt.Errorf("%w: %w", ErrSteerDeliveryUncertain, completeErr)
+		return SteerResult{}, errors.Errorf("%w: %w", ErrSteerDeliveryUncertain, completeErr)
 	}
 	return SteerResult{ProviderTurnID: landed, ActivityID: activityID}, nil
 }
@@ -626,6 +638,15 @@ func (c *Controller) SteerOrSend(
 
 	if result, done, err := steerOrSendReceipt(ctx, c.store, c.conversation.ID, msg, recoverOnly); done {
 		return result, err
+	}
+
+	if !domain.UserSentMessage(normalizeOrigin(msg.Origin), msg.SenderSessionID, msg.AuthoredByUser) {
+		if held, err := c.queueHeld(ctx); err != nil {
+			return SteerOrSendResult{}, err
+		} else if held {
+			turn, err := c.sendLocked(ctx, msg, true, nil, nil)
+			return SteerOrSendResult{Turn: turn}, err
+		}
 	}
 
 	if _, active := c.awaitAcknowledgedTurn(ctx); active {
@@ -665,7 +686,7 @@ func (c *Controller) SteerOrSend(
 	}
 	if turn.ID == "" && len(batch) > 0 {
 		if err := c.store.ReleaseQueuedBatch(context.WithoutCancel(ctx), c.conversation.ID, queuedBatchIDs(batch)); err != nil {
-			return SteerOrSendResult{}, fmt.Errorf("release batch after duplicate send: %w", err)
+			return SteerOrSendResult{}, errors.Errorf("release batch after duplicate send: %w", err)
 		}
 	}
 	return SteerOrSendResult{Turn: turn}, nil
@@ -689,7 +710,7 @@ func steerOrSendReceipt(
 	if delivery, found, err := st.SteerDelivery(
 		ctx, conversationID, msg.ClientMessageID,
 	); err != nil {
-		return SteerOrSendResult{}, true, fmt.Errorf("%w: load prior result: %w", ErrSteerDeliveryUncertain, err)
+		return SteerOrSendResult{}, true, errors.Errorf("%w: load prior result: %w", ErrSteerDeliveryUncertain, err)
 	} else if found {
 		replayRequest := requestJSON
 		if recoverOnly {
@@ -704,7 +725,7 @@ func steerOrSendReceipt(
 		}
 	}
 	if recoverOnly {
-		return SteerOrSendResult{}, true, ErrSteerDeliveryUncertain
+		return SteerOrSendResult{}, true, ErrMessageNotReceived
 	}
 	return SteerOrSendResult{}, false, nil
 }
@@ -726,7 +747,7 @@ func encodeSteerDeliveryRequest(msg ports.ChatUserMessage) (string, error) {
 		},
 	})
 	if err != nil {
-		return "", fmt.Errorf("encode steer delivery request: %w", err)
+		return "", errors.Errorf("encode steer delivery request: %w", err)
 	}
 	return string(encoded), nil
 }
@@ -750,7 +771,7 @@ func replaySteerDelivery(
 	case domain.ConversationSteerReserved:
 		return SteerResult{}, ErrSteerDeliveryUncertain
 	default:
-		return SteerResult{}, fmt.Errorf("%w: invalid durable state %q",
+		return SteerResult{}, errors.Errorf("%w: invalid durable state %q",
 			ErrSteerDeliveryUncertain, delivery.State)
 	}
 }
@@ -779,7 +800,7 @@ func replaySteerRejection(delivery domain.ConversationSteerDelivery) error {
 	case domain.ConversationSteerRejectedInterfaceTransition:
 		cause = ErrControllerHandoff
 	default:
-		return fmt.Errorf("%w: invalid durable rejection %q",
+		return errors.Errorf("%w: invalid durable rejection %q",
 			ErrSteerDeliveryUncertain, delivery.RejectionKind)
 	}
 	return storedSteerRejection{message: delivery.RejectionMessage, cause: cause}
@@ -795,10 +816,10 @@ func classifySteerRejection(
 		return domain.ConversationSteerRejectedNoActiveTurn, true, ErrNoActiveTurn
 	case errors.Is(err, ports.ErrChatTurnNotSteerable):
 		return domain.ConversationSteerRejectedTurnNotSteerable, true,
-			fmt.Errorf("%w: %w", ErrTurnNotSteerable, err)
+			errors.Errorf("%w: %w", ErrTurnNotSteerable, err)
 	case errors.Is(err, ports.ErrChatSteerContentUnsupported):
 		return domain.ConversationSteerRejectedContentUnsupported, true,
-			fmt.Errorf("%w: %w", ErrSteerContentUnsupported, err)
+			errors.Errorf("%w: %w", ErrSteerContentUnsupported, err)
 	}
 	classified := classify(err)
 	if errors.Is(classified, ErrProviderRefused) {
@@ -836,7 +857,7 @@ func (c *Controller) recordSteer(
 	}
 	if err := c.store.UpsertActivity(ctx, c.conversation.ID, providerTurnID,
 		activity, c.now()); err != nil {
-		return "", fmt.Errorf("record steer on turn %s: %w", providerTurnID, err)
+		return "", errors.Errorf("record steer on turn %s: %w", providerTurnID, err)
 	}
 	return id, nil
 }
@@ -864,9 +885,9 @@ func makeSteerActivity(
 		if msg.SenderProjectID != "" {
 			detail["senderProjectId"] = msg.SenderProjectID
 		}
-		if msg.SenderDisplayName != "" {
-			detail["senderDisplayName"] = msg.SenderDisplayName
-		}
+	}
+	if msg.SenderDisplayName != "" {
+		detail["senderDisplayName"] = msg.SenderDisplayName
 	}
 	if msg.ClientMessageID != "" {
 		detail["clientMessageId"] = msg.ClientMessageID
@@ -886,7 +907,7 @@ func makeSteerActivity(
 	}
 	encoded, err := json.Marshal(detail)
 	if err != nil {
-		return domain.ConversationActivity{}, fmt.Errorf("encode steer detail: %w", err)
+		return domain.ConversationActivity{}, errors.Errorf("encode steer detail: %w", err)
 	}
 	return domain.ConversationActivity{
 		ID:     id,

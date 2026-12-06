@@ -1,7 +1,7 @@
 ---
 title: インストール
 description: Orchestrator のデスクトップアプリをダウンロードし、使っているコーディングツールと接続します。
-translatedFrom: e613300aa514
+translatedFrom: 282b3a04bf68
 ---
 
 最新の安定版デスクトップビルドは、[Orchestrator の公式ダウンロードページ](https://orchestrator.inc/download/)から入手してください。ナイトリービルドとモバイルアプリもこのページにあります。デスクトップのパッケージを直接入手したい場合は、以下から選んでください。
@@ -66,9 +66,21 @@ cask を使わない場合は、`ao` をフルパスで実行するか、シェ�
 alias ao='"/Applications/Agent Orchestrator.app/Contents/Resources/daemon/ao"'
 ```
 
-cask を使わずに、macOS または `.deb`・`.rpm` でインストールした Linux で短い `ao` の名前を使うには、**Settings → General** で **Developer mode** をオンにし、**Global ao command** の横の **Link** を選びます。[CLI を実行する](/cli#run-the-cli)を参照してください。AppImage のインストールはリンクできません。
+cask を使わずに、macOS または `.deb`・`.rpm` でインストールした Linux で短い `ao` の名前を使うには、**Settings → General** を開き、**ao command** の横の **Install** を選びます。新規インストールでは、`PATH` に `ao` がまだなく、`/usr/local/bin`、`/opt/homebrew/bin`（macOS）、`~/.local/bin`、`~/bin` のいずれかが `PATH` にあってパスワードなしで書き込める場合、初回起動時にこのリンクが自動で作成されます。これらのフォルダがどれも使えない場合、**Install** はリンクを `~/.local/bin` に置き、**Add to PATH** を表示します。これはシェルの起動ファイル（`.zshrc`、fish の `config.fish`、Linux では `.bashrc`）に 1 行追加します。[CLI を実行する](/cli#run-the-cli)を参照してください。AppImage のインストールではこの行は表示されません。
 
 `ao status` を実行して、動作することを確認します。プロジェクトやセッションを操作するコマンドは、デスクトップアプリが開いている必要があります。これらのコマンドが通信するデーモンをアプリが実行しているためです。コーディングエージェントから Orchestrator を操作するには、[コーディングエージェントから Orchestrator を使う](/agent-setup)を参照してください。
+
+<span id="set-up-from-a-terminal-or-a-coding-agent" />
+## ターミナルやコーディングエージェントからセットアップする
+
+`ao` が動くようになったら、1 つのコマンドでリポジトリの準備が整い、もう 1 つのコマンドでタスクを渡せます。
+
+```bash
+ao setup --json
+ao task start "<brief>" --wait
+```
+
+`ao setup` はデーモンを起動（または再利用）し、コーディングエージェントと GitHub へのアクセスを確認して、現在のディレクトリを含むリポジトリを登録します。GitHub へのサインインなど、先に人が対応する必要がある場合は終了コード `10` で終わり、実行すべきコマンドを `next_actions` に一覧します。`ao task start --wait` は概要をプロジェクトのオーケストレーターに送り、タスクが実際に始まった時点で戻ります。進み具合は `ao task status <task-id>` または `ao task wait <task-id>` で確認します。[コーディングエージェントから Orchestrator を使う](/agent-setup)を参照してください。
 
 <span id="prerequisites" />
 ## 前提条件
@@ -156,12 +168,7 @@ Chat に対応しているかどうかは、ハーネスとそのインストー
 
 `0.10.3` が npm の最後のリリースです。このパッケージは既存ユーザー向けの移行用として残っており、新しい機能は追加されません。このインストールから `ao start` を実行すると、デスクトップビルドを取得して開きます。このとき `PATH` に残る `ao` は `0.10.3` のままで、現在のアプリと一致しないため、[同梱の `ao`](#where-ao-is) を使ってください。
 
-```bash
-npm install -g @aoagents/ao
-ao start
-```
-
-新しく使い始める場合は、デスクトップアプリを直接インストールしてください。
+すでにインストール済みの場合は、`ao start` を実行するとデスクトップビルドを取得して開きます。新しく使い始める場合は、デスクトップアプリを直接インストールしてください。
 
 </div>
 </details>

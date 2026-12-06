@@ -70,9 +70,18 @@ export function ChatFileIcon({ path, className }: { path: string; className?: st
  * as the visible text. Sized like a plain inline-code chip; a `group` ancestor
  * deepens the tint on hover.
  */
-export function FileChip({ path, children }: { path: string; children: ReactNode }) {
+export function FileChip({ path, children, plain = false }: {
+	path: string;
+	children: ReactNode;
+	/** A file this chat cannot open: the plain code surface, never the tint that marks one that opens. */
+	plain?: boolean;
+}) {
 	return (
-		<span className="rounded bg-chat-file py-[2px] pr-[5px] pl-1 font-mono text-xs text-chat-file-foreground transition-colors group-hover:bg-chat-file-hover">
+		<span
+			className={plain
+				? "rounded bg-surface py-[2px] pr-[5px] pl-1 font-mono text-xs text-card-foreground"
+				: "rounded bg-chat-file py-[2px] pr-[5px] pl-1 font-mono text-xs text-chat-file-foreground transition-colors group-hover:bg-chat-file-hover"}
+		>
 			<ChatFileIcon path={path} className="mr-[5px] align-[-2px]" />
 			{children}
 		</span>

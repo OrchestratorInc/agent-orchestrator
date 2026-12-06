@@ -195,27 +195,36 @@ type AppSetting struct {
 	LimitHistory         bool
 	CommitAttribution    bool
 	SkillSharing         bool
+	BotsExperience       bool
+	Canvas               bool
 }
 
 type Automation struct {
-	ID          domain.AutomationID
-	ProjectID   *domain.ProjectID
-	DisplayName string
-	Prompt      string
-	Kind        domain.SessionKind
-	Harness     domain.AgentHarness
-	RruleText   string
-	Timezone    string
-	Enabled     bool
-	NextRunAt   time.Time
-	LastRunAt   sql.NullTime
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
-	Model       string
-	Mode        string
-	Effort      string
-	TemplateID  string
-	UseCase     string
+	ID                  domain.AutomationID
+	ProjectID           *domain.ProjectID
+	DisplayName         string
+	Prompt              string
+	Kind                domain.SessionKind
+	Harness             domain.AgentHarness
+	RruleText           string
+	Timezone            string
+	Enabled             bool
+	NextRunAt           time.Time
+	LastRunAt           sql.NullTime
+	CreatedAt           time.Time
+	UpdatedAt           time.Time
+	Model               string
+	Mode                string
+	Effort              string
+	TemplateID          string
+	UseCase             string
+	TriggerKind         string
+	HookKey             sql.NullString
+	HookSecret          string
+	HookSignatureHeader string
+	HookFilters         string
+	HookDedupeKey       string
+	ContinueSession     bool
 }
 
 type AutomationRun struct {
@@ -232,11 +241,37 @@ type AutomationRun struct {
 	ErrorMessage   sql.NullString
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
+	Prompt         sql.NullString
+	DedupeKey      sql.NullString
+	Manual         bool
 }
 
 type AwakeState struct {
 	ID       int64
 	Document string
+}
+
+type Bot struct {
+	ID            domain.BotID
+	OwnerID       string
+	Name          string
+	Color         string
+	Settings      string
+	Runtime       domain.BotRuntime
+	HomeSessionID *domain.SessionID
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+}
+
+type BotRepo struct {
+	ID            domain.BotRepoID
+	BotID         domain.BotID
+	Name          string
+	Path          string
+	OriginURL     string
+	DefaultBranch string
+	Setup         string
+	AddedAt       time.Time
 }
 
 type ChangeLog struct {
@@ -310,6 +345,7 @@ type Conversation struct {
 	ActiveBranchID             string
 	OpencodeMode               string
 	AutoCompactWindow          string
+	QueueHeldTurnID            sql.NullString
 }
 
 type ConversationActivity struct {
@@ -460,17 +496,8 @@ type ConversationTurn struct {
 	BatchDeliveryKind     string
 	BatchDeliverySteerID  string
 	ArtifactsJson         string
-}
-
-type Cue struct {
-	ID        domain.CueID
-	ProjectID domain.ProjectID
-	Name      string
-	Type      domain.CueType
-	Command   string
-	Prompt    string
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	ReleasedAfterSequence sql.NullInt64
+	ReleasedRank          sql.NullInt64
 }
 
 type DeletedSessionAccountUsage struct {
@@ -665,6 +692,7 @@ type PRReviewThread struct {
 	IsBot        int64
 	SemanticHash string
 	UpdatedAt    time.Time
+	Side         string
 }
 
 type PRURLAlias struct {
@@ -863,6 +891,9 @@ type Session struct {
 	MovedTo                          string
 	MoveConversationPlaced           int64
 	MoveStarted                      string
+	BotID                            *domain.BotID
+	BotRepoID                        *domain.BotRepoID
+	ParentSessionID                  *domain.SessionID
 }
 
 type SessionAgentAccount struct {
@@ -898,6 +929,12 @@ type SessionArtifactVersion struct {
 	Source       string
 	Harness      string
 	RestoredFrom int64
+}
+
+type SessionBotRepo struct {
+	SessionID domain.SessionID
+	BotRepoID domain.BotRepoID
+	Position  int64
 }
 
 type SessionCleanupFact struct {
@@ -1070,6 +1107,11 @@ type TelemetryLifetimeSession struct {
 type TelemetryLifetimeWorkSession struct {
 	Singleton int64
 	Count     int64
+}
+
+type TelemetrySessionStateRollup struct {
+	Singleton int64
+	State     string
 }
 
 type TimestampRepairControl struct {

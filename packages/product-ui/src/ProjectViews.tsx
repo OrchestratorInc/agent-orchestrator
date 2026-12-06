@@ -119,10 +119,10 @@ export function ProjectSourcePickerView({
 					{workspaceIcon}
 				</span>
 				<span className="min-w-0 flex-1">
-					<span className={dialog ? "block text-sm font-medium text-foreground" : "block text-[15px] font-bold leading-5 text-[var(--color-text-import-title)]"}>
+					<span className={dialog ? "block text-sm font-medium text-foreground" : "block text-subtitle font-bold leading-5 text-[var(--color-text-import-title)]"}>
 						{labels.workspace}
 					</span>
-					<span className={dialog ? "mt-0.5 block text-xs text-muted-foreground" : "mt-1 block text-pretty text-[13px] leading-5 text-[var(--color-text-import-muted)]"}>
+					<span className={dialog ? "mt-0.5 block text-xs text-muted-foreground" : "mt-1 block text-pretty text-control leading-5 text-[var(--color-text-import-muted)]"}>
 						{labels.workspaceDescription}
 					</span>
 				</span>
@@ -197,7 +197,7 @@ function ProjectSourceButton({
 							)}
 						>
 						<span className="shrink-0">{icon}</span>
-						<span className="truncate font-mono text-[12px] leading-4">{example}</span>
+						<span className="truncate font-mono text-label leading-4">{example}</span>
 					</span>
 					<span className="flex items-center gap-2 px-4 py-3">
 						<span className="size-2 shrink-0 rounded-full bg-accent-strong" aria-hidden="true" />
@@ -205,7 +205,7 @@ function ProjectSourceButton({
 								className={
 									dialog
 										? "font-mono text-xs font-medium text-foreground"
-										: "font-mono text-[12px] font-bold leading-4 text-[var(--color-text-import-title)]"
+										: "font-mono text-label font-bold leading-4 text-[var(--color-text-import-title)]"
 								}
 							>
 							{branch}
@@ -218,7 +218,7 @@ function ProjectSourceButton({
 					className={
 						dialog
 							? "text-sm font-medium text-foreground"
-							: "text-[16px] font-bold leading-6 text-[var(--color-text-import-title)]"
+							: "text-brand font-bold leading-6 text-[var(--color-text-import-title)]"
 					}
 				>
 					{title}
@@ -227,7 +227,7 @@ function ProjectSourceButton({
 					className={
 						dialog
 							? "text-xs text-muted-foreground"
-							: "text-pretty text-[14px] font-normal leading-[23px] text-[var(--color-text-import-muted)]"
+							: "text-pretty text-body font-normal leading-[23px] text-[var(--color-text-import-muted)]"
 					}
 				>
 					{description}

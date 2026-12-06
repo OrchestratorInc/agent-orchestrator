@@ -16,6 +16,8 @@ vi.mock("../../lib/approvals", () => ({
 	usePendingApprovals: () => ({ data: state.pending }),
 	useRemotePendingApprovals: () => state.remote,
 	decideApproval: state.decide,
+	fetchApprovalPolicy: async () => ({ mode: "risky", defaultMode: "risky", sites: [] }),
+	setApprovalMode: async () => ({ mode: "risky", defaultMode: "risky", sites: [] }),
 }));
 vi.mock("@tanstack/react-router", () => ({
 	useRouterState: ({ select }: { select: (s: unknown) => unknown }) =>
@@ -142,9 +144,10 @@ describe("approval hosts", () => {
 		}
 	});
 
-	it("offers no Always allow for the catch-all script category on any card", () => {
+	it("offers no Always allow for the catch-all script category on any card", async () => {
 		// The daemon refuses a site rule for "script" (eval, wait --fn, unknown
-		// commands, unreadable targets), so no card may offer one.
+		// commands), so no card may offer one. The chat card's menu still holds
+		// this session's approval setting.
 		const script = { ...request("a", "ao-2"), category: "script", action: 'Run "wait --fn …"' } as PendingApproval;
 		state.pending = [script];
 		const app = renderWith(<GlobalApprovalCard />);
@@ -153,9 +156,17 @@ describe("approval hosts", () => {
 		app.unmount();
 		state.pending = [{ ...script, sessionId: "ao-1" }];
 		renderWith(<SessionChatApprovalCard sessionId="ao-1" />);
-		expect(screen.queryByRole("button", { name: "More approval options" })).not.toBeInTheDocument();
+		fireEvent.keyDown(screen.getByRole("button", { name: "More approval options" }), { key: "ArrowDown" });
+		expect(await screen.findByRole("menuitem", { name: /This session/ })).toBeInTheDocument();
 		expect(screen.queryByText(/Always allow/)).not.toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Allow once" })).toBeInTheDocument();
+	});
+
+	it("offers to always allow unreadable actions on the site", () => {
+		state.pending = [{ ...request("a", "ao-2"), category: "unidentified", action: "Click element e343 on shop.example" } as PendingApproval];
+		renderWith(<GlobalApprovalCard />);
+		expect(screen.getByText(/Unreadable element/)).toBeInTheDocument();
+		expect(screen.getByRole("checkbox", { name: "Always allow unreadable actions on shop.example" })).toBeInTheDocument();
 	});
 
 	it("allows a site for good only when its box is ticked", async () => {

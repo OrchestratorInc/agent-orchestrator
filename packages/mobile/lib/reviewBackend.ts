@@ -1,4 +1,6 @@
+import { useLocalSearchParams } from "expo-router";
 import { useMemo } from "react";
+import { useCloudSessionOrg } from "./cloud/sessionOrg";
 import {
 	cancelSessionReview,
 	getAgentModels,
@@ -38,6 +40,7 @@ import { cloudPRSummary, cloudSessionReviews } from "./cloud/pullRequests";
 import type { CloudClient } from "./cloud/client";
 import type { ServerConfig } from "./config";
 import { useApp } from "./store";
+import { SEND_MESSAGE_MAX_BYTES } from "../../shared/review/review-messages";
 
 /**
  * Where a pull request's review page reads and acts: the paired machine's
@@ -59,9 +62,21 @@ export type ReviewBackend = {
 	cancel(sessionId: string): Promise<void>;
 	/** A message from the person, as the worker's chat sends it. */
 	sendToWorker(sessionId: string, text: string): Promise<void>;
+	/** The longest text sendToWorker takes, in UTF-8 bytes: the daemon's /send limit; Cloud has none. */
+	messageMaxBytes?: number;
 	/** Sends a finished Orchestrator review to the worker (Cloud sends its stored run, and records it). */
 	sendRun(sessionId: string, run: ReviewRun): Promise<void>;
 	merge(sessionId: string, pr: Pick<SessionPRSummary, "number" | "url" | "headSha">): Promise<void>;
+	/**
+	 * Reached through a share from another organization: the page reads the
+	 * session's reviews and pull requests but leaves acting on them to the
+	 * owner, as the desktop's review panel does for a guest.
+	 */
+	guest?: boolean;
+	/** A guest asks the project's owner to merge (the desktop's Request merge). */
+	requestMerge?(sessionId: string, pr: Pick<SessionPRSummary, "number" | "url">): Promise<void>;
+	/** Whether this guest's request to merge the pull request is still waiting on the owner. */
+	mergeRequested?(sessionId: string, prUrl: string): Promise<boolean>;
 	restoreReviewer?(sessionId: string): Promise<void>;
 	killReviewer?(sessionId: string): Promise<SessionReviews>;
 
@@ -100,6 +115,7 @@ export function daemonReviewBackend(config: ServerConfig): ReviewBackend {
 	return {
 		key: JSON.stringify([config.hostId, config.host, config.httpPort, config.secure, config.password]),
 		cloud: false,
+		messageMaxBytes: SEND_MESSAGE_MAX_BYTES,
 		reviews: (sessionId) => getSessionReviews(config, sessionId),
 		pullRequests: (sessionId) => getSessionPR(config, sessionId),
 		worker: (sessionId) => getSession(config, sessionId),
@@ -158,10 +174,21 @@ function inCloudWords<A extends unknown[], R>(run: (...args: A) => Promise<R>): 
 	};
 }
 
-export function cloudReviewBackend(client: CloudClient, orgId: string): ReviewBackend {
+export function cloudReviewBackend(client: CloudClient, orgId: string, guest = false): ReviewBackend {
 	return {
-		key: JSON.stringify(["cloud", client.baseUrl, orgId]),
+		key: JSON.stringify(["cloud", client.baseUrl, orgId, guest]),
 		cloud: true,
+		...(guest ? {
+			guest: true,
+			requestMerge: inCloudWords(async (sessionId: string, pr: Pick<SessionPRSummary, "number" | "url">) => {
+				await client.requestPullRequestMerge(orgId, sessionId, pr.number, pr.url);
+			}),
+			mergeRequested: async (sessionId: string, prUrl: string) => {
+				const { session } = await client.getSession(orgId, sessionId);
+				const { mergeRequests } = await client.listProjectMergeRequests(orgId, session.projectId);
+				return mergeRequests.some((request) => request.status === "pending" && request.pullRequest.url === prUrl);
+			},
+		} : {}),
 		reviews: inCloudWords(async (sessionId) => cloudSessionReviews(await client.getSessionReviewState(orgId, sessionId))),
 		pullRequests: inCloudWords(async (sessionId) => (await client.listSessionPullRequests(orgId, sessionId)).pullRequests.map(cloudPRSummary)),
 		worker: async (sessionId) => {
@@ -212,11 +239,15 @@ export function cloudReviewBackend(client: CloudClient, orgId: string): ReviewBa
  */
 export function useReviewBackend(): { backend: ReviewBackend | null; signedOut: boolean } {
 	const { config, currentHostId } = useApp();
-	const { client, org, status } = useCloud();
+	const { client, status } = useCloud();
 	const cloud = isCloudHost(currentHostId);
-	const orgId = org?.id;
+	// The session's own organization: one shared from another lives there.
+	const { sessionId } = useLocalSearchParams<{ sessionId?: string }>();
+	const where = useCloudSessionOrg(typeof sessionId === "string" ? sessionId : undefined);
+	const orgId = where.orgId;
+	const guest = where.shared;
 	// Apart, so a machine's backend never changes with the Cloud account's state.
 	const daemon = useMemo(() => !cloud && config ? daemonReviewBackend(config) : null, [cloud, config]);
-	const remote = useMemo(() => cloud && orgId ? cloudReviewBackend(client, orgId) : null, [client, cloud, orgId]);
+	const remote = useMemo(() => cloud && orgId ? cloudReviewBackend(client, orgId, guest) : null, [client, cloud, guest, orgId]);
 	return { backend: cloud ? remote : daemon, signedOut: cloud && status === "signed-out" };
 }
