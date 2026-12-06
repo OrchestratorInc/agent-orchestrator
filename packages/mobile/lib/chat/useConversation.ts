@@ -50,6 +50,7 @@ import { withAttachmentReferences } from "./messageAttachments";
 import { isEmptyTurnOptionCatalog, loadTurnOptionCatalog } from "./turnOptionsCatalog";
 import { rememberedTurnOptions, rememberTurnOptions, type TurnOptions } from "./lastTurnOptions";
 import { isUnreachableError, NOT_PAIRED_ACTION_COPY, RECONNECTING_ACTION_COPY } from "../connectionError";
+import { MachineUnreachableError } from "../machineConnection";
 
 /** A send stopped because the chat it started in was left while it got ready. */
 const CONVERSATION_CHANGED_COPY = "Not sent: the conversation changed while it waited for the connection.";
@@ -57,6 +58,12 @@ const CONVERSATION_CHANGED_COPY = "Not sent: the conversation changed while it w
 export const SEND_CONNECTION_LOST_COPY = "The connection dropped while sending.";
 /** Waits before each automatic resend of a send whose connection dropped. */
 export const LOST_SEND_RESEND_DELAYS_MS = [1_000, 3_000, 6_000, 10_000];
+/**
+ * How long a send whose connection dropped keeps going again by itself, from
+ * its first try: the desktop's SEND_ANSWER_TIMEOUT_MS, after which a send with
+ * no answer is treated as unanswered. Past it, the last delay repeats.
+ */
+export const LOST_SEND_RESEND_WINDOW_MS = 60_000;
 const LOST_SEND_RESEND_MAX_ATTEMPT_MS = 60_000;
 import { timeConnectionWait, type ConnectionWaitAction } from "../telemetry/connectionWaits";
 import { excerptDraftText } from "./responseQuotes";
@@ -780,23 +787,44 @@ export function useMobileConversation(
 				// lost signal) goes again by itself, under the same id, over the newest
 				// route. The machine keeps one message per id, so one that did arrive is
 				// not sent twice. Only an answer from the machine, or a connection that
-				// stays gone, fails it. Leaving the chat ends it, even after coming back.
+				// stays gone past LOST_SEND_RESEND_WINDOW_MS, fails it. While the machine
+				// is known down, a reconnect that finds no route is one more lost try,
+				// not an answer: it used to end the send at the first one, seconds into
+				// an outage the message had already been delivered in. Leaving the chat
+				// ends it, even after coming back.
 				const visit = pendingVisit.current;
 				const here = () => mounted.current && pendingKeyRef.current === pendingKey && pendingVisit.current === visit;
-				for (let tries = 0; ; tries++) {
+				const firstTryAt = Date.now();
+				let tries = 0;
+				for (;;) {
 					const startedAt = Date.now();
+					let lost: unknown;
 					try {
 						await attempt(route);
 						break;
 					} catch (cause) {
-						const delay = LOST_SEND_RESEND_DELAYS_MS[tries];
 						// A long upload that ran out its time is not silently redone.
-						if (!isUnreachableError(cause) || delay === undefined || Date.now() - startedAt > LOST_SEND_RESEND_MAX_ATTEMPT_MS || !here()) throw cause;
+						if (!isUnreachableError(cause) || Date.now() - startedAt > LOST_SEND_RESEND_MAX_ATTEMPT_MS || !here()) throw cause;
+						lost = cause;
+					}
+					// The next try, once there is a route for it.
+					for (;;) {
+						const delay = LOST_SEND_RESEND_DELAYS_MS[Math.min(tries++, LOST_SEND_RESEND_DELAYS_MS.length - 1)];
+						if (Date.now() + delay - firstTryAt > LOST_SEND_RESEND_WINDOW_MS) throw lost;
 						await new Promise((resolve) => setTimeout(resolve, delay));
-						if (!here()) throw cause;
-						route = cfgRef.current ?? await connectionRef.current(pending.kind === "steer" ? "steer" : "send");
+						if (!here()) throw lost;
+						try {
+							route = cfgRef.current ?? await connectionRef.current(pending.kind === "steer" ? "steer" : "send");
+						} catch (cause) {
+							// Only "no route answered" waits on; an answer (another version,
+							// another machine selected) ends the send.
+							if (!(cause instanceof MachineUnreachableError)) throw cause;
+							if (!here()) throw lost;
+							continue;
+						}
 						// The wait for a route can outlast the chat: left meanwhile, it is not sent.
-						if (!here()) throw cause;
+						if (!here()) throw lost;
+						break;
 					}
 				}
 				setPendingSendsFor(pendingKey, (old) => old.filter((item) => item.id !== pending.id));
