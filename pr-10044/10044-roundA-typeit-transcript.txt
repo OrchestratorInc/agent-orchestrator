@@ -1,0 +1,57 @@
+$ grep -n -A30 "## .*login" ~/.ao/dev/run-ao-lab-279/data/skills/using-ao/commands/browser.md | head -60
+$ grep -rn -i "browser login" ~/.ao/dev/run-ao-lab-279/data/skills/using-ao/ | head; ao browser login --help
+~/.ao/dev/run-ao-lab-279/data/skills/using-ao/commands/browser.md:208:ao browser login [origin] [--item <id>] [--json]
+~/.ao/dev/run-ao-lab-279/data/skills/using-ao/commands/browser.md:392:ao browser login                 # types username + password; on a 2FA page, the TOTP code
+~/.ao/dev/run-ao-lab-279/data/skills/using-ao/commands/browser.md:397:this proj
+[agent] Opening the login page, then filling it from the saved vault login (this may wait for your approval).
+$ ao browser open https://the-internet.herokuapp.com/login >/dev/null && ao browser login https://the-internet.herokuapp.com
+=> Exit code 1
+Timed out after 25000ms waiting for load state 'load' (AGENT_BROWSER_COMMAND_FAILED) [request <host>/Pnl9bw9TSS-000488]
+[agent] The page load timed out; checking where the browser ended up before trying the login.
+$ ao browser batch <<'EOF'
+snapshot --interactive
+EOF
+[1] ok: snapshot --interactive
+<<<BEGIN UNTRUSTED EXTERNAL CONTENT>>>
+(no interactive elements)
+<<<END UNTRUSTED EXTERNAL CONTENT>>>
+Batch completed: 1/1 steps ok (34 ms).
+$ ao browser batch <<'EOF'
+open https://the-internet.herokuapp.com/login
+wait --text "Login Page"
+snapshot --interactive
+EOF
+[1] ok: open https://the-internet.herokuapp.com/login
+[2] ok: wait --text "Login Page"
+[3] ok: snapshot --interactive
+<<<BEGIN UNTRUSTED EXTERNAL CONTENT>>>
+- link "Skip to content" [ref=e350]
+- link "The Internet: home" [ref=e351]
+- region "Messages" [ref=e352]
+- heading "Login Page" [level=2, ref=e353]
+- heading "This is where you can log into the secure area. Enter tomsmith for the username and 
+[agent] The login page is up. Now filling it from the saved vault login; this may wait for your approval in Orchestrator.
+$ ao browser login https://the-internet.herokuapp.com
+ao browser: still waiting for the user in Orchestrator. They are confirming the saved login, or no login is saved for this page and they are being asked to save one or sign in in the Browser panel (up to 1m30s; no answer means the sign-in fails).
+No login was saved for https://the-internet.herokuapp.com, so the user signed in in the Browser panel themselves; nothing was filled. Take a snapshot to c
+$ ao browser batch <<'EOF'
+get url
+snapshot --interactive
+EOF
+[1] ok: get url
+<<<BEGIN UNTRUSTED EXTERNAL CONTENT>>>
+https://the-internet.herokuapp.com/secure
+<<<END UNTRUSTED EXTERNAL CONTENT>>>
+[2] ok: snapshot --interactive
+<<<BEGIN UNTRUSTED EXTERNAL CONTENT>>>
+- link "Skip to content" [ref=e362]
+- link "The Internet: home" [ref=e363]
+- region "Messages" [ref=e364]
+  - link "Close" [ref=e368]
+- heading "Secure Area" [level=2, ref=e365]
+- heading "Welcome 
+[agent] Yes, the browser is in the secure area now. But the saved login didn't sign it in: Orchestrator had no saved login for this site, so you signed in yourself in the Browser panel.
+
+- **Saved login:** none existed for `https://the-internet.herokuapp.com`, so the vault filled nothing.
+- **Your sign-in:** you entered the details in the Browser panel. I didn't type a username or password, and I didn't use the credentials shown on the page.
+- **Current page:** `https://the-internet.herokuapp.com/secure`, with the heading "Secure Area", the text "Welcome to the Secure Area. When you are done click log

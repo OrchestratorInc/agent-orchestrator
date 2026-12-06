@@ -1,0 +1,27 @@
+$ ao browser batch <<'EOF'
+open https://the-internet.herokuapp.com/logout
+open https://the-internet.herokuapp.com/login
+wait --text "Login Page"
+get url
+EOF
+=> [1] ok: open https://the-internet.herokuapp.com/logout
+[2] ok: open https://the-internet.herokuapp.com/login
+[3] ok: wait --text "Login Page"
+[4] ok: get url
+<<<BEGIN UNTRUSTED EXTERNAL CONTENT>>>
+https://the-internet.herokuapp.com/login
+<<<END UNTRUSTED EXTERNAL CONTENT>>>
+Batch completed: 4/4 steps ok (1017 ms).
+[agent] Logged out and back on the login page. Running the saved login now; it may wait for you in Orchestrator.
+$ ao browser login https://the-internet.herokuapp.com; echo "exit=$?"
+=> ao browser: still waiting for the user in Orchestrator. They are confirming the saved login, or no login is saved for this page and they are being asked to save one or sign in in the Browser panel (up to 1m30s; no answer means the sign-in fails).
+No saved credential for https://the-internet.herokuapp.com, and the user declined to provide one. Do not retry; ask the user how to proceed. (BROWSER_VAULT_NO_MATCH) [request <host>/Pnl9bw9TSS-000759]
+exit=1
+[agent] The login command failed this time. There's still no saved login for this site, and the request was declined in Orchestrator.
+
+The logout and the return to the login page worked: the browser ended up at `https://the-internet.herokuapp.com/login`.
+
+This is exactly what `ao browser login https://the-internet.herokuapp.com` printed:
+
+```
+ao browser: still waiting for the user in Orchestrator. They are confirming the saved login, or no login is saved for this page and they are being asked to save on

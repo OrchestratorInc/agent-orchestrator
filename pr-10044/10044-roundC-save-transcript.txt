@@ -1,0 +1,49 @@
+$ ao browser batch <<'EOF'
+open https://the-internet.herokuapp.com/login
+wait --text "Login Page"
+EOF
+ao browser login https://the-internet.herokuapp.com; echo "exit=$?"
+=> [1] ok: open https://the-internet.herokuapp.com/login
+[2] ok: wait --text "Login Page"
+Batch completed: 2/2 steps ok (880 ms).
+ao browser: still waiting for the user in Orchestrator. They are confirming the saved login, or no login is saved for this page and they are being asked to save one or sign in in the Browser panel (up to 1m30s; no answer means the sign-in fails).
+Signed in fields username, password on https://the-internet.herokuapp.com (••••). Submit the form to continue.
+exit=0
+[agent] The saved login filled the form. Clicking Login now.
+$ ao browser batch <<'EOF'
+act "Login button"
+wait --text "Secure Area"
+get url
+snapshot --interactive
+EOF
+=> Exit code 1
+
+ao browser: still waiting. If this action pays, sends, posts, or deletes, it is waiting for the user's approval in Orchestrator (up to 1m30s; no answer means deny).
+[1] ok: act "Login button" -> matched button [ref=e376]
+[2] FAILED: wait --text "Secure Area"
+    error: Wait timed out after 10000ms (AGENT_BROWSER_WAIT_TIMEOUT) [request <host>/Pnl9bw9TSS-000912]
+[3] not run: get url
+[4] not run: snapshot --interactive
+Final snapshot (interactive):
+<<<BEGIN UNTRUST
+[agent] The click went through a pending-approval step, and the page still shows the login form. Checking whether it navigated since.
+$ ao browser batch <<'EOF'
+get url
+snapshot --interactive
+EOF
+=> [1] ok: get url
+<<<BEGIN UNTRUSTED EXTERNAL CONTENT>>>
+https://the-internet.herokuapp.com/login
+<<<END UNTRUSTED EXTERNAL CONTENT>>>
+[2] ok: snapshot --interactive
+<<<BEGIN UNTRUSTED EXTERNAL CONTENT>>>
+- link "Skip to content" [ref=e371]
+- link "The Internet: home" [ref=e372]
+- region "Messages" [ref=e373]
+- heading "Login Page" [level=2, ref=e374]
+- heading "This is where you can log into the secure area. Enter tomsmith for the username and •••• for the password. If the information is wrong yo
+[agent] No, I didn't reach the secure area. The saved login filled the form, but clicking Login didn't submit it, and the browser is still on `https://the-internet.herokuapp.com/login`.
+
+1. **Saved login:** it worked this time. The command exited with code 0 and printed:
+   ```
+   ao browser: still waiting for the user in Orchestrator. They are confirming the saved login, or no login is saved for this page and they are being asked to save one or sign in in the Browser panel (up to 1m30s; no answer means
