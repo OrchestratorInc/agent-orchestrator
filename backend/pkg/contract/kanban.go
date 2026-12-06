@@ -128,7 +128,11 @@ type KanbanPRFacts struct {
 	// whoever wrote it, AO's and bots' included. (The THREADS count in `ao
 	// session ls` leaves out threads only bots wrote.)
 	UnresolvedThreads bool
-	UpdatedAt         time.Time
+	// HasChecks reports a check recorded for the PR's CI. Without one the
+	// rollup is empty, which is how a repository with no checks reads; a
+	// cancelled run still lists its checks.
+	HasChecks bool
+	UpdatedAt time.Time
 	// SettledAt is when the PR merged or closed: the time its current
 	// lifecycle state began. Zero while it is open, or when that time is
 	// unknown.
@@ -192,18 +196,18 @@ func derivePRKanbanColumn(session KanbanSessionFacts, pr KanbanPRFacts, now time
 const noChecksSettle = 2 * time.Minute
 
 // ciFinishedGreen reports CI that finished and passed on the PR's head. An
-// unknown result counts as passing once it has held for noChecksSettle since
-// the head's CI last changed (a push changes it), because that is how a
-// repository with no checks configured reads; an unknown change time cannot
-// show the head is fresh, so it counts too.
-// ponytail: CIUnknown also covers checks the provider reports in a state AO
-// cannot read; add a check count to the PR facts if those ever matter here.
+// unknown result with no checks at all counts as passing once it has held for
+// noChecksSettle since the head's CI last changed (a push changes it), because
+// that is how a repository with no checks configured reads; an unknown change
+// time cannot show the head is fresh, so it counts too. An unknown result that
+// lists checks (a cancelled run, or states AO cannot read) never does, as the
+// merge action's own no-checks rule.
 func ciFinishedGreen(pr KanbanPRFacts, now time.Time) bool {
 	switch pr.CI {
 	case CIPassing:
 		return true
 	case CIUnknown, "":
-		return pr.CIChangedAt.IsZero() || !now.Before(pr.CIChangedAt.Add(noChecksSettle))
+		return !pr.HasChecks && (pr.CIChangedAt.IsZero() || !now.Before(pr.CIChangedAt.Add(noChecksSettle)))
 	default:
 		return false
 	}

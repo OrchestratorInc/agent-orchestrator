@@ -901,6 +901,15 @@ func TestDeriveKanbanPresentationSinglePR(t *testing.T) {
 			want:       contract.DisplayWaitingOnCI,
 		},
 		{
+			// A cancelled pipeline still lists its checks: CI never passed.
+			name: "an unknown ci result that lists checks is never taken as no checks",
+			pr: contract.KanbanPRFacts{
+				URL: "pr/1", CI: contract.CIUnknown, CIChangedAt: time.Unix(0, 0), HasChecks: true,
+			},
+			wantColumn: contract.KanbanValidating,
+			want:       contract.DisplayWaitingOnCI,
+		},
+		{
 			name: "an empty ci rollup that stayed empty means no checks, so it is ready to merge",
 			pr: contract.KanbanPRFacts{
 				URL: "pr/1", CI: contract.CIUnknown, CIChangedAt: time.Unix(0, 0),
