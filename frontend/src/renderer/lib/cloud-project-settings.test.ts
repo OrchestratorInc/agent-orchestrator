@@ -36,7 +36,7 @@ describe("cloud project settings draft", () => {
 		expect(cloudProjectSettingsPatch(before, { ...before, intake: { ...before.intake, label: " fix-me " } })).toEqual({
 			config: { trackerIntake: { label: "fix-me" } },
 		});
-		expect(cloudProjectSettingsPatch(before, { ...before, intake: { ...before.intake, enabled: false } })).toEqual({
+		expect(cloudProjectSettingsPatch(before, { ...before, intake: { ...before.intake, enabled: false, label: "fix,me" } })).toEqual({
 			config: { trackerIntake: { enabled: false } },
 		});
 	});

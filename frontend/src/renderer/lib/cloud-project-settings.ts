@@ -77,9 +77,12 @@ export function cloudProjectSettingsPatch(before: CloudProjectSettingsDraft, aft
 	if (before.workersRequestReview !== after.workersRequestReview) config.workersRequestReview = after.workersRequestReview;
 	if (before.coAuthorCommits !== after.coAuthorCommits) config.coAuthorCommits = after.coAuthorCommits;
 	const intake: NonNullable<typeof config.trackerIntake> = {};
-	if (before.intake.enabled !== after.intake.enabled) intake.enabled = after.intake.enabled;
-	for (const field of ["repo", "assignee", "label"] as const) {
-		if (before.intake[field] !== after.intake[field]) intake[field] = after.intake[field].trim();
+	if (before.intake.enabled && !after.intake.enabled) intake.enabled = false;
+	else {
+		if (before.intake.enabled !== after.intake.enabled) intake.enabled = after.intake.enabled;
+		for (const field of ["repo", "assignee", "label"] as const) {
+			if (before.intake[field] !== after.intake[field]) intake[field] = after.intake[field].trim();
+		}
 	}
 	if (Object.keys(intake).length > 0) config.trackerIntake = intake;
 	if (Object.keys(config).length > 0) patch.config = config;
