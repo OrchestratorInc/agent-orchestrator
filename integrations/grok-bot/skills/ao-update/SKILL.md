@@ -102,10 +102,10 @@ def plan(sha=None):
             st[i] = "same" if was.get(i) == now[i] else "changed"; continue
         l, c = live(i), earlier.get(i, [])
         b = bases[i] = bases[i] or next((x for x in c if norm(x) == norm(l)), None) or (c[0] if old["version"] and c and i not in unresolved else None)
-        if l is None: st[i] = "kept" if kept.get(i) == norm(n) else "new"
+        if kept.get(i) == norm(n): st[i] = "kept"
+        elif l is None: st[i] = "new"
         elif l.get("broken"): st[i] = "unknown"
         elif norm(l) == norm(n): st[i] = "same"
-        elif kept.get(i) == norm(n): st[i] = "kept"
         elif b is None: st[i] = "unknown"
         elif norm(l) == norm(b): st[i] = "changed"
         elif norm(n) == norm(b): st[i] = "yours"

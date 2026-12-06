@@ -24,7 +24,7 @@ Orchestrator posts one JSON event: `id`, `type`, `title`, `body`, `sessionId`, `
 | `browser_approval` | Tell the user the session wants to use the browser, and that they answer it in Orchestrator |
 | `ready_to_merge` | One line with the PR link. Offer ao-proof, then the merge (ao-actions "Merge", needs the user's yes) |
 | `review_completed`, `review_changes_requested`, `pr_merged`, `pr_closed_unmerged` | One line each with the PR link |
-| `agent_finished` | Only when memory says the user is watching that session (ao-watch) or waits for its reply: read its last reply (`ao session history <sessionId> --host <host> --json --limit 1`) and relay it. A question at its end: handle it as "A question or approval". Otherwise send nothing: this fires at the end of every turn of every session |
+| `agent_finished` | Only when memory says the user is watching that whole session (ao-watch): read its last reply (`ao session history <sessionId> --host <host> --json --limit 1`) and relay it. A question at its end: handle it as "A question or approval". Otherwise send nothing: this fires at the end of every turn of every session, and the reply to one message the user waits for comes from that message's routine (ao-orchestrator "The reply"), which matches its ref |
 | `agent_failed` | One or two lines with `body`, then "A stopped agent" |
 | `agent_stopped` | One line, then "A stopped agent" |
 
