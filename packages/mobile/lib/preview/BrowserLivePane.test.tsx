@@ -395,6 +395,19 @@ describe("an about:blank page", () => {
 		expect(nodes("EmptyState").some((node) => node.props.busy)).toBe(false);
 	});
 
+	it("counts a same-white frame that lands in one render with the new URL", async () => {
+		await render();
+		await open({ ...page, url: "about:blank", title: "" });
+		await showFrame();
+		await act(async () => nodes("OpenURLPrompt")[0].props.onSubmit("example.com/blank-white"));
+		await act(async () => {
+			client().handlers.onState({ ...page, url: "https://example.com/blank-white", title: "", loading: true });
+			client().handlers.onFrame({ sequence: 2n, capturedAtMs: 2n, width: 1280, height: 800, jpeg: Uint8Array.from([0xff, 0xd8, 0xff]).buffer });
+		});
+		expect(nodes("Image")).toHaveLength(1);
+		expect(nodes("EmptyState").some((node) => node.props.busy)).toBe(false);
+	});
+
 	it("times the wait from Open URL, not from the URL arriving", async () => {
 		vi.useFakeTimers();
 		try {
