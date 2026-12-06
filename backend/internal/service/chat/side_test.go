@@ -427,6 +427,15 @@ func TestSideIdentityInstructionsAreStable(t *testing.T) {
 	if sideIdentityPrompt(got) != got {
 		t.Fatal("identity duplicated on reconnect")
 	}
+	// A side cannot run ao browser, so the inherited browser rule is replaced
+	// by a path it can use; a side saved before the note gains it once.
+	if strings.Count(got, sideBrowserNote) != 1 {
+		t.Fatal(got)
+	}
+	saved := strings.Replace(got, "\n\n"+sideBrowserNote, "", 1)
+	if healed := sideIdentityPrompt(saved); strings.Count(healed, sideBrowserNote) != 1 || strings.Count(healed, sideConversationBoundary) != 1 {
+		t.Fatal(healed)
+	}
 }
 func TestSideNumberingResetsAfterAllTabsCloseAndIgnoresLegacyCounters(t *testing.T) {
 	ctx := context.Background()
