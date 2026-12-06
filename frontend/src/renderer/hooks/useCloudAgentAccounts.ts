@@ -8,6 +8,7 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
+import { useEffect, useRef } from "react";
 import { agentLabel } from "../lib/agent-options";
 import { CloudCpError, type CloudCpAgentAccount, type CloudCpAgentAccountLimits } from "../lib/cloud-cp";
 import { useCloudCp } from "./useCloudCp";
@@ -30,8 +31,7 @@ export function useCloudAgentAccounts(enabled = true) {
 /**
  * Under the accounts' key, so anything that refreshes the accounts refreshes
  * their limits too, and keyed by control plane and person: readings are one
- * person's, so another sign-in never reads them, and a refresh that answers
- * after a sign-out writes them only under the person who asked.
+ * person's, so another sign-in never reads them.
  */
 export const cloudAgentAccountLimitsQueryKey = (baseUrl: string, userId: string) =>
 	[...cloudAgentAccountsQueryKey, "limits", baseUrl, userId] as const;
@@ -95,8 +95,13 @@ export function isCloudSubscriptionAccount(account: Pick<CloudCpAgentAccount, "c
 }
 
 export function useCloudAgentAccountActions() {
-	const { client, baseUrl, userId } = useCloudCp();
+	const { client, ready, baseUrl, userId } = useCloudCp();
 	const queryClient = useQueryClient();
+	const refreshIdentity = useRef<{ baseUrl: string; userId: string } | null>(null);
+	useEffect(() => {
+		refreshIdentity.current = ready ? { baseUrl, userId } : null;
+		return () => { refreshIdentity.current = null; };
+	}, [baseUrl, userId, ready]);
 	const refresh = () => Promise.all([
 		queryClient.invalidateQueries({ queryKey: cloudAgentAccountsQueryKey }),
 		queryClient.invalidateQueries({ queryKey: providerConnectionsQueryKey }),
@@ -105,7 +110,8 @@ export function useCloudAgentAccountActions() {
 		refresh,
 		/** Asks for fresh readings where the vendor answers (Codex), then reloads the accounts. */
 		refreshLimits: async () => {
-			// The person who asked: the answer is theirs, whoever is signed in when it arrives.
+			const identity = refreshIdentity.current;
+			if (!identity || identity.baseUrl !== baseUrl || identity.userId !== userId) return;
 			const key = cloudAgentAccountLimitsQueryKey(baseUrl, userId);
 			let readings: CloudCpAgentAccountLimits[] | null;
 			try {
@@ -114,6 +120,8 @@ export function useCloudAgentAccountActions() {
 				if (!limitsUnsupported(error)) throw error;
 				readings = null;
 			}
+			// Sign-out clears these caches; an old request must not recreate them.
+			if (refreshIdentity.current !== identity) return;
 			queryClient.setQueryData(key, readings);
 			await queryClient.invalidateQueries({ queryKey: cloudAgentAccountsQueryKey, exact: true });
 		},
