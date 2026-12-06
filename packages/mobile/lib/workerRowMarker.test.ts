@@ -32,7 +32,10 @@ describe("workerRowIndicator", () => {
 		[{ status: "ci_failed", kanbanColumn: "needs_attention", displayStatus: "Exited", prs: [{ number: 1, url: "", state: "open" }] }, "attention"],
 		// A stopped agent with no PR waits in Needs attention without a red flag.
 		[{ status: "idle", kanbanColumn: "needs_attention", displayStatus: "Idle" }, null],
+		// Merged PRs are history, so a session that stopped after they landed is as quiet.
+		[{ status: "idle", kanbanColumn: "needs_attention", displayStatus: "Idle", prs: [{ number: 1, url: "", state: "merged" }] }, null],
 		[{ status: "review_pending", kanbanColumn: "ready", displayStatus: "Needs approval" }, "review"],
+		[{ status: "review_pending", kanbanColumn: "ready", displayStatus: "Exited" }, null],
 		[{ status: "approved", kanbanColumn: "ready", displayStatus: "Approved" }, "ready"],
 		[{ status: "mergeable", kanbanColumn: "ready", displayStatus: "Waiting on base PR" }, null],
 		[{ status: "merged", kanbanColumn: "finished", displayStatus: "Merged" }, "merged"],
