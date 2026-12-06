@@ -147,6 +147,13 @@ describe("Antigravity browser login availability", () => {
 		expect(providerAuthAvailable("agy")).toBe(true);
 	});
 
+	it("reports unsupported browser flows with a stable error code", () => {
+		expect(() => providerAuthFlow("unsupported")).toThrowError(expect.objectContaining({
+			code: "PROVIDER_AUTH_FLOW_UNAVAILABLE",
+			message: "No browser authentication flow is available for unsupported.",
+		}));
+	});
+
 	it("keeps other browser flows available without Antigravity configuration", () => {
 		vi.stubEnv("AO_AGY_OAUTH_CLIENT_SECRET", undefined);
 		expect(providerAuthAvailable("claude-code")).toBe(true);

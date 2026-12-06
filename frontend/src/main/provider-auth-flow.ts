@@ -849,6 +849,6 @@ export function providerAuthAvailable(provider: string): boolean {
 
 export function providerAuthFlow(provider: string): ProviderAuthFlow {
 	const flow = flows.get(provider);
-	if (!flow) throw new Error(`No browser authentication flow is available for ${provider}.`);
+	if (!flow) throw new AoError("PROVIDER_AUTH_FLOW_UNAVAILABLE", `No browser authentication flow is available for ${provider}.`);
 	return flow;
 }
