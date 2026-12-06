@@ -25,6 +25,7 @@ import { TrayRuntime } from "../components/TrayRuntime";
 import { SharedWithYouNotifier } from "../components/teams/SharedWithYouNotifier";
 import { NewTaskNavigator } from "../components/NewTaskNavigator";
 import { FirstRunOnboarding } from "../components/onboarding/FirstRunOnboarding";
+import { ProjectClickOrchestratorNotice } from "../components/ProjectClickOrchestratorNotice";
 import { BotOnboarding } from "../components/bots/BotOnboarding";
 import { projectDefaultsConfig, readProjectDefaults, remoteProjectDefaults, type ProjectDefaults } from "../lib/project-defaults";
 import { FirstTaskFunnel } from "../components/onboarding/FirstTaskFunnel";
@@ -36,6 +37,7 @@ import { ShareLinkHost } from "../components/OpenShareLinkDialog";
 import { SharedArtifactLinkHost } from "../components/SharedArtifactLinkHost";
 import { KeyboardShortcutsDialog } from "../components/KeyboardShortcutsDialog";
 import { QuitConfirmDialog } from "../components/QuitConfirmDialog";
+import { unsavedFileQuitGuard } from "../lib/unsaved-file-guard";
 import { ExitFeedbackPrompt } from "../components/ExitFeedbackPrompt";
 import { PageTopbar } from "../components/PageTopbar";
 import { SessionTopbarProvider } from "../components/SessionTopbarPortal";
@@ -43,6 +45,8 @@ import { OrchestratorReplacementDialog } from "../components/OrchestratorReplace
 import { RestartToUpdateDialog } from "../components/RestartToUpdateDialog";
 import { SessionImportDialog } from "../components/SessionImportDialog";
 import { MoveSessionDialog } from "../components/MoveSessionDialog";
+import { CloudSuggestionsHost } from "../components/cloud-suggestions/CloudSuggestionsHost";
+import { LeaveShareDialog } from "../components/LeaveShareDialog";
 import { useFinishUnfinishedMoves } from "../lib/move-finish";
 import { Sidebar } from "../components/Sidebar";
 import type { CreateProjectInput } from "../components/CreateProjectFlow";
@@ -66,6 +70,8 @@ import { useWindowFullScreen } from "../hooks/useWindowFullScreen";
 import { useCloudProjectsQuery, useCloudSessionsQuery, useRemoteWorkspaces, useWorkspacePolling, useWorkspaceQuery, useWorkspaceScope, workspaceQueryKey, toWorkspaceSession, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudOrg } from "../hooks/useCloudOrg";
+import { useCloudGate } from "../hooks/useCloudGate";
+import { CloudCpError } from "../lib/cloud-cp/errors";
 import { apiClient, apiErrorCode, apiErrorDetails, apiErrorMessage, apiErrorRequestId, hasTrustedApiBaseUrl } from "../lib/api-client";
 import { cachedCloudBillingMode } from "../lib/cloud-offering";
 import { resolveCssColorToHex } from "../lib/css-color";
@@ -73,6 +79,7 @@ import { refreshDaemonStatus } from "../lib/daemon-status";
 import { usesPreviewWorkspaceData } from "../lib/preview-mode";
 import { addRendererExceptionStep, captureRendererEvent, captureRendererException } from "../lib/telemetry";
 import { captureProjectAddFailed } from "../lib/project-lifecycle-telemetry";
+import { noteUpgradeSource } from "../lib/cloud-telemetry";
 import { reportOnboardingProjectAdded } from "../lib/onboarding-telemetry";
 import { ShellProvider } from "../lib/shell-context";
 import { restartProjectOrchestrator } from "../lib/restart-orchestrator";
@@ -93,7 +100,7 @@ import {
 } from "../lib/platform";
 import { sidebarIsVisible, sidebarOccupiesLayout, useUiStore } from "../stores/ui-store";
 import { useFollowSystemTheme } from "../hooks/useFollowSystemTheme";
-import { CLOUD_PROJECT_KIND, CLOUD_STANDALONE_WORKSPACE_ID, newestActiveOrchestrator, isScratchpadWorkspace, sessionIsActive, STANDALONE_WORKSPACE_ID, toProjectKind, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
+import { CLOUD_PROJECT_KIND, CLOUD_STANDALONE_WORKSPACE_ID, newestActiveOrchestrator, isScratchpadWorkspace, sessionIsActive, sessionLastMessageTimestamp, STANDALONE_WORKSPACE_ID, toProjectKind, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
 import type { components } from "../../api/schema";
 import { parseArtifactLink, parseSessionLink, resolveSessionLink } from "../lib/session-links";
 import { useAgentInventoryTelemetry, useSetupCheckedTelemetry } from "../hooks/useAgentInventoryTelemetry";
@@ -422,8 +429,9 @@ function ShellLayout() {
 			shellRouteKind(newDesktopUi ? (state.matches.at(-1)?.pathname ?? state.location.pathname) : (state.resolvedLocation ?? state.location).pathname),
 	});
 	const queryClient = useQueryClient();
-	const { client: cloudClient } = useCloudCp();
-	const { org: cloudOrg } = useCloudOrg();
+	const { client: cloudClient, ready: cloudReady } = useCloudCp();
+	const { org: cloudOrg, isLoading: cloudOrgLoading } = useCloudOrg();
+	const { loading: cloudGateLoading } = useCloudGate();
 	// The shell is on screen (even if only its startup loader), so a pending
 	// macOS update restart is done. Waiting for the workspace to load let a slow
 	// startup run past the update helper's budget and surface its window.
@@ -1500,6 +1508,12 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	useEffect(
 		() =>
 			aoBridge.app.onQuitConfirmRequest(({ keepsRunning }) => {
+				// Edited Cloud files ask Save, Discard or Cancel in place of "Quit AO?".
+				const unsavedFiles = unsavedFileQuitGuard();
+				if (unsavedFiles) {
+					void unsavedFiles().then((proceed) => aoBridge.app.resolveQuitConfirm(proceed), () => aoBridge.app.resolveQuitConfirm(false));
+					return;
+				}
 				setQuitKeepsRunning(keepsRunning);
 				setIsQuitConfirmOpen(true);
 			}),
@@ -1558,10 +1572,11 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	// ao-app://billing (Stripe's return page) opens Upgrade only for a
 	// self-serve org; any other org has no plans and lands on general settings.
 	useEffect(
-		() => aoBridge.app.onOpenSettingsShortcut((section) =>
-			useUiStore.getState().openGlobalSettings(
-				section === "billing" && cachedCloudBillingMode(queryClient) === "self_serve" ? "billing" : undefined,
-			)),
+		() => aoBridge.app.onOpenSettingsShortcut((section) => {
+			const billing = section === "billing" && cachedCloudBillingMode(queryClient) === "self_serve";
+			if (billing) noteUpgradeSource("checkout_return");
+			useUiStore.getState().openGlobalSettings(billing ? "billing" : undefined);
+		}),
 		[queryClient],
 	);
 
@@ -1591,9 +1606,13 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			|| (remoteLoadedProjectHostIds.includes(hostId) && remoteLoadedSessionHostIds.includes(hostId))
 			|| remoteFailedHostIds.includes(hostId)));
 	const sessionDeepLinksReady = workspaceQuery.isSuccess && workspaceStartupState === "ready" && remoteWorkspaceLoadSettled;
+	const cloudLookupPending = cloudGateLoading || accountStatus === "loading" || cloudOrgLoading;
 	const pendingSessionDeepLinkRef = useRef<string | null>(null);
+	const sessionDeepLinkRequestRef = useRef(0);
 	const handleSessionDeepLink = useCallback(
 		(rawUrl: string) => {
+			const request = ++sessionDeepLinkRequestRef.current;
+			pendingSessionDeepLinkRef.current = null;
 			// Main hands over ao-app://sessions/… (ao:// links arrive in that form too).
 			const link = rawUrl.replace(/^ao(?:-app)?:\/\//i, "ao://");
 			const artifact = parseArtifactLink(link);
@@ -1604,48 +1623,61 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			// a local and a remote project can share an id, and the workspace
 			// supplies the hostId for the route and artifact requests.
 			const resolvedLocal = target ? resolveSessionLink(link, workspaces) : undefined;
-			const resolvedRemote = target ? resolveSessionLink(link, remoteWorkspaces) : undefined;
-			if (resolvedLocal && resolvedRemote) {
-				// Session ids are <project>-<n> per daemon, so a paired machine
-				// running the same repo can host a session with the same id. The
-				// URL carries no host, so honoring either side is a guess that
-				// can open the wrong session — refuse instead.
-				useUiStore.getState().showGlobalToast(t("deepLink.sessionAmbiguous"));
-				return;
-			}
+			const remoteHolders = target && !resolvedLocal
+				? remoteWorkspaces.flatMap((entry) => {
+					const session = entry.id === target.projectId ? entry.sessions.find((candidate) => candidate.id === target.sessionId) : undefined;
+					return session ? [{ entry, lastUsed: sessionLastMessageTimestamp(session) }] : [];
+				}).sort((a, b) => b.lastUsed - a.lastUsed)
+				: [];
+			const remoteWorkspace = remoteHolders[0]?.entry;
+			const resolvedRemote = remoteWorkspace ? resolveSessionLink(link, [remoteWorkspace]) : undefined;
 			const resolved = resolvedLocal ?? resolvedRemote;
 			const workspace = resolvedLocal
 				? workspaces.find((entry) => entry.id === resolvedLocal.projectId)
-				: resolvedRemote
-					// Hosts merge into one list and can share an id (standalone), so
-					// the workspace must be the one holding the resolved session.
-					? remoteWorkspaces.find((entry) => entry.id === resolvedRemote.projectId && entry.sessions.some((session) => session.id === resolvedRemote.sessionId))
-					: undefined;
+				: remoteWorkspace;
+			const open = (projectId: string, sessionId: string, isTerminated: boolean, hostId?: string) => {
+				// Same refusal as in-app ao:// links; a terminated session's
+				// artifact files are still served.
+				if (isTerminated && !artifact) {
+					useUiStore.getState().showGlobalToast(t("deepLink.sessionTerminated", { sessionId }));
+					return;
+				}
+				// Global settings hides the routed page; close it (its manual close path) so the session shows.
+				if (useUiStore.getState().settingsModal?.scope === "global") useUiStore.getState().closeSettings();
+				if (artifact) useUiStore.getState().requestWorkspaceFileOpen(sessionId, artifact.path, hostId, "artifact");
+				void navigate(sessionNavigateTarget(projectId, sessionId, hostId));
+			};
 			if (!resolved || !workspace) {
 				// A failed host query settles the gate with that host's projects
 				// holding empty session lists, so a miss on such a project is
 				// "could not load", not "does not exist" (CodeRabbit round 4).
 				const missOnFailedHost = target !== undefined && remoteFailedHostIds.some((hostId) =>
 					remoteWorkspacesRef.current.some((entry) => entry.hostId === hostId && entry.id === target.projectId));
-				useUiStore.getState().showGlobalToast(t(missOnFailedHost ? "deepLink.sessionHostUnavailable" : "deepLink.sessionNotFound"));
+				const showMiss = (unavailable: boolean) => useUiStore.getState().showGlobalToast(t(unavailable ? "deepLink.sessionHostUnavailable" : "deepLink.sessionNotFound"));
+				if (target && cloudLookupPending) {
+					pendingSessionDeepLinkRef.current = rawUrl;
+					return;
+				}
+				if (!target || !cloudReady) return showMiss(missOnFailedHost);
+				if (!cloudOrg) return showMiss(true);
+				void cloudClient.getSession(cloudOrg.id, target.sessionId).then(({ session }) => {
+					if (request !== sessionDeepLinkRequestRef.current) return;
+					if (session.projectId === target.projectId) open(session.projectId, session.id, session.isTerminated);
+					else showMiss(missOnFailedHost);
+				}, (error: unknown) => {
+					if (request !== sessionDeepLinkRequestRef.current) return;
+					showMiss(missOnFailedHost || !(error instanceof CloudCpError && error.status === 404));
+				});
 				return;
 			}
-			// Same refusal as in-app ao:// links; a terminated session's
-			// artifact files are still served.
-			if (resolved.isTerminated && !artifact) {
-				useUiStore.getState().showGlobalToast(t("deepLink.sessionTerminated", { sessionId: resolved.sessionId }));
-				return;
-			}
-			// Global settings hides the routed page; close it (its manual close path) so the session shows.
-			if (useUiStore.getState().settingsModal?.scope === "global") useUiStore.getState().closeSettings();
-			if (artifact) useUiStore.getState().requestWorkspaceFileOpen(resolved.sessionId, artifact.path, workspace.hostId, "artifact");
-			void navigate(sessionNavigateTarget(resolved.projectId, resolved.sessionId, workspace.hostId));
+			open(resolved.projectId, resolved.sessionId, resolved.isTerminated, workspace.hostId);
 		},
-		[navigate, remoteFailedHostIds, t],
+		[cloudClient, cloudLookupPending, cloudOrg, cloudReady, navigate, remoteFailedHostIds, t],
 	);
 	useEffect(() => {
 		return aoBridge.app.onOpenSessionDeepLink((rawUrl) => {
 			if (!sessionDeepLinksReady) {
+				sessionDeepLinkRequestRef.current += 1;
 				pendingSessionDeepLinkRef.current = rawUrl;
 				return;
 			}
@@ -1748,6 +1780,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				) : null}
 				<NewTaskNavigator />
 				<FirstRunOnboarding />
+				<ProjectClickOrchestratorNotice />
 				<BotOnboarding />
 				<FirstTaskFunnel />
 				<ArchiveModalHost />
@@ -1756,6 +1789,8 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				{onboardingCoversShell ? null : <RestartToUpdateDialog />}
 				<SessionImportDialog />
 				<MoveSessionDialog />
+				<CloudSuggestionsHost />
+				<LeaveShareDialog />
 				<UnfinishedMoves />
 				{quitConfirmDialog}
 				<KeyboardShortcutsDialog

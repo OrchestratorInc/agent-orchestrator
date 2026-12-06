@@ -24,7 +24,8 @@ type mcpReply struct {
 		Content         []struct {
 			Type, Text, MimeType, Data string
 		} `json:"content"`
-		IsError bool `json:"isError"`
+		IsError           bool            `json:"isError"`
+		StructuredContent json.RawMessage `json:"structuredContent"`
 	} `json:"result"`
 	Error *mcpError `json:"error"`
 }
@@ -90,7 +91,8 @@ type mcpListedTool struct {
 		Properties map[string]map[string]any
 		Required   []string
 	}
-	Annotations map[string]any
+	Annotations  map[string]any
+	OutputSchema map[string]any
 }
 
 // withoutCatalog drops the catalog and canvas tools from a tools/list answer.

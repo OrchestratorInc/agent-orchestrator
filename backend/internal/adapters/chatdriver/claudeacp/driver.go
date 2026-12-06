@@ -106,6 +106,8 @@ func New(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) ports.Cha
 		AsyncTasks:            true,
 		StopBackgroundTask:    claudeStopBackgroundTask,
 		BackgroundTaskOutput:  claudeBackgroundTaskOutput,
+		MCPSignIn:             claudeMCPSignIn,
+		MCPToggle:             claudeMCPToggle,
 		HistoryNotice:         claudeTranscriptNotice,
 		// claude-agent-acp keeps one TaskCreate/TaskUpdate list for the session
 		// and re-sends it at the start of every prompt while a task is unfinished.
@@ -121,6 +123,8 @@ func New(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) ports.Cha
 			ports.ChatCapabilityDiffs:        true,
 			ports.ChatCapabilityPlans:        true,
 			ports.ChatCapabilityCompaction:   true,
+			ports.ChatCapabilityMCPSignIn:    true,
+			ports.ChatCapabilityMCPToggle:    true,
 		},
 		Probe: func(ctx context.Context) error {
 			if _, err := resolveRuntime(ctx); err != nil {

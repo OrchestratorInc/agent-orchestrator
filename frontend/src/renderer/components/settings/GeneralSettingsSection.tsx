@@ -379,6 +379,8 @@ export function GeneralSettingsSection({
 	const setDeveloperMode = useUiStore((state) => state.setDeveloperMode);
 	const navigationGestures = useUiStore((state) => state.navigationGestures);
 	const setNavigationGestures = useUiStore((state) => state.setNavigationGestures);
+	const openOrchestratorOnProjectClick = useUiStore((state) => state.openOrchestratorOnProjectClick);
+	const setOpenOrchestratorOnProjectClick = useUiStore((state) => state.setOpenOrchestratorOnProjectClick);
 	const renderMath = useUiStore((state) => state.renderMath);
 	const setRenderMath = useUiStore((state) => state.setRenderMath);
 	const terminalCopyOnSelect = useUiStore((state) => state.terminalCopyOnSelect);
@@ -475,6 +477,13 @@ export function GeneralSettingsSection({
 			</SettingsSection>
 
 			<SettingsSection title={t("settings.navigation")} grouped>
+				<SettingsRow label={t("settings.openOrchestratorOnProjectClick")} description={t("settings.openOrchestratorOnProjectClickHint")}>
+					<Switch
+						aria-label={t("settings.openOrchestratorOnProjectClick")}
+						checked={openOrchestratorOnProjectClick}
+						onCheckedChange={setOpenOrchestratorOnProjectClick}
+					/>
+				</SettingsRow>
 				<SettingsRow label={t("settings.navigationGestures")} description={t("settings.navigationGesturesHint")}>
 					<Switch
 						aria-label={t("settings.navigationGestures")}
@@ -558,6 +567,7 @@ export function GeneralSettingsSection({
 				{developerMode && <CanvasRow />}
 				{developerMode && <PRViewRow />}
 				{developerMode && <ModularSidebarRow />}
+				{developerMode && <ProjectInstructionsRow />}
 				{developerMode && <ChromeAgentsRow />}
 				{developerMode && <CommitAttributionRow />}
 				{developerMode && <BotsExperienceRow />}
@@ -746,6 +756,18 @@ function ModularSidebarRow() {
 	return (
 		<SettingsRow label={t("settings.modularSidebar")} description={t("settings.modularSidebarHint")}>
 			<Switch aria-label={t("settings.modularSidebar")} checked={modularSidebar} onCheckedChange={setModularSidebar} />
+		</SettingsRow>
+	);
+}
+
+/** Developer Mode-only switch for the local Project Settings → Instructions page (worker and orchestrator rules). Off by default. */
+function ProjectInstructionsRow() {
+	const { t } = useTranslation();
+	const projectInstructions = useUiStore((state) => state.projectInstructions);
+	const setProjectInstructions = useUiStore((state) => state.setProjectInstructions);
+	return (
+		<SettingsRow label={t("settings.projectInstructions")} description={t("settings.projectInstructionsHint")}>
+			<Switch aria-label={t("settings.projectInstructions")} checked={projectInstructions} onCheckedChange={setProjectInstructions} />
 		</SettingsRow>
 	);
 }

@@ -3888,6 +3888,44 @@ describe("SessionInspector tabs", () => {
     expect(screen.getAllByRole("tab").map((el) => el.textContent?.trim())).toEqual(["Summary", "Files", "Reviews", "Browser", "Device"]);
   });
 
+  it("keeps the Device tab's dot while a device the session holds is on", async () => {
+    const lease = (platform: "ios" | "android", booted: boolean, suspended?: boolean) => ({
+      sessionId: "ao-1", provider: "local", reason: "", openedAt: platform === "ios" ? "2026-12-03T00:00:00Z" : "2026-12-03T00:05:00Z",
+      agentDevice: { command: "/ao/agent-device", args: [] },
+      device: platform === "ios"
+        ? { id: "UDID-1", name: "iPhone 17 Pro", platform, version: "iOS 26.5", booted }
+        : { id: "emulator-5554", name: "Pixel 9", platform, version: "Android 16", booted },
+      ...(suspended ? { suspended } : {}),
+    });
+    let held = [lease("ios", true)];
+    const common = commonGetsResponder([], "", [reviewState(1, "needs_review")]);
+    getMock.mockImplementation(async (path: string, ...rest: unknown[]) => {
+      if (path === "/api/v1/devices") return { data: { available: true, enabled: true, state: "ready", devices: [], platforms: [] } };
+      if (path === "/api/v1/sessions/{sessionId}/device") return { data: { lease: held.at(-1) ?? null, leases: held } };
+      return (common as (path: string, ...rest: unknown[]) => unknown)(path, ...rest);
+    });
+    act(() => useUiStore.setState({ developerMode: true }));
+    let client!: QueryClient;
+    renderWithQuery(<SessionInspector session={session([pr(1, "open")])} />, undefined, (c) => {
+      client = c;
+    });
+    const dot = () => within(screen.getByRole("tab", { name: "Device" })).queryByTestId("browser-unseen-indicator");
+    // Each step flips the dot, so every check sees the new lease arrive.
+    const hold = async (next: typeof held, on: boolean) => {
+      held = next;
+      await act(() => client.invalidateQueries({ queryKey: ["session-device"] }));
+      await waitFor(() => (on ? expect(dot()).toBeInTheDocument() : expect(dot()).not.toBeInTheDocument()));
+    };
+    await waitFor(() => expect(dot()).toBeInTheDocument());
+
+    // Asleep, even while still listed as booted (shutting down): no dot.
+    await hold([lease("ios", true, true)], false);
+    // One device running beside one asleep: the dot is back.
+    await hold([lease("ios", false, true), lease("android", true)], true);
+    // Off without being put to sleep (shut down outside AO): no dot.
+    await hold([lease("ios", false)], false);
+  });
+
   it("offers a Subagents tab after Side chat while the chat passes its panel", async () => {
     mockCommonGets([], "", [reviewState(1, "needs_review")]);
     renderWithQuery(
@@ -6503,6 +6541,34 @@ describe("SessionInspector Cloud reviews", () => {
     }
     expect(cloudCpMock.triggerSessionReviews).not.toHaveBeenCalled();
   });
+  it("counts a draft pull request the agent opens after Reviews was read", async () => {
+    cloudCpMock.listSessionPullRequests.mockResolvedValue({ sessionId: "sess-1", pullRequests: [] });
+    cloudCpMock.getSessionReviewState.mockResolvedValue({
+      sessionId: "sess-1", reviewerHarness: "claude-code", availableReviewerHarnesses: ["claude-code"], reviews: [], runs: [],
+    });
+    const seed = (client: QueryClient) => client.setQueryData(settingsQueryKey, {
+      defaultSessionMode: "tui", chatHarnesses: [], client: "", localEnabled: true,
+      cloudEnabled: true, cloudControlPlaneUrl: "https://cloud.example.test",
+    });
+    const cloud = { cloud: { orgId: "cloud-org-1" } };
+    const { rerender, queryClient } = renderWithQuery(<SessionInspector session={session([], cloud)} />, undefined, seed);
+    await userEvent.click(screen.getByRole("tab", { name: "Reviews" }));
+    expect(await screen.findByText("Reviews start once the worker opens a pull request.")).toBeInTheDocument();
+    expect(cloudCpMock.listSessionPullRequests).toHaveBeenCalledTimes(1);
+
+    // The board's facts now show the draft; the list has it too on its next read.
+    cloudCpMock.listSessionPullRequests.mockResolvedValue({
+      sessionId: "sess-1",
+      pullRequests: [{ url: "https://example.com/pr/2", number: 2, state: "draft", updatedAt: "2026-06-15T00:00:00Z" }],
+    });
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <TooltipProvider><SessionInspector session={session([pr(2, "draft")], cloud)} /></TooltipProvider>
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(screen.queryByText("Reviews start once the worker opens a pull request.")).not.toBeInTheDocument());
+    await waitFor(() => expect(cloudCpMock.listSessionPullRequests).toHaveBeenCalledTimes(2));
+  });
   it("does not report an already-reviewed commit while a cloud review handle is pending", async () => {
     cloudCpMock.listSessionPullRequests.mockResolvedValue({
       sessionId: "sess-1",
@@ -6870,6 +6936,35 @@ describe("SessionInspector Cloud reviews", () => {
       ),
     );
     expect(onOpenReviewerTerminal).not.toHaveBeenCalled();
+  });
+  it.each([
+    { view: "classic", prView: false },
+    { view: "PR view", prView: true },
+  ])("shows a Cloud worker's branch and changes in Summary before any pull request ($view)", async ({ prView }) => {
+    useUiStore.setState({ developerMode: prView, prView });
+    cloudCpMock.listSessionPullRequests.mockResolvedValue({ sessionId: "sess-1", pullRequests: [] });
+    const file = (path: string, additions: number) => ({ path, status: "untracked", additions, deletions: 0, size: 10, binary: false, editable: true, fileFingerprint: path });
+    cloudCpMock.getWorkspaceReview.mockResolvedValue({
+      workspaceVersion: "v1", files: [file("notes/cloud-audit.md", 1)], truncated: false, commits: [],
+      compareBaseRef: "refs/remotes/origin/main",
+      sections: { staged: [], unstaged: [], untracked: [file("notes/cloud-audit.md", 1)], committed: [file("src/app.ts", 4)] },
+      summary: { files: 2, additions: 5, deletions: 0 },
+    });
+    try {
+      // Its own id: a worker's ready workspace is remembered per session.
+      const view = renderWithQuery(<SessionInspector session={session([], { id: "sess-branch", cloud: { orgId: "org-1" }, runtimeConnected: true, branch: "ao/cloud-audit" })} />);
+      const branch = await screen.findByTestId("inspector-branch");
+      expect(await within(branch).findByText("1 uncommitted file")).toBeInTheDocument();
+      expect(within(branch).getByText("1 committed file")).toBeInTheDocument();
+      expect(within(branch).getByText("→ main")).toBeInTheDocument();
+      // No push facts to plan from: the rows report the work, with no git button.
+      expect(within(branch).queryByRole("button", { name: /Commit|Push|Create PR/ })).toBeNull();
+      // Unmounted here, so no read of its review lands after the mock is reset.
+      view.unmount();
+    } finally {
+      cloudCpMock.getWorkspaceReview.mockReset().mockImplementation(() => new Promise(() => {}));
+      useUiStore.setState({ developerMode: false, prView: false });
+    }
   });
   it("does not ask a waking session's absent worker for its files count", async () => {
     cloudCpMock.listSessionPullRequests.mockResolvedValue({ sessionId: "sess-1", pullRequests: [] });
@@ -7845,6 +7940,31 @@ describe("SessionInspector without the PR view", () => {
     expect(screen.queryByTestId("pr-focus")).not.toBeInTheDocument();
     expect(screen.queryByText("Open tab")).not.toBeInTheDocument();
     expect(screen.queryByText(/^Comments \(/)).not.toBeInTheDocument();
+  });
+
+  it("opens a PR from the classic card in its tab beside the chat with Developer mode off", async () => {
+    useUiStore.setState({ developerMode: false, prView: false, modularSidebar: false });
+    function OpenTabs() {
+      const tabs = usePRTabs(sessionUiKey("sess-1"));
+      return <output data-testid="pr-tabs">{tabs.open.join(" ")}</output>;
+    }
+    const prs = [readyPR()];
+    const respond = commonGetsResponder();
+    getMock.mockImplementation(async (path: string) => path === "/api/v1/sessions/{sessionId}/pr"
+      ? { data: { prs, linkedPrs: [] } }
+      : respond(path));
+    renderWithQuery(
+      <><SessionInspector session={session([pr(7, "open")])} /><OpenTabs /></>,
+      undefined,
+      (client) => seedPRSummaries(client, prs),
+    );
+
+    await userEvent.click(screen.getByRole("link", { name: "Open PR #7" }));
+
+    expect(screen.getByTestId("pr-tabs")).toHaveTextContent("https://example.com/pr/7");
+    // The right sidebar keeps its fixed tabs; the PR opens in the centre.
+    expect(screen.queryByRole("tab", { name: /^Pull request #7,/ })).not.toBeInTheDocument();
+    expect(useUiStore.getState().inspectorSessions[sessionUiKey("sess-1")]?.view).not.toBe("pr:https://example.com/pr/7");
   });
 
   it("merges from the card through the daemon, as before the PR view", async () => {

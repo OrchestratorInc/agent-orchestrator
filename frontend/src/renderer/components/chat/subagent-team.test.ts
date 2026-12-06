@@ -342,6 +342,80 @@ describe("readSubagent", () => {
 		expect(readSubagent(launch("a", { status: "cancelled" }), [], true).state).toBe("stopped");
 	});
 
+	// Hermes's driver files a delegated child's work itself: its launch completes at once
+	// with the dispatch, and says it is background in the detail. A SubagentRun row
+	// runs under the launch from the dispatch to the child's end.
+	function hermesLaunch(id: string, options: { sequence?: number } = {}): ConversationActivity {
+		const base = launch(id, {
+			sequence: options.sequence,
+			output: JSON.stringify([{ text: '{"status": "dispatched", "subagent_ids": ["sa-0-a"]}', type: "text" }]),
+		});
+		return { ...base, activityKind: "mcp_tool", detail: { ...base.detail, providerToolName: "Task", nestedAgent: undefined, background: true } };
+	}
+	const hermesRun = (id: string, parent: string, status: ConversationActivity["status"], sequence: number) =>
+		step(id, parent, { activityKind: "mcp_tool", summary: "SubagentRun", status, sequence, detail: { providerToolName: "SubagentRun" } });
+
+	it("keeps a dispatched child working from dispatch to its end, also between its steps", () => {
+		const between = readSubagent(hermesLaunch("a"), [hermesRun("run-a", "tool-a", "running", 2), step("a1", "tool-a", { sequence: 3 })], false);
+		expect(between).toMatchObject({ state: "working", steps: [step("a1", "tool-a", { sequence: 3 })] });
+		expect(between.report).toBeUndefined();
+		const agent = readSubagent(
+			hermesLaunch("a"),
+			[hermesRun("run-a", "tool-a", "completed", 2), step("a1", "tool-a", { sequence: 3 }), handback("h", "tool-a", "Only README.md.")],
+			false,
+		);
+		expect(agent).toMatchObject({ state: "done", report: "Only README.md." });
+	});
+
+	it("reads a failed or stopped hand-back as how the child ended", () => {
+		const failed = readSubagent(
+			hermesLaunch("a"),
+			[hermesRun("run-a", "tool-a", "failed", 2), step("a1", "tool-a"), { ...handback("h", "tool-a", "Rate limited."), status: "failed" }],
+			false,
+		);
+		expect(failed).toMatchObject({ state: "failed", error: "Rate limited." });
+		expect(failed.endedAt! - failed.startedAt).toBe(9_000);
+		const stopped = readSubagent(hermesLaunch("a"), [{ ...handback("h", "tool-a", "Stopped by the parent."), status: "cancelled" }], false);
+		expect(stopped.state).toBe("stopped");
+	});
+
+	it("never presents the dispatch as a report, and says unknown once a run ends with none", () => {
+		const lost = readSubagent(hermesLaunch("a"), [hermesRun("run-a", "tool-a", "completed", 2), step("a1", "tool-a", { sequence: 3 })], false);
+		expect(lost.state).toBe("unknown");
+		expect(lost.report).toBeUndefined();
+	});
+
+	it("shows each child of a multi-task delegation as its own subagent, done as each ends", () => {
+		// The delegation itself is an ordinary tool call; each child gets a launch of its own.
+		const delegation = step("delegate", "", { activityKind: "mcp_tool", summary: "delegate_task: 2 tasks", sequence: 1, detail: {} });
+		const a = hermesLaunch("a", { sequence: 2 });
+		const b = hermesLaunch("b", { sequence: 3 });
+		const items: ConversationItem[] = [
+			delegation,
+			a,
+			b,
+			hermesRun("run-a", "tool-a", "completed", 4),
+			hermesRun("run-b", "tool-b", "running", 5),
+			step("a1", "tool-a", { sequence: 6 }),
+			step("b1", "tool-b", { sequence: 7 }),
+			{ ...handback("ha", "tool-a", "A is done."), sequence: 8 },
+		];
+		const { items: kept, steps } = partitionSubagentSteps(items);
+		expect(kept).toEqual([delegation, a, b]);
+		const first = readSubagent(a, steps.get("a") ?? [], false);
+		expect(first).toMatchObject({ state: "done", report: "A is done." });
+		expect(first.steps.map((item) => item.id)).toEqual(["a1"]);
+		const second = readSubagent(b, steps.get("b") ?? [], false);
+		expect(second).toMatchObject({ state: "working" });
+		expect(second.steps.map((item) => item.id)).toEqual(["b1"]);
+		expect(second.report).toBeUndefined();
+
+		const later = readSubagent(b, [...(steps.get("b") ?? []), { ...handback("hb", "tool-b", "B is done.", at(20)), sequence: 9 }].map((item) =>
+			item.id === "run-b" ? { ...item, status: "completed" as const } : item,
+		), false);
+		expect(later).toMatchObject({ state: "done", report: "B is done." });
+	});
+
 	// Copilot's driver files a background child's work itself: its launch completes at
 	// once with a note to the model, and says it is background in the detail.
 	function copilotLaunch(id: string): ConversationActivity {
@@ -627,6 +701,34 @@ describe("latestSubagentLine", () => {
 			detail: { files: [{ path: "src/app/cart/page.tsx", additions: 1, deletions: 0 }] },
 		});
 		expect(latestSubagentLine([edit])).toEqual({ kind: "edit", running: false, path: "page.tsx" });
+	});
+});
+
+// The shape the ACP driver records for Qwen's default background agent: the launch
+// completes at once, Qwen sends none of the child's steps, and the driver files the
+// child's run from the launch to Qwen's end notice.
+describe("Qwen subagents", () => {
+	const qwenLaunch: ConversationActivity = {
+		...launch("qw"),
+		detail: {
+			providerToolName: "Task",
+			background: true,
+			subagentType: "general-purpose",
+			input: { description: "List the files", prompt: "List the files.", subagent_type: "general-purpose" },
+			output: "Background agent launched successfully",
+		} as ConversationActivity["detail"],
+	};
+	const run = (status: ConversationActivity["status"], sequence: number) =>
+		step("run", "tool-qw", { activityKind: "mcp_tool", summary: "SubagentRun", status, sequence, detail: { providerToolName: "SubagentRun" } });
+
+	it("reads a background child as working after the parent's turn, until Qwen says it ended", () => {
+		expect(readSubagent(qwenLaunch, [run("running", 2)], false)).toMatchObject({ state: "working", steps: [] });
+		const report = { ...handback("hb", "tool-qw", "README.md"), sequence: 3 };
+		expect(readSubagent(qwenLaunch, [run("completed", 2), report], false)).toMatchObject({ state: "done", report: "README.md", steps: [] });
+	});
+
+	it("reads a child whose run a new controller failed as unknown, not working", () => {
+		expect(readSubagent(qwenLaunch, [run("failed", 2)], false).state).toBe("unknown");
 	});
 });
 
