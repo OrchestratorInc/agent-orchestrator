@@ -547,6 +547,12 @@ func (m *Manager) cleanupChatHost(ctx context.Context, id domain.SessionID) {
 	}
 	if err := persistenthost.Shutdown(ctx, m.dataDir, string(id)); err != nil {
 		m.logger.Warn("chat host shutdown failed", "sessionID", id, "error", err)
+		// Retain host.json / host.lock while the host may still be running so AO
+		// can still track and stop it; only drop the persisted task records.
+		if rmErr := os.Remove(filepath.Join(dir, "background-tasks.json")); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+			m.logger.Warn("background task file cleanup failed", "sessionID", id, "error", rmErr)
+		}
+		return
 	}
 	if err := os.RemoveAll(dir); err != nil {
 		m.logger.Warn("chat host cleanup failed", "sessionID", id, "path", dir, "error", err)

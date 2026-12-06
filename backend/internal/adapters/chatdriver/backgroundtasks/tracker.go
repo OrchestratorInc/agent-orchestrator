@@ -71,6 +71,7 @@ func (t *Tracker) Update(task ports.ChatBackgroundTask, now time.Time) {
 			// old run's start.
 			if sole, soleRun, ok := t.Store.GetSoleStartedAt(t.SessionID, task.ID); ok {
 				runID = soleRun
+				task.RunID = soleRun
 				if task.StartedAt == nil || sole.Before(*task.StartedAt) {
 					task.StartedAt = &sole
 				}

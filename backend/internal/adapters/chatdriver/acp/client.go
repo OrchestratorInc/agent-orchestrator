@@ -1206,7 +1206,11 @@ func (c *conversation) mergeToolUpdate(update *acpsdk.SessionToolCallUpdate) *to
 	defer c.mu.Unlock()
 	tool := mergeToolState(c.tools, update)
 	if tool.startedAt.IsZero() && !c.historyReplayActive() && (c.proc == nil || !c.proc.reconnected || c.activeTurn != "") {
-		tool.startedAt = time.Now()
+		now := time.Now()
+		tool.startedAt = now
+		if canonical := c.tools[string(update.ToolCallId)]; canonical != nil {
+			canonical.startedAt = now
+		}
 	}
 	return tool
 }
