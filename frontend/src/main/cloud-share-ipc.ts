@@ -37,8 +37,13 @@ import {
 	type CloudSessionShareFileRef,
 	listCloudSessionArtifacts,
 	readCloudSessionArtifactText,
-	pageEntriesServed,
+	ensureSnapshotRoom,
 	readHostShareFileText,
+	SESSION_PAGE_FILE_BATCH,
+	sharePageFeatures,
+	type SharePageFeatures,
+	stageCloudSessionShareFiles,
+	type CloudSessionPageFilesResult,
 	type HostFetch,
 	hostShareFileUrl,
 	inspectHostShareFile,
@@ -64,7 +69,7 @@ import {
 	uploadShare,
 } from "./cloud-share";
 import { type ShareLinkRecordStore, artifactRecordKey, shareAccess, shareRecordKey } from "./cloud-share-links";
-import { collectPageFiles, findPageFiles, isSharePage, type PageFileSkip } from "./cloud-share-page-files";
+import { BATCHED_PAGE_FILE_LIMITS, collectPageFiles, findPageFiles, isSharePage, LISTED_PAGE_FILE_LIMITS, MAX_PAGE_FILES, type PageFilesOptions, type PageFileSkip } from "./cloud-share-page-files";
 
 /** Filesystem errors that say a file is no longer there to open, or is no longer a plain file. */
 const SOURCE_GONE_CODES = new Set(["ENOENT", "ENOTDIR", "ELOOP"]);
@@ -116,6 +121,42 @@ const HOST_PAGE_FILES_DEADLINE_MS = 10_000;
 
 /** How many of a host page's files download at once. */
 const HOST_PAGE_FILE_DOWNLOADS = 4;
+
+/** How many of a local page's files are copied for sharing at once. */
+const PAGE_FILE_SNAPSHOTS = 4;
+
+/**
+ * What the control plane does with a page's files, asked once per publish
+ * and only when first needed.
+ */
+function pageFeaturesOnce(api: CloudShareApi, baseUrl: string, signal?: AbortSignal): () => Promise<SharePageFeatures> {
+	let asked: Promise<SharePageFeatures> | undefined;
+	return () => (asked ??= sharePageFeatures(api, baseUrl, signal));
+}
+
+/**
+ * How to find a page's files for a control plane: beside its folder when it
+ * serves pages at their own path (asked only when the page uses a file
+ * there), and as many as it takes, any number when it takes them in batches
+ * (asked only when the page uses more than it could take in one list).
+ */
+function pageFileOptions(features: () => Promise<SharePageFeatures>): PageFilesOptions {
+	return {
+		outside: async () => (await features()).entries,
+		limits: async () => (await features()).batches ? BATCHED_PAGE_FILE_LIMITS : LISTED_PAGE_FILE_LIMITS,
+	};
+}
+
+/**
+ * Whether a page's files go in batches: only when the control plane takes
+ * them so, and they need it, being more than one list takes or an update's,
+ * whose unchanged files its link keeps. A first publish of a smaller page
+ * lists them as before, asking nothing.
+ */
+async function pageFilesInBatches(features: () => Promise<SharePageFeatures>, files: number, update: boolean): Promise<boolean> {
+	if (files === 0 || (files <= MAX_PAGE_FILES && !update)) return false;
+	return (await features()).batches;
+}
 
 /**
  * Whether any file a published page used changed since: rewritten, gone,
@@ -438,7 +479,7 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 	// control plane copies them beside the page. Null when the session
 	// committed another version of the page than the one the person was shown;
 	// undefined for a page too large to look in.
-	const findCloudPageFiles = async (file: CloudSessionShareFile & { fingerprint: string }, signal?: AbortSignal): Promise<(PageFilesTaken<CloudSessionShareFileRef> & { fingerprints: Record<string, string> }) | null | undefined> => {
+	const findCloudPageFiles = async (file: CloudSessionShareFile & { fingerprint: string }, features: () => Promise<SharePageFeatures>, signal?: AbortSignal): Promise<(PageFilesTaken<CloudSessionShareFileRef> & { fingerprints: Record<string, string> }) | null | undefined> => {
 		const listed = await listCloudSessionArtifacts(deps, file.baseUrl, file, signal);
 		const page = listed.find((artifact) => artifact.path === file.path);
 		if (!page || page.sha256 !== file.fingerprint) return null;
@@ -446,7 +487,6 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 		const html = await readCloudSessionArtifactText(deps, file.baseUrl, { ...file, sha256: file.fingerprint }, MAX_SCANNED_PAGE, signal);
 		if (html === null) return null;
 		const byPath = new Map(listed.map((artifact) => [artifact.path, artifact]));
-		const outside = () => pageEntriesServed(deps, file.baseUrl, signal);
 		const found = await findPageFiles(file.path, html, async (relative): Promise<CloudSessionArtifact & { relativePath: string }> => {
 			const artifact = byPath.get(relative);
 			if (!artifact) throw new CloudShareError("file_missing", "The file is no longer available.");
@@ -457,7 +497,7 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 			// Read at the listed version only: the copy is bound to that version too.
 			const text = await readCloudSessionArtifactText(deps, file.baseUrl, { ...file, path: artifact.path, sha256: artifact.sha256 }, limit, signal);
 			return text === null ? null : { text };
-		}, { outside });
+		}, pageFileOptions(features));
 		// Each file's committed version, and "" for one missing, so a later commit shows.
 		const fingerprints: Record<string, string> = {};
 		for (const skip of found.skipped) if (skip.relativePath) fingerprints[skip.relativePath] = "";
@@ -474,14 +514,35 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 		};
 	};
 
+	// A cloud session page's files, copied by the control plane in batches
+	// under one stage token: what it did with them all, as one share with a
+	// files list answers it.
+	const stageCloudPageFiles = async (file: CloudSessionShareFile, sha256: string, files: CloudSessionShareFileRef[]): Promise<{ stageToken: string; pageFiles: CloudSessionPageFilesResult }> => {
+		let stageToken: string | undefined;
+		const pageFiles: CloudSessionPageFilesResult = { included: 0, refusedVideos: [], tooLargeVideos: [], missing: [] };
+		for (let first = 0; first < files.length; first += SESSION_PAGE_FILE_BATCH) {
+			const staged = await stageCloudSessionShareFiles(deps, file.baseUrl, {
+				...file, sha256, ...(stageToken ? { stageToken } : {}), files: files.slice(first, first + SESSION_PAGE_FILE_BATCH),
+			});
+			stageToken = staged.stageToken;
+			pageFiles.included += staged.pageFiles.included;
+			pageFiles.refusedVideos.push(...staged.pageFiles.refusedVideos);
+			pageFiles.tooLargeVideos.push(...staged.pageFiles.tooLargeVideos);
+			pageFiles.missing.push(...staged.pageFiles.missing);
+		}
+		if (!stageToken) throw new CloudShareError("invalid_request", "A page with no files is not staged.");
+		return { stageToken, pageFiles };
+	};
+
 	const publishCloudFile = async (file: CloudSessionShareFile): Promise<CloudSharePublishResult> => {
 		if (isUnplayableShareVideo(file.path)) return { status: "unsupported", message: UNPLAYABLE_VIDEO_MESSAGE };
 		if (!(await deps.getToken())) return { status: "signed_out" };
 		if (!file.fingerprint) return { status: "changed", inspection: await inspectCloudFile(file, true) };
 		const sha256 = file.fingerprint;
 		try {
+			const features = pageFeaturesOnce(deps, file.baseUrl);
 			// Finding a page's files reads only the session's list and the page.
-			const pageFiles = isSharePage(file.path) ? await findCloudPageFiles({ ...file, fingerprint: sha256 }) : undefined;
+			const pageFiles = isSharePage(file.path) ? await findCloudPageFiles({ ...file, fingerprint: sha256 }, features) : undefined;
 			if (pageFiles === null) return { status: "changed", inspection: await inspectCloudFile(file, true) };
 			// The control plane copies the files inside its bucket, so there is
 			// nothing to cancel: stopping the wait could leave a public link the
@@ -489,9 +550,15 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 			let result: Awaited<ReturnType<typeof shareCloudSessionArtifact>>;
 			let unsupported = false;
 			try {
-				result = await shareCloudSessionArtifact(deps, file.baseUrl, {
-					...file, sha256, ...(pageFiles ? { files: pageFiles.files, ...(pageFiles.entryPath ? { entryPath: pageFiles.entryPath } : {}) } : {}),
-				});
+				const entry = pageFiles?.entryPath ? { entryPath: pageFiles.entryPath } : {};
+				// The control plane keeps unchanged files itself here, so only a page past one list's files needs batches.
+				if (pageFiles && await pageFilesInBatches(features, pageFiles.files.length, false)) {
+					// Copied in batches, any number of them, keeping those the link serves unchanged.
+					const staged = await stageCloudPageFiles(file, sha256, pageFiles.files);
+					result = { ...await shareCloudSessionArtifact(deps, file.baseUrl, { ...file, sha256, stageToken: staged.stageToken, ...entry }), pageFiles: staged.pageFiles };
+				} else {
+					result = await shareCloudSessionArtifact(deps, file.baseUrl, { ...file, sha256, ...(pageFiles ? { files: pageFiles.files, ...entry } : {}) });
+				}
 			} catch (error) {
 				// A control plane that predates a page's files refuses the request
 				// before it does anything: the page is published alone.
@@ -641,6 +708,7 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 		// A page's files are found in its downloaded copy, so the progress
 		// starts once they are, when it knows every byte.
 		const page = isSharePage(located.name) && expected.size <= MAX_SCANNED_PAGE;
+		const features = pageFeaturesOnce(deps, file.baseUrl, controller.signal);
 		// A page's files are found from the folder the page really is in, as a
 		// local page's are: a symlinked page names its neighbours, not the
 		// link's. A host too old to say where it resolves uses the path asked for.
@@ -669,7 +737,6 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 			let pageFiles: (PageFilesTaken & { fingerprints: Record<string, string> }) | undefined;
 			if (page) {
 				const html = await fs.readFile(taken.path, "utf8");
-				const outside = () => pageEntriesServed(deps, file.baseUrl, controller.signal);
 				const found = await findPageFiles(
 					pageBase,
 					html,
@@ -684,9 +751,11 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 							throw error;
 						}
 					},
-					{ outside },
+					pageFileOptions(features),
 				);
 				total = (taken.size + found.files.reduce((sum, used) => sum + used.file.size, 0)) * 2;
+				// Every file downloads before any uploads: they must all fit.
+				await ensureSnapshotRoom(deps.snapshotDir(), found.files.reduce((sum, used) => sum + used.file.size, 0));
 				// What each file was as it downloaded, and what was missing, so a later change shows.
 				pageFiles = { files: [], skipped: [...found.skipped], referenced: new Map(), fingerprints: {}, outside: [], ...(found.entryPath ? { entryPath: found.entryPath } : {}) };
 				for (const skip of found.skipped) if (skip.relativePath) pageFiles.fingerprints[skip.relativePath] = "";
@@ -767,7 +836,7 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 				shareId: file.shareId,
 				access: file.access,
 				emails: file.emails,
-				...(pageFiles ? { page: { files: pageFiles.files, ...(pageFiles.entryPath ? { entryPath: pageFiles.entryPath } : {}) } } : {}),
+				...(pageFiles ? { page: { files: pageFiles.files, batches: await pageFilesInBatches(features, pageFiles.files.length, Boolean(file.shareId)), ...(pageFiles.entryPath ? { entryPath: pageFiles.entryPath } : {}) } } : {}),
 			}, (sentBytes) => progress(copied + sentBytes, total), controller.signal);
 			// A video refused now is offered again once the control plane takes it.
 			const outcome = pageFiles ? pageFilesOutcome(pageFiles, result.pageFiles, (relativePath) => { pageFiles.fingerprints[relativePath] = ""; }) : isSharePage(located.name) ? UNSCANNED_PAGE_FILES : undefined;
@@ -929,12 +998,14 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 			// copied, so the progress knows every byte from the start. A page
 			// rewritten after this is refused below, as any changed file is, so
 			// what is found is what the copy uses.
+			const features = pageFeaturesOnce(deps, file.baseUrl, controller.signal);
 			const html = isSharePage(resolved.name) ? await readShareFileText(resolved, MAX_SCANNED_PAGE) : null;
-			const found = html === null ? undefined : await collectPageFiles(deps.daemonDataDir(), file.sessionId, resolved.relativePath, html, {
-				outside: () => pageEntriesServed(deps, file.baseUrl, controller.signal),
-			});
+			const found = html === null ? undefined : await collectPageFiles(deps.daemonDataDir(), file.sessionId, resolved.relativePath, html, pageFileOptions(features));
 			// Preparing the snapshots is the first half of the progress, uploading them the second.
-			const total = (resolved.size + (found?.files.reduce((sum, used) => sum + used.file.size, 0) ?? 0)) * 2;
+			const filesSize = found?.files.reduce((sum, used) => sum + used.file.size, 0) ?? 0;
+			const total = (resolved.size + filesSize) * 2;
+			// Several copies are made at once: they must all fit, with the page.
+			if (found && found.files.length > 0) await ensureSnapshotRoom(deps.snapshotDir(), resolved.size + filesSize);
 			try {
 				snapshot = await snapshotShareFile(resolved, deps.snapshotDir(), {
 					signal: controller.signal,
@@ -959,28 +1030,62 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 				// Which file the page names by each included path.
 				const referenced = new Map<string, string>();
 				for (const skip of found.skipped) if (skip.relativePath) fingerprints[skip.relativePath] = "";
-				for (const used of found.files) {
-					if (controller.signal.aborted) return { status: "cancelled" };
-					const before = copied;
-					try {
-						const copy = await snapshotShareFile(used.file, deps.snapshotDir(), {
-							signal: controller.signal,
-							onProgress: (bytes) => progress(before + bytes, total),
-						});
-						fileSnapshots.push(copy);
-						// Rewritten since it was read, its copy may use files that were not looked for: nothing is published, and it is offered again.
-						if (used.scannedFingerprint !== undefined && !sameShareFingerprint(used.scannedFingerprint, copy.fingerprint)) return await changed();
-						files.push({ path: used.path, snapshot: copy });
-						referenced.set(used.path, used.referencedPath);
-						fingerprints[used.referencedPath] = pageFileVersion(used.file, copy.fingerprint);
-					} catch (error) {
-						// A file gone or rewritten while it was copied is left out, not the page.
-						if (!sourceFileGone(error, used.file.realPath)) throw error;
+				// A few are copied at once; progress is the bytes of every one so far.
+				const results = new Array<ShareSnapshot | "missing" | undefined>(found.files.length);
+				const copiedBytes = new Array<number>(found.files.length).fill(0);
+				const base = copied;
+				const report = () => progress(base + copiedBytes.reduce((sum, bytes) => sum + bytes, 0), total);
+				let next = 0;
+				let stopped = false;
+				let rewritten = false;
+				const worker = async () => {
+					while (!stopped && !controller.signal.aborted && next < found.files.length) {
+						const index = next++;
+						const used = found.files[index];
+						try {
+							const copy = await snapshotShareFile(used.file, deps.snapshotDir(), {
+								signal: controller.signal,
+								// A file that grew since it was looked up counts no more than it was, so progress never passes the total.
+								onProgress: (bytes) => { copiedBytes[index] = Math.min(bytes, used.file.size); report(); },
+							});
+							fileSnapshots.push(copy);
+							results[index] = copy;
+							// Rewritten since it was read, its copy may use files that were not looked for: nothing is published, and it is offered again.
+							if (used.scannedFingerprint !== undefined && !sameShareFingerprint(used.scannedFingerprint, copy.fingerprint)) {
+								rewritten = true;
+								stopped = true;
+							}
+						} catch (error) {
+							// A file gone or rewritten while it was copied is left out, not the page.
+							if (!sourceFileGone(error, used.file.realPath)) {
+								stopped = true;
+								throw error;
+							}
+							results[index] = "missing";
+						}
+						copiedBytes[index] = used.file.size;
+					}
+				};
+				// Every copy settles before a failure is thrown, so each one made is cleaned up.
+				const settled = await Promise.allSettled(Array.from({ length: Math.min(PAGE_FILE_SNAPSHOTS, found.files.length) }, worker));
+				const failure = settled.find((result): result is PromiseRejectedResult => result.status === "rejected");
+				if (failure) throw failure.reason;
+				if (controller.signal.aborted) return { status: "cancelled" };
+				if (rewritten) return await changed();
+				// In the page's order, as it found them.
+				found.files.forEach((used, index) => {
+					const result = results[index];
+					if (result === undefined) return;
+					if (result === "missing") {
 						skipped.push({ reference: used.path, reason: "missing", relativePath: used.referencedPath });
 						fingerprints[used.referencedPath] = "";
+						return;
 					}
-					copied = before + used.file.size;
-				}
+					files.push({ path: used.path, snapshot: result });
+					referenced.set(used.path, used.referencedPath);
+					fingerprints[used.referencedPath] = pageFileVersion(used.file, result.fingerprint);
+				});
+				copied = base + filesSize;
 				// What went beyond the page's folder, of what was copied.
 				const copiedPaths = new Set(referenced.values());
 				const outside = found.outside.filter((used) => copiedPaths.has(used.referencedPath));
@@ -997,7 +1102,7 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 				shareId: file.shareId,
 				access: file.access,
 				emails: file.emails,
-				...(pageFiles ? { page: { files: pageFiles.files, ...(pageFiles.entryPath ? { entryPath: pageFiles.entryPath } : {}) } } : {}),
+				...(pageFiles ? { page: { files: pageFiles.files, batches: await pageFilesInBatches(features, pageFiles.files.length, Boolean(file.shareId)), ...(pageFiles.entryPath ? { entryPath: pageFiles.entryPath } : {}) } } : {}),
 			}, (sentBytes) => progress(copied + sentBytes, total), controller.signal);
 			// A video refused now is offered again once the control plane takes it.
 			const outcome = pageFiles ? pageFilesOutcome(pageFiles, result.pageFiles, (relativePath) => { pageFiles.fingerprints[relativePath] = ""; }) : isSharePage(resolved.name) ? UNSCANNED_PAGE_FILES : undefined;

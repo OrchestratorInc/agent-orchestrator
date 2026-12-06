@@ -187,6 +187,12 @@ export interface CloudShareLinks {
 	 * that predates it.
 	 */
 	pageEntries?: boolean;
+	/**
+	 * A link serves any number of files beside its page: they are attached
+	 * to a publish in batches, and a republish keeps the unchanged ones.
+	 * False on a control plane that predates it, which takes 200 in one list.
+	 */
+	pageFileBatches?: boolean;
 }
 
 const UNPLAYABLE_VIDEO = /\.(avi|mkv|ogv)$/i;

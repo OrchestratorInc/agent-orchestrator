@@ -32,7 +32,10 @@ import path from "node:path";
 import { type CloudSharePageFileSkipReason, isUnplayableShareVideo } from "../shared/cloud-share";
 import { CloudShareError, MAX_SCANNED_PAGE, readShareFileScan, resolveShareFile, type ResolvedShareFile } from "./cloud-share";
 
-/** The most files a link serves beside its own (the control plane's limit). */
+/**
+ * The most files a link serves beside its own on a control plane that takes
+ * them in one list only (no pageFileBatches): its limit.
+ */
 export const MAX_PAGE_FILES = 200;
 
 /**
@@ -42,7 +45,23 @@ export const MAX_PAGE_FILES = 200;
  */
 export const MAX_PAGE_LOOKUPS = 1000;
 
-/** Why a file the page uses is not included; "limit" is past MAX_PAGE_FILES or MAX_PAGE_LOOKUPS. */
+/** How many files a page includes, and how many it looks up to find them. */
+export interface PageFileLimits {
+	files: number;
+	lookups: number;
+}
+
+/** A control plane that takes a page's files in one list: MAX_PAGE_FILES. */
+export const LISTED_PAGE_FILE_LIMITS: PageFileLimits = { files: MAX_PAGE_FILES, lookups: MAX_PAGE_LOOKUPS };
+
+/**
+ * A control plane that takes a page's files in batches (pageFileBatches)
+ * serves any number: a page includes every file it uses, bounded only by
+ * what it and the files it reads name (MAX_SCANNED_PAGE_FILES_BYTES).
+ */
+export const BATCHED_PAGE_FILE_LIMITS: PageFileLimits = { files: Number.POSITIVE_INFINITY, lookups: Number.POSITIVE_INFINITY };
+
+/** Why a file the page uses is not included; "limit" is past the files or lookups a page has (PageFileLimits). */
 export type PageFileSkipReason = CloudSharePageFileSkipReason;
 
 export interface PageFile<T = ResolvedShareFile> {
@@ -545,6 +564,12 @@ export interface PageFilesOptions {
 	 * file beside its folder, so a page that uses none asks nothing.
 	 */
 	outside?: boolean | (() => Promise<boolean>);
+	/**
+	 * How many files to include and look up; LISTED_PAGE_FILE_LIMITS when
+	 * unset. A function is asked once, only when the page could pass
+	 * LISTED_PAGE_FILE_LIMITS, so a page that uses fewer files asks nothing.
+	 */
+	limits?: PageFileLimits | (() => Promise<PageFileLimits>);
 }
 
 /** What a page uses: the files it includes, what it leaves out, and where its link serves it. */
@@ -633,6 +658,8 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 	let outsideAllowed = typeof options.outside === "function" ? undefined : options.outside === true;
 	let asking: Promise<boolean> | undefined;
 	const allowed = (relative: string, file: T) => outsideAllowed === true || (inFolder(relative) && inFolder(file.relativePath));
+	let limits = typeof options.limits === "object" ? options.limits : LISTED_PAGE_FILE_LIMITS;
+	let askLimits = typeof options.limits === "function" ? options.limits : undefined;
 	let lookedUp = 0;
 	// Lookups stop once a link's worth of files resolved: each may be a request to a remote host.
 	let includable = 0;
@@ -702,6 +729,11 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 	const scannedPaths = new Set<string>([pageRelativePath]);
 	while (scanning.length > 0) {
 		const lookups = scanning.flatMap(take);
+		// Past what a page has without asking: whether it may have more is asked once.
+		if (askLimits && (lookedUp + lookups.length > limits.lookups || includable + lookups.length > limits.files)) {
+			limits = await askLimits();
+			askLimits = undefined;
+		}
 		await eachAtOnce(
 			lookups,
 			async ({ relative }) => {
@@ -721,7 +753,7 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 					resolved.set(relative, reason);
 				}
 			},
-			() => includable < MAX_PAGE_FILES && lookedUp < MAX_PAGE_LOOKUPS,
+			() => includable < limits.files && lookedUp < limits.lookups,
 		);
 		if (!read) break;
 		// What the stylesheets, scripts and pages just found use is looked for next, each read once.
@@ -823,7 +855,7 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 			skipped.push({ reference, reason: "unservable" });
 			continue;
 		}
-		if (files.length >= MAX_PAGE_FILES) {
+		if (files.length >= limits.files) {
 			skipped.push({ reference, reason: "limit" });
 			continue;
 		}
