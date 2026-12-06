@@ -112,6 +112,12 @@ type conversation struct {
 	canDeleteFork        bool
 	// task ID to reference-only native session alias; guarded by mu.
 	backgroundAgentSessions map[string]string
+	// storedSubagents reads the subagents the agent records only in its own
+	// store, for storedLaunch; stored follows them, once a turn launches one.
+	// See stored_subagents.go.
+	storedSubagents *StoredSubagents
+	storedLaunch    LaunchConfig
+	stored          *storedFollower
 	// subagentJournal reads the subagents the agent records only in its own
 	// store, for journalLaunch; journal is the reading, once a turn launches
 	// one. See subagent_journal.go.
@@ -121,6 +127,10 @@ type conversation struct {
 	// rewriteUpdate is the binding's rewrite of each session update, or nil.
 	// See Config.RewriteUpdates.
 	rewriteUpdate UpdateRewriter
+	// launchTurns is the turn of each subagent launch a binding marked
+	// (claudeCode.toolName), so a child's report that arrives after the turn
+	// still files beside its launch. Guarded by mu. See launch_turns.go.
+	launchTurns map[string]string
 	// announcedSubagents files subagents the agent announces over ACP;
 	// announced holds the children it announced, by session, and
 	// announcedLaunches the launches seen, oldest first. Guarded by mu. See
@@ -143,7 +153,7 @@ type conversation struct {
 	mu                sync.Mutex
 	sessionID         string
 	reportedSessionID string
-	reportedServers   map[string]string
+	reportedServers   map[string]ports.ChatMCPServer
 	capabilities      ports.ChatCapabilities
 	prepared          *preparedTurn
 	activeTurn        string
@@ -299,6 +309,7 @@ type conversation struct {
 	backgroundTasks              func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId) ([]ports.ChatBackgroundTask, error)
 	stopBackgroundTask           func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId, string) error
 	backgroundTaskOutput         func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId, string) (ports.ChatBackgroundTaskOutput, error)
+	mcpSignIn                    func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId, string) (string, error)
 	historyNotice                func(string) bool
 	hideCommand                  func(acpsdk.AvailableCommand) bool
 	// compactionMessage: see Config.CompactionMessage.
@@ -2576,7 +2587,7 @@ func (c *conversation) promptContent(message ports.ChatUserMessage) ([]acpsdk.Co
 			if item.Data == "" || item.MIMEType == "" {
 				return nil, errors.New("image content requires data and MIME type")
 			}
-			prompt = append(prompt, acpsdk.ImageBlock(item.Data, item.MIMEType))
+			prompt = append(prompt, acpsdk.ImageBlock(item.Data, imageMIMEType(item.Data, item.MIMEType)))
 		case "resource_link":
 			if item.URI == "" || item.Name == "" {
 				return nil, errors.New("resource link requires a URI and name")

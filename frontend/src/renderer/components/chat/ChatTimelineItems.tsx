@@ -17,7 +17,7 @@ import { ToolImageThumbsRow } from "./ToolImageThumbs";
 import { useSentAttachmentPreview } from "../../lib/sent-attachment-previews";
 import { CloudMessageAttachments } from "./CloudMessageAttachments";
 import { splitCloudAttachmentReferences } from "../../lib/cloud-attachments";
-import { createContext, Fragment, memo, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ClipboardEvent, type CSSProperties, type ReactNode } from "react";
+import { createContext, Fragment, memo, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ClipboardEvent, type ComponentPropsWithRef, type CSSProperties, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
@@ -142,12 +142,13 @@ import { readArtifactRef, readRenderRef } from "../../lib/render-frame";
 import { aoToolView, mcpToolArguments, mcpToolName, type AOToolView } from "../../lib/mcp-tool";
 import { isWebLink, openLinkInSystemBrowser } from "../../lib/external-link-policy";
 import { useComposerTokenRenderer } from "./sentComposerTokens";
-import { ActivityTitle, ChatMarkdown, OriginPreviewMarkdown, SessionLabelLink, SessionLinkedText, UserMarkdown } from "./ChatMarkdown";
+import { ActivityTitle, ChatMarkdown, OriginPreviewMarkdown, SessionLabelLink, UserMarkdown } from "./ChatMarkdown";
 import { HighlightedCode } from "./HighlightedCode";
 import { ProviderMark } from "./ProviderMark";
 import { CopyButton } from "./CopyButton";
 import { CHAT_BOX_CLASS, ChatBoxHeader } from "./ChatBox";
 import { FileReadCard, fileCardPath, readFileLines } from "./ChatFileCard";
+import { ChatFileIcon } from "./ChatFileIcon";
 import { CollapsibleHumanBody } from "./CollapsibleHumanBody";
 import { MentionedText, MentionTintContext } from "./MentionChip";
 import { asideBoxClass, markdownPreviewLines, NO_MENTION_TINT, useAsideMarker } from "./AsideMarker";
@@ -204,6 +205,7 @@ import {
 import { resolveTurnFilePath, turnFileOpenPath, turnPathHints } from "../../lib/turn-file-open-path";
 import { WorkspacePathSegments } from "../ChangedFilesList";
 import { WorkspaceEntryIcon } from "../WorkspaceEntryIcon";
+import { namedPath } from "../../lib/workspace-file-path";
 import { parseArtifactCommentMessage } from "../../../shared/artifact-comment-batch";
 import { ArtifactCommentsLine } from "./AutomationMessage";
 import { EASE_OUT, MOTION_S } from "@/lib/motion";
@@ -227,6 +229,35 @@ function originReportPreview(text: string): string {
 	const lastCompleteLine = cut.lastIndexOf("\n");
 	const preview = lastCompleteLine > 0 ? cut.slice(0, lastCompleteLine) : cut;
 	return `${preview.trimEnd()}…`;
+}
+
+/**
+ * The start of a long markdown message, cut at a fixed length. A code fence the cut
+ * leaves open is closed, so the rest of the preview is not read as code.
+ */
+export function markdownPreview(text: string): string {
+	const cut = text.slice(0, ORIGIN_REPORT_PREVIEW_LENGTH).trimEnd();
+	// A fence closes only on a run of its own marker, at least as long, with nothing
+	// after it but spaces; a ``` inside a ~~~~ block, say, is code.
+	let open: string | undefined;
+	let endsOnClose = false;
+	for (const line of cut.split("\n")) {
+		endsOnClose = false;
+		const fence = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+		if (!fence) continue;
+		const [, marker, rest] = fence as unknown as [string, string, string];
+		if (open === undefined) {
+			// A backtick fence's info string cannot hold a backtick.
+			if (marker[0] !== "`" || !rest.includes("`")) open = marker;
+		} else if (marker[0] === open[0] && marker.length >= open.length && rest.trim() === "") {
+			open = undefined;
+			endsOnClose = true;
+		}
+	}
+	// The ellipsis goes after the cut, which is scanned without it: on a closing fence's
+	// line it would stop that fence closing, so there it takes a line of its own.
+	if (open !== undefined) return `${cut}…\n${open}`;
+	return endsOnClose ? `${cut}\n…` : `${cut}…`;
 }
 
 /**
@@ -2542,7 +2573,7 @@ function GenericActivityRow({
 								? liveFileChangeVerb(singleEdit.status ?? "modified")
 								: fileChangeVerb(singleEdit.status ?? "modified")}
 						</span>
-						<FileLocationLabel path={singleEdit.path} oldPath={singleEdit.oldPath} className="activity-row-target" />
+						<FileLocationLabel path={singleEdit.path} oldPath={singleEdit.oldPath} chip />
 						{singleEdit.additions > 0 ? (
 							<span className="shrink-0 font-mono text-xs tabular-nums text-success">
 								+{singleEdit.additions}
@@ -2571,7 +2602,7 @@ function GenericActivityRow({
 							<ActivityTitle text={label} />
 						</strong>
 						{" "}
-						<StepTarget text={path} title={pathTitle} />
+						<StepTarget text={path} title={pathTitle} parts={stepTargetParts(stepIconName, path, pathTitle)} />
 					</span>
 				) : (
 					// A provider that titles a command with the command line itself (agy and
@@ -2769,9 +2800,9 @@ function GenericActivityBody({ activity, commandTitled = false, filesThreaded = 
 				</div>
 			) : null}
 			{!isFileChange && (detail?.reason || detail?.text) ? (
-				<p className="whitespace-pre-wrap px-1 text-caption leading-relaxed text-muted-foreground">
-					{detail.reason ?? detail.text}
-				</p>
+				<div className="px-1" style={{ "--chat-readable-font-size": "var(--text-caption)" } as CSSProperties}>
+					<ChatMarkdown text={detail.reason ?? detail.text ?? ""} muted className="whitespace-pre-wrap text-caption leading-relaxed" />
+				</div>
 			) : null}
 			{!isFileChange && detail?.terminalInput ? (
 				<div className={cn(CHAT_BOX_CLASS, "my-0 px-3 py-2")}>
@@ -3277,16 +3308,29 @@ function ActivityState({
  */
 export function FileChangeList({ files }: { files: FileChangeFile[] }) {
 	if (!files.length) return null;
+	// Two files with one name (`src/a/index.ts`, `src/b/index.ts`) show their folder too.
+	const names = new Map<string, number>();
+	for (const file of files) names.set(fileBasename(file.path), (names.get(fileBasename(file.path)) ?? 0) + 1);
 	return (
 		<ul className="flex flex-col">
 			{files.map((file) => (
-				<FileChangeRow key={`${file.oldPath ?? ""}→${file.path}`} file={file} />
+				<FileChangeRow
+					key={`${file.oldPath ?? ""}→${file.path}`}
+					file={file}
+					name={(names.get(fileBasename(file.path)) ?? 0) > 1 ? parentAndName(file.path) : undefined}
+				/>
 			))}
 		</ul>
 	);
 }
 
-function FileChangeRow({ file }: { file: FileChangeFile }) {
+/** A path's last folder and its name: `b/index.ts`. */
+function parentAndName(path: string): string {
+	const parts = path.replace(/\\/g, "/").split("/").filter(Boolean);
+	return parts.slice(-2).join("/");
+}
+
+function FileChangeRow({ file, name }: { file: FileChangeFile; /** Shown in place of the base name, when two files share it. */ name?: string }) {
 	const [open, setOpen] = useState(false);
 	const status = diffStatusMark[file.status ?? "modified"] ?? diffStatusMark.modified;
 	const hasPatch = Boolean(file.patch);
@@ -3298,7 +3342,7 @@ function FileChangeRow({ file }: { file: FileChangeFile }) {
 			<span className="activity-row-label shrink-0 text-control text-muted-foreground">
 				{fileChangeVerb(file.status ?? "modified")}
 			</span>
-			<FileLocationLabel path={file.path} oldPath={file.oldPath} className="activity-row-target" />
+			<FileLocationLabel path={file.path} oldPath={file.oldPath} name={name} chip />
 			<span className="shrink-0 font-mono text-xs tabular-nums text-success">
 				+{file.additions}
 			</span>
@@ -3560,7 +3604,7 @@ function GenericMcpToolRow({ activity }: { activity: ConversationActivity }) {
 							{tool}
 						</strong>
 						{" "}
-						<StepTarget text={step.target} title={step.targetTitle} />
+						<StepTarget text={step.target} title={step.targetTitle} parts={stepTargetParts(step.icon, step.target, step.targetTitle)} />
 					</span>
 				) : (
 					<strong
@@ -4028,7 +4072,23 @@ function AutoReviewRow({ activity }: { activity: ConversationActivity }) {
 									{paths.length ? (
 										<>
 											<dt className="text-muted-foreground/70">files</dt>
-											<dd className="min-w-0 break-all">{paths.map((path) => shortenPaths(path)).join(", ")}</dd>
+											<dd className="flex min-w-0 flex-wrap gap-1 font-sans">
+												{paths.map((path) => {
+													const named = namedPath(path, undefined, { known: true });
+													return named ? (
+														<Tooltip key={path}>
+															<TooltipTrigger asChild>
+																<StepChipView chip={{ kind: named.kind, path, text: shortenPaths(path) }} />
+															</TooltipTrigger>
+															<TooltipContent side="top" className="max-w-[min(28rem,90vw)] font-mono text-caption font-normal">
+																{shortenPaths(path)}
+															</TooltipContent>
+														</Tooltip>
+													) : (
+														<span key={path} className="break-all font-mono">{shortenPaths(path)}</span>
+													);
+												})}
+											</dd>
 										</>
 									) : null}
 									{detail?.decisionSource ? (
@@ -4384,7 +4444,7 @@ export function SteerMessage({
 	const aside = asideShown && !senderSessionId ? activity.detail?.asideId : undefined;
 	const longReport = body.length > ORIGIN_REPORT_COLLAPSE_AT;
 	const preview = longReport
-		? `${body.slice(0, ORIGIN_REPORT_PREVIEW_LENGTH).trimEnd()}…`
+		? markdownPreview(body)
 		: body;
 	let stagedImagesToMatch = attachments.filter((path) => IMAGE_ATTACHMENT_PATH.test(path)).length;
 	// Composer images are recorded twice: once as durable staged paths and once as
@@ -4401,9 +4461,11 @@ export function SteerMessage({
 			{longReport && expanded ? (
 				<ChatMarkdown text={body} muted />
 			) : body ? (
-				<p className={cn("whitespace-pre-wrap text-sm leading-relaxed text-muted-foreground", longReport && "line-clamp-3")}>
-					<SessionLinkedText text={preview} />
-				</p>
+				// Markdown like the reply, so a link, path or code reads as its chip before it is opened.
+				// An image another session sent stays its alt text here; only an opened report loads it.
+				<div className={cn(longReport && "line-clamp-3")}>
+					<ChatMarkdown text={preview} muted inertImages className="whitespace-pre-wrap text-sm leading-relaxed" />
+				</div>
 			) : null}
 				{annotations.length > 0 ? <SentAnnotations annotations={annotations} onSelect={onSelectAnnotation} className={cn("max-w-full items-start", body && "mt-2")} /> : null}
 				<StagedAttachmentItems
@@ -5166,11 +5228,17 @@ function FileLocationLabel({
 	locationPath,
 	locationOldPath,
 	showFullPath,
+	chip,
+	name,
 	className,
 	focusable = false,
 }: {
 	path: string;
 	oldPath?: string;
+	/** The chip's text in place of the base name (`b/index.ts` beside another `index.ts`). */
+	name?: string;
+	/** Drawn as a step's file chip, with the file's icon. */
+	chip?: boolean;
 	/** Absolute/worktree path for the tooltip when `path` is only a basename. */
 	locationPath?: string;
 	locationOldPath?: string;
@@ -5183,6 +5251,31 @@ function FileLocationLabel({
 	focusable?: boolean;
 }) {
 	const location = fileLocationLabel(locationPath ?? path, locationOldPath ?? oldPath);
+	// A rename chips both names. The tooltip holds the whole path, so two files of one
+	// name can be told apart.
+	if (chip) {
+		const newChip = (
+			<span className={cn(STEP_FILE_CHIP_CLASS, !oldPath && className)} data-step-file-chip="file" title="">
+				<ChatFileIcon path={path} />
+				<span className="min-w-0 truncate">{name ?? fileBasename(path)}</span>
+			</span>
+		);
+		const chips = !oldPath || oldPath === path ? newChip : (
+			<span className={cn("inline-flex min-w-0 items-center gap-1", className)}>
+				<StepChipView chip={{ kind: "file", path: oldPath, text: fileBasename(oldPath) }} />
+				<span className="shrink-0 text-muted-foreground">→</span>
+				{newChip}
+			</span>
+		);
+		return (
+			<Tooltip>
+				<TooltipTrigger asChild>{chips}</TooltipTrigger>
+				<TooltipContent side="top" className="max-w-[min(28rem,90vw)] font-mono text-caption font-normal">
+					{location}
+				</TooltipContent>
+			</Tooltip>
+		);
+	}
 
 	return (
 		<Tooltip>
@@ -5212,10 +5305,51 @@ function FileLocationLabel({
  * What a command step acted on, after its verb: a file, a pattern, a PR number.
  * Styled like a file edit's name. A shortened target keeps the whole one in a tooltip.
  */
-function StepTarget({ text, title }: { text: string; title?: string }) {
-	const label = <span className="activity-row-target min-w-0 truncate text-control text-foreground/65 outline-none" title="">{text}</span>;
-	// Only a shortened or cut target gets a tooltip: the row's text is there to scan, and
-	// one that is shown whole needs nothing repeating it.
+/**
+ * A file or folder a step names, as a small neutral chip with its Files-panel icon.
+ * It opens nothing, so it never takes the file tint that marks a chip you can
+ * click; its tooltip holds the whole path.
+ */
+const STEP_FILE_CHIP_CLASS =
+	"activity-row-target inline-flex min-w-0 items-center gap-[5px] rounded bg-surface py-[2px] pr-[5px] pl-1 text-xs text-foreground/65 outline-none";
+
+type StepChip = { kind: "file" | "dir"; path: string; text: string };
+/** A step target drawn as chips, with the plain text (", ", " → ") between them. */
+type StepTargetPart = StepChip | string;
+
+function StepChipView({ chip, ...props }: ComponentPropsWithRef<"span"> & { chip: StepChip }) {
+	// A tooltip trigger hands its ref and handlers to this span.
+	return (
+		<span {...props} data-step-file-chip={chip.kind} className={STEP_FILE_CHIP_CLASS} title="">
+			{chip.kind === "dir" ? (
+				<WorkspaceEntryIcon kind="dir" name={fileBasename(chip.path)} className="size-3.5 shrink-0" />
+			) : (
+				<ChatFileIcon path={chip.path} />
+			)}
+			<span className="min-w-0 truncate">{chip.text}</span>
+		</span>
+	);
+}
+
+function StepTarget({ text, title, parts }: {
+	text: string;
+	title?: string;
+	/** Set when the target names files or folders. */
+	parts?: StepTargetPart[];
+}) {
+	const label = !parts
+		? <span className="activity-row-target min-w-0 truncate text-control text-foreground/65 outline-none" title="">{text}</span>
+		: parts.length === 1 && typeof parts[0] !== "string"
+			? <StepChipView chip={parts[0]!} />
+			: (
+				<span className="inline-flex min-w-0 items-center gap-1 overflow-hidden text-control text-foreground/65">
+					{parts.map((part, index) => typeof part === "string"
+						? <span key={index} className="shrink-0">{part.trim()}</span>
+						: <StepChipView key={index} chip={part} />)}
+				</span>
+			);
+	// Only a shortened or cut target gets a tooltip, as text or as chips: the row's text is
+	// there to scan, and one that is shown whole needs nothing repeating it.
 	if ((!title || title === text) && text.length <= 48) return label;
 	return (
 		<Tooltip>
@@ -5225,6 +5359,56 @@ function StepTarget({ text, title }: { text: string; title?: string }) {
 			</TooltipContent>
 		</Tooltip>
 	);
+}
+
+/** Steps whose target is files, and steps whose target is folders. */
+const FILE_STEP_ICONS = new Set<StepIcon>(["read", "write", "file-new", "delete", "run"]);
+const DIR_STEP_ICONS = new Set<StepIcon>(["list", "folder-new"]);
+
+/**
+ * A step's target as chips when it names files or folders: "Read" a.ts, b.ts;
+ * "Listed" src; "Moved" a.ts → archive. Anything else (a pattern, a branch, a
+ * command) stays text.
+ */
+function stepTargetParts(icon: StepIcon | undefined, target: string | undefined, title: string | undefined): StepTargetPart[] | undefined {
+	if (!icon || !target) return undefined;
+	const pieces = (text: string, full: string | undefined, separator: string) => {
+		const shown = text.split(separator);
+		const paths = full?.split(separator);
+		return shown.map((piece, index) => ({ text: piece, path: paths?.length === shown.length ? paths[index]! : piece }));
+	};
+	// A step's target is a real path, so a bare name is never taken for code. A name
+	// that says neither file nor folder (`rm Makefile`, `ls src/*.ts`) stays text.
+	const named = (path: string) => (/[*?[\]{}]/.test(path) ? undefined : namedPath(path, undefined, { known: true }));
+	const fileChip = ({ text, path }: { text: string; path: string }): StepChip | undefined =>
+		named(path)?.kind === "file" ? { kind: "file", path, text } : undefined;
+	const anyChip = ({ text, path }: { text: string; path: string }): StepChip | undefined => {
+		const kind = named(path)?.kind;
+		return kind ? { kind, path, text } : undefined;
+	};
+	// A listed target is a folder unless it reads as a file (`ls package.json`); a
+	// created one is always a folder, whatever its name (`mkdir src/cache.js`).
+	const listedChip = ({ text, path }: { text: string; path: string }): StepChip | undefined => {
+		if (/[*?[\]{}]/.test(path)) return undefined;
+		return { kind: icon === "list" && named(path)?.kind === "file" ? "file" : "dir", path, text };
+	};
+	const join = (chips: (StepChip | undefined)[], separator: string): StepTargetPart[] | undefined => {
+		if (chips.some((chip) => !chip)) return undefined;
+		return chips.flatMap((chip, index) => (index === 0 ? [chip!] : [separator, chip!]));
+	};
+	if (icon === "move" || icon === "copy") {
+		return join(pieces(target, title, " → ").map(anyChip), " → ");
+	}
+	if (FILE_STEP_ICONS.has(icon)) {
+		return join(pieces(target, title, ", ").map(icon === "delete" ? anyChip : fileChip), ", ");
+	}
+	// A listing names one folder, and its name may hold ", " itself; only a created
+	// target can be several folders.
+	if (icon === "list") return join([listedChip({ text: target, path: title ?? target })], ", ");
+	if (DIR_STEP_ICONS.has(icon)) {
+		return join(pieces(target, title, ", ").map(listedChip), ", ");
+	}
+	return undefined;
 }
 
 function fileLocationLabel(path: string, oldPath?: string): string {

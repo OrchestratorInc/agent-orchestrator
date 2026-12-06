@@ -1056,3 +1056,20 @@ describe("moving a Cloud session to this computer", () => {
 		expect(useUnsettledMoveHereStore.getState().moves).toEqual({});
 	});
 });
+
+it("offers to sign in when signed out of Orchestrator Cloud", async () => {
+	cloud.signedIn = false;
+	renderDialog();
+	expect(await screen.findByText("Sign in to Orchestrator Cloud to move this session.")).toBeTruthy();
+	expect(screen.getByRole("button", { name: "Sign in to Orchestrator Cloud" })).toBeTruthy();
+	expect(screen.getByRole("button", { name: "Move to Orchestrator Cloud" }).hasAttribute("disabled")).toBe(true);
+});
+
+
+
+it("offers no sign-in to someone signed in whose organization could not be read", async () => {
+	cloud.orgId = null;
+	renderDialog();
+	expect(await screen.findByText("Orchestrator Cloud didn't answer. Try again in a moment.")).toBeTruthy();
+	expect(screen.queryByRole("button", { name: "Sign in to Orchestrator Cloud" })).toBeNull();
+});

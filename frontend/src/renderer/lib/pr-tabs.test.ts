@@ -8,15 +8,22 @@ const url = "https://github.com/org/repo/pull/7";
 describe("openPR", () => {
 	beforeEach(() => {
 		resetPRTabs();
-		useUiStore.setState({ developerMode: false, modularSidebar: false, inspectorSessions: {} });
+		useUiStore.setState({ developerMode: false, modularSidebar: false, prView: false, inspectorSessions: {} });
 	});
 
-	it("opens the PR's own tab beside the chat with the modular sidebar off", () => {
+	it("opens the PR's own tab beside the chat with the modular sidebar off, Developer mode or not", () => {
 		const tabs = renderHook(() => usePRTabs("s1"));
 		act(() => { openPR("s1", url); });
 		expect(tabs.result.current).toMatchObject({ open: [url], active: url });
 		expect(tabs.result.current.sidebar).toBeUndefined();
 		expect(useUiStore.getState().inspectorSessions.s1?.isOpen).not.toBe(true);
+	});
+
+	it("keeps a sidebar PR opened before the session is first entered in front", () => {
+		useUiStore.setState({ developerMode: true, modularSidebar: true });
+		act(() => { openPR("s1", url); });
+		act(() => { useUiStore.getState().initializeInspectorSession("s1", false, true); });
+		expect(useUiStore.getState().inspectorSessions.s1).toMatchObject({ initialized: true, isOpen: true, view: `pr:${url}` });
 	});
 
 	it("opens the right sidebar on its PR tab with the modular sidebar on", () => {
