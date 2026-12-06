@@ -1604,19 +1604,20 @@ func TestTaskWaitUntilDoneDeliveryNeedsALaterConversationRead(t *testing.T) {
 	d.set("GET /api/v1/sessions/w1/conversation", 200, `{"turns":[{"id":"x1","state":"completed","requestedAt":"2026-11-29T23:59:00Z"}]}`)
 	d.setFunc("GET /api/v1/reports", func() (int, string) {
 		// Another task's report shows delivery state is tracked. w1's report
-		// is written and delivered at 10 s, between this reading's
-		// conversation read and its report read.
+		// is written and delivered once the fallback window has run out,
+		// between this reading's conversation read and its report read, so
+		// only the first-delivery check keeps that reading from settling.
 		reports := `{"id":"r0","sessionId":"other","projectId":"repo","state":"done","deliveryState":"acknowledged","createdAt":"2026-11-30T00:00:00Z","repeatCount":1}`
-		if e() >= 10*time.Second {
+		if e() >= taskReportSettle {
 			reports += `,{"id":"r1","sessionId":"w1","projectId":"repo","state":"done","deliveryState":"acknowledged","createdAt":"2026-11-30T00:00:00Z","repeatCount":1}`
 		}
 		return 200, `{"reports":[` + reports + `]}`
 	})
 	d.setFunc("GET /api/v1/sessions/repo-orchestrator/conversation", func() (int, string) {
 		switch {
-		case e() <= 10*time.Second: // read just before the report lands
+		case e() <= taskReportSettle: // read just before the report lands
 			return interimConv()
-		case e() < 16*time.Second:
+		case e() < taskReportSettle+6*time.Second:
 			return 200, `{"turns":[{"id":"t2","state":"completed"},{"id":"t3","state":"running"}],"messages":[
 				{"id":"m2","turnId":"t2","sequence":2,"role":"assistant","origin":"provider","text":"Started w1, will report back."},` + reportMsg("m3", "t3", 3, "w1") + `],"activities":[` + spawnAct("a0", "t2", "w1") + `]}`
 		}
@@ -2351,6 +2352,22 @@ func TestTaskWaitUntilDoneKeepsWaitingWhenBackgroundTasksCannotBeRead(t *testing
 		t.Fatalf("unreadable: exit = %d, result = %v", ExitCode(err), res)
 	}
 
+	// So is a failure that is not transient, and a body that does not decode:
+	// neither says the session has no background tasks.
+	for name, reply := range map[string]struct {
+		status int
+		body   string
+	}{
+		"server error": {500, `{"error":"internal","code":"INTERNAL","message":"boom"}`},
+		"undecodable":  {200, `{"tasks":`},
+	} {
+		d.set("GET /api/v1/sessions/repo-1/background-tasks", reply.status, reply.body)
+		out, _, err = executeCLI(t, fakeClockDeps(), "task", "wait", "repo-1", "--until", "done", "--timeout", "1m", "--json")
+		if res := decodeTaskDoneResult(t, out); ExitCode(err) != 4 || res["status"] != "running" || !strings.Contains(res["reason"].(string), "background tasks could not be read") {
+			t.Fatalf("%s: exit = %d, result = %v", name, ExitCode(err), res)
+		}
+	}
+
 	// An older daemon without the route has no background tasks to wait for.
 	d.set("GET /api/v1/sessions/repo-1/background-tasks", 404, `{"error":"not found","code":"NOT_FOUND","message":"no route"}`)
 	deps = fakeClockDeps()
@@ -2499,6 +2516,72 @@ func TestTaskWaitUntilDoneWaitsForAnAcknowledgedReportsTurn(t *testing.T) {
 	}
 }
 
+// A report seen answered only on the read at the deadline settles the task
+// there as on any poll: no held reading of it is needed.
+func TestTaskWaitUntilDoneAcceptsAnAnsweredReportOnTheDeadlineRead(t *testing.T) {
+	deps := fakeClockDeps()
+	start := deps.Now()
+	d := newTaskDaemon(t)
+	d.set("GET /api/v1/sessions/repo-orchestrator", 200, orchestratorSession("waiting_input"))
+	d.set("GET /api/v1/sessions/w1", 200, chatSession("w1", "waiting_input"))
+	d.set("GET /api/v1/sessions/w1/conversation", 200, `{"turns":[{"id":"x1","state":"completed","requestedAt":"2026-11-29T23:59:00Z","startedAt":"2026-11-29T23:59:00Z"}]}`)
+	d.set("GET /api/v1/reports", 200, `{"recordsDeliveredTurn":true,"reports":[{"id":"r1","sessionId":"w1","projectId":"repo","state":"done","deliveryState":"acknowledged","deliveredTurnId":"t3","createdAt":"2026-11-30T00:00:00Z","repeatCount":1}]}`)
+	d.setFunc("GET /api/v1/sessions/repo-orchestrator/conversation", func() (int, string) {
+		turns := `{"id":"t2","state":"completed","requestedAt":"2026-11-29T23:58:00Z","startedAt":"2026-11-29T23:58:00Z"},`
+		msgs := `{"id":"m2","turnId":"t2","sequence":2,"role":"assistant","origin":"provider","text":"Started w1."},` + reportMsg("m3", "t3", 3, "w1")
+		if deps.Now().Sub(start) < 10*time.Second {
+			// Every poll before the deadline sees the report's turn working.
+			turns += `{"id":"t3","state":"running","requestedAt":"2026-11-30T00:01:00Z","startedAt":"2026-11-30T00:01:00Z"}`
+		} else {
+			turns += `{"id":"t3","state":"completed","requestedAt":"2026-11-30T00:01:00Z","startedAt":"2026-11-30T00:01:00Z"}`
+			msgs += `,{"id":"m4","turnId":"t3","sequence":4,"role":"assistant","origin":"provider","text":"FINAL: w1 is done."}`
+		}
+		return 200, `{"turns":[` + turns + `],"messages":[` + msgs + `],"activities":[` + spawnAct("a0", "t2", "w1") + `]}`
+	})
+	out, _, err := executeCLI(t, deps, "task", "wait", "repo-orchestrator:t2", "--until", "done", "--timeout", "10s", "--json")
+	if res := decodeTaskDoneResult(t, out); err != nil || res["status"] != "done" || res["reply"] != "FINAL: w1 is done." {
+		t.Fatalf("exit %d, result = %v", ExitCode(err), res)
+	}
+}
+
+// A report delivered into a turn the conversation read does not show keeps
+// done provisional even when another report of the worker already went into a
+// finished turn: the worker's done after an answered needs_input, and a
+// checkpoint after an answered done.
+func TestTaskWaitUntilDoneWaitsForAnUnseenTurnAfterAnAnsweredReport(t *testing.T) {
+	for name, reports := range map[string]string{
+		"done after needs_input": `{"id":"r1","sessionId":"w1","projectId":"repo","state":"needs_input","deliveryState":"acknowledged","deliveredTurnId":"t3","createdAt":"2026-11-30T00:00:00Z","repeatCount":1},
+			{"id":"r2","sessionId":"w1","projectId":"repo","state":"done","deliveryState":"acknowledged","deliveredTurnId":"t4","createdAt":"2026-11-30T00:02:00Z","repeatCount":1}`,
+		"checkpoint after done": `{"id":"r1","sessionId":"w1","projectId":"repo","state":"done","deliveryState":"acknowledged","deliveredTurnId":"t3","createdAt":"2026-11-30T00:00:00Z","repeatCount":1},
+			{"id":"r2","sessionId":"w1","projectId":"repo","state":"checkpoint","deliveryState":"acknowledged","deliveredTurnId":"t4","createdAt":"2026-11-30T00:02:00Z","repeatCount":1}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			deps := fakeClockDeps()
+			start := deps.Now()
+			d := newTaskDaemon(t)
+			d.set("GET /api/v1/sessions/repo-orchestrator", 200, orchestratorSession("waiting_input"))
+			d.set("GET /api/v1/sessions/w1", 200, chatSession("w1", "waiting_input"))
+			d.set("GET /api/v1/sessions/w1/conversation", 200, `{"turns":[{"id":"x1","state":"completed","requestedAt":"2026-11-29T23:59:00Z","startedAt":"2026-11-29T23:59:00Z"}]}`)
+			d.set("GET /api/v1/reports", 200, `{"recordsDeliveredTurn":true,"reports":[`+reports+`]}`)
+			d.setFunc("GET /api/v1/sessions/repo-orchestrator/conversation", func() (int, string) {
+				turns := `{"id":"t2","state":"completed","requestedAt":"2026-11-29T23:58:00Z","startedAt":"2026-11-29T23:58:00Z"},
+					{"id":"t3","state":"completed","requestedAt":"2026-11-30T00:01:00Z","startedAt":"2026-11-30T00:01:00Z"}`
+				msgs := `{"id":"m2","turnId":"t2","sequence":2,"role":"assistant","origin":"provider","text":"Started w1."},` +
+					reportMsg("m3", "t3", 3, "w1") + `,{"id":"m4","turnId":"t3","sequence":4,"role":"assistant","origin":"provider","text":"Answered w1."}`
+				if deps.Now().Sub(start) >= 20*time.Second {
+					turns += `,{"id":"t4","state":"completed","requestedAt":"2026-11-30T00:03:00Z","startedAt":"2026-11-30T00:03:00Z"}`
+					msgs += `,` + reportMsg("m5", "t4", 5, "w1") + `,{"id":"m6","turnId":"t4","sequence":6,"role":"assistant","origin":"provider","text":"FINAL: w1 is done."}`
+				}
+				return 200, `{"turns":[` + turns + `],"messages":[` + msgs + `],"activities":[` + spawnAct("a0", "t2", "w1") + `]}`
+			})
+			out, _, err := executeCLI(t, deps, "task", "wait", "repo-orchestrator:t2", "--until", "done", "--timeout", "1m", "--json")
+			if res := decodeTaskDoneResult(t, out); err != nil || res["reply"] != "FINAL: w1 is done." {
+				t.Fatalf("exit %d, result = %v", ExitCode(err), res)
+			}
+		})
+	}
+}
+
 // sharedReportTurnDaemon is an orchestrator task t2 that started w1, whose
 // done report was delivered into t3 alongside other work (m3); t3 started
 // w2, which is still working.
@@ -2567,6 +2650,25 @@ func TestTaskStartUntilDoneWaitsForBackgroundWorkOnAFinishedStart(t *testing.T) 
 	}
 	if waited := deps.Now().Sub(start); waited < 60*time.Second {
 		t.Fatalf("returned after %s, while the background task still ran", waited)
+	}
+}
+
+// A refused background-task read on a turn that had finished at the start
+// read exits 5 at once, as on any later poll.
+func TestTaskStartUntilDoneRefusedBackgroundTaskRead(t *testing.T) {
+	d := newTaskDaemon(t)
+	deps := fakeClockDeps()
+	start := deps.Now()
+	d.set("POST /api/v1/orchestrators/delegate", 202, `{"ok":true,"workerId":"repo-1"}`)
+	d.set("GET /api/v1/sessions/repo-1", 200, chatSession("repo-1", "idle"))
+	d.set("GET /api/v1/sessions/repo-1/conversation", 200, `{"turns":[{"id":"t1","state":"completed"}],"messages":[{"id":"m1","turnId":"t1","sequence":2,"role":"assistant","text":"Done."}]}`)
+	d.set("GET /api/v1/sessions/repo-1/background-tasks", 403, `{"error":"forbidden","code":"GRANT_REFUSED","message":"not granted"}`)
+	out, _, err := executeCLI(t, deps, "task", "start", "fix calc", "--project", "repo", "--worker", "--wait", "--until", "done", "--timeout", "3m", "--json")
+	if res := decodeTaskDoneResult(t, out); ExitCode(err) != exitRefused || res["status"] != "failed" || !strings.Contains(res["reason"].(string), "background tasks") {
+		t.Fatalf("exit = %d, result = %v", ExitCode(err), res)
+	}
+	if deps.Now().Sub(start) > 0 {
+		t.Fatalf("waited %s instead of exiting on the refusal", deps.Now().Sub(start))
 	}
 }
 
@@ -2673,6 +2775,8 @@ func TestTaskWaitUntilDoneIgnoresALaterTurnsBackgroundTask(t *testing.T) {
 	// t2 was requested at 10:02, while t1 still ran, and started at 10:05.
 	started := `"state":"completed","requestedAt":"2026-11-30T10:02:00Z","startedAt":"2026-11-30T10:05:00Z"`
 	queued := `"state":"queued","requestedAt":"2026-11-30T10:02:00Z"`
+	cancelledThenStarted := `"state":"cancelled","requestedAt":"2026-11-30T10:02:00Z"},
+		{"id":"t3","state":"completed","requestedAt":"2026-11-30T10:04:00Z","startedAt":"2026-11-30T10:05:00Z"`
 	job := func(started string) string {
 		return `{"sessionId":"repo-1","availability":"ready","tasks":[{"id":"b1","kind":"shell","description":"dev server","state":"running","startedAt":"` + started + `"}]}`
 	}
@@ -2685,6 +2789,9 @@ func TestTaskWaitUntilDoneIgnoresALaterTurnsBackgroundTask(t *testing.T) {
 		{"own turn's job", started, "2026-11-30T10:01:00Z", 4, "running"},
 		{"own job started after the later turn was queued", started, "2026-11-30T10:03:00Z", 4, "running"},
 		{"later turn still queued", queued, "2026-11-30T10:03:00Z", 4, "running"},
+		// t2 was cancelled before it ran; t3 ran from 10:05 and started the job.
+		{"a cancelled turn that never ran is skipped", cancelledThenStarted, "2026-11-30T10:06:00Z", 0, "done"},
+		{"own turn's job with a cancelled turn between", cancelledThenStarted, "2026-11-30T10:01:00Z", 4, "running"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := newTaskDaemon(t)

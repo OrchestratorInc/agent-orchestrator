@@ -19,6 +19,7 @@ type terminalTurnRecorder interface {
 // terminalTurnFailureRecorder keeps the provider's error on a failed turn.
 type terminalTurnFailureRecorder interface {
 	RecordTerminalTurnFailure(context.Context, domain.SessionID, string, time.Time) error
+	ClearTerminalTurnError(context.Context, domain.SessionID) error
 }
 
 // recordTerminalTurn keeps AO's own record of a Terminal UI turn: the request
@@ -40,6 +41,11 @@ func (m *Manager) recordTerminalTurn(ctx context.Context, rec domain.SessionReco
 			// or the hook carried no text. Close any turn still open so the
 			// coming stop cannot answer an earlier request.
 			err = recorder.RecordTerminalTurnResponse(ctx, rec.ID, "", at)
+			// This turn has no row, so the newest row's error would read as
+			// its own: forget it now that a newer turn runs.
+			if failures, ok := m.store.(terminalTurnFailureRecorder); ok && err == nil {
+				err = failures.ClearTerminalTurnError(ctx, rec.ID)
+			}
 			break
 		}
 		err = recorder.RecordTerminalTurnRequest(ctx, domain.TerminalTurn{

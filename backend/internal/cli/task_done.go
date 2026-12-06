@@ -42,6 +42,11 @@ func (c *commandContext) waitTaskDone(ctx context.Context, res taskResult, timeo
 		// `task start` read this turn without checking background work; a
 		// task the agent left running is not done yet.
 		switch task, ok, err := c.liveBackgroundTask(ctx, id.session, time.Time{}); {
+		case refusedByGrant(err):
+			// A refusal won't clear on a later poll: exit 5 now.
+			res.Status, res.Reason, res.Fix = taskStatusFailed, fmt.Sprintf("read background tasks of %s: %s", id.session, err), ""
+			res.cause = err
+			return res
 		case err != nil:
 			res.Status, res.Reason = taskStatusRunning, fmt.Sprintf("the agent finished its turn, but its background tasks could not be read (%s), so it may still have work running", err)
 		case ok:
@@ -203,10 +208,17 @@ func (c *commandContext) waitTaskDone(ctx context.Context, res taskResult, timeo
 	if final.readFailed && final.missing {
 		return final.result
 	}
-	// Time after the deadline does not count toward the report window: the
-	// wait ended inside it.
+	// The same settlement test as a poll's: an answered report settles it
+	// with no held reading; the other branches need a held reading of the
+	// same workers. Time after the deadline does not count toward the timed
+	// report window: the wait ended inside it.
+	var held *taskResult
+	var heldFor time.Duration
+	if heldDone != nil && sameWorkers(*heldDone, final.result) {
+		held, heldFor = heldDone, min(c.deps.Now().Sub(heldSince), deadline.Sub(heldSince))
+	}
 	unsettled := final.result.Status == taskStatusDone && len(final.result.workers) > 0 &&
-		(heldDone == nil || !sameWorkers(*heldDone, final.result) || !doneSettled(heldDone, final.result, min(c.deps.Now().Sub(heldSince), deadline.Sub(heldSince))))
+		!doneSettled(held, final.result, heldFor)
 	if finishedReading(final) && !unsettled {
 		return final.result
 	}
@@ -279,12 +291,15 @@ func sameWorkers(a, b taskResult) bool {
 // enough on its own, since its conversation was read before its report list.
 func doneSettled(held *taskResult, res taskResult, elapsed time.Duration) bool {
 	switch {
+	case len(res.unseenReportTurns) > 0:
+		// A report went into a turn this reading does not show: that turn
+		// may still be answering it, whatever the other reports say.
+		return false
 	case res.reportsAnswered:
 		return true
 	case res.reportsTracked:
 		return held != nil && held.reportsTracked && sameWorkers(*held, res) &&
-			len(held.pendingReports) == 0 && len(res.pendingReports) == 0 &&
-			len(res.unseenReportTurns) == 0
+			len(held.pendingReports) == 0 && len(res.pendingReports) == 0
 	}
 	if res.reportsKnown && res.allReported && (held == nil || !held.allReported) {
 		return false

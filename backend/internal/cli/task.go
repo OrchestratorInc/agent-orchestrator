@@ -995,18 +995,10 @@ func (c *commandContext) unsupportedModelFix(ctx context.Context, project projec
 		return res
 	}
 	agent = strings.TrimSpace(agent)
-	model := "<model>"
-	if agent != "" {
-		if catalog, err := c.fetchAgentModels(ctx, agent, projectID); err == nil {
-			if ids := catalog.usable(""); len(ids) > 0 {
-				model = ids[0]
-			}
-		}
-	}
 	// The daemon applies a role's own model only when the role names no agent
 	// or names this one (effectiveAgentConfig); otherwise the refused model is
 	// the project's.
-	roleModel := ""
+	roleModel, refused := "", ""
 	if project.Config != nil {
 		ro := project.Config.Worker
 		if role == "orchestrator" {
@@ -1014,6 +1006,19 @@ func (c *commandContext) unsupportedModelFix(ctx context.Context, project projec
 		}
 		if roleAgent := strings.TrimSpace(ro.Agent); roleAgent == "" || agent == "" || roleAgent == agent {
 			roleModel = ro.AgentConfig.Model
+		}
+		refused = strings.TrimSpace(project.Config.AgentConfig.Model)
+	}
+	if rm := strings.TrimSpace(roleModel); rm != "" {
+		refused = rm
+	}
+	model := "<model>"
+	if agent != "" {
+		if catalog, err := c.fetchAgentModels(ctx, agent, projectID); err == nil {
+			// Never suggest the model that was just refused.
+			if ids := catalog.usable(refused); len(ids) > 0 {
+				model = ids[0]
+			}
 		}
 	}
 	if roleModel = strings.TrimSpace(roleModel); roleModel != "" {
@@ -1365,14 +1370,16 @@ func (l reportList) workerReports(workers []string, readings []taskWorkerReport,
 			if t.IsZero() || r.CreatedAt.Before(t) {
 				continue
 			}
+			// Any report delivered into a turn this reading does not show (a
+			// final report or a checkpoint) may still be being answered.
+			if r.DeliveredTurnID != "" && (conv == nil || conv.findTurn(r.DeliveredTurnID) < 0) && !slices.Contains(st.unseen, r.SessionID) {
+				st.unseen = append(st.unseen, r.SessionID)
+			}
 			switch r.State {
 			case "done", "needs_input", "stuck":
 				reported[r.SessionID] = true
 				if r.DeliveredTurnID != "" && conv.turnFinished(r.DeliveredTurnID) {
 					answered[r.SessionID] = true
-				}
-				if r.DeliveredTurnID != "" && (conv == nil || conv.findTurn(r.DeliveredTurnID) < 0) && !slices.Contains(st.unseen, r.SessionID) {
-					st.unseen = append(st.unseen, r.SessionID)
 				}
 			}
 		}
@@ -1387,7 +1394,7 @@ func (l reportList) workerReports(workers []string, readings []taskWorkerReport,
 			st.answered = false
 		}
 	}
-	st.answered = st.answered && st.allReported
+	st.answered = st.answered && st.allReported && len(st.unseen) == 0
 	return st
 }
 
@@ -1777,14 +1784,22 @@ func (c *commandContext) fetchTaskConversation(ctx context.Context, id taskID) (
 	if err := c.getJSON(ctx, path, &conv); err != nil {
 		return nil, err
 	}
-	if id.latest {
-		return &conv, nil // the latest page holds the latest turn
-	}
 	for page := 0; page < taskHistoryPageLimit && conv.HasMoreBefore && conv.OldestSequence > 0; page++ {
-		// Once an earlier turn is loaded too, the page boundary no longer
-		// splits the task's turn, so its earliest activity (such as a worker
-		// it spawned) is loaded as well.
-		if id.turn != "" && conv.findTurn(id.turn) > 0 {
+		if id.latest {
+			// The latest page holds the latest turn, but a long turn can
+			// leave its last reply on an older page: read back until that
+			// reply loads or an earlier turn shows the whole turn is loaded.
+			t, ok := effectiveWorkerTurn(conv.Turns)
+			if !ok || t.State != "completed" || conv.findTurn(t.ID) > 0 {
+				break
+			}
+			if reply, _ := conv.finalReply(t.ID); reply != "" {
+				break
+			}
+		} else if id.turn != "" && conv.findTurn(id.turn) > 0 {
+			// Once an earlier turn is loaded too, the page boundary no longer
+			// splits the task's turn, so its earliest activity (such as a
+			// worker it spawned) is loaded as well.
 			break
 		}
 		var older taskConversation
@@ -1804,7 +1819,8 @@ func (c *commandContext) fetchTaskConversation(ctx context.Context, id taskID) (
 // run one at a time, so a later turn starts only once turnID's own turn has
 // ended, and a job that turn started (even after the later turn was queued)
 // started before it. While the later turn is still queued nothing after
-// turnID has run, so every background task counts and this is zero. A task
+// turnID has run, so every background task counts and this is zero. A later
+// turn that ended without ever starting (cancelled while queued) is skipped. A task
 // whose turn started workers (withWorkers) has its own report-answer turns
 // after that turn too, so for one every background task counts as well.
 func (conv *taskConversation) laterWorkAt(turnID string, withWorkers bool) time.Time {
@@ -1820,7 +1836,12 @@ func (conv *taskConversation) laterWorkAt(turnID string, withWorkers bool) time.
 			continue
 		}
 		if turn.StartedAt == nil {
-			return time.Time{}
+			if turn.State == "queued" || turn.State == "running" {
+				return time.Time{}
+			}
+			// Ended without ever running (cancelled while queued): it did
+			// no work, so the next turn that ran is the later work.
+			continue
 		}
 		return *turn.StartedAt
 	}
@@ -2931,10 +2952,16 @@ func terminalTurnEndedWithoutReply(sess taskSession, reason string) taskEvaluati
 // any other error (a usage limit mid-turn) may have come after the agent
 // acted, so a person still has to look.
 func terminalTurnFailed(sess taskSession, turnError string) taskEvaluation {
-	if code, message, ok := strings.Cut(turnError, ": "); ok && code == "model_not_found" {
-		reason := fmt.Sprintf("the agent could not use its model %s and did not run the task (terminal session): %s", sess.Model, message)
-		if strings.TrimSpace(sess.Model) == "" {
-			reason = "the agent could not use its model and did not run the task (terminal session): " + message
+	// The hook stores "code: message", or the bare code when the agent gave
+	// no message.
+	if code, message, _ := strings.Cut(turnError, ": "); strings.TrimSpace(code) == "model_not_found" {
+		reason := "the agent could not use its model"
+		if model := strings.TrimSpace(sess.Model); model != "" {
+			reason += " " + model
+		}
+		reason += " and did not run the task (terminal session)"
+		if message = strings.TrimSpace(message); message != "" {
+			reason += ": " + message
 		}
 		return taskEvaluation{status: taskStatusFailed, reason: reason, failureCode: "model_not_found"}
 	}
@@ -3246,16 +3273,22 @@ type taskBackgroundTasks struct {
 }
 
 // liveBackgroundTask names a background task the session's agent started that
-// is still running or paused. A daemon that cannot say (an older one, or a
-// provider that reports none) reads as having none. A task that started at or
+// is still running or paused. A daemon without the route (an older one), or a
+// provider that reports none, reads as having none. A task that started at or
 // after laterWork (when set: the moment a later turn for other work started
 // running) belongs to that work, not this task.
 func (c *commandContext) liveBackgroundTask(ctx context.Context, session string, laterWork time.Time) (string, bool, error) {
 	var got taskBackgroundTasks
 	if err := c.getJSON(ctx, "sessions/"+url.PathEscape(session)+"/background-tasks", &got); err != nil {
-		// A route an older daemon lacks means no background tasks; a
-		// passing failure says nothing, so the caller keeps waiting.
-		return "", false, transientOnly(err)
+		// Only a route an older daemon lacks means no background tasks. Any
+		// other failure (a passing one, a refusal, a body that does not
+		// decode) says nothing about running work, so the caller keeps the
+		// task provisional or stops on the refusal.
+		var apiErr apiResponseError
+		if errors.As(err, &apiErr) && (apiErr.StatusCode == http.StatusNotFound || apiErr.StatusCode == http.StatusNotImplemented) {
+			return "", false, nil
+		}
+		return "", false, err
 	}
 	for _, t := range got.Tasks {
 		if t.State != "running" && t.State != "paused" {

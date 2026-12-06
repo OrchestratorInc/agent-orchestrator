@@ -842,6 +842,43 @@ func TestExitCodeKeepsOtherExitErrorsAtOne(t *testing.T) {
 	}
 }
 
+// A worker's latest page can hold only activity after its last reply: the
+// read pages back until that reply loads, and no further.
+func TestTaskStatusWorkerReplyOnAnOlderPage(t *testing.T) {
+	d := newTaskDaemon(t)
+	d.set("GET /api/v1/sessions/repo-7", 200, `{"session":{"id":"repo-7","harness":"claude-code","mode":"chat","provisionState":"ready","activity":{"state":"waiting_input"}}}`)
+	var pages []string
+	d.setFunc("GET /api/v1/sessions/repo-7/conversation", func() (int, string) {
+		d.mu.Lock()
+		query := d.lastQuery
+		d.mu.Unlock()
+		pages = append(pages, query)
+		switch query {
+		case "":
+			return 200, `{"hasMoreBefore":true,"oldestSequence":300,"turns":[{"id":"w1","state":"completed"}],"activities":[{"id":"a9","turnId":"w1","activityKind":"tool","status":"completed"}]}`
+		case "beforeSequence=300":
+			return 200, `{"hasMoreBefore":true,"oldestSequence":200,"turns":[{"id":"w1","state":"completed"}],"messages":[{"id":"m1","turnId":"w1","sequence":250,"role":"assistant","origin":"provider","text":"calc fixed"}]}`
+		}
+		t.Errorf("unexpected page %q", query)
+		return 500, `{}`
+	})
+	d.set("GET /api/v1/sessions/repo-orchestrator", 200, `{"session":{"id":"repo-orchestrator","harness":"claude-code","mode":"chat","provisionState":"ready","activity":{"state":"waiting_input"}}}`)
+	d.set("GET /api/v1/sessions/repo-orchestrator/conversation", 200, `{"turns":[{"id":"t2","state":"completed"}],"messages":[{"id":"m2","turnId":"t2","sequence":2,"role":"assistant","origin":"provider","text":"Started repo-7."}],"activities":[
+		{"id":"a1","turnId":"t2","activityKind":"ao_action","status":"completed","detail":{"action":"session.spawned","targetSessionId":"repo-7"}}]}`)
+
+	out, _, _ := executeCLI(t, fakeClockDeps(), "task", "wait", "repo-orchestrator:t2", "--until", "done", "--timeout", "1m", "--json")
+	res := decodeTaskDoneResult(t, out)
+	workers, _ := res["workers"].([]any)
+	if len(workers) != 1 || workers[0].(map[string]any)["reply"] != "calc fixed" {
+		t.Fatalf("result = %v", res)
+	}
+	for _, p := range pages {
+		if p != "" && p != "beforeSequence=300" {
+			t.Fatalf("pages read = %q; want a stop once the reply loads", pages)
+		}
+	}
+}
+
 func TestTaskStatusPagesBackWhileThePageSplitsTheTurn(t *testing.T) {
 	d := newTaskDaemon(t)
 	d.set("GET /api/v1/sessions/repo-7", 200, `{"session":{"id":"repo-7","harness":"claude-code","mode":"chat","provisionState":"ready","activity":{"state":"waiting_input"}}}`)
@@ -1828,6 +1865,9 @@ func TestTaskStatusTerminalTurnErrorNamesIt(t *testing.T) {
 		"model": {`,"lastTerminalTurnError":"model_not_found: There's an issue with the selected model (claude-nonexistent-9)."`, 1, "failed",
 			[]string{"could not use its model claude-nonexistent-9", "There's an issue with the selected model"},
 			[]string{"ao session switch repo-2 --model claude-haiku-5-5", "ao agent models claude-code", "ao send --session repo-2"}},
+		"bare model code": {`,"lastTerminalTurnError":"model_not_found"`, 1, "failed",
+			[]string{"could not use its model claude-nonexistent-9 and did not run the task (terminal session)"},
+			[]string{"ao session switch repo-2 --model claude-haiku-5-5"}},
 		"usage limit": {`,"lastTerminalTurnError":"rate_limit: You've hit your limit."`, 3, "needs_input",
 			[]string{"ended on an error (terminal session): rate_limit: You've hit your limit.", "do not start it again"},
 			[]string{"ao session get repo-2"}},

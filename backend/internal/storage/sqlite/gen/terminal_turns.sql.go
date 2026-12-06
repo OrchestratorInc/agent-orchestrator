@@ -45,6 +45,21 @@ func (q *Queries) AppendTerminalTurnRequest(ctx context.Context, arg AppendTermi
 	return result.RowsAffected()
 }
 
+const clearTerminalTurnError = `-- name: ClearTerminalTurnError :exec
+UPDATE session_terminal_turns
+SET turn_error = ''
+WHERE session_terminal_turns.id = (SELECT MAX(t.id) FROM session_terminal_turns AS t WHERE t.session_id = ?1)
+  AND session_terminal_turns.turn_error <> ''
+`
+
+// Forgets the error the session's newest turn ended on once a newer turn
+// starts without a row of its own (AO's own message opened it), so a later
+// read does not take that old error for the newer turn's.
+func (q *Queries) ClearTerminalTurnError(ctx context.Context, sessionID string) error {
+	_, err := q.db.ExecContext(ctx, clearTerminalTurnError, sessionID)
+	return err
+}
+
 const closeTerminalTurn = `-- name: CloseTerminalTurn :exec
 UPDATE session_terminal_turns
 SET agent_response = ?1, responded_at = ?2

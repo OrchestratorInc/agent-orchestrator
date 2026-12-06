@@ -33,6 +33,11 @@ func (s *turnRecordingStore) RecordTerminalTurnFailure(_ context.Context, _ doma
 
 // A StopFailure that carries the agent's error closes the turn with that
 // error; one without (an older hook client) closes it unanswered as before.
+func (s *turnRecordingStore) ClearTerminalTurnError(_ context.Context, _ domain.SessionID) error {
+	s.calls = append(s.calls, "clear-error")
+	return nil
+}
+
 func TestStopFailureKeepsTheAgentsError(t *testing.T) {
 	store := &turnRecordingStore{fakeStore: newFakeStore()}
 	store.sessions["s-1"] = domain.SessionRecord{ID: "s-1", Harness: domain.HarnessClaudeCode, Mode: domain.SessionModeTUI,
@@ -49,7 +54,12 @@ func TestStopFailureKeepsTheAgentsError(t *testing.T) {
 	apply(ports.ActivitySignal{Event: "stop-failure", State: domain.ActivityIdle, TurnError: "model_not_found: no such model"})
 	apply(ports.ActivitySignal{Event: "user-prompt-submit", State: domain.ActivityActive, TurnUserRequest: "say ok again"})
 	apply(ports.ActivitySignal{Event: "stop-failure", State: domain.ActivityIdle})
-	want := []string{"request:claude-code:claude-1:say ok", "failure:model_not_found: no such model", "request:claude-code:claude-1:say ok again", "response:"}
+	// AO's own message opens a turn with no row: the newest row's error is
+	// forgotten so it cannot read as that turn's.
+	apply(ports.ActivitySignal{Event: "stop-failure", State: domain.ActivityIdle, TurnError: "model_not_found: no such model"})
+	apply(ports.ActivitySignal{Event: "user-prompt-submit", State: domain.ActivityActive, ConversationCheckpointOrigin: domain.ConversationCheckpointOriginCoordination})
+	want := []string{"request:claude-code:claude-1:say ok", "failure:model_not_found: no such model", "request:claude-code:claude-1:say ok again", "response:",
+		"failure:model_not_found: no such model", "response:", "clear-error"}
 	if !reflect.DeepEqual(store.calls, want) {
 		t.Fatalf("recorded %q, want %q", store.calls, want)
 	}
@@ -85,9 +95,9 @@ func TestTerminalTurnsAreRecordedFromHooksInTerminalModeOnly(t *testing.T) {
 			rec: domain.SessionRecord{ID: "s-1", Harness: domain.HarnessCodex, Mode: domain.SessionModeTUI,
 				Metadata: domain.SessionMetadata{RuntimeLaunchID: "launch", AgentSessionID: "thread-1", AgentSessionIDLaunchID: "launch"}},
 			want: []string{
-				"request:codex:thread-1:fix the importer", "response:importer fixed", "response:",
+				"request:codex:thread-1:fix the importer", "response:importer fixed", "response:", "clear-error",
 				"request:codex:thread-1:add a retry", "response:",
-				"request:codex:thread-1:now add a test", "response:",
+				"request:codex:thread-1:now add a test", "response:", "clear-error",
 			},
 		},
 		{

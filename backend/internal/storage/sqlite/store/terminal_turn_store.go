@@ -69,6 +69,17 @@ func (s *Store) RecordTerminalTurnFailure(ctx context.Context, id domain.Session
 	return nil
 }
 
+// ClearTerminalTurnError forgets the error the session's newest terminal turn
+// ended on, for a newer turn that has no row of its own.
+func (s *Store) ClearTerminalTurnError(ctx context.Context, id domain.SessionID) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.ClearTerminalTurnError(ctx, string(id)); err != nil {
+		return fmt.Errorf("clear terminal turn error: %w", err)
+	}
+	return nil
+}
+
 // LatestTerminalTurnError returns the error the session's newest terminal turn
 // ended on: ” when that turn answered, is still open, or failed without a
 // reported error, and when the session has no terminal turns.

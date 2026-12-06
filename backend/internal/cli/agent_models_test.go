@@ -144,6 +144,29 @@ func TestTaskStartUnsupportedModelOnAnotherAgentNamesTheProjectSetting(t *testin
 	}
 }
 
+// The refused model is never the one the fix suggests, even when the agent
+// lists it first.
+func TestTaskStartUnsupportedModelSuggestsAnotherModel(t *testing.T) {
+	d := newTaskDaemon(t)
+	d.set("GET /api/v1/projects/repo", 200, `{"project":{"id":"repo","path":"/tmp/repo","config":{"agentConfig":{"model":"opus"}}}}`)
+	d.set("POST /api/v1/orchestrators/delegate", 409, `{"error":"conflict","code":"UNSUPPORTED_MODEL","message":"model is not supported by the selected harness"}`)
+	d.set("GET /api/v1/agents/claude-code/models", 200, `{"agentId":"claude-code","models":[{"id":"opus","isDefault":true},{"id":"sonnet"}]}`)
+
+	out, _, _ := executeCLI(t, fakeClockDeps(), "task", "start", "fix calc", "--project", "repo", "--worker", "--agent", "claude-code", "--wait", "--json")
+	fix, _ := decodeTaskResult(t, out)["fix"].(string)
+	if !strings.Contains(fix, "`ao project set-config repo --model sonnet`") {
+		t.Fatalf("fix = %q", fix)
+	}
+
+	// A role model it refused is left out the same way.
+	d.set("GET /api/v1/projects/repo", 200, `{"project":{"id":"repo","path":"/tmp/repo","config":{"worker":{"agentConfig":{"model":"opus"}}}}}`)
+	out, _, _ = executeCLI(t, fakeClockDeps(), "task", "start", "fix calc", "--project", "repo", "--worker", "--agent", "claude-code", "--wait", "--json")
+	fix, _ = decodeTaskResult(t, out)["fix"].(string)
+	if !strings.Contains(fix, "the project's worker model, opus,") || !strings.Contains(fix, "such as sonnet") {
+		t.Fatalf("fix = %q", fix)
+	}
+}
+
 // A failed load says so, instead of reading as an account with no models; a
 // failed refresh keeps the last list it loaded visible.
 func TestAgentModelsReportsAFailedLoad(t *testing.T) {

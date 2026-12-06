@@ -22,7 +22,12 @@ If Codex refuses the session's model because the signed-in account cannot use
 it, the task fails with the models the account lists and the exact
 `ao session switch` and `ao send` commands that move the session to one and
 resend the brief. When the daemon refuses the model before a session starts,
-the fix names `ao project set-config <project> --model <model>` instead.
+the fix names the setting the model came from instead: the worker's or
+orchestrator's own model in the project's settings when that role sets one
+(it overrides the project model), otherwise
+`ao project set-config <project> --model <model>`. The fix names a model the
+account can use when the agent's model list loads, and the `<model>`
+placeholder when it does not.
 `ao agent models <agent>` lists the models the agent offers this account.
 
 ## Syntax

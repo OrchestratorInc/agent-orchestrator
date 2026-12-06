@@ -215,4 +215,15 @@ func TestTerminalTurnFailureKeepsTheErrorOfTheNewestTurn(t *testing.T) {
 	if got := latest(); got != "" {
 		t.Fatalf("a failure with no open turn: error = %q, want none", got)
 	}
+	// A newer turn without a row of its own clears the newest row's error.
+	request("say ok once more")
+	if err := s.RecordTerminalTurnFailure(ctx, session.ID, "model_not_found: no such model", at.Add(3*time.Second)); err != nil {
+		t.Fatalf("record failure: %v", err)
+	}
+	if err := s.ClearTerminalTurnError(ctx, session.ID); err != nil {
+		t.Fatalf("clear error: %v", err)
+	}
+	if got := latest(); got != "" {
+		t.Fatalf("after clearing: error = %q, want none", got)
+	}
 }

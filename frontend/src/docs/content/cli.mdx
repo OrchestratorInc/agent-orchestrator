@@ -225,7 +225,7 @@ Lists the models an agent offers this account, as its own model picker does, its
 
 | Flag | Purpose |
 | --- | --- |
-| `--json` | Print `agent`, `models` (each with `id`, `label`, `default`, `usable` and, when it can't be used, `unavailable`) any `warning`, and `loading` when the list was still loading after the wait. |
+| `--json` | Print `agent`, `models` (each with `id`, `label`, `default`, `usable` and, when it can't be used, `unavailable`) any `warning`, `loading` when the list was still loading after the wait, and `refreshError` when loading the list failed. With `refreshError` the command still exits 0: an empty `models` means the list never loaded (not that the account has no models), and a non-empty one is the last list it loaded, which may be out of date. |
 
 Agent adapters are compiled into Orchestrator. There is no plugin marketplace or `ao plugin install` command.
 
