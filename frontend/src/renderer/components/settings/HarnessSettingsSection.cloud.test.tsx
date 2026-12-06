@@ -381,7 +381,10 @@ describe("Cloud harness tab", () => {
 	});
 
 	it("shows Cloud's version in an Installation card, only for a harness whose release Cloud manages", async () => {
-		cloud.value = cloudHarnessVersions({ editable: true, agents: [cloudHarnessEntry("codex", { current: "0.172.0", editable: true })] });
+		cloud.value = cloudHarnessVersions({ editable: true, agents: [
+			cloudHarnessEntry("codex", { current: "0.172.0", editable: true }),
+			cloudHarnessEntry("claude-code", { current: "", editable: true }),
+		] });
 		const { CloudHarnessContent } = await import("./harness/CloudHarnessContent");
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		render(<QueryClientProvider client={client}><TooltipProvider><CloudHarnessContent search="" /></TooltipProvider></QueryClientProvider>);
@@ -391,7 +394,7 @@ describe("Cloud harness tab", () => {
 		expect(within(codex).getByRole("heading", { name: "Installation" })).toBeInTheDocument();
 		expect(within(codex).getByText("Installed version")).toBeInTheDocument();
 		expect(within(codex).getByText("v0.172.0")).toBeInTheDocument();
-		// Claude Code's release is Cloud's to manage, so a missing version is worth saying.
+		// Claude Code is listed with no version, so the card reports it as unavailable.
 		fireEvent.click(screen.getByRole("button", { name: "All harnesses" }));
 		expect(within(await openHarness("claude-code")).getByText("Version unavailable")).toBeInTheDocument();
 		// OpenCode runs whatever its image ships: no Installation card at all.
