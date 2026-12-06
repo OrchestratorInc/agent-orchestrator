@@ -176,6 +176,8 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 	const [commenting, setCommenting] = useState(false);
 	const [draft, setDraft] = useState<CommentDraft | null>(null);
 	const [sketch, setSketch] = useState<Sketch | null>(null);
+	// What the open draft card holds, so a drag never throws away a comment being written.
+	const draftText = useRef("");
 	const [spaceHeld, setSpaceHeld] = useState(false);
 	const [panning, setPanning] = useState(false);
 	const selectedRef = useRef(selectedId);
@@ -642,6 +644,16 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 		// A plain drag draws an area to comment on, from anywhere on the board;
 		// Cmd (Ctrl), Space or the middle button pans instead.
 		const area = event.button === 0 && !spaceHeld && !modOf(event);
+		// A press during an animated zoom or fit stops the view where it is on
+		// screen, so the drag starts from what the user sees, not the target.
+		const world = worldRef.current;
+		if (world && world.style.transition !== "none" && typeof DOMMatrixReadOnly !== "undefined") {
+			const shown = getComputedStyle(world).transform;
+			if (shown && shown !== "none") {
+				const matrix = new DOMMatrixReadOnly(shown);
+				apply({ x: matrix.e, y: matrix.f, zoom: matrix.a });
+			}
+		}
 		drag.current = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, camera: cameraRef.current, moved: false, frameId: target.id, title: target.title, mod: modOf(event), area };
 		event.currentTarget.setPointerCapture(event.pointerId);
 	};
@@ -682,12 +694,15 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 			setSketch(null);
 			if (!drawn || event.type === "pointercancel") return;
 			const landed = areaOnFrame(framesRef.current, sketchRect(drawn));
-			if (!landed) return;
+			if (!landed || (draft && draftText.current.trim())) return;
 			const { frame, rect } = landed;
 			if (rect.width >= MIN_AREA_PX && rect.height >= MIN_AREA_PX) {
 				setSelectedId(frame.id);
 				setSelectedMark(null);
-				setDraft({ frameId: frame.id, x: Math.round(rect.x), y: Math.round(rect.y), width: Math.round(rect.width), height: Math.round(rect.height), element: null });
+				// Rounds the edges, not the size, so the area never pokes past the frame.
+				const left = Math.round(rect.x);
+				const top = Math.round(rect.y);
+				setDraft({ frameId: frame.id, x: left, y: top, width: Math.round(rect.x + rect.width) - left, height: Math.round(rect.y + rect.height) - top, element: null });
 			}
 			return;
 		}
@@ -923,6 +938,9 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 								offset={draftCardOffset(draftFrame, draft, cameraRef.current, viewportSize())}
 								key={`${draft.frameId}:${draft.x},${draft.y}`}
 								number={comments.length + 1}
+								onTextChange={(text) => {
+									draftText.current = text;
+								}}
 								onCancel={() => {
 									setDraft(null);
 									viewportRef.current?.focus({ preventScroll: true });
@@ -1318,6 +1336,7 @@ function CommentDraftCard({
 	number,
 	onPost,
 	onCancel,
+	onTextChange,
 }: {
 	draft: CommentDraft;
 	frame: CanvasFrame;
@@ -1325,9 +1344,13 @@ function CommentDraftCard({
 	number: number;
 	onPost: (text: string) => Promise<boolean>;
 	onCancel: () => void;
+	onTextChange: (text: string) => void;
 }) {
 	const { t } = useTranslation();
 	const [text, setText] = useState("");
+	useEffect(() => {
+		onTextChange(text);
+	}, [onTextChange, text]);
 	const [posting, setPosting] = useState(false);
 	const post = async () => {
 		if (posting || !text.trim()) return;
