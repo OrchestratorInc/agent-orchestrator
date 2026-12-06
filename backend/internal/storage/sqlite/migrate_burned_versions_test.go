@@ -329,6 +329,7 @@ var shippedMigrations = map[int64]string{
 	20261205071720950: "20261205071720950_turn_released_after_sequence.sql",
 	20261205125655954: "20261205125655954_automation_run_manual.sql",
 	20261205130000000: "20261205130000000_usage_browser_tool_switch.sql",
+	20261206142536000: "20261206142536000_session_parent_cdc.sql",
 }
 
 // burnedVersion reports version numbers that must never be (re)used: they

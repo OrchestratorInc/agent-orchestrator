@@ -2930,12 +2930,17 @@ func TestSetSessionParentRoundTrips(t *testing.T) {
 		if want != "" {
 			link = &want
 		}
+		baseSeq, _ := s.LatestSeq(ctx)
 		if ok, err := s.SetSessionParent(ctx, child.ID, link, time.Now().UTC()); err != nil || !ok {
 			t.Fatalf("set parent %q: ok=%v err=%v", want, ok, err)
 		}
 		got, _, err := s.GetSession(ctx, child.ID)
 		if err != nil || got.ParentSessionID != want {
 			t.Fatalf("parent = %q, want %q (err %v)", got.ParentSessionID, want, err)
+		}
+		// Setting or clearing the link publishes a change, so open views redraw.
+		if events, err := s.EventsAfter(ctx, baseSeq, 100); err != nil || len(events) != 1 || string(events[0].Type) != "session_updated" {
+			t.Fatalf("parent %q: events = %+v err=%v, want one session_updated", want, events, err)
 		}
 	}
 	if ok, err := s.SetSessionParent(ctx, "ghost-1", nil, time.Now().UTC()); err != nil || ok {
