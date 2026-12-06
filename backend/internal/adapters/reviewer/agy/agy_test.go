@@ -57,6 +57,10 @@ func TestReviewCommandSignInProbe(t *testing.T) {
 	if !strings.Contains(authErr.Guidance, "`'/opt/agy/bin/agy'`") {
 		t.Fatalf("guidance = %q, want single-quoted sign-in command", authErr.Guidance)
 	}
+	configRoot := filepath.Join(dataDir, "reviewer-runtime", "review-worker-1", "config")
+	if !strings.Contains(authErr.Guidance, "HOME="+shellQuote(configRoot)+" XDG_CONFIG_HOME="+shellQuote(configRoot)+" '/opt/agy/bin/agy'") {
+		t.Fatalf("guidance = %q, want reviewer-home sign-in fallback", authErr.Guidance)
+	}
 
 	for name, r := range map[string]*Reviewer{
 		"signed in":   signInReviewer("gemini-3-flash\tGemini 3 Flash\n", nil),
@@ -269,7 +273,7 @@ func TestReviewCommandReusesHostAuthBeforeSignInProbe(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	r := testReviewer(strings.Join(requiredFlags, "\n"), "1.1.9")
+	r := testReviewer(strings.Join(requiredFlags, "\n"), "1.5.18")
 	r.hostHome = func() (string, error) { return hostHome, nil }
 	base := r.run
 	r.run = func(ctx context.Context, env map[string]string, binary string, args ...string) ([]byte, error) {

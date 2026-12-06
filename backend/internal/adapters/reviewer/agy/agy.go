@@ -162,20 +162,24 @@ func (r *Reviewer) verifySignedIn(ctx context.Context, binary, configRoot string
 	if !strings.Contains(strings.ToLower(string(out)), "please sign in") {
 		return nil
 	}
+	home := shellQuote(configRoot)
+	bin := shellQuote(binary)
 	if localPaths := localCredentialPaths(configRoot); len(localPaths) > 0 {
 		quoted := make([]string, len(localPaths))
 		for i, p := range localPaths {
 			quoted[i] = shellQuote(p)
 		}
-		home := shellQuote(configRoot)
 		return &ports.ReviewerAuthRequiredError{Guidance: fmt.Sprintf(
 			"Agy is not signed in for reviews. A reviewer-local credential (%s) is overriding your host sign-in; remove it with `rm %s` to reuse your host Agy login, or sign in inside this reviewer home by running `HOME=%s XDG_CONFIG_HOME=%s %s`, then retry the review.",
 			strings.Join(quoted, ", "),
 			strings.Join(quoted, " "),
-			home, home, shellQuote(binary),
+			home, home, bin,
 		)}
 	}
-	return &ports.ReviewerAuthRequiredError{Guidance: fmt.Sprintf("Agy is not signed in for reviews. Sign in once by running `%s` and choosing a login method, then retry the review. Reviewer sessions reuse your Agy sign-in.", shellQuote(binary))}
+	return &ports.ReviewerAuthRequiredError{Guidance: fmt.Sprintf(
+		"Agy is not signed in for reviews. Sign in once by running `%s` and choosing a login method, then retry the review. Reviewer sessions reuse your Agy sign-in; if you are already signed in and reuse did not work, sign in inside this reviewer home with `HOME=%s XDG_CONFIG_HOME=%s %s`.",
+		bin, home, home, bin,
+	)}
 }
 
 // shellQuote single-quotes a value for a POSIX shell, so paths with spaces or
