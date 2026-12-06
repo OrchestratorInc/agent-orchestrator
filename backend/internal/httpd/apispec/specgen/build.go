@@ -1858,6 +1858,17 @@ func usageOperations() []operation {
 			},
 		},
 		{
+			method: http.MethodPost, path: "/api/v1/usage/report/cloud", id: "getUsageCloudReport", tag: "usage",
+			summary: "Price and bucket Cloud usage read from the control plane like local usage, for the usage page",
+			reqBody: controllers.UsageCloudReportRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.UsageReportResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
 			method: http.MethodPut, path: "/api/v1/usage/limit-history", id: "setUsageLimitHistory", tag: "usage",
 			summary: "Turn keeping limit readings, and reading limits in the background, on or off",
 			reqBody: controllers.UsageLimitHistoryRequest{},

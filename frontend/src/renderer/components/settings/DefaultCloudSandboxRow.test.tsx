@@ -50,7 +50,7 @@ describe("DefaultCloudSandboxRow", () => {
 		const trigger = screen.getByRole("button", { name: "Default cloud sandbox" });
 		expect(trigger).toHaveTextContent("Dev workspace (Coder)");
 		await userEvent.click(trigger);
-		await userEvent.click(screen.getByRole("menuitem", { name: "Orchestrator VM" }));
+		await userEvent.click(screen.getByRole("menuitem", { name: "Instant" }));
 		await waitFor(() => expect(mocks.client.putOrgSandboxProvider).toHaveBeenCalledWith("org-1", "freestyle"));
 		await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ["cloud-me"] }));
 	});
@@ -88,7 +88,7 @@ describe("DefaultCloudSandboxRow", () => {
 		mocks.client.putOrgSandboxProvider.mockRejectedValue(new Error("boom"));
 		renderRow();
 		await userEvent.click(screen.getByRole("button", { name: "Default cloud sandbox" }));
-		await userEvent.click(screen.getByRole("menuitem", { name: "Orchestrator VM" }));
+		await userEvent.click(screen.getByRole("menuitem", { name: "Instant" }));
 		expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't save the default sandbox. Try again.");
 	});
 
