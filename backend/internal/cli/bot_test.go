@@ -47,6 +47,7 @@ func botDaemon(t *testing.T, requests *[]string, extra func(w http.ResponseWrite
 }
 
 func TestBotCreatePostsDefinitionWithAbsoluteRepoPaths(t *testing.T) {
+	absWeb := filepath.Join(t.TempDir(), "web")
 	t.Setenv("AO_SESSION_ID", "")
 	var requests []string
 	var body botCreateDTO
@@ -64,16 +65,19 @@ func TestBotCreatePostsDefinitionWithAbsoluteRepoPaths(t *testing.T) {
 
 	out, stderr, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
 		"bot", "create", "Ship", "--color", "violet",
-		"--repo", "/src/web", "--repo", "rel/api", "--agent", "claude", "--worker-agent", "codex")
+		"--repo", absWeb, "--repo", "rel/api", "--agent", "claude", "--worker-agent", "codex")
 	if err != nil {
 		t.Fatalf("create: %v stderr=%s", err, stderr)
 	}
-	relAPI, _ := filepath.Abs("rel/api")
+	relAPI, err := filepath.Abs("rel/api")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if body.Name != "Ship" || body.Color != "violet" {
 		t.Fatalf("body = %+v", body)
 	}
-	if len(body.Repos) != 2 || body.Repos[0].Path != "/src/web" || body.Repos[1].Path != relAPI {
-		t.Fatalf("repos = %+v, want /src/web and %s", body.Repos, relAPI)
+	if len(body.Repos) != 2 || body.Repos[0].Path != absWeb || body.Repos[1].Path != relAPI {
+		t.Fatalf("repos = %+v, want %s and %s", body.Repos, absWeb, relAPI)
 	}
 	if body.Settings == nil || body.Settings.Orchestrator.Agent != "claude-code" || body.Settings.Worker.Agent != "codex" {
 		t.Fatalf("settings = %+v", body.Settings)

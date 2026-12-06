@@ -285,9 +285,10 @@ func TestE2E_SpawnAndProjectAddDTORoundTrip(t *testing.T) {
 			HTTPClient:   &http.Client{},
 			ProcessAlive: func(int) bool { return true },
 		})
+		path := filepath.Join(t.TempDir(), "mer")
 		root.SetArgs([]string{
 			"project", "add",
-			"--path", "/repo/mer",
+			"--path", path,
 			"--id", "demo",
 			"--name", "Demo",
 			"--worker-agent", "codex",
@@ -299,8 +300,8 @@ func TestE2E_SpawnAndProjectAddDTORoundTrip(t *testing.T) {
 		}
 
 		got := projects.added
-		if got.Path != "/repo/mer" {
-			t.Errorf("Path = %q, want %q", got.Path, "/repo/mer")
+		if got.Path != path {
+			t.Errorf("Path = %q, want %q", got.Path, path)
 		}
 		if got.ProjectID == nil || *got.ProjectID != "demo" {
 			t.Errorf("ProjectID = %v, want %q (CLI json:\"projectId\" vs AddInput)", got.ProjectID, "demo")
