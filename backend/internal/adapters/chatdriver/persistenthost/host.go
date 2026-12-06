@@ -460,7 +460,8 @@ func Reconcile(ctx context.Context, dataDir string, keep map[string]struct{}) er
 	root := filepath.Join(dataDir, "chat-hosts")
 	entries, err := os.ReadDir(root)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil
+		// Hosts may outlive the whole directory; none of them is reachable.
+		return stopOrphanHosts(dataDir, "")
 	}
 	if err != nil {
 		return err
@@ -555,28 +556,48 @@ func namesHost(dataDir, sessionID string, pid int) bool {
 	return strings.TrimSpace(string(owner)) == strconv.Itoa(pid)
 }
 
-// parseHostProcesses reads `ps -o pid=,etime=,command=` output for the hosts
-// serving dataDir. A host's arguments begin `chat-host <session> <data dir>`;
-// the packaged ao-chat-host binary's name ends in that `chat-host`.
-func parseHostProcesses(ps, dataDir string, self int) []hostProcess {
+// parseHostProcesses reads `ps -o pid=,etime=,command=` output for the chat
+// hosts serving dataDir, reading each candidate's arguments with args.
+func parseHostProcesses(ps, dataDir string, self int, args func(pid int) ([]string, error)) []hostProcess {
+	exe, _ := os.Executable()
 	var hosts []hostProcess
 	for _, line := range strings.Split(ps, "\n") {
 		fields := strings.Fields(line)
-		if len(fields) < 3 {
+		if len(fields) < 3 || !strings.Contains(line, "chat-host") {
 			continue
 		}
 		pid, err := strconv.Atoi(fields[0])
 		if err != nil || pid <= 1 || pid == self {
 			continue
 		}
-		_, args, found := strings.Cut(line, "chat-host ")
-		sessionID, rest, _ := strings.Cut(args, " ")
-		if !found || sessionID == "" || !strings.HasPrefix(rest, dataDir+" ") {
+		// ps joins arguments with spaces, so match them with their boundaries.
+		argv, err := args(pid)
+		if err != nil {
 			continue
 		}
-		hosts = append(hosts, hostProcess{pid: pid, sessionID: sessionID, age: parseElapsed(fields[1])})
+		if sessionID, ok := hostSessionID(argv, dataDir, filepath.Base(exe)); ok {
+			hosts = append(hosts, hostProcess{pid: pid, sessionID: sessionID, age: parseElapsed(fields[1])})
+		}
 	}
 	return hosts
+}
+
+// hostSessionID returns the session of a chat host serving dataDir: the
+// packaged `ao-chat-host <session> <data dir>`, or `chat-host` run as a
+// subcommand of an executable named like this one.
+func hostSessionID(argv []string, dataDir, self string) (string, bool) {
+	switch {
+	case len(argv) > 0 && strings.TrimSuffix(filepath.Base(argv[0]), ".exe") == "ao-chat-host":
+		argv = argv[1:]
+	case len(argv) > 1 && argv[1] == "chat-host" && filepath.Base(argv[0]) == self:
+		argv = argv[2:]
+	default:
+		return "", false
+	}
+	if len(argv) < 2 || argv[0] == "" || argv[1] != dataDir {
+		return "", false
+	}
+	return argv[0], true
 }
 
 // parseElapsed reads ps's `[[dd-]hh:]mm:ss` elapsed time. Anything else reads

@@ -62,7 +62,7 @@ func listHostProcesses(dataDir string) ([]hostProcess, error) {
 	if err != nil {
 		return nil, err
 	}
-	return parseHostProcesses(string(out), dataDir, os.Getpid()), nil
+	return parseHostProcesses(string(out), dataDir, os.Getpid(), processArgs), nil
 }
 
 // stopHostTree stops a host that cannot be asked to stop, and the providers it
