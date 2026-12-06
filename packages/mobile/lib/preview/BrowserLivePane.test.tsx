@@ -426,6 +426,15 @@ describe("live browser without a verified connection", () => {
 });
 
 describe("live browser gestures", () => {
+	it("leaves the page an accessible image on iOS, where that takes no input focus", async () => {
+		fixtures.platform.OS = "ios";
+		await render();
+		await open();
+		await showFrame();
+		const frame = nodes("GestureDetector")[0].findByType("View" as never);
+		expect(frame.props).toMatchObject({ accessible: true, accessibilityRole: "image", accessibilityLabel: "Desktop browser, Todo app" });
+	});
+
 	it("stays still until there is a frame to touch, and ignores a screen reader's activation", async () => {
 		await render();
 		await open();
@@ -433,11 +442,12 @@ describe("live browser gestures", () => {
 		await showFrame();
 		expect(gesture("tap").enabled).toBe(true);
 		const frame = nodes("GestureDetector")[0].findByType("View" as never);
-		expect(frame.props).toMatchObject({ accessible: true, accessibilityRole: "image", accessibilityLabel: "Desktop browser, Todo app" });
-		// Never input focus: Android drew its grey focus highlight over the whole
-		// page and served the keyboard to it once it took focus (267's run:
+		// Android: TalkBack reaches it by its label, but it is never focusable.
+		// \`accessible\` makes an Android view focusable (it wins over
+		// \`focusable={false}\`), and once it took focus Android drew its grey
+		// highlight over the page and served the keyboard to it (267's run:
 		// mServedView was this ReactViewGroup, inputType 0).
-		expect(frame.props.focusable).toBe(false);
+		expect(frame.props).toMatchObject({ accessible: false, focusable: false, importantForAccessibility: "yes", accessibilityRole: "image", accessibilityLabel: "Desktop browser, Todo app" });
 		// VoiceOver's double-tap is taken, so it isn't sent on as a click in the page's middle.
 		await act(async () => frame.props.onAccessibilityTap());
 		expect(sent()).toEqual([]);

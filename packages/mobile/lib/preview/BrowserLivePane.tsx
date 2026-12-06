@@ -1,7 +1,7 @@
 import { Stack } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { addNetworkStateListener } from "expo-network";
-import { AppState, Image, StyleSheet, Text, View, type LayoutChangeEvent } from "react-native";
+import { AppState, Image, Platform, StyleSheet, Text, View, type LayoutChangeEvent } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -404,12 +404,14 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 					collapsable={false}
 					// The stream is a picture of the desktop's page; screen readers
 					// hear which page it shows.
-					accessible={interactive}
-					// A screen reader's focus, never input focus. On Android an
-					// accessible view is focusable by default, and once it took focus
-					// (after a hardware key, or the keyboard opening) Android drew its
-					// grey focus highlight over the whole page and served the keyboard
-					// to this view, where nothing typed lands.
+					// A screen reader's stop, never input focus. On Android an
+					// `accessible` view is focusable (that wins over focusable={false}),
+					// and once it took focus Android drew its grey focus highlight over
+					// the whole page and served the keyboard to it, where nothing typed
+					// lands. TalkBack reaches a labelled view that is important for
+					// accessibility without it.
+					accessible={Platform.OS === "android" ? false : interactive}
+					importantForAccessibility={Platform.OS === "android" ? (interactive ? "yes" : "no") : undefined}
 					focusable={false}
 					accessibilityRole="image"
 					accessibilityLabel={pageTitle ? `${capitalized(browserName)}, ${pageTitle}` : capitalized(browserName)}
