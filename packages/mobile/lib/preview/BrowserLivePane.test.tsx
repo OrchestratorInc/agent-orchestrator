@@ -434,6 +434,10 @@ describe("live browser gestures", () => {
 		expect(gesture("tap").enabled).toBe(true);
 		const frame = nodes("GestureDetector")[0].findByType("View" as never);
 		expect(frame.props).toMatchObject({ accessible: true, accessibilityRole: "image", accessibilityLabel: "Desktop browser, Todo app" });
+		// Never input focus: Android drew its grey focus highlight over the whole
+		// page and served the keyboard to it once it took focus (267's run:
+		// mServedView was this ReactViewGroup, inputType 0).
+		expect(frame.props.focusable).toBe(false);
 		// VoiceOver's double-tap is taken, so it isn't sent on as a click in the page's middle.
 		await act(async () => frame.props.onAccessibilityTap());
 		expect(sent()).toEqual([]);

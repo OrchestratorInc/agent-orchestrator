@@ -405,6 +405,12 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 					// The stream is a picture of the desktop's page; screen readers
 					// hear which page it shows.
 					accessible={interactive}
+					// A screen reader's focus, never input focus. On Android an
+					// accessible view is focusable by default, and once it took focus
+					// (after a hardware key, or the keyboard opening) Android drew its
+					// grey focus highlight over the whole page and served the keyboard
+					// to this view, where nothing typed lands.
+					focusable={false}
 					accessibilityRole="image"
 					accessibilityLabel={pageTitle ? `${capitalized(browserName)}, ${pageTitle}` : capitalized(browserName)}
 					// Unhandled, VoiceOver's double-tap lands as a touch on the
