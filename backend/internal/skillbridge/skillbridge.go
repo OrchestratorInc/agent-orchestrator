@@ -29,6 +29,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"syscall"
 
 	"gopkg.in/yaml.v3"
 )
@@ -99,8 +100,9 @@ type Result struct {
 // manifest marks the folder as Orchestrator's and records what each copy was
 // made from, so an unchanged skill is not copied again when a session resumes.
 type manifest struct {
-	Owner  string            `json:"owner"`
-	Skills map[string]string `json:"skills"`
+	Owner       string            `json:"owner"`
+	Skills      map[string]string `json:"skills"`
+	SourceRoots map[string]string `json:"sourceRoots,omitempty"`
 }
 
 // SessionDir is where a session's skills go, or "" for an unusable id.
@@ -248,7 +250,7 @@ func Sync(ctx context.Context, cfg Config) (Result, error) {
 	if err := removeForeign(root, skillsPath); err != nil {
 		return Result{}, err
 	}
-	next := manifest{Owner: "orchestrator", Skills: map[string]string{}}
+	next := manifest{Owner: "orchestrator", Skills: map[string]string{}, SourceRoots: map[string]string{}}
 	var result Result
 	var total int64
 	catalog := cfg.Catalog
@@ -314,7 +316,16 @@ func Sync(ctx context.Context, cfg Config) (Result, error) {
 		total += contents.size
 		taken.add(candidate)
 		next.Skills[candidate.folder] = contents.fingerprint
+		next.SourceRoots[candidate.folder] = candidate.sourceRoot
 		result.Skills = append(result.Skills, candidate.folder)
+	}
+	if len(catalog.unreadable) > 0 {
+		for folder := range previous.Skills {
+			if !catalog.canKeepFromRoot(previous.SourceRoots[folder]) {
+				delete(previous.Skills, folder)
+			}
+		}
+		return stop(catalog.rootReadError())
 	}
 	if len(next.Skills) == 0 {
 		_ = root.Close()
@@ -388,7 +399,6 @@ func keepEarlier(root *os.Root, skillsPath string, taken nameSet, previous, next
 		if !ok || taken.has(earlier) {
 			continue
 		}
-		// The context has ended, so this scan of a copy must not use it.
 		contents, err := scanSkill(context.Background(), earlier.real, Limits{SkillBytes: budget, SkillFiles: DefaultLimits.SkillFiles})
 		if err != nil {
 			continue
@@ -396,6 +406,9 @@ func keepEarlier(root *os.Root, skillsPath string, taken nameSet, previous, next
 		budget -= contents.size
 		taken.add(earlier)
 		next.Skills[folder] = previous.Skills[folder]
+		if source := previous.SourceRoots[folder]; source != "" {
+			next.SourceRoots[folder] = source
+		}
 	}
 	if err := removeStale(root, skillsPath, next); err != nil {
 		return err
@@ -409,6 +422,7 @@ type skill struct {
 	description string
 	path        string
 	real        string
+	sourceRoot  string
 	err         error
 }
 
@@ -423,14 +437,16 @@ func (s nameSet) has(skill skill) bool {
 }
 
 func (s nameSet) add(skill skill) {
-	s[strings.ToLower(skill.folder)] = struct{}{}
+	if skill.folder != "" {
+		s[strings.ToLower(skill.folder)] = struct{}{}
+	}
 	if skill.name != "" {
 		s[strings.ToLower(skill.name)] = struct{}{}
 	}
 }
 
 func nativeNames(ctx context.Context, roots []string) (nameSet, error) {
-	skills, err := listSkills(ctx, roots)
+	skills, err := listSkills(ctx, roots, nil)
 	names := nameSet{}
 	for _, skill := range skills {
 		names.add(skill)
@@ -439,19 +455,22 @@ func nativeNames(ctx context.Context, roots []string) (nameSet, error) {
 }
 
 // listSkills finds the skills in each root, or the root itself when it is one.
-// Its only error is the context's.
-func listSkills(ctx context.Context, roots []string) ([]skill, error) {
+func listSkills(ctx context.Context, roots []string, unreadable map[string]error) ([]skill, error) {
 	var skills []skill
 	for _, root := range roots {
 		if err := ctx.Err(); err != nil {
 			return skills, err
 		}
 		if found, ok := readSkill(root); ok {
+			found.sourceRoot = root
 			skills = append(skills, found)
 			continue
 		}
 		entries, err := os.ReadDir(root)
 		if err != nil {
+			if unreadable != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
+				unreadable[root] = err
+			}
 			continue
 		}
 		for _, entry := range entries {
@@ -463,6 +482,7 @@ func listSkills(ctx context.Context, roots []string) ([]skill, error) {
 				continue
 			}
 			if found, ok := readSkill(filepath.Join(root, entry.Name())); ok {
+				found.sourceRoot = root
 				skills = append(skills, found)
 			}
 		}
