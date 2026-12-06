@@ -6276,11 +6276,25 @@ paths:
         A save never creates or re-creates a profile: once the person wipes
         it (wipeMyBrowserProfile), every save fails with that 409, whatever
         its base, so a session that loaded the profile before the wipe cannot
-        write its sign-ins back. When the refetch after a 409 returns 204, the
+        write its sign-ins back. That holds after the profile is re-created
+        too: a save names the profile it extends (X-AO-Browser-Profile-Id,
+        from getWorkerBrowserProfileKey), and a save naming a profile that
+        no longer exists fails with the same 409 even when its base
+        generation matches the new profile's. When the refetch after a 409
+        returns 204, or a snapshot the session's key cannot open, the
         profile was wiped: the worker stops saving for the rest of the
         session instead of retrying. Content-Length is required. Requires
         `worker:connect`.
       parameters:
+        - name: X-AO-Browser-Profile-Id
+          in: header
+          required: true
+          description: >-
+            The profile this snapshot extends: profileId from the key the
+            session sealed it with.
+          schema:
+            type: string
+            format: uuid
         - name: X-AO-Browser-Profile-Base-Generation
           in: header
           required: true
@@ -6312,8 +6326,9 @@ paths:
         "409":
           description: >-
             BROWSER_PROFILE_CONFLICT: another session saved first (refetch,
-            reapply and save again), or the profile was wiped (the refetch
-            returns 204; stop saving).
+            reapply and save again), or the profile was wiped, re-created or
+            not, since the session fetched its key (X-AO-Browser-Profile-Id
+            names a profile that no longer exists; stop saving).
           content:
             application/json:
               schema:
@@ -9972,8 +9987,14 @@ components:
     WorkerBrowserProfileKey:
       type: object
       additionalProperties: false
-      required: [key, orgId, userId]
+      required: [key, orgId, userId, profileId]
       properties:
+        profileId:
+          type: string
+          format: uuid
+          description: >-
+            The profile this key seals. A profile re-created after a wipe has
+            a new id and a new key; saves send it as X-AO-Browser-Profile-Id.
         orgId:
           type: string
           format: uuid
