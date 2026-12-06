@@ -3244,16 +3244,28 @@ export interface paths {
          *     the worker's session, in the session's organization. The person is
          *     derived from the session and cannot be supplied by the sandbox. The
          *     body is ciphertext the control plane cannot read; the sandbox opens
-         *     it with the key from getWorkerBrowserProfileKey. Requires
-         *     `worker:connect`. Absent when the deployment does not keep browser
-         *     profiles.
+         *     it with the key from getWorkerBrowserProfileKey. The worker fetches
+         *     the key first, then the snapshot. A wipe deletes the profile and its
+         *     key together, and the next key request creates a new key: so a wipe
+         *     between the two calls leaves no snapshot (204), and a snapshot that
+         *     does not open with the key the worker holds was sealed under a newer
+         *     key (the profile was wiped and re-created since). The worker then
+         *     starts the session's browser signed out and saves nothing, and the
+         *     next session fetches both again. Requires `worker:connect`. Absent
+         *     when the deployment does not keep browser profiles.
          *      */
         get: operations["getWorkerBrowserProfile"];
         /** @description Saves a sealed snapshot as the generation after
          *     X-AO-Browser-Profile-Base-Generation. Fails with 409
          *     BROWSER_PROFILE_CONFLICT when another session saved first: the worker
          *     fetches the newer snapshot, reapplies its changes and saves again.
-         *     Content-Length is required. Requires `worker:connect`.
+         *     A save never creates or re-creates a profile: once the person wipes
+         *     it (wipeMyBrowserProfile), every save fails with that 409, whatever
+         *     its base, so a session that loaded the profile before the wipe cannot
+         *     write its sign-ins back. When the refetch after a 409 returns 204, the
+         *     profile was wiped: the worker stops saving for the rest of the
+         *     session instead of retrying. Content-Length is required. Requires
+         *     `worker:connect`.
          *      */
         put: operations["putWorkerBrowserProfile"];
         post?: never;
@@ -5138,6 +5150,8 @@ export interface components {
         /** @description Names new Coder workspaces <prefix>-<short session id> (at most 32 characters). Lowercase letters, digits and single hyphens, starting with a letter and not ending with a hyphen. Empty keeps the default ao-<id>; existing sessions keep their workspace. */
         CoderWorkspaceNamePrefix: string;
         ProjectSettingsConfigPatch: {
+            /** @description Every session in the project opens its browser in a temporary profile: signed out, and cleared when the session ends. A session's own browserProfile choice wins. Absent means off. */
+            browserTemporary?: boolean;
             /** @description Prefix for new session branches. Empty uses ao; existing sessions are unchanged. */
             sessionPrefix?: string;
             /** @description Null removes the worker override and uses the session agent selection. */
@@ -7531,6 +7545,7 @@ export interface components {
         };
         /** @description A session create's body without projectId and kind (POST /standalone-agents). */
         CreateStandaloneAgentInput: {
+            browserProfile?: components["schemas"]["SessionBrowserProfile"];
             harness: string;
             displayName: string;
             prompt: string;
@@ -15048,7 +15063,7 @@ export interface operations {
             200: {
                 headers: {
                     /** @description The snapshot's generation, the base for the next save. */
-                    "X-AO-Browser-Profile-Generation"?: number;
+                    "X-AO-Browser-Profile-Generation": number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -15104,7 +15119,7 @@ export interface operations {
             401: components["responses"]["WorkerUnauthorized"];
             403: components["responses"]["WorkerScopeRequired"];
             404: components["responses"]["Error"];
-            /** @description Another session saved first (BROWSER_PROFILE_CONFLICT), or the profile was wiped. */
+            /** @description BROWSER_PROFILE_CONFLICT: another session saved first (refetch, reapply and save again), or the profile was wiped (the refetch returns 204; stop saving). */
             409: {
                 headers: {
                     [name: string]: unknown;
