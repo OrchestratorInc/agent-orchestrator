@@ -36,6 +36,7 @@ vi.mock("../../hooks/useWorkspaceQuery", () => ({
 	useWorkspaceQuery: () => ({ data: [{ id: "proj", sessions: [{ id: "ao-2", title: "Book flights" }] }] }),
 }));
 
+import { aoBridge } from "../../lib/bridge";
 import { useUiStore } from "../../stores/ui-store";
 import { GlobalApprovalCard, SessionApprovalDock, SessionChatApprovalCard } from "./ApprovalHost";
 
@@ -193,7 +194,7 @@ describe("approval hosts", () => {
 	});
 
 	it("saves a login straight into the vault and answers login-saved, never sending the password", async () => {
-		const save = vi.spyOn(window.ao.vault, "save").mockResolvedValue({ id: "v1" } as never);
+		const save = vi.spyOn(aoBridge.vault, "save").mockResolvedValue({ id: "v1" } as never);
 		state.pending = [loginRequest("l", "ao-1")];
 		renderWith(<SessionChatApprovalCard sessionId="ao-1" />);
 		expect(screen.getByTestId("login-request")).toHaveTextContent("Login needed");
