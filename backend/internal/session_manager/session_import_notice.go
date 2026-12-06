@@ -1,6 +1,6 @@
 package sessionmanager
 
-import "errors"
+import "github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 // importNotice is a pending import failure written for the user. Its text is a
 // fixed sentence: never a local path, command output, or configured value, so it

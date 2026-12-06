@@ -1,13 +1,12 @@
 package sessionmanager
 
 import (
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // A restore runs the project's Setup only when it finds the session's
@@ -49,7 +48,7 @@ func (m *Manager) setupOwed(id domain.SessionID, recreated bool) (bool, error) {
 		if errors.Is(err, os.ErrNotExist) {
 			return false, nil
 		}
-		return false, fmt.Errorf("inspect owed setup: %w", err)
+		return false, errors.Errorf("inspect owed setup: %w", err)
 	}
 	return true, nil
 }
@@ -63,10 +62,10 @@ func (m *Manager) noteSetupOwed(id domain.SessionID) error {
 		return nil
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
-		return fmt.Errorf("record owed setup: %w", err)
+		return errors.Errorf("record owed setup: %w", err)
 	}
 	if err := os.WriteFile(path, nil, 0o600); err != nil {
-		return fmt.Errorf("record owed setup: %w", err)
+		return errors.Errorf("record owed setup: %w", err)
 	}
 	return nil
 }

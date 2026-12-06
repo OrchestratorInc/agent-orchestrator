@@ -14,7 +14,7 @@ import { iconSize, stateOpacity, touchTarget } from "../tokens";
 import { DictationField } from "../voice/DictationField";
 import { MicKey } from "../voice/MicKey";
 import { useVoiceInput } from "../voice/useVoiceInput";
-import { ChatAttachmentMenu } from "./ChatAttachmentMenu";
+import { ChatAttachmentMenu, ComposerMenuAnchor } from "./ChatAttachmentMenu";
 import { ComposerAttachmentTray } from "./ComposerAttachmentTray";
 import { ComposerGlass } from "./composer-glass";
 import { HardwareReturn } from "./HardwareReturn";
@@ -137,6 +137,7 @@ export function ReviewerComposer({ attachmentKey, busy, stopped, attachmentsEnab
 		{error || attachmentNotice || voice.error ? <Text accessibilityRole="alert" style={styles.error}>{error || attachmentNotice || voice.error}</Text> : null}
 		<View style={[styles.composer, stopped && inactive]}>
 			<ComposerGlass radius={COMPOSER_RADIUS} />
+			<ComposerMenuAnchor>
 			{/* What goes with the reply, inside the pill over the field, as in ChatComposer. */}
 			<ComposerAttachmentTray items={trayItems} onRemove={(id) => removeComposerAttachment(attachmentKey, id)} />
 			<View style={styles.composerRow}>
@@ -171,6 +172,7 @@ export function ReviewerComposer({ attachmentKey, busy, stopped, attachmentsEnab
 				    view's own fill, so a reused stop view left the send arrow blank. */}
 				{busy ? <Pressable key="stop" accessibilityRole="button" accessibilityLabel="Stop reviewer" android_ripple={stopFeedback.android_ripple} onPress={() => { haptics.tap(); void onInterrupt().catch((cause) => setError(cause instanceof Error ? cause.message : "Could not stop the reviewer.")); }} style={({ pressed }) => [styles.stop, pressed && stopFeedback.pressed]}><AppSymbol name="stop" size={iconSize.xs} color={t.textPrimary} /></Pressable> : <Pressable key="send" accessibilityRole="button" accessibilityLabel="Send reply" accessibilityState={{ disabled: sendDisabled, busy: submitting }} disabled={sendDisabled} android_ripple={sendFeedback.android_ripple} onPress={() => void submit()} style={({ pressed }) => [styles.send, pressed && sendFeedback.pressed, sendDisabled && inactive]}>{submitting ? <ActivityIndicator size="small" color={t.onAccent} /> : <AppSymbol name="send" size={iconSize.md} color={t.onAccent} />}</Pressable>}
 			</View>
+			</ComposerMenuAnchor>
 		</View>
 	</Animated.View>;
 }

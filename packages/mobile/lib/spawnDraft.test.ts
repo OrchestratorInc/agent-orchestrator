@@ -38,6 +38,7 @@ vi.mock("expo-file-system", () => {
 vi.mock("./account", () => ({ loadAccount: async () => store.account ? { id: store.account, email: "a@example.com" } : null }));
 vi.mock("./hosts", () => ({ loadHosts: async () => store.hosts.map((id) => ({ id })) }));
 
+import { CloudTaskFilesUncertainError } from "./cloud/actions";
 import { CloudError } from "./cloud/errors";
 import { attachmentsKey, clearSpawnDraft, clearStartedSpawnDraft, createSpawnDraftSaver, forgetSpawnDraftFor, loadSpawnDraft, requestMatches, saveBeforeStart, saveSpawnDraft, SPAWN_DRAFT_KEEP_MS, SPAWN_DRAFT_KEY, startRefused } from "./spawnDraft";
 
@@ -192,6 +193,17 @@ describe("the New task draft", () => {
 		const restored = (await loadSpawnDraft())!;
 		expect(restored.attachments.map((attachment) => attachment.name)).toEqual(["build.log"]);
 		expect(requestMatches(restored.request, request.payload, restored.attachments)).toBe(true);
+	});
+
+	// On Cloud an untouched gauge still sends the level it shows, outside the
+	// payload. Picking that same level before the retry changes nothing sent, so
+	// the retry keeps the id and the daemon answers with the task it may have
+	// started instead of starting a second one.
+	it("keeps the request id when the retry picks the level the Start sent unpicked", () => {
+		const request = { id: "req-1", payload: "{\"prompt\":\"Ship it\",\"harness\":\"claude-code\"}", attachments: attachmentsKey([]), effort: "high" };
+		expect(requestMatches(request, "{\"prompt\":\"Ship it\",\"harness\":\"claude-code\",\"effort\":\"high\"}", [])).toBe(true);
+		expect(requestMatches(request, "{\"prompt\":\"Ship it\",\"harness\":\"claude-code\",\"effort\":\"low\"}", [])).toBe(false);
+		expect(requestMatches(request, "{\"prompt\":\"Ship it now\",\"harness\":\"claude-code\",\"effort\":\"high\"}", [])).toBe(false);
 	});
 
 	// After a Start that did not land, the attachments changed: the next Start
@@ -540,6 +552,8 @@ describe("the New task draft", () => {
 		for (const status of [408, 409, 429, 500, 502]) expect(startRefused(apiError(status))).toBe(false);
 		expect(startRefused(new CloudError("unreachable", { status: 0 }))).toBe(false);
 		expect(startRefused(new Error("network request failed"))).toBe(false);
+		// A Cloud start with files that may have left a task behind (a refusal after an unanswered create, say).
+		expect(startRefused(new CloudTaskFilesUncertainError("Sign in again."))).toBe(false);
 		expect(startRefused(undefined)).toBe(false);
 	});
 });
