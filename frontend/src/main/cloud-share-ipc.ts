@@ -441,7 +441,11 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 			const artifact = byPath.get(relative);
 			if (!artifact) throw new CloudShareError("file_missing", "The file is no longer available.");
 			return { ...artifact, relativePath: relative };
-		}, (artifact) => readCloudSessionArtifactText(deps, file.baseUrl, { ...file, path: artifact.path, sha256: artifact.sha256 }, MAX_SCANNED_PAGE, signal));
+		}, async (artifact) => {
+			// Read at the listed version only: the copy is bound to that version too.
+			const text = await readCloudSessionArtifactText(deps, file.baseUrl, { ...file, path: artifact.path, sha256: artifact.sha256 }, MAX_SCANNED_PAGE, signal);
+			return text === null ? null : { text };
+		});
 		// Each file's committed version, and "" for one missing, so a later commit shows.
 		const fingerprints: Record<string, string> = {};
 		for (const skip of found.skipped) if (skip.relativePath) fingerprints[skip.relativePath] = "";
@@ -651,7 +655,16 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 					pageBase,
 					html,
 					(relative) => hostPageFile(file, relative, controller.signal),
-					(used) => (used.size > MAX_SCANNED_PAGE ? Promise.resolve(null) : readHostShareFileText(deps.fetchHost, used, MAX_SCANNED_PAGE, controller.signal)),
+					async (used) => {
+						if (used.size > MAX_SCANNED_PAGE) return null;
+						try {
+							return await readHostShareFileText(deps.fetchHost, used, MAX_SCANNED_PAGE, controller.signal);
+						} catch (error) {
+							// One the host refuses now is left out of the scan, as a lookup leaves it out; a host that stopped answering fails the publish.
+							if (hostRefusedFile(error)) throw new CloudShareError("invalid_file", (error as CloudShareError).message, (error as CloudShareError).status);
+							throw error;
+						}
+					},
 				);
 				total = (taken.size + found.files.reduce((sum, used) => sum + used.file.size, 0)) * 2;
 				// What each file was as it downloaded, and what was missing, so a later change shows.
@@ -710,7 +723,13 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 					}
 					pageFiles?.files.push({ path: used.path, snapshot: result });
 					pageFiles?.referenced.set(used.path, used.referencedPath);
-					if (pageFiles) pageFiles.fingerprints[used.referencedPath] = hostPageFileVersion(used.file.relativePath, result.fingerprint);
+					// Read at another version than the one published, its copy may use files not looked for: "" offers it again.
+					if (pageFiles) {
+						pageFiles.fingerprints[used.referencedPath] =
+							used.scannedFingerprint === undefined || sameShareFingerprint(used.scannedFingerprint, result.fingerprint)
+								? hostPageFileVersion(used.file.relativePath, result.fingerprint)
+								: "";
+					}
 				});
 				// The upload sends the snapshots as they downloaded, which may differ from the listed sizes.
 				const accepted = pageFiles.files.reduce((sum, used) => sum + used.snapshot.size, 0);
@@ -928,7 +947,9 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 						fileSnapshots.push(copy);
 						files.push({ path: used.path, snapshot: copy });
 						referenced.set(used.path, used.referencedPath);
-						fingerprints[used.referencedPath] = pageFileVersion(used.file, copy.fingerprint);
+						// Read at another version than the one published, its copy may use files not looked for: "" offers it again.
+						fingerprints[used.referencedPath] =
+							used.scannedFingerprint === undefined || sameShareFingerprint(used.scannedFingerprint, copy.fingerprint) ? pageFileVersion(used.file, copy.fingerprint) : "";
 					} catch (error) {
 						// A file gone or rewritten while it was copied is left out, not the page.
 						if (!sourceFileGone(error, used.file.realPath)) throw error;

@@ -15,9 +15,11 @@ import {
 	MAX_PAGE_FILES,
 	MAX_PAGE_LOOKUPS,
 	pageFileReferences,
+	readLocalPageFile,
 	scriptReferences,
 	servedPath,
 	stylesheetReferences,
+	withoutComments,
 } from "./cloud-share-page-files";
 
 describe("pageFileReferences", () => {
@@ -92,6 +94,31 @@ fetch(\`data/static.csv\`); fetch(\`data/\${name}.csv\`);`;
 			{ url: "data/rows.json", fromDocument: true },
 			{ url: "data/static.csv", fromDocument: true },
 		]);
+	});
+
+	it("keeps what strings, templates and regular expressions hold, so a comment opener in one hides nothing", () => {
+		const urls = (js: string) => scriptReferences(js).map((reference) => reference.url);
+		expect(urls(`import a from "./a.js"; const h={Accept:"*/*"}; import b from "./b.js"; fetch("./data.json"); const g="*/*"; import c from "./c.js"`)).toEqual([
+			"./a.js", "./b.js", "./data.json", "./c.js",
+		]);
+		expect(urls(String.raw`s.replace(/\/*$/,"");import b from "./b.js";/*! x */`)).toEqual(["./b.js"]);
+		expect(urls("const u = `${o}//x`;import b from \"./b.js\";")).toEqual(["./b.js"]);
+		expect(urls("const u = `${`a${'}'}`}//x`; import b from \"./b.js\"; // import c from \"./c.js\"")).toEqual(["./b.js"]);
+		// A division is not a regular expression: what follows it is still read, and a comment after it still dropped.
+		expect(urls(`const half = total / 2; import b from "./b.js"; // import c from "./c.js"`)).toEqual(["./b.js"]);
+		expect(urls(`const r = x.test(y) ? /a\/b/g : 1; import b from "./b.js";`)).toEqual(["./b.js"]);
+	});
+});
+
+describe("withoutComments", () => {
+	it("drops a stylesheet's comments, not what its strings or unquoted url() hold", () => {
+		expect(stylesheetReferences(`.a { background: url("img/*.png") } .b { background: url(b.png) } /* c */`).map((reference) => reference.url)).toEqual([
+			"img/*.png", "b.png",
+		]);
+		expect(stylesheetReferences(`.a { background: url(img/*.png) } /* gone: url(old.png) */ .b { background: url(b.png) }`).map((reference) => reference.url)).toEqual([
+			"img/*.png", "b.png",
+		]);
+		expect(withoutComments(`a /* x */ b`, "css")).toBe("a   b");
 	});
 });
 
@@ -259,7 +286,7 @@ describe("findPageFiles following what the page's files use", () => {
 	};
 
 	it("includes what stylesheets, scripts, frames and linked pages use, each once", async () => {
-		const read = vi.fn(async (file: { relativePath: string }) => tree[file.relativePath] ?? null);
+		const read = vi.fn(async (file: { relativePath: string }) => (file.relativePath in tree ? { text: tree[file.relativePath], fingerprint: `v:${file.relativePath}` } : null));
 		const { files, skipped } = await findPageFiles("site/index.html", html, resolve, read);
 		expect(files.map((file) => file.path)).toEqual([
 			"js/app.mjs", "css/site.css", "embed/chart.html", "about.html",
@@ -272,7 +299,12 @@ describe("findPageFiles following what the page's files use", () => {
 		expect(skipped).toEqual([
 			{ reference: "js/app.mjs → ./gone.mjs", reason: "missing", relativePath: "site/js/gone.mjs" },
 			{ reference: "css/theme.css → ../../outside.png", reason: "outside" },
+			// js/app.mjs runs in the framed page too, where its fetch("data/rows.json") asks for embed/data/rows.json.
+			{ reference: "embed/chart.html → data/rows.json", reason: "missing", relativePath: "site/embed/data/rows.json" },
 		]);
+		// What was read carries the version read; what was not read carries none.
+		expect(files.find((file) => file.path === "css/site.css")?.scannedFingerprint).toBe("v:site/css/site.css");
+		expect(files.find((file) => file.path === "img/bg.png")?.scannedFingerprint).toBeUndefined();
 		// Each stylesheet, script and page is read once, the cycle and the page's own link included; nothing else is read.
 		expect(read.mock.calls.map(([file]) => file.relativePath).sort()).toEqual([
 			"site/about.html", "site/css/site.css", "site/css/theme.css", "site/embed/chart.html", "site/js/app.mjs", "site/js/util.mjs",
@@ -284,8 +316,30 @@ describe("findPageFiles following what the page's files use", () => {
 		expect(files.map((file) => file.path)).toEqual(["js/app.mjs", "css/site.css", "embed/chart.html", "about.html"]);
 	});
 
+	it("takes a script's fetch() paths from every page that loads it, reading it once", async () => {
+		const pages: Record<string, string> = {
+			"site/js/app.js": `fetch("data.json")`,
+			"site/sub/page.html": `<script src="../js/app.js"></script>`,
+			"site/data.json": "{}",
+			"site/sub/data.json": "{}",
+		};
+		const read = vi.fn(async (file: { relativePath: string }) => ({ text: pages[file.relativePath] ?? "" }));
+		const { files } = await findPageFiles(
+			"site/index.html",
+			`<script src="js/app.js"></script><a href="sub/page.html">Sub</a>`,
+			async (relative) => {
+				if (!(relative in pages)) throw new CloudShareError("file_missing", "gone");
+				return { relativePath: relative };
+			},
+			read,
+		);
+		expect(files.map((file) => file.path)).toEqual(["js/app.js", "sub/page.html", "data.json", "sub/data.json"]);
+		expect(read.mock.calls.filter(([file]) => file.relativePath === "site/js/app.js")).toHaveLength(1);
+	});
+
 	it("still includes a file too large to read, without what it uses", async () => {
 		const { files } = await findPageFiles("site/index.html", `<link rel="stylesheet" href="css/site.css">`, resolve, async () => null);
+		expect(files[0].scannedFingerprint).toBeUndefined();
 		expect(files.map((file) => file.path)).toEqual(["css/site.css"]);
 	});
 
@@ -298,5 +352,23 @@ describe("findPageFiles following what the page's files use", () => {
 		await expect(findPageFiles("site/index.html", page, resolve, async () => {
 			throw new Error("disk on fire");
 		})).rejects.toThrow("disk on fire");
+		// A host that stopped answering fails the publish, as it does when a file is looked up.
+		await expect(findPageFiles("site/index.html", page, resolve, async () => {
+			throw new CloudShareError("host_unavailable", "away", 429);
+		})).rejects.toThrow("away");
+	});
+
+	it("reads a local file gone since it was looked up as missing, not as a failure", async () => {
+		const dir = await fs.mkdtemp(path.join(os.tmpdir(), "ao-page-read-"));
+		try {
+			await fs.writeFile(path.join(dir, "site.css"), "a { }");
+			const stat = await fs.stat(path.join(dir, "site.css"));
+			const file = { realPath: path.join(dir, "site.css"), relativePath: "site.css", name: "site.css", size: stat.size, dev: stat.dev, ino: stat.ino } as Parameters<typeof readLocalPageFile>[0];
+			expect(await readLocalPageFile(file)).toEqual({ text: "a { }", fingerprint: `${stat.size}:${Math.trunc(stat.mtimeMs)}` });
+			await fs.rm(path.join(dir, "site.css"));
+			await expect(readLocalPageFile(file)).rejects.toMatchObject({ code: "file_missing" });
+		} finally {
+			await fs.rm(dir, { recursive: true, force: true });
+		}
 	});
 });

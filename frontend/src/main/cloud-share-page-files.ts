@@ -24,7 +24,7 @@
 
 import path from "node:path";
 import { type CloudSharePageFileSkipReason, isUnplayableShareVideo } from "../shared/cloud-share";
-import { CloudShareError, MAX_SCANNED_PAGE, readShareFileText, resolveShareFile, type ResolvedShareFile } from "./cloud-share";
+import { CloudShareError, MAX_SCANNED_PAGE, readShareFileScan, resolveShareFile, type ResolvedShareFile } from "./cloud-share";
 
 /** The most files a link serves beside its own (the control plane's limit). */
 export const MAX_PAGE_FILES = 200;
@@ -48,6 +48,11 @@ export interface PageFile<T = ResolvedShareFile> {
 	 */
 	referencedPath: string;
 	file: T;
+	/**
+	 * The version it was read at to find what it uses (a stylesheet, script
+	 * or page): a copy published at another version may use files not looked for.
+	 */
+	scannedFingerprint?: string;
 }
 
 export interface PageFileSkip {
@@ -108,8 +113,124 @@ function srcsetURLs(value: string): string[] {
 const CSS_URL = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s]*))\s*\)/gi;
 const CSS_IMPORT = /@import\s+(?:"([^"]*)"|'([^']*)')/gi;
 
+/** A "/" after one of these starts a regular expression, not a division. */
+const REGEX_AFTER = new Set("(,=:[!&|?{};+-*%<>~^".split(""));
+/** Nor after one of these words. */
+const REGEX_AFTER_WORD = /(?:^|[^\w$.])(?:return|typeof|instanceof|in|of|new|delete|void|throw|case|do|else|yield|await)$/;
+
+/**
+ * text with its comments blanked. Strings, template literals and, in a
+ * script, regular expressions are kept as written, so a comment opener inside
+ * one (an Accept header of "*\/*", a pattern such as /\/*$/, a URL built as
+ * `${base}//x`) is not taken for a comment; nor is one in a stylesheet's
+ * unquoted url().
+ */
+export function withoutComments(text: string, kind: "js" | "css"): string {
+	const out: string[] = [];
+	const n = text.length;
+	let i = 0;
+	// The code's last character that is not a space, to tell a regular expression from a division.
+	let last = "";
+	// From a quote at start, the index just past its string; a template's "${" holds code, nested templates included.
+	const endOfQuoted = (start: number): number => {
+		const quote = text[start];
+		let j = start + 1;
+		while (j < n) {
+			const char = text[j];
+			if (char === "\\") {
+				j += 2;
+				continue;
+			}
+			if (char === quote) return j + 1;
+			// A string that a line ends unclosed ends there, so one stray quote cannot swallow the file.
+			if (quote !== "`" && char === "\n") return j;
+			if (quote === "`" && char === "$" && text[j + 1] === "{") {
+				j = endOfCode(j + 2);
+				continue;
+			}
+			j += 1;
+		}
+		return n;
+	};
+	// From inside a template's "${", the index just past its closing "}".
+	const endOfCode = (start: number): number => {
+		let depth = 1;
+		let j = start;
+		while (j < n && depth > 0) {
+			const char = text[j];
+			if (char === '"' || char === "'" || char === "`") {
+				j = endOfQuoted(j);
+				continue;
+			}
+			if (char === "{") depth += 1;
+			else if (char === "}") depth -= 1;
+			j += 1;
+		}
+		return j;
+	};
+	// Everything but comments is kept: from kept, a run at a time.
+	let kept = 0;
+	const dropComment = (end: number, replacement: string) => {
+		out.push(text.slice(kept, i), replacement);
+		kept = end;
+		i = end;
+	};
+	while (i < n) {
+		const char = text[i];
+		const next = text[i + 1];
+		if (char === "/" && next === "*") {
+			const end = text.indexOf("*/", i + 2);
+			dropComment(end === -1 ? n : end + 2, " ");
+			continue;
+		}
+		if (kind === "js" && char === "/" && next === "/") {
+			const end = text.indexOf("\n", i + 2);
+			dropComment(end === -1 ? n : end, "");
+			continue;
+		}
+		if (char === '"' || char === "'" || (kind === "js" && char === "`")) {
+			i = endOfQuoted(i);
+			last = char;
+			continue;
+		}
+		if (
+			kind === "js" &&
+			char === "/" &&
+			(last === "" || REGEX_AFTER.has(last) || REGEX_AFTER_WORD.test(text.slice(Math.max(0, i - 12), i).trimEnd()))
+		) {
+			let j = i + 1;
+			let inClass = false;
+			while (j < n && text[j] !== "\n") {
+				const c = text[j];
+				if (c === "\\") {
+					j += 2;
+					continue;
+				}
+				if (c === "[") inClass = true;
+				else if (c === "]") inClass = false;
+				else if (c === "/" && !inClass) break;
+				j += 1;
+			}
+			i = Math.min(j + 1, n);
+			// A "/" right after a regular expression divides.
+			last = ")";
+			continue;
+		}
+		if (kind === "css" && (char === "u" || char === "U") && /^url\(\s*[^"'\s)]/i.test(text.slice(i, i + 6))) {
+			const end = text.indexOf(")", i);
+			i = end === -1 ? n : end + 1;
+			last = ")";
+			continue;
+		}
+		if (char !== " " && char !== "\n" && char !== "\t" && char !== "\r") last = char;
+		i += 1;
+	}
+	out.push(text.slice(kept));
+	return out.join("");
+}
+
 function cssURLs(css: string): string[] {
-	const text = css.replace(/\/\*[\s\S]*?\*\//g, "");
+	const text = withoutComments(css, "css");
 	return [...text.matchAll(CSS_IMPORT), ...text.matchAll(CSS_URL)]
 		.sort((a, b) => (a.index ?? 0) - (b.index ?? 0))
 		.map((match) => match[1] ?? match[2] ?? match[3] ?? "")
@@ -136,7 +257,7 @@ const FETCH = new RegExp(String.raw`\bfetch\(\s*` + QUOTED + String.raw`\s*[,)]`
  * commented-out import is not looked for.
  */
 export function scriptReferences(js: string): PageReference[] {
-	const code = js.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:\\'"\x60])\/\/[^\n]*/g, "$1");
+	const code = withoutComments(js, "js");
 	const found: Array<{ index: number; reference: PageReference }> = [];
 	const take = (pattern: RegExp, make: (url: string) => PageReference | null) => {
 		for (const match of code.matchAll(pattern)) {
@@ -286,7 +407,26 @@ export async function collectPageFiles(
 	pageRelativePath: string,
 	html: string,
 ): Promise<{ files: PageFile[]; skipped: PageFileSkip[] }> {
-	return findPageFiles(pageRelativePath, html, (relative) => resolveShareFile(dataDir, sessionId, relative), (file) => readShareFileText(file, MAX_SCANNED_PAGE));
+	return findPageFiles(
+		pageRelativePath,
+		html,
+		(relative) => resolveShareFile(dataDir, sessionId, relative),
+		readLocalPageFile,
+	);
+}
+
+/**
+ * A local page file's text and version, to find what it uses. One gone,
+ * swapped or unreadable since it was looked up is file_missing: it is still
+ * listed, without what it uses, rather than failing the publish.
+ */
+export async function readLocalPageFile(file: ResolvedShareFile): Promise<PageFileText | null> {
+	try {
+		return await readShareFileScan(file, MAX_SCANNED_PAGE);
+	} catch (error) {
+		if (error instanceof CloudShareError || !(error instanceof Error && "code" in error)) throw error;
+		throw new CloudShareError("file_missing", "The file is no longer available.");
+	}
 }
 
 /** How many of a page's files are looked up at once: a remote host's are each a round trip. */
@@ -324,19 +464,31 @@ interface ScannedFile {
 	served: string;
 	documentServed: string;
 	kind: "html" | "css" | "js";
-	text: string;
+	/** What it names, as it is written: read once, and taken again for each other page a script runs in. */
+	references: PageReference[];
+}
+
+/** What a stylesheet's, script's or page's text names. */
+function referencesOf(kind: "html" | "css" | "js", text: string): PageReference[] {
+	switch (kind) {
+		case "html":
+			return pageFileReferences(text);
+		case "css":
+			return stylesheetReferences(text);
+		case "js":
+			return scriptReferences(text);
+	}
 }
 
 /** The references a scanned file names, each with the served path it resolves from. */
 function referencesIn(scanned: ScannedFile): Array<PageReference & { from: string }> {
-	switch (scanned.kind) {
-		case "html":
-			return pageFileReferences(scanned.text).map((reference) => ({ ...reference, from: scanned.served }));
-		case "css":
-			return stylesheetReferences(scanned.text).map((reference) => ({ ...reference, from: scanned.served }));
-		case "js":
-			return scriptReferences(scanned.text).map((reference) => ({ ...reference, from: reference.fromDocument ? scanned.documentServed : scanned.served }));
-	}
+	return scanned.references.map((reference) => ({ ...reference, from: reference.fromDocument ? scanned.documentServed : scanned.served }));
+}
+
+/** A page file's text as it was read, and its version then, compared with the copy published. */
+export interface PageFileText {
+	text: string;
+	fingerprint?: string;
 }
 
 /**
@@ -344,14 +496,19 @@ function referencesIn(scanned: ScannedFile): Array<PageReference & { from: strin
  * in the session's artifacts as relativePath (a local file once its symlinks
  * are followed, a remote host's as asked for) and throws a CloudShareError
  * file_missing or invalid_file for one it cannot include. read gives an
- * included stylesheet's, script's or page's text, or null for one too large
- * to read, so what it uses is found too; without it only the page is read.
+ * included stylesheet's, script's or page's text and its version, or null for
+ * one too large to read, so what it uses is found too; without it only the
+ * page is read. It throws one of the same CloudShareErrors for a file it can
+ * no longer read, which is still listed without what it uses; any other
+ * failure, such as a host that stopped answering, fails the whole publish.
+ * A file that was read carries the version read as scannedFingerprint: a
+ * copy published at another version may use files that were not looked for.
  */
 export async function findPageFiles<T extends { relativePath: string }>(
 	pageRelativePath: string,
 	html: string,
 	resolve: (relative: string) => Promise<T>,
-	read?: (file: T) => Promise<string | null>,
+	read?: (file: T) => Promise<PageFileText | null>,
 ): Promise<{ files: PageFile<T>[]; skipped: PageFileSkip[] }> {
 	const folder = path.posix.dirname(pageRelativePath);
 	/** documentServed: the page the file was found from, which a script it is would run in. */
@@ -365,6 +522,12 @@ export async function findPageFiles<T extends { relativePath: string }>(
 	// Lookups stop once a link's worth of files resolved: each may be a request to a remote host.
 	let includable = 0;
 	let scannedBytes = 0;
+	// The version each file was read at, by its path in the session's artifacts.
+	const scannedFingerprints = new Map<string, string>();
+	// Each script by served path, once read: what it names and the pages it was taken for.
+	const scripts = new Map<string, { references: PageReference[]; documents: Set<string> }>();
+	// Every page a script is loaded from: one read for another page runs in this one too.
+	const scriptUses: Array<{ served: string; documentServed: string }> = [];
 
 	// What the files scanned name, each lookup in order; those it adds to found.
 	const take = (scanned: ScannedFile): Lookup[] => {
@@ -373,6 +536,7 @@ export async function findPageFiles<T extends { relativePath: string }>(
 			const result = servedPath(url, from);
 			// A fragment alone names a symbol in the page itself, which works.
 			if (result === null) continue;
+			if ("path" in result && !svgUse && scannedKind(result.path) === "js") scriptUses.push({ served: result.path, documentServed: scanned.documentServed });
 			// A file the page names by another file's path says which file, so the person can find it.
 			const reference = from === "" ? url : `${from} → ${url}`;
 			const key = "path" in result ? `${svgUse ? "use" : "path"}:${result.path}` : `ref:${reference}`;
@@ -419,7 +583,7 @@ export async function findPageFiles<T extends { relativePath: string }>(
 		await Promise.all(Array.from({ length: Math.min(RESOLVE_CONCURRENCY, items.length) }, worker));
 	};
 
-	let scanning: ScannedFile[] = [{ served: "", documentServed: "", kind: "html", text: html }];
+	let scanning: ScannedFile[] = [{ served: "", documentServed: "", kind: "html", references: pageFileReferences(html) }];
 	const scannedPaths = new Set<string>([pageRelativePath]);
 	while (scanning.length > 0) {
 		const lookups = scanning.flatMap(take);
@@ -453,22 +617,34 @@ export async function findPageFiles<T extends { relativePath: string }>(
 		await eachAtOnce(toRead.map((entry, index) => ({ entry, index })), async ({ entry, index }) => {
 			if (scannedBytes >= MAX_SCANNED_PAGE_FILES_BYTES) return;
 			try {
-				const text = await read(entry.file);
-				if (text === null) return;
-				scannedBytes += Buffer.byteLength(text);
-				texts[index] = text;
+				const got = await read(entry.file);
+				if (got === null) return;
+				scannedBytes += Buffer.byteLength(got.text);
+				texts[index] = got.text;
+				if (got.fingerprint !== undefined) scannedFingerprints.set(entry.lookup.relative, got.fingerprint);
 			} catch (error) {
 				// One gone or refused since it was looked up is still listed as it resolved; only what it uses is not found.
-				if (!(error instanceof CloudShareError)) throw error;
+				if (!(error instanceof CloudShareError && error.code in FILE_ERRORS)) throw error;
 			}
 		});
 		scanning = toRead.flatMap((entry, index) => {
 			const text = texts[index];
 			if (text === null) return [];
 			const served = entry.lookup.served;
+			const references = referencesOf(entry.kind, text);
 			// A script's fetch() paths resolve from the page that loads it; a page's from itself.
-			return [{ served, documentServed: entry.kind === "html" ? served : entry.lookup.documentServed, kind: entry.kind, text }];
+			const documentServed = entry.kind === "html" ? served : entry.lookup.documentServed;
+			if (entry.kind === "js") scripts.set(served, { references, documents: new Set([documentServed]) });
+			return [{ served, documentServed, kind: entry.kind, references }];
 		});
+		// A script read for one page runs in every page that loads it, so its fetch() paths are taken again from each.
+		for (const use of scriptUses) {
+			const script = scripts.get(use.served);
+			if (!script || script.documents.has(use.documentServed) || !script.references.some((reference) => reference.fromDocument)) continue;
+			script.documents.add(use.documentServed);
+			scanning.push({ served: use.served, documentServed: use.documentServed, kind: "js", references: script.references });
+		}
+		scriptUses.length = 0;
 	}
 
 	const files: PageFile<T>[] = [];
@@ -498,7 +674,8 @@ export async function findPageFiles<T extends { relativePath: string }>(
 			skipped.push({ reference, reason: "limit" });
 			continue;
 		}
-		files.push({ path: served, referencedPath: relative, file });
+		const scannedFingerprint = scannedFingerprints.get(relative);
+		files.push({ path: served, referencedPath: relative, file, ...(scannedFingerprint === undefined ? {} : { scannedFingerprint }) });
 	}
 	return { files, skipped };
 }
