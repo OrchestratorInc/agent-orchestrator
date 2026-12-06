@@ -204,6 +204,14 @@ func TestReviewsTrigger_UnauthenticatedReviewerReturns409(t *testing.T) {
 	}
 }
 
+func TestReviewsTrigger_PersistentHostLaunchAuthReturns409(t *testing.T) {
+	err := fmt.Errorf("launch reviewer: %w: persistent ACP host: %w", ports.ErrChatDriverUnavailable, ports.ErrAgentAuthRequired)
+	srv := newReviewTestServer(t, &fakeReviewService{triggerErr: err})
+	body, status, _ := doRequest(t, srv, "POST", "/api/v1/sessions/mer-1/reviews/trigger", "")
+	t.Logf("HTTP %d %s", status, body)
+	assertErrorCode(t, body, status, http.StatusConflict, "REVIEWER_AUTH_REQUIRED")
+}
+
 func TestReviewsTrigger_ReviewerSignInGuidanceReachesResponse(t *testing.T) {
 	guidance := "Agy is not signed in for reviews. Sign in once in the reviewer home by running `HOME=\"/ao/config\" agy`, then retry the review."
 	err := fmt.Errorf("launch reviewer: reviewer command: %w", &ports.ReviewerAuthRequiredError{Guidance: guidance})
