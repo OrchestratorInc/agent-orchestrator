@@ -611,6 +611,84 @@ export function patchClaudeBackgroundTasks(adapterPath) {
 	return true;
 }
 
+async function aoWatchMcpSignIn(client, sessionId, session, query, server) {
+	const deadline = Date.now() + 600000;
+	const report = servers => client.extNotification("_ao/session/mcp_servers", {
+		sessionId,
+		mcp_servers: servers.map(({ name, status, error, failureReason }) => ({ name, status, error, failureReason })),
+	}).catch(() => {});
+	const others = statuses => statuses.filter(item => item.name !== server);
+	const waiting = statuses => ["needs-auth", "pending"].includes(statuses.find(item => item.name === server)?.status);
+	const live = () => !session.queryClosed && session.query === query;
+	let statuses;
+	try {
+		statuses = await query.mcpServerStatus();
+	} catch {
+		return;
+	}
+	if (!waiting(statuses)) {
+		await report(statuses);
+		return;
+	}
+	await report([...others(statuses), { name: server, status: "pending" }]);
+	let error = "The sign-in timed out. Start again.";
+	while (Date.now() < deadline && live()) {
+		await new Promise(resolve => setTimeout(resolve, 1000));
+		try {
+			statuses = await query.mcpServerStatus();
+		} catch {
+			error = "Could not check the sign-in. Start again.";
+			break;
+		}
+		if (waiting(statuses)) continue;
+		await report(statuses);
+		return;
+	}
+	if (!live()) return;
+	await report([...others(statuses), { name: server, status: "needs-auth", error, failureReason: "signInFailed" }]);
+}
+
+export function patchClaudeMcpServers(adapterPath) {
+	const source = readFileSync(adapterPath, "utf8");
+	const method = '"_ao/session/mcp_sign_in"';
+	if (source.includes(method)) return false;
+	const marker = ".onRequest(GOAL_CONTROL_METHOD, { parse: parseGoalRequest }, (ctx) => agent.goal(ctx.params))";
+	if (!source.includes(marker)) {
+		throw new Error("claude-agent-acp no longer matches AO's MCP server patch");
+	}
+	const registration = `.onRequest(${method}, { parse: params => params }, async (ctx) => {
+            const id = ctx.params?.sessionId;
+            const server = ctx.params?.server;
+            const session = typeof id === "string" && Object.hasOwn(agent.sessions, id) ? agent.sessions[id] : undefined;
+            if (!session || session.queryClosed) throw RequestError.invalidParams(undefined, "Live Claude session unavailable.");
+            if (typeof server !== "string" || !server) throw RequestError.invalidParams(undefined, "Name the server to sign in to.");
+            const query = session.query;
+            const login = await query.mcpAuthenticate(server);
+            void aoWatchMcpSignIn(agent.client, id, session, query, server);
+            if (!login.requiresUserAction || !login.authUrl) return { authorizationUrl: "" };
+            return { authorizationUrl: login.authUrl };
+        })
+        .onRequest("_ao/session/mcp_toggle", { parse: params => params }, async (ctx) => {
+            const id = ctx.params?.sessionId;
+            const server = ctx.params?.server;
+            const enabled = ctx.params?.enabled;
+            const session = typeof id === "string" && Object.hasOwn(agent.sessions, id) ? agent.sessions[id] : undefined;
+            if (!session || session.queryClosed) throw RequestError.invalidParams(undefined, "Live Claude session unavailable.");
+            if (typeof server !== "string" || !server || typeof enabled !== "boolean") throw RequestError.invalidParams(undefined, "Name the server and whether to turn it on.");
+            await session.query.toggleMcpServer(server, enabled);
+            let statuses;
+            try { statuses = await session.query.mcpServerStatus(); } catch { return {}; }
+            await agent.client.extNotification("_ao/session/mcp_servers", {
+                sessionId: id,
+                mcp_servers: statuses.map(({ name, status, error }) => ({ name, status, error })),
+            }).catch(() => {});
+            return {};
+        })
+        `;
+	writeFileSync(adapterPath, `${aoWatchMcpSignIn}\n${source.replace(marker, registration + marker)}`);
+	return true;
+}
+
 // Reuse the pinned bridge's native task registry. Ending its process loses the
 // task monitor even when a background shell's process group survives. Claude
 // Code also starts cycles on its own after an AO turn, for example to answer a
@@ -717,6 +795,94 @@ export function patchClaudeStaleIdleDebt(adapterPath) {
 		'                                if (message.state === "idle") {',
 	].join("\n");
 	writeFileSync(adapterPath, source.slice(0, at) + replacement + source.slice(at + original.length));
+	return true;
+}
+
+const CLAUDE_COMPACTION_STATUS_MARKER = "// AO: report compaction as status, not reply text.";
+
+/**
+ * Report Claude's compaction as a status update instead of reply text.
+ *
+ * claude-agent-acp 0.70 turns the SDK's compaction status into assistant text:
+ * "Compacting..." for every status message while it runs, then "Compacting
+ * completed." or "Compacting failed: <reason>". A compaction Claude starts on
+ * its own lands in the reply as "Compacting...Compacting...Compacting...".
+ * Send each step as a `session_info_update` carrying `_meta["ao/compaction"]`
+ * instead, in the shape OpenCode uses for `opencode/compaction`, so AO can draw
+ * one compaction row that runs and then settles. The banners still count as
+ * delivered text, as they did, so the issue-#453 result fallback is unchanged.
+ *
+ * The SDK reports the result before the `compact_boundary` that carries its own
+ * figures (pre_tokens, post_tokens). The boundary therefore sends a second
+ * "completed" with tokensBefore/tokensAfter, on the scale of the context usage
+ * it publishes right after: what the compaction freed, and how full the context
+ * is now. It goes first, so the row settles on these figures and not on a
+ * usage report alone.
+ */
+export function patchClaudeCompactionStatus(adapterPath) {
+	let source = readFileSync(adapterPath, "utf8");
+	if (source.includes(CLAUDE_COMPACTION_STATUS_MARKER)) return false;
+	const indent = (spaces, lines) => lines.map(line => " ".repeat(spaces) + line).join("\n");
+	const banner = (content) => indent(36, [
+		"await sendUpdate({",
+		"    sessionId: message.session_id,",
+		"    update: {",
+		'        sessionUpdate: "agent_message_chunk",',
+		`        ${content}`,
+		"    },",
+		"});",
+	]);
+	const status = (meta, marker = false) => indent(36, [
+		...(marker ? [CLAUDE_COMPACTION_STATUS_MARKER] : []),
+		"session.emittedAssistantText = true;",
+		"await sendUpdate({",
+		"    sessionId: message.session_id,",
+		"    update: {",
+		'        sessionUpdate: "session_info_update",',
+		`        _meta: { "ao/compaction": ${meta} },`,
+		"    },",
+		"});",
+	]);
+	const boundary = "                                lastAssistantTotalUsage = usedTokens ?? 0;";
+	const figures = [
+		boundary,
+		"                                {",
+		"                                    // AO: what the compaction freed, from the SDK's own figures.",
+		"                                    const pre = message.compact_metadata?.pre_tokens;",
+		"                                    const post = message.compact_metadata?.post_tokens;",
+		'                                    const known = typeof pre === "number" && typeof post === "number";',
+		"                                    const freed = known && pre > post ? pre - post : undefined;",
+		"                                    const figures = usedTokens != null && usedTokens > 0",
+		"                                        ? { tokensAfter: usedTokens, ...(freed !== undefined ? { tokensBefore: usedTokens + freed } : {}) }",
+		"                                        : known ? { tokensBefore: pre, tokensAfter: post } : undefined;",
+		"                                    if (figures) {",
+		"                                        await sendUpdate({",
+		"                                            sessionId: message.session_id,",
+		"                                            update: {",
+		'                                                sessionUpdate: "session_info_update",',
+		'                                                _meta: { "ao/compaction": { status: "completed", ...figures } },',
+		"                                            },",
+		"                                        });",
+		"                                    }",
+		"                                }",
+	].join("\n");
+	const patches = [
+		[boundary, figures],
+		[banner('content: { type: "text", text: "Compacting..." },'), status('{ status: "started" }', true)],
+		[banner('content: { type: "text", text: "\\n\\nCompacting completed." },'), status('{ status: "completed" }')],
+		[
+			banner("content: { type: \"text\", text: `\\n\\nCompacting failed${reason}` },"),
+			status('{ status: "failed", error: { message: message.compact_error ?? "" } }'),
+		],
+	];
+	for (const [original, replacement] of patches) {
+		const at = source.indexOf(original);
+		if (at < 0 || source.indexOf(original, at + 1) >= 0) {
+			throw new Error("claude-agent-acp compaction banners no longer match AO's compaction status patch");
+		}
+		source = source.slice(0, at) + replacement + source.slice(at + original.length);
+	}
+	writeFileSync(adapterPath, source);
 	return true;
 }
 

@@ -32,7 +32,7 @@ export function CapturedFileAnnotation({ reference, index, children, onOpen, ope
 	const location = `L${reference.line}${reference.endLine === reference.line ? "" : `–${reference.endLine}`} · ${side}`;
 	const header = <>
 		<span className="min-w-0 flex-1 truncate font-semibold">{index !== undefined ? `${index}. ` : ""}{filename}</span>
-		<span className="shrink-0 rounded bg-background/60 px-1.5 py-0.5 font-mono text-[10px]">{location}</span>
+		<span className="shrink-0 rounded bg-background/60 px-1.5 py-0.5 font-mono text-micro">{location}</span>
 	</>;
 	const headerClass = "mb-1 flex min-w-0 items-center gap-2 border-b border-border/60 pb-1.5";
 	const open = () => {
@@ -60,7 +60,7 @@ export function CapturedFileAnnotation({ reference, index, children, onOpen, ope
 	>
 		{onOpen ? <Pressable className={`${headerClass} w-full`} title={reference.path} aria-label={`${t("chat.fileAnnotationOpenFile")}: ${reference.path} · ${location}`} disabled={opening} onClick={event => { if (event.detail === 0) dragged.current = false; open(); }}>{header}</Pressable>
 			: <div className={headerClass} title={reference.path}>{header}</div>}
-		<pre ref={previewRef} id={previewId} className={`whitespace-pre-wrap break-words text-xs leading-5 select-text ${expanded ? "max-h-48 overflow-auto" : "line-clamp-6"}`}>{expanded ? full : shortened + (clipped ? "…" : "")}</pre>
+		<pre ref={previewRef} id={previewId} className={`whitespace-pre-wrap break-words text-xs leading-5 select-text${expanded ? "" : " line-clamp-6"}`}>{expanded ? full : shortened + (clipped ? "…" : "")}</pre>
 		{clipped || wrappedOverflow ? <Button type="button" variant="link" className="mt-1 text-xs text-muted-foreground" aria-expanded={expanded} aria-controls={previewId} onClick={() => setExpanded(value => !value)}>{t(expanded ? "chat.fileAnnotationShowLess" : "chat.fileAnnotationShowMore")}</Button> : null}
 		{reference.truncated ? <span className="block text-muted-foreground">{t("chat.capturedSelectionTruncated")}</span> : null}
 		{children}

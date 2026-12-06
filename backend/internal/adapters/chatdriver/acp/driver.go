@@ -23,7 +23,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-const handshakeTimeout = 60 * time.Second
+const handshakeTimeout = ports.ChatStartHandshakeLimit
 
 // Launch describes one ACP agent process. Command may be either AO's packaged
 // protocol bridge or the exact user-installed provider executable resolved by
@@ -53,7 +53,14 @@ type LaunchConfig struct {
 	// a binding can migrate provider-side history into a fresh process home.
 	// Empty on first start.
 	ProviderConversationID string
+	// SkillSessionID is the session whose shared skills the agent gets; a side
+	// conversation's host uses its session's.
+	SkillSessionID domain.SessionID
 }
+
+// UpdateRewriter rewrites one session update into the updates to process in
+// its place. It is called from one goroutine at a time, in wire order.
+type UpdateRewriter func(acpsdk.SessionUpdate) []acpsdk.SessionUpdate
 
 // Config binds one harness to an ACP agent implementation.
 type Config struct {
@@ -125,6 +132,10 @@ type Config struct {
 	// agent that sandboxes file access to its declared roots must NOT set
 	// this.
 	ImplicitWorkspaceDirectories bool
+	// OptionalDirectories lists folders to add to the session when the agent
+	// supports additional directories. They are left out when it does not,
+	// where a workspace project's own directories would fail the start.
+	OptionalDirectories func(LaunchConfig) []string
 	// SessionOptions maps AO's per-turn choices onto ACP config option ids.
 	SessionOptions func(ports.ChatTurnSettings) []SessionOption
 	// SplitModelVariant maps a model id the session does not offer onto the base
@@ -170,6 +181,9 @@ type Config struct {
 	// session/prompt on the running session. It takes precedence over
 	// SteerRequest.
 	SteerPrompt *SteerPrompt
+	// SteerExternal is for an agent AO steers outside ACP. It takes precedence
+	// over SteerPrompt and SteerRequest.
+	SteerExternal *SteerExternal
 	// ValidateTurnSettings rejects provider settings that cannot be applied to a
 	// live process. The initial permission mode is the launch-time value.
 	ValidateTurnSettings TurnSettingsValidator
@@ -198,6 +212,10 @@ type Config struct {
 	// reply text or tool call. A nil result keeps the generic error, and an
 	// authentication refusal never reaches it.
 	PromptErrorFailure func(err error, answered bool) error
+	// CompactionMessage recognizes reply text an agent sends to report its own
+	// compaction (Qwen Code), given the chunk's text and `_meta`. A recognized
+	// chunk is kept out of the reply and drives the turn's compaction row.
+	CompactionMessage func(text string, meta map[string]any) (CompactionReport, bool)
 	// HistoryNotice reports a replayed user message chunk that the agent wrote
 	// into its own transcript. Replay starts no turn for it, so the agent's
 	// output after it stays in the turn before, as it did live.
@@ -241,6 +259,36 @@ type Config struct {
 	QuickStop bool
 	// CanHibernate checks provider-owned work that outlives an ACP prompt.
 	CanHibernate func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId) (bool, error)
+	// StoredSubagents follows the subagents an agent runs past their turn and
+	// records only in its own store. Nil for agents without them. See
+	// stored_subagents.go.
+	StoredSubagents *StoredSubagents
+	// SubagentJournal reads the subagents an agent records only in its own
+	// store. Nil for agents whose subagents need none of it. See
+	// subagent_journal.go.
+	SubagentJournal *SubagentJournal
+	// RewriteUpdates returns one conversation's rewrite of the session updates
+	// its agent sends, run in wire order before anything else reads them. The
+	// rewrite returns the updates to process in place of the one it was given:
+	// none drops it, more adds to it. A binding uses it to put an agent's own
+	// annotations into the shape the chat reads, such as tagging a subagent's
+	// work with its launch (_meta.claudeCode.parentToolUseId). Nil for none.
+	RewriteUpdates func() UpdateRewriter
+	// ChildSessions follows subagents that the agent runs as ACP sessions of
+	// their own and never names on the parent's session. Nil for agents whose
+	// subagents need none of it. See child_sessions.go.
+	ChildSessions *ChildSessions
+	// SubagentRecords follows subagents the agent sends nothing of over ACP and
+	// keeps only in its own store. Nil for agents whose subagents need none of
+	// it. See subagent_records.go.
+	SubagentRecords *SubagentRecords
+	// SpawnedSubagents opts into the agent's subagents extension and files the
+	// children it announces. Nil for agents without it. See
+	// spawned_subagents.go.
+	SpawnedSubagents *SpawnedSubagents
+	// AnnouncedSubagents files the subagents the agent announces over ACP.
+	// Nil for agents without them. See announced_subagents.go.
+	AnnouncedSubagents *AnnouncedSubagents
 	// BackgroundTasks reads native background work without issuing a prompt.
 	BackgroundTasks func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId) ([]ports.ChatBackgroundTask, error)
 	// StopBackgroundTask stops one native background task. Nil when the
@@ -249,6 +297,12 @@ type Config struct {
 	// BackgroundTaskOutput reads one native background task's recent output.
 	// Nil when the provider keeps none; reads then report it unavailable.
 	BackgroundTaskOutput func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId, string) (ports.ChatBackgroundTaskOutput, error)
+	// MCPSignIn starts the provider's sign-in for one of its own tool servers
+	// and returns the page to open. Nil when the provider has none.
+	MCPSignIn func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId, string) (string, error)
+	// MCPToggle turns one of the provider's own tool servers on or off. Nil
+	// when the provider has no switch.
+	MCPToggle func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId, string, bool) error
 	// EncodeProviderConversationID and DecodeProviderConversationID let a binding
 	// persist ownership metadata around an opaque provider ID while keeping the
 	// raw value on the ACP wire.
@@ -569,6 +623,7 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 		DisableTools:    cfg.DisableTools,
 		ReadOnly:        cfg.ReadOnly,
 		ProviderScopeID: cfg.ProviderScopeID,
+		SkillSessionID:  ports.SkillsOf(cfg.SessionID, cfg.SkillSessionID),
 	}
 	if err := d.checkReadOnly(launchCfg); err != nil {
 		return nil, err
@@ -589,9 +644,7 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 	// sessions; it just cannot be resumed after a disconnect. The resume
 	// capability is downgraded in conversationCapabilities, and Resume()
 	// returns ErrChatResumeFailed if called.
-	additional, err := normalizeAdditionalDirectories(cfg.WorkspacePath, cfg.AdditionalDirectories,
-		init.AgentCapabilities.SessionCapabilities.AdditionalDirectories != nil,
-		d.cfg.ImplicitWorkspaceDirectories)
+	additional, err := d.sessionDirectories(launchCfg, cfg.AdditionalDirectories, init)
 	if err != nil {
 		conv.discard()
 		return nil, err
@@ -743,6 +796,7 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 		// The connect below spawns a fresh process, so a resumed conversation's
 		// provider-side history has to be reachable from the new process home.
 		ProviderConversationID: cfg.ProviderConversationID,
+		SkillSessionID:         ports.SkillsOf(cfg.SessionID, cfg.SkillSessionID),
 	}
 	if err := d.checkReadOnly(launchCfg); err != nil {
 		return nil, fmt.Errorf("%w: %w", ports.ErrChatResumeFailed, err)
@@ -789,6 +843,10 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 				conv.replaceAvailableCommands(commands)
 			}
 		}
+		// The children the agent announced before the restart, so their later
+		// frames still file under their launches. Restored before the reader
+		// gate opens, ahead of any frame.
+		conv.restoreAnnouncedSubagents(live.ClientState)
 		modeFor, permissionFor := d.sessionPolicy(launchCfg, init)
 		conv.start(
 			cfg.ProviderConversationID, conversationCapabilities(d.cfg.Capabilities, init, steeringFor(d.cfg)),
@@ -819,9 +877,7 @@ func (d *Driver) resumeSession(
 		conv.discard()
 		return nil, fmt.Errorf("%w: ACP agent supports neither session/load nor session/resume", ports.ErrChatResumeFailed)
 	}
-	additional, err := normalizeAdditionalDirectories(cfg.WorkspacePath, cfg.AdditionalDirectories,
-		init.AgentCapabilities.SessionCapabilities.AdditionalDirectories != nil,
-		d.cfg.ImplicitWorkspaceDirectories)
+	additional, err := d.sessionDirectories(launchCfg, cfg.AdditionalDirectories, init)
 	if err != nil {
 		conv.discard()
 		if isACPAuthRequired(err) {
@@ -1037,17 +1093,41 @@ func (d *Driver) initialize(
 	conv.suppressSessionModes = d.cfg.SuppressSessionModes
 	conv.resetsConversation = d.cfg.ResetsConversation
 	conv.steering = steeringFor(d.cfg)
+	if external := conv.steering.external; external != nil && external.Open != nil {
+		conv.steerChannel = external.Open(cfg)
+	}
 	conv.onAuthRejected = d.cfg.OnAuthRejected
 	conv.promptResponseFailure = d.cfg.PromptResponseFailure
 	conv.promptFailureCode = d.cfg.PromptFailureCode
 	conv.sessionPromptResponseFailure = d.cfg.SessionPromptResponseFailure
 	conv.promptErrorFailure = d.cfg.PromptErrorFailure
 	conv.hibernationCheck = d.cfg.CanHibernate
+	conv.storedSubagents, conv.storedLaunch = d.cfg.StoredSubagents, cfg
+	conv.subagentJournal, conv.journalLaunch = d.cfg.SubagentJournal, cfg
+	if d.cfg.RewriteUpdates != nil {
+		conv.rewriteUpdate = d.cfg.RewriteUpdates()
+	}
+	if d.cfg.SubagentRecords != nil && cfg.WorkspacePath != "" {
+		conv.subagentRecords, conv.subagentRecordEnv, conv.subagentRecordCwd = d.cfg.SubagentRecords, cfg.Env, cfg.WorkspacePath
+	}
+	conv.spawnedSubagents = d.cfg.SpawnedSubagents
+	conv.announcedSubagents = d.cfg.AnnouncedSubagents
+	if conv.announcedSubagents != nil && proc.acpState != nil && proc.acpState.KeepsClientState {
+		conv.rememberAnnouncedSubagents(func(ctx context.Context, params any) error {
+			return conv.conn.NotifyExtension(ctx, persistenthost.ACPClientStateMethod, params)
+		})
+	}
 	conv.backgroundTasks = d.cfg.BackgroundTasks
+	if d.cfg.ChildSessions != nil && cfg.WorkspacePath != "" {
+		conv.childSessions, conv.childEnv, conv.childCwd = d.cfg.ChildSessions, cfg.Env, cfg.WorkspacePath
+	}
 	conv.stopBackgroundTask = d.cfg.StopBackgroundTask
 	conv.backgroundTaskOutput = d.cfg.BackgroundTaskOutput
+	conv.mcpSignIn = d.cfg.MCPSignIn
+	conv.mcpToggle = d.cfg.MCPToggle
 	conv.decodeConversationID = d.cfg.DecodeProviderConversationID
 	conv.historyNotice = d.cfg.HistoryNotice
+	conv.compactionMessage = d.cfg.CompactionMessage
 	conv.hideCommand = d.cfg.HideCommand
 	conv.historyUserChunkIsMessage = d.cfg.HistoryUserChunkIsMessage
 	conv.historyReconciler = d.cfg.HistoryReconciler
@@ -1102,6 +1182,12 @@ func (d *Driver) initialize(
 	if d.cfg.AsyncTasks {
 		airCapabilities = append(airCapabilities, "asyncTasks")
 	}
+	capabilityMeta := clientCapabilityMeta(d.cfg.Harness, airCapabilities)
+	if d.cfg.SpawnedSubagents != nil {
+		// The subagents extension: the agent announces each child and streams
+		// its work under the child's session (see spawned_subagents.go).
+		capabilityMeta["subagents"] = true
+	}
 	init, err := conv.conn.Initialize(initCtx, acpsdk.InitializeRequest{
 		Meta: map[string]any{
 			persistenthost.ACPInitialPermissionsMetaKey: string(ports.NormalizePermissionMode(cfg.Permissions)),
@@ -1113,24 +1199,7 @@ func (d *Driver) initialize(
 			Version: "0.1.0",
 		},
 		ClientCapabilities: acpsdk.ClientCapabilities{
-			// These two Claude bridge extensions enrich the transcript. They do
-			// not grant the agent access to AO's terminal or filesystem APIs.
-			Meta: map[string]any{
-				// Cursor reports a model's effort, thinking and speed as their own
-				// settings only to a client that asks. Other agents ignore it.
-				"parameterizedModelPicker": true,
-				"subagent-transcript":      true,
-				"terminal_output":          true,
-				// claude-agent-acp publishes retryable API/transport failures only
-				// when the client opts into this namespaced metadata extension. It is
-				// observational: AO receives status, but grants no new capability.
-				"jetbrains": map[string]any{
-					"air": map[string]any{
-						"version":      1,
-						"capabilities": airCapabilities,
-					},
-				},
-			},
+			Meta: capabilityMeta,
 			Elicitation: &acpsdk.ElicitationCapabilities{
 				Form: &acpsdk.ElicitationFormCapabilities{},
 				Url:  &acpsdk.ElicitationUrlCapabilities{},
@@ -1459,11 +1528,22 @@ func sdkMadeRequestError(err *acpsdk.RequestError) bool {
 }
 
 // isACPRequestCancelled reports a JSON-RPC "Request cancelled" (-32800)
-// answer: the peer (the agent or the persistent host) stopped the request on
-// purpose, so the turn it ends was interrupted, not failed.
+// answer or an SDK-synthesized internal error carrying "context canceled":
+// the peer or prompt context stopped the request on purpose, so the turn it
+// ends was interrupted, not failed.
 func isACPRequestCancelled(err error) bool {
 	var requestErr *acpsdk.RequestError
-	return errors.As(err, &requestErr) && requestErr.Code == -32800
+	if !errors.As(err, &requestErr) {
+		return false
+	}
+	if requestErr.Code == -32800 {
+		return true
+	}
+	if sdkMadeRequestError(requestErr) {
+		reason, _ := requestErr.Data.(map[string]any)["error"].(string)
+		return strings.Contains(reason, "context canceled")
+	}
+	return false
 }
 
 func normalizeACPError(operation string, err error) error {
@@ -1488,4 +1568,32 @@ func normalizeACPLoadError(operation string, err error) error {
 		return fmt.Errorf("%w: %s: %w", ports.ErrChatHistoryLoadFailed, operation, err)
 	}
 	return normalizeACPError(operation, err)
+}
+
+// clientCapabilityMeta is the extensions AO asks for in initialize. None grants
+// the agent access to AO's terminal or filesystem APIs.
+func clientCapabilityMeta(harness domain.AgentHarness, airCapabilities []string) map[string]any {
+	meta := map[string]any{
+		// Cursor reports a model's effort, thinking and speed as their own
+		// settings only to a client that asks. Other agents ignore it.
+		"parameterizedModelPicker": true,
+		// These two Claude bridge extensions enrich the transcript.
+		"subagent-transcript": true,
+		"terminal_output":     true,
+		// claude-agent-acp publishes retryable API/transport failures only
+		// when the client opts into this namespaced metadata extension. It is
+		// observational: AO receives status, but grants no new capability.
+		"jetbrains": map[string]any{
+			"air": map[string]any{
+				"version":      1,
+				"capabilities": airCapabilities,
+			},
+		},
+	}
+	if harness == domain.HarnessOpenCodeV2 {
+		// OpenCode 2 then streams each subagent's session to AO, including after
+		// the turn that launched it ends. See opencode_subagents.go.
+		meta[openCodeChildUpdatesCapability] = true
+	}
+	return meta
 }

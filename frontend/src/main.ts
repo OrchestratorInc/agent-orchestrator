@@ -1,5 +1,6 @@
 import { parseSharedArtifactLink } from "../../packages/shared/artifacts/shared-artifact-link";
 import { openSharedArtifact, SHARED_ARTIFACT_VIEWER_ORIGINS } from "./main/shared-artifact-window";
+import { installDevRendererFraming } from "./main/dev-frame-ancestors";
 import type { SideCloseRequest, SideCloseState } from "./shared/side-close";
 import { SideCloseRecovery, type SideSnapshotCoverage } from "./main/side-close";
 import { SideCloseController } from "./main/side-close-controller";
@@ -7,7 +8,7 @@ import { SideLaunchRecovery } from "./main/side-launch-recovery";
 import { launchTriageInTerminal } from "./main/triage-launch";
 import { initializeDesktopLog } from "./main/desktop-log";
 import { syncMacWindowButtons } from "./main/window-chrome";
-import { MAC_TRAFFIC_LIGHT_ROW_HEIGHT, MAC_WINDOW_BUTTON_X, MAC_WINDOW_BUTTON_RADIUS } from "./shared/window-chrome";
+import { MAC_INTERFACE_V2_EDGE_EXTRA, MAC_TRAFFIC_LIGHT_ROW_HEIGHT, MAC_WINDOW_BUTTON_X, MAC_WINDOW_BUTTON_RADIUS } from "./shared/window-chrome";
 import { finishUpdateQuit } from "./main/update-quit";
 import { acknowledgeMacUpdateRestart } from "./main/mac-update-progress";
 import { consumeUpdateRelaunchFlag } from "./main/update-relaunch-flag";
@@ -52,8 +53,10 @@ import {
 	setUpdateSettings,
 	setMacDifferentialUpdates,
 	returnToHome,
+	getMacInstallBlocker,
 	type UpdateCheckOptions,
 } from "./main/auto-updater";
+import { REMOTE_APP_UPDATE_ACTION, runRemoteAppUpdate } from "./main/remote-app-update";
 import { listFeatureBuilds, getActiveFeatureBuild } from "./main/feature-builds";
 import { clearMainSentryCache, initMainSentry, sanitizeRendererCapture, setMainSentryPlan } from "./main/sentry-main";
 import { cloudPlan } from "./shared/cloud-plan";
@@ -67,6 +70,7 @@ import { createEditorHandoff } from "./main/editor-handoff";
 import { discoverMacTerminalApps } from "./main/mac-terminal-apps";
 import { registerCliLinkIpc } from "./main/cli-link-ipc";
 import { registerCliShadowIpc } from "./main/cli-shadow-ipc";
+import { registerSystemLoadIpc } from "./main/system-load";
 import { createCliShadowShellPath } from "./main/cli-shadow-shell-path";
 import { createLoginShellRunner } from "./main/login-shell-runner";
 import { cliShadowEnabled } from "./shared/cli-shadow";
@@ -94,9 +98,9 @@ import {
 import { findArtifactIssues, publishIssueArtifact } from "./main/github-issue-artifact";
 import type { GitHubIssueArtifact } from "./shared/github-issue-artifact";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
-import { randomBytes, randomUUID } from "node:crypto";
+import { pbkdf2, randomBytes, randomUUID } from "node:crypto";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { chmod, copyFile, mkdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -122,12 +126,14 @@ import { relayScrollPhases } from "./main/scroll-phase";
 import {
 	KEYBOARD_SHORTCUTS_HELP_CHANNEL,
 	OPEN_SETTINGS_SHORTCUT_CHANNEL,
+	APP_SHORTCUT_PRESSED_CHANNEL,
 	QUIT_CONFIRM_REQUEST_CHANNEL,
 	QUIT_CONFIRM_RESULT_CHANNEL,
 	type QuitConfirmRequest,
 	SET_CLOSE_SHELL_TERMINAL_SHORTCUT_ENABLED_CHANNEL,
 	SET_TERMINAL_FOCUSED_CHANNEL,
 	SET_ARTIFACT_ZOOM_ENGAGED_CHANNEL,
+	SET_ARTIFACT_ESCAPE_ARMED_CHANNEL,
 	APP_MENU_ACTION_CHANNEL,
 	APP_MENU_COMMAND_IDS,
 	SET_APP_MENU_AVAILABILITY_CHANNEL,
@@ -143,6 +149,7 @@ import { createTrayController, type TrayController } from "./main/tray";
 import { createTrayLifecycle, isTrayEnabled } from "./main/tray-lifecycle";
 import { createDesktopQuitController, hideWindowsForQuit } from "./main/desktop-quit";
 import { requestDesktopShutdown } from "./main/desktop-shutdown";
+import { createDesktopAttention, type DesktopAttention } from "./main/desktop-attention";
 import { createQuitConfirmController } from "./main/quit-confirm";
 import { notificationHeldOut, type NotificationShowResult } from "./shared/notification-holdout";
 import { buildQuitEvent, createQuitTelemetry, DAEMON_FLUSH_WAIT_MS, QUIT_EVENT_HOLD_MS, type QuitMethod, type QuitProperties } from "./main/quit-telemetry";
@@ -239,6 +246,8 @@ import { createBrowserCloseDiagnostics } from "./main/browser-close-diagnostics"
 import { repairBrowserProfileCookies } from "./main/browser-cookie-repair";
 import { browserProfilePartition } from "./shared/browser-profiles";
 import { createBrowserProfileStore } from "./main/browser-profile-store";
+import { createProjectBrowserTemporaryLookup } from "./main/browser-project-policy";
+import { defaultBrowserProfileName } from "./main/browser-default-profile-name";
 import { BrowserHistoryStore } from "./main/browser-history-store";
 import { createAwakeTrayMonitor } from "./main/awake-tray";
 import { createAwakeDownloadBridge } from "./main/awake-download-bridge";
@@ -255,7 +264,12 @@ import {
 	type BrowserProfileIpc,
 	type BrowserProfileMenuItem,
 } from "./main/browser-profile-ipc";
+import { createCredentialFiller } from "./main/browser-vault-fill";
+import { registerBrowserVaultIpc } from "./main/browser-vault-ipc";
+import { VaultStore } from "./main/browser-vault-store";
+import { vaultPlatformSupported } from "./main/browser-vault";
 import { createWindowComposition, type WindowComposition } from "./main/window-composition";
+import { captureWindowState, readWindowState, resolveRestoredWindowState, writeWindowState } from "./main/window-state";
 import { AgentBrowserRuntime } from "./main/agent-browser-runtime";
 import { sameBrowserRuntimeIdentity, type BrowserRuntimeIdentity } from "./main/browser-runtime-identity";
 import { connectSupervisor, type SupervisorLinkHandle } from "./main/supervisor-link";
@@ -287,10 +301,13 @@ import { coercePrivacyGuideRequest, CUA_DRIVER_APP_PATH, isPrivacyGuideTarget, P
 import { appBundlePath, readAppPrivacy, requestAppPrivacy, type AppPrivacyGrants } from "./main/app-privacy";
 import { watchSettingsWindow } from "./main/settings-window-watch";
 import {
+	alreadyLooking,
+	createTaggedToasts,
 	dockBounceType,
 	shouldReplaceBounce,
 	shouldSignalAttention,
 	shouldToast,
+	showsWhileLooking,
 	toastSilent,
 } from "./main/notification-signals";
 import { buildLinuxAppMenuTemplate, buildMacAppMenuTemplate, buildWindowsAppMenuTemplate, coerceAppMenuAvailability, type AppMenuCommands } from "./main/menu";
@@ -301,6 +318,7 @@ import { sealSavedPasswords, setPasswordCipher } from "./main/remotes-store";
 import { createLocalHostIdentity } from "./main/remote-request";
 import { RemoteRegistry } from "./main/remote-registry";
 import { startRemoteProxy } from "./main/remote-proxy";
+import { createLoopbackTunnels } from "./main/loopback-tunnel";
 import { captureMainError, reportDaemonFailure, ExpectedIpcError, installIpcErrorCapture, setMainErrorSink } from "./main/main-error-capture";
 
 // Every ipcMain.handle registered from here on reports unexpected throws.
@@ -391,6 +409,20 @@ const desktopDataDir = resolveDesktopDataDir(process.env, os.homedir(), desktopL
 // Read before the daemon can create it: no database means this launch is the
 // first run on this data directory, which ao.launches.timed reports apart.
 const firstRunAtLaunch = !existsSync(path.join(desktopDataDir, "ao.db"));
+// Only where the keychain keeps other local programs from the key (macOS).
+const browserVaultAvailable = () => vaultPlatformSupported(process.platform) && protectedStorageAvailable();
+// Saved site passwords: the data key is wrapped by the OS keychain, and fills
+// happen in this process so the agent never sees a secret.
+const browserVaultStore = new VaultStore({
+	dir: path.join(desktopDataDir, "vault"),
+	protector: {
+		available: browserVaultAvailable,
+		encrypt: (data) => safeStorage.encryptString(data.toString("base64")),
+		decrypt: (data) => Buffer.from(safeStorage.decryptString(data), "base64"),
+	},
+});
+// Fills are approved in the daemon's approval gate before they reach here.
+const browserCredentialFiller = createCredentialFiller({ store: browserVaultStore });
 initializeDesktopLog(desktopDataDir);
 let telemetryPolicyController: DesktopTelemetryController | null = null;
 // PostHog identity: the user-facing analytics opt-out (marker file shared with the
@@ -504,6 +536,7 @@ let daemonAttachmentGeneration = 0;
 let daemonOutput = "";
 let browserViewHost: BrowserViewHost | null = null;
 let browserProfileIpc: BrowserProfileIpc | null = null;
+let browserVaultIpc: { dispose: () => void } | null = null;
 let browserProfileImporter: BrowserProfileImportService | null = null;
 let windowComposition: WindowComposition | null = null;
 const browserCleanupPromises = new Set<Promise<void>>();
@@ -658,6 +691,8 @@ let terminalFocused = false;
 let terminalFontSizeFocused = false;
 // An artifact viewer that can zoom is under the pointer or holds focus.
 let artifactZoomEngaged = false;
+// A full-screen artifact viewer or artifact preview is open.
+let artifactEscapeArmed = false;
 let chatDraftRisks: ChatDraftBoundaryKind[] = [];
 let chatDraftDialog: ChatDraftDialogCopy | undefined;
 let chatDraftQuitConfirmed = false;
@@ -671,6 +706,9 @@ let isFlashing = false;
 // one object so the id and its criticality can never drift apart; a pending
 // critical bounce is not replaced by a later informational notification.
 let pendingBounce: { id: number; critical: boolean } | null = null;
+// Whether the person is using the app now. The renderer reports it to every
+// connected daemon, which holds back phone pushes while it is true.
+let desktopAttention: DesktopAttention | null = null;
 // Live mirror of the persisted `soundNotificationsEnabled` UI setting, kept in sync by the
 // uiSettings:set handler so a toggle flip takes effect without an app restart.
 let soundNotificationsEnabled = DEFAULT_UI_SETTINGS.soundNotificationsEnabled;
@@ -715,6 +753,9 @@ let rendererWindowBackground: string | null = null;
 // macOS window transparency: the shell paints translucent surfaces and the
 // native vibrancy material underneath blurs the desktop.
 let windowTranslucent = false;
+// Interface v2 sits the shell 2px further from the window edges, native buttons
+// included (shared/window-chrome.ts). The renderer reports it per document.
+let macWindowEdgeExtra = 0;
 // What each window last received, so theme changes and resizes skip identical
 // native calls. A new window (a Dock reopen) starts with no entry.
 const appliedNativeBackground = new WeakMap<BaseWindow, { vibrancy: string | null; color: string }>();
@@ -927,7 +968,11 @@ const WINDOW_SHOW_FALLBACK_MS = 2_500;
 /** Windows created hidden whose showWhenRendererLoaded has not shown them yet. */
 const windowsAwaitingFirstShow = new WeakSet<BaseWindow>();
 
-function showWhenRendererLoaded(window: BaseWindow, contents: WebContents): void {
+function showWhenRendererLoaded(
+	window: BaseWindow,
+	contents: WebContents,
+	restore?: { maximized?: boolean; fullscreen?: boolean },
+): void {
 	let shown = false;
 	windowsAwaitingFirstShow.add(window);
 	const show = () => {
@@ -937,6 +982,10 @@ function showWhenRendererLoaded(window: BaseWindow, contents: WebContents): void
 		clearTimeout(fallback);
 		if (window.isDestroyed() || window.isVisible() || browserQuitRequested || agentQuitCleanupPromise || agentQuitCleanupComplete) return;
 		window.show();
+		// Apply maximize/fullscreen only on first show: calling maximize() on a
+		// hidden BaseWindow shows it prematurely before the renderer has loaded.
+		if (restore?.maximized) window.maximize();
+		if (restore?.fullscreen) window.setFullScreen(true);
 	};
 	const fallback = setTimeout(show, WINDOW_SHOW_FALLBACK_MS);
 	contents.once("did-finish-load", show);
@@ -1003,8 +1052,14 @@ app.once("will-quit", () => {
 	sideStateTimer = undefined;
 });
 
+// Runs each time the daemon becomes ready on a new process or port; set once
+// the remote hosts' IPC exists.
+let onDaemonReady: (() => void) | undefined;
+
 function setDaemonStatus(nextStatus: DaemonStatus): void {
 	reportDaemonFailure(daemonStatus, nextStatus);
+	const becameReady = nextStatus.state === "ready"
+		&& (daemonStatus.state !== "ready" || nextStatus.port !== daemonStatus.port || nextStatus.pid !== daemonStatus.pid);
 	if (nextStatus.state !== "ready" || daemonStatus.state !== "ready" || nextStatus.port !== daemonStatus.port || nextStatus.pid !== daemonStatus.pid) daemonAttachmentGeneration++;
 	if (nextStatus.state !== "ready") disposeBrowserRuntimeLink();
 	if (nextStatus.state !== "ready") {
@@ -1017,7 +1072,8 @@ function setDaemonStatus(nextStatus: DaemonStatus): void {
 	if (nextStatus.state === "ready") void telemetryIdentity.flush();
 	else telemetryIdentity.invalidate();
 	getShellWebContents()?.send("daemon:status", daemonStatus);
-	if (nextStatus.state === "ready" && browserViewHost) {
+	if (becameReady) onDaemonReady?.();
+	if (nextStatus.state === "ready") {
 		establishBrowserRuntimeLink();
 		establishBrowserStreamLink();
 	}
@@ -1119,6 +1175,8 @@ async function disposeBrowserViewHost(): Promise<void> {
 	const profileIpc = browserProfileIpc;
 	browserProfileIpc = null;
 	profileIpc?.dispose();
+	browserVaultIpc?.dispose();
+	browserVaultIpc = null;
 	const profileImporter = browserProfileImporter;
 	browserProfileImporter = null;
 	if (!host && !profileImporter) return;
@@ -1151,9 +1209,18 @@ const userBrowser = createUserBrowser({
 });
 
 async function clearElectronBrowserProfileData(partition: string): Promise<void> {
-	const browserSession = session.fromPartition(partition);
-	// clearCache leaves V8's code cache, which is most of what a cleared partition still holds.
-	await Promise.all([browserSession.clearStorageData(), browserSession.clearCache(), browserSession.clearCodeCaches({})]);
+	const hostPrefix = `${partition.replace(/^persist:/, "")}-host-`.toLowerCase();
+	const hostPartitions = (await readdir(path.join(app.getPath("userData"), "Partitions")).catch((error: NodeJS.ErrnoException) => {
+		if (error.code === "ENOENT") return [];
+		throw error;
+	}))
+		.filter((name) => name.toLowerCase().startsWith(hostPrefix))
+		.map((name) => `persist:${name}`);
+	await Promise.all([partition, ...hostPartitions].map((name) => {
+		const browserSession = session.fromPartition(name);
+		// clearCache leaves V8's code cache, which is most of what a cleared partition still holds.
+		return Promise.all([browserSession.clearStorageData(), browserSession.clearCache(), browserSession.clearCodeCaches({})]);
+	}));
 }
 
 async function disposeAllBrowserViewHosts(): Promise<void> {
@@ -1165,6 +1232,9 @@ async function disposeAllBrowserViewHosts(): Promise<void> {
 	}
 }
 
+// Cached UI locale from startup so createWindowInternal avoids a duplicate disk read.
+let cachedUiLocale = DEFAULT_UI_SETTINGS.locale;
+
 async function createWindowInternal(): Promise<void> {
 	await disposeAllBrowserViewHosts();
 	const agentBrowserRuntime = new AgentBrowserRuntime({
@@ -1175,12 +1245,20 @@ async function createWindowInternal(): Promise<void> {
 		dataDir: path.join(os.homedir(), ".ao", ...(app.isPackaged ? ["br"] : ["dev", "br"])),
 		log: (message) => console.log(`AO: ${message}`),
 	});
-	await agentBrowserRuntime.prepare();
+	// Stale socket/dir scavenging runs in the background; run() awaits it if still in flight.
+	void agentBrowserRuntime.prepare().catch((error: unknown) => {
+		if (!browserQuitRequested) console.warn("AO: browser runtime cleanup failed:", error);
+	});
 	if (browserQuitRequested) {
 		await agentBrowserRuntime.dispose();
 		return;
 	}
 	const browserProfileStore = await createBrowserProfileStore({ stateDir: browserProfileStateDir() });
+	// Agents start in a persistent profile, so a site the user signed in to once
+	// stays signed in for the next session. Temporary stays a per-session choice.
+	await browserProfileStore.ensureDefaultProfile(defaultBrowserProfileName(cachedUiLocale)).catch((error: unknown) => {
+		console.warn(`AO: could not create the default browser profile: ${(error as Error).message}`);
+	});
 	// In the background: this must never hold up the window.
 	void repairBrowserProfileCookies({
 		stateDir: browserProfileStateDir(),
@@ -1197,10 +1275,19 @@ async function createWindowInternal(): Promise<void> {
 		historyStore: browserHistoryStore,
 		fromPartition: (partition) => session.fromPartition(partition),
 	});
-	await profileImporter.initialize();
+	// Stale staging-dir cleanup runs in the background so it never delays window creation.
+	void profileImporter.initialize().catch((error: unknown) => {
+		if (!browserQuitRequested) console.warn("AO: browser profile importer cleanup failed:", error);
+	});
+	const restoredWindowState = resolveRestoredWindowState(
+		readWindowState(app.getPath("userData")),
+		screen.getAllDisplays(),
+		{ minWidth: 960, minHeight: 640 },
+	);
 	const windowOptions: Electron.BaseWindowConstructorOptions = {
-		width: 1320,
-		height: 860,
+		width: restoredWindowState?.bounds.width ?? 1320,
+		height: restoredWindowState?.bounds.height ?? 860,
+		...(restoredWindowState ? { x: restoredWindowState.bounds.x, y: restoredWindowState.bounds.y } : {}),
 		minWidth: 960,
 		minHeight: 640,
 		title: app.isPackaged ? APP_DISPLAY_NAME : `${APP_DISPLAY_NAME} (dev)`,
@@ -1405,6 +1492,10 @@ async function createWindowInternal(): Promise<void> {
 		// for exit feedback first; hidden helper windows do not count. On macOS only a real quit asks (before-quit).
 		if (process.platform !== "darwin" && BaseWindow.getAllWindows().every((other) => other === mainWindow || !other.isVisible()) && exitFeedbackGate.intercept(() => mainWindow?.close())) {
 			event.preventDefault();
+			return;
+		}
+		if (mainWindow && !mainWindow.isDestroyed()) {
+			writeWindowState(app.getPath("userData"), captureWindowState(mainWindow));
 		}
 	});
 	// Windows shutdown or log off: never hold it.
@@ -1443,6 +1534,8 @@ async function createWindowInternal(): Promise<void> {
 		() => terminalFocused,
 		() => terminalFontSizeFocused,
 		() => artifactZoomEngaged,
+		(id) => shellWebContents.send(APP_SHORTCUT_PRESSED_CHANNEL, id),
+		() => artifactEscapeArmed,
 	);
 
 	browserViewHost = createBrowserViewHost({
@@ -1461,8 +1554,12 @@ async function createWindowInternal(): Promise<void> {
 		getKeybindingOverrides: () => keybindingOverrides,
 		isKeybindingRecording: () => keybindingRecordingActive,
 		agentBrowserRuntime,
+		credentialFiller: browserCredentialFiller,
 		isCloseShellTerminalShortcutEnabled: () => closeShellTerminalShortcutEnabled,
 		browserProfileStore,
+		isProjectBrowserTemporary: createProjectBrowserTemporaryLookup({
+			daemonPort: () => (daemonStatus.state === "ready" ? daemonStatus.port : undefined),
+		}),
 		browserHistoryStore,
 		browserDownloadManager: createBrowserDownloadManager({
 			downloadsDirectory: app.getPath("downloads"),
@@ -1479,10 +1576,17 @@ async function createWindowInternal(): Promise<void> {
 				platform: process.platform,
 				languages: acceptLanguages(app.getLocale(), app.getPreferredSystemLanguages()),
 			}),
+		routeBrowserPartition: (partition, hostId) => routeLoopback(session.fromPartition(partition), hostId),
 		clipboard: { writeImage: writeClipboardImage },
 		onNativeViewAdded: () => windowComposition?.restackShell(),
 	});
 	browserProfileImporter = profileImporter;
+	browserVaultIpc = registerBrowserVaultIpc({
+		ipcMain,
+		shellWebContents,
+		store: browserVaultStore,
+		keychainAvailable: browserVaultAvailable,
+	});
 	browserProfileIpc = registerBrowserProfileIpc({
 		ipcMain,
 		shellWebContents,
@@ -1501,7 +1605,10 @@ async function createWindowInternal(): Promise<void> {
 	}
 
 	mainWindow.once("show", () => launchTiming.mark("windowShown"));
-	showWhenRendererLoaded(mainWindow, shellWebContents);
+	showWhenRendererLoaded(mainWindow, shellWebContents, {
+		maximized: restoredWindowState?.maximized,
+		fullscreen: restoredWindowState?.fullscreen,
+	});
 	void shellWebContents.loadURL(rendererUrl());
 
 	if (isDev && process.env.AO_OPEN_DEVTOOLS === "1") {
@@ -1515,7 +1622,7 @@ async function createWindowInternal(): Promise<void> {
 	const syncWindowChrome = (force = true) => {
 		if (!mainWindow || shellWebContents.isDestroyed()) return;
 		syncNativeWindowBackground(force);
-		if (process.platform === "darwin") syncMacWindowButtons(mainWindow, shellWebContents);
+		if (process.platform === "darwin") syncMacWindowButtons(mainWindow, shellWebContents, macWindowEdgeExtra);
 		shellWebContents.send("window:zoom", shellWebContents.getZoomFactor());
 	};
 	// Resize/zoom and fullscreen exit can reset AppKit's button placement.
@@ -1543,6 +1650,14 @@ async function createWindowInternal(): Promise<void> {
 	});
 	mainWindow.on("maximize", pushMaximized);
 	mainWindow.on("unmaximize", pushMaximized);
+	// Whether the person is using the app follows the window's focus and visibility.
+	const refreshAttention = () => desktopAttention?.refresh();
+	mainWindow.on("focus", refreshAttention);
+	mainWindow.on("blur", refreshAttention);
+	mainWindow.on("show", refreshAttention);
+	mainWindow.on("hide", refreshAttention);
+	mainWindow.on("minimize", refreshAttention);
+	mainWindow.on("restore", refreshAttention);
 	mainWindow.on("blur", () => {
 		keybindingRecordingActive = false;
 		// Leaving the app (switching apps, hiding, minimizing) finishes dictation.
@@ -1553,12 +1668,18 @@ async function createWindowInternal(): Promise<void> {
 		terminalFocused = false;
 		terminalFontSizeFocused = false;
 		artifactZoomEngaged = false;
+		artifactEscapeArmed = false;
 	});
 	shellWebContents.on("did-start-loading", () => {
 		terminalFocused = false;
 		terminalFontSizeFocused = false;
 		artifactZoomEngaged = false;
 		trayLifecycle.clear();
+	});
+	// Main frame only: did-start-loading also fires when an artifact's iframe
+	// loads, which would disarm Escape while its viewer or preview is open.
+	shellWebContents.on("did-navigate", () => {
+		artifactEscapeArmed = false;
 	});
 	shellWebContents.on("render-process-gone", () => {
 		trayLifecycle.clear();
@@ -1577,7 +1698,6 @@ async function createWindowInternal(): Promise<void> {
 		chatDraftDialog = undefined;
 		chatDraftQuitConfirmed = false;
 		chatDraftWindowCloseConfirmed = false;
-		disposeBrowserRuntimeLink();
 		keybindingRecordingActive = false;
 		if (windowComposition === composition) windowComposition = null;
 		void disposeBrowserViewHost()
@@ -1588,6 +1708,7 @@ async function createWindowInternal(): Promise<void> {
 				console.error("AO: window teardown failed:", error);
 			});
 		mainWindow = null;
+		desktopAttention?.refresh();
 		// Drop any pending dock bounce with the window it was attached to: its
 		// focus listener died with the window, so leaving the id set would make
 		// the next bounce skip attaching one to the replacement window.
@@ -1993,6 +2114,9 @@ function daemonEnv(forceKeep = keepDaemonAlive(process.env)): NodeJS.ProcessEnv 
 			process.env.AO_ALLOWED_ORIGINS,
 			rendererUrl(),
 		);
+		// Dev keeps a line for every request; packaged daemons log routine reads at trace.
+		// A level set in the app or login-shell environment wins.
+		if (!process.env.AO_LOG_LEVEL && !cachedShellEnv?.AO_LOG_LEVEL) devExtras.AO_LOG_LEVEL = "trace";
 	}
 	// Windows keeps its native environment semantics while overlaying values
 	// exported by the selected login-shell probe.
@@ -2102,7 +2226,6 @@ function reconnectBrowserRuntimeLink(): void {
 }
 
 function establishBrowserRuntimeLink(): void {
-	if (!browserViewHost) return;
 	const rfp = runFilePath();
 	if (!rfp) {
 		console.warn("AO: browser runtime link skipped; run-file path unavailable");
@@ -2133,20 +2256,30 @@ function establishBrowserRuntimeLink(): void {
 	browserRuntimeLink = connectBrowserRuntime(address, {
 		token,
 		execute: (command, signal) => {
-			// A render check or measure uses its own hidden offscreen window,
-			// never the main window or the session's Browser panel, so it does
-			// not need (or disturb) the view host.
-			if (command.action === "__render-check") {
-				return checkRender({ BrowserWindow }, command.args ?? {}, signal);
-			}
-			if (command.action === "__render-measure") {
-				return measureRender({ BrowserWindow }, command.args ?? {}, signal);
+			if (command.action === REMOTE_APP_UPDATE_ACTION) {
+				return runRemoteAppUpdate({
+					packaged: app.isPackaged,
+					hasUnsavedDrafts: () => chatDraftRisks.length > 0,
+					installBlocker: getMacInstallBlocker,
+					check: () => checkForUpdatesNow(path.dirname(rfp)),
+					download: () => downloadUpdateNow(),
+					status: getUpdateStatus,
+					install: quitAndInstallUpdate,
+				}, command.args ?? {});
 			}
 			const host = browserViewHost;
 			if (!host) {
 				throw Object.assign(new Error("Browser target owner is unavailable"), {
 					code: "BROWSER_TARGET_UNAVAILABLE",
 				});
+			}
+			// A render check or measure uses its own hidden offscreen window,
+			// never the main window or the session's Browser panel.
+			if (command.action === "__render-check") {
+				return checkRender({ BrowserWindow }, command.args ?? {}, signal);
+			}
+			if (command.action === "__render-measure") {
+				return measureRender({ BrowserWindow }, command.args ?? {}, signal);
 			}
 			return host.execute(command.sessionId, command.action, command.args, signal);
 		},
@@ -3220,12 +3353,16 @@ function scheduleDaemonAutoRestart(
 	}, plan.delayMs);
 }
 
+function shouldPreserveAgentsOnQuit(): boolean {
+	return preserveAgentsOnQuit || isUpdateRestartRequested();
+}
+
 async function shutdownDaemonForDesktopQuit(): Promise<void> {
 	const accepted = await requestDesktopShutdown({
 		keepAlive: keepDaemonAlive(process.env),
 		appRunId,
 		status: daemonStatus,
-		preserveAgents: () => preserveAgentsOnQuit || isUpdateRestartRequested(),
+		preserveAgents: shouldPreserveAgentsOnQuit,
 		readRunInfo: async () => {
 			const handshakePath = runFilePath();
 			if (!handshakePath) throw new Error("Daemon ownership record is unavailable");
@@ -3353,6 +3490,8 @@ const linkCliOnFirstLaunch = registerCliLinkIpc({
 
 const CLI_SHADOW_SHELL_TIMEOUT_MS = 60_000;
 
+registerSystemLoadIpc({ ipcMain, powerMonitor });
+
 registerCliShadowIpc({
 	enabled: () => cliShadowEnabled(process.env, app.isPackaged),
 	shellPath: createCliShadowShellPath({
@@ -3476,7 +3615,8 @@ const dictation = registerDictationIpc(
 		app.isPackaged ? process.resourcesPath : app.getAppPath(),
 		"dictation-helper", "Orchestrator.app", "Contents", "MacOS", "Orchestrator",
 	),
-	getShellWebContents,
+	// The chat composer, or a browser page's annotation composer while annotating.
+	(sender) => sender === getShellWebContents() || Boolean(browserViewHost?.isAnnotationDictationSender(sender)),
 );
 ipcMain.handle("app:openExternal", async (_event, url: string) => {
 	await openAllowedAppExternalURL(url, shell);
@@ -3607,7 +3747,7 @@ ipcMain.handle("app:closePrivacyGuide", (event) => {
 
 ipcMain.handle("window:getZoomFactor", () => {
 	const shell = getShellWebContents();
-	if (process.platform === "darwin" && mainWindow && shell) syncMacWindowButtons(mainWindow, shell);
+	if (process.platform === "darwin" && mainWindow && shell) syncMacWindowButtons(mainWindow, shell, macWindowEdgeExtra);
 	return shell?.getZoomFactor() ?? 1;
 });
 ipcMain.handle("window:isFullScreen", () => mainWindow?.isFullScreen() ?? false);
@@ -3630,7 +3770,12 @@ ipcMain.handle("theme:set", (_event, preference: "light" | "dark" | "system") =>
 // window material still flips with the new frame (theme:set on reveal).
 // Elsewhere there is no reading independent of themeSource; dropping the
 // forced mode first is safe there because no material sits under the page.
+// While System is already in effect, nativeTheme is the answer: it is what the
+// window material follows, so the page's colors can never disagree with it.
+// The AppleInterfaceStyle default can lag the real appearance (Auto
+// appearance, sleep/wake), which left a light page over dark material.
 ipcMain.handle("theme:system-appearance", (): "light" | "dark" => {
+	if (nativeTheme.themeSource === "system") return nativeTheme.shouldUseDarkColors ? "dark" : "light";
 	if (process.platform === "darwin") {
 		return systemPreferences.getUserDefault("AppleInterfaceStyle", "string") === "Dark" ? "dark" : "light";
 	}
@@ -3652,6 +3797,13 @@ ipcMain.handle("theme:set-window-translucent", (_event, enabled: unknown) => {
 	if (!mainWindow || mainWindow.isDestroyed()) return;
 	windowTranslucent = enabled;
 	syncNativeWindowBackground(true);
+});
+
+ipcMain.handle("theme:set-interface-v2", (_event, enabled: unknown) => {
+	if (process.platform !== "darwin" || typeof enabled !== "boolean") return;
+	macWindowEdgeExtra = enabled ? MAC_INTERFACE_V2_EDGE_EXTRA : 0;
+	const shell = getShellWebContents();
+	if (mainWindow && !mainWindow.isDestroyed() && shell) syncMacWindowButtons(mainWindow, shell, macWindowEdgeExtra);
 });
 
 ipcMain.handle("theme:persist-terminal",(_event, scheme: unknown) => {
@@ -3713,6 +3865,11 @@ ipcMain.on(SET_ARTIFACT_ZOOM_ENGAGED_CHANNEL, (event, engaged: unknown) => {
 	artifactZoomEngaged = engaged;
 });
 
+ipcMain.on(SET_ARTIFACT_ESCAPE_ARMED_CHANNEL, (event, armed: unknown) => {
+	if (event.sender !== getShellWebContents() || typeof armed !== "boolean") return;
+	artifactEscapeArmed = armed;
+});
+
 ipcMain.on(SET_CHAT_DRAFT_RISK_CHANNEL, (event, risks: unknown, dialogCopy: unknown) => {
 	if (event.sender !== getShellWebContents()) return;
 	const parsed = parseChatDraftBoundaryKinds(risks);
@@ -3760,17 +3917,17 @@ ipcMain.handle("menu:action", (event, action: string) => {
 			return toggleAppDevTools(browserViewHost, getShellWebContents, isDev);
 		case "view.zoomIn":
 			wc.setZoomLevel(wc.getZoomLevel() + 0.5);
-			if (process.platform === "darwin" && wc === getShellWebContents()) syncMacWindowButtons(win, wc);
+			if (process.platform === "darwin" && wc === getShellWebContents()) syncMacWindowButtons(win, wc, macWindowEdgeExtra);
 			wc.send("window:zoom", wc.getZoomFactor());
 			return;
 		case "view.zoomOut":
 			wc.setZoomLevel(wc.getZoomLevel() - 0.5);
-			if (process.platform === "darwin" && wc === getShellWebContents()) syncMacWindowButtons(win, wc);
+			if (process.platform === "darwin" && wc === getShellWebContents()) syncMacWindowButtons(win, wc, macWindowEdgeExtra);
 			wc.send("window:zoom", wc.getZoomFactor());
 			return;
 		case "view.zoomReset":
 			wc.setZoomLevel(0);
-			if (process.platform === "darwin" && wc === getShellWebContents()) syncMacWindowButtons(win, wc);
+			if (process.platform === "darwin" && wc === getShellWebContents()) syncMacWindowButtons(win, wc, macWindowEdgeExtra);
 			wc.send("window:zoom", wc.getZoomFactor());
 			return;
 		case "view.fullscreen":
@@ -3911,6 +4068,20 @@ async function flushDaemonUsage(): Promise<void> {
 			method: "POST", signal: AbortSignal.timeout(3000),
 		});
 	} catch (error) { console.warn("AO: usage telemetry flush failed", error); }
+}
+
+async function retireSideChatsOnQuit(): Promise<void> {
+	// Retirement stops side-chat hosts, so match the daemon's preserve policy.
+	if (shouldPreserveAgentsOnQuit()) return;
+	if (daemonStatus.state !== "ready" || !daemonStatus.port) return;
+	try {
+		const response = await fetch(`http://127.0.0.1:${daemonStatus.port}/api/v1/side-chats/launch/retire`, {
+			method: "POST", headers: { "content-type": "application/json" },
+			body: JSON.stringify({ appRunId }), signal: AbortSignal.timeout(3000),
+		});
+		if (!response.ok) console.warn("AO: side chat cleanup on quit failed", response.status);
+	} catch (error) { console.warn("AO: side chat cleanup on quit failed", error); }
+	sideLaunchState = undefined;
 }
 
 ipcMain.handle("telemetry:setAnalyticsOptOut", async (event, optedOut: unknown) => {
@@ -4069,6 +4240,7 @@ const remoteRegistry = new RemoteRegistry((entry) => {
 	const devUrl = typeof MAIN_WINDOW_VITE_DEV_SERVER_URL === "undefined" ? undefined : MAIN_WINDOW_VITE_DEV_SERVER_URL;
 	return startRemoteProxy(entry, devUrl ? new URL(devUrl).origin : RENDERER_ORIGIN);
 });
+const routeLoopback = createLoopbackTunnels((hostId, port, host) => remoteRegistry.openLoopbackTunnel(hostId, port, host));
 setPasswordCipher(() => protectedStorageAvailable() ? {
 	encrypt: (text) => safeStorage.encryptString(text).toString("base64"),
 	decrypt: (sealed) => safeStorage.decryptString(Buffer.from(sealed, "base64")),
@@ -4076,7 +4248,7 @@ setPasswordCipher(() => protectedStorageAvailable() ? {
 void app.whenReady().then(() => sealSavedPasswords(remotesFilePath())).catch((error: unknown) => {
 	console.warn("[remotes] could not encrypt saved host passwords", error);
 });
-registerRemotesIpc(ipcMain, {
+const remotesIpc = registerRemotesIpc(ipcMain, {
 	file: remotesFilePath(),
 	registry: remoteRegistry,
 	requireAccount: async () => {
@@ -4094,7 +4266,12 @@ registerRemotesIpc(ipcMain, {
 	localIdentity: createLocalHostIdentity(() => daemonStatus.state === "ready" && daemonStatus.port
 		? { port: daemonStatus.port, pid: daemonStatus.pid, generation: daemonAttachmentGeneration }
 		: null),
+	localDaemonBase: () => daemonStatus.state === "ready" && daemonStatus.port ? `http://127.0.0.1:${daemonStatus.port}` : null,
 });
+// The daemon's copy of the "Run computer use on" credential follows the saved
+// host, including changes made while the daemon was down.
+onDaemonReady = () => void remotesIpc.syncComputerUseTarget();
+if (daemonStatus.state === "ready") onDaemonReady();
 
 ipcMain.handle("app:chooseDirectory", async (_event, input?: string | { title?: string; defaultPath?: string }) => {
 	const title = typeof input === "string"
@@ -4402,6 +4579,7 @@ ipcMain.handle("uiSettings:get", async (): Promise<UiSettings> => {
 		const runFile = runFilePath();
 	const result = !runFile ? coerceUiSettings(settings) : await writeUiSettings(path.dirname(runFile), settings);
 	trayController?.setLocale(result.locale);
+	cachedUiLocale = result.locale;
 	soundNotificationsEnabled = result.soundNotificationsEnabled;
 	terminalShellPreference = result.terminalShell;
 	shellEnvPromise = null;
@@ -4478,17 +4656,22 @@ function cancelDockBounce(): void {
 	app.dock?.cancelBounce(id);
 }
 
+// One OS toast per tag (a cloud session's mention): a newer one replaces it.
+const taggedToasts = createTaggedToasts<ElectronNotification>();
+
 ipcMain.handle(
 	"notifications:show",
-	(_event, notification: { id: string; title: string; body?: string; type?: string; watched?: boolean }): NotificationShowResult => {
+	(_event, notification: { id: string; title: string; body?: string; type?: string; watched?: boolean; tag?: string; alertWhenFocused?: boolean }): NotificationShowResult => {
 		const none: NotificationShowResult = { toasted: false, heldOut: false };
 		if (!notification.id || !mainWindow) return none;
 		// "Already looking" = the window has focus, or the renderer reports the
 		// prompt itself is on screen (`watched`). Visual signals are skipped then.
-		const looking = mainWindow.isFocused() || notification.watched === true;
+		// A cloud mention or aside reply about a session not on screen alerts
+		// even while the window has focus (`alertWhenFocused`).
+		const looking = alreadyLooking(mainWindow.isFocused(), notification);
 		// Holdout (off for every type): a held-out install gets no toast, sound
 		// or bounce, only the in-app row. Decided where a toast would show.
-		const wouldToast = !looking && shouldToast(notification, ElectronNotification.isSupported());
+		const wouldToast = (!looking || showsWhileLooking(notification.type)) && shouldToast(notification, ElectronNotification.isSupported());
 		if (wouldToast && notificationHeldOut(notification.type, lastTelemetryBootstrap?.experimentCohort)) return { toasted: false, heldOut: true };
 		// On Linux the sound ignores that guess: Wayland gives apps no reliable
 		// visibility, so a window parked on another workspace still reports
@@ -4499,7 +4682,7 @@ ipcMain.handle(
 			soundNotificationsEnabled &&
 			(process.platform === "linux" || !looking);
 		if (playsSound) playNotificationSound();
-		if (looking) return none;
+		if (looking && !showsWhileLooking(notification.type)) return none;
 		// OS toast: a native banner the user can click to jump straight back to the
 		// session. Fires for every backend notification type (see shouldToast), so a
 		// new type in notification.go never silently loses its toast.
@@ -4518,12 +4701,15 @@ ipcMain.handle(
 				icon: process.platform === "darwin" ? undefined : windowIconPath(),
 			});
 			toast.on("click", () => {
+				taggedToasts.forget(notification.tag, toast);
 				if (!mainWindow) return;
 				if (mainWindow.isMinimized()) mainWindow.restore();
 				mainWindow.show();
 				mainWindow.focus();
 				getShellWebContents()?.send("notifications:click", notification.id);
 			});
+			toast.on("close", () => taggedToasts.forget(notification.tag, toast));
+			taggedToasts.show(notification.tag, toast);
 			toast.show();
 		}
 		const result: NotificationShowResult = { toasted: wouldToast, heldOut: false };
@@ -4600,6 +4786,17 @@ if (!app.isPackaged) {
 		}
 	});
 }
+
+// Background throttling slows a hidden window's timers to about once a minute.
+// While other computers may use this one, the renderer polls who is using it
+// and must alert at once, so it turns throttling off for its own window only,
+// and back on when sharing is off.
+ipcMain.handle("notifications:keepAlertingInBackground", (event, enabled: boolean) => {
+	if (event.sender.isDestroyed()) return;
+	event.sender.setBackgroundThrottling(enabled !== true);
+});
+
+ipcMain.handle("attention:get", () => desktopAttention?.attended() ?? false);
 
 ipcMain.handle("notifications:setBadge", (_event, count: number) => {
 	if (!mainWindow) return { error: "no mainWindow" };
@@ -4722,6 +4919,8 @@ function notifyRenderersOfCloudSession(
 	// file names the owner), so one who signed in since the last run never sees them.
 	if (!account || (notifiedCloudUserId !== undefined && account.user.id !== notifiedCloudUserId)) {
 		void sessionShareUrls.clear().catch(() => undefined);
+		// The computer-use target's credential belongs to the account's hosts too.
+		void remotesIpc.reconcileComputerUseTarget();
 	}
 	notifiedCloudUserId = account?.user.id;
 	// The Cloud artifact previews on disk belong to one account: another one signing in, or this one
@@ -5089,12 +5288,29 @@ app.whenReady().then(async () => {
 	};
 	sampleResources();
 	setInterval(sampleResources, 10 * 60_000).unref();
+	if (process.platform === "darwin") {
+		const poolSize = Math.min(Number.parseInt(process.env.UV_THREADPOOL_SIZE ?? "", 10) || 4, 1024);
+		const wakePoolThreads = () => {
+			let pending = poolSize;
+			for (let i = 0; i < poolSize; i++) {
+				pbkdf2("", "", 6000, 32, "sha256", () => {
+					if (--pending === 0) setTimeout(wakePoolThreads, 60_000).unref();
+				});
+			}
+		};
+		setTimeout(wakePoolThreads, 60_000).unref();
+	}
 	// Before any browser partition exists; both run in the background.
 	void sweepTemporaryBrowserPartitions(app.getPath("userData")).then(({ removed, failed }) => {
 		if (removed || failed) console.info(`browser storage: removed ${removed} leftover temporary profiles${failed ? `, ${failed} failed` : ""}`);
 	});
 	void purgeRootCachesOnce(session.defaultSession, app.getPath("userData")).catch((error: unknown) => {
 		console.warn("browser storage: root cache purge failed; retrying next launch:", error);
+	});
+	desktopAttention = createDesktopAttention({
+		getWindow: () => mainWindow,
+		powerMonitor,
+		onChange: (attended) => getShellWebContents()?.send("attention:changed", attended),
 	});
 	powerMonitor.on("suspend", () => recordUpdateDiagnostic("power-suspend"));
 	powerMonitor.on("resume", () => recordUpdateDiagnostic("power-resume"));
@@ -5168,55 +5384,14 @@ app.whenReady().then(async () => {
 	}
 
 	// Refresh the marker post-relocation so appPath records the final bundle path;
-	// the sticky installSource preserves the value captured above. A marker-write
-	// failure is non-fatal: log and continue so the app still boots.
-	try {
-		await writeAppStateOnLaunch();
-	} catch (err) {
+	// the sticky installSource preserves the value captured above. Non-fatal and
+	// independent of window creation, so run in the background.
+	const appStateWritten = writeAppStateOnLaunch().catch((err) => {
 		console.error("failed to write app-state marker:", err);
-	}
-
-	// A pre-fix bundle cannot be patched retroactively. After the maintained
-	// /Applications build runs, offer to retire older AO copies that can still
-	// overwrite it if Finder, Spotlight, or an old Dock tile launches them.
-	try {
-		const { formatStaleAppCopies, retireStaleMacAppCopies } = await import("./main/stale-app-copies");
-		await retireStaleMacAppCopies({
-			platform: process.platform,
-			isPackaged: app.isPackaged,
-			runningPath: resolveBundlePath(),
-			runningVersion: app.getVersion(),
-			confirm: async (copies) => {
-				const result = await dialog.showMessageBox({
-					type: "warning",
-					buttons: ["Move old copies to Trash", "Not now"],
-					defaultId: 0,
-					cancelId: 1,
-					title: "Remove old Orchestrator copies",
-					message: `Old copies of ${APP_DISPLAY_NAME} can replace your updated app.`,
-					detail: `${formatStaleAppCopies(copies)}\n\nMove these copies to Trash to prevent another downgrade. Your Orchestrator projects and sessions will not be removed.`,
-					noLink: true,
-				});
-				return result.response === 0;
-			},
-			trashItem: (candidate) => shell.trashItem(candidate),
-			reportFailures: async (paths) => {
-				await dialog.showMessageBox({
-					type: "warning",
-					buttons: ["OK"],
-					defaultId: 0,
-					title: "Some old copies could not be removed",
-					message: "Move these copies to Trash manually before launching Orchestrator again.",
-					detail: paths.join("\n"),
-					noLink: true,
-				});
-			},
-		});
-	} catch (err) {
-		console.warn("stale AO copy cleanup failed:", err);
-	}
+	});
 	if (cliShadowEnabled(process.env, app.isPackaged) && (process.platform !== "darwin" || app.isInApplicationsFolder())) {
-		void ensureShellEnv()
+		void appStateWritten
+			.then(ensureShellEnv)
 			.then(retryFailedEarlyShellEnvProbe)
 			.then(() => linkCliOnFirstLaunch(cachedShellEnv?.PATH))
 			.then((result) => {
@@ -5226,11 +5401,19 @@ app.whenReady().then(async () => {
 	}
 
 	const keybindingRunFile = runFilePath();
-	if (keybindingRunFile) {
-		keybindingOverrides = await readKeybindingOverrides(path.dirname(keybindingRunFile));
-	}
+	const settingsDir = keybindingRunFile ? path.dirname(keybindingRunFile) : null;
+	const [loadedKeybindings, initialUiSettings] = await Promise.all([
+		settingsDir ? readKeybindingOverrides(settingsDir) : Promise.resolve<KeybindingOverrides>({}),
+		settingsDir ? readUiSettings(settingsDir) : Promise.resolve({ ...DEFAULT_UI_SETTINGS }),
+	]);
+	keybindingOverrides = loadedKeybindings;
+	cachedUiLocale = initialUiSettings.locale;
 
 	registerRendererProtocol();
+	// A dev build's renderer is http://localhost, which Cloud file hosts refuse to frame; see dev-frame-ancestors.
+	if (!app.isPackaged && typeof MAIN_WINDOW_VITE_DEV_SERVER_URL !== "undefined" && MAIN_WINDOW_VITE_DEV_SERVER_URL) {
+		installDevRendererFraming(session.defaultSession, MAIN_WINDOW_VITE_DEV_SERVER_URL);
+	}
 	registerArtifactSnapshotProtocol({ protocol, store: artifactSnapshotStore });
 	// Which account owns the cached Cloud previews from the last run, so a different or lost one clears them
 	// even if the app quit before it could.
@@ -5254,9 +5437,6 @@ app.whenReady().then(async () => {
 	};
 	bindArtifactSnapshotsAtStartup(0);
 	applyRuntimeAppIcon();
-	const initialUiSettings = keybindingRunFile
-		? await readUiSettings(path.dirname(keybindingRunFile))
-		: { ...DEFAULT_UI_SETTINGS };
 	soundNotificationsEnabled = initialUiSettings.soundNotificationsEnabled;
 	terminalShellPreference = initialUiSettings.terminalShell;
 	if (browserQuitRequested) return;
@@ -5315,6 +5495,55 @@ app.whenReady().then(async () => {
 					},
 				}))
 			.catch((err) => console.warn("desktop version floor check failed:", err));
+	}
+	// A pre-fix bundle cannot be patched retroactively. After the maintained
+	// /Applications build runs, offer to retire older AO copies that can still
+	// overwrite it if Finder, Spotlight, or an old Dock tile launches them.
+	// Not awaited, and only once the window exists: looking in Downloads and
+	// Desktop can raise macOS's folder access prompt, and the trash dialog waits
+	// for an answer, so either would hold the window. A first run is skipped: no
+	// earlier install means no old copy to retire, and a new install should not
+	// be asked for access to those folders.
+	if (!firstRunAtLaunch) {
+		void import("./main/stale-app-copies")
+			.then(({ formatStaleAppCopies, retireStaleMacAppCopies }) => {
+				const showMessage = (options: Electron.MessageBoxOptions) => {
+					const parent = mainWindow;
+					return parent && !parent.isDestroyed() ? dialog.showMessageBox(parent, options) : dialog.showMessageBox(options);
+				};
+				return retireStaleMacAppCopies({
+					platform: process.platform,
+					isPackaged: app.isPackaged,
+					runningPath: resolveBundlePath(),
+					runningVersion: app.getVersion(),
+					confirm: async (copies) => {
+						const result = await showMessage({
+							type: "warning",
+							buttons: ["Move old copies to Trash", "Not now"],
+							defaultId: 0,
+							cancelId: 1,
+							title: "Remove old Orchestrator copies",
+							message: `Old copies of ${APP_DISPLAY_NAME} can replace your updated app.`,
+							detail: `${formatStaleAppCopies(copies)}\n\nMove these copies to Trash to prevent another downgrade. Your Orchestrator projects and sessions will not be removed.`,
+							noLink: true,
+						});
+						return result.response === 0;
+					},
+					trashItem: (candidate) => shell.trashItem(candidate),
+					reportFailures: async (paths) => {
+						await showMessage({
+							type: "warning",
+							buttons: ["OK"],
+							defaultId: 0,
+							title: "Some old copies could not be removed",
+							message: "Move these copies to Trash manually before launching Orchestrator again.",
+							detail: paths.join("\n"),
+							noLink: true,
+						});
+					},
+				});
+			})
+			.catch((err) => console.warn("stale AO copy cleanup failed:", err));
 	}
 	if (!daemonStartsWithWindow) void startDaemon();
 	initAutoUpdates();
@@ -5389,6 +5618,9 @@ app.on("before-quit", (event) => {
 		}
 		return;
 	}
+	if (mainWindow && !mainWindow.isDestroyed()) {
+		writeWindowState(app.getPath("userData"), captureWindowState(mainWindow));
+	}
 	// Every cancellable prompt (exit feedback, tray hide, unsafe chat draft) has
 	// passed; hide visible windows now so quitting feels immediate while async
 	// daemon, browser, and side-chat teardown runs in the background.
@@ -5404,11 +5636,12 @@ app.on("before-quit", (event) => {
 			// handler still clean up an app-owned daemon.
 			quitTelemetry.begin("other");
 			const quitEventSent = quitTelemetry.finish("quit");
-			// The quit event and the daemon's quit snapshot go out before the
-			// daemon is told to stop (windows are already hidden), held at most
-			// 2 s. An update restart or an OS shutdown is never held.
+			// Updates and OS shutdown never wait for the quit event. Otherwise,
+			// wait for it (up to 2 s) alongside the two daemon requests (up to
+			// 3 s each), while the daemon is still available and windows are hidden.
 			const quitHeld = isUpdateRestartRequested() || systemSessionEnding ? Promise.resolve() : quitEventSent;
-			agentQuitCleanupPromise = quitHeld.then(() => shutdownDaemonForDesktopQuit())
+			agentQuitCleanupPromise = Promise.all([quitHeld, retireSideChatsOnQuit(), flushDaemonUsage()])
+				.then(() => shutdownDaemonForDesktopQuit())
 				.catch((error) => {
 					console.error("AO: daemon shutdown on desktop quit failed; quitting anyway", error);
 				})
@@ -5431,24 +5664,11 @@ app.on("before-quit", (event) => {
 	if (!browserCleanupComplete) {
 		event.preventDefault();
 		if (!browserQuitCleanupPromise) {
-			const retireSides = async () => {
-				if (daemonStatus.state !== "ready" || !daemonStatus.port) return;
-				try {
-					const response = await fetch(`http://127.0.0.1:${daemonStatus.port}/api/v1/side-chats/launch/retire`, {
-						method: "POST", headers: { "content-type": "application/json" },
-						body: JSON.stringify({ appRunId }), signal: AbortSignal.timeout(3000),
-					});
-					if (!response.ok) console.warn("AO: side chat cleanup on quit failed", response.status);
-				} catch (error) { console.warn("AO: side chat cleanup on quit failed", error); }
-				sideLaunchState = undefined;
-			};
 			const cleanup = Promise.all([
 				disposeAllBrowserViewHosts(),
 				remoteRegistry.closeAll(),
 				cloudAgentProxy.close(),
 				telemetryPolicyController?.close() ?? Promise.resolve(),
-				retireSides(),
-				flushDaemonUsage(),
 			]);
 			const finishQuit = () => {
 				browserCleanupComplete = true;

@@ -13,10 +13,15 @@ for (const [locale, catalog] of Object.entries(appCatalogs)) {
 }
 import { appShortcutBus } from "./app-shortcut-bus";
 import { resetAgentLoginLifecycle } from "../lib/agent-login-lifecycle";
+import { resetTileCopyBucketForTest } from "../lib/cloud-tile-bucket";
 
 // Login lifecycle state is module-wide; a retained disposal must not leak into
 // the next test.
 beforeEach(() => resetAgentLoginLifecycle());
+
+// The Add Project Cloud tile's copy is a per-install experiment drawn at random:
+// tests see the control copy unless one pins another bucket.
+beforeEach(() => resetTileCopyBucketForTest(99));
 
 // Vitest 4 can load the convenience entry against a different matcher
 // instance. Register the matchers on the active test runtime as well.
@@ -126,6 +131,10 @@ if (typeof window !== "undefined") {
 		});
 	};
 	installLocalStorage();
+	// Interface v2 is on by default. Existing tests expect the classic UI unless
+	// they opt in, so start with it off; a test that wants it sets
+	// `newDesktopUi: true` on the store (or clears localStorage before booting).
+	localStorageStub.setItem("ao.newDesktopUi", "false");
 	// A test can spy on the getter and return a Storage that has no clear().
 	// The next file's beforeEach calls clear(). Put the stub back first.
 	beforeEach(() => {
@@ -147,7 +156,7 @@ if (typeof window !== "undefined") {
 			onState: () => () => undefined,
 		},
 		dictation: {
-			start: async () => undefined,
+			start: async () => true,
 			stop: async () => undefined,
 			cancel: async () => undefined,
 			onEvent: () => () => undefined,
@@ -193,6 +202,7 @@ if (typeof window !== "undefined") {
 			onPreviousTabShortcut: () => () => undefined,
 			onNextTabShortcut: () => () => undefined,
 			onShortcut: (listener: Parameters<typeof appShortcutBus.subscribe>[0]) => appShortcutBus.subscribe(listener),
+			onShortcutPressed: () => () => undefined,
 			reportSessionsShown: () => undefined,
 			setMenuAvailability: () => undefined,
 			onMenuAction: () => () => undefined,
@@ -206,6 +216,10 @@ if (typeof window !== "undefined") {
 		artifactZoom: {
 			setEngaged: () => undefined,
 			onShortcut: () => () => undefined,
+		},
+		artifactEscape: {
+			setArmed: () => undefined,
+			onEscape: () => () => undefined,
 		},
 		window: {
 			getZoomFactor: async () => 1,
@@ -221,6 +235,7 @@ if (typeof window !== "undefined") {
 			persistTerminal: async () => undefined,
 			setWindowBackground: async () => undefined,
 			setWindowTranslucent: async () => undefined,
+			setInterfaceV2: async () => undefined,
 		},
 		menu: {
 			action: async () => undefined,
@@ -410,6 +425,7 @@ if (typeof window !== "undefined") {
 			getTabs: async (viewId: string) => ({ viewId, activeTabId: "t1", tabs: [] }),
 			selectTab: async ({ viewId, tabId }) => ({ viewId, activeTabId: tabId, tabs: [] }),
 			closeTab: async ({ viewId }) => ({ viewId, activeTabId: "", tabs: [] }),
+			muteTab: async ({ viewId, tabId }) => ({ viewId, activeTabId: tabId, tabs: [] }),
 			openTab: async ({ viewId }) => ({ viewId, activeTabId: "", tabs: [] }),
 			getProfile: async (viewId: string) => ({ viewId, profileId: null, temporary: true }),
 			showProfileMenu: async () => undefined,
@@ -445,6 +461,15 @@ if (typeof window !== "undefined") {
 			onAnnotationCancel: () => () => undefined,
 			onAnnotationState: () => () => undefined,
 		},
+		vault: {
+			list: async () => ({ available: false, items: [] }),
+			save: async () => {
+				throw new Error("Saved passwords need the desktop app");
+			},
+			delete: async () => undefined,
+			audit: async () => [],
+			reset: async () => undefined,
+		},
 		browserProfiles: {
 			list: async () => ({ profiles: [], defaultProfileId: null }),
 			create: async (name: string) => {
@@ -463,9 +488,14 @@ if (typeof window !== "undefined") {
 			import: async () => ({ sourceName: "", entries: [] }),
 			onImportProgress: () => () => undefined,
 		},
+		attention: {
+			get: async () => false,
+			onChange: () => () => undefined,
+		},
 		notifications: {
 			show: async () => undefined,
 			setBadge: async () => undefined,
+			keepAlertingInBackground: async () => undefined,
 			devBounce: async () => undefined,
 			onClick: () => () => undefined,
 			onPlaySound: () => () => undefined,
@@ -498,6 +528,9 @@ if (typeof window !== "undefined") {
 			get: async () => ({ enabled: false, channel: "latest", nightlyAck: false, feature: null, macDifferentialUpdates: false }),
 			set: async () => undefined,
 			setMacDifferentialUpdates: async () => undefined,
+		},
+		systemLoad: {
+			read: async () => ({ memory: { usedPct: 40, source: "free" as const }, onBattery: false, readAt: 0 }),
 		},
 		uiSettings: {
 			get: async () => ({ ...DEFAULT_UI_SETTINGS }),
@@ -533,11 +566,16 @@ if (typeof window !== "undefined") {
 			remove: async () => undefined,
 			connect: async () => { throw new Error("no remote hosts in test bridge"); },
 			disconnect: async () => undefined,
+			hostUpdate: async () => null,
+			checkHostUpdate: async () => { throw new Error("no remote hosts in test bridge"); },
+			startHostUpdate: async () => { throw new Error("no remote hosts in test bridge"); },
 			computerName: async () => "Test computer",
+			setComputerUseTarget: async () => ({}),
 			previewUrl: async (_hostId: string, _sessionId: string, sourceUrl: string) => sourceUrl,
 			resolvePreviewUrl: async (_hostId: string, _sessionId: string, viewedUrl: string) => viewedUrl,
 		agentBrowserUrl: async () => "",
 			externalUrl: async (_hostId: string, url: string) => url,
+			loopbackReach: async () => false,
 		},
 		cloud: {
 			getSession: async () => null,

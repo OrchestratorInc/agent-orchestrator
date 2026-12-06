@@ -25,8 +25,10 @@ func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 
 func newDriver(plugin nativeacp.Plugin, probe nativeacp.VersionProbe, log *slog.Logger) ports.ChatDriver {
 	return nativeacp.New(plugin, nativeacp.Config{
-		Harness:     domain.HarnessOMP,
-		HideCommand: hiddenCommands,
+		Harness: domain.HarnessOMP,
+		// Subagents arrive as the task tool's progress; see subagents.go.
+		RewriteUpdates: newSubagentRewriter,
+		HideCommand:    hiddenCommands,
 		Capabilities: ports.ChatCapabilities{
 			ports.ChatCapabilityUsage: true,
 			ports.ChatCapabilityDiffs: true,

@@ -1,4 +1,5 @@
-import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render as rtlRender, waitFor } from "@testing-library/react";
+import { TooltipProvider } from "../components/ui/tooltip";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChatLinkProvider, ChatMarkdown } from "../components/chat/ChatMarkdown";
 import { captureExcerptSnapshot, captureExcerptTurn, excerptRenderedText, renderedExcerptRange, upgradeExcerpt } from "./chat-excerpt-snapshot";
@@ -9,6 +10,10 @@ import { captureFileReference } from "../../shared/chat-file-reference";
 import { renderMermaidDiagram } from "./mermaid-diagram";
 import type { ConversationSnapshot } from "../types/conversation";
 import type { ChatDraftExcerptReference } from "./chat-drafts";
+
+// Code blocks' copy buttons carry tooltips, which need the app's provider.
+const render: typeof rtlRender = ((ui: Parameters<typeof rtlRender>[0], options?: Parameters<typeof rtlRender>[1]) =>
+	rtlRender(ui, { wrapper: TooltipProvider, ...options })) as typeof rtlRender;
 
 vi.mock("./mermaid-diagram", () => ({ isRenderableDiagram: () => true, renderMermaidDiagram: vi.fn(async () => "<svg><text>Start</text></svg>") }));
 afterEach(cleanup);
@@ -311,6 +316,9 @@ describe("captured chat excerpts", () => {
 			{ kind: "message", id: "b", turnId: "turn", revision: 2, role: "assistant", text: "second" },
 		] } as ConversationSnapshot;
 		expect(captureExcerptTurn(ref, snapshot).snapshot?.turn?.messages.map(m => m.text)).toEqual(["first", "second"]);
+		snapshot.items.push({ kind: "activity", id: "page", turnId: "turn", revision: 0, activityKind: "system" } as ConversationSnapshot["items"][number]);
+		const fromPage = captureExcerptTurn({ ...ref, messageId: "page", revision: 0, snapshot: { version: 1, rawText: "", captureMode: "legacy" } }, snapshot);
+		expect(fromPage.snapshot?.turn?.messages.map(m => m.text)).toEqual(["first", "second"]);
 		snapshot.turns[0].state = "failed";
 		expect(captureExcerptTurn(ref, snapshot).snapshot?.turn).toBeUndefined();
 		snapshot.items = [];

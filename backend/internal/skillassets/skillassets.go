@@ -16,6 +16,7 @@
 package skillassets
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -56,6 +57,34 @@ func Install(dataDir string) error {
 // them before calling Materialize.
 func Materialize(destDir string) error {
 	return materialize(SkillName, destDir)
+}
+
+const (
+	managedMarkerFile = ".ao-managed"
+	managedSentinel   = "agent-orchestrator: managed using-ao skill"
+)
+
+// InstallManaged writes the using-ao skill into skillsDir, an agent's skills
+// folder, and returns the skill's path. It replaces only a copy that an earlier
+// InstallManaged wrote there.
+func InstallManaged(skillsDir string) (string, error) {
+	skillDir := filepath.Join(skillsDir, SkillName)
+	marker := filepath.Join(skillDir, managedMarkerFile)
+	if info, err := os.Lstat(skillDir); err == nil {
+		owned, _ := os.ReadFile(marker)
+		if !info.IsDir() || !strings.Contains(string(owned), managedSentinel) {
+			return "", fmt.Errorf("%s exists and Orchestrator did not install it; move it, then run this again", skillDir)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("stat skill dir: %w", err)
+	}
+	if err := Materialize(skillDir); err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(marker, []byte(managedSentinel+"\n"), 0o600); err != nil {
+		return "", fmt.Errorf("write skill marker: %w", err)
+	}
+	return skillDir, nil
 }
 
 func materialize(name, destDir string) error {

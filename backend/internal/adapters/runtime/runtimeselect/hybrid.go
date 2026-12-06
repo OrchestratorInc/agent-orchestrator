@@ -144,6 +144,14 @@ func (r *hybridRuntime) GetStyledOutput(ctx context.Context, handle ports.Runtim
 	return backend.GetStyledOutput(ctx, raw, lines)
 }
 
+func (r *hybridRuntime) GetStyledViewport(ctx context.Context, handle ports.RuntimeHandle, lines int) (string, error) {
+	backend, raw := r.route(handle)
+	if reader, ok := backend.(ports.StyledTerminalViewportReader); ok {
+		return reader.GetStyledViewport(ctx, raw, lines)
+	}
+	return backend.GetStyledOutput(ctx, raw, lines)
+}
+
 func (r *hybridRuntime) IsSupervisedProcessAlive(ctx context.Context, handle ports.RuntimeHandle, ref ports.SupervisedProcessRef) (bool, error) {
 	backend, raw := r.route(handle)
 	ref = normalizeProcessRef(handle, raw, ref)

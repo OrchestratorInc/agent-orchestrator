@@ -7,6 +7,8 @@ import type {
 	ConversationPlan,
 	ConversationTurn,
 } from "./types";
+import { samePullRequest, type PullRequestRef } from "../../../shared/chat/pull-request-automation";
+import { pullRequestFeedbackOf } from "./automationMessages";
 
 export type ConversationGroup = {
 	key: string;
@@ -68,11 +70,15 @@ export function queuedConversationMessages(snapshot: ConversationSnapshot, openi
 	);
 }
 
-/** Keep conversation signal while removing provider telemetry/noise. */
+/**
+ * Keep conversation signal while removing provider telemetry/noise. A queued
+ * turn's PR review comments and failing CI stay: they draw as the PR's line
+ * that says it goes "after this turn", as on the desktop.
+ */
 export function readableConversationItems(snapshot: ConversationSnapshot, openingTurnId?: string): ConversationItem[] {
 	const plannedTurns = new Set(snapshot.turns.filter((turn) => turn.plan?.steps.length).map((turn) => turn.id));
 	const queued = queuedTurnIds(snapshot, openingTurnId);
-	return snapshot.items.filter((item) => !item.turnId || !queued.has(item.turnId)).filter((item) => item.kind === "message" || (
+	return snapshot.items.filter((item) => !item.turnId || !queued.has(item.turnId) || pullRequestFeedbackOf(item) !== undefined).filter((item) => item.kind === "message" || (
 		item.activityKind !== "usage" &&
 		item.activityKind !== "reasoning" &&
 		// The model picker already names the model that answered.
@@ -116,7 +122,52 @@ export function groupConversationByTurn(
 	}
 	groups.sort((left, right) => left.anchor - right.anchor);
 	attachCurrentPlans(groups);
-	return groups.flatMap(splitAtSteers);
+	return mergeQueuedPullRequestFeedback(groups.flatMap(splitAtSteers));
+}
+
+/**
+ * The newest group that is not a queued turn: where the conversation's live
+ * edge is. The only queued turns the timeline draws are PR feedback waiting
+ * behind the running turn ("after this turn"), and they sort after it; the
+ * turn a send started is still the newest row the person is reading.
+ */
+export function newestLiveGroupIndex(groups: ReadonlyArray<Pick<ConversationGroup, "turn">>): number {
+	for (let index = groups.length - 1; index >= 0; index--) {
+		if (groups[index]!.turn?.state !== "queued") return index;
+	}
+	return groups.length - 1;
+}
+
+/**
+ * Queued turns that hold only one PR's review comments or failing CI, back to
+ * back, as one group. The daemon queues each comment that arrives while the
+ * agent works as its own turn, so a review round would stack one line per
+ * comment under the working row; as one group its messages draw as one line
+ * whose counts grow in place. The group keeps the first turn's key, so the
+ * line stays where it is.
+ */
+function mergeQueuedPullRequestFeedback(groups: ConversationGroup[]): ConversationGroup[] {
+	// The PR every item of the group is feedback for; none when any is not, or
+	// is for another PR (the same number in another repository is another PR).
+	const pullRequestOf = (group: ConversationGroup) => {
+		if (group.turn?.state !== "queued" || group.items.length === 0) return undefined;
+		const prs = group.items.map((item) => pullRequestFeedbackOf(item));
+		const [first] = prs;
+		return first && prs.every((pr) => pr && samePullRequest(pr, first)) ? first : undefined;
+	};
+	const merged: ConversationGroup[] = [];
+	let runPullRequest: PullRequestRef | undefined;
+	for (const group of groups) {
+		const pullRequest = pullRequestOf(group);
+		const previous = merged.at(-1);
+		if (pullRequest && runPullRequest && samePullRequest(pullRequest, runPullRequest) && previous) {
+			merged[merged.length - 1] = { ...previous, items: [...previous.items, ...group.items] };
+			continue;
+		}
+		merged.push(group);
+		runPullRequest = pullRequest;
+	}
+	return merged.length === groups.length ? groups : merged;
 }
 
 /**
@@ -435,6 +486,25 @@ export function countActivityNodes(nodes: ActivityNode[]): number {
 export function activityNodesRunning(nodes: ActivityNode[]): boolean {
 	return nodes.some((node) => node.activity.status === "running" || activityNodesRunning(node.children));
 }
+
+/**
+ * What a compaction row says, in the desktop's words: under way, could not run
+ * (with why, or that it was stopped), or done with what it freed and how full
+ * the context is now.
+ */
+export function compactionLine(activity: ConversationActivity): string {
+	if (activity.status === "running") return "Compacting conversation";
+	if (activity.status === "failed" || activity.status === "cancelled") {
+		const reason = activity.detail?.error || (activity.status === "cancelled" ? "Stopped" : "");
+		return reason ? `Couldn't compact conversation · ${reason}` : "Couldn't compact conversation";
+	}
+	const reclaimed = activity.detail?.tokensReclaimed;
+	const after = activity.detail?.tokensAfter;
+	const window = activity.detail?.contextWindow;
+	return `Compacted conversation${reclaimed ? ` · −${formatTokens(reclaimed)}` : ""}${after && window ? ` · ${Math.round((after / window) * 100)}% full` : ""}`;
+}
+
+function formatTokens(value: number): string { return value >= 1_000 ? `${(value / 1_000).toFixed(value >= 10_000 ? 0 : 1)}k` : String(value); }
 
 export function summarizeActivities(activities: ConversationActivity[]): string {
 	let reads = 0;

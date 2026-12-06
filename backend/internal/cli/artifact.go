@@ -5,10 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"text/tabwriter"
+	"time"
 
 	"github.com/spf13/cobra"
 )
@@ -35,7 +38,8 @@ func newArtifactCommand(ctx *commandContext) *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE:  func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
-	cmd.AddCommand(&cobra.Command{
+	var asJSON bool
+	add := &cobra.Command{
 		Use:   "add <path>...",
 		Short: "Register files in the artifact directory as deliverables",
 		Long: "Register files or bundle directories in this session's artifact directory as\n" +
@@ -50,13 +54,108 @@ func newArtifactCommand(ctx *commandContext) *cobra.Command {
   ao artifact add brand.html icons/app.icon`,
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return ctx.artifactAdd(cmd.Context(), cmd.OutOrStdout(), args)
+			return ctx.artifactAdd(cmd.Context(), cmd.OutOrStdout(), args, asJSON)
 		},
-	})
+	}
+	add.Flags().BoolVar(&asJSON, "json", false, "Output as JSON")
+	var lsJSON bool
+	ls := &cobra.Command{
+		Use:   "ls <session>",
+		Short: "List a session's artifacts",
+		Args:  usageArgs(cobra.ExactArgs(1)),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return ctx.artifactList(cmd.Context(), cmd.OutOrStdout(), strings.TrimSpace(args[0]), lsJSON)
+		},
+	}
+	ls.Flags().BoolVar(&lsJSON, "json", false, "Output as JSON")
+	var output string
+	get := &cobra.Command{
+		Use:   "get <session> <path>",
+		Short: "Download one of a session's artifacts",
+		Long: "Download one of a session's artifacts, as `ao artifact ls` lists it. The file is saved\n" +
+			"under its own name in the current folder unless -o names another file; -o - writes it\n" +
+			"to standard output.",
+		Example: `  ao artifact get ao-12 report.html
+  ao artifact get ao-12 charts/q3.png -o q3.png --host cloud`,
+		Args: usageArgs(cobra.ExactArgs(2)),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return ctx.artifactGet(cmd.Context(), cmd.OutOrStdout(), strings.TrimSpace(args[0]), args[1], output)
+		},
+	}
+	get.Flags().StringVarP(&output, "output", "o", "", "File to save to, or - for standard output")
+	cmd.AddCommand(add, ls, get)
 	return cmd
 }
 
-func (c *commandContext) artifactAdd(ctx context.Context, out io.Writer, paths []string) error {
+func (c *commandContext) artifactList(ctx context.Context, out io.Writer, sessionID string, asJSON bool) error {
+	var res sessionResponse
+	if err := c.getJSON(ctx, "sessions/"+url.PathEscape(sessionID), &res); err != nil {
+		return err
+	}
+	files := res.Session.ArtifactFiles
+	if asJSON {
+		return writeJSON(out, map[string][]sessionArtifactDTO{"artifacts": append([]sessionArtifactDTO{}, files...)})
+	}
+	if len(files) == 0 {
+		_, err := fmt.Fprintf(out, "%s has no artifacts\n", sessionID)
+		return err
+	}
+	tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
+	_, _ = fmt.Fprintln(tw, "PATH\tKIND\tSIZE\tUPDATED")
+	for _, file := range files {
+		updated := ""
+		if !file.UpdatedAt.IsZero() {
+			updated = file.UpdatedAt.UTC().Format(time.RFC3339)
+		}
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%d\t%s\n", file.Path, file.Kind, file.Size, updated)
+	}
+	return tw.Flush()
+}
+
+func (c *commandContext) artifactGet(ctx context.Context, out io.Writer, sessionID, artifactPath, output string) error {
+	artifactPath = strings.Trim(artifactPath, "/")
+	if sessionID == "" || artifactPath == "" {
+		return usageError{errors.New("usage: ao artifact get <session> <path>")}
+	}
+	filePath := "sessions/" + url.PathEscape(sessionID) + "/artifact-files/" + (&url.URL{Path: artifactPath}).EscapedPath()
+	if c.dryRun {
+		return c.checkAccess(ctx, http.MethodGet, "/api/v1/"+filePath, nil, nil)
+	}
+	toStdout, implicit := output == "-", output == ""
+	if implicit {
+		output = filepath.Base(artifactPath)
+		if _, err := os.Lstat(output); err == nil {
+			return fmt.Errorf("%s already exists here; pass -o to choose where to save it", output)
+		}
+	}
+	var raw rawResponse
+	if err := c.getJSON(ctx, filePath+"?source=1", &raw); err != nil {
+		return err
+	}
+	if toStdout {
+		_, err := out.Write(raw.body)
+		return err
+	}
+	flags := os.O_WRONLY | os.O_CREATE | os.O_TRUNC
+	if implicit {
+		flags = os.O_WRONLY | os.O_CREATE | os.O_EXCL
+	}
+	file, err := os.OpenFile(output, flags, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := file.Write(raw.body); err != nil {
+		_ = file.Close()
+		return err
+	}
+	if err := file.Close(); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(out, "Saved %s (%d bytes)\n", output, len(raw.body))
+	return err
+}
+
+func (c *commandContext) artifactAdd(ctx context.Context, out io.Writer, paths []string, asJSON bool) error {
 	sessionID := strings.TrimSpace(os.Getenv("AO_SESSION_ID"))
 	if sessionID == "" {
 		return usageError{errors.New("usage: AO_SESSION_ID is required")}
@@ -76,6 +175,9 @@ func (c *commandContext) artifactAdd(ctx context.Context, out io.Writer, paths [
 	path := "sessions/" + url.PathEscape(sessionID) + "/artifact-registrations"
 	if err := c.postJSON(ctx, path, artifactRegisterRequest{Paths: expanded, WorkingDir: workingDir}, &response); err != nil {
 		return err
+	}
+	if asJSON {
+		return writeJSON(out, response)
 	}
 	_, err := io.WriteString(out, artifactAddSummary(response))
 	return err
@@ -100,11 +202,16 @@ func expandHome(path, home string) string {
 	return path
 }
 
+// reviseInPlaceHint is printed after every registration: agents otherwise
+// write and register a new file for each feedback round on the same topic.
+const reviseInPlaceHint = "For a later round on the same topic, edit, overwrite, or mv the registered file instead of registering a new one.\n"
+
 // artifactAddSummary tells the agent what the user will and won't see. Files
 // left unregistered do not appear as artifacts, and nothing else says so.
 func artifactAddSummary(r artifactRegisterResponse) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Registered %s.\n", strings.Join(r.Registered, ", "))
+	b.WriteString(reviseInPlaceHint)
 	if r.OtherFiles > 0 {
 		noun := "files stay"
 		if r.OtherFiles == 1 {

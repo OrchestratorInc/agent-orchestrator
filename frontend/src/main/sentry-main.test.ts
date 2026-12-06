@@ -429,6 +429,36 @@ describe("Electron main Sentry configuration", () => {
 		expect(JSON.stringify(event)).not.toContain("private session");
 	});
 
+	it("keeps the failing API route and status on an untyped renderer 5xx, and splits issues by route", async () => {
+		const transport = await initMainSentry("1.0.0", dataDir, "/tmp/ao-electron-test");
+		const beforeSend = sdk.init.mock.calls[0]?.[0].beforeSend as (event: ErrorEvent) => ErrorEvent;
+		const send = (route: string, status = "500") => {
+			transport.capture({ consentGeneration: "generation-1", kind: "message", message: "private session", level: "error", tags: { category: "http_5xx", operation: route, route, http_status: status } });
+			return beforeSend(sdk.captureEvent.mock.calls.at(-1)?.[0] as ErrorEvent);
+		};
+		const sessions = send("GET /api/v1/sessions/:id");
+		expect(sessions.tags).toMatchObject({ route: "GET /api/v1/sessions/:id", http_status: "500" });
+		expect(send("GET /api/v1/projects").fingerprint).not.toEqual(sessions.fingerprint);
+		// Anything that is not a method plus a template path never becomes a tag.
+		const odd = send("GET /api/v1/sessions/ab cd?token=secret", "5xx");
+		expect(odd.tags).not.toHaveProperty("route");
+		expect(odd.tags).not.toHaveProperty("http_status");
+		expect(JSON.stringify(sessions)).not.toContain("private session");
+	});
+
+	it("keeps a listed error class on a window error, splits issues by it, and drops any other value", async () => {
+		const transport = await initMainSentry("1.0.0", dataDir, "/tmp/ao-electron-test");
+		const beforeSend = sdk.init.mock.calls[0]?.[0].beforeSend as (event: ErrorEvent) => ErrorEvent;
+		const send = (errorClass: string) => {
+			transport.capture({ consentGeneration: "generation-1", kind: "exception", message: "private", level: "error", tags: { category: "renderer_exception", code: "WINDOW_ERROR", error_class: errorClass }, exception: { type: "Error", frames: [] } });
+			return beforeSend(sdk.captureEvent.mock.calls.at(-1)?.[0] as ErrorEvent);
+		};
+		const chunk = send("chunk_load");
+		expect(chunk.tags).toMatchObject({ code: "WINDOW_ERROR", error_class: "chunk_load" });
+		expect(send("null_property").fingerprint).not.toEqual(chunk.fingerprint);
+		expect(send("alice@example.com").tags).not.toHaveProperty("error_class");
+	});
+
 	it("titles and groups a failed onboarding action by its action and reason alone", async () => {
 		const transport = await initMainSentry("1.0.0", dataDir, "/tmp/ao-electron-test");
 		const beforeSend = sdk.init.mock.calls[0]?.[0].beforeSend as (event: ErrorEvent) => ErrorEvent;
