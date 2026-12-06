@@ -1,0 +1,322 @@
+package devices
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"testing"
+	"time"
+)
+
+var storageNow = time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+
+// realTracksFiles is the git check itself, before a lab replaces it.
+var realTracksFiles = tracksFiles
+
+type storageLab struct {
+	t        *testing.T
+	dataDir  string
+	derived  string
+	worktree string // a session's worktree inside AO's worktrees
+	spaces   []WorkspaceInfo
+	plists   map[string]string // DerivedData folder name -> WorkspacePath
+}
+
+// newStorageLab lays out a data dir with device support on, one session
+// worktree holding an Expo app's android and ios projects, and a DerivedData
+// folder. git is faked to track nothing; plist reads come from lab.plists.
+func newStorageLab(t *testing.T) *storageLab {
+	t.Helper()
+	root := t.TempDir()
+	lab := &storageLab{
+		t:        t,
+		dataDir:  filepath.Join(root, "ao"),
+		derived:  filepath.Join(root, "DerivedData"),
+		worktree: filepath.Join(root, "ao", "worktrees", "proj", "s-1"),
+		plists:   map[string]string{},
+	}
+	mkfile(t, markerPath(lab.dataDir), "")
+	mkdir(t, lab.derived)
+	app := filepath.Join(lab.worktree, "packages", "mobile")
+	mkfile(t, filepath.Join(app, "android", "settings.gradle"), "")
+	mkfile(t, filepath.Join(app, "android", "app", "src", "main", "AndroidManifest.xml"), "<manifest/>")
+	mkfile(t, filepath.Join(app, "android", "app", "build", "outputs", "app.apk"), "apk-bytes")
+	mkfile(t, filepath.Join(app, "android", "app", ".cxx", "obj.o"), "obj")
+	mkfile(t, filepath.Join(app, "android", "build", "tmp.bin"), "tmp")
+	mkfile(t, filepath.Join(app, "ios", "Podfile"), "")
+	mkfile(t, filepath.Join(app, "ios", "build", "App.app", "App"), "binary")
+	// A dependency's own android build folder belongs to node_modules.
+	mkfile(t, filepath.Join(app, "node_modules", "lib", "android", "settings.gradle"), "")
+	mkfile(t, filepath.Join(app, "node_modules", "lib", "android", "build", "x"), "x")
+	mkfile(t, filepath.Join(lab.worktree, "node_modules", "lib", "android", "settings.gradle"), "")
+	mkfile(t, filepath.Join(lab.worktree, "node_modules", "lib", "android", "build", "x"), "x")
+
+	prevTracks, prevRead := tracksFiles, readWorkspacePath
+	tracksFiles = func(context.Context, string, string) bool { return false }
+	readWorkspacePath = func(_ context.Context, plist string) (string, error) {
+		if path, ok := lab.plists[filepath.Base(filepath.Dir(plist))]; ok {
+			return path, nil
+		}
+		return "", os.ErrNotExist
+	}
+	t.Cleanup(func() { tracksFiles, readWorkspacePath = prevTracks, prevRead })
+	return lab
+}
+
+func (lab *storageLab) service() *Service {
+	return &Service{
+		cfg: Config{
+			DataDir:        lab.dataDir,
+			DerivedDataDir: lab.derived,
+			Workspaces:     func(context.Context) ([]WorkspaceInfo, error) { return lab.spaces, nil },
+			Now:            func() time.Time { return storageNow },
+		},
+		log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+}
+
+func (lab *storageLab) app(parts ...string) string {
+	return filepath.Join(append([]string{lab.worktree, "packages", "mobile"}, parts...)...)
+}
+
+func (lab *storageLab) derivedFor(name, workspace string) string {
+	dir := filepath.Join(lab.derived, name)
+	mkfile(lab.t, filepath.Join(dir, "info.plist"), "")
+	mkfile(lab.t, filepath.Join(dir, "Build", "Products", "App.app", "App"), "derived-bytes")
+	lab.plists[name] = workspace
+	return dir
+}
+
+func TestTheSweepDeletesBuildOutputsOfASessionUntouchedForThreeDays(t *testing.T) {
+	lab := newStorageLab(t)
+	lab.spaces = []WorkspaceInfo{{Path: lab.worktree, LastActive: storageNow.Add(-73 * time.Hour)}}
+	swept := lab.service().sweepStorage(context.Background())
+	for _, gone := range []string{lab.app("android", "app", "build"), lab.app("android", "app", ".cxx"), lab.app("android", "build"), lab.app("ios", "build")} {
+		if exists(gone) {
+			t.Errorf("%s still there", gone)
+		}
+		if !slices.Contains(swept.Removed, gone) {
+			t.Errorf("sweep did not report %s: %v", gone, swept.Removed)
+		}
+	}
+	if want := int64(len("apk-bytes") + len("obj") + len("tmp") + len("binary")); swept.BuildOutputs != want {
+		t.Errorf("freed %d bytes of build outputs, want %d", swept.BuildOutputs, want)
+	}
+	for _, kept := range []string{lab.app("android", "app", "src", "main", "AndroidManifest.xml"), lab.app("ios", "Podfile"), lab.app("node_modules", "lib", "android", "build", "x"), filepath.Join(lab.worktree, "node_modules", "lib", "android", "build", "x")} {
+		if !exists(kept) {
+			t.Errorf("deleted %s, which is not a build output of the app", kept)
+		}
+	}
+}
+
+func TestTheSweepLeavesSessionsThatMayStillBuild(t *testing.T) {
+	cases := map[string]WorkspaceInfo{
+		"active an hour ago":        {LastActive: storageNow.Add(-time.Hour)},
+		"untouched but working now": {LastActive: storageNow.Add(-100 * time.Hour), Busy: true},
+		"last activity unknown":     {},
+		"just short of three days":  {LastActive: storageNow.Add(-71 * time.Hour)},
+	}
+	for name, ws := range cases {
+		t.Run(name, func(t *testing.T) {
+			lab := newStorageLab(t)
+			ws.Path = lab.worktree
+			lab.spaces = []WorkspaceInfo{ws}
+			if swept := lab.service().sweepStorage(context.Background()); len(swept.Removed) != 0 {
+				t.Fatalf("deleted %v", swept.Removed)
+			}
+			if !exists(lab.app("android", "app", "build", "outputs", "app.apk")) {
+				t.Fatal("deleted the build of a session that may still build")
+			}
+		})
+	}
+}
+
+func TestTheSweepNeverTouchesAProjectOutsideAOsWorktrees(t *testing.T) {
+	lab := newStorageLab(t)
+	own := filepath.Join(t.TempDir(), "my-app")
+	mkfile(t, filepath.Join(own, "android", "settings.gradle"), "")
+	mkfile(t, filepath.Join(own, "android", "app", "build", "app.apk"), "apk")
+	lab.spaces = []WorkspaceInfo{{Path: own, LastActive: storageNow.Add(-1000 * time.Hour)}}
+	lab.service().sweepStorage(context.Background())
+	if !exists(filepath.Join(own, "android", "app", "build", "app.apk")) {
+		t.Fatal("deleted a build in the user's own project")
+	}
+}
+
+func TestTheSweepWaitsWhileDeviceSupportIsOff(t *testing.T) {
+	lab := newStorageLab(t)
+	if err := os.Remove(markerPath(lab.dataDir)); err != nil {
+		t.Fatal(err)
+	}
+	lab.spaces = []WorkspaceInfo{{Path: lab.worktree, LastActive: storageNow.Add(-100 * time.Hour)}}
+	if swept := lab.service().sweepStorage(context.Background()); len(swept.Removed) != 0 {
+		t.Fatalf("swept with device support off: %v", swept.Removed)
+	}
+}
+
+func TestTheSweepDoesNotFollowASymlinkedBuildFolder(t *testing.T) {
+	lab := newStorageLab(t)
+	elsewhere := filepath.Join(t.TempDir(), "keep")
+	mkfile(t, filepath.Join(elsewhere, "precious"), "data")
+	link := lab.app("android", "app", "build")
+	if err := os.RemoveAll(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(elsewhere, link); err != nil {
+		t.Fatal(err)
+	}
+	lab.spaces = []WorkspaceInfo{{Path: lab.worktree, LastActive: storageNow.Add(-100 * time.Hour)}}
+	lab.service().sweepStorage(context.Background())
+	if !exists(filepath.Join(elsewhere, "precious")) {
+		t.Fatal("deleted what a symlinked build folder points at")
+	}
+	if !exists(link) {
+		t.Fatal("removed the symlink itself")
+	}
+}
+
+func TestTheSweepDoesNotFollowASymlinkedParentOutOfTheWorktree(t *testing.T) {
+	lab := newStorageLab(t)
+	elsewhere := filepath.Join(t.TempDir(), "shared-app")
+	mkfile(t, filepath.Join(elsewhere, "build", "precious"), "data")
+	app := lab.app("android", "app")
+	if err := os.RemoveAll(app); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(elsewhere, app); err != nil {
+		t.Fatal(err)
+	}
+	lab.spaces = []WorkspaceInfo{{Path: lab.worktree, LastActive: storageNow.Add(-100 * time.Hour)}}
+	lab.service().sweepStorage(context.Background())
+	if !exists(filepath.Join(elsewhere, "build", "precious")) {
+		t.Fatal("deleted a build folder outside the worktree through a symlinked parent")
+	}
+}
+
+func TestTheSweepKeepsABuildFolderGitTracks(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	lab := newStorageLab(t)
+	tracksFiles = realTracksFiles
+	runGit(t, lab.worktree, "init", "-q")
+	runGit(t, lab.worktree, "add", "-f", filepath.Join("packages", "mobile", "ios", "build"))
+	runGit(t, lab.worktree, "-c", "user.email=lab@example.com", "-c", "user.name=lab", "commit", "-q", "-m", "build")
+	lab.spaces = []WorkspaceInfo{{Path: lab.worktree, LastActive: storageNow.Add(-100 * time.Hour)}}
+	lab.service().sweepStorage(context.Background())
+	if !exists(lab.app("ios", "build", "App.app", "App")) {
+		t.Fatal("deleted a build folder git tracks")
+	}
+	if exists(lab.app("android", "app", "build")) {
+		t.Fatal("kept an untracked build folder")
+	}
+}
+
+func TestTheSweepDeletesDerivedDataOfAOWorktreesOnly(t *testing.T) {
+	lab := newStorageLab(t)
+	removed := lab.derivedFor("Removed-aaa", filepath.Join(lab.dataDir, "worktrees", "proj", "s-gone", "ios", "App.xcworkspace"))
+	live := lab.derivedFor("Live-bbb", lab.app("ios", "App.xcworkspace"))
+	mkdir(t, lab.app("ios", "App.xcworkspace"))
+	own := lab.derivedFor("Own-ccc", filepath.Join(t.TempDir(), "gone", "Own.xcworkspace"))
+	unreadable := filepath.Join(lab.derived, "Unreadable-ddd")
+	mkfile(t, filepath.Join(unreadable, "info.plist"), "")
+	lab.spaces = []WorkspaceInfo{{Path: lab.worktree, LastActive: storageNow.Add(-time.Hour)}}
+
+	swept := lab.service().sweepStorage(context.Background())
+	if exists(removed) {
+		t.Error("kept DerivedData of a removed AO worktree")
+	}
+	if swept.DerivedData != int64(len("derived-bytes")) {
+		t.Errorf("freed %d bytes of DerivedData, want %d", swept.DerivedData, len("derived-bytes"))
+	}
+	for name, dir := range map[string]string{"a live session's": live, "the user's own project's": own, "an unreadable": unreadable} {
+		if !exists(dir) {
+			t.Errorf("deleted %s DerivedData", name)
+		}
+	}
+}
+
+func TestTheSweepDeletesDerivedDataOfAStaleSession(t *testing.T) {
+	lab := newStorageLab(t)
+	mkdir(t, lab.app("ios", "App.xcworkspace"))
+	stale := lab.derivedFor("Stale-eee", lab.app("ios", "App.xcworkspace"))
+	lab.spaces = []WorkspaceInfo{{Path: lab.worktree, LastActive: storageNow.Add(-100 * time.Hour)}}
+	lab.service().sweepStorage(context.Background())
+	if exists(stale) {
+		t.Fatal("kept DerivedData of a session untouched for three days")
+	}
+}
+
+func TestTheSweepRunsAfterItsDelayAndStopsWithTheService(t *testing.T) {
+	lab := newStorageLab(t)
+	prevDelay, prevEvery := sweepDelay, sweepEvery
+	sweepDelay, sweepEvery = time.Millisecond, time.Hour
+	t.Cleanup(func() { sweepDelay, sweepEvery = prevDelay, prevEvery })
+	lab.spaces = []WorkspaceInfo{{Path: lab.worktree, LastActive: storageNow.Add(-100 * time.Hour)}}
+	svc := lab.service()
+	ctx, cancel := context.WithCancel(context.Background())
+	svc.background.Add(1)
+	go svc.sweepStorageLoop(ctx)
+	deadline := time.Now().Add(5 * time.Second)
+	for exists(lab.app("android", "app", "build")) {
+		if time.Now().After(deadline) {
+			cancel()
+			t.Fatal("the first sweep never ran")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	cancel()
+	svc.background.Wait()
+}
+
+func TestPlutilReadsAWorkspacePath(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("plutil is macOS only")
+	}
+	plist := filepath.Join(t.TempDir(), "info.plist")
+	mkfile(t, plist, `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>LastAccessedDate</key><date>2026-12-01T10:00:00Z</date>
+<key>WorkspacePath</key><string>/Users/demo/.ao/data/worktrees/proj/s-1/ios/App.xcworkspace</string>
+</dict></plist>`)
+	got, err := readWorkspacePath(context.Background(), plist)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "/Users/demo/.ao/data/worktrees/proj/s-1/ios/App.xcworkspace"; got != want {
+		t.Fatalf("read %q, want %q", got, want)
+	}
+}
+
+func runGit(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+}
+
+func mkdir(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func mkfile(t *testing.T, path, content string) {
+	t.Helper()
+	mkdir(t, filepath.Dir(path))
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func exists(path string) bool {
+	_, err := os.Lstat(path)
+	return err == nil
+}

@@ -1,0 +1,349 @@
+package devices
+
+import (
+	"context"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/process"
+)
+
+// The storage sweep deletes what an app build leaves behind in AO's
+// worktrees once nobody needs it: Xcode's DerivedData for a worktree that is
+// gone, and the build outputs of sessions untouched for a few days. Each is
+// rebuilt on the next build. Shared caches (Gradle, CocoaPods, Xcode's module
+// cache) stay, because they keep every rebuild fast, and nothing outside AO's
+// worktrees is touched: not the user's own projects, not their DerivedData.
+
+// WorkspaceInfo is what the storage sweep needs to know about a session's
+// worktree.
+type WorkspaceInfo struct {
+	Path string
+	// LastActive is when the session's agent last did something. Zero is
+	// unknown, and an unknown session's worktree is left alone.
+	LastActive time.Time
+	// Busy is an agent at work in it now.
+	Busy bool
+}
+
+// WorkspaceLister lists the sessions' worktrees, ended sessions included.
+type WorkspaceLister func(ctx context.Context) ([]WorkspaceInfo, error)
+
+var (
+	// sweepDelay is how long after the daemon starts the first sweep runs, so
+	// it stays out of the way of start-up.
+	sweepDelay = 10 * time.Minute
+	// sweepEvery is how often the sweep runs after that.
+	sweepEvery = 24 * time.Hour
+)
+
+// staleBuildsAfter is how long a session goes untouched before its build
+// outputs are deleted.
+const staleBuildsAfter = 72 * time.Hour
+
+// plutilTimeout bounds reading one DerivedData folder's info.plist.
+const plutilTimeout = 10 * time.Second
+
+// gitTimeout bounds asking git whether a build folder holds tracked files.
+const gitTimeout = 30 * time.Second
+
+// readWorkspacePath reads the workspace a DerivedData folder was built for
+// from its info.plist. plutil reads both plist formats Xcode writes.
+var readWorkspacePath = func(ctx context.Context, plist string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, plutilTimeout)
+	defer cancel()
+	out, err := process.CommandContext(ctx, "/usr/bin/plutil", "-extract", "WorkspacePath", "raw", "-o", "-", plist).Output()
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// tracksFiles reports whether git tracks anything under dir in the worktree.
+// A worktree git cannot read counts as tracking, so nothing in it is deleted.
+var tracksFiles = func(ctx context.Context, worktree, dir string) bool {
+	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
+	defer cancel()
+	rel, err := filepath.Rel(worktree, dir)
+	if err != nil {
+		return true
+	}
+	out, err := process.CommandContext(ctx, "git", "-C", worktree, "ls-files", "--", rel).Output()
+	return err != nil || strings.TrimSpace(string(out)) != ""
+}
+
+// StorageSweep is what one sweep freed.
+type StorageSweep struct {
+	// BuildOutputs and DerivedData are the bytes deleted from each.
+	BuildOutputs int64
+	DerivedData  int64
+	// Removed lists the folders deleted.
+	Removed []string
+}
+
+// sweepStorageLoop runs the sweep once after sweepDelay and then every
+// sweepEvery until ctx ends.
+func (s *Service) sweepStorageLoop(ctx context.Context) {
+	defer s.background.Done()
+	timer := time.NewTimer(sweepDelay)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+		}
+		s.sweepStorage(ctx)
+		timer.Reset(sweepEvery)
+	}
+}
+
+// sweepStorage deletes stale build outputs and DerivedData. It runs only
+// while device support is on.
+func (s *Service) sweepStorage(ctx context.Context) StorageSweep {
+	var swept StorageSweep
+	if s.cfg.Workspaces == nil || !Enabled(s.cfg.DataDir) {
+		return swept
+	}
+	roots := managedRoots(filepath.Join(s.cfg.DataDir, "worktrees"))
+	if len(roots) == 0 {
+		return swept
+	}
+	workspaces, err := s.cfg.Workspaces(ctx)
+	if err != nil {
+		s.log.Warn("device storage sweep: list sessions", "err", err)
+		return swept
+	}
+	now := s.cfg.Now()
+	var stale []string
+	for _, ws := range workspaces {
+		if ws.Path == "" || ws.Busy || ws.LastActive.IsZero() || now.Sub(ws.LastActive) < staleBuildsAfter || !inside(roots, ws.Path) {
+			continue
+		}
+		if info, err := os.Stat(ws.Path); err != nil || !info.IsDir() {
+			continue
+		}
+		stale = append(stale, filepath.Clean(ws.Path))
+	}
+	for _, worktree := range stale {
+		for _, dir := range buildOutputDirs(worktree) {
+			if ctx.Err() != nil {
+				return swept
+			}
+			if !removable(worktree, dir) || tracksFiles(ctx, worktree, dir) {
+				continue
+			}
+			if freed, ok := s.removeDir(dir); ok {
+				swept.BuildOutputs += freed
+				swept.Removed = append(swept.Removed, dir)
+			}
+		}
+	}
+	derived := s.cfg.DerivedDataDir
+	if derived == "" {
+		derived = defaultDerivedDataDir()
+	}
+	if derived != "" {
+		entries, _ := os.ReadDir(derived)
+		for _, entry := range entries {
+			if ctx.Err() != nil {
+				return swept
+			}
+			dir := filepath.Join(derived, entry.Name())
+			if !derivedDataGone(ctx, dir, roots, stale) {
+				continue
+			}
+			if freed, ok := s.removeDir(dir); ok {
+				swept.DerivedData += freed
+				swept.Removed = append(swept.Removed, dir)
+			}
+		}
+	}
+	if len(swept.Removed) > 0 {
+		s.log.Info("device storage sweep", "build_outputs_bytes", swept.BuildOutputs, "derived_data_bytes", swept.DerivedData, "folders", len(swept.Removed))
+	}
+	return swept
+}
+
+// derivedDataGone reports whether a DerivedData folder was built for a
+// workspace in AO's worktrees that no longer exists, or that sits in a stale
+// worktree. A folder for any other workspace is the user's own and stays.
+func derivedDataGone(ctx context.Context, dir string, roots, stale []string) bool {
+	info, err := os.Lstat(dir)
+	if err != nil || !info.IsDir() {
+		return false
+	}
+	workspace, err := readWorkspacePath(ctx, filepath.Join(dir, "info.plist"))
+	if err != nil || workspace == "" || !filepath.IsAbs(workspace) || !inside(roots, workspace) {
+		return false
+	}
+	if inside(stale, workspace) {
+		return true
+	}
+	_, err = os.Stat(workspace)
+	return errors.Is(err, fs.ErrNotExist)
+}
+
+// removeDir deletes a folder and returns the bytes it held.
+func (s *Service) removeDir(dir string) (int64, bool) {
+	size := dirSize(dir)
+	if err := os.RemoveAll(dir); err != nil {
+		s.log.Warn("device storage sweep: delete", "dir", dir, "err", err)
+		return 0, false
+	}
+	return size, true
+}
+
+// buildOutputNames are the folders an app build writes inside a React Native
+// or native project, by the platform folder they sit in.
+var buildOutputNames = map[string][]string{
+	"android": {filepath.Join("app", "build"), filepath.Join("app", ".cxx"), "build"},
+	"ios":     {"build"},
+}
+
+// buildOutputSearchDepth is how deep under a worktree a project's android or
+// ios folder may sit (packages/mobile/android is three levels down).
+const buildOutputSearchDepth = 4
+
+// buildOutputDirs finds the build output folders of the Android and iOS
+// projects in a worktree. A platform folder counts only when it holds a
+// project: Gradle settings for Android, a Podfile or an Xcode project for iOS.
+func buildOutputDirs(worktree string) []string {
+	var dirs []string
+	_ = filepath.WalkDir(worktree, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil //nolint:nilerr // an unreadable folder holds nothing this sweep can delete
+		}
+		if !d.IsDir() {
+			return nil
+		}
+		rel, relErr := filepath.Rel(worktree, path)
+		if relErr != nil {
+			return filepath.SkipDir
+		}
+		depth := 0
+		if rel != "." {
+			depth = len(strings.Split(rel, string(filepath.Separator)))
+		}
+		name := d.Name()
+		if path != worktree && (strings.HasPrefix(name, ".") || name == "node_modules" || name == "Pods" || name == "build") {
+			return filepath.SkipDir
+		}
+		if names, ok := buildOutputNames[name]; ok && isPlatformProject(path, name) {
+			for _, n := range names {
+				if info, err := os.Lstat(filepath.Join(path, n)); err == nil && info.IsDir() {
+					dirs = append(dirs, filepath.Join(path, n))
+				}
+			}
+			return filepath.SkipDir
+		}
+		if depth >= buildOutputSearchDepth {
+			return filepath.SkipDir
+		}
+		return nil
+	})
+	return dirs
+}
+
+func isPlatformProject(dir, platform string) bool {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		name := e.Name()
+		switch platform {
+		case "android":
+			if name == "settings.gradle" || name == "settings.gradle.kts" {
+				return true
+			}
+		case "ios":
+			if name == "Podfile" || strings.HasSuffix(name, ".xcodeproj") || strings.HasSuffix(name, ".xcworkspace") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// removable reports whether a build folder is a real folder that resolves
+// inside its worktree: a symlinked folder, or one under a symlinked parent,
+// may point anywhere.
+func removable(worktree, dir string) bool {
+	info, err := os.Lstat(dir)
+	if err != nil || !info.IsDir() || info.Mode()&fs.ModeSymlink != 0 {
+		return false
+	}
+	resolved, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return false
+	}
+	root, err := filepath.EvalSymlinks(worktree)
+	if err != nil {
+		return false
+	}
+	return strictlyInside(root, resolved)
+}
+
+// managedRoots is the worktree root as written and as resolved, so a path
+// recorded either way is recognised. None when it does not exist.
+func managedRoots(root string) []string {
+	resolved, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return nil
+	}
+	roots := []string{filepath.Clean(root)}
+	if resolved != roots[0] {
+		roots = append(roots, resolved)
+	}
+	return roots
+}
+
+// inside reports whether path is strictly inside one of roots.
+func inside(roots []string, path string) bool {
+	for _, root := range roots {
+		if strictlyInside(root, path) {
+			return true
+		}
+	}
+	return false
+}
+
+func strictlyInside(root, path string) bool {
+	rel, err := filepath.Rel(filepath.Clean(root), filepath.Clean(path))
+	return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
+}
+
+func dirSize(dir string) int64 {
+	var size int64
+	_ = filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil //nolint:nilerr // an unreadable entry is left out of the size
+		}
+		if d.IsDir() {
+			return nil
+		}
+		if info, err := d.Info(); err == nil && info.Mode().IsRegular() {
+			size += info.Size()
+		}
+		return nil
+	})
+	return size
+}
+
+// defaultDerivedDataDir is Xcode's default build folder, on macOS only.
+func defaultDerivedDataDir() string {
+	if runtime.GOOS != "darwin" {
+		return ""
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(home, "Library", "Developer", "Xcode", "DerivedData")
+}

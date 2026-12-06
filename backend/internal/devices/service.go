@@ -103,6 +103,12 @@ type Config struct {
 	IdleSuspendAfter time.Duration
 	// MemoryPressure reads the machine's memory pressure; nil reads the OS.
 	MemoryPressure func() MemoryPressure
+	// Workspaces lists the sessions' worktrees for the daily storage sweep
+	// (storage.go). Nil skips the sweep.
+	Workspaces WorkspaceLister
+	// DerivedDataDir is Xcode's DerivedData folder; empty is Xcode's default,
+	// on macOS only.
+	DerivedDataDir string
 	Now            func() time.Time
 }
 
@@ -582,6 +588,10 @@ func New(cfg Config) *Service {
 			defer close(s.reaperDone)
 			s.reap(ctx, every)
 		}()
+		if cfg.Workspaces != nil {
+			s.background.Add(1)
+			go s.sweepStorageLoop(ctx)
+		}
 	}
 	return s
 }
