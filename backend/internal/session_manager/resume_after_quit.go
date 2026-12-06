@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 // A desktop quit stops every agent but keeps its session and worktree
@@ -66,12 +67,21 @@ func (m *Manager) noteResumeAfterQuit(id domain.SessionID) error {
 }
 
 // noteResumedAfterQuit records in the marker when the sweep started the agent.
+// The marker keeps its time, so resumeAfterQuitFor still counts from the quit:
+// an agent that keeps exiting is not resumed for ever.
 func (m *Manager) noteResumedAfterQuit(id domain.SessionID) error {
 	path := m.resumeAfterQuitPath(id)
 	if path == "" {
 		return nil
 	}
-	return os.WriteFile(path, []byte(m.clock().UTC().Format(time.RFC3339Nano)), 0o600)
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(path, []byte(m.clock().UTC().Format(time.RFC3339Nano)), 0o600); err != nil {
+		return err
+	}
+	return os.Chtimes(path, info.ModTime(), info.ModTime())
 }
 
 // resumedAfterQuitAt is when the sweep started the session's agent, if it did.
@@ -146,9 +156,21 @@ func (m *Manager) resumeAfterQuitSession(ctx context.Context, id domain.SessionI
 	}
 	switch rec.Activity.State {
 	case domain.ActivityExited:
+		// A move to AO Cloud that is still pending is a person's to finish or
+		// roll back; resuming here would end it.
+		if rec.MoveStarted != "" {
+			m.clearResumeAfterQuit(id)
+			return nil
+		}
 		// Start it now; the nudge waits for a later sweep, so a terminal
-		// agent is up before anything is typed into it.
-		if _, err := m.ResumeAgentWithMode(ctx, id); err != nil {
+		// agent is up before anything is typed into it. Only with its own
+		// conversation: without one the agent would start over from its first
+		// prompt, which nobody asked for, so that session is left to a person.
+		if _, err := m.resumeAgentWithMode(ctx, id, true, nil); err != nil {
+			if errors.Is(err, ports.ErrNativeHistoryUnavailable) || errors.Is(err, ErrNotResumable) {
+				m.clearResumeAfterQuit(id)
+				return nil
+			}
 			return err
 		}
 		return m.noteResumedAfterQuit(id)

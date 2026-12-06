@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 func resumeMarked(t *testing.T, m *Manager, id domain.SessionID) bool {
@@ -172,5 +173,71 @@ func TestResumeAfterQuitDoesNotAskOnceAPersonHasTheSession(t *testing.T) {
 				t.Fatalf("asked anyway: msgs=%q marker=%v", messenger.msgs, resumeMarked(t, m, "mer-1"))
 			}
 		})
+	}
+}
+
+// Starting the agent keeps the marker's time, so the hour still counts from
+// the quit and an agent that keeps exiting is not resumed for ever.
+func TestResumeAfterQuitKeepsTheQuitTime(t *testing.T) {
+	runtime := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}
+	agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"codex", "resume", "agent-x"}}}
+	m, _, _ := newExitedResumeManagerWith(t, runtime, agent, &fakeMessenger{})
+	if err := m.noteResumeAfterQuit("mer-1"); err != nil {
+		t.Fatal(err)
+	}
+	quitAt := time.Now().Add(-50 * time.Minute).Truncate(time.Second)
+	if err := os.Chtimes(m.resumeAfterQuitPath("mer-1"), quitAt, quitAt); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.ResumeAfterQuit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(m.resumeAfterQuitPath("mer-1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info.ModTime().Equal(quitAt) {
+		t.Fatalf("marker time = %v, want the quit's %v", info.ModTime(), quitAt)
+	}
+}
+
+// A session whose move to AO Cloud is still pending is a person's to finish
+// or roll back: the sweep does not start it, which would end the move.
+func TestResumeAfterQuitLeavesAPendingMove(t *testing.T) {
+	runtime := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}
+	agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"codex", "resume", "agent-x"}}}
+	m, st, _ := newExitedResumeManagerWith(t, runtime, agent, &fakeMessenger{})
+	rec := st.sessions["mer-1"]
+	rec.MoveStarted = "m-1"
+	st.sessions["mer-1"] = rec
+	if err := m.noteResumeAfterQuit("mer-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.ResumeAfterQuit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.created != 0 || st.sessions["mer-1"].MoveStarted != "m-1" || resumeMarked(t, m, "mer-1") {
+		t.Fatalf("created=%d moveStarted=%q marker=%v", runtime.created, st.sessions["mer-1"].MoveStarted, resumeMarked(t, m, "mer-1"))
+	}
+}
+
+// Without its own conversation the agent would start over from its first
+// prompt; the sweep leaves such a session to a person instead.
+func TestResumeAfterQuitDoesNotStartAFreshConversation(t *testing.T) {
+	a := &interactiveTestAgent{preflight: ports.ErrNativeHistoryUnavailable}
+	m, st, rt, _ := interactiveManager(t, false, a)
+	m.dataDir = t.TempDir()
+	rec := st.sessions["mer-1"]
+	rec.Metadata.AgentSessionID = ""
+	rec.Metadata.AgentSessionIDLaunchID = ""
+	st.sessions[rec.ID] = rec
+	if err := m.noteResumeAfterQuit("mer-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.ResumeAfterQuit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if rt.created != 0 || resumeMarked(t, m, "mer-1") {
+		t.Fatalf("created=%d marker=%v; want no fresh launch and the session left to a person", rt.created, resumeMarked(t, m, "mer-1"))
 	}
 }
