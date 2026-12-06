@@ -35,6 +35,7 @@ var browserBatchReadCommands = map[string]bool{
 // that change which browser AO drives or install host integration.
 var browserBatchForbiddenCommands = map[string]string{
 	"batch":  "a batch cannot contain another batch",
+	"run":    "a batch cannot run JS scripts; call ao browser run directly",
 	"chrome": "Chrome mode setup is not a page action; run it on its own",
 	"target": "switching the browser target is not a page action; run it on its own",
 }

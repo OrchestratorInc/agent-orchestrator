@@ -137,6 +137,10 @@ func TestBrowserRemoteRoutingRequiresBrowserCommand(t *testing.T) {
 	if cfg != nil || rest != nil || err != nil {
 		t.Fatalf("no args must not forward: cfg=%v rest=%v err=%v", cfg, rest, err)
 	}
+	cfg, rest, err = remoteBrowserForward(os.Getenv, []string{"browser", "run", "--code", "1"})
+	if cfg != nil || rest != nil || err != nil {
+		t.Fatalf("browser run must not blindly forward to remote agent-browser: cfg=%v rest=%v err=%v", cfg, rest, err)
+	}
 }
 
 // TestBrowserRemoteSlowResponseSucceedsWithProductionClient covers the review

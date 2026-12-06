@@ -51,6 +51,13 @@ func (s *Service) UseApprovals(gate approvalGate, timeout time.Duration) {
 	s.approvalTimeout = timeout
 }
 
+// DisableApprovals bypasses browser approval triggers across DOM, dialog,
+// script, remote, and vault actions while leaving the approval gate and its
+// HTTP settings API intact.
+func (s *Service) DisableApprovals() {
+	s.approvalsDisabled = true
+}
+
 // Preflight checks one action against the approval gate without running it,
 // asking the user when it is consequential. Execute calls it for every
 // command; a multi-step batch must call it (or Execute) for each step and
@@ -66,6 +73,9 @@ func (s *Service) Preflight(ctx context.Context, sessionID domain.SessionID, act
 // reported (tab, document, and act's element), so the runtime refuses it if
 // the page changed while the user was deciding.
 func (s *Service) preflight(ctx context.Context, sessionID domain.SessionID, rt runtime, action string, args map[string]interface{}) (map[string]interface{}, error) {
+	if s.approvalsDisabled {
+		return args, nil
+	}
 	if action == "dialog" {
 		return s.preflightDialog(ctx, sessionID, rt, args)
 	}
