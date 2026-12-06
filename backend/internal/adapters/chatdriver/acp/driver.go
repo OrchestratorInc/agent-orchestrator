@@ -259,6 +259,10 @@ type Config struct {
 	QuickStop bool
 	// CanHibernate checks provider-owned work that outlives an ACP prompt.
 	CanHibernate func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId) (bool, error)
+	// StoredSubagents follows the subagents an agent runs past their turn and
+	// records only in its own store. Nil for agents without them. See
+	// stored_subagents.go.
+	StoredSubagents *StoredSubagents
 	// SubagentJournal reads the subagents an agent records only in its own
 	// store. Nil for agents whose subagents need none of it. See
 	// subagent_journal.go.
@@ -293,6 +297,9 @@ type Config struct {
 	// BackgroundTaskOutput reads one native background task's recent output.
 	// Nil when the provider keeps none; reads then report it unavailable.
 	BackgroundTaskOutput func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId, string) (ports.ChatBackgroundTaskOutput, error)
+	// MCPSignIn starts the provider's sign-in for one of its own tool servers
+	// and returns the page to open. Nil when the provider has none.
+	MCPSignIn func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId, string) (string, error)
 	// EncodeProviderConversationID and DecodeProviderConversationID let a binding
 	// persist ownership metadata around an opaque provider ID while keeping the
 	// raw value on the ACP wire.
@@ -1092,6 +1099,7 @@ func (d *Driver) initialize(
 	conv.sessionPromptResponseFailure = d.cfg.SessionPromptResponseFailure
 	conv.promptErrorFailure = d.cfg.PromptErrorFailure
 	conv.hibernationCheck = d.cfg.CanHibernate
+	conv.storedSubagents, conv.storedLaunch = d.cfg.StoredSubagents, cfg
 	conv.subagentJournal, conv.journalLaunch = d.cfg.SubagentJournal, cfg
 	if d.cfg.RewriteUpdates != nil {
 		conv.rewriteUpdate = d.cfg.RewriteUpdates()
@@ -1112,6 +1120,7 @@ func (d *Driver) initialize(
 	}
 	conv.stopBackgroundTask = d.cfg.StopBackgroundTask
 	conv.backgroundTaskOutput = d.cfg.BackgroundTaskOutput
+	conv.mcpSignIn = d.cfg.MCPSignIn
 	conv.decodeConversationID = d.cfg.DecodeProviderConversationID
 	conv.historyNotice = d.cfg.HistoryNotice
 	conv.compactionMessage = d.cfg.CompactionMessage

@@ -10,6 +10,8 @@ import { useMachineFreshness } from "../../../lib/useMachineFreshness";
 import { useApp } from "../../../lib/store";
 import { useCloud } from "../../../lib/cloud/CloudProvider";
 import { CLOUD_HOST_ID } from "../../../lib/cloud/mapping";
+import { createSharedBoardRows } from "../../../lib/cloud/sharedRows";
+import { useSharedProjects } from "../../../lib/cloud/useSharedProjects";
 import { BoardHeaderItems } from "../../../lib/BoardHeaderItems";
 import { useBoardFailure, useBoardFailureKind } from "../../../lib/useBoardFailure";
 import { useErrorShown } from "../../../lib/telemetry/useErrorShown";
@@ -130,9 +132,17 @@ export default function FleetScreen() {
 	const listRef = useRef<FlatList<BoardRow>>(null);
 	useScrollToTopOnReselect("(workers)", listRef);
 
+	// Sessions people shared with this person work here as their own Cloud
+	// workers do: under Cloud and All machines, in any project filter that
+	// isn't one of the person's own projects.
+	const { entries: sharedEntries } = useSharedProjects();
+	const sharedRows = useRef<ReturnType<typeof createSharedBoardRows> | null>(null);
+	sharedRows.current ??= createSharedBoardRows();
+	const { sessions: sharedSessions, projects: sharedProjects } = useMemo(() => sharedRows.current!(sharedEntries, allSessions), [sharedEntries, allSessions]);
+	const boardSessions = useMemo(() => sharedSessions.length ? [...allSessions, ...sharedSessions] : allSessions, [allSessions, sharedSessions]);
 	const projectSessions = useMemo(
-		() => filterWorkersByEnvironmentAndProject(allSessions, workerEnvironmentId, workerProjectId, allProjects),
-		[allSessions, allProjects, workerEnvironmentId, workerProjectId],
+		() => filterWorkersByEnvironmentAndProject(boardSessions, workerEnvironmentId, workerProjectId, allProjects),
+		[boardSessions, allProjects, workerEnvironmentId, workerProjectId],
 	);
 	// Each machine that pages its archive, narrowed by the same machine and
 	// project filters as the live list. Keyed on the facts it reads, because
@@ -368,6 +378,7 @@ export default function FleetScreen() {
 				// board's rows measured.
 				rowWidths={rowWidths}
 				sessions={projectSessions}
+				extraProjects={sharedProjects}
 				archiveSources={archiveSources}
 				archiveFooter
 				identityKey={boardIdentityKey}

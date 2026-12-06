@@ -46,6 +46,8 @@ const { setBadge, show, clickListeners, navigateToSession, cloud } = vi.hoisted(
 	cloud: { data: undefined as { items: CloudCpNotification[]; unreadCount: number } | undefined, orgId: "org-1" },
 }));
 
+// Reporting attention to daemons is covered by desktop-attention-reporter.test.ts.
+vi.mock("../hooks/useDesktopAttentionReporter", () => ({ useDesktopAttentionReporter: () => undefined }));
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn(), useParams: () => ({}) }));
 vi.mock("../lib/navigate-to-session", () => ({ useNavigateToSession: () => navigateToSession }));
 vi.mock("../hooks/useCloudNotifications", () => ({

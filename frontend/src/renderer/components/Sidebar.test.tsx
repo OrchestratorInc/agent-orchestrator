@@ -852,7 +852,7 @@ describe("Sidebar", () => {
 		await user.click(screen.getAllByLabelText("Signed in as ada@example.com").find((el) => el.tabIndex === 0)!);
 		await user.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Sign out" }));
 		const dialog = await screen.findByRole("dialog", { name: "Sign out of Orchestrator Cloud?" });
-		expect(dialog).toHaveTextContent("Cached Cloud previews on this computer will be cleared");
+		expect(dialog).toHaveTextContent("Cached Orchestrator Cloud previews on this computer will be cleared");
 		await user.click(within(dialog).getByRole("button", { name: "Sign out" }));
 
 		expect(cloudSessionState.signOut).toHaveBeenCalledOnce();
