@@ -1,5 +1,5 @@
 import { LoaderCircle } from "@/components/app-icons";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AccountBadge } from "./AccountBadge";
 import { accountLetters } from "../lib/account-identity";
@@ -180,7 +180,6 @@ export function useCloudSessionAccountSwitch(session: WorkspaceSession) {
 	const { transition } = useSessionInterfaceTransitionStatus(shown ? session.id : undefined, orgId ? { orgId } : undefined);
 	const owner = JSON.stringify([orgId, session.id]);
 	const currentOwner = useRef(owner);
-	currentOwner.current = owner;
 	const [failure, setFailure] = useState<{ owner: string; message: string }>();
 	const [confirmation, setConfirmation] = useState<{ owner: string; accountId: string }>();
 	const message = failure?.owner === owner ? failure.message : "";
@@ -259,7 +258,11 @@ export function useCloudSessionAccountSwitch(session: WorkspaceSession) {
 		}
 	};
 	const moveRef = useRef(move);
-	moveRef.current = move;
+	// Abandoned navigation renders must not replace the committed session's handler.
+	useLayoutEffect(() => {
+		currentOwner.current = owner;
+		moveRef.current = move;
+	});
 
 	const status = moving
 		? t("settings.agentAccounts.switching", { email: label(accountMove?.targetAccountId) })

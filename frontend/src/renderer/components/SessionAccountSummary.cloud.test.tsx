@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, renderHook, screen, waitFor } from "@testing-library/react";
-import type { ReactNode } from "react";
+import { Suspense, startTransition, useState, type ReactNode } from "react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { appI18n } from "../i18n";
@@ -137,6 +137,39 @@ describe("SessionAccountSummary on a Cloud session", () => {
 		// The chat's agent picker memoizes on it; a new one each render would re-render the composer.
 		expect(result.current.choice).toBe(choice);
 		expect(result.current.choice?.options).toBe(choice?.options);
+	});
+
+	it("keeps the committed session's move handler after abandoning a destination render", async () => {
+		const user = userEvent.setup();
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const first = session();
+		const second = session({ id: "s-2" });
+		const destinationRendered = vi.fn();
+		const pending = new Promise<void>(() => {});
+		let navigate!: (value: WorkspaceSession) => void;
+		function AccountSurface({ value }: { value: WorkspaceSession }) {
+			const account = useCloudSessionAccountSwitch(value);
+			if (value.id === second.id) {
+				destinationRendered();
+				throw pending;
+			}
+			return <button disabled={!account.choice?.value} onClick={() => account.choice?.onPick("a-2")}>Move account</button>;
+		}
+		// Returning the same element lets React retain A without rendering its hook again.
+		const firstElement = <AccountSurface value={first} />;
+		function App() {
+			const [value, setValue] = useState(first);
+			navigate = setValue;
+			return <Suspense fallback={<p>Loading destination</p>}>{value === first ? firstElement : <AccountSurface value={value} />}</Suspense>;
+		}
+		render(<QueryClientProvider client={queryClient}><App /></QueryClientProvider>);
+		await waitFor(() => expect(screen.getByRole("button", { name: "Move account" })).toBeEnabled());
+		act(() => { startTransition(() => navigate(second)); });
+		await waitFor(() => expect(destinationRendered).toHaveBeenCalled());
+		act(() => navigate(first));
+		await user.click(screen.getByRole("button", { name: "Move account" }));
+		await waitFor(() => expect(cloud.switchSessionAgentAccount).toHaveBeenCalledWith("org-1", "s-1", { accountId: "a-2" }));
+		expect(cloud.switchSessionAgentAccount).not.toHaveBeenCalledWith("org-1", "s-2", expect.anything());
 	});
 
 	it.each(["session", "organization"] as const)("discards a pending confirmation when the %s changes", async (scope) => {
