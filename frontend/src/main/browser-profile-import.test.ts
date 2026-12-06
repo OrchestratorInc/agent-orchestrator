@@ -963,6 +963,55 @@ describe("BrowserProfileImportService", () => {
 		expect(result.entries[0]!.warnings).toContainEqual({ code: "cookie-attributes-defaulted", count: 1 });
 	});
 
+	it("reads Firefox schema 16+ cookie expiry as milliseconds", async () => {
+		const root = await fixtureRoot();
+		const appData = path.join(root, "roaming");
+		const profileRoot = path.join(appData, "Mozilla", "Firefox", "Profiles", "current.default-release");
+		await mkdir(profileRoot, { recursive: true });
+		const database = new Database(path.join(profileRoot, "cookies.sqlite"));
+		database.exec(`
+			CREATE TABLE moz_cookies (
+				host TEXT, name TEXT, value TEXT, path TEXT, expiry INTEGER,
+				isSecure INTEGER, isHttpOnly INTEGER, sameSite INTEGER, originAttributes TEXT,
+				lastAccessed INTEGER, creationTime INTEGER
+			);
+			INSERT INTO moz_cookies VALUES ('.example.com', 'live', 'keep', '/', 1893456000000, 1, 1, 1, '', 2, 1);
+			INSERT INTO moz_cookies VALUES ('.example.com', 'expired', 'drop', '/', 1735689600000, 1, 1, 1, '', 1, 1);
+			PRAGMA user_version = 16;
+		`);
+		database.close();
+		const stateDir = path.join(root, "ao-state");
+		const profileStore = new BrowserProfileStore({ stateDir });
+		await profileStore.load();
+		const setCookie = vi.fn(async (_details: Electron.CookiesSetDetails) => undefined);
+		const service = new BrowserProfileImportService({
+			stateDir,
+			profileStore,
+			historyStore: new BrowserHistoryStore({ stateDir }),
+			platform: "win32",
+			homeDir: root,
+			env: { APPDATA: appData },
+			now: () => new Date("2026-01-01T00:00:00.000Z"),
+			fromPartition: () => ({
+				cookies: { set: setCookie },
+				clearStorageData: async () => undefined,
+				clearCache: async () => undefined,
+			}),
+		});
+		const source = (await service.discover()).sources[0]!;
+		const result = await service.import({
+			requestId: "efefefef-efef-4fef-8fef-efefefefefef",
+			sourceId: source.id,
+			profileIds: [source.profiles[0]!.id],
+			includeCookies: true,
+			includeHistory: false,
+			destination: { mode: "merge", name: "Current Firefox" },
+		}, vi.fn());
+
+		expect(setCookie.mock.calls.map(([details]) => [details.name, details.expirationDate])).toEqual([["live", 1893456000]]);
+		expect(result.entries[0]!.warnings).toContainEqual({ code: "expired-cookies-skipped", count: 1 });
+	});
+
 	it("leaves anti-bot cookies behind, since they only work in the browser that earned them", async () => {
 		const root = await fixtureRoot();
 		const appData = path.join(root, "roaming");
