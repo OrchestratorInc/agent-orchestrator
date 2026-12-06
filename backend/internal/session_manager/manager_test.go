@@ -12194,6 +12194,9 @@ func TestReconcileOrphanedPtyHosts_DestroyOwnerlessKeepsLiveWorkerAndReviewer(t 
 		// A previous-app-run shell terminal: delegated to shellterm's own
 		// reap/restore pass, never swept from here.
 		{SessionID: "shellterm-prev", PtyHostPID: os.Getpid(), PipePath: "127.0.0.1:61005", RegisteredAt: registeredAt},
+		// Registered by another daemon instance sharing this registry file:
+		// this store cannot vouch for it, so the sweep must leave it alone.
+		{SessionID: "foreign", PtyHostPID: os.Getpid(), PipePath: "127.0.0.1:61006", RegisteredAt: registeredAt, Owner: "/tmp/other-daemon/running.json"},
 	} {
 		if err := ptyregistry.Register(ctx, e); err != nil {
 			t.Fatal(err)
@@ -12225,8 +12228,8 @@ func TestReconcileOrphanedPtyHosts_DestroyOwnerlessKeepsLiveWorkerAndReviewer(t 
 	if got["ghost-res"] {
 		t.Fatal("ownerless reservation must be unregistered")
 	}
-	if !got["w-live"] || !got["review-w-live"] || !got["shellterm-prev"] {
-		t.Fatalf("live panes and shell terminals must survive the sweep, got %v", got)
+	if !got["w-live"] || !got["review-w-live"] || !got["shellterm-prev"] || !got["foreign"] {
+		t.Fatalf("live panes, shell terminals and foreign-owned hosts must survive the sweep, got %v", got)
 	}
 	// fakeRuntime.Destroy, unlike conpty, does not unregister; the w-term and
 	// ghost entries therefore remain in the file and are pruned by Scan's

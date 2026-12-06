@@ -975,6 +975,29 @@ func TestIdleExitNoClientsAfterChildExitShutsDown(t *testing.T) {
 	}
 }
 
+// TestIdleExitFiresEvenWhenAProcessHoldsThePTYOpen: a process left running in
+// the terminal can hold the PTY open past the child's exit, so the reader
+// never returns; the idle bound must still start from the child-exit signal
+// and shut the unattended host down.
+func TestIdleExitFiresEvenWhenAProcessHoldsThePTYOpen(t *testing.T) {
+	hostIdleExit = 20 * time.Millisecond
+	t.Cleanup(func() { hostIdleExit = 5 * time.Minute })
+
+	f := startServe(t, 112)
+	// Exit the child WITHOUT closing the output pipe: pumpPTY stays blocked in
+	// Read, the way it would behind a surviving background process.
+	f.pty.doneOnce.Do(func() { close(f.pty.doneC) })
+
+	f.waitDone(t)
+
+	f.pty.closeMu.Lock()
+	closed := f.pty.closed
+	f.pty.closeMu.Unlock()
+	if !closed {
+		t.Fatal("expected pty.Close() on idle exit")
+	}
+}
+
 // TestIdleExitKeepsHostWhileClientAttachedThenShutsDownAfterDetach pins the
 // keep-alive contract: an attached viewer keeps the exited-child host up, and
 // the idle clock only runs from the last detach.

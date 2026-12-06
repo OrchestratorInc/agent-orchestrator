@@ -5458,7 +5458,10 @@ func (m *Manager) ReconcileBackground(ctx context.Context) (resultErr error) {
 // (the crash window between the termination commit and the lifecycle
 // ReviewerTeardown hook, #5948), panes whose owner row was never written
 // (crash inside runtime.Create before the reviews upsert), and stale prelaunch
-// reservations. Shell terminals are delegated to their own liveness rule:
+// reservations. Only entries this instance owns (matching run-file path) are
+// judged: another daemon sharing the registry's directory, and entries
+// written before entries carried an owner, are left untouched. Shell
+// terminals are delegated to their own liveness rule:
 // non-transient shellterm rows survive restarts and are restored, and
 // ReapShellTerminalsFromPreviousAppRuns owns previous-run cleanup, so the
 // sweep must not condemn the shellterm- namespace. Must run before the API
@@ -5514,6 +5517,15 @@ func (m *Manager) ReconcileOrphanedPtyHosts(ctx context.Context) error {
 			// previous-run terminals live, end as tabs, or get destroyed.
 			continue
 		}
+		// Only judge entries this instance owns. Two daemons can share the
+		// registry's directory with separate data dirs, and entries written
+		// before the owner field carry no owner: in both cases this store
+		// cannot vouch for the entry, so destroying it could kill another
+		// instance's live host.
+		if e.Owner != ptyregistry.OwnerRunFilePath() {
+			m.logger.Warn("reconcile: skipping pty-host owned elsewhere", "sessionID", e.SessionID)
+			continue
+		}
 		if e.PtyHostPID == 0 && e.PipePath == ptyregistry.UnresolvedPipePath {
 			// Destroy refuses unresolved reservations; unregistering is the
 			// only way to unblock a future same-id Create.
@@ -5522,9 +5534,9 @@ func (m *Manager) ReconcileOrphanedPtyHosts(ctx context.Context) error {
 			}
 			continue
 		}
-		// The direct-host scheme routes the hybrid runtime to conpty; a bare
-		// id would be dispatched to the tmux backend and miss the registry.
-		if err := m.runtime.Destroy(ctx, ports.RuntimeHandle{ID: runtimeselect.DirectHandleID(e.SessionID)}); err != nil {
+		// Native conpty (Windows) matches bare session ids; the hybrid router
+		// needs the ptyhost-v1 scheme to reach its direct backend.
+		if err := m.runtime.Destroy(ctx, ports.RuntimeHandle{ID: runtimeselect.SweepDestroyHandleID(m.runtime, e.SessionID)}); err != nil {
 			m.logger.Warn("reconcile: orphaned pty-host destroy failed", "sessionID", e.SessionID, "error", err)
 			continue
 		}
