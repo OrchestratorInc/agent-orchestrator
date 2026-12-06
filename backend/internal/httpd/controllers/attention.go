@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"time"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 
@@ -135,7 +136,8 @@ func validMutedKinds(kinds []string) bool {
 		return false
 	}
 	for _, kind := range kinds {
-		if kind == "" || len(kind) > maxMutedKindLength {
+		// The limit is in characters, as the schema publishes it, not UTF-8 bytes.
+		if kind == "" || utf8.RuneCountInString(kind) > maxMutedKindLength {
 			return false
 		}
 	}

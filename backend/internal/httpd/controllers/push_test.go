@@ -285,6 +285,7 @@ func TestRegisterPushDeviceRejectsABadNotificationChoice(t *testing.T) {
 		"null enabled": `{"installId":"inst-1","notifications":{"enabled":null}}`,
 		"empty kind":   `{"installId":"inst-1","notifications":{"enabled":true,"mutedKinds":[""]}}`,
 		"many kinds":   `{"installId":"inst-1","notifications":{"enabled":true,"mutedKinds":[` + strings.TrimSuffix(strings.Repeat(`"k",`, 33), ",") + `]}}`,
+		"long kind":    `{"installId":"inst-1","notifications":{"enabled":true,"mutedKinds":["` + strings.Repeat("é", 65) + `"]}}`,
 	} {
 		reg := &fakePushRegistry{}
 		srv := newPushTestServer(t, reg)
@@ -296,5 +297,21 @@ func TestRegisterPushDeviceRejectsABadNotificationChoice(t *testing.T) {
 		if res.StatusCode != http.StatusBadRequest || len(reg.upserts) != 0 {
 			t.Fatalf("%s: status = %d, upserts = %d", name, res.StatusCode, len(reg.upserts))
 		}
+	}
+}
+
+// The 64-character limit counts characters, not UTF-8 bytes: 64 two-byte
+// characters are within it.
+func TestRegisterPushDeviceCountsKindLengthInCharacters(t *testing.T) {
+	reg := &fakePushRegistry{}
+	srv := newPushTestServer(t, reg)
+	body := `{"installId":"inst-1","notifications":{"enabled":true,"mutedKinds":["` + strings.Repeat("é", 64) + `"]}}`
+	res, err := http.Post(srv.URL+"/api/v1/push/devices", "application/json", strings.NewReader(body))
+	if err != nil {
+		t.Fatalf("post: %v", err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusOK || len(reg.upserts) != 1 {
+		t.Fatalf("status = %d, upserts = %d; want 200 and one upsert", res.StatusCode, len(reg.upserts))
 	}
 }
