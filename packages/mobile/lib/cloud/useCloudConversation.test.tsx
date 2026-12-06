@@ -446,6 +446,21 @@ describe("a shared session's owner-set settings", () => {
 		expect(sendMessage.mock.calls[0]?.[2]).not.toHaveProperty("reasoningEffort", "default");
 	});
 
+	// The new agent answers a message sent with an agent switch, on the model the
+	// switch named: Claude's "opus" went to Codex before.
+	it("sends none of the old agent's picks with a message sent after an agent switch", async () => {
+		const sendMessage = vi.fn(async (_org: string, _session: string, _input: object) => ({}));
+		const client = Object.assign(withSettings(), { sendMessage });
+		await open(client);
+		await settle();
+		act(() => streams.onLive?.(live({ chatSettings: { model: "opus", reasoningEffort: "high", mode: "read-only" } })));
+		expect(chat.settings).toEqual({ model: "opus", reasoningEffort: "high", plan: true });
+		await act(async () => { await chat.send("hi", [], { afterSwitch: true }); });
+		expect(sendMessage.mock.calls[0]?.[2]).toEqual({ text: "hi" });
+		await act(async () => { await chat.send("again"); });
+		expect(sendMessage.mock.calls[1]?.[2]).toMatchObject({ model: "opus", reasoningEffort: "high", mode: "read-only" });
+	});
+
 	// Live state that arrived before the phone read its stored choice marked the
 	// session seeded with nothing, and the restored choice never reached anyone.
 	it("seeds the session with the owner's stored choice once it has been read", async () => {

@@ -74,7 +74,15 @@ export function toSessionChatSettings(settings: CloudTurnSettings): CloudSession
 }
 
 /** What a send or steer presents in a session someone else has open: the composer lease's grant. */
-export type CloudSendOptions = { composerEpoch?: number };
+export type CloudSendOptions = {
+	composerEpoch?: number;
+	/**
+	 * Sent with an agent switch: the new agent answers it, starting on the model
+	 * and effort the switch named, so the old agent's picks (model, effort, Plan
+	 * mode, approvals) don't go with it, as on the desktop.
+	 */
+	afterSwitch?: boolean;
+};
 
 /**
  * Waking a paused sandbox, kept apart from load errors: a plan refusing the
@@ -601,10 +609,10 @@ export function useCloudConversation(input: {
 				text: body,
 				...(attachmentIds.length ? { attachmentIds: [...attachmentIds] } : {}),
 				// The model and effort the composer shows, so a woken worker does not run its own.
-				...cloudTurnSettings(models, session, settings),
+				...(sendOptions.afterSwitch ? {} : cloudTurnSettings(models, session, settings)),
 				// Plan mode is a read-only turn; the session's own mode applies otherwise.
-				...(settings.plan ? { mode: "read-only" as const } : {}),
-				...(settings.approvalMode ? { approvalMode: settings.approvalMode } : {}),
+				...(settings.plan && !sendOptions.afterSwitch ? { mode: "read-only" as const } : {}),
+				...(settings.approvalMode && !sendOptions.afterSwitch ? { approvalMode: settings.approvalMode } : {}),
 				...(sendOptions.composerEpoch !== undefined ? { composerEpoch: sendOptions.composerEpoch } : {}),
 			});
 			await loadEvents();
