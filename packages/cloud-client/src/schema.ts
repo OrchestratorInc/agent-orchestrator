@@ -7420,7 +7420,7 @@ export interface components {
              * @description A conversation uploaded to transcript-imports/{importId}. The session resumes it instead of starting from prompt, which it uses only if the conversation cannot be placed. The upload must be the caller's and for this harness, else 422 transcript_import_not_found; a create uses it up. Send it only when /me offering.features lists session.transcriptImport.
              */
             transcriptImportId?: string;
-            /** @description The creator's language, time zone and color scheme for the session's cloud browser. Send it only when /me offering.features lists session.browserPreferences: an older control plane rejects the whole create. */
+            /** @description The creator's language, time zone and color scheme for the session's cloud browser. Send it only when the target organization's offering.features in /me lists session.browserPreferences: an older control plane rejects the whole create. */
             browserPreferences?: components["schemas"]["BrowserPreferences"];
         };
         /** @description A session create's body without projectId and kind (POST /standalone-agents). */
@@ -7455,7 +7455,7 @@ export interface components {
             interfaceMode?: components["schemas"]["SessionInterfaceMode"];
             /** @description The user's default session interface, for a create without interfaceMode. The control plane resolves the session's interface from it as the local daemon resolves a spawn: an orchestrator starts in chat, a worker in this default, and chat only for a harness listed in chatHarnesses (any other starts in tui without an error). A create with neither field (from a desktop that predates them) starts in tui, an orchestrator too. An orchestrator keeps it for the workers it spawns, which resolve from the default stored when the orchestrator was created, unlike local spawns, which read the user's default at spawn time; a changed default reaches them once a new orchestrator is created. */
             defaultInterfaceMode?: components["schemas"]["SessionInterfaceMode"];
-            /** @description The creator's language, time zone and color scheme for the agent's cloud browser. Send it only when /me offering.features lists session.browserPreferences. */
+            /** @description The creator's language, time zone and color scheme for the agent's cloud browser. Send it only when the target organization's offering.features in /me lists session.browserPreferences. */
             browserPreferences?: components["schemas"]["BrowserPreferences"];
         };
         UpdateSessionInput: {

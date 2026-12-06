@@ -15298,9 +15298,9 @@ components:
           $ref: "#/components/schemas/BrowserPreferences"
           description: >-
             The creator's language, time zone and color scheme for the
-            session's cloud browser. Send it only when /me offering.features
-            lists session.browserPreferences: an older control plane rejects
-            the whole create.
+            session's cloud browser. Send it only when the target organization's
+            offering.features in /me lists session.browserPreferences: an
+            older control plane rejects the whole create.
     CreateStandaloneAgentInput:
       type: object
       additionalProperties: false
@@ -15403,8 +15403,8 @@ components:
           $ref: "#/components/schemas/BrowserPreferences"
           description: >-
             The creator's language, time zone and color scheme for the
-            agent's cloud browser. Send it only when /me offering.features
-            lists session.browserPreferences.
+            agent's cloud browser. Send it only when the target organization's
+            offering.features in /me lists session.browserPreferences.
     UpdateSessionInput:
       type: object
       additionalProperties: false
