@@ -122,6 +122,14 @@ describe("browser profile IPC", () => {
 		expect(host.isRendererOwned).toHaveBeenCalledWith(expect.objectContaining({ sender: renderer }), "1:worker-1");
 	});
 
+	it("keeps a literal ampersand in profile names", async () => {
+		const { invoke, renderer, store, menuItems: getMenuItems } = await setup();
+		await store.createProfile("Work & Personal");
+
+		await invoke("browser:profile:menu", renderer, { viewId: "1:worker-1", bounds: { x: 0, y: 0, width: 120, height: 28 }, labels });
+		expect(getMenuItems()[1]?.label).toBe("Work && Personal");
+	});
+
 	it("switches profiles through the renderer-owned AO menu endpoint", async () => {
 		const { invoke, renderer, store, host } = await setup();
 		const profile = await store.createProfile("Work");
