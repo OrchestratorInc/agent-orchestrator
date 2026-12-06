@@ -43,7 +43,7 @@ func Scan(ctx context.Context, sources, native []string) *Catalog {
 	catalog := &Catalog{}
 	catalog.taken, catalog.nativeErr = nativeNames(ctx, native)
 	if catalog.nativeErr == nil {
-		catalog.candidates, catalog.sourcesErr = listSkills(ctx, sources)
+		catalog.candidates, catalog.sourcesErr = listSkills(ctx, sources, true)
 	}
 	return catalog
 }

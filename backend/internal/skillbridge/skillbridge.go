@@ -29,6 +29,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"syscall"
 
 	"gopkg.in/yaml.v3"
 )
@@ -430,7 +431,7 @@ func (s nameSet) add(skill skill) {
 }
 
 func nativeNames(ctx context.Context, roots []string) (nameSet, error) {
-	skills, err := listSkills(ctx, roots)
+	skills, err := listSkills(ctx, roots, false)
 	names := nameSet{}
 	for _, skill := range skills {
 		names.add(skill)
@@ -439,8 +440,7 @@ func nativeNames(ctx context.Context, roots []string) (nameSet, error) {
 }
 
 // listSkills finds the skills in each root, or the root itself when it is one.
-// Its only error is the context's.
-func listSkills(ctx context.Context, roots []string) ([]skill, error) {
+func listSkills(ctx context.Context, roots []string, reportRootReadErrors bool) ([]skill, error) {
 	var skills []skill
 	for _, root := range roots {
 		if err := ctx.Err(); err != nil {
@@ -452,6 +452,9 @@ func listSkills(ctx context.Context, roots []string) ([]skill, error) {
 		}
 		entries, err := os.ReadDir(root)
 		if err != nil {
+			if reportRootReadErrors && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
+				return skills, err
+			}
 			continue
 		}
 		for _, entry := range entries {

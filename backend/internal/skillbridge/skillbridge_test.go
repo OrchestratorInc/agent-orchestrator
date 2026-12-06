@@ -2,6 +2,8 @@ package skillbridge
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -276,6 +278,51 @@ func TestSyncInterruptedKeepsOnlyWhatMayStay(t *testing.T) {
 		if len(got) == 1 && again.Copied != 0 {
 			t.Fatalf("after %d checks the earlier copy was forgotten: %+v", checks, again)
 		}
+	}
+}
+
+func TestSyncRefreshAfterSourceRootChanges(t *testing.T) {
+	for _, state := range []string{"unreadable", "missing", "file"} {
+		t.Run(state, func(t *testing.T) {
+			root := filepath.Join(t.TempDir(), "skills")
+			project, dir := t.TempDir(), filepath.Join(t.TempDir(), "session")
+			writeSkill(t, root, "shared", "shared", "")
+			writeSkill(t, root, "claimed", "claimed", "")
+			cfg := Config{Dir: dir, Layout: AgentsLayout, Sources: []string{root}, Native: []string{project}}
+			sync(t, cfg)
+			writeSkill(t, project, "other-folder", "claimed", "")
+
+			var want []string
+			var wantErr error
+			if state == "unreadable" {
+				if err := os.Chmod(root, 0); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = os.Chmod(root, 0o700) })
+				if _, err := os.ReadDir(root); !errors.Is(err, fs.ErrPermission) {
+					t.Skipf("directory permissions do not deny reads: %v", err)
+				}
+				want = []string{"shared"}
+				wantErr = fs.ErrPermission
+			} else {
+				if err := os.RemoveAll(root); err != nil {
+					t.Fatal(err)
+				}
+				if state == "file" {
+					writeFile(t, root, "")
+				}
+			}
+
+			ctx := context.Background()
+			cfg.Catalog = Scan(ctx, cfg.Sources, cfg.Native)
+			_, syncErr := Sync(ctx, cfg)
+			if got := bridged(t, dir); !reflect.DeepEqual(got, want) || !errors.Is(syncErr, wantErr) {
+				t.Errorf("Sync left %v with error %v, want %v with error %v", got, syncErr, want, wantErr)
+			}
+			if missing, err := cfg.Catalog.Missing(); len(missing) != 0 || !errors.Is(err, wantErr) {
+				t.Errorf("Missing = %v, %v, want no skills and error %v", missing, err, wantErr)
+			}
+		})
 	}
 }
 
