@@ -1,6 +1,34 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 
 /**
+ * The longest a pull's spinner holds.
+ *
+ * Just past PROBE_TIMEOUT_MS: a machine that answers, or one that is back,
+ * answers inside it. One that is not answering would otherwise hold the
+ * spinner through the slow-link race (SLOW_LINK_PROBE_TIMEOUT_MS) or a
+ * request timeout, ~15 s per pull, measured on device; and a machine that
+ * stopped answering a moment ago still reads as connected until its next
+ * poll fails, so whether a pull would wait cannot be told in advance.
+ */
+export const PULL_HOLD_MS = 4_000;
+
+export type RefreshActionsOptions = {
+	/**
+	 * Which board the actions are for, when one page shows several (the Workers
+	 * tab's machine chips). A pull or Retry belongs to the board it started on:
+	 * switching boards hides its spinner at once, and coming back does not
+	 * bring it back. Without one, every action shares the page.
+	 */
+	scope?: string;
+	/**
+	 * The longest a pull's spinner holds (PULL_HOLD_MS unless given). The
+	 * refresh is not cut short: once this passes, the rest of it carries on as
+	 * a retry, shown through `retrying`.
+	 */
+	pullHoldMs?: number;
+};
+
+/**
  * A page's refresh, run two ways: from the list's pull-to-refresh, and from
  * its Retry buttons, each with a spinner of its own.
  *
@@ -10,39 +38,75 @@ import { useCallback, useLayoutEffect, useRef, useState } from "react";
  * refresh ends, so every Retry tap left the page ~60 pt lower until the empty
  * state's Retry slid under the tab bar. Buttons call `retry` instead, and can
  * show `retrying` as their own loading state.
+ *
+ * A pull's spinner says the pull was heard, not how long a machine takes to
+ * answer: it holds for at most PULL_HOLD_MS, and a refresh still running
+ * after that shows through `retrying`, where the page's Retry and machine
+ * state say what is happening.
  */
-export function useRefreshActions(refresh: () => Promise<unknown>) {
-	const [refreshing, setRefreshing] = useState(false);
-	const [retrying, setRetrying] = useState(false);
+export function useRefreshActions(refresh: () => Promise<unknown>, options: RefreshActionsOptions = {}) {
+	const scope = options.scope ?? "";
+	// The board whose pull spinner is up, if any.
+	const [pulling, setPulling] = useState<string | null>(null);
+	// Per board, how many retries are in flight, counting pulls that outlived
+	// their hold.
+	const [pending, setPending] = useState<Readonly<Record<string, number>>>({});
 	// The latest refresh behind stable handlers, so a memoised list or banner
 	// is not rebuilt each time the page's refresh closes over new state. Taken
 	// at commit, not during render: a machine chosen inside a transition renders
 	// before it commits, and a Retry on the board still shown must refresh the
 	// machine that board is for.
 	const latest = useRef(refresh);
+	const latestScope = useRef(scope);
+	const latestHold = useRef(options.pullHoldMs ?? PULL_HOLD_MS);
 	useLayoutEffect(() => {
 		latest.current = refresh;
+		latestScope.current = scope;
+		latestHold.current = options.pullHoldMs ?? PULL_HOLD_MS;
 	});
-	const onRefresh = useCallback(async () => {
-		setRefreshing(true);
-		try {
-			await latest.current();
-		} finally {
-			setRefreshing(false);
-		}
+	const track = useCallback((key: string, delta: number) => {
+		setPending((previous) => {
+			const count = (previous[key] ?? 0) + delta;
+			const next = { ...previous };
+			if (count > 0) next[key] = count;
+			else delete next[key];
+			return next;
+		});
 	}, []);
+	const onRefresh = useCallback(async () => {
+		const key = latestScope.current;
+		const hold = latestHold.current;
+		setPulling(key);
+		const run = latest.current();
+		let settled = false;
+		const finished = run.then(() => { settled = true; }, () => { settled = true; });
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		try {
+			await Promise.race([run, new Promise<void>((resolve) => { timer = setTimeout(resolve, hold); })]);
+		} finally {
+			clearTimeout(timer);
+			setPulling((current) => (current === key ? null : current));
+		}
+		if (settled) return;
+		track(key, 1);
+		await finished;
+		track(key, -1);
+	}, [track]);
 	// The stale banner's Retry stays tappable while one runs, so retries can
 	// overlap: `retrying` holds until the last of them answers.
-	const pendingRetries = useRef(0);
 	const retry = useCallback(async () => {
-		pendingRetries.current += 1;
-		setRetrying(true);
+		const key = latestScope.current;
+		track(key, 1);
 		try {
 			await latest.current();
 		} finally {
-			pendingRetries.current -= 1;
-			if (pendingRetries.current === 0) setRetrying(false);
+			track(key, -1);
 		}
-	}, []);
-	return { refreshing, onRefresh, retrying, retry };
+	}, [track]);
+	return {
+		refreshing: pulling !== null && pulling === scope,
+		onRefresh,
+		retrying: (pending[scope] ?? 0) > 0,
+		retry,
+	};
 }
