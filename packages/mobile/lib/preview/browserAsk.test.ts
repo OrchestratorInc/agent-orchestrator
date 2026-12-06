@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { BrowserDialog } from "../browserTransport";
+
+vi.mock("react-native", () => ({ Platform: { OS: "ios" }, Share: { share: vi.fn() } }));
 import { answerAuth, answerDialog, answerSelect, askTitle, DOWNLOAD_STALL_MS, downloadLabel, pickFiles, pickerFor, saveDownload, type DownloadWatch } from "./browserAsk";
 
 const select: Extract<BrowserDialog, { kind: "select" }> = {

@@ -1,3 +1,6 @@
+// Named and static: a dynamic import of react-native reads every lazy export,
+// and PushNotificationIOS throws when read (found live saving a download).
+import { Platform, Share } from "react-native";
 import type { BrowserCommand, BrowserDialog, BrowserDownload, BrowserPickedFile } from "../browserTransport";
 
 /**
@@ -142,7 +145,7 @@ export type DownloadSaver = {
 };
 
 async function loadSaver(): Promise<DownloadSaver> {
-	const [{ Directory, File, Paths }, { Platform, Share }] = await Promise.all([import("expo-file-system"), import("react-native")]);
+	const { Directory, File, Paths } = await import("expo-file-system");
 	return {
 		async download(url, headers, name, folder, watch) {
 			const directory = new Directory(Paths.cache, "browser-downloads", folder);
