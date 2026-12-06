@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -266,6 +267,11 @@ func (f *fakeConversationService) ReloadMCPServers(
 func (f *fakeConversationService) SignInMCPServer(_ context.Context, _ domain.SessionID, name string) (chatsvc.MCPSignIn, error) {
 	f.signInCalls = append(f.signInCalls, "start "+name)
 	return f.signIn, f.signInErr
+}
+
+func (f *fakeConversationService) SetMCPServerEnabled(_ context.Context, _ domain.SessionID, name string, enabled bool) error {
+	f.signInCalls = append(f.signInCalls, "enabled "+name+" "+strconv.FormatBool(enabled))
+	return f.signInErr
 }
 
 func (f *fakeConversationService) FinishMCPSignIn(_ context.Context, _ domain.SessionID, name, address string) error {

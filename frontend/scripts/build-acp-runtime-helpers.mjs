@@ -648,13 +648,13 @@ async function aoWatchMcpSignIn(client, sessionId, session, query, server) {
 	await report([...others(statuses), { name: server, status: "needs-auth", error, failureReason: "signInFailed" }]);
 }
 
-export function patchClaudeMcpSignIn(adapterPath) {
+export function patchClaudeMcpServers(adapterPath) {
 	const source = readFileSync(adapterPath, "utf8");
 	const method = '"_ao/session/mcp_sign_in"';
 	if (source.includes(method)) return false;
 	const marker = ".onRequest(GOAL_CONTROL_METHOD, { parse: parseGoalRequest }, (ctx) => agent.goal(ctx.params))";
 	if (!source.includes(marker)) {
-		throw new Error("claude-agent-acp no longer matches AO's MCP sign-in patch");
+		throw new Error("claude-agent-acp no longer matches AO's MCP server patch");
 	}
 	const registration = `.onRequest(${method}, { parse: params => params }, async (ctx) => {
             const id = ctx.params?.sessionId;
@@ -667,6 +667,22 @@ export function patchClaudeMcpSignIn(adapterPath) {
             void aoWatchMcpSignIn(agent.client, id, session, query, server);
             if (!login.requiresUserAction || !login.authUrl) return { authorizationUrl: "" };
             return { authorizationUrl: login.authUrl };
+        })
+        .onRequest("_ao/session/mcp_toggle", { parse: params => params }, async (ctx) => {
+            const id = ctx.params?.sessionId;
+            const server = ctx.params?.server;
+            const enabled = ctx.params?.enabled;
+            const session = typeof id === "string" && Object.hasOwn(agent.sessions, id) ? agent.sessions[id] : undefined;
+            if (!session || session.queryClosed) throw RequestError.invalidParams(undefined, "Live Claude session unavailable.");
+            if (typeof server !== "string" || !server || typeof enabled !== "boolean") throw RequestError.invalidParams(undefined, "Name the server and whether to turn it on.");
+            await session.query.toggleMcpServer(server, enabled);
+            let statuses;
+            try { statuses = await session.query.mcpServerStatus(); } catch { return {}; }
+            await agent.client.extNotification("_ao/session/mcp_servers", {
+                sessionId: id,
+                mcp_servers: statuses.map(({ name, status, error }) => ({ name, status, error })),
+            }).catch(() => {});
+            return {};
         })
         `;
 	writeFileSync(adapterPath, `${aoWatchMcpSignIn}\n${source.replace(marker, registration + marker)}`);

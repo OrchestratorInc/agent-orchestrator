@@ -224,6 +224,23 @@ describe("ChatConnectorsMenu", () => {
 		expect(await screen.findByRole("alert")).toHaveTextContent("invalid_grant");
 	});
 
+	it("turns one of Claude's own servers off and back on for this project", async () => {
+		vi.spyOn(apiClient, "GET").mockResolvedValue({ data: { connectors: [] } } as never);
+		const post = vi.spyOn(apiClient, "POST").mockResolvedValue({ data: undefined } as never);
+		const user = userEvent.setup();
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(
+			<QueryClientProvider client={client}>
+				<ChatConnectorsMenu sessionId="mer-1" agentName="Claude Code" servers={[{ name: "tracker", status: "ready" }, { name: "notes", status: "disabled" }]} ownSignIn ownToggle />
+			</QueryClientProvider>,
+		);
+		await user.click(await screen.findByRole("button", { name: "2 connectors in this chat" }));
+		expect(screen.getByRole("switch", { name: "Use notes in this project" })).not.toBeChecked();
+		expect(screen.getByText("Off")).toBeInTheDocument();
+		await user.click(screen.getByRole("switch", { name: "Use tracker in this project" }));
+		expect(post).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/conversation/mcp/enabled", { params: { path: { sessionId: "mer-1" } }, body: { server: "tracker", enabled: false } });
+	});
+
 	it("leaves a server that signs in elsewhere without a sign-in button", async () => {
 		vi.spyOn(apiClient, "GET").mockResolvedValue({ data: { connectors: [] } } as never);
 		const user = userEvent.setup();
