@@ -53,6 +53,8 @@ export type BrowserLivePaneProps = {
 	onDisabled?(): void;
 	/** The desktop page's title as it changes, or undefined while there is none to show. */
 	onTitle?(title: string | undefined): void;
+	/** The page's address as it changes, or undefined while there is none to show. */
+	onAddress?(url: string | undefined): void;
 	/**
 	 * The page's own trailing header item, memoised. A screen has one right
 	 * toolbar and the pane draws it while it shows, because on iOS the
@@ -69,7 +71,7 @@ export type BrowserLivePaneProps = {
 	browserName?: "desktop browser" | "agent browser";
 };
 
-export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = null, transport, browserName = "desktop browser" }: BrowserLivePaneProps) {
+export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, headerItem = null, transport, browserName = "desktop browser" }: BrowserLivePaneProps) {
 	const app = useApp();
 	const { config } = app;
 	// A supplied stream doesn't go through the paired machine, so that
@@ -232,6 +234,11 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 		onTitle?.(pageTitle);
 	}, [onTitle, pageTitle]);
 	useEffect(() => () => onTitle?.(undefined), [onTitle]);
+	const pageURL = status === "open" ? page?.url || undefined : undefined;
+	useEffect(() => {
+		onAddress?.(pageURL);
+	}, [onAddress, pageURL]);
+	useEffect(() => () => onAddress?.(undefined), [onAddress]);
 
 	// A command the stream can't carry is dropped here, so no transport has to.
 	const send = useCallback((command: BrowserCommand) => {

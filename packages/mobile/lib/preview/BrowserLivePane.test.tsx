@@ -137,6 +137,7 @@ const page: BrowserLiveState = {
 
 let screen: ReactTestRenderer;
 const onTitle = vi.fn();
+const onAddress = vi.fn();
 const headerItem = <span key="mode">view menu</span>;
 const nodes = (name: string) => screen.root.findAll((node) => (node.type as unknown) === name);
 const client = () => fixtures.clients.at(-1)!;
@@ -166,7 +167,7 @@ function gesture(kind: "tap" | "pan" | "pinch"): Record<string, (...args: unknow
 }
 
 async function render() {
-	await act(async () => { screen = create(<BrowserLivePane sessionID="session-1" onTitle={onTitle} headerItem={headerItem} />); });
+	await act(async () => { screen = create(<BrowserLivePane sessionID="session-1" onTitle={onTitle} onAddress={onAddress} headerItem={headerItem} />); });
 }
 
 async function open(state: BrowserLiveState = page) {
@@ -195,6 +196,7 @@ beforeEach(() => {
 	fixtures.clients.length = 0;
 	fixtures.appStateNow = "active";
 	onTitle.mockClear();
+	onAddress.mockClear();
 });
 
 afterEach(() => {
@@ -299,6 +301,18 @@ describe("live browser controls", () => {
 		await open();
 		act(() => screen.unmount());
 		expect(onTitle).toHaveBeenLastCalledWith(undefined);
+	});
+
+	it("tells the bar the page's address while one shows", async () => {
+		await render();
+		expect(onAddress).toHaveBeenLastCalledWith(undefined);
+		await open();
+		expect(onAddress).toHaveBeenLastCalledWith(page.url);
+		await open({ ...page, url: "", title: "" });
+		expect(onAddress).toHaveBeenLastCalledWith(undefined);
+		await open();
+		act(() => screen.unmount());
+		expect(onAddress).toHaveBeenLastCalledWith(undefined);
 	});
 });
 
