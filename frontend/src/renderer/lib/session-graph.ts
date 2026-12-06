@@ -4,9 +4,14 @@ import { isArchivedSession } from "./standalone-archive";
 export type SessionTreeNode = { session: WorkspaceSession; children: SessionTreeNode[] };
 
 // Parsed, not compared as text: the daemon trims trailing zeros from the
-// fraction, so ".1Z" would sort after ".12Z". A missing time ties to the id.
+// fraction, so ".1Z" would sort after ".12Z". A missing or unreadable time
+// sorts after every known one, so the order stays consistent.
+const startedAt = (node: SessionTreeNode) => {
+	const time = Date.parse(node.session.createdAt ?? "");
+	return Number.isNaN(time) ? Infinity : time;
+};
 const byCreated = (a: SessionTreeNode, b: SessionTreeNode) =>
-	(Date.parse(a.session.createdAt ?? "") - Date.parse(b.session.createdAt ?? "") || 0) || a.session.id.localeCompare(b.session.id);
+	(startedAt(a) - startedAt(b) || 0) || a.session.id.localeCompare(b.session.id);
 
 /**
  * The members at which loops of parent links are cut, once per loop at its
