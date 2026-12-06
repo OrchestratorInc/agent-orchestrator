@@ -152,7 +152,7 @@ func (a *batchRestoreAgent) GetRestoreCommand(ctx context.Context, cfg ports.Res
 	if a.restoresBySession == nil {
 		a.restoresBySession = map[string]ports.RestoreConfig{}
 	}
-	a.restoresBySession[string(cfg.Session.ID)] = cfg
+	a.restoresBySession[cfg.Session.ID] = cfg
 	return a.recordingAgent.GetRestoreCommand(ctx, cfg)
 }
 

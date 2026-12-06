@@ -2,11 +2,15 @@
 package sqlitetest
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"sync"
 	"testing"
 
@@ -97,21 +101,57 @@ func MustCreateNewerSchemaAt(t testing.TB, dataDir string) {
 func templateDatabase() ([]byte, error) {
 	databaseTemplate.Do(func() {
 		if cacheDir := os.Getenv("AO_TEST_SQLITE_CACHE_DIR"); cacheDir != "" {
-			cachePath := filepath.Join(filepath.Clean(cacheDir), "template.db")
-			if data, err := os.ReadFile(cachePath); err == nil {
-				databaseTemplate.data = data
+			if hash, ok := migrationsContentHash(); ok {
+				// Key template.db by the SHA-256 of sqlite/migrations/*.sql so a
+				// reused local AO_TEST_SQLITE_CACHE_DIR never serves a stale schema.
+				cachePath := filepath.Join(filepath.Clean(cacheDir), "template-"+hash+".db")
+				if data, err := os.ReadFile(cachePath); err == nil {
+					databaseTemplate.data = data
+					return
+				}
+				data, err := buildTemplateDatabase()
+				databaseTemplate.data, databaseTemplate.err = data, err
+				if err == nil {
+					_ = writeAtomicCacheFile(cachePath, data)
+				}
 				return
 			}
-			data, err := buildTemplateDatabase()
-			databaseTemplate.data, databaseTemplate.err = data, err
-			if err == nil {
-				_ = writeAtomicCacheFile(cachePath, data)
-			}
-			return
 		}
 		databaseTemplate.data, databaseTemplate.err = buildTemplateDatabase()
 	})
 	return databaseTemplate.data, databaseTemplate.err
+}
+
+func migrationsContentHash() (string, bool) {
+	_, file, _, ok := runtime.Caller(0)
+	if !ok {
+		return "", false
+	}
+	migrationsDir := filepath.Join(filepath.Dir(file), "..", "migrations")
+	entries, err := os.ReadDir(migrationsDir)
+	if err != nil {
+		return "", false
+	}
+	h := sha256.New()
+	count := 0
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".sql") {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(migrationsDir, entry.Name()))
+		if err != nil {
+			return "", false
+		}
+		_, _ = h.Write([]byte(entry.Name()))
+		_, _ = h.Write([]byte{0})
+		_, _ = h.Write(data)
+		_, _ = h.Write([]byte{0})
+		count++
+	}
+	if count == 0 {
+		return "", false
+	}
+	return hex.EncodeToString(h.Sum(nil))[:16], true
 }
 
 func writeAtomicCacheFile(dst string, data []byte) error {
