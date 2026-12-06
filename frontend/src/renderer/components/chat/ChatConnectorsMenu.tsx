@@ -70,7 +70,7 @@ export function ChatConnectorsMenu({ sessionId, hostId, agentName, servers, ownS
 	const { t } = useTranslation();
 	const [open, setOpen] = useState(false);
 	const [signingIn, setSigningIn] = useState<{ key: string; name: string; own?: boolean } | null>(null);
-	const [toggling, setToggling] = useState<string | null>(null);
+	const [toggling, setToggling] = useState<ReadonlySet<string>>(new Set());
 	const query = useQuery({
 		queryKey: sessionConnectorsQueryKey(sessionId, hostId),
 		queryFn: () => connectorsApi.forSession(sessionId, hostId),
@@ -87,10 +87,14 @@ export function ChatConnectorsMenu({ sessionId, hostId, agentName, servers, ownS
 	const keys = new Set(connectors.map((connector) => connector.key));
 	const own = servers.filter((server) => !keys.has(server.name) && !ORCHESTRATOR_SERVERS.has(server.name) && (ownToggle || server.status !== "disabled"));
 	const toggleOwn = (name: string, enabled: boolean) => {
-		setToggling(name);
+		setToggling((pending) => new Set(pending).add(name));
 		connectorsApi.setOwnEnabled(sessionId, name, enabled, hostId)
 			.catch((error: unknown) => useUiStore.getState().showGlobalToast(apiErrorMessage(error, t("chat.connectors.toggleFailed", { name })), undefined, { tone: "error" }))
-			.finally(() => setToggling(null));
+			.finally(() => setToggling((pending) => {
+				const next = new Set(pending);
+				next.delete(name);
+				return next;
+			}));
 	};
 	const total = connectors.length + own.length;
 	if (total === 0) return null;
@@ -185,7 +189,7 @@ export function ChatConnectorsMenu({ sessionId, hostId, agentName, servers, ownS
 												className="mt-0.5 shrink-0"
 												aria-label={t("chat.connectors.toggle", { name: server.name })}
 												checked={server.status !== "disabled"}
-												disabled={toggling === server.name}
+												disabled={toggling.has(server.name)}
 												onCheckedChange={(enabled) => toggleOwn(server.name, enabled)}
 											/>
 										) : null}

@@ -617,6 +617,9 @@ describe("patchClaudeMcpServers", () => {
 		await expect(toggle({ params: { sessionId: "native", server: "tracker", enabled: false } })).resolves.toEqual({});
 		expect(query.toggleMcpServer).toHaveBeenCalledWith("tracker", false);
 		expect(notifications).toEqual([{ method: "_ao/session/mcp_servers", params: { sessionId: "native", mcp_servers: [{ name: "tracker", status: "disabled" }] } }]);
+		query.mcpServerStatus.mockRejectedValueOnce(new Error("status unavailable"));
+		await expect(toggle({ params: { sessionId: "native", server: "tracker", enabled: true } })).resolves.toEqual({});
+		expect(notifications).toHaveLength(1);
 		await expect(toggle({ params: { sessionId: "native", server: "tracker", enabled: "no" } })).rejects.toThrow("Name the server");
 		await expect(toggle({ params: { sessionId: "missing", server: "tracker", enabled: true } })).rejects.toThrow("Live Claude session unavailable.");
 	});

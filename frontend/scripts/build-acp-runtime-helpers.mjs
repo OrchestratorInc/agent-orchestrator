@@ -676,7 +676,8 @@ export function patchClaudeMcpServers(adapterPath) {
             if (!session || session.queryClosed) throw RequestError.invalidParams(undefined, "Live Claude session unavailable.");
             if (typeof server !== "string" || !server || typeof enabled !== "boolean") throw RequestError.invalidParams(undefined, "Name the server and whether to turn it on.");
             await session.query.toggleMcpServer(server, enabled);
-            const statuses = await session.query.mcpServerStatus();
+            let statuses;
+            try { statuses = await session.query.mcpServerStatus(); } catch { return {}; }
             await agent.client.extNotification("_ao/session/mcp_servers", {
                 sessionId: id,
                 mcp_servers: statuses.map(({ name, status, error }) => ({ name, status, error })),

@@ -651,12 +651,19 @@ func (c *ConversationsController) setMCPServerEnabled(w http.ResponseWriter, r *
 		apispec.NotImplemented(w, r, "POST", "/api/v1/sessions/{sessionId}/conversation/mcp/enabled")
 		return
 	}
-	var in SetConversationMCPServerEnabledRequest
+	var in struct {
+		Server  string `json:"server"`
+		Enabled *bool  `json:"enabled"`
+	}
 	if err := decodeJSON(r, &in); err != nil || strings.TrimSpace(in.Server) == "" {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_MCP_SERVER_REQUIRED", "server is required", nil)
 		return
 	}
-	if err := c.Svc.SetMCPServerEnabled(r.Context(), domain.SessionID(chi.URLParam(r, "sessionId")), in.Server, in.Enabled); err != nil {
+	if in.Enabled == nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_MCP_ENABLED_REQUIRED", "enabled is required", nil)
+		return
+	}
+	if err := c.Svc.SetMCPServerEnabled(r.Context(), domain.SessionID(chi.URLParam(r, "sessionId")), in.Server, *in.Enabled); err != nil {
 		writeConversationError(w, r, err)
 		return
 	}

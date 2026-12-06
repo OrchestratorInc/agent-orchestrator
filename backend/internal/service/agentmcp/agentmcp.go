@@ -171,11 +171,18 @@ func (s *Service) List(ctx context.Context, h domain.AgentHarness) ([]Server, er
 // Add declares a server for every account: a URL is a remote server, anything
 // else is the command that starts one.
 func (s *Service) Add(ctx context.Context, h domain.AgentHarness, name, target string) error {
-	fields, err := shellwords.Parse(target)
-	if err != nil || !validName(name) || len(fields) == 0 {
+	target = strings.TrimSpace(target)
+	remote := strings.HasPrefix(target, "https://") || strings.HasPrefix(target, "http://")
+	fields := []string{target}
+	if !remote {
+		var err error
+		if fields, err = shellwords.Parse(target); err != nil {
+			return ErrInvalid
+		}
+	}
+	if !validName(name) || len(fields) == 0 || fields[0] == "" || (remote && strings.ContainsAny(target, " \t\r\n")) {
 		return ErrInvalid
 	}
-	remote := strings.HasPrefix(fields[0], "https://") || strings.HasPrefix(fields[0], "http://")
 	if h == domain.HarnessCodex {
 		return s.addCodex(ctx, name, fields, remote)
 	}
@@ -186,7 +193,7 @@ func (s *Service) Add(ctx context.Context, h domain.AgentHarness, name, target s
 	default:
 		args = append([]string{"add", "-s", "user", name, "--"}, fields...)
 	}
-	_, err = s.exec(ctx, h, false, 30*time.Second, args...)
+	_, err := s.exec(ctx, h, false, 30*time.Second, args...)
 	return err
 }
 
@@ -201,7 +208,7 @@ func (s *Service) addCodex(ctx context.Context, name string, fields []string, re
 	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	if codexDeclared(string(text))[name] {
+	if _, ok := codexDeclared(string(text))[name]; ok {
 		return ErrExists
 	}
 	if !remote {

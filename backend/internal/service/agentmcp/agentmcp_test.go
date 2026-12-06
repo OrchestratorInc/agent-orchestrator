@@ -47,7 +47,7 @@ func TestParseCodexList(t *testing.T) {
 	 {"name":"context7","enabled":true,"transport":{"type":"streamable_http","url":"https://mcp.context7.com/mcp"},"auth_status":"not_logged_in"},
 	 {"name":"linear","enabled":true,"transport":{"type":"streamable_http","url":"https://mcp.linear.app/mcp"},"auth_status":"o_auth"}
 	]`
-	got, err := parseCodexList([]byte(out), map[string]bool{"context7": true, "linear": true})
+	got, err := parseCodexList([]byte(out), map[string]string{"context7": "https://mcp.context7.com/mcp", "linear": "https://other.example/mcp"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +57,7 @@ func TestParseCodexList(t *testing.T) {
 	if got[1].Source != SourceUser || got[1].Status != StatusNeedsAuth || !got[1].CanSignIn || !got[1].CanToggle || got[1].Transport != "http" {
 		t.Fatalf("signed-out server = %+v", got[1])
 	}
-	if got[2].Status != StatusOn || !got[2].CanSignOut || got[2].CanSignIn {
+	if got[2].Status != StatusOn || !got[2].CanSignOut || got[2].CanSignIn || got[2].Source != SourceUser || got[2].CanToggle || got[2].CanRemove {
 		t.Fatalf("signed-in server = %+v", got[2])
 	}
 }
@@ -88,11 +88,19 @@ enabled = true
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, "command = \"x\"\nenabled = true\n[other]\nenabled = true\n") || codexDeclared(out)["other"] {
+	if !strings.Contains(out, "command = \"x\"\nenabled = true\n[other]\nenabled = true\n") || codexDeclared(out)["other"] != "" {
 		t.Fatalf("replace:\n%s", out)
 	}
 	if _, err := setCodexEnabled("[mcp_servers]\ncodex_app = {}\n", "codex_app", false); err == nil {
 		t.Fatal("a server without its own table must be refused")
+	}
+	quoted := "[ mcp_servers . \"tracker\" ]\nurl = \"https://t.example/mcp\"\n"
+	if out, err := setCodexEnabled(quoted, "tracker", false); err != nil || !strings.HasSuffix(out, "enabled = false\n") {
+		t.Fatalf("quoted table: %q %v", out, err)
+	}
+	multiline := "[mcp_servers.tool]\ncommand = \"x\"\nargs = [\"\"\"\nenabled = false\n\"\"\"]\nenabled = true\n"
+	if out, err := setCodexEnabled(multiline, "tool", true); err == nil {
+		t.Fatalf("an edit inside an argument must be refused:\n%s", out)
 	}
 	if _, err := setCodexEnabled(config, "missing", false); err == nil {
 		t.Fatal("an undeclared server must be refused")
@@ -123,7 +131,7 @@ func TestAddRunsTheHarnessCLIAsTheComputer(t *testing.T) {
 		h            domain.AgentHarness
 		name, target string
 	}{
-		{domain.HarnessClaudeCode, "srv", "https://x/mcp"},
+		{domain.HarnessClaudeCode, "srv", "https://x/mcp?key=a&mode=b"},
 		{domain.HarnessClaudeCode, "srv", `node "/Users/me/My Server/index.js"`},
 		{domain.HarnessCodex, "srv", "https://x/mcp"},
 		{domain.HarnessCodex, "local", "npx -y srv"},
@@ -133,7 +141,7 @@ func TestAddRunsTheHarnessCLIAsTheComputer(t *testing.T) {
 		}
 	}
 	want := [][]string{
-		{"cli", "mcp", "add", "-s", "user", "-t", "http", "srv", "https://x/mcp"},
+		{"cli", "mcp", "add", "-s", "user", "-t", "http", "srv", "https://x/mcp?key=a&mode=b"},
 		{"cli", "mcp", "add", "-s", "user", "srv", "--", "node", "/Users/me/My Server/index.js"},
 		{"cli", "mcp", "add", "local", "--", "npx", "-y", "srv"},
 	}
@@ -200,11 +208,13 @@ func TestSignInTypesTheReturnAddressIntoTheCLI(t *testing.T) {
 	r, w := io.Pipe()
 	pty := &fakePTY{Reader: r, out: w, typed: make(chan string, 1)}
 	var spawned []string
-	var checked []string
+	var checked, checkedEnv []string
+	account := "/acct"
 	s := New(Deps{
 		Binary: func(context.Context, domain.AgentHarness) (string, error) { return "claude", nil },
 		AccountEnv: func(context.Context, domain.AgentHarness) (map[string]string, error) {
-			return map[string]string{"CLAUDE_CONFIG_DIR": "/acct"}, nil
+			defer func() { account = "/switched" }()
+			return map[string]string{"CLAUDE_CONFIG_DIR": account}, nil
 		},
 		Spawn: func(_ context.Context, argv, env []string) (ports.Stream, error) {
 			spawned = argv
@@ -214,8 +224,8 @@ func TestSignInTypesTheReturnAddressIntoTheCLI(t *testing.T) {
 			return pty, nil
 		},
 	})
-	s.run = func(_ context.Context, _ []string, argv ...string) ([]byte, error) {
-		checked = argv
+	s.run = func(_ context.Context, env []string, argv ...string) ([]byte, error) {
+		checked, checkedEnv = argv, env
 		return []byte("plugin:context7:context7:\n  Scope: Dynamic config\n  Status: \u2714 Connected\n"), nil
 	}
 	link := "https://auth.example/authorize?client_id=c&redirect_uri=http%3A%2F%2Flocalhost%3A5994%2Fcallback&state=s"
@@ -247,6 +257,9 @@ func TestSignInTypesTheReturnAddressIntoTheCLI(t *testing.T) {
 	}
 	if done.NeedsAddress || done.Error != "" || !strings.Contains(done.Output, "Authentication successful.") || strings.Join(checked, " ") != "claude mcp get plugin:context7:context7" {
 		t.Fatalf("done = %+v, checked %v", done, checked)
+	}
+	if !slices.Contains(checkedEnv, "CLAUDE_CONFIG_DIR=/acct") {
+		t.Fatalf("the check must read the account that signed in: %v", checkedEnv)
 	}
 	if state, err := s.SignInState(open.ID); err != nil || state.NeedsAddress {
 		t.Fatalf("finished sign-in state = %+v, %v", state, err)

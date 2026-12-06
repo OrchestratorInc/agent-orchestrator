@@ -68,7 +68,7 @@ type codexListed struct {
 	} `json:"transport"`
 }
 
-func parseCodexList(out []byte, declared map[string]bool) ([]Server, error) {
+func parseCodexList(out []byte, declared map[string]string) ([]Server, error) {
 	var listed []codexListed
 	if err := json.Unmarshal(out, &listed); err != nil {
 		return nil, err
@@ -76,7 +76,8 @@ func parseCodexList(out []byte, declared map[string]bool) ([]Server, error) {
 	servers := make([]Server, 0, len(listed))
 	for _, l := range listed {
 		s := Server{Name: l.Name, Source: SourcePlugin, Transport: "stdio", Status: StatusOn}
-		if declared[l.Name] {
+		target, isDeclared := declared[l.Name]
+		if isDeclared {
 			s.Source = SourceUser
 		}
 		if l.Transport.URL != "" {
@@ -92,8 +93,8 @@ func parseCodexList(out []byte, declared map[string]bool) ([]Server, error) {
 		case l.AuthStatus == "not_logged_in":
 			s.Status = StatusNeedsAuth
 		}
-		user := s.Source == SourceUser
-		s.CanRemove, s.CanToggle = user, user
+		shared := isDeclared && target == s.Target
+		s.CanRemove, s.CanToggle = shared, shared
 		s.CanSignIn = l.AuthStatus == "not_logged_in"
 		s.CanSignOut = l.AuthStatus == "o_auth"
 		servers = append(servers, s)

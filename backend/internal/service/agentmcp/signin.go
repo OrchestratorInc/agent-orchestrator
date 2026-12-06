@@ -90,7 +90,7 @@ func (s *Service) StartSignIn(ctx context.Context, h domain.AgentHarness, name s
 			case stopped != nil:
 				result = "The sign-in was stopped."
 			default:
-				result = s.confirmSignIn(h, name)
+				result = s.confirmSignIn(h, argv[0], name, env)
 			}
 			in.mu.Lock()
 			in.err = result
@@ -152,12 +152,12 @@ func (in *signIn) state(id string) (SignIn, error) {
 	return SignIn{ID: id, AuthorizationURL: in.link, Output: tail(in.out), Error: in.err}, nil
 }
 
-func (s *Service) confirmSignIn(h domain.AgentHarness, name string) string {
+func (s *Service) confirmSignIn(h domain.AgentHarness, bin, name string, env []string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	failed := "The sign-in did not finish. Start again."
 	if h == domain.HarnessCodex {
-		out, err := s.exec(ctx, h, true, time.Minute, "list", "--json")
+		out, err := s.run(ctx, env, bin, "mcp", "list", "--json")
 		if err != nil {
 			return failed
 		}
@@ -175,7 +175,7 @@ func (s *Service) confirmSignIn(h domain.AgentHarness, name string) string {
 		}
 		return failed
 	}
-	out, err := s.exec(ctx, h, true, time.Minute, "get", name)
+	out, err := s.run(ctx, env, bin, "mcp", "get", name)
 	if err != nil {
 		return failed
 	}

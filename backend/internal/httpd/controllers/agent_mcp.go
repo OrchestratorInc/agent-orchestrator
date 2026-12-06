@@ -9,6 +9,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/agentmcp"
@@ -132,11 +133,18 @@ func (c *AgentMCPController) named(do func(AgentMCPService, context.Context, dom
 }
 
 func (c *AgentMCPController) setEnabled(w http.ResponseWriter, r *http.Request) {
-	var req SetAgentMCPServerEnabledRequest
+	var req struct {
+		Name    string `json:"name"`
+		Enabled *bool  `json:"enabled"`
+	}
 	if !decodeOne(w, r, &req, "tool server") {
 		return
 	}
-	if err := c.Svc.SetEnabled(r.Context(), agentHarness(r), req.Name, req.Enabled); err != nil {
+	if req.Enabled == nil {
+		envelope.WriteError(w, r, apierr.Invalid("INVALID_JSON", "Say whether to turn the tool server on.", nil))
+		return
+	}
+	if err := c.Svc.SetEnabled(r.Context(), agentHarness(r), req.Name, *req.Enabled); err != nil {
 		writeAgentMCPError(w, r, err)
 		return
 	}

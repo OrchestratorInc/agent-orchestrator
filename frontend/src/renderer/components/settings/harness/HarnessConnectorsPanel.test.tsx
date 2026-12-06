@@ -93,14 +93,19 @@ it("keeps waiting after a pasted address until the agent reports how the sign-in
 });
 
 it("turns a Codex server off with its switch and adds one from a URL", async () => {
-	const { post } = mount("codex", [
-		server({ name: "node_repl", transport: "stdio", target: "node repl", status: "on", enabled: true, canToggle: true, canRemove: true }),
-		server({ name: "codex_app", source: "plugin", transport: "stdio", status: "off", enabled: false }),
-	]);
+	const nodeRepl = server({ name: "node_repl", transport: "stdio", target: "node repl", status: "on", enabled: true, canToggle: true, canRemove: true });
+	const servers = [nodeRepl, server({ name: "codex_app", source: "plugin", transport: "stdio", status: "off", enabled: false })];
+	const { post } = mount("codex", servers);
+	post.mockImplementation(async () => {
+		servers[0] = { ...nodeRepl, status: "off", enabled: false };
+		return { data: undefined };
+	});
 	const user = userEvent.setup();
-	await user.click(await screen.findByRole("switch", { name: "Use node_repl" }));
+	const toggle = await screen.findByRole("switch", { name: "Use node_repl" });
+	expect(toggle).toBeChecked();
+	await user.click(toggle);
 	expect(post).toHaveBeenCalledWith("/api/v1/agents/{agent}/mcp-servers/enabled", { params: { path: { agent: "codex" } }, body: { name: "node_repl", enabled: false } });
-	expect(screen.getByText("Off")).toBeInTheDocument();
+	await vi.waitFor(() => expect(screen.getByRole("switch", { name: "Use node_repl" })).not.toBeChecked());
 	expect(screen.queryByRole("switch", { name: "Use codex_app" })).not.toBeInTheDocument();
 
 	await user.click(screen.getByRole("button", { name: "Add server" }));
