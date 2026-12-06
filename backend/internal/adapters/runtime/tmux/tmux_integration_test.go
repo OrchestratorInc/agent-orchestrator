@@ -139,8 +139,10 @@ func TestRuntimeIntegrationDeliversEnvironmentThroughAFile(t *testing.T) {
 	id := strings.ReplaceAll(t.Name(), "/", "_")
 	envDir := t.TempDir()
 	r := New(Options{Timeout: 5 * time.Second, EnvDir: envDir})
-	_ = r.Destroy(ctx, ports.RuntimeHandle{ID: id})
-	t.Cleanup(func() { _ = r.Destroy(context.Background(), ports.RuntimeHandle{ID: id}) })
+	// Create shortens a name this long, so clean up under the shortened name.
+	tmuxID := SessionName(id)
+	_ = r.Destroy(ctx, ports.RuntimeHandle{ID: tmuxID})
+	t.Cleanup(func() { _ = r.Destroy(context.Background(), ports.RuntimeHandle{ID: tmuxID}) })
 
 	h, err := r.Create(ctx, ports.RuntimeConfig{
 		SessionID:     domain.SessionID(id),
@@ -596,7 +598,11 @@ func TestRuntimeIntegrationSupervisedExitKeepsInteractiveShell(t *testing.T) {
 		SessionID:     domain.SessionID(id),
 		WorkspacePath: workspace,
 		Argv:          []string{os.Args[0], "-test.run=TestSupervisorProcessHelper", "--", "agent-process", "supervise", "--session", id, "--launch", launchID, "--"},
-		Env:           map[string]string{"AO_TMUX_SUPERVISOR_HELPER": "1"},
+		// The pane keeps running $SHELL after the helper exits. A developer's
+		// shell can start children of its own from its rc file, which the probe
+		// would count as a workload, so keep the test to a plain sh that reads
+		// no startup file ($ENV) either.
+		Env: map[string]string{"AO_TMUX_SUPERVISOR_HELPER": "1", "SHELL": "/bin/sh", "ENV": ""},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -648,6 +654,8 @@ func TestRuntimeIntegrationSupervisedExitKeepsInteractiveShell(t *testing.T) {
 		SessionID:     domain.SessionID(id),
 		WorkspacePath: workspace,
 		Argv:          []string{"sh", "-c", "echo managed-agent-resumed"},
+		// Restart writes a new launch environment, so pin the shell again.
+		Env: map[string]string{"SHELL": "/bin/sh", "ENV": ""},
 	})
 	if err != nil {
 		t.Fatalf("Restart: %v", err)
