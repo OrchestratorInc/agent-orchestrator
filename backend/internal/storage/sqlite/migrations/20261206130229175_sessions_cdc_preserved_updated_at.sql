@@ -52,7 +52,16 @@ BEGIN
             'autoReviewEnabled', json(CASE WHEN NEW.auto_review_enabled THEN 'true' ELSE 'false' END),
             'provisionState', NEW.provision_state
         ),
-        CASE WHEN OLD.updated_at IS NEW.updated_at THEN CURRENT_TIMESTAMP ELSE NEW.updated_at END);
+        CASE
+            WHEN OLD.updated_at IS NEW.updated_at
+                OR (
+                    strftime('%Y-%m-%d %H:%M:%f', replace(OLD.updated_at, ' +0000 UTC', 'Z')) IS NOT NULL
+                    AND strftime('%Y-%m-%d %H:%M:%f', replace(OLD.updated_at, ' +0000 UTC', 'Z')) =
+                        strftime('%Y-%m-%d %H:%M:%f', replace(NEW.updated_at, ' +0000 UTC', 'Z'))
+                )
+            THEN CURRENT_TIMESTAMP
+            ELSE NEW.updated_at
+        END);
 END;
 -- +goose StatementEnd
 
