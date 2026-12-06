@@ -12,6 +12,7 @@ const SUITE_LABELS = {
   go: 'Go unit',
   'go-e2e': 'Go E2E',
   vitest: 'Frontend Vitest',
+  node: 'Node test',
   playwright: 'Playwright E2E',
   mobile: 'Mobile',
   other: 'Other tests',
@@ -31,13 +32,16 @@ export function classifyTestFile(path) {
   if (/^(?:frontend\/e2e|test\/e2e-pod)\/.+\.spec\.[cm]?[jt]sx?$/.test(path)) {
     return 'playwright';
   }
-  if (/^frontend\/.+\.(?:node-)?test\.[cm]?[jt]sx?$/.test(path)) {
+  if (/^(?:frontend|packages|scripts|\.github\/scripts)\/.+\.node-test\.[cm]?[jt]sx?$/.test(path)) {
+    return 'node';
+  }
+  if (/^frontend\/.+\.test\.[cm]?[jt]sx?$/.test(path)) {
     return 'vitest';
   }
   if (/^packages\/mobile\/.+\.test\.[cm]?[jt]sx?$/.test(path)) {
     return 'mobile';
   }
-  if (/^(?:packages|scripts)\/.+\.(?:node-)?test\.[cm]?[jt]sx?$/.test(path) || /^scripts\/.+\.test\.sh$/.test(path)) {
+  if (/^(?:packages|scripts|\.github\/scripts)\/.+\.test\.[cm]?[jt]sx?$/.test(path) || /^(?:scripts|\.github\/scripts)\/.+\.test\.sh$/.test(path)) {
     return 'other';
   }
   return null;
@@ -261,7 +265,14 @@ function readLocalDiffFiles(baseRef) {
     try {
       patch = execFileSync(
         'git',
-        ['diff', '--unified=0', `${baseRef}...HEAD`, '--', filename],
+        [
+          'diff',
+          '--unified=0',
+          '--find-renames',
+          `${baseRef}...HEAD`,
+          '--',
+          ...(meta.previous_filename ? [meta.previous_filename, filename] : [filename]),
+        ],
         { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 },
       );
     } catch {

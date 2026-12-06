@@ -15,11 +15,12 @@ test('classifyTestFile maps repo test paths to suites and ignores production cod
   assert.equal(classifyTestFile('backend/e2e/chat_lifecycle_test.go'), 'go-e2e');
   assert.equal(classifyTestFile('backend/internal/cli/e2e_test.go'), 'go-e2e');
   assert.equal(classifyTestFile('frontend/src/renderer/lib/hosts.test.ts'), 'vitest');
-  assert.equal(classifyTestFile('frontend/scripts/build-wake-helper.node-test.mjs'), 'vitest');
+  assert.equal(classifyTestFile('frontend/scripts/build-wake-helper.node-test.mjs'), 'node');
   assert.equal(classifyTestFile('frontend/e2e/smoke-t0.spec.ts'), 'playwright');
   assert.equal(classifyTestFile('test/e2e-pod/real-app.spec.ts'), 'playwright');
   assert.equal(classifyTestFile('packages/mobile/lib/chat/foo.test.ts'), 'mobile');
   assert.equal(classifyTestFile('scripts/ci-test-delta.test.mjs'), 'other');
+  assert.equal(classifyTestFile('.github/scripts/pr-review-leaderboard.test.mjs'), 'other');
   assert.equal(classifyTestFile('backend/internal/service/chat/service.go'), null);
   assert.equal(classifyTestFile('frontend/src/renderer/App.tsx'), null);
 });
@@ -58,6 +59,18 @@ test('analyzeTestDelta flags new files, net case threshold, and net line thresho
   assert.equal(newVitest.newFiles.length, 1);
   assert.equal(newVitest.newHighCostFiles.length, 1);
   assert.match(formatNotice(newVitest), /per-file boot cost/);
+
+  const newNodeTest = analyzeTestDelta([
+    {
+      filename: 'frontend/scripts/build-wake-helper.node-test.mjs',
+      status: 'added',
+      additions: 20,
+      deletions: 0,
+      patch: '+test("builds", () => {});',
+    },
+  ]);
+  assert.equal(newNodeTest.newHighCostFiles.length, 0);
+  assert.doesNotMatch(formatNotice(newNodeTest), /per-file boot cost/);
 
   const bigTableEdit = analyzeTestDelta([
     {
