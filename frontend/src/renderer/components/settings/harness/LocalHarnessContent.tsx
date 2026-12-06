@@ -99,6 +99,7 @@ const INSTALL_STATE_RANK = {
 export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChange, startLogin = false, showDiagnostics }: { focusAgentId?: string; hostId?: string; search: string; startLogin?: boolean; showDiagnostics?: HarnessDiagnosticsRequest; onDetailChange?: (open: boolean) => void }) {
 	const { i18n, t } = useTranslation();
 	const queryClient = useQueryClient();
+	const developerMode = useUiStore((state) => state.developerMode);
 	const client = clientForSessionHost(hostId);
 	const readinessKey = useMemo(() => agentReadinessQueryKeyForHost(hostId), [hostId]);
 	const installerKey = useMemo(() => installerQueryKeyForHost(hostId), [hostId]);
@@ -967,7 +968,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 	const selectedDetails = selectedAgentId ? describe(selectedAgentId) : null;
 	// Import reads this computer's chat files, so other hosts have no Import tab.
 	const importable = !hostId && selectedDetails !== null && IMPORTABLE_AGENTS.has(selectedDetails.agentId);
-	const hasOwnServers = Boolean(selectedDetails?.isInstalled) && (selectedDetails?.agentId === "claude-code" || selectedDetails?.agentId === "codex");
+	const hasOwnServers = developerMode && Boolean(selectedDetails?.isInstalled) &&(selectedDetails?.agentId === "claude-code" || selectedDetails?.agentId === "codex");
 	const detailsOpen = Boolean(selectedDetails);
 	// The list and the open page each scroll on their own, so the layout always
 	// fills the Settings body and the body itself never scrolls. Its scrolling is
