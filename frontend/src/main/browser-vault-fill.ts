@@ -160,9 +160,9 @@ export const FIND = `/*ao-vault:find*/(() => {
 
 // Advances a username-first step the way the user would: click the one
 // visible Next/Continue button for the field's form (its own handlers run, and
-// a submit button stays the submitter), else the form's one submit button, else
-// submit the form. Without a form, the one such button on the page. False when
-// there is nothing clear to press.
+// a submit button stays the submitter), else submit through the form's one
+// submit button, else submit a form that has no buttons at all. Without a
+// form, the one such button on the page. False when the choice is ambiguous.
 export const advanceFrom = (index: number) => `/*ao-vault:advance:${index}*/(() => {
   const el = (window.__aoVaultFields || [])[${index}];
   if (!el || !el.isConnected) return false;
@@ -180,12 +180,13 @@ export const advanceFrom = (index: number) => `/*ao-vault:advance:${index}*/(() 
     named[0].click();
     return true;
   }
-  if (!form) return false;
+  if (named.length > 1 || !form) return false;
   const submits = buttons.filter((b) => b.type === "submit");
   if (submits.length === 1) {
-    submits[0].click();
+    form.requestSubmit(submits[0]);
     return true;
   }
+  if (buttons.length) return false;
   form.requestSubmit();
   return true;
 })()`;

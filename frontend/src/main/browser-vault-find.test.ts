@@ -87,12 +87,35 @@ describe("login field finder", () => {
     it("submits through the form's own submit button, keeping it as the submitter", () => {
       document.body.innerHTML = `<form><input type="email" name="e"><button name="step" value="identifier">Weiter</button></form>`;
       let submitter: Element | null = null;
-      document.querySelector("form")!.addEventListener("submit", (e) => {
+      let step: FormDataEntryValue | null = null;
+      const form = document.querySelector("form")!;
+      form.addEventListener("submit", (e) => {
         e.preventDefault();
         submitter = (e as SubmitEvent).submitter;
+        step = new FormData(form, submitter as HTMLButtonElement).get("step");
       });
       expect(advance()).toBe(true);
       expect(submitter).toBe(document.querySelector("button"));
+      expect(step).toBe("identifier");
+    });
+
+    it("refuses a form with two Next buttons or only unrelated buttons", () => {
+      const submitted = vi.fn((e: Event) => e.preventDefault());
+      document.body.innerHTML = `<form><input type="email" name="e"><button>Next</button><button type="button">Next</button></form>`;
+      document.querySelector("form")!.addEventListener("submit", submitted);
+      expect(advance()).toBe(false);
+      document.body.innerHTML = `<form><input type="email" name="e"><button type="button">Show help</button></form>`;
+      document.querySelector("form")!.addEventListener("submit", submitted);
+      expect(advance()).toBe(false);
+      expect(submitted).not.toHaveBeenCalled();
+    });
+
+    it("submits a form with no buttons at all", () => {
+      document.body.innerHTML = `<form><input type="email" name="e"></form>`;
+      const submitted = vi.fn((e: Event) => e.preventDefault());
+      document.querySelector("form")!.addEventListener("submit", submitted);
+      expect(advance()).toBe(true);
+      expect(submitted).toHaveBeenCalledOnce();
     });
 
     it("presses nothing outside a form without one clear Next button", () => {
