@@ -261,15 +261,17 @@ func (f failedTurnStore) ListFailedLatestTurns(_ context.Context, ids []domain.S
 // carries the reason on both list and get.
 func TestSessionReadsCarryTheLatestTurnError(t *testing.T) {
 	st := newFakeStore()
-	for _, id := range []domain.SessionID{"mer-1", "mer-2", "mer-3"} {
+	for _, id := range []domain.SessionID{"mer-1", "mer-2", "mer-3", "mer-4"} {
 		st.sessions[id] = domain.SessionRecord{
 			ID: id, ProjectID: "mer", Mode: domain.SessionModeChat,
 			Activity: domain.Activity{State: domain.ActivityIdle},
 		}
 	}
+	st.sessions["mer-4"] = domain.SessionRecord{ID: "mer-4", ProjectID: "mer", Mode: domain.SessionModeTUI, Activity: domain.Activity{State: domain.ActivityIdle}}
 	svc := &Service{store: failedTurnStore{fakeStore: st, failed: map[domain.SessionID]string{
 		"mer-1": "model_not_found: 'model-x' is not supported",
 		"mer-3": "",
+		"mer-4": "a Chat turn from before the switch to Terminal",
 	}}}
 
 	list, err := svc.List(context.Background(), ListFilter{ProjectID: "mer"})
@@ -280,15 +282,18 @@ func TestSessionReadsCarryTheLatestTurnError(t *testing.T) {
 		"mer-1": "model_not_found: 'model-x' is not supported",
 		"mer-2": "",
 		"mer-3": "the agent's turn failed without an error message",
+		"mer-4": "",
 	}
 	for _, sess := range list {
 		if sess.LastTurnError != want[sess.ID] {
 			t.Fatalf("list %s lastTurnError = %q, want %q", sess.ID, sess.LastTurnError, want[sess.ID])
 		}
 	}
-	sess, err := svc.Get(context.Background(), "mer-1")
-	if err != nil || sess.LastTurnError != want["mer-1"] {
-		t.Fatalf("get lastTurnError = %q, %v", sess.LastTurnError, err)
+	for _, id := range []domain.SessionID{"mer-1", "mer-4"} {
+		sess, err := svc.Get(context.Background(), id)
+		if err != nil || sess.LastTurnError != want[id] {
+			t.Fatalf("get %s lastTurnError = %q, %v", id, sess.LastTurnError, err)
+		}
 	}
 }
 
