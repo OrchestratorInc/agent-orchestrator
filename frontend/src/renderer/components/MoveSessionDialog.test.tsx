@@ -377,7 +377,7 @@ it("moves into the organization's existing Cloud project when Cloud says it has 
 	expect(cloud.createSession.mock.calls[0][1]).toMatchObject({ projectId: "cloud-unlisted" });
 });
 
-it("moves a session whose origin still has the repository's old name through the App, into its Cloud project", async () => {
+it("moves a session whose origin still has the repository's old name through the App, into its Cloud project under either name", async () => {
 	daemon.posts = moveReplies;
 	// The repository moved from old-owner to acme; the checkout's origin still has the old name.
 	daemon.repo = "git@github.com:old-owner/other.git";
@@ -385,7 +385,11 @@ it("moves a session whose origin still has the repository's old name through the
 	cloud.installations = [appInstallation];
 	cloud.appRepos = [grantedOther];
 	cloud.createGitHubProject.mockRejectedValue(new CloudCpError("You already have a project for this repository in this workspace.", { status: 409, code: "project_repository_exists" }));
-	cloud.listProjects.mockResolvedValue({ items: [{ id: "cloud-unlisted", repositoryUrl: "https://github.com/acme/other" }], page: { hasMore: false } });
+	// Cloud's project still has the old URL, past the first page the dialog read.
+	cloud.listProjects.mockImplementation(async (_org: string, query?: { cursor?: string }) =>
+		query?.cursor === "p2"
+			? { items: [{ id: "cloud-unlisted", repositoryUrl: "https://github.com/old-owner/other" }], page: { hasMore: false } }
+			: { items: [{ id: "cloud-else", repositoryUrl: "https://github.com/acme/else" }], page: { hasMore: true, nextCursor: "p2" } });
 	cloud.createSession.mockResolvedValue({ session: { id: "cloud-9" } });
 	renderDialog();
 	const user = userEvent.setup();

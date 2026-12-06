@@ -189,9 +189,9 @@ export function useSessionMove(session: WorkspaceSession) {
 	// who still has a GitHub token saved in Cloud from before the App.
 	const newProject: MoveNewProject | undefined = !loading && !githubPending && needsProject
 		? grant
-			? { kind: "github", repositoryKey: repo, request: { githubRepositoryId: grant.githubRepositoryId, displayName } }
+			? { kind: "github", repositoryKey: repo, repositoryKeys: [...repoKeys], request: { githubRepositoryId: grant.githubRepositoryId, displayName } }
 			: hasSavedGitHubToken(connections.data)
-				? { kind: "token", repositoryKey: repo, request: { displayName, repositoryUrl: `https://${repo}`, defaultBranch } }
+				? { kind: "token", repositoryKey: repo, repositoryKeys: [...repoKeys], request: { displayName, repositoryUrl: `https://${repo}`, defaultBranch } }
 				: undefined
 		: undefined;
 	/** What the person must do before this move can run: sign in, or let Cloud's GitHub App reach the repository. */
