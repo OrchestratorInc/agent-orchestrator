@@ -2508,6 +2508,7 @@ function GenericActivityRow({
 	// A command too long for its row, or on several lines, is cut there: the row then
 	// opens onto its `$` line, which shows the whole of it.
 	const commandTitled = Boolean(commandTitle) && !commandIsCut(commandTitle);
+	const commandToCopy = commandTitled && commandTitle && hasShellWrapper(activity.detail, commandTitle) ? commandTitle : undefined;
 	// Folded calls can differ: the row opens when any of them has something to show.
 	const hasBody = [activity, ...repeats].some((each) => genericActivityHasBody(each, commandTitled));
 	// A command that is not a file step reads as itself, with the terminal mark.
@@ -2696,8 +2697,8 @@ function GenericActivityRow({
 							/>
 						) : null}
 					</Pressable>
-					{open && hasBody && commandTitled ? (
-						<CopyButton compact size="icon-xs" text={commandTitle} label="Copy command" />
+					{open && hasBody && commandToCopy ? (
+						<CopyButton compact size="icon-xs" text={commandToCopy} label="Copy command" />
 					) : null}
 				</>
 			) : null}
@@ -2772,6 +2773,11 @@ function genericActivityHasBody(activity: ConversationActivity, commandTitled = 
 function summaryCommand(activity: ConversationActivity): string | undefined {
 	if (activity.activityKind !== "command" || ranCommand(activity.detail)) return undefined;
 	return activityCommandStep(activity).command;
+}
+
+function hasShellWrapper(detail: ConversationActivity["detail"], command: string): boolean {
+	const written = detail?.rawCommand?.trim() || detail?.command?.trim();
+	return Boolean(written && written !== command);
 }
 
 /** What a step's row opens onto: the command and its output, a patch, or a file list. */
@@ -3007,7 +3013,9 @@ function CommandExploreBody({ activity, showCommand = true }: { activity: Conver
 						<span aria-hidden="true" className="select-none text-passive">$ </span>
 						{command}
 					</pre>
-					<CopyButton compact size="icon-xs" text={command} label="Copy command" className="ml-auto shrink-0" />
+					{hasShellWrapper(detail, command) ? (
+						<CopyButton compact size="icon-xs" text={command} label="Copy command" className="ml-auto shrink-0" />
+					) : null}
 				</div>
 			) : null}
 
