@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BrowserCommand } from "../browserTransport";
 
 const platform = vi.hoisted(() => ({ OS: "ios" as "ios" | "android" }));
-const handle = vi.hoisted(() => ({ clear: vi.fn(), blur: vi.fn() }));
+const handle = vi.hoisted(() => ({ blur: vi.fn() }));
 
 vi.mock("react-native", async () => {
 	const React = await import("react");
@@ -50,7 +50,6 @@ beforeEach(() => {
 	sent = [];
 	closed = 0;
 	platform.OS = "ios";
-	handle.clear.mockClear();
 	handle.blur.mockClear();
 });
 afterEach(() => {
@@ -89,16 +88,31 @@ describe("PageKeyboardFallback", () => {
 		for (const method of ["log", "info", "warn", "error", "debug"] as const) vi.spyOn(console, method).mockImplementation((...args) => { logged.push(...args); });
 		render();
 		act(() => field().props.onChangeText("s"));
-		act(() => field().props.onChangeText("3cret"));
+		act(() => field().props.onChangeText("s3cret"));
 		expect(sent).toEqual([
 			{ type: "input", payload: { kind: "text", value: "s" } },
 			{ type: "input", payload: { kind: "text", value: "3cret" } },
 		]);
-		// Emptied after every change, so the input never holds what was typed.
-		expect(handle.clear).toHaveBeenCalledTimes(2);
+		// The input it is typed into is hidden and never given a value to show.
+		expect(field().props.value).toBeUndefined();
 		expect(JSON.stringify(logged)).not.toContain("3cret");
 		const shown = screen!.root.findAll((node) => (node.type as unknown) === "Text").map((node) => node.props.children);
 		expect(JSON.stringify(shown)).not.toContain("3cret");
+	});
+
+	// Found on iOS (267's run): the input kept its text, each change reported
+	// the whole value, and the page got "a", "ad", "ada"… in full.
+	it("sends only what changed when the input reports its whole value", () => {
+		render();
+		for (const value of ["a", "ad", "ada", "ada@", "ada@e"]) act(() => field().props.onChangeText(value));
+		act(() => field().props.onChangeText("ada@"));
+		expect(sent).toEqual([
+			...["a", "d", "a", "@", "e"].map((value) => ({ type: "input", payload: { kind: "text", value } })),
+			...key("Backspace"),
+		]);
+		// Backspace in a non-empty input arrives as a change, not as a second key.
+		act(() => field().props.onKeyPress({ nativeEvent: { key: "Backspace" } }));
+		expect(sent.filter((command) => (command.payload as { key?: string }).key === "Backspace")).toHaveLength(2);
 	});
 
 	it("sends Backspace and Enter as keys, and a pasted line break as Enter", () => {

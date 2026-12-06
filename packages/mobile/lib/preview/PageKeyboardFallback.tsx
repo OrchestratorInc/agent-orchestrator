@@ -8,6 +8,7 @@ import type { Theme } from "../theme";
 import { space, type } from "../tokens";
 import { Button } from "../ui";
 import { textChunks } from "./pageTyping";
+import { textEdits } from "./textDiff";
 
 export type PageKeyboardFallbackProps = {
 	/** Carries what is typed to the page. */
@@ -23,8 +24,8 @@ export type PageKeyboardFallbackProps = {
  *
  * The field might be a password, so the keyboard behaves as one for every
  * field: no suggestions, no learning, no autofill and no offer to save it, and
- * nothing typed is kept or shown. The hidden input is emptied after every
- * change, so it never holds more than the keystroke on its way to the page.
+ * nothing typed is shown: the input it is typed into is hidden, and only the
+ * difference each keystroke makes is sent.
  */
 export function PageKeyboardFallback({ send, onClose }: PageKeyboardFallbackProps) {
 	const t = useTheme();
@@ -32,17 +33,28 @@ export function PageKeyboardFallback({ send, onClose }: PageKeyboardFallbackProp
 	const styles = useThemedStyles(makeStyles);
 	const input = useRef<TextInput>(null);
 	const keyboardShown = useKeyboardState((state) => state.isVisible);
-	const press = (key: "Enter" | "Backspace") => {
+	const press = (key: "Enter" | "Backspace" | "ArrowLeft" | "ArrowRight") => {
 		send({ type: "input", payload: { kind: "key", phase: "down", key, code: key } });
 		send({ type: "input", payload: { kind: "key", phase: "up", key, code: key } });
 	};
-	const typed = (next: string) => {
-		input.current?.clear();
-		next.split("\n").forEach((line, index) => {
+	const sendText = (value: string) => {
+		value.split("\n").forEach((line, index) => {
 			if (index > 0) press("Enter");
 			// In pieces a host takes: an older desktop rejects text over 16 KiB whole.
 			for (const chunk of textChunks(line)) send({ type: "input", payload: { kind: "text", value: chunk } });
 		});
+	};
+	// What the hidden input holds. Each change reports the input's whole value
+	// (emptying it after each keystroke did not hold on iOS: the page got "a",
+	// "ad", "ada"… in full), so only the difference is sent, as PageTyping does.
+	const shown = useRef("");
+	const typed = (next: string) => {
+		const edits = textEdits(shown.current, next);
+		shown.current = next;
+		for (const edit of edits) {
+			if (edit.kind === "text") sendText(edit.value);
+			else press(edit.key);
+		}
 	};
 	return <>
 		<TextInput
@@ -50,8 +62,10 @@ export function PageKeyboardFallback({ send, onClose }: PageKeyboardFallbackProp
 			autoFocus
 			defaultValue=""
 			onChangeText={typed}
-			// The input is always empty, so Backspace reports no change: it is sent as a key.
-			onKeyPress={({ nativeEvent }) => { if (nativeEvent.key === "Backspace") press("Backspace"); }}
+			// Backspace in an empty input reports no change, though the page's field
+			// may still hold text: it is sent as a key. In a non-empty one the
+			// change carries it.
+			onKeyPress={({ nativeEvent }) => { if (nativeEvent.key === "Backspace" && shown.current === "") press("Backspace"); }}
 			onSubmitEditing={() => press("Enter")}
 			submitBehavior="submit"
 			onBlur={onClose}
