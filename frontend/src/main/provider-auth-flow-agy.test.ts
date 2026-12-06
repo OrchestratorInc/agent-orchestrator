@@ -51,6 +51,9 @@ describe("Antigravity authentication lifecycle", () => {
 		vi.unstubAllGlobals();
 		vi.clearAllMocks();
 		fetchMock.mockReset();
+		// clearAllMocks keeps queued one-shot implementations; a test that never
+		// opens the browser would otherwise hand its stale one to the next test.
+		vi.mocked(shell.openExternal).mockReset().mockResolvedValue(undefined);
 	});
 
 	async function callback() {
