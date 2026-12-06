@@ -62,10 +62,11 @@ export function parseUnifiedDiff(raw: string): DiffRow[] {
 		const counting = oldLeft !== undefined && newLeft !== undefined && (oldLeft > 0 || newLeft > 0);
 		if (!counting && gitHeaderPrefixes.some((prefix) => line.startsWith(prefix))) {
 			// Outside a hunk it is a header. Inside one whose size is not stated, only a
-			// new file's header ends it: `diff --git`, or a `---` line just before its
-			// `+++` line. Any other header-like line is the file's own.
+			// new file's header ends it: `diff --git`, or a `---` / `+++` pair that opens a
+			// hunk on the next line. An editor's single-file hunk can hold that pair as its
+			// own lines (`-- x` removed, `++ y` added), so a pair alone is not enough.
 			if (!inHunk) continue;
-			if (line.startsWith("diff --git ") || (line.startsWith("--- ") && lines[index + 1]?.startsWith("+++ "))) {
+			if (line.startsWith("diff --git ") || (line.startsWith("--- ") && lines[index + 1]?.startsWith("+++ ") && lines[index + 2]?.startsWith("@@"))) {
 				inHunk = false;
 				continue;
 			}

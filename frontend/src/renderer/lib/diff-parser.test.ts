@@ -52,6 +52,16 @@ describe("parseUnifiedDiff", () => {
 		]);
 	});
 
+	it("keeps a header-like pair inside an editor's single-file hunk", () => {
+		// An edit from `keep\n-- x` to `++ y\nlater`: the pair is the hunk's own lines.
+		expect(rows("@@ @@\n-keep\n--- x\n+++ y\n+later")).toEqual([
+			["del", "keep"],
+			["del", "-- x"],
+			["add", "++ y"],
+			["add", "later"],
+		]);
+	});
+
 	it("still hides the next file's header in a diff of several files", () => {
 		const raw = [
 			"diff --git a/a.ts b/a.ts",

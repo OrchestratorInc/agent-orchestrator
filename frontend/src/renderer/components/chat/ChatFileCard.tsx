@@ -11,6 +11,7 @@
  */
 
 import { useMemo, useState, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 import { cn } from "../../lib/utils";
 import { highlightSync } from "../../lib/code-highlight";
 import { languageForPath, splitHastByLine, type DiffRun, type LineToken } from "../../lib/diff-highlight";
@@ -221,16 +222,23 @@ export function chatDiff(patch: string, status?: string): ChatDiff {
 	const whole = status === "added" ? "+" : status === "deleted" ? "-" : undefined;
 	if (whole && !lines.some((line) => line.startsWith("diff --git ") || HUNK_RANGE.test(line))) {
 		const text = lines.at(-1) === "" ? lines.slice(0, -1) : lines;
-		// An editor's new file comes as a `--- x` / `+++ y` pair, then every line marked.
+		// An editor's whole-file change comes as a `--- x` / `+++ y` pair, then every line
+		// marked; a deletion's empty new text ends it with a bare `+`. Without that pair it
+		// is the file's own text, even when each line starts with the marker (`+value`).
 		const headed = text[0]?.startsWith("--- ") && text[1]?.startsWith("+++ ");
-		const marked = (headed ? text.slice(2) : text).every((line) => line === "" || line.startsWith(whole));
+		const body = text.slice(2);
+		const marked = headed && body.every((line, index) =>
+			line === "" || line.startsWith(whole) || (whole === "-" && line === "+" && index === body.length - 1));
 		if (!marked) {
 			const range = whole === "+" ? `@@ -0,0 +1,${text.length} @@` : `@@ -1,${text.length} +0,0 @@`;
 			return { rows: parseUnifiedDiff([range, ...text.map((line) => whole + line)].join("\n")), numbered: true };
 		}
 	}
+	// The envelope only: git's own header lines, then one `---`/`+++` pair. A removed line
+	// after it can read `--- comment` (an old `-- comment`); it is the file's own.
 	let header = 0;
-	while (header < lines.length && /^(?:--- |\+\+\+ |diff --git |index )/.test(lines[header]!)) header += 1;
+	while (header < lines.length && /^(?:diff --git |index |(?:new|deleted) file mode |old mode |new mode |similarity index |rename (?:from|to) )/.test(lines[header]!)) header += 1;
+	if (lines[header]?.startsWith("--- ") && lines[header + 1]?.startsWith("+++ ")) header += 2;
 	const body = lines.slice(header);
 	const hunks = body.filter((line) => line.startsWith("@@"));
 	if (hunks.length > 0 && hunks.every((line) => HUNK_RANGE.test(line))) {
@@ -266,6 +274,7 @@ export function FileDiffCard({
 	deletions: number;
 	truncated?: boolean;
 }) {
+	const { t } = useTranslation();
 	const diff = useMemo(() => chatDiff(patch, status), [patch, status]);
 	const highlight = useDiffHighlight(diff.rows, path, oldPath);
 	const largest = diff.rows.reduce((max, row) => Math.max(max, row.oldNo ?? 0, row.newNo ?? 0), 0);
@@ -275,9 +284,9 @@ export function FileDiffCard({
 	let seenHunk = false;
 	diff.rows.forEach((row, index) => {
 		if (row.kind === "hunk") {
+			const start = HUNK_RANGE.exec(row.text);
 			// The first hunk opens the card; each later one stands for the lines between.
 			if (seenHunk) {
-				const start = HUNK_RANGE.exec(row.text);
 				// An insert-only hunk (`-10,0`) starts after its old line, not on it.
 				const oldStart = start ? Number(start[1]) + (start[2] === "0" ? 1 : 0) : undefined;
 				const skipped = oldStart !== undefined && lastOld !== undefined ? oldStart - lastOld - 1 : undefined;
@@ -293,6 +302,8 @@ export function FileDiffCard({
 				);
 			}
 			seenHunk = true;
+			// An insert-only hunk has no old rows to move the old side on: it ends at its start.
+			if (start?.[2] === "0") lastOld = Number(start[1]);
 			return;
 		}
 		if (row.oldNo !== null) lastOld = row.oldNo;
@@ -326,7 +337,11 @@ export function FileDiffCard({
 				) : (
 					<span aria-hidden="true" className="w-3 shrink-0" />
 				)}
-				<span className="whitespace-pre pr-4 text-foreground/90">{renderRuns(runs)}</span>
+				<span className="whitespace-pre pr-4 text-foreground/90">
+					{/* The bars and numbers are decorative: say which side a line is on in words. */}
+					{row.kind === "add" ? <span className="sr-only">{t("chat.fileCard.lineAdded")} </span> : row.kind === "del" ? <span className="sr-only">{t("chat.fileCard.lineRemoved")} </span> : null}
+					{renderRuns(runs)}
+				</span>
 			</div>,
 		);
 	});
@@ -341,10 +356,7 @@ export function FileDiffCard({
 			copyText={patch}
 			copyLabel="Copy diff"
 			footer={truncated ? (
-				<p className="px-3 pb-2 text-xs leading-relaxed text-warning">
-					This patch is longer than Orchestrator stores, so it stops early. The whole change is in the
-					worktree and in the turn&rsquo;s diff.
-				</p>
+				<p className="px-3 pb-2 text-xs leading-relaxed text-warning">{t("chat.fileCard.patchTruncated")}</p>
 			) : null}
 		>
 			{rows}

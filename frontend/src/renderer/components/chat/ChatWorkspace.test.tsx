@@ -3687,7 +3687,8 @@ describe("ChatWorkspace timeline", () => {
 		// The earlier turn keeps its rollback, but the daemon refuses it while this turn is open.
 		const rollbacks = screen.getAllByRole("button", { name: "Roll back to here" });
 		expect(rollbacks.length).toBeGreaterThan(0);
-		for (const rollback of rollbacks) expect(rollback).toBeDisabled();
+		// aria-disabled, so each stays focusable and its tooltip reachable.
+		for (const rollback of rollbacks) expect(rollback).toHaveAttribute("aria-disabled", "true");
 		await user.click(screen.getByRole("button", { name: "Resume agent" }));
 		await user.click(screen.getByRole("button", { name: "Open shell" }));
 		expect(resume).toHaveBeenCalledOnce();

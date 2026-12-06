@@ -758,8 +758,9 @@ describe("file changes", () => {
 		// Straight onto the file's card, not a one-item "Edited FAQ.tsx" list.
 		const card = document.querySelector('[data-chat-file-card="edit"]');
 		expect(card).toHaveTextContent("src/FAQ.tsx");
-		expect(card?.querySelector('[data-kind="del"]')).toHaveTextContent("1old");
-		expect(card?.querySelector('[data-kind="add"]')).toHaveTextContent("1new");
+		// The number, the screen-reader word for the side, then the line.
+		expect(card?.querySelector('[data-kind="del"]')).toHaveTextContent("1Removed old");
+		expect(card?.querySelector('[data-kind="add"]')).toHaveTextContent("1Added new");
 		expect(screen.queryByRole("listitem")).not.toBeInTheDocument();
 	});
 

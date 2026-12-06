@@ -3450,8 +3450,19 @@ function fileChangePatch(file: FileChangeFile | undefined): string | undefined {
 	].join("\n");
 }
 
+/**
+ * Built once per file: a live turn re-renders about once a second, and an editor's
+ * old and new text would otherwise be diffed again on each. A new revision of an
+ * activity brings new file objects, so a cached patch never goes stale.
+ */
+const filePatches = new WeakMap<FileChangeFile, string | undefined>();
+function cachedFileChangePatch(file: FileChangeFile): string | undefined {
+	if (!filePatches.has(file)) filePatches.set(file, fileChangePatch(file));
+	return filePatches.get(file);
+}
+
 function FileChangePatchCard({ file, hints }: { file: FileChangeFile; hints: { cwd?: string; summary?: string } }) {
-	const patch = fileChangePatch(file);
+	const patch = cachedFileChangePatch(file);
 	if (!patch) return null;
 	return (
 		<FileDiffCard

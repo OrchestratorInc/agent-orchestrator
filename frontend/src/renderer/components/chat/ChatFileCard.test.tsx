@@ -27,6 +27,25 @@ function activity(overrides: Partial<ConversationActivity>): ConversationActivit
 }
 
 describe("chatDiff", () => {
+	const lines = (rows: ReturnType<typeof chatDiff>["rows"]) => rows.filter((row) => row.kind !== "hunk").map((row) => [row.kind, row.text]);
+
+	it("keeps a Codex file's own leading + or - without a patch header", () => {
+		expect(lines(chatDiff("+value\n", "added").rows)).toEqual([["add", "+value"]]);
+		expect(lines(chatDiff("-item\n", "deleted").rows)).toEqual([["del", "-item"]]);
+	});
+
+	it("reads an editor's deletion, with its empty new text, as removed lines", () => {
+		expect(lines(chatDiff("--- x\n+++ x\n-gone\n+", "deleted").rows)).toEqual([["del", "gone"]]);
+	});
+
+	it("keeps a removed line that reads like a header after the real one", () => {
+		// An old first line `-- note` arrives as `--- note` under the editor's header pair.
+		expect(lines(chatDiff("--- src/a.sql\n+++ src/a.sql\n--- note\n+-- new note").rows)).toEqual([
+			["del", "-- note"],
+			["add", "-- new note"],
+		]);
+	});
+
 	it("shows a Codex new file whole, even when its text looks like a patch", () => {
 		const text = "--- notes\n+++ more\nSome prose about diffs:\n@@ here @@\nlast line\n";
 		const { rows, numbered } = chatDiff(text, "added");
@@ -116,6 +135,38 @@ describe("fileCardPath", () => {
 });
 
 describe("file cards in the timeline", () => {
+	it("counts the gap after an insert-only hunk from its start", () => {
+		// Hunks at -1, -10,0 and -20: lines 2 to 10 are unchanged before the insertion, and
+		// lines 11 to 19 after it (not 18, as counted from line 1).
+		const patch = "@@ -1 +1 @@\n-a\n+b\n@@ -10,0 +11,1 @@\n+inserted\n@@ -20 +21 @@\n-c\n+d";
+		render(
+			<ActivityRow
+				activity={activity({
+					activityKind: "file_change",
+					summary: "Edit src/y.ts",
+					detail: { files: [{ path: `${root}/src/y.ts`, status: "modified", additions: 3, deletions: 2, patch }] },
+				})}
+			/>,
+		);
+		fireEvent.click(screen.getByRole("button", { name: /y\.ts/ }));
+		expect([...document.querySelectorAll("[data-chat-diff-gap]")].map((gap) => gap.textContent?.replace("⋯", "").trim())).toEqual(["9 unchanged lines", "9 unchanged lines"]);
+	});
+
+	it("names added and removed lines for a screen reader", () => {
+		const { container } = render(
+			<ActivityRow
+				activity={activity({
+					activityKind: "file_change",
+					summary: "Edit src/z.ts",
+					detail: { files: [{ path: `${root}/src/z.ts`, status: "modified", additions: 1, deletions: 1, patch: "@@ -1 +1 @@\n-old\n+new" }] },
+				})}
+			/>,
+		);
+		fireEvent.click(screen.getByRole("button", { name: /z\.ts/ }));
+		const rows = [...container.querySelectorAll("[data-tool-diff-row]")].map((row) => row.querySelector(".sr-only")?.textContent?.trim());
+		expect(rows).toEqual(["Removed", "Added"]);
+	});
+
 	it("counts the unchanged lines before an insert-only hunk from after its start", () => {
 		// `-10,0` means "after old line 10": lines 3 to 10 are unchanged, eight of them.
 		const patch = "@@ -1,2 +1,2 @@\n-a\n+b\n c\n@@ -10,0 +11,1 @@\n+inserted";
