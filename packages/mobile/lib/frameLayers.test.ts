@@ -68,9 +68,10 @@ function check(seed: number, length: number) {
 }
 
 describe("frame layers under any order of frames, loads, errors and reconnects", () => {
+	// About a second alone; well past vitest's 5 s default when the whole suite shares the machine.
 	it("holds its invariants over 2000 seeded random interleavings", () => {
 		for (let seed = 1; seed <= 2000; seed++) check(seed, 40);
-	});
+	}, 30_000);
 
 	it("says when a frame needs no load to be done, so a frame queue can release it (A, B, A)", () => {
 		let layers = frameLoaded(withFrame(emptyFrameLayers, "A"), 0, "A");
