@@ -4296,6 +4296,23 @@ func (m *Manager) ResumeAgentWithMode(ctx context.Context, id domain.SessionID) 
 
 type automaticResumeKey struct{}
 
+// BeginMoveExport holds the session's agent operations while a move to AO
+// Cloud captures and pushes its worktree, so no resume starts the agent under
+// it: one that comes meanwhile fails with ErrResumeInProgress, and afterwards
+// sees the move. It fails the same way while a resume is starting the agent.
+// Call the returned func when the export is done.
+func (m *Manager) BeginMoveExport(ctx context.Context, id domain.SessionID) (func(), error) {
+	waitCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if err := m.beginAgentOperation(waitCtx, id, agentOperationMoveExport); err != nil {
+		if errors.Is(err, errAgentOperationInProgress) {
+			return nil, ErrResumeInProgress
+		}
+		return nil, err
+	}
+	return func() { m.endAgentOperation(id, agentOperationMoveExport) }, nil
+}
+
 // ResumeAgentAutomatically is ResumeAgentWithMode for AO's own sweeps. Unlike
 // a person's resume it never ends a pending move to AO Cloud: the session is
 // read again at the resume, so a move started after the sweep looked is safe
@@ -4383,6 +4400,11 @@ func (m *Manager) resumeAgentWithMode(ctx context.Context, id domain.SessionID, 
 	}
 	if rec.ProvisionState.IsProvisioning() {
 		return RestoreResult{}, errors.Errorf("resume agent %s: %w", id, ErrResumeInProgress)
+	}
+	// A start that failed is a person's to retry: the retry may begin the task
+	// over from its opening brief, which an automatic resume must not do.
+	if rec.ProvisionState == domain.SessionProvisionFailed && ctx.Value(automaticResumeKey{}) != nil {
+		return RestoreResult{}, errors.Errorf("resume agent %s: start failed: %w", id, ErrNotResumable)
 	}
 	if rec.ProvisionState == domain.SessionProvisionFailed && m.isBotSession(rec) {
 		return m.retryFailedBotStart(ctx, rec)

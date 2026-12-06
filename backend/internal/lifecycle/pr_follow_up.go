@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -37,52 +36,50 @@ type allSessionsLister interface {
 	ListAllSessions(ctx context.Context) ([]domain.SessionRecord, error)
 }
 
-// followUpResumes counts the sweep's resumes per session and work.
+// followUpResumes counts the sweep's resumes per session, item and head.
 type followUpResumes struct {
 	mu    sync.Mutex
-	tries map[string]int
+	tries map[resumeTry]int
 }
 
-// take reports whether another resume is allowed for this session's work, and
-// counts it.
-func (c *followUpResumes) take(id domain.SessionID, work string) bool {
+type resumeTry struct {
+	id        domain.SessionID
+	key, head string
+}
+
+// followUpWork is one item of open work on a PR's head.
+type followUpWork struct{ prURL, key, head string }
+
+// take counts a resume against the budget of each item, and returns the items
+// whose budget had already run out.
+func (c *followUpResumes) take(id domain.SessionID, work []followUpWork) []followUpWork {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.tries == nil {
-		c.tries = map[string]int{}
+		c.tries = map[resumeTry]int{}
 	}
-	key := string(id) + "\x00" + work
-	if c.tries[key] >= followUpResumeAttempts {
-		return false
+	var spent []followUpWork
+	for _, w := range work {
+		try := resumeTry{id: id, key: w.key, head: w.head}
+		if c.tries[try] >= followUpResumeAttempts {
+			spent = append(spent, w)
+			continue
+		}
+		c.tries[try]++
 	}
-	c.tries[key]++
-	return true
+	return spent
 }
 
-// forgetHead drops the resume counts for work on head: the conflict there
-// cleared, so one that comes back is new work with a fresh budget.
-func (c *followUpResumes) forgetHead(head string) {
-	if head == "" {
-		return
-	}
+// forget drops the resume counts of the items drop matches: their work
+// cleared, so work that comes back gets a fresh budget.
+func (c *followUpResumes) forget(drop func(key string) bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for key := range c.tries {
-		_, work, _ := strings.Cut(key, "\x00")
-		for _, h := range strings.Split(work, ",") {
-			if h == head {
-				delete(c.tries, key)
-				break
-			}
+	for try := range c.tries {
+		if drop(try.key) {
+			delete(c.tries, try)
 		}
 	}
-}
-
-// empty reports whether no resume has been counted.
-func (c *followUpResumes) empty() bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return len(c.tries) == 0
 }
 
 // followUpItem is one piece of open work on a PR.
@@ -198,7 +195,6 @@ func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord,
 	now := m.clock()
 	var conflicts []conflictToRaise
 	var due []followUpItem
-	var heads []string
 	for _, row := range listed {
 		if row.Merged || row.Closed || row.Draft {
 			continue
@@ -218,18 +214,13 @@ func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord,
 		if conflict != nil {
 			conflicts = append(conflicts, *conflict)
 		}
-		prDue := false
 		for _, item := range open {
 			if item.due(now) {
 				due = append(due, item)
-				prDue = true
 			}
 		}
-		if conflict != nil || prDue {
-			heads = append(heads, pr.HeadSHA)
-		}
 	}
-	if len(heads) == 0 {
+	if len(conflicts) == 0 && len(due) == 0 {
 		return nil
 	}
 	if rec.Activity.State == domain.ActivityExited {
@@ -238,13 +229,31 @@ func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord,
 		if resume == nil || rec.MoveStarted != "" {
 			return nil
 		}
-		sort.Strings(heads)
-		if !m.followUpResumes.take(rec.ID, strings.Join(heads, ",")) {
-			// The agent does not stay up, so a person has to look: recorded as
-			// follow-ups that ran out, which puts the card in Needs attention.
-			return m.exhaustFollowUps(ctx, conflicts, due)
+		// Only threads the provider still has open are worth starting it for.
+		due = m.withoutResolvedThreads(ctx, due)
+		work := make([]followUpWork, 0, len(conflicts)+len(due))
+		for _, c := range conflicts {
+			work = append(work, followUpWork{prURL: c.prURL, key: c.key, head: c.head})
 		}
-		return resume(ctx, rec.ID)
+		for _, item := range due {
+			work = append(work, followUpWork{prURL: item.pr.URL, key: item.key, head: item.pr.HeadSHA})
+		}
+		if len(work) == 0 {
+			return nil
+		}
+		// Each item has its own budget on its head. The agent is started while
+		// any has one left; an item whose budget ran out means the agent does
+		// not stay up for it, so a person has to look: recorded as follow-ups
+		// that ran out, which puts the card in Needs attention.
+		spent := m.followUpResumes.take(rec.ID, work)
+		var errs []error
+		if len(spent) > 0 {
+			errs = append(errs, m.exhaustFollowUps(ctx, spent))
+		}
+		if len(spent) < len(work) {
+			errs = append(errs, resume(ctx, rec.ID))
+		}
+		return errors.Join(errs...)
 	}
 	if rec.Activity.State != domain.ActivityIdle {
 		// Not reported since the agent started: look again next pass.
@@ -335,6 +344,7 @@ func (m *Manager) prOpenWork(ctx context.Context, rec domain.SessionRecord, pr d
 // no longer open (a thread resolved or answered, CI passing, a conflict gone),
 // so the board's "AO stopped following this up" reads only work still left.
 func (m *Manager) forgetFinishedFollowUps(ctx context.Context, prURL string, open map[string]bool) error {
+	m.followUpResumes.forget(func(key string) bool { return !open[key] && reactionKeyTargetsPR(key, prURL) })
 	m.react.mu.Lock()
 	defer m.react.mu.Unlock()
 	dropped := false
@@ -361,6 +371,11 @@ func (m *Manager) followUpItemFor(ctx context.Context, pr domain.PullRequest, ke
 	followUp := m.react.followUps[key]
 	if !raised {
 		item.since = latest(appeared, m.react.sentAt[key], followUp.At)
+		// Work given up on before it was ever raised (its agent would not stay
+		// up) stays given up on this head.
+		if followUp.Head != "" && followUp.Head == pr.HeadSHA {
+			item.count = followUp.Count
+		}
 		return item, nil
 	}
 	lastHead := m.react.sentHead[key]
@@ -449,34 +464,21 @@ func (m *Manager) withoutResolvedThreads(ctx context.Context, items []followUpIt
 	if reader == nil {
 		return items
 	}
+	ids := map[string][]string{}
+	prs := map[string]domain.PullRequest{}
+	for _, item := range items {
+		if item.threadID != "" {
+			ids[item.pr.URL] = append(ids[item.pr.URL], item.threadID)
+			prs[item.pr.URL] = item.pr
+		}
+	}
 	open := map[string]map[string]bool{}
+	for prURL, threadIDs := range ids {
+		open[prURL] = openReviewThreads(ctx, reader, prs[prURL], threadIDs)
+	}
 	var kept, dropped []followUpItem
 	for _, item := range items {
-		if item.threadID == "" {
-			kept = append(kept, item)
-			continue
-		}
-		threads, ok := open[item.pr.URL]
-		if !ok {
-			readCtx, cancel := context.WithTimeout(ctx, reviewThreadRereadTimeout)
-			review, err := reader.ReviewThreads(readCtx, ports.SCMObservation{
-				Provider: item.pr.Provider, Host: item.pr.Host, Repo: item.pr.Repo,
-				PR: ports.SCMPRObservation{URL: item.pr.URL, Number: item.pr.Number},
-			})
-			cancel()
-			threads = map[string]bool{}
-			if err == nil {
-				for _, th := range review.Threads {
-					if !th.Resolved {
-						threads[th.ID] = true
-					}
-				}
-			} else {
-				slog.Default().Warn("lifecycle: re-read review threads before a follow-up", "pr", item.pr.URL, "err", err)
-			}
-			open[item.pr.URL] = threads
-		}
-		if threads[item.threadID] {
+		if item.threadID == "" || open[item.pr.URL][item.threadID] {
 			kept = append(kept, item)
 		} else {
 			dropped = append(dropped, item)
@@ -486,6 +488,62 @@ func (m *Manager) withoutResolvedThreads(ctx context.Context, items []followUpIt
 		m.deferFollowUps(ctx, dropped)
 	}
 	return kept
+}
+
+// reviewThreadsByID is the reader's optional by-id re-read.
+type reviewThreadsByID interface {
+	ReviewThreadsByID(ctx context.Context, o ports.SCMObservation, ids []string) ([]ports.SCMReviewThreadObservation, error)
+}
+
+// openReviewThreads reports which of ids pr's provider still has unresolved.
+// A thread a partial read did not reach is re-read by id, as the SCM observer
+// does. A failed read reports none.
+func openReviewThreads(ctx context.Context, reader reviewThreadReader, pr domain.PullRequest, ids []string) map[string]bool {
+	obs := ports.SCMObservation{
+		Provider: pr.Provider, Host: pr.Host, Repo: pr.Repo,
+		PR: ports.SCMPRObservation{URL: pr.URL, Number: pr.Number},
+	}
+	readCtx, cancel := context.WithTimeout(ctx, reviewThreadRereadTimeout)
+	defer cancel()
+	review, err := reader.ReviewThreads(readCtx, obs)
+	if err != nil {
+		slog.Default().Warn("lifecycle: re-read review threads before a follow-up", "pr", pr.URL, "err", err)
+		return nil
+	}
+	open := map[string]bool{}
+	read := map[string]bool{}
+	for _, th := range review.Threads {
+		read[th.ID] = true
+		if !th.Resolved {
+			open[th.ID] = true
+		}
+	}
+	byID, ok := reader.(reviewThreadsByID)
+	if !review.Partial || !ok {
+		return open
+	}
+	var missing []string
+	for _, id := range ids {
+		if !read[id] {
+			missing = append(missing, id)
+		}
+	}
+	if len(missing) == 0 {
+		return open
+	}
+	threads, err := byID.ReviewThreadsByID(readCtx, obs, missing)
+	if err != nil {
+		if !errors.Is(err, ports.ErrSCMUnsupported) {
+			slog.Default().Warn("lifecycle: re-read review threads by id before a follow-up", "pr", pr.URL, "err", err)
+		}
+		return open
+	}
+	for _, th := range threads {
+		if !th.Resolved {
+			open[th.ID] = true
+		}
+	}
+	return open
 }
 
 // deferFollowUps restarts the wait of items AO chose not to raise now.
@@ -514,8 +572,11 @@ func (m *Manager) deferFollowUps(ctx context.Context, items []followUpItem) {
 // records each: a never-raised item as raised, any other as one more
 // follow-up on the PR's head.
 func (m *Manager) sendFollowUps(ctx context.Context, id domain.SessionID, items []followUpItem) error {
-	outcome, err := m.guard.Nudge(ctx, id, followUpMessage(items))
-	if outcome != sessionguard.Sent {
+	// Checked again at the write: an agent that started a turn since the
+	// sweep looked is not reminded mid-turn.
+	outcome, err := m.guard.NudgeCoordination(ctx, id, followUpMessage(items), nil)
+	if outcome != sessionguard.Sent || err != nil {
+		// Nothing is recorded for a send that failed: the items stay due.
 		return err
 	}
 	now := m.clock().UTC()
@@ -541,7 +602,7 @@ func (m *Manager) sendFollowUps(ctx context.Context, id domain.SessionID, items 
 		}
 		prURLs[item.pr.URL] = true
 	}
-	errs := []error{err}
+	var errs []error
 	for prURL := range prURLs {
 		errs = append(errs, m.persistPRSignaturesLocked(ctx, prURL))
 	}
@@ -608,26 +669,20 @@ func (m *Manager) followUpsRanOut(key, head string) bool {
 	return head != "" && followUp.Head == head && followUp.Count >= domain.PRFollowUpLimit
 }
 
-// exhaustFollowUps records the work of an agent that does not stay up as
-// followed up as often as AO will on its current heads, so the board asks a
-// person to look and the sweep stops starting the agent for it.
-func (m *Manager) exhaustFollowUps(ctx context.Context, conflicts []conflictToRaise, due []followUpItem) error {
+// exhaustFollowUps records work an agent does not stay up for as followed up
+// as often as AO will on its head, so the board asks a person to look and the
+// sweep stops starting the agent for it.
+func (m *Manager) exhaustFollowUps(ctx context.Context, work []followUpWork) error {
 	now := m.clock().UTC()
 	m.react.mu.Lock()
 	defer m.react.mu.Unlock()
 	prURLs := map[string]bool{}
-	mark := func(prURL, key, head string) {
-		if followUp := m.react.followUps[key]; followUp.Head == head && followUp.Count >= domain.PRFollowUpLimit {
-			return
+	for _, w := range work {
+		if followUp := m.react.followUps[w.key]; followUp.Head == w.head && followUp.Count >= domain.PRFollowUpLimit {
+			continue
 		}
-		m.react.followUps[key] = domain.FollowUp{Head: head, Count: domain.PRFollowUpLimit, At: now}
-		prURLs[prURL] = true
-	}
-	for _, c := range conflicts {
-		mark(c.prURL, c.key, c.head)
-	}
-	for _, item := range due {
-		mark(item.pr.URL, item.key, item.pr.HeadSHA)
+		m.react.followUps[w.key] = domain.FollowUp{Head: w.head, Count: domain.PRFollowUpLimit, At: now}
+		prURLs[w.prURL] = true
 	}
 	var errs []error
 	for prURL := range prURLs {

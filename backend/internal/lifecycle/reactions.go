@@ -544,11 +544,10 @@ func (m *Manager) rearmMergeConflict(ctx context.Context, prURL string) error {
 		return nil
 	}
 	key := mergeConflictKey(prURL)
-	// The PR follow-up sweep's resume budget for the head goes with the
-	// conflict: one that comes back gets a fresh one.
-	if !m.followUpResumes.empty() {
-		m.followUpResumes.forgetHead(m.prHead(ctx, prURL))
-	}
+	// The PR follow-up sweep's resume budget for the conflict goes with it:
+	// one that comes back gets a fresh one. Other work on the PR, failing CI
+	// included, keeps its budget.
+	m.followUpResumes.forget(func(k string) bool { return k == key })
 	defer m.react.lockKey(key)()
 	m.react.mu.Lock()
 	defer m.react.mu.Unlock()
@@ -1191,12 +1190,13 @@ func (m *Manager) sendOnce(ctx context.Context, id domain.SessionID, prURL, key,
 		return sendOnceAccounted, nil
 	}
 	defer m.react.lockKey(key)()
+	// The head the nudge is checked against is the one recorded with it: a
+	// push during the send must not be credited with an earlier nudge.
+	head := m.prHead(ctx, prURL)
 	// A conflict nudge built from an older read of the PR (the sweep's) must
 	// not replace the record of the head the PR is on now.
-	if key == mergeConflictKey(prURL) && prURL != "" {
-		if head := m.prHead(ctx, prURL); head != "" && sig != mergeConflictSignature(domain.MergeConflicting, head) {
-			return sendOnceAccounted, nil
-		}
+	if key == mergeConflictKey(prURL) && head != "" && sig != mergeConflictSignature(domain.MergeConflicting, head) {
+		return sendOnceAccounted, nil
 	}
 	due, attempts, err := m.nudgeDue(ctx, prURL, key, sig, maxAttempts)
 	if err != nil {
@@ -1254,7 +1254,6 @@ func (m *Manager) sendOnce(ctx context.Context, id domain.SessionID, prURL, key,
 	// in-memory dedup). A persist failure that survives until a daemon restart
 	// degrades to one extra nudge — preferred over the inverse (persist before
 	// send, then crash mid-call) which would silently lose a real nudge.
-	head := m.prHead(ctx, prURL)
 	m.react.mu.Lock()
 	defer m.react.mu.Unlock()
 	m.react.seen[key] = sig
