@@ -2509,6 +2509,30 @@ type UsageLimitWindowsResponse struct {
 	Logins         []domain.UsageLimitLogin `json:"logins"`
 }
 
+// UsageCloudReportRequest is Cloud usage read from the control plane, to price and bucket like local usage.
+type UsageCloudReportRequest struct {
+	Days     int              `json:"days" minimum:"1" maximum:"90" description:"Days to read, today included. 1 reads the last 24 hours by hour. Defaults to 7."`
+	Offset   int              `json:"offset,omitempty" minimum:"0" description:"Whole windows to step back. Defaults to 0."`
+	TimeZone string           `json:"timeZone,omitempty" description:"IANA time zone that days and hours are bucketed in. Defaults to UTC."`
+	Hours    []UsageCloudHour `json:"hours" required:"true" description:"The control plane's hourly rows (GET /me/token-usage/hours). Rows outside the window are left out."`
+}
+
+// UsageCloudHour is one hour of one Cloud session's usage of one model, as the control plane counts it.
+type UsageCloudHour struct {
+	Hour                     time.Time `json:"hour" required:"true"`
+	SessionID                string    `json:"sessionId" required:"true"`
+	SessionTitle             string    `json:"sessionTitle,omitempty"`
+	Harness                  string    `json:"harness,omitempty"`
+	ProjectID                string    `json:"projectId,omitempty"`
+	Upstream                 string    `json:"upstream" required:"true" description:"The model API: anthropic, openai, chatgpt, openrouter or opencode."`
+	Model                    string    `json:"model" required:"true"`
+	Requests                 int64     `json:"requests" minimum:"0"`
+	InputTokens              int64     `json:"inputTokens" minimum:"0" description:"Uncached input."`
+	CacheCreationInputTokens int64     `json:"cacheCreationInputTokens" minimum:"0"`
+	CacheReadInputTokens     int64     `json:"cacheReadInputTokens" minimum:"0"`
+	OutputTokens             int64     `json:"outputTokens" minimum:"0"`
+}
+
 // UsageReportResponse is token and estimated-cost usage over a window, by day or by hour in the requested time zone.
 type UsageReportResponse struct {
 	Days       int                          `json:"days"`

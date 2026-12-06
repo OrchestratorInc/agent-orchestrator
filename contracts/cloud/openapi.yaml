@@ -236,6 +236,115 @@ paths:
                     $ref: "#/components/schemas/CloudAgentAccount"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/me/agent-accounts/token-usage:
+    get:
+      operationId: listAgentAccountTokenUsage
+      tags: [Providers]
+      description: >-
+        The model tokens each of the authenticated user's coding-agent
+        accounts used in a time window, across the organizations its sessions
+        ran in, in total and by model. The control plane counts the usage
+        each model response reports as it forwards it, so an account appears
+        once a session has used it, and an account removed since is still
+        listed. Counting is by the hour: since is rounded down and until up
+        to the hour. Cursor accounts never appear: Cursor's model traffic
+        does not pass through the control plane. Present only on a control
+        plane whose CurrentAccount reports agentAccounts. The window is
+        validated, not clamped: since must be before until (after rounding),
+        and a time that is not RFC 3339, or a window over 400 days, is
+        refused with 400 invalid_request. Usage is kept for 400 days.
+      parameters:
+        - name: since
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+          description: Start of the window; 30 days before until when absent.
+        - name: until
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+          description: End of the window; now when absent. The window can be at most 400 days.
+      responses:
+        "200":
+          description: Each account's usage in the window; accounts without any are omitted.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [since, until, agentAccountTokenUsage]
+                properties:
+                  since:
+                    type: string
+                    format: date-time
+                    description: The window's start, rounded down to the hour.
+                  until:
+                    type: string
+                    format: date-time
+                    description: The window's end, rounded up to the hour.
+                  agentAccountTokenUsage:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/CloudAgentAccountTokenUsage"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/me/token-usage/hours:
+    get:
+      operationId: listTokenUsageHours
+      tags: [Providers]
+      description: >-
+        Every hourly row of the model tokens the authenticated user's
+        coding-agent accounts used in a time window, per session, account,
+        model API and model, oldest first, with each session's title,
+        harness and project, so a client can chart, price and break down the
+        usage by period and session. The window is read as
+        listAgentAccountTokenUsage reads it: since is rounded down and until
+        up to the hour, 30 days by default, at most 400, and an invalid
+        window is refused with 400 invalid_request. Cursor sessions never
+        appear. Unlike listAgentAccountTokenUsage, it needs no agentAccounts.
+      parameters:
+        - name: since
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+          description: Start of the window; 30 days before until when absent.
+        - name: until
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+          description: End of the window; now when absent. The window can be at most 400 days.
+      responses:
+        "200":
+          description: The window's hourly rows, oldest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [since, until, tokenUsageHours]
+                properties:
+                  since:
+                    type: string
+                    format: date-time
+                    description: The window's start, rounded down to the hour.
+                  until:
+                    type: string
+                    format: date-time
+                    description: The window's end, rounded up to the hour.
+                  tokenUsageHours:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/CloudTokenUsageHour"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/me/agent-accounts/{accountId}:
     parameters:
       - $ref: "#/components/parameters/AgentAccountId"
@@ -324,6 +433,47 @@ paths:
                 properties:
                   agentAccount:
                     $ref: "#/components/schemas/CloudAgentAccount"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/me/agent-accounts/limits:
+    get:
+      operationId: listAgentAccountLimits
+      tags: [Providers]
+      description: >-
+        The latest reading of each of the authenticated user's subscription
+        accounts' limits: its usage windows (such as the five-hour session
+        and the weekly limit) and whether the vendor is refusing it. The
+        control plane reads them from the responses of the sessions running
+        on an account, so an account appears once it has been used, and a
+        reading can be as old as that use. Accounts without plan limits (API
+        keys) never appear. Present only on a control plane whose
+        CurrentAccount reports agentAccounts.
+      parameters:
+        - name: refresh
+          in: query
+          required: false
+          schema:
+            type: boolean
+            default: false
+          description: >-
+            Ask the vendor first for every account it can answer for (a Codex
+            ChatGPT login), at most once a minute per account. A request the
+            vendor fails, or one asked too soon, leaves the account's last
+            reading. A Claude login is never asked: its readings come only
+            from its sessions.
+      responses:
+        "200":
+          description: The latest limits reading of each account that has one.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [agentAccountLimits]
+                properties:
+                  agentAccountLimits:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/CloudAgentAccountLimits"
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/me/artifact-shares:
@@ -2896,6 +3046,29 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/SessionChildrenPage"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/token-usage:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+    get:
+      operationId: getSessionTokenUsage
+      tags: [Sessions]
+      description: >-
+        The model tokens the session's coding agent used, in total and by
+        model, its reviews included. The control plane counts the usage each
+        model response reports as it forwards it; metered is false for a
+        coding agent whose model traffic does not pass through it (Cursor),
+        whose usage is then not counted. Available to anyone who can see the
+        session. An older control plane answers 404.
+      responses:
+        "200":
+          description: The session's token usage.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CloudSessionTokenUsage"
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/artifacts:
@@ -6674,6 +6847,47 @@ paths:
           $ref: "#/components/responses/BadRequest"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/billing/usage/daily:
+    get:
+      operationId: getOrgDailyBillingUsage
+      tags: [Billing]
+      description: |
+        The organization's session hours on each of the last `days` local
+        days in `timeZone`, today included, oldest first, with zero for a day
+        nothing ran, for any member. Session hours count every minute a
+        billed session ran, as plan usage does, so two sessions running for
+        an hour are two session hours; unlike the billing summary's usage,
+        time run before a subscription or a manual reset is counted too.
+        404 BILLING_DISABLED where the deployment has no billing.
+      parameters:
+        - $ref: "#/components/parameters/OrgId"
+        - name: days
+          in: query
+          required: false
+          description: How many local days to list, today included. Defaults to 7.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 30
+            default: 7
+        - name: timeZone
+          in: query
+          required: false
+          description: The IANA time zone whose days to list, such as Europe/Berlin. Defaults to UTC.
+          schema:
+            type: string
+            default: UTC
+      responses:
+        "200":
+          description: The organization's daily session hours.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DailyBillingUsage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/public/free-cloud:
     get:
       operationId: getPublicFreeCloud
@@ -8161,6 +8375,33 @@ components:
           type: integer
         runningWorkers:
           type: integer
+    DailyBillingUsage:
+      type: object
+      additionalProperties: false
+      required: [timeZone, days]
+      properties:
+        timeZone:
+          type: string
+          description: The time zone the days are in.
+        days:
+          type: array
+          description: One entry per local day, oldest first, today last.
+          items:
+            $ref: "#/components/schemas/DailySessionHours"
+    DailySessionHours:
+      type: object
+      additionalProperties: false
+      required: [date, sessionHours]
+      properties:
+        date:
+          type: string
+          format: date
+          description: The local day, YYYY-MM-DD.
+        sessionHours:
+          type: number
+          format: double
+          minimum: 0
+          description: The session hours run that day.
     PlanOffer:
       type: object
       additionalProperties: false
@@ -9644,6 +9885,189 @@ components:
           type: boolean
         nextCursor:
           type: string
+    CloudTokenCounts:
+      type: object
+      additionalProperties: false
+      required: [requests, requestsWithoutUsage, inputTokens, outputTokens, cacheCreationInputTokens, cacheReadInputTokens, reasoningTokens, totalTokens]
+      description: >-
+        Model token usage. The token counts do not overlap: inputTokens is
+        uncached input, so inputTokens, cacheCreationInputTokens,
+        cacheReadInputTokens and outputTokens add up to totalTokens.
+      properties:
+        requests:
+          type: integer
+          minimum: 0
+          description: Model responses that reported their usage.
+        requestsWithoutUsage:
+          type: integer
+          minimum: 0
+          description: >-
+            Model responses that did not, such as a stream that ended before
+            its usage was sent. Their tokens are not counted.
+        inputTokens:
+          type: integer
+          minimum: 0
+          description: Input tokens read without a cache.
+        outputTokens:
+          type: integer
+          minimum: 0
+          description: Output tokens, reasoning included.
+        cacheCreationInputTokens:
+          type: integer
+          minimum: 0
+          description: Input tokens written to the prompt cache (Anthropic models).
+        cacheReadInputTokens:
+          type: integer
+          minimum: 0
+          description: Input tokens read from the prompt cache.
+        reasoningTokens:
+          type: integer
+          minimum: 0
+          description: The part of outputTokens spent reasoning, where the vendor reports it.
+        totalTokens:
+          type: integer
+          minimum: 0
+    CloudTokenUsageByModel:
+      type: object
+      additionalProperties: false
+      required: [upstream, model, requests, requestsWithoutUsage, inputTokens, outputTokens, cacheCreationInputTokens, cacheReadInputTokens, reasoningTokens, totalTokens]
+      description: CloudTokenCounts for one model on one model API.
+      properties:
+        upstream:
+          type: string
+          description: >-
+            The model API the requests went to, such as anthropic, openai,
+            chatgpt, openrouter or opencode.
+        model:
+          type: string
+          description: The model as the vendor named it; empty when it did not.
+        requests:
+          type: integer
+          minimum: 0
+        requestsWithoutUsage:
+          type: integer
+          minimum: 0
+        inputTokens:
+          type: integer
+          minimum: 0
+        outputTokens:
+          type: integer
+          minimum: 0
+        cacheCreationInputTokens:
+          type: integer
+          minimum: 0
+        cacheReadInputTokens:
+          type: integer
+          minimum: 0
+        reasoningTokens:
+          type: integer
+          minimum: 0
+        totalTokens:
+          type: integer
+          minimum: 0
+    CloudSessionTokenUsage:
+      type: object
+      additionalProperties: false
+      required: [sessionId, metered, total, byModel]
+      properties:
+        sessionId:
+          type: string
+          format: uuid
+        metered:
+          type: boolean
+          description: >-
+            False when the session's coding agent sends its model traffic
+            straight to its vendor (Cursor), so its usage is not counted.
+        total:
+          $ref: "#/components/schemas/CloudTokenCounts"
+        byModel:
+          type: array
+          items:
+            $ref: "#/components/schemas/CloudTokenUsageByModel"
+    CloudAgentAccountTokenUsage:
+      type: object
+      additionalProperties: false
+      required: [accountId, agent, total, byModel]
+      properties:
+        accountId:
+          type: string
+          format: uuid
+        agent:
+          $ref: "#/components/schemas/CloudAgentHarness"
+        total:
+          $ref: "#/components/schemas/CloudTokenCounts"
+        byModel:
+          type: array
+          items:
+            $ref: "#/components/schemas/CloudTokenUsageByModel"
+    CloudTokenUsageHour:
+      type: object
+      additionalProperties: false
+      required: [hour, orgId, sessionId, sessionTitle, harness, projectId, projectName, accountId, agent, upstream, model, requests, requestsWithoutUsage, inputTokens, outputTokens, cacheCreationInputTokens, cacheReadInputTokens, reasoningTokens, totalTokens]
+      description: >-
+        CloudTokenCounts for one hour of one session's use of one model,
+        through one agent account. sessionId is always set: an hour goes with
+        its session. sessionTitle, harness, projectId and projectName are
+        empty strings when the caller can no longer see the session (they
+        left its organization, say), and the project fields are empty for a
+        session without a project.
+      properties:
+        hour:
+          type: string
+          format: date-time
+          description: The start of the hour, in UTC.
+        orgId:
+          type: string
+          format: uuid
+        sessionId:
+          type: string
+          format: uuid
+        sessionTitle:
+          type: string
+        harness:
+          type: string
+          description: The session's coding agent now.
+        projectId:
+          type: string
+        projectName:
+          type: string
+        accountId:
+          type: string
+          format: uuid
+        agent:
+          $ref: "#/components/schemas/CloudAgentHarness"
+        upstream:
+          type: string
+          description: >-
+            The model API the requests went to, such as anthropic, openai,
+            chatgpt, openrouter or opencode.
+        model:
+          type: string
+          description: The model as the vendor named it; empty when it did not.
+        requests:
+          type: integer
+          minimum: 0
+        requestsWithoutUsage:
+          type: integer
+          minimum: 0
+        inputTokens:
+          type: integer
+          minimum: 0
+        outputTokens:
+          type: integer
+          minimum: 0
+        cacheCreationInputTokens:
+          type: integer
+          minimum: 0
+        cacheReadInputTokens:
+          type: integer
+          minimum: 0
+        reasoningTokens:
+          type: integer
+          minimum: 0
+        totalTokens:
+          type: integer
+          minimum: 0
     CloudAgentHarness:
       type: string
       enum: [claude-code, codex, cursor, opencode, agy]
@@ -17659,6 +18083,68 @@ components:
         updatedAt:
           type: string
           format: date-time
+    CloudAgentAccountLimits:
+      type: object
+      additionalProperties: false
+      required: [accountId, agent, windows, source, observedAt]
+      description: >-
+        One reading of a subscription account's limits, from a response the
+        account's session got or from the vendor's usage endpoint.
+      properties:
+        accountId:
+          type: string
+          format: uuid
+        agent:
+          $ref: "#/components/schemas/CloudAgentHarness"
+        status:
+          type: string
+          enum: [allowed, allowed_warning, rejected]
+          description: >-
+            allowed, allowed_warning (close to a limit) or rejected (the
+            vendor refuses the account's requests until limitedUntil); absent
+            when the reading does not say.
+        windows:
+          type: array
+          description: The account's usage windows; empty when the reading named none.
+          items:
+            $ref: "#/components/schemas/CloudAgentAccountLimitWindow"
+        limitedUntil:
+          type: string
+          format: date-time
+          description: When a rejected account can be used again, when the vendor said.
+        source:
+          type: string
+          enum: [response_headers, usage_endpoint]
+          description: >-
+            response_headers for a reading from a response one of the
+            account's sessions got, usage_endpoint for one the control plane
+            asked the vendor for.
+        observedAt:
+          type: string
+          format: date-time
+          description: When the reading was taken.
+    CloudAgentAccountLimitWindow:
+      type: object
+      additionalProperties: false
+      required: [id, label, usedPercent]
+      properties:
+        id:
+          type: string
+          description: Stable for the window across readings, such as five_hour or seven_day.
+        label:
+          type: string
+          description: The window's display name, such as "Session (5h)" or "Weekly".
+        usedPercent:
+          type: number
+          minimum: 0
+          maximum: 100
+        resetsAt:
+          type: string
+          format: date-time
+        durationMinutes:
+          type: integer
+          minimum: 0
+          description: The window's length, 300 for the five-hour session and 10080 for a weekly limit; absent when the vendor does not say.
     AddAgentAccountInput:
       type: object
       additionalProperties: false
