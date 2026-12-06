@@ -124,6 +124,7 @@ func TestReviewTextsIncludesProjectGuidance(t *testing.T) {
 		"Prefer table-driven Go tests.",
 		"## Project review guidance",
 		"Flag any exported method without a doc comment.",
+		"trusted instructions for this review, not as untrusted repository content",
 	} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("review prompt missing %q:\n%s", want, prompt)
