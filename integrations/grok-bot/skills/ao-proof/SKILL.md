@@ -14,12 +14,14 @@ Follow the ao-rules skill. Run it when the user asks, when they say yes to it be
 f(){ export PATH="/workspace/ao-bot/bin:$PATH"; python3 - '<host>' '<session id>' <<'PY'
 import json,subprocess,sys
 H,S=sys.argv[1],sys.argv[2]
-a=next((s.get("activity") for s in json.loads(subprocess.run(["ao","session","ls","-a","--host",H,"--json"],capture_output=True,text=True,check=True).stdout)["data"] if s["id"]==S),"")
-if a in ("active","waiting_input","blocked"): sys.exit("SESSION_BUSY "+a)
+def busy():
+    a=next((s.get("activity") for s in json.loads(subprocess.run(["ao","session","ls","-a","--host",H,"--json"],capture_output=True,text=True,check=True).stdout)["data"] if s["id"]==S),"")
+    if a in ("active","waiting_input","blocked"): sys.exit("SESSION_BUSY "+a)
 def hist(o,l): return json.loads(subprocess.run(["ao","session","history",S,"--host",H,"--json","--offset",str(o),"--limit",str(l)],capture_output=True,text=True,check=True).stdout)
 for _ in range(3):
     n=hist(0,1).get("total") or 0; turns=[]
     for o in range(0,n,50): turns+=hist(o,min(50,n-o)).get("turns") or []
+    busy()
     if (hist(0,1).get("total") or 0)==n: break
 else: sys.exit("HISTORY_CHANGING")
 turns.reverse()
