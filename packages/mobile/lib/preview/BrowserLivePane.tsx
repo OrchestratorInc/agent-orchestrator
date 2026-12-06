@@ -297,9 +297,12 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 	const noticeURL = page?.url;
 	const noticePage = useRef(noticeURL);
 	useEffect(() => {
-		if (noticePage.current === noticeURL) return;
+		// A reconnect blanks the page in between (no state yet): only a real
+		// address that differs from the last real one is another page.
+		if (!noticeURL || noticePage.current === noticeURL) return;
+		const moved = noticePage.current !== undefined;
 		noticePage.current = noticeURL;
-		if (noticeURL) clearActNotice();
+		if (moved) clearActNotice();
 	}, [clearActNotice, noticeURL]);
 	const pageTitle = status === "open" && page?.url ? page.title.trim() || undefined : undefined;
 	useEffect(() => {
