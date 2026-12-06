@@ -118,17 +118,31 @@ function writeSettings(key: string, settings: CloudTurnSettings): Promise<void> 
 
 async function readSettings(orgId: string, sessionId: string, harness: string): Promise<CloudTurnSettings> {
 	const key = settingsKey(orgId, sessionId, harness);
+	const legacyKey = legacySettingsKey(orgId, sessionId);
+	// The agent the older choice went to, recorded before it moves: a move cut
+	// short (its removal failed) never hands the same choice to another agent.
+	const claimKey = `${legacyKey}.claimedBy`;
 	const writesAtRead = settingsWrites.get(key) ?? 0;
 	try {
 		const own = await AsyncStorage.getItem(key);
-		if (own !== null) return parseSettings(own);
+		if (own !== null) {
+			// Finishes a move cut short after its copy landed.
+			void AsyncStorage.removeItem(legacyKey).catch(() => {});
+			return parseSettings(own);
+		}
+		const legacy = await AsyncStorage.getItem(legacyKey);
+		if (legacy === null) return {};
+		const claimedBy = await AsyncStorage.getItem(claimKey);
+		if (claimedBy !== null && claimedBy !== harness) {
+			await AsyncStorage.removeItem(legacyKey);
+			return {};
+		}
 		// A choice saved before choices were the agent's goes to the agent the session runs now, once,
 		// unless the person chose while it was read: AsyncStorage keeps writes in order, so a choice
 		// made after this check still lands last.
-		const legacy = await AsyncStorage.getItem(legacySettingsKey(orgId, sessionId));
-		if (legacy === null) return {};
+		await AsyncStorage.setItem(claimKey, harness);
 		if ((settingsWrites.get(key) ?? 0) === writesAtRead) await AsyncStorage.setItem(key, legacy);
-		await AsyncStorage.removeItem(legacySettingsKey(orgId, sessionId));
+		await AsyncStorage.removeItem(legacyKey);
 		return parseSettings(legacy);
 	} catch {
 		return {};
@@ -294,6 +308,9 @@ export function useCloudConversation(input: {
 		if (settingsHarness.current !== undefined && settingsHarness.current !== harnessNow) {
 			choices.current++;
 			setSettings({});
+			// The old agent's choice still waiting to be shared would put its model on the switched session.
+			setUnshared(undefined);
+			setSettingsShareError(undefined);
 		}
 		settingsHarness.current = harnessNow;
 		let cancelled = false;
@@ -703,8 +720,9 @@ export function useCloudConversation(input: {
 		setSettings(merged);
 		const harness = settingsHarness.current ?? harnessNow;
 		if (harness) await writeSettings(settingsKey(orgId, sessionId, harness), merged).catch(() => {});
-		// The owner's choice becomes the session's, so everyone in it runs with it.
-		if (canConfigure) setUnshared({ key: `${orgId}/${sessionId}`, settings: toSessionChatSettings(merged) });
+		// The owner's choice becomes the session's, so everyone in it runs with it;
+		// not once the session moved to another agent while it was saved.
+		if (canConfigure && settingsHarness.current === harness) setUnshared({ key: `${orgId}/${sessionId}`, settings: toSessionChatSettings(merged) });
 	}, [canConfigure, harnessNow, lockedSettings, orgId, ownSettings, sessionId]);
 
 	// Shares the owner's choice until the server takes it: a refused write

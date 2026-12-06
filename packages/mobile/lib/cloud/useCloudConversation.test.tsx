@@ -501,6 +501,22 @@ describe("a shared session's owner-set settings", () => {
 		expect(JSON.parse(saved.get("ao.cloud.turnSettings.org.s1.cursor") ?? "{}")).toEqual({ model: "opus", reasoningEffort: "high" });
 	});
 
+	// A move whose removal failed left the older choice behind for the next agent to import too.
+	it("never hands an older choice another agent already took to the agent switched to", async () => {
+		const saved = new Map<string, string>([
+			["ao.cloud.turnSettings.org.s1", JSON.stringify({ model: "opus" })],
+			["ao.cloud.turnSettings.org.s1.claimedBy", "claude-code"],
+		]);
+		storage.getItem = async (key) => saved.get(key) ?? null;
+		storage.setItem = async (key, value) => { saved.set(key, value); };
+		storage.removeItem = async (key) => { saved.delete(key); };
+		await open(cloud());
+		await settle();
+		expect(chat.settings).toEqual({});
+		expect(saved.has("ao.cloud.turnSettings.org.s1")).toBe(false);
+		expect(saved.has("ao.cloud.turnSettings.org.s1.cursor")).toBe(false);
+	});
+
 	// Moving the older choice across wrote it over one made while it was being read.
 	it("never moves an older choice over one made while it was read", async () => {
 		const saved = new Map<string, string>([["ao.cloud.turnSettings.org.s1", JSON.stringify({ model: "opus" })]]);
@@ -569,6 +585,25 @@ describe("a shared session's owner-set settings", () => {
 		expect(client.setSessionChatSettings).toHaveBeenCalledTimes(2);
 		expect(client.setSessionChatSettings).toHaveBeenLastCalledWith("org", "s1", { model: "sonnet" });
 		expect(chat.settingsShareError).toBeUndefined();
+	});
+
+	// A share still retrying after a switch put the old agent's model back on the session.
+	it("drops the old agent's choice still waiting to be shared when the session switches agents", async () => {
+		vi.useFakeTimers();
+		const client = withSettings();
+		client.setSessionChatSettings.mockRejectedValueOnce(new Error("Network request failed"));
+		await open(client);
+		await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: { model: "opus" } })));
+		await act(async () => { await chat.chooseSettings({ model: "sonnet" }); });
+		await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+		expect(chat.settingsShareError).toBe("Network request failed");
+		vi.mocked(client.getSession).mockResolvedValue({ session: { ...SESSION, harness: "opencode" } } as never);
+		await act(async () => { await chat.refresh(); });
+		await act(async () => { await vi.advanceTimersByTimeAsync(SETTINGS_SHARE_RETRY_MS * 2); });
+		expect(client.setSessionChatSettings).toHaveBeenCalledTimes(1);
+		expect(chat.settingsShareError).toBeUndefined();
+		expect(chat.settings).toEqual({});
 	});
 
 	it("makes the owner's choice the session's", async () => {
