@@ -42,7 +42,9 @@ export default function NotificationSettingsScreen() {
 		let current = true;
 		void loadNotificationPreferences();
 		void loadHosts().then((loaded) => {
-			if (current) setHosts(loaded);
+			// A machine without an id yet (migrated, not connected since) can't
+			// carry a choice; it gets its switch once it adopts one.
+			if (current) setHosts(loaded.filter((host) => host.id));
 		}).catch(() => {});
 		return () => {
 			current = false;
