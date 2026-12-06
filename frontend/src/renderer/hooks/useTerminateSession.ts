@@ -35,7 +35,7 @@ export const terminateSessionMutationKey = ["terminate-session"] as const;
  * plane for a cloud session, to also delete the session's artifact files; only
  * the archive dialog sets it.
  */
-export type TerminateSessionRequest = WorkspaceSession & { deleteArtifacts?: boolean };
+export type TerminateSessionRequest = WorkspaceSession & { deleteArtifacts?: boolean; children?: "reparent" | "archive" };
 
 type TerminateResult = {
 	/** Whether the daemon or control plane confirmed it deleted the artifacts. */
@@ -75,7 +75,9 @@ async function archiveSession(queryClient: QueryClient, session: TerminateSessio
 
 	const { data, error, response } = await (session.hostId ? clientForHost(session.hostId) : apiClient).POST("/api/v1/sessions/{sessionId}/kill", {
 		params: { path: { sessionId: session.id } },
-		body: session.deleteArtifacts ? { deleteArtifacts: true } : undefined,
+		body: session.deleteArtifacts || session.children
+			? { ...(session.deleteArtifacts ? { deleteArtifacts: true } : {}), ...(session.children ? { children: session.children } : {}) }
+			: undefined,
 	});
 	if (error) {
 		const fallback = response ? `Failed to terminate session (${response.status})` : "Failed to terminate session";
@@ -215,6 +217,9 @@ export function useTerminateSession(options: TerminateSessionOptions = {}) {
 			const ctx = context as TerminateMutationContext | undefined;
 			if (ctx?.workspace) queryClient.setQueryData(ctx.workspace[0], ctx.workspace[1]);
 			for (const [key, sessions] of ctx?.cloud ?? []) queryClient.setQueryData(key, sessions);
+			// The daemon may have archived or moved some of the sessions it
+			// started before the archive itself failed, which the snapshot predates.
+			if (session.children) void queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(session.hostId) });
 		},
 		onSettled: (_data, error, session) => {
 			if (!error) clearOptimisticSessionKill(session.id, session.hostId);

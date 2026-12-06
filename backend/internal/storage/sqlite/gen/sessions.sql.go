@@ -2325,6 +2325,26 @@ func (q *Queries) SetSessionMoveStarted(ctx context.Context, arg SetSessionMoveS
 	return result.RowsAffected()
 }
 
+const setSessionParent = `-- name: SetSessionParent :execrows
+UPDATE sessions SET parent_session_id = ?1, updated_at = ?2 WHERE id = ?3
+`
+
+type SetSessionParentParams struct {
+	ParentSessionID *domain.SessionID
+	UpdatedAt       time.Time
+	ID              domain.SessionID
+}
+
+// Which session started this one, for a row created before spawns recorded
+// it. NULL clears the link.
+func (q *Queries) SetSessionParent(ctx context.Context, arg SetSessionParentParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setSessionParent, arg.ParentSessionID, arg.UpdatedAt, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const setSessionPinned = `-- name: SetSessionPinned :execrows
 UPDATE sessions SET is_pinned = ?, pinned_at = ?, updated_at = ? WHERE id = ?
 `

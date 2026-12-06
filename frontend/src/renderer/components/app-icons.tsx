@@ -118,6 +118,8 @@ import {
 	FolderTree as LucideFolderTree,
 	Folders as LucideFolders,
 	GitFork as LucideGitFork,
+	ChartGantt as LucideChartGantt,
+	ListTree as LucideListTree,
 	GitPullRequestClosed as LucideGitPullRequestClosed,
 	GitPullRequestDraft as LucideGitPullRequestDraft,
 	Import as LucideImport,
@@ -326,6 +328,8 @@ export const GitBranch = fromEditorial(editorialIcons.GitBranch, "git-branch");
 export const GitCommitHorizontal = fromEditorial(editorialIcons.GitCommitHorizontal, "git-commit-horizontal");
 export const GitCompareArrows = fromMyna(MynaGitDiff, "git-compare-arrows");
 export const GitFork = fromLucide(LucideGitFork, "git-fork");
+export const ChartGantt = fromLucide(LucideChartGantt, "chart-gantt");
+export const ListTree = fromLucide(LucideListTree, "list-tree");
 export const GitMerge = fromEditorial(editorialIcons.GitMerge, "git-merge");
 export const GitPullRequest = fromEditorial(editorialIcons.GitPullRequest, "git-pull-request");
 export const GitPullRequestArrow = fromMyna(MynaGitPullRequest, "git-pull-request-arrow");
