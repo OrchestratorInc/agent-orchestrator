@@ -5,6 +5,7 @@ import { CloudCpError } from "./cloud-cp/errors";
 const hooks = vi.hoisted(() => ({
 	ready: true,
 	userId: "me",
+	discoverWhileHidden: undefined as boolean | undefined,
 	listBrowserApprovals: vi.fn(),
 	sessions: [] as Array<{ id: string; cloud?: { orgId: string; observedState?: string; desiredState?: string; createdByUserId?: string; requestedBy?: { userId: string } } }>,
 	// The local daemon is down: the merged workspace list has nothing yet.
@@ -27,7 +28,7 @@ vi.mock("../hooks/useCloudCp", () => ({
 vi.mock("./telemetry", () => ({ captureRendererException: vi.fn() }));
 vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useWorkspaceQuery: () => ({ data: hooks.localDown ? undefined : [{ id: "p", sessions: hooks.sessions }] }),
-	useCloudSessionsQuery: () => ({ data: hooks.cloudSessions }),
+	useCloudSessionsQuery: (options?: { discoverWhileHidden?: boolean }) => { hooks.discoverWhileHidden = options?.discoverWhileHidden; return { data: hooks.cloudSessions }; },
 }));
 vi.mock("../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ org: { id: "org-1" } }) }));
 
@@ -321,6 +322,7 @@ describe("cloud approvals", () => {
 	});
 
 	it("keeps reading while the window is hidden, so a request made then still shows", async () => {
+		hooks.discoverWhileHidden = undefined;
 		vi.useFakeTimers({ shouldAdvanceTime: true });
 		hooks.sessions = [{ id: "s-hidden", cloud: { orgId: "org-1", desiredState: "running", observedState: "running" } }];
 		let pending: CloudCpBrowserApproval[] = [];
@@ -334,6 +336,8 @@ describe("cloud approvals", () => {
 			pending = [cloudRequest({ id: "while-hidden", sessionId: "s-hidden", expiresAt: new Date(Date.now() + 300_000).toISOString() })];
 			await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
 			expect(shell.result.current.map((request) => request.id)).toEqual(["while-hidden"]);
+			// The session list keeps reading too, to find sessions started elsewhere.
+			expect(hooks.discoverWhileHidden).toBe(true);
 		} finally {
 			focusManager.setFocused(undefined);
 			shell.unmount();

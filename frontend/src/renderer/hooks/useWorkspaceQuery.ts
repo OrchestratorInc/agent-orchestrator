@@ -796,7 +796,16 @@ function queryResultsData<T>(results: { data?: T }[]): (T | undefined)[] {
 	return results.map((result) => result.data);
 }
 
-export function useCloudSessionsQuery(options: WorkspaceSubscriptionOptions = {}) {
+/** How often the Cloud approval reader rereads the session list in a hidden window. */
+export const CLOUD_SESSION_DISCOVERY_HIDDEN_MS = 30_000;
+
+export function useCloudSessionsQuery(options: WorkspaceSubscriptionOptions & {
+	/**
+	 * Keep reading while the window is hidden, so a session started from
+	 * another device is found and its approvals are read before they expire.
+	 */
+	discoverWhileHidden?: boolean;
+} = {}) {
 	const { client, ready, baseUrl } = useCloudCp();
 	const { org } = useCloudOrg();
 	const orgId = org?.id;
@@ -806,8 +815,9 @@ export function useCloudSessionsQuery(options: WorkspaceSubscriptionOptions = {}
 		subscribed: options.subscribed,
 		// A provisioning sandbox changes state without a client action, so poll to
 		// reflect requested -> running -> ready the same way local sessions stream.
-		// While hidden it polls only to recover from a failed read.
-		...recoverWhileHidden(5000),
+		// While hidden it polls only to recover from a failed read, unless the
+		// caller must discover new sessions there.
+		...recoverWhileHidden(5000, options.discoverWhileHidden ? CLOUD_SESSION_DISCOVERY_HIDDEN_MS : false),
 		queryFn: async (): Promise<CloudCpSession[]> => {
 			if (orgId === undefined) return [];
 			const readStartedAt = renameReadStarted();

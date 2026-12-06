@@ -2,7 +2,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { useCloudSessionsQuery } from "./useWorkspaceQuery";
+import { act } from "@testing-library/react";
+import { CLOUD_SESSION_DISCOVERY_HIDDEN_MS, useCloudSessionsQuery } from "./useWorkspaceQuery";
 
 const cloud = vi.hoisted(() => ({ listSessions: vi.fn(), listSessionArtifacts: vi.fn() }));
 vi.mock("./useCloudCp", () => ({ useCloudCp: () => ({ client: cloud, ready: true, baseUrl: "https://cp.test" }) }));
@@ -96,5 +97,40 @@ describe("useCloudSessionsQuery artifact files", () => {
 		await waitFor(() => expect(result.current.data?.[1]?.artifactFiles).toEqual(files));
 		expect(errors.mock.calls.flat().join(" ")).not.toContain("changed size between renders");
 		errors.mockRestore();
+	});
+});
+
+describe("useCloudSessionsQuery in a hidden window", () => {
+	let queryClient: QueryClient;
+	const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
+
+	beforeEach(() => {
+		queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		cloud.listSessions.mockReset().mockResolvedValue({ items: [] });
+		cloud.listSessionArtifacts.mockReset().mockResolvedValue({ artifacts: [] });
+	});
+
+	async function readsWhileHidden(discoverWhileHidden: boolean) {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+		try {
+			const { result } = renderHook(() => useCloudSessionsQuery({ discoverWhileHidden }), { wrapper });
+			await waitFor(() => expect(result.current.data).toEqual([]));
+			// Started from another device while the window stays hidden.
+			cloud.listSessions.mockResolvedValue({ items: [session("s-elsewhere")] });
+			await act(async () => { await vi.advanceTimersByTimeAsync(CLOUD_SESSION_DISCOVERY_HIDDEN_MS + 1_000); });
+			return result.current.data?.map((found) => found.id);
+		} finally {
+			visibility.mockRestore();
+			vi.useRealTimers();
+		}
+	}
+
+	it("finds a session started elsewhere when asked to discover while hidden", async () => {
+		expect(await readsWhileHidden(true)).toEqual(["s-elsewhere"]);
+	});
+
+	it("does not poll a hidden window otherwise", async () => {
+		expect(await readsWhileHidden(false)).toEqual([]);
 	});
 });

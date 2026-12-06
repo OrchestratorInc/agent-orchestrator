@@ -7,10 +7,12 @@ const api = vi.hoisted(() => ({
 	setApprovalMode: vi.fn(),
 	/** When set, policy reads wait for this instead of answering at once. */
 	gate: undefined as Promise<void> | undefined,
+	reads: 0,
 }));
 
 vi.mock("../../lib/approvals", () => ({
 	fetchApprovalPolicy: async () => {
+		api.reads++;
 		const mode = api.mode;
 		if (api.gate) await api.gate;
 		return { mode, defaultMode: "risky", sites: [] };
@@ -39,6 +41,7 @@ describe("ApprovalAllowButton", () => {
 	beforeEach(() => {
 		api.mode = "risky";
 		api.gate = undefined;
+		api.reads = 0;
 		api.setApprovalMode.mockReset();
 		api.setApprovalMode.mockImplementation(async (_session: string, mode: ApprovalMode) => {
 			api.mode = mode;
@@ -52,6 +55,14 @@ describe("ApprovalAllowButton", () => {
 		const items = screen.getAllByRole("menuitem").map((item) => item.textContent);
 		expect(items).toEqual(["Always allow on shop.example", expect.stringMatching(/^This session\s*Risky actions$/)]);
 		expect(screen.getByRole("separator")).toBeInTheDocument();
+	});
+
+	it("offers no session mode for a Cloud request, and never reads the local policy", async () => {
+		render(<ApprovalAllowButton request={request({ cloud: { baseUrl: "https://cloud.example", orgId: "org-1" } })} onDecide={vi.fn()} busy={false} />);
+		await openMenu();
+		expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Always allow on shop.example"]);
+		expect(api.reads).toBe(0);
+		expect(api.setApprovalMode).not.toHaveBeenCalled();
 	});
 
 	it("opens the session options with one-line hints and checks the current one", async () => {

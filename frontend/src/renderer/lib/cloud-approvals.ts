@@ -248,7 +248,9 @@ export function useLiveCloudPendingApprovals(): PendingApproval[] {
 	// own session list is read too: approvals must be found while it is down.
 	// The workspace list still adds sessions shared from other organizations.
 	const workspaces = useWorkspaceQuery();
-	const cloudSessions = useCloudSessionsQuery();
+	// Read on in a hidden window too: a session started from another device
+	// then is found, and its requests read, before they expire.
+	const cloudSessions = useCloudSessionsQuery({ discoverWhileHidden: true });
 	const { org } = useCloudOrg();
 	const orgId = org?.id;
 	const base = baseUrl.replace(/\/+$/, "");

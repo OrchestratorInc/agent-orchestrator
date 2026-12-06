@@ -19,16 +19,17 @@ export function retryUnlessHidden(failureCount: number): boolean {
 }
 
 /**
- * The read's own interval while the window is visible; while the read is
- * failing, every HIDDEN_RECOVERY_MS, hidden or not. Pair it with
- * refetchIntervalInBackground: true, which only the failing case uses.
+ * The read's own interval while the window is visible, and hiddenInterval
+ * (none by default) while it is hidden; while the read is failing, every
+ * HIDDEN_RECOVERY_MS, hidden or not. Pair it with
+ * refetchIntervalInBackground: true.
  */
-export function recoverInterval(visibleInterval: number | false = false) {
+export function recoverInterval(visibleInterval: number | false = false, hiddenInterval: number | false = false) {
 	// Structural, not Query<…>: a generic Query here would pin the read's data
 	// type and break inference at every useQuery that spreads these options.
 	return (query: { state: { status: string } }): number | false => {
 		if (query.state.status === "error") return HIDDEN_RECOVERY_MS;
-		return documentHidden() ? false : visibleInterval;
+		return documentHidden() ? hiddenInterval : visibleInterval;
 	};
 }
 
@@ -39,10 +40,10 @@ export function recoverInterval(visibleInterval: number | false = false) {
  * ("always": even when it is fresh), and that update brings the visible
  * interval back.
  */
-export function recoverWhileHidden(visibleInterval: number | false = false) {
+export function recoverWhileHidden(visibleInterval: number | false = false, hiddenInterval: number | false = false) {
 	return {
 		retry: retryUnlessHidden,
-		refetchInterval: recoverInterval(visibleInterval),
+		refetchInterval: recoverInterval(visibleInterval, hiddenInterval),
 		refetchIntervalInBackground: true,
 		refetchOnWindowFocus: "always",
 	} as const;
