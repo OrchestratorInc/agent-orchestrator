@@ -3353,12 +3353,16 @@ function scheduleDaemonAutoRestart(
 	}, plan.delayMs);
 }
 
+function shouldPreserveAgentsOnQuit(): boolean {
+	return preserveAgentsOnQuit || isUpdateRestartRequested();
+}
+
 async function shutdownDaemonForDesktopQuit(): Promise<void> {
 	const accepted = await requestDesktopShutdown({
 		keepAlive: keepDaemonAlive(process.env),
 		appRunId,
 		status: daemonStatus,
-		preserveAgents: () => preserveAgentsOnQuit || isUpdateRestartRequested(),
+		preserveAgents: shouldPreserveAgentsOnQuit,
 		readRunInfo: async () => {
 			const handshakePath = runFilePath();
 			if (!handshakePath) throw new Error("Daemon ownership record is unavailable");
@@ -4064,6 +4068,20 @@ async function flushDaemonUsage(): Promise<void> {
 			method: "POST", signal: AbortSignal.timeout(3000),
 		});
 	} catch (error) { console.warn("AO: usage telemetry flush failed", error); }
+}
+
+async function retireSideChatsOnQuit(): Promise<void> {
+	// Retirement stops side-chat hosts, so match the daemon's preserve policy.
+	if (shouldPreserveAgentsOnQuit()) return;
+	if (daemonStatus.state !== "ready" || !daemonStatus.port) return;
+	try {
+		const response = await fetch(`http://127.0.0.1:${daemonStatus.port}/api/v1/side-chats/launch/retire`, {
+			method: "POST", headers: { "content-type": "application/json" },
+			body: JSON.stringify({ appRunId }), signal: AbortSignal.timeout(3000),
+		});
+		if (!response.ok) console.warn("AO: side chat cleanup on quit failed", response.status);
+	} catch (error) { console.warn("AO: side chat cleanup on quit failed", error); }
+	sideLaunchState = undefined;
 }
 
 ipcMain.handle("telemetry:setAnalyticsOptOut", async (event, optedOut: unknown) => {
@@ -5618,11 +5636,12 @@ app.on("before-quit", (event) => {
 			// handler still clean up an app-owned daemon.
 			quitTelemetry.begin("other");
 			const quitEventSent = quitTelemetry.finish("quit");
-			// The quit event and the daemon's quit snapshot go out before the
-			// daemon is told to stop (windows are already hidden), held at most
-			// 2 s. An update restart or an OS shutdown is never held.
+			// Updates and OS shutdown never wait for the quit event. Otherwise,
+			// wait for it (up to 2 s) alongside the two daemon requests (up to
+			// 3 s each), while the daemon is still available and windows are hidden.
 			const quitHeld = isUpdateRestartRequested() || systemSessionEnding ? Promise.resolve() : quitEventSent;
-			agentQuitCleanupPromise = quitHeld.then(() => shutdownDaemonForDesktopQuit())
+			agentQuitCleanupPromise = Promise.all([quitHeld, retireSideChatsOnQuit(), flushDaemonUsage()])
+				.then(() => shutdownDaemonForDesktopQuit())
 				.catch((error) => {
 					console.error("AO: daemon shutdown on desktop quit failed; quitting anyway", error);
 				})
@@ -5645,24 +5664,11 @@ app.on("before-quit", (event) => {
 	if (!browserCleanupComplete) {
 		event.preventDefault();
 		if (!browserQuitCleanupPromise) {
-			const retireSides = async () => {
-				if (daemonStatus.state !== "ready" || !daemonStatus.port) return;
-				try {
-					const response = await fetch(`http://127.0.0.1:${daemonStatus.port}/api/v1/side-chats/launch/retire`, {
-						method: "POST", headers: { "content-type": "application/json" },
-						body: JSON.stringify({ appRunId }), signal: AbortSignal.timeout(3000),
-					});
-					if (!response.ok) console.warn("AO: side chat cleanup on quit failed", response.status);
-				} catch (error) { console.warn("AO: side chat cleanup on quit failed", error); }
-				sideLaunchState = undefined;
-			};
 			const cleanup = Promise.all([
 				disposeAllBrowserViewHosts(),
 				remoteRegistry.closeAll(),
 				cloudAgentProxy.close(),
 				telemetryPolicyController?.close() ?? Promise.resolve(),
-				retireSides(),
-				flushDaemonUsage(),
 			]);
 			const finishQuit = () => {
 				browserCleanupComplete = true;

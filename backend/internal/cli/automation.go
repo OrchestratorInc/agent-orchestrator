@@ -177,7 +177,7 @@ func newAutomationCreateCommand(ctx *commandContext) *cobra.Command {
 	}}
 	cmd.Flags().StringVar(&templateID, "template-id", "custom", "Starter template origin")
 	cmd.Flags().StringVar(&useCase, "use-case", "unknown", "Automation purpose category")
-	cmd.Flags().StringVar(&project, "project", "", "Project id")
+	cmd.Flags().StringVarP(&project, "project", "p", "", "Project id")
 	cmd.Flags().StringVar(&name, "name", "", "Display name")
 	cmd.Flags().StringVar(&prompt, "prompt", "", "Session task prompt")
 	cmd.Flags().StringVar(&rrule, "rrule", "", "RFC 5545 recurrence rule")
@@ -294,7 +294,7 @@ func newAutomationListCommand(ctx *commandContext) *cobra.Command {
 		}
 		return writer.Flush()
 	}}
-	cmd.Flags().StringVar(&project, "project", "", "Filter by project id")
+	cmd.Flags().StringVarP(&project, "project", "p", "", "Filter by project id")
 	cmd.Flags().BoolVar(&enabled, "enabled", false, "Filter by enabled state")
 	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")
 	return cmd

@@ -252,7 +252,7 @@ this grant is read, and session.send needs operate
 | Exit | Meaning |
 | --- | --- |
 | `0` | The command succeeded. A task can still be `queued` or `running`: read its `status` before going on. |
-| `1` | Failed. Also: `ao session wait` and `ao send --wait` on a session that was terminated, failed to start or reports no activity. |
+| `1` | Failed. Also: `ao session wait` and `ao send --wait` when the agent's turn failed, or on a session that was terminated, failed to start or reports no activity. |
 | `2` | Wrong usage, including an unknown catalog action. |
 | `3` | A person must act: the session waits for an answer or an approval. |
 | `4` | Still going when the wait ended. Do not start it again. |
@@ -274,9 +274,13 @@ These commands print JSON with `--json`: `ao task start|status|wait`,
 action answers with a body.
 
 - `ao task ... --json` prints `{status, taskId, sessionIds, reason, fix}`.
+  `ao task start` adds `agent`, `model` and `effort`, each `{value, source}`,
+  once it has read the session.
 - `ao send --wait --json` prints `{sessionId, wait, reply}`, where `reply` is
   the agent's answer. It prints the object also when the wait ends with exit
-  `3` or `4`, but without `reply`: check the exit code and `wait` first.
+  `1`, `3` or `4`, but without `reply`: check the exit code and `wait` first.
+  When the agent's turn failed, `wait.state` is `turn_failed` and the error is
+  on stderr.
 - `ao session delete` and `ao session cleanup` ask a question, so `--json`
   needs `--yes` (or `--dry-run` for cleanup).
 
@@ -411,7 +415,19 @@ hand exit `3` to the person.
        "notes-app-2"
      ],
      "reason": "the agent is working on it (terminal session)",
-     "fix": ""
+     "fix": "",
+     "agent": {
+       "value": "claude-code",
+       "source": "project worker agent"
+     },
+     "model": {
+       "value": "",
+       "source": "agent default"
+     },
+     "effort": {
+       "value": "",
+       "source": "agent default"
+     }
    }
    ```
 
@@ -599,7 +615,7 @@ the report. Re-running skips rows that already exist.
 | `ao session switch <id> [agent]` / `--from <agent> [agent]` `[--model <m>] [--effort <e>] [--permission <p>] [--force] [-m <text>]` | `--from` lists via `GET /api/v1/sessions?active=true`; each switch is `POST /api/v1/sessions/{id}/provider-switch`, then `POST /api/v1/sessions/{id}/send` for `-m` |
 | `ao orchestrator ls`                | `GET /api/v1/orchestrators`                    |
 | `ao send`                           | `POST /api/v1/sessions/{id}/send`; `--wait` then polls `GET /api/v1/sessions/{id}`. `--json` prints one object; with `--wait` it also holds the wait outcome and the agent's reply from `GET /api/v1/sessions/{id}/history?limit=1`. |
-| `ao task start "<brief>"`           | `POST /api/v1/agents/{id}/probe`, then `POST /api/v1/orchestrators` and `POST /api/v1/sessions/{id}/conversation/messages` (or `/send` for a TUI orchestrator); `--worker` uses `POST /api/v1/orchestrators/delegate`. The text output's agent, model and effort lines come from `GET /api/v1/sessions/{id}`. Exit 0 started, 1 failed or timed out, 2 usage error, 3 waiting on the user, 4 `--wait` ran out while still queued (do not resend), 5 refused by the grant or the token. |
+| `ao task start "<brief>"`           | `POST /api/v1/agents/{id}/probe`, then `POST /api/v1/orchestrators` and `POST /api/v1/sessions/{id}/conversation/messages` (or `/send` for a TUI orchestrator); `--worker` uses `POST /api/v1/orchestrators/delegate`. The agent, model and effort (text lines and `--json` fields) come from `GET /api/v1/sessions/{id}`. Exit 0 started, 1 failed or timed out, 2 usage error, 3 waiting on the user, 4 `--wait` ran out while still queued (do not resend), 5 refused by the grant or the token. |
 | `ao task status/wait <task-id>`     | `GET /api/v1/sessions/{id}` and `GET /api/v1/sessions/{id}/conversation` (paged with `beforeSequence`); a sign-in fix comes from `GET /api/v1/agents/auth-plans`. |
 | `ao report ...`                     | `POST /api/v1/reports`                         |
 | `ao preview [url]`                  | `POST /api/v1/sessions/{id}/preview`           |

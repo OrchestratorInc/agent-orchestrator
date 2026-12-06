@@ -93,7 +93,10 @@ func (d daemonClient) send(ctx context.Context, method, path string, body any) (
 		}
 		reader = bytes.NewReader(payload)
 	}
-	url := fmt.Sprintf("http://%s:%d/api/v1/%s", config.LoopbackHost, info.Port, path)
+	if !strings.HasPrefix(path, "/") {
+		path = "/api/v1/" + path
+	}
+	url := fmt.Sprintf("http://%s:%d%s", config.LoopbackHost, info.Port, path)
 	req, err := http.NewRequestWithContext(ctx, method, url, reader) // #nosec G704 -- daemon host is fixed loopback; path is an internal API route.
 	if err != nil {
 		return nil, err
@@ -147,4 +150,14 @@ func (d daemonClient) do(ctx context.Context, method, path string, body, out any
 		return fmt.Errorf("decode response: %w", err)
 	}
 	return nil
+}
+
+func reportToolCall(d Daemon, name string, failed bool) {
+	outcome := "ok"
+	if failed {
+		outcome = "error"
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = d.PostJSON(ctx, "/internal/telemetry/mcp-tool-called", map[string]string{"tool": name, "outcome": outcome}, nil)
 }
