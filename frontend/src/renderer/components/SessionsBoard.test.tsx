@@ -2562,6 +2562,8 @@ describe("SessionsBoard graph view", () => {
 					parentSessionId: "p1-orchestrator",
 					prs: [{ url: "https://github.com/acme/repo/pull/42", number: 42, state: "open", ci: "passing", review: "approved", mergeability: "mergeable", reviewComments: false, updatedAt: "2026-01-01T00:00:00Z" }],
 				}),
+				// A bot's session stays in the Bots section, as in the lanes.
+				boardSession({ id: "s-bot", title: "bot worker", status: "working", kind: "worker", botId: "bot-1", parentSessionId: "p1-orchestrator" }),
 			])],
 			isError: false,
 			isSuccess: true,
@@ -2576,6 +2578,11 @@ describe("SessionsBoard graph view", () => {
 		// The terminated parent is shown because it links the live child to its root.
 		expect(within(graph).getAllByTestId("board-session-card")).toHaveLength(2);
 		expect(cardOf("the orchestrator").closest("li")?.contains(cardOf("child worker"))).toBe(true);
+		expect(within(graph).queryByText("bot worker")).not.toBeInTheDocument();
+		// The daemon does not rename an orchestrator, so its card offers no rename.
+		fireEvent.contextMenu(cardOf("the orchestrator"));
+		expect(await screen.findByRole("menuitem", { name: /^Rename/ })).toHaveAttribute("aria-disabled", "true");
+		await userEvent.keyboard("{Escape}");
 		// The lanes' card, with its PR.
 		expect(within(cardOf("child worker")).getByText("#42")).toBeInTheDocument();
 		expect(within(graph).queryByRole("status")).not.toBeInTheDocument();
