@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { BrowserViewState } from "../browserTransport";
-import { CloudBrowserTransport, FRESH_FRAME_WAIT_MS, cloudBrowserURL, jpegSize, parseViewerFrame } from "./cloudBrowserTransport";
+import { CloudBrowserTransport, FRESH_FRAME_RETRY_MS, FRESH_FRAME_WAIT_MS, cloudBrowserURL, jpegSize, parseViewerFrame } from "./cloudBrowserTransport";
 
 class FakeSocket {
 	static OPEN = 1;
@@ -119,9 +119,58 @@ describe("cloud browser transport", () => {
 				expect(nudges(socket)).toEqual([]);
 				vi.advanceTimersByTime(1);
 				expect(nudges(socket)).toEqual([{ t: "quality", quality: 60 }]);
-				// Once per navigation.
-				vi.advanceTimersByTime(10_000);
+			} finally { vi.useRealTimers(); }
+		});
+
+		// A first frame took 15-30 s on iOS (267's run): one nudge at 1 s came
+		// before the new renderer could paint, and the host then sent nothing.
+		it("keeps asking at 1, 3 and 6 seconds while no frame comes, then stops", async () => {
+			vi.useFakeTimers();
+			try {
+				const { socket } = await connected();
+				expect(FRESH_FRAME_RETRY_MS).toEqual([1_000, 3_000, 6_000]);
+				socket.message({ t: "url", url: "https://example.com/" });
+				vi.advanceTimersByTime(1_000);
 				expect(nudges(socket)).toHaveLength(1);
+				vi.advanceTimersByTime(2_000);
+				expect(nudges(socket)).toHaveLength(2);
+				vi.advanceTimersByTime(3_000);
+				expect(nudges(socket)).toHaveLength(3);
+				vi.advanceTimersByTime(60_000);
+				expect(nudges(socket)).toHaveLength(3);
+			} finally { vi.useRealTimers(); }
+		});
+
+		it("stops asking once a frame of the new page arrives", async () => {
+			vi.useFakeTimers();
+			try {
+				const { socket } = await connected();
+				socket.message({ t: "url", url: "https://example.com/" });
+				await vi.advanceTimersByTimeAsync(1_000);
+				socket.onmessage?.({ data: viewerFrame({ seq: 1 }) });
+				await vi.advanceTimersByTimeAsync(10_000);
+				expect(nudges(socket)).toHaveLength(1);
+			} finally { vi.useRealTimers(); }
+		});
+
+		it("asks again when loading ends with no frame since the navigation, and not after one", async () => {
+			vi.useFakeTimers();
+			try {
+				const { socket } = await connected();
+				socket.message({ t: "url", url: "https://example.com/" });
+				socket.message({ t: "loading", on: true });
+				await vi.advanceTimersByTimeAsync(7_000);
+				expect(nudges(socket)).toHaveLength(3);
+				// Loading ends, still nothing drawn: the schedule starts again.
+				socket.message({ t: "loading", on: false });
+				await vi.advanceTimersByTimeAsync(1_000);
+				expect(nudges(socket)).toHaveLength(4);
+				socket.onmessage?.({ data: viewerFrame({ seq: 1 }) });
+				// A page that drew, finishing a later load, asks nothing.
+				socket.message({ t: "loading", on: true });
+				socket.message({ t: "loading", on: false });
+				await vi.advanceTimersByTimeAsync(10_000);
+				expect(nudges(socket)).toHaveLength(4);
 			} finally { vi.useRealTimers(); }
 		});
 
