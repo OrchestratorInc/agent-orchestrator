@@ -13,13 +13,19 @@ export function decodePath(path: string): string {
 	}
 }
 
+export function isBareFileLineReference(reference: string): boolean {
+	const name = /^([^/\\:]+):\d+(?::\d+)?$/.exec(reference)?.[1];
+	return name !== undefined && /.\.[A-Za-z\d][A-Za-z\d_+-]*$/.test(name);
+}
+
 function hasNonFileScheme(reference: string): boolean {
 	const trimmed = reference.trim();
 	return (
 		trimmed.startsWith("//") ||
 		(/^[A-Za-z][A-Za-z\d+.-]*:/.test(trimmed) &&
 			!/^file:\/\//i.test(trimmed) &&
-			!/^\/?[A-Za-z]:[\\/]/.test(trimmed))
+			!/^\/?[A-Za-z]:[\\/]/.test(trimmed) &&
+			!isBareFileLineReference(trimmed))
 	);
 }
 
@@ -155,7 +161,8 @@ export function explicitWorkspaceFilePath(reference: string): string | undefined
 		/^\.\.\//.test(normalized) ||
 		/^~\//.test(normalized) ||
 		/^[A-Za-z]:\//.test(normalized) ||
-		normalized.includes("/")
+		normalized.includes("/") ||
+		isBareFileLineReference(reference.trim())
 	) {
 		return normalized;
 	}
