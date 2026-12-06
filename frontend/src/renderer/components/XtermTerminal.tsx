@@ -36,6 +36,7 @@ import { aoBridge } from "../lib/bridge";
 import { isDialogOrMenuOpenOutside } from "../lib/dom-selectors";
 import { TERMINAL_FONT_SIZE_DEFAULT } from "../lib/design-tokens";
 import { isWebLink, openLinkInSystemBrowser } from "../lib/external-link-policy";
+import { isHostLocalWebLink } from "../lib/loopback";
 import { findSessionLinks } from "../lib/session-links";
 import { droppedPathsText } from "../lib/terminal-drop";
 import { terminalUrlRegex } from "../lib/terminal-web-link";
@@ -119,8 +120,14 @@ export type XtermTerminalProps = {
 	onError?: (error: unknown) => void;
 	/** Called once the visible xterm viewport has painted nonblank content. */
 	onVisibleContent?: () => void;
-	/** Called after a terminal hyperlink is opened in the OS browser. */
+	/** Open a hyperlink in the orchestrator Browser instead of the OS browser. */
 	onLinkOpen?: (uri: string) => void;
+	/**
+	 * The session runs on another host, so a link to its loopback address
+	 * (`localhost:5173`) only works there: it opens in that host's Browser
+	 * preview rather than this computer's localhost.
+	 */
+	remoteHost?: boolean;
 	/** Navigate a canonical ao:// session link inside the current AO window. */
 	onSessionLinkOpen?: (uri: string) => void;
 	/** Publish the positive grid after a retained terminal becomes visible. */
@@ -853,11 +860,14 @@ export function XtermTerminal(props: XtermTerminalProps) {
 				return;
 			}
 			// Left-click on a web link opens it in the system browser, so a site
-			// signed in there stays signed in. The AO Browser is offered from the
-			// context menu instead. Non-web schemes (mailto:, etc.) go to the OS
-			// via the main process's window-open handler.
+			// signed in there stays signed in. A remote session's loopback page is
+			// the exception: only that host can serve it, so it opens in the host's
+			// Browser preview. Non-web schemes (mailto:, etc.) go to the OS via the
+			// main process's window-open handler.
 			if (isWebLink(uri)) {
-				void openLinkInSystemBrowser(uri);
+				const opensOnHost = callbacksRef.current.remoteHost && isHostLocalWebLink(uri);
+				if (opensOnHost && callbacksRef.current.onLinkOpen) callbacksRef.current.onLinkOpen(uri);
+				else void openLinkInSystemBrowser(uri);
 				return;
 			}
 			window.open(uri, "_blank", "noopener");

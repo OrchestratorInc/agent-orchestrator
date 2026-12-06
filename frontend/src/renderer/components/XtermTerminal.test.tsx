@@ -2961,6 +2961,35 @@ describe("XtermTerminal", () => {
 		open.mockRestore();
 	});
 
+	it("opens a remote session's loopback link in its host preview, not this computer", () => {
+		const open = vi.spyOn(window, "open").mockReturnValue(null);
+		const onLinkOpen = vi.fn();
+		const openExternal = vi.fn().mockResolvedValue(undefined);
+		window.ao!.app.openExternal = openExternal;
+		render(<XtermTerminal onLinkOpen={onLinkOpen} remoteHost theme="dark" />);
+
+		state.linkHandler!({} as MouseEvent, "http://localhost:5173/app");
+
+		expect(onLinkOpen).toHaveBeenCalledWith("http://localhost:5173/app");
+		expect(openExternal).not.toHaveBeenCalled();
+		expect(open).not.toHaveBeenCalled();
+		open.mockRestore();
+	});
+
+	it("still opens a remote session's public link in the system browser", () => {
+		const open = vi.spyOn(window, "open").mockReturnValue(null);
+		const onLinkOpen = vi.fn();
+		const openExternal = vi.fn().mockResolvedValue(undefined);
+		window.ao!.app.openExternal = openExternal;
+		render(<XtermTerminal onLinkOpen={onLinkOpen} remoteHost theme="dark" />);
+
+		state.linkHandler!({} as MouseEvent, "https://github.com/org/repo/pull/7");
+
+		expect(openExternal).toHaveBeenCalledWith("https://github.com/org/repo/pull/7");
+		expect(onLinkOpen).not.toHaveBeenCalled();
+		open.mockRestore();
+	});
+
 	it.each(["plain", "OSC 8"])("activates %s session links inside AO", (kind) => {
 		const onSessionLinkOpen = vi.fn();
 		render(<XtermTerminal onSessionLinkOpen={onSessionLinkOpen} theme="dark" />);
