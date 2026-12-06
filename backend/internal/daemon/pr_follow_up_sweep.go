@@ -6,6 +6,9 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
+	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 )
 
 // prFollowUpSweepTick paces the PR follow-up sweep. A stopped agent is started
@@ -23,7 +26,7 @@ type prFollowUpSweeper interface {
 func runPRFollowUpSweep(ctx context.Context, sweeper prFollowUpSweeper, sessions sessionLifecycle, log *slog.Logger) {
 	resume := func(ctx context.Context, id domain.SessionID) error {
 		_, err := sessions.ResumeAgentAutomatically(ctx, id)
-		return err
+		return sweepResumeErr(err)
 	}
 	ticker := time.NewTicker(prFollowUpSweepTick)
 	defer ticker.Stop()
@@ -37,4 +40,15 @@ func runPRFollowUpSweep(ctx context.Context, sweeper prFollowUpSweeper, sessions
 			log.Warn("picking up PR work agents left failed", "err", err)
 		}
 	}
+}
+
+// sweepResumeErr marks the refusals that start nothing (another operation
+// holds the session, a move is pending) as lifecycle.ErrResumeRefused, so the
+// sweep tries again without spending the work's budget.
+func sweepResumeErr(err error) error {
+	if errors.Is(err, sessionmanager.ErrResumeInProgress) || errors.Is(err, sessionmanager.ErrMovePending) ||
+		errors.Is(err, sessionmanager.ErrInterfaceTransitionInProgress) {
+		return errors.Errorf("%w: %w", lifecycle.ErrResumeRefused, err)
+	}
+	return err
 }

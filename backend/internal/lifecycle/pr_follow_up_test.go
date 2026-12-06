@@ -801,3 +801,35 @@ func TestSweepPRFollowUpsDoesNotStartAStoppedAgentForAThreadItAnsweredSince(t *t
 		}
 	}
 }
+
+// A resume the session refused without starting anything (a move export
+// holds it) is not counted against the work's budget: once the session is
+// free, the agent still gets every attempt.
+func TestSweepPRFollowUpsDoesNotCountARefusedResume(t *testing.T) {
+	f, _, _ := stoppedWithDeliveredThread(t)
+	refuse, starts := true, 0
+	resume := func(context.Context, domain.SessionID) error {
+		if refuse {
+			return errors.Join(ErrResumeRefused, errors.New("export in progress"))
+		}
+		starts++
+		return nil
+	}
+	for range followUpResumeAttempts + 2 {
+		if err := f.m.SweepPRFollowUps(ctx, resume); err != nil {
+			t.Fatalf("a refused resume is reported: %v", err)
+		}
+	}
+	if f.log().FollowUpsExhausted("pr1", "head-1") {
+		t.Fatal("refused resumes used up the budget")
+	}
+	refuse = false
+	for range followUpResumeAttempts + 1 {
+		if err := f.m.SweepPRFollowUps(ctx, resume); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if starts != followUpResumeAttempts {
+		t.Fatalf("starts = %d, want %d once the session was free", starts, followUpResumeAttempts)
+	}
+}
