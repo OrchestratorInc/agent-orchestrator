@@ -970,8 +970,11 @@ function applyRuntimeAppIcon(): void {
 // sooner (focusMainWindow, deep links, the dock) can still show it directly.
 const WINDOW_SHOW_FALLBACK_MS = 2_500;
 
-/** Windows created hidden whose showWhenRendererLoaded has not shown them yet. */
-const windowsAwaitingFirstShow = new WeakSet<BaseWindow>();
+/**
+ * Windows created hidden whose showWhenRendererLoaded has not shown them yet,
+ * mapped to their first show, so an early show still restores maximize/fullscreen.
+ */
+const windowsAwaitingFirstShow = new WeakMap<BaseWindow, () => void>();
 
 function showWhenRendererLoaded(
 	window: BaseWindow,
@@ -979,7 +982,6 @@ function showWhenRendererLoaded(
 	restore?: { maximized?: boolean; fullscreen?: boolean },
 ): void {
 	let shown = false;
-	windowsAwaitingFirstShow.add(window);
 	const show = () => {
 		if (shown) return;
 		shown = true;
@@ -992,6 +994,7 @@ function showWhenRendererLoaded(
 		if (restore?.maximized) window.maximize();
 		if (restore?.fullscreen) window.setFullScreen(true);
 	};
+	windowsAwaitingFirstShow.set(window, show);
 	const fallback = setTimeout(show, WINDOW_SHOW_FALLBACK_MS);
 	contents.once("did-finish-load", show);
 	contents.once("did-fail-load", show);
@@ -1002,13 +1005,20 @@ function showWhenRendererLoaded(
 	contents.on("unresponsive", () => captureMainError({ category: "window", reason: "unresponsive" }));
 }
 
+/** Shows a window, through its pending first show when it has one, so the saved maximize/fullscreen still applies. */
+function showWindow(window: BaseWindow): void {
+	const firstShow = windowsAwaitingFirstShow.get(window);
+	if (firstShow) firstShow();
+	else window.show();
+}
+
 function focusMainWindow(): void {
 	if (!mainWindow) {
 		createWindow();
 		return;
 	}
 	if (mainWindow.isMinimized()) mainWindow.restore();
-	mainWindow.show();
+	showWindow(mainWindow);
 	mainWindow.focus();
 }
 
@@ -4484,6 +4494,17 @@ const artifactSnapshotStore = createArtifactSnapshotStore({
 registerArtifactSnapshotIpc({ ipcMain, store: artifactSnapshotStore });
 registerCloudArtifactIpc({
 	ipcMain,
+	viewSharedArtifact: async (linkId) => {
+		const baseUrl = await cloudControlPlaneUrl();
+		if (!baseUrl) throw new ExpectedIpcError("No Orchestrator Cloud control plane is configured.");
+		const response = await cloudCpProxy.request({ baseUrl, path: `/api/cloud/v1/artifact-shares/${encodeURIComponent(linkId)}/view`, method: "POST" });
+		if (response.status === 401) throw new ExpectedIpcError("Sign in to Orchestrator Cloud to add a shared artifact.");
+		if (response.status === 403 || response.status === 404) throw new ExpectedIpcError("This artifact is no longer shared with you.");
+		if (response.status < 200 || response.status >= 300) throw new ExpectedIpcError(`Couldn't open the shared artifact (${response.status}).`);
+		const view = JSON.parse(response.body) as { contentUrl?: unknown; name?: unknown; contentType?: unknown };
+		if (typeof view.contentUrl !== "string") throw new ExpectedIpcError("The shared artifact has no file.");
+		return { contentUrl: view.contentUrl, name: typeof view.name === "string" ? view.name : "", contentType: typeof view.contentType === "string" ? view.contentType : "" };
+	},
 	openInBrowser: (target) => openFileInDefaultBrowser(target),
 	openInFileManager: async (target, isFile) => {
 		if (isFile) shell.showItemInFolder(target);
@@ -4996,7 +5017,7 @@ function focusCloudWindow(): void {
 	const window = BaseWindow.getAllWindows()[0];
 	if (!window) return;
 	if (window.isMinimized()) window.restore();
-	window.show();
+	showWindow(window);
 	window.focus();
 }
 
@@ -5202,7 +5223,7 @@ app.on("second-instance", (_event, argv) => {
 		const window = BaseWindow.getAllWindows()[0];
 		if (window) {
 			if (window.isMinimized()) window.restore();
-			window.show();
+			showWindow(window);
 			window.focus();
 		}
 		const contents = getShellWebContents();
@@ -5216,7 +5237,7 @@ app.on("second-instance", (_event, argv) => {
 	const window = BaseWindow.getAllWindows()[0];
 	if (!window) return;
 	if (window.isMinimized()) window.restore();
-	window.show();
+	showWindow(window);
 	window.focus();
 });
 // (see forge.config.ts publishers). In dev there is no feed, so it is skipped.

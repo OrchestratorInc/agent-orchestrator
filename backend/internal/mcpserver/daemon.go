@@ -84,31 +84,40 @@ func (d daemonClient) PostJSONWithOptions(ctx context.Context, path string, body
 	return d.do(ctx, http.MethodPost, path, body, out, opts)
 }
 
-func (d daemonClient) do(ctx context.Context, method, path string, body, out any, opts DaemonRequestOptions) error {
+func (d daemonClient) Stream(ctx context.Context, path string) (io.ReadCloser, error) {
+	resp, err := d.send(ctx, http.MethodGet, path, nil, DaemonRequestOptions{})
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		_ = resp.Body.Close()
+		return nil, daemonStatusError{resp.StatusCode, fmt.Sprintf("daemon returned HTTP %d", resp.StatusCode)}
+	}
+	return resp.Body, nil
+}
+
+func (d daemonClient) send(ctx context.Context, method, path string, body any, opts DaemonRequestOptions) (*http.Response, error) {
 	cfg, err := config.Load()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	info, err := runfile.Read(cfg.RunFilePath)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if info == nil || !processalive.Alive(info.PID) {
-		return errors.New("the Orchestrator daemon is not running")
+		return nil, errors.New("the Orchestrator daemon is not running")
 	}
 	var reader io.Reader = http.NoBody
 	if body != nil {
 		payload, err := json.Marshal(body)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		reader = bytes.NewReader(payload)
 	}
 	client := d.http
 	if opts.Timeout > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, opts.Timeout)
-		defer cancel()
 		if d.longHTTP != nil {
 			client = d.longHTTP
 		} else {
@@ -121,7 +130,7 @@ func (d daemonClient) do(ctx context.Context, method, path string, body, out any
 	url := fmt.Sprintf("http://%s:%d%s", config.LoopbackHost, info.Port, path)
 	req, err := http.NewRequestWithContext(ctx, method, url, reader) // #nosec G704 -- daemon host is fixed loopback; path is an internal API route.
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
@@ -130,7 +139,7 @@ func (d daemonClient) do(ctx context.Context, method, path string, body, out any
 		req.Header.Set(caller.Header, id)
 	} else if token := agentToken(); token != "" {
 		if !strings.HasPrefix(token, access.TokenPrefix) {
-			return fmt.Errorf("%s is not an agent token: it must start with %s", agentTokenEnv, access.TokenPrefix)
+			return nil, fmt.Errorf("%s is not an agent token: it must start with %s", agentTokenEnv, access.TokenPrefix)
 		}
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
@@ -144,7 +153,20 @@ func (d daemonClient) do(ctx context.Context, method, path string, body, out any
 	}
 	resp, err := client.Do(req) // #nosec G704 -- request target is the fixed loopback daemon URL above.
 	if err != nil {
-		return fmt.Errorf("call daemon: %w", err)
+		return nil, fmt.Errorf("call daemon: %w", err)
+	}
+	return resp, nil
+}
+
+func (d daemonClient) do(ctx context.Context, method, path string, body, out any, opts DaemonRequestOptions) error {
+	if opts.Timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, opts.Timeout)
+		defer cancel()
+	}
+	resp, err := d.send(ctx, method, path, body, opts)
+	if err != nil {
+		return err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {

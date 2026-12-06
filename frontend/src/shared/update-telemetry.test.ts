@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, test } from "vitest";
 import { isNetErrorMessage, normalizeReleaseNotes, updateFailureCategory, updateFailureOutcome } from "./update-telemetry";
 

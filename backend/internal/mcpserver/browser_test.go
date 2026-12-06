@@ -34,6 +34,10 @@ func (d *recordingBrowserDaemon) PostJSON(context.Context, string, any, any) err
 	return errors.New("unexpected plain PostJSON; expected PostJSONWithOptions")
 }
 
+func (d *recordingBrowserDaemon) Stream(context.Context, string) (io.ReadCloser, error) {
+	return nil, errors.New("unexpected Stream")
+}
+
 func (d *recordingBrowserDaemon) PostJSONWithOptions(_ context.Context, path string, body, out any, opts DaemonRequestOptions) error {
 	d.gotPath = path
 	d.gotBody = body

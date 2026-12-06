@@ -1,3 +1,4 @@
+// @vitest-environment node
 import net from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HANDSHAKE_CLOSED_BEFORE_ACCEPT } from "../shared/daemon-takeover";

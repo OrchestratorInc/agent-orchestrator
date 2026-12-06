@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { clampPreviewText, isMarkdownPreviewPath, parseMarkdownFrontmatter, stripMarkdownFrontmatter } from "./markdown-frontmatter";
 
