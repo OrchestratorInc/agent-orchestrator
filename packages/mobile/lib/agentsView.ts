@@ -54,6 +54,8 @@ export function agentBlocked(session: Pick<DashboardSession, "status" | "display
 export function kanbanColumnOf(session: DashboardSession): KanbanColumn {
 	// needs_review is a lane an older daemon sent and the board no longer has:
 	// such a session is placed by its status, like one with no column.
+	// An older daemon left merged PRs in "ready"; they belong in Finished.
+	if (session.kanbanColumn === "ready" && session.status === "merged") return "finished";
 	if (session.kanbanColumn && session.kanbanColumn !== "needs_review") return session.kanbanColumn;
 	switch (attentionOf(session)) {
 		case "merge":
@@ -66,7 +68,7 @@ export function kanbanColumnOf(session: DashboardSession): KanbanColumn {
 		case "action":
 			return "needs_attention";
 		case "done":
-			return "archive";
+			return session.status === "merged" ? "finished" : "archive";
 		default:
 			return "building";
 	}

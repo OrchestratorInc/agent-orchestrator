@@ -25,10 +25,13 @@ type PRFacts struct {
 	// ReviewComments leaves out threads only bots wrote, but those still block
 	// a merge and still need someone's decision.
 	UnresolvedThreads bool
-	SourceBranch      string
-	TargetBranch      string
-	HeadSHA           string
-	UpdatedAt         time.Time
+	// HasChecks reports a check recorded for the PR. Without one the CI
+	// rollup is empty; a cancelled run still lists its checks.
+	HasChecks    bool
+	SourceBranch string
+	TargetBranch string
+	HeadSHA      string
+	UpdatedAt    time.Time
 	// StateChangedAt, CIChangedAt and LastReviewAt are when the lifecycle
 	// state, the CI result and the newest review last changed. Unlike
 	// UpdatedAt, none of them advance on an unchanged poll; zero is unknown.

@@ -617,6 +617,14 @@ SELECT
         WHERE pr_review_threads.pr_url = pr.url
           AND pr_review_threads.resolved = 0
     ) AS unresolved_threads,
+    -- A check is recorded for the PR. Without one the rollup is empty, which
+    -- is how a repository with no checks reads; a cancelled run still lists
+    -- its checks.
+    EXISTS (
+        SELECT 1
+        FROM pr_checks
+        WHERE pr_checks.pr_url = pr.url
+    ) AS has_checks,
     EXISTS (
         SELECT 1
         FROM external_review
@@ -724,6 +732,7 @@ type ListPRFactsBySessionRow struct {
 	ExternalComments         bool
 	ReviewComments           bool
 	UnresolvedThreads        bool
+	HasChecks                bool
 	ExternalApproved         bool
 	ExternalChangesRequested bool
 	StaleChangesRequested    int64
@@ -764,6 +773,7 @@ func (q *Queries) ListPRFactsBySession(ctx context.Context, sessionID domain.Ses
 			&i.ExternalComments,
 			&i.ReviewComments,
 			&i.UnresolvedThreads,
+			&i.HasChecks,
 			&i.ExternalApproved,
 			&i.ExternalChangesRequested,
 			&i.StaleChangesRequested,
@@ -891,6 +901,14 @@ SELECT
         WHERE pr_review_threads.pr_url = pr.url
           AND pr_review_threads.resolved = 0
     ) AS unresolved_threads,
+    -- A check is recorded for the PR. Without one the rollup is empty, which
+    -- is how a repository with no checks reads; a cancelled run still lists
+    -- its checks.
+    EXISTS (
+        SELECT 1
+        FROM pr_checks
+        WHERE pr_checks.pr_url = pr.url
+    ) AS has_checks,
     EXISTS (
         SELECT 1
         FROM external_review
@@ -999,6 +1017,7 @@ type ListPRFactsBySessionsRow struct {
 	ExternalComments         bool
 	ReviewComments           bool
 	UnresolvedThreads        bool
+	HasChecks                bool
 	ExternalApproved         bool
 	ExternalChangesRequested bool
 	StaleChangesRequested    int64
@@ -1037,6 +1056,7 @@ func (q *Queries) ListPRFactsBySessions(ctx context.Context, jsonEach interface{
 			&i.ExternalComments,
 			&i.ReviewComments,
 			&i.UnresolvedThreads,
+			&i.HasChecks,
 			&i.ExternalApproved,
 			&i.ExternalChangesRequested,
 			&i.StaleChangesRequested,
