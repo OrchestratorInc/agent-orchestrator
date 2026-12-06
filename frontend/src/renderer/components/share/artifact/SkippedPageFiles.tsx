@@ -44,6 +44,23 @@ export function OutsidePageFiles({ outside }: { outside: NonNullable<CloudShareP
 	);
 }
 
+/**
+ * The libraries, fonts and images a published page loads from CDNs that were
+ * copied into its link: a sentence that says how many and from which sites,
+ * which opens to name each by the URL it was copied from.
+ */
+export function LibraryPageFiles({ libraries }: { libraries: NonNullable<CloudSharePageFiles["libraries"]> }) {
+	const { t } = useTranslation();
+	return (
+		<PageFilesDisclosure
+			data={{ "data-share-library-files": "" }}
+			items={libraries.files.map((name) => ({ name }))}
+			more={libraries.count - libraries.files.length}
+			sentence={t("artifacts.share.pageFiles.libraries", { count: libraries.count, hosts: libraries.hosts.join(", ") })}
+		/>
+	);
+}
+
 /** A sentence about some of a page's files, which opens to list them; with none listed, the sentence alone. */
 function PageFilesDisclosure({ sentence, items, more, data }: {
 	sentence: string;

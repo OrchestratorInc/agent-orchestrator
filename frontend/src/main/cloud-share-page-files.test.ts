@@ -56,7 +56,7 @@ describe("pageFileReferences", () => {
 <!-- <script src="js/old.js"></script> -->
 <iframe src="embed/chart.html"></iframe><a href="about.html#team">About</a><a href="docs/guide.htm?x=1">Guide</a><a href="report.pdf">PDF</a><a href="#top">Top</a><area href="map.html">`;
 		expect(pageFileReferences(html).map((reference) => reference.url)).toEqual([
-			"js/app.js", "./js/a.mjs", "data/rows.json",
+			"js/app.js", "./js/a.mjs", "lodash", "data/rows.json",
 			"css/site.css", "js/util.mjs", "fonts/a.woff2", "embed/chart.html", "about.html#team", "docs/guide.htm?x=1", "map.html",
 		]);
 	});
@@ -73,7 +73,7 @@ describe("stylesheetReferences", () => {
 });
 
 describe("scriptReferences", () => {
-	it("finds module imports and fixed-path loads, not packages or comments", () => {
+	it("finds module imports and fixed-path loads, marks packages bare, and skips comments", () => {
 		const js = `import a from "./a.mjs";
 import * as b from '../lib/b.js';
 import "./side-effect.js";
@@ -90,6 +90,8 @@ fetch(\`data/static.csv\`); fetch(\`data/\${name}.csv\`);`;
 			{ url: "../lib/b.js" },
 			{ url: "./side-effect.js" },
 			{ url: "./c.mjs" },
+			// A package loads a file only through the page's import map.
+			{ url: "react", bare: true },
 			{ url: "./d.mjs" },
 			{ url: "./w.js" },
 			{ url: "data/rows.json", fromDocument: true },

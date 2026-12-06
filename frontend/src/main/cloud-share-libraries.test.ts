@@ -1,0 +1,292 @@
+// @vitest-environment node
+import { createHash } from "node:crypto";
+import { promises as fs } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("electron", () => ({ ipcMain: {} }));
+vi.mock("./cloud-auth", () => ({ getCloudAccessToken: vi.fn(async () => "token-1") }));
+
+import type { ShareSnapshot } from "./cloud-share";
+import {
+	includePageLibraries,
+	isPublicAddress,
+	libraryPath,
+	libraryURL,
+	linkRelativeURL,
+	MAX_LIBRARY_BYTES,
+	rewriteReferences,
+	type LibraryFetch,
+} from "./cloud-share-libraries";
+import { findPageFiles, pageImportMap } from "./cloud-share-page-files";
+
+describe("libraryURL", () => {
+	it("copies https from a listed CDN, upgrading http and a scheme-relative URL", () => {
+		expect((libraryURL("https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.js#x") as URL).href).toBe("https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.js");
+		expect((libraryURL("http://unpkg.com/react@18") as URL).href).toBe("https://unpkg.com/react@18");
+		expect((libraryURL("//fonts.googleapis.com/css2?family=Inter") as URL).href).toBe("https://fonts.googleapis.com/css2?family=Inter");
+	});
+
+	it("names another site, a port or a user as a host it cannot copy from", () => {
+		expect(libraryURL("https://evil.example/x.js")).toBe("host");
+		expect(libraryURL("https://unpkg.com:8443/x.js")).toBe("host");
+		expect(libraryURL("https://user@unpkg.com/x.js")).toBe("host");
+		// A subdomain of a listed host is another host.
+		expect(libraryURL("https://x.cdn.jsdelivr.net/a.js")).toBe("host");
+	});
+
+	it("leaves what is not a URL on another site", () => {
+		expect(libraryURL("img/a.png")).toBeUndefined();
+		expect(libraryURL("data:text/css,a")).toBeUndefined();
+		expect(libraryURL("javascript:alert(1)")).toBeUndefined();
+	});
+
+	it("resolves a library's own references against its URL", () => {
+		expect((libraryURL("../fonts/a.woff2", "https://cdnjs.cloudflare.com/ajax/libs/fa/6.0/css/all.css") as URL).href).toBe("https://cdnjs.cloudflare.com/ajax/libs/fa/6.0/fonts/a.woff2");
+	});
+});
+
+describe("libraryPath", () => {
+	it("mirrors the URL's path under ~lib/<host>", () => {
+		expect(libraryPath(new URL("https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js"), ".js")).toBe("~lib/cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js");
+	});
+
+	it("gives a query or a path without its type's extension a hashed name", () => {
+		const css = libraryPath(new URL("https://fonts.googleapis.com/css2?family=Inter:wght@400;700&display=swap"), ".css");
+		expect(css).toMatch(/^~lib\/fonts\.googleapis\.com\/css2~[0-9a-f]{8}\.css$/);
+		const other = libraryPath(new URL("https://fonts.googleapis.com/css2?family=Roboto"), ".css");
+		expect(other).not.toBe(css);
+		expect(libraryPath(new URL("https://unpkg.com/react@18"), ".js")).toMatch(/^~lib\/unpkg\.com\/react@18~[0-9a-f]{8}\.js$/);
+	});
+
+	it("falls back to a hash for a path the link cannot serve", () => {
+		expect(libraryPath(new URL("https://unpkg.com/a%2Fb/c.js"), ".js")).toMatch(/^~lib\/unpkg\.com\/~[0-9a-f]{64}\.js$/);
+	});
+});
+
+describe("linkRelativeURL", () => {
+	it("is relative to where the link serves the file, never from the root", () => {
+		expect(linkRelativeURL("", "~lib/unpkg.com/a.js")).toBe("./~lib/unpkg.com/a.js");
+		expect(linkRelativeURL("~lib/esm.sh/three@1", "~lib/esm.sh/three@1/three.mjs")).toBe("./three@1/three.mjs");
+		expect(linkRelativeURL("site/pages/index.html", "~lib/unpkg.com/a.js")).toBe("../../~lib/unpkg.com/a.js");
+		expect(linkRelativeURL("~lib/fonts.googleapis.com/css2~1.css", "~lib/fonts.gstatic.com/s/inter/a.woff2")).toBe("../fonts.gstatic.com/s/inter/a.woff2");
+	});
+});
+
+describe("rewriteReferences", () => {
+	const replacements = new Map([["https://unpkg.com/a.js?x=1&y=2", "~lib/unpkg.com/a~1.js"]]);
+
+	it("rewrites where the page loads a URL, not its text or comments", () => {
+		const html = `<!-- https://unpkg.com/a.js?x=1&y=2 --><p>See https://unpkg.com/a.js?x=1&y=2</p><script src="https://unpkg.com/a.js?x=1&amp;y=2" integrity="sha384-x" crossorigin></script><script>import("https://unpkg.com/a.js?x=1&y=2")</script>`;
+		const out = rewriteReferences(html, "html", replacements, new Set(["https://unpkg.com/a.js?x=1&y=2"]));
+		expect(out).toBe(`<!-- https://unpkg.com/a.js?x=1&y=2 --><p>See https://unpkg.com/a.js?x=1&y=2</p><script src="~lib/unpkg.com/a~1.js" crossorigin></script><script>import("~lib/unpkg.com/a~1.js")</script>`);
+	});
+
+	it("keeps an integrity attribute unless asked to drop it", () => {
+		const out = rewriteReferences(`<script src="https://unpkg.com/a.js?x=1&y=2" integrity="sha384-x"></script>`, "html", replacements);
+		expect(out).toBe(`<script src="~lib/unpkg.com/a~1.js" integrity="sha384-x"></script>`);
+	});
+
+	it("rewrites a stylesheet's url() and @import", () => {
+		const css = `@import "https://unpkg.com/a.js?x=1&y=2"; a { background: url(https://unpkg.com/a.js?x=1&y=2) } /* https://unpkg.com/a.js?x=1&y=2 */`;
+		expect(rewriteReferences(css, "css", replacements)).toBe(`@import "~lib/unpkg.com/a~1.js"; a { background: url(~lib/unpkg.com/a~1.js) } /* https://unpkg.com/a.js?x=1&y=2 */`);
+	});
+});
+
+describe("isPublicAddress", () => {
+	it("refuses this computer, private and reserved networks", () => {
+		for (const address of ["127.0.0.1", "10.1.2.3", "172.16.0.1", "192.168.1.1", "169.254.169.254", "0.0.0.0", "100.64.0.1", "::1", "fc00::1", "fe80::1", "::ffff:127.0.0.1"]) {
+			expect(isPublicAddress(address), address).toBe(false);
+		}
+		expect(isPublicAddress("151.101.1.1")).toBe(true);
+		expect(isPublicAddress("2606:4700::1")).toBe(true);
+	});
+});
+
+describe("includePageLibraries", () => {
+	let dir: string;
+
+	beforeEach(async () => {
+		dir = await fs.mkdtemp(path.join(os.tmpdir(), "ao-share-libraries-"));
+	});
+
+	afterEach(async () => {
+		await fs.rm(dir, { recursive: true, force: true });
+	});
+
+	const snapshotOf = async (name: string, text: string): Promise<ShareSnapshot> => {
+		const target = path.join(dir, name);
+		await fs.writeFile(target, text);
+		return { path: target, size: Buffer.byteLength(text), sha256: createHash("sha256").update(text).digest("hex"), fingerprint: `fp-${name}` };
+	};
+
+	type Served = { status?: number; type?: string; body?: string | Buffer; location?: string; length?: number };
+	const fetcherOf = (served: Record<string, Served>) => {
+		const asked: string[] = [];
+		const fetcher: LibraryFetch = async (url) => {
+			asked.push(url);
+			const answer = served[url];
+			if (!answer) return new Response("not found", { status: 404 });
+			const headers = new Headers();
+			if (answer.type) headers.set("content-type", answer.type);
+			if (answer.location) headers.set("location", answer.location);
+			if (answer.length !== undefined) headers.set("content-length", String(answer.length));
+			return new Response(answer.status && answer.status >= 300 && answer.status < 400 ? null : typeof answer.body === "string" || answer.body === undefined ? answer.body ?? "" : new Uint8Array(answer.body), { status: answer.status ?? 200, headers });
+		};
+		return { fetcher, asked };
+	};
+
+	const publish = async (html: string, served: Record<string, Served>, options: { takesCopies?: boolean; entryPath?: string } = {}) => {
+		const page = await snapshotOf("page.html", html);
+		const found = await findPageFiles("site/index.html", html, async (relative) => { throw new Error(`unexpected lookup ${relative}`); });
+		const { fetcher, asked } = fetcherOf(served);
+		const importMap = pageImportMap(html);
+		const result = await includePageLibraries({
+			external: found.external,
+			...(importMap ? { importMap } : {}),
+			page: { relativePath: "site/index.html", served: options.entryPath ?? "", snapshot: page },
+			files: [],
+			takesCopies: async () => options.takesCopies ?? true,
+			snapshotDir: dir,
+			fetcher,
+		});
+		const text = await fs.readFile(result.page.path, "utf8");
+		const files = await Promise.all(result.files.map(async (file) => ({ ...file, text: await fs.readFile(file.snapshot.path, "utf8") })));
+		return { result, text, files, asked, page };
+	};
+
+	it("copies a page's scripts, stylesheets and the fonts they load, and rewrites the page to load the copies", async () => {
+		const html = `<!doctype html>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter&display=swap">
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js"></script>
+<script src="https://evil.example/track.js"></script>
+<p>Chart.js from https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js</p>`;
+		const { result, text, files, page } = await publish(html, {
+			"https://fonts.googleapis.com/css2?family=Inter&display=swap": { type: "text/css; charset=utf-8", body: `@font-face { src: url(https://fonts.gstatic.com/s/inter/v13/a.woff2) format("woff2") }` },
+			"https://fonts.gstatic.com/s/inter/v13/a.woff2": { type: "font/woff2", body: Buffer.from([0x77, 0x4f, 0x46, 0x32]) },
+			"https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js": { type: "application/javascript", body: "window.Chart = 1;" },
+		});
+		const css = files.find((file) => file.sourceUrl?.startsWith("https://fonts.googleapis.com/"));
+		expect(css?.path).toMatch(/^~lib\/fonts\.googleapis\.com\/css2~[0-9a-f]{8}\.css$/);
+		expect(css?.text).toBe(`@font-face { src: url(../fonts.gstatic.com/s/inter/v13/a.woff2) format("woff2") }`);
+		expect(files.map((file) => [file.path, file.sourceUrl]).filter(([at]) => !at?.startsWith("~lib/fonts.googleapis.com"))).toEqual([
+			["~lib/cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js", "https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js"],
+			["~lib/fonts.gstatic.com/s/inter/v13/a.woff2", "https://fonts.gstatic.com/s/inter/v13/a.woff2"],
+		]);
+		expect(text).toContain(`<link rel="stylesheet" href="./${css?.path}">`);
+		expect(text).toContain(`<script src="./~lib/cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js"></script>`);
+		// Text is not a reference, and another site's script is left, and said.
+		expect(text).toContain("<p>Chart.js from https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js</p>");
+		expect(text).toContain(`<script src="https://evil.example/track.js"></script>`);
+		expect(result.skipped).toEqual([{ reference: "https://evil.example/track.js", reason: "library_host" }]);
+		expect(result.copied).toEqual({
+			count: 3,
+			hosts: ["cdn.jsdelivr.net", "fonts.googleapis.com", "fonts.gstatic.com"],
+			files: expect.arrayContaining(["https://fonts.gstatic.com/s/inter/v13/a.woff2"]),
+		});
+		// The rewritten page keeps the file's own fingerprint; the copies have none.
+		expect(result.page.fingerprint).toBe(page.fingerprint);
+		expect(result.page.path).not.toBe(page.path);
+		expect(result.snapshots).toHaveLength(4);
+	});
+
+	it("loads the copies relative to a page served below the link's root", async () => {
+		const { text } = await publish(`<script src="https://unpkg.com/a@1/a.js"></script>`, {
+			"https://unpkg.com/a@1/a.js": { type: "text/javascript", body: "1" },
+		}, { entryPath: "site/index.html" });
+		expect(text).toBe(`<script src="../~lib/unpkg.com/a@1/a.js"></script>`);
+	});
+
+	it("leaves a file whose bytes do not match its integrity, and drops a checked one's integrity only when its copy changed", async () => {
+		const good = "export const a = 1;";
+		const sri = `sha384-${createHash("sha384").update(good).digest("base64")}`;
+		const html = `<script src="https://unpkg.com/good@1/a.js" integrity="${sri}" crossorigin="anonymous"></script>
+<script src="https://unpkg.com/bad@1/b.js" integrity="sha384-AAAA"></script>`;
+		const { result, text } = await publish(html, {
+			"https://unpkg.com/good@1/a.js": { type: "text/javascript", body: good },
+			"https://unpkg.com/bad@1/b.js": { type: "text/javascript", body: "tampered" },
+		});
+		expect(text).toContain(`<script src="./~lib/unpkg.com/good@1/a.js" integrity="${sri}" crossorigin="anonymous"></script>`);
+		expect(text).toContain(`<script src="https://unpkg.com/bad@1/b.js" integrity="sha384-AAAA"></script>`);
+		expect(result.skipped).toEqual([{ reference: "https://unpkg.com/bad@1/b.js", reason: "library_integrity" }]);
+	});
+
+	it("drops the integrity of a checked stylesheet rewritten to load its fonts' copies", async () => {
+		const css = `@font-face { src: url(https://fonts.gstatic.com/a.woff2) }`;
+		const sri = `sha256-${createHash("sha256").update(css).digest("base64")}`;
+		const { text } = await publish(`<link rel="stylesheet" href="https://cdnjs.cloudflare.com/x/a.css" integrity="${sri}">`, {
+			"https://cdnjs.cloudflare.com/x/a.css": { type: "text/css", body: css },
+			"https://fonts.gstatic.com/a.woff2": { type: "font/woff2", body: "w" },
+		});
+		expect(text).toBe(`<link rel="stylesheet" href="./~lib/cdnjs.cloudflare.com/x/a.css">`);
+	});
+
+	it("follows redirects on listed hosts, storing the copy at where it ended up", async () => {
+		const { result, text, asked } = await publish(`<script src="https://unpkg.com/react@18"></script><script src="https://unpkg.com/away"></script>`, {
+			"https://unpkg.com/react@18": { status: 302, location: "/react@18.3.1/index.js" },
+			"https://unpkg.com/react@18.3.1/index.js": { type: "application/javascript", body: "react" },
+			"https://unpkg.com/away": { status: 301, location: "http://127.0.0.1/secret.js" },
+		});
+		expect(text).toBe(`<script src="./~lib/unpkg.com/react@18.3.1/index.js"></script><script src="https://unpkg.com/away"></script>`);
+		expect(result.files.map((file) => file.sourceUrl)).toEqual(["https://unpkg.com/react@18.3.1/index.js"]);
+		expect(result.skipped).toEqual([{ reference: "https://unpkg.com/away", reason: "library_host" }]);
+		expect(asked).not.toContain("https://127.0.0.1/secret.js");
+	});
+
+	it("leaves what is too large, of another type, or unreachable, and says why", async () => {
+		const { result, files } = await publish(`<script src="https://unpkg.com/big.js"></script>
+<script src="https://unpkg.com/page.js"></script>
+<script src="https://unpkg.com/gone.js"></script>
+<img src="https://picsum.photos/200">`, {
+			"https://unpkg.com/big.js": { type: "text/javascript", body: "x", length: MAX_LIBRARY_BYTES + 1 },
+			"https://unpkg.com/page.js": { type: "text/html", body: "<html>" },
+			"https://picsum.photos/200": { type: "image/jpeg", body: "jpg" },
+		});
+		expect(result.skipped).toEqual([
+			{ reference: "https://unpkg.com/big.js", reason: "library_too_large" },
+			{ reference: "https://unpkg.com/page.js", reason: "library_type" },
+			{ reference: "https://unpkg.com/gone.js", reason: "library_unreachable" },
+		]);
+		expect(files.map((file) => file.path)).toEqual([expect.stringMatching(/^~lib\/picsum\.photos\/200~[0-9a-f]{8}\.jpg$/)]);
+	});
+
+	it("copies a module's bare imports through the page's import map", async () => {
+		const html = `<script type="importmap">{"imports":{"three":"https://esm.sh/three@0.160.0","three/addons/":"https://esm.sh/three@0.160.0/examples/jsm/"}}</script>
+<script type="module">import * as THREE from "three"; import { OrbitControls } from "three/addons/controls/OrbitControls.js";</script>`;
+		const { text, files } = await publish(html, {
+			"https://esm.sh/three@0.160.0": { type: "application/javascript", body: `export * from "/three@0.160.0/es2022/three.mjs";` },
+			"https://esm.sh/three@0.160.0/es2022/three.mjs": { type: "application/javascript", body: "export const a = 1;" },
+			"https://esm.sh/three@0.160.0/examples/jsm/controls/OrbitControls.js": { type: "application/javascript", body: `import { a } from "three"; export const b = a;` },
+		});
+		expect(files.map((file) => file.path).sort()).toEqual([
+			"~lib/esm.sh/three@0.160.0/es2022/three.mjs",
+			"~lib/esm.sh/three@0.160.0/examples/jsm/controls/OrbitControls.js",
+			expect.stringMatching(/^~lib\/esm\.sh\/three@0\.160\.0~[0-9a-f]{8}\.js$/),
+		]);
+		const entry = files.find((file) => file.sourceUrl === "https://esm.sh/three@0.160.0");
+		expect(entry?.text).toBe(`export * from "./three@0.160.0/es2022/three.mjs";`);
+		expect(text).toContain(`"three":"./${entry?.path}"`);
+		expect(text).toContain(`"three/addons/":"./~lib/esm.sh/three@0.160.0/examples/jsm/"`);
+		// The module's own bare import is left for the import map.
+		expect(text).toContain(`import * as THREE from "three"`);
+	});
+
+	it("copies nothing on a control plane that takes no copies, and says so", async () => {
+		const { result, text, asked, page } = await publish(`<script src="https://unpkg.com/a.js"></script>`, {}, { takesCopies: false });
+		expect(asked).toEqual([]);
+		expect(result.page).toBe(page);
+		expect(text).toBe(`<script src="https://unpkg.com/a.js"></script>`);
+		expect(result.skipped).toEqual([{ reference: "https://unpkg.com/a.js", reason: "cloud_outdated" }]);
+	});
+
+	it("shares one copy between URLs that redirect to one file", async () => {
+		const { files, text } = await publish(`<script src="https://unpkg.com/a@1"></script><script src="https://unpkg.com/a@latest"></script>`, {
+			"https://unpkg.com/a@1": { status: 302, location: "/a@1.0.0/a.js" },
+			"https://unpkg.com/a@latest": { status: 302, location: "/a@1.0.0/a.js" },
+			"https://unpkg.com/a@1.0.0/a.js": { type: "text/javascript", body: "a" },
+		});
+		expect(files.map((file) => file.path)).toEqual(["~lib/unpkg.com/a@1.0.0/a.js"]);
+		expect(text).toBe(`<script src="./~lib/unpkg.com/a@1.0.0/a.js"></script><script src="./~lib/unpkg.com/a@1.0.0/a.js"></script>`);
+	});
+});

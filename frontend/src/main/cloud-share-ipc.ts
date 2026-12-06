@@ -69,7 +69,8 @@ import {
 	uploadShare,
 } from "./cloud-share";
 import { type ShareLinkRecordStore, artifactRecordKey, shareAccess, shareRecordKey } from "./cloud-share-links";
-import { BATCHED_PAGE_FILE_LIMITS, collectPageFiles, findPageFiles, isSharePage, LISTED_PAGE_FILE_LIMITS, MAX_PAGE_FILES, type PageFilesOptions, type PageFileSkip } from "./cloud-share-page-files";
+import { includePageLibraries, libraryURL, type LibraryFetch } from "./cloud-share-libraries";
+import { BATCHED_PAGE_FILE_LIMITS, collectPageFiles, findPageFiles, isSharePage, LISTED_PAGE_FILE_LIMITS, MAX_PAGE_FILES, pageImportMap, type PageExternalReference, type PageFilesOptions, type PageFileSkip } from "./cloud-share-page-files";
 
 /** Filesystem errors that say a file is no longer there to open, or is no longer a plain file. */
 const SOURCE_GONE_CODES = new Set(["ENOENT", "ENOTDIR", "ELOOP"]);
@@ -187,6 +188,61 @@ interface PageFilesTaken<F = PageFileSnapshot> {
 	entryPath?: string;
 	/** The files included from outside the page's folder (PageFilesFound.outside). */
 	outside?: Array<{ referencedPath: string; relativePath: string }>;
+	/** The libraries copied from CDNs into the link (PageLibraries.copied). */
+	libraries?: { count: number; hosts: string[]; files: string[] };
+}
+
+/**
+ * Copies the libraries a local or host page loads from known CDNs into its
+ * link, beside its files, and rewrites the page and its files to load the
+ * copies (see cloud-share-libraries.ts). Only what the page and the files it
+ * includes load is copied: a file left out names nothing. What is not copied
+ * joins what the page left out. Returns the page's snapshot to upload and
+ * its files with the copies; every snapshot made is added to made, for
+ * removal once published.
+ */
+async function copyPageLibraries(
+	page: { relativePath: string; html: string; snapshot: ShareSnapshot; external: PageExternalReference[] },
+	pageFiles: PageFilesTaken,
+	features: () => Promise<SharePageFeatures>,
+	options: { snapshotDir: string; fetcher?: LibraryFetch; signal?: AbortSignal; made: ShareSnapshot[] },
+): Promise<{ page: ShareSnapshot; bytes: number }> {
+	const included = new Set([page.relativePath, ...pageFiles.referenced.values()]);
+	const external = page.external.filter((used) => included.has(used.in));
+	if (external.length === 0) return { page: page.snapshot, bytes: 0 };
+	const importMap = pageImportMap(page.html);
+	const libraries = await includePageLibraries({
+		external,
+		...(importMap ? { importMap } : {}),
+		page: { relativePath: page.relativePath, served: pageFiles.entryPath ?? "", snapshot: page.snapshot },
+		files: pageFiles.files.map((used) => ({ ...used, referencedPath: pageFiles.referenced.get(used.path) ?? used.path })),
+		takesCopies: async () => (await features()).libraries,
+		snapshotDir: options.snapshotDir,
+		...(options.fetcher ? { fetcher: options.fetcher } : {}),
+		...(options.signal ? { signal: options.signal } : {}),
+	}, MAX_LISTED_PAGE_FILE_SKIPS);
+	options.made.push(...libraries.snapshots);
+	pageFiles.files = libraries.files;
+	pageFiles.skipped.push(...libraries.skipped);
+	if (libraries.copied) pageFiles.libraries = libraries.copied;
+	return { page: libraries.page, bytes: libraries.bytes };
+}
+
+/**
+ * What a cloud session's page loads from other sites, which is not copied
+ * there yet: from a known CDN, cloud_session; from anywhere else, as a local
+ * page's, library_host.
+ */
+function cloudPageLibrarySkips(external: PageExternalReference[]): PageFileSkip[] {
+	const said = new Set<string>();
+	const skips: PageFileSkip[] = [];
+	for (const used of external) {
+		const url = libraryURL(used.url);
+		if (url === undefined || said.has(used.reference)) continue;
+		said.add(used.reference);
+		skips.push({ reference: used.reference, reason: url === "host" ? "library_host" : "cloud_session" });
+	}
+	return skips;
 }
 
 /**
@@ -219,6 +275,7 @@ function pageFilesOutcome(page: PageFilesTaken<unknown>, uploaded: PageFilesOutc
 		unsupported: uploaded.unsupported && page.files.length > 0,
 		left: page.skipped.slice(0, MAX_LISTED_PAGE_FILE_SKIPS).map(({ reference, reason }) => ({ reference, reason })),
 		...(outside.length > 0 ? { outside: { count: outside.length, files: outside.slice(0, MAX_LISTED_PAGE_FILE_SKIPS).map((used) => used.relativePath) } } : {}),
+		...(page.libraries && !uploaded.unsupported ? { libraries: page.libraries } : {}),
 	};
 }
 
@@ -237,6 +294,8 @@ export interface CloudShareIpcDeps extends CloudShareApi {
 	hostApiBase: (hostId: string) => string | undefined;
 	/** Requests to a host's loopback proxy, which adds the host's credential. */
 	fetchHost: HostFetch;
+	/** Downloads a library a page loads from a CDN; the network (fetchLibraryOverNetwork) by default. */
+	fetchLibrary?: LibraryFetch;
 }
 
 /**
@@ -506,7 +565,7 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 			// Each is bound to the version listed, the one its fingerprint records:
 			// one committed again since is left out and named missing.
 			files: found.files.map((used) => ({ path: used.path, artifactPath: used.referencedPath, sha256: used.file.sha256 })),
-			skipped: [...found.skipped],
+			skipped: [...found.skipped, ...cloudPageLibrarySkips(found.external)],
 			referenced: new Map(found.files.map((used) => [used.path, used.referencedPath])),
 			fingerprints,
 			...(found.entryPath ? { entryPath: found.entryPath } : {}),
@@ -734,6 +793,8 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 			if (controller.signal.aborted) return { status: "cancelled" };
 			let copied = taken.size;
 			let total = taken.size * 2;
+			// The page as uploaded: rewritten to load the copies of its libraries, if any.
+			let upload = taken;
 			let pageFiles: (PageFilesTaken & { fingerprints: Record<string, string> }) | undefined;
 			if (page) {
 				const html = await fs.readFile(taken.path, "utf8");
@@ -822,14 +883,21 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 					if (pageFiles) pageFiles.fingerprints[used.referencedPath] = hostPageFileVersion(used.file.relativePath, result.fingerprint);
 				});
 				// The upload sends the snapshots as they downloaded, which may differ from the listed sizes.
-				const accepted = pageFiles.files.reduce((sum, used) => sum + used.snapshot.size, 0);
-				copied = base + accepted;
-				total = (taken.size + accepted) * 2;
+				const downloadedBytes = pageFiles.files.reduce((sum, used) => sum + used.snapshot.size, 0);
+				// What it loads from CDNs is copied in, and it and its files rewritten to load the copies.
+				const libraries = await copyPageLibraries({ relativePath: pageBase, html, snapshot: taken, external: found.external }, pageFiles, features, {
+					snapshotDir: deps.snapshotDir(), ...(deps.fetchLibrary ? { fetcher: deps.fetchLibrary } : {}), signal: controller.signal, made: fileSnapshots,
+				});
+				if (controller.signal.aborted) return { status: "cancelled" };
+				upload = libraries.page;
+				// Preparing is every download and copy made; uploading, the page and its files as they go, copies included.
+				copied = base + downloadedBytes + libraries.bytes;
+				total = copied + upload.size + pageFiles.files.reduce((sum, used) => sum + used.snapshot.size, 0);
 			}
 			const folder = path.posix.dirname(located.relativePath);
 			const result = await uploadShare(deps, {
 				baseUrl: file.baseUrl,
-				snapshot: taken,
+				snapshot: upload,
 				name: located.name,
 				project: file.projectId,
 				feature: folder === "." ? file.sessionId : `${file.sessionId}/${folder}`,
@@ -1003,7 +1071,7 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 			const found = html === null ? undefined : await collectPageFiles(deps.daemonDataDir(), file.sessionId, resolved.relativePath, html, pageFileOptions(features));
 			// Preparing the snapshots is the first half of the progress, uploading them the second.
 			const filesSize = found?.files.reduce((sum, used) => sum + used.file.size, 0) ?? 0;
-			const total = (resolved.size + filesSize) * 2;
+			let total = (resolved.size + filesSize) * 2;
 			// Several copies are made at once: they must all fit, with the page.
 			if (found && found.files.length > 0) await ensureSnapshotRoom(deps.snapshotDir(), resolved.size + filesSize);
 			try {
@@ -1021,6 +1089,8 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 			if (!file.fingerprint || !sameShareFingerprint(taken.fingerprint, file.fingerprint)) return await changed();
 			if (controller.signal.aborted) return { status: "cancelled" };
 			let copied = taken.size;
+			// The page as uploaded: rewritten to load the copies of its libraries, if any.
+			let upload = taken;
 			let pageFiles: (PageFilesTaken & { fingerprints: Record<string, string> }) | undefined;
 			if (found) {
 				const files: PageFileSnapshot[] = [];
@@ -1090,12 +1160,21 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 				const copiedPaths = new Set(referenced.values());
 				const outside = found.outside.filter((used) => copiedPaths.has(used.referencedPath));
 				pageFiles = { files, skipped, fingerprints, referenced, outside, ...(found.entryPath ? { entryPath: found.entryPath } : {}) };
+				// What it loads from CDNs is copied in, and it and its files rewritten to load the copies.
+				const libraries = await copyPageLibraries({ relativePath: resolved.relativePath, html: html ?? "", snapshot: taken, external: found.external }, pageFiles, features, {
+					snapshotDir: deps.snapshotDir(), ...(deps.fetchLibrary ? { fetcher: deps.fetchLibrary } : {}), signal: controller.signal, made: fileSnapshots,
+				});
+				if (controller.signal.aborted) return { status: "cancelled" };
+				upload = libraries.page;
+				// Preparing is every copy made; uploading, the page and its files as they go, copies included.
+				copied += libraries.bytes;
+				total = copied + upload.size + pageFiles.files.reduce((sum, used) => sum + used.snapshot.size, 0);
 			}
 			// The document is the file's path in its session's artifacts, in its project.
 			const folder = path.posix.dirname(resolved.relativePath);
 			const result = await uploadShare(deps, {
 				baseUrl: file.baseUrl,
-				snapshot: taken,
+				snapshot: upload,
 				name: resolved.name,
 				project: file.projectId,
 				feature: folder === "." ? file.sessionId : `${file.sessionId}/${folder}`,

@@ -24,8 +24,12 @@
  * serves it from its video CDN, and refuses it while that CDN is off.
  * Anything not included is reported, so the person knows the shared page
  * will miss it.
- * External URLs (http:, data: and the like) are left alone: the shared page
- * never loads them.
+ * A URL on another site (https://, http:// or //) is reported as an external
+ * load (PageFilesFound.external): the shared page cannot load it as it is,
+ * since the share host lets a page load only its own link's files, so a
+ * library from a known CDN is copied into the link (cloud-share-libraries.ts)
+ * and anything else is said to be left out. data:, blob: and the like are
+ * left alone: they load nothing from elsewhere.
  */
 
 import path from "node:path";
@@ -100,6 +104,13 @@ export interface PageReference {
 	 * fetch() path, which the browser reads against the document's URL.
 	 */
 	fromDocument?: true;
+	/** The integrity attribute of the <script> or <link> that names it, checked on a library's copy. */
+	integrity?: string;
+	/**
+	 * A module import by a bare specifier ("three", "three/addons/x.js"),
+	 * which loads a file only through the page's import map.
+	 */
+	bare?: true;
 }
 
 /** Whether a file is shared as a page whose files go with it. */
@@ -293,7 +304,8 @@ const FETCH = new RegExp(String.raw`\bfetch\(\s*` + QUOTED + String.raw`\s*[,)]`
  * The files a script loads by a fixed path: module imports and
  * new URL(..., import.meta.url), resolved from the script, and fetch(),
  * resolved from the page it runs in. A bare import ("lodash") names a
- * package, not a file, and is left alone. Only code is matched (see
+ * package, not a file: it is marked bare, and loads a file only through the
+ * page's import map (pageImportMap). Only code is matched (see
  * maskedSource): a commented-out import, or a call written inside a string,
  * is not looked for.
  */
@@ -308,7 +320,11 @@ export function scriptReferences(js: string): PageReference[] {
 			if (reference) found.push({ index: match.index ?? 0, reference });
 		}
 	};
-	const moduleFile = (url: string) => (/^(\.{1,2}\/|\/)/.test(url) ? { url } : null);
+	// A path, or a URL on another site; a bare specifier loads only through the page's import map.
+	const moduleFile = (url: string): PageReference | null => {
+		if (/^(\.{1,2}\/|\/|https?:\/\/)/i.test(url)) return { url };
+		return SCHEME.test(url) ? null : { url, bare: true };
+	};
 	take(STATIC_IMPORT, moduleFile);
 	take(DYNAMIC_IMPORT, moduleFile);
 	take(META_URL, (url) => ({ url }));
@@ -336,9 +352,12 @@ export function pageFileReferences(html: string): PageReference[] {
 	const push = (...urls: string[]) => found.push(...urls.map((url) => ({ url })));
 	// An inline script's paths are the page's own: it has no URL of its own.
 	for (const script of uncommented.matchAll(/<script\b((?:[^>"']|"[^"]*"|'[^']*')*)>([\s\S]*?)<\/script\s*>/gi)) {
-		const src = attributes(script[1]).get("src");
-		if (src) push(src);
-		else found.push(...scriptReferences(script[2]).map(({ url }) => ({ url })));
+		const attrs = attributes(script[1]);
+		const src = attrs.get("src");
+		const integrity = attrs.get("integrity");
+		if (src) found.push({ url: src, ...(integrity ? { integrity } : {}) });
+		// An import map is JSON, read by pageImportMap.
+		else if ((attrs.get("type") ?? "").trim().toLowerCase() !== "importmap") found.push(...scriptReferences(script[2]).map(({ url, bare }) => ({ url, ...(bare ? { bare } : {}) })));
 	}
 	const markup = uncommented.replace(/<script\b[\s\S]*?<\/script\s*>/gi, "");
 	for (const style of markup.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style\s*>/gi)) push(...cssURLs(style[1]));
@@ -375,7 +394,11 @@ export function pageFileReferences(html: string): PageReference[] {
 				}
 				break;
 			case "link":
-				if (/\b(icon|stylesheet|preload|modulepreload)\b/i.test(attrs.get("rel") ?? "")) add("href");
+				if (/\b(icon|stylesheet|preload|modulepreload)\b/i.test(attrs.get("rel") ?? "")) {
+					const href = attrs.get("href");
+					const integrity = attrs.get("integrity");
+					if (href) found.push({ url: href, ...(integrity ? { integrity } : {}) });
+				}
 				break;
 			case "iframe":
 			case "frame":
@@ -396,6 +419,62 @@ export function pageFileReferences(html: string): PageReference[] {
 }
 
 const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
+
+/** One entry of a page's import map: a specifier, or a prefix ending in "/", and the URL it maps to, as written. */
+export interface PageImportMapEntry {
+	key: string;
+	value: string;
+}
+
+/**
+ * The entries of the page's import map (<script type="importmap">) whose
+ * values are URLs on another site: what its bare module imports load. Its
+ * scopes are not read. Undefined when it has none, or it is not JSON.
+ */
+export function pageImportMap(html: string): PageImportMapEntry[] | undefined {
+	const uncommented = html.replace(/<!--[\s\S]*?-->/g, "");
+	for (const script of uncommented.matchAll(/<script\b((?:[^>"']|"[^"]*"|'[^']*')*)>([\s\S]*?)<\/script\s*>/gi)) {
+		if ((attributes(script[1]).get("type") ?? "").trim().toLowerCase() !== "importmap") continue;
+		let parsed: unknown;
+		try {
+			parsed = JSON.parse(script[2]);
+		} catch {
+			return undefined;
+		}
+		const imports = (parsed as { imports?: unknown } | null)?.imports;
+		if (!imports || typeof imports !== "object") return undefined;
+		const entries = Object.entries(imports as Record<string, unknown>)
+			.filter((entry): entry is [string, string] => typeof entry[1] === "string" && externalURL(entry[1]) !== undefined)
+			.map(([key, value]) => ({ key, value }));
+		return entries.length > 0 ? entries : undefined;
+	}
+	return undefined;
+}
+
+/**
+ * What a bare import loads through the page's import map, as a browser
+ * resolves it: the entry for the whole specifier, else the longest prefix
+ * entry it starts with. The map's value is what the page writes (the copy's
+ * path replaces it); prefix is set for a prefix entry.
+ */
+export function resolveImport(map: PageImportMapEntry[], specifier: string): { url: string; value: string; prefix?: true } | undefined {
+	const exact = map.find((entry) => entry.key === specifier && !entry.key.endsWith("/"));
+	if (exact) return { url: externalURL(exact.value) ?? exact.value, value: exact.value };
+	let best: PageImportMapEntry | undefined;
+	for (const entry of map) {
+		if (entry.key.endsWith("/") && entry.value.endsWith("/") && specifier.startsWith(entry.key) && entry.key.length > (best?.key.length ?? 0)) best = entry;
+	}
+	if (!best) return undefined;
+	return { url: (externalURL(best.value) ?? best.value) + specifier.slice(best.key.length), value: best.value, prefix: true };
+}
+
+/** A reference to another site's file, as an absolute URL ("//x" as https), or undefined for anything else. */
+export function externalURL(reference: string): string | undefined {
+	const trimmed = reference.trim();
+	if (/^https?:\/\//i.test(trimmed)) return trimmed;
+	if (trimmed.startsWith("//")) return `https:${trimmed}`;
+	return undefined;
+}
 /** A base whose first segment marks the session's artifacts, to see what leaves them. */
 const PAGE_BASE = "https://page.invalid/p/";
 /** Another, deeper base: a reference that climbs out resolves differently under each. */
@@ -587,6 +666,27 @@ export interface PageFilesFound<T = ResolvedShareFile> {
 	 * person sees what went beyond the folder.
 	 */
 	outside: Array<{ referencedPath: string; relativePath: string }>;
+	/** What the page and the files it includes load from other sites, in the order found. */
+	external: PageExternalReference[];
+}
+
+/** A file the page, or a file it includes, loads from another site. */
+export interface PageExternalReference {
+	/**
+	 * The URL as the file writes it, which a copy's path replaces; for a bare
+	 * import, the import map's value it resolves through.
+	 */
+	written: string;
+	/** The absolute URL it loads ("//x" as https://x). */
+	url: string;
+	/** The file that writes it, by its path in the session's artifacts: the page's own for the page and its import map. */
+	in: string;
+	/** As the page names it, for the person: "x" or "folder → x" for another file's. */
+	reference: string;
+	/** The integrity attribute of the tag that loads it. */
+	integrity?: string;
+	/** Loaded through a prefix entry of the import map, whose value (written) names a folder. */
+	importPrefix?: true;
 }
 
 /**
@@ -670,17 +770,42 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 	const scripts = new Map<string, { references: PageReference[]; documents: Set<string> }>();
 	// Every page a script is loaded from: one read for another page runs in this one too.
 	const scriptUses: Array<{ served: string; documentServed: string }> = [];
+	// What is loaded from other sites, each once per file that writes it.
+	const external: PageExternalReference[] = [];
+	const externalSeen = new Set<string>();
+	const importMap = pageImportMap(html);
 
 	// What the files scanned name, each lookup in order; those it adds to found.
 	const take = (scanned: ScannedFile): Lookup[] => {
 		const lookups: Lookup[] = [];
-		for (const { url, svgUse, from } of referencesIn(scanned)) {
+		for (const { url, svgUse, from, integrity, bare } of referencesIn(scanned)) {
+			const named = from === pageRelativePath ? url : `${fromFolder(folder, from)} → ${url}`;
+			// Another site's file, or one the import map maps a bare import to: copied into the link, if it can be.
+			const mapped = bare ? (importMap ? resolveImport(importMap, url) : undefined) : undefined;
+			const target = mapped ? externalURL(mapped.url) : bare ? undefined : externalURL(url);
+			if (bare && !target) continue;
+			if (target) {
+				const written = mapped ? mapped.value : url;
+				const key = `${scanned.served}\0${written}\0${target}`;
+				if (!externalSeen.has(key)) {
+					externalSeen.add(key);
+					external.push({
+						written,
+						url: target,
+						in: mapped ? pageRelativePath : scanned.served,
+						reference: named,
+						...(integrity ? { integrity } : {}),
+						...(mapped?.prefix ? { importPrefix: true as const } : {}),
+					});
+				}
+				continue;
+			}
 			const result = referencedPath(url, from);
 			// A fragment alone names a symbol in the page itself, which works.
 			if (result === null) continue;
 			if ("path" in result && !svgUse && scannedKind(result.path) === "js") scriptUses.push({ served: result.path, documentServed: scanned.documentServed });
 			// A file the page names by another file's path says which file, so the person can find it.
-			const reference = from === pageRelativePath ? url : `${fromFolder(folder, from)} → ${url}`;
+			const reference = named;
 			const key = "path" in result ? `${svgUse ? "use" : "path"}:${result.path}` : `ref:${reference}`;
 			if (seen.has(key)) continue;
 			seen.add(key);
@@ -863,5 +988,5 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 		files.push({ path: at, referencedPath: relative, file, ...(scannedFingerprint === undefined ? {} : { scannedFingerprint }) });
 		if (!inFolder(relative) || !inFolder(file.relativePath)) outside.push({ referencedPath: relative, relativePath: file.relativePath });
 	}
-	return { files, skipped, outside, ...(entryPath === undefined ? {} : { entryPath }) };
+	return { files, skipped, outside, external, ...(entryPath === undefined ? {} : { entryPath }) };
 }

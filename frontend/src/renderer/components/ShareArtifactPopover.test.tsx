@@ -169,6 +169,28 @@ describe("ShareArtifactButton on a cloud session's file", () => {
 		expect(within(list).getAllByRole("listitem").map((row) => row.textContent)).toEqual(["shared/theme.css", "and 1 more"]);
 	});
 
+	it("names the libraries a published page had copied from CDNs, and those it could not, once opened", async () => {
+		stub(inspection, links, { status: "published", replaced: false, share, pageFiles: {
+			included: 4, skipped: 1, videos: 0, unsupported: false,
+			left: [{ reference: "https://evil.example/x.js", reason: "library_host" }],
+			libraries: { count: 3, hosts: ["cdn.jsdelivr.net", "fonts.gstatic.com"], files: ["https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.js", "https://fonts.gstatic.com/s/inter/a.woff2"] },
+		} });
+		const popover = await openPopover(cloudFile);
+		await within(popover).findByText("Published");
+		const toggle = within(popover).getByRole("button", { name: "3 files copied from cdn.jsdelivr.net, fonts.gstatic.com into the link, so the page doesn't need those sites." });
+		expect(popover.querySelector("[data-share-library-files]")).toBeTruthy();
+		await userEvent.click(toggle);
+		const list = popover.querySelector(`[id="${toggle.getAttribute("aria-controls")}"]`) as HTMLElement;
+		expect(within(list).getAllByRole("listitem").map((row) => row.textContent)).toEqual([
+			"https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.js",
+			"https://fonts.gstatic.com/s/inter/a.woff2",
+			"and 1 more",
+		]);
+		const skipped = within(popover).getByRole("button", { name: "1 file this page uses wasn't included, so the shared page won't show it." });
+		await userEvent.click(skipped);
+		expect(popover.textContent).toContain("On a site that can't be copied");
+	});
+
 	it("says a page too large to look in was published without its files", async () => {
 		stub(inspection, links, { status: "published", replaced: false, share, pageFiles: { included: 0, skipped: 0, videos: 0, unsupported: false, left: [], unscanned: true } });
 		const popover = await openPopover(cloudFile);

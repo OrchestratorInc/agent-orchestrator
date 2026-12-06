@@ -694,6 +694,7 @@ export function listShareLinks(api: CloudShareApi, baseUrl: string): Promise<Clo
 		privateLinks: Boolean(links.privateLinks),
 		pageEntries: Boolean(links.pageEntries),
 		pageFileBatches: Boolean(links.pageFileBatches),
+		pageLibraries: Boolean(links.pageLibraries),
 	}));
 }
 
@@ -703,6 +704,8 @@ export interface SharePageFeatures {
 	entries: boolean;
 	/** It takes any number of files, in batches, and keeps unchanged ones. */
 	batches: boolean;
+	/** It takes copies of the libraries a page loads from known CDNs, under ~lib/. */
+	libraries: boolean;
 }
 
 /**
@@ -713,10 +716,10 @@ export interface SharePageFeatures {
 export async function sharePageFeatures(api: CloudShareApi, baseUrl: string, signal?: AbortSignal): Promise<SharePageFeatures> {
 	try {
 		const links = await callApi<Partial<CloudShareLinks>>(api, baseUrl, "GET", "/me/artifact-shares", undefined, signal);
-		return { entries: links.pageEntries === true, batches: links.pageFileBatches === true };
+		return { entries: links.pageEntries === true, batches: links.pageFileBatches === true, libraries: links.pageLibraries === true };
 	} catch (error) {
 		if (signal?.aborted) throw error;
-		return { entries: false, batches: false };
+		return { entries: false, batches: false, libraries: false };
 	}
 }
 
@@ -991,6 +994,11 @@ export interface ShareUploadInput extends ShareAccessInput {
 export interface PageFileSnapshot {
 	path: string;
 	snapshot: ShareSnapshot;
+	/**
+	 * For a copy of a library the page loads from a CDN (served under ~lib/),
+	 * the https URL it was downloaded from; the control plane records it.
+	 */
+	sourceUrl?: string;
 }
 
 /** What publishing a page did with the files it uses. */
@@ -1203,7 +1211,7 @@ async function uploadPageFiles(
 			let start: UploadStart;
 			try {
 				start = await callApi<UploadStart>(api, baseUrl, "POST", "/me/artifact-shares/uploads/files",
-					{ uploadToken: pageToken, path: file.path, size: file.snapshot.size, sha256: file.snapshot.sha256 }, uploads.signal);
+					{ uploadToken: pageToken, path: file.path, size: file.snapshot.size, sha256: file.snapshot.sha256, ...(file.sourceUrl ? { sourceUrl: file.sourceUrl } : {}) }, uploads.signal);
 			} catch (error) {
 				if (isMissingRoute(error)) {
 					predates = true;

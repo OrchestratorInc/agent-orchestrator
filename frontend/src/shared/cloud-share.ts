@@ -193,6 +193,12 @@ export interface CloudShareLinks {
 	 * False on a control plane that predates it, which takes 200 in one list.
 	 */
 	pageFileBatches?: boolean;
+	/**
+	 * A link serves copies of the libraries, fonts and images a page loads
+	 * from known CDNs (under ~lib/), which publishing downloads and the page
+	 * is rewritten to use. False on a control plane that predates it.
+	 */
+	pageLibraries?: boolean;
 }
 
 const UNPLAYABLE_VIDEO = /\.(avi|mkv|ogv)$/i;
@@ -283,6 +289,13 @@ export interface CloudSharePageFiles {
 	 * published alone and none of its files were looked for.
 	 */
 	unscanned?: true;
+	/**
+	 * The libraries, fonts and images copied from CDNs into the link, which
+	 * the page now loads from there: their source URLs, at most
+	 * MAX_LISTED_PAGE_FILE_SKIPS of them, how many in all, and from which
+	 * hosts. Absent when none were copied.
+	 */
+	libraries?: { count: number; hosts: string[]; files: string[] };
 }
 
 /** Why a file a shared page uses was not included. */
@@ -319,7 +332,21 @@ export type CloudSharePageFileSkipReason =
 	 * Outside the page's folder, which a control plane too old to serve a
 	 * page at its own path (entryPath) cannot include. Updating it includes it.
 	 */
-	| "cloud_outdated";
+	| "cloud_outdated"
+	/** On the web, at a host that is not a known CDN: the page still loads it from there, which a shared page cannot. */
+	| "library_host"
+	/** From a known CDN, which could not be reached or did not serve it. */
+	| "library_unreachable"
+	/** From a known CDN, over the size a copied file or a page's copies may take. */
+	| "library_too_large"
+	/** From a known CDN, but not a script, stylesheet, font, JSON, wasm or image. */
+	| "library_type"
+	/** From a known CDN, but its bytes did not match the page's integrity attribute. */
+	| "library_integrity"
+	/** From a known CDN, past the most files a page copies. */
+	| "library_limit"
+	/** From a known CDN, on a page in a cloud session: not copied there yet. */
+	| "cloud_session";
 
 /** One file a shared page uses that was left out: the reference as the page writes it, and why. */
 export interface CloudSharePageFileSkip {

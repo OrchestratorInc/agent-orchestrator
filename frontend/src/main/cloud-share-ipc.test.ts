@@ -41,7 +41,7 @@ const HOST_PROXY = "http://127.0.0.1:9/proxy-token";
 /** A remote host's artifact as its daemon serves it: bytes, and the modification time its tag names. */
 type HostArtifact = { body: string; mtimeNs: bigint; tag?: boolean; shortBy?: number; served?: () => void; status?: number; resolvesTo?: string; sendsResolved?: false };
 
-function setup(options: { token?: string | null; finalizeStatus?: number; finalizeCode?: string; shareStatus?: number; shareCode?: string; listStatus?: number; unreachable?: boolean; shares?: unknown[]; listGate?: Promise<void>; hostFiles?: Map<string, HostArtifact>; files?: boolean; refuseVideos?: boolean; cloudFiles?: Map<string, string>; cloudListStatus?: number; cloudListUnreachable?: boolean; sharePredatesFiles?: boolean; sharePageFiles?: unknown; pageEntries?: boolean; pageFileBatches?: boolean; keeps?: string[] } = {}) {
+function setup(options: { token?: string | null; finalizeStatus?: number; finalizeCode?: string; shareStatus?: number; shareCode?: string; listStatus?: number; unreachable?: boolean; shares?: unknown[]; listGate?: Promise<void>; hostFiles?: Map<string, HostArtifact>; files?: boolean; refuseVideos?: boolean; cloudFiles?: Map<string, string>; cloudListStatus?: number; cloudListUnreachable?: boolean; sharePredatesFiles?: boolean; sharePageFiles?: unknown; pageEntries?: boolean; pageFileBatches?: boolean; keeps?: string[]; pageLibraries?: boolean; libraries?: Record<string, { type: string; body: string }> } = {}) {
 	const handlers = new Map<string, (event: unknown, ...args: unknown[]) => unknown>();
 	const requests: string[] = [];
 	const bodies = new Map<string, unknown>();
@@ -53,7 +53,14 @@ function setup(options: { token?: string | null; finalizeStatus?: number; finali
 	const sender = { id: 7, isDestroyed: () => false, send: vi.fn((channel: string, value: unknown) => channel === CLOUD_SHARE_PROGRESS_CHANNEL && sent.push(value)) };
 	const hostFiles = options.hostFiles ?? new Map<string, HostArtifact>();
 	const hostRequests: string[] = [];
+	// The CDNs a page's libraries are downloaded from.
+	const libraryRequests: string[] = [];
 	registerCloudShareIpc({
+		fetchLibrary: vi.fn(async (url: string) => {
+			libraryRequests.push(url);
+			const served = options.libraries?.[url];
+			return served ? new Response(served.body, { headers: { "content-type": served.type } }) : new Response("", { status: 404 });
+		}),
 		ipcMain: { handle: vi.fn((channel: string, handler: (event: unknown, ...args: unknown[]) => unknown) => handlers.set(channel, handler)) },
 		daemonDataDir: () => dataDir,
 		snapshotDir: () => path.join(dataDir, "snapshots"),
@@ -96,7 +103,7 @@ function setup(options: { token?: string | null; finalizeStatus?: number; finali
 				// A list read the test holds back: it answers with the links as they were when requested.
 				const shares = options.shares ?? [];
 				if (options.listGate) await options.listGate;
-				return json({ shares, limit: 3, used: 1, ...(options.pageEntries ? { pageEntries: true } : {}), ...(options.pageFileBatches ? { pageFileBatches: true } : {}) });
+				return json({ shares, limit: 3, used: 1, ...(options.pageEntries ? { pageEntries: true } : {}), ...(options.pageFileBatches ? { pageFileBatches: true } : {}), ...(options.pageLibraries ? { pageLibraries: true } : {}) });
 			}
 			// A control plane that does not serve videos yet (its CDN is off) refuses them.
 			const video = (name: string) => options.refuseVideos && /\.(mp4|webm)$/.test(name);
@@ -179,7 +186,7 @@ function setup(options: { token?: string | null; finalizeStatus?: number; finali
 		return invoke("cloudShare:publish", { ...target, fingerprint });
 	};
 	const hostFile = { source: "host", hostId: HOST_ID, baseUrl: "https://cp.test", sessionId: "sess-1", path: "docs/deck.html", projectId: "proj-9", artifactId: "art-7" };
-	return { invoke, publish, file, cloudFile, hostFile, hostFiles, hostRequests, requests, bodies, posted, records, sent, handlers, sender, authorizations };
+	return { invoke, publish, file, cloudFile, hostFile, hostFiles, hostRequests, libraryRequests, requests, bodies, posted, records, sent, handlers, sender, authorizations };
 }
 
 async function snapshots(): Promise<string[]> {
@@ -463,6 +470,23 @@ describe("cloudShare IPC", () => {
 			expect(requests.filter((request) => request.includes("/artifact-files/"))).toEqual([`GET /api/cloud/v1/artifact-files/acc-tok/site/index.html`]);
 		});
 
+		it("does not copy what it loads from CDNs yet, and says so", async () => {
+			const html = `<script src="${"https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js"}"></script><script src="https://evil.example/x.js"></script><img src="img/a.png">`;
+			const { invoke, libraryRequests } = setup({
+				cloudFiles: new Map([[PAGE, html], ["site/img/a.png", "png-a"]]),
+				pageLibraries: true,
+				sharePageFiles: { included: 1, refusedVideos: [], tooLargeVideos: [], missing: [] },
+			});
+			await expect(invoke("cloudShare:publish", { ...page, fingerprint: sha(html) })).resolves.toMatchObject({
+				status: "published",
+				pageFiles: { included: 1, skipped: 2, left: [
+					{ reference: "https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js", reason: "cloud_session" },
+					{ reference: "https://evil.example/x.js", reason: "library_host" },
+				] },
+			});
+			expect(libraryRequests).toEqual([]);
+		});
+
 		it("includes a file beside the page's folder, serving the page at its own path, once the control plane can", async () => {
 			const { invoke, bodies } = setup({ cloudFiles: session(), pageEntries: true, sharePageFiles: { included: 3, refusedVideos: [], tooLargeVideos: [], missing: [] } });
 			await expect(invoke("cloudShare:publish", page)).resolves.toMatchObject({
@@ -614,10 +638,15 @@ describe("cloudShare IPC", () => {
 		const { publish, requests, bodies, sent, records } = setup({ files: true, refuseVideos: true });
 		const result = await publish();
 		// The video is refused by a control plane that serves none yet; the page goes without it.
-		expect(result).toMatchObject({ status: "published", pageFiles: { included: 2, skipped: 2, videos: 1, unsupported: false } });
+		expect(result).toMatchObject({ status: "published", pageFiles: { included: 2, skipped: 3, videos: 1, unsupported: false } });
 		// Each is named as the page writes it, with why.
-		// ../clip.mp4 is beside the page's folder, which this control plane cannot serve the page beside.
-		expect(result).toMatchObject({ pageFiles: { left: [{ reference: "../clip.mp4", reason: "cloud_outdated" }, { reference: "clip.webm", reason: "video" }] } });
+		// ../clip.mp4 is beside the page's folder, which this control plane cannot serve the page beside;
+		// cdn.test is not a CDN whose files are copied, so the shared page cannot load it.
+		expect(result).toMatchObject({ pageFiles: { left: [
+			{ reference: "../clip.mp4", reason: "cloud_outdated" },
+			{ reference: "https://cdn.test/x.png", reason: "library_host" },
+			{ reference: "clip.webm", reason: "video" },
+		] } });
 		const starts = requests.filter((request) => request.endsWith("/uploads/files"));
 		expect(starts).toHaveLength(3);
 		// Recorded as missing, so the control plane taking videos later offers a republish.
@@ -657,6 +686,74 @@ describe("cloudShare IPC", () => {
 		expect(bodies.get("/api/cloud/v1/me/artifact-shares/finalize")).not.toHaveProperty("entryPath");
 		// Nothing beside the folder, so the control plane is not asked whether it can serve one.
 		expect(requests.filter((request) => request.endsWith("/me/artifact-shares"))).toEqual([]);
+	});
+
+	describe("a page that loads libraries from CDNs", () => {
+		const FONTS = "https://fonts.googleapis.com/css2?family=Inter";
+		const FONT = "https://fonts.gstatic.com/s/inter/v13/a.woff2";
+		const CHART = "https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js";
+		const HTML = `<link rel="stylesheet" href="${FONTS}"><script src="${CHART}"></script><img src="a.png">`;
+		const libraries = {
+			[FONTS]: { type: "text/css", body: `@font-face { src: url(${FONT}) }` },
+			[FONT]: { type: "font/woff2", body: "wOF2" },
+			[CHART]: { type: "text/javascript", body: "window.Chart = 1;" },
+		};
+		const sha = (body: string) => createHash("sha256").update(body).digest("hex");
+		const writePage = async () => {
+			const docs = path.join(dataDir, "artifacts", "sess-1", "docs");
+			await fs.writeFile(path.join(docs, "a.png"), "png");
+			await fs.writeFile(path.join(docs, "report.html"), HTML);
+		};
+
+		it("copies them into its link and uploads the page rewritten to load the copies, once the control plane can", async () => {
+			await writePage();
+			const { publish, invoke, file, posted, bodies, sent } = setup({ files: true, pageLibraries: true, libraries });
+			const result = await publish();
+			expect(result).toMatchObject({
+				status: "published",
+				pageFiles: { included: 4, skipped: 0, libraries: { count: 3, hosts: ["cdn.jsdelivr.net", "fonts.googleapis.com", "fonts.gstatic.com"], files: expect.arrayContaining([CHART, FONT]) } },
+			});
+			// Each copy names the URL it came from; the page's own file names none.
+			const starts = posted.get("/api/cloud/v1/me/artifact-shares/uploads/files") as Array<{ path: string; sourceUrl?: string }>;
+			expect(starts.map(({ path: at, sourceUrl }) => [at, sourceUrl])).toEqual(expect.arrayContaining([
+				["a.png", undefined],
+				["~lib/cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js", CHART],
+				["~lib/fonts.gstatic.com/s/inter/v13/a.woff2", FONT],
+				[expect.stringMatching(/^~lib\/fonts\.googleapis\.com\/css2~[0-9a-f]{8}\.css$/), FONTS],
+			]));
+			// The page uploaded loads the copies: it is not the file's own bytes.
+			const page = bodies.get("/api/cloud/v1/me/artifact-shares/uploads") as { size: number; sha256: string };
+			expect(page.sha256).not.toBe(sha(HTML));
+			expect(page.size).toBe(Buffer.byteLength(HTML.replace(FONTS, "./~lib/fonts.googleapis.com/css2~00000000.css").replace(CHART, "./~lib/cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js")));
+			// Yet the record is the file's own version, so the page does not read as changed.
+			const inspection = (await invoke("cloudShare:inspect", file)) as { fingerprint: string; publishedFingerprint?: string };
+			expect(inspection.publishedFingerprint).toBe(inspection.fingerprint);
+			const last = sent.at(-1) as { sentBytes: number; totalBytes: number };
+			expect(last.sentBytes).toBe(last.totalBytes);
+			expect(await snapshots()).toEqual([]);
+		});
+
+		it("copies nothing for a control plane that takes no copies, and says what it left out", async () => {
+			await writePage();
+			const { publish, libraryRequests } = setup({ files: true, libraries });
+			const result = await publish();
+			expect(result).toMatchObject({ status: "published", pageFiles: { included: 1, skipped: 2, left: [
+				{ reference: CHART, reason: "cloud_outdated" },
+				{ reference: FONTS, reason: "cloud_outdated" },
+			] } });
+			expect((result as { pageFiles: object }).pageFiles).not.toHaveProperty("libraries");
+			expect(libraryRequests).toEqual([]);
+			expect(await snapshots()).toEqual([]);
+		});
+
+		it("publishes the page without what cannot be downloaded, and says so", async () => {
+			await writePage();
+			const { publish } = setup({ files: true, pageLibraries: true, libraries: { [CHART]: libraries[CHART] } });
+			await expect(publish()).resolves.toMatchObject({ status: "published", pageFiles: {
+				included: 2, skipped: 1, left: [{ reference: FONTS, reason: "library_unreachable" }], libraries: { count: 1, files: [CHART] },
+			} });
+			expect(await snapshots()).toEqual([]);
+		});
 	});
 
 	it("keeps an update's unchanged files at its link and attaches the rest in batches, once the control plane can", async () => {
@@ -1131,8 +1228,8 @@ describe("cloudShare IPC for a remote host's file", () => {
 			refuseVideos: true,
 			hostFiles: hostPage(html, { "img/a.png": { body: "png-a" }, "img/b.png": { body: "png-bb" }, "clip.webm": { body: "video" } }),
 		});
-		// The missing images, in the page's folder and beside it, are left out; the video is refused by a control plane that serves none yet.
-		await expect(publish(hostFile)).resolves.toMatchObject({ status: "published", pageFiles: { included: 2, skipped: 3, videos: 1, unsupported: false } });
+		// The missing images, in the page's folder and beside it, are left out, and another site's; the video is refused by a control plane that serves none yet.
+		await expect(publish(hostFile)).resolves.toMatchObject({ status: "published", pageFiles: { included: 2, skipped: 4, videos: 1, unsupported: false } });
 		expect(bodies.get("/api/cloud/v1/me/artifact-shares/finalize")).toMatchObject({ files: [{ fileToken: "ft:img/a.png" }, { fileToken: "ft:img/b.png" }] });
 		expect(requests.filter((request) => request.endsWith("/uploads/files"))).toHaveLength(3);
 		// Each file is asked for once by its path on the host, one beside the page's folder too.
@@ -1143,6 +1240,24 @@ describe("cloudShare IPC for a remote host's file", () => {
 		// Progress ends at the page's and its files' bytes, downloaded and sent.
 		const total = (html.length + 5 + 6 + 5) * 2;
 		expect(sent.at(-1)).toEqual({ sessionId: "sess-1", path: "docs/deck.html", sentBytes: total, totalBytes: total });
+		expect(await snapshots()).toEqual([]);
+	});
+
+	it("copies the libraries a host's page loads from CDNs into its link, as a local page's", async () => {
+		const html = `<script src="https://unpkg.com/a@1/a.js"></script><img src="img/a.png">`;
+		const { publish, hostFile, posted, sent } = setup({
+			files: true,
+			pageLibraries: true,
+			libraries: { "https://unpkg.com/a@1/a.js": { type: "text/javascript", body: "a" } },
+			hostFiles: hostPage(html, { "img/a.png": { body: "png-a" } }),
+		});
+		await expect(publish(hostFile)).resolves.toMatchObject({ status: "published", pageFiles: { included: 2, skipped: 0, libraries: { count: 1, hosts: ["unpkg.com"] } } });
+		const starts = posted.get("/api/cloud/v1/me/artifact-shares/uploads/files") as Array<{ path: string; sourceUrl?: string }>;
+		expect(starts.map(({ path: at, sourceUrl }) => [at, sourceUrl])).toEqual([["img/a.png", undefined], ["~lib/unpkg.com/a@1/a.js", "https://unpkg.com/a@1/a.js"]]);
+		const page = (posted.get("/api/cloud/v1/me/artifact-shares/uploads") as Array<{ size: number }>)[0];
+		expect(page.size).toBe(Buffer.byteLength(html.replace("https://unpkg.com/", "./~lib/unpkg.com/")));
+		const last = sent.at(-1) as { sentBytes: number; totalBytes: number };
+		expect(last.sentBytes).toBe(last.totalBytes);
 		expect(await snapshots()).toEqual([]);
 	});
 
