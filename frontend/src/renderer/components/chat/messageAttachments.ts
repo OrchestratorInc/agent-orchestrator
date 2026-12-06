@@ -1,3 +1,5 @@
+import { fileMediaKind } from "../../lib/file-media";
+
 // These are AO-owned prompt suffixes, not general markdown. Chat and spawn used
 // slightly different wording, and older conversations used "Attached images";
 // accepting every shipped form lets the transcript improve without rewriting
@@ -25,8 +27,118 @@ export function stagedAttachmentParts(text: string): { body: string; attachments
 	return { body: text.slice(0, match.index), attachments };
 }
 
+/**
+ * Tell the agent to open the attached files. Mirrors the wording spawn uses for a task
+ * brief, so the same instruction reaches the agent whether a file was attached at
+ * spawn or mid-conversation.
+ */
+export function withAttachmentReferences(text: string, paths: string[]): string {
+	if (paths.length === 0) return text;
+	const lead = text.trim() === "" ? "" : `${text}\n\n`;
+	return `${lead}Attached files (read these files in the workspace):\n${paths.map((path) => `- ${path}`).join("\n")}`;
+}
+
+// The extension the daemon gives a file sent with a new task, by MIME type
+// (extensionForMimeType in the session controller): its preferred ones, then a
+// common one from Go's table, then ".<subtype>". Go's table comes partly from the
+// OS, so only types whose answer is the same everywhere are listed; any other
+// file's tile takes the daemon's name once its message lands.
+const SPAWN_ATTACHMENT_EXTENSIONS: Record<string, string> = {
+	"image/jpeg": ".jpg",
+	"image/jpg": ".jpg",
+	"text/plain": ".txt",
+	"video/quicktime": ".mov",
+	"video/mp4": ".mp4",
+	"image/png": ".png",
+	"image/gif": ".gif",
+	"image/webp": ".webp",
+	"image/svg+xml": ".svg",
+	"image/bmp": ".bmp",
+	"image/heic": ".heic",
+	"application/pdf": ".pdf",
+	"application/json": ".json",
+	"application/zip": ".zip",
+	"text/csv": ".csv",
+	"text/markdown": ".md",
+	"text/x-markdown": ".md",
+	"text/html": ".html",
+	"text/css": ".css",
+	"text/javascript": ".js",
+	"application/javascript": ".js",
+	"application/xml": ".xml",
+	"text/xml": ".xml",
+	"application/gzip": ".gz",
+	"application/x-gzip": ".gz",
+	"application/x-tar": ".tar",
+};
+
+function spawnAttachmentExtension(mimeType: string): string {
+	const type = mimeType.trim().toLowerCase();
+	const known = SPAWN_ATTACHMENT_EXTENSIONS[type];
+	if (known) return known;
+	const subtype = type.split("/")[1]?.split("+")[0];
+	return subtype ? `.${subtype}` : ".bin";
+}
+
+/**
+ * The workspace paths the daemon gives files sent with a new task, in order:
+ * .ao/attachments/attachment-1.png, attachment-2.pdf… A new chat's first
+ * message lists them before the session exists, so its tiles show at once.
+ */
+export function spawnAttachmentPaths(mimeTypes: readonly string[]): string[] {
+	return mimeTypes.map((mimeType, index) => `.ao/attachments/attachment-${index + 1}${spawnAttachmentExtension(mimeType)}`);
+}
+
+/** A new task's brief as the daemon records it, with the files sent along listed under it. */
+export function withSpawnAttachmentReferences(text: string, paths: readonly string[]): string {
+	if (paths.length === 0) return text;
+	const lead = text.trim() === "" ? text : `${text}\n\n`;
+	return `${lead}Attached files (read these files in the workspace for context):${paths.map((path) => `\n- ${path}`).join("")}`;
+}
+
 export function attachmentName(path: string): string {
 	return path.slice(path.lastIndexOf("/") + 1);
+}
+
+/** A file's type as its name gives it, for a chip whose name may truncate. */
+export function attachmentTypeLabel(name: string): string | undefined {
+	return /\.([A-Za-z0-9]{1,8})$/.exec(name)?.[1]?.toUpperCase();
+}
+
+export function formatAttachmentSize(bytes: number): string {
+	if (bytes < 1024) return `${bytes} B`;
+	if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+	return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/**
+ * One size for anything attached to a sent message, so a mixed row lines up: the
+ * height of an image tile and the width of the widest one. Text on top, a pill below.
+ */
+export const ATTACHMENT_TILE_CLASS = "relative flex h-16 w-32 min-w-0 select-none flex-col justify-between overflow-hidden break-all rounded-md border border-border bg-interactive-hover p-2 text-left text-caption leading-tight text-muted-foreground";
+
+/** A tile's type tag: a tiny control, so slightly rounded rather than a pill (DESIGN.md radius). */
+export const ATTACHMENT_TILE_PILL_CLASS = "inline-flex h-4 shrink-0 items-center rounded-xs border border-border px-1.5 text-micro whitespace-nowrap";
+
+/**
+ * An opaque fill for whatever covers a tile. `bg-background` is clear in a
+ * translucent window, which let the name card show through a text preview, so
+ * this uses the solid copy of the canvas; an opaque window resolves to the same color.
+ */
+export const ATTACHMENT_TILE_SOLID_FILL_CLASS = "bg-[var(--solid-bg-primary,var(--color-bg-primary))]";
+
+/** The type pill laid over a preview: solid, so it reads on any frame. */
+export const ATTACHMENT_TILE_OVERLAY_PILL_CLASS = `pointer-events-none absolute bottom-1.5 left-1.5 text-foreground ${ATTACHMENT_TILE_SOLID_FILL_CLASS}`;
+
+export type AttachmentPreviewKind = "video" | "pdf" | "text";
+
+const TEXT_PREVIEW_PATH = /\.(?:txt|md|mdx|json|jsonl|yaml|yml|toml|ini|conf|log|xml|css|js|jsx|ts|tsx|sql|sh|py|go|rs|diff|patch|csv|tsv)$/i;
+
+/** How a file tile can preview this path, if it can. HTML keeps its name card: rendering it needs an isolated origin. */
+export function attachmentPreviewKind(path: string): AttachmentPreviewKind | undefined {
+	const media = fileMediaKind(path);
+	if (media === "video" || media === "pdf") return media;
+	return TEXT_PREVIEW_PATH.test(path) ? "text" : undefined;
 }
 
 export function attachmentURL(apiBaseUrl: string, sessionId: string, path: string): string {
@@ -99,13 +211,10 @@ export function proseBesideImages(text: string, attached: string[]): string {
 	return onlyImages ? "" : text;
 }
 
-/** Plain-text form for one-line surfaces: attached inline images read as `[Image N]`. */
-export function labelInlineImages(text: string, label: (index: number) => string = (index) => `Image ${index}`): string {
-	const { body, attachments } = stagedAttachmentParts(text);
-	const images = attachments.filter((path) => IMAGE_ATTACHMENT_PATH.test(path));
-	if (images.length === 0) return text;
-	const labelled = splitInlineImagePaths(body, (path) => images.includes(path))
+/** A message body for one-line surfaces: its inline images, numbered in `images` order, read as `[Image N]`. */
+export function labelInlineImages(body: string, images: string[], label: (index: number) => string = (index) => `Image ${index}`): string {
+	if (images.length === 0) return body;
+	return splitInlineImagePaths(body, (path) => images.includes(path))
 		.map((segment) => segment.path === undefined ? segment.text : `[${label(images.indexOf(segment.path) + 1)}]`)
 		.join("");
-	return labelled + text.slice(body.length);
 }

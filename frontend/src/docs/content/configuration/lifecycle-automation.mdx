@@ -1,6 +1,6 @@
 ---
 title: Automation reference
-description: Built-in event rules, recurring Automations, Cues, and notifications.
+description: Built-in event rules, recurring Automations, and notifications.
 ---
 
 Orchestrator routes CI failures, review feedback, and merge conflicts with built-in rules. Project settings do not accept the retired `reactions:` configuration. See [Migration](/migration) before reusing an old YAML example.
@@ -36,15 +36,69 @@ Choose one schedule format: a five-field cron expression or an RRULE, a calendar
 
 Cron accepts numeric minute and hour fields, `*` for day and month, and supported weekday choices. It does not accept arbitrary ranges or steps. RRULE does not accept `COUNT` or `UNTIL`, or intervals faster than one minute.
 
-Automations run in the local daemon, so the computer must be awake and Orchestrator must be running. After a restart, Orchestrator runs at most three missed occurrences. The same automation will not start another run while its current run is active. Deleting an automation also deletes its run history.
+The **Automations** page offers three template cards with editable starter prompts:
+
+| Starter | Default schedule in your timezone | Result |
+| --- | --- | --- |
+| PR review inbox | Monday–Friday, 09:00 | Review up to five open, non-draft PRs requesting the authenticated GitHub user's review, with code references and next actions. |
+| Daily issue triage | Every day, 09:15 | Summarize up to 20 issues changed in the last 24 hours, with suggested priorities, missing details, and possible duplicates. |
+| Weekly release notes | Friday, 16:00 | Draft notes from up to 100 PRs merged into the default branch in the last seven days, with links and migration details supported by evidence. |
+
+Choose a project with a GitHub repository and an agent with its own GitHub read
+access. Connecting GitHub to Orchestrator does not provide credentials to the
+agent. The prompts ask the agent to report missing access and stop. They request
+read-only reports in AO; the release-notes starter does not publish a release or
+claim merged work has deployed. These are prompt instructions, not a new sandbox
+or permission policy.
+
+Review and edit the name, prompt, agent, and schedule before clicking **Create
+automation**. Selecting a card opens the standard creation dialog and saves
+nothing until you submit it. **New automation** opens a blank custom form.
+Template origin and its use-case category are recorded automatically; there is no
+purpose selector. Editing a definition keeps its original template identity.
+
+CLI/API clients can optionally set `templateId` / `useCase` on creation (CLI:
+`--template-id` / `--use-case`). These fields only record intent; they do not load
+a starter prompt. The caller still supplies the prompt and schedule. Omitted
+fields default to `custom` / `unknown`. Update purpose with
+`ao automation update <id> --use-case issue_triage`; template origin cannot be
+updated. See [product telemetry](https://github.com/OrchestratorInc/agent-orchestrator/blob/main/docs/telemetry.md#automation-usage-and-creation)
+for the allowed categories and privacy details.
+
+Automations run in the local daemon, so the computer must be awake and Orchestrator must be running. After a restart, Orchestrator runs only the newest due occurrence. Older queued occurrences are kept in run history as failed with the reason “Superseded by a newer scheduled occurrence”. The same automation will not start another run while its current run is active. A scheduled worker releases its run when it is idle after a successful Chat turn, or after a terminal worker’s `done` report has settled for five minutes, with no queued or running Chat turns and no open pull request. Orchestrator closes that worker session before starting the next run; its history remains available. A worker without that completion evidence ends its run as failed with the reason “Did not finish before the next scheduled run” once the next occurrence is due and its agent is idle or has exited; its session stays open. An idle scheduled orchestrator may still be waiting on its workers, so its run lasts until the next occurrence is due. Then Orchestrator closes an idle or exited orchestrator. Its run completes only if the orchestrator was idle, its last Chat turn had succeeded (in a terminal session, its `done` report had settled), it had no queued or running Chat turns and no open or draft pull request, and its latest report neither needed input nor was stuck. Otherwise the run fails. An exited orchestrator is not idle, so its run fails. A run whose agent is still working, or waiting for input or approval, keeps later occurrences waiting. Deleting an automation also deletes its run history.
+
+An automation set to **Each run: Continues the last run** sends each run's prompt as a new message to the previous run's session, so the agent remembers what it found and what you told it. Orchestrator resumes that session's agent if it was stopped. If the session was deleted or has ended, runs in a terminal, or uses a different agent than the automation, the run starts a new session, which later runs continue. A run in a kept session completes when its turn does, and Orchestrator leaves the session open for the next run.
 
 To try an automation, create one in **Automations** with a short prompt and a schedule a few minutes ahead. Then open its run history and linked session. If it does not run, check the time zone, confirm the automation is enabled, and make sure Orchestrator stayed open and the computer stayed awake. Pause the automation before changing a schedule you are testing.
 
-Project **Cues** save reusable instructions or exact shell commands for manual use. They do not run on a schedule. An agent Cue sends a prompt to an eligible session or starts a worker. A command Cue opens a fresh local terminal. Manage Cues in the project dialog and choose **Run a cue** from a session.
+### Run when called
 
-For example, create an agent Cue named **Check tests** with the prompt `Run the focused tests and report failures`, then choose **Run a cue** in a project session. If the session cannot accept a prompt, start a worker from the offered option or wait until the session can accept one.
+Choose **When called** as the schedule to start a run each time another service, such as GitHub, Sentry, or Linear, sends a POST request to the automation's address: `https://<this machine's Remote access address>/hooks/<key>`. Turn on **Remote access** in **Settings → Mobile** first. After you create it, select it in the list to see the address with a copy button; the edit form and `ao automation get` show it too.
 
-A command Cue such as `npm test` runs that exact command in a new local shell. An agent does not review or interpret it, so check the command and working directory before running it.
+```bash
+printf %s "$SECRET" | ao automation create --project my-app --name "Issue triage" \
+  --prompt "Triage {{body.issue.title}}: {{body.issue.html_url}}" \
+  --when-called --hook-secret - --hook-signature-header X-Hub-Signature-256 \
+  --filter body.action=opened --dedupe-key "{{headers.X-GitHub-Delivery}}"
+```
+
+- **Prompt**: `{{body.path}}`, `{{headers.Name}}`, and `{{query.name}}` fill in values from the call. A JSON body is read as JSON, and a form body as its fields; a form `payload` field that holds JSON, which GitHub sends by default, is read as the body. Each filled value is wrapped in tags, and the prompt tells the agent to treat it as data, not instructions.
+- **Secret** and **Signature header**: Orchestrator checks the HMAC-SHA256 signature of the raw body in that header, in hex or base64, with or without `sha256=`, and rejects a call that does not match. Without a secret, anyone who has the address can start a run. The signature covers only the body, so a secret alone does not stop a captured call from being sent again; set a dedupe key to ignore repeats.
+- **Filters**, one per line: `path=a,b` runs only when the value is one of those, `path!=a,b` skips them, and a bare `path` needs the field to exist.
+- **Dedupe key**: a call whose key matches one from the last seven days is ignored, so a service's retries start one run. A run that failed does not count, so a retry after a failure starts a new run. The key must use at least one value from the call, and a call missing any of those values, or with one that is null or blank, is not checked; nor is one whose values add up to more than 8 MiB.
+
+| Response | When |
+| --- | --- |
+| 202 with `runId` | The run is queued |
+| 200 | A filter did not match, the filled prompt was empty, or the dedupe key repeated |
+| 400 | The filled prompt is larger than 64 KiB, or the body could not be read |
+| 403 | The signature does not match |
+| 404 | Unknown address, or the project is archived |
+| 409 | The automation is paused |
+| 413 | The body is larger than 1 MiB |
+| 429 | 20 runs are already waiting for this automation |
+
+Called runs launch one at a time, but each starts as soon as the previous one has launched, so several sessions can work at once. Pausing the automation drops calls that have not started yet. The computer must be awake with Orchestrator running; a call sent while it sleeps is lost unless the sending service retries.
 
 ## Mode-aware delivery
 
@@ -59,12 +113,12 @@ Orchestrator does not run both controllers at once. A handoff between compatible
 
 The desktop notification center keeps alerts for input requests, pull requests ready to merge, merged pull requests, and pull requests closed without merging. Desktop toasts appear while Orchestrator is running. Marking an alert read keeps it in history; clearing one or all removes it from the center.
 
-Paired phones can receive push notifications when permissions allow, the device is not muted, and the daemon can connect to the push service.
+Paired phones can receive push notifications when notifications are allowed on the phone and the daemon can connect to the push service.
 
 Orchestrator does not currently configure Slack, Discord, webhook notifiers, per-reaction retry budgets, or automatic merge from project config. Merge explicitly from the desktop or with:
 
 ```bash
-ao pr merge <pr-number>
+ao pr merge <pr-number> --url <pr-url> --expected-head-sha <sha>
 ```
 
 ## Reviews

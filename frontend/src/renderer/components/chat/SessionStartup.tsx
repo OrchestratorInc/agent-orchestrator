@@ -1,95 +1,128 @@
-import { Check, Circle, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { cn } from "../../lib/utils";
 import type { SessionProvisionStep } from "../../types/workspace";
 import { Button } from "../ui/button";
-import { ResponseSpinner } from "./ChatTimelineItems";
-import { BranchNamingLabel } from "../BranchNamingLabel";
 
 type StepStatus = SessionProvisionStep["status"] | "failed";
 
+function stepLabel(step: SessionProvisionStep, status: StepStatus, agentName: string, t: TFunction): string {
+	if (step.id === "agent") return t("chat.startup.step.agent", { agent: agentName });
+	if (step.id === "worktree" && status === "done") return t("chat.startup.step.worktreeDone");
+	return t(`chat.startup.step.${step.id}`);
+}
+
 /**
- * The checklist a starting Chat session shows under its opening brief. The
- * shared LiveResponseStatus header stays mounted while this checklist collapses
- * on handoff. A failed start keeps its failed step and Retry.
+ * The single-line label shown in LiveResponseStatus while a session starts.
+ * Shows the active step directly so startup reads as one calm morphing line,
+ * falling back to the generic label once steps finish or before one starts.
+ */
+export function startupStatusLabel(
+	startup: { failed: boolean; steps: readonly SessionProvisionStep[]; agentName: string; label?: string },
+	t: TFunction,
+): string {
+	if (startup.failed) return startup.label ?? t("chat.startup.failed");
+	if (startup.label) return startup.label;
+	const active = startup.steps.find((step) => step.status === "running");
+	if (active) return stepLabel(active, "running", startup.agentName, t);
+	return t("chat.startup.running");
+}
+
+/** Whether a failed session start error was caused by an unresolved repository default branch. */
+export function isDefaultBranchUnresolvedError(error: string | undefined): boolean {
+	if (!error) return false;
+	return error.includes("DEFAULT_BRANCH_UNRESOLVED") || error.toLowerCase().includes("default branch is unresolved");
+}
+
+/**
+ * The quiet step list and failure details shown under LiveResponseStatus:
+ * revealed on click while starting, and shown immediately if startup fails.
  */
 export function SessionStartup({
 	failed,
 	steps,
 	error,
+	errorDetail,
 	agentName,
-	branch,
-	namingBranch,
 	onRetry,
+	onOpenProjectSettings,
 	retrying,
 	retryError,
+	retryLabel,
 }: {
 	failed: boolean;
 	steps: readonly SessionProvisionStep[];
 	error?: string;
+	/** What the failed step printed (git's output for a failed checkout), shown as is under the error. */
+	errorDetail?: string;
 	agentName: string;
 	branch?: string;
 	namingBranch?: boolean;
 	onRetry?: () => void;
+	onOpenProjectSettings?: () => void;
 	retrying?: boolean;
 	retryError?: string;
+	retryLabel?: string;
 }) {
 	const { t } = useTranslation();
-	const now = useNowWhile(!failed && steps.some((step) => step.status === "running"));
+	const defaultBranchUnresolved = isDefaultBranchUnresolvedError(error);
 	return (
 		<section aria-label={t("chat.startup.label")} data-testid="session-startup" data-failed={failed || undefined}>
-			<ol aria-label={t("chat.startup.steps")} className="mt-1 flex flex-col">
-				{steps.map((step) => {
-					// The daemon leaves the stage it stopped in "running"; the failed
-					// session is what makes that stage the one that failed.
-					const status: StepStatus = failed && step.status === "running" ? "failed" : step.status;
-					const elapsed = status === "failed" ? undefined : stepElapsedMs(step, now);
-					const detail = step.id === "worktree" ? branch : undefined;
-					return (
-						<li
-							key={step.id}
-							data-step={step.id}
-							data-status={status}
-							className="flex min-h-7 items-center gap-1.5 text-xs"
-						>
-							<StepIcon status={status} />
-							<span className="sr-only">{t(`chat.startup.status.${status}`)}:</span>
-							<span
-								className={cn(
-									"shrink-0",
-									status === "pending" && "text-passive",
-									status === "running" && "text-foreground",
-									status === "done" && "text-muted-foreground",
-									status === "failed" && "text-destructive",
-								)}
+			{steps.length > 0 ? (
+				<ol aria-label={t("chat.startup.steps")} className="mt-0.5 flex flex-col gap-0.5 pl-5">
+					{steps.map((step) => {
+						// The daemon leaves the stage it stopped in "running"; the failed
+						// session is what makes that stage the one that failed.
+						const status: StepStatus = failed && step.status === "running" ? "failed" : step.status;
+						const label = stepLabel(step, status, agentName, t);
+						return (
+							<li
+								key={step.id}
+								data-step={step.id}
+								data-status={status}
+								className="flex min-h-5 items-center text-xs"
 							>
-								{step.id === "agent"
-									? t("chat.startup.step.agent", { agent: agentName })
-									: t(`chat.startup.step.${step.id}`)}
-							</span>
-							{step.id === "worktree" && namingBranch ? <BranchNamingLabel /> : detail && status !== "pending" ? (
-								<span className="min-w-0 truncate font-mono text-caption text-passive" title={detail}>
-									{detail}
+								<span className="sr-only">{t(`chat.startup.status.${status}`)}:</span>
+								<span
+									className={cn(
+										"min-w-0 truncate",
+										status === "pending" && "text-passive",
+										status === "running" && "text-foreground",
+										status === "done" && "text-muted-foreground",
+										status === "failed" && "text-destructive",
+									)}
+								>
+									{label}
 								</span>
-							) : null}
-							{elapsed !== undefined ? (
-								<span className="ml-auto shrink-0 pl-2 font-mono text-caption tabular-nums text-passive">
-									{formatStepDuration(elapsed, status === "running")}
-								</span>
-							) : null}
-						</li>
-					);
-				})}
-			</ol>
+							</li>
+						);
+					})}
+				</ol>
+			) : null}
 			{failed ? (
-				<div className="mt-1 flex flex-col items-start gap-2 pl-[18px]">
+				<div className="mt-1.5 flex flex-col items-start gap-2 pl-5">
+					{defaultBranchUnresolved ? (
+						<p className="text-xs leading-snug text-foreground">
+							{t("newTask.branchUnresolved", {
+								defaultValue: "Choose a base branch in project settings, then start again.",
+							})}
+						</p>
+					) : null}
 					{error ? <p className="text-xs leading-snug text-muted-foreground">{error}</p> : null}
-					<p className="text-xs leading-snug text-muted-foreground">{t("chat.startup.saved")}</p>
-					{onRetry ? (
-						<Button type="button" size="sm" variant="outline" onClick={onRetry} disabled={retrying}>
-							{retrying ? t("chat.startup.retrying") : t("chat.startup.retry")}
-						</Button>
+					{errorDetail ? <StartupErrorDetail detail={errorDetail} /> : null}
+					{onRetry || (defaultBranchUnresolved && onOpenProjectSettings) ? (
+						<div className="flex flex-wrap items-center gap-2">
+							{defaultBranchUnresolved && onOpenProjectSettings ? (
+								<Button type="button" size="sm" variant="primary" onClick={onOpenProjectSettings}>
+									{t("shell.projectSettings")}
+								</Button>
+							) : null}
+							{onRetry ? (
+								<Button type="button" size="sm" variant="secondary" onClick={onRetry} disabled={retrying}>
+									{retrying ? t("chat.startup.retrying") : retryLabel ?? t("chat.startup.retry")}
+								</Button>
+							) : null}
+						</div>
 					) : null}
 					{retryError ? <p role="alert" className="text-xs leading-snug text-destructive">{retryError}</p> : null}
 				</div>
@@ -98,44 +131,24 @@ export function SessionStartup({
 	);
 }
 
-function StepIcon({ status }: { status: StepStatus }) {
-	const className = "size-3 shrink-0";
-	switch (status) {
-		case "running":
-			return <ResponseSpinner />;
-		case "done":
-			return <Check aria-hidden="true" className={cn(className, "text-muted-foreground")} />;
-		case "failed":
-			return <X aria-hidden="true" className={cn(className, "text-destructive")} />;
-		case "pending":
-			return <Circle aria-hidden="true" className={cn(className, "text-passive")} />;
-	}
+/**
+ * A failed start's output as printed (git's error and each repository's state
+ * for a failed checkout), which the error above it names: scrollable and
+ * selectable so it can be read and copied.
+ */
+export function StartupErrorDetail({ detail, className }: { detail: string; className?: string }) {
+	return (
+		<pre
+			className={cn(
+				"max-h-48 w-full overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted p-2 text-left font-mono text-xs text-muted-foreground select-text",
+				className,
+			)}
+			data-testid="session-startup-detail"
+		>
+			{detail}
+		</pre>
+	);
 }
 
-function stepElapsedMs(step: SessionProvisionStep, now: number): number | undefined {
-	if (!step.startedAt) return undefined;
-	const start = Date.parse(step.startedAt);
-	const end = step.endedAt ? Date.parse(step.endedAt) : now;
-	if (!Number.isFinite(start) || !Number.isFinite(end)) return undefined;
-	return Math.max(0, end - start);
-}
 
-/** A finished step keeps a tenth of a second; a running one ticks whole seconds. */
-export function formatStepDuration(ms: number, running = false): string {
-	const seconds = ms / 1000;
-	if (seconds < 10 && !running) return `${seconds.toFixed(1)}s`;
-	if (seconds < 60) return `${Math.floor(seconds)}s`;
-	return `${Math.floor(seconds / 60)}m ${Math.floor(seconds % 60)}s`;
-}
 
-/** Ticks once a second while a step runs, so its elapsed label stays live. */
-function useNowWhile(active: boolean): number {
-	const [now, setNow] = useState(() => Date.now());
-	useEffect(() => {
-		if (!active) return;
-		setNow(Date.now());
-		const timer = setInterval(() => setNow(Date.now()), 1000);
-		return () => clearInterval(timer);
-	}, [active]);
-	return now;
-}

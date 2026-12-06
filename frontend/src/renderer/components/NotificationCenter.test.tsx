@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { aoBridge } from "../lib/bridge";
@@ -11,6 +11,8 @@ import {
 } from "../lib/notifications";
 import { useUiStore } from "../stores/ui-store";
 import { NotificationCenter, NotificationRuntime } from "./NotificationCenter";
+import { clearMentionFocus, peekMentionFocus } from "../lib/cloud-mention-open";
+import { peekOpenAside, resetOpenAsides } from "../lib/cloud-asides";
 import { TooltipProvider } from "./ui/tooltip";
 
 const {
@@ -132,6 +134,7 @@ function cloudNotificationsResult(items: CloudCpNotification[]) {
 	return {
 		data: { items, unreadCount: items.filter((item) => item.status === "unread").length },
 		items,
+		unreadCount: items.filter((item) => item.status === "unread").length,
 		isLoading: false,
 		markAllRead: cloudMarkAllReadMock,
 		markRead: cloudMarkReadMock,
@@ -183,6 +186,14 @@ function renderNotificationCenter(
 			</TooltipProvider>
 		</QueryClientProvider>,
 	);
+}
+
+function rowOf(title: string) {
+	return screen.getByText(title).closest<HTMLElement>("[role=listitem]")!;
+}
+
+function swipeRight(element: HTMLElement) {
+	for (const deltaX of [-20, -40, -60]) element.dispatchEvent(new WheelEvent("wheel", { deltaX, deltaMode: WheelEvent.DOM_DELTA_PIXEL }));
 }
 
 async function clickOpen() {
@@ -334,12 +345,12 @@ describe("NotificationCenter", () => {
 		renderNotificationCenter();
 		const trigger = screen.getByRole("button", { name: /unread notifications/ });
 		const bell = trigger.querySelector("svg");
-		const badge = trigger.querySelector("span");
+		const badge = trigger.querySelector("span:not([data-nav-row-highlight])");
 
 		expect(bell?.classList.contains("size-icon-base")).toBe(true);
 		expect(badge?.classList.contains("h-3")).toBe(true);
 		expect(badge?.classList.contains("min-w-3")).toBe(true);
-		expect(badge?.classList.contains("text-[7px]")).toBe(true);
+		expect(badge?.classList.contains("text-glyph-xs")).toBe(true);
 	});
 
 	it("opens once on click without a hover/focus remount and dismisses outside", async () => {
@@ -397,6 +408,27 @@ describe("NotificationCenter", () => {
 		expect(clearAllMock).toHaveBeenCalledTimes(1);
 	});
 
+	it("shows an automation run's notification with the automations icon, colored by how it ended", async () => {
+		const automationRun = (id: string, type: string, title: string): CloudCpNotification => ({
+			id, source: "cloud", orgId: "org-1", projectId: "cproj-1", sessionId: "csess-1", type, title,
+			body: "Open it to see.", status: "unread", createdAt: "2026-07-21T10:30:00Z", updatedAt: "2026-07-21T10:30:00Z",
+		});
+		cloudNotificationsMock.mockReturnValue(cloudNotificationsResult([
+			automationRun("cntf_done", "automation_run_completed", "Nightly debt finished"),
+			automationRun("cntf_failed", "automation_run_failed", "Nightly debt failed"),
+			automationRun("cntf_skipped", "automation_run_skipped", "Nightly debt skipped"),
+		]));
+		renderNotificationCenter();
+		await clickOpen();
+
+		for (const [title, tone] of [["Nightly debt finished", "text-success"], ["Nightly debt failed", "text-error"], ["Nightly debt skipped", "text-warning"]]) {
+			const row = screen.getByLabelText(title).closest("[role='listitem']") as HTMLElement;
+			const icon = row.querySelector(".icon-calendar-clock");
+			expect(icon, title).not.toBeNull();
+			expect(icon!.parentElement).toHaveClass(tone);
+		}
+	});
+
 	it("keeps the row's Open session tooltip off its action buttons", async () => {
 		cloudNotificationsMock.mockReturnValue(cloudNotificationsResult(cloudNotifications));
 		renderNotificationCenter();
@@ -406,7 +438,7 @@ describe("NotificationCenter", () => {
 		expect(localClear.closest("[title='Open session']")).not.toBeNull();
 		expect(localClear).toHaveAttribute("title", "");
 		expect(screen.getByRole("button", { name: "Clear notification: Pull request ready to merge" })).toHaveAttribute("title", "");
-		expect(screen.getByRole("button", { name: "Restore session" })).toHaveAttribute("title", "");
+		expect(screen.getByRole("button", { name: "This session was archived. Restore it?" })).toHaveAttribute("title", "");
 	});
 
 	it("clears one notification without opening its session", async () => {
@@ -462,6 +494,43 @@ describe("NotificationCenter", () => {
 		expect(screen.getByText("Checkout flow needs input")).toBeInTheDocument();
 	});
 
+	it("clears a notification swiped right without opening its session", async () => {
+		renderNotificationCenter();
+		await clickOpen();
+
+		swipeRight(rowOf("Checkout flow needs input"));
+
+		await waitFor(() => expect(clearOneMock).toHaveBeenCalledWith(expect.objectContaining({ id: "ntf_1" })));
+		expect(navigateMock).not.toHaveBeenCalled();
+	});
+
+	it("brings a swiped row back when its clear fails", async () => {
+		clearOneMock.mockRejectedValueOnce(new Error("single clear failed"));
+		renderNotificationCenter();
+		await clickOpen();
+		const row = rowOf("Checkout flow needs input");
+
+		swipeRight(row);
+
+		expect(await screen.findByText("single clear failed")).toBeInTheDocument();
+		await waitFor(() => expect(row.style.height).toBe(""));
+		expect(row.style.opacity).toBe("");
+		expect(row.style.transform).toBe("");
+	});
+
+	it("does not open the session when a row drag ends", async () => {
+		renderNotificationCenter();
+		await clickOpen();
+		const body = screen.getByText("The agent is waiting for your response.");
+
+		fireEvent.pointerDown(body, { pointerId: 1, clientX: 10, clientY: 10 });
+		fireEvent.pointerMove(window, { pointerId: 1, clientX: 40, clientY: 10 });
+		fireEvent.pointerUp(window, { pointerId: 1, clientX: 40, clientY: 10 });
+		fireEvent.click(body);
+
+		expect(navigateMock).not.toHaveBeenCalled();
+	});
+
 	it("keeps the panel contents when clear-all fails", async () => {
 		clearAllMock.mockRejectedValueOnce(new Error("clear failed"));
 		renderNotificationCenter();
@@ -504,6 +573,40 @@ describe("NotificationCenter", () => {
 		expect(markAllMock.mock.calls[1][0]).toHaveLength(2);
 		await waitFor(() => expect(screen.queryByText("network down")).not.toBeInTheDocument());
 		expect(screen.getByText("Checkout flow needs input").className).toContain("font-medium");
+	});
+
+	it("does not acknowledge later unread pages exposed by a read-state refresh", async () => {
+		const rows = Array.from({ length: 250 }, (_, index) => ({
+			...allNotifications[1], id: `page-row-${index}`, title: `Page row ${index}`,
+		}));
+		const acknowledged = new Set<string>();
+		markAllMock.mockImplementation(async (ids: string[]) => {
+			for (const id of ids) acknowledged.add(id);
+			return ids.length;
+		});
+		notificationQueryMock.mockImplementation((status: NotificationListStatus) => {
+			const updated = rows.map((row) => acknowledged.has(row.id) ? { ...row, status: "read" as const } : row);
+			const matching = status === "unread" ? updated.filter((row) => row.status === "unread") : updated;
+			return {
+				...notificationQueryResult(status, { hasNextPage: true }),
+				data: { pageParams: [""], pages: [{
+					notifications: matching.slice(0, 100), nextCursor: "older",
+					unreadCount: 250 - acknowledged.size, unresolvedCount: 250,
+				}] },
+			};
+		});
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const panel = () => <QueryClientProvider client={queryClient}><TooltipProvider><NotificationCenter /></TooltipProvider></QueryClientProvider>;
+		const view = render(panel());
+		await clickOpen();
+		// An HTTP/SSE read refresh replaces unread page one with older unread
+		// rows, while the displayed all-history page still contains rows 0-99.
+		await act(async () => { view.rerender(panel()); });
+		expect(screen.getByText("Page row 99")).toBeInTheDocument();
+		expect(screen.queryByText("Page row 100")).not.toBeInTheDocument();
+		expect(acknowledged.size).toBe(100);
+		expect(markAllMock).toHaveBeenCalledTimes(1);
+		expect(screen.getByRole("button", { name: "150 unread notifications" })).toBeInTheDocument();
 	});
 
 	it("keeps later unread pages highlighted when they load after open", async () => {
@@ -768,6 +871,26 @@ describe("NotificationCenter", () => {
 		expect(screen.queryByText("Checkout flow is ready to merge")).not.toBeInTheDocument();
 	});
 
+	it("marks a browser approval row with its own shield icon in the needs-you colour", async () => {
+		const approval: NotificationDTO = {
+			...allNotifications[1],
+			id: "ntf_apr",
+			type: "browser_approval",
+			title: "Approval needed",
+			body: "Checkout flow wants to pay on shop.example",
+		};
+		notificationQueryMock.mockImplementation((status: NotificationListStatus) => ({
+			...notificationQueryResult(status),
+			data: { pageParams: [""], pages: [{ notifications: [approval], unreadCount: 1, unresolvedCount: 1 }] },
+		}));
+		renderNotificationCenter();
+		await clickOpen();
+
+		const icon = rowOf("Checkout flow wants to pay on shop.example").querySelector(".icon-shield-alert");
+		expect(icon).not.toBeNull();
+		expect(icon?.parentElement).toHaveClass("text-warning");
+	});
+
 	it("opens the session with the keyboard from a focused row", async () => {
 		renderNotificationCenter();
 		await clickOpen();
@@ -792,7 +915,7 @@ describe("NotificationCenter", () => {
 		expect(navigateMock).not.toHaveBeenCalled();
 		expect(restoreSessionMock).not.toHaveBeenCalled();
 
-		await userEvent.click(screen.getByRole("button", { name: "Restore session" }));
+		await userEvent.click(screen.getByRole("button", { name: "This session was archived. Restore it?" }));
 		await waitFor(() => expect(restoreSessionMock).toHaveBeenCalledWith("sess-dead"));
 		expect(navigateMock).toHaveBeenCalledWith({
 			to: "/projects/$projectId/sessions/$sessionId",
@@ -837,7 +960,7 @@ describe("NotificationCenter", () => {
 		renderNotificationCenter();
 		await clickOpen();
 
-		expect(screen.queryByRole("button", { name: "Restore session" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "This session was archived. Restore it?" })).not.toBeInTheDocument();
 
 		await userEvent.click(screen.getByText("The agent session has ended."));
 		expect(restoreSessionMock).not.toHaveBeenCalled();
@@ -860,7 +983,7 @@ describe("NotificationCenter", () => {
 
 		await userEvent.click(screen.getByText("The agent is waiting for your response."));
 		expect(navigateMock).not.toHaveBeenCalled();
-		expect(screen.queryByRole("button", { name: "Restore session" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "This session was archived. Restore it?" })).not.toBeInTheDocument();
 	});
 
 	it("does not treat terminated sessions as live when the workspace query fails", async () => {
@@ -881,7 +1004,7 @@ describe("NotificationCenter", () => {
 		expect(navigateMock).not.toHaveBeenCalled();
 		await userEvent.click(screen.getByText("The agent session has ended."));
 		expect(navigateMock).not.toHaveBeenCalled();
-		expect(screen.queryByRole("button", { name: "Restore session" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "This session was archived. Restore it?" })).not.toBeInTheDocument();
 
 		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
 		expect(refetch).toHaveBeenCalledTimes(1);
@@ -974,7 +1097,7 @@ describe("NotificationCenter cloud rows", () => {
 			"local",
 		]);
 		const cloudRow = rows[1];
-		expect(within(cloudRow).getByText("Cloud")).toBeInTheDocument();
+		expect(within(cloudRow).getByRole("img", { name: "Cloud" })).toBeInTheDocument();
 		expect(within(cloudRow).getByText("acme/cloud")).toBeInTheDocument();
 		expect(within(cloudRow).getByText("Cloud checkout")).toBeInTheDocument();
 		expect(within(cloudRow).getByRole("button", { name: "Clear notification: Pull request ready to merge" })).toBeInTheDocument();
@@ -1108,5 +1231,136 @@ describe("NotificationCenter cloud rows", () => {
 		expect(screen.getByText("acme/cloud#8 is ready to merge.")).toBeInTheDocument();
 		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
 		expect(refetch).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe("NotificationCenter mention rows", () => {
+	const mention: CloudCpNotification = {
+		id: "n-mention",
+		source: "cloud",
+		orgId: "org-guest",
+		projectId: "cproj-guest",
+		sessionId: "csess-guest",
+		type: "mentioned",
+		title: "Chen Li mentioned you",
+		body: "Can you check the retry backoff before we merge? @Priya Shah",
+		status: "unread",
+		metadata: { authorUserId: "u-chen", authorName: "Chen Li", sequence: 42, turnId: "turn-2", sessionTitle: "Fix flaky payment retry test", projectName: "checkout-service" },
+		createdAt: "2026-07-21T12:30:00Z",
+		updatedAt: "2026-07-21T12:30:00Z",
+	};
+
+	beforeEach(() => {
+		const pending = peekMentionFocus();
+		if (pending) clearMentionFocus(pending.sessionId, pending.nonce);
+		cloudNotificationsMock.mockReturnValue(cloudNotificationsResult([mention]));
+	});
+
+	it("lists a mention beside the other kinds, with who, the line, and its session and project", async () => {
+		renderNotificationCenter();
+		await clickOpen();
+		const row = screen.getByText("Chen Li mentioned you").closest<HTMLElement>("[data-notification-source=cloud]")!;
+		expect(within(row).getByText("Can you check the retry backoff before we merge? @Priya Shah")).toBeInTheDocument();
+		// A guest's session in another workspace: the row names it from its own metadata.
+		expect(within(row).getByText("checkout-service")).toBeInTheDocument();
+		expect(within(row).getByText("Fix flaky payment retry test")).toBeInTheDocument();
+		const icon = row.querySelector(".icon-at-sign");
+		expect(icon).not.toBeNull();
+		expect(icon?.parentElement).toHaveClass("text-status-needs-you");
+	});
+
+	it("opens the session at the message, before the session lists have it", async () => {
+		renderNotificationCenter();
+		await clickOpen();
+		await userEvent.click(screen.getByText("Chen Li mentioned you"));
+		expect(navigateMock).toHaveBeenCalledWith({
+			to: "/projects/$projectId/sessions/$sessionId",
+			params: { projectId: "cproj-guest", sessionId: "csess-guest" },
+		});
+		expect(peekMentionFocus()).toMatchObject({ sessionId: "csess-guest", sequence: 42, body: mention.body, authorName: "Chen Li" });
+	});
+});
+
+describe("NotificationCenter aside reply rows", () => {
+	const reply: CloudCpNotification = {
+		id: "n-reply",
+		source: "cloud",
+		orgId: "org-guest",
+		projectId: "cproj-guest",
+		sessionId: "csess-guest",
+		type: "aside_reply",
+		title: "Priya Nair replied in an aside",
+		body: "1 s with jitter looks right. Approved.",
+		status: "unread",
+		metadata: { asideId: "aside-1", replyId: "r-3", authorUserId: "u-nair", authorName: "Priya Nair", sequence: 42, turnId: "turn-2", sessionTitle: "Fix flaky payment retry test", projectName: "checkout-service" },
+		createdAt: "2026-07-21T12:30:00Z",
+		updatedAt: "2026-07-21T12:30:00Z",
+	};
+	const mention: CloudCpNotification = {
+		...reply,
+		id: "n-mention-aside",
+		type: "mentioned",
+		title: "Chen Li mentioned you",
+		body: "Can you check the retry backoff before we merge? @Priya Shah",
+		status: "read",
+		metadata: { authorUserId: "u-chen", authorName: "Chen Li", sequence: 42, asideId: "aside-1", sessionTitle: "Fix flaky payment retry test", projectName: "checkout-service" },
+	};
+
+	beforeEach(() => {
+		const pending = peekMentionFocus();
+		if (pending) clearMentionFocus(pending.sessionId, pending.nonce);
+		resetOpenAsides();
+		cloudNotificationsMock.mockReturnValue(cloudNotificationsResult([reply, mention]));
+	});
+
+	it("lists a reply to a comment with the comment icon in blue, the line, and its session and project", async () => {
+		renderNotificationCenter();
+		await clickOpen();
+		const row = screen.getByText("Priya Nair replied in an aside").closest<HTMLElement>("[data-notification-source=cloud]")!;
+		expect(within(row).getByText("1 s with jitter looks right. Approved.")).toBeInTheDocument();
+		expect(within(row).getByText("checkout-service")).toBeInTheDocument();
+		expect(within(row).getByText("Fix flaky payment retry test")).toBeInTheDocument();
+		const icon = row.querySelector(".icon-message-square");
+		expect(icon).not.toBeNull();
+		expect(icon?.parentElement).toHaveClass("text-status-working");
+		// Both kinds of row sit side by side.
+		expect(screen.getByText("Chen Li mentioned you").closest("[data-notification-source=cloud]")?.querySelector(".icon-at-sign")).not.toBeNull();
+	});
+
+	it("opens the session with the aside open, at the message", async () => {
+		renderNotificationCenter();
+		await clickOpen();
+		await userEvent.click(screen.getByText("Priya Nair replied in an aside"));
+		expect(navigateMock).toHaveBeenCalledWith({
+			to: "/projects/$projectId/sessions/$sessionId",
+			params: { projectId: "cproj-guest", sessionId: "csess-guest" },
+		});
+		expect(peekOpenAside("csess-guest")).toMatchObject({ asideId: "aside-1", focusKey: expect.any(Number) });
+		expect(peekMentionFocus()).toMatchObject({ sessionId: "csess-guest", sequence: 42, kind: "aside_reply" });
+	});
+
+	it("keeps one mention row per aside, each opening onto its own aside", async () => {
+		const second: CloudCpNotification = {
+			...mention, id: "n-mention-aside-2", status: "unread", title: "Dana Kim mentioned you", body: "Who owns the gateway limit now?",
+			metadata: { authorUserId: "u-dana", authorName: "Dana Kim", sequence: 57, asideId: "aside-2", sessionTitle: "Fix flaky payment retry test", projectName: "checkout-service" },
+		};
+		cloudNotificationsMock.mockReturnValue(cloudNotificationsResult([second, reply, mention]));
+		renderNotificationCenter();
+		await clickOpen();
+		await userEvent.click(screen.getByText("Dana Kim mentioned you"));
+		expect(peekOpenAside("csess-guest")?.asideId).toBe("aside-2");
+		expect(peekMentionFocus()).toMatchObject({ sequence: 57, asideId: "aside-2" });
+		await clickOpen();
+		await userEvent.click(screen.getByText("Chen Li mentioned you"));
+		expect(peekOpenAside("csess-guest")?.asideId).toBe("aside-1");
+		expect(peekMentionFocus()).toMatchObject({ sequence: 42, asideId: "aside-1" });
+	});
+
+	it("opens a mention row on its aside too", async () => {
+		renderNotificationCenter();
+		await clickOpen();
+		await userEvent.click(screen.getByText("Chen Li mentioned you"));
+		expect(peekOpenAside("csess-guest")?.asideId).toBe("aside-1");
+		expect(peekMentionFocus()).toMatchObject({ kind: "mention", asideId: "aside-1" });
 	});
 });

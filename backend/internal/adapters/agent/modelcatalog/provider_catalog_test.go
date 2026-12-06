@@ -8,7 +8,9 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -19,7 +21,7 @@ func TestProviderSnapshotIncludesUnconfiguredAndEmptyProviders(t *testing.T) {
   "unconfigured":{"models":[{"id":"same","input":["text","image"]}]},
   "local":{"models":{}},
   "custom":{"apiKey":"never-export","models":[{"id":"same"}]}
- }`))
+ }`), false)
 	if !reflect.DeepEqual(catalog.Providers, []string{"configured", "custom", "local", "unconfigured"}) {
 		t.Fatalf("providers = %v", catalog.Providers)
 	}
@@ -70,6 +72,40 @@ func TestLocalProviderCatalogReadsEachHarnessOwnCache(t *testing.T) {
 	}
 }
 
+func TestPiCatalogFingerprintIgnoresRewritesWithSameContents(t *testing.T) {
+	for _, agentID := range []string{"pi", "kimchi"} {
+		t.Run(agentID, func(t *testing.T) {
+			env := providerTestEnv(t)
+			dir := piCatalogDir(agentID, env)
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(dir, "models.json")
+			write := func(raw string, at time.Time) {
+				t.Helper()
+				if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chtimes(path, at, at); err != nil {
+					t.Fatal(err)
+				}
+			}
+			start := time.Now().Add(-time.Hour)
+			write(`{"providers":{}}`, start)
+			before := providerCatalogFingerprint(agentID, env)
+			// --list-models rewrites the file with the same contents.
+			write(`{"providers":{}}`, start.Add(time.Minute))
+			if got := providerCatalogFingerprint(agentID, env); got != before {
+				t.Fatalf("same contents changed the fingerprint: %q -> %q", before, got)
+			}
+			write(`{"providers":{"added":{}}}`, start.Add(2*time.Minute))
+			if providerCatalogFingerprint(agentID, env) == before {
+				t.Fatal("changed contents did not change the fingerprint")
+			}
+		})
+	}
+}
+
 func TestOMPProviderCacheUsesModelProviderNotAccountCacheKey(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "models.db")
 	db, err := sql.Open("sqlite", path)
@@ -100,7 +136,7 @@ func TestProviderCatalogMissingOrInvalidCacheKeepsDiscoveryUsable(t *testing.T) 
 			t.Fatalf("%s: %#v", agentID, got)
 		}
 	}
-	if got := parseProviderSnapshot([]byte(`not json`)); len(got.Models) != 0 || len(got.Providers) != 0 {
+	if got := parseProviderSnapshot([]byte(`not json`), false); len(got.Models) != 0 || len(got.Providers) != 0 {
 		t.Fatalf("invalid cache: %#v", got)
 	}
 }
@@ -196,7 +232,15 @@ func TestSharedCatalogIncludesNativeCacheButCredentialScopeDoesNot(t *testing.T)
 		t.Fatal(err)
 	}
 	request := ports.AgentModelDiscoveryRequest{AgentID: "opencode", Binary: binary, WorkingDir: t.TempDir(), Env: env}
-	task, err := (Discoverer{}).Discover(context.Background(), request)
+	discoverer := Discoverer{ACPOptions: map[string]ACPOptionListFunc{
+		"opencode": func(context.Context, ports.AgentModelDiscoveryRequest) ([]ports.ChatConfigOption, error) {
+			return []ports.ChatConfigOption{{
+				ID: "model", Type: ports.ChatConfigOptionSelect,
+				Choices: []ports.ChatConfigOptionChoice{{Value: "anthropic/claude-sonnet"}},
+			}}, nil
+		},
+	}}
+	task, err := discoverer.Discover(context.Background(), request)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,9 +250,13 @@ func TestSharedCatalogIncludesNativeCacheButCredentialScopeDoesNot(t *testing.T)
 	if !reflect.DeepEqual(task.ConfiguredProviders, []string{"anthropic"}) {
 		t.Fatalf("shared catalog configured providers = %v", task.ConfiguredProviders)
 	}
+	// ACP lists what it can run; the cached provider is there to browse.
+	if !reflect.DeepEqual(task.RunnableModels, []string{"anthropic/claude-sonnet"}) {
+		t.Fatalf("shared catalog runnable models = %v, want only what OpenCode listed", task.RunnableModels)
+	}
 	sharedFingerprint := (Discoverer{}).CatalogFingerprint(context.Background(), request)
 	request.CredentialType = "anthropic_api_key"
-	scoped, err := (Discoverer{}).Discover(context.Background(), request)
+	scoped, err := discoverer.Discover(context.Background(), request)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -251,6 +299,53 @@ func TestPiInstalledCatalogReadsImportOnlyPiAIAndPrimeAgentFork(t *testing.T) {
 		models := piInstalledModels(context.Background(), filepath.Join(root, "pkg/dist/bundle/cli.js"), root, nil)
 		if len(models) != 1 || models[0].ID != "zai/glm-5" {
 			t.Fatalf("%s models = %#v", owner, models)
+		}
+	}
+}
+
+// TestPiModelRecordsCarryTheirThinkingLevels checks the levels match pi-ai's
+// getSupportedThinkingLevels: null drops a level, xhigh needs naming, and a
+// reasoning model without a map gets minimal-high only under Pi's rules.
+func TestPiModelRecordsCarryTheirThinkingLevels(t *testing.T) {
+	raw := []byte(`[
+		{"id":"gpt-6.1-sol","reasoning":true,"thinkingLevelMap":{"off":null,"minimal":"low","max":"max"}},
+		{"id":"spark","reasoning":true,"thinkingLevelMap":{"xhigh":"xhigh","low":null}},
+		{"id":"plain","reasoning":false,"thinkingLevelMap":{}},
+		{"id":"unmapped","reasoning":true}
+	]`)
+	for _, piRules := range []bool{true, false} {
+		unmapped := []string(nil)
+		if piRules {
+			unmapped = []string{"minimal", "low", "medium", "high"}
+		}
+		want := map[string][]string{
+			"openai-codex/gpt-6.1-sol": {"minimal", "low", "medium", "high"},
+			"openai-codex/spark":       {"minimal", "medium", "high", "xhigh"},
+			"openai-codex/plain":       nil,
+			"openai-codex/unmapped":    unmapped,
+		}
+		models := parseProviderModelRecords(raw, "openai-codex", piRules)
+		if len(models) != len(want) {
+			t.Fatalf("piRules=%v models = %#v", piRules, models)
+		}
+		for _, model := range models {
+			if !reflect.DeepEqual(model.Efforts, want[model.ID]) {
+				t.Errorf("piRules=%v %s efforts = %v, want %v", piRules, model.ID, model.Efforts, want[model.ID])
+			}
+		}
+	}
+}
+
+// TestPiCatalogKeysReplaceSnapshotsWithoutThinkingLevels keeps catalogs saved
+// before discovery kept Pi's thinking metadata from serving levelless models.
+func TestPiCatalogKeysReplaceSnapshotsWithoutThinkingLevels(t *testing.T) {
+	for _, agentID := range []string{"pi", "prime-agent"} {
+		home := t.TempDir()
+		key := (Discoverer{}).CatalogFingerprint(context.Background(), ports.AgentModelDiscoveryRequest{
+			AgentID: agentID, WorkingDir: home, Env: map[string]string{"HOME": home},
+		})
+		if !strings.HasSuffix(key, ":thinking-v3") {
+			t.Errorf("%s catalog key = %q, want a thinking-v3 suffix", agentID, key)
 		}
 	}
 }

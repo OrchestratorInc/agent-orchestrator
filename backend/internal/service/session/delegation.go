@@ -2,14 +2,14 @@ package session
 
 import (
 	"context"
-	"errors"
-	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -29,15 +29,21 @@ const (
 type DelegateTaskInput struct {
 	ProjectID         domain.ProjectID
 	Brief             string
+	BaseBranch        string
 	RequestedAgent    domain.AgentHarness
+	Branch            string
 	Model             string
 	Effort            *string
 	ApprovalMode      domain.PermissionMode
 	RequestedMode     domain.SessionMode
+	AccountID         string
 	Attachments       []ports.SpawnAttachment
 	TaskPreparation   domain.TaskPreparationToken
 	ClientRequestID   string
 	ClientRequestHash string
+	// FastMode and AutoCompactWindow are a Chat worker's starting choices.
+	FastMode          bool
+	AutoCompactWindow string
 }
 
 // DelegateTaskOutcome identifies the spawned worker. OrchestratorID remains
@@ -82,21 +88,29 @@ func (s *Service) DelegateTask(ctx context.Context, in DelegateTaskInput) (Deleg
 	if in.RequestedMode != "" && !in.RequestedMode.Valid() {
 		return DelegateTaskOutcome{}, apierr.Invalid("INVALID_SESSION_MODE", "mode must be chat or tui", nil)
 	}
+	if in.Branch != "" && project.Kind.WithDefault() != domain.ProjectKindScratch {
+		if err := s.requireUnusedTaskBranch(ctx, project, in.Branch); err != nil {
+			return DelegateTaskOutcome{}, err
+		}
+	}
 	prompt := in.Brief
 	if strings.TrimSpace(prompt) == "" {
 		prompt = ""
 	}
 
 	effort, effortOverride := optionalTuningValue(in.Effort)
-	worker, _, _, err := s.spawnWithTelemetry(ctx, ports.SpawnConfig{
+	spawnCfg := ports.SpawnConfig{
 		ClientRequestID:   in.ClientRequestID,
 		ClientRequestHash: in.ClientRequestHash,
 		ProjectID:         in.ProjectID,
 		Kind:              domain.KindWorker,
 		Harness:           in.RequestedAgent,
+		BaseBranch:        in.BaseBranch,
+		Branch:            in.Branch,
+		RequireNewBranch:  in.Branch != "",
 		Prompt:            prompt,
-		DisplayName:       delegatedTaskDisplayName(in.Brief),
-		NameFromPrompt:    prompt != "" && project.Kind.WithDefault() != domain.ProjectKindScratch,
+		DisplayName:       delegatedTaskDisplayName(domain.WithoutRelayHeader(in.Brief)),
+		NameFromPrompt:    prompt != "" && in.Branch == "" && project.Kind.WithDefault() != domain.ProjectKindScratch,
 		AgentConfig: ports.AgentConfig{
 			Model:       strings.TrimSpace(in.Model),
 			Effort:      effort,
@@ -104,13 +118,21 @@ func (s *Service) DelegateTask(ctx context.Context, in DelegateTaskInput) (Deleg
 		},
 		EffortOverride: effortOverride,
 		RequestedMode:  in.RequestedMode,
+		AgentAccountID: in.AccountID,
 		Attachments:    in.Attachments,
 		// This is the desktop's new-task path: there is a UI waiting to navigate
 		// to the session. A Chat worker answers as soon as it is addressable and
 		// finishes starting in the background.
-		Async:           true,
-		TaskPreparation: in.TaskPreparation,
-	}, project)
+		Async:             true,
+		TaskPreparation:   in.TaskPreparation,
+		FastMode:          in.FastMode,
+		AutoCompactWindow: in.AutoCompactWindow,
+	}
+	// This path does not go through spawn, so it runs the same check itself.
+	if err := refuseUnsupportedStartSettings(spawnCfg, project); err != nil {
+		return DelegateTaskOutcome{}, err
+	}
+	worker, _, _, err := s.spawnWithTelemetry(ctx, spawnCfg, project)
 	if err != nil {
 		return DelegateTaskOutcome{}, toSpawnAPIError(err)
 	}
@@ -122,6 +144,33 @@ func (s *Service) DelegateTask(ctx context.Context, in DelegateTaskInput) (Deleg
 		s.refineDelegatedTaskTitleInBackground(worker.ID, in)
 	}
 	return DelegateTaskOutcome{WorkerID: worker.ID}, nil
+}
+
+func (s *Service) requireUnusedTaskBranch(ctx context.Context, project domain.ProjectRecord, branch string) error {
+	paths := []string{project.Path}
+	if project.Kind.WithDefault() == domain.ProjectKindWorkspace {
+		repos, err := s.store.ListWorkspaceRepos(ctx, project.ID)
+		if err != nil {
+			return err
+		}
+		for _, repo := range repos {
+			if repo.GitStatus.WithDefault() == domain.GitStatusReady {
+				paths = append(paths, filepath.Join(project.Path, filepath.FromSlash(repo.RelativePath)))
+			}
+		}
+	}
+	for _, path := range paths {
+		refs, err := gitWorkspaceOutput(ctx, path, "for-each-ref", "--format=%(refname)", "refs/heads/", "refs/remotes/")
+		if err != nil {
+			return errors.Errorf("check task branch in %q: %w", path, err)
+		}
+		for _, ref := range strings.Fields(refs) {
+			if ref == "refs/heads/"+branch || strings.HasPrefix(ref, "refs/remotes/") && strings.HasSuffix(ref, "/"+branch) {
+				return apierr.Conflict("BRANCH_ALREADY_EXISTS", "Choose a branch name that does not already exist locally or on a remote", nil)
+			}
+		}
+	}
+	return nil
 }
 
 func optionalTuningValue(value *string) (string, bool) {
@@ -173,19 +222,20 @@ func (s *Service) refineDelegatedTaskTitleInBackground(workerID domain.SessionID
 }
 
 func (s *Service) refineDelegatedTaskTitle(ctx context.Context, workerID domain.SessionID, in DelegateTaskInput) error {
-	raw, err := s.manager.RunBackgroundTask(ctx, workerID, delegatedTaskTitleSystemPrompt, in.Brief)
+	brief := domain.WithoutRelayHeader(in.Brief)
+	raw, err := s.manager.RunBackgroundTask(ctx, workerID, delegatedTaskTitleSystemPrompt, brief)
 	if err != nil {
-		return fmt.Errorf("generate title with worker harness: %w", err)
+		return errors.Errorf("generate title with worker harness: %w", err)
 	}
 	title := generatedTaskTitle(raw)
 	if title == "" {
 		return errors.New("worker harness returned an empty title")
 	}
 	_, err = s.store.RenameSessionIfDisplayName(
-		ctx, workerID, delegatedTaskDisplayName(in.Brief), title, s.now(),
+		ctx, workerID, delegatedTaskDisplayName(brief), title, s.now(),
 	)
 	if err != nil {
-		return fmt.Errorf("apply generated title to %s: %w", workerID, err)
+		return errors.Errorf("apply generated title to %s: %w", workerID, err)
 	}
 	return nil
 }

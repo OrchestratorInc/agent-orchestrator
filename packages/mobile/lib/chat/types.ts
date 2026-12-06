@@ -1,7 +1,14 @@
+import type { TurnArtifactChange } from "../../../shared/artifacts/turn-artifacts";
+import type { PullRequestAutomation } from "../../../shared/chat/pull-request-automation";
 import type { SessionMode } from "../api";
 
 export type ControllerState = "connecting" | "ready" | "busy" | "recovering" | "hibernated" | "stopped";
-export type TurnState = "queued" | "running" | "completed" | "interrupted" | "failed";
+/**
+ * `recovered` is a turn replayed from a provider's stored history whose outcome
+ * the provider did not report; the daemon swaps it for the known result when it
+ * has one.
+ */
+export type TurnState = "queued" | "running" | "completed" | "recovered" | "interrupted" | "failed" | "cancelled";
 export type ActivityStatus = "running" | "completed" | "failed" | "cancelled" | "pending" | "resolved";
 export type ActivityKind =
 	| "command"
@@ -14,13 +21,21 @@ export type ActivityKind =
 	| "system"
 	| "mcp_tool"
 	| "auto_review"
-	| "user_input";
+	| "user_input"
+	| "ao_action";
 
 export type ApprovalMode = "default" | "accept-edits" | "auto" | "bypass-permissions";
 export type TurnSettings = { model?: string; reasoningEffort?: string; approvalMode?: ApprovalMode };
 
 export type PlanStep = { text: string; status: "pending" | "in_progress" | "completed" };
-export type ConversationPlan = { explanation?: string; steps: PlanStep[] };
+export type ConversationPlan = {
+	explanation?: string;
+	steps: PlanStep[];
+	/** A list the agent keeps across turns (Claude's task list): every later turn carries a copy. */
+	spansTurns?: boolean;
+	/** A later turn or run carries a newer copy of this list; the daemon sets it. */
+	superseded?: boolean;
+};
 export type DiffFile = {
 	path: string;
 	oldPath?: string;
@@ -40,12 +55,45 @@ export type ConversationTurn = {
 	completedAt?: string;
 	rolledBack?: boolean;
 	diff?: TurnDiff;
+	/**
+	 * The session artifacts the daemon saw this turn create or edit, by artifact
+	 * path. Unlike the diff it also lists files written through a shell command.
+	 */
+	artifacts?: TurnArtifactChange[];
 	plan?: ConversationPlan;
+	/** Set when the provider refused the turn for a usage limit. */
+	usageLimit?: ConversationUsageLimit;
+	/** The failed turn this one sends again. */
+	retryOfTurnId?: string;
+	/** A retry of this turn has been asked for, even if it has no turn yet. */
+	hasRetryAttempt?: boolean;
+	/** The turn answers a person's prompt, not an automation's. */
+	hasHumanPrompt?: boolean;
+	hasEventPrompt?: boolean;
+	/**
+	 * Where the turn sorts when its prompt is above the loaded history (a Cloud
+	 * chat read newest first): just before the loaded events, which its first
+	 * loaded item would otherwise place it among. The daemon sets it for a message
+	 * a provider switch released from a held queue: its prompt was recorded before
+	 * the "Switched" row, but it ran on the new agent after it.
+	 */
+	anchorSequence?: number;
 };
 
-export type DeliveryState = "queued" | "sending" | "accepted" | "uncertain" | "failed";
+/** A turn refused for a usage limit; the daemon owns resuming it at the reset. */
+export type ConversationUsageLimit = {
+	/** The person asked the daemon to send the prompt again at the reset. */
+	autoResume: boolean;
+	resetsAt?: string | null;
+	/** Why the last automatic retry failed. */
+	resumeError?: string;
+};
+
+export type DeliveryState ="queued" | "sending" | "accepted" | "uncertain" | "failed";
 export type ChatExcerpt = { conversationId: string; messageId: string; revision: number; text: string };
 export type ConversationContentSummary = { type: string; text?: string; sourceMessageId?: string; sourceRevision?: number };
+/** A file a message carries as an upload (a cloud session's attachment), not as a worktree path in its text. */
+export type MessageFile = { id: string; name: string; mimeType: string; size: number };
 export type ConversationMessage = {
 	kind: "message";
 	id: string;
@@ -56,13 +104,28 @@ export type ConversationMessage = {
 	origin: "human" | "automation" | "daemon" | "provider";
 	text: string;
 	content?: ConversationContentSummary[];
+	/** Uploaded files the message carries. */
+	files?: MessageFile[];
 	streaming: boolean;
 	delivery?: DeliveryState;
 	senderLabel?: string;
+	/** Who in a shared Cloud session sent this prompt, when it wasn't the reader. */
+	authorName?: string;
+	/** The AO session that sent this message (`ao send`), when another agent did. */
+	senderSessionId?: string;
+	senderProjectId?: string;
+	senderDisplayName?: string;
+	/** The pull request event an automation message reports, when AO Cloud sent it with the message. */
+	pullRequestEvent?: PullRequestAutomation;
+	/** The daemon can branch before this human prompt and resend it edited. */
+	editAvailable?: boolean;
+	/** The idempotency key the sender gave a human message. */
+	clientMessageId?: string;
 	createdAt: string;
 };
 
-export type DecisionOption = { id: string; label: string };
+/** `kind` is the agent's own category for the option, when it sends one: allow_once, allow_always, reject_once, reject_always. */
+export type DecisionOption = { id: string; label: string; kind?: string };
 export type FileChange = DiffFile & { patch?: string; patchTruncated?: boolean };
 export type InputProperty = {
 	type?: "string" | "number" | "integer" | "boolean" | "array";
@@ -132,12 +195,32 @@ export type ActivityDetail = {
 	host?: string;
 	commandSource?: string;
 	event?: "compaction" | "model.rerouted" | "auth.reauth_required" | "steer" | "plan" | string;
+	/** provider.failure: the kind of failure ("limit", "connection") and how serious. */
+	category?: string;
+	severity?: string;
+	/** A provider_switch marker's sides, as the daemon records them (see providerSwitchModel). */
+	sourceHarness?: string;
+	targetHarness?: string;
+	sourceModel?: string;
+	targetModel?: string;
+	targetEffort?: string;
+	targetAutoCompactWindow?: string;
+	/** steer: the AO session that sent it, when another agent did. */
+	senderSessionId?: string;
+	senderProjectId?: string;
+	senderDisplayName?: string;
+	/** steer: the pull request event an AO Cloud feedback message it carried reports. */
+	pullRequestEvent?: PullRequestAutomation;
+	/** steer: the person deleted the queued message while the agent was taking it; it was delivered. */
+	deliveredBeforeDelete?: boolean;
 	fromModel?: string;
 	toModel?: string;
 	origin?: string;
 	clientMessageId?: string;
 	explanation?: string;
 	steps?: PlanStep[];
+	spansTurns?: boolean;
+	superseded?: boolean;
 	tokensBefore?: number;
 	tokensAfter?: number;
 	tokensReclaimed?: number;
@@ -154,6 +237,8 @@ export type ActivityDetail = {
 	url?: string;
 	elicitationId?: string;
 	decisions?: DecisionOption[];
+	/** What an approval asks to do (a command, a file change, an MCP tool), when the agent says. */
+	subjectKind?: ActivityKind;
 	[key: string]: unknown;
 };
 
@@ -228,6 +313,10 @@ export type ConversationSnapshot = {
 	threadState?: ConversationThreadState;
 	mcpServers?: McpServer[];
 	capabilities?: string[];
+	/** The branch these rows belong to; an edit or branch switch changes it. Absent on older hosts. */
+	activeBranchId?: string;
+	/** Human prompts after this sequence can fork natively; 0 or absent means none. */
+	nativeForkAvailableAfterSequence?: number;
 };
 
 export type ChatModel = {
@@ -269,6 +358,34 @@ export type ChatResource = { uri: string; name: string; mimeType?: string; text?
 
 export function activeTurn(snapshot: ConversationSnapshot): ConversationTurn | undefined {
 	return snapshot.turns.find((turn) => turn.state === "running") ?? snapshot.turns.find((turn) => turn.state === "queued");
+}
+
+/**
+ * Whether a message sent now waits in the queue behind work under way: the
+ * agent is busy, or a turn is running or queued. Such a send has nothing to
+ * show until the daemon has queued it (ChatComposer, ChatSessionScreen).
+ */
+export function sendWaitsInQueue(snapshot: ConversationSnapshot | undefined): boolean {
+	return snapshot?.controller.state === "busy" || Boolean(snapshot?.turns.some((turn) => turn.state === "running" || turn.state === "queued"));
+}
+
+/**
+ * Whether queued messages wait only because a failed turn (a usage limit, an
+ * outage) holds the queue: nothing runs, the agent is not busy, and the latest
+ * settled turn failed. That is not the agent working, so the agent picker stays
+ * open to move off the agent that failed; the daemon keeps the queued messages
+ * through the switch (desktop's `queueHeldByFailure`, #9387).
+ */
+export function queueHeldByFailure(snapshot: ConversationSnapshot | undefined): boolean {
+	if (!snapshot || snapshot.controller.state === "busy") return false;
+	if (!snapshot.turns.some((turn) => turn.state === "queued")) return false;
+	if (snapshot.turns.some((turn) => turn.state === "running")) return false;
+	for (let index = snapshot.turns.length - 1; index >= 0; index -= 1) {
+		const turn = snapshot.turns[index]!;
+		if (turn.rolledBack || turn.state === "queued" || turn.state === "cancelled") continue;
+		return turn.state === "failed";
+	}
+	return false;
 }
 
 export function can(snapshot: ConversationSnapshot | undefined, capability: string): boolean {

@@ -1,13 +1,116 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import {
 	explicitWorkspaceFilePath,
+	createWorkspaceFileLookup,
 	findWorkspaceFilePath,
 	isAbsoluteFileReference,
 	matchWorkspaceFilePath,
 	workspaceFileOpenTarget,
 	normalizeWorkspaceFileReference,
 	workspaceFileReferenceLine,
+	createWorkspaceDirLookup,
+	namedPath,
 } from "./workspace-file-path";
+
+describe("workspace file lookup for a catalog", () => {
+	it.each([
+		["./src/a.ts", "src/a.ts"],
+		["file:///repo/src/a.ts%3A42", "src/a.ts"],
+		["C:\\repo\\src\\a.ts:9", "src/a.ts"],
+		["a.ts#L12-L18", "src/a.ts"],
+		["index.ts", undefined],
+		["missing.ts", undefined],
+		["https://example.com/src/a.ts", undefined],
+	])("preserves repeated resolution of %s", (reference, expected) => {
+		const find = createWorkspaceFileLookup(["src/a.ts", "frontend/index.ts", "backend/index.ts"]);
+		expect(find(reference)).toBe(expected);
+		expect(find(reference)).toBe(expected);
+	});
+
+	it("keeps catalogs independent when files appear, disappear, or become ambiguous", () => {
+		const before = createWorkspaceFileLookup(["src/a.ts"]);
+		expect(before("new.ts")).toBeUndefined();
+		expect(before("a.ts")).toBe("src/a.ts");
+		const after = createWorkspaceFileLookup(["src/new.ts", "src/a.ts", "other/a.ts"]);
+		expect(after("new.ts")).toBe("src/new.ts");
+		expect(after("a.ts")).toBeUndefined();
+		expect(createWorkspaceFileLookup([])("a.ts")).toBeUndefined();
+	});
+
+	it("continues resolving after a long stream of distinct references", () => {
+		const find = createWorkspaceFileLookup(["src/a.ts"]);
+		expect(find("a.ts")).toBe("src/a.ts");
+		for (let i = 0; i < 1100; i++) expect(find(`missing${i}.ts`)).toBeUndefined();
+		expect(find("a.ts")).toBe("src/a.ts");
+	});
+
+	it("preserves exact precedence, suffix disambiguation, and duplicate ambiguity", () => {
+		const find = createWorkspaceFileLookup([
+			" ./src/index.ts ", "src/index.ts", "lib/index.ts", "src/only.ts", "copies/only.ts",
+			"src/duplicate.ts", "src/duplicate.ts", "windows\\unique.ts", "notes/",
+		]);
+		expect(find("src/index.ts")).toBe(" ./src/index.ts ");
+		expect(find("index.ts")).toBeUndefined();
+		expect(find("/repo/src/only.ts:12")).toBe("src/only.ts");
+		expect(find("elsewhere/only.ts")).toBeUndefined();
+		expect(find("duplicate.ts")).toBeUndefined();
+		expect(find("src/duplicate.ts")).toBe("src/duplicate.ts");
+		expect(find("unique.ts")).toBe("windows\\unique.ts");
+		expect(find("/repo/notes/")).toBe("notes/");
+	});
+
+	it("does not match shell commands by basename or suffix while keeping path lookups working", () => {
+		const paths = [
+			"src/a.ts",
+			"src/a file.ts",
+			"frontend/src/renderer/components/chat/SessionChatSurface.test.tsx",
+			"frontend/src/renderer/components/chat/ChatWorkspace.test.tsx",
+		];
+		const find = createWorkspaceFileLookup(paths);
+		const nonMatches = [
+			"vitest run src/renderer/components/chat/SessionChatSurface.test.tsx src/renderer/components/chat/ChatWorkspace.test.tsx",
+			"vitest run ./src/a.ts",
+			"cat /repo/src/a.ts",
+			"/Users/me/repo/src/a.ts /Users/me/repo/src/b.ts",
+			"/repo/src/b.ts /src/a.ts",
+			"C:\\repo\\src\\b.ts C:\\repo\\src\\a.ts",
+			"/usr/bin/vitest ./src/a.ts",
+			"/usr/bin/vitest ../src/a.ts",
+		];
+		for (const reference of nonMatches) {
+			expect(find(reference), reference).toBeUndefined();
+			expect(findWorkspaceFilePath(reference, paths), reference).toBeUndefined();
+		}
+		expect(find("/Users/My Name/repo/src/a.ts")).toBe("src/a.ts");
+		expect(findWorkspaceFilePath("/Users/My Name/repo/src/a.ts", paths)).toBe("src/a.ts");
+		expect(find("C:/Users/My Name/repo/src/a.ts")).toBe("src/a.ts");
+		expect(findWorkspaceFilePath("C:/Users/My Name/repo/src/a.ts", paths)).toBe("src/a.ts");
+		expect(find("dist/a file.ts")).toBe("src/a file.ts");
+		expect(findWorkspaceFilePath("dist/a file.ts", paths)).toBe("src/a file.ts");
+	});
+
+	it("matches the linear resolver across path forms and catalog collisions", () => {
+		const catalogs = [
+			[], [""], ["/", ""], ["src/a.ts", "b.ts", "dir/", " spaced/file.ts "],
+			["a.ts", "lib/a.ts", "./src/a.ts", "other\\a.ts", "./src/a.ts"],
+			["C:\\repo\\src\\a.ts", "src/b.ts", "./percent%20name.ts", "docs/hello world.md"],
+		];
+		for (const paths of catalogs) {
+			const find = createWorkspaceFileLookup(paths);
+			const references = ["", "./", "/", "missing.ts", "https://host/a.ts", "//host/a.ts", "file://[", ...paths];
+			for (const path of paths) {
+				const normalized = normalizeWorkspaceFileReference(path);
+				const base = normalized.split("/").at(-1) ?? "";
+				references.push(normalized, base, `./${normalized}`, `/repo/${normalized}`, `${normalized}:12:3`,
+					`${normalized}#L2-L9`, `file:///repo/${encodeURI(normalized)}`, `C:\\repo\\${normalized.replaceAll("/", "\\")}`);
+			}
+			for (const reference of references) {
+				expect(find(reference), `${JSON.stringify(paths)}: ${reference}`).toBe(findWorkspaceFilePath(reference, paths));
+			}
+		}
+	});
+});
 
 describe("matchWorkspaceFilePath", () => {
 	const files = [
@@ -98,5 +201,72 @@ describe("matchWorkspaceFilePath", () => {
 		expect(workspaceFileReferenceLine("src/app.ts#L12-L18")).toBe(12);
 		expect(workspaceFileReferenceLine("file:///repo/src/app.ts%3A27")).toBe(27);
 		expect(workspaceFileReferenceLine("src/app.ts")).toBeUndefined();
+	});
+});
+
+describe("namedPath", () => {
+	const isDir = createWorkspaceDirLookup(["public/catalog/a.jpg", "src/lib/supabase/client.ts"]);
+
+	it("names files by extension, whether or not they open", () => {
+		expect(namedPath("middleware.ts")).toEqual({ kind: "file", iconPath: "middleware.ts" });
+		expect(namedPath("global-error.tsx")).toEqual({ kind: "file", iconPath: "global-error.tsx" });
+		expect(namedPath("src/app/page.tsx:12")).toEqual({ kind: "file", iconPath: "page.tsx" });
+		expect(namedPath(".env.local")).toEqual({ kind: "file", iconPath: ".env.local" });
+		expect(namedPath("tasks/b6x6u8ikl.output")).toEqual({ kind: "file", iconPath: "b6x6u8ikl.output" });
+	});
+
+	it("keeps a shortened name's extension for its icon", () => {
+		expect(namedPath("photo-1416879595882-…jpg")).toEqual({ kind: "file", iconPath: "photo-1416879595882-….jpg" });
+	});
+
+	it("names folders by a trailing slash or by the workspace", () => {
+		expect(namedPath("src/lib/supabase/", isDir)).toEqual({ kind: "dir", name: "supabase" });
+		expect(namedPath("public/catalog", isDir)).toEqual({ kind: "dir", name: "catalog" });
+		expect(namedPath("public/nothing", isDir)).toBeUndefined();
+	});
+
+	it("names a folder with a file's extension as a folder when the workspace has it", () => {
+		const dirs = createWorkspaceDirLookup(["packages/socket.js/index.ts"]);
+		expect(namedPath("packages/socket.js", dirs)).toEqual({ kind: "dir", name: "socket.js" });
+		expect(namedPath("packages/other.js", dirs)).toEqual({ kind: "file", iconPath: "other.js" });
+	});
+
+	it("reads Windows backslash paths like their slash twins", () => {
+		expect(namedPath("src\\cart.js")).toEqual({ kind: "file", iconPath: "cart.js" });
+		expect(namedPath("src\\lib\\supabase\\")).toEqual({ kind: "dir", name: "supabase" });
+		expect(namedPath("public\\catalog", isDir)).toEqual({ kind: "dir", name: "catalog" });
+		expect(namedPath("console.log", isDir)).toBeUndefined();
+	});
+
+	it("leaves code alone", () => {
+		for (const code of ["process.env", "arr.map", "--resume", "user.name", "npm run dev", "fn()", "https://a.b/c.ts", "..", "./"]) {
+			expect(namedPath(code, isDir)).toBeUndefined();
+		}
+	});
+
+	it("leaves member access alone even when it ends in a file extension", () => {
+		for (const code of ["console.log", "Math.log", "res.json", "mu.Lock", "node.js", "foo.c", ".then", ".length"]) {
+			expect(namedPath(code, isDir), code).toBeUndefined();
+		}
+	});
+
+	it("still names bare files that read as file names", () => {
+		for (const name of ["package.json", "yarn.lock", "server-2.log", "cart_page.js", "app.config.json", "README.md", "cart.ts"]) {
+			expect(namedPath(name)?.kind, name).toBe("file");
+		}
+		// A step's target is a real path, so a short name counts there.
+		expect(namedPath("cart.js", undefined, { known: true })).toEqual({ kind: "file", iconPath: "cart.js" });
+	});
+
+	it("names a bare file with a line number", () => {
+		expect(namedPath("cart-page.js:42")).toEqual({ kind: "file", iconPath: "cart-page.js" });
+		expect(namedPath("package.json:7:3")).toEqual({ kind: "file", iconPath: "package.json" });
+	});
+
+	it("names dot-folders as folders and dotfiles as files", () => {
+		expect(namedPath(".github")).toEqual({ kind: "dir", name: ".github" });
+		expect(namedPath(".vscode")).toEqual({ kind: "dir", name: ".vscode" });
+		expect(namedPath(".gitignore")).toEqual({ kind: "file", iconPath: ".gitignore" });
+		expect(namedPath(".eslintrc")).toEqual({ kind: "file", iconPath: ".eslintrc" });
 	});
 });

@@ -1,12 +1,15 @@
 package acp
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os/exec"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
@@ -15,10 +18,13 @@ import (
 )
 
 type process struct {
-	stdin       io.WriteCloser
-	stdout      io.Reader
-	stop        func() error
-	terminate   func() error
+	stdin     io.WriteCloser
+	stdout    io.Reader
+	stop      func() error
+	terminate func() error
+	// quickStop: the provider answered session/close or never exits on stdin
+	// closing, so a persistent host signals it without the stdin grace.
+	quickStop   atomic.Bool
 	reconnected bool
 	gate        *gatedReader
 	acpState    *persistenthost.ACPState
@@ -46,6 +52,34 @@ func (r *gatedReader) Read(dst []byte) (int, error) {
 func (r *gatedReader) Open() { r.once.Do(func() { close(r.ready) }) }
 
 type spawnFunc func(Launch, string) (*process, error)
+
+// probeCommandTimeout bounds a provider CLI that removes a discovery probe.
+const probeCommandTimeout = 15 * time.Second
+
+// CommandProbeCleanup removes a discovery probe session with the provider's
+// own CLI, run like the discovery launch: same binary and environment, in
+// workdir. args returns the CLI arguments that delete sessionID.
+func CommandProbeCleanup(launch Launch, workdir string, args func(sessionID string) []string) ProbeSessionCleanup {
+	return func(ctx context.Context, sessionID string) error {
+		ctx, cancel := context.WithTimeout(ctx, probeCommandTimeout)
+		defer cancel()
+		argv := args(sessionID)
+		cmd := aoprocess.CommandContext(ctx, launch.Command, argv...)
+		cmd.Dir = workdir
+		cmd.Env = processenv.Merge(launch.Env)
+		// A child the CLI leaves behind can hold its output pipes open; without
+		// a bound, the wait outlives probeCommandTimeout.
+		cmd.WaitDelay = time.Second
+		if out, err := cmd.CombinedOutput(); err != nil {
+			if errors.Is(err, exec.ErrWaitDelay) && ctx.Err() == nil {
+				// The CLI itself exited 0; only a leftover child kept the pipes open.
+				return nil
+			}
+			return fmt.Errorf("%s %s: %w: %s", launch.Command, strings.Join(argv, " "), err, bytes.TrimSpace(out))
+		}
+		return nil
+	}
+}
 
 func spawnAgent(launch Launch, workdir string) (*process, error) {
 	cmd := aoprocess.Command(launch.Command, launch.Args...)
@@ -112,7 +146,8 @@ func persistentStop(gate *gatedReader, stdin io.WriteCloser) func() error {
 func persistentTerminate(
 	gate *gatedReader,
 	stdin io.WriteCloser,
-	shutdown func(context.Context) error,
+	quickStop *atomic.Bool,
+	shutdown func(ctx context.Context, quick bool) error,
 ) func() error {
 	var once sync.Once
 	var result error
@@ -120,9 +155,11 @@ func persistentTerminate(
 		once.Do(func() {
 			gate.Open()
 			_ = stdin.Close()
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			// The host's own shutdown can take about 6 s; on a loaded machine 5 s ran
+			// out first and failed a provider switch.
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
-			result = shutdown(ctx)
+			result = shutdown(ctx, quickStop.Load())
 		})
 		return result
 	}

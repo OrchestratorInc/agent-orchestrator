@@ -1,11 +1,20 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { isExpectedSentryError } from "../../../../packages/shared/telemetry/ao-error";
+import { markApiError, reserveException } from "../lib/reported-errors";
 import {
+	WorkspaceRequestError,
+	isMissingWorkspaceError,
+	isStaleWorkspaceSnapshotError,
+	isWorkspaceNotFoundError,
+	clearMissingWorkspace,
+	knownMissingWorkspace,
+	recordWorkspaceResult,
+	retryWorkspaceRead,
 	sessionWorkspaceFileQueryOptions,
 	sessionWorkspaceFilesQueryOptions,
 	sessionWorkspaceSearchQueryOptions,
 	sessionSourceFileQueryOptions,
 	sessionSourceFileRevisionQueryOptions,
-	sessionSourceFilesQueryOptions,
 	updateSessionWorkspaceFile,
 	workspaceFilesRefetchInterval,
 } from "./useSessionWorkspaceFiles";
@@ -39,11 +48,92 @@ describe("workspaceFilesRefetchInterval", () => {
 	});
 });
 
+describe("retryWorkspaceRead", () => {
+	it("retries a failed read three times, but never a 4xx answer, which would only fail again", () => {
+		expect(retryWorkspaceRead(0, new Error("offline"))).toBe(true);
+		expect(retryWorkspaceRead(2, new WorkspaceRequestError("busy", "INTERNAL", 500))).toBe(true);
+		expect(retryWorkspaceRead(3, new Error("offline"))).toBe(false);
+		expect(retryWorkspaceRead(0, new WorkspaceRequestError("moved", "WORKSPACE_REF_MOVED", 409))).toBe(false);
+		expect(retryWorkspaceRead(0, new WorkspaceRequestError("gone", "WORKSPACE_BRANCH_NOT_FOUND", 404))).toBe(false);
+	});
+});
+
+describe("expected workspace answers", () => {
+	it("are not reported as crashes: a worktree not made yet or removed, a moved folder, a refreshed snapshot", () => {
+		expect(isExpectedSentryError(new WorkspaceRequestError("not found", "SESSION_WORKSPACE_NOT_FOUND", 404))).toBe(true);
+		expect(isExpectedSentryError(new WorkspaceRequestError("missing", "PROJECT_FOLDER_MISSING", 404))).toBe(true);
+		expect(isExpectedSentryError(new WorkspaceRequestError("stale", "WORKSPACE_SNAPSHOT_STALE", 409))).toBe(true);
+	});
+
+	it("still reports the same code with another status, other codes, and uncoded failures", () => {
+		expect(isExpectedSentryError(new WorkspaceRequestError("busy", "SESSION_WORKSPACE_NOT_FOUND", 500))).toBe(false);
+		expect(isExpectedSentryError(new WorkspaceRequestError("denied", "SESSION_WORKSPACE_UNREADABLE", 409))).toBe(false);
+		expect(isExpectedSentryError(new WorkspaceRequestError("offline"))).toBe(false);
+	});
+
+	it("names a session with no worktree on disk by exact code and status", () => {
+		expect(isWorkspaceNotFoundError(new WorkspaceRequestError("not found", "SESSION_WORKSPACE_NOT_FOUND", 404))).toBe(true);
+		expect(isWorkspaceNotFoundError(new WorkspaceRequestError("missing", "PROJECT_FOLDER_MISSING", 404))).toBe(false);
+		expect(isWorkspaceNotFoundError(new WorkspaceRequestError("busy", "SESSION_WORKSPACE_NOT_FOUND", 500))).toBe(false);
+		// Tree and search reads keep the daemon's answer as the cause.
+		expect(isWorkspaceNotFoundError(new Error("Session workspace not found", { cause: { code: "SESSION_WORKSPACE_NOT_FOUND" } }))).toBe(true);
+		expect(isWorkspaceNotFoundError(new Error("other", { cause: { code: "SESSION_NOT_FOUND" } }))).toBe(false);
+	});
+});
+
+describe("missing workspace boundary", () => {
+	it("requires the exact code and HTTP status", () => {
+		expect(isMissingWorkspaceError(new WorkspaceRequestError("missing", "PROJECT_FOLDER_MISSING", 404))).toBe(true);
+		expect(isMissingWorkspaceError(new WorkspaceRequestError("busy", "PROJECT_FOLDER_MISSING", 500))).toBe(false);
+		expect(isMissingWorkspaceError(new WorkspaceRequestError("other", "OTHER_NOT_FOUND", 404))).toBe(false);
+	});
+	it("isolates the exact missing folder error by host and session", async () => {
+		const error = { code: "PROJECT_FOLDER_MISSING", message: "missing" };
+		hostAGet.mockResolvedValue({ error, response: new Response(null, { status: 404 }) });
+		try {
+			await expect(sessionWorkspaceFilesQueryOptions("session-1", undefined, "host-a").queryFn()).rejects.toMatchObject({ code: "PROJECT_FOLDER_MISSING" });
+			await expect(sessionWorkspaceFilesQueryOptions("session-1", undefined, "host-a").queryFn()).rejects.toMatchObject({ code: "PROJECT_FOLDER_MISSING" });
+			expect(hostAGet).toHaveBeenCalledTimes(1);
+			expect(knownMissingWorkspace("session-1", "host-b")).toBeUndefined();
+			expect(knownMissingWorkspace("session-2", "host-a")).toBeUndefined();
+		} finally {
+			clearMissingWorkspace("session-1", "host-a");
+		}
+	});
+
+	it("ignores an old missing response after manual recovery starts", () => {
+		const error = { code: "PROJECT_FOLDER_MISSING", message: "missing" };
+		const sessionId = "stale-response";
+		const epoch = 0;
+		clearMissingWorkspace(sessionId);
+		recordWorkspaceResult(sessionId, undefined, error, new Response(null, { status: 404 }), "missing", epoch);
+		expect(knownMissingWorkspace(sessionId)).toBeUndefined();
+	});
+	it("expires a missing folder result so restored folders can be read again", async () => {
+		const now = vi.spyOn(Date, "now");
+		now.mockReturnValue(1_000);
+		const sessionId = "restored-folder";
+		try {
+			recordWorkspaceResult(sessionId, undefined, { code: "PROJECT_FOLDER_MISSING", message: "missing" }, new Response(null, { status: 404 }), "missing");
+			expect(knownMissingWorkspace(sessionId)?.code).toBe("PROJECT_FOLDER_MISSING");
+			now.mockReturnValue(61_001);
+			expect(knownMissingWorkspace(sessionId)).toBeUndefined();
+		} finally {
+			now.mockRestore();
+			clearMissingWorkspace(sessionId);
+		}
+	});
+});
+
+it("recognizes only the typed stale snapshot conflict", () => {
+	expect(isStaleWorkspaceSnapshotError(new WorkspaceRequestError("changed", "WORKSPACE_SNAPSHOT_STALE", 409))).toBe(true);
+	expect(isStaleWorkspaceSnapshotError(new WorkspaceRequestError("busy", "WORKSPACE_SNAPSHOT_STALE", 500))).toBe(false);
+});
+
 describe("pull request file query keys", () => {
 	const source = { kind: "pull_request", number: 42, url: "https://example.test/pull/42", label: "PR #42", snapshot: "head-2" } as const;
 
-	it("isolates list, detail, and revision caches by snapshot", () => {
-		expect(sessionSourceFilesQueryOptions("session-1", source).queryKey).toContain("head-2");
+	it("isolates detail and revision caches by snapshot", () => {
 		expect(sessionSourceFileQueryOptions("session-1", source, "README.md").queryKey).toContain("head-2");
 		expect(sessionSourceFileRevisionQueryOptions({ path: "README.md", scope: "combined", sessionId: "session-1", side: "after", source }).queryKey).toContain("head-2");
 	});
@@ -106,5 +196,20 @@ describe("workspace files on selected hosts", () => {
 		await expect(sessionWorkspaceFileQueryOptions("same-id", "src/app.ts", "read failed", "combined", undefined, "offline").queryFn()).rejects.toThrow("not connected");
 		expect(localPut).not.toHaveBeenCalled();
 		expect(localGet).not.toHaveBeenCalled();
+	});
+});
+
+describe("recordWorkspaceResult", () => {
+	it("keeps API ownership so the query cache does not report the error again", () => {
+		// Not an expected answer, so only the API ownership keeps it from a second report.
+		const apiError = { code: "SERVICE_UNAVAILABLE", message: "Daemon busy" };
+		markApiError(apiError);
+		const typed = recordWorkspaceResult("session-owned", undefined, apiError, new Response(null, { status: 503 }), "fallback");
+		expect(typed.expected).toBe(false);
+		expect(reserveException(typed)).toBe(false);
+	});
+
+	it("still reports a failure with no API error behind it", () => {
+		expect(reserveException(recordWorkspaceResult("session-unowned", undefined, undefined, undefined, "fallback"))).toBe(true);
 	});
 });

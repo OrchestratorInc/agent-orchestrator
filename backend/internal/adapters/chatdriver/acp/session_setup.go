@@ -2,7 +2,9 @@ package acp
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -11,12 +13,16 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-func normalizeAdditionalDirectories(cwd string, directories []string, supported bool) ([]string, error) {
+// implicitWorkspaceDirectories marks a binding whose agent reaches the whole
+// workspace root through its own process: child directories need no ACP
+// additional-directories support and are not sent on the wire (see
+// acpdriver.Config.ImplicitWorkspaceDirectories).
+func normalizeAdditionalDirectories(cwd string, directories []string, supported, implicitWorkspace bool) ([]string, error) {
 	if len(directories) == 0 {
 		return nil, nil
 	}
-	if !supported {
-		return nil, fmt.Errorf("ACP agent does not support additional workspace directories")
+	if !supported && implicitWorkspace {
+		return nil, nil
 	}
 	seen := map[string]struct{}{filepath.Clean(cwd): {}}
 	out := make([]string, 0, len(directories))
@@ -31,7 +37,52 @@ func normalizeAdditionalDirectories(cwd string, directories []string, supported 
 		seen[clean] = struct{}{}
 		out = append(out, clean)
 	}
-	return out, nil
+	if supported {
+		return out, nil
+	}
+	workspace, err := filepath.EvalSymlinks(cwd)
+	if err != nil {
+		return nil, fmt.Errorf("resolve workspace directory: %w", err)
+	}
+	info, err := os.Stat(workspace)
+	if err != nil {
+		return nil, fmt.Errorf("stat workspace directory: %w", err)
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("workspace path must be a directory, got %q", cwd)
+	}
+	for _, directory := range out {
+		relative, err := filepath.Rel(cwd, directory)
+		if err != nil || !filepath.IsLocal(relative) {
+			return nil, fmt.Errorf("ACP agent does not support additional workspace directories outside cwd: %q", directory)
+		}
+		resolved, err := filepath.EvalSymlinks(directory)
+		if err != nil {
+			return nil, fmt.Errorf("resolve additional workspace directory %q: %w", directory, err)
+		}
+		info, err := os.Stat(resolved)
+		if err != nil {
+			return nil, fmt.Errorf("stat additional workspace directory %q: %w", directory, err)
+		}
+		if !info.IsDir() {
+			return nil, fmt.Errorf("additional workspace path must be a directory, got %q", directory)
+		}
+		relative, err = filepath.Rel(workspace, resolved)
+		if err != nil || !filepath.IsLocal(relative) {
+			return nil, fmt.Errorf("ACP agent does not support additional workspace directories outside cwd: %q", directory)
+		}
+	}
+	return nil, nil
+}
+
+// sessionDirectories is the additional directories a session is created with:
+// the workspace's own, plus the binding's optional ones where supported.
+func (d *Driver) sessionDirectories(launch LaunchConfig, directories []string, init acpsdk.InitializeResponse) ([]string, error) {
+	supported := init.AgentCapabilities.SessionCapabilities.AdditionalDirectories != nil
+	if supported && d.cfg.OptionalDirectories != nil {
+		directories = append(slices.Clone(directories), d.cfg.OptionalDirectories(launch)...)
+	}
+	return normalizeAdditionalDirectories(launch.WorkspacePath, directories, supported, d.cfg.ImplicitWorkspaceDirectories)
 }
 
 func normalizeMCPServers(configs []ports.ChatMCPServerConfig, caps acpsdk.McpCapabilities) ([]acpsdk.McpServer, error) {
@@ -49,11 +100,19 @@ func normalizeMCPServers(configs []ports.ChatMCPServerConfig, caps acpsdk.McpCap
 			if strings.TrimSpace(config.Command) == "" {
 				return nil, fmt.Errorf("ACP MCP server %q requires a command", name)
 			}
+			// Claude Code skips a server whose args is null rather than [].
 			servers = append(servers, acpsdk.McpServer{Stdio: &acpsdk.McpServerStdio{
-				Name: name, Command: config.Command, Args: config.Args,
+				Name: name, Command: config.Command, Args: append([]string{}, config.Args...),
 				Env: environmentVariables(config.Env),
 			}})
 		case "http":
+			if !caps.Http && config.Relay != nil && strings.TrimSpace(config.Relay.Command) != "" {
+				servers = append(servers, acpsdk.McpServer{Stdio: &acpsdk.McpServerStdio{
+					Name: name, Command: config.Relay.Command, Args: append([]string{}, config.Relay.Args...),
+					Env: environmentVariables(config.Relay.Env),
+				}})
+				continue
+			}
 			if !caps.Http {
 				return nil, fmt.Errorf("ACP agent does not support HTTP MCP server %q", name)
 			}

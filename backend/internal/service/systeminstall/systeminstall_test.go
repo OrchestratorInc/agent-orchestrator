@@ -95,7 +95,7 @@ func (s *installJobStoreFake) InterruptActiveAgentInstallJobs(_ context.Context,
 			continue
 		}
 		record.Status = string(StatusInterrupted)
-		record.Error = "AO restarted before this job completed."
+		record.Error = "Orchestrator restarted before this job completed."
 		record.FinishedAt = &interruptedAt
 		record.UpdatedAt = interruptedAt
 		s.records[target] = record
@@ -172,8 +172,9 @@ func newTestService(goos string, found ...string) *Service {
 		installCapabilities: installCapabilitiesStub{
 			prefix: "/Users/test/.npm", writable: true,
 		},
-		pathWritable:       pathWritableProbeFunc(func(context.Context, string) (bool, error) { return true, nil }),
-		privateNPMPrefixes: map[Target]string{TargetOpencodeV2: "/Users/test/.local/share/opencode-v2-home/npm"},
+		pathWritable:          pathWritableProbeFunc(func(context.Context, string) (bool, error) { return true, nil }),
+		privateNPMPrefixes:    map[Target]string{TargetOpencodeV2: "/Users/test/.local/share/opencode-v2-home/npm"},
+		privateInstallerHomes: map[Target]string{TargetOpencodeV2: "/Users/test/.local/share/opencode-v2-home/installer"},
 		commands: testCommandRunner(func(ctx context.Context, argv []string) *exec.Cmd {
 			return exec.CommandContext(ctx, argv[0], argv[1:]...) //nolint:gosec // test-only, deterministic argv
 		}),
@@ -232,8 +233,9 @@ func TestPlanFor(t *testing.T) {
 			wantUnsupported: true, wantReasonHas: "No supported Linux package manager",
 		},
 		// cloudflared is what makes a phone reachable from outside the local
-		// network. Nothing installed it before, so a machine without it showed a
-		// normal QR that only ever worked on Wi-Fi.
+		// network. These are the package-manager fallbacks: newTestService has
+		// no downloader, so AO's own pinned copy is not on offer (see
+		// cloudflared_test.go for that).
 		{
 			name: "cloudflared darwin uses brew", target: TargetCloudflared, goos: "darwin", found: []string{"brew"},
 			wantCommand: []string{"brew", "install", "cloudflared"},
@@ -244,7 +246,7 @@ func TestPlanFor(t *testing.T) {
 		},
 		{
 			name: "cloudflared windows uses winget", target: TargetCloudflared, goos: "windows", found: []string{"winget"},
-			wantCommand: []string{"winget", "install", "-e", "--id", "Cloudflare.cloudflared"},
+			wantCommand: []string{"winget", "install", "-e", "--id", "Cloudflare.cloudflared", "--source", "winget", "--silent", "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity"},
 		},
 		{
 			name: "cloudflared windows without winget is unsupported", target: TargetCloudflared, goos: "windows",
@@ -259,7 +261,7 @@ func TestPlanFor(t *testing.T) {
 		},
 		{
 			name: "gh windows uses winget", target: TargetGH, goos: "windows", found: []string{"winget"},
-			wantCommand: []string{"winget", "install", "-e", "--id", "GitHub.cli"},
+			wantCommand: []string{"winget", "install", "-e", "--id", "GitHub.cli", "--source", "winget", "--silent", "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity"},
 		},
 		{
 			name: "gh windows without winget is unsupported", target: TargetGH, goos: "windows",
@@ -291,7 +293,7 @@ func TestPlanFor(t *testing.T) {
 		},
 		{
 			name: "opencode windows uses winget", target: TargetOpencode, goos: "windows", found: []string{"winget"},
-			wantCommand: []string{"winget", "install", "-e", "--id", "SST.opencode", "--silent", "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity"},
+			wantCommand: []string{"winget", "install", "-e", "--id", "SST.opencode", "--source", "winget", "--silent", "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity"},
 		},
 		{
 			name: "opencode darwin remote script is manual", target: TargetOpencode, goos: "darwin", found: []string{"curl", "bash"},
@@ -307,7 +309,6 @@ func TestPlanFor(t *testing.T) {
 		},
 		{
 			name: "opencode v2 legacy route uses official installer", target: TargetOpencodeV2, goos: "linux", found: []string{"bash"},
-			wantNoticeHas: "replaces the default OpenCode 1",
 		},
 	}
 
@@ -436,6 +437,9 @@ func TestStart_ExitZeroWithoutTargetOnPATHFails(t *testing.T) {
 	if !strings.Contains(final.Error, "tmux is still not in PATH") {
 		t.Fatalf("Error = %q, want failed PATH verification", final.Error)
 	}
+	if final.FailureCause != FailureNotFoundAfterInstall {
+		t.Fatalf("FailureCause = %q, want %q", final.FailureCause, FailureNotFoundAfterInstall)
+	}
 }
 
 func TestStartAndStatus_Failed(t *testing.T) {
@@ -451,6 +455,9 @@ func TestStartAndStatus_Failed(t *testing.T) {
 	final, _ := s.Status(context.Background(), TargetTmux)
 	if final.Error == "" {
 		t.Fatalf("Error is empty, want the exec failure")
+	}
+	if final.FailureCause != FailureExitNonzero {
+		t.Fatalf("FailureCause = %q, want %q", final.FailureCause, FailureExitNonzero)
 	}
 }
 
@@ -580,6 +587,9 @@ func TestRun_Timeout(t *testing.T) {
 	final, _ := s.Status(context.Background(), TargetTmux)
 	if !strings.Contains(final.Error, "timed out") {
 		t.Fatalf("Error = %q, want it to mention the timeout", final.Error)
+	}
+	if final.FailureCause != FailureTimeout {
+		t.Fatalf("FailureCause = %q, want %q", final.FailureCause, FailureTimeout)
 	}
 	if final.FinishedAt == nil {
 		t.Fatalf("FinishedAt is nil, want set")
@@ -749,6 +759,110 @@ func TestAutohandStartupFailureExplainsRecoveryWithoutClaimingSuccess(t *testing
 					}
 				}
 			} else if job.Error != "exit status 1" {
+				t.Fatalf("unrelated error was rewritten: %q", job.Error)
+			}
+		})
+	}
+}
+
+func TestCursorRejectedLoginUpdateExplainsRecovery(t *testing.T) {
+	// The exact output of `cursor-agent update` when Cursor rejects the
+	// stored login (reproduced with 2026.04.16 and 2026.11.10 builds).
+	const rejected = "Checking for updates...\nError: Update failed: [unauthenticated] Error\n"
+	for _, tc := range []struct {
+		name     string
+		target   Target
+		output   string
+		wantHint bool
+	}{
+		{name: "rejected login", target: TargetCursor, output: rejected, wantHint: true},
+		{name: "other cursor failure", target: TargetCursor, output: "Checking for updates...\nError: Update failed: Download failed (curl exit 6)\n"},
+		{name: "other harness", target: TargetGrok, output: rejected},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newTestService("darwin", "sh")
+			t.Cleanup(s.stop)
+			s.commands = commandRunnerFunc(func(_ context.Context, _ []string, stdout, _ io.Writer) error {
+				_, _ = io.WriteString(stdout, tc.output)
+				return errors.New("exit status 1")
+			})
+			s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
+				t.Fatal("a failed update must not be verified")
+				return VerifyResult{}, nil
+			})
+			plan := Plan{Target: tc.target, Method: "official-installer", Command: []string{"/home/test/.local/bin/cursor-agent", "update"}}
+			job := &Job{Target: tc.target, Status: StatusInstalling}
+			s.jobs[tc.target] = job
+			s.runAgentOperation(t.Context(), plan, AgentOperationUpdate, job, nil)
+			if job.Status != StatusFailed || job.Output != tc.output {
+				t.Fatalf("job = %+v, want failure with original diagnostics", job)
+			}
+			if tc.wantHint {
+				for _, want := range []string{"rejected the CLI's saved login", "Log out of Cursor, update, then log in again", "exit status 1"} {
+					if !strings.Contains(job.Error, want) {
+						t.Fatalf("error = %q, want %q", job.Error, want)
+					}
+				}
+			} else if job.Error != "exit status 1" {
+				t.Fatalf("unrelated error was rewritten: %q", job.Error)
+			}
+		})
+	}
+}
+
+// exitCodeError is an *exec.ExitError stand-in: the install runner returns
+// the command's exit code through ExitCode().
+type exitCodeError struct {
+	code    int
+	message string
+}
+
+func (e exitCodeError) Error() string { return e.message }
+func (e exitCodeError) ExitCode() int { return e.code }
+
+func TestWingetPackageNotFoundExplainsRecovery(t *testing.T) {
+	// winget exits APPINSTALLER_CLI_ERROR_NO_APPLICATIONS_FOUND (0x8A150014)
+	// for an ID the catalog no longer has, e.g. SST.opencode since November 2026,
+	// and also when its local source data is stale, so the message suggests
+	// refreshing the sources before installing another way.
+	// Go reports the code unsigned; PowerShell's $LASTEXITCODE shows it signed.
+	const notFound = "No package found matching input criteria.\n"
+	for _, tc := range []struct {
+		name     string
+		method   string
+		err      error
+		wantHint bool
+	}{
+		{name: "missing package", method: "winget", err: exitCodeError{code: 0x8A150014, message: "exit status 0x8a150014"}, wantHint: true},
+		{name: "missing package, signed code", method: "winget", err: exitCodeError{code: -1978335212, message: "exit status 0x8a150014"}, wantHint: true},
+		{name: "other winget failure", method: "winget", err: exitCodeError{code: 1, message: "exit status 1"}},
+		{name: "same code from another method", method: "npm", err: exitCodeError{code: 0x8A150014, message: "exit status 0x8a150014"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newTestService("windows", "winget")
+			t.Cleanup(s.stop)
+			s.commands = commandRunnerFunc(func(_ context.Context, _ []string, stdout, _ io.Writer) error {
+				_, _ = io.WriteString(stdout, notFound)
+				return tc.err
+			})
+			s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
+				t.Fatal("a failed install must not be verified")
+				return VerifyResult{}, nil
+			})
+			plan := Plan{Target: TargetOpencode, Method: tc.method, Package: "SST.opencode", Command: []string{"winget", "install", "-e", "--id", "SST.opencode"}}
+			job := &Job{Target: TargetOpencode, Status: StatusInstalling}
+			s.jobs[TargetOpencode] = job
+			s.runAgentOperation(t.Context(), plan, AgentOperationInstall, job, nil)
+			if job.Status != StatusFailed || job.Output != notFound {
+				t.Fatalf("job = %+v, want failure with original diagnostics", job)
+			}
+			if tc.wantHint {
+				for _, want := range []string{"SST.opencode", "winget source update", "retry", "no longer in the winget catalog", "install it another way", "Verify again", "exit status 0x8a150014"} {
+					if !strings.Contains(job.Error, want) {
+						t.Fatalf("error = %q, want %q", job.Error, want)
+					}
+				}
+			} else if job.Error != tc.err.Error() {
 				t.Fatalf("unrelated error was rewritten: %q", job.Error)
 			}
 		})
@@ -1139,7 +1253,10 @@ func TestRecoverInterruptsAndHydratesDurableJobs(t *testing.T) {
 func TestListAgentJobsReturnsDurableJobs(t *testing.T) {
 	store := newInstallJobStoreFake()
 	now := time.Now().UTC()
-	store.records[string(TargetCodex)] = ports.AgentInstallJobRecord{Target: string(TargetCodex), Status: string(StatusFailed), StartedAt: now, UpdatedAt: now}
+	store.records[string(TargetCodex)] = ports.AgentInstallJobRecord{
+		Target: string(TargetCodex), Status: string(StatusFailed), StartedAt: now, UpdatedAt: now,
+		Error: "exit status 243", Output: "npm error code EACCES\nnpm error syscall mkdir\n",
+	}
 	s := newTestService("darwin", "npm")
 	s.jobStore = store
 	jobs, err := s.AgentJobs(context.Background())
@@ -1148,6 +1265,32 @@ func TestListAgentJobsReturnsDurableJobs(t *testing.T) {
 	}
 	if len(jobs) != 1 || jobs[0].Target != TargetCodex || jobs[0].Status != StatusFailed {
 		t.Fatalf("jobs = %+v", jobs)
+	}
+	// The cause is not stored; a durable job reads it again from its error and output.
+	if jobs[0].FailureCause != FailurePermissionDenied {
+		t.Fatalf("FailureCause = %q, want %q", jobs[0].FailureCause, FailurePermissionDenied)
+	}
+}
+
+func TestAgentInstallFailureCarriesItsCause(t *testing.T) {
+	s := newTestService("darwin", "npm")
+	s.installCapabilities = installCapabilitiesStub{prefix: "/Users/test/.npm", writable: true}
+	s.commands = commandRunnerFunc(func(_ context.Context, _ []string, stdout, _ io.Writer) error {
+		_, _ = io.WriteString(stdout, "npm error code ENOTFOUND\nnpm error network request to https://registry.npmjs.org/@openai%2fcodex failed\n")
+		return errors.New("exit status 1")
+	})
+
+	if _, err := s.StartAgent(context.Background(), TargetCodex, "npm"); err != nil {
+		t.Fatalf("StartAgent: %v", err)
+	}
+	waitForStatus(t, s, TargetCodex, StatusFailed)
+
+	job, err := s.Status(context.Background(), TargetCodex)
+	if err != nil {
+		t.Fatalf("Status: %v", err)
+	}
+	if job.FailureCause != FailureNetwork {
+		t.Fatalf("FailureCause = %q, want %q (job %+v)", job.FailureCause, FailureNetwork, job)
 	}
 }
 
@@ -1288,9 +1431,8 @@ func TestHarnessMaintenanceGateBlocksCodexLaunchThroughWorkerLifetime(t *testing
 	case <-time.After(2 * time.Second):
 		t.Fatal("maintenance worker did not start")
 	}
-	if release, ok := s.TryBeginHarnessUse(domain.HarnessCodex); ok {
-		release()
-		t.Fatal("Codex launch acquired the gate while maintenance worker was running")
+	if !harnessHeld(s, domain.HarnessCodex) {
+		t.Fatal("Codex launch could acquire the gate while maintenance worker was running")
 	}
 	unblock()
 	s.workers.Wait()
@@ -1303,7 +1445,14 @@ func TestHarnessMaintenanceGateBlocksCodexLaunchThroughWorkerLifetime(t *testing
 }
 
 func TestHarnessMaintenanceSeesSessionCreatedBeforeLaunchGateRelease(t *testing.T) {
-	s := newTestService("darwin")
+	s := newTestService("darwin", "npm")
+	// With AO_UPDATE_WHILE_RUNNING off, the update must see the new session.
+	s.updateWhileRunningDisabled = true
+	// Sessions are checked once the update proves which method owns the copy.
+	s.ownsInstallation = func(context.Context, string, string, string, bool) (bool, error) { return true, nil }
+	s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
+		return VerifyResult{ResolvedPath: "/verified/codex", Output: "codex 1.0.0"}, nil
+	})
 	release, ok := s.TryBeginHarnessUse(domain.HarnessCodex)
 	if !ok {
 		t.Fatal("Codex launch lease was unexpectedly rejected")
@@ -1804,7 +1953,7 @@ func TestFailedUpdateQuotesWhatTheUpdaterReported(t *testing.T) {
 	plan := Plan{Target: TargetDroid, Method: "official-installer", Command: []string{"/Users/test/.local/bin/droid", "update"}}
 	baseline := &installedBaseline{path: "/Users/test/.local/bin/droid", version: "0.159.1", expected: "0.242.0", scheme: versionSchemeFor(TargetDroid)}
 	s.runAgentOperation(context.Background(), plan, AgentOperationUpdate, job, baseline)
-	want := `the update finished, but the installed version 0.159.1 did not reach the requested version 0.242.0; the update command reported: "Droid is already up to date."`
+	want := `The update finished, but it reports 0.159.1, not the requested version 0.242.0. The updater said: "Droid is already up to date."`
 	if job.Status != StatusFailed || job.Error != want {
 		t.Fatalf("status = %s, error = %q; want failed with %q", job.Status, job.Error, want)
 	}
@@ -1892,6 +2041,29 @@ func TestOpenCodeVendorUpdatePinsApprovedReleaseOverAdvisory(t *testing.T) {
 	if want := []string{"/Users/test/.opencode/bin/opencode", "upgrade", "1.18.35", "--method", "curl"}; !slices.Equal(ran, want) {
 		t.Fatalf("ran %v, want the approved release %v", ran, want)
 	}
+	// Reaching the approved release is success, though 1.18.36 was announced.
+	waitForStatus(t, s, TargetOpencode, StatusSucceeded)
+}
+
+func TestOpenCodeVendorUpdateNeverPinsAStaleCachedRelease(t *testing.T) {
+	s := newTestService("darwin", "bash")
+	// The cache still announces 1.18.35, but 1.18.36 was installed since.
+	s.updateAdvisories = map[Target]UpdateAdvisory{TargetOpencode: {AgentID: string(TargetOpencode), Status: UpdateStatusBehindLatest, CurrentVersion: "1.18.34", LatestVersion: "1.18.35", CheckedAt: time.Now()}}
+	s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
+		return VerifyResult{ResolvedPath: "/Users/test/.opencode/bin/opencode", Output: "1.18.36"}, nil
+	})
+	var ran []string
+	s.commands = commandRunnerFunc(func(_ context.Context, argv []string, _, _ io.Writer) error {
+		ran = argv
+		return nil
+	})
+	if _, err := s.StartAgentOperation(context.Background(), TargetOpencode, "official-installer", AgentOperationUpdate, ""); err != nil {
+		t.Fatal(err)
+	}
+	s.workers.Wait()
+	if slices.Contains(ran, "1.18.35") {
+		t.Fatalf("ran %v, which installs the stale cached release over 1.18.36", ran)
+	}
 }
 
 func TestOpenCodeVendorUpdateNeverPinsUnvettedApprovedRelease(t *testing.T) {
@@ -1950,6 +2122,9 @@ func TestHarnessUpdateIsBlockedWhileItsReviewerRuns(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newTestService("darwin", "npm")
+			// Updates run alongside live work unless AO_UPDATE_WHILE_RUNNING is off;
+			// with it off a reviewer still counts as live work.
+			s.updateWhileRunningDisabled = true
 			// The worker runs Claude Code; only its reviewer uses Codex.
 			s.sessions = sessionListerStub{sessions: []domain.SessionRecord{{ID: "claude-worker", Harness: domain.HarnessClaudeCode}}}
 			s.reviewers = reviewers
@@ -1965,8 +2140,8 @@ func TestHarnessUpdateIsBlockedWhileItsReviewerRuns(t *testing.T) {
 		handles: []domain.ReviewerHandle{{Harness: domain.ReviewerClaudeCode, HandleID: "pane-1"}},
 		chats:   []domain.Review{{Harness: domain.ReviewerCodex, InterfaceMode: domain.ReviewerInterfaceChat}},
 	}
-	if err := s.requireNoLiveReviewer(context.Background(), TargetCodex); err != nil {
-		t.Fatalf("requireNoLiveReviewer = %v, want nil", err)
+	if sessions, reviewers, err := s.harnessInUse(context.Background(), TargetCodex); err != nil || len(sessions)+len(reviewers) != 0 {
+		t.Fatalf("harnessInUse = %v, %v, %v; want nothing in use", sessions, reviewers, err)
 	}
 }
 
@@ -2002,5 +2177,92 @@ func TestHomebrewUpdateRefreshesMetadataBeforeUpgrading(t *testing.T) {
 	final, _ := s.Status(context.Background(), TargetKimi)
 	if !strings.Contains(final.Output, "brew update failed") {
 		t.Fatalf("output %q does not note the failed refresh", final.Output)
+	}
+}
+
+// Without the shell AO runs Cua's installer with, Settings must offer Cua's
+// own one-line command to copy, not an Install button that fails again.
+func TestStatus_CuaDriverWithoutShellOffersTheOneLiner(t *testing.T) {
+	for goos, want := range map[string]string{
+		"windows": "irm https://cua.ai/driver/install.ps1 | iex",
+		"darwin":  "curl -fsSL https://cua.ai/driver/install.sh | bash",
+		"linux":   "curl -fsSL https://cua.ai/driver/install.sh | bash",
+	} {
+		t.Run(goos, func(t *testing.T) {
+			job, err := newTestService(goos).Status(context.Background(), TargetCuaDriver)
+			if err != nil {
+				t.Fatalf("Status() error = %v", err)
+			}
+			if job.Status != StatusUnsupported || job.Command != want {
+				t.Fatalf("job = %+v, want unsupported with command %q", job, want)
+			}
+			if !strings.Contains(job.Error, "was not found on PATH") || !strings.Contains(job.Error, cuaDriverDocs) {
+				t.Fatalf("Error = %q, want the missing shell and the install guide", job.Error)
+			}
+		})
+	}
+
+	// With the shell present, AO runs the installer itself.
+	job, err := newTestService("darwin", "bash").Status(context.Background(), TargetCuaDriver)
+	if err != nil || job.Status == StatusUnsupported {
+		t.Fatalf("with bash: job = %+v, err = %v", job, err)
+	}
+}
+
+func TestAgentInstallReportsLiveOutputWithoutDuplicatingDiagnostics(t *testing.T) {
+	s := newTestService("linux", "bash")
+	t.Cleanup(s.stop)
+	s.jobStore = newInstallJobStoreFake()
+	started, release := make(chan struct{}), make(chan struct{})
+	defer close(release)
+	s.installScripts = installScriptRunnerFunc(func(_ context.Context, _ ports.InstallScriptCommand, stdout, _ io.Writer) (ports.InstallScriptResult, error) {
+		reporter, ok := stdout.(ports.InstallScriptDownloadReporter)
+		if !ok {
+			t.Error("script runner stdout does not take download progress as data")
+		} else {
+			reporter.ReportInstallScriptDownload(ports.InstallScriptDownload{Attempt: 2, MaxAttempts: 3, RetryIn: time.Minute})
+		}
+		_, _ = io.WriteString(stdout, "[installer] Retrying download in 1s (attempt 2/3).\n")
+		close(started)
+		<-release
+		return ports.InstallScriptResult{}, errors.New("download failed")
+	})
+	if _, err := s.StartAgent(context.Background(), TargetCursor, "official-installer"); err != nil {
+		t.Fatal(err)
+	}
+	<-started
+	deadline := time.Now().Add(5 * time.Second)
+	job, err := s.Status(context.Background(), TargetCursor)
+	published := func(job Job) bool {
+		return strings.Contains(job.Output, "attempt 2/3") && job.Progress != nil && job.Progress.DownloadAttempt == 2
+	}
+	for err == nil && !published(job) && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+		job, err = s.Status(context.Background(), TargetCursor)
+	}
+	if err != nil || job.Status != StatusInstalling || !published(job) {
+		t.Fatalf("live job = %+v, error = %v", job, err)
+	}
+	// The retry reaches clients as data; the English log line is not the detail.
+	// The delay counts down from a minute while the poll above waits.
+	if got := *job.Progress; got.DownloadAttempts != 3 || got.RetryInSeconds < 1 || got.RetryInSeconds > 60 || got.Detail != "" {
+		t.Fatalf("live progress = %+v, want attempt 2 of 3 retrying within a minute with no detail", got)
+	}
+	jobs, err := s.AgentJobs(context.Background())
+	if err != nil || len(jobs) != 1 || jobs[0].Output != job.Output {
+		t.Fatalf("live jobs = %+v, error = %v", jobs, err)
+	}
+	// Let the worker finish before checking the persisted output.
+	release <- struct{}{}
+	waitForStatus(t, s, TargetCursor, StatusFailed)
+	// The in-memory job reaches failed before the record is persisted.
+	s.workers.Wait()
+	job, _ = s.Status(context.Background(), TargetCursor)
+	if strings.Count(job.Output, "attempt 2/3") != 1 {
+		t.Fatalf("duplicated diagnostics: %q", job.Output)
+	}
+	record, _, err := s.jobStore.GetAgentInstallJob(context.Background(), string(TargetCursor))
+	if err != nil || record.Output != job.Output {
+		t.Fatalf("persisted output = %q, error = %v", record.Output, err)
 	}
 }

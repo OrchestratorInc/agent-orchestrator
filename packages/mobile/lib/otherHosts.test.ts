@@ -47,6 +47,117 @@ describe("another paired host's live runner", () => {
 		} finally { runner.stop(); }
 	});
 
+	// One unanswered poll on another machine used to read as "This machine is
+	// offline" in its chat and project views. Its outcomes are tracked like the
+	// selected machine's, so a blip reads as reconnecting and only a sustained
+	// run of failed polls and races reads as unreachable.
+	it("tracks poll and race outcomes so a blip is not an offline machine", async () => {
+		vi.useFakeTimers();
+		const { connectToHost } = await import("./connectRuntime");
+		const { getSessions, getNotifications } = await import("./api");
+		const { classifyLink, UNKNOWN_PHONE_NETWORK } = await import("./linkHealth");
+		vi.mocked(connectToHost).mockResolvedValueOnce({ ok: true, hostId: host.id, endpoint: { kind: "lan", host: config.host, port: 3011, secure: false }, config })
+			.mockResolvedValue({ ok: false, reason: "unreachable" } as never);
+		vi.mocked(getSessions).mockRejectedValue(new Error("network lost"));
+		vi.mocked(getNotifications).mockResolvedValue({ notifications: [], unreadCount: 0, nextCursor: undefined });
+		const { emptyHostSnapshot, startOtherHost } = await import("./otherHosts");
+		let snapshot = emptyHostSnapshot(host);
+		const runner = startOtherHost(host, undefined, (patch) => { snapshot = { ...snapshot, ...patch }; });
+		const health = () => classifyLink(snapshot.linkTracker!, UNKNOWN_PHONE_NETWORK, Date.now());
+		try {
+			await runner.refresh();
+			expect(snapshot.connection).toBe("closed");
+			expect(health()).toBe("reconnecting");
+			await vi.advanceTimersByTimeAsync(14_000);
+			expect(health()).toBe("reconnecting");
+			await vi.advanceTimersByTimeAsync(2_000);
+			expect(health()).toBe("unreachable");
+		} finally { runner.stop(); }
+	});
+
+	// A failed race used to wait a flat 15 s, so a machine restarted the moment
+	// the board marked it unreachable stayed marked for up to 15 s more.
+	it("finds a machine that comes back after a short outage within 2 s", async () => {
+		vi.useFakeTimers();
+		const { connectToHost } = await import("./connectRuntime");
+		const { getSessions, getNotifications } = await import("./api");
+		let up = true;
+		vi.mocked(connectToHost).mockImplementation(async () => up
+			? { ok: true, hostId: host.id, endpoint: { kind: "lan", host: config.host, port: 3011, secure: false }, config }
+			: { ok: false, reason: "none-reachable" });
+		vi.mocked(getSessions).mockImplementation(async () => {
+			if (!up) throw new TypeError("Network request failed");
+			return { projects: [], sessions: [], orchestrators: [], orchestratorId: null, stats: {} };
+		});
+		vi.mocked(getNotifications).mockResolvedValue({ notifications: [], unreadCount: 0, nextCursor: undefined });
+		const { emptyHostSnapshot, startOtherHost } = await import("./otherHosts");
+		let snapshot = emptyHostSnapshot(host);
+		const runner = startOtherHost(host, undefined, (patch) => { snapshot = { ...snapshot, ...patch }; });
+		try {
+			await runner.refresh();
+			expect(snapshot.connection).toBe("open");
+			up = false;
+			await vi.advanceTimersByTimeAsync(8_000);
+			expect(snapshot.connection).toBe("closed");
+			await vi.advanceTimersByTimeAsync(25_000);
+			up = true;
+			await vi.advanceTimersByTimeAsync(2_000);
+			expect(snapshot.connection).toBe("open");
+		} finally { runner.stop(); }
+	});
+
+	it("tries a machine that stays off less often as the outage goes on", async () => {
+		vi.useFakeTimers();
+		const { connectToHost } = await import("./connectRuntime");
+		vi.mocked(connectToHost).mockResolvedValue({ ok: false, reason: "none-reachable" });
+		const { startOtherHost } = await import("./otherHosts");
+		const runner = startOtherHost(host, undefined, () => {});
+		const triesDuring = async (ms: number) => {
+			const before = vi.mocked(connectToHost).mock.calls.length;
+			await vi.advanceTimersByTimeAsync(ms);
+			return vi.mocked(connectToHost).mock.calls.length - before;
+		};
+		try {
+			await runner.refresh();
+			expect(await triesDuring(60_000)).toBe(30);
+			expect(await triesDuring(240_000)).toBe(48);
+			expect(await triesDuring(600_000)).toBe(40);
+		} finally { runner.stop(); }
+	});
+
+	it("counts a machine that stops answering after an incompatible answer as a new outage", async () => {
+		vi.useFakeTimers();
+		const { connectToHost } = await import("./connectRuntime");
+		let answer: "none-reachable" | "incompatible" = "none-reachable";
+		vi.mocked(connectToHost).mockImplementation(async () => ({ ok: false, reason: answer }) as never);
+		const { startOtherHost } = await import("./otherHosts");
+		const runner = startOtherHost(host, undefined, () => {});
+		try {
+			await runner.refresh();
+			await vi.advanceTimersByTimeAsync(6 * 60_000);
+			answer = "incompatible";
+			await vi.advanceTimersByTimeAsync(15_000);
+			answer = "none-reachable";
+			await vi.advanceTimersByTimeAsync(15_000);
+			const before = vi.mocked(connectToHost).mock.calls.length;
+			await vi.advanceTimersByTimeAsync(2_000);
+			expect(vi.mocked(connectToHost).mock.calls.length - before).toBe(1);
+		} finally { runner.stop(); }
+	});
+
+	it("keeps an incompatible machine on the slow pace: it answered", async () => {
+		vi.useFakeTimers();
+		const { connectToHost } = await import("./connectRuntime");
+		vi.mocked(connectToHost).mockResolvedValue({ ok: false, reason: "incompatible" } as never);
+		const { startOtherHost } = await import("./otherHosts");
+		const runner = startOtherHost(host, undefined, () => {});
+		try {
+			await runner.refresh();
+			await vi.advanceTimersByTimeAsync(60_000);
+			expect(connectToHost).toHaveBeenCalledTimes(5);
+		} finally { runner.stop(); }
+	});
+
 	it("never sends a bearer to a host with the wrong identity", async () => {
 		const { connectToHost } = await import("./connectRuntime");
 		const { getSessions } = await import("./api");
@@ -133,6 +244,35 @@ describe("another paired host's live runner", () => {
 		} finally { runner.stop(); }
 	});
 
+	// #8369: the connection is handed back before its endpoint refresh finishes,
+	// so a late fallback to the kept password cannot change the config in use.
+	it("connects again with the kept password after a late credential repair", async () => {
+		const { connectToHost } = await import("./connectRuntime");
+		const { ApiError, getSessions, getNotifications } = await import("./api");
+		const endpoint = { kind: "lan" as const, host: config.host, port: 3011, secure: false };
+		let repair!: (repaired: boolean) => void;
+		const refused = { ...config, password: "aod_refused" };
+		vi.mocked(connectToHost)
+			.mockResolvedValueOnce({ ok: true, hostId: host.id, endpoint, config: refused, credentialRepair: new Promise<boolean>((done) => { repair = done; }) })
+			.mockResolvedValueOnce({ ok: true, hostId: host.id, endpoint, config });
+		vi.mocked(getSessions).mockImplementation(async (c: ServerConfig) => {
+			if (c.password === refused.password) throw new ApiError(401, "unauthorized");
+			return { projects: [], sessions: [], orchestrators: [], orchestratorId: null, stats: {} };
+		});
+		vi.mocked(getNotifications).mockResolvedValue({ notifications: [], unreadCount: 0, nextCursor: undefined });
+		const { emptyHostSnapshot, startOtherHost } = await import("./otherHosts");
+		let snapshot = emptyHostSnapshot(host);
+		const runner = startOtherHost(host, undefined, (patch) => { snapshot = { ...snapshot, ...patch }; });
+		try {
+			await runner.refresh();
+			expect(runner.config).toBeNull();
+			repair(true);
+			await vi.waitFor(() => expect(snapshot.connection).toBe("open"));
+			expect(runner.config).toBe(config);
+			expect(connectToHost).toHaveBeenCalledTimes(2);
+		} finally { runner.stop(); }
+	});
+
 	it("hides a cached bearer until a returning host has passed identity verification", async () => {
 		const { connectToHost } = await import("./connectRuntime");
 		const { getSessions, getNotifications } = await import("./api");
@@ -182,12 +322,92 @@ describe("another paired host's live runner", () => {
 			expect(snapshot.config).toBe(tunnelConfig);
 			await vi.advanceTimersByTimeAsync(60_001);
 			expect(connectToHost).toHaveBeenCalledTimes(2);
-			expect(snapshot.connection).toBe("connecting");
+			// A better verified route to a machine that is answering: it stays
+			// connected rather than reading as connecting until the new route's poll.
+			expect(snapshot.connection).toBe("open");
+			expect(snapshot.loading).toBe(false);
 			finishOldPoll(answer);
 			await vi.advanceTimersByTimeAsync(1);
 			expect(snapshot.config).toBe(lanConfig);
 			expect(snapshot.connection).toBe("open");
 			expect(getSessions).toHaveBeenCalledWith(lanConfig, "all");
+		} finally { runner.stop(); }
+	});
+
+	it("acts on a late credential repair from an upgrade race that found the same connection", async () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(1_000_000);
+		const { connectToHost } = await import("./connectRuntime");
+		const { findHost } = await import("./hosts");
+		const { getSessions, getNotifications } = await import("./api");
+		const tunnel = { kind: "tunnel" as const, host: "host-b.tunnel.test", port: 443, secure: true };
+		const lan = { kind: "lan" as const, host: "host-b.lan.test", port: 3011, secure: false };
+		const paired = { ...host, endpoints: [lan, tunnel] };
+		const tunnelConfig = { ...config, host: tunnel.host, httpPort: "443", secure: true, endpointKind: "tunnel" as const };
+		const repairedConfig = { ...tunnelConfig, password: "kept-password" };
+		let repair!: (repaired: boolean) => void;
+		vi.mocked(findHost).mockResolvedValue(paired);
+		vi.mocked(connectToHost)
+			.mockResolvedValueOnce({ ok: true, hostId: host.id, endpoint: tunnel, config: tunnelConfig })
+			.mockResolvedValueOnce({ ok: true, hostId: host.id, endpoint: tunnel, config: { ...tunnelConfig }, credentialRepair: new Promise<boolean>((done) => { repair = done; }) })
+			.mockResolvedValueOnce({ ok: true, hostId: host.id, endpoint: tunnel, config: repairedConfig });
+		vi.mocked(getSessions).mockResolvedValue({ projects: [], sessions: [], orchestrators: [], orchestratorId: null, stats: {} });
+		vi.mocked(getNotifications).mockResolvedValue({ notifications: [], unreadCount: 0, nextCursor: undefined });
+		const { emptyHostSnapshot, startOtherHost } = await import("./otherHosts");
+		let snapshot = emptyHostSnapshot(paired);
+		const runner = startOtherHost(paired, undefined, (patch) => { snapshot = { ...snapshot, ...patch }; });
+		try {
+			await runner.refresh();
+			await vi.advanceTimersByTimeAsync(60_001);
+			expect(connectToHost).toHaveBeenCalledTimes(2);
+			expect(runner.config).toBe(tunnelConfig);
+			repair(true);
+			await vi.advanceTimersByTimeAsync(1);
+			expect(connectToHost).toHaveBeenCalledTimes(3);
+			expect(runner.config).toBe(repairedConfig);
+		} finally { runner.stop(); }
+	});
+
+	it("acts on a late credential repair from an upgrade race whose connection a refused poll dropped", async () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(1_000_000);
+		const { connectToHost } = await import("./connectRuntime");
+		const { findHost } = await import("./hosts");
+		const { ApiError, getSessions, getNotifications } = await import("./api");
+		const tunnel = { kind: "tunnel" as const, host: "host-b.tunnel.test", port: 443, secure: true };
+		const lan = { kind: "lan" as const, host: "host-b.lan.test", port: 3011, secure: false };
+		const paired = { ...host, endpoints: [lan, tunnel] };
+		const tunnelConfig = { ...config, host: tunnel.host, httpPort: "443", secure: true, endpointKind: "tunnel" as const };
+		const repairedConfig = { ...tunnelConfig, password: "kept-password" };
+		const answer = { projects: [], sessions: [], orchestrators: [], orchestratorId: null, stats: {} };
+		let finishRace!: (result: unknown) => void;
+		let repair!: (repaired: boolean) => void;
+		vi.mocked(findHost).mockResolvedValue(paired);
+		vi.mocked(connectToHost)
+			.mockResolvedValueOnce({ ok: true, hostId: host.id, endpoint: tunnel, config: tunnelConfig })
+			.mockImplementationOnce(() => new Promise((resolve) => { finishRace = resolve as (result: unknown) => void; }))
+			.mockResolvedValueOnce({ ok: true, hostId: host.id, endpoint: tunnel, config: repairedConfig });
+		vi.mocked(getSessions).mockImplementation(async (c: ServerConfig) => {
+			if (c === tunnelConfig && vi.mocked(connectToHost).mock.calls.length >= 2) throw new ApiError(401, "unauthorized");
+			return answer;
+		});
+		vi.mocked(getNotifications).mockResolvedValue({ notifications: [], unreadCount: 0, nextCursor: undefined });
+		const { emptyHostSnapshot, startOtherHost } = await import("./otherHosts");
+		let snapshot = emptyHostSnapshot(paired);
+		const runner = startOtherHost(paired, undefined, (patch) => { snapshot = { ...snapshot, ...patch }; });
+		try {
+			await runner.refresh();
+			await vi.advanceTimersByTimeAsync(60_001);
+			expect(connectToHost).toHaveBeenCalledTimes(2);
+			// The poll during the race is refused and drops the connection.
+			await runner.refresh();
+			expect(runner.config).toBeNull();
+			finishRace({ ok: true, hostId: host.id, endpoint: tunnel, config: { ...tunnelConfig }, credentialRepair: new Promise<boolean>((done) => { repair = done; }) });
+			await vi.advanceTimersByTimeAsync(1);
+			repair(true);
+			await vi.advanceTimersByTimeAsync(1);
+			expect(connectToHost).toHaveBeenCalledTimes(3);
+			expect(runner.config).toBe(repairedConfig);
 		} finally { runner.stop(); }
 	});
 

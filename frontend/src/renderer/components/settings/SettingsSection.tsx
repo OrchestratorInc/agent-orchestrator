@@ -24,31 +24,43 @@ function repeatsPageTitle(title: string, pageTitle: string | null) {
  * `toolbar` sits under the heading and above the card — a SettingsSearch, for
  * instance. Its sticky wrapper's bottom padding is the gap to the card.
  * `action` sits at the right end of the heading line, vertically centred: a
- * ghost "Copy report" button or a muted figure, never a second heading.
+ * ghost button or a muted figure, never a second heading.
+ * `titleAction` sits right after the heading text on the same line: a small
+ * icon button that acts on the whole section, named by its tooltip.
+ * `description` is one muted line under the heading saying what the section
+ * is for; it shows only with the heading.
  * `testId` replaces the section's data-testid for suites that are not the
  * settings smoke suite.
+ * `groupClassName` adds classes to the grouped card, e.g. `settings-even-rows`.
  */
 export function SettingsSection({
 	title,
 	sectionId,
 	titleHidden,
+	description,
 	grouped,
 	toolbar,
 	action,
+	titleAction,
 	testId,
+	groupClassName,
 	children,
 }: {
 	title: string;
 	sectionId?: string;
 	titleHidden?: boolean;
+	description?: ReactNode;
 	grouped?: boolean;
 	toolbar?: ReactNode;
 	action?: ReactNode;
+	titleAction?: ReactNode;
 	testId?: string;
+	groupClassName?: string;
 	children: ReactNode;
 }) {
 	const pageTitle = useContext(SettingsPageTitleContext);
 	const showTitle = !titleHidden && !repeatsPageTitle(title, pageTitle);
+	const heading = <h2 className="min-w-0 text-sm font-medium leading-5 text-foreground">{title}</h2>;
 	const body = (
 		<div
 			className={cn(
@@ -56,6 +68,7 @@ export function SettingsSection({
 				grouped
 					? "settings-grouped-rows flex w-full flex-col"
 					: "flex w-full flex-col gap-1.5",
+				grouped && groupClassName,
 			)}
 		>
 			{children}
@@ -67,21 +80,31 @@ export function SettingsSection({
 			data-testid={testId ?? (sectionId ? "settings-section" : undefined)}
 			data-section={sectionId}
 		>
-			{action ? (
+			{action || (showTitle && titleAction) ? (
 				// h-5, the heading's own line: a taller action (a ghost button)
 				// centres on it and overhangs, so heading→card stays 12px.
 				<div className="flex h-5 items-center justify-between gap-3 px-(--settings-row-inset)">
-					{showTitle ? <h2 className="min-w-0 text-sm font-medium leading-5 text-foreground">{title}</h2> : <span />}
-					<div className="flex shrink-0 items-center">{action}</div>
+					{!showTitle ? <span /> : titleAction ? (
+						<div className="flex min-w-0 items-center gap-0.5">
+							{heading}
+							{titleAction}
+						</div>
+					) : heading}
+					{action ? <div className="flex shrink-0 items-center">{action}</div> : null}
 				</div>
 			) : showTitle ? (
 				<h2 className="px-(--settings-row-inset) text-sm font-medium leading-5 text-foreground">{title}</h2>
 			) : null}
+			{showTitle && description ? (
+				<p className="-mt-2 px-(--settings-row-inset) text-pretty text-control leading-4 text-settings-muted">{description}</p>
+			) : null}
 			{toolbar !== undefined ? (
 				// The wrapper stays whenever the prop is passed, even as null, so a toolbar
 				// that comes and goes does not remount the body. A search-first page (no
-				// visible title) tucks up under the page heading.
-				<div className={cn("flex w-full flex-col", toolbar && !showTitle && "-mt-6")}>
+				// visible title) starts at the page body's top padding like any other
+				// first row: the page title lives in the top bar, so there is no in-body
+				// heading to tuck under.
+				<div className="flex w-full flex-col">
 					{toolbar}
 					{body}
 				</div>
