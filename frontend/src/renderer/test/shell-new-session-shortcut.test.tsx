@@ -1999,6 +1999,29 @@ describe("shell session deep links", () => {
 		await waitFor(() => expect(useUiStore.getState().globalToast?.title).toContain("Session not found"));
 	});
 
+	it("drops a Cloud lookup when a newer link waits for a paired machine", async () => {
+		let answer: (value: unknown) => void = () => undefined;
+		shellMocks.state.cloudClient = { getSession: vi.fn(() => new Promise((resolve) => { answer = resolve; })) };
+		shellMocks.state.cloudReady = true;
+		shellMocks.state.cloudOrg = { org: { id: "org-1" }, isLoading: false };
+		const view = await renderShellWithReadyDaemon();
+		emitSessionDeepLink("ao-app://sessions/proj-cloud/sess-cloud");
+
+		useUiStore.setState({ remoteHosts: true });
+		shellMocks.state.remoteHostsState = { hosts: [{ hostId: "box-a", status: "connecting" }], listed: true, settled: true, refresh: async () => undefined };
+		await act(async () => {
+			view.rerender(
+				<Suspense fallback={null}>
+					<ShellRoute />
+				</Suspense>,
+			);
+		});
+		emitSessionDeepLink("ao-app://sessions/proj-remote/sess-remote");
+		await act(async () => answer({ session: { id: "sess-cloud", projectId: "proj-cloud", isTerminated: false } }));
+		expect(shellMocks.navigate).not.toHaveBeenCalled();
+		expect(useUiStore.getState().globalToast).toBeNull();
+	});
+
 	it("holds a remote-targeted link until the host's workspace data settles", async () => {
 		useUiStore.setState({ remoteHosts: true });
 		shellMocks.state.remoteHostsState = { hosts: [{ hostId: "box-a", status: "connecting" }], listed: true, settled: true, refresh: async () => undefined };

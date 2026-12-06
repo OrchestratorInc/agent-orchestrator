@@ -1677,6 +1677,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	useEffect(() => {
 		return aoBridge.app.onOpenSessionDeepLink((rawUrl) => {
 			if (!sessionDeepLinksReady) {
+				sessionDeepLinkRequestRef.current += 1;
 				pendingSessionDeepLinkRef.current = rawUrl;
 				return;
 			}
