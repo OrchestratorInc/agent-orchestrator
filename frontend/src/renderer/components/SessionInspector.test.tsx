@@ -6698,8 +6698,9 @@ describe("SessionInspector Cloud reviews", () => {
     cloudCpMock.listUserAgentModels.mockResolvedValue({
       source: "worker",
       models: [
-        { id: "claude-sonnet-4-5", displayName: "Sonnet 4.5", default: true, efforts: ["low", "medium", "high", "max"], defaultEffort: "high" },
-        { id: "claude-opus-4-1", displayName: "Opus 4.1", default: false, efforts: ["low", "medium", "high", "max"], defaultEffort: "high" },
+        // Cloud's Claude Code list offers xhigh, as its release list does.
+        { id: "claude-sonnet-4-5", displayName: "Sonnet 4.5", default: true, efforts: ["low", "medium", "high", "xhigh", "max"], defaultEffort: "high" },
+        { id: "claude-opus-4-1", displayName: "Opus 4.1", default: false, efforts: ["low", "medium", "high", "xhigh", "max"], defaultEffort: "high" },
       ],
     });
     cloudCpMock.updateSessionPreferences.mockResolvedValue({
@@ -6723,14 +6724,14 @@ describe("SessionInspector Cloud reviews", () => {
     );
     await waitFor(() => expect(screen.getByRole("button", { name: /Select reviewer agent/ })).toHaveTextContent("Opus 4.1"));
 
-    // Effort is the picked model's; Max saves with the model kept.
+    // Effort is the picked model's; Extra high saves with the model kept.
     await closeReviewerMenu();
     await openReviewerMenu("Effort");
-    await userEvent.click(screen.getByRole("menuitemradio", { name: "Max" }));
+    await userEvent.click(screen.getByRole("menuitemradio", { name: "Extra high" }));
     await waitFor(() =>
       expect(cloudCpMock.updateSessionPreferences).toHaveBeenLastCalledWith("org-1", "sess-1", {
         reviewerModel: "claude-opus-4-1",
-        reviewerEffort: "max",
+        reviewerEffort: "xhigh",
       }),
     );
   });
