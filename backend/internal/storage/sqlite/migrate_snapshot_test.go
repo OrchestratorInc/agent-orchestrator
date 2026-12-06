@@ -13,7 +13,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -42,6 +41,54 @@ const snapshotDSN = "?_pragma=busy_timeout(5000)&_pragma=foreign_keys(ON)"
 // noForeignKeysDSN is for tests that seed rows whose parents do not exist yet.
 const noForeignKeysDSN = "?_pragma=busy_timeout(5000)"
 
+var embeddedMigrationVersions struct {
+	sync.Once
+	versions []int64
+	err      error
+}
+
+// resolveEmbeddedMigrationVersion returns the highest real migration version in
+// migrationsFS at or below version (so sparse requests such as latest-1 map to
+// the exact preceding embedded migration rather than whatever happens to be in
+// a partial disk cache).
+func resolveEmbeddedMigrationVersion(t *testing.T, version int64) int64 {
+	t.Helper()
+	embeddedMigrationVersions.Do(func() {
+		entries, err := fs.ReadDir(migrationsFS, "migrations")
+		if err != nil {
+			embeddedMigrationVersions.err = err
+			return
+		}
+		versions := make([]int64, 0, len(entries))
+		for _, entry := range entries {
+			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".sql") {
+				continue
+			}
+			v, err := goose.NumericComponent(entry.Name())
+			if err != nil {
+				embeddedMigrationVersions.err = err
+				return
+			}
+			versions = append(versions, v)
+		}
+		slices.Sort(versions)
+		embeddedMigrationVersions.versions = versions
+	})
+	if embeddedMigrationVersions.err != nil {
+		t.Fatalf("list embedded migrations: %v", embeddedMigrationVersions.err)
+	}
+	var target int64
+	for _, v := range embeddedMigrationVersions.versions {
+		if v <= version {
+			target = v
+		}
+	}
+	if target == 0 {
+		t.Fatalf("no embedded migrations at or below version %d", version)
+	}
+	return target
+}
+
 // migratedDatabaseSnapshot returns a copy of a database migrated through
 // version. Versions below the highest one built are served from the cache, so
 // requests may arrive in any order. When AO_TEST_SQLITE_CACHE_DIR is set (e.g.
@@ -54,10 +101,12 @@ func migratedDatabaseSnapshot(t *testing.T, version int64) []byte {
 		return append([]byte(nil), snapshot...)
 	}
 	if cacheDir := os.Getenv("AO_TEST_SQLITE_CACHE_DIR"); cacheDir != "" {
-		if snapshot, ok := loadCachedMigrationSnapshot(cacheDir, version); ok {
+		target := resolveEmbeddedMigrationVersion(t, version)
+		if snapshot, ok := loadCachedMigrationSnapshot(cacheDir, target); ok {
 			if migrationSnapshots.images == nil {
 				migrationSnapshots.images = map[int64][]byte{}
 			}
+			migrationSnapshots.images[target] = snapshot
 			migrationSnapshots.images[version] = snapshot
 			return append([]byte(nil), snapshot...)
 		}
@@ -69,32 +118,9 @@ func migratedDatabaseSnapshot(t *testing.T, version int64) []byte {
 	return append([]byte(nil), snapshot...)
 }
 
-func loadCachedMigrationSnapshot(cacheDir string, version int64) ([]byte, bool) {
-	snapDir := filepath.Join(cacheDir, "snapshots")
-	if data, err := os.ReadFile(filepath.Join(snapDir, fmt.Sprintf("%d.db", version))); err == nil {
-		return data, true
-	}
-	manifest, err := os.ReadFile(filepath.Join(snapDir, "versions.txt"))
-	if err != nil {
-		return nil, false
-	}
-	var target int64
-	for _, line := range strings.Split(strings.TrimSpace(string(manifest)), "\n") {
-		if line == "" {
-			continue
-		}
-		v, err := strconv.ParseInt(line, 10, 64)
-		if err != nil {
-			return nil, false
-		}
-		if v <= version {
-			target = v
-		}
-	}
-	if target == 0 {
-		return nil, false
-	}
-	data, err := os.ReadFile(filepath.Join(snapDir, fmt.Sprintf("%d.db", target)))
+func loadCachedMigrationSnapshot(cacheDir string, targetVersion int64) ([]byte, bool) {
+	snapPath := filepath.Join(filepath.Clean(cacheDir), "snapshots", fmt.Sprintf("%d.db", targetVersion))
+	data, err := os.ReadFile(snapPath)
 	if err != nil {
 		return nil, false
 	}
@@ -103,26 +129,17 @@ func loadCachedMigrationSnapshot(cacheDir string, version int64) ([]byte, bool) 
 
 func saveCachedMigrationSnapshots(t *testing.T, cacheDir string, images map[int64][]byte) {
 	t.Helper()
-	snapDir := filepath.Join(cacheDir, "snapshots")
+	snapDir := filepath.Join(filepath.Clean(cacheDir), "snapshots")
 	if err := os.MkdirAll(snapDir, 0o750); err != nil {
 		t.Fatalf("create snapshot cache dir: %v", err)
 	}
-	versions := make([]int64, 0, len(images))
 	for v, data := range images {
-		versions = append(versions, v)
 		dst := filepath.Join(snapDir, fmt.Sprintf("%d.db", v))
 		if _, err := os.Stat(dst); err == nil {
 			continue
 		}
 		writeFileAtomic(t, dst, data)
 	}
-	slices.Sort(versions)
-	var b strings.Builder
-	for _, v := range versions {
-		b.WriteString(strconv.FormatInt(v, 10))
-		b.WriteByte('\n')
-	}
-	writeFileAtomic(t, filepath.Join(snapDir, "versions.txt"), []byte(b.String()))
 }
 
 func writeFileAtomic(t *testing.T, dst string, data []byte) {
