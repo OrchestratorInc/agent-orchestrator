@@ -256,6 +256,9 @@ type Service struct {
 	agentReadiness      ports.AgentReadinessProvider
 	runBackground       func(func())
 	orchestratorLocksMu sync.Mutex
+	// parentMu holds a parent link's ancestry check and its write together, so
+	// two concurrent links cannot each pass the check and store a cycle.
+	parentMu sync.Mutex
 	orchestratorLocks   map[domain.ProjectID]*sync.Mutex
 	workspaceCache      *workspaceCache
 	workspaceManifests  *workspaceManifestIndex
@@ -1813,6 +1816,8 @@ func (s *Service) SetAutoInjectCI(ctx context.Context, id domain.SessionID, auto
 // and must not be id or one of the sessions id started. An orchestrator stands
 // for its project, so it neither takes a parent nor is one.
 func (s *Service) SetParent(ctx context.Context, id, parent domain.SessionID) (domain.Session, error) {
+	s.parentMu.Lock()
+	defer s.parentMu.Unlock()
 	var link *domain.SessionID
 	if parent != "" {
 		if rec, ok, err := s.store.GetSession(ctx, id); err != nil {
@@ -1878,12 +1883,16 @@ func (s *Service) SettleChildrenForArchive(ctx context.Context, id domain.Sessio
 		return fmt.Errorf("list the sessions %s started: %w", id, err)
 	}
 	var grandparent domain.SessionID
+	// Archived sessions stay in the index so the walk below reaches the live
+	// sessions they started.
 	children := map[domain.SessionID][]domain.SessionID{}
+	live := map[domain.SessionID]bool{}
 	for _, rec := range all {
 		if rec.ID == id {
 			grandparent = rec.ParentSessionID
 		}
-		if !rec.IsTerminated && rec.ParentSessionID != "" {
+		live[rec.ID] = !rec.IsTerminated
+		if rec.ParentSessionID != "" {
 			children[rec.ParentSessionID] = append(children[rec.ParentSessionID], rec.ID)
 		}
 	}
@@ -1891,14 +1900,20 @@ func (s *Service) SettleChildrenForArchive(ctx context.Context, id domain.Sessio
 		if grandparent == "" {
 			return nil
 		}
+		s.parentMu.Lock()
+		defer s.parentMu.Unlock()
 		for _, child := range children[id] {
+			if !live[child] {
+				continue
+			}
 			if _, err := s.store.SetSessionParent(ctx, child, &grandparent, s.now()); err != nil {
 				return fmt.Errorf("move %s up from %s: %w", child, id, err)
 			}
 		}
 		return nil
 	}
-	// Every live descendant, so no grandchild stays live under an archived parent.
+	// Every live descendant, through archived ones too, so no grandchild stays
+	// live under an archived parent.
 	seen := map[domain.SessionID]bool{id: true}
 	for queue := children[id]; len(queue) > 0; {
 		child := queue[0]
@@ -1908,6 +1923,9 @@ func (s *Service) SettleChildrenForArchive(ctx context.Context, id domain.Sessio
 		}
 		seen[child] = true
 		queue = append(queue, children[child]...)
+		if !live[child] {
+			continue
+		}
 		if _, err := s.RequestKill(ctx, child); err != nil {
 			return fmt.Errorf("archive %s with %s: %w", child, id, err)
 		}

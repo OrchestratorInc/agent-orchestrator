@@ -6475,6 +6475,8 @@ func TestSettleChildrenForArchive(t *testing.T) {
 			{ID: "w1", Kind: domain.KindWorker, ParentSessionID: "lead"},
 			{ID: "w1a", Kind: domain.KindWorker, ParentSessionID: "w1"},
 			{ID: "done", Kind: domain.KindWorker, ParentSessionID: "lead", IsTerminated: true},
+			// Live, under a child archived earlier without a choice.
+			{ID: "late", Kind: domain.KindWorker, ParentSessionID: "done"},
 		} {
 			rec.ProjectID = "mer"
 			st.sessions[rec.ID] = rec
@@ -6487,9 +6489,9 @@ func TestSettleChildrenForArchive(t *testing.T) {
 	if err := NewWithDeps(Deps{Manager: &fakeCommander{}, Store: st}).SettleChildrenForArchive(ctx, "lead", ArchiveChildrenReparent); err != nil {
 		t.Fatal(err)
 	}
-	if parentOf(st, "w1") != "orch" || parentOf(st, "w1a") != "w1" || parentOf(st, "done") != "lead" {
-		t.Fatalf("after reparent: w1=%q w1a=%q done=%q, want only the live child moved up to orch",
-			parentOf(st, "w1"), parentOf(st, "w1a"), parentOf(st, "done"))
+	if parentOf(st, "w1") != "orch" || parentOf(st, "w1a") != "w1" || parentOf(st, "done") != "lead" || parentOf(st, "late") != "done" {
+		t.Fatalf("after reparent: w1=%q w1a=%q done=%q late=%q, want only the live child moved up to orch",
+			parentOf(st, "w1"), parentOf(st, "w1a"), parentOf(st, "done"), parentOf(st, "late"))
 	}
 
 	// A root has nowhere to move its children to: they keep their link rather
@@ -6503,8 +6505,9 @@ func TestSettleChildrenForArchive(t *testing.T) {
 	if err := NewWithDeps(Deps{Manager: cmd, Store: seed()}).SettleChildrenForArchive(ctx, "lead", ArchiveChildrenArchive); err != nil {
 		t.Fatal(err)
 	}
-	if want := []domain.SessionID{"w1", "w1a"}; !slices.Equal(cmd.killed, want) {
-		t.Fatalf("archived = %v, want every live descendant %v", cmd.killed, want)
+	slices.Sort(cmd.killed)
+	if want := []domain.SessionID{"late", "w1", "w1a"}; !slices.Equal(cmd.killed, want) {
+		t.Fatalf("archived = %v, want every live descendant, through the archived one, %v", cmd.killed, want)
 	}
 
 	cmd = &fakeCommander{}
