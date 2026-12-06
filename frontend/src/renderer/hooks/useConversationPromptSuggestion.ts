@@ -1,11 +1,16 @@
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useCallback, useMemo, useRef } from "react";
 import { clientForSessionHost } from "../lib/host-clients";
+import { markApiError } from "../lib/reported-errors";
 import type { ConversationMessage, ConversationSnapshot } from "../types/conversation";
 
 const inactiveQueryKey = ["conversation-prompt-suggestion", "inactive"] as const;
 const busyError = new Error("Prompt suggestion capacity is busy");
 const staleError = new Error("Prompt suggestion controller state changed");
+// Both stand for a daemon or Cloud answer, not a fault: keep the query cache's
+// error reporting from sending them to Sentry.
+markApiError(busyError);
+markApiError(staleError);
 // Navigation and query GC must not undo Escape. Bound this to recent contexts and
 // let the QueryClient's lifetime own it, rather than retaining every past turn.
 const dismissedContextsByClient = new WeakMap<QueryClient, Set<string>>();

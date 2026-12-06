@@ -17,6 +17,11 @@ import {
 	type BrowserStyleAdjustment,
 } from "./shared/browser-annotations";
 import { promptPositionForRect, type AnnotationRectLike } from "./shared/browser-annotation-overlay";
+import { createDictationController } from "./shared/dictation-controller";
+import { dictationIpc } from "./shared/dictation-ipc";
+import { DICTATION_METER_BARS, dictationMeterSteps, drawDictationBars, runDictationMeter } from "./shared/dictation-meter";
+import { isTrustedUserEvent } from "./shared/trusted-event";
+import { cssEase, EASE_IN_OUT, EASE_OUT, MOTION_MS, MOTION_S } from "./renderer/lib/motion";
 
 let enabled = false;
 let session = createBrowserAnnotationSession(window.location.href, document.title || undefined);
@@ -33,7 +38,36 @@ type AdjustmentLockName = "ratio" | "paddingHorizontal" | "paddingVertical" | "m
 const emptyAdjustmentLocks = () => ({ ratio: false, paddingHorizontal: false, paddingVertical: false, marginHorizontal: false, marginVertical: false, ratioValue: 0 });
 let adjustmentLocks = emptyAdjustmentLocks();
 let nextLocalId = 0;
-let screenshotNoticeTimer: ReturnType<typeof setTimeout> | null = null;
+let noticeTimer: ReturnType<typeof setTimeout> | null = null;
+/** Whether the composer may dictate (macOS only), as the shell last said. */
+let dictationAllowed = false;
+/**
+ * Where the running dictation's words go: they replace the selection the run
+ * started from, between `before` and `after`.
+ */
+let dictationPlacement: {
+	before: string;
+	/** What the run replaces; kept if no words arrive. */
+	selected: string;
+	after: string;
+	/** Spaces for when the words would otherwise run into the text around them. */
+	prefix: string;
+	suffix: string;
+} | null = null;
+let stopDictationMeter: (() => void) | null = null;
+/** The meter's bars, read when the mic control is (re)built rather than every frame. */
+let dictationBars: HTMLElement[] = [];
+const dictationTransport = dictationIpc(ipcRenderer);
+/** Native macOS dictation into the comment, run as the chat composer's is (useDictation). */
+const dictation = createDictationController(dictationTransport, {
+	onPhase: () => syncDictationButton(),
+	onText: (text) => showDictatedText(text),
+	onEnd: () => {
+		dictationPlacement = null;
+		syncDictationButton();
+	},
+	onError: (message) => showNotice(message, 6_000),
+});
 
 const ADJUST_MODE_ENABLED = true;
 
@@ -48,10 +82,13 @@ const ADJUSTMENT_MIN_HEIGHT = 180;
  * shares with the element glued in place while the panel settles; the previous
  * symmetric ease-in-out spent its first third barely moving and then lurched.
  */
-const COMPOSER_TRANSITION_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
-const COMPOSER_OPEN_MS = 0.3;
-const COMPOSER_CLOSE_MS = 0.22;
-const SPACING_SECTION_MS = 0.22;
+const COMPOSER_TRANSITION_EASE: [number, number, number, number] = [...EASE_OUT];
+const COMPOSER_OPEN_MS = MOTION_S.slow;
+const COMPOSER_CLOSE_MS = MOTION_S.moderate;
+const SPACING_SECTION_MS = MOTION_S.moderate;
+/** The overlay CSS below runs inside web pages, where AO's CSS variables do not exist. */
+const OVERLAY_EASE = cssEase(EASE_OUT);
+const OVERLAY_MOVE_EASE = cssEase(EASE_IN_OUT);
 let adjustmentPanelAnimation: { stop: () => void } | null = null;
 /** While true the panel animation owns the card's edge, so a scroll, resize or
  *  input event mid-flight must not re-anchor the composer underneath it. */
@@ -127,6 +164,7 @@ const SUPPORTED_ADJUSTMENT_PROPERTIES = new Set(ADJUSTMENTS.map((item) => item.p
 
 ipcRenderer.on("browser:annotation:setMode", (_event, input: BrowserAnnotationPageMode) => {
 	if (input?.theme) theme = input.theme;
+	dictationAllowed = input?.dictation === true;
 	const nextEnabled = Boolean(input?.enabled);
 	// Clear any in-progress composer before applying the stored session when
 	// leaving mode, so a stale draft from main cannot reopen the input.
@@ -150,6 +188,10 @@ ipcRenderer.on("browser:annotation:action", (_event, action: string) => {
 	else if (action === "discard-all") discardAll();
 	else if (action === "submit") void submitBatch();
 });
+
+// The tab or panel was hidden, so the user can no longer see the dictation.
+// Finish it as leaving the app does: the final wording still arrives here.
+ipcRenderer.on("browser:annotation:stopDictation", () => dictation.stop());
 
 window.addEventListener("beforeunload", cleanupOverlay);
 
@@ -247,7 +289,9 @@ function handleKeyDown(event: KeyboardEvent): void {
 	if (!enabled || isOverlayEvent(event)) return;
 	if (event.key === "Escape") {
 		event.preventDefault();
-		if (session.draft) closeComposer();
+		// Escape belongs to dictation while it runs, as in the chat composer.
+		if (dictation.phase !== "idle") finishDictation();
+		else if (session.draft) closeComposer();
 		else setEnabled(false, "escape");
 	} else if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
 		event.preventDefault();
@@ -337,7 +381,7 @@ async function captureScreenshot(): Promise<void> {
 	await waitForPaint();
 	const copied = Boolean(await ipcRenderer.invoke("browser:annotation:capture"));
 	renderAll();
-	if (copied) showScreenshotNotice();
+	if (copied) showNotice("Screenshot copied to clipboard", 1_600);
 }
 
 function discardSelected(): void {
@@ -372,16 +416,114 @@ function discardAll(): void {
 	renderAll();
 }
 
-function showScreenshotNotice(): void {
-	const notice = ensureOverlay().querySelector<HTMLElement>(".screenshot-notice");
+function showNotice(message: string, durationMs: number): void {
+	const notice = ensureOverlay().querySelector<HTMLElement>(".notice");
 	if (!notice) return;
+	notice.textContent = message;
 	notice.hidden = false;
-	if (screenshotNoticeTimer) clearTimeout(screenshotNoticeTimer);
-	screenshotNoticeTimer = setTimeout(() => {
-		const current = shadow?.querySelector<HTMLElement>(".screenshot-notice");
+	if (noticeTimer) clearTimeout(noticeTimer);
+	noticeTimer = setTimeout(() => {
+		const current = shadow?.querySelector<HTMLElement>(".notice");
 		if (current) current.hidden = true;
-		screenshotNoticeTimer = null;
-	}, 1_600);
+		noticeTimer = null;
+	}, durationMs);
+}
+
+/** The transcript streams in at the caret while the user speaks. */
+function startDictation(): void {
+	const draft = session.draft;
+	const textarea = shadow?.querySelector<HTMLTextAreaElement>(".composer-note");
+	if (!draft || !textarea || dictation.phase !== "idle") return;
+	const start = textarea.selectionStart ?? draft.body.length;
+	const end = textarea.selectionEnd ?? start;
+	const before = draft.body.slice(0, start);
+	const after = draft.body.slice(end);
+	dictationPlacement = {
+		before,
+		selected: draft.body.slice(start, end),
+		after,
+		// Words are spaced from words, not from the brackets and punctuation around
+		// them. A straight quote opens after a space (or at the start) and closes
+		// before one (or at the end).
+		prefix: before && !/(?:[\s([{“‘]|(?:^|\s)["'])$/.test(before) ? " " : "",
+		suffix: after && !/^(?:[\s.,;:!?)\]}”’…]|["'](?:\s|$))/.test(after) ? " " : "",
+	};
+	dictation.start();
+}
+
+/** Shows the transcript so far in place of the previous one. */
+function showDictatedText(text: string): void {
+	const run = dictationPlacement;
+	const draft = session.draft;
+	if (!run || !draft) return;
+	// Until words arrive the note keeps what the run would replace.
+	const words = text ? run.prefix + text : "";
+	draft.body = run.before + (words ? words + run.suffix : run.selected) + run.after;
+	const textarea = shadow?.querySelector<HTMLTextAreaElement>(".composer-note");
+	if (textarea) {
+		textarea.value = draft.body;
+		if (words) {
+			const caret = run.before.length + words.length;
+			textarea.setSelectionRange(caret, caret);
+		} else textarea.setSelectionRange(run.before.length, run.before.length + run.selected.length);
+		resizeOpenComposer();
+	}
+	emitState();
+}
+
+/** Re-fits the open composer to its note, after the note or its row changed. */
+function resizeOpenComposer(): void {
+	const form = shadow?.querySelector<HTMLFormElement>(".composer");
+	const textarea = form?.querySelector<HTMLTextAreaElement>(".composer-note");
+	if (form && textarea && composerAnchorRect) resizeAndPositionComposer(form, textarea, composerAnchorRect);
+}
+
+function toggleDictation(): void {
+	if (dictation.phase === "idle") startDictation();
+	else finishDictation();
+}
+
+/**
+ * Escape or the mic while dictating: finish with the recognizer's final
+ * wording, or, if it is already finishing (slow, or stalled), stop at once
+ * and keep the words so far, so the comment is never stuck.
+ */
+function finishDictation(): void {
+	if (dictation.phase === "finishing") dictation.halt();
+	else dictation.stop();
+}
+
+/** Puts the mic control and its level meter in step with the running dictation. */
+function syncDictationButton(): void {
+	const listening = dictation.phase === "listening";
+	if (listening && !stopDictationMeter) stopDictationMeter = runDictationMeter(dictationTransport.onEvent, drawDictationMeter);
+	if (!listening && stopDictationMeter) {
+		stopDictationMeter();
+		stopDictationMeter = null;
+	}
+	const button = shadow?.querySelector<HTMLButtonElement>('[data-action="dictate"]');
+	if (!button) return;
+	const dictating = dictation.phase !== "idle";
+	const widening = button.classList.contains("dictate-button--active") !== dictating;
+	button.classList.toggle("dictate-button--active", dictating);
+	// A toggle keeps one name and reports its state through aria-pressed; only
+	// the tooltip says what a click does now.
+	button.setAttribute("aria-pressed", String(dictating));
+	button.title = dictating ? "Finish dictation" : "Dictate";
+	const meter = button.querySelector(".dictation-meter");
+	if (dictating && !meter)
+		button.innerHTML = `<span class="dictation-meter" aria-hidden="true">${'<span class="dictation-bar"></span>'.repeat(DICTATION_METER_BARS)}</span>`;
+	else if (!dictating && meter) button.innerHTML = icon("mic");
+	dictationBars = Array.from(button.querySelectorAll<HTMLElement>(".dictation-bar"));
+	if (!listening) drawDictationMeter(dictationMeterSteps(0, 0));
+	// The pill takes width from the note, which may now wrap differently. Without
+	// motion the width changes at once; otherwise "transitionend" re-fits it too.
+	if (widening) resizeOpenComposer();
+}
+
+/** Bars grow from the 3px resting dot, 1px per step. */
+function drawDictationMeter(steps: number[]): void {
+	drawDictationBars(dictationBars, steps);
 }
 
 function emitState(): void {
@@ -455,7 +597,8 @@ function renderMarkers(): void {
 function renderComposer(): void {
 	const mount = ensureOverlay().querySelector<HTMLElement>(".composer-mount")!;
 	const draft = session.draft;
-	if (!draft) { mount.innerHTML = ""; return; }
+	// Saved, discarded or closed: a dictation still running keeps the words it gave.
+	if (!draft) { dictation.halt(); mount.innerHTML = ""; return; }
 	const target = selectedElement ?? resolveTarget(draft.target);
 	// Always built in its comment shape, with the input row first: the adjustment
 	// panel is added and removed in place so the row (and the caret) survives the
@@ -465,6 +608,7 @@ function renderComposer(): void {
 			<div class="composer-input-row">
 				${ADJUST_MODE_ENABLED ? `<button type="button" data-action="adjust" class="adjust-button" aria-label="Adjust element" title="Adjust element">${adjustIcon()}</button>` : ""}
 				<textarea class="composer-note" rows="1" aria-label="Comment" placeholder="Add a comment..."></textarea>
+				${dictationAllowed ? `<button type="button" data-action="dictate" class="dictate-button" aria-label="Dictate" aria-pressed="false" title="Dictate">${icon("mic")}</button>` : ""}
 				<button type="button" data-action="add" class="add-button" aria-label="Add annotation" title="Add annotation">${icon("arrow")}</button>
 			</div>
 		</form>`;
@@ -475,6 +619,8 @@ function renderComposer(): void {
 	if (!composerAnchorRect && target) composerAnchorRect = copyRect(target.getBoundingClientRect());
 	const resize = () => composerAnchorRect && resizeAndPositionComposer(form, textarea, composerAnchorRect);
 	textarea.addEventListener("input", () => {
+		// Typing takes over from dictation, so the next transcript update cannot overwrite it.
+		dictation.halt();
 		draft.body = textarea.value;
 		resize();
 		emitState();
@@ -482,6 +628,7 @@ function renderComposer(): void {
 	textarea.addEventListener("keydown", (event) => {
 		event.stopPropagation();
 		if (event.key === "Enter" && !event.shiftKey && !event.metaKey && !event.ctrlKey) { event.preventDefault(); saveDraft(); }
+		else if (event.key === "Escape" && dictation.phase !== "idle") { event.preventDefault(); finishDictation(); }
 		else if (event.key === "Escape") { event.preventDefault(); closeComposer(); }
 		else if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void submitBatch(); }
 	});
@@ -491,14 +638,29 @@ function renderComposer(): void {
 		event.stopPropagation();
 		if (event.key === "Escape") {
 			event.preventDefault();
-			closeComposer();
+			if (dictation.phase !== "idle") finishDictation();
+			else closeComposer();
 		}
 	});
 	form.querySelector<HTMLElement>('[data-action="adjust"]')?.addEventListener("click", () => {
 		void toggleAdjustmentMode(form, draft, target, resize);
 	});
+	const dictateButton = form.querySelector<HTMLButtonElement>('[data-action="dictate"]');
+	// Keep focus in the note, where the words appear.
+	dictateButton?.addEventListener("mousedown", (event) => event.preventDefault());
+	dictateButton?.addEventListener("transitionend", (event) => {
+		if (event.propertyName === "width") resize();
+	});
+	dictateButton?.addEventListener("click", (event) => {
+		// The page can click this control from script; only the user may turn on
+		// the microphone.
+		if (!isTrustedUserEvent(event)) return;
+		textarea.focus();
+		toggleDictation();
+	});
 	addButton?.addEventListener("click", () => saveDraft());
 	syncComposerAddButton();
+	syncDictationButton();
 	resize();
 	// A re-opened saved adjustment arrives already expanded; the composer itself
 	// appeared instantly, so there is nothing to open *from*.
@@ -612,7 +774,7 @@ async function toggleAdjustmentMode(
 	}
 }
 
-function icon(name: "camera" | "eye" | "trash" | "close" | "arrow" | "check" | "sliders" | "sliders-horizontal" | "palette" | "sparkles" | "settings" | "reset" | "link" | "plus"): string {
+function icon(name: "camera" | "eye" | "trash" | "close" | "arrow" | "check" | "sliders" | "sliders-horizontal" | "palette" | "sparkles" | "settings" | "reset" | "link" | "plus" | "mic"): string {
 	const paths = {
 		camera: '<path d="M14.5 5 13 3h-4L7.5 5H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2z"/><circle cx="11" cy="11" r="3.5"/>',
 		eye: '<path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="2.5"/>',
@@ -628,6 +790,7 @@ function icon(name: "camera" | "eye" | "trash" | "close" | "arrow" | "check" | "
 		reset: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8m0-5v5h5"/>',
 		link: '<path d="M10 13a5 5 0 0 0 7.54.54l2-2a5 5 0 0 0-7.07-7.07l-1.15 1.15M14 11a5 5 0 0 0-7.54-.54l-2 2a5 5 0 0 0 7.07 7.07l1.14-1.14"/>',
 		plus: '<path d="M12 5v14M5 12h14"/>',
+		mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
 	};
 	return `<svg viewBox="0 0 24 24" aria-hidden="true">${paths[name]}</svg>`;
 }
@@ -1434,9 +1597,11 @@ function ensureOverlay(): ShadowRoot {
 	host.setAttribute("data-ao-annotation-root", "");
 	host.style.cssText = "position:fixed;inset:0;z-index:2147483647;pointer-events:none";
 	(document.documentElement ?? document.body).appendChild(host);
-	shadow = host.attachShadow({ mode: "open" });
+	// Closed, so the page's scripts cannot reach the composer and read what the
+	// user types or dictates into it.
+	shadow = host.attachShadow({ mode: "closed" });
 	registerFonts(shadow);
-	shadow.innerHTML = `<style>${overlayStyles()}</style><div class="hover" hidden></div><div class="markers"></div><div class="composer-mount"></div><div class="screenshot-notice chrome" hidden>Screenshot copied to clipboard</div>`;
+	shadow.innerHTML = `<style>${overlayStyles()}</style><div class="hover" hidden></div><div class="markers"></div><div class="composer-mount"></div><div class="notice chrome" role="status" hidden></div>`;
 	return shadow;
 }
 
@@ -1477,7 +1642,7 @@ function overlayStyles(): string {
 		.hover{
 			position:fixed;box-sizing:border-box;border:2px solid #4d8dff;border-radius:var(--radius);
 			background:rgba(77,141,255,.10);pointer-events:none;
-			transition:left 180ms ease,top 180ms ease,width 180ms ease,height 180ms ease;
+			transition:left ${MOTION_MS.moderate}ms ${OVERLAY_MOVE_EASE},top ${MOTION_MS.moderate}ms ${OVERLAY_MOVE_EASE},width ${MOTION_MS.moderate}ms ${OVERLAY_MOVE_EASE},height ${MOTION_MS.moderate}ms ${OVERLAY_MOVE_EASE};
 		}
 		.hover--tracking{transition:none}
 		.marker{
@@ -1490,7 +1655,7 @@ function overlayStyles(): string {
 			display:inline-flex;height:var(--control);align-items:center;justify-content:center;
 			border:1px solid transparent;border-radius:var(--radius);background:var(--muted);color:var(--fg);
 			padding:0 10px;font:400 12px/1 "Geist Variable",system-ui,sans-serif;cursor:pointer;
-			transition:background-color 120ms ease,border-color 120ms ease,color 120ms ease,opacity 120ms ease;
+			transition:background-color ${MOTION_MS.fast}ms ${OVERLAY_EASE},border-color ${MOTION_MS.fast}ms ${OVERLAY_EASE},color ${MOTION_MS.fast}ms ${OVERLAY_EASE},opacity ${MOTION_MS.fast}ms ${OVERLAY_EASE};
 		}
 		button:hover{background:color-mix(in oklch,var(--muted) 88%,var(--fg))}
 		button:disabled{opacity:.5;cursor:default}
@@ -1512,7 +1677,7 @@ function overlayStyles(): string {
 		.composer-input-row{display:flex;min-width:0;align-items:flex-start;gap:var(--gap)}
 		.adjust-button{
 			transform-origin:center;
-			transition:background-color 120ms ease,color 120ms ease,opacity 120ms ease,transform 120ms ease;
+			transition:background-color ${MOTION_MS.fast}ms ${OVERLAY_EASE},color ${MOTION_MS.fast}ms ${OVERLAY_EASE},opacity ${MOTION_MS.fast}ms ${OVERLAY_EASE},transform ${MOTION_MS.fast}ms ${OVERLAY_EASE};
 		}
 		.adjust-button:not(:disabled):active{transform:scale(0.98)}
 		.adjust-button{
@@ -1527,12 +1692,29 @@ function overlayStyles(): string {
 			width:var(--control);height:var(--control);flex:0 0 var(--control);align-self:flex-start;
 			border:0;border-radius:var(--radius);background:transparent;color:var(--muted-fg);padding:0;
 			transform-origin:center;
-			transition:background-color 120ms ease,color 120ms ease,opacity 120ms ease,transform 120ms ease;
+			transition:background-color ${MOTION_MS.fast}ms ${OVERLAY_EASE},color ${MOTION_MS.fast}ms ${OVERLAY_EASE},opacity ${MOTION_MS.fast}ms ${OVERLAY_EASE},transform ${MOTION_MS.fast}ms ${OVERLAY_EASE};
 		}
 		.add-button:not(:disabled):hover{background:var(--muted);color:var(--fg)}
 		.add-button:not(:disabled):active{transform:scale(0.98)}
 		.add-button:disabled{background:transparent}
 		.add-button svg{width:16px;height:16px}
+		/* Same ghost box as the add control; while dictating it widens into a
+		   filled pill that holds the level meter, as in the chat composer. */
+		.dictate-button{
+			width:var(--control);height:var(--control);flex:0 0 auto;align-self:flex-start;
+			display:inline-flex;align-items:center;justify-content:center;overflow:hidden;
+			border:0;border-radius:var(--radius);background:transparent;color:var(--muted-fg);padding:0;
+			transform-origin:center;
+			transition:width ${MOTION_MS.moderate}ms ${OVERLAY_EASE},background-color ${MOTION_MS.fast}ms ${OVERLAY_EASE},color ${MOTION_MS.fast}ms ${OVERLAY_EASE},transform ${MOTION_MS.fast}ms ${OVERLAY_EASE};
+		}
+		.dictate-button:hover{background:var(--muted);color:var(--fg)}
+		.dictate-button:active{transform:scale(0.98)}
+		.dictate-button svg{width:16px;height:16px}
+		.dictate-button--active,.dictate-button--active:hover{
+			width:76px;border-radius:calc(var(--control) / 2);background:var(--accent);color:var(--accent-fg);
+		}
+		.dictation-meter{display:flex;height:20px;align-items:center;gap:2px}
+		.dictation-bar{width:3px;height:3px;border-radius:1.5px;background:currentColor}
 		.composer-note{
 			display:block;box-sizing:border-box;min-width:0;flex:1;resize:none;
 			border:0;background:transparent;color:var(--fg);caret-color:var(--fg);
@@ -1558,7 +1740,7 @@ function overlayStyles(): string {
 		/* Fades the edge the content runs past, where the scrollbar would be. */
 		.adjustment-panel::before,.adjustment-panel::after{
 			content:"";position:absolute;inset-inline:0;height:16px;pointer-events:none;
-			opacity:0;transition:opacity 150ms ease-out;
+			opacity:0;transition:opacity ${MOTION_MS.normal}ms ${OVERLAY_EASE};
 		}
 		.adjustment-panel::before{top:0;background:linear-gradient(to bottom,var(--bg),transparent)}
 		.adjustment-panel::after{bottom:0;background:linear-gradient(to top,var(--bg),transparent)}
@@ -1602,7 +1784,7 @@ function overlayStyles(): string {
 			align-items:center;gap:4px;box-sizing:border-box;
 			min-width:0;height:var(--control);padding-inline:10px;
 			border-radius:var(--radius);background:color-mix(in oklch,var(--muted) 70%,transparent);
-			transition:background-color 120ms ease,box-shadow 120ms ease;
+			transition:background-color ${MOTION_MS.fast}ms ${OVERLAY_EASE},box-shadow ${MOTION_MS.fast}ms ${OVERLAY_EASE};
 		}
 		.field--wide{grid-column:span 2}
 		.field:hover{background:color-mix(in oklch,var(--muted) 88%,transparent)}
@@ -1612,7 +1794,7 @@ function overlayStyles(): string {
 			min-width:0;overflow:hidden;color:var(--muted-fg);
 			font:500 10px/1 "Geist Variable",system-ui,sans-serif;
 			text-overflow:ellipsis;white-space:nowrap;user-select:none;
-			transition:opacity 120ms ease;
+			transition:opacity ${MOTION_MS.fast}ms ${OVERLAY_EASE};
 		}
 		.field input,.field select,.property-textarea{
 			box-sizing:border-box;min-width:0;width:100%;height:var(--control);
@@ -1647,7 +1829,7 @@ function overlayStyles(): string {
 			display:inline-flex;width:24px;height:24px;align-items:center;justify-content:center;
 			border:0;border-radius:6px;background:transparent;color:var(--fg);padding:0;
 			opacity:0;pointer-events:none;transform:translateY(-50%) scale(0.25);
-			transition:opacity 120ms ease,transform 120ms ease,background-color 120ms ease;
+			transition:opacity ${MOTION_MS.fast}ms ${OVERLAY_EASE},transform ${MOTION_MS.fast}ms ${OVERLAY_EASE},background-color ${MOTION_MS.fast}ms ${OVERLAY_EASE};
 		}
 		.field-reset svg{width:12px;height:12px}
 		.field-reset--on{pointer-events:auto}
@@ -1668,7 +1850,7 @@ function overlayStyles(): string {
 			border:0;border-radius:var(--radius);
 			background:transparent;color:var(--muted-fg);padding:0;
 			transform-origin:center;
-			transition:background-color 120ms ease,color 120ms ease,opacity 120ms ease,transform 120ms ease;
+			transition:background-color ${MOTION_MS.fast}ms ${OVERLAY_EASE},color ${MOTION_MS.fast}ms ${OVERLAY_EASE},opacity ${MOTION_MS.fast}ms ${OVERLAY_EASE},transform ${MOTION_MS.fast}ms ${OVERLAY_EASE};
 		}
 		.link-button:not(:disabled):hover,.link-button--active{background:var(--muted);color:var(--fg)}
 		.link-button:not(:disabled):active{transform:scale(0.98)}
@@ -1681,13 +1863,13 @@ function overlayStyles(): string {
 			display:flex;align-items:center;justify-content:space-between;gap:var(--gap);
 			cursor:pointer;color:var(--muted-fg);font-size:12px;font-weight:500;
 			padding:var(--pad) 0;list-style:none;user-select:none;
-			transition:color 120ms ease;
+			transition:color ${MOTION_MS.fast}ms ${OVERLAY_EASE};
 		}
 		.panel-section summary:hover{color:var(--fg)}
 		.panel-section summary::-webkit-details-marker{display:none}
 		.panel-section summary::after{
 			content:"›";flex:0 0 auto;font-size:16px;line-height:13px;
-			transform:rotate(90deg);transition:transform 120ms ease;
+			transform:rotate(90deg);transition:transform ${MOTION_MS.fast}ms ${OVERLAY_EASE};
 		}
 		.panel-section[open] summary::after{transform:rotate(-90deg)}
 		/* The animated box carries no padding or margin of its own: anything outside
@@ -1708,7 +1890,7 @@ function overlayStyles(): string {
 			.field{grid-column:1}
 			.field--wide{grid-column:1}
 		}
-		.screenshot-notice{
+		.notice{
 			position:fixed;left:50%;top:55px;transform:translateX(-50%);
 			border:1px solid var(--border);border-radius:var(--radius);background:var(--bg);color:var(--fg);
 			padding:var(--pad) 12px;box-shadow:0 8px 22px rgba(0,0,0,.28);
@@ -1719,7 +1901,7 @@ function overlayStyles(): string {
 	`;
 }
 
-function cleanupOverlay(): void { host?.remove(); host = null; shadow = null; }
+function cleanupOverlay(): void { dictation.halt(); host?.remove(); host = null; shadow = null; }
 function isOverlayEvent(event: Event): boolean { return Boolean(host && event.composedPath().includes(host)); }
 function waitForPaint(): Promise<void> { return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))); }
 function nextAnnotationNumber(): number { return session.annotations.reduce((max, item) => Math.max(max, item.number), 0) + 1; }

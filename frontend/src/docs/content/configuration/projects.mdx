@@ -63,9 +63,9 @@ ao project rm <project-id>
 
 ### Choose a base branch
 
-The default `defaultBranch: "auto"` resolves each repository separately. Orchestrator chooses the remote named by Git's `checkout.defaultRemote`, then `origin`, or the repository's only remote. It reads that remote's symbolic `HEAD` and fetches the advertised branch. When offline, Orchestrator can use the same remote's cached `HEAD`.
+The default `defaultBranch: "auto"` resolves each repository separately. Orchestrator chooses the remote named by Git's `checkout.defaultRemote`, then `origin`, or the repository's only remote. It reads that remote's symbolic `HEAD` and fetches the advertised branch (retrying GitHub HTTPS remotes with `gh auth git-credential` if Git has no non-interactive credential helper configured). When the remote is unreachable or unauthenticated, Orchestrator falls back to the same remote's cached `HEAD`, or—if no cached `HEAD` exists—to that remote's sole fetched tracking branch or an unambiguous `main`/`master` tracking branch.
 
-Orchestrator does not guess from the checked-out branch, `main`, or `master`. If a repository has no authoritative remote default, or its remotes are ambiguous, spawning fails with `DEFAULT_BRANCH_UNRESOLVED`.
+Orchestrator never guesses from the currently checked-out branch. If a repository has no remote or its remote tracking branches are ambiguous, spawning fails with `DEFAULT_BRANCH_UNRESOLVED`.
 
 If a new task asks for a specific branch name, that name must be unused in the project repository and its remotes. Workspace projects check every registered repository. Choose another name if a branch already exists; Orchestrator will not switch to it or silently add a suffix.
 
@@ -139,8 +139,6 @@ For example, these fields link local setup files, install dependencies, and load
 }
 ```
 
-For a reusable manual action, use a project **Cue**. An agent Cue sends a prompt to an eligible session or starts a worker. A command Cue runs the exact command in a fresh local terminal.
-
 ## Reviewer agents
 
 <span id="choose-a-reviewer" />
@@ -205,13 +203,13 @@ Set `canonicalRepoURL` when a numeric PR claim should use a particular upstream.
 
 Issue intake starts workers only when both the daemon has `AO_TRACKER_INTAKE=on` and the project has an enabled `trackerIntake` rule. Intake does not comment on or change issues.
 
-## Automations and Cues
+## Automations
 
 <span id="tune-automation-per-project" />
 
 Orchestrator handles CI, review feedback, and merge conflicts through built-in lifecycle rules. Project settings do not accept a `reactions` override. See [Automation reference](/configuration/lifecycle-automation) for the rules and scheduling limits.
 
-Create recurring work in **Automations**. Create reusable prompts or shell commands in project **Cues**. They are saved resources, not project-configuration fields.
+Create recurring work in **Automations**. Automations are saved resources, not project-configuration fields.
 
 ## Resume or restore a session
 

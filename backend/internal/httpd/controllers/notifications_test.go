@@ -3,6 +3,7 @@ package controllers_test
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
@@ -16,7 +17,9 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
+	"github.com/aoagents/agent-orchestrator/backend/internal/notify"
 	notificationsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/notification"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
 
 type fakeNotificationService struct {
@@ -375,4 +378,84 @@ func TestNotificationsAPI_StreamWithoutPublisherIs501(t *testing.T) {
 	srv := newNotificationStreamTestServer(t, &fakeNotificationService{}, nil)
 	body, status, _ := doRequest(t, srv, "GET", "/api/v1/notifications/stream", "")
 	assertErrorCode(t, body, status, http.StatusNotImplemented, "NOT_IMPLEMENTED")
+}
+
+func TestNotificationsAPI_ReadChangesReachLiveClients(t *testing.T) {
+	for _, tc := range []struct{ name, method, path, body string }{
+		{"single", "PATCH", "/api/v1/notifications/n1", `{"status":"read"}`},
+		{"ids", "POST", "/api/v1/notifications/read-all", `{"ids":["n1"]}`},
+		{"all", "POST", "/api/v1/notifications/read-all", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			st := sqlitetest.MustOpen(t)
+			now := time.Now().UTC()
+			if err := st.UpsertProject(ctx, domain.ProjectRecord{ID: "mer", Path: t.TempDir(), RegisteredAt: now}); err != nil {
+				t.Fatal(err)
+			}
+			sess, err := st.CreateSession(ctx, domain.SessionRecord{
+				ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode,
+				Activity:  domain.Activity{State: domain.ActivityWaitingInput, LastActivityAt: now},
+				CreatedAt: now, UpdatedAt: now,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _, err = st.CreateNotification(ctx, domain.NotificationRecord{
+				ID: "n1", SessionID: sess.ID, ProjectID: "mer", Type: domain.NotificationNeedsInput,
+				Title: "Needs input", Status: domain.NotificationUnread, CreatedAt: now,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			hub := notify.NewHub()
+			svc := notificationsvc.New(notificationsvc.Deps{Store: st, Publisher: hub})
+			srv := newNotificationStreamTestServer(t, svc, hub)
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/api/v1/notifications/stream?projectId=mer", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := srv.Client().Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			reader := bufio.NewReader(resp.Body)
+			readEvent := func() string {
+				t.Helper()
+				line, err := reader.ReadString('\n')
+				if err != nil {
+					t.Fatalf("read stream: %v", err)
+				}
+				for {
+					separator, err := reader.ReadString('\n')
+					if err != nil {
+						t.Fatal(err)
+					}
+					if separator == "\n" {
+						return strings.TrimSpace(line)
+					}
+				}
+			}
+			if got := readEvent(); got != "event: ready" {
+				t.Fatalf("first event = %q", got)
+			}
+			body, status, _ := doRequest(t, srv, tc.method, tc.path, tc.body)
+			if status != http.StatusOK {
+				t.Fatalf("read request: status=%d body=%s", status, body)
+			}
+			if got := readEvent(); got != "event: notification_read_changed" {
+				t.Fatalf("read event = %q", got)
+			}
+			body, status, _ = doRequest(t, srv, "GET", "/api/v1/notifications?status=all", "")
+			var page controllers.ListNotificationsResponse
+			if err := json.Unmarshal(body, &page); err != nil {
+				t.Fatal(err)
+			}
+			if status != http.StatusOK || page.UnreadCount != 0 || page.UnresolvedCount != 1 || len(page.Notifications) != 1 || page.Notifications[0].Status != "read" {
+				t.Fatalf("committed page: status=%d page=%+v", status, page)
+			}
+		})
+	}
 }

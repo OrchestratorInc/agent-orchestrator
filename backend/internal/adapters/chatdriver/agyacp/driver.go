@@ -137,15 +137,23 @@ func buildConfig(plugin Plugin, resolve resolver, log *slog.Logger) acpdriver.Co
 		AfterInitialize:     afterInitialize(newAuthBootstrap(agy.GeminiHome, cliSignedIn(resolve.agyCLI))),
 		SessionMode:         sessionMode,
 		SessionModeForAgent: sessionModeForAgent,
-		SessionOptions:      sessionOptions,
-		SplitModelVariant:   splitModelVariant,
-		SessionPreamble:     sessionPreamble,
+		OptionalDirectories: func(cfg acpdriver.LaunchConfig) []string {
+			if cfg.DisableTools {
+				return nil
+			}
+			return agy.SkillDirectories(cfg.DataDir, string(ports.SkillsOf(cfg.SessionID, cfg.SkillSessionID)))
+		},
+		SessionOptions:    sessionOptions,
+		SplitModelVariant: splitModelVariant,
+		SessionPreamble:   sessionPreamble,
 		// Every request Antigravity raises is answered by the user, except under
 		// `agy acp` in AO's auto modes (see permissionPolicy). AO never selects
 		// allow_always, which would let a cached grant survive a later switch to
 		// a stricter approval mode.
 		PermissionPolicy: permissionPolicy,
 		SteerPrompt:      &acpdriver.SteerPrompt{Supported: cliSteers},
+		// Subagents run as agy sessions of their own; see subagents.go.
+		ChildSessions: childSessions(agy.GeminiHome),
 		// run_command hands a command to the background once its
 		// WaitMsBeforeAsync passes, and the turn can end while it runs.
 		// Antigravity reports its exit later, then answers it in a cycle of its
@@ -162,9 +170,9 @@ func buildConfig(plugin Plugin, resolve resolver, log *slog.Logger) acpdriver.Co
 // flag, the same precedence agy.GeminiHome uses.
 func cliLaunchArgs(env map[string]string, getenv func(string) string) []string {
 	args := []string{"acp", "--app-data-dir", agy.ACPStorageDir}
-	home := strings.TrimSpace(env["GEMINI_HOME"])
+	home := strings.TrimSpace(env[agy.GeminiHomeEnv])
 	if home == "" {
-		home = strings.TrimSpace(getenv("GEMINI_HOME"))
+		home = strings.TrimSpace(getenv(agy.GeminiHomeEnv))
 	}
 	if home != "" {
 		args = append(args, "--gemini-dir", home)
@@ -281,6 +289,9 @@ func splitModelVariant(model string) (string, acpdriver.SessionOption, bool) {
 // channel it follows. The instructions do not depend on any mode the user can
 // switch, so they survive approval changes.
 func sessionPreamble(cfg acpdriver.LaunchConfig) []acpsdk.ContentBlock {
+	if cfg.DisableTools {
+		return nil
+	}
 	standing := strings.TrimSpace(cfg.SystemPrompt)
 	if standing == "" {
 		return nil

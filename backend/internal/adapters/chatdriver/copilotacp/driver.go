@@ -58,6 +58,8 @@ func config(plugin Plugin) nativeacp.Config {
 	return nativeacp.Config{
 		Harness:     domain.HarnessCopilot,
 		HideCommand: hiddenCommands,
+		// Subagents arrive tagged only with their agent; see subagents.go.
+		RewriteUpdates: newSubagentRewriter,
 		Capabilities: ports.ChatCapabilities{
 			// Copilot reports token usage on every prompt response.
 			ports.ChatCapabilityUsage: true,
@@ -110,7 +112,7 @@ func launchApprovalArgs(permissions ports.PermissionMode) []string {
 // the standing instructions. Copilot ignores --agent under --acp but offers
 // every profile as an "agent" value and keeps the choice across session/load.
 func launchSessionOptions(cfg acpdriver.LaunchConfig) []acpdriver.SessionOption {
-	name := copilot.AgentProfileName(string(cfg.SessionID), cfg.SystemPrompt, "")
+	name := copilot.AgentProfileName(cfg.WorkspacePath, string(cfg.SessionID), cfg.SystemPrompt, "")
 	if name == "" {
 		return nil
 	}

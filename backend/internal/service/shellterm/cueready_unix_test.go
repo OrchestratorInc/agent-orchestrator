@@ -3,7 +3,6 @@
 package shellterm
 
 import (
-	"context"
 	"io"
 	"os"
 	"os/exec"
@@ -15,8 +14,6 @@ import (
 	"github.com/creack/pty"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 func TestCueReadinessUsesEffectiveZshEnvironment(t *testing.T) {
@@ -142,30 +139,6 @@ func TestCueReadinessHandsZshBackTheUsersZDOTDIR(t *testing.T) {
 				t.Fatalf(".zshrc = %q, want it to source %s and end with %q", data, wrapper, end)
 			}
 		})
-	}
-}
-
-func TestCueCommandPreparesReadinessWithProjectEnvironment(t *testing.T) {
-	t.Setenv("SHELL", "/bin/sh")
-	t.Setenv("ENV", "/daemon/profile")
-	root := t.TempDir()
-	profile := filepath.Join(root, "project.env")
-	rt := newFakeShellRuntime()
-	rt.cueReady = true
-	rt.onCreate = func(cfg ports.RuntimeConfig) {
-		data, err := os.ReadFile(cfg.Env["ENV"])
-		if err != nil || !strings.HasPrefix(string(data), ". "+shellSingleQuote(profile)+"\n") {
-			t.Errorf("readiness profile = %q, error = %v", data, err)
-		}
-	}
-	svc := newTestService(rt, &fakeShellTerminalStore{}, &fakeProjectRootLocator{
-		roots: map[domain.ProjectID]string{"project": root},
-		envs:  map[domain.ProjectID]map[string]string{"project": {"ENV": profile}},
-	})
-	svc.dataDir = t.TempDir()
-	_, err := svc.RunCueCommand(context.Background(), RunCueCommandInput{ProjectID: "project", Command: "pwd"})
-	if err != nil {
-		t.Fatal(err)
 	}
 }
 

@@ -39,26 +39,25 @@ with `sudo`. Other Linux works too with glibc 2.34 or newer and `apt-get` or
 3. Sign in. The installer ends with a sign-in link and a QR code. Open the link
    on any device, or scan the QR code with your phone, check that the page
    shows the same code as the terminal, and sign in to your AO account. The
-   link expires after 5 minutes; run `~/.local/bin/ao remote-host link` for a
-   new one. Press Ctrl-C to skip signing in; the installer then prints the
+   link expires after 5 minutes; run `~/.local/bin/ao remote on` for a new one. Press Ctrl-C to skip signing in; the installer then prints the
    address and a one-time pairing code for pairing by hand.
 
 4. Check on the VM:
 
    ```bash
-   ~/.local/bin/ao remote-host status
+   ~/.local/bin/ao remote
    ```
 
    It shows `Fixed address: it stays the same after restarts.` and an
    `https://h-….useao.dev` address. To pair a device by hand, run
-   `~/.local/bin/ao remote-host pair` for a one-time code.
+   `~/.local/bin/ao remote pair` for a one-time code.
 
 5. On your laptop or phone, sign in to the same AO account. The VM appears
    within about 30 seconds, under the VM's hostname. The desktop app looks for
    new machines only while its window is open.
 
-The VM uses your sign-in once, to add itself to your account; it does not keep
-it. Re-run the install command to upgrade without deleting sessions; a
+The VM keeps your sign-in, so `ao hosts` and `--host` work there;
+`~/.local/bin/ao logout` removes it and the VM stays on your account. Re-run the install command to upgrade without deleting sessions; a
 linked VM stays linked and skips the sign-in. The
 installer uses `~/.ao/host`; it does not copy agent or GitHub credentials from
 your laptop.
@@ -79,11 +78,15 @@ installed with the setup script it runs as the
 `~/.ao/host/logs/update.log`. A remote Mac running the Orchestrator desktop
 app updates after you confirm: your desktop first asks that Mac which version
 its own update channel installs and names it in the confirm, then the app there
-downloads the update, closes and relaunches. Its window has to be open, and it refuses while a draft there isn't
-saved yet; auto update leaves these computers alone. A host on a
-release from before desktop updates has to be updated by hand once. A release
-without `ao remote-host link` prints an address and password instead of the
-sign-in link; pair it by hand, or install nightly. A release without
+downloads the update, closes and relaunches. It refuses while a chat there has
+an unsent message that Orchestrator couldn't save, or files still attaching to
+one, so the relaunch doesn't lose them. Auto update updates these computers
+too, without the confirm.
+A host on a release from before desktop updates has to be updated by hand
+once. Releases before `ao remote` name its commands `ao remote-host status`,
+`enable`, `disable`, `link`, `pair`, `devices` and
+`require-device-credentials`, and have no `ao login` or `ao hosts`. A release without `ao remote-host link` prints an address and password
+instead of the sign-in link; pair it by hand, or install nightly. A release without
 `ao remote-host pair` prints the pairing password where a newer one prints a
 pairing code.
 
@@ -110,7 +113,7 @@ by hand; never expose the port publicly. The VM must stay powered on.
 
 An agent that runs commands over SSH has no terminal, so the installer skips
 the sign-in step and prints pairing details instead. The sign-in link needs
-the user, and `ao remote-host link` waits up to 5 minutes for them, so run it
+the user, and `ao remote on` waits up to 5 minutes for them, so run it
 in the background and read its output.
 
 Check the machine first:
@@ -139,7 +142,7 @@ session.
 2. Start the sign-in and read the link:
 
    ```bash
-   ssh USER@HOST 'nohup ~/.local/bin/ao remote-host link --no-qr > ~/.ao/link.log 2>&1 < /dev/null & sleep 5; cat ~/.ao/link.log'
+   ssh USER@HOST 'nohup ~/.local/bin/ao remote on --no-qr > ~/.ao/link.log 2>&1 < /dev/null & sleep 5; cat ~/.ao/link.log'
    ```
 
    Add `--label "Name"` to choose the name devices show; the default is the
@@ -150,8 +153,8 @@ session.
 
 4. When they confirm, run `ssh USER@HOST 'cat ~/.ao/link.log'` again. Success
    reads `Linked "<name>" to <email>.` (or `already linked`) followed by
-   `Address: https://h-….useao.dev`. If it says the link expired, repeat
-   step 2.
+   `Address: https://h-….useao.dev`. Do not repeat its `Pairing code:` line.
+   If it says the link expired, repeat step 2.
 
 5. Remove the log: `ssh USER@HOST 'rm -f ~/.ao/link.log'`.
 
@@ -162,7 +165,7 @@ and signed in (they do that in **Settings → Agents** with the VM selected), an
 `gh auth setup-git` themselves). Then clone the project on the VM and add it
 with `~/.local/bin/ao project add`.
 
-To check the host later, run `~/.local/bin/ao remote-host status`. It does
+To check the host later, run `~/.local/bin/ao remote`. It does
 not print the password unless you add `--show-password`.
 
 ## Pair and revoke devices
@@ -172,22 +175,22 @@ without touching the others.
 
 | Command | What it does |
 | --- | --- |
-| `ao remote-host pair` | Prints the address and a pairing code. One device can use the code, within 10 minutes. |
-| `ao remote-host devices` | Lists the devices that can reach the host. Devices signed in to the linked account share one token and show as one row. |
-| `ao remote-host devices revoke <ID>` | Revokes one device and closes its connections. |
-| `ao remote-host devices revoke --all` | Revokes every device, rotates the pairing password, and unlinks the account. |
-| `ao remote-host require-device-credentials on` | Stops accepting the pairing password. Turn it on once `devices` shows no row with `pairing password`. |
+| `ao remote pair` | Prints the address and a pairing code. One device can use the code, within 10 minutes. |
+| `ao remote devices` | Lists the devices that can reach the host. Devices signed in to the linked account share one token and show as one row. |
+| `ao remote devices revoke <ID>` | Revokes one device and closes its connections. |
+| `ao remote devices revoke --all` | Revokes every device and rotates the pairing password. A host signed in with `ao login` stays on the account; otherwise the account is unlinked too. |
 
 A device paired before pairing codes holds the pairing password. A current
 desktop or phone swaps it for its own token the next time it connects, and
-keeps the password in case the host goes back to an older release. The host
-accepts the password until you turn on `require-device-credentials`, so a
-revoked device that still holds it can pair again until then.
+keeps the password in case the host goes back to an older release. A revoked
+device that still holds the password can pair again until you run
+`ao remote devices revoke --all`.
 
 ## Use the VM
 
-To link a VM that is already installed, or to move it to another account, run
-`~/.local/bin/ao remote-host link` on the VM and sign in as above.
+To link a VM that is already installed, run `~/.local/bin/ao remote on` on the
+VM and sign in as above. To move it to another account, first run
+`~/.local/bin/ao login` and sign in to that account.
 
 For private Git clones, pushes, or PRs, authenticate on the VM as the AO user:
 
@@ -199,10 +202,10 @@ gh auth status
 
 Pairing does not copy GitHub credentials from your laptop.
 
-1. Link the VM with `ao remote-host link` as above. To pair by hand instead,
+1. Link the VM with `ao remote on` as above. To pair by hand instead,
    sign in to AO on one laptop and in **Settings → Remote hosts → Add host**
    enter the VM's name, exact `Address:` and the code from
-   `ao remote-host pair`; or sign in on mobile
+   `ao remote pair`; or sign in on mobile
    under **Settings → Account** and pair it once under **Settings → Machines**.
 2. Sign in to the same AO account on your other laptops and phones. Hosts,
    projects, and sessions load automatically. A running client may take up to
@@ -219,17 +222,17 @@ only if you want to replace that local credential with an account-scoped one.
 
 | Symptom | Check |
 | --- | --- |
-| Not listed on the laptop | Open the AO window: the desktop looks for new machines only while it is visible. Sign in to the same AO account as the VM. On the VM, `remote-host status` shows `Fixed address`. |
+| Not listed on the laptop | Open the AO window: the desktop looks for new machines only while it is visible. Sign in to the same AO account as the VM. On the VM, `ao remote` shows `Fixed address`. |
 | Listed but does not connect, after you paired it by hand | That desktop keeps the credential it paired with. If the VM revoked it or its password changed since, remove the host in **Settings → Remote hosts**; it comes back with the account's credential within 30 seconds. |
-| The sign-in link expired | Run `~/.local/bin/ao remote-host link` again. |
-| No sign-in link at the end of the install | You ran it without a terminal, pressed Ctrl-C, or used `--lan`. Run `~/.local/bin/ao remote-host link`; on a `--lan` machine this adds a Cloudflare tunnel next to the LAN listener. A release without `link` needs an update, or nightly. |
+| The sign-in link expired | Run `~/.local/bin/ao remote on` again. |
+| No sign-in link at the end of the install | You ran it without a terminal, pressed Ctrl-C, or used `--lan`. Run `~/.local/bin/ao remote on`; on a `--lan` machine it adds a Cloudflare tunnel next to the LAN listener. A release without `ao remote` or `ao remote-host link` needs an update, or nightly. |
 
 ## Status and other hosts
 
 On the host, use `~/.local/bin/ao status` for daemon status,
 `systemctl --user status ao-self-hosted.service --no-pager` for the service,
 or `journalctl --user -u ao-self-hosted.service -n 100 --no-pager` for logs.
-Run `~/.local/bin/ao remote-host disable` to stop remote access.
+Run `~/.local/bin/ao remote off` to stop remote access.
 
 For macOS or another service manager, use the
 [lower-level installer](../scripts/setup-self-hosted.sh); pass `--nightly` to
@@ -245,7 +248,8 @@ sessions.
 
 - AO's unauthenticated listener stays on `127.0.0.1`. The opt-in remote
   endpoint requires a credential: a device's own token, the linked account's
-  token, or the pairing password until `require-device-credentials` is on.
+  token, or the pairing password, which `ao remote devices revoke --all`
+  rotates.
   `--lan` is plain HTTP, so use only a trusted LAN/VPN and never expose its
   port publicly.
 - AO sign-in gates desktop discovery, not the VM's direct pairing endpoint.
