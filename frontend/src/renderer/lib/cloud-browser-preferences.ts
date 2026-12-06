@@ -1,6 +1,6 @@
 import type { CloudCpBrowserPreferences, CloudCpClient } from "./cloud-cp";
 
-/** The /me offering feature meaning createSession takes browserPreferences. */
+/** The /me offering feature meaning both create endpoints take browserPreferences. */
 export const BROWSER_PREFERENCES_FEATURE = "session.browserPreferences";
 
 /**
@@ -28,19 +28,19 @@ export function localBrowserPreferences(): CloudCpBrowserPreferences {
 /**
  * Wraps a client so every session and standalone-agent create carries the
  * person's browser preferences, unless the caller set its own, when offered()
- * says this control plane takes them: an older one rejects a create with a
- * field it does not know.
+ * says this organization on the control plane takes them: an older one rejects
+ * a create with a field it does not know.
  */
 export function withBrowserPreferences(
 	client: CloudCpClient,
-	offered: () => boolean,
+	offered: (orgId: string) => boolean,
 	local: () => CloudCpBrowserPreferences = localBrowserPreferences,
 ): CloudCpClient {
-	const add = <Body extends { browserPreferences?: CloudCpBrowserPreferences }>(body: Body): Body =>
-		body.browserPreferences === undefined && offered() ? { ...body, browserPreferences: local() } : body;
+	const add = <Body extends { browserPreferences?: CloudCpBrowserPreferences }>(orgId: string, body: Body): Body =>
+		body.browserPreferences === undefined && offered(orgId) ? { ...body, browserPreferences: local() } : body;
 	return {
 		...client,
-		createSession: (orgId, body, options) => client.createSession(orgId, add(body), options),
-		createStandaloneAgent: (orgId, body, options) => client.createStandaloneAgent(orgId, add(body), options),
+		createSession: (orgId, body, options) => client.createSession(orgId, add(orgId, body), options),
+		createStandaloneAgent: (orgId, body, options) => client.createStandaloneAgent(orgId, add(orgId, body), options),
 	};
 }

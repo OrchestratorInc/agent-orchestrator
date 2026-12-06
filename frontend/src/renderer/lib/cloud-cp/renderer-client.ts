@@ -63,7 +63,7 @@ export function createRendererCloudCpClient(baseUrl: string): CloudCpClient {
 			void queryClient.invalidateQueries({ queryKey: cloudMeQueryKey });
 		},
 		onPlanRefused: (code, request) => handlePlanRefusal(code, request),
-	}), () => cachedCloudOffersFeature(queryClient, baseUrl, BROWSER_PREFERENCES_FEATURE)));
+	}), (orgId) => cachedCloudOffersFeature(queryClient, baseUrl, BROWSER_PREFERENCES_FEATURE, orgId)));
 }
 
 /**

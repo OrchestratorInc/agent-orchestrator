@@ -883,7 +883,7 @@ export interface CloudCpCreateSessionRequest {
 	browserPreferences?: CloudCpBrowserPreferences;
 }
 
-/** createSession's browserPreferences: every field optional, an unknown value ignored. */
+/** Browser preferences for both create endpoints: optional fields; unknown language/timeZone keep defaults. */
 export interface CloudCpBrowserPreferences {
 	/** A BCP 47 language tag, such as "de-DE". */
 	language?: string;

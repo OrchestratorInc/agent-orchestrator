@@ -28,6 +28,21 @@ describe("withBrowserPreferences", () => {
 		expect(createStandaloneAgent).toHaveBeenCalledWith("org", { ...agent, browserPreferences: prefs }, undefined);
 	});
 
+	it("gates both create endpoints on the request's organization", async () => {
+		const { client, createSession, createStandaloneAgent } = fakeClient();
+		const offered = vi.fn((orgId: string) => orgId === "supported");
+		const wrapped = withBrowserPreferences(client, offered, () => prefs);
+		const { projectId: _p, kind: _k, ...agent } = base;
+		for (const orgId of ["supported", "unsupported"]) {
+			await wrapped.createSession(orgId, base);
+			await wrapped.createStandaloneAgent(orgId, agent);
+			const extra = orgId === "supported" ? { browserPreferences: prefs } : {};
+			expect(createSession).toHaveBeenLastCalledWith(orgId, { ...base, ...extra }, undefined);
+			expect(createStandaloneAgent).toHaveBeenLastCalledWith(orgId, { ...agent, ...extra }, undefined);
+		}
+		expect(offered.mock.calls).toEqual([["supported"], ["supported"], ["unsupported"], ["unsupported"]]);
+	});
+
 	it("leaves them out for an older control plane, which rejects an unknown field", async () => {
 		const { client, createSession } = fakeClient();
 		await withBrowserPreferences(client, () => false, () => prefs).createSession("org", base);
