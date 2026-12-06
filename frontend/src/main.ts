@@ -1882,7 +1882,9 @@ const RUN_FILE_FRESHNESS_SKEW_MS = 2_000;
 const DAEMON_PROBE_TIMEOUT_MS = 2_000;
 
 function runFilePath(): string | null {
-	if (process.env.AO_RUN_FILE) return process.env.AO_RUN_FILE;
+	// Absolute, and handed to the daemon as is: the daemon may run from another
+	// directory (a packaged configured launch runs from home).
+	if (process.env.AO_RUN_FILE) return path.resolve(process.env.AO_RUN_FILE);
 	if (isDev) return path.join(os.homedir(), ".ao", DEV_STATE_SUBDIR, "running.json");
 	return defaultRunFilePath(process.platform, process.env, os.homedir());
 }
@@ -2261,13 +2263,14 @@ function daemonEnv(forceKeep = keepDaemonAlive(process.env)): NodeJS.ProcessEnv 
 	}
 	// Windows keeps its native environment semantics while overlaying values
 	// exported by the selected login-shell probe.
+	const runFile: Record<string, string> = process.env.AO_RUN_FILE ? { AO_RUN_FILE: runFilePath() ?? "" } : {};
 	if (process.platform === "win32") {
-		return { ...process.env, ...(cachedShellEnv ?? {}), ...devExtras, ...telemetryOverrides(), ...ownerTag };
+		return { ...process.env, ...(cachedShellEnv ?? {}), ...devExtras, ...runFile, ...telemetryOverrides(), ...ownerTag };
 	}
 	return buildDaemonEnv(
 		process.env,
 		cachedShellEnv,
-		{ ...devExtras, ...telemetryOverrides(), ...ownerTag },
+		{ ...devExtras, ...runFile, ...telemetryOverrides(), ...ownerTag },
 		configuredLoginShell,
 	);
 }
