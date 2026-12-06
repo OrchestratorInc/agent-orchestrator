@@ -14,6 +14,21 @@ import { sessionIsActive, type WorkspaceSession } from "../types/workspace";
 import { RestoreUnavailableDialog } from "./RestoreUnavailableDialog";
 import { Button } from "./ui/button";
 
+/** The mutation both Restore and chat-to-restore run under, so either sees the other. */
+function restoreMutationKey(session: WorkspaceSession, hostId?: string) {
+	return ["resume-agent", session.hostId ?? hostId ?? "local", session.id] as const;
+}
+
+/**
+ * Whether this archived session is being restored (Restore pressed, or a Cloud
+ * start under way). The composer says so meanwhile, rather than still offering
+ * "send a message to restore" for a restore already running.
+ */
+export function useSessionRestoreInFlight(session: WorkspaceSession, hostId?: string): boolean {
+	const cloudRestoring = useCloudSessionStartRequestInFlight(session.cloud?.orgId, session.id);
+	return useIsMutating({ mutationKey: restoreMutationKey(session, hostId) }) > 0 || cloudRestoring;
+}
+
 /**
  * Floating row attached to the top edge of the chat composer (matching
  * SessionBackgroundTasks) that lets the user restore an archived session
@@ -46,9 +61,8 @@ export function SessionRestoreComposerRow({
 		!session.cloud?.movedAway;
 
 	const sessionHostId = session.hostId ?? hostId;
-	const mutationKey = ["resume-agent", sessionHostId ?? "local", session.id] as const;
-	const cloudRestoring = useCloudSessionStartRequestInFlight(session.cloud?.orgId, session.id);
-	const isRestoring = useIsMutating({ mutationKey }) > 0 || cloudRestoring;
+	const mutationKey = restoreMutationKey(session, hostId);
+	const isRestoring = useSessionRestoreInFlight(session, hostId);
 
 	const restore = useMutation({
 		mutationKey,

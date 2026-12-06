@@ -41,6 +41,7 @@ export function CloudReviewerChatSurface({ session, reviewId, harness, hideHeade
 	const running = snapshot.turns.some((turn) => turn.state === "running");
 	return (
 		<ChatWorkspace
+			primarySessionSurface={false}
 			snapshot={snapshot}
 			draftOwner={draftOwner}
 			onSessionLinkOpen={openSessionLink}

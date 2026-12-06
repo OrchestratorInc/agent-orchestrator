@@ -2,12 +2,11 @@ package daemon
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"log/slog"
 	"path/filepath"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	botsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/bot"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
@@ -57,7 +56,7 @@ const botDeletesDir = "bot-deletes"
 func wireBotDeletes(ctx context.Context, bots *botsvc.Service, dataDir string, log *slog.Logger) (*botsvc.Deletes, error) {
 	deletes, err := botsvc.NewDeletes(ctx, bots, filepath.Join(dataDir, botDeletesDir), log)
 	if err != nil {
-		return nil, fmt.Errorf("wire bot deletes: %w", err)
+		return nil, errors.Errorf("wire bot deletes: %w", err)
 	}
 	return deletes, nil
 }

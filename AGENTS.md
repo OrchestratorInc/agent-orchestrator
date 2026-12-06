@@ -98,13 +98,28 @@ For code entry points:
 
 - Keep every change surgical and directly tied to the task. Avoid drive-by cleanup, broad renames, formatting churn, speculative abstractions, and architectural refactors unless the task explicitly asks for them.
 - Follow existing Go package boundaries. CLI code should call daemon HTTP routes through shared CLI client helpers; it should not open SQLite, spawn runtimes, or call adapters directly.
-- Keep Cobra commands in the relevant command file and table-test them in the style of `backend/internal/cli/*_test.go`.
+- Keep Cobra commands in the relevant command file; when a command's tests clear the testing policy keep bar below, table-test them in the style of `backend/internal/cli/*_test.go`.
 - Mirror existing response/request DTOs in the CLI instead of importing HTTP controller packages into CLI code, unless the package already establishes that dependency.
 - Return usage errors as `usageError` so CLI misuse exits 2; runtime/daemon failures should exit 1. Four other codes exist so an agent can branch on them: 3 for an unknown catalog action (`ao call`), 4 when a grant or an agent token refuses the call, 5 when a waited session asks for an answer, and 124 when a wait times out.
 - Preserve API error envelopes and request IDs when surfacing daemon errors.
 - Use `context.Context` as the first argument for functions that do I/O or blocking work.
 - Do not add abstractions for one-off use cases. Add helpers only when they remove duplication across real call sites.
-- Tests should cover the user-visible behavior and boundary being changed: happy path, validation/missing args, daemon error envelopes, and any destructive confirmation path.
+
+## Testing policy (fix proof vs. permanent CI tests)
+
+Every bug fix or behavior change still needs verification proof in the PR (`## Testing` and `## Before / After` — a repro command, temporary test, API/daemon output, or before/after screenshot/recording). That proof does **not** automatically belong in CI forever.
+
+Commit a new permanent CI test (or add cases to an existing suite) only when **both** hold:
+
+1. **Catches a real gap:** It protects against a realistic regression that existing checks (Go compiler, `tsc`, `golangci-lint`, existing unit tests, or E2E suites) do not already catch.
+2. **Clears the consequence bar:** The regression would warrant a hotfix or hits a high-consequence area — security/auth/origin boundaries, data loss or corruption (dirty worktrees, SQLite migrations/pragmas, auto-updater), concurrency/races (`-race`), core orchestration/protocol state machines, or a primary user journey.
+
+Default to **`Tests kept: none`** when verification proof is enough:
+
+- **Do not commit permanent tests for** cosmetic UI/CSS/copy polish, narrow one-off layout tweaks, type-guaranteed invariants, mock-mirror tests that only assert mock call counts, or redundant table rows that exercise the same branch.
+- **Avoid one-test file sprawl:** Extend an existing test file when a test clears the keep bar instead of creating a new `*_test.go` or `*.test.ts(x)` file. In Vitest, every file pays environment/setup/import boot overhead; add `// @vitest-environment node` at the top of any pure-logic `.test.ts` file that does not touch the DOM.
+- **Prefer real boundaries over heavy mocks:** For multi-step backend flows, prefer real-daemon tests in `backend/e2e/` over wiring fake runtime/workspace/store stubs. Do not add new tests for frozen historical SQLite migrations beyond current-schema and upgrade invariants.
+- **CI visibility:** The `changes` job runs `scripts/ci-test-delta.mjs` on PRs to report net test files, lines, and cases so reviewers can apply this keep bar.
 
 ## Hard rules and boundaries
 
