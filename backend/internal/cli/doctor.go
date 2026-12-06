@@ -888,8 +888,8 @@ func gitlabDoctorHosts(allowed []string) []string {
 // normalized host. config.Load stores the keys exactly as written in
 // AO_GITLAB_HOST_TOKENS, while the provider normalizes them before lookup;
 // doctor must match the provider or it validates a different credential than
-// the daemon uses. Entries with an empty token are dropped: the daemon treats
-// them as "no override" and falls back to the default token.
+// the daemon uses. Entries with an empty token are dropped: doctor treats them
+// as "no override" and falls back to the default token.
 func gitlabDoctorHostTokens(hostTokens map[string]string) map[string]string {
 	normalized := make(map[string]string, len(hostTokens))
 	for host, token := range hostTokens {
@@ -914,7 +914,9 @@ func (c *commandContext) checkGitLabToken(ctx context.Context, probe gitlabProbe
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", gitlabDoctorUserAgent)
-	req.Header.Set("PRIVATE-TOKEN", token)
+	// Bearer works for both OAuth2 tokens and personal access tokens, matching
+	// the SCM provider. PRIVATE-TOKEN only accepts personal access tokens.
+	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err := c.deps.HTTPClient.Do(req)
 	if err != nil {
 		// A self-managed instance is routinely unreachable from wherever the
