@@ -408,6 +408,19 @@ describe("an about:blank page", () => {
 		expect(nodes("EmptyState").some((node) => node.props.busy)).toBe(false);
 	});
 
+	// The desktop drops a frame identical to the last, so such a page sends none.
+	it("shows a page that draws the blank page's white once it has loaded, with no new frame", async () => {
+		await render();
+		await open({ ...page, url: "about:blank", title: "" });
+		await showFrame();
+		await act(async () => nodes("OpenURLPrompt")[0].props.onSubmit("example.com/blank-white"));
+		await open({ ...page, url: "https://example.com/blank-white", title: "", loading: true });
+		expect(nodes("Image")).toHaveLength(0);
+		await open({ ...page, url: "https://example.com/blank-white", title: "", loading: false });
+		expect(nodes("Image")).toHaveLength(1);
+		expect(nodes("EmptyState").some((node) => node.props.busy)).toBe(false);
+	});
+
 	it("times the wait from Open URL, not from the URL arriving", async () => {
 		vi.useFakeTimers();
 		try {

@@ -139,6 +139,7 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 	// Open URL again or showing that white frame. It belongs to the tab it was
 	// sent from: another tab picked meanwhile shows as it is.
 	const activeTabId = page?.tabs.find((tab) => tab.active)?.id;
+	const pageLoading = Boolean(page?.loading);
 	// A frame counts by its arrival, not its bytes: a new page can draw the same
 	// white as the blank one. Both counts are kept as the stream delivers, so a
 	// frame that lands in the same render as the new URL still counts as new.
@@ -152,8 +153,11 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 		if (openingFrom === undefined) return;
 		if (activeTabId !== openingFrom.tab) { setOpeningFrom(undefined); return; }
 		if (blankURL) return;
-		if (frameURI !== openingFrom.frame || framesSeen > framesWhileBlank.current) setOpeningFrom(undefined);
-	}, [activeTabId, blankURL, frameURI, framesSeen, openingFrom]);
+		// A desktop drops a frame identical to the last one, so a page that draws
+		// the blank page's white sends none: once it has loaded, the frame on
+		// screen is already the page's.
+		if (frameURI !== openingFrom.frame || framesSeen > framesWhileBlank.current || !pageLoading) setOpeningFrom(undefined);
+	}, [activeTabId, blankURL, frameURI, framesSeen, openingFrom, pageLoading]);
 	// A navigation the host never makes ends in the empty state again, timed
 	// from the Open URL itself.
 	const openingId = openingFrom?.id;
