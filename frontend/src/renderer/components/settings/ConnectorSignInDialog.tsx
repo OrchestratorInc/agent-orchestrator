@@ -39,11 +39,19 @@ export function ConnectorSignInDialog({ connector, hostId, own, onClose }: {
 	const started = useRef(false);
 	const queryClient = useQueryClient();
 	const liveKey = [...connectorsQueryKey, connector.id];
+	const ownRefused = own?.refused;
+	const latestRefusal = useRef(ownRefused);
+	latestRefusal.current = ownRefused;
+	const [staleRefusal, setStaleRefusal] = useState<string>();
+	useEffect(() => {
+		if (!ownRefused) setStaleRefusal(undefined);
+	}, [ownRefused]);
 
 	const start = useMutation({
 		mutationFn: (): Promise<{ authorizationUrl?: string; callbackUrl?: string; connector?: Pick<Connector, "signedIn"> }> =>
 			own ? connectorsApi.startOwnSignIn(own.sessionId, connector.id, hostId) : connectorsApi.startSignIn(connector.id, hostId),
 		onMutate: () => {
+			setStaleRefusal(latestRefusal.current);
 			void queryClient.resetQueries({ queryKey: liveKey });
 		},
 		onSuccess: (result) => {
@@ -68,7 +76,7 @@ export function ConnectorSignInDialog({ connector, hostId, own, onClose }: {
 		enabled: !own && Boolean(page) && !finish.isSuccess,
 		refetchInterval: (query) => (query.state.data?.signedIn || refusal(query.state.data) ? false : 2000),
 	});
-	const refused = own ? own.refused : refusal(live.data);
+	const refused = own ? (ownRefused !== staleRefusal ? ownRefused : undefined) : refusal(live.data);
 	const done = finish.isSuccess || Boolean(own?.ready) || (start.isSuccess && (!page || Boolean(live.data?.signedIn)));
 	const error = start.error ?? finish.error;
 
