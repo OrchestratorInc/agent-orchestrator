@@ -39,8 +39,8 @@ vi.mock("../chat/ChatWorkspace", () => ({
 	),
 }));
 vi.mock("../chat/SessionChatSurface", () => ({
-	SessionChatSurface: (props: { session: { id: string }; timelineStart?: ReactNode; extraComposerNotice?: ReactNode }) => (
-		<div data-testid="session-chat" data-session={props.session.id}>{props.timelineStart}{props.extraComposerNotice}</div>
+	SessionChatSurface: (props: { session: { id: string }; timelineStart?: ReactNode }) => (
+		<div data-testid="session-chat" data-session={props.session.id}>{props.timelineStart}</div>
 	),
 }));
 vi.mock("../chat/OrchestratorStartingChat", () => ({ startingConversationSnapshot: () => ({ items: [] }) }));
@@ -136,7 +136,7 @@ describe("IntroChat", () => {
 		expect(sent("ao.onboarding.chat_reply_failed")).toEqual([expect.objectContaining({ error_code: "REPLY_TIMEOUT" })]);
 	});
 
-	it("shows the fixed reply above the actions when a started agent says nothing for 15 seconds", async () => {
+	it("shows nothing of its own when a started agent is slow: the real chat stays as it is", async () => {
 		vi.useFakeTimers({ shouldAdvanceTime: true });
 		vi.mocked(apiClient.POST).mockResolvedValue({ data: { session: { id: "ao-9" } }, error: undefined } as never);
 		vi.mocked(apiClient.GET).mockResolvedValue({ data: { messages: [] } } as never);
@@ -146,9 +146,9 @@ describe("IntroChat", () => {
 		await act(async () => {
 			await vi.advanceTimersByTimeAsync(INTRO_CHAT_REPLY_TIMEOUT_MS + 2_000);
 		});
-		expect(screen.getByTestId("session-chat")).toHaveTextContent(EXPLORING);
+		expect(screen.getByTestId("session-chat")).not.toHaveTextContent(EXPLORING);
 		expect(sent("ao.onboarding.chat_reply_failed")).toEqual([expect.objectContaining({ error_code: "REPLY_TIMEOUT" })]);
-		expect((await pointedAt()).map(({ target }) => target)).toEqual(["add-project"]);
+		expect(await pointedAt()).toEqual([]);
 	});
 
 	it("opens the orchestrator of a project the agent added", async () => {

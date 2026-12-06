@@ -142,7 +142,7 @@ export function IntroChat() {
 		} else {
 			void captureRendererEvent("ao.onboarding.chat_message_sent", { message_index: index, typed_length_bucket: typedLengthBucket(text.length) });
 		}
-		updateIntroChat({ messagesSent: index, starting: text, fallback: false });
+		updateIntroChat({ messagesSent: index, starting: text });
 		const started = Date.now();
 		const agent = harness();
 		let settled = false;
@@ -153,11 +153,9 @@ export function IntroChat() {
 			settled = true;
 			window.clearTimeout(timer);
 			void captureRendererEvent("ao.onboarding.chat_reply_failed", { error_code: errorCode, harness: agent, duration_ms: Date.now() - started });
+			// A started agent is only slow: its real chat shows it working, and its own reply follows.
+			if (getIntroChat().sessionId) return;
 			pointAtAddProject();
-			if (getIntroChat().sessionId) {
-				updateIntroChat({ fallback: true });
-				return;
-			}
 			// No agent: the message stays in this chat with the fixed reply under it.
 			appendIntroChatMessage({ from: "user", text });
 			appendIntroChatMessage({ from: "ao", text: t("introChat.reply.exploring") });
@@ -204,9 +202,6 @@ export function IntroChat() {
 		}
 	};
 
-	// Above the chat box: the fixed reply when the agent stayed silent.
-	const noticeRow = chat.fallback ? <div className="px-1"><ChatMarkdown text={t("introChat.reply.exploring")} /></div> : null;
-
 	// A message whose agent failed to start, and its fixed reply.
 	const prelude = chat.messages.length > 0 ? (
 		<div className="flex flex-col gap-4 pb-4">
@@ -234,7 +229,6 @@ export function IntroChat() {
 					session={session}
 					welcomePrompts={false}
 					timelineStart={prelude}
-					extraComposerNotice={noticeRow}
 				/>
 			) : (
 				<ChatWorkspace
@@ -247,7 +241,6 @@ export function IntroChat() {
 					parkUnsentSends={false}
 					welcomeHeading={t("introChat.opening")}
 					welcomePrompts={false}
-					composerNotice={noticeRow}
 					busy={Boolean(chat.starting || chat.sessionId)}
 					onSend={(text, _attachments, clientMessageId) => startAgent(text, clientMessageId)}
 				/>

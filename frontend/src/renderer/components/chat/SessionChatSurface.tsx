@@ -152,7 +152,6 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	welcomePrompts,
 	composerTray,
 	timelineStart,
-	extraComposerNotice,
 }: {
 	/**
 	 * Keeps only the timeline items this returns true for, such as a bot's chat
@@ -169,8 +168,6 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	composerTray?: ReactNode;
 	/** Shown before the first message, such as a bot's setup answers. */
 	timelineStart?: ReactNode;
-	/** A row above the chat box that stays whatever the chat holds, such as the onboarding chat's project actions. */
-	extraComposerNotice?: ReactNode;
 	/** The switch to the terminal view, for states without the tab strip and its menu, and its error. */
 	interfaceSwitch?: { control: ReactNode; errorNotice?: ReactNode };
 	sideChatContainer?: HTMLDivElement | null;
@@ -959,11 +956,9 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 						onDismiss={accountSwitch.clearError}
 					/>
 				) : undefined)}
-				{extraComposerNotice}
 			</>
 		),
 		[
-			extraComposerNotice,
 			session,
 			hostId,
 			openBackgroundTask,

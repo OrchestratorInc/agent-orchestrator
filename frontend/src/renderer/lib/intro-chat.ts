@@ -24,15 +24,13 @@ export type IntroChatState = {
 	harness?: string;
 	/** The first typed message, while its agent starts. */
 	starting?: string;
-	/** The agent sent nothing within 15 seconds: the fixed reply shows above the actions. */
-	fallback: boolean;
 };
 
 const STORAGE_KEY = "ao.introChat";
 // Tells this launch's record apart from an earlier launch's.
 const LAUNCH_ID = typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : String(Math.random());
 
-const closed: IntroChatState = { open: false, openedAt: 0, messages: [], messagesSent: 0, fallback: false };
+const closed: IntroChatState = { open: false, openedAt: 0, messages: [], messagesSent: 0 };
 let state: IntroChatState = closed;
 const listeners = new Set<() => void>();
 
