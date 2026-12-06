@@ -2117,6 +2117,13 @@ func TestTaskStartKeepsTheSessionReadBeforeAFailedStatusRead(t *testing.T) {
 			t.Fatalf("%v: result = %v", args, res)
 		}
 	}
+
+	d.set("GET /api/v1/sessions/repo-1", 200, `{"session":{"id":"repo-1","harness":"claude-code","mode":"chat","provisionState":"ready"}}`)
+	d.set("POST /api/v1/sessions/repo-1/conversation/messages", 400, `{"error":"bad_request","code":"INVALID_REQUEST","message":"refused"}`)
+	out, _, err := executeCLI(t, fakeClockDeps(), "task", "start", "fix calc", "-p", "repo", "--json")
+	if res := decodeTaskResult(t, out); ExitCode(err) != 1 || res["status"] != "failed" || !reflect.DeepEqual(res["agent"], map[string]any{"value": "claude-code", "source": ""}) {
+		t.Fatalf("failed send: exit = %d, result = %v", ExitCode(err), res)
+	}
 }
 
 func TestTaskStartWaitKeepsTheLatestSessionRead(t *testing.T) {

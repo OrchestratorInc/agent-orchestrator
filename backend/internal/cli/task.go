@@ -555,7 +555,7 @@ func taskPicks(sess taskSession, cfg *projectConfig, opts taskStartOptions) (age
 	return agent, model, pick("effort", sess.Effort, role.AgentConfig.Effort, cfg.AgentConfig.Effort)
 }
 
-func (c *commandContext) createTask(ctx context.Context, project projectDetails, brief string, opts taskStartOptions) taskResult {
+func (c *commandContext) createTask(ctx context.Context, project projectDetails, brief string, opts taskStartOptions) (created taskResult) {
 	workerAgent := strings.TrimSpace(opts.agent)
 	if workerAgent == "" && project.Config != nil {
 		workerAgent = strings.TrimSpace(project.Config.Worker.Agent)
@@ -662,6 +662,7 @@ func (c *commandContext) createTask(ctx context.Context, project projectDetails,
 	if err != nil {
 		return failedTask("", sessions, err.Error(), "").withCause(err)
 	}
+	defer func() { created = created.withSession(&sess) }()
 	orchestratorFix := settingFix("--orchestrator-agent") + fmt.Sprintf("; the setting applies to new orchestrators only, so archive the running one (`ao session kill %s`) before starting the task again", orchestratorID)
 	if res := probe(sess.Harness, orchestratorFix); res != nil {
 		res.SessionIDs = sessions
@@ -730,7 +731,7 @@ func (c *commandContext) createTask(ctx context.Context, project projectDetails,
 			return c.taskAPIFailure(ctx, sessions, sess.Harness, "send task to orchestrator", err)
 		}
 		// The task is the first turn the terminal session records from now on.
-		return c.createdTaskStatus(ctx, id).withSession(&sess)
+		return c.createdTaskStatus(ctx, id)
 	}
 	switch {
 	case errors.As(sendErr, &apiErr) && !lostReply:
@@ -745,7 +746,7 @@ func (c *commandContext) createTask(ctx context.Context, project projectDetails,
 		return failedTask("", sessions, fmt.Sprintf("orchestrator %s accepted the task but the daemon returned no turn id, so no task id can be reported; the task may still run (client message id %s)", orchestratorID, clientMessageID),
 			fmt.Sprintf("check `ao session history %s` before starting the task again, so it does not run twice", orchestratorID))
 	}
-	return c.createdTaskStatus(ctx, taskID{session: orchestratorID, turn: strings.TrimSpace(sent.TurnID)}).withSession(&sess)
+	return c.createdTaskStatus(ctx, taskID{session: orchestratorID, turn: strings.TrimSpace(sent.TurnID)})
 }
 
 // spawnOrchestratorAPIRequest mirrors the daemon's SpawnOrchestratorRequest
