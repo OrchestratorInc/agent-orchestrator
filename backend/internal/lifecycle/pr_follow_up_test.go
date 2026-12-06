@@ -460,3 +460,52 @@ func TestSweepPRFollowUpsRaisesUnraisedCIOnce(t *testing.T) {
 		t.Fatalf("sent %d, exhausted=%v", len(f.msg.msgs), f.log().FollowUpsExhausted("pr1", "head-1"))
 	}
 }
+
+// A conflict that cleared and came back is new work: the agent that would not
+// stay up for the first one is started again for it.
+func TestSweepPRFollowUpsRestartsTheResumeBudgetWhenAConflictClears(t *testing.T) {
+	m, st, _ := newManager()
+	st.sessions["mer-1"] = withActivity(working("mer-1"), domain.ActivityExited)
+	st.prs["mer-1"] = []domain.PullRequest{conflictingPR("head-1")}
+	resumes := 0
+	resume := func(context.Context, domain.SessionID) error { resumes++; return nil }
+	for range followUpResumeAttempts + 1 {
+		if err := m.SweepPRFollowUps(ctx, resume); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if resumes != followUpResumeAttempts {
+		t.Fatalf("resumes = %d, want %d", resumes, followUpResumeAttempts)
+	}
+	if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Mergeability: domain.MergeMergeable}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.SweepPRFollowUps(ctx, resume); err != nil {
+		t.Fatal(err)
+	}
+	if resumes != followUpResumeAttempts+1 {
+		t.Fatalf("resumes = %d, want the returned conflict to start the agent again", resumes)
+	}
+}
+
+// A conflict nudge built from an older read of the PR does not replace the
+// record of the head the PR is on now.
+func TestSendOnceDropsAConflictNudgeForAHeadThePRLeft(t *testing.T) {
+	m, st, msg := newManager()
+	st.sessions["mer-1"] = withActivity(working("mer-1"), domain.ActivityIdle)
+	st.prs["mer-1"] = []domain.PullRequest{conflictingPR("head-2")}
+	stale := mergeConflictSignature(domain.MergeConflicting, "head-1")
+	if _, err := m.sendOnce(ctx, "mer-1", "pr1", mergeConflictKey("pr1"), stale, "rebase", 0, true); err != nil {
+		t.Fatal(err)
+	}
+	if len(msg.msgs) != 0 || m.seenSig(mergeConflictKey("pr1")) != "" {
+		t.Fatalf("stale conflict sent: msgs=%v seen=%q", msg.msgs, m.seenSig(mergeConflictKey("pr1")))
+	}
+	current := mergeConflictSignature(domain.MergeConflicting, "head-2")
+	if _, err := m.sendOnce(ctx, "mer-1", "pr1", mergeConflictKey("pr1"), current, "rebase", 0, true); err != nil {
+		t.Fatal(err)
+	}
+	if len(msg.msgs) != 1 {
+		t.Fatalf("the current head's conflict was not sent: %v", msg.msgs)
+	}
+}
