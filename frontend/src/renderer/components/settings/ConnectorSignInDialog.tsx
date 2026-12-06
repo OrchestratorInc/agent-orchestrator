@@ -94,7 +94,7 @@ export function ConnectorSignInDialog({ connector, hostId, own, agentId, onClose
 	});
 	const agentState = [finish.data, agentSignIn.data, start.data].find((state) => state?.needsAddress === false);
 	const agentFinished = Boolean(agentState);
-	const refused = agentId ? agentState?.error || agentSignIn.error?.message || undefined : own ? (ownRefused !== staleRefusal ? ownRefused : undefined) : refusal(live.data);
+	const refused = agentId ? (agentState ? agentState.error || undefined : agentSignIn.error?.message) : own ? (ownRefused !== staleRefusal ? ownRefused : undefined) : refusal(live.data);
 	const done = agentId ? !refused && agentFinished : finish.isSuccess || Boolean(own?.ready) || (start.isSuccess && (!page || Boolean(live.data?.signedIn)));
 	const close = () => {
 		closed.current = true;
