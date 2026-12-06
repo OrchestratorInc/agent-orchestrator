@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } 
 import { addNetworkStateListener } from "expo-network";
 import { AppState, Image, Keyboard, StyleSheet, Text, View, type LayoutChangeEvent } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
-import Animated, { useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
+import Animated, { cancelAnimation, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { scheduleOnRN } from "react-native-worklets";
 import { LocalBrowserTransport } from "../browserLive";
@@ -409,10 +409,26 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 			.onFinalize(() => {
 				markOpacity.value = withTiming(0, { duration: duration.slow });
 			});
+		// A finger taking over mid-animation (a double-tap's zoom) stops all of
+		// it at once, scale and position together, and starts from a view held to
+		// the image: stopped separately they could settle apart, off the image.
+		const takeOver = () => {
+			"worklet";
+			cancelAnimation(zoomScale);
+			cancelAnimation(zoomX);
+			cancelAnimation(zoomY);
+			const held = boundToImage({ scale: zoomScale.value, x: zoomX.value, y: zoomY.value }, viewport.value, frameBox.value);
+			zoomScale.value = held.scale;
+			zoomX.value = held.x;
+			zoomY.value = held.y;
+		};
 		const pan = Gesture.Pan()
 			.enabled(interactive)
 			.maxPointers(1)
 			.minDistance(DRAG_SLOP)
+			.onStart(() => {
+				takeOver();
+			})
 			.onChange((event) => {
 				// Zoomed, the finger moves the view; what its edge stops scrolls the page.
 				const moved = panZoom({ scale: zoomScale.value, x: zoomX.value, y: zoomY.value }, event.changeX, event.changeY, viewport.value, frameBox.value);
@@ -434,6 +450,7 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 		const pinch = Gesture.Pinch()
 			.enabled(interactive)
 			.onStart((event) => {
+				takeOver();
 				pinchFrom.value = { scale: zoomScale.value, x: zoomX.value, y: zoomY.value };
 				pinchFocal.value = { x: event.focalX, y: event.focalY };
 			})

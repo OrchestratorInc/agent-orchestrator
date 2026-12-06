@@ -22,6 +22,7 @@ const fixtures = vi.hoisted(() => ({
 	clients: [] as Array<{ handlers: Handlers; sent: unknown[]; closed: boolean }>,
 	appState: null as ((state: string) => void) | null,
 	appStateNow: "active",
+	cancelAnimation: vi.fn(),
 	keyboard: {} as Record<string, (e: { endCoordinates: { height: number } }) => void>,
 	network: null as ((state: { isConnected: boolean }) => void) | null,
 }));
@@ -60,6 +61,7 @@ vi.mock("react-native-reanimated", async () => {
 		useSharedValue: (initial: unknown) => React.useRef({ value: initial }).current,
 		useAnimatedStyle: (style: () => unknown) => style(),
 		withTiming: (value: unknown) => value,
+		cancelAnimation: fixtures.cancelAnimation,
 	};
 });
 vi.mock("expo-network", () => ({
@@ -572,6 +574,18 @@ describe("reading a desktop page on the phone", () => {
 		client().sent.length = 0;
 		await act(async () => gesture("tap").onEnd({ x: 120, y: 300 }, true));
 		expect(sent()[0]).toEqual(before);
+	});
+
+	it("a pan or a pinch that starts mid-animation stops every part of it, so scale and position never drift apart", async () => {
+		await render();
+		await open();
+		await showFrame();
+		fixtures.cancelAnimation.mockClear();
+		await act(async () => gesture("pan").onStart?.({}));
+		expect(fixtures.cancelAnimation).toHaveBeenCalledTimes(3);
+		fixtures.cancelAnimation.mockClear();
+		await act(async () => gesture("pinch").onStart({ focalX: 195, focalY: 300 }));
+		expect(fixtures.cancelAnimation).toHaveBeenCalledTimes(3);
 	});
 
 	it("a drag past the zoomed view's edge scrolls the page with what is left", async () => {
