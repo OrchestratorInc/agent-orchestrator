@@ -2569,7 +2569,7 @@ describe("SessionsBoard graph view", () => {
 		renderBoard("p1");
 
 		expect(screen.getByTestId("board-topbar-label")).toHaveTextContent("Board");
-		await userEvent.click(screen.getByRole("tab", { name: "Graph" }));
+		await userEvent.click(screen.getByRole("button", { name: "Graph" }));
 		const graph = await screen.findByTestId("session-graph");
 		expect(screen.getByTestId("board-topbar-label")).toHaveTextContent("Graph");
 		const cardOf = (title: string) => within(graph).getByText(title).closest<HTMLElement>('[data-testid="board-session-card"]')!;
@@ -2621,7 +2621,7 @@ describe("SessionsBoard graph view", () => {
 		});
 		renderBoard("p1");
 
-		await userEvent.click(screen.getByRole("tab", { name: "Gantt" }));
+		await userEvent.click(screen.getByRole("button", { name: "Gantt" }));
 		const gantt = await screen.findByTestId("session-gantt");
 		expect(screen.getByTestId("board-topbar-label")).toHaveTextContent("Gantt");
 		expect(within(gantt).getByText("+120")).toBeInTheDocument();

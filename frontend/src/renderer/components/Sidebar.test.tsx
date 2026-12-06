@@ -5131,6 +5131,21 @@ describe("resolveNextNavigationAfterSessionKill", () => {
 		expect(route).toEqual({ target: "project" });
 	});
 
+	it("skips the sessions it started when they are archived with it, through archived ones too", () => {
+		const tree: WorkspaceSummary = {
+			...workspace,
+			sessions: [
+				{ ...session, id: "p", title: "Lead" },
+				{ ...session, id: "t", title: "Done", parentSessionId: "p", isTerminated: true },
+				{ ...session, id: "g", title: "Late", parentSessionId: "t" },
+				{ ...session, id: "c", title: "Child", parentSessionId: "p" },
+				{ ...session, id: "x", title: "Other" },
+			],
+		};
+		expect(resolveNextNavigationAfterSessionKill(tree, "p", tree.sessions)).toEqual({ target: "session", sessionId: "g" });
+		expect(resolveNextNavigationAfterSessionKill(tree, "p", tree.sessions, true)).toEqual({ target: "session", sessionId: "x" });
+	});
+
 	it("falls back to project board if workspace is undefined", () => {
 		const route = resolveNextNavigationAfterSessionKill(undefined, "s-1");
 		expect(route).toEqual({ target: "project" });

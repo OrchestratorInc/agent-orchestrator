@@ -217,6 +217,9 @@ export function useTerminateSession(options: TerminateSessionOptions = {}) {
 			const ctx = context as TerminateMutationContext | undefined;
 			if (ctx?.workspace) queryClient.setQueryData(ctx.workspace[0], ctx.workspace[1]);
 			for (const [key, sessions] of ctx?.cloud ?? []) queryClient.setQueryData(key, sessions);
+			// The daemon may have archived or moved some of the sessions it
+			// started before the archive itself failed, which the snapshot predates.
+			if (session.children) void queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(session.hostId) });
 		},
 		onSettled: (_data, error, session) => {
 			if (!error) clearOptimisticSessionKill(session.id, session.hostId);

@@ -26,6 +26,10 @@ export function SessionsGraph({ sessions, renderSessionCard }: { sessions: Works
 	const scrollRef = useRef<HTMLDivElement>(null);
 	const contentRef = useRef<HTMLUListElement>(null);
 	const [zoom, setZoom] = useState(1);
+	// The zoom the graph is laid out at, and the one the steps taken so far
+	// lead to: several wheel steps can arrive before the next layout.
+	const laidOut = useRef(1);
+	const target = useRef(1);
 	// The graph point under the anchor (the pointer, else the view's centre)
 	// stays put across a zoom: recorded here, scrolled back after layout.
 	const pending = useRef<{ x: number; y: number; graphX: number; graphY: number } | null>(null);
@@ -33,19 +37,21 @@ export function SessionsGraph({ sessions, renderSessionCard }: { sessions: Works
 		const scroller = scrollRef.current;
 		const content = contentRef.current;
 		if (!scroller || !content) return;
-		setZoom((current) => {
-			const rect = scroller.getBoundingClientRect();
-			const x = at ? at.clientX - rect.left : scroller.clientWidth / 2;
-			const y = at ? at.clientY - rect.top : scroller.clientHeight / 2;
-			pending.current = {
-				x, y,
-				graphX: (scroller.scrollLeft + x - content.offsetLeft) / current,
-				graphY: (scroller.scrollTop + y - content.offsetTop) / current,
-			};
-			return clampZoom(next(current));
-		});
+		const rect = scroller.getBoundingClientRect();
+		const x = at ? at.clientX - rect.left : scroller.clientWidth / 2;
+		const y = at ? at.clientY - rect.top : scroller.clientHeight / 2;
+		// The scroll has not moved for steps still waiting on a layout, so the
+		// point is measured at the zoom on screen.
+		pending.current = {
+			x, y,
+			graphX: (scroller.scrollLeft + x - content.offsetLeft) / laidOut.current,
+			graphY: (scroller.scrollTop + y - content.offsetTop) / laidOut.current,
+		};
+		target.current = clampZoom(next(target.current));
+		setZoom(target.current);
 	}, []);
 	useLayoutEffect(() => {
+		laidOut.current = zoom;
 		const scroller = scrollRef.current;
 		const content = contentRef.current;
 		const anchor = pending.current;

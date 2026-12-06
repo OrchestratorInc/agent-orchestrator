@@ -25,15 +25,20 @@ function useLiveDescendants(session?: WorkspaceSession): { count: number; parent
 	const queryClient = useContext(QueryClientContext);
 	if (!session || session.hostId || session.cloud || !queryClient) return { count: 0 };
 	const all = (queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKey) ?? []).flatMap((workspace) => workspace.sessions);
+	// Archived sessions are walked through but not counted, so a live session
+	// under one is still offered the choice.
 	const seen = new Set([session.id]);
+	let count = 0;
 	for (let frontier = [session.id]; frontier.length > 0;) {
-		frontier = all
-			.filter((candidate) => candidate.parentSessionId !== undefined && frontier.includes(candidate.parentSessionId) && !seen.has(candidate.id) && !isArchivedSession(candidate))
-			.map((candidate) => candidate.id);
-		for (const id of frontier) seen.add(id);
+		const next = all.filter((candidate) => candidate.parentSessionId !== undefined && frontier.includes(candidate.parentSessionId) && !seen.has(candidate.id));
+		for (const candidate of next) {
+			seen.add(candidate.id);
+			if (!isArchivedSession(candidate)) count++;
+		}
+		frontier = next.map((candidate) => candidate.id);
 	}
 	const parentTitle = session.parentSessionId ? all.find((candidate) => candidate.id === session.parentSessionId)?.title : undefined;
-	return { count: seen.size - 1, parentTitle };
+	return { count, parentTitle };
 }
 
 // Archiving is reversible — the session moves to the board's Archive section and
