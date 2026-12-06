@@ -58,7 +58,7 @@ describe("a session paused for the plan's usage limit", () => {
 				status: 429, headers: { "Content-Type": "application/json", "Retry-After": "3600" },
 			})) as typeof fetch,
 		});
-		const error = await client.resumeSession("org-1", "session-1").catch((caught: unknown) => caught as CloudCpError);
+		const error = await client.resumeSession("org-1", "session-1").then(() => undefined, (caught: unknown) => caught as CloudCpError);
 		expect(planPauseFromRefusal(error, Date.parse("2026-09-22T00:00:00Z"))).toEqual({ scope: "week", resetsAt: "2026-09-22T01:00:00.000Z" });
 		expect(planPauseFromRefusal({ code: "WORKER_SLOTS_FULL" })).toBeUndefined();
 	});
