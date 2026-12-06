@@ -96,7 +96,15 @@ func TestReviewPromptSubmitsThroughHeredocWithBoundedFallback(t *testing.T) {
 func TestSingleLineSubmitExamples(t *testing.T) {
 	for _, harness := range []domain.ReviewerHarness{domain.ReviewerAider, domain.ReviewerKimchi, domain.ReviewerOpenCodeV2, domain.ReviewerCodex, domain.ReviewerKiro} {
 		post, record, _ := reviewSubmitExamples(LaunchSpec{Harness: harness, WorkerID: "worker-1"})
-		if strings.HasSuffix(post, " | ao review post-github") != (harness == domain.ReviewerOpenCodeV2 || harness == domain.ReviewerCodex) {
+		wantPost := "gh api"
+		switch harness {
+		case domain.ReviewerOpenCodeV2:
+			wantPost = "ao review post-github"
+		case domain.ReviewerCodex:
+			wantPost = "ao review post-github --session worker-1"
+		}
+		if strings.HasPrefix(wantPost, "ao ") && !strings.HasSuffix(post, " | "+wantPost) ||
+			wantPost == "gh api" && !strings.Contains(post, " | gh api ") {
 			t.Errorf("%s unexpected GitHub posting command: %q", harness, post)
 		}
 		for _, cmd := range []string{post, record} {
@@ -114,7 +122,7 @@ func TestCodexReviewChecksRunBeforePosting(t *testing.T) {
 	prompt, _ := reviewTexts(LaunchSpec{Harness: domain.ReviewerCodex, WorkerID: "worker-1", RunID: "run-1"})
 	for _, want := range []string{
 		`"runId":"<run-id>"`,
-		" | ao review post-github",
+		" | ao review post-github --session worker-1",
 		"Use only ao review post-github for step 1, never gh api directly",
 		"the run is not active, skip that task without posting or recording",
 		"check review run before posting",

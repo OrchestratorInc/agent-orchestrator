@@ -182,7 +182,8 @@ func newReviewCommand(ctx *commandContext) *cobra.Command {
 var reviewEndpoint = regexp.MustCompile(`^` + ports.ReviewEndpointPattern + `$`)
 
 func newReviewPostGitHubCommand(ctx *commandContext) *cobra.Command {
-	return &cobra.Command{
+	var session string
+	cmd := &cobra.Command{
 		Use:    "post-github",
 		Short:  "Post a GitHub pull request review from JSON on stdin",
 		Hidden: true,
@@ -204,11 +205,21 @@ func newReviewPostGitHubCommand(ctx *commandContext) *cobra.Command {
 				return errors.New("expected a GitHub COMMENT review")
 			}
 			// OpenCode V2 task prompts still use the endpoint-only form.
-			// Codex must not fall back to that form when it omits the run ID.
-			if request.RunID != "" || os.Getenv("AO_REVIEW_HARNESS") == string(domain.ReviewerCodex) {
+			// Even an empty explicit flag opts in to the run guard, so Codex
+			// cannot fall back when a shell strips all reviewer environment.
+			explicit := cmd.Flags().Changed("session")
+			if explicit || request.RunID != "" || os.Getenv("AO_REVIEW_HARNESS") == string(domain.ReviewerCodex) {
+				worker := strings.TrimSpace(os.Getenv("AO_REVIEW_WORKER_SESSION_ID"))
+				if explicit {
+					requested := strings.TrimSpace(session)
+					if worker != "" && requested != "" && requested != worker {
+						return errors.New("check review run before posting: --session does not match the reviewer worker")
+					}
+					worker = requested
+				}
 				var commitID string
 				_ = json.Unmarshal(fields["commit_id"], &commitID)
-				if err := ctx.checkReviewPostRun(cmd.Context(), request.RunID, request.Endpoint, commitID); err != nil {
+				if err := ctx.checkReviewPostRun(cmd.Context(), worker, request.RunID, request.Endpoint, commitID); err != nil {
 					return fmt.Errorf("check review run before posting: %w", err)
 				}
 			}
@@ -218,12 +229,13 @@ func newReviewPostGitHubCommand(ctx *commandContext) *cobra.Command {
 			return post.Run()
 		},
 	}
+	cmd.Flags().StringVar(&session, "session", "", "Worker session ID for the review run")
+	return cmd
 }
 
 // checkReviewPostRun rejects work left in a persistent reviewer's chat after
 // its run became terminal. Submit already checks this, but it runs after gh.
-func (c *commandContext) checkReviewPostRun(ctx context.Context, runID, endpoint, commitID string) error {
-	worker := strings.TrimSpace(os.Getenv("AO_REVIEW_WORKER_SESSION_ID"))
+func (c *commandContext) checkReviewPostRun(ctx context.Context, worker, runID, endpoint, commitID string) error {
 	if worker == "" || runID == "" || commitID == "" {
 		return errors.New("review worker, runId and commit_id are required")
 	}

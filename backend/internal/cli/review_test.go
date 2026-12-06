@@ -865,23 +865,44 @@ func TestCodexReviewPostGitHubChecksRunBeforeProviderCall(t *testing.T) {
 	for _, tc := range []struct {
 		name, run, endpoint, commit, response, wantError string
 		status                                           int
+		session                                          []string
+		noReviewerEnv                                    bool
 	}{
-		{"failed old run beside an active retry", "original", "repos/o/r/pulls/1/reviews", "sha1", runs, "is not active; skip this task", 200},
-		{"unknown run", "missing", "repos/o/r/pulls/1/reviews", "sha1", runs, "is not active", 200},
-		{"missing run id", "", "repos/o/r/pulls/1/reviews", "sha1", runs, "runId and commit_id are required", 200},
-		{"missing worker", "retry", "repos/o/r/pulls/1/reviews", "sha1", runs, "review worker, runId and commit_id are required", 200},
-		{"wrong commit", "retry", "repos/o/r/pulls/1/reviews", "sha2", runs, "does not match the PR and commit", 200},
-		{"wrong PR", "retry", "repos/o/r/pulls/2/reviews", "sha1", runs, "does not match the PR and commit", 200},
-		{"run lookup fails", "retry", "repos/o/r/pulls/1/reviews", "sha1", `{"message":"unavailable"}`, "check review run before posting", 503},
-		{"active retry", "retry", "repos/o/r/pulls/1/reviews", "sha1", runs, "", 200},
-		{"fast reviewer still launching", "retry", "repos/o/r/pulls/1/reviews", "sha1", strings.Replace(runs, "running", "launching", 1), "", 200},
+		{"failed old run beside an active retry", "original", "repos/o/r/pulls/1/reviews", "sha1", runs, "is not active; skip this task", 200, nil, false},
+		{"unknown run", "missing", "repos/o/r/pulls/1/reviews", "sha1", runs, "is not active", 200, nil, false},
+		{"missing run id", "", "repos/o/r/pulls/1/reviews", "sha1", runs, "runId and commit_id are required", 200, nil, false},
+		{"missing worker", "retry", "repos/o/r/pulls/1/reviews", "sha1", runs, "review worker, runId and commit_id are required", 200, nil, false},
+		{"wrong commit", "retry", "repos/o/r/pulls/1/reviews", "sha2", runs, "does not match the PR and commit", 200, nil, false},
+		{"wrong PR", "retry", "repos/o/r/pulls/2/reviews", "sha1", runs, "does not match the PR and commit", 200, nil, false},
+		{"run lookup fails", "retry", "repos/o/r/pulls/1/reviews", "sha1", `{"message":"unavailable"}`, "check review run before posting", 503, nil, false},
+		{"active retry", "retry", "repos/o/r/pulls/1/reviews", "sha1", runs, "", 200, nil, false},
+		{"fast reviewer still launching", "retry", "repos/o/r/pulls/1/reviews", "sha1", strings.Replace(runs, "running", "launching", 1), "", 200, nil, false},
+		{"explicit worker with restricted env", "retry", "repos/o/r/pulls/1/reviews", "sha1", runs, "", 200, []string{"--session", "mer-1"}, true},
+		{"explicit worker rejects stale run", "original", "repos/o/r/pulls/1/reviews", "sha1", runs, "is not active; skip this task", 200, []string{"--session", "mer-1"}, true},
+		{"explicit worker rejects wrong worker", "retry", "repos/o/r/pulls/1/reviews", "sha1", runs, "is not active; skip this task", 200, []string{"--session", "other-worker"}, true},
+		{"explicit worker rejects wrong repository", "retry", "repos/o/other/pulls/1/reviews", "sha1", runs, "does not match the PR and commit", 200, []string{"--session", "mer-1"}, true},
+		{"explicit worker still requires run id", "", "repos/o/r/pulls/1/reviews", "sha1", runs, "runId and commit_id are required", 200, []string{"--session", "mer-1"}, true},
+		{"explicit empty worker triggers guard", "", "repos/o/r/pulls/1/reviews", "sha1", runs, "review worker, runId and commit_id are required", 200, []string{"--session="}, true},
+		{"explicit worker conflicts with ambient", "retry", "repos/o/r/pulls/1/reviews", "sha1", runs, "does not match the reviewer worker", 200, []string{"--session", "other-worker"}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if tc.name == "missing worker" {
+			if tc.name == "missing worker" || tc.noReviewerEnv {
 				t.Setenv("AO_REVIEW_WORKER_SESSION_ID", "")
 			}
+			daemonCfg := cfg
+			if tc.noReviewerEnv {
+				t.Setenv("AO_REVIEW_HARNESS", "")
+				// A tight allowlist also strips AO's daemon location overrides.
+				// Use a new fake home and the normal run-file discovery path.
+				home := t.TempDir()
+				t.Setenv("HOME", home)
+				t.Setenv("AO_PORT", "")
+				t.Setenv("AO_DATA_DIR", "")
+				t.Setenv("AO_RUN_FILE", "")
+				daemonCfg.runFile = filepath.Join(home, ".ao", "running.json")
+			}
 			srv, capture := reviewServer(t, tc.status, tc.response)
-			writeRunFileFor(t, cfg, srv)
+			writeRunFileFor(t, daemonCfg, srv)
 			if err := os.Remove(marker); err != nil && !os.IsNotExist(err) {
 				t.Fatal(err)
 			}
@@ -895,7 +916,7 @@ func TestCodexReviewPostGitHubChecksRunBeforeProviderCall(t *testing.T) {
 			}
 			deps := aliveDeps()
 			deps.In = strings.NewReader(string(input))
-			out, _, err := executeCLI(t, deps, "review", "post-github")
+			out, _, err := executeCLI(t, deps, append([]string{"review", "post-github"}, tc.session...)...)
 			if tc.wantError != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.wantError) {
 					t.Fatalf("got %q, %v; want %q", out, err, tc.wantError)
