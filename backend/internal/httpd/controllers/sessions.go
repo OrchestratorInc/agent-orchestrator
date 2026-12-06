@@ -2553,7 +2553,10 @@ func (c *SessionsController) kill(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := sessionsvc.WithActionCaller(r.Context(), in.CallerSessionID)
-	if err := c.Svc.SettleChildrenForArchive(ctx, sessionID(r), in.Children); err != nil {
+	// The children choice is checked first and applied only once the session
+	// itself is archived, so a refused archive changes none of the sessions it
+	// started.
+	if err := sessionsvc.CheckArchiveChildren(in.Children); err != nil {
 		envelope.WriteError(w, r, err)
 		return
 	}
@@ -2561,6 +2564,12 @@ func (c *SessionsController) kill(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
+	}
+	// As with the artifacts below, the session is already archived, so a
+	// failure here must not fail the request; the sessions it started then stay
+	// linked to it, and the desktop's refresh shows them so.
+	if err := c.Svc.SettleChildrenForArchive(ctx, sessionID(r), in.Children); err != nil {
+		slog.WarnContext(r.Context(), "settle the sessions an archived session started", "session", sessionID(r), "children", in.Children, "err", err)
 	}
 	// The session is already archived here, so a failed delete must not fail
 	// the request: the caller would roll back an archive that happened. The

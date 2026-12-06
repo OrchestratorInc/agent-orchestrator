@@ -49,7 +49,9 @@ import (
 
 type fakeSessionService struct {
 	// archiveChildren records each kill's "session:choice".
-	archiveChildren       []string
+	archiveChildren []string
+	// killErr refuses every archive.
+	killErr               error
 	restorePicks          sessionsvc.RestoreSettings
 	artifactsRegistered   []string
 	artifactsWorkingDir   string
@@ -1014,6 +1016,18 @@ func TestSessionsAPI_KillPassesTheChildrenChoice(t *testing.T) {
 	}
 	if len(svc.archiveChildren) != 1 || svc.archiveChildren[0] != "ao-1:reparent" {
 		t.Fatalf("children choices = %v, want ao-1:reparent", svc.archiveChildren)
+	}
+
+	// A refused archive, or an unknown choice, changes none of the sessions it started.
+	svc = newFakeSessionService()
+	svc.killErr = apierr.Conflict("SESSION_BUSY", "busy", nil)
+	srv = newSessionTestServer(t, svc)
+	if _, status, _ := doRequest(t, srv, "POST", "/api/v1/sessions/ao-1/kill", `{"children":"archive"}`); status == http.StatusOK || len(svc.archiveChildren) != 0 {
+		t.Fatalf("refused archive: status %d, children settled %v; want an error and none", status, svc.archiveChildren)
+	}
+	svc.killErr = nil
+	if _, status, _ := doRequest(t, srv, "POST", "/api/v1/sessions/ao-1/kill", `{"children":"orphan"}`); status != http.StatusBadRequest || len(svc.archiveChildren) != 0 || svc.sessions["ao-1"].IsTerminated {
+		t.Fatalf("unknown choice: status %d, children settled %v, archived %v; want 400 and nothing done", status, svc.archiveChildren, svc.sessions["ao-1"].IsTerminated)
 	}
 }
 
@@ -5953,6 +5967,9 @@ func TestSessionsAPI_InteractionRecencyKeepsHumanTimestampSeparate(t *testing.T)
 }
 
 func (f *fakeSessionService) RequestKill(ctx context.Context, id domain.SessionID) (sessionmanager.KillResult, error) {
+	if f.killErr != nil {
+		return sessionmanager.KillResult{}, f.killErr
+	}
 	freed, err := f.Kill(ctx, id)
 	return sessionmanager.KillResult{Freed: freed && !f.cleanupPending, CleanupPending: f.cleanupPending}, err
 }

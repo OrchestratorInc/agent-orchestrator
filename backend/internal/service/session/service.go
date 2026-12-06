@@ -1868,16 +1868,22 @@ const (
 	ArchiveChildrenArchive = "archive"
 )
 
+// CheckArchiveChildren refuses an archive's children choice that is neither
+// empty, "reparent" nor "archive", so it can be checked before anything changes.
+func CheckArchiveChildren(choice string) error {
+	if choice != "" && choice != ArchiveChildrenReparent && choice != ArchiveChildrenArchive {
+		return apierr.Invalid("INVALID_ARCHIVE_CHILDREN", "children must be reparent or archive", map[string]any{"children": choice})
+	}
+	return nil
+}
+
 // SettleChildrenForArchive applies an archive's choice for the live sessions
-// id started, before id itself is archived. An empty choice leaves them linked
+// id started, once id itself is archived. An empty choice leaves them linked
 // to id. Only sessions in id's own project are touched: the caller's access was
 // checked for that project alone.
 func (s *Service) SettleChildrenForArchive(ctx context.Context, id domain.SessionID, choice string) error {
-	if choice == "" {
-		return nil
-	}
-	if choice != ArchiveChildrenReparent && choice != ArchiveChildrenArchive {
-		return apierr.Invalid("INVALID_ARCHIVE_CHILDREN", "children must be reparent or archive", map[string]any{"children": choice})
+	if err := CheckArchiveChildren(choice); err != nil || choice == "" {
+		return err
 	}
 	if choice == ArchiveChildrenReparent {
 		// Read the links and move them under one lock, as SetParent does.
