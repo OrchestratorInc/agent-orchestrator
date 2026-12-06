@@ -151,25 +151,6 @@ const EMPTY_LINK_WORKSPACES: WorkspaceSummary[] = [];
  */
 const ChatLinkWorkspaces = createContext<{ workspaces: WorkspaceSummary[]; demand?: () => void }>({ workspaces: EMPTY_LINK_WORKSPACES });
 
-/** Fingerprint of only the workspace fields chat links resolve against (ignores activity timestamps). */
-function linkWorkspacesSignature(workspaces: WorkspaceSummary[]): string {
-	let sig = "";
-	for (const w of workspaces) {
-		sig += `${w.id}\u0001${w.hostId ?? ""}\u0001${w.path}\u0001${w.name}\u0002`;
-		for (const s of w.sessions) {
-			sig += `${s.id}\u0003${s.title}\u0003${s.branch ?? ""}`;
-			if (s.artifactFiles?.length) {
-				for (const file of s.artifactFiles) {
-					sig += `\u0005${file.path}`;
-					if (file.previousPaths?.length) sig += `\u0006${file.previousPaths.join("\u0006")}`;
-				}
-			}
-			sig += "\u0004";
-		}
-	}
-	return sig;
-}
-
 /**
  * Reads the link workspaces for its ChatLinkProvider. A leaf beside the chat,
  * not a wrapper around it, so starting the read never remounts the chat.
@@ -179,13 +160,7 @@ function ChatLinkWorkspacesSource({ hostId, kind, onWorkspaces }: { hostId?: str
 	// A source with no data answers a fresh [] on every render; one empty list
 	// keeps the provider's re-render from asking again.
 	const shared = workspaces.length === 0 ? EMPTY_LINK_WORKSPACES : workspaces;
-	const lastSigRef = useRef<string | null>(null);
-	useLayoutEffect(() => {
-		const sig = shared === EMPTY_LINK_WORKSPACES ? "" : linkWorkspacesSignature(shared);
-		if (lastSigRef.current === sig) return;
-		lastSigRef.current = sig;
-		onWorkspaces(shared);
-	}, [onWorkspaces, shared]);
+	useLayoutEffect(() => onWorkspaces(shared), [onWorkspaces, shared]);
 	return null;
 }
 

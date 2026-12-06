@@ -1352,8 +1352,6 @@ describe("agent messages in a worker chat", () => {
 		expect(renderHook(usePlainReferences, { wrapper }).result.current).toBe(first);
 		const [project] = workspaces;
 		act(() => queryClient.setQueryData(workspaceQueryKey, [{ ...project, sessions: project!.sessions.map((entry) => ({ ...entry, status: "idle" })) }]));
-		expect(result.current.plugins).toBe(first);
-		act(() => queryClient.setQueryData(workspaceQueryKey, [{ ...project, sessions: project!.sessions.map((entry) => ({ ...entry, title: `${entry.title} (updated)` })) }]));
 		await waitFor(() => expect(result.current.workspaces).not.toBe(workspaces));
 		expect(result.current.plugins).toBe(first);
 		act(() => queryClient.setQueryData(workspaceQueryKey, [{ ...project, sessions: [...project!.sessions, { ...project!.sessions[1]!, id: "proj-8" }] }]));
