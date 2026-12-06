@@ -38,8 +38,8 @@ if (typeof window !== "undefined") {
 
 	// Vitest 4 can load the convenience entry against a different matcher
 	// instance. Register the matchers on the active test runtime as well.
-	const { default: _defaultMatcherExport, ...jestDomMatchers } = jestDomMatchersModule;
-	expect.extend(jestDomMatchers);
+	const { default: defaultMatchers, ...namedMatchers } = jestDomMatchersModule;
+	expect.extend(Object.keys(namedMatchers).length > 0 ? namedMatchers : defaultMatchers);
 	const emptyRect = () => ({
 		bottom: 0,
 		height: 0,
