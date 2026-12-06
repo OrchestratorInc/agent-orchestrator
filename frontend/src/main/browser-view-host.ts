@@ -272,6 +272,13 @@ export function createBrowserViewHost(
       return null;
     }
     if (!isTabOnScreen(session, entry)) {
+      // When the panel itself is visible and this tab is merely inactive behind
+      // another tab, keep its isolated desktop-fit zoom applied so switching
+      // back paints the very first frame at the fitted zoom (zero flash).
+      // Parked 1440x900 agent tabs and mobile live streams restore zoom explicitly.
+      if (session.visible) {
+        return autoFitEntries.get(entry)?.appliedZoom ?? null;
+      }
       restoreAutoDesktopFitForEntry(entry);
       return null;
     }
@@ -279,7 +286,7 @@ export function createBrowserViewHost(
       typeof entry.view.getBounds === "function"
         ? entry.view.getBounds()
         : session.bounds;
-    const panelWidth = bounds.width > 0 ? bounds.width : session.bounds.width;
+    const panelWidth = session.bounds.width > 0 ? session.bounds.width : bounds.width;
     const targetZoom = computeAutoDesktopFitZoom(panelWidth);
     if (targetZoom === null) {
       restoreAutoDesktopFitForEntry(entry);
@@ -1526,6 +1533,9 @@ export function createBrowserViewHost(
   // Visible, at the fixed 1440x900 desktop viewport, outside the window, with
   // the keepalive running (unless a mobile live stream owns this tab).
   const parkAgentTabDrawing = (session: BrowserSessionEntry, entry: BrowserEntry): void => {
+    // Parked 1440x900 agent tabs render at 1.0x so offscreen screenshots are
+    // never zoomed out from an earlier narrow-panel desktop-fit.
+    restoreAutoDesktopFitForEntry(entry);
     // Show before moving, so Chromium takes the new bounds.
     entry.view.setVisible?.(true);
     const bounds = session.live?.tabId === entry.tabId ? OFFSCREEN_BOUNDS : AGENT_PARKED_BOUNDS;
@@ -1609,6 +1619,9 @@ export function createBrowserViewHost(
     if (entry.agentTab !== undefined || isTabOnScreen(session, entry)) return;
     // The live stream already keeps the tab in front drawing offscreen.
     if (session.live && entry.tabId === session.activeTabId) return;
+    // Restore any narrow-panel desktop-fit zoom before parking at 1440x900 so
+    // offscreen agent screenshots always capture at 1.0x.
+    restoreAutoDesktopFitForEntry(entry);
     const parked = AGENT_PARKED_BOUNDS;
     // Show before moving, so Chromium takes the new bounds.
     entry.view.setVisible?.(true);
@@ -2057,16 +2070,21 @@ export function createBrowserViewHost(
       // The agent's tab keeps drawing out of sight, so a command already
       // running on it (a screenshot) still gets a painted page. Switching away
       // from an agent tab restores the stable 1440x900 offscreen viewport.
-      if (isAgentsDrawnTab(session, previous) && session.agentBrowserCommands > 0)
+      if (isAgentsDrawnTab(session, previous) && session.agentBrowserCommands > 0) {
         parkAgentTabDrawing(session, previous);
-      else if (
+      } else if (autoFitEntries.has(previous)) {
+        // Keep the isolated desktop-fit zoom and narrow panel size offscreen so
+        // switching back paints the first frame at the fitted zoom with zero flash.
+        applyBrowserViewBounds(previous.view, OFFSCREEN_BOUNDS, false);
+      } else if (
         previous.tabId === session.agentTargetTabId &&
         previous.agentTab === undefined &&
         session.live?.tabId !== previous.tabId
-      )
+      ) {
         applyBrowserViewBounds(previous.view, AGENT_PARKED_BOUNDS, false);
-      else applyBrowserViewBounds(previous.view, OFFSCREEN_BOUNDS, false);
-      restoreAutoDesktopFitForEntry(previous);
+      } else {
+        applyBrowserViewBounds(previous.view, OFFSCREEN_BOUNDS, false);
+      }
     }
     const priming = session.primingTabId ? session.tabs.get(session.primingTabId) : undefined;
     if (priming && priming !== next && priming !== previous)
@@ -2722,28 +2740,32 @@ export function createBrowserViewHost(
           entry.view.setVisible?.(false);
           session.live.sink.error("BROWSER_CAPTURE_UNAVAILABLE", "Browser capture could not be parked outside the desktop window");
         }
+        restoreAutoDesktopFitForEntry(entry);
       } else if (isAgentsDrawnTab(session, entry) && session.agentBrowserCommands > 0) {
         // The panel closing must not stop the agent's tab drawing mid-command.
         parkAgentTabDrawing(session, entry);
       } else {
         applyBrowserViewBounds(entry.view, OFFSCREEN_BOUNDS, false);
+        if (!session.visible) {
+          restoreAutoDesktopFitForEntry(entry);
+        }
       }
-      restoreAutoDesktopFitForEntry(entry);
       return;
     }
-    // Keep the initialized blank target available to automation, but let the
-    // renderer show AO's empty-page UI instead of Chromium's white about:blank.
-    // A destroyed WebContents (page called window.close()) leaves the view's
-    // `webContents` undefined until the "destroyed" handler drops the tab.
-    const currentURL = entry.view.webContents?.getURL();
-    if (!currentURL || currentURL === "about:blank") {
-      applyBrowserViewBounds(entry.view, session.bounds, false);
+    // Keep initialized empty user tabs available to automation while letting
+    // the renderer show AO's empty-page UI instead of Chromium's white
+    // about:blank. Popups with an opener (e.g. window.open('') + document.write)
+    // stay on about:blank and must still be drawn so the user sees their content.
+    if (isBlankBrowserEntry(entry)) {
       syncAutoDesktopFitForEntry(session, entry);
+      applyBrowserViewBounds(entry.view, session.bounds, false);
       return;
     }
     const drawn = session.bounds.width > 0 && session.bounds.height > 0;
-    applyBrowserViewBounds(entry.view, session.bounds, drawn);
+    // Apply/verify isolated desktop-fit zoom BEFORE revealing the view so a
+    // tab switch or resize never paints a frame at the wrong zoom.
     syncAutoDesktopFitForEntry(session, entry);
+    applyBrowserViewBounds(entry.view, session.bounds, drawn);
     if (drawn) {
       recordPaintedSurface(entry);
       // In the panel it draws anyway, and reports its real focus; the live

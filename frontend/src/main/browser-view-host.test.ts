@@ -9171,7 +9171,7 @@ describe("browser view host REPL runner (action: run)", () => {
 		}
 	});
 
-	it.runIf(hasBrowserEngine)("emits popup [system] steering, auto-closes placeholder popups, and warns at >= 5 open tabs", async () => {
+	it.runIf(hasBrowserEngine)("emits popup [system] steering, keeps blank popups open without blank notices, and warns at >= 5 open tabs", async () => {
 		const { host, views } = setupReplHost({ replPopupGraceMs: 40 });
 		try {
 			await host.execute("repl-popup", "run", { code: "const init = 1;" });
@@ -9193,19 +9193,24 @@ describe("browser view host REPL runner (action: run)", () => {
 			expect(withPopupNotice.output).toContain("https://auth.example.com/oauth");
 			expect(withPopupNotice.output).toContain("tabs[1]");
 
-			// A placeholder about:blank popup opened from the agent's active tab that never navigates is auto-closed after grace.
+			// A blank about:blank popup opened from the agent's active tab is NOT auto-closed on the grace timer
+			// (it may be populated via document.write() later), and skips emitting a misleading blank notice.
 			const tabsBeforeBlank = ((await host.execute("repl-popup", "tabs")) as BrowserTabsState).tabs.length;
 			views[1]!.openWindow("about:blank");
 			await new Promise((resolve) => setTimeout(resolve, 90));
 			const tabsAfterBlank = ((await host.execute("repl-popup", "tabs")) as BrowserTabsState).tabs.length;
-			expect(tabsAfterBlank).toBe(tabsBeforeBlank);
+			expect(tabsAfterBlank).toBe(tabsBeforeBlank + 1);
+			const afterBlankRun = (await host.execute("repl-popup", "run", {
+				code: "console.log('no-blank-notice');",
+			})) as { ok: boolean; output: string };
+			expect(afterBlankRun.ok).toBe(true);
+			expect(afterBlankRun.output).not.toContain("[system] popup opened:");
 
 			// Opening enough tabs to reach >= 5 emits the tab hygiene warning.
 			const manyTabs = (await host.execute("repl-popup", "run", {
 				code: `
 					await openTab("https://example.com/a");
 					await openTab("https://example.com/b");
-					await openTab("https://example.com/c");
 					console.log("opened");
 				`,
 			})) as { ok: boolean; output: string; logs: Array<{ level: string; text: string }> };
@@ -9457,7 +9462,9 @@ describe("browser view host REPL runner (action: run)", () => {
 			narrowView.emit("did-stop-loading");
 
 			// A manual user '+' tab opened on a narrow visible panel keeps zoom 1,
-			// while the previously active tab (now parked off-screen) restores to 1.0.
+			// Opening a second manual user tab keeps it at 1.0, while the previously active
+			// fitted tab keeps its isolated desktop-fit zoom while hidden so switching back
+			// paints the first frame at the fitted zoom without a 1.0x flash.
 			const initialTabs = (await handlers.get("browser:getTabs")!(fakeEvent, ensured.viewId)) as {
 				activeTabId: string;
 			};
@@ -9466,9 +9473,9 @@ describe("browser view host REPL runner (action: run)", () => {
 			})) as { activeTabId: string };
 			const manualTabView = views[views.length - 1]!;
 			expect((manualTabView.webContents.getZoomFactor as () => number)()).toBe(1);
-			expect(getZoom()).toBe(1);
+			expect(getZoom()).toBeCloseTo(500 / 1280, 5);
 
-			// Switch back to the first tab: it is desktop-fitted again; the manual tab stays at 1.0.
+			// Switch back to the first tab: it is already desktop-fitted (zero flash); the manual tab stays at 1.0.
 			await handlers.get("browser:selectTab")!(fakeEvent, {
 				viewId: ensured.viewId,
 				tabId: initialTabs.activeTabId,
@@ -10999,6 +11006,111 @@ describe("browser view host REPL runner (action: run)", () => {
 			const tabsAfterLoading = (await host.execute("repl-popup-keep", "tabs")) as BrowserTabsState;
 			expect(tabsAfterLoading.tabs.length).toBe(3);
 			expect(loadingPopup.webContents.close).not.toHaveBeenCalled();
+
+			// 3. Delayed document.write() popup (still blank at grace timeout, populated later) must stay open.
+			views[0]!.openWindow("about:blank");
+			const delayedPopup = views.at(-1)!;
+			(delayedPopup.webContents.executeJavaScript as ReturnType<typeof vi.fn>).mockResolvedValueOnce(false);
+			await new Promise((resolve) => setTimeout(resolve, 90));
+			const tabsAfterDelayed = (await host.execute("repl-popup-keep", "tabs")) as BrowserTabsState;
+			expect(tabsAfterDelayed.tabs.length).toBe(4);
+			expect(delayedPopup.webContents.close).not.toHaveBeenCalled();
+		} finally {
+			await host.dispose();
+		}
+	});
+
+	it.runIf(hasBrowserEngine)("keeps isolated desktop-fit zoom across tab switches without flash and draws about:blank popups in the panel", async () => {
+		const { host, handlers, eventHandlers, views } = setupReplHost({ replPopupGraceMs: 40 });
+		const fakeEvent = { sender: { id: 1, getZoomFactor: () => 1, send: vi.fn() } };
+		try {
+			const ensured = (await handlers.get("browser:ensure")!(fakeEvent, "repl-switch-popup")) as {
+				viewId: string;
+			};
+			const fittedView = views[0]!;
+			let fittedZoomMode: "default" | "isolated" | "manual" | "disabled" = "default";
+			const fittedWc = fittedView.webContents as unknown as {
+				getZoomMode?: () => "default" | "isolated" | "manual" | "disabled";
+				setZoomMode?: (mode: "default" | "isolated" | "manual" | "disabled") => void;
+			};
+			fittedWc.getZoomMode = () => fittedZoomMode;
+			fittedWc.setZoomMode = (mode) => {
+				fittedZoomMode = mode;
+			};
+			fittedView.state.url = "https://shop.example.com/item";
+			fittedView.state.title = "Shop";
+			eventHandlers.get("browser:setBounds")!(fakeEvent, {
+				viewId: ensured.viewId,
+				revision: 1,
+				rect: { x: 0, y: 0, width: 500, height: 700 },
+				visible: true,
+			});
+
+			// Drive tab 1 via browser_run so desktop-fit applies (~500/1280).
+			const drive = (await host.execute("repl-switch-popup", "run", {
+				code: "console.log('fitted');",
+			})) as { ok: boolean };
+			expect(drive.ok).toBe(true);
+			const expectedZoom = 500 / 1280;
+			expect((fittedView.webContents.getZoomFactor as () => number)()).toBeCloseTo(expectedZoom, 5);
+			expect(fittedZoomMode).toBe("isolated");
+
+			// Open a normal user tab, navigate it, and verify tab 1 never snapped back to 1.0 while hidden.
+			const initialTabs = (await handlers.get("browser:getTabs")!(fakeEvent, ensured.viewId)) as {
+				activeTabId: string;
+			};
+			const zoomLog: Array<{ op: string; value: number | boolean }> = [];
+			const origSetZoom = fittedView.webContents.setZoomFactor as (z: number) => void;
+			fittedView.webContents.setZoomFactor = vi.fn((z: number) => {
+				zoomLog.push({ op: "zoom", value: z });
+				origSetZoom(z);
+			});
+			fittedView.setVisible.mockImplementation((v: boolean) => {
+				zoomLog.push({ op: "visible", value: v });
+			});
+
+			const userTab = (await handlers.get("browser:openTab")!(fakeEvent, {
+				viewId: ensured.viewId,
+			})) as { activeTabId: string };
+			const userView = views.at(-1)!;
+			// Empty user-opened tab stays hidden behind AO's empty-page UI.
+			expect(userView.setVisible.mock.calls.at(-1)?.[0]).toBe(false);
+			userView.state.url = "https://docs.example.com/";
+			expect((userView.webContents.getZoomFactor as () => number)()).toBe(1);
+			// Fitted tab kept its isolated zoom (never reset to 1.0) and panel width offscreen.
+			expect((fittedView.webContents.getZoomFactor as () => number)()).toBeCloseTo(expectedZoom, 5);
+			expect(fittedView.getBounds().width).toBe(500);
+			expect(zoomLog.some((e) => e.op === "zoom" && e.value === 1)).toBe(false);
+
+			// Resize panel slightly while tab 1 is hidden, then switch back: zoom must update BEFORE setVisible(true).
+			zoomLog.length = 0;
+			eventHandlers.get("browser:setBounds")!(fakeEvent, {
+				viewId: ensured.viewId,
+				revision: 2,
+				rect: { x: 0, y: 0, width: 640, height: 700 },
+				visible: true,
+			});
+			await handlers.get("browser:selectTab")!(fakeEvent, {
+				viewId: ensured.viewId,
+				tabId: initialTabs.activeTabId,
+			});
+			const firstZoomIdx = zoomLog.findIndex((e) => e.op === "zoom" && Math.abs(Number(e.value) - 640 / 1280) < 1e-4);
+			const firstShowIdx = zoomLog.findIndex((e) => e.op === "visible" && e.value === true);
+			expect(firstZoomIdx).toBeGreaterThanOrEqual(0);
+			expect(firstShowIdx).toBeGreaterThan(firstZoomIdx);
+			expect((fittedView.webContents.getZoomFactor as () => number)()).toBeCloseTo(640 / 1280, 5);
+
+			// Manual popup on about:blank (window.open('') + document.write()) must be drawn visibly in the panel,
+			// not left hidden behind AO's empty-page UI.
+			await handlers.get("browser:selectTab")!(fakeEvent, {
+				viewId: ensured.viewId,
+				tabId: userTab.activeTabId,
+			});
+			userView.openWindow("about:blank");
+			const popupView = views.at(-1)!;
+			await new Promise((resolve) => setImmediate(resolve));
+			expect(popupView.setVisible.mock.calls.at(-1)?.[0]).toBe(true);
+			expect(popupView.getBounds().width).toBe(640);
 		} finally {
 			await host.dispose();
 		}

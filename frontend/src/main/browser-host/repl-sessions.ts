@@ -1089,7 +1089,6 @@ export function createReplSessionManager(
     agentBrowserTargets,
     queueNativeOperation,
     keepAgentTabPainted,
-    closeTab,
     syncAutoDesktopFit,
     releaseAutoDesktopFit,
     setExplicitViewport,
@@ -2187,22 +2186,16 @@ export function createReplSessionManager(
 
       const rawUrl = popup.view.webContents.getURL() || popup.state.url || "";
       if (isPlaceholderPopupUrl(rawUrl)) {
-        // Keep blank/srcdoc popups that are still loading a slow redirect or
-        // were populated via document.write() (receipts, print previews); only
-        // auto-close genuinely empty idle placeholder tabs.
+        // Never auto-close a blank/srcdoc popup on a fixed timer: pages often
+        // open window.open('') and populate it via document.write() or set
+        // location after an async request that exceeds the 2s grace window.
+        // Skip the [system] notice while it is still empty, keeping the tab open.
         const hasContent = await hasPopupDocumentContent(popup, activeRun?.signal);
         if (managed.disposed) return;
         if (session.tabs.get(popup.tabId) !== popup) return;
         if (popup.view.webContents.isDestroyed?.()) return;
         const latestUrl = popup.view.webContents.getURL() || popup.state.url || "";
         if (isPlaceholderPopupUrl(latestUrl) && !hasContent) {
-          if (session.tabs.size > 1) {
-            if (session.agentTargetTabId === popup.tabId && session.tabs.has(opener.tabId)) {
-              session.agentTargetTabId = opener.tabId;
-              onAgentActivityTabChange?.(session, opener.tabId);
-            }
-            closeTab(session, popup.tabId);
-          }
           return;
         }
       }

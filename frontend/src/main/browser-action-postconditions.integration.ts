@@ -220,6 +220,17 @@ async function run(): Promise<void> {
 			response.end(destination);
 			return;
 		}
+		if (request.url === "/delayed-popup") {
+			const delayedPopup = `<!doctype html><title>Popup test</title>
+<button onclick="var w=window.open('');setTimeout(()=>w.document.write('<h1>Receipt 42</h1>'),2500)">Open</button>`;
+			response.writeHead(200, {
+				"content-type": "text/html; charset=utf-8",
+				"content-length": Buffer.byteLength(delayedPopup),
+				connection: "close",
+			});
+			response.end(delayedPopup);
+			return;
+		}
 		response.statusCode = 404;
 		response.end("not found");
 	});
@@ -1088,6 +1099,72 @@ async function run(): Promise<void> {
 			);
 			const fittedWc = activeWebContents();
 			assert.equal(fittedWc.getZoomMode(), "isolated", "Desktop-fit must isolate zoom per WebContents");
+			// Switching between a desktop-fitted browser_run tab and a normal user tab must keep the fitted tab's
+			// isolated zoom while hidden so the very first frame on switch-back is already at the fitted zoom (zero flash),
+			// while an offscreen agent command on the hidden fitted tab still parks at 1440x900 @ 1.0x.
+			const getTabsHandler = ipcHandlers.get("browser:getTabs");
+			const openTabHandler = ipcHandlers.get("browser:openTab");
+			const selectTabHandler = ipcHandlers.get("browser:selectTab");
+			const closeTabHandler = ipcHandlers.get("browser:closeTab");
+			assert.ok(getTabsHandler && openTabHandler && selectTabHandler && closeTabHandler, "tab IPC handlers missing");
+			const fitTabBeforeSwitch = ((await getTabsHandler({ sender: shellWebContents }, fitViewId)) as {
+				activeTabId: string;
+			}).activeTabId;
+			const normalTabId = ((await openTabHandler(
+				{ sender: shellWebContents },
+				{ viewId: fitViewId, url: `http://127.0.0.1:${address.port}/destination` },
+			)) as { activeTabId: string }).activeTabId;
+			assert.equal(
+				activeWebContents().getZoomFactor(),
+				1,
+				"Normal user tab must render at 1.0 zoom",
+			);
+			assert.ok(
+				Math.abs(fittedWc.getZoomFactor() - 500 / 1280) < 0.01,
+				`Hidden fitted tab must keep isolated zoom (~${500 / 1280}) on switch-away to prevent flash, got ${fittedWc.getZoomFactor()}`,
+			);
+			// Switch back to the fitted tab: the first synchronous frame is already at the fitted zoom & ~1280px innerWidth.
+			await selectTabHandler({ sender: shellWebContents }, { viewId: fitViewId, tabId: fitTabBeforeSwitch });
+			assert.ok(
+				Math.abs(fittedWc.getZoomFactor() - 500 / 1280) < 0.01,
+				`Fitted tab must already be at desktop-fit zoom on switch-back, got ${fittedWc.getZoomFactor()}`,
+			);
+			const immediateInnerWidth = (await fittedWc.executeJavaScript("window.innerWidth")) as number;
+			assert.ok(
+				immediateInnerWidth >= 1270 && immediateInnerWidth <= 1290,
+				`Expected immediate ~1280px innerWidth on first painted frame after tab switch, got ${immediateInnerWidth}`,
+			);
+			const switchFrame = await fittedWc.capturePage();
+			assert.ok(switchFrame.getSize().width > 0 && switchFrame.getSize().height > 0, "Switched fitted tab must paint immediately");
+
+			// Switch back to the normal user tab and verify a parked offscreen command/screenshot of the hidden agent tab
+			// restores 1.0x zoom and parks at the stable 1440x900 bounds (not zoomed out by desktop-fit).
+			await selectTabHandler({ sender: shellWebContents }, { viewId: fitViewId, tabId: normalTabId });
+			const parkedShot = (await liveHost.execute(fitSession, "run", {
+				code: `
+					const vp = page.viewportSize();
+					const png = await page.screenshot({ type: "png" });
+					console.log(JSON.stringify({ vp, bytes: png.length }));
+				`,
+			})) as { ok: boolean; output: string; error?: unknown };
+			assert.equal(parkedShot.ok, true, `Parked offscreen check failed: ${JSON.stringify(parkedShot.error)}`);
+			assert.equal(fittedWc.getZoomFactor(), 1, "Parked 1440x900 agent tab must run at 1.0x zoom");
+			const parkedMetrics = JSON.parse(parkedShot.output) as {
+				vp: { width: number; height: number };
+				bytes: number;
+			};
+			assert.equal(parkedMetrics.vp.width, 1440, `Parked agent tab width must remain 1440, got ${JSON.stringify(parkedMetrics)}`);
+			assert.equal(parkedMetrics.vp.height, 900, `Parked agent tab height must remain 900, got ${JSON.stringify(parkedMetrics)}`);
+			assert.ok(parkedMetrics.bytes > 0, "Parked 1440x900 screenshot must return non-empty PNG bytes");
+			// Switch back to fitted tab and close the temporary normal tab before continuing.
+			await selectTabHandler({ sender: shellWebContents }, { viewId: fitViewId, tabId: fitTabBeforeSwitch });
+			await closeTabHandler({ sender: shellWebContents }, { viewId: fitViewId, tabId: normalTabId });
+			browserView = browserViews.get(fittedWc.id);
+			assert.ok(
+				Math.abs(fittedWc.getZoomFactor() - 500 / 1280) < 0.01,
+				`Fitted tab must re-apply desktop-fit after parked run, got ${fittedWc.getZoomFactor()}`,
+			);
+
 			// A sibling tab on the exact same origin + partition must keep zoom 1.0 (no same-site zoom leak).
 			const sameOriginSibling = new WebContentsView({
 				webPreferences: { session: fittedWc.session, contextIsolation: true, sandbox: true },
@@ -1145,6 +1222,95 @@ async function run(): Promise<void> {
 
 			await nativeCommand(fitSession, "__destroy-session");
 			process.stdout.write("browser panel REPL auto desktop-fit integration passed\n");
+
+			// Regression B1: A popup opened via window.open('') and written to after the 2s REPL_RUN_POPUP_GRACE_MS
+			// timer (at 2.5s) must stay open and expose 'Receipt 42' in tabs().
+			const delayedPopupURL = `http://127.0.0.1:${address.port}/delayed-popup`;
+			const delayedSession = "panel-repl-delayed-popup";
+			const delayedRun = (await liveHost.execute(delayedSession, "run", {
+				code: `
+					await page.goto(${JSON.stringify(delayedPopupURL)});
+					await page.getByRole("button", { name: "Open" }).click();
+					await sleep(3000);
+					const allTabs = await tabs();
+					const receiptText = allTabs.length >= 2
+						? await allTabs[1].evaluate(() => (document.body?.innerText || "").trim())
+						: "";
+					console.log(JSON.stringify({ count: allTabs.length, receiptText }));
+				`,
+			})) as { ok: boolean; output: string; error?: unknown };
+			assert.equal(delayedRun.ok, true, `Delayed document.write popup run failed: ${JSON.stringify(delayedRun.error)}`);
+			const delayedParsed = JSON.parse(delayedRun.output) as { count: number; receiptText: string };
+			assert.equal(delayedParsed.count, 2, `Expected delayed popup to stay open after 3s, got ${delayedRun.output}`);
+			assert.ok(
+				delayedParsed.receiptText.includes("Receipt 42"),
+				`Expected delayed popup to contain 'Receipt 42', got ${delayedRun.output}`,
+			);
+			await nativeCommand(delayedSession, "__destroy-session");
+			process.stdout.write("browser panel REPL delayed document.write popup integration passed\n");
+
+			// Regression B2: Clicking Open by hand in the Browser panel opens an about:blank popup that receives
+			// document.write('<h1>Receipt 42</h1>') at 2.5s; the panel must draw the popup's WebContentsView visibly
+			// (not leave it hidden behind AO's empty-page UI).
+			const manualPopupSession = "panel-manual-docwrite-popup";
+			const manualPopupViewId = (
+				(await ensure({ sender: shellWebContents }, manualPopupSession)) as {
+					viewId: string;
+				}
+			).viewId;
+			windowContentBounds = { x: 0, y: 0, width: 800, height: 600 };
+			window.setContentSize(800, 600);
+			setBounds(
+				{ sender: shellWebContents },
+				{
+					viewId: manualPopupViewId,
+					revision: 1,
+					rect: { x: 0, y: 0, width: 800, height: 600 },
+					visible: true,
+				},
+			);
+			const navigateHandler = ipcHandlers.get("browser:navigate");
+			assert.ok(navigateHandler, "browser:navigate handler missing");
+			await navigateHandler({ sender: shellWebContents }, { viewId: manualPopupViewId, url: delayedPopupURL });
+			const openerWc = activeWebContents();
+			const viewCountBeforePopup = browserViews.size;
+			await openerWc.executeJavaScript("document.querySelector('button').click()", true);
+			const popupDeadline = Date.now() + 3_000;
+			while (browserViews.size <= viewCountBeforePopup && Date.now() < popupDeadline) {
+				await new Promise((resolve) => setTimeout(resolve, 25));
+			}
+			assert.ok(browserViews.size > viewCountBeforePopup, "Manual click on Open did not create a popup view");
+			const popupView = browserView!;
+			assert.notEqual(popupView.webContents.id, openerWc.id, "Popup view must be distinct from opener");
+			// Wait for the 2.5s delayed document.write('<h1>Receipt 42</h1>') to populate the about:blank popup.
+			let popupBodyText = "";
+			const writeDeadline = Date.now() + 4_500;
+			while (Date.now() < writeDeadline) {
+				if (!popupView.webContents.isDestroyed()) {
+					popupBodyText = (await popupView.webContents.executeJavaScript(
+						"(document.body?.innerText || '').trim()",
+					)) as string;
+					if (popupBodyText.includes("Receipt 42")) break;
+				}
+				await new Promise((resolve) => setTimeout(resolve, 100));
+			}
+			assert.ok(
+				popupBodyText.includes("Receipt 42"),
+				`Expected manual popup document to contain 'Receipt 42', got ${JSON.stringify(popupBodyText)}`,
+			);
+			const popupBounds = popupView.getBounds();
+			assert.equal(popupView.getVisible(), true, "Populated about:blank popup view must be visible in the panel");
+			assert.ok(
+				popupBounds.x >= 0 && popupBounds.width === 800 && popupBounds.height === 600,
+				`Expected popup view drawn at panel bounds (800x600), got ${JSON.stringify(popupBounds)}`,
+			);
+			const popupFrame = await popupView.webContents.capturePage();
+			assert.ok(
+				popupFrame.getSize().width > 0 && popupFrame.getSize().height > 0,
+				"Populated about:blank popup must paint a non-empty frame in the panel",
+			);
+			await nativeCommand(manualPopupSession, "__destroy-session");
+			process.stdout.write("browser panel manual document.write popup visibility integration passed\n");
 		}
 
 		process.stdout.write("browser action postcondition integration passed\n");

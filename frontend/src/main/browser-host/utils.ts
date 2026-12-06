@@ -389,7 +389,12 @@ export function bindAgentTarget(session: BrowserSessionEntry): void {
 }
 
 export function isBlankBrowserEntry(entry: BrowserEntry): boolean {
-  const url = entry.view.webContents.getURL();
+  const wc = entry.view.webContents;
+  if (!wc || wc.isDestroyed?.()) return true;
+  // A popup opened via window.open('') may stay on about:blank and receive
+  // content via document.write(); never hide it behind AO's empty-page UI.
+  if (entry.isPopup === true) return false;
+  const url = wc.getURL();
   return !url || url === "about:blank";
 }
 
@@ -642,10 +647,11 @@ export function readNavState(entry: BrowserEntry): BrowserNavState {
   return {
     viewId: entry.state.viewId,
     ...page,
-    // about:blank is the cleared/blank state — surface it as an empty url so
-    // the panel renders its "enter a URL" empty state and the address bar is
-    // blank rather than showing "about:blank".
-    url: page.url === "about:blank" ? "" : page.url,
+    // about:blank is the cleared/blank state for user tabs — surface it as an
+    // empty url so the panel renders its "enter a URL" empty state and the
+    // address bar is blank. Popups with an opener may render document.write()
+    // content on about:blank, so keep their url live.
+    url: page.url === "about:blank" && entry.isPopup !== true ? "" : page.url,
     // Only while the tab is still on the refusing site.
     ...(entry.siteBlock && hostOf(page.url) === entry.siteBlock.host ? { siteBlock: entry.siteBlock } : {}),
   };
