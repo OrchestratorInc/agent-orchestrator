@@ -177,8 +177,9 @@ function createWorkspaceStream(sessionId: string, queryClient: QueryClient, host
 	const invalidateInventoryReadBefore = (readSince: number) => {
 		for (const name of UNVERSIONED_INVENTORY_QUERY_NAMES) {
 			for (const query of queryClient.getQueryCache().findAll({ queryKey: queryPrefix(name) })) {
-				// A read still in flight answers after this connection began.
-				if (query.state.fetchStatus === "fetching" || query.state.dataUpdatedAt >= readSince) continue;
+				// A read still in flight answers after this connection began. One that
+				// landed in the same millisecond may have come first, so it is read again.
+				if (query.state.fetchStatus === "fetching" || query.state.dataUpdatedAt > readSince) continue;
 				void queryClient.invalidateQueries({ queryKey: query.queryKey, exact: true });
 			}
 		}

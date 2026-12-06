@@ -410,6 +410,9 @@ describe("subscribeWorkspaceFileChanges", () => {
 		// The mention list from a visit 20 s ago: inside its 30 s staleTime, so mounting keeps it.
 		queryClient.setQueryData(pathsKey, { paths: ["a.ts"], truncated: false });
 		vi.setSystemTime(1_020_000);
+		// A search answered in the same millisecond the stream starts may have come first.
+		const searchKey = ["session-workspace-search", "sess-back", "b"];
+		queryClient.setQueryData(searchKey, { results: [] });
 		const unsubscribe = subscribeWorkspaceFileChanges("sess-back", queryClient);
 		const source = EventSourceStub.instances[0];
 		// Mounting read the manifest, which now lists b.ts, and the tree.
@@ -421,6 +424,7 @@ describe("subscribeWorkspaceFileChanges", () => {
 		source.dispatch("ready", JSON.stringify({ workspaceVersion: "v2" }));
 		vi.advanceTimersByTime(INVALIDATE_TEST_WINDOW_MS);
 		expect(invalidate).toHaveBeenCalledWith({ queryKey: pathsKey, exact: true });
+		expect(invalidate).toHaveBeenCalledWith({ queryKey: searchKey, exact: true });
 		expect(invalidate).not.toHaveBeenCalledWith(expect.objectContaining({ queryKey: treeKey }));
 		expect(invalidate).not.toHaveBeenCalledWith(expect.objectContaining({ queryKey: ["session-workspace-tree", "sess-back"] }));
 		expect(invalidate).not.toHaveBeenCalledWith(expect.objectContaining({ queryKey: ["session-workspace-files", "sess-back"] }));
@@ -434,6 +438,7 @@ describe("subscribeWorkspaceFileChanges", () => {
 		const invalidate = vi.spyOn(queryClient, "invalidateQueries");
 		const treeKey = ["session-workspace-tree", "sess-drop", ""];
 		const unsubscribe = subscribeWorkspaceFileChanges("sess-drop", queryClient);
+		vi.advanceTimersByTime(50);
 		queryClient.setQueryData(["session-workspace-files", "sess-drop"], { workspaceVersion: "v1" });
 		queryClient.setQueryData(treeKey, { entries: [] });
 		const first = EventSourceStub.instances[0];
