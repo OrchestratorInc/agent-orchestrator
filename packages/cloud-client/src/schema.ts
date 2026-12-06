@@ -9507,7 +9507,10 @@ export interface operations {
     updateProjectSettings: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Comma-separated agents this client supports. If omitted, the server assumes claude-code, codex, cursor and opencode and protects stored roles using agents unknown to that client. */
+                "X-AO-Client-Agents"?: string;
+            };
             path: {
                 orgId: components["parameters"]["OrgId"];
                 projectId: components["parameters"]["ProjectId"];

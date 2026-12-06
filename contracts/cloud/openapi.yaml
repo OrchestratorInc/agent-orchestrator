@@ -1288,6 +1288,13 @@ paths:
     patch:
       operationId: updateProjectSettings
       tags: [Projects]
+      parameters:
+        - name: X-AO-Client-Agents
+          in: header
+          required: false
+          description: Comma-separated agents this client supports. If omitted, the server assumes claude-code, codex, cursor and opencode and protects stored roles using agents unknown to that client.
+          schema:
+            type: string
       description: Merge supplied settings only. Omitted fields are preserved, nested role objects merge, and reviewers replace the array. Null is rejected.
       requestBody:
         required: true
