@@ -95,7 +95,7 @@ func (s *Service) ListWorkspaceBranches(ctx context.Context, id domain.SessionID
 	if !projectOK || project.Kind.WithDefault() == domain.ProjectKindSingleRepo {
 		// HEAD is read from the files git reads; the recorded branch stands in
 		// only when they cannot be read.
-		if _, branch, head, ok := readGitHead(root); ok {
+		if _, _, branch, head, ok := readGitHead(root); ok {
 			checkedOut.Name, checkedOut.TipSHA, checkedOut.Detached = branch, head, branch == ""
 		}
 		if checkedOut.Detached {

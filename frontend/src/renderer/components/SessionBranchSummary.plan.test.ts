@@ -28,7 +28,7 @@ describe("gitActionPlan when the remote branch has commits the local one lacks",
 	it("holds updating from or resolving conflicts with the base, which push, until synced", () => {
 		expect(gitActionPlan(facts({ remoteBranch: "origin/feat/x", remoteAhead: 1, base: "main", behind: 3 }), 12)).toEqual({ primary: "syncRemote", menu: [] });
 		expect(gitActionPlan(facts({ remoteBranch: "origin/feat/x", remoteAhead: 1, base: "main", behind: 3, conflicts: true }, 2), 12, [], true)).toEqual({ primary: "syncRemote", menu: ["commit"] });
-		expect(gitActionPlan(facts({ remoteBranch: "origin/feat/x", base: "main", behind: 3 }), 12)).toEqual({ primary: "updateBase", menu: [] });
+		expect(gitActionPlan(facts({ remoteBranch: "origin/feat/x", base: "main", behind: 3, conflicts: true }), 12)).toEqual({ primary: "resolveConflicts", menu: [] });
 	});
 
 	it("ignores a remote count without a remote branch", () => {
