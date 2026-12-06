@@ -308,6 +308,15 @@ describe("CloudProvider", () => {
 		expect(fixtures.signOutOfAccount).toHaveBeenCalledOnce();
 	});
 
+	// Notifications just allowed in Settings, or a choice Cloud didn't take:
+	// a refresh registers again, as connecting does.
+	it("registers with Cloud again on refresh", async () => {
+		await mount();
+		const before = fixtures.register.mock.calls.length;
+		await act(async () => { await latest!.refresh(); await flush(); });
+		expect(fixtures.register.mock.calls.length).toBe(before + 1);
+	});
+
 	// Sign-out stopped the Cloud sync; staying signed in, it starts again, so a
 	// mute the removal didn't land is still tried until Cloud takes it.
 	it("starts the Cloud sync again when sign-out couldn't remove the registration", async () => {

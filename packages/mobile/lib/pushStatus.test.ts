@@ -175,8 +175,9 @@ describe("notificationsRowKind", () => {
 	const on = { value: true, disabled: false };
 	const off = { value: false, disabled: false };
 	const unavailable = { value: false, disabled: true };
-	const row = (toggle: { value: boolean; disabled: boolean }, extra: Partial<{ pending: boolean | null; cloudOnly: boolean; supported: boolean }> = {}) =>
-		notificationsRowKind({ toggle, pending: null, cloudOnly: false, supported: true, ...extra });
+	const granted = { supported: true, granted: true };
+	const row = (toggle: { value: boolean; disabled: boolean }, extra: Partial<Parameters<typeof notificationsRowKind>[0]> = {}) =>
+		notificationsRowKind({ toggle, pending: null, cloudOnly: false, status: granted, ...extra });
 
 	it("opens what notifications cover while on, and is the switch while off", () => {
 		expect(row(on)).toBe("link");
@@ -185,12 +186,19 @@ describe("notificationsRowKind", () => {
 	});
 
 	it("hides while checking or with nothing paired", () => {
+		expect(row(unavailable, { status: null })).toBe("hidden");
 		expect(row(unavailable)).toBe("hidden");
-		expect(row(unavailable, { supported: false })).toBe("hidden");
 	});
 
-	it("still opens Settings › Notifications for an account signed in to Cloud alone", () => {
+	it("opens Settings › Notifications for an account signed in to Cloud alone, once notifications are allowed", () => {
 		expect(row(unavailable, { cloudOnly: true })).toBe("link");
-		expect(row(unavailable, { cloudOnly: true, supported: false })).toBe("hidden");
+		expect(row(unavailable, { cloudOnly: true, status: { supported: false, granted: false } })).toBe("hidden");
+		expect(row(unavailable, { cloudOnly: true, status: null })).toBe("hidden");
+	});
+
+	// Without permission, the page's switches can't help: the row is the
+	// switch, which asks, or opens system settings once permission is blocked.
+	it("is the switch for an account signed in to Cloud alone while notifications aren't allowed", () => {
+		expect(row(off, { cloudOnly: true, status: { supported: true, granted: false } })).toBe("toggle");
 	});
 });

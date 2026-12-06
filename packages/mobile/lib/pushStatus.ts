@@ -122,20 +122,21 @@ export type PushRegisterResult =
 /**
  * What Settings shows for Notifications. Notifications are on by default, so
  * while on, the row opens what they cover; while off, it is the switch that
- * turns them on, and one just switched stays up until the change lands. Still
- * being checked, or impossible here (no device, nothing paired), it is hidden,
- * except that an account signed in to Orchestrator Cloud alone still opens what
- * Cloud sends.
+ * turns them on (or, permission blocked, says how), and one just switched
+ * stays up until the change lands. Still being checked, or impossible here (no
+ * device, nothing paired), it is hidden. An account signed in to Orchestrator
+ * Cloud alone has no machine to register with: with permission it opens what
+ * Cloud sends, and without it the row is the switch.
  */
-export function notificationsRowKind({ toggle, pending, cloudOnly, supported }: {
+export function notificationsRowKind({ toggle, pending, cloudOnly, status }: {
 	toggle: Pick<PushToggle, "value" | "disabled">;
 	/** The position just picked, while it is applied. */
 	pending: boolean | null;
 	cloudOnly: boolean;
-	supported: boolean;
+	status: Pick<PushStatus, "supported" | "granted"> | null;
 }): "hidden" | "link" | "toggle" {
 	if (pending !== null) return "toggle";
-	if (cloudOnly && supported) return "link";
+	if (cloudOnly && status?.supported) return status.granted ? "link" : "toggle";
 	if (toggle.disabled) return "hidden";
 	return toggle.value ? "link" : "toggle";
 }

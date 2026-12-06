@@ -28,7 +28,7 @@ import { MachineRow, machineStatusTone } from "../../lib/MachineRow";
 import { canRepairWithQr } from "../../lib/machineRecovery";
 import { machineRouteParams } from "../../lib/machineRoute";
 import { openGitHub } from "../../lib/openGitHub";
-import { getPushStatus, openNotificationSettings, registerForPush, unregisterFromPush } from "../../lib/push";
+import { expoPushToken, getPushStatus, openNotificationSettings, registerForPush, unregisterFromPush } from "../../lib/push";
 import { describePushToggle, describeRegisterFailure, hasServer, notificationsRowKind, type PushStatus } from "../../lib/pushStatus";
 import {
 	SettingsAccountRow,
@@ -66,6 +66,9 @@ import { reloadIntoUpdate } from "../../lib/updateResumeStore";
 import { useToast } from "../../lib/useToast";
 import { VERSION_FLOOR } from "../../lib/versionFloor";
 import { getThemeDefinition } from "../../../shared/theme/palettes";
+
+/** Orchestrator Cloud as what push registers with, for an account with no machine paired. */
+const CLOUD_PUSH_TARGET = { host: CLOUD_HOST_ID };
 
 /** The account's photo, the size of a two-line row's leading image. */
 const ACCOUNT_AVATAR_SIZE = 36;
@@ -430,7 +433,9 @@ function useNotificationsRow(): ReactElement | null {
 
 	useFocusEffect(useCallback(() => refresh(), [refresh]));
 	useEffect(() => refresh(), [connection, refresh]);
-	const toggle = describePushToggle(status, config);
+	// Signed in to Cloud alone, the switch is about this phone's permission:
+	// Cloud registers it on its own once notifications are allowed.
+	const toggle = describePushToggle(status, cloudOnly ? CLOUD_PUSH_TARGET : config);
 
 	async function onToggle(next: boolean) {
 		if (toggle.blocked) {
@@ -446,6 +451,12 @@ function useNotificationsRow(): ReactElement | null {
 			if (!next) {
 				await unregisterFromPush(config);
 				haptics.tap();
+			} else if (cloudOnly) {
+				registered = (await expoPushToken({ ask: true })) !== null;
+				if (registered) {
+					haptics.success();
+					void cloud.refresh();
+				} else haptics.error();
 			} else if (config) {
 				const result = await registerForPush(config, { ask: true });
 				registered = result.ok;
@@ -467,7 +478,7 @@ function useNotificationsRow(): ReactElement | null {
 
 	// Notifications are on by default (PushManager registers as soon as the
 	// system allows it).
-	const row = notificationsRowKind({ toggle, pending, cloudOnly, supported: status?.supported === true });
+	const row = notificationsRowKind({ toggle, pending, cloudOnly, status });
 	if (row === "hidden") return null;
 	if (row === "link") {
 		return <SettingsLinkRow icon="notifications" label="Notifications" onPress={() => router.push("/settings/notifications")} testID="settings-notifications" />;

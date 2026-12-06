@@ -624,7 +624,10 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 		}
 		await Promise.all([refreshProjects(), refreshSessions(), refreshConnections(), refreshNotifications(), refreshShared()]);
 		void refreshPeople();
-	}, [refreshConnections, refreshNotifications, refreshPeople, refreshProjects, refreshSessions, refreshShared, resolve]);
+		// So does the push registration: notifications just allowed, or a
+		// choice Cloud didn't take, goes again.
+		if (!signingOut.current) syncCloudPush();
+	}, [refreshConnections, refreshNotifications, refreshPeople, refreshProjects, refreshSessions, refreshShared, resolve, syncCloudPush]);
 
 	const upsertSession = useCallback((session: CloudSession) => {
 		setSessions((current) => [session, ...current.filter((item) => item.id !== session.id)]);
