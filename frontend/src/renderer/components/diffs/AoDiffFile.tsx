@@ -15,7 +15,7 @@ import { useUiStore } from "../../stores/ui-store";
 import { FileAnnotationComposer, LineFeedbackButtonControl, RetryButton, type FileAnnotationModel } from "../WorkspaceDiffView";
 import { useDiffViewOptions } from "../../lib/diff-view-options";
 import { usePRViewEnabled } from "../../lib/pr-view";
-import { AO_PIERRE_CALM_CSS, AO_PIERRE_SURFACE_CSS, PIERRE_HIGHLIGHTER } from "./pierreTheme";
+import { AO_PIERRE_SURFACE_CSS, PIERRE_HIGHLIGHTER, pierreCalmCSS } from "./pierreTheme";
 import { SelectionAskButton } from "./SelectionAskButton";
 import { endsAtLastHunk, hydratedCopy, patchIdentity } from "./trailingContext";
 import { codeReference, useCodeSelection } from "./useCodeSelection";
@@ -219,7 +219,7 @@ export function AoDiffFile({
 					themeType: resolvedTheme,
 					tokenizeMaxLength: 200_000,
 					tokenizeMaxLineLength: 2_000,
-					unsafeCSS: AO_PIERRE_SURFACE_CSS + extraCSS + (prView ? AO_PIERRE_CALM_CSS : ""),
+					unsafeCSS: AO_PIERRE_SURFACE_CSS + extraCSS + (prView ? pierreCalmCSS(t) : ""),
 				}}
 				renderAnnotation={(line) => {
 					const target = activeTargets.find((open) => open.line === line.lineNumber && (open.side === "old" ? "deletions" : "additions") === line.side);
