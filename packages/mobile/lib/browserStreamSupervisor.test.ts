@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { BrowserStreamSupervisor, HEARTBEAT_INTERVAL_MS, MISSED_HEARTBEATS_LIMIT, reconnectDelayMs, SILENCE_LIMIT_MS, STABLE_OPEN_MS, type SupervisorEvents } from "./browserStreamSupervisor";
-import type { BrowserTransport, BrowserTransportHandlers } from "./browserTransport";
+import { BrowserStreamSupervisor, MISSED_HEARTBEATS_LIMIT, reconnectDelayMs, SILENCE_LIMIT_MS, STABLE_OPEN_MS, type SupervisorEvents } from "./browserStreamSupervisor";
+import { HEARTBEAT_INTERVAL_MS, type BrowserTransport, type BrowserTransportHandlers } from "./browserTransport";
 
 class FakeTransport implements BrowserTransport {
 	readonly capabilities = { text: true, keys: true, viewport: false, quality: false, control: false, dialogs: false };
@@ -306,6 +306,17 @@ describe("liveness", () => {
 		s.last().open();
 		s.last().alive(true);
 		expect(s.events.onStale).toHaveBeenLastCalledWith(false);
+	});
+
+	it("says why the stream went quiet without repeating Reconnecting, which the title already says", () => {
+		const s = setup();
+		s.supervisor.start();
+		s.last().open();
+		s.last().alive(true);
+		vi.advanceTimersByTime(SILENCE_LIMIT_MS + 1_000);
+		const message = vi.mocked(s.events.onStatus).mock.calls.find(([status]) => status === "reconnecting")?.[1];
+		expect(message).toBe("The browser stopped answering.");
+		expect(message).not.toMatch(/reconnecting/i);
 	});
 
 	it("a host that opens, answers and then errors is not retried every second", () => {
