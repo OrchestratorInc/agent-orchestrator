@@ -336,21 +336,15 @@ func decodeTaskResult(t *testing.T, out string) map[string]any {
 	if err := json.Unmarshal([]byte(out), &res); err != nil {
 		t.Fatalf("stdout is not JSON: %v\n%s", err, out)
 	}
-	keys := make([]string, 0, len(res))
-	for k := range res {
-		keys = append(keys, k)
-	}
 	for _, want := range []string{"status", "taskId", "sessionIds", "reason", "fix"} {
 		if _, ok := res[want]; !ok {
 			t.Fatalf("JSON missing %q: %s", want, out)
 		}
 	}
-	want := 5
-	if _, ok := res["url"]; ok {
-		want++
-	}
-	if len(res) != want {
-		t.Fatalf("JSON has extra keys %v: %s", keys, out)
+	for k := range res {
+		if !slices.Contains([]string{"status", "taskId", "sessionIds", "url", "reason", "fix", "agent", "model", "effort"}, k) {
+			t.Fatalf("JSON has extra key %q: %s", k, out)
+		}
 	}
 	return res
 }
@@ -996,6 +990,9 @@ func TestTaskStartTerminalDeliveryUnconfirmedPointsAtTheTerminal(t *testing.T) {
 		!strings.Contains(res["fix"].(string), "submit the brief waiting in its terminal") || !strings.Contains(res["fix"].(string), "run `claude auth login` first") ||
 		res["url"] != "https://orchestrator.inc/open/session/repo/repo-1" {
 		t.Fatalf("result = %v", res)
+	}
+	if want := map[string]any{"value": "claude-code", "source": ""}; !reflect.DeepEqual(res["agent"], want) || res["model"] == nil || res["effort"] == nil {
+		t.Fatalf("agent, model and effort = %v, %v, %v; want agent %v and model and effort present", res["agent"], res["model"], res["effort"], want)
 	}
 
 	// With --wait the same instructions come back at once: a wait would only
@@ -2103,6 +2100,67 @@ func TestTaskStartWaitAllReadsFailedSaysUnknown(t *testing.T) {
 	}
 }
 
+func TestTaskStartKeepsTheSessionReadBeforeAFailedStatusRead(t *testing.T) {
+	d := newTaskDaemon(t)
+	d.set("POST /api/v1/orchestrators", 201, `{"orchestrator":{"id":"repo-1","projectId":"repo"}}`)
+	d.set("POST /api/v1/sessions/repo-1/conversation/messages", 202, `{"turnId":"t1","state":"queued"}`)
+	for _, args := range [][]string{{"--json"}, {"--wait", "--timeout", "5s", "--json"}} {
+		reads := 0
+		d.setFunc("GET /api/v1/sessions/repo-1", func() (int, string) {
+			if reads++; reads == 1 {
+				return 200, `{"session":{"id":"repo-1","harness":"claude-code","mode":"chat","provisionState":"ready"}}`
+			}
+			return 503, `{"error":"unavailable","code":"TEMPORARY","message":"try again"}`
+		})
+		out, _, _ := executeCLI(t, fakeClockDeps(), append([]string{"task", "start", "fix calc", "-p", "repo"}, args...)...)
+		if res := decodeTaskResult(t, out); res["taskId"] != "repo-1:t1" || !reflect.DeepEqual(res["agent"], map[string]any{"value": "claude-code", "source": ""}) {
+			t.Fatalf("%v: result = %v", args, res)
+		}
+	}
+
+	d.set("GET /api/v1/sessions/repo-1", 200, `{"session":{"id":"repo-1","harness":"claude-code","mode":"chat","provisionState":"ready"}}`)
+	d.set("POST /api/v1/sessions/repo-1/conversation/messages", 400, `{"error":"bad_request","code":"INVALID_REQUEST","message":"refused"}`)
+	out, _, err := executeCLI(t, fakeClockDeps(), "task", "start", "fix calc", "-p", "repo", "--json")
+	if res := decodeTaskResult(t, out); ExitCode(err) != 1 || res["status"] != "failed" || !reflect.DeepEqual(res["agent"], map[string]any{"value": "claude-code", "source": ""}) {
+		t.Fatalf("failed send: exit = %d, result = %v", ExitCode(err), res)
+	}
+}
+
+func TestTaskStartWaitKeepsTheLatestSessionRead(t *testing.T) {
+	pending := `{"session":{"id":"repo-1","harness":"memcode","modelPending":true,"mode":"chat","provisionState":"provisioning"}}`
+	resolved := `{"session":{"id":"repo-1","harness":"memcode","model":"mem-1","mode":"chat","provisionState":"ready"}}`
+	for _, tc := range []struct {
+		name, conv     string
+		convCode, gone int
+		exit           int
+	}{
+		{"conversation reads fail until the deadline", `{"error":"unavailable","code":"TEMPORARY","message":"try again"}`, 503, 0, 4},
+		{"a later session read fails for good", `{"turns":[{"id":"t1","state":"queued"}]}`, 200, 3, 1},
+	} {
+		d := newTaskDaemon(t)
+		d.set("POST /api/v1/orchestrators/delegate", 202, `{"ok":true,"workerId":"repo-1"}`)
+		d.set("GET /api/v1/sessions/repo-1/conversation", tc.convCode, tc.conv)
+		reads := 0
+		d.setFunc("GET /api/v1/sessions/repo-1", func() (int, string) {
+			reads++
+			switch {
+			case reads == 1:
+				return 200, pending
+			case tc.gone > 0 && reads >= tc.gone:
+				return 404, `{"error":"not_found","code":"SESSION_NOT_FOUND","message":"gone"}`
+			}
+			return 200, resolved
+		})
+		out, _, err := executeCLI(t, fakeClockDeps(), "task", "start", "fix calc", "-p", "repo", "--worker", "--wait", "--timeout", "5s", "--json")
+		if got := ExitCode(err); got != tc.exit {
+			t.Fatalf("%s: exit = %d (%v), want %d", tc.name, got, err, tc.exit)
+		}
+		if res := decodeTaskResult(t, out); !reflect.DeepEqual(res["model"], map[string]any{"value": "mem-1", "source": ""}) {
+			t.Fatalf("%s: model = %v, want mem-1 from the last session read", tc.name, res["model"])
+		}
+	}
+}
+
 // A terminal brief matches only the complete recorded request: a request that
 // merely contains or extends the brief is other work.
 func TestTurnCarriesBriefMatchesTheCompleteBrief(t *testing.T) {
@@ -2613,11 +2671,21 @@ func TestTaskStartPrintsWhatItPicked(t *testing.T) {
 	}
 	d.set("GET /api/v1/sessions/repo-1", 200, `{"session":{"id":"repo-1","harness":"claude-code","model":"opus","effort":"high","mode":"chat","provisionState":"provisioning"}}`)
 
-	out, _, err = executeCLI(t, fakeClockDeps(), "task", "start", "fix calc", "--project", "repo", "--worker", "--json")
+	out, _, err = executeCLI(t, fakeClockDeps(), "task", "start", "fix calc", "-p", "repo", "--worker", "--json")
 	if err != nil {
 		t.Fatalf("exit = %d: %v", ExitCode(err), err)
 	}
-	decodeTaskResult(t, out)
+	res := decodeTaskResult(t, out)
+	wantPicks := map[string]any{
+		"agent":  map[string]any{"value": "claude-code", "source": "project worker agent"},
+		"model":  map[string]any{"value": "opus", "source": "project worker model"},
+		"effort": map[string]any{"value": "high", "source": "project effort"},
+	}
+	for k, want := range wantPicks {
+		if !reflect.DeepEqual(res[k], want) {
+			t.Errorf("JSON %s = %v, want %v", k, res[k], want)
+		}
+	}
 
 	cfg := &projectConfig{
 		AgentConfig:  agentConfig{Model: "sonnet"},
@@ -2643,7 +2711,8 @@ func TestTaskStartPrintsWhatItPicked(t *testing.T) {
 			[]string{"agent: memcode", "model: pending", "effort: agent default"}},
 	}
 	for _, tc := range cases {
-		if got := taskPicks(tc.sess, tc.cfg, tc.opts); !reflect.DeepEqual(got, tc.want) {
+		agent, model, effort := taskPicks(tc.sess, tc.cfg, tc.opts)
+		if got := []string{"agent: " + agent.String(), "model: " + model.String(), "effort: " + effort.String()}; !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("%s: picks = %q, want %q", tc.name, got, tc.want)
 		}
 	}
