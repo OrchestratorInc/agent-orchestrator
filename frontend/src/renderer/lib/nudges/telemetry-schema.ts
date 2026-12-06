@@ -19,7 +19,7 @@ export function isNudgeEvent(event: string): boolean {
 
 export const NUDGE_KINDS = ["near_limit", "upgrade", "try_cloud", "reengage"] as const;
 export const NUDGE_SURFACES = ["chat", "usage", "settings", "new_chat", "home"] as const;
-export const NUDGE_ACTIONS = ["upgrade", "see_usage", "try_cloud", "sign_in", "start_task", "continue_on_credits"] as const;
+export const NUDGE_ACTIONS = ["upgrade", "see_usage", "try_cloud", "sign_in", "start_task", "continue_on_credits", "stop_auto_resume", "resume_automatically"] as const;
 const NUDGE_LEVELS = ["warn", "urgent", "full"] as const;
 const NUDGE_SCOPES = ["window", "week"] as const;
 const NUDGE_PLANS = ["free", "starter", "pro", "scale", "other"] as const;

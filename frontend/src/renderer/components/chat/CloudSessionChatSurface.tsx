@@ -97,6 +97,7 @@ import { sameSentence, usageLimitSentence } from "../../../../../packages/shared
 import { cloudPullRequestAutomation, type PullRequestAutomation } from "../../../../../packages/shared/chat/pull-request-automation";
 import { cloudTurnFailureMessage } from "../../../../../packages/shared/chat/cloud-turn-failure";
 import { CloudChatNudge } from "../nudges/Nudges";
+import { isPlanPausedReason, latestPlanPauseNotice, planPauseFromNotice, planPauseFromRefusal, planPauseFromSession, type CloudPlanPause } from "../../lib/cloud-plan-pause";
 
 type EventPayload = {
 	attempt?: unknown;
@@ -1180,6 +1181,7 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 	// before the agent started on it from one that ran.
 	const promptedTurns = new Set<string>();
 	const startedTurns = new Set<string>();
+	const turnStartSequences = new Map<string, number>();
 	// Which turns an agent has taken: the worker reports a turn's capabilities
 	// once its agent opened the turn, before the agent's first output. A worker
 	// can take a turn while it still checks out the project, so a start alone is
@@ -1277,6 +1279,7 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 			const turn = turns.get(turnID)!;
 			turn.state = "running";
 			turn.startedAt = event.createdAt;
+			turnStartSequences.set(turnID, event.sequence);
 			delete turn.usageLimit;
 			startedTurns.add(turnID);
 			// A new attempt (a retry, a new worker) waits for its own agent.
@@ -1621,6 +1624,22 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 		if (approval.status === "pending" && approval.turnId && ["completed", "interrupted", "failed"].includes(turns.get(approval.turnId)?.state ?? "")) {
 			approval.status = "cancelled";
 			approval.revision += 1;
+		}
+	}
+	// A turn the usage enforcer cut off when it paused the session for the
+	// plan's limit no longer runs: the sandbox is frozen. A newer control plane
+	// ends it (chat.turn_interrupted of reason plan_limit); an older one leaves
+	// only its plan_limit_paused notice, read here, so the chat stops saying
+	// Thinking. When the session resumes, the same turn starts again (a new
+	// chat.turn_started after the notice) and reads as running.
+	const planNotice = latestPlanPauseNotice(events);
+	if (session.cloud?.desiredState === "paused" && (planNotice || isPlanPausedReason(session.cloud.pausedReason))) {
+		for (const turn of turns.values()) {
+			if (turn.state !== "running" || !startedTurns.has(turn.id)) continue;
+			if (planNotice && (turnStartSequences.get(turn.id) ?? 0) > planNotice.sequence) continue;
+			turn.state = "interrupted";
+			turn.completedAt = planNotice?.createdAt ?? turn.completedAt;
+			delete turn.stoppedBy;
 		}
 	}
 	// A withdrawn message shows nowhere: not its bubble, its files or its edits.
@@ -2109,18 +2128,35 @@ export function CloudSessionChatSurface({
 	// terminal does. It is not repeated while Chat stays open, so an open tab
 	// does not keep an idle session from pausing.
 	const [wakeError, setWakeError] = useState<CloudCpError>();
+	// A wake the plan refused for its usage window or week (an older control
+	// plane says so only here): the limit nudge shows it, with its reset.
+	const [wakePlanPause, setWakePlanPause] = useState<{ sessionId: string; pause: CloudPlanPause }>();
+	// The control plane already says the plan holds the session paused: a wake
+	// would only be refused, so opening Chat does not ask; the limit nudge says
+	// why and when it picks up again.
+	const planHeld = isPlanPausedReason(cloud?.pausedReason) && cloud?.desiredState === "paused";
 	useEffect(() => {
 		setWakeError(undefined);
-		if (!cloud || !ready || liveRef.current.connected || liveRef.current.terminated) return;
+		if (!cloud || !ready || planHeld || liveRef.current.connected || liveRef.current.terminated) return;
 		let active = true;
 		// Shared with the session view's own resume, so opening sends one request.
 		resumeCloudSession(client, cloud.orgId, session.id).catch((error: unknown) => {
-			// A session deleted under this view says so; any other refusal leaves
-			// the session's own lifecycle state to explain itself.
-			if (active && error instanceof CloudCpError && error.code === "SESSION_TERMINATED") setWakeError(error);
+			if (!active || !(error instanceof CloudCpError)) return;
+			// A session deleted under this view says so, and a plan's usage limit
+			// shows in the limit nudge; any other refusal leaves the session's own
+			// lifecycle state to explain itself.
+			if (error.code === "SESSION_TERMINATED") setWakeError(error);
+			const pause = planPauseFromRefusal(error);
+			if (pause) setWakePlanPause({ sessionId: session.id, pause });
 		});
 		return () => { active = false; };
-	}, [client, cloud?.orgId, ready, session.id]);
+	}, [client, cloud?.orgId, ready, session.id, planHeld]);
+	const planPause = useMemo(() => {
+		if (session.cloud?.desiredState !== "paused") return undefined;
+		return planPauseFromSession(session)
+			?? planPauseFromNotice(session, eventsQuery.data ?? [])
+			?? (wakePlanPause?.sessionId === session.id ? wakePlanPause.pause : undefined);
+	}, [session, eventsQuery.data, wakePlanPause]);
 	useEffect(() => {
 		const native = modelsQuery.data;
 		if (!modelsQuery.isFetchedAfterMount || !native) return;
@@ -3114,7 +3150,7 @@ export function CloudSessionChatSurface({
 						</>
 					// Nothing else is in the composer's notice slot (an owner alone in a live
 					// session included): the plan's usage warning may take it.
-					) : <CloudChatNudge shared={cloud?.shared === true} orgId={cloud?.orgId} />}
+					) : <CloudChatNudge shared={cloud?.shared === true} orgId={cloud?.orgId} sessionId={session.id} planPause={planPause} />}
 				</>
 			}
 			// Only the sharer's organization can restore it, and a message to an archived

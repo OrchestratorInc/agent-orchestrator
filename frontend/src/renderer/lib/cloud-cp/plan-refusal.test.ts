@@ -1,6 +1,9 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import { createCloudCpClient } from "./client";
+import type { CloudCpError } from "./errors";
+import type { CloudCpClientEvent } from "./index";
+import { planPauseFromNotice, planPauseFromRefusal, planPauseFromSession } from "../cloud-plan-pause";
 
 function respond(status: number, body: unknown): typeof fetch {
 	return (async () => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } })) as typeof fetch;
@@ -41,5 +44,43 @@ describe("plan refusals", () => {
 		});
 		await expect(client.resumeSession("org-1", "session-1")).rejects.toBeTruthy();
 		expect(onPlanRefused).not.toHaveBeenCalled();
+	});
+});
+
+describe("a session paused for the plan's usage limit", () => {
+	const paused = { cloud: { orgId: "org-1", desiredState: "paused" } } as const;
+
+	it("reads a window or week wake refusal as the pause, resetting after its Retry-After", async () => {
+		const client = createCloudCpClient({
+			baseUrl: "https://cp.test",
+			getToken: async () => "token",
+			fetchImpl: (async () => new Response(JSON.stringify({ code: "WEEKLY_LIMIT_REACHED", message: "This week's limit is used." }), {
+				status: 429, headers: { "Content-Type": "application/json", "Retry-After": "3600" },
+			})) as typeof fetch,
+		});
+		const error = await client.resumeSession("org-1", "session-1").catch((caught: unknown) => caught as CloudCpError);
+		expect(planPauseFromRefusal(error, Date.parse("2026-09-22T00:00:00Z"))).toEqual({ scope: "week", resetsAt: "2026-09-22T01:00:00.000Z" });
+		expect(planPauseFromRefusal({ code: "WORKER_SLOTS_FULL" })).toBeUndefined();
+	});
+
+	it("reads the session's own pause, and an older control plane's notice only while the session stays paused", () => {
+		expect(planPauseFromSession({ cloud: { ...paused.cloud, pausedReason: "weekly_limit", pausedResetsAt: "2026-09-29T00:00:00Z", pausedAutoResume: false } } as never))
+			.toEqual({ scope: "week", resetsAt: "2026-09-29T00:00:00Z", autoResume: false });
+		expect(planPauseFromSession({ cloud: { ...paused.cloud, pausedReason: "idle" } } as never)).toBeUndefined();
+		expect(planPauseFromSession({ cloud: { orgId: "org-1", desiredState: "running", pausedReason: "window_limit" } } as never)).toBeUndefined();
+		const events = [
+			{ sessionId: "session-1", sequence: 3, type: "session.notice", payload: { code: "plan_limit_paused", limit: "WINDOW_LIMIT_REACHED", resetsAt: "2026-09-22T06:00:00Z" }, createdAt: "2026-09-22T01:00:00Z" },
+		] as unknown as CloudCpClientEvent[];
+		expect(planPauseFromNotice(paused as never, events)).toEqual({ scope: "window", resetsAt: "2026-09-22T06:00:00Z" });
+		expect(planPauseFromNotice({ cloud: { orgId: "org-1", desiredState: "running" } } as never, events)).toBeUndefined();
+	});
+
+	it("turns a session's auto-resume off with a PUT of enabled", async () => {
+		const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ sessionId: "session-1", autoResume: false }), { status: 200, headers: { "Content-Type": "application/json" } }));
+		const client = createCloudCpClient({ baseUrl: "https://cp.test", getToken: async () => "token", fetchImpl: fetchImpl as unknown as typeof fetch });
+		await expect(client.setSessionPausedAutoResume("org-1", "session-1", false)).resolves.toEqual({ sessionId: "session-1", autoResume: false });
+		const [url, init] = (fetchImpl.mock.calls as unknown as Array<[string, RequestInit]>)[0]!;
+		expect(`${init.method} ${url}`).toBe("PUT https://cp.test/api/cloud/v1/orgs/org-1/sessions/session-1/paused-auto-resume");
+		expect(init.body).toBe(JSON.stringify({ enabled: false }));
 	});
 });
