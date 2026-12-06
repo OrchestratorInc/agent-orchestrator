@@ -116,13 +116,30 @@ function writeSettings(key: string, settings: CloudTurnSettings): Promise<void> 
 	return AsyncStorage.setItem(key, JSON.stringify(settings));
 }
 
-async function readSettings(orgId: string, sessionId: string, harness: string): Promise<CloudTurnSettings> {
+/**
+ * Each session's reads, one after another: a read for the agent a session left
+ * still runs after a switch, and two moving the older choice at once could both
+ * find it unclaimed and copy it to both agents.
+ */
+const settingsReads = new Map<string, Promise<unknown>>();
+
+function readSettings(orgId: string, sessionId: string, harness: string): Promise<CloudTurnSettings> {
+	const legacyKey = legacySettingsKey(orgId, sessionId);
+	// A choice made once this read was asked for is newer than the older one it may move.
+	const writesAtRead = settingsWrites.get(settingsKey(orgId, sessionId, harness)) ?? 0;
+	const run = () => readSettingsNow(orgId, sessionId, harness, writesAtRead);
+	const read = (settingsReads.get(legacyKey) ?? Promise.resolve()).then(run, run);
+	settingsReads.set(legacyKey, read);
+	void read.finally(() => { if (settingsReads.get(legacyKey) === read) settingsReads.delete(legacyKey); });
+	return read;
+}
+
+async function readSettingsNow(orgId: string, sessionId: string, harness: string, writesAtRead: number): Promise<CloudTurnSettings> {
 	const key = settingsKey(orgId, sessionId, harness);
 	const legacyKey = legacySettingsKey(orgId, sessionId);
 	// The agent the older choice went to, recorded before it moves: a move cut
 	// short (its removal failed) never hands the same choice to another agent.
 	const claimKey = `${legacyKey}.claimedBy`;
-	const writesAtRead = settingsWrites.get(key) ?? 0;
 	try {
 		const own = await AsyncStorage.getItem(key);
 		if (own !== null) {

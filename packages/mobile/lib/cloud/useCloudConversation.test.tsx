@@ -517,6 +517,30 @@ describe("a shared session's owner-set settings", () => {
 		expect(saved.has("ao.cloud.turnSettings.org.s1.cursor")).toBe(false);
 	});
 
+	// The old agent's move, still before its claim when the session switched, let the new agent's read copy the same choice.
+	it("never hands an older choice to two agents whose reads overlap", async () => {
+		const saved = new Map<string, string>([["ao.cloud.turnSettings.org.s1", JSON.stringify({ model: "opus" })]]);
+		let answerClaim: () => void = () => {};
+		let claimReads = 0;
+		storage.getItem = async (key) => {
+			if (key === "ao.cloud.turnSettings.org.s1.claimedBy" && claimReads++ === 0) await new Promise<void>((resolve) => { answerClaim = resolve; });
+			return saved.get(key) ?? null;
+		};
+		storage.setItem = async (key, value) => { saved.set(key, value); };
+		storage.removeItem = async (key) => { saved.delete(key); };
+		const client = cloud();
+		await open(client);
+		await settle();
+		vi.mocked(client.getSession).mockResolvedValue({ session: { ...SESSION, harness: "opencode" } } as never);
+		await act(async () => { await chat.refresh(); });
+		await settle();
+		await act(async () => { answerClaim(); });
+		await settle();
+		expect(chat.settings).toEqual({});
+		expect(JSON.parse(saved.get("ao.cloud.turnSettings.org.s1.cursor") ?? "{}")).toEqual({ model: "opus" });
+		expect(saved.has("ao.cloud.turnSettings.org.s1.opencode")).toBe(false);
+	});
+
 	// Moving the older choice across wrote it over one made while it was being read.
 	it("never moves an older choice over one made while it was read", async () => {
 		const saved = new Map<string, string>([["ao.cloud.turnSettings.org.s1", JSON.stringify({ model: "opus" })]]);
