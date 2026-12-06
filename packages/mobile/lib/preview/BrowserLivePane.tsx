@@ -133,6 +133,19 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 	const blankURL = page !== null && isBlankPageURL(page.url);
 	const blank = blankURL && !page.loading;
 	const firstLoad = blankURL && page.loading;
+	// An Open URL sent from a blank tab: the frame showing when it went. The host
+	// reports nothing for a moment, then the new URL over the blank page's frame,
+	// so the pane waits for both a new URL and a new frame rather than offering
+	// Open URL again or showing that white frame.
+	const [openingFrom, setOpeningFrom] = useState<string | null>();
+	const opening = openingFrom !== undefined;
+	useEffect(() => {
+		if (openingFrom === undefined) return;
+		if (!blankURL && frameURI !== openingFrom) { setOpeningFrom(undefined); return; }
+		// A navigation the host never makes ends in the empty state again.
+		const timer = setTimeout(() => setOpeningFrom(undefined), OPENING_TIMEOUT_MS);
+		return () => clearTimeout(timer);
+	}, [blankURL, frameURI, openingFrom]);
 
 	// The last frame is kept only for the session that drew it.
 	const frameSession = useRef(sessionID);
@@ -140,6 +153,7 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 		if (frameSession.current === sessionID) return;
 		frameSession.current = sessionID;
 		setFrameURI(undefined);
+		setOpeningFrom(undefined);
 	}, [sessionID]);
 
 	useEffect(() => {
@@ -244,7 +258,10 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 	}, []);
 	const navigate = useCallback((action: NavigateAction) => send({ type: "navigate", payload: { action } }), [send]);
 	const [prompting, setPrompting] = useState(false);
-	const openURL = useCallback((url: string) => send({ type: "navigate", payload: { action: "open", url } }), [send]);
+	const openURL = useCallback((url: string) => {
+		if (blankURL) setOpeningFrom(frameURI ?? null);
+		send({ type: "navigate", payload: { action: "open", url } });
+	}, [blankURL, frameURI, send]);
 	const closePrompt = useCallback(() => setPrompting(false), []);
 
 	// Each state message carries a new tab list, so it is compared by content
@@ -309,7 +326,7 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 	const markY = useSharedValue(0);
 	const markScale = useSharedValue(1);
 	const markOpacity = useSharedValue(0);
-	const interactive = status === "open" && !stale && Boolean(frameURI) && frameIsLive && !blankURL;
+	const interactive = status === "open" && !stale && Boolean(frameURI) && frameIsLive && !blankURL && !opening;
 	// The last frame stays up while the stream comes back, so the page doesn't blank.
 	const reconnecting = Boolean(frameURI) && !blankURL && (status === "reconnecting" || (status === "connecting" && !frameIsLive) || (status === "open" && (stale || !frameIsLive)));
 	// Reconnecting with the last stream's frame on screen: it stays visible under
@@ -419,15 +436,15 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 					onLayout={onViewportLayout}
 				>
 					<Animated.View pointerEvents="none" style={[styles.overlay, zoomStyle]}>
-						{frameURI && !blankURL ? <View style={[styles.frame, frameRect]}><Image source={{ uri: frameURI }} resizeMode={frameCrop ? "stretch" : "contain"} style={frameCrop ? croppedImageStyle(frameRect, frameCrop) : styles.frameImage} /></View> : null}
+						{frameURI && !blankURL && !opening ? <View style={[styles.frame, frameRect]}><Image source={{ uri: frameURI }} resizeMode={frameCrop ? "stretch" : "contain"} style={frameCrop ? croppedImageStyle(frameRect, frameCrop) : styles.frameImage} /></View> : null}
 					</Animated.View>
 					<Animated.View pointerEvents="none" style={[styles.touchMark, markStyle]} />
 				</View>
 			</GestureDetector>
-			{status === "open" && blank ? <View style={styles.overlay}>
+			{status === "open" && blank && !opening ? <View style={styles.overlay}>
 				<EmptyState icon="desktop" title={`Nothing is open in the ${browserName} yet`} action={<Button title="Open URL…" icon="globe" onPress={controls.onOpenURL} />} />
 			</View> : null}
-			{status === "open" && (firstLoad || (!blankURL && !frameURI)) ? <View pointerEvents="none" style={styles.overlay}><EmptyState busy title={`Waiting for the ${browserName}…`} /></View> : null}
+			{status === "open" && (firstLoad || opening || (!blankURL && !frameURI)) ? <View pointerEvents="none" style={styles.overlay}><EmptyState busy title={`Waiting for the ${browserName}…`} /></View> : null}
 			{reconnecting ? <View pointerEvents="none" style={styles.reconnectingWrap}>
 				<View accessibilityLiveRegion="polite" style={styles.reconnecting}>
 					<Text style={styles.reconnectingText}>{RECONNECTING_COPY}</Text>
@@ -498,6 +515,9 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 		backgroundColor: t.accentPressed,
 	},
 });
+
+// How long an Open URL from a blank tab waits for the host to navigate.
+const OPENING_TIMEOUT_MS = 15_000;
 
 // The URLs of a page with nothing in it, as the desktop extension counts them
 // (executor.ts): none, about:blank with any query or fragment, and about:srcdoc.

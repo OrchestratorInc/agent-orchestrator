@@ -361,6 +361,43 @@ describe("an about:blank page", () => {
 		expect(nodes("Image")).toHaveLength(0);
 	});
 
+	// On a Pixel 7 the host said nothing for a moment after Open URL, then sent
+	// the new URL over the blank page's white frame: "Nothing is open" stayed up
+	// to be tapped again, then a white page showed before the real one.
+	it("waits from Open URL until the new page's own frame, not the blank page's", async () => {
+		const blankPage = { ...page, url: "about:blank", title: "" };
+		await render();
+		await open(blankPage);
+		await showFrame();
+		await act(async () => nodes("OpenURLPrompt")[0].props.onSubmit("wikipedia.org"));
+		const waiting = () => nodes("EmptyState").some((node) => node.props.busy && node.props.title === "Waiting for the desktop browser…");
+		expect(waiting()).toBe(true);
+		expect(nodes("Button").filter((node) => node.props.title === "Open URL…")).toHaveLength(0);
+
+		await open({ ...page, url: "https://www.wikipedia.org/", title: "wikipedia.org", loading: true });
+		expect(waiting()).toBe(true);
+		expect(nodes("Image")).toHaveLength(0);
+
+		await act(async () => client().handlers.onFrame({ sequence: 2n, capturedAtMs: 2n, width: 1280, height: 800, jpeg: Uint8Array.from([0xff, 0xd8, 0xfe]).buffer }));
+		expect(waiting()).toBe(false);
+		expect(nodes("Image")).toHaveLength(1);
+	});
+
+	it("offers Open URL again when the host never navigates", async () => {
+		vi.useFakeTimers();
+		try {
+			await render();
+			await open({ ...page, url: "about:blank", title: "" });
+			await showFrame();
+			await act(async () => nodes("OpenURLPrompt")[0].props.onSubmit("wikipedia.org"));
+			expect(nodes("EmptyState")[0]?.props.busy).toBe(true);
+			await act(async () => { vi.advanceTimersByTime(15_000); });
+			expect(nodes("EmptyState")[0]?.props.title).toBe("Nothing is open in the desktop browser yet");
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("counts the blank URLs the desktop extension does", () => {
 		for (const url of ["", "about:blank", "about:blank#top", "about:blank?x=1", "about:srcdoc"]) expect(isBlankPageURL(url)).toBe(true);
 		for (const url of ["about:blankx", "about:blank.html", "https://example.com/about:blank", "about:config"]) expect(isBlankPageURL(url)).toBe(false);
