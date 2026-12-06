@@ -206,7 +206,7 @@ func TestPollReadsRenderedSurfaceOfInspectorAdapters(t *testing.T) {
 		event   string
 		after   time.Duration
 	}{
-		{"idle composer after Esc", &quietRuntime{rendered: idle}, domain.ActivityIdle, "terminal-idle", 0},
+		{"idle composer after Esc", &quietRuntime{rendered: idle}, domain.ActivityIdle, "terminal-idle", DefaultTickInterval},
 		{"approval dialog", &quietRuntime{rendered: approval}, domain.ActivityWaitingInput, "terminal-waiting-input", 0},
 		{"working frame never goes quiet", &quietRuntime{rendered: working}, "", "", 0},
 		// agy is not a TurnAnimatingTerminal, so a frame its inspector cannot
@@ -234,6 +234,42 @@ func TestPollReadsRenderedSurfaceOfInspectorAdapters(t *testing.T) {
 			got := sink.signals[0]
 			if got.State != tc.state || got.Event != tc.event || !got.Timestamp.Equal(start.Add(tc.after)) {
 				t.Fatalf("first signal = %+v, want %s/%s at +%s", got, tc.state, tc.event, tc.after)
+			}
+		})
+	}
+}
+
+// An idle frame moves the session only when the next poll reads idle again and
+// no command runs, so one misread frame mid-turn cannot let auto-review or
+// update-when-idle act.
+func TestPollConfirmsInspectorIdleFrame(t *testing.T) {
+	idle, working, _, _ := agyFrames()
+	for _, tc := range []struct {
+		name    string
+		runtime *quietRuntime
+		frames  []string
+		want    int
+	}{
+		{"two idle polls in a row", &quietRuntime{}, []string{idle, idle}, 1},
+		{"one idle poll", &quietRuntime{}, []string{idle}, 0},
+		{"a working frame between idle polls", &quietRuntime{}, []string{idle, working, idle}, 0},
+		{"a command running", &quietRuntime{commands: 1}, []string{idle, idle, idle}, 0},
+		{"running commands unknown", &quietRuntime{commandsErr: errors.New("exact supervisor is not running")}, []string{idle, idle, idle}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			start := time.Unix(500, 0).UTC()
+			clock := start
+			sink := &fakeSink{}
+			observer := newQuietObserver(activeSession(start, domain.HarnessAgy), sink, tc.runtime, agy.New(), &clock)
+			end := start.Add(time.Duration(len(tc.frames)-1) * DefaultTickInterval)
+			pollEvery(t, observer, &clock, start, end, func(at time.Time) {
+				tc.runtime.rendered = tc.frames[at.Sub(start)/DefaultTickInterval]
+			})
+			if len(sink.signals) != tc.want {
+				t.Fatalf("signals = %+v, want %d", sink.signals, tc.want)
+			}
+			if tc.want == 1 && (sink.signals[0].State != domain.ActivityIdle || !sink.signals[0].Timestamp.Equal(end)) {
+				t.Fatalf("signal = %+v, want idle at the second idle poll", sink.signals[0])
 			}
 		})
 	}

@@ -16,11 +16,13 @@ import (
 var terminalEscape = regexp.MustCompile(`\x1b(?:\[[\x30-\x3f]*[\x20-\x2f]*[\x40-\x7e]|\][^\x07]*(?:\x07|\x1b\\))`)
 
 // quietScreen is the screen a stale terminal showed, and since when it has
-// shown it with no command running.
+// shown it with no command running. For an inspected terminal, idle records
+// that the last poll read an idle frame.
 type quietScreen struct {
 	launchID string
 	digest   [sha256.Size]byte
 	since    time.Time
+	idle     bool
 }
 
 // reconcileUndetected watches a terminal whose adapter has no
@@ -29,9 +31,10 @@ type quietScreen struct {
 // callback) reads active forever. LastActivityAt records only when the session
 // became active, so time alone cannot tell that from a long turn.
 //
-// An adapter's TerminalSurfaceInspector is authoritative and settles the state
-// from one rendered frame. Its idle frame also clears a stale waiting_input,
-// since no hook reports a dialog closing. Otherwise the evidence is the
+// An adapter's TerminalSurfaceInspector settles the state from the rendered
+// screen: a dialog from one frame, idle from two polls in a row with no command
+// running. Its idle frame also clears a stale waiting_input, since no hook
+// reports a dialog closing. Otherwise the evidence is the
 // terminal itself, and only for an adapter that is a TurnAnimatingTerminal:
 // its TUI animates a spinner or timer for the whole turn, and a tool runs as a
 // command under the agent. A screen unchanged for quietAfter with no command
@@ -65,7 +68,7 @@ func (o *Observer) reconcileUndetected(ctx context.Context, session domain.Sessi
 	if inspects {
 		switch inspector.InspectTerminalSurface(output).Work {
 		case ports.TerminalSurfaceWorkIdle:
-			o.apply(ctx, session, agent, domain.ActivityIdle, "terminal-idle", now)
+			o.confirmIdle(ctx, session, agent, handle, now, previous)
 			return
 		case ports.TerminalSurfaceWorkWaitingInput:
 			if !waiting {
@@ -88,13 +91,8 @@ func (o *Observer) reconcileUndetected(ctx context.Context, session domain.Sessi
 		o.quiet[session.ID] = screen
 		return
 	}
-	commands, ok := o.runtime.(ports.WorkloadCommandInspector)
+	running, ok := o.runningCommands(ctx, session, handle)
 	if !ok {
-		return
-	}
-	running, err := commands.RunningWorkloadCommands(ctx, handle, ports.SupervisedProcessRef{SessionID: session.ID, LaunchID: session.Metadata.RuntimeLaunchID})
-	if err != nil {
-		o.logger.Debug("activity observer: running commands unavailable", "session", session.ID, "err", err)
 		return
 	}
 	// A running command is work in progress. It restarts the window, so the
@@ -106,6 +104,37 @@ func (o *Observer) reconcileUndetected(ctx context.Context, session domain.Sessi
 	if now.Sub(screen.since) >= quietAfter {
 		o.apply(ctx, session, agent, domain.ActivityWaitingInput, "terminal-quiet", now)
 	}
+}
+
+// confirmIdle applies an inspector's idle frame only when the previous poll
+// read an idle frame too and no command runs under the agent. idle lets
+// auto-review and update-when-idle act, and one frame is weak proof: a TUI
+// release whose busy footer the inspector does not know reads idle mid-turn.
+func (o *Observer) confirmIdle(ctx context.Context, session domain.SessionRecord, agent ports.Agent, handle ports.RuntimeHandle, now time.Time, previous quietScreen) {
+	launchID := session.Metadata.RuntimeLaunchID
+	if !previous.idle || previous.launchID != launchID {
+		o.quiet[session.ID] = quietScreen{launchID: launchID, since: now, idle: true}
+		return
+	}
+	if running, ok := o.runningCommands(ctx, session, handle); !ok || running > 0 {
+		return
+	}
+	o.apply(ctx, session, agent, domain.ActivityIdle, "terminal-idle", now)
+}
+
+// runningCommands counts the commands running under the agent. ok is false
+// when the runtime cannot tell.
+func (o *Observer) runningCommands(ctx context.Context, session domain.SessionRecord, handle ports.RuntimeHandle) (int, bool) {
+	commands, ok := o.runtime.(ports.WorkloadCommandInspector)
+	if !ok {
+		return 0, false
+	}
+	running, err := commands.RunningWorkloadCommands(ctx, handle, ports.SupervisedProcessRef{SessionID: session.ID, LaunchID: session.Metadata.RuntimeLaunchID})
+	if err != nil {
+		o.logger.Debug("activity observer: running commands unavailable", "session", session.ID, "err", err)
+		return 0, false
+	}
+	return running, true
 }
 
 // renderedScreen reads the rendered viewport, and reports whether the runtime
