@@ -165,10 +165,15 @@ export function SessionsBoardGridView<TSession extends BoardSessionPresentation>
 
 	return (
 		<div
-			className="board-horizontal-scrollbar scrollbar-none h-full overflow-x-auto overflow-y-hidden"
+			// The scrollbar stays visible: lanes past the window's edge need a
+			// control a mouse can reach.
+			className="board-horizontal-scrollbar h-full overflow-x-auto overflow-y-hidden"
 			data-testid="board-horizontal-scroll"
 		>
-			<div className="relative grid h-full min-w-[64rem] grid-cols-4 divide-x divide-border-strong xl:min-w-0">
+			{/* One row, one equal column per lane, however many lanes there are:
+			    a fixed column count wraps the extra lanes onto a second row that
+			    halves every lane's height. 16rem per lane before the board scrolls. */}
+			<div className="relative grid h-full min-w-[80rem] grid-flow-col auto-cols-fr divide-x divide-border-strong">
 				<div
 					aria-hidden="true"
 					className="pointer-events-none absolute inset-x-0 top-12 z-10 border-t border-border-strong"

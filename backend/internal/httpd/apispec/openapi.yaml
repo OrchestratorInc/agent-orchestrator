@@ -27295,6 +27295,7 @@ components:
           - Reviewing
           - Retrying review
           - Draft
+          - Waiting on CI
           - Awaiting review
           - Review failed
           - Review cancelled
@@ -27303,6 +27304,7 @@ components:
           - Commented
           - Changes requested
           - Waiting on base PR
+          - Needs approval
           - Mergeable
           - Approved
           - Merged
@@ -27330,8 +27332,10 @@ components:
           enum:
           - building
           - validating
+          - needs_attention
           - needs_review
           - ready
+          - finished
           - archive
           type: string
         kind:

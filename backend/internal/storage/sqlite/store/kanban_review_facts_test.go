@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -628,4 +629,159 @@ func TestListPRFactsForSessionsSplitExternalCommentsFromAOInjectedComments(t *te
 	if facts := got[third.ID]; len(facts) != 1 || facts[0].ExternalComments || !facts[0].ReviewComments {
 		t.Fatalf("AO batch comments should stay non-external while review comments remain true: %+v", facts)
 	}
+}
+
+// A review thread only bots wrote (Copilot, or a GitHub App replying for a
+// person) still blocks the merge while it is open, so the board sees it even
+// though the human-comment flags leave it out. Both PR-facts reads agree.
+func TestListPRFactsReportsUnresolvedThreadsBotsWrote(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "mer")
+	r, _ := s.CreateSession(ctx, sampleRecord("mer"))
+	now := time.Now().UTC().Truncate(time.Second)
+
+	write := func(url string, number int, resolved bool) {
+		t.Helper()
+		thread := "th-" + url
+		if err := s.WriteSCMObservation(ctx, domain.PullRequest{
+			URL: url, SessionID: r.ID, Number: number, Review: domain.ReviewRequired,
+			HeadSHA: "head1", UpdatedAt: now, ObservedAt: now,
+		}, nil, nil, []domain.PullRequestReviewThread{
+			{ThreadID: thread, Path: "main.go", Line: 3, Resolved: resolved, IsBot: true, UpdatedAt: now},
+		}, []domain.PullRequestComment{{
+			ThreadID: thread, ID: "c-" + url, Author: "copilot-pull-request-reviewer", Body: "not archived",
+			Resolved: resolved, IsBot: true, CreatedAt: now,
+		}}, ports.ReviewWriteReplace); err != nil {
+			t.Fatalf("write %s: %v", url, err)
+		}
+	}
+	write("pr/bot-open", 1, false)
+	write("pr/bot-resolved", 2, true)
+
+	check := func(read string, facts []domain.PRFacts) {
+		t.Helper()
+		byURL := map[string]domain.PRFacts{}
+		for _, f := range facts {
+			byURL[f.URL] = f
+		}
+		if got := byURL["pr/bot-open"]; !got.UnresolvedThreads || got.ReviewComments {
+			t.Fatalf("%s: open bot thread = threads %v, review comments %v; want true, false", read, got.UnresolvedThreads, got.ReviewComments)
+		}
+		if got := byURL["pr/bot-resolved"]; got.UnresolvedThreads {
+			t.Fatalf("%s: resolved bot thread reported as unresolved", read)
+		}
+	}
+	single, err := s.ListPRFactsForSession(ctx, r.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("single", single)
+	batch, err := s.ListPRFactsForSessions(ctx, []domain.SessionID{r.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("batch", batch[r.ID])
+}
+
+// HasChecks follows the checks recorded for the PR, so the board can tell a
+// repository with no checks from a run that lists its checks (a cancelled one).
+func TestListPRFactsReportsWhetherChecksExist(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "mer")
+	r, _ := s.CreateSession(ctx, sampleRecord("mer"))
+	now := time.Now().UTC().Truncate(time.Second)
+	write := func(url string, number int, checks []domain.PullRequestCheck) {
+		t.Helper()
+		if err := s.WriteSCMObservation(ctx, domain.PullRequest{
+			URL: url, SessionID: r.ID, Number: number, CI: domain.CIUnknown,
+			HeadSHA: "head1", UpdatedAt: now, ObservedAt: now,
+		}, checks, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
+			t.Fatalf("write %s: %v", url, err)
+		}
+	}
+	write("pr/none", 1, nil)
+	write("pr/cancelled", 2, []domain.PullRequestCheck{{Name: "build", CommitHash: "head1", Status: domain.PRCheckCancelled, CreatedAt: now}})
+	for name, read := range map[string]func() ([]domain.PRFacts, error){
+		"single": func() ([]domain.PRFacts, error) { return s.ListPRFactsForSession(ctx, r.ID) },
+		"batch": func() ([]domain.PRFacts, error) {
+			facts, err := s.ListPRFactsForSessions(ctx, []domain.SessionID{r.ID})
+			return facts[r.ID], err
+		},
+	} {
+		facts, err := read()
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]bool{}
+		for _, f := range facts {
+			got[f.URL] = f.HasChecks
+		}
+		if got["pr/none"] || !got["pr/cancelled"] {
+			t.Fatalf("%s: has checks = %v, want only the cancelled run", name, got)
+		}
+	}
+}
+
+// The board reads when the agent was told about the merge conflict on a PR's
+// current head from Lifecycle's nudge record; a record about an older head
+// says nothing about this one. Both PR-facts reads agree.
+func TestListPRFactsReportsWhenTheCurrentConflictWasRaised(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "mer")
+	r, _ := s.CreateSession(ctx, sampleRecord("mer"))
+	now := time.Now().UTC().Truncate(time.Second)
+	raised := now.Add(-20 * time.Minute)
+
+	for number, url := range map[int]string{1: "pr/current", 2: "pr/older"} {
+		if err := s.WriteSCMObservation(ctx, domain.PullRequest{
+			URL: url, SessionID: r.ID, Number: number, HeadSHA: "head-now", Mergeability: domain.MergeConflicting,
+			UpdatedAt: now, ObservedAt: now,
+		}, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
+			t.Fatal(err)
+		}
+	}
+	record := func(url, head string) string {
+		key := domain.MergeConflictNudgeKey(url)
+		raw, err := json.Marshal(domain.NudgeLog{
+			Seen:   map[string]string{key: domain.MergeConflictNudgeSignature(domain.MergeConflicting, head)},
+			SentAt: map[string]time.Time{key: raised},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	if err := s.UpdatePRLastNudgeSignature(ctx, "pr/current", record("pr/current", "head-now")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpdatePRLastNudgeSignature(ctx, "pr/older", record("pr/older", "head-before")); err != nil {
+		t.Fatal(err)
+	}
+
+	check := func(read string, facts []domain.PRFacts) {
+		t.Helper()
+		byURL := map[string]domain.PRFacts{}
+		for _, f := range facts {
+			byURL[f.URL] = f
+		}
+		if got := byURL["pr/current"].ConflictNudgedAt; !got.Equal(raised) {
+			t.Fatalf("%s: current-head conflict raised at %v, want %v", read, got, raised)
+		}
+		if got := byURL["pr/older"].ConflictNudgedAt; !got.IsZero() {
+			t.Fatalf("%s: a record about an older head read as raised at %v", read, got)
+		}
+	}
+	single, err := s.ListPRFactsForSession(ctx, r.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("single", single)
+	batch, err := s.ListPRFactsForSessions(ctx, []domain.SessionID{r.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("batch", batch[r.ID])
 }

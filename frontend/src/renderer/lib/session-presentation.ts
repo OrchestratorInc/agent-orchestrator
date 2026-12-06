@@ -80,6 +80,7 @@ export function getSessionStatusDotView(
 		activity?: SessionActivity | null;
 		displayStatus?: string;
 		kanbanColumn?: KanbanColumn;
+		prs?: readonly { state?: string }[];
 		scmStatus?: SessionStatus;
 		status: SessionStatus;
 	},
@@ -97,11 +98,14 @@ export function getSessionStatusDotView(
 	if (sessionNeedsYou(session)) return dot("bg-status-needs-you");
 
 	const column = toKanbanColumn(session.kanbanColumn, sectionStatus);
-	// The card paints a merged PR purple inside the Ready lane; the dot follows.
+	// An older daemon leaves a merged PR in Ready; the card paints it purple
+	// there, and the dot follows. A current daemon moves it to Finished.
 	const merged = session.displayStatus ? session.displayStatus === "Merged" : sectionStatus === "merged";
-	if (column === "ready" && merged) {
+	if (merged && (column === "ready" || column === "finished")) {
 		return { className: getSessionStatusView("merged", t).dotClassName, breathe: false };
 	}
+	// A stopped agent with no PR waits in Needs attention; its row stays quiet.
+	if (!breathe && column === "needs_attention" && !hasLivePR(session)) return dot("bg-passive");
 	return dot(getKanbanColumnView(column, t).dotClassName);
 }
 
@@ -114,6 +118,7 @@ export function getSessionStatusDotView(
  *  - "attention", red: something went wrong that you have to fix (CI failing,
  *    merge conflicts or changes requested)
  *  - "ready", green: a PR you can merge
+ *  (a needs-attention session always flags red)
  *  - "review", amber alert: a person's review is next (same amber as "input";
  *    the shape tells them apart)
  *  - "merged", purple and dimmed: a PR that has landed, nothing left to do
@@ -126,10 +131,19 @@ export type SessionRowMarker = "input" | "attention" | "ready" | "review" | "mer
  * exited, draft, AO's active review and closed sessions get no marker: they need
  * nothing from the user, and the hover card has the detail.
  */
+/** Ready-lane phrases that mean a person's review is next. */
+const REVIEW_NEXT = new Set(["Needs approval", "Awaiting review", "Review failed", "Review cancelled"]);
+
+/** Whether the session has an open or draft PR; merged and closed ones are history. */
+function hasLivePR(session: { prs?: readonly { state?: string }[] }): boolean {
+	return session.prs?.some((pr) => pr.state === "open" || pr.state === "draft") ?? false;
+}
+
 export function getSessionRowMarker(session: {
 	activity?: SessionActivity | null;
 	displayStatus?: string;
 	kanbanColumn?: KanbanColumn;
+	prs?: readonly { state?: string }[];
 	scmStatus?: SessionStatus;
 	status: SessionStatus;
 }): SessionRowMarker | null {
@@ -144,20 +158,28 @@ export function getSessionRowMarker(session: {
 	}
 
 	switch (toKanbanColumn(session.kanbanColumn, sectionStatus)) {
-		case "needs_review":
-			// The review lane is the person's turn, short of the red states above.
-			// A draft is still the author's, and a PR waiting on its stack parent
-			// is waiting on another PR, so both stay quiet.
-			if (display === "Waiting on base PR") return null;
-			return (display ? display === "Draft" : sectionStatus === "draft") ? null : "review";
+		case "needs_attention":
+			// Failing CI or conflicts nobody is fixing, whatever the card says now.
+			// A session with no live PR here only stopped (merged or closed PRs
+			// are history); the lane shows it, and the row stays quiet unless it
+			// asked something (flagged above).
+			return hasLivePR(session) ? "attention" : null;
 		case "validating":
 			// AO's own review loop needs nothing from the user unless it failed.
 			return display === "Review failed" ? "review" : null;
 		case "ready":
+			// An older daemon leaves merged PRs here.
 			if (display ? display === "Merged" : sectionStatus === "merged") return "merged";
-			return (display ? display === "Mergeable" || display === "Approved" : sectionStatus === "mergeable" || sectionStatus === "approved")
-				? "ready"
-				: null;
+			if (display ? display === "Mergeable" || display === "Approved" : sectionStatus === "mergeable" || sectionStatus === "approved") {
+				return "ready";
+			}
+			// A person's review is next: the approval the PR still needs, or AO's
+			// own pass that failed or was cancelled. A worker phrase ("Exited")
+			// says nothing about the PR, and a PR waiting on its stack parent
+			// waits on another PR, so both stay quiet.
+			return !display || REVIEW_NEXT.has(display) ? "review" : null;
+		case "finished":
+			return "merged";
 		default:
 			return null;
 	}

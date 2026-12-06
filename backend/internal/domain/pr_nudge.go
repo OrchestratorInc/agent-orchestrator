@@ -1,0 +1,90 @@
+package domain
+
+import (
+	"encoding/json"
+	"strings"
+	"time"
+)
+
+// NudgeLog is the per-PR record of the nudges Lifecycle sent an agent about the
+// PR, persisted as JSON in the PR row's last_nudge_signature. Seen holds the
+// signature each nudge key was last sent for, Attempts how often, SentAt when
+// it last was and SentHead the PR head it was sent on. FollowUps counts the
+// "still outstanding" reminders about an item the agent left. Lifecycle writes
+// it; the board reads when a conflict was raised and whether follow-ups ran out.
+type NudgeLog struct {
+	Seen      map[string]string    `json:"seen,omitempty"`
+	Attempts  map[string]int       `json:"attempts,omitempty"`
+	SentAt    map[string]time.Time `json:"sentAt,omitempty"`
+	SentHead  map[string]string    `json:"sentHead,omitempty"`
+	FollowUps map[string]FollowUp  `json:"followUps,omitempty"`
+}
+
+// FollowUp is how often an item was raised again on Head, and when last.
+type FollowUp struct {
+	Head  string    `json:"head"`
+	Count int       `json:"count"`
+	At    time.Time `json:"at"`
+}
+
+// PRFollowUpLimit is how many times an item an agent left is raised again on
+// the same PR head before AO stops and a person is asked to look. A new head
+// starts the count again.
+const PRFollowUpLimit = 3
+
+// NudgeKeyTargetsPR matches the "<type>:<url>[:<extra>]" nudge keys of prURL.
+func NudgeKeyTargetsPR(key, prURL string) bool {
+	if prURL == "" {
+		return false
+	}
+	_, rest, ok := strings.Cut(key, ":")
+	return ok && (rest == prURL || strings.HasPrefix(rest, prURL+":"))
+}
+
+// FollowUpsExhausted reports an item on the PR that was raised again
+// PRFollowUpLimit times on its current head: AO has stopped following it up.
+func (l NudgeLog) FollowUpsExhausted(prURL, headSHA string) bool {
+	if headSHA == "" {
+		return false
+	}
+	for key, followUp := range l.FollowUps {
+		if followUp.Head == headSHA && followUp.Count >= PRFollowUpLimit && NudgeKeyTargetsPR(key, prURL) {
+			return true
+		}
+	}
+	return false
+}
+
+// ParseNudgeLog reads a persisted NudgeLog. A missing or corrupt record reads
+// as empty: the worst case is one extra nudge.
+func ParseNudgeLog(raw string) NudgeLog {
+	var log NudgeLog
+	if raw != "" {
+		_ = json.Unmarshal([]byte(raw), &log)
+	}
+	return log
+}
+
+// MergeConflictNudgeKey is the NudgeLog key of a PR's merge-conflict nudge.
+func MergeConflictNudgeKey(prURL string) string { return "merge-conflict:" + prURL }
+
+// MergeConflictNudgeSignature is what the merge-conflict nudge dedups on: the
+// conflict on the PR's current head, so a conflict on a head the agent was
+// never told about is raised again even if the PR was never read mergeable in
+// between. With no known head it is the state alone.
+func MergeConflictNudgeSignature(state Mergeability, headSHA string) string {
+	if headSHA == "" {
+		return string(state)
+	}
+	return string(state) + ":" + headSHA
+}
+
+// MergeConflictNudgedAt is when the agent was told about the conflict on the
+// PR's head, or zero when it has not been (or the time was not recorded).
+func (l NudgeLog) MergeConflictNudgedAt(prURL, headSHA string) time.Time {
+	key := MergeConflictNudgeKey(prURL)
+	if l.Seen[key] != MergeConflictNudgeSignature(MergeConflicting, headSHA) {
+		return time.Time{}
+	}
+	return l.SentAt[key]
+}
