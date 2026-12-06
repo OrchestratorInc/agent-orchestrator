@@ -120,6 +120,12 @@ export type MobileConversation = {
 	loading: boolean;
 	loadingOlder: boolean;
 	error?: string;
+	/**
+	 * `error` is a read the machine did not answer, not one it refused: with no
+	 * transcript to show, the screen says the machine is being reached again
+	 * rather than that the conversation failed to load.
+	 */
+	errorUnreachable: boolean;
 	unavailable?: { code?: string; message: string };
 	models: ChatModel[];
 	configOptions: ChatConfigOption[];
@@ -245,6 +251,7 @@ export function useMobileConversation(
 	const savedPage = useRef<ConversationPage | undefined>(undefined);
 	const [loadingOlder, setLoadingOlder] = useState(false);
 	const [error, setError] = useState<string>();
+	const [errorUnreachable, setErrorUnreachable] = useState(false);
 	const [unavailable, setUnavailable] = useState<{ code?: string; message: string }>();
 	// The remembered catalog of the agent this chat last ran, never another's: a
 	// chat that switched agents keeps the outgoing agent's catalog remembered.
@@ -366,6 +373,7 @@ export function useMobileConversation(
 				setSavedShown(false);
 				setUnavailable(undefined);
 				setError(undefined);
+				setErrorUnreachable(false);
 			} catch (cause) {
 				if (!mounted.current || !isCurrent()) return;
 				// A machine that did not answer is the connection's news, not the
@@ -373,10 +381,14 @@ export function useMobileConversation(
 				// the next one brings it up to date, as the desktop does for a host that
 				// did not answer. A send waiting to go again says so in its own bubble.
 				// A first load still reports it: the offline states need it.
-				if (isUnreachableError(cause) && newestPages.current.length) return;
+				const unanswered = isUnreachableError(cause);
+				if (unanswered && newestPages.current.length) return;
 				const classified = classifyConversationError(cause, Boolean(options?.reviewId));
 				if (classified.permanent) setUnavailable({ code: classified.code, message: classified.message });
-				else setError(classified.message);
+				else {
+					setError(classified.message);
+					setErrorUnreachable(unanswered);
+				}
 			} finally {
 				if (mounted.current && isCurrent()) setLoading(false);
 			}
@@ -482,7 +494,7 @@ export function useMobileConversation(
 		let active = true;
 		void readPendingSend(pendingKey).then((saved) => {
 			if (active && saved) setPendingSends((old) => upsertPending(old, restoredPendingSend(saved, options?.reviewId)));
-		}).catch((cause) => { if (active) setError(conversationActionError(cause)); });
+		}).catch((cause) => { if (active) { setError(conversationActionError(cause)); setErrorUnreachable(false); } });
 		return () => { active = false; };
 	}, [pendingKey, options?.reviewId]);
 
@@ -973,6 +985,7 @@ export function useMobileConversation(
 		loading,
 		loadingOlder,
 		error,
+		errorUnreachable,
 		unavailable,
 		models,
 		configOptions,

@@ -51,6 +51,7 @@ const fixtures = vi.hoisted(() => {
 		freshConversation: conversation,
 		refreshBoard: vi.fn(async () => {}),
 		refreshHost: vi.fn(async (_hostId: string) => {}),
+		link: { unreachable: false, health: "ok" },
 		agentSwitchMenu: vi.fn((_args: { enabled: boolean }) => undefined as unknown),
 		navigation: { setOptions: vi.fn(), addListener: vi.fn(() => () => {}) },
 		router: { push: vi.fn(), back: vi.fn(), replace: vi.fn(), canGoBack: () => true },
@@ -91,8 +92,8 @@ vi.mock("../store", () => ({
 		machine: "machine-1",
 		currentHostId: "host-1",
 		connection: "open",
-		unreachable: false,
-		linkHealth: "ok",
+		unreachable: fixtures.link.unreachable,
+		linkHealth: fixtures.link.health,
 		projects: [],
 		sessions: [],
 		refresh: fixtures.refreshBoard,
@@ -201,6 +202,7 @@ beforeEach(() => {
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 	fixtures.interfaceSwitch = fixtures.freshInterfaceSwitch();
 	fixtures.conversation = fixtures.freshConversation();
+	fixtures.link = { unreachable: false, health: "ok" };
 	fixtures.refreshBoard.mockReset().mockResolvedValue(undefined);
 	fixtures.agentSwitchMenu.mockReset().mockReturnValue(undefined);
 	const error = console.error;
@@ -644,5 +646,38 @@ describe("Chat whose machine is down", () => {
 		await act(async () => { await (line.props.onRetry as () => Promise<void>)(); });
 		expect(fixtures.refreshHost).toHaveBeenCalledWith("host-1");
 		expect(fixtures.conversation.refresh).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe("Chat never opened on this phone, whose machine does not answer", () => {
+	const unanswered = () => {
+		const shown = fixtures.conversation as unknown as Record<string, unknown>;
+		shown.snapshot = undefined;
+		shown.error = "Couldn't reach your machine. Make sure Orchestrator is running there, then try again.";
+		shown.errorUnreachable = true;
+	};
+	const emptyTitles = () => find("EmptyState").map((state) => state.props.title);
+
+	// The first read can time out before the app's own check of the machine
+	// does: until it does, the screen says the machine is being reached again,
+	// not that the chat failed to load.
+	it("says it is reconnecting while the app has not yet found the machine down", async () => {
+		unanswered();
+		await mount();
+		expect(emptyTitles()).toEqual(["Reconnecting…"]);
+	});
+
+	it("says the machine is offline once the app has found it down", async () => {
+		unanswered();
+		fixtures.link = { unreachable: true, health: "unreachable" };
+		await mount();
+		expect(emptyTitles()).toEqual(["This machine is offline"]);
+	});
+
+	it("still says the chat could not load when the machine answered with an error", async () => {
+		unanswered();
+		(fixtures.conversation as unknown as Record<string, unknown>).errorUnreachable = false;
+		await mount();
+		expect(emptyTitles()).toEqual(["Couldn't load the conversation"]);
 	});
 });

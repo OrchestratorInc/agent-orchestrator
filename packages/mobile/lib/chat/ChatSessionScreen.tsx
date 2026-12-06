@@ -1099,6 +1099,12 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	if (!conversation.snapshot && unreachable) {
 		return <Failure><EmptyState icon="offline" title="This machine is offline" message="This conversation loads once the app reconnects." action={<Button title="Retry" icon="refresh" onPress={() => void conversation.refresh()} />} /></Failure>;
 	}
+	// The first read went unanswered before the board's check found the machine
+	// down (a silent machine times out first): it is being reached again, not a
+	// conversation that failed to load.
+	if (!conversation.snapshot && conversation.errorUnreachable) {
+		return <Failure><EmptyState icon="refresh" title="Reconnecting…" message="This conversation loads once the app reconnects." /></Failure>;
+	}
 	if (!conversation.snapshot) {
 		return <Failure><EmptyState icon="warning" iconColor={t.red} title="Couldn't load the conversation" message={conversation.error || "The machine didn't return this conversation. Try again."} action={<Button title="Retry" icon="refresh" onPress={() => void conversation.refresh()} />} /></Failure>;
 	}

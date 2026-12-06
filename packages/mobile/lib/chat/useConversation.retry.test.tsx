@@ -345,4 +345,14 @@ it("still reports a first load the machine did not answer: the offline states an
 	await act(async () => { renderer = create(<Fresh />); });
 	expect(conversation.snapshot).toBeUndefined();
 	expect(conversation.error).toBeTruthy();
+	// The screen says the machine is not answering, not that the chat failed.
+	expect(conversation.errorUnreachable).toBe(true);
+});
+
+it("marks a first load the machine answered with an error as a load failure", async () => {
+	request.mockImplementation(async () => { throw new ApiError(500, "boom", "INTERNAL"); });
+	function Fresh() { conversation = useMobileConversation(config, "qa-host", "answered-error"); return null; }
+	await act(async () => { renderer = create(<Fresh />); });
+	expect(conversation.error).toBeTruthy();
+	expect(conversation.errorUnreachable).toBe(false);
 });
