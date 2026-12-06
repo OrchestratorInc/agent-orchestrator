@@ -31,6 +31,17 @@ import {
   type BrowserProfileViewState,
 } from "../shared/browser-profiles";
 import { attachAppShortcuts } from "./app-shortcuts";
+import {
+  agentCommandStarted,
+  navigationCommitted,
+  navigationFailed,
+  navigationStarted,
+  newNavigationUsage,
+  personIntent,
+  remotePageMoved,
+  type NavigationUsageKind,
+} from "./browser-host/navigation-usage";
+import { agentCommandOnTab, liveAgentTargetTab } from "./browser-host/utils";
 import { APP_SHORTCUT_PRESSED_CHANNEL } from "../shared/shortcuts";
 import type {
   AgentBrowserTarget,
@@ -419,6 +430,13 @@ export function createBrowserViewHost(
       0,
       session.agentBrowserCommands + (active ? 1 : -1),
     );
+    // A person's request on the command's tab that never started (back with
+    // no history) must not claim the agent's next load there. A person's
+    // navigation already under way, or on another tab, keeps its owner.
+    if (active) {
+      const target = liveAgentTargetTab(session);
+      if (target?.navigationUsage) agentCommandStarted(target.navigationUsage);
+    }
     if (session.agentIdleTimer) clearTimeout(session.agentIdleTimer);
     session.agentIdleTimer = undefined;
     if (!active && session.agentBrowserCommands === 0) {
@@ -681,6 +699,38 @@ export function createBrowserViewHost(
     // the renderer's toggle state in sync with that user action. Programmatic
     // close/reopen cycles used for retargeting or placement changes are marked
     // and ignored so they do not look like a user close.
+    // Usage counts: who started each main-frame navigation, decided when it
+    // starts and counted once when it commits (navigation-usage.ts). Only the
+    // kind is sent, never the address. A remote viewer tab is judged by its
+    // remote reports instead (onRemoteTabReport).
+    const navigationUsage = (entry.navigationUsage ??= newNavigationUsage());
+    const agentActiveHere = () => agentCommandOnTab(session, entry);
+    const sendNavigationUsage = (kind: NavigationUsageKind | undefined) => {
+      if (kind && isCurrentEntry()) shellWebContents.send("browser:usage", kind);
+    };
+    view.webContents.on("did-start-navigation", (event, _url, _inPlace, legacyMainFrame) => {
+      const details = event as unknown as { isMainFrame?: boolean; initiator?: unknown };
+      if (!(details.isMainFrame ?? legacyMainFrame) || entry.agentTab !== undefined) return;
+      navigationStarted(navigationUsage, {
+        agentActive: agentActiveHere(),
+        frameInitiated: details.initiator != null,
+      });
+    });
+    view.webContents.on("did-navigate", () => {
+      if (entry.agentTab !== undefined) return;
+      sendNavigationUsage(
+        navigationCommitted(navigationUsage, { agentActive: agentActiveHere(), frameInitiated: false }),
+      );
+    });
+    view.webContents.on("did-navigate-in-page", (_event, _url, isMainFrame) => {
+      if (!isMainFrame || entry.agentTab !== undefined) return;
+      sendNavigationUsage(
+        navigationCommitted(navigationUsage, { agentActive: agentActiveHere(), frameInitiated: true }),
+      );
+    });
+    view.webContents.on("did-fail-load", (_event, _code, _description, _url, isMainFrame) => {
+      if (isMainFrame) navigationFailed(navigationUsage);
+    });
     view.webContents.on("devtools-closed", () => {
       const devtools = session.devtools;
       if (!devtools || devtools.contents !== view.webContents) return;
@@ -798,6 +848,14 @@ export function createBrowserViewHost(
       if (!report) return;
       // A follow is news once: each report repeats the viewer's last one.
       const followed = report.follow && report.follow !== entry.remote?.follow ? report.follow : "";
+      // Usage counts: the remote page moved. The first report is the viewer
+      // catching up, not a navigation.
+      if (entry.remote && report.url && report.url !== entry.remote.url) {
+        const kind = remotePageMoved((entry.navigationUsage ??= newNavigationUsage()), {
+          agentActive: agentCommandOnTab(session, entry),
+        });
+        if (kind) shellWebContents.send("browser:usage", kind);
+      }
       entry.remote = report;
       entry.agentTab ||= report.tabId;
       entry.driver().show(session.activeTabId === entry.tabId);
@@ -849,7 +907,7 @@ export function createBrowserViewHost(
           return;
         lastFocusedViewId = session.viewId;
         void withBrowserOperation(session, () =>
-          devtoolsAction(session, "toggle"),
+          personDevtoolsAction(session, "toggle"),
         ).catch(() => undefined);
       },
       undefined,
@@ -2076,10 +2134,12 @@ export function createBrowserViewHost(
       }
       if (action === "reload") {
         // An agent tab reloads the agent's page, as its toolbar Reload does.
+        markPersonLoad(session.viewId);
         activeEntry(session).driver().nav("reload");
         return;
       }
       if (action === "back" || action === "forward") {
+        markPersonLoad(session.viewId);
         invokeNav(session.viewId, action, true);
         return;
       }
@@ -2292,6 +2352,20 @@ export function createBrowserViewHost(
       syncBackgroundThrottling(session);
     }
     return retargetDevTools(session, entry.tabId, true);
+  };
+
+  // A person's DevTools request (menu, shortcut, panel control). Counts for
+  // usage when it actually opens DevTools; agent requests use devtoolsAction.
+  const personDevtoolsAction = async (
+    session: BrowserSessionEntry,
+    operation: InternalBrowserDevToolsOperation,
+    placement?: BrowserDevToolsPlacement,
+  ): Promise<BrowserDevToolsState> => {
+    const wasOpen = Boolean(session.devtools);
+    const state = await devtoolsAction(session, operation, placement);
+    if (!wasOpen && session.devtools)
+      shellWebContents.send("browser:usage", "devtools_open");
+    return state;
   };
 
   const devtoolsAction = async (
@@ -3166,6 +3240,13 @@ export function createBrowserViewHost(
     ]);
   };
 
+  const markPersonLoad = (viewId: string | undefined): void => {
+    const session = viewId ? entries.get(viewId) : undefined;
+    if (!session?.tabs.size) return;
+    const entry = activeEntry(session);
+    personIntent((entry.navigationUsage ??= newNavigationUsage()));
+  };
+
   const invokeNav = (
     viewId: string,
     command: TabNavCommand,
@@ -3388,9 +3469,17 @@ export function createBrowserViewHost(
     pushProfileState,
     isRendererOwned,
     setBounds,
-    navigate,
+    // A person's own loads are marked first, so usage counts never give
+    // them to an agent command that happens to be running.
+    navigate: (input: BrowserNavigateInput) => {
+      if (!input?.preview) markPersonLoad(input?.viewId);
+      return navigate(input);
+    },
     clear,
-    invokeNav,
+    invokeNav: (viewId: string, command: TabNavCommand, cancelForNavigation?: boolean, reapplyBounds?: boolean) => {
+      if (command !== "stop") markPersonLoad(viewId);
+      return invokeNav(viewId, command, cancelForNavigation, reapplyBounds);
+    },
     assertProfileStable,
     resetFindState,
     publicFindState,
@@ -3403,7 +3492,7 @@ export function createBrowserViewHost(
     },
     forgetBrowserShortcutTarget,
     withBrowserOperation,
-    devtoolsAction,
+    devtoolsAction: personDevtoolsAction,
     openAgentTab,
     navigateEntry,
     openUserTab,
@@ -3777,15 +3866,21 @@ export function createBrowserViewHost(
     reloadAgentTab: (contents) => {
       const entry = tabsByWebContentsId.get(contents.id);
       if (entry?.agentTab === undefined) return false;
+      personIntent((entry.navigationUsage ??= newNavigationUsage()));
       entry.driver().nav("reload");
       return true;
+    },
+    // A person's load that the app menu dispatches itself (Reload).
+    markPersonLoad: (contents) => {
+      const entry = tabsByWebContentsId.get(contents.id);
+      if (entry) personIntent((entry.navigationUsage ??= newNavigationUsage()));
     },
     toggleDevToolsForLastFocused: async () => {
       if (lastFocusedViewId === null) return null;
       const session = entries.get(lastFocusedViewId);
       if (!session) return null;
       return withBrowserOperation(session, () =>
-        devtoolsAction(session, "toggle"),
+        personDevtoolsAction(session, "toggle"),
       );
     },
     forgetLastFocusedPanel: () => {

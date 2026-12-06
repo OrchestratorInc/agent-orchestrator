@@ -130,6 +130,7 @@ function setupBridge() {
 		})),
 		notifyPanelUsed: vi.fn(),
 		notifyPanelBlur: vi.fn(),
+		onUsage: vi.fn(() => () => undefined),
 		onFocusLocation: vi.fn(() => () => undefined),
 		getFindState: vi.fn(async (viewId: string) => ({
 			viewId, tabId: "t1", query: "", activeMatchOrdinal: 0, matches: 0, finalUpdate: true,
