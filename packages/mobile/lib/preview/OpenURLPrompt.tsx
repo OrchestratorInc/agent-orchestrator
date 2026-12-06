@@ -24,6 +24,14 @@ function OpenURLCard({ onSubmit, onDismiss, defaultValue = "" }: Omit<OpenURLPro
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const typed = useRef(defaultValue);
+	const input = useRef<TextInput>(null);
+	// `selectTextOnFocus` is skipped when the focus comes from `autoFocus` (found
+	// on the Simulator: the caret sat at the end and typing appended), so the
+	// address is selected once it has focus, unless the person already edited it.
+	const selectAddress = () => {
+		if (typed.current !== defaultValue || !defaultValue) return;
+		setTimeout(() => input.current?.setSelection(0, defaultValue.length), 0);
+	};
 	const [canOpen, setCanOpen] = useState(defaultValue.trim().length > 0);
 	const submit = () => {
 		const url = typed.current.trim();
@@ -38,7 +46,9 @@ function OpenURLCard({ onSubmit, onDismiss, defaultValue = "" }: Omit<OpenURLPro
 					<Text accessibilityRole="header" style={styles.title}>{copy.title}</Text>
 					<Text style={styles.message}>{copy.message}</Text>
 					<TextInput
+						ref={input}
 						testID="open-url-input"
+						onFocus={selectAddress}
 						accessibilityLabel={copy.label}
 						autoFocus
 						defaultValue={defaultValue}

@@ -3,16 +3,24 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true, IS_REACT_NATIVE_TEST_ENVIRONMENT: true });
 
+const { setSelection } = vi.hoisted(() => ({ setSelection: vi.fn() }));
 const { theme } = vi.hoisted(() => ({ theme: { textPrimary: "ink", textSecondary: "gray", textTertiary: "dim", textFaint: "faint", bgElevated: "card", bgSubtle: "field", borderDefault: "edge" } }));
 
-vi.mock("react-native", () => ({
+vi.mock("react-native", async () => {
+	const { createElement, forwardRef, useImperativeHandle } = await import("react");
+	const TextInput = forwardRef((props: object, ref) => {
+		useImperativeHandle(ref, () => ({ setSelection }));
+		return createElement("TextInput", props);
+	});
+	return {
+	TextInput,
 	Modal: "Modal",
 	Pressable: "Pressable",
 	StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 1 },
 	Text: "Text",
-	TextInput: "TextInput",
 	View: "View",
-}));
+	};
+});
 vi.mock("react-native-keyboard-controller", () => ({ KeyboardAvoidingView: "KeyboardAvoidingView" }));
 vi.mock("../textSelection", () => ({ textSelectionColors: () => ({ selectionColor: "sel" }) }));
 vi.mock("../tokens", () => ({ font: { regular: "r", semibold: "s" }, type: { headline: { fontSize: 17 }, body: { fontSize: 17 }, footnote: { fontSize: 13 } } }));
@@ -21,7 +29,7 @@ vi.mock("../ThemeProvider", () => ({ useTheme: () => theme, useThemedStyles: (fa
 import { OpenURLPrompt } from "./OpenURLPrompt";
 
 let screen: ReactTestRenderer | undefined;
-afterEach(() => { act(() => screen?.unmount()); screen = undefined; });
+afterEach(() => { act(() => screen?.unmount()); screen = undefined; setSelection.mockClear(); vi.useRealTimers(); });
 
 function show(props: { visible?: boolean; defaultValue?: string } = {}) {
 	const calls: string[] = [];
@@ -69,5 +77,22 @@ describe("OpenURLPrompt on iOS", () => {
 	it("draws nothing while hidden", () => {
 		show({ visible: false });
 		expect(screen!.toJSON()).toBeNull();
+	});
+
+	it("selects the whole address once the field has focus, as iOS skips selectTextOnFocus on autoFocus", () => {
+		vi.useFakeTimers();
+		show({ defaultValue: "https://www.google.com/" });
+		act(() => byID("open-url-input").props.onFocus());
+		act(() => { vi.runAllTimers(); });
+		expect(setSelection).toHaveBeenCalledWith(0, "https://www.google.com/".length);
+	});
+
+	it("leaves the selection alone once the person has edited the address", () => {
+		vi.useFakeTimers();
+		show({ defaultValue: "https://www.google.com/" });
+		act(() => byID("open-url-input").props.onChangeText("https://www.google.com/x"));
+		act(() => byID("open-url-input").props.onFocus());
+		act(() => { vi.runAllTimers(); });
+		expect(setSelection).not.toHaveBeenCalled();
 	});
 });
