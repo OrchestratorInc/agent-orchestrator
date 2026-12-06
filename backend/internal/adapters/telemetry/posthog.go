@@ -526,7 +526,7 @@ func NewPostHogSink(dataDir, apiKey, host, appVersion, defaultAgent string, clie
 		ctx:          ctx,
 		cancel:       cancel,
 	}
-	s.machine.load(s.env.isContainer, machineID)
+	s.machine.load(s.env.isContainer, readMachineID)
 	s.experimentCohort, s.hasExperimentCohort = loadOrAssignExperimentCohort(dataDir)
 	s.firstAppVersion = loadOrRecordFirstVersion(dataDir, s.appVersion, time.Now())
 	s.wg.Add(1)

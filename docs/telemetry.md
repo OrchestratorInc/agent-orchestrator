@@ -276,7 +276,9 @@ Orchestrator.inc sends structured events in a few broad categories:
   one machine. It exists so that test and scripted runs, which create many
   fresh installations on one computer, can be filtered out of install and
   retention counts. It is not sent from containers, whose machine identifier
-  usually comes from a shared image
+  usually comes from a shared image, nor when the operating system provides no
+  machine identifier. The daemon looks it up in the background after it
+  starts, so its first events can go without it
 - If you are signed in to AO Cloud: your AO Cloud user ID on every
   desktop and daemon event, and a PostHog person profile holding your email
   address, AO Cloud user ID, and GitHub username. The email is set at sign-in

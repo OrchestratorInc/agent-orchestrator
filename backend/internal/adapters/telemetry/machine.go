@@ -43,6 +43,9 @@ func parseIOPlatformUUID(out string) string {
 	return ""
 }
 
+// readMachineID is machineID, swappable so tests never race a real lookup.
+var readMachineID = machineID
+
 // machineKey holds machine_id_hash for one sink. The OS lookup runs in the
 // background (on macOS it starts ioreg), so a daemon start never waits on it;
 // events sent before it finishes go without the property.

@@ -34,6 +34,10 @@ func TestParseIOPlatformUUID(t *testing.T) {
 }
 
 func TestMachineIDHashRidesEveryEvent(t *testing.T) {
+	// No real lookup: its background store could overwrite the values below.
+	orig := readMachineID
+	readMachineID = func() string { return "" }
+	t.Cleanup(func() { readMachineID = orig })
 	sink, err := NewPostHogSink(t.TempDir(), "phc_test", "https://us.i.posthog.com", "0.20.0", "", roundTripClient(func(*http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
 	}), nil)
