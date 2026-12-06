@@ -31,6 +31,7 @@ vi.mock("../ui", async () => {
 });
 
 import { PageKeyboardFallback } from "./PageKeyboardFallback";
+import { TEXT_CHUNK } from "./pageTyping";
 
 let screen: ReactTestRenderer | undefined;
 let sent: BrowserCommand[];
@@ -114,6 +115,21 @@ describe("PageKeyboardFallback", () => {
 			{ type: "input", payload: { kind: "text", value: "b" } },
 		]);
 		expect(field().props.submitBehavior).toBe("submit");
+	});
+
+	// An older desktop rejects text over 16 KiB whole, and the input is already
+	// cleared: a long paste must go in pieces, never splitting a character.
+	it("sends a long paste in chunks the host takes, with no character split", () => {
+		render();
+		const paste = "a".repeat(TEXT_CHUNK - 1) + "😀" + "b".repeat(17_000);
+		act(() => field().props.onChangeText(paste));
+		const values = sent.map((command) => (command.payload as { value: string }).value);
+		expect(values.join("")).toBe(paste);
+		expect(values.length).toBeGreaterThan(1);
+		for (const value of values) {
+			expect(value.length).toBeLessThanOrEqual(TEXT_CHUNK);
+			expect(/^[\uDC00-\uDFFF]/.test(value)).toBe(false);
+		}
 	});
 
 	it("puts the keyboard away with Done, and says so when it goes", () => {

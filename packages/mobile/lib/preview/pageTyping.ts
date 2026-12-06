@@ -7,6 +7,19 @@ type PageKey = "Enter" | "Tab" | "Backspace" | "ArrowLeft" | "ArrowRight" | "End
 
 /** The desktop refuses text over 16 KiB, so a paste goes in pieces under it. */
 export const TEXT_CHUNK = 4000;
+
+/** One line of text in pieces of at most TEXT_CHUNK, never splitting a surrogate pair. */
+export function textChunks(line: string): string[] {
+	const chunks: string[] = [];
+	let start = 0;
+	while (start < line.length) {
+		let end = Math.min(line.length, start + TEXT_CHUNK);
+		if (end < line.length && /[\uD800-\uDBFF]/.test(line[end - 1]!)) end--;
+		chunks.push(line.slice(start, end));
+		start = end;
+	}
+	return chunks;
+}
 /** A field whose value differs this long after the phone's last edit was changed by the page. */
 export const RESYNC_IDLE_MS = 1500;
 
@@ -208,14 +221,7 @@ export class PageTyping {
 	private type(value: string): void {
 		value.split("\n").forEach((line, index) => {
 			if (index > 0) this.press("Enter");
-			let start = 0;
-			while (start < line.length) {
-				let end = Math.min(line.length, start + TEXT_CHUNK);
-				// Never split a surrogate pair across chunks.
-				if (end < line.length && /[\uD800-\uDBFF]/.test(line[end - 1]!)) end--;
-				this.send({ type: "input", payload: { kind: "text", value: line.slice(start, end) } });
-				start = end;
-			}
+			for (const chunk of textChunks(line)) this.send({ type: "input", payload: { kind: "text", value: chunk } });
 		});
 	}
 

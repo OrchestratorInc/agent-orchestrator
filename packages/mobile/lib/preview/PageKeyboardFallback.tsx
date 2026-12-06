@@ -7,6 +7,7 @@ import { useTheme, useThemedStyles, useThemeState } from "../ThemeProvider";
 import type { Theme } from "../theme";
 import { space, type } from "../tokens";
 import { Button } from "../ui";
+import { textChunks } from "./pageTyping";
 
 export type PageKeyboardFallbackProps = {
 	/** Carries what is typed to the page. */
@@ -39,7 +40,8 @@ export function PageKeyboardFallback({ send, onClose }: PageKeyboardFallbackProp
 		input.current?.clear();
 		next.split("\n").forEach((line, index) => {
 			if (index > 0) press("Enter");
-			if (line) send({ type: "input", payload: { kind: "text", value: line } });
+			// In pieces a host takes: an older desktop rejects text over 16 KiB whole.
+			for (const chunk of textChunks(line)) send({ type: "input", payload: { kind: "text", value: chunk } });
 		});
 	};
 	return <>
