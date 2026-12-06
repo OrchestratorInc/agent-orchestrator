@@ -12,15 +12,17 @@ export type { OpenURLPromptProps } from "./OpenURLPrompt.types";
  * alert cannot hold: the URL keyboard, Go to open, and Cancel or back to close.
  */
 export function OpenURLPrompt({ visible, ...props }: OpenURLPromptProps) {
-	// Mounted only while up, so each opening starts empty.
+	// Mounted only while up, so each opening starts from the page's address.
 	return visible ? <OpenURLDialog {...props} /> : null;
 }
 
-function OpenURLDialog({ onSubmit, onDismiss, browserName }: Omit<OpenURLPromptProps, "visible">) {
+function OpenURLDialog({ onSubmit, onDismiss, defaultValue = "" }: Omit<OpenURLPromptProps, "visible">) {
 	const t = useTheme();
 	const { scheme } = useThemeState();
-	const text = useNativeState("");
-	const [value, setValue] = useState("");
+	const text = useNativeState(defaultValue);
+	// All of it selected, so typing a new address replaces the old one.
+	const selection = useNativeState({ start: 0, end: defaultValue.length });
+	const [value, setValue] = useState(defaultValue);
 	const submit = (entered: string) => {
 		const url = entered.trim();
 		if (!url) return;
@@ -40,6 +42,7 @@ function OpenURLDialog({ onSubmit, onDismiss, browserName }: Omit<OpenURLPromptP
 				<AlertDialog.Text>
 					<TextField
 						value={text}
+						selection={selection}
 						autoFocus
 						singleLine
 						keyboardOptions={{ keyboardType: "uri", imeAction: "go", autoCorrectEnabled: false, capitalization: "none" }}
@@ -64,9 +67,9 @@ function OpenURLDialog({ onSubmit, onDismiss, browserName }: Omit<OpenURLPromptP
 							unfocusedSupportingTextColor: t.textSecondary,
 						}}
 					>
-						<TextField.Label><NativeText style={{ fontFamily: font.regular }}>Address</NativeText></TextField.Label>
+						<TextField.Label><NativeText style={{ fontFamily: font.regular }}>{openURLPromptCopy.label}</NativeText></TextField.Label>
 						<TextField.Placeholder><NativeText style={{ fontFamily: font.regular }}>{openURLPromptCopy.placeholder}</NativeText></TextField.Placeholder>
-						<TextField.SupportingText><NativeText style={{ fontFamily: font.regular }}>{openURLPromptCopy.message(browserName)}</NativeText></TextField.SupportingText>
+						<TextField.SupportingText><NativeText style={{ fontFamily: font.regular }}>{openURLPromptCopy.message}</NativeText></TextField.SupportingText>
 					</TextField>
 				</AlertDialog.Text>
 				<AlertDialog.ConfirmButton>
