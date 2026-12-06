@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { FIND } from "./browser-vault-fill";
+import { FIND, advanceFrom } from "./browser-vault-fill";
 
 // Runs the real field finder against real DOM, so its heuristics are tested
 // rather than stubbed. jsdom has no layout: give every element a box.
@@ -65,6 +65,40 @@ describe("login field finder", () => {
     expect(runFind()).toEqual({});
     document.body.innerHTML = `<input type="email" name="a"><input type="email" name="b">`;
     expect(runFind()).toEqual({});
+  });
+
+  describe("advancing a username-first step", () => {
+    const advance = () => {
+      const roles = runFind();
+      return (0, eval)(advanceFrom(roles.username)) as boolean;
+    };
+
+    it("clicks a type=button Next instead of submitting the form", () => {
+      document.body.innerHTML = `<form><input type="email" name="e"><button type="button">Next</button></form>`;
+      const clicked = vi.fn();
+      const submitted = vi.fn((e: Event) => e.preventDefault());
+      document.querySelector("button")!.addEventListener("click", clicked);
+      document.querySelector("form")!.addEventListener("submit", submitted);
+      expect(advance()).toBe(true);
+      expect(clicked).toHaveBeenCalledOnce();
+      expect(submitted).not.toHaveBeenCalled();
+    });
+
+    it("submits through the form's own submit button, keeping it as the submitter", () => {
+      document.body.innerHTML = `<form><input type="email" name="e"><button name="step" value="identifier">Weiter</button></form>`;
+      let submitter: Element | null = null;
+      document.querySelector("form")!.addEventListener("submit", (e) => {
+        e.preventDefault();
+        submitter = (e as SubmitEvent).submitter;
+      });
+      expect(advance()).toBe(true);
+      expect(submitter).toBe(document.querySelector("button"));
+    });
+
+    it("presses nothing outside a form without one clear Next button", () => {
+      document.body.innerHTML = `<input type="email" name="e"><button>Next</button><button>Next</button>`;
+      expect(advance()).toBe(false);
+    });
   });
 
   it("ignores a new-password field", () => {

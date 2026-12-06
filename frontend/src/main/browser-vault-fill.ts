@@ -158,23 +158,35 @@ export const FIND = `/*ao-vault:find*/(() => {
   return roles;
 })()`;
 
-// Submits a username-first step the way the user would: the field's form
-// (running the page's own submit handlers), or else the one visible
-// Next/Continue button on the page. False when there is nothing clear to press.
-const advanceFrom = (index: number) => `/*ao-vault:advance:${index}*/(() => {
+// Advances a username-first step the way the user would: click the one
+// visible Next/Continue button for the field's form (its own handlers run, and
+// a submit button stays the submitter), else the form's one submit button, else
+// submit the form. Without a form, the one such button on the page. False when
+// there is nothing clear to press.
+export const advanceFrom = (index: number) => `/*ao-vault:advance:${index}*/(() => {
   const el = (window.__aoVaultFields || [])[${index}];
   if (!el || !el.isConnected) return false;
-  if (el.form) {
-    el.form.requestSubmit();
+  const form = el.form;
+  const shown = (b) => {
+    const r = b.getBoundingClientRect();
+    const s = getComputedStyle(b);
+    return r.width > 0 && r.height > 0 && s.visibility !== "hidden" && s.display !== "none" && !b.disabled;
+  };
+  const buttons = [...document.querySelectorAll("button, input[type=submit], [role=button]")]
+    .filter((b) => shown(b) && (!form || b.form === form || form.contains(b)));
+  const label = /^(next|continue|sign in|log in)$/i;
+  const named = buttons.filter((b) => label.test((b.innerText || b.textContent || b.value || "").trim()));
+  if (named.length === 1) {
+    named[0].click();
     return true;
   }
-  const label = /^(next|continue|sign in|log in)$/i;
-  const buttons = [...document.querySelectorAll("button, input[type=submit], [role=button]")].filter((b) => {
-    const r = b.getBoundingClientRect();
-    return r.width > 0 && r.height > 0 && !b.disabled && label.test((b.innerText || b.value || "").trim());
-  });
-  if (buttons.length !== 1) return false;
-  buttons[0].click();
+  if (!form) return false;
+  const submits = buttons.filter((b) => b.type === "submit");
+  if (submits.length === 1) {
+    submits[0].click();
+    return true;
+  }
+  form.requestSubmit();
   return true;
 })()`;
 
